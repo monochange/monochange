@@ -839,11 +839,11 @@ async fn multi_release_sync_orders_records_carries_forward_untouched_changelogs_
 	// release changelog update targets it.
 	let mut carried_updates = Vec::new();
 	carry_forward_unsynced_changelogs(root, &unsynced, &[], &mut carried_updates).unwrap();
-	let main_changelog = carried_updates
+	let main_changelog_update = carried_updates
 		.iter()
 		.find(|update| update.path == root.join("CHANGELOG.md"))
-		.map(|update| String::from_utf8_lossy(&update.content).to_string())
-		.unwrap_or_else(|| panic!("expected carried CHANGELOG.md update"));
+		.expect("expected carried CHANGELOG.md update");
+	let main_changelog = String::from_utf8_lossy(&main_changelog_update.content).to_string();
 	let pos_120 = main_changelog.find("## 1.2.0").expect("1.2.0 in changelog");
 	let pos_110 = main_changelog.find("## 1.1.0").expect("1.1.0 in changelog");
 	let pos_100 = main_changelog.find("## 1.0.0").expect("1.0.0 in changelog");
