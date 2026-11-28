@@ -131,3 +131,58 @@ async fn git_changed_paths_lists_what_stage_all_would_commit() {
 			.to_vec()
 	);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn git_checkout_branch_and_first_parent_commit_handle_start_points_and_root_commits() {
+	let tempdir = tempdir().unwrap_or_else(|error| panic!("tempdir: {error}"));
+	let root = tempdir.path();
+	init_git_repo(root);
+	fs::write(root.join("README.md"), "first\n")
+		.unwrap_or_else(|error| panic!("write first: {error}"));
+	git(root, &["add", "."]);
+	git(root, &["commit", "-m", "root commit"]);
+	let root_sha = git_output(root, &["rev-parse", "HEAD"]);
+
+	assert_eq!(
+		git_first_parent_commit(root, &root_sha)
+			.await
+			.unwrap_or_else(|error| panic!("root parent: {error}")),
+		None
+	);
+
+	fs::write(root.join("README.md"), "second\n")
+		.unwrap_or_else(|error| panic!("write second: {error}"));
+	git(root, &["add", "."]);
+	git(root, &["commit", "-m", "second commit"]);
+	let second_sha = git_output(root, &["rev-parse", "HEAD"]);
+
+	assert_eq!(
+		git_first_parent_commit(root, &second_sha)
+			.await
+			.unwrap_or_else(|error| panic!("second parent: {error}")),
+		Some(root_sha.clone())
+	);
+
+	git_checkout_branch_at(root, "release/v1.0.0", Some(&root_sha))
+		.await
+		.unwrap_or_else(|error| panic!("checkout at start point: {error}"));
+	assert_eq!(
+		git_output(root, &["rev-parse", "--abbrev-ref", "HEAD"]),
+		"release/v1.0.0"
+	);
+	assert_eq!(git_output(root, &["rev-parse", "HEAD"]), root_sha);
+
+	// Non-git directory surfaces a git status error cleanly and returns empty merged tags.
+	let non_git = tempdir_non_git();
+	assert!(git_changed_paths(non_git.path()).await.is_err());
+	assert!(
+		git_merged_tags(non_git.path(), "HEAD")
+			.await
+			.unwrap_or_else(|error| panic!("merged tags in non-git dir: {error}"))
+			.is_empty()
+	);
+}
+
+fn tempdir_non_git() -> tempfile::TempDir {
+	tempdir().unwrap_or_else(|error| panic!("non-git tempdir: {error}"))
+}

@@ -1895,6 +1895,8 @@ fn legacy_record(
 		values: BTreeMap::new(),
 		labels: BTreeMap::new(),
 		label_inputs: monochange_core::versioning::LabelInputs::default(),
+		cut_base_commit: None,
+		synced_from_commit: None,
 		provider: None,
 	}
 }
@@ -2493,6 +2495,9 @@ fn hosted_request_fixture() -> HostedCommitRequest {
 		dry_run: false,
 		idempotency_key: Some("monochange/monochange:1:1:CommitRelease".to_string()),
 		tree: None,
+		cut_base_branch: None,
+		additional_parents: Vec::new(),
+		allow_base_ancestor: false,
 	}
 }
 
@@ -3225,4 +3230,204 @@ fn hosted_release_request_result_reports_connection_failures() {
 			},
 		));
 	});
+}
+
+#[test]
+fn hosted_commit_sync_release_supports_dry_run_and_merge_pr_additional_parents() {
+	let root = git_repo_with_commit();
+	fs::write(root.path().join("CHANGELOG.md"), "## 1.1.0\n\n- Synced\n").expect("write changelog");
+	let mut source = source_configuration(SourceProvider::GitHub);
+	source.owner = "acme".to_string();
+	source.repo = "actions".to_string();
+
+	let report = crate::release_cut::SyncReleaseReport {
+		mode: monochange_core::SyncMode::MergePr,
+		status: "completed".to_string(),
+		dry_run: false,
+		cut_id: Some("v1.1.0".to_string()),
+		synced_tags: vec!["v1.1.0".to_string()],
+		synced_commits: vec!["1111111111111111111111111111111111111111".to_string()],
+		deleted_changesets: Vec::new(),
+		updated_changelogs: vec![PathBuf::from("CHANGELOG.md")],
+		synced_record_paths: Vec::new(),
+		updated_manifests: Vec::new(),
+		changed_files: vec![PathBuf::from("CHANGELOG.md")],
+	};
+	let request = SourceChangeRequest {
+		head_branch: "monochange/sync-release".to_string(),
+		base_branch: "main".to_string(),
+		title: "chore(release): sync v1.1.0".to_string(),
+		body: "sync body".to_string(),
+		labels: vec!["release".to_string()],
+		auto_merge: false,
+		commit_message: CommitMessage {
+			subject: "chore(release): sync v1.1.0".to_string(),
+			body: Some("Synced release metadata".to_string()),
+		},
+		..hosted_change_request_fixture()
+	};
+
+	let dry_options =
+		resolve_hosted_commit_options(monochange_core::HostedCommitAuth::Token, None, None);
+	let dry_report = crate::tests::block_on_in_context(hosted_commit_sync_release(
+		root.path(),
+		true,
+		&source,
+		&report,
+		&request,
+		false,
+		&dry_options,
+	))
+	.unwrap_or_else(|error| panic!("dry-run hosted sync commit: {error}"));
+	assert!(dry_report.dry_run);
+	assert_eq!(dry_report.status, "dry_run");
+	assert_eq!(dry_report.commit, None);
+	assert_eq!(dry_report.verified, None);
+	assert_eq!(
+		dry_report.tracked_paths,
+		vec![PathBuf::from("CHANGELOG.md")]
+	);
+
+	let server = MockServer::start();
+	let commit_mock = server.mock(|when, then| {
+		when.method(httpmock::Method::POST)
+			.path("/api/release-commits")
+			.header("Authorization", "Bearer monochange-token")
+			.json_body_includes(
+				r#"{"allow_base_ancestor":true,"additional_parents":["1111111111111111111111111111111111111111"]}"#,
+			);
+		then.status(200).json_body(serde_json::json!({
+			"commit": "2222222222222222222222222222222222222222",
+			"verified": true,
+			"status": "completed",
+		}));
+	});
+
+	with_test_env_lock(|| {
+		crate::tests::block_on_in_context(temp_env::async_with_vars(
+			[
+				("MONOCHANGE_TOKEN", Some("monochange-token")),
+				("GITHUB_TOKEN", None::<&str>),
+				("GH_TOKEN", None::<&str>),
+				("ACTIONS_ID_TOKEN_REQUEST_URL", None::<&str>),
+			],
+			async {
+				let options = hosted_request_options(&server);
+				let live_report = hosted_commit_sync_release(
+					root.path(),
+					false,
+					&source,
+					&report,
+					&request,
+					false,
+					&options,
+				)
+				.await
+				.unwrap_or_else(|error| panic!("live hosted sync commit: {error}"));
+				assert!(!live_report.dry_run);
+				assert_eq!(live_report.status, "completed");
+				assert_eq!(
+					live_report.commit.as_deref(),
+					Some("2222222222222222222222222222222222222222")
+				);
+				assert_eq!(live_report.verified, Some(true));
+			},
+		));
+	});
+	commit_mock.assert();
+}
+
+#[test]
+fn cut_source_helpers_dispatch_github_and_fallback_for_other_providers() {
+	let gitlab = source_configuration(SourceProvider::GitLab);
+	let active_pr = monochange_core::ActiveCutPullRequest {
+		number: 10,
+		head_branch: "monochange/release/v1.0.0".to_string(),
+		base_branch: "release/v1.0.0".to_string(),
+		title: "release".to_string(),
+		body: "body".to_string(),
+		url: "https://gitlab.com/acme/actions/-/merge_requests/10".to_string(),
+		head_sha: Some("abc".to_string()),
+	};
+	let request = hosted_change_request_fixture();
+
+	crate::tests::block_on_in_context(async {
+		assert!(
+			publish_pushed_source_change_request(&gitlab, &request, "abc")
+				.await
+				.expect_err("gitlab pushed cut PR unsupported")
+				.to_string()
+				.contains("not yet supported")
+		);
+		assert_eq!(
+			lookup_latest_green_commit_for_source(&gitlab, "main")
+				.await
+				.unwrap(),
+			None
+		);
+		assert_eq!(
+			find_active_cut_pull_request_for_source(&gitlab)
+				.await
+				.unwrap(),
+			None
+		);
+		assert!(
+			update_cut_pull_request_banner_for_source(&gitlab, &active_pr, "banner")
+				.await
+				.expect_err("gitlab cut banner unsupported")
+				.to_string()
+				.contains("not yet supported")
+		);
+		supersede_cut_pull_request_for_source(&gitlab, 10, 11, "https://example.com/11")
+			.await
+			.unwrap();
+		assert!(
+			!delete_cut_branch_for_source(&gitlab, "release/v1.0.0")
+				.await
+				.unwrap()
+		);
+	});
+
+	let server = MockServer::start();
+	let mut github = source_configuration(SourceProvider::GitHub);
+	github.api_url = Some(server.base_url());
+	let comment_mock = server.mock(|when, then| {
+		when.method(httpmock::Method::POST).path(format!(
+			"/repos/{}/{}/issues/10/comments",
+			github.owner, github.repo
+		));
+		then.status(201).json_body(serde_json::json!({ "id": 1 }));
+	});
+	let close_mock = server.mock(|when, then| {
+		when.method(httpmock::Method::PATCH)
+			.path(format!("/repos/{}/{}/pulls/10", github.owner, github.repo));
+		then.status(200)
+			.json_body(serde_json::json!({ "number": 10 }));
+	});
+	let delete_mock = server.mock(|when, then| {
+		when.method(httpmock::Method::DELETE).path(format!(
+			"/repos/{}/{}/git/refs/heads/release/v1.0.0",
+			github.owner, github.repo
+		));
+		then.status(204);
+	});
+
+	with_test_env_lock(|| {
+		crate::tests::block_on_in_context(temp_env::async_with_vars(
+			[("GITHUB_TOKEN", Some("test-token"))],
+			async {
+				supersede_cut_pull_request_for_source(&github, 10, 11, "https://example.com/11")
+					.await
+					.unwrap_or_else(|error| panic!("supersede github PR: {error}"));
+				assert!(
+					delete_cut_branch_for_source(&github, "release/v1.0.0")
+						.await
+						.unwrap_or_else(|error| panic!("delete github cut branch: {error}"))
+				);
+			},
+		));
+	});
+	comment_mock.assert();
+	close_mock.assert();
+	delete_mock.assert();
 }
