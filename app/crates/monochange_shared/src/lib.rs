@@ -32,7 +32,9 @@ pub use api::HttpResponse;
 pub use api::Transport;
 pub use auth::SessionUser;
 pub use book::BookChapter;
+pub use book::BookHeading;
 pub use book::BookPage;
+pub use book::BookSearchHit;
 pub use book::ChapterLink;
 #[cfg(feature = "client")]
 pub use client_auth::ClientKind;

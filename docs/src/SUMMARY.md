@@ -2,31 +2,40 @@
 
 [Introduction](./readme.md)
 
-# User Guide
+# Get started
 
 - [Start here](guide/00-start-here.md)
 - [Installation](guide/01-installation.md)
 - [GitHub App installation](guide/github-app.md)
 - [Your first release plan](guide/02-setup.md)
+
+# Core concepts
+
 - [Discovery](guide/03-discovery.md)
 - [Ecosystems](guide/ecosystems.md)
 - [Configuration reference](guide/04-configuration.md)
 - [Groups and shared release identity](guide/05-version-groups.md)
 - [Release planning](guide/06-release-planning.md)
 - [Website and app release notes](guide/website-release-notes.md)
+
+# Feedback
+
 - [Build accepted feedback with an agent](guide/feedback-agent-builds.md)
 - [Install feedback in a website or app](guide/feedback-widget.md)
 - [Connect a local or self-hosted feedback agent](guide/feedback-connected-agents.md)
 - [Share tasks with contributors](guide/feedback-shared-tasks.md)
-- [Advanced: Trusted publishing and OIDC](guide/07-trusted-publishing.md)
-- [Advanced: GitHub automation](guide/08-github-automation.md)
-- [Advanced: Assistant setup and MCP](guide/09-assistant-setup.md)
-- [Advanced: Diagnostics](guide/11-diagnostics.md)
-- [Advanced: Repairable releases](guide/12-repairable-releases.md)
-- [Advanced: CI, package publishing, and release PR flows](guide/13-ci-and-publishing.md)
-- [Advanced: Multi-package publishing patterns](guide/14-multi-package-publishing.md)
-- [Advanced: Publish rate-limit planning](guide/15-publish-rate-limits.md)
-- [Advanced: Frozen release cuts (`strategy = "cut"`)](guide/16-frozen-release-cuts.md)
+
+# Advanced
+
+- [Trusted publishing and OIDC](guide/07-trusted-publishing.md)
+- [GitHub automation](guide/08-github-automation.md)
+- [Assistant setup and MCP](guide/09-assistant-setup.md)
+- [Diagnostics](guide/11-diagnostics.md)
+- [Repairable releases](guide/12-repairable-releases.md)
+- [CI, package publishing, and release PR flows](guide/13-ci-and-publishing.md)
+- [Multi-package publishing patterns](guide/14-multi-package-publishing.md)
+- [Publish rate-limit planning](guide/15-publish-rate-limits.md)
+- [Frozen release cuts (`strategy = "cut"`)](guide/16-frozen-release-cuts.md)
 
 # Migration guides
 

@@ -122,3 +122,206 @@ fn highlighting_errors_identify_the_chapter_instead_of_hiding_the_failure() {
 	.unwrap_err();
 	assert!(error.contains("book code highlighting failed in highlighting-error.md"));
 }
+
+#[test]
+fn chapters_expose_an_outline_with_unique_anchor_ids() {
+	let book = Book::read(&FIXTURE).unwrap();
+	let first = book.chapter("guide/first").unwrap();
+	let outline = first
+		.headings
+		.iter()
+		.map(|heading| (heading.level, heading.text.as_str(), heading.id.as_str()))
+		.collect::<Vec<_>>();
+	assert_eq!(
+		outline,
+		vec![
+			(1, "First release", "first-release"),
+			(2, "See the plan", "see-the-plan"),
+			(2, "See the plan", "see-the-plan-1"),
+			(
+				2,
+				"Under_score! and punctuation?",
+				"under_score-and-punctuation"
+			),
+			(1, "A linked heading", "a-linked-heading"),
+		]
+	);
+	assert!(first.html.contains("class=\"heading-anchor\""));
+	assert!(first.html.contains("href=\"#see-the-plan-1\""));
+	assert!(first.html.contains("aria-label=\"Link to this section\""));
+	assert!(
+		!first.html.contains("href=\"#first-release\""),
+		"chapter titles do not get anchors"
+	);
+}
+
+#[test]
+fn navigation_records_sections_and_nesting_depth() {
+	let book = Book::read(&FIXTURE).unwrap();
+	let navigation = book
+		.navigation
+		.iter()
+		.map(|link| (link.title.as_str(), link.section.as_str(), link.depth))
+		.collect::<Vec<_>>();
+	assert_eq!(
+		navigation,
+		vec![
+			("Introduction", "Overview", 0),
+			("First release", "Learn", 0),
+			("Next steps", "Learn", 0),
+			("Configure packages", "Learn", 1),
+		]
+	);
+	let next = book.chapter("guide/next").unwrap();
+	assert_eq!(next.next.as_ref().unwrap().depth, 1);
+}
+
+#[test]
+fn code_blocks_and_tables_get_reader_affordances() {
+	let book = Book::read(&FIXTURE).unwrap();
+	let nested = book.chapter("guide/nested").unwrap();
+	assert!(nested.html.contains("<div class=\"code-block\">"));
+	assert!(
+		nested
+			.html
+			.contains("<span class=\"code-block-language\">toml</span>")
+	);
+	assert!(
+		nested
+			.html
+			.contains("<button type=\"button\" class=\"code-copy\"")
+	);
+	assert!(nested.html.contains("entity name section toml"));
+	assert!(nested.html.contains("variable other key toml"));
+	assert!(nested.html.contains("constant numeric toml"));
+	assert!(nested.html.contains("comment line number-sign toml"));
+
+	let first = book.chapter("guide/first").unwrap();
+	assert!(
+		!first.html.contains("code-block-language\"></span>"),
+		"indented code has no language label"
+	);
+
+	let next = book.chapter("guide/next").unwrap();
+	assert!(next.html.contains("<div class=\"table-wrap\"><table>"));
+	let after_table = next.html.split_once("</table>").unwrap().1;
+	assert!(after_table.trim_start().starts_with("</div>"));
+}
+
+#[test]
+fn book_syntaxes_include_toml() {
+	let syntax = book_syntaxes().unwrap();
+	assert_eq!(syntax.find_syntax_by_token("toml").unwrap().name, "TOML");
+}
+
+#[test]
+fn search_ranks_headings_and_titles_and_links_to_anchors() {
+	let book = Book::read(&FIXTURE).unwrap();
+
+	let plan = book.search("see the plan", SEARCH_LIMIT);
+	let mut top = plan[..2]
+		.iter()
+		.map(|hit| hit.href.as_str())
+		.collect::<Vec<_>>();
+	top.sort_unstable();
+	assert_eq!(
+		top,
+		vec![
+			"/book/guide/first#see-the-plan",
+			"/book/guide/first#see-the-plan-1"
+		]
+	);
+	assert_eq!(plan[0].heading.as_deref(), Some("See the plan"));
+	assert_eq!(plan[0].chapter, "First release");
+	assert_eq!(plan[0].section, "Learn");
+
+	let propagation = book.search("Propagation", SEARCH_LIMIT);
+	assert_eq!(propagation[0].href, "/book/guide/nested#bump-propagation");
+	assert!(propagation[0].snippet.contains("propagation rule"));
+
+	let title = book.search("configure packages", SEARCH_LIMIT);
+	assert_eq!(title[0].href, "/book/guide/nested");
+	assert_eq!(title[0].heading, None);
+
+	let toml_key = book.search("retries", SEARCH_LIMIT);
+	assert_eq!(toml_key[0].href, "/book/guide/nested#package-table");
+}
+
+#[test]
+fn search_snippets_centre_on_the_match() {
+	let book = Book::read(&FIXTURE).unwrap();
+	let hits = book.search("registries credentials", SEARCH_LIMIT);
+	assert_eq!(hits.len(), 1);
+	let snippet = &hits[0].snippet;
+	assert!(snippet.starts_with('…'), "{snippet}");
+	assert!(snippet.contains("registries need credentials"), "{snippet}");
+	assert!(snippet.len() <= SNIPPET_LENGTH + 8, "{snippet}");
+
+	let start = book.search("declared once", SEARCH_LIMIT);
+	assert!(
+		start[0].snippet.starts_with("Every package"),
+		"{}",
+		start[0].snippet
+	);
+	assert!(start[0].snippet.ends_with('…'), "{}", start[0].snippet);
+}
+
+#[test]
+fn search_ignores_short_empty_and_unknown_queries_and_respects_limits() {
+	let book = Book::read(&FIXTURE).unwrap();
+	assert!(book.search("", SEARCH_LIMIT).is_empty());
+	assert!(book.search("   ", SEARCH_LIMIT).is_empty());
+	assert!(book.search("a", SEARCH_LIMIT).is_empty());
+	assert!(book.search("zzzz-no-match", SEARCH_LIMIT).is_empty());
+	assert!(book.search(&"é".repeat(80), SEARCH_LIMIT).is_empty());
+	assert_eq!(book.search("preview", 1).len(), 1);
+
+	let preview = book.search("preview preview", SEARCH_LIMIT);
+	let first_chapter = preview
+		.iter()
+		.filter(|hit| hit.chapter == "First release")
+		.count();
+	assert!(first_chapter <= SEARCH_PER_CHAPTER);
+	assert!(preview.iter().any(|hit| hit.chapter == "Next steps"));
+}
+
+#[test]
+fn search_helpers_handle_boundaries() {
+	assert_eq!(truncate_at_boundary("héllo", 2), "h");
+	assert_eq!(truncate_at_boundary("hello", 10), "hello");
+	assert_eq!(search_terms("a bb a ccc"), vec!["ccc", "bb", "a"]);
+	assert_eq!(
+		snippet(
+			"Heading only text",
+			"heading only text",
+			"zzz",
+			&["zzz".to_owned()]
+		),
+		"Heading only text"
+	);
+	let mut text = String::new();
+	push_search_text(&mut text, "  one\n two ");
+	push_search_text(&mut text, "three");
+	assert_eq!(text, "one two three");
+	assert_eq!(
+		escape_html("<a href=\"x\">&</a>"),
+		"&lt;a href=&quot;x&quot;&gt;&amp;&lt;/a&gt;"
+	);
+}
+
+#[test]
+fn real_book_search_finds_guides() {
+	let book = compiled_book().unwrap();
+	let hits = book.search("trusted publishing", SEARCH_LIMIT);
+	assert!(!hits.is_empty());
+	assert!(hits.len() <= SEARCH_LIMIT);
+	assert!(
+		hits.iter()
+			.any(|hit| hit.chapter.to_lowercase().contains("trusted publishing")),
+		"{hits:?}"
+	);
+	assert_eq!(
+		hits[0].href, "/book/guide/07-trusted-publishing",
+		"the chapter about the phrase comes first: {hits:?}"
+	);
+}

@@ -1,0 +1,76 @@
+%YAML 1.2
+---
+# A compact TOML grammar for the book's code blocks. syntect's default
+# syntax set has no TOML, and monochange configuration is written in it.
+name: TOML
+file_extensions: [toml]
+scope: source.toml
+
+contexts:
+  main:
+    - match: '#.*$'
+      scope: comment.line.number-sign.toml
+    - match: '^\s*(\[\[?)([^\]]*)(\]\]?)'
+      captures:
+        1: punctuation.definition.table.toml
+        2: entity.name.section.toml
+        3: punctuation.definition.table.toml
+    - match: '("[^"]*"|''[^'']*''|[A-Za-z0-9_.-]+)\s*(=)'
+      captures:
+        1: variable.other.key.toml
+        2: keyword.operator.assignment.toml
+    - include: values
+
+  values:
+    - match: '"""'
+      scope: punctuation.definition.string.begin.toml
+      push: basic_multiline
+    - match: "'''"
+      scope: punctuation.definition.string.begin.toml
+      push: literal_multiline
+    - match: '"'
+      scope: punctuation.definition.string.begin.toml
+      push: basic_string
+    - match: "'"
+      scope: punctuation.definition.string.begin.toml
+      push: literal_string
+    - match: '\b(true|false)\b'
+      scope: constant.language.boolean.toml
+    - match: '\b\d{4}-\d{2}-\d{2}([Tt ][0-9:.+\-Zz]+)?\b'
+      scope: constant.other.datetime.toml
+    - match: '[+-]?\b(0x[0-9A-Fa-f_]+|0o[0-7_]+|0b[01_]+|\d[\d_]*(\.\d[\d_]*)?([eE][+-]?\d+)?)\b'
+      scope: constant.numeric.toml
+    - match: '#.*$'
+      scope: comment.line.number-sign.toml
+
+  basic_string:
+    - meta_scope: string.quoted.double.toml
+    - match: '\\.'
+      scope: constant.character.escape.toml
+    - match: '"'
+      scope: punctuation.definition.string.end.toml
+      pop: true
+    - match: '$'
+      pop: true
+
+  literal_string:
+    - meta_scope: string.quoted.single.toml
+    - match: "'"
+      scope: punctuation.definition.string.end.toml
+      pop: true
+    - match: '$'
+      pop: true
+
+  basic_multiline:
+    - meta_scope: string.quoted.triple.toml
+    - match: '\\.'
+      scope: constant.character.escape.toml
+    - match: '"""'
+      scope: punctuation.definition.string.end.toml
+      pop: true
+
+  literal_multiline:
+    - meta_scope: string.quoted.triple.toml
+    - match: "'''"
+      scope: punctuation.definition.string.end.toml
+      pop: true

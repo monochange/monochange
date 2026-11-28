@@ -361,6 +361,14 @@ Status chips use the soft accent fill with `mc-accent-deep` text, and `mc-accent
 
 **The Danger Rule.** Destructive actions use one crimson pair, never the violet accent and never flare. `danger-light` (`#b61537`) fills destructive buttons and colors the danger-zone toggle on light grounds; its hover fill is `danger-hover` (`#900d2a`), which is also the form-error text on `#ffe3e6`. In the dark theme the danger-zone toggle switches to `danger-dark` (`#fca0a7`), which keeps contrast on the aubergine ground where the light red would sink. The toggle reads as destructive before it opens, and the confirming button stays the filled `danger-light` red in both themes.
 
+### Book
+
+The book at `/book` uses a docs layout that lines up with the header container. It has three parts: the chapter sidebar, the reading column, and an "On this page" outline. The sidebar is a `16rem`-wide column with a hairline right rule. It sticks below the header and fills the rest of the viewport height. Its scrollbar is thin and only appears on hover, and it keeps the current chapter scrolled into view. At the top of the sidebar sits the search trigger, which shows the `⌘ K` or `Ctrl K` shortcut. Below that, chapters are grouped under the `SUMMARY.md` part headings, nested chapters are indented by `data-depth`, and the current chapter takes the tinted `aria-current` treatment. The `13rem` outline appears only at `1280px` and wider. It lists second- and third-level headings and highlights the section being read.
+
+Below `1024px` the sidebar becomes a drawer. A sticky bar holds the Menu button, the breadcrumb, and a search icon. The drawer closes on Escape, on a backdrop click, and on a route change. At `760px` and below, code blocks and tables run full bleed, and the previous and next cards stack.
+
+The reading column is capped at `46rem`. Headings carry a hover `#` anchor. Code blocks have a bar with the language label and a Copy button, and tables scroll inside their own wrapper. Each chapter ends with an "Edit this chapter on GitHub" link and previous and next cards. Search is a modal dialog with a combobox input and grouped results, where matched terms are marked; it fills the screen at `640px` and below. A thin progress bar and a skeleton cover chapter loads, so the layout never collapses between pages.
+
 ### Feedback portal
 
 The public portal at `/p/{org}/{project}` opens with the ultraviolet hero: the project name, its description, four counts (under review, planned, in progress, shipped) in a ruled strip, and the visitor's GitHub identity or a light **Sign in with GitHub** button. Two violet radial glows sit behind the hero; they are decoration, so the hero still reads on the flat `hero` field. Roadmap status dots use the semantic hues: violet for planned and in progress, saffron for under review, mint for shipped and a muted violet-grey for declined.
