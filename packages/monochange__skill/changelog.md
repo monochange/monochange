@@ -9,6 +9,25 @@
 - Replaced obsolete examples with current `monochange.toml`, changeset, release-preview, and publishing workflow examples.
 - Added the release-aware change-classification workflow, including confidence, completeness, comparison baselines, cargo-semver-checks follow-up, and changeset validation.
 
+## [0.23.0](https://github.com/monochange/monochange/releases/tag/v0.23.0) (2026-11-28)
+
+### 🐛 Fixed
+
+- **Describe how trusted pub.dev packages publish from their own tag.** The trusted-publishing guide in the skill no longer says that `monochange publish packages` fails a run whose ref is not a tag. It now tells agents that a trusted pub.dev package the run cannot upload is marked `deferred_to_tag` with a `reason` and a `gh workflow run` command. It also explains that each package of a release publishes in exactly one run on the release's tags, so the publish workflow must start a run for every release tag, and that a package publishing with a `PUB_TOKEN` needs `publish.trusted_publishing = false` to pass `monochange step validate`. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #911](https://github.com/monochange/monochange/pull/911)
+
+#### List the release cut sync steps in the skill command inventory
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #924](https://github.com/monochange/monochange/pull/924)
+
+Agents that follow the packaged skill can now find the frozen release cut sync commands in its generated built-in command inventory. `monochange step sync-release` and `monochange step open-sync-request` were missing from that list even though the binary exposes them, so an agent checking which steps exist could mistake post-release sync for a repository-defined workflow command or a command that was removed. Both now appear with the other `CliStepDefinition` commands:
+
+```text
+- `step open-sync-request`
+- `step sync-release`
+```
+
+This is a documentation-only patch. The inventory remains generated from the CLI command surface by `cargo xtask skill commands update`, so the packaged list matches the binary agents call.
+
 ## [0.22.1](https://github.com/monochange/monochange/releases/tag/v0.22.1) (2026-11-27)
 
 ### Changed

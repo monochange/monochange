@@ -3995,7 +3995,7 @@ dependencies = [
 
 [[package]]
 name = "monochange_app"
-version = "0.5.3"
+version = "0.5.4"
 dependencies = [
  "ammonia",
  "any_spawner",
@@ -4058,7 +4058,7 @@ dependencies = [
 
 [[package]]
 name = "monochange_app_api"
-version = "0.5.3"
+version = "0.5.4"
 dependencies = [
  "aes-gcm",
  "axum",
@@ -4100,7 +4100,7 @@ dependencies = [
 
 [[package]]
 name = "monochange_app_automation"
-version = "0.5.3"
+version = "0.5.4"
 dependencies = [
  "async-trait",
  "chrono",
@@ -4116,7 +4116,7 @@ dependencies = [
 
 [[package]]
 name = "monochange_app_db"
-version = "0.5.3"
+version = "0.5.4"
 dependencies = [
  "chrono",
  "hex",
@@ -4136,7 +4136,7 @@ dependencies = [
 
 [[package]]
 name = "monochange_app_feedback"
-version = "0.5.3"
+version = "0.5.4"
 dependencies = [
  "schemars",
  "serde",
@@ -4146,7 +4146,7 @@ dependencies = [
 
 [[package]]
 name = "monochange_backend"
-version = "0.5.3"
+version = "0.5.4"
 dependencies = [
  "axum",
  "monochange_app_api",
@@ -4157,7 +4157,7 @@ dependencies = [
 
 [[package]]
 name = "monochange_core"
-version = "0.22.1"
+version = "0.23.0"
 dependencies = [
  "async-trait",
  "glob",
@@ -4175,7 +4175,7 @@ dependencies = [
 
 [[package]]
 name = "monochange_github"
-version = "0.22.1"
+version = "0.23.0"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -4197,7 +4197,7 @@ dependencies = [
 
 [[package]]
 name = "monochange_hosting"
-version = "0.22.1"
+version = "0.23.0"
 dependencies = [
  "monochange_core",
  "reqwest 0.13.5",
@@ -4282,7 +4282,7 @@ dependencies = [
 
 [[package]]
 name = "monochange_publish"
-version = "0.22.1"
+version = "0.23.0"
 dependencies = [
  "chrono",
  "monochange_core",
@@ -4299,7 +4299,7 @@ dependencies = [
 
 [[package]]
 name = "monochange_schema"
-version = "0.10.4"
+version = "0.11.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -4308,7 +4308,7 @@ dependencies = [
 
 [[package]]
 name = "monochange_shared"
-version = "0.5.3"
+version = "0.5.4"
 dependencies = [
  "base64 0.22.1",
  "rstest",
@@ -4655,9 +4655,9 @@ dependencies = [
 
 [[package]]
 name = "owo-colors"
-version = "4.4.0"
+version = "4.4.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "13c45bb4a6ae1280ec0803b1ef9d3455eb50f01efbbe1447ab020f1d54fba9d8"
+checksum = "87951d615e539b79093477ecd12fd25e8870d41a7f842dfb76bbda747f971117"
 
 [[package]]
 name = "p256"
