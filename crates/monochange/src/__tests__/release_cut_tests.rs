@@ -685,6 +685,246 @@ async fn execute_sync_release_skips_tag_version_source_packages() {
 	assert!(cargo_toml.contains("version = \"0.0.0-dev\""));
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn multi_release_sync_orders_records_carries_forward_untouched_changelogs_and_validates_from_ref()
+ {
+	let repo = init_git_repo();
+	let root = repo.path();
+
+	write_and_commit(
+		root,
+		"monochange.toml",
+		sample_monochange_toml(false),
+		"chore: add monochange.toml",
+	);
+	write_and_commit(
+		root,
+		"Cargo.toml",
+		"[package]\nname = \"core\"\nversion = \"1.0.0\"\nedition = \"2021\"\n",
+		"chore: add Cargo.toml",
+	);
+	write_and_commit(
+		root,
+		"src/lib.rs",
+		"pub fn hello() {}\n",
+		"chore: add src/lib.rs",
+	);
+	write_and_commit(
+		root,
+		"CHANGELOG.md",
+		"# Changelog\n\n## 1.0.0\n\n- Initial\n",
+		"docs: initial changelog",
+	);
+	write_and_commit(
+		root,
+		".changeset/shared.md",
+		"---\ncore: patch\n---\nShared change\n",
+		"feat: add shared changeset",
+	);
+	let base_sha = git_rev(root, "HEAD");
+
+	// Non-release tag on main is skipped when collecting unsynced releases.
+	run_git(root, &["tag", "non-release-tag"]);
+
+	// First cut release v1.1.0 with an extra duplicate tag on the same commit,
+	// plus an extra empty changelog entry to verify empty entries are skipped.
+	run_git(root, &["checkout", "-b", "release/v1.1.0"]);
+	let mut record_1 = sample_release_record(
+		"1.1.0",
+		"v1.1.0",
+		"2026-06-01T00:00:00Z",
+		Some(&base_sha),
+		None,
+		vec![PathBuf::from(".changeset/shared.md")],
+		"## 1.1.0\n\n- First release\n",
+	);
+	record_1.changelogs.push(ReleaseManifestChangelog {
+		owner_id: "core".to_string(),
+		owner_kind: ReleaseOwnerKind::Package,
+		output: "empty".to_string(),
+		stream: "default".to_string(),
+		path: PathBuf::from("CHANGELOG.md"),
+		format: ChangelogFormat::Monochange,
+		notes: monochange_core::ReleaseNotesDocument {
+			title: "1.1.0".to_string(),
+			summary: Vec::new(),
+			sections: Vec::new(),
+		},
+		rendered: "   ".to_string(),
+	});
+	write_release_record_and_commit(root, &record_1, "chore(release): v1.1.0");
+	run_git(root, &["tag", "v1.1.0"]);
+	run_git(root, &["tag", "a-v1.1.0-alias"]);
+
+	// Ancestor-only tag (a follow-up commit after v1.1.0 without a release record at distance 0).
+	write_and_commit(
+		root,
+		"docs.txt",
+		"extra\n",
+		"docs: follow-up on release branch",
+	);
+	run_git(root, &["tag", "v1.1.0-followup"]);
+
+	// Second cut release v1.2.0 created later, referencing the same deleted changeset
+	// and also carrying a second changelog file that isn't touched by a new prepare.
+	run_git(root, &["checkout", "-b", "release/v1.2.0", "main"]);
+	let mut record_2 = sample_release_record(
+		"1.2.0",
+		"v1.2.0",
+		"2026-06-02T00:00:00Z",
+		Some(&base_sha),
+		None,
+		vec![PathBuf::from(".changeset/shared.md")],
+		"## 1.2.0\n\n- Second release\n",
+	);
+	record_2.changelogs.push(ReleaseManifestChangelog {
+		owner_id: "core".to_string(),
+		owner_kind: ReleaseOwnerKind::Package,
+		output: "secondary".to_string(),
+		stream: "default".to_string(),
+		path: PathBuf::from("SECONDARY_CHANGELOG.md"),
+		format: ChangelogFormat::Monochange,
+		notes: monochange_core::ReleaseNotesDocument {
+			title: "1.2.0".to_string(),
+			summary: Vec::new(),
+			sections: Vec::new(),
+		},
+		rendered: "## 1.2.0\n\n- Secondary notes\n".to_string(),
+	});
+	write_release_record_and_commit(root, &record_2, "chore(release): v1.2.0");
+	run_git(root, &["tag", "v1.2.0"]);
+
+	// Third untagged release commit v1.3.0 to exercise explicit `--from` insertion + sorting.
+	run_git(root, &["checkout", "-b", "release/v1.3.0", "main"]);
+	let record_3 = sample_release_record(
+		"1.3.0",
+		"v1.3.0",
+		"2026-06-03T00:00:00Z",
+		Some(&base_sha),
+		None,
+		Vec::new(),
+		"## 1.3.0\n\n- Third untagged release\n",
+	);
+	write_release_record_and_commit(root, &record_3, "chore(release): v1.3.0");
+	let untagged_sha = git_rev(root, "HEAD");
+
+	// Return to main and place malformed JSON at record_1's path on disk to verify
+	// `is_record_already_synced_on_disk` treats corrupt JSON as unsynced.
+	run_git(root, &["checkout", "main"]);
+	let corrupt_record_path = ReleasePaths::from_record(root, &record_1).absolute;
+	std::fs::create_dir_all(corrupt_record_path.parent().unwrap()).unwrap();
+	std::fs::write(&corrupt_record_path, "{not valid json").unwrap();
+
+	let sorted_tags = vec![
+		"v1.2.0".to_string(),
+		"v1.1.0".to_string(),
+		"a-v1.1.0-alias".to_string(),
+		"v1.1.0-followup".to_string(),
+		"non-release-tag".to_string(),
+	];
+	let unsynced = collect_unsynced_published_releases(root, &sorted_tags)
+		.await
+		.unwrap_or_else(|error| panic!("collect unsynced: {error}"));
+	assert_eq!(unsynced.len(), 2);
+	assert_eq!(unsynced[0].tag_name, "v1.1.0");
+	assert_eq!(unsynced[1].tag_name, "v1.2.0");
+
+	// Carry-forward with empty slice is a no-op.
+	let mut empty_updates = Vec::new();
+	carry_forward_unsynced_changelogs(root, &[], &[], &mut empty_updates).unwrap();
+	assert!(empty_updates.is_empty());
+
+	// Carry-forward across two releases merges chronologically into CHANGELOG.md
+	// and also creates a FileUpdate for SECONDARY_CHANGELOG.md even when no current
+	// release changelog update targets it.
+	let mut carried_updates = Vec::new();
+	carry_forward_unsynced_changelogs(root, &unsynced, &[], &mut carried_updates).unwrap();
+	let main_changelog = carried_updates
+		.iter()
+		.find(|update| update.path == root.join("CHANGELOG.md"))
+		.map(|update| String::from_utf8_lossy(&update.content).to_string())
+		.unwrap_or_else(|| panic!("expected carried CHANGELOG.md update"));
+	let pos_120 = main_changelog.find("## 1.2.0").expect("1.2.0 in changelog");
+	let pos_110 = main_changelog.find("## 1.1.0").expect("1.1.0 in changelog");
+	let pos_100 = main_changelog.find("## 1.0.0").expect("1.0.0 in changelog");
+	assert!(pos_120 < pos_110 && pos_110 < pos_100);
+	assert!(
+		carried_updates
+			.iter()
+			.any(|update| update.path == root.join("SECONDARY_CHANGELOG.md"))
+	);
+
+	// Re-carrying a record whose version is already present on disk is idempotent.
+	std::fs::write(root.join("CHANGELOG.md"), &main_changelog).unwrap();
+	let mut idempotent_updates = Vec::new();
+	carry_forward_unsynced_changelogs(root, &unsynced[..1], &[], &mut idempotent_updates).unwrap();
+	assert!(idempotent_updates.is_empty());
+	std::fs::write(
+		root.join("CHANGELOG.md"),
+		"# Changelog\n\n## 1.0.0\n\n- Initial\n",
+	)
+	.unwrap();
+
+	// Clean up corrupt untracked file before running execute_sync_release.
+	std::fs::remove_file(&corrupt_record_path).unwrap();
+
+	let config = monochange_config::load_workspace_configuration(root)
+		.unwrap_or_else(|error| panic!("load config: {error}"));
+
+	// Explicit --from pointing at a follow-up commit (distance != 0) is rejected.
+	let distance_err = execute_sync_release(
+		root,
+		&config,
+		Some("v1.1.0-followup"),
+		Some(SyncMode::SemanticPr),
+		true,
+	)
+	.await
+	.expect_err("non-zero distance ref should fail");
+	assert!(
+		distance_err.to_string().contains("at distance 1"),
+		"unexpected error: {distance_err}"
+	);
+
+	// Explicit --from pointing at an untagged release commit includes and sorts it with tagged releases.
+	let report = execute_sync_release(
+		root,
+		&config,
+		Some(&untagged_sha),
+		Some(SyncMode::SemanticPr),
+		false,
+	)
+	.await
+	.unwrap_or_else(|error| panic!("sync with untagged from_ref: {error}"));
+	assert_eq!(report.synced_tags, vec!["v1.1.0", "v1.2.0", &untagged_sha]);
+	let synced_changelog = std::fs::read_to_string(root.join("CHANGELOG.md")).unwrap();
+	assert!(synced_changelog.contains("## 1.3.0"));
+	assert!(synced_changelog.contains("## 1.2.0"));
+	assert!(synced_changelog.contains("## 1.1.0"));
+
+	// `commit_sync_release_local` with stage_all = true commits cleanly.
+	let commit_sha = commit_sync_release_local(
+		root,
+		&report,
+		&CommitMessage {
+			subject: "chore(release): sync multiple releases".to_string(),
+			body: None,
+		},
+		true,
+		false,
+	)
+	.await
+	.unwrap_or_else(|error| panic!("stage_all commit: {error}"));
+	assert!(!commit_sha.is_empty());
+
+	// Render text report for SyncMode::None with empty synced tags.
+	let skipped = execute_sync_release(root, &config, None, Some(SyncMode::None), false)
+		.await
+		.unwrap();
+	let skipped_text = render_sync_release_report(&skipped, OutputFormat::Text).unwrap();
+	assert!(skipped_text.contains("mode: none): none"));
+}
+
 fn sample_monochange_toml(tag_version_source: bool) -> &'static str {
 	if tag_version_source {
 		r#"[defaults]

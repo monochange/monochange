@@ -108,6 +108,9 @@ fn resolve_cut_id_prefers_primary_tag_then_single_target_then_batch_hash() {
 	);
 	assert!(resolve_cut_id(&multi).starts_with("batch-"));
 	assert_eq!(resolve_cut_id(&multi), resolve_cut_id(&multi_reordered));
+
+	let manifest_version_fallback = sample_manifest(Vec::new(), Some("2.5.0"));
+	assert_eq!(resolve_cut_id(&manifest_version_fallback), "v2.5.0");
 }
 
 #[test]
@@ -177,6 +180,28 @@ fn cut_metadata_and_status_banner_round_trip_and_replace_idempotently() {
 	assert!(updated.contains("and 2 more"));
 	assert_eq!(updated.matches(CUT_STATUS_START).count(), 1);
 	assert_eq!(parse_cut_metadata_comment(&updated), Some(metadata));
+
+	// Replacing cut metadata in place preserves surrounding text without duplicating markers.
+	let mut refreshed_metadata = parse_cut_metadata_comment(&updated).unwrap();
+	refreshed_metadata.cut_base_commit = "9999999888888877777776666666555555554444".to_string();
+	let replaced_meta =
+		upsert_cut_metadata_comment(&format!("{updated}\n\nTrailing note"), &refreshed_metadata);
+	assert_eq!(replaced_meta.matches(CUT_META_START).count(), 1);
+	assert!(replaced_meta.ends_with("Trailing note"));
+	assert_eq!(
+		parse_cut_metadata_comment(&replaced_meta),
+		Some(refreshed_metadata.clone())
+	);
+
+	// Empty bodies get the marker/banner directly without extra blank lines.
+	let metadata_only = upsert_cut_metadata_comment("   ", &refreshed_metadata);
+	assert!(metadata_only.starts_with(CUT_META_START));
+	assert_eq!(
+		parse_cut_metadata_comment(&metadata_only),
+		Some(refreshed_metadata)
+	);
+	let banner_only = upsert_cut_status_banner("   ", &fresh_banner);
+	assert_eq!(banner_only, fresh_banner);
 }
 
 #[test]

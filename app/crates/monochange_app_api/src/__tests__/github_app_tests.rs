@@ -1959,3 +1959,291 @@ async fn sync_merge_pr_commit_passes_additional_parents_to_github() {
 	commit.assert();
 	create_head.assert();
 }
+
+#[tokio::test]
+async fn banner_only_updates_existing_signed_pull_request_body_and_reports_missing_or_failed_patch()
+{
+	// 1. Existing signed PR gets only its body patched with the signed binding preserved.
+	let server = MockServer::start();
+	mock_repository(&server, "main");
+	let mut request = release_pull_request();
+	request.head_branch = "monochange/release/v0.22.0".to_string();
+	request.base_branch = "release/v0.22.0".to_string();
+	request.body = "<!-- banner -->\nUpdated status".to_string();
+	let mut existing = cut_pull_response(42, &request.head_branch, &request.base_branch);
+	sign_pull(&mut existing, PR_BINDING_SECRET);
+	server.mock(|when, then| {
+		when.method(Method::GET).path("/repos/acme/actions/pulls");
+		then.json_body(serde_json::json!([existing.clone()]));
+	});
+	let mut updated = existing.clone();
+	updated["body"] = serde_json::Value::String(request.body.clone());
+	sign_pull(&mut updated, PR_BINDING_SECRET);
+	let patch = server.mock(|when, then| {
+		when.method(Method::PATCH)
+			.path("/repos/acme/actions/pulls/42");
+		then.status(200).json_body(updated);
+	});
+
+	let (number, op, url) = publish_cut_pull(
+		&server,
+		&request,
+		PublishPullRequestOptions {
+			banner_only: true,
+			supersede_pr_number: None,
+		},
+	)
+	.await
+	.unwrap();
+	assert_eq!(number, 42);
+	assert_eq!(op, monochange_core::SourceChangeRequestOperation::Updated);
+	assert_eq!(url, "https://github.com/acme/actions/pull/42");
+	patch.assert();
+
+	// 2. Missing open PR fails with 404.
+	let missing_server = MockServer::start();
+	mock_repository(&missing_server, "main");
+	missing_server.mock(|when, then| {
+		when.method(Method::GET).path("/repos/acme/actions/pulls");
+		then.json_body(serde_json::json!([]));
+	});
+	let missing_err = publish_cut_pull(
+		&missing_server,
+		&request,
+		PublishPullRequestOptions {
+			banner_only: true,
+			supersede_pr_number: None,
+		},
+	)
+	.await
+	.unwrap_err();
+	assert!(
+		matches!(
+			&missing_err,
+			GitHubAppError::Status("update pull request status banner", status, body)
+				if *status == reqwest::StatusCode::NOT_FOUND && body.contains("no open pull request")
+		),
+		"{missing_err}"
+	);
+
+	// 3. GitHub PATCH failure is surfaced.
+	let fail_server = MockServer::start();
+	mock_repository(&fail_server, "main");
+	fail_server.mock(|when, then| {
+		when.method(Method::GET).path("/repos/acme/actions/pulls");
+		then.json_body(serde_json::json!([existing]));
+	});
+	fail_server.mock(|when, then| {
+		when.method(Method::PATCH)
+			.path("/repos/acme/actions/pulls/42");
+		then.status(502).body("bad gateway");
+	});
+	let patch_err = publish_cut_pull(
+		&fail_server,
+		&request,
+		PublishPullRequestOptions {
+			banner_only: true,
+			supersede_pr_number: None,
+		},
+	)
+	.await
+	.unwrap_err();
+	assert!(
+		matches!(
+			&patch_err,
+			GitHubAppError::Status("update pull request status banner", status, _)
+				if *status == reqwest::StatusCode::BAD_GATEWAY
+		),
+		"{patch_err}"
+	);
+}
+
+#[tokio::test]
+async fn cut_base_commit_validation_covers_unchanged_missing_moved_and_ref_write_errors() {
+	let cut_head = "monochange/release/v0.22.0";
+	let cut_base = "release/v0.22.0";
+
+	// 1. Cut base already pointing at base_commit is Unchanged (no cut-base PATCH/POST).
+	let server = MockServer::start();
+	mock_repository(&server, "main");
+	mock_branch(&server, cut_head, None);
+	mock_branch(&server, cut_base, Some(BASE_COMMIT));
+	mock_branch(&server, "main", Some(BASE_COMMIT));
+	mock_commit_writes(&server);
+	let create_head = server.mock(|when, then| {
+		when.method(Method::POST)
+			.path("/repos/acme/actions/git/refs")
+			.json_body(serde_json::json!({
+				"ref": format!("refs/heads/{cut_head}"),
+				"sha": RELEASE_COMMIT,
+			}));
+		then.status(201);
+	});
+	let mut request = release_commit_request(cut_head, Some("main"));
+	request.cut_base_branch = Some(cut_base.to_string());
+	let (sha, verified, _) = create_commit(&server, &request).await.unwrap();
+	assert_eq!(sha, RELEASE_COMMIT);
+	assert!(verified);
+	create_head.assert();
+
+	// 2. Cut base matching base_branch is rejected as InvalidReleaseBranch.
+	let invalid_server = MockServer::start();
+	mock_repository(&invalid_server, "main");
+	let mut invalid_request = release_commit_request(cut_head, Some(cut_base));
+	invalid_request.cut_base_branch = Some(cut_base.to_string());
+	assert!(matches!(
+		create_commit(&invalid_server, &invalid_request).await,
+		Err(GitHubAppError::InvalidReleaseBranch(branch)) if branch == cut_base
+	));
+
+	// 3. Missing base branch returns 404.
+	let missing_base_server = MockServer::start();
+	mock_repository(&missing_base_server, "main");
+	mock_branch(&missing_base_server, cut_head, None);
+	mock_branch(&missing_base_server, "main", None);
+	let missing_err = create_commit(&missing_base_server, &request)
+		.await
+		.unwrap_err();
+	assert!(
+		matches!(
+			&missing_err,
+			GitHubAppError::Status("read base branch ref", status, body)
+				if *status == reqwest::StatusCode::NOT_FOUND && body.contains("does not exist")
+		),
+		"{missing_err}"
+	);
+
+	// 4. Moved base branch without allow_base_ancestor returns BaseMoved.
+	let moved_server = MockServer::start();
+	mock_repository(&moved_server, "main");
+	mock_branch(&moved_server, cut_head, None);
+	mock_branch(&moved_server, "main", Some("moved-main-sha"));
+	let moved_err = create_commit(&moved_server, &request).await.unwrap_err();
+	assert!(
+		matches!(
+			&moved_err,
+			GitHubAppError::BaseMoved(branch, actual, expected)
+				if branch == "main" && actual == "moved-main-sha" && expected == BASE_COMMIT
+		),
+		"{moved_err}"
+	);
+
+	// 5. Cut-base ref creation failure surfaces Status("create cut base branch ref", ...).
+	let ref_fail_server = MockServer::start();
+	mock_repository(&ref_fail_server, "main");
+	mock_branch(&ref_fail_server, cut_head, None);
+	mock_branch(&ref_fail_server, cut_base, None);
+	mock_branch(&ref_fail_server, "main", Some(BASE_COMMIT));
+	mock_commit_writes(&ref_fail_server);
+	ref_fail_server.mock(|when, then| {
+		when.method(Method::POST)
+			.path("/repos/acme/actions/git/refs");
+		then.status(422).body("ref creation failed");
+	});
+	let ref_err = create_commit(&ref_fail_server, &request).await.unwrap_err();
+	assert!(
+		matches!(
+			&ref_err,
+			GitHubAppError::Status("create cut base branch ref", status, _)
+				if *status == reqwest::StatusCode::UNPROCESSABLE_ENTITY
+		),
+		"{ref_err}"
+	);
+
+	// 6. Cut-base ref update failure surfaces Status("update cut base branch ref", ...).
+	let patch_fail_server = MockServer::start();
+	mock_repository(&patch_fail_server, "main");
+	mock_branch(&patch_fail_server, cut_head, None);
+	mock_branch(&patch_fail_server, cut_base, Some("old-cut-base"));
+	mock_branch(&patch_fail_server, "main", Some(BASE_COMMIT));
+	mock_compare(&patch_fail_server, "old-cut-base", BASE_COMMIT, "ahead");
+	mock_commit_writes(&patch_fail_server);
+	patch_fail_server.mock(|when, then| {
+		when.method(Method::PATCH)
+			.path(format!("/repos/acme/actions/git/refs/heads/{cut_base}"));
+		then.status(500).body("ref update failed");
+	});
+	let patch_err = create_commit(&patch_fail_server, &request)
+		.await
+		.unwrap_err();
+	assert!(
+		matches!(
+			&patch_err,
+			GitHubAppError::Status("update cut base branch ref", status, _)
+				if *status == reqwest::StatusCode::INTERNAL_SERVER_ERROR
+		),
+		"{patch_err}"
+	);
+}
+
+#[rstest]
+#[case::read_failed(500, 201, 200, "read superseded pull request")]
+#[case::comment_failed(200, 502, 200, "comment on superseded pull request")]
+#[case::close_failed(200, 201, 503, "close superseded pull request")]
+#[tokio::test]
+async fn supersede_verified_pull_request_reports_github_api_errors(
+	#[case] read_status: u16,
+	#[case] comment_status: u16,
+	#[case] close_status: u16,
+	#[case] expected_op: &str,
+) {
+	let server = MockServer::start();
+	mock_repository(&server, "main");
+	let mut request = release_pull_request();
+	request.head_branch = "monochange/release/v0.23.0".to_string();
+	request.base_branch = "release/v0.23.0".to_string();
+	request.labels.clear();
+	request.auto_merge = false;
+	let new = cut_pull_response(43, &request.head_branch, &request.base_branch);
+	server.mock(|when, then| {
+		when.method(Method::GET).path("/repos/acme/actions/pulls");
+		then.json_body(serde_json::json!([]));
+	});
+	server.mock(|when, then| {
+		when.method(Method::POST).path("/repos/acme/actions/pulls");
+		then.status(201).json_body(new.clone());
+	});
+	let mut signed_new = new;
+	sign_pull(&mut signed_new, PR_BINDING_SECRET);
+	server.mock(|when, then| {
+		when.method(Method::PATCH)
+			.path("/repos/acme/actions/pulls/43");
+		then.json_body(signed_new);
+	});
+	let mut old = cut_pull_response(42, "monochange/release/v0.22.0", "release/v0.22.0");
+	sign_pull(&mut old, PR_BINDING_SECRET);
+	server.mock(|when, then| {
+		when.method(Method::GET)
+			.path("/repos/acme/actions/pulls/42");
+		if read_status == 200 {
+			then.status(200).json_body(old);
+		} else {
+			then.status(read_status).body("read error");
+		}
+	});
+	server.mock(|when, then| {
+		when.method(Method::POST)
+			.path("/repos/acme/actions/issues/42/comments");
+		then.status(comment_status).body("comment error");
+	});
+	server.mock(|when, then| {
+		when.method(Method::PATCH)
+			.path("/repos/acme/actions/pulls/42");
+		then.status(close_status).body("close error");
+	});
+
+	let error = publish_cut_pull(
+		&server,
+		&request,
+		PublishPullRequestOptions {
+			banner_only: false,
+			supersede_pr_number: Some(42),
+		},
+	)
+	.await
+	.unwrap_err();
+	assert!(
+		matches!(&error, GitHubAppError::Status(op, _, _) if *op == expected_op),
+		"expected {expected_op}, got {error}"
+	);
+}

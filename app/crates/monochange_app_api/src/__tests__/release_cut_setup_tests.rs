@@ -352,3 +352,221 @@ async fn open_release_cut_setup_pull_request_falls_back_when_workflows_permissio
 	assert!(!result.workflow_committed);
 	create_pr.assert();
 }
+
+#[tokio::test]
+async fn open_release_cut_setup_pull_request_updates_existing_branch_and_pr() {
+	let server = MockServer::start();
+	let state = test_state(&server).await;
+	mock_installation_token(&server, 90);
+
+	server.mock(|when, then| {
+		when.method(Method::GET).path("/repos/acme/existing");
+		then.status(200)
+			.json_body(serde_json::json!({ "default_branch": "main" }));
+	});
+	server.mock(|when, then| {
+		when.method(Method::GET)
+			.path("/repos/acme/existing/git/ref/heads/main");
+		then.status(200)
+			.json_body(serde_json::json!({ "object": { "sha": "base123" } }));
+	});
+	server.mock(|when, then| {
+		when.method(Method::GET)
+			.path("/repos/acme/existing/contents/monochange.toml");
+		then.status(200)
+			.body("[package.core]\npath = \".\"\ntype = \"cargo\"");
+	});
+	server.mock(|when, then| {
+		when.method(Method::GET)
+			.path("/repos/acme/existing/git/commits/base123");
+		then.status(200)
+			.json_body(serde_json::json!({ "tree": { "sha": "basetree123" } }));
+	});
+	server.mock(|when, then| {
+		when.method(Method::POST)
+			.path("/repos/acme/existing/git/trees");
+		then.status(201)
+			.json_body(serde_json::json!({ "sha": "newtree456" }));
+	});
+	server.mock(|when, then| {
+		when.method(Method::POST)
+			.path("/repos/acme/existing/git/commits");
+		then.status(201)
+			.json_body(serde_json::json!({ "sha": "newcommit789" }));
+	});
+	server.mock(|when, then| {
+		when.method(Method::GET)
+			.path(format!("/repos/acme/existing/git/ref/heads/{SETUP_BRANCH}"));
+		then.status(200)
+			.json_body(serde_json::json!({ "object": { "sha": "oldsetup000" } }));
+	});
+	let update_ref = server.mock(|when, then| {
+		when.method(Method::PATCH)
+			.path(format!(
+				"/repos/acme/existing/git/refs/heads/{SETUP_BRANCH}"
+			))
+			.json_body(serde_json::json!({
+				"sha": "newcommit789",
+				"force": true,
+			}));
+		then.status(200).json_body(serde_json::json!({}));
+	});
+	server.mock(|when, then| {
+		when.method(Method::GET)
+			.path("/repos/acme/existing/pulls")
+			.query_param("state", "open")
+			.query_param("head", format!("acme:{SETUP_BRANCH}"));
+		then.status(200).json_body(serde_json::json!([{
+			"number": 55,
+			"html_url": "https://github.com/acme/existing/pull/55",
+		}]));
+	});
+	let update_pr = server.mock(|when, then| {
+		when.method(Method::PATCH)
+			.path("/repos/acme/existing/pulls/55");
+		then.status(200).json_body(serde_json::json!({
+			"number": 55,
+			"html_url": "https://github.com/acme/existing/pull/55",
+		}));
+	});
+
+	let result = open_release_cut_setup_pull_request(&state, 90, "acme/existing")
+		.await
+		.unwrap();
+	assert_eq!(result.pull_request_number, 55);
+	assert!(!result.created);
+	assert!(result.workflow_committed);
+	update_ref.assert();
+	update_pr.assert();
+}
+
+#[tokio::test]
+async fn open_release_cut_setup_pull_request_enforces_guards_and_surfaces_api_errors() {
+	assert!(!already_uses_release_cuts("[[broken toml"));
+
+	let server = MockServer::start();
+	let mut state = test_state(&server).await;
+
+	// App unavailable.
+	let saved_app = state.github_app.take();
+	assert!(matches!(
+		open_release_cut_setup_pull_request(&state, 91, "acme/repo").await,
+		Err(ReleaseCutSetupError::AppUnavailable)
+	));
+	state.github_app = saved_app;
+
+	// Invalid repository identifiers.
+	for bad in ["noslash", "/repo", "owner/", "a/b/c"] {
+		assert!(
+			matches!(
+				open_release_cut_setup_pull_request(&state, 91, bad).await,
+				Err(ReleaseCutSetupError::InvalidRepository(value)) if value == bad
+			),
+			"expected InvalidRepository for {bad}"
+		);
+	}
+
+	mock_installation_token(&server, 91);
+
+	// Already enabled repository is rejected before touching git refs.
+	server.mock(|when, then| {
+		when.method(Method::GET).path("/repos/acme/already");
+		then.status(200)
+			.json_body(serde_json::json!({ "default_branch": "main" }));
+	});
+	server.mock(|when, then| {
+		when.method(Method::GET)
+			.path("/repos/acme/already/git/ref/heads/main");
+		then.status(200)
+			.json_body(serde_json::json!({ "object": { "sha": "base123" } }));
+	});
+	server.mock(|when, then| {
+		when.method(Method::GET)
+			.path("/repos/acme/already/contents/monochange.toml");
+		then.status(200)
+			.body("[source.pull_requests]\nstrategy = \"cut\"\n");
+	});
+	assert!(matches!(
+		open_release_cut_setup_pull_request(&state, 91, "acme/already").await,
+		Err(ReleaseCutSetupError::AlreadyEnabled(repo)) if repo == "acme/already"
+	));
+
+	// Missing default branch returns 404.
+	server.mock(|when, then| {
+		when.method(Method::GET).path("/repos/acme/nobase");
+		then.status(200)
+			.json_body(serde_json::json!({ "default_branch": "main" }));
+	});
+	server.mock(|when, then| {
+		when.method(Method::GET)
+			.path("/repos/acme/nobase/git/ref/heads/main");
+		then.status(404);
+	});
+	assert!(matches!(
+		open_release_cut_setup_pull_request(&state, 91, "acme/nobase").await,
+		Err(ReleaseCutSetupError::GitHub(GitHubAppError::Status(
+			"read default branch",
+			reqwest::StatusCode::NOT_FOUND,
+			_
+		)))
+	));
+
+	// Non-403 error while committing setup branch is propagated directly without fallback.
+	server.mock(|when, then| {
+		when.method(Method::GET).path("/repos/acme/err500");
+		then.status(200)
+			.json_body(serde_json::json!({ "default_branch": "main" }));
+	});
+	server.mock(|when, then| {
+		when.method(Method::GET)
+			.path("/repos/acme/err500/git/ref/heads/main");
+		then.status(200)
+			.json_body(serde_json::json!({ "object": { "sha": "base123" } }));
+	});
+	server.mock(|when, then| {
+		when.method(Method::GET)
+			.path("/repos/acme/err500/contents/monochange.toml");
+		then.status(404);
+	});
+	server.mock(|when, then| {
+		when.method(Method::GET)
+			.path("/repos/acme/err500/git/commits/base123");
+		then.status(500).body("commit lookup failed");
+	});
+	assert!(matches!(
+		open_release_cut_setup_pull_request(&state, 91, "acme/err500").await,
+		Err(ReleaseCutSetupError::GitHub(GitHubAppError::Status(
+			"read base commit",
+			reqwest::StatusCode::INTERNAL_SERVER_ERROR,
+			_
+		)))
+	));
+
+	// Recent PR backfill ignores monochange/* branches, unmerged PRs, and bad timestamps.
+	let now = 1_760_000_000_i64;
+	let valid_ts = chrono::DateTime::from_timestamp(now - 100, 0)
+		.unwrap()
+		.to_rfc3339();
+	server.mock(|when, then| {
+		when.method(Method::GET).path("/repos/acme/filter");
+		then.status(200)
+			.json_body(serde_json::json!({ "default_branch": "main" }));
+	});
+	server.mock(|when, then| {
+		when.method(Method::GET)
+			.path("/repos/acme/filter/pulls")
+			.query_param("state", "closed")
+			.query_param("base", "main");
+		then.status(200).json_body(serde_json::json!([
+			{ "number": 1, "html_url": "https://example.com/1", "merged_at": valid_ts, "head": { "ref": "monochange/release/v1.0.0" } },
+			{ "number": 2, "html_url": "https://example.com/2", "merged_at": null, "head": { "ref": "feat/unmerged" } },
+			{ "number": 3, "html_url": "https://example.com/3", "merged_at": "not-a-timestamp", "head": { "ref": "feat/bad-ts" } },
+			{ "number": 4, "html_url": "https://example.com/4", "merged_at": valid_ts, "head": { "ref": "feat/real" } }
+		]));
+	});
+	assert!(
+		detect_repository_release_cut_suggestion(&state, 599, 91, "acme/filter", now)
+			.await
+			.is_none()
+	);
+}

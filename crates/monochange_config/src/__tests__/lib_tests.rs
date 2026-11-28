@@ -4046,6 +4046,37 @@ repo = "demo"
 strategy = "cut"
 base = "main"
 
+[source.pull_requests.cut]
+branch_template = "main"
+"#,
+			"branch_template must not equal",
+		),
+		(
+			r#"[source]
+provider = "github"
+owner = "acme"
+repo = "demo"
+
+[source.pull_requests]
+strategy = "cut"
+base = "main"
+
+[source.pull_requests.sync]
+mode = "semantic_pr"
+branch = "   "
+"#,
+			"[source.pull_requests.sync].branch must not be empty",
+		),
+		(
+			r#"[source]
+provider = "github"
+owner = "acme"
+repo = "demo"
+
+[source.pull_requests]
+strategy = "cut"
+base = "main"
+
 [source.pull_requests.sync]
 mode = "semantic_pr"
 branch = "main"
@@ -4053,10 +4084,56 @@ branch = "main"
 			"must not equal",
 		),
 		(
+			r#"[source]
+provider = "github"
+owner = "acme"
+repo = "demo"
+
+[source.pull_requests]
+strategy = "cut"
+base = "main"
+
+[source.pull_requests.sync]
+mode = "semantic_pr"
+title = "   "
+"#,
+			"[source.pull_requests.sync].title must not be empty",
+		),
+		(
+			r#"[source]
+provider = "github"
+owner = "acme"
+repo = "demo"
+
+[source.pull_requests]
+strategy = "cut"
+base = "main"
+
+[source.pull_requests.sync]
+mode = "semantic_pr"
+labels = ["sync", "  "]
+"#,
+			"[source.pull_requests.sync].labels must not include empty values",
+		),
+		(
 			r#"[cli.sync]
 steps = [{ type = "OpenSyncRequest" }]
 "#,
 			"OpenSyncRequest",
+		),
+		(
+			r#"[source]
+provider = "github"
+owner = "acme"
+repo = "demo"
+
+[source.pull_requests]
+enabled = false
+
+[cli.sync]
+steps = [{ type = "OpenSyncRequest" }]
+"#,
+			"`[source.pull_requests].enabled` is false",
 		),
 	];
 

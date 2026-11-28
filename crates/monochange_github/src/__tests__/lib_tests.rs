@@ -5279,6 +5279,91 @@ async fn lookup_latest_green_commit_picks_newest_green_and_handles_no_checks_or_
 	.await
 	.unwrap_or_else(|error| panic!("lookup latest green: {error}"));
 	assert_eq!(found.as_deref(), Some("older-green"));
+
+	// Empty commit list falls back to None.
+	let empty_server = MockServer::start();
+	let mut empty_source = monochange_source();
+	empty_source.api_url = Some(empty_server.base_url());
+	empty_server.mock(|when, then| {
+		when.method(GET)
+			.path("/repos/ifiokjr/monochange/commits")
+			.query_param("sha", "main");
+		then.status(200).json_body(json!([]));
+	});
+	let empty_found = temp_env::async_with_vars(
+		[("GITHUB_TOKEN", Some("test-token"))],
+		lookup_latest_green_commit(&empty_source, "main"),
+	)
+	.await
+	.unwrap_or_else(|error| panic!("lookup empty commits: {error}"));
+	assert_eq!(empty_found, None);
+
+	// Commits with zero statuses and zero check runs fall back to None.
+	let unchecked_server = MockServer::start();
+	let mut unchecked_source = monochange_source();
+	unchecked_source.api_url = Some(unchecked_server.base_url());
+	unchecked_server.mock(|when, then| {
+		when.method(GET)
+			.path("/repos/ifiokjr/monochange/commits")
+			.query_param("sha", "main");
+		then.status(200).json_body(json!([{ "sha": "no-ci" }]));
+	});
+	unchecked_server.mock(|when, then| {
+		when.method(GET)
+			.path("/repos/ifiokjr/monochange/commits/no-ci/status");
+		then.status(200)
+			.json_body(json!({ "state": "pending", "total_count": 0 }));
+	});
+	unchecked_server.mock(|when, then| {
+		when.method(GET)
+			.path("/repos/ifiokjr/monochange/commits/no-ci/check-runs");
+		then.status(200)
+			.json_body(json!({ "total_count": 0, "check_runs": [] }));
+	});
+	let unchecked_found = temp_env::async_with_vars(
+		[("GITHUB_TOKEN", Some("test-token"))],
+		lookup_latest_green_commit(&unchecked_source, "main"),
+	)
+	.await
+	.unwrap_or_else(|error| panic!("lookup unchecked commits: {error}"));
+	assert_eq!(unchecked_found, None);
+
+	// When checks exist on commits and none are green, return an actionable error.
+	let failing_server = MockServer::start();
+	let mut failing_source = monochange_source();
+	failing_source.api_url = Some(failing_server.base_url());
+	failing_server.mock(|when, then| {
+		when.method(GET)
+			.path("/repos/ifiokjr/monochange/commits")
+			.query_param("sha", "main");
+		then.status(200).json_body(json!([{ "sha": "red-commit" }]));
+	});
+	failing_server.mock(|when, then| {
+		when.method(GET)
+			.path("/repos/ifiokjr/monochange/commits/red-commit/status");
+		then.status(200)
+			.json_body(json!({ "state": "failure", "total_count": 1 }));
+	});
+	failing_server.mock(|when, then| {
+		when.method(GET)
+			.path("/repos/ifiokjr/monochange/commits/red-commit/check-runs");
+		then.status(200).json_body(json!({
+			"total_count": 1,
+			"check_runs": [{ "status": "completed", "conclusion": "failure" }]
+		}));
+	});
+	let failing_error = temp_env::async_with_vars(
+		[("GITHUB_TOKEN", Some("test-token"))],
+		lookup_latest_green_commit(&failing_source, "main"),
+	)
+	.await
+	.expect_err("all failing commits should return an error");
+	assert!(
+		failing_error
+			.to_string()
+			.contains("no green commit found among the last 1 commits on `main`"),
+		"unexpected error: {failing_error}"
+	);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -5337,6 +5422,12 @@ async fn cut_pull_request_helpers_discover_patch_supersede_and_delete_branch() {
 		then.status(404)
 			.json_body(json!({ "message": "Not Found" }));
 	});
+	let delete_forbidden = server.mock(|when, then| {
+		when.method(httpmock::Method::DELETE)
+			.path("/repos/ifiokjr/monochange/git/refs/heads/release/protected");
+		then.status(403)
+			.json_body(json!({ "message": "Protected branch" }));
+	});
 
 	temp_env::async_with_vars([("GITHUB_TOKEN", Some("test-token"))], async {
 		let active = find_active_cut_pull_request(&source, "monochange/release")
@@ -5346,6 +5437,11 @@ async fn cut_pull_request_helpers_discover_patch_supersede_and_delete_branch() {
 		assert_eq!(active.number, 11);
 		assert_eq!(active.head_branch, "monochange/release/v1.0.0");
 		assert_eq!(active.base_branch, "release/v1.0.0");
+
+		let none_active = find_active_cut_pull_request(&source, "other/prefix")
+			.await
+			.unwrap_or_else(|error| panic!("find non-matching active: {error}"));
+		assert!(none_active.is_none());
 
 		let updated = update_pull_request_body(
 			&source,
@@ -5376,6 +5472,13 @@ async fn cut_pull_request_helpers_discover_patch_supersede_and_delete_branch() {
 				.await
 				.unwrap_or_else(|error| panic!("delete missing: {error}"))
 		);
+		let delete_err = delete_branch_ref(&source, "release/protected")
+			.await
+			.expect_err("403 delete should fail");
+		assert!(
+			delete_err.to_string().contains("403"),
+			"unexpected delete error: {delete_err}"
+		);
 	})
 	.await;
 
@@ -5384,4 +5487,5 @@ async fn cut_pull_request_helpers_discover_patch_supersede_and_delete_branch() {
 	close_old.assert();
 	delete_ref.assert();
 	delete_missing.assert();
+	delete_forbidden.assert();
 }
