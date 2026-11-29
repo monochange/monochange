@@ -3,7 +3,7 @@
 	"kind": "cli-surface",
 	"tool": {
 		"name": "monochange",
-		"version": "0.22.0"
+		"version": "0.22.1"
 	},
 	"provenance": {
 		"extractor": "clap",
@@ -1246,6 +1246,38 @@
 					"path": [
 						"step",
 						"retarget-release"
+					],
+					"hidden": false,
+					"max_bump": "major",
+					"parser": {
+						"flags_are_posix_noncompliant": false,
+						"options_must_precede_arguments": false,
+						"option_arg_separators": [
+							" ",
+							"="
+						]
+					}
+				},
+				{
+					"path": [
+						"step",
+						"sync-release"
+					],
+					"hidden": false,
+					"max_bump": "major",
+					"parser": {
+						"flags_are_posix_noncompliant": false,
+						"options_must_precede_arguments": false,
+						"option_arg_separators": [
+							" ",
+							"="
+						]
+					}
+				},
+				{
+					"path": [
+						"step",
+						"open-sync-request"
 					],
 					"hidden": false,
 					"max_bump": "major",

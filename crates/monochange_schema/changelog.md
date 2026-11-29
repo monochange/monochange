@@ -4,6 +4,36 @@ All notable changes to this project will be documented in this file.
 
 This changelog is managed by [monochange](https://github.com/monochange/monochange).
 
+## monochange_schema [0.11.0](https://github.com/monochange/monochange/releases/tag/monochange_schema/v0.11.0) (2026-11-28)
+
+### 💥 Breaking Change
+
+#### Add frozen release cut and sync configuration and wire types
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #924](https://github.com/monochange/monochange/pull/924)
+
+> **Breaking change:** Rust callers constructing complete struct literals for `WorkspaceDefaults`, `ProviderMergeRequestSettings`, `ReleaseRecord`, `HostedCommitRequest`, or `HostedReleaseRequest` must initialize the new optional release-cut and sync fields (or use `..Default::default()`). Existing TOML configurations need no changes.
+
+Adds `ReleasePullRequestStrategy`, `CutPullRequestSettings`, `CutTrigger`, `CutSourceCommit`, `CutBranchRetention`, `SyncPullRequestSettings`, `SyncMode`, `ActiveCutPullRequest`, and the `CliStepDefinition::SyncRelease` and `CliStepDefinition::OpenSyncRequest` step definitions.
+
+Release records gain optional `cut_base_commit` and `synced_from_commit` fields. The release-record and config schema contracts advance from `0.10` to `0.11` with a no-op migration edge from `0.10` (both fields are optional and omitted when absent); published `v0.10` schema assets stay frozen.
+
+Rust callers constructing settings can update struct literals with `..Default::default()`:
+
+```rust
+use monochange_core::{
+    CutPullRequestSettings, ProviderMergeRequestSettings, ReleasePullRequestStrategy,
+    SyncPullRequestSettings,
+};
+
+let settings = ProviderMergeRequestSettings {
+    strategy: ReleasePullRequestStrategy::Cut,
+    cut: CutPullRequestSettings::default(),
+    sync: SyncPullRequestSettings::default(),
+    ..Default::default()
+};
+```
+
 ## monochange_schema [0.10.4](https://github.com/monochange/monochange/releases/tag/monochange_schema/v0.10.4) (2026-11-25)
 
 ### 🐛 Fixed

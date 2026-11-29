@@ -4,6 +4,35 @@ All notable changes to this project will be documented in this file.
 
 This changelog is managed by [monochange](https://github.com/monochange/monochange).
 
+## [0.23.0](https://github.com/monochange/monochange/releases/tag/v0.23.0) (2026-11-28)
+
+### 🚀 Feature
+
+#### Add sticky frozen release cuts and non-blocking post-release sync
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #924](https://github.com/monochange/monochange/pull/924)
+
+High-velocity repositories where `main` advances faster than CI run times can now set `[source.pull_requests].strategy = "cut"` to cut a frozen release branch (`release/<cut_id>`) from a green commit on `main`, keep the Cut PR undisturbed while updating an idempotent status banner on subsequent pushes to `main`, and explicitly re-cut on demand with `--refresh` or `/refresh`.
+
+Adds workspace-wide `[defaults].version_source` (`"manifest"` or `"tag"`), tag- and record-aware release planning (skipping changesets consumed by unsynced published tags and carrying forward rendered changelog entries chronologically), and the `SyncRelease` and `OpenSyncRequest` CLI steps supporting `semantic_pr`, `bookkeeping_only`, `merge_pr` (two-parent bridge commits without raw merge conflicts), and `none` sync modes.
+
+```toml
+[source.releases]
+branches = ["release/*"]
+
+[source.pull_requests]
+strategy = "cut"
+base = "main"
+
+[source.pull_requests.cut]
+branch_template = "release/{{ cut_id }}"
+trigger = "sticky"
+source_commit = "latest_green"
+
+[source.pull_requests.sync]
+mode = "semantic_pr"
+```
+
 ## [0.22.1](https://github.com/monochange/monochange/releases/tag/v0.22.1) (2026-11-27)
 
 ### Changed
