@@ -366,7 +366,7 @@ jobs:
         shell: bash -e {0}
 
       - name: check publish readiness
-        uses: monochange/actions@ccd95cf2e01389dfd19a8d59c8c09edaaf0cc5ef # v0.12.3
+        uses: monochange/actions@447e7c81cc9c86724eebc9f4cee128f0b66ccda7 # v0.12.4
         env:
           CARGO_REGISTRY_TOKEN: ${{ steps.crates-oidc.outputs.token }}
         with:
@@ -392,7 +392,7 @@ jobs:
           cache: false
 
       - name: publish packages
-        uses: monochange/actions@ccd95cf2e01389dfd19a8d59c8c09edaaf0cc5ef # v0.12.3
+        uses: monochange/actions@447e7c81cc9c86724eebc9f4cee128f0b66ccda7 # v0.12.4
         env:
           CARGO_REGISTRY_TOKEN: ${{ steps.crates-oidc.outputs.token }}
         with:
