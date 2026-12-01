@@ -207,11 +207,7 @@ fn resolve_prior_decision(
 	}
 
 	if let Some(prior) = prior_record {
-		let forced_failure = prior.unconditional
-			&& !context.graph_would_run
-			&& context.input.conclusion == FAILURE_CONCLUSION;
-
-		if forced_failure {
+		if !prior.would_run && context.input.conclusion == FAILURE_CONCLUSION {
 			return SKIP_DECISION.to_string();
 		}
 

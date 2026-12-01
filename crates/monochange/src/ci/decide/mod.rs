@@ -117,6 +117,7 @@ struct PreparedJob {
 /// Provider verdict for a single job.
 struct JobOutcome {
 	run: bool,
+	would_run: bool,
 	reason: String,
 	provider: String,
 	model: String,
@@ -472,9 +473,12 @@ async fn run_provider_phase(
 		ModelSource::Provider(provider) => provider,
 	};
 
-	let needs_provider = prepared.iter().any(|job| {
-		job.run_everything_reasons.is_empty() && !job.always && job.learned_rule_reasons.is_empty()
-	});
+	// Consult the configured model even under rule 1 (run-everything) so
+	// rules 2–6 can compute an accurate `would_run` verdict for `ci verify`.
+	// Provider failures produce `ModelVerdict::None` and never fail the gate.
+	let needs_provider = prepared
+		.iter()
+		.any(|job| !job.always && job.learned_rule_reasons.is_empty());
 
 	if !needs_provider {
 		return ProviderPhase::Off;
@@ -726,6 +730,7 @@ fn build_job_record(
 		job: job.id.clone(),
 		decision: decision_label(outcome.run).to_string(),
 		run: outcome.run,
+		would_run: outcome.would_run,
 		unconditional,
 		provider: outcome.provider,
 		model: outcome.model,
@@ -753,34 +758,28 @@ fn format_graph_part(graph: &GraphVerdict) -> String {
 	format!("graph: {verdict} ({})", graph.reason)
 }
 
-/// Resolve the final run/reason/provider/model for a job applying rules 1–5 in order.
-fn resolve_job_outcome(
+/// Verdict from rules 2–6 (ignoring rule 1, run-everything).
+struct NonRunEverythingOutcome {
+	would_run: bool,
+	detail: String,
+	provider: String,
+	model: String,
+}
+
+/// Evaluate rules 2–6 for one job (rule 6 is already baked into `job.graph`).
+fn resolve_rules_two_to_six(
 	job: &PreparedJob,
 	input: &DecideInput,
 	phase: &ProviderPhase,
-) -> JobOutcome {
-	let prefix = format!("default {}, rigor {}", job.default, job.rigor);
+) -> NonRunEverythingOutcome {
 	let graph_part = format_graph_part(&job.graph);
-
-	// Rule 1: Run-everything context runs every job regardless of D.
-	if !job.run_everything_reasons.is_empty() {
-		return JobOutcome {
-			run: true,
-			reason: format!(
-				"{prefix}: run-everything ({}); model: none (bypassed by run-everything); {graph_part}",
-				job.run_everything_reasons.join("; ")
-			),
-			provider: input.model_source.provider_label().to_string(),
-			model: configured_model(input),
-		};
-	}
 
 	// Rule 2: `always = true` runs the job.
 	if job.always {
-		return JobOutcome {
-			run: true,
-			reason: format!(
-				"{prefix}: `always = true` in `[ci.jobs]`; model: none (bypassed by always); {graph_part}"
+		return NonRunEverythingOutcome {
+			would_run: true,
+			detail: format!(
+				"`always = true` in `[ci.jobs]`; model: none (bypassed by always); {graph_part}"
 			),
 			provider: input.model_source.provider_label().to_string(),
 			model: configured_model(input),
@@ -789,10 +788,10 @@ fn resolve_job_outcome(
 
 	// Rule 3: A learned rule matches -> run.
 	if !job.learned_rule_reasons.is_empty() {
-		return JobOutcome {
-			run: true,
-			reason: format!(
-				"{prefix}: learned rule ({}); model: none (bypassed by learned rule); {graph_part}",
+		return NonRunEverythingOutcome {
+			would_run: true,
+			detail: format!(
+				"learned rule ({}); model: none (bypassed by learned rule); {graph_part}",
 				job.learned_rule_reasons.join("; ")
 			),
 			provider: input.model_source.provider_label().to_string(),
@@ -801,7 +800,24 @@ fn resolve_job_outcome(
 	}
 
 	// Rules 4 & 5: combine D, R, M, and G.
-	let (model_verdict, model_part, provider, model) = match phase {
+	let (model_verdict, model_part, provider, model) = extract_model_verdict(job, input, phase);
+	let would_run = evaluate_decision_rule(job.default, job.rigor, model_verdict, job.graph.run);
+
+	NonRunEverythingOutcome {
+		would_run,
+		detail: format!("{model_part}; {graph_part}"),
+		provider,
+		model,
+	}
+}
+
+/// Extract one job's model verdict, formatted reason fragment, and provider labels.
+fn extract_model_verdict(
+	job: &PreparedJob,
+	input: &DecideInput,
+	phase: &ProviderPhase,
+) -> (ModelVerdict, String, String, String) {
+	match phase {
 		ProviderPhase::Off => {
 			(
 				ModelVerdict::None,
@@ -856,15 +872,41 @@ fn resolve_job_outcome(
 				}
 			}
 		}
-	};
+	}
+}
 
-	let run = evaluate_decision_rule(job.default, job.rigor, model_verdict, job.graph.run);
+/// Resolve the final `run`, `would_run`, `reason`, `provider`, and `model` for a job applying rules 1–6.
+fn resolve_job_outcome(
+	job: &PreparedJob,
+	input: &DecideInput,
+	phase: &ProviderPhase,
+) -> JobOutcome {
+	let prefix = format!("default {}, rigor {}", job.default, job.rigor);
+	let base = resolve_rules_two_to_six(job, input, phase);
+
+	// Rule 1: Run-everything context runs every job regardless of D, while
+	// preserving `would_run` from rules 2–6 so `ci verify` can learn misses.
+	if !job.run_everything_reasons.is_empty() {
+		return JobOutcome {
+			run: true,
+			would_run: base.would_run,
+			reason: format!(
+				"{prefix}: run-everything ({}); would_run={} ({})",
+				job.run_everything_reasons.join("; "),
+				base.would_run,
+				base.detail
+			),
+			provider: base.provider,
+			model: base.model,
+		};
+	}
 
 	JobOutcome {
-		run,
-		reason: format!("{prefix}: {model_part}; {graph_part}"),
-		provider,
-		model,
+		run: base.would_run,
+		would_run: base.would_run,
+		reason: format!("{prefix}: {}", base.detail),
+		provider: base.provider,
+		model: base.model,
 	}
 }
 

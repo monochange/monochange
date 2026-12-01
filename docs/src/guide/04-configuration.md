@@ -1525,6 +1525,23 @@ Keys: `name` (required; globs allowed but must keep the all-features form), `fea
 
 Resolution mirrors cargo: optional dependencies count only when the selection activates them, `dep:name`, `name/feat`, and `name?/feat` feature syntax is expanded transitively, features reaching a crate through different paths are unioned, the root's normal, build, and dev edges all count (the job compiles the root's tests) while transitive dependencies contribute only normal and build edges, and target-specific edges are kept. A feature name the package does not define falls back to all-features for that root with a warning in the decision reason — unknown must mean run, never skip.
 
+### Run everything (`[ci.run_everything]`)
+
+`[ci.run_everything]` defines contexts where rule 1 forces **every** job to run, including `default = "skip"` jobs, and sets the `run-all` GitHub output to `true`:
+
+- `events`: workflow event names (default `["schedule", "workflow_dispatch"]`)
+- `branches`: branch names or full refs, with globs (default `["release/*", "monochange/release/*", "refs/tags/v*"]`)
+- `paths`: file globs whose changes force a full run (default `["Cargo.lock", "rust-toolchain.toml", ".github/workflows/**"]`)
+- `after_skips_on_main`: consecutive skips on `main` before forcing a full run (default `5`)
+- commit messages containing `[ci:full]` / `[full ci]`, PR labels carrying an unconditional marker, or passing `--unconditional`
+
+Every decision record (both `monochange ci decide --format json` and the `.monochange/ci-memory.json` ledger returned by `monochange ci history`) also records `would_run`: the verdict from rules 2–6, ignoring rule 1.
+
+- When rule 1 does not apply, `would_run == run`.
+- When rule 1 applies, `run` is `true` while `would_run` captures what rules 2–6 would have decided. If a model is configured, `monochange ci decide` still consults it to compute `would_run`; a model failure falls back to `M = none` and never fails the gate or changes `run`.
+- `monochange ci verify` checks `would_run` (not `run`) to detect false negatives. A repository that runs every job on `main` (for example via `[ci.run_everything] branches = ["main"]`) still closes the learning loop: if a job fails on `main` while `would_run` was `false`, `ci verify` classifies it as a false negative and adds a learned override rule for future pull requests.
+- The `decisions` GitHub Actions output is unchanged and always reflects `run`.
+
 ### Decision semantics
 
 `monochange ci decide` evaluates each job in this order (`G` = workspace graph verdict, `M` = model verdict `run | skip | none`, `D` = effective default, `R` = effective rigor):
@@ -1547,7 +1564,7 @@ The deterministic graph verdict `G` runs a job when a changed file is owned by a
 
 - `model = "off"` (the default) uses only the deterministic workspace dependency graph (`M = none`).
 - `model = "account"` is reserved for `monochange.dev` account-managed models; this CLI version parses it and treats `M` as `none` with the reason `model = "account" needs monochange.dev (not yet supported by this CLI version)`.
-- `[ci.model]` configures an external provider (`opencode-go`, `openrouter`, `cloudflare`, `jev`, or `openai-compatible`) with optional `name`, `api_key_env`, and `url`. External providers receive **one** request per `decide` run covering every job (including each job's `default`, `rigor`, graph verdict, and reason) and reply with `{"<job>": {"run": bool, "reason": string}}`. Provider errors or omitted jobs produce `M = none`.
+- `[ci.model]` configures an external provider (`opencode-go`, `openrouter`, `cloudflare`, `jev`, or `openai-compatible`) with optional `name`, `api_key_env`, and `url`. The `opencode-go` preset defaults to `https://opencode.ai/zen/go/v1/chat/completions`. External providers receive **one** request per `decide` run covering every job (including each job's `default`, `rigor`, graph verdict, and reason) and reply with `{"<job>": {"run": bool, "reason": string}}`. Provider errors or omitted jobs produce `M = none`.
 
 ### GitHub Actions outputs
 

@@ -1849,6 +1849,10 @@ fn assert_provider_endpoint_resolution() {
 		provider::resolve_chat_endpoint(CiDecisionProvider::OpencodeGo, &with_key).unwrap();
 
 	assert_eq!(opencode.url, DEFAULT_OPENCODE_GO_API_URL);
+	assert_eq!(
+		opencode.url,
+		"https://opencode.ai/zen/go/v1/chat/completions"
+	);
 	assert_eq!(opencode.api_key, "key");
 	assert_eq!(opencode.default_model, DEFAULT_OPENCODE_GO_MODEL);
 
@@ -2914,5 +2918,769 @@ packages = ["facade"]
 			"!cancelled() && needs.gate.result == 'success' && fromJSON(needs.gate.outputs.decisions)['ios']"
 		),
 		"missing expected expression for D=skip job: {error}"
+	);
+}
+
+#[test]
+fn would_run_matches_rules_two_to_six_under_every_run_everything_trigger() {
+	let repo = tempdir().unwrap();
+
+	init_git_repo_with_origin(
+		repo.path(),
+		"https://github.com/acme/would-run-triggers.git",
+	);
+	write_ci_workspace(
+		repo.path(),
+		r#"
+[ci]
+default = "run"
+rigor = "balanced"
+model = "off"
+
+[ci.run_everything]
+events = ["schedule", "workflow_dispatch"]
+branches = ["main", "release/*", "refs/tags/v*"]
+paths = ["Cargo.lock"]
+after_skips_on_main = 1
+
+[ci.jobs.always-job]
+always = true
+
+[ci.jobs.app-tests]
+packages = ["app"]
+
+[ci.jobs.ios]
+default = "skip"
+rigor = "balanced"
+packages = ["app"]
+"#,
+	);
+
+	let job_record = |report: &CiDecideReport, id: &str| {
+		report
+			.jobs
+			.iter()
+			.find(|record| record.job == id)
+			.unwrap_or_else(|| panic!("missing job `{id}` in report"))
+			.clone()
+	};
+
+	// Non-rule-1 run: `would_run` must equal `run` for every job.
+	let normal: CiDecideReport = serde_json::from_str(
+		&run_mc(
+			repo.path(),
+			&[
+				"ci",
+				"decide",
+				"--branch",
+				"feat/docs",
+				"--changed-files",
+				"docs/readme.md",
+				"--format",
+				"json",
+			],
+		)
+		.unwrap(),
+	)
+	.unwrap();
+
+	for record in &normal.jobs {
+		assert_eq!(record.would_run, record.run, "job `{}`", record.job);
+	}
+	assert!(job_record(&normal, "always-job").would_run);
+	assert!(!job_record(&normal, "app-tests").would_run);
+	assert!(!job_record(&normal, "ios").would_run);
+
+	// Rule 1 triggers on an ignored docs-only change:
+	// `always-job` has would_run=true (rule 2), `app-tests` and `ios` have would_run=false.
+	let docs_triggers: &[(&str, &[&str])] = &[
+		(
+			"flag",
+			&[
+				"ci",
+				"decide",
+				"--branch",
+				"feat/docs",
+				"--unconditional",
+				"--changed-files",
+				"docs/readme.md",
+				"--format",
+				"json",
+			],
+		),
+		(
+			"event",
+			&[
+				"ci",
+				"decide",
+				"--branch",
+				"feat/docs",
+				"--event",
+				"schedule",
+				"--changed-files",
+				"docs/readme.md",
+				"--format",
+				"json",
+			],
+		),
+		(
+			"branch",
+			&[
+				"ci",
+				"decide",
+				"--branch",
+				"main",
+				"--changed-files",
+				"docs/readme.md",
+				"--format",
+				"json",
+			],
+		),
+		(
+			"ref",
+			&[
+				"ci",
+				"decide",
+				"--ref",
+				"refs/tags/v1.0.0",
+				"--changed-files",
+				"docs/readme.md",
+				"--format",
+				"json",
+			],
+		),
+		(
+			"commit-message",
+			&[
+				"ci",
+				"decide",
+				"--branch",
+				"feat/docs",
+				"--commit-message",
+				"chore: [ci:full]",
+				"--changed-files",
+				"docs/readme.md",
+				"--format",
+				"json",
+			],
+		),
+		(
+			"label",
+			&[
+				"ci",
+				"decide",
+				"--branch",
+				"feat/docs",
+				"--label",
+				"[ci:full]",
+				"--changed-files",
+				"docs/readme.md",
+				"--format",
+				"json",
+			],
+		),
+	];
+
+	for (name, args) in docs_triggers {
+		let report: CiDecideReport =
+			serde_json::from_str(&run_mc(repo.path(), args).unwrap()).unwrap();
+		assert!(report.unconditional, "trigger `{name}` should be rule 1");
+
+		let always_job = job_record(&report, "always-job");
+		assert!(always_job.run, "{name}: always-job run");
+		assert!(always_job.would_run, "{name}: always-job would_run");
+
+		let app_tests = job_record(&report, "app-tests");
+		assert!(app_tests.run, "{name}: app-tests run");
+		assert!(!app_tests.would_run, "{name}: app-tests would_run");
+
+		let ios = job_record(&report, "ios");
+		assert!(ios.run, "{name}: ios run");
+		assert!(!ios.would_run, "{name}: ios would_run");
+	}
+
+	// Rule 1 via `paths` (`Cargo.lock`):
+	// - alone, `Cargo.lock` is handled by rule 1 so G=false for `app-tests` and `ios`.
+	let paths_only: CiDecideReport = serde_json::from_str(
+		&run_mc(
+			repo.path(),
+			&[
+				"ci",
+				"decide",
+				"--branch",
+				"feat/lock",
+				"--changed-files",
+				"Cargo.lock",
+				"--format",
+				"json",
+			],
+		)
+		.unwrap(),
+	)
+	.unwrap();
+	assert!(paths_only.unconditional);
+	assert!(job_record(&paths_only, "always-job").would_run);
+	assert!(job_record(&paths_only, "app-tests").run);
+	assert!(!job_record(&paths_only, "app-tests").would_run);
+	assert!(job_record(&paths_only, "ios").run);
+	assert!(!job_record(&paths_only, "ios").would_run);
+
+	// - alongside a real `app` change, `app-tests` (D=run) has would_run=true,
+	//   while `ios` (D=skip, R=balanced, M=none) keeps would_run=false and run=true.
+	let paths_with_code: CiDecideReport = serde_json::from_str(
+		&run_mc(
+			repo.path(),
+			&[
+				"ci",
+				"decide",
+				"--branch",
+				"feat/lock",
+				"--changed-files",
+				"Cargo.lock,crates/app/src/lib.rs",
+				"--format",
+				"json",
+			],
+		)
+		.unwrap(),
+	)
+	.unwrap();
+	assert!(paths_with_code.unconditional);
+	assert!(job_record(&paths_with_code, "always-job").would_run);
+	assert!(job_record(&paths_with_code, "app-tests").would_run);
+	assert!(job_record(&paths_with_code, "ios").run);
+	assert!(!job_record(&paths_with_code, "ios").would_run);
+
+	// GitHub outputs `decisions` must remain `run` (unchanged), not `would_run`.
+	let gh_out = run_mc(
+		repo.path(),
+		&[
+			"ci",
+			"decide",
+			"--branch",
+			"main",
+			"--changed-files",
+			"docs/readme.md",
+			"--format",
+			"github-outputs",
+		],
+	)
+	.unwrap();
+	assert!(
+		gh_out.contains(r#"decisions={"always-job":true,"app-tests":true,"ios":true}"#),
+		"expected `decisions` to reflect `run`, got: {gh_out}"
+	);
+	assert!(
+		gh_out.contains("run-all=true"),
+		"expected `run-all=true`, got: {gh_out}"
+	);
+
+	// Rule 1 via `after_skips_on_main`: use a workspace where `main` is not in
+	// `[ci.run_everything].branches`, skip once on main, then trip on the second run.
+	let skip_repo = tempdir().unwrap();
+	init_git_repo_with_origin(skip_repo.path(), "https://github.com/acme/skip-limit.git");
+	write_ci_workspace(
+		skip_repo.path(),
+		r#"
+[ci]
+model = "off"
+
+[ci.run_everything]
+branches = ["release/*"]
+after_skips_on_main = 1
+
+[ci.jobs.app-tests]
+packages = ["app"]
+"#,
+	);
+
+	let first_main: CiDecideReport = serde_json::from_str(
+		&run_mc(
+			skip_repo.path(),
+			&[
+				"ci",
+				"decide",
+				"--branch",
+				"main",
+				"--changed-files",
+				"docs/readme.md",
+				"--format",
+				"json",
+			],
+		)
+		.unwrap(),
+	)
+	.unwrap();
+	assert!(!first_main.jobs[0].run);
+	assert!(!first_main.jobs[0].would_run);
+
+	let second_main: CiDecideReport = serde_json::from_str(
+		&run_mc(
+			skip_repo.path(),
+			&[
+				"ci",
+				"decide",
+				"--branch",
+				"main",
+				"--changed-files",
+				"docs/readme.md",
+				"--format",
+				"json",
+			],
+		)
+		.unwrap(),
+	)
+	.unwrap();
+	assert!(second_main.unconditional);
+	assert!(second_main.jobs[0].run);
+	assert!(!second_main.jobs[0].would_run);
+}
+
+#[test]
+fn would_run_consults_configured_model_under_rule_one_and_tolerates_model_failure() {
+	let server = MockServer::start();
+	let ok_mock = server.mock(|when, then| {
+		when.method(POST).path("/ok");
+		then.status(HTTP_OK).json_body(json!({
+			"choices": [{
+				"message": {
+					"content": "{\"ios\":{\"run\":false,\"reason\":\"docs only\"},\"android\":{\"run\":true,\"reason\":\"needs check\"}}"
+				}
+			}]
+		}));
+	});
+	let fail_mock = server.mock(|when, then| {
+		when.method(POST).path("/fail");
+		then.status(500).body("upstream error");
+	});
+
+	let repo = tempdir().unwrap();
+	init_git_repo_with_origin(repo.path(), "https://github.com/acme/rule1-model.git");
+	write_ci_workspace(
+		repo.path(),
+		&format!(
+			r#"
+[ci]
+default = "run"
+rigor = "balanced"
+
+[ci.model]
+provider = "openrouter"
+name = "deepseek/deepseek-v4.1-flash"
+api_key_env = "TEST_RULE1_MODEL_KEY"
+url = "{}"
+
+[ci.run_everything]
+branches = ["main"]
+
+[ci.jobs.ios]
+default = "skip"
+packages = ["app"]
+
+[ci.jobs.android]
+default = "skip"
+packages = ["app"]
+"#,
+			server.url("/ok")
+		),
+	);
+
+	let ok_output = temp_env::with_var("TEST_RULE1_MODEL_KEY", Some("secret"), || {
+		run_mc(
+			repo.path(),
+			&[
+				"ci",
+				"decide",
+				"--branch",
+				"main",
+				"--changed-files",
+				"docs/guide.md",
+				"--format",
+				"json",
+			],
+		)
+		.unwrap()
+	});
+
+	ok_mock.assert();
+	let ok_report: CiDecideReport = serde_json::from_str(&ok_output).unwrap();
+	let ios = ok_report.jobs.iter().find(|job| job.job == "ios").unwrap();
+	let android = ok_report
+		.jobs
+		.iter()
+		.find(|job| job.job == "android")
+		.unwrap();
+
+	assert!(ios.run);
+	assert!(!ios.would_run);
+	assert_eq!(ios.provider, "openrouter");
+	assert!(ios.reason.contains("model said skip (docs only)"));
+
+	assert!(android.run);
+	assert!(android.would_run);
+	assert_eq!(android.provider, "openrouter");
+	assert!(android.reason.contains("model said run (needs check)"));
+
+	// When the model fails under rule 1, M = none; the gate succeeds and `run` stays true.
+	let fail_output = temp_env::with_var("TEST_RULE1_MODEL_KEY", Some("secret"), || {
+		run_mc(
+			repo.path(),
+			&[
+				"ci",
+				"decide",
+				"--branch",
+				"main",
+				"--api-url",
+				&server.url("/fail"),
+				"--changed-files",
+				"docs/guide.md",
+				"--format",
+				"json",
+			],
+		)
+		.unwrap()
+	});
+
+	fail_mock.assert();
+	let fail_report: CiDecideReport = serde_json::from_str(&fail_output).unwrap();
+	for job in &fail_report.jobs {
+		assert!(
+			job.run,
+			"rule 1 must keep `{}` running on model error",
+			job.job
+		);
+		assert!(
+			!job.would_run,
+			"M=none and G=false must produce would_run=false for `{}`",
+			job.job
+		);
+		assert!(
+			job.reason.contains("provider failed"),
+			"expected provider failure in reason: {}",
+			job.reason
+		);
+	}
+}
+
+#[test]
+fn verify_learns_from_main_branch_failure_when_would_run_was_false() {
+	let server = MockServer::start();
+	let model_skip_mock = server.mock(|when, then| {
+		when.method(POST).path("/chat");
+		then.status(HTTP_OK).json_body(json!({
+			"choices": [{
+				"message": {
+					"content": "{\"unit-tests\":{\"run\":false,\"reason\":\"looks harmless\"},\"ios\":{\"run\":false,\"reason\":\"not apple code\"}}"
+				}
+			}]
+		}));
+	});
+
+	let repo = tempdir().unwrap();
+	init_git_repo_with_origin(repo.path(), "https://github.com/acme/main-learning.git");
+	write_ci_workspace(
+		repo.path(),
+		&format!(
+			r#"
+[ci]
+default = "run"
+rigor = "balanced"
+
+[ci.model]
+provider = "openrouter"
+name = "deepseek/deepseek-v4.1-flash"
+api_key_env = "TEST_MAIN_LEARN_KEY"
+url = "{}"
+
+[ci.run_everything]
+branches = ["main"]
+
+[ci.jobs.unit-tests]
+packages = ["app"]
+
+[ci.jobs.ios]
+default = "skip"
+rigor = "strict"
+packages = ["app"]
+"#,
+			server.url("/chat")
+		),
+	);
+	run_mc(repo.path(), &["ci", "auth", "init"]).unwrap();
+
+	// 1. Push to main touching ignored `docs/guide.md`:
+	//    both jobs have run=true (rule 1), would_run=false (G=false, M=skip).
+	let docs_decision: CiDecideReport =
+		temp_env::with_var("TEST_MAIN_LEARN_KEY", Some("k"), || {
+			serde_json::from_str(
+				&run_mc(
+					repo.path(),
+					&[
+						"ci",
+						"decide",
+						"--branch",
+						"main",
+						"--commit",
+						"main-docs-1",
+						"--changed-files",
+						"docs/guide.md",
+						"--format",
+						"json",
+					],
+				)
+				.unwrap(),
+			)
+			.unwrap()
+		});
+	let unit_docs = docs_decision
+		.jobs
+		.iter()
+		.find(|job| job.job == "unit-tests")
+		.unwrap();
+	assert!(unit_docs.run);
+	assert!(!unit_docs.would_run);
+
+	let docs_verify = verify_record(
+		repo.path(),
+		&[
+			"--job",
+			"unit-tests",
+			"--conclusion",
+			"failure",
+			"--branch",
+			"main",
+			"--commit",
+			"main-docs-1",
+		],
+	);
+	assert_eq!(docs_verify.prior_decision, "n");
+	assert_eq!(
+		docs_verify.classification,
+		CiVerificationClassification::FalseNegative
+	);
+	assert!(docs_verify.learned_rule_added.is_some());
+
+	// 2. Push to main touching `crates/app/src/lib.rs`:
+	//    - `unit-tests` (D=run, R=strict on main, G=true) -> would_run=true, run=true
+	//    - `ios` (D=skip, R=strict, M=skip) -> would_run=false, run=true
+	let code_decision: CiDecideReport =
+		temp_env::with_var("TEST_MAIN_LEARN_KEY", Some("k"), || {
+			serde_json::from_str(
+				&run_mc(
+					repo.path(),
+					&[
+						"ci",
+						"decide",
+						"--branch",
+						"main",
+						"--commit",
+						"main-code-2",
+						"--changed-files",
+						"crates/app/src/lib.rs",
+						"--format",
+						"json",
+					],
+				)
+				.unwrap(),
+			)
+			.unwrap()
+		});
+	let unit_code = code_decision
+		.jobs
+		.iter()
+		.find(|job| job.job == "unit-tests")
+		.unwrap();
+	let ios_code = code_decision
+		.jobs
+		.iter()
+		.find(|job| job.job == "ios")
+		.unwrap();
+	assert!(unit_code.run && unit_code.would_run);
+	assert!(ios_code.run && !ios_code.would_run);
+
+	// Failure on `ios` (would_run=false) MUST be a FalseNegative and create a learned rule,
+	// even though G=true and run=true!
+	let ios_verify = verify_record(
+		repo.path(),
+		&[
+			"--job",
+			"ios",
+			"--conclusion",
+			"failure",
+			"--branch",
+			"main",
+			"--commit",
+			"main-code-2",
+		],
+	);
+	assert_eq!(ios_verify.prior_decision, "n");
+	assert_eq!(
+		ios_verify.classification,
+		CiVerificationClassification::FalseNegative
+	);
+	assert!(ios_verify.learned_rule_added.is_some());
+
+	// Failure on `unit-tests` (would_run=true) MUST be a TruePositive with no new rule.
+	let unit_verify = verify_record(
+		repo.path(),
+		&[
+			"--job",
+			"unit-tests",
+			"--conclusion",
+			"failure",
+			"--branch",
+			"main",
+			"--commit",
+			"main-code-2",
+		],
+	);
+	assert_eq!(unit_verify.prior_decision, "y");
+	assert_eq!(
+		unit_verify.classification,
+		CiVerificationClassification::TruePositive
+	);
+	assert!(unit_verify.learned_rule_added.is_none());
+
+	// 3. A subsequent PR touching `crates/app/src/lib.rs` now runs `ios` via the learned rule
+	//    (rule 3), even though the model would have skipped it.
+	let pr_decision: CiDecideReport = temp_env::with_var("TEST_MAIN_LEARN_KEY", Some("k"), || {
+		serde_json::from_str(
+			&run_mc(
+				repo.path(),
+				&[
+					"ci",
+					"decide",
+					"--branch",
+					"feat/follow-up",
+					"--job",
+					"ios",
+					"--changed-files",
+					"crates/app/src/lib.rs",
+					"--format",
+					"json",
+				],
+			)
+			.unwrap(),
+		)
+		.unwrap()
+	});
+	assert!(pr_decision.jobs[0].run);
+	assert!(pr_decision.jobs[0].would_run);
+	assert!(!pr_decision.jobs[0].matched_learned_rules.is_empty());
+	assert_eq!(model_skip_mock.calls(), 2);
+}
+
+#[test]
+fn legacy_ledger_without_would_run_deserializes_with_would_run_equal_to_run() {
+	let repo = tempdir().unwrap();
+	let repo_id = "https://github.com/acme/legacy-ledger.git";
+
+	init_git_repo_with_origin(repo.path(), repo_id);
+	write_ci_workspace(repo.path(), "[ci.jobs.unit-tests]\npackages = [\"app\"]\n");
+	run_mc(repo.path(), &["ci", "auth", "init"]).unwrap();
+
+	let legacy_store_json = json!({
+		"schema_version": 1,
+		"repo_id": repo_id,
+		"repo_hash": compute_repo_hash(repo_id),
+		"consecutive_skips_on_main": {},
+		"learned_rules": [],
+		"decisions": [
+			{
+				"id": "dec-1",
+				"repo_id": repo_id,
+				"job": "unit-tests",
+				"decision": "y",
+				"run": true,
+				"unconditional": true,
+				"provider": "graph",
+				"model": "workspace-graph",
+				"reason": "legacy forced run",
+				"unconditional_reasons": ["explicit `--unconditional` flag"],
+				"matched_learned_rules": [],
+				"affected_packages": [],
+				"changed_files": ["docs/guide.md"],
+				"branch": "main",
+				"commit": "legacy-run-1",
+				"consecutive_skips_on_main": 0,
+				"duration_red_flag": false,
+				"threshold_minutes": 10,
+				"speed_suggestions": [],
+				"timestamp": "2026-01-01T00:00:00Z"
+			},
+			{
+				"id": "dec-2",
+				"repo_id": repo_id,
+				"job": "unit-tests",
+				"decision": "n",
+				"run": false,
+				"unconditional": false,
+				"provider": "graph",
+				"model": "workspace-graph",
+				"reason": "legacy skip",
+				"unconditional_reasons": [],
+				"matched_learned_rules": [],
+				"affected_packages": [],
+				"changed_files": ["docs/guide.md"],
+				"branch": "feat/docs",
+				"commit": "legacy-skip-2",
+				"consecutive_skips_on_main": 0,
+				"duration_red_flag": false,
+				"threshold_minutes": 10,
+				"speed_suggestions": [],
+				"timestamp": "2026-01-01T00:01:00Z"
+			}
+		],
+		"verifications": []
+	});
+
+	let memory_path = repo.path().join(".monochange/ci-memory.json");
+	fs::create_dir_all(memory_path.parent().unwrap()).unwrap();
+	fs::write(
+		&memory_path,
+		serde_json::to_string_pretty(&legacy_store_json).unwrap(),
+	)
+	.unwrap();
+
+	let history_output = run_mc(repo.path(), &["ci", "history", "--format", "json"]).unwrap();
+	let history: CiHistoryReport = serde_json::from_str(&history_output).unwrap();
+
+	assert_eq!(history.decisions.len(), 2);
+	assert!(history.decisions[0].run);
+	assert!(history.decisions[0].would_run);
+	assert!(!history.decisions[1].run);
+	assert!(!history.decisions[1].would_run);
+
+	// Verify against legacy records: run=true -> would_run=true (TruePositive on failure),
+	// run=false -> would_run=false (FalseNegative on failure).
+	let verified_run = verify_record(
+		repo.path(),
+		&[
+			"--job",
+			"unit-tests",
+			"--conclusion",
+			"failure",
+			"--commit",
+			"legacy-run-1",
+		],
+	);
+	assert_eq!(
+		verified_run.classification,
+		CiVerificationClassification::TruePositive
+	);
+
+	let verified_skip = verify_record(
+		repo.path(),
+		&[
+			"--job",
+			"unit-tests",
+			"--conclusion",
+			"failure",
+			"--commit",
+			"legacy-skip-2",
+		],
+	);
+	assert_eq!(
+		verified_skip.classification,
+		CiVerificationClassification::FalseNegative
 	);
 }

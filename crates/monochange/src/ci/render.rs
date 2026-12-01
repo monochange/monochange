@@ -182,10 +182,11 @@ fn render_decide_text(report: &CiDecideReport) -> String {
 /// Render one job's decision line plus any duration suggestions.
 fn decision_job_lines(record: &CiDecisionRecord) -> Vec<String> {
 	let mut lines = vec![format!(
-		"job `{}`: {} (run={}, unconditional={}, skips_on_main={}) — {}",
+		"job `{}`: {} (run={}, would_run={}, unconditional={}, skips_on_main={}) — {}",
 		record.job,
 		record.decision,
 		record.run,
+		record.would_run,
 		record.unconditional,
 		record.consecutive_skips_on_main,
 		record.reason
@@ -571,10 +572,11 @@ pub(super) fn render_history_report(
 /// Render one decision history line.
 fn history_decision_line(record: &CiDecisionRecord) -> String {
 	format!(
-		"decision [{}]: job={} decision={} unconditional={} provider={} reason={}",
+		"decision [{}]: job={} decision={} would_run={} unconditional={} provider={} reason={}",
 		record.id,
 		record.job,
 		record.decision,
+		record.would_run,
 		record.unconditional,
 		record.provider,
 		record.reason

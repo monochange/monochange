@@ -45,7 +45,7 @@ const DETERMINISTIC_TEMPERATURE: f64 = 0.0;
 /// Fallback account segment used when a Cloudflare account id is unknown.
 const CLOUDFLARE_DEFAULT_ACCOUNT: &str = "default";
 /// Default chat completions endpoint for the `opencode-go` provider.
-pub const DEFAULT_OPENCODE_GO_API_URL: &str = "https://api.opencode.ai/v1/chat/completions";
+pub const DEFAULT_OPENCODE_GO_API_URL: &str = "https://opencode.ai/zen/go/v1/chat/completions";
 /// Default model identifier for the `opencode-go` and `openai-compatible` providers.
 pub const DEFAULT_OPENCODE_GO_MODEL: &str = "deepseek-v4.1";
 /// Default chat completions endpoint for the `openrouter` provider.
