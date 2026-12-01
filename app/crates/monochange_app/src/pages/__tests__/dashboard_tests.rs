@@ -353,3 +353,67 @@ async fn dashboard_renders_model_key_select_and_organization_override() {
 	);
 	assert!(html.contains("Using organization key"), "{html}");
 }
+
+#[tokio::test]
+async fn repository_list_still_renders_when_model_config_fails_or_streams_in() {
+	// Failure case: model_config resolves to Err; repositories still render.
+	let orgs = workspace();
+	let err_html = crate::tests::render_at("/dashboard", move || {
+		let connection = Resource::new_blocking(
+			|| (),
+			|()| async { Ok(RepositoryConnectionStatus::Unavailable) },
+		);
+		let permissions = Resource::new(|| (), |()| async { Ok(Vec::new()) });
+		let cut_suggestions = Resource::new(|| (), |()| async { Ok(Vec::new()) });
+		let model_config = Resource::new(
+			|| (),
+			|()| async { Err(server_fn::ServerFnError::new("model config unavailable")) },
+		);
+		let user = SessionUser {
+			github_id: 101,
+			github_login: "alice".to_owned(),
+			github_avatar_url: None,
+			plan_tier: "free".to_owned(),
+		};
+		view! { <DashboardContent user=user organizations=orgs.clone() connection=connection permissions=permissions cut_suggestions=cut_suggestions model_config=model_config /> }
+	})
+	.await;
+	assert!(err_html.contains("3 repositories connected"), "{err_html}");
+	assert!(err_html.contains("web-app"), "{err_html}");
+	assert!(!err_html.contains("Add AI model key"), "{err_html}");
+
+	// Slow/non-blocking case: outer Suspense flushes the repository list even if
+	// model_config has not resolved yet (e.g. pending future under out-of-order streaming).
+	let orgs = workspace();
+	let slow_html = crate::tests::render_at("/dashboard", move || {
+		let connection = Resource::new_blocking(
+			|| (),
+			|()| async { Ok(RepositoryConnectionStatus::Unavailable) },
+		);
+		let permissions = Resource::new(|| (), |()| async { Ok(Vec::new()) });
+		let cut_suggestions = Resource::new(|| (), |()| async { Ok(Vec::new()) });
+		let model_config = Resource::new(
+			|| (),
+			|()| {
+				async {
+					tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+					Ok(DashboardModelConfig::default())
+				}
+			},
+		);
+		let user = SessionUser {
+			github_id: 101,
+			github_login: "alice".to_owned(),
+			github_avatar_url: None,
+			plan_tier: "free".to_owned(),
+		};
+		view! { <DashboardContent user=user organizations=orgs.clone() connection=connection permissions=permissions cut_suggestions=cut_suggestions model_config=model_config /> }
+	})
+	.await;
+	assert!(
+		slow_html.contains("3 repositories connected"),
+		"{slow_html}"
+	);
+	assert!(slow_html.contains("web-app"), "{slow_html}");
+	assert!(slow_html.contains("Add AI model key"), "{slow_html}");
+}

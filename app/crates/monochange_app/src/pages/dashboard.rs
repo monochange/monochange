@@ -33,7 +33,6 @@ pub struct DashboardRoute {
 	user: Resource<Result<Option<SessionUser>, server_fn::ServerFnError>>,
 	organizations: Resource<Result<Vec<OrganizationSummary>, server_fn::ServerFnError>>,
 	connection: Resource<Result<RepositoryConnectionStatus, server_fn::ServerFnError>>,
-	model_config: Resource<Result<DashboardModelConfig, server_fn::ServerFnError>>,
 }
 
 /// Dashboard page shown after login, split into its own WASM chunk.
@@ -44,7 +43,6 @@ impl LazyRoute for DashboardRoute {
 			user: Resource::new_blocking(|| (), |()| get_session()),
 			organizations: Resource::new_blocking(|| (), |()| list_organizations()),
 			connection: Resource::new_blocking(|| (), |()| repository_connection()),
-			model_config: Resource::new_blocking(|| (), |()| list_dashboard_model_config()),
 		}
 	}
 
@@ -53,10 +51,11 @@ impl LazyRoute for DashboardRoute {
 			user,
 			organizations,
 			connection,
-			model_config,
 		} = this;
-		// GitHub lookups per installation stream in after the page.
+		// GitHub lookups per installation and model-key link config stream in
+		// after the page so they never block the repository list.
 		let permissions = Resource::new(|| (), |()| permission_updates());
+		let model_config = Resource::new(|| (), |()| list_dashboard_model_config());
 		let cut_suggestions = Resource::new(
 			move || {
 				organizations

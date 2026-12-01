@@ -143,18 +143,22 @@ fn RepositoryRow(
 			<span class="chip">{visibility}</span>
 			{model_config.map(|config_signal| {
 				let full_name = full_name.clone();
-				move || {
-					config_signal.get().map(|config| {
-						let status = config.repository_status(repo_id).cloned();
-						view! {
-							<RepositoryModelLinkControl
-								repository_id=repo_id
-								repository_name=full_name.clone()
-								keys=config.keys
-								status=status
-							/>
-						}
-					})
+				view! {
+					<Suspense fallback=|| ()>
+						{move || {
+							config_signal.get().map(|config| {
+								let status = config.repository_status(repo_id).cloned();
+								view! {
+									<RepositoryModelLinkControl
+										repository_id=repo_id
+										repository_name=full_name.clone()
+										keys=config.keys
+										status=status
+									/>
+								}
+							})
+						}}
+					</Suspense>
 				}
 			})}
 		</li>
