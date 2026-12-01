@@ -2770,8 +2770,7 @@ fn ci_decide_model_table_reads_custom_api_key_env_and_url() {
 	init_git_repo_with_origin(repo.path(), "https://github.com/acme/model-table.git");
 	write_ci_workspace(
 		repo.path(),
-		&format!(
-			r#"
+		r#"
 [ci]
 default = "run"
 rigor = "balanced"
@@ -2780,16 +2779,17 @@ rigor = "balanced"
 provider = "openrouter"
 name = "deepseek/deepseek-v4.1-flash"
 api_key_env = "TEST_CI_CUSTOM_OR_KEY"
-url = "{url}"
+url = "https://openrouter.example.test/v1/chat/completions"
 
 [ci.jobs.ios]
 default = "skip"
 rigor = "strict"
 packages = ["app"]
-"#
-		),
+"#,
 	);
 
+	// `--api-url` (and provider URL env vars) can still target local HTTP mock servers
+	// even though `[ci.model].url` itself requires `https://`.
 	let output = temp_env::with_var("TEST_CI_CUSTOM_OR_KEY", Some("custom-env-secret"), || {
 		run_mc(
 			repo.path(),
@@ -2798,6 +2798,8 @@ packages = ["app"]
 				"decide",
 				"--branch",
 				"feat/ios",
+				"--api-url",
+				&url,
 				"--changed-files",
 				"crates/app/src/lib.rs",
 				"--format",
@@ -3239,7 +3241,11 @@ packages = ["app"]
 fn would_run_consults_configured_model_under_rule_one_and_tolerates_model_failure() {
 	let server = MockServer::start();
 	let ok_mock = server.mock(|when, then| {
-		when.method(POST).path("/ok");
+		// Under whole-run rule 1 on `main`, the prompt must send configured rigor
+		// (`balanced`), NOT the `main`-branch floor (`strict`).
+		when.method(POST)
+			.path("/ok")
+			.body_includes(r#"\"rigor\": String(\"balanced\")"#);
 		then.status(HTTP_OK).json_body(json!({
 			"choices": [{
 				"message": {
@@ -3257,8 +3263,7 @@ fn would_run_consults_configured_model_under_rule_one_and_tolerates_model_failur
 	init_git_repo_with_origin(repo.path(), "https://github.com/acme/rule1-model.git");
 	write_ci_workspace(
 		repo.path(),
-		&format!(
-			r#"
+		r#"
 [ci]
 default = "run"
 rigor = "balanced"
@@ -3267,7 +3272,6 @@ rigor = "balanced"
 provider = "openrouter"
 name = "deepseek/deepseek-v4.1-flash"
 api_key_env = "TEST_RULE1_MODEL_KEY"
-url = "{}"
 
 [ci.run_everything]
 branches = ["main"]
@@ -3280,26 +3284,30 @@ packages = ["app"]
 default = "skip"
 packages = ["app"]
 "#,
-			server.url("/ok")
-		),
 	);
 
-	let ok_output = temp_env::with_var("TEST_RULE1_MODEL_KEY", Some("secret"), || {
-		run_mc(
-			repo.path(),
-			&[
-				"ci",
-				"decide",
-				"--branch",
-				"main",
-				"--changed-files",
-				"docs/guide.md",
-				"--format",
-				"json",
-			],
-		)
-		.unwrap()
-	});
+	let ok_output = temp_env::with_vars(
+		[
+			("TEST_RULE1_MODEL_KEY", Some("secret")),
+			("OPENROUTER_API_URL", Some(&server.url("/ok"))),
+		],
+		|| {
+			run_mc(
+				repo.path(),
+				&[
+					"ci",
+					"decide",
+					"--branch",
+					"main",
+					"--changed-files",
+					"docs/guide.md",
+					"--format",
+					"json",
+				],
+			)
+			.unwrap()
+		},
+	);
 
 	ok_mock.assert();
 	let ok_report: CiDecideReport = serde_json::from_str(&ok_output).unwrap();
@@ -3369,7 +3377,7 @@ fn verify_learns_from_main_branch_failure_when_would_run_was_false() {
 		then.status(HTTP_OK).json_body(json!({
 			"choices": [{
 				"message": {
-					"content": "{\"unit-tests\":{\"run\":false,\"reason\":\"looks harmless\"},\"ios\":{\"run\":false,\"reason\":\"not apple code\"}}"
+					"content": "{\"unit-tests\":{\"run\":false,\"reason\":\"looks harmless\"},\"strict-tests\":{\"run\":false,\"reason\":\"looks harmless\"},\"ios\":{\"run\":false,\"reason\":\"not apple code\"}}"
 				}
 			}]
 		}));
@@ -3379,8 +3387,7 @@ fn verify_learns_from_main_branch_failure_when_would_run_was_false() {
 	init_git_repo_with_origin(repo.path(), "https://github.com/acme/main-learning.git");
 	write_ci_workspace(
 		repo.path(),
-		&format!(
-			r#"
+		r#"
 [ci]
 default = "run"
 rigor = "balanced"
@@ -3389,7 +3396,6 @@ rigor = "balanced"
 provider = "openrouter"
 name = "deepseek/deepseek-v4.1-flash"
 api_key_env = "TEST_MAIN_LEARN_KEY"
-url = "{}"
 
 [ci.run_everything]
 branches = ["main"]
@@ -3397,18 +3403,22 @@ branches = ["main"]
 [ci.jobs.unit-tests]
 packages = ["app"]
 
+[ci.jobs.strict-tests]
+rigor = "strict"
+packages = ["app"]
+
 [ci.jobs.ios]
 default = "skip"
 rigor = "strict"
 packages = ["app"]
 "#,
-			server.url("/chat")
-		),
 	);
 	run_mc(repo.path(), &["ci", "auth", "init"]).unwrap();
+	let chat_url = server.url("/chat");
 
-	// 1. Push to main touching ignored `docs/guide.md`:
-	//    both jobs have run=true (rule 1), would_run=false (G=false, M=skip).
+	// 1. Leptoskit docs-only push to `main`:
+	//    run-everything forces run=true, while would_run=false.
+	//    Verify using the real `monochange/actions/ci` argument shape (`--prior-decision y`).
 	let docs_decision: CiDecideReport =
 		temp_env::with_var("TEST_MAIN_LEARN_KEY", Some("k"), || {
 			serde_json::from_str(
@@ -3421,6 +3431,8 @@ packages = ["app"]
 						"main",
 						"--commit",
 						"main-docs-1",
+						"--api-url",
+						&chat_url,
 						"--changed-files",
 						"docs/guide.md",
 						"--format",
@@ -3439,6 +3451,7 @@ packages = ["app"]
 	assert!(unit_docs.run);
 	assert!(!unit_docs.would_run);
 
+	// Exact commit match with would_run=false + failure MUST override `--prior-decision y`.
 	let docs_verify = verify_record(
 		repo.path(),
 		&[
@@ -3450,6 +3463,10 @@ packages = ["app"]
 			"main",
 			"--commit",
 			"main-docs-1",
+			"--prior-decision",
+			"y",
+			"--changed-files",
+			"docs/guide.md",
 		],
 	);
 	assert_eq!(docs_verify.prior_decision, "n");
@@ -3459,9 +3476,39 @@ packages = ["app"]
 	);
 	assert!(docs_verify.learned_rule_added.is_some());
 
+	// Different commit with `--prior-decision y` MUST NOT use the fallback record from
+	// `main-docs-1` to override the explicit prior.
+	let other_commit_verify = verify_record(
+		repo.path(),
+		&[
+			"--job",
+			"unit-tests",
+			"--conclusion",
+			"failure",
+			"--branch",
+			"main",
+			"--commit",
+			"unrelated-commit-999",
+			"--prior-decision",
+			"y",
+			"--changed-files",
+			"docs/guide.md",
+		],
+	);
+	assert_eq!(other_commit_verify.prior_decision, "y");
+	assert_eq!(
+		other_commit_verify.classification,
+		CiVerificationClassification::TruePositive
+	);
+	assert!(other_commit_verify.learned_rule_added.is_none());
+
 	// 2. Push to main touching `crates/app/src/lib.rs`:
-	//    - `unit-tests` (D=run, R=strict on main, G=true) -> would_run=true, run=true
-	//    - `ios` (D=skip, R=strict, M=skip) -> would_run=false, run=true
+	//    - `unit-tests` (D=run, configured=balanced, main floor=strict, G=true, M=skip):
+	//      strict WOULD run it, balanced skips it -> would_run=false, run=true!
+	//    - `strict-tests` (D=run, configured=strict, G=true, M=skip):
+	//      would_run=true, run=true.
+	//    - `ios` (D=skip, configured=strict, G=true, M=skip):
+	//      would_run=false, run=true.
 	let code_decision: CiDecideReport =
 		temp_env::with_var("TEST_MAIN_LEARN_KEY", Some("k"), || {
 			serde_json::from_str(
@@ -3474,6 +3521,8 @@ packages = ["app"]
 						"main",
 						"--commit",
 						"main-code-2",
+						"--api-url",
+						&chat_url,
 						"--changed-files",
 						"crates/app/src/lib.rs",
 						"--format",
@@ -3489,16 +3538,45 @@ packages = ["app"]
 		.iter()
 		.find(|job| job.job == "unit-tests")
 		.unwrap();
+	let strict_code = code_decision
+		.jobs
+		.iter()
+		.find(|job| job.job == "strict-tests")
+		.unwrap();
 	let ios_code = code_decision
 		.jobs
 		.iter()
 		.find(|job| job.job == "ios")
 		.unwrap();
-	assert!(unit_code.run && unit_code.would_run);
+	assert!(unit_code.run && !unit_code.would_run);
+	assert!(strict_code.run && strict_code.would_run);
 	assert!(ios_code.run && !ios_code.would_run);
 
-	// Failure on `ios` (would_run=false) MUST be a FalseNegative and create a learned rule,
-	// even though G=true and run=true!
+	// Failure on `unit-tests` (strict would run, balanced would skip -> would_run=false)
+	// MUST become a learned rule even with `--prior-decision y`.
+	let unit_code_verify = verify_record(
+		repo.path(),
+		&[
+			"--job",
+			"unit-tests",
+			"--conclusion",
+			"failure",
+			"--branch",
+			"main",
+			"--commit",
+			"main-code-2",
+			"--prior-decision",
+			"y",
+		],
+	);
+	assert_eq!(unit_code_verify.prior_decision, "n");
+	assert_eq!(
+		unit_code_verify.classification,
+		CiVerificationClassification::FalseNegative
+	);
+	assert!(unit_code_verify.learned_rule_added.is_some());
+
+	// Failure on `ios` (would_run=false) MUST be a FalseNegative and create a learned rule.
 	let ios_verify = verify_record(
 		repo.path(),
 		&[
@@ -3510,6 +3588,8 @@ packages = ["app"]
 			"main",
 			"--commit",
 			"main-code-2",
+			"--prior-decision",
+			"y",
 		],
 	);
 	assert_eq!(ios_verify.prior_decision, "n");
@@ -3519,26 +3599,28 @@ packages = ["app"]
 	);
 	assert!(ios_verify.learned_rule_added.is_some());
 
-	// Failure on `unit-tests` (would_run=true) MUST be a TruePositive with no new rule.
-	let unit_verify = verify_record(
+	// Failure on `strict-tests` (would_run=true) MUST be a TruePositive with no new rule.
+	let strict_verify = verify_record(
 		repo.path(),
 		&[
 			"--job",
-			"unit-tests",
+			"strict-tests",
 			"--conclusion",
 			"failure",
 			"--branch",
 			"main",
 			"--commit",
 			"main-code-2",
+			"--prior-decision",
+			"y",
 		],
 	);
-	assert_eq!(unit_verify.prior_decision, "y");
+	assert_eq!(strict_verify.prior_decision, "y");
 	assert_eq!(
-		unit_verify.classification,
+		strict_verify.classification,
 		CiVerificationClassification::TruePositive
 	);
-	assert!(unit_verify.learned_rule_added.is_none());
+	assert!(strict_verify.learned_rule_added.is_none());
 
 	// 3. A subsequent PR touching `crates/app/src/lib.rs` now runs `ios` via the learned rule
 	//    (rule 3), even though the model would have skipped it.
@@ -3553,6 +3635,8 @@ packages = ["app"]
 					"feat/follow-up",
 					"--job",
 					"ios",
+					"--api-url",
+					&chat_url,
 					"--changed-files",
 					"crates/app/src/lib.rs",
 					"--format",
@@ -3567,6 +3651,169 @@ packages = ["app"]
 	assert!(pr_decision.jobs[0].would_run);
 	assert!(!pr_decision.jobs[0].matched_learned_rules.is_empty());
 	assert_eq!(model_skip_mock.calls(), 2);
+}
+
+#[test]
+fn after_skips_on_main_is_per_job_and_never_sets_run_all() {
+	let repo = tempdir().unwrap();
+
+	init_git_repo_with_origin(repo.path(), "https://github.com/acme/per-job-skips.git");
+	write_ci_workspace(
+		repo.path(),
+		r#"
+[ci]
+model = "off"
+
+[ci.run_everything]
+branches = ["release/*"]
+after_skips_on_main = 2
+
+[ci.jobs.job-a]
+packages = ["app"]
+
+[ci.jobs.job-b]
+paths = ["only-b/**"]
+"#,
+	);
+
+	// Main push 1 (docs only): both jobs skip (counters: job-a=1, job-b=1).
+	let push1: CiDecideReport = serde_json::from_str(
+		&run_mc(
+			repo.path(),
+			&[
+				"ci",
+				"decide",
+				"--branch",
+				"main",
+				"--changed-files",
+				"docs/readme.md",
+				"--format",
+				"json",
+			],
+		)
+		.unwrap(),
+	)
+	.unwrap();
+	assert!(push1.jobs.iter().all(|job| !job.run && !job.would_run));
+
+	// Main push 2 (only-b/file.txt): job-a skips (counter=2), job-b runs (counter=0).
+	let push2: CiDecideReport = serde_json::from_str(
+		&run_mc(
+			repo.path(),
+			&[
+				"ci",
+				"decide",
+				"--branch",
+				"main",
+				"--changed-files",
+				"only-b/file.txt",
+				"--format",
+				"json",
+			],
+		)
+		.unwrap(),
+	)
+	.unwrap();
+	let first_job = push2.jobs.iter().find(|job| job.job == "job-a").unwrap();
+	let second_job = push2.jobs.iter().find(|job| job.job == "job-b").unwrap();
+	assert!(!first_job.run && first_job.consecutive_skips_on_main == 2);
+	assert!(second_job.run && second_job.consecutive_skips_on_main == 0);
+
+	// Main push 3 (docs only): ONLY job-a hits after_skips_on_main=2 and runs
+	// (with would_run=false); job-b stays skipped; `run-all` MUST stay `false`.
+	let gh_out = run_mc(
+		repo.path(),
+		&[
+			"ci",
+			"decide",
+			"--branch",
+			"main",
+			"--changed-files",
+			"docs/readme.md",
+			"--format",
+			"github-outputs",
+		],
+	)
+	.unwrap();
+	assert!(
+		gh_out.contains(r#"decisions={"job-a":true,"job-b":false}"#),
+		"only job-a should run, got: {gh_out}"
+	);
+	assert!(
+		gh_out.contains("run-all=false"),
+		"per-job after_skips_on_main must not set run-all=true, got: {gh_out}"
+	);
+
+	// Verify ledger recorded `would_run = false` for the forced job-a run and reset its counter.
+	run_mc(repo.path(), &["ci", "auth", "init"]).unwrap();
+	let history: CiHistoryReport =
+		serde_json::from_str(&run_mc(repo.path(), &["ci", "history", "--format", "json"]).unwrap())
+			.unwrap();
+	let last_a = history
+		.decisions
+		.iter()
+		.rev()
+		.find(|record| record.job == "job-a")
+		.unwrap();
+	let last_b = history
+		.decisions
+		.iter()
+		.rev()
+		.find(|record| record.job == "job-b")
+		.unwrap();
+	assert!(last_a.run && !last_a.would_run && last_a.consecutive_skips_on_main == 0);
+	assert!(!last_b.run && !last_b.would_run && last_b.consecutive_skips_on_main == 1);
+}
+
+#[test]
+fn would_run_drops_pedantic_pr_label_and_uses_configured_rigor_for_rule_six() {
+	let repo = tempdir().unwrap();
+
+	init_git_repo_with_origin(repo.path(), "https://github.com/acme/pedantic-label.git");
+	write_ci_workspace(
+		repo.path(),
+		r#"
+[ci]
+rigor = "balanced"
+model = "off"
+
+[ci.jobs.app-tests]
+packages = ["app"]
+"#,
+	);
+
+	// PR with `ci:rigor:pedantic` touching an ignored docs file:
+	// - `run` uses effective rigor (`pedantic`) -> rule 6 bypasses ignore -> G=true -> run=true
+	// - `would_run` uses configured rigor (`balanced`) -> ignore applies -> G_cfg=false -> would_run=false
+	let report: CiDecideReport = serde_json::from_str(
+		&run_mc(
+			repo.path(),
+			&[
+				"ci",
+				"decide",
+				"--branch",
+				"feat/docs",
+				"--label",
+				"ci:rigor:pedantic",
+				"--changed-files",
+				"docs/guide.md",
+				"--format",
+				"json",
+			],
+		)
+		.unwrap(),
+	)
+	.unwrap();
+	assert!(report.jobs[0].run);
+	assert!(!report.jobs[0].would_run);
+}
+
+#[test]
+fn escape_github_workflow_command_escapes_percent_cr_and_lf() {
+	assert_eq!(
+		decide::escape_github_workflow_command("100% failed\r\nline 2\nwith %0A literal"),
+		"100%25 failed%0D%0Aline 2%0Awith %250A literal"
+	);
 }
 
 #[test]

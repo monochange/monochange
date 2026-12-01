@@ -309,7 +309,7 @@ pub(crate) struct RawCiConfiguration {
 	/// Model configuration: `"off"` (dependency graph only, default), `"account"` (monochange.dev, reserved), or a `[ci.model]` provider table.
 	#[serde(default)]
 	model: Option<RawCiModel>,
-	/// Contexts that force every job to run, including default-skip jobs.
+	/// Whole-run triggers and per-job skip limits under `[ci.run_everything]`.
 	#[serde(default)]
 	run_everything: Option<RawCiRunEverything>,
 	/// Changed file globs that never trigger a job on their own unless rigor is `"pedantic"`.
@@ -341,22 +341,22 @@ pub(crate) struct RawCiConfiguration {
 	ignore_paths: Option<Vec<String>>,
 }
 
-/// Contexts under `[ci.run_everything]` that force every job to run, including default-skip jobs.
+/// Whole-run triggers (`events`, `branches`, `paths`) and per-job skip limit (`after_skips_on_main`) under `[ci.run_everything]`.
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 #[cfg_attr(feature = "schema", schemars(rename = "ci_run_everything"))]
 pub(crate) struct RawCiRunEverything {
-	/// GitHub event names that force every job to run (defaults to `["schedule", "workflow_dispatch"]`).
+	/// GitHub event names that force every job to run and set `run-all=true` (defaults to `["schedule", "workflow_dispatch"]`).
 	#[serde(default)]
 	events: Option<Vec<String>>,
-	/// Branch and ref globs that force every job to run (defaults to `["release/*", "monochange/release/*", "refs/tags/v*"]`).
+	/// Branch and ref globs that force every job to run and set `run-all=true` (defaults to `["release/*", "monochange/release/*", "refs/tags/v*"]`).
 	#[serde(default)]
 	branches: Option<Vec<String>>,
-	/// Changed file globs that force every job to run (defaults to `["Cargo.lock", "rust-toolchain.toml", ".github/workflows/**"]`).
+	/// Changed file globs that force every job to run and set `run-all=true` (defaults to `["Cargo.lock", "rust-toolchain.toml", ".github/workflows/**"]`).
 	#[serde(default)]
 	paths: Option<Vec<String>>,
-	/// Consecutive skips allowed on the main branch before forcing a full run (defaults to `5`).
+	/// Per-job consecutive skips allowed on the main branch before forcing that job to run (defaults to `5`; does not set `run-all=true`).
 	#[serde(default)]
 	after_skips_on_main: Option<u32>,
 }
@@ -460,7 +460,7 @@ pub(crate) struct RawCiModelTable {
 	/// Optional environment variable name holding the provider API key.
 	#[serde(default)]
 	api_key_env: Option<String>,
-	/// Optional endpoint URL override for the provider.
+	/// Optional `https://` endpoint URL override for the provider.
 	#[serde(default)]
 	url: Option<String>,
 }
@@ -577,8 +577,18 @@ pub(crate) fn parse_ci_settings_from_str(source: &str) -> MonochangeResult<CiSet
 /// Apply defaults to a raw `[ci]` table, reject old+new conflicts, and collect deprecation warnings.
 pub(crate) fn resolve_ci_settings(raw: RawCiConfiguration) -> MonochangeResult<CiSettings> {
 	let mut warnings = Vec::new();
+	let legacy_ai_provider = raw
+		.provider
+		.as_deref()
+		.filter(|provider| *provider != "graph")
+		.map(ToString::to_string);
 	let model = resolve_model(raw.provider, raw.model, &mut warnings)?;
-	let rigor = resolve_rigor(raw.rigor, raw.ai_can_skip, &mut warnings)?;
+	let rigor = resolve_rigor(
+		raw.rigor,
+		raw.ai_can_skip,
+		legacy_ai_provider.as_deref(),
+		&mut warnings,
+	)?;
 	let run_everything = resolve_run_everything(
 		raw.run_everything,
 		raw.unconditional_events,
@@ -648,7 +658,7 @@ fn resolve_model(
 		(None, Some(RawCiModel::Mode(RawCiModelMode::Account))) => Ok(CiModel::Account),
 		(None, Some(RawCiModel::LegacyName(other))) => {
 			Err(MonochangeError::Config(format!(
-				r#"unsupported `[ci].model` value `{other}`; expected `"off"`, `"account"`, or a `[ci.model]` table with `provider`"#
+				r#"unsupported `[ci].model` value `{other}`; expected `"off"`, `"account"`, or `[ci.model] provider = ..., name = "{other}"`"#
 			)))
 		}
 		(None, Some(RawCiModel::Table(table))) => resolve_model_table(table),
@@ -719,6 +729,18 @@ fn resolve_model_table(table: RawCiModelTable) -> MonochangeResult<CiModel> {
 		)));
 	}
 
+	if let Some(url) = table.url.as_deref() {
+		let trimmed = url.trim();
+		let has_https_scheme = trimmed.len() > "https://".len()
+			&& trimmed[.."https://".len()].eq_ignore_ascii_case("https://");
+
+		if !has_https_scheme {
+			return Err(MonochangeError::Config(format!(
+				"`[ci.model].url` must use an `https://` URL, got `{url}`"
+			)));
+		}
+	}
+
 	Ok(CiModel::Provider(CiModelProvider {
 		provider: table.provider,
 		name: table.name,
@@ -728,9 +750,15 @@ fn resolve_model_table(table: RawCiModelTable) -> MonochangeResult<CiModel> {
 }
 
 /// Resolve `[ci].rigor` and legacy `[ci].ai_can_skip`.
+///
+/// A legacy config naming an AI `provider` (`!= "graph"`) with neither `rigor`
+/// nor `ai_can_skip` preserves the previous `ai_can_skip = false` default by
+/// resolving to `CiRigor::Strict` with a deprecation warning. New-shape configs
+/// and `provider = "graph"` default to `CiRigor::Balanced`.
 fn resolve_rigor(
 	rigor: Option<CiRigor>,
 	ai_can_skip: Option<bool>,
+	legacy_ai_provider: Option<&str>,
 	warnings: &mut Vec<String>,
 ) -> MonochangeResult<CiRigor> {
 	match (rigor, ai_can_skip) {
@@ -754,7 +782,16 @@ fn resolve_rigor(
 			);
 			Ok(CiRigor::Strict)
 		}
-		(None, None) => Ok(DEFAULT_CI_RIGOR),
+		(None, None) => {
+			if let Some(provider) = legacy_ai_provider {
+				warnings.push(format!(
+					"`[ci].provider = \"{provider}\"` without `rigor` or `ai_can_skip` defaults to `rigor = \"strict\"` (matching the previous `ai_can_skip = false` default); migrate to `[ci.model]` and set `rigor` explicitly (run `monochange migrate ci-config`)"
+				));
+				Ok(CiRigor::Strict)
+			} else {
+				Ok(DEFAULT_CI_RIGOR)
+			}
+		}
 	}
 }
 

@@ -2896,7 +2896,7 @@
 							"type": "null"
 						}
 					],
-					"description": "Contexts that force every job to run, including default-skip jobs."
+					"description": "Whole-run triggers and per-job skip limits under `[ci.run_everything]`."
 				},
 				"unconditional_branches": {
 					"default": null,
@@ -3110,7 +3110,7 @@
 				},
 				"url": {
 					"default": null,
-					"description": "Optional endpoint URL override for the provider.",
+					"description": "Optional `https://` endpoint URL override for the provider.",
 					"type": [
 						"string",
 						"null"
@@ -3149,11 +3149,11 @@
 		},
 		"ci_run_everything": {
 			"additionalProperties": false,
-			"description": "Contexts under `[ci.run_everything]` that force every job to run, including default-skip jobs.",
+			"description": "Whole-run triggers (`events`, `branches`, `paths`) and per-job skip limit (`after_skips_on_main`) under `[ci.run_everything]`.",
 			"properties": {
 				"after_skips_on_main": {
 					"default": null,
-					"description": "Consecutive skips allowed on the main branch before forcing a full run (defaults to `5`).",
+					"description": "Per-job consecutive skips allowed on the main branch before forcing that job to run (defaults to `5`; does not set `run-all=true`).",
 					"format": "uint32",
 					"minimum": 0,
 					"type": [
@@ -3163,7 +3163,7 @@
 				},
 				"branches": {
 					"default": null,
-					"description": "Branch and ref globs that force every job to run (defaults to `[\"release/*\", \"monochange/release/*\", \"refs/tags/v*\"]`).",
+					"description": "Branch and ref globs that force every job to run and set `run-all=true` (defaults to `[\"release/*\", \"monochange/release/*\", \"refs/tags/v*\"]`).",
 					"items": {
 						"type": "string"
 					},
@@ -3174,7 +3174,7 @@
 				},
 				"events": {
 					"default": null,
-					"description": "GitHub event names that force every job to run (defaults to `[\"schedule\", \"workflow_dispatch\"]`).",
+					"description": "GitHub event names that force every job to run and set `run-all=true` (defaults to `[\"schedule\", \"workflow_dispatch\"]`).",
 					"items": {
 						"type": "string"
 					},
@@ -3185,7 +3185,7 @@
 				},
 				"paths": {
 					"default": null,
-					"description": "Changed file globs that force every job to run (defaults to `[\"Cargo.lock\", \"rust-toolchain.toml\", \".github/workflows/**\"]`).",
+					"description": "Changed file globs that force every job to run and set `run-all=true` (defaults to `[\"Cargo.lock\", \"rust-toolchain.toml\", \".github/workflows/**\"]`).",
 					"items": {
 						"type": "string"
 					},

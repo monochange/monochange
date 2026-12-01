@@ -125,8 +125,10 @@ pub struct CiDecisionRecord {
 	pub job: String,
 	pub decision: String,
 	pub run: bool,
-	/// Verdict from rules 2–6 (ignoring rule 1, run-everything). Equal to `run`
-	/// whenever rule 1 did not apply.
+	/// Verdict from rules 2–6 evaluated with the configured job or repo rigor
+	/// (ignoring rule 1, per-job `after_skips_on_main`, PR rigor labels, and the
+	/// `main`-branch rigor floor). Can differ from `run` whenever any of those
+	/// changed the outcome.
 	pub would_run: bool,
 	pub unconditional: bool,
 	pub provider: String,

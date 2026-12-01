@@ -540,6 +540,174 @@ always = true
 		fs::read_to_string(&github_output).unwrap(),
 		format!("{expected}\n")
 	);
+
+	let stderr = String::from_utf8_lossy(&output.stderr);
+	let annotation = stderr
+		.lines()
+		.find(|line| line.starts_with("::error title=monochange ci decide::"))
+		.unwrap_or_else(|| panic!("missing ::error:: annotation on stderr: {stderr}"));
+
+	assert!(
+		annotation.contains("%0A"),
+		"multi-line cargo error must be escaped with %0A on the annotation line: {annotation}"
+	);
+	assert!(
+		stderr.contains("default-skip jobs will be skipped"),
+		"missing stderr fallback line: {stderr}"
+	);
+
+	// `--format json --on-error run-all` must keep stdout valid JSON while
+	// still emitting the annotation and fallback line on stderr.
+	let json_github_output = repo.path().join("github_output_json.txt");
+	let json_output = run_cli(
+		repo.path(),
+		&[
+			"ci",
+			"decide",
+			"--on-error",
+			"run-all",
+			"--changed-files",
+			"crates/app/src/lib.rs",
+			"--format",
+			"json",
+		],
+		&[("GITHUB_OUTPUT", json_github_output.to_str().unwrap())],
+	);
+
+	assert!(
+		json_output.status.success(),
+		"json on-error run-all must exit 0, stderr: {}",
+		String::from_utf8_lossy(&json_output.stderr)
+	);
+
+	let parsed_json: CiDecideReport =
+		serde_json::from_slice(&json_output.stdout).unwrap_or_else(|error| {
+			panic!(
+				"expected valid JSON on stdout, got error `{error}`, stdout: {}",
+				String::from_utf8_lossy(&json_output.stdout)
+			)
+		});
+	assert!(parsed_json.run);
+	assert!(!parsed_json.unconditional);
+	assert_eq!(parsed_json.jobs.len(), 3);
+	assert!(
+		!parsed_json
+			.jobs
+			.iter()
+			.find(|j| j.job == "ios")
+			.unwrap()
+			.run
+	);
+	assert!(
+		parsed_json
+			.jobs
+			.iter()
+			.find(|j| j.job == "lint")
+			.unwrap()
+			.run
+	);
+	assert!(
+		parsed_json
+			.jobs
+			.iter()
+			.find(|j| j.job == "rust-test")
+			.unwrap()
+			.run
+	);
+	assert_eq!(
+		fs::read_to_string(&json_github_output).unwrap(),
+		format!("{expected}\n")
+	);
+
+	let json_stderr = String::from_utf8_lossy(&json_output.stderr);
+	assert!(json_stderr.contains("::error title=monochange ci decide::"));
+	assert!(json_stderr.contains("default-skip jobs will be skipped"));
+}
+
+#[test]
+fn cli_ci_decide_on_error_run_all_exits_nonzero_on_unparseable_config_with_escaped_annotation() {
+	let repo = tempdir().unwrap();
+
+	init_git_repo(
+		repo.path(),
+		"https://github.com/monochange/broken-config.git",
+	);
+	write_gated_workspace(repo.path());
+	fs::write(
+		repo.path().join("monochange.toml"),
+		"[ci]\nbroken = [100%\n",
+	)
+	.unwrap();
+
+	let github_output = repo.path().join("github_output.txt");
+	let output = run_cli(
+		repo.path(),
+		&[
+			"ci",
+			"decide",
+			"--on-error",
+			"run-all",
+			"--changed-files",
+			"crates/app/src/lib.rs",
+			"--format",
+			"github-outputs",
+		],
+		&[("GITHUB_OUTPUT", github_output.to_str().unwrap())],
+	);
+
+	assert!(
+		!output.status.success(),
+		"unparseable config must exit non-zero even under --on-error run-all"
+	);
+	assert!(
+		!github_output.exists(),
+		"unparseable config must not write empty fallback outputs to $GITHUB_OUTPUT"
+	);
+
+	let stderr = String::from_utf8_lossy(&output.stderr);
+	let annotation = stderr
+		.lines()
+		.find(|line| line.starts_with("::error title=monochange ci decide::"))
+		.unwrap_or_else(|| panic!("missing ::error:: annotation on stderr: {stderr}"));
+
+	assert!(
+		annotation.contains("%0A"),
+		"multi-line TOML parse error must be escaped with %0A: {annotation}"
+	);
+	assert!(
+		annotation.contains("%25"),
+		"percent sign in config parse error must be escaped with %25: {annotation}"
+	);
+	assert!(
+		stderr.contains("default-skip jobs will be skipped"),
+		"missing stderr fallback line: {stderr}"
+	);
+
+	// `--format json` on unparseable config exits non-zero without leaking annotations to stdout.
+	let json_output = run_cli(
+		repo.path(),
+		&[
+			"ci",
+			"decide",
+			"--on-error",
+			"run-all",
+			"--changed-files",
+			"crates/app/src/lib.rs",
+			"--format",
+			"json",
+		],
+		&[],
+	);
+
+	assert!(!json_output.status.success());
+	assert!(
+		json_output.stdout.is_empty(),
+		"stderr annotation must not leak into --format json stdout: {}",
+		String::from_utf8_lossy(&json_output.stdout)
+	);
+	let json_stderr = String::from_utf8_lossy(&json_output.stderr);
+	assert!(json_stderr.contains("::error title=monochange ci decide::"));
+	assert!(json_stderr.contains("default-skip jobs will be skipped"));
 }
 
 #[test]

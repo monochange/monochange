@@ -90,8 +90,9 @@ pub(super) fn run_ci_verify_subcommand(
 		matches.get_flag("require-auth"),
 		args::explicit_token(matches),
 	)?;
-	let prior_record = find_prior_decision(&memory, &input);
-	let changed_files = resolve_verify_changed_files(&input, prior_record.as_ref());
+	let prior_lookup = find_prior_decision(&memory, &input);
+	let changed_files =
+		resolve_verify_changed_files(&input, prior_lookup.as_ref().map(|lookup| &lookup.record));
 	let settings = load_ci_settings(root)?;
 	super::emit_ci_deprecation_warnings(&settings);
 	let graph = evaluate_graph_context(root, &changed_files, &settings)?;
@@ -105,7 +106,7 @@ pub(super) fn run_ci_verify_subcommand(
 		affected_packages: graph_verdict.affected_packages,
 	};
 
-	let prior_decision = resolve_prior_decision(prior_record.as_ref(), &context);
+	let prior_decision = resolve_prior_decision(prior_lookup.as_ref(), &context);
 	let (classification, reason) = classify_verification(&prior_decision, &context);
 	let learned_rule_added = learned_rule_for(&mut memory, classification, &context);
 	let duration = verify_duration_analysis(root, &context);
@@ -160,27 +161,37 @@ fn parse_verify_input(matches: &ArgMatches) -> MonochangeResult<VerifyInput> {
 	})
 }
 
-/// Find the most recent decision for this job, preferring a commit match.
-fn find_prior_decision(
-	memory: &CiMemoryStore,
-	input: &VerifyInput,
-) -> Option<super::types::CiDecisionRecord> {
+/// A prior decision retrieved from the ledger, tracking whether it matched the
+/// exact commit being verified.
+struct PriorLookup {
+	record: super::types::CiDecisionRecord,
+	exact_commit_match: bool,
+}
+
+/// Find the most recent decision for this job, preferring an exact commit match.
+fn find_prior_decision(memory: &CiMemoryStore, input: &VerifyInput) -> Option<PriorLookup> {
+	if let Some(commit) = input.commit.as_deref()
+		&& let Some(record) = memory.decisions.iter().rev().find(|decision| {
+			decision.job == input.job && decision.commit.as_deref() == Some(commit)
+		}) {
+		return Some(PriorLookup {
+			record: record.clone(),
+			exact_commit_match: true,
+		});
+	}
+
 	memory
 		.decisions
 		.iter()
 		.rev()
-		.find(|decision| {
-			decision.job == input.job
-				&& (input.commit.is_none() || decision.commit.as_deref() == input.commit.as_deref())
-		})
-		.or_else(|| {
-			memory
-				.decisions
-				.iter()
-				.rev()
-				.find(|decision| decision.job == input.job)
-		})
+		.find(|decision| decision.job == input.job)
 		.cloned()
+		.map(|record| {
+			PriorLookup {
+				record,
+				exact_commit_match: false,
+			}
+		})
 }
 
 /// Use explicit changed files, then the prior decision's files, then nothing.
@@ -199,19 +210,34 @@ fn resolve_verify_changed_files(
 
 /// Work out which decision the verification is being compared against.
 fn resolve_prior_decision(
-	prior_record: Option<&super::types::CiDecisionRecord>,
+	prior_lookup: Option<&PriorLookup>,
 	context: &VerifyContext<'_>,
 ) -> String {
 	if let Some(explicit_prior) = context.input.explicit_prior.as_deref() {
-		return explicit_prior_label(explicit_prior).to_string();
-	}
+		// When the ledger has a record for this exact job AND commit with
+		// `would_run == false` and the job failed, treat it as a miss even if
+		// the caller passed `--prior-decision y` (for example from the gate's
+		// `decisions` output under `[ci.run_everything]`). A fallback record
+		// from another commit must never override an explicit prior.
+		let exact_commit_miss = prior_lookup.is_some_and(|lookup| {
+			lookup.exact_commit_match
+				&& !lookup.record.would_run
+				&& context.input.conclusion == FAILURE_CONCLUSION
+		});
 
-	if let Some(prior) = prior_record {
-		if !prior.would_run && context.input.conclusion == FAILURE_CONCLUSION {
+		if exact_commit_miss {
 			return SKIP_DECISION.to_string();
 		}
 
-		return prior.decision.clone();
+		return explicit_prior_label(explicit_prior).to_string();
+	}
+
+	if let Some(prior) = prior_lookup {
+		if !prior.record.would_run && context.input.conclusion == FAILURE_CONCLUSION {
+			return SKIP_DECISION.to_string();
+		}
+
+		return prior.record.decision.clone();
 	}
 
 	if context.graph_would_run {

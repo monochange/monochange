@@ -119,6 +119,11 @@ pub(super) fn render_fail_safe_outputs(
 	))
 }
 
+/// Render a `--on-error run-all` fallback report as valid JSON for `--format json`.
+pub(super) fn render_fail_safe_json(report: &CiDecideReport) -> MonochangeResult<String> {
+	to_pretty_json(report, "decide")
+}
+
 /// Serialize one GitHub output value with a stable error message.
 pub(super) fn serialize_output_value<T: serde::Serialize>(
 	value: &T,

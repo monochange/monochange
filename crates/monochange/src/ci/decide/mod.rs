@@ -53,6 +53,7 @@ use super::provider::ProviderOverrides;
 use super::provider::default_model_for;
 use super::provider::query_external_decision_provider;
 use super::render::render_decide_report;
+use super::render::render_fail_safe_json;
 use super::render::render_fail_safe_outputs;
 use super::render::write_github_outputs;
 use super::types::CiDecideReport;
@@ -75,6 +76,12 @@ const RIGOR_LABEL_PREFIX: &str = "ci:rigor:";
 const RECENT_HISTORY_LIMIT: usize = 5;
 /// GitHub annotation prefix that renders the error on the workflow run.
 const FAIL_SAFE_ANNOTATION: &str = "::error title=monochange ci decide::";
+/// Secondary stderr line naming the `--on-error run-all` fallback behavior.
+const FAIL_SAFE_FALLBACK_NOTICE: &str = "monochange ci decide failed; falling back to --on-error run-all (default-skip jobs will be skipped)";
+/// Provider label used in JSON fail-safe fallback reports.
+const FAIL_SAFE_PROVIDER_LABEL: &str = "fail-safe";
+/// Model label used in JSON fail-safe fallback reports.
+const FAIL_SAFE_MODEL_LABEL: &str = "on-error-run-all";
 
 /// Reaction to pipeline errors after argument parsing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -96,22 +103,28 @@ pub(super) enum ModelVerdict {
 	None,
 }
 
-/// One job's resolved policy, rule triggers, and deterministic graph verdict.
+/// One job's resolved policy, rule triggers, and deterministic graph verdicts.
 struct PreparedJob {
 	id: String,
 	/// Effective default (`D`): job override else repo default.
 	default: CiDefault,
-	/// Effective rigor (`R`): job/repo rigor raised by PR labels and `main` floor.
+	/// Configured rigor (`R_cfg`): job override else repo rigor (what a PR without labels gets).
+	configured_rigor: CiRigor,
+	/// Effective rigor (`R`): configured rigor raised by PR labels and `main` floor.
 	rigor: CiRigor,
-	/// Rule 1: `[ci.run_everything]` reasons; non-empty forces every job to run.
+	/// Rule 1: whole-run `[ci.run_everything]` reasons; non-empty forces every job to run and sets `run-all=true`.
 	run_everything_reasons: Vec<String>,
+	/// Per-job `after_skips_on_main` reason; forces only this job to run and never sets `run-all=true`.
+	after_skips_reason: Option<String>,
 	/// Rule 2: `[ci.jobs.<id>].always`.
 	always: bool,
 	/// Rule 3: learned-rule ids and reasons from past false negatives.
 	matched_learned_rules: Vec<String>,
 	learned_rule_reasons: Vec<String>,
-	/// Deterministic workspace graph verdict (`G`).
+	/// Deterministic workspace graph verdict (`G`) using effective rigor (for `run`).
 	graph: GraphVerdict,
+	/// Deterministic workspace graph verdict (`G_cfg`) using configured rigor (for `would_run`).
+	would_run_graph: GraphVerdict,
 }
 
 /// Provider verdict for a single job.
@@ -160,9 +173,7 @@ pub(super) async fn run_ci_decide_subcommand(
 		Err(error) => {
 			match on_error_arg(matches) {
 				OnError::Fail => Err(error),
-				OnError::RunAll => {
-					fail_safe_decide(root, matches, github_output.as_deref(), &error)
-				}
+				OnError::RunAll => fail_safe_decide(root, matches, github_output.as_deref(), error),
 			}
 		}
 	}
@@ -202,7 +213,7 @@ async fn decide_pipeline(
 	)?;
 
 	let on_main = is_main_branch(input.branch.as_deref(), input.git_ref.as_deref());
-	let run_everything_reasons = run_everything_reasons(&input, on_main, &memory);
+	let run_everything_reasons = run_everything_reasons(&input);
 	let run_all = !run_everything_reasons.is_empty();
 	let label_rigor = parse_label_rigor(&input.labels);
 
@@ -240,7 +251,7 @@ async fn decide_pipeline(
 		&memory,
 	);
 	let affected_packages = combined_affected_packages(&standard_graph, pedantic_graph.as_ref());
-	let phase = run_provider_phase(&input, &prepared, &memory, &affected_packages).await;
+	let phase = run_provider_phase(&input, &prepared, &memory, &affected_packages, run_all).await;
 
 	let mut records = Vec::with_capacity(prepared.len());
 
@@ -337,56 +348,132 @@ pub(super) fn effective_rigor(
 	rigor
 }
 
+/// Escape a message for a GitHub Actions workflow command annotation.
+///
+/// Replaces `%` first so `\r` and `\n` escape sequences are not double-escaped.
+pub(super) fn escape_github_workflow_command(value: &str) -> String {
+	value
+		.replace('%', "%25")
+		.replace('\r', "%0D")
+		.replace('\n', "%0A")
+}
+
 /// Turn a pipeline error into the `--on-error run-all` fallback.
 ///
-/// Prints a GitHub annotation so the failure is visible on the run, writes
-/// `default = "run"` and `always = true` jobs as `true`, writes `default = "skip"`
-/// jobs as `false`, writes `run-all=false`, and exits 0.
+/// Prints an escaped GitHub `::error::` annotation and a fallback notice to
+/// stderr so the failure is visible without corrupting stdout. When
+/// `monochange.toml` itself cannot be loaded, exits non-zero even under
+/// `--on-error run-all` so `default = "run"` jobs fail open via
+/// `needs.<gate>.result != 'success'` while `default = "skip"` jobs stay
+/// skipped. When config loads and a later step fails, writes `default = "run"`
+/// and `always = true` jobs as `true`, `default = "skip"` jobs as `false`, and
+/// `run-all=false` to `$GITHUB_OUTPUT` (when set), keeps `--format json` stdout
+/// valid JSON, and exits 0.
 fn fail_safe_decide(
 	root: &Path,
 	matches: &ArgMatches,
 	github_output: Option<&Path>,
-	error: &MonochangeError,
+	error: MonochangeError,
 ) -> MonochangeResult<String> {
-	eprintln!("{FAIL_SAFE_ANNOTATION}{error}");
+	let escaped = escape_github_workflow_command(&error.to_string());
 
-	let decisions = fail_safe_decisions(root, matches);
+	eprintln!("{FAIL_SAFE_ANNOTATION}{escaped}");
+	eprintln!("{FAIL_SAFE_FALLBACK_NOTICE}");
+
+	let Ok(settings) = load_ci_settings(root) else {
+		return Err(error);
+	};
+
+	let decisions = fail_safe_decisions(&settings, matches);
 	let outputs = render_fail_safe_outputs(&decisions)?;
 
 	write_github_outputs(github_output, &outputs)?;
 
+	if args::format_arg(matches) == "json" {
+		let report = build_fail_safe_report(root, matches, &decisions, &error);
+
+		return render_fail_safe_json(&report);
+	}
+
 	Ok(outputs)
+}
+
+/// Build a valid [`CiDecideReport`] for `--format json --on-error run-all`.
+fn build_fail_safe_report(
+	root: &Path,
+	matches: &ArgMatches,
+	decisions: &BTreeMap<String, bool>,
+	error: &MonochangeError,
+) -> CiDecideReport {
+	let repo_id = auth::derive_canonical_repo_id(root, args::repo_id_override(matches));
+	let reason = format!(
+		"gate failed ({error}); falling back to --on-error run-all (default-skip jobs will be skipped)"
+	);
+	let timestamp = Utc::now().to_rfc3339();
+	let jobs = decisions
+		.iter()
+		.enumerate()
+		.map(|(index, (job, &run))| {
+			CiDecisionRecord {
+				id: format!("dec-fallback-{}-{}", index + 1, unix_millis()),
+				repo_id: repo_id.clone(),
+				job: job.clone(),
+				decision: decision_label(run).to_string(),
+				run,
+				would_run: run,
+				unconditional: false,
+				provider: FAIL_SAFE_PROVIDER_LABEL.to_string(),
+				model: FAIL_SAFE_MODEL_LABEL.to_string(),
+				reason: reason.clone(),
+				unconditional_reasons: Vec::new(),
+				matched_learned_rules: Vec::new(),
+				affected_packages: Vec::new(),
+				changed_files: Vec::new(),
+				event: None,
+				branch: None,
+				commit: None,
+				consecutive_skips_on_main: 0,
+				duration_red_flag: false,
+				observed_duration_seconds: None,
+				threshold_minutes: 0,
+				speed_suggestions: Vec::new(),
+				timestamp: timestamp.clone(),
+			}
+		})
+		.collect();
+	let overall_run = decisions.values().any(|&run| run);
+
+	CiDecideReport {
+		repo_id,
+		decision: decision_label(overall_run).to_string(),
+		run: overall_run,
+		unconditional: false,
+		provider: FAIL_SAFE_PROVIDER_LABEL.to_string(),
+		model: FAIL_SAFE_MODEL_LABEL.to_string(),
+		reason,
+		jobs,
+	}
 }
 
 /// Compute fallback decisions for every configured job plus every `--job`.
 ///
 /// `default = "run"` and `always = true` jobs map to `true`; `default = "skip"`
-/// (non-`always`) jobs map to `false`. When `monochange.toml` itself could not
-/// be loaded, explicitly requested `--job` ids default to `true`.
-fn fail_safe_decisions(root: &Path, matches: &ArgMatches) -> BTreeMap<String, bool> {
+/// (non-`always`) jobs map to `false`.
+fn fail_safe_decisions(settings: &CiSettings, matches: &ArgMatches) -> BTreeMap<String, bool> {
 	let explicit_jobs = args::collect_strings(matches, "job");
 	let mut decisions = BTreeMap::new();
 
-	match load_ci_settings(root) {
-		Ok(settings) => {
-			for (id, job) in &settings.jobs {
-				let default = job.default.unwrap_or(settings.default);
-				let run = job.always || default == CiDefault::Run;
+	for (id, job) in &settings.jobs {
+		let default = job.default.unwrap_or(settings.default);
+		let run = job.always || default == CiDefault::Run;
 
-				decisions.insert(id.clone(), run);
-			}
+		decisions.insert(id.clone(), run);
+	}
 
-			for id in explicit_jobs {
-				decisions
-					.entry(id)
-					.or_insert(settings.default == CiDefault::Run);
-			}
-		}
-		Err(_) => {
-			for id in explicit_jobs {
-				decisions.insert(id, true);
-			}
-		}
+	for id in explicit_jobs {
+		decisions
+			.entry(id)
+			.or_insert(settings.default == CiDefault::Run);
 	}
 
 	decisions
@@ -406,7 +493,8 @@ fn combined_affected_packages(
 	packages.into_iter().collect()
 }
 
-/// Prepare per-job default, rigor, rules 1–3 state, and graph verdicts.
+/// Prepare per-job default, configured and effective rigor, rules 1–3 state,
+/// per-job `after_skips_on_main`, and graph verdicts.
 fn prepare_jobs(
 	input: &DecideInput,
 	run_everything_reasons: &[String],
@@ -416,6 +504,8 @@ fn prepare_jobs(
 	on_main: bool,
 	memory: &CiMemoryStore,
 ) -> Vec<PreparedJob> {
+	let skip_limit = input.settings.run_everything.after_skips_on_main;
+
 	input
 		.jobs
 		.iter()
@@ -424,8 +514,21 @@ fn prepare_jobs(
 			let default = job
 				.and_then(|entry| entry.default)
 				.unwrap_or(input.settings.default);
+			let configured_rigor = job
+				.and_then(|entry| entry.rigor)
+				.unwrap_or(input.settings.rigor);
 			let rigor = effective_rigor(job, &input.settings, label_rigor, on_main);
 			let always = job.is_some_and(|entry| entry.always);
+			let after_skips_reason = if on_main {
+				let prior_skips = skip_count(memory, id);
+				(prior_skips >= skip_limit).then(|| {
+					format!(
+						"consecutive skips on main for `{id}` ({prior_skips}) reached `[ci.run_everything].after_skips_on_main` ({skip_limit})"
+					)
+				})
+			} else {
+				None
+			};
 			let mut learned_rule_reasons = Vec::new();
 			let matched_learned_rules =
 				learned_rule_matches(id, &input.changed_files, memory, &mut learned_rule_reasons);
@@ -435,31 +538,52 @@ fn prepare_jobs(
 				standard_graph
 			};
 			let graph_verdict = evaluate_graph_decision_for_job(id, job, graph_context);
+			let would_run_graph = if configured_rigor == rigor {
+				graph_verdict.clone()
+			} else {
+				let configured_graph_context = if configured_rigor == CiRigor::Pedantic {
+					pedantic_graph.unwrap_or(standard_graph)
+				} else {
+					standard_graph
+				};
+				evaluate_graph_decision_for_job(id, job, configured_graph_context)
+			};
 
 			if graph_verdict.source == VerdictSource::NoRule {
-				eprintln!("warning: no ci rule for `{id}`; it will run unconditionally");
+				eprintln!(
+					"warning: no ci rule for `{id}`; graph verdict defaults to run (final decision follows default `{default}` and rigor `{rigor}`)"
+				);
 			}
 
 			PreparedJob {
 				id: id.clone(),
 				default,
+				configured_rigor,
 				rigor,
 				run_everything_reasons: run_everything_reasons.to_vec(),
+				after_skips_reason,
 				always,
 				matched_learned_rules,
 				learned_rule_reasons,
 				graph: graph_verdict,
+				would_run_graph,
 			}
 		})
 		.collect()
 }
 
 /// Make at most one provider request covering every evaluated job.
+///
+/// When `whole_run_everything` is true (rule 1 applies to the whole run), sends
+/// each job's `configured_rigor` and `would_run_graph`, since the model verdict
+/// is used only for `would_run`. Otherwise sends each job's effective `rigor`
+/// and `graph`, and `would_run` reuses that verdict.
 async fn run_provider_phase(
 	input: &DecideInput,
 	prepared: &[PreparedJob],
 	memory: &CiMemoryStore,
 	affected_packages: &[String],
+	whole_run_everything: bool,
 ) -> ProviderPhase {
 	let provider = match input.model_source {
 		ModelSource::Off => return ProviderPhase::Off,
@@ -473,7 +597,7 @@ async fn run_provider_phase(
 		ModelSource::Provider(provider) => provider,
 	};
 
-	// Consult the configured model even under rule 1 (run-everything) so
+	// Consult the configured model even under rule 1 / `after_skips_on_main` so
 	// rules 2–6 can compute an accurate `would_run` verdict for `ci verify`.
 	// Provider failures produce `ModelVerdict::None` and never fail the gate.
 	let needs_provider = prepared
@@ -487,12 +611,18 @@ async fn run_provider_phase(
 	let prompt_jobs: Vec<PromptJob<'_>> = prepared
 		.iter()
 		.map(|job| {
+			let (rigor, graph) = if whole_run_everything {
+				(job.configured_rigor, &job.would_run_graph)
+			} else {
+				(job.rigor, &job.graph)
+			};
+
 			PromptJob {
 				id: job.id.as_str(),
 				default: job.default,
-				rigor: job.rigor,
-				graph_run: job.graph.run,
-				graph_reason: job.graph.reason.as_str(),
+				rigor,
+				graph_run: graph.run,
+				graph_reason: graph.reason.as_str(),
 			}
 		})
 		.collect();
@@ -522,12 +652,11 @@ fn recent_history(memory: &CiMemoryStore) -> Vec<String> {
 		.collect()
 }
 
-/// Collect every rule 1 (`[ci.run_everything]`) trigger for this invocation.
-fn run_everything_reasons(
-	input: &DecideInput,
-	on_main: bool,
-	memory: &CiMemoryStore,
-) -> Vec<String> {
+/// Collect every whole-run rule 1 (`[ci.run_everything]`) trigger for this invocation.
+///
+/// Per-job `after_skips_on_main` is evaluated per job in [`prepare_jobs`] and
+/// does not trigger a whole-run override or set `run-all=true`.
+fn run_everything_reasons(input: &DecideInput) -> Vec<String> {
 	let mut reasons = Vec::new();
 
 	if input.unconditional_flag {
@@ -539,20 +668,6 @@ fn run_everything_reasons(
 	extend_label_reasons(&mut reasons, input);
 	extend_commit_message_reasons(&mut reasons, input);
 	extend_path_reasons(&mut reasons, input);
-
-	if on_main {
-		let limit = input.settings.run_everything.after_skips_on_main;
-
-		for job_id in &input.jobs {
-			let prior_skips = skip_count(memory, job_id);
-
-			if prior_skips >= limit {
-				reasons.push(format!(
-					"consecutive skips on main for `{job_id}` ({prior_skips}) reached `[ci.run_everything].after_skips_on_main` ({limit})"
-				));
-			}
-		}
-	}
 
 	reasons
 }
@@ -721,6 +836,9 @@ fn build_job_record(
 	let duration = analyze_duration(root, &job.id, input, memory);
 	let sequence = memory.decisions.len() + 1;
 	let mut unconditional_reasons = job.run_everything_reasons.clone();
+	if let Some(reason) = job.after_skips_reason.as_ref() {
+		unconditional_reasons.push(reason.clone());
+	}
 	unconditional_reasons.extend(job.learned_rule_reasons.iter().cloned());
 	let unconditional = !unconditional_reasons.is_empty();
 
@@ -758,25 +876,32 @@ fn format_graph_part(graph: &GraphVerdict) -> String {
 	format!("graph: {verdict} ({})", graph.reason)
 }
 
-/// Verdict from rules 2–6 (ignoring rule 1, run-everything).
-struct NonRunEverythingOutcome {
+/// Verdict from rules 2–6 evaluated with both effective rigor (`run`) and
+/// configured rigor (`would_run`, dropping PR labels and the `main` floor).
+struct RulesTwoToSixOutcome {
+	effective_run: bool,
 	would_run: bool,
 	detail: String,
 	provider: String,
 	model: String,
 }
 
-/// Evaluate rules 2–6 for one job (rule 6 is already baked into `job.graph`).
+/// Evaluate rules 2–6 for one job.
+///
+/// `effective_run` uses effective rigor (`job.rigor`) and `job.graph`.
+/// `would_run` uses configured rigor (`job.configured_rigor`) and
+/// `job.would_run_graph` (what a PR without labels gets, including rule 6).
 fn resolve_rules_two_to_six(
 	job: &PreparedJob,
 	input: &DecideInput,
 	phase: &ProviderPhase,
-) -> NonRunEverythingOutcome {
+) -> RulesTwoToSixOutcome {
 	let graph_part = format_graph_part(&job.graph);
 
 	// Rule 2: `always = true` runs the job.
 	if job.always {
-		return NonRunEverythingOutcome {
+		return RulesTwoToSixOutcome {
+			effective_run: true,
 			would_run: true,
 			detail: format!(
 				"`always = true` in `[ci.jobs]`; model: none (bypassed by always); {graph_part}"
@@ -788,7 +913,8 @@ fn resolve_rules_two_to_six(
 
 	// Rule 3: A learned rule matches -> run.
 	if !job.learned_rule_reasons.is_empty() {
-		return NonRunEverythingOutcome {
+		return RulesTwoToSixOutcome {
+			effective_run: true,
 			would_run: true,
 			detail: format!(
 				"learned rule ({}); model: none (bypassed by learned rule); {graph_part}",
@@ -799,11 +925,19 @@ fn resolve_rules_two_to_six(
 		};
 	}
 
-	// Rules 4 & 5: combine D, R, M, and G.
+	// Rules 4, 5, and 6: combine D, R, M, and G.
 	let (model_verdict, model_part, provider, model) = extract_model_verdict(job, input, phase);
-	let would_run = evaluate_decision_rule(job.default, job.rigor, model_verdict, job.graph.run);
+	let effective_run =
+		evaluate_decision_rule(job.default, job.rigor, model_verdict, job.graph.run);
+	let would_run = evaluate_decision_rule(
+		job.default,
+		job.configured_rigor,
+		model_verdict,
+		job.would_run_graph.run,
+	);
 
-	NonRunEverythingOutcome {
+	RulesTwoToSixOutcome {
+		effective_run,
 		would_run,
 		detail: format!("{model_part}; {graph_part}"),
 		provider,
@@ -884,16 +1018,22 @@ fn resolve_job_outcome(
 	let prefix = format!("default {}, rigor {}", job.default, job.rigor);
 	let base = resolve_rules_two_to_six(job, input, phase);
 
-	// Rule 1: Run-everything context runs every job regardless of D, while
-	// preserving `would_run` from rules 2–6 so `ci verify` can learn misses.
-	if !job.run_everything_reasons.is_empty() {
+	let mut forced_reasons = job.run_everything_reasons.clone();
+	if let Some(after_skips) = job.after_skips_reason.as_ref() {
+		forced_reasons.push(after_skips.clone());
+	}
+
+	// Rule 1 (whole-run) or per-job `after_skips_on_main` forces `run = true`
+	// while preserving `would_run` from rules 2–6 at configured rigor.
+	if !forced_reasons.is_empty() {
 		return JobOutcome {
 			run: true,
 			would_run: base.would_run,
 			reason: format!(
-				"{prefix}: run-everything ({}); would_run={} ({})",
-				job.run_everything_reasons.join("; "),
+				"{prefix}: run-everything ({}); would_run={} (configured rigor {}: {})",
+				forced_reasons.join("; "),
 				base.would_run,
+				job.configured_rigor,
 				base.detail
 			),
 			provider: base.provider,
@@ -901,10 +1041,19 @@ fn resolve_job_outcome(
 		};
 	}
 
+	let reason = if base.would_run == base.effective_run {
+		format!("{prefix}: {}", base.detail)
+	} else {
+		format!(
+			"{prefix}: {}; would_run={} (configured rigor {})",
+			base.detail, base.would_run, job.configured_rigor
+		)
+	};
+
 	JobOutcome {
-		run: base.would_run,
+		run: base.effective_run,
 		would_run: base.would_run,
-		reason: format!("{prefix}: {}", base.detail),
+		reason,
 		provider: base.provider,
 		model: base.model,
 	}

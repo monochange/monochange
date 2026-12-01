@@ -123,9 +123,10 @@ fn load_ci_settings_maps_every_legacy_key_with_deprecation_warnings() {
 	assert_eq!(settings.model, CiModel::Off);
 	assert_eq!(settings.deprecation_warnings.len(), 2);
 
-	// 3. provider = "openrouter" without model -> [ci.model] provider
+	// 3. provider = "openrouter" without model -> [ci.model] provider + strict rigor default
 	let provider_only = config_dir("[ci]\nprovider = \"openrouter\"\n");
 	let settings = load_ci_settings(provider_only.path()).unwrap();
+	assert_eq!(settings.rigor, CiRigor::Strict);
 	assert_eq!(
 		settings.model,
 		CiModel::Provider(CiModelProvider {
@@ -135,13 +136,15 @@ fn load_ci_settings_maps_every_legacy_key_with_deprecation_warnings() {
 			url: None,
 		})
 	);
-	assert_eq!(settings.deprecation_warnings.len(), 1);
+	assert_eq!(settings.deprecation_warnings.len(), 2);
 	assert!(settings.deprecation_warnings[0].contains("[ci.model]"));
+	assert!(settings.deprecation_warnings[1].contains(r#"rigor = "strict""#));
 
-	// 4. provider + model string -> [ci.model] provider / name
+	// 4. provider + model string -> [ci.model] provider / name + strict rigor default
 	let provider_and_model =
 		config_dir("[ci]\nprovider = \"openrouter\"\nmodel = \"deepseek/deepseek-v4.1-flash\"\n");
 	let settings = load_ci_settings(provider_and_model.path()).unwrap();
+	assert_eq!(settings.rigor, CiRigor::Strict);
 	assert_eq!(
 		settings.model,
 		CiModel::Provider(CiModelProvider {
@@ -151,9 +154,10 @@ fn load_ci_settings_maps_every_legacy_key_with_deprecation_warnings() {
 			url: None,
 		})
 	);
-	assert_eq!(settings.deprecation_warnings.len(), 1);
+	assert_eq!(settings.deprecation_warnings.len(), 2);
 	assert!(settings.deprecation_warnings[0].contains("[ci.model]"));
 	assert!(settings.deprecation_warnings[0].contains("name"));
+	assert!(settings.deprecation_warnings[1].contains(r#"rigor = "strict""#));
 
 	// 5. ai_can_skip = true -> rigor = "balanced"
 	let skip_true = config_dir("[ci]\nai_can_skip = true\n");
@@ -282,12 +286,30 @@ fn load_ci_settings_rejects_invalid_model_and_provider_values() {
 	);
 
 	let bad_model_string = config_dir("[ci]\nmodel = \"deepseek-v4.1\"\n");
+	let bad_model_err = load_ci_settings(bad_model_string.path())
+		.unwrap_err()
+		.to_string();
+	assert!(bad_model_err.contains("unsupported `[ci].model` value `deepseek-v4.1`"));
 	assert!(
-		load_ci_settings(bad_model_string.path())
-			.unwrap_err()
-			.to_string()
-			.contains("unsupported `[ci].model` value `deepseek-v4.1`")
+		bad_model_err.contains(r#"[ci.model] provider = ..., name = "deepseek-v4.1""#),
+		"missing fix hint in error: {bad_model_err}"
 	);
+
+	for bad_url in [
+		"http://example.test/v1/chat/completions",
+		"file:///etc/passwd",
+		"https://",
+		"",
+	] {
+		let dir = config_dir(&format!(
+			"[ci.model]\nprovider = \"openrouter\"\nurl = \"{bad_url}\"\n"
+		));
+		let err = load_ci_settings(dir.path()).unwrap_err().to_string();
+		assert!(
+			err.contains("[ci.model].url") && err.contains("https://"),
+			"expected `[ci.model].url` https error for `{bad_url}`, got: {err}"
+		);
+	}
 
 	let bad_model_type = config_dir("[ci]\nmodel = 42\n");
 	assert!(
@@ -431,6 +453,145 @@ fn migrate_ci_configuration_handles_graph_provider_partial_tables_and_no_ci() {
 	// Conflicts fail cleanly instead of overwriting.
 	let conflict = "[ci]\nai_can_skip = true\nrigor = \"strict\"\n";
 	assert!(migrate_ci_configuration(conflict).is_err());
+}
+
+#[test]
+fn legacy_ai_provider_without_ai_can_skip_defaults_to_strict_and_migrates_explicitly() {
+	// Legacy AI provider without `rigor` or `ai_can_skip` defaults to `strict`.
+	let legacy_ai = "[ci]\nprovider = \"openrouter\"\nmodel = \"deepseek/deepseek-v4.1-flash\"\n";
+	let loaded = parse_ci_settings_from_str(legacy_ai).unwrap();
+	assert_eq!(loaded.rigor, CiRigor::Strict);
+	assert!(
+		loaded
+			.deprecation_warnings
+			.iter()
+			.any(|warning| warning.contains(r#"defaults to `rigor = "strict"`"#)),
+		"expected warning naming strict default, got: {:?}",
+		loaded.deprecation_warnings
+	);
+
+	let migrated = migrate_ci_configuration(legacy_ai).unwrap();
+	assert!(migrated.changed);
+	assert!(
+		migrated.migrated.contains(r#"rigor = "strict""#),
+		"expected explicit rigor = strict in migrated output:\n{}",
+		migrated.migrated
+	);
+	let reparsed = parse_ci_settings_from_str(&migrated.migrated).unwrap();
+	assert!(reparsed.deprecation_warnings.is_empty());
+	assert_eq!(reparsed.rigor, CiRigor::Strict);
+
+	// Explicit `rigor` with legacy AI provider is preserved (not overwritten).
+	let explicit_rigor = "[ci]\nprovider = \"openrouter\"\nrigor = \"lenient\"\n";
+	let loaded_explicit = parse_ci_settings_from_str(explicit_rigor).unwrap();
+	assert_eq!(loaded_explicit.rigor, CiRigor::Lenient);
+	assert!(
+		!loaded_explicit
+			.deprecation_warnings
+			.iter()
+			.any(|warning| warning.contains(r#"defaults to `rigor = "strict"`"#)),
+		"unexpected default-strict warning when rigor is explicit: {:?}",
+		loaded_explicit.deprecation_warnings
+	);
+	let migrated_explicit = migrate_ci_configuration(explicit_rigor).unwrap();
+	let reparsed_explicit = parse_ci_settings_from_str(&migrated_explicit.migrated).unwrap();
+	assert_eq!(reparsed_explicit.rigor, CiRigor::Lenient);
+	assert!(reparsed_explicit.deprecation_warnings.is_empty());
+
+	// Legacy `provider = "graph"` and new-shape `[ci.model]` still default to `balanced`.
+	let legacy_graph = "[ci]\nprovider = \"graph\"\n";
+	let loaded_graph = parse_ci_settings_from_str(legacy_graph).unwrap();
+	assert_eq!(loaded_graph.rigor, CiRigor::Balanced);
+	let migrated_graph = migrate_ci_configuration(legacy_graph).unwrap();
+	assert!(!migrated_graph.migrated.contains("rigor"));
+
+	let new_shape = "[ci.model]\nprovider = \"openrouter\"\n";
+	let loaded_new = parse_ci_settings_from_str(new_shape).unwrap();
+	assert_eq!(loaded_new.rigor, CiRigor::Balanced);
+	assert!(loaded_new.deprecation_warnings.is_empty());
+}
+
+#[test]
+fn migrate_ci_configuration_preserves_inline_subtables_and_handles_inline_and_dotted_ci() {
+	// Inline `run_everything` holding new keys next to legacy `unconditional_events`
+	// must NOT drop existing values or comments.
+	let inline_run_everything = r#"
+[ci]
+# Keep existing inline run_everything settings
+run_everything = { paths = ["Cargo.lock"], after_skips_on_main = 3 } # important comment
+unconditional_events = ["schedule"]
+
+[ci.jobs.test]
+packages = ["app"]
+"#;
+	let migrated = migrate_ci_configuration(inline_run_everything).unwrap();
+	assert!(migrated.changed);
+	assert!(
+		migrated
+			.migrated
+			.contains("# Keep existing inline run_everything settings"),
+		"lost leading comment:\n{}",
+		migrated.migrated
+	);
+	assert!(
+		migrated.migrated.contains("# important comment"),
+		"lost inline trailing comment:\n{}",
+		migrated.migrated
+	);
+	let parsed = parse_ci_settings_from_str(&migrated.migrated).unwrap();
+	assert!(parsed.deprecation_warnings.is_empty());
+	assert_eq!(parsed.run_everything.paths, vec!["Cargo.lock"]);
+	assert_eq!(parsed.run_everything.after_skips_on_main, 3);
+	assert_eq!(parsed.run_everything.events, vec!["schedule"]);
+
+	// Inline `ignore` table empty + legacy `ignore_paths` merges cleanly.
+	let inline_ignore = "[ci]\n# keep ignore comment\nignore = {}\nignore_paths = [\"docs/**\"]\n";
+	let migrated_ignore = migrate_ci_configuration(inline_ignore).unwrap();
+	assert!(migrated_ignore.changed);
+	assert!(migrated_ignore.migrated.contains("# keep ignore comment"));
+	let parsed_ignore = parse_ci_settings_from_str(&migrated_ignore.migrated).unwrap();
+	assert!(parsed_ignore.deprecation_warnings.is_empty());
+	assert_eq!(parsed_ignore.ignore.paths, vec!["docs/**"]);
+
+	// Inline `ci = { ... }` with legacy keys must NOT claim "already up to date".
+	let inline_ci_legacy = "ci = { provider = \"graph\", ai_can_skip = false }\n";
+	let inline_err = migrate_ci_configuration(inline_ci_legacy)
+		.unwrap_err()
+		.to_string();
+	assert!(
+		inline_err.contains("inline `ci = { ... }`"),
+		"expected inline ci error, got: {inline_err}"
+	);
+
+	// Inline `ci = { ... }` with NO legacy keys is a no-op.
+	let inline_ci_clean = "ci = { default = \"run\", rigor = \"strict\" }\n";
+	let clean_migration = migrate_ci_configuration(inline_ci_clean).unwrap();
+	assert!(!clean_migration.changed);
+
+	// Dotted `ci.provider = "graph"` migrates cleanly.
+	let dotted_graph = "ci.provider = \"graph\"\n";
+	let migrated_dotted = migrate_ci_configuration(dotted_graph).unwrap();
+	assert!(migrated_dotted.changed);
+	let parsed_dotted = parse_ci_settings_from_str(&migrated_dotted.migrated).unwrap();
+	assert!(parsed_dotted.deprecation_warnings.is_empty());
+	assert_eq!(parsed_dotted.model, CiModel::Off);
+
+	// Dotted `ci.provider = "openrouter"` expands cleanly into standard tables + `rigor = "strict"`.
+	let dotted_ai = "ci.provider = \"openrouter\"\nci.model = \"deepseek/deepseek-v4.1-flash\"\n";
+	let migrated_dotted_ai = migrate_ci_configuration(dotted_ai).unwrap();
+	assert!(migrated_dotted_ai.changed);
+	let parsed_dotted_ai = parse_ci_settings_from_str(&migrated_dotted_ai.migrated).unwrap();
+	assert!(parsed_dotted_ai.deprecation_warnings.is_empty());
+	assert_eq!(parsed_dotted_ai.rigor, CiRigor::Strict);
+	assert_eq!(
+		parsed_dotted_ai.model,
+		CiModel::Provider(CiModelProvider {
+			provider: "openrouter".to_string(),
+			name: Some("deepseek/deepseek-v4.1-flash".to_string()),
+			api_key_env: None,
+			url: None,
+		})
+	);
 }
 
 #[test]

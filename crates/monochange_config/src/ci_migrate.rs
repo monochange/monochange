@@ -33,13 +33,38 @@ pub struct CiConfigMigration {
 /// loudly instead of silently overwriting configuration.
 pub fn migrate_ci_configuration(source: &str) -> MonochangeResult<CiConfigMigration> {
 	// Reject invalid TOML and old+new key conflicts up front.
-	let _ = parse_ci_settings_from_str(source)?;
+	let initial = parse_ci_settings_from_str(source)?;
 
 	let mut document = source.parse::<DocumentMut>().map_err(|error| {
 		MonochangeError::Config(format!("failed to parse monochange.toml: {error}"))
 	})?;
 
+	if document
+		.get("ci")
+		.is_some_and(|item| item.as_inline_table().is_some())
+	{
+		if initial.deprecation_warnings.is_empty() {
+			return Ok(CiConfigMigration {
+				changed: false,
+				original: source.to_string(),
+				migrated: source.to_string(),
+				changes: Vec::new(),
+			});
+		}
+
+		return Err(MonochangeError::Config(
+			"inline `ci = { ... }` tables with legacy keys are not supported by `monochange migrate ci-config`; rewrite `[ci]` as a standard table and re-run".to_string(),
+		));
+	}
+
 	let Some(ci_table) = document.get_mut("ci").and_then(Item::as_table_mut) else {
+		if !initial.deprecation_warnings.is_empty() {
+			return Err(MonochangeError::Config(format!(
+				"`[ci]` contains legacy keys in an unsupported TOML form: {}",
+				initial.deprecation_warnings.join("; ")
+			)));
+		}
+
 		return Ok(CiConfigMigration {
 			changed: false,
 			original: source.to_string(),
@@ -51,12 +76,29 @@ pub fn migrate_ci_configuration(source: &str) -> MonochangeResult<CiConfigMigrat
 	let mut changes = Vec::new();
 	let mut added_subtable = false;
 
-	added_subtable |= migrate_provider_and_model(ci_table, &mut changes);
+	let (model_subtable, migrated_ai_provider) = migrate_provider_and_model(ci_table, &mut changes);
+	added_subtable |= model_subtable;
 	migrate_ai_can_skip(ci_table, &mut changes);
+
+	if migrated_ai_provider && !ci_table.contains_key("rigor") {
+		ci_table.insert("rigor", Item::Value(Value::from("strict")));
+		changes.push(
+			r#"added `rigor = "strict"` (preserves legacy `ai_can_skip = false` default)"#
+				.to_string(),
+		);
+	}
+
 	added_subtable |= migrate_run_everything(ci_table, &mut changes);
 	added_subtable |= migrate_ignore_paths(ci_table, &mut changes);
 
 	if changes.is_empty() {
+		if !initial.deprecation_warnings.is_empty() {
+			return Err(MonochangeError::Config(format!(
+				"could not migrate legacy `[ci]` keys: {}",
+				initial.deprecation_warnings.join("; ")
+			)));
+		}
+
 		return Ok(CiConfigMigration {
 			changed: false,
 			original: source.to_string(),
@@ -66,6 +108,7 @@ pub fn migrate_ci_configuration(source: &str) -> MonochangeResult<CiConfigMigrat
 	}
 
 	if added_subtable {
+		ci_table.set_dotted(false);
 		move_jobs_after_ci_subtables(ci_table);
 	}
 
@@ -73,13 +116,15 @@ pub fn migrate_ci_configuration(source: &str) -> MonochangeResult<CiConfigMigrat
 
 	let migrated = document.to_string();
 
-	// Sanity-check that the migrated output is valid and deprecation-free.
+	// Verify in every build profile (not only debug) that the migrated output is
+	// valid TOML and has zero remaining deprecation warnings before writing.
 	let resolved = parse_ci_settings_from_str(&migrated)?;
-	debug_assert!(
-		resolved.deprecation_warnings.is_empty(),
-		"migrated [ci] config still had deprecation warnings: {:?}",
-		resolved.deprecation_warnings
-	);
+	if !resolved.deprecation_warnings.is_empty() {
+		return Err(MonochangeError::Config(format!(
+			"migrated `[ci]` configuration still contains legacy keys: {}",
+			resolved.deprecation_warnings.join("; ")
+		)));
+	}
 
 	Ok(CiConfigMigration {
 		changed: true,
@@ -90,14 +135,16 @@ pub fn migrate_ci_configuration(source: &str) -> MonochangeResult<CiConfigMigrat
 }
 
 /// Migrate `[ci].provider` (and optional string `[ci].model`) into `model = "off"` or `[ci.model]`.
-fn migrate_provider_and_model(ci_table: &mut Table, changes: &mut Vec<String>) -> bool {
+///
+/// Returns `(added_subtable, migrated_ai_provider)`.
+fn migrate_provider_and_model(ci_table: &mut Table, changes: &mut Vec<String>) -> (bool, bool) {
 	let Some((provider_key, provider_item)) = ci_table.remove_entry("provider") else {
-		return false;
+		return (false, false);
 	};
 	let Some(provider_name) = provider_item.as_str().map(ToString::to_string) else {
 		// Unreachable after `parse_ci_settings_from_str`, but keep the entry intact if so.
 		ci_table.insert_formatted(&provider_key, provider_item);
-		return false;
+		return (false, false);
 	};
 
 	let legacy_model = remove_legacy_model_string(ci_table);
@@ -113,7 +160,7 @@ fn migrate_provider_and_model(ci_table: &mut Table, changes: &mut Vec<String>) -
 				.push(r#"removed unused legacy string `model` with `model = "off"`"#.to_string());
 		}
 
-		return false;
+		return (false, false);
 	}
 
 	let created = ensure_subtable(ci_table, "model");
@@ -132,7 +179,7 @@ fn migrate_provider_and_model(ci_table: &mut Table, changes: &mut Vec<String>) -
 		changes.push("`model` -> `[ci.model].name`".to_string());
 	}
 
-	created
+	(created, true)
 }
 
 /// Remove a legacy bare string `model` key when it is not `"off"` or `"account"`.
@@ -224,10 +271,75 @@ fn migrate_ignore_paths(ci_table: &mut Table, changes: &mut Vec<String>) -> bool
 	created
 }
 
-/// Ensure a direct child subtable exists under `ci_table`, returning `true` if newly created.
+/// Ensure a direct child subtable exists under `ci_table`, converting an inline
+/// table in place so existing values and comments are never dropped.
+///
+/// Returns `true` if a standard subtable was newly created or expanded from an
+/// inline table.
 fn ensure_subtable(ci_table: &mut Table, name: &str) -> bool {
-	if ci_table.get(name).is_some_and(Item::is_table) {
+	if let Some(table) = ci_table.get_mut(name).and_then(Item::as_table_mut) {
+		table.set_dotted(false);
 		return false;
+	}
+
+	if let Some((existing_key, Item::Value(Value::InlineTable(inline)))) =
+		ci_table.remove_entry(name)
+	{
+		let inline_suffix = inline
+			.decor()
+			.suffix()
+			.and_then(|raw| raw.as_str())
+			.unwrap_or("")
+			.to_string();
+		let key_prefix = existing_key
+			.leaf_decor()
+			.prefix()
+			.and_then(|raw| raw.as_str())
+			.unwrap_or("")
+			.to_string();
+		let mut table = inline.into_table();
+
+		// Normalize inline key/value whitespace so converted entries render as
+		// clean standard table lines without losing comments or values.
+		for (mut key, item) in table.iter_mut() {
+			let trimmed_prefix = key
+				.leaf_decor()
+				.prefix()
+				.and_then(|raw| raw.as_str())
+				.map(|prefix| prefix.trim_start_matches(' ').to_string());
+			if let Some(trimmed) = trimmed_prefix {
+				key.leaf_decor_mut().set_prefix(trimmed);
+			}
+
+			if let Some(value) = item.as_value_mut() {
+				let trimmed_suffix = value
+					.decor()
+					.suffix()
+					.and_then(|raw| raw.as_str())
+					.map(|suffix| suffix.trim_end_matches(' ').to_string());
+				if let Some(trimmed) = trimmed_suffix {
+					value.decor_mut().set_suffix(trimmed);
+				}
+			}
+		}
+
+		let prefix = if key_prefix.is_empty() {
+			"\n".to_string()
+		} else if key_prefix.starts_with('\n') {
+			key_prefix
+		} else {
+			format!("\n{key_prefix}")
+		};
+
+		table.decor_mut().set_prefix(prefix);
+
+		if !inline_suffix.trim().is_empty() {
+			table.decor_mut().set_suffix(inline_suffix);
+		}
+
+		ci_table.insert(name, Item::Table(table));
+
+		return true;
 	}
 
 	let mut table = Table::new();
