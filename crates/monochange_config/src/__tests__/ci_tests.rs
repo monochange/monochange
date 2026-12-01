@@ -299,6 +299,12 @@ fn load_ci_settings_rejects_invalid_model_and_provider_values() {
 		"http://example.test/v1/chat/completions",
 		"file:///etc/passwd",
 		"https://",
+		"https://   ",
+		"https:///v1/chat/completions",
+		"https://?query=only",
+		"https://#fragment",
+		"https://bad host/v1",
+		"aéééééé",
 		"",
 	] {
 		let dir = config_dir(&format!(
@@ -310,6 +316,35 @@ fn load_ci_settings_rejects_invalid_model_and_provider_values() {
 			"expected `[ci.model].url` https error for `{bad_url}`, got: {err}"
 		);
 	}
+
+	// Surrounding whitespace is trimmed and mixed-case `https://` schemes are accepted.
+	let trimmed_url_dir = config_dir(
+		"[ci.model]\nprovider = \"openrouter\"\nurl = \"  https://example.test/v1/chat/completions  \"\n",
+	);
+	let trimmed_settings = load_ci_settings(trimmed_url_dir.path()).unwrap();
+	assert_eq!(
+		trimmed_settings.model,
+		CiModel::Provider(CiModelProvider {
+			provider: "openrouter".to_string(),
+			name: None,
+			api_key_env: None,
+			url: Some("https://example.test/v1/chat/completions".to_string()),
+		})
+	);
+
+	let mixed_scheme_dir = config_dir(
+		"[ci.model]\nprovider = \"openrouter\"\nurl = \"HtTpS://example.test/v1/chat/completions\"\n",
+	);
+	let mixed_settings = load_ci_settings(mixed_scheme_dir.path()).unwrap();
+	assert_eq!(
+		mixed_settings.model,
+		CiModel::Provider(CiModelProvider {
+			provider: "openrouter".to_string(),
+			name: None,
+			api_key_env: None,
+			url: Some("HtTpS://example.test/v1/chat/completions".to_string()),
+		})
+	);
 
 	let bad_model_type = config_dir("[ci]\nmodel = 42\n");
 	assert!(

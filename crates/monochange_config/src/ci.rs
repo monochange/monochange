@@ -729,23 +729,34 @@ fn resolve_model_table(table: RawCiModelTable) -> MonochangeResult<CiModel> {
 		)));
 	}
 
-	if let Some(url) = table.url.as_deref() {
-		let trimmed = url.trim();
-		let has_https_scheme = trimmed.len() > "https://".len()
-			&& trimmed[.."https://".len()].eq_ignore_ascii_case("https://");
+	let url = match table.url {
+		Some(raw_url) => {
+			let trimmed = raw_url.trim();
+			let after_scheme = trimmed
+				.get(.."https://".len())
+				.filter(|scheme| scheme.eq_ignore_ascii_case("https://"))
+				.and_then(|_| trimmed.get("https://".len()..));
+			let has_host = after_scheme.is_some_and(|rest| {
+				let host = rest.split(['/', '?', '#']).next().unwrap_or("");
+				!host.is_empty() && !host.chars().any(char::is_whitespace)
+			});
 
-		if !has_https_scheme {
-			return Err(MonochangeError::Config(format!(
-				"`[ci.model].url` must use an `https://` URL, got `{url}`"
-			)));
+			if !has_host {
+				return Err(MonochangeError::Config(format!(
+					"`[ci.model].url` must use an `https://` URL with a host, got `{raw_url}`"
+				)));
+			}
+
+			Some(trimmed.to_string())
 		}
-	}
+		None => None,
+	};
 
 	Ok(CiModel::Provider(CiModelProvider {
 		provider: table.provider,
 		name: table.name,
 		api_key_env: table.api_key_env,
-		url: table.url,
+		url,
 	}))
 }
 
