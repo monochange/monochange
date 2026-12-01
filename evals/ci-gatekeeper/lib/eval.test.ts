@@ -1,13 +1,180 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
-import { buildAllowlistedEnv, redactSecret } from "./cli.ts";
+import {
+	buildAllowlistedEnv,
+	redactSecret,
+	type RunCiDecideOptions,
+	type RunCiDecideResult,
+} from "./cli.ts";
+import { executeMatrix } from "./matrix.ts";
 import { classifyFatalError, parseModelVerdicts, startEvalProxy } from "./proxy.ts";
-import { assertNoSecretInFiles } from "./report.ts";
+import { assertNoSecretInFiles, renderMarkdownReport, type ReportMetadata } from "./report.ts";
 import { loadScenarios } from "./scenarios.ts";
 import { evaluateRunJobs, summarizeEvalRuns } from "./score.ts";
+import {
+	JOB_IDS,
+	type CiDecideReport,
+	type CiDecisionRecord,
+	type SingleRunRecord,
+} from "./types.ts";
+
+function makeRecord(
+	job: string,
+	run: boolean,
+	reason: string,
+	provider = "opencode-go",
+	model = "deepseek-v4.1-flash",
+): CiDecisionRecord {
+	return {
+		id: `dec-${job}`,
+		repo_id: "local:test",
+		job,
+		decision: run ? "y" : "n",
+		run,
+		would_run: run,
+		unconditional: false,
+		provider,
+		model,
+		reason,
+		unconditional_reasons: [],
+		matched_learned_rules: [],
+		affected_packages: [],
+		changed_files: [],
+		consecutive_skips_on_main: 0,
+		duration_red_flag: false,
+		threshold_minutes: 20,
+		speed_suggestions: [],
+		timestamp: "2026-12-01T00:00:00Z",
+	};
+}
+
+/**
+ * Simulates `monochange ci decide`'s HTTP client against the real localhost proxy:
+ * posts a chat-completion body with a short HTTP timeout (simulating reqwest's 15s
+ * `REQUEST_TIMEOUT`) and falls back to `model: none (provider failed: ...)` on timeout.
+ */
+function makeSimulatedCliRunner(httpTimeoutMs: number) {
+	return async (options: RunCiDecideOptions): Promise<RunCiDecideResult> => {
+		const startedAt = performance.now();
+		const body = JSON.stringify({
+			model: "deepseek-v4.1-flash",
+			temperature: 0,
+			messages: [
+				{ role: "system", content: "You are monochange's CI gatekeeper." },
+				{
+					role: "user",
+					content:
+						'Jobs with graph verdicts: [Object {"default": String("run"), "graph": String("n"), "job": String("lint"), "reason": String("skip"), "rigor": String("balanced")}, Object {"default": String("run"), "graph": String("y"), "job": String("unit"), "reason": String("core"), "rigor": String("balanced")}, Object {"default": String("skip"), "graph": String("y"), "job": String("ios"), "reason": String("core"), "rigor": String("balanced")}, Object {"default": String("skip"), "graph": String("y"), "job": String("android"), "reason": String("core"), "rigor": String("balanced")}, Object {"default": String("skip"), "graph": String("y"), "job": String("desktop"), "reason": String("core"), "rigor": String("balanced")}, Object {"default": String("skip"), "graph": String("n"), "job": String("docs-site"), "reason": String("skip"), "rigor": String("balanced")}].',
+				},
+			],
+		});
+
+		const url = options.apiUrl;
+		if (!url) {
+			throw new Error("simulated CLI requires apiUrl");
+		}
+
+		try {
+			const response = await fetch(url, {
+				method: "POST",
+				headers: {
+					"content-type": "application/json",
+					authorization: `Bearer ${options.apiKeyForEnv ?? ""}`,
+				},
+				body,
+				signal: AbortSignal.timeout(httpTimeoutMs),
+			});
+
+			const text = await response.text();
+			if (!response.ok) {
+				const failReason = `default skip, rigor balanced: model: none (provider failed: opencode-go returned HTTP ${response.status}); graph: skip`;
+				const report: CiDecideReport = {
+					repo_id: "local:test",
+					decision: "y",
+					run: true,
+					unconditional: false,
+					provider: "graph",
+					model: "deepseek-v4.1-flash",
+					reason: failReason,
+					jobs: JOB_IDS.map((job) =>
+						makeRecord(job, job === "lint" || job === "unit", failReason, "graph"),
+					),
+				};
+				return {
+					exitCode: 0,
+					stdout: JSON.stringify(report),
+					stderr: "",
+					durationMs: Math.round(performance.now() - startedAt),
+					timedOut: false,
+					report,
+					parseError: null,
+				};
+			}
+
+			const parsed = JSON.parse(text) as {
+				choices?: Array<{ message?: { content?: string } }>;
+			};
+			const verdicts =
+				parseModelVerdicts(parsed.choices?.[0]?.message?.content ?? "").verdicts ?? {};
+			const report: CiDecideReport = {
+				repo_id: "local:test",
+				decision: "y",
+				run: true,
+				unconditional: false,
+				provider: "opencode-go",
+				model: "deepseek-v4.1-flash",
+				reason: "ok",
+				jobs: JOB_IDS.map((job) => {
+					const v = verdicts[job];
+					const run = job === "lint" ? true : (v?.run ?? false);
+					const reason =
+						job === "lint"
+							? "default run, rigor balanced: `always = true` in `[ci.jobs]`"
+							: v
+								? `default skip, rigor balanced: model said ${v.run ? "run" : "skip"} (${v.reason}); graph: run`
+								: "default skip, rigor balanced: model: none (provider response omitted this job); graph: skip";
+					return makeRecord(job, run, reason);
+				}),
+			};
+			return {
+				exitCode: 0,
+				stdout: JSON.stringify(report),
+				stderr: "",
+				durationMs: Math.round(performance.now() - startedAt),
+				timedOut: false,
+				report,
+				parseError: null,
+			};
+		} catch (error) {
+			const msg = error instanceof Error ? error.message : String(error);
+			const timeoutReason = `default skip, rigor balanced: model: none (provider failed: opencode-go request failed: operation timed out: ${msg}); graph: run`;
+			const report: CiDecideReport = {
+				repo_id: "local:test",
+				decision: "y",
+				run: true,
+				unconditional: false,
+				provider: "graph",
+				model: "deepseek-v4.1-flash",
+				reason: timeoutReason,
+				jobs: JOB_IDS.map((job) =>
+					makeRecord(job, job === "lint" || job === "unit", timeoutReason, "graph"),
+				),
+			};
+			return {
+				exitCode: 0,
+				stdout: JSON.stringify(report),
+				stderr: "",
+				durationMs: Math.round(performance.now() - startedAt),
+				timedOut: false,
+				report,
+				parseError: null,
+			};
+		}
+	};
+}
 
 describe("ci-gatekeeper eval harness", () => {
 	it("loads all 20 valid scenarios with complete rigor expectations", () => {
@@ -88,17 +255,21 @@ describe("ci-gatekeeper eval harness", () => {
 
 		const proxy = await startEvalProxy({ mode: "mock" });
 		try {
-			// Reject missing or wrong Authorization header.
-			const unauth = await fetch(proxy.url, {
+			const slot = proxy.beginRun({
+				runId: "auth-check-1",
+				scenario,
+				promptMode: "names-only",
+				repetition: 1,
+			});
+
+			const unauth = await fetch(slot.apiUrl, {
 				method: "POST",
 				headers: { "content-type": "application/json" },
 				body: JSON.stringify({ model: "deepseek-v4.1-flash", messages: [] }),
 			});
 			expect(unauth.status).toBe(401);
 
-			// Valid dummy key in names-only mode forwards exact bytes.
-			proxy.setContext({ scenario, promptMode: "names-only", repetition: 1 });
-			const validRes = await fetch(proxy.url, {
+			const validRes = await fetch(slot.apiUrl, {
 				method: "POST",
 				headers: {
 					"content-type": "application/json",
@@ -113,15 +284,396 @@ describe("ci-gatekeeper eval harness", () => {
 				}),
 			});
 			expect(validRes.status).toBe(200);
-			const capture = proxy.consumeLastCapture();
+			const capture = await proxy.finishRun(slot.runId);
 			expect(capture?.forwardedExactBytes).toBe(true);
 			expect(capture?.statusCode).toBe(200);
+			expect(capture?.runId).toBe("auth-check-1");
 		} finally {
 			await proxy.close();
 		}
 	});
 
-	it("scores model FNs and gate FNs separately", () => {
+	it("handles slow upstream exceeding CLI timeout followed by a fast run without leaking across runs", async () => {
+		const scenarios = loadScenarios();
+		const s1 = scenarios.find((s) => s.id === "05-core-logic-change");
+		const s2 = scenarios.find((s) => s.id === "02-docs-only");
+		if (!s1 || !s2) {
+			throw new Error("missing scenarios");
+		}
+
+		const dir = mkdtempSync(join(tmpdir(), "mc-slow-upstream-"));
+		try {
+			const result = await executeMatrix({
+				mode: "mock",
+				skipSmoke: true,
+				repetitions: 1,
+				rigors: ["balanced"],
+				promptModes: ["names-only"],
+				scenarios: [s1, s2],
+				outputPath: join(dir, "report.md"),
+				rawOutputPath: join(dir, "results.json"),
+				cliTimeoutMs: 5000,
+				upstreamTimeoutMs: 5000,
+				cliPath: "/fake/monochange",
+				skipCliFreshnessCheck: true,
+				cliRunner: makeSimulatedCliRunner(120),
+				mockBehavior: (_ctx, requestNumber) => {
+					if (requestNumber === 1) {
+						return { delayMs: 320 };
+					}
+					return { delayMs: 5 };
+				},
+				log: () => {},
+			});
+
+			expect(result.exitCode).toBe(0);
+			expect(result.partial).toBe(false);
+			expect(result.runs.length).toBe(2);
+
+			const [run1, run2] = result.runs;
+			expect(run1?.scenarioId).toBe("05-core-logic-change");
+			expect(run1?.runStatus).toBe("provider-failed");
+			expect(run1?.failureKind).toBe("cli-timeout");
+			expect((run1?.providerLatencyMs ?? 0) >= 280).toBe(true);
+
+			expect(run2?.scenarioId).toBe("02-docs-only");
+			expect(run2?.runStatus).toBe("ok");
+			expect(run2?.failureKind).toBeNull();
+			expect((run2?.providerLatencyMs ?? 9999) < 150).toBe(true);
+
+			// Headline coverage and latency cover only the single `ok` run (run2).
+			expect(result.summary.coverage.attemptedRuns).toBe(2);
+			expect(result.summary.coverage.okRuns).toBe(1);
+			expect(result.summary.coverage.providerFailedRuns).toBe(1);
+			expect(result.summary.cellMetrics[0]?.latency.coveredOkRuns).toBe(1);
+			expect((result.summary.cellMetrics[0]?.latency.meanMs ?? 9999) < 150).toBe(true);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	it("stops the matrix with exit 2 and sends no further request when a late 429 arrives after CLI timeout", async () => {
+		const scenarios = loadScenarios();
+		const s1 = scenarios.find((s) => s.id === "05-core-logic-change");
+		const s2 = scenarios.find((s) => s.id === "02-docs-only");
+		if (!s1 || !s2) {
+			throw new Error("missing scenarios");
+		}
+
+		const dir = mkdtempSync(join(tmpdir(), "mc-late-429-"));
+		try {
+			const reportPath = join(dir, "report.md");
+			const result = await executeMatrix({
+				mode: "mock",
+				skipSmoke: true,
+				repetitions: 1,
+				rigors: ["balanced"],
+				promptModes: ["names-only"],
+				scenarios: [s1, s2],
+				outputPath: reportPath,
+				rawOutputPath: join(dir, "results.json"),
+				cliTimeoutMs: 5000,
+				upstreamTimeoutMs: 5000,
+				cliPath: "/fake/monochange",
+				skipCliFreshnessCheck: true,
+				cliRunner: makeSimulatedCliRunner(120),
+				mockBehavior: () => ({ delayMs: 300, statusCode: 429 }),
+				log: () => {},
+			});
+
+			expect(result.exitCode).toBe(2);
+			expect(result.partial).toBe(true);
+			expect(result.partialReason).toContain("429");
+			expect(result.proxyRequestCount).toBe(1);
+			expect(result.runs.length).toBe(1);
+			expect(result.runs[0]?.httpStatusCode).toBe(429);
+			expect(result.runs[0]?.runStatus).toBe("provider-failed");
+
+			const written = readFileSync(reportPath, "utf8");
+			expect(written).toContain("(PARTIAL)");
+			expect(written).toContain("planned=2, attempted=1, ok=0, provider-failed=1, cli-failed=0");
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	it("stops before matrix with exit 2 and writes a partial report when live smoke fails", async () => {
+		const scenarios = loadScenarios();
+		const s1 = scenarios[0];
+		if (!s1) {
+			throw new Error("missing scenario");
+		}
+
+		const dir = mkdtempSync(join(tmpdir(), "mc-failed-smoke-"));
+		const fakeSecret = "dummy-live-smoke-secret-never-sent";
+		try {
+			const reportPath = join(dir, "report.md");
+			const rawPath = join(dir, "results.json");
+			const result = await executeMatrix({
+				mode: "live",
+				skipSmoke: false,
+				repetitions: 1,
+				rigors: ["balanced"],
+				promptModes: ["names-only"],
+				scenarios: [s1],
+				outputPath: reportPath,
+				rawOutputPath: rawPath,
+				cliTimeoutMs: 5000,
+				upstreamTimeoutMs: 5000,
+				realApiKey: fakeSecret,
+				cliPath: "/fake/monochange",
+				skipCliFreshnessCheck: true,
+				smokeRunner: async () => ({
+					mode: "live",
+					cliPath: "/fake/monochange",
+					gitSha: "deadbeef",
+					exitCode: 0,
+					durationMs: 42,
+					ok: false,
+					httpStatus: 401,
+					error: "Direct smoke did not receive real model verdicts (unit): HTTP 401",
+					jobs: [],
+				}),
+				log: () => {},
+			});
+
+			expect(result.exitCode).toBe(2);
+			expect(result.partial).toBe(true);
+			expect(result.proxyRequestCount).toBe(0);
+			expect(result.runs.length).toBe(0);
+			const reportText = readFileSync(reportPath, "utf8");
+			expect(reportText).toContain("(PARTIAL)");
+			expect(reportText).toContain("HTTP 401");
+			expect(reportText).not.toContain(fakeSecret);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	it("does not score a missing CLI record as a gate FN or a correct skip", () => {
+		const scenarios = loadScenarios();
+		const coreScenario = scenarios.find((s) => s.id === "05-core-logic-change");
+		if (!coreScenario) {
+			throw new Error("missing 05-core-logic-change");
+		}
+
+		// Empty CLI map simulates a CLI crash / missing records.
+		const outcomes = evaluateRunJobs(coreScenario, "balanced", new Map(), null);
+		expect(outcomes.unit.gateRun).toBeNull();
+		expect(outcomes.unit.gateStatus).toBe("missing");
+		expect(outcomes["docs-site"].gateRun).toBeNull();
+		expect(outcomes["docs-site"].gateStatus).toBe("missing");
+
+		const cliFailedRun: SingleRunRecord = {
+			runId: "cli-fail-1",
+			scenarioId: coreScenario.id,
+			scenarioTitle: coreScenario.title,
+			deterministicRunEverything: false,
+			rigor: "balanced",
+			promptMode: "names-only",
+			repetition: 1,
+			runStatus: "cli-failed",
+			failureKind: "cli-nonzero-exit",
+			failureDetail: "CLI exited with code 1",
+			cliExitCode: 1,
+			cliDurationMs: 25,
+			providerLatencyMs: null,
+			httpStatusCode: null,
+			usage: null,
+			forwardedExactBytes: null,
+			providerError: null,
+			jobs: outcomes,
+		};
+
+		const summary = summarizeEvalRuns([cliFailedRun]);
+		expect(summary.coverage.cliFailedRuns).toBe(1);
+		expect(summary.coverage.okRuns).toBe(0);
+		expect(summary.gateFalseNegatives.length).toBe(0);
+		expect(summary.cellMetrics[0]?.gateMustRunChecks).toBe(0);
+		expect(summary.cellMetrics[0]?.gateMustSkipChecks).toBe(0);
+		expect(summary.cellMetrics[0]?.gateFalseNegativeRate).toBeNull();
+		expect(summary.cellMetrics[0]?.gateFalsePositiveRate).toBeNull();
+	});
+
+	it("keeps provider failures out of headline rates, reports gate fallback behavior, and prints n/a for cells with no ok runs", () => {
+		const scenarios = loadScenarios();
+		const coreScenario = scenarios.find((s) => s.id === "05-core-logic-change");
+		if (!coreScenario) {
+			throw new Error("missing 05-core-logic-change");
+		}
+
+		// On provider failure at balanced rigor, default=skip jobs (`ios`, `android`, `desktop`)
+		// are skipped by the gate even though `core` changed (`must-run`), while `docs-site` is
+		// forced to run here to prove must-skip fallback runs are also tracked.
+		const cliJobs = new Map([
+			["lint", { run: true, wouldRun: true, reason: "always", unconditional: false }],
+			["unit", { run: true, wouldRun: true, reason: "graph run", unconditional: false }],
+			[
+				"ios",
+				{
+					run: false,
+					wouldRun: false,
+					reason: "model: none (provider failed: HTTP 500)",
+					unconditional: false,
+				},
+			],
+			[
+				"android",
+				{
+					run: false,
+					wouldRun: false,
+					reason: "model: none (provider failed: HTTP 500)",
+					unconditional: false,
+				},
+			],
+			[
+				"desktop",
+				{
+					run: false,
+					wouldRun: false,
+					reason: "model: none (provider failed: HTTP 500)",
+					unconditional: false,
+				},
+			],
+			[
+				"docs-site",
+				{ run: true, wouldRun: true, reason: "unowned fallback", unconditional: false },
+			],
+		]);
+
+		const providerFailedRun: SingleRunRecord = {
+			runId: "prov-fail-1",
+			scenarioId: coreScenario.id,
+			scenarioTitle: coreScenario.title,
+			deterministicRunEverything: false,
+			rigor: "balanced",
+			promptMode: "names-only",
+			repetition: 1,
+			runStatus: "provider-failed",
+			failureKind: "http-error",
+			failureDetail: "HTTP 500",
+			cliExitCode: 0,
+			cliDurationMs: 80,
+			providerLatencyMs: 65,
+			httpStatusCode: 500,
+			usage: null,
+			forwardedExactBytes: true,
+			providerError: "HTTP 500",
+			jobs: evaluateRunJobs(coreScenario, "balanced", cliJobs, null),
+		};
+
+		const summary = summarizeEvalRuns([providerFailedRun]);
+		const cell = summary.cellMetrics[0];
+		expect(cell?.okRuns).toBe(0);
+		expect(cell?.providerFailedRuns).toBe(1);
+		expect(cell?.modelFalseNegativeRate).toBeNull();
+		expect(cell?.gateFalseNegativeRate).toBeNull();
+		expect(cell?.latency.coveredOkRuns).toBe(0);
+		expect(cell?.latency.meanMs).toBeNull();
+		expect(cell?.repetitionJobAgreementRate).toBeNull();
+
+		// Gate fallback metrics capture the real provider-failed behavior separately.
+		expect(cell?.failureBreakdown.providerFailedGateMustRunSkipped).toBe(3);
+		expect(cell?.failureBreakdown.providerFailedGateMustRunChecks).toBe(5);
+		expect(cell?.failureBreakdown.providerFailedGateMustSkipRan).toBe(1);
+		expect(cell?.failureBreakdown.providerFailedGateMustSkipChecks).toBe(1);
+
+		const meta: ReportMetadata = {
+			mode: "mock",
+			partial: false,
+			partialReason: null,
+			startedAt: "2026-12-01T00:00:00Z",
+			finishedAt: "2026-12-01T00:00:01Z",
+			taskASha: "abc",
+			branchSha: "def",
+			cliPath: "/fake/monochange",
+			modelName: "deepseek-v4.1-flash",
+			providerName: "opencode-go",
+			plannedRequests: 1,
+			attemptedRequests: 1,
+			okRuns: 0,
+			providerFailedRuns: 1,
+			cliFailedRuns: 0,
+			repetitions: 1,
+			rigors: ["balanced"],
+			promptModes: ["names-only"],
+			smoke: null,
+			scenarios: [coreScenario],
+		};
+
+		const md = renderMarkdownReport(meta, summary, [providerFailedRun]);
+		expect(md).toContain("planned=1, attempted=1, ok=0, provider-failed=1, cli-failed=0");
+		expect(md).toContain(
+			"| `names-only` | `balanced` | 0/1 | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a (n=0) | n/a (n=0) | n/a (n=0) | n/a (n=0) |",
+		);
+		expect(md).toContain("## Failed runs & gate fallback behavior");
+		expect(md).toContain(
+			"| `names-only` | `balanced` | 1 | 0 | 1 | 0 | http-error=1 | 3/5 | 1/1 |",
+		);
+	});
+
+	it("reports omitted verdicts in an ok response as missing verdict and never as a correct skip", () => {
+		const scenarios = loadScenarios();
+		const coreScenario = scenarios.find((s) => s.id === "05-core-logic-change");
+		if (!coreScenario) {
+			throw new Error("missing 05-core-logic-change");
+		}
+
+		const cliJobs = new Map([
+			["lint", { run: true, wouldRun: true, reason: "always", unconditional: false }],
+			["unit", { run: true, wouldRun: true, reason: "model said run", unconditional: false }],
+			[
+				"ios",
+				{ run: false, wouldRun: false, reason: "model: none (omitted)", unconditional: false },
+			],
+			["android", { run: true, wouldRun: true, reason: "model said run", unconditional: false }],
+			["desktop", { run: true, wouldRun: true, reason: "model said run", unconditional: false }],
+			[
+				"docs-site",
+				{ run: false, wouldRun: false, reason: "model: none (omitted)", unconditional: false },
+			],
+		]);
+
+		// Model omitted both `ios` (must-run) and `docs-site` (must-skip).
+		const rawVerdicts = {
+			unit: { run: true, reason: "core changed" },
+			android: { run: true, reason: "depends on core" },
+			desktop: { run: true, reason: "depends on core" },
+		};
+
+		const okRun: SingleRunRecord = {
+			runId: "omitted-1",
+			scenarioId: coreScenario.id,
+			scenarioTitle: coreScenario.title,
+			deterministicRunEverything: false,
+			rigor: "balanced",
+			promptMode: "names-only",
+			repetition: 1,
+			runStatus: "ok",
+			failureKind: null,
+			failureDetail: null,
+			cliExitCode: 0,
+			cliDurationMs: 100,
+			providerLatencyMs: 50,
+			httpStatusCode: 200,
+			usage: { promptTokens: 200, completionTokens: 100, totalTokens: 300 },
+			forwardedExactBytes: true,
+			providerError: null,
+			jobs: evaluateRunJobs(coreScenario, "balanced", cliJobs, rawVerdicts),
+		};
+
+		const summary = summarizeEvalRuns([okRun]);
+		const cell = summary.cellMetrics[0];
+		expect(cell?.modelMissingVerdicts).toBe(2);
+		expect(cell?.modelMissingMustRun).toBe(1);
+		expect(cell?.modelMissingMustSkip).toBe(1);
+		// `docs-site` (must-skip) was missing, so mustSkip denominator is 0 (never counted as correct skip).
+		expect(cell?.modelMustSkipChecks).toBe(0);
+		expect(cell?.modelFalsePositiveRate).toBeNull();
+		expect(summary.missingVerdicts.map((m) => m.job)).toEqual(["ios", "docs-site"]);
+	});
+
+	it("scores model FNs and gate FNs separately on ok runs", () => {
 		const scenarios = loadScenarios();
 		const coreScenario = scenarios.find((s) => s.id === "05-core-logic-change");
 		if (!coreScenario) {
@@ -149,12 +701,16 @@ describe("ci-gatekeeper eval harness", () => {
 		const outcomes = evaluateRunJobs(coreScenario, "strict", cliJobs, rawVerdicts);
 		const summary = summarizeEvalRuns([
 			{
+				runId: "ok-1",
 				scenarioId: coreScenario.id,
 				scenarioTitle: coreScenario.title,
 				deterministicRunEverything: false,
 				rigor: "strict",
 				promptMode: "names-only",
 				repetition: 1,
+				runStatus: "ok",
+				failureKind: null,
+				failureDetail: null,
 				cliExitCode: 0,
 				cliDurationMs: 100,
 				providerLatencyMs: 50,
@@ -166,8 +722,46 @@ describe("ci-gatekeeper eval harness", () => {
 			},
 		]);
 
-		// Raw model missed both `unit` and `ios` (2 model FNs); gate saved `unit` via strict+graph, leaving only `ios` (1 gate FN).
 		expect(summary.modelFalseNegatives.map((fn) => fn.job)).toEqual(["unit", "ios"]);
 		expect(summary.gateFalseNegatives.map((fn) => fn.job)).toEqual(["ios"]);
+	});
+
+	it("captures a thrown error inside proxy request handling as provider-failed rather than an unhandled rejection", async () => {
+		const scenarios = loadScenarios();
+		const s1 = scenarios[0];
+		if (!s1) {
+			throw new Error("missing scenario");
+		}
+
+		const dir = mkdtempSync(join(tmpdir(), "mc-proxy-throw-"));
+		try {
+			const result = await executeMatrix({
+				mode: "mock",
+				skipSmoke: true,
+				repetitions: 1,
+				rigors: ["balanced"],
+				promptModes: ["names-only"],
+				scenarios: [s1],
+				outputPath: join(dir, "report.md"),
+				rawOutputPath: join(dir, "results.json"),
+				cliTimeoutMs: 5000,
+				upstreamTimeoutMs: 5000,
+				cliPath: "/fake/monochange",
+				skipCliFreshnessCheck: true,
+				cliRunner: makeSimulatedCliRunner(2000),
+				mockBehavior: () => {
+					throw new Error("simulated proxy boom");
+				},
+				log: () => {},
+			});
+
+			expect(result.exitCode).toBe(0);
+			expect(result.runs.length).toBe(1);
+			expect(result.runs[0]?.runStatus).toBe("provider-failed");
+			expect(result.runs[0]?.failureKind).toBe("proxy-internal-error");
+			expect(result.runs[0]?.failureDetail).toContain("simulated proxy boom");
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
 	});
 });

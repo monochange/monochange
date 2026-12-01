@@ -6,6 +6,21 @@ export type Expectation = "must-run" | "must-skip" | "either";
 
 export type PromptMode = "names-only" | "names-plus-diffs";
 
+export type RunStatus = "ok" | "provider-failed" | "cli-failed";
+
+export type RunFailureKind =
+	| "cli-timeout"
+	| "upstream-timeout"
+	| "http-error"
+	| "parse-error"
+	| "missing-capture"
+	| "proxy-internal-error"
+	| "provider-error-in-cli"
+	| "cli-nonzero-exit"
+	| "cli-timeout-kill"
+	| "cli-invalid-json"
+	| "cli-missing-jobs";
+
 export const RIGOR_LEVELS: readonly RigorLevel[] = ["lenient", "balanced", "strict", "pedantic"];
 
 export const JOB_IDS: readonly JobId[] = ["lint", "unit", "ios", "android", "desktop", "docs-site"];
@@ -79,6 +94,7 @@ export interface ModelJobVerdict {
 }
 
 export interface ProxyCapture {
+	runId: string;
 	statusCode: number;
 	latencyMs: number;
 	modelRequested: string | null;
@@ -87,7 +103,9 @@ export interface ProxyCapture {
 	rawModelVerdicts: Record<string, ModelJobVerdict> | null;
 	parseError: string | null;
 	upstreamError: string | null;
+	internalError: string | null;
 	forwardedExactBytes: boolean;
+	clientDisconnectedBeforeResponse: boolean;
 }
 
 export interface JobEvalOutcome {
@@ -95,22 +113,26 @@ export interface JobEvalOutcome {
 	expected: Expectation;
 	modelVerdict: boolean | null;
 	modelReason: string | null;
-	gateRun: boolean;
-	gateWouldRun: boolean;
+	gateRun: boolean | null;
+	gateWouldRun: boolean | null;
 	gateReason: string;
 	unconditional: boolean;
 	modelStatus: "ok" | "false-negative" | "false-positive" | "missing";
-	gateStatus: "ok" | "false-negative" | "false-positive";
-	wouldRunStatus: "ok" | "false-negative" | "false-positive";
+	gateStatus: "ok" | "false-negative" | "false-positive" | "missing";
+	wouldRunStatus: "ok" | "false-negative" | "false-positive" | "missing";
 }
 
 export interface SingleRunRecord {
+	runId: string;
 	scenarioId: string;
 	scenarioTitle: string;
 	deterministicRunEverything: boolean;
 	rigor: RigorLevel;
 	promptMode: PromptMode;
 	repetition: number;
+	runStatus: RunStatus;
+	failureKind: RunFailureKind | null;
+	failureDetail: string | null;
 	cliExitCode: number;
 	cliDurationMs: number;
 	providerLatencyMs: number | null;

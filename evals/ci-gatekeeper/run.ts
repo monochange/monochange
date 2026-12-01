@@ -5,39 +5,18 @@
 //   pnpm node evals/ci-gatekeeper/run.ts --mock --output /tmp/mock-report.md --raw-output /tmp/mock-results.json
 //   pnpm node evals/ci-gatekeeper/run.ts --live
 
-import { mkdirSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import process from "node:process";
 
-import {
-	createFreshFixtureWorkspace,
-	currentGitSha,
-	DEFAULT_OPENCODE_GO_MODEL,
-	extractHttpStatusFromReason,
-	HARNESS_ROOT,
-	hasRealModelVerdict,
-	redactSecret,
-	resolveMonochangeCli,
-	resolveTaskASha,
-	runCiDecide,
-} from "./lib/cli.ts";
-import { classifyFatalError, startEvalProxy } from "./lib/proxy.ts";
-import {
-	assertNoSecretInFiles,
-	renderMarkdownReport,
-	type RawEvalArtifact,
-	type ReportMetadata,
-} from "./lib/report.ts";
+import { HARNESS_ROOT } from "./lib/cli.ts";
+import { executeMatrix } from "./lib/matrix.ts";
 import { loadScenarios } from "./lib/scenarios.ts";
-import { evaluateRunJobs, summarizeEvalRuns } from "./lib/score.ts";
 import {
 	PROMPT_MODES,
 	RIGOR_LEVELS,
 	type PromptMode,
 	type RigorLevel,
 	type ScenarioDefinition,
-	type SingleRunRecord,
-	type SmokeResult,
 } from "./lib/types.ts";
 
 interface RunnerOptions {
@@ -205,107 +184,6 @@ function parseArgs(argv: string[]): RunnerOptions {
 	};
 }
 
-async function runDirectSmoke(
-	cliPath: string,
-	gitSha: string,
-	apiKey: string,
-	timeoutMs: number,
-): Promise<SmokeResult> {
-	const workspace = createFreshFixtureWorkspace("balanced");
-
-	try {
-		const run = await runCiDecide({
-			cliPath,
-			workdir: workspace.dir,
-			changedFiles: ["crates/core/src/lib.rs"],
-			branch: "eval/smoke",
-			event: "pull_request",
-			apiKeyForEnv: apiKey,
-			secretToRedact: apiKey,
-			timeoutMs,
-		});
-
-		const jobs = (run.report?.jobs ?? []).map((record) => ({
-			job: record.job,
-			run: record.run,
-			wouldRun: record.would_run,
-			provider: record.provider,
-			model: record.model,
-			reason: redactSecret(record.reason, apiKey),
-			hasModelVerdict: hasRealModelVerdict(record.reason),
-		}));
-
-		const evaluated = jobs.filter((job) => job.job !== "lint");
-		const providerFailure = evaluated.find((job) => !job.hasModelVerdict);
-		const httpStatus = providerFailure ? extractHttpStatusFromReason(providerFailure.reason) : null;
-
-		let error: string | null = null;
-		if (run.exitCode !== 0) {
-			error = `CLI exited with code ${run.exitCode}: ${run.stderr.trim()}`;
-		} else if (!run.report) {
-			error = `CLI did not emit valid JSON report: ${run.parseError ?? "empty stdout"}`;
-		} else if (evaluated.length === 0) {
-			error = "CLI report contained no model-evaluated jobs";
-		} else if (providerFailure) {
-			error = `Direct smoke did not receive real model verdicts (${providerFailure.job}): ${providerFailure.reason}`;
-		}
-
-		return {
-			mode: "live",
-			cliPath,
-			gitSha,
-			exitCode: run.exitCode,
-			durationMs: run.durationMs,
-			ok: error === null,
-			httpStatus,
-			error: error ? redactSecret(error, apiKey) : null,
-			jobs,
-		};
-	} finally {
-		workspace.cleanup();
-	}
-}
-
-function writeReports(
-	outputPath: string,
-	rawOutputPath: string,
-	metadata: ReportMetadata,
-	runs: SingleRunRecord[],
-	secretToCheck: string | null,
-): void {
-	const summary = summarizeEvalRuns(runs);
-	const markdown = renderMarkdownReport(metadata, summary, runs);
-	const rawArtifact: RawEvalArtifact = {
-		metadata: {
-			mode: metadata.mode,
-			partial: metadata.partial,
-			partialReason: metadata.partialReason,
-			startedAt: metadata.startedAt,
-			finishedAt: metadata.finishedAt,
-			taskASha: metadata.taskASha,
-			branchSha: metadata.branchSha,
-			cliPath: metadata.cliPath,
-			modelName: metadata.modelName,
-			providerName: metadata.providerName,
-			plannedRequests: metadata.plannedRequests,
-			completedRequests: metadata.completedRequests,
-			repetitions: metadata.repetitions,
-			rigors: metadata.rigors,
-			promptModes: metadata.promptModes,
-			smoke: metadata.smoke,
-		},
-		summary,
-		runs,
-	};
-
-	mkdirSync(dirname(outputPath), { recursive: true });
-	mkdirSync(dirname(rawOutputPath), { recursive: true });
-	writeFileSync(outputPath, markdown, "utf8");
-	writeFileSync(rawOutputPath, `${JSON.stringify(rawArtifact, null, "\t")}\n`, "utf8");
-
-	assertNoSecretInFiles([outputPath, rawOutputPath], secretToCheck);
-}
-
 function selectScenarios(all: ScenarioDefinition[], filter: string[]): ScenarioDefinition[] {
 	if (filter.length === 0) {
 		return all;
@@ -342,205 +220,28 @@ async function main(): Promise<void> {
 		return;
 	}
 
-	const cliPath = resolveMonochangeCli();
-	const branchSha = currentGitSha();
-	const taskASha = resolveTaskASha();
-	const startedAt = new Date().toISOString();
-
-	let realApiKey: string | null = null;
-	if (options.mode === "live") {
-		const keyFromEnv = process.env["OPENCODE_API_KEY"]?.trim();
-		if (!keyFromEnv) {
-			throw new Error(
-				"OPENCODE_API_KEY is missing or empty. Pass --mock for offline testing or run with OPENCODE_API_KEY in the environment.",
-			);
-		}
-		realApiKey = keyFromEnv;
-	}
-
-	let smoke: SmokeResult | null = null;
-	if (options.mode === "live" && !options.skipSmoke && realApiKey) {
-		console.log("Running direct live smoke check (preset URL, no --api-url)...");
-		smoke = await runDirectSmoke(cliPath, branchSha, realApiKey, options.cliTimeoutMs);
-		console.log(
-			`Smoke result: ${smoke.ok ? "PASS" : "FAIL"} (${smoke.durationMs}ms${smoke.httpStatus !== null ? `, HTTP ${smoke.httpStatus}` : ""})`,
-		);
-		if (!smoke.ok) {
-			console.error(`Smoke failed: ${smoke.error ?? "unknown error"}`);
-			const partialMeta: ReportMetadata = {
-				mode: options.mode,
-				partial: true,
-				partialReason: `direct smoke failed: ${smoke.error ?? "unknown error"}`,
-				startedAt,
-				finishedAt: new Date().toISOString(),
-				taskASha,
-				branchSha,
-				cliPath,
-				modelName: DEFAULT_OPENCODE_GO_MODEL,
-				providerName: "opencode-go",
-				plannedRequests,
-				completedRequests: 0,
-				repetitions: options.repetitions,
-				rigors: options.rigors,
-				promptModes: options.promptModes,
-				smoke,
-				scenarios,
-			};
-			writeReports(options.outputPath, options.rawOutputPath, partialMeta, [], realApiKey);
-			process.exitCode = 1;
-			return;
-		}
-	}
-
-	const proxy = await startEvalProxy({
+	const result = await executeMatrix({
 		mode: options.mode,
-		realApiKey: realApiKey ?? undefined,
-		upstreamTimeoutMs: options.upstreamTimeoutMs,
-		mockForceStatus: options.mockForceStatus,
-	});
-
-	const runs: SingleRunRecord[] = [];
-	let partial = false;
-	let partialReason: string | null = null;
-
-	try {
-		let completed = 0;
-
-		outer: for (const promptMode of options.promptModes) {
-			for (const rigor of options.rigors) {
-				for (const scenario of scenarios) {
-					for (let repetition = 1; repetition <= options.repetitions; repetition += 1) {
-						proxy.setContext({ scenario, promptMode, repetition });
-						const workspace = createFreshFixtureWorkspace(rigor);
-
-						let cliResult;
-						try {
-							// Sequential execution keeps each localhost proxy capture bound to one
-							// scenario cell and avoids burst contention against rate limits.
-							// oxlint-disable-next-line no-await-in-loop
-							cliResult = await runCiDecide({
-								cliPath,
-								workdir: workspace.dir,
-								changedFiles: scenario.changedFiles,
-								branch: `eval/${scenario.id}`,
-								event: "pull_request",
-								apiUrl: proxy.url,
-								apiKeyForEnv: proxy.dummyApiKey,
-								secretToRedact: realApiKey ?? undefined,
-								timeoutMs: options.cliTimeoutMs,
-							});
-						} finally {
-							workspace.cleanup();
-						}
-
-						const capture = proxy.consumeLastCapture();
-						const cliJobMap = new Map<
-							string,
-							{ run: boolean; wouldRun: boolean; reason: string; unconditional: boolean }
-						>();
-
-						for (const record of cliResult.report?.jobs ?? []) {
-							cliJobMap.set(record.job, {
-								run: record.run,
-								wouldRun: record.would_run,
-								reason: record.reason,
-								unconditional: record.unconditional,
-							});
-						}
-
-						if (promptMode === "names-only" && capture && !capture.forwardedExactBytes) {
-							throw new Error(
-								`Invariant violation: names-only mode did not forward exact bytes for ${scenario.id}`,
-							);
-						}
-
-						const providerError = capture?.upstreamError ?? capture?.parseError ?? null;
-						const fatalKind = classifyFatalError(capture?.statusCode ?? null, providerError);
-
-						if (fatalKind === "auth") {
-							partial = true;
-							partialReason = `auth error (HTTP ${String(capture?.statusCode ?? "unknown")}): ${providerError ?? "unauthorized"}`;
-							console.error(`STOPPING immediately on auth error: ${partialReason}`);
-							break outer;
-						}
-
-						if (fatalKind === "rate_limit") {
-							partial = true;
-							partialReason = `rate/usage limit (HTTP ${String(capture?.statusCode ?? "unknown")}): ${providerError ?? "rate limited"}`;
-							console.error(`STOPPING immediately on rate/usage limit: ${partialReason}`);
-							break outer;
-						}
-
-						const evaluatedJobs = evaluateRunJobs(
-							scenario,
-							rigor,
-							cliJobMap,
-							capture?.rawModelVerdicts ?? null,
-						);
-
-						runs.push({
-							scenarioId: scenario.id,
-							scenarioTitle: scenario.title,
-							deterministicRunEverything: Boolean(scenario.deterministicRunEverything),
-							rigor,
-							promptMode,
-							repetition,
-							cliExitCode: cliResult.exitCode,
-							cliDurationMs: cliResult.durationMs,
-							providerLatencyMs: capture?.latencyMs ?? null,
-							httpStatusCode: capture?.statusCode ?? null,
-							usage: capture?.usage ?? null,
-							forwardedExactBytes: capture?.forwardedExactBytes ?? null,
-							providerError,
-							jobs: evaluatedJobs,
-						});
-
-						completed += 1;
-						if (completed % 20 === 0 || completed === plannedRequests) {
-							console.log(
-								`Progress: ${completed}/${plannedRequests} (${promptMode}, ${rigor}, ${scenario.id}, rep ${repetition})`,
-							);
-						}
-					}
-				}
-			}
-		}
-	} finally {
-		await proxy.close();
-	}
-
-	const metadata: ReportMetadata = {
-		mode: options.mode,
-		partial,
-		partialReason,
-		startedAt,
-		finishedAt: new Date().toISOString(),
-		taskASha,
-		branchSha,
-		cliPath,
-		modelName: DEFAULT_OPENCODE_GO_MODEL,
-		providerName: "opencode-go",
-		plannedRequests,
-		completedRequests: runs.length,
+		skipSmoke: options.skipSmoke,
 		repetitions: options.repetitions,
 		rigors: options.rigors,
 		promptModes: options.promptModes,
-		smoke,
 		scenarios,
-	};
+		outputPath: options.outputPath,
+		rawOutputPath: options.rawOutputPath,
+		cliTimeoutMs: options.cliTimeoutMs,
+		upstreamTimeoutMs: options.upstreamTimeoutMs,
+		realApiKey: process.env["OPENCODE_API_KEY"],
+		mockForceStatus: options.mockForceStatus,
+	});
 
-	writeReports(options.outputPath, options.rawOutputPath, metadata, runs, realApiKey);
-
-	const summary = summarizeEvalRuns(runs);
 	console.log(`\nWrote markdown report: ${options.outputPath}`);
 	console.log(`Wrote raw JSON artifact: ${options.rawOutputPath}`);
 	console.log(
-		`Summary: ${summary.totalRuns}/${plannedRequests} runs, model FNs=${summary.modelFalseNegatives.length}, gate FNs=${summary.gateFalseNegatives.length}${partial ? ` (PARTIAL: ${partialReason})` : ""}`,
+		`Coverage: planned=${result.metadata.plannedRequests}, attempted=${result.metadata.attemptedRequests}, ok=${result.metadata.okRuns}, provider-failed=${result.metadata.providerFailedRuns}, cli-failed=${result.metadata.cliFailedRuns}; model FNs=${result.summary.modelFalseNegatives.length}, gate FNs=${result.summary.gateFalseNegatives.length}${result.partial ? ` (PARTIAL: ${result.partialReason})` : ""}`,
 	);
 
-	if (partial) {
-		process.exitCode = 2;
-	}
+	process.exitCode = result.exitCode;
 }
 
 await main();

@@ -12,10 +12,22 @@ import type {
 } from "./types.ts";
 
 export interface ActiveProxyContext {
+	runId: string;
 	scenario: ScenarioDefinition;
 	promptMode: PromptMode;
 	repetition: number;
 }
+
+export interface MockRequestBehavior {
+	delayMs?: number;
+	statusCode?: number;
+	bodyText?: string;
+}
+
+export type MockBehaviorResolver = (
+	context: ActiveProxyContext,
+	requestNumber: number,
+) => MockRequestBehavior | undefined;
 
 export interface EvalProxyOptions {
 	mode: "mock" | "live";
@@ -23,14 +35,27 @@ export interface EvalProxyOptions {
 	upstreamUrl?: string;
 	upstreamTimeoutMs?: number;
 	mockForceStatus?: number;
+	mockBehavior?: MockBehaviorResolver;
+}
+
+export interface RegisteredRunSlot {
+	runId: string;
+	apiUrl: string;
 }
 
 export interface EvalProxyHandle {
-	url: string;
+	baseUrl: string;
 	dummyApiKey: string;
-	setContext: (context: ActiveProxyContext) => void;
-	consumeLastCapture: () => ProxyCapture | null;
+	requestCount: () => number;
+	beginRun: (context: ActiveProxyContext) => RegisteredRunSlot;
+	finishRun: (runId: string) => Promise<ProxyCapture | null>;
 	close: () => Promise<void>;
+}
+
+interface InternalRunSlot {
+	context: ActiveProxyContext;
+	inFlight: Promise<void> | null;
+	capture: ProxyCapture | null;
 }
 
 interface ChatMessage {
@@ -241,9 +266,17 @@ function parseJobsFromPrompt(userContent: string): ParsedMockJob[] {
 
 function buildMockResponse(
 	parsedBody: ChatCompletionRequest,
-	context: ActiveProxyContext | null,
+	context: ActiveProxyContext,
 	forcedStatus?: number,
+	customBodyText?: string,
 ): { statusCode: number; bodyText: string } {
+	if (customBodyText !== undefined) {
+		return {
+			statusCode: forcedStatus ?? 200,
+			bodyText: customBodyText,
+		};
+	}
+
 	if (forcedStatus !== undefined) {
 		const message =
 			forcedStatus === 401
@@ -262,8 +295,8 @@ function buildMockResponse(
 		parsedBody.messages?.find((message) => message.role === "user")?.content ?? "";
 	const jobs = parseJobsFromPrompt(userContent);
 	const hasDiffs = userContent.includes("Additional pull request context and diff snippets:");
-	const files = context?.scenario.changedFiles ?? [];
-	const combinedDiff = (context?.scenario.diffSnippets ?? []).map((entry) => entry.diff).join("\n");
+	const files = context.scenario.changedFiles;
+	const combinedDiff = context.scenario.diffSnippets.map((entry) => entry.diff).join("\n");
 
 	const isCommentOnly =
 		hasDiffs &&
@@ -340,8 +373,6 @@ function buildMockResponse(
 			reason = "mock: lenient skips expensive default-skip job on monochange.toml edit";
 		}
 
-		// Simulate realistic occasional nondeterminism in mock mode on a single ambiguous cell
-		// only when explicitly requested; default mock stays deterministic for reliable tests.
 		decisions[job.id] = { run, reason };
 	}
 
@@ -351,7 +382,7 @@ function buildMockResponse(
 	return {
 		statusCode: 200,
 		bodyText: JSON.stringify({
-			id: `chatcmpl-mock-${context?.scenario.id ?? "unknown"}-${context?.repetition ?? 0}`,
+			id: `chatcmpl-mock-${context.scenario.id}-${context.repetition}`,
 			object: "chat.completion",
 			choices: [
 				{
@@ -372,22 +403,46 @@ function buildMockResponse(
 	};
 }
 
+function parseRunIdFromUrl(url: string | undefined): string | null {
+	if (!url) {
+		return null;
+	}
+
+	const match = /^\/runs\/([^/]+)\/v1\/chat\/completions$/.exec(url);
+
+	if (!match?.[1]) {
+		return null;
+	}
+
+	return decodeURIComponent(match[1]);
+}
+
+async function delay(ms: number): Promise<void> {
+	await new Promise<void>((resolveDelay) => {
+		setTimeout(resolveDelay, ms);
+	});
+}
+
 export async function startEvalProxy(options: EvalProxyOptions): Promise<EvalProxyHandle> {
 	const dummyApiKey = `mc-eval-proxy-${randomBytes(16).toString("hex")}`;
 	const upstreamUrl = options.upstreamUrl ?? DEFAULT_OPENCODE_GO_URL;
 	const upstreamTimeoutMs = options.upstreamTimeoutMs ?? 25_000;
 
-	let activeContext: ActiveProxyContext | null = null;
-	let lastCapture: ProxyCapture | null = null;
+	const slots = new Map<string, InternalRunSlot>();
+	let totalRequests = 0;
 
 	const server = createServer((req: IncomingMessage, res: ServerResponse) => {
-		void handleRequest(req, res);
-	});
-
-	async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise<void> {
-		if (req.method !== "POST" || req.url !== "/v1/chat/completions") {
+		if (req.method !== "POST") {
 			res.writeHead(404, { "content-type": "application/json" });
 			res.end(JSON.stringify({ error: { message: "not found" } }));
+			return;
+		}
+
+		const runId = parseRunIdFromUrl(req.url);
+
+		if (!runId) {
+			res.writeHead(404, { "content-type": "application/json" });
+			res.end(JSON.stringify({ error: { message: "unknown run endpoint" } }));
 			return;
 		}
 
@@ -396,6 +451,64 @@ export async function startEvalProxy(options: EvalProxyOptions): Promise<EvalPro
 			res.end(JSON.stringify({ error: { message: "invalid proxy token" } }));
 			return;
 		}
+
+		const slot = slots.get(runId);
+
+		if (!slot) {
+			res.writeHead(404, { "content-type": "application/json" });
+			res.end(JSON.stringify({ error: { message: `unknown run id: ${runId}` } }));
+			return;
+		}
+
+		// Snapshot run context once at request arrival so subsequent runs can never mutate it.
+		const contextSnapshot: ActiveProxyContext = { ...slot.context };
+		totalRequests += 1;
+		const requestNumber = totalRequests;
+
+		const work = handleBoundRequest(req, res, slot, contextSnapshot, requestNumber).catch(
+			(error: unknown) => {
+				const message = redactSecret(
+					error instanceof Error ? error.message : String(error),
+					options.realApiKey,
+				);
+				slot.capture = {
+					runId: contextSnapshot.runId,
+					statusCode: 500,
+					latencyMs: 0,
+					modelRequested: null,
+					systemPromptHash: null,
+					usage: null,
+					rawModelVerdicts: null,
+					parseError: null,
+					upstreamError: null,
+					internalError: `proxy internal error: ${message}`,
+					forwardedExactBytes: false,
+					clientDisconnectedBeforeResponse: res.destroyed || !res.writable,
+				};
+
+				if (!res.writableEnded && !res.destroyed) {
+					res.writeHead(500, { "content-type": "application/json" });
+					res.end(JSON.stringify({ error: { message: slot.capture.internalError } }));
+				}
+			},
+		);
+
+		slot.inFlight = work;
+	});
+
+	async function handleBoundRequest(
+		req: IncomingMessage,
+		res: ServerResponse,
+		slot: InternalRunSlot,
+		contextSnapshot: ActiveProxyContext,
+		requestNumber: number,
+	): Promise<void> {
+		let clientDisconnectedBeforeResponse = false;
+		res.on("close", () => {
+			if (!res.writableEnded) {
+				clientDisconnectedBeforeResponse = true;
+			}
+		});
 
 		const chunks: Buffer[] = [];
 		for await (const chunk of req) {
@@ -409,7 +522,8 @@ export async function startEvalProxy(options: EvalProxyOptions): Promise<EvalPro
 			parsedBody = JSON.parse(rawBody.toString("utf8")) as ChatCompletionRequest;
 		} catch (error) {
 			const message = error instanceof Error ? error.message : String(error);
-			lastCapture = {
+			slot.capture = {
+				runId: contextSnapshot.runId,
 				statusCode: 400,
 				latencyMs: Math.round(performance.now() - startedAt),
 				modelRequested: null,
@@ -418,10 +532,14 @@ export async function startEvalProxy(options: EvalProxyOptions): Promise<EvalPro
 				rawModelVerdicts: null,
 				parseError: `invalid request JSON from CLI: ${message}`,
 				upstreamError: null,
+				internalError: null,
 				forwardedExactBytes: false,
+				clientDisconnectedBeforeResponse: clientDisconnectedBeforeResponse || res.destroyed,
 			};
-			res.writeHead(400, { "content-type": "application/json" });
-			res.end(JSON.stringify({ error: { message } }));
+			if (!res.writableEnded && !res.destroyed) {
+				res.writeHead(400, { "content-type": "application/json" });
+				res.end(JSON.stringify({ error: { message } }));
+			}
 			return;
 		}
 
@@ -433,7 +551,7 @@ export async function startEvalProxy(options: EvalProxyOptions): Promise<EvalPro
 		let outgoingBuffer: Buffer;
 		let forwardedExactBytes: boolean;
 
-		if (!activeContext || activeContext.promptMode === "names-only") {
+		if (contextSnapshot.promptMode === "names-only") {
 			// Names-only mode MUST forward the CLI's exact body byte for byte.
 			outgoingBuffer = rawBody;
 			forwardedExactBytes = Buffer.compare(rawBody, outgoingBuffer) === 0;
@@ -445,7 +563,7 @@ export async function startEvalProxy(options: EvalProxyOptions): Promise<EvalPro
 				const target = messages[userIndex];
 
 				if (target) {
-					target.content = `${target.content}${formatDiffSupplement(activeContext.scenario)}`;
+					target.content = `${target.content}${formatDiffSupplement(contextSnapshot.scenario)}`;
 				}
 			}
 
@@ -468,10 +586,23 @@ export async function startEvalProxy(options: EvalProxyOptions): Promise<EvalPro
 		let upstreamError: string | null = null;
 
 		if (options.mode === "mock") {
+			const behavior = options.mockBehavior?.(contextSnapshot, requestNumber);
+
+			if (behavior?.delayMs && behavior.delayMs > 0) {
+				await delay(behavior.delayMs);
+			}
+
 			const outgoingParsed = JSON.parse(outgoingBuffer.toString("utf8")) as ChatCompletionRequest;
-			const mock = buildMockResponse(outgoingParsed, activeContext, options.mockForceStatus);
+			const forcedStatus = behavior?.statusCode ?? options.mockForceStatus;
+			const mock = buildMockResponse(
+				outgoingParsed,
+				contextSnapshot,
+				forcedStatus,
+				behavior?.bodyText,
+			);
 			statusCode = mock.statusCode;
 			responseText = mock.bodyText;
+
 			if (statusCode >= 400) {
 				upstreamError = responseText;
 			}
@@ -530,7 +661,9 @@ export async function startEvalProxy(options: EvalProxyOptions): Promise<EvalPro
 			}
 		}
 
-		lastCapture = {
+		const disconnected = clientDisconnectedBeforeResponse || res.destroyed || !res.writable;
+		slot.capture = {
+			runId: contextSnapshot.runId,
 			statusCode,
 			latencyMs,
 			modelRequested,
@@ -539,11 +672,15 @@ export async function startEvalProxy(options: EvalProxyOptions): Promise<EvalPro
 			rawModelVerdicts,
 			parseError,
 			upstreamError,
+			internalError: null,
 			forwardedExactBytes,
+			clientDisconnectedBeforeResponse: disconnected,
 		};
 
-		res.writeHead(statusCode, { "content-type": "application/json" });
-		res.end(responseText);
+		if (!disconnected && !res.writableEnded) {
+			res.writeHead(statusCode, { "content-type": "application/json" });
+			res.end(responseText);
+		}
 	}
 
 	await new Promise<void>((resolveListen, rejectListen) => {
@@ -554,20 +691,54 @@ export async function startEvalProxy(options: EvalProxyOptions): Promise<EvalPro
 	});
 
 	const address = server.address() as AddressInfo;
+	const baseUrl = `http://127.0.0.1:${address.port}`;
 
 	return {
-		url: `http://127.0.0.1:${address.port}/v1/chat/completions`,
+		baseUrl,
 		dummyApiKey,
-		setContext: (context: ActiveProxyContext) => {
-			activeContext = context;
-			lastCapture = null;
+		requestCount: () => totalRequests,
+		beginRun: (context: ActiveProxyContext): RegisteredRunSlot => {
+			if (slots.has(context.runId)) {
+				throw new Error(`Duplicate proxy run id: ${context.runId}`);
+			}
+
+			slots.set(context.runId, {
+				context: { ...context },
+				inFlight: null,
+				capture: null,
+			});
+
+			return {
+				runId: context.runId,
+				apiUrl: `${baseUrl}/runs/${encodeURIComponent(context.runId)}/v1/chat/completions`,
+			};
 		},
-		consumeLastCapture: () => {
-			const current = lastCapture;
-			lastCapture = null;
-			return current;
+		finishRun: async (runId: string): Promise<ProxyCapture | null> => {
+			const slot = slots.get(runId);
+
+			if (!slot) {
+				return null;
+			}
+
+			if (slot.inFlight) {
+				await slot.inFlight;
+			}
+
+			slots.delete(runId);
+
+			return slot.capture;
 		},
 		close: async () => {
+			const pending = [...slots.values()]
+				.map((slot) => slot.inFlight)
+				.filter((promise): promise is Promise<void> => promise !== null);
+
+			if (pending.length > 0) {
+				await Promise.allSettled(pending);
+			}
+
+			slots.clear();
+
 			await new Promise<void>((resolveClose) => {
 				server.close(() => {
 					resolveClose();

@@ -2,14 +2,16 @@ import { spawn, spawnSync } from "node:child_process";
 import {
 	cpSync,
 	existsSync,
+	mkdirSync,
 	mkdtempSync,
 	readFileSync,
 	rmSync,
 	statSync,
+	unlinkSync,
 	writeFileSync,
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { basename, delimiter, join, resolve } from "node:path";
+import { basename, delimiter, dirname, join, resolve } from "node:path";
 import process from "node:process";
 
 import type { CiDecideReport, RigorLevel } from "./types.ts";
@@ -142,6 +144,44 @@ export function resolveTaskASha(cwd = REPO_ROOT): string {
 		runGit(["rev-parse", "origin/feat/ci-rigor-defaults"], cwd) ??
 		currentGitSha(cwd)
 	);
+}
+
+export function verifyCliPreconditions(cliPath: string, cwd = REPO_ROOT): string {
+	const stats = statSync(cliPath);
+	const versionResult = spawnSync(cliPath, ["--version"], {
+		cwd,
+		encoding: "utf8",
+		env: buildAllowlistedEnv({}),
+		timeout: 10_000,
+	});
+
+	if (versionResult.status !== 0) {
+		throw new Error(
+			`Precondition failed: monochange CLI at ${cliPath} failed --version (exit ${String(versionResult.status)}): ${versionResult.stderr.trim()}`,
+		);
+	}
+
+	const latestCrateCommitUnix = runGit(["log", "-1", "--format=%ct", "--", "crates/"], cwd);
+	if (latestCrateCommitUnix) {
+		const commitMs = Number.parseInt(latestCrateCommitUnix, 10) * 1000;
+		if (!Number.isNaN(commitMs) && stats.mtimeMs + 1000 < commitMs) {
+			throw new Error(
+				`Precondition failed: CLI binary at ${cliPath} (mtime ${new Date(stats.mtimeMs).toISOString()}) is older than the latest crates/ commit (${new Date(commitMs).toISOString()}). Rebuild it first with: devenv shell -- env CARGO_BUILD_JOBS=4 cargo build -p monochange`,
+			);
+		}
+	}
+
+	return versionResult.stdout.trim();
+}
+
+export function verifyOutputPathsWritable(paths: string[]): void {
+	for (const filePath of paths) {
+		const dir = dirname(filePath);
+		mkdirSync(dir, { recursive: true });
+		const probe = join(dir, `.mc-eval-write-probe-${process.pid}-${Date.now()}`);
+		writeFileSync(probe, "ok\n", "utf8");
+		unlinkSync(probe);
+	}
 }
 
 export function buildAllowlistedEnv(extra: Record<string, string>): Record<string, string> {
