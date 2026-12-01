@@ -36,7 +36,7 @@ fn preset_urls_match_expected_endpoints() {
 	);
 	assert_eq!(
 		OPENCODE_GO_CHAT_URL,
-		"https://opencode.ai/zen/go/v1/chat/completions"
+		"https://opencode.ai/inference/go/openai/v1/chat/completions"
 	);
 	assert_eq!(OLLAMA_CHAT_URL, "https://ollama.com/v1/chat/completions");
 }
@@ -418,4 +418,157 @@ async fn openai_compatible_client_pins_resolved_addresses_without_proxy() {
 		.unwrap();
 	assert_eq!(response.status().as_u16(), 200);
 	pinned_mock.assert_calls_async(1).await;
+}
+
+#[tokio::test]
+async fn opencode_go_sends_unique_uuid_v4_session_header_only_for_opencode_go() {
+	use std::sync::Arc;
+	use std::sync::Mutex;
+
+	use axum::Json;
+	use axum::Router;
+	use axum::http::HeaderMap;
+	use axum::routing::post;
+
+	let seen_headers: Arc<Mutex<Vec<Option<String>>>> = Arc::new(Mutex::new(Vec::new()));
+	let sink = Arc::clone(&seen_headers);
+	let app = Router::new().route(
+		"/v1/chat/completions",
+		post(move |headers: HeaderMap| {
+			let sink = Arc::clone(&sink);
+			async move {
+				let value = headers
+					.get(super::OPENCODE_SESSION_HEADER)
+					.and_then(|raw| raw.to_str().ok())
+					.map(str::to_owned);
+				sink.lock().unwrap().push(value);
+				Json(serde_json::json!({
+					"choices": [{
+						"message": {
+							"content": "{\"lint\":{\"run\":true,\"reason\":\"ok\"}}"
+						}
+					}]
+				}))
+			}
+		}),
+	);
+
+	let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+	let addr = listener.local_addr().unwrap();
+	let server = tokio::spawn(async move {
+		axum::serve(listener, app).await.unwrap();
+	});
+	let url = format!("http://{addr}/v1/chat/completions");
+	let overrides = ModelProxyOverrides {
+		openrouter_url: Some(url.clone()),
+		opencode_go_url: Some(url.clone()),
+		ollama_url: Some(url.clone()),
+	};
+	let messages = [ProxyMessage {
+		role: "user".to_owned(),
+		content: "decide".to_owned(),
+	}];
+
+	// Two OpenCode Go decide calls -> two distinct valid UUID v4 headers.
+	for _ in 0..2 {
+		let decisions = request_ci_decisions(
+			ModelProvider::OpencodeGo,
+			None,
+			"deepseek-v4.1-flash",
+			Zeroizing::new("sk-opencode-test-123456".to_owned()),
+			&["lint".to_owned()],
+			&messages,
+			&overrides,
+		)
+		.await
+		.unwrap();
+		assert!(decisions["lint"].run);
+	}
+
+	// Two OpenCode Go probe calls -> two distinct valid UUID v4 headers.
+	for _ in 0..2 {
+		let probe = probe_model_key(
+			ModelProvider::OpencodeGo,
+			None,
+			"deepseek-v4.1-flash",
+			Zeroizing::new("sk-opencode-test-123456".to_owned()),
+			&overrides,
+		)
+		.await;
+		assert!(probe.ok, "{probe:?}");
+	}
+
+	// OpenRouter & Ollama decide and probe -> header must be absent.
+	for provider in [ModelProvider::OpenRouter, ModelProvider::Ollama] {
+		let decisions = request_ci_decisions(
+			provider,
+			None,
+			"test-model",
+			Zeroizing::new("sk-other-provider-123456".to_owned()),
+			&["lint".to_owned()],
+			&messages,
+			&overrides,
+		)
+		.await
+		.unwrap();
+		assert!(decisions["lint"].run);
+
+		let probe = probe_model_key(
+			provider,
+			None,
+			"test-model",
+			Zeroizing::new("sk-other-provider-123456".to_owned()),
+			&overrides,
+		)
+		.await;
+		assert!(probe.ok, "{probe:?}");
+	}
+
+	// OpenAI-compatible client path -> header must be absent.
+	let client = super::build_openai_compatible_client(Some("pinned.invalid"), &[addr]).unwrap();
+	let custom_req = super::attach_provider_headers(
+		client
+			.post(format!(
+				"http://pinned.invalid:{}/v1/chat/completions",
+				addr.port()
+			))
+			.body("{}"),
+		ModelProvider::OpenAiCompatible,
+	);
+	assert_eq!(custom_req.send().await.unwrap().status().as_u16(), 200);
+
+	server.abort();
+
+	let recorded = seen_headers.lock().unwrap().clone();
+	assert_eq!(recorded.len(), 9);
+
+	// First 4 calls are OpenCode Go (2 decide + 2 probe): all valid UUID v4 and all distinct.
+	let opencode_ids: Vec<uuid::Uuid> = recorded[..4]
+		.iter()
+		.map(|entry| {
+			let raw = entry
+				.as_deref()
+				.expect("opencode-go call must send x-opencode-session");
+			let parsed = uuid::Uuid::parse_str(raw).expect("x-opencode-session must be a UUID");
+			assert_eq!(
+				parsed.get_version(),
+				Some(uuid::Version::Random),
+				"x-opencode-session must be UUID v4: {raw}"
+			);
+			parsed
+		})
+		.collect();
+	let unique_ids: HashSet<uuid::Uuid> = opencode_ids.iter().copied().collect();
+	assert_eq!(
+		unique_ids.len(),
+		4,
+		"each opencode-go call must use a fresh random UUID v4"
+	);
+
+	// Remaining 5 calls (OpenRouter decide/probe, Ollama decide/probe, OpenAI-compatible): absent.
+	assert!(
+		recorded[4..].iter().all(Option::is_none),
+		"non-opencode-go providers must not send x-opencode-session: {:?}",
+		&recorded[4..]
+	);
 }

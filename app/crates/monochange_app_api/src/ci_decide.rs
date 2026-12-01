@@ -416,9 +416,16 @@ pub async fn decide(
 	.map_err(|error| {
 		let message = match &error {
 			ModelProxyError::UpstreamStatus(status) => {
-				format!("AI provider returned HTTP {}", status.as_u16())
+				let code = status.as_u16();
+				let reason = match code {
+					402 => "the provider reports no balance",
+					401 | 403 => "the provider rejected the key",
+					429 => "the provider rate-limited the request",
+					_ => "provider request failed",
+				};
+				format!("AI provider returned HTTP {code}: {reason}")
 			}
-			_ => "AI provider request failed".to_owned(),
+			_ => "provider request failed".to_owned(),
 		};
 		tracing::warn!(
 			key_id = key_record.id,

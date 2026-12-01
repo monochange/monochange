@@ -26,16 +26,20 @@ use serde_json::json;
 use thiserror::Error;
 use url::Host;
 use url::Url;
+use uuid::Uuid;
 use zeroize::Zeroizing;
 
 /// Fixed `OpenRouter` chat completions URL.
 pub const OPENROUTER_CHAT_URL: &str = "https://openrouter.ai/api/v1/chat/completions";
 
 /// Fixed `OpenCode` Go chat completions URL.
-pub const OPENCODE_GO_CHAT_URL: &str = "https://opencode.ai/zen/go/v1/chat/completions";
+pub const OPENCODE_GO_CHAT_URL: &str =
+	"https://opencode.ai/inference/go/openai/v1/chat/completions";
 
 /// Fixed Ollama Cloud chat completions URL.
 pub const OLLAMA_CHAT_URL: &str = "https://ollama.com/v1/chat/completions";
+
+const OPENCODE_SESSION_HEADER: &str = "x-opencode-session";
 
 const PROVIDER_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const PROVIDER_REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
@@ -349,6 +353,21 @@ async fn prepare_provider_request(
 	}
 }
 
+/// Attach provider-specific request headers.
+///
+/// `OpenCode` Go expects an ephemeral random UUID v4 session header per request;
+/// no identifier is derived, stored, or logged, and no other provider receives it.
+fn attach_provider_headers(
+	request: reqwest::RequestBuilder,
+	provider: ModelProvider,
+) -> reqwest::RequestBuilder {
+	if provider == ModelProvider::OpencodeGo {
+		return request.header(OPENCODE_SESSION_HEADER, Uuid::new_v4().to_string());
+	}
+
+	request
+}
+
 /// Send one OpenAI-compatible chat completion request and return the bounded
 /// response body bytes.
 ///
@@ -373,10 +392,13 @@ async fn send_chat_completion(
 	});
 
 	let response = {
-		let request = client
-			.post(&url)
-			.bearer_auth(api_key.as_str())
-			.json(&payload);
+		let request = attach_provider_headers(
+			client
+				.post(&url)
+				.bearer_auth(api_key.as_str())
+				.json(&payload),
+			provider,
+		);
 		// Drop the unsealed API key as soon as the request is built.
 		drop(api_key);
 		request

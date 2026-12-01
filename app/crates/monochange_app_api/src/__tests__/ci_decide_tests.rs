@@ -854,3 +854,262 @@ async fn removing_user_key_link_causes_ci_decide_to_resolve_no_model() {
 	assert_eq!(status, StatusCode::NOT_FOUND);
 	assert_eq!(body["error"], "no_model_configured");
 }
+
+#[tokio::test]
+async fn provider_failed_maps_upstream_statuses_and_transport_to_fixed_messages() {
+	let jwks = MockServer::start_async().await;
+	let provider = MockServer::start_async().await;
+	let mut state = test_state(&jwks, &provider).await;
+
+	let key = create_user_key(
+		&state.db,
+		1,
+		&NewModelKey {
+			label: "Status map key",
+			provider: "openrouter",
+			base_url: None,
+			model: "deepseek/deepseek-v4.1-flash",
+			sealed_api_key: &state
+				.token_vault
+				.seal_with_purpose("sk-status-map-test-1234", VaultPurpose::ModelKey),
+			key_hint: "1234",
+		},
+	)
+	.await
+	.unwrap();
+	set_repository_link(&state.db, 100, Some(key.id))
+		.await
+		.unwrap();
+
+	for (upstream_status, expected_message) in [
+		(
+			401_u16,
+			"AI provider returned HTTP 401: the provider rejected the key",
+		),
+		(
+			402_u16,
+			"AI provider returned HTTP 402: the provider reports no balance",
+		),
+		(
+			403_u16,
+			"AI provider returned HTTP 403: the provider rejected the key",
+		),
+		(
+			429_u16,
+			"AI provider returned HTTP 429: the provider rate-limited the request",
+		),
+		(
+			400_u16,
+			"AI provider returned HTTP 400: provider request failed",
+		),
+		(
+			503_u16,
+			"AI provider returned HTTP 503: provider request failed",
+		),
+	] {
+		let mock = provider
+			.mock_async(|when, then| {
+				when.method(POST).path("/openrouter/chat/completions");
+				then.status(upstream_status).body("RAW_UPSTREAM_ERROR_BODY");
+			})
+			.await;
+
+		let (status, body) = post_decide(
+			&state,
+			Some(&valid_token(90001)),
+			serde_json::to_vec(&valid_payload()).unwrap(),
+		)
+		.await;
+		mock.assert_calls_async(1).await;
+		mock.delete_async().await;
+
+		assert_eq!(status, StatusCode::BAD_GATEWAY, "status {upstream_status}");
+		assert_eq!(body["error"], "provider_failed");
+		assert_eq!(body["message"], expected_message);
+	}
+
+	// Transport failure (connect refused on closed loopback port) -> fixed message without status.
+	let closed_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+	let closed_addr = closed_listener.local_addr().unwrap();
+	drop(closed_listener);
+	state.model_proxy_overrides.openrouter_url =
+		Some(format!("http://{closed_addr}/chat/completions"));
+
+	let (status, body) = post_decide(
+		&state,
+		Some(&valid_token(90001)),
+		serde_json::to_vec(&valid_payload()).unwrap(),
+	)
+	.await;
+	assert_eq!(status, StatusCode::BAD_GATEWAY);
+	assert_eq!(body["error"], "provider_failed");
+	assert_eq!(body["message"], "provider request failed");
+}
+
+#[tokio::test]
+async fn provider_errors_and_unparseable_200_never_leak_key_or_marker_to_body_headers_or_logs() {
+	use std::io::Write;
+	use std::sync::Mutex;
+
+	use tracing::instrument::WithSubscriber;
+
+	#[derive(Clone, Default)]
+	struct LogBuffer(Arc<Mutex<Vec<u8>>>);
+
+	struct BufWriter(Arc<Mutex<Vec<u8>>>);
+
+	impl Write for BufWriter {
+		fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+			self.0.lock().unwrap().extend_from_slice(buf);
+			Ok(buf.len())
+		}
+
+		fn flush(&mut self) -> std::io::Result<()> {
+			Ok(())
+		}
+	}
+
+	impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for LogBuffer {
+		type Writer = BufWriter;
+
+		fn make_writer(&'a self) -> Self::Writer {
+			BufWriter(Arc::clone(&self.0))
+		}
+	}
+
+	let jwks = MockServer::start_async().await;
+	let provider = MockServer::start_async().await;
+	let state = test_state(&jwks, &provider).await;
+
+	let fake_key = "sk-fake-secret-do-not-leak-8888";
+	let marker = "UPSTREAM_MARKER_DO_NOT_LEAK_9999";
+
+	for (provider_name, path) in [
+		("opencode-go", "/opencode-go/chat/completions"),
+		("openrouter", "/openrouter/chat/completions"),
+		("ollama", "/ollama/chat/completions"),
+	] {
+		let key = create_user_key(
+			&state.db,
+			1,
+			&NewModelKey {
+				label: provider_name,
+				provider: provider_name,
+				base_url: None,
+				model: "test-model",
+				sealed_api_key: &state
+					.token_vault
+					.seal_with_purpose(fake_key, VaultPurpose::ModelKey),
+				key_hint: "8888",
+			},
+		)
+		.await
+		.unwrap();
+		set_repository_link(&state.db, 100, Some(key.id))
+			.await
+			.unwrap();
+
+		// Upstream error carrying both fake_key and marker in body and response headers.
+		let err_mock = provider
+			.mock_async(|when, then| {
+				when.method(POST).path(path);
+				then.status(402)
+					.header("x-upstream-debug", format!("{marker} {fake_key}"))
+					.body(format!("upstream error: {marker} key={fake_key}"));
+			})
+			.await;
+
+		let log_buf = LogBuffer::default();
+		let subscriber = tracing_subscriber::fmt()
+			.with_max_level(tracing::Level::TRACE)
+			.with_ansi(false)
+			.with_writer(log_buf.clone())
+			.finish();
+
+		let app = api_router(state.clone());
+		let req = Request::builder()
+			.method("POST")
+			.uri(CI_DECIDE_PATH)
+			.header("authorization", format!("Bearer {}", valid_token(90001)))
+			.header("content-type", "application/json")
+			.body(Body::from(serde_json::to_vec(&valid_payload()).unwrap()))
+			.unwrap();
+		let response = app.oneshot(req).with_subscriber(subscriber).await.unwrap();
+		err_mock.assert_calls_async(1).await;
+		err_mock.delete_async().await;
+
+		assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
+		let headers_text = format!("{:?}", response.headers());
+		let body_bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+			.await
+			.unwrap();
+		let body_text = String::from_utf8(body_bytes.to_vec()).unwrap();
+		let body_json: serde_json::Value = serde_json::from_str(&body_text).unwrap();
+		let logs = String::from_utf8_lossy(&log_buf.0.lock().unwrap()).into_owned();
+
+		assert_eq!(body_json["error"], "provider_failed");
+		assert_eq!(
+			body_json["message"],
+			"AI provider returned HTTP 402: the provider reports no balance"
+		);
+		for needle in [fake_key, marker] {
+			assert!(
+				!body_text.contains(needle),
+				"{provider_name} leaked {needle} in body: {body_text}"
+			);
+			assert!(
+				!headers_text.contains(needle),
+				"{provider_name} leaked {needle} in headers: {headers_text}"
+			);
+			assert!(
+				!logs.contains(needle),
+				"{provider_name} leaked {needle} in logs: {logs}"
+			);
+		}
+	}
+
+	// Unparseable 200 OK body carrying fake_key and marker in body and response headers.
+	let unparseable_mock = provider
+		.mock_async(|when, then| {
+			when.method(POST).path("/ollama/chat/completions");
+			then.status(200)
+				.header("x-upstream-debug", format!("{marker} {fake_key}"))
+				.body(format!("not-json {marker} {fake_key}"));
+		})
+		.await;
+
+	let log_buf = LogBuffer::default();
+	let subscriber = tracing_subscriber::fmt()
+		.with_max_level(tracing::Level::TRACE)
+		.with_ansi(false)
+		.with_writer(log_buf.clone())
+		.finish();
+
+	let app = api_router(state.clone());
+	let req = Request::builder()
+		.method("POST")
+		.uri(CI_DECIDE_PATH)
+		.header("authorization", format!("Bearer {}", valid_token(90001)))
+		.header("content-type", "application/json")
+		.body(Body::from(serde_json::to_vec(&valid_payload()).unwrap()))
+		.unwrap();
+	let response = app.oneshot(req).with_subscriber(subscriber).await.unwrap();
+	unparseable_mock.assert_calls_async(1).await;
+
+	assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
+	let headers_text = format!("{:?}", response.headers());
+	let body_bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+		.await
+		.unwrap();
+	let body_text = String::from_utf8(body_bytes.to_vec()).unwrap();
+	let body_json: serde_json::Value = serde_json::from_str(&body_text).unwrap();
+	let logs = String::from_utf8_lossy(&log_buf.0.lock().unwrap()).into_owned();
+
+	assert_eq!(body_json["error"], "provider_failed");
+	assert_eq!(body_json["message"], "provider request failed");
+	for needle in [fake_key, marker] {
+		assert!(!body_text.contains(needle), "leaked {needle} in body");
+		assert!(!headers_text.contains(needle), "leaked {needle} in headers");
+		assert!(!logs.contains(needle), "leaked {needle} in logs: {logs}");
+	}
+}
