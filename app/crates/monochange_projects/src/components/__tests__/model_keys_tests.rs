@@ -10,20 +10,34 @@ use leptos_router::components::Routes;
 use leptos_router::location::RequestUrl;
 use leptos_router::path;
 use monochange_shared::ModelKeySummary;
+use monochange_shared::ModelKeyTestResult;
 use monochange_shared::ModelProvider;
 use monochange_shared::RepositoryModelLinkStatus;
 use monochange_shared::UserModelKeyLink;
 
+use super::KeyMeta;
 use super::ModelKeyFormFields;
 use super::ModelKeyFormState;
 use super::ModelKeyTestButton;
+use super::Notice;
+use super::OrganizationKeyFormCopy;
+use super::OrganizationModelKeyCard;
+use super::OrganizationModelKeyForm;
+use super::OrganizationModelKeySection;
 use super::RepositoryModelLinkControl;
+use super::SubmitButton;
+use super::UserModelKeyLinkList;
 use super::UserModelKeyLinkRow;
+use super::UserModelKeyList;
 use super::UserModelKeyRow;
+use super::UserModelKeysSection;
+use super::action_failure;
 use super::clear_form_on_success;
-use super::format_key_meta;
+use super::readable_timestamp;
+use super::test_failure;
 use crate::server_fns::model_keys::DeleteUserModelKey;
 use crate::server_fns::model_keys::RemoveUserModelKeyLink;
+use crate::server_fns::model_keys::SetOrganizationModelKey;
 
 fn sample_key() -> ModelKeySummary {
 	ModelKeySummary {
@@ -57,15 +71,75 @@ where
 	})
 }
 
+fn sample_link() -> UserModelKeyLink {
+	UserModelKeyLink {
+		repository_id: 101,
+		repository_full_name: "acme/service".to_owned(),
+		model_key_id: 7,
+		model_key_label: "CI OpenRouter".to_owned(),
+		model_key_hint: "9f8e".to_owned(),
+	}
+}
+
+/// Hydration markers aside, what the page says.
+fn text(html: &str) -> String {
+	html.replace("<!>", "")
+}
+
 #[test]
-fn format_key_meta_shows_hint_and_last_used_state() {
-	let mut key = sample_key();
-	assert_eq!(
-		format_key_meta(&key),
-		"OpenRouter · deepseek/deepseek-v4.1-flash · ••••9f8e · Never used"
+fn key_meta_shows_hint_and_readable_last_use() {
+	let unused = text(&render_in_router(|| view! { <KeyMeta key=sample_key() /> }));
+	assert!(unused.contains("OpenRouter · "), "{unused}");
+	assert!(
+		unused.contains("<code>deepseek/deepseek-v4.1-flash</code>"),
+		"{unused}"
 	);
-	key.last_used_at = Some("2026-06-01T12:00:00.000Z".to_owned());
-	assert!(format_key_meta(&key).contains("Last used 2026-06-01T12:00:00.000Z"));
+	assert!(unused.contains("key ending in "), "{unused}");
+	assert!(unused.contains("••••</span>9f8e"), "{unused}");
+	assert!(unused.contains("Not used yet"), "{unused}");
+
+	let used = text(&render_in_router(|| {
+		let mut key = sample_key();
+		key.base_url = Some("https://api.example.com/v1".to_owned());
+		key.last_used_at = Some("2026-06-01T12:00:00.000Z".to_owned());
+		view! { <KeyMeta key=key /> }
+	}));
+	assert!(used.contains("Last used "), "{used}");
+	assert!(used.contains("1 June 2026, 12:00 UTC"), "{used}");
+	// The exact value stays available.
+	assert!(
+		used.contains("datetime=\"2026-06-01T12:00:00.000Z\""),
+		"{used}"
+	);
+	assert!(
+		used.contains("title=\"2026-06-01T12:00:00.000Z\""),
+		"{used}"
+	);
+	assert!(
+		used.contains("<code>https://api.example.com/v1</code>"),
+		"{used}"
+	);
+}
+
+#[test]
+fn unexpected_timestamps_are_shown_as_sent() {
+	for timestamp in [
+		"2026-06-01T12:00:00+01:00",
+		"2026-13-01T12:00:00Z",
+		"2026-00-01T12:00:00Z",
+		"2026-06-xxT12:00:00Z",
+		"2026-06-01T12Z",
+		"yesterday",
+	] {
+		assert_eq!(readable_timestamp(timestamp), None, "{timestamp}");
+	}
+
+	let html = render_in_router(|| {
+		let mut key = sample_key();
+		key.last_used_at = Some("yesterday".to_owned());
+		view! { <KeyMeta key=key /> }
+	});
+	assert!(html.contains(">yesterday</time>"), "{html}");
 }
 
 #[test]
@@ -106,11 +180,25 @@ fn user_model_key_row_and_test_button_render_controls_without_secret() {
 		}
 	});
 	assert!(html.contains("CI OpenRouter"), "{html}");
-	assert!(html.contains("••••9f8e"), "{html}");
-	assert!(html.contains("Test"), "{html}");
-	assert!(html.contains("Delete"), "{html}");
+	let html = text(&html);
+	assert!(html.contains("••••</span>9f8e"), "{html}");
+	// Every key's controls have their own names.
+	for label in ["Test", "Delete"] {
+		assert!(
+			html.contains(&format!(
+				"{label}<span class=\"sr-only\"> CI OpenRouter ending in 9f8e</span>"
+			)),
+			"{html}"
+		);
+	}
+	// Deleting takes a disclosure and a second button, with no script.
+	assert!(html.contains("<details class=\"danger-zone"), "{html}");
+	assert!(html.contains("Delete this key"), "{html}");
+	assert!(html.contains("until you revoke it there"), "{html}");
 
-	let test_btn = render_in_router(|| view! { <ModelKeyTestButton key_id=7 /> });
+	let test_btn = render_in_router(
+		|| view! { <ModelKeyTestButton key_id=7 subject="CI OpenRouter".to_owned() /> },
+	);
 	assert!(test_btn.contains("name=\"key_id\""), "{test_btn}");
 	assert!(test_btn.contains("Test"), "{test_btn}");
 }
@@ -203,21 +291,204 @@ fn model_key_form_clears_on_success_and_preserves_inputs_on_error() {
 fn user_model_key_link_row_renders_repo_name_and_accessible_remove_button() {
 	let html = render_in_router(|| {
 		let unlink = ServerAction::<RemoveUserModelKeyLink>::new();
-		let link = UserModelKeyLink {
-			repository_id: 101,
-			repository_full_name: "acme/service".to_owned(),
-			model_key_id: 7,
-			model_key_label: "CI OpenRouter".to_owned(),
-			model_key_hint: "9f8e".to_owned(),
-		};
 		view! {
 			<ul>
-				<UserModelKeyLinkRow link=link unlink=unlink />
+				<UserModelKeyLinkRow link=sample_link() unlink=unlink />
 			</ul>
 		}
 	});
 	assert!(html.contains("acme/service"), "{html}");
-	assert!(html.contains("CI OpenRouter · ••••9f8e"), "{html}");
-	assert!(html.contains("Remove link for acme/service"), "{html}");
+	let html = text(&html);
+	assert!(html.contains("CI OpenRouter · "), "{html}");
+	assert!(
+		html.contains("Remove<span class=\"sr-only\"> link for acme/service</span>"),
+		"{html}"
+	);
+	assert!(html.contains("Remove this link"), "{html}");
+	assert!(html.contains("The key stays saved."), "{html}");
 	assert!(html.contains("name=\"repository_id\""), "{html}");
+}
+
+fn failure<T>() -> Result<T, ServerFnError> {
+	Err(ServerFnError::ServerError(
+		"The provider said no.".to_owned(),
+	))
+}
+
+#[test]
+fn test_outcomes_report_only_failures() {
+	let result = |ok| {
+		ModelKeyTestResult {
+			ok,
+			status_code: Some(401),
+			error_code: None,
+			message: "Rejected by the provider.".to_owned(),
+		}
+	};
+	assert_eq!(test_failure(None), None);
+	assert_eq!(test_failure(Some(Ok(result(true)))), None);
+	assert_eq!(
+		test_failure(Some(Ok(result(false)))).as_deref(),
+		Some("Rejected by the provider.")
+	);
+	assert_eq!(
+		test_failure(Some(failure())).as_deref(),
+		Some("The provider said no.")
+	);
+}
+
+#[test]
+fn notices_and_failures_are_announced() {
+	let html = render_in_router(|| {
+		let failed = RwSignal::new(Some(failure::<()>()));
+		view! {
+			<Notice message=Signal::stored(Some("Key deleted.".to_owned())) />
+			{action_failure(failed)}
+		}
+	});
+	assert!(html.contains("<div role=\"status\">"), "{html}");
+	assert!(html.contains("Key deleted."), "{html}");
+	assert!(
+		html.contains("<p role=\"alert\" class=\"form-error\">The provider said no."),
+		"{html}"
+	);
+}
+
+#[test]
+fn pending_buttons_keep_focus_and_say_so() {
+	let html = render_in_router(|| {
+		view! {
+			<SubmitButton
+				class="button"
+				label="Test"
+				pending_label="Testing…"
+				pending=Signal::stored(true)
+			/>
+		}
+	});
+	assert!(html.contains("aria-disabled=\"true\""), "{html}");
+	assert!(!html.contains(" disabled"), "{html}");
+	assert!(html.contains("Testing…"), "{html}");
+}
+
+#[test]
+fn key_and_link_lists_have_empty_filled_and_failed_states() {
+	let keys = |result: fn() -> Result<Vec<ModelKeySummary>, ServerFnError>| {
+		render_in_router(move || {
+			view! { <UserModelKeyList keys=Signal::stored(Some(result())) delete=ServerAction::new() /> }
+		})
+	};
+	let empty = keys(|| Ok(Vec::new()));
+	assert!(empty.contains("No keys saved yet."), "{empty}");
+	assert!(empty.contains(" hidden class=\"repository-list"), "{empty}");
+	let filled = keys(|| Ok(vec![sample_key()]));
+	assert!(filled.contains("Delete this key"), "{filled}");
+	assert!(
+		!filled.contains(" hidden class=\"repository-list"),
+		"{filled}"
+	);
+	let failed = keys(failure);
+	assert!(failed.contains("role=\"alert\""), "{failed}");
+
+	let links = |result: fn() -> Result<Vec<UserModelKeyLink>, ServerFnError>| {
+		render_in_router(move || {
+			view! { <UserModelKeyLinkList links=Signal::stored(Some(result())) unlink=ServerAction::new() /> }
+		})
+	};
+	assert!(links(|| Ok(Vec::new())).contains("No repositories use your keys."));
+	assert!(links(|| Ok(vec![sample_link()])).contains("acme/service"));
+	let failed = links(failure);
+	assert!(failed.contains("couldn't be loaded"), "{failed}");
+	assert!(!failed.contains("role=\"alert\""), "{failed}");
+}
+
+fn organization_key(
+	result: fn() -> Result<Option<ModelKeySummary>, ServerFnError>,
+	save_failed: bool,
+) -> String {
+	text(&render_in_router(move || {
+		let result = result();
+		let save = ServerAction::<SetOrganizationModelKey>::new();
+
+		if save_failed {
+			save.value().set(Some(failure()));
+		}
+
+		view! {
+			<OrganizationModelKeyCard
+				current=Signal::stored(Some(result.clone()))
+				organization="acme".to_owned()
+				remove=ServerAction::new()
+			/>
+			<OrganizationModelKeyForm
+				copy=OrganizationKeyFormCopy::new(&result)
+				organization="acme".to_owned()
+				save=save
+				form=ModelKeyFormState::new()
+				panel=NodeRef::new()
+			/>
+		}
+	}))
+}
+
+#[test]
+fn the_first_organization_key_is_added_without_a_warning() {
+	let html = organization_key(|| Ok(None), false);
+	assert!(html.contains("No organization key."), "{html}");
+	assert!(html.contains("Add organization key"), "{html}");
+	assert!(html.contains("Save organization key"), "{html}");
+	assert!(!html.contains("model-key-warning"), "{html}");
+	assert!(!html.contains("button-danger"), "{html}");
+	// The form is folded away until it's wanted.
+	assert!(
+		html.contains("<details class=\"project-form-panel\">"),
+		"{html}"
+	);
+}
+
+#[test]
+fn replacing_or_removing_an_organization_key_is_confirmed() {
+	let html = organization_key(|| Ok(Some(sample_key())), false);
+	assert!(html.contains("Replace key"), "{html}");
+	assert!(html.contains("can't be restored."), "{html}");
+	assert!(html.contains("Replace organization key"), "{html}");
+	assert!(html.contains("Remove organization key"), "{html}");
+	assert!(html.contains("name=\"organization\""), "{html}");
+
+	let unknown = organization_key(failure, false);
+	assert!(unknown.contains("The provider said no."), "{unknown}");
+	assert!(unknown.contains("If a key is already saved"), "{unknown}");
+}
+
+#[test]
+fn a_failed_save_comes_back_with_its_form_open() {
+	let html = organization_key(|| Ok(None), true);
+	assert!(
+		html.contains("<details open class=\"project-form-panel\">"),
+		"{html}"
+	);
+	assert!(html.contains("The provider said no."), "{html}");
+}
+
+#[tokio::test]
+async fn sections_explain_the_keys_and_keep_the_secret_input_empty() {
+	let account = crate::tests::render_at("/account", || view! { <UserModelKeysSection /> }).await;
+	assert!(account.contains("AI models for CI"), "{account}");
+	assert!(account.contains("never shows it again"), "{account}");
+	assert!(account.contains("Add a key"), "{account}");
+	assert!(account.contains("Linked repositories"), "{account}");
+
+	let organization = crate::tests::render_at("/projects/acme", || {
+		view! { <OrganizationModelKeySection organization="acme".to_owned() /> }
+	})
+	.await;
+	assert!(
+		organization.contains("every acme repository"),
+		"{organization}"
+	);
+
+	for html in [account, organization] {
+		assert!(html.contains("type=\"password\""), "{html}");
+		assert!(!html.contains("type=\"password\" value"), "{html}");
+	}
 }

@@ -140,25 +140,23 @@ fn RepositoryRow(
 	view! {
 		<li>
 			<div><h3 title=repository.github_full_name.clone()>{name}</h3>{repository.installation_suspended.then(|| view! { <p>"Installation suspended"</p> })}</div>
-			<div class="repository-row-controls">
-				{model_config.map(|config_signal| {
-					let full_name = full_name.clone();
-					move || {
-						config_signal.get().map(|config| {
-							let status = config.repository_status(repo_id).cloned();
-							view! {
-								<RepositoryModelLinkControl
-									repository_id=repo_id
-									repository_name=full_name.clone()
-									keys=config.keys
-									status=status
-								/>
-							}
-						})
-					}
-				})}
-				<span class="chip">{visibility}</span>
-			</div>
+			<span class="chip">{visibility}</span>
+			{model_config.map(|config_signal| {
+				let full_name = full_name.clone();
+				move || {
+					config_signal.get().map(|config| {
+						let status = config.repository_status(repo_id).cloned();
+						view! {
+							<RepositoryModelLinkControl
+								repository_id=repo_id
+								repository_name=full_name.clone()
+								keys=config.keys
+								status=status
+							/>
+						}
+					})
+				}
+			})}
 		</li>
 	}
 }
@@ -185,8 +183,19 @@ pub fn RepositoryPager(
 		repositories.with_value(|repositories| repository_page(repositories, &search, page))
 	};
 	let go = move |page: usize| requested.set((search.get_untracked(), page));
+	let label = StoredValue::new(label);
 
 	view! {
+		// Keyed, so a key chosen in one row never shows on another repository.
+		<Show when=move || current().matches != 0>
+			<ul class="repository-list repository-page" aria-label=label.get_value()>
+				<For
+					each=move || current().repositories
+					key=|repository| repository.github_full_name.clone()
+					children=move |repository| view! { <RepositoryRow repository=repository model_config=model_config /> }
+				/>
+			</ul>
+		</Show>
 		{move || {
 			let page = current();
 
@@ -197,11 +206,8 @@ pub fn RepositoryPager(
 			let (previous, next) = (page.page - 1, page.page + 1);
 			let (has_previous, has_next) = (page.has_previous(), page.has_next());
 			view! {
-				<ul class="repository-list repository-page" aria-label=label.clone()>
-					{page.repositories.iter().cloned().map(|repository| view! { <RepositoryRow repository=repository model_config=model_config /> }).collect::<Vec<_>>()}
-				</ul>
 				{(page.page_count > 1).then(|| view! {
-					<nav class="pager" aria-label=format!("{label} pages")>
+					<nav class="pager" aria-label=format!("{} pages", label.get_value())>
 						<p>"Showing " {page.first} "–" {page.last} " of " {page.matches}</p>
 						<div>
 							<button type="button" class="pager-button" disabled=!has_previous on:click=move |_| go(previous)>"Previous"</button>
