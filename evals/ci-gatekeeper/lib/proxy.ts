@@ -2,7 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 
-import { DEFAULT_OPENCODE_GO_URL, redactSecret } from "./cli.ts";
+import { DEFAULT_OPENCODE_GO_URL, DEFAULT_PROXY_UPSTREAM_TIMEOUT_MS, redactSecret } from "./cli.ts";
 import type {
 	ModelJobVerdict,
 	PromptMode,
@@ -462,7 +462,7 @@ async function delay(ms: number, signal?: AbortSignal): Promise<void> {
 export async function startEvalProxy(options: EvalProxyOptions): Promise<EvalProxyHandle> {
 	const dummyApiKey = `mc-eval-proxy-${randomBytes(16).toString("hex")}`;
 	const upstreamUrl = options.upstreamUrl ?? DEFAULT_OPENCODE_GO_URL;
-	const upstreamTimeoutMs = options.upstreamTimeoutMs ?? 25_000;
+	const upstreamTimeoutMs = options.upstreamTimeoutMs ?? DEFAULT_PROXY_UPSTREAM_TIMEOUT_MS;
 
 	const slots = new Map<string, InternalRunSlot>();
 	let totalRequests = 0;

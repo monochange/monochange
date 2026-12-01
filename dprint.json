@@ -49,6 +49,7 @@
 		"**/fixtures",
 		"**/fixtures/**",
 		"fixtures/**",
+		"evals/ci-gatekeeper/report.md",
 		"**/snapshots",
 		"**/target",
 		"**/node_modules",

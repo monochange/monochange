@@ -27,6 +27,22 @@ export const DEFAULT_OPENCODE_GO_URL =
 	"https://opencode.ai/inference/go/openai/v1/chat/completions";
 export const DEFAULT_API_KEY_ENV = "OPENCODE_API_KEY";
 
+/**
+ * Timeout budget for proxied CLI evaluations.
+ *
+ * The three limits must remain strictly ordered:
+ *   DEFAULT_CLI_REQUEST_TIMEOUT_MS < DEFAULT_PROXY_UPSTREAM_TIMEOUT_MS < DEFAULT_CLI_KILL_TIMEOUT_MS
+ *
+ * - `DEFAULT_CLI_REQUEST_TIMEOUT_MS` mirrors `monochange`'s internal HTTP `REQUEST_TIMEOUT` (60 s).
+ * - `DEFAULT_PROXY_UPSTREAM_TIMEOUT_MS` sits above the CLI request timeout so the proxy can still
+ *   capture late upstream responses (including late 401/402/403/429 errors) after the CLI times out.
+ * - `DEFAULT_CLI_KILL_TIMEOUT_MS` sits above the proxy upstream timeout so the harness only kills a
+ *   genuinely hung CLI subprocess, never one still waiting on the proxy.
+ */
+export const DEFAULT_CLI_REQUEST_TIMEOUT_MS = 60_000;
+export const DEFAULT_PROXY_UPSTREAM_TIMEOUT_MS = 75_000;
+export const DEFAULT_CLI_KILL_TIMEOUT_MS = 95_000;
+
 const API_KEY_ENV_PATTERN = /^[A-Z][A-Z0-9_]*$/;
 
 const ALLOWED_INHERITED_ENV_VARS = [
@@ -467,7 +483,7 @@ export async function runCiDecide(options: RunCiDecideOptions): Promise<RunCiDec
 		const timer = setTimeout(() => {
 			timedOut = true;
 			child.kill("SIGKILL");
-		}, options.timeoutMs ?? 45_000);
+		}, options.timeoutMs ?? DEFAULT_CLI_KILL_TIMEOUT_MS);
 
 		child.stdout.on("data", (chunk: Buffer) => {
 			stdoutChunks.push(chunk);

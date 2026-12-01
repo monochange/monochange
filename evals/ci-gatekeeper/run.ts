@@ -10,6 +10,8 @@ import process from "node:process";
 
 import {
 	DEFAULT_API_KEY_ENV,
+	DEFAULT_CLI_KILL_TIMEOUT_MS,
+	DEFAULT_PROXY_UPSTREAM_TIMEOUT_MS,
 	HARNESS_ROOT,
 	readApiKeyFromEnv,
 	validateApiKeyEnvName,
@@ -50,8 +52,8 @@ function parseArgs(argv: string[]): RunnerOptions {
 	let scenarioFilter: string[] = [];
 	let outputPath = join(HARNESS_ROOT, "report.md");
 	let rawOutputPath = join(HARNESS_ROOT, "results.json");
-	let cliTimeoutMs = 45_000;
-	let upstreamTimeoutMs = 25_000;
+	let cliTimeoutMs = DEFAULT_CLI_KILL_TIMEOUT_MS;
+	let upstreamTimeoutMs = DEFAULT_PROXY_UPSTREAM_TIMEOUT_MS;
 	let apiKeyEnvName = DEFAULT_API_KEY_ENV;
 	let mockForceStatus: number | undefined;
 

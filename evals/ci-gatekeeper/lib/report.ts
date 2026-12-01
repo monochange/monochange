@@ -340,16 +340,11 @@ export function renderMarkdownReport(
 	}
 	lines.push("");
 
-	lines.push("## Raw per-scenario JSON");
+	lines.push("## Raw records");
 	lines.push("");
-	lines.push("<details>");
-	lines.push("<summary>Expand raw per-scenario run records (JSON)</summary>");
-	lines.push("");
-	lines.push("```json");
-	lines.push(JSON.stringify(runs, null, "\t"));
-	lines.push("```");
-	lines.push("");
-	lines.push("</details>");
+	lines.push(
+		`Raw per-scenario run records (${runs.length} runs) are written to the git-ignored \`results.json\` and \`results.jsonl\` files alongside this report.`,
+	);
 	lines.push("");
 
 	return `${lines.join("\n")}`;

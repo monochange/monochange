@@ -15,7 +15,10 @@ import { describe, expect, it } from "vitest";
 
 import {
 	buildAllowlistedEnv,
+	DEFAULT_CLI_KILL_TIMEOUT_MS,
+	DEFAULT_CLI_REQUEST_TIMEOUT_MS,
 	DEFAULT_OPENCODE_GO_URL,
+	DEFAULT_PROXY_UPSTREAM_TIMEOUT_MS,
 	HARNESS_ROOT,
 	readApiKeyFromEnv,
 	redactSecret,
@@ -80,7 +83,7 @@ function makeRecord(
 
 /**
  * Simulates `monochange ci decide`'s HTTP client against the real localhost proxy:
- * posts a chat-completion body with a short HTTP timeout (simulating reqwest's 15s
+ * posts a chat-completion body with a short HTTP timeout (simulating reqwest's 60s
  * `REQUEST_TIMEOUT`) and falls back to `model: none (provider failed: ...)` on timeout.
  */
 function makeSimulatedCliRunner(
@@ -657,6 +660,16 @@ describe("ci-gatekeeper eval harness", () => {
 		expect(md).toContain(
 			"| `names-only` | `balanced` | 1 | 0 | 1 | 0 | http-error=1 | 3/5 | 1/1 |",
 		);
+		expect(md).not.toContain("## Raw per-scenario JSON");
+		expect(md).not.toContain("<details>");
+		expect(md).toContain("## Raw records");
+		expect(md).toContain("git-ignored `results.json` and `results.jsonl`");
+	});
+
+	it("orders CLI request, proxy upstream, and CLI kill timeouts strictly above the 60s CLI limit", () => {
+		expect(DEFAULT_CLI_REQUEST_TIMEOUT_MS).toBe(60_000);
+		expect(DEFAULT_CLI_REQUEST_TIMEOUT_MS).toBeLessThan(DEFAULT_PROXY_UPSTREAM_TIMEOUT_MS);
+		expect(DEFAULT_PROXY_UPSTREAM_TIMEOUT_MS).toBeLessThan(DEFAULT_CLI_KILL_TIMEOUT_MS);
 	});
 
 	it("reports omitted verdicts in an ok response as missing verdict and never as a correct skip", () => {
