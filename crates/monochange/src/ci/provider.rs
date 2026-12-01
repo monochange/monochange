@@ -19,6 +19,7 @@ use monochange_config::CiRigor;
 use reqwest::Client;
 use serde_json::Value;
 use serde_json::json;
+use uuid::Uuid;
 
 use super::CiDecisionProvider;
 
@@ -44,10 +45,19 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
 const DETERMINISTIC_TEMPERATURE: f64 = 0.0;
 /// Fallback account segment used when a Cloudflare account id is unknown.
 const CLOUDFLARE_DEFAULT_ACCOUNT: &str = "default";
+/// Header required by `opencode-go` chat completion requests.
+const OPENCODE_SESSION_HEADER: &str = "x-opencode-session";
+/// Maximum non-2xx response body bytes read for an error excerpt.
+const MAX_ERROR_BODY_BYTES: usize = 8 * 1024;
+/// Maximum Unicode scalar values retained in a sanitized non-2xx error excerpt.
+const MAX_ERROR_EXCERPT_CHARS: usize = 300;
+/// Replacement bytes substituted when redacting an API key from an error body.
+const REDACTED_PLACEHOLDER: &[u8] = b"[REDACTED]";
 /// Default chat completions endpoint for the `opencode-go` provider.
-pub const DEFAULT_OPENCODE_GO_API_URL: &str = "https://opencode.ai/zen/go/v1/chat/completions";
+pub const DEFAULT_OPENCODE_GO_API_URL: &str =
+	"https://opencode.ai/inference/go/openai/v1/chat/completions";
 /// Default model identifier for the `opencode-go` and `openai-compatible` providers.
-pub const DEFAULT_OPENCODE_GO_MODEL: &str = "deepseek-v4.1";
+pub const DEFAULT_OPENCODE_GO_MODEL: &str = "deepseek-v4.1-flash";
 /// Default chat completions endpoint for the `openrouter` provider.
 pub const DEFAULT_OPENROUTER_API_URL: &str = "https://openrouter.ai/api/v1/chat/completions";
 /// Default model identifier for the `openrouter` provider.
@@ -263,11 +273,16 @@ async fn send_jev_request(
 		"recent_history": prompt.recent_history,
 	}));
 
-	if let Some(key) = api_key.filter(|key| !key.trim().is_empty()) {
-		request = request.bearer_auth(key.trim());
+	let sent_key = api_key
+		.as_deref()
+		.map(str::trim)
+		.filter(|key| !key.is_empty());
+
+	if let Some(key) = sent_key {
+		request = request.bearer_auth(key);
 	}
 
-	let body = send_and_read(request, "jev webhook", "jev").await?;
+	let body = send_and_read(request, "jev webhook", "jev", sent_key).await?;
 	let decisions = parse_provider_decisions(&body)?;
 
 	Ok(ProviderCallOutcome {
@@ -294,11 +309,17 @@ async fn send_chat_completion(
 		.post(&endpoint.url)
 		.json(&chat_request_body(&model, prompt));
 
-	if !endpoint.api_key.trim().is_empty() {
-		request = request.bearer_auth(endpoint.api_key.trim());
+	if provider == CiDecisionProvider::OpencodeGo {
+		request = request.header(OPENCODE_SESSION_HEADER, Uuid::new_v4().to_string());
 	}
 
-	let body = send_and_read(request, preset.name, "provider").await?;
+	let sent_key = Some(endpoint.api_key.trim()).filter(|key| !key.is_empty());
+
+	if let Some(key) = sent_key {
+		request = request.bearer_auth(key);
+	}
+
+	let body = send_and_read(request, preset.name, "provider", sent_key).await?;
 	let decisions = parse_provider_decisions(&body)?;
 
 	Ok(ProviderCallOutcome {
@@ -344,10 +365,16 @@ pub(super) fn chat_request_body(model: &str, prompt: &DecisionPrompt<'_>) -> Val
 }
 
 /// Send a request and read the body, mapping transport and status errors.
+///
+/// On non-2xx responses, reads at most [`MAX_ERROR_BODY_BYTES`] of the body,
+/// redacts any sent API key (raw and JSON-escaped, including keys straddling
+/// the byte cap), collapses to a single workflow-command-safe line, and
+/// truncates to [`MAX_ERROR_EXCERPT_CHARS`] characters.
 async fn send_and_read(
 	request: reqwest::RequestBuilder,
 	request_label: &str,
 	read_label: &str,
+	sent_api_key: Option<&str>,
 ) -> Result<String, String> {
 	let response = request
 		.send()
@@ -355,16 +382,191 @@ async fn send_and_read(
 		.map_err(|error| format!("{request_label} request failed: {error}"))?;
 
 	if !response.status().is_success() {
-		return Err(format!(
-			"{request_label} returned HTTP {}",
-			response.status()
-		));
+		let status = response.status();
+		let excerpt = read_bounded_error_body(response, MAX_ERROR_BODY_BYTES)
+			.await
+			.ok()
+			.and_then(|(bytes, truncated)| {
+				sanitize_error_body_excerpt(&bytes, truncated, sent_api_key)
+			});
+
+		return match excerpt {
+			Some(excerpt) => Err(format!("{request_label} returned HTTP {status}: {excerpt}")),
+			None => Err(format!("{request_label} returned HTTP {status}")),
+		};
 	}
 
 	response
 		.text()
 		.await
 		.map_err(|error| format!("failed reading {read_label} response: {error}"))
+}
+
+/// Read at most `max_bytes` from a non-2xx response body without pulling the full stream.
+///
+/// Returns `(bytes, truncated_at_limit)`.
+async fn read_bounded_error_body(
+	mut response: reqwest::Response,
+	max_bytes: usize,
+) -> Result<(Vec<u8>, bool), reqwest::Error> {
+	let mut buf = Vec::new();
+	let mut truncated = false;
+
+	while let Some(chunk) = response.chunk().await? {
+		let remaining = max_bytes.saturating_sub(buf.len());
+		if chunk.len() > remaining {
+			if let Some(slice) = chunk.get(..remaining) {
+				buf.extend_from_slice(slice);
+			}
+			truncated = true;
+			break;
+		}
+
+		buf.extend_from_slice(&chunk);
+		if buf.len() >= max_bytes {
+			truncated = true;
+			break;
+		}
+	}
+
+	Ok((buf, truncated))
+}
+
+/// Redact, flatten, neutralise, and truncate a non-2xx response body excerpt.
+pub(super) fn sanitize_error_body_excerpt(
+	bytes: &[u8],
+	truncated_at_limit: bool,
+	sent_api_key: Option<&str>,
+) -> Option<String> {
+	let redacted = redact_api_key_bytes(bytes, truncated_at_limit, sent_api_key);
+	let decoded = String::from_utf8_lossy(&redacted);
+	let cleaned: String = decoded
+		.chars()
+		.map(|ch| {
+			if is_control_or_line_separator(ch) {
+				' '
+			} else {
+				ch
+			}
+		})
+		.collect();
+	let collapsed = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
+
+	if collapsed.is_empty() {
+		return None;
+	}
+
+	let neutralized = neutralize_github_workflow_commands(collapsed);
+
+	Some(truncate_with_ellipsis(
+		&neutralized,
+		MAX_ERROR_EXCERPT_CHARS,
+	))
+}
+
+/// Redact the sent API key (raw trimmed + JSON-escaped) on raw bytes before
+/// UTF-8 decoding or truncation, including any prefix straddling `max_bytes`.
+fn redact_api_key_bytes(
+	bytes: &[u8],
+	truncated_at_limit: bool,
+	sent_api_key: Option<&str>,
+) -> Vec<u8> {
+	let Some(trimmed) = sent_api_key.map(str::trim).filter(|key| !key.is_empty()) else {
+		return bytes.to_vec();
+	};
+
+	let mut candidates = vec![trimmed.as_bytes().to_vec()];
+	if let Some(escaped) = json_escaped_key(trimmed) {
+		candidates.push(escaped.into_bytes());
+	}
+	// Redact longer candidates (e.g. JSON-escaped) before shorter ones.
+	candidates.sort_by_key(|candidate| std::cmp::Reverse(candidate.len()));
+
+	let mut redacted = bytes.to_vec();
+	for candidate in &candidates {
+		redacted = replace_byte_pattern(&redacted, candidate, REDACTED_PLACEHOLDER);
+	}
+
+	if truncated_at_limit {
+		let trailing_prefix_len = candidates
+			.iter()
+			.filter_map(|candidate| {
+				let max_prefix = redacted.len().min(candidate.len().saturating_sub(1));
+				(1..=max_prefix).rev().find(|&len| {
+					candidate
+						.get(..len)
+						.is_some_and(|prefix| redacted.ends_with(prefix))
+				})
+			})
+			.max();
+
+		if let Some(prefix_len) = trailing_prefix_len {
+			let keep_len = redacted.len().saturating_sub(prefix_len);
+			redacted.truncate(keep_len);
+			redacted.extend_from_slice(REDACTED_PLACEHOLDER);
+		}
+	}
+
+	redacted
+}
+
+/// Return the JSON-escaped inner form of `key` when it differs from `key`.
+fn json_escaped_key(key: &str) -> Option<String> {
+	let serialized = serde_json::to_string(key).ok()?;
+	let inner = serialized.strip_prefix('"')?.strip_suffix('"')?;
+	(inner != key).then(|| inner.to_string())
+}
+
+/// Replace every non-overlapping occurrence of `needle` in `haystack` with `replacement`.
+fn replace_byte_pattern(haystack: &[u8], needle: &[u8], replacement: &[u8]) -> Vec<u8> {
+	if needle.is_empty() || haystack.len() < needle.len() {
+		return haystack.to_vec();
+	}
+
+	let mut output = Vec::with_capacity(haystack.len());
+	let mut cursor = 0;
+
+	while let Some(rest) = haystack.get(cursor..) {
+		if rest.starts_with(needle) {
+			output.extend_from_slice(replacement);
+			cursor += needle.len();
+		} else if let Some(&byte) = rest.first() {
+			output.push(byte);
+			cursor += 1;
+		} else {
+			break;
+		}
+	}
+
+	output
+}
+
+/// Whether `ch` is a control character or Unicode line separator.
+fn is_control_or_line_separator(ch: char) -> bool {
+	ch.is_control() || matches!(ch, '\u{0085}' | '\u{2028}' | '\u{2029}')
+}
+
+/// Break `::` and `##[` sequences so GitHub Actions cannot parse workflow commands.
+fn neutralize_github_workflow_commands(mut text: String) -> String {
+	while text.contains("::") {
+		text = text.replace("::", ": :");
+	}
+
+	while text.contains("##[") {
+		text = text.replace("##[", "# #[");
+	}
+
+	text
+}
+
+/// Truncate `text` to at most `max_chars` Unicode scalar values, appending `…` when cut.
+fn truncate_with_ellipsis(text: &str, max_chars: usize) -> String {
+	if text.chars().count() <= max_chars {
+		return text.to_string();
+	}
+
+	let prefix: String = text.chars().take(max_chars.saturating_sub(1)).collect();
+	format!("{}…", prefix.trim_end())
 }
 
 /// Resolve the endpoint URL for any provider from its preset.

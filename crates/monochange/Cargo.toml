@@ -116,6 +116,7 @@ tracing-subscriber = { workspace = true }
 typed-builder = { workspace = true }
 unicode-width = { workspace = true }
 urlencoding = { workspace = true }
+uuid = { workspace = true }
 
 [dev-dependencies]
 criterion = { workspace = true, default-features = true }

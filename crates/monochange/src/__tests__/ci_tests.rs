@@ -1851,10 +1851,11 @@ fn assert_provider_endpoint_resolution() {
 	assert_eq!(opencode.url, DEFAULT_OPENCODE_GO_API_URL);
 	assert_eq!(
 		opencode.url,
-		"https://opencode.ai/zen/go/v1/chat/completions"
+		"https://opencode.ai/inference/go/openai/v1/chat/completions"
 	);
 	assert_eq!(opencode.api_key, "key");
 	assert_eq!(opencode.default_model, DEFAULT_OPENCODE_GO_MODEL);
+	assert_eq!(opencode.default_model, "deepseek-v4.1-flash");
 
 	let cloudflare =
 		provider::resolve_chat_endpoint(CiDecisionProvider::Cloudflare, &with_key).unwrap();
@@ -3930,4 +3931,608 @@ fn legacy_ledger_without_would_run_deserializes_with_would_run_equal_to_run() {
 		verified_skip.classification,
 		CiVerificationClassification::FalseNegative
 	);
+}
+
+/// Spawn a one-shot raw HTTP/1.1 responder on localhost, returning its URL and
+/// a handle that yields the lowercased request header map once handled.
+fn spawn_raw_http_once(
+	raw_response: Vec<u8>,
+) -> (
+	String,
+	std::thread::JoinHandle<std::collections::BTreeMap<String, String>>,
+) {
+	use std::collections::BTreeMap;
+	use std::io::Read;
+	use std::io::Write;
+	use std::net::TcpListener;
+
+	let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+	let addr = listener.local_addr().unwrap();
+	let handle = std::thread::spawn(move || {
+		let (mut stream, _) = listener.accept().unwrap();
+		stream
+			.set_read_timeout(Some(std::time::Duration::from_secs(5)))
+			.unwrap();
+
+		let mut received = Vec::new();
+		let mut chunk = [0_u8; 4096];
+		let mut header_end = None;
+		let mut content_length = 0_usize;
+
+		loop {
+			let read = stream.read(&mut chunk).unwrap_or(0);
+			if read == 0 {
+				break;
+			}
+			if let Some(slice) = chunk.get(..read) {
+				received.extend_from_slice(slice);
+			}
+
+			if header_end.is_none()
+				&& let Some(pos) = received.windows(4).position(|window| window == b"\r\n\r\n")
+			{
+				header_end = Some(pos + 4);
+				if let Some(head_bytes) = received.get(..pos) {
+					let head_text = String::from_utf8_lossy(head_bytes);
+					for line in head_text.lines().skip(1) {
+						if let Some((name, value)) = line.split_once(':')
+							&& name.trim().eq_ignore_ascii_case("content-length")
+						{
+							content_length = value.trim().parse::<usize>().unwrap_or(0);
+						}
+					}
+				}
+			}
+
+			if let Some(end) = header_end
+				&& received.len() >= end + content_length
+			{
+				break;
+			}
+		}
+
+		let _ = stream.write_all(&raw_response);
+		let _ = stream.flush();
+
+		let mut headers = BTreeMap::new();
+		if let Some(end) = header_end
+			&& let Some(head_bytes) = received.get(..end)
+		{
+			let head_text = String::from_utf8_lossy(head_bytes);
+			for line in head_text.lines().skip(1) {
+				if let Some((name, value)) = line.split_once(':') {
+					headers.insert(name.trim().to_ascii_lowercase(), value.trim().to_string());
+				}
+			}
+		}
+
+		headers
+	});
+
+	(format!("http://{addr}/v1/chat/completions"), handle)
+}
+
+/// Build a valid HTTP/1.1 response from status line and raw body bytes.
+fn raw_http_response(status_line: &str, body: &[u8]) -> Vec<u8> {
+	let mut response = format!(
+		"HTTP/1.1 {status_line}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+		body.len()
+	)
+	.into_bytes();
+	response.extend_from_slice(body);
+	response
+}
+
+#[test]
+fn opencode_go_sends_unique_uuid_v4_session_header_and_other_providers_do_not() {
+	let ok_chat = br#"{"choices":[{"message":{"content":"{\"api-tests\":{\"run\":true,\"reason\":\"ok\"}}"}}]}"#;
+	let ok_jev = br#"{"api-tests":{"run":true,"reason":"ok"}}"#;
+	let prompt_jobs = [provider::PromptJob {
+		id: "api-tests",
+		default: monochange_config::CiDefault::Run,
+		rigor: monochange_config::CiRigor::Balanced,
+		graph_run: true,
+		graph_reason: "affected",
+	}];
+	let changed_files = vec!["crates/app/src/lib.rs".to_string()];
+	let affected = vec!["app".to_string()];
+	let history = Vec::new();
+	let prompt = provider::DecisionPrompt {
+		jobs: &prompt_jobs,
+		changed_files: &changed_files,
+		affected_packages: &affected,
+		recent_history: &history,
+	};
+	let runtime = tokio::runtime::Runtime::new().unwrap();
+
+	// 1. opencode-go with explicit `--api-url` override sends a valid UUID v4 header.
+	let (url_one, handle_one) = spawn_raw_http_once(raw_http_response("200 OK", ok_chat));
+	let overrides_one = provider::ProviderOverrides {
+		model: None,
+		api_url: Some(&url_one),
+		api_key: Some("test-opencode-key"),
+		api_key_env: None,
+		account_id: None,
+	};
+	let outcome_one = runtime
+		.block_on(provider::query_external_decision_provider(
+			CiDecisionProvider::OpencodeGo,
+			&overrides_one,
+			&prompt,
+		))
+		.unwrap();
+	assert_eq!(outcome_one.model_used, "deepseek-v4.1-flash");
+	let headers_one = handle_one.join().unwrap();
+	let session_one = headers_one
+		.get("x-opencode-session")
+		.expect("opencode-go must send x-opencode-session header");
+	let parsed_one = uuid::Uuid::parse_str(session_one)
+		.unwrap_or_else(|error| panic!("invalid UUID `{session_one}`: {error}"));
+	assert_eq!(parsed_one.get_version(), Some(uuid::Version::Random));
+
+	// 2. opencode-go with OPENCODE_GO_API_URL env override sends a DIFFERENT UUID v4.
+	let (url_two, handle_two) = spawn_raw_http_once(raw_http_response("200 OK", ok_chat));
+	let overrides_two = provider::ProviderOverrides {
+		model: None,
+		api_url: None,
+		api_key: Some("test-opencode-key"),
+		api_key_env: None,
+		account_id: None,
+	};
+	temp_env::with_var("OPENCODE_GO_API_URL", Some(&url_two), || {
+		runtime
+			.block_on(provider::query_external_decision_provider(
+				CiDecisionProvider::OpencodeGo,
+				&overrides_two,
+				&prompt,
+			))
+			.unwrap();
+	});
+	let headers_two = handle_two.join().unwrap();
+	let session_two = headers_two
+		.get("x-opencode-session")
+		.expect("opencode-go with env URL override must send x-opencode-session header");
+	let parsed_two = uuid::Uuid::parse_str(session_two)
+		.unwrap_or_else(|error| panic!("invalid UUID `{session_two}`: {error}"));
+	assert_eq!(parsed_two.get_version(), Some(uuid::Version::Random));
+	assert_ne!(
+		parsed_one, parsed_two,
+		"x-opencode-session must be a fresh random UUID v4 per invocation"
+	);
+
+	// 3. Every other external provider must NOT send `x-opencode-session`.
+	let other_providers: &[(CiDecisionProvider, &[u8])] = &[
+		(CiDecisionProvider::Openrouter, ok_chat),
+		(CiDecisionProvider::Cloudflare, ok_chat),
+		(CiDecisionProvider::OpenaiCompatible, ok_chat),
+		(CiDecisionProvider::Jev, ok_jev),
+	];
+
+	for &(other_provider, body) in other_providers {
+		let (url, handle) = spawn_raw_http_once(raw_http_response("200 OK", body));
+		let overrides = provider::ProviderOverrides {
+			model: None,
+			api_url: Some(&url),
+			api_key: Some("other-provider-key"),
+			api_key_env: None,
+			account_id: Some("acct-1"),
+		};
+		runtime
+			.block_on(provider::query_external_decision_provider(
+				other_provider,
+				&overrides,
+				&prompt,
+			))
+			.unwrap();
+		let headers = handle.join().unwrap();
+		assert!(
+			!headers.contains_key("x-opencode-session"),
+			"provider `{}` must not send x-opencode-session, got headers: {headers:?}",
+			other_provider.as_str()
+		);
+	}
+}
+
+#[test]
+fn provider_non_2xx_error_excerpts_redact_keys_neutralize_commands_and_handle_edge_cases() {
+	let runtime = tokio::runtime::Runtime::new().unwrap();
+	let prompt_jobs = [provider::PromptJob {
+		id: "api-tests",
+		default: monochange_config::CiDefault::Run,
+		rigor: monochange_config::CiRigor::Balanced,
+		graph_run: true,
+		graph_reason: "affected",
+	}];
+	let changed_files = vec!["crates/app/src/lib.rs".to_string()];
+	let affected = vec!["app".to_string()];
+	let history = Vec::new();
+	let prompt = provider::DecisionPrompt {
+		jobs: &prompt_jobs,
+		changed_files: &changed_files,
+		affected_packages: &affected,
+		recent_history: &history,
+	};
+
+	// 1. 400 MissingSessionID body produces status + excerpt.
+	let missing_session_body =
+		br#"{"error":{"code":"MissingSessionID","message":"missing x-opencode-session header"}}"#;
+	let (url, handle) =
+		spawn_raw_http_once(raw_http_response("400 Bad Request", missing_session_body));
+	let err = runtime
+		.block_on(provider::query_external_decision_provider(
+			CiDecisionProvider::OpencodeGo,
+			&provider::ProviderOverrides {
+				model: None,
+				api_url: Some(&url),
+				api_key: Some("sk-normal-key"),
+				api_key_env: None,
+				account_id: None,
+			},
+			&prompt,
+		))
+		.unwrap_err();
+	let _ = handle.join().unwrap();
+	assert!(
+		err.starts_with("opencode-go returned HTTP 400 Bad Request: "),
+		"got: {err}"
+	);
+	assert!(err.contains("MissingSessionID"), "got: {err}");
+	assert!(
+		!err.contains("Bearer"),
+		"must not leak request headers: {err}"
+	);
+
+	// 2. 401 body echoing raw key (trimmed) and JSON-escaped key (with quotes & backslash).
+	let tricky_key = r#"  sk-secret"quote\slash-9999  "#;
+	let trimmed_key = r#"sk-secret"quote\slash-9999"#;
+	let json_escaped = r#"sk-secret\"quote\\slash-9999"#;
+	let echo_body =
+		format!(r#"{{"error":"unauthorized raw={trimmed_key} escaped={json_escaped}"}}"#);
+	let (url, handle) =
+		spawn_raw_http_once(raw_http_response("401 Unauthorized", echo_body.as_bytes()));
+	let err = runtime
+		.block_on(provider::query_external_decision_provider(
+			CiDecisionProvider::Openrouter,
+			&provider::ProviderOverrides {
+				model: None,
+				api_url: Some(&url),
+				api_key: Some(tricky_key),
+				api_key_env: None,
+				account_id: None,
+			},
+			&prompt,
+		))
+		.unwrap_err();
+	let _ = handle.join().unwrap();
+	assert!(err.contains("HTTP 401 Unauthorized"), "got: {err}");
+	assert!(err.contains("[REDACTED]"), "got: {err}");
+	assert!(!err.contains("sk-secret"), "key fragment leaked: {err}");
+	assert!(!err.contains("9999"), "key suffix leaked: {err}");
+
+	// 3. Key straddling the 300-char truncation cut must be redacted BEFORE truncation.
+	let cut_key = "sk-straddle300-secret-token-xyz";
+	let body_300 = format!("{} {cut_key} trailing text", "a".repeat(290));
+	let (url, handle) =
+		spawn_raw_http_once(raw_http_response("401 Unauthorized", body_300.as_bytes()));
+	let err = runtime
+		.block_on(provider::query_external_decision_provider(
+			CiDecisionProvider::OpencodeGo,
+			&provider::ProviderOverrides {
+				model: None,
+				api_url: Some(&url),
+				api_key: Some(cut_key),
+				api_key_env: None,
+				account_id: None,
+			},
+			&prompt,
+		))
+		.unwrap_err();
+	let _ = handle.join().unwrap();
+	assert!(
+		!err.contains("sk-straddle"),
+		"key prefix leaked across 300-char cut: {err}"
+	);
+	assert!(
+		!err.contains("xyz"),
+		"key suffix leaked across 300-char cut: {err}"
+	);
+	assert!(
+		err.ends_with('…'),
+		"expected ellipsis on truncated excerpt: {err}"
+	);
+
+	// 4. Key straddling the 8 KiB read cap (preceded by whitespace so byte 8180 lands in
+	//    the visible excerpt after collapsing!) must leave ZERO key bytes.
+	let cap_token = "test-straddle-eight-kib-token-000000";
+	let mut body_8k = vec![b' '; 8180];
+	body_8k.extend_from_slice(cap_token.as_bytes());
+	body_8k.extend_from_slice(b" tail beyond 8kib");
+	let (url, handle) = spawn_raw_http_once(raw_http_response("401 Unauthorized", &body_8k));
+	let err = runtime
+		.block_on(provider::query_external_decision_provider(
+			CiDecisionProvider::OpencodeGo,
+			&provider::ProviderOverrides {
+				model: None,
+				api_url: Some(&url),
+				api_key: Some(cap_token),
+				api_key_env: None,
+				account_id: None,
+			},
+			&prompt,
+		))
+		.unwrap_err();
+	let _ = handle.join().unwrap();
+	assert!(
+		err.contains("[REDACTED]"),
+		"expected redaction at 8 KiB cut: {err}"
+	);
+	assert!(
+		!err.contains("test-straddle"),
+		"key prefix leaked at 8 KiB cut: {err}"
+	);
+	assert!(
+		!err.contains("eight-kib"),
+		"partial key leaked at 8 KiB cut: {err}"
+	);
+
+	// 5. JEV provider's key is also redacted on non-2xx.
+	let jev_key = "jev-secret-bearer-token-42";
+	let jev_body = format!("denied for token {jev_key}");
+	let (url, handle) =
+		spawn_raw_http_once(raw_http_response("401 Unauthorized", jev_body.as_bytes()));
+	let err = runtime
+		.block_on(provider::query_external_decision_provider(
+			CiDecisionProvider::Jev,
+			&provider::ProviderOverrides {
+				model: None,
+				api_url: Some(&url),
+				api_key: Some(jev_key),
+				api_key_env: None,
+				account_id: None,
+			},
+			&prompt,
+		))
+		.unwrap_err();
+	let _ = handle.join().unwrap();
+	assert!(err.contains("jev webhook returned HTTP 401"), "got: {err}");
+	assert!(err.contains("[REDACTED]"), "got: {err}");
+	assert!(!err.contains("jev-secret"), "jev key leaked: {err}");
+
+	// 6. Multi-line body with control chars, Unicode line separators, `::error::` and `##[error]`.
+	let hostile = "line1\r\n\t\x1b[31m::error::pwn\u{0085}:::warn::x\u{2028}##[error]legacy\u{2029}###[debug]more";
+	let (url, handle) = spawn_raw_http_once(raw_http_response(
+		"500 Internal Server Error",
+		hostile.as_bytes(),
+	));
+	let err = runtime
+		.block_on(provider::query_external_decision_provider(
+			CiDecisionProvider::OpenaiCompatible,
+			&provider::ProviderOverrides {
+				model: None,
+				api_url: Some(&url),
+				api_key: None,
+				api_key_env: None,
+				account_id: None,
+			},
+			&prompt,
+		))
+		.unwrap_err();
+	let _ = handle.join().unwrap();
+	assert!(
+		!err.contains("::"),
+		"workflow command `::` must be neutralized: {err}"
+	);
+	assert!(
+		!err.contains("##["),
+		"legacy workflow command `##[` must be neutralized: {err}"
+	);
+	assert!(
+		!err.chars()
+			.any(|ch| ch.is_control() || matches!(ch, '\u{0085}' | '\u{2028}' | '\u{2029}')),
+		"excerpt must be a single control-char-free line: {err:?}"
+	);
+
+	// 7. Multi-byte UTF-8 truncation on a char boundary with ellipsis.
+	let multibyte = "🚀é".repeat(200);
+	let excerpt = provider::sanitize_error_body_excerpt(multibyte.as_bytes(), false, None).unwrap();
+	assert!(
+		excerpt.chars().count() <= 300,
+		"chars: {}",
+		excerpt.chars().count()
+	);
+	assert!(excerpt.ends_with('…'), "expected ellipsis: {excerpt}");
+
+	// 8. Empty body gives status only (no trailing colon/excerpt).
+	let (url, handle) = spawn_raw_http_once(raw_http_response("503 Service Unavailable", b""));
+	let err = runtime
+		.block_on(provider::query_external_decision_provider(
+			CiDecisionProvider::OpencodeGo,
+			&provider::ProviderOverrides {
+				model: None,
+				api_url: Some(&url),
+				api_key: Some("k"),
+				api_key_env: None,
+				account_id: None,
+			},
+			&prompt,
+		))
+		.unwrap_err();
+	let _ = handle.join().unwrap();
+	assert_eq!(err, "opencode-go returned HTTP 503 Service Unavailable");
+
+	// 9. Invalid UTF-8 bytes decode lossily without failing.
+	let (url, handle) = spawn_raw_http_once(raw_http_response(
+		"500 Internal Server Error",
+		b"bad \xff\xfe bytes",
+	));
+	let err = runtime
+		.block_on(provider::query_external_decision_provider(
+			CiDecisionProvider::OpenaiCompatible,
+			&provider::ProviderOverrides {
+				model: None,
+				api_url: Some(&url),
+				api_key: None,
+				api_key_env: None,
+				account_id: None,
+			},
+			&prompt,
+		))
+		.unwrap_err();
+	let _ = handle.join().unwrap();
+	assert!(err.contains("bad ") && err.contains("bytes"), "got: {err}");
+
+	// 10. Failed body read (connection closes mid-body) still gives the status error.
+	let truncated_http =
+		b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 500\r\nConnection: close\r\n\r\npartial"
+			.to_vec();
+	let (url, handle) = spawn_raw_http_once(truncated_http);
+	let err = runtime
+		.block_on(provider::query_external_decision_provider(
+			CiDecisionProvider::OpencodeGo,
+			&provider::ProviderOverrides {
+				model: None,
+				api_url: Some(&url),
+				api_key: Some("k"),
+				api_key_env: None,
+				account_id: None,
+			},
+			&prompt,
+		))
+		.unwrap_err();
+	let _ = handle.join().unwrap();
+	assert_eq!(err, "opencode-go returned HTTP 502 Bad Gateway");
+
+	// 11. End-to-end sink check: provider error excerpt reaches JSON/ledger reason,
+	//     never enters $GITHUB_OUTPUT, and never reaches a subsequent model prompt.
+	let server = MockServer::start();
+	let bad_mock = server.mock(|when, then| {
+		when.method(POST).path("/bad");
+		then.status(400)
+			.body(r#"{"error":{"code":"MissingSessionID","detail":"SENTINEL_ERR_EXCERPT"}}"#);
+	});
+	let repo = tempdir().unwrap();
+	init_git_repo_with_origin(repo.path(), "https://github.com/acme/sink-check.git");
+	write_ci_workspace(
+		repo.path(),
+		"[ci.model]\nprovider = \"opencode-go\"\napi_key_env = \"TEST_SINK_KEY\"\n\n[ci.jobs.unit-tests]\npackages = [\"app\"]\n",
+	);
+	let gh_out_file = repo.path().join("gh_out.txt");
+	let gh_stdout = temp_env::with_vars(
+		[
+			("TEST_SINK_KEY", Some("secret-sink-key")),
+			("GITHUB_OUTPUT", Some(gh_out_file.to_str().unwrap())),
+		],
+		|| {
+			run_mc(
+				repo.path(),
+				&[
+					"ci",
+					"decide",
+					"--branch",
+					"feat/sink",
+					"--api-url",
+					&server.url("/bad"),
+					"--changed-files",
+					"crates/app/src/lib.rs",
+					"--format",
+					"github-outputs",
+				],
+			)
+			.unwrap()
+		},
+	);
+	bad_mock.assert();
+	let gh_written = fs::read_to_string(&gh_out_file).unwrap();
+	assert!(!gh_stdout.contains("SENTINEL_ERR_EXCERPT"));
+	assert!(!gh_written.contains("SENTINEL_ERR_EXCERPT"));
+	assert!(!gh_written.contains("MissingSessionID"));
+
+	// Ledger stores the sanitized excerpt in `decisions[0].reason`.
+	let ledger_raw = fs::read_to_string(repo.path().join(".monochange/ci-memory.json")).unwrap();
+	assert!(ledger_raw.contains("MissingSessionID"));
+	assert!(!ledger_raw.contains("secret-sink-key"));
+
+	// Second decide call sends `recent_history` to the model; capture the raw wire
+	// request body and confirm the prior provider error text NEVER reaches the prompt.
+	let ok_chat = br#"{"choices":[{"message":{"content":"{\"unit-tests\":{\"run\":true,\"reason\":\"ok\"}}"}}]}"#;
+	let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+	let inspect_addr = listener.local_addr().unwrap();
+	let inspect_url = format!("http://{inspect_addr}/inspect");
+	let inspect_handle = std::thread::spawn(move || {
+		use std::io::Read;
+		use std::io::Write;
+		let (mut stream, _) = listener.accept().unwrap();
+		stream
+			.set_read_timeout(Some(std::time::Duration::from_secs(5)))
+			.unwrap();
+		let mut received = Vec::new();
+		let mut chunk = [0_u8; 4096];
+		let mut header_end = None;
+		let mut content_length = 0_usize;
+		loop {
+			let read = stream.read(&mut chunk).unwrap_or(0);
+			if read == 0 {
+				break;
+			}
+			if let Some(slice) = chunk.get(..read) {
+				received.extend_from_slice(slice);
+			}
+			if header_end.is_none()
+				&& let Some(pos) = received.windows(4).position(|window| window == b"\r\n\r\n")
+			{
+				header_end = Some(pos + 4);
+				if let Some(head_bytes) = received.get(..pos) {
+					for line in String::from_utf8_lossy(head_bytes).lines().skip(1) {
+						if let Some((name, value)) = line.split_once(':')
+							&& name.trim().eq_ignore_ascii_case("content-length")
+						{
+							content_length = value.trim().parse::<usize>().unwrap_or(0);
+						}
+					}
+				}
+			}
+			if let Some(end) = header_end
+				&& received.len() >= end + content_length
+			{
+				break;
+			}
+		}
+		let _ = stream.write_all(&raw_http_response("200 OK", ok_chat));
+		let _ = stream.flush();
+		String::from_utf8_lossy(&received).into_owned()
+	});
+
+	let second_json = temp_env::with_var("TEST_SINK_KEY", Some("secret-sink-key"), || {
+		run_mc(
+			repo.path(),
+			&[
+				"ci",
+				"decide",
+				"--branch",
+				"feat/sink-2",
+				"--api-url",
+				&inspect_url,
+				"--changed-files",
+				"crates/app/src/lib.rs",
+				"--format",
+				"json",
+			],
+		)
+		.unwrap()
+	});
+	let raw_wire_request = inspect_handle.join().unwrap();
+	assert!(
+		raw_wire_request.contains("unit-tests=y"),
+		"expected recent_history in prompt: {raw_wire_request}"
+	);
+	assert!(
+		!raw_wire_request.contains("SENTINEL_ERR_EXCERPT"),
+		"prior error excerpt leaked into model prompt: {raw_wire_request}"
+	);
+	assert!(
+		!raw_wire_request.contains("MissingSessionID"),
+		"prior error code leaked into model prompt: {raw_wire_request}"
+	);
+	let second_report: CiDecideReport = serde_json::from_str(&second_json).unwrap();
+	assert!(second_report.jobs[0].run);
 }
