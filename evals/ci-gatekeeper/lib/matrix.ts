@@ -20,6 +20,8 @@ import {
 	resolveMonochangeCli,
 	resolveTaskASha,
 	runCiDecide,
+	sanitizeLocalPaths,
+	toRepoRelativePath,
 	verifyCliPreconditions,
 	verifyOutputPathsWritable,
 	type RunCiDecideOptions,
@@ -155,14 +157,17 @@ export async function runDirectSmoke(
 
 		return {
 			mode: "live",
-			cliPath,
+			cliPath: toRepoRelativePath(cliPath),
 			gitSha,
 			exitCode: run.exitCode,
 			durationMs: run.durationMs,
 			ok: error === null,
 			httpStatus,
-			error: error ? redactSecret(error, apiKey) : null,
-			jobs,
+			error: error ? sanitizeLocalPaths(redactSecret(error, apiKey)) : null,
+			jobs: jobs.map((job) => ({
+				...job,
+				reason: sanitizeLocalPaths(job.reason),
+			})),
 		};
 	} finally {
 		workspace.cleanup();
@@ -334,6 +339,26 @@ function writeReportArtifacts(
 	return markdown;
 }
 
+function sanitizeText(text: string, secret: string | null): string {
+	return sanitizeLocalPaths(redactSecret(text, secret));
+}
+
+function sanitizeSmokeResult(
+	smoke: SmokeResult,
+	displayCliPath: string,
+	secret: string | null,
+): SmokeResult {
+	return {
+		...smoke,
+		cliPath: displayCliPath,
+		error: smoke.error ? sanitizeText(smoke.error, secret) : null,
+		jobs: smoke.jobs.map((job) => ({
+			...job,
+			reason: sanitizeText(job.reason, secret),
+		})),
+	};
+}
+
 function appendRunJsonl(
 	jsonlPath: string,
 	record: SingleRunRecord,
@@ -372,12 +397,13 @@ export async function executeMatrix(
 
 	const secretToRedact = options.realApiKey?.trim() ? options.realApiKey.trim() : null;
 	const cliPath = options.cliPath ?? resolveMonochangeCli();
+	const displayCliPath = toRepoRelativePath(cliPath);
 	let activeCliPath = cliPath;
 	let snapshotDir: string | null = null;
 
 	if (!options.cliRunner && !options.skipCliFreshnessCheck) {
 		const cliVersion = verifyCliPreconditions(cliPath);
-		log(`Preconditions ok: CLI ${cliVersion} at ${cliPath}`);
+		log(`Preconditions ok: CLI ${cliVersion} at ${displayCliPath}`);
 		// Snapshot the binary into a temp directory for the duration of the run so
 		// concurrent mbx target cache evictions cannot remove it mid-matrix.
 		snapshotDir = mkdtempSync(join(tmpdir(), "monochange-ci-eval-bin-"));
@@ -401,13 +427,17 @@ export async function executeMatrix(
 		let smoke: SmokeResult | null = null;
 		if (options.mode === "live" && !options.skipSmoke && realApiKey) {
 			log("Sending direct smoke request now (preset URL, no --api-url)...");
-			smoke = await smokeRunner(activeCliPath, branchSha, realApiKey, options.cliTimeoutMs);
+			smoke = sanitizeSmokeResult(
+				await smokeRunner(activeCliPath, branchSha, realApiKey, options.cliTimeoutMs),
+				displayCliPath,
+				secretToRedact,
+			);
 			log(
 				`Direct smoke finished: ${smoke.ok ? "PASS" : "FAIL"} (${smoke.durationMs}ms${smoke.httpStatus !== null ? `, HTTP ${smoke.httpStatus}` : ""})`,
 			);
 
 			if (!smoke.ok) {
-				const partialReason = redactSecret(
+				const partialReason = sanitizeText(
 					`direct smoke failed: ${smoke.error ?? "unknown error"}`,
 					secretToRedact,
 				);
@@ -421,7 +451,7 @@ export async function executeMatrix(
 					finishedAt: new Date().toISOString(),
 					taskASha,
 					branchSha,
-					cliPath,
+					cliPath: displayCliPath,
 					modelName: DEFAULT_OPENCODE_GO_MODEL,
 					providerName: "opencode-go",
 					plannedRequests,
@@ -574,6 +604,13 @@ export async function executeMatrix(
 								cliJobMap,
 								capture?.rawModelVerdicts ?? null,
 							);
+							for (const jobId of JOB_IDS) {
+								const jobOutcome = evaluatedJobs[jobId];
+								jobOutcome.gateReason = sanitizeText(jobOutcome.gateReason, secretToRedact);
+								if (jobOutcome.modelReason !== null) {
+									jobOutcome.modelReason = sanitizeText(jobOutcome.modelReason, secretToRedact);
+								}
+							}
 
 							const runRecord: SingleRunRecord = {
 								runId,
@@ -586,7 +623,7 @@ export async function executeMatrix(
 								runStatus: classification.runStatus,
 								failureKind: classification.failureKind,
 								failureDetail: classification.failureDetail
-									? redactSecret(classification.failureDetail, secretToRedact)
+									? sanitizeText(classification.failureDetail, secretToRedact)
 									: null,
 								cliExitCode: cliResult.exitCode,
 								cliDurationMs: cliResult.durationMs,
@@ -594,7 +631,7 @@ export async function executeMatrix(
 								httpStatusCode: capture?.statusCode ?? null,
 								usage: capture?.usage ?? null,
 								forwardedExactBytes: capture?.forwardedExactBytes ?? null,
-								providerError: providerError ? redactSecret(providerError, secretToRedact) : null,
+								providerError: providerError ? sanitizeText(providerError, secretToRedact) : null,
 								jobs: evaluatedJobs,
 							};
 
@@ -605,7 +642,7 @@ export async function executeMatrix(
 							if (fatalKind === "auth") {
 								partial = true;
 								exitCode = 2;
-								partialReason = redactSecret(
+								partialReason = sanitizeText(
 									`auth error (HTTP ${String(capture?.statusCode ?? "unknown")}): ${providerError ?? "unauthorized"}`,
 									secretToRedact,
 								);
@@ -618,7 +655,7 @@ export async function executeMatrix(
 							if (fatalKind === "rate_limit") {
 								partial = true;
 								exitCode = 2;
-								partialReason = redactSecret(
+								partialReason = sanitizeText(
 									`rate/usage limit (HTTP ${String(capture?.statusCode ?? "unknown")}): ${providerError ?? "rate limited"}`,
 									secretToRedact,
 								);
@@ -635,7 +672,10 @@ export async function executeMatrix(
 								if (consecutiveNonOk >= MAX_CONSECUTIVE_NON_OK_RUNS) {
 									partial = true;
 									exitCode = 2;
-									partialReason = `stopped after ${MAX_CONSECUTIVE_NON_OK_RUNS} consecutive non-ok runs (last: ${classification.runStatus}/${String(classification.failureKind ?? "unknown")})`;
+									partialReason = sanitizeText(
+										`stopped after ${MAX_CONSECUTIVE_NON_OK_RUNS} consecutive non-ok runs (last: ${classification.runStatus}/${String(classification.failureKind ?? "unknown")})`,
+										secretToRedact,
+									);
 									log(`STOPPING at ${runSeq}/${plannedRequests}: ${partialReason}`);
 									break outer;
 								}
@@ -663,7 +703,7 @@ export async function executeMatrix(
 			}
 		} catch (error) {
 			const rawMessage = error instanceof Error ? error.message : String(error);
-			const safeMessage = redactSecret(rawMessage, secretToRedact);
+			const safeMessage = sanitizeText(rawMessage, secretToRedact);
 			partial = true;
 			exitCode = 1;
 			partialReason = `runner exception: ${safeMessage}`;
@@ -688,7 +728,7 @@ export async function executeMatrix(
 			finishedAt: new Date().toISOString(),
 			taskASha,
 			branchSha,
-			cliPath,
+			cliPath: displayCliPath,
 			modelName: DEFAULT_OPENCODE_GO_MODEL,
 			providerName: "opencode-go",
 			plannedRequests,

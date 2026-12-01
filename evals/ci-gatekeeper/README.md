@@ -30,8 +30,8 @@ pnpm node evals/ci-gatekeeper/smoke.ts --mock
 pnpm node evals/ci-gatekeeper/run.ts --mock --output /tmp/ci-eval-mock-report.md --raw-output /tmp/ci-eval-mock-results.json
 ```
 
-4. Run the single live evaluation (direct preset-URL smoke check + full 480-request matrix) **outside `devenv shell`** — never wrap `devenv shell` with `monosecret`, because `devenv.yaml` enables `clean` mode and strips `OPENCODE_API_KEY`:
+4. Run the single live evaluation (direct preset-URL smoke check + full 480-request matrix) from `/tmp` **outside `devenv shell`** — never wrap `devenv shell` with `monosecret`, because `devenv.yaml` enables `clean` mode and strips `OPENCODE_API_KEY`:
 
 ```bash
-monosecret run -f ~/monosecret.toml --reason "ci gatekeeper evals" --include OPENCODE_API_KEY -- pnpm node /absolute/path/to/repo/evals/ci-gatekeeper/run.ts --live
+cd /tmp && monosecret run -f ~/monosecret.toml -P default --reason "ci gatekeeper evals" --include OPENCODE_API_KEY -- pnpm node <repo>/evals/ci-gatekeeper/run.ts --live
 ```

@@ -17,6 +17,8 @@ import {
 	redactSecret,
 	resolveMonochangeCli,
 	runCiDecide,
+	sanitizeLocalPaths,
+	toRepoRelativePath,
 } from "./lib/cli.ts";
 import type { SmokeResult } from "./lib/types.ts";
 
@@ -161,7 +163,7 @@ async function main(): Promise<void> {
 			wouldRun: record.would_run,
 			provider: record.provider,
 			model: record.model,
-			reason: redactSecret(record.reason, isMock ? undefined : apiKey),
+			reason: sanitizeLocalPaths(redactSecret(record.reason, isMock ? undefined : apiKey)),
 			hasModelVerdict: hasRealModelVerdict(record.reason),
 		}));
 
@@ -188,13 +190,13 @@ async function main(): Promise<void> {
 
 		const result: SmokeResult = {
 			mode: isMock ? "mock" : "live",
-			cliPath,
+			cliPath: toRepoRelativePath(cliPath),
 			gitSha,
 			exitCode: run.exitCode,
 			durationMs: run.durationMs,
 			ok: error === null,
 			httpStatus,
-			error: error ? redactSecret(error, isMock ? undefined : apiKey) : null,
+			error: error ? sanitizeLocalPaths(redactSecret(error, isMock ? undefined : apiKey)) : null,
 			jobs,
 		};
 

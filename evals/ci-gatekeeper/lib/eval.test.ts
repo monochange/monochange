@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import process from "node:process";
 import { describe, expect, it } from "vitest";
@@ -9,6 +9,9 @@ import {
 	buildAllowlistedEnv,
 	HARNESS_ROOT,
 	redactSecret,
+	REPO_ROOT,
+	sanitizeLocalPaths,
+	toRepoRelativePath,
 	type RunCiDecideOptions,
 	type RunCiDecideResult,
 } from "./cli.ts";
@@ -997,6 +1000,125 @@ describe("ci-gatekeeper eval harness", () => {
 				.split("\n")
 				.filter((line) => line.length > 0);
 			expect(jsonlLines.length).toBe(12);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	it("writes repo-relative cliPath and strips home, repo, and tmp paths from all artifacts including failure cases", async () => {
+		const scenarios = loadScenarios().slice(0, 3);
+		const dir = mkdtempSync(join(tmpdir(), "mc-path-privacy-"));
+		const home = homedir();
+		const tmp = tmpdir().replace(/\/+$/, "");
+		const realCliPath = join(REPO_ROOT, "target", "debug", "monochange");
+
+		expect(toRepoRelativePath(realCliPath)).toBe("target/debug/monochange");
+		expect(sanitizeLocalPaths(`err at ${REPO_ROOT}/foo and ${home}/bar and ${tmp}/baz`)).toBe(
+			"err at <repo>/foo and <home>/bar and <tmp>/baz",
+		);
+
+		const assertNoLocalPaths = (paths: string[]): void => {
+			for (const filePath of paths) {
+				const content = readFileSync(filePath, "utf8");
+				expect(content).not.toContain(home);
+				expect(content).not.toContain(REPO_ROOT);
+				expect(content).not.toContain(tmp);
+			}
+		};
+
+		try {
+			// Case 1: ok run + provider-failed run + runner exception carrying repo, home, and tmp paths.
+			const reportPath = join(dir, "matrix-report.md");
+			const rawPath = join(dir, "matrix-results.json");
+			const simCli = makeSimulatedCliRunner(2000);
+			let calls = 0;
+
+			const matrixResult = await executeMatrix({
+				mode: "mock",
+				skipSmoke: true,
+				repetitions: 1,
+				rigors: ["balanced"],
+				promptModes: ["names-only"],
+				scenarios,
+				outputPath: reportPath,
+				rawOutputPath: rawPath,
+				cliTimeoutMs: 5000,
+				upstreamTimeoutMs: 5000,
+				cliPath: realCliPath,
+				skipCliFreshnessCheck: true,
+				cliRunner: async (opts) => {
+					calls += 1;
+					if (calls === 3) {
+						throw new Error(`boom at ${REPO_ROOT}/x, ${home}/secret-dir, and ${tmp}/scratch`);
+					}
+					return await simCli(opts);
+				},
+				mockBehavior: (_ctx, requestNumber) => {
+					if (requestNumber === 2) {
+						return {
+							statusCode: 500,
+							bodyText: JSON.stringify({
+								error: {
+									message: `upstream saw ${home}/monosecret.toml and ${REPO_ROOT}/Cargo.toml`,
+								},
+							}),
+						};
+					}
+					return undefined;
+				},
+				log: () => {},
+			});
+
+			expect(matrixResult.metadata.cliPath).toBe("target/debug/monochange");
+			expect(matrixResult.partialReason).toContain("<repo>/x");
+			expect(matrixResult.partialReason).toContain("<home>/secret-dir");
+			expect(matrixResult.partialReason).toContain("<tmp>/scratch");
+			assertNoLocalPaths([reportPath, rawPath, matrixResult.jsonlOutputPath]);
+
+			// Case 2: failed smoke carrying local paths in cliPath, error, and job reasons.
+			const smokeReport = join(dir, "smoke-report.md");
+			const smokeRaw = join(dir, "smoke-results.json");
+			const smokeResult = await executeMatrix({
+				mode: "live",
+				skipSmoke: false,
+				repetitions: 1,
+				rigors: ["balanced"],
+				promptModes: ["names-only"],
+				scenarios: scenarios.slice(0, 1),
+				outputPath: smokeReport,
+				rawOutputPath: smokeRaw,
+				cliTimeoutMs: 5000,
+				upstreamTimeoutMs: 5000,
+				realApiKey: "dummy-privacy-smoke-key",
+				cliPath: realCliPath,
+				skipCliFreshnessCheck: true,
+				smokeRunner: async () => ({
+					mode: "live",
+					cliPath: `${tmp}/monochange-ci-eval-bin-123/monochange`,
+					gitSha: "deadbeef",
+					exitCode: 1,
+					durationMs: 12,
+					ok: false,
+					httpStatus: 401,
+					error: `failed running ${realCliPath} from ${home}/work in ${tmp}/run`,
+					jobs: [
+						{
+							job: "unit",
+							run: false,
+							wouldRun: false,
+							provider: "graph",
+							model: "deepseek-v4.1-flash",
+							reason: `provider error referencing ${REPO_ROOT}/monochange.toml and ${home}/cfg`,
+							hasModelVerdict: false,
+						},
+					],
+				}),
+				log: () => {},
+			});
+
+			expect(smokeResult.smoke?.cliPath).toBe("target/debug/monochange");
+			expect(smokeResult.metadata.cliPath).toBe("target/debug/monochange");
+			assertNoLocalPaths([smokeReport, smokeRaw, smokeResult.jsonlOutputPath]);
 		} finally {
 			rmSync(dir, { recursive: true, force: true });
 		}

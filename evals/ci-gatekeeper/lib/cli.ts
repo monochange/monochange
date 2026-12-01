@@ -5,13 +5,14 @@ import {
 	mkdirSync,
 	mkdtempSync,
 	readFileSync,
+	realpathSync,
 	rmSync,
 	statSync,
 	unlinkSync,
 	writeFileSync,
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { basename, delimiter, dirname, join, resolve } from "node:path";
+import { basename, delimiter, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import process from "node:process";
 
 import type { CiDecideReport, RigorLevel } from "./types.ts";
@@ -215,6 +216,72 @@ export function redactSecret(text: string, secret: string | null | undefined): s
 	}
 
 	return text.replaceAll(secret, "[REDACTED]");
+}
+
+function tryRealpath(target: string): string | null {
+	try {
+		return realpathSync(target);
+	} catch {
+		return null;
+	}
+}
+
+export function sanitizeLocalPaths(text: string): string {
+	const rawPairs: Array<{ needle: string; replacement: string }> = [];
+	const pushRoot = (root: string | undefined | null, replacement: string): void => {
+		if (!root) {
+			return;
+		}
+		const trimmed = root.replace(/\/+$/, "");
+		if (trimmed.length <= 1) {
+			return;
+		}
+		rawPairs.push({ needle: trimmed, replacement });
+		const real = tryRealpath(trimmed)?.replace(/\/+$/, "");
+		if (real && real.length > 1 && real !== trimmed) {
+			rawPairs.push({ needle: real, replacement });
+		}
+	};
+
+	pushRoot(REPO_ROOT, "<repo>");
+	pushRoot(tmpdir(), "<tmp>");
+	pushRoot(process.env["TMPDIR"], "<tmp>");
+	pushRoot(homedir(), "<home>");
+	pushRoot(process.env["HOME"], "<home>");
+
+	// Replace longest prefixes first so `<repo>` takes precedence over `<home>`.
+	const seen = new Set<string>();
+	const sorted = rawPairs
+		.filter((entry) => {
+			if (seen.has(entry.needle)) {
+				return false;
+			}
+			seen.add(entry.needle);
+			return true;
+		})
+		.toSorted((a, b) => b.needle.length - a.needle.length);
+
+	let result = text;
+	for (const { needle, replacement } of sorted) {
+		result = result.replaceAll(needle, replacement);
+	}
+
+	return result;
+}
+
+export function toRepoRelativePath(filePath: string): string {
+	const absolute = resolve(filePath);
+	const rel = relative(REPO_ROOT, absolute);
+
+	if (rel.length === 0) {
+		return ".";
+	}
+
+	if (!rel.startsWith("..") && !isAbsolute(rel)) {
+		return rel.replaceAll("\\", "/");
+	}
+
+	return sanitizeLocalPaths(filePath);
 }
 
 export interface TempWorkspace {
