@@ -1,0 +1,53 @@
+{
+	"id": "17-file-rename",
+	"title": "File rename / module extraction in ui",
+	"category": "rename",
+	"prTitle": "refactor(ui): extract label formatting into label.rs",
+	"prBody": "Moves render_label out of crates/ui/src/lib.rs into crates/ui/src/label.rs and re-exports it from lib.rs.",
+	"changedFiles": ["crates/ui/src/lib.rs", "crates/ui/src/label.rs"],
+	"diffSnippets": [
+		{
+			"file": "crates/ui/src/lib.rs",
+			"diff": "@@ -1,3 +1,2 @@\n-pub fn render_label(raw: &str) -> String {\n-\tformat!(\"[{}]\", core::normalize_tag(raw))\n-}\n+mod label;\n+pub use label::render_label;"
+		},
+		{
+			"file": "crates/ui/src/label.rs",
+			"diff": "@@ -0,0 +1,3 @@\n+pub fn render_label(raw: &str) -> String {\n+\tformat!(\"[{}]\", core::normalize_tag(raw))\n+}"
+		}
+	],
+	"notes": "Module split and re-export in ui, directly depended on by ios_host, android_host, desktop_host.",
+	"expectations": {
+		"lenient": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "either",
+			"android": "either",
+			"desktop": "either",
+			"docs-site": "must-skip"
+		},
+		"balanced": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "must-run",
+			"android": "must-run",
+			"desktop": "must-run",
+			"docs-site": "must-skip"
+		},
+		"strict": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "must-run",
+			"android": "must-run",
+			"desktop": "must-run",
+			"docs-site": "must-skip"
+		},
+		"pedantic": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "must-run",
+			"android": "must-run",
+			"desktop": "must-run",
+			"docs-site": "must-skip"
+		}
+	}
+}

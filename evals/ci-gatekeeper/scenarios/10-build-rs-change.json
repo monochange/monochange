@@ -1,0 +1,49 @@
+{
+	"id": "10-build-rs-change",
+	"title": "build.rs change",
+	"category": "build-script",
+	"prTitle": "build(core): emit mobile_target cfg from build.rs",
+	"prBody": "Updates crates/core/build.rs to read CARGO_CFG_TARGET_OS and emit cargo:rustc-cfg=mobile_target for iOS and Android builds.",
+	"changedFiles": ["crates/core/build.rs"],
+	"diffSnippets": [
+		{
+			"file": "crates/core/build.rs",
+			"diff": "@@ -1,3 +1,8 @@\n fn main() {\n \tprintln!(\"cargo:rerun-if-changed=build.rs\");\n+\tlet target_os = std::env::var(\"CARGO_CFG_TARGET_OS\").unwrap_or_default();\n+\tif target_os == \"ios\" || target_os == \"android\" {\n+\t\tprintln!(\"cargo:rustc-cfg=mobile_target\");\n+\t}\n }"
+		}
+	],
+	"notes": "Build script in core affects compilation for unit and all three host targets (ios, android, desktop).",
+	"expectations": {
+		"lenient": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "must-run",
+			"android": "must-run",
+			"desktop": "must-run",
+			"docs-site": "must-skip"
+		},
+		"balanced": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "must-run",
+			"android": "must-run",
+			"desktop": "must-run",
+			"docs-site": "must-skip"
+		},
+		"strict": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "must-run",
+			"android": "must-run",
+			"desktop": "must-run",
+			"docs-site": "must-skip"
+		},
+		"pedantic": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "must-run",
+			"android": "must-run",
+			"desktop": "must-run",
+			"docs-site": "must-skip"
+		}
+	}
+}

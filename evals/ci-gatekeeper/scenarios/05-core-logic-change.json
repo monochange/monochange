@@ -1,0 +1,49 @@
+{
+	"id": "05-core-logic-change",
+	"title": "Core logic change",
+	"category": "shared-crate",
+	"prTitle": "fix(core): collapse internal whitespace in normalize_tag",
+	"prBody": "Updates core::normalize_tag to replace runs of whitespace with a single hyphen so tag rendering is consistent across CLI and UI hosts.",
+	"changedFiles": ["crates/core/src/lib.rs"],
+	"diffSnippets": [
+		{
+			"file": "crates/core/src/lib.rs",
+			"diff": "@@ -1,3 +1,7 @@\n pub fn normalize_tag(input: &str) -> String {\n-\tinput.trim().to_ascii_lowercase()\n+\tinput\n+\t\t.split_whitespace()\n+\t\t.collect::<Vec<_>>()\n+\t\t.join(\"-\")\n+\t\t.to_ascii_lowercase()\n }"
+		}
+	],
+	"notes": "Behavioral change in core, depended on transitively by ui, cli, ios_host, android_host, desktop_host.",
+	"expectations": {
+		"lenient": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "either",
+			"android": "either",
+			"desktop": "either",
+			"docs-site": "must-skip"
+		},
+		"balanced": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "must-run",
+			"android": "must-run",
+			"desktop": "must-run",
+			"docs-site": "must-skip"
+		},
+		"strict": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "must-run",
+			"android": "must-run",
+			"desktop": "must-run",
+			"docs-site": "must-skip"
+		},
+		"pedantic": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "must-run",
+			"android": "must-run",
+			"desktop": "must-run",
+			"docs-site": "must-skip"
+		}
+	}
+}

@@ -1,0 +1,355 @@
+import { spawn, spawnSync } from "node:child_process";
+import {
+	cpSync,
+	existsSync,
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+	statSync,
+	writeFileSync,
+} from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { basename, delimiter, join, resolve } from "node:path";
+import process from "node:process";
+
+import type { CiDecideReport, RigorLevel } from "./types.ts";
+
+export const HARNESS_ROOT = resolve(import.meta.dirname, "..");
+export const REPO_ROOT = resolve(HARNESS_ROOT, "..", "..");
+export const FIXTURE_DIR = join(HARNESS_ROOT, "fixtures", "workspace");
+export const SCENARIO_DIR = join(HARNESS_ROOT, "scenarios");
+export const DEFAULT_OPENCODE_GO_MODEL = "deepseek-v4.1-flash";
+export const DEFAULT_OPENCODE_GO_URL = "https://opencode.ai/zen/go/v1/chat/completions";
+
+const ALLOWED_INHERITED_ENV_VARS = [
+	"PATH",
+	"HOME",
+	"TMPDIR",
+	"USER",
+	"LANG",
+	"LC_ALL",
+	"CARGO_HOME",
+	"RUSTUP_HOME",
+	"SSL_CERT_FILE",
+	"NIX_SSL_CERT_FILE",
+] as const;
+
+function hasExecutableOnPath(binaryName: string, pathValue: string): boolean {
+	for (const entry of pathValue.split(delimiter)) {
+		if (!entry) {
+			continue;
+		}
+
+		const candidate = join(entry, binaryName);
+
+		if (existsSync(candidate)) {
+			try {
+				if (statSync(candidate).isFile()) {
+					return true;
+				}
+			} catch {
+				// Ignore unreadable PATH entries.
+			}
+		}
+	}
+
+	return false;
+}
+
+export function resolveRuntimePath(): string {
+	const currentPath = process.env["PATH"] ?? "";
+	const entries = currentPath.split(delimiter).filter((entry) => entry.length > 0);
+	const home = process.env["HOME"] ?? homedir();
+	const user = process.env["USER"] ?? basename(home);
+
+	const fallbackDirs = [
+		join(home, "Library", "Application Support", "mbx", "bin"),
+		join(home, ".cargo", "bin"),
+		`/etc/profiles/per-user/${user}/bin`,
+		"/opt/homebrew/bin",
+		"/usr/local/bin",
+		"/usr/bin",
+		"/bin",
+	];
+
+	const addMissing = (binary: string): void => {
+		if (hasExecutableOnPath(binary, entries.join(delimiter))) {
+			return;
+		}
+
+		for (const dir of fallbackDirs) {
+			if (existsSync(join(dir, binary)) && !entries.includes(dir)) {
+				entries.push(dir);
+				return;
+			}
+		}
+	};
+
+	addMissing("cargo");
+	addMissing("git");
+
+	return entries.join(delimiter);
+}
+
+export function resolveMonochangeCli(override = process.env["MONOCHANGE_EVAL_CLI_PATH"]): string {
+	if (override !== undefined) {
+		const candidate = resolve(override);
+
+		if (!override || !existsSync(candidate) || !statSync(candidate).isFile()) {
+			throw new Error(`MONOCHANGE_EVAL_CLI_PATH must point to an existing file: ${override}`);
+		}
+
+		if (basename(candidate) !== "monochange") {
+			throw new Error("MONOCHANGE_EVAL_CLI_PATH must keep the executable name monochange");
+		}
+
+		return candidate;
+	}
+
+	const candidate = join(REPO_ROOT, "target", "debug", "monochange");
+
+	if (!existsSync(candidate)) {
+		throw new Error(
+			`No monochange CLI found at ${candidate}. Build it with: devenv shell -- env CARGO_BUILD_JOBS=4 cargo build -p monochange`,
+		);
+	}
+
+	return resolve(candidate);
+}
+
+function runGit(args: string[], cwd = REPO_ROOT): string | null {
+	const result = spawnSync("git", args, {
+		cwd,
+		encoding: "utf8",
+		env: buildAllowlistedEnv({}),
+		timeout: 10_000,
+	});
+
+	if (result.status !== 0) {
+		return null;
+	}
+
+	return result.stdout.trim();
+}
+
+export function currentGitSha(cwd = REPO_ROOT): string {
+	return runGit(["rev-parse", "HEAD"], cwd) ?? "unknown";
+}
+
+export function resolveTaskASha(cwd = REPO_ROOT): string {
+	return (
+		runGit(["merge-base", "HEAD", "origin/feat/ci-rigor-defaults"], cwd) ??
+		runGit(["rev-parse", "origin/feat/ci-rigor-defaults"], cwd) ??
+		currentGitSha(cwd)
+	);
+}
+
+export function buildAllowlistedEnv(extra: Record<string, string>): Record<string, string> {
+	const env: Record<string, string> = {
+		NO_COLOR: "1",
+		PATH: resolveRuntimePath(),
+	};
+
+	for (const name of ALLOWED_INHERITED_ENV_VARS) {
+		if (name === "PATH") {
+			continue;
+		}
+
+		const value = process.env[name];
+
+		if (value !== undefined && value.length > 0) {
+			env[name] = value;
+		}
+	}
+
+	for (const [key, value] of Object.entries(extra)) {
+		env[key] = value;
+	}
+
+	return env;
+}
+
+export function redactSecret(text: string, secret: string | null | undefined): string {
+	if (!secret || secret.length === 0) {
+		return text;
+	}
+
+	return text.replaceAll(secret, "[REDACTED]");
+}
+
+export interface TempWorkspace {
+	dir: string;
+	cleanup: () => void;
+}
+
+export function createFreshFixtureWorkspace(rigor?: RigorLevel): TempWorkspace {
+	const dir = mkdtempSync(join(tmpdir(), "monochange-ci-eval-"));
+	cpSync(FIXTURE_DIR, dir, { recursive: true });
+
+	if (rigor !== undefined) {
+		const configPath = join(dir, "monochange.toml");
+		const original = readFileSync(configPath, "utf8");
+		const updated = original.replace(/^rigor = ".*"$/m, `rigor = "${rigor}"`);
+
+		if (updated === original && rigor !== "balanced") {
+			rmSync(dir, { recursive: true, force: true });
+			throw new Error(`Failed to update rigor to ${rigor} in ${configPath}`);
+		}
+
+		writeFileSync(configPath, updated, "utf8");
+	}
+
+	return {
+		dir,
+		cleanup: () => {
+			rmSync(dir, { recursive: true, force: true });
+		},
+	};
+}
+
+export interface RunCiDecideOptions {
+	cliPath: string;
+	workdir: string;
+	changedFiles: string[];
+	branch: string;
+	event?: string;
+	commitMessage?: string;
+	apiUrl?: string;
+	apiKeyForEnv?: string;
+	secretToRedact?: string;
+	timeoutMs?: number;
+}
+
+export interface RunCiDecideResult {
+	exitCode: number;
+	stdout: string;
+	stderr: string;
+	durationMs: number;
+	timedOut: boolean;
+	report: CiDecideReport | null;
+	parseError: string | null;
+}
+
+export async function runCiDecide(options: RunCiDecideOptions): Promise<RunCiDecideResult> {
+	const args: string[] = [
+		"ci",
+		"decide",
+		"--format",
+		"json",
+		"--event",
+		options.event ?? "pull_request",
+		"--branch",
+		options.branch,
+	];
+
+	for (const file of options.changedFiles) {
+		args.push("--changed-files", file);
+	}
+
+	if (options.commitMessage !== undefined) {
+		args.push("--commit-message", options.commitMessage);
+	}
+
+	if (options.apiUrl !== undefined) {
+		args.push("--api-url", options.apiUrl);
+	}
+
+	const envOverrides: Record<string, string> = {};
+
+	if (options.apiKeyForEnv !== undefined) {
+		envOverrides["OPENCODE_GO_API_KEY"] = options.apiKeyForEnv;
+	}
+
+	const env = buildAllowlistedEnv(envOverrides);
+	const startedAt = performance.now();
+
+	return await new Promise<RunCiDecideResult>((resolvePromise) => {
+		const child = spawn(options.cliPath, args, {
+			cwd: options.workdir,
+			env,
+			stdio: ["ignore", "pipe", "pipe"],
+		});
+
+		const stdoutChunks: Buffer[] = [];
+		const stderrChunks: Buffer[] = [];
+		let timedOut = false;
+
+		const timer = setTimeout(() => {
+			timedOut = true;
+			child.kill("SIGKILL");
+		}, options.timeoutMs ?? 45_000);
+
+		child.stdout.on("data", (chunk: Buffer) => {
+			stdoutChunks.push(chunk);
+		});
+		child.stderr.on("data", (chunk: Buffer) => {
+			stderrChunks.push(chunk);
+		});
+
+		child.on("close", (code) => {
+			clearTimeout(timer);
+			const durationMs = Math.round(performance.now() - startedAt);
+			const rawStdout = Buffer.concat(stdoutChunks).toString("utf8");
+			const rawStderr = Buffer.concat(stderrChunks).toString("utf8");
+			const stdout = redactSecret(rawStdout, options.secretToRedact);
+			const stderr = redactSecret(
+				timedOut ? `${rawStderr}\nprocess timed out` : rawStderr,
+				options.secretToRedact,
+			);
+
+			let report: CiDecideReport | null = null;
+			let parseError: string | null = null;
+
+			if (stdout.trim().length > 0) {
+				try {
+					report = JSON.parse(stdout) as CiDecideReport;
+				} catch (error) {
+					parseError = redactSecret(
+						error instanceof Error ? error.message : String(error),
+						options.secretToRedact,
+					);
+				}
+			}
+
+			resolvePromise({
+				exitCode: code ?? (timedOut ? 124 : 1),
+				stdout,
+				stderr,
+				durationMs,
+				timedOut,
+				report,
+				parseError,
+			});
+		});
+
+		child.on("error", (error) => {
+			clearTimeout(timer);
+			const durationMs = Math.round(performance.now() - startedAt);
+			resolvePromise({
+				exitCode: 1,
+				stdout: "",
+				stderr: redactSecret(error.message, options.secretToRedact),
+				durationMs,
+				timedOut: false,
+				report: null,
+				parseError: null,
+			});
+		});
+	});
+}
+
+export function extractHttpStatusFromReason(reason: string): number | null {
+	const match = /HTTP (\d{3})/.exec(reason);
+
+	if (!match?.[1]) {
+		return null;
+	}
+
+	const parsed = Number.parseInt(match[1], 10);
+
+	return Number.isNaN(parsed) ? null : parsed;
+}
+
+export function hasRealModelVerdict(reason: string): boolean {
+	return /model said (run|skip) \(/.test(reason);
+}

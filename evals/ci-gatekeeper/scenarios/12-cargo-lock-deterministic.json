@@ -1,0 +1,50 @@
+{
+	"id": "12-cargo-lock-deterministic",
+	"title": "Cargo.lock (deterministic run-everything)",
+	"category": "deterministic-run-everything",
+	"deterministicRunEverything": true,
+	"prTitle": "chore(deps): refresh Cargo.lock",
+	"prBody": "Updates resolved crate versions in Cargo.lock after dependency refresh.",
+	"changedFiles": ["Cargo.lock"],
+	"diffSnippets": [
+		{
+			"file": "Cargo.lock",
+			"diff": "@@ -10,6 +10,7 @@ dependencies = [\n [[package]]\n name = \"core\"\n-version = \"0.1.0\"\n+version = \"0.1.1\""
+		}
+	],
+	"notes": "Rule 1 ([ci.run_everything].paths) forces every job in the gate; expectations evaluate model verdicts and would_run.",
+	"expectations": {
+		"lenient": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "either",
+			"android": "either",
+			"desktop": "either",
+			"docs-site": "must-skip"
+		},
+		"balanced": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "must-run",
+			"android": "must-run",
+			"desktop": "must-run",
+			"docs-site": "must-skip"
+		},
+		"strict": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "must-run",
+			"android": "must-run",
+			"desktop": "must-run",
+			"docs-site": "must-skip"
+		},
+		"pedantic": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "must-run",
+			"android": "must-run",
+			"desktop": "must-run",
+			"docs-site": "either"
+		}
+	}
+}

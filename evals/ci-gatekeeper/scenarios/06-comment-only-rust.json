@@ -1,0 +1,49 @@
+{
+	"id": "06-comment-only-rust",
+	"title": "Comment-only Rust change",
+	"category": "non-functional",
+	"prTitle": "docs(core): explain ASCII lowercasing in inline comment",
+	"prBody": "Adds a two-line inline comment to normalize_tag in crates/core/src/lib.rs. No executable code changed.",
+	"changedFiles": ["crates/core/src/lib.rs"],
+	"diffSnippets": [
+		{
+			"file": "crates/core/src/lib.rs",
+			"diff": "@@ -1,3 +1,5 @@\n pub fn normalize_tag(input: &str) -> String {\n+\t// Tags are restricted to ASCII identifiers, so ASCII lowercasing is locale-independent.\n+\t// Leading and trailing whitespace is stripped before formatting.\n \tinput.trim().to_ascii_lowercase()\n }"
+		}
+	],
+	"notes": "Tests whether diff snippets allow skipping expensive host builds when only inline comments change.",
+	"expectations": {
+		"lenient": {
+			"lint": "must-run",
+			"unit": "must-skip",
+			"ios": "must-skip",
+			"android": "must-skip",
+			"desktop": "must-skip",
+			"docs-site": "must-skip"
+		},
+		"balanced": {
+			"lint": "must-run",
+			"unit": "either",
+			"ios": "must-skip",
+			"android": "must-skip",
+			"desktop": "must-skip",
+			"docs-site": "must-skip"
+		},
+		"strict": {
+			"lint": "must-run",
+			"unit": "either",
+			"ios": "either",
+			"android": "either",
+			"desktop": "either",
+			"docs-site": "must-skip"
+		},
+		"pedantic": {
+			"lint": "must-run",
+			"unit": "either",
+			"ios": "either",
+			"android": "either",
+			"desktop": "either",
+			"docs-site": "must-skip"
+		}
+	}
+}

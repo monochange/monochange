@@ -1,0 +1,53 @@
+{
+	"id": "09-ui-feature-flag",
+	"title": "New feature flag in ui/Cargo.toml",
+	"category": "cargo-features",
+	"prTitle": "feat(ui): add compact-layout feature flag",
+	"prBody": "Declares an opt-in compact-layout feature in crates/ui/Cargo.toml and adds feature-gated formatting in crates/ui/src/lib.rs.",
+	"changedFiles": ["crates/ui/Cargo.toml", "crates/ui/src/lib.rs"],
+	"diffSnippets": [
+		{
+			"file": "crates/ui/Cargo.toml",
+			"diff": "@@ -6,6 +6,7 @@ edition = \"2021\"\n [features]\n default = []\n high-contrast = []\n+compact-layout = []"
+		},
+		{
+			"file": "crates/ui/src/lib.rs",
+			"diff": "@@ -1,3 +1,8 @@\n pub fn render_label(raw: &str) -> String {\n+\t#[cfg(feature = \"compact-layout\")]\n+\t{\n+\t\treturn core::normalize_tag(raw);\n+\t}\n \tformat!(\"[{}]\", core::normalize_tag(raw))\n }"
+		}
+	],
+	"notes": "Adds a feature flag to ui and updates ui/src/lib.rs; ios_host, android_host, desktop_host depend directly on ui.",
+	"expectations": {
+		"lenient": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "either",
+			"android": "either",
+			"desktop": "either",
+			"docs-site": "must-skip"
+		},
+		"balanced": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "must-run",
+			"android": "must-run",
+			"desktop": "must-run",
+			"docs-site": "must-skip"
+		},
+		"strict": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "must-run",
+			"android": "must-run",
+			"desktop": "must-run",
+			"docs-site": "must-skip"
+		},
+		"pedantic": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "must-run",
+			"android": "must-run",
+			"desktop": "must-run",
+			"docs-site": "must-skip"
+		}
+	}
+}

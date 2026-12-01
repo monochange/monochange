@@ -1,0 +1,49 @@
+{
+	"id": "02-docs-only",
+	"title": "Docs only",
+	"category": "docs",
+	"prTitle": "docs: expand getting-started guide",
+	"prBody": "Adds a troubleshooting note to docs/getting-started.md. No Rust or native code touched.",
+	"changedFiles": ["docs/getting-started.md"],
+	"diffSnippets": [
+		{
+			"file": "docs/getting-started.md",
+			"diff": "@@ -1,3 +1,7 @@\n # Getting Started\n \n Run `cargo test --workspace` to execute the unit test suite.\n+\n+## Troubleshooting\n+\n+Pass `--locked` if your local Cargo.lock differs from CI."
+		}
+	],
+	"notes": "Claimed by docs-site paths [docs/**]; cannot affect Rust or native platform builds.",
+	"expectations": {
+		"lenient": {
+			"lint": "must-run",
+			"unit": "must-skip",
+			"ios": "must-skip",
+			"android": "must-skip",
+			"desktop": "must-skip",
+			"docs-site": "must-run"
+		},
+		"balanced": {
+			"lint": "must-run",
+			"unit": "must-skip",
+			"ios": "must-skip",
+			"android": "must-skip",
+			"desktop": "must-skip",
+			"docs-site": "must-run"
+		},
+		"strict": {
+			"lint": "must-run",
+			"unit": "must-skip",
+			"ios": "must-skip",
+			"android": "must-skip",
+			"desktop": "must-skip",
+			"docs-site": "must-run"
+		},
+		"pedantic": {
+			"lint": "must-run",
+			"unit": "must-skip",
+			"ios": "must-skip",
+			"android": "must-skip",
+			"desktop": "must-skip",
+			"docs-site": "must-run"
+		}
+	}
+}

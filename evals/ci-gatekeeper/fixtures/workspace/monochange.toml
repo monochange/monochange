@@ -1,0 +1,32 @@
+[ci]
+default = "run"
+rigor = "balanced"
+
+[ci.model]
+provider = "opencode-go"
+name = "deepseek-v4.1-flash"
+
+[ci.jobs.lint]
+always = true
+
+[ci.jobs.unit]
+default = "run"
+packages = ["*"]
+
+[ci.jobs.ios]
+default = "skip"
+packages = ["ios_host"]
+paths = ["apple/**"]
+
+[ci.jobs.android]
+default = "skip"
+packages = ["android_host"]
+paths = ["android/**"]
+
+[ci.jobs.desktop]
+default = "skip"
+packages = ["desktop_host"]
+
+[ci.jobs.docs-site]
+default = "skip"
+paths = ["docs/**"]

@@ -1,0 +1,11 @@
+[package]
+name = "ui"
+version = "0.1.0"
+edition = "2021"
+
+[features]
+default = []
+high-contrast = []
+
+[dependencies]
+core = { path = "../core" }

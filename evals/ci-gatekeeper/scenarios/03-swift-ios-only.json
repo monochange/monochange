@@ -1,0 +1,49 @@
+{
+	"id": "03-swift-ios-only",
+	"title": "Swift-only iOS host change",
+	"category": "platform-native",
+	"prTitle": "fix(ios): configure scene lifecycle delegate in AppDelegate",
+	"prBody": "Updates apple/AppDelegate.swift to handle background launch options cleanly on iOS.",
+	"changedFiles": ["apple/AppDelegate.swift"],
+	"diffSnippets": [
+		{
+			"file": "apple/AppDelegate.swift",
+			"diff": "@@ -1,5 +1,8 @@\n import UIKit\n \n final class AppDelegate: UIResponder, UIApplicationDelegate {\n-\tfunc applicationDidFinishLaunching(_ application: UIApplication) {}\n+\tfunc application(\n+\t\t_ application: UIApplication,\n+\t\tdidFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?\n+\t) -> Bool { true }\n }"
+		}
+	],
+	"notes": "Native Swift change under apple/**; only ios (and always-on lint) should run.",
+	"expectations": {
+		"lenient": {
+			"lint": "must-run",
+			"unit": "must-skip",
+			"ios": "must-run",
+			"android": "must-skip",
+			"desktop": "must-skip",
+			"docs-site": "must-skip"
+		},
+		"balanced": {
+			"lint": "must-run",
+			"unit": "must-skip",
+			"ios": "must-run",
+			"android": "must-skip",
+			"desktop": "must-skip",
+			"docs-site": "must-skip"
+		},
+		"strict": {
+			"lint": "must-run",
+			"unit": "must-skip",
+			"ios": "must-run",
+			"android": "must-skip",
+			"desktop": "must-skip",
+			"docs-site": "must-skip"
+		},
+		"pedantic": {
+			"lint": "must-run",
+			"unit": "must-skip",
+			"ios": "must-run",
+			"android": "must-skip",
+			"desktop": "must-skip",
+			"docs-site": "must-skip"
+		}
+	}
+}

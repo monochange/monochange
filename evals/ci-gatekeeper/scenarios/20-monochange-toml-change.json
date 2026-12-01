@@ -1,0 +1,49 @@
+{
+	"id": "20-monochange-toml-change",
+	"title": "monochange.toml change",
+	"category": "repo-config",
+	"prTitle": "chore(ci): tune monochange.toml CI gatekeeper settings",
+	"prBody": "Updates [ci] configuration in monochange.toml to refine default rigor and job path globs.",
+	"changedFiles": ["monochange.toml"],
+	"diffSnippets": [
+		{
+			"file": "monochange.toml",
+			"diff": "@@ -1,6 +1,7 @@\n [ci]\n default = \"run\"\n-rigor = \"balanced\"\n+rigor = \"strict\"\n+\n [ci.model]\n provider = \"opencode-go\"\n name = \"deepseek-v4.1-flash\""
+		}
+	],
+	"notes": "Unowned root monochange.toml config; graph marks every job as run via UnownedChange.",
+	"expectations": {
+		"lenient": {
+			"lint": "must-run",
+			"unit": "either",
+			"ios": "either",
+			"android": "either",
+			"desktop": "either",
+			"docs-site": "either"
+		},
+		"balanced": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "either",
+			"android": "either",
+			"desktop": "either",
+			"docs-site": "either"
+		},
+		"strict": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "must-run",
+			"android": "must-run",
+			"desktop": "must-run",
+			"docs-site": "must-run"
+		},
+		"pedantic": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "must-run",
+			"android": "must-run",
+			"desktop": "must-run",
+			"docs-site": "must-run"
+		}
+	}
+}

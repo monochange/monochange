@@ -28,6 +28,8 @@
 		"target"
 	],
 	"include": [
+		"evals/ci-gatekeeper/*.ts",
+		"evals/ci-gatekeeper/lib/**/*.ts",
 		"evals/monochange-skill/run.ts",
 		"evals/monochange-skill/lib/**/*.ts",
 		"scripts/**/*.ts",

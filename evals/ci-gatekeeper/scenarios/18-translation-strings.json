@@ -1,0 +1,49 @@
+{
+	"id": "18-translation-strings",
+	"title": "Translation strings file",
+	"category": "assets-i18n",
+	"prTitle": "chore(i18n): shorten save button copy in en.json",
+	"prBody": "Updates the English save button string in locales/en.json bundled by the UI apps.",
+	"changedFiles": ["locales/en.json"],
+	"diffSnippets": [
+		{
+			"file": "locales/en.json",
+			"diff": "@@ -1,4 +1,4 @@\n {\n \t\"greeting\": \"Welcome\",\n-\t\"save\": \"Save changes\"\n+\t\"save\": \"Save\"\n }"
+		}
+	],
+	"notes": "Unowned JSON resource file under locales/; graph marks every job as run via UnownedChange.",
+	"expectations": {
+		"lenient": {
+			"lint": "must-run",
+			"unit": "either",
+			"ios": "either",
+			"android": "either",
+			"desktop": "either",
+			"docs-site": "must-skip"
+		},
+		"balanced": {
+			"lint": "must-run",
+			"unit": "either",
+			"ios": "either",
+			"android": "either",
+			"desktop": "either",
+			"docs-site": "must-skip"
+		},
+		"strict": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "must-run",
+			"android": "must-run",
+			"desktop": "must-run",
+			"docs-site": "either"
+		},
+		"pedantic": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "must-run",
+			"android": "must-run",
+			"desktop": "must-run",
+			"docs-site": "either"
+		}
+	}
+}
