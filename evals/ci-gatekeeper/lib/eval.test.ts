@@ -1,15 +1,18 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import process from "node:process";
 import { describe, expect, it } from "vitest";
 
 import {
 	buildAllowlistedEnv,
+	HARNESS_ROOT,
 	redactSecret,
 	type RunCiDecideOptions,
 	type RunCiDecideResult,
 } from "./cli.ts";
-import { executeMatrix } from "./matrix.ts";
+import { executeMatrix, MAX_CONSECUTIVE_NON_OK_RUNS } from "./matrix.ts";
 import { classifyFatalError, parseModelVerdicts, startEvalProxy } from "./proxy.ts";
 import { assertNoSecretInFiles, renderMarkdownReport, type ReportMetadata } from "./report.ts";
 import { loadScenarios } from "./scenarios.ts";
@@ -760,6 +763,240 @@ describe("ci-gatekeeper eval harness", () => {
 			expect(result.runs[0]?.runStatus).toBe("provider-failed");
 			expect(result.runs[0]?.failureKind).toBe("proxy-internal-error");
 			expect(result.runs[0]?.failureDetail).toContain("simulated proxy boom");
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	it("preserves completed runs in report and JSONL and redacts secrets when an exception is thrown at run 3", async () => {
+		const scenarios = loadScenarios().slice(0, 5);
+		const dir = mkdtempSync(join(tmpdir(), "mc-exception-run3-"));
+		const reportPath = join(dir, "report.md");
+		const rawPath = join(dir, "results.json");
+		const fakeSecret = "dummy-secret-value-never-leak";
+		const simCli = makeSimulatedCliRunner(2000);
+		let calls = 0;
+
+		try {
+			const result = await executeMatrix({
+				mode: "mock",
+				skipSmoke: true,
+				repetitions: 1,
+				rigors: ["balanced"],
+				promptModes: ["names-only"],
+				scenarios,
+				outputPath: reportPath,
+				rawOutputPath: rawPath,
+				cliTimeoutMs: 5000,
+				upstreamTimeoutMs: 5000,
+				realApiKey: fakeSecret,
+				cliPath: "/fake/monochange",
+				skipCliFreshnessCheck: true,
+				cliRunner: async (opts) => {
+					calls += 1;
+					if (calls === 3) {
+						throw new Error(`fixture failure carrying ${fakeSecret}`);
+					}
+					return await simCli(opts);
+				},
+				log: () => {},
+			});
+
+			expect(result.exitCode).toBe(1);
+			expect(result.partial).toBe(true);
+			expect(result.partialReason).toContain("fixture failure carrying [REDACTED]");
+			expect(result.partialReason).not.toContain(fakeSecret);
+			expect(result.runs.length).toBe(2);
+
+			const reportText = readFileSync(reportPath, "utf8");
+			expect(reportText).toContain("(PARTIAL)");
+			expect(reportText).toContain("planned=5, attempted=2, ok=2, provider-failed=0, cli-failed=0");
+			expect(reportText).not.toContain(fakeSecret);
+
+			const jsonlLines = readFileSync(result.jsonlOutputPath, "utf8")
+				.trim()
+				.split("\n")
+				.filter((line) => line.length > 0);
+			expect(jsonlLines.length).toBe(2);
+			expect((JSON.parse(jsonlLines[0] ?? "{}") as SingleRunRecord).scenarioId).toBe(
+				scenarios[0]?.id,
+			);
+			expect((JSON.parse(jsonlLines[1] ?? "{}") as SingleRunRecord).scenarioId).toBe(
+				scenarios[1]?.id,
+			);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	it("handles SIGINT on real run.ts in mock mode, preserving completed runs in PARTIAL report and JSONL", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "mc-sigint-child-"));
+		const reportPath = join(dir, "report.md");
+		const rawPath = join(dir, "results.json");
+		const jsonlPath = join(dir, "results.jsonl");
+		const runScript = join(HARNESS_ROOT, "run.ts");
+
+		try {
+			const child = spawn(
+				process.execPath,
+				[runScript, "--mock", "--output", reportPath, "--raw-output", rawPath],
+				{
+					cwd: HARNESS_ROOT,
+					stdio: ["ignore", "pipe", "pipe"],
+				},
+			);
+
+			let sentSigint = false;
+			const waitForRuns = setInterval(() => {
+				if (sentSigint || !existsSync(jsonlPath)) {
+					return;
+				}
+				const lines = readFileSync(jsonlPath, "utf8")
+					.trim()
+					.split("\n")
+					.filter((line) => line.length > 0);
+				if (lines.length >= 2) {
+					sentSigint = true;
+					child.kill("SIGINT");
+				}
+			}, 50);
+
+			const exitCode = await new Promise<number>((resolveExit, rejectExit) => {
+				const hardTimeout = setTimeout(() => {
+					clearInterval(waitForRuns);
+					child.kill("SIGKILL");
+					rejectExit(new Error("run.ts did not exit promptly after SIGINT"));
+				}, 15_000);
+
+				child.on("close", (code, signal) => {
+					clearInterval(waitForRuns);
+					clearTimeout(hardTimeout);
+					resolveExit(code ?? (signal ? 130 : 1));
+				});
+				child.on("error", (err) => {
+					clearInterval(waitForRuns);
+					clearTimeout(hardTimeout);
+					rejectExit(err);
+				});
+			});
+
+			expect(sentSigint).toBe(true);
+			expect(exitCode).toBe(130);
+			expect(existsSync(reportPath)).toBe(true);
+			expect(existsSync(rawPath)).toBe(true);
+			expect(existsSync(jsonlPath)).toBe(true);
+
+			const reportText = readFileSync(reportPath, "utf8");
+			expect(reportText).toContain("(PARTIAL)");
+			expect(reportText).toContain("interrupted by SIGINT");
+
+			const rawParsed = JSON.parse(readFileSync(rawPath, "utf8")) as {
+				metadata: { partial: boolean; attemptedRequests: number; plannedRequests: number };
+				runs: SingleRunRecord[];
+			};
+			const jsonlLines = readFileSync(jsonlPath, "utf8")
+				.trim()
+				.split("\n")
+				.filter((line) => line.length > 0);
+
+			expect(rawParsed.metadata.partial).toBe(true);
+			expect(rawParsed.metadata.plannedRequests).toBe(480);
+			expect(rawParsed.runs.length).toBeGreaterThanOrEqual(2);
+			expect(rawParsed.runs.length).toBeLessThan(480);
+			expect(jsonlLines.length).toBe(rawParsed.runs.length);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	}, 20_000);
+
+	it("stops the matrix with exit 2 and a PARTIAL report after 10 consecutive non-ok runs", async () => {
+		const scenarios = loadScenarios().slice(0, 12);
+		const dir = mkdtempSync(join(tmpdir(), "mc-consec-10-"));
+		const reportPath = join(dir, "report.md");
+
+		try {
+			const result = await executeMatrix({
+				mode: "mock",
+				skipSmoke: true,
+				repetitions: 1,
+				rigors: ["balanced"],
+				promptModes: ["names-only"],
+				scenarios,
+				outputPath: reportPath,
+				rawOutputPath: join(dir, "results.json"),
+				cliTimeoutMs: 5000,
+				upstreamTimeoutMs: 5000,
+				cliPath: "/fake/monochange",
+				skipCliFreshnessCheck: true,
+				cliRunner: makeSimulatedCliRunner(2000),
+				mockBehavior: () => ({ statusCode: 500 }),
+				log: () => {},
+			});
+
+			expect(MAX_CONSECUTIVE_NON_OK_RUNS).toBe(10);
+			expect(result.exitCode).toBe(2);
+			expect(result.partial).toBe(true);
+			expect(result.partialReason).toContain("10 consecutive non-ok runs");
+			expect(result.runs.length).toBe(10);
+			expect(result.proxyRequestCount).toBe(10);
+
+			const reportText = readFileSync(reportPath, "utf8");
+			expect(reportText).toContain("(PARTIAL)");
+			expect(reportText).toContain(
+				"planned=12, attempted=10, ok=0, provider-failed=10, cli-failed=0",
+			);
+
+			const jsonlLines = readFileSync(result.jsonlOutputPath, "utf8")
+				.trim()
+				.split("\n")
+				.filter((line) => line.length > 0);
+			expect(jsonlLines.length).toBe(10);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	it("does not stop the matrix when 9 consecutive failures are followed by an ok run", async () => {
+		const scenarios = loadScenarios().slice(0, 12);
+		const dir = mkdtempSync(join(tmpdir(), "mc-consec-9-ok-"));
+
+		try {
+			const result = await executeMatrix({
+				mode: "mock",
+				skipSmoke: true,
+				repetitions: 1,
+				rigors: ["balanced"],
+				promptModes: ["names-only"],
+				scenarios,
+				outputPath: join(dir, "report.md"),
+				rawOutputPath: join(dir, "results.json"),
+				cliTimeoutMs: 5000,
+				upstreamTimeoutMs: 5000,
+				cliPath: "/fake/monochange",
+				skipCliFreshnessCheck: true,
+				cliRunner: makeSimulatedCliRunner(2000),
+				mockBehavior: (_ctx, requestNumber) => {
+					if (requestNumber === 10) {
+						return undefined; // 200 ok resets the streak at run 10
+					}
+					return { statusCode: 500 };
+				},
+				log: () => {},
+			});
+
+			expect(result.exitCode).toBe(0);
+			expect(result.partial).toBe(false);
+			expect(result.runs.length).toBe(12);
+			expect(result.proxyRequestCount).toBe(12);
+			expect(result.summary.coverage.attemptedRuns).toBe(12);
+			expect(result.summary.coverage.okRuns).toBe(1);
+			expect(result.summary.coverage.providerFailedRuns).toBe(11);
+
+			const jsonlLines = readFileSync(result.jsonlOutputPath, "utf8")
+				.trim()
+				.split("\n")
+				.filter((line) => line.length > 0);
+			expect(jsonlLines.length).toBe(12);
 		} finally {
 			rmSync(dir, { recursive: true, force: true });
 		}

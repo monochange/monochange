@@ -49,12 +49,14 @@ export interface EvalProxyHandle {
 	requestCount: () => number;
 	beginRun: (context: ActiveProxyContext) => RegisteredRunSlot;
 	finishRun: (runId: string) => Promise<ProxyCapture | null>;
+	abortInFlight: () => void;
 	close: () => Promise<void>;
 }
 
 interface InternalRunSlot {
 	context: ActiveProxyContext;
 	inFlight: Promise<void> | null;
+	abortController: AbortController;
 	capture: ProxyCapture | null;
 }
 
@@ -417,9 +419,23 @@ function parseRunIdFromUrl(url: string | undefined): string | null {
 	return decodeURIComponent(match[1]);
 }
 
-async function delay(ms: number): Promise<void> {
+async function delay(ms: number, signal?: AbortSignal): Promise<void> {
+	if (signal?.aborted) {
+		return;
+	}
+
 	await new Promise<void>((resolveDelay) => {
-		setTimeout(resolveDelay, ms);
+		const timer = setTimeout(() => {
+			signal?.removeEventListener("abort", onAbort);
+			resolveDelay();
+		}, ms);
+
+		const onAbort = (): void => {
+			clearTimeout(timer);
+			resolveDelay();
+		};
+
+		signal?.addEventListener("abort", onAbort, { once: true });
 	});
 }
 
@@ -589,7 +605,7 @@ export async function startEvalProxy(options: EvalProxyOptions): Promise<EvalPro
 			const behavior = options.mockBehavior?.(contextSnapshot, requestNumber);
 
 			if (behavior?.delayMs && behavior.delayMs > 0) {
-				await delay(behavior.delayMs);
+				await delay(behavior.delayMs, slot.abortController.signal);
 			}
 
 			const outgoingParsed = JSON.parse(outgoingBuffer.toString("utf8")) as ChatCompletionRequest;
@@ -612,6 +628,10 @@ export async function startEvalProxy(options: EvalProxyOptions): Promise<EvalPro
 			}
 
 			try {
+				const signal = AbortSignal.any([
+					AbortSignal.timeout(upstreamTimeoutMs),
+					slot.abortController.signal,
+				]);
 				const upstreamResponse = await fetch(upstreamUrl, {
 					method: "POST",
 					headers: {
@@ -619,7 +639,7 @@ export async function startEvalProxy(options: EvalProxyOptions): Promise<EvalPro
 						authorization: `Bearer ${options.realApiKey}`,
 					},
 					body: new Uint8Array(outgoingBuffer),
-					signal: AbortSignal.timeout(upstreamTimeoutMs),
+					signal,
 				});
 				statusCode = upstreamResponse.status;
 				responseText = redactSecret(await upstreamResponse.text(), options.realApiKey);
@@ -705,6 +725,7 @@ export async function startEvalProxy(options: EvalProxyOptions): Promise<EvalPro
 			slots.set(context.runId, {
 				context: { ...context },
 				inFlight: null,
+				abortController: new AbortController(),
 				capture: null,
 			});
 
@@ -727,6 +748,11 @@ export async function startEvalProxy(options: EvalProxyOptions): Promise<EvalPro
 			slots.delete(runId);
 
 			return slot.capture;
+		},
+		abortInFlight: () => {
+			for (const slot of slots.values()) {
+				slot.abortController.abort(new Error("aborted by runner shutdown"));
+			}
 		},
 		close: async () => {
 			const pending = [...slots.values()]

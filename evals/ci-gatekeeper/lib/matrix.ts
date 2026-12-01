@@ -1,6 +1,14 @@
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+	appendFileSync,
+	copyFileSync,
+	mkdirSync,
+	mkdtempSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import process from "node:process";
 
 import {
 	createFreshFixtureWorkspace,
@@ -42,6 +50,9 @@ import {
 	type SmokeResult,
 } from "./types.ts";
 
+/** Stop the matrix early after this many consecutive non-`ok` runs (circuit breaker, not a retry). */
+export const MAX_CONSECUTIVE_NON_OK_RUNS = 10;
+
 export type CliRunnerFn = (options: RunCiDecideOptions) => Promise<RunCiDecideResult>;
 
 export type SmokeRunnerFn = (
@@ -60,6 +71,7 @@ export interface MatrixExecutionOptions {
 	scenarios: ScenarioDefinition[];
 	outputPath: string;
 	rawOutputPath: string;
+	jsonlOutputPath?: string;
 	cliTimeoutMs: number;
 	upstreamTimeoutMs: number;
 	realApiKey?: string;
@@ -77,11 +89,18 @@ export interface MatrixExecutionResult {
 	partial: boolean;
 	partialReason: string | null;
 	proxyRequestCount: number;
+	jsonlOutputPath: string;
 	smoke: SmokeResult | null;
 	metadata: ReportMetadata;
 	summary: EvalSummary;
 	runs: SingleRunRecord[];
 	markdown: string;
+}
+
+export function deriveJsonlPath(rawOutputPath: string): string {
+	return rawOutputPath.endsWith(".json")
+		? `${rawOutputPath.slice(0, -".json".length)}.jsonl`
+		: `${rawOutputPath}.jsonl`;
 }
 
 export async function runDirectSmoke(
@@ -272,6 +291,7 @@ function classifyRunOutcome(
 function writeReportArtifacts(
 	outputPath: string,
 	rawOutputPath: string,
+	jsonlPath: string,
 	metadata: ReportMetadata,
 	summary: EvalSummary,
 	runs: SingleRunRecord[],
@@ -309,9 +329,23 @@ function writeReportArtifacts(
 	writeFileSync(outputPath, markdown, "utf8");
 	writeFileSync(rawOutputPath, `${JSON.stringify(rawArtifact, null, "\t")}\n`, "utf8");
 
-	assertNoSecretInFiles([outputPath, rawOutputPath], secretToCheck);
+	assertNoSecretInFiles([outputPath, rawOutputPath, jsonlPath], secretToCheck);
 
 	return markdown;
+}
+
+function appendRunJsonl(
+	jsonlPath: string,
+	record: SingleRunRecord,
+	secretToCheck: string | null,
+): void {
+	const line = `${JSON.stringify(record)}\n`;
+
+	if (secretToCheck && secretToCheck.length > 0 && line.includes(secretToCheck)) {
+		throw new Error(`SECURITY VIOLATION: API key value detected before appending to ${jsonlPath}`);
+	}
+
+	appendFileSync(jsonlPath, line, "utf8");
 }
 
 export async function executeMatrix(
@@ -320,6 +354,7 @@ export async function executeMatrix(
 	const log = options.log ?? ((line: string) => console.log(line));
 	const cliRunner = options.cliRunner ?? runCiDecide;
 	const smokeRunner = options.smokeRunner ?? runDirectSmoke;
+	const jsonlPath = options.jsonlOutputPath ?? deriveJsonlPath(options.rawOutputPath);
 
 	const plannedRequests =
 		options.scenarios.length *
@@ -335,6 +370,7 @@ export async function executeMatrix(
 		);
 	}
 
+	const secretToRedact = options.realApiKey?.trim() ? options.realApiKey.trim() : null;
 	const cliPath = options.cliPath ?? resolveMonochangeCli();
 	let activeCliPath = cliPath;
 	let snapshotDir: string | null = null;
@@ -350,7 +386,9 @@ export async function executeMatrix(
 	}
 
 	try {
-		verifyOutputPathsWritable([options.outputPath, options.rawOutputPath]);
+		verifyOutputPathsWritable([options.outputPath, options.rawOutputPath, jsonlPath]);
+		mkdirSync(dirname(jsonlPath), { recursive: true });
+		writeFileSync(jsonlPath, "", "utf8");
 
 		const branchSha = currentGitSha();
 		const taskASha = resolveTaskASha();
@@ -369,7 +407,10 @@ export async function executeMatrix(
 			);
 
 			if (!smoke.ok) {
-				const partialReason = `direct smoke failed: ${smoke.error ?? "unknown error"}`;
+				const partialReason = redactSecret(
+					`direct smoke failed: ${smoke.error ?? "unknown error"}`,
+					secretToRedact,
+				);
 				log(`STOPPING before matrix: ${partialReason}`);
 				const summary = summarizeEvalRuns([]);
 				const metadata: ReportMetadata = {
@@ -397,16 +438,18 @@ export async function executeMatrix(
 				const markdown = writeReportArtifacts(
 					options.outputPath,
 					options.rawOutputPath,
+					jsonlPath,
 					metadata,
 					summary,
 					[],
-					realApiKey,
+					secretToRedact,
 				);
 				return {
 					exitCode: 2,
 					partial: true,
 					partialReason,
 					proxyRequestCount: 0,
+					jsonlOutputPath: jsonlPath,
 					smoke,
 					metadata,
 					summary,
@@ -427,7 +470,25 @@ export async function executeMatrix(
 		const runs: SingleRunRecord[] = [];
 		let partial = false;
 		let partialReason: string | null = null;
+		let exitCode = 0;
 		let runSeq = 0;
+		let consecutiveNonOk = 0;
+		let activeRunId: string | null = null;
+		let interruptedSignal: "SIGINT" | "SIGTERM" | null = null;
+
+		const handleSignal = (signal: "SIGINT" | "SIGTERM"): void => {
+			if (interruptedSignal !== null) {
+				return;
+			}
+			interruptedSignal = signal;
+			log(`Received ${signal}; stopping new requests and settling in-flight run...`);
+			proxy.abortInFlight();
+		};
+		const onSigint = (): void => handleSignal("SIGINT");
+		const onSigterm = (): void => handleSignal("SIGTERM");
+
+		process.on("SIGINT", onSigint);
+		process.on("SIGTERM", onSigterm);
 
 		try {
 			log("Starting proxied matrix requests...");
@@ -436,8 +497,13 @@ export async function executeMatrix(
 				for (const rigor of options.rigors) {
 					for (const scenario of options.scenarios) {
 						for (let repetition = 1; repetition <= options.repetitions; repetition += 1) {
+							if (interruptedSignal !== null) {
+								break outer;
+							}
+
 							runSeq += 1;
 							const runId = `run-${String(runSeq)}-${promptMode}-${rigor}-${scenario.id}-r${String(repetition)}`;
+							activeRunId = runId;
 							const slot = proxy.beginRun({ runId, scenario, promptMode, repetition });
 							const workspace = createFreshFixtureWorkspace(rigor);
 
@@ -454,7 +520,7 @@ export async function executeMatrix(
 									event: "pull_request",
 									apiUrl: slot.apiUrl,
 									apiKeyForEnv: proxy.dummyApiKey,
-									secretToRedact: realApiKey ?? undefined,
+									secretToRedact: secretToRedact ?? undefined,
 									timeoutMs: options.cliTimeoutMs,
 								});
 							} finally {
@@ -466,6 +532,13 @@ export async function executeMatrix(
 							// strictly to their own run.
 							// oxlint-disable-next-line no-await-in-loop
 							const capture = await proxy.finishRun(slot.runId);
+							activeRunId = null;
+
+							// If a signal aborted this in-flight run, do not count an aborted half-run as a
+							// normal matrix result if it failed due to shutdown; still break out immediately.
+							if (interruptedSignal !== null) {
+								break outer;
+							}
 
 							const cliJobMap = new Map<
 								string,
@@ -502,7 +575,7 @@ export async function executeMatrix(
 								capture?.rawModelVerdicts ?? null,
 							);
 
-							runs.push({
+							const runRecord: SingleRunRecord = {
 								runId,
 								scenarioId: scenario.id,
 								scenarioTitle: scenario.title,
@@ -512,21 +585,30 @@ export async function executeMatrix(
 								repetition,
 								runStatus: classification.runStatus,
 								failureKind: classification.failureKind,
-								failureDetail: classification.failureDetail,
+								failureDetail: classification.failureDetail
+									? redactSecret(classification.failureDetail, secretToRedact)
+									: null,
 								cliExitCode: cliResult.exitCode,
 								cliDurationMs: cliResult.durationMs,
 								providerLatencyMs: capture?.latencyMs ?? null,
 								httpStatusCode: capture?.statusCode ?? null,
 								usage: capture?.usage ?? null,
 								forwardedExactBytes: capture?.forwardedExactBytes ?? null,
-								providerError,
+								providerError: providerError ? redactSecret(providerError, secretToRedact) : null,
 								jobs: evaluatedJobs,
-							});
+							};
+
+							runs.push(runRecord);
+							appendRunJsonl(jsonlPath, runRecord, secretToRedact);
 
 							const fatalKind = classifyFatalError(capture?.statusCode ?? null, providerError);
 							if (fatalKind === "auth") {
 								partial = true;
-								partialReason = `auth error (HTTP ${String(capture?.statusCode ?? "unknown")}): ${providerError ?? "unauthorized"}`;
+								exitCode = 2;
+								partialReason = redactSecret(
+									`auth error (HTTP ${String(capture?.statusCode ?? "unknown")}): ${providerError ?? "unauthorized"}`,
+									secretToRedact,
+								);
 								log(
 									`STOPPING immediately on auth error at ${runSeq}/${plannedRequests}: ${partialReason}`,
 								);
@@ -535,11 +617,28 @@ export async function executeMatrix(
 
 							if (fatalKind === "rate_limit") {
 								partial = true;
-								partialReason = `rate/usage limit (HTTP ${String(capture?.statusCode ?? "unknown")}): ${providerError ?? "rate limited"}`;
+								exitCode = 2;
+								partialReason = redactSecret(
+									`rate/usage limit (HTTP ${String(capture?.statusCode ?? "unknown")}): ${providerError ?? "rate limited"}`,
+									secretToRedact,
+								);
 								log(
 									`STOPPING immediately on rate/usage limit at ${runSeq}/${plannedRequests}: ${partialReason}`,
 								);
 								break outer;
+							}
+
+							if (classification.runStatus === "ok") {
+								consecutiveNonOk = 0;
+							} else {
+								consecutiveNonOk += 1;
+								if (consecutiveNonOk >= MAX_CONSECUTIVE_NON_OK_RUNS) {
+									partial = true;
+									exitCode = 2;
+									partialReason = `stopped after ${MAX_CONSECUTIVE_NON_OK_RUNS} consecutive non-ok runs (last: ${classification.runStatus}/${String(classification.failureKind ?? "unknown")})`;
+									log(`STOPPING at ${runSeq}/${plannedRequests}: ${partialReason}`);
+									break outer;
+								}
 							}
 
 							if (
@@ -556,7 +655,27 @@ export async function executeMatrix(
 					}
 				}
 			}
+
+			if (interruptedSignal !== null && !partial) {
+				partial = true;
+				exitCode = interruptedSignal === "SIGINT" ? 130 : 143;
+				partialReason = `interrupted by ${interruptedSignal}`;
+			}
+		} catch (error) {
+			const rawMessage = error instanceof Error ? error.message : String(error);
+			const safeMessage = redactSecret(rawMessage, secretToRedact);
+			partial = true;
+			exitCode = 1;
+			partialReason = `runner exception: ${safeMessage}`;
+			log(`STOPPING on runner exception: ${safeMessage}`);
+			proxy.abortInFlight();
+			if (activeRunId !== null) {
+				await proxy.finishRun(activeRunId);
+				activeRunId = null;
+			}
 		} finally {
+			process.off("SIGINT", onSigint);
+			process.off("SIGTERM", onSigterm);
 			await proxy.close();
 		}
 
@@ -587,17 +706,19 @@ export async function executeMatrix(
 		const markdown = writeReportArtifacts(
 			options.outputPath,
 			options.rawOutputPath,
+			jsonlPath,
 			metadata,
 			summary,
 			runs,
-			realApiKey,
+			secretToRedact,
 		);
 
 		return {
-			exitCode: partial ? 2 : 0,
+			exitCode,
 			partial,
 			partialReason,
 			proxyRequestCount: proxy.requestCount(),
+			jsonlOutputPath: jsonlPath,
 			smoke,
 			metadata,
 			summary,

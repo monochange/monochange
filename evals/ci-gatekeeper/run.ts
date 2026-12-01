@@ -237,6 +237,7 @@ async function main(): Promise<void> {
 
 	console.log(`\nWrote markdown report: ${options.outputPath}`);
 	console.log(`Wrote raw JSON artifact: ${options.rawOutputPath}`);
+	console.log(`Wrote incremental JSONL log: ${result.jsonlOutputPath}`);
 	console.log(
 		`Coverage: planned=${result.metadata.plannedRequests}, attempted=${result.metadata.attemptedRequests}, ok=${result.metadata.okRuns}, provider-failed=${result.metadata.providerFailedRuns}, cli-failed=${result.metadata.cliFailedRuns}; model FNs=${result.summary.modelFalseNegatives.length}, gate FNs=${result.summary.gateFalseNegatives.length}${result.partial ? ` (PARTIAL: ${result.partialReason})` : ""}`,
 	);
