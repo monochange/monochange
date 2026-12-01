@@ -23,6 +23,7 @@ pub use monochange_projects::server_fns::feedback;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod feedback_sdk;
 pub mod installation;
+pub use monochange_projects::server_fns::model_keys;
 pub use monochange_projects::server_fns::organizations;
 pub use monochange_projects::server_fns::portal;
 

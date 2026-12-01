@@ -1,0 +1,12 @@
+---
+monochange_app: website_feature
+---
+
+# Bring your own AI model keys for GitHub Actions CI decisions
+
+You can now connect your own AI provider API keys on monochange.dev so GitHub Actions workflows can request CI job decisions through the monochange GitHub App without storing provider secrets in every repository.
+
+- **Account AI model keys (`/account`)** — Save encrypted API keys for OpenRouter, OpenCode Go, Ollama Cloud, or any HTTPS OpenAI-compatible endpoint. Keys are write-only (only the last four characters appear after saving), can be verified with a live **Test** check through the server proxy, and can be deleted at any time.
+- **Repository linking (`/dashboard`)** — Choose which of your saved personal keys powers each repository on your dashboard, or clear the selection when a repository should not use a personal key.
+- **Organization keys (`/projects/:organization`)** — Organization owners and admins can configure a single active organization key that overrides personal repository links across the organization's repositories.
+- **GitHub Actions CI decision proxy (`POST /api/ci/decide`)** — Workflows running in repositories with the monochange GitHub App installed can authenticate with their GitHub Actions OIDC token (`aud = https://monochange.dev`) to request per-job run/skip decisions using the repository's configured organization or linked personal key.

@@ -1,6 +1,7 @@
 pub mod auth;
 pub mod embedded;
 pub mod feedback;
+pub mod model_keys;
 pub mod organizations;
 pub mod portal;
 pub mod repos;

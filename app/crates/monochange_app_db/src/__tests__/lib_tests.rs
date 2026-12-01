@@ -698,7 +698,7 @@ async fn release_upgrade_preserves_v033_data_and_records_the_candidate_migration
 	// The upgrade appends exactly the candidate migrations; applied legacy
 	// rows keep their original ids and timestamps.
 	let upgraded_log = migration_log(&pool).await;
-	assert_eq!(upgraded_log.len(), 8);
+	assert_eq!(upgraded_log.len(), 9);
 	assert_eq!(legacy_log, upgraded_log[..5]);
 	assert_eq!(
 		upgraded_log[5..]
@@ -709,12 +709,14 @@ async fn release_upgrade_preserves_v033_data_and_records_the_candidate_migration
 			"006_create_oauth_state_uses",
 			"007_create_client_sessions",
 			"008_create_repository_merged_prs",
+			"009_create_model_keys",
 		],
 	);
 	for name in [
 		"006_create_oauth_state_uses",
 		"007_create_client_sessions",
 		"008_create_repository_merged_prs",
+		"009_create_model_keys",
 	] {
 		let rollback: String =
 			sqlx::query_scalar("SELECT rollback_sql FROM _welds_migrations WHERE name = ?")
@@ -725,7 +727,7 @@ async fn release_upgrade_preserves_v033_data_and_records_the_candidate_migration
 		assert!(!rollback.is_empty(), "{name} recorded its rollback SQL");
 	}
 
-	// New auth and velocity schemas exist, and every existing user reads the epoch default.
+	// New auth, velocity, and model-key schemas exist, and every existing user reads the epoch default.
 	let tables: Vec<String> =
 		sqlx::query_scalar("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
 			.fetch_all(&pool)
@@ -736,6 +738,8 @@ async fn release_upgrade_preserves_v033_data_and_records_the_candidate_migration
 		"client_grants",
 		"client_sessions",
 		"repository_merged_prs",
+		"model_keys",
+		"repository_model_links",
 	] {
 		assert!(
 			tables.contains(&table.to_string()),
@@ -756,6 +760,9 @@ async fn release_upgrade_preserves_v033_data_and_records_the_candidate_migration
 		"idx_client_sessions_expiry",
 		"idx_client_sessions_token",
 		"idx_repo_merged_prs_repo_time",
+		"idx_model_keys_organization_unique",
+		"idx_model_keys_user",
+		"idx_repository_model_links_key",
 	] {
 		assert!(
 			indexes.contains(&index.to_string()),

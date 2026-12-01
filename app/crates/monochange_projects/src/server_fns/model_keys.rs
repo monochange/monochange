@@ -1,0 +1,588 @@
+//! Server functions for user and organization AI model keys and repository links.
+//!
+//! All endpoints require a browser session cookie (native/extension client
+//! tokens are blocked both by `bearer_gate` and `require_browser`), and every
+//! mutation or probe requires a same-origin `Origin` header.
+//!
+//! Secret API keys are write-only: they are sealed immediately under
+//! `VaultPurpose::ModelKey` and never returned, logged, or echoed in errors.
+
+#[cfg(test)]
+#[path = "__tests__/model_keys_tests.rs"]
+mod tests;
+
+#[cfg(not(target_arch = "wasm32"))]
+use std::sync::Arc;
+
+use leptos::prelude::*;
+use leptos::server;
+use leptoskit_rpc::api;
+pub use monochange_shared::DashboardModelConfig;
+pub use monochange_shared::ModelKeySummary;
+pub use monochange_shared::ModelKeyTestResult;
+pub use monochange_shared::ModelProvider;
+pub use monochange_shared::RepositoryModelLinkStatus;
+
+#[cfg(not(target_arch = "wasm32"))]
+const MAX_LABEL_CHARS: usize = 100;
+#[cfg(not(target_arch = "wasm32"))]
+const MAX_MODEL_CHARS: usize = 200;
+#[cfg(not(target_arch = "wasm32"))]
+const MAX_API_KEY_BYTES: usize = 4096;
+
+#[cfg(not(target_arch = "wasm32"))]
+fn server_err(message: impl Into<String>) -> server_fn::ServerFnError {
+	server_fn::ServerFnError::new(message.into())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn db_err(error: impl std::fmt::Display) -> server_fn::ServerFnError {
+	tracing::error!(%error, "model key database error");
+	server_err("Model key storage is temporarily unavailable.")
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+async fn require_browser()
+-> Result<monochange_app_api::sessions::BrowserPrincipal, server_fn::ServerFnError> {
+	match super::principal().await? {
+		monochange_app_api::sessions::Principal::Browser(user) => Ok(user),
+		_ => Err(server_err("Authentication required")),
+	}
+}
+
+/// State-changing browser calls must come from the site's own origin.
+#[cfg(not(target_arch = "wasm32"))]
+async fn require_same_origin(
+	state: &monochange_app_api::AppState,
+) -> Result<(), server_fn::ServerFnError> {
+	use leptos_axum::extract;
+
+	let headers: axum::http::HeaderMap = extract().await?;
+	let expected = state.site_origin();
+	let same_origin = headers
+		.get(axum::http::header::ORIGIN)
+		.and_then(|value| value.to_str().ok())
+		.zip(expected.as_deref())
+		.is_some_and(|(origin, expected)| origin == expected);
+
+	if !same_origin {
+		return Err(server_err("Cross-origin request rejected"));
+	}
+
+	Ok(())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+struct ValidatedKeyInput {
+	label: String,
+	provider: ModelProvider,
+	base_url: Option<String>,
+	model: String,
+	sealed_api_key: String,
+	key_hint: String,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn validate_bounded_text(
+	value: &str,
+	max_chars: usize,
+	field_label: &str,
+) -> Result<String, server_fn::ServerFnError> {
+	let trimmed = value.trim();
+
+	if trimmed.is_empty() || trimmed.chars().count() > max_chars {
+		return Err(server_err(format!(
+			"{field_label} must be between 1 and {max_chars} characters."
+		)));
+	}
+
+	Ok(trimmed.to_owned())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn validate_base_url_for_provider(
+	provider: ModelProvider,
+	base_url: &str,
+) -> Result<Option<String>, server_fn::ServerFnError> {
+	let trimmed = base_url.trim();
+
+	if provider.requires_base_url() {
+		let validated =
+			monochange_app_api::model_proxy::validate_openai_compatible_base_url(trimmed)
+				.map_err(|error| server_err(error.to_string()))?;
+
+		return Ok(Some(validated.as_str().trim_end_matches('/').to_owned()));
+	}
+
+	if !trimmed.is_empty() {
+		return Err(server_err(
+			"Base URL is only allowed for the openai-compatible provider.",
+		));
+	}
+
+	Ok(None)
+}
+
+/// Validate user-supplied model key fields and seal the secret under the
+/// `ModelKey` vault purpose before persisting.
+#[cfg(not(target_arch = "wasm32"))]
+fn validate_and_seal_input(
+	vault: &monochange_app_api::token_vault::TokenVault,
+	label: &str,
+	provider: &str,
+	base_url: &str,
+	model: &str,
+	api_key: &str,
+) -> Result<ValidatedKeyInput, server_fn::ServerFnError> {
+	let label = validate_bounded_text(label, MAX_LABEL_CHARS, "Label")?;
+	let provider = ModelProvider::parse(provider).ok_or_else(|| {
+		server_err(
+			"Unsupported provider. Choose openrouter, opencode-go, ollama, or openai-compatible.",
+		)
+	})?;
+	let model = validate_bounded_text(model, MAX_MODEL_CHARS, "Model identifier")?;
+	let normalized_base_url = validate_base_url_for_provider(provider, base_url)?;
+	let trimmed_key = api_key.trim();
+
+	if trimmed_key.is_empty() || trimmed_key.len() > MAX_API_KEY_BYTES {
+		return Err(server_err("API key must not be empty."));
+	}
+
+	let key_hint = monochange_app_api::model_proxy::key_hint(trimmed_key);
+	let sealed_api_key = vault.seal_with_purpose(
+		trimmed_key,
+		monochange_app_api::token_vault::VaultPurpose::ModelKey,
+	);
+
+	Ok(ValidatedKeyInput {
+		label,
+		provider,
+		base_url: normalized_base_url,
+		model,
+		sealed_api_key,
+		key_hint,
+	})
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn to_summary(
+	record: monochange_app_db::model_keys::ModelKeyRecord,
+) -> Result<ModelKeySummary, server_fn::ServerFnError> {
+	let provider = ModelProvider::parse(&record.provider)
+		.ok_or_else(|| server_err("Stored model key has an unsupported provider."))?;
+	Ok(ModelKeySummary {
+		id: record.id,
+		label: record.label,
+		provider,
+		base_url: record.base_url,
+		model: record.model,
+		key_hint: record.key_hint,
+		created_at: record.created_at,
+		updated_at: record.updated_at,
+		last_used_at: record.last_used_at,
+	})
+}
+
+/// Verify that `user_id` currently administers GitHub organization `org_id`.
+///
+/// `organization_members` is not populated by production sync; instead
+/// `monochange_app` verifies live active GitHub `admin` (owner) membership via
+/// `GET /user/memberships/orgs/{login}` bound to the organization's stable
+/// `github_id`.
+#[cfg(not(target_arch = "wasm32"))]
+async fn verify_organization_admin_by_id(
+	state: &monochange_app_api::AppState,
+	user_id: i32,
+	organization_id: i32,
+) -> Result<bool, server_fn::ServerFnError> {
+	let Some(org) = monochange_app_db::projects::find_organization_by_id(
+		&state.db,
+		monochange_app_db::projects::GITHUB,
+		organization_id,
+	)
+	.await
+	.map_err(db_err)?
+	else {
+		return Ok(false);
+	};
+
+	if org.account_type != "Organization" {
+		return Ok(false);
+	}
+
+	let token = super::auth::github_user_access_token(state, user_id).await?;
+	super::repos::organization_owner(state, &token, &org.login, org.external_id).await
+}
+
+/// Resolve a GitHub organization by login and confirm `user_id` is an active
+/// GitHub organization admin (owner).
+#[cfg(not(target_arch = "wasm32"))]
+async fn require_organization_admin(
+	state: &monochange_app_api::AppState,
+	user_id: i32,
+	organization_login: &str,
+) -> Result<monochange_app_db::projects::OrganizationRecord, server_fn::ServerFnError> {
+	let forbidden =
+		|| server_err("Only organization owners or admins can manage organization AI model keys.");
+	let Some(org) = monochange_app_db::projects::find_organization(
+		&state.db,
+		monochange_app_db::projects::GITHUB,
+		organization_login,
+	)
+	.await
+	.map_err(|_| forbidden())?
+	else {
+		return Err(forbidden());
+	};
+
+	if org.account_type != "Organization" {
+		return Err(server_err(
+			"Organization AI model keys are only available for GitHub organizations.",
+		));
+	}
+
+	let token = super::auth::github_user_access_token(state, user_id).await?;
+	let is_admin =
+		super::repos::organization_owner(state, &token, &org.login, org.external_id).await?;
+	if !is_admin {
+		return Err(forbidden());
+	}
+
+	Ok(org)
+}
+
+/// Confirm `user_id` may link a personal key to `repository_id`:
+/// - For a personal installation (`User`), they must be the installer.
+/// - For an organization installation (`Organization`), they must currently
+///   administer that organization.
+#[cfg(not(target_arch = "wasm32"))]
+async fn require_repository_link_permission(
+	state: &monochange_app_api::AppState,
+	user_id: i32,
+	repository_id: i32,
+) -> Result<(), server_fn::ServerFnError> {
+	let forbidden = || server_err("You do not have permission to configure this repository.");
+	let Some(ownership) =
+		monochange_app_db::model_keys::find_repository_ownership(&state.db, repository_id)
+			.await
+			.map_err(db_err)?
+	else {
+		return Err(forbidden());
+	};
+
+	match ownership.account_type.as_str() {
+		"User" if ownership.installer_user_id == user_id => Ok(()),
+		"Organization" => {
+			let org_id = ownership.organization_id.ok_or_else(forbidden)?;
+			let is_admin = verify_organization_admin_by_id(state, user_id, org_id).await?;
+
+			if !is_admin {
+				return Err(forbidden());
+			}
+
+			Ok(())
+		}
+		_ => Err(forbidden()),
+	}
+}
+
+/// List all personal AI model keys owned by the signed-in browser user.
+#[api(crate = "leptoskit_rpc", tag = "model_keys")]
+#[server(endpoint = "list_user_model_keys")]
+pub async fn list_user_model_keys() -> Result<Vec<ModelKeySummary>, server_fn::ServerFnError> {
+	let user = require_browser().await?;
+	let state = expect_context::<Arc<monochange_app_api::AppState>>();
+	let records = monochange_app_db::model_keys::list_user_keys(&state.db, user.user_id)
+		.await
+		.map_err(db_err)?;
+	records.into_iter().map(to_summary).collect()
+}
+
+/// Create a new personal AI model key for the signed-in browser user.
+#[api(crate = "leptoskit_rpc", tag = "model_keys")]
+#[server(endpoint = "create_user_model_key")]
+pub async fn create_user_model_key(
+	label: String,
+	provider: String,
+	#[server(default)] base_url: String,
+	model: String,
+	api_key: String,
+) -> Result<ModelKeySummary, server_fn::ServerFnError> {
+	let user = require_browser().await?;
+	let state = expect_context::<Arc<monochange_app_api::AppState>>();
+	require_same_origin(&state).await?;
+
+	let validated = validate_and_seal_input(
+		&state.token_vault,
+		&label,
+		&provider,
+		&base_url,
+		&model,
+		&api_key,
+	)?;
+	let record = monochange_app_db::model_keys::create_user_key(
+		&state.db,
+		user.user_id,
+		&monochange_app_db::model_keys::NewModelKey {
+			label: &validated.label,
+			provider: validated.provider.as_str(),
+			base_url: validated.base_url.as_deref(),
+			model: &validated.model,
+			sealed_api_key: &validated.sealed_api_key,
+			key_hint: &validated.key_hint,
+		},
+	)
+	.await
+	.map_err(db_err)?;
+	to_summary(record)
+}
+
+/// Delete one personal AI model key owned by the signed-in browser user.
+#[api(crate = "leptoskit_rpc", tag = "model_keys")]
+#[server(endpoint = "delete_user_model_key")]
+pub async fn delete_user_model_key(key_id: i32) -> Result<(), server_fn::ServerFnError> {
+	let user = require_browser().await?;
+	let state = expect_context::<Arc<monochange_app_api::AppState>>();
+	require_same_origin(&state).await?;
+
+	let deleted = monochange_app_db::model_keys::delete_user_key(&state.db, user.user_id, key_id)
+		.await
+		.map_err(db_err)?;
+	if !deleted {
+		return Err(server_err("Model key not found."));
+	}
+
+	Ok(())
+}
+
+/// Test a personal or organization AI model key through the server proxy.
+#[api(crate = "leptoskit_rpc", tag = "model_keys")]
+#[server(endpoint = "test_model_key")]
+pub async fn test_model_key(key_id: i32) -> Result<ModelKeyTestResult, server_fn::ServerFnError> {
+	let user = require_browser().await?;
+	let state = expect_context::<Arc<monochange_app_api::AppState>>();
+	require_same_origin(&state).await?;
+
+	let Some(record) = monochange_app_db::model_keys::find_key_by_id(&state.db, key_id)
+		.await
+		.map_err(db_err)?
+	else {
+		return Err(server_err("Model key not found."));
+	};
+
+	let authorized = match (record.user_id, record.organization_id) {
+		(Some(owner_id), None) => owner_id == user.user_id,
+		(None, Some(org_id)) => {
+			verify_organization_admin_by_id(&state, user.user_id, org_id).await?
+		}
+		_ => false,
+	};
+	if !authorized {
+		return Err(server_err("Model key not found."));
+	}
+
+	let provider = ModelProvider::parse(&record.provider)
+		.ok_or_else(|| server_err("Stored model key has an unsupported provider."))?;
+	let api_key = state
+		.token_vault
+		.open_with_purpose(
+			&record.sealed_api_key,
+			monochange_app_api::token_vault::VaultPurpose::ModelKey,
+		)
+		.map_err(|_| server_err("Stored model key could not be decrypted."))?;
+
+	Ok(monochange_app_api::model_proxy::probe_model_key(
+		provider,
+		record.base_url.as_deref(),
+		&record.model,
+		api_key,
+		&state.model_proxy_overrides,
+	)
+	.await)
+}
+
+/// Load the user's personal keys and per-repository link status for the dashboard.
+#[api(crate = "leptoskit_rpc", tag = "model_keys")]
+#[server(endpoint = "list_dashboard_model_config")]
+pub async fn list_dashboard_model_config() -> Result<DashboardModelConfig, server_fn::ServerFnError>
+{
+	use sqlx::Row;
+
+	let user = require_browser().await?;
+	let state = expect_context::<Arc<monochange_app_api::AppState>>();
+
+	let keys = monochange_app_db::model_keys::list_user_keys(&state.db, user.user_id)
+		.await
+		.map_err(db_err)?
+		.into_iter()
+		.map(to_summary)
+		.collect::<Result<Vec<_>, _>>()?;
+	let repo_rows = sqlx::query(
+		"SELECT r.id AS repository_id, i.organization_id
+		 FROM repositories r
+		 JOIN installations i ON i.id = r.installation_id
+		 WHERE i.user_id = $1 AND i.provider = 'github' AND r.provider = 'github'",
+	)
+	.bind(user.user_id)
+	.fetch_all(&state.db)
+	.await
+	.map_err(db_err)?;
+	let links = monochange_app_db::model_keys::list_user_repository_links(&state.db, user.user_id)
+		.await
+		.map_err(db_err)?;
+	let org_ids: Vec<i32> = repo_rows
+		.iter()
+		.filter_map(|row| row.get::<Option<i32>, _>("organization_id"))
+		.collect();
+	let orgs_with_keys =
+		monochange_app_db::model_keys::organizations_with_active_keys(&state.db, &org_ids)
+			.await
+			.map_err(db_err)?;
+
+	let repositories = repo_rows
+		.into_iter()
+		.map(|row| {
+			let repository_id: i32 = row.get("repository_id");
+			let organization_id: Option<i32> = row.get("organization_id");
+			RepositoryModelLinkStatus {
+				repository_id,
+				linked_model_key_id: links.get(&repository_id).copied(),
+				using_organization_key: organization_id
+					.is_some_and(|org_id| orgs_with_keys.contains(&org_id)),
+			}
+		})
+		.collect();
+
+	Ok(DashboardModelConfig { keys, repositories })
+}
+
+/// Link or unlink one of the signed-in user's personal keys to a repository.
+///
+/// Pass an empty `model_key_id` string to remove the link.
+#[api(crate = "leptoskit_rpc", tag = "model_keys")]
+#[server(endpoint = "set_repository_model_link")]
+pub async fn set_repository_model_link(
+	repository_id: i32,
+	#[server(default)] model_key_id: String,
+) -> Result<(), server_fn::ServerFnError> {
+	let user = require_browser().await?;
+	let state = expect_context::<Arc<monochange_app_api::AppState>>();
+	require_same_origin(&state).await?;
+
+	let parsed_key_id = resolve_owned_personal_key_id(&state, user.user_id, &model_key_id).await?;
+
+	require_repository_link_permission(&state, user.user_id, repository_id).await?;
+	monochange_app_db::model_keys::set_repository_link(&state.db, repository_id, parsed_key_id)
+		.await
+		.map_err(db_err)?;
+	Ok(())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+async fn resolve_owned_personal_key_id(
+	state: &monochange_app_api::AppState,
+	user_id: i32,
+	raw_key_id: &str,
+) -> Result<Option<i32>, server_fn::ServerFnError> {
+	let trimmed = raw_key_id.trim();
+
+	if trimmed.is_empty() {
+		return Ok(None);
+	}
+
+	let key_id: i32 = trimmed
+		.parse()
+		.map_err(|_| server_err("Invalid model key selection."))?;
+	let Some(key) = monochange_app_db::model_keys::find_key_by_id(&state.db, key_id)
+		.await
+		.map_err(db_err)?
+	else {
+		return Err(server_err("Model key not found."));
+	};
+
+	if key.user_id != Some(user_id) || key.organization_id.is_some() {
+		return Err(server_err("Model key not found."));
+	}
+
+	Ok(Some(key_id))
+}
+
+/// Read the active AI model key metadata for a GitHub organization.
+#[api(crate = "leptoskit_rpc", tag = "model_keys")]
+#[server(endpoint = "get_organization_model_key")]
+pub async fn get_organization_model_key(
+	organization: String,
+) -> Result<Option<ModelKeySummary>, server_fn::ServerFnError> {
+	let user = require_browser().await?;
+	let state = expect_context::<Arc<monochange_app_api::AppState>>();
+	let org = require_organization_admin(&state, user.user_id, &organization).await?;
+
+	monochange_app_db::model_keys::get_organization_key(&state.db, org.id)
+		.await
+		.map_err(db_err)?
+		.map(to_summary)
+		.transpose()
+}
+
+/// Set or replace the single active AI model key for a GitHub organization.
+#[api(crate = "leptoskit_rpc", tag = "model_keys")]
+#[server(endpoint = "set_organization_model_key")]
+pub async fn set_organization_model_key(
+	organization: String,
+	label: String,
+	provider: String,
+	#[server(default)] base_url: String,
+	model: String,
+	api_key: String,
+) -> Result<ModelKeySummary, server_fn::ServerFnError> {
+	let user = require_browser().await?;
+	let state = expect_context::<Arc<monochange_app_api::AppState>>();
+	require_same_origin(&state).await?;
+	let org = require_organization_admin(&state, user.user_id, &organization).await?;
+
+	let validated = validate_and_seal_input(
+		&state.token_vault,
+		&label,
+		&provider,
+		&base_url,
+		&model,
+		&api_key,
+	)?;
+	let record = monochange_app_db::model_keys::set_organization_key(
+		&state.db,
+		org.id,
+		&monochange_app_db::model_keys::NewModelKey {
+			label: &validated.label,
+			provider: validated.provider.as_str(),
+			base_url: validated.base_url.as_deref(),
+			model: &validated.model,
+			sealed_api_key: &validated.sealed_api_key,
+			key_hint: &validated.key_hint,
+		},
+	)
+	.await
+	.map_err(db_err)?;
+	to_summary(record)
+}
+
+/// Remove the active AI model key for a GitHub organization.
+#[api(crate = "leptoskit_rpc", tag = "model_keys")]
+#[server(endpoint = "delete_organization_model_key")]
+pub async fn delete_organization_model_key(
+	organization: String,
+) -> Result<(), server_fn::ServerFnError> {
+	let user = require_browser().await?;
+	let state = expect_context::<Arc<monochange_app_api::AppState>>();
+	require_same_origin(&state).await?;
+	let org = require_organization_admin(&state, user.user_id, &organization).await?;
+
+	let deleted = monochange_app_db::model_keys::delete_organization_key(&state.db, org.id)
+		.await
+		.map_err(db_err)?;
+
+	if !deleted {
+		return Err(server_err("Organization has no active AI model key."));
+	}
+
+	Ok(())
+}

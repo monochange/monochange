@@ -3,6 +3,7 @@
 use super::SEALED_PREFIX;
 use super::TokenVault;
 use super::TokenVaultError;
+use super::VaultPurpose;
 
 #[test]
 fn rejects_an_empty_key() {
@@ -83,6 +84,40 @@ fn rejects_malformed_prefixed_values() {
 	);
 	assert_eq!(
 		vault.open("v1:only-one-part"),
+		Err(TokenVaultError::Malformed)
+	);
+}
+
+#[test]
+fn separates_github_token_and_model_key_aads() {
+	let vault = TokenVault::new("vault-test-key").unwrap();
+	let sealed_github = vault.seal("gho_test-access-token");
+	let sealed_model = vault.seal_with_purpose("sk-or-v1-secret-model-key", VaultPurpose::ModelKey);
+
+	assert!(sealed_model.starts_with(SEALED_PREFIX));
+	assert_ne!(sealed_model, "sk-or-v1-secret-model-key");
+	assert_eq!(
+		vault
+			.open_with_purpose(&sealed_model, VaultPurpose::ModelKey)
+			.unwrap()
+			.as_str(),
+		"sk-or-v1-secret-model-key"
+	);
+
+	// A GitHub-token ciphertext must not unseal as a model key, and vice versa.
+	assert_eq!(
+		vault.open_with_purpose(&sealed_github, VaultPurpose::ModelKey),
+		Err(TokenVaultError::Unseal)
+	);
+	assert_eq!(vault.open(&sealed_model), Err(TokenVaultError::Unseal));
+	assert_eq!(
+		vault.open_with_purpose(&sealed_model, VaultPurpose::GitHubToken),
+		Err(TokenVaultError::Unseal)
+	);
+
+	// Model keys never accept unsealed plaintext rows.
+	assert_eq!(
+		vault.open_with_purpose("plaintext-model-key", VaultPurpose::ModelKey),
 		Err(TokenVaultError::Malformed)
 	);
 }

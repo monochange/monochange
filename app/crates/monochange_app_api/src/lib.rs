@@ -11,11 +11,13 @@
 #[path = "__tests__/lib_tests.rs"]
 mod tests;
 
+pub mod ci_decide;
 pub mod client_auth;
 mod config;
 pub mod embedded_api;
 pub mod feedback;
 pub mod github_app;
+pub mod model_proxy;
 pub mod oauth;
 pub mod oidc;
 pub mod release_api;
@@ -98,6 +100,7 @@ pub fn api_router(state: AppState) -> Router<()> {
 			)),
 		)
 		.route("/api/github/webhooks", post(webhooks::github_webhook))
+		.route(ci_decide::CI_DECIDE_PATH, post(ci_decide::decide))
 		.route(
 			"/api/release-commits",
 			post(release_api::create_release_commit),
@@ -224,6 +227,11 @@ pub struct AppState {
 	/// Exact redirect URIs the extension handoff may return to. Empty until an
 	/// extension id is configured, so an unconfigured extension cannot connect.
 	pub extension_redirect_uris: Vec<String>,
+	/// In-process per-repository rate limiter for `POST /api/ci/decide`.
+	pub ci_decide_rate_limiter: ci_decide::CiDecideRateLimiter,
+	/// Optional endpoint overrides used only by tests to route preset providers
+	/// to a local mock server.
+	pub model_proxy_overrides: model_proxy::ModelProxyOverrides,
 }
 
 /// Parse a comma- or whitespace-separated allowlist, falling back to `default`
@@ -326,6 +334,8 @@ impl AppState {
 				std::env::var("MONOCHANGE_EXTENSION_REDIRECT_URIS").ok(),
 				&[],
 			),
+			ci_decide_rate_limiter: ci_decide::CiDecideRateLimiter::default(),
+			model_proxy_overrides: model_proxy::ModelProxyOverrides::default(),
 		})
 	}
 }

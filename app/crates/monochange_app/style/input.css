@@ -358,6 +358,10 @@ button.button:disabled { opacity: .55; cursor: progress; }
 .console-action, .console-reply { display: grid; gap: .6rem; align-content: start; }
 .console-action p { color: var(--muted); font-size: .9rem; }
 .console-action select, .field select { width: 100%; min-height: 48px; padding: .6rem .8rem; border: 1.5px solid var(--rule); border-radius: 12px; background: var(--surface); color: var(--ink); font: inherit; }
+.model-key-actions, .model-key-test, .repository-row-controls, .repo-model-link-form { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+.repo-model-link-form select { min-height: 40px; padding: .35rem .7rem; border: 1.5px solid var(--rule); border-radius: 10px; background: var(--surface); color: var(--ink); font: inherit; }
+.model-key-status { font-weight: 700; color: #066f51; }
+:root.dark .model-key-status { color: #a0eecd; }
 .console-timeline { display: flex; flex-wrap: wrap; gap: .3rem; }
 .console-timeline span { padding: .1rem .45rem; border-radius: 6px; background: var(--page); color: var(--muted); font-family: var(--font-mono); font-size: .72rem; }
 @media (max-width: 760px) { .console-card > summary { grid-template-columns: minmax(0, 1fr) auto; } .console-id { display: none; } }

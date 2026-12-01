@@ -32,6 +32,12 @@ use tokio::sync::Semaphore;
 /// The only issuer the verifier accepts.
 pub const GITHUB_ACTIONS_ISSUER: &str = "https://token.actions.githubusercontent.com";
 
+/// Fixed audience required for `POST /api/ci/decide` GitHub Actions OIDC tokens.
+pub const CI_DECIDE_AUDIENCE: &str = "https://monochange.dev";
+
+/// Clock-skew leeway in seconds applied to `exp` and `nbf` validation.
+const CLOCK_LEEWAY_SECS: u64 = 60;
+
 const JWKS_CACHE_TTL: Duration = Duration::from_secs(600);
 const JWKS_RETRY_DELAY: Duration = Duration::from_secs(30);
 const JWKS_REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
@@ -58,17 +64,41 @@ pub enum OidcError {
 	UnknownRepository(String),
 }
 
+/// Accept `repository_id` whether serialized as a JSON string (GitHub's
+/// default) or as a JSON integer.
+fn deserialize_repository_id<'de, D>(deserializer: D) -> Result<String, D::Error>
+where
+	D: serde::Deserializer<'de>,
+{
+	#[derive(Deserialize)]
+	#[serde(untagged)]
+	enum RepoId {
+		Text(String),
+		Number(i64),
+	}
+
+	match Option::<RepoId>::deserialize(deserializer)? {
+		None => Ok(String::new()),
+		Some(RepoId::Text(value)) => Ok(value),
+		Some(RepoId::Number(value)) => Ok(value.to_string()),
+	}
+}
+
 /// The GitHub Actions OIDC claims the endpoint authorizes against.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct OidcClaims {
 	/// Repository full name, e.g. `owner/repo`.
-	#[serde(rename = "repository")]
+	#[serde(default, rename = "repository")]
 	pub repository: String,
 	/// Numeric repository id.
-	#[serde(rename = "repository_id")]
+	#[serde(
+		default,
+		rename = "repository_id",
+		deserialize_with = "deserialize_repository_id"
+	)]
 	pub repository_id: String,
 	/// Repository owner login.
-	#[serde(rename = "repository_owner")]
+	#[serde(default, rename = "repository_owner")]
 	pub repository_owner: String,
 	/// Ref the workflow ran on, e.g. `refs/heads/main`.
 	#[serde(default)]
@@ -94,6 +124,18 @@ pub struct OidcClaims {
 	/// Event name, e.g. `push`.
 	#[serde(default)]
 	pub event_name: String,
+}
+
+impl OidcClaims {
+	/// Parse the positive numeric `repository_id` claim.
+	#[must_use]
+	pub fn numeric_repository_id(&self) -> Option<i64> {
+		self.repository_id
+			.trim()
+			.parse::<i64>()
+			.ok()
+			.filter(|id| *id > 0)
+	}
 }
 
 /// A cached JWKS with its fetch time, refreshed well before keys rotate.
@@ -159,8 +201,27 @@ impl OidcVerifier {
 		self
 	}
 
-	/// Verify an OIDC token and return its repository claims.
+	/// Verify an OIDC token against the verifier's default audience and require
+	/// a non-empty `repository` claim.
 	pub async fn verify(&self, token: &str) -> Result<OidcClaims, OidcError> {
+		let claims = self.verify_with_audience(token, &self.audience).await?;
+
+		if claims.repository.is_empty() {
+			return Err(OidcError::InvalidToken(
+				"token carries no repository claim".to_string(),
+			));
+		}
+
+		Ok(claims)
+	}
+
+	/// Verify an OIDC token against an explicit audience, enforcing RS256,
+	/// issuer, `exp`, and `nbf` (with clock leeway) using the shared JWKS cache.
+	pub async fn verify_with_audience(
+		&self,
+		token: &str,
+		audience: &str,
+	) -> Result<OidcClaims, OidcError> {
 		let header =
 			decode_header(token).map_err(|error| OidcError::InvalidToken(error.to_string()))?;
 		let Some(kid) = header.kid else {
@@ -176,21 +237,16 @@ impl OidcVerifier {
 		// before the signature is checked.
 		let mut validation = Validation::new(Algorithm::RS256);
 		validation.set_issuer(std::slice::from_ref(&self.issuer));
-
-		validation.set_audience(std::slice::from_ref(&self.audience));
+		validation.set_audience(&[audience]);
 		validation.validate_exp = true;
+		validation.validate_nbf = true;
+		validation.leeway = CLOCK_LEEWAY_SECS;
 		let data = decode::<OidcClaims>(token, &key, &validation).map_err(|error| {
 			OidcError::Validation(format!(
-				"token rejected (issuer `{}`, audience `{}`): {error}",
-				self.issuer, self.audience
+				"token rejected (issuer `{}`, audience `{audience}`): {error}",
+				self.issuer,
 			))
 		})?;
-
-		if data.claims.repository.is_empty() {
-			return Err(OidcError::InvalidToken(
-				"token carries no repository claim".to_string(),
-			));
-		}
 
 		Ok(data.claims)
 	}

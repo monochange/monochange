@@ -1,5 +1,6 @@
-//! Browser-owned device session management.
+//! Browser-owned device session management and AI model key configuration.
 use leptos::prelude::*;
+use monochange_projects::components::model_keys::UserModelKeysSection;
 
 #[component]
 pub fn AccountPage() -> impl IntoView {
@@ -71,6 +72,7 @@ pub fn AccountPage() -> impl IntoView {
 			<leptos::form::ActionForm action=everywhere>
 				<button type="submit" class="button button-brand">"Sign out everywhere"</button>
 			</leptos::form::ActionForm>
+			<UserModelKeysSection />
 		</section>
 	}
 }

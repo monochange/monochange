@@ -6,6 +6,7 @@ use leptos_meta::Title;
 use leptos_router::LazyRoute;
 use leptos_router::hooks::use_params_map;
 use leptos_router::lazy_route;
+use monochange_projects::components::model_keys::OrganizationModelKeySection;
 use monochange_projects::components::repository_list::RepositoryFilters;
 use monochange_projects::components::repository_list::RepositoryPager;
 use monochange_projects::components::repository_list::RepositoryPicker;
@@ -117,6 +118,9 @@ fn OrganizationContent(organization: OrganizationSummary) -> impl IntoView {
 			<RepositoryFilters filter=filter path=organization_path(&login) organizations=Vec::new() />
 			<RepositoryPager repositories=organization.repositories search=Signal::derive(move || filter.get().search) label=format!("{login} repositories") />
 		</section>
+		{(!organization.personal && organization.supports_projects).then(|| view! {
+			<OrganizationModelKeySection organization=login.clone() />
+		})}
 	}
 }
 

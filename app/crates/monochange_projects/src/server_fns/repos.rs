@@ -221,7 +221,7 @@ pub async fn list_repos() -> Result<Vec<RepoInfo>, server_fn::ServerFnError> {
 // Verify their current owner role rather than treating that old link as access.
 // Bind the returned account ID too, because GitHub logins can be reused.
 #[cfg(not(target_arch = "wasm32"))]
-async fn organization_owner(
+pub(crate) async fn organization_owner(
 	state: &monochange_app_api::AppState,
 	access_token: &str,
 	organization: &str,

@@ -14,6 +14,7 @@ axum = { workspace = true }
 axum-extra = { workspace = true }
 base64 = "0.22"
 chrono = { workspace = true }
+governor = { workspace = true }
 hex = "0.4"
 hmac = "0.12"
 jsonwebtoken = { workspace = true }
@@ -41,6 +42,7 @@ tower-http = { workspace = true }
 tracing = { workspace = true }
 url = { workspace = true }
 uuid = { workspace = true }
+zeroize = "1"
 [dev-dependencies]
 httpmock = { workspace = true }
 rsa = { version = "0.9", features = ["sha2"] }
