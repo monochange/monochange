@@ -4068,6 +4068,7 @@ dependencies = [
  "governor",
  "hex",
  "hmac 0.12.1",
+ "http-body",
  "httpmock",
  "jsonwebtoken",
  "leptoskit_plugin_web_auth",

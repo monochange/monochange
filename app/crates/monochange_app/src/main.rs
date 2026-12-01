@@ -114,6 +114,9 @@ async fn main() -> Result<(), MonochangeError> {
 	);
 	let _rate_limit_cleanup =
 		rate_limit.spawn_cleanup(monochange_app::rate_limit::CLEANUP_INTERVAL);
+	let _ci_decide_rate_limit_cleanup = app_state
+		.ci_decide_rate_limiter
+		.spawn_cleanup(monochange_app::rate_limit::CLEANUP_INTERVAL);
 
 	// Leptos configuration: the site root and pkg layout the leptoskit build
 	// assembled, shared by both browser frontends.

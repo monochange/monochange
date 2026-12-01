@@ -15,9 +15,13 @@ mod tests;
 use std::collections::BTreeMap;
 use std::num::NonZeroU32;
 use std::sync::Arc;
+use std::sync::atomic::AtomicU64;
+use std::sync::atomic::Ordering;
+use std::time::Duration;
 
 use axum::Json;
 use axum::body::Body;
+use axum::body::HttpBody;
 use axum::extract::State;
 use axum::http::HeaderMap;
 use axum::http::StatusCode;
@@ -57,12 +61,17 @@ pub const CI_DECIDE_PER_HOUR_LIMIT: u32 = 60;
 /// Supported protocol version.
 const SUPPORTED_VERSION: u32 = 1;
 
+/// Prune idle repository buckets every N checks so the keyed store stays
+/// bounded even if a caller does not spawn the background cleanup task.
+const PRUNE_EVERY_N_CHECKS: u64 = 1024;
+
 type RepoLimiter = RateLimiter<i64, DefaultKeyedStateStore<i64>, DefaultClock>;
 
 /// In-process per-repository rate limiter for `POST /api/ci/decide`.
 #[derive(Clone)]
 pub struct CiDecideRateLimiter {
 	limiter: Arc<RepoLimiter>,
+	checks: Arc<AtomicU64>,
 }
 
 impl std::fmt::Debug for CiDecideRateLimiter {
@@ -88,13 +97,54 @@ impl CiDecideRateLimiter {
 		let quota = Quota::per_hour(count).allow_burst(count);
 		Self {
 			limiter: Arc::new(RateLimiter::keyed(quota)),
+			checks: Arc::new(AtomicU64::new(0)),
+		}
+	}
+
+	/// Create a per-repository limiter with an explicit quota (used by tests to
+	/// exercise key expiry and pruning without waiting an hour).
+	#[must_use]
+	pub fn with_quota(quota: Quota) -> Self {
+		Self {
+			limiter: Arc::new(RateLimiter::keyed(quota)),
+			checks: Arc::new(AtomicU64::new(0)),
 		}
 	}
 
 	/// Consume one request token for `github_repo_id`.
 	#[must_use]
 	pub fn check(&self, github_repo_id: i64) -> bool {
+		let count = self.checks.fetch_add(1, Ordering::Relaxed) + 1;
+
+		if count.is_multiple_of(PRUNE_EVERY_N_CHECKS) {
+			self.retain_recent();
+		}
+
 		self.limiter.check_key(&github_repo_id).is_ok()
+	}
+
+	/// Drop buckets whose quota has refilled and reclaim excess map capacity.
+	pub fn retain_recent(&self) {
+		self.limiter.retain_recent();
+		self.limiter.shrink_to_fit();
+	}
+
+	/// Number of repository keys currently retained in the in-memory store.
+	#[must_use]
+	pub fn tracked_keys(&self) -> usize {
+		self.limiter.len()
+	}
+
+	/// Drop idle repository buckets every `interval` for as long as the server runs.
+	pub fn spawn_cleanup(&self, interval: Duration) -> tokio::task::JoinHandle<()> {
+		let limiter = self.clone();
+		tokio::spawn(async move {
+			let mut ticks = tokio::time::interval(interval);
+			loop {
+				ticks.tick().await;
+				limiter.retain_recent();
+			}
+		})
 	}
 }
 
@@ -154,8 +204,12 @@ fn validate_jobs(jobs: &[String]) -> Result<(), String> {
 		));
 	}
 
-	if let Some(invalid) = jobs.iter().find(|job| !is_valid_job_id(job)) {
-		return Err(format!("invalid job id `{invalid}`"));
+	if let Some((index, _)) = jobs
+		.iter()
+		.enumerate()
+		.find(|(_, job)| !is_valid_job_id(job))
+	{
+		return Err(format!("invalid job id at index {index}"));
 	}
 
 	Ok(())
@@ -166,17 +220,49 @@ fn validate_messages(messages: &[ProxyMessage]) -> Result<(), String> {
 		return Err("`messages` must not be empty".to_owned());
 	}
 
-	if let Some(invalid) = messages
+	if let Some((index, _)) = messages
 		.iter()
-		.find(|message| !matches!(message.role.as_str(), "system" | "user"))
+		.enumerate()
+		.find(|(_, message)| !matches!(message.role.as_str(), "system" | "user"))
 	{
 		return Err(format!(
-			"message role `{}` is not allowed; only `system` and `user` are accepted",
-			invalid.role
+			"message role at index {index} is not allowed; only `system` and `user` are accepted"
 		));
 	}
 
 	Ok(())
+}
+
+/// Read up to `max_bytes` from `body`, returning `413 request_too_large` only
+/// when the byte cap is exceeded and `422 invalid_request` on any other stream
+/// read error.
+async fn read_bounded_body(body: Body, max_bytes: usize) -> Result<Vec<u8>, CiDecideError> {
+	let mut body = std::pin::pin!(body);
+	let mut bytes = Vec::new();
+
+	while let Some(frame_result) = std::future::poll_fn(|cx| body.as_mut().poll_frame(cx)).await {
+		let frame = frame_result.map_err(|_| {
+			error_response(
+				StatusCode::UNPROCESSABLE_ENTITY,
+				"invalid_request",
+				"failed to read request body",
+			)
+		})?;
+
+		if let Ok(data) = frame.into_data() {
+			if data.len() > max_bytes.saturating_sub(bytes.len()) {
+				return Err(error_response(
+					StatusCode::PAYLOAD_TOO_LARGE,
+					"request_too_large",
+					format!("request body exceeds the {max_bytes}-byte limit"),
+				));
+			}
+
+			bytes.extend_from_slice(&data);
+		}
+	}
+
+	Ok(bytes)
 }
 
 /// Validate a decoded [`CiDecideRequest`] against the fixed endpoint contract.
@@ -257,18 +343,21 @@ pub async fn decide(
 		RepositoryModelLookup::Installed { key, .. } => key.map(|boxed| *boxed),
 	};
 
-	// 3. Enforce the 256 KiB request body limit.
-	let bytes = axum::body::to_bytes(body, CI_DECIDE_MAX_BODY_BYTES)
-		.await
-		.map_err(|_| {
-			error_response(
-				StatusCode::PAYLOAD_TOO_LARGE,
-				"request_too_large",
-				format!("request body exceeds the {CI_DECIDE_MAX_BODY_BYTES}-byte limit"),
-			)
-		})?;
+	// 3. Enforce the 60 requests / hour per-repository rate limit before
+	// buffering or parsing the body so invalid bodies are never free.
+	if !state.ci_decide_rate_limiter.check(github_repo_id) {
+		return Err(error_response(
+			StatusCode::TOO_MANY_REQUESTS,
+			"rate_limited",
+			"repository exceeded the 60 requests per hour limit",
+		));
+	}
 
-	// 4. Parse and validate the JSON request.
+	// 4. Enforce the 256 KiB request body limit (413 only on size overflow;
+	// 422 on stream read errors).
+	let bytes = read_bounded_body(body, CI_DECIDE_MAX_BODY_BYTES).await?;
+
+	// 5. Parse and validate the JSON request.
 	let request: CiDecideRequest = serde_json::from_slice(&bytes).map_err(|_| {
 		error_response(
 			StatusCode::UNPROCESSABLE_ENTITY,
@@ -279,15 +368,6 @@ pub async fn decide(
 	validate_request(&request).map_err(|message| {
 		error_response(StatusCode::UNPROCESSABLE_ENTITY, "invalid_request", message)
 	})?;
-
-	// 5. Enforce the 60 requests / hour per-repository rate limit.
-	if !state.ci_decide_rate_limiter.check(github_repo_id) {
-		return Err(error_response(
-			StatusCode::TOO_MANY_REQUESTS,
-			"rate_limited",
-			"repository exceeded the 60 requests per hour limit",
-		));
-	}
 
 	// 6. Require a resolved model key (org key, else linked user key).
 	let key_record = configured_key.ok_or_else(|| {

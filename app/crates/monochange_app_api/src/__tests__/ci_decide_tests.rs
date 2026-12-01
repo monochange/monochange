@@ -320,6 +320,41 @@ async fn oidc_auth_rejects_bad_tokens_and_unknown_repositories() {
 	assert_eq!(status, StatusCode::UNAUTHORIZED);
 	assert_eq!(json["error"], "invalid_token");
 
+	// Non-string (integer) repository_id claim -> rejected as invalid_token.
+	let int_repo_id = sign_oidc(
+		primary_keys(),
+		GITHUB_ACTIONS_ISSUER,
+		CI_DECIDE_AUDIENCE,
+		now + 600,
+		now - 10,
+		&json!(90001),
+	);
+	let (status, json) = post_decide(&state, Some(&int_repo_id), body.clone()).await;
+	assert_eq!(status, StatusCode::UNAUTHORIZED);
+	assert_eq!(json["error"], "invalid_token");
+
+	// Missing repository_id claim -> rejected as invalid_token.
+	let missing_repo_id = encode(
+		&Header {
+			alg: Algorithm::RS256,
+			kid: Some("ci-decide-key-1".to_owned()),
+			..Default::default()
+		},
+		&json!({
+			"iss": GITHUB_ACTIONS_ISSUER,
+			"aud": CI_DECIDE_AUDIENCE,
+			"exp": now + 600,
+			"nbf": now - 10,
+			"repository": "acme/service",
+			"repository_owner": "acme",
+		}),
+		&EncodingKey::from_rsa_der(&primary_keys().pkcs1_der),
+	)
+	.unwrap();
+	let (status, json) = post_decide(&state, Some(&missing_repo_id), body.clone()).await;
+	assert_eq!(status, StatusCode::UNAUTHORIZED);
+	assert_eq!(json["error"], "invalid_token");
+
 	// Valid OIDC token for an unknown repository -> 403 repository_not_installed.
 	let unknown_repo = valid_token(777_777);
 	let (status, json) = post_decide(&state, Some(&unknown_repo), body).await;
@@ -457,7 +492,7 @@ async fn happy_path_uses_mock_provider_respects_resolution_order_and_updates_las
 		})
 		.await;
 
-	// Numeric repository_id claim (integer) within clock leeway also works.
+	// String numeric repository_id claim within clock leeway works.
 	let now = chrono::Utc::now().timestamp();
 	let token = sign_oidc(
 		primary_keys(),
@@ -465,7 +500,7 @@ async fn happy_path_uses_mock_provider_respects_resolution_order_and_updates_las
 		CI_DECIDE_AUDIENCE,
 		now - 10, // slightly expired, within 60s leeway
 		now + 10, // slightly future nbf, within 60s leeway
-		&json!(90002),
+		&json!("90002"),
 	);
 
 	let (status, response) = post_decide(
@@ -617,4 +652,205 @@ async fn provider_failure_never_echoes_body_or_key_and_rejects_wrong_aad_ciphert
 	assert_eq!(status, StatusCode::BAD_GATEWAY);
 	assert_eq!(body["error"], "provider_failed");
 	assert!(!body.to_string().contains(secret));
+}
+
+#[tokio::test]
+async fn suspended_installation_returns_403_repository_not_installed() {
+	let jwks = MockServer::start_async().await;
+	let provider = MockServer::start_async().await;
+	let state = test_state(&jwks, &provider).await;
+
+	let key = create_user_key(
+		&state.db,
+		1,
+		&NewModelKey {
+			label: "Suspended test key",
+			provider: "openrouter",
+			base_url: None,
+			model: "deepseek/deepseek-v4.1-flash",
+			sealed_api_key: &state
+				.token_vault
+				.seal_with_purpose("sk-suspended-test-1234", VaultPurpose::ModelKey),
+			key_hint: "1234",
+		},
+	)
+	.await
+	.unwrap();
+	set_repository_link(&state.db, 100, Some(key.id))
+		.await
+		.unwrap();
+	sqlx::query("UPDATE installations SET target_type = 'suspended' WHERE id = 1")
+		.execute(&state.db)
+		.await
+		.unwrap();
+
+	let (status, body) = post_decide(
+		&state,
+		Some(&valid_token(90001)),
+		serde_json::to_vec(&valid_payload()).unwrap(),
+	)
+	.await;
+	assert_eq!(status, StatusCode::FORBIDDEN);
+	assert_eq!(body["error"], "repository_not_installed");
+}
+
+#[tokio::test]
+async fn invalid_bodies_spend_repository_rate_limit_and_limiter_prunes_idle_keys() {
+	let jwks = MockServer::start_async().await;
+	let provider = MockServer::start_async().await;
+	let mut state = test_state(&jwks, &provider).await;
+	state.ci_decide_rate_limiter = CiDecideRateLimiter::new(2);
+	let token = valid_token(90001);
+
+	// Two invalid bodies consume the 2-request bucket before body parsing.
+	let (status, body) = post_decide(&state, Some(&token), b"{broken".to_vec()).await;
+	assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+	assert_eq!(body["error"], "invalid_request");
+
+	let (status, body) = post_decide(&state, Some(&token), b"{still-broken".to_vec()).await;
+	assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+	assert_eq!(body["error"], "invalid_request");
+
+	// Third request is rejected as 429 BEFORE reading the body (even an oversized body).
+	let huge = vec![b'x'; CI_DECIDE_MAX_BODY_BYTES + 16];
+	let (status, body) = post_decide(&state, Some(&token), huge).await;
+	assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+	assert_eq!(body["error"], "rate_limited");
+
+	// Bounded keyed store prunes expired entries via cleanup task.
+	let short_quota = governor::Quota::with_period(std::time::Duration::from_millis(5))
+		.unwrap()
+		.allow_burst(std::num::NonZeroU32::new(1).unwrap());
+	let pruning_limiter = CiDecideRateLimiter::with_quota(short_quota);
+	assert!(pruning_limiter.check(1001));
+	assert!(pruning_limiter.check(1002));
+	assert_eq!(pruning_limiter.tracked_keys(), 2);
+
+	let cleanup = pruning_limiter.spawn_cleanup(std::time::Duration::from_millis(5));
+	tokio::time::sleep(std::time::Duration::from_millis(40)).await;
+	cleanup.abort();
+	assert_eq!(pruning_limiter.tracked_keys(), 0);
+}
+
+#[tokio::test]
+async fn validation_errors_name_index_without_echoing_invalid_job_id_or_role() {
+	let jwks = MockServer::start_async().await;
+	let provider = MockServer::start_async().await;
+	let state = test_state(&jwks, &provider).await;
+	let token = valid_token(90001);
+
+	let bad_job = format!("SENSITIVE_BAD_JOB_{}", "x".repeat(400));
+	let job_payload = json!({
+		"version": 1,
+		"jobs": ["lint", bad_job],
+		"messages": [{"role": "user", "content": "hi"}],
+	});
+	let (status, body) = post_decide(
+		&state,
+		Some(&token),
+		serde_json::to_vec(&job_payload).unwrap(),
+	)
+	.await;
+	assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+	assert_eq!(body["error"], "invalid_request");
+	let job_msg = body["message"].as_str().unwrap();
+	assert!(job_msg.contains("index 1"), "{job_msg}");
+	assert!(!job_msg.contains("SENSITIVE_BAD_JOB"), "{job_msg}");
+
+	let bad_role = "SENSITIVE_BAD_ROLE_VALUE";
+	let role_payload = json!({
+		"version": 1,
+		"jobs": ["lint"],
+		"messages": [
+			{"role": "system", "content": "ok"},
+			{"role": bad_role, "content": "nope"}
+		],
+	});
+	let (status, body) = post_decide(
+		&state,
+		Some(&token),
+		serde_json::to_vec(&role_payload).unwrap(),
+	)
+	.await;
+	assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+	assert_eq!(body["error"], "invalid_request");
+	let role_msg = body["message"].as_str().unwrap();
+	assert!(role_msg.contains("index 1"), "{role_msg}");
+	assert!(!role_msg.contains(bad_role), "{role_msg}");
+}
+
+#[tokio::test]
+async fn body_stream_read_error_returns_422_not_413() {
+	struct FailingBody;
+
+	impl axum::body::HttpBody for FailingBody {
+		type Data = axum::body::Bytes;
+		type Error = std::io::Error;
+
+		fn poll_frame(
+			self: std::pin::Pin<&mut Self>,
+			_cx: &mut std::task::Context<'_>,
+		) -> std::task::Poll<Option<Result<http_body::Frame<Self::Data>, Self::Error>>> {
+			std::task::Poll::Ready(Some(Err(std::io::Error::other("broken request stream"))))
+		}
+	}
+
+	let jwks = MockServer::start_async().await;
+	let provider = MockServer::start_async().await;
+	let state = test_state(&jwks, &provider).await;
+	let app = api_router(state);
+	let request = Request::builder()
+		.method("POST")
+		.uri(CI_DECIDE_PATH)
+		.header("authorization", format!("Bearer {}", valid_token(90001)))
+		.body(Body::new(FailingBody))
+		.unwrap();
+	let response = app.oneshot(request).await.unwrap();
+	assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+	let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+		.await
+		.unwrap();
+	let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+	assert_eq!(body["error"], "invalid_request");
+}
+
+#[tokio::test]
+async fn removing_user_key_link_causes_ci_decide_to_resolve_no_model() {
+	let jwks = MockServer::start_async().await;
+	let provider = MockServer::start_async().await;
+	let state = test_state(&jwks, &provider).await;
+
+	let key = create_user_key(
+		&state.db,
+		1,
+		&NewModelKey {
+			label: "Removable key",
+			provider: "openrouter",
+			base_url: None,
+			model: "deepseek/deepseek-v4.1-flash",
+			sealed_api_key: &state
+				.token_vault
+				.seal_with_purpose("sk-removable-key-1234", VaultPurpose::ModelKey),
+			key_hint: "1234",
+		},
+	)
+	.await
+	.unwrap();
+	set_repository_link(&state.db, 100, Some(key.id))
+		.await
+		.unwrap();
+	assert!(
+		monochange_app_db::model_keys::delete_user_key_link(&state.db, 1, 100)
+			.await
+			.unwrap()
+	);
+
+	let (status, body) = post_decide(
+		&state,
+		Some(&valid_token(90001)),
+		serde_json::to_vec(&valid_payload()).unwrap(),
+	)
+	.await;
+	assert_eq!(status, StatusCode::NOT_FOUND);
+	assert_eq!(body["error"], "no_model_configured");
 }

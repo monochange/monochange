@@ -22,11 +22,14 @@ pub use monochange_shared::ModelKeySummary;
 pub use monochange_shared::ModelKeyTestResult;
 pub use monochange_shared::ModelProvider;
 pub use monochange_shared::RepositoryModelLinkStatus;
+pub use monochange_shared::UserModelKeyLink;
 
 #[cfg(not(target_arch = "wasm32"))]
 const MAX_LABEL_CHARS: usize = 100;
 #[cfg(not(target_arch = "wasm32"))]
 const MAX_MODEL_CHARS: usize = 200;
+#[cfg(not(target_arch = "wasm32"))]
+const MIN_API_KEY_CHARS: usize = 12;
 #[cfg(not(target_arch = "wasm32"))]
 const MAX_API_KEY_BYTES: usize = 4096;
 
@@ -123,6 +126,36 @@ fn validate_base_url_for_provider(
 	Ok(None)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+fn validate_api_key(api_key: &str) -> Result<&str, server_fn::ServerFnError> {
+	if api_key.is_empty() {
+		return Err(server_err("API key must not be empty."));
+	}
+
+	if api_key
+		.chars()
+		.any(|ch| ch.is_whitespace() || ch.is_control())
+	{
+		return Err(server_err(
+			"API key must not contain whitespace or control characters.",
+		));
+	}
+
+	if api_key.chars().count() < MIN_API_KEY_CHARS {
+		return Err(server_err(format!(
+			"API key must be at least {MIN_API_KEY_CHARS} characters."
+		)));
+	}
+
+	if api_key.len() > MAX_API_KEY_BYTES {
+		return Err(server_err(format!(
+			"API key must be at most {MAX_API_KEY_BYTES} bytes."
+		)));
+	}
+
+	Ok(api_key)
+}
+
 /// Validate user-supplied model key fields and seal the secret under the
 /// `ModelKey` vault purpose before persisting.
 #[cfg(not(target_arch = "wasm32"))]
@@ -142,15 +175,11 @@ fn validate_and_seal_input(
 	})?;
 	let model = validate_bounded_text(model, MAX_MODEL_CHARS, "Model identifier")?;
 	let normalized_base_url = validate_base_url_for_provider(provider, base_url)?;
-	let trimmed_key = api_key.trim();
+	let validated_key = validate_api_key(api_key)?;
 
-	if trimmed_key.is_empty() || trimmed_key.len() > MAX_API_KEY_BYTES {
-		return Err(server_err("API key must not be empty."));
-	}
-
-	let key_hint = monochange_app_api::model_proxy::key_hint(trimmed_key);
+	let key_hint = monochange_app_api::model_proxy::key_hint(validated_key);
 	let sealed_api_key = vault.seal_with_purpose(
-		trimmed_key,
+		validated_key,
 		monochange_app_api::token_vault::VaultPurpose::ModelKey,
 	);
 
@@ -260,7 +289,7 @@ async fn require_repository_link_permission(
 	state: &monochange_app_api::AppState,
 	user_id: i32,
 	repository_id: i32,
-) -> Result<(), server_fn::ServerFnError> {
+) -> Result<monochange_app_db::model_keys::RepositoryOwnership, server_fn::ServerFnError> {
 	let forbidden = || server_err("You do not have permission to configure this repository.");
 	let Some(ownership) =
 		monochange_app_db::model_keys::find_repository_ownership(&state.db, repository_id)
@@ -271,7 +300,7 @@ async fn require_repository_link_permission(
 	};
 
 	match ownership.account_type.as_str() {
-		"User" if ownership.installer_user_id == user_id => Ok(()),
+		"User" if ownership.installer_user_id == user_id => Ok(ownership),
 		"Organization" => {
 			let org_id = ownership.organization_id.ok_or_else(forbidden)?;
 			let is_admin = verify_organization_admin_by_id(state, user_id, org_id).await?;
@@ -280,7 +309,7 @@ async fn require_repository_link_permission(
 				return Err(forbidden());
 			}
 
-			Ok(())
+			Ok(ownership)
 		}
 		_ => Err(forbidden()),
 	}
@@ -470,8 +499,14 @@ pub async fn set_repository_model_link(
 	require_same_origin(&state).await?;
 
 	let parsed_key_id = resolve_owned_personal_key_id(&state, user.user_id, &model_key_id).await?;
+	let ownership = require_repository_link_permission(&state, user.user_id, repository_id).await?;
 
-	require_repository_link_permission(&state, user.user_id, repository_id).await?;
+	if ownership.suspended && parsed_key_id.is_some() {
+		return Err(server_err(
+			"The GitHub App installation for this repository is suspended.",
+		));
+	}
+
 	monochange_app_db::model_keys::set_repository_link(&state.db, repository_id, parsed_key_id)
 		.await
 		.map_err(db_err)?;
@@ -505,6 +540,56 @@ async fn resolve_owned_personal_key_id(
 	}
 
 	Ok(Some(key_id))
+}
+
+/// List every repository link currently pointing to any of the signed-in
+/// user's personal AI model keys, including repositories the user can no longer
+/// view on the dashboard (lost organization access or suspended installation).
+#[api(crate = "leptoskit_rpc", tag = "model_keys")]
+#[server(endpoint = "list_user_model_key_links")]
+pub async fn list_user_model_key_links() -> Result<Vec<UserModelKeyLink>, server_fn::ServerFnError>
+{
+	let user = require_browser().await?;
+	let state = expect_context::<Arc<monochange_app_api::AppState>>();
+	let records = monochange_app_db::model_keys::list_user_key_links(&state.db, user.user_id)
+		.await
+		.map_err(db_err)?;
+	Ok(records
+		.into_iter()
+		.map(|record| {
+			UserModelKeyLink {
+				repository_id: record.repository_id,
+				repository_full_name: record.repository_full_name,
+				model_key_id: record.model_key_id,
+				model_key_label: record.model_key_label,
+				model_key_hint: record.model_key_hint,
+			}
+		})
+		.collect())
+}
+
+/// Remove a repository link pointing to one of the signed-in user's personal
+/// AI model keys. Authorized solely by key ownership (no repository,
+/// installation, or organization check).
+#[api(crate = "leptoskit_rpc", tag = "model_keys")]
+#[server(endpoint = "remove_user_model_key_link")]
+pub async fn remove_user_model_key_link(
+	repository_id: i32,
+) -> Result<(), server_fn::ServerFnError> {
+	let user = require_browser().await?;
+	let state = expect_context::<Arc<monochange_app_api::AppState>>();
+	require_same_origin(&state).await?;
+
+	let deleted =
+		monochange_app_db::model_keys::delete_user_key_link(&state.db, user.user_id, repository_id)
+			.await
+			.map_err(db_err)?;
+
+	if !deleted {
+		return Err(server_err("Repository link not found."));
+	}
+
+	Ok(())
 }
 
 /// Read the active AI model key metadata for a GitHub organization.

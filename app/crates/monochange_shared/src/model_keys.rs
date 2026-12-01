@@ -123,6 +123,22 @@ pub struct RepositoryModelLinkStatus {
 	pub using_organization_key: bool,
 }
 
+/// One repository currently linked to a personal model key owned by the
+/// signed-in user.
+///
+/// Intentionally exposes only the stored repository full name and the caller's
+/// own key metadata so repositories the user can no longer view leak nothing
+/// beyond the name they originally linked.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct UserModelKeyLink {
+	pub repository_id: i32,
+	pub repository_full_name: String,
+	pub model_key_id: i32,
+	pub model_key_label: String,
+	pub model_key_hint: String,
+}
+
 /// Dashboard model configuration for the signed-in user.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]

@@ -31,8 +31,8 @@ use zeroize::Zeroizing;
 /// Fixed `OpenRouter` chat completions URL.
 pub const OPENROUTER_CHAT_URL: &str = "https://openrouter.ai/api/v1/chat/completions";
 
-/// Fixed `OpenCode` Go chat completions URL (copied from `crates/monochange/src/ci/provider.rs`).
-pub const OPENCODE_GO_CHAT_URL: &str = "https://api.opencode.ai/v1/chat/completions";
+/// Fixed `OpenCode` Go chat completions URL.
+pub const OPENCODE_GO_CHAT_URL: &str = "https://opencode.ai/zen/go/v1/chat/completions";
 
 /// Fixed Ollama Cloud chat completions URL.
 pub const OLLAMA_CHAT_URL: &str = "https://ollama.com/v1/chat/completions";
@@ -41,9 +41,11 @@ const PROVIDER_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const PROVIDER_REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
 const MAX_PROVIDER_RESPONSE_BYTES: usize = 1024 * 1024;
 const DECIDE_MAX_TOKENS: u32 = 4096;
-const PROBE_MAX_TOKENS: u32 = 32;
+const PROBE_MAX_TOKENS: u32 = 256;
 const HTTPS_DEFAULT_PORT: u16 = 443;
 const KEY_HINT_CHARS: usize = 4;
+/// Azure `WireServer` / metadata IP inside public IPv4 space (`168.63.129.16`).
+const AZURE_WIRESERVER_IPV4: Ipv4Addr = Ipv4Addr::new(168, 63, 129, 16);
 
 /// One chat message forwarded to the provider.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -130,7 +132,9 @@ fn is_reserved_ipv4_octets(octets: [u8; 4]) -> bool {
 }
 
 fn is_forbidden_ipv4(ip: Ipv4Addr) -> bool {
-	is_standard_non_public_ipv4(ip) || is_reserved_ipv4_octets(ip.octets())
+	ip == AZURE_WIRESERVER_IPV4
+		|| is_standard_non_public_ipv4(ip)
+		|| is_reserved_ipv4_octets(ip.octets())
 }
 
 fn is_forbidden_ipv6(ip: Ipv6Addr) -> bool {
@@ -248,31 +252,48 @@ pub fn validate_resolved_addrs(addrs: &[SocketAddr]) -> Result<(), ModelProxyErr
 	Ok(())
 }
 
+fn base_client_builder() -> reqwest::ClientBuilder {
+	reqwest::Client::builder()
+		.user_agent("monochange")
+		.redirect(reqwest::redirect::Policy::none())
+		.connect_timeout(PROVIDER_CONNECT_TIMEOUT)
+		.timeout(PROVIDER_REQUEST_TIMEOUT)
+}
+
+/// Build the `openai-compatible` HTTP client with proxy environment variables
+/// disabled (`.no_proxy()`) and optional DNS address pinning so outbound
+/// connections cannot bypass the SSRF guard via `HTTP(S)_PROXY`.
+fn build_openai_compatible_client(
+	pinned_domain: Option<&str>,
+	resolved: &[SocketAddr],
+) -> Result<reqwest::Client, ModelProxyError> {
+	let mut builder = base_client_builder().no_proxy();
+
+	if let Some(domain) = pinned_domain {
+		builder = builder.resolve_to_addrs(domain, resolved);
+	}
+
+	builder.build().map_err(|_| ModelProxyError::ClientBuild)
+}
+
 /// Build the target URL and a non-redirecting HTTP client for a provider call.
 ///
 /// For `openai-compatible`, DNS is resolved at request time, every resolved IP
 /// is checked against the SSRF guard, and the validated addresses are pinned
-/// into the `reqwest::Client` so a second lookup cannot rebind to a private IP.
+/// into the `reqwest::Client` with `.no_proxy()` so neither DNS rebinding nor
+/// proxy environment variables can reach a private IP.
 async fn prepare_provider_request(
 	provider: ModelProvider,
 	base_url: Option<&str>,
 	overrides: &ModelProxyOverrides,
 ) -> Result<(reqwest::Client, String), ModelProxyError> {
-	let base_builder = || {
-		reqwest::Client::builder()
-			.user_agent("monochange")
-			.redirect(reqwest::redirect::Policy::none())
-			.connect_timeout(PROVIDER_CONNECT_TIMEOUT)
-			.timeout(PROVIDER_REQUEST_TIMEOUT)
-	};
-
 	match provider {
 		ModelProvider::OpenRouter => {
 			let url = overrides
 				.openrouter_url
 				.clone()
 				.unwrap_or_else(|| OPENROUTER_CHAT_URL.to_owned());
-			let client = base_builder()
+			let client = base_client_builder()
 				.build()
 				.map_err(|_| ModelProxyError::ClientBuild)?;
 			Ok((client, url))
@@ -282,7 +303,7 @@ async fn prepare_provider_request(
 				.opencode_go_url
 				.clone()
 				.unwrap_or_else(|| OPENCODE_GO_CHAT_URL.to_owned());
-			let client = base_builder()
+			let client = base_client_builder()
 				.build()
 				.map_err(|_| ModelProxyError::ClientBuild)?;
 			Ok((client, url))
@@ -292,7 +313,7 @@ async fn prepare_provider_request(
 				.ollama_url
 				.clone()
 				.unwrap_or_else(|| OLLAMA_CHAT_URL.to_owned());
-			let client = base_builder()
+			let client = base_client_builder()
 				.build()
 				.map_err(|_| ModelProxyError::ClientBuild)?;
 			Ok((client, url))
@@ -316,11 +337,9 @@ async fn prepare_provider_request(
 				.collect();
 			validate_resolved_addrs(&resolved)?;
 
-			let mut builder = base_builder();
-			if matches!(validated.host(), Some(Host::Domain(_))) {
-				builder = builder.resolve_to_addrs(&host, &resolved);
-			}
-			let client = builder.build().map_err(|_| ModelProxyError::ClientBuild)?;
+			let pinned_domain =
+				matches!(validated.host(), Some(Host::Domain(_))).then_some(host.as_str());
+			let client = build_openai_compatible_client(pinned_domain, &resolved)?;
 			let completions_url = format!(
 				"{}/chat/completions",
 				validated.as_str().trim_end_matches('/')
@@ -441,15 +460,13 @@ pub async fn probe_model_key(
 	.await
 	{
 		Ok(bytes) => {
+			// Accept any 2xx JSON response with a non-empty `choices` array:
+			// reasoning models may spend tokens on reasoning and return `null`
+			// or empty `content` on a valid key.
 			let valid_envelope = serde_json::from_slice::<Value>(&bytes)
 				.ok()
-				.and_then(|value| {
-					value
-						.pointer("/choices/0/message/content")
-						.and_then(Value::as_str)
-						.map(|_| ())
-				})
-				.is_some();
+				.and_then(|value| value.get("choices").and_then(Value::as_array).cloned())
+				.is_some_and(|choices| !choices.is_empty());
 			if valid_envelope {
 				ModelKeyTestResult {
 					ok: true,

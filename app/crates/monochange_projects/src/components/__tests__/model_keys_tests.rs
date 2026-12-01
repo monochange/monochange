@@ -12,13 +12,18 @@ use leptos_router::path;
 use monochange_shared::ModelKeySummary;
 use monochange_shared::ModelProvider;
 use monochange_shared::RepositoryModelLinkStatus;
+use monochange_shared::UserModelKeyLink;
 
 use super::ModelKeyFormFields;
+use super::ModelKeyFormState;
 use super::ModelKeyTestButton;
 use super::RepositoryModelLinkControl;
+use super::UserModelKeyLinkRow;
 use super::UserModelKeyRow;
+use super::clear_form_on_success;
 use super::format_key_meta;
 use crate::server_fns::model_keys::DeleteUserModelKey;
+use crate::server_fns::model_keys::RemoveUserModelKeyLink;
 
 fn sample_key() -> ModelKeySummary {
 	ModelKeySummary {
@@ -167,4 +172,52 @@ fn repository_model_link_control_renders_org_override_select_or_add_link() {
 		}
 	});
 	assert!(no_keys.contains("href=\"/account#ai-models\""), "{no_keys}");
+}
+
+#[test]
+fn model_key_form_clears_on_success_and_preserves_inputs_on_error() {
+	Owner::new().with(|| {
+		let form = ModelKeyFormState::new();
+		form.label.set("My CI key".to_owned());
+		form.provider.set(ModelProvider::OpenAiCompatible);
+		form.base_url.set("https://api.example.com/v1".to_owned());
+		form.model.set("deepseek-v4.1-flash".to_owned());
+		form.api_key.set("sk-super-secret-123456".to_owned());
+
+		// Validation or server error leaves form inputs intact so the user can edit them.
+		assert!(!clear_form_on_success::<(), &str>(form, None));
+		assert!(!clear_form_on_success::<(), &str>(form, Some(&Err("bad"))));
+		assert_eq!(form.api_key.get_untracked(), "sk-super-secret-123456");
+
+		// Successful save clears every field including the API key password input.
+		assert!(clear_form_on_success::<(), &str>(form, Some(&Ok(()))));
+		assert!(form.label.get_untracked().is_empty());
+		assert_eq!(form.provider.get_untracked(), ModelProvider::OpenRouter);
+		assert!(form.base_url.get_untracked().is_empty());
+		assert!(form.model.get_untracked().is_empty());
+		assert!(form.api_key.get_untracked().is_empty());
+	});
+}
+
+#[test]
+fn user_model_key_link_row_renders_repo_name_and_accessible_remove_button() {
+	let html = render_in_router(|| {
+		let unlink = ServerAction::<RemoveUserModelKeyLink>::new();
+		let link = UserModelKeyLink {
+			repository_id: 101,
+			repository_full_name: "acme/service".to_owned(),
+			model_key_id: 7,
+			model_key_label: "CI OpenRouter".to_owned(),
+			model_key_hint: "9f8e".to_owned(),
+		};
+		view! {
+			<ul>
+				<UserModelKeyLinkRow link=link unlink=unlink />
+			</ul>
+		}
+	});
+	assert!(html.contains("acme/service"), "{html}");
+	assert!(html.contains("CI OpenRouter · ••••9f8e"), "{html}");
+	assert!(html.contains("Remove link for acme/service"), "{html}");
+	assert!(html.contains("name=\"repository_id\""), "{html}");
 }

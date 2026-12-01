@@ -7,9 +7,11 @@ use super::RepositoryModelLookup;
 use super::create_user_key;
 use super::delete_organization_key;
 use super::delete_user_key;
+use super::delete_user_key_link;
 use super::find_key_by_id;
 use super::find_repository_ownership;
 use super::get_organization_key;
+use super::list_user_key_links;
 use super::list_user_keys;
 use super::list_user_repository_links;
 use super::organizations_with_active_keys;
@@ -363,5 +365,77 @@ async fn crud_isolation_debug_redaction_and_last_used() {
 			.await
 			.unwrap()
 			.is_empty()
+	);
+}
+
+#[tokio::test]
+async fn suspended_installation_resolves_as_not_installed_and_allows_key_owner_link_removal() {
+	let pool = setup_db().await;
+	let alice_key = create_user_key(
+		&pool,
+		1,
+		&NewModelKey {
+			label: "Alice personal",
+			provider: "openrouter",
+			base_url: None,
+			model: "deepseek/deepseek-v4.1-flash",
+			sealed_api_key: "v1:alice-secret",
+			key_hint: "1234",
+		},
+	)
+	.await
+	.unwrap();
+	set_repository_link(&pool, 100, Some(alice_key.id))
+		.await
+		.unwrap();
+	set_repository_link(&pool, 200, Some(alice_key.id))
+		.await
+		.unwrap();
+
+	// Suspend Alice's personal installation (id = 1, repo 100 / github_repo_id 90001).
+	sqlx::query("UPDATE installations SET target_type = 'suspended' WHERE id = 1")
+		.execute(&pool)
+		.await
+		.unwrap();
+
+	// Suspended installation resolves as NotInstalled for CI decide.
+	assert_eq!(
+		resolve_key_for_github_repository(&pool, 90001)
+			.await
+			.unwrap(),
+		RepositoryModelLookup::NotInstalled
+	);
+
+	// Ownership lookup reports suspended = true.
+	let ownership = find_repository_ownership(&pool, 100)
+		.await
+		.unwrap()
+		.unwrap();
+	assert!(ownership.suspended);
+
+	// Account link listing still shows both the suspended repo and the org repo.
+	let alice_links = list_user_key_links(&pool, 1).await.unwrap();
+	assert_eq!(alice_links.len(), 2);
+	assert_eq!(alice_links[0].repository_full_name, "acme/service");
+	assert_eq!(alice_links[1].repository_full_name, "alice/app");
+
+	// Bob sees no links and cannot delete Alice's links.
+	assert!(list_user_key_links(&pool, 2).await.unwrap().is_empty());
+	assert!(!delete_user_key_link(&pool, 2, 100).await.unwrap());
+	assert!(!delete_user_key_link(&pool, 2, 200).await.unwrap());
+	assert!(!delete_user_key_link(&pool, 1, 99999).await.unwrap());
+
+	// Alice can remove her link on the suspended repo and on the org repo.
+	assert!(delete_user_key_link(&pool, 1, 100).await.unwrap());
+	assert!(delete_user_key_link(&pool, 1, 200).await.unwrap());
+	assert!(list_user_key_links(&pool, 1).await.unwrap().is_empty());
+	assert_eq!(
+		resolve_key_for_github_repository(&pool, 90002)
+			.await
+			.unwrap(),
+		RepositoryModelLookup::Installed {
+			repository_id: 200,
+			key: None,
+		}
 	);
 }

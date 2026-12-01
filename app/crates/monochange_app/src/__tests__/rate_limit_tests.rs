@@ -44,6 +44,7 @@ fn router(rate_limit: RateLimit) -> Router {
 		.route(SERVER_FN, post(|| async { "session" }))
 		.route(TASKS, get(|| async { "tasks" }))
 		.route(WEBHOOK_PATH, post(|| async { "delivered" }))
+		.route(CI_DECIDE_PATH, post(|| async { "decided" }))
 		.route("/dashboard", get(|| async { "page" }))
 		.route("/login", get(|| async { "login" }))
 		.route("/auth/callback", get(|| async { "callback" }))
@@ -512,5 +513,34 @@ async fn embedded_address_rejections_expose_retry_headers_before_project_lookup(
 		!response
 			.headers()
 			.contains_key("access-control-allow-credentials")
+	);
+}
+
+#[tokio::test]
+async fn ci_decide_is_ip_rate_limited_with_contract_error_body() {
+	let app = router(RateLimit::new(
+		config(tier(1, 1), tier(100, 100)),
+		SECRET,
+		[SERVER_FN],
+	));
+	let peer = Some("198.51.100.42:54321");
+
+	// First request passes even when carrying a valid browser cookie; the
+	// endpoint always uses the IP bucket rather than the authenticated tier.
+	let first = send(&app, request("POST", CI_DECIDE_PATH, peer, Some(&token(7)))).await;
+	assert_eq!(first.status(), StatusCode::OK);
+
+	// Second request from the same IP is rejected with the /api/ci/decide JSON
+	// error contract: {"error":"rate_limited","message":"..."}.
+	let second = send(&app, request("POST", CI_DECIDE_PATH, peer, Some(&token(7)))).await;
+	assert_eq!(second.status(), StatusCode::TOO_MANY_REQUESTS);
+	assert!(header_value(&second, "retry-after").is_some());
+	let payload: serde_json::Value = serde_json::from_str(&body(second).await).unwrap();
+	assert_eq!(payload["error"], "rate_limited");
+	assert!(
+		payload["message"]
+			.as_str()
+			.is_some_and(|message| message.contains("Too many requests")),
+		"{payload}"
 	);
 }

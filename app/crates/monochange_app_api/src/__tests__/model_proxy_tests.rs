@@ -36,7 +36,7 @@ fn preset_urls_match_expected_endpoints() {
 	);
 	assert_eq!(
 		OPENCODE_GO_CHAT_URL,
-		"https://api.opencode.ai/v1/chat/completions"
+		"https://opencode.ai/zen/go/v1/chat/completions"
 	);
 	assert_eq!(OLLAMA_CHAT_URL, "https://ollama.com/v1/chat/completions");
 }
@@ -59,6 +59,7 @@ fn key_hint_extracts_trailing_four_characters() {
 #[case::cgnat("100.64.0.1", true)]
 #[case::alibaba_metadata("100.100.100.200", true)]
 #[case::aws_gcp_metadata("169.254.169.254", true)]
+#[case::azure_wireserver("168.63.129.16", true)]
 #[case::link_local_v4("169.254.0.1", true)]
 #[case::multicast_v4("224.0.0.1", true)]
 #[case::broadcast_v4("255.255.255.255", true)]
@@ -75,6 +76,7 @@ fn key_hint_extracts_trailing_four_characters() {
 #[case::multicast_v6("ff02::1", true)]
 #[case::mapped_loopback("::ffff:127.0.0.1", true)]
 #[case::mapped_metadata("::ffff:169.254.169.254", true)]
+#[case::mapped_azure_wireserver("::ffff:168.63.129.16", true)]
 #[case::mapped_public("::ffff:93.184.216.34", false)]
 #[case::nat64_loopback("64:ff9b::7f00:1", true)]
 #[case::doc_v6("2001:db8::1", true)]
@@ -101,6 +103,7 @@ fn ssrf_ip_classification(#[case] raw: &str, #[case] forbidden: bool) {
 #[case::loopback_v6("https://[::1]/v1")]
 #[case::private_ip("https://10.0.0.5/v1")]
 #[case::metadata_ip("https://169.254.169.254/latest/meta-data")]
+#[case::azure_wireserver_ip("https://168.63.129.16/machine")]
 #[case::ula_v6("https://[fd00:ec2::254]/latest")]
 #[case::mapped_v6("https://[::ffff:127.0.0.1]/v1")]
 fn ssrf_guard_rejects_disallowed_base_urls(#[case] url: &str) {
@@ -131,6 +134,7 @@ fn ssrf_guard_rejects_private_or_empty_resolved_dns_addresses() {
 
 	let private: SocketAddr = "10.0.0.1:443".parse().unwrap();
 	let metadata: SocketAddr = "169.254.169.254:443".parse().unwrap();
+	let azure: SocketAddr = "168.63.129.16:443".parse().unwrap();
 	let public: SocketAddr = "93.184.216.34:443".parse().unwrap();
 
 	assert!(matches!(
@@ -139,6 +143,10 @@ fn ssrf_guard_rejects_private_or_empty_resolved_dns_addresses() {
 	));
 	assert!(matches!(
 		validate_resolved_addrs(&[public, metadata]),
+		Err(ModelProxyError::DisallowedIp)
+	));
+	assert!(matches!(
+		validate_resolved_addrs(&[public, azure]),
 		Err(ModelProxyError::DisallowedIp)
 	));
 	assert!(validate_resolved_addrs(&[public]).is_ok());
@@ -325,4 +333,89 @@ async fn proxy_never_follows_redirects_and_never_echoes_upstream_body_or_key() {
 	assert!(!probe_ssrf.ok);
 	assert_eq!(probe_ssrf.error_code.as_deref(), Some("invalid_base_url"));
 	assert!(!probe_ssrf.message.contains(secret_key));
+}
+
+#[tokio::test]
+async fn probe_accepts_reasoning_null_content_and_rejects_empty_choices() {
+	let server = MockServer::start_async().await;
+	let reasoning_mock = server
+		.mock_async(|when, then| {
+			when.method(POST)
+				.path("/reasoning")
+				.json_body_includes(serde_json::json!({"max_tokens": 256}).to_string());
+			then.status(200).json_body(serde_json::json!({
+				"choices": [{
+					"message": {
+						"role": "assistant",
+						"content": null,
+						"reasoning": "thinking..."
+					}
+				}]
+			}));
+		})
+		.await;
+	let empty_choices_mock = server
+		.mock_async(|when, then| {
+			when.method(POST).path("/empty");
+			then.status(200).json_body(serde_json::json!({
+				"choices": []
+			}));
+		})
+		.await;
+
+	let secret = "sk-reasoning-model-key-1234";
+	let reasoning_result = probe_model_key(
+		ModelProvider::OpenRouter,
+		None,
+		"deepseek/deepseek-r1",
+		Zeroizing::new(secret.to_owned()),
+		&ModelProxyOverrides {
+			openrouter_url: Some(server.url("/reasoning")),
+			..Default::default()
+		},
+	)
+	.await;
+	assert!(reasoning_result.ok, "{reasoning_result:?}");
+	assert_eq!(reasoning_result.status_code, Some(200));
+	reasoning_mock.assert_calls_async(1).await;
+
+	let empty_result = probe_model_key(
+		ModelProvider::OpenRouter,
+		None,
+		"deepseek/deepseek-r1",
+		Zeroizing::new(secret.to_owned()),
+		&ModelProxyOverrides {
+			openrouter_url: Some(server.url("/empty")),
+			..Default::default()
+		},
+	)
+	.await;
+	assert!(!empty_result.ok);
+	assert_eq!(empty_result.error_code.as_deref(), Some("provider_failed"));
+	empty_choices_mock.assert_calls_async(1).await;
+}
+
+#[tokio::test]
+async fn openai_compatible_client_pins_resolved_addresses_without_proxy() {
+	let target = MockServer::start_async().await;
+	let pinned_mock = target
+		.mock_async(|when, then| {
+			when.method(POST).path("/v1/chat/completions");
+			then.status(200).body("{}");
+		})
+		.await;
+
+	let addr = *target.address();
+	let client = super::build_openai_compatible_client(Some("pinned.invalid"), &[addr]).unwrap();
+	let response = client
+		.post(format!(
+			"http://pinned.invalid:{}/v1/chat/completions",
+			addr.port()
+		))
+		.body("{}")
+		.send()
+		.await
+		.unwrap();
+	assert_eq!(response.status().as_u16(), 200);
+	pinned_mock.assert_calls_async(1).await;
 }

@@ -26,7 +26,9 @@ use super::delete_organization_model_key;
 use super::delete_user_model_key;
 use super::get_organization_model_key;
 use super::list_dashboard_model_config;
+use super::list_user_model_key_links;
 use super::list_user_model_keys;
+use super::remove_user_model_key_link;
 use super::set_organization_model_key;
 use super::set_repository_model_link;
 use super::test_model_key;
@@ -498,7 +500,7 @@ async fn rejects_unauthenticated_cross_origin_and_invalid_inputs() {
 					"openrouter".to_owned(),
 					String::new(),
 					"deepseek/deepseek-v4.1-flash".to_owned(),
-					"sk-12345678".to_owned(),
+					"sk-123456789012".to_owned(),
 				))
 			})
 			.await
@@ -516,7 +518,7 @@ async fn rejects_unauthenticated_cross_origin_and_invalid_inputs() {
 					"claude".to_owned(),
 					String::new(),
 					"claude-opus".to_owned(),
-					"sk-12345678".to_owned(),
+					"sk-123456789012".to_owned(),
 				))
 			})
 			.await
@@ -532,7 +534,7 @@ async fn rejects_unauthenticated_cross_origin_and_invalid_inputs() {
 					"openrouter".to_owned(),
 					"https://api.example.com/v1".to_owned(),
 					"deepseek/deepseek-v4.1-flash".to_owned(),
-					"sk-12345678".to_owned(),
+					"sk-123456789012".to_owned(),
 				))
 			})
 			.await
@@ -548,7 +550,7 @@ async fn rejects_unauthenticated_cross_origin_and_invalid_inputs() {
 					"openai-compatible".to_owned(),
 					"https://169.254.169.254/latest".to_owned(),
 					"deepseek-v4.1-flash".to_owned(),
-					"sk-12345678".to_owned(),
+					"sk-123456789012".to_owned(),
 				))
 			})
 			.await
@@ -573,4 +575,227 @@ async fn rejects_unauthenticated_cross_origin_and_invalid_inputs() {
 		Some("https://api.example.com/v1")
 	);
 	assert_eq!(custom.key_hint, "5555");
+}
+
+#[tokio::test]
+async fn rejects_short_whitespace_control_and_oversized_api_keys_without_echoing_secret() {
+	let github = MockServer::start_async().await;
+	let provider = MockServer::start_async().await;
+	let state = test_state(&github, &provider).await;
+	let alice = user_context(&state, Some(1), Some(SITE_ORIGIN));
+
+	let short_key = "sk-short-1";
+	let err = alice
+		.with(|| {
+			ScopedFuture::new(create_user_model_key(
+				"Short".to_owned(),
+				"openrouter".to_owned(),
+				String::new(),
+				"deepseek/deepseek-v4.1-flash".to_owned(),
+				short_key.to_owned(),
+			))
+		})
+		.await
+		.unwrap_err()
+		.to_string();
+	assert!(err.contains("at least 12 characters"), "{err}");
+	assert!(!err.contains(short_key), "{err}");
+
+	for bad_key in [
+		"sk-has-space 12345",
+		"sk-has-newline\n12345",
+		"sk-has-ctrl\u{0007}12345",
+		" sk-leading-space-1234",
+	] {
+		let err = alice
+			.with(|| {
+				ScopedFuture::new(create_user_model_key(
+					"Bad chars".to_owned(),
+					"openrouter".to_owned(),
+					String::new(),
+					"deepseek/deepseek-v4.1-flash".to_owned(),
+					bad_key.to_owned(),
+				))
+			})
+			.await
+			.unwrap_err()
+			.to_string();
+		assert!(err.contains("whitespace or control characters"), "{err}");
+		assert!(!err.contains(bad_key), "{err}");
+	}
+
+	let oversized = format!("sk-{}", "a".repeat(5000));
+	let err = alice
+		.with(|| {
+			ScopedFuture::new(create_user_model_key(
+				"Too long".to_owned(),
+				"openrouter".to_owned(),
+				String::new(),
+				"deepseek/deepseek-v4.1-flash".to_owned(),
+				oversized.clone(),
+			))
+		})
+		.await
+		.unwrap_err()
+		.to_string();
+	assert!(err.contains("at most 4096 bytes"), "{err}");
+	assert!(!err.contains("must not be empty"), "{err}");
+	assert!(!err.contains(&oversized), "{err}");
+}
+
+#[tokio::test]
+async fn suspended_installation_rejects_new_links_and_account_can_remove_orphaned_links() {
+	let github = MockServer::start_async().await;
+	let provider = MockServer::start_async().await;
+	let state = test_state(&github, &provider).await;
+
+	// Bob is initially an admin of acme so he can link his personal key to acme/core (repo 301).
+	let bob_admin_mock = github
+		.mock_async(|when, then| {
+			when.method(GET)
+				.path("/user/memberships/orgs/acme")
+				.header("authorization", "Bearer bob-gh-token");
+			then.status(200).json_body(serde_json::json!({
+				"state": "active",
+				"role": "admin",
+				"organization": { "id": 5001, "login": "acme" }
+			}));
+		})
+		.await;
+
+	let alice = user_context(&state, Some(1), Some(SITE_ORIGIN));
+	let bob = user_context(&state, Some(2), Some(SITE_ORIGIN));
+
+	let alice_key = alice
+		.with(|| {
+			ScopedFuture::new(create_user_model_key(
+				"Alice key".to_owned(),
+				"openrouter".to_owned(),
+				String::new(),
+				"deepseek/deepseek-v4.1-flash".to_owned(),
+				"sk-alice-secret-1111".to_owned(),
+			))
+		})
+		.await
+		.unwrap();
+
+	let bob_key = bob
+		.with(|| {
+			ScopedFuture::new(create_user_model_key(
+				"Bob key".to_owned(),
+				"openrouter".to_owned(),
+				String::new(),
+				"deepseek/deepseek-v4.1-flash".to_owned(),
+				"sk-bob-secret-2222".to_owned(),
+			))
+		})
+		.await
+		.unwrap();
+
+	// Alice links her personal repo (101) while active, then the installation is suspended.
+	alice
+		.with(|| ScopedFuture::new(set_repository_model_link(101, alice_key.id.to_string())))
+		.await
+		.unwrap();
+	sqlx::query("UPDATE installations SET target_type = 'suspended' WHERE id = 1")
+		.execute(&state.db)
+		.await
+		.unwrap();
+
+	// Creating a new link on a suspended installation is rejected.
+	let suspended_err = alice
+		.with(|| ScopedFuture::new(set_repository_model_link(101, alice_key.id.to_string())))
+		.await
+		.unwrap_err()
+		.to_string();
+	assert!(suspended_err.contains("suspended"), "{suspended_err}");
+
+	// Bob links his personal key to acme/core (repo 301), then loses acme admin membership.
+	bob.with(|| ScopedFuture::new(set_repository_model_link(301, bob_key.id.to_string())))
+		.await
+		.unwrap();
+	bob_admin_mock.delete_async().await;
+	github
+		.mock_async(|when, then| {
+			when.method(GET)
+				.path("/user/memberships/orgs/acme")
+				.header("authorization", "Bearer bob-gh-token");
+			then.status(404);
+		})
+		.await;
+
+	// Bob still sees acme/core on /account and Alice still sees her suspended repo.
+	let bob_links = bob
+		.with(|| ScopedFuture::new(list_user_model_key_links()))
+		.await
+		.unwrap();
+	assert_eq!(bob_links.len(), 1);
+	assert_eq!(bob_links[0].repository_id, 301);
+	assert_eq!(bob_links[0].repository_full_name, "acme/core");
+
+	let alice_links = alice
+		.with(|| ScopedFuture::new(list_user_model_key_links()))
+		.await
+		.unwrap();
+	assert_eq!(alice_links.len(), 1);
+	assert_eq!(alice_links[0].repository_id, 101);
+	assert_eq!(alice_links[0].repository_full_name, "alice/app");
+
+	// Cross-user removal and unknown id return the exact same "not found" error.
+	let other_user_err = alice
+		.with(|| ScopedFuture::new(remove_user_model_key_link(301)))
+		.await
+		.unwrap_err()
+		.to_string();
+	let unknown_id_err = alice
+		.with(|| ScopedFuture::new(remove_user_model_key_link(99999)))
+		.await
+		.unwrap_err()
+		.to_string();
+	assert_eq!(other_user_err, unknown_id_err);
+	assert!(other_user_err.contains("not found"), "{other_user_err}");
+
+	// Cross-origin removal is rejected.
+	let evil_bob = user_context(&state, Some(2), Some("https://evil.example"));
+	assert!(
+		evil_bob
+			.with(|| ScopedFuture::new(remove_user_model_key_link(301)))
+			.await
+			.is_err()
+	);
+
+	// Bob removes his acme/core link after losing org access (no GitHub org check needed).
+	bob.with(|| ScopedFuture::new(remove_user_model_key_link(301)))
+		.await
+		.unwrap();
+	assert!(
+		bob.with(|| ScopedFuture::new(list_user_model_key_links()))
+			.await
+			.unwrap()
+			.is_empty()
+	);
+
+	// Alice removes her suspended repo link on /account.
+	alice
+		.with(|| ScopedFuture::new(remove_user_model_key_link(101)))
+		.await
+		.unwrap();
+	assert!(
+		alice
+			.with(|| ScopedFuture::new(list_user_model_key_links()))
+			.await
+			.unwrap()
+			.is_empty()
+	);
+
+	// After Bob removes his link, acme/core resolves no key for /api/ci/decide.
+	assert_eq!(
+		monochange_app_db::model_keys::resolve_key_for_github_repository(&state.db, 9301)
+			.await
+			.unwrap(),
+		monochange_app_db::model_keys::RepositoryModelLookup::Installed {
+			repository_id: 301,
+			key: None,
+		}
+	);
 }

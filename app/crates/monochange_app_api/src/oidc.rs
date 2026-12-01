@@ -64,41 +64,17 @@ pub enum OidcError {
 	UnknownRepository(String),
 }
 
-/// Accept `repository_id` whether serialized as a JSON string (GitHub's
-/// default) or as a JSON integer.
-fn deserialize_repository_id<'de, D>(deserializer: D) -> Result<String, D::Error>
-where
-	D: serde::Deserializer<'de>,
-{
-	#[derive(Deserialize)]
-	#[serde(untagged)]
-	enum RepoId {
-		Text(String),
-		Number(i64),
-	}
-
-	match Option::<RepoId>::deserialize(deserializer)? {
-		None => Ok(String::new()),
-		Some(RepoId::Text(value)) => Ok(value),
-		Some(RepoId::Number(value)) => Ok(value.to_string()),
-	}
-}
-
 /// The GitHub Actions OIDC claims the endpoint authorizes against.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct OidcClaims {
 	/// Repository full name, e.g. `owner/repo`.
-	#[serde(default, rename = "repository")]
+	#[serde(rename = "repository")]
 	pub repository: String,
-	/// Numeric repository id.
-	#[serde(
-		default,
-		rename = "repository_id",
-		deserialize_with = "deserialize_repository_id"
-	)]
+	/// Numeric repository id (sent as a JSON string by GitHub Actions).
+	#[serde(rename = "repository_id")]
 	pub repository_id: String,
 	/// Repository owner login.
-	#[serde(default, rename = "repository_owner")]
+	#[serde(rename = "repository_owner")]
 	pub repository_owner: String,
 	/// Ref the workflow ran on, e.g. `refs/heads/main`.
 	#[serde(default)]

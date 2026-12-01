@@ -75,6 +75,20 @@ pub enum RepositoryModelLookup {
 	},
 }
 
+/// Minimal record describing one repository linked to a user's personal key.
+///
+/// Used on `/account` so key owners can always review and remove links even
+/// after losing org access or when an installation is suspended, without
+/// exposing any repository metadata beyond its stored full name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UserModelKeyLinkRecord {
+	pub repository_id: i32,
+	pub repository_full_name: String,
+	pub model_key_id: i32,
+	pub model_key_label: String,
+	pub model_key_hint: String,
+}
+
 /// Repository metadata used when authorizing repository-level model links.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RepositoryOwnership {
@@ -84,6 +98,7 @@ pub struct RepositoryOwnership {
 	pub installer_user_id: i32,
 	pub account_type: String,
 	pub organization_id: Option<i32>,
+	pub suspended: bool,
 }
 
 fn now_rfc3339() -> String {
@@ -304,6 +319,61 @@ pub async fn list_user_repository_links(
 		.collect())
 }
 
+/// List every repository link currently pointing to any personal key owned by
+/// `user_id`, regardless of installation status or current org membership.
+pub async fn list_user_key_links(
+	pool: &DbPool,
+	user_id: i32,
+) -> Result<Vec<UserModelKeyLinkRecord>, sqlx::Error> {
+	let rows = sqlx::query(
+		"SELECT l.repository_id, r.github_full_name AS repository_full_name,
+		        k.id AS model_key_id, k.label AS model_key_label, k.key_hint AS model_key_hint
+		 FROM repository_model_links l
+		 JOIN model_keys k ON k.id = l.model_key_id
+		 JOIN repositories r ON r.id = l.repository_id
+		 WHERE k.user_id = $1 AND k.organization_id IS NULL
+		 ORDER BY r.github_full_name ASC, l.repository_id ASC",
+	)
+	.bind(user_id)
+	.fetch_all(pool)
+	.await?;
+	Ok(rows
+		.into_iter()
+		.map(|row| {
+			UserModelKeyLinkRecord {
+				repository_id: row.get("repository_id"),
+				repository_full_name: row.get("repository_full_name"),
+				model_key_id: row.get("model_key_id"),
+				model_key_label: row.get("model_key_label"),
+				model_key_hint: row.get("model_key_hint"),
+			}
+		})
+		.collect())
+}
+
+/// Delete a repository link authorized solely by ownership of the linked
+/// personal key. Returns `true` if a row was deleted, or `false` if no link
+/// exists for `repository_id` or the link belongs to another user's key.
+pub async fn delete_user_key_link(
+	pool: &DbPool,
+	user_id: i32,
+	repository_id: i32,
+) -> Result<bool, sqlx::Error> {
+	let result = sqlx::query(
+		"DELETE FROM repository_model_links
+		 WHERE repository_id = $1
+		   AND model_key_id IN (
+		       SELECT id FROM model_keys
+		       WHERE user_id = $2 AND organization_id IS NULL
+		   )",
+	)
+	.bind(repository_id)
+	.bind(user_id)
+	.execute(pool)
+	.await?;
+	Ok(result.rows_affected() > 0)
+}
+
 /// Return the subset of `organization_ids` that currently have an active
 /// organization model key.
 pub async fn organizations_with_active_keys(
@@ -336,7 +406,8 @@ pub async fn find_repository_ownership(
 ) -> Result<Option<RepositoryOwnership>, sqlx::Error> {
 	let row = sqlx::query(
 		"SELECT r.id AS repository_id, i.id AS installation_id, i.github_installation_id,
-		        i.user_id AS installer_user_id, i.github_account_type, i.organization_id
+		        i.user_id AS installer_user_id, i.github_account_type, i.organization_id,
+		        i.target_type
 		 FROM repositories r
 		 JOIN installations i ON i.id = r.installation_id
 		 WHERE r.id = $1 AND r.provider = 'github' AND i.provider = 'github'",
@@ -352,12 +423,16 @@ pub async fn find_repository_ownership(
 			installer_user_id: row.get("installer_user_id"),
 			account_type: row.get("github_account_type"),
 			organization_id: row.get("organization_id"),
+			suspended: row.get::<String, _>("target_type") == "suspended",
 		}
 	}))
 }
 
 /// Resolve the effective CI model key for a GitHub repository by its numeric
 /// GitHub repository id (`repositories.github_repo_id`).
+///
+/// Suspended installations (`installations.target_type = 'suspended'`) resolve
+/// as [`RepositoryModelLookup::NotInstalled`].
 ///
 /// Resolution order:
 /// 1. Organization key (if the installation's organization has one).
@@ -371,7 +446,10 @@ pub async fn resolve_key_for_github_repository(
 		"SELECT r.id AS repository_id, i.organization_id
 		 FROM repositories r
 		 JOIN installations i ON i.id = r.installation_id
-		 WHERE r.github_repo_id = $1 AND r.provider = 'github' AND i.provider = 'github'",
+		 WHERE r.github_repo_id = $1
+		   AND r.provider = 'github'
+		   AND i.provider = 'github'
+		   AND i.target_type <> 'suspended'",
 	)
 	.bind(github_repo_id)
 	.fetch_optional(pool)
