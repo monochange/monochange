@@ -8,7 +8,12 @@
 import { join, resolve } from "node:path";
 import process from "node:process";
 
-import { HARNESS_ROOT } from "./lib/cli.ts";
+import {
+	DEFAULT_API_KEY_ENV,
+	HARNESS_ROOT,
+	readApiKeyFromEnv,
+	validateApiKeyEnvName,
+} from "./lib/cli.ts";
 import { executeMatrix } from "./lib/matrix.ts";
 import { loadScenarios } from "./lib/scenarios.ts";
 import {
@@ -31,6 +36,7 @@ interface RunnerOptions {
 	rawOutputPath: string;
 	cliTimeoutMs: number;
 	upstreamTimeoutMs: number;
+	apiKeyEnvName: string;
 	mockForceStatus?: number;
 }
 
@@ -46,6 +52,7 @@ function parseArgs(argv: string[]): RunnerOptions {
 	let rawOutputPath = join(HARNESS_ROOT, "results.json");
 	let cliTimeoutMs = 45_000;
 	let upstreamTimeoutMs = 25_000;
+	let apiKeyEnvName = DEFAULT_API_KEY_ENV;
 	let mockForceStatus: number | undefined;
 
 	for (let i = 0; i < argv.length; i += 1) {
@@ -153,6 +160,15 @@ function parseArgs(argv: string[]): RunnerOptions {
 				upstreamTimeoutMs = parsed;
 				break;
 			}
+			case "--api-key-env": {
+				const raw = argv[i + 1];
+				i += 1;
+				if (!raw) {
+					throw new Error("--api-key-env requires an environment variable name");
+				}
+				apiKeyEnvName = validateApiKeyEnvName(raw);
+				break;
+			}
 			case "--mock-status": {
 				const raw = argv[i + 1];
 				i += 1;
@@ -180,6 +196,7 @@ function parseArgs(argv: string[]): RunnerOptions {
 		rawOutputPath,
 		cliTimeoutMs,
 		upstreamTimeoutMs,
+		apiKeyEnvName,
 		mockForceStatus,
 	};
 }
@@ -220,6 +237,9 @@ async function main(): Promise<void> {
 		return;
 	}
 
+	const realApiKey =
+		options.mode === "live" ? (readApiKeyFromEnv(options.apiKeyEnvName) ?? undefined) : undefined;
+
 	const result = await executeMatrix({
 		mode: options.mode,
 		skipSmoke: options.skipSmoke,
@@ -231,7 +251,8 @@ async function main(): Promise<void> {
 		rawOutputPath: options.rawOutputPath,
 		cliTimeoutMs: options.cliTimeoutMs,
 		upstreamTimeoutMs: options.upstreamTimeoutMs,
-		realApiKey: process.env["OPENCODE_API_KEY"],
+		apiKeyEnvName: options.apiKeyEnvName,
+		realApiKey,
 		mockForceStatus: options.mockForceStatus,
 	});
 

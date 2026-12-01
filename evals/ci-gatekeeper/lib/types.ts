@@ -146,6 +146,8 @@ export interface SingleRunRecord {
 export interface SmokeResult {
 	mode: "mock" | "live";
 	cliPath: string;
+	cliVersion: string;
+	cliSha256: string;
 	gitSha: string;
 	exitCode: number;
 	durationMs: number;

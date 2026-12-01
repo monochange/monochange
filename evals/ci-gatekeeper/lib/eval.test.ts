@@ -1,23 +1,44 @@
 import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import {
+	createServer,
+	type IncomingHttpHeaders,
+	type IncomingMessage,
+	type ServerResponse,
+} from "node:http";
+import type { AddressInfo } from "node:net";
+import { homedir, tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import process from "node:process";
 import { describe, expect, it } from "vitest";
 
 import {
 	buildAllowlistedEnv,
+	DEFAULT_OPENCODE_GO_URL,
 	HARNESS_ROOT,
+	readApiKeyFromEnv,
 	redactSecret,
 	REPO_ROOT,
 	sanitizeLocalPaths,
 	toRepoRelativePath,
+	validateApiKeyEnvName,
 	type RunCiDecideOptions,
 	type RunCiDecideResult,
 } from "./cli.ts";
 import { executeMatrix, MAX_CONSECUTIVE_NON_OK_RUNS } from "./matrix.ts";
-import { classifyFatalError, parseModelVerdicts, startEvalProxy } from "./proxy.ts";
-import { assertNoSecretInFiles, renderMarkdownReport, type ReportMetadata } from "./report.ts";
+import {
+	classifyFatalError,
+	OPENCODE_SESSION_HEADER,
+	parseModelVerdicts,
+	startEvalProxy,
+} from "./proxy.ts";
+import {
+	assertNoSecretInFiles,
+	assertSafeArtifactFiles,
+	renderMarkdownReport,
+	type ReportMetadata,
+} from "./report.ts";
 import { loadScenarios } from "./scenarios.ts";
 import { evaluateRunJobs, summarizeEvalRuns } from "./score.ts";
 import {
@@ -62,7 +83,11 @@ function makeRecord(
  * posts a chat-completion body with a short HTTP timeout (simulating reqwest's 15s
  * `REQUEST_TIMEOUT`) and falls back to `model: none (provider failed: ...)` on timeout.
  */
-function makeSimulatedCliRunner(httpTimeoutMs: number) {
+function makeSimulatedCliRunner(
+	httpTimeoutMs: number,
+	extraHeaders?: Record<string, string>,
+	sessionHeaderOverride?: string | null,
+) {
 	return async (options: RunCiDecideOptions): Promise<RunCiDecideResult> => {
 		const startedAt = performance.now();
 		const body = JSON.stringify({
@@ -83,20 +108,30 @@ function makeSimulatedCliRunner(httpTimeoutMs: number) {
 			throw new Error("simulated CLI requires apiUrl");
 		}
 
+		const headers: Record<string, string> = {
+			"content-type": "application/json",
+			authorization: `Bearer ${options.apiKeyForEnv ?? ""}`,
+			...extraHeaders,
+		};
+
+		if (sessionHeaderOverride === undefined) {
+			headers[OPENCODE_SESSION_HEADER] = randomUUID();
+		} else if (sessionHeaderOverride !== null) {
+			headers[OPENCODE_SESSION_HEADER] = sessionHeaderOverride;
+		}
+
 		try {
 			const response = await fetch(url, {
 				method: "POST",
-				headers: {
-					"content-type": "application/json",
-					authorization: `Bearer ${options.apiKeyForEnv ?? ""}`,
-				},
+				headers,
 				body,
 				signal: AbortSignal.timeout(httpTimeoutMs),
 			});
 
 			const text = await response.text();
 			if (!response.ok) {
-				const failReason = `default skip, rigor balanced: model: none (provider failed: opencode-go returned HTTP ${response.status}); graph: skip`;
+				const excerpt = redactSecret(text, options.secretToRedact).slice(0, 200);
+				const failReason = `default skip, rigor balanced: model: none (provider failed: opencode-go returned HTTP ${response.status}: ${excerpt}); graph: skip`;
 				const report: CiDecideReport = {
 					repo_id: "local:test",
 					decision: "y",
@@ -280,6 +315,7 @@ describe("ci-gatekeeper eval harness", () => {
 				headers: {
 					"content-type": "application/json",
 					authorization: `Bearer ${proxy.dummyApiKey}`,
+					[OPENCODE_SESSION_HEADER]: randomUUID(),
 				},
 				body: JSON.stringify({
 					model: "deepseek-v4.1-flash",
@@ -432,6 +468,8 @@ describe("ci-gatekeeper eval harness", () => {
 				smokeRunner: async () => ({
 					mode: "live",
 					cliPath: "/fake/monochange",
+					cliVersion: "monochange 0.23.0",
+					cliSha256: "0".repeat(64),
 					gitSha: "deadbeef",
 					exitCode: 0,
 					durationMs: 42,
@@ -592,7 +630,10 @@ describe("ci-gatekeeper eval harness", () => {
 			finishedAt: "2026-12-01T00:00:01Z",
 			taskASha: "abc",
 			branchSha: "def",
-			cliPath: "/fake/monochange",
+			cliPath: "<external>/monochange",
+			cliVersion: "monochange 0.23.0",
+			cliSha256: "0".repeat(64),
+			apiKeyEnvName: "OPENCODE_API_KEY",
 			modelName: "deepseek-v4.1-flash",
 			providerName: "opencode-go",
 			plannedRequests: 1,
@@ -1095,6 +1136,8 @@ describe("ci-gatekeeper eval harness", () => {
 				smokeRunner: async () => ({
 					mode: "live",
 					cliPath: `${tmp}/monochange-ci-eval-bin-123/monochange`,
+					cliVersion: "monochange 0.23.0",
+					cliSha256: "0".repeat(64),
 					gitSha: "deadbeef",
 					exitCode: 1,
 					durationMs: 12,
@@ -1121,6 +1164,351 @@ describe("ci-gatekeeper eval harness", () => {
 			assertNoLocalPaths([smokeReport, smokeRaw, smokeResult.jsonlOutputPath]);
 		} finally {
 			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	it("points DEFAULT_OPENCODE_GO_URL at inference/go/openai endpoint", () => {
+		expect(DEFAULT_OPENCODE_GO_URL).toBe(
+			"https://opencode.ai/inference/go/openai/v1/chat/completions",
+		);
+	});
+
+	it("forwards only x-opencode-session UUID upstream, rejects missing/non-UUID locally, and omits session id from artifacts", async () => {
+		const scenarios = loadScenarios().slice(0, 1);
+		const dir = mkdtempSync(join(tmpdir(), "mc-session-header-"));
+		const seenHeaders: IncomingHttpHeaders[] = [];
+
+		const upstream = createServer((req: IncomingMessage, res: ServerResponse) => {
+			seenHeaders.push({ ...req.headers });
+			const chunks: Buffer[] = [];
+			req.on("data", (c: Buffer) => chunks.push(c));
+			req.on("end", () => {
+				res.writeHead(200, { "content-type": "application/json" });
+				res.end(
+					JSON.stringify({
+						id: "chatcmpl-upstream-mock",
+						object: "chat.completion",
+						choices: [
+							{
+								index: 0,
+								message: {
+									role: "assistant",
+									content: JSON.stringify({
+										unit: { run: true, reason: "ok" },
+										ios: { run: false, reason: "ok" },
+										android: { run: false, reason: "ok" },
+										desktop: { run: false, reason: "ok" },
+										"docs-site": { run: false, reason: "ok" },
+									}),
+								},
+								finish_reason: "stop",
+							},
+						],
+						usage: { prompt_tokens: 100, completion_tokens: 50, total_tokens: 150 },
+					}),
+				);
+			});
+		});
+
+		await new Promise<void>((resolveListen, rejectListen) => {
+			upstream.once("error", rejectListen);
+			upstream.listen(0, "127.0.0.1", () => resolveListen());
+		});
+		const upstreamAddr = upstream.address() as AddressInfo;
+		const upstreamUrl = `http://127.0.0.1:${upstreamAddr.port}/v1/chat/completions`;
+		const sessionUuid = "123e4567-e89b-42d3-a456-426614174000";
+		const fakeKey = "sk-proxy-session-test-key";
+
+		try {
+			// 1. Valid UUID forwarded unchanged; extra client headers stripped; UUID absent from artifacts.
+			const reportPath = join(dir, "ok-report.md");
+			const rawPath = join(dir, "ok-results.json");
+			const okResult = await executeMatrix({
+				mode: "live",
+				skipSmoke: true,
+				repetitions: 1,
+				rigors: ["balanced"],
+				promptModes: ["names-only"],
+				scenarios,
+				outputPath: reportPath,
+				rawOutputPath: rawPath,
+				cliTimeoutMs: 5000,
+				upstreamTimeoutMs: 5000,
+				realApiKey: fakeKey,
+				upstreamUrl,
+				cliPath: "/fake/monochange",
+				skipCliFreshnessCheck: true,
+				cliRunner: makeSimulatedCliRunner(
+					2000,
+					{
+						"x-extra-client-header": "should-not-forward",
+						cookie: "session=do-not-forward",
+					},
+					sessionUuid,
+				),
+				log: () => {},
+			});
+
+			expect(okResult.exitCode).toBe(0);
+			expect(okResult.runs[0]?.runStatus).toBe("ok");
+			expect(seenHeaders.length).toBe(1);
+			expect(seenHeaders[0]?.[OPENCODE_SESSION_HEADER]).toBe(sessionUuid);
+			expect(seenHeaders[0]?.authorization).toBe(`Bearer ${fakeKey}`);
+			expect(seenHeaders[0]?.["x-extra-client-header"]).toBeUndefined();
+			expect(seenHeaders[0]?.cookie).toBeUndefined();
+
+			for (const artifactPath of [reportPath, rawPath, okResult.jsonlOutputPath]) {
+				const text = readFileSync(artifactPath, "utf8");
+				expect(text).not.toContain(sessionUuid);
+				expect(text).not.toContain(fakeKey);
+			}
+
+			// 2. Missing x-opencode-session fails locally without hitting upstream.
+			const missingResult = await executeMatrix({
+				mode: "live",
+				skipSmoke: true,
+				repetitions: 1,
+				rigors: ["balanced"],
+				promptModes: ["names-only"],
+				scenarios,
+				outputPath: join(dir, "missing-report.md"),
+				rawOutputPath: join(dir, "missing-results.json"),
+				cliTimeoutMs: 5000,
+				upstreamTimeoutMs: 5000,
+				realApiKey: fakeKey,
+				upstreamUrl,
+				cliPath: "/fake/monochange",
+				skipCliFreshnessCheck: true,
+				cliRunner: makeSimulatedCliRunner(2000, undefined, null),
+				log: () => {},
+			});
+
+			expect(seenHeaders.length).toBe(1);
+			expect(missingResult.runs[0]?.runStatus).toBe("provider-failed");
+			expect(missingResult.runs[0]?.failureKind).toBe("proxy-internal-error");
+			expect(missingResult.runs[0]?.failureDetail).toContain("x-opencode-session");
+
+			// 3. Invalid non-UUID x-opencode-session fails locally without hitting upstream.
+			const invalidResult = await executeMatrix({
+				mode: "live",
+				skipSmoke: true,
+				repetitions: 1,
+				rigors: ["balanced"],
+				promptModes: ["names-only"],
+				scenarios,
+				outputPath: join(dir, "invalid-report.md"),
+				rawOutputPath: join(dir, "invalid-results.json"),
+				cliTimeoutMs: 5000,
+				upstreamTimeoutMs: 5000,
+				realApiKey: fakeKey,
+				upstreamUrl,
+				cliPath: "/fake/monochange",
+				skipCliFreshnessCheck: true,
+				cliRunner: makeSimulatedCliRunner(2000, undefined, "not-a-valid-uuid"),
+				log: () => {},
+			});
+
+			expect(seenHeaders.length).toBe(1);
+			expect(invalidResult.runs[0]?.runStatus).toBe("provider-failed");
+			expect(invalidResult.runs[0]?.failureKind).toBe("proxy-internal-error");
+			expect(invalidResult.runs[0]?.failureDetail).toContain("x-opencode-session");
+		} finally {
+			await new Promise<void>((resolveClose) => upstream.close(() => resolveClose()));
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	it("maps external CLI paths to <external>/monochange, sanitizes /private/tmp, /tmp, and encoded home paths, and fails artifact checks on leaks", () => {
+		const username = userInfo().username;
+		expect(toRepoRelativePath(`/Users/${username}/scratch-dir/monochange`)).toBe(
+			"<external>/monochange",
+		);
+		expect(toRepoRelativePath("/opt/custom/bin/monochange")).toBe("<external>/monochange");
+
+		const raw = `err /private/tmp/run1 and /tmp/run2 and -Users-${username}-worktree-monochange and ${username}`;
+		const cleaned = sanitizeLocalPaths(raw);
+		expect(cleaned).not.toContain("/private/tmp");
+		expect(cleaned).not.toContain("/tmp/");
+		expect(cleaned).not.toContain(`-Users-${username}`);
+		expect(cleaned).not.toContain(username);
+
+		const dir = mkdtempSync(join(tmpdir(), "mc-artifact-privacy-check-"));
+		try {
+			const safeFile = join(dir, "safe.md");
+			const badPathFile = join(dir, "bad-path.md");
+			const badUserFile = join(dir, "bad-user.md");
+			writeFileSync(safeFile, "CLI binary: `<external>/monochange`\n", "utf8");
+			writeFileSync(badPathFile, "leaked /private/tmp/foo/bar\n", "utf8");
+			writeFileSync(badUserFile, `leaked ${username}\n`, "utf8");
+
+			expect(() => assertSafeArtifactFiles([safeFile], null)).not.toThrow();
+			expect(() => assertSafeArtifactFiles([badPathFile], null)).toThrow(/PRIVACY VIOLATION/);
+			expect(() => assertSafeArtifactFiles([badUserFile], null)).toThrow(/PRIVACY VIOLATION/);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	it("validates --api-key-env, reads only that variable, keeps it out of child env, and redacts it from all artifacts", async () => {
+		expect(validateApiKeyEnvName("CUSTOM_EVAL_TEST_KEY")).toBe("CUSTOM_EVAL_TEST_KEY");
+		expect(() => validateApiKeyEnvName("bad-name")).toThrow(/Invalid --api-key-env/);
+		expect(() => validateApiKeyEnvName("123_BAD")).toThrow(/Invalid --api-key-env/);
+		expect(() => validateApiKeyEnvName("lower_key")).toThrow(/Invalid --api-key-env/);
+		expect(() => validateApiKeyEnvName("PATH")).toThrow(/allowlisted/);
+
+		const customEnvName = "CUSTOM_EVAL_TEST_KEY";
+		const fakeCustomKey = "sk-custom-env-secret-987654";
+		const fakeDefaultKey = "sk-default-should-not-be-used";
+		expect(
+			readApiKeyFromEnv(customEnvName, {
+				OPENCODE_API_KEY: fakeDefaultKey,
+				[customEnvName]: fakeCustomKey,
+			}),
+		).toBe(fakeCustomKey);
+		expect(readApiKeyFromEnv(customEnvName, { OPENCODE_API_KEY: fakeDefaultKey })).toBeNull();
+
+		const originalCustom = process.env[customEnvName];
+		process.env[customEnvName] = fakeCustomKey;
+		const dir = mkdtempSync(join(tmpdir(), "mc-custom-env-key-"));
+		try {
+			// Child allowlisted env must never inherit the custom key variable.
+			const childEnv = buildAllowlistedEnv({ OPENCODE_GO_API_KEY: "dummy-proxy-key" });
+			expect(childEnv[customEnvName]).toBeUndefined();
+			expect(childEnv["OPENCODE_GO_API_KEY"]).toBe("dummy-proxy-key");
+
+			const scenarios = loadScenarios().slice(0, 1);
+			const reportPath = join(dir, "report.md");
+			const rawPath = join(dir, "results.json");
+			const result = await executeMatrix({
+				mode: "mock",
+				skipSmoke: true,
+				repetitions: 1,
+				rigors: ["balanced"],
+				promptModes: ["names-only"],
+				scenarios,
+				outputPath: reportPath,
+				rawOutputPath: rawPath,
+				cliTimeoutMs: 5000,
+				upstreamTimeoutMs: 5000,
+				apiKeyEnvName: customEnvName,
+				realApiKey: fakeCustomKey,
+				cliPath: "/Users/other/scratch/monochange",
+				skipCliFreshnessCheck: true,
+				cliRunner: makeSimulatedCliRunner(2000),
+				mockBehavior: () => ({
+					statusCode: 401,
+					bodyText: JSON.stringify({ error: { message: `rejected key ${fakeCustomKey}` } }),
+				}),
+				log: () => {},
+			});
+
+			expect(result.exitCode).toBe(2);
+			expect(result.metadata.apiKeyEnvName).toBe(customEnvName);
+			expect(result.metadata.cliPath).toBe("<external>/monochange");
+			for (const filePath of [reportPath, rawPath, result.jsonlOutputPath]) {
+				const content = readFileSync(filePath, "utf8");
+				expect(content).not.toContain(fakeCustomKey);
+				expect(content).toContain("[REDACTED]");
+			}
+		} finally {
+			if (originalCustom === undefined) {
+				delete process.env[customEnvName];
+			} else {
+				process.env[customEnvName] = originalCustom;
+			}
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	it("stops immediately with exit 2, readable error excerpt, and no further request on 401, 402, 403, and 429 in both matrix and direct smoke", async () => {
+		const scenarios = loadScenarios().slice(0, 2);
+		const statuses = [401, 402, 403, 429] as const;
+
+		for (const status of statuses) {
+			const dir = mkdtempSync(join(tmpdir(), `mc-stop-${status}-`));
+			try {
+				// 1. Matrix stop test (2 planned scenarios; must stop after request 1).
+				const matrixReport = join(dir, "matrix-report.md");
+				const matrixRaw = join(dir, "matrix-results.json");
+				// oxlint-disable-next-line no-await-in-loop
+				const matrixResult = await executeMatrix({
+					mode: "mock",
+					skipSmoke: true,
+					repetitions: 1,
+					rigors: ["balanced"],
+					promptModes: ["names-only"],
+					scenarios,
+					outputPath: matrixReport,
+					rawOutputPath: matrixRaw,
+					cliTimeoutMs: 5000,
+					upstreamTimeoutMs: 5000,
+					cliPath: "/fake/monochange",
+					skipCliFreshnessCheck: true,
+					cliRunner: makeSimulatedCliRunner(2000),
+					mockBehavior: () => ({
+						statusCode: status,
+						bodyText: JSON.stringify({
+							error: { message: `provider rejected with status ${status}` },
+						}),
+					}),
+					log: () => {},
+				});
+
+				expect(matrixResult.exitCode).toBe(2);
+				expect(matrixResult.partial).toBe(true);
+				expect(matrixResult.proxyRequestCount).toBe(1);
+				expect(matrixResult.runs.length).toBe(1);
+				expect(matrixResult.runs[0]?.httpStatusCode).toBe(status);
+				const matrixMd = readFileSync(matrixReport, "utf8");
+				expect(matrixMd).toContain("(PARTIAL)");
+				expect(matrixMd).toContain(`HTTP ${status}`);
+				expect(matrixMd).toContain(`provider rejected with status ${status}`);
+
+				// 2. Direct smoke stop test (must send 0 matrix requests).
+				const smokeReport = join(dir, "smoke-report.md");
+				const smokeRaw = join(dir, "smoke-results.json");
+				// oxlint-disable-next-line no-await-in-loop
+				const smokeResult = await executeMatrix({
+					mode: "live",
+					skipSmoke: false,
+					repetitions: 1,
+					rigors: ["balanced"],
+					promptModes: ["names-only"],
+					scenarios,
+					outputPath: smokeReport,
+					rawOutputPath: smokeRaw,
+					cliTimeoutMs: 5000,
+					upstreamTimeoutMs: 5000,
+					realApiKey: "dummy-smoke-stop-key",
+					cliPath: "/fake/monochange",
+					skipCliFreshnessCheck: true,
+					smokeRunner: async () => ({
+						mode: "live",
+						cliPath: "/fake/monochange",
+						cliVersion: "monochange 0.23.0",
+						cliSha256: "0".repeat(64),
+						gitSha: "deadbeef",
+						exitCode: 0,
+						durationMs: 30,
+						ok: false,
+						httpStatus: status,
+						error: `Direct smoke failed (unit): opencode-go returned HTTP ${status}: smoke error body ${status}`,
+						jobs: [],
+					}),
+					log: () => {},
+				});
+
+				expect(smokeResult.exitCode).toBe(2);
+				expect(smokeResult.partial).toBe(true);
+				expect(smokeResult.proxyRequestCount).toBe(0);
+				expect(smokeResult.runs.length).toBe(0);
+				const smokeMd = readFileSync(smokeReport, "utf8");
+				expect(smokeMd).toContain("(PARTIAL)");
+				expect(smokeMd).toContain(`HTTP ${status}`);
+				expect(smokeMd).toContain(`smoke error body ${status}`);
+			} finally {
+				rmSync(dir, { recursive: true, force: true });
+			}
 		}
 	});
 });

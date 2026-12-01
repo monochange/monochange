@@ -1,4 +1,5 @@
 import { spawn, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
 	cpSync,
 	existsSync,
@@ -11,7 +12,7 @@ import {
 	unlinkSync,
 	writeFileSync,
 } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { homedir, tmpdir, userInfo } from "node:os";
 import { basename, delimiter, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import process from "node:process";
 
@@ -22,7 +23,11 @@ export const REPO_ROOT = resolve(HARNESS_ROOT, "..", "..");
 export const FIXTURE_DIR = join(HARNESS_ROOT, "fixtures", "workspace");
 export const SCENARIO_DIR = join(HARNESS_ROOT, "scenarios");
 export const DEFAULT_OPENCODE_GO_MODEL = "deepseek-v4.1-flash";
-export const DEFAULT_OPENCODE_GO_URL = "https://opencode.ai/zen/go/v1/chat/completions";
+export const DEFAULT_OPENCODE_GO_URL =
+	"https://opencode.ai/inference/go/openai/v1/chat/completions";
+export const DEFAULT_API_KEY_ENV = "OPENCODE_API_KEY";
+
+const API_KEY_ENV_PATTERN = /^[A-Z][A-Z0-9_]*$/;
 
 const ALLOWED_INHERITED_ENV_VARS = [
 	"PATH",
@@ -36,6 +41,32 @@ const ALLOWED_INHERITED_ENV_VARS = [
 	"SSL_CERT_FILE",
 	"NIX_SSL_CERT_FILE",
 ] as const;
+
+export function validateApiKeyEnvName(name: string): string {
+	if (!API_KEY_ENV_PATTERN.test(name)) {
+		throw new Error(
+			`Invalid --api-key-env value "${name}": must match ${API_KEY_ENV_PATTERN.source}`,
+		);
+	}
+
+	if ((ALLOWED_INHERITED_ENV_VARS as readonly string[]).includes(name)) {
+		throw new Error(
+			`Invalid --api-key-env value "${name}": cannot reuse an allowlisted runtime environment variable`,
+		);
+	}
+
+	return name;
+}
+
+export function readApiKeyFromEnv(
+	envName: string,
+	env: NodeJS.ProcessEnv = process.env,
+): string | null {
+	validateApiKeyEnvName(envName);
+	const raw = env[envName]?.trim();
+
+	return raw && raw.length > 0 ? raw : null;
+}
 
 function hasExecutableOnPath(binaryName: string, pathValue: string): boolean {
 	for (const entry of pathValue.split(delimiter)) {
@@ -147,7 +178,16 @@ export function resolveTaskASha(cwd = REPO_ROOT): string {
 	);
 }
 
-export function verifyCliPreconditions(cliPath: string, cwd = REPO_ROOT): string {
+export function computeFileSha256(filePath: string): string {
+	return createHash("sha256").update(readFileSync(filePath)).digest("hex");
+}
+
+export interface CliPreconditionsResult {
+	version: string;
+	sha256: string;
+}
+
+export function verifyCliPreconditions(cliPath: string, cwd = REPO_ROOT): CliPreconditionsResult {
 	const stats = statSync(cliPath);
 	const versionResult = spawnSync(cliPath, ["--version"], {
 		cwd,
@@ -158,7 +198,7 @@ export function verifyCliPreconditions(cliPath: string, cwd = REPO_ROOT): string
 
 	if (versionResult.status !== 0) {
 		throw new Error(
-			`Precondition failed: monochange CLI at ${cliPath} failed --version (exit ${String(versionResult.status)}): ${versionResult.stderr.trim()}`,
+			`Precondition failed: monochange CLI at ${toRepoRelativePath(cliPath)} failed --version (exit ${String(versionResult.status)}): ${sanitizeLocalPaths(versionResult.stderr.trim())}`,
 		);
 	}
 
@@ -167,12 +207,15 @@ export function verifyCliPreconditions(cliPath: string, cwd = REPO_ROOT): string
 		const commitMs = Number.parseInt(latestCrateCommitUnix, 10) * 1000;
 		if (!Number.isNaN(commitMs) && stats.mtimeMs + 1000 < commitMs) {
 			throw new Error(
-				`Precondition failed: CLI binary at ${cliPath} (mtime ${new Date(stats.mtimeMs).toISOString()}) is older than the latest crates/ commit (${new Date(commitMs).toISOString()}). Rebuild it first with: devenv shell -- env CARGO_BUILD_JOBS=4 cargo build -p monochange`,
+				`Precondition failed: CLI binary at ${toRepoRelativePath(cliPath)} (mtime ${new Date(stats.mtimeMs).toISOString()}) is older than the latest crates/ commit (${new Date(commitMs).toISOString()}). Rebuild it first with: devenv shell -- env CARGO_BUILD_JOBS=4 cargo build -p monochange`,
 			);
 		}
 	}
 
-	return versionResult.stdout.trim();
+	return {
+		version: versionResult.stdout.trim(),
+		sha256: computeFileSha256(cliPath),
+	};
 }
 
 export function verifyOutputPathsWritable(paths: string[]): void {
@@ -226,6 +269,31 @@ function tryRealpath(target: string): string | null {
 	}
 }
 
+function escapeRegExp(value: string): string {
+	return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+export function collectLocalUsernames(): string[] {
+	const names = new Set<string>();
+	const add = (candidate: string | undefined | null): void => {
+		const trimmed = candidate?.trim();
+		if (trimmed && trimmed.length >= 2) {
+			names.add(trimmed);
+		}
+	};
+
+	try {
+		add(userInfo().username);
+	} catch {
+		// Ignore environments without passwd entry.
+	}
+
+	add(process.env["USER"]);
+	add(basename(homedir()));
+
+	return [...names].toSorted((a, b) => b.length - a.length);
+}
+
 export function sanitizeLocalPaths(text: string): string {
 	const rawPairs: Array<{ needle: string; replacement: string }> = [];
 	const pushRoot = (root: string | undefined | null, replacement: string): void => {
@@ -266,6 +334,21 @@ export function sanitizeLocalPaths(text: string): string {
 		result = result.replaceAll(needle, replacement);
 	}
 
+	// Cover encoded home directory names such as `-Users-<name>-...` or `-home-<name>-...`.
+	result = result.replace(/-(?:Users|home)-[A-Za-z0-9._-]+/g, "<encoded-home>");
+
+	// Cover `/private/tmp/...`, `/tmp/...`, `/private/var/folders/...`, `/var/folders/...`.
+	result = result.replace(/(?:\/private)?\/tmp(?=\/|$|[\s"'`),;:])/g, "<tmp>");
+	result = result.replace(/(?:\/private)?\/var\/folders\/[^\s"'`),;:]+/g, "<tmp>");
+
+	// Cover any remaining `/Users/<name>` or `/home/<name>` prefixes.
+	result = result.replace(/\/(?:Users|home)\/[A-Za-z0-9._-]+/g, "<home>");
+
+	// Scrub any remaining literal occurrence of the local username.
+	for (const username of collectLocalUsernames()) {
+		result = result.replace(new RegExp(escapeRegExp(username), "g"), "<user>");
+	}
+
 	return result;
 }
 
@@ -281,7 +364,7 @@ export function toRepoRelativePath(filePath: string): string {
 		return rel.replaceAll("\\", "/");
 	}
 
-	return sanitizeLocalPaths(filePath);
+	return `<external>/${basename(filePath)}`;
 }
 
 export interface TempWorkspace {

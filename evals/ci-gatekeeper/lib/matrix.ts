@@ -11,8 +11,10 @@ import { dirname, join } from "node:path";
 import process from "node:process";
 
 import {
+	computeFileSha256,
 	createFreshFixtureWorkspace,
 	currentGitSha,
+	DEFAULT_API_KEY_ENV,
 	DEFAULT_OPENCODE_GO_MODEL,
 	extractHttpStatusFromReason,
 	hasRealModelVerdict,
@@ -22,6 +24,7 @@ import {
 	runCiDecide,
 	sanitizeLocalPaths,
 	toRepoRelativePath,
+	validateApiKeyEnvName,
 	verifyCliPreconditions,
 	verifyOutputPathsWritable,
 	type RunCiDecideOptions,
@@ -29,7 +32,7 @@ import {
 } from "./cli.ts";
 import { classifyFatalError, startEvalProxy, type MockBehaviorResolver } from "./proxy.ts";
 import {
-	assertNoSecretInFiles,
+	assertSafeArtifactFiles,
 	renderMarkdownReport,
 	type RawEvalArtifact,
 	type ReportMetadata,
@@ -76,7 +79,9 @@ export interface MatrixExecutionOptions {
 	jsonlOutputPath?: string;
 	cliTimeoutMs: number;
 	upstreamTimeoutMs: number;
+	apiKeyEnvName?: string;
 	realApiKey?: string;
+	upstreamUrl?: string;
 	mockForceStatus?: number;
 	mockBehavior?: MockBehaviorResolver;
 	cliPath?: string;
@@ -158,6 +163,14 @@ export async function runDirectSmoke(
 		return {
 			mode: "live",
 			cliPath: toRepoRelativePath(cliPath),
+			cliVersion: "unknown",
+			cliSha256: (() => {
+				try {
+					return computeFileSha256(cliPath);
+				} catch {
+					return "unknown";
+				}
+			})(),
 			gitSha,
 			exitCode: run.exitCode,
 			durationMs: run.durationMs,
@@ -313,6 +326,9 @@ function writeReportArtifacts(
 			taskASha: metadata.taskASha,
 			branchSha: metadata.branchSha,
 			cliPath: metadata.cliPath,
+			cliVersion: metadata.cliVersion,
+			cliSha256: metadata.cliSha256,
+			apiKeyEnvName: metadata.apiKeyEnvName,
 			modelName: metadata.modelName,
 			providerName: metadata.providerName,
 			plannedRequests: metadata.plannedRequests,
@@ -334,7 +350,7 @@ function writeReportArtifacts(
 	writeFileSync(outputPath, markdown, "utf8");
 	writeFileSync(rawOutputPath, `${JSON.stringify(rawArtifact, null, "\t")}\n`, "utf8");
 
-	assertNoSecretInFiles([outputPath, rawOutputPath, jsonlPath], secretToCheck);
+	assertSafeArtifactFiles([outputPath, rawOutputPath, jsonlPath], secretToCheck);
 
 	return markdown;
 }
@@ -346,11 +362,15 @@ function sanitizeText(text: string, secret: string | null): string {
 function sanitizeSmokeResult(
 	smoke: SmokeResult,
 	displayCliPath: string,
+	cliVersion: string,
+	cliSha256: string,
 	secret: string | null,
 ): SmokeResult {
 	return {
 		...smoke,
 		cliPath: displayCliPath,
+		cliVersion,
+		cliSha256,
 		error: smoke.error ? sanitizeText(smoke.error, secret) : null,
 		jobs: smoke.jobs.map((job) => ({
 			...job,
@@ -387,23 +407,31 @@ export async function executeMatrix(
 		options.promptModes.length *
 		options.repetitions;
 
+	const apiKeyEnvName = validateApiKeyEnvName(options.apiKeyEnvName ?? DEFAULT_API_KEY_ENV);
+
 	// Precondition checks BEFORE any network request so a single live secret call is never wasted.
 	const realApiKey = options.mode === "live" ? (options.realApiKey?.trim() ?? "") : null;
 	if (options.mode === "live" && !realApiKey) {
 		throw new Error(
-			"Precondition failed: OPENCODE_API_KEY is missing or empty. Pass --mock for offline testing or supply OPENCODE_API_KEY for --live.",
+			`Precondition failed: ${apiKeyEnvName} is missing or empty. Pass --mock for offline testing or supply ${apiKeyEnvName} for --live.`,
 		);
 	}
 
 	const secretToRedact = options.realApiKey?.trim() ? options.realApiKey.trim() : null;
 	const cliPath = options.cliPath ?? resolveMonochangeCli();
 	const displayCliPath = toRepoRelativePath(cliPath);
+	let cliVersion = "unknown";
+	let cliSha256 = "unknown";
 	let activeCliPath = cliPath;
 	let snapshotDir: string | null = null;
 
 	if (!options.cliRunner && !options.skipCliFreshnessCheck) {
-		const cliVersion = verifyCliPreconditions(cliPath);
-		log(`Preconditions ok: CLI ${cliVersion} at ${displayCliPath}`);
+		const cliInfo = verifyCliPreconditions(cliPath);
+		cliVersion = cliInfo.version;
+		cliSha256 = cliInfo.sha256;
+		log(
+			`Preconditions ok: CLI ${cliVersion} at ${displayCliPath} (sha256=${cliSha256.slice(0, 12)})`,
+		);
 		// Snapshot the binary into a temp directory for the duration of the run so
 		// concurrent mbx target cache evictions cannot remove it mid-matrix.
 		snapshotDir = mkdtempSync(join(tmpdir(), "monochange-ci-eval-bin-"));
@@ -430,6 +458,8 @@ export async function executeMatrix(
 			smoke = sanitizeSmokeResult(
 				await smokeRunner(activeCliPath, branchSha, realApiKey, options.cliTimeoutMs),
 				displayCliPath,
+				cliVersion,
+				cliSha256,
 				secretToRedact,
 			);
 			log(
@@ -452,6 +482,9 @@ export async function executeMatrix(
 					taskASha,
 					branchSha,
 					cliPath: displayCliPath,
+					cliVersion,
+					cliSha256,
+					apiKeyEnvName,
 					modelName: DEFAULT_OPENCODE_GO_MODEL,
 					providerName: "opencode-go",
 					plannedRequests,
@@ -492,6 +525,7 @@ export async function executeMatrix(
 		const proxy = await startEvalProxy({
 			mode: options.mode,
 			realApiKey: realApiKey ?? undefined,
+			upstreamUrl: options.upstreamUrl,
 			upstreamTimeoutMs: options.upstreamTimeoutMs,
 			mockForceStatus: options.mockForceStatus,
 			mockBehavior: options.mockBehavior,
@@ -638,12 +672,15 @@ export async function executeMatrix(
 							runs.push(runRecord);
 							appendRunJsonl(jsonlPath, runRecord, secretToRedact);
 
+							const cliErrorExcerpt = MODEL_GOVERNED_JOBS.map(
+								(job) => evaluatedJobs[job].gateReason,
+							).find((reason) => reason.includes("provider failed:"));
 							const fatalKind = classifyFatalError(capture?.statusCode ?? null, providerError);
 							if (fatalKind === "auth") {
 								partial = true;
 								exitCode = 2;
 								partialReason = sanitizeText(
-									`auth error (HTTP ${String(capture?.statusCode ?? "unknown")}): ${providerError ?? "unauthorized"}`,
+									`auth error (HTTP ${String(capture?.statusCode ?? "unknown")}): ${cliErrorExcerpt ?? providerError ?? "unauthorized"}`,
 									secretToRedact,
 								);
 								log(
@@ -655,12 +692,14 @@ export async function executeMatrix(
 							if (fatalKind === "rate_limit") {
 								partial = true;
 								exitCode = 2;
+								const label =
+									capture?.statusCode === 402 ? "billing/payment required" : "rate/usage limit";
 								partialReason = sanitizeText(
-									`rate/usage limit (HTTP ${String(capture?.statusCode ?? "unknown")}): ${providerError ?? "rate limited"}`,
+									`${label} (HTTP ${String(capture?.statusCode ?? "unknown")}): ${cliErrorExcerpt ?? providerError ?? label}`,
 									secretToRedact,
 								);
 								log(
-									`STOPPING immediately on rate/usage limit at ${runSeq}/${plannedRequests}: ${partialReason}`,
+									`STOPPING immediately on ${label} at ${runSeq}/${plannedRequests}: ${partialReason}`,
 								);
 								break outer;
 							}
@@ -729,6 +768,9 @@ export async function executeMatrix(
 			taskASha,
 			branchSha,
 			cliPath: displayCliPath,
+			cliVersion,
+			cliSha256,
+			apiKeyEnvName,
 			modelName: DEFAULT_OPENCODE_GO_MODEL,
 			providerName: "opencode-go",
 			plannedRequests,

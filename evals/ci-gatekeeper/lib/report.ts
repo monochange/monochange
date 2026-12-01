@@ -1,5 +1,7 @@
 import { readFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 
+import { collectLocalUsernames, REPO_ROOT } from "./cli.ts";
 import type { EvalSummary } from "./score.ts";
 import {
 	JOB_IDS,
@@ -20,6 +22,9 @@ export interface ReportMetadata {
 	taskASha: string;
 	branchSha: string;
 	cliPath: string;
+	cliVersion: string;
+	cliSha256: string;
+	apiKeyEnvName: string;
 	modelName: string;
 	providerName: string;
 	plannedRequests: number;
@@ -102,9 +107,15 @@ export function renderMarkdownReport(
 	lines.push("");
 	lines.push(`- **Mode:** \`${metadata.mode}\``);
 	lines.push(`- **Provider / model:** \`${metadata.providerName}\` / \`${metadata.modelName}\``);
-	lines.push(`- **Task A commit SHA tested:** \`${metadata.taskASha}\``);
+	lines.push(`- **Task A commit SHA (git merge-base):** \`${metadata.taskASha}\``);
 	lines.push(`- **Eval branch HEAD SHA:** \`${metadata.branchSha}\``);
 	lines.push(`- **CLI binary:** \`${metadata.cliPath}\``);
+	lines.push(`- **CLI version:** \`${metadata.cliVersion}\``);
+	lines.push(`- **CLI binary SHA-256:** \`${metadata.cliSha256}\``);
+	lines.push(
+		"- **Binary freshness check:** verifies binary mtime >= latest `crates/` commit (does not cryptographically prove build commit; use the SHA-256 above to identify the exact binary).",
+	);
+	lines.push(`- **API key env var:** \`${metadata.apiKeyEnvName}\` (value never persisted)`);
 	lines.push(`- **Scenarios:** ${metadata.scenarios.length}`);
 	lines.push(`- **Rigor levels:** ${metadata.rigors.map((r) => `\`${r}\``).join(", ")}`);
 	lines.push(`- **Prompt contexts:** ${metadata.promptModes.map((m) => `\`${m}\``).join(", ")}`);
@@ -344,6 +355,14 @@ export function renderMarkdownReport(
 	return `${lines.join("\n")}`;
 }
 
+const LOCAL_PATH_LEAK_PATTERNS: readonly RegExp[] = [
+	/\/Users\/[^\s"'`),;:]+/,
+	/\/home\/[^\s"'`),;:]+/,
+	/(?:\/private)?\/tmp\/[^\s"'`),;:]+/,
+	/(?:\/private)?\/var\/folders\/[^\s"'`),;:]+/,
+	/-(?:Users|home)-[A-Za-z0-9._-]+/,
+];
+
 export function assertNoSecretInFiles(
 	filePaths: string[],
 	secret: string | null | undefined,
@@ -357,6 +376,44 @@ export function assertNoSecretInFiles(
 
 		if (content.includes(secret)) {
 			throw new Error(`SECURITY VIOLATION: API key value found in written file: ${filePath}`);
+		}
+	}
+}
+
+export function assertSafeArtifactFiles(
+	filePaths: string[],
+	secret: string | null | undefined,
+): void {
+	assertNoSecretInFiles(filePaths, secret);
+
+	const localRoots = [REPO_ROOT, homedir(), tmpdir().replace(/\/+$/, "")].filter(
+		(root) => root.length > 1,
+	);
+	const usernames = collectLocalUsernames();
+
+	for (const filePath of filePaths) {
+		const content = readFileSync(filePath, "utf8");
+
+		for (const root of localRoots) {
+			if (content.includes(root)) {
+				throw new Error(
+					`PRIVACY VIOLATION: absolute local path found in written file: ${filePath}`,
+				);
+			}
+		}
+
+		for (const pattern of LOCAL_PATH_LEAK_PATTERNS) {
+			if (pattern.test(content)) {
+				throw new Error(
+					`PRIVACY VIOLATION: local path pattern (${pattern.source}) found in written file: ${filePath}`,
+				);
+			}
+		}
+
+		for (const username of usernames) {
+			if (content.includes(username)) {
+				throw new Error(`PRIVACY VIOLATION: local username found in written file: ${filePath}`);
+			}
 		}
 	}
 }

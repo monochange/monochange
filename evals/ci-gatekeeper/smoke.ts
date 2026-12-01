@@ -2,7 +2,7 @@
 //
 // Usage:
 //   pnpm node evals/ci-gatekeeper/smoke.ts --mock
-//   monosecret -f ~/monosecret.toml --reason "ci gatekeeper evals" run --include OPENCODE_API_KEY -- pnpm node evals/ci-gatekeeper/smoke.ts
+//   monosecret run -f ~/monosecret.toml -P default --reason "ci gatekeeper evals" --include OPENCODE_API_KEY -- pnpm node <repo>/evals/ci-gatekeeper/smoke.ts --api-key-env OPENCODE_API_KEY
 
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -11,15 +11,20 @@ import process from "node:process";
 import {
 	createFreshFixtureWorkspace,
 	currentGitSha,
+	DEFAULT_API_KEY_ENV,
 	DEFAULT_OPENCODE_GO_MODEL,
 	extractHttpStatusFromReason,
 	hasRealModelVerdict,
+	readApiKeyFromEnv,
 	redactSecret,
 	resolveMonochangeCli,
 	runCiDecide,
 	sanitizeLocalPaths,
 	toRepoRelativePath,
+	validateApiKeyEnvName,
+	verifyCliPreconditions,
 } from "./lib/cli.ts";
+import { extractValidatedSessionHeader, OPENCODE_SESSION_HEADER } from "./lib/proxy.ts";
 import type { SmokeResult } from "./lib/types.ts";
 
 const DUMMY_MOCK_KEY = "mc-smoke-mock-key";
@@ -45,6 +50,16 @@ async function startSmokeMockServer(): Promise<MockServerHandle> {
 		if (req.headers.authorization !== `Bearer ${DUMMY_MOCK_KEY}`) {
 			res.writeHead(401, { "content-type": "application/json" });
 			res.end(JSON.stringify({ error: "unauthorized" }));
+			return;
+		}
+
+		if (extractValidatedSessionHeader(req.headers) === null) {
+			res.writeHead(400, { "content-type": "application/json" });
+			res.end(
+				JSON.stringify({
+					error: `missing or invalid ${OPENCODE_SESSION_HEADER} UUID header`,
+				}),
+			);
 			return;
 		}
 
@@ -119,10 +134,34 @@ async function startSmokeMockServer(): Promise<MockServerHandle> {
 	};
 }
 
+function parseSmokeArgs(argv: string[]): { isMock: boolean; apiKeyEnvName: string } {
+	let isMock = false;
+	let apiKeyEnvName = DEFAULT_API_KEY_ENV;
+
+	for (let i = 0; i < argv.length; i += 1) {
+		const arg = argv[i];
+
+		if (arg === "--mock") {
+			isMock = true;
+		} else if (arg === "--api-key-env") {
+			const raw = argv[i + 1];
+			i += 1;
+			if (!raw) {
+				throw new Error("--api-key-env requires an environment variable name");
+			}
+			apiKeyEnvName = validateApiKeyEnvName(raw);
+		} else {
+			throw new Error(`Unknown argument: ${String(arg)}`);
+		}
+	}
+
+	return { isMock, apiKeyEnvName };
+}
+
 async function main(): Promise<void> {
-	const args = new Set(process.argv.slice(2));
-	const isMock = args.has("--mock");
+	const { isMock, apiKeyEnvName } = parseSmokeArgs(process.argv.slice(2));
 	const cliPath = resolveMonochangeCli();
+	const cliInfo = verifyCliPreconditions(cliPath);
 	const gitSha = currentGitSha();
 
 	let apiKey: string;
@@ -132,10 +171,10 @@ async function main(): Promise<void> {
 		apiKey = DUMMY_MOCK_KEY;
 		mockServer = await startSmokeMockServer();
 	} else {
-		const envKey = process.env["OPENCODE_API_KEY"]?.trim();
+		const envKey = readApiKeyFromEnv(apiKeyEnvName);
 
 		if (!envKey) {
-			console.error("smoke failed: OPENCODE_API_KEY is missing or empty");
+			console.error(`smoke failed: ${apiKeyEnvName} is missing or empty`);
 			process.exitCode = 1;
 			return;
 		}
@@ -191,6 +230,8 @@ async function main(): Promise<void> {
 		const result: SmokeResult = {
 			mode: isMock ? "mock" : "live",
 			cliPath: toRepoRelativePath(cliPath),
+			cliVersion: cliInfo.version,
+			cliSha256: cliInfo.sha256,
 			gitSha,
 			exitCode: run.exitCode,
 			durationMs: run.durationMs,

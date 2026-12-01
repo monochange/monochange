@@ -90,6 +90,26 @@ interface ChatCompletionResponse {
 	};
 }
 
+export const OPENCODE_SESSION_HEADER = "x-opencode-session";
+
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export function isValidUuid(value: string): boolean {
+	return UUID_PATTERN.test(value);
+}
+
+export function extractValidatedSessionHeader(headers: IncomingMessage["headers"]): string | null {
+	const raw = headers[OPENCODE_SESSION_HEADER];
+
+	if (typeof raw !== "string") {
+		return null;
+	}
+
+	const trimmed = raw.trim();
+
+	return isValidUuid(trimmed) ? trimmed : null;
+}
+
 export type FatalProviderErrorKind = "auth" | "rate_limit";
 
 export function classifyFatalError(
@@ -533,6 +553,30 @@ export async function startEvalProxy(options: EvalProxyOptions): Promise<EvalPro
 		const rawBody = Buffer.concat(chunks);
 		const startedAt = performance.now();
 
+		const sessionHeader = extractValidatedSessionHeader(req.headers);
+		if (sessionHeader === null) {
+			const message = `proxy rejected request: missing or invalid ${OPENCODE_SESSION_HEADER} UUID header`;
+			slot.capture = {
+				runId: contextSnapshot.runId,
+				statusCode: 400,
+				latencyMs: Math.round(performance.now() - startedAt),
+				modelRequested: null,
+				systemPromptHash: null,
+				usage: null,
+				rawModelVerdicts: null,
+				parseError: null,
+				upstreamError: null,
+				internalError: message,
+				forwardedExactBytes: false,
+				clientDisconnectedBeforeResponse: clientDisconnectedBeforeResponse || res.destroyed,
+			};
+			if (!res.writableEnded && !res.destroyed) {
+				res.writeHead(400, { "content-type": "application/json" });
+				res.end(JSON.stringify({ error: { message } }));
+			}
+			return;
+		}
+
 		let parsedBody: ChatCompletionRequest;
 		try {
 			parsedBody = JSON.parse(rawBody.toString("utf8")) as ChatCompletionRequest;
@@ -632,11 +676,14 @@ export async function startEvalProxy(options: EvalProxyOptions): Promise<EvalPro
 					AbortSignal.timeout(upstreamTimeoutMs),
 					slot.abortController.signal,
 				]);
+				// Forward ONLY the CLI's x-opencode-session header upstream unchanged, plus
+				// content-type and proxy-held authorization; strip every other client header.
 				const upstreamResponse = await fetch(upstreamUrl, {
 					method: "POST",
 					headers: {
 						"content-type": "application/json",
 						authorization: `Bearer ${options.realApiKey}`,
+						[OPENCODE_SESSION_HEADER]: sessionHeader,
 					},
 					body: new Uint8Array(outgoingBuffer),
 					signal,
