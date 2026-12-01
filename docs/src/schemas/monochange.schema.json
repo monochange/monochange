@@ -2795,103 +2795,201 @@
 		},
 		"ci_configuration": {
 			"additionalProperties": false,
-			"description": "Raw `[ci]` table exactly as written in `monochange.toml`.",
+			"description": "Conditional CI gatekeeper configuration under `[ci]` in `monochange.toml`.",
 			"properties": {
 				"ai_can_skip": {
-					"default": false,
-					"description": "Whether a provider verdict may skip a job the graph wants to run.\nDefaults to `false`: providers may only turn `n` into `y`.",
-					"type": "boolean"
+					"default": null,
+					"description": "Deprecated: use `[ci].rigor = \"balanced\"` (was `true`) or `\"strict\"` (was `false`) instead.",
+					"type": [
+						"boolean",
+						"null"
+					]
+				},
+				"default": {
+					"anyOf": [
+						{
+							"$ref": "#/$defs/ci_default"
+						},
+						{
+							"type": "null"
+						}
+					],
+					"default": null,
+					"description": "What a job does unless monochange decides otherwise: `\"run\"` (default) or `\"skip\"`."
+				},
+				"ignore": {
+					"anyOf": [
+						{
+							"$ref": "#/$defs/ci_ignore"
+						},
+						{
+							"type": "null"
+						}
+					],
+					"description": "Changed file globs that never trigger a job on their own unless rigor is `\"pedantic\"`."
 				},
 				"ignore_paths": {
-					"default": [
-						"**/*.md",
-						"docs/**"
-					],
-					"description": "Changed paths that never trigger a job on their own.",
+					"default": null,
+					"description": "Deprecated: use `[ci.ignore].paths` instead.",
 					"items": {
 						"type": "string"
 					},
-					"type": "array"
+					"type": [
+						"array",
+						"null"
+					]
 				},
 				"jobs": {
 					"additionalProperties": {
 						"$ref": "#/$defs/ci_job"
 					},
-					"description": "Jobs keyed by their GitHub job id.",
+					"description": "Configured CI jobs keyed by their kebab-case GitHub job id.",
 					"type": "object"
 				},
 				"max_skips_on_main": {
-					"default": 5,
-					"description": "Consecutive skips allowed on `main` before a forced verification run.",
+					"default": null,
+					"description": "Deprecated: use `[ci.run_everything].after_skips_on_main` instead.",
 					"format": "uint32",
 					"minimum": 0,
-					"type": "integer"
-				},
-				"model": {
-					"default": null,
-					"description": "Model identifier for AI decision providers.",
 					"type": [
-						"string",
+						"integer",
 						"null"
 					]
+				},
+				"model": {
+					"anyOf": [
+						{
+							"$ref": "#/$defs/ci_model"
+						},
+						{
+							"type": "null"
+						}
+					],
+					"description": "Model configuration: `\"off\"` (dependency graph only, default), `\"account\"` (monochange.dev, reserved), or a `[ci.model]` provider table."
 				},
 				"provider": {
 					"default": null,
-					"description": "Decision provider: graph, opencode-go, openrouter, cloudflare, jev, or\nopenai-compatible. Defaults to `graph`.",
+					"description": "Deprecated: use `[ci].model = \"off\"` or `[ci.model].provider` instead.",
 					"type": [
 						"string",
 						"null"
 					]
 				},
-				"unconditional_branches": {
-					"default": [
-						"release/*",
-						"monochange/release/*",
-						"refs/tags/v*"
+				"rigor": {
+					"anyOf": [
+						{
+							"$ref": "#/$defs/ci_rigor"
+						},
+						{
+							"type": "null"
+						}
 					],
-					"description": "Branch and ref globs that force every job to run.",
+					"default": null,
+					"description": "How strictly monochange decides whether jobs must run: `\"lenient\"`, `\"balanced\"` (default), `\"strict\"`, or `\"pedantic\"`."
+				},
+				"run_everything": {
+					"anyOf": [
+						{
+							"$ref": "#/$defs/ci_run_everything"
+						},
+						{
+							"type": "null"
+						}
+					],
+					"description": "Contexts that force every job to run, including default-skip jobs."
+				},
+				"unconditional_branches": {
+					"default": null,
+					"description": "Deprecated: use `[ci.run_everything].branches` instead.",
 					"items": {
 						"type": "string"
 					},
-					"type": "array"
+					"type": [
+						"array",
+						"null"
+					]
 				},
 				"unconditional_events": {
-					"default": [
-						"schedule",
-						"workflow_dispatch"
-					],
-					"description": "Events that force every job to run.",
+					"default": null,
+					"description": "Deprecated: use `[ci.run_everything].events` instead.",
 					"items": {
 						"type": "string"
 					},
-					"type": "array"
+					"type": [
+						"array",
+						"null"
+					]
 				},
 				"unconditional_paths": {
-					"default": [
-						"Cargo.lock",
-						"rust-toolchain.toml",
-						".github/workflows/**"
-					],
-					"description": "Changed paths that force every job to run.",
+					"default": null,
+					"description": "Deprecated: use `[ci.run_everything].paths` instead.",
 					"items": {
 						"type": "string"
 					},
-					"type": "array"
+					"type": [
+						"array",
+						"null"
+					]
+				}
+			},
+			"type": "object"
+		},
+		"ci_default": {
+			"description": "What a job does unless monochange decides otherwise.",
+			"oneOf": [
+				{
+					"const": "run",
+					"description": "Run the job unless monochange decides to skip it (default).",
+					"type": "string"
+				},
+				{
+					"const": "skip",
+					"description": "Skip the job unless monochange explicitly decides to run it.",
+					"type": "string"
+				}
+			]
+		},
+		"ci_ignore": {
+			"additionalProperties": false,
+			"description": "File globs under `[ci.ignore]` that never trigger a job on their own unless rigor is `\"pedantic\"`.",
+			"properties": {
+				"paths": {
+					"default": null,
+					"description": "Changed file globs that never trigger a job on their own unless rigor is `\"pedantic\"` (defaults to `[\"**/*.md\", \"docs/**\"]`).",
+					"items": {
+						"type": "string"
+					},
+					"type": [
+						"array",
+						"null"
+					]
 				}
 			},
 			"type": "object"
 		},
 		"ci_job": {
 			"additionalProperties": false,
-			"description": "Raw `[ci.jobs.<id>]` table.",
+			"description": "Configuration for one CI job under `[ci.jobs.<id>]`.",
 			"properties": {
 				"always": {
 					"default": false,
-					"description": "Whether the job always runs regardless of the graph.",
+					"description": "Whether this job always runs regardless of the graph or model verdict.",
 					"type": "boolean"
 				},
+				"default": {
+					"anyOf": [
+						{
+							"$ref": "#/$defs/ci_default"
+						},
+						{
+							"type": "null"
+						}
+					],
+					"default": null,
+					"description": "Override `[ci].default` for this job: `\"run\"` or `\"skip\"`."
+				},
 				"packages": {
-					"description": "Root packages (ids, names, or globs) whose changes run the job.",
+					"description": "Root packages (ids, names, globs, or cargo feature-selection tables) whose changes run this job.",
 					"items": {
 						"$ref": "#/$defs/RawCiJobPackage"
 					},
@@ -2899,11 +2997,23 @@
 				},
 				"paths": {
 					"default": [],
-					"description": "Non-package file globs whose changes run the job.",
+					"description": "Non-package file globs whose changes run this job.",
 					"items": {
 						"type": "string"
 					},
 					"type": "array"
+				},
+				"rigor": {
+					"anyOf": [
+						{
+							"$ref": "#/$defs/ci_rigor"
+						},
+						{
+							"type": "null"
+						}
+					],
+					"default": null,
+					"description": "Override `[ci].rigor` for this job: `\"lenient\"`, `\"balanced\"`, `\"strict\"`, or `\"pedantic\"`."
 				}
 			},
 			"type": "object"
@@ -2944,6 +3054,147 @@
 			"required": [
 				"name"
 			],
+			"type": "object"
+		},
+		"ci_model": {
+			"anyOf": [
+				{
+					"$ref": "#/$defs/ci_model_mode",
+					"description": "`\"off\"` runs only the workspace dependency graph; `\"account\"` is reserved for monochange.dev."
+				},
+				{
+					"$ref": "#/$defs/ci_model_provider",
+					"description": "Table form configuring an external AI provider."
+				}
+			],
+			"description": "Model configuration under `[ci].model`: `\"off\"`, `\"account\"`, or a `[ci.model]` provider table."
+		},
+		"ci_model_mode": {
+			"description": "Built-in `[ci].model` mode (`\"off\"` or `\"account\"`).",
+			"oneOf": [
+				{
+					"const": "off",
+					"description": "Use only the deterministic workspace dependency graph (default).",
+					"type": "string"
+				},
+				{
+					"const": "account",
+					"description": "Use monochange.dev account-managed models (reserved; not yet supported by this CLI version).",
+					"type": "string"
+				}
+			]
+		},
+		"ci_model_provider": {
+			"additionalProperties": false,
+			"description": "External AI provider configuration under `[ci.model]`.",
+			"properties": {
+				"api_key_env": {
+					"default": null,
+					"description": "Optional environment variable name holding the provider API key.",
+					"type": [
+						"string",
+						"null"
+					]
+				},
+				"name": {
+					"default": null,
+					"description": "Optional model identifier to request from the provider.",
+					"type": [
+						"string",
+						"null"
+					]
+				},
+				"provider": {
+					"description": "External AI provider name: `\"opencode-go\"`, `\"openrouter\"`, `\"cloudflare\"`, `\"jev\"`, or `\"openai-compatible\"`.",
+					"type": "string"
+				},
+				"url": {
+					"default": null,
+					"description": "Optional endpoint URL override for the provider.",
+					"type": [
+						"string",
+						"null"
+					]
+				}
+			},
+			"required": [
+				"provider"
+			],
+			"type": "object"
+		},
+		"ci_rigor": {
+			"description": "How strictly monochange decides whether a job must run.\n\nOrdered from least strict to most strict (`lenient < balanced < strict < pedantic`),\nso pull request labels (`ci:rigor:<level>`) can only raise rigor and the `main`\nbranch enforces a floor of `strict`.",
+			"oneOf": [
+				{
+					"const": "lenient",
+					"description": "Run only when the change clearly affects what the job tests; prefer skipping.",
+					"type": "string"
+				},
+				{
+					"const": "balanced",
+					"description": "Run when the change is likely to affect what the job tests (default).",
+					"type": "string"
+				},
+				{
+					"const": "strict",
+					"description": "Run whenever the job could plausibly be affected; when unsure, run.",
+					"type": "string"
+				},
+				{
+					"const": "pedantic",
+					"description": "Run unless the change certainly cannot affect the job; disables `[ci.ignore].paths`.",
+					"type": "string"
+				}
+			]
+		},
+		"ci_run_everything": {
+			"additionalProperties": false,
+			"description": "Contexts under `[ci.run_everything]` that force every job to run, including default-skip jobs.",
+			"properties": {
+				"after_skips_on_main": {
+					"default": null,
+					"description": "Consecutive skips allowed on the main branch before forcing a full run (defaults to `5`).",
+					"format": "uint32",
+					"minimum": 0,
+					"type": [
+						"integer",
+						"null"
+					]
+				},
+				"branches": {
+					"default": null,
+					"description": "Branch and ref globs that force every job to run (defaults to `[\"release/*\", \"monochange/release/*\", \"refs/tags/v*\"]`).",
+					"items": {
+						"type": "string"
+					},
+					"type": [
+						"array",
+						"null"
+					]
+				},
+				"events": {
+					"default": null,
+					"description": "GitHub event names that force every job to run (defaults to `[\"schedule\", \"workflow_dispatch\"]`).",
+					"items": {
+						"type": "string"
+					},
+					"type": [
+						"array",
+						"null"
+					]
+				},
+				"paths": {
+					"default": null,
+					"description": "Changed file globs that force every job to run (defaults to `[\"Cargo.lock\", \"rust-toolchain.toml\", \".github/workflows/**\"]`).",
+					"items": {
+						"type": "string"
+					},
+					"type": [
+						"array",
+						"null"
+					]
+				}
+			},
 			"type": "object"
 		},
 		"cli_command": {

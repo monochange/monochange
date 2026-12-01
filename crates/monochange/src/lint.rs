@@ -93,6 +93,11 @@ pub(crate) fn collect_workspace_validation_issues(
 		errors.push(error.render());
 	}
 
+	match monochange_config::load_ci_settings(root) {
+		Ok(ci_settings) => warnings.extend(ci_settings.deprecation_warnings),
+		Err(error) => errors.push(error.render()),
+	}
+
 	(warnings, errors)
 }
 

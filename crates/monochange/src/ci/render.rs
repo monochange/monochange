@@ -55,16 +55,18 @@ pub(super) fn render_auth_report(
 
 /// Render the decision report for the requested output format.
 ///
+/// `run_all` is `true` only when rule 1 (`[ci.run_everything]` context) fired.
 /// `github_output` is the `$GITHUB_OUTPUT` path read once at the CLI boundary;
 /// `github-outputs` appends the same block it returns to that file.
 pub(super) fn render_decide_report(
 	report: &CiDecideReport,
+	run_all: bool,
 	format: &str,
 	github_output: Option<&Path>,
 ) -> MonochangeResult<String> {
 	match format {
 		"json" => to_pretty_json(report, "decide"),
-		"github-outputs" => render_github_outputs(report, github_output),
+		"github-outputs" => render_github_outputs(report, run_all, github_output),
 		_ => Ok(render_decide_text(report)),
 	}
 }
@@ -73,10 +75,10 @@ pub(super) fn render_decide_report(
 ///
 /// Writes exactly three keys: `decisions` (compact JSON mapping each job id to
 /// its boolean verdict), `affected-packages` (JSON array), and `run-all`
-/// (whether every job runs). Consumers gate jobs with
-/// `if: !cancelled() && (needs.<gate>.result != 'success' || needs.<gate>.outputs.run-all == 'true' || fromJSON(needs.<gate>.outputs.decisions)['<job-id>'])`.
+/// (`true` only under rule 1, i.e., `[ci.run_everything]` context).
 fn render_github_outputs(
 	report: &CiDecideReport,
+	run_all: bool,
 	github_output: Option<&Path>,
 ) -> MonochangeResult<String> {
 	let decisions: BTreeMap<&str, bool> = report
@@ -91,7 +93,6 @@ fn render_github_outputs(
 		.collect();
 	let decisions_json = serialize_output_value(&decisions, "decisions")?;
 	let affected_json = serialize_output_value(&affected, "affected-packages")?;
-	let run_all = report.jobs.iter().all(|job| job.run);
 	let lines = [
 		format!("decisions={decisions_json}"),
 		format!("affected-packages={affected_json}"),
@@ -106,14 +107,15 @@ fn render_github_outputs(
 
 /// Render the `--on-error run-all` fallback outputs for the covered jobs.
 ///
-/// Every job runs, nothing is reported affected, and `run-all` is `true` so
-/// workflows can also treat the pair as "gate failed open".
-pub(super) fn render_fail_safe_outputs(job_ids: &[String]) -> MonochangeResult<String> {
-	let decisions: BTreeMap<&str, bool> = job_ids.iter().map(|id| (id.as_str(), true)).collect();
-	let decisions_json = serialize_output_value(&decisions, "decisions")?;
+/// `default = "run"` and `always = true` jobs are written as `true`,
+/// `default = "skip"` jobs stay `false`, and `run-all` is `false`.
+pub(super) fn render_fail_safe_outputs(
+	decisions: &BTreeMap<String, bool>,
+) -> MonochangeResult<String> {
+	let decisions_json = serialize_output_value(decisions, "decisions")?;
 
 	Ok(format!(
-		"decisions={decisions_json}\naffected-packages=[]\nrun-all=true"
+		"decisions={decisions_json}\naffected-packages=[]\nrun-all=false"
 	))
 }
 

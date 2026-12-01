@@ -407,7 +407,7 @@ fn cli_ci_decide_providers_openrouter_cloudflare_and_github_outputs_file() {
 	openrouter_mock.assert();
 	assert!(written.contains("decisions={\"cargo-test\":true}"));
 	assert!(written.contains("affected-packages=[\"core\"]"));
-	assert!(written.contains("run-all=true"));
+	assert!(written.contains("run-all=false"));
 
 	let report = run_cloudflare_decide(repo.path(), &server);
 
@@ -461,7 +461,7 @@ fn cli_ci_decide_on_error_run_all_writes_outputs_file_and_exits_zero() {
 		String::from_utf8_lossy(&output.stderr)
 	);
 
-	let block = String::from("decisions={\"rust-test\":true}\naffected-packages=[]\nrun-all=true");
+	let block = String::from("decisions={\"rust-test\":true}\naffected-packages=[]\nrun-all=false");
 
 	assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), block);
 	assert_eq!(
@@ -478,6 +478,139 @@ fn cli_ci_decide_on_error_run_all_writes_outputs_file_and_exits_zero() {
 	assert!(
 		stderr.contains("cargo metadata failed"),
 		"missing cargo stderr: {stderr}"
+	);
+}
+
+#[test]
+fn cli_ci_decide_on_error_run_all_respects_default_skip_and_always_jobs() {
+	let repo = tempdir().unwrap();
+
+	init_git_repo(
+		repo.path(),
+		"https://github.com/monochange/broken-defaults.git",
+	);
+	write_gated_workspace(repo.path());
+	fs::write(
+		repo.path().join("monochange.toml"),
+		r#"
+[ci]
+default = "run"
+
+[ci.jobs.rust-test]
+packages = ["app"]
+
+[ci.jobs.ios]
+default = "skip"
+packages = ["app"]
+
+[ci.jobs.lint]
+default = "skip"
+always = true
+"#,
+	)
+	.unwrap();
+	break_root_manifest(repo.path());
+
+	let github_output = repo.path().join("github_output.txt");
+	let output = run_cli(
+		repo.path(),
+		&[
+			"ci",
+			"decide",
+			"--on-error",
+			"run-all",
+			"--changed-files",
+			"crates/app/src/lib.rs",
+			"--format",
+			"github-outputs",
+		],
+		&[("GITHUB_OUTPUT", github_output.to_str().unwrap())],
+	);
+
+	assert!(
+		output.status.success(),
+		"on-error run-all must exit 0, stderr: {}",
+		String::from_utf8_lossy(&output.stderr)
+	);
+
+	let expected = "decisions={\"ios\":false,\"lint\":true,\"rust-test\":true}\naffected-packages=[]\nrun-all=false";
+
+	assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), expected);
+	assert_eq!(
+		fs::read_to_string(&github_output).unwrap(),
+		format!("{expected}\n")
+	);
+}
+
+#[test]
+fn cli_migrate_ci_config_and_check_surface_legacy_warnings() {
+	let repo = tempdir().unwrap();
+
+	init_git_repo(repo.path(), "https://github.com/monochange/migrate-ci.git");
+	write_gated_workspace(repo.path());
+	fs::write(
+		repo.path().join("monochange.toml"),
+		r#"[defaults]
+package_type = "cargo"
+
+[lints]
+exclude = ["crates/**"]
+
+[package.core]
+path = "crates/core"
+
+[package.app]
+path = "crates/app"
+
+# Legacy CI block
+[ci]
+provider = "graph"
+ai_can_skip = false
+max_skips_on_main = 3
+ignore_paths = ["**/*.md"]
+
+[ci.jobs.rust-test]
+packages = ["app"]
+"#,
+	)
+	.unwrap();
+
+	let check_output = run_cli(repo.path(), &["check"], &[]);
+	let check_stdout = String::from_utf8_lossy(&check_output.stdout);
+	assert!(
+		check_output.status.success(),
+		"legacy keys should warn, not fail check; stdout={check_stdout}, stderr={}",
+		String::from_utf8_lossy(&check_output.stderr)
+	);
+	assert!(
+		check_stdout.contains(r#"model = "off""#)
+			&& check_stdout.contains(r#"rigor = "strict""#)
+			&& check_stdout.contains("run_everything.after_skips_on_main")
+			&& check_stdout.contains("ignore.paths"),
+		"expected legacy deprecation warnings in `monochange check` output:\n{check_stdout}"
+	);
+
+	let dry_run = run_cli(repo.path(), &["migrate", "ci-config", "--dry-run"], &[]);
+	assert!(dry_run.status.success());
+	let dry_stdout = String::from_utf8_lossy(&dry_run.stdout);
+	assert!(dry_stdout.contains("--- a/monochange.toml"));
+	assert!(dry_stdout.contains("+model = \"off\""));
+	assert!(dry_stdout.contains("+rigor = \"strict\""));
+
+	let apply = run_cli(repo.path(), &["migrate", "ci-config"], &[]);
+	assert!(apply.status.success());
+	let migrated = fs::read_to_string(repo.path().join("monochange.toml")).unwrap();
+	assert!(migrated.contains("# Legacy CI block"));
+	assert!(migrated.contains(r#"model = "off""#));
+	assert!(migrated.contains(r#"rigor = "strict""#));
+	assert!(migrated.contains("[ci.run_everything]"));
+	assert!(migrated.contains("[ci.ignore]"));
+
+	let check_after = run_cli(repo.path(), &["check"], &[]);
+	assert!(check_after.status.success());
+	assert!(
+		!String::from_utf8_lossy(&check_after.stdout).contains("deprecated"),
+		"warnings should disappear after migration"
 	);
 }
 

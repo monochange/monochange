@@ -614,10 +614,13 @@ fn ci_decide_supports_opencode_go_and_jev_providers_and_github_outputs_format() 
 	let repo = tempdir().unwrap();
 
 	init_git_repo_with_origin(repo.path(), "https://github.com/acme/provider-test.git");
-	write_ci_workspace(repo.path(), "[ci.jobs.api-tests]\npackages = [\"app\"]\n");
+	write_ci_workspace(
+		repo.path(),
+		"[ci]\nrigor = \"strict\"\n\n[ci.jobs.api-tests]\npackages = [\"app\"]\n",
+	);
 
-	// The graph wants to run (`app` root is affected) and `ai_can_skip`
-	// defaults to false, so the provider skip must be ignored.
+	// The graph wants to run (`app` root is affected) and rigor is `strict`,
+	// so `D = run, R = strict, M = skip, G = run` keeps the job running.
 	let opencode_report = run_opencode_go_decide(repo.path(), &server);
 
 	opencode_mock.assert();
@@ -626,10 +629,11 @@ fn ci_decide_supports_opencode_go_and_jev_providers_and_github_outputs_format() 
 	assert_eq!(opencode_report.provider, "opencode-go");
 	assert_eq!(opencode_report.model, DEFAULT_OPENCODE_GO_MODEL);
 	assert!(
-		opencode_report
-			.jobs
-			.first()
-			.is_some_and(|job| job.reason.contains("ai_can_skip = false")),
+		opencode_report.jobs.first().is_some_and(|job| {
+			job.reason.contains("default run, rigor strict")
+				&& job.reason.contains("model said skip")
+				&& job.reason.contains("graph: run")
+		}),
 		"unexpected reason: {}",
 		opencode_report.reason
 	);
@@ -639,7 +643,7 @@ fn ci_decide_supports_opencode_go_and_jev_providers_and_github_outputs_format() 
 	jev_mock.assert();
 	assert!(jev_output.contains("decisions={\"api-tests\":true}"));
 	assert!(jev_output.contains("affected-packages=[\"app\"]"));
-	assert!(jev_output.contains("run-all=true"));
+	assert!(jev_output.contains("run-all=false"));
 }
 
 #[test]
@@ -781,7 +785,12 @@ fn ci_decide_runs_always_jobs_and_unowned_changes_and_unconfigured_jobs() {
 		.find(|job| job.job == "lint")
 		.unwrap_or_else(|| panic!("lint job missing"));
 	assert!(lint.run);
-	assert_eq!(lint.reason, "`always = true` in `[ci.jobs]`");
+	assert!(
+		lint.reason.contains("default run, rigor balanced")
+			&& lint.reason.contains("`always = true` in `[ci.jobs]`"),
+		"unexpected lint reason: {}",
+		lint.reason
+	);
 	assert!(report.jobs.iter().any(|job| job.job == "docs" && !job.run));
 
 	// An unowned change runs every configured job.
@@ -833,7 +842,16 @@ fn ci_decide_runs_always_jobs_and_unowned_changes_and_unconfigured_jobs() {
 
 	assert_eq!(report.jobs.len(), 1);
 	assert!(report.jobs[0].run);
-	assert_eq!(report.jobs[0].reason, "no ci rule for `brand-new-job`");
+	assert!(
+		report.jobs[0]
+			.reason
+			.contains("default run, rigor balanced")
+			&& report.jobs[0]
+				.reason
+				.contains("no ci rule for `brand-new-job`"),
+		"unexpected unconfigured job reason: {}",
+		report.jobs[0].reason
+	);
 
 	// Neither `--job` nor configured jobs is a configuration error.
 	let empty = tempdir().unwrap();
@@ -1694,13 +1712,13 @@ fn decide_unconditional_ref_labels_and_configured_paths_force_runs() {
 	assert!(report.unconditional);
 	assert!(report.jobs[0].duration_red_flag);
 	assert!(
-		reasons.contains("ref `refs/tags/v1.0.0` matches unconditional branch/ref pattern"),
+		reasons.contains("ref `refs/tags/v1.0.0` matches run-everything branch/ref pattern"),
 		"unexpected reasons: {reasons}"
 	);
 	assert!(reasons.contains("label `[ci:full]` forces unconditional CI"));
 	assert!(
 		reasons.contains(
-			"changed file `custom/extra.txt` matches unconditional path pattern `custom/*`"
+			"changed file `custom/extra.txt` matches run-everything path pattern `custom/*`"
 		),
 		"unexpected reasons: {reasons}"
 	);
@@ -1823,6 +1841,7 @@ fn assert_provider_endpoint_resolution() {
 		model: None,
 		api_url: None,
 		api_key: Some("key"),
+		api_key_env: None,
 		account_id: Some("acc123"),
 	};
 
@@ -1846,6 +1865,7 @@ fn assert_provider_endpoint_resolution() {
 		model: Some("custom"),
 		api_url: Some("http://localhost:9/v1/chat/completions"),
 		api_key: Some("key"),
+		api_key_env: None,
 		account_id: None,
 	};
 
@@ -1866,6 +1886,7 @@ fn assert_provider_endpoint_resolution() {
 		model: None,
 		api_url: Some("http://localhost:9"),
 		api_key: None,
+		api_key_env: None,
 		account_id: None,
 	};
 
@@ -1873,10 +1894,24 @@ fn assert_provider_endpoint_resolution() {
 	assert!(provider::resolve_chat_endpoint(CiDecisionProvider::Openrouter, &missing_key).is_err());
 	assert!(provider::resolve_chat_endpoint(CiDecisionProvider::Cloudflare, &missing_key).is_err());
 
+	let missing_custom_env = provider::ProviderOverrides {
+		model: None,
+		api_url: Some("http://localhost:9"),
+		api_key: None,
+		api_key_env: Some("CUSTOM_CI_MODEL_KEY"),
+		account_id: None,
+	};
+	assert!(
+		provider::resolve_chat_endpoint(CiDecisionProvider::Openrouter, &missing_custom_env)
+			.unwrap_err()
+			.contains("missing CUSTOM_CI_MODEL_KEY or --api-key")
+	);
+
 	let no_url = provider::ProviderOverrides {
 		model: None,
 		api_url: None,
 		api_key: Some("key"),
+		api_key_env: None,
 		account_id: None,
 	};
 
@@ -2334,4 +2369,550 @@ fn decision_provider_parsing_labels_and_classifications_cover_every_variant() {
 	] {
 		assert_eq!(classification.as_str(), label);
 	}
+}
+
+#[test]
+fn decision_matrix_covers_every_combination_of_default_rigor_model_and_graph() {
+	use decide::ModelVerdict;
+	use monochange_config::CiDefault;
+	use monochange_config::CiRigor;
+
+	let defaults = [CiDefault::Run, CiDefault::Skip];
+	let rigors = [
+		CiRigor::Lenient,
+		CiRigor::Balanced,
+		CiRigor::Strict,
+		CiRigor::Pedantic,
+	];
+	let models = [ModelVerdict::Run, ModelVerdict::Skip, ModelVerdict::None];
+	let graphs = [true, false];
+
+	let mut checked = 0usize;
+
+	for default in defaults {
+		for rigor in rigors {
+			for model in models {
+				for graph_run in graphs {
+					let actual = decide::evaluate_decision_rule(default, rigor, model, graph_run);
+					let expected = match default {
+						CiDefault::Run => {
+							match model {
+								ModelVerdict::None => graph_run,
+								ModelVerdict::Run => true,
+								ModelVerdict::Skip => {
+									match rigor {
+										CiRigor::Lenient | CiRigor::Balanced => false,
+										CiRigor::Strict | CiRigor::Pedantic => graph_run,
+									}
+								}
+							}
+						}
+						CiDefault::Skip => {
+							match rigor {
+								CiRigor::Lenient | CiRigor::Balanced => model == ModelVerdict::Run,
+								CiRigor::Strict | CiRigor::Pedantic => {
+									model == ModelVerdict::Run
+										|| (model == ModelVerdict::None && graph_run)
+								}
+							}
+						}
+					};
+
+					assert_eq!(
+						actual, expected,
+						"mismatch for D={default}, R={rigor}, M={model:?}, G={graph_run}"
+					);
+					checked += 1;
+				}
+			}
+		}
+	}
+
+	assert_eq!(checked, 48, "expected all 2x4x3x2 = 48 combinations");
+}
+
+#[test]
+fn labels_raise_rigor_never_lower_it_and_main_enforces_strict_floor() {
+	use monochange_config::CiJob;
+	use monochange_config::CiRigor;
+
+	assert_eq!(decide::parse_label_rigor(&[]), None);
+	assert_eq!(
+		decide::parse_label_rigor(&["bug".to_string(), "ci:rigor:invalid".to_string()]),
+		None
+	);
+	assert_eq!(
+		decide::parse_label_rigor(&[
+			"ci:rigor:lenient".to_string(),
+			"ci:rigor:strict".to_string(),
+			"ci:rigor:balanced".to_string(),
+		]),
+		Some(CiRigor::Strict)
+	);
+
+	let dir = tempdir().unwrap();
+	fs::write(
+		dir.path().join("monochange.toml"),
+		"[ci]\nrigor = \"strict\"\n",
+	)
+	.unwrap();
+	let settings = monochange_config::load_ci_settings(dir.path()).unwrap();
+
+	let lenient_job = CiJob {
+		rigor: Some(CiRigor::Lenient),
+		..CiJob::default()
+	};
+	let pedantic_job = CiJob {
+		rigor: Some(CiRigor::Pedantic),
+		..CiJob::default()
+	};
+
+	// Label cannot lower repo `strict` rigor.
+	assert_eq!(
+		decide::effective_rigor(None, &settings, Some(CiRigor::Lenient), false),
+		CiRigor::Strict
+	);
+	// Label raises repo `strict` rigor to `pedantic`.
+	assert_eq!(
+		decide::effective_rigor(None, &settings, Some(CiRigor::Pedantic), false),
+		CiRigor::Pedantic
+	);
+	// Label raises job `lenient` rigor to `balanced`.
+	assert_eq!(
+		decide::effective_rigor(
+			Some(&lenient_job),
+			&settings,
+			Some(CiRigor::Balanced),
+			false
+		),
+		CiRigor::Balanced
+	);
+	// Main branch enforces at least `strict` on `lenient` and `balanced`.
+	assert_eq!(
+		decide::effective_rigor(Some(&lenient_job), &settings, None, true),
+		CiRigor::Strict
+	);
+	assert_eq!(
+		decide::effective_rigor(Some(&lenient_job), &settings, Some(CiRigor::Balanced), true),
+		CiRigor::Strict
+	);
+	// Main branch preserves `pedantic`.
+	assert_eq!(
+		decide::effective_rigor(Some(&pedantic_job), &settings, None, true),
+		CiRigor::Pedantic
+	);
+}
+
+#[test]
+fn ci_decide_pedantic_bypasses_ignore_paths_and_main_floor_applies_end_to_end() {
+	let repo = tempdir().unwrap();
+
+	init_git_repo_with_origin(repo.path(), "https://github.com/acme/pedantic-repo.git");
+	write_ci_workspace(
+		repo.path(),
+		r#"
+[ci]
+rigor = "balanced"
+
+[ci.jobs.unit]
+packages = ["app"]
+
+[ci.jobs.audit]
+rigor = "pedantic"
+packages = ["app"]
+
+[ci.jobs.ios]
+default = "skip"
+rigor = "balanced"
+packages = ["app"]
+"#,
+	);
+
+	// On a PR touching only an ignored file (`docs/guide.md`):
+	// - `unit` (default run, balanced): ignores `docs/guide.md` -> G=skip -> skip.
+	// - `audit` (default run, pedantic): bypasses `[ci.ignore].paths`, so `docs/guide.md` is unowned -> G=run -> run.
+	// - `ios` (default skip, balanced, model off): M=none -> skip.
+	let out = run_mc(
+		repo.path(),
+		&[
+			"ci",
+			"decide",
+			"--branch",
+			"feat/docs",
+			"--changed-files",
+			"docs/guide.md",
+			"--format",
+			"json",
+		],
+	)
+	.unwrap();
+	let report: CiDecideReport = serde_json::from_str(&out).unwrap();
+	let by_id = |id: &str| report.jobs.iter().find(|job| job.job == id).unwrap();
+
+	assert!(!by_id("unit").run);
+	assert!(by_id("unit").reason.contains("default run, rigor balanced"));
+	assert!(by_id("audit").run);
+	assert!(
+		by_id("audit")
+			.reason
+			.contains("default run, rigor pedantic")
+	);
+	assert!(
+		by_id("audit")
+			.reason
+			.contains("unowned changed file `docs/guide.md`")
+	);
+	assert!(!by_id("ios").run);
+	assert!(by_id("ios").reason.contains("default skip, rigor balanced"));
+
+	// PR label `ci:rigor:pedantic` raises `unit` to pedantic as well, so it runs on `docs/guide.md`.
+	let out_label = run_mc(
+		repo.path(),
+		&[
+			"ci",
+			"decide",
+			"--branch",
+			"feat/docs",
+			"--label",
+			"ci:rigor:pedantic",
+			"--changed-files",
+			"docs/guide.md",
+			"--format",
+			"json",
+		],
+	)
+	.unwrap();
+	let label_report: CiDecideReport = serde_json::from_str(&out_label).unwrap();
+	let unit_labeled = label_report
+		.jobs
+		.iter()
+		.find(|job| job.job == "unit")
+		.unwrap();
+	assert!(unit_labeled.run);
+	assert!(unit_labeled.reason.contains("default run, rigor pedantic"));
+
+	// On `main`, `ios` (default skip, balanced) is raised to `strict`; with model off and G=run (`crates/app/src/lib.rs`),
+	// rule 5 (`D=skip, R=strict, M=none, G=run`) runs `ios`.
+	let out_main = run_mc(
+		repo.path(),
+		&[
+			"ci",
+			"decide",
+			"--branch",
+			"main",
+			"--changed-files",
+			"crates/app/src/lib.rs",
+			"--format",
+			"json",
+		],
+	)
+	.unwrap();
+	let main_report: CiDecideReport = serde_json::from_str(&out_main).unwrap();
+	let ios_main = main_report
+		.jobs
+		.iter()
+		.find(|job| job.job == "ios")
+		.unwrap();
+	assert!(ios_main.run);
+	assert!(ios_main.reason.contains("default skip, rigor strict"));
+	assert!(ios_main.reason.contains("graph: run"));
+}
+
+#[test]
+fn ci_decide_account_model_provider_failure_and_run_all_rule_one_outputs() {
+	let repo = tempdir().unwrap();
+
+	init_git_repo_with_origin(repo.path(), "https://github.com/acme/account-repo.git");
+	write_ci_workspace(
+		repo.path(),
+		r#"
+[ci]
+model = "account"
+
+[ci.jobs.unit]
+packages = ["app"]
+
+[ci.jobs.ios]
+default = "skip"
+rigor = "balanced"
+packages = ["app"]
+"#,
+	);
+
+	// `model = "account"` is treated as model unavailable (M=none) with the exact reserved reason.
+	let out = run_mc(
+		repo.path(),
+		&[
+			"ci",
+			"decide",
+			"--branch",
+			"feat/x",
+			"--changed-files",
+			"crates/app/src/lib.rs",
+			"--format",
+			"json",
+		],
+	)
+	.unwrap();
+	let report: CiDecideReport = serde_json::from_str(&out).unwrap();
+	let unit = report.jobs.iter().find(|job| job.job == "unit").unwrap();
+	let ios = report.jobs.iter().find(|job| job.job == "ios").unwrap();
+
+	assert!(unit.run);
+	assert!(
+		unit.reason
+			.contains(decide::ACCOUNT_MODEL_UNAVAILABLE_REASON)
+	);
+	assert!(!ios.run, "D=skip, R=balanced, M=none must stay skipped");
+	assert!(
+		ios.reason
+			.contains(decide::ACCOUNT_MODEL_UNAVAILABLE_REASON)
+	);
+
+	// Rule 1 (`--unconditional`) runs even D=skip jobs and emits `run-all=true`.
+	let gh_out = run_mc(
+		repo.path(),
+		&[
+			"ci",
+			"decide",
+			"--unconditional",
+			"--changed-files",
+			"docs/guide.md",
+			"--format",
+			"github-outputs",
+		],
+	)
+	.unwrap();
+	assert!(gh_out.contains("decisions={\"ios\":true,\"unit\":true}"));
+	assert!(gh_out.contains("run-all=true"));
+
+	// Without rule 1, `run-all` is `false` even when every job runs.
+	let gh_normal = run_mc(
+		repo.path(),
+		&[
+			"ci",
+			"decide",
+			"--job",
+			"unit",
+			"--changed-files",
+			"crates/app/src/lib.rs",
+			"--format",
+			"github-outputs",
+		],
+	)
+	.unwrap();
+	assert!(gh_normal.contains("decisions={\"unit\":true}"));
+	assert!(gh_normal.contains("run-all=false"));
+}
+
+#[test]
+fn chat_request_body_uses_shared_system_prompt_and_includes_default_and_rigor() {
+	use monochange_config::CiDefault;
+	use monochange_config::CiRigor;
+
+	let prompt_jobs = [provider::PromptJob {
+		id: "ios",
+		default: CiDefault::Skip,
+		rigor: CiRigor::Strict,
+		graph_run: true,
+		graph_reason: "changed files affect root package `ios`",
+	}];
+	let changed = vec!["crates/ios/src/lib.rs".to_string()];
+	let affected = vec!["ios".to_string()];
+	let history = vec!["ios=n".to_string()];
+	let prompt = provider::DecisionPrompt {
+		jobs: &prompt_jobs,
+		changed_files: &changed,
+		affected_packages: &affected,
+		recent_history: &history,
+	};
+
+	let body = provider::chat_request_body("deepseek/deepseek-v4.1-flash", &prompt);
+	let system = body["messages"][0]["content"].as_str().unwrap();
+	let user = body["messages"][1]["content"].as_str().unwrap();
+
+	assert_eq!(system, CI_DECIDE_SYSTEM_PROMPT);
+	assert!(system.contains(
+		"lenient: run only when the change clearly affects what the job tests; prefer skipping"
+	));
+	assert!(system.contains("balanced: run when the change is likely to affect it"));
+	assert!(
+		system.contains("strict: run whenever it could plausibly be affected; when unsure, run")
+	);
+	assert!(system.contains("pedantic: run unless the change certainly cannot affect it"));
+	assert!(system.contains("expensive"));
+	assert!(user.contains(r#""default": String("skip")"#) || user.contains("skip"));
+	assert!(user.contains(r#""rigor": String("strict")"#) || user.contains("strict"));
+}
+
+#[test]
+fn ci_decide_model_table_reads_custom_api_key_env_and_url() {
+	let server = MockServer::start();
+	let mock = server.mock(|when, then| {
+		when.method(POST)
+			.path("/custom-chat")
+			.header("authorization", "Bearer custom-env-secret");
+		then.status(HTTP_OK).json_body(json!({
+			"choices": [{
+				"message": {
+					"content": "{\"ios\":{\"run\":true,\"reason\":\"ios bridge changed\"}}"
+				}
+			}]
+		}));
+	});
+	let repo = tempdir().unwrap();
+	let url = server.url("/custom-chat");
+
+	init_git_repo_with_origin(repo.path(), "https://github.com/acme/model-table.git");
+	write_ci_workspace(
+		repo.path(),
+		&format!(
+			r#"
+[ci]
+default = "run"
+rigor = "balanced"
+
+[ci.model]
+provider = "openrouter"
+name = "deepseek/deepseek-v4.1-flash"
+api_key_env = "TEST_CI_CUSTOM_OR_KEY"
+url = "{url}"
+
+[ci.jobs.ios]
+default = "skip"
+rigor = "strict"
+packages = ["app"]
+"#
+		),
+	);
+
+	let output = temp_env::with_var("TEST_CI_CUSTOM_OR_KEY", Some("custom-env-secret"), || {
+		run_mc(
+			repo.path(),
+			&[
+				"ci",
+				"decide",
+				"--branch",
+				"feat/ios",
+				"--changed-files",
+				"crates/app/src/lib.rs",
+				"--format",
+				"json",
+			],
+		)
+		.unwrap()
+	});
+
+	mock.assert();
+	let report: CiDecideReport = serde_json::from_str(&output).unwrap();
+	assert_eq!(report.provider, "openrouter");
+	assert_eq!(report.model, "deepseek/deepseek-v4.1-flash");
+	assert!(report.jobs[0].run);
+	assert!(report.jobs[0].reason.starts_with(
+		"default skip, rigor strict: model said run (ios bridge changed); graph: run ("
+	));
+}
+
+#[test]
+fn ci_check_validates_default_run_and_default_skip_workflow_expressions() {
+	let repo = gatekeeper_fixture();
+
+	support::init_git_repo_with_origin(repo.path(), "https://github.com/acme/check-defaults.git");
+	run_git(repo.path(), &["add", "."]);
+
+	fs::write(
+		repo.path().join("monochange.toml"),
+		r#"
+[ci]
+default = "run"
+
+[ci.jobs.test-windows]
+packages = ["leptoskit_windows"]
+
+[ci.jobs.lint]
+default = "skip"
+always = true
+
+[ci.jobs.ios]
+default = "skip"
+packages = ["facade"]
+"#,
+	)
+	.unwrap();
+	fs::create_dir_all(repo.path().join(".github/workflows")).unwrap();
+
+	// Valid expressions for both defaults (`always = true` uses the D=run form even if default = skip).
+	fs::write(
+		repo.path().join(".github/workflows/valid.yml"),
+		r"jobs:
+  gate:
+    outputs:
+      decisions: ${{ steps.gate.outputs.decisions }}
+      run-all: ${{ steps.gate.outputs.run-all }}
+  test-windows:
+    needs: gate
+    if: !cancelled() && (needs.gate.result != 'success' || needs.gate.outputs.run-all == 'true' || fromJSON(needs.gate.outputs.decisions)['test-windows'])
+  lint:
+    needs: gate
+    if: !cancelled() && (needs.gate.result != 'success' || needs.gate.outputs.run-all == 'true' || fromJSON(needs.gate.outputs.decisions)['lint'])
+  ios:
+    needs: gate
+    if: !cancelled() && needs.gate.result == 'success' && fromJSON(needs.gate.outputs.decisions)['ios']
+",
+	)
+	.unwrap();
+
+	let ok = run_mc(
+		repo.path(),
+		&["ci", "check", "--workflow", ".github/workflows/valid.yml"],
+	)
+	.unwrap();
+	assert!(ok.contains("ci configuration valid: 3 job(s) checked"));
+
+	// Swapped / invalid expressions must be rejected and print the exact expected expressions.
+	fs::write(
+		repo.path().join(".github/workflows/invalid.yml"),
+		r"jobs:
+  gate:
+    outputs:
+      decisions: ${{ steps.gate.outputs.decisions }}
+      run-all: ${{ steps.gate.outputs.run-all }}
+  test-windows:
+    needs: gate
+    if: !cancelled() && needs.gate.result == 'success' && fromJSON(needs.gate.outputs.decisions)['test-windows']
+  lint:
+    needs: gate
+    if: !cancelled() && needs.gate.result == 'success' && fromJSON(needs.gate.outputs.decisions)['lint']
+  ios:
+    needs: gate
+    if: !cancelled() && (needs.gate.result != 'success' || needs.gate.outputs.run-all == 'true' || fromJSON(needs.gate.outputs.decisions)['ios'])
+",
+	)
+	.unwrap();
+
+	let error = run_mc(
+		repo.path(),
+		&["ci", "check", "--workflow", ".github/workflows/invalid.yml"],
+	)
+	.unwrap_err()
+	.to_string();
+
+	assert!(
+		error.contains(
+			"!cancelled() && (needs.gate.result != 'success' || needs.gate.outputs.run-all == 'true' || fromJSON(needs.gate.outputs.decisions)['test-windows'])"
+		),
+		"missing expected expression for D=run job: {error}"
+	);
+	assert!(
+		error.contains(
+			"!cancelled() && (needs.gate.result != 'success' || needs.gate.outputs.run-all == 'true' || fromJSON(needs.gate.outputs.decisions)['lint'])"
+		),
+		"missing expected expression for always=true job: {error}"
+	);
+	assert!(
+		error.contains(
+			"!cancelled() && needs.gate.result == 'success' && fromJSON(needs.gate.outputs.decisions)['ios']"
+		),
+		"missing expected expression for D=skip job: {error}"
+	);
 }

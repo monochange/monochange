@@ -14,11 +14,27 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 
+use monochange_config::CiDefault;
+use monochange_config::CiRigor;
 use reqwest::Client;
 use serde_json::Value;
 use serde_json::json;
 
 use super::CiDecisionProvider;
+
+/// System prompt shared by external chat decision providers and evaluation harnesses.
+pub const CI_DECIDE_SYSTEM_PROMPT: &str = "\
+You are monochange's CI gatekeeper. For each listed job decide whether it must run.
+
+Each job has a `rigor` level:
+- lenient: run only when the change clearly affects what the job tests; prefer skipping
+- balanced: run when the change is likely to affect it
+- strict: run whenever it could plausibly be affected; when unsure, run
+- pedantic: run unless the change certainly cannot affect it
+
+Each job also has a `default` (`run` or `skip`). Jobs with `default` set to `skip` are expensive and run only if you say `\"run\": true`.
+
+Respond strictly with a JSON object mapping each job id to {\"run\": true|false, \"reason\": \"...\"} and no other text.";
 
 /// Connection timeout for provider requests.
 const HTTP_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
@@ -150,6 +166,10 @@ pub(super) fn default_model_for(provider: CiDecisionProvider) -> Option<&'static
 pub(super) struct PromptJob<'a> {
 	/// GitHub job id being decided.
 	pub(super) id: &'a str,
+	/// Job's effective default (`run` or `skip`).
+	pub(super) default: CiDefault,
+	/// Job's effective rigor (`lenient`, `balanced`, `strict`, or `pedantic`).
+	pub(super) rigor: CiRigor,
 	/// The deterministic graph verdict for this job.
 	pub(super) graph_run: bool,
 	/// Why the graph returned its verdict.
@@ -169,6 +189,7 @@ pub(super) struct ProviderOverrides<'a> {
 	pub(super) model: Option<&'a str>,
 	pub(super) api_url: Option<&'a str>,
 	pub(super) api_key: Option<&'a str>,
+	pub(super) api_key_env: Option<&'a str>,
 	pub(super) account_id: Option<&'a str>,
 }
 
@@ -232,6 +253,8 @@ async fn send_jev_request(
 	let mut request = client.post(url).json(&json!({
 		"jobs": prompt.jobs.iter().map(|job| json!({
 			"job": job.id,
+			"default": job.default.as_str(),
+			"rigor": job.rigor.as_str(),
 			"graph": if job.graph_run { "y" } else { "n" },
 			"reason": job.graph_reason,
 		})).collect::<Vec<_>>(),
@@ -286,13 +309,15 @@ async fn send_chat_completion(
 }
 
 /// Build the chat-completions request body covering every job.
-fn chat_request_body(model: &str, prompt: &DecisionPrompt<'_>) -> Value {
+pub(super) fn chat_request_body(model: &str, prompt: &DecisionPrompt<'_>) -> Value {
 	let jobs = prompt
 		.jobs
 		.iter()
 		.map(|job| {
 			json!({
 				"job": job.id,
+				"default": job.default.as_str(),
+				"rigor": job.rigor.as_str(),
 				"graph": if job.graph_run { "y" } else { "n" },
 				"reason": job.graph_reason,
 			})
@@ -305,7 +330,7 @@ fn chat_request_body(model: &str, prompt: &DecisionPrompt<'_>) -> Value {
 		"messages": [
 			{
 				"role": "system",
-				"content": "You are monochange's CI gatekeeper. For each listed job decide whether it must run. Respond strictly with a JSON object mapping each job id to {\"run\": true|false, \"reason\": \"...\"} and no other text."
+				"content": CI_DECIDE_SYSTEM_PROMPT
 			},
 			{
 				"role": "user",
@@ -379,17 +404,22 @@ pub(super) fn resolve_provider_url(
 	}
 }
 
-/// Resolve the API key for a provider from its preset.
+/// Resolve the API key for a provider from CLI overrides, `[ci.model].api_key_env`, or its preset.
 fn resolve_api_key(
 	provider: CiDecisionProvider,
 	overrides: &ProviderOverrides<'_>,
 ) -> Option<String> {
 	let preset = preset_for(provider)?;
 
-	overrides
-		.api_key
-		.map(ToString::to_string)
-		.or_else(|| first_env_var(preset.api_key_env))
+	if let Some(key) = overrides.api_key {
+		return Some(key.to_string());
+	}
+
+	if let Some(env_name) = overrides.api_key_env {
+		return env_var(env_name).filter(|value| !value.trim().is_empty());
+	}
+
+	first_env_var(preset.api_key_env)
 }
 
 /// Resolve endpoint settings for a chat-completions provider.
@@ -405,10 +435,11 @@ pub(super) fn resolve_chat_endpoint(
 		Some(key) => key,
 		None if !preset.requires_api_key => String::new(),
 		None => {
-			return Err(format!(
-				"missing {} or --api-key",
-				preset.api_key_env.first().map_or("an API key", |name| name)
-			));
+			let expected_env = overrides
+				.api_key_env
+				.or_else(|| preset.api_key_env.first().copied())
+				.unwrap_or("an API key");
+			return Err(format!("missing {expected_env} or --api-key"));
 		}
 	};
 
