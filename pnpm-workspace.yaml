@@ -4,3 +4,8 @@ linkWorkspacePackages: true
 preferWorkspacePackages: true
 allowBuilds:
   "esbuild@0.28.2": true
+# Force the transitive vitest copy off vulnerable Vite 8.0.x.
+# GHSA-p4f5-76q4-ffq7 / CVE-2026-140097 has no 8.0 patch; 8.1.7 is the
+# first fixed 8.x release and stays inside vitest's ^8.0.0 peer range.
+overrides:
+  vite: "8.1.7"
