@@ -3,8 +3,8 @@
 	"title": "Build script added to ui crate",
 	"stratum": "shared-crate-cfg-build",
 	"category": "build-script",
-	"prTitle": "build(ui): add build.rs to emit theme version cfg",
-	"prBody": "Adds crates/ui/build.rs and registers build = \"build.rs\" in crates/ui/Cargo.toml.",
+	"prTitle": "build(ui): add build.rs with rerun-if-changed directive",
+	"prBody": "Adds crates/ui/build.rs emitting cargo:rerun-if-changed=build.rs and wires build = \"build.rs\" in crates/ui/Cargo.toml.",
 	"changedFiles": [
 		"crates/ui/build.rs",
 		"crates/ui/Cargo.toml"

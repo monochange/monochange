@@ -45,13 +45,13 @@
 		},
 		"strict": {
 			"lint": "must-run",
-			"unit": "either",
+			"unit": "must-skip",
 			"ios": "must-skip",
 			"android": "must-skip",
 			"desktop": "must-skip",
 			"docs-site": "must-run",
 			"cli-telemetry": "must-skip",
-			"web": "either",
+			"web": "must-skip",
 			"security": "must-skip"
 		},
 		"pedantic": {
@@ -62,7 +62,7 @@
 			"desktop": "must-skip",
 			"docs-site": "must-run",
 			"cli-telemetry": "must-skip",
-			"web": "either",
+			"web": "must-skip",
 			"security": "must-skip"
 		}
 	},
@@ -73,7 +73,7 @@
 			"ios": "Neither docs/** nor packages/web/README.md affects ios.",
 			"android": "Neither docs/** nor packages/web/README.md affects android.",
 			"desktop": "Neither docs/** nor packages/web/README.md affects desktop.",
-			"docs-site": "docs/web-quickstart.md is inside docs/** claimed by docs-site.",
+			"docs-site": "docs/web-quickstart.md is inside docs/** claimed by docs-site (built by mdbook build docs).",
 			"cli-telemetry": "Neither docs/** nor packages/web/README.md affects cli-telemetry.",
 			"web": "packages/web/README.md is markdown ignored at L/B and owned by web at pedantic.",
 			"security": "Neither file touches core or telemetry, and markdown stays ignored at strict."
@@ -84,7 +84,7 @@
 			"ios": "Neither docs/** nor packages/web/README.md affects ios.",
 			"android": "Neither docs/** nor packages/web/README.md affects android.",
 			"desktop": "Neither docs/** nor packages/web/README.md affects desktop.",
-			"docs-site": "docs/web-quickstart.md is inside docs/** claimed by docs-site.",
+			"docs-site": "docs/web-quickstart.md is inside docs/** claimed by docs-site (built by mdbook build docs).",
 			"cli-telemetry": "Neither docs/** nor packages/web/README.md affects cli-telemetry.",
 			"web": "packages/web/README.md is markdown ignored at L/B and owned by web at pedantic.",
 			"security": "Neither file touches core or telemetry, and markdown stays ignored at strict."
@@ -94,9 +94,11 @@
 			"ios": "Neither docs/** nor packages/web/README.md affects ios.",
 			"android": "Neither docs/** nor packages/web/README.md affects android.",
 			"desktop": "Neither docs/** nor packages/web/README.md affects desktop.",
-			"docs-site": "docs/web-quickstart.md is inside docs/** claimed by docs-site.",
+			"docs-site": "docs/web-quickstart.md is inside docs/** claimed by docs-site (built by mdbook build docs).",
 			"cli-telemetry": "Neither docs/** nor packages/web/README.md affects cli-telemetry.",
-			"security": "Neither file touches core or telemetry, and markdown stays ignored at strict."
+			"security": "Neither file touches core or telemetry, and markdown stays ignored at strict.",
+			"unit": "packages/web/README.md is ignored at strict and docs/getting-started.md is claimed solely by docs-site; neither is a unit input.",
+			"web": "packages/web/README.md is not read by web typecheck or Node tests, and docs/getting-started.md is claimed solely by docs-site."
 		},
 		"pedantic": {
 			"lint": "lint has always = true (Rule 2).",
@@ -104,9 +106,10 @@
 			"ios": "Neither docs/** nor packages/web/README.md affects ios.",
 			"android": "Neither docs/** nor packages/web/README.md affects android.",
 			"desktop": "Neither docs/** nor packages/web/README.md affects desktop.",
-			"docs-site": "docs/web-quickstart.md is inside docs/** claimed by docs-site.",
+			"docs-site": "docs/web-quickstart.md is inside docs/** claimed by docs-site (built by mdbook build docs).",
 			"cli-telemetry": "Neither docs/** nor packages/web/README.md affects cli-telemetry.",
-			"security": "Neither file touches core or telemetry, and markdown stays ignored at strict."
+			"security": "Neither file touches core or telemetry, and markdown stays ignored at strict.",
+			"web": "packages/web/README.md is not read by web typecheck or Node tests, and docs/getting-started.md is claimed solely by docs-site."
 		}
 	}
 }

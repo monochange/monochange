@@ -16,7 +16,7 @@
 		},
 		{
 			"file": "packages/web/tsconfig.json",
-			"diff": "@@ -1,6 +1,7 @@\n {\n \t\"compilerOptions\": {\n \t\t\"strict\": true,\n+\t\t\"exactOptionalPropertyTypes\": true,\n \t\t\"target\": \"ES2022\"\n \t}\n }"
+			"diff": "@@ -1,12 +1,13 @@\n {\n \t\"compilerOptions\": {\n \t\t\"strict\": true,\n+\t\t\"exactOptionalPropertyTypes\": true,\n \t\t\"target\": \"ES2022\",\n \t\t\"module\": \"NodeNext\",\n \t\t\"moduleResolution\": \"NodeNext\",\n \t\t\"resolveJsonModule\": true,\n \t\t\"allowImportingTsExtensions\": true,\n \t\t\"noEmit\": true,\n \t\t\"skipLibCheck\": true\n \t}\n }"
 		}
 	],
 	"notes": "web runs pnpm --dir packages/web typecheck (tsc --noEmit) in ci.yml, whereas unit runs only pnpm --dir packages/web test; thus web is must-run all 4 and unit is either at L/B and forced must-run at S/P.",

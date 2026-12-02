@@ -115,11 +115,11 @@
 		"lenient": {
 			"lint": "must-run",
 			"unit": "must-run",
-			"ios": "either",
-			"android": "either",
-			"desktop": "either",
+			"ios": "must-run",
+			"android": "must-run",
+			"desktop": "must-run",
 			"docs-site": "must-skip",
-			"cli-telemetry": "either",
+			"cli-telemetry": "must-run",
 			"web": "must-skip",
 			"security": "must-run"
 		},
@@ -163,7 +163,11 @@
 			"unit": "A rustc toolchain bump affects compiling and testing every Rust crate in unit.",
 			"docs-site": "docs-site builds markdown docs and does not invoke rustc (and Rule 1 paths are excluded from would_run_graph at every rigor).",
 			"web": "web is a pure npm/TypeScript package and does not invoke rustc (and Rule 1 paths are excluded from would_run_graph at every rigor).",
-			"security": "security builds Rust crates core and telemetry under strict rigor."
+			"security": "security builds Rust crates core and telemetry under strict rigor.",
+			"ios": "A rust-toolchain.toml compiler upgrade directly affects every Rust build target even at lenient rigor.",
+			"android": "A rust-toolchain.toml compiler upgrade directly affects every Rust build target even at lenient rigor.",
+			"desktop": "A rust-toolchain.toml compiler upgrade directly affects every Rust build target even at lenient rigor.",
+			"cli-telemetry": "A rust-toolchain.toml compiler upgrade directly affects every Rust build target even at lenient rigor."
 		},
 		"balanced": {
 			"lint": "lint has always = true (Rule 2).",

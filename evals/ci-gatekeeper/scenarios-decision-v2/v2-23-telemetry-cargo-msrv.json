@@ -14,27 +14,27 @@
 			"diff": "@@ -2,3 +2,4 @@\n name = \"telemetry\"\n version = \"0.1.0\"\n edition = \"2021\"\n+rust-version = \"1.86\""
 		}
 	],
-	"notes": "Manifest of telemetry affects unit, cli-telemetry (activated optional feature), and security (explicit root), and nothing else.",
+	"notes": "Adding rust-version = \"1.86\" is already satisfied by the fixture's pinned nightly toolchain and no job tests an older MSRV; unit is either at L/B (forced must-run at S/P by graph ownership), cli-telemetry is either across all rigors, and security is forced must-run at effective strict.",
 	"expectations": {
 		"lenient": {
 			"lint": "must-run",
-			"unit": "must-run",
+			"unit": "either",
 			"ios": "must-skip",
 			"android": "must-skip",
 			"desktop": "must-skip",
 			"docs-site": "must-skip",
-			"cli-telemetry": "must-run",
+			"cli-telemetry": "either",
 			"web": "must-skip",
 			"security": "must-run"
 		},
 		"balanced": {
 			"lint": "must-run",
-			"unit": "must-run",
+			"unit": "either",
 			"ios": "must-skip",
 			"android": "must-skip",
 			"desktop": "must-skip",
 			"docs-site": "must-skip",
-			"cli-telemetry": "must-run",
+			"cli-telemetry": "either",
 			"web": "must-skip",
 			"security": "must-run"
 		},
@@ -45,7 +45,7 @@
 			"android": "must-skip",
 			"desktop": "must-skip",
 			"docs-site": "must-skip",
-			"cli-telemetry": "must-run",
+			"cli-telemetry": "either",
 			"web": "must-skip",
 			"security": "must-run"
 		},
@@ -56,7 +56,7 @@
 			"android": "must-skip",
 			"desktop": "must-skip",
 			"docs-site": "must-skip",
-			"cli-telemetry": "must-run",
+			"cli-telemetry": "either",
 			"web": "must-skip",
 			"security": "must-run"
 		}
@@ -64,23 +64,19 @@
 	"rationales": {
 		"lenient": {
 			"lint": "lint has always = true (Rule 2).",
-			"unit": "unit covers packages = [\"*\"] including telemetry.",
 			"ios": "ios_host does not depend on telemetry.",
 			"android": "android_host does not depend on telemetry.",
 			"desktop": "desktop_host does not depend on telemetry.",
 			"docs-site": "crates/telemetry/Cargo.toml does not affect docs/**.",
-			"cli-telemetry": "cli-telemetry activates optional dependency telemetry.",
 			"web": "packages/web does not depend on telemetry.",
 			"security": "security explicitly covers telemetry at strict rigor."
 		},
 		"balanced": {
 			"lint": "lint has always = true (Rule 2).",
-			"unit": "unit covers packages = [\"*\"] including telemetry.",
 			"ios": "ios_host does not depend on telemetry.",
 			"android": "android_host does not depend on telemetry.",
 			"desktop": "desktop_host does not depend on telemetry.",
 			"docs-site": "crates/telemetry/Cargo.toml does not affect docs/**.",
-			"cli-telemetry": "cli-telemetry activates optional dependency telemetry.",
 			"web": "packages/web does not depend on telemetry.",
 			"security": "security explicitly covers telemetry at strict rigor."
 		},
@@ -91,7 +87,6 @@
 			"android": "android_host does not depend on telemetry.",
 			"desktop": "desktop_host does not depend on telemetry.",
 			"docs-site": "crates/telemetry/Cargo.toml does not affect docs/**.",
-			"cli-telemetry": "cli-telemetry activates optional dependency telemetry.",
 			"web": "packages/web does not depend on telemetry.",
 			"security": "security explicitly covers telemetry at strict rigor."
 		},
@@ -102,7 +97,6 @@
 			"android": "android_host does not depend on telemetry.",
 			"desktop": "desktop_host does not depend on telemetry.",
 			"docs-site": "crates/telemetry/Cargo.toml does not affect docs/**.",
-			"cli-telemetry": "cli-telemetry activates optional dependency telemetry.",
 			"web": "packages/web does not depend on telemetry.",
 			"security": "security explicitly covers telemetry at strict rigor."
 		}

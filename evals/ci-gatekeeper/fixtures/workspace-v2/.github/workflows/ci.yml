@@ -16,11 +16,11 @@ jobs:
   ios:
     runs-on: macos-latest
     steps:
-      - run: cargo check -p ios_host && xcodebuild -project apple/App.xcodeproj test
+      - run: cargo check -p ios_host
   android:
     runs-on: ubuntu-latest
     steps:
-      - run: cargo check -p android_host && ./android/gradlew test
+      - run: cargo check -p android_host
   desktop:
     runs-on: macos-latest
     steps:
@@ -28,7 +28,7 @@ jobs:
   docs-site:
     runs-on: ubuntu-latest
     steps:
-      - run: echo build-docs-site docs/
+      - run: mdbook build docs
   cli-telemetry:
     runs-on: ubuntu-latest
     steps:

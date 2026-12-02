@@ -3,8 +3,8 @@
 	"title": "Package-owned Spanish locale JSON imported by web",
 	"stratum": "platform-native-assets-i18n",
 	"category": "i18n",
-	"prTitle": "feat(web): update Spanish greeting copy in packages/web/src/locales/es.json",
-	"prBody": "Updates packages/web/src/locales/es.json, which is imported directly by packages/web/src/index.ts and exercised by packages/web/tests/app_tests.ts.",
+	"prTitle": "feat(web): add welcome key to bundled Spanish locale packages/web/src/locales/es.json",
+	"prBody": "Adds a welcome entry to packages/web/src/locales/es.json alongside greeting; es.json is statically imported by packages/web/src/index.ts and loaded by web's typecheck and Node tests.",
 	"changedFiles": [
 		"packages/web/src/locales/es.json"
 	],
@@ -14,7 +14,7 @@
 			"diff": "@@ -1,3 +1,4 @@\n {\n-\t\"greeting\": \"Hola\"\n+\t\"greeting\": \"Hola\",\n+\t\"welcome\": \"Bienvenido\"\n }"
 		}
 	],
-	"notes": "Unlike unowned root locales/, packages/web/src/locales/es.json is owned by npm package web, imported by packages/web/src/index.ts, and exercised by both web and unit tests in ci.yml.",
+	"notes": "Unlike unowned root locales/, packages/web/src/locales/es.json is statically imported by packages/web/src/index.ts (where app_tests.ts reads greeting), so JSON parsing and typechecking execute in both web and unit jobs.",
 	"expectations": {
 		"lenient": {
 			"lint": "must-run",

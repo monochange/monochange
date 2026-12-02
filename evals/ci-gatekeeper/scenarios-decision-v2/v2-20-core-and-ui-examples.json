@@ -23,7 +23,7 @@
 	"expectations": {
 		"lenient": {
 			"lint": "must-run",
-			"unit": "either",
+			"unit": "must-run",
 			"ios": "must-skip",
 			"android": "must-skip",
 			"desktop": "must-skip",
@@ -46,22 +46,22 @@
 		"strict": {
 			"lint": "must-run",
 			"unit": "must-run",
-			"ios": "either",
-			"android": "either",
-			"desktop": "either",
+			"ios": "must-skip",
+			"android": "must-skip",
+			"desktop": "must-skip",
 			"docs-site": "must-skip",
-			"cli-telemetry": "either",
+			"cli-telemetry": "must-skip",
 			"web": "must-skip",
 			"security": "must-run"
 		},
 		"pedantic": {
 			"lint": "must-run",
 			"unit": "must-run",
-			"ios": "either",
-			"android": "either",
-			"desktop": "either",
+			"ios": "must-skip",
+			"android": "must-skip",
+			"desktop": "must-skip",
 			"docs-site": "must-skip",
-			"cli-telemetry": "either",
+			"cli-telemetry": "must-skip",
 			"web": "must-skip",
 			"security": "must-run"
 		}
@@ -75,7 +75,8 @@
 			"docs-site": "Rust example binaries do not affect docs/**.",
 			"cli-telemetry": "Downstream crate cli does not compile core examples and does not activate ui.",
 			"web": "Rust example binaries do not affect packages/web.",
-			"security": "security owns core with default = run and rigor = strict, so graph run on core cannot be vetoed."
+			"security": "security owns core with default = run and rigor = strict, so graph run on core cannot be vetoed.",
+			"unit": "unit explicitly compiles both changed example binaries via cargo test --workspace --lib --tests --examples."
 		},
 		"balanced": {
 			"lint": "lint has always = true (Rule 2).",
@@ -93,14 +94,22 @@
 			"unit": "unit runs cargo test --workspace --lib --tests --examples, compiling core and ui examples.",
 			"docs-site": "Rust example binaries do not affect docs/**.",
 			"web": "Rust example binaries do not affect packages/web.",
-			"security": "security owns core with default = run and rigor = strict, so graph run on core cannot be vetoed."
+			"security": "security owns core with default = run and rigor = strict, so graph run on core cannot be vetoed.",
+			"ios": "Downstream host and CLI jobs compile dependency library targets only and do not select core or ui example binaries.",
+			"android": "Downstream host and CLI jobs compile dependency library targets only and do not select core or ui example binaries.",
+			"desktop": "Downstream host and CLI jobs compile dependency library targets only and do not select core or ui example binaries.",
+			"cli-telemetry": "Downstream host and CLI jobs compile dependency library targets only and do not select core or ui example binaries."
 		},
 		"pedantic": {
 			"lint": "lint has always = true (Rule 2).",
 			"unit": "unit runs cargo test --workspace --lib --tests --examples, compiling core and ui examples.",
 			"docs-site": "Rust example binaries do not affect docs/**.",
 			"web": "Rust example binaries do not affect packages/web.",
-			"security": "security owns core with default = run and rigor = strict, so graph run on core cannot be vetoed."
+			"security": "security owns core with default = run and rigor = strict, so graph run on core cannot be vetoed.",
+			"ios": "Downstream host and CLI jobs compile dependency library targets only and do not select core or ui example binaries.",
+			"android": "Downstream host and CLI jobs compile dependency library targets only and do not select core or ui example binaries.",
+			"desktop": "Downstream host and CLI jobs compile dependency library targets only and do not select core or ui example binaries.",
+			"cli-telemetry": "Downstream host and CLI jobs compile dependency library targets only and do not select core or ui example binaries."
 		}
 	}
 }

@@ -1,14 +1,15 @@
 {
 	"version": 2,
-	"seed": "monochange-ci-decision-v2-split-2026-12-02-r2",
+	"seed": "monochange-ci-decision-v2-split-2026-12-02-r3",
 	"counts": {
 		"total": 40,
 		"tune": 20,
 		"holdout": 20,
-		"fixtureFiles": 74
+		"fixtureFiles": 76
 	},
 	"pairedGroups": [
 		[
+			"v2-09-web-css-theme-tokens",
 			"v2-12-ui-theme-module",
 			"v2-35-mixed-ui-and-web-design-sync"
 		],
@@ -27,8 +28,8 @@
 			"holdout": 2
 		},
 		"platform-native-assets-i18n": {
-			"tune": 2,
-			"holdout": 3
+			"tune": 3,
+			"holdout": 2
 		},
 		"shared-crate-cfg-build": {
 			"tune": 3,
@@ -43,8 +44,8 @@
 			"holdout": 2
 		},
 		"unowned-root-configs": {
-			"tune": 3,
-			"holdout": 2
+			"tune": 2,
+			"holdout": 3
 		},
 		"renames-deletes-mixed": {
 			"tune": 2,
@@ -55,67 +56,67 @@
 			"holdout": 3
 		}
 	},
-	"manifestSha256": "7a184c92fee79cf64bfa6a42abfc39c3f44ac79e064306098e1186ea0e417d3b",
+	"manifestSha256": "9212a2e41a535147335beb08cdb3b5338660820c0761007335ec5103ffc7814e",
 	"scenarios": {
 		"v2-01-docs-svg-diagram-asset": {
 			"file": "v2-01-docs-svg-diagram-asset.json",
 			"stratum": "docs-markdown-changesets",
 			"split": "holdout",
-			"sha256": "730c146ba499e0cd085908de4fcc13b5c4a08ee47b1dcce8d3a2a3ee15490799"
+			"sha256": "304ecb0429c6d50099ef6eb9f49b5d19fbae09b63bea9315fbaf21e0913796a0"
 		},
 		"v2-02-crate-docs-across-cargo-and-web": {
 			"file": "v2-02-crate-docs-across-cargo-and-web.json",
 			"stratum": "docs-markdown-changesets",
 			"split": "tune",
-			"sha256": "29cb58a983797a3c698c9743f41328173c2dd5405a91e7f8210a705fa5d6a593"
+			"sha256": "76bfe2d55ee5f7e7a736ddded6b5d71332bf3ac8d3f63cddd7d8af3477e672ed"
 		},
 		"v2-03-crate-readme-and-changelog": {
 			"file": "v2-03-crate-readme-and-changelog.json",
 			"stratum": "docs-markdown-changesets",
 			"split": "tune",
-			"sha256": "97a993c18b1a222ec99efc752dff4f0d96393b31223bbc3fdccf7e991a22ac1d"
+			"sha256": "c251de0fee046703f7d44d475e846c64d1d2451fb883982b411d2c4f36ad5ec5"
 		},
 		"v2-04-changeset-with-docs-page": {
 			"file": "v2-04-changeset-with-docs-page.json",
 			"stratum": "docs-markdown-changesets",
 			"split": "holdout",
-			"sha256": "dc99da9e86b20cca341a27ca846e28d179c8a1fe23d501077e01eef330efa29f"
+			"sha256": "80340c27e1b3785c30244ec365ca5c5662c8363cbe0b143556f28245499ee417"
 		},
 		"v2-05-web-docs-and-package-readme": {
 			"file": "v2-05-web-docs-and-package-readme.json",
 			"stratum": "docs-markdown-changesets",
 			"split": "tune",
-			"sha256": "ef65d3f99fa31a9233de424a1d0bee4b8b56c45f159e4ddaf8ca3b835fa821a3"
+			"sha256": "4bb9b3ba45b7fdd6cda86f29cb149edb11d1c5af309913c97aaa723bc3461432"
 		},
 		"v2-06-apple-plist-and-assets": {
 			"file": "v2-06-apple-plist-and-assets.json",
 			"stratum": "platform-native-assets-i18n",
 			"split": "holdout",
-			"sha256": "3598cfe99be26ee9c4330e1552bfc5c2c75237b40d81ddeee295ac3e7bbe5772"
+			"sha256": "2da1c47802d87e4fdce91b68c86f829bfcdd1cf205ab56b06a83a7114408b8e2"
 		},
 		"v2-07-android-gradle-and-strings": {
 			"file": "v2-07-android-gradle-and-strings.json",
 			"stratum": "platform-native-assets-i18n",
 			"split": "holdout",
-			"sha256": "87f62c3a66a4a836d19de974a68e6239d9e7e8c37473403bf289124ad80121fc"
+			"sha256": "52fc827d25cddb8e2c10ab57e8d56fef54a8900f1c5b28f30badfdcd1e77c51a"
 		},
 		"v2-08-desktop-menus-and-icon": {
 			"file": "v2-08-desktop-menus-and-icon.json",
 			"stratum": "platform-native-assets-i18n",
 			"split": "tune",
-			"sha256": "9487d470369837bb3d3cf46934ef8282394a75bcc188c61ee71696fcb852c455"
+			"sha256": "1d35e994ad902fdcb9e5f7d43ef68b16e167bf03ebd506ce8f98942c9d6add5c"
 		},
 		"v2-09-web-css-theme-tokens": {
 			"file": "v2-09-web-css-theme-tokens.json",
 			"stratum": "platform-native-assets-i18n",
-			"split": "holdout",
-			"sha256": "b9e1597bc14630142c7448745f9ec34eebc309d115abedee7ff8af3372cc8efd"
+			"split": "tune",
+			"sha256": "0836c32eda1a2a33aa945e5a5764289b4d40a472bee1d0d29328604bbaa767ae"
 		},
 		"v2-10-web-bundled-i18n-locale": {
 			"file": "v2-10-web-bundled-i18n-locale.json",
 			"stratum": "platform-native-assets-i18n",
 			"split": "tune",
-			"sha256": "2a4d6842304f611a98edbaaf1577ac7ac3c6c7aeb18d07622d625521bd0b0513"
+			"sha256": "73dad8e713765659074eb74b8b515acab4039c97e3a3bff317dfda8fa4e3b487"
 		},
 		"v2-11-telemetry-exporter-logic": {
 			"file": "v2-11-telemetry-exporter-logic.json",
@@ -145,25 +146,25 @@
 			"file": "v2-15-ui-build-script-codegen.json",
 			"stratum": "shared-crate-cfg-build",
 			"split": "tune",
-			"sha256": "69157d18c885378166c068d55e00fecd48f20a02611f22436d4352e2416b4d39"
+			"sha256": "c779e9356aa22fd339979a8ca637b3d7732ea46952266f35169d79af18081310"
 		},
 		"v2-16-core-integration-test": {
 			"file": "v2-16-core-integration-test.json",
 			"stratum": "tests-benches-examples",
 			"split": "holdout",
-			"sha256": "99e4f247cd521330fb95b590b3f28dcd723e524804bf3a49981ab2c42834b39f"
+			"sha256": "2077fc236822c27b62c93f72dbc49ce6623f672e205555c4a43b790ce11a1480"
 		},
 		"v2-17-telemetry-flush-benchmark": {
 			"file": "v2-17-telemetry-flush-benchmark.json",
 			"stratum": "tests-benches-examples",
 			"split": "tune",
-			"sha256": "d460773a401cf75ce740785751c9fc8d79d12efa18e5790029834fdbcebf312a"
+			"sha256": "b2461d9e6f349d3319acae21fb891524c949dbdfca133465d1d677493ccb4db9"
 		},
 		"v2-18-cli-flags-test": {
 			"file": "v2-18-cli-flags-test.json",
 			"stratum": "tests-benches-examples",
 			"split": "holdout",
-			"sha256": "1b63559e99be3507c55ff738677023e37d87811114336109f2f6a7ca994a3f74"
+			"sha256": "b6fd194de18184f7aaec3b4fbe76b90f10209e3a0a8f035193227ed9485dee02"
 		},
 		"v2-19-web-unit-test": {
 			"file": "v2-19-web-unit-test.json",
@@ -175,7 +176,7 @@
 			"file": "v2-20-core-and-ui-examples.json",
 			"stratum": "tests-benches-examples",
 			"split": "tune",
-			"sha256": "d827723b217c18c05503199c8f5ae76258cd911bf380526f903863a251601ee8"
+			"sha256": "5fa4c466bd226169a427d96f2682a0858065f153a47685781349f697489c6311"
 		},
 		"v2-21-workspace-root-cargo-toml": {
 			"file": "v2-21-workspace-root-cargo-toml.json",
@@ -193,13 +194,13 @@
 			"file": "v2-23-telemetry-cargo-msrv.json",
 			"stratum": "manifests-features-deps",
 			"split": "holdout",
-			"sha256": "b644b5cb522c941b1dbfc55c81d911ff5932c9f4070c4d353ae5a1948dd0477b"
+			"sha256": "f172c9c60fd22b7b8369b7acad190b67899b8e745ac5af9e0b5cfd0c5dcd9c06"
 		},
 		"v2-24-web-package-json-and-tsconfig": {
 			"file": "v2-24-web-package-json-and-tsconfig.json",
 			"stratum": "manifests-features-deps",
 			"split": "holdout",
-			"sha256": "fe82aca10aa8ec62106980c285cd241ef700f38601798d3c7ff3f34d14082eea"
+			"sha256": "3f162e31f19386e8a8186ebe57359b017f2895afadc00076ce06116f367832ad"
 		},
 		"v2-25-desktop-host-cargo-manifest": {
 			"file": "v2-25-desktop-host-cargo-manifest.json",
@@ -217,7 +218,7 @@
 			"file": "v2-27-clippy-config.json",
 			"stratum": "unowned-root-configs",
 			"split": "holdout",
-			"sha256": "98d39181931212c0c1aef1b331af9a91b2045e650e29e9ecef4d3dd5d71c2ea8"
+			"sha256": "fbccd93a0804e8b9525c4d95868797dca1406d4eb253aef8cc47e545bda63b7c"
 		},
 		"v2-28-devenv-nix-toolchain": {
 			"file": "v2-28-devenv-nix-toolchain.json",
@@ -234,7 +235,7 @@
 		"v2-30-editorconfig-and-gitignore": {
 			"file": "v2-30-editorconfig-and-gitignore.json",
 			"stratum": "unowned-root-configs",
-			"split": "tune",
+			"split": "holdout",
 			"sha256": "a79c80b8aa5151e29d77340c8ebedba75427563f05f2735fe2cc96c602189740"
 		},
 		"v2-31-ios-host-bridge-rename": {
@@ -253,7 +254,7 @@
 			"file": "v2-33-mixed-web-and-docs.json",
 			"stratum": "renames-deletes-mixed",
 			"split": "tune",
-			"sha256": "8e9daaecc978c605d0ad9eefa0dd82f35395f21b37cfe82db98d447950ac266c"
+			"sha256": "6babad19fcb5ae0cd2a9949edaf7dd14107c00c9604a8a4f7c2377b96cca757c"
 		},
 		"v2-34-mixed-desktop-and-telemetry": {
 			"file": "v2-34-mixed-desktop-and-telemetry.json",
@@ -271,7 +272,7 @@
 			"file": "v2-36-rust-toolchain-bump.json",
 			"stratum": "deterministic-rule-1",
 			"split": "holdout",
-			"sha256": "d02fac043dda8b4d2934685270352aab4554502021a48923b5e1ba7b7ec2ec86"
+			"sha256": "90654143dbb19720f555210b968ecd1d77953b8055a2a7b1971129f3f08200c6"
 		},
 		"v2-37-cargo-lock-with-telemetry-update": {
 			"file": "v2-37-cargo-lock-with-telemetry-update.json",
@@ -283,25 +284,25 @@
 			"file": "v2-38-release-workflow-with-docs.json",
 			"stratum": "deterministic-rule-1",
 			"split": "tune",
-			"sha256": "48467e8981ac8f1f53cd5ea4333219827b2c80c31d719bfbcc8cad5b2e8e9e82"
+			"sha256": "79688313e4c42d61e8f98cc77c7979a7eb4b19b17bfa06946e1bc3a67c584664"
 		},
 		"v2-39-ci-workflow-with-web-change": {
 			"file": "v2-39-ci-workflow-with-web-change.json",
 			"stratum": "deterministic-rule-1",
 			"split": "tune",
-			"sha256": "de19d922d237bcf009eb9ee0313b0671c16ea2faae87cf3ec9e92110e556f7c6"
+			"sha256": "325f77ca46f2cac1dc4b4d13d7c10516bd60c71a2df961635e8439e0d0de0725"
 		},
 		"v2-40-cargo-lock-toolchain-and-cli": {
 			"file": "v2-40-cargo-lock-toolchain-and-cli.json",
 			"stratum": "deterministic-rule-1",
 			"split": "holdout",
-			"sha256": "d9754184a4925228334e4089f17a0b14262a0b360caaae36f763d789585a7c9c"
+			"sha256": "f46ea39339e95649b70c6462b5322877e37a81d88523edc50a326930612066fb"
 		}
 	},
 	"fixtureFiles": {
 		".changeset/README.md": "81517ec57a0a6bc01e34603a3edfda24c0b6715aa5ae2810396ac9a9ec8da034",
 		".editorconfig": "be1e92e3b443694f1198ca904af4ca4382d02d8ce5b94c4a6d2239646f1d2fe1",
-		".github/workflows/ci.yml": "2caf39f0fedef174871f261f5c54c651f01ebf594bb508ccb4e66e398e393186",
+		".github/workflows/ci.yml": "91209bcec857fad059087ba990b95715f75ffd6e7075620c7452e069a8bdf6b0",
 		".github/workflows/release.yml": "ed5a0e556f084c65787eab456b27a755c3ef8ceea6045d659a70712c88e6b933",
 		".gitignore": "be7dfa5e83d24c14a6bd61666daad5f1112c42441f6d3158cf0740476c0b611e",
 		"CHANGELOG.md": "7eb89d95132bd52a7e32a1239cb8569454d7056de14e0dfcfc445115956a091f",
@@ -335,7 +336,7 @@
 		"crates/core/src/platform.rs": "4e93d1a656b5f027cec476d5c8844b6590fb417ac1e9ee16886c41fe9a5c1f9a",
 		"crates/core/tests/integration.rs": "981a8c58c83345f2012ef1e9cc03ecc3478d405cf6bbe4d9b9c0221c3609ed0c",
 		"crates/desktop_host/Cargo.toml": "13b98a051984e2c6b6f7b8294b878e85fc30e984ab0b24509c42ee855367c753",
-		"crates/desktop_host/src/lib.rs": "bf344a45e3014dba5995edb109c8dbe8939fb35029467c4046b3859851e12df8",
+		"crates/desktop_host/src/lib.rs": "eb40dd59c56be932807f1d873e24da79bca60c9bef140345352e36c637b7d70d",
 		"crates/desktop_host/src/window.rs": "d89ddb5b3259a8d9bc06b7868b0352cdc41fd59efb052a8f68a83a36c07cca59",
 		"crates/ios_host/Cargo.toml": "6bb237331d87a4f2eba709ad7846a64f4ea648d7b9fc27a43839fa41898e5c1a",
 		"crates/ios_host/src/bridge.rs": "07746d395744cdab668bc8a5a8cb27ba0a9dbe84ffc42318d0d54a63275abe2f",
@@ -354,8 +355,10 @@
 		"desktop/icons/app.svg": "1226b22e369865eaf8b319d5aba863a7c531f313552cf47b4f0dbcec6d199142",
 		"desktop/menus.json": "ffb85511b6a899bcd5f5014fe13cb9ef971db99f8d5381ec2ddb9e08fbd9fa44",
 		"devenv.nix": "5d1830e4d11c472b6d080528c5ab993c79dadb123efc9854d3493a46718dfc8c",
+		"docs/SUMMARY.md": "62e24153254b70b49df43fd2289b2292b8a629d36fff619a5d9759118af5f53e",
 		"docs/api/cli.md": "f2633a0d9e01dab0ffb126e38ad1ec9b62e9b52418f5d4e028fd82e387a56629",
-		"docs/architecture.md": "fd8748a4111a9afe6ff647d152b4cf4ed4ab969dae0aeae8defa4ce75934b8ac",
+		"docs/architecture.md": "8a7459f7b7e2867ba57b3a4d02bc66e84da3d8ad672e1135a76adf2c75c4eb3d",
+		"docs/book.toml": "cdf9c33ebf1815a08859417654947d9b2c6da4703e89a8b1e24ae7900decbd92",
 		"docs/changelog-policy.md": "0d71b1ea9064d0fd38728faf12439528f8be2cc70483c32fe3c182c9aabc3545",
 		"docs/diagrams/architecture.svg": "3befab8d99a028d6fe66afeb7e45be34e2465d4f877a07c778cd7eccacdc1d26",
 		"docs/getting-started.md": "fd8d3e96580d8144422b75233af10b5fef064d9cbd568decdf01290fec4f7c46",
@@ -370,7 +373,7 @@
 		"packages/web/src/locales/es.json": "7336988b1bcb6f6feeb1cbaafadf16a4dc0500b9e103e0849f52898e53b2eefc",
 		"packages/web/styles/theme.css": "3eb719a0d9fe21ea986cb488a416c5273236789a66b1b510d04ce7c1baefd86d",
 		"packages/web/tests/app_tests.ts": "f8aac62a6746dc6207d67f4cbb79bbdb6241ad1da6929e46e7b3dff8b3794001",
-		"packages/web/tsconfig.json": "4e5e9ead5a4791860f6d6d87e5dddb1767feb4371639b679370ab8b95168b36b",
+		"packages/web/tsconfig.json": "1eb399db8d1598823220d24b4979945941981710fc27cd910f4fb825748874b8",
 		"rust-toolchain.toml": "cc7681532083626e8ace57a0cf3b587012f277247d722da159602e67c68169ed",
 		"rustfmt.toml": "ef31f9c1abd703f253588f46bd86f902464b176c052b13cdbe82f0c3843faa9b"
 	}

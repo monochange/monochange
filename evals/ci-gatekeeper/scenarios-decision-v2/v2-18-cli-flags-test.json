@@ -3,8 +3,8 @@
 	"title": "Integration test directly in cli root",
 	"stratum": "tests-benches-examples",
 	"category": "tests-only",
-	"prTitle": "test(cli): add default flag assertion in cli_flags.rs",
-	"prBody": "Extends crates/cli/tests/cli_flags.rs to check version tag output.",
+	"prTitle": "test(cli): assert exact core::version_tag() value in cli_flags.rs",
+	"prBody": "Adds an assert_eq!(core::version_tag(), \"v2\") check inside crates/cli/tests/cli_flags.rs.",
 	"changedFiles": [
 		"crates/cli/tests/cli_flags.rs"
 	],

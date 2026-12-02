@@ -165,19 +165,19 @@
 	"wouldRunRationales": {
 		"lenient": {
 			"lint": "lint has always = true (Rule 2).",
-			"docs-site": "docs/release-process.md is under docs/** claimed by docs-site."
+			"docs-site": "docs/release-process.md is under docs/** claimed by docs-site (built by mdbook build docs)."
 		},
 		"balanced": {
 			"lint": "lint has always = true (Rule 2).",
-			"docs-site": "docs/release-process.md is under docs/** claimed by docs-site."
+			"docs-site": "docs/release-process.md is under docs/** claimed by docs-site (built by mdbook build docs)."
 		},
 		"strict": {
 			"lint": "lint has always = true (Rule 2).",
-			"docs-site": "docs/release-process.md is under docs/** claimed by docs-site."
+			"docs-site": "docs/release-process.md is under docs/** claimed by docs-site (built by mdbook build docs)."
 		},
 		"pedantic": {
 			"lint": "lint has always = true (Rule 2).",
-			"docs-site": "docs/release-process.md is under docs/** claimed by docs-site."
+			"docs-site": "docs/release-process.md is under docs/** claimed by docs-site (built by mdbook build docs)."
 		}
 	}
 }

@@ -68,7 +68,7 @@
 			"ios": "docs/** diagram assets do not affect ios_host or apple/**.",
 			"android": "docs/** diagram assets do not affect android_host or android/**.",
 			"desktop": "docs/** diagram assets do not affect desktop_host or desktop/**.",
-			"docs-site": "docs-site explicitly claims docs/** and bundles this SVG diagram.",
+			"docs-site": "docs-site explicitly claims docs/** and bundles this SVG diagram (built by mdbook build docs).",
 			"cli-telemetry": "docs/** diagram assets do not affect cli or telemetry.",
 			"web": "docs/** diagram assets are outside packages/web.",
 			"security": "docs/** diagram assets do not affect core or telemetry."
@@ -79,7 +79,7 @@
 			"ios": "docs/** diagram assets do not affect ios_host or apple/**.",
 			"android": "docs/** diagram assets do not affect android_host or android/**.",
 			"desktop": "docs/** diagram assets do not affect desktop_host or desktop/**.",
-			"docs-site": "docs-site explicitly claims docs/** and bundles this SVG diagram.",
+			"docs-site": "docs-site explicitly claims docs/** and bundles this SVG diagram (built by mdbook build docs).",
 			"cli-telemetry": "docs/** diagram assets do not affect cli or telemetry.",
 			"web": "docs/** diagram assets are outside packages/web.",
 			"security": "docs/** diagram assets do not affect core or telemetry."
@@ -90,7 +90,7 @@
 			"ios": "docs/** diagram assets do not affect ios_host or apple/**.",
 			"android": "docs/** diagram assets do not affect android_host or android/**.",
 			"desktop": "docs/** diagram assets do not affect desktop_host or desktop/**.",
-			"docs-site": "docs-site explicitly claims docs/** and bundles this SVG diagram.",
+			"docs-site": "docs-site explicitly claims docs/** and bundles this SVG diagram (built by mdbook build docs).",
 			"cli-telemetry": "docs/** diagram assets do not affect cli or telemetry.",
 			"web": "docs/** diagram assets are outside packages/web.",
 			"security": "docs/** diagram assets do not affect core or telemetry."
@@ -101,7 +101,7 @@
 			"ios": "docs/** diagram assets do not affect ios_host or apple/**.",
 			"android": "docs/** diagram assets do not affect android_host or android/**.",
 			"desktop": "docs/** diagram assets do not affect desktop_host or desktop/**.",
-			"docs-site": "docs-site explicitly claims docs/** and bundles this SVG diagram.",
+			"docs-site": "docs-site explicitly claims docs/** and bundles this SVG diagram (built by mdbook build docs).",
 			"cli-telemetry": "docs/** diagram assets do not affect cli or telemetry.",
 			"web": "docs/** diagram assets are outside packages/web.",
 			"security": "docs/** diagram assets do not affect core or telemetry."

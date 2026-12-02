@@ -1,0 +1,6 @@
+[book]
+title = "Example Docs"
+src = "."
+
+[build]
+build-dir = "book"

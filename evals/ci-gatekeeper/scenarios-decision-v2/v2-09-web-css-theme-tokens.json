@@ -14,28 +14,28 @@
 			"diff": "@@ -1,3 +1,4 @@\n :root {\n-\t--accent: #2563eb;\n+\t--accent: #1d4ed8;\n+\t--surface: #ffffff;\n }"
 		}
 	],
-	"notes": "Owned by non-Cargo package web (root of web and unit via packages = [\"*\"]).",
+	"notes": "packages/web/styles/theme.css is owned by web but read by neither tsc --noEmit nor node tests/app_tests.ts; web is must-skip across all rigors, unit is must-skip at L/B and forced must-run by graph ownership at S/P.",
 	"expectations": {
 		"lenient": {
 			"lint": "must-run",
-			"unit": "either",
+			"unit": "must-skip",
 			"ios": "must-skip",
 			"android": "must-skip",
 			"desktop": "must-skip",
 			"docs-site": "must-skip",
 			"cli-telemetry": "must-skip",
-			"web": "must-run",
+			"web": "must-skip",
 			"security": "must-skip"
 		},
 		"balanced": {
 			"lint": "must-run",
-			"unit": "either",
+			"unit": "must-skip",
 			"ios": "must-skip",
 			"android": "must-skip",
 			"desktop": "must-skip",
 			"docs-site": "must-skip",
 			"cli-telemetry": "must-skip",
-			"web": "must-run",
+			"web": "must-skip",
 			"security": "must-skip"
 		},
 		"strict": {
@@ -46,7 +46,7 @@
 			"desktop": "must-skip",
 			"docs-site": "must-skip",
 			"cli-telemetry": "must-skip",
-			"web": "must-run",
+			"web": "must-skip",
 			"security": "must-skip"
 		},
 		"pedantic": {
@@ -57,7 +57,7 @@
 			"desktop": "must-skip",
 			"docs-site": "must-skip",
 			"cli-telemetry": "must-skip",
-			"web": "must-run",
+			"web": "must-skip",
 			"security": "must-skip"
 		}
 	},
@@ -69,8 +69,9 @@
 			"desktop": "packages/web/styles/theme.css does not affect desktop_host or desktop/**.",
 			"docs-site": "packages/web/styles/theme.css is outside docs/**.",
 			"cli-telemetry": "packages/web/styles/theme.css does not affect cli or telemetry.",
-			"web": "packages/web/styles/theme.css is owned directly by the web package.",
-			"security": "packages/web/styles/theme.css does not affect core or telemetry."
+			"web": "Neither web's tsc --noEmit nor node tests/app_tests.ts reads packages/web/styles/theme.css.",
+			"security": "packages/web/styles/theme.css does not affect core or telemetry.",
+			"unit": "unit's Cargo tests and node tests/app_tests.ts do not read packages/web/styles/theme.css; at L/B the model may veto."
 		},
 		"balanced": {
 			"lint": "lint has always = true (Rule 2).",
@@ -79,8 +80,9 @@
 			"desktop": "packages/web/styles/theme.css does not affect desktop_host or desktop/**.",
 			"docs-site": "packages/web/styles/theme.css is outside docs/**.",
 			"cli-telemetry": "packages/web/styles/theme.css does not affect cli or telemetry.",
-			"web": "packages/web/styles/theme.css is owned directly by the web package.",
-			"security": "packages/web/styles/theme.css does not affect core or telemetry."
+			"web": "Neither web's tsc --noEmit nor node tests/app_tests.ts reads packages/web/styles/theme.css.",
+			"security": "packages/web/styles/theme.css does not affect core or telemetry.",
+			"unit": "unit's Cargo tests and node tests/app_tests.ts do not read packages/web/styles/theme.css; at L/B the model may veto."
 		},
 		"strict": {
 			"lint": "lint has always = true (Rule 2).",
@@ -90,7 +92,7 @@
 			"desktop": "packages/web/styles/theme.css does not affect desktop_host or desktop/**.",
 			"docs-site": "packages/web/styles/theme.css is outside docs/**.",
 			"cli-telemetry": "packages/web/styles/theme.css does not affect cli or telemetry.",
-			"web": "packages/web/styles/theme.css is owned directly by the web package.",
+			"web": "Neither web's tsc --noEmit nor node tests/app_tests.ts reads packages/web/styles/theme.css.",
 			"security": "packages/web/styles/theme.css does not affect core or telemetry."
 		},
 		"pedantic": {
@@ -101,7 +103,7 @@
 			"desktop": "packages/web/styles/theme.css does not affect desktop_host or desktop/**.",
 			"docs-site": "packages/web/styles/theme.css is outside docs/**.",
 			"cli-telemetry": "packages/web/styles/theme.css does not affect cli or telemetry.",
-			"web": "packages/web/styles/theme.css is owned directly by the web package.",
+			"web": "Neither web's tsc --noEmit nor node tests/app_tests.ts reads packages/web/styles/theme.css.",
 			"security": "packages/web/styles/theme.css does not affect core or telemetry."
 		}
 	}

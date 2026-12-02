@@ -18,7 +18,7 @@
 	"expectations": {
 		"lenient": {
 			"lint": "must-run",
-			"unit": "either",
+			"unit": "must-skip",
 			"ios": "must-skip",
 			"android": "must-skip",
 			"desktop": "must-skip",
@@ -29,7 +29,7 @@
 		},
 		"balanced": {
 			"lint": "must-run",
-			"unit": "either",
+			"unit": "must-skip",
 			"ios": "must-skip",
 			"android": "must-skip",
 			"desktop": "must-skip",
@@ -45,7 +45,7 @@
 			"android": "must-skip",
 			"desktop": "must-skip",
 			"docs-site": "must-skip",
-			"cli-telemetry": "either",
+			"cli-telemetry": "must-skip",
 			"web": "must-skip",
 			"security": "must-run"
 		},
@@ -56,7 +56,7 @@
 			"android": "must-skip",
 			"desktop": "must-skip",
 			"docs-site": "must-skip",
-			"cli-telemetry": "either",
+			"cli-telemetry": "must-skip",
 			"web": "must-skip",
 			"security": "must-run"
 		}
@@ -70,7 +70,8 @@
 			"docs-site": "crates/telemetry benchmark does not affect docs/**.",
 			"cli-telemetry": "Downstream crate cli does not compile telemetry's benches/ target.",
 			"web": "packages/web does not depend on telemetry.",
-			"security": "security owns telemetry with default = run and rigor = strict, so its graph run cannot be vetoed."
+			"security": "security owns telemetry with default = run and rigor = strict, so its graph run cannot be vetoed.",
+			"unit": "unit runs cargo test --workspace --lib --tests --examples and omits benchmark targets; at L/B the model can veto."
 		},
 		"balanced": {
 			"lint": "lint has always = true (Rule 2).",
@@ -80,7 +81,8 @@
 			"docs-site": "crates/telemetry benchmark does not affect docs/**.",
 			"cli-telemetry": "Downstream crate cli does not compile telemetry's benches/ target.",
 			"web": "packages/web does not depend on telemetry.",
-			"security": "security owns telemetry with default = run and rigor = strict, so its graph run cannot be vetoed."
+			"security": "security owns telemetry with default = run and rigor = strict, so its graph run cannot be vetoed.",
+			"unit": "unit runs cargo test --workspace --lib --tests --examples and omits benchmark targets; at L/B the model can veto."
 		},
 		"strict": {
 			"lint": "lint has always = true (Rule 2).",
@@ -90,7 +92,8 @@
 			"desktop": "desktop_host does not depend on telemetry.",
 			"docs-site": "crates/telemetry benchmark does not affect docs/**.",
 			"web": "packages/web does not depend on telemetry.",
-			"security": "security owns telemetry with default = run and rigor = strict, so its graph run cannot be vetoed."
+			"security": "security owns telemetry with default = run and rigor = strict, so its graph run cannot be vetoed.",
+			"cli-telemetry": "cargo test -p cli --features telemetry compiles telemetry's library only and never builds telemetry's bench target."
 		},
 		"pedantic": {
 			"lint": "lint has always = true (Rule 2).",
@@ -100,7 +103,8 @@
 			"desktop": "desktop_host does not depend on telemetry.",
 			"docs-site": "crates/telemetry benchmark does not affect docs/**.",
 			"web": "packages/web does not depend on telemetry.",
-			"security": "security owns telemetry with default = run and rigor = strict, so its graph run cannot be vetoed."
+			"security": "security owns telemetry with default = run and rigor = strict, so its graph run cannot be vetoed.",
+			"cli-telemetry": "cargo test -p cli --features telemetry compiles telemetry's library only and never builds telemetry's bench target."
 		}
 	}
 }

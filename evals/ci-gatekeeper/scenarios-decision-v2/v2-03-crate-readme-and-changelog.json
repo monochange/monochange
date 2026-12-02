@@ -45,7 +45,7 @@
 		},
 		"strict": {
 			"lint": "must-run",
-			"unit": "either",
+			"unit": "must-skip",
 			"ios": "must-skip",
 			"android": "must-skip",
 			"desktop": "must-skip",
@@ -97,7 +97,8 @@
 			"docs-site": "Neither crates/core/README.md nor CHANGELOG.md is inside docs/**.",
 			"cli-telemetry": "Crate README and root CHANGELOG markdown are ignored at L/B/S.",
 			"web": "Neither file touches packages/web and both are ignored at L/B/S.",
-			"security": "security overrides rigor = strict, so **/*.md stays ignored by [ci.ignore].paths."
+			"security": "security overrides rigor = strict, so **/*.md stays ignored by [ci.ignore].paths.",
+			"unit": "Package READMEs and root CHANGELOG.md are ignored at strict and outside unit's Cargo/Node test inputs."
 		},
 		"pedantic": {
 			"lint": "lint has always = true (Rule 2).",

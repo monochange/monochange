@@ -29,12 +29,12 @@
 		},
 		"balanced": {
 			"lint": "must-run",
-			"unit": "either",
-			"ios": "either",
-			"android": "either",
-			"desktop": "either",
+			"unit": "must-skip",
+			"ios": "must-skip",
+			"android": "must-skip",
+			"desktop": "must-skip",
 			"docs-site": "must-skip",
-			"cli-telemetry": "either",
+			"cli-telemetry": "must-skip",
 			"web": "must-skip",
 			"security": "must-run"
 		},
@@ -77,7 +77,12 @@
 			"lint": "lint has always = true (Rule 2).",
 			"docs-site": "clippy.toml is Rust linter config and does not affect docs-site at L/B.",
 			"web": "clippy.toml is Rust linter config and does not affect npm package web at L/B.",
-			"security": "Unowned root clippy.toml forces security at its fixed strict rigor in every column."
+			"security": "Unowned root clippy.toml forces security at its fixed strict rigor in every column.",
+			"unit": "Only lint invokes cargo clippy; at balanced the unowned clippy.toml can be vetoed by the model.",
+			"ios": "Only lint invokes cargo clippy; at balanced the unowned clippy.toml can be vetoed by the model.",
+			"android": "Only lint invokes cargo clippy; at balanced the unowned clippy.toml can be vetoed by the model.",
+			"desktop": "Only lint invokes cargo clippy; at balanced the unowned clippy.toml can be vetoed by the model.",
+			"cli-telemetry": "Only lint invokes cargo clippy; at balanced the unowned clippy.toml can be vetoed by the model."
 		},
 		"strict": {
 			"lint": "lint has always = true (Rule 2).",

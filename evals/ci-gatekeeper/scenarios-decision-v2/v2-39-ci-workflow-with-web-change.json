@@ -23,7 +23,7 @@
 			"diff": "@@ -1,3 +1,3 @@\n export function buildEndpoint(path: string): string {\n-\treturn `/api/${path}`;\n+\treturn `/api/edge/${path}`;\n }"
 		}
 	],
-	"notes": "Rule 1 (.github/workflows/**) forces actual gate run = true for every job; separate wouldRunExpectations reflect packages/web/src/client.ts triggering web and unit.",
+	"notes": "Rule 1 (.github/workflows/**) forces actual gate run = true for every job; separate wouldRunExpectations reflect packages/web/src/client.ts triggering web (tsc --noEmit) while unit's Node test imports only src/index.ts (either at L/B, forced must-run at S/P).",
 	"expectations": {
 		"lenient": {
 			"lint": "must-run",
@@ -119,7 +119,7 @@
 	"wouldRunExpectations": {
 		"lenient": {
 			"lint": "must-run",
-			"unit": "must-run",
+			"unit": "either",
 			"ios": "either",
 			"android": "either",
 			"desktop": "either",
@@ -130,7 +130,7 @@
 		},
 		"balanced": {
 			"lint": "must-run",
-			"unit": "must-run",
+			"unit": "either",
 			"ios": "either",
 			"android": "either",
 			"desktop": "either",
@@ -165,12 +165,10 @@
 	"wouldRunRationales": {
 		"lenient": {
 			"lint": "lint has always = true (Rule 2).",
-			"unit": "packages/web/src/client.ts is owned by web, which unit covers via packages = [\"*\"].",
 			"web": "packages/web/src/client.ts is owned directly by web."
 		},
 		"balanced": {
 			"lint": "lint has always = true (Rule 2).",
-			"unit": "packages/web/src/client.ts is owned by web, which unit covers via packages = [\"*\"].",
 			"web": "packages/web/src/client.ts is owned directly by web."
 		},
 		"strict": {

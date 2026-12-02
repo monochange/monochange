@@ -57,12 +57,12 @@
 		"pedantic": {
 			"lint": "must-run",
 			"unit": "must-run",
-			"ios": "either",
-			"android": "either",
-			"desktop": "either",
+			"ios": "must-skip",
+			"android": "must-skip",
+			"desktop": "must-skip",
 			"docs-site": "must-skip",
-			"cli-telemetry": "either",
-			"web": "either",
+			"cli-telemetry": "must-skip",
+			"web": "must-skip",
 			"security": "must-skip"
 		}
 	},
@@ -104,7 +104,12 @@
 			"lint": "lint has always = true (Rule 2).",
 			"unit": "Pedantic bypasses **/*.md ignore so core and web own these files and default-run unit cannot veto.",
 			"docs-site": "Neither crates/core/README.md nor packages/web/README.md is under docs/** or unowned even at pedantic.",
-			"security": "security overrides rigor = strict, so **/*.md stays ignored by [ci.ignore].paths."
+			"security": "security overrides rigor = strict, so **/*.md stays ignored by [ci.ignore].paths.",
+			"ios": "Package READMEs are not consumed by this job's build or test command; pedantic allows model veto on default=skip jobs.",
+			"android": "Package READMEs are not consumed by this job's build or test command; pedantic allows model veto on default=skip jobs.",
+			"desktop": "Package READMEs are not consumed by this job's build or test command; pedantic allows model veto on default=skip jobs.",
+			"cli-telemetry": "Package READMEs are not consumed by this job's build or test command; pedantic allows model veto on default=skip jobs.",
+			"web": "Package READMEs are not consumed by this job's build or test command; pedantic allows model veto on default=skip jobs."
 		}
 	}
 }

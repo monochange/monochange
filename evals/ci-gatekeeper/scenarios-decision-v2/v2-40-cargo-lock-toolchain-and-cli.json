@@ -131,9 +131,9 @@
 		"lenient": {
 			"lint": "must-run",
 			"unit": "must-run",
-			"ios": "either",
-			"android": "either",
-			"desktop": "either",
+			"ios": "must-run",
+			"android": "must-run",
+			"desktop": "must-run",
 			"docs-site": "must-skip",
 			"cli-telemetry": "must-run",
 			"web": "must-skip",
@@ -180,7 +180,10 @@
 			"docs-site": "docs-site builds markdown docs and does not use Rust toolchain, Cargo.lock, or cli.",
 			"cli-telemetry": "cli is the direct root of cli-telemetry and its manifest/main.rs changed.",
 			"web": "web is a pure npm package and does not use Rust toolchain, Cargo.lock, or cli.",
-			"security": "security builds Rust crates core and telemetry under the upgraded toolchain and strict rigor."
+			"security": "security builds Rust crates core and telemetry under the upgraded toolchain and strict rigor.",
+			"ios": "A rust-toolchain.toml compiler upgrade and Cargo.lock update affect every Rust host build even at lenient rigor.",
+			"android": "A rust-toolchain.toml compiler upgrade and Cargo.lock update affect every Rust host build even at lenient rigor.",
+			"desktop": "A rust-toolchain.toml compiler upgrade and Cargo.lock update affect every Rust host build even at lenient rigor."
 		},
 		"balanced": {
 			"lint": "lint has always = true (Rule 2).",

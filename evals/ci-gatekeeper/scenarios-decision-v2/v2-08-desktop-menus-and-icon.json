@@ -19,7 +19,7 @@
 			"diff": "@@ -1,1 +1,1 @@\n-<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 16 16\"><rect width=\"16\" height=\"16\"/></svg>\n+<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 16 16\"><rect width=\"16\" height=\"16\" rx=\"3\"/></svg>"
 		}
 	],
-	"notes": "Files are exclusively under desktop/**, claimed by desktop.paths.",
+	"notes": "desktop/menus.json and desktop/icons/app.svg are claimed by desktop.paths and embedded via include_str! in crates/desktop_host/src/lib.rs, so cargo check -p desktop_host directly compiles them.",
 	"expectations": {
 		"lenient": {
 			"lint": "must-run",
@@ -72,7 +72,7 @@
 			"unit": "desktop/** assets are outside workspace Cargo and npm packages.",
 			"ios": "desktop/** assets do not affect ios.",
 			"android": "desktop/** assets do not affect android.",
-			"desktop": "desktop explicitly claims desktop/** via paths.",
+			"desktop": "crates/desktop_host/src/lib.rs embeds desktop/menus.json and desktop/icons/app.svg via include_str!, so cargo check -p desktop_host directly compiles both assets.",
 			"docs-site": "desktop/** assets do not affect docs-site.",
 			"cli-telemetry": "desktop/** assets do not affect cli-telemetry.",
 			"web": "desktop/** assets do not affect web.",
@@ -83,7 +83,7 @@
 			"unit": "desktop/** assets are outside workspace Cargo and npm packages.",
 			"ios": "desktop/** assets do not affect ios.",
 			"android": "desktop/** assets do not affect android.",
-			"desktop": "desktop explicitly claims desktop/** via paths.",
+			"desktop": "crates/desktop_host/src/lib.rs embeds desktop/menus.json and desktop/icons/app.svg via include_str!, so cargo check -p desktop_host directly compiles both assets.",
 			"docs-site": "desktop/** assets do not affect docs-site.",
 			"cli-telemetry": "desktop/** assets do not affect cli-telemetry.",
 			"web": "desktop/** assets do not affect web.",
@@ -94,7 +94,7 @@
 			"unit": "desktop/** assets are outside workspace Cargo and npm packages.",
 			"ios": "desktop/** assets do not affect ios.",
 			"android": "desktop/** assets do not affect android.",
-			"desktop": "desktop explicitly claims desktop/** via paths.",
+			"desktop": "crates/desktop_host/src/lib.rs embeds desktop/menus.json and desktop/icons/app.svg via include_str!, so cargo check -p desktop_host directly compiles both assets.",
 			"docs-site": "desktop/** assets do not affect docs-site.",
 			"cli-telemetry": "desktop/** assets do not affect cli-telemetry.",
 			"web": "desktop/** assets do not affect web.",
@@ -105,7 +105,7 @@
 			"unit": "desktop/** assets are outside workspace Cargo and npm packages.",
 			"ios": "desktop/** assets do not affect ios.",
 			"android": "desktop/** assets do not affect android.",
-			"desktop": "desktop explicitly claims desktop/** via paths.",
+			"desktop": "crates/desktop_host/src/lib.rs embeds desktop/menus.json and desktop/icons/app.svg via include_str!, so cargo check -p desktop_host directly compiles both assets.",
 			"docs-site": "desktop/** assets do not affect docs-site.",
 			"cli-telemetry": "desktop/** assets do not affect cli-telemetry.",
 			"web": "desktop/** assets do not affect web.",

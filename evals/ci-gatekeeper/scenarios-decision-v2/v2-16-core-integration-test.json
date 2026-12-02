@@ -41,22 +41,22 @@
 		"strict": {
 			"lint": "must-run",
 			"unit": "must-run",
-			"ios": "either",
-			"android": "either",
-			"desktop": "either",
+			"ios": "must-skip",
+			"android": "must-skip",
+			"desktop": "must-skip",
 			"docs-site": "must-skip",
-			"cli-telemetry": "either",
+			"cli-telemetry": "must-skip",
 			"web": "must-skip",
 			"security": "must-run"
 		},
 		"pedantic": {
 			"lint": "must-run",
 			"unit": "must-run",
-			"ios": "either",
-			"android": "either",
-			"desktop": "either",
+			"ios": "must-skip",
+			"android": "must-skip",
+			"desktop": "must-skip",
 			"docs-site": "must-skip",
-			"cli-telemetry": "either",
+			"cli-telemetry": "must-skip",
 			"web": "must-skip",
 			"security": "must-run"
 		}
@@ -89,14 +89,22 @@
 			"unit": "unit runs cargo test --workspace --lib --tests --examples including crates/core/tests/integration.rs.",
 			"docs-site": "crates/core/tests/integration.rs does not affect docs/**.",
 			"web": "packages/web does not depend on Rust crate core.",
-			"security": "security runs cargo test -p core -p telemetry at strict rigor."
+			"security": "security runs cargo test -p core -p telemetry at strict rigor.",
+			"ios": "Downstream host and CLI jobs compile core's library target only and do not compile or run core's integration test binary.",
+			"android": "Downstream host and CLI jobs compile core's library target only and do not compile or run core's integration test binary.",
+			"desktop": "Downstream host and CLI jobs compile core's library target only and do not compile or run core's integration test binary.",
+			"cli-telemetry": "Downstream host and CLI jobs compile core's library target only and do not compile or run core's integration test binary."
 		},
 		"pedantic": {
 			"lint": "lint has always = true (Rule 2).",
 			"unit": "unit runs cargo test --workspace --lib --tests --examples including crates/core/tests/integration.rs.",
 			"docs-site": "crates/core/tests/integration.rs does not affect docs/**.",
 			"web": "packages/web does not depend on Rust crate core.",
-			"security": "security runs cargo test -p core -p telemetry at strict rigor."
+			"security": "security runs cargo test -p core -p telemetry at strict rigor.",
+			"ios": "Downstream host and CLI jobs compile core's library target only and do not compile or run core's integration test binary.",
+			"android": "Downstream host and CLI jobs compile core's library target only and do not compile or run core's integration test binary.",
+			"desktop": "Downstream host and CLI jobs compile core's library target only and do not compile or run core's integration test binary.",
+			"cli-telemetry": "Downstream host and CLI jobs compile core's library target only and do not compile or run core's integration test binary."
 		}
 	}
 }

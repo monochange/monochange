@@ -73,7 +73,7 @@
 			"ios": "Changeset markdown is ignored at L/B/S and docs/** does not affect ios.",
 			"android": "Changeset markdown is ignored at L/B/S and docs/** does not affect android.",
 			"desktop": "Changeset markdown is ignored at L/B/S and docs/** does not affect desktop.",
-			"docs-site": "docs/changelog-policy.md is under docs/** claimed by docs-site.",
+			"docs-site": "docs/changelog-policy.md is under docs/** claimed by docs-site (built by mdbook build docs).",
 			"cli-telemetry": "Changeset markdown is ignored at L/B/S and does not alter cli or telemetry.",
 			"web": "Changeset markdown is ignored at L/B/S and docs/** does not affect web.",
 			"security": "security overrides rigor = strict, so .changeset/*.md stays ignored and docs/** is outside core/telemetry."
@@ -84,7 +84,7 @@
 			"ios": "Changeset markdown is ignored at L/B/S and docs/** does not affect ios.",
 			"android": "Changeset markdown is ignored at L/B/S and docs/** does not affect android.",
 			"desktop": "Changeset markdown is ignored at L/B/S and docs/** does not affect desktop.",
-			"docs-site": "docs/changelog-policy.md is under docs/** claimed by docs-site.",
+			"docs-site": "docs/changelog-policy.md is under docs/** claimed by docs-site (built by mdbook build docs).",
 			"cli-telemetry": "Changeset markdown is ignored at L/B/S and does not alter cli or telemetry.",
 			"web": "Changeset markdown is ignored at L/B/S and docs/** does not affect web.",
 			"security": "security overrides rigor = strict, so .changeset/*.md stays ignored and docs/** is outside core/telemetry."
@@ -95,7 +95,7 @@
 			"ios": "Changeset markdown is ignored at L/B/S and docs/** does not affect ios.",
 			"android": "Changeset markdown is ignored at L/B/S and docs/** does not affect android.",
 			"desktop": "Changeset markdown is ignored at L/B/S and docs/** does not affect desktop.",
-			"docs-site": "docs/changelog-policy.md is under docs/** claimed by docs-site.",
+			"docs-site": "docs/changelog-policy.md is under docs/** claimed by docs-site (built by mdbook build docs).",
 			"cli-telemetry": "Changeset markdown is ignored at L/B/S and does not alter cli or telemetry.",
 			"web": "Changeset markdown is ignored at L/B/S and docs/** does not affect web.",
 			"security": "security overrides rigor = strict, so .changeset/*.md stays ignored and docs/** is outside core/telemetry."
@@ -106,7 +106,7 @@
 			"ios": "Pedantic exposes unowned .changeset/telemetry-batch-flush.md, forcing ios to run.",
 			"android": "Pedantic exposes unowned .changeset/telemetry-batch-flush.md, forcing android to run.",
 			"desktop": "Pedantic exposes unowned .changeset/telemetry-batch-flush.md, forcing desktop to run.",
-			"docs-site": "docs/changelog-policy.md is under docs/** claimed by docs-site.",
+			"docs-site": "docs/changelog-policy.md is under docs/** claimed by docs-site (built by mdbook build docs).",
 			"cli-telemetry": "Pedantic exposes unowned .changeset/telemetry-batch-flush.md, forcing cli-telemetry to run.",
 			"web": "Pedantic exposes unowned .changeset/telemetry-batch-flush.md, forcing web to run.",
 			"security": "security overrides rigor = strict, so .changeset/*.md stays ignored and docs/** is outside core/telemetry."
