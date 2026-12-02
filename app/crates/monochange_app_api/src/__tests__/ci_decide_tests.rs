@@ -311,13 +311,15 @@ async fn oidc_auth_rejects_bad_tokens_and_unknown_repositories() {
 	assert_eq!(status, StatusCode::UNAUTHORIZED);
 	assert_eq!(json["error"], "invalid_token");
 
-	// Future nbf beyond leeway.
+	// Future nbf beyond leeway (use a fresh timestamp and wide offset so slow
+	// debug RSA keygen in `rogue_keys()` above never eats into the 60s leeway).
+	let future_now = chrono::Utc::now().timestamp();
 	let not_yet_valid = sign_oidc(
 		primary_keys(),
 		GITHUB_ACTIONS_ISSUER,
 		CI_DECIDE_AUDIENCE,
-		now + 600,
-		now + 120,
+		future_now + 7200,
+		future_now + 3600,
 		&json!("90001"),
 	);
 	let (status, json) = post_decide(&state, Some(&not_yet_valid), body.clone()).await;

@@ -191,6 +191,26 @@ impl OidcVerifier {
 		Ok(claims)
 	}
 
+	/// Build the shared RS256 OIDC validation configuration used by both
+	/// [`verify`](Self::verify) and [`verify_with_audience`](Self::verify_with_audience).
+	///
+	/// Explicitly requires `exp`, `nbf`, `iss`, and `aud` so tokens omitting
+	/// any of those claims or carrying non-string `iss`/`aud` values are
+	/// rejected rather than skipped by `jsonwebtoken`'s optional-claim checks.
+	fn build_validation(&self, audience: &str) -> Validation {
+		// GitHub signs its OIDC tokens with RS256 only. Pinning the algorithm
+		// instead of trusting `header.alg` rejects algorithm-confusion tokens
+		// before the signature is checked.
+		let mut validation = Validation::new(Algorithm::RS256);
+		validation.set_required_spec_claims(&["exp", "nbf", "iss", "aud"]);
+		validation.set_issuer(std::slice::from_ref(&self.issuer));
+		validation.set_audience(&[audience]);
+		validation.validate_exp = true;
+		validation.validate_nbf = true;
+		validation.leeway = CLOCK_LEEWAY_SECS;
+		validation
+	}
+
 	/// Verify an OIDC token against an explicit audience, enforcing RS256,
 	/// issuer, `exp`, and `nbf` (with clock leeway) using the shared JWKS cache.
 	pub async fn verify_with_audience(
@@ -208,15 +228,7 @@ impl OidcVerifier {
 		let jwk = self.jwk_for_kid(&kid).await?;
 		let key = DecodingKey::from_jwk(&jwk)
 			.map_err(|error| OidcError::InvalidToken(error.to_string()))?;
-		// GitHub signs its OIDC tokens with RS256 only. Pinning the algorithm
-		// instead of trusting `header.alg` rejects algorithm-confusion tokens
-		// before the signature is checked.
-		let mut validation = Validation::new(Algorithm::RS256);
-		validation.set_issuer(std::slice::from_ref(&self.issuer));
-		validation.set_audience(&[audience]);
-		validation.validate_exp = true;
-		validation.validate_nbf = true;
-		validation.leeway = CLOCK_LEEWAY_SECS;
+		let validation = self.build_validation(audience);
 		let data = decode::<OidcClaims>(token, &key, &validation).map_err(|error| {
 			OidcError::Validation(format!(
 				"token rejected (issuer `{}`, audience `{audience}`): {error}",
