@@ -1857,6 +1857,18 @@ fn assert_provider_endpoint_resolution() {
 	assert_eq!(opencode.default_model, DEFAULT_OPENCODE_GO_MODEL);
 	assert_eq!(opencode.default_model, "deepseek-v4.1-flash");
 
+	let openrouter =
+		provider::resolve_chat_endpoint(CiDecisionProvider::Openrouter, &with_key).unwrap();
+
+	assert_eq!(openrouter.url, DEFAULT_OPENROUTER_API_URL);
+	assert_eq!(
+		openrouter.url,
+		"https://openrouter.ai/api/v1/chat/completions"
+	);
+	assert_eq!(openrouter.api_key, "key");
+	assert_eq!(openrouter.default_model, DEFAULT_OPENROUTER_MODEL);
+	assert_eq!(openrouter.default_model, "deepseek/deepseek-v4.1-flash");
+
 	let cloudflare =
 		provider::resolve_chat_endpoint(CiDecisionProvider::Cloudflare, &with_key).unwrap();
 
@@ -5418,14 +5430,15 @@ fn openrouter_request_body_adds_throughput_and_low_reasoning_while_other_presets
 		"Jobs with graph verdicts: {expected_jobs:?}. Changed files: {changed_files:?}. Affected workspace packages: {affected:?}. Recent history: {history:?}."
 	);
 
-	// 1. OpenRouter wire body includes exact `provider` and `reasoning` objects.
+	// 1. OpenRouter wire body defaults to literal `deepseek/deepseek-v4.1-flash` and
+	//    includes exact `provider` and `reasoning` objects.
 	let (or_url, or_handle) =
 		spawn_raw_http_body_capture_once(raw_http_response("200 OK", ok_chat));
-	runtime
+	let or_outcome = runtime
 		.block_on(provider::query_external_decision_provider(
 			CiDecisionProvider::Openrouter,
 			&provider::ProviderOverrides {
-				model: Some("deepseek/deepseek-v4.1-flash"),
+				model: None,
 				api_url: Some(&or_url),
 				api_key: Some("test-openrouter-key"),
 				api_key_env: None,
@@ -5434,6 +5447,7 @@ fn openrouter_request_body_adds_throughput_and_low_reasoning_while_other_presets
 			&prompt,
 		))
 		.unwrap();
+	assert_eq!(or_outcome.model_used, "deepseek/deepseek-v4.1-flash");
 	let or_wire_bytes = or_handle.join().unwrap();
 	let expected_openrouter_body = json!({
 		"model": "deepseek/deepseek-v4.1-flash",
