@@ -1914,13 +1914,8 @@ describe("ci-gatekeeper eval harness", () => {
 				expect(orReq.headers["http-referer"]).toBeUndefined();
 				expect(orReq.headers["x-title"]).toBeUndefined();
 				expect(orReq.body["model"]).toBe("deepseek/deepseek-chat");
-				// Once #926 merges its openrouter preset fields into the CLI, assert exact values here:
-				if (orReq.body["provider"] !== undefined) {
-					expect(orReq.body["provider"]).toEqual({ sort: "throughput" });
-				}
-				if (orReq.body["reasoning"] !== undefined) {
-					expect(orReq.body["reasoning"]).toEqual({ effort: "low" });
-				}
+				expect(orReq.body["provider"]).toEqual({ sort: "throughput" });
+				expect(orReq.body["reasoning"]).toEqual({ effort: "low" });
 			}
 
 			// 3. openrouter fatal 402 stop with built CLI sends no second request
