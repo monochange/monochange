@@ -50,6 +50,40 @@ function renderEvalTables(summary: V2EvalSummary): string[] {
 
 	lines.push("");
 
+	const hasCounterfactual = summary.models.some((model) =>
+		RIGOR_LEVELS.some((rigor) => {
+			const row = summary.perModel[model]?.byRigor[rigor];
+			return row !== undefined && (row.wouldRunMustRun > 0 || row.wouldRunMustSkip > 0);
+		}),
+	);
+
+	if (hasCounterfactual) {
+		lines.push(
+			"### Rule 1 counterfactual (`would_run`) metrics",
+			"",
+			"Real gate metrics above score `record.run` (forced `true` under Rule 1). This table tracks the model's counterfactual `would_run` predictions on Rule 1 scenarios separately.",
+			"",
+			"| Model | Rigor | Counterfactual FN / must-run | Counterfactual FP / must-skip |",
+			"| --- | --- | --- | --- |",
+		);
+		for (const model of summary.models) {
+			const modelSummary = summary.perModel[model];
+			if (!modelSummary) {
+				continue;
+			}
+			for (const rigor of RIGOR_LEVELS) {
+				const row = modelSummary.byRigor[rigor];
+				if (row.wouldRunMustRun === 0 && row.wouldRunMustSkip === 0) {
+					continue;
+				}
+				lines.push(
+					`| \`${model}\` | \`${rigor}\` | ${fmtRate(row.wouldRunFn, row.wouldRunMustRun)} | ${fmtRate(row.wouldRunFp, row.wouldRunMustSkip)} |`,
+				);
+			}
+		}
+		lines.push("");
+	}
+
 	const allMisses = summary.models.flatMap((model) => summary.perModel[model]?.misses ?? []);
 	const gateFns = allMisses.filter((miss) => miss.kind === "gate-fn");
 	const gateFps = allMisses.filter((miss) => miss.kind === "gate-fp");
@@ -61,7 +95,7 @@ function renderEvalTables(summary: V2EvalSummary): string[] {
 	} else {
 		lines.push("### Gate false negatives", "");
 		lines.push(
-			"| Model | Scenario | Stratum | Rigor | Job | Rule 1 (`would_run`) | `noul` | Gate reason |",
+			"| Model | Scenario | Stratum | Rigor | Job | Rule 1 (unconditional) | `noul` | Gate reason |",
 		);
 		lines.push("| --- | --- | --- | --- | --- | --- | --- | --- |");
 		for (const miss of gateFns) {
@@ -76,7 +110,7 @@ function renderEvalTables(summary: V2EvalSummary): string[] {
 		lines.push("- Gate false positives: **0**", "");
 	} else {
 		lines.push("### Gate false positives", "");
-		lines.push("| Model | Scenario | Stratum | Rigor | Job | Rule 1 (`would_run`) | `noul` |");
+		lines.push("| Model | Scenario | Stratum | Rigor | Job | Rule 1 (unconditional) | `noul` |");
 		lines.push("| --- | --- | --- | --- | --- | --- | --- |");
 		for (const miss of gateFps) {
 			lines.push(
@@ -131,15 +165,35 @@ export function renderSweepReport(options: {
 		`- **Split seed:** \`${vec.splitSeed}\``,
 		`- **Manifest SHA-256:** \`${vec.manifestSha256}\``,
 		`- **Models:** ${vec.models.map((m) => `\`${m}\``).join(", ")}`,
-		`- **Selection rule:** highest threshold in \`0.05..0.95\` (step \`0.05\`) with 0 gate FN across both models, minus one \`0.05\` safety step, clamped monotonically (\`pedantic <= strict <= balanced <= lenient\`).`,
+		`- **Selection rule:** highest threshold in \`0.05..0.95\` (step \`0.05\`) with 0 gate FN across both models, minus one \`0.05\` safety step, clamped monotonically downward from \`lenient\` (\`pedantic <= strict <= balanced <= lenient\`; never raises \`lenient\`).`,
 		`- **CLI invocations during sweep + verification:** ${String(sweep.cliInvocationsForSweep)}`,
-		`- **Source recording mode:** \`${recording.mode}\``,
+		`- **Source mode:** \`${vec.sourceMode}\` (recording mode: \`${recording.mode}\`)`,
+		`- **Tune recording SHA-256:** \`${vec.tuneRecordingSha256}\``,
+		`- **CLI SHA-256:** \`${vec.cliSha256}\``,
 		"",
+	];
+
+	if (vec.edgeAtFloorRigors.length > 0) {
+		lines.push(
+			`> **WARNING (zero-FN edge at 0.05 floor):** Rigor(s) ${vec.edgeAtFloorRigors.map((r) => `\`${r}\``).join(", ")} hit a zero-FN edge of \`0.05\`. Clamping at \`0.05\` leaves no \`0.05\` safety margin below the zero-FN edge.`,
+			"",
+		);
+	}
+
+	if (vec.monotonicityConflicts.length > 0) {
+		lines.push("### Monotonicity clamp notes", "");
+		for (const conflict of vec.monotonicityConflicts) {
+			lines.push(`- ${conflict}`);
+		}
+		lines.push("");
+	}
+
+	lines.push(
 		"## Frozen candidate threshold vector",
 		"",
 		"| Rigor | Zero-FN edge | Edge minus 0.05 | Selected (monotonic) |",
 		"| --- | --- | --- | --- |",
-	];
+	);
 
 	for (const rigor of RIGOR_LEVELS) {
 		const edge = vec.zeroFnEdges[rigor];
@@ -188,18 +242,27 @@ export function renderHoldoutReport(options: {
 }): string {
 	const { recording, candidateVector, summary } = options;
 	const verdict = summary.hardBarPassed ? "PASS" : "FAIL";
-	const lines: string[] = [
-		`# Decision-v2 Held-Out Evaluation Report — ${verdict}`,
-		"",
+	const lines: string[] = [`# Decision-v2 Held-Out Evaluation Report — ${verdict}`, ""];
+
+	if (summary.reevaluation?.forced) {
+		lines.push(
+			`> **RE-EVALUATION (FORCED):** This holdout recording was already evaluated at \`${summary.reevaluation.priorEvaluatedAt}\` (forced re-evaluation #${String(summary.reevaluation.reevaluationCount)} via \`--force-reevaluate\`).`,
+			"",
+		);
+	}
+
+	lines.push(
 		`- **Hard bar verdict:** **${verdict}** (requires 0 gate FN at \`balanced\`, \`strict\`, and \`pedantic\`, names-only, for both \`gpt-6-luna-decision\` and \`gemini-decision-1\`)`,
 		`- **Split:** \`holdout\` (${String(summary.scenarioCount)} scenarios; one-shot evaluation, never used for tuning)`,
 		`- **Split seed:** \`${recording.splitSeed}\``,
 		`- **Manifest SHA-256:** \`${recording.manifestSha256}\``,
 		`- **Frozen candidate vector:** ${fmtThresholds(candidateVector.thresholds)}`,
-		`- **Source recording mode:** \`${recording.mode}\``,
+		`- **Source mode:** \`${candidateVector.sourceMode}\` (recording mode: \`${recording.mode}\`)`,
+		`- **Tune recording SHA-256:** \`${candidateVector.tuneRecordingSha256}\``,
+		`- **CLI SHA-256:** \`${candidateVector.cliSha256}\``,
 		`- **Overall latency:** p50=${fmtMs(summary.overallLatency.p50Ms)}, p95=${fmtMs(summary.overallLatency.p95Ms)} (n=${String(summary.overallLatency.samples)})`,
 		"",
-	];
+	);
 
 	if (!summary.hardBarPassed) {
 		lines.push("## Hard bar failures", "");

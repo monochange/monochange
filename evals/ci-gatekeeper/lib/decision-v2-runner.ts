@@ -1,7 +1,17 @@
 import { spawn } from "node:child_process";
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import {
+	appendFileSync,
+	cpSync,
+	existsSync,
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import process from "node:process";
 
 import {
 	assertModelAllowed,
@@ -37,6 +47,7 @@ import {
 	scoreV2CliRun,
 	selectCandidateVectorFromCurves,
 	summarizeV2Eval,
+	V2_ALWAYS_JOBS,
 } from "./decision-v2-score.ts";
 import {
 	bpsToThreshold,
@@ -45,18 +56,57 @@ import {
 	V2_DEFAULT_MAX_COST_USD,
 	V2_DEFAULT_MAX_REQUESTS,
 	V2_DEFAULT_MODELS,
+	V2_HARD_GATED_RIGORS,
 	V2_PROVISIONAL_THRESHOLDS,
 	V2_SWEEP_GRID_BPS,
 	type V2EvalSummary,
 	type V2FrozenCandidateVector,
+	type V2HoldoutMarker,
 	type V2RecordingEntry,
 	type V2RecordingFile,
+	type V2ReevaluationStamp,
 	type V2ScoredRunRecord,
 	type V2SweepCurvePoint,
 	type V2SweepResult,
 	type V2Thresholds,
 } from "./decision-v2-types.ts";
 import { RIGOR_LEVELS, type CiDecideReport, type RigorLevel } from "./types.ts";
+
+// Registry of active temporary workspaces so timeouts or signals cannot leak them.
+const ACTIVE_TEMP_WORKSPACES = new Set<string>();
+let cleanupHooksRegistered = false;
+
+function cleanupAllRegisteredTempWorkspaces(): void {
+	for (const dir of ACTIVE_TEMP_WORKSPACES) {
+		try {
+			rmSync(dir, { recursive: true, force: true });
+		} catch {
+			// Best-effort cleanup on process teardown.
+		}
+	}
+	ACTIVE_TEMP_WORKSPACES.clear();
+}
+
+function registerTempWorkspace(dir: string): void {
+	ACTIVE_TEMP_WORKSPACES.add(dir);
+	if (!cleanupHooksRegistered) {
+		cleanupHooksRegistered = true;
+		process.once("exit", cleanupAllRegisteredTempWorkspaces);
+		process.once("SIGINT", () => {
+			cleanupAllRegisteredTempWorkspaces();
+			process.exit(130);
+		});
+		process.once("SIGTERM", () => {
+			cleanupAllRegisteredTempWorkspaces();
+			process.exit(143);
+		});
+	}
+}
+
+function unregisterAndCleanupTempWorkspace(dir: string): void {
+	ACTIVE_TEMP_WORKSPACES.delete(dir);
+	rmSync(dir, { recursive: true, force: true });
+}
 
 export interface V2FixtureWorkspaceOptions {
 	rigor: RigorLevel;
@@ -79,12 +129,21 @@ export function formatThresholdsToml(thresholds: V2Thresholds): string {
 export function writeV2WorkspaceConfig(
 	dir: string,
 	options: Omit<V2FixtureWorkspaceOptions, "fixtureDir">,
+	fixtureDir = V2_FIXTURE_DIR,
 ): void {
 	const configPath = join(dir, "monochange.toml");
-	const original = readFileSync(join(V2_FIXTURE_DIR, "monochange.toml"), "utf8");
-	let updated = original.replace(/^rigor = ".*"$/m, `rigor = "${options.rigor}"`);
-	updated = updated.replace(/^provider = ".*"$/m, 'provider = "opencode-go-decision"');
-	updated = updated.replace(/^name = ".*"$/m, `name = "${options.model}"`);
+	const original = readFileSync(join(fixtureDir, "monochange.toml"), "utf8");
+
+	const rigorPattern = /^rigor = ".*"$/m;
+	if (!rigorPattern.test(original)) {
+		throw new Error(`Fixture monochange.toml missing top-level rigor assignment`);
+	}
+	let updated = original.replace(rigorPattern, `rigor = "${options.rigor}"`);
+
+	const modelBlockPattern = /\[ci\.model\]\nprovider = ".*"\nname = ".*"/;
+	if (!modelBlockPattern.test(updated)) {
+		throw new Error(`Fixture monochange.toml missing expected [ci.model] block`);
+	}
 
 	const apiKeyEnv = options.apiKeyEnvName ?? V2_DEFAULT_API_KEY_ENV;
 	validateApiKeyEnvName(apiKeyEnv);
@@ -100,24 +159,31 @@ export function writeV2WorkspaceConfig(
 		modelBlockLines.push("", formatThresholdsToml(options.thresholds));
 	}
 
-	updated = updated.replace(
-		/\[ci\.model\]\nprovider = ".*"\nname = ".*"/,
-		modelBlockLines.join("\n"),
-	);
+	updated = updated.replace(modelBlockPattern, modelBlockLines.join("\n"));
+
+	if (
+		!updated.includes(`rigor = "${options.rigor}"`) ||
+		!updated.includes(`name = "${options.model}"`) ||
+		!updated.includes(`api_key_env = "${apiKeyEnv}"`)
+	) {
+		throw new Error(`Failed to apply expected config overrides to ${configPath}`);
+	}
 
 	writeFileSync(configPath, updated, "utf8");
 	rmSync(join(dir, ".monochange"), { recursive: true, force: true });
 }
 
 export function createV2FixtureWorkspace(options: V2FixtureWorkspaceOptions): TempWorkspace {
+	const fixtureDir = options.fixtureDir ?? V2_FIXTURE_DIR;
 	const dir = mkdtempSync(join(tmpdir(), "monochange-ci-decision-v2-"));
-	cpSync(options.fixtureDir ?? V2_FIXTURE_DIR, dir, { recursive: true });
-	writeV2WorkspaceConfig(dir, options);
+	registerTempWorkspace(dir);
+	cpSync(fixtureDir, dir, { recursive: true });
+	writeV2WorkspaceConfig(dir, options, fixtureDir);
 
 	return {
 		dir,
 		cleanup: () => {
-			rmSync(dir, { recursive: true, force: true });
+			unregisterAndCleanupTempWorkspace(dir);
 		},
 	};
 }
@@ -246,11 +312,81 @@ export async function runV2CliDecide(options: RunV2CliOptions): Promise<RunV2Cli
 	});
 }
 
+async function verifyRule1RunAllOutput(
+	cliPath: string,
+	workdir: string,
+	changedFiles: readonly string[],
+	timeoutMs?: number,
+): Promise<boolean> {
+	const args: string[] = [
+		"ci",
+		"decide",
+		"--format",
+		"github-outputs",
+		"--provider",
+		"graph",
+		"--event",
+		"pull_request",
+		"--branch",
+		"feat/ci-decision-v2",
+	];
+	for (const file of changedFiles) {
+		args.push("--changed-files", file);
+	}
+
+	const env = buildAllowlistedEnv({});
+	return await new Promise<boolean>((resolvePromise) => {
+		const child = spawn(cliPath, args, {
+			cwd: workdir,
+			env,
+			stdio: ["ignore", "pipe", "pipe"],
+		});
+		const stdoutChunks: Buffer[] = [];
+		const timer = setTimeout(() => {
+			child.kill("SIGKILL");
+		}, timeoutMs ?? DEFAULT_CLI_KILL_TIMEOUT_MS);
+
+		child.stdout.on("data", (chunk: Buffer) => {
+			stdoutChunks.push(chunk);
+		});
+		child.on("close", (code) => {
+			clearTimeout(timer);
+			if (code !== 0) {
+				resolvePromise(false);
+				return;
+			}
+			const output = Buffer.concat(stdoutChunks).toString("utf8");
+			resolvePromise(/^run-all=true$/m.test(output));
+		});
+		child.on("error", () => {
+			clearTimeout(timer);
+			resolvePromise(false);
+		});
+	});
+}
+
+export function computeRecordingContentSha256(recording: V2RecordingFile): string {
+	return createHash("sha256")
+		.update(`${JSON.stringify(recording, null, "\t")}\n`, "utf8")
+		.digest("hex");
+}
+
+export function computeVectorSha256(vector: V2FrozenCandidateVector): string {
+	return createHash("sha256")
+		.update(`${JSON.stringify(vector, null, "\t")}\n`, "utf8")
+		.digest("hex");
+}
+
+export function holdoutMarkerPathFor(recordingPath: string): string {
+	return `${recordingPath}.evaluated.json`;
+}
+
 export interface RecordOrMockOptions {
 	mode: "record" | "mock";
 	split: V2SplitName;
 	models?: readonly string[];
 	rigors?: readonly RigorLevel[];
+	scenarioIds?: readonly string[];
 	scenarioDir?: string;
 	fixtureDir?: string;
 	cliPath?: string;
@@ -265,6 +401,7 @@ export interface RecordOrMockOptions {
 	dedupe?: boolean;
 	plantedOverrides?: readonly PlantedMockOverride[];
 	mockForceStatus?: number;
+	onMissingCostWarning?: (message: string) => void;
 }
 
 export interface RecordOrMockResult {
@@ -272,6 +409,24 @@ export interface RecordOrMockResult {
 	runs: V2ScoredRunRecord[];
 	summary: V2EvalSummary;
 	exitCode: number;
+	jsonlJournalPath: string | null;
+}
+
+function selectFilteredScenarios(
+	scenarios: readonly V2ScenarioDefinition[],
+	filter?: readonly string[],
+): V2ScenarioDefinition[] {
+	if (!filter || filter.length === 0) {
+		return [...scenarios];
+	}
+	const set = new Set(filter);
+	const matched = scenarios.filter((scenario) => set.has(scenario.id));
+	if (matched.length !== set.size) {
+		const found = new Set(matched.map((s) => s.id));
+		const missing = [...set].filter((id) => !found.has(id));
+		throw new Error(`Unknown scenario id(s) in split: ${missing.join(", ")}`);
+	}
+	return matched;
 }
 
 export async function executeV2RecordOrMock(
@@ -286,14 +441,20 @@ export async function executeV2RecordOrMock(
 	}
 
 	const scenarioDir = options.scenarioDir ?? V2_SCENARIO_DIR;
-	const { manifest, scenarios } = loadV2Scenarios({
+	const fixtureDir = options.fixtureDir ?? V2_FIXTURE_DIR;
+	const { manifest, scenarios: splitScenarios } = loadV2Scenarios({
 		directory: scenarioDir,
+		fixtureDir,
 		split: options.split,
 		verifyFreeze: true,
 	});
+	const scenarios = selectFilteredScenarios(splitScenarios, options.scenarioIds);
 
+	let jsonlJournalPath: string | null = null;
 	if (options.recordingOutputPath) {
-		verifyOutputPathsWritable([options.recordingOutputPath]);
+		jsonlJournalPath = `${options.recordingOutputPath}.jsonl`;
+		verifyOutputPathsWritable([options.recordingOutputPath, jsonlJournalPath]);
+		writeFileSync(jsonlJournalPath, "", "utf8");
 	}
 
 	const cliPath = options.cliPath ?? resolveMonochangeCli();
@@ -313,6 +474,17 @@ export async function executeV2RecordOrMock(
 		apiKeyValue = envKey;
 		secretToRedact = envKey;
 	}
+
+	// Incremental JSONL writer (N3) so a paid recording is preserved even if a later
+	// safety check or interruption happens.
+	const onEntryRecorded = (entry: V2RecordingEntry): void => {
+		if (!jsonlJournalPath) {
+			return;
+		}
+		const line = `${JSON.stringify(entry)}\n`;
+		assertRecordingSafe(line, secretToRedact);
+		appendFileSync(jsonlJournalPath, line, "utf8");
+	};
 
 	const plannedGroups: Array<{
 		model: string;
@@ -341,6 +513,8 @@ export async function executeV2RecordOrMock(
 	let stopReason: string | null = null;
 	let nextGroupIndex = 0;
 
+	const rule1RunAllCache = new Map<string, boolean>();
+
 	const workers = Array.from({ length: workerCount }, async () => {
 		const proxy =
 			options.mode === "record"
@@ -351,12 +525,15 @@ export async function executeV2RecordOrMock(
 						upstreamTimeoutMs: options.upstreamTimeoutMs,
 						dedupe: options.dedupe ?? true,
 						secretToRedact,
+						onEntryRecorded,
+						onMissingCostWarning: options.onMissingCostWarning,
 					})
 				: await startMockDecisionProxy({
 						plantedOverrides: options.plantedOverrides,
 						forceStatus: options.mockForceStatus,
 						maxRequests: options.maxRequests ?? V2_DEFAULT_MAX_REQUESTS,
 						dedupe: options.dedupe ?? true,
+						onEntryRecorded,
 					});
 
 		const workspace = createV2FixtureWorkspace({
@@ -364,7 +541,7 @@ export async function executeV2RecordOrMock(
 			model: models[0] ?? "gpt-6-luna-decision",
 			apiKeyEnvName,
 			thresholds: V2_PROVISIONAL_THRESHOLDS,
-			fixtureDir: options.fixtureDir,
+			fixtureDir,
 		});
 
 		const runRigorsInGroup = async (
@@ -377,12 +554,16 @@ export async function executeV2RecordOrMock(
 				return;
 			}
 
-			writeV2WorkspaceConfig(workspace.dir, {
-				rigor,
-				model: group.model,
-				apiKeyEnvName,
-				thresholds: V2_PROVISIONAL_THRESHOLDS,
-			});
+			writeV2WorkspaceConfig(
+				workspace.dir,
+				{
+					rigor,
+					model: group.model,
+					apiKeyEnvName,
+					thresholds: V2_PROVISIONAL_THRESHOLDS,
+				},
+				fixtureDir,
+			);
 
 			try {
 				proxy.setActiveContext({
@@ -404,6 +585,24 @@ export async function executeV2RecordOrMock(
 					timeoutMs: options.cliTimeoutMs,
 				});
 
+				let runAllOutputVerified: boolean | undefined;
+				if (group.scenario.deterministicRunEverything) {
+					const cached = rule1RunAllCache.get(group.scenario.id);
+					if (cached !== undefined) {
+						runAllOutputVerified = cached;
+					} else {
+						rmSync(join(workspace.dir, ".monochange"), { recursive: true, force: true });
+						runAllOutputVerified = await verifyRule1RunAllOutput(
+							cliPath,
+							workspace.dir,
+							group.scenario.changedFiles,
+							options.cliTimeoutMs,
+						);
+						rmSync(join(workspace.dir, ".monochange"), { recursive: true, force: true });
+						rule1RunAllCache.set(group.scenario.id, runAllOutputVerified);
+					}
+				}
+
 				const entries = proxy.getEntries();
 				const latestEntry = entries.findLast(
 					(entry) =>
@@ -422,6 +621,7 @@ export async function executeV2RecordOrMock(
 						report: cliResult.report,
 						error: cliResult.error,
 						recordingEntry: latestEntry,
+						runAllOutputVerified,
 					}),
 				);
 			} finally {
@@ -483,6 +683,15 @@ export async function executeV2RecordOrMock(
 		return RIGOR_LEVELS.indexOf(a.rigor) - RIGOR_LEVELS.indexOf(b.rigor);
 	});
 
+	const non2xxEntries = allEntries.filter(
+		(entry) => entry.httpStatus < 200 || entry.httpStatus >= 300,
+	);
+	const effectivePartialReason =
+		stopReason ??
+		(non2xxEntries.length > 0
+			? `recorded ${String(non2xxEntries.length)} non-2xx upstream response(s)`
+			: null);
+
 	const recording: V2RecordingFile = {
 		version: 2,
 		mode: options.mode,
@@ -495,8 +704,8 @@ export async function executeV2RecordOrMock(
 		cliVersion: preconditions.version,
 		cliSha256: preconditions.sha256,
 		gitSha,
-		partial: stopReason !== null,
-		partialReason: stopReason,
+		partial: effectivePartialReason !== null,
+		partialReason: effectivePartialReason,
 		upstreamRequestCount,
 		totalEffectiveCostUsd: Number(totalEffectiveCostUsd.toFixed(8)),
 		entries: allEntries,
@@ -504,7 +713,14 @@ export async function executeV2RecordOrMock(
 
 	if (options.recordingOutputPath) {
 		const serialized = `${JSON.stringify(recording, null, "\t")}\n`;
-		assertRecordingSafe(serialized, secretToRedact);
+		try {
+			assertRecordingSafe(serialized, secretToRedact);
+		} catch (error) {
+			const msg = error instanceof Error ? error.message : String(error);
+			throw new Error(`${msg} (incremental raw journal preserved at ${String(jsonlJournalPath)})`, {
+				cause: error,
+			});
+		}
 		writeFileSync(options.recordingOutputPath, serialized, "utf8");
 	}
 
@@ -518,9 +734,10 @@ export async function executeV2RecordOrMock(
 		requireDefaultModelsForHardBar: false,
 	});
 
-	const exitCode = recording.partial ? 2 : 0;
+	const hasFailedRun = runs.some((run) => !run.ok);
+	const exitCode = recording.partial || hasFailedRun ? 2 : 0;
 
-	return { recording, runs, summary, exitCode };
+	return { recording, runs, summary, exitCode, jsonlJournalPath };
 }
 
 export function assertRecordingSafe(serialized: string, secretToRedact?: string): void {
@@ -543,29 +760,115 @@ export function loadRecordingFile(filePath: string): V2RecordingFile {
 	return raw;
 }
 
+const SHA256_HEX = /^[0-9a-f]{64}$/;
+
 export function loadCandidateVectorFile(filePath: string): V2FrozenCandidateVector {
 	const raw = JSON.parse(readFileSync(filePath, "utf8")) as V2FrozenCandidateVector;
 	if (raw.version !== 2 || raw.split !== "tune" || !raw.thresholds) {
 		throw new Error(`Invalid v2 candidate vector file: ${filePath}`);
+	}
+	if (raw.sourceMode !== "live" && raw.sourceMode !== "mock") {
+		throw new Error(
+			`Candidate vector ${filePath} has invalid sourceMode "${String(raw.sourceMode)}" (expected "live" or "mock")`,
+		);
+	}
+	if (!SHA256_HEX.test(raw.tuneRecordingSha256 ?? "")) {
+		throw new Error(`Candidate vector ${filePath} is missing valid tuneRecordingSha256`);
+	}
+	if (!SHA256_HEX.test(raw.cliSha256 ?? "")) {
+		throw new Error(`Candidate vector ${filePath} is missing valid cliSha256`);
 	}
 	if (!isMonotonicThresholds(raw.thresholds)) {
 		throw new Error(
 			`Candidate vector ${filePath} is non-monotonic: ${JSON.stringify(raw.thresholds)}`,
 		);
 	}
+	if (raw.zeroFnOnTuneHardRigors !== true) {
+		throw new Error(
+			`Refused unverified candidate vector ${filePath}: zeroFnOnTuneHardRigors is not true.`,
+		);
+	}
 	return raw;
+}
+
+function validateRecordingEntriesComplete(
+	recording: V2RecordingFile,
+	scenarios: readonly V2ScenarioDefinition[],
+	currentCliSha256: string,
+): Map<string, V2RecordingEntry> {
+	if (recording.partial) {
+		throw new Error(
+			`Refused to evaluate partial recording (${recording.partialReason ?? "incomplete"}).`,
+		);
+	}
+
+	if (recording.cliSha256 !== currentCliSha256) {
+		throw new Error(
+			`CLI binary SHA-256 mismatch: recording was captured with ${recording.cliSha256}, current CLI binary is ${currentCliSha256}.`,
+		);
+	}
+
+	const entriesByKey = new Map<string, V2RecordingEntry>();
+	for (const entry of recording.entries) {
+		if (entry.httpStatus < 200 || entry.httpStatus >= 300) {
+			throw new Error(
+				`Refused recording with provider failure: (${entry.model}, ${entry.scenarioId}, ${entry.rigor}) has non-2xx HTTP ${String(entry.httpStatus)}.`,
+			);
+		}
+		if (!SHA256_HEX.test(entry.requestBodySha256 ?? "")) {
+			throw new Error(
+				`Refused recording entry (${entry.model}, ${entry.scenarioId}, ${entry.rigor}): missing valid requestBodySha256.`,
+			);
+		}
+		for (const job of V2_JOB_IDS) {
+			if (V2_ALWAYS_JOBS.has(job)) {
+				continue;
+			}
+			const ans = entry.answers[job];
+			if (
+				!ans ||
+				ans.type !== "noul" ||
+				typeof ans.noul !== "number" ||
+				!Number.isFinite(ans.noul) ||
+				ans.noul < 0 ||
+				ans.noul > 1
+			) {
+				throw new Error(
+					`Refused recording with missing/invalid model answer for non-always job "${job}" in (${entry.model}, ${entry.scenarioId}, ${entry.rigor}).`,
+				);
+			}
+		}
+		entriesByKey.set(recordingEntryKey(entry.scenarioId, entry.rigor, entry.model), entry);
+	}
+
+	for (const model of recording.models) {
+		for (const scenario of scenarios) {
+			for (const rigor of recording.rigors) {
+				const key = recordingEntryKey(scenario.id, rigor, model);
+				if (!entriesByKey.has(key)) {
+					throw new Error(`Recording is missing entry for (${model}, ${scenario.id}, ${rigor}).`);
+				}
+			}
+		}
+	}
+
+	return entriesByKey;
 }
 
 export interface ReplayOptions {
 	recording: V2RecordingFile;
 	thresholds: V2Thresholds;
 	expectedSplit?: V2SplitName;
+	scenarioIds?: readonly string[];
 	scenarioDir?: string;
 	fixtureDir?: string;
 	cliPath?: string;
 	concurrency?: number;
 	cliTimeoutMs?: number;
 	requireDefaultModelsForHardBar?: boolean;
+	reevaluation?: V2ReevaluationStamp;
+	/** Internal flag set only by `executeV2HoldoutEvaluation`; public `--replay` always refuses holdout. */
+	internalAllowHoldout?: boolean;
 }
 
 export interface ReplayResult {
@@ -574,6 +877,12 @@ export interface ReplayResult {
 }
 
 export async function executeV2Replay(options: ReplayOptions): Promise<ReplayResult> {
+	if (options.recording.split === "holdout" && !options.internalAllowHoldout) {
+		throw new Error(
+			'Refused: --replay cannot read "holdout" recordings. Use --evaluate-holdout with a frozen candidate vector.',
+		);
+	}
+
 	if (!isMonotonicThresholds(options.thresholds)) {
 		throw new Error(
 			`Refused non-monotonic thresholds: expected pedantic <= strict <= balanced <= lenient, got ${JSON.stringify(options.thresholds)}`,
@@ -581,7 +890,8 @@ export async function executeV2Replay(options: ReplayOptions): Promise<ReplayRes
 	}
 
 	const scenarioDir = options.scenarioDir ?? V2_SCENARIO_DIR;
-	const manifest = verifySplitFreeze(scenarioDir);
+	const fixtureDir = options.fixtureDir ?? V2_FIXTURE_DIR;
+	const manifest = verifySplitFreeze(scenarioDir, join(scenarioDir, "split.json"), fixtureDir);
 
 	if (options.expectedSplit && options.recording.split !== options.expectedSplit) {
 		throw new Error(
@@ -595,24 +905,21 @@ export async function executeV2Replay(options: ReplayOptions): Promise<ReplayRes
 		);
 	}
 
-	if (options.recording.partial) {
-		throw new Error(
-			`Refused to evaluate partial recording (${options.recording.partialReason ?? "incomplete"}).`,
-		);
-	}
-
-	const { scenarios } = loadV2Scenarios({
+	const { scenarios: splitScenarios } = loadV2Scenarios({
 		directory: scenarioDir,
+		fixtureDir,
 		split: options.recording.split,
 		verifyFreeze: false,
 	});
-	const entriesByKey = new Map<string, V2RecordingEntry>();
-	for (const entry of options.recording.entries) {
-		entriesByKey.set(recordingEntryKey(entry.scenarioId, entry.rigor, entry.model), entry);
-	}
+	const scenarios = selectFilteredScenarios(splitScenarios, options.scenarioIds);
 
 	const cliPath = options.cliPath ?? resolveMonochangeCli();
-	verifyCliPreconditions(cliPath);
+	const preconditions = verifyCliPreconditions(cliPath);
+	const entriesByKey = validateRecordingEntriesComplete(
+		options.recording,
+		scenarios,
+		preconditions.sha256,
+	);
 
 	interface ReplayTask {
 		model: string;
@@ -637,6 +944,8 @@ export async function executeV2Replay(options: ReplayOptions): Promise<ReplayRes
 
 	const concurrency = Math.max(1, Math.min(options.concurrency ?? 4, tasks.length));
 	const resultMap = new Map<number, V2ScoredRunRecord>();
+	const mismatchErrors: string[] = [];
+	const rule1RunAllCache = new Map<string, boolean>();
 	let nextIndex = 0;
 
 	const workers = Array.from({ length: concurrency }, async () => {
@@ -646,7 +955,7 @@ export async function executeV2Replay(options: ReplayOptions): Promise<ReplayRes
 			model: options.recording.models[0] ?? "gpt-6-luna-decision",
 			apiKeyEnvName: V2_DEFAULT_API_KEY_ENV,
 			thresholds: options.thresholds,
-			fixtureDir: options.fixtureDir,
+			fixtureDir,
 		});
 		const drainNext = async (): Promise<void> => {
 			const currentIndex = nextIndex;
@@ -656,14 +965,19 @@ export async function executeV2Replay(options: ReplayOptions): Promise<ReplayRes
 				return;
 			}
 
-			writeV2WorkspaceConfig(workspace.dir, {
-				rigor: task.rigor,
-				model: task.model,
-				apiKeyEnvName: V2_DEFAULT_API_KEY_ENV,
-				thresholds: options.thresholds,
-			});
+			writeV2WorkspaceConfig(
+				workspace.dir,
+				{
+					rigor: task.rigor,
+					model: task.model,
+					apiKeyEnvName: V2_DEFAULT_API_KEY_ENV,
+					thresholds: options.thresholds,
+				},
+				fixtureDir,
+			);
 
 			try {
+				proxy.clearLastMismatchError();
 				proxy.setActiveKey(recordingEntryKey(task.scenario.id, task.rigor, task.model));
 				const cliResult = await runV2CliDecide({
 					cliPath,
@@ -676,6 +990,29 @@ export async function executeV2Replay(options: ReplayOptions): Promise<ReplayRes
 					timeoutMs: options.cliTimeoutMs,
 				});
 
+				let runAllOutputVerified: boolean | undefined;
+				if (task.scenario.deterministicRunEverything) {
+					const cached = rule1RunAllCache.get(task.scenario.id);
+					if (cached !== undefined) {
+						runAllOutputVerified = cached;
+					} else {
+						rmSync(join(workspace.dir, ".monochange"), { recursive: true, force: true });
+						runAllOutputVerified = await verifyRule1RunAllOutput(
+							cliPath,
+							workspace.dir,
+							task.scenario.changedFiles,
+							options.cliTimeoutMs,
+						);
+						rmSync(join(workspace.dir, ".monochange"), { recursive: true, force: true });
+						rule1RunAllCache.set(task.scenario.id, runAllOutputVerified);
+					}
+				}
+
+				const mismatch = proxy.getLastMismatchError();
+				if (mismatch) {
+					mismatchErrors.push(mismatch);
+				}
+
 				resultMap.set(
 					currentIndex,
 					scoreV2CliRun({
@@ -685,8 +1022,9 @@ export async function executeV2Replay(options: ReplayOptions): Promise<ReplayRes
 						cliExitCode: cliResult.exitCode,
 						cliDurationMs: cliResult.durationMs,
 						report: cliResult.report,
-						error: cliResult.error,
+						error: mismatch ?? cliResult.error,
 						recordingEntry: task.entry,
+						runAllOutputVerified,
 					}),
 				);
 			} finally {
@@ -706,6 +1044,10 @@ export async function executeV2Replay(options: ReplayOptions): Promise<ReplayRes
 
 	await Promise.all(workers);
 
+	if (mismatchErrors.length > 0) {
+		throw new Error(`Replay integrity error: ${mismatchErrors[0]}`);
+	}
+
 	const results: V2ScoredRunRecord[] = tasks.map((_task, idx) => {
 		const scored = resultMap.get(idx);
 		if (!scored) {
@@ -722,13 +1064,14 @@ export async function executeV2Replay(options: ReplayOptions): Promise<ReplayRes
 		runs: results,
 		recordingEntries: options.recording.entries,
 		requireDefaultModelsForHardBar: options.requireDefaultModelsForHardBar,
+		reevaluation: options.reevaluation,
 	});
 
 	return { runs: results, summary };
 }
 
 function verdictSignatureForThreshold(entry: V2RecordingEntry, threshold: number): string {
-	return V2_JOB_IDS.filter((job) => job !== "lint")
+	return V2_JOB_IDS.filter((job) => !V2_ALWAYS_JOBS.has(job))
 		.map((job) => {
 			const answer = entry.answers[job];
 			if (
@@ -750,6 +1093,7 @@ function verdictSignatureForThreshold(entry: V2RecordingEntry, threshold: number
 export interface SweepOptions {
 	recording: V2RecordingFile;
 	vectorOutputPath?: string;
+	scenarioIds?: readonly string[];
 	scenarioDir?: string;
 	fixtureDir?: string;
 	cliPath?: string;
@@ -765,7 +1109,8 @@ export async function executeV2Sweep(options: SweepOptions): Promise<V2SweepResu
 	}
 
 	const scenarioDir = options.scenarioDir ?? V2_SCENARIO_DIR;
-	const manifest = verifySplitFreeze(scenarioDir);
+	const fixtureDir = options.fixtureDir ?? V2_FIXTURE_DIR;
+	const manifest = verifySplitFreeze(scenarioDir, join(scenarioDir, "split.json"), fixtureDir);
 
 	if (options.recording.manifestSha256 !== manifest.manifestSha256) {
 		throw new Error(
@@ -773,32 +1118,26 @@ export async function executeV2Sweep(options: SweepOptions): Promise<V2SweepResu
 		);
 	}
 
-	if (options.recording.partial) {
-		throw new Error(
-			`Refused to sweep partial tune recording (${options.recording.partialReason ?? "incomplete"}).`,
-		);
-	}
-
 	if (options.vectorOutputPath) {
 		verifyOutputPathsWritable([options.vectorOutputPath]);
 	}
 
-	const { scenarios } = loadV2Scenarios({
+	const { scenarios: splitScenarios } = loadV2Scenarios({
 		directory: scenarioDir,
+		fixtureDir,
 		split: "tune",
 		verifyFreeze: false,
 	});
-
-	const entriesByKey = new Map<string, V2RecordingEntry>();
-	for (const entry of options.recording.entries) {
-		entriesByKey.set(recordingEntryKey(entry.scenarioId, entry.rigor, entry.model), entry);
-	}
+	const scenarios = selectFilteredScenarios(splitScenarios, options.scenarioIds);
 
 	const cliPath = options.cliPath ?? resolveMonochangeCli();
-	verifyCliPreconditions(cliPath);
+	const preconditions = verifyCliPreconditions(cliPath);
+	const entriesByKey = validateRecordingEntriesComplete(
+		options.recording,
+		scenarios,
+		preconditions.sha256,
+	);
 
-	// Build equivalence classes of thresholds in 0.05..0.95 per (model, scenario, rigor)
-	// so every curve point's gate decisions come directly from the real built CLI binary.
 	interface SignatureTask {
 		model: string;
 		scenario: V2ScenarioDefinition;
@@ -848,6 +1187,7 @@ export async function executeV2Sweep(options: SweepOptions): Promise<V2SweepResu
 
 	const concurrency = Math.max(1, Math.min(options.concurrency ?? 4, sigTasks.length));
 	const scoredByTaskMap = new Map<number, V2ScoredRunRecord>();
+	const mismatchErrors: string[] = [];
 	let nextIndex = 0;
 
 	const workers = Array.from({ length: concurrency }, async () => {
@@ -857,7 +1197,7 @@ export async function executeV2Sweep(options: SweepOptions): Promise<V2SweepResu
 			model: options.recording.models[0] ?? "gpt-6-luna-decision",
 			apiKeyEnvName: V2_DEFAULT_API_KEY_ENV,
 			thresholds: V2_PROVISIONAL_THRESHOLDS,
-			fixtureDir: options.fixtureDir,
+			fixtureDir,
 		});
 		const drainNext = async (): Promise<void> => {
 			const idx = nextIndex;
@@ -875,14 +1215,19 @@ export async function executeV2Sweep(options: SweepOptions): Promise<V2SweepResu
 				pedantic: t,
 			};
 
-			writeV2WorkspaceConfig(workspace.dir, {
-				rigor: task.rigor,
-				model: task.model,
-				apiKeyEnvName: V2_DEFAULT_API_KEY_ENV,
-				thresholds: uniformThresholds,
-			});
+			writeV2WorkspaceConfig(
+				workspace.dir,
+				{
+					rigor: task.rigor,
+					model: task.model,
+					apiKeyEnvName: V2_DEFAULT_API_KEY_ENV,
+					thresholds: uniformThresholds,
+				},
+				fixtureDir,
+			);
 
 			try {
+				proxy.clearLastMismatchError();
 				proxy.setActiveKey(recordingEntryKey(task.scenario.id, task.rigor, task.model));
 				const cliResult = await runV2CliDecide({
 					cliPath,
@@ -895,6 +1240,11 @@ export async function executeV2Sweep(options: SweepOptions): Promise<V2SweepResu
 					timeoutMs: options.cliTimeoutMs,
 				});
 
+				const mismatch = proxy.getLastMismatchError();
+				if (mismatch) {
+					mismatchErrors.push(mismatch);
+				}
+
 				scoredByTaskMap.set(
 					idx,
 					scoreV2CliRun({
@@ -904,7 +1254,7 @@ export async function executeV2Sweep(options: SweepOptions): Promise<V2SweepResu
 						cliExitCode: cliResult.exitCode,
 						cliDurationMs: cliResult.durationMs,
 						report: cliResult.report,
-						error: cliResult.error,
+						error: mismatch ?? cliResult.error,
 						recordingEntry: task.entry,
 					}),
 				);
@@ -925,15 +1275,25 @@ export async function executeV2Sweep(options: SweepOptions): Promise<V2SweepResu
 
 	await Promise.all(workers);
 
-	const scoredByTask: V2ScoredRunRecord[] = sigTasks.map((_task, idx) => {
+	if (mismatchErrors.length > 0) {
+		throw new Error(`Sweep replay integrity error: ${mismatchErrors[0]}`);
+	}
+
+	const scoredByTask: V2ScoredRunRecord[] = sigTasks.map((task, idx) => {
 		const scored = scoredByTaskMap.get(idx);
 		if (!scored) {
 			throw new Error(`Sweep worker missing scored result at index ${String(idx)}`);
 		}
+		// B1 & B2: Never treat a failed sweep CLI run as 0 FN.
+		if (!scored.ok) {
+			throw new Error(
+				`Sweep CLI run failed for (${task.model}, ${task.scenario.id}, ${task.rigor}): ${scored.error ?? "unknown error"}`,
+			);
+		}
 		return scored;
 	});
 
-	// Assemble per-rigor curves from the real CLI outputs
+	// Assemble per-rigor curves grouped by each job's EFFECTIVE rigor (N1).
 	const curves: Record<RigorLevel, V2SweepCurvePoint[]> = {
 		lenient: [],
 		balanced: [],
@@ -979,14 +1339,22 @@ export async function executeV2Sweep(options: SweepOptions): Promise<V2SweepResu
 				}
 				for (const job of V2_JOB_IDS) {
 					const outcome = scored.jobs[job];
+					// Only bucket jobs whose effective rigor matches this curve rigor.
+					if (outcome.effectiveRigor !== rigor) {
+						continue;
+					}
+
 					if (outcome.expected === "must-run") {
 						point.gateMustRun += 1;
-						if (!outcome.always) {
-							point.modelMustRun += 1;
-						}
 					} else if (outcome.expected === "must-skip") {
 						point.gateMustSkip += 1;
-						if (!outcome.always) {
+					}
+
+					if (!outcome.always) {
+						const modelExpected = outcome.wouldRunExpected ?? outcome.expected;
+						if (modelExpected === "must-run") {
+							point.modelMustRun += 1;
+						} else if (modelExpected === "must-skip") {
 							point.modelMustSkip += 1;
 						}
 					}
@@ -1018,11 +1386,24 @@ export async function executeV2Sweep(options: SweepOptions): Promise<V2SweepResu
 	}
 
 	const candidateVector = selectCandidateVectorFromCurves({
+		sourceMode: options.recording.mode === "mock" ? "mock" : "live",
+		tuneRecordingSha256: computeRecordingContentSha256(options.recording),
+		cliSha256: preconditions.sha256,
 		splitSeed: manifest.seed,
 		manifestSha256: manifest.manifestSha256,
 		models: options.recording.models,
 		curves,
 	});
+
+	// B2: If any hard-gated rigor has no zero-FN edge, refuse to write any vector.
+	const missingEdges = V2_HARD_GATED_RIGORS.filter(
+		(rigor) => candidateVector.zeroFnEdges[rigor] === null,
+	);
+	if (missingEdges.length > 0) {
+		throw new Error(
+			`Sweep failed: no 0-FN threshold exists on the tune split for rigor(s) [${missingEdges.join(", ")}]; no candidate vector was written.`,
+		);
+	}
 
 	// Full uncached end-to-end replay verification of the selected 4-element vector
 	// through the real built CLI binary on the tune split.
@@ -1030,8 +1411,9 @@ export async function executeV2Sweep(options: SweepOptions): Promise<V2SweepResu
 		recording: options.recording,
 		thresholds: candidateVector.thresholds,
 		expectedSplit: "tune",
+		scenarioIds: options.scenarioIds,
 		scenarioDir,
-		fixtureDir: options.fixtureDir,
+		fixtureDir,
 		cliPath,
 		concurrency: options.concurrency,
 		cliTimeoutMs: options.cliTimeoutMs,
@@ -1039,6 +1421,13 @@ export async function executeV2Sweep(options: SweepOptions): Promise<V2SweepResu
 	});
 
 	candidateVector.zeroFnOnTuneHardRigors = verifiedReplay.summary.hardBarPassed;
+
+	// B2: If tune verification fails, write NOTHING and fail loudly.
+	if (!verifiedReplay.summary.hardBarPassed || !candidateVector.monotonic) {
+		throw new Error(
+			`Sweep verification failed on tune split (${verifiedReplay.summary.hardBarFailures.join("; ")}); no candidate vector was written.`,
+		);
+	}
 
 	if (options.vectorOutputPath) {
 		writeFileSync(
@@ -1058,7 +1447,11 @@ export async function executeV2Sweep(options: SweepOptions): Promise<V2SweepResu
 
 export interface HoldoutEvalOptions {
 	recording: V2RecordingFile;
+	recordingPath?: string;
 	candidateVector: V2FrozenCandidateVector;
+	allowMock?: boolean;
+	forceReevaluate?: boolean;
+	scenarioIds?: readonly string[];
 	scenarioDir?: string;
 	fixtureDir?: string;
 	cliPath?: string;
@@ -1071,6 +1464,7 @@ export interface HoldoutEvalResult {
 	runs: V2ScoredRunRecord[];
 	summary: V2EvalSummary;
 	exitCode: number;
+	markerPath: string | null;
 }
 
 export async function executeV2HoldoutEvaluation(
@@ -1086,9 +1480,41 @@ export async function executeV2HoldoutEvaluation(
 			`Refused: candidate threshold vector must be derived from "tune" split, got "${String(options.candidateVector.split)}".`,
 		);
 	}
+	if (options.candidateVector.zeroFnOnTuneHardRigors !== true) {
+		throw new Error(
+			"Refused: candidate vector did not pass tune verification (zeroFnOnTuneHardRigors is false).",
+		);
+	}
+
+	// B3: Reject mock vectors or mock recordings unless --mock is explicitly passed,
+	// and refuse mixing mock and live artifacts.
+	const recordingSourceMode = options.recording.mode === "mock" ? "mock" : "live";
+	if (options.candidateVector.sourceMode !== recordingSourceMode) {
+		throw new Error(
+			`Refused source mode mismatch: candidate vector is "${options.candidateVector.sourceMode}" while holdout recording is "${recordingSourceMode}".`,
+		);
+	}
+	if (
+		(options.candidateVector.sourceMode === "mock" || recordingSourceMode === "mock") &&
+		!options.allowMock
+	) {
+		throw new Error(
+			"Refused to evaluate mock candidate vector or mock holdout recording without --mock.",
+		);
+	}
+
+	const cliPath = options.cliPath ?? resolveMonochangeCli();
+	const preconditions = verifyCliPreconditions(cliPath);
+
+	if (options.candidateVector.cliSha256 !== preconditions.sha256) {
+		throw new Error(
+			`CLI binary SHA-256 mismatch: candidate vector was built with ${options.candidateVector.cliSha256}, current CLI binary is ${preconditions.sha256}.`,
+		);
+	}
 
 	const scenarioDir = options.scenarioDir ?? V2_SCENARIO_DIR;
-	const manifest = verifySplitFreeze(scenarioDir);
+	const fixtureDir = options.fixtureDir ?? V2_FIXTURE_DIR;
+	const manifest = verifySplitFreeze(scenarioDir, join(scenarioDir, "split.json"), fixtureDir);
 
 	if (options.candidateVector.manifestSha256 !== manifest.manifestSha256) {
 		throw new Error(
@@ -1096,21 +1522,57 @@ export async function executeV2HoldoutEvaluation(
 		);
 	}
 
+	// B3: One-time holdout evaluation marker next to the holdout recording.
+	const markerPath = options.recordingPath ? holdoutMarkerPathFor(options.recordingPath) : null;
+	let reevaluation: V2ReevaluationStamp | undefined;
+	let nextReevaluationCount = 0;
+
+	if (markerPath && existsSync(markerPath)) {
+		const existing = JSON.parse(readFileSync(markerPath, "utf8")) as V2HoldoutMarker;
+		if (!options.forceReevaluate) {
+			throw new Error(
+				`Refused: holdout recording was already evaluated at ${existing.evaluatedAt} (marker ${markerPath}). Re-evaluation is prohibited unless --force-reevaluate is passed.`,
+			);
+		}
+		nextReevaluationCount = (existing.reevaluationCount ?? 0) + 1;
+		reevaluation = {
+			forced: true,
+			priorEvaluatedAt: existing.evaluatedAt,
+			reevaluationCount: nextReevaluationCount,
+		};
+	}
+
 	const replay = await executeV2Replay({
 		recording: options.recording,
 		thresholds: options.candidateVector.thresholds,
 		expectedSplit: "holdout",
+		scenarioIds: options.scenarioIds,
 		scenarioDir,
-		fixtureDir: options.fixtureDir,
-		cliPath: options.cliPath,
+		fixtureDir,
+		cliPath,
 		concurrency: options.concurrency,
 		cliTimeoutMs: options.cliTimeoutMs,
 		requireDefaultModelsForHardBar: options.requireDefaultModelsForHardBar ?? true,
+		reevaluation,
+		internalAllowHoldout: true,
 	});
+
+	if (markerPath) {
+		const marker: V2HoldoutMarker = {
+			version: 2,
+			vectorSha256: computeVectorSha256(options.candidateVector),
+			holdoutRecordingSha256: computeRecordingContentSha256(options.recording),
+			evaluatedAt: new Date().toISOString(),
+			hardBarPassed: replay.summary.hardBarPassed,
+			reevaluationCount: nextReevaluationCount,
+		};
+		writeFileSync(markerPath, `${JSON.stringify(marker, null, "\t")}\n`, "utf8");
+	}
 
 	return {
 		runs: replay.runs,
 		summary: replay.summary,
 		exitCode: replay.summary.hardBarPassed ? 0 : 1,
+		markerPath,
 	};
 }

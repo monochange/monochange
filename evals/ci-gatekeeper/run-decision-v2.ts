@@ -3,11 +3,11 @@
 //
 // Commands (separate modes; held-out recordings cannot be used for tuning):
 //   pnpm node evals/ci-gatekeeper/run-decision-v2.ts --list [--split tune|holdout|all]
-//   pnpm node evals/ci-gatekeeper/run-decision-v2.ts --mock --split tune --recording-output /tmp/v2-mock-tune.json --output /tmp/v2-mock-tune.md
-//   pnpm node evals/ci-gatekeeper/run-decision-v2.ts --record --split tune --recording-output /tmp/v2-tune-recording.json --output /tmp/v2-tune-record.md
-//   pnpm node evals/ci-gatekeeper/run-decision-v2.ts --sweep /tmp/v2-tune-recording.json --vector-output /tmp/v2-candidate-vector.json --output /tmp/v2-sweep.md
-//   pnpm node evals/ci-gatekeeper/run-decision-v2.ts --record --split holdout --recording-output /tmp/v2-holdout-recording.json --output /tmp/v2-holdout-record.md
-//   pnpm node evals/ci-gatekeeper/run-decision-v2.ts --evaluate-holdout /tmp/v2-holdout-recording.json --thresholds /tmp/v2-candidate-vector.json --output /tmp/v2-holdout-eval.md
+//   pnpm node evals/ci-gatekeeper/run-decision-v2.ts --mock --split tune --recording-output /tmp/decision-v2-mock-tune.recording.json --output /tmp/decision-v2-mock-tune.md
+//   pnpm node evals/ci-gatekeeper/run-decision-v2.ts --record --split tune --recording-output /tmp/decision-v2-live-tune.recording.json --output /tmp/decision-v2-live-tune-record.md
+//   pnpm node evals/ci-gatekeeper/run-decision-v2.ts --sweep /tmp/decision-v2-live-tune.recording.json --vector-output /tmp/decision-v2-live-candidate-vector.json --output /tmp/decision-v2-live-sweep.md
+//   pnpm node evals/ci-gatekeeper/run-decision-v2.ts --record --split holdout --recording-output /tmp/decision-v2-live-holdout.recording.json --output /tmp/decision-v2-live-holdout-record.md
+//   pnpm node evals/ci-gatekeeper/run-decision-v2.ts --evaluate-holdout /tmp/decision-v2-live-holdout.recording.json --thresholds /tmp/decision-v2-live-candidate-vector.json --output /tmp/decision-v2-live-holdout-eval.md [--mock] [--force-reevaluate]
 
 import { writeFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -46,6 +46,8 @@ type CommandMode = "list" | "mock" | "record" | "replay" | "sweep" | "evaluate-h
 
 interface ParsedArgs {
 	mode: CommandMode;
+	allowMock: boolean;
+	forceReevaluate: boolean;
 	split?: V2SplitName | "all";
 	models: string[];
 	rigors: RigorLevel[];
@@ -76,6 +78,8 @@ function parseSplit(raw: string | undefined, allowAll: boolean): V2SplitName | "
 
 function parseArgs(argv: string[]): ParsedArgs {
 	let mode: CommandMode | null = null;
+	let allowMock = false;
+	let forceReevaluate = false;
 	let split: V2SplitName | "all" | undefined;
 	let models: string[] = [...V2_DEFAULT_MODELS];
 	let rigors: RigorLevel[] = [...RIGOR_LEVELS];
@@ -106,7 +110,10 @@ function parseArgs(argv: string[]): ParsedArgs {
 				setMode("list");
 				break;
 			case "--mock":
-				setMode("mock");
+				allowMock = true;
+				break;
+			case "--force-reevaluate":
+				forceReevaluate = true;
 				break;
 			case "--record":
 				setMode("record");
@@ -267,10 +274,24 @@ function parseArgs(argv: string[]): ParsedArgs {
 		}
 	}
 
+	if (mode === null && allowMock) {
+		mode = "mock";
+	}
+
 	if (mode === null) {
 		throw new Error(
 			"Specify one mode: --list, --mock, --record, --replay <file>, --sweep <file>, or --evaluate-holdout <file>",
 		);
+	}
+
+	if (allowMock && mode !== "mock" && mode !== "evaluate-holdout") {
+		throw new Error(
+			`Conflicting flags: --mock cannot be combined with --${mode} (only standalone or with --evaluate-holdout).`,
+		);
+	}
+
+	if (forceReevaluate && mode !== "evaluate-holdout") {
+		throw new Error("--force-reevaluate is only valid with --evaluate-holdout");
 	}
 
 	for (const model of models) {
@@ -279,6 +300,8 @@ function parseArgs(argv: string[]): ParsedArgs {
 
 	return {
 		mode,
+		allowMock,
+		forceReevaluate,
 		split,
 		models,
 		rigors,
@@ -408,6 +431,16 @@ async function main(): Promise<void> {
 			`  Frozen candidate vector (monotonic=${String(vec.monotonic)}): ${RIGOR_LEVELS.map((r) => `${r}=${vec.thresholds[r].toFixed(2)}`).join(", ")}`,
 		);
 		console.log(`  Verified tune hard-rigor 0 FN: ${String(vec.zeroFnOnTuneHardRigors)}`);
+		if (vec.monotonicityConflicts.length > 0) {
+			for (const conflict of vec.monotonicityConflicts) {
+				console.log(`  Monotonicity clamp: ${conflict}`);
+			}
+		}
+		if (vec.edgeAtFloorRigors.length > 0) {
+			console.warn(
+				`  WARNING: zero-FN edge at 0.05 floor for [${vec.edgeAtFloorRigors.join(", ")}] — no 0.05 safety margin remains below the edge.`,
+			);
+		}
 		if (options.vectorOutputPath) {
 			console.log(`Candidate vector written: ${options.vectorOutputPath}`);
 		}
@@ -432,7 +465,10 @@ async function main(): Promise<void> {
 		const candidateVector = loadCandidateVectorFile(options.thresholdsInputPath);
 		const result = await executeV2HoldoutEvaluation({
 			recording,
+			recordingPath: options.recordingInputPath,
 			candidateVector,
+			allowMock: options.allowMock,
+			forceReevaluate: options.forceReevaluate,
 			concurrency: options.concurrency,
 			cliTimeoutMs: options.cliTimeoutMs,
 		});
@@ -446,6 +482,11 @@ async function main(): Promise<void> {
 			writeFileSync(options.outputPath, reportMarkdown, "utf8");
 		}
 
+		if (result.summary.reevaluation?.forced) {
+			console.warn(
+				`WARNING: FORCED RE-EVALUATION #${String(result.summary.reevaluation.reevaluationCount)} (prior evaluation at ${result.summary.reevaluation.priorEvaluatedAt})`,
+			);
+		}
 		console.log(
 			`Holdout evaluation (${String(result.summary.scenarioCount)} scenarios): ${result.summary.hardBarPassed ? "PASS" : "FAIL"}`,
 		);
@@ -464,6 +505,9 @@ async function main(): Promise<void> {
 			for (const failure of result.summary.hardBarFailures) {
 				console.error(`  HARD BAR FAILURE: ${failure}`);
 			}
+		}
+		if (result.markerPath) {
+			console.log(`Holdout marker written: ${result.markerPath}`);
 		}
 		if (options.outputPath) {
 			console.log(`Holdout report written: ${options.outputPath}`);

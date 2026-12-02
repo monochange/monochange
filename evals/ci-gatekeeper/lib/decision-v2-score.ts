@@ -15,6 +15,7 @@ import {
 	type V2ModelEvalSummary,
 	type V2RecordingEntry,
 	type V2RecordingFile,
+	type V2ReevaluationStamp,
 	type V2RigorMetrics,
 	type V2ScoredRunRecord,
 	type V2SweepCurvePoint,
@@ -28,7 +29,7 @@ const V2_JOB_RIGOR_OVERRIDES: Partial<Record<V2JobId, RigorLevel>> = {
 };
 
 /** Jobs in workspace-v2 with `always = true`. */
-const V2_ALWAYS_JOBS = new Set<V2JobId>(["lint"]);
+export const V2_ALWAYS_JOBS = new Set<V2JobId>(["lint"]);
 
 export function effectiveRigorForV2Job(job: V2JobId, repoRigor: RigorLevel): RigorLevel {
 	return V2_JOB_RIGOR_OVERRIDES[job] ?? repoRigor;
@@ -69,6 +70,7 @@ export function scoreV2CliRun(options: {
 	report: CiDecideReport | null;
 	error: string | null;
 	recordingEntry?: V2RecordingEntry;
+	runAllOutputVerified?: boolean;
 }): V2ScoredRunRecord {
 	const deterministic = Boolean(options.scenario.deterministicRunEverything);
 	const recordByJob = new Map(
@@ -78,6 +80,63 @@ export function scoreV2CliRun(options: {
 	let ok = options.cliExitCode === 0 && options.report !== null && options.error === null;
 	let error = options.error;
 
+	// B1: Non-2xx upstream provider response MUST fail the run.
+	if (
+		options.recordingEntry &&
+		(options.recordingEntry.httpStatus < 200 || options.recordingEntry.httpStatus >= 300)
+	) {
+		ok = false;
+		error =
+			error ??
+			`Provider returned non-2xx HTTP ${String(options.recordingEntry.httpStatus)} for (${options.model}, ${options.scenario.id}, ${options.rigor})`;
+	}
+
+	let rule1Verified: boolean | null = null;
+	const matchedRule1Triggers: string[] = [];
+
+	if (deterministic && options.report) {
+		const expectedTriggers = options.scenario.expectedRule1Triggers ?? [];
+		const allReasons = new Set<string>();
+		let allJobsUnconditional = true;
+		let allJobsRun = true;
+
+		for (const job of V2_JOB_IDS) {
+			const rec = recordByJob.get(job);
+			if (!rec || !rec.unconditional) {
+				allJobsUnconditional = false;
+			}
+			if (!rec || !rec.run) {
+				allJobsRun = false;
+			}
+			for (const reason of rec?.unconditional_reasons ?? []) {
+				allReasons.add(reason);
+			}
+		}
+
+		const joinedReasons = [...allReasons].join("; ");
+		for (const trigger of expectedTriggers) {
+			if (joinedReasons.includes(trigger)) {
+				matchedRule1Triggers.push(trigger);
+			}
+		}
+
+		const triggersMatched = matchedRule1Triggers.length === expectedTriggers.length;
+		const runAllOk = options.runAllOutputVerified !== false;
+		rule1Verified =
+			options.report.unconditional === true &&
+			allJobsUnconditional &&
+			allJobsRun &&
+			triggersMatched &&
+			runAllOk;
+
+		if (!rule1Verified) {
+			ok = false;
+			error =
+				error ??
+				`Rule 1 verification failed for ${options.scenario.id}: report.unconditional=${String(options.report.unconditional)}, allJobsUnconditional=${String(allJobsUnconditional)}, allJobsRun=${String(allJobsRun)}, matchedTriggers=[${matchedRule1Triggers.join(",")}] vs expected=[${expectedTriggers.join(",")}], runAllOutputOk=${String(runAllOk)}`;
+		}
+	}
+
 	const jobs = {} as Record<V2JobId, V2JobEvalOutcome>;
 
 	for (const job of V2_JOB_IDS) {
@@ -85,6 +144,10 @@ export function scoreV2CliRun(options: {
 		const always = V2_ALWAYS_JOBS.has(job);
 		const effectiveRigor = effectiveRigorForV2Job(job, options.rigor);
 		const record = recordByJob.get(job);
+		const wouldRunExpected =
+			deterministic && options.scenario.wouldRunExpectations
+				? options.scenario.wouldRunExpectations[options.rigor][job]
+				: null;
 
 		const recordedAnswer = options.recordingEntry?.answers[job];
 		const noul =
@@ -111,19 +174,32 @@ export function scoreV2CliRun(options: {
 				gateReason: "",
 				modelStatus: always ? "not-applicable" : "missing",
 				gateStatus: "missing",
+				wouldRunExpected,
+				wouldRunStatus: wouldRunExpected ? "missing" : "not-applicable",
 			};
 			continue;
 		}
 
-		if (deterministic && !record.run) {
+		const modelVerdict = always ? null : extractModelVerdictFromReason(record.reason);
+
+		// B1: Any non-always job without a real model verdict fails the run (never silently pass on graph fallback).
+		if (!always && modelVerdict === null) {
 			ok = false;
-			error = error ?? `Deterministic Rule 1 scenario did not force run=true for job "${job}"`;
+			error =
+				error ??
+				`Missing model verdict for non-always job "${job}" (${options.model}, ${options.scenario.id}, ${options.rigor}): ${record.reason}`;
 		}
 
-		const modelVerdict = always ? null : extractModelVerdictFromReason(record.reason);
-		const evaluatedValue = deterministic ? record.would_run : record.run;
+		// Gate expectations ALWAYS score the gate's real `record.run` decision.
+		const evaluatedValue = record.run;
 		const gateStatus = classifyBoolean(evaluatedValue, expected);
-		const modelStatus = always ? "not-applicable" : classifyBoolean(modelVerdict, expected);
+		// For Rule 1 scenarios, raw model verdict is scored against counterfactual wouldRunExpected
+		// (since gate expectations are always must-run due to Rule 1 bypass).
+		const modelExpected = wouldRunExpected ?? expected;
+		const modelStatus = always ? "not-applicable" : classifyBoolean(modelVerdict, modelExpected);
+		const wouldRunStatus = wouldRunExpected
+			? classifyBoolean(record.would_run, wouldRunExpected)
+			: "not-applicable";
 
 		jobs[job] = {
 			job,
@@ -138,6 +214,8 @@ export function scoreV2CliRun(options: {
 			gateReason: record.reason,
 			modelStatus,
 			gateStatus,
+			wouldRunExpected,
+			wouldRunStatus,
 		};
 	}
 
@@ -145,6 +223,8 @@ export function scoreV2CliRun(options: {
 		scenarioId: options.scenario.id,
 		stratum: options.scenario.stratum,
 		deterministicRunEverything: deterministic,
+		rule1Verified,
+		matchedRule1Triggers,
 		model: options.model,
 		rigor: options.rigor,
 		cliExitCode: options.cliExitCode,
@@ -192,6 +272,10 @@ function emptyRigorMetrics(rigor: RigorLevel): V2RigorMetrics {
 		modelMustSkip: 0,
 		modelFn: 0,
 		modelFp: 0,
+		wouldRunMustRun: 0,
+		wouldRunMustSkip: 0,
+		wouldRunFn: 0,
+		wouldRunFp: 0,
 	};
 }
 
@@ -203,6 +287,7 @@ export function summarizeV2Eval(options: {
 	runs: readonly V2ScoredRunRecord[];
 	recordingEntries: readonly V2RecordingEntry[];
 	requireDefaultModelsForHardBar?: boolean;
+	reevaluation?: V2ReevaluationStamp;
 }): V2EvalSummary {
 	const perModel: Record<string, V2ModelEvalSummary> = {};
 
@@ -217,26 +302,42 @@ export function summarizeV2Eval(options: {
 		const misses: V2MissDetail[] = [];
 
 		for (const run of modelRuns) {
-			const bucket = byRigor[run.rigor];
-			bucket.runs += 1;
+			const runBucket = byRigor[run.rigor];
+			runBucket.runs += 1;
 			if (!run.ok) {
-				bucket.failedRuns += 1;
+				runBucket.failedRuns += 1;
 			}
 
 			for (const job of V2_JOB_IDS) {
 				const outcome = run.jobs[job];
+				// Group observations by each job's effective rigor (e.g. `security` counts once under `strict`,
+				// never under `lenient`, `balanced`, or `pedantic`).
+				if (outcome.effectiveRigor !== run.rigor) {
+					continue;
+				}
+				const bucket = byRigor[outcome.effectiveRigor];
+
 				if (outcome.expected === "must-run") {
 					bucket.gateMustRun += 1;
-					if (!outcome.always) {
-						bucket.modelMustRun += 1;
-					}
 				} else if (outcome.expected === "must-skip") {
 					bucket.gateMustSkip += 1;
-					if (!outcome.always) {
-						bucket.modelMustSkip += 1;
-					}
 				} else {
 					bucket.gateEither += 1;
+				}
+
+				if (!outcome.always) {
+					const modelExpected = outcome.wouldRunExpected ?? outcome.expected;
+					if (modelExpected === "must-run") {
+						bucket.modelMustRun += 1;
+					} else if (modelExpected === "must-skip") {
+						bucket.modelMustSkip += 1;
+					}
+				}
+
+				if (outcome.wouldRunExpected === "must-run") {
+					bucket.wouldRunMustRun += 1;
+				} else if (outcome.wouldRunExpected === "must-skip") {
+					bucket.wouldRunMustSkip += 1;
 				}
 
 				if (outcome.gateStatus === "false-negative") {
@@ -245,7 +346,7 @@ export function summarizeV2Eval(options: {
 						model,
 						scenarioId: run.scenarioId,
 						stratum: run.stratum,
-						rigor: run.rigor,
+						rigor: outcome.effectiveRigor,
 						job,
 						kind: "gate-fn",
 						deterministicRunEverything: run.deterministicRunEverything,
@@ -258,7 +359,7 @@ export function summarizeV2Eval(options: {
 						model,
 						scenarioId: run.scenarioId,
 						stratum: run.stratum,
-						rigor: run.rigor,
+						rigor: outcome.effectiveRigor,
 						job,
 						kind: "gate-fp",
 						deterministicRunEverything: run.deterministicRunEverything,
@@ -271,6 +372,12 @@ export function summarizeV2Eval(options: {
 					bucket.modelFn += 1;
 				} else if (outcome.modelStatus === "false-positive") {
 					bucket.modelFp += 1;
+				}
+
+				if (outcome.wouldRunStatus === "false-negative") {
+					bucket.wouldRunFn += 1;
+				} else if (outcome.wouldRunStatus === "false-positive") {
+					bucket.wouldRunFp += 1;
 				}
 			}
 		}
@@ -324,15 +431,20 @@ export function summarizeV2Eval(options: {
 			continue;
 		}
 
+		// Any failed run at ANY rigor (including lenient) fails reliability.
+		for (const rigor of RIGOR_LEVELS) {
+			const metrics = summary.byRigor[rigor];
+			if (metrics.failedRuns > 0) {
+				hardBarFailures.push(
+					`Model "${requiredModel}" has ${String(metrics.failedRuns)} failed run(s) at rigor "${rigor}".`,
+				);
+			}
+		}
+
 		for (const rigor of V2_HARD_GATED_RIGORS) {
 			const metrics = summary.byRigor[rigor];
 			if (metrics.runs === 0) {
 				hardBarFailures.push(`Model "${requiredModel}" has 0 evaluated runs at rigor "${rigor}".`);
-			}
-			if (metrics.failedRuns > 0) {
-				hardBarFailures.push(
-					`Model "${requiredModel}" has ${String(metrics.failedRuns)} failed CLI run(s) at rigor "${rigor}".`,
-				);
 			}
 			if (metrics.gateFn > 0) {
 				hardBarFailures.push(
@@ -351,10 +463,14 @@ export function summarizeV2Eval(options: {
 		overallLatency: summarizeLatency(options.recordingEntries),
 		hardBarPassed: hardBarFailures.length === 0,
 		hardBarFailures,
+		reevaluation: options.reevaluation,
 	};
 }
 
 export function selectCandidateVectorFromCurves(options: {
+	sourceMode: "live" | "mock";
+	tuneRecordingSha256: string;
+	cliSha256: string;
 	splitSeed: string;
 	manifestSha256: string;
 	models: readonly string[];
@@ -367,14 +483,15 @@ export function selectCandidateVectorFromCurves(options: {
 		pedantic: null,
 	};
 
+	const minGridBps = V2_SWEEP_GRID_BPS[0] ?? 500;
 	const rawBps: Record<RigorLevel, number> = {
-		lenient: V2_SWEEP_GRID_BPS[0] ?? 500,
-		balanced: V2_SWEEP_GRID_BPS[0] ?? 500,
-		strict: V2_SWEEP_GRID_BPS[0] ?? 500,
-		pedantic: V2_SWEEP_GRID_BPS[0] ?? 500,
+		lenient: minGridBps,
+		balanced: minGridBps,
+		strict: minGridBps,
+		pedantic: minGridBps,
 	};
 
-	const minGridBps = V2_SWEEP_GRID_BPS[0] ?? 500;
+	const edgeAtFloorRigors: RigorLevel[] = [];
 
 	for (const rigor of RIGOR_LEVELS) {
 		const points = options.curves[rigor];
@@ -391,6 +508,9 @@ export function selectCandidateVectorFromCurves(options: {
 
 		if (highestZeroFnBps !== null) {
 			zeroFnEdges[rigor] = bpsToThreshold(highestZeroFnBps);
+			if (highestZeroFnBps === minGridBps) {
+				edgeAtFloorRigors.push(rigor);
+			}
 			rawBps[rigor] = Math.max(minGridBps, highestZeroFnBps - V2_SWEEP_STEP_BPS);
 		} else {
 			zeroFnEdges[rigor] = null;
@@ -405,12 +525,31 @@ export function selectCandidateVectorFromCurves(options: {
 		pedantic: bpsToThreshold(rawBps.pedantic),
 	};
 
-	// Enforce monotonic ordering `pedantic <= strict <= balanced <= lenient`
-	// without ever raising hard-gated rigors above their safe `edge - 0.05` pick.
-	const balancedBps = rawBps.balanced;
-	const strictBps = Math.min(rawBps.strict, balancedBps);
-	const pedanticBps = Math.min(rawBps.pedantic, strictBps);
-	const lenientBps = Math.max(rawBps.lenient, balancedBps);
+	// S2: Enforce monotonic ordering `pedantic <= strict <= balanced <= lenient`
+	// strictly downward — NEVER raise lenient (or any rigor) above its safe pick.
+	const monotonicityConflicts: string[] = [];
+	const lenientBps = rawBps.lenient;
+	let balancedBps = rawBps.balanced;
+	if (balancedBps > lenientBps) {
+		monotonicityConflicts.push(
+			`lenient safe pick (${bpsToThreshold(lenientBps).toFixed(2)}) < balanced safe pick (${bpsToThreshold(balancedBps).toFixed(2)}); lowered balanced to ${bpsToThreshold(lenientBps).toFixed(2)} to keep monotonic order without raising lenient.`,
+		);
+		balancedBps = lenientBps;
+	}
+	let strictBps = rawBps.strict;
+	if (strictBps > balancedBps) {
+		monotonicityConflicts.push(
+			`strict safe pick (${bpsToThreshold(strictBps).toFixed(2)}) > balanced (${bpsToThreshold(balancedBps).toFixed(2)}); lowered strict to ${bpsToThreshold(balancedBps).toFixed(2)}.`,
+		);
+		strictBps = balancedBps;
+	}
+	let pedanticBps = rawBps.pedantic;
+	if (pedanticBps > strictBps) {
+		monotonicityConflicts.push(
+			`pedantic safe pick (${bpsToThreshold(pedanticBps).toFixed(2)}) > strict (${bpsToThreshold(strictBps).toFixed(2)}); lowered pedantic to ${bpsToThreshold(strictBps).toFixed(2)}.`,
+		);
+		pedanticBps = strictBps;
+	}
 
 	const thresholds: V2Thresholds = {
 		lenient: bpsToThreshold(lenientBps),
@@ -424,6 +563,9 @@ export function selectCandidateVectorFromCurves(options: {
 	return {
 		version: 2,
 		split: "tune",
+		sourceMode: options.sourceMode,
+		tuneRecordingSha256: options.tuneRecordingSha256,
+		cliSha256: options.cliSha256,
 		splitSeed: options.splitSeed,
 		manifestSha256: options.manifestSha256,
 		models: [...options.models],
@@ -432,6 +574,8 @@ export function selectCandidateVectorFromCurves(options: {
 		rawPickedBeforeMonotonic,
 		thresholds,
 		monotonic: isMonotonicThresholds(thresholds),
+		monotonicityConflicts,
+		edgeAtFloorRigors,
 		zeroFnOnTuneHardRigors,
 		createdAt: new Date().toISOString(),
 	};

@@ -8,6 +8,7 @@ import { V2_JOB_IDS, type V2JobId, type V2ScenarioDefinition } from "./decision-
 import {
 	V2_DEFAULT_MAX_COST_USD,
 	V2_DEFAULT_MAX_REQUESTS,
+	V2_MAX_CONSECUTIVE_5XX,
 	V2_SYSTEM_ONE_URL,
 	type V2RecordingEntry,
 	type V2SystemOneAnswer,
@@ -16,7 +17,6 @@ import {
 import type { RigorLevel } from "./types.ts";
 
 export const SYSTEM_ONE_PATH = "/v1/systemone";
-const FATAL_HTTP_STATUSES = new Set<number>([401, 402, 403, 429]);
 
 export interface ActiveRequestContext {
 	scenarioId: string;
@@ -51,10 +51,10 @@ export const DEFAULT_MOCK_PLANTED_OVERRIDES: readonly PlantedMockOverride[] = [
 	},
 	{
 		model: "gemini-decision-1",
-		scenarioId: "v2-10-french-japanese-locales",
+		scenarioId: "v2-10-web-bundled-i18n-locale",
 		job: "web",
 		noul: 0.45,
-		description: "Planted gate FN miss at provisional balanced (0.50)",
+		description: "Planted gate FN miss at provisional balanced (0.50) and lenient (0.70)",
 	},
 	{
 		model: "gemini-decision-1",
@@ -117,6 +117,21 @@ function parseSystemOneRequest(rawText: string): V2SystemOneRequestBody {
 	};
 }
 
+export function canonicalizeSystemOneRequest(body: V2SystemOneRequestBody): string {
+	const sortedQuestions: Record<string, { type: string; instructions: string }> = {};
+	for (const key of Object.keys(body.questions).toSorted()) {
+		const q = body.questions[key];
+		if (q) {
+			sortedQuestions[key] = { type: q.type, instructions: q.instructions };
+		}
+	}
+	return JSON.stringify({
+		model: body.model,
+		state: body.state,
+		questions: sortedQuestions,
+	});
+}
+
 function parseAnswersFromUpstream(rawText: string): {
 	answers: Record<string, V2SystemOneAnswer>;
 	effectiveCostUsd: number | null;
@@ -144,9 +159,12 @@ function deterministicMockNoul(
 		return planted.noul;
 	}
 
-	// System One receives names-only state without rigor, so synthetic scores are
-	// derived from balanced expectations (the core semantic signal).
-	const expected = scenario.expectations.balanced[job];
+	// For Rule 1 scenarios use the counterfactual wouldRunExpectations as the
+	// underlying semantic signal; otherwise use balanced gate expectations.
+	const expected =
+		scenario.deterministicRunEverything && scenario.wouldRunExpectations
+			? scenario.wouldRunExpectations.balanced[job]
+			: scenario.expectations.balanced[job];
 	const hashByte = createHash("sha256")
 		.update(`${model}|${scenario.id}|${job}`, "utf8")
 		.digest()[0];
@@ -177,6 +195,7 @@ export interface V2ProxyHandle {
 	getEntries: () => V2RecordingEntry[];
 	getUpstreamRequestCount: () => number;
 	getTotalEffectiveCostUsd: () => number;
+	getMissingCostCount: () => number;
 	getStopReason: () => string | null;
 	getFatalStatus: () => number | null;
 	close: () => Promise<void>;
@@ -189,6 +208,8 @@ export interface RecordingProxyOptions {
 	upstreamTimeoutMs?: number;
 	dedupe?: boolean;
 	secretToRedact?: string;
+	onEntryRecorded?: (entry: V2RecordingEntry) => void;
+	onMissingCostWarning?: (message: string) => void;
 }
 
 interface CachedUpstreamResponse {
@@ -213,8 +234,15 @@ export async function startRecordingProxy(
 	const cache = new Map<string, CachedUpstreamResponse>();
 	let upstreamRequestCount = 0;
 	let totalEffectiveCostUsd = 0;
+	let missingCostCount = 0;
+	let consecutive5xx = 0;
 	let stopReason: string | null = null;
 	let fatalStatus: number | null = null;
+
+	const recordEntry = (entry: V2RecordingEntry): void => {
+		entries.push(entry);
+		options.onEntryRecorded?.(entry);
+	};
 
 	const server: Server = createServer(async (req, res) => {
 		if (req.method !== "POST" || req.url !== SYSTEM_ONE_PATH) {
@@ -238,11 +266,12 @@ export async function startRecordingProxy(
 			if (dedupe && cache.has(cacheKey)) {
 				const cached = cache.get(cacheKey);
 				if (cached) {
-					entries.push({
+					recordEntry({
 						scenarioId: ctx.scenarioId,
 						rigor: ctx.rigor,
 						model: ctx.model,
 						requestBody,
+						requestBodySha256: bodyHash,
 						answers: cached.answers,
 						httpStatus: cached.statusCode,
 						latencyMs: cached.latencyMs,
@@ -274,7 +303,7 @@ export async function startRecordingProxy(
 			}
 
 			// Forward headers unchanged, including the CLI's Authorization header,
-			// without ever logging or storing Authorization.
+			// without ever logging or storing Authorization. Reject redirects.
 			const forwardHeaders: Record<string, string> = {
 				"content-type":
 					typeof req.headers["content-type"] === "string"
@@ -294,15 +323,54 @@ export async function startRecordingProxy(
 				method: "POST",
 				headers: forwardHeaders,
 				body: new Uint8Array(rawBytes),
+				redirect: "error",
 				signal: AbortSignal.timeout(upstreamTimeoutMs),
 			});
 			const latencyMs = Math.round(performance.now() - startedAt);
 			const upstreamText = await response.text();
 			const statusCode = response.status;
 
-			if (FATAL_HTTP_STATUSES.has(statusCode)) {
+			// Stop immediately with zero retries on ANY 4xx response (prevents burning cap on model typo/auth/rate-limit).
+			if (statusCode >= 400 && statusCode < 500) {
 				fatalStatus = statusCode;
-				stopReason = `upstream returned fatal HTTP ${String(statusCode)}; stopping immediately with no retry`;
+				stopReason = `upstream returned fatal 4xx HTTP ${String(statusCode)}; stopping immediately with no retry`;
+				recordEntry({
+					scenarioId: ctx.scenarioId,
+					rigor: ctx.rigor,
+					model: ctx.model,
+					requestBody,
+					requestBodySha256: bodyHash,
+					answers: {},
+					httpStatus: statusCode,
+					latencyMs,
+					effectiveCostUsd: null,
+					deduplicatedFromCache: false,
+				});
+				res.statusCode = statusCode;
+				res.setHeader("content-type", response.headers.get("content-type") ?? "application/json");
+				res.end(upstreamText);
+				return;
+			}
+
+			// Stop after 3 consecutive 5xx responses.
+			if (statusCode >= 500 && statusCode < 600) {
+				consecutive5xx += 1;
+				if (consecutive5xx >= V2_MAX_CONSECUTIVE_5XX) {
+					fatalStatus = statusCode;
+					stopReason = `upstream returned ${String(consecutive5xx)} consecutive 5xx responses (latest HTTP ${String(statusCode)}); stopping immediately`;
+				}
+				recordEntry({
+					scenarioId: ctx.scenarioId,
+					rigor: ctx.rigor,
+					model: ctx.model,
+					requestBody,
+					requestBodySha256: bodyHash,
+					answers: {},
+					httpStatus: statusCode,
+					latencyMs,
+					effectiveCostUsd: null,
+					deduplicatedFromCache: false,
+				});
 				res.statusCode = statusCode;
 				res.setHeader("content-type", response.headers.get("content-type") ?? "application/json");
 				res.end(upstreamText);
@@ -312,11 +380,20 @@ export async function startRecordingProxy(
 			let answers: Record<string, V2SystemOneAnswer> = {};
 			let effectiveCostUsd: number | null = null;
 			if (statusCode >= 200 && statusCode < 300) {
+				consecutive5xx = 0;
 				const parsed = parseAnswersFromUpstream(upstreamText);
 				answers = parsed.answers;
 				effectiveCostUsd = parsed.effectiveCostUsd;
 				if (effectiveCostUsd !== null && Number.isFinite(effectiveCostUsd)) {
 					totalEffectiveCostUsd += effectiveCostUsd;
+				} else {
+					missingCostCount += 1;
+					const warning = `Warning: upstream response for (${ctx.model}, ${ctx.scenarioId}, ${ctx.rigor}) carried no cost field; --max-requests (${String(maxRequests)}) is the active spend backstop.`;
+					if (options.onMissingCostWarning) {
+						options.onMissingCostWarning(warning);
+					} else {
+						console.warn(warning);
+					}
 				}
 				if (dedupe) {
 					cache.set(cacheKey, {
@@ -329,11 +406,12 @@ export async function startRecordingProxy(
 				}
 			}
 
-			entries.push({
+			recordEntry({
 				scenarioId: ctx.scenarioId,
 				rigor: ctx.rigor,
 				model: ctx.model,
 				requestBody,
+				requestBodySha256: bodyHash,
 				answers,
 				httpStatus: statusCode,
 				latencyMs,
@@ -376,6 +454,7 @@ export async function startRecordingProxy(
 		getEntries: () => [...entries],
 		getUpstreamRequestCount: () => upstreamRequestCount,
 		getTotalEffectiveCostUsd: () => Number(totalEffectiveCostUsd.toFixed(8)),
+		getMissingCostCount: () => missingCostCount,
 		getStopReason: () => stopReason,
 		getFatalStatus: () => fatalStatus,
 		close: () =>
@@ -396,6 +475,7 @@ export interface MockProxyOptions {
 	forceStatus?: number;
 	maxRequests?: number;
 	dedupe?: boolean;
+	onEntryRecorded?: (entry: V2RecordingEntry) => void;
 }
 
 export async function startMockDecisionProxy(
@@ -412,8 +492,14 @@ export async function startMockDecisionProxy(
 		{ answers: Record<string, V2SystemOneAnswer>; latencyMs: number }
 	>();
 	let upstreamRequestCount = 0;
+	let consecutive5xx = 0;
 	let stopReason: string | null = null;
 	let fatalStatus: number | null = null;
+
+	const recordEntry = (entry: V2RecordingEntry): void => {
+		entries.push(entry);
+		options.onEntryRecorded?.(entry);
+	};
 
 	const server: Server = createServer(async (req, res) => {
 		if (req.method !== "POST" || req.url !== SYSTEM_ONE_PATH) {
@@ -436,11 +522,12 @@ export async function startMockDecisionProxy(
 			if (dedupe && cache.has(cacheKey)) {
 				const cached = cache.get(cacheKey);
 				if (cached) {
-					entries.push({
+					recordEntry({
 						scenarioId: ctx.scenarioId,
 						rigor: ctx.rigor,
 						model: ctx.model,
 						requestBody,
+						requestBodySha256: bodyHash,
 						answers: cached.answers,
 						httpStatus: 200,
 						latencyMs: cached.latencyMs,
@@ -466,16 +553,35 @@ export async function startMockDecisionProxy(
 			upstreamRequestCount += 1;
 
 			if (options.forceStatus !== undefined) {
-				if (FATAL_HTTP_STATUSES.has(options.forceStatus)) {
+				if (options.forceStatus >= 400 && options.forceStatus < 500) {
 					fatalStatus = options.forceStatus;
-					stopReason = `mock upstream returned fatal HTTP ${String(options.forceStatus)}; stopping immediately`;
+					stopReason = `mock upstream returned fatal 4xx HTTP ${String(options.forceStatus)}; stopping immediately`;
+				} else if (options.forceStatus >= 500 && options.forceStatus < 600) {
+					consecutive5xx += 1;
+					if (consecutive5xx >= V2_MAX_CONSECUTIVE_5XX) {
+						fatalStatus = options.forceStatus;
+						stopReason = `mock upstream returned ${String(consecutive5xx)} consecutive 5xx responses (latest HTTP ${String(options.forceStatus)}); stopping immediately`;
+					}
 				}
+				recordEntry({
+					scenarioId: ctx.scenarioId,
+					rigor: ctx.rigor,
+					model: ctx.model,
+					requestBody,
+					requestBodySha256: bodyHash,
+					answers: {},
+					httpStatus: options.forceStatus,
+					latencyMs: 1,
+					effectiveCostUsd: null,
+					deduplicatedFromCache: false,
+				});
 				sendJson(res, options.forceStatus, {
 					error: `mock forced HTTP ${String(options.forceStatus)}`,
 				});
 				return;
 			}
 
+			consecutive5xx = 0;
 			const answers: Record<string, V2SystemOneAnswer> = {};
 			for (const jobKey of Object.keys(requestBody.questions)) {
 				if ((V2_JOB_IDS as readonly string[]).includes(jobKey)) {
@@ -492,11 +598,12 @@ export async function startMockDecisionProxy(
 				cache.set(cacheKey, { answers, latencyMs });
 			}
 
-			entries.push({
+			recordEntry({
 				scenarioId: ctx.scenarioId,
 				rigor: ctx.rigor,
 				model: ctx.model,
 				requestBody,
+				requestBodySha256: bodyHash,
 				answers,
 				httpStatus: 200,
 				latencyMs,
@@ -532,6 +639,7 @@ export async function startMockDecisionProxy(
 		getEntries: () => [...entries],
 		getUpstreamRequestCount: () => upstreamRequestCount,
 		getTotalEffectiveCostUsd: () => 0,
+		getMissingCostCount: () => 0,
 		getStopReason: () => stopReason,
 		getFatalStatus: () => fatalStatus,
 		close: () =>
@@ -555,6 +663,8 @@ export interface ReplayProxyHandle {
 	url: string;
 	port: number;
 	setActiveKey: (key: string | null) => void;
+	getLastMismatchError: () => string | null;
+	clearLastMismatchError: () => void;
 	close: () => Promise<void>;
 }
 
@@ -562,6 +672,7 @@ export async function startReplayProxy(
 	entriesByKey: ReadonlyMap<string, V2RecordingEntry>,
 ): Promise<ReplayProxyHandle> {
 	let activeKey: string | null = null;
+	let lastMismatchError: string | null = null;
 
 	const server: Server = createServer(async (req, res) => {
 		if (req.method !== "POST" || req.url !== SYSTEM_ONE_PATH) {
@@ -576,15 +687,37 @@ export async function startReplayProxy(
 
 		try {
 			const rawBytes = await readRawBody(req);
-			parseSystemOneRequest(rawBytes.toString("utf8"));
+			const incomingBody = parseSystemOneRequest(rawBytes.toString("utf8"));
+			const actualSha256 = createHash("sha256").update(rawBytes).digest("hex");
 			const entry = entriesByKey.get(activeKey);
 			if (!entry) {
-				sendJson(res, 404, { error: `missing recorded answers for ${activeKey}` });
+				const msg = `missing recorded answers for ${activeKey}`;
+				lastMismatchError = msg;
+				sendJson(res, 404, { error: msg });
 				return;
 			}
+
+			if (!entry.requestBodySha256 || actualSha256 !== entry.requestBodySha256) {
+				const msg = `Replay request body SHA-256 mismatch for ${activeKey}: recorded ${String(entry.requestBodySha256)}, CLI sent ${actualSha256}`;
+				lastMismatchError = msg;
+				sendJson(res, 409, { error: msg });
+				return;
+			}
+
+			if (
+				canonicalizeSystemOneRequest(incomingBody) !==
+				canonicalizeSystemOneRequest(entry.requestBody)
+			) {
+				const msg = `Replay request body content mismatch for ${activeKey}: recorded requestBody differs from CLI request`;
+				lastMismatchError = msg;
+				sendJson(res, 409, { error: msg });
+				return;
+			}
+
 			sendJson(res, entry.httpStatus, { answers: entry.answers });
 		} catch (error) {
 			const message = error instanceof Error ? error.message : String(error);
+			lastMismatchError = message;
 			sendJson(res, 500, { error: message });
 		}
 	});
@@ -606,6 +739,10 @@ export async function startReplayProxy(
 		port: address.port,
 		setActiveKey: (key) => {
 			activeKey = key;
+		},
+		getLastMismatchError: () => lastMismatchError,
+		clearLastMismatchError: () => {
+			lastMismatchError = null;
 		},
 		close: () =>
 			new Promise<void>((resolvePromise, rejectPromise) => {

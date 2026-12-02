@@ -24,6 +24,7 @@ export const V2_DEFAULT_MAX_REQUESTS = 120;
 export const V2_DEFAULT_MAX_COST_USD = 0.1;
 export const V2_DEFAULT_API_KEY_ENV = "OPENCODE_GO_API_KEY";
 export const V2_SYSTEM_ONE_URL = "https://opencode.ai/inference/go/systemone/v1/systemone";
+export const V2_MAX_CONSECUTIVE_5XX = 3;
 
 /** Sweep grid in basis points: 0.05 .. 0.95 step 0.05 (19 points). */
 export const V2_SWEEP_GRID_BPS: readonly number[] = [
@@ -71,6 +72,7 @@ export interface V2RecordingEntry {
 	rigor: RigorLevel;
 	model: string;
 	requestBody: V2SystemOneRequestBody;
+	requestBodySha256: string;
 	answers: Record<string, V2SystemOneAnswer>;
 	httpStatus: number;
 	latencyMs: number;
@@ -110,12 +112,16 @@ export interface V2JobEvalOutcome {
 	gateReason: string;
 	modelStatus: "ok" | "false-negative" | "false-positive" | "missing" | "not-applicable";
 	gateStatus: "ok" | "false-negative" | "false-positive" | "missing";
+	wouldRunExpected: Expectation | null;
+	wouldRunStatus: "ok" | "false-negative" | "false-positive" | "missing" | "not-applicable";
 }
 
 export interface V2ScoredRunRecord {
 	scenarioId: string;
 	stratum: V2Stratum;
 	deterministicRunEverything: boolean;
+	rule1Verified: boolean | null;
+	matchedRule1Triggers: string[];
 	model: string;
 	rigor: RigorLevel;
 	cliExitCode: number;
@@ -138,6 +144,10 @@ export interface V2RigorMetrics {
 	modelMustSkip: number;
 	modelFn: number;
 	modelFp: number;
+	wouldRunMustRun: number;
+	wouldRunMustSkip: number;
+	wouldRunFn: number;
+	wouldRunFp: number;
 }
 
 export interface V2LatencySummary {
@@ -173,6 +183,12 @@ export interface V2ModelEvalSummary {
 	misses: V2MissDetail[];
 }
 
+export interface V2ReevaluationStamp {
+	forced: boolean;
+	priorEvaluatedAt: string;
+	reevaluationCount: number;
+}
+
 export interface V2EvalSummary {
 	split: V2SplitName;
 	scenarioCount: number;
@@ -182,6 +198,7 @@ export interface V2EvalSummary {
 	overallLatency: V2LatencySummary;
 	hardBarPassed: boolean;
 	hardBarFailures: string[];
+	reevaluation?: V2ReevaluationStamp;
 }
 
 export interface V2SweepCurvePoint {
@@ -201,6 +218,9 @@ export interface V2SweepCurvePoint {
 export interface V2FrozenCandidateVector {
 	version: 2;
 	split: "tune";
+	sourceMode: "live" | "mock";
+	tuneRecordingSha256: string;
+	cliSha256: string;
 	splitSeed: string;
 	manifestSha256: string;
 	models: string[];
@@ -209,8 +229,19 @@ export interface V2FrozenCandidateVector {
 	rawPickedBeforeMonotonic: V2Thresholds;
 	thresholds: V2Thresholds;
 	monotonic: boolean;
+	monotonicityConflicts: string[];
+	edgeAtFloorRigors: RigorLevel[];
 	zeroFnOnTuneHardRigors: boolean;
 	createdAt: string;
+}
+
+export interface V2HoldoutMarker {
+	version: 2;
+	vectorSha256: string;
+	holdoutRecordingSha256: string;
+	evaluatedAt: string;
+	hardBarPassed: boolean;
+	reevaluationCount: number;
 }
 
 export interface V2SweepResult {

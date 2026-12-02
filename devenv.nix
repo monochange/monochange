@@ -279,6 +279,15 @@ in
       description = "Run npm helper, launcher, and repository utility tests with Vitest.";
       binary = "bash";
     };
+    "test:ci-eval-v2" = {
+      exec = ''
+        set -euo pipefail
+        CARGO_BUILD_JOBS="''${CARGO_BUILD_JOBS:-4}" cargo build -p monochange
+        MONOCHANGE_RUN_EVAL_TESTS=1 pnpm vitest run evals/ci-gatekeeper/lib/decision-v2-freeze.test.ts evals/ci-gatekeeper/lib/decision-v2.test.ts
+      '';
+      description = "Build the monochange CLI and run the offline decision-v2 evaluation harness and freeze tests.";
+      binary = "bash";
+    };
     "test:feedback:flutter" = {
       exec = ''
         set -euo pipefail
