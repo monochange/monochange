@@ -120,8 +120,6 @@ fn test_migration_writers_emit_one_statement_per_entry() {
 		crate::AddGitHubUserTokenRefresh.down_sql(welds::Syntax::Sqlite),
 		crate::AddInstallationGitHubAccountId.up_sql(welds::Syntax::Sqlite),
 		crate::AddInstallationGitHubAccountId.down_sql(welds::Syntax::Sqlite),
-		crate::BackfillInstallationGitHubAccountId.up_sql(welds::Syntax::Sqlite),
-		crate::BackfillInstallationGitHubAccountId.down_sql(welds::Syntax::Sqlite),
 	]
 	.concat();
 
@@ -716,7 +714,7 @@ async fn release_upgrade_preserves_v033_data_and_records_the_candidate_migration
 	// The upgrade appends exactly the candidate migrations; applied legacy
 	// rows keep their original ids and timestamps.
 	let upgraded_log = migration_log(&pool).await;
-	assert_eq!(upgraded_log.len(), 11);
+	assert_eq!(upgraded_log.len(), 10);
 	assert_eq!(legacy_log, upgraded_log[..5]);
 	assert_eq!(
 		upgraded_log[5..]
@@ -729,7 +727,6 @@ async fn release_upgrade_preserves_v033_data_and_records_the_candidate_migration
 			"008_create_repository_merged_prs",
 			"009_create_model_keys",
 			"010_add_installation_github_account_id",
-			"011_backfill_installation_github_account_id",
 		],
 	);
 	for name in [
@@ -738,7 +735,6 @@ async fn release_upgrade_preserves_v033_data_and_records_the_candidate_migration
 		"008_create_repository_merged_prs",
 		"009_create_model_keys",
 		"010_add_installation_github_account_id",
-		"011_backfill_installation_github_account_id",
 	] {
 		let rollback: String =
 			sqlx::query_scalar("SELECT rollback_sql FROM _welds_migrations WHERE name = ?")
@@ -805,10 +801,10 @@ async fn release_upgrade_preserves_v033_data_and_records_the_candidate_migration
 			.fetch_all(&pool)
 			.await
 			.unwrap_or_else(|error| panic!("read installation github_account_id: {error}"));
-	assert_eq!(
-		installation_account_ids,
-		[Some(88001), Some(88002)],
-		"migration 011 must backfill linked legacy installations from organizations.github_id"
+	assert!(
+		!installation_account_ids.is_empty()
+			&& installation_account_ids.iter().all(Option::is_none),
+		"migration 010 must leave existing installations rows untouched with NULL github_account_id: {installation_account_ids:?}"
 	);
 }
 
@@ -909,113 +905,4 @@ async fn legacy_v033_runner_no_ops_against_the_upgraded_schema() {
 		digest_before
 	);
 	assert_database_integrity(&pool).await;
-}
-
-#[tokio::test]
-async fn migration_011_backfills_linked_null_installations_idempotently() {
-	use welds::migrations::MigrationWriter;
-
-	let pool = crate::create_pool("sqlite::memory:")
-		.await
-		.unwrap_or_else(|error| panic!("create sqlite pool: {error}"));
-	let client =
-		crate::get_client(&pool).unwrap_or_else(|error| panic!("create welds client: {error}"));
-	let pre_011: &[welds::migrations::MigrationFn] = &[
-		crate::create_users_tables,
-		crate::create_release_automation_tables,
-		crate::add_github_user_token_refresh,
-		crate::add_organizations_and_projects,
-		crate::create_project_feedback,
-		crate::create_oauth_state_uses,
-		crate::create_client_sessions,
-		crate::create_repository_merged_prs,
-		crate::create_model_keys,
-		crate::add_installation_github_account_id,
-	];
-	welds::migrations::up(&client, pre_011)
-		.await
-		.unwrap_or_else(|error| panic!("run pre-011 migrations: {error}"));
-
-	sqlx::query(
-		"INSERT INTO users (id, github_id, github_login, github_access_token)
-		 VALUES (1, 101, 'alice', '')",
-	)
-	.execute(&pool)
-	.await
-	.unwrap_or_else(|error| panic!("seed user: {error}"));
-
-	sqlx::query(
-		"INSERT INTO organizations (id, provider, github_id, github_login, account_type)
-		 VALUES
-		   (10, 'github', 5001, 'acme', 'Organization'),
-		   (11, 'gitlab', 6001, 'gitlab-org', 'Organization')",
-	)
-	.execute(&pool)
-	.await
-	.unwrap_or_else(|error| panic!("seed organizations: {error}"));
-
-	// 1: linked GitHub installation with NULL -> backfilled to 5001
-	// 2: unlinked GitHub installation with NULL -> stays NULL
-	// 3: linked GitHub installation with existing 7777 -> unchanged (never overwritten)
-	// 4: linked non-GitHub installation with NULL -> stays NULL
-	// 5: GitHub installation linked to non-GitHub org with NULL -> stays NULL
-	sqlx::query(
-		"INSERT INTO installations (
-			id, user_id, github_installation_id, github_account_id, github_account_login,
-			github_account_type, provider, organization_id
-		 ) VALUES
-		   (1, 1, 1001, NULL, 'acme', 'Organization', 'github', 10),
-		   (2, 1, 1002, NULL, 'unlinked', 'User', 'github', NULL),
-		   (3, 1, 1003, 7777, 'acme', 'Organization', 'github', 10),
-		   (4, 1, 1004, NULL, 'acme', 'Organization', 'gitlab', 10),
-		   (5, 1, 1005, NULL, 'gitlab-org', 'Organization', 'github', 11)",
-	)
-	.execute(&pool)
-	.await
-	.unwrap_or_else(|error| panic!("seed installations: {error}"));
-
-	crate::run_migrations(&pool)
-		.await
-		.unwrap_or_else(|error| panic!("run migration 011: {error}"));
-
-	let expected = [Some(5001), None, Some(7777), None, None];
-	let actual: Vec<Option<i64>> =
-		sqlx::query_scalar("SELECT github_account_id FROM installations ORDER BY id")
-			.fetch_all(&pool)
-			.await
-			.unwrap_or_else(|error| panic!("read installations after 011: {error}"));
-	assert_eq!(actual, expected);
-
-	// Running migration 011 SQL directly a second time and re-running run_migrations
-	// must be a no-op (idempotent).
-	for statement in crate::BackfillInstallationGitHubAccountId.up_sql(welds::Syntax::Sqlite) {
-		sqlx::query(&statement)
-			.execute(&pool)
-			.await
-			.unwrap_or_else(|error| panic!("re-run 011 SQL: {error}"));
-	}
-	crate::run_migrations(&pool)
-		.await
-		.unwrap_or_else(|error| panic!("re-run run_migrations: {error}"));
-
-	let after_rerun: Vec<Option<i64>> =
-		sqlx::query_scalar("SELECT github_account_id FROM installations ORDER BY id")
-			.fetch_all(&pool)
-			.await
-			.unwrap_or_else(|error| panic!("read installations after re-run: {error}"));
-	assert_eq!(after_rerun, expected);
-
-	// Rollback SQL is a safe no-op that leaves populated values intact.
-	for statement in crate::BackfillInstallationGitHubAccountId.down_sql(welds::Syntax::Sqlite) {
-		sqlx::query(&statement)
-			.execute(&pool)
-			.await
-			.unwrap_or_else(|error| panic!("run 011 down_sql: {error}"));
-	}
-	let after_down: Vec<Option<i64>> =
-		sqlx::query_scalar("SELECT github_account_id FROM installations ORDER BY id")
-			.fetch_all(&pool)
-			.await
-			.unwrap_or_else(|error| panic!("read installations after down_sql: {error}"));
-	assert_eq!(after_down, expected);
 }

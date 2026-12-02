@@ -764,3 +764,79 @@ async fn list_user_key_links_returns_snapshot_name_after_repository_rename() {
 	assert!(delete_user_key_link(&pool, 1, 200).await.unwrap());
 	assert!(list_user_key_links(&pool, 1).await.unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn resolve_key_rejects_mismatched_or_non_github_linked_organization() {
+	let pool = setup_db().await;
+
+	// Create a second organisation (account B, github_id = 6001) with an active org key.
+	sqlx::query(
+		"INSERT INTO organizations (id, provider, github_id, github_login, account_type)
+		 VALUES (20, 'github', 6001, 'other-org', 'Organization')",
+	)
+	.execute(&pool)
+	.await
+	.unwrap();
+	set_organization_key(
+		&pool,
+		20,
+		&NewModelKey {
+			label: "Other org key",
+			provider: "openrouter",
+			base_url: None,
+			model: "deepseek/deepseek-v4.1-flash",
+			sealed_api_key: "v1:other-org",
+			key_hint: "6001",
+		},
+	)
+	.await
+	.unwrap();
+
+	// Point installation 2 (github_account_id = 5001) at org 20 (github_id = 6001).
+	sqlx::query("UPDATE installations SET organization_id = 20 WHERE id = 2")
+		.execute(&pool)
+		.await
+		.unwrap();
+
+	// Both owner A (5001) and owner B (6001) fail closed with OwnerMismatch.
+	assert_eq!(
+		resolve_key_for_github_repository(&pool, 90002, 5001)
+			.await
+			.unwrap(),
+		RepositoryModelLookup::OwnerMismatch {
+			repository_id: 200,
+			installation_id: 2,
+			stored_account_id: Some(5001),
+		}
+	);
+	assert_eq!(
+		resolve_key_for_github_repository(&pool, 90002, 6001)
+			.await
+			.unwrap(),
+		RepositoryModelLookup::OwnerMismatch {
+			repository_id: 200,
+			installation_id: 2,
+			stored_account_id: Some(5001),
+		}
+	);
+
+	// Even when github_id matches 5001, a non-github organization provider fails closed.
+	sqlx::query("UPDATE installations SET organization_id = 10 WHERE id = 2")
+		.execute(&pool)
+		.await
+		.unwrap();
+	sqlx::query("UPDATE organizations SET provider = 'gitlab' WHERE id = 10")
+		.execute(&pool)
+		.await
+		.unwrap();
+	assert_eq!(
+		resolve_key_for_github_repository(&pool, 90002, 5001)
+			.await
+			.unwrap(),
+		RepositoryModelLookup::OwnerMismatch {
+			repository_id: 200,
+			installation_id: 2,
+			stored_account_id: Some(5001),
+		}
+	);
+}

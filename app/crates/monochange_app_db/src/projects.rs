@@ -76,17 +76,61 @@ fn now() -> String {
 	chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
 }
 
+/// Outcome of linking an installation to its provider account's organisation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LinkInstallationOutcome {
+	/// The installation is linked to the organisation row with this id.
+	Linked(i32),
+	/// The installation already records a different `github_account_id` or is
+	/// already linked to an organisation with a different provider/account id,
+	/// so no organisation or installation row was modified.
+	AccountConflict,
+}
+
 /// Inserts or refreshes an organisation and links the installation to it.
 ///
 /// Called whenever the provider tells monochange about an installation's
 /// account, so logins and avatars follow renames. When linking a GitHub
 /// installation whose `github_account_id` is still `NULL`, this also fills it
-/// from `account.external_id` without overwriting an existing value.
+/// from `account.external_id`. If the installation already stores a different
+/// `github_account_id`, or is already linked to an organisation whose
+/// `(provider, github_id)` differs from `account`, this writes nothing and
+/// returns [`LinkInstallationOutcome::AccountConflict`].
 pub async fn link_installation_organization(
 	executor: &mut sqlx::SqliteConnection,
 	installation_id: i32,
 	account: &AccountIdentity,
-) -> Result<i32, sqlx::Error> {
+) -> Result<LinkInstallationOutcome, sqlx::Error> {
+	let github_account_id =
+		(account.provider == GITHUB && account.external_id > 0).then_some(account.external_id);
+	let existing = sqlx::query(
+		"SELECT i.github_account_id, i.organization_id,
+		        o.provider AS org_provider, o.github_id AS org_github_id
+		 FROM installations i
+		 LEFT JOIN organizations o ON o.id = i.organization_id
+		 WHERE i.id = $1",
+	)
+	.bind(installation_id)
+	.fetch_optional(&mut *executor)
+	.await?;
+	if let (Some(expected), Some(row)) = (github_account_id, existing) {
+		let stored_account_id: Option<i64> = row.get("github_account_id");
+		let linked_org_id: Option<i32> = row.get("organization_id");
+		let linked_org_provider: Option<String> = row.get("org_provider");
+		let linked_org_github_id: Option<i64> = row.get("org_github_id");
+		let account_mismatch = stored_account_id.is_some_and(|stored| stored != expected);
+		let organization_mismatch = linked_org_id.is_some()
+			&& (linked_org_provider.as_deref() != Some(GITHUB)
+				|| linked_org_github_id != Some(expected));
+		if account_mismatch || organization_mismatch {
+			tracing::warn!(
+				installation_id,
+				"refusing to link installation whose stored identity differs from account identity"
+			);
+			return Ok(LinkInstallationOutcome::AccountConflict);
+		}
+	}
+
 	let organization_id: i32 = sqlx::query_scalar(
 		"INSERT INTO organizations (provider, github_id, github_login, github_avatar_url, account_type, created_at, updated_at)
 		 VALUES ($1, $2, $3, $4, $5, $6, $6)
@@ -105,30 +149,30 @@ pub async fn link_installation_organization(
 	.bind(now())
 	.fetch_one(&mut *executor)
 	.await?;
-	let github_account_id =
-		(account.provider == GITHUB && account.external_id > 0).then_some(account.external_id);
-	let stored_account_id: Option<i64> = sqlx::query_scalar::<_, Option<i64>>(
+	sqlx::query(
 		"UPDATE installations
 		 SET organization_id = $2,
 		     github_account_id = COALESCE(github_account_id, $3)
 		 WHERE id = $1
-		 RETURNING github_account_id",
+		   AND ($3 IS NULL OR github_account_id IS NULL OR github_account_id = $3)
+		   AND (
+		       $3 IS NULL
+		       OR organization_id IS NULL
+		       OR EXISTS (
+		           SELECT 1
+		           FROM organizations o
+		           WHERE o.id = installations.organization_id
+		             AND o.provider = 'github'
+		             AND o.github_id = $3
+		       )
+		   )",
 	)
 	.bind(installation_id)
 	.bind(organization_id)
 	.bind(github_account_id)
-	.fetch_optional(&mut *executor)
-	.await?
-	.flatten();
-	if let (Some(expected), Some(stored)) = (github_account_id, stored_account_id)
-		&& stored != expected
-	{
-		tracing::warn!(
-			installation_id,
-			"installation github_account_id differs from linked account identity; keeping stored value"
-		);
-	}
-	Ok(organization_id)
+	.execute(&mut *executor)
+	.await?;
+	Ok(LinkInstallationOutcome::Linked(organization_id))
 }
 
 fn organization_from_row(row: &sqlx::sqlite::SqliteRow) -> OrganizationRecord {

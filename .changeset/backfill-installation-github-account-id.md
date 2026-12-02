@@ -2,13 +2,14 @@
 monochange_app: patch
 ---
 
-# Backfill `installations.github_account_id` for existing GitHub App installations
+# Reconcile legacy `installations.github_account_id` on dashboard resync and harden organisation binding
 
-Existing GitHub App installations recorded before migration `010_add_installation_github_account_id` left `installations.github_account_id` as `NULL`, causing `POST /api/hosted_ci_decide` to reject their GitHub Actions OIDC requests with `403 repository_not_installed` until an installation webhook happened to arrive.
+Existing GitHub App installations recorded before `installations.github_account_id` existed kept `NULL` in that column, causing `POST /api/hosted_ci_decide` to reject their GitHub Actions OIDC requests with `403 repository_not_installed` until an installation webhook arrived.
 
-Two paths now populate missing account IDs without adding new GitHub API calls or changing the CI-decide request path:
+This change reconciles missing account IDs live against GitHub during dashboard resyncs and hardens installation-to-organisation binding without altering the CI-decide request path:
 
-- **Migration `011_backfill_installation_github_account_id`**: Runs automatically at startup and backfills `NULL` `installations.github_account_id` values for GitHub installations already linked to an organisation (`organization_id IS NOT NULL`) using `organizations.github_id`. Existing non-`NULL` values and unlinked installations are left untouched, and the migration is idempotent.
-- **Dashboard legacy resync (`link_installation_organization`)**: When a dashboard visit links a previously unlinked installation to its organisation, the same `UPDATE` now sets `github_account_id = COALESCE(github_account_id, account.external_id)`. Existing values are never overwritten; if a stored value differs from the linked account ID, the stored value is kept and a warning is logged with the installation ID only.
+- **Dashboard reconciliation (`link_legacy_installations`)**: Visits any accessible installation missing either `organization_id` or `github_account_id` (capped at 20 GitHub lookups per request, with no retries and non-blocking error handling). A `200` from `GET /app/installations/{id}` fills `NULL` `github_account_id` through `link_installation_organization`, while a `404` or other failure leaves the row unchanged and `NULL` so revoked or uninstalled installations continue to fail closed.
+- **Refuse conflicting links (`link_installation_organization`)**: Returns `LinkInstallationOutcome::AccountConflict` and writes nothing to `organizations` or `installations` when the installation already records a different `github_account_id` or is already linked to an organisation with a different `(provider, github_id)`. Emits a `tracing::warn!` carrying the installation ID only. Webhook deliveries (`sync_installation`) do not fail on a conflict, and dashboard resyncs do not mark repositories linked to the conflicting organisation.
+- **Resolve-time defence in depth (`resolve_key_for_github_repository`)**: When an installation has a linked `organization_id`, verifies that the linked `organizations` row has `provider = 'github'` and `github_id = expected_owner_id`, returning `RepositoryModelLookup::OwnerMismatch` (403, zero provider calls) otherwise.
 
-Legacy installations with no organisation link (`organization_id IS NULL`) still require one GitHub installation webhook delivery or one dashboard visit before hosted CI-decide accepts their workflows.
+Existing installations start working with hosted CI-decide after one dashboard visit by someone with access to them, or after any installation webhook.

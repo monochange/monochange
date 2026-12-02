@@ -532,13 +532,17 @@ async fn sync_installation(
 	// Projects belong to the account, not the installation, so they survive
 	// an uninstall and reinstall.
 	if let Some(identity) = account.and_then(InstallationAccount::identity) {
-		monochange_app_db::projects::link_installation_organization(
+		match monochange_app_db::projects::link_installation_organization(
 			&mut transaction,
 			installation_id,
 			&identity,
 		)
 		.await
-		.map_err(|error| db_error(&error))?;
+		.map_err(|error| db_error(&error))?
+		{
+			monochange_app_db::projects::LinkInstallationOutcome::Linked(_)
+			| monochange_app_db::projects::LinkInstallationOutcome::AccountConflict => {}
+		}
 	}
 
 	for repository in repositories {

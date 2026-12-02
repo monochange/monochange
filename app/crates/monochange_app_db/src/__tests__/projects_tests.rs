@@ -5,6 +5,7 @@
 
 use super::AccountIdentity;
 use super::GITHUB;
+use super::LinkInstallationOutcome;
 use super::ProjectDraft;
 use super::ProjectRepositoryRecord;
 use super::ProjectStoreError;
@@ -44,9 +45,14 @@ fn acme(login: &str, avatar: Option<&str>) -> AccountIdentity {
 
 async fn link(pool: &DbPool, installation_id: i32, account: &AccountIdentity) -> i32 {
 	let mut connection = pool.acquire().await.unwrap();
-	link_installation_organization(&mut connection, installation_id, account)
-		.await
-		.unwrap()
+	let LinkInstallationOutcome::Linked(organization_id) =
+		link_installation_organization(&mut connection, installation_id, account)
+			.await
+			.unwrap()
+	else {
+		panic!("expected installation {installation_id} to link");
+	};
+	organization_id
 }
 
 fn repository(external_id: i64, full_name: &str) -> ProjectRepositoryRecord {
@@ -275,7 +281,7 @@ impl tracing::Subscriber for WarnCapture {
 }
 
 #[tokio::test]
-async fn link_installation_organization_fills_null_github_account_id_and_preserves_existing() {
+async fn link_installation_organization_fills_null_and_refuses_conflicting_account() {
 	use tracing::instrument::WithSubscriber;
 
 	let pool = pool().await;
@@ -321,7 +327,8 @@ async fn link_installation_organization_fills_null_github_account_id_and_preserv
 	assert_eq!(unchanged, Some(5001));
 	assert!(events.lock().unwrap().is_empty());
 
-	// Installation 2 already has a stored github_account_id that differs from account.external_id.
+	// 1. Stored github_account_id conflict: installation 2 stores 7777 and is unlinked;
+	// attempting to link with account 8888 is refused and writes nothing.
 	sqlx::query("UPDATE installations SET github_account_id = 7777 WHERE id = 2")
 		.execute(&pool)
 		.await
@@ -332,33 +339,100 @@ async fn link_installation_organization_fills_null_github_account_id_and_preserv
 	};
 	let mut different_account = acme("secret-login-must-not-appear", None);
 	different_account.external_id = 8888;
-	let org_two_id = link(&pool, 2, &different_account)
+	let mut connection = pool.acquire().await.unwrap();
+	let outcome = link_installation_organization(&mut connection, 2, &different_account)
 		.with_subscriber(subscriber)
-		.await;
+		.await
+		.unwrap();
+	drop(connection);
+	assert_eq!(outcome, LinkInstallationOutcome::AccountConflict);
+
 	let preserved: (Option<i32>, Option<i64>) =
 		sqlx::query_as("SELECT organization_id, github_account_id FROM installations WHERE id = 2")
 			.fetch_one(&pool)
 			.await
 			.unwrap();
-	assert_eq!(preserved, (Some(org_two_id), Some(7777)));
+	assert_eq!(preserved, (None, Some(7777)));
+	assert!(
+		find_organization(&pool, GITHUB, "secret-login-must-not-appear")
+			.await
+			.unwrap()
+			.is_none(),
+		"conflicting link must not create or mutate an organisation row"
+	);
 
+	{
+		let captured = events.lock().unwrap();
+		assert_eq!(captured.len(), 1, "mismatch must emit exactly one warning");
+		assert_eq!(captured[0].level, "WARN");
+		assert!(
+			captured[0]
+				.fields
+				.iter()
+				.any(|(name, value)| name == "installation_id" && value == "2"),
+			"warning must include installation_id=2: {:?}",
+			captured[0].fields
+		);
+		assert!(
+			captured[0]
+				.fields
+				.iter()
+				.all(|(_, value)| !value.contains("secret-login-must-not-appear")),
+			"warning must not log account logins: {:?}",
+			captured[0].fields
+		);
+	}
+
+	// 2. Linked organisation conflict: installation 2 has NULL github_account_id but
+	// points at org 1 (github_id = 5001); linking with account 9999 is refused and
+	// leaves both organization_id and github_account_id unchanged.
+	events.lock().unwrap().clear();
+	sqlx::query(
+		"UPDATE installations SET organization_id = $1, github_account_id = NULL WHERE id = 2",
+	)
+	.bind(org_id)
+	.execute(&pool)
+	.await
+	.unwrap();
+	let subscriber = WarnCapture {
+		events: std::sync::Arc::clone(&events),
+	};
+	let mut mismatched_org_account = acme("other-org-secret-login", None);
+	mismatched_org_account.external_id = 9999;
+	let mut connection = pool.acquire().await.unwrap();
+	let outcome = link_installation_organization(&mut connection, 2, &mismatched_org_account)
+		.with_subscriber(subscriber)
+		.await
+		.unwrap();
+	drop(connection);
+	assert_eq!(outcome, LinkInstallationOutcome::AccountConflict);
+
+	let preserved_linked: (Option<i32>, Option<i64>) =
+		sqlx::query_as("SELECT organization_id, github_account_id FROM installations WHERE id = 2")
+			.fetch_one(&pool)
+			.await
+			.unwrap();
+	assert_eq!(preserved_linked, (Some(org_id), None));
+	assert!(
+		find_organization(&pool, GITHUB, "other-org-secret-login")
+			.await
+			.unwrap()
+			.is_none(),
+		"mismatched linked organisation must not create or mutate an organisation row"
+	);
 	let captured = events.lock().unwrap();
-	assert_eq!(captured.len(), 1, "mismatch must emit exactly one warning");
+	assert_eq!(captured.len(), 1);
 	assert_eq!(captured[0].level, "WARN");
 	assert!(
 		captured[0]
 			.fields
 			.iter()
-			.any(|(name, value)| name == "installation_id" && value == "2"),
-		"warning must include installation_id=2: {:?}",
-		captured[0].fields
+			.any(|(name, value)| name == "installation_id" && value == "2")
 	);
 	assert!(
 		captured[0]
 			.fields
 			.iter()
-			.all(|(_, value)| !value.contains("secret-login-must-not-appear")),
-		"warning must not log account logins: {:?}",
-		captured[0].fields
+			.all(|(_, value)| !value.contains("other-org-secret-login"))
 	);
 }

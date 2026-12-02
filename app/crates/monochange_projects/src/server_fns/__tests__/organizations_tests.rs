@@ -678,7 +678,7 @@ async fn unlinked_installations_are_linked_through_the_github_app() {
 }
 
 #[tokio::test]
-async fn legacy_resync_preserves_existing_github_account_id_when_account_differs() {
+async fn legacy_resync_refuses_conflicting_github_account_id_without_linking_organization() {
 	let server = MockServer::start_async().await;
 	let lookup = server
 		.mock_async(|when, then| {
@@ -703,20 +703,466 @@ async fn legacy_resync_preserves_existing_github_account_id_when_account_differs
 		.with(|| ScopedFuture::new(list_organizations()))
 		.await
 		.unwrap();
-	assert!(organizations[0].supports_projects);
+	assert!(
+		!organizations[0].supports_projects,
+		"conflicting resync must not mark repositories linked to the returned organisation"
+	);
 	lookup.assert_calls_async(1).await;
 
-	let stored_account_id: Option<i64> = sqlx::query_scalar(
-		"SELECT github_account_id FROM installations WHERE github_installation_id = 1002",
+	let stored: (Option<i32>, Option<i64>) = sqlx::query_as(
+		"SELECT organization_id, github_account_id FROM installations WHERE github_installation_id = 1002",
 	)
 	.fetch_one(&state.db)
 	.await
 	.unwrap();
 	assert_eq!(
-		stored_account_id,
-		Some(9999),
-		"resync must never overwrite an existing github_account_id"
+		stored,
+		(None, Some(9999)),
+		"conflicting resync must leave both organization_id and github_account_id unchanged"
 	);
+	assert!(
+		monochange_app_db::projects::find_organization(&state.db, GITHUB, "bob")
+			.await
+			.unwrap()
+			.is_none(),
+		"conflicting resync must not create an organisation row"
+	);
+}
+
+fn base64url_no_pad(bytes: &[u8]) -> String {
+	const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+	let mut encoded = String::with_capacity(bytes.len().div_ceil(3) * 4);
+	for chunk in bytes.chunks(3) {
+		let b0 = u32::from(chunk[0]);
+		let b1 = u32::from(*chunk.get(1).unwrap_or(&0));
+		let b2 = u32::from(*chunk.get(2).unwrap_or(&0));
+		let triple = (b0 << 16) | (b1 << 8) | b2;
+		encoded.push(TABLE[((triple >> 18) & 0x3f) as usize] as char);
+		encoded.push(TABLE[((triple >> 12) & 0x3f) as usize] as char);
+		if chunk.len() > 1 {
+			encoded.push(TABLE[((triple >> 6) & 0x3f) as usize] as char);
+		}
+		if chunk.len() > 2 {
+			encoded.push(TABLE[(triple & 0x3f) as usize] as char);
+		}
+	}
+	encoded
+}
+
+struct TestOidcKeys {
+	pkcs1_der: Vec<u8>,
+	jwks_json: String,
+}
+
+fn oidc_keys() -> &'static TestOidcKeys {
+	use rsa::traits::PublicKeyParts;
+
+	static KEYS: OnceLock<TestOidcKeys> = OnceLock::new();
+	KEYS.get_or_init(|| {
+		let private = RsaPrivateKey::new(&mut OsRng, 2048).unwrap();
+		let pkcs1_der = private.to_pkcs1_der().unwrap().as_bytes().to_vec();
+		let n = base64url_no_pad(&private.n().to_bytes_be());
+		let e = base64url_no_pad(&private.e().to_bytes_be());
+		let jwks_json = serde_json::json!({
+			"keys": [{
+				"kty": "RSA",
+				"kid": "resync-test-key-1",
+				"use": "sig",
+				"alg": "RS256",
+				"n": n,
+				"e": e,
+			}]
+		})
+		.to_string();
+		TestOidcKeys {
+			pkcs1_der,
+			jwks_json,
+		}
+	})
+}
+
+async fn ci_decide_call(
+	state: &AppState,
+	repo_id: i64,
+	owner_id: i64,
+) -> Result<
+	monochange_app_api::ci_decide::CiDecideResponse,
+	monochange_app_api::ci_decide::CiDecideError,
+> {
+	use axum::http::HeaderMap;
+	use axum::http::HeaderValue;
+	use axum::http::header::AUTHORIZATION;
+	use jsonwebtoken::Algorithm;
+	use jsonwebtoken::EncodingKey;
+	use jsonwebtoken::Header;
+	use jsonwebtoken::encode;
+
+	let now = chrono::Utc::now().timestamp();
+	let claims = serde_json::json!({
+		"iss": monochange_app_api::oidc::GITHUB_ACTIONS_ISSUER,
+		"aud": monochange_app_api::oidc::CI_DECIDE_AUDIENCE,
+		"exp": now + 600,
+		"nbf": now - 10,
+		"iat": now - 10,
+		"repository": "team/app",
+		"repository_id": repo_id.to_string(),
+		"repository_owner": "team",
+		"repository_owner_id": owner_id.to_string(),
+	});
+	let token = encode(
+		&Header {
+			alg: Algorithm::RS256,
+			kid: Some("resync-test-key-1".to_owned()),
+			..Default::default()
+		},
+		&claims,
+		&EncodingKey::from_rsa_der(&oidc_keys().pkcs1_der),
+	)
+	.unwrap();
+
+	let mut headers = HeaderMap::new();
+	headers.insert(
+		AUTHORIZATION,
+		HeaderValue::from_str(&format!("Bearer {token}")).unwrap(),
+	);
+	let caller = monochange_app_api::ci_decide::authenticate(state, &headers).await?;
+	let request: monochange_app_api::ci_decide::CiDecideRequest =
+		serde_json::from_value(serde_json::json!({
+			"version": 1,
+			"jobs": ["lint"],
+			"messages": [
+				{"role": "system", "content": "Decide which CI jobs run."},
+				{"role": "user", "content": "Changed files: README.md"}
+			]
+		}))
+		.unwrap();
+	monochange_app_api::ci_decide::decide(state, &caller, request).await
+}
+
+async fn configure_team_resync_state(
+	github_server: &MockServer,
+	provider_server: &MockServer,
+) -> (Arc<AppState>, i32) {
+	github_server
+		.mock_async(|when, then| {
+			when.method(GET).path("/.well-known/jwks");
+			then.status(200).body(oidc_keys().jwks_json.clone());
+		})
+		.await;
+	github_server
+		.mock_async(|when, then| {
+			when.method(GET).path("/user/memberships/orgs/team");
+			then.json_body(
+				serde_json::json!({"state":"active","role":"admin","organization":{"id":5001}}),
+			);
+		})
+		.await;
+
+	let mut configured = (*state(github_server).await).clone();
+	configured.github_app = Some(test_app(github_server));
+	configured.oidc = Arc::new(
+		monochange_app_api::oidc::OidcVerifier::new("monochange.dev")
+			.with_jwks_url(&github_server.url("/.well-known/jwks")),
+	);
+	configured.model_proxy_overrides = monochange_app_api::model_proxy::ModelProxyOverrides {
+		openrouter_url: Some(provider_server.url("/openrouter/chat/completions")),
+		opencode_go_url: None,
+		ollama_url: None,
+	};
+
+	let team_org_id: i32 = sqlx::query_scalar(
+		"SELECT organization_id FROM installations WHERE github_installation_id = 1003",
+	)
+	.fetch_one(&configured.db)
+	.await
+	.unwrap();
+	monochange_app_db::model_keys::set_organization_key(
+		&configured.db,
+		team_org_id,
+		&monochange_app_db::model_keys::NewModelKey {
+			label: "Team OpenRouter",
+			provider: "openrouter",
+			base_url: None,
+			model: "deepseek/deepseek-v4.1-flash",
+			sealed_api_key: &configured.token_vault.seal_with_purpose(
+				"sk-team-resync-secret-5001",
+				monochange_app_api::token_vault::VaultPurpose::ModelKey,
+			),
+			key_hint: "5001",
+		},
+	)
+	.await
+	.unwrap();
+
+	// Simulate an installation already linked to team (github_id = 5001) before #927
+	// whose github_account_id is still NULL.
+	sqlx::query(
+		"UPDATE installations SET github_account_id = NULL WHERE github_installation_id = 1003",
+	)
+	.execute(&configured.db)
+	.await
+	.unwrap();
+
+	(Arc::new(configured), team_org_id)
+}
+
+#[tokio::test]
+async fn legacy_linked_installation_resync_200_fills_account_id_and_enables_ci_decide() {
+	use httpmock::Method::POST;
+
+	let github = MockServer::start_async().await;
+	let provider = MockServer::start_async().await;
+	let (state, _team_org_id) = configure_team_resync_state(&github, &provider).await;
+
+	let lookup = github
+		.mock_async(|when, then| {
+			when.method(GET).path("/app/installations/1003");
+			then.json_body(serde_json::json!({
+				"account": {"id": 5001, "login": "team", "type": "Organization"}
+			}));
+		})
+		.await;
+	let provider_mock = provider
+		.mock_async(|when, then| {
+			when.method(POST).path("/openrouter/chat/completions");
+			then.status(200).json_body(serde_json::json!({
+				"choices": [{"message": {"content": "{\"lint\":{\"run\":true,\"reason\":\"ok\"}}"}}]
+			}));
+		})
+		.await;
+
+	// Before dashboard visit, NULL github_account_id fails closed with 0 provider calls.
+	let before = ci_decide_call(&state, 31, 5001).await.unwrap_err();
+	assert_eq!(before.status_code(), axum::http::StatusCode::FORBIDDEN);
+	provider_mock.assert_calls_async(0).await;
+
+	// Alice visits the dashboard; the already-linked NULL installation is reconciled.
+	let (alice, _) = context(&state, Some(1));
+	let organizations = alice
+		.with(|| ScopedFuture::new(list_organizations()))
+		.await
+		.unwrap();
+	assert!(organizations.iter().any(|org| org.login == "team"));
+	lookup.assert_calls_async(1).await;
+
+	let stored_account_id: Option<i64> = sqlx::query_scalar(
+		"SELECT github_account_id FROM installations WHERE github_installation_id = 1003",
+	)
+	.fetch_one(&state.db)
+	.await
+	.unwrap();
+	assert_eq!(stored_account_id, Some(5001));
+
+	// Hosted CI-decide now accepts the matching owner and still rejects another owner.
+	let ok = ci_decide_call(&state, 31, 5001).await.unwrap();
+	assert_eq!(ok.provider, "openrouter");
+	provider_mock.assert_calls_async(1).await;
+
+	let wrong_owner = ci_decide_call(&state, 31, 202).await.unwrap_err();
+	assert_eq!(wrong_owner.status_code(), axum::http::StatusCode::FORBIDDEN);
+	provider_mock.assert_calls_async(1).await;
+}
+
+#[tokio::test]
+async fn legacy_linked_installation_resync_200_mismatch_writes_nothing_and_ci_decide_fails_closed()
+{
+	use httpmock::Method::POST;
+
+	let github = MockServer::start_async().await;
+	let provider = MockServer::start_async().await;
+	let (state, team_org_id) = configure_team_resync_state(&github, &provider).await;
+
+	let lookup = github
+		.mock_async(|when, then| {
+			when.method(GET).path("/app/installations/1003");
+			then.json_body(serde_json::json!({
+				"account": {"id": 6001, "login": "other-org", "type": "Organization"}
+			}));
+		})
+		.await;
+	let provider_mock = provider
+		.mock_async(|when, then| {
+			when.method(POST).path("/openrouter/chat/completions");
+			then.status(200).json_body(serde_json::json!({
+				"choices": [{"message": {"content": "{\"lint\":{\"run\":true,\"reason\":\"ok\"}}"}}]
+			}));
+		})
+		.await;
+
+	let (alice, _) = context(&state, Some(1));
+	alice
+		.with(|| ScopedFuture::new(list_organizations()))
+		.await
+		.unwrap();
+	lookup.assert_calls_async(1).await;
+
+	// Mismatched account.id writes nothing: organization_id and github_account_id stay unchanged.
+	let stored: (Option<i32>, Option<i64>) = sqlx::query_as(
+		"SELECT organization_id, github_account_id FROM installations WHERE github_installation_id = 1003",
+	)
+	.fetch_one(&state.db)
+	.await
+	.unwrap();
+	assert_eq!(stored, (Some(team_org_id), None));
+	assert!(
+		monochange_app_db::projects::find_organization(&state.db, GITHUB, "other-org")
+			.await
+			.unwrap()
+			.is_none()
+	);
+
+	// Hosted CI-decide makes 0 provider calls for both owners.
+	for owner_id in [5001, 6001] {
+		let err = ci_decide_call(&state, 31, owner_id).await.unwrap_err();
+		assert_eq!(err.status_code(), axum::http::StatusCode::FORBIDDEN);
+	}
+	provider_mock.assert_calls_async(0).await;
+}
+
+#[tokio::test]
+async fn legacy_resync_404_leaves_row_null_and_ci_decide_fails_closed() {
+	use httpmock::Method::POST;
+
+	let github = MockServer::start_async().await;
+	let provider = MockServer::start_async().await;
+	let (state, team_org_id) = configure_team_resync_state(&github, &provider).await;
+
+	let lookup = github
+		.mock_async(|when, then| {
+			when.method(GET).path("/app/installations/1003");
+			then.status(404);
+		})
+		.await;
+	let provider_mock = provider
+		.mock_async(|when, then| {
+			when.method(POST).path("/openrouter/chat/completions");
+			then.status(200).json_body(serde_json::json!({
+				"choices": [{"message": {"content": "{\"lint\":{\"run\":true,\"reason\":\"ok\"}}"}}]
+			}));
+		})
+		.await;
+
+	// Dashboard succeeds despite 404 from GitHub.
+	let (alice, _) = context(&state, Some(1));
+	let organizations = alice
+		.with(|| ScopedFuture::new(list_organizations()))
+		.await
+		.unwrap();
+	assert!(!organizations.is_empty());
+	lookup.assert_calls_async(1).await;
+
+	// Row is untouched: still NULL, still linked, not deleted or suspended.
+	let stored: (Option<i32>, Option<i64>, String) = sqlx::query_as(
+		"SELECT organization_id, github_account_id, target_type FROM installations WHERE github_installation_id = 1003",
+	)
+	.fetch_one(&state.db)
+	.await
+	.unwrap();
+	assert_eq!(stored, (Some(team_org_id), None, "selected".to_owned()));
+
+	// Stale uninstalled row still fails closed on hosted CI-decide with 0 provider calls.
+	let err = ci_decide_call(&state, 31, 5001).await.unwrap_err();
+	assert_eq!(err.status_code(), axum::http::StatusCode::FORBIDDEN);
+	provider_mock.assert_calls_async(0).await;
+}
+
+#[tokio::test]
+async fn legacy_resync_500_leaves_row_null_and_dashboard_succeeds() {
+	let github = MockServer::start_async().await;
+	let provider = MockServer::start_async().await;
+	let (state, team_org_id) = configure_team_resync_state(&github, &provider).await;
+
+	let lookup = github
+		.mock_async(|when, then| {
+			when.method(GET).path("/app/installations/1003");
+			then.status(500);
+		})
+		.await;
+
+	let (alice, _) = context(&state, Some(1));
+	let organizations = alice
+		.with(|| ScopedFuture::new(list_organizations()))
+		.await
+		.unwrap();
+	assert!(!organizations.is_empty());
+	lookup.assert_calls_async(1).await;
+
+	let stored: (Option<i32>, Option<i64>, String) = sqlx::query_as(
+		"SELECT organization_id, github_account_id, target_type FROM installations WHERE github_installation_id = 1003",
+	)
+	.fetch_one(&state.db)
+	.await
+	.unwrap();
+	assert_eq!(stored, (Some(team_org_id), None, "selected".to_owned()));
+}
+
+#[tokio::test]
+async fn legacy_resync_caps_github_calls_at_twenty_per_request() {
+	let github = MockServer::start_async().await;
+	let lookup = github
+		.mock_async(|when, then| {
+			when.method(GET).path_matches(r"^/app/installations/\d+$");
+			then.json_body(serde_json::json!({
+				"account": {"id": 202, "login": "bob", "type": "User"}
+			}));
+		})
+		.await;
+	let mut configured = (*state(&github).await).clone();
+	// Bob already has installation 2 (github_installation_id = 1002) with NULL account id.
+	// Add 24 more eligible installations (25 total > cap of 20).
+	for offset in 1..=24_i64 {
+		let inst_id = 100 + offset;
+		let gh_inst_id = 2000 + offset;
+		let gh_repo_id = 3000 + offset;
+		sqlx::query(
+			"INSERT INTO installations (
+				id, user_id, github_installation_id, github_account_login, github_account_type
+			 ) VALUES ($1, 2, $2, 'bob', 'User')",
+		)
+		.bind(inst_id)
+		.bind(gh_inst_id)
+		.execute(&configured.db)
+		.await
+		.unwrap();
+		sqlx::query(
+			"INSERT INTO repositories (installation_id, github_repo_id, github_full_name, github_private)
+			 VALUES ($1, $2, $3, 0)",
+		)
+		.bind(inst_id)
+		.bind(gh_repo_id)
+		.bind(format!("bob/repo-{offset}"))
+		.execute(&configured.db)
+		.await
+		.unwrap();
+	}
+	configured.github_app = Some(test_app(&github));
+	let state = Arc::new(configured);
+
+	let (bob, _) = context(&state, Some(2));
+	bob.with(|| ScopedFuture::new(list_organizations()))
+		.await
+		.unwrap();
+
+	let calls = lookup.calls_async().await;
+	assert_eq!(
+		calls, 20,
+		"legacy resync must cap outbound GitHub calls at 20 per request"
+	);
+
+	let filled_count: i64 = sqlx::query_scalar(
+		"SELECT COUNT(*) FROM installations WHERE user_id = 2 AND github_account_id IS NOT NULL",
+	)
+	.fetch_one(&state.db)
+	.await
+	.unwrap();
+	let remaining_null_count: i64 = sqlx::query_scalar(
+		"SELECT COUNT(*) FROM installations WHERE user_id = 2 AND github_account_id IS NULL",
+	)
+	.fetch_one(&state.db)
+	.await
+	.unwrap();
+	assert_eq!(filled_count, 20);
+	assert_eq!(remaining_null_count, 5);
 }
 
 #[tokio::test]
