@@ -70,7 +70,9 @@ pub enum RepositoryModelLookup {
 	NotInstalled,
 	/// The repository row exists, but its installation's stored
 	/// `github_account_id` is missing (`None`) or does not match the OIDC
-	/// token's `repository_owner_id`. Callers must fail closed as not installed.
+	/// token's `repository_owner_id`, or its linked organisation row does not
+	/// match `('github', repository_owner_id)`. Callers must fail closed as not
+	/// installed.
 	OwnerMismatch {
 		repository_id: i32,
 		installation_id: i32,
@@ -538,13 +540,34 @@ pub async fn resolve_key_for_github_repository(
 
 	let organization_id: Option<i32> = repo_row.get("organization_id");
 
-	if let Some(org_id) = organization_id
-		&& let Some(org_key) = get_organization_key(pool, org_id).await?
-	{
-		return Ok(RepositoryModelLookup::Installed {
-			repository_id,
-			key: Some(Box::new(org_key)),
-		});
+	if let Some(org_id) = organization_id {
+		// Defence in depth: verify the linked organisation row binds to the
+		// same GitHub account before resolving any key.
+		let organization_matches: Option<i32> = sqlx::query_scalar(
+			"SELECT 1
+			 FROM organizations
+			 WHERE id = $1
+			   AND provider = 'github'
+			   AND github_id = $2",
+		)
+		.bind(org_id)
+		.bind(expected_owner_id)
+		.fetch_optional(pool)
+		.await?;
+		if organization_matches.is_none() {
+			return Ok(RepositoryModelLookup::OwnerMismatch {
+				repository_id,
+				installation_id,
+				stored_account_id,
+			});
+		}
+
+		if let Some(org_key) = get_organization_key(pool, org_id).await? {
+			return Ok(RepositoryModelLookup::Installed {
+				repository_id,
+				key: Some(Box::new(org_key)),
+			});
+		}
 	}
 
 	let linked_row = sqlx::query(

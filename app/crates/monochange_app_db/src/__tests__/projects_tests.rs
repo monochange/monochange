@@ -5,6 +5,7 @@
 
 use super::AccountIdentity;
 use super::GITHUB;
+use super::LinkInstallationOutcome;
 use super::ProjectDraft;
 use super::ProjectRepositoryRecord;
 use super::ProjectStoreError;
@@ -44,9 +45,14 @@ fn acme(login: &str, avatar: Option<&str>) -> AccountIdentity {
 
 async fn link(pool: &DbPool, installation_id: i32, account: &AccountIdentity) -> i32 {
 	let mut connection = pool.acquire().await.unwrap();
-	link_installation_organization(&mut connection, installation_id, account)
-		.await
-		.unwrap()
+	let LinkInstallationOutcome::Linked(organization_id) =
+		link_installation_organization(&mut connection, installation_id, account)
+			.await
+			.unwrap()
+	else {
+		panic!("expected installation {installation_id} to link");
+	};
+	organization_id
 }
 
 fn repository(external_id: i64, full_name: &str) -> ProjectRepositoryRecord {
@@ -227,4 +233,362 @@ async fn database_failures_are_not_mistaken_for_slug_clashes() {
 		update_project(&pool, 1, &draft("x", vec![])).await,
 		Err(ProjectStoreError::Database(_))
 	));
+}
+
+#[derive(Default)]
+struct CapturedEvent {
+	level: String,
+	fields: Vec<(String, String)>,
+}
+
+struct WarnCapture {
+	events: std::sync::Arc<std::sync::Mutex<Vec<CapturedEvent>>>,
+}
+
+struct FieldRecorder<'a>(&'a mut Vec<(String, String)>);
+
+impl tracing::field::Visit for FieldRecorder<'_> {
+	fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+		self.0.push((field.name().to_owned(), format!("{value:?}")));
+	}
+}
+
+impl tracing::Subscriber for WarnCapture {
+	fn enabled(&self, metadata: &tracing::Metadata<'_>) -> bool {
+		*metadata.level() <= tracing::Level::WARN
+	}
+
+	fn new_span(&self, _span: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+		tracing::span::Id::from_u64(1)
+	}
+
+	fn record(&self, _span: &tracing::span::Id, _values: &tracing::span::Record<'_>) {}
+
+	fn record_follows_from(&self, _span: &tracing::span::Id, _follows: &tracing::span::Id) {}
+
+	fn event(&self, event: &tracing::Event<'_>) {
+		let mut fields = Vec::new();
+		event.record(&mut FieldRecorder(&mut fields));
+		self.events.lock().unwrap().push(CapturedEvent {
+			level: event.metadata().level().as_str().to_owned(),
+			fields,
+		});
+	}
+
+	fn enter(&self, _span: &tracing::span::Id) {}
+
+	fn exit(&self, _span: &tracing::span::Id) {}
+}
+
+#[tokio::test]
+async fn link_installation_organization_fills_null_and_refuses_conflicting_account() {
+	use tracing::instrument::WithSubscriber;
+
+	let pool = pool().await;
+
+	// Installation 1 starts with NULL github_account_id; linking fills it.
+	let initial: Option<i64> =
+		sqlx::query_scalar("SELECT github_account_id FROM installations WHERE id = 1")
+			.fetch_one(&pool)
+			.await
+			.unwrap();
+	assert_eq!(initial, None);
+
+	let events = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+	let subscriber = WarnCapture {
+		events: std::sync::Arc::clone(&events),
+	};
+	let org_id = link(&pool, 1, &acme("acme", None))
+		.with_subscriber(subscriber)
+		.await;
+	let filled: (Option<i32>, Option<i64>) =
+		sqlx::query_as("SELECT organization_id, github_account_id FROM installations WHERE id = 1")
+			.fetch_one(&pool)
+			.await
+			.unwrap();
+	assert_eq!(filled, (Some(org_id), Some(5001)));
+	assert!(
+		events.lock().unwrap().is_empty(),
+		"filling a NULL github_account_id should not emit a warning"
+	);
+
+	// Re-linking with the same account id keeps the value without warning.
+	let subscriber = WarnCapture {
+		events: std::sync::Arc::clone(&events),
+	};
+	link(&pool, 1, &acme("acme-renamed", None))
+		.with_subscriber(subscriber)
+		.await;
+	let unchanged: Option<i64> =
+		sqlx::query_scalar("SELECT github_account_id FROM installations WHERE id = 1")
+			.fetch_one(&pool)
+			.await
+			.unwrap();
+	assert_eq!(unchanged, Some(5001));
+	assert!(events.lock().unwrap().is_empty());
+
+	// 1. Stored github_account_id conflict: installation 2 stores 7777 and is unlinked;
+	// attempting to link with account 8888 is refused and writes nothing.
+	sqlx::query("UPDATE installations SET github_account_id = 7777 WHERE id = 2")
+		.execute(&pool)
+		.await
+		.unwrap();
+
+	let subscriber = WarnCapture {
+		events: std::sync::Arc::clone(&events),
+	};
+	let mut different_account = acme("secret-login-must-not-appear", None);
+	different_account.external_id = 8888;
+	let mut connection = pool.acquire().await.unwrap();
+	let outcome = link_installation_organization(&mut connection, 2, &different_account)
+		.with_subscriber(subscriber)
+		.await
+		.unwrap();
+	drop(connection);
+	assert_eq!(outcome, LinkInstallationOutcome::AccountConflict);
+
+	let preserved: (Option<i32>, Option<i64>) =
+		sqlx::query_as("SELECT organization_id, github_account_id FROM installations WHERE id = 2")
+			.fetch_one(&pool)
+			.await
+			.unwrap();
+	assert_eq!(preserved, (None, Some(7777)));
+	assert!(
+		find_organization(&pool, GITHUB, "secret-login-must-not-appear")
+			.await
+			.unwrap()
+			.is_none(),
+		"conflicting link must not create or mutate an organisation row"
+	);
+
+	{
+		let captured = events.lock().unwrap();
+		assert_eq!(captured.len(), 1, "mismatch must emit exactly one warning");
+		assert_eq!(captured[0].level, "WARN");
+		assert!(
+			captured[0]
+				.fields
+				.iter()
+				.any(|(name, value)| name == "installation_id" && value == "2"),
+			"warning must include installation_id=2: {:?}",
+			captured[0].fields
+		);
+		assert!(
+			captured[0]
+				.fields
+				.iter()
+				.all(|(_, value)| !value.contains("secret-login-must-not-appear")),
+			"warning must not log account logins: {:?}",
+			captured[0].fields
+		);
+	}
+
+	// 2. Linked organisation conflict: installation 2 has NULL github_account_id but
+	// points at org 1 (github_id = 5001); linking with account 9999 is refused and
+	// leaves both organization_id and github_account_id unchanged.
+	events.lock().unwrap().clear();
+	sqlx::query(
+		"UPDATE installations SET organization_id = $1, github_account_id = NULL WHERE id = 2",
+	)
+	.bind(org_id)
+	.execute(&pool)
+	.await
+	.unwrap();
+	let subscriber = WarnCapture {
+		events: std::sync::Arc::clone(&events),
+	};
+	let mut mismatched_org_account = acme("other-org-secret-login", None);
+	mismatched_org_account.external_id = 9999;
+	let mut connection = pool.acquire().await.unwrap();
+	let outcome = link_installation_organization(&mut connection, 2, &mismatched_org_account)
+		.with_subscriber(subscriber)
+		.await
+		.unwrap();
+	drop(connection);
+	assert_eq!(outcome, LinkInstallationOutcome::AccountConflict);
+
+	let preserved_linked: (Option<i32>, Option<i64>) =
+		sqlx::query_as("SELECT organization_id, github_account_id FROM installations WHERE id = 2")
+			.fetch_one(&pool)
+			.await
+			.unwrap();
+	assert_eq!(preserved_linked, (Some(org_id), None));
+	assert!(
+		find_organization(&pool, GITHUB, "other-org-secret-login")
+			.await
+			.unwrap()
+			.is_none(),
+		"mismatched linked organisation must not create or mutate an organisation row"
+	);
+	let captured = events.lock().unwrap();
+	assert_eq!(captured.len(), 1);
+	assert_eq!(captured[0].level, "WARN");
+	assert!(
+		captured[0]
+			.fields
+			.iter()
+			.any(|(name, value)| name == "installation_id" && value == "2")
+	);
+	assert!(
+		captured[0]
+			.fields
+			.iter()
+			.all(|(_, value)| !value.contains("other-org-secret-login"))
+	);
+}
+
+#[tokio::test]
+async fn link_installation_organization_returns_unavailable_and_rolls_back_for_missing_installation()
+ {
+	let pool = pool().await;
+	let org_id = link(&pool, 1, &acme("acme", Some("https://avatars/acme.png"))).await;
+
+	// Non-existent installation with a brand-new account must return
+	// InstallationUnavailable and leave the organizations table untouched.
+	let mut ghost = acme("ghost-org", Some("https://avatars/ghost.png"));
+	ghost.external_id = 6001;
+	let mut connection = pool.acquire().await.unwrap();
+	let outcome = link_installation_organization(&mut connection, 999, &ghost)
+		.await
+		.unwrap();
+	assert_eq!(outcome, LinkInstallationOutcome::InstallationUnavailable);
+
+	// Non-existent installation referencing an existing organisation must also
+	// roll back any login/avatar update on that organisation row.
+	let outcome = link_installation_organization(
+		&mut connection,
+		999,
+		&acme("acme-must-not-update", Some("https://avatars/new.png")),
+	)
+	.await
+	.unwrap();
+	drop(connection);
+	assert_eq!(outcome, LinkInstallationOutcome::InstallationUnavailable);
+
+	let org_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM organizations")
+		.fetch_one(&pool)
+		.await
+		.unwrap();
+	assert_eq!(org_count, 1);
+	let existing = find_organization(&pool, GITHUB, "acme")
+		.await
+		.unwrap()
+		.unwrap();
+	assert_eq!(existing.id, org_id);
+	assert_eq!(existing.login, "acme");
+	assert_eq!(
+		existing.avatar_url.as_deref(),
+		Some("https://avatars/acme.png")
+	);
+	assert!(
+		find_organization(&pool, GITHUB, "ghost-org")
+			.await
+			.unwrap()
+			.is_none()
+	);
+}
+
+#[tokio::test]
+async fn link_installation_organization_rolls_back_savepoint_inside_outer_transaction_on_zero_row_update()
+ {
+	let pool = pool().await;
+	let org_id = link(&pool, 1, &acme("acme", Some("https://avatars/acme.png"))).await;
+
+	let mut outer = pool.begin().await.unwrap();
+	// An earlier write in the outer transaction must still commit after the
+	// inner savepoint rolls back.
+	sqlx::query("UPDATE users SET github_login = 'alice-outer' WHERE id = 1")
+		.execute(&mut *outer)
+		.await
+		.unwrap();
+
+	let mut ghost = acme("ghost-in-tx", None);
+	ghost.external_id = 6002;
+	assert_eq!(
+		link_installation_organization(&mut outer, 999, &ghost)
+			.await
+			.unwrap(),
+		LinkInstallationOutcome::InstallationUnavailable
+	);
+	assert_eq!(
+		link_installation_organization(&mut outer, 999, &acme("acme-mutated-in-tx", None))
+			.await
+			.unwrap(),
+		LinkInstallationOutcome::InstallationUnavailable
+	);
+	outer.commit().await.unwrap();
+
+	let user_login: String = sqlx::query_scalar("SELECT github_login FROM users WHERE id = 1")
+		.fetch_one(&pool)
+		.await
+		.unwrap();
+	assert_eq!(user_login, "alice-outer");
+
+	let org_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM organizations")
+		.fetch_one(&pool)
+		.await
+		.unwrap();
+	assert_eq!(org_count, 1);
+	let existing = find_organization(&pool, GITHUB, "acme")
+		.await
+		.unwrap()
+		.unwrap();
+	assert_eq!(existing.id, org_id);
+	assert_eq!(existing.login, "acme");
+	assert!(
+		find_organization(&pool, GITHUB, "ghost-in-tx")
+			.await
+			.unwrap()
+			.is_none()
+	);
+}
+
+#[tokio::test]
+async fn link_installation_organization_rejects_non_positive_github_account_id() {
+	let pool = pool().await;
+	let org_id = link(&pool, 1, &acme("acme", None)).await;
+
+	for bad_id in [0_i64, -1_i64] {
+		let mut invalid = acme("invalid-github-id", None);
+		invalid.external_id = bad_id;
+		let mut connection = pool.acquire().await.unwrap();
+
+		// Linked installation 1 keeps its existing org link and github_account_id.
+		assert_eq!(
+			link_installation_organization(&mut connection, 1, &invalid)
+				.await
+				.unwrap(),
+			LinkInstallationOutcome::InvalidAccount
+		);
+		// Unlinked installation 2 stays unlinked with NULL github_account_id.
+		assert_eq!(
+			link_installation_organization(&mut connection, 2, &invalid)
+				.await
+				.unwrap(),
+			LinkInstallationOutcome::InvalidAccount
+		);
+		drop(connection);
+
+		let inst_one: (Option<i32>, Option<i64>) = sqlx::query_as(
+			"SELECT organization_id, github_account_id FROM installations WHERE id = 1",
+		)
+		.fetch_one(&pool)
+		.await
+		.unwrap();
+		assert_eq!(inst_one, (Some(org_id), Some(5001)));
+
+		let inst_two: (Option<i32>, Option<i64>) = sqlx::query_as(
+			"SELECT organization_id, github_account_id FROM installations WHERE id = 2",
+		)
+		.fetch_one(&pool)
+		.await
+		.unwrap();
+		assert_eq!(inst_two, (None, None));
+	}
+
+	let org_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM organizations")
+		.fetch_one(&pool)
+		.await
+		.unwrap();
+	assert_eq!(org_count, 1);
 }

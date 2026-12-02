@@ -17,6 +17,7 @@ sha2 = "0.10"
 sqlx = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true }
+tracing = { workspace = true }
 typed-builder = "0.23.2"
 uuid = { workspace = true }
 welds = { workspace = true }

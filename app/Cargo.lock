@@ -4132,6 +4132,7 @@ dependencies = [
  "tempfile",
  "thiserror",
  "tokio",
+ "tracing",
  "typed-builder",
  "uuid",
  "welds",

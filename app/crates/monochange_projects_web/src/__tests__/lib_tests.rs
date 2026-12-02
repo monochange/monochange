@@ -192,19 +192,23 @@ pub(crate) mod feedback {
 		sqlx::query("INSERT INTO installations (id, user_id, github_installation_id, github_account_login, github_account_type) VALUES (1, 1, 1001, 'alice', 'User'), (2, 2, 1002, 'bob', 'User')").execute(&db).await.unwrap();
 		sqlx::query("INSERT INTO repositories (installation_id, github_repo_id, github_full_name, github_private) VALUES (1, 11, 'alice/web', 0), (1, 12, 'alice/api', 1), (2, 21, 'bob/app', 0)").execute(&db).await.unwrap();
 		let mut connection = db.acquire().await.unwrap();
-		let organization = monochange_app_db::projects::link_installation_organization(
-			&mut connection,
-			1,
-			&AccountIdentity {
-				provider: GITHUB.to_owned(),
-				external_id: 101,
-				login: "alice".to_owned(),
-				account_type: "User".to_owned(),
-				avatar_url: None,
-			},
-		)
-		.await
-		.unwrap();
+		let monochange_app_db::projects::LinkInstallationOutcome::Linked(organization) =
+			monochange_app_db::projects::link_installation_organization(
+				&mut connection,
+				1,
+				&AccountIdentity {
+					provider: GITHUB.to_owned(),
+					external_id: 101,
+					login: "alice".to_owned(),
+					account_type: "User".to_owned(),
+					avatar_url: None,
+				},
+			)
+			.await
+			.unwrap()
+		else {
+			panic!("expected installation 1 to link");
+		};
 		drop(connection);
 		sqlx::query("INSERT INTO projects (id, organization_id, slug, name, description) VALUES (1, $1, 'pocketbook', 'Pocketbook', 'Invoicing')").bind(organization).execute(&db).await.unwrap();
 

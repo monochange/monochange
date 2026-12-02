@@ -10,6 +10,11 @@ pub use monochange_shared::RepoInfo;
 #[cfg(not(target_arch = "wasm32"))]
 use serde::Deserialize;
 
+/// Maximum number of legacy installations reconciled with GitHub in one
+/// dashboard request.
+#[cfg(not(target_arch = "wasm32"))]
+const MAX_LEGACY_INSTALLATIONS_PER_RESYNC: usize = 20;
+
 /// A repository the signed-in user may manage, with the identities projects
 /// and organisations are keyed by.
 #[cfg(not(target_arch = "wasm32"))]
@@ -19,6 +24,7 @@ pub struct AccessibleRepository {
 	pub github_repo_id: i64,
 	pub installation_id: i32,
 	pub github_installation_id: i64,
+	pub github_account_id: Option<i64>,
 	pub account_type: String,
 	pub organization_id: Option<i32>,
 }
@@ -63,8 +69,8 @@ pub async fn accessible_repositories(
 
 	let rows = sqlx::query(
 		"SELECT r.id, r.github_repo_id, r.github_full_name, r.github_private, r.plan_tier,
-		        i.id AS installation_id, i.github_installation_id, i.github_account_login,
-		        i.github_account_type, i.target_type, i.organization_id
+		        i.id AS installation_id, i.github_installation_id, i.github_account_id,
+		        i.github_account_login, i.github_account_type, i.target_type, i.organization_id
 		 FROM repositories r
 		 JOIN installations i ON r.installation_id = i.id
 		 WHERE i.user_id = $1 AND i.provider = $2 AND r.provider = $2
@@ -91,6 +97,7 @@ pub async fn accessible_repositories(
 				github_repo_id: row.get("github_repo_id"),
 				installation_id: row.get("installation_id"),
 				github_installation_id: row.get("github_installation_id"),
+				github_account_id: row.get("github_account_id"),
 				account_type: row.get("github_account_type"),
 				organization_id: row.get("organization_id"),
 			}
@@ -151,8 +158,10 @@ pub async fn accessible_repositories(
 	Ok(repos)
 }
 
-/// Links legacy installations before their provider identity authorizes access.
-/// Failed lookups remain unlinked and cannot authorize organization access.
+/// Reconciles legacy installations missing an organisation link or
+/// `github_account_id` before their provider identity authorizes access.
+/// Failed lookups or conflicting accounts leave the row unchanged so access
+/// fails closed.
 #[cfg(not(target_arch = "wasm32"))]
 async fn link_legacy_installations(
 	state: &monochange_app_api::AppState,
@@ -161,9 +170,11 @@ async fn link_legacy_installations(
 	let Some(app) = state.github_app.as_ref() else {
 		return Ok(());
 	};
-	let mut unlinked: Vec<(i32, i64)> = repositories
+	let mut pending: Vec<(i32, i64)> = repositories
 		.iter()
-		.filter(|repository| repository.organization_id.is_none())
+		.filter(|repository| {
+			repository.organization_id.is_none() || repository.github_account_id.is_none()
+		})
 		.map(|repository| {
 			(
 				repository.installation_id,
@@ -171,34 +182,57 @@ async fn link_legacy_installations(
 			)
 		})
 		.collect();
-	unlinked.sort_unstable();
-	unlinked.dedup();
+	pending.sort_unstable();
+	pending.dedup();
+	pending.truncate(MAX_LEGACY_INSTALLATIONS_PER_RESYNC);
 
-	for (installation_id, github_installation_id) in unlinked {
-		let account = match app
+	for (installation_id, github_installation_id) in pending {
+		let Ok(account) = app
 			.installation_account(&state.http, github_installation_id)
 			.await
-		{
-			Ok(account) => account,
-			Err(error) => {
-				tracing::warn!(%error, installation = github_installation_id, "installation account lookup failed");
-				continue;
-			}
+		else {
+			tracing::warn!(
+				installation_id,
+				"installation account lookup failed; leaving installation unchanged"
+			);
+			continue;
 		};
-		let mut connection = state.db.acquire().await.map_err(storage_err)?;
-		let organization_id = monochange_app_db::projects::link_installation_organization(
-			&mut connection,
+		let mut transaction = state
+			.db
+			.begin_with("BEGIN IMMEDIATE")
+			.await
+			.map_err(storage_err)?;
+		let outcome = monochange_app_db::projects::link_installation_organization(
+			&mut transaction,
 			installation_id,
 			&account,
 		)
 		.await
 		.map_err(storage_err)?;
+		let organization_id = match outcome {
+			monochange_app_db::projects::LinkInstallationOutcome::Linked(organization_id) => {
+				transaction.commit().await.map_err(storage_err)?;
+				organization_id
+			}
+			monochange_app_db::projects::LinkInstallationOutcome::AccountConflict
+			| monochange_app_db::projects::LinkInstallationOutcome::InstallationUnavailable
+			| monochange_app_db::projects::LinkInstallationOutcome::InvalidAccount => {
+				transaction.rollback().await.map_err(storage_err)?;
+				continue;
+			}
+		};
 
 		for repository in repositories
 			.iter_mut()
 			.filter(|repository| repository.installation_id == installation_id)
 		{
 			repository.organization_id = Some(organization_id);
+			if repository.github_account_id.is_none()
+				&& account.provider == monochange_app_db::projects::GITHUB
+				&& account.external_id > 0
+			{
+				repository.github_account_id = Some(account.external_id);
+			}
 		}
 	}
 
