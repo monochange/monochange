@@ -55,6 +55,14 @@ fn run_cli(root: &Path, args: &[&str], envs: &[(&str, &str)]) -> std::process::O
 		"CLOUDFLARE_ACCOUNT_ID",
 		"OPENCODE_GO_API_URL",
 		"OPENCODE_GO_API_KEY",
+		// The test job on main exports these. `ci decide` treats either
+		// `GITHUB_REF_NAME=main` or `GITHUB_REF=refs/heads/main` as the main
+		// branch and raises rigor to `strict`, which overrules a model skip.
+		"GITHUB_EVENT_NAME",
+		"GITHUB_REF_NAME",
+		"GITHUB_REF",
+		"GITHUB_SHA",
+		"GITHUB_OUTPUT",
 	] {
 		cmd.env_remove(name);
 	}
