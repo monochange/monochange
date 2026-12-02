@@ -50,6 +50,7 @@
 		"**/fixtures/**",
 		"fixtures/**",
 		"evals/ci-gatekeeper/report.md",
+		"evals/ci-gatekeeper/report-decision.md",
 		"**/snapshots",
 		"**/target",
 		"**/node_modules",
