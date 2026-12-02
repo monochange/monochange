@@ -4,6 +4,7 @@
 	"private": true,
 	"type": "module",
 	"scripts": {
-		"test": "echo ok"
+		"test": "node tests/app_tests.ts",
+		"typecheck": "tsc --noEmit"
 	}
 }

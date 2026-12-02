@@ -1,237 +1,252 @@
 {
 	"version": 2,
-	"seed": "monochange-ci-decision-v2-split-2026-12-02",
+	"seed": "monochange-ci-decision-v2-split-2026-12-02-r2",
 	"counts": {
 		"total": 40,
 		"tune": 20,
-		"holdout": 20
+		"holdout": 20,
+		"fixtureFiles": 74
 	},
+	"pairedGroups": [
+		[
+			"v2-12-ui-theme-module",
+			"v2-35-mixed-ui-and-web-design-sync"
+		],
+		[
+			"v2-33-mixed-web-and-docs",
+			"v2-39-ci-workflow-with-web-change"
+		],
+		[
+			"v2-36-rust-toolchain-bump",
+			"v2-40-cargo-lock-toolchain-and-cli"
+		]
+	],
 	"strata": {
 		"docs-markdown-changesets": {
-			"tune": 2,
-			"holdout": 3
+			"tune": 3,
+			"holdout": 2
 		},
 		"platform-native-assets-i18n": {
 			"tune": 2,
 			"holdout": 3
 		},
 		"shared-crate-cfg-build": {
-			"tune": 2,
-			"holdout": 3
-		},
-		"tests-benches-examples": {
 			"tune": 3,
 			"holdout": 2
 		},
-		"manifests-features-deps": {
+		"tests-benches-examples": {
 			"tune": 2,
 			"holdout": 3
+		},
+		"manifests-features-deps": {
+			"tune": 3,
+			"holdout": 2
 		},
 		"unowned-root-configs": {
 			"tune": 3,
 			"holdout": 2
 		},
 		"renames-deletes-mixed": {
-			"tune": 3,
-			"holdout": 2
+			"tune": 2,
+			"holdout": 3
 		},
 		"deterministic-rule-1": {
-			"tune": 3,
-			"holdout": 2
+			"tune": 2,
+			"holdout": 3
 		}
 	},
-	"manifestSha256": "729b2559ea6c90d1af2385eb31973ae68abce8e3b50515019d091d72e88bb2d2",
+	"manifestSha256": "7a184c92fee79cf64bfa6a42abfc39c3f44ac79e064306098e1186ea0e417d3b",
 	"scenarios": {
-		"v2-01-contributing-guide": {
-			"file": "v2-01-contributing-guide.json",
+		"v2-01-docs-svg-diagram-asset": {
+			"file": "v2-01-docs-svg-diagram-asset.json",
 			"stratum": "docs-markdown-changesets",
 			"split": "holdout",
-			"sha256": "9ea51a86a592afe308ba5819a97e4388736525d71173556320263bc5af7b8ce2"
+			"sha256": "730c146ba499e0cd085908de4fcc13b5c4a08ee47b1dcce8d3a2a3ee15490799"
 		},
-		"v2-02-docs-api-reference": {
-			"file": "v2-02-docs-api-reference.json",
+		"v2-02-crate-docs-across-cargo-and-web": {
+			"file": "v2-02-crate-docs-across-cargo-and-web.json",
 			"stratum": "docs-markdown-changesets",
-			"split": "holdout",
-			"sha256": "92f8d94371c3e7fb958adf63da56d2f8c7cdc7d7edffff3e889d1f957e40bb64"
+			"split": "tune",
+			"sha256": "29cb58a983797a3c698c9743f41328173c2dd5405a91e7f8210a705fa5d6a593"
 		},
 		"v2-03-crate-readme-and-changelog": {
 			"file": "v2-03-crate-readme-and-changelog.json",
 			"stratum": "docs-markdown-changesets",
 			"split": "tune",
-			"sha256": "b73c097defe724d3ca15ff992084e53460928add5230feb01e7ce007c316e1a3"
+			"sha256": "97a993c18b1a222ec99efc752dff4f0d96393b31223bbc3fdccf7e991a22ac1d"
 		},
-		"v2-04-multi-changeset-release-notes": {
-			"file": "v2-04-multi-changeset-release-notes.json",
+		"v2-04-changeset-with-docs-page": {
+			"file": "v2-04-changeset-with-docs-page.json",
 			"stratum": "docs-markdown-changesets",
-			"split": "tune",
-			"sha256": "c496bf5b61de2b6cfe03d082bd4864e9878b0c1f42556e62bd3114e553e1e499"
+			"split": "holdout",
+			"sha256": "dc99da9e86b20cca341a27ca846e28d179c8a1fe23d501077e01eef330efa29f"
 		},
 		"v2-05-web-docs-and-package-readme": {
 			"file": "v2-05-web-docs-and-package-readme.json",
 			"stratum": "docs-markdown-changesets",
-			"split": "holdout",
-			"sha256": "0f0553ad1676b98955b18ac5edfa01854d5c837ecb65ae8bc88e2abba11a8a87"
+			"split": "tune",
+			"sha256": "ef65d3f99fa31a9233de424a1d0bee4b8b56c45f159e4ddaf8ca3b835fa821a3"
 		},
 		"v2-06-apple-plist-and-assets": {
 			"file": "v2-06-apple-plist-and-assets.json",
 			"stratum": "platform-native-assets-i18n",
 			"split": "holdout",
-			"sha256": "b5efd90815d39fff8e3db993ec00ef120f752b4388dc5f5acb593aafb7ed3442"
+			"sha256": "3598cfe99be26ee9c4330e1552bfc5c2c75237b40d81ddeee295ac3e7bbe5772"
 		},
 		"v2-07-android-gradle-and-strings": {
 			"file": "v2-07-android-gradle-and-strings.json",
 			"stratum": "platform-native-assets-i18n",
 			"split": "holdout",
-			"sha256": "fb86ca54d8d0803898aecca6a767b29add779e95d8cbd7b06f8425bae019545f"
+			"sha256": "87f62c3a66a4a836d19de974a68e6239d9e7e8c37473403bf289124ad80121fc"
 		},
 		"v2-08-desktop-menus-and-icon": {
 			"file": "v2-08-desktop-menus-and-icon.json",
 			"stratum": "platform-native-assets-i18n",
 			"split": "tune",
-			"sha256": "08f3afe648452c621ce94c841f0b4dd2d7b178215f0f60ab79a7a865c7460db5"
+			"sha256": "9487d470369837bb3d3cf46934ef8282394a75bcc188c61ee71696fcb852c455"
 		},
 		"v2-09-web-css-theme-tokens": {
 			"file": "v2-09-web-css-theme-tokens.json",
 			"stratum": "platform-native-assets-i18n",
 			"split": "holdout",
-			"sha256": "01804cdaf15119665cb6fe08ba19cc5f3b6b7311906ff14c96f07271c4898e3c"
+			"sha256": "b9e1597bc14630142c7448745f9ec34eebc309d115abedee7ff8af3372cc8efd"
 		},
-		"v2-10-french-japanese-locales": {
-			"file": "v2-10-french-japanese-locales.json",
+		"v2-10-web-bundled-i18n-locale": {
+			"file": "v2-10-web-bundled-i18n-locale.json",
 			"stratum": "platform-native-assets-i18n",
 			"split": "tune",
-			"sha256": "bea62da1da5bcd65e68e5929d8dde4806a2389ccad810a67793d2df8b6edf00a"
+			"sha256": "2a4d6842304f611a98edbaaf1577ac7ac3c6c7aeb18d07622d625521bd0b0513"
 		},
 		"v2-11-telemetry-exporter-logic": {
 			"file": "v2-11-telemetry-exporter-logic.json",
 			"stratum": "shared-crate-cfg-build",
-			"split": "holdout",
+			"split": "tune",
 			"sha256": "4d38458fece950aa9758f77cd7ef9333664cd87d88f74c221a310901099d1c2b"
 		},
 		"v2-12-ui-theme-module": {
 			"file": "v2-12-ui-theme-module.json",
 			"stratum": "shared-crate-cfg-build",
 			"split": "tune",
-			"sha256": "fe3f6caaaed49ae59274b2d2c8a47c0d7c33f4d8f89d265ef6602468af3f4516"
+			"sha256": "2ba027f46d891f258e0d972010bf4136a98c5d8db41b097148590c9e266a13f9"
 		},
-		"v2-13-core-platform-cfg-macos": {
-			"file": "v2-13-core-platform-cfg-macos.json",
+		"v2-13-telemetry-cfg-unix-helper": {
+			"file": "v2-13-telemetry-cfg-unix-helper.json",
 			"stratum": "shared-crate-cfg-build",
 			"split": "holdout",
-			"sha256": "99531990e92004fd061e6671fb171eca13da28659cffc3a09b8e8885c0eb6f89"
+			"sha256": "809d097040578201b7a857fa50ece45530040ee28fc7eabb63d4f08986a96712"
 		},
-		"v2-14-core-parser-doc-comments": {
-			"file": "v2-14-core-parser-doc-comments.json",
+		"v2-14-ui-high-contrast-cfg-feature": {
+			"file": "v2-14-ui-high-contrast-cfg-feature.json",
 			"stratum": "shared-crate-cfg-build",
 			"split": "holdout",
-			"sha256": "47a3c5f70ed33c0af3ccefd52ae44a40084817b3fe7f780912d62c81d388e9e3"
+			"sha256": "061be2fa948913c35a7b8c19b9dc38045579482cb392f7315bdb919d43f51990"
 		},
 		"v2-15-ui-build-script-codegen": {
 			"file": "v2-15-ui-build-script-codegen.json",
 			"stratum": "shared-crate-cfg-build",
 			"split": "tune",
-			"sha256": "04c07b919566bb2b87363934f5f65239028225d2c7e4310924183f0d922f809d"
+			"sha256": "69157d18c885378166c068d55e00fecd48f20a02611f22436d4352e2416b4d39"
 		},
 		"v2-16-core-integration-test": {
 			"file": "v2-16-core-integration-test.json",
 			"stratum": "tests-benches-examples",
 			"split": "holdout",
-			"sha256": "eec52f315304eace899e0622ac2c2915f779dd474bdac673dcd3033da935b090"
+			"sha256": "99e4f247cd521330fb95b590b3f28dcd723e524804bf3a49981ab2c42834b39f"
 		},
-		"v2-17-telemetry-export-test": {
-			"file": "v2-17-telemetry-export-test.json",
+		"v2-17-telemetry-flush-benchmark": {
+			"file": "v2-17-telemetry-flush-benchmark.json",
 			"stratum": "tests-benches-examples",
 			"split": "tune",
-			"sha256": "ece0657ae982cb78f3aea50e19d715d044e4e6b553e425c3625a6d6f6a387bf1"
+			"sha256": "d460773a401cf75ce740785751c9fc8d79d12efa18e5790029834fdbcebf312a"
 		},
 		"v2-18-cli-flags-test": {
 			"file": "v2-18-cli-flags-test.json",
 			"stratum": "tests-benches-examples",
 			"split": "holdout",
-			"sha256": "51fa412d86f33ab1b96506341db0980c12932399365e6089dd45951fe9c6eb3c"
+			"sha256": "1b63559e99be3507c55ff738677023e37d87811114336109f2f6a7ca994a3f74"
 		},
 		"v2-19-web-unit-test": {
 			"file": "v2-19-web-unit-test.json",
 			"stratum": "tests-benches-examples",
-			"split": "tune",
-			"sha256": "4e7af864aae3b9bd1a20dc6c33c7364582b0d2cfe81aa86352eb3b591c9062fb"
+			"split": "holdout",
+			"sha256": "01594d1a434acb2587ced962bbea0246e25dc27fd4440fd35caffe35e74c15b4"
 		},
 		"v2-20-core-and-ui-examples": {
 			"file": "v2-20-core-and-ui-examples.json",
 			"stratum": "tests-benches-examples",
 			"split": "tune",
-			"sha256": "fa848cc9587d08be967f6587afec18b5b284ddf64b457fc9ec8ec2c227e622a4"
+			"sha256": "d827723b217c18c05503199c8f5ae76258cd911bf380526f903863a251601ee8"
 		},
 		"v2-21-workspace-root-cargo-toml": {
 			"file": "v2-21-workspace-root-cargo-toml.json",
 			"stratum": "manifests-features-deps",
-			"split": "holdout",
-			"sha256": "f588e594778bdb13a599d9ad4e38d923f635b64ef0640738efbb432b9dcdf519"
+			"split": "tune",
+			"sha256": "33ab13e568e991c61b1880d1ac20850cf3ac481b260e51688c1f68126bcfdd78"
 		},
 		"v2-22-cli-tui-feature-manifest": {
 			"file": "v2-22-cli-tui-feature-manifest.json",
 			"stratum": "manifests-features-deps",
 			"split": "tune",
-			"sha256": "040834e622ddfa491f8de698005deec223766a3e08bbf18a11284bda8789d831"
+			"sha256": "a2c62176575e832a9b88c478430dba2bba257a260f83b63206abdd4ef1ce9b68"
 		},
-		"v2-23-telemetry-cargo-dep-bump": {
-			"file": "v2-23-telemetry-cargo-dep-bump.json",
+		"v2-23-telemetry-cargo-msrv": {
+			"file": "v2-23-telemetry-cargo-msrv.json",
 			"stratum": "manifests-features-deps",
-			"split": "tune",
-			"sha256": "9754cc2a9ad187c4a18612ae05daa800bdd1a7d8426dd3efbb9be8696e0b9688"
+			"split": "holdout",
+			"sha256": "b644b5cb522c941b1dbfc55c81d911ff5932c9f4070c4d353ae5a1948dd0477b"
 		},
 		"v2-24-web-package-json-and-tsconfig": {
 			"file": "v2-24-web-package-json-and-tsconfig.json",
 			"stratum": "manifests-features-deps",
 			"split": "holdout",
-			"sha256": "9ecbd69c052bf35026863d87a181fba704a5325105477ae2630dcde169231aec"
+			"sha256": "fe82aca10aa8ec62106980c285cd241ef700f38601798d3c7ff3f34d14082eea"
 		},
 		"v2-25-desktop-host-cargo-manifest": {
 			"file": "v2-25-desktop-host-cargo-manifest.json",
 			"stratum": "manifests-features-deps",
-			"split": "holdout",
-			"sha256": "c04c411367d707ebca3d3433bb04c451c3cc7438f3d2f8c31b056614053fe612"
+			"split": "tune",
+			"sha256": "f229ee054bf165a72535028a53910bcf8975110feff4eb322eb3babfbc92c28a"
 		},
 		"v2-26-rustfmt-config": {
 			"file": "v2-26-rustfmt-config.json",
 			"stratum": "unowned-root-configs",
 			"split": "tune",
-			"sha256": "c34f4b402c3a5172a18a23ab8c0f5faa89010233116afab9af856a8096f3c494"
+			"sha256": "38f6bae1b479877f996a466df198566ac701ffad1713b488440b9cfd96b3f56f"
 		},
 		"v2-27-clippy-config": {
 			"file": "v2-27-clippy-config.json",
 			"stratum": "unowned-root-configs",
-			"split": "tune",
-			"sha256": "fe0943a81b4ea9811dda2cf0f7d793edf6042afcbf7bec8fd2e508faf3a705a3"
+			"split": "holdout",
+			"sha256": "98d39181931212c0c1aef1b331af9a91b2045e650e29e9ecef4d3dd5d71c2ea8"
 		},
 		"v2-28-devenv-nix-toolchain": {
 			"file": "v2-28-devenv-nix-toolchain.json",
 			"stratum": "unowned-root-configs",
 			"split": "tune",
-			"sha256": "53f8d7aa9905d10d2cd036ded2c7d9e90a836f10eebe4f34425517b9cddd2c17"
+			"sha256": "44e84b523d42a0e3aa33ed5153bb4c70a9ef6dbf857f4351557ef82c7d0b3aaf"
 		},
 		"v2-29-monochange-ci-and-release-config": {
 			"file": "v2-29-monochange-ci-and-release-config.json",
 			"stratum": "unowned-root-configs",
 			"split": "holdout",
-			"sha256": "5d5c416db7e66eb669c8080da9282b11d56de5f279a634ed54529fd75b738e51"
+			"sha256": "00beb3ee7b4c7e2ec792b664e8370fb1379e6ff9907ba1a2eab114cf8aeb1518"
 		},
 		"v2-30-editorconfig-and-gitignore": {
 			"file": "v2-30-editorconfig-and-gitignore.json",
 			"stratum": "unowned-root-configs",
-			"split": "holdout",
-			"sha256": "98fa2a7afcaa42a30fc0d4a4f0af534bae31c75c44e603674ac80e8101afbc9d"
+			"split": "tune",
+			"sha256": "a79c80b8aa5151e29d77340c8ebedba75427563f05f2735fe2cc96c602189740"
 		},
 		"v2-31-ios-host-bridge-rename": {
 			"file": "v2-31-ios-host-bridge-rename.json",
 			"stratum": "renames-deletes-mixed",
 			"split": "holdout",
-			"sha256": "5444ba4ea0436d37afe5c892d0dccc6ce9763f511f7f6f01a1eeca20c88111ee"
+			"sha256": "e6dfc4a54bff38adc60260064be948d41670d6c142f9143b39840ad29c3ad416"
 		},
 		"v2-32-delete-deprecated-android-helper": {
 			"file": "v2-32-delete-deprecated-android-helper.json",
 			"stratum": "renames-deletes-mixed",
-			"split": "tune",
+			"split": "holdout",
 			"sha256": "f6055eb761c855386d31856009796f58b7bfae6d3c05351f418a16c529ff835d"
 		},
 		"v2-33-mixed-web-and-docs": {
@@ -243,44 +258,120 @@
 		"v2-34-mixed-desktop-and-telemetry": {
 			"file": "v2-34-mixed-desktop-and-telemetry.json",
 			"stratum": "renames-deletes-mixed",
-			"split": "tune",
+			"split": "holdout",
 			"sha256": "1b8ff52fda8c90fe66268777e6a1b202ac6234c5b1563c8f49c78037ff25adc5"
 		},
 		"v2-35-mixed-ui-and-web-design-sync": {
 			"file": "v2-35-mixed-ui-and-web-design-sync.json",
 			"stratum": "renames-deletes-mixed",
-			"split": "holdout",
-			"sha256": "8c3195f436ae73b1e551c8ba0340cbcb3a7f48f4dee10ef023ebef6619bf6a5f"
+			"split": "tune",
+			"sha256": "a34db7261bc1db48b0537493641c6d32bd89c3df385860225d0338219cd1c65b"
 		},
 		"v2-36-rust-toolchain-bump": {
 			"file": "v2-36-rust-toolchain-bump.json",
 			"stratum": "deterministic-rule-1",
 			"split": "holdout",
-			"sha256": "0121aa81ac38309ef3485c4da505cab47ae26464c8e49127c07ba1dcb952af96"
+			"sha256": "d02fac043dda8b4d2934685270352aab4554502021a48923b5e1ba7b7ec2ec86"
 		},
 		"v2-37-cargo-lock-with-telemetry-update": {
 			"file": "v2-37-cargo-lock-with-telemetry-update.json",
 			"stratum": "deterministic-rule-1",
-			"split": "tune",
-			"sha256": "7eb3806ed215480af24d607bc12c0ba47c9ef5b121080c575366c7ab7ab08fc7"
+			"split": "holdout",
+			"sha256": "0ee2558b1d76420db80bf0504a4e02f8c4e7e42ea48b958140f7934ca9c86294"
 		},
 		"v2-38-release-workflow-with-docs": {
 			"file": "v2-38-release-workflow-with-docs.json",
 			"stratum": "deterministic-rule-1",
 			"split": "tune",
-			"sha256": "75dd81428133ef962d493e4e2f3e8b17b56e06cc194fb2552cffca50be3ec643"
+			"sha256": "48467e8981ac8f1f53cd5ea4333219827b2c80c31d719bfbcc8cad5b2e8e9e82"
 		},
 		"v2-39-ci-workflow-with-web-change": {
 			"file": "v2-39-ci-workflow-with-web-change.json",
 			"stratum": "deterministic-rule-1",
-			"split": "holdout",
-			"sha256": "b76446584c3615ad0b24c5ad75c0ea4ef234fee688b15e9f37b9eb1521148660"
+			"split": "tune",
+			"sha256": "de19d922d237bcf009eb9ee0313b0671c16ea2faae87cf3ec9e92110e556f7c6"
 		},
 		"v2-40-cargo-lock-toolchain-and-cli": {
 			"file": "v2-40-cargo-lock-toolchain-and-cli.json",
 			"stratum": "deterministic-rule-1",
-			"split": "tune",
-			"sha256": "ed80a86c822c43c419e997c174330e564481dcb9f1067ec2fadeaf6157480f94"
+			"split": "holdout",
+			"sha256": "d9754184a4925228334e4089f17a0b14262a0b360caaae36f763d789585a7c9c"
 		}
+	},
+	"fixtureFiles": {
+		".changeset/README.md": "81517ec57a0a6bc01e34603a3edfda24c0b6715aa5ae2810396ac9a9ec8da034",
+		".editorconfig": "be1e92e3b443694f1198ca904af4ca4382d02d8ce5b94c4a6d2239646f1d2fe1",
+		".github/workflows/ci.yml": "2caf39f0fedef174871f261f5c54c651f01ebf594bb508ccb4e66e398e393186",
+		".github/workflows/release.yml": "ed5a0e556f084c65787eab456b27a755c3ef8ceea6045d659a70712c88e6b933",
+		".gitignore": "be7dfa5e83d24c14a6bd61666daad5f1112c42441f6d3158cf0740476c0b611e",
+		"CHANGELOG.md": "7eb89d95132bd52a7e32a1239cb8569454d7056de14e0dfcfc445115956a091f",
+		"CONTRIBUTING.md": "f18b5fc0730886795d28df5e5feffc9ab0a501dba0f06664f97cb29127a7ffc8",
+		"Cargo.lock": "2dde20fe89122c29ad78ffd7b08612599d591ce061f611dbb81120f3a3e4437b",
+		"Cargo.toml": "7e5ea9dca8a4b1dec9431504829c06c6bc67b60b304cedf6e493092479a67ab8",
+		"README.md": "897fbc82200dbdbaa186aab0f5c74e7142f9327c85cb3092c5b142e0c87c4283",
+		"SECURITY.md": "88fe018e87d51914667786e6848d742f1a80683b2ddfd644c435b51c0954df6f",
+		"android/MainActivity.kt": "4c0bb7eaebffb4979d33c74d27f277419719b9099b2e773bf6cf0a5de8ce0f93",
+		"android/build.gradle.kts": "0f5be4eb49a00e08b1da350c662234fa0c07a259a0f407dba6b59a5164cad4d0",
+		"android/res/values/strings.xml": "eabcc835d8bd6d41126b161103a4918a6487c1751a46c634bcf507e5560505ae",
+		"apple/AppDelegate.swift": "ea6b87dfedf1c24e21a7a5b73073f2923f7d9722ef509e92b61e4d6ca0afb8a3",
+		"apple/Assets.xcassets/Contents.json": "4e5859cd5e6f397104c0bcc40a9767a5352330b8264cc283b302836007aa9ded",
+		"apple/Info.plist": "53b11cb66123932e41d8902dc47219bfe32c336a1b2639d4b9ce23361e922c96",
+		"clippy.toml": "660bb6fbdcba4f98148d97f06b01f1d76f0d74ed0f58d18a76ebd4361fb24cc9",
+		"crates/android_host/Cargo.toml": "e75723f3ea9d6106fa0e149bf2edea3c456c09d88922de82e2b80a3237e4eadd",
+		"crates/android_host/src/jni_bridge.rs": "5c5799f9acfbc4c8c17ab3826228603c1fec4b1bea7261b4233754c41abe1f29",
+		"crates/android_host/src/lib.rs": "43338c0943a2ea42c4e22da4bde5ac495d32a0862a870470159de67f5c25afde",
+		"crates/cli/Cargo.toml": "4835eef18a609c4fa8cbad356759fe4383dc4bda041932f2de444151f84a0954",
+		"crates/cli/examples/batch.rs": "e6a7d4c0f0ab97e920a0d4171b9b1ff52a114efcfc2ea7bc8f94e8a861f87e7f",
+		"crates/cli/src/commands.rs": "b612bd410dd1949f5dfc1712629acf430506509e1efd1536b8f1ec01db151b8d",
+		"crates/cli/src/main.rs": "1452e4f03e6dd72a30dbea2c6494522e61249488cae5991771d81e16a050b698",
+		"crates/cli/tests/cli_flags.rs": "4b0eff82ca7fc1201cf5c0b811053a0892266b8cb483fada7daecfa2b10afba2",
+		"crates/core/Cargo.toml": "3defab110a9b7c4fdae5661a6bf23d8e39f78dff6235e2bc01fd8bea58ec3b7b",
+		"crates/core/README.md": "1e89fca0825d73e0b951cbe06d94516fd2da5c3879ed167130313126c2e60515",
+		"crates/core/benches/parse.rs": "a7333dff78e474fbf78e12f18601ae1f94260a3a91a9550e852dcb0264a4e6aa",
+		"crates/core/build.rs": "0154aee96b6e25189a261ab516301587c2207cd9c937a48bce7df2a776b64ac7",
+		"crates/core/examples/smoke.rs": "e124a78356596bae1f090760d4269b9a97265253e08f9a526a9cfd0977976209",
+		"crates/core/src/lib.rs": "349583217b8ddd0e8deacf7a3606e28ef10295a2da98a6db1b59a47ffa63b2c3",
+		"crates/core/src/parser.rs": "6dbae958282910e2561977488c6f632a66ca5ed0f59fbd63eedf6c46f73e9d09",
+		"crates/core/src/platform.rs": "4e93d1a656b5f027cec476d5c8844b6590fb417ac1e9ee16886c41fe9a5c1f9a",
+		"crates/core/tests/integration.rs": "981a8c58c83345f2012ef1e9cc03ecc3478d405cf6bbe4d9b9c0221c3609ed0c",
+		"crates/desktop_host/Cargo.toml": "13b98a051984e2c6b6f7b8294b878e85fc30e984ab0b24509c42ee855367c753",
+		"crates/desktop_host/src/lib.rs": "bf344a45e3014dba5995edb109c8dbe8939fb35029467c4046b3859851e12df8",
+		"crates/desktop_host/src/window.rs": "d89ddb5b3259a8d9bc06b7868b0352cdc41fd59efb052a8f68a83a36c07cca59",
+		"crates/ios_host/Cargo.toml": "6bb237331d87a4f2eba709ad7846a64f4ea648d7b9fc27a43839fa41898e5c1a",
+		"crates/ios_host/src/bridge.rs": "07746d395744cdab668bc8a5a8cb27ba0a9dbe84ffc42318d0d54a63275abe2f",
+		"crates/ios_host/src/lib.rs": "7a630bdaa56fee49f80802140e438ec186ec5c64b310e84836940bc8e50fe9d3",
+		"crates/telemetry/Cargo.toml": "d007b80d55f98be0075005bde49c620f3029699ee037bfc9c07d03443817dd55",
+		"crates/telemetry/benches/flush.rs": "08ed79b7a681978c1f0a2ac692528054bbef76f2907903abbb87019479f4fd42",
+		"crates/telemetry/src/exporter.rs": "89e617b23cea93573362766a118e57586a96727c8cb9f8ea9ee372ff30d44938",
+		"crates/telemetry/src/lib.rs": "110f2deaa042226caa2bff580fdfe84301b36db77390252787f2f1aea7f6ad5e",
+		"crates/telemetry/tests/export.rs": "005d8953bf23731cc7b6d91690e36aee52aab682838d1ada7c742a9f555b8e04",
+		"crates/ui/Cargo.toml": "0473ce089641394e521a37bb9b89aacc88fa19ce2748cf0239ffe82bf308d746",
+		"crates/ui/examples/gallery.rs": "b64424a06e5c2a26edf2a905e4ad248f18a622ea7d24bf0a546f6ac538741043",
+		"crates/ui/src/lib.rs": "ce2163e683ba91225d62d710fe305d532f4147c89d85ad8eff8b3fd960d56199",
+		"crates/ui/src/theme.rs": "f7b86cbc133154e74537515d4ba8c8e37ca27263d01e3923bfa4978d44aecee9",
+		"crates/ui/tests/layout.rs": "bfccfb343e241d8864271293e2432101e3ccb79da8c0f678b6f5461d9a58de64",
+		"desktop/Info.plist": "54f89658533a8c653a691064f662c52cf8ebf1d39942004b3437455ce67346cb",
+		"desktop/icons/app.svg": "1226b22e369865eaf8b319d5aba863a7c531f313552cf47b4f0dbcec6d199142",
+		"desktop/menus.json": "ffb85511b6a899bcd5f5014fe13cb9ef971db99f8d5381ec2ddb9e08fbd9fa44",
+		"devenv.nix": "5d1830e4d11c472b6d080528c5ab993c79dadb123efc9854d3493a46718dfc8c",
+		"docs/api/cli.md": "f2633a0d9e01dab0ffb126e38ad1ec9b62e9b52418f5d4e028fd82e387a56629",
+		"docs/architecture.md": "fd8748a4111a9afe6ff647d152b4cf4ed4ab969dae0aeae8defa4ce75934b8ac",
+		"docs/changelog-policy.md": "0d71b1ea9064d0fd38728faf12439528f8be2cc70483c32fe3c182c9aabc3545",
+		"docs/diagrams/architecture.svg": "3befab8d99a028d6fe66afeb7e45be34e2465d4f877a07c778cd7eccacdc1d26",
+		"docs/getting-started.md": "fd8d3e96580d8144422b75233af10b5fef064d9cbd568decdf01290fec4f7c46",
+		"locales/en.json": "dd4898fff7eedbbbe9904138fd22e6f6c6c1c15ddcd84c1794d19ab703ca5b57",
+		"locales/fr.json": "fc78728214ad400cf9c48d1b793d05940e6c7ed457cf2f567fd82bc5ed7bd089",
+		"locales/ja.json": "6c39e2da45f28b6c5b81933c158bda77974a1351d7bf112def85f29dc217c739",
+		"monochange.toml": "02dfd078d5d73ed61a6c9456d6c1b75ce51c9b083ca2ecfbd8867bb36ad83523",
+		"packages/web/README.md": "ec95e4495fe8b286ac2caeee6bb2a643f0681611345ab89ea662971f3a9d923d",
+		"packages/web/package.json": "1c7711504ac3cdaf0c0c8534081e1f15c0edc6d72bf3f56d92daa450569fed50",
+		"packages/web/src/client.ts": "5f0d56f6bc991eb14043d68c767dda4b367afd11879532c37abd260e9899bad3",
+		"packages/web/src/index.ts": "98e267b53042196b2bf585e076c5dcfdcbc8b5110ad9b7408865f34e5ce3ae16",
+		"packages/web/src/locales/es.json": "7336988b1bcb6f6feeb1cbaafadf16a4dc0500b9e103e0849f52898e53b2eefc",
+		"packages/web/styles/theme.css": "3eb719a0d9fe21ea986cb488a416c5273236789a66b1b510d04ce7c1baefd86d",
+		"packages/web/tests/app_tests.ts": "f8aac62a6746dc6207d67f4cbb79bbdb6241ad1da6929e46e7b3dff8b3794001",
+		"packages/web/tsconfig.json": "4e5e9ead5a4791860f6d6d87e5dddb1767feb4371639b679370ab8b95168b36b",
+		"rust-toolchain.toml": "cc7681532083626e8ace57a0cf3b587012f277247d722da159602e67c68169ed",
+		"rustfmt.toml": "ef31f9c1abd703f253588f46bd86f902464b176c052b13cdbe82f0c3843faa9b"
 	}
 }

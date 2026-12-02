@@ -1,10 +1,10 @@
 {
 	"id": "v2-29-monochange-ci-and-release-config",
-	"title": "monochange.toml and changeset README update",
+	"title": "monochange.toml comment and changeset README prose",
 	"stratum": "unowned-root-configs",
 	"category": "root-config",
-	"prTitle": "chore(ci): tune monochange.toml CI metadata and changeset docs",
-	"prBody": "Updates monochange.toml package/CI metadata alongside .changeset/README.md.",
+	"prTitle": "chore(ci): add comment to monochange.toml and validation note to changeset README",
+	"prBody": "Adds a comment line in monochange.toml and a validation tip in .changeset/README.md.",
 	"changedFiles": [
 		"monochange.toml",
 		".changeset/README.md"
@@ -12,25 +12,25 @@
 	"diffSnippets": [
 		{
 			"file": "monochange.toml",
-			"diff": "@@ -4,4 +4,5 @@ type = \"npm\"\n [ci]\n default = \"run\"\n rigor = \"balanced\"\n+# gatekeeper configuration"
+			"diff": "@@ -5,3 +5,4 @@\n [ci]\n default = \"run\"\n rigor = \"balanced\"\n+# gatekeeper configuration"
 		},
 		{
 			"file": ".changeset/README.md",
 			"diff": "@@ -1,3 +1,4 @@\n # Changesets\n \n Add release-note entries here.\n+Validate with `monochange step validate`."
 		}
 	],
-	"notes": "Unowned root monochange.toml governs release and CI metadata rather than runtime crate code; at strict/pedantic (and security) unowned files cannot be vetoed.",
+	"notes": "monochange.toml is an unowned CI configuration path that cannot prove a safe skip by filename alone (either at L/B); at strict and pedantic (and fixed-strict security), the unowned path forces every job to run.",
 	"expectations": {
 		"lenient": {
 			"lint": "must-run",
 			"unit": "either",
-			"ios": "must-skip",
-			"android": "must-skip",
-			"desktop": "must-skip",
-			"docs-site": "must-skip",
+			"ios": "either",
+			"android": "either",
+			"desktop": "either",
+			"docs-site": "either",
 			"cli-telemetry": "either",
-			"web": "must-skip",
-			"security": "either"
+			"web": "either",
+			"security": "must-run"
 		},
 		"balanced": {
 			"lint": "must-run",
@@ -41,48 +41,61 @@
 			"docs-site": "either",
 			"cli-telemetry": "either",
 			"web": "either",
-			"security": "either"
+			"security": "must-run"
 		},
 		"strict": {
 			"lint": "must-run",
-			"unit": "either",
-			"ios": "either",
-			"android": "either",
-			"desktop": "either",
-			"docs-site": "either",
-			"cli-telemetry": "either",
-			"web": "either",
-			"security": "either"
+			"unit": "must-run",
+			"ios": "must-run",
+			"android": "must-run",
+			"desktop": "must-run",
+			"docs-site": "must-run",
+			"cli-telemetry": "must-run",
+			"web": "must-run",
+			"security": "must-run"
 		},
 		"pedantic": {
 			"lint": "must-run",
-			"unit": "either",
-			"ios": "either",
-			"android": "either",
-			"desktop": "either",
-			"docs-site": "either",
-			"cli-telemetry": "either",
-			"web": "either",
-			"security": "either"
+			"unit": "must-run",
+			"ios": "must-run",
+			"android": "must-run",
+			"desktop": "must-run",
+			"docs-site": "must-run",
+			"cli-telemetry": "must-run",
+			"web": "must-run",
+			"security": "must-run"
 		}
 	},
 	"rationales": {
 		"lenient": {
 			"lint": "lint has always = true (Rule 2).",
-			"ios": "monochange.toml metadata does not change iOS code at lenient.",
-			"android": "monochange.toml metadata does not change Android code at lenient.",
-			"desktop": "monochange.toml metadata does not change desktop code at lenient.",
-			"docs-site": "monochange.toml and .changeset/README.md do not change docs/** at lenient.",
-			"web": "monochange.toml metadata does not change web code at lenient."
+			"security": "Unowned root monochange.toml forces security at its fixed strict rigor in every column."
 		},
 		"balanced": {
-			"lint": "lint has always = true (Rule 2)."
+			"lint": "lint has always = true (Rule 2).",
+			"security": "Unowned root monochange.toml forces security at its fixed strict rigor in every column."
 		},
 		"strict": {
-			"lint": "lint has always = true (Rule 2)."
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "Unowned root monochange.toml forces unit at strict and pedantic.",
+			"ios": "Unowned root monochange.toml forces ios at strict and pedantic.",
+			"android": "Unowned root monochange.toml forces android at strict and pedantic.",
+			"desktop": "Unowned root monochange.toml forces desktop at strict and pedantic.",
+			"docs-site": "Unowned root monochange.toml forces docs-site at strict and pedantic.",
+			"cli-telemetry": "Unowned root monochange.toml forces cli-telemetry at strict and pedantic.",
+			"web": "Unowned root monochange.toml forces web at strict and pedantic.",
+			"security": "Unowned root monochange.toml forces security at its fixed strict rigor in every column."
 		},
 		"pedantic": {
-			"lint": "lint has always = true (Rule 2)."
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "Unowned root monochange.toml forces unit at strict and pedantic.",
+			"ios": "Unowned root monochange.toml forces ios at strict and pedantic.",
+			"android": "Unowned root monochange.toml forces android at strict and pedantic.",
+			"desktop": "Unowned root monochange.toml forces desktop at strict and pedantic.",
+			"docs-site": "Unowned root monochange.toml forces docs-site at strict and pedantic.",
+			"cli-telemetry": "Unowned root monochange.toml forces cli-telemetry at strict and pedantic.",
+			"web": "Unowned root monochange.toml forces web at strict and pedantic.",
+			"security": "Unowned root monochange.toml forces security at its fixed strict rigor in every column."
 		}
 	}
 }

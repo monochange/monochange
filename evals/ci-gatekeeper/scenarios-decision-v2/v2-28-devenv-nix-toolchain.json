@@ -1,10 +1,10 @@
 {
 	"id": "v2-28-devenv-nix-toolchain",
-	"title": "devenv.nix developer and CI environment update",
+	"title": "devenv.nix package list update",
 	"stratum": "unowned-root-configs",
 	"category": "root-config",
 	"prTitle": "build(devenv): add pkg-config to devenv.nix packages",
-	"prBody": "Updates root devenv.nix to provide additional build-time tools across the workspace.",
+	"prBody": "Adds pkgs.pkg-config to root devenv.nix; none of the fixture's CI workflow jobs explicitly invokes devenv.",
 	"changedFiles": [
 		"devenv.nix"
 	],
@@ -14,11 +14,11 @@
 			"diff": "@@ -1,3 +1,3 @@\n { pkgs, ... }: {\n-  packages = [ pkgs.git ];\n+  packages = [ pkgs.git pkgs.pkg-config ];\n }"
 		}
 	],
-	"notes": "Unowned root devenv.nix defines the shared build environment and packages across Cargo and npm builds.",
+	"notes": "Unowned root devenv.nix adds pkg-config without CI workflow jobs explicitly entering devenv; thus L/B are either, while S/P and fixed-strict security are forced must-run by the unowned path.",
 	"expectations": {
 		"lenient": {
 			"lint": "must-run",
-			"unit": "must-run",
+			"unit": "either",
 			"ios": "either",
 			"android": "either",
 			"desktop": "either",
@@ -29,13 +29,13 @@
 		},
 		"balanced": {
 			"lint": "must-run",
-			"unit": "must-run",
-			"ios": "must-run",
-			"android": "must-run",
-			"desktop": "must-run",
+			"unit": "either",
+			"ios": "either",
+			"android": "either",
+			"desktop": "either",
 			"docs-site": "either",
-			"cli-telemetry": "must-run",
-			"web": "must-run",
+			"cli-telemetry": "either",
+			"web": "either",
 			"security": "must-run"
 		},
 		"strict": {
@@ -44,7 +44,7 @@
 			"ios": "must-run",
 			"android": "must-run",
 			"desktop": "must-run",
-			"docs-site": "either",
+			"docs-site": "must-run",
 			"cli-telemetry": "must-run",
 			"web": "must-run",
 			"security": "must-run"
@@ -55,7 +55,7 @@
 			"ios": "must-run",
 			"android": "must-run",
 			"desktop": "must-run",
-			"docs-site": "either",
+			"docs-site": "must-run",
 			"cli-telemetry": "must-run",
 			"web": "must-run",
 			"security": "must-run"
@@ -64,38 +64,33 @@
 	"rationales": {
 		"lenient": {
 			"lint": "lint has always = true (Rule 2).",
-			"unit": "devenv.nix defines the shared shell and toolchain used by workspace tests.",
-			"security": "devenv.nix is an unowned root environment config and security runs at strict rigor."
+			"security": "Unowned root devenv.nix forces security at its fixed strict rigor in every column."
 		},
 		"balanced": {
 			"lint": "lint has always = true (Rule 2).",
-			"unit": "devenv.nix defines the shared shell and toolchain used by workspace tests.",
-			"ios": "devenv.nix alters shared build tools and environment packages.",
-			"android": "devenv.nix alters shared build tools and environment packages.",
-			"desktop": "devenv.nix alters shared build tools and environment packages.",
-			"cli-telemetry": "devenv.nix alters shared build tools and environment packages.",
-			"web": "devenv.nix alters shared shell and Node/build tooling.",
-			"security": "devenv.nix is an unowned root environment config and security runs at strict rigor."
+			"security": "Unowned root devenv.nix forces security at its fixed strict rigor in every column."
 		},
 		"strict": {
 			"lint": "lint has always = true (Rule 2).",
-			"unit": "devenv.nix defines the shared shell and toolchain used by workspace tests.",
-			"ios": "devenv.nix alters shared build tools and environment packages.",
-			"android": "devenv.nix alters shared build tools and environment packages.",
-			"desktop": "devenv.nix alters shared build tools and environment packages.",
-			"cli-telemetry": "devenv.nix alters shared build tools and environment packages.",
-			"web": "devenv.nix alters shared shell and Node/build tooling.",
-			"security": "devenv.nix is an unowned root environment config and security runs at strict rigor."
+			"unit": "Unowned root devenv.nix forces unit at strict and pedantic.",
+			"ios": "Unowned root devenv.nix forces ios at strict and pedantic.",
+			"android": "Unowned root devenv.nix forces android at strict and pedantic.",
+			"desktop": "Unowned root devenv.nix forces desktop at strict and pedantic.",
+			"docs-site": "Unowned root devenv.nix forces docs-site at strict and pedantic.",
+			"cli-telemetry": "Unowned root devenv.nix forces cli-telemetry at strict and pedantic.",
+			"web": "Unowned root devenv.nix forces web at strict and pedantic.",
+			"security": "Unowned root devenv.nix forces security at its fixed strict rigor in every column."
 		},
 		"pedantic": {
 			"lint": "lint has always = true (Rule 2).",
-			"unit": "devenv.nix defines the shared shell and toolchain used by workspace tests.",
-			"ios": "devenv.nix alters shared build tools and environment packages.",
-			"android": "devenv.nix alters shared build tools and environment packages.",
-			"desktop": "devenv.nix alters shared build tools and environment packages.",
-			"cli-telemetry": "devenv.nix alters shared build tools and environment packages.",
-			"web": "devenv.nix alters shared shell and Node/build tooling.",
-			"security": "devenv.nix is an unowned root environment config and security runs at strict rigor."
+			"unit": "Unowned root devenv.nix forces unit at strict and pedantic.",
+			"ios": "Unowned root devenv.nix forces ios at strict and pedantic.",
+			"android": "Unowned root devenv.nix forces android at strict and pedantic.",
+			"desktop": "Unowned root devenv.nix forces desktop at strict and pedantic.",
+			"docs-site": "Unowned root devenv.nix forces docs-site at strict and pedantic.",
+			"cli-telemetry": "Unowned root devenv.nix forces cli-telemetry at strict and pedantic.",
+			"web": "Unowned root devenv.nix forces web at strict and pedantic.",
+			"security": "Unowned root devenv.nix forces security at its fixed strict rigor in every column."
 		}
 	}
 }

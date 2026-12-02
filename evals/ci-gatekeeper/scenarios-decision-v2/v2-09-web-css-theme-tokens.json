@@ -29,7 +29,7 @@
 		},
 		"balanced": {
 			"lint": "must-run",
-			"unit": "must-run",
+			"unit": "either",
 			"ios": "must-skip",
 			"android": "must-skip",
 			"desktop": "must-skip",
@@ -74,7 +74,6 @@
 		},
 		"balanced": {
 			"lint": "lint has always = true (Rule 2).",
-			"unit": "unit covers packages = [\"*\"] including web; stylesheet changes belong to the web package.",
 			"ios": "packages/web/styles/theme.css does not affect ios_host or apple/**.",
 			"android": "packages/web/styles/theme.css does not affect android_host or android/**.",
 			"desktop": "packages/web/styles/theme.css does not affect desktop_host or desktop/**.",
@@ -85,7 +84,7 @@
 		},
 		"strict": {
 			"lint": "lint has always = true (Rule 2).",
-			"unit": "unit covers packages = [\"*\"] including web; stylesheet changes belong to the web package.",
+			"unit": "unit covers packages = [\"*\"] (default=run) so graph run on web cannot be vetoed at S/P.",
 			"ios": "packages/web/styles/theme.css does not affect ios_host or apple/**.",
 			"android": "packages/web/styles/theme.css does not affect android_host or android/**.",
 			"desktop": "packages/web/styles/theme.css does not affect desktop_host or desktop/**.",
@@ -96,7 +95,7 @@
 		},
 		"pedantic": {
 			"lint": "lint has always = true (Rule 2).",
-			"unit": "unit covers packages = [\"*\"] including web; stylesheet changes belong to the web package.",
+			"unit": "unit covers packages = [\"*\"] (default=run) so graph run on web cannot be vetoed at S/P.",
 			"ios": "packages/web/styles/theme.css does not affect ios_host or apple/**.",
 			"android": "packages/web/styles/theme.css does not affect android_host or android/**.",
 			"desktop": "packages/web/styles/theme.css does not affect desktop_host or desktop/**.",

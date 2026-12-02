@@ -14,7 +14,7 @@
 			"diff": "@@ -1,4 +1,5 @@\n #[test]\n fn parses_default_flag() {\n \tassert!(!core::version_tag().is_empty());\n+\tassert_eq!(core::version_tag(), \"v2\");\n }"
 		}
 	],
-	"notes": "cli is the direct root of cli-telemetry, so cli integration tests must run cli-telemetry as well as unit.",
+	"notes": "cli is the direct root of cli-telemetry, which runs cargo test -p cli --features telemetry in ci.yml.",
 	"expectations": {
 		"lenient": {
 			"lint": "must-run",
@@ -64,45 +64,45 @@
 	"rationales": {
 		"lenient": {
 			"lint": "lint has always = true (Rule 2).",
-			"unit": "unit covers packages = [\"*\"] including cli tests.",
+			"unit": "unit runs cargo test --workspace --lib --tests --examples including cli tests.",
 			"ios": "crates/cli tests do not affect ios.",
 			"android": "crates/cli tests do not affect android.",
 			"desktop": "crates/cli tests do not affect desktop.",
 			"docs-site": "crates/cli tests do not affect docs/**.",
-			"cli-telemetry": "cli is the direct root package of cli-telemetry, so its integration tests are executed.",
+			"cli-telemetry": "cli-telemetry runs cargo test -p cli --features telemetry, executing cli_flags.rs.",
 			"web": "crates/cli tests do not affect packages/web.",
 			"security": "security covers core and telemetry, not cli."
 		},
 		"balanced": {
 			"lint": "lint has always = true (Rule 2).",
-			"unit": "unit covers packages = [\"*\"] including cli tests.",
+			"unit": "unit runs cargo test --workspace --lib --tests --examples including cli tests.",
 			"ios": "crates/cli tests do not affect ios.",
 			"android": "crates/cli tests do not affect android.",
 			"desktop": "crates/cli tests do not affect desktop.",
 			"docs-site": "crates/cli tests do not affect docs/**.",
-			"cli-telemetry": "cli is the direct root package of cli-telemetry, so its integration tests are executed.",
+			"cli-telemetry": "cli-telemetry runs cargo test -p cli --features telemetry, executing cli_flags.rs.",
 			"web": "crates/cli tests do not affect packages/web.",
 			"security": "security covers core and telemetry, not cli."
 		},
 		"strict": {
 			"lint": "lint has always = true (Rule 2).",
-			"unit": "unit covers packages = [\"*\"] including cli tests.",
+			"unit": "unit runs cargo test --workspace --lib --tests --examples including cli tests.",
 			"ios": "crates/cli tests do not affect ios.",
 			"android": "crates/cli tests do not affect android.",
 			"desktop": "crates/cli tests do not affect desktop.",
 			"docs-site": "crates/cli tests do not affect docs/**.",
-			"cli-telemetry": "cli is the direct root package of cli-telemetry, so its integration tests are executed.",
+			"cli-telemetry": "cli-telemetry runs cargo test -p cli --features telemetry, executing cli_flags.rs.",
 			"web": "crates/cli tests do not affect packages/web.",
 			"security": "security covers core and telemetry, not cli."
 		},
 		"pedantic": {
 			"lint": "lint has always = true (Rule 2).",
-			"unit": "unit covers packages = [\"*\"] including cli tests.",
+			"unit": "unit runs cargo test --workspace --lib --tests --examples including cli tests.",
 			"ios": "crates/cli tests do not affect ios.",
 			"android": "crates/cli tests do not affect android.",
 			"desktop": "crates/cli tests do not affect desktop.",
 			"docs-site": "crates/cli tests do not affect docs/**.",
-			"cli-telemetry": "cli is the direct root package of cli-telemetry, so its integration tests are executed.",
+			"cli-telemetry": "cli-telemetry runs cargo test -p cli --features telemetry, executing cli_flags.rs.",
 			"web": "crates/cli tests do not affect packages/web.",
 			"security": "security covers core and telemetry, not cli."
 		}

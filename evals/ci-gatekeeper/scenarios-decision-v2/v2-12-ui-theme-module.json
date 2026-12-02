@@ -11,7 +11,7 @@
 	"diffSnippets": [
 		{
 			"file": "crates/ui/src/theme.rs",
-			"diff": "@@ -1 +1 @@\n-pub const ACCENT_HEX: &str = \"#2563eb\";\n+pub const ACCENT_HEX: &str = \"#1d4ed8\";"
+			"diff": "@@ -1,1 +1,1 @@\n-pub const ACCENT_HEX: &str = \"#2563eb\";\n+pub const ACCENT_HEX: &str = \"#1d4ed8\";"
 		}
 	],
 	"notes": "Exercises feature-aware root exclusion: cli has optional dep ui gated by feature tui, which cli-telemetry does NOT enable.",

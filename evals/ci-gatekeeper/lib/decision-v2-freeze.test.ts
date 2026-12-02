@@ -17,11 +17,20 @@ import {
 import { loadScenarios } from "./scenarios.ts";
 
 describe("decision scenario set v2 freeze and integrity", () => {
-	it("verifies all 40 scenario hashes and manifestSha256 against split.json", () => {
-		const manifest = verifySplitFreeze(V2_SCENARIO_DIR, V2_SPLIT_PATH);
-		expect(manifest.counts).toEqual({ total: 40, tune: 20, holdout: 20 });
+	it("verifies all 40 scenario hashes, fixture file hashes, paired groups, and manifestSha256 against split.json", () => {
+		const manifest = verifySplitFreeze(V2_SCENARIO_DIR, V2_SPLIT_PATH, V2_FIXTURE_DIR);
+		expect(manifest.counts.total).toBe(40);
+		expect(manifest.counts.tune).toBe(20);
+		expect(manifest.counts.holdout).toBe(20);
+		expect(manifest.counts.fixtureFiles).toBeGreaterThan(60);
 		expect(manifest.seed.length).toBeGreaterThan(0);
 		expect(manifest.manifestSha256).toMatch(/^[0-9a-f]{64}$/);
+		expect(manifest.pairedGroups).toHaveLength(3);
+
+		for (const group of manifest.pairedGroups) {
+			const halves = new Set(group.map((id) => manifest.scenarios[id]?.split));
+			expect(halves.size).toBe(1);
+		}
 
 		for (const stratum of V2_STRATA) {
 			const summary = manifest.strata[stratum];
@@ -33,7 +42,7 @@ describe("decision scenario set v2 freeze and integrity", () => {
 		}
 	});
 
-	it("loads 40 distinct scenarios across 8 strata with no v1 changed-file overlap", () => {
+	it("loads 40 distinct scenarios across 8 strata with benchmark coverage, separate Rule 1 would_run labels, and no v1 path overlap", () => {
 		const { scenarios } = loadV2Scenarios({ split: "all" });
 		const { scenarios: tune } = loadV2Scenarios({ split: "tune" });
 		const { scenarios: holdout } = loadV2Scenarios({ split: "holdout" });
@@ -58,34 +67,67 @@ describe("decision scenario set v2 freeze and integrity", () => {
 			expect(v1FileSets.has(JSON.stringify([...scenario.changedFiles].toSorted()))).toBe(false);
 		}
 
+		// Stratum 4 must include tests, a real benchmark, and examples
+		const stratum4 = scenarios.filter((scenario) => scenario.stratum === "tests-benches-examples");
+		expect(stratum4).toHaveLength(5);
+		expect(stratum4.some((scenario) => scenario.category === "benchmarks-only")).toBe(true);
+		expect(stratum4.some((scenario) => scenario.category === "examples-only")).toBe(true);
+		expect(stratum4.some((scenario) => scenario.category === "tests-only")).toBe(true);
+
 		const rule1Scenarios = scenarios.filter(
 			(scenario) => scenario.stratum === "deterministic-rule-1",
 		);
 		expect(rule1Scenarios).toHaveLength(5);
 		for (const scenario of rule1Scenarios) {
 			expect(scenario.deterministicRunEverything).toBe(true);
+			expect(scenario.expectedRule1Triggers?.length).toBeGreaterThanOrEqual(1);
+			expect(scenario.wouldRunExpectations).toBeDefined();
 		}
 	});
 
 	it("fails freeze verification if a single byte in any scenario file changes", () => {
-		const copyDir = mkdtempSync(join(tmpdir(), "monochange-v2-freeze-test-"));
+		const copyDir = mkdtempSync(join(tmpdir(), "monochange-v2-freeze-scenario-"));
 
 		try {
 			cpSync(V2_SCENARIO_DIR, copyDir, { recursive: true });
-			const targetFile = join(copyDir, "v2-01-contributing-guide.json");
+			const targetFile = join(copyDir, "v2-01-docs-svg-diagram-asset.json");
 			const original = readFileSync(targetFile, "utf8");
 			writeFileSync(targetFile, `${original} `, "utf8");
 
-			expect(() => verifySplitFreeze(copyDir)).toThrow(/hash mismatch/i);
+			expect(() => verifySplitFreeze(copyDir, join(copyDir, "split.json"), V2_FIXTURE_DIR)).toThrow(
+				/scenario hash mismatch/i,
+			);
 
 			writeFileSync(targetFile, original, "utf8");
-			expect(() => verifySplitFreeze(copyDir)).not.toThrow();
+			expect(() =>
+				verifySplitFreeze(copyDir, join(copyDir, "split.json"), V2_FIXTURE_DIR),
+			).not.toThrow();
 		} finally {
 			rmSync(copyDir, { recursive: true, force: true });
 		}
 	});
 
-	it("provides the v2 fixture workspace covering all required job kinds", () => {
+	it("fails freeze verification if a single byte in any fixture workspace file changes", () => {
+		const copyFixture = mkdtempSync(join(tmpdir(), "monochange-v2-freeze-fixture-"));
+
+		try {
+			cpSync(V2_FIXTURE_DIR, copyFixture, { recursive: true });
+			const targetFile = join(copyFixture, "monochange.toml");
+			const original = readFileSync(targetFile, "utf8");
+			writeFileSync(targetFile, `${original}\n`, "utf8");
+
+			expect(() => verifySplitFreeze(V2_SCENARIO_DIR, V2_SPLIT_PATH, copyFixture)).toThrow(
+				/fixture hash mismatch/i,
+			);
+
+			writeFileSync(targetFile, original, "utf8");
+			expect(() => verifySplitFreeze(V2_SCENARIO_DIR, V2_SPLIT_PATH, copyFixture)).not.toThrow();
+		} finally {
+			rmSync(copyFixture, { recursive: true, force: true });
+		}
+	});
+
+	it("provides the v2 fixture workspace covering all required job kinds and scenario baselines", () => {
 		const configPath = join(V2_FIXTURE_DIR, "monochange.toml");
 		expect(existsSync(configPath)).toBe(true);
 		const toml = readFileSync(configPath, "utf8");
@@ -98,5 +140,10 @@ describe("decision scenario set v2 freeze and integrity", () => {
 		expect(toml).toContain('features = ["telemetry"]');
 		expect(toml).toContain('rigor = "strict"');
 		expect(existsSync(join(V2_FIXTURE_DIR, "packages", "web", "package.json"))).toBe(true);
+		expect(existsSync(join(V2_FIXTURE_DIR, "packages", "web", "tests", "app_tests.ts"))).toBe(true);
+		expect(existsSync(join(V2_FIXTURE_DIR, "rust-toolchain.toml"))).toBe(true);
+		expect(existsSync(join(V2_FIXTURE_DIR, "crates", "telemetry", "benches", "flush.rs"))).toBe(
+			true,
+		);
 	});
 });

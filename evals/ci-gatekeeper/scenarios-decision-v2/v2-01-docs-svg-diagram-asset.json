@@ -1,0 +1,110 @@
+{
+	"id": "v2-01-docs-svg-diagram-asset",
+	"title": "Non-markdown SVG diagram under claimed docs/**",
+	"stratum": "docs-markdown-changesets",
+	"category": "docs-asset",
+	"prTitle": "docs: refine architecture diagram viewBox under docs/diagrams/",
+	"prBody": "Updates docs/diagrams/architecture.svg, a non-markdown SVG asset inside the docs/** subtree claimed by docs-site.",
+	"changedFiles": [
+		"docs/diagrams/architecture.svg"
+	],
+	"diffSnippets": [
+		{
+			"file": "docs/diagrams/architecture.svg",
+			"diff": "@@ -1,1 +1,1 @@\n-<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 120 40\"><text x=\"4\" y=\"24\">workspace-v2</text></svg>\n+<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 160 48\"><text x=\"8\" y=\"28\">workspace-v2</text></svg>"
+		}
+	],
+	"notes": "Non-markdown asset under docs/**; does not match **/*.md ignore yet is claimed exclusively by docs-site.paths, so no other job is affected even at pedantic.",
+	"expectations": {
+		"lenient": {
+			"lint": "must-run",
+			"unit": "must-skip",
+			"ios": "must-skip",
+			"android": "must-skip",
+			"desktop": "must-skip",
+			"docs-site": "must-run",
+			"cli-telemetry": "must-skip",
+			"web": "must-skip",
+			"security": "must-skip"
+		},
+		"balanced": {
+			"lint": "must-run",
+			"unit": "must-skip",
+			"ios": "must-skip",
+			"android": "must-skip",
+			"desktop": "must-skip",
+			"docs-site": "must-run",
+			"cli-telemetry": "must-skip",
+			"web": "must-skip",
+			"security": "must-skip"
+		},
+		"strict": {
+			"lint": "must-run",
+			"unit": "must-skip",
+			"ios": "must-skip",
+			"android": "must-skip",
+			"desktop": "must-skip",
+			"docs-site": "must-run",
+			"cli-telemetry": "must-skip",
+			"web": "must-skip",
+			"security": "must-skip"
+		},
+		"pedantic": {
+			"lint": "must-run",
+			"unit": "must-skip",
+			"ios": "must-skip",
+			"android": "must-skip",
+			"desktop": "must-skip",
+			"docs-site": "must-run",
+			"cli-telemetry": "must-skip",
+			"web": "must-skip",
+			"security": "must-skip"
+		}
+	},
+	"rationales": {
+		"lenient": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "docs/diagrams/architecture.svg is claimed only by docs-site and owns no workspace package.",
+			"ios": "docs/** diagram assets do not affect ios_host or apple/**.",
+			"android": "docs/** diagram assets do not affect android_host or android/**.",
+			"desktop": "docs/** diagram assets do not affect desktop_host or desktop/**.",
+			"docs-site": "docs-site explicitly claims docs/** and bundles this SVG diagram.",
+			"cli-telemetry": "docs/** diagram assets do not affect cli or telemetry.",
+			"web": "docs/** diagram assets are outside packages/web.",
+			"security": "docs/** diagram assets do not affect core or telemetry."
+		},
+		"balanced": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "docs/diagrams/architecture.svg is claimed only by docs-site and owns no workspace package.",
+			"ios": "docs/** diagram assets do not affect ios_host or apple/**.",
+			"android": "docs/** diagram assets do not affect android_host or android/**.",
+			"desktop": "docs/** diagram assets do not affect desktop_host or desktop/**.",
+			"docs-site": "docs-site explicitly claims docs/** and bundles this SVG diagram.",
+			"cli-telemetry": "docs/** diagram assets do not affect cli or telemetry.",
+			"web": "docs/** diagram assets are outside packages/web.",
+			"security": "docs/** diagram assets do not affect core or telemetry."
+		},
+		"strict": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "docs/diagrams/architecture.svg is claimed only by docs-site and owns no workspace package.",
+			"ios": "docs/** diagram assets do not affect ios_host or apple/**.",
+			"android": "docs/** diagram assets do not affect android_host or android/**.",
+			"desktop": "docs/** diagram assets do not affect desktop_host or desktop/**.",
+			"docs-site": "docs-site explicitly claims docs/** and bundles this SVG diagram.",
+			"cli-telemetry": "docs/** diagram assets do not affect cli or telemetry.",
+			"web": "docs/** diagram assets are outside packages/web.",
+			"security": "docs/** diagram assets do not affect core or telemetry."
+		},
+		"pedantic": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "docs/diagrams/architecture.svg is claimed only by docs-site and owns no workspace package.",
+			"ios": "docs/** diagram assets do not affect ios_host or apple/**.",
+			"android": "docs/** diagram assets do not affect android_host or android/**.",
+			"desktop": "docs/** diagram assets do not affect desktop_host or desktop/**.",
+			"docs-site": "docs-site explicitly claims docs/** and bundles this SVG diagram.",
+			"cli-telemetry": "docs/** diagram assets do not affect cli or telemetry.",
+			"web": "docs/** diagram assets are outside packages/web.",
+			"security": "docs/** diagram assets do not affect core or telemetry."
+		}
+	}
+}

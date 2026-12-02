@@ -16,7 +16,7 @@
 		},
 		{
 			"file": "crates/ui/Cargo.toml",
-			"diff": "@@ -2,4 +2,5 @@\n name = \"ui\"\n version = \"0.1.0\"\n edition = \"2021\"\n+build = \"build.rs\""
+			"diff": "@@ -2,3 +2,4 @@\n name = \"ui\"\n version = \"0.1.0\"\n edition = \"2021\"\n+build = \"build.rs\""
 		}
 	],
 	"notes": "Build script in ui affects ui and all host crates depending on ui, while leaving cli-telemetry (ui feature inactive), security, web, and docs-site unaffected.",

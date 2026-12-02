@@ -12,11 +12,11 @@
 	"diffSnippets": [
 		{
 			"file": "android/build.gradle.kts",
-			"diff": "@@ -1 +1,2 @@\n plugins { id(\"com.android.application\") }\n+// targetSdk 35"
+			"diff": "@@ -1,1 +1,2 @@\n plugins { id(\"com.android.application\") }\n+// targetSdk 35"
 		},
 		{
 			"file": "android/res/values/strings.xml",
-			"diff": "@@ -1 +1 @@\n-<resources><string name=\"app_name\">Example</string></resources>\n+<resources><string name=\"app_name\">Example App</string></resources>"
+			"diff": "@@ -1,1 +1,1 @@\n-<resources><string name=\"app_name\">Example</string></resources>\n+<resources><string name=\"app_name\">Example App</string></resources>"
 		}
 	],
 	"notes": "Files are exclusively under android/**, claimed by android.paths.",
@@ -71,7 +71,7 @@
 			"lint": "lint has always = true (Rule 2).",
 			"unit": "android/** native build files are outside workspace packages.",
 			"ios": "android/** files do not affect ios.",
-			"android": "android explicitly claims android/** via paths.",
+			"android": "android explicitly claims android/** via paths and runs gradlew test.",
 			"desktop": "android/** files do not affect desktop.",
 			"docs-site": "android/** files do not affect docs-site.",
 			"cli-telemetry": "android/** files do not affect cli-telemetry.",
@@ -82,7 +82,7 @@
 			"lint": "lint has always = true (Rule 2).",
 			"unit": "android/** native build files are outside workspace packages.",
 			"ios": "android/** files do not affect ios.",
-			"android": "android explicitly claims android/** via paths.",
+			"android": "android explicitly claims android/** via paths and runs gradlew test.",
 			"desktop": "android/** files do not affect desktop.",
 			"docs-site": "android/** files do not affect docs-site.",
 			"cli-telemetry": "android/** files do not affect cli-telemetry.",
@@ -93,7 +93,7 @@
 			"lint": "lint has always = true (Rule 2).",
 			"unit": "android/** native build files are outside workspace packages.",
 			"ios": "android/** files do not affect ios.",
-			"android": "android explicitly claims android/** via paths.",
+			"android": "android explicitly claims android/** via paths and runs gradlew test.",
 			"desktop": "android/** files do not affect desktop.",
 			"docs-site": "android/** files do not affect docs-site.",
 			"cli-telemetry": "android/** files do not affect cli-telemetry.",
@@ -104,7 +104,7 @@
 			"lint": "lint has always = true (Rule 2).",
 			"unit": "android/** native build files are outside workspace packages.",
 			"ios": "android/** files do not affect ios.",
-			"android": "android explicitly claims android/** via paths.",
+			"android": "android explicitly claims android/** via paths and runs gradlew test.",
 			"desktop": "android/** files do not affect desktop.",
 			"docs-site": "android/** files do not affect docs-site.",
 			"cli-telemetry": "android/** files do not affect cli-telemetry.",

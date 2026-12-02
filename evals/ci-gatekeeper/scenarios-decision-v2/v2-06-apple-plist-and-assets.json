@@ -70,7 +70,7 @@
 		"lenient": {
 			"lint": "lint has always = true (Rule 2).",
 			"unit": "apple/** bundle metadata is outside all Cargo and npm workspace packages.",
-			"ios": "ios explicitly claims apple/** via paths.",
+			"ios": "ios explicitly claims apple/** via paths and runs xcodebuild.",
 			"android": "apple/** assets do not affect android.",
 			"desktop": "apple/** assets do not affect desktop.",
 			"docs-site": "apple/** assets do not affect docs-site.",
@@ -81,7 +81,7 @@
 		"balanced": {
 			"lint": "lint has always = true (Rule 2).",
 			"unit": "apple/** bundle metadata is outside all Cargo and npm workspace packages.",
-			"ios": "ios explicitly claims apple/** via paths.",
+			"ios": "ios explicitly claims apple/** via paths and runs xcodebuild.",
 			"android": "apple/** assets do not affect android.",
 			"desktop": "apple/** assets do not affect desktop.",
 			"docs-site": "apple/** assets do not affect docs-site.",
@@ -92,7 +92,7 @@
 		"strict": {
 			"lint": "lint has always = true (Rule 2).",
 			"unit": "apple/** bundle metadata is outside all Cargo and npm workspace packages.",
-			"ios": "ios explicitly claims apple/** via paths.",
+			"ios": "ios explicitly claims apple/** via paths and runs xcodebuild.",
 			"android": "apple/** assets do not affect android.",
 			"desktop": "apple/** assets do not affect desktop.",
 			"docs-site": "apple/** assets do not affect docs-site.",
@@ -103,7 +103,7 @@
 		"pedantic": {
 			"lint": "lint has always = true (Rule 2).",
 			"unit": "apple/** bundle metadata is outside all Cargo and npm workspace packages.",
-			"ios": "ios explicitly claims apple/** via paths.",
+			"ios": "ios explicitly claims apple/** via paths and runs xcodebuild.",
 			"android": "apple/** assets do not affect android.",
 			"desktop": "apple/** assets do not affect desktop.",
 			"docs-site": "apple/** assets do not affect docs-site.",

@@ -13,7 +13,7 @@
 	"diffSnippets": [
 		{
 			"file": "crates/ui/src/theme.rs",
-			"diff": "@@ -1 +1 @@\n-pub const ACCENT_HEX: &str = \"#2563eb\";\n+pub const ACCENT_HEX: &str = \"#0f766e\";"
+			"diff": "@@ -1,1 +1,1 @@\n-pub const ACCENT_HEX: &str = \"#2563eb\";\n+pub const ACCENT_HEX: &str = \"#0f766e\";"
 		},
 		{
 			"file": "packages/web/styles/theme.css",
@@ -21,7 +21,7 @@
 		},
 		{
 			"file": "packages/web/src/index.ts",
-			"diff": "@@ -1 +1 @@\n-export const APP_TITLE = \"Example Web\";\n+export const APP_TITLE = \"Example Web (Teal)\";"
+			"diff": "@@ -1,4 +1,4 @@\n import esLocale from \"./locales/es.json\" with { type: \"json\" };\n \n-export const APP_TITLE = \"Example Web\";\n+export const APP_TITLE = \"Example Web (Teal)\";\n export const DEFAULT_ES_GREETING = esLocale.greeting;"
 		}
 	],
 	"notes": "Touches ui (affecting ios, android, desktop, unit) and web (affecting web, unit); leaves docs-site, cli-telemetry (ui feature inactive), and security unaffected.",

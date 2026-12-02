@@ -64,39 +64,39 @@
 	"rationales": {
 		"lenient": {
 			"lint": "lint has always = true (Rule 2).",
-			"unit": "unit runs workspace tests including crates/core/tests/integration.rs.",
+			"unit": "unit runs cargo test --workspace --lib --tests --examples including crates/core/tests/integration.rs.",
 			"ios": "Downstream crate ios_host does not compile core's integration test target.",
 			"android": "Downstream crate android_host does not compile core's integration test target.",
 			"desktop": "Downstream crate desktop_host does not compile core's integration test target.",
 			"docs-site": "crates/core/tests/integration.rs does not affect docs/**.",
 			"cli-telemetry": "Downstream crate cli does not compile core's integration test target.",
 			"web": "packages/web does not depend on Rust crate core.",
-			"security": "security owns core directly with default = run and rigor = strict."
+			"security": "security runs cargo test -p core -p telemetry at strict rigor."
 		},
 		"balanced": {
 			"lint": "lint has always = true (Rule 2).",
-			"unit": "unit runs workspace tests including crates/core/tests/integration.rs.",
+			"unit": "unit runs cargo test --workspace --lib --tests --examples including crates/core/tests/integration.rs.",
 			"ios": "Downstream crate ios_host does not compile core's integration test target.",
 			"android": "Downstream crate android_host does not compile core's integration test target.",
 			"desktop": "Downstream crate desktop_host does not compile core's integration test target.",
 			"docs-site": "crates/core/tests/integration.rs does not affect docs/**.",
 			"cli-telemetry": "Downstream crate cli does not compile core's integration test target.",
 			"web": "packages/web does not depend on Rust crate core.",
-			"security": "security owns core directly with default = run and rigor = strict."
+			"security": "security runs cargo test -p core -p telemetry at strict rigor."
 		},
 		"strict": {
 			"lint": "lint has always = true (Rule 2).",
-			"unit": "unit runs workspace tests including crates/core/tests/integration.rs.",
+			"unit": "unit runs cargo test --workspace --lib --tests --examples including crates/core/tests/integration.rs.",
 			"docs-site": "crates/core/tests/integration.rs does not affect docs/**.",
 			"web": "packages/web does not depend on Rust crate core.",
-			"security": "security owns core directly with default = run and rigor = strict."
+			"security": "security runs cargo test -p core -p telemetry at strict rigor."
 		},
 		"pedantic": {
 			"lint": "lint has always = true (Rule 2).",
-			"unit": "unit runs workspace tests including crates/core/tests/integration.rs.",
+			"unit": "unit runs cargo test --workspace --lib --tests --examples including crates/core/tests/integration.rs.",
 			"docs-site": "crates/core/tests/integration.rs does not affect docs/**.",
 			"web": "packages/web does not depend on Rust crate core.",
-			"security": "security owns core directly with default = run and rigor = strict."
+			"security": "security runs cargo test -p core -p telemetry at strict rigor."
 		}
 	}
 }

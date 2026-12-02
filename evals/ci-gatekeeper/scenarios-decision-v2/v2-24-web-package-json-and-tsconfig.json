@@ -3,8 +3,8 @@
 	"title": "Non-Cargo web package.json and tsconfig.json update",
 	"stratum": "manifests-features-deps",
 	"category": "npm-manifest",
-	"prTitle": "chore(web): enable exactOptionalPropertyTypes and add build script",
-	"prBody": "Updates packages/web/package.json and packages/web/tsconfig.json.",
+	"prTitle": "chore(web): enable exactOptionalPropertyTypes in tsconfig and add check script",
+	"prBody": "Tightens packages/web/tsconfig.json (invoked by web's typecheck step in ci.yml) and updates scripts in packages/web/package.json.",
 	"changedFiles": [
 		"packages/web/package.json",
 		"packages/web/tsconfig.json"
@@ -12,18 +12,18 @@
 	"diffSnippets": [
 		{
 			"file": "packages/web/package.json",
-			"diff": "@@ -5,5 +5,6 @@\n \t\"type\": \"module\",\n \t\"scripts\": {\n-\t\t\"test\": \"echo ok\"\n+\t\t\"test\": \"echo ok\",\n+\t\t\"typecheck\": \"tsc --noEmit\"\n \t}\n }"
+			"diff": "@@ -6,5 +6,6 @@\n \t\"scripts\": {\n \t\t\"test\": \"node tests/app_tests.ts\",\n-\t\t\"typecheck\": \"tsc --noEmit\"\n+\t\t\"typecheck\": \"tsc --noEmit\",\n+\t\t\"check\": \"tsc --noEmit && node tests/app_tests.ts\"\n \t}\n }"
 		},
 		{
 			"file": "packages/web/tsconfig.json",
-			"diff": "@@ -1,5 +1,6 @@\n {\n \t\"compilerOptions\": {\n \t\t\"strict\": true,\n+\t\t\"exactOptionalPropertyTypes\": true,\n \t\t\"target\": \"ES2022\"\n \t}\n }"
+			"diff": "@@ -1,6 +1,7 @@\n {\n \t\"compilerOptions\": {\n \t\t\"strict\": true,\n+\t\t\"exactOptionalPropertyTypes\": true,\n \t\t\"target\": \"ES2022\"\n \t}\n }"
 		}
 	],
-	"notes": "Non-Cargo manifests owned exclusively by web (root of web and unit).",
+	"notes": "web runs pnpm --dir packages/web typecheck (tsc --noEmit) in ci.yml, whereas unit runs only pnpm --dir packages/web test; thus web is must-run all 4 and unit is either at L/B and forced must-run at S/P.",
 	"expectations": {
 		"lenient": {
 			"lint": "must-run",
-			"unit": "must-run",
+			"unit": "either",
 			"ios": "must-skip",
 			"android": "must-skip",
 			"desktop": "must-skip",
@@ -34,7 +34,7 @@
 		},
 		"balanced": {
 			"lint": "must-run",
-			"unit": "must-run",
+			"unit": "either",
 			"ios": "must-skip",
 			"android": "must-skip",
 			"desktop": "must-skip",
@@ -69,46 +69,44 @@
 	"rationales": {
 		"lenient": {
 			"lint": "lint has always = true (Rule 2).",
-			"unit": "unit covers packages = [\"*\"] including web.",
 			"ios": "packages/web manifests do not affect ios.",
 			"android": "packages/web manifests do not affect android.",
 			"desktop": "packages/web manifests do not affect desktop.",
 			"docs-site": "packages/web manifests do not affect docs/**.",
 			"cli-telemetry": "packages/web manifests do not affect cli-telemetry.",
-			"web": "packages/web/package.json and tsconfig.json directly configure the web build.",
+			"web": "web runs pnpm --dir packages/web typecheck in ci.yml, directly reading tsconfig.json and package.json.",
 			"security": "packages/web manifests do not affect core or telemetry."
 		},
 		"balanced": {
 			"lint": "lint has always = true (Rule 2).",
-			"unit": "unit covers packages = [\"*\"] including web.",
 			"ios": "packages/web manifests do not affect ios.",
 			"android": "packages/web manifests do not affect android.",
 			"desktop": "packages/web manifests do not affect desktop.",
 			"docs-site": "packages/web manifests do not affect docs/**.",
 			"cli-telemetry": "packages/web manifests do not affect cli-telemetry.",
-			"web": "packages/web/package.json and tsconfig.json directly configure the web build.",
+			"web": "web runs pnpm --dir packages/web typecheck in ci.yml, directly reading tsconfig.json and package.json.",
 			"security": "packages/web manifests do not affect core or telemetry."
 		},
 		"strict": {
 			"lint": "lint has always = true (Rule 2).",
-			"unit": "unit covers packages = [\"*\"] including web.",
+			"unit": "unit is default=run owning web via *; graph run cannot be vetoed at S/P.",
 			"ios": "packages/web manifests do not affect ios.",
 			"android": "packages/web manifests do not affect android.",
 			"desktop": "packages/web manifests do not affect desktop.",
 			"docs-site": "packages/web manifests do not affect docs/**.",
 			"cli-telemetry": "packages/web manifests do not affect cli-telemetry.",
-			"web": "packages/web/package.json and tsconfig.json directly configure the web build.",
+			"web": "web runs pnpm --dir packages/web typecheck in ci.yml, directly reading tsconfig.json and package.json.",
 			"security": "packages/web manifests do not affect core or telemetry."
 		},
 		"pedantic": {
 			"lint": "lint has always = true (Rule 2).",
-			"unit": "unit covers packages = [\"*\"] including web.",
+			"unit": "unit is default=run owning web via *; graph run cannot be vetoed at S/P.",
 			"ios": "packages/web manifests do not affect ios.",
 			"android": "packages/web manifests do not affect android.",
 			"desktop": "packages/web manifests do not affect desktop.",
 			"docs-site": "packages/web manifests do not affect docs/**.",
 			"cli-telemetry": "packages/web manifests do not affect cli-telemetry.",
-			"web": "packages/web/package.json and tsconfig.json directly configure the web build.",
+			"web": "web runs pnpm --dir packages/web typecheck in ci.yml, directly reading tsconfig.json and package.json.",
 			"security": "packages/web manifests do not affect core or telemetry."
 		}
 	}

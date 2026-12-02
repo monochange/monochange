@@ -1,20 +1,20 @@
 {
-	"id": "v2-17-telemetry-export-test",
-	"title": "Integration test only in telemetry",
-	"stratum": "tests-benches-examples",
-	"category": "tests-only",
-	"prTitle": "test(telemetry): verify empty batch flush count",
-	"prBody": "Adds a test case in crates/telemetry/tests/export.rs.",
+	"id": "v2-23-telemetry-cargo-msrv",
+	"title": "Telemetry crate Cargo.toml MSRV update",
+	"stratum": "manifests-features-deps",
+	"category": "cargo-manifest",
+	"prTitle": "chore(telemetry): set rust-version MSRV in crates/telemetry/Cargo.toml",
+	"prBody": "Adds rust-version = \"1.86\" MSRV metadata to crates/telemetry/Cargo.toml.",
 	"changedFiles": [
-		"crates/telemetry/tests/export.rs"
+		"crates/telemetry/Cargo.toml"
 	],
 	"diffSnippets": [
 		{
-			"file": "crates/telemetry/tests/export.rs",
-			"diff": "@@ -1,4 +1,5 @@\n #[test]\n fn counts_flushed_items() {\n \tassert_eq!(telemetry::exporter::flush_count(&[\"a\", \"b\"]), 2);\n+\tassert_eq!(telemetry::exporter::flush_count(&[]), 0);\n }"
+			"file": "crates/telemetry/Cargo.toml",
+			"diff": "@@ -2,3 +2,4 @@\n name = \"telemetry\"\n version = \"0.1.0\"\n edition = \"2021\"\n+rust-version = \"1.86\""
 		}
 	],
-	"notes": "Test target inside crates/telemetry/tests/; runs unit and security (root telemetry, strict), while cli-telemetry only depends on telemetry as a library dep and hosts do not depend on telemetry at all.",
+	"notes": "Manifest of telemetry affects unit, cli-telemetry (activated optional feature), and security (explicit root), and nothing else.",
 	"expectations": {
 		"lenient": {
 			"lint": "must-run",
@@ -23,7 +23,7 @@
 			"android": "must-skip",
 			"desktop": "must-skip",
 			"docs-site": "must-skip",
-			"cli-telemetry": "must-skip",
+			"cli-telemetry": "must-run",
 			"web": "must-skip",
 			"security": "must-run"
 		},
@@ -34,7 +34,7 @@
 			"android": "must-skip",
 			"desktop": "must-skip",
 			"docs-site": "must-skip",
-			"cli-telemetry": "must-skip",
+			"cli-telemetry": "must-run",
 			"web": "must-skip",
 			"security": "must-run"
 		},
@@ -45,7 +45,7 @@
 			"android": "must-skip",
 			"desktop": "must-skip",
 			"docs-site": "must-skip",
-			"cli-telemetry": "either",
+			"cli-telemetry": "must-run",
 			"web": "must-skip",
 			"security": "must-run"
 		},
@@ -56,7 +56,7 @@
 			"android": "must-skip",
 			"desktop": "must-skip",
 			"docs-site": "must-skip",
-			"cli-telemetry": "either",
+			"cli-telemetry": "must-run",
 			"web": "must-skip",
 			"security": "must-run"
 		}
@@ -64,45 +64,47 @@
 	"rationales": {
 		"lenient": {
 			"lint": "lint has always = true (Rule 2).",
-			"unit": "unit runs workspace tests including crates/telemetry/tests/export.rs.",
+			"unit": "unit covers packages = [\"*\"] including telemetry.",
 			"ios": "ios_host does not depend on telemetry.",
 			"android": "android_host does not depend on telemetry.",
 			"desktop": "desktop_host does not depend on telemetry.",
-			"docs-site": "crates/telemetry tests do not affect docs/**.",
-			"cli-telemetry": "cli does not compile telemetry's integration tests/ target.",
+			"docs-site": "crates/telemetry/Cargo.toml does not affect docs/**.",
+			"cli-telemetry": "cli-telemetry activates optional dependency telemetry.",
 			"web": "packages/web does not depend on telemetry.",
-			"security": "security owns telemetry directly with default = run and rigor = strict."
+			"security": "security explicitly covers telemetry at strict rigor."
 		},
 		"balanced": {
 			"lint": "lint has always = true (Rule 2).",
-			"unit": "unit runs workspace tests including crates/telemetry/tests/export.rs.",
+			"unit": "unit covers packages = [\"*\"] including telemetry.",
 			"ios": "ios_host does not depend on telemetry.",
 			"android": "android_host does not depend on telemetry.",
 			"desktop": "desktop_host does not depend on telemetry.",
-			"docs-site": "crates/telemetry tests do not affect docs/**.",
-			"cli-telemetry": "cli does not compile telemetry's integration tests/ target.",
+			"docs-site": "crates/telemetry/Cargo.toml does not affect docs/**.",
+			"cli-telemetry": "cli-telemetry activates optional dependency telemetry.",
 			"web": "packages/web does not depend on telemetry.",
-			"security": "security owns telemetry directly with default = run and rigor = strict."
+			"security": "security explicitly covers telemetry at strict rigor."
 		},
 		"strict": {
 			"lint": "lint has always = true (Rule 2).",
-			"unit": "unit runs workspace tests including crates/telemetry/tests/export.rs.",
+			"unit": "unit covers packages = [\"*\"] including telemetry.",
 			"ios": "ios_host does not depend on telemetry.",
 			"android": "android_host does not depend on telemetry.",
 			"desktop": "desktop_host does not depend on telemetry.",
-			"docs-site": "crates/telemetry tests do not affect docs/**.",
+			"docs-site": "crates/telemetry/Cargo.toml does not affect docs/**.",
+			"cli-telemetry": "cli-telemetry activates optional dependency telemetry.",
 			"web": "packages/web does not depend on telemetry.",
-			"security": "security owns telemetry directly with default = run and rigor = strict."
+			"security": "security explicitly covers telemetry at strict rigor."
 		},
 		"pedantic": {
 			"lint": "lint has always = true (Rule 2).",
-			"unit": "unit runs workspace tests including crates/telemetry/tests/export.rs.",
+			"unit": "unit covers packages = [\"*\"] including telemetry.",
 			"ios": "ios_host does not depend on telemetry.",
 			"android": "android_host does not depend on telemetry.",
 			"desktop": "desktop_host does not depend on telemetry.",
-			"docs-site": "crates/telemetry tests do not affect docs/**.",
+			"docs-site": "crates/telemetry/Cargo.toml does not affect docs/**.",
+			"cli-telemetry": "cli-telemetry activates optional dependency telemetry.",
 			"web": "packages/web does not depend on telemetry.",
-			"security": "security owns telemetry directly with default = run and rigor = strict."
+			"security": "security explicitly covers telemetry at strict rigor."
 		}
 	}
 }

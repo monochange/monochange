@@ -12,14 +12,14 @@
 	"diffSnippets": [
 		{
 			"file": "docs/web-quickstart.md",
-			"diff": "@@ -0,0 +1,3 @@\n+# Web Quickstart\n+\n+Run `pnpm --filter web test` to verify the browser package."
+			"diff": "@@ -0,0 +1,3 @@\n+# Web Quickstart\n+\n+Run `pnpm --dir packages/web test` to verify the browser package."
 		},
 		{
 			"file": "packages/web/README.md",
 			"diff": "@@ -1,3 +1,5 @@\n # web\n \n Browser frontend package.\n+\n+See `docs/web-quickstart.md` for setup details."
 		}
 	],
-	"notes": "docs/web-quickstart.md is claimed by docs-site; packages/web/README.md is ignored at L/B/S and owned by web at pedantic, so no unowned files exist even at pedantic.",
+	"notes": "docs/web-quickstart.md is claimed by docs-site; packages/web/README.md is ignored at L/B/S and owned by web at pedantic, forcing default-run unit to run at P while leaving no unowned files.",
 	"expectations": {
 		"lenient": {
 			"lint": "must-run",
@@ -56,7 +56,7 @@
 		},
 		"pedantic": {
 			"lint": "must-run",
-			"unit": "either",
+			"unit": "must-run",
 			"ios": "must-skip",
 			"android": "must-skip",
 			"desktop": "must-skip",
@@ -69,7 +69,7 @@
 	"rationales": {
 		"lenient": {
 			"lint": "lint has always = true (Rule 2).",
-			"unit": "Only docs and a package README markdown file changed.",
+			"unit": "Only docs and an ignored package README markdown file changed.",
 			"ios": "Neither docs/** nor packages/web/README.md affects ios.",
 			"android": "Neither docs/** nor packages/web/README.md affects android.",
 			"desktop": "Neither docs/** nor packages/web/README.md affects desktop.",
@@ -80,7 +80,7 @@
 		},
 		"balanced": {
 			"lint": "lint has always = true (Rule 2).",
-			"unit": "Only docs and a package README markdown file changed.",
+			"unit": "Only docs and an ignored package README markdown file changed.",
 			"ios": "Neither docs/** nor packages/web/README.md affects ios.",
 			"android": "Neither docs/** nor packages/web/README.md affects android.",
 			"desktop": "Neither docs/** nor packages/web/README.md affects desktop.",
@@ -100,6 +100,7 @@
 		},
 		"pedantic": {
 			"lint": "lint has always = true (Rule 2).",
+			"unit": "Pedantic exposes packages/web/README.md to web package ownership and default-run unit cannot veto.",
 			"ios": "Neither docs/** nor packages/web/README.md affects ios.",
 			"android": "Neither docs/** nor packages/web/README.md affects android.",
 			"desktop": "Neither docs/** nor packages/web/README.md affects desktop.",

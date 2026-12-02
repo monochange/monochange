@@ -4,8 +4,11 @@
 	"stratum": "deterministic-rule-1",
 	"category": "deterministic-run-everything",
 	"deterministicRunEverything": true,
-	"prTitle": "chore(telemetry): update Cargo.toml and refresh Cargo.lock",
-	"prBody": "Updates crates/telemetry/Cargo.toml and refreshes workspace Cargo.lock.",
+	"expectedRule1Triggers": [
+		"Cargo.lock"
+	],
+	"prTitle": "chore(telemetry): bump telemetry version in Cargo.toml and Cargo.lock",
+	"prBody": "Bumps telemetry version in crates/telemetry/Cargo.toml and updates Cargo.lock to match.",
 	"changedFiles": [
 		"Cargo.lock",
 		"crates/telemetry/Cargo.toml"
@@ -13,89 +16,183 @@
 	"diffSnippets": [
 		{
 			"file": "Cargo.lock",
-			"diff": "@@ -44,4 +44,4 @@\n [[package]]\n name = \"telemetry\"\n-version = \"0.1.0\"\n+version = \"0.1.1\""
+			"diff": "@@ -39,3 +39,3 @@\n [[package]]\n name = \"telemetry\"\n-version = \"0.1.0\"\n+version = \"0.1.1\""
 		},
 		{
 			"file": "crates/telemetry/Cargo.toml",
 			"diff": "@@ -1,4 +1,4 @@\n [package]\n name = \"telemetry\"\n-version = \"0.1.0\"\n+version = \"0.1.1\"\n edition = \"2021\""
 		}
 	],
-	"notes": "Rule 1 forces run = true via Cargo.lock; would_run_graph also sees crates/telemetry/Cargo.toml (affecting unit, cli-telemetry, security).",
+	"notes": "Rule 1 (Cargo.lock) forces actual gate run = true for every job; separate wouldRunExpectations reflect crates/telemetry/Cargo.toml in would_run_graph.",
 	"expectations": {
 		"lenient": {
 			"lint": "must-run",
 			"unit": "must-run",
-			"ios": "either",
-			"android": "either",
-			"desktop": "either",
-			"docs-site": "must-skip",
+			"ios": "must-run",
+			"android": "must-run",
+			"desktop": "must-run",
+			"docs-site": "must-run",
 			"cli-telemetry": "must-run",
-			"web": "must-skip",
+			"web": "must-run",
 			"security": "must-run"
 		},
 		"balanced": {
 			"lint": "must-run",
 			"unit": "must-run",
-			"ios": "either",
-			"android": "either",
-			"desktop": "either",
-			"docs-site": "must-skip",
+			"ios": "must-run",
+			"android": "must-run",
+			"desktop": "must-run",
+			"docs-site": "must-run",
 			"cli-telemetry": "must-run",
-			"web": "must-skip",
+			"web": "must-run",
 			"security": "must-run"
 		},
 		"strict": {
 			"lint": "must-run",
 			"unit": "must-run",
-			"ios": "either",
-			"android": "either",
-			"desktop": "either",
-			"docs-site": "must-skip",
+			"ios": "must-run",
+			"android": "must-run",
+			"desktop": "must-run",
+			"docs-site": "must-run",
 			"cli-telemetry": "must-run",
-			"web": "must-skip",
+			"web": "must-run",
 			"security": "must-run"
 		},
 		"pedantic": {
 			"lint": "must-run",
 			"unit": "must-run",
-			"ios": "either",
-			"android": "either",
-			"desktop": "either",
-			"docs-site": "either",
+			"ios": "must-run",
+			"android": "must-run",
+			"desktop": "must-run",
+			"docs-site": "must-run",
 			"cli-telemetry": "must-run",
-			"web": "either",
+			"web": "must-run",
 			"security": "must-run"
 		}
 	},
 	"rationales": {
 		"lenient": {
 			"lint": "lint has always = true (Rule 2).",
-			"unit": "crates/telemetry/Cargo.toml and Cargo.lock directly affect unit.",
-			"docs-site": "Cargo.lock and crates/telemetry/Cargo.toml do not affect docs-site.",
+			"unit": "Rule 1 (Cargo.lock) forces every job to run in the actual gate.",
+			"ios": "Rule 1 (Cargo.lock) forces every job to run in the actual gate.",
+			"android": "Rule 1 (Cargo.lock) forces every job to run in the actual gate.",
+			"desktop": "Rule 1 (Cargo.lock) forces every job to run in the actual gate.",
+			"docs-site": "Rule 1 (Cargo.lock) forces every job to run in the actual gate.",
+			"cli-telemetry": "Rule 1 (Cargo.lock) forces every job to run in the actual gate.",
+			"web": "Rule 1 (Cargo.lock) forces every job to run in the actual gate.",
+			"security": "Rule 1 (Cargo.lock) forces every job to run in the actual gate."
+		},
+		"balanced": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "Rule 1 (Cargo.lock) forces every job to run in the actual gate.",
+			"ios": "Rule 1 (Cargo.lock) forces every job to run in the actual gate.",
+			"android": "Rule 1 (Cargo.lock) forces every job to run in the actual gate.",
+			"desktop": "Rule 1 (Cargo.lock) forces every job to run in the actual gate.",
+			"docs-site": "Rule 1 (Cargo.lock) forces every job to run in the actual gate.",
+			"cli-telemetry": "Rule 1 (Cargo.lock) forces every job to run in the actual gate.",
+			"web": "Rule 1 (Cargo.lock) forces every job to run in the actual gate.",
+			"security": "Rule 1 (Cargo.lock) forces every job to run in the actual gate."
+		},
+		"strict": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "Rule 1 (Cargo.lock) forces every job to run in the actual gate.",
+			"ios": "Rule 1 (Cargo.lock) forces every job to run in the actual gate.",
+			"android": "Rule 1 (Cargo.lock) forces every job to run in the actual gate.",
+			"desktop": "Rule 1 (Cargo.lock) forces every job to run in the actual gate.",
+			"docs-site": "Rule 1 (Cargo.lock) forces every job to run in the actual gate.",
+			"cli-telemetry": "Rule 1 (Cargo.lock) forces every job to run in the actual gate.",
+			"web": "Rule 1 (Cargo.lock) forces every job to run in the actual gate.",
+			"security": "Rule 1 (Cargo.lock) forces every job to run in the actual gate."
+		},
+		"pedantic": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "Rule 1 (Cargo.lock) forces every job to run in the actual gate.",
+			"ios": "Rule 1 (Cargo.lock) forces every job to run in the actual gate.",
+			"android": "Rule 1 (Cargo.lock) forces every job to run in the actual gate.",
+			"desktop": "Rule 1 (Cargo.lock) forces every job to run in the actual gate.",
+			"docs-site": "Rule 1 (Cargo.lock) forces every job to run in the actual gate.",
+			"cli-telemetry": "Rule 1 (Cargo.lock) forces every job to run in the actual gate.",
+			"web": "Rule 1 (Cargo.lock) forces every job to run in the actual gate.",
+			"security": "Rule 1 (Cargo.lock) forces every job to run in the actual gate."
+		}
+	},
+	"wouldRunExpectations": {
+		"lenient": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "either",
+			"android": "either",
+			"desktop": "either",
+			"docs-site": "must-skip",
+			"cli-telemetry": "must-run",
+			"web": "must-skip",
+			"security": "must-run"
+		},
+		"balanced": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "either",
+			"android": "either",
+			"desktop": "either",
+			"docs-site": "must-skip",
+			"cli-telemetry": "must-run",
+			"web": "must-skip",
+			"security": "must-run"
+		},
+		"strict": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "either",
+			"android": "either",
+			"desktop": "either",
+			"docs-site": "must-skip",
+			"cli-telemetry": "must-run",
+			"web": "must-skip",
+			"security": "must-run"
+		},
+		"pedantic": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "either",
+			"android": "either",
+			"desktop": "either",
+			"docs-site": "must-skip",
+			"cli-telemetry": "must-run",
+			"web": "must-skip",
+			"security": "must-run"
+		}
+	},
+	"wouldRunRationales": {
+		"lenient": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "crates/telemetry/Cargo.toml directly affects unit in would_run_graph.",
+			"docs-site": "Cargo.lock and crates/telemetry/Cargo.toml do not affect docs-site at any rigor.",
 			"cli-telemetry": "cli-telemetry activates telemetry, whose Cargo.toml changed alongside Cargo.lock.",
-			"web": "Cargo.lock and crates/telemetry/Cargo.toml do not affect npm package web.",
+			"web": "Cargo.lock and crates/telemetry/Cargo.toml do not affect npm package web at any rigor.",
 			"security": "security explicitly covers telemetry at strict rigor."
 		},
 		"balanced": {
 			"lint": "lint has always = true (Rule 2).",
-			"unit": "crates/telemetry/Cargo.toml and Cargo.lock directly affect unit.",
-			"docs-site": "Cargo.lock and crates/telemetry/Cargo.toml do not affect docs-site.",
+			"unit": "crates/telemetry/Cargo.toml directly affects unit in would_run_graph.",
+			"docs-site": "Cargo.lock and crates/telemetry/Cargo.toml do not affect docs-site at any rigor.",
 			"cli-telemetry": "cli-telemetry activates telemetry, whose Cargo.toml changed alongside Cargo.lock.",
-			"web": "Cargo.lock and crates/telemetry/Cargo.toml do not affect npm package web.",
+			"web": "Cargo.lock and crates/telemetry/Cargo.toml do not affect npm package web at any rigor.",
 			"security": "security explicitly covers telemetry at strict rigor."
 		},
 		"strict": {
 			"lint": "lint has always = true (Rule 2).",
-			"unit": "crates/telemetry/Cargo.toml and Cargo.lock directly affect unit.",
-			"docs-site": "Cargo.lock and crates/telemetry/Cargo.toml do not affect docs-site.",
+			"unit": "crates/telemetry/Cargo.toml directly affects unit in would_run_graph.",
+			"docs-site": "Cargo.lock and crates/telemetry/Cargo.toml do not affect docs-site at any rigor.",
 			"cli-telemetry": "cli-telemetry activates telemetry, whose Cargo.toml changed alongside Cargo.lock.",
-			"web": "Cargo.lock and crates/telemetry/Cargo.toml do not affect npm package web.",
+			"web": "Cargo.lock and crates/telemetry/Cargo.toml do not affect npm package web at any rigor.",
 			"security": "security explicitly covers telemetry at strict rigor."
 		},
 		"pedantic": {
 			"lint": "lint has always = true (Rule 2).",
-			"unit": "crates/telemetry/Cargo.toml and Cargo.lock directly affect unit.",
+			"unit": "crates/telemetry/Cargo.toml directly affects unit in would_run_graph.",
+			"docs-site": "Cargo.lock and crates/telemetry/Cargo.toml do not affect docs-site at any rigor.",
 			"cli-telemetry": "cli-telemetry activates telemetry, whose Cargo.toml changed alongside Cargo.lock.",
+			"web": "Cargo.lock and crates/telemetry/Cargo.toml do not affect npm package web at any rigor.",
 			"security": "security explicitly covers telemetry at strict rigor."
 		}
 	}

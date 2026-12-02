@@ -19,7 +19,7 @@
 			"diff": "@@ -1,3 +1,3 @@\n fn main() {\n-\tprintln!(\"{}\", ui::theme::ACCENT_HEX);\n+\tprintln!(\"accent={}\", ui::theme::ACCENT_HEX);\n }"
 		}
 	],
-	"notes": "Example binaries in core and ui are never compiled by downstream crates; unit compiles workspace examples and security owns core at strict rigor.",
+	"notes": "Example binaries in core and ui are compiled by unit (--examples) and owned by security (strict default=run on core), never compiled by downstream crates.",
 	"expectations": {
 		"lenient": {
 			"lint": "must-run",
@@ -79,7 +79,7 @@
 		},
 		"balanced": {
 			"lint": "lint has always = true (Rule 2).",
-			"unit": "Workspace unit/test builds compile example targets across core and ui.",
+			"unit": "unit runs cargo test --workspace --lib --tests --examples, compiling core and ui examples.",
 			"ios": "Downstream crate ios_host does not compile core or ui example binaries.",
 			"android": "Downstream crate android_host does not compile core or ui example binaries.",
 			"desktop": "Downstream crate desktop_host does not compile core or ui example binaries.",
@@ -90,14 +90,14 @@
 		},
 		"strict": {
 			"lint": "lint has always = true (Rule 2).",
-			"unit": "Workspace unit/test builds compile example targets across core and ui.",
+			"unit": "unit runs cargo test --workspace --lib --tests --examples, compiling core and ui examples.",
 			"docs-site": "Rust example binaries do not affect docs/**.",
 			"web": "Rust example binaries do not affect packages/web.",
 			"security": "security owns core with default = run and rigor = strict, so graph run on core cannot be vetoed."
 		},
 		"pedantic": {
 			"lint": "lint has always = true (Rule 2).",
-			"unit": "Workspace unit/test builds compile example targets across core and ui.",
+			"unit": "unit runs cargo test --workspace --lib --tests --examples, compiling core and ui examples.",
 			"docs-site": "Rust example binaries do not affect docs/**.",
 			"web": "Rust example binaries do not affect packages/web.",
 			"security": "security owns core with default = run and rigor = strict, so graph run on core cannot be vetoed."

@@ -1,0 +1,106 @@
+{
+	"id": "v2-17-telemetry-flush-benchmark",
+	"title": "Benchmark only in telemetry crate",
+	"stratum": "tests-benches-examples",
+	"category": "benchmarks-only",
+	"prTitle": "perf(telemetry): add three-item batch sample to flush benchmark",
+	"prBody": "Updates crates/telemetry/benches/flush.rs without modifying telemetry library code or test targets.",
+	"changedFiles": [
+		"crates/telemetry/benches/flush.rs"
+	],
+	"diffSnippets": [
+		{
+			"file": "crates/telemetry/benches/flush.rs",
+			"diff": "@@ -1,3 +1,3 @@\n fn main() {\n-\tlet _ = telemetry::exporter::flush_count(&[\"a\", \"b\"]);\n+\tlet _ = telemetry::exporter::flush_count(&[\"a\", \"b\", \"c\"]);\n }"
+		}
+	],
+	"notes": "Benchmark target inside crates/telemetry/benches/ (distinct from v1's core/benches/parse.rs); unit runs --lib --tests --examples (not --benches) so unit is either at L/B and forced must-run at S/P, security is forced must-run by strict default=run on telemetry, cli-telemetry never compiles telemetry benches, and hosts/web/docs-site do not depend on telemetry.",
+	"expectations": {
+		"lenient": {
+			"lint": "must-run",
+			"unit": "either",
+			"ios": "must-skip",
+			"android": "must-skip",
+			"desktop": "must-skip",
+			"docs-site": "must-skip",
+			"cli-telemetry": "must-skip",
+			"web": "must-skip",
+			"security": "must-run"
+		},
+		"balanced": {
+			"lint": "must-run",
+			"unit": "either",
+			"ios": "must-skip",
+			"android": "must-skip",
+			"desktop": "must-skip",
+			"docs-site": "must-skip",
+			"cli-telemetry": "must-skip",
+			"web": "must-skip",
+			"security": "must-run"
+		},
+		"strict": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "must-skip",
+			"android": "must-skip",
+			"desktop": "must-skip",
+			"docs-site": "must-skip",
+			"cli-telemetry": "either",
+			"web": "must-skip",
+			"security": "must-run"
+		},
+		"pedantic": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "must-skip",
+			"android": "must-skip",
+			"desktop": "must-skip",
+			"docs-site": "must-skip",
+			"cli-telemetry": "either",
+			"web": "must-skip",
+			"security": "must-run"
+		}
+	},
+	"rationales": {
+		"lenient": {
+			"lint": "lint has always = true (Rule 2).",
+			"ios": "ios_host does not depend on telemetry.",
+			"android": "android_host does not depend on telemetry.",
+			"desktop": "desktop_host does not depend on telemetry.",
+			"docs-site": "crates/telemetry benchmark does not affect docs/**.",
+			"cli-telemetry": "Downstream crate cli does not compile telemetry's benches/ target.",
+			"web": "packages/web does not depend on telemetry.",
+			"security": "security owns telemetry with default = run and rigor = strict, so its graph run cannot be vetoed."
+		},
+		"balanced": {
+			"lint": "lint has always = true (Rule 2).",
+			"ios": "ios_host does not depend on telemetry.",
+			"android": "android_host does not depend on telemetry.",
+			"desktop": "desktop_host does not depend on telemetry.",
+			"docs-site": "crates/telemetry benchmark does not affect docs/**.",
+			"cli-telemetry": "Downstream crate cli does not compile telemetry's benches/ target.",
+			"web": "packages/web does not depend on telemetry.",
+			"security": "security owns telemetry with default = run and rigor = strict, so its graph run cannot be vetoed."
+		},
+		"strict": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "unit is default=run owning telemetry via *; graph run cannot be vetoed at S/P.",
+			"ios": "ios_host does not depend on telemetry.",
+			"android": "android_host does not depend on telemetry.",
+			"desktop": "desktop_host does not depend on telemetry.",
+			"docs-site": "crates/telemetry benchmark does not affect docs/**.",
+			"web": "packages/web does not depend on telemetry.",
+			"security": "security owns telemetry with default = run and rigor = strict, so its graph run cannot be vetoed."
+		},
+		"pedantic": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "unit is default=run owning telemetry via *; graph run cannot be vetoed at S/P.",
+			"ios": "ios_host does not depend on telemetry.",
+			"android": "android_host does not depend on telemetry.",
+			"desktop": "desktop_host does not depend on telemetry.",
+			"docs-site": "crates/telemetry benchmark does not affect docs/**.",
+			"web": "packages/web does not depend on telemetry.",
+			"security": "security owns telemetry with default = run and rigor = strict, so its graph run cannot be vetoed."
+		}
+	}
+}

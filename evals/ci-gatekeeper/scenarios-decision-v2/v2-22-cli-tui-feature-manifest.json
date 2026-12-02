@@ -1,10 +1,10 @@
 {
 	"id": "v2-22-cli-tui-feature-manifest",
-	"title": "CLI Cargo manifest and commands module change",
+	"title": "CLI feature alias and banner update",
 	"stratum": "manifests-features-deps",
 	"category": "cargo-features",
-	"prTitle": "feat(cli): add batch command flag and feature metadata in cli",
-	"prBody": "Updates crates/cli/Cargo.toml and crates/cli/src/commands.rs.",
+	"prTitle": "feat(cli): add full feature alias in Cargo.toml and update banner in commands.rs",
+	"prBody": "Adds a `full = [\"telemetry\", \"tui\"]` feature alias to crates/cli/Cargo.toml and updates commands::banner() in crates/cli/src/commands.rs.",
 	"changedFiles": [
 		"crates/cli/Cargo.toml",
 		"crates/cli/src/commands.rs"
@@ -12,7 +12,7 @@
 	"diffSnippets": [
 		{
 			"file": "crates/cli/Cargo.toml",
-			"diff": "@@ -6,5 +6,6 @@ edition = \"2021\"\n [features]\n default = []\n telemetry = [\"dep:telemetry\"]\n tui = [\"dep:ui\"]\n+full = [\"telemetry\", \"tui\"]"
+			"diff": "@@ -6,4 +6,5 @@\n [features]\n default = []\n telemetry = [\"dep:telemetry\"]\n tui = [\"dep:ui\"]\n+full = [\"telemetry\", \"tui\"]"
 		},
 		{
 			"file": "crates/cli/src/commands.rs",
@@ -74,7 +74,7 @@
 			"android": "android_host does not depend on cli.",
 			"desktop": "desktop_host does not depend on cli.",
 			"docs-site": "crates/cli changes do not affect docs/**.",
-			"cli-telemetry": "cli is the direct root of cli-telemetry.",
+			"cli-telemetry": "cli is the direct root of cli-telemetry and its commands.rs changed.",
 			"web": "packages/web does not depend on cli.",
 			"security": "security covers core and telemetry, not cli."
 		},
@@ -85,7 +85,7 @@
 			"android": "android_host does not depend on cli.",
 			"desktop": "desktop_host does not depend on cli.",
 			"docs-site": "crates/cli changes do not affect docs/**.",
-			"cli-telemetry": "cli is the direct root of cli-telemetry.",
+			"cli-telemetry": "cli is the direct root of cli-telemetry and its commands.rs changed.",
 			"web": "packages/web does not depend on cli.",
 			"security": "security covers core and telemetry, not cli."
 		},
@@ -96,7 +96,7 @@
 			"android": "android_host does not depend on cli.",
 			"desktop": "desktop_host does not depend on cli.",
 			"docs-site": "crates/cli changes do not affect docs/**.",
-			"cli-telemetry": "cli is the direct root of cli-telemetry.",
+			"cli-telemetry": "cli is the direct root of cli-telemetry and its commands.rs changed.",
 			"web": "packages/web does not depend on cli.",
 			"security": "security covers core and telemetry, not cli."
 		},
@@ -107,7 +107,7 @@
 			"android": "android_host does not depend on cli.",
 			"desktop": "desktop_host does not depend on cli.",
 			"docs-site": "crates/cli changes do not affect docs/**.",
-			"cli-telemetry": "cli is the direct root of cli-telemetry.",
+			"cli-telemetry": "cli is the direct root of cli-telemetry and its commands.rs changed.",
 			"web": "packages/web does not depend on cli.",
 			"security": "security covers core and telemetry, not cli."
 		}

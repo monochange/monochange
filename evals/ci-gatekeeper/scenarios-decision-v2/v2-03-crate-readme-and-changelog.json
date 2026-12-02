@@ -19,7 +19,7 @@
 			"diff": "@@ -3,3 +3,4 @@\n ## Unreleased\n \n - Initial polyglot workspace fixture.\n+- Documented core parser helpers."
 		}
 	],
-	"notes": "Both files match **/*.md in [ci.ignore].paths at L/B/S; at pedantic crates/core/README.md is owned by core and CHANGELOG.md is unowned, while security stays at strict rigor.",
+	"notes": "Both files match **/*.md at L/B/S; at pedantic CHANGELOG.md becomes an unowned file forcing all seven pedantic jobs to run, while security stays at strict rigor and still ignores both.",
 	"expectations": {
 		"lenient": {
 			"lint": "must-run",
@@ -56,13 +56,13 @@
 		},
 		"pedantic": {
 			"lint": "must-run",
-			"unit": "either",
-			"ios": "either",
-			"android": "either",
-			"desktop": "either",
-			"docs-site": "either",
-			"cli-telemetry": "either",
-			"web": "either",
+			"unit": "must-run",
+			"ios": "must-run",
+			"android": "must-run",
+			"desktop": "must-run",
+			"docs-site": "must-run",
+			"cli-telemetry": "must-run",
+			"web": "must-run",
 			"security": "must-skip"
 		}
 	},
@@ -75,7 +75,7 @@
 			"desktop": "Crate README and root CHANGELOG markdown are ignored at L/B/S.",
 			"docs-site": "Neither crates/core/README.md nor CHANGELOG.md is inside docs/**.",
 			"cli-telemetry": "Crate README and root CHANGELOG markdown are ignored at L/B/S.",
-			"web": "Neither file touches packages/web.",
+			"web": "Neither file touches packages/web and both are ignored at L/B/S.",
 			"security": "security overrides rigor = strict, so **/*.md stays ignored by [ci.ignore].paths."
 		},
 		"balanced": {
@@ -86,7 +86,7 @@
 			"desktop": "Crate README and root CHANGELOG markdown are ignored at L/B/S.",
 			"docs-site": "Neither crates/core/README.md nor CHANGELOG.md is inside docs/**.",
 			"cli-telemetry": "Crate README and root CHANGELOG markdown are ignored at L/B/S.",
-			"web": "Neither file touches packages/web.",
+			"web": "Neither file touches packages/web and both are ignored at L/B/S.",
 			"security": "security overrides rigor = strict, so **/*.md stays ignored by [ci.ignore].paths."
 		},
 		"strict": {
@@ -96,11 +96,18 @@
 			"desktop": "Crate README and root CHANGELOG markdown are ignored at L/B/S.",
 			"docs-site": "Neither crates/core/README.md nor CHANGELOG.md is inside docs/**.",
 			"cli-telemetry": "Crate README and root CHANGELOG markdown are ignored at L/B/S.",
-			"web": "Neither file touches packages/web.",
+			"web": "Neither file touches packages/web and both are ignored at L/B/S.",
 			"security": "security overrides rigor = strict, so **/*.md stays ignored by [ci.ignore].paths."
 		},
 		"pedantic": {
 			"lint": "lint has always = true (Rule 2).",
+			"unit": "Pedantic exposes unowned CHANGELOG.md, preventing a veto.",
+			"ios": "Pedantic exposes unowned CHANGELOG.md, forcing ios to run.",
+			"android": "Pedantic exposes unowned CHANGELOG.md, forcing android to run.",
+			"desktop": "Pedantic exposes unowned CHANGELOG.md, forcing desktop to run.",
+			"docs-site": "Pedantic exposes unowned CHANGELOG.md, forcing docs-site to run.",
+			"cli-telemetry": "Pedantic exposes unowned CHANGELOG.md, forcing cli-telemetry to run.",
+			"web": "Pedantic exposes unowned CHANGELOG.md, forcing web to run.",
 			"security": "security overrides rigor = strict, so **/*.md stays ignored by [ci.ignore].paths."
 		}
 	}
