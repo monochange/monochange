@@ -4536,3 +4536,215 @@ fn provider_non_2xx_error_excerpts_redact_keys_neutralize_commands_and_handle_ed
 	let second_report: CiDecideReport = serde_json::from_str(&second_json).unwrap();
 	assert!(second_report.jobs[0].run);
 }
+
+/// Spawn a TCP server that accepts one connection and never sends a response
+/// until the returned release sender is triggered (or dropped).
+fn spawn_hanging_tcp_once() -> (
+	String,
+	std::sync::mpsc::Receiver<()>,
+	std::sync::mpsc::Sender<()>,
+	std::thread::JoinHandle<()>,
+) {
+	let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+	let addr = listener.local_addr().unwrap();
+	let (accepted_tx, accepted_rx) = std::sync::mpsc::channel();
+	let (release_tx, release_rx) = std::sync::mpsc::channel();
+
+	let handle = std::thread::spawn(move || {
+		let (_stream, _) = listener.accept().unwrap();
+		let _ = accepted_tx.send(());
+		let _ = release_rx.recv();
+	});
+
+	(
+		format!("http://{addr}/v1/chat/completions"),
+		accepted_rx,
+		release_tx,
+		handle,
+	)
+}
+
+#[test]
+fn provider_timeout_returns_error_and_falls_back_gracefully_with_60s_production_limit() {
+	// Production whole-request timeout must be 60 s (connect timeout stays 5 s).
+	assert_eq!(
+		provider::REQUEST_TIMEOUT,
+		std::time::Duration::from_secs(60)
+	);
+
+	let runtime = tokio::runtime::Runtime::new().unwrap();
+	let short_timeout = std::time::Duration::from_millis(150);
+	let prompt_jobs = [provider::PromptJob {
+		id: "unit-tests",
+		default: monochange_config::CiDefault::Run,
+		rigor: monochange_config::CiRigor::Balanced,
+		graph_run: true,
+		graph_reason: "affected",
+	}];
+	let changed_files = vec!["crates/app/src/lib.rs".to_string()];
+	let affected = vec!["app".to_string()];
+	let history = Vec::new();
+	let prompt = provider::DecisionPrompt {
+		jobs: &prompt_jobs,
+		changed_files: &changed_files,
+		affected_packages: &affected,
+		recent_history: &history,
+	};
+
+	// 1. Direct provider query against a TCP peer that accepts and never responds
+	//    must fail quickly with a provider timeout error.
+	let (hang_url, accepted_rx, release_tx, hang_handle) = spawn_hanging_tcp_once();
+	let started = std::time::Instant::now();
+	let err = runtime
+		.block_on(provider::query_external_decision_provider_with_timeout(
+			CiDecisionProvider::OpencodeGo,
+			&provider::ProviderOverrides {
+				model: None,
+				api_url: Some(&hang_url),
+				api_key: Some("test-timeout-token"),
+				api_key_env: None,
+				account_id: None,
+			},
+			&prompt,
+			short_timeout,
+		))
+		.unwrap_err();
+	let elapsed = started.elapsed();
+	assert!(
+		accepted_rx
+			.recv_timeout(std::time::Duration::from_secs(2))
+			.is_ok(),
+		"hanging test server must have accepted the TCP connection"
+	);
+	assert!(
+		release_tx.send(()).is_ok(),
+		"hanging test server must still be holding the socket open when the client times out"
+	);
+	hang_handle.join().unwrap();
+
+	assert!(
+		elapsed >= std::time::Duration::from_millis(100),
+		"provider returned before the short timeout elapsed ({elapsed:?}): {err}"
+	);
+	assert!(
+		elapsed < std::time::Duration::from_secs(5),
+		"timeout test waited too long: {elapsed:?}"
+	);
+	assert!(
+		err.contains("opencode-go request failed"),
+		"unexpected timeout error: {err}"
+	);
+
+	// 2. Through `ci decide`, the same hanging provider falls back gracefully with
+	//    `M = none`: default-run follows `G`, default-skip under `balanced` stays skipped.
+	let repo = tempdir().unwrap();
+	init_git_repo_with_origin(repo.path(), "https://github.com/acme/timeout-fallback.git");
+	write_ci_workspace(
+		repo.path(),
+		r#"
+[ci]
+rigor = "balanced"
+
+[ci.model]
+provider = "opencode-go"
+api_key_env = "TEST_TIMEOUT_API_KEY"
+
+[ci.jobs.unit-tests]
+packages = ["app"]
+
+[ci.jobs.deploy-preview]
+default = "skip"
+packages = ["app"]
+"#,
+	);
+
+	let (decide_url, decide_accepted_rx, decide_release_tx, decide_handle) =
+		spawn_hanging_tcp_once();
+	let cli_matches = build_ci_subcommand()
+		.try_get_matches_from([
+			"ci",
+			"decide",
+			"--branch",
+			"feat/timeout-fallback",
+			"--api-url",
+			&decide_url,
+			"--changed-files",
+			"crates/app/src/lib.rs",
+			"--format",
+			"json",
+		])
+		.unwrap();
+	let decide_matches = cli_matches.subcommand_matches("decide").unwrap();
+
+	let decide_started = std::time::Instant::now();
+	let decide_json =
+		temp_env::with_var("TEST_TIMEOUT_API_KEY", Some("test-timeout-token"), || {
+			runtime
+				.block_on(decide::decide_pipeline_with_timeout(
+					repo.path(),
+					decide_matches,
+					None,
+					Some(short_timeout),
+				))
+				.unwrap()
+		});
+	let decide_elapsed = decide_started.elapsed();
+	assert!(
+		decide_accepted_rx
+			.recv_timeout(std::time::Duration::from_secs(2))
+			.is_ok(),
+		"hanging decide test server must have accepted the TCP connection"
+	);
+	assert!(
+		decide_release_tx.send(()).is_ok(),
+		"hanging decide test server must still be holding the socket open when decide times out"
+	);
+	decide_handle.join().unwrap();
+
+	assert!(
+		decide_elapsed >= std::time::Duration::from_millis(100),
+		"decide returned before the short timeout elapsed ({decide_elapsed:?})"
+	);
+	assert!(
+		decide_elapsed < std::time::Duration::from_secs(5),
+		"decide timeout fallback waited too long: {decide_elapsed:?}"
+	);
+
+	let report: CiDecideReport = serde_json::from_str(&decide_json).unwrap();
+	let unit_tests = report
+		.jobs
+		.iter()
+		.find(|job| job.job == "unit-tests")
+		.unwrap();
+	let deploy_preview = report
+		.jobs
+		.iter()
+		.find(|job| job.job == "deploy-preview")
+		.unwrap();
+
+	assert!(
+		unit_tests.run,
+		"default-run affected job must fall back to G=true on provider timeout"
+	);
+	assert_eq!(unit_tests.provider, "graph");
+	assert!(
+		unit_tests.reason.contains("model: none (provider failed:")
+			&& unit_tests.reason.contains("opencode-go request failed"),
+		"unexpected unit-tests reason: {}",
+		unit_tests.reason
+	);
+
+	assert!(
+		!deploy_preview.run,
+		"default-skip balanced job must stay skipped (M=none) on provider timeout"
+	);
+	assert_eq!(deploy_preview.provider, "graph");
+	assert!(
+		deploy_preview
+			.reason
+			.contains("model: none (provider failed:")
+			&& deploy_preview.reason.contains("opencode-go request failed"),
+		"unexpected deploy-preview reason: {}",
+		deploy_preview.reason
+	);
+}

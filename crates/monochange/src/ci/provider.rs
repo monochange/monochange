@@ -40,7 +40,11 @@ Respond strictly with a JSON object mapping each job id to {\"run\": true|false,
 /// Connection timeout for provider requests.
 const HTTP_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 /// Whole-request timeout for provider requests.
-const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
+///
+/// Raised to 60 s because reasoning-capable chat models under load routinely
+/// take 15–45 s before returning a complete JSON decision; a 15 s limit caused
+/// healthy calls to time out before the provider's 200 response arrived.
+pub(super) const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
 /// Sampling temperature used for gatekeeper prompts.
 const DETERMINISTIC_TEMPERATURE: f64 = 0.0;
 /// Fallback account segment used when a Cloudflare account id is unknown.
@@ -232,7 +236,18 @@ pub(super) async fn query_external_decision_provider(
 	overrides: &ProviderOverrides<'_>,
 	prompt: &DecisionPrompt<'_>,
 ) -> Result<ProviderCallOutcome, String> {
-	let client = build_http_client()?;
+	query_external_decision_provider_with_timeout(provider, overrides, prompt, REQUEST_TIMEOUT)
+		.await
+}
+
+/// Ask an external provider which jobs should run using an explicit whole-request timeout.
+pub(super) async fn query_external_decision_provider_with_timeout(
+	provider: CiDecisionProvider,
+	overrides: &ProviderOverrides<'_>,
+	prompt: &DecisionPrompt<'_>,
+	request_timeout: Duration,
+) -> Result<ProviderCallOutcome, String> {
+	let client = build_http_client(request_timeout)?;
 
 	match provider {
 		CiDecisionProvider::Graph => Err("graph provider is local".to_string()),
@@ -242,12 +257,12 @@ pub(super) async fn query_external_decision_provider(
 }
 
 /// Build the shared HTTP client with bounded timeouts.
-fn build_http_client() -> Result<Client, String> {
+fn build_http_client(request_timeout: Duration) -> Result<Client, String> {
 	let _ = rustls::crypto::ring::default_provider().install_default();
 
 	Client::builder()
 		.connect_timeout(HTTP_CONNECT_TIMEOUT)
-		.timeout(REQUEST_TIMEOUT)
+		.timeout(request_timeout)
 		.build()
 		.map_err(|error| format!("failed to build HTTP client: {error}"))
 }

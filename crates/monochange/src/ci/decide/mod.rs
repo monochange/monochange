@@ -17,6 +17,7 @@ use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 use std::path::Path;
 use std::path::PathBuf;
+use std::time::Duration;
 
 use chrono::Utc;
 use clap::ArgMatches;
@@ -52,6 +53,7 @@ use super::provider::ProviderDecision;
 use super::provider::ProviderOverrides;
 use super::provider::default_model_for;
 use super::provider::query_external_decision_provider;
+use super::provider::query_external_decision_provider_with_timeout;
 use super::render::render_decide_report;
 use super::render::render_fail_safe_json;
 use super::render::render_fail_safe_outputs;
@@ -204,6 +206,16 @@ async fn decide_pipeline(
 	matches: &ArgMatches,
 	github_output: Option<&Path>,
 ) -> MonochangeResult<String> {
+	decide_pipeline_with_timeout(root, matches, github_output, None).await
+}
+
+/// Run the full decision pipeline with an optional provider request timeout override.
+pub(super) async fn decide_pipeline_with_timeout(
+	root: &Path,
+	matches: &ArgMatches,
+	github_output: Option<&Path>,
+	request_timeout: Option<Duration>,
+) -> MonochangeResult<String> {
 	let input = parse_decide_input(root, matches, github_output)?;
 	let mut memory = auth::load_ci_memory_store(
 		root,
@@ -251,7 +263,15 @@ async fn decide_pipeline(
 		&memory,
 	);
 	let affected_packages = combined_affected_packages(&standard_graph, pedantic_graph.as_ref());
-	let phase = run_provider_phase(&input, &prepared, &memory, &affected_packages, run_all).await;
+	let phase = run_provider_phase(
+		&input,
+		&prepared,
+		&memory,
+		&affected_packages,
+		run_all,
+		request_timeout,
+	)
+	.await;
 
 	let mut records = Vec::with_capacity(prepared.len());
 
@@ -584,6 +604,7 @@ async fn run_provider_phase(
 	memory: &CiMemoryStore,
 	affected_packages: &[String],
 	whole_run_everything: bool,
+	request_timeout: Option<Duration>,
 ) -> ProviderPhase {
 	let provider = match input.model_source {
 		ModelSource::Off => return ProviderPhase::Off,
@@ -633,7 +654,20 @@ async fn run_provider_phase(
 		recent_history: &recent_history(memory),
 	};
 
-	match query_external_decision_provider(provider, &overrides_from(input), &prompt).await {
+	let outcome = match request_timeout {
+		Some(timeout) => {
+			query_external_decision_provider_with_timeout(
+				provider,
+				&overrides_from(input),
+				&prompt,
+				timeout,
+			)
+			.await
+		}
+		None => query_external_decision_provider(provider, &overrides_from(input), &prompt).await,
+	};
+
+	match outcome {
 		Ok(outcome) => {
 			ProviderPhase::Responded(outcome.decisions, outcome.provider_used, outcome.model_used)
 		}
