@@ -8,13 +8,15 @@
 //! once the app links `leptoskit_rpc` 0.3 and annotates them with `#[api]`.
 //! Wire DTOs for those RPCs live in `monochange_shared`.
 //!
-//! ## Hosted release RPC
+//! ## Hosted workflow RPC
 //!
-//! The hosted release commit, release pull request, and workflow dispatch
-//! the CLI calls from CI are RPC operations too
-//! (`monochange_app::server_fns::hosted`). They authenticate a workflow's
-//! OIDC token or `MONOCHANGE_TOKEN` in `machine_gate` before the body is
-//! read, instead of a browser session.
+//! The hosted release commit, release pull request, workflow dispatch, and CI
+//! job decision (`hosted_ci_decide`) operations the CLI calls from CI are RPC
+//! operations too (`monochange_app::server_fns::hosted`). They authenticate a
+//! workflow's OIDC token (or `MONOCHANGE_TOKEN` for the release operations;
+//! `hosted_ci_decide` requires a GitHub Actions OIDC token with audience
+//! `https://monochange.dev` only) in `machine_gate` before the body is read,
+//! instead of a browser session.
 //!
 //! ## Machine HTTP (Class B)
 //!

@@ -52,14 +52,15 @@ const KEY_HINT_CHARS: usize = 4;
 const AZURE_WIRESERVER_IPV4: Ipv4Addr = Ipv4Addr::new(168, 63, 129, 16);
 
 /// One chat message forwarded to the provider.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct ProxyMessage {
 	pub role: String,
 	pub content: String,
 }
 
 /// Parsed per-job decision returned to the CI caller.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct JobDecision {
 	pub run: bool,
 	pub reason: String,

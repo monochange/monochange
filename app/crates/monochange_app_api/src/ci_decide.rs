@@ -1,12 +1,15 @@
-//! `POST /api/ci/decide` — hosted CI job-decision proxy endpoint.
+//! Core authentication, rate-limiting, validation, and provider-proxy logic
+//! for the hosted `hosted_ci_decide` RPC operation (`POST /api/hosted_ci_decide`).
 //!
-//! GitHub Actions workflows authenticate with an OIDC JWT (`aud =
-//! https://monochange.dev`). The server matches the numeric `repository_id`
-//! claim to an installed repository, resolves the repository's configured AI
-//! model key (organization key first, then linked user key), unseals it in
-//! memory, calls the configured OpenAI-compatible provider, and returns the
-//! parsed `{job: {run, reason}}` decisions. The API key never leaves the
-//! server.
+//! GitHub Actions workflows authenticate exclusively with an OIDC JWT (`aud =
+//! https://monochange.dev`). [`authenticate`] verifies the token, matches the
+//! numeric `repository_id` claim to an installed repository, and enforces the
+//! 60 requests / hour per-repository quota before any request body byte is
+//! read. [`decide`] then validates the decoded request, resolves and unseals
+//! the repository's configured AI model key (organization key first, then
+//! linked user key), calls the configured OpenAI-compatible provider, and
+//! returns the parsed `{job: {run, reason}}` decisions. The API key never
+//! leaves the server.
 
 #[cfg(test)]
 #[path = "__tests__/ci_decide_tests.rs"]
@@ -19,10 +22,6 @@ use std::sync::atomic::AtomicU64;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use axum::Json;
-use axum::body::Body;
-use axum::body::HttpBody;
-use axum::extract::State;
 use axum::http::HeaderMap;
 use axum::http::StatusCode;
 use axum::http::header::AUTHORIZATION;
@@ -30,8 +29,10 @@ use governor::Quota;
 use governor::RateLimiter;
 use governor::clock::DefaultClock;
 use governor::state::keyed::DefaultKeyedStateStore;
+use monochange_app_db::model_keys::ModelKeyRecord;
 use monochange_app_db::model_keys::RepositoryModelLookup;
 use monochange_shared::ModelProvider;
+use schemars::JsonSchema;
 use serde::Deserialize;
 use serde::Serialize;
 
@@ -42,9 +43,6 @@ use crate::model_proxy::ProxyMessage;
 use crate::model_proxy::request_ci_decisions;
 use crate::oidc::CI_DECIDE_AUDIENCE;
 use crate::token_vault::VaultPurpose;
-
-/// Fixed path mounted on the API router.
-pub const CI_DECIDE_PATH: &str = "/api/ci/decide";
 
 /// Maximum accepted request body size (256 KiB).
 pub const CI_DECIDE_MAX_BODY_BYTES: usize = 256 * 1024;
@@ -67,7 +65,7 @@ const PRUNE_EVERY_N_CHECKS: u64 = 1024;
 
 type RepoLimiter = RateLimiter<i64, DefaultKeyedStateStore<i64>, DefaultClock>;
 
-/// In-process per-repository rate limiter for `POST /api/ci/decide`.
+/// In-process per-repository rate limiter for `hosted_ci_decide`.
 #[derive(Clone)]
 pub struct CiDecideRateLimiter {
 	limiter: Arc<RepoLimiter>,
@@ -148,43 +146,77 @@ impl CiDecideRateLimiter {
 	}
 }
 
-/// Request payload accepted by `POST /api/ci/decide`.
-#[derive(Debug, Clone, Deserialize)]
+/// Request payload accepted by `hosted_ci_decide`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct CiDecideRequest {
 	pub version: u32,
 	pub jobs: Vec<String>,
 	pub messages: Vec<ProxyMessage>,
 }
 
-/// Success response body returned by `POST /api/ci/decide`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// Success response body returned by `hosted_ci_decide`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct CiDecideResponse {
 	pub provider: String,
 	pub model: String,
 	pub decisions: BTreeMap<String, JobDecision>,
 }
 
-/// Machine-readable error response body returned by `POST /api/ci/decide`.
+/// Machine-readable error payload returned by `hosted_ci_decide`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct CiDecideErrorBody {
-	pub error: &'static str,
+pub struct CiDecideError {
+	pub status: u16,
+	pub error: String,
 	pub message: String,
 }
 
-type CiDecideError = (StatusCode, Json<CiDecideErrorBody>);
-
-fn error_response(
-	status: StatusCode,
-	code: &'static str,
-	message: impl Into<String>,
-) -> CiDecideError {
-	(
-		status,
-		Json(CiDecideErrorBody {
-			error: code,
+impl CiDecideError {
+	/// Build one structured error from an HTTP status, stable error code, and
+	/// fixed human-readable message.
+	#[must_use]
+	pub fn new(status: StatusCode, error: &'static str, message: impl Into<String>) -> Self {
+		Self {
+			status: status.as_u16(),
+			error: error.to_owned(),
 			message: message.into(),
-		}),
-	)
+		}
+	}
+
+	/// Build a `429 rate_limited` error matching the `hosted_ci_decide` error
+	/// contract (shared with the per-IP rate limiter).
+	#[must_use]
+	pub fn rate_limited(message: impl Into<String>) -> Self {
+		Self::new(StatusCode::TOO_MANY_REQUESTS, "rate_limited", message)
+	}
+
+	/// HTTP status code associated with this error.
+	#[must_use]
+	pub fn status_code(&self) -> StatusCode {
+		StatusCode::from_u16(self.status).unwrap_or(StatusCode::BAD_GATEWAY)
+	}
+}
+
+/// Verified workflow caller produced by [`authenticate`] and passed to
+/// [`decide`] through request extensions.
+///
+/// Kept completely distinct from [`crate::release_api::Caller`] so a CI decide
+/// caller cannot invoke hosted release operations and a hosted release caller
+/// cannot invoke `hosted_ci_decide`.
+#[derive(Clone)]
+pub struct CiDecideCaller {
+	github_repo_id: i64,
+	configured_key: Option<ModelKeyRecord>,
+}
+
+impl std::fmt::Debug for CiDecideCaller {
+	fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		formatter
+			.debug_struct("CiDecideCaller")
+			.field("github_repo_id", &self.github_repo_id)
+			.field("has_configured_key", &self.configured_key.is_some())
+			.finish()
+	}
 }
 
 /// Validate a single job id against `^[A-Za-z0-9_.-]{1,100}$`.
@@ -233,38 +265,6 @@ fn validate_messages(messages: &[ProxyMessage]) -> Result<(), String> {
 	Ok(())
 }
 
-/// Read up to `max_bytes` from `body`, returning `413 request_too_large` only
-/// when the byte cap is exceeded and `422 invalid_request` on any other stream
-/// read error.
-async fn read_bounded_body(body: Body, max_bytes: usize) -> Result<Vec<u8>, CiDecideError> {
-	let mut body = std::pin::pin!(body);
-	let mut bytes = Vec::new();
-
-	while let Some(frame_result) = std::future::poll_fn(|cx| body.as_mut().poll_frame(cx)).await {
-		let frame = frame_result.map_err(|_| {
-			error_response(
-				StatusCode::UNPROCESSABLE_ENTITY,
-				"invalid_request",
-				"failed to read request body",
-			)
-		})?;
-
-		if let Ok(data) = frame.into_data() {
-			if data.len() > max_bytes.saturating_sub(bytes.len()) {
-				return Err(error_response(
-					StatusCode::PAYLOAD_TOO_LARGE,
-					"request_too_large",
-					format!("request body exceeds the {max_bytes}-byte limit"),
-				));
-			}
-
-			bytes.extend_from_slice(&data);
-		}
-	}
-
-	Ok(bytes)
-}
-
 /// Validate a decoded [`CiDecideRequest`] against the fixed endpoint contract.
 pub fn validate_request(request: &CiDecideRequest) -> Result<(), String> {
 	if request.version != SUPPORTED_VERSION {
@@ -279,12 +279,18 @@ pub fn validate_request(request: &CiDecideRequest) -> Result<(), String> {
 	Ok(())
 }
 
-/// `POST /api/ci/decide` Axum handler.
-pub async fn decide(
-	State(state): State<AppState>,
-	headers: HeaderMap,
-	body: Body,
-) -> Result<Json<CiDecideResponse>, CiDecideError> {
+/// Authenticate a `hosted_ci_decide` workflow caller before any request body
+/// byte is read.
+///
+/// Enforces the exact security order:
+/// 1. Verify the GitHub Actions OIDC JWT strictly against `https://monochange.dev`
+///    (`MONOCHANGE_TOKEN` and `MONOCHANGE_OIDC_AUDIENCE` are never accepted).
+/// 2. Confirm the repository has an active monochange GitHub App installation.
+/// 3. Enforce the 60 requests / hour per-repository rate limit.
+pub async fn authenticate(
+	state: &AppState,
+	headers: &HeaderMap,
+) -> Result<CiDecideCaller, CiDecideError> {
 	// 1. Authenticate GitHub Actions OIDC JWT before reading the body.
 	let bearer = headers
 		.get(AUTHORIZATION)
@@ -292,7 +298,7 @@ pub async fn decide(
 		.and_then(|value| value.strip_prefix("Bearer "))
 		.filter(|token| !token.is_empty())
 		.ok_or_else(|| {
-			error_response(
+			CiDecideError::new(
 				StatusCode::UNAUTHORIZED,
 				"invalid_token",
 				"missing or malformed Authorization: Bearer OIDC token",
@@ -304,7 +310,7 @@ pub async fn decide(
 		.verify_with_audience(bearer, CI_DECIDE_AUDIENCE)
 		.await
 		.map_err(|_| {
-			error_response(
+			CiDecideError::new(
 				StatusCode::UNAUTHORIZED,
 				"invalid_token",
 				"GitHub Actions OIDC token verification failed",
@@ -312,7 +318,7 @@ pub async fn decide(
 		})?;
 
 	let github_repo_id = claims.numeric_repository_id().ok_or_else(|| {
-		error_response(
+		CiDecideError::new(
 			StatusCode::UNAUTHORIZED,
 			"invalid_token",
 			"OIDC token carries no numeric repository_id claim",
@@ -325,7 +331,7 @@ pub async fn decide(
 			.await
 			.map_err(|error| {
 				tracing::error!(%error, github_repo_id, "repository model key lookup failed");
-				error_response(
+				CiDecideError::new(
 					StatusCode::BAD_GATEWAY,
 					"provider_failed",
 					"repository configuration lookup failed",
@@ -334,7 +340,7 @@ pub async fn decide(
 
 	let configured_key = match lookup {
 		RepositoryModelLookup::NotInstalled => {
-			return Err(error_response(
+			return Err(CiDecideError::new(
 				StatusCode::FORBIDDEN,
 				"repository_not_installed",
 				"repository does not have the monochange GitHub App installed",
@@ -346,32 +352,32 @@ pub async fn decide(
 	// 3. Enforce the 60 requests / hour per-repository rate limit before
 	// buffering or parsing the body so invalid bodies are never free.
 	if !state.ci_decide_rate_limiter.check(github_repo_id) {
-		return Err(error_response(
-			StatusCode::TOO_MANY_REQUESTS,
-			"rate_limited",
+		return Err(CiDecideError::rate_limited(
 			"repository exceeded the 60 requests per hour limit",
 		));
 	}
 
-	// 4. Enforce the 256 KiB request body limit (413 only on size overflow;
-	// 422 on stream read errors).
-	let bytes = read_bounded_body(body, CI_DECIDE_MAX_BODY_BYTES).await?;
+	Ok(CiDecideCaller {
+		github_repo_id,
+		configured_key,
+	})
+}
 
-	// 5. Parse and validate the JSON request.
-	let request: CiDecideRequest = serde_json::from_slice(&bytes).map_err(|_| {
-		error_response(
-			StatusCode::UNPROCESSABLE_ENTITY,
-			"invalid_request",
-			"request body is not valid JSON matching the decide schema",
-		)
-	})?;
+/// Execute the `hosted_ci_decide` decision request for a caller verified by
+/// [`authenticate`].
+pub async fn decide(
+	state: &AppState,
+	caller: &CiDecideCaller,
+	request: CiDecideRequest,
+) -> Result<CiDecideResponse, CiDecideError> {
+	// 1. Validate the decoded request against the fixed contract.
 	validate_request(&request).map_err(|message| {
-		error_response(StatusCode::UNPROCESSABLE_ENTITY, "invalid_request", message)
+		CiDecideError::new(StatusCode::UNPROCESSABLE_ENTITY, "invalid_request", message)
 	})?;
 
-	// 6. Require a resolved model key (org key, else linked user key).
-	let key_record = configured_key.ok_or_else(|| {
-		error_response(
+	// 2. Require a resolved model key (org key, else linked user key).
+	let key_record = caller.configured_key.as_ref().ok_or_else(|| {
+		CiDecideError::new(
 			StatusCode::NOT_FOUND,
 			"no_model_configured",
 			"no AI model key is configured for this repository or its organization",
@@ -379,24 +385,24 @@ pub async fn decide(
 	})?;
 
 	let provider = ModelProvider::parse(&key_record.provider).ok_or_else(|| {
-		error_response(
+		CiDecideError::new(
 			StatusCode::BAD_GATEWAY,
 			"provider_failed",
 			"configured provider is not supported",
 		)
 	})?;
 
-	// 7. Unseal the key under the ModelKey AAD and forward the decision request.
+	// 3. Unseal the key under the ModelKey AAD and forward the decision request.
 	let api_key = state
 		.token_vault
 		.open_with_purpose(&key_record.sealed_api_key, VaultPurpose::ModelKey)
 		.map_err(|_| {
 			tracing::warn!(
 				key_id = key_record.id,
-				github_repo_id,
+				github_repo_id = caller.github_repo_id,
 				"stored model key could not be unsealed"
 			);
-			error_response(
+			CiDecideError::new(
 				StatusCode::BAD_GATEWAY,
 				"provider_failed",
 				"configured model key could not be decrypted",
@@ -430,14 +436,14 @@ pub async fn decide(
 		tracing::warn!(
 			key_id = key_record.id,
 			provider = provider.as_str(),
-			github_repo_id,
+			github_repo_id = caller.github_repo_id,
 			%error,
 			"CI decide provider call failed"
 		);
-		error_response(StatusCode::BAD_GATEWAY, "provider_failed", message)
+		CiDecideError::new(StatusCode::BAD_GATEWAY, "provider_failed", message)
 	})?;
 
-	// 8. Record successful usage timestamp without failing the caller if the
+	// 4. Record successful usage timestamp without failing the caller if the
 	// touch write encounters a transient DB error.
 	if let Err(error) =
 		monochange_app_db::model_keys::touch_last_used(&state.db, key_record.id).await
@@ -449,9 +455,9 @@ pub async fn decide(
 		);
 	}
 
-	Ok(Json(CiDecideResponse {
+	Ok(CiDecideResponse {
 		provider: provider.as_str().to_owned(),
-		model: key_record.model,
+		model: key_record.model.clone(),
 		decisions,
-	}))
+	})
 }

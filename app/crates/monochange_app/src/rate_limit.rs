@@ -69,9 +69,6 @@ pub const CLEANUP_INTERVAL: Duration = Duration::from_secs(60);
 /// GitHub's webhook deliveries, exempt from limits.
 const WEBHOOK_PATH: &str = "/api/github/webhooks";
 
-/// Hosted CI decision proxy, governed by its own per-repository hourly limit.
-const CI_DECIDE_PATH: &str = monochange_app_api::ci_decide::CI_DECIDE_PATH;
-
 const RATELIMIT_POLICY: HeaderName = HeaderName::from_static("ratelimit-policy");
 const RATELIMIT: HeaderName = HeaderName::from_static("ratelimit");
 
@@ -244,10 +241,9 @@ impl Decision {
 			}
 			Surface::Rest => Json(ApiError { message }).into_response(),
 			Surface::CiDecide => {
-				Json(monochange_app_api::ci_decide::CiDecideErrorBody {
-					error: "rate_limited",
+				Json(monochange_app_api::ci_decide::CiDecideError::rate_limited(
 					message,
-				})
+				))
 				.into_response()
 			}
 			Surface::OAuth => message.into_response(),
@@ -321,7 +317,7 @@ impl RateLimit {
 
 		if oauth_page {
 			Some(Surface::OAuth)
-		} else if path == CI_DECIDE_PATH {
+		} else if crate::server_fns::hosted::is_ci_decide_path(path) {
 			Some(Surface::CiDecide)
 		} else if self.limits.server_fn_paths.contains(path) {
 			Some(Surface::ServerFunction)

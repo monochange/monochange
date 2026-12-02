@@ -60,6 +60,12 @@ impl std::error::Error for MonochangeError {}
 #[allow(clippy::disallowed_methods)]
 #[tokio::main]
 async fn main() -> Result<(), MonochangeError> {
+	// Export the published RPC specification and exit when `leptoskit rpc`
+	// invokes the server binary with `LEPTOSKIT_RPC_SPEC_OUT`.
+	// patch-coverage:ignore-start -- binary startup is exercised by `leptoskit rpc spec` and `app/deploy/verify-image.sh`; RPC spec collection is covered by hosted_tests.
+	leptoskit_rpc::spec::export_if_requested();
+	// patch-coverage:ignore-end
+
 	// Initialize tracing
 	tracing_subscriber::fmt()
 		.with_env_filter(

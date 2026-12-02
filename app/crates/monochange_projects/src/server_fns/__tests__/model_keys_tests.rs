@@ -788,7 +788,7 @@ async fn suspended_installation_rejects_new_links_and_account_can_remove_orphane
 			.is_empty()
 	);
 
-	// After Bob removes his link, acme/core resolves no key for /api/ci/decide.
+	// After Bob removes his link, acme/core resolves no key for hosted_ci_decide.
 	assert_eq!(
 		monochange_app_db::model_keys::resolve_key_for_github_repository(&state.db, 9301)
 			.await

@@ -1,13 +1,14 @@
-//! End-to-end and unit tests for `POST /api/ci/decide`.
+//! Unit tests for the `hosted_ci_decide` core (`authenticate` and `decide`).
 
 #![allow(clippy::disallowed_methods)]
 
 use std::sync::Arc;
 use std::sync::OnceLock;
 
-use axum::body::Body;
-use axum::http::Request;
+use axum::http::HeaderMap;
+use axum::http::HeaderValue;
 use axum::http::StatusCode;
+use axum::http::header::AUTHORIZATION;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use httpmock::Method::GET;
@@ -27,15 +28,15 @@ use rsa::pkcs1::EncodeRsaPrivateKey;
 use rsa::rand_core::OsRng;
 use rsa::traits::PublicKeyParts;
 use serde_json::json;
-use tower::ServiceExt;
 
-use super::CI_DECIDE_MAX_BODY_BYTES;
-use super::CI_DECIDE_PATH;
 use super::CI_DECIDE_PER_HOUR_LIMIT;
+use super::CiDecideError;
 use super::CiDecideRateLimiter;
+use super::CiDecideRequest;
+use super::authenticate;
+use super::decide;
 use crate::AppSecrets;
 use crate::AppState;
-use crate::api_router;
 use crate::model_proxy::ModelProxyOverrides;
 use crate::oidc::CI_DECIDE_AUDIENCE;
 use crate::oidc::GITHUB_ACTIONS_ISSUER;
@@ -200,27 +201,43 @@ fn valid_payload() -> serde_json::Value {
 	})
 }
 
+fn bearer_headers(bearer: Option<&str>) -> HeaderMap {
+	let mut headers = HeaderMap::new();
+	if let Some(token) = bearer {
+		headers.insert(
+			AUTHORIZATION,
+			HeaderValue::from_str(&format!("Bearer {token}")).unwrap(),
+		);
+	}
+	headers
+}
+
 async fn post_decide(
 	state: &AppState,
 	bearer: Option<&str>,
 	raw_body: Vec<u8>,
 ) -> (StatusCode, serde_json::Value) {
-	let mut builder = Request::builder()
-		.method("POST")
-		.uri(CI_DECIDE_PATH)
-		.header("content-type", "application/json");
-	if let Some(token) = bearer {
-		builder = builder.header("authorization", format!("Bearer {token}"));
+	let headers = bearer_headers(bearer);
+	let caller = match authenticate(state, &headers).await {
+		Ok(caller) => caller,
+		Err(error) => {
+			return (error.status_code(), serde_json::to_value(error).unwrap());
+		}
+	};
+
+	let Ok(request) = serde_json::from_slice::<CiDecideRequest>(&raw_body) else {
+		let error = CiDecideError::new(
+			StatusCode::UNPROCESSABLE_ENTITY,
+			"invalid_request",
+			"request body is not valid JSON matching the decide schema",
+		);
+		return (error.status_code(), serde_json::to_value(error).unwrap());
+	};
+
+	match decide(state, &caller, request).await {
+		Ok(response) => (StatusCode::OK, serde_json::to_value(response).unwrap()),
+		Err(error) => (error.status_code(), serde_json::to_value(error).unwrap()),
 	}
-	let response = api_router(state.clone())
-		.oneshot(builder.body(Body::from(raw_body)).unwrap())
-		.await
-		.unwrap();
-	let status = response.status();
-	let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
-		.await
-		.unwrap();
-	(status, serde_json::from_slice(&bytes).unwrap())
 }
 
 #[tokio::test]
@@ -369,16 +386,20 @@ async fn request_limits_and_validation_return_documented_error_codes() {
 	let state = test_state(&jwks, &provider).await;
 	let token = valid_token(90001);
 
-	// Body > 256 KiB -> 413 request_too_large.
-	let huge = vec![b' '; CI_DECIDE_MAX_BODY_BYTES + 1];
-	let (status, json) = post_decide(&state, Some(&token), huge).await;
-	assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
-	assert_eq!(json["error"], "request_too_large");
-
-	// Invalid JSON -> 422 invalid_request.
-	let (status, json) = post_decide(&state, Some(&token), b"{not json".to_vec()).await;
-	assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
-	assert_eq!(json["error"], "invalid_request");
+	// Unknown fields in request or message are rejected by serde(deny_unknown_fields).
+	for unknown_field_payload in [
+		json!({"version": 1, "jobs": ["lint"], "messages": [{"role": "user", "content": "hi"}], "extra": true}),
+		json!({"version": 1, "jobs": ["lint"], "messages": [{"role": "user", "content": "hi", "extra": 1}]}),
+	] {
+		let (status, json) = post_decide(
+			&state,
+			Some(&token),
+			serde_json::to_vec(&unknown_field_payload).unwrap(),
+		)
+		.await;
+		assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+		assert_eq!(json["error"], "invalid_request");
+	}
 
 	// Wrong version, empty jobs, >200 jobs, invalid job id, empty messages, disallowed role.
 	let too_many_jobs: Vec<String> = (0..201).map(|index| format!("job_{index}")).collect();
@@ -711,10 +732,10 @@ async fn invalid_bodies_spend_repository_rate_limit_and_limiter_prunes_idle_keys
 	assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 	assert_eq!(body["error"], "invalid_request");
 
-	// Third request is rejected as 429 BEFORE reading the body (even an oversized body).
-	let huge = vec![b'x'; CI_DECIDE_MAX_BODY_BYTES + 16];
-	let (status, body) = post_decide(&state, Some(&token), huge).await;
+	// Third request is rejected as 429 during authenticate before any body is parsed.
+	let (status, body) = post_decide(&state, Some(&token), b"{ignored".to_vec()).await;
 	assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+	assert_eq!(body["status"], 429);
 	assert_eq!(body["error"], "rate_limited");
 
 	// Bounded keyed store prunes expired entries via cleanup task.
@@ -780,38 +801,47 @@ async fn validation_errors_name_index_without_echoing_invalid_job_id_or_role() {
 }
 
 #[tokio::test]
-async fn body_stream_read_error_returns_422_not_413() {
-	struct FailingBody;
-
-	impl axum::body::HttpBody for FailingBody {
-		type Data = axum::body::Bytes;
-		type Error = std::io::Error;
-
-		fn poll_frame(
-			self: std::pin::Pin<&mut Self>,
-			_cx: &mut std::task::Context<'_>,
-		) -> std::task::Poll<Option<Result<http_body::Frame<Self::Data>, Self::Error>>> {
-			std::task::Poll::Ready(Some(Err(std::io::Error::other("broken request stream"))))
-		}
-	}
-
+async fn caller_debug_redacts_key_material_and_error_status_falls_back_to_502() {
 	let jwks = MockServer::start_async().await;
 	let provider = MockServer::start_async().await;
 	let state = test_state(&jwks, &provider).await;
-	let app = api_router(state);
-	let request = Request::builder()
-		.method("POST")
-		.uri(CI_DECIDE_PATH)
-		.header("authorization", format!("Bearer {}", valid_token(90001)))
-		.body(Body::new(FailingBody))
-		.unwrap();
-	let response = app.oneshot(request).await.unwrap();
-	assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
-	let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+
+	let key = create_user_key(
+		&state.db,
+		1,
+		&NewModelKey {
+			label: "Debug check",
+			provider: "openrouter",
+			base_url: None,
+			model: "test-model",
+			sealed_api_key: &state
+				.token_vault
+				.seal_with_purpose("sk-must-not-appear-in-caller-debug", VaultPurpose::ModelKey),
+			key_hint: "ebug",
+		},
+	)
+	.await
+	.unwrap();
+	set_repository_link(&state.db, 100, Some(key.id))
 		.await
 		.unwrap();
-	let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
-	assert_eq!(body["error"], "invalid_request");
+
+	let caller = authenticate(&state, &bearer_headers(Some(&valid_token(90001))))
+		.await
+		.unwrap();
+	let debug_str = format!("{caller:?}");
+	assert!(
+		debug_str.contains("has_configured_key: true"),
+		"{debug_str}"
+	);
+	assert!(!debug_str.contains("sk-must-not-appear"), "{debug_str}");
+
+	let invalid_status = CiDecideError {
+		status: 9999,
+		error: "provider_failed".to_owned(),
+		message: "provider request failed".to_owned(),
+	};
+	assert_eq!(invalid_status.status_code(), StatusCode::BAD_GATEWAY);
 }
 
 #[tokio::test]
@@ -1026,27 +1056,21 @@ async fn provider_errors_and_unparseable_200_never_leak_key_or_marker_to_body_he
 			.with_writer(log_buf.clone())
 			.finish();
 
-		let app = api_router(state.clone());
-		let req = Request::builder()
-			.method("POST")
-			.uri(CI_DECIDE_PATH)
-			.header("authorization", format!("Bearer {}", valid_token(90001)))
-			.header("content-type", "application/json")
-			.body(Body::from(serde_json::to_vec(&valid_payload()).unwrap()))
-			.unwrap();
-		let response = app.oneshot(req).with_subscriber(subscriber).await.unwrap();
+		let (status, body_json) = post_decide(
+			&state,
+			Some(&valid_token(90001)),
+			serde_json::to_vec(&valid_payload()).unwrap(),
+		)
+		.with_subscriber(subscriber)
+		.await;
 		err_mock.assert_calls_async(1).await;
 		err_mock.delete_async().await;
 
-		assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
-		let headers_text = format!("{:?}", response.headers());
-		let body_bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
-			.await
-			.unwrap();
-		let body_text = String::from_utf8(body_bytes.to_vec()).unwrap();
-		let body_json: serde_json::Value = serde_json::from_str(&body_text).unwrap();
+		assert_eq!(status, StatusCode::BAD_GATEWAY);
+		let body_text = serde_json::to_string(&body_json).unwrap();
 		let logs = String::from_utf8_lossy(&log_buf.0.lock().unwrap()).into_owned();
 
+		assert_eq!(body_json["status"], 502);
 		assert_eq!(body_json["error"], "provider_failed");
 		assert_eq!(
 			body_json["message"],
@@ -1056,10 +1080,6 @@ async fn provider_errors_and_unparseable_200_never_leak_key_or_marker_to_body_he
 			assert!(
 				!body_text.contains(needle),
 				"{provider_name} leaked {needle} in body: {body_text}"
-			);
-			assert!(
-				!headers_text.contains(needle),
-				"{provider_name} leaked {needle} in headers: {headers_text}"
 			);
 			assert!(
 				!logs.contains(needle),
@@ -1085,31 +1105,24 @@ async fn provider_errors_and_unparseable_200_never_leak_key_or_marker_to_body_he
 		.with_writer(log_buf.clone())
 		.finish();
 
-	let app = api_router(state.clone());
-	let req = Request::builder()
-		.method("POST")
-		.uri(CI_DECIDE_PATH)
-		.header("authorization", format!("Bearer {}", valid_token(90001)))
-		.header("content-type", "application/json")
-		.body(Body::from(serde_json::to_vec(&valid_payload()).unwrap()))
-		.unwrap();
-	let response = app.oneshot(req).with_subscriber(subscriber).await.unwrap();
+	let (status, body_json) = post_decide(
+		&state,
+		Some(&valid_token(90001)),
+		serde_json::to_vec(&valid_payload()).unwrap(),
+	)
+	.with_subscriber(subscriber)
+	.await;
 	unparseable_mock.assert_calls_async(1).await;
 
-	assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
-	let headers_text = format!("{:?}", response.headers());
-	let body_bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
-		.await
-		.unwrap();
-	let body_text = String::from_utf8(body_bytes.to_vec()).unwrap();
-	let body_json: serde_json::Value = serde_json::from_str(&body_text).unwrap();
+	assert_eq!(status, StatusCode::BAD_GATEWAY);
+	let body_text = serde_json::to_string(&body_json).unwrap();
 	let logs = String::from_utf8_lossy(&log_buf.0.lock().unwrap()).into_owned();
 
+	assert_eq!(body_json["status"], 502);
 	assert_eq!(body_json["error"], "provider_failed");
 	assert_eq!(body_json["message"], "provider request failed");
 	for needle in [fake_key, marker] {
 		assert!(!body_text.contains(needle), "leaked {needle} in body");
-		assert!(!headers_text.contains(needle), "leaked {needle} in headers");
 		assert!(!logs.contains(needle), "leaked {needle} in logs: {logs}");
 	}
 }

@@ -32,7 +32,7 @@ use tokio::sync::Semaphore;
 /// The only issuer the verifier accepts.
 pub const GITHUB_ACTIONS_ISSUER: &str = "https://token.actions.githubusercontent.com";
 
-/// Fixed audience required for `POST /api/ci/decide` GitHub Actions OIDC tokens.
+/// Fixed audience required for `hosted_ci_decide` GitHub Actions OIDC tokens.
 pub const CI_DECIDE_AUDIENCE: &str = "https://monochange.dev";
 
 /// Clock-skew leeway in seconds applied to `exp` and `nbf` validation.

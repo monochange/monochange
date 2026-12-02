@@ -24,6 +24,7 @@ use super::*;
 const SECRET: &str = "rate-limit-test-secret";
 const SERVER_FN: &str = "/api/get_session123";
 const TASKS: &str = "/api/projects/acme/web/tasks";
+const HOSTED_CI_DECIDE: &str = crate::server_fns::hosted::hosted_ci_decide_path();
 
 fn tier(per_minute: u32, burst: u32) -> RateLimitTier {
 	RateLimitTier {
@@ -44,7 +45,7 @@ fn router(rate_limit: RateLimit) -> Router {
 		.route(SERVER_FN, post(|| async { "session" }))
 		.route(TASKS, get(|| async { "tasks" }))
 		.route(WEBHOOK_PATH, post(|| async { "delivered" }))
-		.route(CI_DECIDE_PATH, post(|| async { "decided" }))
+		.route(HOSTED_CI_DECIDE, post(|| async { "decided" }))
 		.route("/dashboard", get(|| async { "page" }))
 		.route("/login", get(|| async { "login" }))
 		.route("/auth/callback", get(|| async { "callback" }))
@@ -518,24 +519,42 @@ async fn embedded_address_rejections_expose_retry_headers_before_project_lookup(
 
 #[tokio::test]
 async fn ci_decide_is_ip_rate_limited_with_contract_error_body() {
+	// Include all registered server_fn paths (which include /api/hosted_ci_decide)
+	// to prove it still lands in the per-IP anonymous CiDecide bucket rather than
+	// the authenticated server-function bucket or Leptos ServerFnError encoding.
 	let app = router(RateLimit::new(
 		config(tier(1, 1), tier(100, 100)),
 		SECRET,
-		[SERVER_FN],
+		server_fn::axum::server_fn_paths().map(|(path, _)| path),
 	));
 	let peer = Some("198.51.100.42:54321");
 
 	// First request passes even when carrying a valid browser cookie; the
-	// endpoint always uses the IP bucket rather than the authenticated tier.
-	let first = send(&app, request("POST", CI_DECIDE_PATH, peer, Some(&token(7)))).await;
+	// endpoint always uses the per-IP anonymous bucket rather than the
+	// authenticated tier.
+	let first = send(
+		&app,
+		request("POST", HOSTED_CI_DECIDE, peer, Some(&token(7))),
+	)
+	.await;
 	assert_eq!(first.status(), StatusCode::OK);
+	assert_eq!(header_value(&first, "ratelimit"), Some("\"anonymous\";r=0"));
 
-	// Second request from the same IP is rejected with the /api/ci/decide JSON
-	// error contract: {"error":"rate_limited","message":"..."}.
-	let second = send(&app, request("POST", CI_DECIDE_PATH, peer, Some(&token(7)))).await;
+	// Second request from the same IP is rejected with the hosted_ci_decide JSON
+	// error contract: {"status":429,"error":"rate_limited","message":"..."}.
+	let second = send(
+		&app,
+		request("POST", HOSTED_CI_DECIDE, peer, Some(&token(7))),
+	)
+	.await;
 	assert_eq!(second.status(), StatusCode::TOO_MANY_REQUESTS);
 	assert!(header_value(&second, "retry-after").is_some());
+	assert_eq!(
+		header_value(&second, "content-type"),
+		Some("application/json")
+	);
 	let payload: serde_json::Value = serde_json::from_str(&body(second).await).unwrap();
+	assert_eq!(payload["status"], 429);
 	assert_eq!(payload["error"], "rate_limited");
 	assert!(
 		payload["message"]

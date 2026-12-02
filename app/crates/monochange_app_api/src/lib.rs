@@ -100,7 +100,6 @@ pub fn api_router(state: AppState) -> Router<()> {
 			)),
 		)
 		.route("/api/github/webhooks", post(webhooks::github_webhook))
-		.route(ci_decide::CI_DECIDE_PATH, post(ci_decide::decide))
 		.route(
 			"/api/release-commits",
 			post(release_api::create_release_commit),
@@ -227,7 +226,7 @@ pub struct AppState {
 	/// Exact redirect URIs the extension handoff may return to. Empty until an
 	/// extension id is configured, so an unconfigured extension cannot connect.
 	pub extension_redirect_uris: Vec<String>,
-	/// In-process per-repository rate limiter for `POST /api/ci/decide`.
+	/// In-process per-repository rate limiter for `hosted_ci_decide`.
 	pub ci_decide_rate_limiter: ci_decide::CiDecideRateLimiter,
 	/// Optional endpoint overrides used only by tests to route preset providers
 	/// to a local mock server.

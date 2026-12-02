@@ -490,7 +490,7 @@ pub async fn resolve_key_for_github_repository(
 	})
 }
 
-/// Record that `key_id` was successfully used by `/api/ci/decide`.
+/// Record that `key_id` was successfully used by `hosted_ci_decide`.
 pub async fn touch_last_used(pool: &DbPool, key_id: i32) -> Result<(), sqlx::Error> {
 	let now = now_rfc3339();
 	sqlx::query("UPDATE model_keys SET last_used_at = $2 WHERE id = $1")
