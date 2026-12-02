@@ -81,6 +81,8 @@ cd /tmp && monosecret run -f ~/monosecret.toml -P default --reason "ci gatekeepe
 
 ## Decision-model v2 tuning harness (40-scenario tune/holdout protocol)
 
+See [report-decision-v2.md](./report-decision-v2.md) for the live `-r4` tune/holdout results and why `DEFAULT_DECISION_THRESHOLDS` remains at `0.70 / 0.50 / 0.30 / 0.05`.
+
 `run-decision-v2.ts` drives the built `monochange ci decide --provider opencode-go-decision` binary directly against the frozen 40-scenario v2 suite (`scenarios-decision-v2/`, stratified 50/50 in `split.json` across 8 strata into 20 `tune` and 20 `holdout` scenarios, with paired scenario groups kept in the same split) and the polyglot `fixtures/workspace-v2/` workspace (`lint`, `unit`, `ios`, `android`, `desktop`, `docs-site`, `cli-telemetry`, `web`, `security`). Every command verifies all 40 scenario SHA-256 hashes, all 76 fixture file SHA-256 hashes under `fixtures/workspace-v2/`, and `manifestSha256` against `split.json` before running. Recordings, incremental `.jsonl` journals, and `.evaluated.json` markers are never committed (write them under `/tmp` or git-ignored paths).
 
 Run offline commands inside `devenv shell` so `cargo` uses the repo's pinned toolchain without triggering rustup downloads (the harness also sets `RUSTUP_AUTO_INSTALL=0`, `CARGO_NET_OFFLINE=true`, and `RUSTUP_TOOLCHAIN` when `cargo` is a rustup shim, and runs an offline `cargo metadata` preflight on the fixture).
