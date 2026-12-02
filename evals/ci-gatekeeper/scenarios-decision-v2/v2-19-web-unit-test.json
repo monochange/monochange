@@ -1,0 +1,110 @@
+{
+	"id": "v2-19-web-unit-test",
+	"title": "Test-only change in non-Cargo web package",
+	"stratum": "tests-benches-examples",
+	"category": "tests-only",
+	"prTitle": "test(web): add title substring check in packages/web/tests/app_tests.ts",
+	"prBody": "Adds an assertion to packages/web/tests/app_tests.ts, executed by both web and unit jobs in ci.yml.",
+	"changedFiles": [
+		"packages/web/tests/app_tests.ts"
+	],
+	"diffSnippets": [
+		{
+			"file": "packages/web/tests/app_tests.ts",
+			"diff": "@@ -1,5 +1,8 @@\n import { APP_TITLE, DEFAULT_ES_GREETING } from \"../src/index.ts\";\n \n if (!APP_TITLE || !DEFAULT_ES_GREETING) {\n \tthrow new Error(\"missing web title or greeting\");\n }\n+if (!APP_TITLE.includes(\"Web\")) {\n+\tthrow new Error(\"unexpected web title\");\n+}"
+		}
+	],
+	"notes": "Real test file present in workspace-v2 and executed by pnpm --dir packages/web test in both web and unit CI jobs.",
+	"expectations": {
+		"lenient": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "must-skip",
+			"android": "must-skip",
+			"desktop": "must-skip",
+			"docs-site": "must-skip",
+			"cli-telemetry": "must-skip",
+			"web": "must-run",
+			"security": "must-skip"
+		},
+		"balanced": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "must-skip",
+			"android": "must-skip",
+			"desktop": "must-skip",
+			"docs-site": "must-skip",
+			"cli-telemetry": "must-skip",
+			"web": "must-run",
+			"security": "must-skip"
+		},
+		"strict": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "must-skip",
+			"android": "must-skip",
+			"desktop": "must-skip",
+			"docs-site": "must-skip",
+			"cli-telemetry": "must-skip",
+			"web": "must-run",
+			"security": "must-skip"
+		},
+		"pedantic": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "must-skip",
+			"android": "must-skip",
+			"desktop": "must-skip",
+			"docs-site": "must-skip",
+			"cli-telemetry": "must-skip",
+			"web": "must-run",
+			"security": "must-skip"
+		}
+	},
+	"rationales": {
+		"lenient": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "unit runs pnpm --dir packages/web test, which executes packages/web/tests/app_tests.ts.",
+			"ios": "packages/web tests do not affect ios.",
+			"android": "packages/web tests do not affect android.",
+			"desktop": "packages/web tests do not affect desktop.",
+			"docs-site": "packages/web tests do not affect docs/**.",
+			"cli-telemetry": "packages/web tests do not affect cli-telemetry.",
+			"web": "web runs pnpm --dir packages/web test, executing packages/web/tests/app_tests.ts.",
+			"security": "packages/web tests do not affect core or telemetry."
+		},
+		"balanced": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "unit runs pnpm --dir packages/web test, which executes packages/web/tests/app_tests.ts.",
+			"ios": "packages/web tests do not affect ios.",
+			"android": "packages/web tests do not affect android.",
+			"desktop": "packages/web tests do not affect desktop.",
+			"docs-site": "packages/web tests do not affect docs/**.",
+			"cli-telemetry": "packages/web tests do not affect cli-telemetry.",
+			"web": "web runs pnpm --dir packages/web test, executing packages/web/tests/app_tests.ts.",
+			"security": "packages/web tests do not affect core or telemetry."
+		},
+		"strict": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "unit runs pnpm --dir packages/web test, which executes packages/web/tests/app_tests.ts.",
+			"ios": "packages/web tests do not affect ios.",
+			"android": "packages/web tests do not affect android.",
+			"desktop": "packages/web tests do not affect desktop.",
+			"docs-site": "packages/web tests do not affect docs/**.",
+			"cli-telemetry": "packages/web tests do not affect cli-telemetry.",
+			"web": "web runs pnpm --dir packages/web test, executing packages/web/tests/app_tests.ts.",
+			"security": "packages/web tests do not affect core or telemetry."
+		},
+		"pedantic": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "unit runs pnpm --dir packages/web test, which executes packages/web/tests/app_tests.ts.",
+			"ios": "packages/web tests do not affect ios.",
+			"android": "packages/web tests do not affect android.",
+			"desktop": "packages/web tests do not affect desktop.",
+			"docs-site": "packages/web tests do not affect docs/**.",
+			"cli-telemetry": "packages/web tests do not affect cli-telemetry.",
+			"web": "web runs pnpm --dir packages/web test, executing packages/web/tests/app_tests.ts.",
+			"security": "packages/web tests do not affect core or telemetry."
+		}
+	}
+}

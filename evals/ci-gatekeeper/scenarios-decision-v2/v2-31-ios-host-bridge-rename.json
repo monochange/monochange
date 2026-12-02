@@ -1,0 +1,120 @@
+{
+	"id": "v2-31-ios-host-bridge-rename",
+	"title": "Module rename inside ios_host crate",
+	"stratum": "renames-deletes-mixed",
+	"category": "rename",
+	"prTitle": "refactor(ios_host): rename bridge.rs to swift_ffi.rs and update lib.rs",
+	"prBody": "Renames crates/ios_host/src/bridge.rs to crates/ios_host/src/swift_ffi.rs and updates the module declaration in crates/ios_host/src/lib.rs.",
+	"changedFiles": [
+		"crates/ios_host/src/bridge.rs",
+		"crates/ios_host/src/swift_ffi.rs",
+		"crates/ios_host/src/lib.rs"
+	],
+	"diffSnippets": [
+		{
+			"file": "crates/ios_host/src/bridge.rs",
+			"diff": "@@ -1,3 +0,0 @@\n-pub fn ios_bridge_ready() -> bool {\n-\ttrue\n-}"
+		},
+		{
+			"file": "crates/ios_host/src/swift_ffi.rs",
+			"diff": "@@ -0,0 +1,3 @@\n+pub fn ios_bridge_ready() -> bool {\n+\ttrue\n+}"
+		},
+		{
+			"file": "crates/ios_host/src/lib.rs",
+			"diff": "@@ -1,5 +1,5 @@\n-pub mod bridge;\n+pub mod swift_ffi;\n \n pub fn host_label() -> &'static str {\n \tui::label()\n }"
+		}
+	],
+	"notes": "Complete compiling rename contained strictly inside ios_host; affects ios and unit only.",
+	"expectations": {
+		"lenient": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "must-run",
+			"android": "must-skip",
+			"desktop": "must-skip",
+			"docs-site": "must-skip",
+			"cli-telemetry": "must-skip",
+			"web": "must-skip",
+			"security": "must-skip"
+		},
+		"balanced": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "must-run",
+			"android": "must-skip",
+			"desktop": "must-skip",
+			"docs-site": "must-skip",
+			"cli-telemetry": "must-skip",
+			"web": "must-skip",
+			"security": "must-skip"
+		},
+		"strict": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "must-run",
+			"android": "must-skip",
+			"desktop": "must-skip",
+			"docs-site": "must-skip",
+			"cli-telemetry": "must-skip",
+			"web": "must-skip",
+			"security": "must-skip"
+		},
+		"pedantic": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "must-run",
+			"android": "must-skip",
+			"desktop": "must-skip",
+			"docs-site": "must-skip",
+			"cli-telemetry": "must-skip",
+			"web": "must-skip",
+			"security": "must-skip"
+		}
+	},
+	"rationales": {
+		"lenient": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "unit covers packages = [\"*\"] including ios_host.",
+			"ios": "ios_host is the direct root of ios.",
+			"android": "android_host does not depend on ios_host.",
+			"desktop": "desktop_host does not depend on ios_host.",
+			"docs-site": "crates/ios_host rename does not affect docs/**.",
+			"cli-telemetry": "cli does not depend on ios_host.",
+			"web": "packages/web does not depend on ios_host.",
+			"security": "security covers core and telemetry, not ios_host."
+		},
+		"balanced": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "unit covers packages = [\"*\"] including ios_host.",
+			"ios": "ios_host is the direct root of ios.",
+			"android": "android_host does not depend on ios_host.",
+			"desktop": "desktop_host does not depend on ios_host.",
+			"docs-site": "crates/ios_host rename does not affect docs/**.",
+			"cli-telemetry": "cli does not depend on ios_host.",
+			"web": "packages/web does not depend on ios_host.",
+			"security": "security covers core and telemetry, not ios_host."
+		},
+		"strict": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "unit covers packages = [\"*\"] including ios_host.",
+			"ios": "ios_host is the direct root of ios.",
+			"android": "android_host does not depend on ios_host.",
+			"desktop": "desktop_host does not depend on ios_host.",
+			"docs-site": "crates/ios_host rename does not affect docs/**.",
+			"cli-telemetry": "cli does not depend on ios_host.",
+			"web": "packages/web does not depend on ios_host.",
+			"security": "security covers core and telemetry, not ios_host."
+		},
+		"pedantic": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "unit covers packages = [\"*\"] including ios_host.",
+			"ios": "ios_host is the direct root of ios.",
+			"android": "android_host does not depend on ios_host.",
+			"desktop": "desktop_host does not depend on ios_host.",
+			"docs-site": "crates/ios_host rename does not affect docs/**.",
+			"cli-telemetry": "cli does not depend on ios_host.",
+			"web": "packages/web does not depend on ios_host.",
+			"security": "security covers core and telemetry, not ios_host."
+		}
+	}
+}

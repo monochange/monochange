@@ -1,0 +1,110 @@
+{
+	"id": "v2-18-cli-flags-test",
+	"title": "Integration test directly in cli root",
+	"stratum": "tests-benches-examples",
+	"category": "tests-only",
+	"prTitle": "test(cli): assert exact core::version_tag() value in cli_flags.rs",
+	"prBody": "Adds an assert_eq!(core::version_tag(), \"v2\") check inside crates/cli/tests/cli_flags.rs.",
+	"changedFiles": [
+		"crates/cli/tests/cli_flags.rs"
+	],
+	"diffSnippets": [
+		{
+			"file": "crates/cli/tests/cli_flags.rs",
+			"diff": "@@ -1,4 +1,5 @@\n #[test]\n fn parses_default_flag() {\n \tassert!(!core::version_tag().is_empty());\n+\tassert_eq!(core::version_tag(), \"v2\");\n }"
+		}
+	],
+	"notes": "cli is the direct root of cli-telemetry, which runs cargo test -p cli --features telemetry in ci.yml.",
+	"expectations": {
+		"lenient": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "must-skip",
+			"android": "must-skip",
+			"desktop": "must-skip",
+			"docs-site": "must-skip",
+			"cli-telemetry": "must-run",
+			"web": "must-skip",
+			"security": "must-skip"
+		},
+		"balanced": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "must-skip",
+			"android": "must-skip",
+			"desktop": "must-skip",
+			"docs-site": "must-skip",
+			"cli-telemetry": "must-run",
+			"web": "must-skip",
+			"security": "must-skip"
+		},
+		"strict": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "must-skip",
+			"android": "must-skip",
+			"desktop": "must-skip",
+			"docs-site": "must-skip",
+			"cli-telemetry": "must-run",
+			"web": "must-skip",
+			"security": "must-skip"
+		},
+		"pedantic": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "must-skip",
+			"android": "must-skip",
+			"desktop": "must-skip",
+			"docs-site": "must-skip",
+			"cli-telemetry": "must-run",
+			"web": "must-skip",
+			"security": "must-skip"
+		}
+	},
+	"rationales": {
+		"lenient": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "unit runs cargo test --workspace --lib --tests --examples including cli tests.",
+			"ios": "crates/cli tests do not affect ios.",
+			"android": "crates/cli tests do not affect android.",
+			"desktop": "crates/cli tests do not affect desktop.",
+			"docs-site": "crates/cli tests do not affect docs/**.",
+			"cli-telemetry": "cli-telemetry runs cargo test -p cli --features telemetry, executing cli_flags.rs.",
+			"web": "crates/cli tests do not affect packages/web.",
+			"security": "security covers core and telemetry, not cli."
+		},
+		"balanced": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "unit runs cargo test --workspace --lib --tests --examples including cli tests.",
+			"ios": "crates/cli tests do not affect ios.",
+			"android": "crates/cli tests do not affect android.",
+			"desktop": "crates/cli tests do not affect desktop.",
+			"docs-site": "crates/cli tests do not affect docs/**.",
+			"cli-telemetry": "cli-telemetry runs cargo test -p cli --features telemetry, executing cli_flags.rs.",
+			"web": "crates/cli tests do not affect packages/web.",
+			"security": "security covers core and telemetry, not cli."
+		},
+		"strict": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "unit runs cargo test --workspace --lib --tests --examples including cli tests.",
+			"ios": "crates/cli tests do not affect ios.",
+			"android": "crates/cli tests do not affect android.",
+			"desktop": "crates/cli tests do not affect desktop.",
+			"docs-site": "crates/cli tests do not affect docs/**.",
+			"cli-telemetry": "cli-telemetry runs cargo test -p cli --features telemetry, executing cli_flags.rs.",
+			"web": "crates/cli tests do not affect packages/web.",
+			"security": "security covers core and telemetry, not cli."
+		},
+		"pedantic": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "unit runs cargo test --workspace --lib --tests --examples including cli tests.",
+			"ios": "crates/cli tests do not affect ios.",
+			"android": "crates/cli tests do not affect android.",
+			"desktop": "crates/cli tests do not affect desktop.",
+			"docs-site": "crates/cli tests do not affect docs/**.",
+			"cli-telemetry": "cli-telemetry runs cargo test -p cli --features telemetry, executing cli_flags.rs.",
+			"web": "crates/cli tests do not affect packages/web.",
+			"security": "security covers core and telemetry, not cli."
+		}
+	}
+}

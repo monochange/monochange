@@ -1,0 +1,110 @@
+{
+	"id": "v2-11-telemetry-exporter-logic",
+	"title": "Telemetry exporter flush logic change",
+	"stratum": "shared-crate-cfg-build",
+	"category": "shared-crate",
+	"prTitle": "fix(telemetry): ignore empty items in flush_count",
+	"prBody": "Filters empty entries in crates/telemetry/src/exporter.rs before reporting batch size.",
+	"changedFiles": [
+		"crates/telemetry/src/exporter.rs"
+	],
+	"diffSnippets": [
+		{
+			"file": "crates/telemetry/src/exporter.rs",
+			"diff": "@@ -1,3 +1,3 @@\n pub fn flush_count(items: &[&str]) -> usize {\n-\titems.len()\n+\titems.iter().filter(|item| !item.is_empty()).count()\n }"
+		}
+	],
+	"notes": "Exercises feature-aware root activation: cli-telemetry activates cli's telemetry feature, security owns telemetry, and unit covers *; ui/hosts/web/docs do not depend on telemetry.",
+	"expectations": {
+		"lenient": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "must-skip",
+			"android": "must-skip",
+			"desktop": "must-skip",
+			"docs-site": "must-skip",
+			"cli-telemetry": "must-run",
+			"web": "must-skip",
+			"security": "must-run"
+		},
+		"balanced": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "must-skip",
+			"android": "must-skip",
+			"desktop": "must-skip",
+			"docs-site": "must-skip",
+			"cli-telemetry": "must-run",
+			"web": "must-skip",
+			"security": "must-run"
+		},
+		"strict": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "must-skip",
+			"android": "must-skip",
+			"desktop": "must-skip",
+			"docs-site": "must-skip",
+			"cli-telemetry": "must-run",
+			"web": "must-skip",
+			"security": "must-run"
+		},
+		"pedantic": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "must-skip",
+			"android": "must-skip",
+			"desktop": "must-skip",
+			"docs-site": "must-skip",
+			"cli-telemetry": "must-run",
+			"web": "must-skip",
+			"security": "must-run"
+		}
+	},
+	"rationales": {
+		"lenient": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "unit covers packages = [\"*\"] including telemetry.",
+			"ios": "ios_host depends on ui and core, not telemetry.",
+			"android": "android_host depends on ui and core, not telemetry.",
+			"desktop": "desktop_host depends on ui and core, not telemetry.",
+			"docs-site": "crates/telemetry source changes do not affect docs/**.",
+			"cli-telemetry": "cli-telemetry builds cli with features = [\"telemetry\"], activating dep:telemetry.",
+			"web": "packages/web does not depend on Rust crate telemetry.",
+			"security": "security explicitly covers packages = [\"core\", \"telemetry\"] at strict rigor."
+		},
+		"balanced": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "unit covers packages = [\"*\"] including telemetry.",
+			"ios": "ios_host depends on ui and core, not telemetry.",
+			"android": "android_host depends on ui and core, not telemetry.",
+			"desktop": "desktop_host depends on ui and core, not telemetry.",
+			"docs-site": "crates/telemetry source changes do not affect docs/**.",
+			"cli-telemetry": "cli-telemetry builds cli with features = [\"telemetry\"], activating dep:telemetry.",
+			"web": "packages/web does not depend on Rust crate telemetry.",
+			"security": "security explicitly covers packages = [\"core\", \"telemetry\"] at strict rigor."
+		},
+		"strict": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "unit covers packages = [\"*\"] including telemetry.",
+			"ios": "ios_host depends on ui and core, not telemetry.",
+			"android": "android_host depends on ui and core, not telemetry.",
+			"desktop": "desktop_host depends on ui and core, not telemetry.",
+			"docs-site": "crates/telemetry source changes do not affect docs/**.",
+			"cli-telemetry": "cli-telemetry builds cli with features = [\"telemetry\"], activating dep:telemetry.",
+			"web": "packages/web does not depend on Rust crate telemetry.",
+			"security": "security explicitly covers packages = [\"core\", \"telemetry\"] at strict rigor."
+		},
+		"pedantic": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "unit covers packages = [\"*\"] including telemetry.",
+			"ios": "ios_host depends on ui and core, not telemetry.",
+			"android": "android_host depends on ui and core, not telemetry.",
+			"desktop": "desktop_host depends on ui and core, not telemetry.",
+			"docs-site": "crates/telemetry source changes do not affect docs/**.",
+			"cli-telemetry": "cli-telemetry builds cli with features = [\"telemetry\"], activating dep:telemetry.",
+			"web": "packages/web does not depend on Rust crate telemetry.",
+			"security": "security explicitly covers packages = [\"core\", \"telemetry\"] at strict rigor."
+		}
+	}
+}

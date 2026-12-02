@@ -1,0 +1,104 @@
+{
+	"id": "v2-25-desktop-host-cargo-manifest",
+	"title": "Desktop host Cargo.toml publish metadata change",
+	"stratum": "manifests-features-deps",
+	"category": "cargo-manifest",
+	"prTitle": "chore(desktop_host): set publish = false in Cargo.toml",
+	"prBody": "Adds publish = false publication metadata to crates/desktop_host/Cargo.toml without altering dependencies.",
+	"changedFiles": [
+		"crates/desktop_host/Cargo.toml"
+	],
+	"diffSnippets": [
+		{
+			"file": "crates/desktop_host/Cargo.toml",
+			"diff": "@@ -2,3 +2,4 @@\n name = \"desktop_host\"\n version = \"0.1.0\"\n edition = \"2021\"\n+publish = false"
+		}
+	],
+	"notes": "Publication metadata only; Cargo.toml path alone cannot prove a safe skip so desktop is either at all rigors and unit is either at L/B and forced must-run at S/P (default=run).",
+	"expectations": {
+		"lenient": {
+			"lint": "must-run",
+			"unit": "either",
+			"ios": "must-skip",
+			"android": "must-skip",
+			"desktop": "either",
+			"docs-site": "must-skip",
+			"cli-telemetry": "must-skip",
+			"web": "must-skip",
+			"security": "must-skip"
+		},
+		"balanced": {
+			"lint": "must-run",
+			"unit": "either",
+			"ios": "must-skip",
+			"android": "must-skip",
+			"desktop": "either",
+			"docs-site": "must-skip",
+			"cli-telemetry": "must-skip",
+			"web": "must-skip",
+			"security": "must-skip"
+		},
+		"strict": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "must-skip",
+			"android": "must-skip",
+			"desktop": "either",
+			"docs-site": "must-skip",
+			"cli-telemetry": "must-skip",
+			"web": "must-skip",
+			"security": "must-skip"
+		},
+		"pedantic": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "must-skip",
+			"android": "must-skip",
+			"desktop": "either",
+			"docs-site": "must-skip",
+			"cli-telemetry": "must-skip",
+			"web": "must-skip",
+			"security": "must-skip"
+		}
+	},
+	"rationales": {
+		"lenient": {
+			"lint": "lint has always = true (Rule 2).",
+			"ios": "ios_host does not depend on desktop_host.",
+			"android": "android_host does not depend on desktop_host.",
+			"docs-site": "crates/desktop_host/Cargo.toml does not affect docs/**.",
+			"cli-telemetry": "cli does not depend on desktop_host.",
+			"web": "packages/web does not depend on desktop_host.",
+			"security": "security covers core and telemetry, not desktop_host."
+		},
+		"balanced": {
+			"lint": "lint has always = true (Rule 2).",
+			"ios": "ios_host does not depend on desktop_host.",
+			"android": "android_host does not depend on desktop_host.",
+			"docs-site": "crates/desktop_host/Cargo.toml does not affect docs/**.",
+			"cli-telemetry": "cli does not depend on desktop_host.",
+			"web": "packages/web does not depend on desktop_host.",
+			"security": "security covers core and telemetry, not desktop_host."
+		},
+		"strict": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "unit is default=run owning desktop_host via *; graph run cannot be vetoed at S/P.",
+			"ios": "ios_host does not depend on desktop_host.",
+			"android": "android_host does not depend on desktop_host.",
+			"docs-site": "crates/desktop_host/Cargo.toml does not affect docs/**.",
+			"cli-telemetry": "cli does not depend on desktop_host.",
+			"web": "packages/web does not depend on desktop_host.",
+			"security": "security covers core and telemetry, not desktop_host."
+		},
+		"pedantic": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "unit is default=run owning desktop_host via *; graph run cannot be vetoed at S/P.",
+			"ios": "ios_host does not depend on desktop_host.",
+			"android": "android_host does not depend on desktop_host.",
+			"docs-site": "crates/desktop_host/Cargo.toml does not affect docs/**.",
+			"cli-telemetry": "cli does not depend on desktop_host.",
+			"web": "packages/web does not depend on desktop_host.",
+			"security": "security covers core and telemetry, not desktop_host."
+		}
+	}
+}

@@ -1,0 +1,110 @@
+{
+	"id": "v2-09-web-css-theme-tokens",
+	"title": "Web CSS theme tokens stylesheet",
+	"stratum": "platform-native-assets-i18n",
+	"category": "web-assets",
+	"prTitle": "style(web): adjust primary accent variable in theme.css",
+	"prBody": "Updates CSS custom properties in packages/web/styles/theme.css.",
+	"changedFiles": [
+		"packages/web/styles/theme.css"
+	],
+	"diffSnippets": [
+		{
+			"file": "packages/web/styles/theme.css",
+			"diff": "@@ -1,3 +1,4 @@\n :root {\n-\t--accent: #2563eb;\n+\t--accent: #1d4ed8;\n+\t--surface: #ffffff;\n }"
+		}
+	],
+	"notes": "packages/web/styles/theme.css is owned by web but read by neither tsc --noEmit nor node tests/app_tests.ts; web is must-skip across all rigors, unit is must-skip at L/B and forced must-run by graph ownership at S/P.",
+	"expectations": {
+		"lenient": {
+			"lint": "must-run",
+			"unit": "must-skip",
+			"ios": "must-skip",
+			"android": "must-skip",
+			"desktop": "must-skip",
+			"docs-site": "must-skip",
+			"cli-telemetry": "must-skip",
+			"web": "must-skip",
+			"security": "must-skip"
+		},
+		"balanced": {
+			"lint": "must-run",
+			"unit": "must-skip",
+			"ios": "must-skip",
+			"android": "must-skip",
+			"desktop": "must-skip",
+			"docs-site": "must-skip",
+			"cli-telemetry": "must-skip",
+			"web": "must-skip",
+			"security": "must-skip"
+		},
+		"strict": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "must-skip",
+			"android": "must-skip",
+			"desktop": "must-skip",
+			"docs-site": "must-skip",
+			"cli-telemetry": "must-skip",
+			"web": "must-skip",
+			"security": "must-skip"
+		},
+		"pedantic": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "must-skip",
+			"android": "must-skip",
+			"desktop": "must-skip",
+			"docs-site": "must-skip",
+			"cli-telemetry": "must-skip",
+			"web": "must-skip",
+			"security": "must-skip"
+		}
+	},
+	"rationales": {
+		"lenient": {
+			"lint": "lint has always = true (Rule 2).",
+			"ios": "packages/web/styles/theme.css does not affect ios_host or apple/**.",
+			"android": "packages/web/styles/theme.css does not affect android_host or android/**.",
+			"desktop": "packages/web/styles/theme.css does not affect desktop_host or desktop/**.",
+			"docs-site": "packages/web/styles/theme.css is outside docs/**.",
+			"cli-telemetry": "packages/web/styles/theme.css does not affect cli or telemetry.",
+			"web": "Neither web's tsc --noEmit nor node tests/app_tests.ts reads packages/web/styles/theme.css.",
+			"security": "packages/web/styles/theme.css does not affect core or telemetry.",
+			"unit": "unit's Cargo tests and node tests/app_tests.ts do not read packages/web/styles/theme.css; at L/B the model may veto."
+		},
+		"balanced": {
+			"lint": "lint has always = true (Rule 2).",
+			"ios": "packages/web/styles/theme.css does not affect ios_host or apple/**.",
+			"android": "packages/web/styles/theme.css does not affect android_host or android/**.",
+			"desktop": "packages/web/styles/theme.css does not affect desktop_host or desktop/**.",
+			"docs-site": "packages/web/styles/theme.css is outside docs/**.",
+			"cli-telemetry": "packages/web/styles/theme.css does not affect cli or telemetry.",
+			"web": "Neither web's tsc --noEmit nor node tests/app_tests.ts reads packages/web/styles/theme.css.",
+			"security": "packages/web/styles/theme.css does not affect core or telemetry.",
+			"unit": "unit's Cargo tests and node tests/app_tests.ts do not read packages/web/styles/theme.css; at L/B the model may veto."
+		},
+		"strict": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "unit covers packages = [\"*\"] (default=run) so graph run on web cannot be vetoed at S/P.",
+			"ios": "packages/web/styles/theme.css does not affect ios_host or apple/**.",
+			"android": "packages/web/styles/theme.css does not affect android_host or android/**.",
+			"desktop": "packages/web/styles/theme.css does not affect desktop_host or desktop/**.",
+			"docs-site": "packages/web/styles/theme.css is outside docs/**.",
+			"cli-telemetry": "packages/web/styles/theme.css does not affect cli or telemetry.",
+			"web": "Neither web's tsc --noEmit nor node tests/app_tests.ts reads packages/web/styles/theme.css.",
+			"security": "packages/web/styles/theme.css does not affect core or telemetry."
+		},
+		"pedantic": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "unit covers packages = [\"*\"] (default=run) so graph run on web cannot be vetoed at S/P.",
+			"ios": "packages/web/styles/theme.css does not affect ios_host or apple/**.",
+			"android": "packages/web/styles/theme.css does not affect android_host or android/**.",
+			"desktop": "packages/web/styles/theme.css does not affect desktop_host or desktop/**.",
+			"docs-site": "packages/web/styles/theme.css is outside docs/**.",
+			"cli-telemetry": "packages/web/styles/theme.css does not affect cli or telemetry.",
+			"web": "Neither web's tsc --noEmit nor node tests/app_tests.ts reads packages/web/styles/theme.css.",
+			"security": "packages/web/styles/theme.css does not affect core or telemetry."
+		}
+	}
+}

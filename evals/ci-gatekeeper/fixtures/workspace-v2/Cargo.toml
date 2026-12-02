@@ -1,0 +1,11 @@
+[workspace]
+members = [
+	"crates/core",
+	"crates/telemetry",
+	"crates/ui",
+	"crates/ios_host",
+	"crates/android_host",
+	"crates/desktop_host",
+	"crates/cli",
+]
+resolver = "2"

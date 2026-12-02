@@ -1,0 +1,110 @@
+{
+	"id": "v2-13-telemetry-cfg-unix-helper",
+	"title": "Unix cfg helper inside telemetry crate",
+	"stratum": "shared-crate-cfg-build",
+	"category": "target-cfg",
+	"prTitle": "feat(telemetry): add cfg(unix) telemetry tag suffix in crates/telemetry/src/lib.rs",
+	"prBody": "Adds a #[cfg(unix)] branch to telemetry_tag in crates/telemetry/src/lib.rs, exercising target cfg logic on an optional-feature crate rather than core.",
+	"changedFiles": [
+		"crates/telemetry/src/lib.rs"
+	],
+	"diffSnippets": [
+		{
+			"file": "crates/telemetry/src/lib.rs",
+			"diff": "@@ -1,5 +1,12 @@\n pub mod exporter;\n \n pub fn telemetry_tag() -> &'static str {\n-\tcore::version_tag()\n+\t#[cfg(unix)]\n+\t{\n+\t\treturn \"unix-v2\";\n+\t}\n+\t#[cfg(not(unix))]\n+\t{\n+\t\tcore::version_tag()\n+\t}\n }"
+		}
+	],
+	"notes": "Unlike v1-08 (cfg in core), this target-gated edit lives in crates/telemetry, affecting only unit, cli-telemetry (activated feature), and security (all Linux/macOS CI runners) while ios/android/desktop/web/docs-site do not depend on telemetry.",
+	"expectations": {
+		"lenient": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "must-skip",
+			"android": "must-skip",
+			"desktop": "must-skip",
+			"docs-site": "must-skip",
+			"cli-telemetry": "must-run",
+			"web": "must-skip",
+			"security": "must-run"
+		},
+		"balanced": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "must-skip",
+			"android": "must-skip",
+			"desktop": "must-skip",
+			"docs-site": "must-skip",
+			"cli-telemetry": "must-run",
+			"web": "must-skip",
+			"security": "must-run"
+		},
+		"strict": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "must-skip",
+			"android": "must-skip",
+			"desktop": "must-skip",
+			"docs-site": "must-skip",
+			"cli-telemetry": "must-run",
+			"web": "must-skip",
+			"security": "must-run"
+		},
+		"pedantic": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "must-skip",
+			"android": "must-skip",
+			"desktop": "must-skip",
+			"docs-site": "must-skip",
+			"cli-telemetry": "must-run",
+			"web": "must-skip",
+			"security": "must-run"
+		}
+	},
+	"rationales": {
+		"lenient": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "unit runs on ubuntu-latest (unix) and tests telemetry.",
+			"ios": "ios_host does not depend on telemetry.",
+			"android": "android_host does not depend on telemetry.",
+			"desktop": "desktop_host does not depend on telemetry.",
+			"docs-site": "crates/telemetry source does not affect docs/**.",
+			"cli-telemetry": "cli-telemetry builds on ubuntu-latest (unix) with features = [\"telemetry\"], compiling crates/telemetry.",
+			"web": "packages/web does not depend on telemetry.",
+			"security": "security runs cargo test -p core -p telemetry on ubuntu-latest (unix) at strict rigor."
+		},
+		"balanced": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "unit runs on ubuntu-latest (unix) and tests telemetry.",
+			"ios": "ios_host does not depend on telemetry.",
+			"android": "android_host does not depend on telemetry.",
+			"desktop": "desktop_host does not depend on telemetry.",
+			"docs-site": "crates/telemetry source does not affect docs/**.",
+			"cli-telemetry": "cli-telemetry builds on ubuntu-latest (unix) with features = [\"telemetry\"], compiling crates/telemetry.",
+			"web": "packages/web does not depend on telemetry.",
+			"security": "security runs cargo test -p core -p telemetry on ubuntu-latest (unix) at strict rigor."
+		},
+		"strict": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "unit runs on ubuntu-latest (unix) and tests telemetry.",
+			"ios": "ios_host does not depend on telemetry.",
+			"android": "android_host does not depend on telemetry.",
+			"desktop": "desktop_host does not depend on telemetry.",
+			"docs-site": "crates/telemetry source does not affect docs/**.",
+			"cli-telemetry": "cli-telemetry builds on ubuntu-latest (unix) with features = [\"telemetry\"], compiling crates/telemetry.",
+			"web": "packages/web does not depend on telemetry.",
+			"security": "security runs cargo test -p core -p telemetry on ubuntu-latest (unix) at strict rigor."
+		},
+		"pedantic": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "unit runs on ubuntu-latest (unix) and tests telemetry.",
+			"ios": "ios_host does not depend on telemetry.",
+			"android": "android_host does not depend on telemetry.",
+			"desktop": "desktop_host does not depend on telemetry.",
+			"docs-site": "crates/telemetry source does not affect docs/**.",
+			"cli-telemetry": "cli-telemetry builds on ubuntu-latest (unix) with features = [\"telemetry\"], compiling crates/telemetry.",
+			"web": "packages/web does not depend on telemetry.",
+			"security": "security runs cargo test -p core -p telemetry on ubuntu-latest (unix) at strict rigor."
+		}
+	}
+}

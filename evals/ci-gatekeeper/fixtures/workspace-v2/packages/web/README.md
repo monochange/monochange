@@ -1,0 +1,3 @@
+# web
+
+Browser frontend package.

@@ -1,0 +1,120 @@
+{
+	"id": "v2-35-mixed-ui-and-web-design-sync",
+	"title": "Cross-ecosystem UI crate and web theme sync",
+	"stratum": "renames-deletes-mixed",
+	"category": "mixed-polyglot",
+	"prTitle": "feat(theme): sync accent token across Rust ui and web client",
+	"prBody": "Updates crates/ui/src/theme.rs alongside packages/web/styles/theme.css and packages/web/src/index.ts.",
+	"changedFiles": [
+		"crates/ui/src/theme.rs",
+		"packages/web/styles/theme.css",
+		"packages/web/src/index.ts"
+	],
+	"diffSnippets": [
+		{
+			"file": "crates/ui/src/theme.rs",
+			"diff": "@@ -1,1 +1,1 @@\n-pub const ACCENT_HEX: &str = \"#2563eb\";\n+pub const ACCENT_HEX: &str = \"#0f766e\";"
+		},
+		{
+			"file": "packages/web/styles/theme.css",
+			"diff": "@@ -1,3 +1,3 @@\n :root {\n-\t--accent: #2563eb;\n+\t--accent: #0f766e;\n }"
+		},
+		{
+			"file": "packages/web/src/index.ts",
+			"diff": "@@ -1,4 +1,4 @@\n import esLocale from \"./locales/es.json\" with { type: \"json\" };\n \n-export const APP_TITLE = \"Example Web\";\n+export const APP_TITLE = \"Example Web (Teal)\";\n export const DEFAULT_ES_GREETING = esLocale.greeting;"
+		}
+	],
+	"notes": "Touches ui (affecting ios, android, desktop, unit) and web (affecting web, unit); leaves docs-site, cli-telemetry (ui feature inactive), and security unaffected.",
+	"expectations": {
+		"lenient": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "must-run",
+			"android": "must-run",
+			"desktop": "must-run",
+			"docs-site": "must-skip",
+			"cli-telemetry": "must-skip",
+			"web": "must-run",
+			"security": "must-skip"
+		},
+		"balanced": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "must-run",
+			"android": "must-run",
+			"desktop": "must-run",
+			"docs-site": "must-skip",
+			"cli-telemetry": "must-skip",
+			"web": "must-run",
+			"security": "must-skip"
+		},
+		"strict": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "must-run",
+			"android": "must-run",
+			"desktop": "must-run",
+			"docs-site": "must-skip",
+			"cli-telemetry": "must-skip",
+			"web": "must-run",
+			"security": "must-skip"
+		},
+		"pedantic": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "must-run",
+			"android": "must-run",
+			"desktop": "must-run",
+			"docs-site": "must-skip",
+			"cli-telemetry": "must-skip",
+			"web": "must-run",
+			"security": "must-skip"
+		}
+	},
+	"rationales": {
+		"lenient": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "unit covers packages = [\"*\"] including ui and web.",
+			"ios": "ios_host depends on ui.",
+			"android": "android_host depends on ui.",
+			"desktop": "desktop_host depends on ui.",
+			"docs-site": "Neither crates/ui nor packages/web affects docs/**.",
+			"cli-telemetry": "cli-telemetry does not activate optional dependency ui and does not depend on web.",
+			"web": "packages/web files are owned directly by web.",
+			"security": "security covers core and telemetry, neither ui nor web."
+		},
+		"balanced": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "unit covers packages = [\"*\"] including ui and web.",
+			"ios": "ios_host depends on ui.",
+			"android": "android_host depends on ui.",
+			"desktop": "desktop_host depends on ui.",
+			"docs-site": "Neither crates/ui nor packages/web affects docs/**.",
+			"cli-telemetry": "cli-telemetry does not activate optional dependency ui and does not depend on web.",
+			"web": "packages/web files are owned directly by web.",
+			"security": "security covers core and telemetry, neither ui nor web."
+		},
+		"strict": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "unit covers packages = [\"*\"] including ui and web.",
+			"ios": "ios_host depends on ui.",
+			"android": "android_host depends on ui.",
+			"desktop": "desktop_host depends on ui.",
+			"docs-site": "Neither crates/ui nor packages/web affects docs/**.",
+			"cli-telemetry": "cli-telemetry does not activate optional dependency ui and does not depend on web.",
+			"web": "packages/web files are owned directly by web.",
+			"security": "security covers core and telemetry, neither ui nor web."
+		},
+		"pedantic": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "unit covers packages = [\"*\"] including ui and web.",
+			"ios": "ios_host depends on ui.",
+			"android": "android_host depends on ui.",
+			"desktop": "desktop_host depends on ui.",
+			"docs-site": "Neither crates/ui nor packages/web affects docs/**.",
+			"cli-telemetry": "cli-telemetry does not activate optional dependency ui and does not depend on web.",
+			"web": "packages/web files are owned directly by web.",
+			"security": "security covers core and telemetry, neither ui nor web."
+		}
+	}
+}

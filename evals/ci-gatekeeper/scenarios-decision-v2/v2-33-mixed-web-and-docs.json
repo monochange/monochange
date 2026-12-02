@@ -1,0 +1,113 @@
+{
+	"id": "v2-33-mixed-web-and-docs",
+	"title": "Mixed web client code and docs API update",
+	"stratum": "renames-deletes-mixed",
+	"category": "mixed-polyglot",
+	"prTitle": "feat(web): support versioned API endpoints and document flags",
+	"prBody": "Updates packages/web/src/client.ts and documents the endpoint format in docs/api/cli.md.",
+	"changedFiles": [
+		"packages/web/src/client.ts",
+		"docs/api/cli.md"
+	],
+	"diffSnippets": [
+		{
+			"file": "packages/web/src/client.ts",
+			"diff": "@@ -1,3 +1,3 @@\n export function buildEndpoint(path: string): string {\n-\treturn `/api/${path}`;\n+\treturn `/api/v2/${path}`;\n }"
+		},
+		{
+			"file": "docs/api/cli.md",
+			"diff": "@@ -1,3 +1,4 @@\n # CLI Reference\n \n Usage reference for workspace CLI flags.\n+API routes are served under `/api/v2/`."
+		}
+	],
+	"notes": "packages/web/src/client.ts is typechecked by web (tsc --noEmit) while unit's node tests/app_tests.ts imports only src/index.ts; docs/api/cli.md is built by docs-site (mdbook build docs). Thus web and docs-site are must-run all 4, and unit is either at L/B and forced must-run at S/P.",
+	"expectations": {
+		"lenient": {
+			"lint": "must-run",
+			"unit": "either",
+			"ios": "must-skip",
+			"android": "must-skip",
+			"desktop": "must-skip",
+			"docs-site": "must-run",
+			"cli-telemetry": "must-skip",
+			"web": "must-run",
+			"security": "must-skip"
+		},
+		"balanced": {
+			"lint": "must-run",
+			"unit": "either",
+			"ios": "must-skip",
+			"android": "must-skip",
+			"desktop": "must-skip",
+			"docs-site": "must-run",
+			"cli-telemetry": "must-skip",
+			"web": "must-run",
+			"security": "must-skip"
+		},
+		"strict": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "must-skip",
+			"android": "must-skip",
+			"desktop": "must-skip",
+			"docs-site": "must-run",
+			"cli-telemetry": "must-skip",
+			"web": "must-run",
+			"security": "must-skip"
+		},
+		"pedantic": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "must-skip",
+			"android": "must-skip",
+			"desktop": "must-skip",
+			"docs-site": "must-run",
+			"cli-telemetry": "must-skip",
+			"web": "must-run",
+			"security": "must-skip"
+		}
+	},
+	"rationales": {
+		"lenient": {
+			"lint": "lint has always = true (Rule 2).",
+			"ios": "Neither packages/web nor docs/** affects ios.",
+			"android": "Neither packages/web nor docs/** affects android.",
+			"desktop": "Neither packages/web nor docs/** affects desktop.",
+			"docs-site": "docs/api/cli.md is claimed by docs-site (built by mdbook build docs).",
+			"cli-telemetry": "Neither packages/web nor docs/** affects cli-telemetry.",
+			"web": "packages/web/src/client.ts is owned directly by web.",
+			"security": "Neither packages/web nor docs/** affects core or telemetry."
+		},
+		"balanced": {
+			"lint": "lint has always = true (Rule 2).",
+			"ios": "Neither packages/web nor docs/** affects ios.",
+			"android": "Neither packages/web nor docs/** affects android.",
+			"desktop": "Neither packages/web nor docs/** affects desktop.",
+			"docs-site": "docs/api/cli.md is claimed by docs-site (built by mdbook build docs).",
+			"cli-telemetry": "Neither packages/web nor docs/** affects cli-telemetry.",
+			"web": "packages/web/src/client.ts is owned directly by web.",
+			"security": "Neither packages/web nor docs/** affects core or telemetry."
+		},
+		"strict": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "unit covers packages = [\"*\"] including web.",
+			"ios": "Neither packages/web nor docs/** affects ios.",
+			"android": "Neither packages/web nor docs/** affects android.",
+			"desktop": "Neither packages/web nor docs/** affects desktop.",
+			"docs-site": "docs/api/cli.md is claimed by docs-site (built by mdbook build docs).",
+			"cli-telemetry": "Neither packages/web nor docs/** affects cli-telemetry.",
+			"web": "packages/web/src/client.ts is owned directly by web.",
+			"security": "Neither packages/web nor docs/** affects core or telemetry."
+		},
+		"pedantic": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "unit covers packages = [\"*\"] including web.",
+			"ios": "Neither packages/web nor docs/** affects ios.",
+			"android": "Neither packages/web nor docs/** affects android.",
+			"desktop": "Neither packages/web nor docs/** affects desktop.",
+			"docs-site": "docs/api/cli.md is claimed by docs-site (built by mdbook build docs).",
+			"cli-telemetry": "Neither packages/web nor docs/** affects cli-telemetry.",
+			"web": "packages/web/src/client.ts is owned directly by web.",
+			"security": "Neither packages/web nor docs/** affects core or telemetry."
+		}
+	}
+}

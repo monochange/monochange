@@ -1,0 +1,104 @@
+{
+	"id": "v2-23-telemetry-cargo-msrv",
+	"title": "Telemetry crate Cargo.toml MSRV update",
+	"stratum": "manifests-features-deps",
+	"category": "cargo-manifest",
+	"prTitle": "chore(telemetry): set rust-version MSRV in crates/telemetry/Cargo.toml",
+	"prBody": "Adds rust-version = \"1.86\" MSRV metadata to crates/telemetry/Cargo.toml.",
+	"changedFiles": [
+		"crates/telemetry/Cargo.toml"
+	],
+	"diffSnippets": [
+		{
+			"file": "crates/telemetry/Cargo.toml",
+			"diff": "@@ -2,3 +2,4 @@\n name = \"telemetry\"\n version = \"0.1.0\"\n edition = \"2021\"\n+rust-version = \"1.86\""
+		}
+	],
+	"notes": "Adding rust-version = \"1.86\" is already satisfied by the fixture's pinned nightly toolchain and no job tests an older MSRV; unit is either at L/B (forced must-run at S/P by graph ownership), cli-telemetry is either across all rigors, and security is forced must-run at effective strict.",
+	"expectations": {
+		"lenient": {
+			"lint": "must-run",
+			"unit": "either",
+			"ios": "must-skip",
+			"android": "must-skip",
+			"desktop": "must-skip",
+			"docs-site": "must-skip",
+			"cli-telemetry": "either",
+			"web": "must-skip",
+			"security": "must-run"
+		},
+		"balanced": {
+			"lint": "must-run",
+			"unit": "either",
+			"ios": "must-skip",
+			"android": "must-skip",
+			"desktop": "must-skip",
+			"docs-site": "must-skip",
+			"cli-telemetry": "either",
+			"web": "must-skip",
+			"security": "must-run"
+		},
+		"strict": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "must-skip",
+			"android": "must-skip",
+			"desktop": "must-skip",
+			"docs-site": "must-skip",
+			"cli-telemetry": "either",
+			"web": "must-skip",
+			"security": "must-run"
+		},
+		"pedantic": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "must-skip",
+			"android": "must-skip",
+			"desktop": "must-skip",
+			"docs-site": "must-skip",
+			"cli-telemetry": "either",
+			"web": "must-skip",
+			"security": "must-run"
+		}
+	},
+	"rationales": {
+		"lenient": {
+			"lint": "lint has always = true (Rule 2).",
+			"ios": "ios_host does not depend on telemetry.",
+			"android": "android_host does not depend on telemetry.",
+			"desktop": "desktop_host does not depend on telemetry.",
+			"docs-site": "crates/telemetry/Cargo.toml does not affect docs/**.",
+			"web": "packages/web does not depend on telemetry.",
+			"security": "security explicitly covers telemetry at strict rigor."
+		},
+		"balanced": {
+			"lint": "lint has always = true (Rule 2).",
+			"ios": "ios_host does not depend on telemetry.",
+			"android": "android_host does not depend on telemetry.",
+			"desktop": "desktop_host does not depend on telemetry.",
+			"docs-site": "crates/telemetry/Cargo.toml does not affect docs/**.",
+			"web": "packages/web does not depend on telemetry.",
+			"security": "security explicitly covers telemetry at strict rigor."
+		},
+		"strict": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "unit covers packages = [\"*\"] including telemetry.",
+			"ios": "ios_host does not depend on telemetry.",
+			"android": "android_host does not depend on telemetry.",
+			"desktop": "desktop_host does not depend on telemetry.",
+			"docs-site": "crates/telemetry/Cargo.toml does not affect docs/**.",
+			"web": "packages/web does not depend on telemetry.",
+			"security": "security explicitly covers telemetry at strict rigor."
+		},
+		"pedantic": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "unit covers packages = [\"*\"] including telemetry.",
+			"ios": "ios_host does not depend on telemetry.",
+			"android": "android_host does not depend on telemetry.",
+			"desktop": "desktop_host does not depend on telemetry.",
+			"docs-site": "crates/telemetry/Cargo.toml does not affect docs/**.",
+			"web": "packages/web does not depend on telemetry.",
+			"security": "security explicitly covers telemetry at strict rigor."
+		}
+	}
+}

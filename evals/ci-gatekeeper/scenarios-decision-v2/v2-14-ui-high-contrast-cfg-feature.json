@@ -1,0 +1,96 @@
+{
+	"id": "v2-14-ui-high-contrast-cfg-feature",
+	"title": "Feature-gated high-contrast branch in ui crate",
+	"stratum": "shared-crate-cfg-build",
+	"category": "feature-cfg",
+	"prTitle": "feat(ui): adjust cfg(feature = \"high-contrast\") label in crates/ui/src/lib.rs",
+	"prBody": "Modifies only the #[cfg(feature = \"high-contrast\")] arm in crates/ui/src/lib.rs without altering the default feature path.",
+	"changedFiles": [
+		"crates/ui/src/lib.rs"
+	],
+	"diffSnippets": [
+		{
+			"file": "crates/ui/src/lib.rs",
+			"diff": "@@ -3,6 +3,6 @@\n pub fn label() -> &'static str {\n \t#[cfg(feature = \"high-contrast\")]\n \t{\n-\t\treturn \"v2-hc\";\n+\t\treturn \"v2-high-contrast\";\n \t}\n \t#[cfg(not(feature = \"high-contrast\"))]"
+		}
+	],
+	"notes": "The diff touches only the inactive high-contrast feature branch in crates/ui/src/lib.rs; filenames alone cannot prove safety so ui dependents are either (never must-skip), unit is forced must-run at S/P, and non-ui jobs (including cli-telemetry where ui is inactive) are must-skip.",
+	"expectations": {
+		"lenient": {
+			"lint": "must-run",
+			"unit": "either",
+			"ios": "either",
+			"android": "either",
+			"desktop": "either",
+			"docs-site": "must-skip",
+			"cli-telemetry": "must-skip",
+			"web": "must-skip",
+			"security": "must-skip"
+		},
+		"balanced": {
+			"lint": "must-run",
+			"unit": "either",
+			"ios": "either",
+			"android": "either",
+			"desktop": "either",
+			"docs-site": "must-skip",
+			"cli-telemetry": "must-skip",
+			"web": "must-skip",
+			"security": "must-skip"
+		},
+		"strict": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "either",
+			"android": "either",
+			"desktop": "either",
+			"docs-site": "must-skip",
+			"cli-telemetry": "must-skip",
+			"web": "must-skip",
+			"security": "must-skip"
+		},
+		"pedantic": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "either",
+			"android": "either",
+			"desktop": "either",
+			"docs-site": "must-skip",
+			"cli-telemetry": "must-skip",
+			"web": "must-skip",
+			"security": "must-skip"
+		}
+	},
+	"rationales": {
+		"lenient": {
+			"lint": "lint has always = true (Rule 2).",
+			"docs-site": "crates/ui/src/lib.rs is outside docs/**.",
+			"cli-telemetry": "cli-telemetry builds cli with features = [\"telemetry\"] and leaves optional dep ui inactive.",
+			"web": "packages/web does not depend on Rust crate ui.",
+			"security": "security covers core and telemetry, not ui."
+		},
+		"balanced": {
+			"lint": "lint has always = true (Rule 2).",
+			"docs-site": "crates/ui/src/lib.rs is outside docs/**.",
+			"cli-telemetry": "cli-telemetry builds cli with features = [\"telemetry\"] and leaves optional dep ui inactive.",
+			"web": "packages/web does not depend on Rust crate ui.",
+			"security": "security covers core and telemetry, not ui."
+		},
+		"strict": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "unit is default=run owning ui via *; graph run cannot be vetoed at S/P.",
+			"docs-site": "crates/ui/src/lib.rs is outside docs/**.",
+			"cli-telemetry": "cli-telemetry builds cli with features = [\"telemetry\"] and leaves optional dep ui inactive.",
+			"web": "packages/web does not depend on Rust crate ui.",
+			"security": "security covers core and telemetry, not ui."
+		},
+		"pedantic": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "unit is default=run owning ui via *; graph run cannot be vetoed at S/P.",
+			"docs-site": "crates/ui/src/lib.rs is outside docs/**.",
+			"cli-telemetry": "cli-telemetry builds cli with features = [\"telemetry\"] and leaves optional dep ui inactive.",
+			"web": "packages/web does not depend on Rust crate ui.",
+			"security": "security covers core and telemetry, not ui."
+		}
+	}
+}

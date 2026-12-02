@@ -2,3 +2,8 @@ results.json
 results.jsonl
 decision-results.json
 decision-results.jsonl
+decision-v2-*.json
+decision-v2-*.jsonl
+*.recording.json
+*.evaluated.json
+*.jsonl

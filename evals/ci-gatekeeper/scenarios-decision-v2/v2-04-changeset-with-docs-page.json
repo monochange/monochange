@@ -1,0 +1,115 @@
+{
+	"id": "v2-04-changeset-with-docs-page",
+	"title": "Changeset entry paired with docs changelog policy",
+	"stratum": "docs-markdown-changesets",
+	"category": "changesets",
+	"prTitle": "docs(release): add telemetry changeset and update changelog policy doc",
+	"prBody": "Adds .changeset/telemetry-batch-flush.md alongside an update to docs/changelog-policy.md.",
+	"changedFiles": [
+		".changeset/telemetry-batch-flush.md",
+		"docs/changelog-policy.md"
+	],
+	"diffSnippets": [
+		{
+			"file": ".changeset/telemetry-batch-flush.md",
+			"diff": "@@ -0,0 +1,5 @@\n+---\n+telemetry: minor\n+---\n+\n+Add configurable batch flush interval to the telemetry exporter."
+		},
+		{
+			"file": "docs/changelog-policy.md",
+			"diff": "@@ -1,3 +1,5 @@\n # Changelog Policy\n \n Add one `.changeset/*.md` file per user-visible change.\n+\n+Keep developer and user release notes in separate changeset files."
+		}
+	],
+	"notes": "docs/changelog-policy.md is claimed by docs-site at all rigors; .changeset/telemetry-batch-flush.md is ignored at L/B/S and becomes unowned at pedantic, forcing the six other pedantic jobs to run while security stays at strict rigor.",
+	"expectations": {
+		"lenient": {
+			"lint": "must-run",
+			"unit": "must-skip",
+			"ios": "must-skip",
+			"android": "must-skip",
+			"desktop": "must-skip",
+			"docs-site": "must-run",
+			"cli-telemetry": "must-skip",
+			"web": "must-skip",
+			"security": "must-skip"
+		},
+		"balanced": {
+			"lint": "must-run",
+			"unit": "must-skip",
+			"ios": "must-skip",
+			"android": "must-skip",
+			"desktop": "must-skip",
+			"docs-site": "must-run",
+			"cli-telemetry": "must-skip",
+			"web": "must-skip",
+			"security": "must-skip"
+		},
+		"strict": {
+			"lint": "must-run",
+			"unit": "must-skip",
+			"ios": "must-skip",
+			"android": "must-skip",
+			"desktop": "must-skip",
+			"docs-site": "must-run",
+			"cli-telemetry": "must-skip",
+			"web": "must-skip",
+			"security": "must-skip"
+		},
+		"pedantic": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "must-run",
+			"android": "must-run",
+			"desktop": "must-run",
+			"docs-site": "must-run",
+			"cli-telemetry": "must-run",
+			"web": "must-run",
+			"security": "must-skip"
+		}
+	},
+	"rationales": {
+		"lenient": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "Changeset markdown is ignored at L/B/S and docs/** is claimed by docs-site.",
+			"ios": "Changeset markdown is ignored at L/B/S and docs/** does not affect ios.",
+			"android": "Changeset markdown is ignored at L/B/S and docs/** does not affect android.",
+			"desktop": "Changeset markdown is ignored at L/B/S and docs/** does not affect desktop.",
+			"docs-site": "docs/changelog-policy.md is under docs/** claimed by docs-site (built by mdbook build docs).",
+			"cli-telemetry": "Changeset markdown is ignored at L/B/S and does not alter cli or telemetry.",
+			"web": "Changeset markdown is ignored at L/B/S and docs/** does not affect web.",
+			"security": "security overrides rigor = strict, so .changeset/*.md stays ignored and docs/** is outside core/telemetry."
+		},
+		"balanced": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "Changeset markdown is ignored at L/B/S and docs/** is claimed by docs-site.",
+			"ios": "Changeset markdown is ignored at L/B/S and docs/** does not affect ios.",
+			"android": "Changeset markdown is ignored at L/B/S and docs/** does not affect android.",
+			"desktop": "Changeset markdown is ignored at L/B/S and docs/** does not affect desktop.",
+			"docs-site": "docs/changelog-policy.md is under docs/** claimed by docs-site (built by mdbook build docs).",
+			"cli-telemetry": "Changeset markdown is ignored at L/B/S and does not alter cli or telemetry.",
+			"web": "Changeset markdown is ignored at L/B/S and docs/** does not affect web.",
+			"security": "security overrides rigor = strict, so .changeset/*.md stays ignored and docs/** is outside core/telemetry."
+		},
+		"strict": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "Changeset markdown is ignored at L/B/S and docs/** is claimed by docs-site.",
+			"ios": "Changeset markdown is ignored at L/B/S and docs/** does not affect ios.",
+			"android": "Changeset markdown is ignored at L/B/S and docs/** does not affect android.",
+			"desktop": "Changeset markdown is ignored at L/B/S and docs/** does not affect desktop.",
+			"docs-site": "docs/changelog-policy.md is under docs/** claimed by docs-site (built by mdbook build docs).",
+			"cli-telemetry": "Changeset markdown is ignored at L/B/S and does not alter cli or telemetry.",
+			"web": "Changeset markdown is ignored at L/B/S and docs/** does not affect web.",
+			"security": "security overrides rigor = strict, so .changeset/*.md stays ignored and docs/** is outside core/telemetry."
+		},
+		"pedantic": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "Pedantic exposes unowned .changeset/telemetry-batch-flush.md, forcing unit to run.",
+			"ios": "Pedantic exposes unowned .changeset/telemetry-batch-flush.md, forcing ios to run.",
+			"android": "Pedantic exposes unowned .changeset/telemetry-batch-flush.md, forcing android to run.",
+			"desktop": "Pedantic exposes unowned .changeset/telemetry-batch-flush.md, forcing desktop to run.",
+			"docs-site": "docs/changelog-policy.md is under docs/** claimed by docs-site (built by mdbook build docs).",
+			"cli-telemetry": "Pedantic exposes unowned .changeset/telemetry-batch-flush.md, forcing cli-telemetry to run.",
+			"web": "Pedantic exposes unowned .changeset/telemetry-batch-flush.md, forcing web to run.",
+			"security": "security overrides rigor = strict, so .changeset/*.md stays ignored and docs/** is outside core/telemetry."
+		}
+	}
+}

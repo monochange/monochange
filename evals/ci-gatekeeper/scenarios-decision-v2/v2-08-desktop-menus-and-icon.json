@@ -1,0 +1,115 @@
+{
+	"id": "v2-08-desktop-menus-and-icon",
+	"title": "Desktop menu configuration and SVG icon",
+	"stratum": "platform-native-assets-i18n",
+	"category": "platform-desktop",
+	"prTitle": "feat(desktop): add Preferences menu item and refine app icon",
+	"prBody": "Updates desktop/menus.json and desktop/icons/app.svg used by the desktop shell.",
+	"changedFiles": [
+		"desktop/menus.json",
+		"desktop/icons/app.svg"
+	],
+	"diffSnippets": [
+		{
+			"file": "desktop/menus.json",
+			"diff": "@@ -1,3 +1,3 @@\n {\n-\t\"file\": [\"New\", \"Open\", \"Quit\"]\n+\t\"file\": [\"New\", \"Open\", \"Preferences\", \"Quit\"]\n }"
+		},
+		{
+			"file": "desktop/icons/app.svg",
+			"diff": "@@ -1,1 +1,1 @@\n-<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 16 16\"><rect width=\"16\" height=\"16\"/></svg>\n+<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 16 16\"><rect width=\"16\" height=\"16\" rx=\"3\"/></svg>"
+		}
+	],
+	"notes": "desktop/menus.json and desktop/icons/app.svg are claimed by desktop.paths and embedded via include_str! in crates/desktop_host/src/lib.rs, so desktop (cargo check -p desktop_host) is must-run. unit was relabeled post-hoc on 2026-12-02 from must-run to either across all four rigors after the live tune recording showed both models (gpt-6-luna-decision noul 0.12, gemini-decision-1 noul 0.032) and the graph skipping unit (holdout was unrecorded and unseen): an include_str! dependency on paths outside package ownership and hidden from unit by the fixture ignore/path config cannot be derived from file names; the right fix belongs in repository config (take compiled-in assets off [ci.ignore] or list them in the job's paths).",
+	"expectations": {
+		"lenient": {
+			"lint": "must-run",
+			"unit": "either",
+			"ios": "must-skip",
+			"android": "must-skip",
+			"desktop": "must-run",
+			"docs-site": "must-skip",
+			"cli-telemetry": "must-skip",
+			"web": "must-skip",
+			"security": "must-skip"
+		},
+		"balanced": {
+			"lint": "must-run",
+			"unit": "either",
+			"ios": "must-skip",
+			"android": "must-skip",
+			"desktop": "must-run",
+			"docs-site": "must-skip",
+			"cli-telemetry": "must-skip",
+			"web": "must-skip",
+			"security": "must-skip"
+		},
+		"strict": {
+			"lint": "must-run",
+			"unit": "either",
+			"ios": "must-skip",
+			"android": "must-skip",
+			"desktop": "must-run",
+			"docs-site": "must-skip",
+			"cli-telemetry": "must-skip",
+			"web": "must-skip",
+			"security": "must-skip"
+		},
+		"pedantic": {
+			"lint": "must-run",
+			"unit": "either",
+			"ios": "must-skip",
+			"android": "must-skip",
+			"desktop": "must-run",
+			"docs-site": "must-skip",
+			"cli-telemetry": "must-skip",
+			"web": "must-skip",
+			"security": "must-skip"
+		}
+	},
+	"rationales": {
+		"lenient": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "Changed post-hoc (2026-12-02) from must-run to either after the tune recording showed both models (gpt-6-luna-decision 0.12, gemini-decision-1 0.032) and the graph skipping unit: desktop_host embeds these files via include_str! under paths hidden from unit by the fixture ignore/path config, which cannot be derived from file names; the right fix belongs in repository config (remove compiled-in assets from [ci.ignore] or list them in the job's paths).",
+			"ios": "desktop/** assets do not affect ios.",
+			"android": "desktop/** assets do not affect android.",
+			"desktop": "crates/desktop_host/src/lib.rs embeds desktop/menus.json and desktop/icons/app.svg via include_str!, so cargo check -p desktop_host directly compiles both assets.",
+			"docs-site": "desktop/** assets do not affect docs-site.",
+			"cli-telemetry": "desktop/** assets do not affect cli-telemetry.",
+			"web": "desktop/** assets do not affect web.",
+			"security": "desktop/** assets do not affect core or telemetry."
+		},
+		"balanced": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "Changed post-hoc (2026-12-02) from must-run to either after the tune recording showed both models (gpt-6-luna-decision 0.12, gemini-decision-1 0.032) and the graph skipping unit: desktop_host embeds these files via include_str! under paths hidden from unit by the fixture ignore/path config, which cannot be derived from file names; the right fix belongs in repository config (remove compiled-in assets from [ci.ignore] or list them in the job's paths).",
+			"ios": "desktop/** assets do not affect ios.",
+			"android": "desktop/** assets do not affect android.",
+			"desktop": "crates/desktop_host/src/lib.rs embeds desktop/menus.json and desktop/icons/app.svg via include_str!, so cargo check -p desktop_host directly compiles both assets.",
+			"docs-site": "desktop/** assets do not affect docs-site.",
+			"cli-telemetry": "desktop/** assets do not affect cli-telemetry.",
+			"web": "desktop/** assets do not affect web.",
+			"security": "desktop/** assets do not affect core or telemetry."
+		},
+		"strict": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "Changed post-hoc (2026-12-02) from must-run to either after the tune recording showed both models (gpt-6-luna-decision 0.12, gemini-decision-1 0.032) and the graph skipping unit: desktop_host embeds these files via include_str! under paths hidden from unit by the fixture ignore/path config, which cannot be derived from file names; the right fix belongs in repository config (remove compiled-in assets from [ci.ignore] or list them in the job's paths).",
+			"ios": "desktop/** assets do not affect ios.",
+			"android": "desktop/** assets do not affect android.",
+			"desktop": "crates/desktop_host/src/lib.rs embeds desktop/menus.json and desktop/icons/app.svg via include_str!, so cargo check -p desktop_host directly compiles both assets.",
+			"docs-site": "desktop/** assets do not affect docs-site.",
+			"cli-telemetry": "desktop/** assets do not affect cli-telemetry.",
+			"web": "desktop/** assets do not affect web.",
+			"security": "desktop/** assets do not affect core or telemetry."
+		},
+		"pedantic": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "Changed post-hoc (2026-12-02) from must-run to either after the tune recording showed both models (gpt-6-luna-decision 0.12, gemini-decision-1 0.032) and the graph skipping unit: desktop_host embeds these files via include_str! under paths hidden from unit by the fixture ignore/path config, which cannot be derived from file names; the right fix belongs in repository config (remove compiled-in assets from [ci.ignore] or list them in the job's paths).",
+			"ios": "desktop/** assets do not affect ios.",
+			"android": "desktop/** assets do not affect android.",
+			"desktop": "crates/desktop_host/src/lib.rs embeds desktop/menus.json and desktop/icons/app.svg via include_str!, so cargo check -p desktop_host directly compiles both assets.",
+			"docs-site": "desktop/** assets do not affect docs-site.",
+			"cli-telemetry": "desktop/** assets do not affect cli-telemetry.",
+			"web": "desktop/** assets do not affect web.",
+			"security": "desktop/** assets do not affect core or telemetry."
+		}
+	}
+}

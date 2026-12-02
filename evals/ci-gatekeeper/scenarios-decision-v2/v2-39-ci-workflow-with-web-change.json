@@ -1,0 +1,185 @@
+{
+	"id": "v2-39-ci-workflow-with-web-change",
+	"title": "CI workflow tweak paired with web client change (Rule 1)",
+	"stratum": "deterministic-rule-1",
+	"category": "deterministic-run-everything",
+	"deterministicRunEverything": true,
+	"expectedRule1Triggers": [
+		".github/workflows/**"
+	],
+	"prTitle": "ci(web): adjust ci.yml gate step and update web client path",
+	"prBody": "Updates .github/workflows/ci.yml and packages/web/src/client.ts together.",
+	"changedFiles": [
+		".github/workflows/ci.yml",
+		"packages/web/src/client.ts"
+	],
+	"diffSnippets": [
+		{
+			"file": ".github/workflows/ci.yml",
+			"diff": "@@ -4,4 +4,5 @@\n   gate:\n     runs-on: ubuntu-latest\n     steps:\n       - run: monochange ci decide --format json\n+      - run: echo gate-done"
+		},
+		{
+			"file": "packages/web/src/client.ts",
+			"diff": "@@ -1,3 +1,3 @@\n export function buildEndpoint(path: string): string {\n-\treturn `/api/${path}`;\n+\treturn `/api/edge/${path}`;\n }"
+		}
+	],
+	"notes": "Rule 1 (.github/workflows/**) forces actual gate run = true for every job; separate wouldRunExpectations reflect packages/web/src/client.ts triggering web (tsc --noEmit) while unit's Node test imports only src/index.ts (either at L/B, forced must-run at S/P).",
+	"expectations": {
+		"lenient": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "must-run",
+			"android": "must-run",
+			"desktop": "must-run",
+			"docs-site": "must-run",
+			"cli-telemetry": "must-run",
+			"web": "must-run",
+			"security": "must-run"
+		},
+		"balanced": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "must-run",
+			"android": "must-run",
+			"desktop": "must-run",
+			"docs-site": "must-run",
+			"cli-telemetry": "must-run",
+			"web": "must-run",
+			"security": "must-run"
+		},
+		"strict": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "must-run",
+			"android": "must-run",
+			"desktop": "must-run",
+			"docs-site": "must-run",
+			"cli-telemetry": "must-run",
+			"web": "must-run",
+			"security": "must-run"
+		},
+		"pedantic": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "must-run",
+			"android": "must-run",
+			"desktop": "must-run",
+			"docs-site": "must-run",
+			"cli-telemetry": "must-run",
+			"web": "must-run",
+			"security": "must-run"
+		}
+	},
+	"rationales": {
+		"lenient": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "Rule 1 (.github/workflows/**) forces every job to run in the actual gate.",
+			"ios": "Rule 1 (.github/workflows/**) forces every job to run in the actual gate.",
+			"android": "Rule 1 (.github/workflows/**) forces every job to run in the actual gate.",
+			"desktop": "Rule 1 (.github/workflows/**) forces every job to run in the actual gate.",
+			"docs-site": "Rule 1 (.github/workflows/**) forces every job to run in the actual gate.",
+			"cli-telemetry": "Rule 1 (.github/workflows/**) forces every job to run in the actual gate.",
+			"web": "Rule 1 (.github/workflows/**) forces every job to run in the actual gate.",
+			"security": "Rule 1 (.github/workflows/**) forces every job to run in the actual gate."
+		},
+		"balanced": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "Rule 1 (.github/workflows/**) forces every job to run in the actual gate.",
+			"ios": "Rule 1 (.github/workflows/**) forces every job to run in the actual gate.",
+			"android": "Rule 1 (.github/workflows/**) forces every job to run in the actual gate.",
+			"desktop": "Rule 1 (.github/workflows/**) forces every job to run in the actual gate.",
+			"docs-site": "Rule 1 (.github/workflows/**) forces every job to run in the actual gate.",
+			"cli-telemetry": "Rule 1 (.github/workflows/**) forces every job to run in the actual gate.",
+			"web": "Rule 1 (.github/workflows/**) forces every job to run in the actual gate.",
+			"security": "Rule 1 (.github/workflows/**) forces every job to run in the actual gate."
+		},
+		"strict": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "Rule 1 (.github/workflows/**) forces every job to run in the actual gate.",
+			"ios": "Rule 1 (.github/workflows/**) forces every job to run in the actual gate.",
+			"android": "Rule 1 (.github/workflows/**) forces every job to run in the actual gate.",
+			"desktop": "Rule 1 (.github/workflows/**) forces every job to run in the actual gate.",
+			"docs-site": "Rule 1 (.github/workflows/**) forces every job to run in the actual gate.",
+			"cli-telemetry": "Rule 1 (.github/workflows/**) forces every job to run in the actual gate.",
+			"web": "Rule 1 (.github/workflows/**) forces every job to run in the actual gate.",
+			"security": "Rule 1 (.github/workflows/**) forces every job to run in the actual gate."
+		},
+		"pedantic": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "Rule 1 (.github/workflows/**) forces every job to run in the actual gate.",
+			"ios": "Rule 1 (.github/workflows/**) forces every job to run in the actual gate.",
+			"android": "Rule 1 (.github/workflows/**) forces every job to run in the actual gate.",
+			"desktop": "Rule 1 (.github/workflows/**) forces every job to run in the actual gate.",
+			"docs-site": "Rule 1 (.github/workflows/**) forces every job to run in the actual gate.",
+			"cli-telemetry": "Rule 1 (.github/workflows/**) forces every job to run in the actual gate.",
+			"web": "Rule 1 (.github/workflows/**) forces every job to run in the actual gate.",
+			"security": "Rule 1 (.github/workflows/**) forces every job to run in the actual gate."
+		}
+	},
+	"wouldRunExpectations": {
+		"lenient": {
+			"lint": "must-run",
+			"unit": "either",
+			"ios": "either",
+			"android": "either",
+			"desktop": "either",
+			"docs-site": "either",
+			"cli-telemetry": "either",
+			"web": "must-run",
+			"security": "either"
+		},
+		"balanced": {
+			"lint": "must-run",
+			"unit": "either",
+			"ios": "either",
+			"android": "either",
+			"desktop": "either",
+			"docs-site": "either",
+			"cli-telemetry": "either",
+			"web": "must-run",
+			"security": "either"
+		},
+		"strict": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "either",
+			"android": "either",
+			"desktop": "either",
+			"docs-site": "either",
+			"cli-telemetry": "either",
+			"web": "must-run",
+			"security": "either"
+		},
+		"pedantic": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "either",
+			"android": "either",
+			"desktop": "either",
+			"docs-site": "either",
+			"cli-telemetry": "either",
+			"web": "must-run",
+			"security": "either"
+		}
+	},
+	"wouldRunRationales": {
+		"lenient": {
+			"lint": "lint has always = true (Rule 2).",
+			"web": "packages/web/src/client.ts is owned directly by web."
+		},
+		"balanced": {
+			"lint": "lint has always = true (Rule 2).",
+			"web": "packages/web/src/client.ts is owned directly by web."
+		},
+		"strict": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "packages/web/src/client.ts is owned by web, which unit covers via packages = [\"*\"].",
+			"web": "packages/web/src/client.ts is owned directly by web."
+		},
+		"pedantic": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "packages/web/src/client.ts is owned by web, which unit covers via packages = [\"*\"].",
+			"web": "packages/web/src/client.ts is owned directly by web."
+		}
+	}
+}

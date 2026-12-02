@@ -1,0 +1,43 @@
+name: CI
+on: [pull_request]
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    steps:
+      - run: monochange ci decide --format json
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - run: cargo fmt --check && cargo clippy --workspace --all-targets
+  unit:
+    runs-on: ubuntu-latest
+    steps:
+      - run: cargo test --workspace --lib --tests --examples && pnpm --dir packages/web test
+  ios:
+    runs-on: macos-latest
+    steps:
+      - run: cargo check -p ios_host
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - run: cargo check -p android_host
+  desktop:
+    runs-on: macos-latest
+    steps:
+      - run: cargo check -p desktop_host
+  docs-site:
+    runs-on: ubuntu-latest
+    steps:
+      - run: mdbook build docs
+  cli-telemetry:
+    runs-on: ubuntu-latest
+    steps:
+      - run: cargo test -p cli --features telemetry
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - run: pnpm --dir packages/web typecheck && pnpm --dir packages/web test
+  security:
+    runs-on: ubuntu-latest
+    steps:
+      - run: cargo test -p core -p telemetry

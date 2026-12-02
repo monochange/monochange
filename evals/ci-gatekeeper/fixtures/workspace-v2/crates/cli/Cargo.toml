@@ -1,0 +1,14 @@
+[package]
+name = "cli"
+version = "0.1.0"
+edition = "2021"
+
+[features]
+default = []
+telemetry = ["dep:telemetry"]
+tui = ["dep:ui"]
+
+[dependencies]
+core = { path = "../core" }
+telemetry = { path = "../telemetry", optional = true }
+ui = { path = "../ui", optional = true }

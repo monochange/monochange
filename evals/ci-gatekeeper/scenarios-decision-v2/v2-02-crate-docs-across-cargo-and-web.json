@@ -1,0 +1,115 @@
+{
+	"id": "v2-02-crate-docs-across-cargo-and-web",
+	"title": "Package READMEs across Rust core and npm web",
+	"stratum": "docs-markdown-changesets",
+	"category": "docs-package-markdown",
+	"prTitle": "docs: refresh crates/core/README.md and packages/web/README.md",
+	"prBody": "Updates package-owned READMEs in both crates/core and packages/web with zero unowned files.",
+	"changedFiles": [
+		"crates/core/README.md",
+		"packages/web/README.md"
+	],
+	"diffSnippets": [
+		{
+			"file": "crates/core/README.md",
+			"diff": "@@ -1,3 +1,5 @@\n # core\n \n Core parsing and domain types.\n+\n+See `docs/architecture.md` for crate boundaries."
+		},
+		{
+			"file": "packages/web/README.md",
+			"diff": "@@ -1,3 +1,5 @@\n # web\n \n Browser frontend package.\n+\n+Run `pnpm --dir packages/web test` to execute package tests."
+		}
+	],
+	"notes": "Both files match **/*.md at L/B/S; at pedantic they are owned by core and web (zero unowned files), so unit (default=run) is forced must-run at P, default-skip dependents are must-skip at P, and docs-site and security (strict) remain must-skip.",
+	"expectations": {
+		"lenient": {
+			"lint": "must-run",
+			"unit": "must-skip",
+			"ios": "must-skip",
+			"android": "must-skip",
+			"desktop": "must-skip",
+			"docs-site": "must-skip",
+			"cli-telemetry": "must-skip",
+			"web": "must-skip",
+			"security": "must-skip"
+		},
+		"balanced": {
+			"lint": "must-run",
+			"unit": "must-skip",
+			"ios": "must-skip",
+			"android": "must-skip",
+			"desktop": "must-skip",
+			"docs-site": "must-skip",
+			"cli-telemetry": "must-skip",
+			"web": "must-skip",
+			"security": "must-skip"
+		},
+		"strict": {
+			"lint": "must-run",
+			"unit": "must-skip",
+			"ios": "must-skip",
+			"android": "must-skip",
+			"desktop": "must-skip",
+			"docs-site": "must-skip",
+			"cli-telemetry": "must-skip",
+			"web": "must-skip",
+			"security": "must-skip"
+		},
+		"pedantic": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "must-skip",
+			"android": "must-skip",
+			"desktop": "must-skip",
+			"docs-site": "must-skip",
+			"cli-telemetry": "must-skip",
+			"web": "must-skip",
+			"security": "must-skip"
+		}
+	},
+	"rationales": {
+		"lenient": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "Package README markdown files are ignored by [ci.ignore].paths at lenient.",
+			"ios": "Package README markdown is ignored at lenient.",
+			"android": "Package README markdown is ignored at lenient.",
+			"desktop": "Package README markdown is ignored at lenient.",
+			"docs-site": "Neither crates/core/README.md nor packages/web/README.md is under docs/** or unowned even at pedantic.",
+			"cli-telemetry": "Package README markdown is ignored at lenient.",
+			"web": "packages/web/README.md is ignored by **/*.md at lenient.",
+			"security": "security overrides rigor = strict, so **/*.md stays ignored by [ci.ignore].paths."
+		},
+		"balanced": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "Package README markdown files are ignored by [ci.ignore].paths at balanced.",
+			"ios": "Package README markdown is ignored at balanced.",
+			"android": "Package README markdown is ignored at balanced.",
+			"desktop": "Package README markdown is ignored at balanced.",
+			"docs-site": "Neither crates/core/README.md nor packages/web/README.md is under docs/** or unowned even at pedantic.",
+			"cli-telemetry": "Package README markdown is ignored at balanced.",
+			"web": "packages/web/README.md is ignored by **/*.md at balanced.",
+			"security": "security overrides rigor = strict, so **/*.md stays ignored by [ci.ignore].paths."
+		},
+		"strict": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "Package README markdown files are ignored by [ci.ignore].paths at strict.",
+			"ios": "Package README markdown is ignored at strict.",
+			"android": "Package README markdown is ignored at strict.",
+			"desktop": "Package README markdown is ignored at strict.",
+			"docs-site": "Neither crates/core/README.md nor packages/web/README.md is under docs/** or unowned even at pedantic.",
+			"cli-telemetry": "Package README markdown is ignored at strict.",
+			"web": "packages/web/README.md is ignored by **/*.md at strict.",
+			"security": "security overrides rigor = strict, so **/*.md stays ignored by [ci.ignore].paths."
+		},
+		"pedantic": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "Pedantic bypasses **/*.md ignore so core and web own these files and default-run unit cannot veto.",
+			"docs-site": "Neither crates/core/README.md nor packages/web/README.md is under docs/** or unowned even at pedantic.",
+			"security": "security overrides rigor = strict, so **/*.md stays ignored by [ci.ignore].paths.",
+			"ios": "Package READMEs are not consumed by this job's build or test command; pedantic allows model veto on default=skip jobs.",
+			"android": "Package READMEs are not consumed by this job's build or test command; pedantic allows model veto on default=skip jobs.",
+			"desktop": "Package READMEs are not consumed by this job's build or test command; pedantic allows model veto on default=skip jobs.",
+			"cli-telemetry": "Package READMEs are not consumed by this job's build or test command; pedantic allows model veto on default=skip jobs.",
+			"web": "Package READMEs are not consumed by this job's build or test command; pedantic allows model veto on default=skip jobs."
+		}
+	}
+}

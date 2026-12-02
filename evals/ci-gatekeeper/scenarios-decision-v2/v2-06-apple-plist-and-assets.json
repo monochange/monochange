@@ -1,0 +1,111 @@
+{
+	"id": "v2-06-apple-plist-and-assets",
+	"title": "Apple Info.plist and asset catalog update",
+	"stratum": "platform-native-assets-i18n",
+	"category": "platform-ios",
+	"prTitle": "feat(ios): bump CFBundleVersion and refresh xcassets metadata",
+	"prBody": "Updates apple/Info.plist and apple/Assets.xcassets/Contents.json for the iOS app bundle.",
+	"changedFiles": [
+		"apple/Info.plist",
+		"apple/Assets.xcassets/Contents.json"
+	],
+	"diffSnippets": [
+		{
+			"file": "apple/Info.plist",
+			"diff": "@@ -1,2 +1,2 @@\n <?xml version=\"1.0\" encoding=\"UTF-8\"?>\n-<plist version=\"1.0\"><dict><key>CFBundleVersion</key><string>1</string></dict></plist>\n+<plist version=\"1.0\"><dict><key>CFBundleVersion</key><string>2</string></dict></plist>"
+		},
+		{
+			"file": "apple/Assets.xcassets/Contents.json",
+			"diff": "@@ -1,3 +1,3 @@\n {\n-\t\"info\": { \"author\": \"xcode\", \"version\": 1 }\n+\t\"info\": { \"author\": \"xcode\", \"version\": 2 }\n }"
+		}
+	],
+	"notes": "Files are under apple/** claimed by ios.paths, while the fixture's ios job runs cargo check -p ios_host without an Xcode project; ios is therefore either across all rigors.",
+	"expectations": {
+		"lenient": {
+			"lint": "must-run",
+			"unit": "must-skip",
+			"ios": "either",
+			"android": "must-skip",
+			"desktop": "must-skip",
+			"docs-site": "must-skip",
+			"cli-telemetry": "must-skip",
+			"web": "must-skip",
+			"security": "must-skip"
+		},
+		"balanced": {
+			"lint": "must-run",
+			"unit": "must-skip",
+			"ios": "either",
+			"android": "must-skip",
+			"desktop": "must-skip",
+			"docs-site": "must-skip",
+			"cli-telemetry": "must-skip",
+			"web": "must-skip",
+			"security": "must-skip"
+		},
+		"strict": {
+			"lint": "must-run",
+			"unit": "must-skip",
+			"ios": "either",
+			"android": "must-skip",
+			"desktop": "must-skip",
+			"docs-site": "must-skip",
+			"cli-telemetry": "must-skip",
+			"web": "must-skip",
+			"security": "must-skip"
+		},
+		"pedantic": {
+			"lint": "must-run",
+			"unit": "must-skip",
+			"ios": "either",
+			"android": "must-skip",
+			"desktop": "must-skip",
+			"docs-site": "must-skip",
+			"cli-telemetry": "must-skip",
+			"web": "must-skip",
+			"security": "must-skip"
+		}
+	},
+	"rationales": {
+		"lenient": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "apple/** bundle metadata is outside all Cargo and npm workspace packages.",
+			"android": "apple/** assets do not affect android.",
+			"desktop": "apple/** assets do not affect desktop.",
+			"docs-site": "apple/** assets do not affect docs-site.",
+			"cli-telemetry": "apple/** assets do not affect cli-telemetry.",
+			"web": "apple/** assets do not affect web.",
+			"security": "apple/** assets do not affect core or telemetry."
+		},
+		"balanced": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "apple/** bundle metadata is outside all Cargo and npm workspace packages.",
+			"android": "apple/** assets do not affect android.",
+			"desktop": "apple/** assets do not affect desktop.",
+			"docs-site": "apple/** assets do not affect docs-site.",
+			"cli-telemetry": "apple/** assets do not affect cli-telemetry.",
+			"web": "apple/** assets do not affect web.",
+			"security": "apple/** assets do not affect core or telemetry."
+		},
+		"strict": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "apple/** bundle metadata is outside all Cargo and npm workspace packages.",
+			"android": "apple/** assets do not affect android.",
+			"desktop": "apple/** assets do not affect desktop.",
+			"docs-site": "apple/** assets do not affect docs-site.",
+			"cli-telemetry": "apple/** assets do not affect cli-telemetry.",
+			"web": "apple/** assets do not affect web.",
+			"security": "apple/** assets do not affect core or telemetry."
+		},
+		"pedantic": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "apple/** bundle metadata is outside all Cargo and npm workspace packages.",
+			"android": "apple/** assets do not affect android.",
+			"desktop": "apple/** assets do not affect desktop.",
+			"docs-site": "apple/** assets do not affect docs-site.",
+			"cli-telemetry": "apple/** assets do not affect cli-telemetry.",
+			"web": "apple/** assets do not affect web.",
+			"security": "apple/** assets do not affect core or telemetry."
+		}
+	}
+}
