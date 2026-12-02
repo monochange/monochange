@@ -322,7 +322,7 @@ async fn send_chat_completion(
 		.to_string();
 	let mut request = client
 		.post(&endpoint.url)
-		.json(&chat_request_body(&model, prompt));
+		.json(&chat_request_body(provider, &model, prompt));
 
 	if provider == CiDecisionProvider::OpencodeGo {
 		request = request.header(OPENCODE_SESSION_HEADER, Uuid::new_v4().to_string());
@@ -345,7 +345,15 @@ async fn send_chat_completion(
 }
 
 /// Build the chat-completions request body covering every job.
-pub(super) fn chat_request_body(model: &str, prompt: &DecisionPrompt<'_>) -> Value {
+///
+/// Only the `openrouter` preset adds `"provider": {"sort": "throughput"}` and
+/// `"reasoning": {"effort": "low"}`; every other preset keeps the base payload
+/// unchanged.
+pub(super) fn chat_request_body(
+	provider: CiDecisionProvider,
+	model: &str,
+	prompt: &DecisionPrompt<'_>,
+) -> Value {
 	let jobs = prompt
 		.jobs
 		.iter()
@@ -360,7 +368,7 @@ pub(super) fn chat_request_body(model: &str, prompt: &DecisionPrompt<'_>) -> Val
 		})
 		.collect::<Vec<_>>();
 
-	json!({
+	let mut body = json!({
 		"model": model,
 		"temperature": DETERMINISTIC_TEMPERATURE,
 		"messages": [
@@ -376,7 +384,16 @@ pub(super) fn chat_request_body(model: &str, prompt: &DecisionPrompt<'_>) -> Val
 				)
 			}
 		]
-	})
+	});
+
+	if provider == CiDecisionProvider::Openrouter
+		&& let Some(object) = body.as_object_mut()
+	{
+		object.insert("provider".to_string(), json!({ "sort": "throughput" }));
+		object.insert("reasoning".to_string(), json!({ "effort": "low" }));
+	}
+
+	body
 }
 
 /// Send a request and read the body, mapping transport and status errors.

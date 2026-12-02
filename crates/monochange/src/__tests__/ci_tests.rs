@@ -2883,7 +2883,11 @@ fn chat_request_body_uses_shared_system_prompt_and_includes_default_and_rigor() 
 		recent_history: &history,
 	};
 
-	let body = provider::chat_request_body("deepseek/deepseek-v4.1-flash", &prompt);
+	let body = provider::chat_request_body(
+		CiDecisionProvider::Openrouter,
+		"deepseek/deepseek-v4.1-flash",
+		&prompt,
+	);
 	let system = body["messages"][0]["content"].as_str().unwrap();
 	let user = body["messages"][1]["content"].as_str().unwrap();
 
@@ -5314,4 +5318,227 @@ packages = ["leptoskit_windows"]
 	);
 
 	assert!(skip_all.calls() >= 13);
+}
+
+/// Spawn a one-shot raw HTTP/1.1 responder that captures and returns the exact request body bytes.
+fn spawn_raw_http_body_capture_once(
+	raw_response: Vec<u8>,
+) -> (String, std::thread::JoinHandle<Vec<u8>>) {
+	use std::io::Read;
+	use std::io::Write;
+	use std::net::TcpListener;
+
+	let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+	let addr = listener.local_addr().unwrap();
+	let handle = std::thread::spawn(move || {
+		let (mut stream, _) = listener.accept().unwrap();
+		stream
+			.set_read_timeout(Some(std::time::Duration::from_secs(5)))
+			.unwrap();
+
+		let mut received = Vec::new();
+		let mut chunk = [0_u8; 4096];
+		let mut header_end = None;
+		let mut content_length = 0_usize;
+
+		loop {
+			let read = stream.read(&mut chunk).unwrap_or(0);
+			if read == 0 {
+				break;
+			}
+			if let Some(slice) = chunk.get(..read) {
+				received.extend_from_slice(slice);
+			}
+
+			if header_end.is_none()
+				&& let Some(pos) = received.windows(4).position(|window| window == b"\r\n\r\n")
+			{
+				header_end = Some(pos + 4);
+				if let Some(head_bytes) = received.get(..pos) {
+					let head_text = String::from_utf8_lossy(head_bytes);
+					for line in head_text.lines().skip(1) {
+						if let Some((name, value)) = line.split_once(':')
+							&& name.trim().eq_ignore_ascii_case("content-length")
+						{
+							content_length = value.trim().parse::<usize>().unwrap_or(0);
+						}
+					}
+				}
+			}
+
+			if let Some(end) = header_end
+				&& received.len() >= end + content_length
+			{
+				break;
+			}
+		}
+
+		let _ = stream.write_all(&raw_response);
+		let _ = stream.flush();
+
+		header_end
+			.and_then(|end| received.get(end..end + content_length))
+			.map(ToOwned::to_owned)
+			.unwrap_or_default()
+	});
+
+	(format!("http://{addr}/v1/chat/completions"), handle)
+}
+
+#[test]
+fn openrouter_request_body_adds_throughput_and_low_reasoning_while_other_presets_stay_unchanged() {
+	let runtime = tokio::runtime::Runtime::new().unwrap();
+	let ok_chat = br#"{"choices":[{"message":{"content":"{\"api-tests\":{\"run\":true,\"reason\":\"ok\"}}"}}]}"#;
+	let ok_jev = br#"{"api-tests":{"run":true,"reason":"ok"}}"#;
+	let prompt_jobs = [provider::PromptJob {
+		id: "api-tests",
+		default: monochange_config::CiDefault::Run,
+		rigor: monochange_config::CiRigor::Balanced,
+		graph_run: true,
+		graph_reason: "affected",
+	}];
+	let changed_files = vec!["crates/app/src/lib.rs".to_string()];
+	let affected = vec!["app".to_string()];
+	let history = vec!["api-tests=y".to_string()];
+	let prompt = provider::DecisionPrompt {
+		jobs: &prompt_jobs,
+		changed_files: &changed_files,
+		affected_packages: &affected,
+		recent_history: &history,
+	};
+
+	let expected_jobs = vec![json!({
+		"job": "api-tests",
+		"default": "run",
+		"rigor": "balanced",
+		"graph": "y",
+		"reason": "affected",
+	})];
+	let expected_user_content = format!(
+		"Jobs with graph verdicts: {expected_jobs:?}. Changed files: {changed_files:?}. Affected workspace packages: {affected:?}. Recent history: {history:?}."
+	);
+
+	// 1. OpenRouter wire body includes exact `provider` and `reasoning` objects.
+	let (or_url, or_handle) =
+		spawn_raw_http_body_capture_once(raw_http_response("200 OK", ok_chat));
+	runtime
+		.block_on(provider::query_external_decision_provider(
+			CiDecisionProvider::Openrouter,
+			&provider::ProviderOverrides {
+				model: Some("deepseek/deepseek-v4.1-flash"),
+				api_url: Some(&or_url),
+				api_key: Some("test-openrouter-key"),
+				api_key_env: None,
+				account_id: None,
+			},
+			&prompt,
+		))
+		.unwrap();
+	let or_wire_bytes = or_handle.join().unwrap();
+	let expected_openrouter_body = json!({
+		"model": "deepseek/deepseek-v4.1-flash",
+		"temperature": 0.0,
+		"messages": [
+			{
+				"role": "system",
+				"content": CI_DECIDE_SYSTEM_PROMPT,
+			},
+			{
+				"role": "user",
+				"content": expected_user_content,
+			},
+		],
+		"provider": {
+			"sort": "throughput",
+		},
+		"reasoning": {
+			"effort": "low",
+		},
+	});
+	assert_eq!(
+		String::from_utf8(or_wire_bytes).unwrap(),
+		serde_json::to_string(&expected_openrouter_body).unwrap(),
+		"openrouter wire body must match the exact expected payload"
+	);
+
+	// 2. Every other chat preset sends the exact unchanged base payload byte-for-byte.
+	let other_chat_presets = [
+		(CiDecisionProvider::OpencodeGo, "deepseek-v4.1-flash"),
+		(
+			CiDecisionProvider::Cloudflare,
+			"@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+		),
+		(CiDecisionProvider::OpenaiCompatible, "deepseek-v4.1-flash"),
+	];
+
+	for (preset_provider, model_name) in other_chat_presets {
+		let (url, handle) = spawn_raw_http_body_capture_once(raw_http_response("200 OK", ok_chat));
+		runtime
+			.block_on(provider::query_external_decision_provider(
+				preset_provider,
+				&provider::ProviderOverrides {
+					model: Some(model_name),
+					api_url: Some(&url),
+					api_key: Some("test-other-key"),
+					api_key_env: None,
+					account_id: Some("acct-1"),
+				},
+				&prompt,
+			))
+			.unwrap();
+		let wire_bytes = handle.join().unwrap();
+		let expected_base = json!({
+			"model": model_name,
+			"temperature": 0.0,
+			"messages": [
+				{
+					"role": "system",
+					"content": CI_DECIDE_SYSTEM_PROMPT,
+				},
+				{
+					"role": "user",
+					"content": expected_user_content,
+				},
+			],
+		});
+		let wire_text = String::from_utf8(wire_bytes).unwrap();
+		assert_eq!(
+			wire_text,
+			serde_json::to_string(&expected_base).unwrap(),
+			"preset `{}` wire body must remain byte-for-byte unchanged",
+			preset_provider.as_str()
+		);
+		let parsed: serde_json::Value = serde_json::from_str(&wire_text).unwrap();
+		assert!(parsed.get("provider").is_none());
+		assert!(parsed.get("reasoning").is_none());
+	}
+
+	// 3. JEV webhook preset sends its exact unchanged payload byte-for-byte.
+	let (jev_url, jev_handle) =
+		spawn_raw_http_body_capture_once(raw_http_response("200 OK", ok_jev));
+	runtime
+		.block_on(provider::query_external_decision_provider(
+			CiDecisionProvider::Jev,
+			&provider::ProviderOverrides {
+				model: None,
+				api_url: Some(&jev_url),
+				api_key: Some("test-jev-key"),
+				api_key_env: None,
+				account_id: None,
+			},
+			&prompt,
+		))
+		.unwrap();
+	let jev_wire_bytes = jev_handle.join().unwrap();
+	let expected_jev = json!({
+		"jobs": expected_jobs,
+		"changed_files": changed_files,
+		"affected_packages": affected,
+		"recent_history": history,
+	});
+	assert_eq!(
+		String::from_utf8(jev_wire_bytes).unwrap(),
+		serde_json::to_string(&expected_jev).unwrap(),
+		"jev webhook wire body must remain byte-for-byte unchanged"
+	);
 }
