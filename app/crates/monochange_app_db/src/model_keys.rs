@@ -276,35 +276,82 @@ pub async fn delete_organization_key(
 	Ok(result.rows_affected() > 0)
 }
 
+/// Result of writing or clearing a repository's linked model key while
+/// requiring that the repository still belongs to the authorized installation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SetRepositoryLinkOutcome {
+	/// The link was created, updated, or cleared for the expected installation.
+	Updated,
+	/// The repository no longer exists or moved to a different installation
+	/// between authorization and write.
+	InstallationChanged,
+}
+
 /// Link a user-owned model key to `repository_id`, or clear the link when
-/// `model_key_id` is `None`.
+/// `model_key_id` is `None`, only if `repositories.installation_id` still
+/// equals `expected_installation_id`.
 pub async fn set_repository_link(
 	pool: &DbPool,
 	repository_id: i32,
+	expected_installation_id: i32,
 	model_key_id: Option<i32>,
-) -> Result<(), sqlx::Error> {
+) -> Result<SetRepositoryLinkOutcome, sqlx::Error> {
 	let Some(model_key_id) = model_key_id else {
-		sqlx::query("DELETE FROM repository_model_links WHERE repository_id = $1")
-			.bind(repository_id)
-			.execute(pool)
-			.await?;
-		return Ok(());
+		let mut transaction = pool.begin().await?;
+		let deleted = sqlx::query(
+			"DELETE FROM repository_model_links
+			 WHERE repository_id = $1
+			   AND EXISTS (
+			       SELECT 1 FROM repositories
+			       WHERE id = $1 AND installation_id = $2
+			   )",
+		)
+		.bind(repository_id)
+		.bind(expected_installation_id)
+		.execute(&mut *transaction)
+		.await?;
+		if deleted.rows_affected() > 0 {
+			transaction.commit().await?;
+			return Ok(SetRepositoryLinkOutcome::Updated);
+		}
+		let still_owned: Option<i32> =
+			sqlx::query_scalar("SELECT 1 FROM repositories WHERE id = $1 AND installation_id = $2")
+				.bind(repository_id)
+				.bind(expected_installation_id)
+				.fetch_optional(&mut *transaction)
+				.await?;
+		transaction.commit().await?;
+		return Ok(if still_owned.is_some() {
+			SetRepositoryLinkOutcome::Updated
+		} else {
+			SetRepositoryLinkOutcome::InstallationChanged
+		});
 	};
 
 	let now = now_rfc3339();
-	sqlx::query(
-		"INSERT INTO repository_model_links (repository_id, model_key_id, created_at, updated_at)
-		 VALUES ($1, $2, $3, $3)
+	let result = sqlx::query(
+		"INSERT INTO repository_model_links (
+			repository_id, installation_id, model_key_id, created_at, updated_at
+		 )
+		 SELECT r.id, r.installation_id, $3, $4, $4
+		 FROM repositories r
+		 WHERE r.id = $1 AND r.installation_id = $2
 		 ON CONFLICT(repository_id) DO UPDATE SET
+		     installation_id = excluded.installation_id,
 		     model_key_id = excluded.model_key_id,
 		     updated_at = excluded.updated_at",
 	)
 	.bind(repository_id)
+	.bind(expected_installation_id)
 	.bind(model_key_id)
 	.bind(&now)
 	.execute(pool)
 	.await?;
-	Ok(())
+	Ok(if result.rows_affected() > 0 {
+		SetRepositoryLinkOutcome::Updated
+	} else {
+		SetRepositoryLinkOutcome::InstallationChanged
+	})
 }
 
 /// Fetch repository links (`repository_id -> model_key_id`) restricted to keys
@@ -498,11 +545,18 @@ pub async fn resolve_key_for_github_repository(
 	let linked_row = sqlx::query(
 		"SELECT k.id, k.user_id, k.organization_id, k.label, k.provider, k.base_url,
 		        k.model, k.sealed_api_key, k.key_hint, k.created_at, k.updated_at, k.last_used_at
-		 FROM repository_model_links l
+		 FROM repositories r
+		 JOIN repository_model_links l
+		   ON l.repository_id = r.id
+		  AND l.installation_id = r.installation_id
 		 JOIN model_keys k ON k.id = l.model_key_id
-		 WHERE l.repository_id = $1 AND k.user_id IS NOT NULL AND k.organization_id IS NULL",
+		 WHERE r.id = $1
+		   AND r.installation_id = $2
+		   AND k.user_id IS NOT NULL
+		   AND k.organization_id IS NULL",
 	)
 	.bind(repository_id)
+	.bind(installation_id)
 	.fetch_optional(pool)
 	.await?;
 

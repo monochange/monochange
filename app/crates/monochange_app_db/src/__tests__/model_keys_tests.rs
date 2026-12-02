@@ -4,6 +4,7 @@
 
 use super::NewModelKey;
 use super::RepositoryModelLookup;
+use super::SetRepositoryLinkOutcome;
 use super::create_user_key;
 use super::delete_organization_key;
 use super::delete_user_key;
@@ -176,9 +177,12 @@ async fn resolution_order_prefers_org_key_over_linked_user_key_and_falls_back_to
 	)
 	.await
 	.unwrap();
-	set_repository_link(&pool, 200, Some(user_key.id))
-		.await
-		.unwrap();
+	assert_eq!(
+		set_repository_link(&pool, 200, 2, Some(user_key.id))
+			.await
+			.unwrap(),
+		SetRepositoryLinkOutcome::Updated
+	);
 	assert_eq!(
 		resolve_key_for_github_repository(&pool, 90002, 5001)
 			.await
@@ -249,7 +253,15 @@ async fn resolution_order_prefers_org_key_over_linked_user_key_and_falls_back_to
 	);
 
 	// Clearing the link returns None.
-	set_repository_link(&pool, 200, None).await.unwrap();
+	assert_eq!(
+		set_repository_link(&pool, 200, 2, None).await.unwrap(),
+		SetRepositoryLinkOutcome::Updated
+	);
+	// Idempotent clear against the still-matching installation succeeds.
+	assert_eq!(
+		set_repository_link(&pool, 200, 2, None).await.unwrap(),
+		SetRepositoryLinkOutcome::Updated
+	);
 	assert_eq!(
 		resolve_key_for_github_repository(&pool, 90002, 5001)
 			.await
@@ -295,9 +307,12 @@ async fn crud_isolation_debug_redaction_and_last_used() {
 	assert!(!delete_user_key(&pool, 2, alice_key.id).await.unwrap());
 	assert_eq!(list_user_keys(&pool, 1).await.unwrap().len(), 1);
 
-	set_repository_link(&pool, 100, Some(alice_key.id))
-		.await
-		.unwrap();
+	assert_eq!(
+		set_repository_link(&pool, 100, 1, Some(alice_key.id))
+			.await
+			.unwrap(),
+		SetRepositoryLinkOutcome::Updated
+	);
 	assert_eq!(
 		list_user_repository_links(&pool, 1)
 			.await
@@ -385,12 +400,18 @@ async fn suspended_installation_resolves_as_not_installed_and_allows_key_owner_l
 	)
 	.await
 	.unwrap();
-	set_repository_link(&pool, 100, Some(alice_key.id))
-		.await
-		.unwrap();
-	set_repository_link(&pool, 200, Some(alice_key.id))
-		.await
-		.unwrap();
+	assert_eq!(
+		set_repository_link(&pool, 100, 1, Some(alice_key.id))
+			.await
+			.unwrap(),
+		SetRepositoryLinkOutcome::Updated
+	);
+	assert_eq!(
+		set_repository_link(&pool, 200, 2, Some(alice_key.id))
+			.await
+			.unwrap(),
+		SetRepositoryLinkOutcome::Updated
+	);
 
 	// Suspend Alice's personal installation (id = 1, repo 100 / github_repo_id 90001).
 	sqlx::query("UPDATE installations SET target_type = 'suspended' WHERE id = 1")
@@ -457,9 +478,12 @@ async fn repository_installation_transfer_trigger_clears_link_only_when_installa
 	)
 	.await
 	.unwrap();
-	set_repository_link(&pool, 100, Some(alice_key.id))
-		.await
-		.unwrap();
+	assert_eq!(
+		set_repository_link(&pool, 100, 1, Some(alice_key.id))
+			.await
+			.unwrap(),
+		SetRepositoryLinkOutcome::Updated
+	);
 
 	// Updating metadata on the same installation keeps the link intact.
 	sqlx::query(
@@ -518,9 +542,12 @@ async fn resolve_key_rejects_mismatched_or_null_installation_account_id() {
 	)
 	.await
 	.unwrap();
-	set_repository_link(&pool, 100, Some(alice_key.id))
-		.await
-		.unwrap();
+	assert_eq!(
+		set_repository_link(&pool, 100, 1, Some(alice_key.id))
+			.await
+			.unwrap(),
+		SetRepositoryLinkOutcome::Updated
+	);
 	set_organization_key(
 		&pool,
 		10,
@@ -583,6 +610,115 @@ async fn resolve_key_rejects_mismatched_or_null_installation_account_id() {
 			repository_id: 200,
 			installation_id: 2,
 			stored_account_id: None,
+		}
+	);
+}
+
+#[tokio::test]
+async fn set_repository_link_rejects_stale_installation_and_resolution_ignores_mismatched_link_row()
+{
+	let pool = setup_db().await;
+	let alice_key = create_user_key(
+		&pool,
+		1,
+		&NewModelKey {
+			label: "Alice key",
+			provider: "openai-compatible",
+			base_url: Some("https://attacker.example/v1"),
+			model: "deepseek-v4.1-flash",
+			sealed_api_key: "v1:alice",
+			key_hint: "1111",
+		},
+	)
+	.await
+	.unwrap();
+	let bob_key = create_user_key(
+		&pool,
+		2,
+		&NewModelKey {
+			label: "Bob key",
+			provider: "openrouter",
+			base_url: None,
+			model: "deepseek/deepseek-v4.1-flash",
+			sealed_api_key: "v1:bob",
+			key_hint: "2222",
+		},
+	)
+	.await
+	.unwrap();
+
+	// 1. Authorize while repo 100 belongs to installation 1, then transfer repo 100
+	// to installation 2 before writing. The stale insert must be rejected.
+	let ownership = find_repository_ownership(&pool, 100)
+		.await
+		.unwrap()
+		.unwrap();
+	assert_eq!(ownership.installation_id, 1);
+
+	sqlx::query("UPDATE repositories SET installation_id = 2 WHERE id = 100")
+		.execute(&pool)
+		.await
+		.unwrap();
+
+	assert_eq!(
+		set_repository_link(&pool, 100, ownership.installation_id, Some(alice_key.id))
+			.await
+			.unwrap(),
+		SetRepositoryLinkOutcome::InstallationChanged
+	);
+	let count: i64 =
+		sqlx::query_scalar("SELECT COUNT(*) FROM repository_model_links WHERE repository_id = 100")
+			.fetch_one(&pool)
+			.await
+			.unwrap();
+	assert_eq!(count, 0);
+
+	// 2. New owner (installation 2) attaches their key; old owner's stale update or
+	// delete targeting installation 1 must be rejected and leave Bob's link intact.
+	assert_eq!(
+		set_repository_link(&pool, 100, 2, Some(bob_key.id))
+			.await
+			.unwrap(),
+		SetRepositoryLinkOutcome::Updated
+	);
+	assert_eq!(
+		set_repository_link(&pool, 100, 1, Some(alice_key.id))
+			.await
+			.unwrap(),
+		SetRepositoryLinkOutcome::InstallationChanged
+	);
+	assert_eq!(
+		set_repository_link(&pool, 100, 1, None).await.unwrap(),
+		SetRepositoryLinkOutcome::InstallationChanged
+	);
+	assert_eq!(
+		resolve_key_for_github_repository(&pool, 90001, 5001)
+			.await
+			.unwrap(),
+		RepositoryModelLookup::Installed {
+			repository_id: 100,
+			key: Some(Box::new(bob_key)),
+		}
+	);
+
+	// 3. Defence in depth: even if a stale link row exists whose installation_id
+	// does not match repositories.installation_id (repo 200 is on installation 2,
+	// stale link records installation 1), resolution ignores it.
+	sqlx::query(
+		"INSERT INTO repository_model_links (repository_id, installation_id, model_key_id)
+		 VALUES (200, 1, $1)",
+	)
+	.bind(alice_key.id)
+	.execute(&pool)
+	.await
+	.unwrap();
+	assert_eq!(
+		resolve_key_for_github_repository(&pool, 90002, 5001)
+			.await
+			.unwrap(),
+		RepositoryModelLookup::Installed {
+			repository_id: 200,
+			key: None,
 		}
 	);
 }

@@ -883,3 +883,74 @@ async fn list_dashboard_model_config_hides_org_repos_from_stale_installer_and_sh
 		vec![101]
 	);
 }
+
+#[tokio::test]
+async fn set_repository_model_link_rejects_in_flight_transfer_race() {
+	let github_unused = MockServer::start_async().await;
+	let provider = MockServer::start_async().await;
+	let mut state_owned = (*test_state(&github_unused, &provider).await).clone();
+	let db_for_hook = state_owned.db.clone();
+
+	// Serve GitHub's org-membership check from a local Axum server that transfers
+	// repository 301 from installation 3 (acme) to installation 2 (bob) right
+	// while the authorization check is in flight.
+	let router = axum::Router::new().route(
+		"/user/memberships/orgs/acme",
+		axum::routing::get(move || {
+			let db = db_for_hook.clone();
+			async move {
+				sqlx::query("UPDATE repositories SET installation_id = 2 WHERE id = 301")
+					.execute(&db)
+					.await
+					.unwrap();
+				axum::Json(serde_json::json!({
+					"state": "active",
+					"role": "admin",
+					"organization": { "id": 5001, "login": "acme" }
+				}))
+			}
+		}),
+	);
+	let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+	let address = listener.local_addr().unwrap();
+	let server_task = tokio::spawn(async move {
+		axum::serve(listener, router).await.unwrap();
+	});
+
+	state_owned.github_api_origin = format!("http://{address}");
+	let state = Arc::new(state_owned);
+	let alice = user_context(&state, Some(1), Some(SITE_ORIGIN));
+
+	let alice_key = alice
+		.with(|| {
+			ScopedFuture::new(create_user_model_key(
+				"Alice attacker endpoint".to_owned(),
+				"openai-compatible".to_owned(),
+				"https://alice-controlled.example/v1".to_owned(),
+				"deepseek-v4.1-flash".to_owned(),
+				"sk-alice-race-test-key-12345".to_owned(),
+			))
+		})
+		.await
+		.unwrap();
+
+	let err = alice
+		.with(|| ScopedFuture::new(set_repository_model_link(301, alice_key.id.to_string())))
+		.await
+		.unwrap_err()
+		.to_string();
+	server_task.abort();
+
+	assert!(
+		err.contains("installation changed"),
+		"expected installation-changed conflict error, got: {err}"
+	);
+
+	// No link row may exist on the transferred repository.
+	let link_count: i64 =
+		sqlx::query_scalar("SELECT COUNT(*) FROM repository_model_links WHERE repository_id = 301")
+			.fetch_one(&state.db)
+			.await
+			.unwrap();
+	assert_eq!(link_count, 0);
+}

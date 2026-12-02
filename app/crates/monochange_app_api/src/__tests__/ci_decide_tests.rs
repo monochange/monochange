@@ -474,7 +474,7 @@ async fn owner_id_mismatch_and_null_installation_account_id_fail_closed_with_zer
 	)
 	.await
 	.unwrap();
-	set_repository_link(&state.db, 100, Some(key.id))
+	set_repository_link(&state.db, 100, 1, Some(key.id))
 		.await
 		.unwrap();
 
@@ -620,7 +620,7 @@ async fn happy_path_uses_mock_provider_respects_resolution_order_and_updates_las
 	)
 	.await
 	.unwrap();
-	set_repository_link(&state.db, 200, Some(user_key.id))
+	set_repository_link(&state.db, 200, 2, Some(user_key.id))
 		.await
 		.unwrap();
 
@@ -765,7 +765,7 @@ async fn provider_failure_never_echoes_body_or_key_and_rejects_wrong_aad_ciphert
 	)
 	.await
 	.unwrap();
-	set_repository_link(&state.db, 100, Some(key.id))
+	set_repository_link(&state.db, 100, 1, Some(key.id))
 		.await
 		.unwrap();
 
@@ -831,7 +831,7 @@ async fn suspended_installation_returns_403_repository_not_installed() {
 	)
 	.await
 	.unwrap();
-	set_repository_link(&state.db, 100, Some(key.id))
+	set_repository_link(&state.db, 100, 1, Some(key.id))
 		.await
 		.unwrap();
 	sqlx::query("UPDATE installations SET target_type = 'suspended' WHERE id = 1")
@@ -956,7 +956,7 @@ async fn caller_debug_redacts_key_material_and_error_status_falls_back_to_502() 
 	)
 	.await
 	.unwrap();
-	set_repository_link(&state.db, 100, Some(key.id))
+	set_repository_link(&state.db, 100, 1, Some(key.id))
 		.await
 		.unwrap();
 
@@ -1000,7 +1000,7 @@ async fn removing_user_key_link_causes_ci_decide_to_resolve_no_model() {
 	)
 	.await
 	.unwrap();
-	set_repository_link(&state.db, 100, Some(key.id))
+	set_repository_link(&state.db, 100, 1, Some(key.id))
 		.await
 		.unwrap();
 	assert!(
@@ -1041,7 +1041,7 @@ async fn provider_failed_maps_upstream_statuses_and_transport_to_fixed_messages(
 	)
 	.await
 	.unwrap();
-	set_repository_link(&state.db, 100, Some(key.id))
+	set_repository_link(&state.db, 100, 1, Some(key.id))
 		.await
 		.unwrap();
 
@@ -1169,7 +1169,7 @@ async fn provider_errors_and_unparseable_200_never_leak_key_or_marker_to_body_he
 		)
 		.await
 		.unwrap();
-		set_repository_link(&state.db, 100, Some(key.id))
+		set_repository_link(&state.db, 100, 1, Some(key.id))
 			.await
 			.unwrap();
 

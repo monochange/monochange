@@ -495,9 +495,19 @@ pub async fn set_repository_model_link(
 		));
 	}
 
-	monochange_app_db::model_keys::set_repository_link(&state.db, repository_id, parsed_key_id)
-		.await
-		.map_err(db_err)?;
+	let outcome = monochange_app_db::model_keys::set_repository_link(
+		&state.db,
+		repository_id,
+		ownership.installation_id,
+		parsed_key_id,
+	)
+	.await
+	.map_err(db_err)?;
+	if outcome == monochange_app_db::model_keys::SetRepositoryLinkOutcome::InstallationChanged {
+		return Err(server_err(
+			"This repository's installation changed while saving the model key link. Refresh and try again.",
+		));
+	}
 	Ok(())
 }
 

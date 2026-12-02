@@ -1117,10 +1117,10 @@ async fn decide_end_to_end_happy_path_resolution_order_and_rate_limits_through_r
 	)
 	.await
 	.unwrap();
-	set_repository_link(&state.db, 100, Some(user_key.id))
+	set_repository_link(&state.db, 100, 1, Some(user_key.id))
 		.await
 		.unwrap();
-	set_repository_link(&state.db, 200, Some(user_key.id))
+	set_repository_link(&state.db, 200, 2, Some(user_key.id))
 		.await
 		.unwrap();
 
@@ -1211,7 +1211,7 @@ async fn decide_end_to_end_happy_path_resolution_order_and_rate_limits_through_r
 	assert!(updated_org_key.last_used_at.is_some());
 
 	// 4. Removing the user key link returns 404 no_model_configured.
-	set_repository_link(&state.db, 100, None).await.unwrap();
+	set_repository_link(&state.db, 100, 1, None).await.unwrap();
 	let (status, body) = post(
 		&app,
 		"/api/hosted_ci_decide",
@@ -1356,7 +1356,7 @@ async fn decide_502_fixed_messages_and_no_provider_leak_through_production_route
 	)
 	.await
 	.unwrap();
-	set_repository_link(&state.db, 100, Some(status_key.id))
+	set_repository_link(&state.db, 100, 1, Some(status_key.id))
 		.await
 		.unwrap();
 
@@ -1435,7 +1435,7 @@ async fn decide_502_fixed_messages_and_no_provider_leak_through_production_route
 		)
 		.await
 		.unwrap();
-		set_repository_link(&state.db, 100, Some(key.id))
+		set_repository_link(&state.db, 100, 1, Some(key.id))
 			.await
 			.unwrap();
 

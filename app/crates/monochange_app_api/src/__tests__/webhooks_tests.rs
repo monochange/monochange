@@ -828,8 +828,8 @@ async fn setup_transfer_state(
 		.fetch_one(&state.db)
 		.await
 		.unwrap();
-	let repo_id: i32 =
-		sqlx::query_scalar("SELECT id FROM repositories WHERE github_repo_id = 90001")
+	let (repo_id, installation_id): (i32, i32) =
+		sqlx::query_as("SELECT id, installation_id FROM repositories WHERE github_repo_id = 90001")
 			.fetch_one(&state.db)
 			.await
 			.unwrap();
@@ -850,7 +850,7 @@ async fn setup_transfer_state(
 	)
 	.await
 	.unwrap();
-	set_repository_link(&state.db, repo_id, Some(alice_key.id))
+	set_repository_link(&state.db, repo_id, installation_id, Some(alice_key.id))
 		.await
 		.unwrap();
 
