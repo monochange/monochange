@@ -435,8 +435,6 @@ pub async fn test_model_key(key_id: i32) -> Result<ModelKeyTestResult, server_fn
 #[server(endpoint = "list_dashboard_model_config")]
 pub async fn list_dashboard_model_config() -> Result<DashboardModelConfig, server_fn::ServerFnError>
 {
-	use sqlx::Row;
-
 	let user = require_browser().await?;
 	let state = expect_context::<Arc<monochange_app_api::AppState>>();
 
@@ -446,37 +444,27 @@ pub async fn list_dashboard_model_config() -> Result<DashboardModelConfig, serve
 		.into_iter()
 		.map(to_summary)
 		.collect::<Result<Vec<_>, _>>()?;
-	let repo_rows = sqlx::query(
-		"SELECT r.id AS repository_id, i.organization_id
-		 FROM repositories r
-		 JOIN installations i ON i.id = r.installation_id
-		 WHERE i.user_id = $1 AND i.provider = 'github' AND r.provider = 'github'",
-	)
-	.bind(user.user_id)
-	.fetch_all(&state.db)
-	.await
-	.map_err(db_err)?;
+	let accessible = super::repos::accessible_repositories(&state, user.user_id).await?;
 	let links = monochange_app_db::model_keys::list_user_repository_links(&state.db, user.user_id)
 		.await
 		.map_err(db_err)?;
-	let org_ids: Vec<i32> = repo_rows
+	let org_ids: Vec<i32> = accessible
 		.iter()
-		.filter_map(|row| row.get::<Option<i32>, _>("organization_id"))
+		.filter_map(|repo| repo.organization_id)
 		.collect();
 	let orgs_with_keys =
 		monochange_app_db::model_keys::organizations_with_active_keys(&state.db, &org_ids)
 			.await
 			.map_err(db_err)?;
 
-	let repositories = repo_rows
+	let repositories = accessible
 		.into_iter()
-		.map(|row| {
-			let repository_id: i32 = row.get("repository_id");
-			let organization_id: Option<i32> = row.get("organization_id");
+		.map(|repo| {
 			RepositoryModelLinkStatus {
-				repository_id,
-				linked_model_key_id: links.get(&repository_id).copied(),
-				using_organization_key: organization_id
+				repository_id: repo.info.id,
+				linked_model_key_id: links.get(&repo.info.id).copied(),
+				using_organization_key: repo
+					.organization_id
 					.is_some_and(|org_id| orgs_with_keys.contains(&org_id)),
 			}
 		})

@@ -799,3 +799,87 @@ async fn suspended_installation_rejects_new_links_and_account_can_remove_orphane
 		}
 	);
 }
+
+#[tokio::test]
+async fn list_dashboard_model_config_hides_org_repos_from_stale_installer_and_shows_active_admin() {
+	let github = MockServer::start_async().await;
+	let provider = MockServer::start_async().await;
+	let state = test_state(&github, &provider).await;
+	let alice = user_context(&state, Some(1), Some("https://monochange.dev"));
+
+	// Alice is initially an active admin of acme (installation 3 has user_id = 1).
+	let active_mock = github
+		.mock_async(|when, then| {
+			when.method(GET)
+				.path("/user/memberships/orgs/acme")
+				.header("authorization", "Bearer alice-gh-token");
+			then.status(200).json_body(serde_json::json!({
+				"state": "active",
+				"role": "admin",
+				"organization": { "id": 5001, "login": "acme" }
+			}));
+		})
+		.await;
+
+	// Configure an active organization key for acme.
+	alice
+		.with(|| {
+			ScopedFuture::new(set_organization_model_key(
+				"acme".to_owned(),
+				"Acme Org CI".to_owned(),
+				"opencode-go".to_owned(),
+				String::new(),
+				"deepseek-v4.1-flash".to_owned(),
+				"sk-org-secret-dashboard-leak-1234".to_owned(),
+			))
+		})
+		.await
+		.unwrap();
+
+	// As an active org admin, Alice sees both her personal repo (101) and acme/core (301)
+	// with using_organization_key = true.
+	let active_cfg = alice
+		.with(|| ScopedFuture::new(list_dashboard_model_config()))
+		.await
+		.unwrap();
+	assert!(active_cfg.repository_status(101).is_some());
+	assert!(
+		active_cfg
+			.repository_status(301)
+			.is_some_and(|status| status.using_organization_key),
+		"active org admin should see acme/core with using_organization_key = true: {active_cfg:?}"
+	);
+
+	// Now Alice leaves acme: GitHub membership returns 404, even though
+	// installations.user_id is still 1 in SQLite.
+	active_mock.delete_async().await;
+	let former_mock = github
+		.mock_async(|when, then| {
+			when.method(GET)
+				.path("/user/memberships/orgs/acme")
+				.header("authorization", "Bearer alice-gh-token");
+			then.status(404);
+		})
+		.await;
+
+	let stale_cfg = alice
+		.with(|| ScopedFuture::new(list_dashboard_model_config()))
+		.await
+		.unwrap();
+	former_mock.assert_calls_async(1).await;
+
+	// Stale installer still sees her own personal repo (101), and gets NO acme rows.
+	assert!(stale_cfg.repository_status(101).is_some());
+	assert!(
+		stale_cfg.repository_status(301).is_none(),
+		"stale installer must not receive acme repository status: {stale_cfg:?}"
+	);
+	assert_eq!(
+		stale_cfg
+			.repositories
+			.iter()
+			.map(|repo| repo.repository_id)
+			.collect::<Vec<_>>(),
+		vec![101]
+	);
+}
