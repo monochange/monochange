@@ -3105,8 +3105,19 @@
 					]
 				},
 				"provider": {
-					"description": "External AI provider name: `\"opencode-go\"`, `\"openrouter\"`, `\"cloudflare\"`, `\"jev\"`, or `\"openai-compatible\"`.",
+					"description": "External AI provider name: `\"opencode-go\"`, `\"opencode-go-decision\"`, `\"openrouter\"`, `\"cloudflare\"`, `\"jev\"`, or `\"openai-compatible\"`.",
 					"type": "string"
+				},
+				"thresholds": {
+					"anyOf": [
+						{
+							"$ref": "#/$defs/ci_model_thresholds"
+						},
+						{
+							"type": "null"
+						}
+					],
+					"description": "Optional per-rigor `noul` probability thresholds (valid only when `provider = \"opencode-go-decision\"`)."
 				},
 				"url": {
 					"default": null,
@@ -3120,6 +3131,57 @@
 			"required": [
 				"provider"
 			],
+			"type": "object"
+		},
+		"ci_model_thresholds": {
+			"additionalProperties": false,
+			"description": "Optional per-rigor `noul` probability thresholds under `[ci.model.thresholds]`.\n\nEach value is a decimal in `[0.0, 1.0]` converted to integer basis points\n(`0..=10_000`) by rounding to the nearest basis point during validation.\nValid only when `[ci.model].provider = \"opencode-go-decision\"`.",
+			"properties": {
+				"balanced": {
+					"default": null,
+					"description": "Minimum `noul` probability to run a job at `balanced` rigor (`0.0` to `1.0`, default `0.50`).",
+					"format": "double",
+					"maximum": 1.0,
+					"minimum": 0.0,
+					"type": [
+						"number",
+						"null"
+					]
+				},
+				"lenient": {
+					"default": null,
+					"description": "Minimum `noul` probability to run a job at `lenient` rigor (`0.0` to `1.0`, default `0.70`).",
+					"format": "double",
+					"maximum": 1.0,
+					"minimum": 0.0,
+					"type": [
+						"number",
+						"null"
+					]
+				},
+				"pedantic": {
+					"default": null,
+					"description": "Minimum `noul` probability to run a job at `pedantic` rigor (`0.0` to `1.0`, default `0.05`).",
+					"format": "double",
+					"maximum": 1.0,
+					"minimum": 0.0,
+					"type": [
+						"number",
+						"null"
+					]
+				},
+				"strict": {
+					"default": null,
+					"description": "Minimum `noul` probability to run a job at `strict` rigor (`0.0` to `1.0`, default `0.30`).",
+					"format": "double",
+					"maximum": 1.0,
+					"minimum": 0.0,
+					"type": [
+						"number",
+						"null"
+					]
+				}
+			},
 			"type": "object"
 		},
 		"ci_rigor": {

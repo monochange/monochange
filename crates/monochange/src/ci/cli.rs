@@ -10,8 +10,9 @@ use clap::Command;
 use clap::value_parser;
 
 /// Accepted provider names for `ci decide`.
-const PROVIDER_VALUES: [&str; 6] = [
+const PROVIDER_VALUES: [&str; 7] = [
 	"opencode-go",
+	"opencode-go-decision",
 	"openrouter",
 	"cloudflare",
 	"jev",

@@ -11,6 +11,7 @@ use std::path::PathBuf;
 
 use clap::ArgMatches;
 use monochange_config::CiModel;
+use monochange_config::CiModelThresholds;
 use monochange_config::CiSettings;
 use monochange_config::load_ci_settings;
 use monochange_core::MonochangeError;
@@ -43,6 +44,7 @@ impl ModelSource {
 			Self::Provider(provider) => {
 				match provider {
 					CiDecisionProvider::OpencodeGo => "opencode-go",
+					CiDecisionProvider::OpencodeGoDecision => "opencode-go-decision",
 					CiDecisionProvider::Openrouter => "openrouter",
 					CiDecisionProvider::Cloudflare => "cloudflare",
 					CiDecisionProvider::Jev => "jev",
@@ -67,6 +69,7 @@ pub(super) struct DecideInput {
 	pub(super) api_key_override: Option<String>,
 	pub(super) api_key_env: Option<String>,
 	pub(super) account_id_override: Option<String>,
+	pub(super) thresholds: Option<CiModelThresholds>,
 	pub(super) changed_files: Vec<String>,
 	pub(super) event: Option<String>,
 	pub(super) branch: Option<String>,
@@ -105,6 +108,7 @@ pub(super) fn parse_decide_input(
 		api_key_override: None,
 		api_key_env: None,
 		account_id_override: None,
+		thresholds: None,
 		changed_files: Vec::new(),
 		event: None,
 		branch: None,
@@ -196,6 +200,7 @@ fn fill_provider_settings(input: &mut DecideInput, matches: &ArgMatches) {
 	input.api_key_override = matches.get_one::<String>("api-key").cloned();
 	input.api_key_env = matching_config.and_then(|config| config.api_key_env.clone());
 	input.account_id_override = matches.get_one::<String>("account-id").cloned();
+	input.thresholds = matching_config.and_then(|config| config.thresholds);
 }
 
 /// Event, branch, commit, and label context.

@@ -1843,6 +1843,7 @@ fn assert_provider_endpoint_resolution() {
 		api_key: Some("key"),
 		api_key_env: None,
 		account_id: Some("acc123"),
+		thresholds: None,
 	};
 
 	let opencode =
@@ -1884,6 +1885,7 @@ fn assert_provider_endpoint_resolution() {
 		api_key: Some("key"),
 		api_key_env: None,
 		account_id: None,
+		thresholds: None,
 	};
 
 	assert_eq!(
@@ -1905,6 +1907,7 @@ fn assert_provider_endpoint_resolution() {
 		api_key: None,
 		api_key_env: None,
 		account_id: None,
+		thresholds: None,
 	};
 
 	assert!(provider::resolve_chat_endpoint(CiDecisionProvider::OpencodeGo, &missing_key).is_err());
@@ -1917,6 +1920,7 @@ fn assert_provider_endpoint_resolution() {
 		api_key: None,
 		api_key_env: Some("CUSTOM_CI_MODEL_KEY"),
 		account_id: None,
+		thresholds: None,
 	};
 	assert!(
 		provider::resolve_chat_endpoint(CiDecisionProvider::Openrouter, &missing_custom_env)
@@ -1930,6 +1934,7 @@ fn assert_provider_endpoint_resolution() {
 		api_key: Some("key"),
 		api_key_env: None,
 		account_id: None,
+		thresholds: None,
 	};
 
 	assert!(
@@ -2348,6 +2353,10 @@ fn render_analytics_helpers_cover_empty_sections_and_missing_learned_rules() {
 fn decision_provider_parsing_labels_and_classifications_cover_every_variant() {
 	for (name, provider) in [
 		("opencode-go", CiDecisionProvider::OpencodeGo),
+		(
+			"opencode-go-decision",
+			CiDecisionProvider::OpencodeGoDecision,
+		),
 		("openrouter", CiDecisionProvider::Openrouter),
 		("cloudflare", CiDecisionProvider::Cloudflare),
 		("jev", CiDecisionProvider::Jev),
@@ -2357,6 +2366,26 @@ fn decision_provider_parsing_labels_and_classifications_cover_every_variant() {
 		assert_eq!(CiDecisionProvider::parse(name).unwrap(), provider);
 		assert_eq!(provider.as_str(), name);
 	}
+
+	let matches = build_ci_subcommand()
+		.try_get_matches_from([
+			"ci",
+			"decide",
+			"--provider",
+			"opencode-go-decision",
+			"--job",
+			"unit",
+		])
+		.unwrap_or_else(|error| {
+			panic!("clap must accept --provider opencode-go-decision: {error}")
+		});
+	let (_, decide_matches) = matches.subcommand().expect("decide subcommand");
+	assert_eq!(
+		decide_matches
+			.get_one::<String>("provider")
+			.map(String::as_str),
+		Some("opencode-go-decision")
+	);
 
 	assert_eq!(
 		CiDecisionProvider::parse(" graph ").unwrap(),
@@ -4194,6 +4223,8 @@ fn raw_http_response(status_line: &str, body: &[u8]) -> Vec<u8> {
 fn opencode_go_sends_unique_uuid_v4_session_header_and_other_providers_do_not() {
 	let ok_chat = br#"{"choices":[{"message":{"content":"{\"api-tests\":{\"run\":true,\"reason\":\"ok\"}}"}}]}"#;
 	let ok_jev = br#"{"api-tests":{"run":true,"reason":"ok"}}"#;
+	let ok_decision =
+		br#"{"model":"gpt-6-luna-decision","answers":{"api-tests":{"type":"noul","noul":0.9}}}"#;
 	let prompt_jobs = [provider::PromptJob {
 		id: "api-tests",
 		default: monochange_config::CiDefault::Run,
@@ -4220,6 +4251,7 @@ fn opencode_go_sends_unique_uuid_v4_session_header_and_other_providers_do_not() 
 		api_key: Some("test-opencode-key"),
 		api_key_env: None,
 		account_id: None,
+		thresholds: None,
 	};
 	let outcome_one = runtime
 		.block_on(provider::query_external_decision_provider(
@@ -4230,6 +4262,11 @@ fn opencode_go_sends_unique_uuid_v4_session_header_and_other_providers_do_not() 
 		.unwrap();
 	assert_eq!(outcome_one.model_used, "deepseek-v4.1-flash");
 	let headers_one = handle_one.join().unwrap();
+	assert_ne!(
+		headers_one.get("user-agent").map(String::as_str),
+		Some("monochange-ci/1.0"),
+		"chat provider must not inherit opencode-go-decision User-Agent"
+	);
 	let session_one = headers_one
 		.get("x-opencode-session")
 		.expect("opencode-go must send x-opencode-session header");
@@ -4245,6 +4282,7 @@ fn opencode_go_sends_unique_uuid_v4_session_header_and_other_providers_do_not() 
 		api_key: Some("test-opencode-key"),
 		api_key_env: None,
 		account_id: None,
+		thresholds: None,
 	};
 	temp_env::with_var("OPENCODE_GO_API_URL", Some(&url_two), || {
 		runtime
@@ -4269,6 +4307,7 @@ fn opencode_go_sends_unique_uuid_v4_session_header_and_other_providers_do_not() 
 
 	// 3. Every other external provider must NOT send `x-opencode-session`.
 	let other_providers: &[(CiDecisionProvider, &[u8])] = &[
+		(CiDecisionProvider::OpencodeGoDecision, ok_decision),
 		(CiDecisionProvider::Openrouter, ok_chat),
 		(CiDecisionProvider::Cloudflare, ok_chat),
 		(CiDecisionProvider::OpenaiCompatible, ok_chat),
@@ -4283,6 +4322,7 @@ fn opencode_go_sends_unique_uuid_v4_session_header_and_other_providers_do_not() 
 			api_key: Some("other-provider-key"),
 			api_key_env: None,
 			account_id: Some("acct-1"),
+			thresholds: None,
 		};
 		runtime
 			.block_on(provider::query_external_decision_provider(
@@ -4297,6 +4337,21 @@ fn opencode_go_sends_unique_uuid_v4_session_header_and_other_providers_do_not() 
 			"provider `{}` must not send x-opencode-session, got headers: {headers:?}",
 			other_provider.as_str()
 		);
+
+		if other_provider == CiDecisionProvider::OpencodeGoDecision {
+			assert_eq!(
+				headers.get("user-agent").map(String::as_str),
+				Some("monochange-ci/1.0"),
+				"opencode-go-decision must send User-Agent: monochange-ci/1.0"
+			);
+		} else {
+			assert_ne!(
+				headers.get("user-agent").map(String::as_str),
+				Some("monochange-ci/1.0"),
+				"provider `{}` must not send opencode-go-decision User-Agent",
+				other_provider.as_str()
+			);
+		}
 	}
 }
 
@@ -4334,6 +4389,7 @@ fn provider_non_2xx_error_excerpts_redact_keys_neutralize_commands_and_handle_ed
 				api_key: Some("sk-normal-key"),
 				api_key_env: None,
 				account_id: None,
+				thresholds: None,
 			},
 			&prompt,
 		))
@@ -4366,6 +4422,7 @@ fn provider_non_2xx_error_excerpts_redact_keys_neutralize_commands_and_handle_ed
 				api_key: Some(tricky_key),
 				api_key_env: None,
 				account_id: None,
+				thresholds: None,
 			},
 			&prompt,
 		))
@@ -4390,6 +4447,7 @@ fn provider_non_2xx_error_excerpts_redact_keys_neutralize_commands_and_handle_ed
 				api_key: Some(cut_key),
 				api_key_env: None,
 				account_id: None,
+				thresholds: None,
 			},
 			&prompt,
 		))
@@ -4424,6 +4482,7 @@ fn provider_non_2xx_error_excerpts_redact_keys_neutralize_commands_and_handle_ed
 				api_key: Some(cap_token),
 				api_key_env: None,
 				account_id: None,
+				thresholds: None,
 			},
 			&prompt,
 		))
@@ -4456,6 +4515,7 @@ fn provider_non_2xx_error_excerpts_redact_keys_neutralize_commands_and_handle_ed
 				api_key: Some(jev_key),
 				api_key_env: None,
 				account_id: None,
+				thresholds: None,
 			},
 			&prompt,
 		))
@@ -4480,6 +4540,7 @@ fn provider_non_2xx_error_excerpts_redact_keys_neutralize_commands_and_handle_ed
 				api_key: None,
 				api_key_env: None,
 				account_id: None,
+				thresholds: None,
 			},
 			&prompt,
 		))
@@ -4520,6 +4581,7 @@ fn provider_non_2xx_error_excerpts_redact_keys_neutralize_commands_and_handle_ed
 				api_key: Some("k"),
 				api_key_env: None,
 				account_id: None,
+				thresholds: None,
 			},
 			&prompt,
 		))
@@ -4541,6 +4603,7 @@ fn provider_non_2xx_error_excerpts_redact_keys_neutralize_commands_and_handle_ed
 				api_key: None,
 				api_key_env: None,
 				account_id: None,
+				thresholds: None,
 			},
 			&prompt,
 		))
@@ -4562,6 +4625,7 @@ fn provider_non_2xx_error_excerpts_redact_keys_neutralize_commands_and_handle_ed
 				api_key: Some("k"),
 				api_key_env: None,
 				account_id: None,
+				thresholds: None,
 			},
 			&prompt,
 		))
@@ -4771,6 +4835,7 @@ fn provider_timeout_returns_error_and_falls_back_gracefully_with_60s_production_
 				api_key: Some("test-timeout-token"),
 				api_key_env: None,
 				account_id: None,
+				thresholds: None,
 			},
 			&prompt,
 			short_timeout,
@@ -5523,6 +5588,7 @@ fn openrouter_request_body_adds_throughput_and_low_reasoning_while_other_presets
 				api_key: Some("test-openrouter-key"),
 				api_key_env: None,
 				account_id: None,
+				thresholds: None,
 			},
 			&prompt,
 		))
@@ -5576,6 +5642,7 @@ fn openrouter_request_body_adds_throughput_and_low_reasoning_while_other_presets
 					api_key: Some("test-other-key"),
 					api_key_env: None,
 					account_id: Some("acct-1"),
+					thresholds: None,
 				},
 				&prompt,
 			))
@@ -5619,6 +5686,7 @@ fn openrouter_request_body_adds_throughput_and_low_reasoning_while_other_presets
 				api_key: Some("test-jev-key"),
 				api_key_env: None,
 				account_id: None,
+				thresholds: None,
 			},
 			&prompt,
 		))

@@ -37,10 +37,12 @@ pub struct CiAuthReport {
 }
 
 /// Strategy used to decide whether a CI job should run.
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 pub enum CiDecisionProvider {
 	OpencodeGo,
+	OpencodeGoDecision,
 	Openrouter,
 	Cloudflare,
 	Jev,
@@ -53,6 +55,7 @@ impl CiDecisionProvider {
 	pub fn parse(value: &str) -> MonochangeResult<Self> {
 		match value.trim() {
 			"opencode-go" => Ok(Self::OpencodeGo),
+			"opencode-go-decision" => Ok(Self::OpencodeGoDecision),
 			"openrouter" => Ok(Self::Openrouter),
 			"cloudflare" => Ok(Self::Cloudflare),
 			"jev" => Ok(Self::Jev),
@@ -60,7 +63,7 @@ impl CiDecisionProvider {
 			"graph" => Ok(Self::Graph),
 			other => {
 				Err(MonochangeError::Config(format!(
-					"unsupported CI decision provider `{other}`; expected one of: opencode-go, openrouter, cloudflare, jev, openai-compatible, graph"
+					"unsupported CI decision provider `{other}`; expected one of: opencode-go, opencode-go-decision, openrouter, cloudflare, jev, openai-compatible, graph"
 				)))
 			}
 		}
@@ -70,6 +73,7 @@ impl CiDecisionProvider {
 	pub fn as_str(self) -> &'static str {
 		match self {
 			Self::OpencodeGo => "opencode-go",
+			Self::OpencodeGoDecision => "opencode-go-decision",
 			Self::Openrouter => "openrouter",
 			Self::Cloudflare => "cloudflare",
 			Self::Jev => "jev",

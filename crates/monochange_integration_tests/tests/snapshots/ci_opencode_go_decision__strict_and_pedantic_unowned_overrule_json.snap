@@ -1,0 +1,140 @@
+---
+source: crates/monochange_integration_tests/tests/ci_opencode_go_decision.rs
+expression: unowned_report
+---
+{
+  "decision": "y",
+  "jobs": [
+    {
+      "affected_packages": [],
+      "branch": "feat/unowned",
+      "changed_files": [
+        "rustfmt.toml"
+      ],
+      "consecutive_skips_on_main": 0,
+      "decision": "n",
+      "duration_red_flag": false,
+      "event": "pull_request",
+      "id": "[decision_id]",
+      "job": "docs-check",
+      "matched_learned_rules": [],
+      "model": "gpt-6-luna-decision",
+      "provider": "opencode-go-decision",
+      "reason": "default run, rigor lenient: model said skip (noul=0.0000 < lenient threshold 0.70); graph: run (unowned changed file `rustfmt.toml` runs every job)",
+      "repo_id": "[repo_id]",
+      "run": false,
+      "speed_suggestions": [],
+      "threshold_minutes": 10,
+      "timestamp": "[timestamp]",
+      "unconditional": false,
+      "unconditional_reasons": [],
+      "would_run": false
+    },
+    {
+      "affected_packages": [],
+      "branch": "feat/unowned",
+      "changed_files": [
+        "rustfmt.toml"
+      ],
+      "consecutive_skips_on_main": 0,
+      "decision": "y",
+      "duration_red_flag": false,
+      "event": "pull_request",
+      "id": "[decision_id]",
+      "job": "ios",
+      "matched_learned_rules": [],
+      "model": "gpt-6-luna-decision",
+      "provider": "opencode-go-decision",
+      "reason": "default skip, rigor strict: model said skip (noul=0.0000 < strict threshold 0.30); model skip overruled at strict rigor: unowned changed file `rustfmt.toml` cannot be vetoed; graph: run (unowned changed file `rustfmt.toml` runs every job)",
+      "repo_id": "[repo_id]",
+      "run": true,
+      "speed_suggestions": [],
+      "threshold_minutes": 10,
+      "timestamp": "[timestamp]",
+      "unconditional": false,
+      "unconditional_reasons": [],
+      "would_run": true
+    },
+    {
+      "affected_packages": [],
+      "branch": "feat/unowned",
+      "changed_files": [
+        "rustfmt.toml"
+      ],
+      "consecutive_skips_on_main": 0,
+      "decision": "y",
+      "duration_red_flag": false,
+      "event": "pull_request",
+      "id": "[decision_id]",
+      "job": "lint",
+      "matched_learned_rules": [],
+      "model": "gpt-6-luna-decision",
+      "provider": "opencode-go-decision",
+      "reason": "default run, rigor balanced: `always = true` in `[ci.jobs]`; model: none (bypassed by always); graph: run (unowned changed file `rustfmt.toml` runs every job)",
+      "repo_id": "[repo_id]",
+      "run": true,
+      "speed_suggestions": [],
+      "threshold_minutes": 10,
+      "timestamp": "[timestamp]",
+      "unconditional": false,
+      "unconditional_reasons": [],
+      "would_run": true
+    },
+    {
+      "affected_packages": [],
+      "branch": "feat/unowned",
+      "changed_files": [
+        "rustfmt.toml"
+      ],
+      "consecutive_skips_on_main": 0,
+      "decision": "y",
+      "duration_red_flag": false,
+      "event": "pull_request",
+      "id": "[decision_id]",
+      "job": "pedantic-audit",
+      "matched_learned_rules": [],
+      "model": "gpt-6-luna-decision",
+      "provider": "opencode-go-decision",
+      "reason": "default skip, rigor pedantic: model said skip (noul=0.0000 < pedantic threshold 0.05); model skip overruled at pedantic rigor: unowned changed file `rustfmt.toml` cannot be vetoed; graph: run (unowned changed file `rustfmt.toml` runs every job)",
+      "repo_id": "[repo_id]",
+      "run": true,
+      "speed_suggestions": [],
+      "threshold_minutes": 10,
+      "timestamp": "[timestamp]",
+      "unconditional": false,
+      "unconditional_reasons": [],
+      "would_run": true
+    },
+    {
+      "affected_packages": [],
+      "branch": "feat/unowned",
+      "changed_files": [
+        "rustfmt.toml"
+      ],
+      "consecutive_skips_on_main": 0,
+      "decision": "n",
+      "duration_red_flag": false,
+      "event": "pull_request",
+      "id": "[decision_id]",
+      "job": "unit",
+      "matched_learned_rules": [],
+      "model": "gpt-6-luna-decision",
+      "provider": "opencode-go-decision",
+      "reason": "default run, rigor balanced: model said skip (noul=0.0000 < balanced threshold 0.50); graph: run (unowned changed file `rustfmt.toml` runs every job)",
+      "repo_id": "[repo_id]",
+      "run": false,
+      "speed_suggestions": [],
+      "threshold_minutes": 10,
+      "timestamp": "[timestamp]",
+      "unconditional": false,
+      "unconditional_reasons": [],
+      "would_run": false
+    }
+  ],
+  "model": "gpt-6-luna-decision",
+  "provider": "opencode-go-decision",
+  "reason": "default run, rigor lenient: model said skip (noul=0.0000 < lenient threshold 0.70); graph: run (unowned changed file `rustfmt.toml` runs every job)",
+  "repo_id": "[repo_id]",
+  "run": true,
+  "unconditional": false
+}

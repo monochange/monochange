@@ -1,0 +1,144 @@
+---
+source: crates/monochange_integration_tests/tests/ci_opencode_go_decision.rs
+expression: report
+---
+{
+  "decision": "y",
+  "jobs": [
+    {
+      "affected_packages": [
+        "core"
+      ],
+      "branch": "feat/demo",
+      "changed_files": [
+        "crates/core/src/lib.rs"
+      ],
+      "consecutive_skips_on_main": 0,
+      "decision": "n",
+      "duration_red_flag": false,
+      "event": "pull_request",
+      "id": "[decision_id]",
+      "job": "docs-check",
+      "matched_learned_rules": [],
+      "model": "gpt-6-luna-decision",
+      "provider": "opencode-go-decision",
+      "reason": "default run, rigor lenient: model said skip (noul=0.6900 < lenient threshold 0.70); graph: run (changed files affect root package `core`)",
+      "repo_id": "[repo_id]",
+      "run": false,
+      "speed_suggestions": [],
+      "threshold_minutes": 20,
+      "timestamp": "[timestamp]",
+      "unconditional": false,
+      "unconditional_reasons": [],
+      "would_run": false
+    },
+    {
+      "affected_packages": [],
+      "branch": "feat/demo",
+      "changed_files": [
+        "crates/core/src/lib.rs"
+      ],
+      "consecutive_skips_on_main": 0,
+      "decision": "n",
+      "duration_red_flag": false,
+      "event": "pull_request",
+      "id": "[decision_id]",
+      "job": "ios",
+      "matched_learned_rules": [],
+      "model": "gpt-6-luna-decision",
+      "provider": "opencode-go-decision",
+      "reason": "default skip, rigor strict: model said skip (noul=0.2900 < strict threshold 0.30); graph: skip (changed files affect `core` but `ios` covers roots [ios_host] and paths [apple/**])",
+      "repo_id": "[repo_id]",
+      "run": false,
+      "speed_suggestions": [],
+      "threshold_minutes": 20,
+      "timestamp": "[timestamp]",
+      "unconditional": false,
+      "unconditional_reasons": [],
+      "would_run": false
+    },
+    {
+      "affected_packages": [],
+      "branch": "feat/demo",
+      "changed_files": [
+        "crates/core/src/lib.rs"
+      ],
+      "consecutive_skips_on_main": 0,
+      "decision": "y",
+      "duration_red_flag": false,
+      "event": "pull_request",
+      "id": "[decision_id]",
+      "job": "lint",
+      "matched_learned_rules": [],
+      "model": "gpt-6-luna-decision",
+      "provider": "opencode-go-decision",
+      "reason": "default run, rigor balanced: `always = true` in `[ci.jobs]`; model: none (bypassed by always); graph: skip (changed files affect `core` but `lint` covers roots [] and paths [])",
+      "repo_id": "[repo_id]",
+      "run": true,
+      "speed_suggestions": [],
+      "threshold_minutes": 20,
+      "timestamp": "[timestamp]",
+      "unconditional": false,
+      "unconditional_reasons": [],
+      "would_run": true
+    },
+    {
+      "affected_packages": [],
+      "branch": "feat/demo",
+      "changed_files": [
+        "crates/core/src/lib.rs"
+      ],
+      "consecutive_skips_on_main": 0,
+      "decision": "y",
+      "duration_red_flag": false,
+      "event": "pull_request",
+      "id": "[decision_id]",
+      "job": "pedantic-audit",
+      "matched_learned_rules": [],
+      "model": "gpt-6-luna-decision",
+      "provider": "opencode-go-decision",
+      "reason": "default skip, rigor pedantic: model said run (noul=0.0500 >= pedantic threshold 0.05); graph: skip (changed files affect `core` but `pedantic-audit` covers roots [ios_host] and paths [])",
+      "repo_id": "[repo_id]",
+      "run": true,
+      "speed_suggestions": [],
+      "threshold_minutes": 20,
+      "timestamp": "[timestamp]",
+      "unconditional": false,
+      "unconditional_reasons": [],
+      "would_run": true
+    },
+    {
+      "affected_packages": [
+        "core"
+      ],
+      "branch": "feat/demo",
+      "changed_files": [
+        "crates/core/src/lib.rs"
+      ],
+      "consecutive_skips_on_main": 0,
+      "decision": "y",
+      "duration_red_flag": false,
+      "event": "pull_request",
+      "id": "[decision_id]",
+      "job": "unit",
+      "matched_learned_rules": [],
+      "model": "gpt-6-luna-decision",
+      "provider": "opencode-go-decision",
+      "reason": "default run, rigor balanced: model said run (noul=0.5000 >= balanced threshold 0.50); graph: run (changed files affect `core`, a dependency of root `app`)",
+      "repo_id": "[repo_id]",
+      "run": true,
+      "speed_suggestions": [],
+      "threshold_minutes": 20,
+      "timestamp": "[timestamp]",
+      "unconditional": false,
+      "unconditional_reasons": [],
+      "would_run": true
+    }
+  ],
+  "model": "gpt-6-luna-decision",
+  "provider": "opencode-go-decision",
+  "reason": "default run, rigor lenient: model said skip (noul=0.6900 < lenient threshold 0.70); graph: run (changed files affect root package `core`)",
+  "repo_id": "[repo_id]",
+  "run": true,
+  "unconditional": false
+}

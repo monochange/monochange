@@ -1446,10 +1446,17 @@ model = "off" # "off" (graph only, default), "account" (monochange.dev, reserved
 
 # Optional external model provider:
 # [ci.model]
-# provider = "openrouter" # opencode-go | openrouter | cloudflare | jev | openai-compatible
+# provider = "openrouter" # opencode-go | opencode-go-decision | openrouter | cloudflare | jev | openai-compatible
 # name = "deepseek/deepseek-v4.1-flash" # optional model identifier
 # api_key_env = "OPENROUTER_API_KEY" # optional env var holding the key
 # url = "https://openrouter.ai/api/v1/chat/completions" # optional https:// endpoint override
+#
+# Optional per-rigor `noul` probability thresholds (valid only with provider = "opencode-go-decision"):
+# [ci.model.thresholds]
+# lenient = 0.70
+# balanced = 0.50
+# strict = 0.30
+# pedantic = 0.05
 
 [ci.run_everything] # whole-run triggers (`events`, `branches`, `paths`) + per-job `after_skips_on_main`
 events = ["schedule", "workflow_dispatch"]
@@ -1569,10 +1576,35 @@ The deterministic graph verdict `G` runs a job when a changed file is owned by a
 
 - `model = "off"` (the default) uses only the deterministic workspace dependency graph (`M = none`).
 - `model = "account"` is reserved for `monochange.dev` account-managed models; this CLI version parses it and treats `M` as `none` with the reason `model = "account" needs monochange.dev (not yet supported by this CLI version)`.
-- `[ci.model]` configures an external provider (`opencode-go`, `openrouter`, `cloudflare`, `jev`, or `openai-compatible`) with optional `name`, `api_key_env`, and `url`. The `opencode-go` preset defaults to `https://opencode.ai/inference/go/openai/v1/chat/completions`, defaults to model `deepseek-v4.1-flash` (also the default for `openai-compatible`), and sends a random UUID v4 `x-opencode-session` header per `decide` invocation (including when the URL is overridden). The `openrouter` preset defaults to model `deepseek/deepseek-v4.1-flash` and adds `"provider": {"sort": "throughput"}` and `"reasoning": {"effort": "low"}` to its chat-completions request body (other presets send the standard payload unchanged). `[ci.model].url` must use `https://` (this restriction applies only to `[ci.model].url` in `monochange.toml`, not to `--api-url` or provider URL environment variables). External providers receive **one** request per `decide` run covering every job (including each job's `default`, `rigor`, graph verdict, and reason) and reply with `{"<job>": {"run": bool, "reason": string}}`. Provider errors (including a bounded, key-redacted, single-line excerpt of non-2xx response bodies) or omitted jobs produce `M = none`. A model call can take up to 60 s (with a 5 s connect timeout) before the gate times out and falls back to `M = none`, so set the gate job's `timeout-minutes` accordingly.
+- `[ci.model]` configures an external provider (`opencode-go`, `opencode-go-decision`, `openrouter`, `cloudflare`, `jev`, or `openai-compatible`) with optional `name`, `api_key_env`, and `url`. The `opencode-go` preset defaults to `https://opencode.ai/inference/go/openai/v1/chat/completions`, defaults to model `deepseek-v4.1-flash` (also the default for `openai-compatible`), and sends a random UUID v4 `x-opencode-session` header per `decide` invocation (including when the URL is overridden). The `openrouter` preset defaults to model `deepseek/deepseek-v4.1-flash` and adds `"provider": {"sort": "throughput"}` and `"reasoning": {"effort": "low"}` to its chat-completions request body (other presets send the standard payload unchanged). `[ci.model].url` must use `https://` (this restriction applies only to `[ci.model].url` in `monochange.toml`, not to `--api-url` or provider URL environment variables). External chat providers receive **one** request per `decide` run covering every job (including each job's `default`, `rigor`, graph verdict, and reason) and reply with `{"<job>": {"run": bool, "reason": string}}`. Provider errors (including a bounded, key-redacted, single-line excerpt of non-2xx response bodies) or omitted jobs produce `M = none`. A model call can take up to 60 s (with a 5 s connect timeout) before the gate times out and falls back to `M = none`, so set the gate job's `timeout-minutes` accordingly.
 
 > [!WARNING]
 > Never run `monochange ci decide` with a model API key in the environment on `pull_request_target`, or on any workflow that checks out untrusted repository configuration. `[ci.model].url` and `[ci.model].api_key_env` are read from `monochange.toml`, so an untrusted PR could point `url` at an attacker-controlled HTTPS endpoint and pick any secret environment variable name via `api_key_env`.
+
+#### OpenCode Go System One (`opencode-go-decision`)
+
+`provider = "opencode-go-decision"` queries OpenCode Go's System One decision endpoint (`https://opencode.ai/inference/go/systemone/v1/systemone`), returning per-job `noul` probabilities instead of free-form chat JSON:
+
+```toml
+[ci.model]
+provider = "opencode-go-decision"
+name = "gpt-6-luna-decision" # optional; default "gpt-6-luna-decision" ("gemini-decision-1" is also available)
+# api_key_env = "OPENCODE_GO_API_KEY" # optional; defaults to OPENCODE_GO_API_KEY only
+# url = "https://opencode.ai/inference/go/systemone/v1/systemone" # optional https:// override
+
+[ci.model.thresholds] # optional; any subset of rigors may be overridden
+lenient = 0.70
+balanced = 0.50
+strict = 0.30
+pedantic = 0.05
+```
+
+- **Endpoint & authentication:** Override the default endpoint with `[ci.model].url`, `--api-url`, or `OPENCODE_GO_DECISION_API_URL` (kept separate from the chat provider's `OPENCODE_GO_API_URL`). Authentication reads `OPENCODE_GO_API_KEY` only (no `OPENCODE_API_KEY` fallback) unless `[ci.model].api_key_env` overrides the variable name.
+- **Request shape:** Each `decide` run sends one `POST` with `User-Agent: monochange-ci/1.0` and no `x-opencode-session` header. `state` carries names only (changed file paths, affected workspace packages, recent history, and per-job graph verdicts — never diffs or source contents), and `questions` asks one self-contained `noul` yes/no question per queried job (excluding `always = true` and learned-rule jobs).
+- **Thresholds & fallback:** A valid `noul` probability runs the job when `noul >= threshold[rigor]` (exact ties run). Thresholds in `[ci.model.thresholds]` are decimals in `0.0` to `1.0` converted by rounding to the nearest basis point (`0..=10000`) during validation, the merged result must satisfy `pedantic <= strict <= balanced <= lenient`, and `[ci.model.thresholds]` is rejected on any other provider. Missing, non-numeric, non-finite, wrong-type, or out-of-range `noul` answers leave only that job out so it falls back to the workspace graph without affecting valid siblings; a malformed top-level response fails the provider phase and falls back to the graph for every job.
+
+> [!WARNING]
+> **Data retention for `opencode-go-decision`:** These models are not zero-data-retention: OpenCode's model catalog marks them `zdr: false`. OpenCode's documentation doesn't list a retention period for the decision models themselves; the underlying providers' abuse-monitoring retention for the base models is up to 30 days (OpenAI) and up to 55 days (Google). Changed file paths, package names and job names are sent to OpenCode. Check OpenCode's current privacy documentation ([OpenCode Go docs](https://opencode.ai/v2/docs/console/go/)) before enabling this provider.
 
 ### GitHub Actions outputs
 

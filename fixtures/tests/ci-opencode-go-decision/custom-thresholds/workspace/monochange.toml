@@ -1,0 +1,25 @@
+[ci]
+default = "run"
+rigor = "balanced"
+
+[ci.model]
+provider = "opencode-go-decision"
+name = "gemini-decision-1"
+
+[ci.model.thresholds]
+lenient = 0.85
+balanced = 0.65
+strict = 0.45
+pedantic = 0.20
+
+[ci.jobs.lint]
+always = true
+
+[ci.jobs.unit]
+packages = ["app"]
+
+[ci.jobs.ios]
+default = "skip"
+rigor = "strict"
+packages = ["ios_host"]
+paths = ["apple/**"]
