@@ -1,0 +1,92 @@
+{
+	"id": "v2-26-rustfmt-config",
+	"title": "rustfmt.toml formatting configuration change",
+	"stratum": "unowned-root-configs",
+	"category": "root-config",
+	"prTitle": "style: set imports_granularity in rustfmt.toml",
+	"prBody": "Updates root rustfmt.toml formatting preferences.",
+	"changedFiles": [
+		"rustfmt.toml"
+	],
+	"diffSnippets": [
+		{
+			"file": "rustfmt.toml",
+			"diff": "@@ -1,2 +1,3 @@\n edition = \"2021\"\n max_width = 100\n+imports_granularity = \"Item\""
+		}
+	],
+	"notes": "Unowned root formatting config affects lint only; at strict/pedantic (and security at strict) unowned files cannot be vetoed by the model.",
+	"expectations": {
+		"lenient": {
+			"lint": "must-run",
+			"unit": "must-skip",
+			"ios": "must-skip",
+			"android": "must-skip",
+			"desktop": "must-skip",
+			"docs-site": "must-skip",
+			"cli-telemetry": "must-skip",
+			"web": "must-skip",
+			"security": "either"
+		},
+		"balanced": {
+			"lint": "must-run",
+			"unit": "must-skip",
+			"ios": "must-skip",
+			"android": "must-skip",
+			"desktop": "must-skip",
+			"docs-site": "must-skip",
+			"cli-telemetry": "must-skip",
+			"web": "must-skip",
+			"security": "either"
+		},
+		"strict": {
+			"lint": "must-run",
+			"unit": "either",
+			"ios": "either",
+			"android": "either",
+			"desktop": "either",
+			"docs-site": "either",
+			"cli-telemetry": "either",
+			"web": "either",
+			"security": "either"
+		},
+		"pedantic": {
+			"lint": "must-run",
+			"unit": "either",
+			"ios": "either",
+			"android": "either",
+			"desktop": "either",
+			"docs-site": "either",
+			"cli-telemetry": "either",
+			"web": "either",
+			"security": "either"
+		}
+	},
+	"rationales": {
+		"lenient": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "rustfmt.toml only configures code formatting, not compiled unit test behavior.",
+			"ios": "rustfmt.toml only configures code formatting, not iOS builds.",
+			"android": "rustfmt.toml only configures code formatting, not Android builds.",
+			"desktop": "rustfmt.toml only configures code formatting, not desktop builds.",
+			"docs-site": "rustfmt.toml does not affect docs-site.",
+			"cli-telemetry": "rustfmt.toml only configures formatting, not cli-telemetry behavior.",
+			"web": "rustfmt.toml is Rust formatting config and does not affect web."
+		},
+		"balanced": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "rustfmt.toml only configures code formatting, not compiled unit test behavior.",
+			"ios": "rustfmt.toml only configures code formatting, not iOS builds.",
+			"android": "rustfmt.toml only configures code formatting, not Android builds.",
+			"desktop": "rustfmt.toml only configures code formatting, not desktop builds.",
+			"docs-site": "rustfmt.toml does not affect docs-site.",
+			"cli-telemetry": "rustfmt.toml only configures formatting, not cli-telemetry behavior.",
+			"web": "rustfmt.toml is Rust formatting config and does not affect web."
+		},
+		"strict": {
+			"lint": "lint has always = true (Rule 2)."
+		},
+		"pedantic": {
+			"lint": "lint has always = true (Rule 2)."
+		}
+	}
+}

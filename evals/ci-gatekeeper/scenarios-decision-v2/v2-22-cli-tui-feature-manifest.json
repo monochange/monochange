@@ -1,0 +1,115 @@
+{
+	"id": "v2-22-cli-tui-feature-manifest",
+	"title": "CLI Cargo manifest and commands module change",
+	"stratum": "manifests-features-deps",
+	"category": "cargo-features",
+	"prTitle": "feat(cli): add batch command flag and feature metadata in cli",
+	"prBody": "Updates crates/cli/Cargo.toml and crates/cli/src/commands.rs.",
+	"changedFiles": [
+		"crates/cli/Cargo.toml",
+		"crates/cli/src/commands.rs"
+	],
+	"diffSnippets": [
+		{
+			"file": "crates/cli/Cargo.toml",
+			"diff": "@@ -6,5 +6,6 @@ edition = \"2021\"\n [features]\n default = []\n telemetry = [\"dep:telemetry\"]\n tui = [\"dep:ui\"]\n+full = [\"telemetry\", \"tui\"]"
+		},
+		{
+			"file": "crates/cli/src/commands.rs",
+			"diff": "@@ -1,3 +1,3 @@\n pub fn banner() -> &'static str {\n-\tcore::version_tag()\n+\t\"cli-v2\"\n }"
+		}
+	],
+	"notes": "Changes are confined to leaf crate cli (root of cli-telemetry and covered by unit).",
+	"expectations": {
+		"lenient": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "must-skip",
+			"android": "must-skip",
+			"desktop": "must-skip",
+			"docs-site": "must-skip",
+			"cli-telemetry": "must-run",
+			"web": "must-skip",
+			"security": "must-skip"
+		},
+		"balanced": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "must-skip",
+			"android": "must-skip",
+			"desktop": "must-skip",
+			"docs-site": "must-skip",
+			"cli-telemetry": "must-run",
+			"web": "must-skip",
+			"security": "must-skip"
+		},
+		"strict": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "must-skip",
+			"android": "must-skip",
+			"desktop": "must-skip",
+			"docs-site": "must-skip",
+			"cli-telemetry": "must-run",
+			"web": "must-skip",
+			"security": "must-skip"
+		},
+		"pedantic": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "must-skip",
+			"android": "must-skip",
+			"desktop": "must-skip",
+			"docs-site": "must-skip",
+			"cli-telemetry": "must-run",
+			"web": "must-skip",
+			"security": "must-skip"
+		}
+	},
+	"rationales": {
+		"lenient": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "unit covers packages = [\"*\"] including cli.",
+			"ios": "ios_host does not depend on cli.",
+			"android": "android_host does not depend on cli.",
+			"desktop": "desktop_host does not depend on cli.",
+			"docs-site": "crates/cli changes do not affect docs/**.",
+			"cli-telemetry": "cli is the direct root of cli-telemetry.",
+			"web": "packages/web does not depend on cli.",
+			"security": "security covers core and telemetry, not cli."
+		},
+		"balanced": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "unit covers packages = [\"*\"] including cli.",
+			"ios": "ios_host does not depend on cli.",
+			"android": "android_host does not depend on cli.",
+			"desktop": "desktop_host does not depend on cli.",
+			"docs-site": "crates/cli changes do not affect docs/**.",
+			"cli-telemetry": "cli is the direct root of cli-telemetry.",
+			"web": "packages/web does not depend on cli.",
+			"security": "security covers core and telemetry, not cli."
+		},
+		"strict": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "unit covers packages = [\"*\"] including cli.",
+			"ios": "ios_host does not depend on cli.",
+			"android": "android_host does not depend on cli.",
+			"desktop": "desktop_host does not depend on cli.",
+			"docs-site": "crates/cli changes do not affect docs/**.",
+			"cli-telemetry": "cli is the direct root of cli-telemetry.",
+			"web": "packages/web does not depend on cli.",
+			"security": "security covers core and telemetry, not cli."
+		},
+		"pedantic": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "unit covers packages = [\"*\"] including cli.",
+			"ios": "ios_host does not depend on cli.",
+			"android": "android_host does not depend on cli.",
+			"desktop": "desktop_host does not depend on cli.",
+			"docs-site": "crates/cli changes do not affect docs/**.",
+			"cli-telemetry": "cli is the direct root of cli-telemetry.",
+			"web": "packages/web does not depend on cli.",
+			"security": "security covers core and telemetry, not cli."
+		}
+	}
+}

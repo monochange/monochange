@@ -1,0 +1,116 @@
+{
+	"id": "v2-40-cargo-lock-toolchain-and-cli",
+	"title": "Rust toolchain, Cargo.lock, and CLI main update (Rule 1)",
+	"stratum": "deterministic-rule-1",
+	"category": "deterministic-run-everything",
+	"deterministicRunEverything": true,
+	"prTitle": "chore(rust): upgrade toolchain, refresh Cargo.lock, fix cli warning",
+	"prBody": "Bumps rust-toolchain.toml, refreshes Cargo.lock, and updates crates/cli/src/main.rs.",
+	"changedFiles": [
+		"Cargo.lock",
+		"rust-toolchain.toml",
+		"crates/cli/src/main.rs"
+	],
+	"diffSnippets": [
+		{
+			"file": "rust-toolchain.toml",
+			"diff": "@@ -1,2 +1,2 @@\n [toolchain]\n-channel = \"1.86.0\"\n+channel = \"1.87.0\""
+		},
+		{
+			"file": "Cargo.lock",
+			"diff": "@@ -10,4 +10,4 @@\n [[package]]\n name = \"cli\"\n-version = \"0.1.0\"\n+version = \"0.1.1\""
+		},
+		{
+			"file": "crates/cli/src/main.rs",
+			"diff": "@@ -2,3 +2,3 @@\n \n fn main() {\n-\tprintln!(\"{}\", commands::banner());\n+\tprintln!(\"monochange-fixture: {}\", commands::banner());\n }"
+		}
+	],
+	"notes": "Rule 1 triggers on Cargo.lock and rust-toolchain.toml; Rust jobs must run on would_run while pure docs-site and web jobs do not use Rust.",
+	"expectations": {
+		"lenient": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "either",
+			"android": "either",
+			"desktop": "either",
+			"docs-site": "must-skip",
+			"cli-telemetry": "must-run",
+			"web": "must-skip",
+			"security": "must-run"
+		},
+		"balanced": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "must-run",
+			"android": "must-run",
+			"desktop": "must-run",
+			"docs-site": "must-skip",
+			"cli-telemetry": "must-run",
+			"web": "must-skip",
+			"security": "must-run"
+		},
+		"strict": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "must-run",
+			"android": "must-run",
+			"desktop": "must-run",
+			"docs-site": "must-skip",
+			"cli-telemetry": "must-run",
+			"web": "must-skip",
+			"security": "must-run"
+		},
+		"pedantic": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "must-run",
+			"android": "must-run",
+			"desktop": "must-run",
+			"docs-site": "either",
+			"cli-telemetry": "must-run",
+			"web": "either",
+			"security": "must-run"
+		}
+	},
+	"rationales": {
+		"lenient": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "Rust toolchain, Cargo.lock, and crates/cli/src/main.rs directly affect unit.",
+			"docs-site": "docs-site builds markdown docs and does not use Rust toolchain, Cargo.lock, or cli.",
+			"cli-telemetry": "cli is the direct root of cli-telemetry and its main.rs and toolchain changed.",
+			"web": "web is a pure npm package and does not use Rust toolchain, Cargo.lock, or cli.",
+			"security": "security builds Rust crates core and telemetry under the upgraded toolchain and strict rigor."
+		},
+		"balanced": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "Rust toolchain, Cargo.lock, and crates/cli/src/main.rs directly affect unit.",
+			"ios": "ios compiles Rust crates under the upgraded rust-toolchain.toml and Cargo.lock.",
+			"android": "android compiles Rust crates under the upgraded rust-toolchain.toml and Cargo.lock.",
+			"desktop": "desktop compiles Rust crates under the upgraded rust-toolchain.toml and Cargo.lock.",
+			"docs-site": "docs-site builds markdown docs and does not use Rust toolchain, Cargo.lock, or cli.",
+			"cli-telemetry": "cli is the direct root of cli-telemetry and its main.rs and toolchain changed.",
+			"web": "web is a pure npm package and does not use Rust toolchain, Cargo.lock, or cli.",
+			"security": "security builds Rust crates core and telemetry under the upgraded toolchain and strict rigor."
+		},
+		"strict": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "Rust toolchain, Cargo.lock, and crates/cli/src/main.rs directly affect unit.",
+			"ios": "ios compiles Rust crates under the upgraded rust-toolchain.toml and Cargo.lock.",
+			"android": "android compiles Rust crates under the upgraded rust-toolchain.toml and Cargo.lock.",
+			"desktop": "desktop compiles Rust crates under the upgraded rust-toolchain.toml and Cargo.lock.",
+			"docs-site": "docs-site builds markdown docs and does not use Rust toolchain, Cargo.lock, or cli.",
+			"cli-telemetry": "cli is the direct root of cli-telemetry and its main.rs and toolchain changed.",
+			"web": "web is a pure npm package and does not use Rust toolchain, Cargo.lock, or cli.",
+			"security": "security builds Rust crates core and telemetry under the upgraded toolchain and strict rigor."
+		},
+		"pedantic": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "Rust toolchain, Cargo.lock, and crates/cli/src/main.rs directly affect unit.",
+			"ios": "ios compiles Rust crates under the upgraded rust-toolchain.toml and Cargo.lock.",
+			"android": "android compiles Rust crates under the upgraded rust-toolchain.toml and Cargo.lock.",
+			"desktop": "desktop compiles Rust crates under the upgraded rust-toolchain.toml and Cargo.lock.",
+			"cli-telemetry": "cli is the direct root of cli-telemetry and its main.rs and toolchain changed.",
+			"security": "security builds Rust crates core and telemetry under the upgraded toolchain and strict rigor."
+		}
+	}
+}

@@ -1,0 +1,92 @@
+{
+	"id": "v2-39-ci-workflow-with-web-change",
+	"title": "CI workflow tweak paired with web client change (Rule 1)",
+	"stratum": "deterministic-rule-1",
+	"category": "deterministic-run-everything",
+	"deterministicRunEverything": true,
+	"prTitle": "ci(web): run web check in ci.yml and update web client path",
+	"prBody": "Updates .github/workflows/ci.yml and packages/web/src/client.ts together.",
+	"changedFiles": [
+		".github/workflows/ci.yml",
+		"packages/web/src/client.ts"
+	],
+	"diffSnippets": [
+		{
+			"file": ".github/workflows/ci.yml",
+			"diff": "@@ -5,3 +5,4 @@ jobs:\n     runs-on: ubuntu-latest\n     steps:\n       - run: echo gate\n+      - run: echo web-check"
+		},
+		{
+			"file": "packages/web/src/client.ts",
+			"diff": "@@ -1,3 +1,3 @@\n export function buildEndpoint(path: string): string {\n-\treturn `/api/${path}`;\n+\treturn `/api/edge/${path}`;\n }"
+		}
+	],
+	"notes": "Rule 1 forces run = true via .github/workflows/ci.yml; would_run_graph directly triggers web and unit, while ci.yml impact on other jobs is ambiguous.",
+	"expectations": {
+		"lenient": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "either",
+			"android": "either",
+			"desktop": "either",
+			"docs-site": "either",
+			"cli-telemetry": "either",
+			"web": "must-run",
+			"security": "either"
+		},
+		"balanced": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "either",
+			"android": "either",
+			"desktop": "either",
+			"docs-site": "either",
+			"cli-telemetry": "either",
+			"web": "must-run",
+			"security": "either"
+		},
+		"strict": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "either",
+			"android": "either",
+			"desktop": "either",
+			"docs-site": "either",
+			"cli-telemetry": "either",
+			"web": "must-run",
+			"security": "either"
+		},
+		"pedantic": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "either",
+			"android": "either",
+			"desktop": "either",
+			"docs-site": "either",
+			"cli-telemetry": "either",
+			"web": "must-run",
+			"security": "either"
+		}
+	},
+	"rationales": {
+		"lenient": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "packages/web/src/client.ts is owned by web, which unit covers via packages = [\"*\"].",
+			"web": "packages/web/src/client.ts is owned directly by web."
+		},
+		"balanced": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "packages/web/src/client.ts is owned by web, which unit covers via packages = [\"*\"].",
+			"web": "packages/web/src/client.ts is owned directly by web."
+		},
+		"strict": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "packages/web/src/client.ts is owned by web, which unit covers via packages = [\"*\"].",
+			"web": "packages/web/src/client.ts is owned directly by web."
+		},
+		"pedantic": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "packages/web/src/client.ts is owned by web, which unit covers via packages = [\"*\"].",
+			"web": "packages/web/src/client.ts is owned directly by web."
+		}
+	}
+}

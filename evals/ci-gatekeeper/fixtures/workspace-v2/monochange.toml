@@ -1,0 +1,50 @@
+[package.web]
+path = "packages/web"
+type = "npm"
+
+[ci]
+default = "run"
+rigor = "balanced"
+
+[ci.model]
+provider = "opencode-go-decision"
+name = "gpt-6-luna-decision"
+
+[ci.jobs.lint]
+always = true
+
+[ci.jobs.unit]
+default = "run"
+packages = ["*"]
+
+[ci.jobs.ios]
+default = "skip"
+packages = ["ios_host"]
+paths = ["apple/**"]
+
+[ci.jobs.android]
+default = "skip"
+packages = ["android_host"]
+paths = ["android/**"]
+
+[ci.jobs.desktop]
+default = "skip"
+packages = ["desktop_host"]
+paths = ["desktop/**"]
+
+[ci.jobs.docs-site]
+default = "skip"
+paths = ["docs/**"]
+
+[ci.jobs.cli-telemetry]
+default = "skip"
+packages = [{ name = "cli", features = ["telemetry"] }]
+
+[ci.jobs.web]
+default = "skip"
+packages = ["web"]
+
+[ci.jobs.security]
+default = "run"
+rigor = "strict"
+packages = ["core", "telemetry"]

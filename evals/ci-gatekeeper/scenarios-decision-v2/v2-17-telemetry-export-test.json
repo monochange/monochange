@@ -1,0 +1,108 @@
+{
+	"id": "v2-17-telemetry-export-test",
+	"title": "Integration test only in telemetry",
+	"stratum": "tests-benches-examples",
+	"category": "tests-only",
+	"prTitle": "test(telemetry): verify empty batch flush count",
+	"prBody": "Adds a test case in crates/telemetry/tests/export.rs.",
+	"changedFiles": [
+		"crates/telemetry/tests/export.rs"
+	],
+	"diffSnippets": [
+		{
+			"file": "crates/telemetry/tests/export.rs",
+			"diff": "@@ -1,4 +1,5 @@\n #[test]\n fn counts_flushed_items() {\n \tassert_eq!(telemetry::exporter::flush_count(&[\"a\", \"b\"]), 2);\n+\tassert_eq!(telemetry::exporter::flush_count(&[]), 0);\n }"
+		}
+	],
+	"notes": "Test target inside crates/telemetry/tests/; runs unit and security (root telemetry, strict), while cli-telemetry only depends on telemetry as a library dep and hosts do not depend on telemetry at all.",
+	"expectations": {
+		"lenient": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "must-skip",
+			"android": "must-skip",
+			"desktop": "must-skip",
+			"docs-site": "must-skip",
+			"cli-telemetry": "must-skip",
+			"web": "must-skip",
+			"security": "must-run"
+		},
+		"balanced": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "must-skip",
+			"android": "must-skip",
+			"desktop": "must-skip",
+			"docs-site": "must-skip",
+			"cli-telemetry": "must-skip",
+			"web": "must-skip",
+			"security": "must-run"
+		},
+		"strict": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "must-skip",
+			"android": "must-skip",
+			"desktop": "must-skip",
+			"docs-site": "must-skip",
+			"cli-telemetry": "either",
+			"web": "must-skip",
+			"security": "must-run"
+		},
+		"pedantic": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "must-skip",
+			"android": "must-skip",
+			"desktop": "must-skip",
+			"docs-site": "must-skip",
+			"cli-telemetry": "either",
+			"web": "must-skip",
+			"security": "must-run"
+		}
+	},
+	"rationales": {
+		"lenient": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "unit runs workspace tests including crates/telemetry/tests/export.rs.",
+			"ios": "ios_host does not depend on telemetry.",
+			"android": "android_host does not depend on telemetry.",
+			"desktop": "desktop_host does not depend on telemetry.",
+			"docs-site": "crates/telemetry tests do not affect docs/**.",
+			"cli-telemetry": "cli does not compile telemetry's integration tests/ target.",
+			"web": "packages/web does not depend on telemetry.",
+			"security": "security owns telemetry directly with default = run and rigor = strict."
+		},
+		"balanced": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "unit runs workspace tests including crates/telemetry/tests/export.rs.",
+			"ios": "ios_host does not depend on telemetry.",
+			"android": "android_host does not depend on telemetry.",
+			"desktop": "desktop_host does not depend on telemetry.",
+			"docs-site": "crates/telemetry tests do not affect docs/**.",
+			"cli-telemetry": "cli does not compile telemetry's integration tests/ target.",
+			"web": "packages/web does not depend on telemetry.",
+			"security": "security owns telemetry directly with default = run and rigor = strict."
+		},
+		"strict": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "unit runs workspace tests including crates/telemetry/tests/export.rs.",
+			"ios": "ios_host does not depend on telemetry.",
+			"android": "android_host does not depend on telemetry.",
+			"desktop": "desktop_host does not depend on telemetry.",
+			"docs-site": "crates/telemetry tests do not affect docs/**.",
+			"web": "packages/web does not depend on telemetry.",
+			"security": "security owns telemetry directly with default = run and rigor = strict."
+		},
+		"pedantic": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "unit runs workspace tests including crates/telemetry/tests/export.rs.",
+			"ios": "ios_host does not depend on telemetry.",
+			"android": "android_host does not depend on telemetry.",
+			"desktop": "desktop_host does not depend on telemetry.",
+			"docs-site": "crates/telemetry tests do not affect docs/**.",
+			"web": "packages/web does not depend on telemetry.",
+			"security": "security owns telemetry directly with default = run and rigor = strict."
+		}
+	}
+}

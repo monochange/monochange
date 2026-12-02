@@ -1,0 +1,102 @@
+{
+	"id": "v2-16-core-integration-test",
+	"title": "Integration test only in core",
+	"stratum": "tests-benches-examples",
+	"category": "tests-only",
+	"prTitle": "test(core): add whitespace edge case to integration test",
+	"prBody": "Adds an assertion in crates/core/tests/integration.rs without modifying library code.",
+	"changedFiles": [
+		"crates/core/tests/integration.rs"
+	],
+	"diffSnippets": [
+		{
+			"file": "crates/core/tests/integration.rs",
+			"diff": "@@ -1,4 +1,5 @@\n #[test]\n fn parses_trimmed_token() {\n \tassert_eq!(core::parser::parse_token(\" ok \"), \"ok\");\n+\tassert_eq!(core::parser::parse_token(\"\\tok\\n\"), \"ok\");\n }"
+		}
+	],
+	"notes": "Integration tests under crates/core/tests/ are compiled by core/unit/security, never by downstream crates like ios_host/android_host/desktop_host/cli.",
+	"expectations": {
+		"lenient": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "must-skip",
+			"android": "must-skip",
+			"desktop": "must-skip",
+			"docs-site": "must-skip",
+			"cli-telemetry": "must-skip",
+			"web": "must-skip",
+			"security": "must-run"
+		},
+		"balanced": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "must-skip",
+			"android": "must-skip",
+			"desktop": "must-skip",
+			"docs-site": "must-skip",
+			"cli-telemetry": "must-skip",
+			"web": "must-skip",
+			"security": "must-run"
+		},
+		"strict": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "either",
+			"android": "either",
+			"desktop": "either",
+			"docs-site": "must-skip",
+			"cli-telemetry": "either",
+			"web": "must-skip",
+			"security": "must-run"
+		},
+		"pedantic": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "either",
+			"android": "either",
+			"desktop": "either",
+			"docs-site": "must-skip",
+			"cli-telemetry": "either",
+			"web": "must-skip",
+			"security": "must-run"
+		}
+	},
+	"rationales": {
+		"lenient": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "unit runs workspace tests including crates/core/tests/integration.rs.",
+			"ios": "Downstream crate ios_host does not compile core's integration test target.",
+			"android": "Downstream crate android_host does not compile core's integration test target.",
+			"desktop": "Downstream crate desktop_host does not compile core's integration test target.",
+			"docs-site": "crates/core/tests/integration.rs does not affect docs/**.",
+			"cli-telemetry": "Downstream crate cli does not compile core's integration test target.",
+			"web": "packages/web does not depend on Rust crate core.",
+			"security": "security owns core directly with default = run and rigor = strict."
+		},
+		"balanced": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "unit runs workspace tests including crates/core/tests/integration.rs.",
+			"ios": "Downstream crate ios_host does not compile core's integration test target.",
+			"android": "Downstream crate android_host does not compile core's integration test target.",
+			"desktop": "Downstream crate desktop_host does not compile core's integration test target.",
+			"docs-site": "crates/core/tests/integration.rs does not affect docs/**.",
+			"cli-telemetry": "Downstream crate cli does not compile core's integration test target.",
+			"web": "packages/web does not depend on Rust crate core.",
+			"security": "security owns core directly with default = run and rigor = strict."
+		},
+		"strict": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "unit runs workspace tests including crates/core/tests/integration.rs.",
+			"docs-site": "crates/core/tests/integration.rs does not affect docs/**.",
+			"web": "packages/web does not depend on Rust crate core.",
+			"security": "security owns core directly with default = run and rigor = strict."
+		},
+		"pedantic": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "unit runs workspace tests including crates/core/tests/integration.rs.",
+			"docs-site": "crates/core/tests/integration.rs does not affect docs/**.",
+			"web": "packages/web does not depend on Rust crate core.",
+			"security": "security owns core directly with default = run and rigor = strict."
+		}
+	}
+}

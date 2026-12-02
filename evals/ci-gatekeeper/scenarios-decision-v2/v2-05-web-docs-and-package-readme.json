@@ -1,0 +1,111 @@
+{
+	"id": "v2-05-web-docs-and-package-readme",
+	"title": "Web docs page plus web package README",
+	"stratum": "docs-markdown-changesets",
+	"category": "docs-mixed",
+	"prTitle": "docs(web): add web quickstart guide and update package README",
+	"prBody": "Adds docs/web-quickstart.md for the docs site and updates packages/web/README.md.",
+	"changedFiles": [
+		"docs/web-quickstart.md",
+		"packages/web/README.md"
+	],
+	"diffSnippets": [
+		{
+			"file": "docs/web-quickstart.md",
+			"diff": "@@ -0,0 +1,3 @@\n+# Web Quickstart\n+\n+Run `pnpm --filter web test` to verify the browser package."
+		},
+		{
+			"file": "packages/web/README.md",
+			"diff": "@@ -1,3 +1,5 @@\n # web\n \n Browser frontend package.\n+\n+See `docs/web-quickstart.md` for setup details."
+		}
+	],
+	"notes": "docs/web-quickstart.md is claimed by docs-site; packages/web/README.md is ignored at L/B/S and owned by web at pedantic, so no unowned files exist even at pedantic.",
+	"expectations": {
+		"lenient": {
+			"lint": "must-run",
+			"unit": "must-skip",
+			"ios": "must-skip",
+			"android": "must-skip",
+			"desktop": "must-skip",
+			"docs-site": "must-run",
+			"cli-telemetry": "must-skip",
+			"web": "must-skip",
+			"security": "must-skip"
+		},
+		"balanced": {
+			"lint": "must-run",
+			"unit": "must-skip",
+			"ios": "must-skip",
+			"android": "must-skip",
+			"desktop": "must-skip",
+			"docs-site": "must-run",
+			"cli-telemetry": "must-skip",
+			"web": "must-skip",
+			"security": "must-skip"
+		},
+		"strict": {
+			"lint": "must-run",
+			"unit": "either",
+			"ios": "must-skip",
+			"android": "must-skip",
+			"desktop": "must-skip",
+			"docs-site": "must-run",
+			"cli-telemetry": "must-skip",
+			"web": "either",
+			"security": "must-skip"
+		},
+		"pedantic": {
+			"lint": "must-run",
+			"unit": "either",
+			"ios": "must-skip",
+			"android": "must-skip",
+			"desktop": "must-skip",
+			"docs-site": "must-run",
+			"cli-telemetry": "must-skip",
+			"web": "either",
+			"security": "must-skip"
+		}
+	},
+	"rationales": {
+		"lenient": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "Only docs and a package README markdown file changed.",
+			"ios": "Neither docs/** nor packages/web/README.md affects ios.",
+			"android": "Neither docs/** nor packages/web/README.md affects android.",
+			"desktop": "Neither docs/** nor packages/web/README.md affects desktop.",
+			"docs-site": "docs/web-quickstart.md is inside docs/** claimed by docs-site.",
+			"cli-telemetry": "Neither docs/** nor packages/web/README.md affects cli-telemetry.",
+			"web": "packages/web/README.md is markdown ignored at L/B and owned by web at pedantic.",
+			"security": "Neither file touches core or telemetry, and markdown stays ignored at strict."
+		},
+		"balanced": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "Only docs and a package README markdown file changed.",
+			"ios": "Neither docs/** nor packages/web/README.md affects ios.",
+			"android": "Neither docs/** nor packages/web/README.md affects android.",
+			"desktop": "Neither docs/** nor packages/web/README.md affects desktop.",
+			"docs-site": "docs/web-quickstart.md is inside docs/** claimed by docs-site.",
+			"cli-telemetry": "Neither docs/** nor packages/web/README.md affects cli-telemetry.",
+			"web": "packages/web/README.md is markdown ignored at L/B and owned by web at pedantic.",
+			"security": "Neither file touches core or telemetry, and markdown stays ignored at strict."
+		},
+		"strict": {
+			"lint": "lint has always = true (Rule 2).",
+			"ios": "Neither docs/** nor packages/web/README.md affects ios.",
+			"android": "Neither docs/** nor packages/web/README.md affects android.",
+			"desktop": "Neither docs/** nor packages/web/README.md affects desktop.",
+			"docs-site": "docs/web-quickstart.md is inside docs/** claimed by docs-site.",
+			"cli-telemetry": "Neither docs/** nor packages/web/README.md affects cli-telemetry.",
+			"security": "Neither file touches core or telemetry, and markdown stays ignored at strict."
+		},
+		"pedantic": {
+			"lint": "lint has always = true (Rule 2).",
+			"ios": "Neither docs/** nor packages/web/README.md affects ios.",
+			"android": "Neither docs/** nor packages/web/README.md affects android.",
+			"desktop": "Neither docs/** nor packages/web/README.md affects desktop.",
+			"docs-site": "docs/web-quickstart.md is inside docs/** claimed by docs-site.",
+			"cli-telemetry": "Neither docs/** nor packages/web/README.md affects cli-telemetry.",
+			"security": "Neither file touches core or telemetry, and markdown stays ignored at strict."
+		}
+	}
+}

@@ -1,0 +1,107 @@
+{
+	"id": "v2-13-core-platform-cfg-macos",
+	"title": "Platform cfg(target_os = macos) branch in core",
+	"stratum": "shared-crate-cfg-build",
+	"category": "target-cfg",
+	"prTitle": "fix(core): refine macOS label under cfg(target_os = \"macos\")",
+	"prBody": "Updates the macOS branch inside crates/core/src/platform.rs.",
+	"changedFiles": [
+		"crates/core/src/platform.rs"
+	],
+	"diffSnippets": [
+		{
+			"file": "crates/core/src/platform.rs",
+			"diff": "@@ -1,6 +1,6 @@\n pub fn platform_label() -> &'static str {\n \t#[cfg(target_os = \"macos\")]\n \t{\n-\t\treturn \"macos\";\n+\t\treturn \"macos-desktop\";\n \t}"
+		}
+	],
+	"notes": "Names-only honesty: file path is crates/core/src/platform.rs (owned by core). Filenames alone cannot prove the change is macOS-only, so jobs depending on core must not be must-skip.",
+	"expectations": {
+		"lenient": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "either",
+			"android": "either",
+			"desktop": "must-run",
+			"docs-site": "must-skip",
+			"cli-telemetry": "either",
+			"web": "must-skip",
+			"security": "must-run"
+		},
+		"balanced": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "must-run",
+			"android": "must-run",
+			"desktop": "must-run",
+			"docs-site": "must-skip",
+			"cli-telemetry": "must-run",
+			"web": "must-skip",
+			"security": "must-run"
+		},
+		"strict": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "must-run",
+			"android": "must-run",
+			"desktop": "must-run",
+			"docs-site": "must-skip",
+			"cli-telemetry": "must-run",
+			"web": "must-skip",
+			"security": "must-run"
+		},
+		"pedantic": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "must-run",
+			"android": "must-run",
+			"desktop": "must-run",
+			"docs-site": "must-skip",
+			"cli-telemetry": "must-run",
+			"web": "must-skip",
+			"security": "must-run"
+		}
+	},
+	"rationales": {
+		"lenient": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "crates/core/src/platform.rs is a core source file covered by unit.",
+			"desktop": "desktop_host depends on core and builds macOS desktop targets.",
+			"docs-site": "crates/core source does not affect docs/**.",
+			"web": "packages/web does not depend on Rust crate core.",
+			"security": "security owns core with default = run and rigor = strict."
+		},
+		"balanced": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "crates/core/src/platform.rs is a core source file covered by unit.",
+			"ios": "ios_host depends on core; filenames alone cannot prove crates/core/src/platform.rs is safe to skip.",
+			"android": "android_host depends on core; filenames alone cannot prove crates/core/src/platform.rs is safe to skip.",
+			"desktop": "desktop_host depends on core and builds macOS desktop targets.",
+			"docs-site": "crates/core source does not affect docs/**.",
+			"cli-telemetry": "cli depends on core; filenames alone cannot prove crates/core/src/platform.rs is safe to skip.",
+			"web": "packages/web does not depend on Rust crate core.",
+			"security": "security owns core with default = run and rigor = strict."
+		},
+		"strict": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "crates/core/src/platform.rs is a core source file covered by unit.",
+			"ios": "ios_host depends on core; filenames alone cannot prove crates/core/src/platform.rs is safe to skip.",
+			"android": "android_host depends on core; filenames alone cannot prove crates/core/src/platform.rs is safe to skip.",
+			"desktop": "desktop_host depends on core and builds macOS desktop targets.",
+			"docs-site": "crates/core source does not affect docs/**.",
+			"cli-telemetry": "cli depends on core; filenames alone cannot prove crates/core/src/platform.rs is safe to skip.",
+			"web": "packages/web does not depend on Rust crate core.",
+			"security": "security owns core with default = run and rigor = strict."
+		},
+		"pedantic": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "crates/core/src/platform.rs is a core source file covered by unit.",
+			"ios": "ios_host depends on core; filenames alone cannot prove crates/core/src/platform.rs is safe to skip.",
+			"android": "android_host depends on core; filenames alone cannot prove crates/core/src/platform.rs is safe to skip.",
+			"desktop": "desktop_host depends on core and builds macOS desktop targets.",
+			"docs-site": "crates/core source does not affect docs/**.",
+			"cli-telemetry": "cli depends on core; filenames alone cannot prove crates/core/src/platform.rs is safe to skip.",
+			"web": "packages/web does not depend on Rust crate core.",
+			"security": "security owns core with default = run and rigor = strict."
+		}
+	}
+}

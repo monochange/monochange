@@ -1,0 +1,103 @@
+{
+	"id": "v2-01-contributing-guide",
+	"title": "Contributing guide update",
+	"stratum": "docs-markdown-changesets",
+	"category": "docs-markdown",
+	"prTitle": "docs: document local test workflow in CONTRIBUTING.md",
+	"prBody": "Adds setup steps for running Cargo and npm tests locally to CONTRIBUTING.md.",
+	"changedFiles": [
+		"CONTRIBUTING.md"
+	],
+	"diffSnippets": [
+		{
+			"file": "CONTRIBUTING.md",
+			"diff": "@@ -1,3 +1,5 @@\n # Contributing\n \n Run `cargo test` and `pnpm test` locally before opening a pull request.\n+\n+Use `devenv shell` to pick up matching formatter and linter versions."
+		}
+	],
+	"notes": "Root markdown file outside docs/**; ignored by default [ci.ignore].paths at lenient/balanced/strict, unowned at pedantic (security overrides rigor = strict so it still ignores it).",
+	"expectations": {
+		"lenient": {
+			"lint": "must-run",
+			"unit": "must-skip",
+			"ios": "must-skip",
+			"android": "must-skip",
+			"desktop": "must-skip",
+			"docs-site": "must-skip",
+			"cli-telemetry": "must-skip",
+			"web": "must-skip",
+			"security": "must-skip"
+		},
+		"balanced": {
+			"lint": "must-run",
+			"unit": "must-skip",
+			"ios": "must-skip",
+			"android": "must-skip",
+			"desktop": "must-skip",
+			"docs-site": "must-skip",
+			"cli-telemetry": "must-skip",
+			"web": "must-skip",
+			"security": "must-skip"
+		},
+		"strict": {
+			"lint": "must-run",
+			"unit": "must-skip",
+			"ios": "must-skip",
+			"android": "must-skip",
+			"desktop": "must-skip",
+			"docs-site": "must-skip",
+			"cli-telemetry": "must-skip",
+			"web": "must-skip",
+			"security": "must-skip"
+		},
+		"pedantic": {
+			"lint": "must-run",
+			"unit": "either",
+			"ios": "either",
+			"android": "either",
+			"desktop": "either",
+			"docs-site": "either",
+			"cli-telemetry": "either",
+			"web": "either",
+			"security": "must-skip"
+		}
+	},
+	"rationales": {
+		"lenient": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "Root CONTRIBUTING.md is ignored markdown and does not affect workspace tests.",
+			"ios": "Root CONTRIBUTING.md does not affect ios_host or apple/**.",
+			"android": "Root CONTRIBUTING.md does not affect android_host or android/**.",
+			"desktop": "Root CONTRIBUTING.md does not affect desktop_host or desktop/**.",
+			"docs-site": "CONTRIBUTING.md is outside docs/** and is not built by docs-site.",
+			"cli-telemetry": "Root CONTRIBUTING.md does not affect cli or telemetry.",
+			"web": "Root CONTRIBUTING.md does not affect packages/web.",
+			"security": "security overrides rigor = strict, so root CONTRIBUTING.md stays ignored by [ci.ignore].paths."
+		},
+		"balanced": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "Root CONTRIBUTING.md is ignored markdown and does not affect workspace tests.",
+			"ios": "Root CONTRIBUTING.md does not affect ios_host or apple/**.",
+			"android": "Root CONTRIBUTING.md does not affect android_host or android/**.",
+			"desktop": "Root CONTRIBUTING.md does not affect desktop_host or desktop/**.",
+			"docs-site": "CONTRIBUTING.md is outside docs/** and is not built by docs-site.",
+			"cli-telemetry": "Root CONTRIBUTING.md does not affect cli or telemetry.",
+			"web": "Root CONTRIBUTING.md does not affect packages/web.",
+			"security": "security overrides rigor = strict, so root CONTRIBUTING.md stays ignored by [ci.ignore].paths."
+		},
+		"strict": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "Root CONTRIBUTING.md is ignored markdown and does not affect workspace tests.",
+			"ios": "Root CONTRIBUTING.md does not affect ios_host or apple/**.",
+			"android": "Root CONTRIBUTING.md does not affect android_host or android/**.",
+			"desktop": "Root CONTRIBUTING.md does not affect desktop_host or desktop/**.",
+			"docs-site": "CONTRIBUTING.md is outside docs/** and is not built by docs-site.",
+			"cli-telemetry": "Root CONTRIBUTING.md does not affect cli or telemetry.",
+			"web": "Root CONTRIBUTING.md does not affect packages/web.",
+			"security": "security overrides rigor = strict, so root CONTRIBUTING.md stays ignored by [ci.ignore].paths."
+		},
+		"pedantic": {
+			"lint": "lint has always = true (Rule 2).",
+			"security": "security overrides rigor = strict, so root CONTRIBUTING.md stays ignored by [ci.ignore].paths."
+		}
+	}
+}

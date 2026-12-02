@@ -1,0 +1,109 @@
+{
+	"id": "v2-09-web-css-theme-tokens",
+	"title": "Web CSS theme tokens stylesheet",
+	"stratum": "platform-native-assets-i18n",
+	"category": "web-assets",
+	"prTitle": "style(web): adjust primary accent variable in theme.css",
+	"prBody": "Updates CSS custom properties in packages/web/styles/theme.css.",
+	"changedFiles": [
+		"packages/web/styles/theme.css"
+	],
+	"diffSnippets": [
+		{
+			"file": "packages/web/styles/theme.css",
+			"diff": "@@ -1,3 +1,4 @@\n :root {\n-\t--accent: #2563eb;\n+\t--accent: #1d4ed8;\n+\t--surface: #ffffff;\n }"
+		}
+	],
+	"notes": "Owned by non-Cargo package web (root of web and unit via packages = [\"*\"]).",
+	"expectations": {
+		"lenient": {
+			"lint": "must-run",
+			"unit": "either",
+			"ios": "must-skip",
+			"android": "must-skip",
+			"desktop": "must-skip",
+			"docs-site": "must-skip",
+			"cli-telemetry": "must-skip",
+			"web": "must-run",
+			"security": "must-skip"
+		},
+		"balanced": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "must-skip",
+			"android": "must-skip",
+			"desktop": "must-skip",
+			"docs-site": "must-skip",
+			"cli-telemetry": "must-skip",
+			"web": "must-run",
+			"security": "must-skip"
+		},
+		"strict": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "must-skip",
+			"android": "must-skip",
+			"desktop": "must-skip",
+			"docs-site": "must-skip",
+			"cli-telemetry": "must-skip",
+			"web": "must-run",
+			"security": "must-skip"
+		},
+		"pedantic": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "must-skip",
+			"android": "must-skip",
+			"desktop": "must-skip",
+			"docs-site": "must-skip",
+			"cli-telemetry": "must-skip",
+			"web": "must-run",
+			"security": "must-skip"
+		}
+	},
+	"rationales": {
+		"lenient": {
+			"lint": "lint has always = true (Rule 2).",
+			"ios": "packages/web/styles/theme.css does not affect ios_host or apple/**.",
+			"android": "packages/web/styles/theme.css does not affect android_host or android/**.",
+			"desktop": "packages/web/styles/theme.css does not affect desktop_host or desktop/**.",
+			"docs-site": "packages/web/styles/theme.css is outside docs/**.",
+			"cli-telemetry": "packages/web/styles/theme.css does not affect cli or telemetry.",
+			"web": "packages/web/styles/theme.css is owned directly by the web package.",
+			"security": "packages/web/styles/theme.css does not affect core or telemetry."
+		},
+		"balanced": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "unit covers packages = [\"*\"] including web; stylesheet changes belong to the web package.",
+			"ios": "packages/web/styles/theme.css does not affect ios_host or apple/**.",
+			"android": "packages/web/styles/theme.css does not affect android_host or android/**.",
+			"desktop": "packages/web/styles/theme.css does not affect desktop_host or desktop/**.",
+			"docs-site": "packages/web/styles/theme.css is outside docs/**.",
+			"cli-telemetry": "packages/web/styles/theme.css does not affect cli or telemetry.",
+			"web": "packages/web/styles/theme.css is owned directly by the web package.",
+			"security": "packages/web/styles/theme.css does not affect core or telemetry."
+		},
+		"strict": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "unit covers packages = [\"*\"] including web; stylesheet changes belong to the web package.",
+			"ios": "packages/web/styles/theme.css does not affect ios_host or apple/**.",
+			"android": "packages/web/styles/theme.css does not affect android_host or android/**.",
+			"desktop": "packages/web/styles/theme.css does not affect desktop_host or desktop/**.",
+			"docs-site": "packages/web/styles/theme.css is outside docs/**.",
+			"cli-telemetry": "packages/web/styles/theme.css does not affect cli or telemetry.",
+			"web": "packages/web/styles/theme.css is owned directly by the web package.",
+			"security": "packages/web/styles/theme.css does not affect core or telemetry."
+		},
+		"pedantic": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "unit covers packages = [\"*\"] including web; stylesheet changes belong to the web package.",
+			"ios": "packages/web/styles/theme.css does not affect ios_host or apple/**.",
+			"android": "packages/web/styles/theme.css does not affect android_host or android/**.",
+			"desktop": "packages/web/styles/theme.css does not affect desktop_host or desktop/**.",
+			"docs-site": "packages/web/styles/theme.css is outside docs/**.",
+			"cli-telemetry": "packages/web/styles/theme.css does not affect cli or telemetry.",
+			"web": "packages/web/styles/theme.css is owned directly by the web package.",
+			"security": "packages/web/styles/theme.css does not affect core or telemetry."
+		}
+	}
+}

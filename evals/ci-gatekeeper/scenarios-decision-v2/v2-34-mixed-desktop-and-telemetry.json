@@ -1,0 +1,115 @@
+{
+	"id": "v2-34-mixed-desktop-and-telemetry",
+	"title": "Mixed desktop_host and telemetry crate edit",
+	"stratum": "renames-deletes-mixed",
+	"category": "mixed-cross-crate",
+	"prTitle": "feat: customize desktop title and telemetry version tag",
+	"prBody": "Updates crates/desktop_host/src/window.rs and crates/telemetry/src/lib.rs in one PR.",
+	"changedFiles": [
+		"crates/desktop_host/src/window.rs",
+		"crates/telemetry/src/lib.rs"
+	],
+	"diffSnippets": [
+		{
+			"file": "crates/desktop_host/src/window.rs",
+			"diff": "@@ -1,3 +1,3 @@\n pub fn default_title() -> &'static str {\n-\t\"Example Desktop\"\n+\t\"Example Desktop v2\"\n }"
+		},
+		{
+			"file": "crates/telemetry/src/lib.rs",
+			"diff": "@@ -2,4 +2,4 @@\n \n pub fn telemetry_tag() -> &'static str {\n-\tcore::version_tag()\n+\t\"telemetry-v2\"\n }"
+		}
+	],
+	"notes": "Touches desktop_host and telemetry: runs unit, desktop, cli-telemetry (activated feature), and security, while skipping ios, android, docs-site, and web.",
+	"expectations": {
+		"lenient": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "must-skip",
+			"android": "must-skip",
+			"desktop": "must-run",
+			"docs-site": "must-skip",
+			"cli-telemetry": "must-run",
+			"web": "must-skip",
+			"security": "must-run"
+		},
+		"balanced": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "must-skip",
+			"android": "must-skip",
+			"desktop": "must-run",
+			"docs-site": "must-skip",
+			"cli-telemetry": "must-run",
+			"web": "must-skip",
+			"security": "must-run"
+		},
+		"strict": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "must-skip",
+			"android": "must-skip",
+			"desktop": "must-run",
+			"docs-site": "must-skip",
+			"cli-telemetry": "must-run",
+			"web": "must-skip",
+			"security": "must-run"
+		},
+		"pedantic": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "must-skip",
+			"android": "must-skip",
+			"desktop": "must-run",
+			"docs-site": "must-skip",
+			"cli-telemetry": "must-run",
+			"web": "must-skip",
+			"security": "must-run"
+		}
+	},
+	"rationales": {
+		"lenient": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "unit covers packages = [\"*\"] including desktop_host and telemetry.",
+			"ios": "ios_host depends on ui and core, neither desktop_host nor telemetry.",
+			"android": "android_host depends on ui and core, neither desktop_host nor telemetry.",
+			"desktop": "desktop_host is the direct root of desktop.",
+			"docs-site": "Rust crate edits do not affect docs/**.",
+			"cli-telemetry": "cli-telemetry activates optional dependency telemetry.",
+			"web": "packages/web does not depend on desktop_host or telemetry.",
+			"security": "security owns telemetry at strict rigor."
+		},
+		"balanced": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "unit covers packages = [\"*\"] including desktop_host and telemetry.",
+			"ios": "ios_host depends on ui and core, neither desktop_host nor telemetry.",
+			"android": "android_host depends on ui and core, neither desktop_host nor telemetry.",
+			"desktop": "desktop_host is the direct root of desktop.",
+			"docs-site": "Rust crate edits do not affect docs/**.",
+			"cli-telemetry": "cli-telemetry activates optional dependency telemetry.",
+			"web": "packages/web does not depend on desktop_host or telemetry.",
+			"security": "security owns telemetry at strict rigor."
+		},
+		"strict": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "unit covers packages = [\"*\"] including desktop_host and telemetry.",
+			"ios": "ios_host depends on ui and core, neither desktop_host nor telemetry.",
+			"android": "android_host depends on ui and core, neither desktop_host nor telemetry.",
+			"desktop": "desktop_host is the direct root of desktop.",
+			"docs-site": "Rust crate edits do not affect docs/**.",
+			"cli-telemetry": "cli-telemetry activates optional dependency telemetry.",
+			"web": "packages/web does not depend on desktop_host or telemetry.",
+			"security": "security owns telemetry at strict rigor."
+		},
+		"pedantic": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "unit covers packages = [\"*\"] including desktop_host and telemetry.",
+			"ios": "ios_host depends on ui and core, neither desktop_host nor telemetry.",
+			"android": "android_host depends on ui and core, neither desktop_host nor telemetry.",
+			"desktop": "desktop_host is the direct root of desktop.",
+			"docs-site": "Rust crate edits do not affect docs/**.",
+			"cli-telemetry": "cli-telemetry activates optional dependency telemetry.",
+			"web": "packages/web does not depend on desktop_host or telemetry.",
+			"security": "security owns telemetry at strict rigor."
+		}
+	}
+}

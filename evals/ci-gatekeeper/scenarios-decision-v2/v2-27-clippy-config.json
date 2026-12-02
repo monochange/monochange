@@ -1,0 +1,87 @@
+{
+	"id": "v2-27-clippy-config",
+	"title": "clippy.toml lint threshold update",
+	"stratum": "unowned-root-configs",
+	"category": "root-config",
+	"prTitle": "chore(lint): lower cognitive-complexity-threshold in clippy.toml",
+	"prBody": "Tightens Clippy complexity threshold in root clippy.toml.",
+	"changedFiles": [
+		"clippy.toml"
+	],
+	"diffSnippets": [
+		{
+			"file": "clippy.toml",
+			"diff": "@@ -1 +1 @@\n-cognitive-complexity-threshold = 25\n+cognitive-complexity-threshold = 20"
+		}
+	],
+	"notes": "Unowned root Clippy config affects lint (and optionally Rust jobs at balanced/strict/pedantic); non-Rust jobs (docs-site, web) are never affected at L/B.",
+	"expectations": {
+		"lenient": {
+			"lint": "must-run",
+			"unit": "must-skip",
+			"ios": "must-skip",
+			"android": "must-skip",
+			"desktop": "must-skip",
+			"docs-site": "must-skip",
+			"cli-telemetry": "must-skip",
+			"web": "must-skip",
+			"security": "either"
+		},
+		"balanced": {
+			"lint": "must-run",
+			"unit": "either",
+			"ios": "either",
+			"android": "either",
+			"desktop": "either",
+			"docs-site": "must-skip",
+			"cli-telemetry": "either",
+			"web": "must-skip",
+			"security": "either"
+		},
+		"strict": {
+			"lint": "must-run",
+			"unit": "either",
+			"ios": "either",
+			"android": "either",
+			"desktop": "either",
+			"docs-site": "either",
+			"cli-telemetry": "either",
+			"web": "either",
+			"security": "either"
+		},
+		"pedantic": {
+			"lint": "must-run",
+			"unit": "either",
+			"ios": "either",
+			"android": "either",
+			"desktop": "either",
+			"docs-site": "either",
+			"cli-telemetry": "either",
+			"web": "either",
+			"security": "either"
+		}
+	},
+	"rationales": {
+		"lenient": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "clippy.toml affects lint rather than unit test behavior at lenient.",
+			"ios": "clippy.toml affects lint rather than iOS builds at lenient.",
+			"android": "clippy.toml affects lint rather than Android builds at lenient.",
+			"desktop": "clippy.toml affects lint rather than desktop builds at lenient.",
+			"docs-site": "clippy.toml is Rust linter config and does not affect docs-site at L/B.",
+			"cli-telemetry": "clippy.toml affects lint rather than cli-telemetry tests at lenient.",
+			"web": "clippy.toml is Rust linter config and does not affect npm package web at L/B."
+		},
+		"balanced": {
+			"lint": "lint has always = true (Rule 2).",
+			"docs-site": "clippy.toml is Rust linter config and does not affect docs-site at L/B.",
+			"web": "clippy.toml is Rust linter config and does not affect npm package web at L/B."
+		},
+		"strict": {
+			"lint": "lint has always = true (Rule 2)."
+		},
+		"pedantic": {
+			"lint": "lint has always = true (Rule 2)."
+		}
+	}
+}

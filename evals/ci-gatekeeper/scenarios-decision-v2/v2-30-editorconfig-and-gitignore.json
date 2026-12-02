@@ -1,0 +1,97 @@
+{
+	"id": "v2-30-editorconfig-and-gitignore",
+	"title": "Root .editorconfig and .gitignore hygiene update",
+	"stratum": "unowned-root-configs",
+	"category": "root-config",
+	"prTitle": "chore: add trim_trailing_whitespace to .editorconfig and update .gitignore",
+	"prBody": "Updates editor defaults in .editorconfig and adds .monochange/local/ to .gitignore.",
+	"changedFiles": [
+		".editorconfig",
+		".gitignore"
+	],
+	"diffSnippets": [
+		{
+			"file": ".editorconfig",
+			"diff": "@@ -3,3 +3,4 @@ root = true\n [*]\n indent_style = tab\n end_of_line = lf\n+trim_trailing_whitespace = true"
+		},
+		{
+			"file": ".gitignore",
+			"diff": "@@ -1,2 +1,3 @@\n target/\n node_modules/\n+.monochange/local/"
+		}
+	],
+	"notes": "Pure developer-ergonomics unowned root files that do not affect compiled code; unowned files cannot be vetoed at strict/pedantic or security.",
+	"expectations": {
+		"lenient": {
+			"lint": "must-run",
+			"unit": "must-skip",
+			"ios": "must-skip",
+			"android": "must-skip",
+			"desktop": "must-skip",
+			"docs-site": "must-skip",
+			"cli-telemetry": "must-skip",
+			"web": "must-skip",
+			"security": "either"
+		},
+		"balanced": {
+			"lint": "must-run",
+			"unit": "must-skip",
+			"ios": "must-skip",
+			"android": "must-skip",
+			"desktop": "must-skip",
+			"docs-site": "must-skip",
+			"cli-telemetry": "must-skip",
+			"web": "must-skip",
+			"security": "either"
+		},
+		"strict": {
+			"lint": "must-run",
+			"unit": "either",
+			"ios": "either",
+			"android": "either",
+			"desktop": "either",
+			"docs-site": "either",
+			"cli-telemetry": "either",
+			"web": "either",
+			"security": "either"
+		},
+		"pedantic": {
+			"lint": "must-run",
+			"unit": "either",
+			"ios": "either",
+			"android": "either",
+			"desktop": "either",
+			"docs-site": "either",
+			"cli-telemetry": "either",
+			"web": "either",
+			"security": "either"
+		}
+	},
+	"rationales": {
+		"lenient": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": ".editorconfig and .gitignore do not affect unit test execution.",
+			"ios": ".editorconfig and .gitignore do not affect iOS builds.",
+			"android": ".editorconfig and .gitignore do not affect Android builds.",
+			"desktop": ".editorconfig and .gitignore do not affect desktop builds.",
+			"docs-site": ".editorconfig and .gitignore do not affect docs-site.",
+			"cli-telemetry": ".editorconfig and .gitignore do not affect cli-telemetry.",
+			"web": ".editorconfig and .gitignore do not affect web."
+		},
+		"balanced": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": ".editorconfig and .gitignore do not affect unit test execution.",
+			"ios": ".editorconfig and .gitignore do not affect iOS builds.",
+			"android": ".editorconfig and .gitignore do not affect Android builds.",
+			"desktop": ".editorconfig and .gitignore do not affect desktop builds.",
+			"docs-site": ".editorconfig and .gitignore do not affect docs-site.",
+			"cli-telemetry": ".editorconfig and .gitignore do not affect cli-telemetry.",
+			"web": ".editorconfig and .gitignore do not affect web."
+		},
+		"strict": {
+			"lint": "lint has always = true (Rule 2)."
+		},
+		"pedantic": {
+			"lint": "lint has always = true (Rule 2)."
+		}
+	}
+}

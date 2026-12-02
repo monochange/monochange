@@ -1,0 +1,88 @@
+{
+	"id": "v2-29-monochange-ci-and-release-config",
+	"title": "monochange.toml and changeset README update",
+	"stratum": "unowned-root-configs",
+	"category": "root-config",
+	"prTitle": "chore(ci): tune monochange.toml CI metadata and changeset docs",
+	"prBody": "Updates monochange.toml package/CI metadata alongside .changeset/README.md.",
+	"changedFiles": [
+		"monochange.toml",
+		".changeset/README.md"
+	],
+	"diffSnippets": [
+		{
+			"file": "monochange.toml",
+			"diff": "@@ -4,4 +4,5 @@ type = \"npm\"\n [ci]\n default = \"run\"\n rigor = \"balanced\"\n+# gatekeeper configuration"
+		},
+		{
+			"file": ".changeset/README.md",
+			"diff": "@@ -1,3 +1,4 @@\n # Changesets\n \n Add release-note entries here.\n+Validate with `monochange step validate`."
+		}
+	],
+	"notes": "Unowned root monochange.toml governs release and CI metadata rather than runtime crate code; at strict/pedantic (and security) unowned files cannot be vetoed.",
+	"expectations": {
+		"lenient": {
+			"lint": "must-run",
+			"unit": "either",
+			"ios": "must-skip",
+			"android": "must-skip",
+			"desktop": "must-skip",
+			"docs-site": "must-skip",
+			"cli-telemetry": "either",
+			"web": "must-skip",
+			"security": "either"
+		},
+		"balanced": {
+			"lint": "must-run",
+			"unit": "either",
+			"ios": "either",
+			"android": "either",
+			"desktop": "either",
+			"docs-site": "either",
+			"cli-telemetry": "either",
+			"web": "either",
+			"security": "either"
+		},
+		"strict": {
+			"lint": "must-run",
+			"unit": "either",
+			"ios": "either",
+			"android": "either",
+			"desktop": "either",
+			"docs-site": "either",
+			"cli-telemetry": "either",
+			"web": "either",
+			"security": "either"
+		},
+		"pedantic": {
+			"lint": "must-run",
+			"unit": "either",
+			"ios": "either",
+			"android": "either",
+			"desktop": "either",
+			"docs-site": "either",
+			"cli-telemetry": "either",
+			"web": "either",
+			"security": "either"
+		}
+	},
+	"rationales": {
+		"lenient": {
+			"lint": "lint has always = true (Rule 2).",
+			"ios": "monochange.toml metadata does not change iOS code at lenient.",
+			"android": "monochange.toml metadata does not change Android code at lenient.",
+			"desktop": "monochange.toml metadata does not change desktop code at lenient.",
+			"docs-site": "monochange.toml and .changeset/README.md do not change docs/** at lenient.",
+			"web": "monochange.toml metadata does not change web code at lenient."
+		},
+		"balanced": {
+			"lint": "lint has always = true (Rule 2)."
+		},
+		"strict": {
+			"lint": "lint has always = true (Rule 2)."
+		},
+		"pedantic": {
+			"lint": "lint has always = true (Rule 2)."
+		}
+	}
+}

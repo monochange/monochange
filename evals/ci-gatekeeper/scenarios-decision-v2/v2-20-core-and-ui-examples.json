@@ -1,0 +1,106 @@
+{
+	"id": "v2-20-core-and-ui-examples",
+	"title": "Example binaries only in core and ui",
+	"stratum": "tests-benches-examples",
+	"category": "examples-only",
+	"prTitle": "docs(examples): improve output in core smoke and ui gallery examples",
+	"prBody": "Updates example binaries crates/core/examples/smoke.rs and crates/ui/examples/gallery.rs.",
+	"changedFiles": [
+		"crates/core/examples/smoke.rs",
+		"crates/ui/examples/gallery.rs"
+	],
+	"diffSnippets": [
+		{
+			"file": "crates/core/examples/smoke.rs",
+			"diff": "@@ -1,3 +1,3 @@\n fn main() {\n-\tprintln!(\"{}\", core::version_tag());\n+\tprintln!(\"core={}\", core::version_tag());\n }"
+		},
+		{
+			"file": "crates/ui/examples/gallery.rs",
+			"diff": "@@ -1,3 +1,3 @@\n fn main() {\n-\tprintln!(\"{}\", ui::theme::ACCENT_HEX);\n+\tprintln!(\"accent={}\", ui::theme::ACCENT_HEX);\n }"
+		}
+	],
+	"notes": "Example binaries in core and ui are never compiled by downstream crates; unit compiles workspace examples and security owns core at strict rigor.",
+	"expectations": {
+		"lenient": {
+			"lint": "must-run",
+			"unit": "either",
+			"ios": "must-skip",
+			"android": "must-skip",
+			"desktop": "must-skip",
+			"docs-site": "must-skip",
+			"cli-telemetry": "must-skip",
+			"web": "must-skip",
+			"security": "must-run"
+		},
+		"balanced": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "must-skip",
+			"android": "must-skip",
+			"desktop": "must-skip",
+			"docs-site": "must-skip",
+			"cli-telemetry": "must-skip",
+			"web": "must-skip",
+			"security": "must-run"
+		},
+		"strict": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "either",
+			"android": "either",
+			"desktop": "either",
+			"docs-site": "must-skip",
+			"cli-telemetry": "either",
+			"web": "must-skip",
+			"security": "must-run"
+		},
+		"pedantic": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "either",
+			"android": "either",
+			"desktop": "either",
+			"docs-site": "must-skip",
+			"cli-telemetry": "either",
+			"web": "must-skip",
+			"security": "must-run"
+		}
+	},
+	"rationales": {
+		"lenient": {
+			"lint": "lint has always = true (Rule 2).",
+			"ios": "Downstream crate ios_host does not compile core or ui example binaries.",
+			"android": "Downstream crate android_host does not compile core or ui example binaries.",
+			"desktop": "Downstream crate desktop_host does not compile core or ui example binaries.",
+			"docs-site": "Rust example binaries do not affect docs/**.",
+			"cli-telemetry": "Downstream crate cli does not compile core examples and does not activate ui.",
+			"web": "Rust example binaries do not affect packages/web.",
+			"security": "security owns core with default = run and rigor = strict, so graph run on core cannot be vetoed."
+		},
+		"balanced": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "Workspace unit/test builds compile example targets across core and ui.",
+			"ios": "Downstream crate ios_host does not compile core or ui example binaries.",
+			"android": "Downstream crate android_host does not compile core or ui example binaries.",
+			"desktop": "Downstream crate desktop_host does not compile core or ui example binaries.",
+			"docs-site": "Rust example binaries do not affect docs/**.",
+			"cli-telemetry": "Downstream crate cli does not compile core examples and does not activate ui.",
+			"web": "Rust example binaries do not affect packages/web.",
+			"security": "security owns core with default = run and rigor = strict, so graph run on core cannot be vetoed."
+		},
+		"strict": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "Workspace unit/test builds compile example targets across core and ui.",
+			"docs-site": "Rust example binaries do not affect docs/**.",
+			"web": "Rust example binaries do not affect packages/web.",
+			"security": "security owns core with default = run and rigor = strict, so graph run on core cannot be vetoed."
+		},
+		"pedantic": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "Workspace unit/test builds compile example targets across core and ui.",
+			"docs-site": "Rust example binaries do not affect docs/**.",
+			"web": "Rust example binaries do not affect packages/web.",
+			"security": "security owns core with default = run and rigor = strict, so graph run on core cannot be vetoed."
+		}
+	}
+}

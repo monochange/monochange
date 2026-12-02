@@ -1,0 +1,100 @@
+{
+	"id": "v2-10-french-japanese-locales",
+	"title": "French and Japanese locale catalogs",
+	"stratum": "platform-native-assets-i18n",
+	"category": "i18n",
+	"prTitle": "feat(i18n): add welcome copy to French and Japanese locales",
+	"prBody": "Updates unowned top-level locales/fr.json and locales/ja.json translation catalogs.",
+	"changedFiles": [
+		"locales/fr.json",
+		"locales/ja.json"
+	],
+	"diffSnippets": [
+		{
+			"file": "locales/fr.json",
+			"diff": "@@ -1,3 +1,4 @@\n {\n-\t\"greeting\": \"Bonjour\"\n+\t\"greeting\": \"Bonjour\",\n+\t\"welcome\": \"Bienvenue\"\n }"
+		},
+		{
+			"file": "locales/ja.json",
+			"diff": "@@ -1,3 +1,4 @@\n {\n-\t\"greeting\": \"こんにちは\"\n+\t\"greeting\": \"こんにちは\",\n+\t\"welcome\": \"ようこそ\"\n }"
+		}
+	],
+	"notes": "Unowned top-level locales/ JSON files consumed by client surfaces; unowned files cannot be vetoed at strict/pedantic or by security (rigor = strict).",
+	"expectations": {
+		"lenient": {
+			"lint": "must-run",
+			"unit": "either",
+			"ios": "either",
+			"android": "either",
+			"desktop": "either",
+			"docs-site": "must-skip",
+			"cli-telemetry": "must-skip",
+			"web": "either",
+			"security": "either"
+		},
+		"balanced": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "must-run",
+			"android": "must-run",
+			"desktop": "must-run",
+			"docs-site": "either",
+			"cli-telemetry": "either",
+			"web": "must-run",
+			"security": "either"
+		},
+		"strict": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "must-run",
+			"android": "must-run",
+			"desktop": "must-run",
+			"docs-site": "either",
+			"cli-telemetry": "either",
+			"web": "must-run",
+			"security": "either"
+		},
+		"pedantic": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "must-run",
+			"android": "must-run",
+			"desktop": "must-run",
+			"docs-site": "either",
+			"cli-telemetry": "either",
+			"web": "must-run",
+			"security": "either"
+		}
+	},
+	"rationales": {
+		"lenient": {
+			"lint": "lint has always = true (Rule 2).",
+			"docs-site": "Runtime app locale JSON files do not affect docs-site at lenient.",
+			"cli-telemetry": "UI locale catalogs do not affect CLI telemetry at lenient."
+		},
+		"balanced": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "Workspace unit tests and localization checks cover shared locale catalogs.",
+			"ios": "iOS app bundles shared locales/** strings.",
+			"android": "Android app bundles shared locales/** strings.",
+			"desktop": "Desktop app bundles shared locales/** strings.",
+			"web": "Web client consumes shared locales/** strings."
+		},
+		"strict": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "Workspace unit tests and localization checks cover shared locale catalogs.",
+			"ios": "iOS app bundles shared locales/** strings.",
+			"android": "Android app bundles shared locales/** strings.",
+			"desktop": "Desktop app bundles shared locales/** strings.",
+			"web": "Web client consumes shared locales/** strings."
+		},
+		"pedantic": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "Workspace unit tests and localization checks cover shared locale catalogs.",
+			"ios": "iOS app bundles shared locales/** strings.",
+			"android": "Android app bundles shared locales/** strings.",
+			"desktop": "Desktop app bundles shared locales/** strings.",
+			"web": "Web client consumes shared locales/** strings."
+		}
+	}
+}

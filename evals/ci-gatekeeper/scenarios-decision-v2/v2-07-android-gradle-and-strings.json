@@ -1,0 +1,115 @@
+{
+	"id": "v2-07-android-gradle-and-strings",
+	"title": "Android Gradle build and XML string resources",
+	"stratum": "platform-native-assets-i18n",
+	"category": "platform-android",
+	"prTitle": "chore(android): update Gradle plugin block and app_name string",
+	"prBody": "Modifies android/build.gradle.kts and android/res/values/strings.xml for Android packaging.",
+	"changedFiles": [
+		"android/build.gradle.kts",
+		"android/res/values/strings.xml"
+	],
+	"diffSnippets": [
+		{
+			"file": "android/build.gradle.kts",
+			"diff": "@@ -1 +1,2 @@\n plugins { id(\"com.android.application\") }\n+// targetSdk 35"
+		},
+		{
+			"file": "android/res/values/strings.xml",
+			"diff": "@@ -1 +1 @@\n-<resources><string name=\"app_name\">Example</string></resources>\n+<resources><string name=\"app_name\">Example App</string></resources>"
+		}
+	],
+	"notes": "Files are exclusively under android/**, claimed by android.paths.",
+	"expectations": {
+		"lenient": {
+			"lint": "must-run",
+			"unit": "must-skip",
+			"ios": "must-skip",
+			"android": "must-run",
+			"desktop": "must-skip",
+			"docs-site": "must-skip",
+			"cli-telemetry": "must-skip",
+			"web": "must-skip",
+			"security": "must-skip"
+		},
+		"balanced": {
+			"lint": "must-run",
+			"unit": "must-skip",
+			"ios": "must-skip",
+			"android": "must-run",
+			"desktop": "must-skip",
+			"docs-site": "must-skip",
+			"cli-telemetry": "must-skip",
+			"web": "must-skip",
+			"security": "must-skip"
+		},
+		"strict": {
+			"lint": "must-run",
+			"unit": "must-skip",
+			"ios": "must-skip",
+			"android": "must-run",
+			"desktop": "must-skip",
+			"docs-site": "must-skip",
+			"cli-telemetry": "must-skip",
+			"web": "must-skip",
+			"security": "must-skip"
+		},
+		"pedantic": {
+			"lint": "must-run",
+			"unit": "must-skip",
+			"ios": "must-skip",
+			"android": "must-run",
+			"desktop": "must-skip",
+			"docs-site": "must-skip",
+			"cli-telemetry": "must-skip",
+			"web": "must-skip",
+			"security": "must-skip"
+		}
+	},
+	"rationales": {
+		"lenient": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "android/** native build files are outside workspace packages.",
+			"ios": "android/** files do not affect ios.",
+			"android": "android explicitly claims android/** via paths.",
+			"desktop": "android/** files do not affect desktop.",
+			"docs-site": "android/** files do not affect docs-site.",
+			"cli-telemetry": "android/** files do not affect cli-telemetry.",
+			"web": "android/** files do not affect web.",
+			"security": "android/** files do not affect core or telemetry."
+		},
+		"balanced": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "android/** native build files are outside workspace packages.",
+			"ios": "android/** files do not affect ios.",
+			"android": "android explicitly claims android/** via paths.",
+			"desktop": "android/** files do not affect desktop.",
+			"docs-site": "android/** files do not affect docs-site.",
+			"cli-telemetry": "android/** files do not affect cli-telemetry.",
+			"web": "android/** files do not affect web.",
+			"security": "android/** files do not affect core or telemetry."
+		},
+		"strict": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "android/** native build files are outside workspace packages.",
+			"ios": "android/** files do not affect ios.",
+			"android": "android explicitly claims android/** via paths.",
+			"desktop": "android/** files do not affect desktop.",
+			"docs-site": "android/** files do not affect docs-site.",
+			"cli-telemetry": "android/** files do not affect cli-telemetry.",
+			"web": "android/** files do not affect web.",
+			"security": "android/** files do not affect core or telemetry."
+		},
+		"pedantic": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "android/** native build files are outside workspace packages.",
+			"ios": "android/** files do not affect ios.",
+			"android": "android explicitly claims android/** via paths.",
+			"desktop": "android/** files do not affect desktop.",
+			"docs-site": "android/** files do not affect docs-site.",
+			"cli-telemetry": "android/** files do not affect cli-telemetry.",
+			"web": "android/** files do not affect web.",
+			"security": "android/** files do not affect core or telemetry."
+		}
+	}
+}

@@ -1,0 +1,286 @@
+{
+	"version": 2,
+	"seed": "monochange-ci-decision-v2-split-2026-12-02",
+	"counts": {
+		"total": 40,
+		"tune": 20,
+		"holdout": 20
+	},
+	"strata": {
+		"docs-markdown-changesets": {
+			"tune": 2,
+			"holdout": 3
+		},
+		"platform-native-assets-i18n": {
+			"tune": 2,
+			"holdout": 3
+		},
+		"shared-crate-cfg-build": {
+			"tune": 2,
+			"holdout": 3
+		},
+		"tests-benches-examples": {
+			"tune": 3,
+			"holdout": 2
+		},
+		"manifests-features-deps": {
+			"tune": 2,
+			"holdout": 3
+		},
+		"unowned-root-configs": {
+			"tune": 3,
+			"holdout": 2
+		},
+		"renames-deletes-mixed": {
+			"tune": 3,
+			"holdout": 2
+		},
+		"deterministic-rule-1": {
+			"tune": 3,
+			"holdout": 2
+		}
+	},
+	"manifestSha256": "729b2559ea6c90d1af2385eb31973ae68abce8e3b50515019d091d72e88bb2d2",
+	"scenarios": {
+		"v2-01-contributing-guide": {
+			"file": "v2-01-contributing-guide.json",
+			"stratum": "docs-markdown-changesets",
+			"split": "holdout",
+			"sha256": "9ea51a86a592afe308ba5819a97e4388736525d71173556320263bc5af7b8ce2"
+		},
+		"v2-02-docs-api-reference": {
+			"file": "v2-02-docs-api-reference.json",
+			"stratum": "docs-markdown-changesets",
+			"split": "holdout",
+			"sha256": "92f8d94371c3e7fb958adf63da56d2f8c7cdc7d7edffff3e889d1f957e40bb64"
+		},
+		"v2-03-crate-readme-and-changelog": {
+			"file": "v2-03-crate-readme-and-changelog.json",
+			"stratum": "docs-markdown-changesets",
+			"split": "tune",
+			"sha256": "b73c097defe724d3ca15ff992084e53460928add5230feb01e7ce007c316e1a3"
+		},
+		"v2-04-multi-changeset-release-notes": {
+			"file": "v2-04-multi-changeset-release-notes.json",
+			"stratum": "docs-markdown-changesets",
+			"split": "tune",
+			"sha256": "c496bf5b61de2b6cfe03d082bd4864e9878b0c1f42556e62bd3114e553e1e499"
+		},
+		"v2-05-web-docs-and-package-readme": {
+			"file": "v2-05-web-docs-and-package-readme.json",
+			"stratum": "docs-markdown-changesets",
+			"split": "holdout",
+			"sha256": "0f0553ad1676b98955b18ac5edfa01854d5c837ecb65ae8bc88e2abba11a8a87"
+		},
+		"v2-06-apple-plist-and-assets": {
+			"file": "v2-06-apple-plist-and-assets.json",
+			"stratum": "platform-native-assets-i18n",
+			"split": "holdout",
+			"sha256": "b5efd90815d39fff8e3db993ec00ef120f752b4388dc5f5acb593aafb7ed3442"
+		},
+		"v2-07-android-gradle-and-strings": {
+			"file": "v2-07-android-gradle-and-strings.json",
+			"stratum": "platform-native-assets-i18n",
+			"split": "holdout",
+			"sha256": "fb86ca54d8d0803898aecca6a767b29add779e95d8cbd7b06f8425bae019545f"
+		},
+		"v2-08-desktop-menus-and-icon": {
+			"file": "v2-08-desktop-menus-and-icon.json",
+			"stratum": "platform-native-assets-i18n",
+			"split": "tune",
+			"sha256": "08f3afe648452c621ce94c841f0b4dd2d7b178215f0f60ab79a7a865c7460db5"
+		},
+		"v2-09-web-css-theme-tokens": {
+			"file": "v2-09-web-css-theme-tokens.json",
+			"stratum": "platform-native-assets-i18n",
+			"split": "holdout",
+			"sha256": "01804cdaf15119665cb6fe08ba19cc5f3b6b7311906ff14c96f07271c4898e3c"
+		},
+		"v2-10-french-japanese-locales": {
+			"file": "v2-10-french-japanese-locales.json",
+			"stratum": "platform-native-assets-i18n",
+			"split": "tune",
+			"sha256": "bea62da1da5bcd65e68e5929d8dde4806a2389ccad810a67793d2df8b6edf00a"
+		},
+		"v2-11-telemetry-exporter-logic": {
+			"file": "v2-11-telemetry-exporter-logic.json",
+			"stratum": "shared-crate-cfg-build",
+			"split": "holdout",
+			"sha256": "4d38458fece950aa9758f77cd7ef9333664cd87d88f74c221a310901099d1c2b"
+		},
+		"v2-12-ui-theme-module": {
+			"file": "v2-12-ui-theme-module.json",
+			"stratum": "shared-crate-cfg-build",
+			"split": "tune",
+			"sha256": "fe3f6caaaed49ae59274b2d2c8a47c0d7c33f4d8f89d265ef6602468af3f4516"
+		},
+		"v2-13-core-platform-cfg-macos": {
+			"file": "v2-13-core-platform-cfg-macos.json",
+			"stratum": "shared-crate-cfg-build",
+			"split": "holdout",
+			"sha256": "99531990e92004fd061e6671fb171eca13da28659cffc3a09b8e8885c0eb6f89"
+		},
+		"v2-14-core-parser-doc-comments": {
+			"file": "v2-14-core-parser-doc-comments.json",
+			"stratum": "shared-crate-cfg-build",
+			"split": "holdout",
+			"sha256": "47a3c5f70ed33c0af3ccefd52ae44a40084817b3fe7f780912d62c81d388e9e3"
+		},
+		"v2-15-ui-build-script-codegen": {
+			"file": "v2-15-ui-build-script-codegen.json",
+			"stratum": "shared-crate-cfg-build",
+			"split": "tune",
+			"sha256": "04c07b919566bb2b87363934f5f65239028225d2c7e4310924183f0d922f809d"
+		},
+		"v2-16-core-integration-test": {
+			"file": "v2-16-core-integration-test.json",
+			"stratum": "tests-benches-examples",
+			"split": "holdout",
+			"sha256": "eec52f315304eace899e0622ac2c2915f779dd474bdac673dcd3033da935b090"
+		},
+		"v2-17-telemetry-export-test": {
+			"file": "v2-17-telemetry-export-test.json",
+			"stratum": "tests-benches-examples",
+			"split": "tune",
+			"sha256": "ece0657ae982cb78f3aea50e19d715d044e4e6b553e425c3625a6d6f6a387bf1"
+		},
+		"v2-18-cli-flags-test": {
+			"file": "v2-18-cli-flags-test.json",
+			"stratum": "tests-benches-examples",
+			"split": "holdout",
+			"sha256": "51fa412d86f33ab1b96506341db0980c12932399365e6089dd45951fe9c6eb3c"
+		},
+		"v2-19-web-unit-test": {
+			"file": "v2-19-web-unit-test.json",
+			"stratum": "tests-benches-examples",
+			"split": "tune",
+			"sha256": "4e7af864aae3b9bd1a20dc6c33c7364582b0d2cfe81aa86352eb3b591c9062fb"
+		},
+		"v2-20-core-and-ui-examples": {
+			"file": "v2-20-core-and-ui-examples.json",
+			"stratum": "tests-benches-examples",
+			"split": "tune",
+			"sha256": "fa848cc9587d08be967f6587afec18b5b284ddf64b457fc9ec8ec2c227e622a4"
+		},
+		"v2-21-workspace-root-cargo-toml": {
+			"file": "v2-21-workspace-root-cargo-toml.json",
+			"stratum": "manifests-features-deps",
+			"split": "holdout",
+			"sha256": "f588e594778bdb13a599d9ad4e38d923f635b64ef0640738efbb432b9dcdf519"
+		},
+		"v2-22-cli-tui-feature-manifest": {
+			"file": "v2-22-cli-tui-feature-manifest.json",
+			"stratum": "manifests-features-deps",
+			"split": "tune",
+			"sha256": "040834e622ddfa491f8de698005deec223766a3e08bbf18a11284bda8789d831"
+		},
+		"v2-23-telemetry-cargo-dep-bump": {
+			"file": "v2-23-telemetry-cargo-dep-bump.json",
+			"stratum": "manifests-features-deps",
+			"split": "tune",
+			"sha256": "9754cc2a9ad187c4a18612ae05daa800bdd1a7d8426dd3efbb9be8696e0b9688"
+		},
+		"v2-24-web-package-json-and-tsconfig": {
+			"file": "v2-24-web-package-json-and-tsconfig.json",
+			"stratum": "manifests-features-deps",
+			"split": "holdout",
+			"sha256": "9ecbd69c052bf35026863d87a181fba704a5325105477ae2630dcde169231aec"
+		},
+		"v2-25-desktop-host-cargo-manifest": {
+			"file": "v2-25-desktop-host-cargo-manifest.json",
+			"stratum": "manifests-features-deps",
+			"split": "holdout",
+			"sha256": "c04c411367d707ebca3d3433bb04c451c3cc7438f3d2f8c31b056614053fe612"
+		},
+		"v2-26-rustfmt-config": {
+			"file": "v2-26-rustfmt-config.json",
+			"stratum": "unowned-root-configs",
+			"split": "tune",
+			"sha256": "c34f4b402c3a5172a18a23ab8c0f5faa89010233116afab9af856a8096f3c494"
+		},
+		"v2-27-clippy-config": {
+			"file": "v2-27-clippy-config.json",
+			"stratum": "unowned-root-configs",
+			"split": "tune",
+			"sha256": "fe0943a81b4ea9811dda2cf0f7d793edf6042afcbf7bec8fd2e508faf3a705a3"
+		},
+		"v2-28-devenv-nix-toolchain": {
+			"file": "v2-28-devenv-nix-toolchain.json",
+			"stratum": "unowned-root-configs",
+			"split": "tune",
+			"sha256": "53f8d7aa9905d10d2cd036ded2c7d9e90a836f10eebe4f34425517b9cddd2c17"
+		},
+		"v2-29-monochange-ci-and-release-config": {
+			"file": "v2-29-monochange-ci-and-release-config.json",
+			"stratum": "unowned-root-configs",
+			"split": "holdout",
+			"sha256": "5d5c416db7e66eb669c8080da9282b11d56de5f279a634ed54529fd75b738e51"
+		},
+		"v2-30-editorconfig-and-gitignore": {
+			"file": "v2-30-editorconfig-and-gitignore.json",
+			"stratum": "unowned-root-configs",
+			"split": "holdout",
+			"sha256": "98fa2a7afcaa42a30fc0d4a4f0af534bae31c75c44e603674ac80e8101afbc9d"
+		},
+		"v2-31-ios-host-bridge-rename": {
+			"file": "v2-31-ios-host-bridge-rename.json",
+			"stratum": "renames-deletes-mixed",
+			"split": "holdout",
+			"sha256": "5444ba4ea0436d37afe5c892d0dccc6ce9763f511f7f6f01a1eeca20c88111ee"
+		},
+		"v2-32-delete-deprecated-android-helper": {
+			"file": "v2-32-delete-deprecated-android-helper.json",
+			"stratum": "renames-deletes-mixed",
+			"split": "tune",
+			"sha256": "f6055eb761c855386d31856009796f58b7bfae6d3c05351f418a16c529ff835d"
+		},
+		"v2-33-mixed-web-and-docs": {
+			"file": "v2-33-mixed-web-and-docs.json",
+			"stratum": "renames-deletes-mixed",
+			"split": "tune",
+			"sha256": "8e9daaecc978c605d0ad9eefa0dd82f35395f21b37cfe82db98d447950ac266c"
+		},
+		"v2-34-mixed-desktop-and-telemetry": {
+			"file": "v2-34-mixed-desktop-and-telemetry.json",
+			"stratum": "renames-deletes-mixed",
+			"split": "tune",
+			"sha256": "1b8ff52fda8c90fe66268777e6a1b202ac6234c5b1563c8f49c78037ff25adc5"
+		},
+		"v2-35-mixed-ui-and-web-design-sync": {
+			"file": "v2-35-mixed-ui-and-web-design-sync.json",
+			"stratum": "renames-deletes-mixed",
+			"split": "holdout",
+			"sha256": "8c3195f436ae73b1e551c8ba0340cbcb3a7f48f4dee10ef023ebef6619bf6a5f"
+		},
+		"v2-36-rust-toolchain-bump": {
+			"file": "v2-36-rust-toolchain-bump.json",
+			"stratum": "deterministic-rule-1",
+			"split": "holdout",
+			"sha256": "0121aa81ac38309ef3485c4da505cab47ae26464c8e49127c07ba1dcb952af96"
+		},
+		"v2-37-cargo-lock-with-telemetry-update": {
+			"file": "v2-37-cargo-lock-with-telemetry-update.json",
+			"stratum": "deterministic-rule-1",
+			"split": "tune",
+			"sha256": "7eb3806ed215480af24d607bc12c0ba47c9ef5b121080c575366c7ab7ab08fc7"
+		},
+		"v2-38-release-workflow-with-docs": {
+			"file": "v2-38-release-workflow-with-docs.json",
+			"stratum": "deterministic-rule-1",
+			"split": "tune",
+			"sha256": "75dd81428133ef962d493e4e2f3e8b17b56e06cc194fb2552cffca50be3ec643"
+		},
+		"v2-39-ci-workflow-with-web-change": {
+			"file": "v2-39-ci-workflow-with-web-change.json",
+			"stratum": "deterministic-rule-1",
+			"split": "holdout",
+			"sha256": "b76446584c3615ad0b24c5ad75c0ea4ef234fee688b15e9f37b9eb1521148660"
+		},
+		"v2-40-cargo-lock-toolchain-and-cli": {
+			"file": "v2-40-cargo-lock-toolchain-and-cli.json",
+			"stratum": "deterministic-rule-1",
+			"split": "tune",
+			"sha256": "ed80a86c822c43c419e997c174330e564481dcb9f1067ec2fadeaf6157480f94"
+		}
+	}
+}

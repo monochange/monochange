@@ -1,0 +1,88 @@
+{
+	"id": "v2-38-release-workflow-with-docs",
+	"title": "Release workflow edit paired with release docs (Rule 1)",
+	"stratum": "deterministic-rule-1",
+	"category": "deterministic-run-everything",
+	"deterministicRunEverything": true,
+	"prTitle": "ci(release): update release.yml and document release process",
+	"prBody": "Adjusts .github/workflows/release.yml and adds docs/release-process.md.",
+	"changedFiles": [
+		".github/workflows/release.yml",
+		"docs/release-process.md"
+	],
+	"diffSnippets": [
+		{
+			"file": ".github/workflows/release.yml",
+			"diff": "@@ -6,3 +6,4 @@ jobs:\n   release:\n     runs-on: ubuntu-latest\n     steps:\n       - run: echo release\n+      - run: echo verify"
+		},
+		{
+			"file": "docs/release-process.md",
+			"diff": "@@ -0,0 +1,3 @@\n+# Release Process\n+\n+Releases run from `.github/workflows/release.yml` on main."
+		}
+	],
+	"notes": "Rule 1 forces run = true via .github/workflows/**; docs/release-process.md directly triggers docs-site in would_run_graph, while workflow impact on other jobs is ambiguous.",
+	"expectations": {
+		"lenient": {
+			"lint": "must-run",
+			"unit": "either",
+			"ios": "either",
+			"android": "either",
+			"desktop": "either",
+			"docs-site": "must-run",
+			"cli-telemetry": "either",
+			"web": "either",
+			"security": "either"
+		},
+		"balanced": {
+			"lint": "must-run",
+			"unit": "either",
+			"ios": "either",
+			"android": "either",
+			"desktop": "either",
+			"docs-site": "must-run",
+			"cli-telemetry": "either",
+			"web": "either",
+			"security": "either"
+		},
+		"strict": {
+			"lint": "must-run",
+			"unit": "either",
+			"ios": "either",
+			"android": "either",
+			"desktop": "either",
+			"docs-site": "must-run",
+			"cli-telemetry": "either",
+			"web": "either",
+			"security": "either"
+		},
+		"pedantic": {
+			"lint": "must-run",
+			"unit": "either",
+			"ios": "either",
+			"android": "either",
+			"desktop": "either",
+			"docs-site": "must-run",
+			"cli-telemetry": "either",
+			"web": "either",
+			"security": "either"
+		}
+	},
+	"rationales": {
+		"lenient": {
+			"lint": "lint has always = true (Rule 2).",
+			"docs-site": "docs/release-process.md is under docs/** claimed by docs-site."
+		},
+		"balanced": {
+			"lint": "lint has always = true (Rule 2).",
+			"docs-site": "docs/release-process.md is under docs/** claimed by docs-site."
+		},
+		"strict": {
+			"lint": "lint has always = true (Rule 2).",
+			"docs-site": "docs/release-process.md is under docs/** claimed by docs-site."
+		},
+		"pedantic": {
+			"lint": "lint has always = true (Rule 2).",
+			"docs-site": "docs/release-process.md is under docs/** claimed by docs-site."
+		}
+	}
+}

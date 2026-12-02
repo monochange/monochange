@@ -1,0 +1,110 @@
+{
+	"id": "v2-19-web-unit-test",
+	"title": "Test-only change in non-Cargo web package",
+	"stratum": "tests-benches-examples",
+	"category": "tests-only",
+	"prTitle": "test(web): add non-empty check in index.test.ts",
+	"prBody": "Adds an assertion to packages/web/src/index.test.ts.",
+	"changedFiles": [
+		"packages/web/src/index.test.ts"
+	],
+	"diffSnippets": [
+		{
+			"file": "packages/web/src/index.test.ts",
+			"diff": "@@ -1,2 +1,3 @@\n import { APP_TITLE } from \"./index.ts\";\n if (!APP_TITLE) throw new Error(\"missing title\");\n+if (!APP_TITLE.includes(\"Web\")) throw new Error(\"unexpected title\");"
+		}
+	],
+	"notes": "Test-only edit inside non-Cargo package web; affects web and unit (*), and no Rust-only jobs.",
+	"expectations": {
+		"lenient": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "must-skip",
+			"android": "must-skip",
+			"desktop": "must-skip",
+			"docs-site": "must-skip",
+			"cli-telemetry": "must-skip",
+			"web": "must-run",
+			"security": "must-skip"
+		},
+		"balanced": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "must-skip",
+			"android": "must-skip",
+			"desktop": "must-skip",
+			"docs-site": "must-skip",
+			"cli-telemetry": "must-skip",
+			"web": "must-run",
+			"security": "must-skip"
+		},
+		"strict": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "must-skip",
+			"android": "must-skip",
+			"desktop": "must-skip",
+			"docs-site": "must-skip",
+			"cli-telemetry": "must-skip",
+			"web": "must-run",
+			"security": "must-skip"
+		},
+		"pedantic": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "must-skip",
+			"android": "must-skip",
+			"desktop": "must-skip",
+			"docs-site": "must-skip",
+			"cli-telemetry": "must-skip",
+			"web": "must-run",
+			"security": "must-skip"
+		}
+	},
+	"rationales": {
+		"lenient": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "unit covers packages = [\"*\"] including web tests.",
+			"ios": "packages/web tests do not affect ios.",
+			"android": "packages/web tests do not affect android.",
+			"desktop": "packages/web tests do not affect desktop.",
+			"docs-site": "packages/web tests do not affect docs/**.",
+			"cli-telemetry": "packages/web tests do not affect cli-telemetry.",
+			"web": "packages/web/src/index.test.ts is a test file owned directly by web.",
+			"security": "packages/web tests do not affect core or telemetry."
+		},
+		"balanced": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "unit covers packages = [\"*\"] including web tests.",
+			"ios": "packages/web tests do not affect ios.",
+			"android": "packages/web tests do not affect android.",
+			"desktop": "packages/web tests do not affect desktop.",
+			"docs-site": "packages/web tests do not affect docs/**.",
+			"cli-telemetry": "packages/web tests do not affect cli-telemetry.",
+			"web": "packages/web/src/index.test.ts is a test file owned directly by web.",
+			"security": "packages/web tests do not affect core or telemetry."
+		},
+		"strict": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "unit covers packages = [\"*\"] including web tests.",
+			"ios": "packages/web tests do not affect ios.",
+			"android": "packages/web tests do not affect android.",
+			"desktop": "packages/web tests do not affect desktop.",
+			"docs-site": "packages/web tests do not affect docs/**.",
+			"cli-telemetry": "packages/web tests do not affect cli-telemetry.",
+			"web": "packages/web/src/index.test.ts is a test file owned directly by web.",
+			"security": "packages/web tests do not affect core or telemetry."
+		},
+		"pedantic": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "unit covers packages = [\"*\"] including web tests.",
+			"ios": "packages/web tests do not affect ios.",
+			"android": "packages/web tests do not affect android.",
+			"desktop": "packages/web tests do not affect desktop.",
+			"docs-site": "packages/web tests do not affect docs/**.",
+			"cli-telemetry": "packages/web tests do not affect cli-telemetry.",
+			"web": "packages/web/src/index.test.ts is a test file owned directly by web.",
+			"security": "packages/web tests do not affect core or telemetry."
+		}
+	}
+}

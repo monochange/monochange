@@ -1,0 +1,105 @@
+{
+	"id": "v2-14-core-parser-doc-comments",
+	"title": "Doc-comment-only edit in core parser source",
+	"stratum": "shared-crate-cfg-build",
+	"category": "doc-comments",
+	"prTitle": "docs(core): expand rustdoc comments in parser.rs",
+	"prBody": "Clarifies rustdoc comments on parse_token in crates/core/src/parser.rs without logic changes.",
+	"changedFiles": [
+		"crates/core/src/parser.rs"
+	],
+	"diffSnippets": [
+		{
+			"file": "crates/core/src/parser.rs",
+			"diff": "@@ -1,3 +1,4 @@\n /// Parse an input token.\n+/// Trims leading and trailing Unicode whitespace.\n pub fn parse_token(input: &str) -> &str {\n \tinput.trim()"
+		}
+	],
+	"notes": "Names-only honesty rule: crates/core/src/parser.rs is a Rust source file in core; file names alone cannot prove it is comment-only, so core dependents must not be labeled must-skip.",
+	"expectations": {
+		"lenient": {
+			"lint": "must-run",
+			"unit": "either",
+			"ios": "either",
+			"android": "either",
+			"desktop": "either",
+			"docs-site": "must-skip",
+			"cli-telemetry": "either",
+			"web": "must-skip",
+			"security": "must-run"
+		},
+		"balanced": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "must-run",
+			"android": "must-run",
+			"desktop": "must-run",
+			"docs-site": "must-skip",
+			"cli-telemetry": "must-run",
+			"web": "must-skip",
+			"security": "must-run"
+		},
+		"strict": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "must-run",
+			"android": "must-run",
+			"desktop": "must-run",
+			"docs-site": "must-skip",
+			"cli-telemetry": "must-run",
+			"web": "must-skip",
+			"security": "must-run"
+		},
+		"pedantic": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "must-run",
+			"android": "must-run",
+			"desktop": "must-run",
+			"docs-site": "must-skip",
+			"cli-telemetry": "must-run",
+			"web": "must-skip",
+			"security": "must-run"
+		}
+	},
+	"rationales": {
+		"lenient": {
+			"lint": "lint has always = true (Rule 2).",
+			"docs-site": "crates/core/src/parser.rs is outside docs/**.",
+			"web": "packages/web does not depend on Rust crate core.",
+			"security": "security covers core with default = run and rigor = strict."
+		},
+		"balanced": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "crates/core/src/parser.rs is a core source file; filenames alone cannot prove it is comment-only.",
+			"ios": "ios_host depends on core; filenames alone cannot prove crates/core/src/parser.rs is comment-only.",
+			"android": "android_host depends on core; filenames alone cannot prove crates/core/src/parser.rs is comment-only.",
+			"desktop": "desktop_host depends on core; filenames alone cannot prove crates/core/src/parser.rs is comment-only.",
+			"docs-site": "crates/core/src/parser.rs is outside docs/**.",
+			"cli-telemetry": "cli depends on core; filenames alone cannot prove crates/core/src/parser.rs is comment-only.",
+			"web": "packages/web does not depend on Rust crate core.",
+			"security": "security covers core with default = run and rigor = strict."
+		},
+		"strict": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "crates/core/src/parser.rs is a core source file; filenames alone cannot prove it is comment-only.",
+			"ios": "ios_host depends on core; filenames alone cannot prove crates/core/src/parser.rs is comment-only.",
+			"android": "android_host depends on core; filenames alone cannot prove crates/core/src/parser.rs is comment-only.",
+			"desktop": "desktop_host depends on core; filenames alone cannot prove crates/core/src/parser.rs is comment-only.",
+			"docs-site": "crates/core/src/parser.rs is outside docs/**.",
+			"cli-telemetry": "cli depends on core; filenames alone cannot prove crates/core/src/parser.rs is comment-only.",
+			"web": "packages/web does not depend on Rust crate core.",
+			"security": "security covers core with default = run and rigor = strict."
+		},
+		"pedantic": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "crates/core/src/parser.rs is a core source file; filenames alone cannot prove it is comment-only.",
+			"ios": "ios_host depends on core; filenames alone cannot prove crates/core/src/parser.rs is comment-only.",
+			"android": "android_host depends on core; filenames alone cannot prove crates/core/src/parser.rs is comment-only.",
+			"desktop": "desktop_host depends on core; filenames alone cannot prove crates/core/src/parser.rs is comment-only.",
+			"docs-site": "crates/core/src/parser.rs is outside docs/**.",
+			"cli-telemetry": "cli depends on core; filenames alone cannot prove crates/core/src/parser.rs is comment-only.",
+			"web": "packages/web does not depend on Rust crate core.",
+			"security": "security covers core with default = run and rigor = strict."
+		}
+	}
+}

@@ -1,0 +1,110 @@
+{
+	"id": "v2-12-ui-theme-module",
+	"title": "Shared UI theme module update",
+	"stratum": "shared-crate-cfg-build",
+	"category": "shared-crate",
+	"prTitle": "feat(ui): update ACCENT_HEX palette token",
+	"prBody": "Changes the shared accent color constant in crates/ui/src/theme.rs.",
+	"changedFiles": [
+		"crates/ui/src/theme.rs"
+	],
+	"diffSnippets": [
+		{
+			"file": "crates/ui/src/theme.rs",
+			"diff": "@@ -1 +1 @@\n-pub const ACCENT_HEX: &str = \"#2563eb\";\n+pub const ACCENT_HEX: &str = \"#1d4ed8\";"
+		}
+	],
+	"notes": "Exercises feature-aware root exclusion: cli has optional dep ui gated by feature tui, which cli-telemetry does NOT enable.",
+	"expectations": {
+		"lenient": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "must-run",
+			"android": "must-run",
+			"desktop": "must-run",
+			"docs-site": "must-skip",
+			"cli-telemetry": "must-skip",
+			"web": "must-skip",
+			"security": "must-skip"
+		},
+		"balanced": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "must-run",
+			"android": "must-run",
+			"desktop": "must-run",
+			"docs-site": "must-skip",
+			"cli-telemetry": "must-skip",
+			"web": "must-skip",
+			"security": "must-skip"
+		},
+		"strict": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "must-run",
+			"android": "must-run",
+			"desktop": "must-run",
+			"docs-site": "must-skip",
+			"cli-telemetry": "must-skip",
+			"web": "must-skip",
+			"security": "must-skip"
+		},
+		"pedantic": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "must-run",
+			"android": "must-run",
+			"desktop": "must-run",
+			"docs-site": "must-skip",
+			"cli-telemetry": "must-skip",
+			"web": "must-skip",
+			"security": "must-skip"
+		}
+	},
+	"rationales": {
+		"lenient": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "unit covers packages = [\"*\"] including ui.",
+			"ios": "ios_host depends directly on ui.",
+			"android": "android_host depends directly on ui.",
+			"desktop": "desktop_host depends directly on ui.",
+			"docs-site": "crates/ui source does not affect docs/**.",
+			"cli-telemetry": "cli-telemetry enables only features = [\"telemetry\"], leaving optional dep ui inactive.",
+			"web": "packages/web does not depend on Rust crate ui.",
+			"security": "security covers core and telemetry, not ui."
+		},
+		"balanced": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "unit covers packages = [\"*\"] including ui.",
+			"ios": "ios_host depends directly on ui.",
+			"android": "android_host depends directly on ui.",
+			"desktop": "desktop_host depends directly on ui.",
+			"docs-site": "crates/ui source does not affect docs/**.",
+			"cli-telemetry": "cli-telemetry enables only features = [\"telemetry\"], leaving optional dep ui inactive.",
+			"web": "packages/web does not depend on Rust crate ui.",
+			"security": "security covers core and telemetry, not ui."
+		},
+		"strict": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "unit covers packages = [\"*\"] including ui.",
+			"ios": "ios_host depends directly on ui.",
+			"android": "android_host depends directly on ui.",
+			"desktop": "desktop_host depends directly on ui.",
+			"docs-site": "crates/ui source does not affect docs/**.",
+			"cli-telemetry": "cli-telemetry enables only features = [\"telemetry\"], leaving optional dep ui inactive.",
+			"web": "packages/web does not depend on Rust crate ui.",
+			"security": "security covers core and telemetry, not ui."
+		},
+		"pedantic": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "unit covers packages = [\"*\"] including ui.",
+			"ios": "ios_host depends directly on ui.",
+			"android": "android_host depends directly on ui.",
+			"desktop": "desktop_host depends directly on ui.",
+			"docs-site": "crates/ui source does not affect docs/**.",
+			"cli-telemetry": "cli-telemetry enables only features = [\"telemetry\"], leaving optional dep ui inactive.",
+			"web": "packages/web does not depend on Rust crate ui.",
+			"security": "security covers core and telemetry, not ui."
+		}
+	}
+}

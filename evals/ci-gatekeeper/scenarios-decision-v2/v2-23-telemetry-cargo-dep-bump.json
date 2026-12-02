@@ -1,0 +1,110 @@
+{
+	"id": "v2-23-telemetry-cargo-dep-bump",
+	"title": "Telemetry crate Cargo.toml manifest change",
+	"stratum": "manifests-features-deps",
+	"category": "cargo-manifest",
+	"prTitle": "chore(telemetry): set rust-version and package metadata in Cargo.toml",
+	"prBody": "Updates crates/telemetry/Cargo.toml manifest configuration.",
+	"changedFiles": [
+		"crates/telemetry/Cargo.toml"
+	],
+	"diffSnippets": [
+		{
+			"file": "crates/telemetry/Cargo.toml",
+			"diff": "@@ -2,4 +2,5 @@\n name = \"telemetry\"\n version = \"0.1.0\"\n edition = \"2021\"\n+rust-version = \"1.86\""
+		}
+	],
+	"notes": "Manifest of telemetry affects unit, cli-telemetry (activated optional feature), and security (explicit root), and nothing else.",
+	"expectations": {
+		"lenient": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "must-skip",
+			"android": "must-skip",
+			"desktop": "must-skip",
+			"docs-site": "must-skip",
+			"cli-telemetry": "must-run",
+			"web": "must-skip",
+			"security": "must-run"
+		},
+		"balanced": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "must-skip",
+			"android": "must-skip",
+			"desktop": "must-skip",
+			"docs-site": "must-skip",
+			"cli-telemetry": "must-run",
+			"web": "must-skip",
+			"security": "must-run"
+		},
+		"strict": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "must-skip",
+			"android": "must-skip",
+			"desktop": "must-skip",
+			"docs-site": "must-skip",
+			"cli-telemetry": "must-run",
+			"web": "must-skip",
+			"security": "must-run"
+		},
+		"pedantic": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "must-skip",
+			"android": "must-skip",
+			"desktop": "must-skip",
+			"docs-site": "must-skip",
+			"cli-telemetry": "must-run",
+			"web": "must-skip",
+			"security": "must-run"
+		}
+	},
+	"rationales": {
+		"lenient": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "unit covers packages = [\"*\"] including telemetry.",
+			"ios": "ios_host does not depend on telemetry.",
+			"android": "android_host does not depend on telemetry.",
+			"desktop": "desktop_host does not depend on telemetry.",
+			"docs-site": "crates/telemetry/Cargo.toml does not affect docs/**.",
+			"cli-telemetry": "cli-telemetry activates optional dependency telemetry.",
+			"web": "packages/web does not depend on telemetry.",
+			"security": "security explicitly covers telemetry at strict rigor."
+		},
+		"balanced": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "unit covers packages = [\"*\"] including telemetry.",
+			"ios": "ios_host does not depend on telemetry.",
+			"android": "android_host does not depend on telemetry.",
+			"desktop": "desktop_host does not depend on telemetry.",
+			"docs-site": "crates/telemetry/Cargo.toml does not affect docs/**.",
+			"cli-telemetry": "cli-telemetry activates optional dependency telemetry.",
+			"web": "packages/web does not depend on telemetry.",
+			"security": "security explicitly covers telemetry at strict rigor."
+		},
+		"strict": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "unit covers packages = [\"*\"] including telemetry.",
+			"ios": "ios_host does not depend on telemetry.",
+			"android": "android_host does not depend on telemetry.",
+			"desktop": "desktop_host does not depend on telemetry.",
+			"docs-site": "crates/telemetry/Cargo.toml does not affect docs/**.",
+			"cli-telemetry": "cli-telemetry activates optional dependency telemetry.",
+			"web": "packages/web does not depend on telemetry.",
+			"security": "security explicitly covers telemetry at strict rigor."
+		},
+		"pedantic": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "unit covers packages = [\"*\"] including telemetry.",
+			"ios": "ios_host does not depend on telemetry.",
+			"android": "android_host does not depend on telemetry.",
+			"desktop": "desktop_host does not depend on telemetry.",
+			"docs-site": "crates/telemetry/Cargo.toml does not affect docs/**.",
+			"cli-telemetry": "cli-telemetry activates optional dependency telemetry.",
+			"web": "packages/web does not depend on telemetry.",
+			"security": "security explicitly covers telemetry at strict rigor."
+		}
+	}
+}

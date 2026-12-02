@@ -1,0 +1,102 @@
+{
+	"id": "v2-21-workspace-root-cargo-toml",
+	"title": "Workspace root Cargo.toml settings update",
+	"stratum": "manifests-features-deps",
+	"category": "cargo-workspace-manifest",
+	"prTitle": "chore(cargo): add workspace package edition defaults to root Cargo.toml",
+	"prBody": "Updates workspace-level settings in root Cargo.toml affecting all Cargo members.",
+	"changedFiles": [
+		"Cargo.toml"
+	],
+	"diffSnippets": [
+		{
+			"file": "Cargo.toml",
+			"diff": "@@ -9,3 +9,6 @@ members = [\n \t\"crates/cli\",\n ]\n resolver = \"2\"\n+\n+[workspace.lints.rust]\n+unsafe_code = \"forbid\""
+		}
+	],
+	"notes": "Root Cargo.toml is an unowned workspace manifest affecting every Cargo build; non-Cargo jobs (docs-site, web) are unaffected at L/B and cannot be vetoed as unowned at S/P.",
+	"expectations": {
+		"lenient": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "either",
+			"android": "either",
+			"desktop": "either",
+			"docs-site": "must-skip",
+			"cli-telemetry": "either",
+			"web": "must-skip",
+			"security": "must-run"
+		},
+		"balanced": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "must-run",
+			"android": "must-run",
+			"desktop": "must-run",
+			"docs-site": "must-skip",
+			"cli-telemetry": "must-run",
+			"web": "must-skip",
+			"security": "must-run"
+		},
+		"strict": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "must-run",
+			"android": "must-run",
+			"desktop": "must-run",
+			"docs-site": "either",
+			"cli-telemetry": "must-run",
+			"web": "either",
+			"security": "must-run"
+		},
+		"pedantic": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "must-run",
+			"android": "must-run",
+			"desktop": "must-run",
+			"docs-site": "either",
+			"cli-telemetry": "must-run",
+			"web": "either",
+			"security": "must-run"
+		}
+	},
+	"rationales": {
+		"lenient": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "Root Cargo.toml governs every Cargo member built by unit.",
+			"docs-site": "Root Cargo.toml does not affect docs-site at L/B; unowned root manifest cannot be vetoed at S/P.",
+			"web": "Root Cargo.toml does not affect npm package web at L/B; unowned root manifest cannot be vetoed at S/P.",
+			"security": "security builds Rust crates core and telemetry and runs at strict rigor."
+		},
+		"balanced": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "Root Cargo.toml governs every Cargo member built by unit.",
+			"ios": "ios_host is a member of the Cargo workspace defined by root Cargo.toml.",
+			"android": "android_host is a member of the Cargo workspace defined by root Cargo.toml.",
+			"desktop": "desktop_host is a member of the Cargo workspace defined by root Cargo.toml.",
+			"docs-site": "Root Cargo.toml does not affect docs-site at L/B; unowned root manifest cannot be vetoed at S/P.",
+			"cli-telemetry": "cli is a member of the Cargo workspace defined by root Cargo.toml.",
+			"web": "Root Cargo.toml does not affect npm package web at L/B; unowned root manifest cannot be vetoed at S/P.",
+			"security": "security builds Rust crates core and telemetry and runs at strict rigor."
+		},
+		"strict": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "Root Cargo.toml governs every Cargo member built by unit.",
+			"ios": "ios_host is a member of the Cargo workspace defined by root Cargo.toml.",
+			"android": "android_host is a member of the Cargo workspace defined by root Cargo.toml.",
+			"desktop": "desktop_host is a member of the Cargo workspace defined by root Cargo.toml.",
+			"cli-telemetry": "cli is a member of the Cargo workspace defined by root Cargo.toml.",
+			"security": "security builds Rust crates core and telemetry and runs at strict rigor."
+		},
+		"pedantic": {
+			"lint": "lint has always = true (Rule 2).",
+			"unit": "Root Cargo.toml governs every Cargo member built by unit.",
+			"ios": "ios_host is a member of the Cargo workspace defined by root Cargo.toml.",
+			"android": "android_host is a member of the Cargo workspace defined by root Cargo.toml.",
+			"desktop": "desktop_host is a member of the Cargo workspace defined by root Cargo.toml.",
+			"cli-telemetry": "cli is a member of the Cargo workspace defined by root Cargo.toml.",
+			"security": "security builds Rust crates core and telemetry and runs at strict rigor."
+		}
+	}
+}
