@@ -132,15 +132,38 @@ export function canonicalizeSystemOneRequest(body: V2SystemOneRequestBody): stri
 	});
 }
 
-function parseAnswersFromUpstream(rawText: string): {
+function parseAnswersFromUpstream(
+	rawText: string,
+	askedJobIds: ReadonlySet<string>,
+): {
 	answers: Record<string, V2SystemOneAnswer>;
 	effectiveCostUsd: number | null;
 } {
 	const parsed = JSON.parse(rawText) as {
-		answers?: Record<string, V2SystemOneAnswer>;
+		answers?: Record<string, unknown>;
 		usage?: SystemOneUsage;
 	};
-	const answers = parsed.answers && typeof parsed.answers === "object" ? parsed.answers : {};
+	const rawAnswers =
+		parsed.answers && typeof parsed.answers === "object" && !Array.isArray(parsed.answers)
+			? parsed.answers
+			: {};
+	const answers: Record<string, V2SystemOneAnswer> = {};
+	for (const jobId of askedJobIds) {
+		const candidate = rawAnswers[jobId];
+		if (!candidate || typeof candidate !== "object" || Array.isArray(candidate)) {
+			continue;
+		}
+		const record = candidate as { type?: unknown; noul?: unknown };
+		if (
+			record.type === "noul" &&
+			typeof record.noul === "number" &&
+			Number.isFinite(record.noul) &&
+			record.noul >= 0 &&
+			record.noul <= 1
+		) {
+			answers[jobId] = { type: "noul", noul: record.noul };
+		}
+	}
 	const effectiveCostUsd = extractEffectiveCostUsd(parsed.usage);
 	return { answers, effectiveCostUsd };
 }
@@ -329,50 +352,23 @@ export async function startRecordingProxy(
 			const latencyMs = Math.round(performance.now() - startedAt);
 			const statusCode = response.status;
 
-			// Apply status-based stops BEFORE reading the response body so a truncated body
-			// cannot turn a 4xx or 5xx into a 502 with stopReason=null.
-			if (statusCode >= 400 && statusCode < 500) {
-				fatalStatus = statusCode;
-				stopReason = `upstream returned fatal 4xx HTTP ${String(statusCode)}; stopping immediately with no retry`;
-				let upstreamText = "";
-				try {
-					upstreamText = await response.text();
-				} catch {
-					upstreamText = JSON.stringify({ error: stopReason });
-				}
-				recordEntry({
-					scenarioId: ctx.scenarioId,
-					rigor: ctx.rigor,
-					model: ctx.model,
-					requestBody,
-					requestBodySha256: bodyHash,
-					answers: {},
-					httpStatus: statusCode,
-					latencyMs,
-					effectiveCostUsd: null,
-					deduplicatedFromCache: false,
-				});
-				res.statusCode = statusCode;
-				res.setHeader("content-type", response.headers.get("content-type") ?? "application/json");
-				res.end(upstreamText);
-				return;
-			}
-
-			// Stop after 3 consecutive 5xx responses.
-			if (statusCode >= 500 && statusCode < 600) {
-				consecutive5xx += 1;
-				if (consecutive5xx >= V2_MAX_CONSECUTIVE_5XX) {
+			// Never forward any upstream non-2xx body to the CLI (prevents upstream auth/error
+			// bodies from leaking into `.monochange/ci-memory.json`). Apply status-based stops
+			// BEFORE touching the body so truncated bodies cannot mask 4xx/5xx stops.
+			if (statusCode < 200 || statusCode >= 300) {
+				if (statusCode >= 400 && statusCode < 500) {
 					fatalStatus = statusCode;
-					stopReason = `upstream returned ${String(consecutive5xx)} consecutive 5xx responses (latest HTTP ${String(statusCode)}); stopping immediately`;
+					stopReason = `upstream returned fatal 4xx HTTP ${String(statusCode)}; stopping immediately with no retry`;
+				} else if (statusCode >= 500 && statusCode < 600) {
+					consecutive5xx += 1;
+					if (consecutive5xx >= V2_MAX_CONSECUTIVE_5XX) {
+						fatalStatus = statusCode;
+						stopReason = `upstream returned ${String(consecutive5xx)} consecutive 5xx responses (latest HTTP ${String(statusCode)}); stopping immediately`;
+					}
 				}
-				let upstreamText = "";
-				try {
-					upstreamText = await response.text();
-				} catch {
-					upstreamText = JSON.stringify({
-						error: stopReason ?? `upstream returned HTTP ${String(statusCode)}`,
-					});
-				}
+				void response.body?.cancel().catch(() => {
+					// Best-effort cancellation of discarded non-2xx response stream.
+				});
 				recordEntry({
 					scenarioId: ctx.scenarioId,
 					rigor: ctx.rigor,
@@ -385,41 +381,38 @@ export async function startRecordingProxy(
 					effectiveCostUsd: null,
 					deduplicatedFromCache: false,
 				});
-				res.statusCode = statusCode;
-				res.setHeader("content-type", response.headers.get("content-type") ?? "application/json");
-				res.end(upstreamText);
+				sendJson(res, statusCode, { error: `upstream HTTP ${String(statusCode)}` });
 				return;
 			}
 
 			const upstreamText = await response.text();
+			consecutive5xx = 0;
 
-			let answers: Record<string, V2SystemOneAnswer> = {};
-			let effectiveCostUsd: number | null = null;
-			if (statusCode >= 200 && statusCode < 300) {
-				consecutive5xx = 0;
-				const parsed = parseAnswersFromUpstream(upstreamText);
-				answers = parsed.answers;
-				effectiveCostUsd = parsed.effectiveCostUsd;
-				if (effectiveCostUsd !== null && Number.isFinite(effectiveCostUsd)) {
-					totalEffectiveCostUsd += effectiveCostUsd;
+			const askedJobIds = new Set(Object.keys(requestBody.questions));
+			const parsed = parseAnswersFromUpstream(upstreamText, askedJobIds);
+			const answers = parsed.answers;
+			const effectiveCostUsd = parsed.effectiveCostUsd;
+			const projectedResponseText = JSON.stringify({ answers });
+
+			if (effectiveCostUsd !== null && Number.isFinite(effectiveCostUsd)) {
+				totalEffectiveCostUsd += effectiveCostUsd;
+			} else {
+				missingCostCount += 1;
+				const warning = `Warning: upstream response for (${ctx.model}, ${ctx.scenarioId}, ${ctx.rigor}) carried no cost field; --max-requests (${String(maxRequests)}) is the active spend backstop.`;
+				if (options.onMissingCostWarning) {
+					options.onMissingCostWarning(warning);
 				} else {
-					missingCostCount += 1;
-					const warning = `Warning: upstream response for (${ctx.model}, ${ctx.scenarioId}, ${ctx.rigor}) carried no cost field; --max-requests (${String(maxRequests)}) is the active spend backstop.`;
-					if (options.onMissingCostWarning) {
-						options.onMissingCostWarning(warning);
-					} else {
-						console.warn(warning);
-					}
+					console.warn(warning);
 				}
-				if (dedupe) {
-					cache.set(cacheKey, {
-						statusCode,
-						rawResponseText: upstreamText,
-						answers,
-						latencyMs,
-						effectiveCostUsd,
-					});
-				}
+			}
+			if (dedupe) {
+				cache.set(cacheKey, {
+					statusCode,
+					rawResponseText: projectedResponseText,
+					answers,
+					latencyMs,
+					effectiveCostUsd,
+				});
 			}
 
 			recordEntry({
@@ -436,8 +429,8 @@ export async function startRecordingProxy(
 			});
 
 			res.statusCode = statusCode;
-			res.setHeader("content-type", response.headers.get("content-type") ?? "application/json");
-			res.end(upstreamText);
+			res.setHeader("content-type", "application/json");
+			res.end(projectedResponseText);
 		} catch (error) {
 			const message = sanitizeLocalPaths(
 				redactSecret(

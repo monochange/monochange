@@ -14,7 +14,7 @@
 			"diff": "@@ -1,3 +1,3 @@\n fn main() {\n-\tlet _ = telemetry::exporter::flush_count(&[\"a\", \"b\"]);\n+\tlet _ = telemetry::exporter::flush_count(&[\"a\", \"b\", \"c\"]);\n }"
 		}
 	],
-	"notes": "Benchmark target inside crates/telemetry/benches/ (distinct from v1's core/benches/parse.rs); unit runs --lib --tests --examples (not --benches) so unit is either at L/B and forced must-run at S/P, security is forced must-run by strict default=run on telemetry, cli-telemetry never compiles telemetry benches, and hosts/web/docs-site do not depend on telemetry.",
+	"notes": "Benchmark target inside crates/telemetry/benches/ (distinct from v1's core/benches/parse.rs); unit runs --lib --tests --examples (not --benches) so unit is must-skip at L/B and forced must-run at S/P, security is forced must-run by strict default=run on telemetry, cli-telemetry never compiles telemetry benches, and hosts/web/docs-site do not depend on telemetry.",
 	"expectations": {
 		"lenient": {
 			"lint": "must-run",

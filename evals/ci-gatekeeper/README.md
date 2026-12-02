@@ -162,4 +162,8 @@ pnpm node evals/ci-gatekeeper/run-decision-v2.ts --evaluate-holdout /tmp/decisio
 This harness is an offline maintainer evaluation tool for selecting four threshold numbers, not an adversarial security boundary.
 
 - **What the guards prevent (accidental misuse):** picking the wrong split or stale vector, mixing `mock` and `record` artifacts, evaluating an unverified or mismatched vector against a tune recording, peeking at holdout FN/FP during capture, accidentally re-evaluating the same holdout recording path twice, ingesting partial/non-2xx/foreign/duplicate cells, mutating frozen scenario or fixture files, or triggering unintended rustup toolchain downloads.
-- **What relies on the trusted maintainer:** deleting or hand-editing local `.evaluated.json` marker files, copying a holdout recording to a new filename to bypass a path-based marker, running two holdout evaluations concurrently on the same file, or performing coordinated manual edits to both a recording's `mode` field and its paired vector's `sourceMode`.
+- **What relies on the trusted maintainer:**
+  - deleting or hand-editing local `.evaluated.json` marker files, copying a holdout recording to a new filename to bypass a path-based marker, running two holdout evaluations concurrently on the same file, or performing coordinated manual edits to both a recording's `mode` field and its paired vector's `sourceMode`;
+  - raw capture files contain per-job probabilities, so deliberately joining them to the frozen labels can score the holdout outside the CLI;
+  - local digests bind artifacts to each other and can be recomputed after deliberate edits.
+- **Fixture scope note:** the `ios` and `android` fixture jobs check only their Rust host crates (`cargo check -p ios_host` / `cargo check -p android_host`) rather than stubbing an Xcode project or Gradle wrapper, which is why native bundle assets and Gradle inputs are labeled `either`.

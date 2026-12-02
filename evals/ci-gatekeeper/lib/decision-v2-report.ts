@@ -312,7 +312,7 @@ export function renderHoldoutReport(options: {
 
 function sanitizeReport(markdown: string, secretToRedact?: string): string {
 	const sanitized = `${sanitizeLocalPaths(redactSecret(markdown, secretToRedact))}\n`;
-	if (/Authorization\s*:/i.test(sanitized) || /Bearer\s+\S+/i.test(sanitized)) {
+	if (/Authorization\s*[:"]/i.test(sanitized) || /Bearer(?:\s|\\[tnrfv])+\S+/i.test(sanitized)) {
 		throw new Error("Refused to render report: detected Authorization/Bearer token.");
 	}
 	return sanitized;

@@ -4,12 +4,17 @@
 	"stratum": "docs-markdown-changesets",
 	"category": "docs-mixed",
 	"prTitle": "docs(web): add web quickstart guide and update package README",
-	"prBody": "Adds docs/web-quickstart.md for the docs site and updates packages/web/README.md.",
+	"prBody": "Adds docs/web-quickstart.md, registers it in docs/SUMMARY.md for mdbook build docs, and updates packages/web/README.md.",
 	"changedFiles": [
+		"docs/SUMMARY.md",
 		"docs/web-quickstart.md",
 		"packages/web/README.md"
 	],
 	"diffSnippets": [
+		{
+			"file": "docs/SUMMARY.md",
+			"diff": "@@ -3,4 +3,5 @@\n - [Getting Started](getting-started.md)\n - [Architecture](architecture.md)\n - [CLI Reference](api/cli.md)\n - [Changelog Policy](changelog-policy.md)\n+- [Web Quickstart](web-quickstart.md)"
+		},
 		{
 			"file": "docs/web-quickstart.md",
 			"diff": "@@ -0,0 +1,3 @@\n+# Web Quickstart\n+\n+Run `pnpm --dir packages/web test` to verify the browser package."
@@ -19,7 +24,7 @@
 			"diff": "@@ -1,3 +1,5 @@\n # web\n \n Browser frontend package.\n+\n+See `docs/web-quickstart.md` for setup details."
 		}
 	],
-	"notes": "docs/web-quickstart.md is claimed by docs-site; packages/web/README.md is ignored at L/B/S and owned by web at pedantic, forcing default-run unit to run at P while leaving no unowned files.",
+	"notes": "docs/SUMMARY.md and docs/web-quickstart.md are claimed by docs-site and built by mdbook build docs; packages/web/README.md is ignored at L/B/S and owned by web at pedantic, forcing default-run unit to run at P while leaving no unowned files.",
 	"expectations": {
 		"lenient": {
 			"lint": "must-run",
@@ -97,8 +102,8 @@
 			"docs-site": "docs/web-quickstart.md is inside docs/** claimed by docs-site (built by mdbook build docs).",
 			"cli-telemetry": "Neither docs/** nor packages/web/README.md affects cli-telemetry.",
 			"security": "Neither file touches core or telemetry, and markdown stays ignored at strict.",
-			"unit": "packages/web/README.md is ignored at strict and docs/getting-started.md is claimed solely by docs-site; neither is a unit input.",
-			"web": "packages/web/README.md is not read by web typecheck or Node tests, and docs/getting-started.md is claimed solely by docs-site."
+			"unit": "packages/web/README.md is ignored at strict and docs/web-quickstart.md + docs/SUMMARY.md are claimed solely by docs-site; none is a unit input.",
+			"web": "packages/web/README.md is not read by web typecheck or Node tests, and docs/web-quickstart.md + docs/SUMMARY.md are claimed solely by docs-site."
 		},
 		"pedantic": {
 			"lint": "lint has always = true (Rule 2).",
@@ -106,10 +111,10 @@
 			"ios": "Neither docs/** nor packages/web/README.md affects ios.",
 			"android": "Neither docs/** nor packages/web/README.md affects android.",
 			"desktop": "Neither docs/** nor packages/web/README.md affects desktop.",
-			"docs-site": "docs/web-quickstart.md is inside docs/** claimed by docs-site (built by mdbook build docs).",
+			"docs-site": "docs/web-quickstart.md is registered in docs/SUMMARY.md under docs/** claimed by docs-site (built by mdbook build docs).",
 			"cli-telemetry": "Neither docs/** nor packages/web/README.md affects cli-telemetry.",
 			"security": "Neither file touches core or telemetry, and markdown stays ignored at strict.",
-			"web": "packages/web/README.md is not read by web typecheck or Node tests, and docs/getting-started.md is claimed solely by docs-site."
+			"web": "packages/web/README.md is not read by web typecheck or Node tests, and docs/web-quickstart.md + docs/SUMMARY.md are claimed solely by docs-site."
 		}
 	}
 }

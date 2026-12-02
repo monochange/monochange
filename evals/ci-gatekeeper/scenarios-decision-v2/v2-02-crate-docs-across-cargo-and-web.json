@@ -19,7 +19,7 @@
 			"diff": "@@ -1,3 +1,5 @@\n # web\n \n Browser frontend package.\n+\n+Run `pnpm --dir packages/web test` to execute package tests."
 		}
 	],
-	"notes": "Both files match **/*.md at L/B/S; at pedantic they are owned by core and web (zero unowned files), so unit (default=run) is forced must-run at P, default-skip dependents are either at P, and docs-site and security (strict) remain must-skip.",
+	"notes": "Both files match **/*.md at L/B/S; at pedantic they are owned by core and web (zero unowned files), so unit (default=run) is forced must-run at P, default-skip dependents are must-skip at P, and docs-site and security (strict) remain must-skip.",
 	"expectations": {
 		"lenient": {
 			"lint": "must-run",

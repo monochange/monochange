@@ -19,7 +19,7 @@
 			"diff": "@@ -1,3 +1,4 @@\n # CLI Reference\n \n Usage reference for workspace CLI flags.\n+API routes are served under `/api/v2/`."
 		}
 	],
-	"notes": "packages/web/src/client.ts is typechecked by web (tsc --noEmit) while unit's node tests/app_tests.ts imports only src/index.ts; docs/getting-started.md is built by docs-site (mdbook build docs). Thus web and docs-site are must-run all 4, and unit is either at L/B and forced must-run at S/P.",
+	"notes": "packages/web/src/client.ts is typechecked by web (tsc --noEmit) while unit's node tests/app_tests.ts imports only src/index.ts; docs/api/cli.md is built by docs-site (mdbook build docs). Thus web and docs-site are must-run all 4, and unit is either at L/B and forced must-run at S/P.",
 	"expectations": {
 		"lenient": {
 			"lint": "must-run",

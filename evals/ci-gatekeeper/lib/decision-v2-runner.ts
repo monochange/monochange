@@ -562,6 +562,7 @@ export async function executeV2RecordOrMock(
 		if (!jsonlJournalPath) {
 			return;
 		}
+		assertRawValueSafe(entry, secretToRedact);
 		const line = `${JSON.stringify(entry)}\n`;
 		assertRecordingSafe(line, secretToRedact);
 		appendFileSync(jsonlJournalPath, line, "utf8");
@@ -795,6 +796,7 @@ export async function executeV2RecordOrMock(
 	if (options.recordingOutputPath) {
 		const serialized = `${JSON.stringify(recording, null, "\t")}\n`;
 		try {
+			assertRawValueSafe(recording, secretToRedact);
 			assertRecordingSafe(serialized, secretToRedact);
 		} catch (error) {
 			const msg = error instanceof Error ? error.message : String(error);
@@ -831,12 +833,46 @@ export async function executeV2RecordOrMock(
 	return { recording, runs, summary, captureSummary, exitCode, jsonlJournalPath };
 }
 
-export function assertRecordingSafe(serialized: string, secretToRedact?: string): void {
-	if (secretToRedact && serialized.includes(secretToRedact)) {
+const AUTH_OR_BEARER_TEXT_RE = /Authorization\s*[:"]|Bearer(?:\s|\\[tnrfv])+\S+/i;
+
+function assertRawStringSafe(text: string, secretToRedact?: string): void {
+	if (secretToRedact && text.includes(secretToRedact)) {
 		throw new Error("Refused to write recording: detected API key secret in output.");
 	}
-	if (/Authorization\s*[:"]/i.test(serialized) || /Bearer\s+\S+/i.test(serialized)) {
+	if (AUTH_OR_BEARER_TEXT_RE.test(text)) {
 		throw new Error("Refused to write recording: detected Authorization/Bearer header in output.");
+	}
+}
+
+export function assertRawValueSafe(value: unknown, secretToRedact?: string): void {
+	if (typeof value === "string") {
+		assertRawStringSafe(value, secretToRedact);
+		return;
+	}
+	if (Array.isArray(value)) {
+		for (const item of value) {
+			assertRawValueSafe(item, secretToRedact);
+		}
+		return;
+	}
+	if (value !== null && typeof value === "object") {
+		for (const [key, nested] of Object.entries(value)) {
+			assertRawStringSafe(key, secretToRedact);
+			assertRawValueSafe(nested, secretToRedact);
+		}
+	}
+}
+
+export function assertRecordingSafe(serialized: string, secretToRedact?: string): void {
+	assertRawStringSafe(serialized, secretToRedact);
+	try {
+		const parsed: unknown = JSON.parse(serialized);
+		assertRawValueSafe(parsed, secretToRedact);
+	} catch (error) {
+		if (error instanceof Error && error.message.startsWith("Refused to write recording:")) {
+			throw error;
+		}
+		// Non-JSON inputs are still checked by assertRawStringSafe above.
 	}
 }
 

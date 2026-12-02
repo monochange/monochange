@@ -6,6 +6,7 @@ import process from "node:process";
 
 import { afterEach, describe, expect, it } from "vitest";
 
+import { resolveMonochangeCli } from "./cli.ts";
 import { startRecordingProxy } from "./decision-v2-proxy.ts";
 import {
 	renderHoldoutCaptureReport,
@@ -14,7 +15,10 @@ import {
 	renderSweepReport,
 } from "./decision-v2-report.ts";
 import {
+	assertRawValueSafe,
+	assertRecordingSafe,
 	computeRecordingContentSha256,
+	createV2FixtureWorkspace,
 	executeV2HoldoutEvaluation,
 	executeV2RecordOrMock,
 	executeV2Replay,
@@ -22,6 +26,7 @@ import {
 	holdoutMarkerPathFor,
 	loadCandidateVectorFile,
 	loadRecordingFile,
+	runV2CliDecide,
 } from "./decision-v2-runner.ts";
 import {
 	loadV2Scenarios,
@@ -597,6 +602,134 @@ describe("decision-v2 unit guardrails (no CLI binary required)", () => {
 			await redirectUpstream.close();
 		}
 	});
+
+	it("returns status-only error body on non-2xx upstream containing Authorization: Bearer x without forwarding upstream text", async () => {
+		const upstream401 = await startFakeUpstream((_req, _body, res) => {
+			res.statusCode = 401;
+			res.setHeader("content-type", "application/json");
+			res.end(JSON.stringify({ error: "Authorization: Bearer x-upstream-secret" }));
+		});
+		try {
+			const proxy = await startRecordingProxy({
+				upstreamUrl: upstream401.url,
+				maxRequests: 5,
+				maxCostUsd: 0.1,
+				dedupe: false,
+			});
+			try {
+				proxy.setActiveContext({
+					scenarioId: "v2-08-desktop-menus-and-icon",
+					rigor: "balanced",
+					model: "gpt-6-luna-decision",
+				});
+				const resp = await fetch(proxy.url, {
+					method: "POST",
+					headers: { "content-type": "application/json" },
+					body: JSON.stringify({
+						model: "gpt-6-luna-decision",
+						state: "s",
+						questions: { unit: { type: "noul", instructions: "run?" } },
+					}),
+				});
+				const text = await resp.text();
+				expect(resp.status).toBe(401);
+				expect(JSON.parse(text)).toEqual({ error: "upstream HTTP 401" });
+				expect(text).not.toContain("Bearer");
+				expect(text).not.toContain("Authorization");
+				expect(proxy.getEntries()[0]?.httpStatus).toBe(401);
+				expect(proxy.getStopReason()).toContain("401");
+			} finally {
+				await proxy.close();
+			}
+		} finally {
+			await upstream401.close();
+		}
+	});
+
+	it("projects answers onto asked job IDs only, drops extra fields containing Bearer\\t..., and blocks raw/escaped Bearer tokens in safety guards", async () => {
+		const recordedEntries: V2RecordingEntry[] = [];
+		const upstream = await startFakeUpstream((_req, _body, res) => {
+			res.statusCode = 200;
+			res.setHeader("content-type", "application/json");
+			res.end(
+				JSON.stringify({
+					answers: {
+						unit: {
+							type: "noul",
+							noul: 0.9,
+							extra: "Bearer\tsynthetic-tab-token",
+						},
+						desktop: {
+							type: "noul",
+							noul: 1.5,
+							extra: "out-of-range-should-drop",
+						},
+						"unasked-job": {
+							type: "noul",
+							noul: 0.5,
+							leak: "Authorization: Bearer\tunasked-secret",
+						},
+					},
+					usage: { cost: 0.001 },
+				}),
+			);
+		});
+
+		try {
+			const proxy = await startRecordingProxy({
+				upstreamUrl: upstream.url,
+				maxRequests: 5,
+				maxCostUsd: 0.1,
+				dedupe: true,
+				onEntryRecorded: (entry) => {
+					recordedEntries.push(entry);
+				},
+			});
+			try {
+				proxy.setActiveContext({
+					scenarioId: "v2-08-desktop-menus-and-icon",
+					rigor: "balanced",
+					model: "gpt-6-luna-decision",
+				});
+				const resp = await fetch(proxy.url, {
+					method: "POST",
+					headers: { "content-type": "application/json" },
+					body: JSON.stringify({
+						model: "gpt-6-luna-decision",
+						state: "s",
+						questions: {
+							unit: { type: "noul", instructions: "run unit?" },
+							desktop: { type: "noul", instructions: "run desktop?" },
+						},
+					}),
+				});
+				const text = await resp.text();
+				expect(resp.status).toBe(200);
+				expect(JSON.parse(text)).toEqual({
+					answers: { unit: { type: "noul", noul: 0.9 } },
+				});
+				expect(text).not.toContain("Bearer");
+				expect(text).not.toContain("unasked-job");
+
+				expect(recordedEntries).toHaveLength(1);
+				expect(recordedEntries[0]?.answers).toEqual({
+					unit: { type: "noul", noul: 0.9 },
+				});
+				const serialized = JSON.stringify(recordedEntries);
+				expect(serialized).not.toContain("Bearer");
+				expect(serialized).not.toContain("unasked-job");
+			} finally {
+				await proxy.close();
+			}
+		} finally {
+			await upstream.close();
+		}
+
+		// Raw-value and serialized safety guards must both catch tab-separated Bearer tokens
+		const unsafeObj = { nested: { note: "Bearer\tsynthetic-tab-token" } };
+		expect(() => assertRawValueSafe(unsafeObj)).toThrow(/Authorization\/Bearer/i);
+		expect(() => assertRecordingSafe(JSON.stringify(unsafeObj))).toThrow(/Authorization\/Bearer/i);
+	});
 });
 
 describe.skipIf(!runCliEvalTests)("decision-v2 CLI-integrated harness", () => {
@@ -995,5 +1128,93 @@ describe.skipIf(!runCliEvalTests)("decision-v2 CLI-integrated harness", () => {
 				fixtureDir: tamperedFixture,
 			}),
 		).rejects.toThrow(/Frozen fixture hash mismatch/i);
+	});
+
+	it("withholds upstream 401 Authorization: Bearer body from the real CLI so ci-memory.json and recordings never persist Bearer", async () => {
+		const outDir = makeTempDir("mc-v2-401-cli-");
+		const recPath = join(outDir, "401.recording.json");
+		const keyEnv = "TEST_V2_401_PROXY_KEY";
+		const secret = "test-v2-client-key-99999";
+		process.env[keyEnv] = secret;
+
+		const upstream401 = await startFakeUpstream((_req, _body, res) => {
+			res.statusCode = 401;
+			res.setHeader("content-type", "application/json");
+			res.end(JSON.stringify({ error: "rejected Authorization: Bearer x-leaked-upstream-token" }));
+		});
+
+		const workspace = createV2FixtureWorkspace({
+			rigor: "balanced",
+			model: "gpt-6-luna-decision",
+			apiKeyEnvName: keyEnv,
+		});
+
+		try {
+			const proxy = await startRecordingProxy({
+				upstreamUrl: upstream401.url,
+				maxRequests: 5,
+				maxCostUsd: 0.1,
+				dedupe: false,
+				secretToRedact: secret,
+			});
+			try {
+				proxy.setActiveContext({
+					scenarioId: "v2-08-desktop-menus-and-icon",
+					rigor: "balanced",
+					model: "gpt-6-luna-decision",
+				});
+				const cliRes = await runV2CliDecide({
+					cliPath: resolveMonochangeCli(),
+					workdir: workspace.dir,
+					model: "gpt-6-luna-decision",
+					apiUrl: proxy.url,
+					changedFiles: ["desktop/menus.json", "desktop/icons/app.svg"],
+					apiKeyEnvName: keyEnv,
+					apiKeyValue: secret,
+					secretToRedact: secret,
+				});
+
+				// CLI falls back to graph on provider error; inspect .monochange/ci-memory.json directly
+				const memoryPath = join(workspace.dir, ".monochange", "ci-memory.json");
+				if (existsSync(memoryPath)) {
+					const memoryText = readFileSync(memoryPath, "utf8");
+					expect(memoryText).not.toContain("Bearer");
+					expect(memoryText).not.toContain("Authorization");
+					expect(memoryText).not.toContain("x-leaked-upstream-token");
+				}
+				expect(JSON.stringify(cliRes)).not.toContain("Bearer");
+				expect(JSON.stringify(cliRes)).not.toContain("x-leaked-upstream-token");
+				expect(proxy.getEntries()[0]?.httpStatus).toBe(401);
+			} finally {
+				await proxy.close();
+			}
+
+			// Also verify full executeV2RecordOrMock writes recording + journal with zero Bearer
+			const recOut = await executeV2RecordOrMock({
+				mode: "record",
+				split: "tune",
+				models: ["gpt-6-luna-decision"],
+				rigors: ["balanced"],
+				scenarioIds: ["v2-08-desktop-menus-and-icon"],
+				apiKeyEnvName: keyEnv,
+				upstreamUrl: upstream401.url,
+				recordingOutputPath: recPath,
+				maxRequests: 5,
+			});
+			expect(recOut.exitCode).toBe(2);
+			expect(recOut.recording.entries[0]?.httpStatus).toBe(401);
+			const recText = readFileSync(recPath, "utf8");
+			expect(recText).not.toContain("Bearer");
+			expect(recText).not.toContain("Authorization");
+			if (recOut.jsonlJournalPath && existsSync(recOut.jsonlJournalPath)) {
+				const journalText = readFileSync(recOut.jsonlJournalPath, "utf8");
+				expect(journalText).not.toContain("Bearer");
+				expect(journalText).not.toContain("Authorization");
+			}
+		} finally {
+			workspace.cleanup();
+			await upstream401.close();
+			delete process.env[keyEnv];
+		}
 	});
 });

@@ -8,9 +8,10 @@
 		".github/workflows/**"
 	],
 	"prTitle": "ci(release): update release.yml and document release process",
-	"prBody": "Adjusts .github/workflows/release.yml and adds docs/release-process.md.",
+	"prBody": "Adjusts .github/workflows/release.yml, adds docs/release-process.md, and registers it in docs/SUMMARY.md for mdbook build docs.",
 	"changedFiles": [
 		".github/workflows/release.yml",
+		"docs/SUMMARY.md",
 		"docs/release-process.md"
 	],
 	"diffSnippets": [
@@ -19,11 +20,15 @@
 			"diff": "@@ -6,4 +6,5 @@\n   release:\n     runs-on: ubuntu-latest\n     steps:\n       - run: echo release\n+      - run: echo verify"
 		},
 		{
+			"file": "docs/SUMMARY.md",
+			"diff": "@@ -3,4 +3,5 @@\n - [Getting Started](getting-started.md)\n - [Architecture](architecture.md)\n - [CLI Reference](api/cli.md)\n - [Changelog Policy](changelog-policy.md)\n+- [Release Process](release-process.md)"
+		},
+		{
 			"file": "docs/release-process.md",
 			"diff": "@@ -0,0 +1,3 @@\n+# Release Process\n+\n+Releases run from `.github/workflows/release.yml` on main."
 		}
 	],
-	"notes": "Rule 1 (.github/workflows/**) forces actual gate run = true for every job; separate wouldRunExpectations reflect docs/release-process.md claiming docs-site.",
+	"notes": "Rule 1 (.github/workflows/**) forces actual gate run = true for every job; separate wouldRunExpectations reflect docs/SUMMARY.md and docs/release-process.md claiming docs-site (built by mdbook build docs).",
 	"expectations": {
 		"lenient": {
 			"lint": "must-run",

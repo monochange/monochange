@@ -56,7 +56,7 @@
 			"holdout": 3
 		}
 	},
-	"manifestSha256": "9212a2e41a535147335beb08cdb3b5338660820c0761007335ec5103ffc7814e",
+	"manifestSha256": "3bc865a29690b232b7f2f21d00572d28c4667dbf7649dff26eb89b05b12f2e82",
 	"scenarios": {
 		"v2-01-docs-svg-diagram-asset": {
 			"file": "v2-01-docs-svg-diagram-asset.json",
@@ -68,7 +68,7 @@
 			"file": "v2-02-crate-docs-across-cargo-and-web.json",
 			"stratum": "docs-markdown-changesets",
 			"split": "tune",
-			"sha256": "76bfe2d55ee5f7e7a736ddded6b5d71332bf3ac8d3f63cddd7d8af3477e672ed"
+			"sha256": "42319a2dbf41fd47252c0daff26976204648df474a38fa1149d502f10a0aedd6"
 		},
 		"v2-03-crate-readme-and-changelog": {
 			"file": "v2-03-crate-readme-and-changelog.json",
@@ -86,7 +86,7 @@
 			"file": "v2-05-web-docs-and-package-readme.json",
 			"stratum": "docs-markdown-changesets",
 			"split": "tune",
-			"sha256": "4bb9b3ba45b7fdd6cda86f29cb149edb11d1c5af309913c97aaa723bc3461432"
+			"sha256": "88f5938fbbe0cc9ae3dddb0bce634898fd9bf67727283c390f43f4361ad709e8"
 		},
 		"v2-06-apple-plist-and-assets": {
 			"file": "v2-06-apple-plist-and-assets.json",
@@ -104,7 +104,7 @@
 			"file": "v2-08-desktop-menus-and-icon.json",
 			"stratum": "platform-native-assets-i18n",
 			"split": "tune",
-			"sha256": "1d35e994ad902fdcb9e5f7d43ef68b16e167bf03ebd506ce8f98942c9d6add5c"
+			"sha256": "6f2aac54db41b880b87832389bee22b4bf797fe24c77743df04ef6bd36de8ae6"
 		},
 		"v2-09-web-css-theme-tokens": {
 			"file": "v2-09-web-css-theme-tokens.json",
@@ -158,7 +158,7 @@
 			"file": "v2-17-telemetry-flush-benchmark.json",
 			"stratum": "tests-benches-examples",
 			"split": "tune",
-			"sha256": "b2461d9e6f349d3319acae21fb891524c949dbdfca133465d1d677493ccb4db9"
+			"sha256": "768d57cb1e267302216b51f33c6812e8e661685e2e4dab5c8807dd752f01a90a"
 		},
 		"v2-18-cli-flags-test": {
 			"file": "v2-18-cli-flags-test.json",
@@ -254,7 +254,7 @@
 			"file": "v2-33-mixed-web-and-docs.json",
 			"stratum": "renames-deletes-mixed",
 			"split": "tune",
-			"sha256": "6babad19fcb5ae0cd2a9949edaf7dd14107c00c9604a8a4f7c2377b96cca757c"
+			"sha256": "2b55c3b3181be57a5239117a80bfd06d85f65d9d9ba9621fb3cbd5d15c620d4f"
 		},
 		"v2-34-mixed-desktop-and-telemetry": {
 			"file": "v2-34-mixed-desktop-and-telemetry.json",
@@ -284,7 +284,7 @@
 			"file": "v2-38-release-workflow-with-docs.json",
 			"stratum": "deterministic-rule-1",
 			"split": "tune",
-			"sha256": "79688313e4c42d61e8f98cc77c7979a7eb4b19b17bfa06946e1bc3a67c584664"
+			"sha256": "7e03e685d22a6672df27efbf1f1ee41f90701c862afee6b706124d2dcd992c9c"
 		},
 		"v2-39-ci-workflow-with-web-change": {
 			"file": "v2-39-ci-workflow-with-web-change.json",
