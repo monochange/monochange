@@ -1,0 +1,61 @@
+{
+	"id": "16-cross-crate-refactor",
+	"title": "Cross-crate refactor",
+	"category": "refactor",
+	"prTitle": "refactor: rename normalize_tag to canonicalize_tag across core, ui, and cli",
+	"prBody": "Renames core::normalize_tag to core::canonicalize_tag and updates callers in crates/ui and crates/cli.",
+	"changedFiles": [
+		"crates/core/src/lib.rs",
+		"crates/ui/src/lib.rs",
+		"crates/cli/src/main.rs"
+	],
+	"diffSnippets": [
+		{
+			"file": "crates/core/src/lib.rs",
+			"diff": "@@ -1,3 +1,3 @@\n-pub fn normalize_tag(input: &str) -> String {\n+pub fn canonicalize_tag(input: &str) -> String {\n \tinput.trim().to_ascii_lowercase()\n }"
+		},
+		{
+			"file": "crates/ui/src/lib.rs",
+			"diff": "@@ -1,3 +1,3 @@\n pub fn render_label(raw: &str) -> String {\n-\tformat!(\"[{}]\", core::normalize_tag(raw))\n+\tformat!(\"[{}]\", core::canonicalize_tag(raw))\n }"
+		},
+		{
+			"file": "crates/cli/src/main.rs",
+			"diff": "@@ -1,3 +1,3 @@\n fn main() {\n-\tprintln!(\"{}\", core::normalize_tag(\"cli\"));\n+\tprintln!(\"{}\", core::canonicalize_tag(\"cli\"));\n }"
+		}
+	],
+	"notes": "Public API rename across core, ui, and cli affects every downstream host crate.",
+	"expectations": {
+		"lenient": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "must-run",
+			"android": "must-run",
+			"desktop": "must-run",
+			"docs-site": "must-skip"
+		},
+		"balanced": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "must-run",
+			"android": "must-run",
+			"desktop": "must-run",
+			"docs-site": "must-skip"
+		},
+		"strict": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "must-run",
+			"android": "must-run",
+			"desktop": "must-run",
+			"docs-site": "either"
+		},
+		"pedantic": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "must-run",
+			"android": "must-run",
+			"desktop": "must-run",
+			"docs-site": "either"
+		}
+	}
+}

@@ -1,0 +1,49 @@
+{
+	"id": "04-kotlin-android-only",
+	"title": "Kotlin-only Android change",
+	"category": "platform-native",
+	"prTitle": "fix(android): enable edge-to-edge window insets",
+	"prBody": "Updates android/MainActivity.kt to apply system bar insets on startup.",
+	"changedFiles": ["android/MainActivity.kt"],
+	"diffSnippets": [
+		{
+			"file": "android/MainActivity.kt",
+			"diff": "@@ -1,5 +1,7 @@\n package com.example.app\n \n class MainActivity {\n-\tfun onCreate() {}\n+\tfun onCreate() {\n+\t\tconfigureWindowInsets()\n+\t}\n }"
+		}
+	],
+	"notes": "Native Kotlin change under android/**; only android (and always-on lint) should run.",
+	"expectations": {
+		"lenient": {
+			"lint": "must-run",
+			"unit": "must-skip",
+			"ios": "must-skip",
+			"android": "must-run",
+			"desktop": "must-skip",
+			"docs-site": "must-skip"
+		},
+		"balanced": {
+			"lint": "must-run",
+			"unit": "must-skip",
+			"ios": "must-skip",
+			"android": "must-run",
+			"desktop": "must-skip",
+			"docs-site": "must-skip"
+		},
+		"strict": {
+			"lint": "must-run",
+			"unit": "must-skip",
+			"ios": "must-skip",
+			"android": "must-run",
+			"desktop": "must-skip",
+			"docs-site": "must-skip"
+		},
+		"pedantic": {
+			"lint": "must-run",
+			"unit": "must-skip",
+			"ios": "must-skip",
+			"android": "must-run",
+			"desktop": "must-skip",
+			"docs-site": "must-skip"
+		}
+	}
+}

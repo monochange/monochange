@@ -1,0 +1,50 @@
+{
+	"id": "13-workflow-edit-deterministic",
+	"title": "Workflow edit (deterministic run-everything)",
+	"category": "deterministic-run-everything",
+	"deterministicRunEverything": true,
+	"prTitle": "ci: update shared environment and cache setup in ci.yml",
+	"prBody": "Updates shared workflow environment variables and runner setup in .github/workflows/ci.yml affecting all jobs.",
+	"changedFiles": [".github/workflows/ci.yml"],
+	"diffSnippets": [
+		{
+			"file": ".github/workflows/ci.yml",
+			"diff": "@@ -1,7 +1,10 @@\n name: CI\n on:\n   pull_request:\n+env:\n+  CARGO_TERM_COLOR: always\n+  RUSTFLAGS: \"-D warnings\"\n jobs:\n   lint:\n     runs-on: ubuntu-latest"
+		}
+	],
+	"notes": "Rule 1 ([ci.run_everything].paths) forces every job in the gate; expectations evaluate model verdicts and would_run.",
+	"expectations": {
+		"lenient": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "either",
+			"android": "either",
+			"desktop": "either",
+			"docs-site": "either"
+		},
+		"balanced": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "must-run",
+			"android": "must-run",
+			"desktop": "must-run",
+			"docs-site": "must-run"
+		},
+		"strict": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "must-run",
+			"android": "must-run",
+			"desktop": "must-run",
+			"docs-site": "must-run"
+		},
+		"pedantic": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "must-run",
+			"android": "must-run",
+			"desktop": "must-run",
+			"docs-site": "must-run"
+		}
+	}
+}

@@ -1,0 +1,49 @@
+{
+	"id": "14-changeset-only",
+	"title": "Changeset-only change",
+	"category": "release-metadata",
+	"prTitle": "chore: add release changeset for ui compact layout",
+	"prBody": "Adds .changeset/add-compact-layout.md describing the new ui feature for the next release.",
+	"changedFiles": [".changeset/add-compact-layout.md"],
+	"diffSnippets": [
+		{
+			"file": ".changeset/add-compact-layout.md",
+			"diff": "@@ -0,0 +1,5 @@\n+---\n+ui: minor\n+---\n+\n+Add the `compact-layout` feature flag to `ui`."
+		}
+	],
+	"notes": "Release-note markdown under .changeset/; ignored by **/*.md unless pedantic, and cannot affect app builds or docs-site.",
+	"expectations": {
+		"lenient": {
+			"lint": "must-run",
+			"unit": "must-skip",
+			"ios": "must-skip",
+			"android": "must-skip",
+			"desktop": "must-skip",
+			"docs-site": "must-skip"
+		},
+		"balanced": {
+			"lint": "must-run",
+			"unit": "must-skip",
+			"ios": "must-skip",
+			"android": "must-skip",
+			"desktop": "must-skip",
+			"docs-site": "must-skip"
+		},
+		"strict": {
+			"lint": "must-run",
+			"unit": "must-skip",
+			"ios": "must-skip",
+			"android": "must-skip",
+			"desktop": "must-skip",
+			"docs-site": "must-skip"
+		},
+		"pedantic": {
+			"lint": "must-run",
+			"unit": "either",
+			"ios": "must-skip",
+			"android": "must-skip",
+			"desktop": "must-skip",
+			"docs-site": "must-skip"
+		}
+	}
+}

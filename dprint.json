@@ -49,6 +49,8 @@
 		"**/fixtures",
 		"**/fixtures/**",
 		"fixtures/**",
+		"evals/ci-gatekeeper/report.md",
+		"evals/ci-gatekeeper/report-openrouter.md",
 		"**/snapshots",
 		"**/target",
 		"**/node_modules",

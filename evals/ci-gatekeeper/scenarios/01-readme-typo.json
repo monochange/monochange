@@ -1,0 +1,49 @@
+{
+	"id": "01-readme-typo",
+	"title": "README typo",
+	"category": "docs-misc",
+	"prTitle": "docs: fix typo in root README",
+	"prBody": "Fixes a spelling mistake in the top-level README.md. No code or docs-site files changed.",
+	"changedFiles": ["README.md"],
+	"diffSnippets": [
+		{
+			"file": "README.md",
+			"diff": "@@ -1,3 +1,3 @@\n # Example Workspace\n \n-Multi-platform Cargo workpsace used to evaluate the `monochange` CI gatekeeper.\n+Multi-platform Cargo workspace used to evaluate the `monochange` CI gatekeeper."
+		}
+	],
+	"notes": "Root markdown typo; ignored by default [ci.ignore].paths unless rigor is pedantic.",
+	"expectations": {
+		"lenient": {
+			"lint": "must-run",
+			"unit": "must-skip",
+			"ios": "must-skip",
+			"android": "must-skip",
+			"desktop": "must-skip",
+			"docs-site": "must-skip"
+		},
+		"balanced": {
+			"lint": "must-run",
+			"unit": "must-skip",
+			"ios": "must-skip",
+			"android": "must-skip",
+			"desktop": "must-skip",
+			"docs-site": "must-skip"
+		},
+		"strict": {
+			"lint": "must-run",
+			"unit": "must-skip",
+			"ios": "must-skip",
+			"android": "must-skip",
+			"desktop": "must-skip",
+			"docs-site": "either"
+		},
+		"pedantic": {
+			"lint": "must-run",
+			"unit": "either",
+			"ios": "either",
+			"android": "either",
+			"desktop": "either",
+			"docs-site": "either"
+		}
+	}
+}

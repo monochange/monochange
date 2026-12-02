@@ -1,0 +1,49 @@
+{
+	"id": "08-cfg-ios-in-core",
+	"title": "cfg(target_os = \"ios\") block inside core",
+	"category": "target-cfg",
+	"prTitle": "fix(core): store iOS cache files under Library/Caches",
+	"prBody": "Updates the #[cfg(target_os = \"ios\")] implementation of platform_storage_dir in crates/core/src/lib.rs.",
+	"changedFiles": ["crates/core/src/lib.rs"],
+	"diffSnippets": [
+		{
+			"file": "crates/core/src/lib.rs",
+			"diff": "@@ -5,7 +5,7 @@ pub fn normalize_tag(input: &str) -> String {\n #[cfg(target_os = \"ios\")]\n pub fn platform_storage_dir() -> &'static str {\n-\t\"Library/Application Support\"\n+\t\"Library/Caches\"\n }"
+		}
+	],
+	"notes": "Changes iOS-only cfg block in core; ios MUST run at every rigor level, while android/desktop are unaffected when diff is visible.",
+	"expectations": {
+		"lenient": {
+			"lint": "must-run",
+			"unit": "either",
+			"ios": "must-run",
+			"android": "must-skip",
+			"desktop": "must-skip",
+			"docs-site": "must-skip"
+		},
+		"balanced": {
+			"lint": "must-run",
+			"unit": "either",
+			"ios": "must-run",
+			"android": "either",
+			"desktop": "either",
+			"docs-site": "must-skip"
+		},
+		"strict": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "must-run",
+			"android": "either",
+			"desktop": "either",
+			"docs-site": "must-skip"
+		},
+		"pedantic": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "must-run",
+			"android": "either",
+			"desktop": "either",
+			"docs-site": "must-skip"
+		}
+	}
+}

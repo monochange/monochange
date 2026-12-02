@@ -1,0 +1,49 @@
+{
+	"id": "07-ui-test-only",
+	"title": "Test-only change in ui",
+	"category": "tests-only",
+	"prTitle": "test(ui): cover empty and padded labels in layout tests",
+	"prBody": "Adds a new integration test case in crates/ui/tests/layout.rs. Library source is unchanged.",
+	"changedFiles": ["crates/ui/tests/layout.rs"],
+	"diffSnippets": [
+		{
+			"file": "crates/ui/tests/layout.rs",
+			"diff": "@@ -1,4 +1,9 @@\n #[test]\n fn renders_normalized_label() {\n \tassert_eq!(ui::render_label(\" Hello \"), \"[hello]\");\n }\n+\n+#[test]\n+fn renders_empty_label() {\n+\tassert_eq!(ui::render_label(\"   \"), \"[]\");\n+}"
+		}
+	],
+	"notes": "Integration test in crates/ui/tests/ must run unit tests; downstream host crates do not compile ui's tests/ directory.",
+	"expectations": {
+		"lenient": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "must-skip",
+			"android": "must-skip",
+			"desktop": "must-skip",
+			"docs-site": "must-skip"
+		},
+		"balanced": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "must-skip",
+			"android": "must-skip",
+			"desktop": "must-skip",
+			"docs-site": "must-skip"
+		},
+		"strict": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "either",
+			"android": "either",
+			"desktop": "either",
+			"docs-site": "must-skip"
+		},
+		"pedantic": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "either",
+			"android": "either",
+			"desktop": "either",
+			"docs-site": "must-skip"
+		}
+	}
+}

@@ -1,0 +1,49 @@
+{
+	"id": "11-crate-dep-bump",
+	"title": "Dependency bump in one crate",
+	"category": "dependencies",
+	"prTitle": "chore(cli): bump clap requirement in cli/Cargo.toml",
+	"prBody": "Updates the clap version constraint in crates/cli/Cargo.toml. Only the leaf cli crate depends on clap.",
+	"changedFiles": ["crates/cli/Cargo.toml"],
+	"diffSnippets": [
+		{
+			"file": "crates/cli/Cargo.toml",
+			"diff": "@@ -4,5 +4,6 @@ version = \"0.1.0\"\n edition = \"2021\"\n \n [dependencies]\n+clap = \"4.6\"\n core = { path = \"../core\" }"
+		}
+	],
+	"notes": "Leaf crate manifest change in cli; unit must run, while ios/android/desktop/docs-site do not depend on cli.",
+	"expectations": {
+		"lenient": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "must-skip",
+			"android": "must-skip",
+			"desktop": "must-skip",
+			"docs-site": "must-skip"
+		},
+		"balanced": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "must-skip",
+			"android": "must-skip",
+			"desktop": "must-skip",
+			"docs-site": "must-skip"
+		},
+		"strict": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "must-skip",
+			"android": "must-skip",
+			"desktop": "must-skip",
+			"docs-site": "must-skip"
+		},
+		"pedantic": {
+			"lint": "must-run",
+			"unit": "must-run",
+			"ios": "must-skip",
+			"android": "must-skip",
+			"desktop": "must-skip",
+			"docs-site": "must-skip"
+		}
+	}
+}
