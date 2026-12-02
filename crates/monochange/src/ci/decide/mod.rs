@@ -17,6 +17,7 @@ use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 use std::path::Path;
 use std::path::PathBuf;
+use std::time::Duration;
 
 use chrono::Utc;
 use clap::ArgMatches;
@@ -52,6 +53,7 @@ use super::provider::ProviderDecision;
 use super::provider::ProviderOverrides;
 use super::provider::default_model_for;
 use super::provider::query_external_decision_provider;
+use super::provider::query_external_decision_provider_with_timeout;
 use super::render::render_decide_report;
 use super::render::render_fail_safe_json;
 use super::render::render_fail_safe_outputs;
@@ -204,6 +206,16 @@ async fn decide_pipeline(
 	matches: &ArgMatches,
 	github_output: Option<&Path>,
 ) -> MonochangeResult<String> {
+	decide_pipeline_with_timeout(root, matches, github_output, None).await
+}
+
+/// Run the full decision pipeline with an optional provider request timeout override.
+pub(super) async fn decide_pipeline_with_timeout(
+	root: &Path,
+	matches: &ArgMatches,
+	github_output: Option<&Path>,
+	request_timeout: Option<Duration>,
+) -> MonochangeResult<String> {
 	let input = parse_decide_input(root, matches, github_output)?;
 	let mut memory = auth::load_ci_memory_store(
 		root,
@@ -251,7 +263,15 @@ async fn decide_pipeline(
 		&memory,
 	);
 	let affected_packages = combined_affected_packages(&standard_graph, pedantic_graph.as_ref());
-	let phase = run_provider_phase(&input, &prepared, &memory, &affected_packages, run_all).await;
+	let phase = run_provider_phase(
+		&input,
+		&prepared,
+		&memory,
+		&affected_packages,
+		run_all,
+		request_timeout,
+	)
+	.await;
 
 	let mut records = Vec::with_capacity(prepared.len());
 
@@ -275,37 +295,32 @@ async fn decide_pipeline(
 
 /// Evaluate rules 4 and 5 for a `(default, rigor, model, graph)` combination.
 ///
-/// - `default = run`:
-///   - `model = none` -> `graph`
-///   - `rigor` in `{lenient, balanced}` -> `model`
-///   - `rigor` in `{strict, pedantic}` -> `graph || model == run`
-/// - `default = skip`:
-///   - `rigor` in `{lenient, balanced}` -> `model == run`
-///   - `rigor` in `{strict, pedantic}` -> `model == run || (model == none && graph)`
+/// - `model = none` -> `graph_run` for every rigor and default (unknown runs).
+/// - `model = run` -> `true` for every rigor and default.
+/// - `model = skip`:
+///   - `rigor` in `{lenient, balanced}` -> `false` (model veto stands).
+///   - `rigor` in `{strict, pedantic}`:
+///     - `default = run` -> `graph_run` (model cannot veto a graph run).
+///     - `default = skip` -> `graph_run && has_unowned_files` (model cannot veto an
+///       unowned-file run, even when a dependency also matched the job).
 pub(super) fn evaluate_decision_rule(
 	default: CiDefault,
 	rigor: CiRigor,
 	model: ModelVerdict,
 	graph_run: bool,
+	has_unowned_files: bool,
 ) -> bool {
-	match default {
-		CiDefault::Run => {
-			match model {
-				ModelVerdict::None => graph_run,
-				ModelVerdict::Run => true,
-				ModelVerdict::Skip => {
-					match rigor {
-						CiRigor::Lenient | CiRigor::Balanced => false,
-						CiRigor::Strict | CiRigor::Pedantic => graph_run,
-					}
-				}
-			}
-		}
-		CiDefault::Skip => {
+	match model {
+		ModelVerdict::None => graph_run,
+		ModelVerdict::Run => true,
+		ModelVerdict::Skip => {
 			match rigor {
-				CiRigor::Lenient | CiRigor::Balanced => model == ModelVerdict::Run,
+				CiRigor::Lenient | CiRigor::Balanced => false,
 				CiRigor::Strict | CiRigor::Pedantic => {
-					model == ModelVerdict::Run || (model == ModelVerdict::None && graph_run)
+					match default {
+						CiDefault::Run => graph_run,
+						CiDefault::Skip => graph_run && has_unowned_files,
+					}
 				}
 			}
 		}
@@ -584,6 +599,7 @@ async fn run_provider_phase(
 	memory: &CiMemoryStore,
 	affected_packages: &[String],
 	whole_run_everything: bool,
+	request_timeout: Option<Duration>,
 ) -> ProviderPhase {
 	let provider = match input.model_source {
 		ModelSource::Off => return ProviderPhase::Off,
@@ -633,7 +649,20 @@ async fn run_provider_phase(
 		recent_history: &recent_history(memory),
 	};
 
-	match query_external_decision_provider(provider, &overrides_from(input), &prompt).await {
+	let outcome = match request_timeout {
+		Some(timeout) => {
+			query_external_decision_provider_with_timeout(
+				provider,
+				&overrides_from(input),
+				&prompt,
+				timeout,
+			)
+			.await
+		}
+		None => query_external_decision_provider(provider, &overrides_from(input), &prompt).await,
+	};
+
+	match outcome {
 		Ok(outcome) => {
 			ProviderPhase::Responded(outcome.decisions, outcome.provider_used, outcome.model_used)
 		}
@@ -927,22 +956,61 @@ fn resolve_rules_two_to_six(
 
 	// Rules 4, 5, and 6: combine D, R, M, and G.
 	let (model_verdict, model_part, provider, model) = extract_model_verdict(job, input, phase);
-	let effective_run =
-		evaluate_decision_rule(job.default, job.rigor, model_verdict, job.graph.run);
+	let effective_run = evaluate_decision_rule(
+		job.default,
+		job.rigor,
+		model_verdict,
+		job.graph.run,
+		job.graph.has_unowned_files(),
+	);
 	let would_run = evaluate_decision_rule(
 		job.default,
 		job.configured_rigor,
 		model_verdict,
 		job.would_run_graph.run,
+		job.would_run_graph.has_unowned_files(),
 	);
+	let detail = if model_verdict == ModelVerdict::Skip && effective_run {
+		format!("{model_part}; {}; {graph_part}", format_skip_overrule(job))
+	} else {
+		format!("{model_part}; {graph_part}")
+	};
 
 	RulesTwoToSixOutcome {
 		effective_run,
 		would_run,
-		detail: format!("{model_part}; {graph_part}"),
+		detail,
 		provider,
 		model,
 	}
+}
+
+/// Explain why a `model = skip` verdict was overruled at `strict` or `pedantic` rigor.
+fn format_skip_overrule(job: &PreparedJob) -> String {
+	if !job.graph.unowned_files.is_empty() {
+		let files = job
+			.graph
+			.unowned_files
+			.iter()
+			.map(|file| format!("`{file}`"))
+			.collect::<Vec<_>>()
+			.join(", ");
+		let noun = if job.graph.unowned_files.len() == 1 {
+			"file"
+		} else {
+			"files"
+		};
+
+		return format!(
+			"model skip overruled at {} rigor: unowned changed {noun} {files} cannot be vetoed",
+			job.rigor
+		);
+	}
+
+	format!(
+		r#"model skip overruled at {} rigor: default = "run" follows graph verdict"#,
+		job.rigor
+	)
 }
 
 /// Extract one job's model verdict, formatted reason fragment, and provider labels.

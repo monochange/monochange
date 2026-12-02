@@ -86,6 +86,18 @@ pub(super) struct GraphVerdict {
 	pub(super) source: VerdictSource,
 	pub(super) reason: String,
 	pub(super) affected_packages: Vec<String>,
+	/// Unowned changed files present in the graph context that evaluated this verdict.
+	///
+	/// Stored independently of `source` so callers can detect an unowned change
+	/// even when a job was also matched by a root package or dependency first.
+	pub(super) unowned_files: Vec<String>,
+}
+
+impl GraphVerdict {
+	/// Whether the graph context contained any unowned changed file.
+	pub(super) fn has_unowned_files(&self) -> bool {
+		!self.unowned_files.is_empty()
+	}
 }
 
 /// How the dependency edges were derived.
@@ -558,6 +570,17 @@ pub(super) fn evaluate_graph_decision_for_job(
 	job: Option<&CiJob>,
 	context: &GraphContext,
 ) -> GraphVerdict {
+	let mut verdict = evaluate_graph_verdict(job_id, job, context);
+	verdict.unowned_files.clone_from(&context.unowned_files);
+	verdict
+}
+
+/// Inner deterministic graph verdict before attaching context-wide unowned files.
+fn evaluate_graph_verdict(
+	job_id: &str,
+	job: Option<&CiJob>,
+	context: &GraphContext,
+) -> GraphVerdict {
 	let Some(job) = job else {
 		return no_rule_verdict(job_id);
 	};
@@ -694,6 +717,7 @@ fn skip_verdict(
 		source: VerdictSource::Unaffected,
 		reason,
 		affected_packages: Vec::new(),
+		unowned_files: Vec::new(),
 	}
 }
 
@@ -717,6 +741,7 @@ fn run_verdict(
 		source,
 		reason,
 		affected_packages,
+		unowned_files: Vec::new(),
 	}
 }
 

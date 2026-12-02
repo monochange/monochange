@@ -94,14 +94,14 @@ impl fmt::Display for CiDefault {
 #[serde(rename_all = "snake_case")]
 #[cfg_attr(feature = "schema", schemars(rename = "ci_rigor"))]
 pub enum CiRigor {
-	/// Run only when the change clearly affects what the job tests; prefer skipping.
+	/// Run only when the change clearly affects what the job tests; prefer skipping. The model may veto graph runs.
 	Lenient,
-	/// Run when the change is likely to affect what the job tests (default).
+	/// Run when the change is likely to affect what the job tests (default). The model may veto graph runs.
 	#[default]
 	Balanced,
-	/// Run whenever the job could plausibly be affected; when unsure, run.
+	/// Run whenever the job could plausibly be affected; when unsure, run. The model cannot veto graph runs for `default = "run"` jobs or unowned-file runs for any job.
 	Strict,
-	/// Run unless the change certainly cannot affect the job; disables `[ci.ignore].paths`.
+	/// Run unless the change certainly cannot affect the job; disables `[ci.ignore].paths` so unowned ignored files (such as README or changeset edits) run every job not excluding them and cannot be vetoed by the model.
 	Pedantic,
 }
 

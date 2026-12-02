@@ -1487,10 +1487,10 @@ Every key except the job tables is optional; the values above are the defaults.
 
 Each job has an effective default `D`: `[ci.jobs.<id>].default` if set, otherwise `[ci].default` (`"run"` by default).
 
-| Value  | Intended for                                             | When model is off or unavailable                                                | When the gate fails (`--on-error run-all`)                         |
-| ------ | -------------------------------------------------------- | ------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
-| `run`  | Required and fast checks that should fail open           | Follows the workspace dependency graph verdict                                  | Written as `true` (fails open)                                     |
-| `skip` | Expensive or platform-specific jobs (e.g. iOS, full E2E) | Skips under `lenient`/`balanced`; falls back to graph under `strict`/`pedantic` | Stays `false` (default-skip jobs stay skipped when the gate fails) |
+| Value  | Intended for                                             | When model is off, unavailable, fails, or omits the job (`M = none`) | When the gate fails (`--on-error run-all`)                         |
+| ------ | -------------------------------------------------------- | -------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| `run`  | Required and fast checks that should fail open           | Follows the workspace dependency graph verdict (`G`)                 | Written as `true` (fails open)                                     |
+| `skip` | Expensive or platform-specific jobs (e.g. iOS, full E2E) | Follows the workspace dependency graph verdict (`G`)                 | Stays `false` (default-skip jobs stay skipped when the gate fails) |
 
 Jobs with `always = true` always run regardless of `default` (including on `--on-error run-all`).
 
@@ -1500,12 +1500,15 @@ Each job has an effective rigor `R`: `[ci.jobs.<id>].rigor` if set, otherwise `[
 
 Pull request labels of the form `ci:rigor:<level>` raise `R` using `lenient < balanced < strict < pedantic` — a label can only raise rigor and never lower it. On the `main` branch (`main`, `master`, `refs/heads/main`, `refs/heads/master`), `R` is floored at `strict` (`lenient` and `balanced` become `strict`; `strict` and `pedantic` stay as configured).
 
-| Level      | Model guidance                                                               | `default = "run"` merge (`G` = graph, `M` = model) | `default = "skip"` merge (`G` = graph, `M` = model)     | `[ci.ignore].paths`                                              |
-| ---------- | ---------------------------------------------------------------------------- | -------------------------------------------------- | ------------------------------------------------------- | ---------------------------------------------------------------- |
-| `lenient`  | Run only when the change clearly affects what the job tests; prefer skipping | `M` when present, else `G`                         | Run only when `M == run`                                | Applied                                                          |
-| `balanced` | Run when the change is likely to affect it                                   | `M` when present, else `G`                         | Run only when `M == run`                                | Applied                                                          |
-| `strict`   | Run whenever it could plausibly be affected; when unsure, run                | `G \|\| M == run` (`G` when `M` is none)           | Run when `M == run`, or when `M` is none and `G == run` | Applied                                                          |
-| `pedantic` | Run unless the change certainly cannot affect it                             | `G \|\| M == run` (`G` when `M` is none)           | Run when `M == run`, or when `M` is none and `G == run` | Not applied (ignored files count as unowned changes feeding `G`) |
+| Level      | Model guidance                                                               | `default = "run"` merge (`G` = graph, `M` = model) | `default = "skip"` merge (`G` = graph, `M` = model)                  | `[ci.ignore].paths`                                              |
+| ---------- | ---------------------------------------------------------------------------- | -------------------------------------------------- | -------------------------------------------------------------------- | ---------------------------------------------------------------- |
+| `lenient`  | Run only when the change clearly affects what the job tests; prefer skipping | `M` when present, else `G`                         | `M == run` when present, else `G`                                    | Applied                                                          |
+| `balanced` | Run when the change is likely to affect it                                   | `M` when present, else `G`                         | `M == run` when present, else `G`                                    | Applied                                                          |
+| `strict`   | Run whenever it could plausibly be affected; when unsure, run                | `G \|\| M == run` (`G` when `M` is none)           | `M == run` (or `G` when `M` is none); unowned files cannot be vetoed | Applied                                                          |
+| `pedantic` | Run unless the change certainly cannot affect it                             | `G \|\| M == run` (`G` when `M` is none)           | `M == run` (or `G` when `M` is none); unowned files cannot be vetoed | Not applied (ignored files count as unowned changes feeding `G`) |
+
+> [!NOTE]
+> Under `pedantic`, `[ci.ignore].paths` is disabled and the model cannot veto a run caused by an unowned changed file. As a result, a root `README.md` typo or a changeset-only PR (`.changeset/*.md`) becomes an unowned change and runs **every** model-governed job (including `default = "skip"` jobs) that has no package root or `paths` glob claiming that file — even if the model votes `skip`. Use `pedantic` when you explicitly want ignored/unowned edits to trigger full verification.
 
 ### Feature-aware job roots
 
@@ -1551,21 +1554,22 @@ Every decision record (both `monochange ci decide --format json` and the `.monoc
 2. **`always = true`** runs the job.
 3. **Learned rules** (from `monochange ci verify` false negatives) run the job.
 4. **`default = "run"`**:
-   - `M` is `none` (model off, unavailable, failed, or omitted the job) → `G`.
-   - `R` is `lenient` or `balanced` → `M`.
-   - `R` is `strict` or `pedantic` → `G || M == run`.
+   - `M` is `none` (model off, `model = "account"`, timeout, provider failure, unreadable reply, or job omitted) → `G`.
+   - `M` is `run` → run.
+   - `M` is `skip`: `lenient` and `balanced` keep the model veto (skip); `strict` and `pedantic` follow `G` (the model cannot veto a graph run, whether caused by a package dependency, job path, or unowned file).
 5. **`default = "skip"`**:
-   - `R` is `lenient` or `balanced` → run only when `M == run`.
-   - `R` is `strict` or `pedantic` → run when `M == run`, or when `M` is `none` and `G == run`.
-6. **Pedantic ignore bypass** — when `R == pedantic`, `[ci.ignore].paths` is not applied, so ignored files count as unowned changes feeding `G`.
+   - `M` is `none` (model off, `model = "account"`, timeout, provider failure, unreadable reply, or job omitted) → `G`.
+   - `M` is `run` → run.
+   - `M` is `skip`: `lenient` and `balanced` keep the model veto (skip); `strict` and `pedantic` overrule the model's skip whenever the graph context contains any unowned changed file (even if the job was also matched by a package dependency first), while still allowing the model to veto dependency-only or job-path-only runs.
+6. **Pedantic ignore bypass** — when `R == pedantic`, `[ci.ignore].paths` is not applied, so ignored files such as a root `README.md` typo or a changeset-only `.changeset/*.md` change become unowned changes (unless owned by a package root or claimed by a job's `paths`), running every model-governed job and preventing the model from vetoing them.
 
-The deterministic graph verdict `G` runs a job when a changed file is owned by a configured root package or its transitive dependencies (`cargo metadata --format-version 1 --no-deps --offline`, plus manifest discovery for other ecosystems), when a file matches the job's `paths` (which wins over `[ci.ignore].paths`), or when an unowned file outside `[ci.ignore].paths` changed. A `--job` id absent from `[ci.jobs]` gets `G = run` with `no ci rule for <id>` plus a warning. With no `--job`, `decide` evaluates every configured job. Every decision reason records the effective default, effective rigor, model verdict, and graph verdict (for example: `default skip, rigor strict: model said run (…); graph: run (…)`).
+The deterministic graph verdict `G` runs a job when a changed file is owned by a configured root package or its transitive dependencies (`cargo metadata --format-version 1 --no-deps --offline`, plus manifest discovery for other ecosystems), when a file matches the job's `paths` (which wins over `[ci.ignore].paths`), or when an unowned file outside `[ci.ignore].paths` changed. A `--job` id absent from `[ci.jobs]` gets `G = run` with `no ci rule for <id>` plus a warning. With no `--job`, `decide` evaluates every configured job. Every decision reason records the effective default, effective rigor, model verdict, any model-skip overrule reason (naming the unowned changed file(s) or `default = "run"` graph rule), and graph verdict (for example: `default skip, rigor strict: model said run (…); graph: run (…)`).
 
 ### Models and providers
 
 - `model = "off"` (the default) uses only the deterministic workspace dependency graph (`M = none`).
 - `model = "account"` is reserved for `monochange.dev` account-managed models; this CLI version parses it and treats `M` as `none` with the reason `model = "account" needs monochange.dev (not yet supported by this CLI version)`.
-- `[ci.model]` configures an external provider (`opencode-go`, `openrouter`, `cloudflare`, `jev`, or `openai-compatible`) with optional `name`, `api_key_env`, and `url`. The `opencode-go` preset defaults to `https://opencode.ai/inference/go/openai/v1/chat/completions`, defaults to model `deepseek-v4.1-flash` (also the default for `openai-compatible`), and sends a random UUID v4 `x-opencode-session` header per `decide` invocation (including when the URL is overridden). `[ci.model].url` must use `https://` (this restriction applies only to `[ci.model].url` in `monochange.toml`, not to `--api-url` or provider URL environment variables). External providers receive **one** request per `decide` run covering every job (including each job's `default`, `rigor`, graph verdict, and reason) and reply with `{"<job>": {"run": bool, "reason": string}}`. Provider errors (including a bounded, key-redacted, single-line excerpt of non-2xx response bodies) or omitted jobs produce `M = none`.
+- `[ci.model]` configures an external provider (`opencode-go`, `openrouter`, `cloudflare`, `jev`, or `openai-compatible`) with optional `name`, `api_key_env`, and `url`. The `opencode-go` preset defaults to `https://opencode.ai/inference/go/openai/v1/chat/completions`, defaults to model `deepseek-v4.1-flash` (also the default for `openai-compatible`), and sends a random UUID v4 `x-opencode-session` header per `decide` invocation (including when the URL is overridden). The `openrouter` preset adds `"provider": {"sort": "throughput"}` and `"reasoning": {"effort": "low"}` to its chat-completions request body (other presets send the standard payload unchanged). `[ci.model].url` must use `https://` (this restriction applies only to `[ci.model].url` in `monochange.toml`, not to `--api-url` or provider URL environment variables). External providers receive **one** request per `decide` run covering every job (including each job's `default`, `rigor`, graph verdict, and reason) and reply with `{"<job>": {"run": bool, "reason": string}}`. Provider errors (including a bounded, key-redacted, single-line excerpt of non-2xx response bodies) or omitted jobs produce `M = none`. A model call can take up to 60 s (with a 5 s connect timeout) before the gate times out and falls back to `M = none`, so set the gate job's `timeout-minutes` accordingly.
 
 > [!WARNING]
 > Never run `monochange ci decide` with a model API key in the environment on `pull_request_target`, or on any workflow that checks out untrusted repository configuration. `[ci.model].url` and `[ci.model].api_key_env` are read from `monochange.toml`, so an untrusted PR could point `url` at an attacker-controlled HTTPS endpoint and pick any secret environment variable name via `api_key_env`.
