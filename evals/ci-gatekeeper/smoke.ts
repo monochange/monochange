@@ -2,7 +2,7 @@
 //
 // Usage:
 //   pnpm node evals/ci-gatekeeper/smoke.ts --mock
-//   pnpm node evals/ci-gatekeeper/smoke.ts --mock --provider openrouter --model deepseek/deepseek-chat
+//   pnpm node evals/ci-gatekeeper/smoke.ts --mock --provider openrouter --model deepseek/deepseek-v4.1-flash
 //   monosecret run -f ~/monosecret.toml -P default --reason "ci gatekeeper evals" --include OPENCODE_API_KEY -- pnpm node <repo>/evals/ci-gatekeeper/smoke.ts --provider opencode-go --api-key-env OPENCODE_API_KEY
 
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
