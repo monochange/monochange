@@ -57,11 +57,13 @@ pub async fn hydrate() {
 	_ = any_spawner::Executor::init_wasm_bindgen();
 
 	// Lazy routes hydrate through their own chunk-loading mount; hydrate_body
-	// panics when it meets one.
-	leptos::mount::hydrate_from_async(
+	// panics when it meets one. Box the root hydration future so the outer
+	// wasm-bindgen async wrapper frames do not carry the full view future on
+	// the 1 MiB wasm shadow stack in debug builds.
+	Box::pin(leptos::mount::hydrate_from_async(
 		leptos::prelude::document().body().expect("document body"),
 		app::App,
-	)
+	))
 	.await
 	.forget();
 }

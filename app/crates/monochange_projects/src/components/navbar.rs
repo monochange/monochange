@@ -249,6 +249,10 @@ pub fn NavBar() -> impl IntoView {
 			</nav>
 		</header>
 	}
+	// Erase the navbar's nested view tuple at the component boundary so the
+	// root `hydrate_async` futures in both browser entries do not inline it
+	// across the 1 MiB debug wasm shadow stack.
+	.into_any()
 }
 
 /// The site sections as links, marking the current one. The wide header and
