@@ -1857,6 +1857,18 @@ fn assert_provider_endpoint_resolution() {
 	assert_eq!(opencode.default_model, DEFAULT_OPENCODE_GO_MODEL);
 	assert_eq!(opencode.default_model, "deepseek-v4.1-flash");
 
+	let openrouter =
+		provider::resolve_chat_endpoint(CiDecisionProvider::Openrouter, &with_key).unwrap();
+
+	assert_eq!(openrouter.url, DEFAULT_OPENROUTER_API_URL);
+	assert_eq!(
+		openrouter.url,
+		"https://openrouter.ai/api/v1/chat/completions"
+	);
+	assert_eq!(openrouter.api_key, "key");
+	assert_eq!(openrouter.default_model, DEFAULT_OPENROUTER_MODEL);
+	assert_eq!(openrouter.default_model, "deepseek/deepseek-v4.1-flash");
+
 	let cloudflare =
 		provider::resolve_chat_endpoint(CiDecisionProvider::Cloudflare, &with_key).unwrap();
 
@@ -5305,19 +5317,99 @@ packages = ["leptoskit_windows"]
 		}
 	}
 
-	// 4. Multiple unowned files format plural phrasing cleanly.
+	// 4. Multiple unowned files name only the first file plus `and N more` (bounded).
 	let plural = run_case("strict", "scripts/a.sh,scripts/b.sh");
 	let skip_plural = job(&plural, "skip-job");
 	assert!(skip_plural.run);
-	assert!(
-		skip_plural.reason.contains(
-			"model skip overruled at strict rigor: unowned changed files `scripts/a.sh`, `scripts/b.sh` cannot be vetoed"
-		),
-		"unexpected plural reason: {}",
-		skip_plural.reason
+	assert_eq!(
+		skip_plural.reason,
+		"default skip, rigor strict: model said skip (model says skip); model skip overruled at strict rigor: unowned changed files `scripts/a.sh` and 1 more cannot be vetoed; graph: run (unowned changed file `scripts/a.sh` runs every job)"
 	);
 
 	assert!(skip_all.calls() >= 13);
+}
+
+#[test]
+fn skip_overrule_reason_bounds_unowned_file_list_for_one_two_and_fifty_files() {
+	let server = MockServer::start();
+	let skip_mock = server.mock(|when, then| {
+		when.method(POST).path("/bounded-overrule");
+		then.status(HTTP_OK).json_body(json!({
+			"choices": [{
+				"message": {
+					"content": "{\"ios\":{\"run\":false,\"reason\":\"not ios\"}}"
+				}
+			}]
+		}));
+	});
+
+	let repo = tempdir().unwrap();
+	init_git_repo_with_origin(repo.path(), "https://github.com/acme/bounded-overrule.git");
+	write_ci_workspace(
+		repo.path(),
+		r#"
+[ci]
+rigor = "strict"
+
+[ci.model]
+provider = "openrouter"
+api_key_env = "TEST_BOUNDED_OVERRULE_KEY"
+
+[ci.jobs.ios]
+default = "skip"
+packages = ["app"]
+"#,
+	);
+
+	let decide_reason = |changed_files: &str| -> String {
+		let out = temp_env::with_var("TEST_BOUNDED_OVERRULE_KEY", Some("test-key"), || {
+			run_mc(
+				repo.path(),
+				&[
+					"ci",
+					"decide",
+					"--branch",
+					"feat/bounded-overrule",
+					"--api-url",
+					&server.url("/bounded-overrule"),
+					"--changed-files",
+					changed_files,
+					"--format",
+					"json",
+				],
+			)
+			.unwrap()
+		});
+		let report: CiDecideReport = serde_json::from_str(&out).unwrap();
+		assert!(report.jobs[0].run);
+		report.jobs[0].reason.clone()
+	};
+
+	// 1 unowned file: singular wording, no `and N more`.
+	assert_eq!(
+		decide_reason("scripts/file-01.sh"),
+		"default skip, rigor strict: model said skip (not ios); model skip overruled at strict rigor: unowned changed file `scripts/file-01.sh` cannot be vetoed; graph: run (unowned changed file `scripts/file-01.sh` runs every job)"
+	);
+
+	// 2 unowned files: plural wording, first file + `and 1 more`.
+	assert_eq!(
+		decide_reason("scripts/file-01.sh,scripts/file-02.sh"),
+		"default skip, rigor strict: model said skip (not ios); model skip overruled at strict rigor: unowned changed files `scripts/file-01.sh` and 1 more cannot be vetoed; graph: run (unowned changed file `scripts/file-01.sh` runs every job)"
+	);
+
+	// 50 unowned files: plural wording, first file + `and 49 more` (remaining 49 omitted).
+	let fifty_files = (1..=50)
+		.map(|index| format!("scripts/file-{index:02}.sh"))
+		.collect::<Vec<_>>()
+		.join(",");
+	let fifty_reason = decide_reason(&fifty_files);
+	assert_eq!(
+		fifty_reason,
+		"default skip, rigor strict: model said skip (not ios); model skip overruled at strict rigor: unowned changed files `scripts/file-01.sh` and 49 more cannot be vetoed; graph: run (unowned changed file `scripts/file-01.sh` runs every job)"
+	);
+	assert!(!fifty_reason.contains("scripts/file-02.sh"));
+	assert!(!fifty_reason.contains("scripts/file-50.sh"));
+	assert_eq!(skip_mock.calls(), 3);
 }
 
 /// Spawn a one-shot raw HTTP/1.1 responder that captures and returns the exact request body bytes.
@@ -5418,14 +5510,15 @@ fn openrouter_request_body_adds_throughput_and_low_reasoning_while_other_presets
 		"Jobs with graph verdicts: {expected_jobs:?}. Changed files: {changed_files:?}. Affected workspace packages: {affected:?}. Recent history: {history:?}."
 	);
 
-	// 1. OpenRouter wire body includes exact `provider` and `reasoning` objects.
+	// 1. OpenRouter wire body defaults to literal `deepseek/deepseek-v4.1-flash` and
+	//    includes exact `provider` and `reasoning` objects.
 	let (or_url, or_handle) =
 		spawn_raw_http_body_capture_once(raw_http_response("200 OK", ok_chat));
-	runtime
+	let or_outcome = runtime
 		.block_on(provider::query_external_decision_provider(
 			CiDecisionProvider::Openrouter,
 			&provider::ProviderOverrides {
-				model: Some("deepseek/deepseek-v4.1-flash"),
+				model: None,
 				api_url: Some(&or_url),
 				api_key: Some("test-openrouter-key"),
 				api_key_env: None,
@@ -5434,6 +5527,7 @@ fn openrouter_request_body_adds_throughput_and_low_reasoning_while_other_presets
 			&prompt,
 		))
 		.unwrap();
+	assert_eq!(or_outcome.model_used, "deepseek/deepseek-v4.1-flash");
 	let or_wire_bytes = or_handle.join().unwrap();
 	let expected_openrouter_body = json!({
 		"model": "deepseek/deepseek-v4.1-flash",
