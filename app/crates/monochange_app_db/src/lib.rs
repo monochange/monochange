@@ -576,7 +576,7 @@ impl welds::migrations::MigrationWriter for CreateRepositoryMergedPrs {
 /// for hosted CI decision proxying.
 impl welds::migrations::MigrationWriter for CreateModelKeys {
 	fn up_sql(&self, _syntax: welds::Syntax) -> Vec<String> {
-		sql_statements(
+		let mut statements = sql_statements(
 			r"
             CREATE TABLE IF NOT EXISTS model_keys (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -613,12 +613,25 @@ impl welds::migrations::MigrationWriter for CreateModelKeys {
             CREATE INDEX IF NOT EXISTS idx_repository_model_links_key
                 ON repository_model_links(model_key_id);
         ",
-		)
+		);
+		// Defence in depth: moving a repository row to a different installation
+		// must never leave the previous owner's personal model key link attached.
+		statements.push(
+			r"CREATE TRIGGER IF NOT EXISTS trg_repositories_clear_model_link_on_transfer
+                AFTER UPDATE OF installation_id ON repositories
+                WHEN NEW.installation_id <> OLD.installation_id
+                BEGIN
+                    DELETE FROM repository_model_links WHERE repository_id = NEW.id;
+                END;"
+				.to_owned(),
+		);
+		statements
 	}
 
 	fn down_sql(&self, _syntax: welds::Syntax) -> Vec<String> {
 		sql_statements(
 			r"
+            DROP TRIGGER IF EXISTS trg_repositories_clear_model_link_on_transfer;
             DROP INDEX IF EXISTS idx_repository_model_links_key;
             DROP TABLE IF EXISTS repository_model_links;
             DROP INDEX IF EXISTS idx_model_keys_user;

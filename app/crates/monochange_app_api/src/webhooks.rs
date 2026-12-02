@@ -536,14 +536,24 @@ async fn sync_installation(
 
 	for repository in repositories {
 		if add {
-			let exists: Option<i32> =
-				sqlx::query_scalar("SELECT id FROM repositories WHERE github_repo_id = $1")
-					.bind(repository.id)
-					.fetch_optional(&mut *transaction)
-					.await
-					.map_err(|error| db_error(&error))?;
+			let existing: Option<(i32, i32)> = sqlx::query_as(
+				"SELECT id, installation_id FROM repositories WHERE github_repo_id = $1",
+			)
+			.bind(repository.id)
+			.fetch_optional(&mut *transaction)
+			.await
+			.map_err(|error| db_error(&error))?;
 
-			if exists.is_some() {
+			if let Some((repo_id, existing_installation_id)) = existing {
+				if existing_installation_id != installation_id {
+					// A repository moving to a different installation must never
+					// inherit the previous owner's personal model key link.
+					sqlx::query("DELETE FROM repository_model_links WHERE repository_id = $1")
+						.bind(repo_id)
+						.execute(&mut *transaction)
+						.await
+						.map_err(|error| db_error(&error))?;
+				}
 				sqlx::query(
 					"UPDATE repositories SET installation_id = $2, github_full_name = $3, github_private = $4, updated_at = $5 WHERE github_repo_id = $1",
 				)
@@ -552,7 +562,7 @@ async fn sync_installation(
 				.bind(&repository.full_name)
 				.bind(repository.private)
 				.bind(chrono::Utc::now().to_rfc3339())
-					.execute(&mut *transaction)
+				.execute(&mut *transaction)
 				.await
 				.map_err(|error| db_error(&error))?;
 			} else {

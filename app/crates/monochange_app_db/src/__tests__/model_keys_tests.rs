@@ -439,3 +439,64 @@ async fn suspended_installation_resolves_as_not_installed_and_allows_key_owner_l
 		}
 	);
 }
+
+#[tokio::test]
+async fn repository_installation_transfer_trigger_clears_link_only_when_installation_changes() {
+	let pool = setup_db().await;
+	let alice_key = create_user_key(
+		&pool,
+		1,
+		&NewModelKey {
+			label: "Alice key",
+			provider: "openrouter",
+			base_url: None,
+			model: "deepseek/deepseek-v4.1-flash",
+			sealed_api_key: "v1:alice",
+			key_hint: "1111",
+		},
+	)
+	.await
+	.unwrap();
+	set_repository_link(&pool, 100, Some(alice_key.id))
+		.await
+		.unwrap();
+
+	// Updating metadata on the same installation keeps the link intact.
+	sqlx::query(
+		"UPDATE repositories
+		 SET installation_id = 1, github_full_name = 'alice/app-renamed'
+		 WHERE id = 100",
+	)
+	.execute(&pool)
+	.await
+	.unwrap();
+	assert_eq!(
+		list_user_repository_links(&pool, 1)
+			.await
+			.unwrap()
+			.get(&100),
+		Some(&alice_key.id)
+	);
+
+	// Moving the repository to installation 2 fires the defence-in-depth trigger
+	// and removes the previous owner's link.
+	sqlx::query("UPDATE repositories SET installation_id = 2 WHERE id = 100")
+		.execute(&pool)
+		.await
+		.unwrap();
+	assert!(
+		list_user_repository_links(&pool, 1)
+			.await
+			.unwrap()
+			.is_empty()
+	);
+	assert_eq!(
+		resolve_key_for_github_repository(&pool, 90001)
+			.await
+			.unwrap(),
+		RepositoryModelLookup::Installed {
+			repository_id: 100,
+			key: None,
+		}
+	);
+}
