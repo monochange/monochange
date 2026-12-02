@@ -661,6 +661,16 @@ async fn verify_and_verify_with_audience_require_exp_nbf_iss_and_string_aud() {
 		let mut numeric_iss = base_claims(aud);
 		numeric_iss["iss"] = serde_json::json!(12345);
 
+		let mut array_iss = base_claims(aud);
+		array_iss["iss"] = serde_json::json!([super::GITHUB_ACTIONS_ISSUER]);
+
+		let mut multi_array_iss = base_claims(aud);
+		multi_array_iss["iss"] =
+			serde_json::json!([super::GITHUB_ACTIONS_ISSUER, "https://other.example"]);
+
+		let mut wrong_array_aud = base_claims(aud);
+		wrong_array_aud["aud"] = serde_json::json!(["https://other.example"]);
+
 		for (label, claims) in [
 			("missing exp", missing_exp),
 			("missing nbf", missing_nbf),
@@ -668,6 +678,9 @@ async fn verify_and_verify_with_audience_require_exp_nbf_iss_and_string_aud() {
 			("missing aud", missing_aud),
 			("numeric aud", numeric_aud),
 			("numeric iss", numeric_iss),
+			("array iss", array_iss),
+			("multi-element array iss", multi_array_iss),
+			("array aud without expected audience", wrong_array_aud),
 		] {
 			let token = sign(claims);
 			let result = if use_default_verify {
@@ -680,5 +693,19 @@ async fn verify_and_verify_with_audience_require_exp_nbf_iss_and_string_aud() {
 				"expected OidcError::Validation for {label} (aud={aud}), got {result:?}"
 			);
 		}
+
+		// Valid RFC 7519 `aud` array containing the expected audience still passes.
+		let mut valid_array_aud = base_claims(aud);
+		valid_array_aud["aud"] = serde_json::json!(["https://other.example", aud]);
+		let valid_array_aud_token = sign(valid_array_aud);
+		let verified = if use_default_verify {
+			verifier.verify(&valid_array_aud_token).await.unwrap()
+		} else {
+			verifier
+				.verify_with_audience(&valid_array_aud_token, aud)
+				.await
+				.unwrap()
+		};
+		assert_eq!(verified.iss, super::GITHUB_ACTIONS_ISSUER);
 	}
 }

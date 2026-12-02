@@ -65,8 +65,15 @@ pub enum OidcError {
 }
 
 /// The GitHub Actions OIDC claims the endpoint authorizes against.
+///
+/// `iss` is decoded as a scalar `String` so non-scalar / array `iss` payloads
+/// fail decoding even when `jsonwebtoken` would otherwise match an array entry.
+/// By contrast, `aud` arrays that contain the expected audience are valid JWT
+/// per RFC 7519 and are validated by `jsonwebtoken::Validation`.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct OidcClaims {
+	/// Token issuer (must be a scalar JSON string matching [`GITHUB_ACTIONS_ISSUER`]).
+	pub iss: String,
 	/// Repository full name, e.g. `owner/repo`.
 	#[serde(rename = "repository")]
 	pub repository: String,
@@ -208,8 +215,10 @@ impl OidcVerifier {
 	/// [`verify`](Self::verify) and [`verify_with_audience`](Self::verify_with_audience).
 	///
 	/// Explicitly requires `exp`, `nbf`, `iss`, and `aud` so tokens omitting
-	/// any of those claims or carrying non-string `iss`/`aud` values are
-	/// rejected rather than skipped by `jsonwebtoken`'s optional-claim checks.
+	/// any of those claims are rejected rather than skipped by `jsonwebtoken`'s
+	/// optional-claim checks. `OidcClaims::iss` enforces a scalar string `iss`,
+	/// while `aud` arrays that contain the expected audience remain accepted as
+	/// valid JWT (RFC 7519).
 	fn build_validation(&self, audience: &str) -> Validation {
 		// GitHub signs its OIDC tokens with RS256 only. Pinning the algorithm
 		// instead of trusting `header.alg` rejects algorithm-confusion tokens
