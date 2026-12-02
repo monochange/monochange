@@ -1166,6 +1166,41 @@ async fn legacy_resync_caps_github_calls_at_twenty_per_request() {
 }
 
 #[tokio::test]
+async fn legacy_resync_non_positive_account_id_leaves_organization_id_unset() {
+	let server = MockServer::start_async().await;
+	let lookup = server
+		.mock_async(|when, then| {
+			when.method(GET).path("/app/installations/1002");
+			then.json_body(serde_json::json!({
+				"account": {"id": 0, "login": "bob", "type": "User"}
+			}));
+		})
+		.await;
+	let mut configured = (*state(&server).await).clone();
+	configured.github_app = Some(test_app(&server));
+	let state = Arc::new(configured);
+
+	let repos = crate::server_fns::repos::accessible_repositories(&state, 2)
+		.await
+		.unwrap();
+	assert_eq!(repos.len(), 1);
+	assert_eq!(
+		repos[0].organization_id, None,
+		"non-Linked InvalidAccount outcome must leave repository organization_id unset"
+	);
+	assert_eq!(repos[0].github_account_id, None);
+	lookup.assert_calls_async(1).await;
+
+	let stored: (Option<i32>, Option<i64>) = sqlx::query_as(
+		"SELECT organization_id, github_account_id FROM installations WHERE github_installation_id = 1002",
+	)
+	.fetch_one(&state.db)
+	.await
+	.unwrap();
+	assert_eq!(stored, (None, None));
+}
+
+#[tokio::test]
 async fn failed_github_lookups_leave_the_installation_for_the_next_visit() {
 	let server = MockServer::start_async().await;
 	server

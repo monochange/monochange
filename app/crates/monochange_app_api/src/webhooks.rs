@@ -541,7 +541,9 @@ async fn sync_installation(
 		.map_err(|error| db_error(&error))?
 		{
 			monochange_app_db::projects::LinkInstallationOutcome::Linked(_)
-			| monochange_app_db::projects::LinkInstallationOutcome::AccountConflict => {}
+			| monochange_app_db::projects::LinkInstallationOutcome::AccountConflict
+			| monochange_app_db::projects::LinkInstallationOutcome::InstallationUnavailable
+			| monochange_app_db::projects::LinkInstallationOutcome::InvalidAccount => {}
 		}
 	}
 

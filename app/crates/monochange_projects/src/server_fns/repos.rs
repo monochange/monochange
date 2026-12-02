@@ -197,17 +197,29 @@ async fn link_legacy_installations(
 			);
 			continue;
 		};
-		let mut connection = state.db.acquire().await.map_err(storage_err)?;
-		let monochange_app_db::projects::LinkInstallationOutcome::Linked(organization_id) =
-			monochange_app_db::projects::link_installation_organization(
-				&mut connection,
-				installation_id,
-				&account,
-			)
+		let mut transaction = state
+			.db
+			.begin_with("BEGIN IMMEDIATE")
 			.await
-			.map_err(storage_err)?
-		else {
-			continue;
+			.map_err(storage_err)?;
+		let outcome = monochange_app_db::projects::link_installation_organization(
+			&mut transaction,
+			installation_id,
+			&account,
+		)
+		.await
+		.map_err(storage_err)?;
+		let organization_id = match outcome {
+			monochange_app_db::projects::LinkInstallationOutcome::Linked(organization_id) => {
+				transaction.commit().await.map_err(storage_err)?;
+				organization_id
+			}
+			monochange_app_db::projects::LinkInstallationOutcome::AccountConflict
+			| monochange_app_db::projects::LinkInstallationOutcome::InstallationUnavailable
+			| monochange_app_db::projects::LinkInstallationOutcome::InvalidAccount => {
+				transaction.rollback().await.map_err(storage_err)?;
+				continue;
+			}
 		};
 
 		for repository in repositories

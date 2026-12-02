@@ -85,6 +85,12 @@ pub enum LinkInstallationOutcome {
 	/// already linked to an organisation with a different provider/account id,
 	/// so no organisation or installation row was modified.
 	AccountConflict,
+	/// The installation row no longer exists or changed before the link could
+	/// be written, so nothing was written.
+	InstallationUnavailable,
+	/// A GitHub account identity carried a non-positive external id, so nothing
+	/// was written.
+	InvalidAccount,
 }
 
 /// Inserts or refreshes an organisation and links the installation to it.
@@ -92,17 +98,29 @@ pub enum LinkInstallationOutcome {
 /// Called whenever the provider tells monochange about an installation's
 /// account, so logins and avatars follow renames. When linking a GitHub
 /// installation whose `github_account_id` is still `NULL`, this also fills it
-/// from `account.external_id`. If the installation already stores a different
-/// `github_account_id`, or is already linked to an organisation whose
-/// `(provider, github_id)` differs from `account`, this writes nothing and
-/// returns [`LinkInstallationOutcome::AccountConflict`].
+/// from `account.external_id`. Runs atomically inside a transaction (or nested
+/// savepoint when called inside an outer transaction): if a GitHub account id
+/// is non-positive, the stored identity conflicts, or the guarded update does
+/// not update exactly one installation row, nothing is written.
 pub async fn link_installation_organization(
 	executor: &mut sqlx::SqliteConnection,
 	installation_id: i32,
 	account: &AccountIdentity,
 ) -> Result<LinkInstallationOutcome, sqlx::Error> {
-	let github_account_id =
-		(account.provider == GITHUB && account.external_id > 0).then_some(account.external_id);
+	let github_account_id = if account.provider == GITHUB {
+		if account.external_id <= 0 {
+			tracing::warn!(
+				installation_id,
+				"refusing to link installation with non-positive GitHub account id"
+			);
+			return Ok(LinkInstallationOutcome::InvalidAccount);
+		}
+		Some(account.external_id)
+	} else {
+		None
+	};
+
+	let mut transaction = sqlx::Connection::begin(&mut *executor).await?;
 	let existing = sqlx::query(
 		"SELECT i.github_account_id, i.organization_id,
 		        o.provider AS org_provider, o.github_id AS org_github_id
@@ -111,7 +129,7 @@ pub async fn link_installation_organization(
 		 WHERE i.id = $1",
 	)
 	.bind(installation_id)
-	.fetch_optional(&mut *executor)
+	.fetch_optional(&mut *transaction)
 	.await?;
 	if let (Some(expected), Some(row)) = (github_account_id, existing) {
 		let stored_account_id: Option<i64> = row.get("github_account_id");
@@ -127,6 +145,7 @@ pub async fn link_installation_organization(
 				installation_id,
 				"refusing to link installation whose stored identity differs from account identity"
 			);
+			transaction.rollback().await?;
 			return Ok(LinkInstallationOutcome::AccountConflict);
 		}
 	}
@@ -147,9 +166,9 @@ pub async fn link_installation_organization(
 	.bind(&account.avatar_url)
 	.bind(&account.account_type)
 	.bind(now())
-	.fetch_one(&mut *executor)
+	.fetch_one(&mut *transaction)
 	.await?;
-	sqlx::query(
+	let updated = sqlx::query(
 		"UPDATE installations
 		 SET organization_id = $2,
 		     github_account_id = COALESCE(github_account_id, $3)
@@ -170,8 +189,13 @@ pub async fn link_installation_organization(
 	.bind(installation_id)
 	.bind(organization_id)
 	.bind(github_account_id)
-	.execute(&mut *executor)
+	.execute(&mut *transaction)
 	.await?;
+	if updated.rows_affected() != 1 {
+		transaction.rollback().await?;
+		return Ok(LinkInstallationOutcome::InstallationUnavailable);
+	}
+	transaction.commit().await?;
 	Ok(LinkInstallationOutcome::Linked(organization_id))
 }
 

@@ -436,3 +436,159 @@ async fn link_installation_organization_fills_null_and_refuses_conflicting_accou
 			.all(|(_, value)| !value.contains("other-org-secret-login"))
 	);
 }
+
+#[tokio::test]
+async fn link_installation_organization_returns_unavailable_and_rolls_back_for_missing_installation()
+ {
+	let pool = pool().await;
+	let org_id = link(&pool, 1, &acme("acme", Some("https://avatars/acme.png"))).await;
+
+	// Non-existent installation with a brand-new account must return
+	// InstallationUnavailable and leave the organizations table untouched.
+	let mut ghost = acme("ghost-org", Some("https://avatars/ghost.png"));
+	ghost.external_id = 6001;
+	let mut connection = pool.acquire().await.unwrap();
+	let outcome = link_installation_organization(&mut connection, 999, &ghost)
+		.await
+		.unwrap();
+	assert_eq!(outcome, LinkInstallationOutcome::InstallationUnavailable);
+
+	// Non-existent installation referencing an existing organisation must also
+	// roll back any login/avatar update on that organisation row.
+	let outcome = link_installation_organization(
+		&mut connection,
+		999,
+		&acme("acme-must-not-update", Some("https://avatars/new.png")),
+	)
+	.await
+	.unwrap();
+	drop(connection);
+	assert_eq!(outcome, LinkInstallationOutcome::InstallationUnavailable);
+
+	let org_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM organizations")
+		.fetch_one(&pool)
+		.await
+		.unwrap();
+	assert_eq!(org_count, 1);
+	let existing = find_organization(&pool, GITHUB, "acme")
+		.await
+		.unwrap()
+		.unwrap();
+	assert_eq!(existing.id, org_id);
+	assert_eq!(existing.login, "acme");
+	assert_eq!(
+		existing.avatar_url.as_deref(),
+		Some("https://avatars/acme.png")
+	);
+	assert!(
+		find_organization(&pool, GITHUB, "ghost-org")
+			.await
+			.unwrap()
+			.is_none()
+	);
+}
+
+#[tokio::test]
+async fn link_installation_organization_rolls_back_savepoint_inside_outer_transaction_on_zero_row_update()
+ {
+	let pool = pool().await;
+	let org_id = link(&pool, 1, &acme("acme", Some("https://avatars/acme.png"))).await;
+
+	let mut outer = pool.begin().await.unwrap();
+	// An earlier write in the outer transaction must still commit after the
+	// inner savepoint rolls back.
+	sqlx::query("UPDATE users SET github_login = 'alice-outer' WHERE id = 1")
+		.execute(&mut *outer)
+		.await
+		.unwrap();
+
+	let mut ghost = acme("ghost-in-tx", None);
+	ghost.external_id = 6002;
+	assert_eq!(
+		link_installation_organization(&mut outer, 999, &ghost)
+			.await
+			.unwrap(),
+		LinkInstallationOutcome::InstallationUnavailable
+	);
+	assert_eq!(
+		link_installation_organization(&mut outer, 999, &acme("acme-mutated-in-tx", None))
+			.await
+			.unwrap(),
+		LinkInstallationOutcome::InstallationUnavailable
+	);
+	outer.commit().await.unwrap();
+
+	let user_login: String = sqlx::query_scalar("SELECT github_login FROM users WHERE id = 1")
+		.fetch_one(&pool)
+		.await
+		.unwrap();
+	assert_eq!(user_login, "alice-outer");
+
+	let org_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM organizations")
+		.fetch_one(&pool)
+		.await
+		.unwrap();
+	assert_eq!(org_count, 1);
+	let existing = find_organization(&pool, GITHUB, "acme")
+		.await
+		.unwrap()
+		.unwrap();
+	assert_eq!(existing.id, org_id);
+	assert_eq!(existing.login, "acme");
+	assert!(
+		find_organization(&pool, GITHUB, "ghost-in-tx")
+			.await
+			.unwrap()
+			.is_none()
+	);
+}
+
+#[tokio::test]
+async fn link_installation_organization_rejects_non_positive_github_account_id() {
+	let pool = pool().await;
+	let org_id = link(&pool, 1, &acme("acme", None)).await;
+
+	for bad_id in [0_i64, -1_i64] {
+		let mut invalid = acme("invalid-github-id", None);
+		invalid.external_id = bad_id;
+		let mut connection = pool.acquire().await.unwrap();
+
+		// Linked installation 1 keeps its existing org link and github_account_id.
+		assert_eq!(
+			link_installation_organization(&mut connection, 1, &invalid)
+				.await
+				.unwrap(),
+			LinkInstallationOutcome::InvalidAccount
+		);
+		// Unlinked installation 2 stays unlinked with NULL github_account_id.
+		assert_eq!(
+			link_installation_organization(&mut connection, 2, &invalid)
+				.await
+				.unwrap(),
+			LinkInstallationOutcome::InvalidAccount
+		);
+		drop(connection);
+
+		let inst_one: (Option<i32>, Option<i64>) = sqlx::query_as(
+			"SELECT organization_id, github_account_id FROM installations WHERE id = 1",
+		)
+		.fetch_one(&pool)
+		.await
+		.unwrap();
+		assert_eq!(inst_one, (Some(org_id), Some(5001)));
+
+		let inst_two: (Option<i32>, Option<i64>) = sqlx::query_as(
+			"SELECT organization_id, github_account_id FROM installations WHERE id = 2",
+		)
+		.fetch_one(&pool)
+		.await
+		.unwrap();
+		assert_eq!(inst_two, (None, None));
+	}
+
+	let org_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM organizations")
+		.fetch_one(&pool)
+		.await
+		.unwrap();
+	assert_eq!(org_count, 1);
+}
