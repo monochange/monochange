@@ -35,7 +35,8 @@ export const DEFAULT_OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/complet
 export const DEFAULT_OPENCODE_GO_API_KEY_ENV = "OPENCODE_API_KEY";
 export const DEFAULT_OPENROUTER_API_KEY_ENV = "OPENROUTER_API_KEY";
 export const DEFAULT_API_KEY_ENV = DEFAULT_OPENCODE_GO_API_KEY_ENV;
-export const BANNED_MODEL_SUBSTRING = "deepseek-v4-pro";
+/** Matches every DeepSeek Pro model id variant case-insensitively while allowing Flash models. */
+export const BANNED_MODEL_PATTERN = /deepseek.*(?:^|[^a-z])pro(?:$|[^a-z0-9])/i;
 
 /**
  * Timeout budget for proxied CLI evaluations.
@@ -65,9 +66,9 @@ export function validateEvalProvider(raw: string): EvalProvider {
 }
 
 export function assertModelAllowed(model: string): void {
-	if (model.toLowerCase().includes(BANNED_MODEL_SUBSTRING)) {
+	if (BANNED_MODEL_PATTERN.test(model)) {
 		throw new Error(
-			`Refused banned model "${model}": models containing "${BANNED_MODEL_SUBSTRING}" are prohibited on every provider.`,
+			`Refused banned model "${model}": DeepSeek Pro models are prohibited on every provider.`,
 		);
 	}
 }

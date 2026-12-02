@@ -1535,7 +1535,7 @@ describe("ci-gatekeeper eval harness", () => {
 		}
 	});
 
-	it("validates provider/model options, requires --model on openrouter, and refuses deepseek-v4-pro before any request", async () => {
+	it("validates provider/model options, requires --model on openrouter, and refuses all DeepSeek Pro variants before smoke or any request", async () => {
 		expect(validateEvalProvider("opencode-go")).toBe("opencode-go");
 		expect(validateEvalProvider("openrouter")).toBe("openrouter");
 		expect(() => validateEvalProvider("anthropic")).toThrow(/Invalid --provider/);
@@ -1547,15 +1547,25 @@ describe("ci-gatekeeper eval harness", () => {
 		});
 		expect(() => resolveProviderAndModel("openrouter")).toThrow(/--model <id> is required/);
 		expect(() => resolveProviderAndModel("openrouter", "   ")).toThrow(/--model <id> is required/);
-		expect(resolveProviderAndModel("openrouter", "deepseek/deepseek-chat")).toEqual({
-			provider: "openrouter",
-			model: "deepseek/deepseek-chat",
-		});
+
+		for (const allowed of [
+			"deepseek-v4.1-flash",
+			"deepseek/deepseek-v4.1-flash",
+			"deepseek/deepseek-v4.1-flash-1017",
+		]) {
+			expect(() => assertModelAllowed(allowed)).not.toThrow();
+			expect(resolveProviderAndModel("openrouter", allowed)).toEqual({
+				provider: "openrouter",
+				model: allowed,
+			});
+		}
 
 		for (const banned of [
 			"deepseek-v4-pro",
 			"opencode-go/deepseek-v4-pro",
-			"deepseek/deepseek-v4-pro",
+			"deepseek/deepseek-v4-pro-0813",
+			"~deepseek/deepseek-pro-latest",
+			"DEEPSEEK/DEEPSEEK-PRO-LATEST",
 			"DEEPSEEK-V4-PRO:latest",
 		]) {
 			expect(() => assertModelAllowed(banned)).toThrow(/Refused banned model/);
@@ -1563,17 +1573,18 @@ describe("ci-gatekeeper eval harness", () => {
 			expect(() => resolveProviderAndModel("openrouter", banned)).toThrow(/Refused banned model/);
 		}
 
-		// Confirm executeMatrix rejects deepseek-v4-pro before starting any proxy or request.
+		// Confirm executeMatrix rejects banned models BEFORE smoke test and before any request.
+		let calledSmoke = false;
 		let calledRunner = false;
 		const dir = mkdtempSync(join(tmpdir(), "mc-eval-banned-model-"));
 		try {
 			const scenarios = loadScenarios().slice(0, 1);
 			await expect(
 				executeMatrix({
-					mode: "mock",
+					mode: "live",
 					provider: "openrouter",
-					model: "deepseek/deepseek-v4-pro",
-					skipSmoke: true,
+					model: "~deepseek/deepseek-pro-latest",
+					skipSmoke: false,
 					repetitions: 1,
 					rigors: ["balanced"],
 					promptModes: ["names-only"],
@@ -1582,15 +1593,21 @@ describe("ci-gatekeeper eval harness", () => {
 					rawOutputPath: join(dir, "results.json"),
 					cliTimeoutMs: 5000,
 					upstreamTimeoutMs: 5000,
+					realApiKey: "fake-should-never-be-used",
 					cliPath: "/fake/monochange",
 					skipCliFreshnessCheck: true,
+					smokeRunner: async () => {
+						calledSmoke = true;
+						throw new Error("smoke should not be called");
+					},
 					cliRunner: async () => {
 						calledRunner = true;
-						throw new Error("should not be called");
+						throw new Error("cli should not be called");
 					},
 					log: () => {},
 				}),
 			).rejects.toThrow(/Refused banned model/);
+			expect(calledSmoke).toBe(false);
 			expect(calledRunner).toBe(false);
 		} finally {
 			rmSync(dir, { recursive: true, force: true });
