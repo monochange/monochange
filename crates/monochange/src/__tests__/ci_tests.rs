@@ -2382,6 +2382,24 @@ fn decision_matrix_covers_every_combination_of_default_rigor_model_and_graph() {
 	use monochange_config::CiDefault;
 	use monochange_config::CiRigor;
 
+	#[derive(Debug, Clone, Copy)]
+	enum GraphCase {
+		Skip,
+		DependencyOnly,
+		UnownedOnly,
+		DependencyAndUnowned,
+	}
+
+	impl GraphCase {
+		const fn graph_run(self) -> bool {
+			!matches!(self, Self::Skip)
+		}
+
+		const fn has_unowned_files(self) -> bool {
+			matches!(self, Self::UnownedOnly | Self::DependencyAndUnowned)
+		}
+	}
+
 	let defaults = [CiDefault::Run, CiDefault::Skip];
 	let rigors = [
 		CiRigor::Lenient,
@@ -2390,34 +2408,47 @@ fn decision_matrix_covers_every_combination_of_default_rigor_model_and_graph() {
 		CiRigor::Pedantic,
 	];
 	let models = [ModelVerdict::Run, ModelVerdict::Skip, ModelVerdict::None];
-	let graphs = [true, false];
+	let graph_cases = [
+		GraphCase::Skip,
+		GraphCase::DependencyOnly,
+		GraphCase::UnownedOnly,
+		GraphCase::DependencyAndUnowned,
+	];
 
 	let mut checked = 0usize;
 
 	for default in defaults {
 		for rigor in rigors {
 			for model in models {
-				for graph_run in graphs {
-					let actual = decide::evaluate_decision_rule(default, rigor, model, graph_run);
+				for graph_case in graph_cases {
+					let graph_run = graph_case.graph_run();
+					let has_unowned_files = graph_case.has_unowned_files();
+					let actual = decide::evaluate_decision_rule(
+						default,
+						rigor,
+						model,
+						graph_run,
+						has_unowned_files,
+					);
 					let expected = match model {
 						ModelVerdict::None => graph_run,
 						ModelVerdict::Run => true,
 						ModelVerdict::Skip => {
-							match default {
-								CiDefault::Run => {
-									match rigor {
-										CiRigor::Lenient | CiRigor::Balanced => false,
-										CiRigor::Strict | CiRigor::Pedantic => graph_run,
+							match rigor {
+								CiRigor::Lenient | CiRigor::Balanced => false,
+								CiRigor::Strict | CiRigor::Pedantic => {
+									match default {
+										CiDefault::Run => graph_run,
+										CiDefault::Skip => graph_run && has_unowned_files,
 									}
 								}
-								CiDefault::Skip => false,
 							}
 						}
 					};
 
 					assert_eq!(
 						actual, expected,
-						"mismatch for D={default}, R={rigor}, M={model:?}, G={graph_run}"
+						"mismatch for D={default}, R={rigor}, M={model:?}, G={graph_case:?}"
 					);
 					checked += 1;
 				}
@@ -2425,7 +2456,106 @@ fn decision_matrix_covers_every_combination_of_default_rigor_model_and_graph() {
 		}
 	}
 
-	assert_eq!(checked, 48, "expected all 2x4x3x2 = 48 combinations");
+	assert_eq!(checked, 96, "expected all 2x4x3x4 = 96 combinations");
+
+	// `always = true` and `--unconditional` override every combination, including
+	// default=skip + model=skip + graph=skip across every rigor level.
+	let server = MockServer::start();
+	let skip_mock = server.mock(|when, then| {
+		when.method(POST).path("/always-skip");
+		then.status(HTTP_OK).json_body(json!({
+			"choices": [{
+				"message": {
+					"content": "{\"always-skip\":{\"run\":false,\"reason\":\"no-op\"},\"normal-skip\":{\"run\":false,\"reason\":\"no-op\"}}"
+				}
+			}]
+		}));
+	});
+	let repo = tempdir().unwrap();
+	init_git_repo_with_origin(repo.path(), "https://github.com/acme/matrix-overrides.git");
+	write_ci_workspace(
+		repo.path(),
+		r#"
+[ci]
+default = "skip"
+rigor = "lenient"
+
+[ci.model]
+provider = "openrouter"
+api_key_env = "TEST_MATRIX_OVERRIDE_KEY"
+
+[ci.jobs.always-skip]
+default = "skip"
+always = true
+packages = ["app"]
+
+[ci.jobs.normal-skip]
+default = "skip"
+packages = ["app"]
+"#,
+	);
+
+	// Rule 2 (`always = true`) runs even with D=skip, G=skip, M=skip.
+	let always_out = temp_env::with_var("TEST_MATRIX_OVERRIDE_KEY", Some("k"), || {
+		run_mc(
+			repo.path(),
+			&[
+				"ci",
+				"decide",
+				"--branch",
+				"feat/docs",
+				"--api-url",
+				&server.url("/always-skip"),
+				"--changed-files",
+				"docs/guide.md",
+				"--format",
+				"json",
+			],
+		)
+		.unwrap()
+	});
+	let always_report: CiDecideReport = serde_json::from_str(&always_out).unwrap();
+	assert!(
+		always_report
+			.jobs
+			.iter()
+			.find(|j| j.job == "always-skip")
+			.unwrap()
+			.run
+	);
+	assert!(
+		!always_report
+			.jobs
+			.iter()
+			.find(|j| j.job == "normal-skip")
+			.unwrap()
+			.run
+	);
+
+	// Rule 1 (`--unconditional`) forces every job to run, even D=skip + G=skip + M=skip.
+	let uncond_out = temp_env::with_var("TEST_MATRIX_OVERRIDE_KEY", Some("k"), || {
+		run_mc(
+			repo.path(),
+			&[
+				"ci",
+				"decide",
+				"--branch",
+				"feat/docs",
+				"--unconditional",
+				"--api-url",
+				&server.url("/always-skip"),
+				"--changed-files",
+				"docs/guide.md",
+				"--format",
+				"json",
+			],
+		)
+		.unwrap()
+	});
+	let uncond_report: CiDecideReport = serde_json::from_str(&uncond_out).unwrap();
+	assert!(uncond_report.unconditional);
+	assert!(uncond_report.jobs.iter().all(|j| j.run));
+	assert_eq!(skip_mock.calls(), 2);
 }
 
 #[test]
@@ -5018,4 +5148,170 @@ paths = ["other/**"]
 	hang_handle.join().unwrap();
 	let timeout_report: CiDecideReport = serde_json::from_str(&timeout_out).unwrap();
 	assert_graph_fallback(&timeout_report, "timeout/lenient", "provider failed:");
+}
+
+#[test]
+fn strict_and_pedantic_overrule_model_skip_on_unowned_files_even_with_dependency_match() {
+	let server = MockServer::start();
+	let skip_all = server.mock(|when, then| {
+		when.method(POST).path("/skip-all");
+		then.status(HTTP_OK).json_body(json!({
+			"choices": [{
+				"message": {
+					"content": "{\"run-job\":{\"run\":false,\"reason\":\"model says skip\"},\"skip-job\":{\"run\":false,\"reason\":\"model says skip\"}}"
+				}
+			}]
+		}));
+	});
+
+	let repo = gatekeeper_fixture();
+	init_git_repo_with_origin(repo.path(), "https://github.com/acme/unowned-overrule.git");
+
+	let run_case = |rigor: &str, changed_files: &str| -> CiDecideReport {
+		fs::write(
+			repo.path().join("monochange.toml"),
+			format!(
+				r#"
+[ci]
+rigor = "{rigor}"
+
+[ci.model]
+provider = "openrouter"
+api_key_env = "TEST_UNOWNED_OVERRULE_KEY"
+
+[ci.jobs.run-job]
+default = "run"
+packages = ["leptoskit_windows"]
+
+[ci.jobs.skip-job]
+default = "skip"
+packages = ["leptoskit_windows"]
+"#
+			),
+		)
+		.unwrap();
+
+		let out = temp_env::with_var("TEST_UNOWNED_OVERRULE_KEY", Some("test-key"), || {
+			run_mc(
+				repo.path(),
+				&[
+					"ci",
+					"decide",
+					"--branch",
+					"feat/unowned-check",
+					"--api-url",
+					&server.url("/skip-all"),
+					"--changed-files",
+					changed_files,
+					"--format",
+					"json",
+				],
+			)
+			.unwrap()
+		});
+
+		serde_json::from_str(&out).unwrap()
+	};
+
+	let job = |report: &CiDecideReport, id: &str| {
+		report
+			.jobs
+			.iter()
+			.find(|entry| entry.job == id)
+			.unwrap()
+			.clone()
+	};
+
+	// 1. Dependency-only change (`crates/ws_support/src/lib.rs`, dep of `leptoskit_windows`):
+	//    - lenient & balanced: model veto skips both run-job and skip-job.
+	//    - strict & pedantic: run-job overrules skip (default=run follows graph); skip-job keeps model veto.
+	for rigor in ["lenient", "balanced"] {
+		let report = run_case(rigor, "crates/ws_support/src/lib.rs");
+		assert!(!job(&report, "run-job").run, "{rigor} dep-only run-job");
+		assert!(!job(&report, "skip-job").run, "{rigor} dep-only skip-job");
+	}
+	for rigor in ["strict", "pedantic"] {
+		let report = run_case(rigor, "crates/ws_support/src/lib.rs");
+		let run_j = job(&report, "run-job");
+		let skip_j = job(&report, "skip-job");
+		assert!(run_j.run, "{rigor} dep-only run-job must overrule skip");
+		assert!(
+			run_j.reason.contains(&format!(
+				r#"model skip overruled at {rigor} rigor: default = "run" follows graph verdict"#
+			)),
+			"unexpected reason: {}",
+			run_j.reason
+		);
+		assert!(
+			!skip_j.run,
+			"{rigor} dep-only skip-job must keep model veto"
+		);
+	}
+
+	// 2. Unowned-only change (`scripts/release.sh`):
+	//    - lenient & balanced: model veto skips both.
+	//    - strict & pedantic: model skip is overruled for BOTH default=run and default=skip.
+	for rigor in ["lenient", "balanced"] {
+		let report = run_case(rigor, "scripts/release.sh");
+		assert!(!job(&report, "run-job").run, "{rigor} unowned run-job");
+		assert!(!job(&report, "skip-job").run, "{rigor} unowned skip-job");
+	}
+	for rigor in ["strict", "pedantic"] {
+		let report = run_case(rigor, "scripts/release.sh");
+		for id in ["run-job", "skip-job"] {
+			let entry = job(&report, id);
+			assert!(entry.run, "{rigor} unowned {id} must overrule skip");
+			assert!(
+				entry.reason.contains(&format!(
+					"model skip overruled at {rigor} rigor: unowned changed file `scripts/release.sh` cannot be vetoed"
+				)),
+				"unexpected reason for {id}: {}",
+				entry.reason
+			);
+		}
+	}
+
+	// 3. BOTH a dependency change AND an unowned file at once:
+	//    Graph reports `RootDependency` first, NOT `UnownedChange`, yet strict & pedantic
+	//    must still overrule the model's skip for BOTH default=run and default=skip!
+	for rigor in ["lenient", "balanced"] {
+		let report = run_case(rigor, "crates/ws_support/src/lib.rs,scripts/release.sh");
+		assert!(!job(&report, "run-job").run, "{rigor} both run-job");
+		assert!(!job(&report, "skip-job").run, "{rigor} both skip-job");
+	}
+	for rigor in ["strict", "pedantic"] {
+		let report = run_case(rigor, "crates/ws_support/src/lib.rs,scripts/release.sh");
+		for id in ["run-job", "skip-job"] {
+			let entry = job(&report, id);
+			assert!(entry.run, "{rigor} both {id} must overrule skip");
+			assert!(
+				entry
+					.reason
+					.contains("a dependency of root `leptoskit_windows`"),
+				"expected dependency reason first in graph part: {}",
+				entry.reason
+			);
+			assert!(
+				entry.reason.contains(&format!(
+					"model skip overruled at {rigor} rigor: unowned changed file `scripts/release.sh` cannot be vetoed"
+				)),
+				"expected unowned-file overrule reason for {id}: {}",
+				entry.reason
+			);
+		}
+	}
+
+	// 4. Multiple unowned files format plural phrasing cleanly.
+	let plural = run_case("strict", "scripts/a.sh,scripts/b.sh");
+	let skip_plural = job(&plural, "skip-job");
+	assert!(skip_plural.run);
+	assert!(
+		skip_plural.reason.contains(
+			"model skip overruled at strict rigor: unowned changed files `scripts/a.sh`, `scripts/b.sh` cannot be vetoed"
+		),
+		"unexpected plural reason: {}",
+		skip_plural.reason
+	);
+
+	assert!(skip_all.calls() >= 13);
 }

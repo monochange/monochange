@@ -929,3 +929,134 @@ fn cli_ci_env_fallbacks_cover_repo_identity_secret_token_and_jev_endpoint() {
 	assert_eq!(report.provider, "jev");
 	assert!(report.run);
 }
+
+#[test]
+fn cli_ci_decide_pedantic_runs_on_readme_typo_and_changeset_only_pr_and_overrules_model_skip() {
+	let server = MockServer::start();
+	let skip_mock = server.mock(|when, then| {
+		when.method(POST).path("/pedantic-skip");
+		then.status(HTTP_OK).json_body(json!({
+			"choices": [{
+				"message": {
+					"content": "{\"rust-test\":{\"run\":false,\"reason\":\"docs or changeset only\"},\"ios\":{\"run\":false,\"reason\":\"docs or changeset only\"},\"docs-check\":{\"run\":false,\"reason\":\"docs or changeset only\"}}"
+				}
+			}]
+		}));
+	});
+
+	let repo = tempdir().unwrap();
+	init_git_repo(
+		repo.path(),
+		"https://github.com/monochange/pedantic-unowned.git",
+	);
+	write_gated_workspace(repo.path());
+
+	let api_url = server.url("/pedantic-skip");
+
+	let run_with_config = |rigor: &str, extra_jobs: &str, changed_file: &str| -> CiDecideReport {
+		fs::write(
+			repo.path().join("monochange.toml"),
+			format!(
+				r#"
+[ci]
+rigor = "{rigor}"
+
+[ci.model]
+provider = "openrouter"
+api_key_env = "TEST_PEDANTIC_CLI_KEY"
+
+[ci.jobs.rust-test]
+default = "run"
+packages = ["app"]
+
+[ci.jobs.ios]
+default = "skip"
+packages = ["app"]
+{extra_jobs}
+"#
+			),
+		)
+		.unwrap();
+
+		let output = run_cli(
+			repo.path(),
+			&[
+				"ci",
+				"decide",
+				"--branch",
+				"feat/docs-or-changeset",
+				"--api-url",
+				api_url.as_str(),
+				"--changed-files",
+				changed_file,
+				"--format",
+				"json",
+			],
+			&[("TEST_PEDANTIC_CLI_KEY", "test-pedantic-key")],
+		);
+
+		assert!(
+			output.status.success(),
+			"stderr: {}",
+			String::from_utf8_lossy(&output.stderr)
+		);
+
+		serde_json::from_slice(&output.stdout).unwrap()
+	};
+
+	let find_job = |report: &CiDecideReport, id: &str| {
+		report
+			.jobs
+			.iter()
+			.find(|entry| entry.job == id)
+			.unwrap()
+			.clone()
+	};
+
+	// 1. README typo (`README.md`) and 2. Changeset-only PR (`.changeset/fix-typo.md`):
+	//    At `pedantic`, `[ci.ignore].paths` is disabled so both files become unowned and
+	//    run every model-governed job (including `default = "skip"`), overruling the model's skip.
+	//    At `strict` and `balanced`, `[ci.ignore].paths` ignores `**/*.md`, so both jobs skip.
+	for file in ["README.md", ".changeset/fix-typo.md"] {
+		let pedantic = run_with_config("pedantic", "", file);
+		for id in ["rust-test", "ios"] {
+			let job = find_job(&pedantic, id);
+			assert!(
+				job.run,
+				"pedantic must run `{id}` on `{file}` even when the model says skip"
+			);
+			assert!(
+				job.reason.contains(&format!(
+					"model skip overruled at pedantic rigor: unowned changed file `{file}` cannot be vetoed"
+				)),
+				"missing overrule reason for `{id}` on `{file}`: {}",
+				job.reason
+			);
+		}
+
+		for rigor in ["balanced", "strict"] {
+			let report = run_with_config(rigor, "", file);
+			assert!(
+				!find_job(&report, "rust-test").run,
+				"{rigor} should ignore `{file}` for rust-test"
+			);
+			assert!(
+				!find_job(&report, "ios").run,
+				"{rigor} should ignore `{file}` for ios"
+			);
+		}
+	}
+
+	// When a dedicated job explicitly claims `README.md` via `paths`, `README.md` is owned
+	// by that job (not unowned), so unrelated jobs are NOT dragged in at `pedantic`.
+	let claimed = run_with_config(
+		"pedantic",
+		"\n[ci.jobs.docs-check]\ndefault = \"run\"\npaths = [\"README.md\"]\n",
+		"README.md",
+	);
+	assert!(find_job(&claimed, "docs-check").run);
+	assert!(!find_job(&claimed, "rust-test").run);
+	assert!(!find_job(&claimed, "ios").run);
+
+	assert!(skip_mock.calls() >= 7);
+}
