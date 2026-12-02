@@ -841,6 +841,8 @@ describe.skipIf(!runCliEvalTests)("decision-v2 CLI-integrated harness", () => {
 		const sweepReport = renderSweepReport({ recording: loadedTune, sweep });
 		expect(sweepReport).toContain("Frozen candidate threshold vector");
 		expect(sweepReport).toContain("Rigor: `lenient`");
+		expect(sweepReport).toContain("## Post-hoc label changes");
+		expect(sweepReport).toContain("v2-08-desktop-menus-and-icon");
 
 		// Record holdout mock subset -> MUST be blind (summary === null, report has no FN/FP)
 		const holdoutMock = await executeV2RecordOrMock({
@@ -978,6 +980,8 @@ describe.skipIf(!runCliEvalTests)("decision-v2 CLI-integrated harness", () => {
 			summary: forcedReeval.summary,
 		});
 		expect(forcedReport).toContain("RE-EVALUATION (FORCED)");
+		expect(forcedReport).toContain("## Post-hoc label changes");
+		expect(forcedReport).toContain("0.032");
 
 		// Mutate one holdout recording entry to plant a hard miss -> holdout FAILS
 		const poisonedHoldout: V2RecordingFile = structuredClone(holdoutMock.recording);

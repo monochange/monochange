@@ -114,14 +114,14 @@ pnpm node evals/ci-gatekeeper/run-decision-v2.ts --evaluate-holdout /tmp/decisio
   --output /tmp/decision-v2-mock-holdout-eval.md
 ```
 
-2. **Record tune** (live, run from a subshell in `/tmp` **outside `devenv shell`** so `monosecret` passes `OPENCODE_GO_API_KEY` without changing your working directory):
+2. **Record tune** (live, run from a subshell in `/tmp` **outside `devenv shell`** so `monosecret` passes `OPENCODE_API_KEY` without changing your working directory; `--api-key-env` takes whatever environment variable name your secret store exports):
 
 ```bash
 (
   REPO_ROOT="$(pwd)"
-  cd /tmp && monosecret run -f ~/monosecret.toml -P default --reason "ci decision v2 record tune" --include OPENCODE_GO_API_KEY -- \
+  cd /tmp && monosecret run -f ~/monosecret.toml -P default --reason "ci decision v2 record tune" --include OPENCODE_API_KEY -- \
     pnpm node "$REPO_ROOT/evals/ci-gatekeeper/run-decision-v2.ts" --record --split tune \
-    --api-key-env OPENCODE_GO_API_KEY \
+    --api-key-env OPENCODE_API_KEY \
     --recording-output /tmp/decision-v2-live-tune.recording.json \
     --output /tmp/decision-v2-live-tune-record.md
 )
@@ -140,9 +140,9 @@ pnpm node evals/ci-gatekeeper/run-decision-v2.ts --sweep /tmp/decision-v2-live-t
 ```bash
 (
   REPO_ROOT="$(pwd)"
-  cd /tmp && monosecret run -f ~/monosecret.toml -P default --reason "ci decision v2 record holdout" --include OPENCODE_GO_API_KEY -- \
+  cd /tmp && monosecret run -f ~/monosecret.toml -P default --reason "ci decision v2 record holdout" --include OPENCODE_API_KEY -- \
     pnpm node "$REPO_ROOT/evals/ci-gatekeeper/run-decision-v2.ts" --record --split holdout \
-    --api-key-env OPENCODE_GO_API_KEY \
+    --api-key-env OPENCODE_API_KEY \
     --recording-output /tmp/decision-v2-live-holdout.recording.json \
     --output /tmp/decision-v2-live-holdout-record.md
 )
@@ -156,6 +156,14 @@ pnpm node evals/ci-gatekeeper/run-decision-v2.ts --evaluate-holdout /tmp/decisio
   --thresholds /tmp/decision-v2-live-candidate-vector.json \
   --output /tmp/decision-v2-live-holdout-eval.md
 ```
+
+### Post-hoc label changes
+
+The holdout half was unrecorded and unseen when this change was made:
+
+| Date       | Scenario                              | Job    | Change                                                      | Observed tune `noul`                                      | Reason                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| ---------- | ------------------------------------- | ------ | ----------------------------------------------------------- | --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 2026-12-02 | `v2-08-desktop-menus-and-icon` (tune) | `unit` | `must-run` → `either` (lenient, balanced, strict, pedantic) | `gpt-6-luna-decision` `0.12`, `gemini-decision-1` `0.032` | Changed after the live tune recording showed both models and the graph skipping `unit`. `crates/desktop_host/src/lib.rs` embeds `desktop/menus.json` and `desktop/icons/app.svg` via `include_str!` under paths hidden from `unit` by the fixture ignore/path config, which cannot be derived from file names; the right fix belongs in repository config (remove compiled-in assets from `[ci.ignore]` or list them in the job's `paths`). |
 
 ### Trust boundary
 

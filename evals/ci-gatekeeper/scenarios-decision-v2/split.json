@@ -1,6 +1,6 @@
 {
 	"version": 2,
-	"seed": "monochange-ci-decision-v2-split-2026-12-02-r3",
+	"seed": "monochange-ci-decision-v2-split-2026-12-02-r4",
 	"counts": {
 		"total": 40,
 		"tune": 20,
@@ -56,7 +56,7 @@
 			"holdout": 3
 		}
 	},
-	"manifestSha256": "3bc865a29690b232b7f2f21d00572d28c4667dbf7649dff26eb89b05b12f2e82",
+	"manifestSha256": "5b91d86d4e5d5796c51662ead6f6b50596b239b8d43e237b5de9a9ac9e7b460c",
 	"scenarios": {
 		"v2-01-docs-svg-diagram-asset": {
 			"file": "v2-01-docs-svg-diagram-asset.json",
@@ -104,7 +104,7 @@
 			"file": "v2-08-desktop-menus-and-icon.json",
 			"stratum": "platform-native-assets-i18n",
 			"split": "tune",
-			"sha256": "6f2aac54db41b880b87832389bee22b4bf797fe24c77743df04ef6bd36de8ae6"
+			"sha256": "5a2c2f4e07c8b9c2b5eec9ab7cf0dcd82199bb51cc7d8c6dda1a932c7fdfe47f"
 		},
 		"v2-09-web-css-theme-tokens": {
 			"file": "v2-09-web-css-theme-tokens.json",

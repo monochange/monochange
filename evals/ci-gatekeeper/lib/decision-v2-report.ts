@@ -9,6 +9,17 @@ import type {
 } from "./decision-v2-types.ts";
 import { RIGOR_LEVELS } from "./types.ts";
 
+const POST_HOC_LABEL_CHANGES_SECTION: readonly string[] = [
+	"## Post-hoc label changes",
+	"",
+	"The holdout half was unrecorded and unseen when the following post-hoc tune label change was made:",
+	"",
+	"| Date | Scenario | Job | Change | Observed tune `noul` | Reason |",
+	"| --- | --- | --- | --- | --- | --- |",
+	"| 2026-12-02 | `v2-08-desktop-menus-and-icon` (tune) | `unit` | `must-run` → `either` (lenient, balanced, strict, pedantic) | `gpt-6-luna-decision` `0.12`, `gemini-decision-1` `0.032` | Changed after the live tune recording showed both models and the graph skipping `unit`. `crates/desktop_host/src/lib.rs` embeds `desktop/menus.json` and `desktop/icons/app.svg` via `include_str!` under paths hidden from `unit` by the fixture ignore/path config, which cannot be derived from file names; the right fix belongs in repository config (remove compiled-in assets from `[ci.ignore]` or list them in the job's `paths`). |",
+	"",
+];
+
 function fmtRate(count: number, denom: number): string {
 	if (denom === 0) {
 		return "0/0 (n/a)";
@@ -263,6 +274,7 @@ export function renderSweepReport(options: {
 		"## Full-CLI replay verification on tune split with frozen vector",
 		"",
 		...renderEvalTables(sweep.verifiedTuneSummary),
+		...POST_HOC_LABEL_CHANGES_SECTION,
 	);
 
 	return sanitizeReport(lines.join("\n"));
@@ -305,7 +317,7 @@ export function renderHoldoutReport(options: {
 		lines.push("");
 	}
 
-	lines.push(...renderEvalTables(summary));
+	lines.push(...renderEvalTables(summary), ...POST_HOC_LABEL_CHANGES_SECTION);
 
 	return sanitizeReport(lines.join("\n"));
 }
