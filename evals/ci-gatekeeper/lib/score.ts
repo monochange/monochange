@@ -155,9 +155,16 @@ export interface CoverageCounts {
 	failureKinds: Partial<Record<RunFailureKind, number>>;
 }
 
+export interface UsageCostSummary {
+	requestsWithCost: number;
+	totalCostUsd: number | null;
+}
+
 export interface EvalSummary {
 	totalRuns: number;
 	coverage: CoverageCounts;
+	upstreamProviders: Record<string, number>;
+	usageCost: UsageCostSummary;
 	cellMetrics: CellMetrics[];
 	modelFalseNegatives: FalseNegativeEntry[];
 	gateFalseNegatives: FalseNegativeEntry[];
@@ -644,9 +651,37 @@ export function summarizeEvalRuns(runs: SingleRunRecord[]): EvalSummary {
 		});
 	}
 
+	const upstreamProviderCounts = new Map<string, number>();
+	let requestsWithCost = 0;
+	let totalCostUsd = 0;
+
+	for (const run of runs) {
+		const routed = run.upstreamProvider?.trim();
+		if (routed && routed.length > 0) {
+			upstreamProviderCounts.set(routed, (upstreamProviderCounts.get(routed) ?? 0) + 1);
+		}
+		const cost = run.usage?.cost;
+		if (typeof cost === "number" && Number.isFinite(cost)) {
+			requestsWithCost += 1;
+			totalCostUsd += cost;
+		}
+	}
+
+	const upstreamProviders: Record<string, number> = {};
+	for (const [name, count] of [...upstreamProviderCounts.entries()].toSorted(
+		(a, b) => b[1] - a[1] || a[0].localeCompare(b[0]),
+	)) {
+		upstreamProviders[name] = count;
+	}
+
 	return {
 		totalRuns: runs.length,
 		coverage,
+		upstreamProviders,
+		usageCost: {
+			requestsWithCost,
+			totalCostUsd: requestsWithCost > 0 ? totalCostUsd : null,
+		},
 		cellMetrics,
 		modelFalseNegatives,
 		gateFalseNegatives,

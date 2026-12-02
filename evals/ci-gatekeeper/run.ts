@@ -43,6 +43,7 @@ interface RunnerOptions {
 	scenarioFilter: string[];
 	outputPath: string;
 	rawOutputPath: string;
+	compareResultsPath?: string;
 	cliTimeoutMs: number;
 	upstreamTimeoutMs: number;
 	apiKeyEnvName: string;
@@ -61,6 +62,7 @@ function parseArgs(argv: string[]): RunnerOptions {
 	let scenarioFilter: string[] = [];
 	let outputPath = join(HARNESS_ROOT, "report.md");
 	let rawOutputPath = join(HARNESS_ROOT, "results.json");
+	let compareResultsPath: string | undefined;
 	let cliTimeoutMs = DEFAULT_CLI_KILL_TIMEOUT_MS;
 	let upstreamTimeoutMs = DEFAULT_PROXY_UPSTREAM_TIMEOUT_MS;
 	let explicitApiKeyEnvName: string | undefined;
@@ -169,6 +171,15 @@ function parseArgs(argv: string[]): RunnerOptions {
 				rawOutputPath = resolve(raw);
 				break;
 			}
+			case "--compare-results": {
+				const raw = argv[i + 1];
+				i += 1;
+				if (!raw) {
+					throw new Error("--compare-results requires a path to a baseline results.json");
+				}
+				compareResultsPath = resolve(raw);
+				break;
+			}
 			case "--timeout-ms": {
 				const raw = argv[i + 1];
 				i += 1;
@@ -228,6 +239,7 @@ function parseArgs(argv: string[]): RunnerOptions {
 		scenarioFilter,
 		outputPath,
 		rawOutputPath,
+		compareResultsPath,
 		cliTimeoutMs,
 		upstreamTimeoutMs,
 		apiKeyEnvName,
@@ -285,6 +297,7 @@ async function main(): Promise<void> {
 		scenarios,
 		outputPath: options.outputPath,
 		rawOutputPath: options.rawOutputPath,
+		compareResultsPath: options.compareResultsPath,
 		cliTimeoutMs: options.cliTimeoutMs,
 		upstreamTimeoutMs: options.upstreamTimeoutMs,
 		apiKeyEnvName: options.apiKeyEnvName,

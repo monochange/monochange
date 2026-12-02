@@ -45,7 +45,9 @@ import {
 import {
 	assertNoSecretInFiles,
 	assertSafeArtifactFiles,
+	loadBaselineArtifact,
 	renderMarkdownReport,
+	type RawEvalArtifact,
 	type ReportMetadata,
 } from "./report.ts";
 import { loadScenarios } from "./scenarios.ts";
@@ -1939,4 +1941,174 @@ describe("ci-gatekeeper eval harness", () => {
 			await new Promise<void>((resolveClose) => upstream.close(() => resolveClose()));
 		}
 	}, 30_000);
+
+	it("records routed upstream providers and cost in coverage and renders --compare-results against a fixture baseline", async () => {
+		const scenarios = loadScenarios().filter((s) => s.id === "05-core-logic-change");
+		const coreScenario = scenarios[0];
+		if (!coreScenario) {
+			throw new Error("missing 05-core-logic-change");
+		}
+
+		// Build a small baseline results.json fixture (simulating an earlier opencode-go run
+		// with 1 ok run having 1 model FN and 1 timeout run).
+		const okJobs = evaluateRunJobs(
+			coreScenario,
+			"balanced",
+			new Map([
+				["lint", { run: true, wouldRun: true, reason: "always", unconditional: false }],
+				["unit", { run: true, wouldRun: true, reason: "model said run", unconditional: false }],
+				["ios", { run: false, wouldRun: false, reason: "model said skip", unconditional: false }],
+				["android", { run: true, wouldRun: true, reason: "model said run", unconditional: false }],
+				["desktop", { run: true, wouldRun: true, reason: "model said run", unconditional: false }],
+				[
+					"docs-site",
+					{ run: false, wouldRun: false, reason: "model said skip", unconditional: false },
+				],
+			]),
+			{
+				unit: { run: true, reason: "core changed" },
+				ios: { run: false, reason: "missed ios" },
+				android: { run: true, reason: "core changed" },
+				desktop: { run: true, reason: "core changed" },
+				"docs-site": { run: false, reason: "docs untouched" },
+			},
+		);
+		const failedJobs = evaluateRunJobs(
+			coreScenario,
+			"balanced",
+			new Map([
+				["lint", { run: true, wouldRun: true, reason: "always", unconditional: false }],
+				["unit", { run: true, wouldRun: true, reason: "graph: run", unconditional: false }],
+				["ios", { run: false, wouldRun: false, reason: "model: none", unconditional: false }],
+				["android", { run: false, wouldRun: false, reason: "model: none", unconditional: false }],
+				["desktop", { run: false, wouldRun: false, reason: "model: none", unconditional: false }],
+				["docs-site", { run: false, wouldRun: false, reason: "model: none", unconditional: false }],
+			]),
+			null,
+		);
+
+		const baselineRuns: SingleRunRecord[] = [
+			{
+				runId: "base-1",
+				scenarioId: coreScenario.id,
+				scenarioTitle: coreScenario.title,
+				deterministicRunEverything: false,
+				rigor: "balanced",
+				promptMode: "names-only",
+				repetition: 1,
+				runStatus: "ok",
+				failureKind: null,
+				failureDetail: null,
+				cliExitCode: 0,
+				cliDurationMs: 9100,
+				providerLatencyMs: 9000,
+				httpStatusCode: 200,
+				usage: { promptTokens: 500, completionTokens: 200, totalTokens: 700 },
+				forwardedExactBytes: true,
+				providerError: null,
+				jobs: okJobs,
+			},
+			{
+				runId: "base-2",
+				scenarioId: coreScenario.id,
+				scenarioTitle: coreScenario.title,
+				deterministicRunEverything: false,
+				rigor: "balanced",
+				promptMode: "names-only",
+				repetition: 2,
+				runStatus: "provider-failed",
+				failureKind: "cli-timeout",
+				failureDetail: "operation timed out",
+				cliExitCode: 0,
+				cliDurationMs: 15_000,
+				providerLatencyMs: 18_500,
+				httpStatusCode: 200,
+				usage: null,
+				forwardedExactBytes: true,
+				providerError: null,
+				jobs: failedJobs,
+			},
+		];
+		const baselineSummary = summarizeEvalRuns(baselineRuns);
+		const baselineArtifact: RawEvalArtifact = {
+			metadata: {
+				mode: "live",
+				partial: false,
+				partialReason: null,
+				startedAt: "2026-12-01T18:36:47.864Z",
+				finishedAt: "2026-12-01T20:02:20.906Z",
+				taskASha: "6c6ac1254ed8a7cf152d0f903d444dc515ecd800",
+				branchSha: "130a8a792a5b274de92e4a9dbbb5e04c0428339c",
+				cliPath: "<external>/monochange",
+				cliVersion: "monochange 0.23.0",
+				cliSha256: "0".repeat(64),
+				apiKeyEnvName: "OPENCODE_API_KEY",
+				modelName: "deepseek-v4.1-flash",
+				providerName: "opencode-go",
+				plannedRequests: 2,
+				attemptedRequests: 2,
+				okRuns: 1,
+				providerFailedRuns: 1,
+				cliFailedRuns: 0,
+				repetitions: 2,
+				rigors: ["balanced"],
+				promptModes: ["names-only"],
+				smoke: null,
+			},
+			summary: baselineSummary,
+			runs: baselineRuns,
+		};
+
+		const dir = mkdtempSync(join(tmpdir(), "mc-eval-compare-fixture-"));
+		try {
+			const baselinePath = join(dir, "baseline-results.json");
+			writeFileSync(baselinePath, `${JSON.stringify(baselineArtifact, null, "\t")}\n`, "utf8");
+			const loaded = loadBaselineArtifact(baselinePath);
+			expect(loaded.metadata.providerName).toBe("opencode-go");
+			expect(loaded.summary.coverage.failureKinds["cli-timeout"]).toBe(1);
+
+			const reportPath = join(dir, "or-compare-report.md");
+			const rawPath = join(dir, "or-compare-results.json");
+			const cliPath = resolveMonochangeCli();
+			const result = await executeMatrix({
+				mode: "mock",
+				provider: "openrouter",
+				model: "deepseek/deepseek-chat",
+				skipSmoke: true,
+				repetitions: 1,
+				rigors: ["balanced"],
+				promptModes: ["names-only"],
+				scenarios,
+				outputPath: reportPath,
+				rawOutputPath: rawPath,
+				compareResultsPath: baselinePath,
+				cliTimeoutMs: 15_000,
+				upstreamTimeoutMs: 10_000,
+				cliPath,
+				skipCliFreshnessCheck: true,
+				log: () => {},
+			});
+
+			expect(result.exitCode).toBe(0);
+			const md = readFileSync(reportPath, "utf8");
+			expect(md).toContain("- **Provider / model:** `openrouter` / `deepseek/deepseek-chat`");
+			expect(md).toContain("- **Routed upstream providers:** `MockUpstream`=1");
+			expect(md).toContain("- **Reported usage cost:** $0.000120 (1 requests)");
+			expect(md).toContain("## Comparison with baseline run");
+			expect(md).toContain(
+				"### Raw model FN/FP and latency by prompt mode and rigor (`ok` runs only)",
+			);
+			expect(md).toContain("### Failure kinds by prompt mode and rigor");
+			expect(md).toContain("cli-timeout=1");
+			expect(md).toContain(
+				"### Gate metrics by prompt mode and rigor (not comparable — gate rules changed)",
+			);
+			expect(md).toContain("**Not comparable:** Gate decision rules changed");
+			expect(md).not.toContain("## Raw per-scenario JSON");
+			expect(md).not.toContain(baselinePath);
+			expect(md).toContain("## Raw records");
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	}, 20_000);
 });

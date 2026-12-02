@@ -34,7 +34,9 @@ import {
 import { classifyFatalError, startEvalProxy, type MockBehaviorResolver } from "./proxy.ts";
 import {
 	assertSafeArtifactFiles,
+	loadBaselineArtifact,
 	renderMarkdownReport,
+	type BaselineComparisonData,
 	type RawEvalArtifact,
 	type ReportMetadata,
 } from "./report.ts";
@@ -83,6 +85,7 @@ export interface MatrixExecutionOptions {
 	outputPath: string;
 	rawOutputPath: string;
 	jsonlOutputPath?: string;
+	compareResultsPath?: string;
 	cliTimeoutMs: number;
 	upstreamTimeoutMs: number;
 	apiKeyEnvName?: string;
@@ -324,8 +327,9 @@ function writeReportArtifacts(
 	summary: EvalSummary,
 	runs: SingleRunRecord[],
 	secretToCheck: string | null,
+	baseline: BaselineComparisonData | null = null,
 ): string {
-	const markdown = renderMarkdownReport(metadata, summary, runs);
+	const markdown = renderMarkdownReport(metadata, summary, runs, baseline);
 	const rawArtifact: RawEvalArtifact = {
 		metadata: {
 			mode: metadata.mode,
@@ -424,6 +428,9 @@ export async function executeMatrix(
 	const apiKeyEnvName = validateApiKeyEnvName(
 		options.apiKeyEnvName ?? defaultApiKeyEnvForProvider(provider),
 	);
+	const baseline: BaselineComparisonData | null = options.compareResultsPath
+		? loadBaselineArtifact(options.compareResultsPath)
+		: null;
 
 	// Precondition checks BEFORE any network request so a single live secret call is never wasted.
 	const realApiKey = options.mode === "live" ? (options.realApiKey?.trim() ?? "") : null;
@@ -529,6 +536,7 @@ export async function executeMatrix(
 					summary,
 					[],
 					secretToRedact,
+					baseline,
 				);
 				return {
 					exitCode: 2,
@@ -819,6 +827,7 @@ export async function executeMatrix(
 			summary,
 			runs,
 			secretToRedact,
+			baseline,
 		);
 
 		return {

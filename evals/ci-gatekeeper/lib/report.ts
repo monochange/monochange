@@ -1,8 +1,8 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 
 import { collectLocalUsernames, REPO_ROOT } from "./cli.ts";
-import type { EvalSummary } from "./score.ts";
+import { summarizeEvalRuns, type CellMetrics, type EvalSummary } from "./score.ts";
 import {
 	JOB_IDS,
 	type PromptMode,
@@ -45,6 +45,59 @@ export interface RawEvalArtifact {
 	runs: SingleRunRecord[];
 }
 
+export interface BaselineComparisonData {
+	metadata: Omit<ReportMetadata, "scenarios">;
+	summary: EvalSummary;
+}
+
+export function loadBaselineArtifact(filePath: string): BaselineComparisonData {
+	if (!existsSync(filePath)) {
+		throw new Error(`--compare-results file does not exist: ${filePath}`);
+	}
+
+	let parsed: unknown;
+	try {
+		parsed = JSON.parse(readFileSync(filePath, "utf8")) as unknown;
+	} catch (error) {
+		const message = error instanceof Error ? error.message : String(error);
+		throw new Error(`--compare-results failed to parse JSON: ${message}`, { cause: error });
+	}
+
+	if (!parsed || typeof parsed !== "object") {
+		throw new Error("--compare-results file must contain a JSON object");
+	}
+
+	const record = parsed as Partial<RawEvalArtifact>;
+	if (
+		!record.metadata ||
+		typeof record.metadata.providerName !== "string" ||
+		typeof record.metadata.modelName !== "string"
+	) {
+		throw new Error("--compare-results file is missing metadata.providerName / metadata.modelName");
+	}
+
+	if (Array.isArray(record.runs)) {
+		const recomputed = summarizeEvalRuns(record.runs);
+		return {
+			metadata: record.metadata,
+			summary: recomputed,
+		};
+	}
+
+	if (!record.summary || !Array.isArray(record.summary.cellMetrics)) {
+		throw new Error("--compare-results file is missing runs or summary.cellMetrics");
+	}
+
+	return {
+		metadata: record.metadata,
+		summary: {
+			...record.summary,
+			upstreamProviders: record.summary.upstreamProviders ?? {},
+			usageCost: record.summary.usageCost ?? { requestsWithCost: 0, totalCostUsd: null },
+		},
+	};
+}
+
 function pctOrNa(rate: number | null): string {
 	return rate === null ? "n/a" : `${(rate * 100).toFixed(1)}%`;
 }
@@ -82,10 +135,52 @@ function escapeCell(value: string): string {
 	return value.replaceAll("|", "\\|").replaceAll("\n", " ");
 }
 
+function formatUpstreamProviders(providers: Record<string, number> | undefined): string {
+	const entries = Object.entries(providers ?? {});
+
+	if (entries.length === 0) {
+		return "none reported";
+	}
+
+	return entries
+		.toSorted((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+		.map(([name, count]) => `\`${escapeCell(name)}\`=${String(count)}`)
+		.join(", ");
+}
+
+function formatLatencyTriple(cell: CellMetrics | undefined): string {
+	if (!cell || cell.latency.coveredOkRuns === 0) {
+		return "n/a";
+	}
+
+	return `${String(cell.latency.p50Ms)} / ${String(cell.latency.p95Ms)} / ${String(cell.latency.meanMs)}`;
+}
+
+function formatRatioPair(
+	numerator: number | undefined,
+	denominator: number | undefined,
+	okRuns: number | undefined,
+): string {
+	if (numerator === undefined || denominator === undefined || okRuns === undefined) {
+		return "n/a";
+	}
+
+	return ratioOrNa(numerator, denominator, okRuns);
+}
+
+function formatFallbackRatio(cell: CellMetrics | undefined): string {
+	if (!cell || cell.failureBreakdown.providerFailedGateMustRunChecks === 0) {
+		return "n/a";
+	}
+
+	return `${cell.failureBreakdown.providerFailedGateMustRunSkipped}/${cell.failureBreakdown.providerFailedGateMustRunChecks}`;
+}
+
 export function renderMarkdownReport(
 	metadata: ReportMetadata,
 	summary: EvalSummary,
 	runs: SingleRunRecord[],
+	baseline?: BaselineComparisonData | null,
 ): string {
 	const lines: string[] = [];
 
@@ -107,6 +202,14 @@ export function renderMarkdownReport(
 	lines.push("");
 	lines.push(`- **Mode:** \`${metadata.mode}\``);
 	lines.push(`- **Provider / model:** \`${metadata.providerName}\` / \`${metadata.modelName}\``);
+	lines.push(
+		`- **Routed upstream providers:** ${formatUpstreamProviders(summary.upstreamProviders)}`,
+	);
+	if (summary.usageCost.requestsWithCost > 0 && summary.usageCost.totalCostUsd !== null) {
+		lines.push(
+			`- **Reported usage cost:** $${summary.usageCost.totalCostUsd.toFixed(6)} (${summary.usageCost.requestsWithCost} requests)`,
+		);
+	}
 	lines.push(`- **Task A commit SHA (git merge-base):** \`${metadata.taskASha}\``);
 	lines.push(`- **Eval branch HEAD SHA:** \`${metadata.branchSha}\``);
 	lines.push(`- **CLI binary:** \`${metadata.cliPath}\``);
@@ -235,6 +338,97 @@ export function renderMarkdownReport(
 				`${a === null ? "n/a" : String(a)} -> ${b === null ? "n/a" : String(b)} (${deltaOrNa(delta)})`;
 			lines.push(
 				`| \`${row.rigor}\` | ${row.namesOnlyOkRuns} -> ${row.diffsOkRuns} | ${fmtPair(row.namesOnlyModelFn, row.diffsModelFn, row.modelFnDelta)} | ${fmtPair(row.namesOnlyModelFp, row.diffsModelFp, row.modelFpDelta)} | ${fmtPair(row.namesOnlyGateFn, row.diffsGateFn, row.gateFnDelta)} | ${pctOrNa(row.namesOnlyAgreementRate)} -> ${pctOrNa(row.diffsAgreementRate)} | ${row.namesOnlyMeanTokens === null ? "n/a" : String(row.namesOnlyMeanTokens)} -> ${row.diffsMeanTokens === null ? "n/a" : String(row.diffsMeanTokens)} | ${row.namesOnlyMeanLatencyMs === null ? "n/a" : String(row.namesOnlyMeanLatencyMs)} -> ${row.diffsMeanLatencyMs === null ? "n/a" : String(row.diffsMeanLatencyMs)} |`,
+			);
+		}
+		lines.push("");
+	}
+
+	if (baseline) {
+		const baseMap = new Map<string, CellMetrics>();
+		for (const cell of baseline.summary.cellMetrics) {
+			baseMap.set(`${cell.promptMode}|${cell.rigor}`, cell);
+		}
+		const currMap = new Map<string, CellMetrics>();
+		for (const cell of summary.cellMetrics) {
+			currMap.set(`${cell.promptMode}|${cell.rigor}`, cell);
+		}
+		const orderedKeys: Array<{ promptMode: PromptMode; rigor: RigorLevel; key: string }> = [];
+		const seenKeys = new Set<string>();
+		for (const cell of [...summary.cellMetrics, ...baseline.summary.cellMetrics]) {
+			const key = `${cell.promptMode}|${cell.rigor}`;
+			if (!seenKeys.has(key)) {
+				seenKeys.add(key);
+				orderedKeys.push({ promptMode: cell.promptMode, rigor: cell.rigor, key });
+			}
+		}
+
+		lines.push("## Comparison with baseline run");
+		lines.push("");
+		lines.push(
+			`- **Baseline:** \`${baseline.metadata.providerName}\` / \`${baseline.metadata.modelName}\` (taskA \`${baseline.metadata.taskASha.slice(0, 9)}\`, ok=${baseline.metadata.okRuns}/${baseline.metadata.attemptedRequests}, provider-failed=${baseline.metadata.providerFailedRuns}, cli-failed=${baseline.metadata.cliFailedRuns}, failure kinds: ${formatFailureKinds(baseline.summary.coverage.failureKinds)}, routed upstream: ${formatUpstreamProviders(baseline.summary.upstreamProviders)})`,
+		);
+		lines.push(
+			`- **Current:** \`${metadata.providerName}\` / \`${metadata.modelName}\` (taskA \`${metadata.taskASha.slice(0, 9)}\`, ok=${metadata.okRuns}/${metadata.attemptedRequests}, provider-failed=${metadata.providerFailedRuns}, cli-failed=${metadata.cliFailedRuns}, failure kinds: ${formatFailureKinds(summary.coverage.failureKinds)}, routed upstream: ${formatUpstreamProviders(summary.upstreamProviders)})`,
+		);
+		lines.push("");
+
+		lines.push("### Raw model FN/FP and latency by prompt mode and rigor (`ok` runs only)");
+		lines.push("");
+		lines.push(
+			"| Prompt mode | Rigor | ok / attempted (base -> curr) | Model FN (base -> curr, delta) | Model FN rate (base -> curr) | Model FP (base -> curr, delta) | Model FP rate (base -> curr) | Latency p50 / p95 / mean ms (base -> curr) |",
+		);
+		lines.push("| --- | --- | --- | --- | --- | --- | --- | --- |");
+		for (const { promptMode, rigor, key } of orderedKeys) {
+			const base = baseMap.get(key);
+			const curr = currMap.get(key);
+			const baseOkText = base ? `${base.okRuns}/${base.attemptedRuns}` : "n/a";
+			const currOkText = curr ? `${curr.okRuns}/${curr.attemptedRuns}` : "n/a";
+			const baseFn = base && base.okRuns > 0 ? base.modelFalseNegatives : null;
+			const currFn = curr && curr.okRuns > 0 ? curr.modelFalseNegatives : null;
+			const fnDelta = baseFn !== null && currFn !== null ? currFn - baseFn : null;
+			const baseFp = base && base.okRuns > 0 ? base.modelFalsePositives : null;
+			const currFp = curr && curr.okRuns > 0 ? curr.modelFalsePositives : null;
+			const fpDelta = baseFp !== null && currFp !== null ? currFp - baseFp : null;
+			const fnPair = `${formatRatioPair(base?.modelFalseNegatives, base?.modelMustRunChecks, base?.okRuns)} -> ${formatRatioPair(curr?.modelFalseNegatives, curr?.modelMustRunChecks, curr?.okRuns)} (${deltaOrNa(fnDelta)})`;
+			const fpPair = `${formatRatioPair(base?.modelFalsePositives, base?.modelMustSkipChecks, base?.okRuns)} -> ${formatRatioPair(curr?.modelFalsePositives, curr?.modelMustSkipChecks, curr?.okRuns)} (${deltaOrNa(fpDelta)})`;
+			lines.push(
+				`| \`${promptMode}\` | \`${rigor}\` | ${baseOkText} -> ${currOkText} | ${fnPair} | ${pctOrNa(base?.modelFalseNegativeRate ?? null)} -> ${pctOrNa(curr?.modelFalseNegativeRate ?? null)} | ${fpPair} | ${pctOrNa(base?.modelFalsePositiveRate ?? null)} -> ${pctOrNa(curr?.modelFalsePositiveRate ?? null)} | ${formatLatencyTriple(base)} -> ${formatLatencyTriple(curr)} |`,
+			);
+		}
+		lines.push("");
+
+		lines.push("### Failure kinds by prompt mode and rigor");
+		lines.push("");
+		lines.push(
+			"| Prompt mode | Rigor | Attempted (base -> curr) | ok (base -> curr) | provider-failed (base -> curr) | Failure kinds (base) | Failure kinds (curr) |",
+		);
+		lines.push("| --- | --- | --- | --- | --- | --- | --- |");
+		for (const { promptMode, rigor, key } of orderedKeys) {
+			const base = baseMap.get(key);
+			const curr = currMap.get(key);
+			lines.push(
+				`| \`${promptMode}\` | \`${rigor}\` | ${base ? String(base.attemptedRuns) : "n/a"} -> ${curr ? String(curr.attemptedRuns) : "n/a"} | ${base ? String(base.okRuns) : "n/a"} -> ${curr ? String(curr.okRuns) : "n/a"} | ${base ? String(base.providerFailedRuns) : "n/a"} -> ${curr ? String(curr.providerFailedRuns) : "n/a"} | ${base ? escapeCell(formatFailureKinds(base.failureBreakdown.failureKinds)) : "n/a"} | ${curr ? escapeCell(formatFailureKinds(curr.failureBreakdown.failureKinds)) : "n/a"} |`,
+			);
+		}
+		lines.push("");
+
+		lines.push("### Gate metrics by prompt mode and rigor (not comparable — gate rules changed)");
+		lines.push("");
+		lines.push(
+			"> **Not comparable:** Gate decision rules changed between the baseline and current runs (for example, no-verdict fallback and unowned-file rules), so the gate metrics below reflect both model differences and rule changes and are not directly comparable.",
+		);
+		lines.push("");
+		lines.push(
+			"| Prompt mode | Rigor | ok / attempted (base -> curr) | Gate FN (base -> curr) | Gate FN rate (base -> curr) | Gate FP (base -> curr) | Provider-failed fallback must-run skipped (base -> curr) |",
+		);
+		lines.push("| --- | --- | --- | --- | --- | --- | --- |");
+		for (const { promptMode, rigor, key } of orderedKeys) {
+			const base = baseMap.get(key);
+			const curr = currMap.get(key);
+			const baseOkText = base ? `${base.okRuns}/${base.attemptedRuns}` : "n/a";
+			const currOkText = curr ? `${curr.okRuns}/${curr.attemptedRuns}` : "n/a";
+			lines.push(
+				`| \`${promptMode}\` | \`${rigor}\` | ${baseOkText} -> ${currOkText} | ${formatRatioPair(base?.gateFalseNegatives, base?.gateMustRunChecks, base?.okRuns)} -> ${formatRatioPair(curr?.gateFalseNegatives, curr?.gateMustRunChecks, curr?.okRuns)} | ${pctOrNa(base?.gateFalseNegativeRate ?? null)} -> ${pctOrNa(curr?.gateFalseNegativeRate ?? null)} | ${formatRatioPair(base?.gateFalsePositives, base?.gateMustSkipChecks, base?.okRuns)} -> ${formatRatioPair(curr?.gateFalsePositives, curr?.gateMustSkipChecks, curr?.okRuns)} | ${formatFallbackRatio(base)} -> ${formatFallbackRatio(curr)} |`,
 			);
 		}
 		lines.push("");
