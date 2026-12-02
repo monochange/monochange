@@ -2,7 +2,7 @@
 monochange_app: patch
 ---
 
-# Reconcile legacy `installations.github_account_id` on dashboard resync and harden organisation binding
+# Reconcile legacy installation account IDs on resync and harden org binding
 
 Existing GitHub App installations recorded before `installations.github_account_id` existed kept `NULL` in that column, causing `POST /api/hosted_ci_decide` to reject their GitHub Actions OIDC requests with `403 repository_not_installed` until an installation webhook arrived.
 
