@@ -159,3 +159,34 @@ async fn one_account_component_lays_out_for_the_wide_header_and_the_mobile_panel
 		"{html}"
 	);
 }
+
+#[tokio::test]
+async fn navbar_erases_its_view_type_at_the_component_boundary() {
+	let view_size = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+	let view_type = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
+	let size_capture = view_size.clone();
+	let type_capture = view_type.clone();
+
+	let _ = crate::tests::render_at("/", move || {
+		let nav = view! { <NavBar /> };
+		size_capture.store(
+			std::mem::size_of_val(&nav),
+			std::sync::atomic::Ordering::SeqCst,
+		);
+		*type_capture.lock().unwrap() = std::any::type_name_of_val(&nav).to_owned();
+		nav
+	})
+	.await;
+
+	let actual_size = view_size.load(std::sync::atomic::Ordering::SeqCst);
+	let actual_type = view_type.lock().unwrap().clone();
+	assert_eq!(
+		actual_size,
+		std::mem::size_of::<View<AnyView>>(),
+		"NavBar must erase its view tree into AnyView so debug wasm hydration stays within the 1 MiB shadow stack (got {actual_size} bytes for `{actual_type}`)",
+	);
+	assert!(
+		actual_type.contains("AnyView"),
+		"NavBar must return an erased AnyView, got `{actual_type}`",
+	);
+}
