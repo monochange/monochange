@@ -987,23 +987,18 @@ fn resolve_rules_two_to_six(
 
 /// Explain why a `model = skip` verdict was overruled at `strict` or `pedantic` rigor.
 fn format_skip_overrule(job: &PreparedJob) -> String {
-	if !job.graph.unowned_files.is_empty() {
-		let files = job
-			.graph
-			.unowned_files
-			.iter()
-			.map(|file| format!("`{file}`"))
-			.collect::<Vec<_>>()
-			.join(", ");
-		let noun = if job.graph.unowned_files.len() == 1 {
-			"file"
-		} else {
-			"files"
-		};
+	if let Some((first, rest)) = job.graph.unowned_files.split_first() {
+		if rest.is_empty() {
+			return format!(
+				"model skip overruled at {} rigor: unowned changed file `{first}` cannot be vetoed",
+				job.rigor
+			);
+		}
 
 		return format!(
-			"model skip overruled at {} rigor: unowned changed {noun} {files} cannot be vetoed",
-			job.rigor
+			"model skip overruled at {} rigor: unowned changed files `{first}` and {} more cannot be vetoed",
+			job.rigor,
+			rest.len()
 		);
 	}
 

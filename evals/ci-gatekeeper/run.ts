@@ -3,7 +3,7 @@
 // Usage:
 //   pnpm node evals/ci-gatekeeper/run.ts --list
 //   pnpm node evals/ci-gatekeeper/run.ts --mock --provider opencode-go --output /tmp/mock-report.md --raw-output /tmp/mock-results.json
-//   pnpm node evals/ci-gatekeeper/run.ts --mock --provider openrouter --model deepseek/deepseek-chat --output /tmp/or-report.md --raw-output /tmp/or-results.json
+//   pnpm node evals/ci-gatekeeper/run.ts --mock --provider openrouter --model deepseek/deepseek-v4.1-flash --output /tmp/or-report.md --raw-output /tmp/or-results.json
 //   pnpm node evals/ci-gatekeeper/run.ts --live --provider opencode-go --api-key-env OPENCODE_API_KEY
 
 import { join, resolve } from "node:path";

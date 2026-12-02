@@ -65,7 +65,7 @@ pub const DEFAULT_OPENCODE_GO_MODEL: &str = "deepseek-v4.1-flash";
 /// Default chat completions endpoint for the `openrouter` provider.
 pub const DEFAULT_OPENROUTER_API_URL: &str = "https://openrouter.ai/api/v1/chat/completions";
 /// Default model identifier for the `openrouter` provider.
-pub const DEFAULT_OPENROUTER_MODEL: &str = "deepseek/deepseek-chat";
+pub const DEFAULT_OPENROUTER_MODEL: &str = "deepseek/deepseek-v4.1-flash";
 /// Default Workers AI model identifier for the `cloudflare` provider.
 pub const DEFAULT_CLOUDFLARE_MODEL: &str = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
 /// Default Cloudflare Workers AI chat completions URL template.

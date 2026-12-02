@@ -1667,7 +1667,7 @@ describe("ci-gatekeeper eval harness", () => {
 		const sentBodies: string[] = [];
 		const openRouterSimCli = async (options: RunCiDecideOptions): Promise<RunCiDecideResult> => {
 			const bodyObj = {
-				model: "deepseek/deepseek-chat",
+				model: "deepseek/deepseek-v4.1-flash",
 				temperature: 0,
 				provider: { sort: "throughput" },
 				reasoning: { effort: "low" },
@@ -1716,7 +1716,7 @@ describe("ci-gatekeeper eval harness", () => {
 				run: true,
 				unconditional: false,
 				provider: "openrouter",
-				model: "deepseek/deepseek-chat",
+				model: "deepseek/deepseek-v4.1-flash",
 				reason: "ok",
 				jobs,
 			};
@@ -1736,7 +1736,7 @@ describe("ci-gatekeeper eval harness", () => {
 			const result = await executeMatrix({
 				mode: "live",
 				provider: "openrouter",
-				model: "deepseek/deepseek-chat",
+				model: "deepseek/deepseek-v4.1-flash",
 				skipSmoke: true,
 				repetitions: 1,
 				rigors: ["balanced"],
@@ -1883,7 +1883,7 @@ describe("ci-gatekeeper eval harness", () => {
 			const orResult = await executeMatrix({
 				mode: "live",
 				provider: "openrouter",
-				model: "deepseek/deepseek-chat",
+				model: "deepseek/deepseek-v4.1-flash",
 				skipSmoke: true,
 				repetitions: 1,
 				rigors: ["balanced"],
@@ -1913,7 +1913,7 @@ describe("ci-gatekeeper eval harness", () => {
 				expect(orReq.headers[OPENCODE_SESSION_HEADER]).toBeUndefined();
 				expect(orReq.headers["http-referer"]).toBeUndefined();
 				expect(orReq.headers["x-title"]).toBeUndefined();
-				expect(orReq.body["model"]).toBe("deepseek/deepseek-chat");
+				expect(orReq.body["model"]).toBe("deepseek/deepseek-v4.1-flash");
 				expect(orReq.body["provider"]).toEqual({ sort: "throughput" });
 				expect(orReq.body["reasoning"]).toEqual({ effort: "low" });
 			}
@@ -1924,7 +1924,7 @@ describe("ci-gatekeeper eval harness", () => {
 			const fatalResult = await executeMatrix({
 				mode: "live",
 				provider: "openrouter",
-				model: "deepseek/deepseek-chat",
+				model: "deepseek/deepseek-v4.1-flash",
 				skipSmoke: true,
 				repetitions: 2,
 				rigors: ["balanced"],
@@ -2085,7 +2085,7 @@ describe("ci-gatekeeper eval harness", () => {
 			const result = await executeMatrix({
 				mode: "mock",
 				provider: "openrouter",
-				model: "deepseek/deepseek-chat",
+				model: "deepseek/deepseek-v4.1-flash",
 				skipSmoke: true,
 				repetitions: 1,
 				rigors: ["balanced"],
@@ -2103,7 +2103,7 @@ describe("ci-gatekeeper eval harness", () => {
 
 			expect(result.exitCode).toBe(0);
 			const md = readFileSync(reportPath, "utf8");
-			expect(md).toContain("- **Provider / model:** `openrouter` / `deepseek/deepseek-chat`");
+			expect(md).toContain("- **Provider / model:** `openrouter` / `deepseek/deepseek-v4.1-flash`");
 			expect(md).toContain("- **Routed upstream providers:** `MockUpstream`=1");
 			expect(md).toContain("- **Reported usage cost:** $0.000120 (1 requests)");
 			expect(md).toContain("## Comparison with baseline run");
