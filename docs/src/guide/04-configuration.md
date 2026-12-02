@@ -1487,10 +1487,10 @@ Every key except the job tables is optional; the values above are the defaults.
 
 Each job has an effective default `D`: `[ci.jobs.<id>].default` if set, otherwise `[ci].default` (`"run"` by default).
 
-| Value  | Intended for                                             | When model is off or unavailable                                                | When the gate fails (`--on-error run-all`)                         |
-| ------ | -------------------------------------------------------- | ------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
-| `run`  | Required and fast checks that should fail open           | Follows the workspace dependency graph verdict                                  | Written as `true` (fails open)                                     |
-| `skip` | Expensive or platform-specific jobs (e.g. iOS, full E2E) | Skips under `lenient`/`balanced`; falls back to graph under `strict`/`pedantic` | Stays `false` (default-skip jobs stay skipped when the gate fails) |
+| Value  | Intended for                                             | When model is off, unavailable, fails, or omits the job (`M = none`) | When the gate fails (`--on-error run-all`)                         |
+| ------ | -------------------------------------------------------- | -------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| `run`  | Required and fast checks that should fail open           | Follows the workspace dependency graph verdict (`G`)                 | Written as `true` (fails open)                                     |
+| `skip` | Expensive or platform-specific jobs (e.g. iOS, full E2E) | Follows the workspace dependency graph verdict (`G`)                 | Stays `false` (default-skip jobs stay skipped when the gate fails) |
 
 Jobs with `always = true` always run regardless of `default` (including on `--on-error run-all`).
 
@@ -1500,12 +1500,12 @@ Each job has an effective rigor `R`: `[ci.jobs.<id>].rigor` if set, otherwise `[
 
 Pull request labels of the form `ci:rigor:<level>` raise `R` using `lenient < balanced < strict < pedantic` — a label can only raise rigor and never lower it. On the `main` branch (`main`, `master`, `refs/heads/main`, `refs/heads/master`), `R` is floored at `strict` (`lenient` and `balanced` become `strict`; `strict` and `pedantic` stay as configured).
 
-| Level      | Model guidance                                                               | `default = "run"` merge (`G` = graph, `M` = model) | `default = "skip"` merge (`G` = graph, `M` = model)     | `[ci.ignore].paths`                                              |
-| ---------- | ---------------------------------------------------------------------------- | -------------------------------------------------- | ------------------------------------------------------- | ---------------------------------------------------------------- |
-| `lenient`  | Run only when the change clearly affects what the job tests; prefer skipping | `M` when present, else `G`                         | Run only when `M == run`                                | Applied                                                          |
-| `balanced` | Run when the change is likely to affect it                                   | `M` when present, else `G`                         | Run only when `M == run`                                | Applied                                                          |
-| `strict`   | Run whenever it could plausibly be affected; when unsure, run                | `G \|\| M == run` (`G` when `M` is none)           | Run when `M == run`, or when `M` is none and `G == run` | Applied                                                          |
-| `pedantic` | Run unless the change certainly cannot affect it                             | `G \|\| M == run` (`G` when `M` is none)           | Run when `M == run`, or when `M` is none and `G == run` | Not applied (ignored files count as unowned changes feeding `G`) |
+| Level      | Model guidance                                                               | `default = "run"` merge (`G` = graph, `M` = model) | `default = "skip"` merge (`G` = graph, `M` = model) | `[ci.ignore].paths`                                              |
+| ---------- | ---------------------------------------------------------------------------- | -------------------------------------------------- | --------------------------------------------------- | ---------------------------------------------------------------- |
+| `lenient`  | Run only when the change clearly affects what the job tests; prefer skipping | `M` when present, else `G`                         | `M == run` when present, else `G`                   | Applied                                                          |
+| `balanced` | Run when the change is likely to affect it                                   | `M` when present, else `G`                         | `M == run` when present, else `G`                   | Applied                                                          |
+| `strict`   | Run whenever it could plausibly be affected; when unsure, run                | `G \|\| M == run` (`G` when `M` is none)           | `M == run` when present, else `G`                   | Applied                                                          |
+| `pedantic` | Run unless the change certainly cannot affect it                             | `G \|\| M == run` (`G` when `M` is none)           | `M == run` when present, else `G`                   | Not applied (ignored files count as unowned changes feeding `G`) |
 
 ### Feature-aware job roots
 
@@ -1551,12 +1551,13 @@ Every decision record (both `monochange ci decide --format json` and the `.monoc
 2. **`always = true`** runs the job.
 3. **Learned rules** (from `monochange ci verify` false negatives) run the job.
 4. **`default = "run"`**:
-   - `M` is `none` (model off, unavailable, failed, or omitted the job) → `G`.
+   - `M` is `none` (model off, `model = "account"`, timeout, provider failure, unreadable reply, or job omitted) → `G`.
    - `R` is `lenient` or `balanced` → `M`.
    - `R` is `strict` or `pedantic` → `G || M == run`.
 5. **`default = "skip"`**:
-   - `R` is `lenient` or `balanced` → run only when `M == run`.
-   - `R` is `strict` or `pedantic` → run when `M == run`, or when `M` is `none` and `G == run`.
+   - `M` is `none` (model off, `model = "account"`, timeout, provider failure, unreadable reply, or job omitted) → `G`.
+   - `M` is `run` → run.
+   - `M` is `skip` → skip.
 6. **Pedantic ignore bypass** — when `R == pedantic`, `[ci.ignore].paths` is not applied, so ignored files count as unowned changes feeding `G`.
 
 The deterministic graph verdict `G` runs a job when a changed file is owned by a configured root package or its transitive dependencies (`cargo metadata --format-version 1 --no-deps --offline`, plus manifest discovery for other ecosystems), when a file matches the job's `paths` (which wins over `[ci.ignore].paths`), or when an unowned file outside `[ci.ignore].paths` changed. A `--job` id absent from `[ci.jobs]` gets `G = run` with `no ci rule for <id>` plus a warning. With no `--job`, `decide` evaluates every configured job. Every decision reason records the effective default, effective rigor, model verdict, and graph verdict (for example: `default skip, rigor strict: model said run (…); graph: run (…)`).

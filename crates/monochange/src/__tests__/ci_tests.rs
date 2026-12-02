@@ -2399,26 +2399,18 @@ fn decision_matrix_covers_every_combination_of_default_rigor_model_and_graph() {
 			for model in models {
 				for graph_run in graphs {
 					let actual = decide::evaluate_decision_rule(default, rigor, model, graph_run);
-					let expected = match default {
-						CiDefault::Run => {
-							match model {
-								ModelVerdict::None => graph_run,
-								ModelVerdict::Run => true,
-								ModelVerdict::Skip => {
+					let expected = match model {
+						ModelVerdict::None => graph_run,
+						ModelVerdict::Run => true,
+						ModelVerdict::Skip => {
+							match default {
+								CiDefault::Run => {
 									match rigor {
 										CiRigor::Lenient | CiRigor::Balanced => false,
 										CiRigor::Strict | CiRigor::Pedantic => graph_run,
 									}
 								}
-							}
-						}
-						CiDefault::Skip => {
-							match rigor {
-								CiRigor::Lenient | CiRigor::Balanced => model == ModelVerdict::Run,
-								CiRigor::Strict | CiRigor::Pedantic => {
-									model == ModelVerdict::Run
-										|| (model == ModelVerdict::None && graph_run)
-								}
+								CiDefault::Skip => false,
 							}
 						}
 					};
@@ -2668,10 +2660,39 @@ packages = ["app"]
 		unit.reason
 			.contains(decide::ACCOUNT_MODEL_UNAVAILABLE_REASON)
 	);
-	assert!(!ios.run, "D=skip, R=balanced, M=none must stay skipped");
+	assert!(
+		ios.run,
+		"D=skip, R=balanced, M=none must fall back to G=true"
+	);
 	assert!(
 		ios.reason
 			.contains(decide::ACCOUNT_MODEL_UNAVAILABLE_REASON)
+	);
+
+	// On an unaffected change (`docs/guide.md`), G=false so both `unit` and `ios` skip.
+	let unaffected_out = run_mc(
+		repo.path(),
+		&[
+			"ci",
+			"decide",
+			"--branch",
+			"feat/docs",
+			"--changed-files",
+			"docs/guide.md",
+			"--format",
+			"json",
+		],
+	)
+	.unwrap();
+	let unaffected_report: CiDecideReport = serde_json::from_str(&unaffected_out).unwrap();
+	assert!(
+		!unaffected_report
+			.jobs
+			.iter()
+			.find(|job| job.job == "ios")
+			.unwrap()
+			.run,
+		"D=skip, R=balanced, M=none must skip when G=false"
 	);
 
 	// Rule 1 (`--unconditional`) runs even D=skip jobs and emits `run-all=true`.
@@ -3128,8 +3149,8 @@ packages = ["app"]
 	assert!(job_record(&paths_only, "ios").run);
 	assert!(!job_record(&paths_only, "ios").would_run);
 
-	// - alongside a real `app` change, `app-tests` (D=run) has would_run=true,
-	//   while `ios` (D=skip, R=balanced, M=none) keeps would_run=false and run=true.
+	// - alongside a real `app` change, M=none falls back to G=true for both `app-tests` and `ios`,
+	//   so both have would_run=true and run=true.
 	let paths_with_code: CiDecideReport = serde_json::from_str(
 		&run_mc(
 			repo.path(),
@@ -3151,7 +3172,7 @@ packages = ["app"]
 	assert!(job_record(&paths_with_code, "always-job").would_run);
 	assert!(job_record(&paths_with_code, "app-tests").would_run);
 	assert!(job_record(&paths_with_code, "ios").run);
-	assert!(!job_record(&paths_with_code, "ios").would_run);
+	assert!(job_record(&paths_with_code, "ios").would_run);
 
 	// GitHub outputs `decisions` must remain `run` (unchanged), not `would_run`.
 	let gh_out = run_mc(
@@ -4636,7 +4657,7 @@ fn provider_timeout_returns_error_and_falls_back_gracefully_with_60s_production_
 	);
 
 	// 2. Through `ci decide`, the same hanging provider falls back gracefully with
-	//    `M = none`: default-run follows `G`, default-skip under `balanced` stays skipped.
+	//    `M = none`: every default and rigor falls back to `G` (affected jobs run, unaffected skip).
 	let repo = tempdir().unwrap();
 	init_git_repo_with_origin(repo.path(), "https://github.com/acme/timeout-fallback.git");
 	write_ci_workspace(
@@ -4655,6 +4676,10 @@ packages = ["app"]
 [ci.jobs.deploy-preview]
 default = "skip"
 packages = ["app"]
+
+[ci.jobs.unrelated-skip]
+default = "skip"
+paths = ["other/**"]
 "#,
 	);
 
@@ -4721,6 +4746,11 @@ packages = ["app"]
 		.iter()
 		.find(|job| job.job == "deploy-preview")
 		.unwrap();
+	let unrelated_skip = report
+		.jobs
+		.iter()
+		.find(|job| job.job == "unrelated-skip")
+		.unwrap();
 
 	assert!(
 		unit_tests.run,
@@ -4735,8 +4765,8 @@ packages = ["app"]
 	);
 
 	assert!(
-		!deploy_preview.run,
-		"default-skip balanced job must stay skipped (M=none) on provider timeout"
+		deploy_preview.run,
+		"default-skip affected job must fall back to G=true on provider timeout"
 	);
 	assert_eq!(deploy_preview.provider, "graph");
 	assert!(
@@ -4747,4 +4777,245 @@ packages = ["app"]
 		"unexpected deploy-preview reason: {}",
 		deploy_preview.reason
 	);
+
+	assert!(
+		!unrelated_skip.run,
+		"default-skip unaffected job must stay skipped (G=false) on provider timeout"
+	);
+	assert_eq!(unrelated_skip.provider, "graph");
+}
+
+#[test]
+fn missing_model_verdict_falls_back_to_graph_at_every_rigor_for_every_none_kind() {
+	let runtime = tokio::runtime::Runtime::new().unwrap();
+	let server = MockServer::start();
+
+	let http_500 = server.mock(|when, then| {
+		when.method(POST).path("/http-500");
+		then.status(500).body("upstream error");
+	});
+	let unreadable = server.mock(|when, then| {
+		when.method(POST).path("/unreadable");
+		then.status(HTTP_OK).body("not valid json {{{");
+	});
+	let omitted = server.mock(|when, then| {
+		when.method(POST).path("/omitted");
+		then.status(HTTP_OK).json_body(json!({
+			"choices": [{
+				"message": {
+					"content": "{\"other-job\":{\"run\":false,\"reason\":\"unrelated\"}}"
+				}
+			}]
+		}));
+	});
+
+	let rigors = ["lenient", "balanced", "strict", "pedantic"];
+
+	// Helper building a workspace with both default=run and default=skip jobs
+	// (each having one affected job on `app` and one unaffected job on `other/**`).
+	let write_case = |repo_path: &Path, rigor: &str, model_block: &str| {
+		write_ci_workspace(
+			repo_path,
+			&format!(
+				r#"
+[ci]
+rigor = "{rigor}"
+{model_block}
+
+[ci.jobs.run-affected]
+default = "run"
+packages = ["app"]
+
+[ci.jobs.run-unaffected]
+default = "run"
+paths = ["other/**"]
+
+[ci.jobs.skip-affected]
+default = "skip"
+packages = ["app"]
+
+[ci.jobs.skip-unaffected]
+default = "skip"
+paths = ["other/**"]
+"#
+			),
+		);
+	};
+
+	let assert_graph_fallback =
+		|report: &CiDecideReport, label: &str, expected_reason_part: &str| {
+			let by_id = |id: &str| {
+				report
+					.jobs
+					.iter()
+					.find(|job| job.job == id)
+					.unwrap_or_else(|| panic!("{label}: missing job `{id}`"))
+			};
+
+			assert!(
+				by_id("run-affected").run,
+				"{label}: default=run affected must fall back to G=true"
+			);
+			assert!(
+				!by_id("run-unaffected").run,
+				"{label}: default=run unaffected must fall back to G=false"
+			);
+			assert!(
+				by_id("skip-affected").run,
+				"{label}: default=skip affected must fall back to G=true"
+			);
+			assert!(
+				!by_id("skip-unaffected").run,
+				"{label}: default=skip unaffected must fall back to G=false"
+			);
+
+			for job in &report.jobs {
+				assert!(
+					job.reason.contains(expected_reason_part),
+					"{label}: job `{}` reason missing `{expected_reason_part}`: {}",
+					job.job,
+					job.reason
+				);
+			}
+		};
+
+	// 1. model = "off" across every rigor.
+	for rigor in rigors {
+		let repo = tempdir().unwrap();
+		init_git_repo_with_origin(repo.path(), "https://github.com/acme/none-off.git");
+		write_case(repo.path(), rigor, "model = \"off\"");
+		let out = run_mc(
+			repo.path(),
+			&[
+				"ci",
+				"decide",
+				"--branch",
+				"feat/test",
+				"--changed-files",
+				"crates/app/src/lib.rs",
+				"--format",
+				"json",
+			],
+		)
+		.unwrap();
+		let report: CiDecideReport = serde_json::from_str(&out).unwrap();
+		assert_graph_fallback(
+			&report,
+			&format!("off/{rigor}"),
+			r#"model: none (model = "off")"#,
+		);
+	}
+
+	// 2. model = "account" (unimplemented) across every rigor.
+	for rigor in rigors {
+		let repo = tempdir().unwrap();
+		init_git_repo_with_origin(repo.path(), "https://github.com/acme/none-account.git");
+		write_case(repo.path(), rigor, "model = \"account\"");
+		let out = run_mc(
+			repo.path(),
+			&[
+				"ci",
+				"decide",
+				"--branch",
+				"feat/test",
+				"--changed-files",
+				"crates/app/src/lib.rs",
+				"--format",
+				"json",
+			],
+		)
+		.unwrap();
+		let report: CiDecideReport = serde_json::from_str(&out).unwrap();
+		assert_graph_fallback(
+			&report,
+			&format!("account/{rigor}"),
+			decide::ACCOUNT_MODEL_UNAVAILABLE_REASON,
+		);
+	}
+
+	// 3. Provider HTTP failure (500), 4. Unreadable reply, 5. Omitted jobs,
+	//    across lenient & balanced (the rigors that previously skipped default=skip).
+	let provider_block =
+		"[ci.model]\nprovider = \"openrouter\"\napi_key_env = \"TEST_NONE_FALLBACK_KEY\"";
+	let provider_cases = [
+		("http-500", server.url("/http-500"), "provider failed:"),
+		("unreadable", server.url("/unreadable"), "provider failed:"),
+		(
+			"omitted",
+			server.url("/omitted"),
+			"model: none (provider response omitted this job)",
+		),
+	];
+
+	for (kind, url, expected_reason) in &provider_cases {
+		for rigor in ["lenient", "balanced"] {
+			let repo = tempdir().unwrap();
+			init_git_repo_with_origin(repo.path(), "https://github.com/acme/none-provider.git");
+			write_case(repo.path(), rigor, provider_block);
+			let out = temp_env::with_var("TEST_NONE_FALLBACK_KEY", Some("test-none-key"), || {
+				run_mc(
+					repo.path(),
+					&[
+						"ci",
+						"decide",
+						"--branch",
+						"feat/test",
+						"--api-url",
+						url,
+						"--changed-files",
+						"crates/app/src/lib.rs",
+						"--format",
+						"json",
+					],
+				)
+				.unwrap()
+			});
+			let report: CiDecideReport = serde_json::from_str(&out).unwrap();
+			assert_graph_fallback(&report, &format!("{kind}/{rigor}"), expected_reason);
+		}
+	}
+
+	assert_eq!(http_500.calls(), 2);
+	assert_eq!(unreadable.calls(), 2);
+	assert_eq!(omitted.calls(), 2);
+
+	// 6. Provider timeout at lenient rigor.
+	let repo = tempdir().unwrap();
+	init_git_repo_with_origin(repo.path(), "https://github.com/acme/none-timeout.git");
+	write_case(repo.path(), "lenient", provider_block);
+	let (hang_url, accepted_rx, release_tx, hang_handle) = spawn_hanging_tcp_once();
+	let cli_matches = build_ci_subcommand()
+		.try_get_matches_from([
+			"ci",
+			"decide",
+			"--branch",
+			"feat/test",
+			"--api-url",
+			&hang_url,
+			"--changed-files",
+			"crates/app/src/lib.rs",
+			"--format",
+			"json",
+		])
+		.unwrap();
+	let decide_matches = cli_matches.subcommand_matches("decide").unwrap();
+	let timeout_out = temp_env::with_var("TEST_NONE_FALLBACK_KEY", Some("test-none-key"), || {
+		runtime
+			.block_on(decide::decide_pipeline_with_timeout(
+				repo.path(),
+				decide_matches,
+				None,
+				Some(std::time::Duration::from_millis(150)),
+			))
+			.unwrap()
+	});
+	assert!(
+		accepted_rx
+			.recv_timeout(std::time::Duration::from_secs(2))
+			.is_ok()
+	);
+	assert!(release_tx.send(()).is_ok());
+	hang_handle.join().unwrap();
+	let timeout_report: CiDecideReport = serde_json::from_str(&timeout_out).unwrap();
+	assert_graph_fallback(&timeout_report, "timeout/lenient", "provider failed:");
 }

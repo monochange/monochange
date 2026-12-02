@@ -295,38 +295,29 @@ pub(super) async fn decide_pipeline_with_timeout(
 
 /// Evaluate rules 4 and 5 for a `(default, rigor, model, graph)` combination.
 ///
-/// - `default = run`:
-///   - `model = none` -> `graph`
-///   - `rigor` in `{lenient, balanced}` -> `model`
-///   - `rigor` in `{strict, pedantic}` -> `graph || model == run`
-/// - `default = skip`:
-///   - `rigor` in `{lenient, balanced}` -> `model == run`
-///   - `rigor` in `{strict, pedantic}` -> `model == run || (model == none && graph)`
+/// - `model = none` -> `graph_run` for every rigor and default (unknown runs).
+/// - `model = run` -> `true` for every rigor and default.
+/// - `model = skip`:
+///   - `default = run`: `false` under `lenient`/`balanced`; `graph_run` under `strict`/`pedantic`.
+///   - `default = skip`: `false`.
 pub(super) fn evaluate_decision_rule(
 	default: CiDefault,
 	rigor: CiRigor,
 	model: ModelVerdict,
 	graph_run: bool,
 ) -> bool {
-	match default {
-		CiDefault::Run => {
-			match model {
-				ModelVerdict::None => graph_run,
-				ModelVerdict::Run => true,
-				ModelVerdict::Skip => {
+	match model {
+		ModelVerdict::None => graph_run,
+		ModelVerdict::Run => true,
+		ModelVerdict::Skip => {
+			match default {
+				CiDefault::Run => {
 					match rigor {
 						CiRigor::Lenient | CiRigor::Balanced => false,
 						CiRigor::Strict | CiRigor::Pedantic => graph_run,
 					}
 				}
-			}
-		}
-		CiDefault::Skip => {
-			match rigor {
-				CiRigor::Lenient | CiRigor::Balanced => model == ModelVerdict::Run,
-				CiRigor::Strict | CiRigor::Pedantic => {
-					model == ModelVerdict::Run || (model == ModelVerdict::None && graph_run)
-				}
+				CiDefault::Skip => false,
 			}
 		}
 	}
