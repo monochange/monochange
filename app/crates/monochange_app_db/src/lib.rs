@@ -660,7 +660,7 @@ impl welds::migrations::MigrationWriter for CreateModelKeys {
 /// Stable GitHub account id on each installation so OIDC `repository_owner_id`
 /// checks fail closed before a repository-transfer webhook arrives.
 ///
-/// Additive-only on SQLite: adding a nullable column without a non-NULL default
+/// Additive-only on `SQLite`: adding a nullable column without a non-NULL default
 /// updates `sqlite_schema` in O(1) without rewriting or rebuilding existing
 /// rows. Existing installations stay `NULL` (failing closed on CI decide) until
 /// a signed GitHub installation webhook populates `github_account_id`.

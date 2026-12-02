@@ -698,7 +698,7 @@ async fn verify_and_verify_with_audience_require_exp_nbf_iss_and_string_aud() {
 		let mut valid_array_aud = base_claims(aud);
 		valid_array_aud["aud"] = serde_json::json!(["https://other.example", aud]);
 		let valid_array_aud_token = sign(valid_array_aud);
-		let verified = if use_default_verify {
+		let decoded = if use_default_verify {
 			verifier.verify(&valid_array_aud_token).await.unwrap()
 		} else {
 			verifier
@@ -706,6 +706,6 @@ async fn verify_and_verify_with_audience_require_exp_nbf_iss_and_string_aud() {
 				.await
 				.unwrap()
 		};
-		assert_eq!(verified.iss, super::GITHUB_ACTIONS_ISSUER);
+		assert_eq!(decoded.iss, super::GITHUB_ACTIONS_ISSUER);
 	}
 }

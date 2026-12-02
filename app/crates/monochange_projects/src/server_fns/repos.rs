@@ -43,7 +43,7 @@ pub async fn signed_in_user_id() -> Result<Option<i32>, server_fn::ServerFnError
 }
 
 /// Log a repository database failure internally and return a stable generic
-/// storage error to browser callers without exposing SQLx or schema details.
+/// storage error to browser callers without exposing `SQLx` or schema details.
 #[cfg(not(target_arch = "wasm32"))]
 fn storage_err(error: impl std::fmt::Display) -> server_fn::ServerFnError {
 	tracing::error!(%error, "repository database error");
