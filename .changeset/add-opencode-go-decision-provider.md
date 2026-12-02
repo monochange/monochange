@@ -25,6 +25,8 @@ strict = 0.30
 pedantic = 0.05
 ```
 
+The built-in thresholds (`0.70` / `0.50` / `0.30` / `0.05`) are provisional and untuned; they will change after a held-out evaluation on a fresh scenario set, so pin `[ci.model.thresholds]` if you need stable behaviour.
+
 ```rust
 // before
 // let cfg = CiModelProvider { provider: "openrouter".into(), name: None, api_key_env: None, url: None };

@@ -36,7 +36,7 @@ pub const CI_MODEL_PROVIDERS: &[&str] = &[
 ];
 /// Maximum decision threshold value in basis points (`10_000` equals `1.0`).
 pub const MAX_DECISION_THRESHOLD_BPS: u16 = 10_000;
-/// Built-in default `noul` probability thresholds for `opencode-go-decision`.
+/// Provisional, untuned built-in default `noul` probability thresholds for `opencode-go-decision`.
 pub const DEFAULT_DECISION_THRESHOLDS: CiModelThresholds = CiModelThresholds {
 	lenient_bps: 7_000,
 	balanced_bps: 5_000,
@@ -166,13 +166,13 @@ pub enum CiModel {
 /// satisfy `pedantic <= strict <= balanced <= lenient`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CiModelThresholds {
-	/// Minimum `noul` probability in basis points for `lenient` rigor (default `7000` = `0.70`).
+	/// Minimum `noul` probability in basis points for `lenient` rigor (provisional, untuned default `7000` = `0.70`).
 	pub lenient_bps: u16,
-	/// Minimum `noul` probability in basis points for `balanced` rigor (default `5000` = `0.50`).
+	/// Minimum `noul` probability in basis points for `balanced` rigor (provisional, untuned default `5000` = `0.50`).
 	pub balanced_bps: u16,
-	/// Minimum `noul` probability in basis points for `strict` rigor (default `3000` = `0.30`).
+	/// Minimum `noul` probability in basis points for `strict` rigor (provisional, untuned default `3000` = `0.30`).
 	pub strict_bps: u16,
-	/// Minimum `noul` probability in basis points for `pedantic` rigor (default `500` = `0.05`).
+	/// Minimum `noul` probability in basis points for `pedantic` rigor (provisional, untuned default `500` = `0.05`).
 	pub pedantic_bps: u16,
 }
 
@@ -535,25 +535,27 @@ impl<'de> Deserialize<'de> for RawCiModel {
 ///
 /// Each value is a decimal in `[0.0, 1.0]` converted to integer basis points
 /// (`0..=10_000`) by rounding to the nearest basis point during validation.
-/// Valid only when `[ci.model].provider = "opencode-go-decision"`.
+/// The built-in defaults are provisional and untuned; pin `[ci.model.thresholds]`
+/// if you need stable behaviour. Valid only when
+/// `[ci.model].provider = "opencode-go-decision"`.
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 #[cfg_attr(feature = "schema", schemars(rename = "ci_model_thresholds"))]
 pub(crate) struct RawCiModelThresholds {
-	/// Minimum `noul` probability to run a job at `lenient` rigor (`0.0` to `1.0`, default `0.70`).
+	/// Minimum `noul` probability to run a job at `lenient` rigor (`0.0` to `1.0`, provisional, untuned default `0.70`).
 	#[serde(default)]
 	#[cfg_attr(feature = "schema", schemars(range(min = 0.0, max = 1.0)))]
 	lenient: Option<f64>,
-	/// Minimum `noul` probability to run a job at `balanced` rigor (`0.0` to `1.0`, default `0.50`).
+	/// Minimum `noul` probability to run a job at `balanced` rigor (`0.0` to `1.0`, provisional, untuned default `0.50`).
 	#[serde(default)]
 	#[cfg_attr(feature = "schema", schemars(range(min = 0.0, max = 1.0)))]
 	balanced: Option<f64>,
-	/// Minimum `noul` probability to run a job at `strict` rigor (`0.0` to `1.0`, default `0.30`).
+	/// Minimum `noul` probability to run a job at `strict` rigor (`0.0` to `1.0`, provisional, untuned default `0.30`).
 	#[serde(default)]
 	#[cfg_attr(feature = "schema", schemars(range(min = 0.0, max = 1.0)))]
 	strict: Option<f64>,
-	/// Minimum `noul` probability to run a job at `pedantic` rigor (`0.0` to `1.0`, default `0.05`).
+	/// Minimum `noul` probability to run a job at `pedantic` rigor (`0.0` to `1.0`, provisional, untuned default `0.05`).
 	#[serde(default)]
 	#[cfg_attr(feature = "schema", schemars(range(min = 0.0, max = 1.0)))]
 	pedantic: Option<f64>,
