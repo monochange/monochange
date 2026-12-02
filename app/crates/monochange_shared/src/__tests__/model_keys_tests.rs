@@ -1,7 +1,9 @@
 use super::DashboardModelConfig;
 use super::ModelKeySummary;
 use super::ModelProvider;
+use super::RepositoryModelKeyScope;
 use super::RepositoryModelLinkStatus;
+use super::UserModelKeyLink;
 
 #[test]
 fn provider_round_trips_and_placeholders_are_configured() {
@@ -59,6 +61,7 @@ fn dashboard_model_config_looks_up_repository_status() {
 		keys: Vec::new(),
 		repositories: vec![RepositoryModelLinkStatus {
 			repository_id: 42,
+			scope: RepositoryModelKeyScope::User,
 			linked_model_key_id: Some(3),
 			using_organization_key: false,
 		}],
@@ -69,5 +72,21 @@ fn dashboard_model_config_looks_up_repository_status() {
 			.and_then(|status| status.linked_model_key_id),
 		Some(3)
 	);
+	assert_eq!(
+		config.repository_status(42).map(|status| status.scope),
+		Some(RepositoryModelKeyScope::User)
+	);
 	assert!(config.repository_status(99).is_none());
+
+	// Missing scope deserializes fail-closed as Unknown, and UserModelKeyLink.inactive defaults false.
+	let status: RepositoryModelLinkStatus = serde_json::from_str(
+		r#"{"repository_id":7,"linked_model_key_id":null,"using_organization_key":false}"#,
+	)
+	.unwrap();
+	assert_eq!(status.scope, RepositoryModelKeyScope::Unknown);
+	let link: UserModelKeyLink = serde_json::from_str(
+		r#"{"repository_id":7,"repository_full_name":"alice/app","model_key_id":1,"model_key_label":"Key","model_key_hint":"1234"}"#,
+	)
+	.unwrap();
+	assert!(!link.inactive);
 }

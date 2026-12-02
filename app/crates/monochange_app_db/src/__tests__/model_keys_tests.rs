@@ -4,6 +4,7 @@
 
 use super::NewModelKey;
 use super::RepositoryModelLookup;
+use super::RepositoryOwnerKind;
 use super::SetRepositoryLinkOutcome;
 use super::create_user_key;
 use super::delete_organization_key;
@@ -15,6 +16,7 @@ use super::get_organization_key;
 use super::list_user_key_links;
 use super::list_user_keys;
 use super::list_user_repository_links;
+use super::organization_owner_kinds;
 use super::organizations_with_active_keys;
 use super::resolve_key_for_github_repository;
 use super::set_organization_key;
@@ -33,7 +35,10 @@ async fn setup_db() -> crate::DbPool {
 	.unwrap();
 	sqlx::query(
 		"INSERT INTO organizations (id, provider, github_id, github_login, account_type)
-		 VALUES (10, 'github', 5001, 'acme', 'Organization')",
+		 VALUES
+		    (1, 'github', 101, 'alice', 'User'),
+		    (2, 'github', 202, 'bob', 'User'),
+		    (10, 'github', 5001, 'acme', 'Organization')",
 	)
 	.execute(&pool)
 	.await
@@ -43,8 +48,9 @@ async fn setup_db() -> crate::DbPool {
 			id, user_id, github_installation_id, github_account_id, github_account_login,
 			github_account_type, organization_id
 		 ) VALUES
-		    (1, 1, 1001, 101, 'alice', 'User', NULL),
-		    (2, 1, 1002, 5001, 'acme', 'Organization', 10)",
+		    (1, 1, 1001, 101, 'alice', 'User', 1),
+		    (2, 1, 1002, 5001, 'acme', 'Organization', 10),
+		    (3, 2, 1003, 202, 'bob', 'User', 2)",
 	)
 	.execute(&pool)
 	.await
@@ -59,6 +65,29 @@ async fn setup_db() -> crate::DbPool {
 	.await
 	.unwrap();
 	pool
+}
+
+/// Seed a legacy personal link directly in SQL (as could exist on an org or
+/// unknown repo from before personal links were restricted to User accounts).
+async fn insert_legacy_link(
+	pool: &crate::DbPool,
+	repository_id: i32,
+	installation_id: i32,
+	repository_full_name: &str,
+	model_key_id: i32,
+) {
+	sqlx::query(
+		"INSERT INTO repository_model_links (
+			repository_id, installation_id, repository_full_name, model_key_id
+		 ) VALUES ($1, $2, $3, $4)",
+	)
+	.bind(repository_id)
+	.bind(installation_id)
+	.bind(repository_full_name)
+	.bind(model_key_id)
+	.execute(pool)
+	.await
+	.unwrap();
 }
 
 #[tokio::test]
@@ -140,7 +169,7 @@ async fn check_constraints_enforce_xor_owner_valid_provider_and_base_url() {
 }
 
 #[tokio::test]
-async fn resolution_order_prefers_org_key_over_linked_user_key_and_falls_back_to_none() {
+async fn resolution_scopes_org_repos_to_org_keys_and_user_repos_to_personal_keys() {
 	let pool = setup_db().await;
 
 	// Unknown repo -> NotInstalled.
@@ -151,7 +180,7 @@ async fn resolution_order_prefers_org_key_over_linked_user_key_and_falls_back_to
 		RepositoryModelLookup::NotInstalled
 	);
 
-	// Installed repo with neither org key nor user link -> None.
+	// Installed org repo with no org key -> None.
 	assert_eq!(
 		resolve_key_for_github_repository(&pool, 90002, 5001)
 			.await
@@ -162,7 +191,6 @@ async fn resolution_order_prefers_org_key_over_linked_user_key_and_falls_back_to
 		}
 	);
 
-	// Create and link a user key to the org repo -> resolves to user key.
 	let user_key = create_user_key(
 		&pool,
 		1,
@@ -177,23 +205,46 @@ async fn resolution_order_prefers_org_key_over_linked_user_key_and_falls_back_to
 	)
 	.await
 	.unwrap();
+
+	// User repo can link and resolve a personal key.
 	assert_eq!(
-		set_repository_link(&pool, 200, 2, Some(user_key.id))
+		set_repository_link(&pool, 100, 1, Some(user_key.id))
 			.await
 			.unwrap(),
 		SetRepositoryLinkOutcome::Updated
 	);
+	assert_eq!(
+		resolve_key_for_github_repository(&pool, 90001, 101)
+			.await
+			.unwrap(),
+		RepositoryModelLookup::Installed {
+			repository_id: 100,
+			key: Some(Box::new(user_key.clone())),
+		}
+	);
+
+	// Defence in depth: set_repository_link refuses to write a personal link on an org repo.
+	assert_eq!(
+		set_repository_link(&pool, 200, 2, Some(user_key.id))
+			.await
+			.unwrap(),
+		SetRepositoryLinkOutcome::InstallationChanged
+	);
+
+	// Even when a legacy personal link already exists on an org repo, resolution
+	// ignores it completely and returns None when the org has no key.
+	insert_legacy_link(&pool, 200, 2, "acme/service", user_key.id).await;
 	assert_eq!(
 		resolve_key_for_github_repository(&pool, 90002, 5001)
 			.await
 			.unwrap(),
 		RepositoryModelLookup::Installed {
 			repository_id: 200,
-			key: Some(Box::new(user_key.clone())),
+			key: None,
 		}
 	);
 
-	// Add an org key -> org key overrides the linked user key.
+	// Add an org key -> org repo uses the org key.
 	let org_key = set_organization_key(
 		&pool,
 		10,
@@ -239,7 +290,7 @@ async fn resolution_order_prefers_org_key_over_linked_user_key_and_falls_back_to
 	);
 	assert!(find_key_by_id(&pool, org_key.id).await.unwrap().is_none());
 
-	// Removing org key falls back to the linked user key.
+	// Removing org key returns None (never falls back to the legacy personal link).
 	assert!(delete_organization_key(&pool, 10).await.unwrap());
 	assert!(!delete_organization_key(&pool, 10).await.unwrap());
 	assert_eq!(
@@ -248,11 +299,11 @@ async fn resolution_order_prefers_org_key_over_linked_user_key_and_falls_back_to
 			.unwrap(),
 		RepositoryModelLookup::Installed {
 			repository_id: 200,
-			key: Some(Box::new(user_key.clone())),
+			key: None,
 		}
 	);
 
-	// Clearing the link returns None.
+	// Unlinking a legacy personal link on an org repo still succeeds cleanly.
 	assert_eq!(
 		set_repository_link(&pool, 200, 2, None).await.unwrap(),
 		SetRepositoryLinkOutcome::Updated
@@ -268,6 +319,21 @@ async fn resolution_order_prefers_org_key_over_linked_user_key_and_falls_back_to
 			.unwrap(),
 		RepositoryModelLookup::Installed {
 			repository_id: 200,
+			key: None,
+		}
+	);
+
+	// Clearing the user repo link returns None.
+	assert_eq!(
+		set_repository_link(&pool, 100, 1, None).await.unwrap(),
+		SetRepositoryLinkOutcome::Updated
+	);
+	assert_eq!(
+		resolve_key_for_github_repository(&pool, 90001, 101)
+			.await
+			.unwrap(),
+		RepositoryModelLookup::Installed {
+			repository_id: 100,
 			key: None,
 		}
 	);
@@ -332,13 +398,24 @@ async fn crud_isolation_debug_redaction_and_last_used() {
 		.unwrap()
 		.unwrap();
 	assert_eq!(ownership.installer_user_id, 1);
-	assert_eq!(ownership.account_type, "User");
+	assert_eq!(ownership.owner_kind, RepositoryOwnerKind::User);
 	assert!(
 		find_repository_ownership(&pool, 9999)
 			.await
 			.unwrap()
 			.is_none()
 	);
+
+	assert!(
+		organization_owner_kinds(&pool, &[])
+			.await
+			.unwrap()
+			.is_empty()
+	);
+	let kinds = organization_owner_kinds(&pool, &[1, 10]).await.unwrap();
+	assert_eq!(kinds.get(&1), Some(&RepositoryOwnerKind::User));
+	assert_eq!(kinds.get(&10), Some(&RepositoryOwnerKind::Organization));
+	assert!(!kinds.contains_key(&2));
 
 	assert!(
 		organizations_with_active_keys(&pool, &[])
@@ -406,12 +483,7 @@ async fn suspended_installation_resolves_as_not_installed_and_allows_key_owner_l
 			.unwrap(),
 		SetRepositoryLinkOutcome::Updated
 	);
-	assert_eq!(
-		set_repository_link(&pool, 200, 2, Some(alice_key.id))
-			.await
-			.unwrap(),
-		SetRepositoryLinkOutcome::Updated
-	);
+	insert_legacy_link(&pool, 200, 2, "acme/service", alice_key.id).await;
 
 	// Suspend Alice's personal installation (id = 1, repo 100 / github_repo_id 90001).
 	sqlx::query("UPDATE installations SET target_type = 'suspended' WHERE id = 1")
@@ -434,11 +506,14 @@ async fn suspended_installation_resolves_as_not_installed_and_allows_key_owner_l
 		.unwrap();
 	assert!(ownership.suspended);
 
-	// Account link listing still shows both the suspended repo and the org repo.
+	// Account link listing still shows both the suspended repo (active owner kind)
+	// and the legacy org repo (marked inactive).
 	let alice_links = list_user_key_links(&pool, 1).await.unwrap();
 	assert_eq!(alice_links.len(), 2);
 	assert_eq!(alice_links[0].repository_full_name, "acme/service");
+	assert!(alice_links[0].inactive);
 	assert_eq!(alice_links[1].repository_full_name, "alice/app");
+	assert!(!alice_links[1].inactive);
 
 	// Bob sees no links and cannot delete Alice's links.
 	assert!(list_user_key_links(&pool, 2).await.unwrap().is_empty());
@@ -647,15 +722,16 @@ async fn set_repository_link_rejects_stale_installation_and_resolution_ignores_m
 	.await
 	.unwrap();
 
-	// 1. Authorize while repo 100 belongs to installation 1, then transfer repo 100
-	// to installation 2 before writing. The stale insert must be rejected.
+	// 1. Authorize while repo 100 belongs to installation 1 (Alice, User), then
+	// transfer repo 100 to installation 3 (Bob, User) before writing. The stale
+	// insert must be rejected.
 	let ownership = find_repository_ownership(&pool, 100)
 		.await
 		.unwrap()
 		.unwrap();
 	assert_eq!(ownership.installation_id, 1);
 
-	sqlx::query("UPDATE repositories SET installation_id = 2 WHERE id = 100")
+	sqlx::query("UPDATE repositories SET installation_id = 3 WHERE id = 100")
 		.execute(&pool)
 		.await
 		.unwrap();
@@ -673,10 +749,11 @@ async fn set_repository_link_rejects_stale_installation_and_resolution_ignores_m
 			.unwrap();
 	assert_eq!(count, 0);
 
-	// 2. New owner (installation 2) attaches their key; old owner's stale update or
-	// delete targeting installation 1 must be rejected and leave Bob's link intact.
+	// 2. New personal owner (installation 3, Bob) attaches his key; old owner's
+	// stale update or delete targeting installation 1 must be rejected and leave
+	// Bob's link intact.
 	assert_eq!(
-		set_repository_link(&pool, 100, 2, Some(bob_key.id))
+		set_repository_link(&pool, 100, 3, Some(bob_key.id))
 			.await
 			.unwrap(),
 		SetRepositoryLinkOutcome::Updated
@@ -692,7 +769,7 @@ async fn set_repository_link_rejects_stale_installation_and_resolution_ignores_m
 		SetRepositoryLinkOutcome::InstallationChanged
 	);
 	assert_eq!(
-		resolve_key_for_github_repository(&pool, 90001, 5001)
+		resolve_key_for_github_repository(&pool, 90001, 202)
 			.await
 			.unwrap(),
 		RepositoryModelLookup::Installed {
@@ -702,22 +779,26 @@ async fn set_repository_link_rejects_stale_installation_and_resolution_ignores_m
 	);
 
 	// 3. Defence in depth: even if a stale link row exists whose installation_id
-	// does not match repositories.installation_id (repo 200 is on installation 2,
+	// does not match repositories.installation_id (repo 100 is on installation 3,
 	// stale link records installation 1), resolution ignores it.
+	sqlx::query("DELETE FROM repository_model_links WHERE repository_id = 100")
+		.execute(&pool)
+		.await
+		.unwrap();
 	sqlx::query(
 		"INSERT INTO repository_model_links (repository_id, installation_id, repository_full_name, model_key_id)
-		 VALUES (200, 1, 'acme/service', $1)",
+		 VALUES (100, 1, 'alice/app', $1)",
 	)
 	.bind(alice_key.id)
 	.execute(&pool)
 	.await
 	.unwrap();
 	assert_eq!(
-		resolve_key_for_github_repository(&pool, 90002, 5001)
+		resolve_key_for_github_repository(&pool, 90001, 202)
 			.await
 			.unwrap(),
 		RepositoryModelLookup::Installed {
-			repository_id: 200,
+			repository_id: 100,
 			key: None,
 		}
 	);
@@ -740,12 +821,7 @@ async fn list_user_key_links_returns_snapshot_name_after_repository_rename() {
 	)
 	.await
 	.unwrap();
-	assert_eq!(
-		set_repository_link(&pool, 200, 2, Some(alice_key.id))
-			.await
-			.unwrap(),
-		SetRepositoryLinkOutcome::Updated
-	);
+	insert_legacy_link(&pool, 200, 2, "acme/service", alice_key.id).await;
 
 	// Rename the private org repository after the link was created.
 	sqlx::query(
@@ -759,6 +835,7 @@ async fn list_user_key_links_returns_snapshot_name_after_repository_rename() {
 	assert_eq!(links.len(), 1);
 	assert_eq!(links[0].repository_id, 200);
 	assert_eq!(links[0].repository_full_name, "acme/service");
+	assert!(links[0].inactive);
 
 	// Owner can still unlink the renamed repository.
 	assert!(delete_user_key_link(&pool, 1, 200).await.unwrap());
@@ -839,4 +916,88 @@ async fn resolve_key_rejects_mismatched_or_non_github_linked_organization() {
 			stored_account_id: Some(5001),
 		}
 	);
+}
+
+#[tokio::test]
+async fn unknown_owner_kind_fails_closed_for_missing_org_link_and_unexpected_types() {
+	let pool = setup_db().await;
+	let alice_key = create_user_key(
+		&pool,
+		1,
+		&NewModelKey {
+			label: "Alice personal",
+			provider: "openrouter",
+			base_url: None,
+			model: "deepseek/deepseek-v4.1-flash",
+			sealed_api_key: "v1:alice",
+			key_hint: "1111",
+		},
+	)
+	.await
+	.unwrap();
+
+	// 1. Unlinked installation (organization_id = NULL), even if stale
+	// installations.github_account_type says 'User'.
+	sqlx::query("UPDATE installations SET organization_id = NULL WHERE id = 1")
+		.execute(&pool)
+		.await
+		.unwrap();
+	insert_legacy_link(&pool, 100, 1, "alice/app", alice_key.id).await;
+
+	let ownership = find_repository_ownership(&pool, 100)
+		.await
+		.unwrap()
+		.unwrap();
+	assert_eq!(ownership.owner_kind, RepositoryOwnerKind::Unknown);
+	assert_eq!(
+		set_repository_link(&pool, 100, 1, Some(alice_key.id))
+			.await
+			.unwrap(),
+		SetRepositoryLinkOutcome::InstallationChanged
+	);
+	assert_eq!(
+		resolve_key_for_github_repository(&pool, 90001, 101)
+			.await
+			.unwrap(),
+		RepositoryModelLookup::Installed {
+			repository_id: 100,
+			key: None,
+		}
+	);
+	let links = list_user_key_links(&pool, 1).await.unwrap();
+	assert_eq!(links.len(), 1);
+	assert!(links[0].inactive);
+
+	// 2. Linked organization with unexpected account_type values (only exact
+	// "User" and "Organization" are recognized).
+	sqlx::query("UPDATE installations SET organization_id = 1 WHERE id = 1")
+		.execute(&pool)
+		.await
+		.unwrap();
+	for unexpected in ["Bot", "Unknown", "user", "organization", " User ", ""] {
+		sqlx::query("UPDATE organizations SET account_type = $1 WHERE id = 1")
+			.bind(unexpected)
+			.execute(&pool)
+			.await
+			.unwrap();
+		let ownership = find_repository_ownership(&pool, 100)
+			.await
+			.unwrap()
+			.unwrap();
+		assert_eq!(
+			ownership.owner_kind,
+			RepositoryOwnerKind::Unknown,
+			"unexpected account_type `{unexpected}` must classify as Unknown"
+		);
+		assert_eq!(
+			resolve_key_for_github_repository(&pool, 90001, 101)
+				.await
+				.unwrap(),
+			RepositoryModelLookup::Installed {
+				repository_id: 100,
+				key: None,
+			},
+			"unexpected account_type `{unexpected}` must resolve no key"
+		);
+	}
 }

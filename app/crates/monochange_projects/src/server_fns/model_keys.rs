@@ -21,8 +21,14 @@ pub use monochange_shared::DashboardModelConfig;
 pub use monochange_shared::ModelKeySummary;
 pub use monochange_shared::ModelKeyTestResult;
 pub use monochange_shared::ModelProvider;
+pub use monochange_shared::RepositoryModelKeyScope;
 pub use monochange_shared::RepositoryModelLinkStatus;
 pub use monochange_shared::UserModelKeyLink;
+
+#[cfg(not(target_arch = "wasm32"))]
+const ORG_PERSONAL_KEY_ERROR: &str = "Personal model keys can't be used on organization repositories. Ask an organization owner to add an organization key.";
+#[cfg(not(target_arch = "wasm32"))]
+const UNKNOWN_OWNER_KEY_ERROR: &str = "This repository's GitHub account type couldn't be verified. Refresh your dashboard or reinstall the monochange GitHub App, then try again.";
 
 #[cfg(not(target_arch = "wasm32"))]
 const MAX_LABEL_CHARS: usize = 100;
@@ -280,10 +286,15 @@ async fn require_organization_admin(
 	Ok(org)
 }
 
-/// Confirm `user_id` may link a personal key to `repository_id`:
-/// - For a personal installation (`User`), they must be the installer.
+/// Confirm `user_id` may modify the repository-level model link on `repository_id`:
+/// - For a personal (`User`) or unverified (`Unknown`) installation, they must
+///   be the installer.
 /// - For an organization installation (`Organization`), they must currently
 ///   administer that organization.
+///
+/// Note: linking a personal key to an `Organization` or `Unknown` repository is
+/// rejected by [`set_repository_model_link`] after authorization; unlinking
+/// remains allowed on every repository.
 #[cfg(not(target_arch = "wasm32"))]
 async fn require_repository_link_permission(
 	state: &monochange_app_api::AppState,
@@ -299,9 +310,14 @@ async fn require_repository_link_permission(
 		return Err(forbidden());
 	};
 
-	match ownership.account_type.as_str() {
-		"User" if ownership.installer_user_id == user_id => Ok(ownership),
-		"Organization" => {
+	match ownership.owner_kind {
+		monochange_app_db::model_keys::RepositoryOwnerKind::User
+		| monochange_app_db::model_keys::RepositoryOwnerKind::Unknown
+			if ownership.installer_user_id == user_id =>
+		{
+			Ok(ownership)
+		}
+		monochange_app_db::model_keys::RepositoryOwnerKind::Organization => {
 			let org_id = ownership.organization_id.ok_or_else(forbidden)?;
 			let is_admin = verify_organization_admin_by_id(state, user_id, org_id).await?;
 
@@ -456,16 +472,45 @@ pub async fn list_dashboard_model_config() -> Result<DashboardModelConfig, serve
 		monochange_app_db::model_keys::organizations_with_active_keys(&state.db, &org_ids)
 			.await
 			.map_err(db_err)?;
+	let org_owner_kinds =
+		monochange_app_db::model_keys::organization_owner_kinds(&state.db, &org_ids)
+			.await
+			.map_err(db_err)?;
 
 	let repositories = accessible
 		.into_iter()
 		.map(|repo| {
-			RepositoryModelLinkStatus {
-				repository_id: repo.info.id,
-				linked_model_key_id: links.get(&repo.info.id).copied(),
-				using_organization_key: repo
-					.organization_id
-					.is_some_and(|org_id| orgs_with_keys.contains(&org_id)),
+			let owner_kind = repo
+				.organization_id
+				.and_then(|org_id| org_owner_kinds.get(&org_id).copied())
+				.unwrap_or(monochange_app_db::model_keys::RepositoryOwnerKind::Unknown);
+			match owner_kind {
+				monochange_app_db::model_keys::RepositoryOwnerKind::User => {
+					RepositoryModelLinkStatus {
+						repository_id: repo.info.id,
+						scope: RepositoryModelKeyScope::User,
+						linked_model_key_id: links.get(&repo.info.id).copied(),
+						using_organization_key: false,
+					}
+				}
+				monochange_app_db::model_keys::RepositoryOwnerKind::Organization => {
+					RepositoryModelLinkStatus {
+						repository_id: repo.info.id,
+						scope: RepositoryModelKeyScope::Organization,
+						linked_model_key_id: None,
+						using_organization_key: repo
+							.organization_id
+							.is_some_and(|org_id| orgs_with_keys.contains(&org_id)),
+					}
+				}
+				monochange_app_db::model_keys::RepositoryOwnerKind::Unknown => {
+					RepositoryModelLinkStatus {
+						repository_id: repo.info.id,
+						scope: RepositoryModelKeyScope::Unknown,
+						linked_model_key_id: None,
+						using_organization_key: false,
+					}
+				}
 			}
 		})
 		.collect();
@@ -475,7 +520,9 @@ pub async fn list_dashboard_model_config() -> Result<DashboardModelConfig, serve
 
 /// Link or unlink one of the signed-in user's personal keys to a repository.
 ///
-/// Pass an empty `model_key_id` string to remove the link.
+/// Personal keys can only be linked to repositories owned by a verified
+/// personal (`User`) account. Pass an empty `model_key_id` string to remove an
+/// existing link on any repository.
 #[api(crate = "leptoskit_rpc", tag = "model_keys")]
 #[server(endpoint = "set_repository_model_link")]
 pub async fn set_repository_model_link(
@@ -489,10 +536,22 @@ pub async fn set_repository_model_link(
 	let parsed_key_id = resolve_owned_personal_key_id(&state, user.user_id, &model_key_id).await?;
 	let ownership = require_repository_link_permission(&state, user.user_id, repository_id).await?;
 
-	if ownership.suspended && parsed_key_id.is_some() {
-		return Err(server_err(
-			"The GitHub App installation for this repository is suspended.",
-		));
+	if parsed_key_id.is_some() {
+		match ownership.owner_kind {
+			monochange_app_db::model_keys::RepositoryOwnerKind::Organization => {
+				return Err(server_err(ORG_PERSONAL_KEY_ERROR));
+			}
+			monochange_app_db::model_keys::RepositoryOwnerKind::Unknown => {
+				return Err(server_err(UNKNOWN_OWNER_KEY_ERROR));
+			}
+			monochange_app_db::model_keys::RepositoryOwnerKind::User => {}
+		}
+
+		if ownership.suspended {
+			return Err(server_err(
+				"The GitHub App installation for this repository is suspended.",
+			));
+		}
 	}
 
 	let outcome = monochange_app_db::model_keys::set_repository_link(
@@ -561,6 +620,7 @@ pub async fn list_user_model_key_links() -> Result<Vec<UserModelKeyLink>, server
 				model_key_id: record.model_key_id,
 				model_key_label: record.model_key_label,
 				model_key_hint: record.model_key_hint,
+				inactive: record.inactive,
 			}
 		})
 		.collect())

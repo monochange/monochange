@@ -174,7 +174,9 @@ async fn test_state(jwks_server: &MockServer, provider_server: &MockServer) -> A
 	.unwrap();
 	sqlx::query(
 		"INSERT INTO organizations (id, provider, github_id, github_login, account_type)
-		 VALUES (10, 'github', 5001, 'acme', 'Organization')",
+		 VALUES
+		    (1, 'github', 101, 'alice', 'User'),
+		    (10, 'github', 5001, 'acme', 'Organization')",
 	)
 	.execute(&db)
 	.await
@@ -184,7 +186,7 @@ async fn test_state(jwks_server: &MockServer, provider_server: &MockServer) -> A
 			id, user_id, github_installation_id, github_account_id, github_account_login,
 			github_account_type, organization_id
 		 ) VALUES
-		    (1, 1, 1001, 101, 'alice', 'User', NULL),
+		    (1, 1, 1001, 101, 'alice', 'User', 1),
 		    (2, 1, 1002, 5001, 'acme', 'Organization', 10)",
 	)
 	.execute(&db)
@@ -596,7 +598,7 @@ async fn rate_limiter_enforces_60_requests_per_hour_per_repository() {
 }
 
 #[tokio::test]
-async fn happy_path_uses_mock_provider_respects_resolution_order_and_updates_last_used() {
+async fn happy_path_uses_mock_provider_respects_account_key_scope_and_updates_last_used() {
 	let jwks = MockServer::start_async().await;
 	let provider = MockServer::start_async().await;
 	let state = test_state(&jwks, &provider).await;
@@ -620,7 +622,7 @@ async fn happy_path_uses_mock_provider_respects_resolution_order_and_updates_las
 	)
 	.await
 	.unwrap();
-	set_repository_link(&state.db, 200, 2, Some(user_key.id))
+	set_repository_link(&state.db, 100, 1, Some(user_key.id))
 		.await
 		.unwrap();
 
@@ -647,7 +649,7 @@ async fn happy_path_uses_mock_provider_respects_resolution_order_and_updates_las
 		})
 		.await;
 
-	// String numeric repository_id claim within clock leeway works.
+	// String numeric repository_id claim within clock leeway works on a personal repo.
 	let now = chrono::Utc::now().timestamp();
 	let token = sign_oidc(
 		primary_keys(),
@@ -655,7 +657,7 @@ async fn happy_path_uses_mock_provider_respects_resolution_order_and_updates_las
 		CI_DECIDE_AUDIENCE,
 		now - 10, // slightly expired, within 60s leeway
 		now + 10, // slightly future nbf, within 60s leeway
-		&json!("90002"),
+		&json!("90001"),
 	);
 
 	let (status, response) = post_decide(
@@ -687,7 +689,7 @@ async fn happy_path_uses_mock_provider_respects_resolution_order_and_updates_las
 		.unwrap();
 	assert!(updated_user_key.last_used_at.is_some());
 
-	// Now set an org key: it must override the linked user key.
+	// Now set an org key: the organization repo uses the organization key.
 	let org_key = set_organization_key(
 		&state.db,
 		10,
@@ -734,12 +736,98 @@ async fn happy_path_uses_mock_provider_respects_resolution_order_and_updates_las
 	assert_eq!(response["decisions"]["ios"]["run"], true);
 	assert!(!response.to_string().contains(org_api_key));
 	opencode_mock.assert_calls_async(1).await;
+	openrouter_mock.assert_calls_async(1).await;
 
 	let updated_org_key = find_key_by_id(&state.db, org_key.id)
 		.await
 		.unwrap()
 		.unwrap();
 	assert!(updated_org_key.last_used_at.is_some());
+}
+
+#[tokio::test]
+async fn org_repo_with_legacy_personal_link_and_unknown_owner_make_zero_provider_calls() {
+	let jwks = MockServer::start_async().await;
+	let provider = MockServer::start_async().await;
+	let state = test_state(&jwks, &provider).await;
+
+	let personal_key = create_user_key(
+		&state.db,
+		1,
+		&NewModelKey {
+			label: "Alice personal",
+			provider: "openrouter",
+			base_url: None,
+			model: "deepseek/deepseek-v4.1-flash",
+			sealed_api_key: &state
+				.token_vault
+				.seal_with_purpose("sk-alice-never-used-on-org-1111", VaultPurpose::ModelKey),
+			key_hint: "1111",
+		},
+	)
+	.await
+	.unwrap();
+
+	// Seed a legacy personal link directly on the org repo (200 / 90002) with no org key.
+	sqlx::query(
+		"INSERT INTO repository_model_links (
+			repository_id, installation_id, repository_full_name, model_key_id
+		 ) VALUES (200, 2, 'acme/service', $1)",
+	)
+	.bind(personal_key.id)
+	.execute(&state.db)
+	.await
+	.unwrap();
+
+	let personal_mock = provider
+		.mock_async(|when, then| {
+			when.method(POST).path("/openrouter/chat/completions");
+			then.status(200).json_body(json!({
+				"choices": [{"message": {"content": "{\"lint\":{\"run\":true,\"reason\":\"ok\"}}"}}]
+			}));
+		})
+		.await;
+
+	let body = serde_json::to_vec(&valid_payload()).unwrap();
+
+	// Org repo with only a legacy personal link -> 404 no_model_configured, 0 provider calls.
+	let (status, response) = post_decide(&state, Some(&valid_token(90002)), body.clone()).await;
+	assert_eq!(status, StatusCode::NOT_FOUND, "{response}");
+	assert_eq!(response["error"], "no_model_configured");
+	personal_mock.assert_calls_async(0).await;
+
+	// Unknown owner (unlinked installation with NULL organization_id) -> 0 provider calls.
+	sqlx::query("UPDATE installations SET organization_id = NULL WHERE id = 1")
+		.execute(&state.db)
+		.await
+		.unwrap();
+	sqlx::query(
+		"INSERT INTO repository_model_links (
+			repository_id, installation_id, repository_full_name, model_key_id
+		 ) VALUES (100, 1, 'alice/app', $1)",
+	)
+	.bind(personal_key.id)
+	.execute(&state.db)
+	.await
+	.unwrap();
+	let (status, response) = post_decide(&state, Some(&valid_token(90001)), body.clone()).await;
+	assert_eq!(status, StatusCode::NOT_FOUND, "{response}");
+	assert_eq!(response["error"], "no_model_configured");
+	personal_mock.assert_calls_async(0).await;
+
+	// Unknown owner (unexpected account_type = 'Bot') -> 0 provider calls.
+	sqlx::query("UPDATE organizations SET account_type = 'Bot' WHERE id = 1")
+		.execute(&state.db)
+		.await
+		.unwrap();
+	sqlx::query("UPDATE installations SET organization_id = 1 WHERE id = 1")
+		.execute(&state.db)
+		.await
+		.unwrap();
+	let (status, response) = post_decide(&state, Some(&valid_token(90001)), body).await;
+	assert_eq!(status, StatusCode::NOT_FOUND, "{response}");
+	assert_eq!(response["error"], "no_model_configured");
+	personal_mock.assert_calls_async(0).await;
 }
 
 #[tokio::test]

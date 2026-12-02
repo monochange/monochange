@@ -1200,3 +1200,130 @@ async fn webhooks_populate_and_update_installation_github_account_id() {
 	.unwrap();
 	assert_eq!(after_suspend, Some(7001));
 }
+
+#[tokio::test]
+async fn webhook_missing_account_type_classifies_as_unknown_and_never_uses_personal_key() {
+	use httpmock::Method::POST;
+	use monochange_app_db::model_keys::RepositoryOwnerKind;
+	use monochange_app_db::model_keys::find_repository_ownership;
+	use monochange_app_db::model_keys::resolve_key_for_github_repository;
+
+	let jwks = httpmock::MockServer::start_async().await;
+	let provider = httpmock::MockServer::start_async().await;
+	let (state, alice_key_id) = setup_transfer_state(&jwks, &provider).await;
+
+	let provider_mock = provider
+		.mock_async(|when, then| {
+			when.method(POST).path("/openrouter/chat/completions");
+			then.status(200).json_body(serde_json::json!({
+				"choices": [{"message": {"content": "{\"lint\":{\"run\":true,\"reason\":\"ok\"}}"}}]
+			}));
+		})
+		.await;
+
+	// Deliver an installation webhook with NO account.type field.
+	assert_eq!(
+		deliver(
+			&state,
+			serde_json::json!({
+				"action": "created",
+				"installation": {"id": 5001, "account": {"id": 8001, "login": "mystery"}},
+				"sender": {"id": 101, "login": "alice"},
+				"repositories": [{"id": 95001, "full_name": "mystery/repo", "private": true}]
+			}),
+		)
+		.await,
+		StatusCode::OK
+	);
+
+	// Missing type must NOT default to "User" and must NOT create/link a "User" org row.
+	let (stored_type, org_id): (String, Option<i32>) = sqlx::query_as(
+		"SELECT github_account_type, organization_id
+		 FROM installations
+		 WHERE github_installation_id = 5001",
+	)
+	.fetch_one(&state.db)
+	.await
+	.unwrap();
+	assert_eq!(stored_type, "Unknown");
+	assert_eq!(org_id, None);
+
+	let (repo_id, installation_id): (i32, i32) =
+		sqlx::query_as("SELECT id, installation_id FROM repositories WHERE github_repo_id = 95001")
+			.fetch_one(&state.db)
+			.await
+			.unwrap();
+	let ownership = find_repository_ownership(&state.db, repo_id)
+		.await
+		.unwrap()
+		.unwrap();
+	assert_eq!(ownership.owner_kind, RepositoryOwnerKind::Unknown);
+
+	// Even if a link row is present in SQL, resolve and hosted_ci_decide must return no key.
+	sqlx::query(
+		"INSERT INTO repository_model_links (
+			repository_id, installation_id, repository_full_name, model_key_id
+		 ) VALUES ($1, $2, 'mystery/repo', $3)",
+	)
+	.bind(repo_id)
+	.bind(installation_id)
+	.bind(alice_key_id)
+	.execute(&state.db)
+	.await
+	.unwrap();
+	assert_eq!(
+		resolve_key_for_github_repository(&state.db, 95001, 8001)
+			.await
+			.unwrap(),
+		monochange_app_db::model_keys::RepositoryModelLookup::Installed {
+			repository_id: repo_id,
+			key: None,
+		}
+	);
+	let err = run_ci_decide_for_repo(&state, 95001, "mystery", 8001)
+		.await
+		.unwrap_err();
+	assert_eq!(err.status, 404);
+	assert_eq!(err.error, "no_model_configured");
+	provider_mock.assert_calls_async(0).await;
+
+	// A subsequent webhook with an explicit type links the organization and updates both columns.
+	assert_eq!(
+		deliver(
+			&state,
+			serde_json::json!({
+				"action": "added",
+				"installation": {"id": 5001, "account": {"id": 8001, "login": "mystery", "type": "Organization"}},
+				"sender": {"id": 101, "login": "alice"},
+				"repositories_added": [{"id": 95002, "full_name": "mystery/second", "private": false}]
+			}),
+		)
+		.await,
+		StatusCode::OK
+	);
+	let ownership = find_repository_ownership(&state.db, repo_id)
+		.await
+		.unwrap()
+		.unwrap();
+	assert_eq!(ownership.owner_kind, RepositoryOwnerKind::Organization);
+
+	// A later webhook missing account.type must preserve the verified Organization type.
+	assert_eq!(
+		deliver(
+			&state,
+			serde_json::json!({
+				"action": "added",
+				"installation": {"id": 5001, "account": {"id": 8001, "login": "mystery"}},
+				"sender": {"id": 101, "login": "alice"},
+				"repositories_added": [{"id": 95003, "full_name": "mystery/third", "private": false}]
+			}),
+		)
+		.await,
+		StatusCode::OK
+	);
+	let ownership = find_repository_ownership(&state.db, repo_id)
+		.await
+		.unwrap()
+		.unwrap();
+	assert_eq!(ownership.owner_kind, RepositoryOwnerKind::Organization);
+}

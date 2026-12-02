@@ -310,9 +310,10 @@ async fn an_empty_workspace_points_to_setup() {
 }
 
 #[tokio::test]
-async fn dashboard_renders_model_key_select_and_organization_override() {
+async fn dashboard_renders_model_key_select_and_organization_key_states() {
 	let mut orgs = workspace();
 	orgs[0].repositories[0].id = 10;
+	orgs[0].repositories[1].id = 11;
 	orgs[1].repositories[0].id = 20;
 	let html = dashboard_with_all(
 		"/dashboard",
@@ -334,13 +335,21 @@ async fn dashboard_renders_model_key_select_and_organization_override() {
 			repositories: vec![
 				crate::server_fns::model_keys::RepositoryModelLinkStatus {
 					repository_id: 10,
-					linked_model_key_id: Some(5),
+					scope: crate::server_fns::model_keys::RepositoryModelKeyScope::Organization,
+					linked_model_key_id: None,
+					using_organization_key: true,
+				},
+				crate::server_fns::model_keys::RepositoryModelLinkStatus {
+					repository_id: 11,
+					scope: crate::server_fns::model_keys::RepositoryModelKeyScope::Organization,
+					linked_model_key_id: None,
 					using_organization_key: false,
 				},
 				crate::server_fns::model_keys::RepositoryModelLinkStatus {
 					repository_id: 20,
-					linked_model_key_id: None,
-					using_organization_key: true,
+					scope: crate::server_fns::model_keys::RepositoryModelKeyScope::User,
+					linked_model_key_id: Some(5),
+					using_organization_key: false,
 				},
 			],
 		},
@@ -352,6 +361,7 @@ async fn dashboard_renders_model_key_select_and_organization_override() {
 		"{html}"
 	);
 	assert!(html.contains("Using organization key"), "{html}");
+	assert!(html.contains("No organization key"), "{html}");
 }
 
 #[tokio::test]
@@ -384,7 +394,8 @@ async fn repository_list_still_renders_when_model_config_fails_or_streams_in() {
 
 	// Slow/non-blocking case: outer Suspense flushes the repository list even if
 	// model_config has not resolved yet (e.g. pending future under out-of-order streaming).
-	let orgs = workspace();
+	let mut orgs = workspace();
+	orgs[1].repositories[0].id = 30;
 	let slow_html = crate::tests::render_at("/dashboard", move || {
 		let connection = Resource::new_blocking(
 			|| (),
@@ -397,7 +408,17 @@ async fn repository_list_still_renders_when_model_config_fails_or_streams_in() {
 			|()| {
 				async {
 					tokio::time::sleep(std::time::Duration::from_millis(25)).await;
-					Ok(DashboardModelConfig::default())
+					Ok(DashboardModelConfig {
+						keys: Vec::new(),
+						repositories: vec![
+							crate::server_fns::model_keys::RepositoryModelLinkStatus {
+								repository_id: 30,
+								scope: crate::server_fns::model_keys::RepositoryModelKeyScope::User,
+								linked_model_key_id: None,
+								using_organization_key: false,
+							},
+						],
+					})
 				}
 			},
 		);

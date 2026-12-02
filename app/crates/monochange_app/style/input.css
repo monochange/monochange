@@ -320,6 +320,9 @@ details[open] > .organization-summary .chevron { transform: rotate(180deg); }
 .repo-model-link .form-error { max-width: 22rem; margin-top: .5rem; }
 .model-key-source { display: flex; align-items: center; gap: .5rem; }
 .model-key-source::before { content: ""; width: .5rem; height: .5rem; border-radius: 50%; background: var(--mc-mint-dot); }
+.model-key-source-empty { color: var(--muted); }
+.model-key-source-empty::before { background: var(--rule); }
+.model-key-inactive { color: var(--muted); font-style: italic; }
 @media (max-width: 760px) {
   .repository-page > li { flex-wrap: wrap; row-gap: .5rem; }
   .model-key-list li > div:first-child { flex-basis: 100%; margin-bottom: .35rem; }

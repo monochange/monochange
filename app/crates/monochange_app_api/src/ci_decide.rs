@@ -406,7 +406,8 @@ pub async fn decide(
 		CiDecideError::new(StatusCode::UNPROCESSABLE_ENTITY, "invalid_request", message)
 	})?;
 
-	// 2. Require a resolved model key (org key, else linked user key).
+	// 2. Require a resolved model key (org key for organization repositories,
+	// linked personal key for personal user repositories).
 	let key_record = caller.configured_key.as_ref().ok_or_else(|| {
 		CiDecideError::new(
 			StatusCode::NOT_FOUND,

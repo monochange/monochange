@@ -272,15 +272,24 @@ struct InstallationAccount {
 }
 
 impl InstallationAccount {
-	/// The account as an organisation identity, when GitHub sent its id.
+	/// The account as an organisation identity, when GitHub sent its id, login,
+	/// and explicit account type.
+	///
+	/// A missing `type` is never defaulted to `"User"` so model-key scoping
+	/// cannot mistake an unverified installation for a personal account.
 	fn identity(&self) -> Option<monochange_app_db::projects::AccountIdentity> {
 		let external_id = self.id.filter(|id| *id > 0)?;
 		let login = self.login.clone().filter(|login| !login.is_empty())?;
+		let account_type = self
+			.r#type
+			.as_deref()
+			.filter(|kind| !kind.trim().is_empty())?
+			.to_owned();
 		Some(monochange_app_db::projects::AccountIdentity {
 			provider: monochange_app_db::projects::GITHUB.to_owned(),
 			external_id,
 			login,
-			account_type: self.r#type.clone().unwrap_or_else(|| "User".to_owned()),
+			account_type,
 			avatar_url: self.avatar_url.clone(),
 		})
 	}
@@ -460,9 +469,10 @@ async fn sync_installation(
 	let login = account
 		.and_then(|account| account.login.clone())
 		.unwrap_or_else(|| "unknown".to_string());
-	let account_type = account
-		.and_then(|account| account.r#type.clone())
-		.unwrap_or_else(|| "User".to_string());
+	let explicit_account_type = account
+		.and_then(|account| account.r#type.as_deref())
+		.filter(|kind| !kind.trim().is_empty());
+	let account_type = explicit_account_type.unwrap_or("Unknown");
 
 	let installation_id: i32 =
 		sqlx::query_scalar("SELECT id FROM installations WHERE github_installation_id = $1")
@@ -506,7 +516,7 @@ async fn sync_installation(
 		.bind(installation.id)
 		.bind(account_id)
 		.bind(&login)
-		.bind(&account_type)
+		.bind(account_type)
 		.fetch_one(&mut *transaction)
 		.await
 		.map_err(|error| db_error(&error))?;
@@ -516,12 +526,14 @@ async fn sync_installation(
 			"UPDATE installations
 			 SET github_account_login = $2,
 			     github_account_id = COALESCE($3, github_account_id),
-			     updated_at = $4
+			     github_account_type = COALESCE($4, github_account_type),
+			     updated_at = $5
 			 WHERE id = $1",
 		)
 		.bind(installation_id)
 		.bind(&login)
 		.bind(account_id)
+		.bind(explicit_account_type)
 		.bind(chrono::Utc::now().to_rfc3339())
 		.execute(&mut *transaction)
 		.await
