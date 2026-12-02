@@ -2,8 +2,14 @@ import { createHash, randomBytes } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 
-import { DEFAULT_OPENCODE_GO_URL, DEFAULT_PROXY_UPSTREAM_TIMEOUT_MS, redactSecret } from "./cli.ts";
+import {
+	DEFAULT_EVAL_PROVIDER,
+	DEFAULT_PROXY_UPSTREAM_TIMEOUT_MS,
+	defaultUpstreamUrlForProvider,
+	redactSecret,
+} from "./cli.ts";
 import type {
+	EvalProvider,
 	ModelJobVerdict,
 	PromptMode,
 	ProxyCapture,
@@ -31,6 +37,7 @@ export type MockBehaviorResolver = (
 
 export interface EvalProxyOptions {
 	mode: "mock" | "live";
+	provider?: EvalProvider;
 	realApiKey?: string;
 	upstreamUrl?: string;
 	upstreamTimeoutMs?: number;
@@ -73,6 +80,7 @@ interface ChatCompletionRequest {
 }
 
 interface ChatCompletionResponse {
+	provider?: unknown;
 	choices?: Array<{
 		message?: {
 			content?: string;
@@ -82,6 +90,7 @@ interface ChatCompletionResponse {
 		prompt_tokens?: number;
 		completion_tokens?: number;
 		total_tokens?: number;
+		cost?: number;
 	};
 	error?: {
 		message?: string;
@@ -244,12 +253,26 @@ function parseTokenUsage(payload: ChatCompletionResponse): TokenUsage | null {
 		typeof usage.completion_tokens === "number" ? usage.completion_tokens : 0;
 	const totalTokens =
 		typeof usage.total_tokens === "number" ? usage.total_tokens : promptTokens + completionTokens;
+	const cost =
+		typeof usage.cost === "number" && Number.isFinite(usage.cost) ? usage.cost : undefined;
 
-	if (promptTokens === 0 && completionTokens === 0 && totalTokens === 0) {
+	if (promptTokens === 0 && completionTokens === 0 && totalTokens === 0 && cost === undefined) {
 		return null;
 	}
 
-	return { promptTokens, completionTokens, totalTokens };
+	return cost !== undefined
+		? { promptTokens, completionTokens, totalTokens, cost }
+		: { promptTokens, completionTokens, totalTokens };
+}
+
+function parseUpstreamProvider(response: ChatCompletionResponse): string | null {
+	if (typeof response.provider !== "string") {
+		return null;
+	}
+
+	const trimmed = response.provider.trim();
+
+	return trimmed.length > 0 ? trimmed : null;
 }
 
 interface ParsedMockJob {
@@ -289,6 +312,7 @@ function parseJobsFromPrompt(userContent: string): ParsedMockJob[] {
 function buildMockResponse(
 	parsedBody: ChatCompletionRequest,
 	context: ActiveProxyContext,
+	provider: EvalProvider,
 	forcedStatus?: number,
 	customBodyText?: string,
 ): { statusCode: number; bodyText: string } {
@@ -406,6 +430,7 @@ function buildMockResponse(
 		bodyText: JSON.stringify({
 			id: `chatcmpl-mock-${context.scenario.id}-${context.repetition}`,
 			object: "chat.completion",
+			...(provider === "openrouter" ? { provider: "MockUpstream" } : {}),
 			choices: [
 				{
 					index: 0,
@@ -420,6 +445,7 @@ function buildMockResponse(
 				prompt_tokens: promptTokens,
 				completion_tokens: completionTokens,
 				total_tokens: promptTokens + completionTokens,
+				...(provider === "openrouter" ? { cost: 0.00012 } : {}),
 			},
 		}),
 	};
@@ -460,8 +486,9 @@ async function delay(ms: number, signal?: AbortSignal): Promise<void> {
 }
 
 export async function startEvalProxy(options: EvalProxyOptions): Promise<EvalProxyHandle> {
+	const provider = options.provider ?? DEFAULT_EVAL_PROVIDER;
 	const dummyApiKey = `mc-eval-proxy-${randomBytes(16).toString("hex")}`;
-	const upstreamUrl = options.upstreamUrl ?? DEFAULT_OPENCODE_GO_URL;
+	const upstreamUrl = options.upstreamUrl ?? defaultUpstreamUrlForProvider(provider);
 	const upstreamTimeoutMs = options.upstreamTimeoutMs ?? DEFAULT_PROXY_UPSTREAM_TIMEOUT_MS;
 
 	const slots = new Map<string, InternalRunSlot>();
@@ -512,6 +539,7 @@ export async function startEvalProxy(options: EvalProxyOptions): Promise<EvalPro
 					statusCode: 500,
 					latencyMs: 0,
 					modelRequested: null,
+					upstreamProvider: null,
 					systemPromptHash: null,
 					usage: null,
 					rawModelVerdicts: null,
@@ -553,28 +581,32 @@ export async function startEvalProxy(options: EvalProxyOptions): Promise<EvalPro
 		const rawBody = Buffer.concat(chunks);
 		const startedAt = performance.now();
 
-		const sessionHeader = extractValidatedSessionHeader(req.headers);
-		if (sessionHeader === null) {
-			const message = `proxy rejected request: missing or invalid ${OPENCODE_SESSION_HEADER} UUID header`;
-			slot.capture = {
-				runId: contextSnapshot.runId,
-				statusCode: 400,
-				latencyMs: Math.round(performance.now() - startedAt),
-				modelRequested: null,
-				systemPromptHash: null,
-				usage: null,
-				rawModelVerdicts: null,
-				parseError: null,
-				upstreamError: null,
-				internalError: message,
-				forwardedExactBytes: false,
-				clientDisconnectedBeforeResponse: clientDisconnectedBeforeResponse || res.destroyed,
-			};
-			if (!res.writableEnded && !res.destroyed) {
-				res.writeHead(400, { "content-type": "application/json" });
-				res.end(JSON.stringify({ error: { message } }));
+		let sessionHeader: string | null = null;
+		if (provider === "opencode-go") {
+			sessionHeader = extractValidatedSessionHeader(req.headers);
+			if (sessionHeader === null) {
+				const message = `proxy rejected request: missing or invalid ${OPENCODE_SESSION_HEADER} UUID header`;
+				slot.capture = {
+					runId: contextSnapshot.runId,
+					statusCode: 400,
+					latencyMs: Math.round(performance.now() - startedAt),
+					modelRequested: null,
+					upstreamProvider: null,
+					systemPromptHash: null,
+					usage: null,
+					rawModelVerdicts: null,
+					parseError: null,
+					upstreamError: null,
+					internalError: message,
+					forwardedExactBytes: false,
+					clientDisconnectedBeforeResponse: clientDisconnectedBeforeResponse || res.destroyed,
+				};
+				if (!res.writableEnded && !res.destroyed) {
+					res.writeHead(400, { "content-type": "application/json" });
+					res.end(JSON.stringify({ error: { message } }));
+				}
+				return;
 			}
-			return;
 		}
 
 		let parsedBody: ChatCompletionRequest;
@@ -587,6 +619,7 @@ export async function startEvalProxy(options: EvalProxyOptions): Promise<EvalPro
 				statusCode: 400,
 				latencyMs: Math.round(performance.now() - startedAt),
 				modelRequested: null,
+				upstreamProvider: null,
 				systemPromptHash: null,
 				usage: null,
 				rawModelVerdicts: null,
@@ -657,6 +690,7 @@ export async function startEvalProxy(options: EvalProxyOptions): Promise<EvalPro
 			const mock = buildMockResponse(
 				outgoingParsed,
 				contextSnapshot,
+				provider,
 				forcedStatus,
 				behavior?.bodyText,
 			);
@@ -676,15 +710,18 @@ export async function startEvalProxy(options: EvalProxyOptions): Promise<EvalPro
 					AbortSignal.timeout(upstreamTimeoutMs),
 					slot.abortController.signal,
 				]);
-				// Forward ONLY the CLI's x-opencode-session header upstream unchanged, plus
-				// content-type and proxy-held authorization; strip every other client header.
+				// Forward only what each provider requires: content-type + authorization, plus the
+				// validated x-opencode-session UUID on opencode-go only. Strip every other header.
+				const upstreamHeaders: Record<string, string> = {
+					"content-type": "application/json",
+					authorization: `Bearer ${options.realApiKey}`,
+				};
+				if (provider === "opencode-go" && sessionHeader !== null) {
+					upstreamHeaders[OPENCODE_SESSION_HEADER] = sessionHeader;
+				}
 				const upstreamResponse = await fetch(upstreamUrl, {
 					method: "POST",
-					headers: {
-						"content-type": "application/json",
-						authorization: `Bearer ${options.realApiKey}`,
-						[OPENCODE_SESSION_HEADER]: sessionHeader,
-					},
+					headers: upstreamHeaders,
 					body: new Uint8Array(outgoingBuffer),
 					signal,
 				});
@@ -707,6 +744,7 @@ export async function startEvalProxy(options: EvalProxyOptions): Promise<EvalPro
 
 		const latencyMs = Math.round(performance.now() - startedAt);
 		let usage: TokenUsage | null = null;
+		let upstreamProvider: string | null = null;
 		let rawModelVerdicts: Record<string, ModelJobVerdict> | null = null;
 		let parseError: string | null = null;
 
@@ -714,6 +752,7 @@ export async function startEvalProxy(options: EvalProxyOptions): Promise<EvalPro
 			try {
 				const parsedResponse = JSON.parse(responseText) as ChatCompletionResponse;
 				usage = parseTokenUsage(parsedResponse);
+				upstreamProvider = parseUpstreamProvider(parsedResponse);
 				const content = parsedResponse.choices?.[0]?.message?.content;
 
 				if (typeof content === "string") {
@@ -734,6 +773,7 @@ export async function startEvalProxy(options: EvalProxyOptions): Promise<EvalPro
 			statusCode,
 			latencyMs,
 			modelRequested,
+			upstreamProvider,
 			systemPromptHash,
 			usage,
 			rawModelVerdicts,

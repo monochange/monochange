@@ -1,5 +1,9 @@
 export type RigorLevel = "lenient" | "balanced" | "strict" | "pedantic";
 
+export type EvalProvider = "opencode-go" | "openrouter";
+
+export const EVAL_PROVIDERS: readonly EvalProvider[] = ["opencode-go", "openrouter"];
+
 export type JobId = "lint" | "unit" | "ios" | "android" | "desktop" | "docs-site";
 
 export type Expectation = "must-run" | "must-skip" | "either";
@@ -86,6 +90,7 @@ export interface TokenUsage {
 	promptTokens: number;
 	completionTokens: number;
 	totalTokens: number;
+	cost?: number;
 }
 
 export interface ModelJobVerdict {
@@ -98,6 +103,7 @@ export interface ProxyCapture {
 	statusCode: number;
 	latencyMs: number;
 	modelRequested: string | null;
+	upstreamProvider: string | null;
 	systemPromptHash: string | null;
 	usage: TokenUsage | null;
 	rawModelVerdicts: Record<string, ModelJobVerdict> | null;
@@ -137,6 +143,7 @@ export interface SingleRunRecord {
 	cliDurationMs: number;
 	providerLatencyMs: number | null;
 	httpStatusCode: number | null;
+	upstreamProvider?: string | null;
 	usage: TokenUsage | null;
 	forwardedExactBytes: boolean | null;
 	providerError: string | null;

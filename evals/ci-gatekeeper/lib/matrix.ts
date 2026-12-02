@@ -14,12 +14,13 @@ import {
 	computeFileSha256,
 	createFreshFixtureWorkspace,
 	currentGitSha,
-	DEFAULT_API_KEY_ENV,
-	DEFAULT_OPENCODE_GO_MODEL,
+	DEFAULT_EVAL_PROVIDER,
+	defaultApiKeyEnvForProvider,
 	extractHttpStatusFromReason,
 	hasRealModelVerdict,
 	redactSecret,
 	resolveMonochangeCli,
+	resolveProviderAndModel,
 	resolveTaskASha,
 	runCiDecide,
 	sanitizeLocalPaths,
@@ -45,6 +46,7 @@ import {
 } from "./score.ts";
 import {
 	JOB_IDS,
+	type EvalProvider,
 	type PromptMode,
 	type ProxyCapture,
 	type RigorLevel,
@@ -65,10 +67,14 @@ export type SmokeRunnerFn = (
 	gitSha: string,
 	apiKey: string,
 	timeoutMs: number,
+	provider?: EvalProvider,
+	model?: string,
 ) => Promise<SmokeResult>;
 
 export interface MatrixExecutionOptions {
 	mode: "mock" | "live";
+	provider?: EvalProvider;
+	model?: string;
 	skipSmoke: boolean;
 	repetitions: number;
 	rigors: RigorLevel[];
@@ -115,8 +121,11 @@ export async function runDirectSmoke(
 	gitSha: string,
 	apiKey: string,
 	timeoutMs: number,
+	provider: EvalProvider = DEFAULT_EVAL_PROVIDER,
+	model?: string,
 ): Promise<SmokeResult> {
-	const workspace = createFreshFixtureWorkspace("balanced");
+	const resolved = resolveProviderAndModel(provider, model);
+	const workspace = createFreshFixtureWorkspace("balanced", resolved.provider, resolved.model);
 
 	try {
 		const run = await runCiDecide({
@@ -124,6 +133,7 @@ export async function runDirectSmoke(
 			workdir: workspace.dir,
 			changedFiles: ["crates/core/src/lib.rs"],
 			branch: "eval/smoke",
+			provider: resolved.provider,
 			event: "pull_request",
 			apiKeyForEnv: apiKey,
 			secretToRedact: apiKey,
@@ -407,7 +417,13 @@ export async function executeMatrix(
 		options.promptModes.length *
 		options.repetitions;
 
-	const apiKeyEnvName = validateApiKeyEnvName(options.apiKeyEnvName ?? DEFAULT_API_KEY_ENV);
+	const { provider, model } = resolveProviderAndModel(
+		options.provider ?? DEFAULT_EVAL_PROVIDER,
+		options.model,
+	);
+	const apiKeyEnvName = validateApiKeyEnvName(
+		options.apiKeyEnvName ?? defaultApiKeyEnvForProvider(provider),
+	);
 
 	// Precondition checks BEFORE any network request so a single live secret call is never wasted.
 	const realApiKey = options.mode === "live" ? (options.realApiKey?.trim() ?? "") : null;
@@ -449,14 +465,21 @@ export async function executeMatrix(
 		const startedAt = new Date().toISOString();
 
 		log(
-			`Starting ${options.mode} CI gatekeeper eval: ${plannedRequests} planned matrix requests (branch=${branchSha.slice(0, 9)}, taskA=${taskASha.slice(0, 9)}).`,
+			`Starting ${options.mode} CI gatekeeper eval (${provider} / ${model}): ${plannedRequests} planned matrix requests (branch=${branchSha.slice(0, 9)}, taskA=${taskASha.slice(0, 9)}).`,
 		);
 
 		let smoke: SmokeResult | null = null;
 		if (options.mode === "live" && !options.skipSmoke && realApiKey) {
 			log("Sending direct smoke request now (preset URL, no --api-url)...");
 			smoke = sanitizeSmokeResult(
-				await smokeRunner(activeCliPath, branchSha, realApiKey, options.cliTimeoutMs),
+				await smokeRunner(
+					activeCliPath,
+					branchSha,
+					realApiKey,
+					options.cliTimeoutMs,
+					provider,
+					model,
+				),
 				displayCliPath,
 				cliVersion,
 				cliSha256,
@@ -485,8 +508,8 @@ export async function executeMatrix(
 					cliVersion,
 					cliSha256,
 					apiKeyEnvName,
-					modelName: DEFAULT_OPENCODE_GO_MODEL,
-					providerName: "opencode-go",
+					modelName: model,
+					providerName: provider,
 					plannedRequests,
 					attemptedRequests: 0,
 					okRuns: 0,
@@ -524,6 +547,7 @@ export async function executeMatrix(
 
 		const proxy = await startEvalProxy({
 			mode: options.mode,
+			provider,
 			realApiKey: realApiKey ?? undefined,
 			upstreamUrl: options.upstreamUrl,
 			upstreamTimeoutMs: options.upstreamTimeoutMs,
@@ -569,7 +593,7 @@ export async function executeMatrix(
 							const runId = `run-${String(runSeq)}-${promptMode}-${rigor}-${scenario.id}-r${String(repetition)}`;
 							activeRunId = runId;
 							const slot = proxy.beginRun({ runId, scenario, promptMode, repetition });
-							const workspace = createFreshFixtureWorkspace(rigor);
+							const workspace = createFreshFixtureWorkspace(rigor, provider, model);
 
 							let cliResult: RunCiDecideResult;
 							try {
@@ -581,6 +605,7 @@ export async function executeMatrix(
 									workdir: workspace.dir,
 									changedFiles: scenario.changedFiles,
 									branch: `eval/${scenario.id}`,
+									provider,
 									event: "pull_request",
 									apiUrl: slot.apiUrl,
 									apiKeyForEnv: proxy.dummyApiKey,
@@ -663,6 +688,7 @@ export async function executeMatrix(
 								cliDurationMs: cliResult.durationMs,
 								providerLatencyMs: capture?.latencyMs ?? null,
 								httpStatusCode: capture?.statusCode ?? null,
+								upstreamProvider: capture?.upstreamProvider ?? null,
 								usage: capture?.usage ?? null,
 								forwardedExactBytes: capture?.forwardedExactBytes ?? null,
 								providerError: providerError ? sanitizeText(providerError, secretToRedact) : null,
@@ -771,8 +797,8 @@ export async function executeMatrix(
 			cliVersion,
 			cliSha256,
 			apiKeyEnvName,
-			modelName: DEFAULT_OPENCODE_GO_MODEL,
-			providerName: "opencode-go",
+			modelName: model,
+			providerName: provider,
 			plannedRequests,
 			attemptedRequests: summary.coverage.attemptedRuns,
 			okRuns: summary.coverage.okRuns,

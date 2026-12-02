@@ -16,16 +16,26 @@ import { homedir, tmpdir, userInfo } from "node:os";
 import { basename, delimiter, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import process from "node:process";
 
-import type { CiDecideReport, RigorLevel } from "./types.ts";
+import {
+	EVAL_PROVIDERS,
+	type CiDecideReport,
+	type EvalProvider,
+	type RigorLevel,
+} from "./types.ts";
 
 export const HARNESS_ROOT = resolve(import.meta.dirname, "..");
 export const REPO_ROOT = resolve(HARNESS_ROOT, "..", "..");
 export const FIXTURE_DIR = join(HARNESS_ROOT, "fixtures", "workspace");
 export const SCENARIO_DIR = join(HARNESS_ROOT, "scenarios");
+export const DEFAULT_EVAL_PROVIDER: EvalProvider = "opencode-go";
 export const DEFAULT_OPENCODE_GO_MODEL = "deepseek-v4.1-flash";
 export const DEFAULT_OPENCODE_GO_URL =
 	"https://opencode.ai/inference/go/openai/v1/chat/completions";
-export const DEFAULT_API_KEY_ENV = "OPENCODE_API_KEY";
+export const DEFAULT_OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions";
+export const DEFAULT_OPENCODE_GO_API_KEY_ENV = "OPENCODE_API_KEY";
+export const DEFAULT_OPENROUTER_API_KEY_ENV = "OPENROUTER_API_KEY";
+export const DEFAULT_API_KEY_ENV = DEFAULT_OPENCODE_GO_API_KEY_ENV;
+export const BANNED_MODEL_SUBSTRING = "deepseek-v4-pro";
 
 /**
  * Timeout budget for proxied CLI evaluations.
@@ -34,14 +44,67 @@ export const DEFAULT_API_KEY_ENV = "OPENCODE_API_KEY";
  *   DEFAULT_CLI_REQUEST_TIMEOUT_MS < DEFAULT_PROXY_UPSTREAM_TIMEOUT_MS < DEFAULT_CLI_KILL_TIMEOUT_MS
  *
  * - `DEFAULT_CLI_REQUEST_TIMEOUT_MS` mirrors `monochange`'s internal HTTP `REQUEST_TIMEOUT` (60 s).
- * - `DEFAULT_PROXY_UPSTREAM_TIMEOUT_MS` sits above the CLI request timeout so the proxy can still
- *   capture late upstream responses (including late 401/402/403/429 errors) after the CLI times out.
- * - `DEFAULT_CLI_KILL_TIMEOUT_MS` sits above the proxy upstream timeout so the harness only kills a
- *   genuinely hung CLI subprocess, never one still waiting on the proxy.
+ * - `DEFAULT_PROXY_UPSTREAM_TIMEOUT_MS` sits above the CLI request timeout (75 s) so the proxy can
+ *   still capture late upstream responses (including late 401/402/403/429 errors) after the CLI
+ *   times out.
+ * - `DEFAULT_CLI_KILL_TIMEOUT_MS` sits above the proxy upstream timeout (90 s) so the harness only
+ *   kills a genuinely hung CLI subprocess, never one still waiting on the proxy.
  */
 export const DEFAULT_CLI_REQUEST_TIMEOUT_MS = 60_000;
 export const DEFAULT_PROXY_UPSTREAM_TIMEOUT_MS = 75_000;
-export const DEFAULT_CLI_KILL_TIMEOUT_MS = 95_000;
+export const DEFAULT_CLI_KILL_TIMEOUT_MS = 90_000;
+
+export function validateEvalProvider(raw: string): EvalProvider {
+	if ((EVAL_PROVIDERS as readonly string[]).includes(raw)) {
+		return raw as EvalProvider;
+	}
+
+	throw new Error(
+		`Invalid --provider value "${raw}": expected one of ${EVAL_PROVIDERS.join(", ")}`,
+	);
+}
+
+export function assertModelAllowed(model: string): void {
+	if (model.toLowerCase().includes(BANNED_MODEL_SUBSTRING)) {
+		throw new Error(
+			`Refused banned model "${model}": models containing "${BANNED_MODEL_SUBSTRING}" are prohibited on every provider.`,
+		);
+	}
+}
+
+export function resolveProviderAndModel(
+	provider: EvalProvider,
+	model?: string,
+): { provider: EvalProvider; model: string } {
+	const trimmed = model?.trim() ?? "";
+
+	if (provider === "openrouter") {
+		if (trimmed.length === 0) {
+			throw new Error("--model <id> is required when --provider is openrouter");
+		}
+		assertModelAllowed(trimmed);
+		return { provider, model: trimmed };
+	}
+
+	const resolvedModel = trimmed.length > 0 ? trimmed : DEFAULT_OPENCODE_GO_MODEL;
+	assertModelAllowed(resolvedModel);
+
+	return { provider, model: resolvedModel };
+}
+
+export function defaultApiKeyEnvForProvider(provider: EvalProvider): string {
+	return provider === "openrouter"
+		? DEFAULT_OPENROUTER_API_KEY_ENV
+		: DEFAULT_OPENCODE_GO_API_KEY_ENV;
+}
+
+export function cliApiKeyEnvForProvider(provider: EvalProvider): string {
+	return provider === "openrouter" ? "OPENROUTER_API_KEY" : "OPENCODE_GO_API_KEY";
+}
+
+export function defaultUpstreamUrlForProvider(provider: EvalProvider): string {
+	return provider === "openrouter" ? DEFAULT_OPENROUTER_URL : DEFAULT_OPENCODE_GO_URL;
+}
 
 const API_KEY_ENV_PATTERN = /^[A-Z][A-Z0-9_]*$/;
 
@@ -388,20 +451,43 @@ export interface TempWorkspace {
 	cleanup: () => void;
 }
 
-export function createFreshFixtureWorkspace(rigor?: RigorLevel): TempWorkspace {
+export function createFreshFixtureWorkspace(
+	rigor?: RigorLevel,
+	provider: EvalProvider = DEFAULT_EVAL_PROVIDER,
+	model?: string,
+): TempWorkspace {
+	const resolved = resolveProviderAndModel(provider, model);
 	const dir = mkdtempSync(join(tmpdir(), "monochange-ci-eval-"));
 	cpSync(FIXTURE_DIR, dir, { recursive: true });
 
-	if (rigor !== undefined) {
-		const configPath = join(dir, "monochange.toml");
-		const original = readFileSync(configPath, "utf8");
-		const updated = original.replace(/^rigor = ".*"$/m, `rigor = "${rigor}"`);
+	const configPath = join(dir, "monochange.toml");
+	const original = readFileSync(configPath, "utf8");
+	let updated = original;
 
-		if (updated === original && rigor !== "balanced") {
+	if (rigor !== undefined) {
+		const next = updated.replace(/^rigor = ".*"$/m, `rigor = "${rigor}"`);
+		if (next === updated && rigor !== "balanced") {
 			rmSync(dir, { recursive: true, force: true });
 			throw new Error(`Failed to update rigor to ${rigor} in ${configPath}`);
 		}
+		updated = next;
+	}
 
+	const withProvider = updated.replace(/^provider = ".*"$/m, `provider = "${resolved.provider}"`);
+	if (withProvider === updated && resolved.provider !== "opencode-go") {
+		rmSync(dir, { recursive: true, force: true });
+		throw new Error(`Failed to update provider to ${resolved.provider} in ${configPath}`);
+	}
+	updated = withProvider;
+
+	const withModel = updated.replace(/^name = ".*"$/m, `name = "${resolved.model}"`);
+	if (withModel === updated && resolved.model !== DEFAULT_OPENCODE_GO_MODEL) {
+		rmSync(dir, { recursive: true, force: true });
+		throw new Error(`Failed to update model to ${resolved.model} in ${configPath}`);
+	}
+	updated = withModel;
+
+	if (updated !== original) {
 		writeFileSync(configPath, updated, "utf8");
 	}
 
@@ -418,6 +504,7 @@ export interface RunCiDecideOptions {
 	workdir: string;
 	changedFiles: string[];
 	branch: string;
+	provider?: EvalProvider;
 	event?: string;
 	commitMessage?: string;
 	apiUrl?: string;
@@ -463,7 +550,8 @@ export async function runCiDecide(options: RunCiDecideOptions): Promise<RunCiDec
 	const envOverrides: Record<string, string> = {};
 
 	if (options.apiKeyForEnv !== undefined) {
-		envOverrides["OPENCODE_GO_API_KEY"] = options.apiKeyForEnv;
+		const cliEnvVar = cliApiKeyEnvForProvider(options.provider ?? DEFAULT_EVAL_PROVIDER);
+		envOverrides[cliEnvVar] = options.apiKeyForEnv;
 	}
 
 	const env = buildAllowlistedEnv(envOverrides);

@@ -14,18 +14,24 @@ import process from "node:process";
 import { describe, expect, it } from "vitest";
 
 import {
+	assertModelAllowed,
 	buildAllowlistedEnv,
 	DEFAULT_CLI_KILL_TIMEOUT_MS,
 	DEFAULT_CLI_REQUEST_TIMEOUT_MS,
+	DEFAULT_OPENCODE_GO_MODEL,
 	DEFAULT_OPENCODE_GO_URL,
+	DEFAULT_OPENROUTER_URL,
 	DEFAULT_PROXY_UPSTREAM_TIMEOUT_MS,
 	HARNESS_ROOT,
 	readApiKeyFromEnv,
 	redactSecret,
 	REPO_ROOT,
+	resolveMonochangeCli,
+	resolveProviderAndModel,
 	sanitizeLocalPaths,
 	toRepoRelativePath,
 	validateApiKeyEnvName,
+	validateEvalProvider,
 	type RunCiDecideOptions,
 	type RunCiDecideResult,
 } from "./cli.ts";
@@ -666,8 +672,10 @@ describe("ci-gatekeeper eval harness", () => {
 		expect(md).toContain("git-ignored `results.json` and `results.jsonl`");
 	});
 
-	it("orders CLI request, proxy upstream, and CLI kill timeouts strictly above the 60s CLI limit", () => {
+	it("orders CLI request, proxy upstream, and CLI kill timeouts strictly at 60s < 75s < 90s", () => {
 		expect(DEFAULT_CLI_REQUEST_TIMEOUT_MS).toBe(60_000);
+		expect(DEFAULT_PROXY_UPSTREAM_TIMEOUT_MS).toBe(75_000);
+		expect(DEFAULT_CLI_KILL_TIMEOUT_MS).toBe(90_000);
 		expect(DEFAULT_CLI_REQUEST_TIMEOUT_MS).toBeLessThan(DEFAULT_PROXY_UPSTREAM_TIMEOUT_MS);
 		expect(DEFAULT_PROXY_UPSTREAM_TIMEOUT_MS).toBeLessThan(DEFAULT_CLI_KILL_TIMEOUT_MS);
 	});
@@ -1524,4 +1532,411 @@ describe("ci-gatekeeper eval harness", () => {
 			}
 		}
 	});
+
+	it("validates provider/model options, requires --model on openrouter, and refuses deepseek-v4-pro before any request", async () => {
+		expect(validateEvalProvider("opencode-go")).toBe("opencode-go");
+		expect(validateEvalProvider("openrouter")).toBe("openrouter");
+		expect(() => validateEvalProvider("anthropic")).toThrow(/Invalid --provider/);
+		expect(DEFAULT_OPENROUTER_URL).toBe("https://openrouter.ai/api/v1/chat/completions");
+
+		expect(resolveProviderAndModel("opencode-go")).toEqual({
+			provider: "opencode-go",
+			model: DEFAULT_OPENCODE_GO_MODEL,
+		});
+		expect(() => resolveProviderAndModel("openrouter")).toThrow(/--model <id> is required/);
+		expect(() => resolveProviderAndModel("openrouter", "   ")).toThrow(/--model <id> is required/);
+		expect(resolveProviderAndModel("openrouter", "deepseek/deepseek-chat")).toEqual({
+			provider: "openrouter",
+			model: "deepseek/deepseek-chat",
+		});
+
+		for (const banned of [
+			"deepseek-v4-pro",
+			"opencode-go/deepseek-v4-pro",
+			"deepseek/deepseek-v4-pro",
+			"DEEPSEEK-V4-PRO:latest",
+		]) {
+			expect(() => assertModelAllowed(banned)).toThrow(/Refused banned model/);
+			expect(() => resolveProviderAndModel("opencode-go", banned)).toThrow(/Refused banned model/);
+			expect(() => resolveProviderAndModel("openrouter", banned)).toThrow(/Refused banned model/);
+		}
+
+		// Confirm executeMatrix rejects deepseek-v4-pro before starting any proxy or request.
+		let calledRunner = false;
+		const dir = mkdtempSync(join(tmpdir(), "mc-eval-banned-model-"));
+		try {
+			const scenarios = loadScenarios().slice(0, 1);
+			await expect(
+				executeMatrix({
+					mode: "mock",
+					provider: "openrouter",
+					model: "deepseek/deepseek-v4-pro",
+					skipSmoke: true,
+					repetitions: 1,
+					rigors: ["balanced"],
+					promptModes: ["names-only"],
+					scenarios,
+					outputPath: join(dir, "report.md"),
+					rawOutputPath: join(dir, "results.json"),
+					cliTimeoutMs: 5000,
+					upstreamTimeoutMs: 5000,
+					cliPath: "/fake/monochange",
+					skipCliFreshnessCheck: true,
+					cliRunner: async () => {
+						calledRunner = true;
+						throw new Error("should not be called");
+					},
+					log: () => {},
+				}),
+			).rejects.toThrow(/Refused banned model/);
+			expect(calledRunner).toBe(false);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	it("preserves openrouter provider/reasoning fields across modes, strips extra headers, and records routed upstream provider and cost", async () => {
+		const upstreamRequests: Array<{
+			headers: IncomingHttpHeaders;
+			rawBody: string;
+			body: Record<string, unknown>;
+		}> = [];
+
+		const upstream = createServer((req: IncomingMessage, res: ServerResponse) => {
+			const chunks: Buffer[] = [];
+			req.on("data", (chunk: Buffer) => chunks.push(chunk));
+			req.on("end", () => {
+				const rawBody = Buffer.concat(chunks).toString("utf8");
+				upstreamRequests.push({
+					headers: { ...req.headers },
+					rawBody,
+					body: JSON.parse(rawBody) as Record<string, unknown>,
+				});
+
+				const content = JSON.stringify({
+					unit: { run: true, reason: "core changed" },
+					ios: { run: true, reason: "ios depends on core" },
+					android: { run: true, reason: "android depends on core" },
+					desktop: { run: true, reason: "desktop depends on core" },
+					"docs-site": { run: false, reason: "docs untouched" },
+				});
+				res.writeHead(200, { "content-type": "application/json" });
+				res.end(
+					JSON.stringify({
+						id: "chatcmpl-or-test",
+						object: "chat.completion",
+						provider: "DeepInfra",
+						choices: [{ index: 0, message: { role: "assistant", content } }],
+						usage: {
+							prompt_tokens: 300,
+							completion_tokens: 90,
+							total_tokens: 390,
+							cost: 0.00042,
+						},
+					}),
+				);
+			});
+		});
+
+		await new Promise<void>((resolveListen) => {
+			upstream.listen(0, "127.0.0.1", () => resolveListen());
+		});
+		const upstreamAddress = upstream.address() as AddressInfo;
+		const upstreamUrl = `http://127.0.0.1:${upstreamAddress.port}/api/v1/chat/completions`;
+
+		const dir = mkdtempSync(join(tmpdir(), "mc-eval-openrouter-proxy-"));
+		const sentBodies: string[] = [];
+		const openRouterSimCli = async (options: RunCiDecideOptions): Promise<RunCiDecideResult> => {
+			const bodyObj = {
+				model: "deepseek/deepseek-chat",
+				temperature: 0,
+				provider: { sort: "throughput" },
+				reasoning: { effort: "low" },
+				messages: [
+					{ role: "system", content: "You are monochange's CI gatekeeper." },
+					{
+						role: "user",
+						content:
+							'Jobs with graph verdicts: [{"default": String("run"), "graph": String("y"), "job": String("unit"), "reason": String("affected"), "rigor": String("balanced")}].',
+					},
+				],
+			};
+			const rawBody = JSON.stringify(bodyObj);
+			sentBodies.push(rawBody);
+			const response = await fetch(options.apiUrl ?? "", {
+				method: "POST",
+				headers: {
+					"content-type": "application/json",
+					authorization: `Bearer ${options.apiKeyForEnv ?? ""}`,
+					[OPENCODE_SESSION_HEADER]: randomUUID(),
+					"http-referer": "https://example.invalid/should-not-forward",
+					"x-title": "should-not-forward",
+					"x-custom-id": "strip-me",
+				},
+				body: rawBody,
+			});
+			const parsed = (await response.json()) as {
+				choices?: Array<{ message?: { content?: string } }>;
+			};
+			const decisions = JSON.parse(parsed.choices?.[0]?.message?.content ?? "{}") as Record<
+				string,
+				{ run: boolean; reason: string }
+			>;
+			const jobs = JOB_IDS.map((job) =>
+				job === "lint"
+					? makeRecord("lint", true, "always")
+					: makeRecord(
+							job,
+							decisions[job]?.run ?? false,
+							`default skip, rigor balanced: model said ${decisions[job]?.run ? "run" : "skip"} (${decisions[job]?.reason ?? ""}); graph: run`,
+						),
+			);
+			const report: CiDecideReport = {
+				repo_id: "local:test",
+				decision: "y",
+				run: true,
+				unconditional: false,
+				provider: "openrouter",
+				model: "deepseek/deepseek-chat",
+				reason: "ok",
+				jobs,
+			};
+			return {
+				exitCode: 0,
+				stdout: JSON.stringify(report),
+				stderr: "",
+				durationMs: 25,
+				timedOut: false,
+				report,
+				parseError: null,
+			};
+		};
+
+		try {
+			const scenarios = loadScenarios().filter((s) => s.id === "05-core-logic-change");
+			const result = await executeMatrix({
+				mode: "live",
+				provider: "openrouter",
+				model: "deepseek/deepseek-chat",
+				skipSmoke: true,
+				repetitions: 1,
+				rigors: ["balanced"],
+				promptModes: ["names-only", "names-plus-diffs"],
+				scenarios,
+				outputPath: join(dir, "report.md"),
+				rawOutputPath: join(dir, "results.json"),
+				cliTimeoutMs: 5000,
+				upstreamTimeoutMs: 5000,
+				apiKeyEnvName: "OPENROUTER_API_KEY",
+				realApiKey: "fake-openrouter-secret-key",
+				upstreamUrl,
+				cliPath: "/fake/monochange",
+				skipCliFreshnessCheck: true,
+				cliRunner: openRouterSimCli,
+				log: () => {},
+			});
+
+			expect(result.exitCode).toBe(0);
+			expect(upstreamRequests.length).toBe(2);
+
+			for (const captured of upstreamRequests) {
+				expect(captured.headers["authorization"]).toBe("Bearer fake-openrouter-secret-key");
+				expect(captured.headers["content-type"]).toBe("application/json");
+				expect(captured.headers[OPENCODE_SESSION_HEADER]).toBeUndefined();
+				expect(captured.headers["http-referer"]).toBeUndefined();
+				expect(captured.headers["x-title"]).toBeUndefined();
+				expect(captured.headers["x-custom-id"]).toBeUndefined();
+				expect(captured.body["provider"]).toEqual({ sort: "throughput" });
+				expect(captured.body["reasoning"]).toEqual({ effort: "low" });
+			}
+
+			// names-only forwards exact bytes byte-for-byte
+			expect(upstreamRequests[0]?.rawBody).toBe(sentBodies[0]);
+			// names-plus-diffs modifies ONLY the user message and preserves provider/reasoning/system
+			const diffsBody = upstreamRequests[1]?.body;
+			const diffsMessages = diffsBody?.["messages"] as Array<{ role: string; content: string }>;
+			expect(diffsMessages[0]?.content).toBe("You are monochange's CI gatekeeper.");
+			expect(diffsMessages[1]?.content).toContain(
+				"Additional pull request context and diff snippets:",
+			);
+
+			expect(result.runs.length).toBe(2);
+			expect(result.runs[0]?.upstreamProvider).toBe("DeepInfra");
+			expect(result.runs[0]?.usage?.cost).toBe(0.00042);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+			await new Promise<void>((resolveClose) => upstream.close(() => resolveClose()));
+		}
+	});
+
+	it("runs both opencode-go and openrouter end-to-end with the built CLI against mock upstreams and stops openrouter on fatal 402/429", async () => {
+		const cliPath = resolveMonochangeCli();
+		const capturedRequests: Array<{
+			route: string;
+			headers: IncomingHttpHeaders;
+			body: Record<string, unknown>;
+		}> = [];
+		let failOpenRouterWithStatus: number | null = null;
+
+		const upstream = createServer((req: IncomingMessage, res: ServerResponse) => {
+			const chunks: Buffer[] = [];
+			req.on("data", (chunk: Buffer) => chunks.push(chunk));
+			req.on("end", () => {
+				const body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown>;
+				const route = req.url ?? "";
+				capturedRequests.push({ route, headers: { ...req.headers }, body });
+
+				if (route === "/openrouter" && failOpenRouterWithStatus !== null) {
+					res.writeHead(failOpenRouterWithStatus, { "content-type": "application/json" });
+					res.end(
+						JSON.stringify({
+							error: { message: `mock openrouter fatal ${failOpenRouterWithStatus}` },
+						}),
+					);
+					return;
+				}
+
+				const content = JSON.stringify({
+					unit: { run: true, reason: "core changed" },
+					ios: { run: true, reason: "ios depends on core" },
+					android: { run: true, reason: "android depends on core" },
+					desktop: { run: true, reason: "desktop depends on core" },
+					"docs-site": { run: false, reason: "docs untouched" },
+				});
+				res.writeHead(200, { "content-type": "application/json" });
+				res.end(
+					JSON.stringify({
+						id: "chatcmpl-built-cli",
+						object: "chat.completion",
+						...(route === "/openrouter" ? { provider: "Novita" } : {}),
+						choices: [{ index: 0, message: { role: "assistant", content } }],
+						usage: {
+							prompt_tokens: 200,
+							completion_tokens: 80,
+							total_tokens: 280,
+							...(route === "/openrouter" ? { cost: 0.00025 } : {}),
+						},
+					}),
+				);
+			});
+		});
+
+		await new Promise<void>((resolveListen) => {
+			upstream.listen(0, "127.0.0.1", () => resolveListen());
+		});
+		const addr = upstream.address() as AddressInfo;
+		const baseUrl = `http://127.0.0.1:${addr.port}`;
+		const scenarios = loadScenarios().filter((s) => s.id === "05-core-logic-change");
+		const dir = mkdtempSync(join(tmpdir(), "mc-eval-built-cli-providers-"));
+
+		try {
+			// 1. opencode-go with built CLI
+			const goResult = await executeMatrix({
+				mode: "live",
+				provider: "opencode-go",
+				skipSmoke: true,
+				repetitions: 1,
+				rigors: ["balanced"],
+				promptModes: ["names-only"],
+				scenarios,
+				outputPath: join(dir, "go-report.md"),
+				rawOutputPath: join(dir, "go-results.json"),
+				cliTimeoutMs: 15_000,
+				upstreamTimeoutMs: 10_000,
+				apiKeyEnvName: "OPENCODE_API_KEY",
+				realApiKey: "fake-go-built-cli-key",
+				upstreamUrl: `${baseUrl}/opencode-go`,
+				cliPath,
+				log: () => {},
+			});
+
+			expect(goResult.exitCode).toBe(0);
+			expect(goResult.runs[0]?.runStatus).toBe("ok");
+			const goReq = capturedRequests.find((entry) => entry.route === "/opencode-go");
+			expect(goReq).toBeDefined();
+			expect(goReq?.headers["authorization"]).toBe("Bearer fake-go-built-cli-key");
+			expect(typeof goReq?.headers[OPENCODE_SESSION_HEADER]).toBe("string");
+			expect(goReq?.body["model"]).toBe("deepseek-v4.1-flash");
+			expect(goReq?.body["provider"]).toBeUndefined();
+			expect(goReq?.body["reasoning"]).toBeUndefined();
+
+			// 2. openrouter with built CLI
+			const orResult = await executeMatrix({
+				mode: "live",
+				provider: "openrouter",
+				model: "deepseek/deepseek-chat",
+				skipSmoke: true,
+				repetitions: 1,
+				rigors: ["balanced"],
+				promptModes: ["names-only", "names-plus-diffs"],
+				scenarios,
+				outputPath: join(dir, "or-report.md"),
+				rawOutputPath: join(dir, "or-results.json"),
+				cliTimeoutMs: 15_000,
+				upstreamTimeoutMs: 10_000,
+				apiKeyEnvName: "OPENROUTER_API_KEY",
+				realApiKey: "fake-or-built-cli-key",
+				upstreamUrl: `${baseUrl}/openrouter`,
+				cliPath,
+				skipCliFreshnessCheck: true,
+				log: () => {},
+			});
+
+			expect(orResult.exitCode).toBe(0);
+			expect(orResult.runs.length).toBe(2);
+			expect(orResult.runs[0]?.runStatus).toBe("ok");
+			expect(orResult.runs[0]?.upstreamProvider).toBe("Novita");
+			expect(orResult.runs[0]?.usage?.cost).toBe(0.00025);
+			const orReqs = capturedRequests.filter((entry) => entry.route === "/openrouter");
+			expect(orReqs.length).toBe(2);
+			for (const orReq of orReqs) {
+				expect(orReq.headers["authorization"]).toBe("Bearer fake-or-built-cli-key");
+				expect(orReq.headers[OPENCODE_SESSION_HEADER]).toBeUndefined();
+				expect(orReq.headers["http-referer"]).toBeUndefined();
+				expect(orReq.headers["x-title"]).toBeUndefined();
+				expect(orReq.body["model"]).toBe("deepseek/deepseek-chat");
+				// Once #926 merges its openrouter preset fields into the CLI, assert exact values here:
+				if (orReq.body["provider"] !== undefined) {
+					expect(orReq.body["provider"]).toEqual({ sort: "throughput" });
+				}
+				if (orReq.body["reasoning"] !== undefined) {
+					expect(orReq.body["reasoning"]).toEqual({ effort: "low" });
+				}
+			}
+
+			// 3. openrouter fatal 402 stop with built CLI sends no second request
+			failOpenRouterWithStatus = 402;
+			const countBeforeFatal = capturedRequests.filter((e) => e.route === "/openrouter").length;
+			const fatalResult = await executeMatrix({
+				mode: "live",
+				provider: "openrouter",
+				model: "deepseek/deepseek-chat",
+				skipSmoke: true,
+				repetitions: 2,
+				rigors: ["balanced"],
+				promptModes: ["names-only"],
+				scenarios,
+				outputPath: join(dir, "or-fatal-report.md"),
+				rawOutputPath: join(dir, "or-fatal-results.json"),
+				cliTimeoutMs: 15_000,
+				upstreamTimeoutMs: 10_000,
+				apiKeyEnvName: "OPENROUTER_API_KEY",
+				realApiKey: "fake-or-fatal-key",
+				upstreamUrl: `${baseUrl}/openrouter`,
+				cliPath,
+				skipCliFreshnessCheck: true,
+				log: () => {},
+			});
+
+			expect(fatalResult.exitCode).toBe(2);
+			expect(fatalResult.partial).toBe(true);
+			expect(capturedRequests.filter((e) => e.route === "/openrouter").length).toBe(
+				countBeforeFatal + 1,
+			);
+			expect(readFileSync(join(dir, "or-fatal-report.md"), "utf8")).toContain("HTTP 402");
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+			await new Promise<void>((resolveClose) => upstream.close(() => resolveClose()));
+		}
+	}, 30_000);
 });

@@ -1,8 +1,9 @@
-// Single-request smoke check for `monochange ci decide` against opencode-go.
+// Single-request smoke check for `monochange ci decide` against opencode-go or openrouter.
 //
 // Usage:
 //   pnpm node evals/ci-gatekeeper/smoke.ts --mock
-//   monosecret run -f ~/monosecret.toml -P default --reason "ci gatekeeper evals" --include OPENCODE_API_KEY -- pnpm node <repo>/evals/ci-gatekeeper/smoke.ts --api-key-env OPENCODE_API_KEY
+//   pnpm node evals/ci-gatekeeper/smoke.ts --mock --provider openrouter --model deepseek/deepseek-chat
+//   monosecret run -f ~/monosecret.toml -P default --reason "ci gatekeeper evals" --include OPENCODE_API_KEY -- pnpm node <repo>/evals/ci-gatekeeper/smoke.ts --provider opencode-go --api-key-env OPENCODE_API_KEY
 
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -11,21 +12,23 @@ import process from "node:process";
 import {
 	createFreshFixtureWorkspace,
 	currentGitSha,
-	DEFAULT_API_KEY_ENV,
-	DEFAULT_OPENCODE_GO_MODEL,
+	DEFAULT_EVAL_PROVIDER,
+	defaultApiKeyEnvForProvider,
 	extractHttpStatusFromReason,
 	hasRealModelVerdict,
 	readApiKeyFromEnv,
 	redactSecret,
 	resolveMonochangeCli,
+	resolveProviderAndModel,
 	runCiDecide,
 	sanitizeLocalPaths,
 	toRepoRelativePath,
 	validateApiKeyEnvName,
+	validateEvalProvider,
 	verifyCliPreconditions,
 } from "./lib/cli.ts";
 import { extractValidatedSessionHeader, OPENCODE_SESSION_HEADER } from "./lib/proxy.ts";
-import type { SmokeResult } from "./lib/types.ts";
+import type { EvalProvider, SmokeResult } from "./lib/types.ts";
 
 const DUMMY_MOCK_KEY = "mc-smoke-mock-key";
 
@@ -36,7 +39,7 @@ interface MockServerHandle {
 	close: () => Promise<void>;
 }
 
-async function startSmokeMockServer(): Promise<MockServerHandle> {
+async function startSmokeMockServer(provider: EvalProvider): Promise<MockServerHandle> {
 	let requests = 0;
 	let lastModel: string | null = null;
 
@@ -53,11 +56,21 @@ async function startSmokeMockServer(): Promise<MockServerHandle> {
 			return;
 		}
 
-		if (extractValidatedSessionHeader(req.headers) === null) {
+		if (provider === "opencode-go") {
+			if (extractValidatedSessionHeader(req.headers) === null) {
+				res.writeHead(400, { "content-type": "application/json" });
+				res.end(
+					JSON.stringify({
+						error: `missing or invalid ${OPENCODE_SESSION_HEADER} UUID header`,
+					}),
+				);
+				return;
+			}
+		} else if (req.headers[OPENCODE_SESSION_HEADER] !== undefined) {
 			res.writeHead(400, { "content-type": "application/json" });
 			res.end(
 				JSON.stringify({
-					error: `missing or invalid ${OPENCODE_SESSION_HEADER} UUID header`,
+					error: `unexpected ${OPENCODE_SESSION_HEADER} header for ${provider}`,
 				}),
 			);
 			return;
@@ -91,6 +104,7 @@ async function startSmokeMockServer(): Promise<MockServerHandle> {
 				JSON.stringify({
 					id: "chatcmpl-smoke-mock",
 					object: "chat.completion",
+					...(provider === "openrouter" ? { provider: "MockUpstream" } : {}),
 					choices: [
 						{
 							index: 0,
@@ -105,6 +119,7 @@ async function startSmokeMockServer(): Promise<MockServerHandle> {
 						prompt_tokens: 180,
 						completion_tokens: 95,
 						total_tokens: 275,
+						...(provider === "openrouter" ? { cost: 0.00012 } : {}),
 					},
 				}),
 			);
@@ -134,32 +149,56 @@ async function startSmokeMockServer(): Promise<MockServerHandle> {
 	};
 }
 
-function parseSmokeArgs(argv: string[]): { isMock: boolean; apiKeyEnvName: string } {
+function parseSmokeArgs(argv: string[]): {
+	isMock: boolean;
+	provider: EvalProvider;
+	model: string;
+	apiKeyEnvName: string;
+} {
 	let isMock = false;
-	let apiKeyEnvName = DEFAULT_API_KEY_ENV;
+	let provider: EvalProvider = DEFAULT_EVAL_PROVIDER;
+	let modelArg: string | undefined;
+	let explicitApiKeyEnvName: string | undefined;
 
 	for (let i = 0; i < argv.length; i += 1) {
 		const arg = argv[i];
 
 		if (arg === "--mock") {
 			isMock = true;
+		} else if (arg === "--provider") {
+			const raw = argv[i + 1];
+			i += 1;
+			if (!raw) {
+				throw new Error("--provider requires a provider name (opencode-go or openrouter)");
+			}
+			provider = validateEvalProvider(raw);
+		} else if (arg === "--model") {
+			const raw = argv[i + 1];
+			i += 1;
+			if (!raw) {
+				throw new Error("--model requires a model id");
+			}
+			modelArg = raw;
 		} else if (arg === "--api-key-env") {
 			const raw = argv[i + 1];
 			i += 1;
 			if (!raw) {
 				throw new Error("--api-key-env requires an environment variable name");
 			}
-			apiKeyEnvName = validateApiKeyEnvName(raw);
+			explicitApiKeyEnvName = validateApiKeyEnvName(raw);
 		} else {
 			throw new Error(`Unknown argument: ${String(arg)}`);
 		}
 	}
 
-	return { isMock, apiKeyEnvName };
+	const resolved = resolveProviderAndModel(provider, modelArg);
+	const apiKeyEnvName = explicitApiKeyEnvName ?? defaultApiKeyEnvForProvider(resolved.provider);
+
+	return { isMock, provider: resolved.provider, model: resolved.model, apiKeyEnvName };
 }
 
 async function main(): Promise<void> {
-	const { isMock, apiKeyEnvName } = parseSmokeArgs(process.argv.slice(2));
+	const { isMock, provider, model, apiKeyEnvName } = parseSmokeArgs(process.argv.slice(2));
 	const cliPath = resolveMonochangeCli();
 	const cliInfo = verifyCliPreconditions(cliPath);
 	const gitSha = currentGitSha();
@@ -169,7 +208,7 @@ async function main(): Promise<void> {
 
 	if (isMock) {
 		apiKey = DUMMY_MOCK_KEY;
-		mockServer = await startSmokeMockServer();
+		mockServer = await startSmokeMockServer(provider);
 	} else {
 		const envKey = readApiKeyFromEnv(apiKeyEnvName);
 
@@ -182,7 +221,7 @@ async function main(): Promise<void> {
 		apiKey = envKey;
 	}
 
-	const workspace = createFreshFixtureWorkspace("balanced");
+	const workspace = createFreshFixtureWorkspace("balanced", provider, model);
 
 	try {
 		const run = await runCiDecide({
@@ -190,6 +229,7 @@ async function main(): Promise<void> {
 			workdir: workspace.dir,
 			changedFiles: ["crates/core/src/lib.rs"],
 			branch: "eval/smoke",
+			provider,
 			event: "pull_request",
 			apiUrl: mockServer?.url,
 			apiKeyForEnv: apiKey,
@@ -222,9 +262,9 @@ async function main(): Promise<void> {
 			error = `Provider did not return real model verdicts (example job '${providerFailure.job}'): ${providerFailure.reason}`;
 		} else if (
 			mockServer &&
-			(mockServer.requestCount() !== 1 || mockServer.lastModel() !== DEFAULT_OPENCODE_GO_MODEL)
+			(mockServer.requestCount() !== 1 || mockServer.lastModel() !== model)
 		) {
-			error = `Mock verification failed: requests=${mockServer.requestCount()}, model=${String(mockServer.lastModel())}`;
+			error = `Mock verification failed: requests=${mockServer.requestCount()}, model=${String(mockServer.lastModel())} (expected ${model})`;
 		}
 
 		const result: SmokeResult = {

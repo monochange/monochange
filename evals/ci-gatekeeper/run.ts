@@ -1,26 +1,31 @@
-// Evaluation matrix runner for `monochange ci decide` with DeepSeek V4.1 Flash.
+// Evaluation matrix runner for `monochange ci decide` across configured providers.
 //
 // Usage:
 //   pnpm node evals/ci-gatekeeper/run.ts --list
-//   pnpm node evals/ci-gatekeeper/run.ts --mock --output /tmp/mock-report.md --raw-output /tmp/mock-results.json
-//   pnpm node evals/ci-gatekeeper/run.ts --live
+//   pnpm node evals/ci-gatekeeper/run.ts --mock --provider opencode-go --output /tmp/mock-report.md --raw-output /tmp/mock-results.json
+//   pnpm node evals/ci-gatekeeper/run.ts --mock --provider openrouter --model deepseek/deepseek-chat --output /tmp/or-report.md --raw-output /tmp/or-results.json
+//   pnpm node evals/ci-gatekeeper/run.ts --live --provider opencode-go --api-key-env OPENCODE_API_KEY
 
 import { join, resolve } from "node:path";
 import process from "node:process";
 
 import {
-	DEFAULT_API_KEY_ENV,
 	DEFAULT_CLI_KILL_TIMEOUT_MS,
+	DEFAULT_EVAL_PROVIDER,
 	DEFAULT_PROXY_UPSTREAM_TIMEOUT_MS,
+	defaultApiKeyEnvForProvider,
 	HARNESS_ROOT,
 	readApiKeyFromEnv,
+	resolveProviderAndModel,
 	validateApiKeyEnvName,
+	validateEvalProvider,
 } from "./lib/cli.ts";
 import { executeMatrix } from "./lib/matrix.ts";
 import { loadScenarios } from "./lib/scenarios.ts";
 import {
 	PROMPT_MODES,
 	RIGOR_LEVELS,
+	type EvalProvider,
 	type PromptMode,
 	type RigorLevel,
 	type ScenarioDefinition,
@@ -28,6 +33,8 @@ import {
 
 interface RunnerOptions {
 	mode: "mock" | "live";
+	provider: EvalProvider;
+	model: string;
 	list: boolean;
 	skipSmoke: boolean;
 	repetitions: number;
@@ -44,6 +51,8 @@ interface RunnerOptions {
 
 function parseArgs(argv: string[]): RunnerOptions {
 	let mode: "mock" | "live" = "live";
+	let provider: EvalProvider = DEFAULT_EVAL_PROVIDER;
+	let modelArg: string | undefined;
 	let list = false;
 	let skipSmoke = false;
 	let repetitions = 3;
@@ -54,7 +63,7 @@ function parseArgs(argv: string[]): RunnerOptions {
 	let rawOutputPath = join(HARNESS_ROOT, "results.json");
 	let cliTimeoutMs = DEFAULT_CLI_KILL_TIMEOUT_MS;
 	let upstreamTimeoutMs = DEFAULT_PROXY_UPSTREAM_TIMEOUT_MS;
-	let apiKeyEnvName = DEFAULT_API_KEY_ENV;
+	let explicitApiKeyEnvName: string | undefined;
 	let mockForceStatus: number | undefined;
 
 	for (let i = 0; i < argv.length; i += 1) {
@@ -67,6 +76,24 @@ function parseArgs(argv: string[]): RunnerOptions {
 			case "--live":
 				mode = "live";
 				break;
+			case "--provider": {
+				const raw = argv[i + 1];
+				i += 1;
+				if (!raw) {
+					throw new Error("--provider requires a provider name (opencode-go or openrouter)");
+				}
+				provider = validateEvalProvider(raw);
+				break;
+			}
+			case "--model": {
+				const raw = argv[i + 1];
+				i += 1;
+				if (!raw) {
+					throw new Error("--model requires a model id");
+				}
+				modelArg = raw;
+				break;
+			}
 			case "--list":
 				list = true;
 				break;
@@ -168,7 +195,7 @@ function parseArgs(argv: string[]): RunnerOptions {
 				if (!raw) {
 					throw new Error("--api-key-env requires an environment variable name");
 				}
-				apiKeyEnvName = validateApiKeyEnvName(raw);
+				explicitApiKeyEnvName = validateApiKeyEnvName(raw);
 				break;
 			}
 			case "--mock-status": {
@@ -186,8 +213,13 @@ function parseArgs(argv: string[]): RunnerOptions {
 		}
 	}
 
+	const resolved = resolveProviderAndModel(provider, modelArg);
+	const apiKeyEnvName = explicitApiKeyEnvName ?? defaultApiKeyEnvForProvider(resolved.provider);
+
 	return {
 		mode,
+		provider: resolved.provider,
+		model: resolved.model,
 		list,
 		skipSmoke,
 		repetitions,
@@ -244,6 +276,8 @@ async function main(): Promise<void> {
 
 	const result = await executeMatrix({
 		mode: options.mode,
+		provider: options.provider,
+		model: options.model,
 		skipSmoke: options.skipSmoke,
 		repetitions: options.repetitions,
 		rigors: options.rigors,
