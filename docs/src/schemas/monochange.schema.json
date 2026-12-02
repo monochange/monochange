@@ -3135,11 +3135,11 @@
 		},
 		"ci_model_thresholds": {
 			"additionalProperties": false,
-			"description": "Optional per-rigor `noul` probability thresholds under `[ci.model.thresholds]`.\n\nEach value is a decimal in `[0.0, 1.0]` converted to integer basis points\n(`0..=10_000`) by rounding to the nearest basis point during validation.\nThe built-in defaults are provisional and untuned; pin `[ci.model.thresholds]`\nif you need stable behaviour. Valid only when\n`[ci.model].provider = \"opencode-go-decision\"`.",
+			"description": "Optional per-rigor `noul` probability thresholds under `[ci.model.thresholds]`.\n\nEach value is a decimal in `[0.0, 1.0]` converted to integer basis points\n(`0..=10_000`) by rounding to the nearest basis point during validation.\nThe built-in thresholds (`0.70` / `0.50` / `0.30` / `0.05`) were checked post hoc against a 20-scenario held-out set: no missed must-run job at balanced, strict or pedantic for either model at these defaults (lenient is not covered); a tuned flat 0.65 vector was rejected (see `evals/ci-gatekeeper/report-decision-v2.md`).\nPin `[ci.model.thresholds]` if you need stable behaviour.\nUse the default model `gpt-6-luna-decision` (`gemini-decision-1` remains available).\nValid only when `[ci.model].provider = \"opencode-go-decision\"`.",
 			"properties": {
 				"balanced": {
 					"default": null,
-					"description": "Minimum `noul` probability to run a job at `balanced` rigor (`0.0` to `1.0`, provisional, untuned default `0.50`).",
+					"description": "Minimum `noul` probability to run a job at `balanced` rigor (`0.0` to `1.0`, default `0.50`).",
 					"format": "double",
 					"maximum": 1.0,
 					"minimum": 0.0,
@@ -3150,7 +3150,7 @@
 				},
 				"lenient": {
 					"default": null,
-					"description": "Minimum `noul` probability to run a job at `lenient` rigor (`0.0` to `1.0`, provisional, untuned default `0.70`).",
+					"description": "Minimum `noul` probability to run a job at `lenient` rigor (`0.0` to `1.0`, default `0.70`).",
 					"format": "double",
 					"maximum": 1.0,
 					"minimum": 0.0,
@@ -3161,7 +3161,7 @@
 				},
 				"pedantic": {
 					"default": null,
-					"description": "Minimum `noul` probability to run a job at `pedantic` rigor (`0.0` to `1.0`, provisional, untuned default `0.05`).",
+					"description": "Minimum `noul` probability to run a job at `pedantic` rigor (`0.0` to `1.0`, default `0.05`).",
 					"format": "double",
 					"maximum": 1.0,
 					"minimum": 0.0,
@@ -3172,7 +3172,7 @@
 				},
 				"strict": {
 					"default": null,
-					"description": "Minimum `noul` probability to run a job at `strict` rigor (`0.0` to `1.0`, provisional, untuned default `0.30`).",
+					"description": "Minimum `noul` probability to run a job at `strict` rigor (`0.0` to `1.0`, default `0.30`).",
 					"format": "double",
 					"maximum": 1.0,
 					"minimum": 0.0,
