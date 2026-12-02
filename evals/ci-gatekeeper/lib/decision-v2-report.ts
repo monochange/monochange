@@ -1,0 +1,223 @@
+import { redactSecret, sanitizeLocalPaths } from "./cli.ts";
+import type {
+	V2EvalSummary,
+	V2FrozenCandidateVector,
+	V2RecordingFile,
+	V2SweepResult,
+	V2Thresholds,
+} from "./decision-v2-types.ts";
+import { RIGOR_LEVELS } from "./types.ts";
+
+function fmtRate(count: number, denom: number): string {
+	if (denom === 0) {
+		return "0/0 (n/a)";
+	}
+	const pct = ((count / denom) * 100).toFixed(1);
+	return `${String(count)}/${String(denom)} (${pct}%)`;
+}
+
+function fmtMs(value: number | null): string {
+	return value === null ? "n/a" : `${String(value)} ms`;
+}
+
+function fmtThresholds(thresholds: V2Thresholds): string {
+	return `lenient=${thresholds.lenient.toFixed(2)}, balanced=${thresholds.balanced.toFixed(2)}, strict=${thresholds.strict.toFixed(2)}, pedantic=${thresholds.pedantic.toFixed(2)}`;
+}
+
+function renderEvalTables(summary: V2EvalSummary): string[] {
+	const lines: string[] = [];
+
+	lines.push("## Per-model results by rigor", "");
+	lines.push(
+		"| Model | Rigor | Gate FN / must-run | Gate FP / must-skip | Raw Model FN / must-run | Raw Model FP / must-skip | Latency p50 / p95 |",
+	);
+	lines.push("| --- | --- | --- | --- | --- | --- | --- |");
+
+	for (const model of summary.models) {
+		const modelSummary = summary.perModel[model];
+		if (!modelSummary) {
+			continue;
+		}
+		const latencyText = `${fmtMs(modelSummary.latency.p50Ms)} / ${fmtMs(modelSummary.latency.p95Ms)} (n=${String(modelSummary.latency.samples)})`;
+
+		for (const rigor of RIGOR_LEVELS) {
+			const row = modelSummary.byRigor[rigor];
+			lines.push(
+				`| \`${model}\` | \`${rigor}\` | ${fmtRate(row.gateFn, row.gateMustRun)} | ${fmtRate(row.gateFp, row.gateMustSkip)} | ${fmtRate(row.modelFn, row.modelMustRun)} | ${fmtRate(row.modelFp, row.modelMustSkip)} | ${rigor === "lenient" ? latencyText : "—"} |`,
+			);
+		}
+	}
+
+	lines.push("");
+
+	const allMisses = summary.models.flatMap((model) => summary.perModel[model]?.misses ?? []);
+	const gateFns = allMisses.filter((miss) => miss.kind === "gate-fn");
+	const gateFps = allMisses.filter((miss) => miss.kind === "gate-fp");
+
+	lines.push(`## Gate misses (${String(gateFns.length)} FN, ${String(gateFps.length)} FP)`, "");
+
+	if (gateFns.length === 0) {
+		lines.push("- Gate false negatives: **0**", "");
+	} else {
+		lines.push("### Gate false negatives", "");
+		lines.push(
+			"| Model | Scenario | Stratum | Rigor | Job | Rule 1 (`would_run`) | `noul` | Gate reason |",
+		);
+		lines.push("| --- | --- | --- | --- | --- | --- | --- | --- |");
+		for (const miss of gateFns) {
+			lines.push(
+				`| \`${miss.model}\` | \`${miss.scenarioId}\` | \`${miss.stratum}\` | \`${miss.rigor}\` | \`${miss.job}\` | ${miss.deterministicRunEverything ? "yes" : "no"} | ${miss.noul === null ? "missing" : miss.noul.toFixed(4)} | ${miss.gateReason.replaceAll("|", "\\|")} |`,
+			);
+		}
+		lines.push("");
+	}
+
+	if (gateFps.length === 0) {
+		lines.push("- Gate false positives: **0**", "");
+	} else {
+		lines.push("### Gate false positives", "");
+		lines.push("| Model | Scenario | Stratum | Rigor | Job | Rule 1 (`would_run`) | `noul` |");
+		lines.push("| --- | --- | --- | --- | --- | --- | --- |");
+		for (const miss of gateFps) {
+			lines.push(
+				`| \`${miss.model}\` | \`${miss.scenarioId}\` | \`${miss.stratum}\` | \`${miss.rigor}\` | \`${miss.job}\` | ${miss.deterministicRunEverything ? "yes" : "no"} | ${miss.noul === null ? "missing" : miss.noul.toFixed(4)} |`,
+			);
+		}
+		lines.push("");
+	}
+
+	return lines;
+}
+
+export function renderRecordOrMockReport(options: {
+	recording: V2RecordingFile;
+	summary: V2EvalSummary;
+	secretToRedact?: string;
+}): string {
+	const { recording, summary } = options;
+	const lines: string[] = [
+		`# Decision-v2 ${recording.mode === "mock" ? "Mock Preflight" : "Recording"} Report (${recording.split})`,
+		"",
+		`- **Mode:** \`${recording.mode}\``,
+		`- **Split:** \`${recording.split}\` (${String(summary.scenarioCount)} scenarios)`,
+		`- **Split seed:** \`${recording.splitSeed}\``,
+		`- **Manifest SHA-256:** \`${recording.manifestSha256}\``,
+		`- **Models:** ${recording.models.map((m) => `\`${m}\``).join(", ")}`,
+		`- **Thresholds evaluated:** ${fmtThresholds(summary.thresholds)}`,
+		`- **CLI:** \`${recording.cliVersion}\` (sha256 \`${recording.cliSha256.slice(0, 12)}\`, git \`${recording.gitSha.slice(0, 12)}\`)`,
+		`- **Upstream calls:** ${String(recording.upstreamRequestCount)} (entries stored: ${String(recording.entries.length)}, effective cost: $${recording.totalEffectiveCostUsd.toFixed(6)})`,
+		`- **Overall latency:** p50=${fmtMs(summary.overallLatency.p50Ms)}, p95=${fmtMs(summary.overallLatency.p95Ms)} (n=${String(summary.overallLatency.samples)})`,
+	];
+
+	if (recording.partial) {
+		lines.push(`- **Status:** PARTIAL (${recording.partialReason ?? "stopped early"})`);
+	}
+
+	lines.push("", ...renderEvalTables(summary));
+
+	return sanitizeReport(lines.join("\n"), options.secretToRedact);
+}
+
+export function renderSweepReport(options: {
+	recording: V2RecordingFile;
+	sweep: V2SweepResult;
+}): string {
+	const { recording, sweep } = options;
+	const vec = sweep.candidateVector;
+	const lines: string[] = [
+		"# Decision-v2 Tune Threshold Sweep Report",
+		"",
+		`- **Split:** \`tune\` (${String(sweep.verifiedTuneSummary.scenarioCount)} scenarios; held-out split untouched)`,
+		`- **Split seed:** \`${vec.splitSeed}\``,
+		`- **Manifest SHA-256:** \`${vec.manifestSha256}\``,
+		`- **Models:** ${vec.models.map((m) => `\`${m}\``).join(", ")}`,
+		`- **Selection rule:** highest threshold in \`0.05..0.95\` (step \`0.05\`) with 0 gate FN across both models, minus one \`0.05\` safety step, clamped monotonically (\`pedantic <= strict <= balanced <= lenient\`).`,
+		`- **CLI invocations during sweep + verification:** ${String(sweep.cliInvocationsForSweep)}`,
+		`- **Source recording mode:** \`${recording.mode}\``,
+		"",
+		"## Frozen candidate threshold vector",
+		"",
+		"| Rigor | Zero-FN edge | Edge minus 0.05 | Selected (monotonic) |",
+		"| --- | --- | --- | --- |",
+	];
+
+	for (const rigor of RIGOR_LEVELS) {
+		const edge = vec.zeroFnEdges[rigor];
+		lines.push(
+			`| \`${rigor}\` | ${edge === null ? "none" : edge.toFixed(2)} | ${vec.rawPickedBeforeMonotonic[rigor].toFixed(2)} | **${vec.thresholds[rigor].toFixed(2)}** |`,
+		);
+	}
+
+	lines.push("", "## Per-rigor sweep curves (0.05 to 0.95)", "");
+
+	for (const rigor of RIGOR_LEVELS) {
+		lines.push(`### Rigor: \`${rigor}\``, "");
+		const modelHeaders = vec.models.map((m) => `\`${m}\` FN/FP`).join(" | ");
+		lines.push(
+			`| Threshold | Combined Gate FN / must-run | Combined Gate FP / must-skip | Raw Model FN / must-run | Raw Model FP / must-skip | ${modelHeaders} |`,
+		);
+		lines.push(`| --- | --- | --- | --- | --- | ${vec.models.map(() => "---").join(" | ")} |`);
+
+		for (const point of sweep.curves[rigor]) {
+			const perModelCells = vec.models
+				.map(
+					(m) =>
+						`${String(point.perModelGateFn[m] ?? 0)} / ${String(point.perModelGateFp[m] ?? 0)}`,
+				)
+				.join(" | ");
+			lines.push(
+				`| ${point.threshold.toFixed(2)} | ${fmtRate(point.gateFn, point.gateMustRun)} | ${fmtRate(point.gateFp, point.gateMustSkip)} | ${fmtRate(point.modelFn, point.modelMustRun)} | ${fmtRate(point.modelFp, point.modelMustSkip)} | ${perModelCells} |`,
+			);
+		}
+		lines.push("");
+	}
+
+	lines.push(
+		"## Full-CLI replay verification on tune split with frozen vector",
+		"",
+		...renderEvalTables(sweep.verifiedTuneSummary),
+	);
+
+	return sanitizeReport(lines.join("\n"));
+}
+
+export function renderHoldoutReport(options: {
+	recording: V2RecordingFile;
+	candidateVector: V2FrozenCandidateVector;
+	summary: V2EvalSummary;
+}): string {
+	const { recording, candidateVector, summary } = options;
+	const verdict = summary.hardBarPassed ? "PASS" : "FAIL";
+	const lines: string[] = [
+		`# Decision-v2 Held-Out Evaluation Report — ${verdict}`,
+		"",
+		`- **Hard bar verdict:** **${verdict}** (requires 0 gate FN at \`balanced\`, \`strict\`, and \`pedantic\`, names-only, for both \`gpt-6-luna-decision\` and \`gemini-decision-1\`)`,
+		`- **Split:** \`holdout\` (${String(summary.scenarioCount)} scenarios; one-shot evaluation, never used for tuning)`,
+		`- **Split seed:** \`${recording.splitSeed}\``,
+		`- **Manifest SHA-256:** \`${recording.manifestSha256}\``,
+		`- **Frozen candidate vector:** ${fmtThresholds(candidateVector.thresholds)}`,
+		`- **Source recording mode:** \`${recording.mode}\``,
+		`- **Overall latency:** p50=${fmtMs(summary.overallLatency.p50Ms)}, p95=${fmtMs(summary.overallLatency.p95Ms)} (n=${String(summary.overallLatency.samples)})`,
+		"",
+	];
+
+	if (!summary.hardBarPassed) {
+		lines.push("## Hard bar failures", "");
+		for (const failure of summary.hardBarFailures) {
+			lines.push(`- ${failure}`);
+		}
+		lines.push("");
+	}
+
+	lines.push(...renderEvalTables(summary));
+
+	return sanitizeReport(lines.join("\n"));
+}
+
+function sanitizeReport(markdown: string, secretToRedact?: string): string {
+	const sanitized = `${sanitizeLocalPaths(redactSecret(markdown, secretToRedact))}\n`;
+	if (/Authorization\s*:/i.test(sanitized) || /Bearer\s+\S+/i.test(sanitized)) {
+		throw new Error("Refused to render report: detected Authorization/Bearer token.");
+	}
+	return sanitized;
+}
