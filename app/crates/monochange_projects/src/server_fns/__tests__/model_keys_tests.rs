@@ -1030,3 +1030,51 @@ async fn former_org_admin_sees_snapshot_repository_name_after_rename_and_can_sti
 			.is_empty()
 	);
 }
+
+#[tokio::test]
+async fn list_dashboard_model_config_hides_raw_sqlx_errors_and_preserves_github_auth_errors() {
+	let github = MockServer::start_async().await;
+	let provider = MockServer::start_async().await;
+	let state = test_state(&github, &provider).await;
+	let alice = user_context(&state, Some(1), Some(SITE_ORIGIN));
+
+	// Actionable GitHub-auth error (401 on org membership) is preserved intact.
+	let expired_mock = github
+		.mock_async(|when, then| {
+			when.method(GET)
+				.path("/user/memberships/orgs/acme")
+				.header("authorization", "Bearer alice-gh-token");
+			then.status(401);
+		})
+		.await;
+	let auth_err = alice
+		.with(|| ScopedFuture::new(list_dashboard_model_config()))
+		.await
+		.unwrap_err()
+		.to_string();
+	expired_mock.assert_calls_async(1).await;
+	assert!(
+		auth_err.contains("please sign in again to verify organization access"),
+		"expected actionable GitHub-auth error, got: {auth_err}"
+	);
+
+	// Database failure inside accessible_repositories returns a stable generic
+	// storage error without leaking raw SQLx/SQLite details.
+	sqlx::query("DROP TABLE repositories")
+		.execute(&state.db)
+		.await
+		.unwrap();
+	let db_err = alice
+		.with(|| ScopedFuture::new(list_dashboard_model_config()))
+		.await
+		.unwrap_err()
+		.to_string();
+	assert!(
+		db_err.contains("Repository storage is temporarily unavailable."),
+		"expected generic storage error, got: {db_err}"
+	);
+	assert!(
+		!db_err.contains("DB:") && !db_err.contains("no such table"),
+		"raw SQLx error leaked: {db_err}"
+	);
+}

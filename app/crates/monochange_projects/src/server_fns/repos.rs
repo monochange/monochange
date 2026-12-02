@@ -42,6 +42,14 @@ pub async fn signed_in_user_id() -> Result<Option<i32>, server_fn::ServerFnError
 	}
 }
 
+/// Log a repository database failure internally and return a stable generic
+/// storage error to browser callers without exposing SQLx or schema details.
+#[cfg(not(target_arch = "wasm32"))]
+fn storage_err(error: impl std::fmt::Display) -> server_fn::ServerFnError {
+	tracing::error!(%error, "repository database error");
+	server_fn::ServerFnError::new("Repository storage is temporarily unavailable.")
+}
+
 /// Every repository the user installed, minus organisation repositories they
 /// no longer own.
 #[cfg(not(target_arch = "wasm32"))]
@@ -66,7 +74,7 @@ pub async fn accessible_repositories(
 	.bind(monochange_app_db::projects::GITHUB)
 	.fetch_all(&state.db)
 	.await
-	.map_err(|e| server_fn::ServerFnError::new(format!("DB: {e}")))?;
+	.map_err(storage_err)?;
 
 	let mut candidates: Vec<_> = rows
 		.into_iter()
@@ -117,7 +125,7 @@ pub async fn accessible_repositories(
 				organization_id,
 			)
 			.await
-			.map_err(|error| server_fn::ServerFnError::new(format!("DB: {error}")))?
+			.map_err(storage_err)?
 			else {
 				continue;
 			};
@@ -177,18 +185,14 @@ async fn link_legacy_installations(
 				continue;
 			}
 		};
-		let mut connection = state
-			.db
-			.acquire()
-			.await
-			.map_err(|error| server_fn::ServerFnError::new(format!("DB: {error}")))?;
+		let mut connection = state.db.acquire().await.map_err(storage_err)?;
 		let organization_id = monochange_app_db::projects::link_installation_organization(
 			&mut connection,
 			installation_id,
 			&account,
 		)
 		.await
-		.map_err(|error| server_fn::ServerFnError::new(format!("DB: {error}")))?;
+		.map_err(storage_err)?;
 
 		for repository in repositories
 			.iter_mut()
