@@ -7,7 +7,7 @@
 //   pnpm node evals/ci-gatekeeper/run-decision-v2.ts --record --split tune --recording-output /tmp/decision-v2-live-tune.recording.json --output /tmp/decision-v2-live-tune-record.md
 //   pnpm node evals/ci-gatekeeper/run-decision-v2.ts --sweep /tmp/decision-v2-live-tune.recording.json --vector-output /tmp/decision-v2-live-candidate-vector.json --output /tmp/decision-v2-live-sweep.md
 //   pnpm node evals/ci-gatekeeper/run-decision-v2.ts --record --split holdout --recording-output /tmp/decision-v2-live-holdout.recording.json --output /tmp/decision-v2-live-holdout-record.md
-//   pnpm node evals/ci-gatekeeper/run-decision-v2.ts --evaluate-holdout /tmp/decision-v2-live-holdout.recording.json --thresholds /tmp/decision-v2-live-candidate-vector.json --output /tmp/decision-v2-live-holdout-eval.md [--mock] [--force-reevaluate]
+//   pnpm node evals/ci-gatekeeper/run-decision-v2.ts --evaluate-holdout /tmp/decision-v2-live-holdout.recording.json --tune-recording /tmp/decision-v2-live-tune.recording.json --thresholds /tmp/decision-v2-live-candidate-vector.json --output /tmp/decision-v2-live-holdout-eval.md [--mock] [--force-reevaluate]
 
 import { writeFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -20,6 +20,7 @@ import {
 	verifyOutputPathsWritable,
 } from "./lib/cli.ts";
 import {
+	renderHoldoutCaptureReport,
 	renderHoldoutReport,
 	renderRecordOrMockReport,
 	renderSweepReport,
@@ -53,6 +54,7 @@ interface ParsedArgs {
 	rigors: RigorLevel[];
 	recordingInputPath?: string;
 	recordingOutputPath?: string;
+	tuneRecordingInputPath?: string;
 	thresholdsInputPath?: string;
 	vectorOutputPath?: string;
 	outputPath?: string;
@@ -85,6 +87,7 @@ function parseArgs(argv: string[]): ParsedArgs {
 	let rigors: RigorLevel[] = [...RIGOR_LEVELS];
 	let recordingInputPath: string | undefined;
 	let recordingOutputPath: string | undefined;
+	let tuneRecordingInputPath: string | undefined;
 	let thresholdsInputPath: string | undefined;
 	let vectorOutputPath: string | undefined;
 	let outputPath: string | undefined;
@@ -188,6 +191,15 @@ function parseArgs(argv: string[]): ParsedArgs {
 					throw new Error("--recording-output requires a file path");
 				}
 				recordingOutputPath = resolve(raw);
+				break;
+			}
+			case "--tune-recording": {
+				const raw = argv[i + 1];
+				i += 1;
+				if (!raw) {
+					throw new Error("--tune-recording requires a path to a tune recording JSON file");
+				}
+				tuneRecordingInputPath = resolve(raw);
 				break;
 			}
 			case "--thresholds": {
@@ -307,6 +319,7 @@ function parseArgs(argv: string[]): ParsedArgs {
 		rigors,
 		recordingInputPath,
 		recordingOutputPath,
+		tuneRecordingInputPath,
 		thresholdsInputPath,
 		vectorOutputPath,
 		outputPath,
@@ -364,30 +377,53 @@ async function main(): Promise<void> {
 			dedupe: options.dedupe,
 		});
 
-		const reportMarkdown = renderRecordOrMockReport({
-			recording: result.recording,
-			summary: result.summary,
-		});
-		if (options.outputPath) {
-			writeFileSync(options.outputPath, reportMarkdown, "utf8");
-		}
-
-		console.log(
-			`Mode=${options.mode} split=${split} scenarios=${String(result.summary.scenarioCount)} models=${result.recording.models.join(",")}`,
-		);
-		console.log(
-			`Upstream calls=${String(result.recording.upstreamRequestCount)} entries=${String(result.recording.entries.length)} partial=${String(result.recording.partial)}`,
-		);
-		for (const model of result.summary.models) {
-			const summary = result.summary.perModel[model];
-			if (!summary) {
-				continue;
+		if (split === "holdout") {
+			const reportMarkdown = renderHoldoutCaptureReport({
+				recording: result.recording,
+				captureSummary: result.captureSummary,
+			});
+			if (options.outputPath) {
+				writeFileSync(options.outputPath, reportMarkdown, "utf8");
 			}
-			const fnLine = RIGOR_LEVELS.map(
-				(r) =>
-					`${r}=FN ${String(summary.byRigor[r].gateFn)}/${String(summary.byRigor[r].gateMustRun)} FP ${String(summary.byRigor[r].gateFp)}/${String(summary.byRigor[r].gateMustSkip)}`,
-			).join("; ");
-			console.log(`  ${model}: ${fnLine}`);
+
+			console.log(
+				`Mode=${options.mode} split=holdout scenarios=${String(result.captureSummary.scenarioCount)} models=${result.recording.models.join(",")} (blind capture; no labels scored)`,
+			);
+			console.log(
+				`Upstream calls=${String(result.captureSummary.upstreamRequestCount)} entries=${String(result.captureSummary.recordedEntries)}/${String(result.captureSummary.expectedEntries)} ok=${String(result.captureSummary.okRuns)} failed=${String(result.captureSummary.failedRuns)} non2xx=${String(result.captureSummary.non2xxCount)} partial=${String(result.captureSummary.partial)}`,
+			);
+			console.log(
+				`Latency p50=${result.captureSummary.overallLatency.p50Ms === null ? "n/a" : `${String(result.captureSummary.overallLatency.p50Ms)}ms`} p95=${result.captureSummary.overallLatency.p95Ms === null ? "n/a" : `${String(result.captureSummary.overallLatency.p95Ms)}ms`} cost=$${result.captureSummary.totalEffectiveCostUsd.toFixed(6)}`,
+			);
+		} else {
+			if (!result.summary) {
+				throw new Error("Expected tune summary from tune capture.");
+			}
+			const reportMarkdown = renderRecordOrMockReport({
+				recording: result.recording,
+				summary: result.summary,
+			});
+			if (options.outputPath) {
+				writeFileSync(options.outputPath, reportMarkdown, "utf8");
+			}
+
+			console.log(
+				`Mode=${options.mode} split=${split} scenarios=${String(result.summary.scenarioCount)} models=${result.recording.models.join(",")}`,
+			);
+			console.log(
+				`Upstream calls=${String(result.recording.upstreamRequestCount)} entries=${String(result.recording.entries.length)} partial=${String(result.recording.partial)}`,
+			);
+			for (const model of result.summary.models) {
+				const summary = result.summary.perModel[model];
+				if (!summary) {
+					continue;
+				}
+				const fnLine = RIGOR_LEVELS.map(
+					(r) =>
+						`${r}=FN ${String(summary.byRigor[r].gateFn)}/${String(summary.byRigor[r].gateMustRun)} FP ${String(summary.byRigor[r].gateFp)}/${String(summary.byRigor[r].gateMustSkip)}`,
+				).join("; ");
+				console.log(`  ${model}: ${fnLine}`);
+			}
 		}
 		if (options.recordingOutputPath) {
 			console.log(`Recording written: ${options.recordingOutputPath}`);
@@ -454,6 +490,9 @@ async function main(): Promise<void> {
 		if (!options.recordingInputPath) {
 			throw new Error("--evaluate-holdout requires a holdout recording path");
 		}
+		if (!options.tuneRecordingInputPath) {
+			throw new Error("--evaluate-holdout requires --tune-recording <tune-recording.json>");
+		}
 		if (!options.thresholdsInputPath) {
 			throw new Error("--evaluate-holdout requires --thresholds <candidate-vector.json>");
 		}
@@ -462,10 +501,12 @@ async function main(): Promise<void> {
 		}
 
 		const recording = loadRecordingFile(options.recordingInputPath);
+		const tuneRecording = loadRecordingFile(options.tuneRecordingInputPath);
 		const candidateVector = loadCandidateVectorFile(options.thresholdsInputPath);
 		const result = await executeV2HoldoutEvaluation({
 			recording,
 			recordingPath: options.recordingInputPath,
+			tuneRecording,
 			candidateVector,
 			allowMock: options.allowMock,
 			forceReevaluate: options.forceReevaluate,

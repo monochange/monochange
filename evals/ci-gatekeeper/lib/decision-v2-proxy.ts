@@ -327,13 +327,19 @@ export async function startRecordingProxy(
 				signal: AbortSignal.timeout(upstreamTimeoutMs),
 			});
 			const latencyMs = Math.round(performance.now() - startedAt);
-			const upstreamText = await response.text();
 			const statusCode = response.status;
 
-			// Stop immediately with zero retries on ANY 4xx response (prevents burning cap on model typo/auth/rate-limit).
+			// Apply status-based stops BEFORE reading the response body so a truncated body
+			// cannot turn a 4xx or 5xx into a 502 with stopReason=null.
 			if (statusCode >= 400 && statusCode < 500) {
 				fatalStatus = statusCode;
 				stopReason = `upstream returned fatal 4xx HTTP ${String(statusCode)}; stopping immediately with no retry`;
+				let upstreamText = "";
+				try {
+					upstreamText = await response.text();
+				} catch {
+					upstreamText = JSON.stringify({ error: stopReason });
+				}
 				recordEntry({
 					scenarioId: ctx.scenarioId,
 					rigor: ctx.rigor,
@@ -359,6 +365,14 @@ export async function startRecordingProxy(
 					fatalStatus = statusCode;
 					stopReason = `upstream returned ${String(consecutive5xx)} consecutive 5xx responses (latest HTTP ${String(statusCode)}); stopping immediately`;
 				}
+				let upstreamText = "";
+				try {
+					upstreamText = await response.text();
+				} catch {
+					upstreamText = JSON.stringify({
+						error: stopReason ?? `upstream returned HTTP ${String(statusCode)}`,
+					});
+				}
 				recordEntry({
 					scenarioId: ctx.scenarioId,
 					rigor: ctx.rigor,
@@ -376,6 +390,8 @@ export async function startRecordingProxy(
 				res.end(upstreamText);
 				return;
 			}
+
+			const upstreamText = await response.text();
 
 			let answers: Record<string, V2SystemOneAnswer> = {};
 			let effectiveCostUsd: number | null = null;

@@ -6,14 +6,15 @@ import process from "node:process";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { resolveMonochangeCli } from "./cli.ts";
 import { startRecordingProxy } from "./decision-v2-proxy.ts";
 import {
+	renderHoldoutCaptureReport,
 	renderHoldoutReport,
 	renderRecordOrMockReport,
 	renderSweepReport,
 } from "./decision-v2-report.ts";
 import {
+	computeRecordingContentSha256,
 	executeV2HoldoutEvaluation,
 	executeV2RecordOrMock,
 	executeV2Replay,
@@ -54,19 +55,8 @@ function makeTempDir(prefix: string): string {
 	return dir;
 }
 
-function detectCliAvailable(): boolean {
-	if (process.env["MONOCHANGE_RUN_EVAL_TESTS"] === "1") {
-		return true;
-	}
-	try {
-		const cliPath = resolveMonochangeCli();
-		return existsSync(cliPath);
-	} catch {
-		return false;
-	}
-}
-
-const hasCliBinary = detectCliAvailable();
+/** Strict test gating: CLI-backed eval tests run ONLY when MONOCHANGE_RUN_EVAL_TESTS=1. */
+const runCliEvalTests = process.env["MONOCHANGE_RUN_EVAL_TESTS"] === "1";
 
 afterEach(() => {
 	while (tempDirs.length > 0) {
@@ -286,7 +276,7 @@ describe("decision-v2 unit guardrails (no CLI binary required)", () => {
 		expect(scoredMissing.error).toMatch(/desktop/);
 	});
 
-	it("buckets the security job only under its effective rigor (strict) without leaking into lenient/balanced/pedantic (N1)", () => {
+	it("counts a security FN in a balanced-workspace row under effective strict and fails the hard bar without dropping cells", () => {
 		const { scenarios } = loadV2Scenarios({ split: "tune", verifyFreeze: false });
 		const scenario = scenarios.find((s) => s.id === "v2-26-rustfmt-config");
 		expect(scenario).toBeDefined();
@@ -302,8 +292,10 @@ describe("decision-v2 unit guardrails (no CLI binary required)", () => {
 		}
 
 		const makeRunForRigor = (rigor: RigorLevel) => {
-			// Make security fail (run: false) even though security is must-run on unowned paths
-			const report = makeFakeCiReport(scenario.changedFiles, (job) => job !== "security");
+			// Fail security ONLY in the balanced-workspace row while strict/pedantic/lenient pass
+			const report = makeFakeCiReport(scenario.changedFiles, (job) =>
+				rigor === "balanced" && job === "security" ? false : true,
+			);
 			return scoreV2CliRun({
 				scenario,
 				model: "gpt-6-luna-decision",
@@ -340,12 +332,12 @@ describe("decision-v2 unit guardrails (no CLI binary required)", () => {
 
 		const m = summary.perModel["gpt-6-luna-decision"];
 		expect(m).toBeDefined();
-		// Security missed in all 4 runs, but because security has effectiveRigor === "strict",
-		// it must count ONLY in strict (1 FN), never in lenient/balanced/pedantic (0 FN)!
+		// Security FN in balanced-workspace row must NOT be dropped: it counts under effective strict and fails the hard bar!
 		expect(m?.byRigor.lenient.gateFn).toBe(0);
 		expect(m?.byRigor.balanced.gateFn).toBe(0);
 		expect(m?.byRigor.strict.gateFn).toBe(1);
 		expect(m?.byRigor.pedantic.gateFn).toBe(0);
+		expect(summary.hardBarPassed).toBe(false);
 	});
 
 	it("rejects candidate vectors with zeroFnOnTuneHardRigors=false or missing provenance (B2 & B3)", () => {
@@ -536,7 +528,44 @@ describe("decision-v2 unit guardrails (no CLI binary required)", () => {
 			await upstream503.close();
 		}
 
-		// 4. Refuse HTTP 302 redirects (redirect: "error")
+		// 4. Truncated-body 4xx still stops immediately with a stopReason (never downgraded to 502 with null stopReason)
+		const truncated4xxUpstream = await startFakeUpstream((_req, _body, res) => {
+			res.writeHead(418, {
+				"content-type": "application/json",
+				"content-length": "120",
+			});
+			res.write('{"partial":', () => {
+				res.socket?.destroy();
+			});
+		});
+		try {
+			const proxy = await startRecordingProxy({
+				upstreamUrl: truncated4xxUpstream.url,
+				maxRequests: 5,
+				maxCostUsd: 0.1,
+				dedupe: false,
+			});
+			try {
+				proxy.setActiveContext({
+					scenarioId: "v2-08-desktop-menus-and-icon",
+					rigor: "balanced",
+					model: "gpt-6-luna-decision",
+				});
+				const resp = await fetch(proxy.url, {
+					method: "POST",
+					headers: { "content-type": "application/json" },
+					body: JSON.stringify({ model: "gpt-6-luna-decision", state: "s", questions: {} }),
+				});
+				expect(resp.status).toBe(418);
+				expect(proxy.getStopReason()).toContain("418");
+			} finally {
+				await proxy.close();
+			}
+		} finally {
+			await truncated4xxUpstream.close();
+		}
+
+		// 5. Refuse HTTP 302 redirects (redirect: "error")
 		const redirectUpstream = await startFakeUpstream((_req, _body, res) => {
 			res.statusCode = 302;
 			res.setHeader("location", "https://example.invalid/steal-auth");
@@ -570,18 +599,17 @@ describe("decision-v2 unit guardrails (no CLI binary required)", () => {
 	});
 });
 
-describe.skipIf(!hasCliBinary)("decision-v2 CLI-integrated harness", () => {
+describe.skipIf(!runCliEvalTests)("decision-v2 CLI-integrated harness", () => {
 	const TUNE_SUBSET = [
 		"v2-08-desktop-menus-and-icon",
 		"v2-10-web-bundled-i18n-locale",
-		"v2-12-ui-theme-module",
 		"v2-22-cli-tui-feature-manifest",
 		"v2-38-release-workflow-with-docs",
 	] as const;
 
-	const HOLDOUT_SUBSET = ["v2-06-apple-plist-and-assets", "v2-36-rust-toolchain-bump"] as const;
+	const HOLDOUT_SUBSET = ["v2-19-web-unit-test", "v2-36-rust-toolchain-bump"] as const;
 
-	it("runs mock preflight, Rule 1 verification, sweep, holdout pass/fail, and enforces all B1/B2/B3/S1 guards", async () => {
+	it("runs mock preflight, Rule 1 verification, sweep, blind holdout capture, vector re-derivation, and all guardrails", async () => {
 		const outDir = makeTempDir("mc-v2-e2e-");
 		const tuneRecPath = join(outDir, "tune-mock.recording.json");
 		const vectorPath = join(outDir, "candidate-vector.json");
@@ -597,11 +625,32 @@ describe.skipIf(!hasCliBinary)("decision-v2 CLI-integrated harness", () => {
 
 		expect(tuneMock.exitCode).toBe(0);
 		expect(tuneMock.recording.split).toBe("tune");
+		expect(tuneMock.summary).not.toBeNull();
+		if (!tuneMock.summary) {
+			return;
+		}
 		expect(tuneMock.summary.scenarioCount).toBe(TUNE_SUBSET.length);
 		expect(tuneMock.recording.partial).toBe(false);
 		expect(tuneMock.jsonlJournalPath).not.toBeNull();
 		if (tuneMock.jsonlJournalPath) {
 			expect(existsSync(tuneMock.jsonlJournalPath)).toBe(true);
+		}
+
+		// Reusing an existing journal path when preflight fails must NOT truncate prior entries
+		const priorJournalText = tuneMock.jsonlJournalPath
+			? readFileSync(tuneMock.jsonlJournalPath, "utf8")
+			: "";
+		await expect(
+			executeV2RecordOrMock({
+				mode: "mock",
+				split: "tune",
+				scenarioIds: TUNE_SUBSET,
+				recordingOutputPath: tuneRecPath,
+				cliPath: join(outDir, "nonexistent-cli"),
+			}),
+		).rejects.toThrow();
+		if (tuneMock.jsonlJournalPath) {
+			expect(readFileSync(tuneMock.jsonlJournalPath, "utf8")).toBe(priorJournalText);
 		}
 
 		// Rule 1 scenario must verify unconditional + triggers + run-all=true
@@ -660,7 +709,7 @@ describe.skipIf(!hasCliBinary)("decision-v2 CLI-integrated harness", () => {
 		expect(sweepReport).toContain("Frozen candidate threshold vector");
 		expect(sweepReport).toContain("Rigor: `lenient`");
 
-		// Record holdout mock subset
+		// Record holdout mock subset -> MUST be blind (summary === null, report has no FN/FP)
 		const holdoutMock = await executeV2RecordOrMock({
 			mode: "mock",
 			split: "holdout",
@@ -669,8 +718,15 @@ describe.skipIf(!hasCliBinary)("decision-v2 CLI-integrated harness", () => {
 			concurrency: 4,
 		});
 		expect(holdoutMock.exitCode).toBe(0);
+		expect(holdoutMock.summary).toBeNull();
+		const holdoutCaptureReport = renderHoldoutCaptureReport({
+			recording: holdoutMock.recording,
+			captureSummary: holdoutMock.captureSummary,
+		});
+		expect(holdoutCaptureReport).toContain("Completeness Only");
+		expect(holdoutCaptureReport).not.toMatch(/Gate FN|Gate FP|Gate misses/);
 
-		// B3: --sweep and --replay refuse holdout recordings
+		// --sweep and --replay refuse holdout recordings
 		await expect(
 			executeV2Sweep({ recording: holdoutMock.recording, scenarioIds: HOLDOUT_SUBSET }),
 		).rejects.toThrow(/restricted to the "tune" split/i);
@@ -683,33 +739,72 @@ describe.skipIf(!hasCliBinary)("decision-v2 CLI-integrated harness", () => {
 			}),
 		).rejects.toThrow(/--replay cannot read "holdout"/i);
 
-		// Holdout evaluation refuses tune recordings
+		// Holdout evaluation refuses tune recordings as holdout input
 		await expect(
 			executeV2HoldoutEvaluation({
 				recording: tuneMock.recording,
+				tuneRecording: loadedTune,
 				candidateVector: sweep.candidateVector,
 				allowMock: true,
 				scenarioIds: TUNE_SUBSET,
+				tuneScenarioIds: TUNE_SUBSET,
 			}),
 		).rejects.toThrow(/requires a "holdout" recording/i);
 
-		// B3: Mock vector refused without allowMock (--mock)
+		// Mock vector refused without allowMock (--mock)
 		await expect(
 			executeV2HoldoutEvaluation({
 				recording: holdoutMock.recording,
 				recordingPath: holdoutRecPath,
+				tuneRecording: loadedTune,
 				candidateVector: sweep.candidateVector,
 				scenarioIds: HOLDOUT_SUBSET,
+				tuneScenarioIds: TUNE_SUBSET,
 			}),
 		).rejects.toThrow(/without --mock/i);
+
+		// Fabricated digest in candidate vector -> refused
+		const fabricatedDigestVec: V2FrozenCandidateVector = {
+			...structuredClone(sweep.candidateVector),
+			tuneRecordingSha256: "f".repeat(64),
+		};
+		await expect(
+			executeV2HoldoutEvaluation({
+				recording: holdoutMock.recording,
+				tuneRecording: loadedTune,
+				candidateVector: fabricatedDigestVec,
+				allowMock: true,
+				scenarioIds: HOLDOUT_SUBSET,
+				tuneScenarioIds: TUNE_SUBSET,
+			}),
+		).rejects.toThrow(/Tune recording SHA-256 mismatch/i);
+
+		// Vector whose thresholds do not match re-derived sweep -> refused
+		const alteredVec: V2FrozenCandidateVector = {
+			...structuredClone(sweep.candidateVector),
+			thresholds: { lenient: 0.7, balanced: 0.5, strict: 0.3, pedantic: 0.05 },
+		};
+		await expect(
+			executeV2HoldoutEvaluation({
+				recording: holdoutMock.recording,
+				tuneRecording: loadedTune,
+				candidateVector: alteredVec,
+				allowMock: true,
+				scenarioIds: HOLDOUT_SUBSET,
+				tuneScenarioIds: TUNE_SUBSET,
+				concurrency: 4,
+			}),
+		).rejects.toThrow(/does not match vector re-derived from tune recording/i);
 
 		// Clean holdout passes with allowMock: true and writes one-time marker
 		const holdoutPass = await executeV2HoldoutEvaluation({
 			recording: holdoutMock.recording,
 			recordingPath: holdoutRecPath,
+			tuneRecording: loadedTune,
 			candidateVector: sweep.candidateVector,
 			allowMock: true,
 			scenarioIds: HOLDOUT_SUBSET,
+			tuneScenarioIds: TUNE_SUBSET,
 			concurrency: 4,
 		});
 		expect(holdoutPass.exitCode).toBe(0);
@@ -717,25 +812,29 @@ describe.skipIf(!hasCliBinary)("decision-v2 CLI-integrated harness", () => {
 		const markerPath = holdoutMarkerPathFor(holdoutRecPath);
 		expect(existsSync(markerPath)).toBe(true);
 
-		// B3: Second evaluation without forceReevaluate is refused
+		// Second evaluation without forceReevaluate is refused
 		await expect(
 			executeV2HoldoutEvaluation({
 				recording: holdoutMock.recording,
 				recordingPath: holdoutRecPath,
+				tuneRecording: loadedTune,
 				candidateVector: sweep.candidateVector,
 				allowMock: true,
 				scenarioIds: HOLDOUT_SUBSET,
+				tuneScenarioIds: TUNE_SUBSET,
 			}),
 		).rejects.toThrow(/already evaluated/i);
 
-		// B3: Forced re-evaluation succeeds and stamps report
+		// Forced re-evaluation succeeds and stamps report
 		const forcedReeval = await executeV2HoldoutEvaluation({
 			recording: holdoutMock.recording,
 			recordingPath: holdoutRecPath,
+			tuneRecording: loadedTune,
 			candidateVector: sweep.candidateVector,
 			allowMock: true,
 			forceReevaluate: true,
 			scenarioIds: HOLDOUT_SUBSET,
+			tuneScenarioIds: TUNE_SUBSET,
 			concurrency: 4,
 		});
 		expect(forcedReeval.summary.reevaluation?.forced).toBe(true);
@@ -752,24 +851,50 @@ describe.skipIf(!hasCliBinary)("decision-v2 CLI-integrated harness", () => {
 		const targetHoldout = poisonedHoldout.entries.find(
 			(entry) =>
 				entry.model === "gpt-6-luna-decision" &&
-				entry.scenarioId === "v2-06-apple-plist-and-assets" &&
+				entry.scenarioId === "v2-19-web-unit-test" &&
 				entry.rigor === "balanced",
 		);
 		expect(targetHoldout).toBeDefined();
 		if (targetHoldout) {
-			targetHoldout.answers["ios"] = { type: "noul", noul: 0.01 };
+			targetHoldout.answers["web"] = { type: "noul", noul: 0.01 };
 		}
 		const holdoutFail = await executeV2HoldoutEvaluation({
 			recording: poisonedHoldout,
+			tuneRecording: loadedTune,
 			candidateVector: sweep.candidateVector,
 			allowMock: true,
 			scenarioIds: HOLDOUT_SUBSET,
+			tuneScenarioIds: TUNE_SUBSET,
 			concurrency: 4,
 		});
 		expect(holdoutFail.exitCode).toBe(1);
 		expect(holdoutFail.summary.hardBarPassed).toBe(false);
 
-		// B1: Injected 503 entry is refused by sweep & holdout evaluation
+		// Foreign scenario entry appended to tune recording -> refused
+		const withForeign: V2RecordingFile = structuredClone(loadedTune);
+		if (holdoutMock.recording.entries[0]) {
+			withForeign.entries.push(structuredClone(holdoutMock.recording.entries[0]));
+		}
+		await expect(
+			executeV2Sweep({ recording: withForeign, scenarioIds: TUNE_SUBSET }),
+		).rejects.toThrow(/foreign scenario/i);
+
+		// Duplicate entry in tune recording -> refused
+		const withDup: V2RecordingFile = structuredClone(loadedTune);
+		if (withDup.entries[0]) {
+			withDup.entries.push(structuredClone(withDup.entries[0]));
+		}
+		await expect(executeV2Sweep({ recording: withDup, scenarioIds: TUNE_SUBSET })).rejects.toThrow(
+			/duplicate entry/i,
+		);
+
+		// Invalid recording mode "bogus" -> refused
+		const bogusModePath = join(outDir, "bogus-mode.recording.json");
+		const bogusRec = { ...structuredClone(loadedTune), mode: "bogus" };
+		writeFileSync(bogusModePath, JSON.stringify(bogusRec), "utf8");
+		expect(() => loadRecordingFile(bogusModePath)).toThrow(/invalid mode/i);
+
+		// B1: Injected 503 entry is refused by sweep
 		const with503: V2RecordingFile = structuredClone(loadedTune);
 		if (with503.entries[0]) {
 			with503.entries[0].httpStatus = 503;
@@ -778,7 +903,8 @@ describe.skipIf(!hasCliBinary)("decision-v2 CLI-integrated harness", () => {
 			/non-2xx HTTP 503/i,
 		);
 
-		// B2: Tune recording with planted must-run noul = 0.01 fails sweep & writes NO vector file
+		// B2: Tune recording with planted must-run noul = 0.01 fails sweep & writes NO vector file,
+		// AND passing its real digest to --evaluate-holdout is also refused when re-deriving sweep!
 		const unfixableTune: V2RecordingFile = structuredClone(loadedTune);
 		const targetTune = unfixableTune.entries.find(
 			(entry) =>
@@ -800,6 +926,22 @@ describe.skipIf(!hasCliBinary)("decision-v2 CLI-integrated harness", () => {
 			}),
 		).rejects.toThrow(/no 0-FN threshold exists/i);
 		expect(existsSync(refusedVectorPath)).toBe(false);
+
+		const failedDigestVec: V2FrozenCandidateVector = {
+			...structuredClone(sweep.candidateVector),
+			tuneRecordingSha256: computeRecordingContentSha256(unfixableTune),
+		};
+		await expect(
+			executeV2HoldoutEvaluation({
+				recording: holdoutMock.recording,
+				tuneRecording: unfixableTune,
+				candidateVector: failedDigestVec,
+				allowMock: true,
+				scenarioIds: HOLDOUT_SUBSET,
+				tuneScenarioIds: TUNE_SUBSET,
+				concurrency: 4,
+			}),
+		).rejects.toThrow(/no 0-FN threshold exists/i);
 
 		// S1: Tampered requestBody fails replay integrity check
 		const tamperedBody: V2RecordingFile = structuredClone(loadedTune);
@@ -825,7 +967,7 @@ describe.skipIf(!hasCliBinary)("decision-v2 CLI-integrated harness", () => {
 				scenarioIds: TUNE_SUBSET,
 			}),
 		).rejects.toThrow(/CLI binary SHA-256 mismatch/i);
-	}, 120_000);
+	}, 240_000);
 
 	it("refuses to run if a scenario file OR a fixture file differs from split.json", async () => {
 		const tamperedScenarios = makeTempDir("mc-v2-tampered-scen-");

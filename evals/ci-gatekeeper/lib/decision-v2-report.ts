@@ -1,5 +1,6 @@
 import { redactSecret, sanitizeLocalPaths } from "./cli.ts";
 import type {
+	V2CaptureSummary,
 	V2EvalSummary,
 	V2FrozenCandidateVector,
 	V2RecordingFile,
@@ -121,6 +122,38 @@ function renderEvalTables(summary: V2EvalSummary): string[] {
 	}
 
 	return lines;
+}
+
+export function renderHoldoutCaptureReport(options: {
+	recording: V2RecordingFile;
+	captureSummary: V2CaptureSummary;
+	secretToRedact?: string;
+}): string {
+	const { recording, captureSummary } = options;
+	const lines: string[] = [
+		`# Decision-v2 Holdout ${recording.mode === "mock" ? "Mock " : ""}Capture Report (Completeness Only)`,
+		"",
+		"> **Blind holdout capture:** Labels, false negatives, and false positives are intentionally omitted during capture. Run `--evaluate-holdout` with a frozen candidate vector and its `--tune-recording` to score the held-out split.",
+		"",
+		`- **Mode:** \`${recording.mode}\``,
+		`- **Split:** \`${recording.split}\` (${String(captureSummary.scenarioCount)} scenarios)`,
+		`- **Split seed:** \`${recording.splitSeed}\``,
+		`- **Manifest SHA-256:** \`${recording.manifestSha256}\``,
+		`- **Models:** ${recording.models.map((m) => `\`${m}\``).join(", ")}`,
+		`- **CLI:** \`${recording.cliVersion}\` (sha256 \`${recording.cliSha256.slice(0, 12)}\`, git \`${recording.gitSha.slice(0, 12)}\`)`,
+		`- **Entries captured:** ${String(captureSummary.recordedEntries)} / ${String(captureSummary.expectedEntries)}`,
+		`- **CLI reliability:** ${String(captureSummary.okRuns)} ok, ${String(captureSummary.failedRuns)} failed, ${String(captureSummary.non2xxCount)} non-2xx upstream response(s)`,
+		`- **Upstream calls:** ${String(captureSummary.upstreamRequestCount)} (effective cost: $${captureSummary.totalEffectiveCostUsd.toFixed(6)})`,
+		`- **Overall latency:** p50=${fmtMs(captureSummary.overallLatency.p50Ms)}, p95=${fmtMs(captureSummary.overallLatency.p95Ms)} (n=${String(captureSummary.overallLatency.samples)})`,
+	];
+
+	if (captureSummary.partial) {
+		lines.push(`- **Status:** PARTIAL (${captureSummary.partialReason ?? "stopped early"})`);
+	} else {
+		lines.push("- **Status:** COMPLETE");
+	}
+
+	return sanitizeReport(lines.join("\n"), options.secretToRedact);
 }
 
 export function renderRecordOrMockReport(options: {

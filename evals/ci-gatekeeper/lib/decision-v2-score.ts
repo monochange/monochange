@@ -7,6 +7,7 @@ import {
 	V2_HARD_GATED_RIGORS,
 	V2_SWEEP_GRID_BPS,
 	V2_SWEEP_STEP_BPS,
+	type V2CaptureSummary,
 	type V2EvalSummary,
 	type V2FrozenCandidateVector,
 	type V2JobEvalOutcome,
@@ -279,6 +280,37 @@ function emptyRigorMetrics(rigor: RigorLevel): V2RigorMetrics {
 	};
 }
 
+export function summarizeV2Capture(options: {
+	recording: V2RecordingFile;
+	scenarioCount: number;
+	runs: readonly V2ScoredRunRecord[];
+}): V2CaptureSummary {
+	const { recording, scenarioCount, runs } = options;
+	const okRuns = runs.filter((run) => run.ok).length;
+	const failedRuns = runs.length - okRuns;
+	const non2xxCount = recording.entries.filter(
+		(entry) => entry.httpStatus < 200 || entry.httpStatus >= 300,
+	).length;
+
+	return {
+		split: recording.split,
+		mode: recording.mode,
+		scenarioCount,
+		models: [...recording.models],
+		rigors: [...recording.rigors],
+		expectedEntries: scenarioCount * recording.models.length * recording.rigors.length,
+		recordedEntries: recording.entries.length,
+		okRuns,
+		failedRuns,
+		non2xxCount,
+		upstreamRequestCount: recording.upstreamRequestCount,
+		totalEffectiveCostUsd: recording.totalEffectiveCostUsd,
+		overallLatency: summarizeLatency(recording.entries),
+		partial: recording.partial,
+		partialReason: recording.partialReason,
+	};
+}
+
 export function summarizeV2Eval(options: {
 	split: V2RecordingFile["split"];
 	scenarioCount: number;
@@ -310,11 +342,9 @@ export function summarizeV2Eval(options: {
 
 			for (const job of V2_JOB_IDS) {
 				const outcome = run.jobs[job];
-				// Group observations by each job's effective rigor (e.g. `security` counts once under `strict`,
-				// never under `lenient`, `balanced`, or `pedantic`).
-				if (outcome.effectiveRigor !== run.rigor) {
-					continue;
-				}
+				// Bucket every observation by its effective rigor without dropping observations
+				// (e.g. `security` evaluated in balanced/strict/pedantic/lenient workspace runs
+				// always counts toward `strict` and the hard bar).
 				const bucket = byRigor[outcome.effectiveRigor];
 
 				if (outcome.expected === "must-run") {

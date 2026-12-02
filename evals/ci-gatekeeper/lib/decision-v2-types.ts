@@ -189,6 +189,24 @@ export interface V2ReevaluationStamp {
 	reevaluationCount: number;
 }
 
+export interface V2CaptureSummary {
+	split: V2SplitName;
+	mode: "record" | "mock";
+	scenarioCount: number;
+	models: string[];
+	rigors: RigorLevel[];
+	expectedEntries: number;
+	recordedEntries: number;
+	okRuns: number;
+	failedRuns: number;
+	non2xxCount: number;
+	upstreamRequestCount: number;
+	totalEffectiveCostUsd: number;
+	overallLatency: V2LatencySummary;
+	partial: boolean;
+	partialReason: string | null;
+}
+
 export interface V2EvalSummary {
 	split: V2SplitName;
 	scenarioCount: number;

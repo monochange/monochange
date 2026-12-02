@@ -81,9 +81,11 @@ cd /tmp && monosecret run -f ~/monosecret.toml -P default --reason "ci gatekeepe
 
 ## Decision-model v2 tuning harness (40-scenario tune/holdout protocol)
 
-`run-decision-v2.ts` drives the built `monochange ci decide --provider opencode-go-decision` binary directly against the frozen 40-scenario v2 suite (`scenarios-decision-v2/`, stratified 50/50 in `split.json` across 8 strata into 20 `tune` and 20 `holdout` scenarios, with paired scenario groups kept in the same split) and the polyglot `fixtures/workspace-v2/` workspace (`lint`, `unit`, `ios`, `android`, `desktop`, `docs-site`, `cli-telemetry`, `web`, `security`). Every command verifies all 40 scenario SHA-256 hashes, all 74 fixture file SHA-256 hashes under `fixtures/workspace-v2/`, and `manifestSha256` against `split.json` before running. Recordings, incremental `.jsonl` journals, and `.evaluated.json` markers are never committed (write them under `/tmp` or git-ignored paths).
+`run-decision-v2.ts` drives the built `monochange ci decide --provider opencode-go-decision` binary directly against the frozen 40-scenario v2 suite (`scenarios-decision-v2/`, stratified 50/50 in `split.json` across 8 strata into 20 `tune` and 20 `holdout` scenarios, with paired scenario groups kept in the same split) and the polyglot `fixtures/workspace-v2/` workspace (`lint`, `unit`, `ios`, `android`, `desktop`, `docs-site`, `cli-telemetry`, `web`, `security`). Every command verifies all 40 scenario SHA-256 hashes, all 76 fixture file SHA-256 hashes under `fixtures/workspace-v2/`, and `manifestSha256` against `split.json` before running. Recordings, incremental `.jsonl` journals, and `.evaluated.json` markers are never committed (write them under `/tmp` or git-ignored paths).
 
-Caps default to `--max-requests 120` and `--max-cost-usd 0.10` (checked before every upstream request), stopping immediately with no retry on any HTTP `4xx` response (`400`–`499`) and stopping after 3 consecutive `5xx` responses (`500`–`599`), while appending each completed entry to `<recording-output>.jsonl`. Replay verifies exact request-body SHA-256, canonical request equality, and CLI binary SHA-256. `--sweep` and `--replay` refuse `holdout` recordings; `--evaluate-holdout` covers both models (`gpt-6-luna-decision` and `gemini-decision-1`) in a single one-shot invocation, refuses mock vectors/recordings unless `--mock` is passed, writes a one-time `<recording>.evaluated.json` marker beside the holdout recording (refusing re-evaluation unless `--force-reevaluate` is passed, which stamps the report as a forced re-evaluation), and checks the hard bar (**0 gate FN** at `balanced`, `strict`, and `pedantic`, names-only, for both models).
+Run offline commands inside `devenv shell` so `cargo` uses the repo's pinned toolchain without triggering rustup downloads (the harness also sets `RUSTUP_AUTO_INSTALL=0`, `CARGO_NET_OFFLINE=true`, and `RUSTUP_TOOLCHAIN` when `cargo` is a rustup shim, and runs an offline `cargo metadata` preflight on the fixture).
+
+Caps default to `--max-requests 120` and `--max-cost-usd 0.10` (checked before every upstream request), stopping immediately with no retry on any HTTP `4xx` response (`400`–`499`, checked before reading the response body) and stopping after 3 consecutive `5xx` responses (`500`–`599`), while appending each completed entry to `<recording-output>.jsonl` (opened only after preflight, without truncating prior attempts). Replay verifies exact request-body SHA-256, canonical request equality, strict recording `mode` (`record` or `mock`), no foreign or duplicate cells, and CLI binary SHA-256. Holdout capture (`--mock` or `--record` with `--split holdout`) is blind and reports only completeness and reliability (never FN/FP or labels). `--sweep` and `--replay` refuse `holdout` recordings; `--evaluate-holdout` requires `--tune-recording <path>` alongside `--thresholds <vector>`, re-hashes the tune recording and re-derives the candidate vector via sweep to verify an exact match, covers both models (`gpt-6-luna-decision` and `gemini-decision-1`) in a single one-shot invocation, refuses mock vectors/recordings unless `--mock` is passed, writes `<recording>.evaluated.json` beside the holdout recording (refusing repeat evaluation on that path unless `--force-reevaluate` is passed), and checks the hard bar (**0 gate FN** at `balanced`, `strict`, and `pedantic`, names-only, for both models).
 
 Run the offline harness tests with:
 
@@ -91,9 +93,9 @@ Run the offline harness tests with:
 devenv shell -- test:ci-eval-v2
 ```
 
-Build the CLI binary first (`devenv shell -- env CARGO_BUILD_JOBS=4 cargo build -p monochange`), then run the maintainer workflow in order using distinct, mode-labelled paths for mock vs live runs:
+Build the CLI binary first (`devenv shell -- env CARGO_BUILD_JOBS=4 cargo build -p monochange`), then run the maintainer workflow from the repository root in order using distinct, mode-labelled paths (live steps run inside subshells so your shell stays in the repository root):
 
-1. **Mock preflight** (offline, verifies CLI integration, planted-miss detection, sweep mechanics, and mock holdout evaluation):
+1. **Mock preflight** (offline, inside `devenv shell`; verifies CLI integration, planted-miss detection, sweep mechanics, blind holdout capture, and mock holdout evaluation):
 
 ```bash
 pnpm node evals/ci-gatekeeper/run-decision-v2.ts --mock --split tune \
@@ -106,19 +108,23 @@ pnpm node evals/ci-gatekeeper/run-decision-v2.ts --mock --split holdout \
   --recording-output /tmp/decision-v2-mock-holdout.recording.json \
   --output /tmp/decision-v2-mock-holdout.md
 pnpm node evals/ci-gatekeeper/run-decision-v2.ts --evaluate-holdout /tmp/decision-v2-mock-holdout.recording.json \
+  --tune-recording /tmp/decision-v2-mock-tune.recording.json \
   --thresholds /tmp/decision-v2-mock-vector.json \
   --mock \
   --output /tmp/decision-v2-mock-holdout-eval.md
 ```
 
-2. **Record tune** (live, from `/tmp` **outside `devenv shell`**):
+2. **Record tune** (live, run from a subshell in `/tmp` **outside `devenv shell`** so `monosecret` passes `OPENCODE_GO_API_KEY` without changing your working directory):
 
 ```bash
-cd /tmp && monosecret run -f ~/monosecret.toml -P default --reason "ci decision v2 record tune" --include OPENCODE_GO_API_KEY -- \
-  pnpm node <repo>/evals/ci-gatekeeper/run-decision-v2.ts --record --split tune \
-  --api-key-env OPENCODE_GO_API_KEY \
-  --recording-output /tmp/decision-v2-live-tune.recording.json \
-  --output /tmp/decision-v2-live-tune-record.md
+(
+  REPO_ROOT="$(pwd)"
+  cd /tmp && monosecret run -f ~/monosecret.toml -P default --reason "ci decision v2 record tune" --include OPENCODE_GO_API_KEY -- \
+    pnpm node "$REPO_ROOT/evals/ci-gatekeeper/run-decision-v2.ts" --record --split tune \
+    --api-key-env OPENCODE_GO_API_KEY \
+    --recording-output /tmp/decision-v2-live-tune.recording.json \
+    --output /tmp/decision-v2-live-tune-record.md
+)
 ```
 
 3. **Sweep** (offline, tune recording only, outputs frozen live candidate vector JSON):
@@ -129,20 +135,31 @@ pnpm node evals/ci-gatekeeper/run-decision-v2.ts --sweep /tmp/decision-v2-live-t
   --output /tmp/decision-v2-live-sweep.md
 ```
 
-4. **Record holdout** (live, separate recording file, from `/tmp` **outside `devenv shell`**):
+4. **Record holdout** (live, blind completeness-only capture in a separate recording file, from a subshell in `/tmp` **outside `devenv shell`**):
 
 ```bash
-cd /tmp && monosecret run -f ~/monosecret.toml -P default --reason "ci decision v2 record holdout" --include OPENCODE_GO_API_KEY -- \
-  pnpm node <repo>/evals/ci-gatekeeper/run-decision-v2.ts --record --split holdout \
-  --api-key-env OPENCODE_GO_API_KEY \
-  --recording-output /tmp/decision-v2-live-holdout.recording.json \
-  --output /tmp/decision-v2-live-holdout-record.md
+(
+  REPO_ROOT="$(pwd)"
+  cd /tmp && monosecret run -f ~/monosecret.toml -P default --reason "ci decision v2 record holdout" --include OPENCODE_GO_API_KEY -- \
+    pnpm node "$REPO_ROOT/evals/ci-gatekeeper/run-decision-v2.ts" --record --split holdout \
+    --api-key-env OPENCODE_GO_API_KEY \
+    --recording-output /tmp/decision-v2-live-holdout.recording.json \
+    --output /tmp/decision-v2-live-holdout-record.md
+)
 ```
 
-5. **Evaluate holdout** (offline, one-shot check across both models against the frozen live candidate vector):
+5. **Evaluate holdout** (offline, one-shot check across both models, re-verifying the candidate vector against `--tune-recording`):
 
 ```bash
 pnpm node evals/ci-gatekeeper/run-decision-v2.ts --evaluate-holdout /tmp/decision-v2-live-holdout.recording.json \
+  --tune-recording /tmp/decision-v2-live-tune.recording.json \
   --thresholds /tmp/decision-v2-live-candidate-vector.json \
   --output /tmp/decision-v2-live-holdout-eval.md
 ```
+
+### Trust boundary
+
+This harness is an offline maintainer evaluation tool for selecting four threshold numbers, not an adversarial security boundary.
+
+- **What the guards prevent (accidental misuse):** picking the wrong split or stale vector, mixing `mock` and `record` artifacts, evaluating an unverified or mismatched vector against a tune recording, peeking at holdout FN/FP during capture, accidentally re-evaluating the same holdout recording path twice, ingesting partial/non-2xx/foreign/duplicate cells, mutating frozen scenario or fixture files, or triggering unintended rustup toolchain downloads.
+- **What relies on the trusted maintainer:** deleting or hand-editing local `.evaluated.json` marker files, copying a holdout recording to a new filename to bypass a path-based marker, running two holdout evaluations concurrently on the same file, or performing coordinated manual edits to both a recording's `mode` field and its paired vector's `sourceMode`.
