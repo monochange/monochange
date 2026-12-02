@@ -695,25 +695,36 @@ async fn database_failure_cannot_be_reported_as_an_empty_workspace() {
 		.await
 		.unwrap();
 	let owner = context(missing_table, Some(cookie));
+	let missing_err = owner
+		.with(|| ScopedFuture::new(list_repos()))
+		.await
+		.unwrap_err()
+		.to_string();
 	assert!(
-		owner
-			.with(|| ScopedFuture::new(list_repos()))
-			.await
-			.unwrap_err()
-			.to_string()
-			.contains("DB:")
+		missing_err.contains("Repository storage is temporarily unavailable."),
+		"unexpected missing-table error: {missing_err}"
 	);
+	assert!(
+		!missing_err.contains("DB:") && !missing_err.contains("no such table"),
+		"raw SQLx error leaked: {missing_err}"
+	);
+
 	let closed_pool = state().await;
 	let cookie = session(&closed_pool, 1);
 	closed_pool.db.close().await;
 
 	let owner = context(closed_pool, Some(cookie));
+	let closed_err = owner
+		.with(|| ScopedFuture::new(list_repos()))
+		.await
+		.unwrap_err()
+		.to_string();
 	assert!(
-		owner
-			.with(|| ScopedFuture::new(list_repos()))
-			.await
-			.unwrap_err()
-			.to_string()
-			.contains("DB:")
+		closed_err.contains("storage is temporarily unavailable."),
+		"unexpected closed-pool error: {closed_err}"
+	);
+	assert!(
+		!closed_err.contains("DB:") && !closed_err.contains("closed pool"),
+		"raw SQLx error leaked: {closed_err}"
 	);
 }

@@ -1,0 +1,766 @@
+//! Unit tests for model key schema constraints, CRUD, and resolution order.
+
+#![allow(clippy::disallowed_methods)]
+
+use super::NewModelKey;
+use super::RepositoryModelLookup;
+use super::SetRepositoryLinkOutcome;
+use super::create_user_key;
+use super::delete_organization_key;
+use super::delete_user_key;
+use super::delete_user_key_link;
+use super::find_key_by_id;
+use super::find_repository_ownership;
+use super::get_organization_key;
+use super::list_user_key_links;
+use super::list_user_keys;
+use super::list_user_repository_links;
+use super::organizations_with_active_keys;
+use super::resolve_key_for_github_repository;
+use super::set_organization_key;
+use super::set_repository_link;
+use super::touch_last_used;
+
+async fn setup_db() -> crate::DbPool {
+	let pool = crate::create_pool("sqlite::memory:").await.unwrap();
+	crate::run_migrations(&pool).await.unwrap();
+	sqlx::query(
+		"INSERT INTO users (id, github_id, github_login, github_access_token)
+		 VALUES (1, 101, 'alice', 'tok'), (2, 202, 'bob', 'tok')",
+	)
+	.execute(&pool)
+	.await
+	.unwrap();
+	sqlx::query(
+		"INSERT INTO organizations (id, provider, github_id, github_login, account_type)
+		 VALUES (10, 'github', 5001, 'acme', 'Organization')",
+	)
+	.execute(&pool)
+	.await
+	.unwrap();
+	sqlx::query(
+		"INSERT INTO installations (
+			id, user_id, github_installation_id, github_account_id, github_account_login,
+			github_account_type, organization_id
+		 ) VALUES
+		    (1, 1, 1001, 101, 'alice', 'User', NULL),
+		    (2, 1, 1002, 5001, 'acme', 'Organization', 10)",
+	)
+	.execute(&pool)
+	.await
+	.unwrap();
+	sqlx::query(
+		"INSERT INTO repositories (id, installation_id, github_repo_id, github_full_name)
+		 VALUES
+		    (100, 1, 90001, 'alice/app'),
+		    (200, 2, 90002, 'acme/service')",
+	)
+	.execute(&pool)
+	.await
+	.unwrap();
+	pool
+}
+
+#[tokio::test]
+async fn check_constraints_enforce_xor_owner_valid_provider_and_base_url() {
+	let pool = setup_db().await;
+
+	// Neither user_id nor organization_id -> rejected.
+	assert!(
+		sqlx::query(
+			"INSERT INTO model_keys (user_id, organization_id, label, provider, base_url, model, sealed_api_key, key_hint)
+			 VALUES (NULL, NULL, 'bad', 'openrouter', NULL, 'm', 'v1:x', '1234')"
+		)
+		.execute(&pool)
+		.await
+		.is_err()
+	);
+
+	// Both user_id and organization_id -> rejected.
+	assert!(
+		sqlx::query(
+			"INSERT INTO model_keys (user_id, organization_id, label, provider, base_url, model, sealed_api_key, key_hint)
+			 VALUES (1, 10, 'bad', 'openrouter', NULL, 'm', 'v1:x', '1234')"
+		)
+		.execute(&pool)
+		.await
+		.is_err()
+	);
+
+	// Unknown provider -> rejected.
+	assert!(
+		sqlx::query(
+			"INSERT INTO model_keys (user_id, organization_id, label, provider, base_url, model, sealed_api_key, key_hint)
+			 VALUES (1, NULL, 'bad', 'claude', NULL, 'm', 'v1:x', '1234')"
+		)
+		.execute(&pool)
+		.await
+		.is_err()
+	);
+
+	// base_url set for non-openai-compatible provider -> rejected.
+	assert!(
+		sqlx::query(
+			"INSERT INTO model_keys (user_id, organization_id, label, provider, base_url, model, sealed_api_key, key_hint)
+			 VALUES (1, NULL, 'bad', 'openrouter', 'https://example.com', 'm', 'v1:x', '1234')"
+		)
+		.execute(&pool)
+		.await
+		.is_err()
+	);
+
+	// base_url missing for openai-compatible provider -> rejected.
+	assert!(
+		sqlx::query(
+			"INSERT INTO model_keys (user_id, organization_id, label, provider, base_url, model, sealed_api_key, key_hint)
+			 VALUES (1, NULL, 'bad', 'openai-compatible', NULL, 'm', 'v1:x', '1234')"
+		)
+		.execute(&pool)
+		.await
+		.is_err()
+	);
+
+	// Duplicate active org key -> rejected by unique index.
+	sqlx::query(
+		"INSERT INTO model_keys (user_id, organization_id, label, provider, base_url, model, sealed_api_key, key_hint)
+		 VALUES (NULL, 10, 'first', 'openrouter', NULL, 'm', 'v1:x', '1234')",
+	)
+	.execute(&pool)
+	.await
+	.unwrap();
+	assert!(
+		sqlx::query(
+			"INSERT INTO model_keys (user_id, organization_id, label, provider, base_url, model, sealed_api_key, key_hint)
+			 VALUES (NULL, 10, 'second', 'ollama', NULL, 'm', 'v1:y', '5678')"
+		)
+		.execute(&pool)
+		.await
+		.is_err()
+	);
+}
+
+#[tokio::test]
+async fn resolution_order_prefers_org_key_over_linked_user_key_and_falls_back_to_none() {
+	let pool = setup_db().await;
+
+	// Unknown repo -> NotInstalled.
+	assert_eq!(
+		resolve_key_for_github_repository(&pool, 999_999, 5001)
+			.await
+			.unwrap(),
+		RepositoryModelLookup::NotInstalled
+	);
+
+	// Installed repo with neither org key nor user link -> None.
+	assert_eq!(
+		resolve_key_for_github_repository(&pool, 90002, 5001)
+			.await
+			.unwrap(),
+		RepositoryModelLookup::Installed {
+			repository_id: 200,
+			key: None,
+		}
+	);
+
+	// Create and link a user key to the org repo -> resolves to user key.
+	let user_key = create_user_key(
+		&pool,
+		1,
+		&NewModelKey {
+			label: "Alice personal",
+			provider: "openrouter",
+			base_url: None,
+			model: "deepseek/deepseek-v4.1-flash",
+			sealed_api_key: "v1:sealed-user-key",
+			key_hint: "1111",
+		},
+	)
+	.await
+	.unwrap();
+	assert_eq!(
+		set_repository_link(&pool, 200, 2, Some(user_key.id))
+			.await
+			.unwrap(),
+		SetRepositoryLinkOutcome::Updated
+	);
+	assert_eq!(
+		resolve_key_for_github_repository(&pool, 90002, 5001)
+			.await
+			.unwrap(),
+		RepositoryModelLookup::Installed {
+			repository_id: 200,
+			key: Some(Box::new(user_key.clone())),
+		}
+	);
+
+	// Add an org key -> org key overrides the linked user key.
+	let org_key = set_organization_key(
+		&pool,
+		10,
+		&NewModelKey {
+			label: "Acme org",
+			provider: "opencode-go",
+			base_url: None,
+			model: "deepseek-v4.1-flash",
+			sealed_api_key: "v1:sealed-org-key",
+			key_hint: "9999",
+		},
+	)
+	.await
+	.unwrap();
+	assert_eq!(
+		resolve_key_for_github_repository(&pool, 90002, 5001)
+			.await
+			.unwrap(),
+		RepositoryModelLookup::Installed {
+			repository_id: 200,
+			key: Some(Box::new(org_key.clone())),
+		}
+	);
+
+	// Replacing org key keeps exactly one active org key.
+	let replaced_org_key = set_organization_key(
+		&pool,
+		10,
+		&NewModelKey {
+			label: "Acme org v2",
+			provider: "ollama",
+			base_url: None,
+			model: "deepseek-v3.1:671b-cloud",
+			sealed_api_key: "v1:sealed-org-key-2",
+			key_hint: "8888",
+		},
+	)
+	.await
+	.unwrap();
+	assert_eq!(
+		get_organization_key(&pool, 10).await.unwrap(),
+		Some(replaced_org_key.clone())
+	);
+	assert!(find_key_by_id(&pool, org_key.id).await.unwrap().is_none());
+
+	// Removing org key falls back to the linked user key.
+	assert!(delete_organization_key(&pool, 10).await.unwrap());
+	assert!(!delete_organization_key(&pool, 10).await.unwrap());
+	assert_eq!(
+		resolve_key_for_github_repository(&pool, 90002, 5001)
+			.await
+			.unwrap(),
+		RepositoryModelLookup::Installed {
+			repository_id: 200,
+			key: Some(Box::new(user_key.clone())),
+		}
+	);
+
+	// Clearing the link returns None.
+	assert_eq!(
+		set_repository_link(&pool, 200, 2, None).await.unwrap(),
+		SetRepositoryLinkOutcome::Updated
+	);
+	// Idempotent clear against the still-matching installation succeeds.
+	assert_eq!(
+		set_repository_link(&pool, 200, 2, None).await.unwrap(),
+		SetRepositoryLinkOutcome::Updated
+	);
+	assert_eq!(
+		resolve_key_for_github_repository(&pool, 90002, 5001)
+			.await
+			.unwrap(),
+		RepositoryModelLookup::Installed {
+			repository_id: 200,
+			key: None,
+		}
+	);
+}
+
+#[tokio::test]
+async fn crud_isolation_debug_redaction_and_last_used() {
+	let pool = setup_db().await;
+	let alice_key = create_user_key(
+		&pool,
+		1,
+		&NewModelKey {
+			label: "Alice key",
+			provider: "openai-compatible",
+			base_url: Some("https://api.example.com/v1"),
+			model: "deepseek-v4.1-flash",
+			sealed_api_key: "v1:super-secret-ciphertext",
+			key_hint: "abcd",
+		},
+	)
+	.await
+	.unwrap();
+
+	let debug_repr = format!("{alice_key:?}");
+	assert!(!debug_repr.contains("super-secret-ciphertext"));
+	assert!(debug_repr.contains("[redacted]"));
+	assert!(alice_key.last_used_at.is_none());
+
+	touch_last_used(&pool, alice_key.id).await.unwrap();
+	let refreshed = find_key_by_id(&pool, alice_key.id).await.unwrap().unwrap();
+	assert!(refreshed.last_used_at.is_some());
+
+	assert_eq!(list_user_keys(&pool, 1).await.unwrap().len(), 1);
+	assert!(list_user_keys(&pool, 2).await.unwrap().is_empty());
+
+	// Bob cannot delete Alice's key.
+	assert!(!delete_user_key(&pool, 2, alice_key.id).await.unwrap());
+	assert_eq!(list_user_keys(&pool, 1).await.unwrap().len(), 1);
+
+	assert_eq!(
+		set_repository_link(&pool, 100, 1, Some(alice_key.id))
+			.await
+			.unwrap(),
+		SetRepositoryLinkOutcome::Updated
+	);
+	assert_eq!(
+		list_user_repository_links(&pool, 1)
+			.await
+			.unwrap()
+			.get(&100),
+		Some(&alice_key.id)
+	);
+	assert!(
+		list_user_repository_links(&pool, 2)
+			.await
+			.unwrap()
+			.is_empty()
+	);
+
+	let ownership = find_repository_ownership(&pool, 100)
+		.await
+		.unwrap()
+		.unwrap();
+	assert_eq!(ownership.installer_user_id, 1);
+	assert_eq!(ownership.account_type, "User");
+	assert!(
+		find_repository_ownership(&pool, 9999)
+			.await
+			.unwrap()
+			.is_none()
+	);
+
+	assert!(
+		organizations_with_active_keys(&pool, &[])
+			.await
+			.unwrap()
+			.is_empty()
+	);
+	assert!(
+		organizations_with_active_keys(&pool, &[10])
+			.await
+			.unwrap()
+			.is_empty()
+	);
+	set_organization_key(
+		&pool,
+		10,
+		&NewModelKey {
+			label: "Org key",
+			provider: "openrouter",
+			base_url: None,
+			model: "deepseek/deepseek-v4.1-flash",
+			sealed_api_key: "v1:org-secret",
+			key_hint: "4321",
+		},
+	)
+	.await
+	.unwrap();
+	assert!(
+		organizations_with_active_keys(&pool, &[10])
+			.await
+			.unwrap()
+			.contains(&10)
+	);
+
+	// Alice deletes her key -> link cascades away.
+	assert!(delete_user_key(&pool, 1, alice_key.id).await.unwrap());
+	assert!(
+		list_user_repository_links(&pool, 1)
+			.await
+			.unwrap()
+			.is_empty()
+	);
+}
+
+#[tokio::test]
+async fn suspended_installation_resolves_as_not_installed_and_allows_key_owner_link_removal() {
+	let pool = setup_db().await;
+	let alice_key = create_user_key(
+		&pool,
+		1,
+		&NewModelKey {
+			label: "Alice personal",
+			provider: "openrouter",
+			base_url: None,
+			model: "deepseek/deepseek-v4.1-flash",
+			sealed_api_key: "v1:alice-secret",
+			key_hint: "1234",
+		},
+	)
+	.await
+	.unwrap();
+	assert_eq!(
+		set_repository_link(&pool, 100, 1, Some(alice_key.id))
+			.await
+			.unwrap(),
+		SetRepositoryLinkOutcome::Updated
+	);
+	assert_eq!(
+		set_repository_link(&pool, 200, 2, Some(alice_key.id))
+			.await
+			.unwrap(),
+		SetRepositoryLinkOutcome::Updated
+	);
+
+	// Suspend Alice's personal installation (id = 1, repo 100 / github_repo_id 90001).
+	sqlx::query("UPDATE installations SET target_type = 'suspended' WHERE id = 1")
+		.execute(&pool)
+		.await
+		.unwrap();
+
+	// Suspended installation resolves as NotInstalled for CI decide.
+	assert_eq!(
+		resolve_key_for_github_repository(&pool, 90001, 101)
+			.await
+			.unwrap(),
+		RepositoryModelLookup::NotInstalled
+	);
+
+	// Ownership lookup reports suspended = true.
+	let ownership = find_repository_ownership(&pool, 100)
+		.await
+		.unwrap()
+		.unwrap();
+	assert!(ownership.suspended);
+
+	// Account link listing still shows both the suspended repo and the org repo.
+	let alice_links = list_user_key_links(&pool, 1).await.unwrap();
+	assert_eq!(alice_links.len(), 2);
+	assert_eq!(alice_links[0].repository_full_name, "acme/service");
+	assert_eq!(alice_links[1].repository_full_name, "alice/app");
+
+	// Bob sees no links and cannot delete Alice's links.
+	assert!(list_user_key_links(&pool, 2).await.unwrap().is_empty());
+	assert!(!delete_user_key_link(&pool, 2, 100).await.unwrap());
+	assert!(!delete_user_key_link(&pool, 2, 200).await.unwrap());
+	assert!(!delete_user_key_link(&pool, 1, 99999).await.unwrap());
+
+	// Alice can remove her link on the suspended repo and on the org repo.
+	assert!(delete_user_key_link(&pool, 1, 100).await.unwrap());
+	assert!(delete_user_key_link(&pool, 1, 200).await.unwrap());
+	assert!(list_user_key_links(&pool, 1).await.unwrap().is_empty());
+	assert_eq!(
+		resolve_key_for_github_repository(&pool, 90002, 5001)
+			.await
+			.unwrap(),
+		RepositoryModelLookup::Installed {
+			repository_id: 200,
+			key: None,
+		}
+	);
+}
+
+#[tokio::test]
+async fn repository_installation_transfer_trigger_clears_link_only_when_installation_changes() {
+	let pool = setup_db().await;
+	let alice_key = create_user_key(
+		&pool,
+		1,
+		&NewModelKey {
+			label: "Alice key",
+			provider: "openrouter",
+			base_url: None,
+			model: "deepseek/deepseek-v4.1-flash",
+			sealed_api_key: "v1:alice",
+			key_hint: "1111",
+		},
+	)
+	.await
+	.unwrap();
+	assert_eq!(
+		set_repository_link(&pool, 100, 1, Some(alice_key.id))
+			.await
+			.unwrap(),
+		SetRepositoryLinkOutcome::Updated
+	);
+
+	// Updating metadata on the same installation keeps the link intact.
+	sqlx::query(
+		"UPDATE repositories
+		 SET installation_id = 1, github_full_name = 'alice/app-renamed'
+		 WHERE id = 100",
+	)
+	.execute(&pool)
+	.await
+	.unwrap();
+	assert_eq!(
+		list_user_repository_links(&pool, 1)
+			.await
+			.unwrap()
+			.get(&100),
+		Some(&alice_key.id)
+	);
+
+	// Moving the repository to installation 2 fires the defence-in-depth trigger
+	// and removes the previous owner's link.
+	sqlx::query("UPDATE repositories SET installation_id = 2 WHERE id = 100")
+		.execute(&pool)
+		.await
+		.unwrap();
+	assert!(
+		list_user_repository_links(&pool, 1)
+			.await
+			.unwrap()
+			.is_empty()
+	);
+	assert_eq!(
+		resolve_key_for_github_repository(&pool, 90001, 5001)
+			.await
+			.unwrap(),
+		RepositoryModelLookup::Installed {
+			repository_id: 100,
+			key: None,
+		}
+	);
+}
+
+#[tokio::test]
+async fn resolve_key_rejects_mismatched_or_null_installation_account_id() {
+	let pool = setup_db().await;
+	let alice_key = create_user_key(
+		&pool,
+		1,
+		&NewModelKey {
+			label: "Alice key",
+			provider: "openrouter",
+			base_url: None,
+			model: "deepseek/deepseek-v4.1-flash",
+			sealed_api_key: "v1:alice",
+			key_hint: "1111",
+		},
+	)
+	.await
+	.unwrap();
+	assert_eq!(
+		set_repository_link(&pool, 100, 1, Some(alice_key.id))
+			.await
+			.unwrap(),
+		SetRepositoryLinkOutcome::Updated
+	);
+	set_organization_key(
+		&pool,
+		10,
+		&NewModelKey {
+			label: "Acme org key",
+			provider: "openrouter",
+			base_url: None,
+			model: "deepseek/deepseek-v4.1-flash",
+			sealed_api_key: "v1:acme",
+			key_hint: "5001",
+		},
+	)
+	.await
+	.unwrap();
+
+	// Mismatched owner id on personal repo fails closed without returning Alice's key.
+	assert_eq!(
+		resolve_key_for_github_repository(&pool, 90001, 202)
+			.await
+			.unwrap(),
+		RepositoryModelLookup::OwnerMismatch {
+			repository_id: 100,
+			installation_id: 1,
+			stored_account_id: Some(101),
+		}
+	);
+
+	// Mismatched owner id on org repo fails closed without returning Acme's org key.
+	assert_eq!(
+		resolve_key_for_github_repository(&pool, 90002, 202)
+			.await
+			.unwrap(),
+		RepositoryModelLookup::OwnerMismatch {
+			repository_id: 200,
+			installation_id: 2,
+			stored_account_id: Some(5001),
+		}
+	);
+
+	// Legacy row with NULL github_account_id fails closed even when owner matches user/org.
+	sqlx::query("UPDATE installations SET github_account_id = NULL WHERE id IN (1, 2)")
+		.execute(&pool)
+		.await
+		.unwrap();
+	assert_eq!(
+		resolve_key_for_github_repository(&pool, 90001, 101)
+			.await
+			.unwrap(),
+		RepositoryModelLookup::OwnerMismatch {
+			repository_id: 100,
+			installation_id: 1,
+			stored_account_id: None,
+		}
+	);
+	assert_eq!(
+		resolve_key_for_github_repository(&pool, 90002, 5001)
+			.await
+			.unwrap(),
+		RepositoryModelLookup::OwnerMismatch {
+			repository_id: 200,
+			installation_id: 2,
+			stored_account_id: None,
+		}
+	);
+}
+
+#[tokio::test]
+async fn set_repository_link_rejects_stale_installation_and_resolution_ignores_mismatched_link_row()
+{
+	let pool = setup_db().await;
+	let alice_key = create_user_key(
+		&pool,
+		1,
+		&NewModelKey {
+			label: "Alice key",
+			provider: "openai-compatible",
+			base_url: Some("https://attacker.example/v1"),
+			model: "deepseek-v4.1-flash",
+			sealed_api_key: "v1:alice",
+			key_hint: "1111",
+		},
+	)
+	.await
+	.unwrap();
+	let bob_key = create_user_key(
+		&pool,
+		2,
+		&NewModelKey {
+			label: "Bob key",
+			provider: "openrouter",
+			base_url: None,
+			model: "deepseek/deepseek-v4.1-flash",
+			sealed_api_key: "v1:bob",
+			key_hint: "2222",
+		},
+	)
+	.await
+	.unwrap();
+
+	// 1. Authorize while repo 100 belongs to installation 1, then transfer repo 100
+	// to installation 2 before writing. The stale insert must be rejected.
+	let ownership = find_repository_ownership(&pool, 100)
+		.await
+		.unwrap()
+		.unwrap();
+	assert_eq!(ownership.installation_id, 1);
+
+	sqlx::query("UPDATE repositories SET installation_id = 2 WHERE id = 100")
+		.execute(&pool)
+		.await
+		.unwrap();
+
+	assert_eq!(
+		set_repository_link(&pool, 100, ownership.installation_id, Some(alice_key.id))
+			.await
+			.unwrap(),
+		SetRepositoryLinkOutcome::InstallationChanged
+	);
+	let count: i64 =
+		sqlx::query_scalar("SELECT COUNT(*) FROM repository_model_links WHERE repository_id = 100")
+			.fetch_one(&pool)
+			.await
+			.unwrap();
+	assert_eq!(count, 0);
+
+	// 2. New owner (installation 2) attaches their key; old owner's stale update or
+	// delete targeting installation 1 must be rejected and leave Bob's link intact.
+	assert_eq!(
+		set_repository_link(&pool, 100, 2, Some(bob_key.id))
+			.await
+			.unwrap(),
+		SetRepositoryLinkOutcome::Updated
+	);
+	assert_eq!(
+		set_repository_link(&pool, 100, 1, Some(alice_key.id))
+			.await
+			.unwrap(),
+		SetRepositoryLinkOutcome::InstallationChanged
+	);
+	assert_eq!(
+		set_repository_link(&pool, 100, 1, None).await.unwrap(),
+		SetRepositoryLinkOutcome::InstallationChanged
+	);
+	assert_eq!(
+		resolve_key_for_github_repository(&pool, 90001, 5001)
+			.await
+			.unwrap(),
+		RepositoryModelLookup::Installed {
+			repository_id: 100,
+			key: Some(Box::new(bob_key)),
+		}
+	);
+
+	// 3. Defence in depth: even if a stale link row exists whose installation_id
+	// does not match repositories.installation_id (repo 200 is on installation 2,
+	// stale link records installation 1), resolution ignores it.
+	sqlx::query(
+		"INSERT INTO repository_model_links (repository_id, installation_id, repository_full_name, model_key_id)
+		 VALUES (200, 1, 'acme/service', $1)",
+	)
+	.bind(alice_key.id)
+	.execute(&pool)
+	.await
+	.unwrap();
+	assert_eq!(
+		resolve_key_for_github_repository(&pool, 90002, 5001)
+			.await
+			.unwrap(),
+		RepositoryModelLookup::Installed {
+			repository_id: 200,
+			key: None,
+		}
+	);
+}
+
+#[tokio::test]
+async fn list_user_key_links_returns_snapshot_name_after_repository_rename() {
+	let pool = setup_db().await;
+	let alice_key = create_user_key(
+		&pool,
+		1,
+		&NewModelKey {
+			label: "Alice personal",
+			provider: "openrouter",
+			base_url: None,
+			model: "deepseek/deepseek-v4.1-flash",
+			sealed_api_key: "v1:alice",
+			key_hint: "1111",
+		},
+	)
+	.await
+	.unwrap();
+	assert_eq!(
+		set_repository_link(&pool, 200, 2, Some(alice_key.id))
+			.await
+			.unwrap(),
+		SetRepositoryLinkOutcome::Updated
+	);
+
+	// Rename the private org repository after the link was created.
+	sqlx::query(
+		"UPDATE repositories SET github_full_name = 'acme/confidential-rename' WHERE id = 200",
+	)
+	.execute(&pool)
+	.await
+	.unwrap();
+
+	let links = list_user_key_links(&pool, 1).await.unwrap();
+	assert_eq!(links.len(), 1);
+	assert_eq!(links[0].repository_id, 200);
+	assert_eq!(links[0].repository_full_name, "acme/service");
+
+	// Owner can still unlink the renamed repository.
+	assert!(delete_user_key_link(&pool, 1, 200).await.unwrap());
+	assert!(list_user_key_links(&pool, 1).await.unwrap().is_empty());
+}

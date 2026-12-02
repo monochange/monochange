@@ -118,6 +118,8 @@ fn test_migration_writers_emit_one_statement_per_entry() {
 		crate::CreateReleaseAutomationTables.down_sql(welds::Syntax::Sqlite),
 		crate::AddGitHubUserTokenRefresh.up_sql(welds::Syntax::Sqlite),
 		crate::AddGitHubUserTokenRefresh.down_sql(welds::Syntax::Sqlite),
+		crate::AddInstallationGitHubAccountId.up_sql(welds::Syntax::Sqlite),
+		crate::AddInstallationGitHubAccountId.down_sql(welds::Syntax::Sqlite),
 	]
 	.concat();
 
@@ -155,6 +157,15 @@ async fn sqlite_migrations_add_expiring_github_user_token_columns() {
 	] {
 		assert!(columns.contains(&column.to_string()), "missing {column}");
 	}
+	let installation_columns: Vec<String> =
+		sqlx::query_scalar("SELECT name FROM pragma_table_info('installations')")
+			.fetch_all(&pool)
+			.await
+			.unwrap_or_else(|error| panic!("load installations columns: {error}"));
+	assert!(
+		installation_columns.contains(&"github_account_id".to_string()),
+		"missing installations.github_account_id"
+	);
 }
 
 #[rstest]
@@ -668,8 +679,9 @@ async fn release_upgrade_preserves_v033_data_and_records_the_candidate_migration
 		.await
 		.unwrap_or_else(|error| panic!("upgrade: {error}"));
 
-	// The only legacy-schema change is the documented `users.session_epoch`
-	// column; every other legacy table keeps its exact column set.
+	// The only legacy-schema changes are the documented `users.session_epoch`
+	// and `installations.github_account_id` columns; every other legacy table
+	// keeps its exact column set.
 	let columns_after = legacy_table_columns(&pool).await;
 	for (index, (table, columns_before)) in legacy_columns.iter().enumerate() {
 		let (table_after, columns) = &columns_after[index];
@@ -678,6 +690,10 @@ async fn release_upgrade_preserves_v033_data_and_records_the_candidate_migration
 			assert_eq!(columns.len(), columns_before.len() + 1);
 			assert_eq!(&columns[..columns_before.len()], columns_before.as_slice());
 			assert_eq!(columns[columns_before.len()], "session_epoch");
+		} else if table == "installations" {
+			assert_eq!(columns.len(), columns_before.len() + 1);
+			assert_eq!(&columns[..columns_before.len()], columns_before.as_slice());
+			assert_eq!(columns[columns_before.len()], "github_account_id");
 		} else {
 			assert_eq!(
 				columns, columns_before,
@@ -698,7 +714,7 @@ async fn release_upgrade_preserves_v033_data_and_records_the_candidate_migration
 	// The upgrade appends exactly the candidate migrations; applied legacy
 	// rows keep their original ids and timestamps.
 	let upgraded_log = migration_log(&pool).await;
-	assert_eq!(upgraded_log.len(), 8);
+	assert_eq!(upgraded_log.len(), 10);
 	assert_eq!(legacy_log, upgraded_log[..5]);
 	assert_eq!(
 		upgraded_log[5..]
@@ -709,12 +725,16 @@ async fn release_upgrade_preserves_v033_data_and_records_the_candidate_migration
 			"006_create_oauth_state_uses",
 			"007_create_client_sessions",
 			"008_create_repository_merged_prs",
+			"009_create_model_keys",
+			"010_add_installation_github_account_id",
 		],
 	);
 	for name in [
 		"006_create_oauth_state_uses",
 		"007_create_client_sessions",
 		"008_create_repository_merged_prs",
+		"009_create_model_keys",
+		"010_add_installation_github_account_id",
 	] {
 		let rollback: String =
 			sqlx::query_scalar("SELECT rollback_sql FROM _welds_migrations WHERE name = ?")
@@ -725,7 +745,7 @@ async fn release_upgrade_preserves_v033_data_and_records_the_candidate_migration
 		assert!(!rollback.is_empty(), "{name} recorded its rollback SQL");
 	}
 
-	// New auth and velocity schemas exist, and every existing user reads the epoch default.
+	// New auth, velocity, and model-key schemas exist, and every existing user reads the epoch default.
 	let tables: Vec<String> =
 		sqlx::query_scalar("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
 			.fetch_all(&pool)
@@ -736,6 +756,8 @@ async fn release_upgrade_preserves_v033_data_and_records_the_candidate_migration
 		"client_grants",
 		"client_sessions",
 		"repository_merged_prs",
+		"model_keys",
+		"repository_model_links",
 	] {
 		assert!(
 			tables.contains(&table.to_string()),
@@ -756,6 +778,9 @@ async fn release_upgrade_preserves_v033_data_and_records_the_candidate_migration
 		"idx_client_sessions_expiry",
 		"idx_client_sessions_token",
 		"idx_repo_merged_prs_repo_time",
+		"idx_model_keys_organization_unique",
+		"idx_model_keys_user",
+		"idx_repository_model_links_key",
 	] {
 		assert!(
 			indexes.contains(&index.to_string()),
@@ -770,6 +795,16 @@ async fn release_upgrade_preserves_v033_data_and_records_the_candidate_migration
 		epochs,
 		[0, 0, 0],
 		"existing users must read the session_epoch default"
+	);
+	let installation_account_ids: Vec<Option<i64>> =
+		sqlx::query_scalar("SELECT github_account_id FROM installations ORDER BY id")
+			.fetch_all(&pool)
+			.await
+			.unwrap_or_else(|error| panic!("read installation github_account_id: {error}"));
+	assert!(
+		!installation_account_ids.is_empty()
+			&& installation_account_ids.iter().all(Option::is_none),
+		"migration 010 must leave existing installations rows untouched with NULL github_account_id: {installation_account_ids:?}"
 	);
 }
 

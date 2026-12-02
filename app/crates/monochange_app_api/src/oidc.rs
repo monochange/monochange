@@ -32,6 +32,12 @@ use tokio::sync::Semaphore;
 /// The only issuer the verifier accepts.
 pub const GITHUB_ACTIONS_ISSUER: &str = "https://token.actions.githubusercontent.com";
 
+/// Fixed audience required for `hosted_ci_decide` GitHub Actions OIDC tokens.
+pub const CI_DECIDE_AUDIENCE: &str = "https://monochange.dev";
+
+/// Clock-skew leeway in seconds applied to `exp` and `nbf` validation.
+const CLOCK_LEEWAY_SECS: u64 = 60;
+
 const JWKS_CACHE_TTL: Duration = Duration::from_secs(600);
 const JWKS_RETRY_DELAY: Duration = Duration::from_secs(30);
 const JWKS_REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
@@ -59,17 +65,27 @@ pub enum OidcError {
 }
 
 /// The GitHub Actions OIDC claims the endpoint authorizes against.
+///
+/// `iss` is decoded as a scalar `String` so non-scalar / array `iss` payloads
+/// fail decoding even when `jsonwebtoken` would otherwise match an array entry.
+/// By contrast, `aud` arrays that contain the expected audience are valid JWT
+/// per RFC 7519 and are validated by `jsonwebtoken::Validation`.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct OidcClaims {
+	/// Token issuer (must be a scalar JSON string matching [`GITHUB_ACTIONS_ISSUER`]).
+	pub iss: String,
 	/// Repository full name, e.g. `owner/repo`.
 	#[serde(rename = "repository")]
 	pub repository: String,
-	/// Numeric repository id.
+	/// Numeric repository id (sent as a JSON string by GitHub Actions).
 	#[serde(rename = "repository_id")]
 	pub repository_id: String,
 	/// Repository owner login.
 	#[serde(rename = "repository_owner")]
 	pub repository_owner: String,
+	/// Numeric repository owner id (sent as a JSON string by GitHub Actions).
+	#[serde(rename = "repository_owner_id")]
+	pub repository_owner_id: String,
 	/// Ref the workflow ran on, e.g. `refs/heads/main`.
 	#[serde(default)]
 	pub r#ref: String,
@@ -94,6 +110,28 @@ pub struct OidcClaims {
 	/// Event name, e.g. `push`.
 	#[serde(default)]
 	pub event_name: String,
+}
+
+impl OidcClaims {
+	/// Parse the positive numeric `repository_id` claim.
+	#[must_use]
+	pub fn numeric_repository_id(&self) -> Option<i64> {
+		self.repository_id
+			.trim()
+			.parse::<i64>()
+			.ok()
+			.filter(|id| *id > 0)
+	}
+
+	/// Parse the positive numeric `repository_owner_id` claim.
+	#[must_use]
+	pub fn numeric_repository_owner_id(&self) -> Option<i64> {
+		self.repository_owner_id
+			.trim()
+			.parse::<i64>()
+			.ok()
+			.filter(|id| *id > 0)
+	}
 }
 
 /// A cached JWKS with its fetch time, refreshed well before keys rotate.
@@ -159,8 +197,49 @@ impl OidcVerifier {
 		self
 	}
 
-	/// Verify an OIDC token and return its repository claims.
+	/// Verify an OIDC token against the verifier's default audience and require
+	/// a non-empty `repository` claim.
 	pub async fn verify(&self, token: &str) -> Result<OidcClaims, OidcError> {
+		let claims = self.verify_with_audience(token, &self.audience).await?;
+
+		if claims.repository.is_empty() {
+			return Err(OidcError::InvalidToken(
+				"token carries no repository claim".to_string(),
+			));
+		}
+
+		Ok(claims)
+	}
+
+	/// Build the shared RS256 OIDC validation configuration used by both
+	/// [`verify`](Self::verify) and [`verify_with_audience`](Self::verify_with_audience).
+	///
+	/// Explicitly requires `exp`, `nbf`, `iss`, and `aud` so tokens omitting
+	/// any of those claims are rejected rather than skipped by `jsonwebtoken`'s
+	/// optional-claim checks. `OidcClaims::iss` enforces a scalar string `iss`,
+	/// while `aud` arrays that contain the expected audience remain accepted as
+	/// valid JWT (RFC 7519).
+	fn build_validation(&self, audience: &str) -> Validation {
+		// GitHub signs its OIDC tokens with RS256 only. Pinning the algorithm
+		// instead of trusting `header.alg` rejects algorithm-confusion tokens
+		// before the signature is checked.
+		let mut validation = Validation::new(Algorithm::RS256);
+		validation.set_required_spec_claims(&["exp", "nbf", "iss", "aud"]);
+		validation.set_issuer(std::slice::from_ref(&self.issuer));
+		validation.set_audience(&[audience]);
+		validation.validate_exp = true;
+		validation.validate_nbf = true;
+		validation.leeway = CLOCK_LEEWAY_SECS;
+		validation
+	}
+
+	/// Verify an OIDC token against an explicit audience, enforcing RS256,
+	/// issuer, `exp`, and `nbf` (with clock leeway) using the shared JWKS cache.
+	pub async fn verify_with_audience(
+		&self,
+		token: &str,
+		audience: &str,
+	) -> Result<OidcClaims, OidcError> {
 		let header =
 			decode_header(token).map_err(|error| OidcError::InvalidToken(error.to_string()))?;
 		let Some(kid) = header.kid else {
@@ -171,26 +250,13 @@ impl OidcVerifier {
 		let jwk = self.jwk_for_kid(&kid).await?;
 		let key = DecodingKey::from_jwk(&jwk)
 			.map_err(|error| OidcError::InvalidToken(error.to_string()))?;
-		// GitHub signs its OIDC tokens with RS256 only. Pinning the algorithm
-		// instead of trusting `header.alg` rejects algorithm-confusion tokens
-		// before the signature is checked.
-		let mut validation = Validation::new(Algorithm::RS256);
-		validation.set_issuer(std::slice::from_ref(&self.issuer));
-
-		validation.set_audience(std::slice::from_ref(&self.audience));
-		validation.validate_exp = true;
+		let validation = self.build_validation(audience);
 		let data = decode::<OidcClaims>(token, &key, &validation).map_err(|error| {
 			OidcError::Validation(format!(
-				"token rejected (issuer `{}`, audience `{}`): {error}",
-				self.issuer, self.audience
+				"token rejected (issuer `{}`, audience `{audience}`): {error}",
+				self.issuer,
 			))
 		})?;
-
-		if data.claims.repository.is_empty() {
-			return Err(OidcError::InvalidToken(
-				"token carries no repository claim".to_string(),
-			));
-		}
 
 		Ok(data.claims)
 	}

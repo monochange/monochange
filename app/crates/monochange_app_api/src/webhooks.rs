@@ -420,10 +420,10 @@ pub async fn github_webhook(
 			delete_installation_repositories(&state, installation.id).await
 		}
 		WebhookEvent::Suspend { installation } => {
-			set_installation_suspended(&state, installation.id, true).await
+			set_installation_suspended(&state, &installation, true).await
 		}
 		WebhookEvent::Unsuspend { installation } => {
-			set_installation_suspended(&state, installation.id, false).await
+			set_installation_suspended(&state, &installation, false).await
 		}
 		WebhookEvent::Ignored => Ok(StatusCode::OK),
 	}
@@ -456,6 +456,7 @@ async fn sync_installation(
 ) -> Result<StatusCode, (StatusCode, Json<WebhookError>)> {
 	let mut transaction = state.db.begin().await.map_err(|error| db_error(&error))?;
 	let account = installation.account.as_ref();
+	let account_id = account.and_then(|account| account.id).filter(|id| *id > 0);
 	let login = account
 		.and_then(|account| account.login.clone())
 		.unwrap_or_else(|| "unknown".to_string());
@@ -498,11 +499,12 @@ async fn sync_installation(
 			 VALUES ($1, $2, '') ON CONFLICT(github_id) DO UPDATE SET github_login = excluded.github_login RETURNING id",
 		).bind(github_id).bind(owner_login).fetch_one(&mut *transaction).await.map_err(|error| db_error(&error))?;
 		let id: i32 = sqlx::query_scalar(
-			"INSERT INTO installations (user_id, github_installation_id, github_account_login, github_account_type, target_type)
-			 VALUES ($1, $2, $3, $4, 'selected') RETURNING id",
+			"INSERT INTO installations (user_id, github_installation_id, github_account_id, github_account_login, github_account_type, target_type)
+			 VALUES ($1, $2, $3, $4, $5, 'selected') RETURNING id",
 		)
 		.bind(user_id)
 		.bind(installation.id)
+		.bind(account_id)
 		.bind(&login)
 		.bind(&account_type)
 		.fetch_one(&mut *transaction)
@@ -511,10 +513,15 @@ async fn sync_installation(
 		id
 	} else {
 		sqlx::query(
-			"UPDATE installations SET github_account_login = $2, updated_at = $3 WHERE id = $1",
+			"UPDATE installations
+			 SET github_account_login = $2,
+			     github_account_id = COALESCE($3, github_account_id),
+			     updated_at = $4
+			 WHERE id = $1",
 		)
 		.bind(installation_id)
 		.bind(&login)
+		.bind(account_id)
 		.bind(chrono::Utc::now().to_rfc3339())
 		.execute(&mut *transaction)
 		.await
@@ -536,14 +543,24 @@ async fn sync_installation(
 
 	for repository in repositories {
 		if add {
-			let exists: Option<i32> =
-				sqlx::query_scalar("SELECT id FROM repositories WHERE github_repo_id = $1")
-					.bind(repository.id)
-					.fetch_optional(&mut *transaction)
-					.await
-					.map_err(|error| db_error(&error))?;
+			let existing: Option<(i32, i32)> = sqlx::query_as(
+				"SELECT id, installation_id FROM repositories WHERE github_repo_id = $1",
+			)
+			.bind(repository.id)
+			.fetch_optional(&mut *transaction)
+			.await
+			.map_err(|error| db_error(&error))?;
 
-			if exists.is_some() {
+			if let Some((repo_id, existing_installation_id)) = existing {
+				if existing_installation_id != installation_id {
+					// A repository moving to a different installation must never
+					// inherit the previous owner's personal model key link.
+					sqlx::query("DELETE FROM repository_model_links WHERE repository_id = $1")
+						.bind(repo_id)
+						.execute(&mut *transaction)
+						.await
+						.map_err(|error| db_error(&error))?;
+				}
 				sqlx::query(
 					"UPDATE repositories SET installation_id = $2, github_full_name = $3, github_private = $4, updated_at = $5 WHERE github_repo_id = $1",
 				)
@@ -552,7 +569,7 @@ async fn sync_installation(
 				.bind(&repository.full_name)
 				.bind(repository.private)
 				.bind(chrono::Utc::now().to_rfc3339())
-					.execute(&mut *transaction)
+				.execute(&mut *transaction)
 				.await
 				.map_err(|error| db_error(&error))?;
 			} else {
@@ -613,21 +630,31 @@ async fn delete_installation_repositories(
 
 async fn set_installation_suspended(
 	state: &AppState,
-	github_installation_id: i64,
+	installation: &InstallationPayload,
 	suspended: bool,
 ) -> Result<StatusCode, (StatusCode, Json<WebhookError>)> {
 	let target_type = if suspended { "suspended" } else { "selected" };
+	let account_id = installation
+		.account
+		.as_ref()
+		.and_then(|account| account.id)
+		.filter(|id| *id > 0);
 	sqlx::query(
-		"UPDATE installations SET target_type = $2, updated_at = $3 WHERE github_installation_id = $1",
+		"UPDATE installations
+		 SET target_type = $2,
+		     github_account_id = COALESCE($3, github_account_id),
+		     updated_at = $4
+		 WHERE github_installation_id = $1",
 	)
-	.bind(github_installation_id)
+	.bind(installation.id)
 	.bind(target_type)
+	.bind(account_id)
 	.bind(chrono::Utc::now().to_rfc3339())
 	.execute(&state.db)
 	.await
 	.map_err(|error| db_error(&error))?;
 	tracing::info!(
-		installation = github_installation_id,
+		installation = installation.id,
 		suspended,
 		"installation suspension updated"
 	);

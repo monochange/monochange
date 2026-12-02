@@ -1,11 +1,12 @@
-//! Encryption at rest for the GitHub OAuth tokens stored in the app database.
+//! Encryption at rest for secrets stored in the app database.
 //!
-//! A database file disclosure must not hand out live GitHub user tokens, so
-//! every token written to `users` is sealed with AES-256-GCM under a key the
-//! deployment configures as `TOKEN_ENCRYPTION_KEY`. Sealed values carry the
-//! `v1:` prefix followed by the base64 nonce and ciphertext, so rows written
-//! before the vault existed (plaintext) are still readable and are replaced
-//! the next time the token is refreshed.
+//! A database file disclosure must not hand out live credentials, so GitHub
+//! OAuth tokens and user/organization AI model keys are sealed with
+//! AES-256-GCM under a key the deployment configures as `TOKEN_ENCRYPTION_KEY`.
+//! Each secret class carries a distinct AAD via [`VaultPurpose`] so a
+//! ciphertext from one table cannot be replayed as another kind of secret.
+//! Sealed values carry the `v1:` prefix followed by the base64 nonce and
+//! ciphertext.
 
 #[cfg(test)]
 #[path = "__tests__/token_vault_tests.rs"]
@@ -22,6 +23,8 @@ use base64::engine::general_purpose::STANDARD;
 use sha2::Digest;
 use sha2::Sha256;
 use thiserror::Error;
+use zeroize::Zeroize;
+use zeroize::Zeroizing;
 
 /// Prefix on every value sealed by this vault version.
 pub const SEALED_PREFIX: &str = "v1:";
@@ -29,24 +32,49 @@ pub const SEALED_PREFIX: &str = "v1:";
 /// Length of the AES-GCM nonce in sealed values.
 const NONCE_LENGTH: usize = 12;
 
-/// Bind sealed values to this vault so a ciphertext cannot be replayed as a
-/// different kind of secret.
-const SEALED_AAD: &[u8] = b"monochange_app token vault v1";
+/// Bind sealed GitHub OAuth tokens to this vault domain.
+const GITHUB_TOKEN_AAD: &[u8] = b"monochange_app token vault v1";
+
+/// Bind sealed AI model API keys to their own vault domain so a GitHub-token
+/// ciphertext cannot unseal as a model key and vice versa.
+const MODEL_KEY_AAD: &[u8] = b"monochange_app model key v1";
+
+/// Secret class bound into the AES-GCM AAD.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VaultPurpose {
+	/// GitHub OAuth user access and refresh tokens stored on `users`.
+	GitHubToken,
+	/// User- or organization-supplied AI provider API keys stored on `model_keys`.
+	ModelKey,
+}
+
+impl VaultPurpose {
+	const fn aad(self) -> &'static [u8] {
+		match self {
+			Self::GitHubToken => GITHUB_TOKEN_AAD,
+			Self::ModelKey => MODEL_KEY_AAD,
+		}
+	}
+
+	const fn allows_legacy_plaintext(self) -> bool {
+		matches!(self, Self::GitHubToken)
+	}
+}
 
 /// Failures raised while opening the vault or unsealing a stored value.
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum TokenVaultError {
 	#[error("token encryption key is empty; set TOKEN_ENCRYPTION_KEY before starting the server")]
 	EmptyKey,
-	#[error("stored token has an unreadable `{SEALED_PREFIX}` value")]
+	#[error("stored secret has an unreadable `{SEALED_PREFIX}` value")]
 	Malformed,
 	#[error(
-		"stored token could not be unsealed; it was written under a different TOKEN_ENCRYPTION_KEY"
+		"stored secret could not be unsealed; it was written under a different TOKEN_ENCRYPTION_KEY or purpose"
 	)]
 	Unseal,
 }
 
-/// Seals and opens GitHub user tokens for database storage.
+/// Seals and opens sensitive database values under domain-separated AADs.
 #[derive(Clone)]
 pub struct TokenVault {
 	cipher: Aes256Gcm,
@@ -69,22 +97,29 @@ impl TokenVault {
 			return Err(TokenVaultError::EmptyKey);
 		}
 
-		Ok(Self {
-			cipher: Aes256Gcm::new(&Sha256::digest(secret.as_bytes())),
-		})
+		let mut digest = Sha256::digest(secret.as_bytes());
+		let cipher = Aes256Gcm::new(&digest);
+		digest.zeroize();
+
+		Ok(Self { cipher })
 	}
 
-	/// Seal a token for storage. The nonce is fresh for every call, so the
-	/// same token seals to a different value each time.
+	/// Seal a GitHub OAuth token for storage.
 	pub fn seal(&self, token: &str) -> String {
+		self.seal_with_purpose(token, VaultPurpose::GitHubToken)
+	}
+
+	/// Seal a secret under an explicit [`VaultPurpose`] AAD. The nonce is fresh
+	/// for every call, so the same secret seals to a different value each time.
+	pub fn seal_with_purpose(&self, plaintext: &str, purpose: VaultPurpose) -> String {
 		let nonce = Aes256Gcm::generate_nonce(&mut aes_gcm::aead::OsRng);
 		let ciphertext = self
 			.cipher
 			.encrypt(
 				&nonce,
 				Payload {
-					msg: token.as_bytes(),
-					aad: SEALED_AAD,
+					msg: plaintext.as_bytes(),
+					aad: purpose.aad(),
 				},
 			)
 			.unwrap_or_else(|error| panic!("AES-GCM encryption is infallible: {error}"));
@@ -95,14 +130,31 @@ impl TokenVault {
 		)
 	}
 
-	/// Open a stored token value.
+	/// Open a stored GitHub OAuth token value.
 	///
 	/// Values without the [`SEALED_PREFIX`] are rows written before the vault
 	/// existed; they are returned unchanged and replaced the next time the
 	/// token is refreshed.
 	pub fn open(&self, stored: &str) -> Result<String, TokenVaultError> {
+		self.open_with_purpose(stored, VaultPurpose::GitHubToken)
+			.map(|secret| (*secret).clone())
+	}
+
+	/// Open a stored secret under an explicit [`VaultPurpose`] AAD, returning a
+	/// [`Zeroizing`] buffer that wipes the plaintext on drop.
+	///
+	/// Only [`VaultPurpose::GitHubToken`] allows unprefixed legacy rows;
+	/// [`VaultPurpose::ModelKey`] always requires a valid sealed ciphertext.
+	pub fn open_with_purpose(
+		&self,
+		stored: &str,
+		purpose: VaultPurpose,
+	) -> Result<Zeroizing<String>, TokenVaultError> {
 		let Some(sealed) = stored.strip_prefix(SEALED_PREFIX) else {
-			return Ok(stored.to_string());
+			if purpose.allows_legacy_plaintext() {
+				return Ok(Zeroizing::new(stored.to_string()));
+			}
+			return Err(TokenVaultError::Malformed);
 		};
 
 		let (nonce, ciphertext) = sealed.split_once(':').ok_or(TokenVaultError::Malformed)?;
@@ -119,11 +171,18 @@ impl TokenVault {
 				&Nonce::from(nonce),
 				Payload {
 					msg: &ciphertext,
-					aad: SEALED_AAD,
+					aad: purpose.aad(),
 				},
 			)
 			.map_err(|_| TokenVaultError::Unseal)?;
-		String::from_utf8(plaintext).map_err(|_| TokenVaultError::Malformed)
+		match String::from_utf8(plaintext) {
+			Ok(secret) => Ok(Zeroizing::new(secret)),
+			Err(error) => {
+				let mut bytes = error.into_bytes();
+				bytes.zeroize();
+				Err(TokenVaultError::Malformed)
+			}
+		}
 	}
 
 	/// Whether a stored value is sealed by this vault.

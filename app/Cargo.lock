@@ -4001,11 +4001,13 @@ dependencies = [
  "any_spawner",
  "axum",
  "axum-extra",
+ "base64 0.22.1",
  "chrono",
  "console_error_panic_hook",
  "console_log",
  "governor",
  "hmac 0.12.1",
+ "http-body",
  "httpmock",
  "include_dir",
  "insta",
@@ -4065,6 +4067,7 @@ dependencies = [
  "axum-extra",
  "base64 0.22.1",
  "chrono",
+ "governor",
  "hex",
  "hmac 0.12.1",
  "httpmock",
@@ -4096,6 +4099,7 @@ dependencies = [
  "tracing-subscriber",
  "url",
  "uuid",
+ "zeroize",
 ]
 
 [[package]]

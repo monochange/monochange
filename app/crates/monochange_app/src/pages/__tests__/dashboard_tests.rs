@@ -75,6 +75,23 @@ async fn dashboard_with_notices(
 	updates: Vec<PermissionUpdate>,
 	suggestions: Vec<ReleaseCutSuggestion>,
 ) -> String {
+	dashboard_with_all(
+		uri,
+		organizations,
+		updates,
+		suggestions,
+		DashboardModelConfig::default(),
+	)
+	.await
+}
+
+async fn dashboard_with_all(
+	uri: &'static str,
+	organizations: Vec<OrganizationSummary>,
+	updates: Vec<PermissionUpdate>,
+	suggestions: Vec<ReleaseCutSuggestion>,
+	model_cfg: DashboardModelConfig,
+) -> String {
 	crate::tests::render_at(uri, move || {
 		let connection = Resource::new_blocking(
 			|| (),
@@ -96,13 +113,21 @@ async fn dashboard_with_notices(
 				async move { Ok(suggestions) }
 			},
 		);
+		let model_cfg = model_cfg.clone();
+		let model_config = Resource::new_blocking(
+			|| (),
+			move |()| {
+				let model_cfg = model_cfg.clone();
+				async move { Ok(model_cfg) }
+			},
+		);
 		let user = SessionUser {
 			github_id: 101,
 			github_login: "alice".to_owned(),
 			github_avatar_url: None,
 			plan_tier: "free".to_owned(),
 		};
-		view! { <DashboardContent user=user organizations=organizations.clone() connection=connection permissions=permissions cut_suggestions=cut_suggestions /> }
+		view! { <DashboardContent user=user organizations=organizations.clone() connection=connection permissions=permissions cut_suggestions=cut_suggestions model_config=model_config /> }
 	})
 	.await
 }
@@ -282,4 +307,113 @@ async fn an_empty_workspace_points_to_setup() {
 
 	assert!(html.contains("No repositories connected yet"), "{html}");
 	assert!(!html.contains("role=\"search\""), "{html}");
+}
+
+#[tokio::test]
+async fn dashboard_renders_model_key_select_and_organization_override() {
+	let mut orgs = workspace();
+	orgs[0].repositories[0].id = 10;
+	orgs[1].repositories[0].id = 20;
+	let html = dashboard_with_all(
+		"/dashboard",
+		orgs,
+		Vec::new(),
+		Vec::new(),
+		DashboardModelConfig {
+			keys: vec![crate::server_fns::model_keys::ModelKeySummary {
+				id: 5,
+				label: "Personal Key".to_owned(),
+				provider: crate::server_fns::model_keys::ModelProvider::OpenRouter,
+				base_url: None,
+				model: "deepseek/deepseek-v4.1-flash".to_owned(),
+				key_hint: "1234".to_owned(),
+				created_at: "2026-01-01T00:00:00.000Z".to_owned(),
+				updated_at: "2026-01-01T00:00:00.000Z".to_owned(),
+				last_used_at: None,
+			}],
+			repositories: vec![
+				crate::server_fns::model_keys::RepositoryModelLinkStatus {
+					repository_id: 10,
+					linked_model_key_id: Some(5),
+					using_organization_key: false,
+				},
+				crate::server_fns::model_keys::RepositoryModelLinkStatus {
+					repository_id: 20,
+					linked_model_key_id: None,
+					using_organization_key: true,
+				},
+			],
+		},
+	)
+	.await;
+
+	assert!(
+		html.contains("Personal Key (OpenRouter · ••••1234)"),
+		"{html}"
+	);
+	assert!(html.contains("Using organization key"), "{html}");
+}
+
+#[tokio::test]
+async fn repository_list_still_renders_when_model_config_fails_or_streams_in() {
+	// Failure case: model_config resolves to Err; repositories still render.
+	let orgs = workspace();
+	let err_html = crate::tests::render_at("/dashboard", move || {
+		let connection = Resource::new_blocking(
+			|| (),
+			|()| async { Ok(RepositoryConnectionStatus::Unavailable) },
+		);
+		let permissions = Resource::new(|| (), |()| async { Ok(Vec::new()) });
+		let cut_suggestions = Resource::new(|| (), |()| async { Ok(Vec::new()) });
+		let model_config = Resource::new(
+			|| (),
+			|()| async { Err(server_fn::ServerFnError::new("model config unavailable")) },
+		);
+		let user = SessionUser {
+			github_id: 101,
+			github_login: "alice".to_owned(),
+			github_avatar_url: None,
+			plan_tier: "free".to_owned(),
+		};
+		view! { <DashboardContent user=user organizations=orgs.clone() connection=connection permissions=permissions cut_suggestions=cut_suggestions model_config=model_config /> }
+	})
+	.await;
+	assert!(err_html.contains("3 repositories connected"), "{err_html}");
+	assert!(err_html.contains("web-app"), "{err_html}");
+	assert!(!err_html.contains("Add AI model key"), "{err_html}");
+
+	// Slow/non-blocking case: outer Suspense flushes the repository list even if
+	// model_config has not resolved yet (e.g. pending future under out-of-order streaming).
+	let orgs = workspace();
+	let slow_html = crate::tests::render_at("/dashboard", move || {
+		let connection = Resource::new_blocking(
+			|| (),
+			|()| async { Ok(RepositoryConnectionStatus::Unavailable) },
+		);
+		let permissions = Resource::new(|| (), |()| async { Ok(Vec::new()) });
+		let cut_suggestions = Resource::new(|| (), |()| async { Ok(Vec::new()) });
+		let model_config = Resource::new(
+			|| (),
+			|()| {
+				async {
+					tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+					Ok(DashboardModelConfig::default())
+				}
+			},
+		);
+		let user = SessionUser {
+			github_id: 101,
+			github_login: "alice".to_owned(),
+			github_avatar_url: None,
+			plan_tier: "free".to_owned(),
+		};
+		view! { <DashboardContent user=user organizations=orgs.clone() connection=connection permissions=permissions cut_suggestions=cut_suggestions model_config=model_config /> }
+	})
+	.await;
+	assert!(
+		slow_html.contains("3 repositories connected"),
+		"{slow_html}"
+	);
+	assert!(slow_html.contains("web-app"), "{slow_html}");
+	assert!(slow_html.contains("Add AI model key"), "{slow_html}");
 }

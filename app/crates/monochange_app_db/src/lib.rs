@@ -13,6 +13,7 @@ use thiserror::Error;
 
 pub mod client_sessions;
 pub mod feedback;
+pub mod model_keys;
 pub mod models;
 pub mod oauth;
 pub mod projects;
@@ -66,6 +67,8 @@ pub async fn run_migrations(pool: &DbPool) -> Result<(), DbError> {
 		create_oauth_state_uses,
 		create_client_sessions,
 		create_repository_merged_prs,
+		create_model_keys,
+		add_installation_github_account_id,
 	];
 
 	welds::migrations::up(&client, migrations)
@@ -164,6 +167,28 @@ fn create_repository_merged_prs(
 	))
 }
 
+// The welds migration callback requires this Result signature.
+#[allow(clippy::unnecessary_wraps)]
+fn create_model_keys(
+	_state: &welds::migrations::TableState,
+) -> Result<welds::migrations::MigrationStep, welds::WeldsError> {
+	Ok(welds::migrations::MigrationStep::new(
+		"009_create_model_keys",
+		CreateModelKeys,
+	))
+}
+
+// The welds migration callback requires this Result signature.
+#[allow(clippy::unnecessary_wraps)]
+fn add_installation_github_account_id(
+	_state: &welds::migrations::TableState,
+) -> Result<welds::migrations::MigrationStep, welds::WeldsError> {
+	Ok(welds::migrations::MigrationStep::new(
+		"010_add_installation_github_account_id",
+		AddInstallationGitHubAccountId,
+	))
+}
+
 pub(crate) struct CreateUsersTable;
 pub(crate) struct CreateReleaseAutomationTables;
 pub(crate) struct AddGitHubUserTokenRefresh;
@@ -172,6 +197,8 @@ pub(crate) struct CreateProjectFeedback;
 pub(crate) struct CreateOAuthStateUses;
 pub(crate) struct CreateClientSessions;
 pub(crate) struct CreateRepositoryMergedPrs;
+pub(crate) struct CreateModelKeys;
+pub(crate) struct AddInstallationGitHubAccountId;
 
 fn sql_statements(sql: &str) -> Vec<String> {
 	sql.split(';')
@@ -555,5 +582,94 @@ impl welds::migrations::MigrationWriter for CreateRepositoryMergedPrs {
             DROP TABLE IF EXISTS repository_merged_prs;
         ",
 		)
+	}
+}
+
+/// Encrypted user- and organization-owned AI provider keys and repository links
+/// for hosted CI decision proxying.
+impl welds::migrations::MigrationWriter for CreateModelKeys {
+	fn up_sql(&self, _syntax: welds::Syntax) -> Vec<String> {
+		let mut statements = sql_statements(
+			r"
+            CREATE TABLE IF NOT EXISTS model_keys (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
+                organization_id INTEGER REFERENCES organizations(id) ON DELETE CASCADE,
+                label TEXT NOT NULL,
+                provider TEXT NOT NULL CHECK (provider IN ('openrouter', 'opencode-go', 'ollama', 'openai-compatible')),
+                base_url TEXT,
+                model TEXT NOT NULL,
+                sealed_api_key TEXT NOT NULL,
+                key_hint TEXT NOT NULL,
+                created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+                updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+                last_used_at TEXT,
+                CHECK ((user_id IS NOT NULL AND organization_id IS NULL) OR (user_id IS NULL AND organization_id IS NOT NULL)),
+                CHECK ((provider = 'openai-compatible' AND base_url IS NOT NULL AND length(trim(base_url)) > 0) OR (provider <> 'openai-compatible' AND base_url IS NULL))
+            );
+
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_model_keys_organization_unique
+                ON model_keys(organization_id)
+                WHERE organization_id IS NOT NULL;
+
+            CREATE INDEX IF NOT EXISTS idx_model_keys_user
+                ON model_keys(user_id)
+                WHERE user_id IS NOT NULL;
+
+            CREATE TABLE IF NOT EXISTS repository_model_links (
+                repository_id INTEGER PRIMARY KEY REFERENCES repositories(id) ON DELETE CASCADE,
+                installation_id INTEGER NOT NULL REFERENCES installations(id) ON DELETE CASCADE,
+                repository_full_name TEXT NOT NULL,
+                model_key_id INTEGER NOT NULL REFERENCES model_keys(id) ON DELETE CASCADE,
+                created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+                updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_repository_model_links_key
+                ON repository_model_links(model_key_id);
+        ",
+		);
+		// Defence in depth: moving a repository row to a different installation
+		// must never leave the previous owner's personal model key link attached.
+		statements.push(
+			r"CREATE TRIGGER IF NOT EXISTS trg_repositories_clear_model_link_on_transfer
+                AFTER UPDATE OF installation_id ON repositories
+                WHEN NEW.installation_id <> OLD.installation_id
+                BEGIN
+                    DELETE FROM repository_model_links WHERE repository_id = NEW.id;
+                END;"
+				.to_owned(),
+		);
+		statements
+	}
+
+	fn down_sql(&self, _syntax: welds::Syntax) -> Vec<String> {
+		sql_statements(
+			r"
+            DROP TRIGGER IF EXISTS trg_repositories_clear_model_link_on_transfer;
+            DROP INDEX IF EXISTS idx_repository_model_links_key;
+            DROP TABLE IF EXISTS repository_model_links;
+            DROP INDEX IF EXISTS idx_model_keys_user;
+            DROP INDEX IF EXISTS idx_model_keys_organization_unique;
+            DROP TABLE IF EXISTS model_keys;
+        ",
+		)
+	}
+}
+
+/// Stable GitHub account id on each installation so OIDC `repository_owner_id`
+/// checks fail closed before a repository-transfer webhook arrives.
+///
+/// Additive-only on `SQLite`: adding a nullable column without a non-NULL default
+/// updates `sqlite_schema` in O(1) without rewriting or rebuilding existing
+/// rows. Existing installations stay `NULL` (failing closed on CI decide) until
+/// a signed GitHub installation webhook populates `github_account_id`.
+impl welds::migrations::MigrationWriter for AddInstallationGitHubAccountId {
+	fn up_sql(&self, _syntax: welds::Syntax) -> Vec<String> {
+		sql_statements("ALTER TABLE installations ADD COLUMN github_account_id INTEGER;")
+	}
+
+	fn down_sql(&self, _syntax: welds::Syntax) -> Vec<String> {
+		sql_statements("ALTER TABLE installations DROP COLUMN github_account_id;")
 	}
 }

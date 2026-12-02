@@ -6,8 +6,9 @@
 //!
 //! Wire DTOs that extension/native guests need live in `monochange_shared`
 //! and are re-exported from these modules so existing imports keep working.
-//! Hosted release operations for CI (`hosted`) are RPC operations too, but
-//! authenticate workflows instead of sessions. GitHub webhooks and the
+//! Hosted workflow operations for CI (`hosted` — release commit, release pull
+//! request, workflow dispatch, and CI job decisions) are RPC operations too,
+//! authenticating workflows instead of sessions. GitHub webhooks and the
 //! legacy REST aliases stay on Axum via
 //! `monochange_backend::machine_api_router`.
 
@@ -23,6 +24,7 @@ pub use monochange_projects::server_fns::feedback;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod feedback_sdk;
 pub mod installation;
+pub use monochange_projects::server_fns::model_keys;
 pub use monochange_projects::server_fns::organizations;
 pub use monochange_projects::server_fns::portal;
 

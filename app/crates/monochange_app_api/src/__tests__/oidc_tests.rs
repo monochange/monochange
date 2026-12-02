@@ -406,3 +406,306 @@ async fn cancelled_refresh_keeps_the_failure_deadline() {
 		Err(OidcError::RefreshBackoff)
 	));
 }
+
+#[tokio::test]
+async fn verify_rejects_tokens_missing_required_repository_claims() {
+	use jsonwebtoken::Algorithm;
+	use jsonwebtoken::EncodingKey;
+	use jsonwebtoken::Header;
+	use jsonwebtoken::encode;
+	use rsa::RsaPrivateKey;
+	use rsa::pkcs1::EncodeRsaPrivateKey;
+	use rsa::rand_core::OsRng;
+	use rsa::traits::PublicKeyParts;
+
+	let private = RsaPrivateKey::new(&mut OsRng, 2048).unwrap();
+	let der = private.to_pkcs1_der().unwrap().as_bytes().to_vec();
+	let n = URL_SAFE_NO_PAD.encode(private.n().to_bytes_be());
+	let e = URL_SAFE_NO_PAD.encode(private.e().to_bytes_be());
+	let jwks_doc = serde_json::json!({
+		"keys": [{
+			"kty": "RSA",
+			"kid": "claims-test-key",
+			"use": "sig",
+			"alg": "RS256",
+			"n": n,
+			"e": e,
+		}]
+	});
+
+	let server = MockServer::start_async().await;
+	server
+		.mock_async(|when, then| {
+			when.method(GET).path("/jwks");
+			then.json_body(jwks_doc);
+		})
+		.await;
+	let verifier = verifier(&server);
+	let now = chrono::Utc::now().timestamp();
+
+	let sign = |claims: serde_json::Value| {
+		encode(
+			&Header {
+				alg: Algorithm::RS256,
+				kid: Some("claims-test-key".to_owned()),
+				..Default::default()
+			},
+			&claims,
+			&EncodingKey::from_rsa_der(&der),
+		)
+		.unwrap()
+	};
+
+	// Complete token succeeds.
+	let valid = sign(serde_json::json!({
+		"iss": super::GITHUB_ACTIONS_ISSUER,
+		"aud": "monochange.dev",
+		"exp": now + 300,
+		"nbf": now - 10,
+		"repository": "acme/service",
+		"repository_id": "90002",
+		"repository_owner": "acme",
+		"repository_owner_id": "5001",
+	}));
+	let claims = verifier.verify(&valid).await.unwrap();
+	assert_eq!(claims.repository, "acme/service");
+	assert_eq!(claims.repository_id, "90002");
+	assert_eq!(claims.repository_owner, "acme");
+	assert_eq!(claims.repository_owner_id, "5001");
+	assert_eq!(claims.numeric_repository_owner_id(), Some(5001));
+
+	// Missing repository, repository_id, repository_owner, repository_owner_id,
+	// and non-string repository_id/repository_owner_id must all be rejected.
+	for (case_name, claims) in [
+		(
+			"missing repository",
+			serde_json::json!({
+				"iss": super::GITHUB_ACTIONS_ISSUER,
+				"aud": "monochange.dev",
+				"exp": now + 300,
+				"nbf": now - 10,
+				"repository_id": "90002",
+				"repository_owner": "acme",
+				"repository_owner_id": "5001",
+			}),
+		),
+		(
+			"missing repository_id",
+			serde_json::json!({
+				"iss": super::GITHUB_ACTIONS_ISSUER,
+				"aud": "monochange.dev",
+				"exp": now + 300,
+				"nbf": now - 10,
+				"repository": "acme/service",
+				"repository_owner": "acme",
+				"repository_owner_id": "5001",
+			}),
+		),
+		(
+			"missing repository_owner",
+			serde_json::json!({
+				"iss": super::GITHUB_ACTIONS_ISSUER,
+				"aud": "monochange.dev",
+				"exp": now + 300,
+				"nbf": now - 10,
+				"repository": "acme/service",
+				"repository_id": "90002",
+				"repository_owner_id": "5001",
+			}),
+		),
+		(
+			"missing repository_owner_id",
+			serde_json::json!({
+				"iss": super::GITHUB_ACTIONS_ISSUER,
+				"aud": "monochange.dev",
+				"exp": now + 300,
+				"nbf": now - 10,
+				"repository": "acme/service",
+				"repository_id": "90002",
+				"repository_owner": "acme",
+			}),
+		),
+		(
+			"numeric repository_id instead of string",
+			serde_json::json!({
+				"iss": super::GITHUB_ACTIONS_ISSUER,
+				"aud": "monochange.dev",
+				"exp": now + 300,
+				"nbf": now - 10,
+				"repository": "acme/service",
+				"repository_id": 90002,
+				"repository_owner": "acme",
+				"repository_owner_id": "5001",
+			}),
+		),
+		(
+			"numeric repository_owner_id instead of string",
+			serde_json::json!({
+				"iss": super::GITHUB_ACTIONS_ISSUER,
+				"aud": "monochange.dev",
+				"exp": now + 300,
+				"nbf": now - 10,
+				"repository": "acme/service",
+				"repository_id": "90002",
+				"repository_owner": "acme",
+				"repository_owner_id": 5001,
+			}),
+		),
+	] {
+		let token = sign(claims);
+		assert!(
+			matches!(verifier.verify(&token).await, Err(OidcError::Validation(_))),
+			"expected validation rejection for {case_name}"
+		);
+	}
+}
+
+#[tokio::test]
+async fn verify_and_verify_with_audience_require_exp_nbf_iss_and_string_aud() {
+	use jsonwebtoken::Algorithm;
+	use jsonwebtoken::EncodingKey;
+	use jsonwebtoken::Header;
+	use jsonwebtoken::encode;
+	use rsa::RsaPrivateKey;
+	use rsa::pkcs1::EncodeRsaPrivateKey;
+	use rsa::rand_core::OsRng;
+	use rsa::traits::PublicKeyParts;
+
+	let private = RsaPrivateKey::new(&mut OsRng, 2048).unwrap();
+	let der = private.to_pkcs1_der().unwrap().as_bytes().to_vec();
+	let n = URL_SAFE_NO_PAD.encode(private.n().to_bytes_be());
+	let e = URL_SAFE_NO_PAD.encode(private.e().to_bytes_be());
+	let jwks_doc = serde_json::json!({
+		"keys": [{
+			"kty": "RSA",
+			"kid": "spec-claims-key",
+			"use": "sig",
+			"alg": "RS256",
+			"n": n,
+			"e": e,
+		}],
+	});
+
+	let server = MockServer::start_async().await;
+	server
+		.mock_async(|when, then| {
+			when.method(GET).path("/jwks");
+			then.json_body(jwks_doc);
+		})
+		.await;
+	let verifier = verifier(&server);
+	let now = chrono::Utc::now().timestamp();
+
+	let sign = |claims: serde_json::Value| {
+		encode(
+			&Header {
+				alg: Algorithm::RS256,
+				kid: Some("spec-claims-key".to_owned()),
+				..Default::default()
+			},
+			&claims,
+			&EncodingKey::from_rsa_der(&der),
+		)
+		.unwrap()
+	};
+
+	let base_claims = |aud: &str| {
+		serde_json::json!({
+			"iss": super::GITHUB_ACTIONS_ISSUER,
+			"aud": aud,
+			"exp": now + 300,
+			"nbf": now - 10,
+			"repository": "acme/service",
+			"repository_id": "90002",
+			"repository_owner": "acme",
+			"repository_owner_id": "5001",
+		})
+	};
+
+	// Valid tokens pass on both `verify` (release audience) and
+	// `verify_with_audience` (CI decide audience).
+	let release_valid = sign(base_claims("monochange.dev"));
+	assert_eq!(
+		verifier.verify(&release_valid).await.unwrap().repository,
+		"acme/service"
+	);
+	let decide_valid = sign(base_claims(super::CI_DECIDE_AUDIENCE));
+	assert_eq!(
+		verifier
+			.verify_with_audience(&decide_valid, super::CI_DECIDE_AUDIENCE)
+			.await
+			.unwrap()
+			.numeric_repository_id(),
+		Some(90002)
+	);
+
+	// Test every required spec claim omission and non-string aud/iss against
+	// BOTH `verify` (release audience) and `verify_with_audience` (decide audience).
+	for (aud, use_default_verify) in [("monochange.dev", true), (super::CI_DECIDE_AUDIENCE, false)]
+	{
+		let mut missing_exp = base_claims(aud);
+		missing_exp.as_object_mut().unwrap().remove("exp");
+
+		let mut missing_nbf = base_claims(aud);
+		missing_nbf.as_object_mut().unwrap().remove("nbf");
+
+		let mut missing_iss = base_claims(aud);
+		missing_iss.as_object_mut().unwrap().remove("iss");
+
+		let mut missing_aud = base_claims(aud);
+		missing_aud.as_object_mut().unwrap().remove("aud");
+
+		let mut numeric_aud = base_claims(aud);
+		numeric_aud["aud"] = serde_json::json!(12345);
+
+		let mut numeric_iss = base_claims(aud);
+		numeric_iss["iss"] = serde_json::json!(12345);
+
+		let mut array_iss = base_claims(aud);
+		array_iss["iss"] = serde_json::json!([super::GITHUB_ACTIONS_ISSUER]);
+
+		let mut multi_array_iss = base_claims(aud);
+		multi_array_iss["iss"] =
+			serde_json::json!([super::GITHUB_ACTIONS_ISSUER, "https://other.example"]);
+
+		let mut wrong_array_aud = base_claims(aud);
+		wrong_array_aud["aud"] = serde_json::json!(["https://other.example"]);
+
+		for (label, claims) in [
+			("missing exp", missing_exp),
+			("missing nbf", missing_nbf),
+			("missing iss", missing_iss),
+			("missing aud", missing_aud),
+			("numeric aud", numeric_aud),
+			("numeric iss", numeric_iss),
+			("array iss", array_iss),
+			("multi-element array iss", multi_array_iss),
+			("array aud without expected audience", wrong_array_aud),
+		] {
+			let token = sign(claims);
+			let result = if use_default_verify {
+				verifier.verify(&token).await
+			} else {
+				verifier.verify_with_audience(&token, aud).await
+			};
+			assert!(
+				matches!(result, Err(OidcError::Validation(_))),
+				"expected OidcError::Validation for {label} (aud={aud}), got {result:?}"
+			);
+		}
+
+		// Valid RFC 7519 `aud` array containing the expected audience still passes.
+		let mut valid_array_aud = base_claims(aud);
+		valid_array_aud["aud"] = serde_json::json!(["https://other.example", aud]);
+		let valid_array_aud_token = sign(valid_array_aud);
+		let decoded = if use_default_verify {
+			verifier.verify(&valid_array_aud_token).await.unwrap()
+		} else {
+			verifier
+				.verify_with_audience(&valid_array_aud_token, aud)
+				.await
+				.unwrap()
+		};
+		assert_eq!(decoded.iss, super::GITHUB_ACTIONS_ISSUER);
+	}
+}

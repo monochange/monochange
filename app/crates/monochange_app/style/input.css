@@ -54,6 +54,10 @@
     --mc-hero-muted: #bdb9dc;
     --mc-signal: #ffc641;
     --mc-glow: #6943ee59;
+    --mc-mint-text: #066f51;
+    --mc-mint-dot: #049e74;
+    --mc-signal-soft: #feefc7;
+    --mc-signal-text: #663d07;
     --mc-radius-strategy: 8px;
     --mc-radius-control: 12px;
     --mc-radius-panel: 16px;
@@ -83,6 +87,10 @@
     --mc-hero-muted: #bdb9dc;
     --mc-signal: #ffc641;
     --mc-glow: #6943ee59;
+    --mc-mint-text: #a0eecd;
+    --mc-mint-dot: #62e5b5;
+    --mc-signal-soft: #462d0b;
+    --mc-signal-text: #fbe08a;
     --color-page: #120f24;
     --color-surface: #1f1a36;
     --color-mute: #b4b0cf;
@@ -264,6 +272,63 @@ details[open] > .organization-summary .chevron { transform: rotate(180deg); }
   .pager { justify-content: center; text-align: center; }
   .pager p { width: 100%; }
 }
+/* AI model keys: ruled rows whose buttons sit beside the key. A test's outcome
+   and a confirmation open on a full line below, leaving the buttons in place. */
+.dashboard-section > form + .model-keys { margin-top: 2.5rem; }
+.model-keys .repository-heading { display: block; }
+.model-keys .repository-heading p { max-width: 65ch; margin-top: .5rem; }
+.model-keys > h3 { margin-top: 2rem; font-size: 1.2rem; font-weight: 700; scroll-margin-top: 7rem; }
+.model-keys .project-empty a { color: var(--accent); text-decoration: underline; }
+.model-keys .project-form-panel { margin-top: 1.25rem; }
+.model-keys .project-form .field-hint { font-family: inherit; }
+.model-keys .project-form :is(input, select):focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+.model-keys .form-error, .repo-model-link .form-error { color: #900d2a; }
+.model-keys .form-error { max-width: 40rem; margin-top: .75rem; }
+.model-key-provider { position: relative; }
+.model-key-provider svg { position: absolute; right: .85rem; bottom: .9rem; color: var(--muted); pointer-events: none; }
+.model-keys .model-key-provider select { appearance: none; padding-right: 2.6rem; background: var(--page); cursor: pointer; }
+.model-keys .model-key-list { margin-top: 1rem; border-bottom: 1px solid var(--rule); }
+.model-key-list li { flex-wrap: wrap; justify-content: flex-start; gap: 0 .5rem; padding-block: .75rem; }
+.model-key-list li > div:first-child { flex: 1 1 18rem; min-width: 0; padding-right: .5rem; }
+.model-key-list :is(h3, h4) { font-size: 1.05rem; font-weight: 700; }
+.model-key-list code, .model-key-hint { font-family: var(--font-mono); font-size: .85em; }
+.model-key-list form, .confirm-action > summary { margin-block: .25rem; }
+.model-key-hint { white-space: nowrap; }
+.model-key-used { display: inline-block; }
+.model-keys .model-key-notice, .repo-model-link .model-key-notice { color: var(--mc-mint-text); font-weight: 700; margin-top: .5rem; }
+.model-key-result { order: 1; flex: 0 0 100%; }
+.model-key-warning { padding: .8rem 1rem; border-radius: 12px; background: var(--mc-signal-soft); color: var(--mc-signal-text); font-weight: 700; }
+.confirm-action > summary { list-style: none; }
+.confirm-action > summary::-webkit-details-marker { display: none; }
+.confirm-action[open] { flex: 0 0 100%; order: 2; }
+.confirm-action .project-form { margin-top: .5rem; }
+@supports selector(::details-content) {
+  .confirm-action, .confirm-action[open] { display: contents; }
+  .confirm-action::details-content { order: 2; flex: 0 0 100%; }
+  .confirm-action:not([open])::details-content { display: none; }
+}
+/* Dashboard rows: the key control sits before the visibility chip on wide
+   screens and takes its own line under the repository on narrow ones. */
+.repository-page > li > div:first-child { flex: 1 1 0; min-width: 0; }
+.repository-page > li > .chip { order: 1; flex: none; min-width: 4.25rem; justify-content: center; }
+.repo-model-link { flex: none; }
+.repo-model-link-form { display: flex; align-items: center; gap: .5rem; }
+.repo-model-link label { position: relative; display: flex; align-items: center; }
+.repo-model-link label svg { position: absolute; right: .75rem; color: var(--muted); pointer-events: none; }
+.repo-model-link select { appearance: none; width: 15rem; min-height: 44px; padding: .45rem 2.4rem .45rem .8rem; border: 1.5px solid var(--rule); border-radius: 12px; background: var(--surface); color: var(--ink); font: inherit; text-overflow: ellipsis; cursor: pointer; }
+.repo-model-link .model-key-notice { margin-top: .25rem; font-size: .9rem; }
+.repo-model-link .form-error { max-width: 22rem; margin-top: .5rem; }
+.model-key-source { display: flex; align-items: center; gap: .5rem; }
+.model-key-source::before { content: ""; width: .5rem; height: .5rem; border-radius: 50%; background: var(--mc-mint-dot); }
+@media (max-width: 760px) {
+  .repository-page > li { flex-wrap: wrap; row-gap: .5rem; }
+  .model-key-list li > div:first-child { flex-basis: 100%; margin-bottom: .35rem; }
+  .repository-page > li > .chip { order: 0; }
+  .repository-page > li > .repo-model-link { flex: 0 0 100%; min-width: 0; }
+  .repo-model-link-form label { flex: 1; min-width: 0; }
+  .repo-model-link select { width: 100%; }
+  .repo-model-link .form-error { max-width: none; }
+}
 .organization-avatar { flex: none; display: grid; place-items: center; width: 48px; height: 48px; border-radius: var(--mc-radius-control); background: var(--mc-accent-soft); color: var(--mc-accent-deep); font-family: "Bricolage Grotesque", sans-serif; font-weight: 800; font-size: 1.4rem; object-fit: cover; }
 :root.dark .organization-avatar { color: var(--mc-accent); }
 .breadcrumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 0 .6rem; margin-bottom: 1.5rem; overflow-wrap: anywhere; color: var(--muted); font-size: .95rem; }
@@ -314,11 +379,12 @@ details[open] > .organization-summary .chevron { transform: rotate(180deg); }
 .checkbox-list input { width: 1.1rem; height: 1.1rem; accent-color: var(--accent); }
 .form-error { padding: .8rem 1rem; border-radius: 12px; background: #ffe3e6; color: #900d2a; font-weight: 700; }
 .danger-zone p { color: var(--muted); }
-.danger-zone > summary.text-link { color: #b61537; }
-:root.dark .danger-zone > summary.text-link { color: #fca0a7; }
+.danger-zone > summary.text-link, .danger-zone > summary.button { color: #b61537; }
+:root.dark .danger-zone > summary.text-link, :root.dark .danger-zone > summary.button { color: #fca0a7; }
 .button-danger { background: #b61537; color: white; }
 .button-danger:hover { background: #900d2a; }
-button.button:disabled { opacity: .55; cursor: progress; }
+button.button:disabled, .button[aria-disabled="true"] { opacity: .55; cursor: progress; }
+.button-compact { min-height: 44px; padding: .5rem 1rem; }
 /* The feedback console reuses the ruled workspace rhythm with collapsible cards. */
 .console-list { display: grid; gap: .9rem; margin-top: 1.5rem; }
 .console-card { border: 1px solid var(--rule); border-radius: 16px; background: var(--surface); transition: border-color .18s ease, box-shadow .18s ease; }

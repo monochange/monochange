@@ -693,3 +693,510 @@ fn release_tags_name_their_version() {
 	assert_eq!(super::release_version("1.2.0"), "1.2.0");
 	assert_eq!(super::release_version("version-2"), "version-2");
 }
+
+// ---------------------------------------------------------------------------
+// Repository transfer model-key link revocation regression tests
+// ---------------------------------------------------------------------------
+
+struct TransferOidcKeys {
+	pkcs1_der: Vec<u8>,
+	jwks_json: String,
+}
+
+fn transfer_oidc_keys() -> &'static TransferOidcKeys {
+	use std::sync::OnceLock;
+
+	use base64::Engine;
+	use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+	use rsa::RsaPrivateKey;
+	use rsa::pkcs1::EncodeRsaPrivateKey;
+	use rsa::rand_core::OsRng;
+	use rsa::traits::PublicKeyParts;
+
+	static KEYS: OnceLock<TransferOidcKeys> = OnceLock::new();
+	KEYS.get_or_init(|| {
+		let private = RsaPrivateKey::new(&mut OsRng, 2048).unwrap();
+		let pkcs1_der = private.to_pkcs1_der().unwrap().as_bytes().to_vec();
+		let n = URL_SAFE_NO_PAD.encode(private.n().to_bytes_be());
+		let e = URL_SAFE_NO_PAD.encode(private.e().to_bytes_be());
+		let jwks_json = serde_json::json!({
+			"keys": [{
+				"kty": "RSA",
+				"kid": "transfer-test-key-1",
+				"use": "sig",
+				"alg": "RS256",
+				"n": n,
+				"e": e,
+			}]
+		})
+		.to_string();
+		TransferOidcKeys {
+			pkcs1_der,
+			jwks_json,
+		}
+	})
+}
+
+fn sign_transfer_oidc(repo_id: i64, owner_login: &str, owner_id: i64) -> String {
+	use jsonwebtoken::Algorithm;
+	use jsonwebtoken::EncodingKey;
+	use jsonwebtoken::Header;
+	use jsonwebtoken::encode;
+
+	let now = chrono::Utc::now().timestamp();
+	let claims = serde_json::json!({
+		"iss": crate::oidc::GITHUB_ACTIONS_ISSUER,
+		"aud": crate::oidc::CI_DECIDE_AUDIENCE,
+		"exp": now + 600,
+		"nbf": now - 10,
+		"iat": now - 10,
+		"repository": format!("{owner_login}/project"),
+		"repository_id": repo_id.to_string(),
+		"repository_owner": owner_login,
+		"repository_owner_id": owner_id.to_string(),
+	});
+	encode(
+		&Header {
+			alg: Algorithm::RS256,
+			kid: Some("transfer-test-key-1".to_owned()),
+			..Default::default()
+		},
+		&claims,
+		&EncodingKey::from_rsa_der(&transfer_oidc_keys().pkcs1_der),
+	)
+	.unwrap()
+}
+
+async fn setup_transfer_state(
+	jwks: &httpmock::MockServer,
+	provider: &httpmock::MockServer,
+) -> (AppState, i32) {
+	use std::sync::Arc;
+
+	use httpmock::Method::GET;
+	use monochange_app_db::model_keys::NewModelKey;
+	use monochange_app_db::model_keys::create_user_key;
+	use monochange_app_db::model_keys::set_repository_link;
+
+	jwks.mock_async(|when, then| {
+		when.method(GET).path("/.well-known/jwks");
+		then.status(200)
+			.body(transfer_oidc_keys().jwks_json.clone());
+	})
+	.await;
+
+	let mut state = configured_state().await;
+	state.oidc = Arc::new(
+		crate::oidc::OidcVerifier::new("monochange.dev")
+			.with_jwks_url(&jwks.url("/.well-known/jwks")),
+	);
+	state.model_proxy_overrides = crate::model_proxy::ModelProxyOverrides {
+		openrouter_url: Some(provider.url("/openrouter/chat/completions")),
+		opencode_go_url: None,
+		ollama_url: None,
+	};
+
+	// Alice installs the app on installation 1001 with repo 90001; Bob has installation 2002.
+	assert_eq!(
+		deliver(
+			&state,
+			serde_json::json!({
+				"action": "created",
+				"installation": {"id": 1001, "account": {"id": 101, "login": "alice", "type": "User"}},
+				"sender": {"id": 101, "login": "alice"},
+				"repositories": [{"id": 90001, "full_name": "alice/project", "private": true}]
+			}),
+		)
+		.await,
+		StatusCode::OK
+	);
+	assert_eq!(
+		deliver(
+			&state,
+			serde_json::json!({
+				"action": "created",
+				"installation": {"id": 2002, "account": {"id": 202, "login": "bob", "type": "User"}},
+				"sender": {"id": 202, "login": "bob"},
+				"repositories": []
+			}),
+		)
+		.await,
+		StatusCode::OK
+	);
+
+	let alice_user_id: i32 = sqlx::query_scalar("SELECT id FROM users WHERE github_id = 101")
+		.fetch_one(&state.db)
+		.await
+		.unwrap();
+	let (repo_id, installation_id): (i32, i32) =
+		sqlx::query_as("SELECT id, installation_id FROM repositories WHERE github_repo_id = 90001")
+			.fetch_one(&state.db)
+			.await
+			.unwrap();
+	let alice_key = create_user_key(
+		&state.db,
+		alice_user_id,
+		&NewModelKey {
+			label: "Alice personal key",
+			provider: "openrouter",
+			base_url: None,
+			model: "deepseek/deepseek-v4.1-flash",
+			sealed_api_key: &state.token_vault.seal_with_purpose(
+				"sk-alice-secret-transfer-key-1111",
+				crate::token_vault::VaultPurpose::ModelKey,
+			),
+			key_hint: "1111",
+		},
+	)
+	.await
+	.unwrap();
+	set_repository_link(&state.db, repo_id, installation_id, Some(alice_key.id))
+		.await
+		.unwrap();
+
+	(state, alice_key.id)
+}
+
+async fn run_ci_decide_for_repo(
+	state: &AppState,
+	repo_id: i64,
+	owner_login: &str,
+	owner_id: i64,
+) -> Result<crate::ci_decide::CiDecideResponse, crate::ci_decide::CiDecideError> {
+	use axum::http::HeaderMap;
+	use axum::http::HeaderValue;
+	use axum::http::header::AUTHORIZATION;
+
+	let mut headers = HeaderMap::new();
+	headers.insert(
+		AUTHORIZATION,
+		HeaderValue::from_str(&format!(
+			"Bearer {}",
+			sign_transfer_oidc(repo_id, owner_login, owner_id)
+		))
+		.unwrap(),
+	);
+	let caller = crate::ci_decide::authenticate(state, &headers).await?;
+	crate::ci_decide::decide(
+		state,
+		&caller,
+		crate::ci_decide::CiDecideRequest {
+			version: 1,
+			jobs: vec!["lint".to_owned()],
+			messages: vec![crate::model_proxy::ProxyMessage {
+				role: "user".to_owned(),
+				content: "Run lint?".to_owned(),
+			}],
+		},
+	)
+	.await
+}
+
+#[tokio::test]
+async fn repository_transfer_added_then_removed_clears_previous_owners_model_key_link() {
+	use httpmock::Method::POST;
+
+	let jwks = httpmock::MockServer::start_async().await;
+	let provider = httpmock::MockServer::start_async().await;
+	let (state, _alice_key_id) = setup_transfer_state(&jwks, &provider).await;
+
+	let provider_mock = provider
+		.mock_async(|when, then| {
+			when.method(POST).path("/openrouter/chat/completions");
+			then.status(200).json_body(serde_json::json!({
+				"choices": [{"message": {"content": "{\"lint\":{\"run\":true,\"reason\":\"ok\"}}"}}]
+			}));
+		})
+		.await;
+
+	// Step 1: Bob's installation receives `added` for transferred repo 90001 first.
+	assert_eq!(
+		deliver(
+			&state,
+			serde_json::json!({
+				"action": "added",
+				"installation": {"id": 2002, "account": {"id": 202, "login": "bob", "type": "User"}},
+				"sender": {"id": 202, "login": "bob"},
+				"repositories_added": [{"id": 90001, "full_name": "bob/project", "private": true}]
+			}),
+		)
+		.await,
+		StatusCode::OK
+	);
+	// Step 2: Alice's old installation then receives `removed` for 90001.
+	assert_eq!(
+		deliver(
+			&state,
+			serde_json::json!({
+				"action": "removed",
+				"installation": {"id": 1001, "account": {"id": 101, "login": "alice", "type": "User"}},
+				"sender": {"id": 101, "login": "alice"},
+				"repositories_removed": [{"id": 90001, "full_name": "alice/project", "private": true}]
+			}),
+		)
+		.await,
+		StatusCode::OK
+	);
+
+	// Link must be deleted from repository_model_links.
+	let link_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM repository_model_links")
+		.fetch_one(&state.db)
+		.await
+		.unwrap();
+	assert_eq!(link_count, 0);
+
+	// Bob's workflow calling ci_decide must NOT contact the provider with Alice's key.
+	let err = run_ci_decide_for_repo(&state, 90001, "bob", 202)
+		.await
+		.unwrap_err();
+	assert_eq!(err.status, 404);
+	assert_eq!(err.error, "no_model_configured");
+	provider_mock.assert_calls_async(0).await;
+}
+
+#[tokio::test]
+async fn repository_transfer_removed_then_added_clears_previous_owners_model_key_link() {
+	use httpmock::Method::POST;
+
+	let jwks = httpmock::MockServer::start_async().await;
+	let provider = httpmock::MockServer::start_async().await;
+	let (state, _alice_key_id) = setup_transfer_state(&jwks, &provider).await;
+
+	let provider_mock = provider
+		.mock_async(|when, then| {
+			when.method(POST).path("/openrouter/chat/completions");
+			then.status(200).json_body(serde_json::json!({
+				"choices": [{"message": {"content": "{\"lint\":{\"run\":true,\"reason\":\"ok\"}}"}}]
+			}));
+		})
+		.await;
+
+	// Reverse order: Alice's installation receives `removed` first, then Bob receives `added`.
+	assert_eq!(
+		deliver(
+			&state,
+			serde_json::json!({
+				"action": "removed",
+				"installation": {"id": 1001, "account": {"id": 101, "login": "alice", "type": "User"}},
+				"sender": {"id": 101, "login": "alice"},
+				"repositories_removed": [{"id": 90001, "full_name": "alice/project", "private": true}]
+			}),
+		)
+		.await,
+		StatusCode::OK
+	);
+	assert_eq!(
+		deliver(
+			&state,
+			serde_json::json!({
+				"action": "added",
+				"installation": {"id": 2002, "account": {"id": 202, "login": "bob", "type": "User"}},
+				"sender": {"id": 202, "login": "bob"},
+				"repositories_added": [{"id": 90001, "full_name": "bob/project", "private": true}]
+			}),
+		)
+		.await,
+		StatusCode::OK
+	);
+
+	let link_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM repository_model_links")
+		.fetch_one(&state.db)
+		.await
+		.unwrap();
+	assert_eq!(link_count, 0);
+
+	let err = run_ci_decide_for_repo(&state, 90001, "bob", 202)
+		.await
+		.unwrap_err();
+	assert_eq!(err.status, 404);
+	assert_eq!(err.error, "no_model_configured");
+	provider_mock.assert_calls_async(0).await;
+}
+
+#[tokio::test]
+async fn installation_created_for_new_owner_clears_previous_owners_model_key_link() {
+	use httpmock::Method::POST;
+
+	let jwks = httpmock::MockServer::start_async().await;
+	let provider = httpmock::MockServer::start_async().await;
+	let (state, _alice_key_id) = setup_transfer_state(&jwks, &provider).await;
+
+	let provider_mock = provider
+		.mock_async(|when, then| {
+			when.method(POST).path("/openrouter/chat/completions");
+			then.status(200).json_body(serde_json::json!({
+				"choices": [{"message": {"content": "{\"lint\":{\"run\":true,\"reason\":\"ok\"}}"}}]
+			}));
+		})
+		.await;
+
+	// A brand-new installation 3003 arrives with repo 90001 in its `created` repository list.
+	assert_eq!(
+		deliver(
+			&state,
+			serde_json::json!({
+				"action": "created",
+				"installation": {"id": 3003, "account": {"id": 303, "login": "carol", "type": "User"}},
+				"sender": {"id": 303, "login": "carol"},
+				"repositories": [{"id": 90001, "full_name": "carol/project", "private": true}]
+			}),
+		)
+		.await,
+		StatusCode::OK
+	);
+
+	let link_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM repository_model_links")
+		.fetch_one(&state.db)
+		.await
+		.unwrap();
+	assert_eq!(link_count, 0);
+
+	let err = run_ci_decide_for_repo(&state, 90001, "carol", 303)
+		.await
+		.unwrap_err();
+	assert_eq!(err.status, 404);
+	assert_eq!(err.error, "no_model_configured");
+	provider_mock.assert_calls_async(0).await;
+}
+
+#[tokio::test]
+async fn resyncing_repository_within_same_installation_keeps_model_key_link() {
+	use httpmock::Method::POST;
+
+	let jwks = httpmock::MockServer::start_async().await;
+	let provider = httpmock::MockServer::start_async().await;
+	let (state, alice_key_id) = setup_transfer_state(&jwks, &provider).await;
+
+	let provider_mock = provider
+		.mock_async(|when, then| {
+			when.method(POST)
+				.path("/openrouter/chat/completions")
+				.header("authorization", "Bearer sk-alice-secret-transfer-key-1111");
+			then.status(200).json_body(serde_json::json!({
+				"choices": [{"message": {"content": "{\"lint\":{\"run\":true,\"reason\":\"same owner\"}}"}}]
+			}));
+		})
+		.await;
+
+	// Re-syncing repo 90001 (e.g. rename/visibility update) on the SAME installation 1001
+	// must keep Alice's personal key link intact.
+	assert_eq!(
+		deliver(
+			&state,
+			serde_json::json!({
+				"action": "added",
+				"installation": {"id": 1001, "account": {"id": 101, "login": "alice", "type": "User"}},
+				"sender": {"id": 101, "login": "alice"},
+				"repositories_added": [{"id": 90001, "full_name": "alice/project-renamed", "private": false}]
+			}),
+		)
+		.await,
+		StatusCode::OK
+	);
+
+	let linked_key_id: Option<i32> =
+		sqlx::query_scalar("SELECT model_key_id FROM repository_model_links")
+			.fetch_optional(&state.db)
+			.await
+			.unwrap();
+	assert_eq!(linked_key_id, Some(alice_key_id));
+
+	// A different owner claiming repo 90001 before any transfer webhook arrives
+	// must be rejected with 0 provider calls.
+	let mismatch_err = run_ci_decide_for_repo(&state, 90001, "bob", 202)
+		.await
+		.unwrap_err();
+	assert_eq!(mismatch_err.status, 403);
+	assert_eq!(mismatch_err.error, "repository_not_installed");
+	provider_mock.assert_calls_async(0).await;
+
+	// Alice's own matching workflow token still succeeds using her linked key.
+	let response = run_ci_decide_for_repo(&state, 90001, "alice", 101)
+		.await
+		.unwrap();
+	assert_eq!(response.provider, "openrouter");
+	assert!(response.decisions["lint"].run);
+	provider_mock.assert_calls_async(1).await;
+}
+
+#[tokio::test]
+async fn webhooks_populate_and_update_installation_github_account_id() {
+	let state = configured_state().await;
+
+	assert_eq!(
+		deliver(
+			&state,
+			serde_json::json!({
+				"action": "created",
+				"installation": {"id": 4001, "account": {"id": 7001, "login": "acme", "type": "Organization"}},
+				"sender": {"id": 101, "login": "alice"},
+				"repositories": [{"id": 91001, "full_name": "acme/repo", "private": true}]
+			}),
+		)
+		.await,
+		StatusCode::OK
+	);
+	let stored: Option<i64> = sqlx::query_scalar(
+		"SELECT github_account_id FROM installations WHERE github_installation_id = 4001",
+	)
+	.fetch_one(&state.db)
+	.await
+	.unwrap();
+	assert_eq!(stored, Some(7001));
+
+	// Simulate an older installation row whose github_account_id was NULL before migration 010.
+	sqlx::query(
+		"UPDATE installations SET github_account_id = NULL WHERE github_installation_id = 4001",
+	)
+	.execute(&state.db)
+	.await
+	.unwrap();
+
+	// An installation_repositories webhook backfills github_account_id from installation.account.id.
+	assert_eq!(
+		deliver(
+			&state,
+			serde_json::json!({
+				"action": "added",
+				"installation": {"id": 4001, "account": {"id": 7001, "login": "acme-renamed", "type": "Organization"}},
+				"sender": {"id": 101, "login": "alice"},
+				"repositories_added": [{"id": 91002, "full_name": "acme-renamed/other", "private": false}]
+			}),
+		)
+		.await,
+		StatusCode::OK
+	);
+	let backfilled: Option<i64> = sqlx::query_scalar(
+		"SELECT github_account_id FROM installations WHERE github_installation_id = 4001",
+	)
+	.fetch_one(&state.db)
+	.await
+	.unwrap();
+	assert_eq!(backfilled, Some(7001));
+
+	// Suspension/unsuspension webhooks also populate github_account_id when present.
+	sqlx::query(
+		"UPDATE installations SET github_account_id = NULL WHERE github_installation_id = 4001",
+	)
+	.execute(&state.db)
+	.await
+	.unwrap();
+	assert_eq!(
+		deliver(
+			&state,
+			serde_json::json!({
+				"action": "suspend",
+				"installation": {"id": 4001, "account": {"id": 7001, "login": "acme-renamed", "type": "Organization"}}
+			}),
+		)
+		.await,
+		StatusCode::OK
+	);
+	let after_suspend: Option<i64> = sqlx::query_scalar(
+		"SELECT github_account_id FROM installations WHERE github_installation_id = 4001",
+	)
+	.fetch_one(&state.db)
+	.await
+	.unwrap();
+	assert_eq!(after_suspend, Some(7001));
+}

@@ -7,6 +7,7 @@ use leptos_router::NavigateOptions;
 use leptos_router::hooks::use_navigate;
 use leptos_router::hooks::use_query_map;
 
+use crate::components::model_keys::RepositoryModelLinkControl;
 use crate::repository_filter::ORGANIZATION_KEY;
 use crate::repository_filter::RepositoryFilter;
 use crate::repository_filter::SEARCH_KEY;
@@ -114,9 +115,14 @@ pub fn RepositoryFilters(
 	}
 }
 
-/// One repository: its name, and its visibility as a chip.
+/// One repository: its name, its visibility chip, and optional AI model link control.
 #[component]
-fn RepositoryRow(repository: RepoInfo) -> impl IntoView {
+fn RepositoryRow(
+	repository: RepoInfo,
+	#[prop(optional_no_strip)] model_config: Option<
+		Signal<Option<monochange_shared::DashboardModelConfig>>,
+	>,
+) -> impl IntoView {
 	let name = repository
 		.github_full_name
 		.rsplit_once('/')
@@ -128,11 +134,33 @@ fn RepositoryRow(repository: RepoInfo) -> impl IntoView {
 	} else {
 		"Public"
 	};
+	let repo_id = repository.id;
+	let full_name = repository.github_full_name.clone();
 
 	view! {
 		<li>
 			<div><h3 title=repository.github_full_name.clone()>{name}</h3>{repository.installation_suspended.then(|| view! { <p>"Installation suspended"</p> })}</div>
 			<span class="chip">{visibility}</span>
+			{model_config.map(|config_signal| {
+				let full_name = full_name.clone();
+				view! {
+					<Suspense fallback=|| ()>
+						{move || {
+							config_signal.get().map(|config| {
+								let status = config.repository_status(repo_id).cloned();
+								view! {
+									<RepositoryModelLinkControl
+										repository_id=repo_id
+										repository_name=full_name.clone()
+										keys=config.keys
+										status=status
+									/>
+								}
+							})
+						}}
+					</Suspense>
+				}
+			})}
 		</li>
 	}
 }
@@ -144,6 +172,9 @@ pub fn RepositoryPager(
 	#[prop(into)] search: Signal<String>,
 	/// Names the list for assistive technology, such as "acme repositories".
 	label: String,
+	/// Optional dashboard AI model configuration for linking user keys per repository.
+	#[prop(optional_no_strip)]
+	model_config: Option<Signal<Option<monochange_shared::DashboardModelConfig>>>,
 ) -> impl IntoView {
 	let repositories = StoredValue::new(repositories);
 	// The page belongs to the search it was chosen for; a new search starts
@@ -156,8 +187,19 @@ pub fn RepositoryPager(
 		repositories.with_value(|repositories| repository_page(repositories, &search, page))
 	};
 	let go = move |page: usize| requested.set((search.get_untracked(), page));
+	let label = StoredValue::new(label);
 
 	view! {
+		// Keyed, so a key chosen in one row never shows on another repository.
+		<Show when=move || current().matches != 0>
+			<ul class="repository-list repository-page" aria-label=label.get_value()>
+				<For
+					each=move || current().repositories
+					key=|repository| repository.github_full_name.clone()
+					children=move |repository| view! { <RepositoryRow repository=repository model_config=model_config /> }
+				/>
+			</ul>
+		</Show>
 		{move || {
 			let page = current();
 
@@ -168,11 +210,8 @@ pub fn RepositoryPager(
 			let (previous, next) = (page.page - 1, page.page + 1);
 			let (has_previous, has_next) = (page.has_previous(), page.has_next());
 			view! {
-				<ul class="repository-list repository-page" aria-label=label.clone()>
-					{page.repositories.iter().cloned().map(|repository| view! { <RepositoryRow repository=repository /> }).collect::<Vec<_>>()}
-				</ul>
 				{(page.page_count > 1).then(|| view! {
-					<nav class="pager" aria-label=format!("{label} pages")>
+					<nav class="pager" aria-label=format!("{} pages", label.get_value())>
 						<p>"Showing " {page.first} "–" {page.last} " of " {page.matches}</p>
 						<div>
 							<button type="button" class="pager-button" disabled=!has_previous on:click=move |_| go(previous)>"Previous"</button>

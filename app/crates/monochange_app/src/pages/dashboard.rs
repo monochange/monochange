@@ -23,6 +23,8 @@ use crate::server_fns::installation::RepositoryConnectionStatus;
 use crate::server_fns::installation::permission_updates;
 use crate::server_fns::installation::release_cut_suggestions;
 use crate::server_fns::installation::repository_connection;
+use crate::server_fns::model_keys::DashboardModelConfig;
+use crate::server_fns::model_keys::list_dashboard_model_config;
 use crate::server_fns::organizations::OrganizationSummary;
 use crate::server_fns::organizations::list_organizations;
 
@@ -50,8 +52,10 @@ impl LazyRoute for DashboardRoute {
 			organizations,
 			connection,
 		} = this;
-		// GitHub lookups per installation stream in after the page.
+		// GitHub lookups per installation and model-key link config stream in
+		// after the page so they never block the repository list.
 		let permissions = Resource::new(|| (), |()| permission_updates());
+		let model_config = Resource::new(|| (), |()| list_dashboard_model_config());
 		let cut_suggestions = Resource::new(
 			move || {
 				organizations
@@ -75,7 +79,7 @@ impl LazyRoute for DashboardRoute {
 				<Suspense fallback=|| view! { <p role="status">"Loading your workspace…"</p> }>
 					{move || user.get().map(|result| match result {
 						Ok(Some(session)) => organizations.get().map(|result| match result {
-							Ok(organizations) => view! { <DashboardContent user=session organizations=organizations connection=connection permissions=permissions cut_suggestions=cut_suggestions /> }.into_any(),
+							Ok(organizations) => view! { <DashboardContent user=session organizations=organizations connection=connection permissions=permissions cut_suggestions=cut_suggestions model_config=model_config /> }.into_any(),
 							Err(_) => view! { <DashboardNotice title="Repositories couldn't be loaded" message="Please reload the page to try again." /> }.into_any(),
 						}).into_any(),
 
@@ -106,7 +110,9 @@ fn DashboardContent(
 	connection: Resource<Result<RepositoryConnectionStatus, server_fn::ServerFnError>>,
 	permissions: Resource<Result<Vec<PermissionUpdate>, server_fn::ServerFnError>>,
 	cut_suggestions: Resource<Result<Vec<ReleaseCutSuggestion>, server_fn::ServerFnError>>,
+	model_config: Resource<Result<DashboardModelConfig, server_fn::ServerFnError>>,
 ) -> impl IntoView {
+	let model_config_signal = Signal::derive(move || model_config.get().and_then(Result::ok));
 	let filter = use_repository_filter();
 	let repository_count: usize = organizations
 		.iter()
@@ -160,7 +166,7 @@ fn DashboardContent(
 					view! {
 						<RepositoryFilters filter=filter path="/dashboard".to_owned() organizations=logins />
 						<ul class="organization-list">
-							{organizations.into_iter().map(|organization| view! { <OrganizationCard organization=organization filter=filter open_by_default=open_by_default /> }).collect::<Vec<_>>()}
+							{organizations.into_iter().map(|organization| view! { <OrganizationCard organization=organization filter=filter open_by_default=open_by_default model_config=model_config_signal /> }).collect::<Vec<_>>()}
 						</ul>
 						<div class="repository-empty" hidden=move || matches.get() != 0><h3>"No repositories match"</h3><p>"Try a shorter name, or look in every account."</p><a href="/dashboard" class="button button-quiet">"Clear filters"</a></div>
 					}.into_any()
@@ -180,6 +186,7 @@ fn OrganizationCard(
 	filter: Memo<RepositoryFilter>,
 	/// Open without a filter, for a workspace with a single account.
 	open_by_default: bool,
+	model_config: Signal<Option<DashboardModelConfig>>,
 ) -> impl IntoView {
 	let path = organization.path();
 	let login = organization.login.clone();
@@ -231,7 +238,7 @@ fn OrganizationCard(
 					<ChevronIcon />
 				</summary>
 				<div class="organization-body">
-					<RepositoryPager repositories=organization.repositories search=search label=format!("{login} repositories") />
+					<RepositoryPager repositories=organization.repositories search=search label=format!("{login} repositories") model_config=Some(model_config) />
 					<a href=path class="text-link">"Open " {login.clone()} " to manage projects" <ArrowIcon /></a>
 				</div>
 			</details>

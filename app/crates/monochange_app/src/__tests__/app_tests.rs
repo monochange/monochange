@@ -690,10 +690,10 @@ async fn configured_dashboard_connects_to_verified_app_and_shows_suspended_repos
 
 	// Once for the installation link, once for the requested permissions.
 	metadata.assert_calls_async(2).await;
-	// Concurrent organization and permission resources may both see the legacy row.
+	// Concurrent organization, permission, and model-config resources may all see the legacy row.
 	let installation_calls = installation.calls_async().await;
 	assert!(
-		(2..=3).contains(&installation_calls),
+		(2..=4).contains(&installation_calls),
 		"first visit made {installation_calls} installation requests"
 	);
 	let (provider, external_id, account_type, status): (String, i64, String, String) =

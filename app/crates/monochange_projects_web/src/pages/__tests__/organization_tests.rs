@@ -119,3 +119,17 @@ async fn unconfirmed_accounts_list_projects_without_the_create_card() {
 	assert!(!empty.contains("project-grid"), "{empty}");
 	assert!(empty.contains("still confirming this account"), "{empty}");
 }
+
+#[tokio::test]
+async fn github_organizations_render_org_ai_model_settings_section() {
+	let mut org = with_projects(1, Vec::new(), true);
+	org.login = "acme".to_owned();
+	org.personal = false;
+	let html = crate::tests::render_at("/projects/acme", move || {
+		view! { <OrganizationContent organization=org.clone() /> }
+	})
+	.await;
+	assert!(html.contains("AI model for CI"), "{html}");
+	assert!(html.contains("Save organization key"), "{html}");
+	assert!(html.contains("type=\"password\""), "{html}");
+}
