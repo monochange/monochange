@@ -14,6 +14,8 @@ use monochange_core::PublishState;
 use serde_json::json;
 use support::init_git_repo_with_origin;
 use support::run_mc;
+use support::run_mc_with_env;
+use support::without_github_actions_context;
 use tempfile::tempdir;
 
 use super::*;
@@ -792,6 +794,40 @@ fn ci_decide_runs_always_jobs_and_unowned_changes_and_unconfigured_jobs() {
 		lint.reason
 	);
 	assert!(report.jobs.iter().any(|job| job.job == "docs" && !job.run));
+
+	// An explicit main ref still raises the floor. `run_mc` drops inherited
+	// `GITHUB_REF`, so this override is the only way the test process is on main.
+	let on_main = run_mc_with_env(
+		repo.path(),
+		&[
+			"ci",
+			"decide",
+			"--changed-files",
+			"crates/leptoskit_plugin_windowkit/src/lib.rs",
+			"--format",
+			"json",
+		],
+		&[
+			("GITHUB_REF_NAME", Some("main")),
+			("GITHUB_REF", Some("refs/heads/main")),
+		],
+	)
+	.unwrap();
+	let on_main_report: CiDecideReport = serde_json::from_str(&on_main).unwrap();
+	let lint_on_main = on_main_report
+		.jobs
+		.iter()
+		.find(|job| job.job == "lint")
+		.unwrap_or_else(|| panic!("lint job missing"));
+	assert!(lint_on_main.run);
+	assert!(
+		lint_on_main.reason.contains("default run, rigor strict")
+			&& lint_on_main
+				.reason
+				.contains("`always = true` in `[ci.jobs]`"),
+		"main floor should raise lint rigor: {}",
+		lint_on_main.reason
+	);
 
 	// An unowned change runs every configured job.
 	let output = run_mc(
@@ -2537,24 +2573,23 @@ packages = ["app"]
 	);
 
 	// Rule 2 (`always = true`) runs even with D=skip, G=skip, M=skip.
-	let always_out = temp_env::with_var("TEST_MATRIX_OVERRIDE_KEY", Some("k"), || {
-		run_mc(
-			repo.path(),
-			&[
-				"ci",
-				"decide",
-				"--branch",
-				"feat/docs",
-				"--api-url",
-				&server.url("/always-skip"),
-				"--changed-files",
-				"docs/guide.md",
-				"--format",
-				"json",
-			],
-		)
-		.unwrap()
-	});
+	let always_out = run_mc_with_env(
+		repo.path(),
+		&[
+			"ci",
+			"decide",
+			"--branch",
+			"feat/docs",
+			"--api-url",
+			&server.url("/always-skip"),
+			"--changed-files",
+			"docs/guide.md",
+			"--format",
+			"json",
+		],
+		&[("TEST_MATRIX_OVERRIDE_KEY", Some("k"))],
+	)
+	.unwrap();
 	let always_report: CiDecideReport = serde_json::from_str(&always_out).unwrap();
 	assert!(
 		always_report
@@ -2574,25 +2609,24 @@ packages = ["app"]
 	);
 
 	// Rule 1 (`--unconditional`) forces every job to run, even D=skip + G=skip + M=skip.
-	let uncond_out = temp_env::with_var("TEST_MATRIX_OVERRIDE_KEY", Some("k"), || {
-		run_mc(
-			repo.path(),
-			&[
-				"ci",
-				"decide",
-				"--branch",
-				"feat/docs",
-				"--unconditional",
-				"--api-url",
-				&server.url("/always-skip"),
-				"--changed-files",
-				"docs/guide.md",
-				"--format",
-				"json",
-			],
-		)
-		.unwrap()
-	});
+	let uncond_out = run_mc_with_env(
+		repo.path(),
+		&[
+			"ci",
+			"decide",
+			"--branch",
+			"feat/docs",
+			"--unconditional",
+			"--api-url",
+			&server.url("/always-skip"),
+			"--changed-files",
+			"docs/guide.md",
+			"--format",
+			"json",
+		],
+		&[("TEST_MATRIX_OVERRIDE_KEY", Some("k"))],
+	)
+	.unwrap();
 	let uncond_report: CiDecideReport = serde_json::from_str(&uncond_out).unwrap();
 	assert!(uncond_report.unconditional);
 	assert!(uncond_report.jobs.iter().all(|j| j.run));
@@ -2987,24 +3021,23 @@ packages = ["app"]
 
 	// `--api-url` (and provider URL env vars) can still target local HTTP mock servers
 	// even though `[ci.model].url` itself requires `https://`.
-	let output = temp_env::with_var("TEST_CI_CUSTOM_OR_KEY", Some("custom-env-secret"), || {
-		run_mc(
-			repo.path(),
-			&[
-				"ci",
-				"decide",
-				"--branch",
-				"feat/ios",
-				"--api-url",
-				&url,
-				"--changed-files",
-				"crates/app/src/lib.rs",
-				"--format",
-				"json",
-			],
-		)
-		.unwrap()
-	});
+	let output = run_mc_with_env(
+		repo.path(),
+		&[
+			"ci",
+			"decide",
+			"--branch",
+			"feat/ios",
+			"--api-url",
+			&url,
+			"--changed-files",
+			"crates/app/src/lib.rs",
+			"--format",
+			"json",
+		],
+		&[("TEST_CI_CUSTOM_OR_KEY", Some("custom-env-secret"))],
+	)
+	.unwrap();
 
 	mock.assert();
 	let report: CiDecideReport = serde_json::from_str(&output).unwrap();
@@ -3483,28 +3516,25 @@ packages = ["app"]
 "#,
 	);
 
-	let ok_output = temp_env::with_vars(
-		[
-			("TEST_RULE1_MODEL_KEY", Some("secret")),
-			("OPENROUTER_API_URL", Some(&server.url("/ok"))),
+	let ok_url = server.url("/ok");
+	let ok_output = run_mc_with_env(
+		repo.path(),
+		&[
+			"ci",
+			"decide",
+			"--branch",
+			"main",
+			"--changed-files",
+			"docs/guide.md",
+			"--format",
+			"json",
 		],
-		|| {
-			run_mc(
-				repo.path(),
-				&[
-					"ci",
-					"decide",
-					"--branch",
-					"main",
-					"--changed-files",
-					"docs/guide.md",
-					"--format",
-					"json",
-				],
-			)
-			.unwrap()
-		},
-	);
+		&[
+			("TEST_RULE1_MODEL_KEY", Some("secret")),
+			("OPENROUTER_API_URL", Some(ok_url.as_str())),
+		],
+	)
+	.unwrap();
 
 	ok_mock.assert();
 	let ok_report: CiDecideReport = serde_json::from_str(&ok_output).unwrap();
@@ -3526,24 +3556,23 @@ packages = ["app"]
 	assert!(android.reason.contains("model said run (needs check)"));
 
 	// When the model fails under rule 1, M = none; the gate succeeds and `run` stays true.
-	let fail_output = temp_env::with_var("TEST_RULE1_MODEL_KEY", Some("secret"), || {
-		run_mc(
-			repo.path(),
-			&[
-				"ci",
-				"decide",
-				"--branch",
-				"main",
-				"--api-url",
-				&server.url("/fail"),
-				"--changed-files",
-				"docs/guide.md",
-				"--format",
-				"json",
-			],
-		)
-		.unwrap()
-	});
+	let fail_output = run_mc_with_env(
+		repo.path(),
+		&[
+			"ci",
+			"decide",
+			"--branch",
+			"main",
+			"--api-url",
+			&server.url("/fail"),
+			"--changed-files",
+			"docs/guide.md",
+			"--format",
+			"json",
+		],
+		&[("TEST_RULE1_MODEL_KEY", Some("secret"))],
+	)
+	.unwrap();
 
 	fail_mock.assert();
 	let fail_report: CiDecideReport = serde_json::from_str(&fail_output).unwrap();
@@ -3616,30 +3645,28 @@ packages = ["app"]
 	// 1. Leptoskit docs-only push to `main`:
 	//    run-everything forces run=true, while would_run=false.
 	//    Verify using the real `monochange/actions/ci` argument shape (`--prior-decision y`).
-	let docs_decision: CiDecideReport =
-		temp_env::with_var("TEST_MAIN_LEARN_KEY", Some("k"), || {
-			serde_json::from_str(
-				&run_mc(
-					repo.path(),
-					&[
-						"ci",
-						"decide",
-						"--branch",
-						"main",
-						"--commit",
-						"main-docs-1",
-						"--api-url",
-						&chat_url,
-						"--changed-files",
-						"docs/guide.md",
-						"--format",
-						"json",
-					],
-				)
-				.unwrap(),
-			)
-			.unwrap()
-		});
+	let docs_decision: CiDecideReport = serde_json::from_str(
+		&run_mc_with_env(
+			repo.path(),
+			&[
+				"ci",
+				"decide",
+				"--branch",
+				"main",
+				"--commit",
+				"main-docs-1",
+				"--api-url",
+				&chat_url,
+				"--changed-files",
+				"docs/guide.md",
+				"--format",
+				"json",
+			],
+			&[("TEST_MAIN_LEARN_KEY", Some("k"))],
+		)
+		.unwrap(),
+	)
+	.unwrap();
 	let unit_docs = docs_decision
 		.jobs
 		.iter()
@@ -3706,30 +3733,28 @@ packages = ["app"]
 	//      would_run=true, run=true.
 	//    - `ios` (D=skip, configured=strict, G=true, M=skip):
 	//      would_run=false, run=true.
-	let code_decision: CiDecideReport =
-		temp_env::with_var("TEST_MAIN_LEARN_KEY", Some("k"), || {
-			serde_json::from_str(
-				&run_mc(
-					repo.path(),
-					&[
-						"ci",
-						"decide",
-						"--branch",
-						"main",
-						"--commit",
-						"main-code-2",
-						"--api-url",
-						&chat_url,
-						"--changed-files",
-						"crates/app/src/lib.rs",
-						"--format",
-						"json",
-					],
-				)
-				.unwrap(),
-			)
-			.unwrap()
-		});
+	let code_decision: CiDecideReport = serde_json::from_str(
+		&run_mc_with_env(
+			repo.path(),
+			&[
+				"ci",
+				"decide",
+				"--branch",
+				"main",
+				"--commit",
+				"main-code-2",
+				"--api-url",
+				&chat_url,
+				"--changed-files",
+				"crates/app/src/lib.rs",
+				"--format",
+				"json",
+			],
+			&[("TEST_MAIN_LEARN_KEY", Some("k"))],
+		)
+		.unwrap(),
+	)
+	.unwrap();
 	let unit_code = code_decision
 		.jobs
 		.iter()
@@ -3821,29 +3846,28 @@ packages = ["app"]
 
 	// 3. A subsequent PR touching `crates/app/src/lib.rs` now runs `ios` via the learned rule
 	//    (rule 3), even though the model would have skipped it.
-	let pr_decision: CiDecideReport = temp_env::with_var("TEST_MAIN_LEARN_KEY", Some("k"), || {
-		serde_json::from_str(
-			&run_mc(
-				repo.path(),
-				&[
-					"ci",
-					"decide",
-					"--branch",
-					"feat/follow-up",
-					"--job",
-					"ios",
-					"--api-url",
-					&chat_url,
-					"--changed-files",
-					"crates/app/src/lib.rs",
-					"--format",
-					"json",
-				],
-			)
-			.unwrap(),
+	let pr_decision: CiDecideReport = serde_json::from_str(
+		&run_mc_with_env(
+			repo.path(),
+			&[
+				"ci",
+				"decide",
+				"--branch",
+				"feat/follow-up",
+				"--job",
+				"ios",
+				"--api-url",
+				&chat_url,
+				"--changed-files",
+				"crates/app/src/lib.rs",
+				"--format",
+				"json",
+			],
+			&[("TEST_MAIN_LEARN_KEY", Some("k"))],
 		)
-		.unwrap()
-	});
+		.unwrap(),
+	)
+	.unwrap();
 	assert!(pr_decision.jobs[0].run);
 	assert!(pr_decision.jobs[0].would_run);
 	assert!(!pr_decision.jobs[0].matched_learned_rules.is_empty());
@@ -4648,30 +4672,26 @@ fn provider_non_2xx_error_excerpts_redact_keys_neutralize_commands_and_handle_ed
 		"[ci.model]\nprovider = \"opencode-go\"\napi_key_env = \"TEST_SINK_KEY\"\n\n[ci.jobs.unit-tests]\npackages = [\"app\"]\n",
 	);
 	let gh_out_file = repo.path().join("gh_out.txt");
-	let gh_stdout = temp_env::with_vars(
-		[
+	let gh_stdout = run_mc_with_env(
+		repo.path(),
+		&[
+			"ci",
+			"decide",
+			"--branch",
+			"feat/sink",
+			"--api-url",
+			&server.url("/bad"),
+			"--changed-files",
+			"crates/app/src/lib.rs",
+			"--format",
+			"github-outputs",
+		],
+		&[
 			("TEST_SINK_KEY", Some("secret-sink-key")),
 			("GITHUB_OUTPUT", Some(gh_out_file.to_str().unwrap())),
 		],
-		|| {
-			run_mc(
-				repo.path(),
-				&[
-					"ci",
-					"decide",
-					"--branch",
-					"feat/sink",
-					"--api-url",
-					&server.url("/bad"),
-					"--changed-files",
-					"crates/app/src/lib.rs",
-					"--format",
-					"github-outputs",
-				],
-			)
-			.unwrap()
-		},
-	);
+	)
+	.unwrap();
 	bad_mock.assert();
 	let gh_written = fs::read_to_string(&gh_out_file).unwrap();
 	assert!(!gh_stdout.contains("SENTINEL_ERR_EXCERPT"));
@@ -4733,24 +4753,23 @@ fn provider_non_2xx_error_excerpts_redact_keys_neutralize_commands_and_handle_ed
 		String::from_utf8_lossy(&received).into_owned()
 	});
 
-	let second_json = temp_env::with_var("TEST_SINK_KEY", Some("secret-sink-key"), || {
-		run_mc(
-			repo.path(),
-			&[
-				"ci",
-				"decide",
-				"--branch",
-				"feat/sink-2",
-				"--api-url",
-				&inspect_url,
-				"--changed-files",
-				"crates/app/src/lib.rs",
-				"--format",
-				"json",
-			],
-		)
-		.unwrap()
-	});
+	let second_json = run_mc_with_env(
+		repo.path(),
+		&[
+			"ci",
+			"decide",
+			"--branch",
+			"feat/sink-2",
+			"--api-url",
+			&inspect_url,
+			"--changed-files",
+			"crates/app/src/lib.rs",
+			"--format",
+			"json",
+		],
+		&[("TEST_SINK_KEY", Some("secret-sink-key"))],
+	)
+	.unwrap();
 	let raw_wire_request = inspect_handle.join().unwrap();
 	assert!(
 		raw_wire_request.contains("unit-tests=y"),
@@ -4913,8 +4932,9 @@ paths = ["other/**"]
 	let decide_matches = cli_matches.subcommand_matches("decide").unwrap();
 
 	let decide_started = std::time::Instant::now();
-	let decide_json =
-		temp_env::with_var("TEST_TIMEOUT_API_KEY", Some("test-timeout-token"), || {
+	let decide_json = without_github_actions_context(
+		&[("TEST_TIMEOUT_API_KEY", Some("test-timeout-token"))],
+		|| {
 			runtime
 				.block_on(decide::decide_pipeline_with_timeout(
 					repo.path(),
@@ -4923,7 +4943,8 @@ paths = ["other/**"]
 					Some(short_timeout),
 				))
 				.unwrap()
-		});
+		},
+	);
 	let decide_elapsed = decide_started.elapsed();
 	assert!(
 		decide_accepted_rx
@@ -5163,24 +5184,23 @@ paths = ["other/**"]
 			let repo = tempdir().unwrap();
 			init_git_repo_with_origin(repo.path(), "https://github.com/acme/none-provider.git");
 			write_case(repo.path(), rigor, provider_block);
-			let out = temp_env::with_var("TEST_NONE_FALLBACK_KEY", Some("test-none-key"), || {
-				run_mc(
-					repo.path(),
-					&[
-						"ci",
-						"decide",
-						"--branch",
-						"feat/test",
-						"--api-url",
-						url,
-						"--changed-files",
-						"crates/app/src/lib.rs",
-						"--format",
-						"json",
-					],
-				)
-				.unwrap()
-			});
+			let out = run_mc_with_env(
+				repo.path(),
+				&[
+					"ci",
+					"decide",
+					"--branch",
+					"feat/test",
+					"--api-url",
+					url,
+					"--changed-files",
+					"crates/app/src/lib.rs",
+					"--format",
+					"json",
+				],
+				&[("TEST_NONE_FALLBACK_KEY", Some("test-none-key"))],
+			)
+			.unwrap();
 			let report: CiDecideReport = serde_json::from_str(&out).unwrap();
 			assert_graph_fallback(&report, &format!("{kind}/{rigor}"), expected_reason);
 		}
@@ -5210,16 +5230,19 @@ paths = ["other/**"]
 		])
 		.unwrap();
 	let decide_matches = cli_matches.subcommand_matches("decide").unwrap();
-	let timeout_out = temp_env::with_var("TEST_NONE_FALLBACK_KEY", Some("test-none-key"), || {
-		runtime
-			.block_on(decide::decide_pipeline_with_timeout(
-				repo.path(),
-				decide_matches,
-				None,
-				Some(std::time::Duration::from_millis(150)),
-			))
-			.unwrap()
-	});
+	let timeout_out = without_github_actions_context(
+		&[("TEST_NONE_FALLBACK_KEY", Some("test-none-key"))],
+		|| {
+			runtime
+				.block_on(decide::decide_pipeline_with_timeout(
+					repo.path(),
+					decide_matches,
+					None,
+					Some(std::time::Duration::from_millis(150)),
+				))
+				.unwrap()
+		},
+	);
 	assert!(
 		accepted_rx
 			.recv_timeout(std::time::Duration::from_secs(2))
@@ -5272,24 +5295,23 @@ packages = ["leptoskit_windows"]
 		)
 		.unwrap();
 
-		let out = temp_env::with_var("TEST_UNOWNED_OVERRULE_KEY", Some("test-key"), || {
-			run_mc(
-				repo.path(),
-				&[
-					"ci",
-					"decide",
-					"--branch",
-					"feat/unowned-check",
-					"--api-url",
-					&server.url("/skip-all"),
-					"--changed-files",
-					changed_files,
-					"--format",
-					"json",
-				],
-			)
-			.unwrap()
-		});
+		let out = run_mc_with_env(
+			repo.path(),
+			&[
+				"ci",
+				"decide",
+				"--branch",
+				"feat/unowned-check",
+				"--api-url",
+				&server.url("/skip-all"),
+				"--changed-files",
+				changed_files,
+				"--format",
+				"json",
+			],
+			&[("TEST_UNOWNED_OVERRULE_KEY", Some("test-key"))],
+		)
+		.unwrap();
 
 		serde_json::from_str(&out).unwrap()
 	};
@@ -5427,24 +5449,23 @@ packages = ["app"]
 	);
 
 	let decide_reason = |changed_files: &str| -> String {
-		let out = temp_env::with_var("TEST_BOUNDED_OVERRULE_KEY", Some("test-key"), || {
-			run_mc(
-				repo.path(),
-				&[
-					"ci",
-					"decide",
-					"--branch",
-					"feat/bounded-overrule",
-					"--api-url",
-					&server.url("/bounded-overrule"),
-					"--changed-files",
-					changed_files,
-					"--format",
-					"json",
-				],
-			)
-			.unwrap()
-		});
+		let out = run_mc_with_env(
+			repo.path(),
+			&[
+				"ci",
+				"decide",
+				"--branch",
+				"feat/bounded-overrule",
+				"--api-url",
+				&server.url("/bounded-overrule"),
+				"--changed-files",
+				changed_files,
+				"--format",
+				"json",
+			],
+			&[("TEST_BOUNDED_OVERRULE_KEY", Some("test-key"))],
+		)
+		.unwrap();
 		let report: CiDecideReport = serde_json::from_str(&out).unwrap();
 		assert!(report.jobs[0].run);
 		report.jobs[0].reason.clone()
