@@ -1050,6 +1050,27 @@ Migration notes:
 					format_arg(MARKDOWN_OUTPUT_FORMATS),
 				),
 		)
+		.subcommand(
+			Command::new("ci-config")
+				.about("Migrate legacy [ci] keys in monochange.toml to the current schema")
+				.after_help(
+					r"Examples:
+  monochange migrate ci-config --dry-run
+  monochange migrate ci-config
+  monochange migrate ci-config --format json
+
+Migration notes:
+  - Rewrites legacy [ci] keys in monochange.toml in place while preserving comments and other tables.
+  - Use --dry-run to preview the diff without modifying monochange.toml.",
+				)
+				.arg(
+					Arg::new("dry-run")
+						.long("dry-run")
+						.help("Preview the [ci] configuration diff without writing monochange.toml")
+						.action(ArgAction::SetTrue),
+				)
+				.arg(format_arg(MARKDOWN_OUTPUT_FORMATS)),
+		)
 }
 
 pub(crate) fn build_check_subcommand() -> Command {

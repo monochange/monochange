@@ -1,21 +1,22 @@
 //! `[ci]` configuration for the conditional CI gatekeeper.
 //!
 //! The `[ci]` table in `monochange.toml` is the single declarative source for
-//! CI gate decisions: which jobs exist, which workspace packages each job
-//! builds, and which contexts always run. The defaults encode the safe
-//! direction — an unknown job runs, a provider may not skip a job the graph
-//! wants to run, and toolchain changes trigger everything.
+//! CI gate decisions: which jobs exist, whether each job defaults to running or
+//! skipping, how strictly changes are evaluated, which workspace packages each
+//! job builds, and which contexts always run everything.
 
 use std::collections::BTreeMap;
+use std::fmt;
 use std::path::Path;
 
 use monochange_core::MonochangeError;
 use monochange_core::MonochangeResult;
 use serde::Deserialize;
+use serde::Serialize;
 
 use super::load_raw_configuration;
 
-/// Decision providers recognized by `[ci]` provider and `--provider`.
+/// Decision providers recognized by legacy `[ci].provider` and `--provider`.
 pub const CI_PROVIDERS: &[&str] = &[
 	"graph",
 	"opencode-go",
@@ -24,11 +25,25 @@ pub const CI_PROVIDERS: &[&str] = &[
 	"jev",
 	"openai-compatible",
 ];
-/// Default provider: the deterministic workspace graph.
+/// External AI providers recognized by `[ci.model].provider`.
+pub const CI_MODEL_PROVIDERS: &[&str] = &[
+	"opencode-go",
+	"openrouter",
+	"cloudflare",
+	"jev",
+	"openai-compatible",
+];
+/// Default legacy provider: the deterministic workspace graph.
 pub const DEFAULT_CI_PROVIDER: &str = "graph";
+/// Default action for a job unless monochange decides otherwise.
+pub const DEFAULT_CI_DEFAULT: CiDefault = CiDefault::Run;
+/// Default decision rigor when `[ci].rigor` is omitted.
+pub const DEFAULT_CI_RIGOR: CiRigor = CiRigor::Balanced;
 /// Default consecutive skips allowed on `main` before a forced run.
 pub const DEFAULT_MAX_SKIPS_ON_MAIN: u32 = 5;
-/// Events that always run every job regardless of the graph verdict.
+/// Default consecutive skips allowed on `main` before a forced run.
+pub const DEFAULT_AFTER_SKIPS_ON_MAIN: u32 = DEFAULT_MAX_SKIPS_ON_MAIN;
+/// Events that always run every job regardless of the graph or model verdict.
 pub const DEFAULT_UNCONDITIONAL_EVENTS: &[&str] = &["schedule", "workflow_dispatch"];
 /// Branch and ref globs that always run every job.
 pub const DEFAULT_UNCONDITIONAL_BRANCHES: &[&str] =
@@ -39,30 +54,172 @@ pub const DEFAULT_UNCONDITIONAL_PATHS: &[&str] =
 /// Changed paths that never trigger a job on their own.
 pub const DEFAULT_IGNORE_PATHS: &[&str] = &["**/*.md", "docs/**"];
 
+/// What a job does unless monochange decides otherwise.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "schema", schemars(rename = "ci_default"))]
+pub enum CiDefault {
+	/// Run the job unless monochange decides to skip it (default).
+	#[default]
+	Run,
+	/// Skip the job unless monochange explicitly decides to run it.
+	Skip,
+}
+
+impl CiDefault {
+	/// Stable `snake_case` name used in config, prompts, and decision reasons.
+	#[must_use]
+	pub const fn as_str(self) -> &'static str {
+		match self {
+			Self::Run => "run",
+			Self::Skip => "skip",
+		}
+	}
+}
+
+impl fmt::Display for CiDefault {
+	fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+		formatter.write_str(self.as_str())
+	}
+}
+
+/// How strictly monochange decides whether a job must run.
+///
+/// Ordered from least strict to most strict (`lenient < balanced < strict < pedantic`),
+/// so pull request labels (`ci:rigor:<level>`) can only raise rigor and the `main`
+/// branch enforces a floor of `strict`.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "schema", schemars(rename = "ci_rigor"))]
+pub enum CiRigor {
+	/// Run only when the change clearly affects what the job tests; prefer skipping. The model may veto graph runs.
+	Lenient,
+	/// Run when the change is likely to affect what the job tests (default). The model may veto graph runs.
+	#[default]
+	Balanced,
+	/// Run whenever the job could plausibly be affected; when unsure, run. The model cannot veto graph runs for `default = "run"` jobs or unowned-file runs for any job.
+	Strict,
+	/// Run unless the change certainly cannot affect the job; disables `[ci.ignore].paths` so unowned ignored files (such as README or changeset edits) run every job not excluding them and cannot be vetoed by the model.
+	Pedantic,
+}
+
+impl CiRigor {
+	/// Stable `snake_case` name used in config, prompts, labels, and decision reasons.
+	#[must_use]
+	pub const fn as_str(self) -> &'static str {
+		match self {
+			Self::Lenient => "lenient",
+			Self::Balanced => "balanced",
+			Self::Strict => "strict",
+			Self::Pedantic => "pedantic",
+		}
+	}
+
+	/// Parse a rigor level name case-insensitively.
+	#[must_use]
+	pub fn parse(value: &str) -> Option<Self> {
+		match value.trim().to_ascii_lowercase().as_str() {
+			"lenient" => Some(Self::Lenient),
+			"balanced" => Some(Self::Balanced),
+			"strict" => Some(Self::Strict),
+			"pedantic" => Some(Self::Pedantic),
+			_ => None,
+		}
+	}
+}
+
+impl fmt::Display for CiRigor {
+	fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+		formatter.write_str(self.as_str())
+	}
+}
+
+/// Model configuration resolved from `[ci].model` or legacy `[ci].provider`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum CiModel {
+	/// Deterministic workspace dependency graph only (default).
+	#[default]
+	Off,
+	/// Hosted monochange.dev account model (reserved; not yet supported by this CLI version).
+	Account,
+	/// External AI provider configured via `[ci.model]` or legacy `[ci].provider`.
+	Provider(CiModelProvider),
+}
+
+/// External AI model provider settings from `[ci.model]`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CiModelProvider {
+	/// Provider name (`opencode-go`, `openrouter`, `cloudflare`, `jev`, or `openai-compatible`).
+	pub provider: String,
+	/// Optional model identifier to request from the provider.
+	pub name: Option<String>,
+	/// Optional environment variable name holding the provider API key.
+	pub api_key_env: Option<String>,
+	/// Optional endpoint URL override for the provider.
+	pub url: Option<String>,
+}
+
+/// Contexts that force every job to run, including default-skip jobs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CiRunEverything {
+	/// Events that force every job to run.
+	pub events: Vec<String>,
+	/// Branch and ref globs that force every job to run.
+	pub branches: Vec<String>,
+	/// Changed paths that force every job to run.
+	pub paths: Vec<String>,
+	/// Consecutive skips allowed on `main` before a forced verification run.
+	pub after_skips_on_main: u32,
+}
+
+impl Default for CiRunEverything {
+	fn default() -> Self {
+		Self {
+			events: default_run_everything_events(),
+			branches: default_run_everything_branches(),
+			paths: default_run_everything_paths(),
+			after_skips_on_main: DEFAULT_AFTER_SKIPS_ON_MAIN,
+		}
+	}
+}
+
+/// Changed paths that never trigger a job on their own unless rigor is `pedantic`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CiIgnore {
+	/// Changed file globs ignored unless claimed by a job or running under `pedantic` rigor.
+	pub paths: Vec<String>,
+}
+
+impl Default for CiIgnore {
+	fn default() -> Self {
+		Self {
+			paths: default_ignore_paths(),
+		}
+	}
+}
+
 /// Resolved `[ci]` settings with every default applied.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CiSettings {
-	/// Decision provider used when `--provider` is omitted.
-	pub provider: String,
-	/// Optional model identifier for AI decision providers.
-	pub model: Option<String>,
-	/// Whether a provider verdict may skip a job the graph wants to run.
-	pub ai_can_skip: bool,
-	/// Consecutive skips allowed on `main` before a forced verification run.
-	pub max_skips_on_main: u32,
-	/// Events that force every job to run.
-	pub unconditional_events: Vec<String>,
-	/// Branch and ref globs that force every job to run.
-	pub unconditional_branches: Vec<String>,
-	/// Changed paths that force every job to run.
-	pub unconditional_paths: Vec<String>,
-	/// Changed paths that never trigger a job on their own.
-	pub ignore_paths: Vec<String>,
+	/// Default action for jobs that do not set `[ci.jobs.<id>].default`.
+	pub default: CiDefault,
+	/// Default decision rigor for jobs that do not set `[ci.jobs.<id>].rigor`.
+	pub rigor: CiRigor,
+	/// Model configuration (`off`, `account`, or external provider).
+	pub model: CiModel,
+	/// Rules that force every job (including default-skip jobs) to run.
+	pub run_everything: CiRunEverything,
+	/// Changed paths ignored unless claimed by a job or running under `pedantic` rigor.
+	pub ignore: CiIgnore,
 	/// Configured jobs keyed by their GitHub job id.
 	pub jobs: BTreeMap<String, CiJob>,
+	/// Deprecation warnings produced while resolving legacy `[ci]` keys.
+	pub deprecation_warnings: Vec<String>,
 }
 
-/// One `[ci.jobs.<id>]` entry: the roots a job builds plus non-Cargo inputs.
+/// One `[ci.jobs.<id>]` entry: overrides, root packages, and non-Cargo inputs.
 ///
 /// `packages` lists only the ROOT packages the job builds or tests; globs are
 /// allowed and expand against every workspace package. Transitive, dev, and
@@ -72,11 +229,15 @@ pub struct CiSettings {
 /// only run the job when the selection activates them.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CiJob {
+	/// Optional override of `[ci].default` for this job.
+	pub default: Option<CiDefault>,
+	/// Optional override of `[ci].rigor` for this job.
+	pub rigor: Option<CiRigor>,
 	/// Root packages (ids, names, or globs) whose changes run this job.
 	pub packages: Vec<CiJobPackage>,
 	/// Non-package file globs whose changes run this job.
 	pub paths: Vec<String>,
-	/// Whether the job always runs regardless of the graph.
+	/// Whether the job always runs regardless of the graph or model verdict.
 	pub always: bool,
 }
 
@@ -133,74 +294,196 @@ impl CiJobPackage {
 	}
 }
 
-/// Raw `[ci]` table exactly as written in `monochange.toml`.
+/// Conditional CI gatekeeper configuration under `[ci]` in `monochange.toml`.
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 #[cfg_attr(feature = "schema", schemars(rename = "ci_configuration"))]
 pub(crate) struct RawCiConfiguration {
-	/// Decision provider: graph, opencode-go, openrouter, cloudflare, jev, or
-	/// openai-compatible. Defaults to `graph`.
+	/// What a job does unless monochange decides otherwise: `"run"` (default) or `"skip"`.
 	#[serde(default)]
-	provider: Option<String>,
-	/// Model identifier for AI decision providers.
+	default: Option<CiDefault>,
+	/// How strictly monochange decides whether jobs must run: `"lenient"`, `"balanced"` (default), `"strict"`, or `"pedantic"`.
 	#[serde(default)]
-	model: Option<String>,
-	/// Whether a provider verdict may skip a job the graph wants to run.
-	/// Defaults to `false`: providers may only turn `n` into `y`.
+	rigor: Option<CiRigor>,
+	/// Model configuration: `"off"` (dependency graph only, default), `"account"` (monochange.dev, reserved), or a `[ci.model]` provider table.
 	#[serde(default)]
-	ai_can_skip: bool,
-	/// Consecutive skips allowed on `main` before a forced verification run.
-	#[serde(default = "raw_max_skips_on_main")]
-	max_skips_on_main: u32,
-	/// Events that force every job to run.
-	#[serde(default = "raw_unconditional_events")]
-	unconditional_events: Vec<String>,
-	/// Branch and ref globs that force every job to run.
-	#[serde(default = "raw_unconditional_branches")]
-	unconditional_branches: Vec<String>,
-	/// Changed paths that force every job to run.
-	#[serde(default = "raw_unconditional_paths")]
-	unconditional_paths: Vec<String>,
-	/// Changed paths that never trigger a job on their own.
-	#[serde(default = "raw_ignore_paths")]
-	ignore_paths: Vec<String>,
-	/// Jobs keyed by their GitHub job id.
+	model: Option<RawCiModel>,
+	/// Whole-run triggers and per-job skip limits under `[ci.run_everything]`.
+	#[serde(default)]
+	run_everything: Option<RawCiRunEverything>,
+	/// Changed file globs that never trigger a job on their own unless rigor is `"pedantic"`.
+	#[serde(default)]
+	ignore: Option<RawCiIgnore>,
+	/// Configured CI jobs keyed by their kebab-case GitHub job id.
 	#[serde(default)]
 	jobs: BTreeMap<String, RawCiJob>,
+	/// Deprecated: use `[ci].model = "off"` or `[ci.model].provider` instead.
+	#[serde(default)]
+	provider: Option<String>,
+	/// Deprecated: use `[ci].rigor = "balanced"` (was `true`) or `"strict"` (was `false`) instead.
+	#[serde(default)]
+	ai_can_skip: Option<bool>,
+	/// Deprecated: use `[ci.run_everything].after_skips_on_main` instead.
+	#[serde(default)]
+	max_skips_on_main: Option<u32>,
+	/// Deprecated: use `[ci.run_everything].events` instead.
+	#[serde(default)]
+	unconditional_events: Option<Vec<String>>,
+	/// Deprecated: use `[ci.run_everything].branches` instead.
+	#[serde(default)]
+	unconditional_branches: Option<Vec<String>>,
+	/// Deprecated: use `[ci.run_everything].paths` instead.
+	#[serde(default)]
+	unconditional_paths: Option<Vec<String>>,
+	/// Deprecated: use `[ci.ignore].paths` instead.
+	#[serde(default)]
+	ignore_paths: Option<Vec<String>>,
 }
 
-impl Default for RawCiConfiguration {
-	/// Defaults for a missing `[ci]` table must match the per-field serde
-	/// defaults, so `#[serde(default)]` on the whole table stays consistent.
-	fn default() -> Self {
-		Self {
-			provider: None,
-			model: None,
-			ai_can_skip: false,
-			max_skips_on_main: raw_max_skips_on_main(),
-			unconditional_events: raw_unconditional_events(),
-			unconditional_branches: raw_unconditional_branches(),
-			unconditional_paths: raw_unconditional_paths(),
-			ignore_paths: raw_ignore_paths(),
-			jobs: BTreeMap::new(),
+/// Whole-run triggers (`events`, `branches`, `paths`) and per-job skip limit (`after_skips_on_main`) under `[ci.run_everything]`.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", schemars(rename = "ci_run_everything"))]
+pub(crate) struct RawCiRunEverything {
+	/// GitHub event names that force every job to run and set `run-all=true` (defaults to `["schedule", "workflow_dispatch"]`).
+	#[serde(default)]
+	events: Option<Vec<String>>,
+	/// Branch and ref globs that force every job to run and set `run-all=true` (defaults to `["release/*", "monochange/release/*", "refs/tags/v*"]`).
+	#[serde(default)]
+	branches: Option<Vec<String>>,
+	/// Changed file globs that force every job to run and set `run-all=true` (defaults to `["Cargo.lock", "rust-toolchain.toml", ".github/workflows/**"]`).
+	#[serde(default)]
+	paths: Option<Vec<String>>,
+	/// Per-job consecutive skips allowed on the main branch before forcing that job to run (defaults to `5`; does not set `run-all=true`).
+	#[serde(default)]
+	after_skips_on_main: Option<u32>,
+}
+
+/// File globs under `[ci.ignore]` that never trigger a job on their own unless rigor is `"pedantic"`.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", schemars(rename = "ci_ignore"))]
+pub(crate) struct RawCiIgnore {
+	/// Changed file globs that never trigger a job on their own unless rigor is `"pedantic"` (defaults to `["**/*.md", "docs/**"]`).
+	#[serde(default)]
+	paths: Option<Vec<String>>,
+}
+
+/// Built-in `[ci].model` mode (`"off"` or `"account"`).
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "schema", schemars(rename = "ci_model_mode"))]
+pub(crate) enum RawCiModelMode {
+	/// Use only the deterministic workspace dependency graph (default).
+	Off,
+	/// Use monochange.dev account-managed models (reserved; not yet supported by this CLI version).
+	Account,
+}
+
+impl RawCiModelMode {
+	/// Stable `snake_case` name used in error messages.
+	const fn as_str(self) -> &'static str {
+		match self {
+			Self::Off => "off",
+			Self::Account => "account",
 		}
 	}
 }
 
-/// Raw `[ci.jobs.<id>]` table.
+/// Model configuration under `[ci].model`: `"off"`, `"account"`, or a `[ci.model]` provider table.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(untagged, rename = "ci_model"))]
+#[derive(Debug, Clone)]
+pub(crate) enum RawCiModel {
+	/// `"off"` runs only the workspace dependency graph; `"account"` is reserved for monochange.dev.
+	Mode(RawCiModelMode),
+	/// Legacy model identifier string paired with `[ci].provider`.
+	#[cfg_attr(feature = "schema", schemars(skip))]
+	LegacyName(String),
+	/// Table form configuring an external AI provider.
+	Table(RawCiModelTable),
+}
+
+impl<'de> Deserialize<'de> for RawCiModel {
+	fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+	where
+		D: serde::Deserializer<'de>,
+	{
+		struct RawCiModelVisitor;
+
+		impl<'de> serde::de::Visitor<'de> for RawCiModelVisitor {
+			type Value = RawCiModel;
+
+			fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+				formatter.write_str(r#""off", "account", or a `[ci.model]` table with `provider`"#)
+			}
+
+			fn visit_str<E>(self, value: &str) -> Result<Self::Value, E> {
+				match value {
+					"off" => Ok(RawCiModel::Mode(RawCiModelMode::Off)),
+					"account" => Ok(RawCiModel::Mode(RawCiModelMode::Account)),
+					other => Ok(RawCiModel::LegacyName(other.to_string())),
+				}
+			}
+
+			fn visit_map<A>(self, map: A) -> Result<Self::Value, A::Error>
+			where
+				A: serde::de::MapAccess<'de>,
+			{
+				let table = RawCiModelTable::deserialize(
+					serde::de::value::MapAccessDeserializer::new(map),
+				)?;
+
+				Ok(RawCiModel::Table(table))
+			}
+		}
+
+		deserializer.deserialize_any(RawCiModelVisitor)
+	}
+}
+
+/// External AI provider configuration under `[ci.model]`.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", schemars(rename = "ci_model_provider"))]
+pub(crate) struct RawCiModelTable {
+	/// External AI provider name: `"opencode-go"`, `"openrouter"`, `"cloudflare"`, `"jev"`, or `"openai-compatible"`.
+	provider: String,
+	/// Optional model identifier to request from the provider.
+	#[serde(default)]
+	name: Option<String>,
+	/// Optional environment variable name holding the provider API key.
+	#[serde(default)]
+	api_key_env: Option<String>,
+	/// Optional `https://` endpoint URL override for the provider.
+	#[serde(default)]
+	url: Option<String>,
+}
+
+/// Configuration for one CI job under `[ci.jobs.<id>]`.
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 #[cfg_attr(feature = "schema", schemars(rename = "ci_job"))]
 pub(crate) struct RawCiJob {
-	/// Root packages (ids, names, or globs) whose changes run the job.
+	/// Override `[ci].default` for this job: `"run"` or `"skip"`.
+	#[serde(default)]
+	default: Option<CiDefault>,
+	/// Override `[ci].rigor` for this job: `"lenient"`, `"balanced"`, `"strict"`, or `"pedantic"`.
+	#[serde(default)]
+	rigor: Option<CiRigor>,
+	/// Root packages (ids, names, globs, or cargo feature-selection tables) whose changes run this job.
 	#[serde(default)]
 	packages: Vec<RawCiJobPackage>,
-	/// Non-package file globs whose changes run the job.
+	/// Non-package file globs whose changes run this job.
 	#[serde(default)]
 	paths: Vec<String>,
-	/// Whether the job always runs regardless of the graph.
+	/// Whether this job always runs regardless of the graph or model verdict.
 	#[serde(default)]
 	always: bool,
 }
@@ -226,7 +509,7 @@ impl<'de> Deserialize<'de> for RawCiJobPackage {
 		impl<'de> serde::de::Visitor<'de> for RawCiJobPackageVisitor {
 			type Value = RawCiJobPackage;
 
-			fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+			fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
 				formatter
 					.write_str("a package name string or a feature-selection table with `name`")
 			}
@@ -272,9 +555,9 @@ pub(crate) struct RawCiJobPackageTable {
 
 /// Load `[ci]` settings from `monochange.toml`, applying defaults.
 ///
-/// A missing `monochange.toml` yields the defaults; a malformed file or an
-/// unknown provider is a configuration error because every decision after it
-/// would silently use the wrong engine.
+/// A missing `monochange.toml` yields the defaults; a malformed file, an
+/// unknown provider, or mixing a legacy key with its replacement is a
+/// configuration error.
 #[tracing::instrument(skip_all)]
 pub fn load_ci_settings(root: &Path) -> MonochangeResult<CiSettings> {
 	let (_, raw) = load_raw_configuration(root)?;
@@ -282,49 +565,342 @@ pub fn load_ci_settings(root: &Path) -> MonochangeResult<CiSettings> {
 	resolve_ci_settings(raw.ci)
 }
 
-/// Apply defaults to a raw `[ci]` table and validate the provider.
-fn resolve_ci_settings(raw: RawCiConfiguration) -> MonochangeResult<CiSettings> {
-	let provider = raw
-		.provider
-		.unwrap_or_else(|| DEFAULT_CI_PROVIDER.to_string());
+/// Parse and resolve `[ci]` settings directly from a `monochange.toml` string.
+pub(crate) fn parse_ci_settings_from_str(source: &str) -> MonochangeResult<CiSettings> {
+	let raw: super::RawWorkspaceConfiguration = toml::from_str(source).map_err(|error| {
+		MonochangeError::Config(format!("failed to parse monochange.toml: {error}"))
+	})?;
 
-	if !CI_PROVIDERS.contains(&provider.as_str()) {
+	resolve_ci_settings(raw.ci)
+}
+
+/// Apply defaults to a raw `[ci]` table, reject old+new conflicts, and collect deprecation warnings.
+pub(crate) fn resolve_ci_settings(raw: RawCiConfiguration) -> MonochangeResult<CiSettings> {
+	let mut warnings = Vec::new();
+	let legacy_ai_provider = raw
+		.provider
+		.as_deref()
+		.filter(|provider| *provider != "graph")
+		.map(ToString::to_string);
+	let model = resolve_model(raw.provider, raw.model, &mut warnings)?;
+	let rigor = resolve_rigor(
+		raw.rigor,
+		raw.ai_can_skip,
+		legacy_ai_provider.as_deref(),
+		&mut warnings,
+	)?;
+	let run_everything = resolve_run_everything(
+		raw.run_everything,
+		raw.unconditional_events,
+		raw.unconditional_branches,
+		raw.unconditional_paths,
+		raw.max_skips_on_main,
+		&mut warnings,
+	)?;
+	let ignore = resolve_ignore(raw.ignore, raw.ignore_paths, &mut warnings)?;
+	let jobs = raw
+		.jobs
+		.into_iter()
+		.map(|(id, job)| {
+			let packages = job
+				.packages
+				.into_iter()
+				.map(|package| resolve_job_package(&id, package))
+				.collect::<MonochangeResult<Vec<_>>>()?;
+
+			Ok((
+				id,
+				CiJob {
+					default: job.default,
+					rigor: job.rigor,
+					packages,
+					paths: job.paths,
+					always: job.always,
+				},
+			))
+		})
+		.collect::<MonochangeResult<BTreeMap<_, _>>>()?;
+
+	Ok(CiSettings {
+		default: raw.default.unwrap_or(DEFAULT_CI_DEFAULT),
+		rigor,
+		model,
+		run_everything,
+		ignore,
+		jobs,
+		deprecation_warnings: warnings,
+	})
+}
+
+/// Resolve `[ci].model` and legacy `[ci].provider`.
+fn resolve_model(
+	legacy_provider: Option<String>,
+	raw_model: Option<RawCiModel>,
+	warnings: &mut Vec<String>,
+) -> MonochangeResult<CiModel> {
+	match (legacy_provider, raw_model) {
+		(Some(provider), Some(RawCiModel::Table(_))) => {
+			Err(MonochangeError::Config(format!(
+				"`[ci]` sets legacy `provider = \"{provider}\"` together with `[ci.model]`; remove `provider` and configure `[ci.model]` only"
+			)))
+		}
+		(Some(provider), Some(RawCiModel::Mode(mode))) => {
+			Err(MonochangeError::Config(format!(
+				"`[ci]` sets legacy `provider = \"{provider}\"` together with `model = \"{}\"`; remove `provider` and use `model` only",
+				mode.as_str()
+			)))
+		}
+		(Some(provider), Some(RawCiModel::LegacyName(name))) => {
+			resolve_legacy_provider(&provider, Some(name), warnings)
+		}
+		(Some(provider), None) => resolve_legacy_provider(&provider, None, warnings),
+		(None, None | Some(RawCiModel::Mode(RawCiModelMode::Off))) => Ok(CiModel::Off),
+		(None, Some(RawCiModel::Mode(RawCiModelMode::Account))) => Ok(CiModel::Account),
+		(None, Some(RawCiModel::LegacyName(other))) => {
+			Err(MonochangeError::Config(format!(
+				r#"unsupported `[ci].model` value `{other}`; expected `"off"`, `"account"`, or `[ci.model] provider = ..., name = "{other}"`"#
+			)))
+		}
+		(None, Some(RawCiModel::Table(table))) => resolve_model_table(table),
+	}
+}
+
+/// Resolve legacy `[ci].provider` (with optional legacy string `[ci].model`).
+fn resolve_legacy_provider(
+	provider: &str,
+	model_name: Option<String>,
+	warnings: &mut Vec<String>,
+) -> MonochangeResult<CiModel> {
+	if !CI_PROVIDERS.contains(&provider) {
 		return Err(MonochangeError::Config(format!(
 			"unsupported `[ci]` provider `{provider}`; expected one of: {}",
 			CI_PROVIDERS.join(", ")
 		)));
 	}
 
-	Ok(CiSettings {
-		provider,
-		model: raw.model,
-		ai_can_skip: raw.ai_can_skip,
-		max_skips_on_main: raw.max_skips_on_main,
-		unconditional_events: raw.unconditional_events,
-		unconditional_branches: raw.unconditional_branches,
-		unconditional_paths: raw.unconditional_paths,
-		ignore_paths: raw.ignore_paths,
-		jobs: raw
-			.jobs
-			.into_iter()
-			.map(|(id, job)| {
-				let packages = job
-					.packages
-					.into_iter()
-					.map(|package| resolve_job_package(&id, package))
-					.collect::<MonochangeResult<Vec<_>>>()?;
+	if provider == "graph" {
+		warnings.push(
+			r#"`[ci].provider = "graph"` is deprecated; replace it with `[ci].model = "off"` (run `monochange migrate ci-config`)"#
+				.to_string(),
+		);
 
-				Ok((
-					id,
-					CiJob {
-						packages,
-						paths: job.paths,
-						always: job.always,
-					},
-				))
-			})
-			.collect::<MonochangeResult<BTreeMap<_, _>>>()?,
+		if model_name.is_some() {
+			warnings.push(
+				r#"`[ci].model` as a bare model name string is deprecated; remove it when using `[ci].model = "off"`, or move it to `[ci.model].name`"#
+					.to_string(),
+			);
+		}
+
+		return Ok(CiModel::Off);
+	}
+
+	if model_name.is_some() {
+		warnings.push(format!(
+			"`[ci].provider = \"{provider}\"` and string `[ci].model` are deprecated; replace them with `[ci.model]` (`provider` and `name`) (run `monochange migrate ci-config`)"
+		));
+	} else {
+		warnings.push(format!(
+			"`[ci].provider = \"{provider}\"` is deprecated; replace it with `[ci.model]` (`provider = \"{provider}\"`) (run `monochange migrate ci-config`)"
+		));
+	}
+
+	Ok(CiModel::Provider(CiModelProvider {
+		provider: provider.to_string(),
+		name: model_name,
+		api_key_env: None,
+		url: None,
+	}))
+}
+
+/// Resolve `[ci.model]` table.
+fn resolve_model_table(table: RawCiModelTable) -> MonochangeResult<CiModel> {
+	if table.provider == "graph" {
+		return Err(MonochangeError::Config(format!(
+			r#"unsupported `[ci.model]` provider `graph`; use `[ci].model = "off"` for graph-only mode, or one of: {}"#,
+			CI_MODEL_PROVIDERS.join(", ")
+		)));
+	}
+
+	if !CI_MODEL_PROVIDERS.contains(&table.provider.as_str()) {
+		return Err(MonochangeError::Config(format!(
+			"unsupported `[ci.model]` provider `{}`; expected one of: {}",
+			table.provider,
+			CI_MODEL_PROVIDERS.join(", ")
+		)));
+	}
+
+	let url = match table.url {
+		Some(raw_url) => {
+			let trimmed = raw_url.trim();
+			let after_scheme = trimmed
+				.get(.."https://".len())
+				.filter(|scheme| scheme.eq_ignore_ascii_case("https://"))
+				.and_then(|_| trimmed.get("https://".len()..));
+			let has_host = after_scheme.is_some_and(|rest| {
+				let host = rest.split(['/', '?', '#']).next().unwrap_or("");
+				!host.is_empty() && !host.chars().any(char::is_whitespace)
+			});
+
+			if !has_host {
+				return Err(MonochangeError::Config(format!(
+					"`[ci.model].url` must use an `https://` URL with a host, got `{raw_url}`"
+				)));
+			}
+
+			Some(trimmed.to_string())
+		}
+		None => None,
+	};
+
+	Ok(CiModel::Provider(CiModelProvider {
+		provider: table.provider,
+		name: table.name,
+		api_key_env: table.api_key_env,
+		url,
+	}))
+}
+
+/// Resolve `[ci].rigor` and legacy `[ci].ai_can_skip`.
+///
+/// A legacy config naming an AI `provider` (`!= "graph"`) with neither `rigor`
+/// nor `ai_can_skip` preserves the previous `ai_can_skip = false` default by
+/// resolving to `CiRigor::Strict` with a deprecation warning. New-shape configs
+/// and `provider = "graph"` default to `CiRigor::Balanced`.
+fn resolve_rigor(
+	rigor: Option<CiRigor>,
+	ai_can_skip: Option<bool>,
+	legacy_ai_provider: Option<&str>,
+	warnings: &mut Vec<String>,
+) -> MonochangeResult<CiRigor> {
+	match (rigor, ai_can_skip) {
+		(Some(new_rigor), Some(legacy)) => {
+			Err(MonochangeError::Config(format!(
+				"`[ci]` sets legacy `ai_can_skip = {legacy}` together with `rigor = \"{new_rigor}\"`; remove `ai_can_skip` and use `rigor` only"
+			)))
+		}
+		(Some(new_rigor), None) => Ok(new_rigor),
+		(None, Some(true)) => {
+			warnings.push(
+				r#"`[ci].ai_can_skip = true` is deprecated; replace it with `[ci].rigor = "balanced"` (run `monochange migrate ci-config`)"#
+					.to_string(),
+			);
+			Ok(CiRigor::Balanced)
+		}
+		(None, Some(false)) => {
+			warnings.push(
+				r#"`[ci].ai_can_skip = false` is deprecated; replace it with `[ci].rigor = "strict"` (run `monochange migrate ci-config`)"#
+					.to_string(),
+			);
+			Ok(CiRigor::Strict)
+		}
+		(None, None) => {
+			if let Some(provider) = legacy_ai_provider {
+				warnings.push(format!(
+					"`[ci].provider = \"{provider}\"` without `rigor` or `ai_can_skip` defaults to `rigor = \"strict\"` (matching the previous `ai_can_skip = false` default); migrate to `[ci.model]` and set `rigor` explicitly (run `monochange migrate ci-config`)"
+				));
+				Ok(CiRigor::Strict)
+			} else {
+				Ok(DEFAULT_CI_RIGOR)
+			}
+		}
+	}
+}
+
+/// Resolve `[ci.run_everything]` and legacy unconditional / skip-limit keys.
+fn resolve_run_everything(
+	table: Option<RawCiRunEverything>,
+	legacy_events: Option<Vec<String>>,
+	legacy_branches: Option<Vec<String>>,
+	legacy_paths: Option<Vec<String>>,
+	legacy_max_skips: Option<u32>,
+	warnings: &mut Vec<String>,
+) -> MonochangeResult<CiRunEverything> {
+	let table = table.unwrap_or_default();
+
+	let events = resolve_legacy_field(
+		table.events,
+		legacy_events,
+		"unconditional_events",
+		"run_everything.events",
+		default_run_everything_events,
+		warnings,
+	)?;
+	let branches = resolve_legacy_field(
+		table.branches,
+		legacy_branches,
+		"unconditional_branches",
+		"run_everything.branches",
+		default_run_everything_branches,
+		warnings,
+	)?;
+	let paths = resolve_legacy_field(
+		table.paths,
+		legacy_paths,
+		"unconditional_paths",
+		"run_everything.paths",
+		default_run_everything_paths,
+		warnings,
+	)?;
+	let after_skips_on_main = resolve_legacy_field(
+		table.after_skips_on_main,
+		legacy_max_skips,
+		"max_skips_on_main",
+		"run_everything.after_skips_on_main",
+		|| DEFAULT_AFTER_SKIPS_ON_MAIN,
+		warnings,
+	)?;
+
+	Ok(CiRunEverything {
+		events,
+		branches,
+		paths,
+		after_skips_on_main,
 	})
+}
+
+/// Resolve `[ci.ignore]` and legacy `[ci].ignore_paths`.
+fn resolve_ignore(
+	table: Option<RawCiIgnore>,
+	legacy_paths: Option<Vec<String>>,
+	warnings: &mut Vec<String>,
+) -> MonochangeResult<CiIgnore> {
+	let table = table.unwrap_or_default();
+	let paths = resolve_legacy_field(
+		table.paths,
+		legacy_paths,
+		"ignore_paths",
+		"ignore.paths",
+		default_ignore_paths,
+		warnings,
+	)?;
+
+	Ok(CiIgnore { paths })
+}
+
+/// Resolve one pair of new and legacy keys, rejecting conflicts and recording deprecations.
+fn resolve_legacy_field<T>(
+	new_value: Option<T>,
+	legacy_value: Option<T>,
+	legacy_name: &str,
+	new_name: &str,
+	default: impl FnOnce() -> T,
+	warnings: &mut Vec<String>,
+) -> MonochangeResult<T> {
+	match (new_value, legacy_value) {
+		(Some(_), Some(_)) => {
+			Err(MonochangeError::Config(format!(
+				"`[ci]` sets legacy `{legacy_name}` together with `{new_name}`; remove `{legacy_name}` and use `{new_name}` only"
+			)))
+		}
+		(Some(value), None) => Ok(value),
+		(None, Some(value)) => {
+			warnings.push(format!(
+				"`[ci].{legacy_name}` is deprecated; replace it with `[ci].{new_name}` (run `monochange migrate ci-config`)"
+			));
+			Ok(value)
+		}
+		(None, None) => Ok(default()),
+	}
 }
 
 /// Resolve one `packages` entry, rejecting contradictory selections.
@@ -365,37 +941,32 @@ fn resolve_job_package(job_id: &str, package: RawCiJobPackage) -> MonochangeResu
 	Ok(CiJobPackage { name, selection })
 }
 
-/// Raw default for `max_skips_on_main`.
-fn raw_max_skips_on_main() -> u32 {
-	DEFAULT_MAX_SKIPS_ON_MAIN
-}
-
-/// Raw default for `unconditional_events`.
-fn raw_unconditional_events() -> Vec<String> {
+/// Default `[ci.run_everything].events`.
+fn default_run_everything_events() -> Vec<String> {
 	DEFAULT_UNCONDITIONAL_EVENTS
 		.iter()
 		.map(|value| (*value).to_string())
 		.collect()
 }
 
-/// Raw default for `unconditional_branches`.
-fn raw_unconditional_branches() -> Vec<String> {
+/// Default `[ci.run_everything].branches`.
+fn default_run_everything_branches() -> Vec<String> {
 	DEFAULT_UNCONDITIONAL_BRANCHES
 		.iter()
 		.map(|value| (*value).to_string())
 		.collect()
 }
 
-/// Raw default for `unconditional_paths`.
-fn raw_unconditional_paths() -> Vec<String> {
+/// Default `[ci.run_everything].paths`.
+fn default_run_everything_paths() -> Vec<String> {
 	DEFAULT_UNCONDITIONAL_PATHS
 		.iter()
 		.map(|value| (*value).to_string())
 		.collect()
 }
 
-/// Raw default for `ignore_paths`.
-fn raw_ignore_paths() -> Vec<String> {
+/// Default `[ci.ignore].paths`.
+fn default_ignore_paths() -> Vec<String> {
 	DEFAULT_IGNORE_PATHS
 		.iter()
 		.map(|value| (*value).to_string())

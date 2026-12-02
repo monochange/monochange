@@ -4,11 +4,13 @@ use std::path::Path;
 use std::path::PathBuf;
 
 use clap::ArgMatches;
+use monochange_config::migrate_ci_configuration;
 use monochange_core::MonochangeError;
 use monochange_core::MonochangeResult;
 use monochange_core::RELEASE_RECORD_SCHEMA_VERSION;
 use monochange_core::migrate_release_record_json_value;
 use serde::Serialize;
+use similar::TextDiff;
 
 use crate::OutputFormat;
 use crate::output::text::Outcome;
@@ -81,6 +83,17 @@ pub(crate) struct ReleaseRecordMigrationReport {
 	pub records: Vec<ReleaseRecordMigrationEntry>,
 }
 
+#[derive(Debug, Clone, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) struct CiConfigMigrationReport {
+	pub dry_run: bool,
+	pub changed: bool,
+	pub path: String,
+	pub changes: Vec<String>,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub diff: Option<String>,
+}
+
 pub(crate) fn run_migration_command(
 	root: &Path,
 	quiet: bool,
@@ -96,7 +109,14 @@ pub(crate) fn run_migration_command(
 				.get_one::<String>("format")
 				.map_or(Ok(OutputFormat::Text), |value| parse_output_format(value))?;
 			let report = migrate_release_records(root, record_matches.get_flag("dry-run"))?;
-			Ok(render_release_record_migration_report(&report, format)?)
+			render_release_record_migration_report(&report, format)
+		}
+		Some(("ci-config", ci_matches)) => {
+			let format = ci_matches
+				.get_one::<String>("format")
+				.map_or(Ok(OutputFormat::Text), |value| parse_output_format(value))?;
+			let report = migrate_ci_config(root, ci_matches.get_flag("dry-run"))?;
+			render_ci_config_migration_report(&report, format)
 		}
 		Some(("audit", audit_matches)) => {
 			let format = audit_matches
@@ -106,6 +126,112 @@ pub(crate) fn run_migration_command(
 		}
 		_ => run_migration_audit(root, OutputFormat::Text),
 	}
+}
+
+pub(crate) fn migrate_ci_config(
+	root: &Path,
+	dry_run: bool,
+) -> MonochangeResult<CiConfigMigrationReport> {
+	let path = root.join("monochange.toml");
+	let original = match fs::read_to_string(&path) {
+		Ok(contents) => contents,
+		Err(error) if error.kind() == ErrorKind::NotFound => {
+			return Err(MonochangeError::Config(format!(
+				"no monochange.toml found at {}",
+				path.display()
+			)));
+		}
+		Err(error) => {
+			return Err(MonochangeError::Io(format!(
+				"read monochange.toml at {}: {error}",
+				path.display()
+			)));
+		}
+	};
+
+	let migration = migrate_ci_configuration(&original)?;
+	let diff = if migration.changed {
+		let text_diff = TextDiff::from_lines(&migration.original, &migration.migrated);
+		let mut unified = text_diff.unified_diff();
+		unified
+			.context_radius(3)
+			.header("a/monochange.toml", "b/monochange.toml");
+		Some(unified.to_string().trim_end_matches('\n').to_string())
+	} else {
+		None
+	};
+
+	if migration.changed && !dry_run {
+		fs::write(&path, &migration.migrated).map_err(|error| {
+			MonochangeError::Io(format!(
+				"write migrated monochange.toml at {}: {error}",
+				path.display()
+			))
+		})?;
+	}
+
+	Ok(CiConfigMigrationReport {
+		dry_run,
+		changed: migration.changed,
+		path: root_relative_string(root, &path),
+		changes: migration.changes,
+		diff,
+	})
+}
+
+fn render_ci_config_migration_report(
+	report: &CiConfigMigrationReport,
+	format: OutputFormat,
+) -> MonochangeResult<String> {
+	match format {
+		OutputFormat::Json | OutputFormat::JsonMin => {
+			format.render_json_value(report, "ci config migration report")
+		}
+		OutputFormat::Markdown | OutputFormat::Text => Ok(text_ci_config_migration_report(report)),
+	}
+}
+
+fn text_ci_config_migration_report(report: &CiConfigMigrationReport) -> String {
+	let mut text = TextReport::new(TextTheme::for_stdout());
+
+	if !report.changed {
+		text.summary(
+			Outcome::Success,
+			"[ci] configuration is already up to date",
+			std::slice::from_ref(&report.path),
+		);
+		return text.render();
+	}
+
+	let count = plural(report.changes.len(), "key", "keys");
+
+	if report.dry_run {
+		text.summary(
+			Outcome::Neutral,
+			&format!("Would migrate {count} in {}", report.path),
+			&["dry-run, no files were modified".to_string()],
+		);
+	} else {
+		text.summary(
+			Outcome::Success,
+			&format!("Migrated {count} in {}", report.path),
+			&[],
+		);
+	}
+
+	if !report.changes.is_empty() {
+		text.section("Changes", Some(report.changes.len()));
+		text.list(report.changes.iter().cloned(), usize::MAX);
+	}
+
+	if report.dry_run
+		&& let Some(diff) = report.diff.as_deref()
+	{
+		text.section("Diff", None);
+		text.raw_block(diff);
+	}
+
+	text.render()
 }
 
 pub(crate) fn run_migration_audit(root: &Path, format: OutputFormat) -> MonochangeResult<String> {

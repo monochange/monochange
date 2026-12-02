@@ -42,6 +42,7 @@ pub use graph::build_speed_suggestions;
 use history::run_ci_history_subcommand;
 use monochange_core::MonochangeError;
 use monochange_core::MonochangeResult;
+pub use provider::CI_DECIDE_SYSTEM_PROMPT;
 pub use provider::DEFAULT_CLOUDFLARE_MODEL;
 pub use provider::DEFAULT_OPENCODE_GO_API_URL;
 pub use provider::DEFAULT_OPENCODE_GO_MODEL;
@@ -81,6 +82,13 @@ const UNCONDITIONAL_MARKERS: &[&str] = &[
 	"ci:full",
 	"ci:unconditional",
 ];
+
+/// Print any `[ci]` legacy-key deprecation warnings to stderr.
+pub(super) fn emit_ci_deprecation_warnings(settings: &monochange_config::CiSettings) {
+	for warning in &settings.deprecation_warnings {
+		eprintln!("warning: {warning}");
+	}
+}
 
 /// Dispatch the selected `monochange ci` subcommand.
 pub(crate) async fn run_ci_subcommand(

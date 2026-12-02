@@ -614,10 +614,13 @@ fn ci_decide_supports_opencode_go_and_jev_providers_and_github_outputs_format() 
 	let repo = tempdir().unwrap();
 
 	init_git_repo_with_origin(repo.path(), "https://github.com/acme/provider-test.git");
-	write_ci_workspace(repo.path(), "[ci.jobs.api-tests]\npackages = [\"app\"]\n");
+	write_ci_workspace(
+		repo.path(),
+		"[ci]\nrigor = \"strict\"\n\n[ci.jobs.api-tests]\npackages = [\"app\"]\n",
+	);
 
-	// The graph wants to run (`app` root is affected) and `ai_can_skip`
-	// defaults to false, so the provider skip must be ignored.
+	// The graph wants to run (`app` root is affected) and rigor is `strict`,
+	// so `D = run, R = strict, M = skip, G = run` keeps the job running.
 	let opencode_report = run_opencode_go_decide(repo.path(), &server);
 
 	opencode_mock.assert();
@@ -626,10 +629,11 @@ fn ci_decide_supports_opencode_go_and_jev_providers_and_github_outputs_format() 
 	assert_eq!(opencode_report.provider, "opencode-go");
 	assert_eq!(opencode_report.model, DEFAULT_OPENCODE_GO_MODEL);
 	assert!(
-		opencode_report
-			.jobs
-			.first()
-			.is_some_and(|job| job.reason.contains("ai_can_skip = false")),
+		opencode_report.jobs.first().is_some_and(|job| {
+			job.reason.contains("default run, rigor strict")
+				&& job.reason.contains("model said skip")
+				&& job.reason.contains("graph: run")
+		}),
 		"unexpected reason: {}",
 		opencode_report.reason
 	);
@@ -639,7 +643,7 @@ fn ci_decide_supports_opencode_go_and_jev_providers_and_github_outputs_format() 
 	jev_mock.assert();
 	assert!(jev_output.contains("decisions={\"api-tests\":true}"));
 	assert!(jev_output.contains("affected-packages=[\"app\"]"));
-	assert!(jev_output.contains("run-all=true"));
+	assert!(jev_output.contains("run-all=false"));
 }
 
 #[test]
@@ -781,7 +785,12 @@ fn ci_decide_runs_always_jobs_and_unowned_changes_and_unconfigured_jobs() {
 		.find(|job| job.job == "lint")
 		.unwrap_or_else(|| panic!("lint job missing"));
 	assert!(lint.run);
-	assert_eq!(lint.reason, "`always = true` in `[ci.jobs]`");
+	assert!(
+		lint.reason.contains("default run, rigor balanced")
+			&& lint.reason.contains("`always = true` in `[ci.jobs]`"),
+		"unexpected lint reason: {}",
+		lint.reason
+	);
 	assert!(report.jobs.iter().any(|job| job.job == "docs" && !job.run));
 
 	// An unowned change runs every configured job.
@@ -833,7 +842,16 @@ fn ci_decide_runs_always_jobs_and_unowned_changes_and_unconfigured_jobs() {
 
 	assert_eq!(report.jobs.len(), 1);
 	assert!(report.jobs[0].run);
-	assert_eq!(report.jobs[0].reason, "no ci rule for `brand-new-job`");
+	assert!(
+		report.jobs[0]
+			.reason
+			.contains("default run, rigor balanced")
+			&& report.jobs[0]
+				.reason
+				.contains("no ci rule for `brand-new-job`"),
+		"unexpected unconfigured job reason: {}",
+		report.jobs[0].reason
+	);
 
 	// Neither `--job` nor configured jobs is a configuration error.
 	let empty = tempdir().unwrap();
@@ -1694,13 +1712,13 @@ fn decide_unconditional_ref_labels_and_configured_paths_force_runs() {
 	assert!(report.unconditional);
 	assert!(report.jobs[0].duration_red_flag);
 	assert!(
-		reasons.contains("ref `refs/tags/v1.0.0` matches unconditional branch/ref pattern"),
+		reasons.contains("ref `refs/tags/v1.0.0` matches run-everything branch/ref pattern"),
 		"unexpected reasons: {reasons}"
 	);
 	assert!(reasons.contains("label `[ci:full]` forces unconditional CI"));
 	assert!(
 		reasons.contains(
-			"changed file `custom/extra.txt` matches unconditional path pattern `custom/*`"
+			"changed file `custom/extra.txt` matches run-everything path pattern `custom/*`"
 		),
 		"unexpected reasons: {reasons}"
 	);
@@ -1823,6 +1841,7 @@ fn assert_provider_endpoint_resolution() {
 		model: None,
 		api_url: None,
 		api_key: Some("key"),
+		api_key_env: None,
 		account_id: Some("acc123"),
 	};
 
@@ -1830,8 +1849,25 @@ fn assert_provider_endpoint_resolution() {
 		provider::resolve_chat_endpoint(CiDecisionProvider::OpencodeGo, &with_key).unwrap();
 
 	assert_eq!(opencode.url, DEFAULT_OPENCODE_GO_API_URL);
+	assert_eq!(
+		opencode.url,
+		"https://opencode.ai/inference/go/openai/v1/chat/completions"
+	);
 	assert_eq!(opencode.api_key, "key");
 	assert_eq!(opencode.default_model, DEFAULT_OPENCODE_GO_MODEL);
+	assert_eq!(opencode.default_model, "deepseek-v4.1-flash");
+
+	let openrouter =
+		provider::resolve_chat_endpoint(CiDecisionProvider::Openrouter, &with_key).unwrap();
+
+	assert_eq!(openrouter.url, DEFAULT_OPENROUTER_API_URL);
+	assert_eq!(
+		openrouter.url,
+		"https://openrouter.ai/api/v1/chat/completions"
+	);
+	assert_eq!(openrouter.api_key, "key");
+	assert_eq!(openrouter.default_model, DEFAULT_OPENROUTER_MODEL);
+	assert_eq!(openrouter.default_model, "deepseek/deepseek-v4.1-flash");
 
 	let cloudflare =
 		provider::resolve_chat_endpoint(CiDecisionProvider::Cloudflare, &with_key).unwrap();
@@ -1846,6 +1882,7 @@ fn assert_provider_endpoint_resolution() {
 		model: Some("custom"),
 		api_url: Some("http://localhost:9/v1/chat/completions"),
 		api_key: Some("key"),
+		api_key_env: None,
 		account_id: None,
 	};
 
@@ -1866,6 +1903,7 @@ fn assert_provider_endpoint_resolution() {
 		model: None,
 		api_url: Some("http://localhost:9"),
 		api_key: None,
+		api_key_env: None,
 		account_id: None,
 	};
 
@@ -1873,10 +1911,24 @@ fn assert_provider_endpoint_resolution() {
 	assert!(provider::resolve_chat_endpoint(CiDecisionProvider::Openrouter, &missing_key).is_err());
 	assert!(provider::resolve_chat_endpoint(CiDecisionProvider::Cloudflare, &missing_key).is_err());
 
+	let missing_custom_env = provider::ProviderOverrides {
+		model: None,
+		api_url: Some("http://localhost:9"),
+		api_key: None,
+		api_key_env: Some("CUSTOM_CI_MODEL_KEY"),
+		account_id: None,
+	};
+	assert!(
+		provider::resolve_chat_endpoint(CiDecisionProvider::Openrouter, &missing_custom_env)
+			.unwrap_err()
+			.contains("missing CUSTOM_CI_MODEL_KEY or --api-key")
+	);
+
 	let no_url = provider::ProviderOverrides {
 		model: None,
 		api_url: None,
 		api_key: Some("key"),
+		api_key_env: None,
 		account_id: None,
 	};
 
@@ -2334,4 +2386,3253 @@ fn decision_provider_parsing_labels_and_classifications_cover_every_variant() {
 	] {
 		assert_eq!(classification.as_str(), label);
 	}
+}
+
+#[test]
+fn decision_matrix_covers_every_combination_of_default_rigor_model_and_graph() {
+	use decide::ModelVerdict;
+	use monochange_config::CiDefault;
+	use monochange_config::CiRigor;
+
+	#[derive(Debug, Clone, Copy)]
+	enum GraphCase {
+		Skip,
+		DependencyOnly,
+		UnownedOnly,
+		DependencyAndUnowned,
+	}
+
+	impl GraphCase {
+		const fn graph_run(self) -> bool {
+			!matches!(self, Self::Skip)
+		}
+
+		const fn has_unowned_files(self) -> bool {
+			matches!(self, Self::UnownedOnly | Self::DependencyAndUnowned)
+		}
+	}
+
+	let defaults = [CiDefault::Run, CiDefault::Skip];
+	let rigors = [
+		CiRigor::Lenient,
+		CiRigor::Balanced,
+		CiRigor::Strict,
+		CiRigor::Pedantic,
+	];
+	let models = [ModelVerdict::Run, ModelVerdict::Skip, ModelVerdict::None];
+	let graph_cases = [
+		GraphCase::Skip,
+		GraphCase::DependencyOnly,
+		GraphCase::UnownedOnly,
+		GraphCase::DependencyAndUnowned,
+	];
+
+	let mut checked = 0usize;
+
+	for default in defaults {
+		for rigor in rigors {
+			for model in models {
+				for graph_case in graph_cases {
+					let graph_run = graph_case.graph_run();
+					let has_unowned_files = graph_case.has_unowned_files();
+					let actual = decide::evaluate_decision_rule(
+						default,
+						rigor,
+						model,
+						graph_run,
+						has_unowned_files,
+					);
+					let expected = match model {
+						ModelVerdict::None => graph_run,
+						ModelVerdict::Run => true,
+						ModelVerdict::Skip => {
+							match rigor {
+								CiRigor::Lenient | CiRigor::Balanced => false,
+								CiRigor::Strict | CiRigor::Pedantic => {
+									match default {
+										CiDefault::Run => graph_run,
+										CiDefault::Skip => graph_run && has_unowned_files,
+									}
+								}
+							}
+						}
+					};
+
+					assert_eq!(
+						actual, expected,
+						"mismatch for D={default}, R={rigor}, M={model:?}, G={graph_case:?}"
+					);
+					checked += 1;
+				}
+			}
+		}
+	}
+
+	assert_eq!(checked, 96, "expected all 2x4x3x4 = 96 combinations");
+
+	// `always = true` and `--unconditional` override every combination, including
+	// default=skip + model=skip + graph=skip across every rigor level.
+	let server = MockServer::start();
+	let skip_mock = server.mock(|when, then| {
+		when.method(POST).path("/always-skip");
+		then.status(HTTP_OK).json_body(json!({
+			"choices": [{
+				"message": {
+					"content": "{\"always-skip\":{\"run\":false,\"reason\":\"no-op\"},\"normal-skip\":{\"run\":false,\"reason\":\"no-op\"}}"
+				}
+			}]
+		}));
+	});
+	let repo = tempdir().unwrap();
+	init_git_repo_with_origin(repo.path(), "https://github.com/acme/matrix-overrides.git");
+	write_ci_workspace(
+		repo.path(),
+		r#"
+[ci]
+default = "skip"
+rigor = "lenient"
+
+[ci.model]
+provider = "openrouter"
+api_key_env = "TEST_MATRIX_OVERRIDE_KEY"
+
+[ci.jobs.always-skip]
+default = "skip"
+always = true
+packages = ["app"]
+
+[ci.jobs.normal-skip]
+default = "skip"
+packages = ["app"]
+"#,
+	);
+
+	// Rule 2 (`always = true`) runs even with D=skip, G=skip, M=skip.
+	let always_out = temp_env::with_var("TEST_MATRIX_OVERRIDE_KEY", Some("k"), || {
+		run_mc(
+			repo.path(),
+			&[
+				"ci",
+				"decide",
+				"--branch",
+				"feat/docs",
+				"--api-url",
+				&server.url("/always-skip"),
+				"--changed-files",
+				"docs/guide.md",
+				"--format",
+				"json",
+			],
+		)
+		.unwrap()
+	});
+	let always_report: CiDecideReport = serde_json::from_str(&always_out).unwrap();
+	assert!(
+		always_report
+			.jobs
+			.iter()
+			.find(|j| j.job == "always-skip")
+			.unwrap()
+			.run
+	);
+	assert!(
+		!always_report
+			.jobs
+			.iter()
+			.find(|j| j.job == "normal-skip")
+			.unwrap()
+			.run
+	);
+
+	// Rule 1 (`--unconditional`) forces every job to run, even D=skip + G=skip + M=skip.
+	let uncond_out = temp_env::with_var("TEST_MATRIX_OVERRIDE_KEY", Some("k"), || {
+		run_mc(
+			repo.path(),
+			&[
+				"ci",
+				"decide",
+				"--branch",
+				"feat/docs",
+				"--unconditional",
+				"--api-url",
+				&server.url("/always-skip"),
+				"--changed-files",
+				"docs/guide.md",
+				"--format",
+				"json",
+			],
+		)
+		.unwrap()
+	});
+	let uncond_report: CiDecideReport = serde_json::from_str(&uncond_out).unwrap();
+	assert!(uncond_report.unconditional);
+	assert!(uncond_report.jobs.iter().all(|j| j.run));
+	assert_eq!(skip_mock.calls(), 2);
+}
+
+#[test]
+fn labels_raise_rigor_never_lower_it_and_main_enforces_strict_floor() {
+	use monochange_config::CiJob;
+	use monochange_config::CiRigor;
+
+	assert_eq!(decide::parse_label_rigor(&[]), None);
+	assert_eq!(
+		decide::parse_label_rigor(&["bug".to_string(), "ci:rigor:invalid".to_string()]),
+		None
+	);
+	assert_eq!(
+		decide::parse_label_rigor(&[
+			"ci:rigor:lenient".to_string(),
+			"ci:rigor:strict".to_string(),
+			"ci:rigor:balanced".to_string(),
+		]),
+		Some(CiRigor::Strict)
+	);
+
+	let dir = tempdir().unwrap();
+	fs::write(
+		dir.path().join("monochange.toml"),
+		"[ci]\nrigor = \"strict\"\n",
+	)
+	.unwrap();
+	let settings = monochange_config::load_ci_settings(dir.path()).unwrap();
+
+	let lenient_job = CiJob {
+		rigor: Some(CiRigor::Lenient),
+		..CiJob::default()
+	};
+	let pedantic_job = CiJob {
+		rigor: Some(CiRigor::Pedantic),
+		..CiJob::default()
+	};
+
+	// Label cannot lower repo `strict` rigor.
+	assert_eq!(
+		decide::effective_rigor(None, &settings, Some(CiRigor::Lenient), false),
+		CiRigor::Strict
+	);
+	// Label raises repo `strict` rigor to `pedantic`.
+	assert_eq!(
+		decide::effective_rigor(None, &settings, Some(CiRigor::Pedantic), false),
+		CiRigor::Pedantic
+	);
+	// Label raises job `lenient` rigor to `balanced`.
+	assert_eq!(
+		decide::effective_rigor(
+			Some(&lenient_job),
+			&settings,
+			Some(CiRigor::Balanced),
+			false
+		),
+		CiRigor::Balanced
+	);
+	// Main branch enforces at least `strict` on `lenient` and `balanced`.
+	assert_eq!(
+		decide::effective_rigor(Some(&lenient_job), &settings, None, true),
+		CiRigor::Strict
+	);
+	assert_eq!(
+		decide::effective_rigor(Some(&lenient_job), &settings, Some(CiRigor::Balanced), true),
+		CiRigor::Strict
+	);
+	// Main branch preserves `pedantic`.
+	assert_eq!(
+		decide::effective_rigor(Some(&pedantic_job), &settings, None, true),
+		CiRigor::Pedantic
+	);
+}
+
+#[test]
+fn ci_decide_pedantic_bypasses_ignore_paths_and_main_floor_applies_end_to_end() {
+	let repo = tempdir().unwrap();
+
+	init_git_repo_with_origin(repo.path(), "https://github.com/acme/pedantic-repo.git");
+	write_ci_workspace(
+		repo.path(),
+		r#"
+[ci]
+rigor = "balanced"
+
+[ci.jobs.unit]
+packages = ["app"]
+
+[ci.jobs.audit]
+rigor = "pedantic"
+packages = ["app"]
+
+[ci.jobs.ios]
+default = "skip"
+rigor = "balanced"
+packages = ["app"]
+"#,
+	);
+
+	// On a PR touching only an ignored file (`docs/guide.md`):
+	// - `unit` (default run, balanced): ignores `docs/guide.md` -> G=skip -> skip.
+	// - `audit` (default run, pedantic): bypasses `[ci.ignore].paths`, so `docs/guide.md` is unowned -> G=run -> run.
+	// - `ios` (default skip, balanced, model off): M=none -> skip.
+	let out = run_mc(
+		repo.path(),
+		&[
+			"ci",
+			"decide",
+			"--branch",
+			"feat/docs",
+			"--changed-files",
+			"docs/guide.md",
+			"--format",
+			"json",
+		],
+	)
+	.unwrap();
+	let report: CiDecideReport = serde_json::from_str(&out).unwrap();
+	let by_id = |id: &str| report.jobs.iter().find(|job| job.job == id).unwrap();
+
+	assert!(!by_id("unit").run);
+	assert!(by_id("unit").reason.contains("default run, rigor balanced"));
+	assert!(by_id("audit").run);
+	assert!(
+		by_id("audit")
+			.reason
+			.contains("default run, rigor pedantic")
+	);
+	assert!(
+		by_id("audit")
+			.reason
+			.contains("unowned changed file `docs/guide.md`")
+	);
+	assert!(!by_id("ios").run);
+	assert!(by_id("ios").reason.contains("default skip, rigor balanced"));
+
+	// PR label `ci:rigor:pedantic` raises `unit` to pedantic as well, so it runs on `docs/guide.md`.
+	let out_label = run_mc(
+		repo.path(),
+		&[
+			"ci",
+			"decide",
+			"--branch",
+			"feat/docs",
+			"--label",
+			"ci:rigor:pedantic",
+			"--changed-files",
+			"docs/guide.md",
+			"--format",
+			"json",
+		],
+	)
+	.unwrap();
+	let label_report: CiDecideReport = serde_json::from_str(&out_label).unwrap();
+	let unit_labeled = label_report
+		.jobs
+		.iter()
+		.find(|job| job.job == "unit")
+		.unwrap();
+	assert!(unit_labeled.run);
+	assert!(unit_labeled.reason.contains("default run, rigor pedantic"));
+
+	// On `main`, `ios` (default skip, balanced) is raised to `strict`; with model off and G=run (`crates/app/src/lib.rs`),
+	// rule 5 (`D=skip, R=strict, M=none, G=run`) runs `ios`.
+	let out_main = run_mc(
+		repo.path(),
+		&[
+			"ci",
+			"decide",
+			"--branch",
+			"main",
+			"--changed-files",
+			"crates/app/src/lib.rs",
+			"--format",
+			"json",
+		],
+	)
+	.unwrap();
+	let main_report: CiDecideReport = serde_json::from_str(&out_main).unwrap();
+	let ios_main = main_report
+		.jobs
+		.iter()
+		.find(|job| job.job == "ios")
+		.unwrap();
+	assert!(ios_main.run);
+	assert!(ios_main.reason.contains("default skip, rigor strict"));
+	assert!(ios_main.reason.contains("graph: run"));
+}
+
+#[test]
+fn ci_decide_account_model_provider_failure_and_run_all_rule_one_outputs() {
+	let repo = tempdir().unwrap();
+
+	init_git_repo_with_origin(repo.path(), "https://github.com/acme/account-repo.git");
+	write_ci_workspace(
+		repo.path(),
+		r#"
+[ci]
+model = "account"
+
+[ci.jobs.unit]
+packages = ["app"]
+
+[ci.jobs.ios]
+default = "skip"
+rigor = "balanced"
+packages = ["app"]
+"#,
+	);
+
+	// `model = "account"` is treated as model unavailable (M=none) with the exact reserved reason.
+	let out = run_mc(
+		repo.path(),
+		&[
+			"ci",
+			"decide",
+			"--branch",
+			"feat/x",
+			"--changed-files",
+			"crates/app/src/lib.rs",
+			"--format",
+			"json",
+		],
+	)
+	.unwrap();
+	let report: CiDecideReport = serde_json::from_str(&out).unwrap();
+	let unit = report.jobs.iter().find(|job| job.job == "unit").unwrap();
+	let ios = report.jobs.iter().find(|job| job.job == "ios").unwrap();
+
+	assert!(unit.run);
+	assert!(
+		unit.reason
+			.contains(decide::ACCOUNT_MODEL_UNAVAILABLE_REASON)
+	);
+	assert!(
+		ios.run,
+		"D=skip, R=balanced, M=none must fall back to G=true"
+	);
+	assert!(
+		ios.reason
+			.contains(decide::ACCOUNT_MODEL_UNAVAILABLE_REASON)
+	);
+
+	// On an unaffected change (`docs/guide.md`), G=false so both `unit` and `ios` skip.
+	let unaffected_out = run_mc(
+		repo.path(),
+		&[
+			"ci",
+			"decide",
+			"--branch",
+			"feat/docs",
+			"--changed-files",
+			"docs/guide.md",
+			"--format",
+			"json",
+		],
+	)
+	.unwrap();
+	let unaffected_report: CiDecideReport = serde_json::from_str(&unaffected_out).unwrap();
+	assert!(
+		!unaffected_report
+			.jobs
+			.iter()
+			.find(|job| job.job == "ios")
+			.unwrap()
+			.run,
+		"D=skip, R=balanced, M=none must skip when G=false"
+	);
+
+	// Rule 1 (`--unconditional`) runs even D=skip jobs and emits `run-all=true`.
+	let gh_out = run_mc(
+		repo.path(),
+		&[
+			"ci",
+			"decide",
+			"--unconditional",
+			"--changed-files",
+			"docs/guide.md",
+			"--format",
+			"github-outputs",
+		],
+	)
+	.unwrap();
+	assert!(gh_out.contains("decisions={\"ios\":true,\"unit\":true}"));
+	assert!(gh_out.contains("run-all=true"));
+
+	// Without rule 1, `run-all` is `false` even when every job runs.
+	let gh_normal = run_mc(
+		repo.path(),
+		&[
+			"ci",
+			"decide",
+			"--job",
+			"unit",
+			"--changed-files",
+			"crates/app/src/lib.rs",
+			"--format",
+			"github-outputs",
+		],
+	)
+	.unwrap();
+	assert!(gh_normal.contains("decisions={\"unit\":true}"));
+	assert!(gh_normal.contains("run-all=false"));
+}
+
+#[test]
+fn chat_request_body_uses_shared_system_prompt_and_includes_default_and_rigor() {
+	use monochange_config::CiDefault;
+	use monochange_config::CiRigor;
+
+	let prompt_jobs = [provider::PromptJob {
+		id: "ios",
+		default: CiDefault::Skip,
+		rigor: CiRigor::Strict,
+		graph_run: true,
+		graph_reason: "changed files affect root package `ios`",
+	}];
+	let changed = vec!["crates/ios/src/lib.rs".to_string()];
+	let affected = vec!["ios".to_string()];
+	let history = vec!["ios=n".to_string()];
+	let prompt = provider::DecisionPrompt {
+		jobs: &prompt_jobs,
+		changed_files: &changed,
+		affected_packages: &affected,
+		recent_history: &history,
+	};
+
+	let body = provider::chat_request_body(
+		CiDecisionProvider::Openrouter,
+		"deepseek/deepseek-v4.1-flash",
+		&prompt,
+	);
+	let system = body["messages"][0]["content"].as_str().unwrap();
+	let user = body["messages"][1]["content"].as_str().unwrap();
+
+	assert_eq!(system, CI_DECIDE_SYSTEM_PROMPT);
+	assert!(system.contains(
+		"lenient: run only when the change clearly affects what the job tests; prefer skipping"
+	));
+	assert!(system.contains("balanced: run when the change is likely to affect it"));
+	assert!(
+		system.contains("strict: run whenever it could plausibly be affected; when unsure, run")
+	);
+	assert!(system.contains("pedantic: run unless the change certainly cannot affect it"));
+	assert!(system.contains("expensive"));
+	assert!(user.contains(r#""default": String("skip")"#) || user.contains("skip"));
+	assert!(user.contains(r#""rigor": String("strict")"#) || user.contains("strict"));
+}
+
+#[test]
+fn ci_decide_model_table_reads_custom_api_key_env_and_url() {
+	let server = MockServer::start();
+	let mock = server.mock(|when, then| {
+		when.method(POST)
+			.path("/custom-chat")
+			.header("authorization", "Bearer custom-env-secret");
+		then.status(HTTP_OK).json_body(json!({
+			"choices": [{
+				"message": {
+					"content": "{\"ios\":{\"run\":true,\"reason\":\"ios bridge changed\"}}"
+				}
+			}]
+		}));
+	});
+	let repo = tempdir().unwrap();
+	let url = server.url("/custom-chat");
+
+	init_git_repo_with_origin(repo.path(), "https://github.com/acme/model-table.git");
+	write_ci_workspace(
+		repo.path(),
+		r#"
+[ci]
+default = "run"
+rigor = "balanced"
+
+[ci.model]
+provider = "openrouter"
+name = "deepseek/deepseek-v4.1-flash"
+api_key_env = "TEST_CI_CUSTOM_OR_KEY"
+url = "https://openrouter.example.test/v1/chat/completions"
+
+[ci.jobs.ios]
+default = "skip"
+rigor = "strict"
+packages = ["app"]
+"#,
+	);
+
+	// `--api-url` (and provider URL env vars) can still target local HTTP mock servers
+	// even though `[ci.model].url` itself requires `https://`.
+	let output = temp_env::with_var("TEST_CI_CUSTOM_OR_KEY", Some("custom-env-secret"), || {
+		run_mc(
+			repo.path(),
+			&[
+				"ci",
+				"decide",
+				"--branch",
+				"feat/ios",
+				"--api-url",
+				&url,
+				"--changed-files",
+				"crates/app/src/lib.rs",
+				"--format",
+				"json",
+			],
+		)
+		.unwrap()
+	});
+
+	mock.assert();
+	let report: CiDecideReport = serde_json::from_str(&output).unwrap();
+	assert_eq!(report.provider, "openrouter");
+	assert_eq!(report.model, "deepseek/deepseek-v4.1-flash");
+	assert!(report.jobs[0].run);
+	assert!(report.jobs[0].reason.starts_with(
+		"default skip, rigor strict: model said run (ios bridge changed); graph: run ("
+	));
+}
+
+#[test]
+fn ci_check_validates_default_run_and_default_skip_workflow_expressions() {
+	let repo = gatekeeper_fixture();
+
+	support::init_git_repo_with_origin(repo.path(), "https://github.com/acme/check-defaults.git");
+	run_git(repo.path(), &["add", "."]);
+
+	fs::write(
+		repo.path().join("monochange.toml"),
+		r#"
+[ci]
+default = "run"
+
+[ci.jobs.test-windows]
+packages = ["leptoskit_windows"]
+
+[ci.jobs.lint]
+default = "skip"
+always = true
+
+[ci.jobs.ios]
+default = "skip"
+packages = ["facade"]
+"#,
+	)
+	.unwrap();
+	fs::create_dir_all(repo.path().join(".github/workflows")).unwrap();
+
+	// Valid expressions for both defaults (`always = true` uses the D=run form even if default = skip).
+	fs::write(
+		repo.path().join(".github/workflows/valid.yml"),
+		r"jobs:
+  gate:
+    outputs:
+      decisions: ${{ steps.gate.outputs.decisions }}
+      run-all: ${{ steps.gate.outputs.run-all }}
+  test-windows:
+    needs: gate
+    if: !cancelled() && (needs.gate.result != 'success' || needs.gate.outputs.run-all == 'true' || fromJSON(needs.gate.outputs.decisions)['test-windows'])
+  lint:
+    needs: gate
+    if: !cancelled() && (needs.gate.result != 'success' || needs.gate.outputs.run-all == 'true' || fromJSON(needs.gate.outputs.decisions)['lint'])
+  ios:
+    needs: gate
+    if: !cancelled() && needs.gate.result == 'success' && fromJSON(needs.gate.outputs.decisions)['ios']
+",
+	)
+	.unwrap();
+
+	let ok = run_mc(
+		repo.path(),
+		&["ci", "check", "--workflow", ".github/workflows/valid.yml"],
+	)
+	.unwrap();
+	assert!(ok.contains("ci configuration valid: 3 job(s) checked"));
+
+	// Swapped / invalid expressions must be rejected and print the exact expected expressions.
+	fs::write(
+		repo.path().join(".github/workflows/invalid.yml"),
+		r"jobs:
+  gate:
+    outputs:
+      decisions: ${{ steps.gate.outputs.decisions }}
+      run-all: ${{ steps.gate.outputs.run-all }}
+  test-windows:
+    needs: gate
+    if: !cancelled() && needs.gate.result == 'success' && fromJSON(needs.gate.outputs.decisions)['test-windows']
+  lint:
+    needs: gate
+    if: !cancelled() && needs.gate.result == 'success' && fromJSON(needs.gate.outputs.decisions)['lint']
+  ios:
+    needs: gate
+    if: !cancelled() && (needs.gate.result != 'success' || needs.gate.outputs.run-all == 'true' || fromJSON(needs.gate.outputs.decisions)['ios'])
+",
+	)
+	.unwrap();
+
+	let error = run_mc(
+		repo.path(),
+		&["ci", "check", "--workflow", ".github/workflows/invalid.yml"],
+	)
+	.unwrap_err()
+	.to_string();
+
+	assert!(
+		error.contains(
+			"!cancelled() && (needs.gate.result != 'success' || needs.gate.outputs.run-all == 'true' || fromJSON(needs.gate.outputs.decisions)['test-windows'])"
+		),
+		"missing expected expression for D=run job: {error}"
+	);
+	assert!(
+		error.contains(
+			"!cancelled() && (needs.gate.result != 'success' || needs.gate.outputs.run-all == 'true' || fromJSON(needs.gate.outputs.decisions)['lint'])"
+		),
+		"missing expected expression for always=true job: {error}"
+	);
+	assert!(
+		error.contains(
+			"!cancelled() && needs.gate.result == 'success' && fromJSON(needs.gate.outputs.decisions)['ios']"
+		),
+		"missing expected expression for D=skip job: {error}"
+	);
+}
+
+#[test]
+fn would_run_matches_rules_two_to_six_under_every_run_everything_trigger() {
+	let repo = tempdir().unwrap();
+
+	init_git_repo_with_origin(
+		repo.path(),
+		"https://github.com/acme/would-run-triggers.git",
+	);
+	write_ci_workspace(
+		repo.path(),
+		r#"
+[ci]
+default = "run"
+rigor = "balanced"
+model = "off"
+
+[ci.run_everything]
+events = ["schedule", "workflow_dispatch"]
+branches = ["main", "release/*", "refs/tags/v*"]
+paths = ["Cargo.lock"]
+after_skips_on_main = 1
+
+[ci.jobs.always-job]
+always = true
+
+[ci.jobs.app-tests]
+packages = ["app"]
+
+[ci.jobs.ios]
+default = "skip"
+rigor = "balanced"
+packages = ["app"]
+"#,
+	);
+
+	let job_record = |report: &CiDecideReport, id: &str| {
+		report
+			.jobs
+			.iter()
+			.find(|record| record.job == id)
+			.unwrap_or_else(|| panic!("missing job `{id}` in report"))
+			.clone()
+	};
+
+	// Non-rule-1 run: `would_run` must equal `run` for every job.
+	let normal: CiDecideReport = serde_json::from_str(
+		&run_mc(
+			repo.path(),
+			&[
+				"ci",
+				"decide",
+				"--branch",
+				"feat/docs",
+				"--changed-files",
+				"docs/readme.md",
+				"--format",
+				"json",
+			],
+		)
+		.unwrap(),
+	)
+	.unwrap();
+
+	for record in &normal.jobs {
+		assert_eq!(record.would_run, record.run, "job `{}`", record.job);
+	}
+	assert!(job_record(&normal, "always-job").would_run);
+	assert!(!job_record(&normal, "app-tests").would_run);
+	assert!(!job_record(&normal, "ios").would_run);
+
+	// Rule 1 triggers on an ignored docs-only change:
+	// `always-job` has would_run=true (rule 2), `app-tests` and `ios` have would_run=false.
+	let docs_triggers: &[(&str, &[&str])] = &[
+		(
+			"flag",
+			&[
+				"ci",
+				"decide",
+				"--branch",
+				"feat/docs",
+				"--unconditional",
+				"--changed-files",
+				"docs/readme.md",
+				"--format",
+				"json",
+			],
+		),
+		(
+			"event",
+			&[
+				"ci",
+				"decide",
+				"--branch",
+				"feat/docs",
+				"--event",
+				"schedule",
+				"--changed-files",
+				"docs/readme.md",
+				"--format",
+				"json",
+			],
+		),
+		(
+			"branch",
+			&[
+				"ci",
+				"decide",
+				"--branch",
+				"main",
+				"--changed-files",
+				"docs/readme.md",
+				"--format",
+				"json",
+			],
+		),
+		(
+			"ref",
+			&[
+				"ci",
+				"decide",
+				"--ref",
+				"refs/tags/v1.0.0",
+				"--changed-files",
+				"docs/readme.md",
+				"--format",
+				"json",
+			],
+		),
+		(
+			"commit-message",
+			&[
+				"ci",
+				"decide",
+				"--branch",
+				"feat/docs",
+				"--commit-message",
+				"chore: [ci:full]",
+				"--changed-files",
+				"docs/readme.md",
+				"--format",
+				"json",
+			],
+		),
+		(
+			"label",
+			&[
+				"ci",
+				"decide",
+				"--branch",
+				"feat/docs",
+				"--label",
+				"[ci:full]",
+				"--changed-files",
+				"docs/readme.md",
+				"--format",
+				"json",
+			],
+		),
+	];
+
+	for (name, args) in docs_triggers {
+		let report: CiDecideReport =
+			serde_json::from_str(&run_mc(repo.path(), args).unwrap()).unwrap();
+		assert!(report.unconditional, "trigger `{name}` should be rule 1");
+
+		let always_job = job_record(&report, "always-job");
+		assert!(always_job.run, "{name}: always-job run");
+		assert!(always_job.would_run, "{name}: always-job would_run");
+
+		let app_tests = job_record(&report, "app-tests");
+		assert!(app_tests.run, "{name}: app-tests run");
+		assert!(!app_tests.would_run, "{name}: app-tests would_run");
+
+		let ios = job_record(&report, "ios");
+		assert!(ios.run, "{name}: ios run");
+		assert!(!ios.would_run, "{name}: ios would_run");
+	}
+
+	// Rule 1 via `paths` (`Cargo.lock`):
+	// - alone, `Cargo.lock` is handled by rule 1 so G=false for `app-tests` and `ios`.
+	let paths_only: CiDecideReport = serde_json::from_str(
+		&run_mc(
+			repo.path(),
+			&[
+				"ci",
+				"decide",
+				"--branch",
+				"feat/lock",
+				"--changed-files",
+				"Cargo.lock",
+				"--format",
+				"json",
+			],
+		)
+		.unwrap(),
+	)
+	.unwrap();
+	assert!(paths_only.unconditional);
+	assert!(job_record(&paths_only, "always-job").would_run);
+	assert!(job_record(&paths_only, "app-tests").run);
+	assert!(!job_record(&paths_only, "app-tests").would_run);
+	assert!(job_record(&paths_only, "ios").run);
+	assert!(!job_record(&paths_only, "ios").would_run);
+
+	// - alongside a real `app` change, M=none falls back to G=true for both `app-tests` and `ios`,
+	//   so both have would_run=true and run=true.
+	let paths_with_code: CiDecideReport = serde_json::from_str(
+		&run_mc(
+			repo.path(),
+			&[
+				"ci",
+				"decide",
+				"--branch",
+				"feat/lock",
+				"--changed-files",
+				"Cargo.lock,crates/app/src/lib.rs",
+				"--format",
+				"json",
+			],
+		)
+		.unwrap(),
+	)
+	.unwrap();
+	assert!(paths_with_code.unconditional);
+	assert!(job_record(&paths_with_code, "always-job").would_run);
+	assert!(job_record(&paths_with_code, "app-tests").would_run);
+	assert!(job_record(&paths_with_code, "ios").run);
+	assert!(job_record(&paths_with_code, "ios").would_run);
+
+	// GitHub outputs `decisions` must remain `run` (unchanged), not `would_run`.
+	let gh_out = run_mc(
+		repo.path(),
+		&[
+			"ci",
+			"decide",
+			"--branch",
+			"main",
+			"--changed-files",
+			"docs/readme.md",
+			"--format",
+			"github-outputs",
+		],
+	)
+	.unwrap();
+	assert!(
+		gh_out.contains(r#"decisions={"always-job":true,"app-tests":true,"ios":true}"#),
+		"expected `decisions` to reflect `run`, got: {gh_out}"
+	);
+	assert!(
+		gh_out.contains("run-all=true"),
+		"expected `run-all=true`, got: {gh_out}"
+	);
+
+	// Rule 1 via `after_skips_on_main`: use a workspace where `main` is not in
+	// `[ci.run_everything].branches`, skip once on main, then trip on the second run.
+	let skip_repo = tempdir().unwrap();
+	init_git_repo_with_origin(skip_repo.path(), "https://github.com/acme/skip-limit.git");
+	write_ci_workspace(
+		skip_repo.path(),
+		r#"
+[ci]
+model = "off"
+
+[ci.run_everything]
+branches = ["release/*"]
+after_skips_on_main = 1
+
+[ci.jobs.app-tests]
+packages = ["app"]
+"#,
+	);
+
+	let first_main: CiDecideReport = serde_json::from_str(
+		&run_mc(
+			skip_repo.path(),
+			&[
+				"ci",
+				"decide",
+				"--branch",
+				"main",
+				"--changed-files",
+				"docs/readme.md",
+				"--format",
+				"json",
+			],
+		)
+		.unwrap(),
+	)
+	.unwrap();
+	assert!(!first_main.jobs[0].run);
+	assert!(!first_main.jobs[0].would_run);
+
+	let second_main: CiDecideReport = serde_json::from_str(
+		&run_mc(
+			skip_repo.path(),
+			&[
+				"ci",
+				"decide",
+				"--branch",
+				"main",
+				"--changed-files",
+				"docs/readme.md",
+				"--format",
+				"json",
+			],
+		)
+		.unwrap(),
+	)
+	.unwrap();
+	assert!(second_main.unconditional);
+	assert!(second_main.jobs[0].run);
+	assert!(!second_main.jobs[0].would_run);
+}
+
+#[test]
+fn would_run_consults_configured_model_under_rule_one_and_tolerates_model_failure() {
+	let server = MockServer::start();
+	let ok_mock = server.mock(|when, then| {
+		// Under whole-run rule 1 on `main`, the prompt must send configured rigor
+		// (`balanced`), NOT the `main`-branch floor (`strict`).
+		when.method(POST)
+			.path("/ok")
+			.body_includes(r#"\"rigor\": String(\"balanced\")"#);
+		then.status(HTTP_OK).json_body(json!({
+			"choices": [{
+				"message": {
+					"content": "{\"ios\":{\"run\":false,\"reason\":\"docs only\"},\"android\":{\"run\":true,\"reason\":\"needs check\"}}"
+				}
+			}]
+		}));
+	});
+	let fail_mock = server.mock(|when, then| {
+		when.method(POST).path("/fail");
+		then.status(500).body("upstream error");
+	});
+
+	let repo = tempdir().unwrap();
+	init_git_repo_with_origin(repo.path(), "https://github.com/acme/rule1-model.git");
+	write_ci_workspace(
+		repo.path(),
+		r#"
+[ci]
+default = "run"
+rigor = "balanced"
+
+[ci.model]
+provider = "openrouter"
+name = "deepseek/deepseek-v4.1-flash"
+api_key_env = "TEST_RULE1_MODEL_KEY"
+
+[ci.run_everything]
+branches = ["main"]
+
+[ci.jobs.ios]
+default = "skip"
+packages = ["app"]
+
+[ci.jobs.android]
+default = "skip"
+packages = ["app"]
+"#,
+	);
+
+	let ok_output = temp_env::with_vars(
+		[
+			("TEST_RULE1_MODEL_KEY", Some("secret")),
+			("OPENROUTER_API_URL", Some(&server.url("/ok"))),
+		],
+		|| {
+			run_mc(
+				repo.path(),
+				&[
+					"ci",
+					"decide",
+					"--branch",
+					"main",
+					"--changed-files",
+					"docs/guide.md",
+					"--format",
+					"json",
+				],
+			)
+			.unwrap()
+		},
+	);
+
+	ok_mock.assert();
+	let ok_report: CiDecideReport = serde_json::from_str(&ok_output).unwrap();
+	let ios = ok_report.jobs.iter().find(|job| job.job == "ios").unwrap();
+	let android = ok_report
+		.jobs
+		.iter()
+		.find(|job| job.job == "android")
+		.unwrap();
+
+	assert!(ios.run);
+	assert!(!ios.would_run);
+	assert_eq!(ios.provider, "openrouter");
+	assert!(ios.reason.contains("model said skip (docs only)"));
+
+	assert!(android.run);
+	assert!(android.would_run);
+	assert_eq!(android.provider, "openrouter");
+	assert!(android.reason.contains("model said run (needs check)"));
+
+	// When the model fails under rule 1, M = none; the gate succeeds and `run` stays true.
+	let fail_output = temp_env::with_var("TEST_RULE1_MODEL_KEY", Some("secret"), || {
+		run_mc(
+			repo.path(),
+			&[
+				"ci",
+				"decide",
+				"--branch",
+				"main",
+				"--api-url",
+				&server.url("/fail"),
+				"--changed-files",
+				"docs/guide.md",
+				"--format",
+				"json",
+			],
+		)
+		.unwrap()
+	});
+
+	fail_mock.assert();
+	let fail_report: CiDecideReport = serde_json::from_str(&fail_output).unwrap();
+	for job in &fail_report.jobs {
+		assert!(
+			job.run,
+			"rule 1 must keep `{}` running on model error",
+			job.job
+		);
+		assert!(
+			!job.would_run,
+			"M=none and G=false must produce would_run=false for `{}`",
+			job.job
+		);
+		assert!(
+			job.reason.contains("provider failed"),
+			"expected provider failure in reason: {}",
+			job.reason
+		);
+	}
+}
+
+#[test]
+fn verify_learns_from_main_branch_failure_when_would_run_was_false() {
+	let server = MockServer::start();
+	let model_skip_mock = server.mock(|when, then| {
+		when.method(POST).path("/chat");
+		then.status(HTTP_OK).json_body(json!({
+			"choices": [{
+				"message": {
+					"content": "{\"unit-tests\":{\"run\":false,\"reason\":\"looks harmless\"},\"strict-tests\":{\"run\":false,\"reason\":\"looks harmless\"},\"ios\":{\"run\":false,\"reason\":\"not apple code\"}}"
+				}
+			}]
+		}));
+	});
+
+	let repo = tempdir().unwrap();
+	init_git_repo_with_origin(repo.path(), "https://github.com/acme/main-learning.git");
+	write_ci_workspace(
+		repo.path(),
+		r#"
+[ci]
+default = "run"
+rigor = "balanced"
+
+[ci.model]
+provider = "openrouter"
+name = "deepseek/deepseek-v4.1-flash"
+api_key_env = "TEST_MAIN_LEARN_KEY"
+
+[ci.run_everything]
+branches = ["main"]
+
+[ci.jobs.unit-tests]
+packages = ["app"]
+
+[ci.jobs.strict-tests]
+rigor = "strict"
+packages = ["app"]
+
+[ci.jobs.ios]
+default = "skip"
+rigor = "strict"
+packages = ["app"]
+"#,
+	);
+	run_mc(repo.path(), &["ci", "auth", "init"]).unwrap();
+	let chat_url = server.url("/chat");
+
+	// 1. Leptoskit docs-only push to `main`:
+	//    run-everything forces run=true, while would_run=false.
+	//    Verify using the real `monochange/actions/ci` argument shape (`--prior-decision y`).
+	let docs_decision: CiDecideReport =
+		temp_env::with_var("TEST_MAIN_LEARN_KEY", Some("k"), || {
+			serde_json::from_str(
+				&run_mc(
+					repo.path(),
+					&[
+						"ci",
+						"decide",
+						"--branch",
+						"main",
+						"--commit",
+						"main-docs-1",
+						"--api-url",
+						&chat_url,
+						"--changed-files",
+						"docs/guide.md",
+						"--format",
+						"json",
+					],
+				)
+				.unwrap(),
+			)
+			.unwrap()
+		});
+	let unit_docs = docs_decision
+		.jobs
+		.iter()
+		.find(|job| job.job == "unit-tests")
+		.unwrap();
+	assert!(unit_docs.run);
+	assert!(!unit_docs.would_run);
+
+	// Exact commit match with would_run=false + failure MUST override `--prior-decision y`.
+	let docs_verify = verify_record(
+		repo.path(),
+		&[
+			"--job",
+			"unit-tests",
+			"--conclusion",
+			"failure",
+			"--branch",
+			"main",
+			"--commit",
+			"main-docs-1",
+			"--prior-decision",
+			"y",
+			"--changed-files",
+			"docs/guide.md",
+		],
+	);
+	assert_eq!(docs_verify.prior_decision, "n");
+	assert_eq!(
+		docs_verify.classification,
+		CiVerificationClassification::FalseNegative
+	);
+	assert!(docs_verify.learned_rule_added.is_some());
+
+	// Different commit with `--prior-decision y` MUST NOT use the fallback record from
+	// `main-docs-1` to override the explicit prior.
+	let other_commit_verify = verify_record(
+		repo.path(),
+		&[
+			"--job",
+			"unit-tests",
+			"--conclusion",
+			"failure",
+			"--branch",
+			"main",
+			"--commit",
+			"unrelated-commit-999",
+			"--prior-decision",
+			"y",
+			"--changed-files",
+			"docs/guide.md",
+		],
+	);
+	assert_eq!(other_commit_verify.prior_decision, "y");
+	assert_eq!(
+		other_commit_verify.classification,
+		CiVerificationClassification::TruePositive
+	);
+	assert!(other_commit_verify.learned_rule_added.is_none());
+
+	// 2. Push to main touching `crates/app/src/lib.rs`:
+	//    - `unit-tests` (D=run, configured=balanced, main floor=strict, G=true, M=skip):
+	//      strict WOULD run it, balanced skips it -> would_run=false, run=true!
+	//    - `strict-tests` (D=run, configured=strict, G=true, M=skip):
+	//      would_run=true, run=true.
+	//    - `ios` (D=skip, configured=strict, G=true, M=skip):
+	//      would_run=false, run=true.
+	let code_decision: CiDecideReport =
+		temp_env::with_var("TEST_MAIN_LEARN_KEY", Some("k"), || {
+			serde_json::from_str(
+				&run_mc(
+					repo.path(),
+					&[
+						"ci",
+						"decide",
+						"--branch",
+						"main",
+						"--commit",
+						"main-code-2",
+						"--api-url",
+						&chat_url,
+						"--changed-files",
+						"crates/app/src/lib.rs",
+						"--format",
+						"json",
+					],
+				)
+				.unwrap(),
+			)
+			.unwrap()
+		});
+	let unit_code = code_decision
+		.jobs
+		.iter()
+		.find(|job| job.job == "unit-tests")
+		.unwrap();
+	let strict_code = code_decision
+		.jobs
+		.iter()
+		.find(|job| job.job == "strict-tests")
+		.unwrap();
+	let ios_code = code_decision
+		.jobs
+		.iter()
+		.find(|job| job.job == "ios")
+		.unwrap();
+	assert!(unit_code.run && !unit_code.would_run);
+	assert!(strict_code.run && strict_code.would_run);
+	assert!(ios_code.run && !ios_code.would_run);
+
+	// Failure on `unit-tests` (strict would run, balanced would skip -> would_run=false)
+	// MUST become a learned rule even with `--prior-decision y`.
+	let unit_code_verify = verify_record(
+		repo.path(),
+		&[
+			"--job",
+			"unit-tests",
+			"--conclusion",
+			"failure",
+			"--branch",
+			"main",
+			"--commit",
+			"main-code-2",
+			"--prior-decision",
+			"y",
+		],
+	);
+	assert_eq!(unit_code_verify.prior_decision, "n");
+	assert_eq!(
+		unit_code_verify.classification,
+		CiVerificationClassification::FalseNegative
+	);
+	assert!(unit_code_verify.learned_rule_added.is_some());
+
+	// Failure on `ios` (would_run=false) MUST be a FalseNegative and create a learned rule.
+	let ios_verify = verify_record(
+		repo.path(),
+		&[
+			"--job",
+			"ios",
+			"--conclusion",
+			"failure",
+			"--branch",
+			"main",
+			"--commit",
+			"main-code-2",
+			"--prior-decision",
+			"y",
+		],
+	);
+	assert_eq!(ios_verify.prior_decision, "n");
+	assert_eq!(
+		ios_verify.classification,
+		CiVerificationClassification::FalseNegative
+	);
+	assert!(ios_verify.learned_rule_added.is_some());
+
+	// Failure on `strict-tests` (would_run=true) MUST be a TruePositive with no new rule.
+	let strict_verify = verify_record(
+		repo.path(),
+		&[
+			"--job",
+			"strict-tests",
+			"--conclusion",
+			"failure",
+			"--branch",
+			"main",
+			"--commit",
+			"main-code-2",
+			"--prior-decision",
+			"y",
+		],
+	);
+	assert_eq!(strict_verify.prior_decision, "y");
+	assert_eq!(
+		strict_verify.classification,
+		CiVerificationClassification::TruePositive
+	);
+	assert!(strict_verify.learned_rule_added.is_none());
+
+	// 3. A subsequent PR touching `crates/app/src/lib.rs` now runs `ios` via the learned rule
+	//    (rule 3), even though the model would have skipped it.
+	let pr_decision: CiDecideReport = temp_env::with_var("TEST_MAIN_LEARN_KEY", Some("k"), || {
+		serde_json::from_str(
+			&run_mc(
+				repo.path(),
+				&[
+					"ci",
+					"decide",
+					"--branch",
+					"feat/follow-up",
+					"--job",
+					"ios",
+					"--api-url",
+					&chat_url,
+					"--changed-files",
+					"crates/app/src/lib.rs",
+					"--format",
+					"json",
+				],
+			)
+			.unwrap(),
+		)
+		.unwrap()
+	});
+	assert!(pr_decision.jobs[0].run);
+	assert!(pr_decision.jobs[0].would_run);
+	assert!(!pr_decision.jobs[0].matched_learned_rules.is_empty());
+	assert_eq!(model_skip_mock.calls(), 2);
+}
+
+#[test]
+fn after_skips_on_main_is_per_job_and_never_sets_run_all() {
+	let repo = tempdir().unwrap();
+
+	init_git_repo_with_origin(repo.path(), "https://github.com/acme/per-job-skips.git");
+	write_ci_workspace(
+		repo.path(),
+		r#"
+[ci]
+model = "off"
+
+[ci.run_everything]
+branches = ["release/*"]
+after_skips_on_main = 2
+
+[ci.jobs.job-a]
+packages = ["app"]
+
+[ci.jobs.job-b]
+paths = ["only-b/**"]
+"#,
+	);
+
+	// Main push 1 (docs only): both jobs skip (counters: job-a=1, job-b=1).
+	let push1: CiDecideReport = serde_json::from_str(
+		&run_mc(
+			repo.path(),
+			&[
+				"ci",
+				"decide",
+				"--branch",
+				"main",
+				"--changed-files",
+				"docs/readme.md",
+				"--format",
+				"json",
+			],
+		)
+		.unwrap(),
+	)
+	.unwrap();
+	assert!(push1.jobs.iter().all(|job| !job.run && !job.would_run));
+
+	// Main push 2 (only-b/file.txt): job-a skips (counter=2), job-b runs (counter=0).
+	let push2: CiDecideReport = serde_json::from_str(
+		&run_mc(
+			repo.path(),
+			&[
+				"ci",
+				"decide",
+				"--branch",
+				"main",
+				"--changed-files",
+				"only-b/file.txt",
+				"--format",
+				"json",
+			],
+		)
+		.unwrap(),
+	)
+	.unwrap();
+	let first_job = push2.jobs.iter().find(|job| job.job == "job-a").unwrap();
+	let second_job = push2.jobs.iter().find(|job| job.job == "job-b").unwrap();
+	assert!(!first_job.run && first_job.consecutive_skips_on_main == 2);
+	assert!(second_job.run && second_job.consecutive_skips_on_main == 0);
+
+	// Main push 3 (docs only): ONLY job-a hits after_skips_on_main=2 and runs
+	// (with would_run=false); job-b stays skipped; `run-all` MUST stay `false`.
+	let gh_out = run_mc(
+		repo.path(),
+		&[
+			"ci",
+			"decide",
+			"--branch",
+			"main",
+			"--changed-files",
+			"docs/readme.md",
+			"--format",
+			"github-outputs",
+		],
+	)
+	.unwrap();
+	assert!(
+		gh_out.contains(r#"decisions={"job-a":true,"job-b":false}"#),
+		"only job-a should run, got: {gh_out}"
+	);
+	assert!(
+		gh_out.contains("run-all=false"),
+		"per-job after_skips_on_main must not set run-all=true, got: {gh_out}"
+	);
+
+	// Verify ledger recorded `would_run = false` for the forced job-a run and reset its counter.
+	run_mc(repo.path(), &["ci", "auth", "init"]).unwrap();
+	let history: CiHistoryReport =
+		serde_json::from_str(&run_mc(repo.path(), &["ci", "history", "--format", "json"]).unwrap())
+			.unwrap();
+	let last_a = history
+		.decisions
+		.iter()
+		.rev()
+		.find(|record| record.job == "job-a")
+		.unwrap();
+	let last_b = history
+		.decisions
+		.iter()
+		.rev()
+		.find(|record| record.job == "job-b")
+		.unwrap();
+	assert!(last_a.run && !last_a.would_run && last_a.consecutive_skips_on_main == 0);
+	assert!(!last_b.run && !last_b.would_run && last_b.consecutive_skips_on_main == 1);
+}
+
+#[test]
+fn would_run_drops_pedantic_pr_label_and_uses_configured_rigor_for_rule_six() {
+	let repo = tempdir().unwrap();
+
+	init_git_repo_with_origin(repo.path(), "https://github.com/acme/pedantic-label.git");
+	write_ci_workspace(
+		repo.path(),
+		r#"
+[ci]
+rigor = "balanced"
+model = "off"
+
+[ci.jobs.app-tests]
+packages = ["app"]
+"#,
+	);
+
+	// PR with `ci:rigor:pedantic` touching an ignored docs file:
+	// - `run` uses effective rigor (`pedantic`) -> rule 6 bypasses ignore -> G=true -> run=true
+	// - `would_run` uses configured rigor (`balanced`) -> ignore applies -> G_cfg=false -> would_run=false
+	let report: CiDecideReport = serde_json::from_str(
+		&run_mc(
+			repo.path(),
+			&[
+				"ci",
+				"decide",
+				"--branch",
+				"feat/docs",
+				"--label",
+				"ci:rigor:pedantic",
+				"--changed-files",
+				"docs/guide.md",
+				"--format",
+				"json",
+			],
+		)
+		.unwrap(),
+	)
+	.unwrap();
+	assert!(report.jobs[0].run);
+	assert!(!report.jobs[0].would_run);
+}
+
+#[test]
+fn escape_github_workflow_command_escapes_percent_cr_and_lf() {
+	assert_eq!(
+		decide::escape_github_workflow_command("100% failed\r\nline 2\nwith %0A literal"),
+		"100%25 failed%0D%0Aline 2%0Awith %250A literal"
+	);
+}
+
+#[test]
+fn legacy_ledger_without_would_run_deserializes_with_would_run_equal_to_run() {
+	let repo = tempdir().unwrap();
+	let repo_id = "https://github.com/acme/legacy-ledger.git";
+
+	init_git_repo_with_origin(repo.path(), repo_id);
+	write_ci_workspace(repo.path(), "[ci.jobs.unit-tests]\npackages = [\"app\"]\n");
+	run_mc(repo.path(), &["ci", "auth", "init"]).unwrap();
+
+	let legacy_store_json = json!({
+		"schema_version": 1,
+		"repo_id": repo_id,
+		"repo_hash": compute_repo_hash(repo_id),
+		"consecutive_skips_on_main": {},
+		"learned_rules": [],
+		"decisions": [
+			{
+				"id": "dec-1",
+				"repo_id": repo_id,
+				"job": "unit-tests",
+				"decision": "y",
+				"run": true,
+				"unconditional": true,
+				"provider": "graph",
+				"model": "workspace-graph",
+				"reason": "legacy forced run",
+				"unconditional_reasons": ["explicit `--unconditional` flag"],
+				"matched_learned_rules": [],
+				"affected_packages": [],
+				"changed_files": ["docs/guide.md"],
+				"branch": "main",
+				"commit": "legacy-run-1",
+				"consecutive_skips_on_main": 0,
+				"duration_red_flag": false,
+				"threshold_minutes": 10,
+				"speed_suggestions": [],
+				"timestamp": "2026-01-01T00:00:00Z"
+			},
+			{
+				"id": "dec-2",
+				"repo_id": repo_id,
+				"job": "unit-tests",
+				"decision": "n",
+				"run": false,
+				"unconditional": false,
+				"provider": "graph",
+				"model": "workspace-graph",
+				"reason": "legacy skip",
+				"unconditional_reasons": [],
+				"matched_learned_rules": [],
+				"affected_packages": [],
+				"changed_files": ["docs/guide.md"],
+				"branch": "feat/docs",
+				"commit": "legacy-skip-2",
+				"consecutive_skips_on_main": 0,
+				"duration_red_flag": false,
+				"threshold_minutes": 10,
+				"speed_suggestions": [],
+				"timestamp": "2026-01-01T00:01:00Z"
+			}
+		],
+		"verifications": []
+	});
+
+	let memory_path = repo.path().join(".monochange/ci-memory.json");
+	fs::create_dir_all(memory_path.parent().unwrap()).unwrap();
+	fs::write(
+		&memory_path,
+		serde_json::to_string_pretty(&legacy_store_json).unwrap(),
+	)
+	.unwrap();
+
+	let history_output = run_mc(repo.path(), &["ci", "history", "--format", "json"]).unwrap();
+	let history: CiHistoryReport = serde_json::from_str(&history_output).unwrap();
+
+	assert_eq!(history.decisions.len(), 2);
+	assert!(history.decisions[0].run);
+	assert!(history.decisions[0].would_run);
+	assert!(!history.decisions[1].run);
+	assert!(!history.decisions[1].would_run);
+
+	// Verify against legacy records: run=true -> would_run=true (TruePositive on failure),
+	// run=false -> would_run=false (FalseNegative on failure).
+	let verified_run = verify_record(
+		repo.path(),
+		&[
+			"--job",
+			"unit-tests",
+			"--conclusion",
+			"failure",
+			"--commit",
+			"legacy-run-1",
+		],
+	);
+	assert_eq!(
+		verified_run.classification,
+		CiVerificationClassification::TruePositive
+	);
+
+	let verified_skip = verify_record(
+		repo.path(),
+		&[
+			"--job",
+			"unit-tests",
+			"--conclusion",
+			"failure",
+			"--commit",
+			"legacy-skip-2",
+		],
+	);
+	assert_eq!(
+		verified_skip.classification,
+		CiVerificationClassification::FalseNegative
+	);
+}
+
+/// Spawn a one-shot raw HTTP/1.1 responder on localhost, returning its URL and
+/// a handle that yields the lowercased request header map once handled.
+fn spawn_raw_http_once(
+	raw_response: Vec<u8>,
+) -> (
+	String,
+	std::thread::JoinHandle<std::collections::BTreeMap<String, String>>,
+) {
+	use std::collections::BTreeMap;
+	use std::io::Read;
+	use std::io::Write;
+	use std::net::TcpListener;
+
+	let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+	let addr = listener.local_addr().unwrap();
+	let handle = std::thread::spawn(move || {
+		let (mut stream, _) = listener.accept().unwrap();
+		stream
+			.set_read_timeout(Some(std::time::Duration::from_secs(5)))
+			.unwrap();
+
+		let mut received = Vec::new();
+		let mut chunk = [0_u8; 4096];
+		let mut header_end = None;
+		let mut content_length = 0_usize;
+
+		loop {
+			let read = stream.read(&mut chunk).unwrap_or(0);
+			if read == 0 {
+				break;
+			}
+			if let Some(slice) = chunk.get(..read) {
+				received.extend_from_slice(slice);
+			}
+
+			if header_end.is_none()
+				&& let Some(pos) = received.windows(4).position(|window| window == b"\r\n\r\n")
+			{
+				header_end = Some(pos + 4);
+				if let Some(head_bytes) = received.get(..pos) {
+					let head_text = String::from_utf8_lossy(head_bytes);
+					for line in head_text.lines().skip(1) {
+						if let Some((name, value)) = line.split_once(':')
+							&& name.trim().eq_ignore_ascii_case("content-length")
+						{
+							content_length = value.trim().parse::<usize>().unwrap_or(0);
+						}
+					}
+				}
+			}
+
+			if let Some(end) = header_end
+				&& received.len() >= end + content_length
+			{
+				break;
+			}
+		}
+
+		let _ = stream.write_all(&raw_response);
+		let _ = stream.flush();
+
+		let mut headers = BTreeMap::new();
+		if let Some(end) = header_end
+			&& let Some(head_bytes) = received.get(..end)
+		{
+			let head_text = String::from_utf8_lossy(head_bytes);
+			for line in head_text.lines().skip(1) {
+				if let Some((name, value)) = line.split_once(':') {
+					headers.insert(name.trim().to_ascii_lowercase(), value.trim().to_string());
+				}
+			}
+		}
+
+		headers
+	});
+
+	(format!("http://{addr}/v1/chat/completions"), handle)
+}
+
+/// Build a valid HTTP/1.1 response from status line and raw body bytes.
+fn raw_http_response(status_line: &str, body: &[u8]) -> Vec<u8> {
+	let mut response = format!(
+		"HTTP/1.1 {status_line}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+		body.len()
+	)
+	.into_bytes();
+	response.extend_from_slice(body);
+	response
+}
+
+#[test]
+fn opencode_go_sends_unique_uuid_v4_session_header_and_other_providers_do_not() {
+	let ok_chat = br#"{"choices":[{"message":{"content":"{\"api-tests\":{\"run\":true,\"reason\":\"ok\"}}"}}]}"#;
+	let ok_jev = br#"{"api-tests":{"run":true,"reason":"ok"}}"#;
+	let prompt_jobs = [provider::PromptJob {
+		id: "api-tests",
+		default: monochange_config::CiDefault::Run,
+		rigor: monochange_config::CiRigor::Balanced,
+		graph_run: true,
+		graph_reason: "affected",
+	}];
+	let changed_files = vec!["crates/app/src/lib.rs".to_string()];
+	let affected = vec!["app".to_string()];
+	let history = Vec::new();
+	let prompt = provider::DecisionPrompt {
+		jobs: &prompt_jobs,
+		changed_files: &changed_files,
+		affected_packages: &affected,
+		recent_history: &history,
+	};
+	let runtime = tokio::runtime::Runtime::new().unwrap();
+
+	// 1. opencode-go with explicit `--api-url` override sends a valid UUID v4 header.
+	let (url_one, handle_one) = spawn_raw_http_once(raw_http_response("200 OK", ok_chat));
+	let overrides_one = provider::ProviderOverrides {
+		model: None,
+		api_url: Some(&url_one),
+		api_key: Some("test-opencode-key"),
+		api_key_env: None,
+		account_id: None,
+	};
+	let outcome_one = runtime
+		.block_on(provider::query_external_decision_provider(
+			CiDecisionProvider::OpencodeGo,
+			&overrides_one,
+			&prompt,
+		))
+		.unwrap();
+	assert_eq!(outcome_one.model_used, "deepseek-v4.1-flash");
+	let headers_one = handle_one.join().unwrap();
+	let session_one = headers_one
+		.get("x-opencode-session")
+		.expect("opencode-go must send x-opencode-session header");
+	let parsed_one = uuid::Uuid::parse_str(session_one)
+		.unwrap_or_else(|error| panic!("invalid UUID `{session_one}`: {error}"));
+	assert_eq!(parsed_one.get_version(), Some(uuid::Version::Random));
+
+	// 2. opencode-go with OPENCODE_GO_API_URL env override sends a DIFFERENT UUID v4.
+	let (url_two, handle_two) = spawn_raw_http_once(raw_http_response("200 OK", ok_chat));
+	let overrides_two = provider::ProviderOverrides {
+		model: None,
+		api_url: None,
+		api_key: Some("test-opencode-key"),
+		api_key_env: None,
+		account_id: None,
+	};
+	temp_env::with_var("OPENCODE_GO_API_URL", Some(&url_two), || {
+		runtime
+			.block_on(provider::query_external_decision_provider(
+				CiDecisionProvider::OpencodeGo,
+				&overrides_two,
+				&prompt,
+			))
+			.unwrap();
+	});
+	let headers_two = handle_two.join().unwrap();
+	let session_two = headers_two
+		.get("x-opencode-session")
+		.expect("opencode-go with env URL override must send x-opencode-session header");
+	let parsed_two = uuid::Uuid::parse_str(session_two)
+		.unwrap_or_else(|error| panic!("invalid UUID `{session_two}`: {error}"));
+	assert_eq!(parsed_two.get_version(), Some(uuid::Version::Random));
+	assert_ne!(
+		parsed_one, parsed_two,
+		"x-opencode-session must be a fresh random UUID v4 per invocation"
+	);
+
+	// 3. Every other external provider must NOT send `x-opencode-session`.
+	let other_providers: &[(CiDecisionProvider, &[u8])] = &[
+		(CiDecisionProvider::Openrouter, ok_chat),
+		(CiDecisionProvider::Cloudflare, ok_chat),
+		(CiDecisionProvider::OpenaiCompatible, ok_chat),
+		(CiDecisionProvider::Jev, ok_jev),
+	];
+
+	for &(other_provider, body) in other_providers {
+		let (url, handle) = spawn_raw_http_once(raw_http_response("200 OK", body));
+		let overrides = provider::ProviderOverrides {
+			model: None,
+			api_url: Some(&url),
+			api_key: Some("other-provider-key"),
+			api_key_env: None,
+			account_id: Some("acct-1"),
+		};
+		runtime
+			.block_on(provider::query_external_decision_provider(
+				other_provider,
+				&overrides,
+				&prompt,
+			))
+			.unwrap();
+		let headers = handle.join().unwrap();
+		assert!(
+			!headers.contains_key("x-opencode-session"),
+			"provider `{}` must not send x-opencode-session, got headers: {headers:?}",
+			other_provider.as_str()
+		);
+	}
+}
+
+#[test]
+fn provider_non_2xx_error_excerpts_redact_keys_neutralize_commands_and_handle_edge_cases() {
+	let runtime = tokio::runtime::Runtime::new().unwrap();
+	let prompt_jobs = [provider::PromptJob {
+		id: "api-tests",
+		default: monochange_config::CiDefault::Run,
+		rigor: monochange_config::CiRigor::Balanced,
+		graph_run: true,
+		graph_reason: "affected",
+	}];
+	let changed_files = vec!["crates/app/src/lib.rs".to_string()];
+	let affected = vec!["app".to_string()];
+	let history = Vec::new();
+	let prompt = provider::DecisionPrompt {
+		jobs: &prompt_jobs,
+		changed_files: &changed_files,
+		affected_packages: &affected,
+		recent_history: &history,
+	};
+
+	// 1. 400 MissingSessionID body produces status + excerpt.
+	let missing_session_body =
+		br#"{"error":{"code":"MissingSessionID","message":"missing x-opencode-session header"}}"#;
+	let (url, handle) =
+		spawn_raw_http_once(raw_http_response("400 Bad Request", missing_session_body));
+	let err = runtime
+		.block_on(provider::query_external_decision_provider(
+			CiDecisionProvider::OpencodeGo,
+			&provider::ProviderOverrides {
+				model: None,
+				api_url: Some(&url),
+				api_key: Some("sk-normal-key"),
+				api_key_env: None,
+				account_id: None,
+			},
+			&prompt,
+		))
+		.unwrap_err();
+	let _ = handle.join().unwrap();
+	assert!(
+		err.starts_with("opencode-go returned HTTP 400 Bad Request: "),
+		"got: {err}"
+	);
+	assert!(err.contains("MissingSessionID"), "got: {err}");
+	assert!(
+		!err.contains("Bearer"),
+		"must not leak request headers: {err}"
+	);
+
+	// 2. 401 body echoing raw key (trimmed) and JSON-escaped key (with quotes & backslash).
+	let tricky_key = r#"  sk-secret"quote\slash-9999  "#;
+	let trimmed_key = r#"sk-secret"quote\slash-9999"#;
+	let json_escaped = r#"sk-secret\"quote\\slash-9999"#;
+	let echo_body =
+		format!(r#"{{"error":"unauthorized raw={trimmed_key} escaped={json_escaped}"}}"#);
+	let (url, handle) =
+		spawn_raw_http_once(raw_http_response("401 Unauthorized", echo_body.as_bytes()));
+	let err = runtime
+		.block_on(provider::query_external_decision_provider(
+			CiDecisionProvider::Openrouter,
+			&provider::ProviderOverrides {
+				model: None,
+				api_url: Some(&url),
+				api_key: Some(tricky_key),
+				api_key_env: None,
+				account_id: None,
+			},
+			&prompt,
+		))
+		.unwrap_err();
+	let _ = handle.join().unwrap();
+	assert!(err.contains("HTTP 401 Unauthorized"), "got: {err}");
+	assert!(err.contains("[REDACTED]"), "got: {err}");
+	assert!(!err.contains("sk-secret"), "key fragment leaked: {err}");
+	assert!(!err.contains("9999"), "key suffix leaked: {err}");
+
+	// 3. Key straddling the 300-char truncation cut must be redacted BEFORE truncation.
+	let cut_key = "sk-straddle300-secret-token-xyz";
+	let body_300 = format!("{} {cut_key} trailing text", "a".repeat(290));
+	let (url, handle) =
+		spawn_raw_http_once(raw_http_response("401 Unauthorized", body_300.as_bytes()));
+	let err = runtime
+		.block_on(provider::query_external_decision_provider(
+			CiDecisionProvider::OpencodeGo,
+			&provider::ProviderOverrides {
+				model: None,
+				api_url: Some(&url),
+				api_key: Some(cut_key),
+				api_key_env: None,
+				account_id: None,
+			},
+			&prompt,
+		))
+		.unwrap_err();
+	let _ = handle.join().unwrap();
+	assert!(
+		!err.contains("sk-straddle"),
+		"key prefix leaked across 300-char cut: {err}"
+	);
+	assert!(
+		!err.contains("xyz"),
+		"key suffix leaked across 300-char cut: {err}"
+	);
+	assert!(
+		err.ends_with('…'),
+		"expected ellipsis on truncated excerpt: {err}"
+	);
+
+	// 4. Key straddling the 8 KiB read cap (preceded by whitespace so byte 8180 lands in
+	//    the visible excerpt after collapsing!) must leave ZERO key bytes.
+	let cap_token = "test-straddle-eight-kib-token-000000";
+	let mut body_8k = vec![b' '; 8180];
+	body_8k.extend_from_slice(cap_token.as_bytes());
+	body_8k.extend_from_slice(b" tail beyond 8kib");
+	let (url, handle) = spawn_raw_http_once(raw_http_response("401 Unauthorized", &body_8k));
+	let err = runtime
+		.block_on(provider::query_external_decision_provider(
+			CiDecisionProvider::OpencodeGo,
+			&provider::ProviderOverrides {
+				model: None,
+				api_url: Some(&url),
+				api_key: Some(cap_token),
+				api_key_env: None,
+				account_id: None,
+			},
+			&prompt,
+		))
+		.unwrap_err();
+	let _ = handle.join().unwrap();
+	assert!(
+		err.contains("[REDACTED]"),
+		"expected redaction at 8 KiB cut: {err}"
+	);
+	assert!(
+		!err.contains("test-straddle"),
+		"key prefix leaked at 8 KiB cut: {err}"
+	);
+	assert!(
+		!err.contains("eight-kib"),
+		"partial key leaked at 8 KiB cut: {err}"
+	);
+
+	// 5. JEV provider's key is also redacted on non-2xx.
+	let jev_key = "jev-secret-bearer-token-42";
+	let jev_body = format!("denied for token {jev_key}");
+	let (url, handle) =
+		spawn_raw_http_once(raw_http_response("401 Unauthorized", jev_body.as_bytes()));
+	let err = runtime
+		.block_on(provider::query_external_decision_provider(
+			CiDecisionProvider::Jev,
+			&provider::ProviderOverrides {
+				model: None,
+				api_url: Some(&url),
+				api_key: Some(jev_key),
+				api_key_env: None,
+				account_id: None,
+			},
+			&prompt,
+		))
+		.unwrap_err();
+	let _ = handle.join().unwrap();
+	assert!(err.contains("jev webhook returned HTTP 401"), "got: {err}");
+	assert!(err.contains("[REDACTED]"), "got: {err}");
+	assert!(!err.contains("jev-secret"), "jev key leaked: {err}");
+
+	// 6. Multi-line body with control chars, Unicode line separators, `::error::` and `##[error]`.
+	let hostile = "line1\r\n\t\x1b[31m::error::pwn\u{0085}:::warn::x\u{2028}##[error]legacy\u{2029}###[debug]more";
+	let (url, handle) = spawn_raw_http_once(raw_http_response(
+		"500 Internal Server Error",
+		hostile.as_bytes(),
+	));
+	let err = runtime
+		.block_on(provider::query_external_decision_provider(
+			CiDecisionProvider::OpenaiCompatible,
+			&provider::ProviderOverrides {
+				model: None,
+				api_url: Some(&url),
+				api_key: None,
+				api_key_env: None,
+				account_id: None,
+			},
+			&prompt,
+		))
+		.unwrap_err();
+	let _ = handle.join().unwrap();
+	assert!(
+		!err.contains("::"),
+		"workflow command `::` must be neutralized: {err}"
+	);
+	assert!(
+		!err.contains("##["),
+		"legacy workflow command `##[` must be neutralized: {err}"
+	);
+	assert!(
+		!err.chars()
+			.any(|ch| ch.is_control() || matches!(ch, '\u{0085}' | '\u{2028}' | '\u{2029}')),
+		"excerpt must be a single control-char-free line: {err:?}"
+	);
+
+	// 7. Multi-byte UTF-8 truncation on a char boundary with ellipsis.
+	let multibyte = "🚀é".repeat(200);
+	let excerpt = provider::sanitize_error_body_excerpt(multibyte.as_bytes(), false, None).unwrap();
+	assert!(
+		excerpt.chars().count() <= 300,
+		"chars: {}",
+		excerpt.chars().count()
+	);
+	assert!(excerpt.ends_with('…'), "expected ellipsis: {excerpt}");
+
+	// 8. Empty body gives status only (no trailing colon/excerpt).
+	let (url, handle) = spawn_raw_http_once(raw_http_response("503 Service Unavailable", b""));
+	let err = runtime
+		.block_on(provider::query_external_decision_provider(
+			CiDecisionProvider::OpencodeGo,
+			&provider::ProviderOverrides {
+				model: None,
+				api_url: Some(&url),
+				api_key: Some("k"),
+				api_key_env: None,
+				account_id: None,
+			},
+			&prompt,
+		))
+		.unwrap_err();
+	let _ = handle.join().unwrap();
+	assert_eq!(err, "opencode-go returned HTTP 503 Service Unavailable");
+
+	// 9. Invalid UTF-8 bytes decode lossily without failing.
+	let (url, handle) = spawn_raw_http_once(raw_http_response(
+		"500 Internal Server Error",
+		b"bad \xff\xfe bytes",
+	));
+	let err = runtime
+		.block_on(provider::query_external_decision_provider(
+			CiDecisionProvider::OpenaiCompatible,
+			&provider::ProviderOverrides {
+				model: None,
+				api_url: Some(&url),
+				api_key: None,
+				api_key_env: None,
+				account_id: None,
+			},
+			&prompt,
+		))
+		.unwrap_err();
+	let _ = handle.join().unwrap();
+	assert!(err.contains("bad ") && err.contains("bytes"), "got: {err}");
+
+	// 10. Failed body read (connection closes mid-body) still gives the status error.
+	let truncated_http =
+		b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 500\r\nConnection: close\r\n\r\npartial"
+			.to_vec();
+	let (url, handle) = spawn_raw_http_once(truncated_http);
+	let err = runtime
+		.block_on(provider::query_external_decision_provider(
+			CiDecisionProvider::OpencodeGo,
+			&provider::ProviderOverrides {
+				model: None,
+				api_url: Some(&url),
+				api_key: Some("k"),
+				api_key_env: None,
+				account_id: None,
+			},
+			&prompt,
+		))
+		.unwrap_err();
+	let _ = handle.join().unwrap();
+	assert_eq!(err, "opencode-go returned HTTP 502 Bad Gateway");
+
+	// 11. End-to-end sink check: provider error excerpt reaches JSON/ledger reason,
+	//     never enters $GITHUB_OUTPUT, and never reaches a subsequent model prompt.
+	let server = MockServer::start();
+	let bad_mock = server.mock(|when, then| {
+		when.method(POST).path("/bad");
+		then.status(400)
+			.body(r#"{"error":{"code":"MissingSessionID","detail":"SENTINEL_ERR_EXCERPT"}}"#);
+	});
+	let repo = tempdir().unwrap();
+	init_git_repo_with_origin(repo.path(), "https://github.com/acme/sink-check.git");
+	write_ci_workspace(
+		repo.path(),
+		"[ci.model]\nprovider = \"opencode-go\"\napi_key_env = \"TEST_SINK_KEY\"\n\n[ci.jobs.unit-tests]\npackages = [\"app\"]\n",
+	);
+	let gh_out_file = repo.path().join("gh_out.txt");
+	let gh_stdout = temp_env::with_vars(
+		[
+			("TEST_SINK_KEY", Some("secret-sink-key")),
+			("GITHUB_OUTPUT", Some(gh_out_file.to_str().unwrap())),
+		],
+		|| {
+			run_mc(
+				repo.path(),
+				&[
+					"ci",
+					"decide",
+					"--branch",
+					"feat/sink",
+					"--api-url",
+					&server.url("/bad"),
+					"--changed-files",
+					"crates/app/src/lib.rs",
+					"--format",
+					"github-outputs",
+				],
+			)
+			.unwrap()
+		},
+	);
+	bad_mock.assert();
+	let gh_written = fs::read_to_string(&gh_out_file).unwrap();
+	assert!(!gh_stdout.contains("SENTINEL_ERR_EXCERPT"));
+	assert!(!gh_written.contains("SENTINEL_ERR_EXCERPT"));
+	assert!(!gh_written.contains("MissingSessionID"));
+
+	// Ledger stores the sanitized excerpt in `decisions[0].reason`.
+	let ledger_raw = fs::read_to_string(repo.path().join(".monochange/ci-memory.json")).unwrap();
+	assert!(ledger_raw.contains("MissingSessionID"));
+	assert!(!ledger_raw.contains("secret-sink-key"));
+
+	// Second decide call sends `recent_history` to the model; capture the raw wire
+	// request body and confirm the prior provider error text NEVER reaches the prompt.
+	let ok_chat = br#"{"choices":[{"message":{"content":"{\"unit-tests\":{\"run\":true,\"reason\":\"ok\"}}"}}]}"#;
+	let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+	let inspect_addr = listener.local_addr().unwrap();
+	let inspect_url = format!("http://{inspect_addr}/inspect");
+	let inspect_handle = std::thread::spawn(move || {
+		use std::io::Read;
+		use std::io::Write;
+		let (mut stream, _) = listener.accept().unwrap();
+		stream
+			.set_read_timeout(Some(std::time::Duration::from_secs(5)))
+			.unwrap();
+		let mut received = Vec::new();
+		let mut chunk = [0_u8; 4096];
+		let mut header_end = None;
+		let mut content_length = 0_usize;
+		loop {
+			let read = stream.read(&mut chunk).unwrap_or(0);
+			if read == 0 {
+				break;
+			}
+			if let Some(slice) = chunk.get(..read) {
+				received.extend_from_slice(slice);
+			}
+			if header_end.is_none()
+				&& let Some(pos) = received.windows(4).position(|window| window == b"\r\n\r\n")
+			{
+				header_end = Some(pos + 4);
+				if let Some(head_bytes) = received.get(..pos) {
+					for line in String::from_utf8_lossy(head_bytes).lines().skip(1) {
+						if let Some((name, value)) = line.split_once(':')
+							&& name.trim().eq_ignore_ascii_case("content-length")
+						{
+							content_length = value.trim().parse::<usize>().unwrap_or(0);
+						}
+					}
+				}
+			}
+			if let Some(end) = header_end
+				&& received.len() >= end + content_length
+			{
+				break;
+			}
+		}
+		let _ = stream.write_all(&raw_http_response("200 OK", ok_chat));
+		let _ = stream.flush();
+		String::from_utf8_lossy(&received).into_owned()
+	});
+
+	let second_json = temp_env::with_var("TEST_SINK_KEY", Some("secret-sink-key"), || {
+		run_mc(
+			repo.path(),
+			&[
+				"ci",
+				"decide",
+				"--branch",
+				"feat/sink-2",
+				"--api-url",
+				&inspect_url,
+				"--changed-files",
+				"crates/app/src/lib.rs",
+				"--format",
+				"json",
+			],
+		)
+		.unwrap()
+	});
+	let raw_wire_request = inspect_handle.join().unwrap();
+	assert!(
+		raw_wire_request.contains("unit-tests=y"),
+		"expected recent_history in prompt: {raw_wire_request}"
+	);
+	assert!(
+		!raw_wire_request.contains("SENTINEL_ERR_EXCERPT"),
+		"prior error excerpt leaked into model prompt: {raw_wire_request}"
+	);
+	assert!(
+		!raw_wire_request.contains("MissingSessionID"),
+		"prior error code leaked into model prompt: {raw_wire_request}"
+	);
+	let second_report: CiDecideReport = serde_json::from_str(&second_json).unwrap();
+	assert!(second_report.jobs[0].run);
+}
+
+/// Spawn a TCP server that accepts one connection and never sends a response
+/// until the returned release sender is triggered (or dropped).
+fn spawn_hanging_tcp_once() -> (
+	String,
+	std::sync::mpsc::Receiver<()>,
+	std::sync::mpsc::Sender<()>,
+	std::thread::JoinHandle<()>,
+) {
+	let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+	let addr = listener.local_addr().unwrap();
+	let (accepted_tx, accepted_rx) = std::sync::mpsc::channel();
+	let (release_tx, release_rx) = std::sync::mpsc::channel();
+
+	let handle = std::thread::spawn(move || {
+		let (_stream, _) = listener.accept().unwrap();
+		let _ = accepted_tx.send(());
+		let _ = release_rx.recv();
+	});
+
+	(
+		format!("http://{addr}/v1/chat/completions"),
+		accepted_rx,
+		release_tx,
+		handle,
+	)
+}
+
+#[test]
+fn provider_timeout_returns_error_and_falls_back_gracefully_with_60s_production_limit() {
+	// Production whole-request timeout must be 60 s (connect timeout stays 5 s).
+	assert_eq!(
+		provider::REQUEST_TIMEOUT,
+		std::time::Duration::from_secs(60)
+	);
+
+	let runtime = tokio::runtime::Runtime::new().unwrap();
+	let short_timeout = std::time::Duration::from_millis(150);
+	let prompt_jobs = [provider::PromptJob {
+		id: "unit-tests",
+		default: monochange_config::CiDefault::Run,
+		rigor: monochange_config::CiRigor::Balanced,
+		graph_run: true,
+		graph_reason: "affected",
+	}];
+	let changed_files = vec!["crates/app/src/lib.rs".to_string()];
+	let affected = vec!["app".to_string()];
+	let history = Vec::new();
+	let prompt = provider::DecisionPrompt {
+		jobs: &prompt_jobs,
+		changed_files: &changed_files,
+		affected_packages: &affected,
+		recent_history: &history,
+	};
+
+	// 1. Direct provider query against a TCP peer that accepts and never responds
+	//    must fail quickly with a provider timeout error.
+	let (hang_url, accepted_rx, release_tx, hang_handle) = spawn_hanging_tcp_once();
+	let started = std::time::Instant::now();
+	let err = runtime
+		.block_on(provider::query_external_decision_provider_with_timeout(
+			CiDecisionProvider::OpencodeGo,
+			&provider::ProviderOverrides {
+				model: None,
+				api_url: Some(&hang_url),
+				api_key: Some("test-timeout-token"),
+				api_key_env: None,
+				account_id: None,
+			},
+			&prompt,
+			short_timeout,
+		))
+		.unwrap_err();
+	let elapsed = started.elapsed();
+	assert!(
+		accepted_rx
+			.recv_timeout(std::time::Duration::from_secs(2))
+			.is_ok(),
+		"hanging test server must have accepted the TCP connection"
+	);
+	assert!(
+		release_tx.send(()).is_ok(),
+		"hanging test server must still be holding the socket open when the client times out"
+	);
+	hang_handle.join().unwrap();
+
+	assert!(
+		elapsed >= std::time::Duration::from_millis(100),
+		"provider returned before the short timeout elapsed ({elapsed:?}): {err}"
+	);
+	assert!(
+		elapsed < std::time::Duration::from_secs(5),
+		"timeout test waited too long: {elapsed:?}"
+	);
+	assert!(
+		err.contains("opencode-go request failed"),
+		"unexpected timeout error: {err}"
+	);
+
+	// 2. Through `ci decide`, the same hanging provider falls back gracefully with
+	//    `M = none`: every default and rigor falls back to `G` (affected jobs run, unaffected skip).
+	let repo = tempdir().unwrap();
+	init_git_repo_with_origin(repo.path(), "https://github.com/acme/timeout-fallback.git");
+	write_ci_workspace(
+		repo.path(),
+		r#"
+[ci]
+rigor = "balanced"
+
+[ci.model]
+provider = "opencode-go"
+api_key_env = "TEST_TIMEOUT_API_KEY"
+
+[ci.jobs.unit-tests]
+packages = ["app"]
+
+[ci.jobs.deploy-preview]
+default = "skip"
+packages = ["app"]
+
+[ci.jobs.unrelated-skip]
+default = "skip"
+paths = ["other/**"]
+"#,
+	);
+
+	let (decide_url, decide_accepted_rx, decide_release_tx, decide_handle) =
+		spawn_hanging_tcp_once();
+	let cli_matches = build_ci_subcommand()
+		.try_get_matches_from([
+			"ci",
+			"decide",
+			"--branch",
+			"feat/timeout-fallback",
+			"--api-url",
+			&decide_url,
+			"--changed-files",
+			"crates/app/src/lib.rs",
+			"--format",
+			"json",
+		])
+		.unwrap();
+	let decide_matches = cli_matches.subcommand_matches("decide").unwrap();
+
+	let decide_started = std::time::Instant::now();
+	let decide_json =
+		temp_env::with_var("TEST_TIMEOUT_API_KEY", Some("test-timeout-token"), || {
+			runtime
+				.block_on(decide::decide_pipeline_with_timeout(
+					repo.path(),
+					decide_matches,
+					None,
+					Some(short_timeout),
+				))
+				.unwrap()
+		});
+	let decide_elapsed = decide_started.elapsed();
+	assert!(
+		decide_accepted_rx
+			.recv_timeout(std::time::Duration::from_secs(2))
+			.is_ok(),
+		"hanging decide test server must have accepted the TCP connection"
+	);
+	assert!(
+		decide_release_tx.send(()).is_ok(),
+		"hanging decide test server must still be holding the socket open when decide times out"
+	);
+	decide_handle.join().unwrap();
+
+	assert!(
+		decide_elapsed >= std::time::Duration::from_millis(100),
+		"decide returned before the short timeout elapsed ({decide_elapsed:?})"
+	);
+	assert!(
+		decide_elapsed < std::time::Duration::from_secs(5),
+		"decide timeout fallback waited too long: {decide_elapsed:?}"
+	);
+
+	let report: CiDecideReport = serde_json::from_str(&decide_json).unwrap();
+	let unit_tests = report
+		.jobs
+		.iter()
+		.find(|job| job.job == "unit-tests")
+		.unwrap();
+	let deploy_preview = report
+		.jobs
+		.iter()
+		.find(|job| job.job == "deploy-preview")
+		.unwrap();
+	let unrelated_skip = report
+		.jobs
+		.iter()
+		.find(|job| job.job == "unrelated-skip")
+		.unwrap();
+
+	assert!(
+		unit_tests.run,
+		"default-run affected job must fall back to G=true on provider timeout"
+	);
+	assert_eq!(unit_tests.provider, "graph");
+	assert!(
+		unit_tests.reason.contains("model: none (provider failed:")
+			&& unit_tests.reason.contains("opencode-go request failed"),
+		"unexpected unit-tests reason: {}",
+		unit_tests.reason
+	);
+
+	assert!(
+		deploy_preview.run,
+		"default-skip affected job must fall back to G=true on provider timeout"
+	);
+	assert_eq!(deploy_preview.provider, "graph");
+	assert!(
+		deploy_preview
+			.reason
+			.contains("model: none (provider failed:")
+			&& deploy_preview.reason.contains("opencode-go request failed"),
+		"unexpected deploy-preview reason: {}",
+		deploy_preview.reason
+	);
+
+	assert!(
+		!unrelated_skip.run,
+		"default-skip unaffected job must stay skipped (G=false) on provider timeout"
+	);
+	assert_eq!(unrelated_skip.provider, "graph");
+}
+
+#[test]
+fn missing_model_verdict_falls_back_to_graph_at_every_rigor_for_every_none_kind() {
+	let runtime = tokio::runtime::Runtime::new().unwrap();
+	let server = MockServer::start();
+
+	let http_500 = server.mock(|when, then| {
+		when.method(POST).path("/http-500");
+		then.status(500).body("upstream error");
+	});
+	let unreadable = server.mock(|when, then| {
+		when.method(POST).path("/unreadable");
+		then.status(HTTP_OK).body("not valid json {{{");
+	});
+	let omitted = server.mock(|when, then| {
+		when.method(POST).path("/omitted");
+		then.status(HTTP_OK).json_body(json!({
+			"choices": [{
+				"message": {
+					"content": "{\"other-job\":{\"run\":false,\"reason\":\"unrelated\"}}"
+				}
+			}]
+		}));
+	});
+
+	let rigors = ["lenient", "balanced", "strict", "pedantic"];
+
+	// Helper building a workspace with both default=run and default=skip jobs
+	// (each having one affected job on `app` and one unaffected job on `other/**`).
+	let write_case = |repo_path: &Path, rigor: &str, model_block: &str| {
+		write_ci_workspace(
+			repo_path,
+			&format!(
+				r#"
+[ci]
+rigor = "{rigor}"
+{model_block}
+
+[ci.jobs.run-affected]
+default = "run"
+packages = ["app"]
+
+[ci.jobs.run-unaffected]
+default = "run"
+paths = ["other/**"]
+
+[ci.jobs.skip-affected]
+default = "skip"
+packages = ["app"]
+
+[ci.jobs.skip-unaffected]
+default = "skip"
+paths = ["other/**"]
+"#
+			),
+		);
+	};
+
+	let assert_graph_fallback =
+		|report: &CiDecideReport, label: &str, expected_reason_part: &str| {
+			let by_id = |id: &str| {
+				report
+					.jobs
+					.iter()
+					.find(|job| job.job == id)
+					.unwrap_or_else(|| panic!("{label}: missing job `{id}`"))
+			};
+
+			assert!(
+				by_id("run-affected").run,
+				"{label}: default=run affected must fall back to G=true"
+			);
+			assert!(
+				!by_id("run-unaffected").run,
+				"{label}: default=run unaffected must fall back to G=false"
+			);
+			assert!(
+				by_id("skip-affected").run,
+				"{label}: default=skip affected must fall back to G=true"
+			);
+			assert!(
+				!by_id("skip-unaffected").run,
+				"{label}: default=skip unaffected must fall back to G=false"
+			);
+
+			for job in &report.jobs {
+				assert!(
+					job.reason.contains(expected_reason_part),
+					"{label}: job `{}` reason missing `{expected_reason_part}`: {}",
+					job.job,
+					job.reason
+				);
+			}
+		};
+
+	// 1. model = "off" across every rigor.
+	for rigor in rigors {
+		let repo = tempdir().unwrap();
+		init_git_repo_with_origin(repo.path(), "https://github.com/acme/none-off.git");
+		write_case(repo.path(), rigor, "model = \"off\"");
+		let out = run_mc(
+			repo.path(),
+			&[
+				"ci",
+				"decide",
+				"--branch",
+				"feat/test",
+				"--changed-files",
+				"crates/app/src/lib.rs",
+				"--format",
+				"json",
+			],
+		)
+		.unwrap();
+		let report: CiDecideReport = serde_json::from_str(&out).unwrap();
+		assert_graph_fallback(
+			&report,
+			&format!("off/{rigor}"),
+			r#"model: none (model = "off")"#,
+		);
+	}
+
+	// 2. model = "account" (unimplemented) across every rigor.
+	for rigor in rigors {
+		let repo = tempdir().unwrap();
+		init_git_repo_with_origin(repo.path(), "https://github.com/acme/none-account.git");
+		write_case(repo.path(), rigor, "model = \"account\"");
+		let out = run_mc(
+			repo.path(),
+			&[
+				"ci",
+				"decide",
+				"--branch",
+				"feat/test",
+				"--changed-files",
+				"crates/app/src/lib.rs",
+				"--format",
+				"json",
+			],
+		)
+		.unwrap();
+		let report: CiDecideReport = serde_json::from_str(&out).unwrap();
+		assert_graph_fallback(
+			&report,
+			&format!("account/{rigor}"),
+			decide::ACCOUNT_MODEL_UNAVAILABLE_REASON,
+		);
+	}
+
+	// 3. Provider HTTP failure (500), 4. Unreadable reply, 5. Omitted jobs,
+	//    across lenient & balanced (the rigors that previously skipped default=skip).
+	let provider_block =
+		"[ci.model]\nprovider = \"openrouter\"\napi_key_env = \"TEST_NONE_FALLBACK_KEY\"";
+	let provider_cases = [
+		("http-500", server.url("/http-500"), "provider failed:"),
+		("unreadable", server.url("/unreadable"), "provider failed:"),
+		(
+			"omitted",
+			server.url("/omitted"),
+			"model: none (provider response omitted this job)",
+		),
+	];
+
+	for (kind, url, expected_reason) in &provider_cases {
+		for rigor in ["lenient", "balanced"] {
+			let repo = tempdir().unwrap();
+			init_git_repo_with_origin(repo.path(), "https://github.com/acme/none-provider.git");
+			write_case(repo.path(), rigor, provider_block);
+			let out = temp_env::with_var("TEST_NONE_FALLBACK_KEY", Some("test-none-key"), || {
+				run_mc(
+					repo.path(),
+					&[
+						"ci",
+						"decide",
+						"--branch",
+						"feat/test",
+						"--api-url",
+						url,
+						"--changed-files",
+						"crates/app/src/lib.rs",
+						"--format",
+						"json",
+					],
+				)
+				.unwrap()
+			});
+			let report: CiDecideReport = serde_json::from_str(&out).unwrap();
+			assert_graph_fallback(&report, &format!("{kind}/{rigor}"), expected_reason);
+		}
+	}
+
+	assert_eq!(http_500.calls(), 2);
+	assert_eq!(unreadable.calls(), 2);
+	assert_eq!(omitted.calls(), 2);
+
+	// 6. Provider timeout at lenient rigor.
+	let repo = tempdir().unwrap();
+	init_git_repo_with_origin(repo.path(), "https://github.com/acme/none-timeout.git");
+	write_case(repo.path(), "lenient", provider_block);
+	let (hang_url, accepted_rx, release_tx, hang_handle) = spawn_hanging_tcp_once();
+	let cli_matches = build_ci_subcommand()
+		.try_get_matches_from([
+			"ci",
+			"decide",
+			"--branch",
+			"feat/test",
+			"--api-url",
+			&hang_url,
+			"--changed-files",
+			"crates/app/src/lib.rs",
+			"--format",
+			"json",
+		])
+		.unwrap();
+	let decide_matches = cli_matches.subcommand_matches("decide").unwrap();
+	let timeout_out = temp_env::with_var("TEST_NONE_FALLBACK_KEY", Some("test-none-key"), || {
+		runtime
+			.block_on(decide::decide_pipeline_with_timeout(
+				repo.path(),
+				decide_matches,
+				None,
+				Some(std::time::Duration::from_millis(150)),
+			))
+			.unwrap()
+	});
+	assert!(
+		accepted_rx
+			.recv_timeout(std::time::Duration::from_secs(2))
+			.is_ok()
+	);
+	assert!(release_tx.send(()).is_ok());
+	hang_handle.join().unwrap();
+	let timeout_report: CiDecideReport = serde_json::from_str(&timeout_out).unwrap();
+	assert_graph_fallback(&timeout_report, "timeout/lenient", "provider failed:");
+}
+
+#[test]
+fn strict_and_pedantic_overrule_model_skip_on_unowned_files_even_with_dependency_match() {
+	let server = MockServer::start();
+	let skip_all = server.mock(|when, then| {
+		when.method(POST).path("/skip-all");
+		then.status(HTTP_OK).json_body(json!({
+			"choices": [{
+				"message": {
+					"content": "{\"run-job\":{\"run\":false,\"reason\":\"model says skip\"},\"skip-job\":{\"run\":false,\"reason\":\"model says skip\"}}"
+				}
+			}]
+		}));
+	});
+
+	let repo = gatekeeper_fixture();
+	init_git_repo_with_origin(repo.path(), "https://github.com/acme/unowned-overrule.git");
+
+	let run_case = |rigor: &str, changed_files: &str| -> CiDecideReport {
+		fs::write(
+			repo.path().join("monochange.toml"),
+			format!(
+				r#"
+[ci]
+rigor = "{rigor}"
+
+[ci.model]
+provider = "openrouter"
+api_key_env = "TEST_UNOWNED_OVERRULE_KEY"
+
+[ci.jobs.run-job]
+default = "run"
+packages = ["leptoskit_windows"]
+
+[ci.jobs.skip-job]
+default = "skip"
+packages = ["leptoskit_windows"]
+"#
+			),
+		)
+		.unwrap();
+
+		let out = temp_env::with_var("TEST_UNOWNED_OVERRULE_KEY", Some("test-key"), || {
+			run_mc(
+				repo.path(),
+				&[
+					"ci",
+					"decide",
+					"--branch",
+					"feat/unowned-check",
+					"--api-url",
+					&server.url("/skip-all"),
+					"--changed-files",
+					changed_files,
+					"--format",
+					"json",
+				],
+			)
+			.unwrap()
+		});
+
+		serde_json::from_str(&out).unwrap()
+	};
+
+	let job = |report: &CiDecideReport, id: &str| {
+		report
+			.jobs
+			.iter()
+			.find(|entry| entry.job == id)
+			.unwrap()
+			.clone()
+	};
+
+	// 1. Dependency-only change (`crates/ws_support/src/lib.rs`, dep of `leptoskit_windows`):
+	//    - lenient & balanced: model veto skips both run-job and skip-job.
+	//    - strict & pedantic: run-job overrules skip (default=run follows graph); skip-job keeps model veto.
+	for rigor in ["lenient", "balanced"] {
+		let report = run_case(rigor, "crates/ws_support/src/lib.rs");
+		assert!(!job(&report, "run-job").run, "{rigor} dep-only run-job");
+		assert!(!job(&report, "skip-job").run, "{rigor} dep-only skip-job");
+	}
+	for rigor in ["strict", "pedantic"] {
+		let report = run_case(rigor, "crates/ws_support/src/lib.rs");
+		let run_j = job(&report, "run-job");
+		let skip_j = job(&report, "skip-job");
+		assert!(run_j.run, "{rigor} dep-only run-job must overrule skip");
+		assert!(
+			run_j.reason.contains(&format!(
+				r#"model skip overruled at {rigor} rigor: default = "run" follows graph verdict"#
+			)),
+			"unexpected reason: {}",
+			run_j.reason
+		);
+		assert!(
+			!skip_j.run,
+			"{rigor} dep-only skip-job must keep model veto"
+		);
+	}
+
+	// 2. Unowned-only change (`scripts/release.sh`):
+	//    - lenient & balanced: model veto skips both.
+	//    - strict & pedantic: model skip is overruled for BOTH default=run and default=skip.
+	for rigor in ["lenient", "balanced"] {
+		let report = run_case(rigor, "scripts/release.sh");
+		assert!(!job(&report, "run-job").run, "{rigor} unowned run-job");
+		assert!(!job(&report, "skip-job").run, "{rigor} unowned skip-job");
+	}
+	for rigor in ["strict", "pedantic"] {
+		let report = run_case(rigor, "scripts/release.sh");
+		for id in ["run-job", "skip-job"] {
+			let entry = job(&report, id);
+			assert!(entry.run, "{rigor} unowned {id} must overrule skip");
+			assert!(
+				entry.reason.contains(&format!(
+					"model skip overruled at {rigor} rigor: unowned changed file `scripts/release.sh` cannot be vetoed"
+				)),
+				"unexpected reason for {id}: {}",
+				entry.reason
+			);
+		}
+	}
+
+	// 3. BOTH a dependency change AND an unowned file at once:
+	//    Graph reports `RootDependency` first, NOT `UnownedChange`, yet strict & pedantic
+	//    must still overrule the model's skip for BOTH default=run and default=skip!
+	for rigor in ["lenient", "balanced"] {
+		let report = run_case(rigor, "crates/ws_support/src/lib.rs,scripts/release.sh");
+		assert!(!job(&report, "run-job").run, "{rigor} both run-job");
+		assert!(!job(&report, "skip-job").run, "{rigor} both skip-job");
+	}
+	for rigor in ["strict", "pedantic"] {
+		let report = run_case(rigor, "crates/ws_support/src/lib.rs,scripts/release.sh");
+		for id in ["run-job", "skip-job"] {
+			let entry = job(&report, id);
+			assert!(entry.run, "{rigor} both {id} must overrule skip");
+			assert!(
+				entry
+					.reason
+					.contains("a dependency of root `leptoskit_windows`"),
+				"expected dependency reason first in graph part: {}",
+				entry.reason
+			);
+			assert!(
+				entry.reason.contains(&format!(
+					"model skip overruled at {rigor} rigor: unowned changed file `scripts/release.sh` cannot be vetoed"
+				)),
+				"expected unowned-file overrule reason for {id}: {}",
+				entry.reason
+			);
+		}
+	}
+
+	// 4. Multiple unowned files name only the first file plus `and N more` (bounded).
+	let plural = run_case("strict", "scripts/a.sh,scripts/b.sh");
+	let skip_plural = job(&plural, "skip-job");
+	assert!(skip_plural.run);
+	assert_eq!(
+		skip_plural.reason,
+		"default skip, rigor strict: model said skip (model says skip); model skip overruled at strict rigor: unowned changed files `scripts/a.sh` and 1 more cannot be vetoed; graph: run (unowned changed file `scripts/a.sh` runs every job)"
+	);
+
+	assert!(skip_all.calls() >= 13);
+}
+
+#[test]
+fn skip_overrule_reason_bounds_unowned_file_list_for_one_two_and_fifty_files() {
+	let server = MockServer::start();
+	let skip_mock = server.mock(|when, then| {
+		when.method(POST).path("/bounded-overrule");
+		then.status(HTTP_OK).json_body(json!({
+			"choices": [{
+				"message": {
+					"content": "{\"ios\":{\"run\":false,\"reason\":\"not ios\"}}"
+				}
+			}]
+		}));
+	});
+
+	let repo = tempdir().unwrap();
+	init_git_repo_with_origin(repo.path(), "https://github.com/acme/bounded-overrule.git");
+	write_ci_workspace(
+		repo.path(),
+		r#"
+[ci]
+rigor = "strict"
+
+[ci.model]
+provider = "openrouter"
+api_key_env = "TEST_BOUNDED_OVERRULE_KEY"
+
+[ci.jobs.ios]
+default = "skip"
+packages = ["app"]
+"#,
+	);
+
+	let decide_reason = |changed_files: &str| -> String {
+		let out = temp_env::with_var("TEST_BOUNDED_OVERRULE_KEY", Some("test-key"), || {
+			run_mc(
+				repo.path(),
+				&[
+					"ci",
+					"decide",
+					"--branch",
+					"feat/bounded-overrule",
+					"--api-url",
+					&server.url("/bounded-overrule"),
+					"--changed-files",
+					changed_files,
+					"--format",
+					"json",
+				],
+			)
+			.unwrap()
+		});
+		let report: CiDecideReport = serde_json::from_str(&out).unwrap();
+		assert!(report.jobs[0].run);
+		report.jobs[0].reason.clone()
+	};
+
+	// 1 unowned file: singular wording, no `and N more`.
+	assert_eq!(
+		decide_reason("scripts/file-01.sh"),
+		"default skip, rigor strict: model said skip (not ios); model skip overruled at strict rigor: unowned changed file `scripts/file-01.sh` cannot be vetoed; graph: run (unowned changed file `scripts/file-01.sh` runs every job)"
+	);
+
+	// 2 unowned files: plural wording, first file + `and 1 more`.
+	assert_eq!(
+		decide_reason("scripts/file-01.sh,scripts/file-02.sh"),
+		"default skip, rigor strict: model said skip (not ios); model skip overruled at strict rigor: unowned changed files `scripts/file-01.sh` and 1 more cannot be vetoed; graph: run (unowned changed file `scripts/file-01.sh` runs every job)"
+	);
+
+	// 50 unowned files: plural wording, first file + `and 49 more` (remaining 49 omitted).
+	let fifty_files = (1..=50)
+		.map(|index| format!("scripts/file-{index:02}.sh"))
+		.collect::<Vec<_>>()
+		.join(",");
+	let fifty_reason = decide_reason(&fifty_files);
+	assert_eq!(
+		fifty_reason,
+		"default skip, rigor strict: model said skip (not ios); model skip overruled at strict rigor: unowned changed files `scripts/file-01.sh` and 49 more cannot be vetoed; graph: run (unowned changed file `scripts/file-01.sh` runs every job)"
+	);
+	assert!(!fifty_reason.contains("scripts/file-02.sh"));
+	assert!(!fifty_reason.contains("scripts/file-50.sh"));
+	assert_eq!(skip_mock.calls(), 3);
+}
+
+/// Spawn a one-shot raw HTTP/1.1 responder that captures and returns the exact request body bytes.
+fn spawn_raw_http_body_capture_once(
+	raw_response: Vec<u8>,
+) -> (String, std::thread::JoinHandle<Vec<u8>>) {
+	use std::io::Read;
+	use std::io::Write;
+	use std::net::TcpListener;
+
+	let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+	let addr = listener.local_addr().unwrap();
+	let handle = std::thread::spawn(move || {
+		let (mut stream, _) = listener.accept().unwrap();
+		stream
+			.set_read_timeout(Some(std::time::Duration::from_secs(5)))
+			.unwrap();
+
+		let mut received = Vec::new();
+		let mut chunk = [0_u8; 4096];
+		let mut header_end = None;
+		let mut content_length = 0_usize;
+
+		loop {
+			let read = stream.read(&mut chunk).unwrap_or(0);
+			if read == 0 {
+				break;
+			}
+			if let Some(slice) = chunk.get(..read) {
+				received.extend_from_slice(slice);
+			}
+
+			if header_end.is_none()
+				&& let Some(pos) = received.windows(4).position(|window| window == b"\r\n\r\n")
+			{
+				header_end = Some(pos + 4);
+				if let Some(head_bytes) = received.get(..pos) {
+					let head_text = String::from_utf8_lossy(head_bytes);
+					for line in head_text.lines().skip(1) {
+						if let Some((name, value)) = line.split_once(':')
+							&& name.trim().eq_ignore_ascii_case("content-length")
+						{
+							content_length = value.trim().parse::<usize>().unwrap_or(0);
+						}
+					}
+				}
+			}
+
+			if let Some(end) = header_end
+				&& received.len() >= end + content_length
+			{
+				break;
+			}
+		}
+
+		let _ = stream.write_all(&raw_response);
+		let _ = stream.flush();
+
+		header_end
+			.and_then(|end| received.get(end..end + content_length))
+			.map(ToOwned::to_owned)
+			.unwrap_or_default()
+	});
+
+	(format!("http://{addr}/v1/chat/completions"), handle)
+}
+
+#[test]
+fn openrouter_request_body_adds_throughput_and_low_reasoning_while_other_presets_stay_unchanged() {
+	let runtime = tokio::runtime::Runtime::new().unwrap();
+	let ok_chat = br#"{"choices":[{"message":{"content":"{\"api-tests\":{\"run\":true,\"reason\":\"ok\"}}"}}]}"#;
+	let ok_jev = br#"{"api-tests":{"run":true,"reason":"ok"}}"#;
+	let prompt_jobs = [provider::PromptJob {
+		id: "api-tests",
+		default: monochange_config::CiDefault::Run,
+		rigor: monochange_config::CiRigor::Balanced,
+		graph_run: true,
+		graph_reason: "affected",
+	}];
+	let changed_files = vec!["crates/app/src/lib.rs".to_string()];
+	let affected = vec!["app".to_string()];
+	let history = vec!["api-tests=y".to_string()];
+	let prompt = provider::DecisionPrompt {
+		jobs: &prompt_jobs,
+		changed_files: &changed_files,
+		affected_packages: &affected,
+		recent_history: &history,
+	};
+
+	let expected_jobs = vec![json!({
+		"job": "api-tests",
+		"default": "run",
+		"rigor": "balanced",
+		"graph": "y",
+		"reason": "affected",
+	})];
+	let expected_user_content = format!(
+		"Jobs with graph verdicts: {expected_jobs:?}. Changed files: {changed_files:?}. Affected workspace packages: {affected:?}. Recent history: {history:?}."
+	);
+
+	// 1. OpenRouter wire body defaults to literal `deepseek/deepseek-v4.1-flash` and
+	//    includes exact `provider` and `reasoning` objects.
+	let (or_url, or_handle) =
+		spawn_raw_http_body_capture_once(raw_http_response("200 OK", ok_chat));
+	let or_outcome = runtime
+		.block_on(provider::query_external_decision_provider(
+			CiDecisionProvider::Openrouter,
+			&provider::ProviderOverrides {
+				model: None,
+				api_url: Some(&or_url),
+				api_key: Some("test-openrouter-key"),
+				api_key_env: None,
+				account_id: None,
+			},
+			&prompt,
+		))
+		.unwrap();
+	assert_eq!(or_outcome.model_used, "deepseek/deepseek-v4.1-flash");
+	let or_wire_bytes = or_handle.join().unwrap();
+	let expected_openrouter_body = json!({
+		"model": "deepseek/deepseek-v4.1-flash",
+		"temperature": 0.0,
+		"messages": [
+			{
+				"role": "system",
+				"content": CI_DECIDE_SYSTEM_PROMPT,
+			},
+			{
+				"role": "user",
+				"content": expected_user_content,
+			},
+		],
+		"provider": {
+			"sort": "throughput",
+		},
+		"reasoning": {
+			"effort": "low",
+		},
+	});
+	assert_eq!(
+		String::from_utf8(or_wire_bytes).unwrap(),
+		serde_json::to_string(&expected_openrouter_body).unwrap(),
+		"openrouter wire body must match the exact expected payload"
+	);
+
+	// 2. Every other chat preset sends the exact unchanged base payload byte-for-byte.
+	let other_chat_presets = [
+		(CiDecisionProvider::OpencodeGo, "deepseek-v4.1-flash"),
+		(
+			CiDecisionProvider::Cloudflare,
+			"@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+		),
+		(CiDecisionProvider::OpenaiCompatible, "deepseek-v4.1-flash"),
+	];
+
+	for (preset_provider, model_name) in other_chat_presets {
+		let (url, handle) = spawn_raw_http_body_capture_once(raw_http_response("200 OK", ok_chat));
+		runtime
+			.block_on(provider::query_external_decision_provider(
+				preset_provider,
+				&provider::ProviderOverrides {
+					model: Some(model_name),
+					api_url: Some(&url),
+					api_key: Some("test-other-key"),
+					api_key_env: None,
+					account_id: Some("acct-1"),
+				},
+				&prompt,
+			))
+			.unwrap();
+		let wire_bytes = handle.join().unwrap();
+		let expected_base = json!({
+			"model": model_name,
+			"temperature": 0.0,
+			"messages": [
+				{
+					"role": "system",
+					"content": CI_DECIDE_SYSTEM_PROMPT,
+				},
+				{
+					"role": "user",
+					"content": expected_user_content,
+				},
+			],
+		});
+		let wire_text = String::from_utf8(wire_bytes).unwrap();
+		assert_eq!(
+			wire_text,
+			serde_json::to_string(&expected_base).unwrap(),
+			"preset `{}` wire body must remain byte-for-byte unchanged",
+			preset_provider.as_str()
+		);
+		let parsed: serde_json::Value = serde_json::from_str(&wire_text).unwrap();
+		assert!(parsed.get("provider").is_none());
+		assert!(parsed.get("reasoning").is_none());
+	}
+
+	// 3. JEV webhook preset sends its exact unchanged payload byte-for-byte.
+	let (jev_url, jev_handle) =
+		spawn_raw_http_body_capture_once(raw_http_response("200 OK", ok_jev));
+	runtime
+		.block_on(provider::query_external_decision_provider(
+			CiDecisionProvider::Jev,
+			&provider::ProviderOverrides {
+				model: None,
+				api_url: Some(&jev_url),
+				api_key: Some("test-jev-key"),
+				api_key_env: None,
+				account_id: None,
+			},
+			&prompt,
+		))
+		.unwrap();
+	let jev_wire_bytes = jev_handle.join().unwrap();
+	let expected_jev = json!({
+		"jobs": expected_jobs,
+		"changed_files": changed_files,
+		"affected_packages": affected,
+		"recent_history": history,
+	});
+	assert_eq!(
+		String::from_utf8(jev_wire_bytes).unwrap(),
+		serde_json::to_string(&expected_jev).unwrap(),
+		"jev webhook wire body must remain byte-for-byte unchanged"
+	);
 }

@@ -86,6 +86,18 @@ pub(super) struct GraphVerdict {
 	pub(super) source: VerdictSource,
 	pub(super) reason: String,
 	pub(super) affected_packages: Vec<String>,
+	/// Unowned changed files present in the graph context that evaluated this verdict.
+	///
+	/// Stored independently of `source` so callers can detect an unowned change
+	/// even when a job was also matched by a root package or dependency first.
+	pub(super) unowned_files: Vec<String>,
+}
+
+impl GraphVerdict {
+	/// Whether the graph context contained any unowned changed file.
+	pub(super) fn has_unowned_files(&self) -> bool {
+		!self.unowned_files.is_empty()
+	}
 }
 
 /// How the dependency edges were derived.
@@ -470,17 +482,38 @@ pub(super) fn build_workspace_graph(root: &Path) -> MonochangeResult<WorkspaceGr
 
 /// Evaluate changed files against the workspace graph and `[ci]` settings.
 ///
-/// Per file: a job-path claim wins over `ignore_paths` (a job that explicitly
-/// claims `docs/**` still triggers on docs changes), `ignore_paths` drops the
-/// rest, and unconditional paths are left to rule 1. Everything left triggers:
-/// owned by a package, or unowned when no job claims it either.
+/// Per file: a job-path claim wins over `[ci.ignore].paths` (a job that
+/// explicitly claims `docs/**` still triggers on docs changes), `[ci.ignore].paths`
+/// drops the rest, and `[ci.run_everything].paths` are left to rule 1.
+/// Everything left triggers: owned by a package, or unowned when no job claims
+/// it either.
 pub(super) fn evaluate_graph_context(
 	root: &Path,
 	changed_files: &[String],
 	settings: &CiSettings,
 ) -> MonochangeResult<GraphContext> {
-	let files = normalized_files(changed_files);
 	let graph = build_workspace_graph(root)?;
+
+	Ok(evaluate_graph_context_with_graph(
+		graph,
+		changed_files,
+		settings,
+		true,
+	))
+}
+
+/// Evaluate changed files against an already-built `WorkspaceGraph`.
+///
+/// When `apply_ignore_paths` is `false` (used for `pedantic` rigor),
+/// `[ci.ignore].paths` is bypassed so ignored files count as unowned changes
+/// (or package changes when owned) feeding the graph verdict.
+pub(super) fn evaluate_graph_context_with_graph(
+	graph: WorkspaceGraph,
+	changed_files: &[String],
+	settings: &CiSettings,
+	apply_ignore_paths: bool,
+) -> GraphContext {
+	let files = normalized_files(changed_files);
 	let job_paths: Vec<&Vec<String>> = settings
 		.jobs
 		.values()
@@ -499,11 +532,14 @@ pub(super) fn evaluate_graph_context(
 			.iter()
 			.any(|paths| matches_any_glob(file, paths).is_some());
 
-		if !claimed_by_job && matches_any_glob(file, &settings.ignore_paths).is_some() {
+		if apply_ignore_paths
+			&& !claimed_by_job
+			&& matches_any_glob(file, &settings.ignore.paths).is_some()
+		{
 			continue;
 		}
 
-		if matches_any_glob(file, &settings.unconditional_paths).is_some() {
+		if matches_any_glob(file, &settings.run_everything.paths).is_some() {
 			continue;
 		}
 
@@ -520,7 +556,7 @@ pub(super) fn evaluate_graph_context(
 		}
 	}
 
-	Ok(context)
+	context
 }
 
 /// Evaluate the deterministic graph verdict for one configured job.
@@ -530,6 +566,17 @@ pub(super) fn evaluate_graph_context(
 /// Unconditional context, `always`, and learned rules are evaluated by the
 /// caller before this function runs.
 pub(super) fn evaluate_graph_decision_for_job(
+	job_id: &str,
+	job: Option<&CiJob>,
+	context: &GraphContext,
+) -> GraphVerdict {
+	let mut verdict = evaluate_graph_verdict(job_id, job, context);
+	verdict.unowned_files.clone_from(&context.unowned_files);
+	verdict
+}
+
+/// Inner deterministic graph verdict before attaching context-wide unowned files.
+fn evaluate_graph_verdict(
 	job_id: &str,
 	job: Option<&CiJob>,
 	context: &GraphContext,
@@ -649,7 +696,7 @@ fn skip_verdict(
 	warnings: &[String],
 ) -> GraphVerdict {
 	let mut reason = if affected.is_empty() {
-		"every changed file is ignored by `[ci] ignore_paths` or already unconditional".to_string()
+		"every changed file is ignored by `[ci.ignore].paths` or already run-everything".to_string()
 	} else {
 		format!(
 			"changed files affect {} but `{job_id}` covers roots [{}] and paths [{}]",
@@ -670,6 +717,7 @@ fn skip_verdict(
 		source: VerdictSource::Unaffected,
 		reason,
 		affected_packages: Vec::new(),
+		unowned_files: Vec::new(),
 	}
 }
 
@@ -693,6 +741,7 @@ fn run_verdict(
 		source,
 		reason,
 		affected_packages,
+		unowned_files: Vec::new(),
 	}
 }
 

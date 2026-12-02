@@ -117,12 +117,19 @@ pub struct CiLearnedRule {
 
 /// One recorded gate decision, including the evidence behind it.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(from = "CiDecisionRecordDe")]
+#[allow(clippy::struct_excessive_bools)]
 pub struct CiDecisionRecord {
 	pub id: String,
 	pub repo_id: String,
 	pub job: String,
 	pub decision: String,
 	pub run: bool,
+	/// Verdict from rules 2–6 evaluated with the configured job or repo rigor
+	/// (ignoring rule 1, per-job `after_skips_on_main`, PR rigor labels, and the
+	/// `main`-branch rigor floor). Can differ from `run` whenever any of those
+	/// changed the outcome.
+	pub would_run: bool,
 	pub unconditional: bool,
 	pub provider: String,
 	pub model: String,
@@ -149,6 +156,71 @@ pub struct CiDecisionRecord {
 	#[serde(default)]
 	pub speed_suggestions: Vec<String>,
 	pub timestamp: String,
+}
+
+/// Wire shape for deserializing [`CiDecisionRecord`], defaulting a missing
+/// `would_run` (from ledgers written before the field existed) to `run`.
+#[derive(Deserialize)]
+struct CiDecisionRecordDe {
+	id: String,
+	repo_id: String,
+	job: String,
+	decision: String,
+	run: bool,
+	#[serde(default)]
+	would_run: Option<bool>,
+	unconditional: bool,
+	provider: String,
+	model: String,
+	reason: String,
+	#[serde(default)]
+	unconditional_reasons: Vec<String>,
+	#[serde(default)]
+	matched_learned_rules: Vec<String>,
+	#[serde(default)]
+	affected_packages: Vec<String>,
+	#[serde(default)]
+	changed_files: Vec<String>,
+	event: Option<String>,
+	branch: Option<String>,
+	commit: Option<String>,
+	consecutive_skips_on_main: u32,
+	duration_red_flag: bool,
+	observed_duration_seconds: Option<u64>,
+	threshold_minutes: u64,
+	#[serde(default)]
+	speed_suggestions: Vec<String>,
+	timestamp: String,
+}
+
+impl From<CiDecisionRecordDe> for CiDecisionRecord {
+	fn from(raw: CiDecisionRecordDe) -> Self {
+		Self {
+			id: raw.id,
+			repo_id: raw.repo_id,
+			job: raw.job,
+			decision: raw.decision,
+			run: raw.run,
+			would_run: raw.would_run.unwrap_or(raw.run),
+			unconditional: raw.unconditional,
+			provider: raw.provider,
+			model: raw.model,
+			reason: raw.reason,
+			unconditional_reasons: raw.unconditional_reasons,
+			matched_learned_rules: raw.matched_learned_rules,
+			affected_packages: raw.affected_packages,
+			changed_files: raw.changed_files,
+			event: raw.event,
+			branch: raw.branch,
+			commit: raw.commit,
+			consecutive_skips_on_main: raw.consecutive_skips_on_main,
+			duration_red_flag: raw.duration_red_flag,
+			observed_duration_seconds: raw.observed_duration_seconds,
+			threshold_minutes: raw.threshold_minutes,
+			speed_suggestions: raw.speed_suggestions,
+			timestamp: raw.timestamp,
+		}
+	}
 }
 
 /// One recorded verification of a decision against a real CI outcome.

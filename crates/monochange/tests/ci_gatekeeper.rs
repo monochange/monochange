@@ -407,7 +407,7 @@ fn cli_ci_decide_providers_openrouter_cloudflare_and_github_outputs_file() {
 	openrouter_mock.assert();
 	assert!(written.contains("decisions={\"cargo-test\":true}"));
 	assert!(written.contains("affected-packages=[\"core\"]"));
-	assert!(written.contains("run-all=true"));
+	assert!(written.contains("run-all=false"));
 
 	let report = run_cloudflare_decide(repo.path(), &server);
 
@@ -461,7 +461,7 @@ fn cli_ci_decide_on_error_run_all_writes_outputs_file_and_exits_zero() {
 		String::from_utf8_lossy(&output.stderr)
 	);
 
-	let block = String::from("decisions={\"rust-test\":true}\naffected-packages=[]\nrun-all=true");
+	let block = String::from("decisions={\"rust-test\":true}\naffected-packages=[]\nrun-all=false");
 
 	assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), block);
 	assert_eq!(
@@ -478,6 +478,307 @@ fn cli_ci_decide_on_error_run_all_writes_outputs_file_and_exits_zero() {
 	assert!(
 		stderr.contains("cargo metadata failed"),
 		"missing cargo stderr: {stderr}"
+	);
+}
+
+#[test]
+fn cli_ci_decide_on_error_run_all_respects_default_skip_and_always_jobs() {
+	let repo = tempdir().unwrap();
+
+	init_git_repo(
+		repo.path(),
+		"https://github.com/monochange/broken-defaults.git",
+	);
+	write_gated_workspace(repo.path());
+	fs::write(
+		repo.path().join("monochange.toml"),
+		r#"
+[ci]
+default = "run"
+
+[ci.jobs.rust-test]
+packages = ["app"]
+
+[ci.jobs.ios]
+default = "skip"
+packages = ["app"]
+
+[ci.jobs.lint]
+default = "skip"
+always = true
+"#,
+	)
+	.unwrap();
+	break_root_manifest(repo.path());
+
+	let github_output = repo.path().join("github_output.txt");
+	let output = run_cli(
+		repo.path(),
+		&[
+			"ci",
+			"decide",
+			"--on-error",
+			"run-all",
+			"--changed-files",
+			"crates/app/src/lib.rs",
+			"--format",
+			"github-outputs",
+		],
+		&[("GITHUB_OUTPUT", github_output.to_str().unwrap())],
+	);
+
+	assert!(
+		output.status.success(),
+		"on-error run-all must exit 0, stderr: {}",
+		String::from_utf8_lossy(&output.stderr)
+	);
+
+	let expected = "decisions={\"ios\":false,\"lint\":true,\"rust-test\":true}\naffected-packages=[]\nrun-all=false";
+
+	assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), expected);
+	assert_eq!(
+		fs::read_to_string(&github_output).unwrap(),
+		format!("{expected}\n")
+	);
+
+	let stderr = String::from_utf8_lossy(&output.stderr);
+	let annotation = stderr
+		.lines()
+		.find(|line| line.starts_with("::error title=monochange ci decide::"))
+		.unwrap_or_else(|| panic!("missing ::error:: annotation on stderr: {stderr}"));
+
+	assert!(
+		annotation.contains("%0A"),
+		"multi-line cargo error must be escaped with %0A on the annotation line: {annotation}"
+	);
+	assert!(
+		stderr.contains("default-skip jobs will be skipped"),
+		"missing stderr fallback line: {stderr}"
+	);
+
+	// `--format json --on-error run-all` must keep stdout valid JSON while
+	// still emitting the annotation and fallback line on stderr.
+	let json_github_output = repo.path().join("github_output_json.txt");
+	let json_output = run_cli(
+		repo.path(),
+		&[
+			"ci",
+			"decide",
+			"--on-error",
+			"run-all",
+			"--changed-files",
+			"crates/app/src/lib.rs",
+			"--format",
+			"json",
+		],
+		&[("GITHUB_OUTPUT", json_github_output.to_str().unwrap())],
+	);
+
+	assert!(
+		json_output.status.success(),
+		"json on-error run-all must exit 0, stderr: {}",
+		String::from_utf8_lossy(&json_output.stderr)
+	);
+
+	let parsed_json: CiDecideReport =
+		serde_json::from_slice(&json_output.stdout).unwrap_or_else(|error| {
+			panic!(
+				"expected valid JSON on stdout, got error `{error}`, stdout: {}",
+				String::from_utf8_lossy(&json_output.stdout)
+			)
+		});
+	assert!(parsed_json.run);
+	assert!(!parsed_json.unconditional);
+	assert_eq!(parsed_json.jobs.len(), 3);
+	assert!(
+		!parsed_json
+			.jobs
+			.iter()
+			.find(|j| j.job == "ios")
+			.unwrap()
+			.run
+	);
+	assert!(
+		parsed_json
+			.jobs
+			.iter()
+			.find(|j| j.job == "lint")
+			.unwrap()
+			.run
+	);
+	assert!(
+		parsed_json
+			.jobs
+			.iter()
+			.find(|j| j.job == "rust-test")
+			.unwrap()
+			.run
+	);
+	assert_eq!(
+		fs::read_to_string(&json_github_output).unwrap(),
+		format!("{expected}\n")
+	);
+
+	let json_stderr = String::from_utf8_lossy(&json_output.stderr);
+	assert!(json_stderr.contains("::error title=monochange ci decide::"));
+	assert!(json_stderr.contains("default-skip jobs will be skipped"));
+}
+
+#[test]
+fn cli_ci_decide_on_error_run_all_exits_nonzero_on_unparseable_config_with_escaped_annotation() {
+	let repo = tempdir().unwrap();
+
+	init_git_repo(
+		repo.path(),
+		"https://github.com/monochange/broken-config.git",
+	);
+	write_gated_workspace(repo.path());
+	fs::write(
+		repo.path().join("monochange.toml"),
+		"[ci]\nbroken = [100%\n",
+	)
+	.unwrap();
+
+	let github_output = repo.path().join("github_output.txt");
+	let output = run_cli(
+		repo.path(),
+		&[
+			"ci",
+			"decide",
+			"--on-error",
+			"run-all",
+			"--changed-files",
+			"crates/app/src/lib.rs",
+			"--format",
+			"github-outputs",
+		],
+		&[("GITHUB_OUTPUT", github_output.to_str().unwrap())],
+	);
+
+	assert!(
+		!output.status.success(),
+		"unparseable config must exit non-zero even under --on-error run-all"
+	);
+	assert!(
+		!github_output.exists(),
+		"unparseable config must not write empty fallback outputs to $GITHUB_OUTPUT"
+	);
+
+	let stderr = String::from_utf8_lossy(&output.stderr);
+	let annotation = stderr
+		.lines()
+		.find(|line| line.starts_with("::error title=monochange ci decide::"))
+		.unwrap_or_else(|| panic!("missing ::error:: annotation on stderr: {stderr}"));
+
+	assert!(
+		annotation.contains("%0A"),
+		"multi-line TOML parse error must be escaped with %0A: {annotation}"
+	);
+	assert!(
+		annotation.contains("%25"),
+		"percent sign in config parse error must be escaped with %25: {annotation}"
+	);
+	assert!(
+		stderr.contains("default-skip jobs will be skipped"),
+		"missing stderr fallback line: {stderr}"
+	);
+
+	// `--format json` on unparseable config exits non-zero without leaking annotations to stdout.
+	let json_output = run_cli(
+		repo.path(),
+		&[
+			"ci",
+			"decide",
+			"--on-error",
+			"run-all",
+			"--changed-files",
+			"crates/app/src/lib.rs",
+			"--format",
+			"json",
+		],
+		&[],
+	);
+
+	assert!(!json_output.status.success());
+	assert!(
+		json_output.stdout.is_empty(),
+		"stderr annotation must not leak into --format json stdout: {}",
+		String::from_utf8_lossy(&json_output.stdout)
+	);
+	let json_stderr = String::from_utf8_lossy(&json_output.stderr);
+	assert!(json_stderr.contains("::error title=monochange ci decide::"));
+	assert!(json_stderr.contains("default-skip jobs will be skipped"));
+}
+
+#[test]
+fn cli_migrate_ci_config_and_check_surface_legacy_warnings() {
+	let repo = tempdir().unwrap();
+
+	init_git_repo(repo.path(), "https://github.com/monochange/migrate-ci.git");
+	write_gated_workspace(repo.path());
+	fs::write(
+		repo.path().join("monochange.toml"),
+		r#"[defaults]
+package_type = "cargo"
+
+[lints]
+exclude = ["crates/**"]
+
+[package.core]
+path = "crates/core"
+
+[package.app]
+path = "crates/app"
+
+# Legacy CI block
+[ci]
+provider = "graph"
+ai_can_skip = false
+max_skips_on_main = 3
+ignore_paths = ["**/*.md"]
+
+[ci.jobs.rust-test]
+packages = ["app"]
+"#,
+	)
+	.unwrap();
+
+	let check_output = run_cli(repo.path(), &["check"], &[]);
+	let check_stdout = String::from_utf8_lossy(&check_output.stdout);
+	assert!(
+		check_output.status.success(),
+		"legacy keys should warn, not fail check; stdout={check_stdout}, stderr={}",
+		String::from_utf8_lossy(&check_output.stderr)
+	);
+	assert!(
+		check_stdout.contains(r#"model = "off""#)
+			&& check_stdout.contains(r#"rigor = "strict""#)
+			&& check_stdout.contains("run_everything.after_skips_on_main")
+			&& check_stdout.contains("ignore.paths"),
+		"expected legacy deprecation warnings in `monochange check` output:\n{check_stdout}"
+	);
+
+	let dry_run = run_cli(repo.path(), &["migrate", "ci-config", "--dry-run"], &[]);
+	assert!(dry_run.status.success());
+	let dry_stdout = String::from_utf8_lossy(&dry_run.stdout);
+	assert!(dry_stdout.contains("--- a/monochange.toml"));
+	assert!(dry_stdout.contains("+model = \"off\""));
+	assert!(dry_stdout.contains("+rigor = \"strict\""));
+
+	let apply = run_cli(repo.path(), &["migrate", "ci-config"], &[]);
+	assert!(apply.status.success());
+	let migrated = fs::read_to_string(repo.path().join("monochange.toml")).unwrap();
+	assert!(migrated.contains("# Legacy CI block"));
+	assert!(migrated.contains(r#"model = "off""#));
+	assert!(migrated.contains(r#"rigor = "strict""#));
+	assert!(migrated.contains("[ci.run_everything]"));
+	assert!(migrated.contains("[ci.ignore]"));
+
+	let check_after = run_cli(repo.path(), &["check"], &[]);
+	assert!(check_after.status.success());
+	assert!(
+		!String::from_utf8_lossy(&check_after.stdout).contains("deprecated"),
+		"warnings should disappear after migration"
 	);
 }
 
@@ -627,4 +928,135 @@ fn cli_ci_env_fallbacks_cover_repo_identity_secret_token_and_jev_endpoint() {
 	jev_mock.assert();
 	assert_eq!(report.provider, "jev");
 	assert!(report.run);
+}
+
+#[test]
+fn cli_ci_decide_pedantic_runs_on_readme_typo_and_changeset_only_pr_and_overrules_model_skip() {
+	let server = MockServer::start();
+	let skip_mock = server.mock(|when, then| {
+		when.method(POST).path("/pedantic-skip");
+		then.status(HTTP_OK).json_body(json!({
+			"choices": [{
+				"message": {
+					"content": "{\"rust-test\":{\"run\":false,\"reason\":\"docs or changeset only\"},\"ios\":{\"run\":false,\"reason\":\"docs or changeset only\"},\"docs-check\":{\"run\":false,\"reason\":\"docs or changeset only\"}}"
+				}
+			}]
+		}));
+	});
+
+	let repo = tempdir().unwrap();
+	init_git_repo(
+		repo.path(),
+		"https://github.com/monochange/pedantic-unowned.git",
+	);
+	write_gated_workspace(repo.path());
+
+	let api_url = server.url("/pedantic-skip");
+
+	let run_with_config = |rigor: &str, extra_jobs: &str, changed_file: &str| -> CiDecideReport {
+		fs::write(
+			repo.path().join("monochange.toml"),
+			format!(
+				r#"
+[ci]
+rigor = "{rigor}"
+
+[ci.model]
+provider = "openrouter"
+api_key_env = "TEST_PEDANTIC_CLI_KEY"
+
+[ci.jobs.rust-test]
+default = "run"
+packages = ["app"]
+
+[ci.jobs.ios]
+default = "skip"
+packages = ["app"]
+{extra_jobs}
+"#
+			),
+		)
+		.unwrap();
+
+		let output = run_cli(
+			repo.path(),
+			&[
+				"ci",
+				"decide",
+				"--branch",
+				"feat/docs-or-changeset",
+				"--api-url",
+				api_url.as_str(),
+				"--changed-files",
+				changed_file,
+				"--format",
+				"json",
+			],
+			&[("TEST_PEDANTIC_CLI_KEY", "test-pedantic-key")],
+		);
+
+		assert!(
+			output.status.success(),
+			"stderr: {}",
+			String::from_utf8_lossy(&output.stderr)
+		);
+
+		serde_json::from_slice(&output.stdout).unwrap()
+	};
+
+	let find_job = |report: &CiDecideReport, id: &str| {
+		report
+			.jobs
+			.iter()
+			.find(|entry| entry.job == id)
+			.unwrap()
+			.clone()
+	};
+
+	// 1. README typo (`README.md`) and 2. Changeset-only PR (`.changeset/fix-typo.md`):
+	//    At `pedantic`, `[ci.ignore].paths` is disabled so both files become unowned and
+	//    run every model-governed job (including `default = "skip"`), overruling the model's skip.
+	//    At `strict` and `balanced`, `[ci.ignore].paths` ignores `**/*.md`, so both jobs skip.
+	for file in ["README.md", ".changeset/fix-typo.md"] {
+		let pedantic = run_with_config("pedantic", "", file);
+		for id in ["rust-test", "ios"] {
+			let job = find_job(&pedantic, id);
+			assert!(
+				job.run,
+				"pedantic must run `{id}` on `{file}` even when the model says skip"
+			);
+			assert!(
+				job.reason.contains(&format!(
+					"model skip overruled at pedantic rigor: unowned changed file `{file}` cannot be vetoed"
+				)),
+				"missing overrule reason for `{id}` on `{file}`: {}",
+				job.reason
+			);
+		}
+
+		for rigor in ["balanced", "strict"] {
+			let report = run_with_config(rigor, "", file);
+			assert!(
+				!find_job(&report, "rust-test").run,
+				"{rigor} should ignore `{file}` for rust-test"
+			);
+			assert!(
+				!find_job(&report, "ios").run,
+				"{rigor} should ignore `{file}` for ios"
+			);
+		}
+	}
+
+	// When a dedicated job explicitly claims `README.md` via `paths`, `README.md` is owned
+	// by that job (not unowned), so unrelated jobs are NOT dragged in at `pedantic`.
+	let claimed = run_with_config(
+		"pedantic",
+		"\n[ci.jobs.docs-check]\ndefault = \"run\"\npaths = [\"README.md\"]\n",
+		"README.md",
+	);
+	assert!(find_job(&claimed, "docs-check").run);
+	assert!(!find_job(&claimed, "rust-test").run);
+	assert!(!find_job(&claimed, "ios").run);
+
+	assert!(skip_mock.calls() >= 7);
 }

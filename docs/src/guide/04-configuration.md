@@ -1436,18 +1436,35 @@ Re-running `prepare-release` for a version that already has a release record reu
 
 ## CI gatekeeper
 
-The `[ci]` table configures `monochange ci decide`, the conditional CI gatekeeper. Job ids are the GitHub job ids (kebab-case strings), and `[ci.jobs.<id>]` declares what each job builds:
+The `[ci]` table configures `monochange ci decide`, the conditional CI gatekeeper. Job ids are the GitHub job ids (kebab-case strings), and `[ci.jobs.<id>]` declares what each job builds and how strictly it is gated:
 
 ```toml
 [ci]
-provider = "graph" # graph | opencode-go | openrouter | cloudflare | jev | openai-compatible
-model = "deepseek-v4.1" # optional model for AI providers
-ai_can_skip = false # a provider may only turn n into y, never skip a graph `y`
-max_skips_on_main = 5
-unconditional_events = ["schedule", "workflow_dispatch"]
-unconditional_branches = ["release/*", "monochange/release/*", "refs/tags/v*"]
-unconditional_paths = ["Cargo.lock", "rust-toolchain.toml", ".github/workflows/**"]
-ignore_paths = ["**/*.md", "docs/**"] # changes that never trigger a job on their own
+default = "run" # "run" | "skip" — what a job does unless monochange decides otherwise (default: "run")
+rigor = "balanced" # "lenient" | "balanced" | "strict" | "pedantic" (default: "balanced")
+model = "off" # "off" (graph only, default), "account" (monochange.dev, reserved), or [ci.model]
+
+# Optional external model provider:
+# [ci.model]
+# provider = "openrouter" # opencode-go | openrouter | cloudflare | jev | openai-compatible
+# name = "deepseek/deepseek-v4.1-flash" # optional model identifier
+# api_key_env = "OPENROUTER_API_KEY" # optional env var holding the key
+# url = "https://openrouter.ai/api/v1/chat/completions" # optional https:// endpoint override
+
+[ci.run_everything] # whole-run triggers (`events`, `branches`, `paths`) + per-job `after_skips_on_main`
+events = ["schedule", "workflow_dispatch"]
+branches = ["release/*", "monochange/release/*", "refs/tags/v*"]
+paths = ["Cargo.lock", "rust-toolchain.toml", ".github/workflows/**"]
+after_skips_on_main = 5 # per job: forces only the job that hit the skip limit (does not set run-all=true)
+
+[ci.ignore]
+paths = [
+	"**/*.md",
+	"docs/**",
+] # changes that never trigger a job on their own (unless rigor = "pedantic")
+
+[ci.jobs.lint]
+always = true
 
 [ci.jobs.test-windows]
 packages = [
@@ -1456,10 +1473,42 @@ packages = [
 	"leptoskit_plugin_*",
 ] # roots the job builds; globs allowed
 paths = ["crates/leptoskit_windows/android/**"] # non-package inputs
-always = false
+
+[ci.jobs.ios]
+default = "skip" # overrides [ci].default
+rigor = "strict" # overrides [ci].rigor
+packages = ["leptoskit_ios", { name = "leptoskit", features = ["ios"] }]
+paths = ["crates/leptoskit_ios/apple/**"]
 ```
 
 Every key except the job tables is optional; the values above are the defaults.
+
+### Defaults (`default`)
+
+Each job has an effective default `D`: `[ci.jobs.<id>].default` if set, otherwise `[ci].default` (`"run"` by default).
+
+| Value  | Intended for                                             | When model is off, unavailable, fails, or omits the job (`M = none`) | When the gate fails (`--on-error run-all`)                         |
+| ------ | -------------------------------------------------------- | -------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| `run`  | Required and fast checks that should fail open           | Follows the workspace dependency graph verdict (`G`)                 | Written as `true` (fails open)                                     |
+| `skip` | Expensive or platform-specific jobs (e.g. iOS, full E2E) | Follows the workspace dependency graph verdict (`G`)                 | Stays `false` (default-skip jobs stay skipped when the gate fails) |
+
+Jobs with `always = true` always run regardless of `default` (including on `--on-error run-all`).
+
+### Rigor (`rigor`)
+
+Each job has an effective rigor `R`: `[ci.jobs.<id>].rigor` if set, otherwise `[ci].rigor` (`"balanced"` by default).
+
+Pull request labels of the form `ci:rigor:<level>` raise `R` using `lenient < balanced < strict < pedantic` — a label can only raise rigor and never lower it. On the `main` branch (`main`, `master`, `refs/heads/main`, `refs/heads/master`), `R` is floored at `strict` (`lenient` and `balanced` become `strict`; `strict` and `pedantic` stay as configured).
+
+| Level      | Model guidance                                                               | `default = "run"` merge (`G` = graph, `M` = model) | `default = "skip"` merge (`G` = graph, `M` = model)                  | `[ci.ignore].paths`                                              |
+| ---------- | ---------------------------------------------------------------------------- | -------------------------------------------------- | -------------------------------------------------------------------- | ---------------------------------------------------------------- |
+| `lenient`  | Run only when the change clearly affects what the job tests; prefer skipping | `M` when present, else `G`                         | `M == run` when present, else `G`                                    | Applied                                                          |
+| `balanced` | Run when the change is likely to affect it                                   | `M` when present, else `G`                         | `M == run` when present, else `G`                                    | Applied                                                          |
+| `strict`   | Run whenever it could plausibly be affected; when unsure, run                | `G \|\| M == run` (`G` when `M` is none)           | `M == run` (or `G` when `M` is none); unowned files cannot be vetoed | Applied                                                          |
+| `pedantic` | Run unless the change certainly cannot affect it                             | `G \|\| M == run` (`G` when `M` is none)           | `M == run` (or `G` when `M` is none); unowned files cannot be vetoed | Not applied (ignored files count as unowned changes feeding `G`) |
+
+> [!NOTE]
+> Under `pedantic`, `[ci.ignore].paths` is disabled and the model cannot veto a run caused by an unowned changed file. As a result, a root `README.md` typo or a changeset-only PR (`.changeset/*.md`) becomes an unowned change and runs **every** model-governed job (including `default = "skip"` jobs) that has no package root or `paths` glob claiming that file — even if the model votes `skip`. Use `pedantic` when you explicitly want ignored/unowned edits to trigger full verification.
 
 ### Feature-aware job roots
 
@@ -1479,39 +1528,90 @@ Keys: `name` (required; globs allowed but must keep the all-features form), `fea
 
 Resolution mirrors cargo: optional dependencies count only when the selection activates them, `dep:name`, `name/feat`, and `name?/feat` feature syntax is expanded transitively, features reaching a crate through different paths are unioned, the root's normal, build, and dev edges all count (the job compiles the root's tests) while transitive dependencies contribute only normal and build edges, and target-specific edges are kept. A feature name the package does not define falls back to all-features for that root with a warning in the decision reason — unknown must mean run, never skip.
 
+### Run everything (`[ci.run_everything]`)
+
+`[ci.run_everything]` configures whole-run overrides plus a per-job skip limit on `main`:
+
+- **Whole-run triggers** (rule 1 — force **every** job to run, including `default = "skip"` jobs, and set the `run-all` GitHub output to `true`):
+  - `events`: workflow event names (default `["schedule", "workflow_dispatch"]`)
+  - `branches`: branch names or full refs, with globs (default `["release/*", "monochange/release/*", "refs/tags/v*"]`)
+  - `paths`: file globs whose changes force a full run (default `["Cargo.lock", "rust-toolchain.toml", ".github/workflows/**"]`)
+  - commit messages containing `[ci:full]` / `[full ci]`, PR labels carrying an unconditional marker, or passing `--unconditional`
+- **Per-job skip limit** (`after_skips_on_main`, default `5`): tracked per job in `.monochange/ci-memory.json` (`consecutive_skips_on_main`; ledgers without counters start at `0`). When a single job has been skipped `N` consecutive times on `main`, the next push to `main` forces **only that job** to run. It is not a whole-run trigger and does **not** set `run-all=true`; other jobs still follow their own rules.
+
+Every decision record (both `monochange ci decide --format json` and the `.monochange/ci-memory.json` ledger returned by `monochange ci history`) also records `would_run`: the verdict from rules 2–6 evaluated using the **configured job or repo rigor** (what a pull request without labels gets), ignoring rule 1, per-job `after_skips_on_main`, PR `ci:rigor:<level>` labels, and the `main`-branch `strict` floor. Rule 6 (bypassing `[ci.ignore].paths` under `pedantic`) follows the configured rigor for `would_run` as well.
+
+- Because `would_run` drops rule 1, `after_skips_on_main`, rigor labels, and the `main` floor, `would_run` can differ from `run` whenever any of those changed the outcome.
+- There is still at most **one** model call per `decide` run. When a whole-run rule-1 trigger applies, the prompt sends each job's **configured** rigor (since the model verdict is used only for `would_run`); otherwise it sends each job's **effective** rigor, and `would_run` reuses that verdict. A model failure falls back to `M = none` and never fails the gate or changes `run`.
+- `monochange ci verify` uses `would_run` (not `run`) to detect false negatives — including when the caller passes `--prior-decision y` (as `monochange/actions/ci` does from `decisions`) and the ledger has an exact commit match for that job with `would_run == false`. A repository running everything on `main` (for example via `[ci.run_everything] branches = ["main"]`) therefore still closes the learning loop when a job fails on `main` while `would_run` was `false`.
+- The `decisions` GitHub Actions output is unchanged and always reflects `run`.
+
 ### Decision semantics
 
-`monochange ci decide` evaluates each job with this precedence:
+`monochange ci decide` evaluates each job in this order (`G` = workspace graph verdict, `M` = model verdict `run | skip | none`, `D` = effective default, `R` = effective rigor):
 
-1. **Unconditional context** — event, branch or ref glob, label, `[ci:full]` commit message, an unconditional path, `--unconditional`, or the `max_skips_on_main` counter tripping on `main` runs every job.
+1. **Whole-run context & per-job skip limit** (`[ci.run_everything]`) — matching `events`, `branches`, `paths`, `[ci:full]` commit messages, unconditional labels, or `--unconditional` runs **every** job regardless of `D` and sets `run-all=true`; per-job `after_skips_on_main` runs only the job at the limit without setting `run-all=true`.
 2. **`always = true`** runs the job.
 3. **Learned rules** (from `monochange ci verify` false negatives) run the job.
-4. **Roots** — a job runs when a changed file is owned by a root package, or by a transitive dependency of a root (normal, dev, and build edges). `packages` lists only roots; globs expand against every workspace package, so a new `leptoskit_plugin_foo` crate is covered with zero config edits. Cargo edges come from `cargo metadata --format-version 1 --no-deps --offline`, which resolves offline (the gate never downloads the crates.io index) and includes unpublished members, crates nested at any depth, `foo.workspace = true` inheritance, renamed dependencies, and `[target.'cfg(..)'.dependencies]`. A root `Cargo.toml` that Cargo cannot parse is an error, never a silent fallback to manifest discovery. Feature-aware roots (see above) resolve the exact closure cargo builds for their selection instead of following every edge.
-5. **Paths** — any changed file matching the job's `paths` runs it. A job-path claim wins over `ignore_paths`, so a job that explicitly claims `docs/**` still triggers on docs changes.
-6. **Unowned changes** — a changed file owned by no package, claimed by no job's `paths`, and outside `ignore_paths` runs **every** job, with a reason naming the file. Unknown must mean run, never skip.
-7. Otherwise the job is skipped with a reason naming what changed and what the job covers.
+4. **`default = "run"`**:
+   - `M` is `none` (model off, `model = "account"`, timeout, provider failure, unreadable reply, or job omitted) → `G`.
+   - `M` is `run` → run.
+   - `M` is `skip`: `lenient` and `balanced` keep the model veto (skip); `strict` and `pedantic` follow `G` (the model cannot veto a graph run, whether caused by a package dependency, job path, or unowned file).
+5. **`default = "skip"`**:
+   - `M` is `none` (model off, `model = "account"`, timeout, provider failure, unreadable reply, or job omitted) → `G`.
+   - `M` is `run` → run.
+   - `M` is `skip`: `lenient` and `balanced` keep the model veto (skip); `strict` and `pedantic` overrule the model's skip whenever the graph context contains any unowned changed file (even if the job was also matched by a package dependency first), while still allowing the model to veto dependency-only or job-path-only runs.
+6. **Pedantic ignore bypass** — when `R == pedantic`, `[ci.ignore].paths` is not applied, so ignored files such as a root `README.md` typo or a changeset-only `.changeset/*.md` change become unowned changes (unless owned by a package root or claimed by a job's `paths`), running every model-governed job and preventing the model from vetoing them.
 
-A `--job` id that is not configured in `[ci.jobs]` runs with the reason `no ci rule for <id>` plus a warning. With no `--job`, `decide` evaluates every configured job.
+The deterministic graph verdict `G` runs a job when a changed file is owned by a configured root package or its transitive dependencies (`cargo metadata --format-version 1 --no-deps --offline`, plus manifest discovery for other ecosystems), when a file matches the job's `paths` (which wins over `[ci.ignore].paths`), or when an unowned file outside `[ci.ignore].paths` changed. A `--job` id absent from `[ci.jobs]` gets `G = run` with `no ci rule for <id>` plus a warning. With no `--job`, `decide` evaluates every configured job. Every decision reason records the effective default, effective rigor, model verdict, any model-skip overrule reason (naming the unowned changed file(s) or `default = "run"` graph rule), and graph verdict (for example: `default skip, rigor strict: model said run (…); graph: run (…)`).
 
-### Providers
+### Models and providers
 
-`provider = "graph"` (the default) is deterministic. The AI providers (`opencode-go`, `openrouter`, `cloudflare`, `jev`, `openai-compatible`) receive **one** request per `decide` run covering every job, with each job's graph verdict and reason, the changed files, and recent history; they answer with `{"<job>": {"run": bool, "reason": string}}`. With `ai_can_skip = false` (the default) a provider `false` on a graph `true` is ignored and recorded in the reason; rules 1–3 are never overridden; a provider failure falls back to the graph verdict.
+- `model = "off"` (the default) uses only the deterministic workspace dependency graph (`M = none`).
+- `model = "account"` is reserved for `monochange.dev` account-managed models; this CLI version parses it and treats `M` as `none` with the reason `model = "account" needs monochange.dev (not yet supported by this CLI version)`.
+- `[ci.model]` configures an external provider (`opencode-go`, `openrouter`, `cloudflare`, `jev`, or `openai-compatible`) with optional `name`, `api_key_env`, and `url`. The `opencode-go` preset defaults to `https://opencode.ai/inference/go/openai/v1/chat/completions`, defaults to model `deepseek-v4.1-flash` (also the default for `openai-compatible`), and sends a random UUID v4 `x-opencode-session` header per `decide` invocation (including when the URL is overridden). The `openrouter` preset defaults to model `deepseek/deepseek-v4.1-flash` and adds `"provider": {"sort": "throughput"}` and `"reasoning": {"effort": "low"}` to its chat-completions request body (other presets send the standard payload unchanged). `[ci.model].url` must use `https://` (this restriction applies only to `[ci.model].url` in `monochange.toml`, not to `--api-url` or provider URL environment variables). External providers receive **one** request per `decide` run covering every job (including each job's `default`, `rigor`, graph verdict, and reason) and reply with `{"<job>": {"run": bool, "reason": string}}`. Provider errors (including a bounded, key-redacted, single-line excerpt of non-2xx response bodies) or omitted jobs produce `M = none`. A model call can take up to 60 s (with a 5 s connect timeout) before the gate times out and falls back to `M = none`, so set the gate job's `timeout-minutes` accordingly.
+
+> [!WARNING]
+> Never run `monochange ci decide` with a model API key in the environment on `pull_request_target`, or on any workflow that checks out untrusted repository configuration. `[ci.model].url` and `[ci.model].api_key_env` are read from `monochange.toml`, so an untrusted PR could point `url` at an attacker-controlled HTTPS endpoint and pick any secret environment variable name via `api_key_env`.
 
 ### GitHub Actions outputs
 
 `--format github-outputs` writes exactly three keys to `$GITHUB_OUTPUT` (or stdout when the variable is unset):
 
 ```text
-decisions={"test-windows":true,"docs":false}
+decisions={"ios":false,"test-windows":true}
 affected-packages=["gallery","ws_support"]
 run-all=false
 ```
 
-Gate downstream jobs with `if: !cancelled() && (needs.<gate>.result != 'success' || needs.<gate>.outputs.run-all == 'true' || fromJSON(needs.<gate>.outputs.decisions)['test-windows'])`. The `!cancelled()` override is required: GitHub implicitly wraps a job `if:` that has no status-check function in `success() && (...)`, which would make the non-success branches dead code. A failure to write `$GITHUB_OUTPUT` fails the command instead of silently dropping the outputs.
+`run-all` is `true` **only** under a whole-run rule-1 trigger (not for per-job `after_skips_on_main`). Gate each downstream job with the `if:` expression matching its effective default:
+
+- **`default = "run"` and `always = true` jobs** (fail open when the gate fails):
+
+  ```yaml
+  test-windows:
+    needs: gate
+    if: >-
+      !cancelled()
+      && (needs.gate.result != 'success' || needs.gate.outputs.run-all == 'true' || fromJSON(needs.gate.outputs.decisions)['test-windows'])
+  ```
+
+- **`default = "skip"` jobs** (stay skipped when the gate fails):
+
+  ```yaml
+  ios:
+    needs: gate
+    if: >-
+      !cancelled()
+      && needs.gate.result == 'success'
+      && fromJSON(needs.gate.outputs.decisions)['ios']
+  ```
+
+The `!cancelled()` status-check function is required because GitHub implicitly wraps any job `if:` without one in `success() && (...)`. A failure to write `$GITHUB_OUTPUT` fails the command instead of silently dropping the outputs.
 
 ### Failing safe with `--on-error run-all`
 
-GitHub **skips** every job that needs a failed gate, and a skipped required check counts as passing — so a broken gate would let any PR merge without tests. The recommended gate runs `decide` with `--on-error run-all` so failure means "run everything", visibly:
+GitHub **skips** every job that needs a failed gate, and a skipped required check counts as passing — so a broken gate would let a PR merge without required checks. The recommended gate runs `decide` with `--on-error run-all`:
 
 ```yaml
 jobs:
@@ -1532,18 +1632,54 @@ jobs:
     if: >-
       !cancelled()
       && (needs.gate.result != 'success' || needs.gate.outputs.run-all == 'true' || fromJSON(needs.gate.outputs.decisions)['test-windows'])
+  ios:
+    needs: gate
+    if: >-
+      !cancelled()
+      && needs.gate.result == 'success'
+      && fromJSON(needs.gate.outputs.decisions)['ios']
 ```
 
 `--on-error` controls what happens after argument parsing fails:
 
 - `fail` (the default) exits non-zero with the error.
-- `run-all` prints the error to stderr as a GitHub annotation (`::error title=monochange ci decide::…`), writes `decisions` with every configured job (plus every `--job` id) set to `true`, `affected-packages=[]`, and `run-all=true` to `$GITHUB_OUTPUT`, and exits 0.
+- `run-all` prints the error to stderr as an escaped GitHub annotation (`::error title=monochange ci decide::…`, escaping `%`, `\r`, and `\n`) plus a fallback notice on stderr (`default-skip jobs will be skipped`):
+  - If `monochange.toml` itself cannot be loaded or parsed, `decide` exits **non-zero** even under `--on-error run-all`, so `default = "run"` jobs fail open via `needs.<gate>.result != 'success'` while `default = "skip"` jobs stay skipped.
+  - If config loaded and a later step fails (for example `cargo metadata`), `decide` writes `decisions` with every `default = "run"` and `always = true` job set to `true` and every `default = "skip"` job set to `false`, sets `affected-packages=[]` and `run-all=false`, keeps `--format json` stdout valid JSON, and exits 0. Default-skip jobs stay skipped when the gate fails.
 
 If even the fallback write fails, the command exits non-zero.
 
 ### `monochange ci check`
 
-`monochange ci check [--workflow <path>]...` validates the configuration and exits non-zero listing every problem: an unknown root package, a package glob matching zero workspace packages, a path glob matching zero tracked files, a job with none of `packages`/`paths`/`always`, and a job id that is not kebab-case. With `--workflow`, the workflow text is scanned for `fromJSON(needs.<id>.outputs.decisions)['<job>']` and `...decisions).<job>` references, reporting ids that are used but not configured and configured ids that are never referenced. Every `if:` expression with a `needs.<gate>.outputs.decisions` reference must also contain a status-check override (`always()` or `!cancelled()`), `needs.<gate>.result != 'success'`, and `needs.<gate>.outputs.run-all == 'true'`. Comments, `env:` values, and `run:` scripts are not expressions and are ignored, so a broken gate cannot leave a required check skipped.
+`monochange ci check [--workflow <path>]...` validates `[ci]` configuration and exits non-zero listing every problem: an unknown root package, a package glob matching zero workspace packages, a path glob matching zero tracked files, a job with none of `packages`/`paths`/`always`, and a job id that is not kebab-case. With `--workflow`, the workflow text is scanned for `fromJSON(needs.<id>.outputs.decisions)['<job>']` and `...decisions).<job>` references, reporting unconfigured or unreferenced jobs and validating each job's `if:` expression against its effective default:
+
+- `default = "run"` and `always = true` jobs must match `!cancelled() && (needs.<gate>.result != 'success' || needs.<gate>.outputs.run-all == 'true' || fromJSON(needs.<gate>.outputs.decisions)['<id>'])`.
+- `default = "skip"` jobs must match `!cancelled() && needs.<gate>.result == 'success' && fromJSON(needs.<gate>.outputs.decisions)['<id>']`.
+
+Errors print the exact expected expression. Comments, `env:` values, and `run:` scripts are ignored.
+
+### Legacy keys
+
+Previous flat `[ci]` keys are still accepted and emit a deprecation warning naming their replacement (including in `monochange check`). Setting a legacy key together with its replacement is a configuration error naming both.
+
+| Legacy key                                                                | Replacement                                                                                |
+| ------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| `provider = "graph"`                                                      | `model = "off"`                                                                            |
+| `provider = "<other>"` (with optional string `model`)                     | `[ci.model]` (`provider` / `name`); defaults `rigor = "strict"` when `ai_can_skip` omitted |
+| `ai_can_skip = true`                                                      | `rigor = "balanced"`                                                                       |
+| `ai_can_skip = false` (set explicitly)                                    | `rigor = "strict"`                                                                         |
+| `max_skips_on_main`                                                       | `[ci.run_everything].after_skips_on_main`                                                  |
+| `unconditional_events` / `unconditional_branches` / `unconditional_paths` | `[ci.run_everything].events` / `branches` / `paths`                                        |
+| `ignore_paths`                                                            | `[ci.ignore].paths`                                                                        |
+
+Legacy configs keep the same job decisions on pull requests, with these exceptions:
+
+- With `ai_can_skip = true` (mapped to `rigor = "balanced"`), runs on `main`/`master` now enforce a `strict` rigor floor, so the model can no longer skip a job the workspace graph flagged on `main`.
+- `max_skips_on_main` (`[ci.run_everything].after_skips_on_main`) now forces only the job that reached the skip limit to run instead of running every job or setting `run-all=true`.
+- `run-all` in `--format github-outputs` is now `true` only for a whole-run `[ci.run_everything]` trigger (previously it was `true` whenever every job ran or `--on-error run-all` fell back).
+- Under `--on-error run-all`, an unloadable or unparseable `monochange.toml` now prints an escaped `::error::` annotation and stderr fallback notice and exits non-zero (while post-config failures write `run-all=false` and keep `default = "skip"` jobs `false`).
+
+Run `monochange migrate ci-config --dry-run` to preview a unified diff of the rewrite, and `monochange migrate ci-config` to rewrite `[ci]` in place while preserving comments and other tables.
 
 ## Package references
 
