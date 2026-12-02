@@ -68,6 +68,7 @@ pub async fn run_migrations(pool: &DbPool) -> Result<(), DbError> {
 		create_client_sessions,
 		create_repository_merged_prs,
 		create_model_keys,
+		add_installation_github_account_id,
 	];
 
 	welds::migrations::up(&client, migrations)
@@ -177,6 +178,17 @@ fn create_model_keys(
 	))
 }
 
+// The welds migration callback requires this Result signature.
+#[allow(clippy::unnecessary_wraps)]
+fn add_installation_github_account_id(
+	_state: &welds::migrations::TableState,
+) -> Result<welds::migrations::MigrationStep, welds::WeldsError> {
+	Ok(welds::migrations::MigrationStep::new(
+		"010_add_installation_github_account_id",
+		AddInstallationGitHubAccountId,
+	))
+}
+
 pub(crate) struct CreateUsersTable;
 pub(crate) struct CreateReleaseAutomationTables;
 pub(crate) struct AddGitHubUserTokenRefresh;
@@ -186,6 +198,7 @@ pub(crate) struct CreateOAuthStateUses;
 pub(crate) struct CreateClientSessions;
 pub(crate) struct CreateRepositoryMergedPrs;
 pub(crate) struct CreateModelKeys;
+pub(crate) struct AddInstallationGitHubAccountId;
 
 fn sql_statements(sql: &str) -> Vec<String> {
 	sql.split(';')
@@ -639,5 +652,22 @@ impl welds::migrations::MigrationWriter for CreateModelKeys {
             DROP TABLE IF EXISTS model_keys;
         ",
 		)
+	}
+}
+
+/// Stable GitHub account id on each installation so OIDC `repository_owner_id`
+/// checks fail closed before a repository-transfer webhook arrives.
+///
+/// Additive-only on SQLite: adding a nullable column without a non-NULL default
+/// updates `sqlite_schema` in O(1) without rewriting or rebuilding existing
+/// rows. Existing installations stay `NULL` (failing closed on CI decide) until
+/// a signed GitHub installation webhook populates `github_account_id`.
+impl welds::migrations::MigrationWriter for AddInstallationGitHubAccountId {
+	fn up_sql(&self, _syntax: welds::Syntax) -> Vec<String> {
+		sql_statements("ALTER TABLE installations ADD COLUMN github_account_id INTEGER;")
+	}
+
+	fn down_sql(&self, _syntax: welds::Syntax) -> Vec<String> {
+		sql_statements("ALTER TABLE installations DROP COLUMN github_account_id;")
 	}
 }

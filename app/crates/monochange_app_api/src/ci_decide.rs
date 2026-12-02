@@ -325,21 +325,52 @@ pub async fn authenticate(
 		)
 	})?;
 
-	// 2. Confirm the repository is installed before buffering the body.
-	let lookup =
-		monochange_app_db::model_keys::resolve_key_for_github_repository(&state.db, github_repo_id)
-			.await
-			.map_err(|error| {
-				tracing::error!(%error, github_repo_id, "repository model key lookup failed");
-				CiDecideError::new(
-					StatusCode::BAD_GATEWAY,
-					"provider_failed",
-					"repository configuration lookup failed",
-				)
-			})?;
+	let github_owner_id = claims.numeric_repository_owner_id().ok_or_else(|| {
+		CiDecideError::new(
+			StatusCode::UNAUTHORIZED,
+			"invalid_token",
+			"OIDC token carries no numeric repository_owner_id claim",
+		)
+	})?;
+
+	// 2. Confirm the repository is installed under the token's owner before
+	// buffering the body.
+	let lookup = monochange_app_db::model_keys::resolve_key_for_github_repository(
+		&state.db,
+		github_repo_id,
+		github_owner_id,
+	)
+	.await
+	.map_err(|error| {
+		tracing::error!(%error, github_repo_id, "repository model key lookup failed");
+		CiDecideError::new(
+			StatusCode::BAD_GATEWAY,
+			"provider_failed",
+			"repository configuration lookup failed",
+		)
+	})?;
 
 	let configured_key = match lookup {
 		RepositoryModelLookup::NotInstalled => {
+			return Err(CiDecideError::new(
+				StatusCode::FORBIDDEN,
+				"repository_not_installed",
+				"repository does not have the monochange GitHub App installed",
+			));
+		}
+		RepositoryModelLookup::OwnerMismatch {
+			repository_id,
+			installation_id,
+			stored_account_id,
+		} => {
+			tracing::warn!(
+				github_repo_id,
+				repository_id,
+				installation_id,
+				claimed_owner_id = github_owner_id,
+				stored_account_id = ?stored_account_id,
+				"CI decide rejected: repository owner does not match stored installation account"
+			);
 			return Err(CiDecideError::new(
 				StatusCode::FORBIDDEN,
 				"repository_not_installed",

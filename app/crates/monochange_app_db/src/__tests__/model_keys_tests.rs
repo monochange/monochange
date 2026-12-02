@@ -39,11 +39,11 @@ async fn setup_db() -> crate::DbPool {
 	.unwrap();
 	sqlx::query(
 		"INSERT INTO installations (
-			id, user_id, github_installation_id, github_account_login,
+			id, user_id, github_installation_id, github_account_id, github_account_login,
 			github_account_type, organization_id
 		 ) VALUES
-		    (1, 1, 1001, 'alice', 'User', NULL),
-		    (2, 1, 1002, 'acme', 'Organization', 10)",
+		    (1, 1, 1001, 101, 'alice', 'User', NULL),
+		    (2, 1, 1002, 5001, 'acme', 'Organization', 10)",
 	)
 	.execute(&pool)
 	.await
@@ -144,7 +144,7 @@ async fn resolution_order_prefers_org_key_over_linked_user_key_and_falls_back_to
 
 	// Unknown repo -> NotInstalled.
 	assert_eq!(
-		resolve_key_for_github_repository(&pool, 999_999)
+		resolve_key_for_github_repository(&pool, 999_999, 5001)
 			.await
 			.unwrap(),
 		RepositoryModelLookup::NotInstalled
@@ -152,7 +152,7 @@ async fn resolution_order_prefers_org_key_over_linked_user_key_and_falls_back_to
 
 	// Installed repo with neither org key nor user link -> None.
 	assert_eq!(
-		resolve_key_for_github_repository(&pool, 90002)
+		resolve_key_for_github_repository(&pool, 90002, 5001)
 			.await
 			.unwrap(),
 		RepositoryModelLookup::Installed {
@@ -180,7 +180,7 @@ async fn resolution_order_prefers_org_key_over_linked_user_key_and_falls_back_to
 		.await
 		.unwrap();
 	assert_eq!(
-		resolve_key_for_github_repository(&pool, 90002)
+		resolve_key_for_github_repository(&pool, 90002, 5001)
 			.await
 			.unwrap(),
 		RepositoryModelLookup::Installed {
@@ -205,7 +205,7 @@ async fn resolution_order_prefers_org_key_over_linked_user_key_and_falls_back_to
 	.await
 	.unwrap();
 	assert_eq!(
-		resolve_key_for_github_repository(&pool, 90002)
+		resolve_key_for_github_repository(&pool, 90002, 5001)
 			.await
 			.unwrap(),
 		RepositoryModelLookup::Installed {
@@ -239,7 +239,7 @@ async fn resolution_order_prefers_org_key_over_linked_user_key_and_falls_back_to
 	assert!(delete_organization_key(&pool, 10).await.unwrap());
 	assert!(!delete_organization_key(&pool, 10).await.unwrap());
 	assert_eq!(
-		resolve_key_for_github_repository(&pool, 90002)
+		resolve_key_for_github_repository(&pool, 90002, 5001)
 			.await
 			.unwrap(),
 		RepositoryModelLookup::Installed {
@@ -251,7 +251,7 @@ async fn resolution_order_prefers_org_key_over_linked_user_key_and_falls_back_to
 	// Clearing the link returns None.
 	set_repository_link(&pool, 200, None).await.unwrap();
 	assert_eq!(
-		resolve_key_for_github_repository(&pool, 90002)
+		resolve_key_for_github_repository(&pool, 90002, 5001)
 			.await
 			.unwrap(),
 		RepositoryModelLookup::Installed {
@@ -400,7 +400,7 @@ async fn suspended_installation_resolves_as_not_installed_and_allows_key_owner_l
 
 	// Suspended installation resolves as NotInstalled for CI decide.
 	assert_eq!(
-		resolve_key_for_github_repository(&pool, 90001)
+		resolve_key_for_github_repository(&pool, 90001, 101)
 			.await
 			.unwrap(),
 		RepositoryModelLookup::NotInstalled
@@ -430,7 +430,7 @@ async fn suspended_installation_resolves_as_not_installed_and_allows_key_owner_l
 	assert!(delete_user_key_link(&pool, 1, 200).await.unwrap());
 	assert!(list_user_key_links(&pool, 1).await.unwrap().is_empty());
 	assert_eq!(
-		resolve_key_for_github_repository(&pool, 90002)
+		resolve_key_for_github_repository(&pool, 90002, 5001)
 			.await
 			.unwrap(),
 		RepositoryModelLookup::Installed {
@@ -491,12 +491,98 @@ async fn repository_installation_transfer_trigger_clears_link_only_when_installa
 			.is_empty()
 	);
 	assert_eq!(
-		resolve_key_for_github_repository(&pool, 90001)
+		resolve_key_for_github_repository(&pool, 90001, 5001)
 			.await
 			.unwrap(),
 		RepositoryModelLookup::Installed {
 			repository_id: 100,
 			key: None,
+		}
+	);
+}
+
+#[tokio::test]
+async fn resolve_key_rejects_mismatched_or_null_installation_account_id() {
+	let pool = setup_db().await;
+	let alice_key = create_user_key(
+		&pool,
+		1,
+		&NewModelKey {
+			label: "Alice key",
+			provider: "openrouter",
+			base_url: None,
+			model: "deepseek/deepseek-v4.1-flash",
+			sealed_api_key: "v1:alice",
+			key_hint: "1111",
+		},
+	)
+	.await
+	.unwrap();
+	set_repository_link(&pool, 100, Some(alice_key.id))
+		.await
+		.unwrap();
+	set_organization_key(
+		&pool,
+		10,
+		&NewModelKey {
+			label: "Acme org key",
+			provider: "openrouter",
+			base_url: None,
+			model: "deepseek/deepseek-v4.1-flash",
+			sealed_api_key: "v1:acme",
+			key_hint: "5001",
+		},
+	)
+	.await
+	.unwrap();
+
+	// Mismatched owner id on personal repo fails closed without returning Alice's key.
+	assert_eq!(
+		resolve_key_for_github_repository(&pool, 90001, 202)
+			.await
+			.unwrap(),
+		RepositoryModelLookup::OwnerMismatch {
+			repository_id: 100,
+			installation_id: 1,
+			stored_account_id: Some(101),
+		}
+	);
+
+	// Mismatched owner id on org repo fails closed without returning Acme's org key.
+	assert_eq!(
+		resolve_key_for_github_repository(&pool, 90002, 202)
+			.await
+			.unwrap(),
+		RepositoryModelLookup::OwnerMismatch {
+			repository_id: 200,
+			installation_id: 2,
+			stored_account_id: Some(5001),
+		}
+	);
+
+	// Legacy row with NULL github_account_id fails closed even when owner matches user/org.
+	sqlx::query("UPDATE installations SET github_account_id = NULL WHERE id IN (1, 2)")
+		.execute(&pool)
+		.await
+		.unwrap();
+	assert_eq!(
+		resolve_key_for_github_repository(&pool, 90001, 101)
+			.await
+			.unwrap(),
+		RepositoryModelLookup::OwnerMismatch {
+			repository_id: 100,
+			installation_id: 1,
+			stored_account_id: None,
+		}
+	);
+	assert_eq!(
+		resolve_key_for_github_repository(&pool, 90002, 5001)
+			.await
+			.unwrap(),
+		RepositoryModelLookup::OwnerMismatch {
+			repository_id: 200,
+			installation_id: 2,
+			stored_account_id: None,
 		}
 	);
 }

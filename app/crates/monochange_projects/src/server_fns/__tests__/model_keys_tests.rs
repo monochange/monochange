@@ -52,11 +52,11 @@ async fn test_state(github: &MockServer, provider: &MockServer) -> Arc<AppState>
 	.unwrap();
 	sqlx::query(
 		"INSERT INTO installations (
-			id, user_id, github_installation_id, github_account_login, github_account_type
+			id, user_id, github_installation_id, github_account_id, github_account_login, github_account_type
 		 ) VALUES
-		    (1, 1, 1001, 'alice', 'User'),
-		    (2, 2, 1002, 'bob', 'User'),
-		    (3, 1, 1003, 'acme', 'Organization')",
+		    (1, 1, 1001, 101, 'alice', 'User'),
+		    (2, 2, 1002, 202, 'bob', 'User'),
+		    (3, 1, 1003, 5001, 'acme', 'Organization')",
 	)
 	.execute(&db)
 	.await
@@ -790,7 +790,7 @@ async fn suspended_installation_rejects_new_links_and_account_can_remove_orphane
 
 	// After Bob removes his link, acme/core resolves no key for hosted_ci_decide.
 	assert_eq!(
-		monochange_app_db::model_keys::resolve_key_for_github_repository(&state.db, 9301)
+		monochange_app_db::model_keys::resolve_key_for_github_repository(&state.db, 9301, 5001)
 			.await
 			.unwrap(),
 		monochange_app_db::model_keys::RepositoryModelLookup::Installed {

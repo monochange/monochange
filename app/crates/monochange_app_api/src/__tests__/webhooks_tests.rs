@@ -737,7 +737,7 @@ fn transfer_oidc_keys() -> &'static TransferOidcKeys {
 	})
 }
 
-fn sign_transfer_oidc(repo_id: i64) -> String {
+fn sign_transfer_oidc(repo_id: i64, owner_login: &str, owner_id: i64) -> String {
 	use jsonwebtoken::Algorithm;
 	use jsonwebtoken::EncodingKey;
 	use jsonwebtoken::Header;
@@ -750,9 +750,10 @@ fn sign_transfer_oidc(repo_id: i64) -> String {
 		"exp": now + 600,
 		"nbf": now - 10,
 		"iat": now - 10,
-		"repository": "bob/transferred-repo",
+		"repository": format!("{owner_login}/project"),
 		"repository_id": repo_id.to_string(),
-		"repository_owner": "bob",
+		"repository_owner": owner_login,
+		"repository_owner_id": owner_id.to_string(),
 	});
 	encode(
 		&Header {
@@ -859,6 +860,8 @@ async fn setup_transfer_state(
 async fn run_ci_decide_for_repo(
 	state: &AppState,
 	repo_id: i64,
+	owner_login: &str,
+	owner_id: i64,
 ) -> Result<crate::ci_decide::CiDecideResponse, crate::ci_decide::CiDecideError> {
 	use axum::http::HeaderMap;
 	use axum::http::HeaderValue;
@@ -867,7 +870,11 @@ async fn run_ci_decide_for_repo(
 	let mut headers = HeaderMap::new();
 	headers.insert(
 		AUTHORIZATION,
-		HeaderValue::from_str(&format!("Bearer {}", sign_transfer_oidc(repo_id))).unwrap(),
+		HeaderValue::from_str(&format!(
+			"Bearer {}",
+			sign_transfer_oidc(repo_id, owner_login, owner_id)
+		))
+		.unwrap(),
 	);
 	let caller = crate::ci_decide::authenticate(state, &headers).await?;
 	crate::ci_decide::decide(
@@ -939,7 +946,9 @@ async fn repository_transfer_added_then_removed_clears_previous_owners_model_key
 	assert_eq!(link_count, 0);
 
 	// Bob's workflow calling ci_decide must NOT contact the provider with Alice's key.
-	let err = run_ci_decide_for_repo(&state, 90001).await.unwrap_err();
+	let err = run_ci_decide_for_repo(&state, 90001, "bob", 202)
+		.await
+		.unwrap_err();
 	assert_eq!(err.status, 404);
 	assert_eq!(err.error, "no_model_configured");
 	provider_mock.assert_calls_async(0).await;
@@ -996,7 +1005,9 @@ async fn repository_transfer_removed_then_added_clears_previous_owners_model_key
 		.unwrap();
 	assert_eq!(link_count, 0);
 
-	let err = run_ci_decide_for_repo(&state, 90001).await.unwrap_err();
+	let err = run_ci_decide_for_repo(&state, 90001, "bob", 202)
+		.await
+		.unwrap_err();
 	assert_eq!(err.status, 404);
 	assert_eq!(err.error, "no_model_configured");
 	provider_mock.assert_calls_async(0).await;
@@ -1040,7 +1051,9 @@ async fn installation_created_for_new_owner_clears_previous_owners_model_key_lin
 		.unwrap();
 	assert_eq!(link_count, 0);
 
-	let err = run_ci_decide_for_repo(&state, 90001).await.unwrap_err();
+	let err = run_ci_decide_for_repo(&state, 90001, "carol", 303)
+		.await
+		.unwrap_err();
 	assert_eq!(err.status, 404);
 	assert_eq!(err.error, "no_model_configured");
 	provider_mock.assert_calls_async(0).await;
@@ -1088,8 +1101,102 @@ async fn resyncing_repository_within_same_installation_keeps_model_key_link() {
 			.unwrap();
 	assert_eq!(linked_key_id, Some(alice_key_id));
 
-	let response = run_ci_decide_for_repo(&state, 90001).await.unwrap();
+	// A different owner claiming repo 90001 before any transfer webhook arrives
+	// must be rejected with 0 provider calls.
+	let mismatch_err = run_ci_decide_for_repo(&state, 90001, "bob", 202)
+		.await
+		.unwrap_err();
+	assert_eq!(mismatch_err.status, 403);
+	assert_eq!(mismatch_err.error, "repository_not_installed");
+	provider_mock.assert_calls_async(0).await;
+
+	// Alice's own matching workflow token still succeeds using her linked key.
+	let response = run_ci_decide_for_repo(&state, 90001, "alice", 101)
+		.await
+		.unwrap();
 	assert_eq!(response.provider, "openrouter");
 	assert!(response.decisions["lint"].run);
 	provider_mock.assert_calls_async(1).await;
+}
+
+#[tokio::test]
+async fn webhooks_populate_and_update_installation_github_account_id() {
+	let state = configured_state().await;
+
+	assert_eq!(
+		deliver(
+			&state,
+			serde_json::json!({
+				"action": "created",
+				"installation": {"id": 4001, "account": {"id": 7001, "login": "acme", "type": "Organization"}},
+				"sender": {"id": 101, "login": "alice"},
+				"repositories": [{"id": 91001, "full_name": "acme/repo", "private": true}]
+			}),
+		)
+		.await,
+		StatusCode::OK
+	);
+	let stored: Option<i64> = sqlx::query_scalar(
+		"SELECT github_account_id FROM installations WHERE github_installation_id = 4001",
+	)
+	.fetch_one(&state.db)
+	.await
+	.unwrap();
+	assert_eq!(stored, Some(7001));
+
+	// Simulate an older installation row whose github_account_id was NULL before migration 010.
+	sqlx::query(
+		"UPDATE installations SET github_account_id = NULL WHERE github_installation_id = 4001",
+	)
+	.execute(&state.db)
+	.await
+	.unwrap();
+
+	// An installation_repositories webhook backfills github_account_id from installation.account.id.
+	assert_eq!(
+		deliver(
+			&state,
+			serde_json::json!({
+				"action": "added",
+				"installation": {"id": 4001, "account": {"id": 7001, "login": "acme-renamed", "type": "Organization"}},
+				"sender": {"id": 101, "login": "alice"},
+				"repositories_added": [{"id": 91002, "full_name": "acme-renamed/other", "private": false}]
+			}),
+		)
+		.await,
+		StatusCode::OK
+	);
+	let backfilled: Option<i64> = sqlx::query_scalar(
+		"SELECT github_account_id FROM installations WHERE github_installation_id = 4001",
+	)
+	.fetch_one(&state.db)
+	.await
+	.unwrap();
+	assert_eq!(backfilled, Some(7001));
+
+	// Suspension/unsuspension webhooks also populate github_account_id when present.
+	sqlx::query(
+		"UPDATE installations SET github_account_id = NULL WHERE github_installation_id = 4001",
+	)
+	.execute(&state.db)
+	.await
+	.unwrap();
+	assert_eq!(
+		deliver(
+			&state,
+			serde_json::json!({
+				"action": "suspend",
+				"installation": {"id": 4001, "account": {"id": 7001, "login": "acme-renamed", "type": "Organization"}}
+			}),
+		)
+		.await,
+		StatusCode::OK
+	);
+	let after_suspend: Option<i64> = sqlx::query_scalar(
+		"SELECT github_account_id FROM installations WHERE github_installation_id = 4001",
+	)
+	.fetch_one(&state.db)
+	.await
+	.unwrap();
+	assert_eq!(after_suspend, Some(7001));
 }

@@ -76,6 +76,9 @@ pub struct OidcClaims {
 	/// Repository owner login.
 	#[serde(rename = "repository_owner")]
 	pub repository_owner: String,
+	/// Numeric repository owner id (sent as a JSON string by GitHub Actions).
+	#[serde(rename = "repository_owner_id")]
+	pub repository_owner_id: String,
 	/// Ref the workflow ran on, e.g. `refs/heads/main`.
 	#[serde(default)]
 	pub r#ref: String,
@@ -107,6 +110,16 @@ impl OidcClaims {
 	#[must_use]
 	pub fn numeric_repository_id(&self) -> Option<i64> {
 		self.repository_id
+			.trim()
+			.parse::<i64>()
+			.ok()
+			.filter(|id| *id > 0)
+	}
+
+	/// Parse the positive numeric `repository_owner_id` claim.
+	#[must_use]
+	pub fn numeric_repository_owner_id(&self) -> Option<i64> {
+		self.repository_owner_id
 			.trim()
 			.parse::<i64>()
 			.ok()

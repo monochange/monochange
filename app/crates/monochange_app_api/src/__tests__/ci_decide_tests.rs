@@ -80,13 +80,14 @@ fn rogue_keys() -> &'static TestRsaKeys {
 	KEYS.get_or_init(|| generate_rsa_keys("ci-decide-key-1"))
 }
 
-fn sign_oidc(
+fn sign_oidc_with_owner(
 	keys: &TestRsaKeys,
 	iss: &str,
 	aud: &str,
 	exp: i64,
 	nbf: i64,
 	repository_id: &serde_json::Value,
+	repository_owner_id: &serde_json::Value,
 ) -> String {
 	let claims = json!({
 		"iss": iss,
@@ -97,6 +98,7 @@ fn sign_oidc(
 		"repository": "acme/service",
 		"repository_id": repository_id,
 		"repository_owner": "acme",
+		"repository_owner_id": repository_owner_id,
 	});
 	encode(
 		&Header {
@@ -110,6 +112,22 @@ fn sign_oidc(
 	.unwrap()
 }
 
+fn sign_oidc(
+	keys: &TestRsaKeys,
+	iss: &str,
+	aud: &str,
+	exp: i64,
+	nbf: i64,
+	repository_id: &serde_json::Value,
+) -> String {
+	let owner_id = if repository_id == &json!("90001") {
+		json!("101")
+	} else {
+		json!("5001")
+	};
+	sign_oidc_with_owner(keys, iss, aud, exp, nbf, repository_id, &owner_id)
+}
+
 fn valid_token(repo_id: i64) -> String {
 	let now = chrono::Utc::now().timestamp();
 	sign_oidc(
@@ -119,6 +137,19 @@ fn valid_token(repo_id: i64) -> String {
 		now + 600,
 		now - 10,
 		&json!(repo_id.to_string()),
+	)
+}
+
+fn valid_token_for_owner(repo_id: i64, owner_id: i64) -> String {
+	let now = chrono::Utc::now().timestamp();
+	sign_oidc_with_owner(
+		primary_keys(),
+		GITHUB_ACTIONS_ISSUER,
+		CI_DECIDE_AUDIENCE,
+		now + 600,
+		now - 10,
+		&json!(repo_id.to_string()),
+		&json!(owner_id.to_string()),
 	)
 }
 
@@ -150,11 +181,11 @@ async fn test_state(jwks_server: &MockServer, provider_server: &MockServer) -> A
 	.unwrap();
 	sqlx::query(
 		"INSERT INTO installations (
-			id, user_id, github_installation_id, github_account_login,
+			id, user_id, github_installation_id, github_account_id, github_account_login,
 			github_account_type, organization_id
 		 ) VALUES
-		    (1, 1, 1001, 'alice', 'User', NULL),
-		    (2, 1, 1002, 'acme', 'Organization', 10)",
+		    (1, 1, 1001, 101, 'alice', 'User', NULL),
+		    (2, 1, 1002, 5001, 'acme', 'Organization', 10)",
 	)
 	.execute(&db)
 	.await
@@ -366,6 +397,7 @@ async fn oidc_auth_rejects_bad_tokens_and_unknown_repositories() {
 			"nbf": now - 10,
 			"repository": "acme/service",
 			"repository_owner": "acme",
+			"repository_owner_id": "5001",
 		}),
 		&EncodingKey::from_rsa_der(&primary_keys().pkcs1_der),
 	)
@@ -374,11 +406,111 @@ async fn oidc_auth_rejects_bad_tokens_and_unknown_repositories() {
 	assert_eq!(status, StatusCode::UNAUTHORIZED);
 	assert_eq!(json["error"], "invalid_token");
 
+	// Missing repository_owner_id claim -> rejected as invalid_token.
+	let missing_owner_id = encode(
+		&Header {
+			alg: Algorithm::RS256,
+			kid: Some("ci-decide-key-1".to_owned()),
+			..Default::default()
+		},
+		&json!({
+			"iss": GITHUB_ACTIONS_ISSUER,
+			"aud": CI_DECIDE_AUDIENCE,
+			"exp": now + 600,
+			"nbf": now - 10,
+			"repository": "acme/service",
+			"repository_id": "90001",
+			"repository_owner": "alice",
+		}),
+		&EncodingKey::from_rsa_der(&primary_keys().pkcs1_der),
+	)
+	.unwrap();
+	let (status, json) = post_decide(&state, Some(&missing_owner_id), body.clone()).await;
+	assert_eq!(status, StatusCode::UNAUTHORIZED);
+	assert_eq!(json["error"], "invalid_token");
+
+	// Non-numeric / zero / integer repository_owner_id claim -> rejected as invalid_token.
+	for bad_owner in [json!("not-a-number"), json!("0"), json!("-7"), json!(101)] {
+		let bad_owner_token = sign_oidc_with_owner(
+			primary_keys(),
+			GITHUB_ACTIONS_ISSUER,
+			CI_DECIDE_AUDIENCE,
+			now + 600,
+			now - 10,
+			&json!("90001"),
+			&bad_owner,
+		);
+		let (status, json) = post_decide(&state, Some(&bad_owner_token), body.clone()).await;
+		assert_eq!(status, StatusCode::UNAUTHORIZED);
+		assert_eq!(json["error"], "invalid_token");
+	}
+
 	// Valid OIDC token for an unknown repository -> 403 repository_not_installed.
 	let unknown_repo = valid_token(777_777);
 	let (status, json) = post_decide(&state, Some(&unknown_repo), body).await;
 	assert_eq!(status, StatusCode::FORBIDDEN);
 	assert_eq!(json["error"], "repository_not_installed");
+}
+
+#[tokio::test]
+async fn owner_id_mismatch_and_null_installation_account_id_fail_closed_with_zero_provider_calls() {
+	let jwks = MockServer::start_async().await;
+	let provider = MockServer::start_async().await;
+	let state = test_state(&jwks, &provider).await;
+
+	let key = create_user_key(
+		&state.db,
+		1,
+		&NewModelKey {
+			label: "Alice personal",
+			provider: "openrouter",
+			base_url: None,
+			model: "deepseek/deepseek-v4.1-flash",
+			sealed_api_key: &state
+				.token_vault
+				.seal_with_purpose("sk-alice-owner-check-1111", VaultPurpose::ModelKey),
+			key_hint: "1111",
+		},
+	)
+	.await
+	.unwrap();
+	set_repository_link(&state.db, 100, Some(key.id))
+		.await
+		.unwrap();
+
+	let provider_mock = provider
+		.mock_async(|when, then| {
+			when.method(POST).path("/openrouter/chat/completions");
+			then.status(200).json_body(json!({
+				"choices": [{"message": {"content": "{\"lint\":{\"run\":true,\"reason\":\"ok\"}}"}}]
+			}));
+		})
+		.await;
+
+	let body = serde_json::to_vec(&valid_payload()).unwrap();
+
+	// Mismatched repository_owner_id (Bob 202 claiming Alice's repo 90001) fails closed.
+	let mismatched = valid_token_for_owner(90001, 202);
+	let (status, response) = post_decide(&state, Some(&mismatched), body.clone()).await;
+	assert_eq!(status, StatusCode::FORBIDDEN, "{response}");
+	assert_eq!(response["error"], "repository_not_installed");
+	provider_mock.assert_calls_async(0).await;
+
+	// Matching repository_owner_id (Alice 101) succeeds.
+	let matching = valid_token_for_owner(90001, 101);
+	let (status, response) = post_decide(&state, Some(&matching), body.clone()).await;
+	assert_eq!(status, StatusCode::OK, "{response}");
+	provider_mock.assert_calls_async(1).await;
+
+	// Legacy row with NULL github_account_id fails closed with 0 additional provider calls.
+	sqlx::query("UPDATE installations SET github_account_id = NULL WHERE id = 1")
+		.execute(&state.db)
+		.await
+		.unwrap();
+	let (status, response) = post_decide(&state, Some(&matching), body).await;
+	assert_eq!(status, StatusCode::FORBIDDEN, "{response}");
+	assert_eq!(response["error"], "repository_not_installed");
+	provider_mock.assert_calls_async(1).await;
 }
 
 #[tokio::test]

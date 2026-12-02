@@ -317,6 +317,7 @@ mod oidc_tests {
 			"repository": repository,
 			"repository_id": "42",
 			"repository_owner": "monochange",
+			"repository_owner_id": "99",
 			"ref": "refs/heads/main",
 			"sha": "abc123",
 			"workflow": "release",
@@ -421,6 +422,7 @@ mod oidc_tests {
 			"repository": "monochange/monochange",
 			"repository_id": "42",
 			"repository_owner": "monochange",
+			"repository_owner_id": "99",
 		});
 		let token = encode(
 			&Header {

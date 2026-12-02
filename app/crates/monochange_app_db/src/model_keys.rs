@@ -68,7 +68,16 @@ pub struct NewModelKey<'a> {
 pub enum RepositoryModelLookup {
 	/// No connected repository matches the numeric GitHub repository id.
 	NotInstalled,
-	/// The repository is installed, with an optional resolved model key.
+	/// The repository row exists, but its installation's stored
+	/// `github_account_id` is missing (`None`) or does not match the OIDC
+	/// token's `repository_owner_id`. Callers must fail closed as not installed.
+	OwnerMismatch {
+		repository_id: i32,
+		installation_id: i32,
+		stored_account_id: Option<i64>,
+	},
+	/// The repository is installed under the expected owner, with an optional
+	/// resolved model key.
 	Installed {
 		repository_id: i32,
 		key: Option<Box<ModelKeyRecord>>,
@@ -429,10 +438,13 @@ pub async fn find_repository_ownership(
 }
 
 /// Resolve the effective CI model key for a GitHub repository by its numeric
-/// GitHub repository id (`repositories.github_repo_id`).
+/// GitHub repository id (`repositories.github_repo_id`) and verified OIDC
+/// owner id (`repository_owner_id`).
 ///
 /// Suspended installations (`installations.target_type = 'suspended'`) resolve
-/// as [`RepositoryModelLookup::NotInstalled`].
+/// as [`RepositoryModelLookup::NotInstalled`]. Installations whose
+/// `github_account_id` is `NULL` or differs from `expected_owner_id` resolve
+/// as [`RepositoryModelLookup::OwnerMismatch`] without returning any key.
 ///
 /// Resolution order:
 /// 1. Organization key (if the installation's organization has one).
@@ -441,9 +453,11 @@ pub async fn find_repository_ownership(
 pub async fn resolve_key_for_github_repository(
 	pool: &DbPool,
 	github_repo_id: i64,
+	expected_owner_id: i64,
 ) -> Result<RepositoryModelLookup, sqlx::Error> {
 	let repo_row = sqlx::query(
-		"SELECT r.id AS repository_id, i.organization_id
+		"SELECT r.id AS repository_id, i.id AS installation_id,
+		        i.github_account_id, i.organization_id
 		 FROM repositories r
 		 JOIN installations i ON i.id = r.installation_id
 		 WHERE r.github_repo_id = $1
@@ -460,6 +474,16 @@ pub async fn resolve_key_for_github_repository(
 	};
 
 	let repository_id: i32 = repo_row.get("repository_id");
+	let installation_id: i32 = repo_row.get("installation_id");
+	let stored_account_id: Option<i64> = repo_row.get("github_account_id");
+	if stored_account_id != Some(expected_owner_id) {
+		return Ok(RepositoryModelLookup::OwnerMismatch {
+			repository_id,
+			installation_id,
+			stored_account_id,
+		});
+	}
+
 	let organization_id: Option<i32> = repo_row.get("organization_id");
 
 	if let Some(org_id) = organization_id

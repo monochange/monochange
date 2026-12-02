@@ -465,14 +465,17 @@ async fn verify_rejects_tokens_missing_required_repository_claims() {
 		"repository": "acme/service",
 		"repository_id": "90002",
 		"repository_owner": "acme",
+		"repository_owner_id": "5001",
 	}));
 	let claims = verifier.verify(&valid).await.unwrap();
 	assert_eq!(claims.repository, "acme/service");
 	assert_eq!(claims.repository_id, "90002");
 	assert_eq!(claims.repository_owner, "acme");
+	assert_eq!(claims.repository_owner_id, "5001");
+	assert_eq!(claims.numeric_repository_owner_id(), Some(5001));
 
-	// Missing repository, missing repository_id, missing repository_owner, and
-	// integer repository_id must all be rejected.
+	// Missing repository, repository_id, repository_owner, repository_owner_id,
+	// and non-string repository_id/repository_owner_id must all be rejected.
 	for (case_name, claims) in [
 		(
 			"missing repository",
@@ -483,6 +486,7 @@ async fn verify_rejects_tokens_missing_required_repository_claims() {
 				"nbf": now - 10,
 				"repository_id": "90002",
 				"repository_owner": "acme",
+				"repository_owner_id": "5001",
 			}),
 		),
 		(
@@ -494,6 +498,7 @@ async fn verify_rejects_tokens_missing_required_repository_claims() {
 				"nbf": now - 10,
 				"repository": "acme/service",
 				"repository_owner": "acme",
+				"repository_owner_id": "5001",
 			}),
 		),
 		(
@@ -505,6 +510,19 @@ async fn verify_rejects_tokens_missing_required_repository_claims() {
 				"nbf": now - 10,
 				"repository": "acme/service",
 				"repository_id": "90002",
+				"repository_owner_id": "5001",
+			}),
+		),
+		(
+			"missing repository_owner_id",
+			serde_json::json!({
+				"iss": super::GITHUB_ACTIONS_ISSUER,
+				"aud": "monochange.dev",
+				"exp": now + 300,
+				"nbf": now - 10,
+				"repository": "acme/service",
+				"repository_id": "90002",
+				"repository_owner": "acme",
 			}),
 		),
 		(
@@ -517,6 +535,20 @@ async fn verify_rejects_tokens_missing_required_repository_claims() {
 				"repository": "acme/service",
 				"repository_id": 90002,
 				"repository_owner": "acme",
+				"repository_owner_id": "5001",
+			}),
+		),
+		(
+			"numeric repository_owner_id instead of string",
+			serde_json::json!({
+				"iss": super::GITHUB_ACTIONS_ISSUER,
+				"aud": "monochange.dev",
+				"exp": now + 300,
+				"nbf": now - 10,
+				"repository": "acme/service",
+				"repository_id": "90002",
+				"repository_owner": "acme",
+				"repository_owner_id": 5001,
 			}),
 		),
 	] {
@@ -586,6 +618,7 @@ async fn verify_and_verify_with_audience_require_exp_nbf_iss_and_string_aud() {
 			"repository": "acme/service",
 			"repository_id": "90002",
 			"repository_owner": "acme",
+			"repository_owner_id": "5001",
 		})
 	};
 

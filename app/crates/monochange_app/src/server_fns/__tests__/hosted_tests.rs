@@ -485,6 +485,11 @@ fn sign_oidc_jwt(
 	nbf: i64,
 	repository_id: &Value,
 ) -> String {
+	let owner_id = if repository_id == &json!("90001") {
+		"101"
+	} else {
+		"5001"
+	};
 	let claims = json!({
 		"iss": iss,
 		"aud": aud,
@@ -494,6 +499,7 @@ fn sign_oidc_jwt(
 		"repository": "acme/actions",
 		"repository_id": repository_id,
 		"repository_owner": "acme",
+		"repository_owner_id": owner_id,
 	});
 	encode(
 		&Header {
@@ -561,11 +567,11 @@ async fn decide_state(jwks: &MockServer, provider: &MockServer) -> Arc<AppState>
 		"INSERT INTO organizations (id, provider, github_id, github_login, account_type)
 		 VALUES (10, 'github', 5001, 'acme', 'Organization')",
 		"INSERT INTO installations (
-			id, user_id, github_installation_id, github_account_login,
+			id, user_id, github_installation_id, github_account_id, github_account_login,
 			github_account_type, organization_id
 		 ) VALUES
-		    (1, 1, 1001, 'alice', 'User', NULL),
-		    (2, 1, 1002, 'acme', 'Organization', 10)",
+		    (1, 1, 1001, 101, 'alice', 'User', NULL),
+		    (2, 1, 1002, 5001, 'acme', 'Organization', 10)",
 		"INSERT INTO repositories (id, installation_id, github_repo_id, github_full_name)
 		 VALUES
 		    (100, 1, 90001, 'alice/app'),
