@@ -58,3 +58,23 @@ cd /tmp && monosecret run -f ~/monosecret.toml -P default --reason "ci gatekeepe
   pnpm node <repo>/evals/ci-gatekeeper/run.ts --live --provider openrouter --model deepseek/deepseek-v4.1-flash-1017 \
   --api-key-env OPENROUTER_API_KEY --compare-results <path-to-go-baseline-results.json>
 ```
+
+## Decision-model arm (`gemini-decision-1` & `gpt-6-luna-decision`)
+
+`smoke-decision.ts` and `run-decision.ts` evaluate OpenCode Go's System One decision models (`POST https://opencode.ai/inference/go/systemone/v1/systemone`, generic `User-Agent: ci-gatekeeper-eval/1.0`, no `x-opencode-session`) across the same 20 scenarios, 4 rigors, 2 prompt modes, and 3 repetitions. Untuned fixed thresholds (`lenient=0.70`, `balanced=0.50`, `strict=0.30`, `pedantic=0.05`; tie `p >= threshold` runs; no skip margin) convert each job's `noul` probability into a verdict (leaving out missing/invalid/out-of-range jobs), and every gate verdict is produced by running the built `target/debug/monochange` CLI against a local mock chat bridge. Hard caps default to `--max-requests 300` and `--max-cost-usd 0.25` (checked before every request) and stop immediately without retry on `401`/`402`/`403`/`429` or cap exhaustion. Outputs default to `decision-report.md` (no raw JSON) and git-ignored `decision-results.json` / `decision-results.jsonl`.
+
+1. Offline `--mock` preflight (smoke + full matrix through the built CLI):
+
+```bash
+pnpm node evals/ci-gatekeeper/smoke-decision.ts --mock
+pnpm node evals/ci-gatekeeper/run-decision.ts --mock \
+  --output /tmp/ci-eval-decision-mock-report.md \
+  --raw-output /tmp/ci-eval-decision-mock-results.json
+```
+
+2. Live evaluation (smoke first + matrix) from `/tmp` **outside `devenv shell`**:
+
+```bash
+cd /tmp && monosecret run -f ~/monosecret.toml -P default --reason "ci gatekeeper decision evals" --include OPENCODE_API_KEY -- \
+  pnpm node <repo>/evals/ci-gatekeeper/run-decision.ts --live --api-key-env OPENCODE_API_KEY
+```
