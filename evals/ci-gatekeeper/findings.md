@@ -189,3 +189,67 @@ This is the expected consequence of Ifiok's decision to disallow model vetoes on
 - Mixed routed upstreams (5 providers with markedly different raw model FN rates, including `PrimeIntellect` at `n=5`).
 - `reasoning.effort = "low"` was sent on every OpenRouter request, unlike the Go baseline.
 - Two provider failures (`parse-error=1`, `cli-timeout=1` via HTTP 504).
+
+## Decision-model arm (2026-12-02)
+
+Summary of the live OpenCode Go System One decision-model evaluation arm comparing `gemini-decision-1` and `gpt-6-luna-decision` against the Go chat baseline above (full tables in [report-decision.md](./report-decision.md); raw records in git-ignored `decision-results.json` and `decision-results.jsonl`).
+
+### Provenance
+
+- **CLI binary & source:** `monochange 0.23.0` built from `1a6877b5e` (`1a6877b5ef2679b92c046972e44508c8f8ab4cb8`, sha256 `d8e71b78559690cee1b27b57867b30540406b77d7c9bff8d98d5a8c9f9dffdd0`), run from eval branch `137c3165c` (`137c3165c4fece6c6bf3f7a221f0a0398da5e578`).
+- **Endpoint & headers:** `https://opencode.ai/inference/go/systemone/v1/systemone`, `User-Agent: ci-gatekeeper-eval/1.0`, no `x-opencode-session` header.
+- **Models:** `gemini-decision-1`, `gpt-6-luna-decision`.
+- **Question text:** one `noul` question per model-governed job (`unit`, `ios`, `android`, `desktop`, `docs-site`): `"Does this change affect what <job> builds or tests?"`.
+- **Untuned thresholds:** a single threshold set applied to both `default = "run"` and `default = "skip"` jobs (tie `p >= τ` runs): `lenient = 0.70`, `balanced = 0.50`, `strict = 0.30`, `pedantic = 0.05`.
+- **Matrix shape:** 22 scenario-graph views across 20 scenarios (separate `pedantic` graph views for `01-readme-typo` and `14-changeset-only`) × 2 prompt modes (`names-only`, `names-plus-diffs`) × 3 repetitions × 2 models = **264** decision API calls (+ 2 direct smoke checks) mapped through the real `monochange` CLI binary to **960** CLI-evaluated runs.
+
+### Coverage, cost, and latency
+
+- **Direct smoke checks:** both models passed HTTP 200 — `gemini-decision-1` in `482 ms` (`refund=0.9900`, conf `0.990`; `password_reset=0.0100`, conf `0.990`; `$0.000017`) and `gpt-6-luna-decision` in `317 ms` (`refund=1.0000`; `password_reset=0.0000`; `$0.000033`).
+- **Combined matrix cost:** `$0.019928` (`$0.006939 + $0.012989`; excludes the two smokes totaling `$0.000050`).
+
+| Model                 | Calls `ok` | CLI runs `ok` | Missing / invalid | Input tokens (mean) | Output tokens | Effective cost (`balance`) | Overall latency p50 / p95 / mean | Cell latency p50 / p95 (`names-only`) | Cell latency p50 / p95 (`names-plus-diffs`) | Repeat spread (220 job groups) |
+| --------------------- | ---------: | ------------: | ----------------: | ------------------: | ------------: | -------------------------: | -------------------------------: | ------------------------------------: | ------------------------------------------: | -----------------------------: |
+| `gemini-decision-1`   |    132/132 |       480/480 |                 0 |        69,393 (526) |             0 |                `$0.006939` |               374 / 543 / 398 ms |                      368–374 / 486 ms |                                378 / 646 ms |            0.0000 (100% agree) |
+| `gpt-6-luna-decision` |    132/132 |       480/480 |                 0 |       129,885 (984) |             0 |                `$0.012989` |               335 / 479 / 358 ms |                  335–337 / 423–454 ms |                        326–327 / 481–494 ms |            0.0000 (100% agree) |
+
+### Gate FN and gate FP beside Go baseline (`ok` runs only)
+
+> **CLI comparability note:** the Go baseline ran on CLI `6c6ac1254` (15 s timeout, `101/480` `provider-failed`, pre-#926 fallback and unowned-file rules), while the decision-model arm ran on CLI `1a6877b5e` (which includes #926's unowned-file override at `strict`/`pedantic` and no-verdict fallback).
+
+| Prompt mode        | Rigor      | Go baseline Gate FN / FP (`ok`/60)   | `gemini-decision-1` Gate FN / FP (60/60) | `gpt-6-luna-decision` Gate FN / FP (60/60) |
+| ------------------ | ---------- | ------------------------------------ | ---------------------------------------- | ------------------------------------------ |
+| `names-only`       | `lenient`  | 17/89 (19.1%) / 0/115 (0.0%) [47/60] | 0/108 (0.0%) / 39/156 (25.0%)            | 0/108 (0.0%) / 39/156 (25.0%)              |
+| `names-only`       | `balanced` | 0/133 (0.0%) / 12/135 (8.9%) [54/60] | 0/138 (0.0%) / 30/147 (20.4%)            | 0/138 (0.0%) / 30/147 (20.4%)              |
+| `names-only`       | `strict`   | 0/157 (0.0%) / 4/104 (3.8%) [54/60]  | 0/168 (0.0%) / 6/111 (5.4%)              | 0/168 (0.0%) / 0/111 (0.0%)                |
+| `names-only`       | `pedantic` | 0/156 (0.0%) / 4/81 (4.9%) [51/60]   | 0/168 (0.0%) / 69/96 (71.9%)             | 0/168 (0.0%) / 18/96 (18.8%)               |
+| `names-plus-diffs` | `lenient`  | 7/64 (10.9%) / 0/102 (0.0%) [38/60]  | 9/108 (8.3%) / 3/156 (1.9%)              | 6/108 (5.6%) / 30/156 (19.2%)              |
+| `names-plus-diffs` | `balanced` | 9/106 (8.5%) / 2/122 (1.6%) [44/60]  | 24/138 (17.4%) / 9/147 (6.1%)            | 6/138 (4.3%) / 39/147 (26.5%)              |
+| `names-plus-diffs` | `strict`   | 5/139 (3.6%) / 4/95 (4.2%) [45/60]   | 12/168 (7.1%) / 0/111 (0.0%)             | 0/168 (0.0%) / 15/111 (13.5%)              |
+| `names-plus-diffs` | `pedantic` | 1/137 (0.7%) / 2/75 (2.7%) [46/60]   | 0/168 (0.0%) / 45/96 (46.9%)             | 0/168 (0.0%) / 51/96 (53.1%)               |
+
+### Identical-numbers check (`names-only` `lenient` and `balanced`)
+
+Both decision models produced identical headline gate FN and gate FP counts in `names-only/lenient` (`0/108`, `39/156`) and `names-only/balanced` (`0/138`, `30/147`). Inspecting the raw `results.json` artifact and live code path confirms this is genuine threshold-and-gate convergence rather than shared caching or mock leakage:
+
+- **Distinct live responses:** `responseModel === model` on `264/264` calls, and `648/660` per-question `noul` pairs differ between `gemini-decision-1` and `gpt-6-luna-decision` (only `12/660` are equal).
+- **Live code path:** in `evals/ci-gatekeeper/lib/decision-matrix.ts` (`mode === "live"`), `mockServer` is never started, `endpointUrl` resolves to `DEFAULT_SYSTEMONE_URL`, and every `(model, promptMode, view, repetition)` iteration sends an independent HTTP `POST` via `sendSystemOneRequest` in `evals/ci-gatekeeper/lib/decision-client.ts` with no cross-model response cache.
+- **`names-only / lenient`:** all 9 disagreeing model verdicts fall on `either`-labelled jobs in `20-monochange-toml-change` (`unit`, `android`, `desktop` × 3 reps: Gemini `0.781–0.818` → run vs Luna `0.52–0.54` → skip). Gate decisions also differ on those 9 `either` jobs, which FN/FP scoring excludes; every `must-run` and `must-skip` job agreed.
+- **`names-only / balanced`:** 6 thresholded model verdicts disagree — 3 `must-run` on deterministic `13-workflow-edit-deterministic` / `docs-site` (Gemini `0.3838` → skip vs Luna `0.64` → run), where Rule 1 forces `gate = run` for both models (and deterministic runs are excluded from gate FN/FP), plus 3 `either` on `20-monochange-toml-change` / `docs-site` (Gemini `0.6986` → run vs Luna `0.47` → skip), excluded from FN/FP scoring. Every scored non-deterministic `must-run` and `must-skip` job therefore produced the same gate verdict.
+
+### Probability shape and interaction with fixed thresholds
+
+- **`gemini-decision-1`:** `0/660` (`0.0%`) exact `0`/`1` (`0=0`, `1=0`) and `30/660` (`4.5%`) near-extreme (`<= 0.01` or `>= 0.99`). Because its probabilities remain interior and continuous, moving thresholds across `0.70`, `0.50`, `0.30`, and `0.05` shifts many verdicts (e.g., `names-only` gate FP drops from `39/156` at `0.70` to `6/111` at `0.30`, then jumps to `69/96` at `0.05`).
+- **`gpt-6-luna-decision`:** `246/660` (`37.3%`) exact `0`/`1` (`0=90`, `1=156`) and `315/660` (`47.7%`) near-extreme (`<= 0.01` or `>= 0.99`). Because nearly half of its outputs sit at or near `0`/`1`, varying thresholds across `0.10–0.70` barely changes `names-only` verdicts (producing flat plateaus in `report-decision.md`'s descriptive threshold sweep), while `names-plus-diffs` places more probabilities into the interior (`0.10–0.90`).
+
+### Pedantic gate FP per model
+
+- **`gemini-decision-1`:** `69/96` (`71.9%`) in `names-only` and `45/96` (`46.9%`) in `names-plus-diffs`. Because Gemini rarely assigns `noul < 0.05`, the untuned `pedantic` cutoff (`τ = 0.05`) flips most `must-skip` jobs sitting in `[0.05, 0.25]` to `run`.
+- **`gpt-6-luna-decision`:** `18/96` (`18.8%`) in `names-only` and `51/96` (`53.1%`) in `names-plus-diffs`.
+- **Shared #926 floor on `14-changeset-only`:** `12/96` pedantic gate FPs in each prompt mode for both models (`4` `default = skip` jobs × `3` reps) come from `14-changeset-only`, where `pedantic` disables `[ci.ignore].paths` and the #926 unowned-file rule overrides a model `skip` whenever `graph = run`.
+
+### Limits of the decision-model arm
+
+- **Untuned thresholds:** a single arbitrary threshold vector (`0.70 / 0.50 / 0.30 / 0.05`) was used for both `default = "run"` and `default = "skip"` jobs and for both models despite their distinct probability distributions.
+- **Single run, 3 repetitions:** all data comes from one live pass (`2026-12-02`) with 3 repeats per view; `0.0000` repeat spread reflects deterministic server/model repeatability on the same 20 scenarios rather than variance across independent PRs.
+- **Small synthetic suite and CLI delta:** results cover the same 20 author-written synthetic scenarios (including the disputable ground-truth labels noted above), and direct comparisons against the Go baseline span the CLI rule change between `6c6ac1254` and `1a6877b5e`.

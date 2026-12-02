@@ -506,6 +506,7 @@ export interface RunCiDecideOptions {
 	changedFiles: string[];
 	branch: string;
 	provider?: EvalProvider;
+	providerOverride?: "graph";
 	event?: string;
 	commitMessage?: string;
 	apiUrl?: string;
@@ -538,6 +539,10 @@ export async function runCiDecide(options: RunCiDecideOptions): Promise<RunCiDec
 
 	for (const file of options.changedFiles) {
 		args.push("--changed-files", file);
+	}
+
+	if (options.providerOverride !== undefined) {
+		args.push("--provider", options.providerOverride);
 	}
 
 	if (options.commitMessage !== undefined) {
