@@ -587,6 +587,12 @@ fn prepare_jobs(
 		.collect()
 }
 
+/// Whether a job is governed by the configured model rather than bypassed by
+/// rule 2 (`always = true`) or rule 3 (a matched learned rule).
+fn job_needs_provider(job: &PreparedJob) -> bool {
+	!job.always && job.learned_rule_reasons.is_empty()
+}
+
 /// Make at most one provider request covering every evaluated job.
 ///
 /// When `whole_run_everything` is true (rule 1 applies to the whole run), sends
@@ -616,9 +622,7 @@ async fn run_provider_phase(
 	// Consult the configured model even under rule 1 / `after_skips_on_main` so
 	// rules 2–6 can compute an accurate `would_run` verdict for `ci verify`.
 	// Provider failures produce `ModelVerdict::None` and never fail the gate.
-	let needs_provider = prepared
-		.iter()
-		.any(|job| !job.always && job.learned_rule_reasons.is_empty());
+	let needs_provider = prepared.iter().any(job_needs_provider);
 
 	if !needs_provider {
 		return ProviderPhase::Off;
@@ -626,6 +630,7 @@ async fn run_provider_phase(
 
 	let prompt_jobs: Vec<PromptJob<'_>> = prepared
 		.iter()
+		.filter(|job| provider != CiDecisionProvider::OpencodeGoDecision || job_needs_provider(job))
 		.map(|job| {
 			let (rigor, graph) = if whole_run_everything {
 				(job.configured_rigor, &job.would_run_graph)
@@ -1143,6 +1148,7 @@ fn overrides_from(input: &DecideInput) -> ProviderOverrides<'_> {
 		api_key: input.api_key_override.as_deref(),
 		api_key_env: input.api_key_env.as_deref(),
 		account_id: input.account_id_override.as_deref(),
+		thresholds: input.thresholds.as_ref(),
 	}
 }
 

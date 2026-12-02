@@ -17,6 +17,7 @@ mod auth;
 mod check;
 mod cli;
 mod decide;
+mod decision;
 mod graph;
 
 mod history;
@@ -45,6 +46,8 @@ use monochange_core::MonochangeResult;
 pub use provider::CI_DECIDE_SYSTEM_PROMPT;
 pub use provider::DEFAULT_CLOUDFLARE_MODEL;
 pub use provider::DEFAULT_OPENCODE_GO_API_URL;
+pub use provider::DEFAULT_OPENCODE_GO_DECISION_API_URL;
+pub use provider::DEFAULT_OPENCODE_GO_DECISION_MODEL;
 pub use provider::DEFAULT_OPENCODE_GO_MODEL;
 pub use provider::DEFAULT_OPENROUTER_API_URL;
 pub use provider::DEFAULT_OPENROUTER_MODEL;

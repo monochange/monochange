@@ -15,6 +15,7 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use monochange_config::CiDefault;
+use monochange_config::CiModelThresholds;
 use monochange_config::CiRigor;
 use reqwest::Client;
 use serde_json::Value;
@@ -62,6 +63,11 @@ pub const DEFAULT_OPENCODE_GO_API_URL: &str =
 	"https://opencode.ai/inference/go/openai/v1/chat/completions";
 /// Default model identifier for the `opencode-go` and `openai-compatible` providers.
 pub const DEFAULT_OPENCODE_GO_MODEL: &str = "deepseek-v4.1-flash";
+/// Default System One endpoint for the `opencode-go-decision` provider.
+pub const DEFAULT_OPENCODE_GO_DECISION_API_URL: &str =
+	"https://opencode.ai/inference/go/systemone/v1/systemone";
+/// Default model identifier for the `opencode-go-decision` provider.
+pub const DEFAULT_OPENCODE_GO_DECISION_MODEL: &str = "gpt-6-luna-decision";
 /// Default chat completions endpoint for the `openrouter` provider.
 pub const DEFAULT_OPENROUTER_API_URL: &str = "https://openrouter.ai/api/v1/chat/completions";
 /// Default model identifier for the `openrouter` provider.
@@ -112,6 +118,16 @@ const OPENCODE_GO_PRESET: ProviderPreset = ProviderPreset {
 	default_model: DEFAULT_OPENCODE_GO_MODEL,
 };
 
+/// Preset for the `opencode-go-decision` (System One) provider.
+const OPENCODE_GO_DECISION_PRESET: ProviderPreset = ProviderPreset {
+	name: "opencode-go-decision",
+	url: PresetUrl::Fixed(DEFAULT_OPENCODE_GO_DECISION_API_URL),
+	url_env: &["OPENCODE_GO_DECISION_API_URL"],
+	api_key_env: &["OPENCODE_GO_API_KEY"],
+	requires_api_key: true,
+	default_model: DEFAULT_OPENCODE_GO_DECISION_MODEL,
+};
+
 /// Preset for the `openrouter` provider.
 const OPENROUTER_PRESET: ProviderPreset = ProviderPreset {
 	name: "openrouter",
@@ -160,6 +176,7 @@ const OPENAI_COMPATIBLE_PRESET: ProviderPreset = ProviderPreset {
 fn preset_for(provider: CiDecisionProvider) -> Option<&'static ProviderPreset> {
 	match provider {
 		CiDecisionProvider::OpencodeGo => Some(&OPENCODE_GO_PRESET),
+		CiDecisionProvider::OpencodeGoDecision => Some(&OPENCODE_GO_DECISION_PRESET),
 		CiDecisionProvider::Openrouter => Some(&OPENROUTER_PRESET),
 		CiDecisionProvider::Cloudflare => Some(&CLOUDFLARE_PRESET),
 		CiDecisionProvider::Jev => Some(&JEV_PRESET),
@@ -199,12 +216,14 @@ pub(super) struct DecisionPrompt<'a> {
 }
 
 /// CLI, `[ci]`, and environment overrides shared by every provider.
+#[derive(Default)]
 pub(super) struct ProviderOverrides<'a> {
 	pub(super) model: Option<&'a str>,
 	pub(super) api_url: Option<&'a str>,
 	pub(super) api_key: Option<&'a str>,
 	pub(super) api_key_env: Option<&'a str>,
 	pub(super) account_id: Option<&'a str>,
+	pub(super) thresholds: Option<&'a CiModelThresholds>,
 }
 
 /// A provider verdict for one job.
@@ -252,7 +271,15 @@ pub(super) async fn query_external_decision_provider_with_timeout(
 	match provider {
 		CiDecisionProvider::Graph => Err("graph provider is local".to_string()),
 		CiDecisionProvider::Jev => send_jev_request(&client, overrides, prompt).await,
-		_ => send_chat_completion(&client, provider, overrides, prompt).await,
+		CiDecisionProvider::OpencodeGoDecision => {
+			super::decision::send_opencode_go_decision_request(&client, overrides, prompt).await
+		}
+		CiDecisionProvider::OpencodeGo
+		| CiDecisionProvider::Openrouter
+		| CiDecisionProvider::Cloudflare
+		| CiDecisionProvider::OpenaiCompatible => {
+			send_chat_completion(&client, provider, overrides, prompt).await
+		}
 	}
 }
 
@@ -402,7 +429,7 @@ pub(super) fn chat_request_body(
 /// redacts any sent API key (raw and JSON-escaped, including keys straddling
 /// the byte cap), collapses to a single workflow-command-safe line, and
 /// truncates to [`MAX_ERROR_EXCERPT_CHARS`] characters.
-async fn send_and_read(
+pub(super) async fn send_and_read(
 	request: reqwest::RequestBuilder,
 	request_label: &str,
 	read_label: &str,

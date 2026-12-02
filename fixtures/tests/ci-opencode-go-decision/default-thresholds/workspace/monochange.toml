@@ -1,0 +1,27 @@
+[ci]
+default = "run"
+rigor = "balanced"
+
+[ci.model]
+provider = "opencode-go-decision"
+
+[ci.jobs.lint]
+always = true
+
+[ci.jobs.unit]
+packages = ["app"]
+
+[ci.jobs.ios]
+default = "skip"
+rigor = "strict"
+packages = ["ios_host"]
+paths = ["apple/**"]
+
+[ci.jobs.docs-check]
+rigor = "lenient"
+packages = ["core"]
+
+[ci.jobs.pedantic-audit]
+default = "skip"
+rigor = "pedantic"
+packages = ["ios_host"]

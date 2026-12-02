@@ -81,6 +81,7 @@ paths = ["crates/leptoskit_ios/apple/**"]
 			name: Some("deepseek/deepseek-v4.1-flash".to_string()),
 			api_key_env: Some("CUSTOM_OPENROUTER_KEY".to_string()),
 			url: Some("https://example.test/v1/chat/completions".to_string()),
+			thresholds: None,
 		})
 	);
 	assert_eq!(settings.run_everything.events, vec!["schedule"]);
@@ -134,6 +135,7 @@ fn load_ci_settings_maps_every_legacy_key_with_deprecation_warnings() {
 			name: None,
 			api_key_env: None,
 			url: None,
+			thresholds: None,
 		})
 	);
 	assert_eq!(settings.deprecation_warnings.len(), 2);
@@ -152,6 +154,7 @@ fn load_ci_settings_maps_every_legacy_key_with_deprecation_warnings() {
 			name: Some("deepseek/deepseek-v4.1-flash".to_string()),
 			api_key_env: None,
 			url: None,
+			thresholds: None,
 		})
 	);
 	assert_eq!(settings.deprecation_warnings.len(), 2);
@@ -329,6 +332,7 @@ fn load_ci_settings_rejects_invalid_model_and_provider_values() {
 			name: None,
 			api_key_env: None,
 			url: Some("https://example.test/v1/chat/completions".to_string()),
+			thresholds: None,
 		})
 	);
 
@@ -343,6 +347,7 @@ fn load_ci_settings_rejects_invalid_model_and_provider_values() {
 			name: None,
 			api_key_env: None,
 			url: Some("HtTpS://example.test/v1/chat/completions".to_string()),
+			thresholds: None,
 		})
 	);
 
@@ -625,6 +630,7 @@ packages = ["app"]
 			name: Some("deepseek/deepseek-v4.1-flash".to_string()),
 			api_key_env: None,
 			url: None,
+			thresholds: None,
 		})
 	);
 }
@@ -684,5 +690,239 @@ fn load_ci_settings_rejects_contradictory_feature_selections() {
 			.to_string()
 			.contains("a package name string or a feature-selection table"),
 		"unexpected error: {error}"
+	);
+}
+
+#[test]
+fn opencode_go_decision_parses_defaults_partial_overrides_and_basis_point_rounding() {
+	// Default thresholds apply when `[ci.model.thresholds]` is omitted.
+	let default_settings = parse_ci_settings_from_str(
+		r#"
+[ci.model]
+provider = "opencode-go-decision"
+name = "gpt-6-luna-decision"
+api_key_env = "CUSTOM_DECISION_KEY"
+url = "https://example.test/v1/systemone"
+"#,
+	)
+	.unwrap();
+
+	let mut expected_provider = CiModelProvider::new("opencode-go-decision");
+	expected_provider.name = Some("gpt-6-luna-decision".to_string());
+	expected_provider.api_key_env = Some("CUSTOM_DECISION_KEY".to_string());
+	expected_provider.url = Some("https://example.test/v1/systemone".to_string());
+	expected_provider.thresholds = Some(CiModelThresholds::default());
+
+	assert_eq!(default_settings.model, CiModel::Provider(expected_provider));
+	assert_eq!(
+		DEFAULT_DECISION_THRESHOLDS.basis_points(CiRigor::Lenient),
+		7_000
+	);
+	assert_eq!(
+		DEFAULT_DECISION_THRESHOLDS.basis_points(CiRigor::Balanced),
+		5_000
+	);
+	assert_eq!(
+		DEFAULT_DECISION_THRESHOLDS.basis_points(CiRigor::Strict),
+		3_000
+	);
+	assert_eq!(
+		DEFAULT_DECISION_THRESHOLDS.basis_points(CiRigor::Pedantic),
+		500
+	);
+	assert_eq!(
+		DEFAULT_DECISION_THRESHOLDS
+			.probability(CiRigor::Lenient)
+			.to_bits(),
+		0.70_f64.to_bits()
+	);
+	assert_eq!(
+		DEFAULT_DECISION_THRESHOLDS
+			.probability(CiRigor::Balanced)
+			.to_bits(),
+		0.50_f64.to_bits()
+	);
+	assert_eq!(
+		DEFAULT_DECISION_THRESHOLDS
+			.probability(CiRigor::Strict)
+			.to_bits(),
+		0.30_f64.to_bits()
+	);
+	assert_eq!(
+		DEFAULT_DECISION_THRESHOLDS
+			.probability(CiRigor::Pedantic)
+			.to_bits(),
+		0.05_f64.to_bits()
+	);
+
+	// Partial inline override merges with built-in defaults.
+	let partial = parse_ci_settings_from_str(
+		r#"
+[ci.model]
+provider = "opencode-go-decision"
+thresholds = { pedantic = 0.15 }
+"#,
+	)
+	.unwrap();
+	assert_eq!(
+		partial.model,
+		CiModel::Provider(CiModelProvider {
+			provider: "opencode-go-decision".to_string(),
+			name: None,
+			api_key_env: None,
+			url: None,
+			thresholds: Some(CiModelThresholds {
+				lenient_bps: 7_000,
+				balanced_bps: 5_000,
+				strict_bps: 3_000,
+				pedantic_bps: 1_500,
+			}),
+		})
+	);
+
+	// Rounding to nearest basis point, -0.0 normalization, and formatting at 2/3/4 decimals.
+	let rounded = parse_ci_settings_from_str(
+		r#"
+[ci.model]
+provider = "opencode-go-decision"
+
+[ci.model.thresholds]
+pedantic = -0.0
+strict = 0.12346
+balanced = 0.255
+lenient = 1.0
+"#,
+	)
+	.unwrap();
+	let CiModel::Provider(provider) = rounded.model else {
+		panic!("expected provider model");
+	};
+	let thresholds = provider.thresholds.expect("decision provider thresholds");
+	assert_eq!(thresholds.pedantic_bps, 0);
+	assert_eq!(thresholds.strict_bps, 1_235);
+	assert_eq!(thresholds.balanced_bps, 2_550);
+	assert_eq!(thresholds.lenient_bps, 10_000);
+	assert_eq!(thresholds.format_threshold(CiRigor::Pedantic), "0.00");
+	assert_eq!(thresholds.format_threshold(CiRigor::Strict), "0.1235");
+	assert_eq!(thresholds.format_threshold(CiRigor::Balanced), "0.255");
+	assert_eq!(thresholds.format_threshold(CiRigor::Lenient), "1.00");
+
+	// Exact ties in monotonicity (pedantic == strict == balanced == lenient) are allowed.
+	let equal = parse_ci_settings_from_str(
+		r#"
+[ci.model]
+provider = "opencode-go-decision"
+
+[ci.model.thresholds]
+pedantic = 0.40
+strict = 0.40
+balanced = 0.40
+lenient = 0.40
+"#,
+	)
+	.unwrap();
+	let CiModel::Provider(equal_provider) = equal.model else {
+		panic!("expected provider model");
+	};
+	assert_eq!(
+		equal_provider.thresholds,
+		Some(CiModelThresholds {
+			lenient_bps: 4_000,
+			balanced_bps: 4_000,
+			strict_bps: 4_000,
+			pedantic_bps: 4_000,
+		})
+	);
+}
+
+#[test]
+fn opencode_go_decision_rejects_invalid_thresholds_non_decision_providers_and_legacy_provider() {
+	// Legacy `[ci].provider` stays unchanged and must reject `opencode-go-decision`.
+	let legacy_err = parse_ci_settings_from_str("[ci]\nprovider = \"opencode-go-decision\"\n")
+		.unwrap_err()
+		.to_string();
+	assert!(
+		legacy_err.contains("unsupported `[ci]` provider `opencode-go-decision`"),
+		"got: {legacy_err}"
+	);
+
+	// Non-decision providers reject `[ci.model.thresholds]`, even when empty.
+	for other_provider in [
+		"opencode-go",
+		"openrouter",
+		"cloudflare",
+		"jev",
+		"openai-compatible",
+	] {
+		for section in [
+			"[ci.model.thresholds]\npedantic = 0.10\n",
+			"[ci.model.thresholds]\n",
+		] {
+			let source = format!("[ci.model]\nprovider = \"{other_provider}\"\n\n{section}");
+			let err = parse_ci_settings_from_str(&source).unwrap_err().to_string();
+			assert!(
+				err.contains("[ci.model.thresholds]") && err.contains("opencode-go-decision"),
+				"expected thresholds rejection for `{other_provider}`, got: {err}"
+			);
+		}
+	}
+
+	// Out-of-range, NaN, and infinite values are rejected.
+	for (field, raw_value) in [
+		("lenient", "nan"),
+		("balanced", "inf"),
+		("strict", "-inf"),
+		("pedantic", "-0.01"),
+		("lenient", "1.01"),
+	] {
+		let source = format!(
+			"[ci.model]\nprovider = \"opencode-go-decision\"\n\n[ci.model.thresholds]\n{field} = {raw_value}\n"
+		);
+		let err = parse_ci_settings_from_str(&source).unwrap_err().to_string();
+		assert!(
+			err.contains(&format!("[ci.model.thresholds].{field}"))
+				&& err.contains("between 0.0 and 1.0"),
+			"expected range error for `{field} = {raw_value}`, got: {err}"
+		);
+	}
+
+	// Non-monotonic merged thresholds (including against defaults) are rejected.
+	for bad_table in [
+		"pedantic = 0.35",
+		"strict = 0.55",
+		"balanced = 0.75",
+		"lenient = 0.45",
+		"pedantic = 0.20\nstrict = 0.10\nbalanced = 0.50\nlenient = 0.70",
+	] {
+		let source = format!(
+			"[ci.model]\nprovider = \"opencode-go-decision\"\n\n[ci.model.thresholds]\n{bad_table}\n"
+		);
+		let err = parse_ci_settings_from_str(&source).unwrap_err().to_string();
+		assert!(
+			err.contains("pedantic <= strict <= balanced <= lenient"),
+			"expected monotonicity error for `{bad_table}`, got: {err}"
+		);
+	}
+
+	// Unknown field in `[ci.model.thresholds]` is rejected.
+	let unknown_err = parse_ci_settings_from_str(
+		"[ci.model]\nprovider = \"opencode-go-decision\"\n\n[ci.model.thresholds]\nextra = 0.5\n",
+	)
+	.unwrap_err()
+	.to_string();
+	assert!(
+		unknown_err.contains("unknown field"),
+		"expected unknown field error, got: {unknown_err}"
+	);
+
+	// Non-https `[ci.model].url` is rejected for `opencode-go-decision`.
+	let http_err = parse_ci_settings_from_str(
+		"[ci.model]\nprovider = \"opencode-go-decision\"\nurl = \"http://example.test/v1/systemone\"\n",
+	)
+	.unwrap_err()
+	.to_string();
+	assert!(
+		http_err.contains("[ci.model].url") && http_err.contains("https://"),
+		"expected https URL error, got: {http_err}"
 	);
 }

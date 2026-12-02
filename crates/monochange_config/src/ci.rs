@@ -28,11 +28,21 @@ pub const CI_PROVIDERS: &[&str] = &[
 /// External AI providers recognized by `[ci.model].provider`.
 pub const CI_MODEL_PROVIDERS: &[&str] = &[
 	"opencode-go",
+	"opencode-go-decision",
 	"openrouter",
 	"cloudflare",
 	"jev",
 	"openai-compatible",
 ];
+/// Maximum decision threshold value in basis points (`10_000` equals `1.0`).
+pub const MAX_DECISION_THRESHOLD_BPS: u16 = 10_000;
+/// Provisional, untuned built-in default `noul` probability thresholds for `opencode-go-decision`.
+pub const DEFAULT_DECISION_THRESHOLDS: CiModelThresholds = CiModelThresholds {
+	lenient_bps: 7_000,
+	balanced_bps: 5_000,
+	strict_bps: 3_000,
+	pedantic_bps: 500,
+};
 /// Default legacy provider: the deterministic workspace graph.
 pub const DEFAULT_CI_PROVIDER: &str = "graph";
 /// Default action for a job unless monochange decides otherwise.
@@ -148,10 +158,69 @@ pub enum CiModel {
 	Provider(CiModelProvider),
 }
 
+/// Validated per-rigor `noul` probability thresholds for `opencode-go-decision`,
+/// stored as integer basis points (`0..=10_000`, where `10_000` equals `1.0`).
+///
+/// Decimal values in `monochange.toml` (`[0.0, 1.0]`) are converted by rounding
+/// to the nearest basis point during validation, and the merged thresholds must
+/// satisfy `pedantic <= strict <= balanced <= lenient`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CiModelThresholds {
+	/// Minimum `noul` probability in basis points for `lenient` rigor (provisional, untuned default `7000` = `0.70`).
+	pub lenient_bps: u16,
+	/// Minimum `noul` probability in basis points for `balanced` rigor (provisional, untuned default `5000` = `0.50`).
+	pub balanced_bps: u16,
+	/// Minimum `noul` probability in basis points for `strict` rigor (provisional, untuned default `3000` = `0.30`).
+	pub strict_bps: u16,
+	/// Minimum `noul` probability in basis points for `pedantic` rigor (provisional, untuned default `500` = `0.05`).
+	pub pedantic_bps: u16,
+}
+
+impl Default for CiModelThresholds {
+	fn default() -> Self {
+		DEFAULT_DECISION_THRESHOLDS
+	}
+}
+
+impl CiModelThresholds {
+	/// Return the threshold for `rigor` in basis points (`0..=10_000`).
+	#[must_use]
+	pub const fn basis_points(self, rigor: CiRigor) -> u16 {
+		match rigor {
+			CiRigor::Lenient => self.lenient_bps,
+			CiRigor::Balanced => self.balanced_bps,
+			CiRigor::Strict => self.strict_bps,
+			CiRigor::Pedantic => self.pedantic_bps,
+		}
+	}
+
+	/// Return the threshold for `rigor` as a probability in `[0.0, 1.0]`.
+	#[must_use]
+	pub fn probability(self, rigor: CiRigor) -> f64 {
+		f64::from(self.basis_points(rigor)) / f64::from(MAX_DECISION_THRESHOLD_BPS)
+	}
+
+	/// Format the threshold for `rigor` as a decimal string with at least two fractional digits.
+	#[must_use]
+	pub fn format_threshold(self, rigor: CiRigor) -> String {
+		let bps = self.basis_points(rigor);
+		let value = f64::from(bps) / f64::from(MAX_DECISION_THRESHOLD_BPS);
+
+		if bps.is_multiple_of(100) {
+			format!("{value:.2}")
+		} else if bps.is_multiple_of(10) {
+			format!("{value:.3}")
+		} else {
+			format!("{value:.4}")
+		}
+	}
+}
+
 /// External AI model provider settings from `[ci.model]`.
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CiModelProvider {
-	/// Provider name (`opencode-go`, `openrouter`, `cloudflare`, `jev`, or `openai-compatible`).
+	/// Provider name (`opencode-go`, `opencode-go-decision`, `openrouter`, `cloudflare`, `jev`, or `openai-compatible`).
 	pub provider: String,
 	/// Optional model identifier to request from the provider.
 	pub name: Option<String>,
@@ -159,6 +228,22 @@ pub struct CiModelProvider {
 	pub api_key_env: Option<String>,
 	/// Optional endpoint URL override for the provider.
 	pub url: Option<String>,
+	/// Resolved per-rigor `noul` probability thresholds (set only for `opencode-go-decision`).
+	pub thresholds: Option<CiModelThresholds>,
+}
+
+impl CiModelProvider {
+	/// Create a provider configuration with only its `provider` name populated.
+	#[must_use]
+	pub fn new(provider: impl Into<String>) -> Self {
+		Self {
+			provider: provider.into(),
+			name: None,
+			api_key_env: None,
+			url: None,
+			thresholds: None,
+		}
+	}
 }
 
 /// Contexts that force every job to run, including default-skip jobs.
@@ -446,13 +531,43 @@ impl<'de> Deserialize<'de> for RawCiModel {
 	}
 }
 
+/// Optional per-rigor `noul` probability thresholds under `[ci.model.thresholds]`.
+///
+/// Each value is a decimal in `[0.0, 1.0]` converted to integer basis points
+/// (`0..=10_000`) by rounding to the nearest basis point during validation.
+/// The built-in defaults are provisional and untuned; pin `[ci.model.thresholds]`
+/// if you need stable behaviour. Valid only when
+/// `[ci.model].provider = "opencode-go-decision"`.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", schemars(rename = "ci_model_thresholds"))]
+pub(crate) struct RawCiModelThresholds {
+	/// Minimum `noul` probability to run a job at `lenient` rigor (`0.0` to `1.0`, provisional, untuned default `0.70`).
+	#[serde(default)]
+	#[cfg_attr(feature = "schema", schemars(range(min = 0.0, max = 1.0)))]
+	lenient: Option<f64>,
+	/// Minimum `noul` probability to run a job at `balanced` rigor (`0.0` to `1.0`, provisional, untuned default `0.50`).
+	#[serde(default)]
+	#[cfg_attr(feature = "schema", schemars(range(min = 0.0, max = 1.0)))]
+	balanced: Option<f64>,
+	/// Minimum `noul` probability to run a job at `strict` rigor (`0.0` to `1.0`, provisional, untuned default `0.30`).
+	#[serde(default)]
+	#[cfg_attr(feature = "schema", schemars(range(min = 0.0, max = 1.0)))]
+	strict: Option<f64>,
+	/// Minimum `noul` probability to run a job at `pedantic` rigor (`0.0` to `1.0`, provisional, untuned default `0.05`).
+	#[serde(default)]
+	#[cfg_attr(feature = "schema", schemars(range(min = 0.0, max = 1.0)))]
+	pedantic: Option<f64>,
+}
+
 /// External AI provider configuration under `[ci.model]`.
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 #[cfg_attr(feature = "schema", schemars(rename = "ci_model_provider"))]
 pub(crate) struct RawCiModelTable {
-	/// External AI provider name: `"opencode-go"`, `"openrouter"`, `"cloudflare"`, `"jev"`, or `"openai-compatible"`.
+	/// External AI provider name: `"opencode-go"`, `"opencode-go-decision"`, `"openrouter"`, `"cloudflare"`, `"jev"`, or `"openai-compatible"`.
 	provider: String,
 	/// Optional model identifier to request from the provider.
 	#[serde(default)]
@@ -463,6 +578,9 @@ pub(crate) struct RawCiModelTable {
 	/// Optional `https://` endpoint URL override for the provider.
 	#[serde(default)]
 	url: Option<String>,
+	/// Optional per-rigor `noul` probability thresholds (valid only when `provider = "opencode-go-decision"`).
+	#[serde(default)]
+	thresholds: Option<RawCiModelThresholds>,
 }
 
 /// Configuration for one CI job under `[ci.jobs.<id>]`.
@@ -709,6 +827,7 @@ fn resolve_legacy_provider(
 		name: model_name,
 		api_key_env: None,
 		url: None,
+		thresholds: None,
 	}))
 }
 
@@ -752,12 +871,94 @@ fn resolve_model_table(table: RawCiModelTable) -> MonochangeResult<CiModel> {
 		None => None,
 	};
 
+	let thresholds = resolve_model_thresholds(&table.provider, table.thresholds)?;
+
 	Ok(CiModel::Provider(CiModelProvider {
 		provider: table.provider,
 		name: table.name,
 		api_key_env: table.api_key_env,
 		url,
+		thresholds,
 	}))
+}
+
+/// Validate and merge `[ci.model.thresholds]`, converting decimals to integer basis points.
+fn resolve_model_thresholds(
+	provider: &str,
+	raw: Option<RawCiModelThresholds>,
+) -> MonochangeResult<Option<CiModelThresholds>> {
+	if provider != "opencode-go-decision" {
+		if raw.is_some() {
+			return Err(MonochangeError::Config(format!(
+				r#"`[ci.model.thresholds]` is only supported when `[ci.model].provider = "opencode-go-decision"`, not `{provider}`"#
+			)));
+		}
+
+		return Ok(None);
+	}
+
+	let Some(raw) = raw else {
+		return Ok(Some(DEFAULT_DECISION_THRESHOLDS));
+	};
+
+	let merged = CiModelThresholds {
+		lenient_bps: resolve_threshold_bps(
+			"lenient",
+			raw.lenient,
+			DEFAULT_DECISION_THRESHOLDS.lenient_bps,
+		)?,
+		balanced_bps: resolve_threshold_bps(
+			"balanced",
+			raw.balanced,
+			DEFAULT_DECISION_THRESHOLDS.balanced_bps,
+		)?,
+		strict_bps: resolve_threshold_bps(
+			"strict",
+			raw.strict,
+			DEFAULT_DECISION_THRESHOLDS.strict_bps,
+		)?,
+		pedantic_bps: resolve_threshold_bps(
+			"pedantic",
+			raw.pedantic,
+			DEFAULT_DECISION_THRESHOLDS.pedantic_bps,
+		)?,
+	};
+
+	if !(merged.pedantic_bps <= merged.strict_bps
+		&& merged.strict_bps <= merged.balanced_bps
+		&& merged.balanced_bps <= merged.lenient_bps)
+	{
+		return Err(MonochangeError::Config(format!(
+			"`[ci.model.thresholds]` must satisfy `pedantic <= strict <= balanced <= lenient`, got pedantic={}, strict={}, balanced={}, lenient={}",
+			merged.format_threshold(CiRigor::Pedantic),
+			merged.format_threshold(CiRigor::Strict),
+			merged.format_threshold(CiRigor::Balanced),
+			merged.format_threshold(CiRigor::Lenient),
+		)));
+	}
+
+	Ok(Some(merged))
+}
+
+/// Validate a decimal probability in `[0.0, 1.0]` and round it to the nearest basis point.
+fn resolve_threshold_bps(
+	name: &str,
+	value: Option<f64>,
+	default_bps: u16,
+) -> MonochangeResult<u16> {
+	let Some(value) = value else {
+		return Ok(default_bps);
+	};
+
+	if !value.is_finite() || !(0.0..=1.0).contains(&value) {
+		return Err(MonochangeError::Config(format!(
+			"`[ci.model.thresholds].{name}` must be a finite number between 0.0 and 1.0, got `{value}`"
+		)));
+	}
+
+	let rounded = (value * f64::from(MAX_DECISION_THRESHOLD_BPS)).round();
+
+	Ok((rounded as u16).min(MAX_DECISION_THRESHOLD_BPS))
 }
 
 /// Resolve `[ci].rigor` and legacy `[ci].ai_can_skip`.
