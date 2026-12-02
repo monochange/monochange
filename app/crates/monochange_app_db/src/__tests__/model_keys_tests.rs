@@ -705,8 +705,8 @@ async fn set_repository_link_rejects_stale_installation_and_resolution_ignores_m
 	// does not match repositories.installation_id (repo 200 is on installation 2,
 	// stale link records installation 1), resolution ignores it.
 	sqlx::query(
-		"INSERT INTO repository_model_links (repository_id, installation_id, model_key_id)
-		 VALUES (200, 1, $1)",
+		"INSERT INTO repository_model_links (repository_id, installation_id, repository_full_name, model_key_id)
+		 VALUES (200, 1, 'acme/service', $1)",
 	)
 	.bind(alice_key.id)
 	.execute(&pool)
@@ -721,4 +721,46 @@ async fn set_repository_link_rejects_stale_installation_and_resolution_ignores_m
 			key: None,
 		}
 	);
+}
+
+#[tokio::test]
+async fn list_user_key_links_returns_snapshot_name_after_repository_rename() {
+	let pool = setup_db().await;
+	let alice_key = create_user_key(
+		&pool,
+		1,
+		&NewModelKey {
+			label: "Alice personal",
+			provider: "openrouter",
+			base_url: None,
+			model: "deepseek/deepseek-v4.1-flash",
+			sealed_api_key: "v1:alice",
+			key_hint: "1111",
+		},
+	)
+	.await
+	.unwrap();
+	assert_eq!(
+		set_repository_link(&pool, 200, 2, Some(alice_key.id))
+			.await
+			.unwrap(),
+		SetRepositoryLinkOutcome::Updated
+	);
+
+	// Rename the private org repository after the link was created.
+	sqlx::query(
+		"UPDATE repositories SET github_full_name = 'acme/confidential-rename' WHERE id = 200",
+	)
+	.execute(&pool)
+	.await
+	.unwrap();
+
+	let links = list_user_key_links(&pool, 1).await.unwrap();
+	assert_eq!(links.len(), 1);
+	assert_eq!(links[0].repository_id, 200);
+	assert_eq!(links[0].repository_full_name, "acme/service");
+
+	// Owner can still unlink the renamed repository.
+	assert!(delete_user_key_link(&pool, 1, 200).await.unwrap());
+	assert!(list_user_key_links(&pool, 1).await.unwrap().is_empty());
 }

@@ -88,7 +88,8 @@ pub enum RepositoryModelLookup {
 ///
 /// Used on `/account` so key owners can always review and remove links even
 /// after losing org access or when an installation is suspended, without
-/// exposing any repository metadata beyond its stored full name.
+/// exposing any live repository metadata (including later renames of private
+/// repositories) beyond the full name snapshotted when the link was created.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UserModelKeyLinkRecord {
 	pub repository_id: i32,
@@ -331,13 +332,14 @@ pub async fn set_repository_link(
 	let now = now_rfc3339();
 	let result = sqlx::query(
 		"INSERT INTO repository_model_links (
-			repository_id, installation_id, model_key_id, created_at, updated_at
+			repository_id, installation_id, repository_full_name, model_key_id, created_at, updated_at
 		 )
-		 SELECT r.id, r.installation_id, $3, $4, $4
+		 SELECT r.id, r.installation_id, r.github_full_name, $3, $4, $4
 		 FROM repositories r
 		 WHERE r.id = $1 AND r.installation_id = $2
 		 ON CONFLICT(repository_id) DO UPDATE SET
 		     installation_id = excluded.installation_id,
+		     repository_full_name = excluded.repository_full_name,
 		     model_key_id = excluded.model_key_id,
 		     updated_at = excluded.updated_at",
 	)
@@ -377,18 +379,21 @@ pub async fn list_user_repository_links(
 
 /// List every repository link currently pointing to any personal key owned by
 /// `user_id`, regardless of installation status or current org membership.
+///
+/// Returns the repository full name snapshotted when each link was written so
+/// subsequent renames of private repositories are never disclosed to a former
+/// organization admin.
 pub async fn list_user_key_links(
 	pool: &DbPool,
 	user_id: i32,
 ) -> Result<Vec<UserModelKeyLinkRecord>, sqlx::Error> {
 	let rows = sqlx::query(
-		"SELECT l.repository_id, r.github_full_name AS repository_full_name,
+		"SELECT l.repository_id, l.repository_full_name,
 		        k.id AS model_key_id, k.label AS model_key_label, k.key_hint AS model_key_hint
 		 FROM repository_model_links l
 		 JOIN model_keys k ON k.id = l.model_key_id
-		 JOIN repositories r ON r.id = l.repository_id
 		 WHERE k.user_id = $1 AND k.organization_id IS NULL
-		 ORDER BY r.github_full_name ASC, l.repository_id ASC",
+		 ORDER BY l.repository_full_name ASC, l.repository_id ASC",
 	)
 	.bind(user_id)
 	.fetch_all(pool)

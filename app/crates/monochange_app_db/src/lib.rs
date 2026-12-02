@@ -619,6 +619,7 @@ impl welds::migrations::MigrationWriter for CreateModelKeys {
             CREATE TABLE IF NOT EXISTS repository_model_links (
                 repository_id INTEGER PRIMARY KEY REFERENCES repositories(id) ON DELETE CASCADE,
                 installation_id INTEGER NOT NULL REFERENCES installations(id) ON DELETE CASCADE,
+                repository_full_name TEXT NOT NULL,
                 model_key_id INTEGER NOT NULL REFERENCES model_keys(id) ON DELETE CASCADE,
                 created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
                 updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))

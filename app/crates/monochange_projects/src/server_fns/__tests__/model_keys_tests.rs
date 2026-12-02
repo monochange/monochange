@@ -954,3 +954,79 @@ async fn set_repository_model_link_rejects_in_flight_transfer_race() {
 			.unwrap();
 	assert_eq!(link_count, 0);
 }
+
+#[tokio::test]
+async fn former_org_admin_sees_snapshot_repository_name_after_rename_and_can_still_unlink() {
+	let github = MockServer::start_async().await;
+	let provider = MockServer::start_async().await;
+	let state = test_state(&github, &provider).await;
+	let bob = user_context(&state, Some(2), Some(SITE_ORIGIN));
+
+	// Bob is temporarily an active org admin of acme and links his personal key to acme/core.
+	let bob_admin = github
+		.mock_async(|when, then| {
+			when.method(GET)
+				.path("/user/memberships/orgs/acme")
+				.header("authorization", "Bearer bob-gh-token");
+			then.status(200).json_body(serde_json::json!({
+				"state": "active",
+				"role": "admin",
+				"organization": { "id": 5001, "login": "acme" }
+			}));
+		})
+		.await;
+	let bob_key = bob
+		.with(|| {
+			ScopedFuture::new(create_user_model_key(
+				"Bob personal".to_owned(),
+				"openrouter".to_owned(),
+				String::new(),
+				"deepseek/deepseek-v4.1-flash".to_owned(),
+				"sk-bob-rename-snapshot-key-9999".to_owned(),
+			))
+		})
+		.await
+		.unwrap();
+	bob.with(|| ScopedFuture::new(set_repository_model_link(301, bob_key.id.to_string())))
+		.await
+		.unwrap();
+	bob_admin.delete_async().await;
+
+	// The private org repository is renamed and Bob loses org membership (404).
+	sqlx::query(
+		"UPDATE repositories SET github_full_name = 'acme/secret-project-x' WHERE id = 301",
+	)
+	.execute(&state.db)
+	.await
+	.unwrap();
+	let bob_revoked = github
+		.mock_async(|when, then| {
+			when.method(GET)
+				.path("/user/memberships/orgs/acme")
+				.header("authorization", "Bearer bob-gh-token");
+			then.status(404);
+		})
+		.await;
+
+	// Account cleanup view shows the snapshot name from link-creation time,
+	// never disclosing the later private-repo rename, and makes 0 GitHub calls.
+	let links = bob
+		.with(|| ScopedFuture::new(list_user_model_key_links()))
+		.await
+		.unwrap();
+	assert_eq!(links.len(), 1);
+	assert_eq!(links[0].repository_id, 301);
+	assert_eq!(links[0].repository_full_name, "acme/core");
+	bob_revoked.assert_calls_async(0).await;
+
+	// Bob can still unlink his key by key ownership alone.
+	bob.with(|| ScopedFuture::new(remove_user_model_key_link(301)))
+		.await
+		.unwrap();
+	assert!(
+		bob.with(|| ScopedFuture::new(list_user_model_key_links()))
+			.await
+			.unwrap()
+			.is_empty()
+	);
+}
