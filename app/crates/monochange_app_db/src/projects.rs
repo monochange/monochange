@@ -79,7 +79,9 @@ fn now() -> String {
 /// Inserts or refreshes an organisation and links the installation to it.
 ///
 /// Called whenever the provider tells monochange about an installation's
-/// account, so logins and avatars follow renames.
+/// account, so logins and avatars follow renames. When linking a GitHub
+/// installation whose `github_account_id` is still `NULL`, this also fills it
+/// from `account.external_id` without overwriting an existing value.
 pub async fn link_installation_organization(
 	executor: &mut sqlx::SqliteConnection,
 	installation_id: i32,
@@ -103,11 +105,29 @@ pub async fn link_installation_organization(
 	.bind(now())
 	.fetch_one(&mut *executor)
 	.await?;
-	sqlx::query("UPDATE installations SET organization_id = $2 WHERE id = $1")
-		.bind(installation_id)
-		.bind(organization_id)
-		.execute(&mut *executor)
-		.await?;
+	let github_account_id =
+		(account.provider == GITHUB && account.external_id > 0).then_some(account.external_id);
+	let stored_account_id: Option<i64> = sqlx::query_scalar::<_, Option<i64>>(
+		"UPDATE installations
+		 SET organization_id = $2,
+		     github_account_id = COALESCE(github_account_id, $3)
+		 WHERE id = $1
+		 RETURNING github_account_id",
+	)
+	.bind(installation_id)
+	.bind(organization_id)
+	.bind(github_account_id)
+	.fetch_optional(&mut *executor)
+	.await?
+	.flatten();
+	if let (Some(expected), Some(stored)) = (github_account_id, stored_account_id)
+		&& stored != expected
+	{
+		tracing::warn!(
+			installation_id,
+			"installation github_account_id differs from linked account identity; keeping stored value"
+		);
+	}
 	Ok(organization_id)
 }
 

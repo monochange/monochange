@@ -69,6 +69,7 @@ pub async fn run_migrations(pool: &DbPool) -> Result<(), DbError> {
 		create_repository_merged_prs,
 		create_model_keys,
 		add_installation_github_account_id,
+		backfill_installation_github_account_id,
 	];
 
 	welds::migrations::up(&client, migrations)
@@ -189,6 +190,17 @@ fn add_installation_github_account_id(
 	))
 }
 
+// The welds migration callback requires this Result signature.
+#[allow(clippy::unnecessary_wraps)]
+fn backfill_installation_github_account_id(
+	_state: &welds::migrations::TableState,
+) -> Result<welds::migrations::MigrationStep, welds::WeldsError> {
+	Ok(welds::migrations::MigrationStep::new(
+		"011_backfill_installation_github_account_id",
+		BackfillInstallationGitHubAccountId,
+	))
+}
+
 pub(crate) struct CreateUsersTable;
 pub(crate) struct CreateReleaseAutomationTables;
 pub(crate) struct AddGitHubUserTokenRefresh;
@@ -199,6 +211,7 @@ pub(crate) struct CreateClientSessions;
 pub(crate) struct CreateRepositoryMergedPrs;
 pub(crate) struct CreateModelKeys;
 pub(crate) struct AddInstallationGitHubAccountId;
+pub(crate) struct BackfillInstallationGitHubAccountId;
 
 fn sql_statements(sql: &str) -> Vec<String> {
 	sql.split(';')
@@ -671,5 +684,37 @@ impl welds::migrations::MigrationWriter for AddInstallationGitHubAccountId {
 
 	fn down_sql(&self, _syntax: welds::Syntax) -> Vec<String> {
 		sql_statements("ALTER TABLE installations DROP COLUMN github_account_id;")
+	}
+}
+
+/// Backfill `installations.github_account_id` for existing GitHub installations
+/// already linked to an organisation row.
+///
+/// Fills `NULL` values only from `organizations.github_id` without overwriting
+/// existing values or touching unlinked installations (which stay `NULL` until
+/// a webhook delivery or dashboard visit links them).
+impl welds::migrations::MigrationWriter for BackfillInstallationGitHubAccountId {
+	fn up_sql(&self, _syntax: welds::Syntax) -> Vec<String> {
+		sql_statements(
+			r"
+            UPDATE installations
+            SET github_account_id = (
+                SELECT o.github_id
+                FROM organizations o
+                WHERE o.id = installations.organization_id
+                  AND o.provider = 'github'
+            )
+            WHERE github_account_id IS NULL
+              AND organization_id IS NOT NULL
+              AND provider = 'github';
+        ",
+		)
+	}
+
+	// Data backfill cannot safely distinguish backfilled values from values
+	// written by webhooks or resyncs, so rolling back is a no-op; reverting
+	// migration 010 drops the column itself.
+	fn down_sql(&self, _syntax: welds::Syntax) -> Vec<String> {
+		sql_statements("SELECT 1;")
 	}
 }

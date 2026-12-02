@@ -666,6 +666,57 @@ async fn unlinked_installations_are_linked_through_the_github_app() {
 		.await
 		.unwrap();
 	lookup.assert_calls_async(1).await;
+
+	// Resync also backfills NULL github_account_id from the GitHub installation account.
+	let filled_account_id: Option<i64> = sqlx::query_scalar(
+		"SELECT github_account_id FROM installations WHERE github_installation_id = 1002",
+	)
+	.fetch_one(&state.db)
+	.await
+	.unwrap();
+	assert_eq!(filled_account_id, Some(202));
+}
+
+#[tokio::test]
+async fn legacy_resync_preserves_existing_github_account_id_when_account_differs() {
+	let server = MockServer::start_async().await;
+	let lookup = server
+		.mock_async(|when, then| {
+			when.method(GET).path("/app/installations/1002");
+			then.json_body(serde_json::json!({
+				"account": {"id": 202, "login": "bob", "type": "User", "avatar_url": "https://avatars/bob.png"}
+			}));
+		})
+		.await;
+	let mut configured = (*state(&server).await).clone();
+	// Seed a differing stored github_account_id on the still-unlinked installation.
+	sqlx::query(
+		"UPDATE installations SET github_account_id = 9999 WHERE github_installation_id = 1002",
+	)
+	.execute(&configured.db)
+	.await
+	.unwrap();
+	configured.github_app = Some(test_app(&server));
+	let state = Arc::new(configured);
+	let (bob, _) = context(&state, Some(2));
+	let organizations = bob
+		.with(|| ScopedFuture::new(list_organizations()))
+		.await
+		.unwrap();
+	assert!(organizations[0].supports_projects);
+	lookup.assert_calls_async(1).await;
+
+	let stored_account_id: Option<i64> = sqlx::query_scalar(
+		"SELECT github_account_id FROM installations WHERE github_installation_id = 1002",
+	)
+	.fetch_one(&state.db)
+	.await
+	.unwrap();
+	assert_eq!(
+		stored_account_id,
+		Some(9999),
+		"resync must never overwrite an existing github_account_id"
+	);
 }
 
 #[tokio::test]

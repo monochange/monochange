@@ -228,3 +228,137 @@ async fn database_failures_are_not_mistaken_for_slug_clashes() {
 		Err(ProjectStoreError::Database(_))
 	));
 }
+
+#[derive(Default)]
+struct CapturedEvent {
+	level: String,
+	fields: Vec<(String, String)>,
+}
+
+struct WarnCapture {
+	events: std::sync::Arc<std::sync::Mutex<Vec<CapturedEvent>>>,
+}
+
+struct FieldRecorder<'a>(&'a mut Vec<(String, String)>);
+
+impl tracing::field::Visit for FieldRecorder<'_> {
+	fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+		self.0.push((field.name().to_owned(), format!("{value:?}")));
+	}
+}
+
+impl tracing::Subscriber for WarnCapture {
+	fn enabled(&self, metadata: &tracing::Metadata<'_>) -> bool {
+		*metadata.level() <= tracing::Level::WARN
+	}
+
+	fn new_span(&self, _span: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+		tracing::span::Id::from_u64(1)
+	}
+
+	fn record(&self, _span: &tracing::span::Id, _values: &tracing::span::Record<'_>) {}
+
+	fn record_follows_from(&self, _span: &tracing::span::Id, _follows: &tracing::span::Id) {}
+
+	fn event(&self, event: &tracing::Event<'_>) {
+		let mut fields = Vec::new();
+		event.record(&mut FieldRecorder(&mut fields));
+		self.events.lock().unwrap().push(CapturedEvent {
+			level: event.metadata().level().as_str().to_owned(),
+			fields,
+		});
+	}
+
+	fn enter(&self, _span: &tracing::span::Id) {}
+
+	fn exit(&self, _span: &tracing::span::Id) {}
+}
+
+#[tokio::test]
+async fn link_installation_organization_fills_null_github_account_id_and_preserves_existing() {
+	use tracing::instrument::WithSubscriber;
+
+	let pool = pool().await;
+
+	// Installation 1 starts with NULL github_account_id; linking fills it.
+	let initial: Option<i64> =
+		sqlx::query_scalar("SELECT github_account_id FROM installations WHERE id = 1")
+			.fetch_one(&pool)
+			.await
+			.unwrap();
+	assert_eq!(initial, None);
+
+	let events = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+	let subscriber = WarnCapture {
+		events: std::sync::Arc::clone(&events),
+	};
+	let org_id = link(&pool, 1, &acme("acme", None))
+		.with_subscriber(subscriber)
+		.await;
+	let filled: (Option<i32>, Option<i64>) =
+		sqlx::query_as("SELECT organization_id, github_account_id FROM installations WHERE id = 1")
+			.fetch_one(&pool)
+			.await
+			.unwrap();
+	assert_eq!(filled, (Some(org_id), Some(5001)));
+	assert!(
+		events.lock().unwrap().is_empty(),
+		"filling a NULL github_account_id should not emit a warning"
+	);
+
+	// Re-linking with the same account id keeps the value without warning.
+	let subscriber = WarnCapture {
+		events: std::sync::Arc::clone(&events),
+	};
+	link(&pool, 1, &acme("acme-renamed", None))
+		.with_subscriber(subscriber)
+		.await;
+	let unchanged: Option<i64> =
+		sqlx::query_scalar("SELECT github_account_id FROM installations WHERE id = 1")
+			.fetch_one(&pool)
+			.await
+			.unwrap();
+	assert_eq!(unchanged, Some(5001));
+	assert!(events.lock().unwrap().is_empty());
+
+	// Installation 2 already has a stored github_account_id that differs from account.external_id.
+	sqlx::query("UPDATE installations SET github_account_id = 7777 WHERE id = 2")
+		.execute(&pool)
+		.await
+		.unwrap();
+
+	let subscriber = WarnCapture {
+		events: std::sync::Arc::clone(&events),
+	};
+	let mut different_account = acme("secret-login-must-not-appear", None);
+	different_account.external_id = 8888;
+	let org_two_id = link(&pool, 2, &different_account)
+		.with_subscriber(subscriber)
+		.await;
+	let preserved: (Option<i32>, Option<i64>) =
+		sqlx::query_as("SELECT organization_id, github_account_id FROM installations WHERE id = 2")
+			.fetch_one(&pool)
+			.await
+			.unwrap();
+	assert_eq!(preserved, (Some(org_two_id), Some(7777)));
+
+	let captured = events.lock().unwrap();
+	assert_eq!(captured.len(), 1, "mismatch must emit exactly one warning");
+	assert_eq!(captured[0].level, "WARN");
+	assert!(
+		captured[0]
+			.fields
+			.iter()
+			.any(|(name, value)| name == "installation_id" && value == "2"),
+		"warning must include installation_id=2: {:?}",
+		captured[0].fields
+	);
+	assert!(
+		captured[0]
+			.fields
+			.iter()
+			.all(|(_, value)| !value.contains("secret-login-must-not-appear")),
+		"warning must not log account logins: {:?}",
+		captured[0].fields
+	);
+}

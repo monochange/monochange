@@ -1260,3 +1260,245 @@ async fn provider_errors_and_unparseable_200_never_leak_key_or_marker_to_body_he
 		assert!(!logs.contains(needle), "leaked {needle} in logs: {logs}");
 	}
 }
+
+#[tokio::test]
+async fn legacy_null_installation_accepts_matching_owner_after_resync_and_rejects_mismatch() {
+	let jwks = MockServer::start_async().await;
+	let provider = MockServer::start_async().await;
+	let state = test_state(&jwks, &provider).await;
+
+	let key = create_user_key(
+		&state.db,
+		1,
+		&NewModelKey {
+			label: "Alice personal",
+			provider: "openrouter",
+			base_url: None,
+			model: "deepseek/deepseek-v4.1-flash",
+			sealed_api_key: &state
+				.token_vault
+				.seal_with_purpose("sk-alice-resync-backfill-1111", VaultPurpose::ModelKey),
+			key_hint: "1111",
+		},
+	)
+	.await
+	.unwrap();
+	set_repository_link(&state.db, 100, 1, Some(key.id))
+		.await
+		.unwrap();
+
+	// Simulate an unlinked pre-#927 installation with NULL github_account_id.
+	sqlx::query(
+		"UPDATE installations SET github_account_id = NULL, organization_id = NULL WHERE id = 1",
+	)
+	.execute(&state.db)
+	.await
+	.unwrap();
+
+	let provider_mock = provider
+		.mock_async(|when, then| {
+			when.method(POST).path("/openrouter/chat/completions");
+			then.status(200).json_body(json!({
+				"choices": [{"message": {"content": "{\"lint\":{\"run\":true,\"reason\":\"ok\"}}"}}]
+			}));
+		})
+		.await;
+
+	let body = serde_json::to_vec(&valid_payload()).unwrap();
+	let matching = valid_token_for_owner(90001, 101);
+	let mismatched = valid_token_for_owner(90001, 202);
+
+	// Before resync, NULL github_account_id fails closed with 0 provider calls.
+	let (status, response) = post_decide(&state, Some(&matching), body.clone()).await;
+	assert_eq!(status, StatusCode::FORBIDDEN, "{response}");
+	assert_eq!(response["error"], "repository_not_installed");
+	provider_mock.assert_calls_async(0).await;
+
+	// Resync fills organization_id and github_account_id from the GitHub account identity.
+	let mut connection = state.db.acquire().await.unwrap();
+	monochange_app_db::projects::link_installation_organization(
+		&mut connection,
+		1,
+		&monochange_app_db::projects::AccountIdentity {
+			provider: monochange_app_db::projects::GITHUB.to_owned(),
+			external_id: 101,
+			login: "alice".to_owned(),
+			account_type: "User".to_owned(),
+			avatar_url: None,
+		},
+	)
+	.await
+	.unwrap();
+	drop(connection);
+
+	// Mismatched owner id is still rejected with 0 provider calls.
+	let (status, response) = post_decide(&state, Some(&mismatched), body.clone()).await;
+	assert_eq!(status, StatusCode::FORBIDDEN, "{response}");
+	assert_eq!(response["error"], "repository_not_installed");
+	provider_mock.assert_calls_async(0).await;
+
+	// Matching owner id now succeeds.
+	let (status, response) = post_decide(&state, Some(&matching), body).await;
+	assert_eq!(status, StatusCode::OK, "{response}");
+	provider_mock.assert_calls_async(1).await;
+}
+
+#[tokio::test]
+async fn legacy_linked_installation_accepts_matching_owner_after_migration_011_and_rejects_mismatch()
+ {
+	let jwks = MockServer::start_async().await;
+	let provider = MockServer::start_async().await;
+	let state = test_state(&jwks, &provider).await;
+
+	set_organization_key(
+		&state.db,
+		10,
+		&NewModelKey {
+			label: "Acme org key",
+			provider: "openrouter",
+			base_url: None,
+			model: "deepseek/deepseek-v4.1-flash",
+			sealed_api_key: &state
+				.token_vault
+				.seal_with_purpose("sk-acme-migration-011-9999", VaultPurpose::ModelKey),
+			key_hint: "9999",
+		},
+	)
+	.await
+	.unwrap();
+
+	// Simulate an already-linked installation (organization_id = 10, github_id = 5001)
+	// before migration 011 has run.
+	sqlx::query("UPDATE installations SET github_account_id = NULL WHERE id = 2")
+		.execute(&state.db)
+		.await
+		.unwrap();
+	sqlx::query(
+		"DELETE FROM _welds_migrations WHERE name = '011_backfill_installation_github_account_id'",
+	)
+	.execute(&state.db)
+	.await
+	.unwrap();
+
+	let provider_mock = provider
+		.mock_async(|when, then| {
+			when.method(POST).path("/openrouter/chat/completions");
+			then.status(200).json_body(json!({
+				"choices": [{"message": {"content": "{\"lint\":{\"run\":true,\"reason\":\"ok\"}}"}}]
+			}));
+		})
+		.await;
+
+	let body = serde_json::to_vec(&valid_payload()).unwrap();
+	let matching = valid_token_for_owner(90002, 5001);
+	let mismatched = valid_token_for_owner(90002, 202);
+
+	// Before migration 011, NULL github_account_id fails closed with 0 provider calls.
+	let (status, response) = post_decide(&state, Some(&matching), body.clone()).await;
+	assert_eq!(status, StatusCode::FORBIDDEN, "{response}");
+	assert_eq!(response["error"], "repository_not_installed");
+	provider_mock.assert_calls_async(0).await;
+
+	// Running migrations executes 011 and backfills installation 2 from organization 10.
+	monochange_app_db::run_migrations(&state.db).await.unwrap();
+
+	// Mismatched owner id is still rejected with 0 provider calls.
+	let (status, response) = post_decide(&state, Some(&mismatched), body.clone()).await;
+	assert_eq!(status, StatusCode::FORBIDDEN, "{response}");
+	assert_eq!(response["error"], "repository_not_installed");
+	provider_mock.assert_calls_async(0).await;
+
+	// Matching owner id now succeeds.
+	let (status, response) = post_decide(&state, Some(&matching), body).await;
+	assert_eq!(status, StatusCode::OK, "{response}");
+	provider_mock.assert_calls_async(1).await;
+}
+
+#[tokio::test]
+async fn migration_011_stale_organization_link_still_rejects_mismatched_oidc_owner() {
+	let jwks = MockServer::start_async().await;
+	let provider = MockServer::start_async().await;
+	let state = test_state(&jwks, &provider).await;
+
+	// Create an organization row with github_id = 6001 and a legacy installation
+	// whose organization_id points at it while github_account_id is NULL.
+	sqlx::query(
+		"INSERT INTO organizations (id, provider, github_id, github_login, account_type)
+		 VALUES (20, 'github', 6001, 'other-org', 'Organization')",
+	)
+	.execute(&state.db)
+	.await
+	.unwrap();
+	sqlx::query(
+		"INSERT INTO installations (
+			id, user_id, github_installation_id, github_account_id, github_account_login,
+			github_account_type, organization_id
+		 ) VALUES (3, 1, 1003, NULL, 'acme', 'Organization', 20)",
+	)
+	.execute(&state.db)
+	.await
+	.unwrap();
+	sqlx::query(
+		"INSERT INTO repositories (id, installation_id, github_repo_id, github_full_name)
+		 VALUES (300, 3, 90003, 'acme/stale-link')",
+	)
+	.execute(&state.db)
+	.await
+	.unwrap();
+	set_organization_key(
+		&state.db,
+		20,
+		&NewModelKey {
+			label: "Other org key",
+			provider: "openrouter",
+			base_url: None,
+			model: "deepseek/deepseek-v4.1-flash",
+			sealed_api_key: &state
+				.token_vault
+				.seal_with_purpose("sk-other-org-stale-link-6001", VaultPurpose::ModelKey),
+			key_hint: "6001",
+		},
+	)
+	.await
+	.unwrap();
+
+	sqlx::query(
+		"DELETE FROM _welds_migrations WHERE name = '011_backfill_installation_github_account_id'",
+	)
+	.execute(&state.db)
+	.await
+	.unwrap();
+	monochange_app_db::run_migrations(&state.db).await.unwrap();
+
+	let backfilled_id: Option<i64> =
+		sqlx::query_scalar("SELECT github_account_id FROM installations WHERE id = 3")
+			.fetch_one(&state.db)
+			.await
+			.unwrap();
+	assert_eq!(backfilled_id, Some(6001));
+
+	let provider_mock = provider
+		.mock_async(|when, then| {
+			when.method(POST).path("/openrouter/chat/completions");
+			then.status(200).json_body(json!({
+				"choices": [{"message": {"content": "{\"lint\":{\"run\":true,\"reason\":\"ok\"}}"}}]
+			}));
+		})
+		.await;
+
+	let body = serde_json::to_vec(&valid_payload()).unwrap();
+
+	// CI request presenting OIDC repository_owner_id = 5001 (differs from the
+	// linked organization's github_id = 6001) must fail closed with 403 and 0 provider calls.
+	let mismatched = valid_token_for_owner(90003, 5001);
+	let (status, response) = post_decide(&state, Some(&mismatched), body.clone()).await;
+	assert_eq!(status, StatusCode::FORBIDDEN, "{response}");
+	assert_eq!(response["error"], "repository_not_installed");
+	provider_mock.assert_calls_async(0).await;
+
+	// Only the owner id matching the backfilled github_account_id (6001) is accepted.
+	let matching = valid_token_for_owner(90003, 6001);
+	let (status, response) = post_decide(&state, Some(&matching), body).await;
+	assert_eq!(status, StatusCode::OK, "{response}");
+	provider_mock.assert_calls_async(1).await;
+}
