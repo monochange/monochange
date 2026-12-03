@@ -34,8 +34,7 @@ pub fn Footer(#[prop(optional)] website_version: Option<&'static str>) -> impl I
 				<div>
 					<a href="/" target=move || target("/") class="inline-flex items-center gap-3 text-2xl font-bold tracking-[-0.035em] no-underline" aria-label="monochange home">
 						<img src="/branding/mark.svg" width="36" height="36" alt="" class="shrink-0" />
-						<img src="/branding/wordmark.svg" width="154" height="29" alt="" class="h-auto w-[154px] dark:hidden" />
-						<img src="/branding/wordmark-dark.svg" width="154" height="29" alt="" class="hidden h-auto w-[154px] dark:block" />
+						<span class="brand-wordmark w-[154px]" aria-hidden="true" />
 					</a>
 					<p class="mt-2.5 text-[0.95rem] text-mute">"Release planning for monorepos."</p>
 				</div>

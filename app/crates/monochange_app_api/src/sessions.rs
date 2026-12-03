@@ -219,7 +219,15 @@ pub async fn principal_middleware(
 	mut request: Request,
 	next: Next,
 ) -> Response {
-	let headers = request.headers().clone();
+	let headers_ref = request.headers();
+	if !headers_ref.contains_key(axum::http::header::AUTHORIZATION)
+		&& !headers_ref.contains_key(axum::http::header::COOKIE)
+	{
+		request.extensions_mut().insert(Principal::Anonymous);
+		return next.run(request).await;
+	}
+
+	let headers = headers_ref.clone();
 	let cookies = CookieJar::from_headers(&headers);
 
 	match resolve_parts(&state, &headers, &cookies).await {

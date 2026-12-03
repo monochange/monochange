@@ -505,7 +505,7 @@ fn versioned_file_validation_cache_matches_workspace_files_once() {
 		"packages/**/*.md"
 	);
 
-	let workspace_files = crate::collect_workspace_files(root)
+	let workspace_files = crate::collect_workspace_files_in(root, root)
 		.unwrap_or_else(|error| panic!("collect workspace files: {error}"));
 	assert!(
 		workspace_files

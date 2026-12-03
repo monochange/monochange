@@ -5,8 +5,6 @@
 use std::process::ExitCode;
 
 #[coverage(off)]
-#[allow(clippy::disallowed_methods)]
-#[tokio::main(flavor = "current_thread")]
-async fn main() -> ExitCode {
-	monochange::run_cli_binary_from_env("monochange").await
+fn main() -> ExitCode {
+	monochange::run_cli_binary_from_env_sync("monochange")
 }

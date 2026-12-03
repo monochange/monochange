@@ -79,16 +79,52 @@ impl SemanticAnalyzer for CargoSemanticAnalyzer {
 		let mut warnings = Vec::new();
 		let mut semantic_changes = Vec::new();
 
-		let (before_symbols, mut before_warnings) = snapshot_public_symbols(
-			context.before_snapshot,
-			context.changed_files,
-			context.detection_level,
-		);
-		let (after_symbols, mut after_warnings) = snapshot_public_symbols(
-			context.after_snapshot,
-			context.changed_files,
-			context.detection_level,
-		);
+		let (before_symbols, mut before_warnings, after_symbols, mut after_warnings) =
+			if let (Some(before_snap), Some(after_snap)) =
+				(context.before_snapshot, context.after_snapshot)
+			{
+				let before_by_path: std::collections::HashMap<&Path, &str> = before_snap
+					.files
+					.iter()
+					.filter(|file| is_rust_source_file(file))
+					.map(|file| (file.path.as_path(), file.contents.as_str()))
+					.collect();
+				let unchanged_paths: std::collections::HashSet<&Path> = after_snap
+					.files
+					.iter()
+					.filter(|file| {
+						is_rust_source_file(file)
+							&& before_by_path.get(file.path.as_path())
+								== Some(&file.contents.as_str())
+					})
+					.map(|file| file.path.as_path())
+					.collect();
+				let (before_sym, before_warn) = snapshot_public_symbols_skipping(
+					Some(before_snap),
+					context.changed_files,
+					context.detection_level,
+					&unchanged_paths,
+				);
+				let (after_sym, after_warn) = snapshot_public_symbols_skipping(
+					Some(after_snap),
+					context.changed_files,
+					context.detection_level,
+					&unchanged_paths,
+				);
+				(before_sym, before_warn, after_sym, after_warn)
+			} else {
+				let (before_sym, before_warn) = snapshot_public_symbols(
+					context.before_snapshot,
+					context.changed_files,
+					context.detection_level,
+				);
+				let (after_sym, after_warn) = snapshot_public_symbols(
+					context.after_snapshot,
+					context.changed_files,
+					context.detection_level,
+				);
+				(before_sym, before_warn, after_sym, after_warn)
+			};
 		warnings.append(&mut before_warnings);
 		warnings.append(&mut after_warnings);
 
@@ -292,14 +328,24 @@ impl SliceInitializer {
 fn snapshot_public_symbols(
 	snapshot: Option<&PackageSnapshot>,
 	changed_files: &[AnalyzedFileChange],
+	detection_level: DetectionLevel,
+) -> (BTreeMap<(String, String), PublicSymbol>, Vec<String>) {
+	let empty = std::collections::HashSet::new();
+	snapshot_public_symbols_skipping(snapshot, changed_files, detection_level, &empty)
+}
+
+fn snapshot_public_symbols_skipping(
+	snapshot: Option<&PackageSnapshot>,
+	changed_files: &[AnalyzedFileChange],
 	_detection_level: DetectionLevel,
+	skip_paths: &std::collections::HashSet<&Path>,
 ) -> (BTreeMap<(String, String), PublicSymbol>, Vec<String>) {
 	let mut warnings = Vec::new();
 	let mut symbols = BTreeMap::new();
 
 	if let Some(snapshot) = snapshot {
 		for file in &snapshot.files {
-			if !is_rust_source_file(file) {
+			if !is_rust_source_file(file) || skip_paths.contains(file.path.as_path()) {
 				continue;
 			}
 

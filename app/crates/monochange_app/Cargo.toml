@@ -19,26 +19,33 @@ required-features = ["ssr"]
 [dependencies]
 monochange_projects = { path = "../monochange_projects" }
 # Leptos (available on both native and WASM)
-chrono = { workspace = true }
 leptos = { workspace = true, features = ["nightly"] }
 leptos_meta = { workspace = true }
 leptos_router = { workspace = true }
 # leptoskit re-exports the server stack and leptoskit_rpc::api.
 leptoskit = { workspace = true, optional = true, default-features = false }
+monochange_app_feedback = { workspace = true }
+monochange_shared = { workspace = true }
+serde = { workspace = true }
+server_fn = { workspace = true }
+thiserror = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+chrono = { workspace = true }
 leptoskit_rpc = { workspace = true, default-features = false, features = ["client"] }
 monochange_app_feedback = { workspace = true, features = ["schema"] }
 monochange_shared = { workspace = true, features = ["schema", "client"] }
 schemars = { workspace = true }
-serde = { workspace = true }
-server_fn = { workspace = true }
-thiserror = { workspace = true }
 tracing = { workspace = true }
 url = { workspace = true }
-
-[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 leptos_axum = { workspace = true }
 server_fn = { workspace = true, features = ["axum"] }
 axum = { workspace = true }
+bytes = "1"
+flate2 = "1"
+hex = "0.4"
+httpdate = "1"
+sha2 = "0.10"
 tokio = { workspace = true }
 tower = { workspace = true }
 tower-http = { workspace = true }
@@ -114,8 +121,14 @@ ssr = [
 	"leptoskit/rpc-ssr",
 	"leptoskit_rpc/ssr",
 ]
-# Browser: hydrate + leptoskit_rpc web client.
-hydrate = ["monochange_projects/hydrate", "leptos/hydrate", "leptos/lazy", "leptoskit_rpc/web"]
+# Browser: hydrate + lazy route splitting.
+hydrate = ["monochange_projects/hydrate", "leptos/hydrate", "leptos/lazy"]
+
+[build-dependencies]
+ammonia = { workspace = true }
+pulldown-cmark = { workspace = true }
+syntect = { version = "5.3", default-features = false, features = ["default-fancy"] }
+url = { workspace = true }
 
 [dev-dependencies]
 base64 = "0.22"

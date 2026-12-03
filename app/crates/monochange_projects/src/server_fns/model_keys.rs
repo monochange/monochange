@@ -16,7 +16,6 @@ use std::sync::Arc;
 
 use leptos::prelude::*;
 use leptos::server;
-use leptoskit_rpc::api;
 pub use monochange_shared::DashboardModelConfig;
 pub use monochange_shared::ModelKeySummary;
 pub use monochange_shared::ModelKeyTestResult;
@@ -369,7 +368,10 @@ async fn require_repository_link_scope(
 }
 
 /// List all personal AI model keys owned by the signed-in browser user.
-#[api(crate = "leptoskit_rpc", tag = "model_keys")]
+#[cfg_attr(
+	not(target_arch = "wasm32"),
+	leptoskit_rpc::api(crate = "leptoskit_rpc", tag = "model_keys")
+)]
 #[server(endpoint = "list_user_model_keys")]
 pub async fn list_user_model_keys() -> Result<Vec<ModelKeySummary>, server_fn::ServerFnError> {
 	let user = require_browser().await?;
@@ -381,7 +383,10 @@ pub async fn list_user_model_keys() -> Result<Vec<ModelKeySummary>, server_fn::S
 }
 
 /// Create a new personal AI model key for the signed-in browser user.
-#[api(crate = "leptoskit_rpc", tag = "model_keys")]
+#[cfg_attr(
+	not(target_arch = "wasm32"),
+	leptoskit_rpc::api(crate = "leptoskit_rpc", tag = "model_keys")
+)]
 #[server(endpoint = "create_user_model_key")]
 pub async fn create_user_model_key(
 	label: String,
@@ -420,7 +425,10 @@ pub async fn create_user_model_key(
 }
 
 /// Delete one personal AI model key owned by the signed-in browser user.
-#[api(crate = "leptoskit_rpc", tag = "model_keys")]
+#[cfg_attr(
+	not(target_arch = "wasm32"),
+	leptoskit_rpc::api(crate = "leptoskit_rpc", tag = "model_keys")
+)]
 #[server(endpoint = "delete_user_model_key")]
 pub async fn delete_user_model_key(key_id: i32) -> Result<(), server_fn::ServerFnError> {
 	let user = require_browser().await?;
@@ -438,7 +446,10 @@ pub async fn delete_user_model_key(key_id: i32) -> Result<(), server_fn::ServerF
 }
 
 /// Test a personal or organization AI model key through the server proxy.
-#[api(crate = "leptoskit_rpc", tag = "model_keys")]
+#[cfg_attr(
+	not(target_arch = "wasm32"),
+	leptoskit_rpc::api(crate = "leptoskit_rpc", tag = "model_keys")
+)]
 #[server(endpoint = "test_model_key")]
 pub async fn test_model_key(key_id: i32) -> Result<ModelKeyTestResult, server_fn::ServerFnError> {
 	let user = require_browser().await?;
@@ -484,7 +495,10 @@ pub async fn test_model_key(key_id: i32) -> Result<ModelKeyTestResult, server_fn
 }
 
 /// Load the user's personal keys and per-repository link status for the dashboard.
-#[api(crate = "leptoskit_rpc", tag = "model_keys")]
+#[cfg_attr(
+	not(target_arch = "wasm32"),
+	leptoskit_rpc::api(crate = "leptoskit_rpc", tag = "model_keys")
+)]
 #[server(endpoint = "list_dashboard_model_config")]
 pub async fn list_dashboard_model_config() -> Result<DashboardModelConfig, server_fn::ServerFnError>
 {
@@ -568,7 +582,10 @@ pub async fn list_dashboard_model_config() -> Result<DashboardModelConfig, serve
 /// own link, while removing any other link requires verified repository
 /// authority (verified `User` installer or verified active `Organization`
 /// admin).
-#[api(crate = "leptoskit_rpc", tag = "model_keys")]
+#[cfg_attr(
+	not(target_arch = "wasm32"),
+	leptoskit_rpc::api(crate = "leptoskit_rpc", tag = "model_keys")
+)]
 #[server(endpoint = "set_repository_model_link")]
 pub async fn set_repository_model_link(
 	repository_id: i32,
@@ -678,7 +695,10 @@ async fn resolve_owned_personal_key_id(
 /// List every repository link currently pointing to any of the signed-in
 /// user's personal AI model keys, including repositories the user can no longer
 /// view on the dashboard (lost organization access or suspended installation).
-#[api(crate = "leptoskit_rpc", tag = "model_keys")]
+#[cfg_attr(
+	not(target_arch = "wasm32"),
+	leptoskit_rpc::api(crate = "leptoskit_rpc", tag = "model_keys")
+)]
 #[server(endpoint = "list_user_model_key_links")]
 pub async fn list_user_model_key_links() -> Result<Vec<UserModelKeyLink>, server_fn::ServerFnError>
 {
@@ -705,7 +725,10 @@ pub async fn list_user_model_key_links() -> Result<Vec<UserModelKeyLink>, server
 /// Remove a repository link pointing to one of the signed-in user's personal
 /// AI model keys. Authorized solely by key ownership (no repository,
 /// installation, or organization check).
-#[api(crate = "leptoskit_rpc", tag = "model_keys")]
+#[cfg_attr(
+	not(target_arch = "wasm32"),
+	leptoskit_rpc::api(crate = "leptoskit_rpc", tag = "model_keys")
+)]
 #[server(endpoint = "remove_user_model_key_link")]
 pub async fn remove_user_model_key_link(
 	repository_id: i32,
@@ -727,7 +750,10 @@ pub async fn remove_user_model_key_link(
 }
 
 /// Read the active AI model key metadata for a GitHub organization.
-#[api(crate = "leptoskit_rpc", tag = "model_keys")]
+#[cfg_attr(
+	not(target_arch = "wasm32"),
+	leptoskit_rpc::api(crate = "leptoskit_rpc", tag = "model_keys")
+)]
 #[server(endpoint = "get_organization_model_key")]
 pub async fn get_organization_model_key(
 	organization: String,
@@ -744,7 +770,10 @@ pub async fn get_organization_model_key(
 }
 
 /// Set or replace the single active AI model key for a GitHub organization.
-#[api(crate = "leptoskit_rpc", tag = "model_keys")]
+#[cfg_attr(
+	not(target_arch = "wasm32"),
+	leptoskit_rpc::api(crate = "leptoskit_rpc", tag = "model_keys")
+)]
 #[server(endpoint = "set_organization_model_key")]
 pub async fn set_organization_model_key(
 	organization: String,
@@ -785,7 +814,10 @@ pub async fn set_organization_model_key(
 }
 
 /// Remove the active AI model key for a GitHub organization.
-#[api(crate = "leptoskit_rpc", tag = "model_keys")]
+#[cfg_attr(
+	not(target_arch = "wasm32"),
+	leptoskit_rpc::api(crate = "leptoskit_rpc", tag = "model_keys")
+)]
 #[server(endpoint = "delete_organization_model_key")]
 pub async fn delete_organization_model_key(
 	organization: String,

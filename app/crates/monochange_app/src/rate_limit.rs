@@ -304,16 +304,19 @@ impl RateLimit {
 
 	fn surface(&self, path: &str) -> Option<Surface> {
 		// The SSR fallback parses this absolute URL before matching its routes.
-		// Use the same normalization so dot-segment aliases cannot skip the bucket.
-		let rendered_url = format!("http://leptos.dev{path}");
-		let oauth_page = leptos_router::location::RequestUrl::new(&rendered_url)
-			.parse()
-			.is_ok_and(|url| {
-				matches!(
-					url.path().trim_end_matches('/'),
-					"/login" | "/auth/callback"
-				)
-			});
+		// Only allocate and normalize when the path contains a segment that could
+		// resolve to `/login` or `/auth/callback`.
+		let oauth_page = (path.contains("login") || path.contains("auth")) && {
+			let rendered_url = format!("http://leptos.dev{path}");
+			leptos_router::location::RequestUrl::new(&rendered_url)
+				.parse()
+				.is_ok_and(|url| {
+					matches!(
+						url.path().trim_end_matches('/'),
+						"/login" | "/auth/callback"
+					)
+				})
+		};
 
 		if oauth_page {
 			Some(Surface::OAuth)

@@ -231,6 +231,9 @@ pub struct AppState {
 	/// Optional endpoint overrides used only by tests to route preset providers
 	/// to a local mock server.
 	pub model_proxy_overrides: model_proxy::ModelProxyOverrides,
+	/// Cached allowed web origins per project id for embedded feedback CORS,
+	/// invalidated whenever a project's feedback document is saved.
+	pub feedback_origin_cache: Arc<std::sync::RwLock<std::collections::HashMap<i32, Vec<String>>>>,
 }
 
 /// Parse a comma- or whitespace-separated allowlist, falling back to `default`
@@ -335,6 +338,9 @@ impl AppState {
 			),
 			ci_decide_rate_limiter: ci_decide::CiDecideRateLimiter::default(),
 			model_proxy_overrides: model_proxy::ModelProxyOverrides::default(),
+			feedback_origin_cache: Arc::new(std::sync::RwLock::new(
+				std::collections::HashMap::new(),
+			)),
 		})
 	}
 }

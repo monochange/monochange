@@ -36,6 +36,7 @@ use monochange_core::ReleasePlan;
 use monochange_core::ShellConfig;
 use monochange_core::SourceConfiguration;
 use monochange_core::VersionStrategy;
+use monochange_core::WorkspaceDiscoveryScan;
 use monochange_core::normalize_path;
 use monochange_core::relative_to_root;
 use monochange_github::GitHubTrustContext;
@@ -45,7 +46,6 @@ use monochange_publish::render_command;
 use semver::Version;
 use serde_json::Value;
 use serde_yaml_ng::Value as YamlValue;
-use walkdir::DirEntry;
 use walkdir::WalkDir;
 
 pub const PACKAGE_JSON_FILE: &str = "package.json";
@@ -993,6 +993,18 @@ impl EcosystemAdapter for NpmAdapter {
 		discover_npm_packages(root)
 	}
 
+	fn uses_workspace_scan(&self) -> bool {
+		true
+	}
+
+	fn discover_with_scan(
+		&self,
+		root: &Path,
+		scan: &WorkspaceDiscoveryScan,
+	) -> MonochangeResult<AdapterDiscovery> {
+		discover_npm_packages_from_manifests(root, &scan.npm_package_jsons, &scan.pnpm_workspaces)
+	}
+
 	fn load_configured(
 		&self,
 		root: &Path,
@@ -1021,15 +1033,21 @@ impl EcosystemAdapter for NpmAdapter {
 pub fn discover_npm_packages(root: &Path) -> MonochangeResult<AdapterDiscovery> {
 	// Walk the directory tree once and reuse the results for workspace
 	// discovery (npm + pnpm) and standalone package discovery.
-	let all_package_json = find_all_package_json(root);
+	let (all_package_json, pnpm_workspace_manifests) = find_all_npm_manifests(root);
+	discover_npm_packages_from_manifests(root, &all_package_json, &pnpm_workspace_manifests)
+}
 
-	let npm_workspace_manifests: Vec<PathBuf> = all_package_json
-		.iter()
+fn discover_npm_packages_from_manifests(
+	root: &Path,
+	all_package_json: &[PathBuf],
+	pnpm_workspace_manifests: &[PathBuf],
+) -> MonochangeResult<AdapterDiscovery> {
+	use rayon::prelude::*;
+
+	let npm_workspace_manifests: Vec<&PathBuf> = all_package_json
+		.par_iter()
 		.filter(|path| package_json_declares_workspaces(path).unwrap_or(false))
-		.cloned()
 		.collect();
-
-	let pnpm_workspace_manifests: Vec<PathBuf> = find_pnpm_workspaces(root);
 
 	let mut included_manifests = HashSet::new();
 	let mut packages = Vec::new();
@@ -1037,7 +1055,7 @@ pub fn discover_npm_packages(root: &Path) -> MonochangeResult<AdapterDiscovery> 
 
 	for workspace_manifest in npm_workspace_manifests {
 		let (workspace_packages, workspace_warnings) =
-			discover_package_json_workspace(&workspace_manifest)?;
+			discover_package_json_workspace(workspace_manifest)?;
 		warnings.extend(workspace_warnings);
 
 		for package in workspace_packages {
@@ -1047,8 +1065,7 @@ pub fn discover_npm_packages(root: &Path) -> MonochangeResult<AdapterDiscovery> 
 	}
 
 	for workspace_manifest in pnpm_workspace_manifests {
-		let (workspace_packages, workspace_warnings) =
-			discover_pnpm_workspace(&workspace_manifest)?;
+		let (workspace_packages, workspace_warnings) = discover_pnpm_workspace(workspace_manifest)?;
 		warnings.extend(workspace_warnings);
 
 		for package in workspace_packages {
@@ -1057,19 +1074,18 @@ pub fn discover_npm_packages(root: &Path) -> MonochangeResult<AdapterDiscovery> 
 		}
 	}
 
-	for manifest_path in all_package_json {
-		if included_manifests.contains(&manifest_path) {
-			continue;
-		}
-
-		if let Some(package) = parse_package_json(
-			&manifest_path,
-			manifest_path.parent().unwrap_or(root),
-			detect_npm_manager(manifest_path.parent().unwrap_or(root)),
-		)? {
-			packages.push(package);
-		}
-	}
+	let standalone_manifests: Vec<&PathBuf> = all_package_json
+		.iter()
+		.filter(|manifest_path| !included_manifests.contains(*manifest_path))
+		.collect();
+	let standalone_packages = standalone_manifests
+		.par_iter()
+		.map(|manifest_path| {
+			let dir = manifest_path.parent().unwrap_or(root);
+			parse_package_json(manifest_path, dir, detect_npm_manager(dir))
+		})
+		.collect::<MonochangeResult<Vec<_>>>()?;
+	packages.extend(standalone_packages.into_iter().flatten());
 
 	normalize_package_ids(root, &mut packages);
 	packages.sort_by(|left, right| left.id.cmp(&right.id));
@@ -1418,28 +1434,44 @@ fn expand_member_patterns(
 	manifests
 }
 
-fn find_pnpm_workspaces(root: &Path) -> Vec<PathBuf> {
-	let filter = DiscoveryPathFilter::new(root);
-	WalkDir::new(root)
-		.into_iter()
-		.filter_entry(|entry| filter.should_descend(entry.path()))
-		.filter_map(Result::ok)
-		.filter(|entry| entry.file_name() == PNPM_WORKSPACE_FILE)
-		.map(DirEntry::into_path)
-		.map(|path| normalize_path(&path))
-		.collect()
-}
+fn find_all_npm_manifests(root: &Path) -> (Vec<PathBuf>, Vec<PathBuf>) {
+	let normalized_root = normalize_path(root);
+	let filter = DiscoveryPathFilter::new(&normalized_root);
+	let mut package_jsons = Vec::new();
+	let mut pnpm_workspaces = Vec::new();
 
-fn find_all_package_json(root: &Path) -> Vec<PathBuf> {
-	let filter = DiscoveryPathFilter::new(root);
-	WalkDir::new(root)
+	for entry in WalkDir::new(&normalized_root)
 		.into_iter()
-		.filter_entry(|entry| filter.should_descend(entry.path()))
+		.filter_entry(|entry| {
+			entry.depth() == 0
+				|| !entry.file_type().is_dir()
+				|| filter.should_descend_child(entry.path())
+		})
 		.filter_map(Result::ok)
-		.filter(|entry| entry.file_name() == PACKAGE_JSON_FILE)
-		.map(DirEntry::into_path)
-		.map(|path| normalize_path(&path))
-		.collect()
+	{
+		if entry.file_type().is_dir() {
+			continue;
+		}
+		let name = entry.file_name();
+		let is_symlink = entry.file_type().is_symlink();
+		if name == PACKAGE_JSON_FILE && filter.allows_file_in_allowed_dir(entry.path()) {
+			let path = entry.into_path();
+			package_jsons.push(if is_symlink {
+				normalize_path(&path)
+			} else {
+				path
+			});
+		} else if name == PNPM_WORKSPACE_FILE && filter.allows_file_in_allowed_dir(entry.path()) {
+			let path = entry.into_path();
+			pnpm_workspaces.push(if is_symlink {
+				normalize_path(&path)
+			} else {
+				path
+			});
+		}
+	}
+
+	(package_jsons, pnpm_workspaces)
 }
 
 pub fn write_npm_placeholder_manifest(

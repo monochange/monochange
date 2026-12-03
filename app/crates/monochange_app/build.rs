@@ -1,3 +1,476 @@
+//! Pre-renders the embedded Markdown book and its search index at compile time
+//! for SSR builds so server startup avoids deserializing syntect grammars and
+//! parsing 40+ Markdown chapters on every cold boot.
+
+use std::borrow::Cow;
+use std::collections::HashMap;
+use std::fmt::Write as _;
+use std::fs;
+use std::path::Path;
+use std::path::PathBuf;
+
+use pulldown_cmark::CodeBlockKind;
+use pulldown_cmark::Event;
+use pulldown_cmark::HeadingLevel;
+use pulldown_cmark::Options;
+use pulldown_cmark::Parser;
+use pulldown_cmark::Tag;
+use pulldown_cmark::TagEnd;
+use syntect::html::ClassStyle;
+use syntect::html::ClassedHTMLGenerator;
+use syntect::parsing::SyntaxDefinition;
+use syntect::parsing::SyntaxSet;
+use syntect::util::LinesWithEndings;
+
+struct RenderedChapter {
+	html: String,
+	headings: Vec<(u8, String, String)>,
+	sections: Vec<(Option<String>, Option<String>, String)>,
+}
+
+const PRECOMPILED_TYPES: &str = "\
+pub(crate) type PrecompiledHeading = (u8, &'static str, &'static str);
+pub(crate) type PrecompiledChapter = (
+\t&'static str,
+\t&'static str,
+\t&'static str,
+\t&'static str,
+\t&'static str,
+\tu8,
+\t&'static [PrecompiledHeading],
+);
+pub(crate) type PrecompiledSection = (usize, Option<&'static str>, Option<&'static str>, &'static str);
+";
+
 fn main() {
-	println!("cargo:rerun-if-changed=../../../docs/src");
+	let out_dir =
+		PathBuf::from(std::env::var_os("OUT_DIR").unwrap_or_else(|| panic!("OUT_DIR must be set")));
+	let out_file = out_dir.join("compiled_book.rs");
+
+	if std::env::var_os("CARGO_FEATURE_SSR").is_none() {
+		let stub = format!(
+			"{PRECOMPILED_TYPES}\
+pub(crate) const PRECOMPILED_CHAPTERS: &[PrecompiledChapter] = &[];\n\
+pub(crate) const PRECOMPILED_SECTIONS: &[PrecompiledSection] = &[];\n"
+		);
+		if let Err(error) = fs::write(&out_file, stub) {
+			panic!("failed to write empty compiled_book.rs stub: {error}");
+		}
+		return;
+	}
+
+	let manifest_dir = PathBuf::from(
+		std::env::var_os("CARGO_MANIFEST_DIR")
+			.unwrap_or_else(|| panic!("CARGO_MANIFEST_DIR must be set")),
+	);
+	let docs_root = manifest_dir.join("../../../docs/src");
+	let toml_syntax_path = manifest_dir.join("src/syntaxes/toml.sublime-syntax");
+	emit_rerun_directives(&docs_root);
+	println!("cargo:rerun-if-changed={}", toml_syntax_path.display());
+
+	let summary_path = docs_root.join("SUMMARY.md");
+	let summary = fs::read_to_string(&summary_path)
+		.unwrap_or_else(|error| panic!("failed to read {}: {error}", summary_path.display()));
+	let toml_syntax = fs::read_to_string(&toml_syntax_path)
+		.unwrap_or_else(|error| panic!("failed to read {}: {error}", toml_syntax_path.display()));
+
+	let mut section = "Overview".to_owned();
+	let mut list_depth = 0_u8;
+	let mut raw_chapters: Vec<(String, String, String, u8, String)> = Vec::new();
+	let mut events = Parser::new(&summary);
+
+	while let Some(event) = events.next() {
+		match event {
+			Event::Start(Tag::Heading { .. }) => {
+				let title = plain_text(
+					events
+						.by_ref()
+						.take_while(|event| !matches!(event, Event::End(TagEnd::Heading(_)))),
+				);
+				if title != "Summary" {
+					section = title;
+				}
+			}
+			Event::Start(Tag::List(_)) => list_depth = list_depth.saturating_add(1),
+			Event::End(TagEnd::List(_)) => list_depth = list_depth.saturating_sub(1),
+			Event::Start(Tag::Link { dest_url, .. }) => {
+				let title = plain_text(
+					events
+						.by_ref()
+						.take_while(|event| !matches!(event, Event::End(TagEnd::Link))),
+				);
+				let source = dest_url.trim_start_matches("./").to_owned();
+				let chapter_path = docs_root.join(&source);
+				let markdown = fs::read_to_string(&chapter_path).unwrap_or_else(|error| {
+					panic!("failed to read {}: {error}", chapter_path.display())
+				});
+				raw_chapters.push((
+					title,
+					source,
+					section.clone(),
+					list_depth.saturating_sub(1),
+					markdown,
+				));
+			}
+			_ => {}
+		}
+	}
+
+	assert!(!raw_chapters.is_empty(), "book has no chapters");
+
+	let syntax = book_syntaxes(&toml_syntax)
+		.unwrap_or_else(|error| panic!("book syntax build failed: {error}"));
+	let worker_count = std::thread::available_parallelism()
+		.map_or(1, std::num::NonZeroUsize::get)
+		.min(raw_chapters.len());
+
+	let rendered_chapters: Vec<RenderedChapter> = if worker_count <= 1 {
+		raw_chapters
+			.iter()
+			.map(|(_, source, _, _, markdown)| {
+				render_markdown(markdown, source, &syntax)
+					.unwrap_or_else(|error| panic!("book build failed: {error}"))
+			})
+			.collect()
+	} else {
+		let chunk_size = raw_chapters.len().div_ceil(worker_count);
+		std::thread::scope(|scope| {
+			let handles: Vec<_> = raw_chapters
+				.chunks(chunk_size)
+				.map(|chunk| {
+					let syntax = &syntax;
+					scope.spawn(move || {
+						chunk
+							.iter()
+							.map(|(_, source, _, _, markdown)| {
+								render_markdown(markdown, source, syntax)
+									.unwrap_or_else(|error| panic!("book build failed: {error}"))
+							})
+							.collect::<Vec<_>>()
+					})
+				})
+				.collect();
+			let mut combined = Vec::with_capacity(raw_chapters.len());
+			for handle in handles {
+				combined.extend(
+					handle
+						.join()
+						.unwrap_or_else(|_| panic!("book build worker panicked")),
+				);
+			}
+			combined
+		})
+	};
+
+	let mut generated = String::from(PRECOMPILED_TYPES);
+	generated.push_str("pub(crate) const PRECOMPILED_CHAPTERS: &[PrecompiledChapter] = &[\n");
+	let mut sections_code =
+		String::from("pub(crate) const PRECOMPILED_SECTIONS: &[PrecompiledSection] = &[\n");
+
+	for (chapter_index, ((title, source, section, depth, _), rendered)) in
+		raw_chapters.into_iter().zip(rendered_chapters).enumerate()
+	{
+		let href = chapter_href(&source);
+		let html = rendered.html;
+		let _ = write!(
+			generated,
+			"\t({title:?}, {href:?}, {html:?}, {source:?}, {section:?}, {depth}_u8, &["
+		);
+		for (level, text, id) in rendered.headings {
+			let _ = write!(generated, "({level}_u8, {text:?}, {id:?}), ");
+		}
+		generated.push_str("]),\n");
+
+		for (heading, anchor, text) in rendered.sections {
+			let _ = writeln!(
+				sections_code,
+				"\t({chapter_index}, {heading:?}, {anchor:?}, {text:?}),"
+			);
+		}
+	}
+	generated.push_str("];\n");
+	sections_code.push_str("];\n");
+	generated.push_str(&sections_code);
+
+	if let Err(error) = fs::write(&out_file, generated) {
+		panic!("failed to write compiled_book.rs: {error}");
+	}
+}
+
+fn book_syntaxes(toml_syntax: &str) -> Result<SyntaxSet, String> {
+	let mut builder = SyntaxSet::load_defaults_newlines().into_builder();
+	let toml = SyntaxDefinition::load_from_str(toml_syntax, true, None)
+		.map_err(|error| format!("book TOML grammar is invalid: {error}"))?;
+	builder.add(toml);
+	Ok(builder.build())
+}
+
+fn emit_rerun_directives(dir: &Path) {
+	println!("cargo:rerun-if-changed={}", dir.display());
+	let Ok(entries) = fs::read_dir(dir) else {
+		return;
+	};
+	for entry in entries.flatten() {
+		let path = entry.path();
+		if path.is_dir() {
+			emit_rerun_directives(&path);
+		} else {
+			println!("cargo:rerun-if-changed={}", path.display());
+		}
+	}
+}
+
+fn chapter_href(source: &str) -> String {
+	let path = Path::new(source).with_extension("");
+	let slug = path.to_string_lossy();
+	if slug == "readme" || slug == "index" {
+		"/book".to_owned()
+	} else {
+		format!("/book/{slug}")
+	}
+}
+
+fn plain_text<'a>(events: impl Iterator<Item = Event<'a>>) -> String {
+	events
+		.filter_map(|event| {
+			match event {
+				Event::Text(text) | Event::Code(text) => Some(text.into_string()),
+				_ => None,
+			}
+		})
+		.collect()
+}
+
+fn push_search_text(target: &mut String, text: &str) {
+	for word in text.split_whitespace() {
+		if !target.is_empty() {
+			target.push(' ');
+		}
+		target.push_str(word);
+	}
+}
+
+fn heading_level_number(level: HeadingLevel) -> u8 {
+	match level {
+		HeadingLevel::H1 => 1,
+		HeadingLevel::H2 => 2,
+		HeadingLevel::H3 => 3,
+		HeadingLevel::H4 => 4,
+		HeadingLevel::H5 => 5,
+		HeadingLevel::H6 => 6,
+	}
+}
+
+fn escape_html(text: &str) -> String {
+	text.replace('&', "&amp;")
+		.replace('<', "&lt;")
+		.replace('>', "&gt;")
+		.replace('"', "&quot;")
+}
+
+fn render_markdown(
+	markdown: &str,
+	source: &str,
+	syntax: &SyntaxSet,
+) -> Result<RenderedChapter, String> {
+	let mut rendered = Vec::new();
+	let mut headings = HashMap::<String, usize>::new();
+	let mut outline = Vec::new();
+	let mut sections = vec![(None::<String>, None::<String>, String::new())];
+	let mut events = Parser::new_ext(
+		markdown,
+		Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS,
+	);
+
+	while let Some(event) = events.next() {
+		match event {
+			Event::Start(Tag::Heading { level, .. }) => {
+				let contents = events
+					.by_ref()
+					.take_while(|event| !matches!(event, Event::End(TagEnd::Heading(_))))
+					.collect::<Vec<_>>();
+				let text = plain_text(contents.iter().cloned());
+				let slug = text
+					.to_lowercase()
+					.chars()
+					.filter_map(|character| {
+						if character.is_alphanumeric() || character == '_' || character == '-' {
+							Some(character)
+						} else if character.is_whitespace() {
+							Some('-')
+						} else {
+							None
+						}
+					})
+					.collect::<String>();
+				let count = headings.entry(slug.clone()).or_default();
+				let id = if *count == 0 {
+					slug.clone()
+				} else {
+					format!("{slug}-{count}")
+				};
+				*count += 1;
+				let number = heading_level_number(level);
+
+				if number > 1 {
+					sections.push((Some(text.clone()), Some(id.clone()), String::new()));
+				}
+				outline.push((number, text, id.clone()));
+
+				rendered.push(Event::Start(Tag::Heading {
+					level,
+					id: Some(id.clone().into()),
+					classes: Vec::new(),
+					attrs: Vec::new(),
+				}));
+				rendered.extend(contents);
+				if number > 1 {
+					rendered.push(Event::InlineHtml(
+						format!(
+							"<a class=\"heading-anchor\" href=\"#{}\" aria-label=\"Link to this \
+							 section\">#</a>",
+							escape_html(&id)
+						)
+						.into(),
+					));
+				}
+				rendered.push(Event::End(TagEnd::Heading(level)));
+			}
+			Event::Start(Tag::CodeBlock(kind)) => {
+				let language = match kind {
+					CodeBlockKind::Fenced(language) => language.into_string(),
+					CodeBlockKind::Indented => String::new(),
+				};
+				let code = plain_text(
+					events
+						.by_ref()
+						.take_while(|event| !matches!(event, Event::End(TagEnd::CodeBlock))),
+				);
+				if let Some((_, _, section_text)) = sections.last_mut() {
+					push_search_text(section_text, &code);
+				}
+				let language = language.split(',').next().unwrap_or_default().trim();
+				let token = match language {
+					"bash" | "shell" | "console" => "sh",
+					language => language,
+				};
+				let grammar = syntax
+					.find_syntax_by_token(token)
+					.unwrap_or_else(|| syntax.find_syntax_plain_text());
+				let mut generator =
+					ClassedHTMLGenerator::new_with_class_style(grammar, syntax, ClassStyle::Spaced);
+				for line in LinesWithEndings::from(&code) {
+					generator
+						.parse_html_for_line_which_includes_newline(line)
+						.map_err(|error| {
+							format!("book code highlighting failed in {source}: {error}")
+						})?;
+				}
+
+				let mut block =
+					String::from("<div class=\"code-block\"><div class=\"code-block-bar\">");
+				if !language.is_empty() && language != "text" {
+					let _ = write!(
+						block,
+						"<span class=\"code-block-language\">{}</span>",
+						escape_html(language)
+					);
+				}
+				let _ = write!(
+					block,
+					"<button type=\"button\" class=\"code-copy\" aria-label=\"Copy code to \
+					 clipboard\">Copy</button></div><pre><code>{}</code></pre></div>",
+					generator.finalize()
+				);
+				rendered.push(Event::Html(block.into()));
+			}
+			Event::Start(Tag::Table(alignment)) => {
+				rendered.push(Event::Html("<div class=\"table-wrap\">".into()));
+				rendered.push(Event::Start(Tag::Table(alignment)));
+			}
+			Event::End(TagEnd::Table) => {
+				rendered.push(Event::End(TagEnd::Table));
+				rendered.push(Event::Html("</div>".into()));
+			}
+			Event::Text(ref text) | Event::Code(ref text) => {
+				if let Some((_, _, section_text)) = sections.last_mut() {
+					push_search_text(section_text, text);
+				}
+				rendered.push(event);
+			}
+			event => rendered.push(event),
+		}
+	}
+
+	let mut html = String::new();
+	pulldown_cmark::html::push_html(&mut html, rendered.into_iter());
+	let html = ammonia::Builder::default()
+		.add_tags(&["button"])
+		.add_tag_attributes("button", &["type"])
+		.add_generic_attributes(&["id", "class", "aria-label"])
+		.url_relative(ammonia::UrlRelative::Custom(Box::new(BookLinks {
+			base: url::Url::parse(&format!(
+				"https://github.com/monochange/monochange/blob/main/docs/src/{source}"
+			))
+			.unwrap_or_else(|error| panic!("book source has an invalid HTTPS URL: {error}")),
+		})))
+		.clean(&html)
+		.to_string();
+
+	Ok(RenderedChapter {
+		html,
+		headings: outline,
+		sections: sections
+			.into_iter()
+			.filter(|(heading, _, text)| heading.is_some() || !text.is_empty())
+			.collect(),
+	})
+}
+
+struct BookLinks {
+	base: url::Url,
+}
+
+impl ammonia::UrlRelativeEvaluate<'_> for BookLinks {
+	fn evaluate<'url>(&self, destination: &'url str) -> Option<Cow<'url, str>> {
+		if destination.starts_with('#') {
+			return Some(Cow::Borrowed(destination));
+		}
+
+		let target = self.base.join(destination).ok()?;
+
+		if target.origin() != self.base.origin() {
+			return Some(Cow::Owned(target.to_string()));
+		}
+
+		let Some(path) = target
+			.path()
+			.strip_prefix("/monochange/monochange/blob/main/docs/src/")
+		else {
+			return Some(Cow::Owned(target.to_string()));
+		};
+		let is_chapter = Path::new(path)
+			.extension()
+			.and_then(|extension| extension.to_str())
+			.is_some_and(|extension| {
+				extension.eq_ignore_ascii_case("md") || extension.eq_ignore_ascii_case("html")
+			});
+		let mut href = if is_chapter {
+			chapter_href(path)
+		} else {
+			format!("/book-assets/{path}")
+		};
+
+		if let Some(query) = target.query() {
+			href.push('?');
+			href.push_str(query);
+		}
+
+		if let Some(fragment) = target.fragment() {
+			href.push('#');
+			href.push_str(fragment);
+		}
+
+		Some(Cow::Owned(href))
+	}
 }

@@ -650,6 +650,67 @@ pub async fn run_from_env(bin_name: &'static str) -> MonochangeResult<()> {
 	Ok(())
 }
 
+/// Run a CLI binary synchronously from process arguments, skipping Tokio
+/// runtime initialization for `--version`/`-V` and pure-sync commands.
+#[coverage(off)]
+#[must_use = "the process exit code must be returned"]
+#[allow(clippy::disallowed_methods)]
+pub fn run_cli_binary_from_env_sync(bin_name: &'static str) -> ExitCode {
+	let arguments = std::env::args_os().collect::<Vec<_>>();
+	if arguments.len() == 2
+		&& arguments
+			.get(1)
+			.and_then(|arg| arg.to_str())
+			.is_some_and(|arg| arg == "--version" || arg == "-V")
+	{
+		println!("{bin_name} {}", env!("CARGO_PKG_VERSION"));
+		return ExitCode::SUCCESS;
+	}
+
+	if is_pure_sync_cli_invocation(&arguments) {
+		let mut future = Box::pin(run_cli_binary_with_args(bin_name, arguments));
+		let waker = std::task::Waker::noop();
+		let mut context = std::task::Context::from_waker(waker);
+		if let std::task::Poll::Ready(code) = future.as_mut().poll(&mut context) {
+			return code;
+		}
+		let runtime = tokio::runtime::Builder::new_current_thread()
+			.enable_all()
+			.build()
+			.expect("failed building Tokio runtime");
+		return runtime.block_on(future);
+	}
+
+	let runtime = tokio::runtime::Builder::new_current_thread()
+		.enable_all()
+		.build()
+		.expect("failed building Tokio runtime");
+	runtime.block_on(run_cli_binary_with_args(bin_name, arguments))
+}
+
+fn is_pure_sync_cli_invocation(args: &[OsString]) -> bool {
+	if is_root_help_request(args) || help_command_requested(args) {
+		return true;
+	}
+
+	let mut command_args =
+		command_args_after_globals(args).filter(|argument| !argument.starts_with('-'));
+	let Some(first) = command_args.next() else {
+		return false;
+	};
+
+	match first {
+		"validate" | "discover" | "config" | "versions" | "lint" | "completions" | "skill" => true,
+		"step" => {
+			matches!(
+				command_args.next(),
+				Some("validate" | "discover" | "display-versions" | "config")
+			)
+		}
+		_ => false,
+	}
+}
+
 /// Run a CLI binary from process arguments and return the process exit code.
 ///
 /// Binary entrypoints choose the Tokio runtime before delegating here so `monochange`
@@ -658,6 +719,11 @@ pub async fn run_from_env(bin_name: &'static str) -> MonochangeResult<()> {
 #[must_use = "the process exit code must be returned"]
 pub async fn run_cli_binary_from_env(bin_name: &'static str) -> ExitCode {
 	let arguments = std::env::args_os().collect::<Vec<_>>();
+	run_cli_binary_with_args(bin_name, arguments).await
+}
+
+#[coverage(off)]
+async fn run_cli_binary_with_args(bin_name: &'static str, arguments: Vec<OsString>) -> ExitCode {
 	let command = cli_diagnostic_command(&arguments);
 	let quiet = extract_quiet_from_args(arguments.iter().cloned());
 	let log_level = extract_log_level_from_args();
@@ -1394,6 +1460,23 @@ fn render_config_free_request(
 
 	if let Some(rendered) = render_cli_snapshot_classification(args)? {
 		return Ok(Some(rendered));
+	}
+
+	if args.len() == 2
+		&& args
+			.get(1)
+			.and_then(|arg| arg.to_str())
+			.is_some_and(|arg| arg == "--version" || arg == "-V")
+	{
+		return Ok(Some(format!("{bin_name} {}\n", env!("CARGO_PKG_VERSION"))));
+	}
+
+	let may_request_help_or_version = args.iter().skip(1).any(|arg| {
+		arg.to_str()
+			.is_some_and(|flag| matches!(flag, "-h" | "--help" | "-V" | "--version" | "help"))
+	});
+	if !may_request_help_or_version {
+		return Ok(None);
 	}
 
 	let base_command = build_command_with_cli(bin_name, &monochange_core::default_cli_commands());

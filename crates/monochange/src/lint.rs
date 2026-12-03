@@ -89,7 +89,10 @@ pub(crate) fn collect_workspace_validation_issues(
 	}
 
 	#[cfg(feature = "cargo")]
-	if let Err(error) = crate::workspace_ops::validate_cargo_workspace_version_groups(root) {
+	if let Err(error) = crate::workspace_ops::validate_cargo_workspace_version_groups_with_config(
+		root,
+		configuration,
+	) {
 		errors.push(error.render());
 	}
 

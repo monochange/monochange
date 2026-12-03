@@ -15,6 +15,26 @@ const FEATURES = [
 const STRIP_METADATA = ["--strip-producers", "--strip-target-features"];
 const PASSES = [
 	STRIP_METADATA,
+	[
+		"-Oz",
+		"--converge",
+		"--low-memory-unused",
+		"--vacuum",
+		"--dce",
+		"--merge-similar-functions",
+		"-Oz",
+		...STRIP_METADATA,
+	],
+	[
+		"--flatten",
+		"--rereloop",
+		"-Oz",
+		"--converge",
+		"--low-memory-unused",
+		"--merge-similar-functions",
+		"-Oz",
+		...STRIP_METADATA,
+	],
 	["--flatten", "--rereloop", "-Oz", "--merge-similar-functions", "-Oz", ...STRIP_METADATA],
 	["--flatten", "--rereloop", "-O3", ...STRIP_METADATA],
 ];

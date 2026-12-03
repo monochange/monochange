@@ -14,7 +14,6 @@ use std::sync::Arc;
 
 use leptos::prelude::*;
 use leptos::server;
-use leptoskit_rpc::api;
 #[cfg(not(target_arch = "wasm32"))]
 use monochange_app_api::AppState;
 #[cfg(not(target_arch = "wasm32"))]
@@ -34,7 +33,10 @@ use monochange_shared::is_valid_state;
 
 /// The consent preview for a browser handoff, or `None` when the client,
 /// redirect, challenge, or state is not acceptable.
-#[api(crate = "leptoskit_rpc", tag = "session")]
+#[cfg_attr(
+	not(target_arch = "wasm32"),
+	leptoskit_rpc::api(crate = "leptoskit_rpc", tag = "session")
+)]
 #[server(endpoint = "connect_request")]
 pub async fn connect_request(
 	client: String,
@@ -68,7 +70,10 @@ pub async fn connect_request(
 }
 
 /// The browser user's own client sessions, without bearer tokens.
-#[api(crate = "leptoskit_rpc", tag = "session")]
+#[cfg_attr(
+	not(target_arch = "wasm32"),
+	leptoskit_rpc::api(crate = "leptoskit_rpc", tag = "session")
+)]
 #[server(endpoint = "list_client_sessions")]
 pub async fn list_client_sessions() -> Result<Vec<ClientSessionInfo>, server_fn::ServerFnError> {
 	let state = expect_context::<Arc<AppState>>();
@@ -94,7 +99,10 @@ pub async fn list_client_sessions() -> Result<Vec<ClientSessionInfo>, server_fn:
 }
 
 /// Revoke one of the browser user's own client sessions.
-#[api(crate = "leptoskit_rpc", tag = "session")]
+#[cfg_attr(
+	not(target_arch = "wasm32"),
+	leptoskit_rpc::api(crate = "leptoskit_rpc", tag = "session")
+)]
 #[server(endpoint = "revoke_client_session")]
 pub async fn revoke_client_session(id: String) -> Result<(), server_fn::ServerFnError> {
 	let state = expect_context::<Arc<AppState>>();
@@ -110,7 +118,10 @@ pub async fn revoke_client_session(id: String) -> Result<(), server_fn::ServerFn
 
 /// Increment the user's epoch, revoke every client grant and session, and
 /// clear the browser cookie. The current browser session stops resolving.
-#[api(crate = "leptoskit_rpc", tag = "session")]
+#[cfg_attr(
+	not(target_arch = "wasm32"),
+	leptoskit_rpc::api(crate = "leptoskit_rpc", tag = "session")
+)]
 #[server(endpoint = "sign_out_everywhere")]
 pub async fn sign_out_everywhere() -> Result<(), server_fn::ServerFnError> {
 	use leptos_axum::ResponseOptions;
@@ -289,7 +300,10 @@ fn gate_rejection(
 }
 
 /// Switch browser accounts without losing a pending client consent request.
-#[api(crate = "leptoskit_rpc", tag = "session")]
+#[cfg_attr(
+	not(target_arch = "wasm32"),
+	leptoskit_rpc::api(crate = "leptoskit_rpc", tag = "session")
+)]
 #[server(endpoint = "switch_connect_account")]
 pub async fn switch_connect_account(next: String) -> Result<(), server_fn::ServerFnError> {
 	require_browser().await?;

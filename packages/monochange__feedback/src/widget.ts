@@ -42,11 +42,11 @@ export interface FeedbackWidget {
 	destroy(): void;
 }
 
-function node(
-	tag: keyof HTMLElementTagNameMap,
+function node<K extends keyof HTMLElementTagNameMap>(
+	tag: K,
 	attributes: Record<string, string> = {},
 	children: Node[] = [],
-) {
+): HTMLElementTagNameMap[K] {
 	const element = document.createElement(tag);
 
 	for (const [name, value] of Object.entries(attributes)) element.setAttribute(name, value);
@@ -76,69 +76,59 @@ dialog{background:var(--bg);color:var(--fg);border:1px solid var(--rule);border-
 
 	dialog.lang = options.locale ?? document.documentElement.lang ?? "en";
 
+	const titleHeading = node("h2", { id: "feedback-title" });
+	titleHeading.textContent = labels.title;
+	const closeButton = node("button", { type: "button", "data-close": "" });
+	closeButton.textContent = labels.close;
+	const error = node("p", { class: "error", role: "alert" });
+	const status = node("p", { class: "status", role: "status", "aria-live": "polite" });
+	const messages = node("div", { class: "messages", role: "log", "aria-live": "polite" });
+	const matches = node("div", { class: "matches" });
+	const kindLabel = node("label", { for: "feedback-kind" });
+	kindLabel.textContent = labels.title;
+	const featureOption = node("option", { value: "feature_request" });
+	featureOption.textContent = labels.feature;
+	const bugOption = node("option", { value: "bug_report" });
+	bugOption.textContent = labels.bug;
+	const kind = node("select", { id: "feedback-kind" }, [featureOption, bugOption]);
+	const messageLabel = node("label", { for: "feedback-message" });
+	messageLabel.textContent = labels.message;
+	const input = node("textarea", { id: "feedback-message", maxlength: "4000", required: "" });
+	input.placeholder = labels.placeholder;
+	const send = node("button", { class: "primary", type: "submit", "data-send": "" });
+	send.textContent = labels.send;
+	const submit = node("button", { type: "button", "data-submit": "", class: "hidden" });
+	submit.textContent = labels.submit;
+	const another = node("button", { type: "button", "data-another": "", class: "hidden" });
+	another.textContent = labels.another;
+	const form = node("form", {}, [
+		kindLabel,
+		kind,
+		messageLabel,
+		input,
+		node("div", { class: "actions" }, [send, submit, another]),
+	]);
+
 	dialog.append(
-		node("header", {}, [
-			node("h2", { id: "feedback-title" }),
-			node("button", { type: "button", "data-close": "" }),
-		]),
-		node("div", { class: "body" }, [
-			node("p", { class: "error", role: "alert" }),
-			node("p", { class: "status", role: "status", "aria-live": "polite" }),
-			node("div", { class: "messages", role: "log", "aria-live": "polite" }),
-			node("div", { class: "matches" }),
-			node("form", {}, [
-				node("label", { for: "feedback-kind" }),
-				node("select", { id: "feedback-kind" }, [
-					node("option", { value: "feature_request" }),
-					node("option", { value: "bug_report" }),
-				]),
-				node("label", { for: "feedback-message" }),
-				node("textarea", { id: "feedback-message", maxlength: "4000", required: "" }),
-				node("div", { class: "actions" }, [
-					node("button", { class: "primary", type: "submit", "data-send": "" }),
-					node("button", { type: "button", "data-submit": "", class: "hidden" }),
-					node("button", { type: "button", "data-another": "", class: "hidden" }),
-				]),
-			]),
-		]),
+		node("header", {}, [titleHeading, closeButton]),
+		node("div", { class: "body" }, [error, status, messages, matches, form]),
 	);
 
 	if (options.presentation === "inline") {
 		dialog.open = true;
-		dialog.querySelector<HTMLButtonElement>("[data-close]")!.hidden = true;
+		closeButton.hidden = true;
 	}
 
 	root.append(style, dialog);
 	(options.target ?? document.body).append(host);
-	const find = <T extends Element>(selector: string) => dialog.querySelector<T>(selector)!;
-	const input = find<HTMLTextAreaElement>("textarea");
-
-	const kind = find<HTMLSelectElement>("select");
-	const send = find<HTMLButtonElement>("[data-send]");
-	const submit = find<HTMLButtonElement>("[data-submit]");
-
-	const another = find<HTMLButtonElement>("[data-another]");
-	const messages = find<HTMLDivElement>(".messages");
-	const matches = find<HTMLDivElement>(".matches");
-	const status = find<HTMLParagraphElement>(".status");
-	const error = find<HTMLParagraphElement>(".error");
-	find("h2").textContent = labels.title;
-	find("[data-close]").textContent = labels.close;
-	find("label[for=feedback-kind]").textContent = labels.title;
-
-	find("label[for=feedback-message]").textContent = labels.message;
-	kind.options[0].textContent = labels.feature;
-	kind.options[1].textContent = labels.bug;
-	input.placeholder = labels.placeholder;
-	send.textContent = labels.send;
-	submit.textContent = labels.submit;
-	another.textContent = labels.another;
 
 	return {
 		labels,
 		host,
 		root,
 		dialog,
+		form,
+		closeButton,
 		input,
 		kind,
 		send,
@@ -160,6 +150,7 @@ class WidgetController implements FeedbackWidget {
 	private opened = false;
 	private destroyed = false;
 	private pending = false;
+	private refreshing = false;
 	private epoch = 0;
 	private returnFocus: HTMLElement | null = null;
 	private poll?: ReturnType<typeof setInterval>;
@@ -169,6 +160,7 @@ class WidgetController implements FeedbackWidget {
 		this.client = new FeedbackClient(options);
 		this.ui = createWidgetView(options);
 		this.theme.addEventListener("change", this.applyTheme);
+		document.addEventListener("visibilitychange", this.onVisibilityChange);
 		this.applyTheme();
 		this.bindControls();
 		this.createLauncher();
@@ -184,6 +176,11 @@ class WidgetController implements FeedbackWidget {
 				: this.options.theme;
 	};
 	private readonly launch = () => this.open();
+	private readonly onVisibilityChange = () => {
+		if (!document.hidden && this.opened && this.item && !this.pending && !this.refreshing) {
+			void this.refreshItemSilently(this.item.id);
+		}
+	};
 
 	private createLauncher() {
 		if (this.options.presentation === "inline" || this.options.launcher === false) return;
@@ -200,11 +197,11 @@ class WidgetController implements FeedbackWidget {
 	}
 
 	private bindControls() {
-		const { dialog, submit, another } = this.ui;
-		dialog.querySelector("form")!.addEventListener("submit", this.sendMessage);
+		const { dialog, form, closeButton, submit, another } = this.ui;
+		form.addEventListener("submit", this.sendMessage);
 		submit.addEventListener("click", () => void this.run(() => this.submitDraft()));
 		another.addEventListener("click", () => this.reset());
-		dialog.querySelector("[data-close]")!.addEventListener("click", () => this.close());
+		closeButton.addEventListener("click", () => this.close());
 		dialog.addEventListener("cancel", (event) => {
 			event.preventDefault();
 			this.close();
@@ -268,9 +265,12 @@ class WidgetController implements FeedbackWidget {
 	}
 
 	private controls() {
-		const { dialog, input, kind, send, submit, another, labels } = this.ui;
+		const { matches, input, kind, send, submit, another, labels } = this.ui;
 
-		for (const button of dialog.querySelectorAll<HTMLButtonElement>(".body button"))
+		send.disabled = this.pending;
+		submit.disabled = this.pending;
+		another.disabled = this.pending;
+		for (const button of matches.querySelectorAll<HTMLButtonElement>("button"))
 			button.disabled = this.pending;
 		input.disabled = this.pending;
 		kind.disabled = this.pending || !!this.conversation || !!this.item;
@@ -314,11 +314,23 @@ class WidgetController implements FeedbackWidget {
 		this.controls();
 	}
 
+	private async refreshItemSilently(id: string) {
+		if (this.refreshing || this.destroyed) return;
+		this.refreshing = true;
+		try {
+			await this.refreshItem(id);
+		} catch {
+			// Background poll failures are transient; retry on the next interval without disturbing input.
+		} finally {
+			this.refreshing = false;
+		}
+	}
+
 	private polling() {
 		if (this.poll) clearInterval(this.poll);
 		this.poll = setInterval(() => {
-			if (this.opened && this.item && !this.pending)
-				void this.run(() => this.refreshItem(this.item!.id));
+			if (this.opened && this.item && !this.pending && !document.hidden)
+				void this.refreshItemSilently(this.item.id);
 		}, 30_000);
 	}
 
@@ -402,6 +414,7 @@ class WidgetController implements FeedbackWidget {
 		this.client.destroy();
 		this.launcher?.removeEventListener("click", this.launch);
 		this.theme.removeEventListener("change", this.applyTheme);
+		document.removeEventListener("visibilitychange", this.onVisibilityChange);
 		this.ui.host.remove();
 	}
 }

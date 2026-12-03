@@ -180,16 +180,20 @@ fn take_cached_document(
 	updates: &mut BTreeMap<PathBuf, CachedDocument>,
 	path: &Path,
 ) -> Option<CachedDocument> {
+	if updates.is_empty() {
+		return None;
+	}
+
 	if let Some(cached) = updates.remove(path) {
 		return Some(cached);
 	}
 
 	let cache_key = cached_document_key(path);
-	let equivalent_path = updates
-		.keys()
-		.find(|cached_path| cached_document_key(cached_path) == cache_key)
-		.cloned();
-	equivalent_path.and_then(|path| updates.remove(&path))
+	if cache_key != path {
+		return updates.remove(&cache_key);
+	}
+
+	None
 }
 
 fn seed_cached_text_updates(
@@ -210,7 +214,7 @@ fn seed_cached_text_updates(
 			root.join(&update.path)
 		};
 
-		updates.insert(path, CachedDocument::Text(contents));
+		updates.insert(cached_document_key(&path), CachedDocument::Text(contents));
 	}
 
 	Ok(())
@@ -683,51 +687,32 @@ pub(crate) fn read_cached_document(
 		return Ok(CachedDocument::Bytes(contents));
 	}
 
-	let text_contents = String::from_utf8(contents.clone())
-		.map_err(|error| {
-			MonochangeError::Config(format!(
-				"failed to parse {} as text: {error}",
-				path.display()
-			))
-		})
-		.ok();
+	let text_contents = String::from_utf8(contents).ok();
 
 	match kind {
 		#[cfg(feature = "cargo")]
-		VersionedFileKind::Cargo(kind) => {
+		VersionedFileKind::Cargo(_) => {
 			let Some(contents) = text_contents else {
 				return Err(MonochangeError::Config(format!(
 					"failed to parse {} as text",
 					path.display()
 				)));
 			};
-			monochange_cargo::update_versioned_file_text(
-				&contents,
-				kind,
-				&[],
-				None,
-				None,
-				&BTreeMap::new(),
-				&BTreeMap::new(),
-			)
-			.map_err(|error| {
-				MonochangeError::Config(format!("failed to parse {}: {error}", path.display()))
-			})?;
 			Ok(CachedDocument::Text(contents))
 		}
 		#[cfg(feature = "npm")]
-		VersionedFileKind::Npm(monochange_npm::NpmVersionedFileKind::PnpmLock) => {
+		VersionedFileKind::Npm(
+			monochange_npm::NpmVersionedFileKind::PnpmLock
+			| monochange_npm::NpmVersionedFileKind::YarnLock
+			| monochange_npm::NpmVersionedFileKind::BunLock
+			| monochange_npm::NpmVersionedFileKind::Manifest,
+		) => {
 			let Some(contents) = text_contents else {
 				return Err(MonochangeError::Config(format!(
 					"failed to parse {} as text",
 					path.display()
 				)));
 			};
-			monochange_npm::update_pnpm_lock_text(&contents, &BTreeMap::new()).map_err(
-				|error| {
-					MonochangeError::Config(format!("failed to parse {}: {error}", path.display()))
-				},
-			)?;
 			Ok(CachedDocument::Text(contents))
 		}
 		#[cfg(feature = "dart")]
@@ -744,44 +729,6 @@ pub(crate) fn read_cached_document(
 				})?;
 			Ok(CachedDocument::Yaml(mapping))
 		}
-		#[cfg(feature = "npm")]
-		VersionedFileKind::Npm(monochange_npm::NpmVersionedFileKind::YarnLock) => {
-			let Some(contents) = text_contents else {
-				return Err(MonochangeError::Config(format!(
-					"failed to parse {} as text",
-					path.display()
-				)));
-			};
-			Ok(CachedDocument::Text(contents))
-		}
-		#[cfg(feature = "npm")]
-		VersionedFileKind::Npm(monochange_npm::NpmVersionedFileKind::BunLock) => {
-			let Some(contents) = text_contents else {
-				return Err(MonochangeError::Config(format!(
-					"failed to parse {} as text",
-					path.display()
-				)));
-			};
-			Ok(CachedDocument::Text(contents))
-		}
-		#[cfg(feature = "npm")]
-		VersionedFileKind::Npm(monochange_npm::NpmVersionedFileKind::BunLockBinary) => {
-			Ok(CachedDocument::Bytes(contents))
-		}
-		#[cfg(feature = "npm")]
-		VersionedFileKind::Npm(monochange_npm::NpmVersionedFileKind::Manifest) => {
-			let Some(contents) = text_contents else {
-				return Err(MonochangeError::Config(format!(
-					"failed to parse {} as text",
-					path.display()
-				)));
-			};
-			monochange_core::update_json_manifest_text(&contents, None, &[], &BTreeMap::new())
-				.map_err(|error| {
-					MonochangeError::Config(format!("failed to parse {}: {error}", path.display()))
-				})?;
-			Ok(CachedDocument::Text(contents))
-		}
 		#[cfg(feature = "deno")]
 		VersionedFileKind::Deno(monochange_deno::DenoVersionedFileKind::Manifest) => {
 			let Some(contents) = text_contents else {
@@ -790,10 +737,6 @@ pub(crate) fn read_cached_document(
 					path.display()
 				)));
 			};
-			monochange_core::update_json_manifest_text(&contents, None, &[], &BTreeMap::new())
-				.map_err(|error| {
-					MonochangeError::Config(format!("failed to parse {}: {error}", path.display()))
-				})?;
 			Ok(CachedDocument::Text(contents))
 		}
 		#[cfg(feature = "python")]
@@ -870,11 +813,6 @@ pub(crate) fn read_cached_document(
 					path.display()
 				)));
 			};
-			monochange_dart::update_manifest_text(&contents, None, &[], &BTreeMap::new()).map_err(
-				|error| {
-					MonochangeError::Config(format!("failed to parse {}: {error}", path.display()))
-				},
-			)?;
 			Ok(CachedDocument::Text(contents))
 		}
 		#[cfg(feature = "npm")]

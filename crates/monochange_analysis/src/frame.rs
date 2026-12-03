@@ -182,13 +182,24 @@ impl ChangeFrame {
 	pub fn changed_files(&self, repo_root: &Path) -> Result<Vec<std::path::PathBuf>, FrameError> {
 		let output = match self {
 			Self::WorkingDirectory => {
-				let mut changed =
-					run_git_diff_name_only(repo_root, &["HEAD", "--diff-filter=ACMRTD"])?;
+				let (diff_res, untracked_res) = std::thread::scope(|scope| {
+					let diff_handle = scope.spawn(|| {
+						run_git_diff_name_only(repo_root, &["HEAD", "--diff-filter=ACMRTD"])
+					});
+					let untracked_handle = scope.spawn(|| {
+						run_git_lines(repo_root, &["ls-files", "--others", "--exclude-standard"])
+					});
+					let diff = diff_handle.join().unwrap_or_else(|_| {
+						Err(FrameError::Git("git diff worker panicked".to_string()))
+					});
+					let untracked = untracked_handle.join().unwrap_or_else(|_| {
+						Err(FrameError::Git("git ls-files worker panicked".to_string()))
+					});
+					(diff, untracked)
+				});
+				let mut changed = diff_res?;
 				// patch-coverage:ignore-start -- working-directory tests cover untracked files; llvm-cov attributes the fallible extend expression inconsistently.
-				changed.extend(run_git_lines(
-					repo_root,
-					&["ls-files", "--others", "--exclude-standard"],
-				)?);
+				changed.extend(untracked_res?);
 				// patch-coverage:ignore-end
 				changed.sort();
 				changed.dedup();
@@ -354,7 +365,7 @@ fn resolve_revision_alias(repo_root: &Path, candidates: &[String]) -> Option<Str
 }
 
 fn revision_exists(repo_root: &Path, revision: &str) -> bool {
-	let Ok(output) = Command::new("git")
+	let Ok(output) = Command::new(monochange_core::git::git_binary())
 		.current_dir(repo_root)
 		.args(["rev-parse", "--verify", revision])
 		.output()
@@ -366,7 +377,7 @@ fn revision_exists(repo_root: &Path, revision: &str) -> bool {
 }
 
 fn is_detached_head(repo_root: &Path) -> bool {
-	let Ok(output) = Command::new("git")
+	let Ok(output) = Command::new(monochange_core::git::git_binary())
 		.current_dir(repo_root)
 		.args(["branch", "--show-current"])
 		.output()
@@ -379,7 +390,16 @@ fn is_detached_head(repo_root: &Path) -> bool {
 
 /// Get the current git branch name.
 fn get_current_branch(repo_root: &Path) -> Result<String, FrameError> {
-	let output = Command::new("git")
+	let git_dir = repo_root.join(".git");
+	if git_dir.is_dir()
+		&& let Ok(head) = std::fs::read_to_string(git_dir.join("HEAD"))
+		&& let Some(branch) = head.trim().strip_prefix("ref: refs/heads/")
+		&& !branch.is_empty()
+	{
+		return Ok(branch.to_string());
+	}
+
+	let output = Command::new(monochange_core::git::git_binary())
 		.current_dir(repo_root)
 		.args(["branch", "--show-current"])
 		.output()
@@ -404,8 +424,29 @@ fn get_current_branch(repo_root: &Path) -> Result<String, FrameError> {
 
 /// Get the default branch (usually `main` or `master`).
 pub(crate) fn default_branch_name(repo_root: &Path) -> Result<String, FrameError> {
+	let git_dir = repo_root.join(".git");
+	if git_dir.is_dir() {
+		let origin_head_path = git_dir.join("refs/remotes/origin/HEAD");
+		if let Ok(origin_head) = std::fs::read_to_string(&origin_head_path)
+			&& let Some(branch) = origin_head.trim().strip_prefix("ref: refs/remotes/origin/")
+			&& !branch.is_empty()
+		{
+			return Ok(branch.to_string());
+		}
+
+		let packed_has_origin_head = std::fs::read_to_string(git_dir.join("packed-refs"))
+			.is_ok_and(|contents| contents.contains("refs/remotes/origin/HEAD"));
+		if !packed_has_origin_head && !origin_head_path.exists() {
+			for branch in ["main", "master"] {
+				if git_dir.join("refs/heads").join(branch).is_file() {
+					return Ok(branch.to_string());
+				}
+			}
+		}
+	}
+
 	// Try to get from git config
-	let output = Command::new("git")
+	let output = Command::new(monochange_core::git::git_binary())
 		.current_dir(repo_root)
 		.args(["rev-parse", "--abbrev-ref", "origin/HEAD"])
 		.output();
@@ -426,7 +467,7 @@ pub(crate) fn default_branch_name(repo_root: &Path) -> Result<String, FrameError
 
 	// Fallback: check common branch names
 	for branch in ["main", "master"] {
-		let output = Command::new("git")
+		let output = Command::new(monochange_core::git::git_binary())
 			.current_dir(repo_root)
 			.args(["rev-parse", "--verify", branch])
 			.output();
@@ -445,7 +486,7 @@ pub(crate) fn default_branch_name(repo_root: &Path) -> Result<String, FrameError
 
 /// Get the merge base between two branches.
 fn get_merge_base(repo_root: &Path, base: &str, head: &str) -> Result<String, FrameError> {
-	let output = Command::new("git")
+	let output = Command::new(monochange_core::git::git_binary())
 		.current_dir(repo_root)
 		.args(["merge-base", base, head])
 		.output()
@@ -487,7 +528,7 @@ fn get_branch_from_env() -> Result<String, FrameError> {
 
 /// Get short SHA as fallback for detached HEAD.
 fn get_short_sha(repo_root: &Path) -> Result<String, FrameError> {
-	let output = Command::new("git")
+	let output = Command::new(monochange_core::git::git_binary())
 		.current_dir(repo_root)
 		.args(["rev-parse", "--short", "HEAD"])
 		.output()
@@ -510,7 +551,7 @@ fn run_git_diff_name_only(
 	repo_root: &Path,
 	args: &[&str],
 ) -> Result<Vec<std::path::PathBuf>, FrameError> {
-	let mut cmd = Command::new("git");
+	let mut cmd = Command::new(monochange_core::git::git_binary());
 	cmd.current_dir(repo_root).arg("diff").arg("--name-only");
 	cmd.args(args);
 
@@ -535,7 +576,7 @@ fn run_git_diff_name_only(
 }
 
 fn run_git_lines(repo_root: &Path, args: &[&str]) -> Result<Vec<std::path::PathBuf>, FrameError> {
-	let output = Command::new("git")
+	let output = Command::new(monochange_core::git::git_binary())
 		.current_dir(repo_root)
 		.args(args)
 		.output()

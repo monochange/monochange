@@ -12,6 +12,7 @@
 //! legacy REST aliases stay on Axum via
 //! `monochange_backend::machine_api_router`.
 
+#[cfg(not(target_arch = "wasm32"))]
 pub mod ai;
 pub use monochange_projects::server_fns::auth;
 pub mod book;

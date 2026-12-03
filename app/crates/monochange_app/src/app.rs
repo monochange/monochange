@@ -27,7 +27,7 @@ use crate::links::BOOK_URL;
 use crate::pages::book::BookRoute;
 use crate::pages::changelog::ChangelogRoute;
 use crate::pages::dashboard::DashboardRoute;
-use crate::pages::home::HomePage;
+use crate::pages::home::HomeRoute;
 use crate::pages::install::InstallRoute;
 use crate::pages::pricing::PricingRoute;
 use crate::server_fns::auth::SessionUser;
@@ -121,7 +121,7 @@ pub fn App() -> impl IntoView {
 				<Routes fallback=|| {
 					view! { <ErrorTemplate status=404 message="Page not found" /> }
 				}>
-					<Route path=path!("/") view=HomePage />
+					<Route path=path!("/") view={Lazy::<HomeRoute>::new()} />
 					<Route path=path!("/dashboard") view={Lazy::<DashboardRoute>::new()} />
 					<Route path=path!("/install") view={Lazy::<InstallRoute>::new()} />
 					<Route path=path!("/connect") view={Lazy::<ConnectRoute>::new()} />

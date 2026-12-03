@@ -65,10 +65,12 @@
 //! <!-- {/monochangeCoreCrateDocs} -->
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
+use std::collections::HashMap;
 use std::env;
 use std::fmt;
 use std::fmt::Write as _;
 use std::fs;
+use std::path::Component;
 use std::path::Path;
 use std::path::PathBuf;
 
@@ -340,7 +342,7 @@ impl fmt::Display for BumpSeverity {
 }
 
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[derive(Debug, Clone, Copy, Eq, PartialEq, Ord, PartialOrd, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Eq, PartialEq, Ord, PartialOrd, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum Ecosystem {
@@ -561,8 +563,10 @@ impl PackageRecord {
 		let name = name.into();
 		let normalized_workspace_root = normalize_path(&workspace_root);
 		let normalized_manifest_path = normalize_path(&manifest_path);
-		let id_path = relative_to_root(&normalized_workspace_root, &normalized_manifest_path)
-			.unwrap_or_else(|| normalized_manifest_path.clone());
+		let id_path = normalized_manifest_path
+			.strip_prefix(&normalized_workspace_root)
+			.ok()
+			.map_or_else(|| normalized_manifest_path.clone(), Path::to_path_buf);
 		let id = format!("{}:{}", ecosystem.as_str(), id_path.to_string_lossy());
 
 		Self {
@@ -619,7 +623,23 @@ pub fn normalize_path(path: &Path) -> PathBuf {
 /// Return `path` relative to `root` after normalizing both paths.
 #[must_use]
 pub fn relative_to_root(root: &Path, path: &Path) -> Option<PathBuf> {
+	if let Ok(relative) = path.strip_prefix(root)
+		&& relative
+			.components()
+			.all(|component| matches!(component, Component::Normal(_)))
+	{
+		return Some(relative.to_path_buf());
+	}
+
 	let normalized_root = normalize_path(root);
+	if let Ok(relative) = path.strip_prefix(&normalized_root)
+		&& relative
+			.components()
+			.all(|component| matches!(component, Component::Normal(_)))
+	{
+		return Some(relative.to_path_buf());
+	}
+
 	let normalized_path = normalize_path(path);
 	normalized_path
 		.strip_prefix(&normalized_root)
@@ -660,63 +680,67 @@ pub fn filter_discovered_packages_by_ecosystem_settings(
 	warnings: &mut Vec<String>,
 ) -> Vec<PackageRecord> {
 	let mut warned_patterns = BTreeSet::new();
+	let mut compiled_excludes: HashMap<Ecosystem, Vec<Pattern>> = HashMap::new();
+	let mut normalized_root: Option<PathBuf> = None;
 	let mut packages = packages;
 
 	packages.retain(|package| {
-		ecosystem_discovery_allows(root, configuration, package, warnings, &mut warned_patterns)
+		let settings = configuration.ecosystem_settings(package.ecosystem);
+
+		if settings.enabled == Some(false) {
+			return false;
+		}
+
+		if settings.roots.is_empty() && settings.exclude.is_empty() {
+			return true;
+		}
+
+		let effective_root = normalized_root.get_or_insert_with(|| normalize_path(root));
+		let Some(relative) = relative_to_root(effective_root, &package.manifest_path) else {
+			return true;
+		};
+
+		if !settings.roots.is_empty()
+			&& !settings
+				.roots
+				.iter()
+				.any(|root_path| relative.starts_with(Path::new(root_path)))
+		{
+			return false;
+		}
+
+		if settings.exclude.is_empty() {
+			return true;
+		}
+
+		let patterns = compiled_excludes
+			.entry(package.ecosystem)
+			.or_insert_with(|| {
+				let mut compiled_list = Vec::with_capacity(settings.exclude.len());
+				for pattern in &settings.exclude {
+					match Pattern::new(&glob_pattern_text(pattern)) {
+						Ok(compiled) => compiled_list.push(compiled),
+						Err(error) => {
+							let warned_key = format!("{}:{pattern}", package.ecosystem.as_str());
+							if warned_patterns.insert(warned_key) {
+								warnings.push(format!(
+									"invalid exclude glob `{pattern}` for the {} ecosystem: {error}",
+									package.ecosystem.as_str(),
+								));
+							}
+						}
+					}
+				}
+				compiled_list
+			});
+
+		let relative_text = relative.to_string_lossy();
+		!patterns
+			.iter()
+			.any(|compiled| compiled.matches(&relative_text))
 	});
 
 	packages
-}
-
-/// Whether one discovered package survives its ecosystem's discovery
-/// settings. Broken exclude globs warn once per pattern and match nothing.
-fn ecosystem_discovery_allows(
-	root: &Path,
-	configuration: &WorkspaceConfiguration,
-	package: &PackageRecord,
-	warnings: &mut Vec<String>,
-	warned_patterns: &mut BTreeSet<String>,
-) -> bool {
-	let settings = configuration.ecosystem_settings(package.ecosystem);
-
-	if settings.enabled == Some(false) {
-		return false;
-	}
-
-	let Some(relative) = relative_to_root(root, &package.manifest_path) else {
-		return true;
-	};
-
-	if !settings.roots.is_empty()
-		&& !settings
-			.roots
-			.iter()
-			.any(|root_path| relative.starts_with(Path::new(root_path)))
-	{
-		return false;
-	}
-
-	for pattern in &settings.exclude {
-		match Pattern::new(&glob_pattern_text(pattern)) {
-			Ok(compiled) => {
-				if compiled.matches(&relative.to_string_lossy()) {
-					return false;
-				}
-			}
-			Err(error) => {
-				let warned_key = format!("{}:{pattern}", package.ecosystem.as_str());
-				if warned_patterns.insert(warned_key) {
-					warnings.push(format!(
-						"invalid exclude glob `{pattern}` for the {} ecosystem: {error}",
-						package.ecosystem.as_str(),
-					));
-				}
-			}
-		}
-	}
-
-	true
 }
 
 /// Normalize a configured glob so it matches forward-slash manifest paths on
@@ -730,6 +754,7 @@ pub struct DiscoveryPathFilter {
 	root: PathBuf,
 	input_root: PathBuf,
 	gitignore: Gitignore,
+	nested_git_cache: std::sync::Arc<std::sync::RwLock<HashMap<PathBuf, bool>>>,
 }
 
 impl DiscoveryPathFilter {
@@ -752,6 +777,7 @@ impl DiscoveryPathFilter {
 			root,
 			input_root,
 			gitignore,
+			nested_git_cache: std::sync::Arc::new(std::sync::RwLock::new(HashMap::new())),
 		}
 	}
 
@@ -761,10 +787,56 @@ impl DiscoveryPathFilter {
 		!self.is_ignored(path, path.is_dir())
 	}
 
+	/// Return `true` when a known non-directory file `path` should be considered during discovery.
+	#[must_use]
+	pub fn allows_file(&self, path: &Path) -> bool {
+		!self.is_ignored(path, false)
+	}
+
 	/// Return `true` when directory traversal should continue into `path`.
 	#[must_use]
 	pub fn should_descend(&self, path: &Path) -> bool {
 		!self.is_ignored(path, true)
+	}
+
+	/// Fast top-down check for descending into a child directory whose parent
+	/// directories were already validated by this filter.
+	#[must_use]
+	pub fn should_descend_child(&self, dir_path: &Path) -> bool {
+		if dir_path == self.root || dir_path == self.input_root {
+			return true;
+		}
+
+		if dir_path
+			.file_name()
+			.and_then(|name| name.to_str())
+			.is_some_and(is_ignored_discovery_dir_name_str)
+		{
+			return false;
+		}
+
+		if dir_path.join(".git").exists() {
+			return false;
+		}
+
+		if self.gitignore.is_empty() {
+			return true;
+		}
+
+		self.relative_path(dir_path)
+			.is_none_or(|relative| !self.gitignore.matched(&relative, true).is_ignore())
+	}
+
+	/// Fast check for a file inside a directory already validated by
+	/// [`Self::should_descend_child`].
+	#[must_use]
+	pub fn allows_file_in_allowed_dir(&self, file_path: &Path) -> bool {
+		if self.gitignore.is_empty() {
+			return true;
+		}
+
+		self.relative_path(file_path)
+			.is_none_or(|relative| !self.gitignore.matched(&relative, false).is_ignore())
 	}
 
 	fn is_ignored(&self, path: &Path, is_dir: bool) -> bool {
@@ -795,6 +867,10 @@ impl DiscoveryPathFilter {
 	// patch-coverage:ignore-start -- llvm-cov attributes the function-exit region to the blank line after the return.
 	// patch-coverage:ignore-end
 	fn matches_gitignore(&self, path: &Path, is_dir: bool) -> bool {
+		if self.gitignore.is_empty() {
+			return false;
+		}
+
 		self.relative_path(path).is_some_and(|relative| {
 			self.gitignore
 				.matched_path_or_any_parents(&relative, is_dir)
@@ -809,18 +885,39 @@ impl DiscoveryPathFilter {
 			current = current.parent().unwrap_or(&current).to_path_buf();
 		}
 
+		let mut uncached: Vec<PathBuf> = Vec::new();
+		let mut found_nested_git = false;
+
 		while current.starts_with(&self.root) && current != self.root {
-			if current.join(".git").exists() {
-				return true;
+			if let Ok(cache) = self.nested_git_cache.read()
+				&& let Some(&cached) = cache.get(&current)
+			{
+				found_nested_git = cached;
+				break;
 			}
 
+			if current.join(".git").exists() {
+				found_nested_git = true;
+				uncached.push(current);
+				break;
+			}
+
+			uncached.push(current.clone());
 			let Some(parent) = current.parent() else {
 				break;
 			};
 			current = parent.to_path_buf();
 		}
 
-		false
+		if !uncached.is_empty()
+			&& let Ok(mut cache) = self.nested_git_cache.write()
+		{
+			for dir in uncached {
+				cache.insert(dir, found_nested_git);
+			}
+		}
+
+		found_nested_git
 	}
 
 	fn relative_path(&self, path: &Path) -> Option<PathBuf> {
@@ -934,7 +1031,11 @@ where
 			.git_global(false)
 			.parents(true)
 			.filter_entry(move |entry| {
-				entry.depth() == 0 || path_filter.should_descend(entry.path())
+				entry.depth() == 0
+					|| !entry
+						.file_type()
+						.is_some_and(|file_type| file_type.is_dir())
+					|| path_filter.should_descend_child(entry.path())
 			});
 
 		for entry in builder.build() {
@@ -1028,7 +1129,9 @@ fn root_relative_workspace_glob_pattern(root: &Path, path: &str) -> String {
 	path.to_string_lossy().into_owned()
 }
 
-fn workspace_glob_search_root(root: &Path, pattern: &str) -> PathBuf {
+/// Return the narrowest literal directory under `root` that can contain matches for `pattern`.
+#[must_use]
+pub fn workspace_glob_search_root(root: &Path, pattern: &str) -> PathBuf {
 	let literal_walk_root = literal_workspace_glob_walk_root(pattern);
 
 	if literal_walk_root.as_os_str().is_empty() {
@@ -1054,18 +1157,19 @@ fn literal_workspace_glob_walk_root(pattern: &str) -> PathBuf {
 	root
 }
 
+fn is_ignored_discovery_dir_name_str(name: &str) -> bool {
+	matches!(
+		name,
+		".git" | "target" | "node_modules" | ".devenv" | ".claude" | ".fvm" | ".repos" | "book"
+	)
+}
+
 fn ignored_discovery_dir_name(path: &Path) -> bool {
 	path.components().any(|component| {
-		component.as_os_str().to_str().is_some_and(|name| {
-			matches!(
-				name,
-				".git"
-					| "target" | "node_modules"
-					| ".devenv" | ".claude"
-					| ".fvm" | ".repos"
-					| "book"
-			)
-		})
+		component
+			.as_os_str()
+			.to_str()
+			.is_some_and(is_ignored_discovery_dir_name_str)
 	})
 }
 
@@ -8443,16 +8547,313 @@ pub struct AdapterDiscovery {
 	pub warnings: Vec<String>,
 }
 
+const SCAN_CARGO: u16 = 1 << 0;
+const SCAN_NPM: u16 = 1 << 1;
+const SCAN_DENO: u16 = 1 << 2;
+const SCAN_DART: u16 = 1 << 3;
+const SCAN_PYTHON: u16 = 1 << 4;
+const SCAN_GO: u16 = 1 << 5;
+const SCAN_SWIFT: u16 = 1 << 6;
+const SCAN_COCOAPODS: u16 = 1 << 7;
+const SCAN_GRADLE: u16 = 1 << 8;
+const SCAN_FILTERED: u16 = SCAN_CARGO | SCAN_NPM | SCAN_DENO | SCAN_DART;
+
+/// Pre-scanned manifest paths collected in a single directory traversal so
+/// multi-ecosystem workspace discovery does not walk the repository once per
+/// adapter.
+#[derive(Debug, Default)]
+pub struct WorkspaceDiscoveryScan {
+	pub normalized_root: PathBuf,
+	pub cargo_manifests: Vec<PathBuf>,
+	pub npm_package_jsons: Vec<PathBuf>,
+	pub pnpm_workspaces: Vec<PathBuf>,
+	pub deno_manifests: Vec<PathBuf>,
+	pub dart_manifests: Vec<PathBuf>,
+	pub python_manifests: Vec<PathBuf>,
+	pub go_manifests: Vec<PathBuf>,
+	pub swift_manifests: Vec<PathBuf>,
+	pub cocoapods_manifests: Vec<PathBuf>,
+	pub gradle_manifests: Vec<PathBuf>,
+}
+
+impl WorkspaceDiscoveryScan {
+	#[must_use]
+	fn ecosystem_bit(ecosystem: Ecosystem) -> u16 {
+		match ecosystem {
+			Ecosystem::Cargo => SCAN_CARGO,
+			Ecosystem::Npm => SCAN_NPM,
+			Ecosystem::Deno => SCAN_DENO,
+			Ecosystem::Dart => SCAN_DART,
+			Ecosystem::Python => SCAN_PYTHON,
+			Ecosystem::Go => SCAN_GO,
+			Ecosystem::Swift => SCAN_SWIFT,
+			Ecosystem::CocoaPods => SCAN_COCOAPODS,
+			Ecosystem::Gradle => SCAN_GRADLE,
+		}
+	}
+
+	/// Return `true` when the single-pass scan found at least one manifest for `ecosystem`.
+	#[must_use]
+	pub fn has_manifests_for(&self, ecosystem: Ecosystem) -> bool {
+		match ecosystem {
+			Ecosystem::Cargo => !self.cargo_manifests.is_empty(),
+			Ecosystem::Npm => {
+				!self.npm_package_jsons.is_empty() || !self.pnpm_workspaces.is_empty()
+			}
+			Ecosystem::Deno => !self.deno_manifests.is_empty(),
+			Ecosystem::Dart => !self.dart_manifests.is_empty(),
+			Ecosystem::Python => !self.python_manifests.is_empty(),
+			Ecosystem::Go => !self.go_manifests.is_empty(),
+			Ecosystem::Swift => !self.swift_manifests.is_empty(),
+			Ecosystem::CocoaPods => !self.cocoapods_manifests.is_empty(),
+			Ecosystem::Gradle => !self.gradle_manifests.is_empty(),
+		}
+	}
+
+	/// Walk `root` once, applying each ecosystem's directory pruning rules and
+	/// bucketing every discovered manifest path.
+	#[must_use]
+	fn scan(root: &Path, initial_mask: u16) -> Self {
+		let normalized_root = normalize_path(root);
+		let mut scan = Self {
+			normalized_root: normalized_root.clone(),
+			..Self::default()
+		};
+
+		if initial_mask == 0 {
+			return scan;
+		}
+
+		let filter =
+			(initial_mask & SCAN_FILTERED != 0).then(|| DiscoveryPathFilter::new(&normalized_root));
+		let mut stack: Vec<(PathBuf, u16, bool)> = vec![(normalized_root, initial_mask, false)];
+		let mut dir_files: Vec<(PathBuf, std::ffi::OsString, bool)> = Vec::new();
+		let mut dir_subdirs: Vec<(PathBuf, std::ffi::OsString)> = Vec::new();
+
+		while let Some((dir, mut mask, is_child)) = stack.pop() {
+			let Ok(entries) = fs::read_dir(&dir) else {
+				continue;
+			};
+
+			dir_files.clear();
+			dir_subdirs.clear();
+			let mut has_nested_git = false;
+
+			for entry in entries.flatten() {
+				let file_name = entry.file_name();
+				if is_child && file_name == ".git" {
+					has_nested_git = true;
+					continue;
+				}
+				let Ok(file_type) = entry.file_type() else {
+					continue;
+				};
+				if file_type.is_dir() {
+					dir_subdirs.push((entry.path(), file_name));
+				} else {
+					dir_files.push((entry.path(), file_name, file_type.is_symlink()));
+				}
+			}
+
+			if has_nested_git {
+				mask &= !SCAN_FILTERED;
+				if mask == 0 {
+					continue;
+				}
+			}
+
+			for (path, file_name, is_symlink) in dir_files.drain(..) {
+				let Some(name) = file_name.to_str() else {
+					continue;
+				};
+
+				let resolve = |raw_path: PathBuf| {
+					if is_symlink {
+						normalize_path(&raw_path)
+					} else {
+						raw_path
+					}
+				};
+
+				match name {
+					"Cargo.toml" if mask & SCAN_CARGO != 0 => {
+						if filter
+							.as_ref()
+							.is_none_or(|f| f.allows_file_in_allowed_dir(&path))
+						{
+							scan.cargo_manifests.push(resolve(path));
+						}
+					}
+					"package.json" if mask & SCAN_NPM != 0 => {
+						if filter
+							.as_ref()
+							.is_none_or(|f| f.allows_file_in_allowed_dir(&path))
+						{
+							scan.npm_package_jsons.push(resolve(path));
+						}
+					}
+					"pnpm-workspace.yaml" if mask & SCAN_NPM != 0 => {
+						if filter
+							.as_ref()
+							.is_none_or(|f| f.allows_file_in_allowed_dir(&path))
+						{
+							scan.pnpm_workspaces.push(resolve(path));
+						}
+					}
+					"deno.json" | "deno.jsonc" if mask & SCAN_DENO != 0 => {
+						if filter
+							.as_ref()
+							.is_none_or(|f| f.allows_file_in_allowed_dir(&path))
+						{
+							scan.deno_manifests.push(resolve(path));
+						}
+					}
+					"pubspec.yaml" if mask & SCAN_DART != 0 => {
+						if filter
+							.as_ref()
+							.is_none_or(|f| f.allows_file_in_allowed_dir(&path))
+						{
+							scan.dart_manifests.push(resolve(path));
+						}
+					}
+					"pyproject.toml" if mask & SCAN_PYTHON != 0 => {
+						scan.python_manifests.push(resolve(path));
+					}
+					"go.mod" if mask & SCAN_GO != 0 => {
+						scan.go_manifests.push(resolve(path));
+					}
+					"Package.swift" if mask & SCAN_SWIFT != 0 => {
+						scan.swift_manifests.push(resolve(path));
+					}
+					"gradle.properties" if mask & SCAN_GRADLE != 0 => {
+						scan.gradle_manifests.push(resolve(path));
+					}
+					_ if mask & SCAN_COCOAPODS != 0
+						&& (name.ends_with(".podspec") || name.ends_with(".podspec.json")) =>
+					{
+						scan.cocoapods_manifests.push(resolve(path));
+					}
+					_ => {}
+				}
+			}
+
+			for (child_path, file_name) in dir_subdirs.drain(..) {
+				let name = file_name.to_string_lossy();
+				if matches!(
+					name.as_ref(),
+					".git" | "target" | "node_modules" | ".devenv" | "book"
+				) {
+					continue;
+				}
+
+				let mut child_mask = mask;
+
+				if child_mask & SCAN_FILTERED != 0 {
+					let ignored_name = is_ignored_discovery_dir_name_str(name.as_ref());
+					let ignored_git = !ignored_name
+						&& filter.as_ref().is_some_and(|f| {
+							!f.gitignore.is_empty()
+								&& child_path
+									.strip_prefix(&scan.normalized_root)
+									.ok()
+									.is_some_and(|relative| {
+										f.gitignore.matched(relative, true).is_ignore()
+									})
+						});
+					if ignored_name || ignored_git {
+						child_mask &= !SCAN_FILTERED;
+					}
+				}
+
+				if child_mask & SCAN_PYTHON != 0
+					&& (matches!(
+						name.as_ref(),
+						".venv"
+							| "venv" | "__pycache__"
+							| ".mypy_cache" | ".ruff_cache"
+							| ".pytest_cache" | ".tox"
+							| "dist" | "build" | ".eggs"
+					) || name.ends_with(".egg-info"))
+				{
+					child_mask &= !SCAN_PYTHON;
+				}
+
+				if child_mask & SCAN_GO != 0 && matches!(name.as_ref(), "vendor" | "testdata") {
+					child_mask &= !SCAN_GO;
+				}
+
+				if child_mask & (SCAN_SWIFT | SCAN_COCOAPODS) != 0
+					&& matches!(
+						name.as_ref(),
+						".build" | ".gradle" | "DerivedData" | "Pods" | "testdata" | "vendor"
+					) {
+					child_mask &= !(SCAN_SWIFT | SCAN_COCOAPODS);
+				}
+
+				if child_mask & SCAN_GRADLE != 0
+					&& matches!(name.as_ref(), ".gradle" | "build" | "testdata" | "vendor")
+				{
+					child_mask &= !SCAN_GRADLE;
+				}
+
+				if child_mask != 0 {
+					stack.push((child_path, child_mask, true));
+				}
+			}
+		}
+
+		scan.cargo_manifests.sort();
+		scan.npm_package_jsons.sort();
+		scan.pnpm_workspaces.sort();
+		scan.deno_manifests.sort();
+		scan.dart_manifests.sort();
+		scan.python_manifests.sort();
+		scan.go_manifests.sort();
+		scan.swift_manifests.sort();
+		scan.cocoapods_manifests.sort();
+		scan.gradle_manifests.sort();
+
+		scan
+	}
+}
+
 pub trait EcosystemAdapter: Send + Sync {
 	fn ecosystem(&self) -> Ecosystem;
 
 	fn discover(&self, root: &Path) -> MonochangeResult<AdapterDiscovery>;
+
+	/// Return `true` when this adapter consumes pre-scanned manifest paths from
+	/// [`WorkspaceDiscoveryScan`] via [`Self::discover_with_scan`].
+	fn uses_workspace_scan(&self) -> bool {
+		false
+	}
+
+	/// Discover packages using manifest paths already collected in a shared
+	/// single-pass workspace scan.
+	fn discover_with_scan(
+		&self,
+		root: &Path,
+		_scan: &WorkspaceDiscoveryScan,
+	) -> MonochangeResult<AdapterDiscovery> {
+		self.discover(root)
+	}
 
 	fn load_configured(
 		&self,
 		root: &Path,
 		package_path: &Path,
 	) -> MonochangeResult<Option<PackageRecord>>;
+
+	fn load_configured_batch(
+		&self,
+		root: &Path,
+		package_paths: &[PathBuf],
+	) -> MonochangeResult<Vec<Option<PackageRecord>>> {
+		package_paths
+			.iter()
+			.map(|package_path| self.load_configured(root, package_path))
+			.collect()
+	}
 
 	fn supported_versioned_file_kind(&self, path: &Path) -> bool;
 
@@ -8534,27 +8935,102 @@ impl EcosystemRegistry {
 	}
 
 	pub fn discover_all(&self, root: &Path) -> MonochangeResult<AdapterDiscovery> {
+		Ok(self.discover_with_enabled_filter(root, |_| true))
+	}
+
+	/// Discover packages across all ecosystems that are not explicitly disabled
+	/// (`enabled = false`) in `configuration`, using a single shared directory scan.
+	pub fn discover_all_for_configuration(
+		&self,
+		root: &Path,
+		configuration: &WorkspaceConfiguration,
+	) -> MonochangeResult<AdapterDiscovery> {
+		Ok(self.discover_with_enabled_filter(root, |ecosystem| {
+			configuration.ecosystem_settings(ecosystem).enabled != Some(false)
+		}))
+	}
+
+	fn discover_with_enabled_filter<F>(&self, root: &Path, is_enabled: F) -> AdapterDiscovery
+	where
+		F: Fn(Ecosystem) -> bool,
+	{
+		let active_adapters: Vec<&dyn EcosystemAdapter> = self
+			.adapters
+			.iter()
+			.map(AsRef::as_ref)
+			.filter(|adapter| is_enabled(adapter.ecosystem()))
+			.collect();
+
+		let mut scan_mask = 0u16;
+		for adapter in &active_adapters {
+			if adapter.uses_workspace_scan() {
+				scan_mask |= WorkspaceDiscoveryScan::ecosystem_bit(adapter.ecosystem());
+			}
+		}
+
+		let scan = (scan_mask != 0).then(|| WorkspaceDiscoveryScan::scan(root, scan_mask));
+		let runnable_adapters: Vec<&dyn EcosystemAdapter> = active_adapters
+			.into_iter()
+			.filter(|adapter| {
+				!adapter.uses_workspace_scan()
+					|| scan
+						.as_ref()
+						.is_some_and(|scan| scan.has_manifests_for(adapter.ecosystem()))
+			})
+			.collect();
+
+		let run_adapter = |adapter: &dyn EcosystemAdapter| {
+			if let Some(scan_ref) = scan.as_ref()
+				&& adapter.uses_workspace_scan()
+			{
+				adapter.discover_with_scan(root, scan_ref)
+			} else {
+				adapter.discover(root)
+			}
+		};
+
 		let results: Vec<(Ecosystem, Result<AdapterDiscovery, MonochangeError>)> =
-			std::thread::scope(|scope| {
-				self.adapters
-					.iter()
+			if runnable_adapters.len() <= 1 {
+				runnable_adapters
+					.into_iter()
 					.map(|adapter| {
-						let ecosystem = adapter.ecosystem();
-						let handle = scope.spawn(move || adapter.discover(root));
-						(ecosystem, handle)
-					})
-					.map(|(ecosystem, handle)| {
-						(
-							ecosystem,
-							handle.join().unwrap_or_else(|_| {
-								Err(MonochangeError::Discovery(
-									"ecosystem discovery worker panicked".to_string(),
-								))
-							}),
-						)
+						let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+							run_adapter(adapter)
+						}))
+						.unwrap_or_else(|_| {
+							Err(MonochangeError::Discovery(
+								"ecosystem discovery worker panicked".to_string(),
+							))
+						});
+						(adapter.ecosystem(), result)
 					})
 					.collect()
-			});
+			} else {
+				std::thread::scope(|scope| {
+					let handles: Vec<_> = runnable_adapters
+						.into_iter()
+						.map(|adapter| {
+							let ecosystem = adapter.ecosystem();
+							let handle = scope.spawn(move || run_adapter(adapter));
+							(ecosystem, handle)
+						})
+						.collect();
+
+					handles
+						.into_iter()
+						.map(|(ecosystem, handle)| {
+							(
+								ecosystem,
+								handle.join().unwrap_or_else(|_| {
+									Err(MonochangeError::Discovery(
+										"ecosystem discovery worker panicked".to_string(),
+									))
+								}),
+							)
+						})
+						.collect()
+				})
+			};
 
 		let mut packages = Vec::new();
 		let mut warnings = Vec::new();
@@ -8571,7 +9047,7 @@ impl EcosystemRegistry {
 			}
 		}
 
-		Ok(AdapterDiscovery { packages, warnings })
+		AdapterDiscovery { packages, warnings }
 	}
 
 	pub fn adapter_for_ecosystem(&self, ecosystem: Ecosystem) -> Option<&dyn EcosystemAdapter> {
@@ -8590,6 +9066,18 @@ impl EcosystemRegistry {
 		match self.adapter_for_ecosystem(ecosystem) {
 			Some(adapter) => adapter.load_configured(root, package_path),
 			None => Ok(None),
+		}
+	}
+
+	pub fn load_configured_batch(
+		&self,
+		root: &Path,
+		package_paths: &[PathBuf],
+		ecosystem: Ecosystem,
+	) -> MonochangeResult<Vec<Option<PackageRecord>>> {
+		match self.adapter_for_ecosystem(ecosystem) {
+			Some(adapter) => adapter.load_configured_batch(root, package_paths),
+			None => Ok(vec![None; package_paths.len()]),
 		}
 	}
 

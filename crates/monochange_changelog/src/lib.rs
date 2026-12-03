@@ -166,6 +166,38 @@ pub struct ChangelogBuildContext<'a> {
 pub fn build_changelog_updates(
 	context: ChangelogBuildContext<'_>,
 ) -> MonochangeResult<Vec<ChangelogUpdate>> {
+	let package_changelog_targets = &context.changelog_targets.0;
+	let group_changelog_targets = &context.changelog_targets.1;
+
+	if package_changelog_targets.is_empty()
+		&& group_changelog_targets.is_empty()
+		&& context.configuration.changelog.outputs.is_empty()
+	{
+		return Ok(Vec::new());
+	}
+
+	let packages_by_id: std::collections::HashMap<&str, &PackageRecord> = context
+		.packages
+		.iter()
+		.map(|package| (package.id.as_str(), package))
+		.collect();
+	let package_changelog_titles: std::collections::HashMap<&str, &str> = context
+		.release_targets
+		.iter()
+		.flat_map(|rt| {
+			let title = rt.rendered_changelog_title.as_str();
+			match rt.kind {
+				ReleaseOwnerKind::Package => vec![(rt.id.as_str(), title)],
+				ReleaseOwnerKind::Group => {
+					rt.members
+						.iter()
+						.map(|member| (member.as_str(), title))
+						.collect()
+				}
+			}
+		})
+		.collect();
+
 	let changeset_context_by_path = context
 		.changesets
 		.iter()
@@ -191,7 +223,7 @@ pub fn build_changelog_updates(
 		.filter_map(|signal| {
 			build_release_note_change(
 				signal,
-				context.packages,
+				&packages_by_id,
 				context.root,
 				&context.configuration.changelog,
 				&changeset_context_by_path,
@@ -231,8 +263,6 @@ pub fn build_changelog_updates(
 		.collect::<BTreeMap<_, _>>();
 
 	let mut updates = Vec::new();
-	let package_changelog_targets = &context.changelog_targets.0;
-	let group_changelog_targets = &context.changelog_targets.1;
 
 	for decision in context
 		.plan
@@ -243,11 +273,7 @@ pub fn build_changelog_updates(
 		let Some(changelog_target) = package_changelog_targets.get(&decision.package_id) else {
 			continue;
 		};
-		let Some(package) = context
-			.packages
-			.iter()
-			.find(|package| package.id == decision.package_id)
-		else {
+		let Some(package) = packages_by_id.get(decision.package_id.as_str()).copied() else {
 			continue;
 		};
 		let Some(planned_version) = decision.planned_version.as_ref() else {
@@ -287,17 +313,9 @@ pub fn build_changelog_updates(
 			package_changes.as_ref(),
 			&planned_version.to_string(),
 		);
-		let changelog_title = context
-			.release_targets
-			.iter()
-			.find(|rt| {
-				(rt.kind == ReleaseOwnerKind::Package && rt.id == package_id)
-					|| (rt.kind == ReleaseOwnerKind::Group && rt.members.contains(&package_id))
-			})
-			.map_or_else(
-				|| planned_version.to_string(),
-				|rt| rt.rendered_changelog_title.clone(),
-			);
+		let changelog_title = package_changelog_titles
+			.get(package_id.as_str())
+			.map_or_else(|| planned_version.to_string(), |title| (*title).to_string());
 		let document = build_release_notes_document(
 			&package_id,
 			&changelog_title,
@@ -1096,15 +1114,13 @@ fn dedup_changelog_updates(updates: Vec<ChangelogUpdate>) -> Vec<ChangelogUpdate
 
 fn build_release_note_change(
 	signal: &ChangeSignal,
-	packages: &[PackageRecord],
+	packages_by_id: &std::collections::HashMap<&str, &PackageRecord>,
 	root: &Path,
 	changelog: &ChangelogSettings,
 	changeset_context_by_path: &BTreeMap<PathBuf, RenderedChangesetContext>,
 ) -> Option<ReleaseNoteChange> {
 	let summary = signal.notes.clone()?;
-	let package = packages
-		.iter()
-		.find(|package| package.id == signal.package_id)?;
+	let package = packages_by_id.get(signal.package_id.as_str()).copied()?;
 	let package_id = config_package_id(package);
 	let source_path = root_relative(root, &signal.source_path);
 	let rendered_context = changeset_context_by_path.get(&source_path);

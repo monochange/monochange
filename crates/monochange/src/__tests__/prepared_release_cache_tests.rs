@@ -103,10 +103,11 @@ async fn load_prepared_release_execution_returns_cached_release_with_message_and
 	let artifact_path = explicit_artifact_path(root);
 	let configuration = load_workspace_configuration(root)
 		.unwrap_or_else(|error| panic!("load workspace configuration: {error}"));
-	let prepared =
-		crate::workspace_ops::prepare_release_execution_with_file_diffs(root, false, true, false)
-			.await
-			.unwrap_or_else(|error| panic!("prepare release execution: {error}"));
+	let prepared = Box::pin(
+		crate::workspace_ops::prepare_release_execution_with_file_diffs(root, false, true, false),
+	)
+	.await
+	.unwrap_or_else(|error| panic!("prepare release execution: {error}"));
 	save_prepared_release_execution(
 		root,
 		&configuration,

@@ -47,6 +47,7 @@ use monochange_core::MonochangeError;
 use monochange_core::MonochangeResult;
 use monochange_core::PackageRecord;
 use monochange_core::PublishState;
+use monochange_core::WorkspaceDiscoveryScan;
 use monochange_core::normalize_path;
 use regex::Regex;
 use semver::Version;
@@ -70,6 +71,21 @@ impl EcosystemAdapter for CocoaPodsAdapter {
 
 	fn discover(&self, root: &Path) -> MonochangeResult<AdapterDiscovery> {
 		discover_pods(root)
+	}
+
+	fn uses_workspace_scan(&self) -> bool {
+		true
+	}
+
+	fn discover_with_scan(
+		&self,
+		root: &Path,
+		scan: &WorkspaceDiscoveryScan,
+	) -> MonochangeResult<AdapterDiscovery> {
+		Ok(discover_pods_from_manifests(
+			root,
+			&scan.cocoapods_manifests,
+		))
 	}
 
 	fn load_configured(
@@ -120,11 +136,16 @@ pub fn supported_versioned_file_kind(path: &Path) -> Option<CocoaPodsVersionedFi
 
 #[tracing::instrument(skip_all)]
 pub fn discover_pods(root: &Path) -> MonochangeResult<AdapterDiscovery> {
+	let manifests = find_all_podspec_files(root);
+	Ok(discover_pods_from_manifests(root, &manifests))
+}
+
+fn discover_pods_from_manifests(root: &Path, manifests: &[PathBuf]) -> AdapterDiscovery {
 	let mut packages = Vec::new();
 	let mut warnings = Vec::new();
 
-	for podspec_path in find_all_podspec_files(root) {
-		match parse_podspec(&podspec_path, root) {
+	for podspec_path in manifests {
+		match parse_podspec(podspec_path, root) {
 			Ok(Some(package)) => packages.push(package),
 			Ok(None) => {}
 			Err(error) => {
@@ -138,7 +159,7 @@ pub fn discover_pods(root: &Path) -> MonochangeResult<AdapterDiscovery> {
 
 	tracing::debug!(packages = packages.len(), "discovered cocoapods pods");
 
-	Ok(AdapterDiscovery { packages, warnings })
+	AdapterDiscovery { packages, warnings }
 }
 
 /// Load the package record for a configured pod directory.

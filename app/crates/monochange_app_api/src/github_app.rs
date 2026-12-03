@@ -100,7 +100,20 @@ pub enum GitHubAppError {
 	EmptyTokenEncryptionKey,
 }
 
-/// Monochange GitHub App credentials resolved from the environment.
+#[derive(Default)]
+struct AuthCache {
+	encoding_key: std::sync::OnceLock<EncodingKey>,
+	app_jwt: std::sync::RwLock<Option<(i64, String)>>,
+	installation_url: std::sync::OnceLock<String>,
+}
+
+impl std::fmt::Debug for AuthCache {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		f.debug_struct("AuthCache").finish_non_exhaustive()
+	}
+}
+
+/// monochange GitHub App credentials resolved from the environment.
 #[derive(Debug, Clone)]
 pub struct GitHubAppAuth {
 	pub app_id: String,
@@ -108,6 +121,7 @@ pub struct GitHubAppAuth {
 	webhook_secret: String,
 	/// API base URL; `https://api.github.com` unless overridden for GitHub Enterprise.
 	pub api_url: String,
+	cache: std::sync::Arc<AuthCache>,
 }
 
 impl GitHubAppAuth {
@@ -120,6 +134,7 @@ impl GitHubAppAuth {
 			private_key: private_key.to_string(),
 			webhook_secret: webhook_secret.to_string(),
 			api_url: api_url.trim_end_matches('/').to_string(),
+			cache: std::sync::Arc::new(AuthCache::default()),
 		}
 	}
 
@@ -146,6 +161,7 @@ impl GitHubAppAuth {
 			private_key,
 			webhook_secret,
 			api_url: api_url.trim_end_matches('/').to_string(),
+			cache: std::sync::Arc::new(AuthCache::default()),
 		})
 	}
 
@@ -170,18 +186,47 @@ impl GitHubAppAuth {
 		}
 	}
 
-	/// Sign the short-lived GitHub App JWT used to mint installation tokens.
+	/// Sign the short-lived GitHub App JWT used to mint installation tokens,
+	/// reusing the parsed RSA key and caching the signed JWT for 7 minutes.
 	fn app_jwt(&self) -> Result<String, GitHubAppError> {
 		let now = chrono::Utc::now().timestamp();
+		if let Ok(guard) = self.cache.app_jwt.read()
+			&& let Some((exp, token)) = guard.as_ref()
+			&& *exp > now + 120
+		{
+			return Ok(token.clone());
+		}
+
+		let key = if let Some(cached) = self.cache.encoding_key.get() {
+			cached
+		} else {
+			let parsed = EncodingKey::from_rsa_pem(self.private_key.as_bytes())
+				.map_err(GitHubAppError::Jwt)?;
+			let _ = self.cache.encoding_key.set(parsed);
+			self.cache.encoding_key.get().ok_or_else(|| {
+				GitHubAppError::Jwt(
+					jsonwebtoken::errors::ErrorKind::InvalidRsaKey(
+						"key cache uninitialized".to_owned(),
+					)
+					.into(),
+				)
+			})?
+		};
+
+		let exp = now + (9 * 60);
 		let claims = serde_json::json!({
 			"iat": now,
-			"exp": now + (9 * 60),
+			"exp": exp,
 			"iss": self.app_id,
 		});
-		let key =
-			EncodingKey::from_rsa_pem(self.private_key.as_bytes()).map_err(GitHubAppError::Jwt)?;
-		encode(&Header::new(jsonwebtoken::Algorithm::RS256), &claims, &key)
-			.map_err(GitHubAppError::Jwt)
+		let token = encode(&Header::new(jsonwebtoken::Algorithm::RS256), &claims, key)
+			.map_err(GitHubAppError::Jwt)?;
+
+		if let Ok(mut guard) = self.cache.app_jwt.write() {
+			*guard = Some((exp, token.clone()));
+		}
+
+		Ok(token)
 	}
 
 	/// Resolve the configured app's repository installation page.
@@ -193,6 +238,10 @@ impl GitHubAppAuth {
 	/// # Errors
 	/// Returns an error if app signing, the GitHub request, or slug validation fails.
 	pub async fn installation_url(&self, http: &reqwest::Client) -> Result<String, GitHubAppError> {
+		if let Some(url) = self.cache.installation_url.get() {
+			return Ok(url.clone());
+		}
+
 		let metadata: AppMetadata = self.app_get(http, "/app", "read app metadata").await?;
 		let slug = metadata.slug;
 
@@ -204,7 +253,9 @@ impl GitHubAppAuth {
 			return Err(GitHubAppError::InvalidAppSlug);
 		}
 
-		Ok(format!("https://github.com/apps/{slug}/installations/new"))
+		let url = format!("https://github.com/apps/{slug}/installations/new");
+		let _ = self.cache.installation_url.set(url.clone());
+		Ok(url)
 	}
 
 	/// Mint a one-hour installation token for one GitHub App installation.

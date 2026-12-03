@@ -353,7 +353,11 @@ fn workspace_target(workspace_href: &Memo<String>) -> Option<&'static str> {
 /// Explain the release workspace before asking visitors to install it.
 #[component]
 pub fn HomePage() -> impl IntoView {
-	let session = Resource::new_blocking(|| (), |()| get_session());
+	let session = use_context::<monochange_projects::components::navbar::SharedSession>()
+		.map_or_else(
+			|| Resource::new_blocking(|| (), |()| get_session()),
+			|shared| shared.0,
+		);
 	let workspace_href = Memo::new(move |_| workspace_href_for(session.get()));
 
 	view! {
@@ -363,6 +367,21 @@ pub fn HomePage() -> impl IntoView {
 		<EcosystemSection />
 		<WorkspaceSection workspace_href=workspace_href />
 		<ClosingSection />
+	}
+}
+
+/// Homepage route split into its own WASM chunk so interior routes do not
+/// download the homepage's interactive plan console on hydration.
+pub struct HomeRoute;
+
+#[leptos_router::lazy_route]
+impl leptos_router::LazyRoute for HomeRoute {
+	fn data() -> Self {
+		Self
+	}
+
+	fn view(_: Self) -> AnyView {
+		view! { <HomePage /> }.into_any()
 	}
 }
 

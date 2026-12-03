@@ -153,7 +153,7 @@ fn JobCard(
 	let retryable = matches!(job.status, JobStatus::Cancelled | JobStatus::Failed);
 	let stopped = matches!(job.status, JobStatus::Running | JobStatus::CancelRequested);
 	view! {
-		<article class="console-card"><h3>{format!("{} · {} · {:?}",job.brief.item,job.id,job.status)}</h3>
+		<article class="console-card"><h3>{format!("{} · {} · {}", job.brief.item, job.id, job_status_label(job.status))}</h3>
 			<p>{format!("{} at {}",job.brief.repository,job.brief.commit)}</p>
 			{job.reason.map(|reason|view! { <p>{reason}</p> })}
 			{job.plan.map(|plan|view! {
@@ -175,5 +175,22 @@ fn JobCard(
 			{stopped.then(||view! { <details><summary>"Worker disconnected?"</summary><p>"Wait for its lease to expire, stop the agent on its machine, then confirm before retrying."</p><ActionForm action=action><Fields organization=organization.get_value() project=project.get_value() command="confirm_stopped" id=job_id.get_value() /><label>"How you verified the worker stopped"<textarea name="rationale" maxlength="2000" required></textarea></label><button type="submit">"Confirm worker has stopped"</button></ActionForm></details> })}
 			{job.pull_request.map(|url|view! { <a class="text-link" href=url>"Review draft pull request"</a> })}
 		</article>
+	}
+}
+
+fn job_status_label(status: JobStatus) -> &'static str {
+	match status {
+		JobStatus::Queued => "Queued",
+		JobStatus::Running => "Running",
+		JobStatus::Publishing => "Publishing",
+		JobStatus::AwaitingApproval => "AwaitingApproval",
+		JobStatus::Approved => "Approved",
+		JobStatus::ChangesRequested => "ChangesRequested",
+		JobStatus::Rejected => "Rejected",
+		JobStatus::CancelRequested => "CancelRequested",
+		JobStatus::Cancelled => "Cancelled",
+		JobStatus::Failed => "Failed",
+		JobStatus::Completed => "Completed",
+		JobStatus::Superseded => "Superseded",
 	}
 }

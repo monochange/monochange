@@ -1779,13 +1779,14 @@ fn custom_release_tags_select_semver_maximum_and_previous_context() {
 		latest_release_tag_in(&tags, "sdk", "go", &format),
 		Some(previous.clone())
 	);
-	let context = TitleRenderContext::new(
+	let context = TitleRenderContext::with_datetime(
 		"sdk",
 		"1.10.0",
 		1,
 		None,
 		"go/sdk/release-1.10.0-ready",
 		Some((previous.0, &previous.1)),
+		resolve_release_datetime(),
 	);
 	assert_eq!(
 		context.render("{{ previous_version }} -> {{ version }}"),

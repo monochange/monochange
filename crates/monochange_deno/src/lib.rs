@@ -29,11 +29,11 @@ use monochange_core::PackageRecord;
 use monochange_core::PublishState;
 use monochange_core::ReleasePlan;
 use monochange_core::SourceConfiguration;
+use monochange_core::WorkspaceDiscoveryScan;
 use monochange_core::normalize_path;
 use monochange_publish::PublishRequest;
 use semver::Version;
 use serde_json::Value;
-use walkdir::DirEntry;
 use walkdir::WalkDir;
 
 pub const DENO_MANIFEST_FILES: [&str; 2] = ["deno.json", "deno.jsonc"];
@@ -194,6 +194,18 @@ impl EcosystemAdapter for DenoAdapter {
 		discover_deno_packages(root)
 	}
 
+	fn uses_workspace_scan(&self) -> bool {
+		true
+	}
+
+	fn discover_with_scan(
+		&self,
+		root: &Path,
+		scan: &WorkspaceDiscoveryScan,
+	) -> MonochangeResult<AdapterDiscovery> {
+		discover_deno_packages_from_manifests(root, &scan.deno_manifests)
+	}
+
 	fn load_configured(
 		&self,
 		root: &Path,
@@ -223,10 +235,16 @@ pub fn discover_deno_packages(root: &Path) -> MonochangeResult<AdapterDiscovery>
 	// Walk the directory tree once and reuse the results for both workspace
 	// manifest discovery and standalone package discovery.
 	let all_manifests = find_all_manifests(root);
-	let workspace_manifests: Vec<PathBuf> = all_manifests
+	discover_deno_packages_from_manifests(root, &all_manifests)
+}
+
+fn discover_deno_packages_from_manifests(
+	root: &Path,
+	all_manifests: &[PathBuf],
+) -> MonochangeResult<AdapterDiscovery> {
+	let workspace_manifests: Vec<&PathBuf> = all_manifests
 		.iter()
 		.filter(|path| has_workspace_section(path).unwrap_or(false))
-		.cloned()
 		.collect();
 
 	let mut included_manifests = HashSet::new();
@@ -235,7 +253,7 @@ pub fn discover_deno_packages(root: &Path) -> MonochangeResult<AdapterDiscovery>
 
 	for workspace_manifest in workspace_manifests {
 		let (workspace_packages, workspace_warnings) =
-			discover_workspace_packages(&workspace_manifest)?;
+			discover_workspace_packages(workspace_manifest)?;
 		warnings.extend(workspace_warnings);
 
 		for package in workspace_packages {
@@ -245,12 +263,12 @@ pub fn discover_deno_packages(root: &Path) -> MonochangeResult<AdapterDiscovery>
 	}
 
 	for manifest_path in all_manifests {
-		if included_manifests.contains(&manifest_path) {
+		if included_manifests.contains(manifest_path) {
 			continue;
 		}
 
 		if let Some(package) =
-			parse_manifest(&manifest_path, manifest_path.parent().unwrap_or(root))?
+			parse_manifest(manifest_path, manifest_path.parent().unwrap_or(root))?
 		{
 			packages.push(package);
 		}
@@ -543,14 +561,30 @@ fn normalize_manifest_comments(bytes: &mut [u8]) -> Result<(), serde_json::Error
 }
 
 fn find_all_manifests(root: &Path) -> Vec<PathBuf> {
-	let filter = DiscoveryPathFilter::new(root);
-	WalkDir::new(root)
+	let normalized_root = normalize_path(root);
+	let filter = DiscoveryPathFilter::new(&normalized_root);
+	WalkDir::new(&normalized_root)
 		.into_iter()
-		.filter_entry(|entry| filter.should_descend(entry.path()))
+		.filter_entry(|entry| {
+			entry.depth() == 0
+				|| !entry.file_type().is_dir()
+				|| filter.should_descend_child(entry.path())
+		})
 		.filter_map(Result::ok)
-		.filter(|entry| DENO_MANIFEST_FILES.contains(&entry.file_name().to_string_lossy().as_ref()))
-		.map(DirEntry::into_path)
-		.map(|path| normalize_path(&path))
+		.filter(|entry| {
+			!entry.file_type().is_dir()
+				&& DENO_MANIFEST_FILES.contains(&entry.file_name().to_string_lossy().as_ref())
+				&& filter.allows_file_in_allowed_dir(entry.path())
+		})
+		.map(|entry| {
+			let is_symlink = entry.file_type().is_symlink();
+			let path = entry.into_path();
+			if is_symlink {
+				normalize_path(&path)
+			} else {
+				path
+			}
+		})
 		.collect()
 }
 

@@ -1,130 +1,142 @@
 {
 	"files": {
 		"projects/__wasm_split.______________________.js": {
-			"bytes": 2377,
-			"gzipBytes": 680
+			"bytes": 2232,
+			"gzipBytes": 671
 		},
 		"projects/__wasm_split_manifest.json": {
-			"bytes": 709,
-			"gzipBytes": 233
+			"bytes": 679,
+			"gzipBytes": 232
 		},
 		"projects/chunk_6.wasm": {
-			"bytes": 13713,
-			"gzipBytes": 6433
+			"bytes": 27801,
+			"gzipBytes": 13090
 		},
 		"projects/chunk_7.wasm": {
-			"bytes": 30939,
-			"gzipBytes": 15110
-		},
-		"projects/chunk_8.wasm": {
-			"bytes": 57059,
-			"gzipBytes": 23644
+			"bytes": 83146,
+			"gzipBytes": 31865
 		},
 		"projects/monochange_projects_web.js": {
-			"bytes": 26742,
-			"gzipBytes": 7605
+			"bytes": 26299,
+			"gzipBytes": 7473
 		},
 		"projects/monochange_projects_web_bg.wasm": {
-			"bytes": 960969,
-			"gzipBytes": 364309
+			"bytes": 903869,
+			"gzipBytes": 346733
 		},
 		"projects/split___feedback_console_route_view_8526866189374603487.wasm": {
-			"bytes": 591150,
-			"gzipBytes": 213286
+			"bytes": 564131,
+			"gzipBytes": 202344
 		},
 		"projects/split___organization_route_view_13495822508671786041.wasm": {
-			"bytes": 155632,
-			"gzipBytes": 69517
+			"bytes": 147422,
+			"gzipBytes": 64282
 		},
 		"projects/split___portal_route_view_5891345368219601793.wasm": {
-			"bytes": 359838,
-			"gzipBytes": 148550
+			"bytes": 341209,
+			"gzipBytes": 142125
 		},
 		"projects/split___project_route_view_10158607162556956734.wasm": {
-			"bytes": 90977,
-			"gzipBytes": 38842
+			"bytes": 92424,
+			"gzipBytes": 37325
 		},
 		"projects/split___projects_home_route_view_2703567038992046176.wasm": {
-			"bytes": 67717,
-			"gzipBytes": 30004
+			"bytes": 68692,
+			"gzipBytes": 29719
 		},
 		"site/__wasm_split.______________________.js": {
-			"bytes": 3197,
-			"gzipBytes": 797
+			"bytes": 3439,
+			"gzipBytes": 828
 		},
 		"site/__wasm_split_manifest.json": {
-			"bytes": 1124,
-			"gzipBytes": 318
-		},
-		"site/chunk_10.wasm": {
-			"bytes": 8715,
-			"gzipBytes": 3829
+			"bytes": 1270,
+			"gzipBytes": 339
 		},
 		"site/chunk_11.wasm": {
-			"bytes": 14104,
-			"gzipBytes": 6414
+			"bytes": 8745,
+			"gzipBytes": 3665
+		},
+		"site/chunk_12.wasm": {
+			"bytes": 26923,
+			"gzipBytes": 10873
 		},
 		"site/monochange_app.css": {
-			"bytes": 72775,
-			"gzipBytes": 14976
+			"bytes": 79356,
+			"gzipBytes": 15639
 		},
 		"site/monochange_app.js": {
-			"bytes": 26422,
-			"gzipBytes": 7462
+			"bytes": 26169,
+			"gzipBytes": 7367
 		},
 		"site/monochange_app_bg.wasm": {
-			"bytes": 970417,
-			"gzipBytes": 382210
+			"bytes": 769204,
+			"gzipBytes": 304336
 		},
-		"site/split___account_route_view_15404463439875678756.wasm": {
-			"bytes": 83424,
-			"gzipBytes": 36138
+		"site/split___account_route_view_6932707082206254765.wasm": {
+			"bytes": 81115,
+			"gzipBytes": 33840
 		},
-		"site/split___auth_callback_route_view_12016627425288013836.wasm": {
-			"bytes": 24119,
-			"gzipBytes": 11071
+		"site/split___auth_callback_route_view_5438459765960596319.wasm": {
+			"bytes": 23882,
+			"gzipBytes": 10429
 		},
 		"site/split___book_route_view_17666993872358248534.wasm": {
-			"bytes": 48551,
-			"gzipBytes": 22446
+			"bytes": 47265,
+			"gzipBytes": 21145
 		},
 		"site/split___changelog_route_view_18050757885357555981.wasm": {
-			"bytes": 49372,
-			"gzipBytes": 22754
+			"bytes": 48485,
+			"gzipBytes": 22026
 		},
-		"site/split___connect_route_view_16354542081929312001.wasm": {
-			"bytes": 64299,
-			"gzipBytes": 29613
+		"site/split___connect_route_view_18014970763949099808.wasm": {
+			"bytes": 63073,
+			"gzipBytes": 27581
 		},
 		"site/split___dashboard_route_view_14578883471362314054.wasm": {
-			"bytes": 231733,
-			"gzipBytes": 100014
+			"bytes": 220707,
+			"gzipBytes": 95270
+		},
+		"site/split___home_route_view_7160323342643076220.wasm": {
+			"bytes": 136527,
+			"gzipBytes": 59127
 		},
 		"site/split___install_route_view_9651537698978891125.wasm": {
-			"bytes": 14538,
-			"gzipBytes": 7444
+			"bytes": 14476,
+			"gzipBytes": 6963
 		},
-		"site/split___login_route_view_5096727190328531431.wasm": {
-			"bytes": 44598,
-			"gzipBytes": 21052
+		"site/split___login_route_view_15880509232005089775.wasm": {
+			"bytes": 43747,
+			"gzipBytes": 19885
 		},
 		"site/split___pricing_route_view_14841084612111332454.wasm": {
-			"bytes": 13500,
-			"gzipBytes": 6946
+			"bytes": 13610,
+			"gzipBytes": 6398
+		},
+		"fonts/bricolage-800-ext.woff2": {
+			"bytes": 11608,
+			"gzipBytes": 11608
 		},
 		"fonts/bricolage-800.woff2": {
-			"bytes": 25128,
-			"gzipBytes": 25128
+			"bytes": 12060,
+			"gzipBytes": 12060
+		},
+		"fonts/hanken-400-ext.woff2": {
+			"bytes": 8936,
+			"gzipBytes": 8936
 		},
 		"fonts/hanken-400.woff2": {
-			"bytes": 16732,
-			"gzipBytes": 16732
+			"bytes": 7332,
+			"gzipBytes": 7332
+		},
+		"fonts/hanken-700-ext.woff2": {
+			"bytes": 9076,
+			"gzipBytes": 9076
 		},
 		"fonts/hanken-700.woff2": {
-			"bytes": 17152,
-			"gzipBytes": 17152
+			"bytes": 7488,
+			"gzipBytes": 7488
 		}
 	},
-	"totalBytes": 4087722,
-	"totalGzipBytes": 1650709
+	"totalBytes": 3922397,
+	"totalGzipBytes": 1578070
 }

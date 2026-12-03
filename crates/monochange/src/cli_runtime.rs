@@ -60,7 +60,6 @@ use crate::output::text::plural;
 use crate::output::text::summarize_log;
 use crate::release_branch_policy;
 use crate::save_prepared_release_execution;
-use crate::workspace_ops::validate_cargo_workspace_version_groups;
 use crate::*;
 
 pub(crate) async fn execute_matches_with_progress(
@@ -337,9 +336,13 @@ pub(crate) async fn write_release_manifest_file(
 	let resolved_path = resolve_config_path(root, path);
 	ensure_monochange_artifact_ignored(root, &resolved_path).await?;
 	let rendered = render_release_manifest_json(OutputFormat::Json, manifest)?;
+	let content = rendered.into_bytes();
+	if fs::read(&resolved_path).is_ok_and(|existing| existing == content) {
+		return Ok(root_relative(root, &resolved_path));
+	}
 	let update = FileUpdate {
 		path: resolved_path.clone(),
-		content: rendered.into_bytes(),
+		content,
 	};
 	apply_file_updates(&[update])?;
 	Ok(root_relative(root, &resolved_path))
@@ -698,6 +701,7 @@ pub(crate) async fn execute_cli_command_with_options(
 		command_started_at,
 	);
 	let mut command_error = None;
+	let mut reused_prepared_release_path: Option<PathBuf> = None;
 
 	for (step_index, step) in cli_command.steps.iter().enumerate() {
 		let step_started_at = Instant::now();
@@ -780,6 +784,9 @@ pub(crate) async fn execute_cli_command_with_options(
 		// A `Command` step never replaces the command-level output, so the
 		// dispatcher must know the arm that ran without rendering anything.
 		let mut command_step_ran = false;
+		if !matches!(step, CliStepDefinition::PrepareRelease { .. }) {
+			reused_prepared_release_path = None;
+		}
 		let state = StepExecutionState {
 			root,
 			configuration,
@@ -791,7 +798,7 @@ pub(crate) async fn execute_cli_command_with_options(
 			step,
 			step_inputs: &step_inputs,
 		};
-		let step_output: MonochangeResult<Option<String>> = async {
+		let step_output: MonochangeResult<Option<String>> = Box::pin(async {
 			match step {
 				CliStepDefinition::Config { .. } => execute_config_step(&state, &context),
 				CliStepDefinition::Validate { .. } => {
@@ -828,6 +835,7 @@ pub(crate) async fn execute_cli_command_with_options(
 						&mut context,
 						progress,
 						&mut step_phase_timings,
+						&mut reused_prepared_release_path,
 						*allow_empty_changesets,
 					))
 					.await
@@ -984,7 +992,7 @@ pub(crate) async fn execute_cli_command_with_options(
 					))
 				}
 			}
-		}
+		})
 		.await;
 
 		let step_result = match step_output {
@@ -1049,10 +1057,19 @@ pub(crate) async fn execute_cli_command_with_options(
 	}
 
 	let artifact_path = prepared_release_path.as_deref();
-	let result =
+	let skip_resave = reused_prepared_release_path.as_deref()
+		== Some(
+			prepared_release_cache::resolve_prepared_release_artifact_path(root, artifact_path)
+				.as_path(),
+		);
+	let save_result = if skip_resave {
+		Ok(())
+	} else {
 		save_prepared_release_artifact(root, configuration, &context, artifact_path, cli_command)
 			.await
-			.and_then(|()| resolve_command_output(cli_command, &context, dry_run, output));
+	};
+	let result =
+		save_result.and_then(|()| resolve_command_output(cli_command, &context, dry_run, output));
 
 	match &result {
 		Ok(_) => {
@@ -1116,27 +1133,12 @@ fn execute_validate_step(
 ) -> MonochangeResult<Option<String>> {
 	let validation_started = Instant::now();
 	progress.phase_started("Checking workspace configuration");
-	let (warnings, mut validation_errors) =
+	let (warnings, validation_errors) =
 		lint::collect_workspace_validation_issues(state.root, state.configuration);
 	progress.phase_finished(
 		"Checked workspace configuration",
 		validation_started.elapsed(),
 	);
-
-	#[cfg(feature = "cargo")]
-	{
-		let cargo_validation_started = Instant::now();
-		progress.phase_started("Checking cargo version groups");
-
-		if let Err(error) = validate_cargo_workspace_version_groups(state.root) {
-			validation_errors.push(error.render());
-		}
-
-		progress.phase_finished(
-			"Checked cargo version groups",
-			cargo_validation_started.elapsed(),
-		);
-	}
 
 	if !context.quiet {
 		for warning in &warnings {
@@ -1228,6 +1230,7 @@ async fn execute_prepare_release_step(
 	context: &mut CliContext,
 	progress: &mut ProgressReporter,
 	step_phase_timings: &mut Vec<StepPhaseTiming>,
+	reused_prepared_release_path: &mut Option<PathBuf>,
 	allow_empty_changesets: bool,
 ) -> MonochangeResult<Option<String>> {
 	let write_empty_release_record =
@@ -1282,6 +1285,7 @@ async fn execute_prepare_release_step(
 			.steps
 			.get(state.step_index + 1..)
 			.is_some_and(steps_reference_release_file_diffs);
+	let mut can_skip_resave = false;
 	let current_head = git_head_commit(state.root).await.ok();
 	let cut_base_differs_from_head = context
 		.cut_context
@@ -1295,14 +1299,14 @@ async fn execute_prepare_release_step(
 			.as_deref()
 			.expect("cut_base_commit is Some when cut_base_differs_from_head is true");
 		(
-			prepare_release_from_cut_base_commit(
+			Box::pin(prepare_release_from_cut_base_commit(
 				state.root,
 				state.configuration,
 				cut_sha,
 				state.dry_run,
 				build_file_diffs,
 				allow_empty_changesets,
-			)
+			))
 			.await?,
 			state.cli_command.name.clone(),
 		)
@@ -1316,6 +1320,7 @@ async fn execute_prepare_release_step(
 	.await?
 	.filter(|loaded| loaded.cut_base_commit == context.cut_context.cut_base_commit)
 	{
+		can_skip_resave = loaded.originating_command.is_some();
 		context.command_logs.push(loaded.message);
 		(
 			loaded.execution,
@@ -1365,6 +1370,7 @@ async fn execute_prepare_release_step(
 					.to_string(),
 			);
 		} else {
+			can_skip_resave = false;
 			let _record_path = match context.cut_context.cut_base_commit.as_deref() {
 				Some(cut_base) => {
 					write_release_record_file_with_cut_base(
@@ -1392,6 +1398,13 @@ async fn execute_prepare_release_step(
 			.push("skipped release record: no packages were released".to_string());
 		context.release_manifest_path = None;
 	}
+
+	*reused_prepared_release_path = can_skip_resave.then(|| {
+		prepared_release_cache::resolve_prepared_release_artifact_path(
+			state.root,
+			state.prepared_release_path,
+		)
+	});
 
 	let updated_prepared_release = context.prepared_release.take().unwrap();
 	context.prepared_release = Some(updated_prepared_release);
