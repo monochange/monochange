@@ -108,10 +108,13 @@ pub async fn link_installation_organization(
 	account: &AccountIdentity,
 ) -> Result<LinkInstallationOutcome, sqlx::Error> {
 	let github_account_id = if account.provider == GITHUB {
-		if account.external_id <= 0 {
+		if account.external_id <= 0
+			|| account.login.trim().is_empty()
+			|| account.account_type.trim().is_empty()
+		{
 			tracing::warn!(
 				installation_id,
-				"refusing to link installation with non-positive GitHub account id"
+				"refusing to link installation with incomplete GitHub account identity"
 			);
 			return Ok(LinkInstallationOutcome::InvalidAccount);
 		}
@@ -150,6 +153,7 @@ pub async fn link_installation_organization(
 		}
 	}
 
+	let timestamp = now();
 	let organization_id: i32 = sqlx::query_scalar(
 		"INSERT INTO organizations (provider, github_id, github_login, github_avatar_url, account_type, created_at, updated_at)
 		 VALUES ($1, $2, $3, $4, $5, $6, $6)
@@ -165,13 +169,16 @@ pub async fn link_installation_organization(
 	.bind(&account.login)
 	.bind(&account.avatar_url)
 	.bind(&account.account_type)
-	.bind(now())
+	.bind(&timestamp)
 	.fetch_one(&mut *transaction)
 	.await?;
 	let updated = sqlx::query(
 		"UPDATE installations
 		 SET organization_id = $2,
-		     github_account_id = COALESCE(github_account_id, $3)
+		     github_account_id = COALESCE(github_account_id, $3),
+		     github_account_login = $4,
+		     github_account_type = $5,
+		     updated_at = $6
 		 WHERE id = $1
 		   AND ($3 IS NULL OR github_account_id IS NULL OR github_account_id = $3)
 		   AND (
@@ -189,6 +196,9 @@ pub async fn link_installation_organization(
 	.bind(installation_id)
 	.bind(organization_id)
 	.bind(github_account_id)
+	.bind(&account.login)
+	.bind(&account.account_type)
+	.bind(&timestamp)
 	.execute(&mut *transaction)
 	.await?;
 	if updated.rows_affected() != 1 {

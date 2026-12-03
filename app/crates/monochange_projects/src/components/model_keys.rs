@@ -10,6 +10,7 @@ use leptos::prelude::*;
 use monochange_shared::ModelKeySummary;
 use monochange_shared::ModelKeyTestResult;
 use monochange_shared::ModelProvider;
+use monochange_shared::RepositoryModelKeyScope;
 use monochange_shared::RepositoryModelLinkStatus;
 use monochange_shared::UserModelKeyLink;
 
@@ -512,7 +513,7 @@ fn UserModelKeyLinkList(
 				Some(
 					view! {
 						<p class="project-empty">
-							"No repositories use your keys. Choose a key for a repository on "
+							"No repositories use your keys. Choose a key for a personal repository on "
 							<a href="/dashboard">"your dashboard"</a> "."
 						</p>
 					}
@@ -556,22 +557,36 @@ fn UserModelKeyLinkRow(
 	unlink: ServerAction<RemoveUserModelKeyLink>,
 ) -> impl IntoView {
 	let subject = format!("link for {}", link.repository_full_name);
+	let confirm_copy = if link.inactive {
+		format!(
+			"Removes this inactive link for {}. The key stays saved.",
+			link.repository_full_name,
+		)
+	} else {
+		format!(
+			"CI in {} stops using {}. The key stays saved.",
+			link.repository_full_name, link.model_key_label,
+		)
+	};
 
 	view! {
 		<li>
 			<div>
 				<h4>{link.repository_full_name.clone()}</h4>
-				<p>{link.model_key_label.clone()} " · " <KeyHint hint=link.model_key_hint /></p>
+				<p>
+					{link.model_key_label.clone()} " · " <KeyHint hint=link.model_key_hint />
+					{link.inactive.then(|| view! {
+						" · "
+						<span class="model-key-inactive">
+							"Inactive (personal keys only apply to personal repositories)"
+						</span>
+					})}
+				</p>
 			</div>
 			<ConfirmAction label="Remove" subject=subject>
 				<leptos::form::ActionForm action=unlink attr:class="project-form">
 					<input type="hidden" name="repository_id" value=link.repository_id />
-					<p>
-						{format!(
-							"CI in {} stops using {}. The key stays saved.",
-							link.repository_full_name, link.model_key_label,
-						)}
-					</p>
+					<p>{confirm_copy}</p>
 					<SubmitButton
 						class="button button-danger"
 						label="Remove this link"
@@ -640,7 +655,7 @@ pub fn UserModelKeysSection() -> impl IntoView {
 			<div class="repository-heading">
 				<h2 id="ai-models-title">"AI models for CI"</h2>
 				<p>
-					"GitHub Actions can ask an AI model which CI jobs to run, without a provider key in every repository. monochange encrypts your key, sends it only to the provider you choose, and never shows it again."
+					"Personal keys apply to your personal repositories; organization repositories use their organization's key. monochange encrypts your key, sends it only to the provider you choose, and never shows it again."
 				</p>
 			</div>
 			<h3 id="saved-keys-title" tabindex="-1" node_ref=keys_title>"Saved keys"</h3>
@@ -725,7 +740,7 @@ fn OrganizationModelKeyRow(
 				<leptos::form::ActionForm action=remove attr:class="project-form">
 					<input type="hidden" name="organization" value=organization />
 					<p>
-						"Removing this key can't be undone. Repositories go back to the personal keys linked to them, and those without one get no AI decisions."
+						"Removing this key can't be undone. Organization repositories won't get AI decisions until you add a new organization key."
 					</p>
 					<SubmitButton
 						class="button button-danger"
@@ -755,7 +770,7 @@ fn OrganizationModelKeyCard(
 				Some(
 					view! {
 						<p class="project-empty">
-							"No organization key. Each repository uses the personal key linked to it, if any."
+							"No organization key. Add one here to enable AI CI decisions for this organization's repositories."
 						</p>
 					}
 					.into_any(),
@@ -904,7 +919,7 @@ pub fn OrganizationModelKeySection(organization: String) -> impl IntoView {
 	});
 	// patch-coverage:ignore-end
 	let introduction = format!(
-		"GitHub Actions can ask an AI model which CI jobs to run. This key covers every {organization} repository and overrides the personal keys linked to them. monochange encrypts it, sends it only to the provider you choose, and never shows it again.",
+		"GitHub Actions can ask an AI model which CI jobs to run. This key covers every {organization} repository; personal model keys only apply to personal repositories. monochange encrypts it, sends it only to the provider you choose, and never shows it again.",
 	);
 	let login = StoredValue::new(organization);
 	let current_key = Resource::new(
@@ -959,8 +974,13 @@ fn format_key_option_label(key: &ModelKeySummary) -> String {
 	)
 }
 
-/// Dashboard repository row control to link one of the signed-in user's keys,
-/// or indicate that the organization key overrides it.
+/// Dashboard repository row control:
+/// - Personal (`User`) repositories show the user's personal key selector (or
+///   a link to `/account#ai-models` when they have no saved keys).
+/// - Organization repositories show only the organization key state, with no
+///   personal selector.
+/// - Repositories with an unknown/unverified account type show a short
+///   explanation with no selector.
 #[component]
 pub fn RepositoryModelLinkControl(
 	repository_id: i32,
@@ -968,17 +988,40 @@ pub fn RepositoryModelLinkControl(
 	keys: Vec<ModelKeySummary>,
 	status: Option<RepositoryModelLinkStatus>,
 ) -> impl IntoView {
-	if status
+	let scope = status
 		.as_ref()
-		.is_some_and(|entry| entry.using_organization_key)
-	{
-		return view! {
-			<p class="repo-model-link model-key-source">
-				<span class="sr-only">{format!("AI model key for {repository_name}: ")}</span>
-				"Using organization key"
-			</p>
+		.map_or(RepositoryModelKeyScope::Unknown, |entry| entry.scope);
+	match scope {
+		RepositoryModelKeyScope::Organization => {
+			let using_organization_key = status
+				.as_ref()
+				.is_some_and(|entry| entry.using_organization_key);
+			let (class_name, label) = if using_organization_key {
+				("repo-model-link model-key-source", "Using organization key")
+			} else {
+				(
+					"repo-model-link model-key-source model-key-source-empty",
+					"No organization key",
+				)
+			};
+			return view! {
+				<p class=class_name>
+					<span class="sr-only">{format!("AI model key for {repository_name}: ")}</span>
+					{label}
+				</p>
+			}
+			.into_any();
 		}
-		.into_any();
+		RepositoryModelKeyScope::Unknown => {
+			return view! {
+				<p class="repo-model-link model-key-source model-key-source-empty">
+					<span class="sr-only">{format!("AI model key for {repository_name}: ")}</span>
+					"Account type unverified. Refresh your dashboard or reinstall the app."
+				</p>
+			}
+			.into_any();
+		}
+		RepositoryModelKeyScope::User => {}
 	}
 
 	if keys.is_empty() {

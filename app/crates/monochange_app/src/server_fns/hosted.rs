@@ -311,8 +311,10 @@ pub async fn hosted_workflow_dispatch(
 ///
 /// `401` (`invalid_token`) for a missing or rejected OIDC token, `403`
 /// (`repository_not_installed`) when the repository has no active monochange
-/// GitHub App installation, `404` (`no_model_configured`) when no organization
-/// or linked personal model key is configured, `413` (`request_too_large`) when
+/// GitHub App installation, `404` (`no_model_configured`) when no applicable
+/// AI model key is configured (an organization key for organization
+/// repositories, or a linked personal key for personal repositories), `413`
+/// (`request_too_large`) when
 /// the body exceeds 256 KiB, `422` (`invalid_request`) when the JSON or fields
 /// are invalid, `429` (`rate_limited`) when the per-IP or 60 requests/hour
 /// per-repository limit is exceeded, and `502` (`provider_failed`) when lookup,

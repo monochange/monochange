@@ -120,6 +120,7 @@ fn test_migration_writers_emit_one_statement_per_entry() {
 		crate::AddGitHubUserTokenRefresh.down_sql(welds::Syntax::Sqlite),
 		crate::AddInstallationGitHubAccountId.up_sql(welds::Syntax::Sqlite),
 		crate::AddInstallationGitHubAccountId.down_sql(welds::Syntax::Sqlite),
+		crate::ClearModelLinksOnInstallationOwnerChange.down_sql(welds::Syntax::Sqlite),
 	]
 	.concat();
 
@@ -136,6 +137,11 @@ fn test_migration_writers_emit_one_statement_per_entry() {
 			"statement should be safe for prepared execution: {statement}",
 		);
 	}
+
+	let owner_trigger_up =
+		crate::ClearModelLinksOnInstallationOwnerChange.up_sql(welds::Syntax::Sqlite);
+	assert_eq!(owner_trigger_up.len(), 1);
+	assert!(owner_trigger_up[0].contains("trg_installations_clear_model_link_on_owner_change"));
 }
 
 #[tokio::test]
@@ -714,7 +720,7 @@ async fn release_upgrade_preserves_v033_data_and_records_the_candidate_migration
 	// The upgrade appends exactly the candidate migrations; applied legacy
 	// rows keep their original ids and timestamps.
 	let upgraded_log = migration_log(&pool).await;
-	assert_eq!(upgraded_log.len(), 10);
+	assert_eq!(upgraded_log.len(), 11);
 	assert_eq!(legacy_log, upgraded_log[..5]);
 	assert_eq!(
 		upgraded_log[5..]
@@ -727,6 +733,7 @@ async fn release_upgrade_preserves_v033_data_and_records_the_candidate_migration
 			"008_create_repository_merged_prs",
 			"009_create_model_keys",
 			"010_add_installation_github_account_id",
+			"011_clear_model_links_on_installation_owner_change",
 		],
 	);
 	for name in [
@@ -735,6 +742,7 @@ async fn release_upgrade_preserves_v033_data_and_records_the_candidate_migration
 		"008_create_repository_merged_prs",
 		"009_create_model_keys",
 		"010_add_installation_github_account_id",
+		"011_clear_model_links_on_installation_owner_change",
 	] {
 		let rollback: String =
 			sqlx::query_scalar("SELECT rollback_sql FROM _welds_migrations WHERE name = ?")

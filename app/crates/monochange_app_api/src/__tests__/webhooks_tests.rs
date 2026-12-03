@@ -462,26 +462,124 @@ async fn installations_record_their_organisation_for_projects() {
 }
 
 #[tokio::test]
-async fn installations_without_an_account_id_are_not_linked() {
-	let state = configured_state().await;
-	let status = deliver(
-		&state,
-		serde_json::json!({
-			"action": "created",
-			"installation": {"id": 2002, "account": {"login": "solo-org", "type": "Organization"}},
-			"sender": {"id": 102, "login": "solo"},
-			"repositories": []
-		}),
-	)
-	.await;
-	assert_eq!(status, StatusCode::OK);
-	let linked: Option<i32> = sqlx::query_scalar(
-		"SELECT organization_id FROM installations WHERE github_installation_id = 2002",
-	)
-	.fetch_one(&state.db)
-	.await
-	.unwrap();
-	assert_eq!(linked, None);
+async fn sparse_new_installation_webhooks_return_400_log_missing_field_and_create_no_rows() {
+	use tracing::instrument::WithSubscriber;
+
+	type CapturedLogFields = Vec<(String, String)>;
+	type CapturedLogEvents = std::sync::Arc<std::sync::Mutex<Vec<CapturedLogFields>>>;
+
+	struct FieldRecorder<'a>(&'a mut CapturedLogFields);
+	impl tracing::field::Visit for FieldRecorder<'_> {
+		fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+			self.0.push((field.name().to_owned(), format!("{value:?}")));
+		}
+	}
+
+	struct WarnCapture(CapturedLogEvents);
+	impl tracing::Subscriber for WarnCapture {
+		fn enabled(&self, metadata: &tracing::Metadata<'_>) -> bool {
+			*metadata.level() <= tracing::Level::WARN
+		}
+
+		fn new_span(&self, _span: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+			tracing::span::Id::from_u64(1)
+		}
+
+		fn record(&self, _span: &tracing::span::Id, _values: &tracing::span::Record<'_>) {}
+
+		fn record_follows_from(&self, _span: &tracing::span::Id, _follows: &tracing::span::Id) {}
+
+		fn event(&self, event: &tracing::Event<'_>) {
+			let mut fields = Vec::new();
+			event.record(&mut FieldRecorder(&mut fields));
+			self.0.lock().unwrap().push(fields);
+		}
+
+		fn enter(&self, _span: &tracing::span::Id) {}
+
+		fn exit(&self, _span: &tracing::span::Id) {}
+	}
+
+	let cases = [
+		(
+			"account",
+			serde_json::json!({
+				"action": "created",
+				"installation": {"id": 2001},
+				"sender": {"id": 102, "login": "secret-sender-token"},
+				"repositories": [{"id": 91, "full_name": "secret-owner/secret-repo", "private": true}]
+			}),
+		),
+		(
+			"account.id",
+			serde_json::json!({
+				"action": "created",
+				"installation": {"id": 2002, "account": {"login": "secret-solo-org", "type": "Organization"}},
+				"sender": {"id": 102, "login": "secret-sender-token"},
+				"repositories": [{"id": 92, "full_name": "secret-solo-org/secret-repo", "private": true}]
+			}),
+		),
+		(
+			"account.login",
+			serde_json::json!({
+				"action": "created",
+				"installation": {"id": 2003, "account": {"id": 5003, "type": "Organization"}},
+				"sender": {"id": 102, "login": "secret-sender-token"},
+				"repositories": [{"id": 93, "full_name": "secret-owner/secret-repo", "private": true}]
+			}),
+		),
+		(
+			"account.type",
+			serde_json::json!({
+				"action": "created",
+				"installation": {"id": 2004, "account": {"id": 5004, "login": "secret-mystery-org"}},
+				"sender": {"id": 102, "login": "secret-sender-token"},
+				"repositories": [{"id": 94, "full_name": "secret-mystery-org/secret-repo", "private": true}]
+			}),
+		),
+	];
+
+	for (expected_missing_field, payload) in cases {
+		let state = configured_state().await;
+		let events = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+		let status = deliver(&state, payload)
+			.with_subscriber(WarnCapture(std::sync::Arc::clone(&events)))
+			.await;
+		assert_eq!(
+			status,
+			StatusCode::BAD_REQUEST,
+			"expected 400 for missing {expected_missing_field}"
+		);
+
+		for table in ["installations", "users", "organizations", "repositories"] {
+			let count: i64 = sqlx::query_scalar(&format!("SELECT COUNT(*) FROM {table}"))
+				.fetch_one(&state.db)
+				.await
+				.unwrap();
+			assert_eq!(
+				count, 0,
+				"sparse webhook missing {expected_missing_field} must not write to {table}"
+			);
+		}
+
+		let captured = events.lock().unwrap();
+		assert!(
+			captured.iter().any(|fields| {
+				fields.iter().any(|(name, value)| {
+					name == "missing_field" && value.contains(expected_missing_field)
+				})
+			}),
+			"expected WARN log naming missing_field={expected_missing_field}: {captured:?}"
+		);
+		for fields in captured.iter() {
+			for (_, value) in fields {
+				assert!(
+					!value.contains("secret-"),
+					"webhook log must never include payload content: {fields:?}"
+				);
+			}
+		}
+	}
 }
 
 /// Acme's `invoices` project spans `acme/web` (31) and `acme/api` (32), and
@@ -1199,4 +1297,311 @@ async fn webhooks_populate_and_update_installation_github_account_id() {
 	.await
 	.unwrap();
 	assert_eq!(after_suspend, Some(7001));
+}
+
+#[tokio::test]
+async fn sparse_existing_installation_and_suspend_webhooks_preserve_account_metadata() {
+	let state = configured_state().await;
+
+	// Create a valid Organization installation.
+	assert_eq!(
+		deliver(
+			&state,
+			serde_json::json!({
+				"action": "created",
+				"installation": {"id": 5001, "account": {"id": 8001, "login": "acme", "type": "Organization"}},
+				"sender": {"id": 101, "login": "alice"},
+				"repositories": [{"id": 95001, "full_name": "acme/repo", "private": true}]
+			}),
+		)
+		.await,
+		StatusCode::OK
+	);
+
+	// Sparse installation_repositories events (missing type, missing login, or missing id)
+	// must NOT overwrite owner id, type, login (never "unknown"), or org link.
+	for sparse_account in [
+		serde_json::json!({"id": 8001, "login": "acme"}),
+		serde_json::json!({"id": 8001, "type": "User"}),
+		serde_json::json!({"login": "other", "type": "User"}),
+	] {
+		assert_eq!(
+			deliver(
+				&state,
+				serde_json::json!({
+					"action": "added",
+					"installation": {"id": 5001, "account": sparse_account},
+					"sender": {"id": 101, "login": "alice"},
+					"repositories_added": [{"id": 95002, "full_name": "acme/second", "private": false}]
+				}),
+			)
+			.await,
+			StatusCode::OK
+		);
+
+		let (account_id, login, account_type, org_id): (Option<i64>, String, String, Option<i32>) =
+			sqlx::query_as(
+				"SELECT github_account_id, github_account_login, github_account_type, organization_id
+				 FROM installations
+				 WHERE github_installation_id = 5001",
+			)
+			.fetch_one(&state.db)
+			.await
+			.unwrap();
+		assert_eq!(account_id, Some(8001));
+		assert_eq!(login, "acme");
+		assert_eq!(account_type, "Organization");
+		assert!(org_id.is_some());
+	}
+
+	// Sparse suspend/unsuspend with NULL github_account_id must update target_type
+	// without filling github_account_id from a partial account payload.
+	sqlx::query(
+		"UPDATE installations SET github_account_id = NULL WHERE github_installation_id = 5001",
+	)
+	.execute(&state.db)
+	.await
+	.unwrap();
+	assert_eq!(
+		deliver(
+			&state,
+			serde_json::json!({
+				"action": "suspend",
+				"installation": {"id": 5001, "account": {"id": 8001, "login": "acme"}}
+			}),
+		)
+		.await,
+		StatusCode::OK
+	);
+	let (target_type, account_id): (String, Option<i64>) = sqlx::query_as(
+		"SELECT target_type, github_account_id FROM installations WHERE github_installation_id = 5001",
+	)
+	.fetch_one(&state.db)
+	.await
+	.unwrap();
+	assert_eq!(target_type, "suspended");
+	assert_eq!(account_id, None);
+}
+
+#[tokio::test]
+async fn webhook_refused_link_rolls_back_and_leaves_github_account_id_unchanged() {
+	let state = configured_state().await;
+
+	// Create installation 6001 for org A (8001), then simulate legacy NULL github_account_id
+	// while still linked to org A's row in organizations.
+	assert_eq!(
+		deliver(
+			&state,
+			serde_json::json!({
+				"action": "created",
+				"installation": {"id": 6001, "account": {"id": 8001, "login": "org-a", "type": "Organization"}},
+				"sender": {"id": 101, "login": "alice"},
+				"repositories": [{"id": 96001, "full_name": "org-a/repo", "private": true}]
+			}),
+		)
+		.await,
+		StatusCode::OK
+	);
+	let orig_org_id: i32 = sqlx::query_scalar(
+		"SELECT organization_id FROM installations WHERE github_installation_id = 6001",
+	)
+	.fetch_one(&state.db)
+	.await
+	.unwrap();
+	sqlx::query(
+		"UPDATE installations SET github_account_id = NULL WHERE github_installation_id = 6001",
+	)
+	.execute(&state.db)
+	.await
+	.unwrap();
+
+	// 1. Conflicting `added` webhook claiming account B (9999) is acknowledged (200 OK)
+	// but rolls back: github_account_id stays NULL, login/type/org_id stay unchanged,
+	// no org B row is created, and no repo is added.
+	assert_eq!(
+		deliver(
+			&state,
+			serde_json::json!({
+				"action": "added",
+				"installation": {"id": 6001, "account": {"id": 9999, "login": "org-b", "type": "User"}},
+				"sender": {"id": 101, "login": "alice"},
+				"repositories_added": [{"id": 96002, "full_name": "org-b/injected", "private": true}]
+			}),
+		)
+		.await,
+		StatusCode::OK
+	);
+	let (account_id, login, account_type, org_id): (Option<i64>, String, String, Option<i32>) =
+		sqlx::query_as(
+			"SELECT github_account_id, github_account_login, github_account_type, organization_id
+			 FROM installations
+			 WHERE github_installation_id = 6001",
+		)
+		.fetch_one(&state.db)
+		.await
+		.unwrap();
+	assert_eq!(account_id, None);
+	assert_eq!(login, "org-a");
+	assert_eq!(account_type, "Organization");
+	assert_eq!(org_id, Some(orig_org_id));
+	let injected_repo: i64 =
+		sqlx::query_scalar("SELECT COUNT(*) FROM repositories WHERE github_repo_id = 96002")
+			.fetch_one(&state.db)
+			.await
+			.unwrap();
+	assert_eq!(injected_repo, 0);
+	let org_b_count: i64 =
+		sqlx::query_scalar("SELECT COUNT(*) FROM organizations WHERE github_id = 9999")
+			.fetch_one(&state.db)
+			.await
+			.unwrap();
+	assert_eq!(org_b_count, 0);
+
+	// 2. Conflicting `suspend` webhook still suspends the installation while rolling back
+	// the conflicting account-id write.
+	assert_eq!(
+		deliver(
+			&state,
+			serde_json::json!({
+				"action": "suspend",
+				"installation": {"id": 6001, "account": {"id": 9999, "login": "org-b", "type": "User"}}
+			}),
+		)
+		.await,
+		StatusCode::OK
+	);
+	let (target_type, account_id_after_suspend): (String, Option<i64>) = sqlx::query_as(
+		"SELECT target_type, github_account_id FROM installations WHERE github_installation_id = 6001",
+	)
+	.fetch_one(&state.db)
+	.await
+	.unwrap();
+	assert_eq!(target_type, "suspended");
+	assert_eq!(account_id_after_suspend, None);
+	let org_b_count: i64 =
+		sqlx::query_scalar("SELECT COUNT(*) FROM organizations WHERE github_id = 9999")
+			.fetch_one(&state.db)
+			.await
+			.unwrap();
+	assert_eq!(org_b_count, 0);
+}
+
+#[tokio::test]
+async fn sync_installation_begin_immediate_waits_for_concurrent_dashboard_writer() {
+	struct TempDbCleanup(std::path::PathBuf);
+	impl Drop for TempDbCleanup {
+		fn drop(&mut self) {
+			let _ = std::fs::remove_file(&self.0);
+			let _ = std::fs::remove_file(format!("{}-wal", self.0.display()));
+			let _ = std::fs::remove_file(format!("{}-shm", self.0.display()));
+		}
+	}
+
+	let db_path = std::env::temp_dir().join(format!(
+		"monochange-webhook-immediate-{}.db",
+		uuid::Uuid::new_v4()
+	));
+	let _cleanup = TempDbCleanup(db_path.clone());
+	let db_url = format!("sqlite://{}", db_path.display());
+	let db = monochange_app_db::create_pool(&db_url).await.unwrap();
+	monochange_app_db::run_migrations(&db).await.unwrap();
+
+	let secrets: AppSecrets = serde_json::from_value(serde_json::json!({
+		"database_url": db_url,
+		"jwt_secret": "webhook-test-signing-key",
+		"token_encryption_key": "test-token-encryption-key",
+		"github_client_id": "",
+		"github_client_secret": "",
+	}))
+	.unwrap();
+	let mut state = AppState::new(db.clone(), secrets).unwrap();
+	state.github_app = Some(GitHubAppAuth::new(
+		"123",
+		"",
+		"test-only-webhook-secret",
+		"https://api.github.com",
+	));
+
+	// Seed an existing legacy installation with NULL github_account_id.
+	assert_eq!(
+		deliver(
+			&state,
+			serde_json::json!({
+				"action": "created",
+				"installation": {"id": 7001, "account": {"id": 9001, "login": "concurrent-org", "type": "Organization"}},
+				"sender": {"id": 101, "login": "alice"},
+				"repositories": [{"id": 97001, "full_name": "concurrent-org/repo-1", "private": true}]
+			}),
+		)
+		.await,
+		StatusCode::OK
+	);
+	let installation_row_id: i32 =
+		sqlx::query_scalar("SELECT id FROM installations WHERE github_installation_id = 7001")
+			.fetch_one(&db)
+			.await
+			.unwrap();
+	sqlx::query("UPDATE installations SET github_account_id = NULL WHERE id = $1")
+		.bind(installation_row_id)
+		.execute(&db)
+		.await
+		.unwrap();
+
+	// Hold a BEGIN IMMEDIATE transaction (as the dashboard's link_legacy_installations does)
+	// while a webhook delivery runs concurrently. With a deferred transaction, the webhook
+	// would read first and fail with SQLITE_BUSY_SNAPSHOT when upgrading to a write lock;
+	// with BEGIN IMMEDIATE it waits on busy_timeout and commits cleanly after we release.
+	let mut dashboard_tx = db.begin_with("BEGIN IMMEDIATE").await.unwrap();
+	let webhook_state = state.clone();
+	let webhook_task = tokio::spawn(async move {
+		deliver(
+			&webhook_state,
+			serde_json::json!({
+				"action": "added",
+				"installation": {"id": 7001, "account": {"id": 9001, "login": "concurrent-org", "type": "Organization"}},
+				"sender": {"id": 101, "login": "alice"},
+				"repositories_added": [{"id": 97002, "full_name": "concurrent-org/repo-2", "private": false}]
+			}),
+		)
+		.await
+	});
+
+	tokio::time::sleep(std::time::Duration::from_millis(60)).await;
+	let outcome = monochange_app_db::projects::link_installation_organization(
+		&mut dashboard_tx,
+		installation_row_id,
+		&monochange_app_db::projects::AccountIdentity {
+			provider: monochange_app_db::projects::GITHUB.to_owned(),
+			external_id: 9001,
+			login: "concurrent-org".to_owned(),
+			account_type: "Organization".to_owned(),
+			avatar_url: None,
+		},
+	)
+	.await
+	.unwrap();
+	assert!(matches!(
+		outcome,
+		monochange_app_db::projects::LinkInstallationOutcome::Linked(_)
+	));
+	dashboard_tx.commit().await.unwrap();
+
+	let webhook_status = webhook_task.await.unwrap();
+	assert_eq!(
+		webhook_status,
+		StatusCode::OK,
+		"BEGIN IMMEDIATE webhook must wait for concurrent dashboard commit instead of failing with SQLITE_BUSY_SNAPSHOT"
+	);
+
+	let (repo_count, account_id): (i64, Option<i64>) = sqlx::query_as(
+		"SELECT (SELECT COUNT(*) FROM repositories WHERE installation_id = i.id), i.github_account_id
+		 FROM installations i
+		 WHERE i.id = $1",
+	)
+	.bind(installation_row_id)
+	.fetch_one(&db)
+	.await
+	.unwrap();
+	assert_eq!(repo_count, 2);
+	assert_eq!(account_id, Some(9001));
 }

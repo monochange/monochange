@@ -272,16 +272,40 @@ struct InstallationAccount {
 }
 
 impl InstallationAccount {
-	/// The account as an organisation identity, when GitHub sent its id.
-	fn identity(&self) -> Option<monochange_app_db::projects::AccountIdentity> {
-		let external_id = self.id.filter(|id| *id > 0)?;
-		let login = self.login.clone().filter(|login| !login.is_empty())?;
-		Some(monochange_app_db::projects::AccountIdentity {
+	/// Validate that GitHub sent a complete account identity (`id`, `login`,
+	/// and explicit `type`), or return the name of the first missing field.
+	///
+	/// A missing `type` is never defaulted to `"User"` so model-key scoping
+	/// cannot mistake an unverified installation for a personal account.
+	fn complete_identity(
+		account: Option<&Self>,
+	) -> Result<monochange_app_db::projects::AccountIdentity, &'static str> {
+		let Some(account) = account else {
+			return Err("account");
+		};
+		let Some(external_id) = account.id.filter(|id| *id > 0) else {
+			return Err("account.id");
+		};
+		let Some(login) = account
+			.login
+			.as_deref()
+			.filter(|login| !login.trim().is_empty())
+		else {
+			return Err("account.login");
+		};
+		let Some(account_type) = account
+			.r#type
+			.as_deref()
+			.filter(|kind| !kind.trim().is_empty())
+		else {
+			return Err("account.type");
+		};
+		Ok(monochange_app_db::projects::AccountIdentity {
 			provider: monochange_app_db::projects::GITHUB.to_owned(),
 			external_id,
-			login,
-			account_type: self.r#type.clone().unwrap_or_else(|| "User".to_owned()),
-			avatar_url: self.avatar_url.clone(),
+			login: login.to_owned(),
+			account_type: account_type.to_owned(),
+			avatar_url: account.avatar_url.clone(),
 		})
 	}
 }
@@ -454,38 +478,97 @@ async fn sync_installation(
 	repositories: Vec<InstallationRepository>,
 	add: bool,
 ) -> Result<StatusCode, (StatusCode, Json<WebhookError>)> {
-	let mut transaction = state.db.begin().await.map_err(|error| db_error(&error))?;
+	// Use BEGIN IMMEDIATE so concurrent dashboard resync commits wait on
+	// SQLite's busy_timeout instead of failing a deferred read-then-write
+	// transaction with SQLITE_BUSY_SNAPSHOT.
+	let mut transaction = state
+		.db
+		.begin_with("BEGIN IMMEDIATE")
+		.await
+		.map_err(|error| db_error(&error))?;
 	let account = installation.account.as_ref();
-	let account_id = account.and_then(|account| account.id).filter(|id| *id > 0);
-	let login = account
-		.and_then(|account| account.login.clone())
-		.unwrap_or_else(|| "unknown".to_string());
-	let account_type = account
-		.and_then(|account| account.r#type.clone())
-		.unwrap_or_else(|| "User".to_string());
+	let complete_identity = InstallationAccount::complete_identity(account);
 
-	let installation_id: i32 =
+	let existing_installation: Option<i32> =
 		sqlx::query_scalar("SELECT id FROM installations WHERE github_installation_id = $1")
 			.bind(installation.id)
 			.fetch_optional(&mut *transaction)
 			.await
-			.map_err(|error| db_error(&error))?
-			.unwrap_or(0);
+			.map_err(|error| db_error(&error))?;
 
 	// A verified installation can arrive before OAuth. Store its real owner
 	// identity so OAuth's GitHub-id upsert finds the same account later.
-	let installation_id = if installation_id == 0 {
-		let owner = if account_type == "User" {
+	let installation_id = if let Some(installation_id) = existing_installation {
+		match complete_identity {
+			Ok(identity) => {
+				match monochange_app_db::projects::link_installation_organization(
+					&mut transaction,
+					installation_id,
+					&identity,
+				)
+				.await
+				.map_err(|error| db_error(&error))?
+				{
+					monochange_app_db::projects::LinkInstallationOutcome::Linked(_) => {}
+					monochange_app_db::projects::LinkInstallationOutcome::AccountConflict
+					| monochange_app_db::projects::LinkInstallationOutcome::InstallationUnavailable
+					| monochange_app_db::projects::LinkInstallationOutcome::InvalidAccount => {
+						transaction
+							.rollback()
+							.await
+							.map_err(|error| db_error(&error))?;
+						return Ok(StatusCode::OK);
+					}
+				}
+			}
+			Err(missing_field) => {
+				tracing::warn!(
+					installation_id,
+					github_installation_id = installation.id,
+					missing_field,
+					"existing installation webhook has incomplete account identity; leaving account metadata unchanged"
+				);
+			}
+		}
+		installation_id
+	} else {
+		let identity = match complete_identity {
+			Ok(identity) => identity,
+			Err(missing_field) => {
+				tracing::warn!(
+					github_installation_id = installation.id,
+					missing_field,
+					"rejecting new installation webhook with incomplete account identity"
+				);
+				return Err((
+					StatusCode::BAD_REQUEST,
+					Json(WebhookError {
+						message: "installation owner identity is missing".to_string(),
+					}),
+				));
+			}
+		};
+
+		let owner = if identity.account_type == "User" {
 			account
 		} else {
 			sender
 		};
-
 		let github_id = owner.and_then(|owner| owner.id).filter(|id| *id > 0);
 		let owner_login = owner
 			.and_then(|owner| owner.login.as_deref())
-			.filter(|login| !login.is_empty());
+			.filter(|login| !login.trim().is_empty());
 		let (Some(github_id), Some(owner_login)) = (github_id, owner_login) else {
+			let missing_field = if github_id.is_none() {
+				"sender.id"
+			} else {
+				"sender.login"
+			};
+			tracing::warn!(
+				github_installation_id = installation.id,
+				missing_field,
+				"rejecting new installation webhook with missing installer identity"
+			);
 			return Err((
 				StatusCode::BAD_REQUEST,
 				Json(WebhookError {
@@ -497,55 +580,45 @@ async fn sync_installation(
 		let user_id: i32 = sqlx::query_scalar(
 			"INSERT INTO users (github_id, github_login, github_access_token)
 			 VALUES ($1, $2, '') ON CONFLICT(github_id) DO UPDATE SET github_login = excluded.github_login RETURNING id",
-		).bind(github_id).bind(owner_login).fetch_one(&mut *transaction).await.map_err(|error| db_error(&error))?;
-		let id: i32 = sqlx::query_scalar(
-			"INSERT INTO installations (user_id, github_installation_id, github_account_id, github_account_login, github_account_type, target_type)
-			 VALUES ($1, $2, $3, $4, $5, 'selected') RETURNING id",
 		)
-		.bind(user_id)
-		.bind(installation.id)
-		.bind(account_id)
-		.bind(&login)
-		.bind(&account_type)
+		.bind(github_id)
+		.bind(owner_login)
 		.fetch_one(&mut *transaction)
 		.await
 		.map_err(|error| db_error(&error))?;
-		id
-	} else {
-		sqlx::query(
-			"UPDATE installations
-			 SET github_account_login = $2,
-			     github_account_id = COALESCE($3, github_account_id),
-			     updated_at = $4
-			 WHERE id = $1",
+		let id: i32 = sqlx::query_scalar(
+			"INSERT INTO installations (user_id, github_installation_id, github_account_id, github_account_login, github_account_type, target_type)
+			 VALUES ($1, $2, NULL, $3, $4, 'selected') RETURNING id",
 		)
-		.bind(installation_id)
-		.bind(&login)
-		.bind(account_id)
-		.bind(chrono::Utc::now().to_rfc3339())
-		.execute(&mut *transaction)
+		.bind(user_id)
+		.bind(installation.id)
+		.bind(&identity.login)
+		.bind(&identity.account_type)
+		.fetch_one(&mut *transaction)
 		.await
 		.map_err(|error| db_error(&error))?;
-		installation_id
-	};
 
-	// Projects belong to the account, not the installation, so they survive
-	// an uninstall and reinstall.
-	if let Some(identity) = account.and_then(InstallationAccount::identity) {
 		match monochange_app_db::projects::link_installation_organization(
 			&mut transaction,
-			installation_id,
+			id,
 			&identity,
 		)
 		.await
 		.map_err(|error| db_error(&error))?
 		{
-			monochange_app_db::projects::LinkInstallationOutcome::Linked(_)
-			| monochange_app_db::projects::LinkInstallationOutcome::AccountConflict
+			monochange_app_db::projects::LinkInstallationOutcome::Linked(_) => {}
+			monochange_app_db::projects::LinkInstallationOutcome::AccountConflict
 			| monochange_app_db::projects::LinkInstallationOutcome::InstallationUnavailable
-			| monochange_app_db::projects::LinkInstallationOutcome::InvalidAccount => {}
+			| monochange_app_db::projects::LinkInstallationOutcome::InvalidAccount => {
+				transaction
+					.rollback()
+					.await
+					.map_err(|error| db_error(&error))?;
+				return Ok(StatusCode::OK);
+			}
 		}
-	}
+		id
+	};
 
 	for repository in repositories {
 		if add {
@@ -640,25 +713,59 @@ async fn set_installation_suspended(
 	suspended: bool,
 ) -> Result<StatusCode, (StatusCode, Json<WebhookError>)> {
 	let target_type = if suspended { "suspended" } else { "selected" };
-	let account_id = installation
-		.account
-		.as_ref()
-		.and_then(|account| account.id)
-		.filter(|id| *id > 0);
-	sqlx::query(
+	let mut transaction = state
+		.db
+		.begin_with("BEGIN IMMEDIATE")
+		.await
+		.map_err(|error| db_error(&error))?;
+	let installation_id: Option<i32> = sqlx::query_scalar(
 		"UPDATE installations
 		 SET target_type = $2,
-		     github_account_id = COALESCE($3, github_account_id),
-		     updated_at = $4
-		 WHERE github_installation_id = $1",
+		     updated_at = $3
+		 WHERE github_installation_id = $1
+		 RETURNING id",
 	)
 	.bind(installation.id)
 	.bind(target_type)
-	.bind(account_id)
 	.bind(chrono::Utc::now().to_rfc3339())
-	.execute(&state.db)
+	.fetch_optional(&mut *transaction)
 	.await
 	.map_err(|error| db_error(&error))?;
+
+	if let Some(installation_id) = installation_id {
+		match InstallationAccount::complete_identity(installation.account.as_ref()) {
+			Ok(identity) => {
+				// Non-Linked outcomes roll back link_installation_organization's
+				// nested savepoint while preserving the target_type suspension update.
+				match monochange_app_db::projects::link_installation_organization(
+					&mut transaction,
+					installation_id,
+					&identity,
+				)
+				.await
+				.map_err(|error| db_error(&error))?
+				{
+					monochange_app_db::projects::LinkInstallationOutcome::Linked(_)
+					| monochange_app_db::projects::LinkInstallationOutcome::AccountConflict
+					| monochange_app_db::projects::LinkInstallationOutcome::InstallationUnavailable
+					| monochange_app_db::projects::LinkInstallationOutcome::InvalidAccount => {}
+				}
+			}
+			Err(missing_field) => {
+				tracing::warn!(
+					installation_id,
+					github_installation_id = installation.id,
+					missing_field,
+					"installation suspension webhook has incomplete account identity; leaving account metadata unchanged"
+				);
+			}
+		}
+	}
+
+	transaction
+		.commit()
+		.await
+		.map_err(|error| db_error(&error))?;
 	tracing::info!(
 		installation = installation.id,
 		suspended,

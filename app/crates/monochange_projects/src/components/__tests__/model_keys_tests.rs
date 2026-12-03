@@ -12,6 +12,7 @@ use leptos_router::path;
 use monochange_shared::ModelKeySummary;
 use monochange_shared::ModelKeyTestResult;
 use monochange_shared::ModelProvider;
+use monochange_shared::RepositoryModelKeyScope;
 use monochange_shared::RepositoryModelLinkStatus;
 use monochange_shared::UserModelKeyLink;
 
@@ -74,10 +75,11 @@ where
 fn sample_link() -> UserModelKeyLink {
 	UserModelKeyLink {
 		repository_id: 101,
-		repository_full_name: "acme/service".to_owned(),
+		repository_full_name: "alice/app".to_owned(),
 		model_key_id: 7,
 		model_key_label: "CI OpenRouter".to_owned(),
 		model_key_hint: "9f8e".to_owned(),
+		inactive: false,
 	}
 }
 
@@ -204,8 +206,8 @@ fn user_model_key_row_and_test_button_render_controls_without_secret() {
 }
 
 #[test]
-fn repository_model_link_control_renders_org_override_select_or_add_link() {
-	let org_override = render_in_router(|| {
+fn repository_model_link_control_renders_org_states_unknown_explanation_and_user_controls() {
+	let org_with_key = render_in_router(|| {
 		view! {
 			<RepositoryModelLinkControl
 				repository_id=10
@@ -213,6 +215,7 @@ fn repository_model_link_control_renders_org_override_select_or_add_link() {
 				keys=vec![sample_key()]
 				status=Some(RepositoryModelLinkStatus {
 					repository_id: 10,
+					scope: RepositoryModelKeyScope::Organization,
 					linked_model_key_id: None,
 					using_organization_key: true,
 				})
@@ -220,10 +223,72 @@ fn repository_model_link_control_renders_org_override_select_or_add_link() {
 		}
 	});
 	assert!(
-		org_override.contains("Using organization key"),
-		"{org_override}"
+		org_with_key.contains("Using organization key"),
+		"{org_with_key}"
 	);
-	assert!(!org_override.contains("<select"), "{org_override}");
+	assert!(!org_with_key.contains("<select"), "{org_with_key}");
+
+	let org_without_key = render_in_router(|| {
+		view! {
+			<RepositoryModelLinkControl
+				repository_id=11
+				repository_name="acme/core".to_owned()
+				keys=vec![sample_key()]
+				status=Some(RepositoryModelLinkStatus {
+					repository_id: 11,
+					scope: RepositoryModelKeyScope::Organization,
+					linked_model_key_id: None,
+					using_organization_key: false,
+				})
+			/>
+		}
+	});
+	assert!(
+		org_without_key.contains("No organization key"),
+		"{org_without_key}"
+	);
+	assert!(!org_without_key.contains("<select"), "{org_without_key}");
+	assert!(
+		!org_without_key.contains("Add AI model key"),
+		"{org_without_key}"
+	);
+
+	let unknown_scope = render_in_router(|| {
+		view! {
+			<RepositoryModelLinkControl
+				repository_id=12
+				repository_name="mystery/repo".to_owned()
+				keys=vec![sample_key()]
+				status=Some(RepositoryModelLinkStatus {
+					repository_id: 12,
+					scope: RepositoryModelKeyScope::Unknown,
+					linked_model_key_id: None,
+					using_organization_key: false,
+				})
+			/>
+		}
+	});
+	assert!(
+		unknown_scope.contains("Account type unverified"),
+		"{unknown_scope}"
+	);
+	assert!(!unknown_scope.contains("<select"), "{unknown_scope}");
+
+	let missing_status = render_in_router(|| {
+		view! {
+			<RepositoryModelLinkControl
+				repository_id=13
+				repository_name="mystery/missing".to_owned()
+				keys=vec![sample_key()]
+				status=None
+			/>
+		}
+	});
+	assert!(
+		missing_status.contains("Account type unverified"),
+		"{missing_status}"
+	);
+	assert!(!missing_status.contains("<select"), "{missing_status}");
 
 	let linked_select = render_in_router(|| {
 		view! {
@@ -233,6 +298,7 @@ fn repository_model_link_control_renders_org_override_select_or_add_link() {
 				keys=vec![sample_key()]
 				status=Some(RepositoryModelLinkStatus {
 					repository_id: 10,
+					scope: RepositoryModelKeyScope::User,
 					linked_model_key_id: Some(7),
 					using_organization_key: false,
 				})
@@ -255,7 +321,12 @@ fn repository_model_link_control_renders_org_override_select_or_add_link() {
 				repository_id=10
 				repository_name="alice/app".to_owned()
 				keys=Vec::new()
-				status=None
+				status=Some(RepositoryModelLinkStatus {
+					repository_id: 10,
+					scope: RepositoryModelKeyScope::User,
+					linked_model_key_id: None,
+					using_organization_key: false,
+				})
 			/>
 		}
 	});
@@ -288,7 +359,7 @@ fn model_key_form_clears_on_success_and_preserves_inputs_on_error() {
 }
 
 #[test]
-fn user_model_key_link_row_renders_repo_name_and_accessible_remove_button() {
+fn user_model_key_link_row_renders_repo_name_inactive_state_and_accessible_remove_button() {
 	let html = render_in_router(|| {
 		let unlink = ServerAction::<RemoveUserModelKeyLink>::new();
 		view! {
@@ -297,16 +368,38 @@ fn user_model_key_link_row_renders_repo_name_and_accessible_remove_button() {
 			</ul>
 		}
 	});
-	assert!(html.contains("acme/service"), "{html}");
+	assert!(html.contains("alice/app"), "{html}");
 	let html = text(&html);
 	assert!(html.contains("CI OpenRouter · "), "{html}");
+	assert!(!html.contains("Inactive"), "{html}");
 	assert!(
-		html.contains("Remove<span class=\"sr-only\"> link for acme/service</span>"),
+		html.contains("Remove<span class=\"sr-only\"> link for alice/app</span>"),
 		"{html}"
 	);
 	assert!(html.contains("Remove this link"), "{html}");
 	assert!(html.contains("The key stays saved."), "{html}");
 	assert!(html.contains("name=\"repository_id\""), "{html}");
+
+	let inactive_html = text(&render_in_router(|| {
+		let unlink = ServerAction::<RemoveUserModelKeyLink>::new();
+		let mut link = sample_link();
+		link.repository_full_name = "acme/service".to_owned();
+		link.inactive = true;
+		view! {
+			<ul>
+				<UserModelKeyLinkRow link=link unlink=unlink />
+			</ul>
+		}
+	}));
+	assert!(inactive_html.contains("acme/service"), "{inactive_html}");
+	assert!(
+		inactive_html.contains("Inactive (personal keys only apply to personal repositories)"),
+		"{inactive_html}"
+	);
+	assert!(
+		inactive_html.contains("Removes this inactive link for acme/service."),
+		"{inactive_html}"
+	);
 }
 
 fn failure<T>() -> Result<T, ServerFnError> {
@@ -396,7 +489,7 @@ fn key_and_link_lists_have_empty_filled_and_failed_states() {
 		})
 	};
 	assert!(links(|| Ok(Vec::new())).contains("No repositories use your keys."));
-	assert!(links(|| Ok(vec![sample_link()])).contains("acme/service"));
+	assert!(links(|| Ok(vec![sample_link()])).contains("alice/app"));
 	let failed = links(failure);
 	assert!(failed.contains("couldn't be loaded"), "{failed}");
 	assert!(!failed.contains("role=\"alert\""), "{failed}");

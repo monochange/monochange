@@ -227,6 +227,11 @@ async fn link_legacy_installations(
 			.filter(|repository| repository.installation_id == installation_id)
 		{
 			repository.organization_id = Some(organization_id);
+			repository.account_type.clone_from(&account.account_type);
+			repository
+				.info
+				.installation_login
+				.clone_from(&account.login);
 			if repository.github_account_id.is_none()
 				&& account.provider == monochange_app_db::projects::GITHUB
 				&& account.external_id > 0

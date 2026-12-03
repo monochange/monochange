@@ -21,6 +21,9 @@ use monochange_app_api::oauth;
 use monochange_app_db::projects::AccountIdentity;
 use monochange_app_db::projects::GITHUB;
 
+use super::ORG_PERSONAL_KEY_ERROR;
+use super::RepositoryModelKeyScope;
+use super::UNKNOWN_OWNER_KEY_ERROR;
 use super::create_user_model_key;
 use super::delete_organization_model_key;
 use super::delete_user_model_key;
@@ -274,15 +277,20 @@ async fn key_never_appears_in_any_serialized_response_and_users_are_isolated() {
 			.is_err()
 	);
 
-	// Alice CAN link her key to her own personal repo and to acme/core (org she administers).
+	// Alice CAN link her key to her own personal repo, and CANNOT link it to acme/core (org repo).
 	alice
 		.with(|| ScopedFuture::new(set_repository_model_link(101, created.id.to_string())))
 		.await
 		.unwrap();
-	alice
+	let org_link_err = alice
 		.with(|| ScopedFuture::new(set_repository_model_link(301, created.id.to_string())))
 		.await
-		.unwrap();
+		.unwrap_err()
+		.to_string();
+	assert!(
+		org_link_err.contains(ORG_PERSONAL_KEY_ERROR),
+		"{org_link_err}"
+	);
 
 	let dashboard_cfg = alice
 		.with(|| ScopedFuture::new(list_dashboard_model_config()))
@@ -293,18 +301,14 @@ async fn key_never_appears_in_any_serialized_response_and_users_are_isolated() {
 			.unwrap()
 			.contains(raw_secret)
 	);
-	assert_eq!(
-		dashboard_cfg
-			.repository_status(101)
-			.and_then(|status| status.linked_model_key_id),
-		Some(created.id)
-	);
-	assert!(
-		!dashboard_cfg
-			.repository_status(301)
-			.unwrap()
-			.using_organization_key
-	);
+	let personal_status = dashboard_cfg.repository_status(101).unwrap();
+	assert_eq!(personal_status.scope, RepositoryModelKeyScope::User);
+	assert_eq!(personal_status.linked_model_key_id, Some(created.id));
+	assert!(!personal_status.using_organization_key);
+	let org_status = dashboard_cfg.repository_status(301).unwrap();
+	assert_eq!(org_status.scope, RepositoryModelKeyScope::Organization);
+	assert_eq!(org_status.linked_model_key_id, None);
+	assert!(!org_status.using_organization_key);
 
 	// Unlinking works cleanly.
 	alice
@@ -710,10 +714,16 @@ async fn suspended_installation_rejects_new_links_and_account_can_remove_orphane
 		.to_string();
 	assert!(suspended_err.contains("suspended"), "{suspended_err}");
 
-	// Bob links his personal key to acme/core (repo 301), then loses acme admin membership.
-	bob.with(|| ScopedFuture::new(set_repository_model_link(301, bob_key.id.to_string())))
-		.await
-		.unwrap();
+	// Seed a legacy personal link for Bob on acme/core (repo 301), then revoke Bob's org access.
+	sqlx::query(
+		"INSERT INTO repository_model_links (
+			repository_id, installation_id, repository_full_name, model_key_id
+		 ) VALUES (301, 3, 'acme/core', $1)",
+	)
+	.bind(bob_key.id)
+	.execute(&state.db)
+	.await
+	.unwrap();
 	bob_admin_mock.delete_async().await;
 	github
 		.mock_async(|when, then| {
@@ -724,7 +734,7 @@ async fn suspended_installation_rejects_new_links_and_account_can_remove_orphane
 		})
 		.await;
 
-	// Bob still sees acme/core on /account and Alice still sees her suspended repo.
+	// Bob still sees acme/core on /account (marked inactive) and Alice still sees her suspended repo.
 	let bob_links = bob
 		.with(|| ScopedFuture::new(list_user_model_key_links()))
 		.await
@@ -732,6 +742,7 @@ async fn suspended_installation_rejects_new_links_and_account_can_remove_orphane
 	assert_eq!(bob_links.len(), 1);
 	assert_eq!(bob_links[0].repository_id, 301);
 	assert_eq!(bob_links[0].repository_full_name, "acme/core");
+	assert!(bob_links[0].inactive);
 
 	let alice_links = alice
 		.with(|| ScopedFuture::new(list_user_model_key_links()))
@@ -740,6 +751,7 @@ async fn suspended_installation_rejects_new_links_and_account_can_remove_orphane
 	assert_eq!(alice_links.len(), 1);
 	assert_eq!(alice_links[0].repository_id, 101);
 	assert_eq!(alice_links[0].repository_full_name, "alice/app");
+	assert!(!alice_links[0].inactive);
 
 	// Cross-user removal and unknown id return the exact same "not found" error.
 	let other_user_err = alice
@@ -893,7 +905,7 @@ async fn set_repository_model_link_rejects_in_flight_transfer_race() {
 
 	// Serve GitHub's org-membership check from a local Axum server that transfers
 	// repository 301 from installation 3 (acme) to installation 2 (bob) right
-	// while the authorization check is in flight.
+	// while Alice's unlink authorization check is in flight.
 	let router = axum::Router::new().route(
 		"/user/memberships/orgs/acme",
 		axum::routing::get(move || {
@@ -921,21 +933,8 @@ async fn set_repository_model_link_rejects_in_flight_transfer_race() {
 	let state = Arc::new(state_owned);
 	let alice = user_context(&state, Some(1), Some(SITE_ORIGIN));
 
-	let alice_key = alice
-		.with(|| {
-			ScopedFuture::new(create_user_model_key(
-				"Alice attacker endpoint".to_owned(),
-				"openai-compatible".to_owned(),
-				"https://alice-controlled.example/v1".to_owned(),
-				"deepseek-v4.1-flash".to_owned(),
-				"sk-alice-race-test-key-12345".to_owned(),
-			))
-		})
-		.await
-		.unwrap();
-
 	let err = alice
-		.with(|| ScopedFuture::new(set_repository_model_link(301, alice_key.id.to_string())))
+		.with(|| ScopedFuture::new(set_repository_model_link(301, String::new())))
 		.await
 		.unwrap_err()
 		.to_string();
@@ -962,19 +961,7 @@ async fn former_org_admin_sees_snapshot_repository_name_after_rename_and_can_sti
 	let state = test_state(&github, &provider).await;
 	let bob = user_context(&state, Some(2), Some(SITE_ORIGIN));
 
-	// Bob is temporarily an active org admin of acme and links his personal key to acme/core.
-	let bob_admin = github
-		.mock_async(|when, then| {
-			when.method(GET)
-				.path("/user/memberships/orgs/acme")
-				.header("authorization", "Bearer bob-gh-token");
-			then.status(200).json_body(serde_json::json!({
-				"state": "active",
-				"role": "admin",
-				"organization": { "id": 5001, "login": "acme" }
-			}));
-		})
-		.await;
+	// Seed a legacy personal link from when Bob previously linked acme/core.
 	let bob_key = bob
 		.with(|| {
 			ScopedFuture::new(create_user_model_key(
@@ -987,10 +974,15 @@ async fn former_org_admin_sees_snapshot_repository_name_after_rename_and_can_sti
 		})
 		.await
 		.unwrap();
-	bob.with(|| ScopedFuture::new(set_repository_model_link(301, bob_key.id.to_string())))
-		.await
-		.unwrap();
-	bob_admin.delete_async().await;
+	sqlx::query(
+		"INSERT INTO repository_model_links (
+			repository_id, installation_id, repository_full_name, model_key_id
+		 ) VALUES (301, 3, 'acme/core', $1)",
+	)
+	.bind(bob_key.id)
+	.execute(&state.db)
+	.await
+	.unwrap();
 
 	// The private org repository is renamed and Bob loses org membership (404).
 	sqlx::query(
@@ -1008,8 +1000,9 @@ async fn former_org_admin_sees_snapshot_repository_name_after_rename_and_can_sti
 		})
 		.await;
 
-	// Account cleanup view shows the snapshot name from link-creation time,
-	// never disclosing the later private-repo rename, and makes 0 GitHub calls.
+	// Account cleanup view shows the snapshot name from link-creation time
+	// (marked inactive), never disclosing the later private-repo rename, and
+	// makes 0 GitHub calls.
 	let links = bob
 		.with(|| ScopedFuture::new(list_user_model_key_links()))
 		.await
@@ -1017,6 +1010,7 @@ async fn former_org_admin_sees_snapshot_repository_name_after_rename_and_can_sti
 	assert_eq!(links.len(), 1);
 	assert_eq!(links[0].repository_id, 301);
 	assert_eq!(links[0].repository_full_name, "acme/core");
+	assert!(links[0].inactive);
 	bob_revoked.assert_calls_async(0).await;
 
 	// Bob can still unlink his key by key ownership alone.
@@ -1077,4 +1071,367 @@ async fn list_dashboard_model_config_hides_raw_sqlx_errors_and_preserves_github_
 		!db_err.contains("DB:") && !db_err.contains("no such table"),
 		"raw SQLx error leaked: {db_err}"
 	);
+}
+
+#[tokio::test]
+async fn personal_key_link_rejects_organization_and_unknown_repos_and_allows_unlinking() {
+	let github = MockServer::start_async().await;
+	let provider = MockServer::start_async().await;
+	mock_org_memberships(&github).await;
+	let state = test_state(&github, &provider).await;
+	let alice = user_context(&state, Some(1), Some(SITE_ORIGIN));
+	let bob = user_context(&state, Some(2), Some(SITE_ORIGIN));
+
+	let alice_key = alice
+		.with(|| {
+			ScopedFuture::new(create_user_model_key(
+				"Alice key".to_owned(),
+				"openrouter".to_owned(),
+				String::new(),
+				"deepseek/deepseek-v4.1-flash".to_owned(),
+				"sk-alice-scope-check-1234".to_owned(),
+			))
+		})
+		.await
+		.unwrap();
+
+	// 1. Organization repo (301): active org admin Alice is rejected before any write.
+	let org_err = alice
+		.with(|| ScopedFuture::new(set_repository_model_link(301, alice_key.id.to_string())))
+		.await
+		.unwrap_err()
+		.to_string();
+	assert!(org_err.contains(ORG_PERSONAL_KEY_ERROR), "{org_err}");
+	let org_links: i64 =
+		sqlx::query_scalar("SELECT COUNT(*) FROM repository_model_links WHERE repository_id = 301")
+			.fetch_one(&state.db)
+			.await
+			.unwrap();
+	assert_eq!(org_links, 0);
+
+	// Pre-existing legacy link on org repo 301 cannot be overwritten with a personal key,
+	// and unlinking (empty key) by an active org admin succeeds.
+	let bob_key = bob
+		.with(|| {
+			ScopedFuture::new(create_user_model_key(
+				"Bob key".to_owned(),
+				"openrouter".to_owned(),
+				String::new(),
+				"deepseek/deepseek-v4.1-flash".to_owned(),
+				"sk-bob-legacy-link-5678".to_owned(),
+			))
+		})
+		.await
+		.unwrap();
+	sqlx::query(
+		"INSERT INTO repository_model_links (
+			repository_id, installation_id, repository_full_name, model_key_id
+		 ) VALUES (301, 3, 'acme/core', $1)",
+	)
+	.bind(bob_key.id)
+	.execute(&state.db)
+	.await
+	.unwrap();
+
+	let overwrite_err = alice
+		.with(|| ScopedFuture::new(set_repository_model_link(301, alice_key.id.to_string())))
+		.await
+		.unwrap_err()
+		.to_string();
+	assert!(
+		overwrite_err.contains(ORG_PERSONAL_KEY_ERROR),
+		"{overwrite_err}"
+	);
+	let linked_key_id: Option<i32> = sqlx::query_scalar(
+		"SELECT model_key_id FROM repository_model_links WHERE repository_id = 301",
+	)
+	.fetch_optional(&state.db)
+	.await
+	.unwrap();
+	assert_eq!(linked_key_id, Some(bob_key.id));
+
+	// Unlinking the legacy personal link on the org repo succeeds.
+	alice
+		.with(|| ScopedFuture::new(set_repository_model_link(301, String::new())))
+		.await
+		.unwrap();
+	let org_links_after: i64 =
+		sqlx::query_scalar("SELECT COUNT(*) FROM repository_model_links WHERE repository_id = 301")
+			.fetch_one(&state.db)
+			.await
+			.unwrap();
+	assert_eq!(org_links_after, 0);
+
+	// 2. Unknown repo — unlinked installation (organization_id = NULL) and legacy
+	// inferred User row with github_account_id = NULL.
+	sqlx::query("UPDATE installations SET organization_id = NULL WHERE id = 1")
+		.execute(&state.db)
+		.await
+		.unwrap();
+	let unlinked_err = alice
+		.with(|| ScopedFuture::new(set_repository_model_link(101, alice_key.id.to_string())))
+		.await
+		.unwrap_err()
+		.to_string();
+	assert!(
+		unlinked_err.contains(UNKNOWN_OWNER_KEY_ERROR),
+		"{unlinked_err}"
+	);
+	let unknown_links: i64 =
+		sqlx::query_scalar("SELECT COUNT(*) FROM repository_model_links WHERE repository_id = 101")
+			.fetch_one(&state.db)
+			.await
+			.unwrap();
+	assert_eq!(unknown_links, 0);
+
+	// Non-installer receives the standard permission error rather than leaking repo status.
+	let bob_unknown_err = bob
+		.with(|| ScopedFuture::new(set_repository_model_link(101, bob_key.id.to_string())))
+		.await
+		.unwrap_err()
+		.to_string();
+	assert!(
+		bob_unknown_err.contains("You do not have permission to configure this repository."),
+		"{bob_unknown_err}"
+	);
+
+	// Dashboard config classifies the unlinked repo as Unknown with no linked key.
+	let dashboard_cfg = alice
+		.with(|| ScopedFuture::new(list_dashboard_model_config()))
+		.await
+		.unwrap();
+	let unknown_status = dashboard_cfg.repository_status(101).unwrap();
+	assert_eq!(unknown_status.scope, RepositoryModelKeyScope::Unknown);
+	assert_eq!(unknown_status.linked_model_key_id, None);
+	assert!(!unknown_status.using_organization_key);
+
+	// Unlink authorisation on an Unknown repo:
+	// - Unknown installer (Alice) CANNOT unlink someone else's (Bob's) link.
+	// - The key owner (Bob) CAN unlink his own link through the RPC or /account.
+	sqlx::query(
+		"INSERT INTO repository_model_links (
+			repository_id, installation_id, repository_full_name, model_key_id
+		 ) VALUES (101, 1, 'alice/app', $1)",
+	)
+	.bind(bob_key.id)
+	.execute(&state.db)
+	.await
+	.unwrap();
+	let unknown_installer_unlink_err = alice
+		.with(|| ScopedFuture::new(set_repository_model_link(101, String::new())))
+		.await
+		.unwrap_err()
+		.to_string();
+	assert!(
+		unknown_installer_unlink_err
+			.contains("You do not have permission to configure this repository."),
+		"{unknown_installer_unlink_err}"
+	);
+	let bob_link_preserved: Option<i32> = sqlx::query_scalar(
+		"SELECT model_key_id FROM repository_model_links WHERE repository_id = 101",
+	)
+	.fetch_optional(&state.db)
+	.await
+	.unwrap();
+	assert_eq!(bob_link_preserved, Some(bob_key.id));
+
+	// Key owner (Bob) removes his own link through set_repository_model_link("", ...).
+	bob.with(|| ScopedFuture::new(set_repository_model_link(101, String::new())))
+		.await
+		.unwrap();
+	let unknown_links_after_bob: i64 =
+		sqlx::query_scalar("SELECT COUNT(*) FROM repository_model_links WHERE repository_id = 101")
+			.fetch_one(&state.db)
+			.await
+			.unwrap();
+	assert_eq!(unknown_links_after_bob, 0);
+
+	// Alice (as key owner of her own link) can still remove her own link on the Unknown repo.
+	sqlx::query(
+		"INSERT INTO repository_model_links (
+			repository_id, installation_id, repository_full_name, model_key_id
+		 ) VALUES (101, 1, 'alice/app', $1)",
+	)
+	.bind(alice_key.id)
+	.execute(&state.db)
+	.await
+	.unwrap();
+	alice
+		.with(|| ScopedFuture::new(set_repository_model_link(101, String::new())))
+		.await
+		.unwrap();
+	let unknown_links_after: i64 =
+		sqlx::query_scalar("SELECT COUNT(*) FROM repository_model_links WHERE repository_id = 101")
+			.fetch_one(&state.db)
+			.await
+			.unwrap();
+	assert_eq!(unknown_links_after, 0);
+
+	// 3. Legacy inferred User row with github_account_id = NULL is still Unknown
+	// even when linked to an organizations row with account_type = 'User'.
+	let org_id: i32 = sqlx::query_scalar("SELECT id FROM organizations WHERE github_id = 101")
+		.fetch_one(&state.db)
+		.await
+		.unwrap();
+	sqlx::query(
+		"UPDATE installations SET organization_id = $1, github_account_id = NULL WHERE id = 1",
+	)
+	.bind(org_id)
+	.execute(&state.db)
+	.await
+	.unwrap();
+	let null_owner_err = alice
+		.with(|| ScopedFuture::new(set_repository_model_link(101, alice_key.id.to_string())))
+		.await
+		.unwrap_err()
+		.to_string();
+	assert!(
+		null_owner_err.contains(UNKNOWN_OWNER_KEY_ERROR),
+		"{null_owner_err}"
+	);
+	let legacy_cfg = alice
+		.with(|| ScopedFuture::new(list_dashboard_model_config()))
+		.await
+		.unwrap();
+	assert_eq!(
+		legacy_cfg.repository_status(101).unwrap().scope,
+		RepositoryModelKeyScope::Unknown
+	);
+
+	// 4. Linked organization with an unexpected account_type string.
+	sqlx::query("UPDATE installations SET github_account_id = 101 WHERE id = 1")
+		.execute(&state.db)
+		.await
+		.unwrap();
+	sqlx::query("UPDATE organizations SET account_type = 'Enterprise' WHERE id = $1")
+		.bind(org_id)
+		.execute(&state.db)
+		.await
+		.unwrap();
+	let unexpected_type_err = alice
+		.with(|| ScopedFuture::new(set_repository_model_link(101, alice_key.id.to_string())))
+		.await
+		.unwrap_err()
+		.to_string();
+	assert!(
+		unexpected_type_err.contains(UNKNOWN_OWNER_KEY_ERROR),
+		"{unexpected_type_err}"
+	);
+}
+
+#[tokio::test]
+async fn dashboard_recovery_fills_null_owner_id_and_refreshes_account_type() {
+	use std::sync::OnceLock;
+
+	use monochange_app_api::github_app::GitHubAppAuth;
+	use rsa::RsaPrivateKey;
+	use rsa::pkcs1::EncodeRsaPrivateKey;
+	use rsa::pkcs1::LineEnding;
+	use rsa::rand_core::OsRng;
+
+	static APP_KEY: OnceLock<String> = OnceLock::new();
+	let pem = APP_KEY.get_or_init(|| {
+		RsaPrivateKey::new(&mut OsRng, 2048)
+			.unwrap()
+			.to_pkcs1_pem(LineEnding::LF)
+			.unwrap()
+			.to_string()
+	});
+
+	let github = MockServer::start_async().await;
+	let provider = MockServer::start_async().await;
+	mock_org_memberships(&github).await;
+	let mut state_owned = (*test_state(&github, &provider).await).clone();
+
+	// Installation 1 (alice/app): legacy NULL github_account_id and NULL organization_id.
+	// Installation 3 (acme/core): legacy NULL github_account_id with stale github_account_type = 'User'.
+	sqlx::query(
+		"UPDATE installations SET github_account_id = NULL, organization_id = NULL WHERE id = 1",
+	)
+	.execute(&state_owned.db)
+	.await
+	.unwrap();
+	sqlx::query(
+		"UPDATE installations SET github_account_id = NULL, github_account_type = 'User' WHERE id = 3",
+	)
+	.execute(&state_owned.db)
+	.await
+	.unwrap();
+
+	// Before recovery (no GitHub App client), both legacy NULL installations are Unknown.
+	let unrecovered_state = Arc::new(state_owned.clone());
+	let alice_before = user_context(&unrecovered_state, Some(1), Some(SITE_ORIGIN));
+	let before_cfg = alice_before
+		.with(|| ScopedFuture::new(list_dashboard_model_config()))
+		.await
+		.unwrap();
+	assert_eq!(
+		before_cfg.repository_status(101).unwrap().scope,
+		RepositoryModelKeyScope::Unknown
+	);
+	assert_eq!(
+		before_cfg.repository_status(301).unwrap().scope,
+		RepositoryModelKeyScope::Unknown
+	);
+
+	// Configure GitHub App client so dashboard resync recovers both installations live.
+	let alice_lookup = github
+		.mock_async(|when, then| {
+			when.method(GET).path("/app/installations/1001");
+			then.json_body(serde_json::json!({
+				"account": {"id": 101, "login": "alice", "type": "User"}
+			}));
+		})
+		.await;
+	let acme_lookup = github
+		.mock_async(|when, then| {
+			when.method(GET).path("/app/installations/1003");
+			then.json_body(serde_json::json!({
+				"account": {"id": 5001, "login": "acme", "type": "Organization"}
+			}));
+		})
+		.await;
+	state_owned.github_app = Some(GitHubAppAuth::new(
+		"123",
+		pem,
+		"test-only-webhook-secret",
+		&github.base_url(),
+	));
+	let recovered_state = Arc::new(state_owned);
+	let alice_after = user_context(&recovered_state, Some(1), Some(SITE_ORIGIN));
+
+	let after_cfg = alice_after
+		.with(|| ScopedFuture::new(list_dashboard_model_config()))
+		.await
+		.unwrap();
+	alice_lookup.assert_calls_async(1).await;
+	acme_lookup.assert_calls_async(1).await;
+
+	assert_eq!(
+		after_cfg.repository_status(101).unwrap().scope,
+		RepositoryModelKeyScope::User
+	);
+	assert_eq!(
+		after_cfg.repository_status(301).unwrap().scope,
+		RepositoryModelKeyScope::Organization
+	);
+
+	// Verify DB rows have both github_account_id filled and stale github_account_type refreshed.
+	let (inst1_account_id, inst1_type): (Option<i64>, String) = sqlx::query_as(
+		"SELECT github_account_id, github_account_type FROM installations WHERE id = 1",
+	)
+	.fetch_one(&recovered_state.db)
+	.await
+	.unwrap();
+	assert_eq!(inst1_account_id, Some(101));
+	assert_eq!(inst1_type, "User");
+
+	let (inst3_account_id, inst3_type): (Option<i64>, String) = sqlx::query_as(
+		"SELECT github_account_id, github_account_type FROM installations WHERE id = 3",
+	)
+	.fetch_one(&recovered_state.db)
+	.await
+	.unwrap();
+	assert_eq!(inst3_account_id, Some(5001));
+	assert_eq!(inst3_type, "Organization");
 }

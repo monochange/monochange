@@ -565,12 +565,14 @@ async fn decide_state(jwks: &MockServer, provider: &MockServer) -> Arc<AppState>
 		"INSERT INTO users (id, github_id, github_login, github_access_token)
 		 VALUES (1, 101, 'alice', 'tok')",
 		"INSERT INTO organizations (id, provider, github_id, github_login, account_type)
-		 VALUES (10, 'github', 5001, 'acme', 'Organization')",
+		 VALUES
+		    (1, 'github', 101, 'alice', 'User'),
+		    (10, 'github', 5001, 'acme', 'Organization')",
 		"INSERT INTO installations (
 			id, user_id, github_installation_id, github_account_id, github_account_login,
 			github_account_type, organization_id
 		 ) VALUES
-		    (1, 1, 1001, 101, 'alice', 'User', NULL),
+		    (1, 1, 1001, 101, 'alice', 'User', 1),
 		    (2, 1, 1002, 5001, 'acme', 'Organization', 10)",
 		"INSERT INTO repositories (id, installation_id, github_repo_id, github_full_name)
 		 VALUES
@@ -1120,9 +1122,16 @@ async fn decide_end_to_end_happy_path_resolution_order_and_rate_limits_through_r
 	set_repository_link(&state.db, 100, 1, Some(user_key.id))
 		.await
 		.unwrap();
-	set_repository_link(&state.db, 200, 2, Some(user_key.id))
-		.await
-		.unwrap();
+	// Seed a legacy personal link on org repo 200 to prove it is never used.
+	sqlx::query(
+		"INSERT INTO repository_model_links (
+			repository_id, installation_id, repository_full_name, model_key_id
+		 ) VALUES (200, 2, 'acme/actions', $1)",
+	)
+	.bind(user_key.id)
+	.execute(&state.db)
+	.await
+	.unwrap();
 
 	let user_mock = provider
 		.mock_async(|when, then| {
@@ -1138,6 +1147,18 @@ async fn decide_end_to_end_happy_path_resolution_order_and_rate_limits_through_r
 			}));
 		})
 		.await;
+
+	// Org repo with only a legacy personal link returns 404 and makes 0 provider calls.
+	let (status, body) = post(
+		&app,
+		"/api/hosted_ci_decide",
+		Some(&token_org_repo),
+		decide_rpc_payload().to_string(),
+	)
+	.await;
+	assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+	assert_eq!(body["error"], "no_model_configured");
+	user_mock.assert_calls_async(0).await;
 
 	let (status, body) = post(
 		&app,
@@ -1159,7 +1180,7 @@ async fn decide_end_to_end_happy_path_resolution_order_and_rate_limits_through_r
 		.unwrap();
 	assert!(updated_user_key.last_used_at.is_some());
 
-	// 3. Organization key overrides personal linked key on org repo 200.
+	// 3. Organization repo uses the organization key once configured.
 	let org_key = set_organization_key(
 		&state.db,
 		10,
