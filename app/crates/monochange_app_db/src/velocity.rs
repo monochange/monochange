@@ -133,6 +133,50 @@ pub async fn record_merged_pull_request(
 	Ok(())
 }
 
+/// Record a batch of merged pull request timestamps for `github_repo_id` in one
+/// `SQLite` transaction and prune rows older than [`VELOCITY_RETENTION_SECS`].
+pub async fn record_merged_pull_requests_batch(
+	pool: &DbPool,
+	github_repo_id: i64,
+	base_branch: &str,
+	merges: &[(i64, i64)],
+) -> Result<(), sqlx::Error> {
+	if merges.is_empty() {
+		return Ok(());
+	}
+
+	let mut tx = pool.begin().await?;
+	let mut latest_merged_at = i64::MIN;
+
+	for &(pull_request_number, merged_at_unix) in merges {
+		if merged_at_unix > latest_merged_at {
+			latest_merged_at = merged_at_unix;
+		}
+		sqlx::query(
+			"INSERT OR IGNORE INTO repository_merged_prs (github_repo_id, pull_request_number, base_branch, merged_at)
+			 VALUES ($1, $2, $3, $4)",
+		)
+		.bind(github_repo_id)
+		.bind(pull_request_number)
+		.bind(base_branch)
+		.bind(merged_at_unix)
+		.execute(&mut *tx)
+		.await?;
+	}
+
+	let retention_cutoff = latest_merged_at.saturating_sub(VELOCITY_RETENTION_SECS);
+	sqlx::query(
+		"DELETE FROM repository_merged_prs
+		 WHERE github_repo_id = $1 AND merged_at < $2",
+	)
+	.bind(github_repo_id)
+	.bind(retention_cutoff)
+	.execute(&mut *tx)
+	.await?;
+
+	tx.commit().await
+}
+
 /// Load merged pull request timestamps for `github_repo_id` at or after `since_unix`.
 pub async fn recent_merged_timestamps(
 	pool: &DbPool,
@@ -151,6 +195,45 @@ pub async fn recent_merged_timestamps(
 	.await?;
 
 	Ok(rows.into_iter().map(|row| row.get("merged_at")).collect())
+}
+
+/// Load merged pull request timestamps for many repositories in batched `SQLite`
+/// queries (chunked well below `SQLite`'s bind-parameter limit).
+pub async fn recent_merged_timestamps_batch(
+	pool: &DbPool,
+	github_repo_ids: &[i64],
+	since_unix: i64,
+) -> Result<std::collections::HashMap<i64, Vec<i64>>, sqlx::Error> {
+	use std::collections::HashMap;
+
+	let mut by_repo: HashMap<i64, Vec<i64>> = HashMap::with_capacity(github_repo_ids.len());
+	if github_repo_ids.is_empty() {
+		return Ok(by_repo);
+	}
+
+	for chunk in github_repo_ids.chunks(500) {
+		let mut builder = sqlx::QueryBuilder::new(
+			"SELECT github_repo_id, merged_at
+			 FROM repository_merged_prs
+			 WHERE merged_at >= ",
+		);
+		builder.push_bind(since_unix);
+		builder.push(" AND github_repo_id IN (");
+		let mut separated = builder.separated(", ");
+		for &repo_id in chunk {
+			separated.push_bind(repo_id);
+		}
+		separated.push_unseparated(") ORDER BY github_repo_id ASC, merged_at ASC");
+
+		let rows = builder.build().fetch_all(pool).await?;
+		for row in rows {
+			let repo_id: i64 = row.get("github_repo_id");
+			let merged_at: i64 = row.get("merged_at");
+			by_repo.entry(repo_id).or_default().push(merged_at);
+		}
+	}
+
+	Ok(by_repo)
 }
 
 #[cfg(test)]

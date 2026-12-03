@@ -299,6 +299,42 @@ pub async fn list_projects(
 	Ok(rows.iter().map(project_from_row).collect())
 }
 
+/// Load projects for multiple organizations in batched queries, keyed by `organization_id`.
+pub async fn list_projects_for_organizations(
+	pool: &DbPool,
+	organization_ids: &[i32],
+) -> Result<std::collections::HashMap<i32, Vec<ProjectRecord>>, sqlx::Error> {
+	use std::collections::HashMap;
+
+	let mut by_org: HashMap<i32, Vec<ProjectRecord>> =
+		HashMap::with_capacity(organization_ids.len());
+	if organization_ids.is_empty() {
+		return Ok(by_org);
+	}
+
+	for chunk in organization_ids.chunks(500) {
+		let mut builder = sqlx::QueryBuilder::new(format!(
+			"SELECT {PROJECT_COLUMNS} FROM projects p WHERE p.organization_id IN ("
+		));
+		let mut separated = builder.separated(", ");
+		for &organization_id in chunk {
+			separated.push_bind(organization_id);
+		}
+		separated.push_unseparated(") ORDER BY p.organization_id ASC, p.name COLLATE NOCASE");
+
+		let rows = builder.build().fetch_all(pool).await?;
+		for row in &rows {
+			let record = project_from_row(row);
+			by_org
+				.entry(record.organization_id)
+				.or_default()
+				.push(record);
+		}
+	}
+
+	Ok(by_org)
+}
+
 pub async fn find_project(
 	pool: &DbPool,
 	organization_id: i32,

@@ -211,6 +211,11 @@ async fn record_merged_pr_for_velocity(state: &AppState, payload: &DeliveryPaylo
 	.await
 	{
 		tracing::warn!(%error, github_repo_id = payload.repository.id, "failed to record merged PR for velocity tracking");
+	} else {
+		crate::release_cut_setup::invalidate_release_cut_suggestion_cache(
+			state,
+			payload.repository.id,
+		);
 	}
 }
 

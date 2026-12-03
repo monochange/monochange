@@ -75,6 +75,13 @@ pub struct ModelProxyOverrides {
 	pub ollama_url: Option<String>,
 }
 
+/// Build a reusable non-redirecting HTTP client for fixed preset AI providers.
+pub fn build_preset_provider_client() -> Result<reqwest::Client, ModelProxyError> {
+	base_client_builder()
+		.build()
+		.map_err(|_| ModelProxyError::ClientBuild)
+}
+
 /// Failures raised while validating an endpoint or calling an AI provider.
 ///
 /// No variant ever embeds an API key or a raw provider response body.
@@ -291,37 +298,37 @@ async fn prepare_provider_request(
 	provider: ModelProvider,
 	base_url: Option<&str>,
 	overrides: &ModelProxyOverrides,
+	shared_preset_client: Option<&reqwest::Client>,
 ) -> Result<(reqwest::Client, String), ModelProxyError> {
+	let preset_client = || -> Result<reqwest::Client, ModelProxyError> {
+		if let Some(client) = shared_preset_client {
+			Ok(client.clone())
+		} else {
+			build_preset_provider_client()
+		}
+	};
+
 	match provider {
 		ModelProvider::OpenRouter => {
 			let url = overrides
 				.openrouter_url
 				.clone()
 				.unwrap_or_else(|| OPENROUTER_CHAT_URL.to_owned());
-			let client = base_client_builder()
-				.build()
-				.map_err(|_| ModelProxyError::ClientBuild)?;
-			Ok((client, url))
+			Ok((preset_client()?, url))
 		}
 		ModelProvider::OpencodeGo => {
 			let url = overrides
 				.opencode_go_url
 				.clone()
 				.unwrap_or_else(|| OPENCODE_GO_CHAT_URL.to_owned());
-			let client = base_client_builder()
-				.build()
-				.map_err(|_| ModelProxyError::ClientBuild)?;
-			Ok((client, url))
+			Ok((preset_client()?, url))
 		}
 		ModelProvider::Ollama => {
 			let url = overrides
 				.ollama_url
 				.clone()
 				.unwrap_or_else(|| OLLAMA_CHAT_URL.to_owned());
-			let client = base_client_builder()
-				.build()
-				.map_err(|_| ModelProxyError::ClientBuild)?;
-			Ok((client, url))
+			Ok((preset_client()?, url))
 		}
 		ModelProvider::OpenAiCompatible => {
 			let raw_base = base_url.ok_or(ModelProxyError::InvalidBaseUrl(
@@ -374,6 +381,7 @@ fn attach_provider_headers(
 ///
 /// The `api_key` is zeroized on drop and never logged or included in errors.
 /// Non-2xx upstream responses return only the HTTP status code.
+#[allow(clippy::too_many_arguments)]
 async fn send_chat_completion(
 	provider: ModelProvider,
 	base_url: Option<&str>,
@@ -382,8 +390,10 @@ async fn send_chat_completion(
 	messages: &[ProxyMessage],
 	max_tokens: u32,
 	overrides: &ModelProxyOverrides,
+	shared_preset_client: Option<&reqwest::Client>,
 ) -> Result<Vec<u8>, ModelProxyError> {
-	let (client, url) = prepare_provider_request(provider, base_url, overrides).await?;
+	let (client, url) =
+		prepare_provider_request(provider, base_url, overrides, shared_preset_client).await?;
 	let payload = json!({
 		"model": model,
 		"temperature": 0,
@@ -439,6 +449,25 @@ pub async fn request_ci_decisions(
 	messages: &[ProxyMessage],
 	overrides: &ModelProxyOverrides,
 ) -> Result<BTreeMap<String, JobDecision>, ModelProxyError> {
+	request_ci_decisions_with_client(
+		provider, base_url, model, api_key, jobs, messages, overrides, None,
+	)
+	.await
+}
+
+/// Query the configured provider for per-job CI decisions, reusing an optional
+/// shared HTTP client for fixed preset providers.
+#[allow(clippy::too_many_arguments)]
+pub async fn request_ci_decisions_with_client(
+	provider: ModelProvider,
+	base_url: Option<&str>,
+	model: &str,
+	api_key: Zeroizing<String>,
+	jobs: &[String],
+	messages: &[ProxyMessage],
+	overrides: &ModelProxyOverrides,
+	shared_preset_client: Option<&reqwest::Client>,
+) -> Result<BTreeMap<String, JobDecision>, ModelProxyError> {
 	let bytes = send_chat_completion(
 		provider,
 		base_url,
@@ -447,6 +476,7 @@ pub async fn request_ci_decisions(
 		messages,
 		DECIDE_MAX_TOKENS,
 		overrides,
+		shared_preset_client,
 	)
 	.await?;
 	let allowed: HashSet<&str> = jobs.iter().map(String::as_str).collect();
@@ -460,6 +490,19 @@ pub async fn probe_model_key(
 	model: &str,
 	api_key: Zeroizing<String>,
 	overrides: &ModelProxyOverrides,
+) -> ModelKeyTestResult {
+	probe_model_key_with_client(provider, base_url, model, api_key, overrides, None).await
+}
+
+/// Send one tiny probe request through the same proxy to verify a stored key,
+/// reusing an optional shared HTTP client for fixed preset providers.
+pub async fn probe_model_key_with_client(
+	provider: ModelProvider,
+	base_url: Option<&str>,
+	model: &str,
+	api_key: Zeroizing<String>,
+	overrides: &ModelProxyOverrides,
+	shared_preset_client: Option<&reqwest::Client>,
 ) -> ModelKeyTestResult {
 	let messages = [
 		ProxyMessage {
@@ -479,6 +522,7 @@ pub async fn probe_model_key(
 		&messages,
 		PROBE_MAX_TOKENS,
 		overrides,
+		shared_preset_client,
 	)
 	.await
 	{

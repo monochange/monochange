@@ -4,6 +4,7 @@ use std::sync::OnceLock;
 
 use httpmock::Method;
 use httpmock::MockServer;
+use monochange_app_db::velocity::record_merged_pull_request;
 use rsa::RsaPrivateKey;
 use rsa::pkcs1::EncodeRsaPrivateKey;
 use rsa::pkcs1::LineEnding;
@@ -569,4 +570,102 @@ async fn open_release_cut_setup_pull_request_enforces_guards_and_surfaces_api_er
 			.await
 			.is_none()
 	);
+}
+
+#[tokio::test]
+async fn batch_detection_caches_results_avoids_duplicate_default_branch_fetch_and_invalidates() {
+	let server = MockServer::start();
+	let state = test_state(&server).await;
+	let token_mock = server.mock(|when, then| {
+		when.method(Method::POST)
+			.path("/app/installations/77/access_tokens");
+		then.status(201).json_body(serde_json::json!({
+			"token": "ghs_batch_token",
+			"expires_at": "2099-01-01T00:00:00Z",
+		}));
+	});
+
+	let now = 1_760_100_000_i64;
+	let pulls: Vec<serde_json::Value> = (0..8)
+		.map(|index| {
+			let ts = chrono::DateTime::from_timestamp(now - (7 - index) * 400, 0).unwrap();
+			serde_json::json!({
+				"number": index + 100,
+				"html_url": format!("https://github.com/acme/fast/pull/{}", index + 100),
+				"merged_at": ts.to_rfc3339(),
+				"head": { "ref": format!("feat/change-{index}") }
+			})
+		})
+		.collect();
+
+	let repo_fast_mock = server.mock(|when, then| {
+		when.method(Method::GET).path("/repos/acme/fast");
+		then.status(200)
+			.json_body(serde_json::json!({ "default_branch": "main" }));
+	});
+	let pulls_fast_mock = server.mock(|when, then| {
+		when.method(Method::GET).path("/repos/acme/fast/pulls");
+		then.status(200).json_body(serde_json::Value::Array(pulls));
+	});
+	let config_fast_mock = server.mock(|when, then| {
+		when.method(Method::GET)
+			.path("/repos/acme/fast/contents/monochange.toml");
+		then.status(404);
+	});
+	let repo_quiet_mock = server.mock(|when, then| {
+		when.method(Method::GET).path("/repos/acme/quiet");
+		then.status(200)
+			.json_body(serde_json::json!({ "default_branch": "main" }));
+	});
+	let pulls_quiet_mock = server.mock(|when, then| {
+		when.method(Method::GET).path("/repos/acme/quiet/pulls");
+		then.status(200).json_body(serde_json::json!([]));
+	});
+
+	assert!(
+		detect_repositories_release_cut_suggestions(&state, &[], now)
+			.await
+			.is_empty()
+	);
+
+	let candidates = vec![
+		ReleaseCutCandidate {
+			github_repo_id: 701,
+			github_installation_id: 77,
+			full_name: "acme/fast".to_owned(),
+		},
+		ReleaseCutCandidate {
+			github_repo_id: 702,
+			github_installation_id: 77,
+			full_name: "acme/quiet".to_owned(),
+		},
+	];
+
+	// First call populates both positive and negative caches and fetches default branch once per repo.
+	let first = detect_repositories_release_cut_suggestions(&state, &candidates, now).await;
+	assert_eq!(first.len(), 1);
+	assert_eq!(first[0].repository, "acme/fast");
+	repo_fast_mock.assert_calls(1);
+	pulls_fast_mock.assert_calls(1);
+	config_fast_mock.assert_calls(1);
+	repo_quiet_mock.assert_calls(1);
+	pulls_quiet_mock.assert_calls(1);
+	assert!(token_mock.calls() >= 1);
+
+	// Second call hits the cooldown cache for both repos with 0 additional HTTP requests!
+	let second = detect_repositories_release_cut_suggestions(&state, &candidates, now).await;
+	assert_eq!(second.len(), 1);
+	assert_eq!(second[0].repository, "acme/fast");
+	repo_fast_mock.assert_calls(1);
+	pulls_fast_mock.assert_calls(1);
+	config_fast_mock.assert_calls(1);
+	repo_quiet_mock.assert_calls(1);
+	pulls_quiet_mock.assert_calls(1);
+
+	// Invalidating repo 701 forces a fresh check on the next call (using persisted DB timestamps).
+	invalidate_release_cut_suggestion_cache(&state, 701);
+	let third = detect_repositories_release_cut_suggestions(&state, &candidates, now).await;
+	assert_eq!(third.len(), 1);
+	config_fast_mock.assert_calls(2);
+	repo_quiet_mock.assert_calls(1);
 }

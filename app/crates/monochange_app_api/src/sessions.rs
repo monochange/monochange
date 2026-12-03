@@ -208,6 +208,19 @@ pub async fn resolve_browser(state: &AppState, token: &str) -> Result<Principal,
 	}))
 }
 
+/// Static public assets never depend on a signed-in user identity, so skipping
+/// session cookie verification avoids a JWT decode and `SQLite` user lookup on
+/// every stylesheet, font, image, and WASM chunk request.
+fn is_static_public_asset(path: &str) -> bool {
+	path.starts_with("/pkg/")
+		|| path.starts_with("/fonts/")
+		|| path.starts_with("/branding/")
+		|| path.starts_with("/icons/")
+		|| path.starts_with("/book-assets/")
+		|| path.starts_with("/favicon.")
+		|| matches!(path, "/robots.txt" | "/sitemap.xml")
+}
+
 /// Axum middleware that resolves the request once and stores the principal
 /// in request extensions for the server functions — SSR pages, API calls,
 /// and the handoff alike, so the same credential renders the same identity
@@ -220,8 +233,9 @@ pub async fn principal_middleware(
 	next: Next,
 ) -> Response {
 	let headers_ref = request.headers();
-	if !headers_ref.contains_key(axum::http::header::AUTHORIZATION)
-		&& !headers_ref.contains_key(axum::http::header::COOKIE)
+	if is_static_public_asset(request.uri().path())
+		|| (!headers_ref.contains_key(axum::http::header::AUTHORIZATION)
+			&& !headers_ref.contains_key(axum::http::header::COOKIE))
 	{
 		request.extensions_mut().insert(Principal::Anonymous);
 		return next.run(request).await;

@@ -592,3 +592,56 @@ async fn link_installation_organization_rejects_non_positive_github_account_id()
 		.unwrap();
 	assert_eq!(org_count, 1);
 }
+
+#[tokio::test]
+async fn list_projects_for_organizations_batches_and_groups_projects() {
+	let pool = pool().await;
+	assert!(
+		super::list_projects_for_organizations(&pool, &[])
+			.await
+			.unwrap()
+			.is_empty()
+	);
+
+	let first_org = link(&pool, 1, &acme("acme", None)).await;
+	let mut beta = acme("beta", None);
+	beta.external_id = 5002;
+	let second_org = link(&pool, 2, &beta).await;
+
+	create_project(
+		&pool,
+		first_org,
+		1,
+		&draft("zeta", vec![repository(11, "acme/api")]),
+	)
+	.await
+	.unwrap();
+	let mut alpha_draft = draft("alpha", vec![]);
+	alpha_draft.name = "Alpha".to_owned();
+	create_project(&pool, first_org, 1, &alpha_draft)
+		.await
+		.unwrap();
+	create_project(
+		&pool,
+		second_org,
+		1,
+		&draft("core", vec![repository(21, "beta/core")]),
+	)
+	.await
+	.unwrap();
+
+	let grouped = super::list_projects_for_organizations(&pool, &[first_org, second_org, 999])
+		.await
+		.unwrap();
+	assert_eq!(
+		grouped[&first_org]
+			.iter()
+			.map(|project| project.slug.as_str())
+			.collect::<Vec<_>>(),
+		vec!["alpha", "zeta"]
+	);
+	assert_eq!(grouped[&second_org].len(), 1);
+	assert_eq!(grouped[&second_org][0].slug, "core");
+	assert_eq!(grouped[&second_org][0].repository_count, 1);
+	assert!(!grouped.contains_key(&999));
+}

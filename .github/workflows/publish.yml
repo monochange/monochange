@@ -305,32 +305,27 @@ jobs:
 
           echo "Verified: checked-out commit matches tag $expected_tag and is on main"
 
-      - name: install rust toolchain
-        uses: $/.github/actions/rust
-
-      - name: build current monochange cli
-        run: |
-          cargo build --locked --release --package monochange --bin monochange
-          mkdir -p "$RUNNER_TEMP/bin"
-          cp target/release/monochange "$RUNNER_TEMP/bin/monochange"
-        shell: bash -e {0}
-
       - name: get crates oidc auth token
         uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
         id: crates-oidc
 
-      - name: download release assets
+      - name: download release assets and extract attested monochange cli
         if: startsWith( steps.release_tag.outputs.tag , 'v')
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_TAG: ${{ steps.release_tag.outputs.tag }}
         run: |
-          mkdir -p "$RUNNER_TEMP/release-assets"
+          mkdir -p "$RUNNER_TEMP/release-assets" "$RUNNER_TEMP/bin"
           gh release download "$RELEASE_TAG" \
             --repo "$GITHUB_REPOSITORY" \
             --pattern "monochange-*-${RELEASE_TAG}.tar.gz" \
             --pattern "monochange-*-${RELEASE_TAG}.zip" \
             --dir "$RUNNER_TEMP/release-assets"
+          tar -xzf \
+            "$RUNNER_TEMP/release-assets/monochange-x86_64-unknown-linux-gnu-${RELEASE_TAG}.tar.gz" \
+            -C "$RUNNER_TEMP/bin" \
+            monochange
+          chmod +x "$RUNNER_TEMP/bin/monochange"
         shell: bash -e {0}
 
       - name: setup node for publish
