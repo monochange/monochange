@@ -4270,7 +4270,6 @@ button.button:disabled, .button[aria-disabled="true"] {
   top: var(--book-top);
   height: calc(100dvh - var(--book-top));
   overflow-y: auto;
-  overscroll-behavior: contain;
   display: flex;
   flex-direction: column;
   padding: 0 1.25rem 1.5rem 0;
@@ -5067,7 +5066,6 @@ button.button:disabled, .button[aria-disabled="true"] {
 .book-search-body {
   flex: 1;
   overflow-y: auto;
-  overscroll-behavior: contain;
   padding: .5rem;
 }
 .book-search-empty {

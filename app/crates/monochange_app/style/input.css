@@ -666,7 +666,7 @@ button.button:disabled, .button[aria-disabled="true"] { opacity: .55; cursor: pr
 @keyframes book-progress { from { transform: scaleX(0); } to { transform: scaleX(.9); } }
 
 /* Sidebar: a full-height column with its own quiet scroll. */
-.book-sidebar { position: sticky; top: var(--book-top); height: calc(100dvh - var(--book-top)); overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; padding: 0 1.25rem 1.5rem 0; border-right: 1px solid var(--mc-rule); scrollbar-width: thin; scrollbar-color: transparent transparent; }
+.book-sidebar { position: sticky; top: var(--book-top); height: calc(100dvh - var(--book-top)); overflow-y: auto; display: flex; flex-direction: column; padding: 0 1.25rem 1.5rem 0; border-right: 1px solid var(--mc-rule); scrollbar-width: thin; scrollbar-color: transparent transparent; }
 .book-sidebar:hover, .book-sidebar:focus-within { scrollbar-color: var(--mc-rule) transparent; }
 .book-sidebar::-webkit-scrollbar { width: 6px; }
 .book-sidebar::-webkit-scrollbar-thumb { background: transparent; border-radius: 999px; }
@@ -833,7 +833,7 @@ button.button:disabled, .button[aria-disabled="true"] { opacity: .55; cursor: pr
 .book-search-field input::-webkit-search-cancel-button { appearance: none; }
 .book-search-close kbd, .book-search-footer kbd { display: inline-grid; place-items: center; min-width: 1.4rem; padding: .1rem .35rem; border: 1px solid var(--mc-rule); border-radius: 5px; background: var(--mc-page); color: var(--mc-muted); font: 600 .72rem/1.3 var(--font-sans); }
 .book-search-close { display: grid; place-items: center; min-height: 2.75rem; padding-inline: .25rem; }
-.book-search-body { flex: 1; overflow-y: auto; overscroll-behavior: contain; padding: .5rem; }
+.book-search-body { flex: 1; overflow-y: auto; padding: .5rem; }
 .book-search-empty { margin: 0; padding: 2rem 1rem; color: var(--mc-muted); font-size: .95rem; text-align: center; }
 .book-search-results { list-style: none; margin: 0; padding: 0; }
 .book-search-group { padding: .85rem .75rem .35rem; color: var(--mc-ink); font-size: .78rem; font-weight: 700; }
