@@ -43,7 +43,12 @@ const SNIPPET_LENGTH: usize = 160;
 /// The canonical table of contents and its rendered chapters.
 pub struct Book {
 	pub chapters: Vec<BookChapter>,
-	/// The table of contents in reading order, with nesting depth.
+}
+
+/// Navigation and full-text search built alongside a [`Book`].
+pub struct BookIndex {
+	/// The table of contents in reading order, with nesting depth. Entry `i`
+	/// describes `Book::chapters[i]`.
 	pub navigation: Vec<ChapterLink>,
 	/// Searchable text, one entry per heading section of every chapter.
 	sections: Vec<SearchSection>,
@@ -51,7 +56,7 @@ pub struct Book {
 
 /// Plain text under one heading, kept in memory for full-text search.
 struct SearchSection {
-	/// Index into [`Book::chapters`].
+	/// Index into [`BookIndex::navigation`] and [`Book::chapters`].
 	chapter: usize,
 	heading: Option<String>,
 	/// Heading anchor, or `None` for text before the first subheading.
@@ -79,6 +84,12 @@ struct RenderedSection {
 impl Book {
 	/// Validate and render every chapter named by the book's table of contents.
 	pub fn read(files: &include_dir::Dir<'_>) -> Result<Self, String> {
+		Self::read_indexed(files).map(|(book, _)| book)
+	}
+
+	/// [`Book::read`], plus the navigation and search index built from the same
+	/// pass over the sources.
+	pub fn read_indexed(files: &include_dir::Dir<'_>) -> Result<(Self, BookIndex), String> {
 		let summary = read_file(files, "SUMMARY.md")?;
 		let syntax = book_syntaxes()?;
 		let mut section = "Overview".to_owned();
@@ -160,11 +171,13 @@ impl Book {
 			chapter.next = navigation.get(index + 1).cloned();
 		}
 
-		Ok(Self {
-			chapters,
-			navigation,
-			sections,
-		})
+		Ok((
+			Self { chapters },
+			BookIndex {
+				navigation,
+				sections,
+			},
+		))
 	}
 
 	/// Resolve only chapters listed in the table of contents.
@@ -173,7 +186,9 @@ impl Book {
 
 		self.chapters.iter().find(|chapter| chapter.href == href)
 	}
+}
 
+impl BookIndex {
 	/// Rank heading sections that contain every term of `query`.
 	///
 	/// Matching is ASCII case-insensitive. Headings and chapter titles outrank
@@ -191,7 +206,7 @@ impl Book {
 			.iter()
 			.enumerate()
 			.filter_map(|(order, section)| {
-				let chapter = self.chapters.get(section.chapter)?;
+				let chapter = self.navigation.get(section.chapter)?;
 				let title = chapter.title.to_ascii_lowercase();
 				let mut score = 0_u32;
 
@@ -246,7 +261,7 @@ impl Book {
 			})
 			.take(limit)
 			.filter_map(|(_, _, section)| {
-				let chapter = self.chapters.get(section.chapter)?;
+				let chapter = self.navigation.get(section.chapter)?;
 				let href = match &section.anchor {
 					Some(anchor) => format!("{}#{anchor}", chapter.href),
 					None => chapter.href.clone(),
@@ -264,11 +279,21 @@ impl Book {
 }
 
 /// Render once per server process; source files are embedded in the binary.
-pub fn compiled_book() -> Result<&'static Book, String> {
-	static BOOK: OnceLock<Result<Book, String>> = OnceLock::new();
-	BOOK.get_or_init(|| Book::read(&BOOK_FILES))
+fn compiled() -> Result<&'static (Book, BookIndex), String> {
+	static BOOK: OnceLock<Result<(Book, BookIndex), String>> = OnceLock::new();
+	BOOK.get_or_init(|| Book::read_indexed(&BOOK_FILES))
 		.as_ref()
 		.map_err(Clone::clone)
+}
+
+/// The book, rendered once per server process.
+pub fn compiled_book() -> Result<&'static Book, String> {
+	compiled().map(|(book, _)| book)
+}
+
+/// The book's navigation and search index, built with [`compiled_book`].
+pub fn compiled_index() -> Result<&'static BookIndex, String> {
+	compiled().map(|(_, index)| index)
 }
 
 /// syntect's default syntaxes plus the book's TOML grammar.

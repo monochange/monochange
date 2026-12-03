@@ -157,8 +157,8 @@ fn chapters_expose_an_outline_with_unique_anchor_ids() {
 
 #[test]
 fn navigation_records_sections_and_nesting_depth() {
-	let book = Book::read(&FIXTURE).unwrap();
-	let navigation = book
+	let (book, index) = Book::read_indexed(&FIXTURE).unwrap();
+	let navigation = index
 		.navigation
 		.iter()
 		.map(|link| (link.title.as_str(), link.section.as_str(), link.depth))
@@ -172,6 +172,7 @@ fn navigation_records_sections_and_nesting_depth() {
 			("Configure packages", "Learn", 1),
 		]
 	);
+	assert_eq!(index.navigation.len(), book.chapters.len());
 	let next = book.chapter("guide/next").unwrap();
 	assert_eq!(next.next.as_ref().unwrap().depth, 1);
 }
@@ -216,9 +217,9 @@ fn book_syntaxes_include_toml() {
 
 #[test]
 fn search_ranks_headings_and_titles_and_links_to_anchors() {
-	let book = Book::read(&FIXTURE).unwrap();
+	let (_, index) = Book::read_indexed(&FIXTURE).unwrap();
 
-	let plan = book.search("see the plan", SEARCH_LIMIT);
+	let plan = index.search("see the plan", SEARCH_LIMIT);
 	let mut top = plan[..2]
 		.iter()
 		.map(|hit| hit.href.as_str())
@@ -235,29 +236,29 @@ fn search_ranks_headings_and_titles_and_links_to_anchors() {
 	assert_eq!(plan[0].chapter, "First release");
 	assert_eq!(plan[0].section, "Learn");
 
-	let propagation = book.search("Propagation", SEARCH_LIMIT);
+	let propagation = index.search("Propagation", SEARCH_LIMIT);
 	assert_eq!(propagation[0].href, "/book/guide/nested#bump-propagation");
 	assert!(propagation[0].snippet.contains("propagation rule"));
 
-	let title = book.search("configure packages", SEARCH_LIMIT);
+	let title = index.search("configure packages", SEARCH_LIMIT);
 	assert_eq!(title[0].href, "/book/guide/nested");
 	assert_eq!(title[0].heading, None);
 
-	let toml_key = book.search("retries", SEARCH_LIMIT);
+	let toml_key = index.search("retries", SEARCH_LIMIT);
 	assert_eq!(toml_key[0].href, "/book/guide/nested#package-table");
 }
 
 #[test]
 fn search_snippets_centre_on_the_match() {
-	let book = Book::read(&FIXTURE).unwrap();
-	let hits = book.search("registries credentials", SEARCH_LIMIT);
+	let (_, index) = Book::read_indexed(&FIXTURE).unwrap();
+	let hits = index.search("registries credentials", SEARCH_LIMIT);
 	assert_eq!(hits.len(), 1);
 	let snippet = &hits[0].snippet;
 	assert!(snippet.starts_with('…'), "{snippet}");
 	assert!(snippet.contains("registries need credentials"), "{snippet}");
 	assert!(snippet.len() <= SNIPPET_LENGTH + 8, "{snippet}");
 
-	let start = book.search("declared once", SEARCH_LIMIT);
+	let start = index.search("declared once", SEARCH_LIMIT);
 	assert!(
 		start[0].snippet.starts_with("Every package"),
 		"{}",
@@ -268,15 +269,15 @@ fn search_snippets_centre_on_the_match() {
 
 #[test]
 fn search_ignores_short_empty_and_unknown_queries_and_respects_limits() {
-	let book = Book::read(&FIXTURE).unwrap();
-	assert!(book.search("", SEARCH_LIMIT).is_empty());
-	assert!(book.search("   ", SEARCH_LIMIT).is_empty());
-	assert!(book.search("a", SEARCH_LIMIT).is_empty());
-	assert!(book.search("zzzz-no-match", SEARCH_LIMIT).is_empty());
-	assert!(book.search(&"é".repeat(80), SEARCH_LIMIT).is_empty());
-	assert_eq!(book.search("preview", 1).len(), 1);
+	let (_, index) = Book::read_indexed(&FIXTURE).unwrap();
+	assert!(index.search("", SEARCH_LIMIT).is_empty());
+	assert!(index.search("   ", SEARCH_LIMIT).is_empty());
+	assert!(index.search("a", SEARCH_LIMIT).is_empty());
+	assert!(index.search("zzzz-no-match", SEARCH_LIMIT).is_empty());
+	assert!(index.search(&"é".repeat(80), SEARCH_LIMIT).is_empty());
+	assert_eq!(index.search("preview", 1).len(), 1);
 
-	let preview = book.search("preview preview", SEARCH_LIMIT);
+	let preview = index.search("preview preview", SEARCH_LIMIT);
 	let first_chapter = preview
 		.iter()
 		.filter(|hit| hit.chapter == "First release")
@@ -311,8 +312,8 @@ fn search_helpers_handle_boundaries() {
 
 #[test]
 fn real_book_search_finds_guides() {
-	let book = compiled_book().unwrap();
-	let hits = book.search("trusted publishing", SEARCH_LIMIT);
+	let index = compiled_index().unwrap();
+	let hits = index.search("trusted publishing", SEARCH_LIMIT);
 	assert!(!hits.is_empty());
 	assert!(hits.len() <= SEARCH_LIMIT);
 	assert!(

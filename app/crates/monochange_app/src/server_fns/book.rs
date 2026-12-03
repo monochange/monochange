@@ -15,10 +15,11 @@ pub use monochange_shared::ChapterLink;
 #[server(endpoint = "get_book_page")]
 pub async fn get_book_page(chapter: String) -> Result<Option<BookPage>, server_fn::ServerFnError> {
 	let book = crate::book::compiled_book().map_err(server_fn::ServerFnError::new)?;
+	let index = crate::book::compiled_index().map_err(server_fn::ServerFnError::new)?;
 	Ok(book.chapter(&chapter).map(|chapter| {
 		BookPage {
 			chapter: chapter.clone(),
-			navigation: book.navigation.clone(),
+			navigation: index.navigation.clone(),
 		}
 	}))
 }
@@ -29,6 +30,6 @@ pub async fn get_book_page(chapter: String) -> Result<Option<BookPage>, server_f
 #[api(crate = "leptoskit_rpc", tag = "book")]
 #[server(endpoint = "search_book")]
 pub async fn search_book(query: String) -> Result<Vec<BookSearchHit>, server_fn::ServerFnError> {
-	let book = crate::book::compiled_book().map_err(server_fn::ServerFnError::new)?;
-	Ok(book.search(&query, crate::book::SEARCH_LIMIT))
+	let index = crate::book::compiled_index().map_err(server_fn::ServerFnError::new)?;
+	Ok(index.search(&query, crate::book::SEARCH_LIMIT))
 }

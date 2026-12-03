@@ -4,9 +4,10 @@ use super::*;
 
 fn page(slug: &str) -> BookPage {
 	let book = crate::book::compiled_book().unwrap();
+	let index = crate::book::compiled_index().unwrap();
 	BookPage {
 		chapter: book.chapter(slug).unwrap().clone(),
-		navigation: book.navigation.clone(),
+		navigation: index.navigation.clone(),
 	}
 }
 
