@@ -145,7 +145,7 @@ pub use release_record::discover_release_record;
 pub use release_record::execute_release_retarget;
 pub use release_record::plan_release_retarget;
 use release_record::render_release_record_discovery;
-use release_record::render_release_tag_report;
+use release_record::render_release_tag_report_for_discovery;
 pub use release_record::retarget_release;
 use serde::Deserialize;
 use serde::Serialize;

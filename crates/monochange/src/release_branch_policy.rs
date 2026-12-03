@@ -221,9 +221,25 @@ pub(crate) async fn verify_release_ref(
 
 	let commit = git_support::resolve_git_commit_ref(root, ref_name).await?;
 	let branch_refs = candidate_release_branch_refs(root, &policy.branches).await?;
+	let containing_refs = git_support::run_git_capture(
+		root,
+		&[
+			"for-each-ref",
+			"--contains",
+			&commit,
+			"--format=%(refname)",
+			"refs/heads",
+			"refs/remotes",
+		],
+		"failed to list branches containing release commit",
+	)
+	.await?
+	.lines()
+	.map(str::to_string)
+	.collect::<std::collections::HashSet<_>>();
 
 	for branch_ref in &branch_refs {
-		if git_support::git_is_ancestor(root, &commit, &branch_ref.ref_name).await? {
+		if containing_refs.contains(&branch_ref.ref_name) {
 			return Ok(ReleaseBranchVerificationReport {
 				ref_name: ref_name.to_string(),
 				commit,

@@ -470,8 +470,8 @@ pub(crate) fn check_changeset_bump_alignment(
 
 	evaluation.warnings.extend(coverage.warnings);
 	let requested_bumps = requested_bumps_by_package(&coverage.signals);
-	// patch-coverage:ignore-start -- explicit-version-only changesets have no requested bump to compare against API classification.
-	if requested_bumps.is_empty() {
+	// patch-coverage:ignore-start -- explicit-version-only changesets or changeset-only diffs have no package API changes to compare against requested bumps.
+	if requested_bumps.is_empty() || evaluation.affected_package_ids.is_empty() {
 		return Ok(());
 	}
 
@@ -480,7 +480,10 @@ pub(crate) fn check_changeset_bump_alignment(
 		base: base_ref.to_string(),
 		head: "HEAD".to_string(),
 	};
-	let analysis = monochange_analysis::analyze_changes(root, &frame, &AnalysisConfig::default())?;
+	let package_filter = requested_bumps.keys().cloned().collect::<Vec<_>>();
+	let analysis = monochange_analysis::AnalysisSession::new(root, AnalysisConfig::default())?
+		.with_package_filter(Some(package_filter))
+		.analyze(&frame)?;
 	let report = monochange_classification::classification_report(
 		&analysis,
 		monochange_classification::DependencyPropagation::None,

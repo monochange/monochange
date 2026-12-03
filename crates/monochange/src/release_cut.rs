@@ -105,7 +105,11 @@ pub(crate) async fn collect_unsynced_published_releases(
 		return Ok(Vec::new());
 	}
 
-	let merged_tags = git_merged_tags(root, "HEAD").await?;
+	let (merged_tags, tag_commits) = tokio::try_join!(
+		git_merged_tags(root, "HEAD"),
+		crate::git_support::load_tag_commit_map(root),
+	)?;
+	let synced_commits_on_disk = load_synced_from_commits_on_disk(root);
 	let mut seen_commits = BTreeSet::new();
 	let mut unsynced = Vec::new();
 
@@ -114,15 +118,25 @@ pub(crate) async fn collect_unsynced_published_releases(
 			continue;
 		}
 
-		let Ok(discovery) = discover_release_record(root, tag).await else {
+		let Some(commit_sha) = tag_commits.get(tag) else {
 			continue;
 		};
 
-		if discovery.distance != 0 || discovery.record.synced_from_commit.is_some() {
+		if synced_commits_on_disk.contains(commit_sha) {
 			continue;
 		}
 
-		if !seen_commits.insert(discovery.record_commit.clone()) {
+		if !seen_commits.insert(commit_sha.clone()) {
+			continue;
+		}
+
+		let Ok(Some(discovery)) =
+			crate::release_record::discover_release_record_at_commit(root, tag, commit_sha).await
+		else {
+			continue;
+		};
+
+		if discovery.record.synced_from_commit.is_some() {
 			continue;
 		}
 
@@ -151,6 +165,32 @@ pub(crate) async fn collect_unsynced_published_releases(
 	});
 
 	Ok(unsynced)
+}
+
+#[derive(Deserialize)]
+struct SyncedFromCommitProjection {
+	#[serde(default)]
+	synced_from_commit: Option<String>,
+}
+
+fn load_synced_from_commits_on_disk(root: &Path) -> std::collections::HashSet<String> {
+	let releases_dir = root.join(".monochange/releases");
+	let Ok(entries) = fs::read_dir(&releases_dir) else {
+		return std::collections::HashSet::new();
+	};
+	let mut synced = std::collections::HashSet::new();
+	for entry in entries.flatten() {
+		let record_path = entry.path().join("release.json");
+		let Ok(text) = fs::read_to_string(&record_path) else {
+			continue;
+		};
+		if let Ok(parsed) = serde_json::from_str::<SyncedFromCommitProjection>(&text)
+			&& let Some(sha) = parsed.synced_from_commit
+		{
+			synced.insert(sha);
+		}
+	}
+	synced
 }
 
 fn is_record_already_synced_on_disk(record_path: &Path, release_commit: &str) -> bool {
@@ -307,15 +347,28 @@ pub(crate) async fn compute_cut_status_banner(
 	metadata: &CutMetadata,
 	base_ref: &str,
 	refresh_command: &str,
-	unsynced_consumed: &BTreeSet<PathBuf>,
+	preloaded_unsynced_consumed: Option<&BTreeSet<PathBuf>>,
 ) -> MonochangeResult<String> {
-	let commits_behind =
-		git_commit_count_between(root, &metadata.cut_base_commit, base_ref).await?;
-	let added = git_added_changesets_between(root, &metadata.cut_base_commit, base_ref).await?;
-	let pending_changesets = added
-		.into_iter()
-		.filter(|path| !unsynced_consumed.contains(&PathBuf::from(path)))
-		.collect();
+	let (commits_behind, added) = tokio::try_join!(
+		git_commit_count_between(root, &metadata.cut_base_commit, base_ref),
+		git_added_changesets_between(root, &metadata.cut_base_commit, base_ref),
+	)?;
+	let pending_changesets = if added.is_empty() {
+		Vec::new()
+	} else if let Some(unsynced_consumed) = preloaded_unsynced_consumed {
+		added
+			.into_iter()
+			.filter(|path| !unsynced_consumed.contains(&PathBuf::from(path)))
+			.collect()
+	} else {
+		let sorted_tags = load_sorted_tags(root).await;
+		let unsynced = collect_unsynced_published_releases(root, &sorted_tags).await?;
+		let consumed = unsynced_consumed_changeset_paths(root, &unsynced);
+		added
+			.into_iter()
+			.filter(|path| !consumed.contains(&PathBuf::from(path)))
+			.collect()
+	};
 
 	Ok(render_cut_status_banner(&CutStatusBanner {
 		cut_id: metadata.cut_id.clone(),

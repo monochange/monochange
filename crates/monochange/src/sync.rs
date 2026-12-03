@@ -230,51 +230,62 @@ pub(crate) fn plan_discovered_workspace_versions_with_overrides(
 	version_map: &BTreeMap<String, String>,
 	manifest_contents: &BTreeMap<PathBuf, String>,
 ) -> MonochangeResult<VersionSyncPlan> {
-	let workspace_package_names = workspace_package_names(discovery);
-	let workspace_go_module_paths = workspace_go_module_paths(discovery);
-	let mut files = Vec::with_capacity(discovery.packages.len());
-	let skipped = Vec::new();
+	use rayon::prelude::*;
 
-	for package in &discovery.packages {
-		let adapter = VersionSyncAdapter::for_ecosystem(package.ecosystem);
-
-		if version_map.is_empty() {
-			continue;
-		}
-
-		let manifest_path = root.join(&package.manifest_path);
-		let contents = manifest_contents
-			.get(&manifest_path)
-			.cloned()
-			.map_or_else(|| read_manifest(&manifest_path), Ok)?;
-		let changes = (adapter.detect_changes)(
-			&contents,
-			version_map,
-			&workspace_package_names,
-			&workspace_go_module_paths,
+	if version_map.is_empty() {
+		return Ok(VersionSyncPlan {
 			strategy,
-		)
-		.map_err(|error| {
-			sync_context_error("detect", adapter.ecosystem, &package.manifest_path, &error)
-		})?;
-
-		if changes.is_empty() {
-			continue;
-		}
-
-		files.push(VersionSyncPlanFile {
-			path: package.manifest_path.to_string_lossy().to_string(),
-			ecosystem: package.ecosystem,
-			changes,
-			manifest_path,
-			contents,
+			files: Vec::new(),
+			skipped: Vec::new(),
 		});
 	}
+
+	let workspace_package_names = workspace_package_names(discovery);
+	let workspace_go_module_paths = workspace_go_module_paths(discovery);
+
+	let files = discovery
+		.packages
+		.par_iter()
+		.map(|package| -> MonochangeResult<Option<VersionSyncPlanFile>> {
+			let adapter = VersionSyncAdapter::for_ecosystem(package.ecosystem);
+			let manifest_path = root.join(&package.manifest_path);
+			let contents = manifest_contents
+				.get(&manifest_path)
+				.cloned()
+				.map_or_else(|| read_manifest(&manifest_path), Ok)?;
+
+			let changes = (adapter.detect_changes)(
+				&contents,
+				version_map,
+				&workspace_package_names,
+				&workspace_go_module_paths,
+				strategy,
+			)
+			.map_err(|error| {
+				sync_context_error("detect", adapter.ecosystem, &package.manifest_path, &error)
+			})?;
+
+			if changes.is_empty() {
+				return Ok(None);
+			}
+
+			Ok(Some(VersionSyncPlanFile {
+				path: package.manifest_path.to_string_lossy().to_string(),
+				ecosystem: package.ecosystem,
+				changes,
+				manifest_path,
+				contents,
+			}))
+		})
+		.collect::<MonochangeResult<Vec<_>>>()?
+		.into_iter()
+		.flatten()
+		.collect();
 
 	Ok(VersionSyncPlan {
 		strategy,
 		files,
-		skipped,
+		skipped: Vec::new(),
 	})
 }
 

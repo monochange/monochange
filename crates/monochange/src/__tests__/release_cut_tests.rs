@@ -442,7 +442,7 @@ async fn compute_cut_status_banner_counts_commits_and_filters_consumed_changeset
 	let mut consumed = BTreeSet::new();
 	consumed.insert(PathBuf::from(".changeset/consumed.md"));
 
-	let banner = compute_cut_status_banner(root, &metadata, "HEAD", "/refresh", &consumed)
+	let banner = compute_cut_status_banner(root, &metadata, "HEAD", "/refresh", Some(&consumed))
 		.await
 		.unwrap_or_else(|error| panic!("compute banner: {error}"));
 	assert!(

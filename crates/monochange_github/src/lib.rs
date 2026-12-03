@@ -398,27 +398,42 @@ struct GitHubExistingPullRequest {
 }
 
 #[derive(Debug, Deserialize)]
-struct GitHubBranchCommitItem {
-	sha: String,
+struct GitHubGraphqlGreenCommitData {
+	repository: Option<GitHubGraphqlGreenCommitRepository>,
 }
 
 #[derive(Debug, Deserialize)]
-struct GitHubCombinedCommitStatus {
-	state: String,
-	total_count: usize,
+struct GitHubGraphqlGreenCommitRepository {
+	#[serde(rename = "ref")]
+	git_ref: Option<GitHubGraphqlGreenCommitRef>,
 }
 
 #[derive(Debug, Deserialize)]
-struct GitHubCheckRunsResponse {
-	total_count: usize,
+struct GitHubGraphqlGreenCommitRef {
+	target: Option<GitHubGraphqlGreenCommitTarget>,
+}
+
+#[derive(Debug, Deserialize)]
+struct GitHubGraphqlGreenCommitTarget {
+	history: Option<GitHubGraphqlGreenCommitHistory>,
+}
+
+#[derive(Debug, Deserialize)]
+struct GitHubGraphqlGreenCommitHistory {
 	#[serde(default)]
-	check_runs: Vec<GitHubCheckRun>,
+	nodes: Vec<GitHubGraphqlGreenCommitNode>,
 }
 
 #[derive(Debug, Deserialize)]
-struct GitHubCheckRun {
-	status: String,
-	conclusion: Option<String>,
+struct GitHubGraphqlGreenCommitNode {
+	oid: String,
+	#[serde(rename = "statusCheckRollup")]
+	status_check_rollup: Option<GitHubGraphqlStatusCheckRollup>,
+}
+
+#[derive(Debug, Deserialize)]
+struct GitHubGraphqlStatusCheckRollup {
+	state: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -1532,13 +1547,48 @@ pub async fn lookup_latest_green_commit(
 	base_branch: &str,
 ) -> MonochangeResult<Option<String>> {
 	let client = github_client_from_env(source).await?;
-	let commits_path = format!(
-		"/repos/{}/{}/commits?sha={}&per_page=20",
-		source.owner,
-		source.repo,
-		encode(base_branch)
-	);
-	let commits: Vec<GitHubBranchCommitItem> = get_json(&client, &commits_path).await?;
+	let query = "query($owner: String!, $repo: String!, $branch: String!) { \
+		repository(owner: $owner, name: $repo) { \
+			ref(qualifiedName: $branch) { \
+				target { \
+					... on Commit { \
+						history(first: 20) { \
+							nodes { \
+								oid \
+								statusCheckRollup { state } \
+							} \
+						} \
+					} \
+				} \
+			} \
+		} \
+	}";
+	let qualified_branch = if base_branch.starts_with("refs/") {
+		base_branch.to_string()
+	} else {
+		format!("refs/heads/{base_branch}")
+	};
+	let response: GitHubGraphqlGreenCommitData = client
+		.graphql(&json!({
+			"query": query,
+			"variables": {
+				"owner": source.owner,
+				"repo": source.repo,
+				"branch": qualified_branch,
+			}
+		}))
+		.await
+		.map_err(|error| {
+			MonochangeError::Config(format_github_api_error("POST", "/graphql", &error))
+		})?;
+
+	let commits = response
+		.repository
+		.and_then(|repo| repo.git_ref)
+		.and_then(|git_ref| git_ref.target)
+		.and_then(|target| target.history)
+		.map(|history| history.nodes)
+		.unwrap_or_default();
 
 	if commits.is_empty() {
 		return Ok(None);
@@ -1547,35 +1597,13 @@ pub async fn lookup_latest_green_commit(
 	let mut saw_any_checks = false;
 
 	for commit in &commits {
-		let status_path = format!(
-			"/repos/{}/{}/commits/{}/status",
-			source.owner, source.repo, commit.sha
-		);
-		let status: GitHubCombinedCommitStatus = get_json(&client, &status_path).await?;
-		let checks_path = format!(
-			"/repos/{}/{}/commits/{}/check-runs?per_page=100",
-			source.owner, source.repo, commit.sha
-		);
-		let checks: GitHubCheckRunsResponse = get_json(&client, &checks_path).await?;
-
-		let total_signals = status.total_count + checks.total_count;
-
-		if total_signals == 0 {
+		let Some(rollup) = commit.status_check_rollup.as_ref() else {
 			continue;
-		}
+		};
 
 		saw_any_checks = true;
-		let status_ok = status.total_count == 0 || status.state == "success";
-		let checks_ok = checks.check_runs.iter().all(|run| {
-			run.status == "completed"
-				&& matches!(
-					run.conclusion.as_deref(),
-					Some("success" | "neutral" | "skipped")
-				)
-		});
-
-		if status_ok && checks_ok {
-			return Ok(Some(commit.sha.clone()));
+		if rollup.state.eq_ignore_ascii_case("SUCCESS") {
+			return Ok(Some(commit.oid.clone()));
 		}
 	}
 
@@ -2715,7 +2743,24 @@ async fn resolve_github_token() -> Result<String, String> {
 }
 
 /// Retrieve the active GitHub CLI credential via `gh auth token`.
+///
+/// Successful lookups are cached per `PATH` value for the lifetime of the
+/// process so multi-call GitHub workflows avoid paying repeated `gh` subprocess
+/// startups while tests that override `PATH` remain isolated.
 async fn github_cli_token() -> Result<String, String> {
+	static CLI_TOKEN_CACHE: OnceLock<
+		std::sync::Mutex<std::collections::HashMap<Option<std::ffi::OsString>, String>>,
+	> = OnceLock::new();
+	let path_key = env::var_os("PATH");
+	if let Some(cached) = CLI_TOKEN_CACHE
+		.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+		.lock()
+		.ok()
+		.and_then(|cache| cache.get(&path_key).cloned())
+	{
+		return Ok(cached);
+	}
+
 	let output = tokio::process::Command::new("gh")
 		.args(["auth", "token"])
 		.stdin(std::process::Stdio::null())
@@ -2744,6 +2789,13 @@ async fn github_cli_token() -> Result<String, String> {
 
 	if token.is_empty() {
 		return Err("`gh auth token` returned an empty token".to_string());
+	}
+
+	if let Ok(mut cache) = CLI_TOKEN_CACHE
+		.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+		.lock()
+	{
+		cache.insert(path_key, token.clone());
 	}
 
 	Ok(token)
@@ -3061,42 +3113,58 @@ async fn resolve_stageable_release_paths(
 	root: &Path,
 	tracked_paths: &[PathBuf],
 ) -> MonochangeResult<Vec<PathBuf>> {
-	let mut stageable_paths = Vec::with_capacity(tracked_paths.len());
+	if tracked_paths.is_empty() {
+		return Ok(Vec::new());
+	}
+
 	let path_filter = DiscoveryPathFilter::new(root);
+	let mut candidates = Vec::with_capacity(tracked_paths.len());
 
 	for path in tracked_paths {
-		if release_path_requires_staging(root, path, &path_filter).await? {
+		let relative = root_relative_path(root, path);
+
+		if !relative.starts_with(".monochange/releases")
+			&& release_path_is_ignored_by_filter(root, relative, &path_filter)
+		{
+			continue;
+		}
+
+		candidates.push((path, relative.to_string_lossy().replace('\\', "/")));
+	}
+
+	if candidates.is_empty() {
+		return Ok(Vec::new());
+	}
+
+	let candidate_relatives = candidates
+		.iter()
+		.map(|(_, relative)| relative.as_str())
+		.collect::<Vec<_>>();
+	let tracked_set = git_tracked_paths_batch(root, &candidate_relatives).await?;
+
+	let mut untracked_existing = Vec::new();
+	for (path, relative) in &candidates {
+		if !tracked_set.contains(relative) && root.join(path).exists() {
+			untracked_existing.push(relative.as_str());
+		}
+	}
+
+	let ignored_set = if untracked_existing.is_empty() {
+		BTreeSet::new()
+	} else {
+		git_ignored_paths_batch(root, &untracked_existing).await?
+	};
+
+	let mut stageable_paths = Vec::with_capacity(candidates.len());
+	for (path, relative) in candidates {
+		if tracked_set.contains(&relative)
+			|| (root.join(path).exists() && !ignored_set.contains(&relative))
+		{
 			stageable_paths.push(path.clone());
 		}
 	}
 
 	Ok(stageable_paths)
-}
-
-async fn release_path_requires_staging(
-	root: &Path,
-	path: &Path,
-	path_filter: &DiscoveryPathFilter,
-) -> MonochangeResult<bool> {
-	let relative = root_relative_path(root, path);
-
-	if !relative.starts_with(".monochange/releases")
-		&& release_path_is_ignored_by_filter(root, relative, path_filter)
-	{
-		return Ok(false);
-	}
-
-	let absolute_path = root.join(path);
-
-	if absolute_path.exists() {
-		if git_path_is_tracked(root, path).await? {
-			return Ok(true);
-		}
-
-		return Ok(!git_path_is_ignored(root, path).await?);
-	}
-
-	git_path_is_tracked(root, path).await
 }
 
 fn root_relative_path<'a>(root: &Path, path: &'a Path) -> &'a Path {
@@ -3115,48 +3183,82 @@ fn release_path_is_ignored_by_filter(
 	!path_filter.allows(&root.join(relative))
 }
 
-async fn git_path_is_tracked(root: &Path, path: &Path) -> MonochangeResult<bool> {
-	let relative = path.to_string_lossy();
-	let output = git_command_output(root, &["ls-files", "--error-unmatch", "--", &relative])
-		.await
-		.map_err(|error| {
-			MonochangeError::Config(format!(
-				"failed to inspect tracked git path {}: {error}",
-				path.display()
-			))
-		})?;
+async fn git_tracked_paths_batch(
+	root: &Path,
+	paths: &[&str],
+) -> MonochangeResult<BTreeSet<String>> {
+	let mut args = Vec::with_capacity(paths.len() + 3);
+	args.push("ls-files");
+	args.push("-z");
+	args.push("--");
+	args.extend_from_slice(paths);
+	let output = git_command_output(root, &args).await.map_err(|error| {
+		MonochangeError::Config(format!("failed to inspect tracked git paths: {error}"))
+	})?;
 
-	match output.status.code() {
-		Some(0) => Ok(true),
-		Some(1) => Ok(false),
-		_ => {
-			Err(MonochangeError::Config(format!(
-				"failed to inspect tracked git path {}: {}",
-				path.display(),
-				git_error_detail(&output)
-			)))
-		}
+	if !output.status.success() {
+		return Err(MonochangeError::Config(format!(
+			"failed to inspect tracked git paths: {}",
+			git_error_detail(&output)
+		)));
 	}
+
+	Ok(output
+		.stdout
+		.split(|byte| *byte == 0)
+		.filter(|entry| !entry.is_empty())
+		.map(|entry| String::from_utf8_lossy(entry).replace('\\', "/"))
+		.collect())
 }
 
-async fn git_path_is_ignored(root: &Path, path: &Path) -> MonochangeResult<bool> {
-	let relative = path.to_string_lossy();
-	let output = git_command_output(root, &["check-ignore", "-q", "--", &relative])
-		.await
-		.map_err(|error| {
-			MonochangeError::Config(format!(
-				"failed to inspect ignored git path {}: {error}",
-				path.display()
-			))
-		})?;
+async fn git_ignored_paths_batch(
+	root: &Path,
+	paths: &[&str],
+) -> MonochangeResult<BTreeSet<String>> {
+	let mut stdin_payload = Vec::new();
+	for path in paths {
+		stdin_payload.extend_from_slice(path.as_bytes());
+		stdin_payload.push(0);
+	}
+
+	let root_path = root.to_path_buf();
+	let output = tokio::task::spawn_blocking(move || {
+		use std::io::Write as _;
+		use std::process::Command as ProcessCommand;
+		use std::process::Stdio;
+
+		let mut child = ProcessCommand::new("git")
+			.current_dir(&root_path)
+			.args(["check-ignore", "-z", "--stdin"])
+			.stdin(Stdio::piped())
+			.stdout(Stdio::piped())
+			.stderr(Stdio::piped())
+			.spawn()?;
+		if let Some(mut stdin) = child.stdin.take() {
+			stdin.write_all(&stdin_payload)?;
+		}
+		child.wait_with_output()
+	})
+	.await
+	.map_err(|error| {
+		MonochangeError::Config(format!("failed to join git check-ignore task: {error}"))
+	})?
+	.map_err(|error| {
+		MonochangeError::Config(format!("failed to inspect ignored git paths: {error}"))
+	})?;
 
 	match output.status.code() {
-		Some(0) => Ok(true),
-		Some(1) => Ok(false),
+		Some(0 | 1) => {
+			Ok(output
+				.stdout
+				.split(|byte| *byte == 0)
+				.filter(|entry| !entry.is_empty())
+				.map(|entry| String::from_utf8_lossy(entry).replace('\\', "/"))
+				.collect())
+		}
 		_ => {
 			Err(MonochangeError::Config(format!(
-				"failed to inspect ignored git path {}: {}",
-				path.display(),
+				"failed to inspect ignored git paths: {}",
 				git_error_detail(&output)
 			)))
 		}
