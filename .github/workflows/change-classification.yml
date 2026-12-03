@@ -38,7 +38,7 @@ jobs:
 
       - name: classify changes
         id: classify
-        uses: monochange/actions/change-classification@104b58f3ff8b6d3a6153a87a553a2bdaaa42a78f # v0.12.0
+        uses: monochange/actions/change-classification@447e7c81cc9c86724eebc9f4cee128f0b66ccda7 # v0.12.4
         with:
           setup-monochange: ${{ github.workspace }}/target/debug/monochange
           # Compare with the branch this pull request targets, not the default
