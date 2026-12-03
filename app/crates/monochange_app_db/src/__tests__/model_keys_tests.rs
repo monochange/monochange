@@ -6,6 +6,7 @@ use super::NewModelKey;
 use super::RepositoryModelLookup;
 use super::RepositoryOwnerKind;
 use super::SetRepositoryLinkOutcome;
+use super::VERIFIED_OWNER_PREDICATE;
 use super::create_user_key;
 use super::delete_organization_key;
 use super::delete_user_key;
@@ -13,10 +14,10 @@ use super::delete_user_key_link;
 use super::find_key_by_id;
 use super::find_repository_ownership;
 use super::get_organization_key;
+use super::installation_owner_kinds;
 use super::list_user_key_links;
 use super::list_user_keys;
 use super::list_user_repository_links;
-use super::organization_owner_kinds;
 use super::organizations_with_active_keys;
 use super::resolve_key_for_github_repository;
 use super::set_organization_key;
@@ -407,15 +408,15 @@ async fn crud_isolation_debug_redaction_and_last_used() {
 	);
 
 	assert!(
-		organization_owner_kinds(&pool, &[])
+		installation_owner_kinds(&pool, &[])
 			.await
 			.unwrap()
 			.is_empty()
 	);
-	let kinds = organization_owner_kinds(&pool, &[1, 10]).await.unwrap();
+	let kinds = installation_owner_kinds(&pool, &[1, 2]).await.unwrap();
 	assert_eq!(kinds.get(&1), Some(&RepositoryOwnerKind::User));
-	assert_eq!(kinds.get(&10), Some(&RepositoryOwnerKind::Organization));
-	assert!(!kinds.contains_key(&2));
+	assert_eq!(kinds.get(&2), Some(&RepositoryOwnerKind::Organization));
+	assert!(!kinds.contains_key(&3));
 
 	assert!(
 		organizations_with_active_keys(&pool, &[])
@@ -999,5 +1000,288 @@ async fn unknown_owner_kind_fails_closed_for_missing_org_link_and_unexpected_typ
 			},
 			"unexpected account_type `{unexpected}` must resolve no key"
 		);
+	}
+}
+
+#[tokio::test]
+async fn installation_owner_change_trigger_clears_personal_links_without_clearing_null_backfill() {
+	let pool = setup_db().await;
+	let alice_key = create_user_key(
+		&pool,
+		1,
+		&NewModelKey {
+			label: "Alice key",
+			provider: "openrouter",
+			base_url: None,
+			model: "deepseek/deepseek-v4.1-flash",
+			sealed_api_key: "v1:alice",
+			key_hint: "1111",
+		},
+	)
+	.await
+	.unwrap();
+
+	// 1. Backfilling NULL github_account_id -> 101 keeps Alice's legacy link intact.
+	sqlx::query("UPDATE installations SET github_account_id = NULL WHERE id = 1")
+		.execute(&pool)
+		.await
+		.unwrap();
+	insert_legacy_link(&pool, 100, 1, "alice/app", alice_key.id).await;
+	sqlx::query("UPDATE installations SET github_account_id = 101 WHERE id = 1")
+		.execute(&pool)
+		.await
+		.unwrap();
+	assert_eq!(
+		list_user_repository_links(&pool, 1)
+			.await
+			.unwrap()
+			.get(&100),
+		Some(&alice_key.id)
+	);
+
+	// 2. Changing github_account_id from 101 to 202 clears personal links on installation 1.
+	sqlx::query("UPDATE installations SET github_account_id = 202 WHERE id = 1")
+		.execute(&pool)
+		.await
+		.unwrap();
+	assert!(
+		list_user_repository_links(&pool, 1)
+			.await
+			.unwrap()
+			.is_empty()
+	);
+
+	// Restore installation 1 to Alice, re-link, then change organization_id from 1 to 2 -> cleared.
+	sqlx::query("UPDATE installations SET github_account_id = 101 WHERE id = 1")
+		.execute(&pool)
+		.await
+		.unwrap();
+	set_repository_link(&pool, 100, 1, Some(alice_key.id))
+		.await
+		.unwrap();
+	sqlx::query("UPDATE installations SET organization_id = 2 WHERE id = 1")
+		.execute(&pool)
+		.await
+		.unwrap();
+	assert!(
+		list_user_repository_links(&pool, 1)
+			.await
+			.unwrap()
+			.is_empty()
+	);
+
+	// Restore installation 1, re-link, then change user_id from 1 to 2 -> cleared.
+	sqlx::query("UPDATE installations SET organization_id = 1 WHERE id = 1")
+		.execute(&pool)
+		.await
+		.unwrap();
+	set_repository_link(&pool, 100, 1, Some(alice_key.id))
+		.await
+		.unwrap();
+	sqlx::query("UPDATE installations SET user_id = 2 WHERE id = 1")
+		.execute(&pool)
+		.await
+		.unwrap();
+	assert!(
+		list_user_repository_links(&pool, 1)
+			.await
+			.unwrap()
+			.is_empty()
+	);
+}
+
+#[tokio::test]
+async fn verified_owner_rule_is_enforced_across_every_key_and_classification_path() {
+	// 1. Structural enforcement: VERIFIED_OWNER_PREDICATE carries all three
+	// invariants, and every SQL query in model_keys.rs that joins `organizations`
+	// uses `{VERIFIED_OWNER_PREDICATE}` rather than an ad-hoc join.
+	assert!(VERIFIED_OWNER_PREDICATE.contains("i.github_account_id IS NOT NULL"));
+	assert!(VERIFIED_OWNER_PREDICATE.contains("o.provider = 'github'"));
+	assert!(VERIFIED_OWNER_PREDICATE.contains("o.github_id = i.github_account_id"));
+
+	let source = include_str!("../model_keys.rs");
+	let org_join_lines: Vec<&str> = source
+		.lines()
+		.filter(|line| line.contains("JOIN organizations"))
+		.collect();
+	assert_eq!(
+		org_join_lines.len(),
+		5,
+		"expected all 5 repository/installation paths (set_repository_link, list_user_key_links, installation_owner_kinds, find_repository_ownership, resolve_key_for_github_repository) to join organizations via VERIFIED_OWNER_PREDICATE; got: {org_join_lines:#?}"
+	);
+	for line in &org_join_lines {
+		assert!(
+			line.contains("{VERIFIED_OWNER_PREDICATE}"),
+			"query joining organizations must use VERIFIED_OWNER_PREDICATE: {line}"
+		);
+	}
+
+	// 2. Behavioural enforcement across every failure mode of the unifying rule
+	// for all 5 paths: resolve, link-write, ownership lookup, dashboard
+	// classification, and account link inactive status.
+	enum FailureMode {
+		NullAccountId,
+		NullOrganizationLink,
+		NonGithubOrgProvider,
+		MismatchedOrgGithubId,
+		UnexpectedAccountType,
+	}
+
+	for mode in [
+		FailureMode::NullAccountId,
+		FailureMode::NullOrganizationLink,
+		FailureMode::NonGithubOrgProvider,
+		FailureMode::MismatchedOrgGithubId,
+		FailureMode::UnexpectedAccountType,
+	] {
+		let pool = setup_db().await;
+		let alice_key = create_user_key(
+			&pool,
+			1,
+			&NewModelKey {
+				label: "Alice key",
+				provider: "openrouter",
+				base_url: None,
+				model: "deepseek/deepseek-v4.1-flash",
+				sealed_api_key: "v1:alice",
+				key_hint: "1111",
+			},
+		)
+		.await
+		.unwrap();
+		set_organization_key(
+			&pool,
+			10,
+			&NewModelKey {
+				label: "Acme org key",
+				provider: "openrouter",
+				base_url: None,
+				model: "deepseek/deepseek-v4.1-flash",
+				sealed_api_key: "v1:acme",
+				key_hint: "5001",
+			},
+		)
+		.await
+		.unwrap();
+		sqlx::query(
+			"INSERT INTO organizations (id, provider, github_id, github_login, account_type)
+			 VALUES (20, 'github', 6001, 'other-org', 'Organization')",
+		)
+		.execute(&pool)
+		.await
+		.unwrap();
+		set_organization_key(
+			&pool,
+			20,
+			&NewModelKey {
+				label: "Other org key",
+				provider: "openrouter",
+				base_url: None,
+				model: "deepseek/deepseek-v4.1-flash",
+				sealed_api_key: "v1:other",
+				key_hint: "6001",
+			},
+		)
+		.await
+		.unwrap();
+
+		match mode {
+			FailureMode::NullAccountId => {
+				// Legacy inferred User + Org rows with github_account_id = NULL.
+				sqlx::query("UPDATE installations SET github_account_id = NULL WHERE id IN (1, 2)")
+					.execute(&pool)
+					.await
+					.unwrap();
+			}
+			FailureMode::NullOrganizationLink => {
+				sqlx::query("UPDATE installations SET organization_id = NULL WHERE id IN (1, 2)")
+					.execute(&pool)
+					.await
+					.unwrap();
+			}
+			FailureMode::NonGithubOrgProvider => {
+				sqlx::query("UPDATE organizations SET provider = 'gitlab' WHERE id IN (1, 10)")
+					.execute(&pool)
+					.await
+					.unwrap();
+			}
+			FailureMode::MismatchedOrgGithubId => {
+				// Same-installation relink to a different account's org row.
+				sqlx::query("UPDATE installations SET organization_id = 2 WHERE id = 1")
+					.execute(&pool)
+					.await
+					.unwrap();
+				sqlx::query("UPDATE installations SET organization_id = 20 WHERE id = 2")
+					.execute(&pool)
+					.await
+					.unwrap();
+			}
+			FailureMode::UnexpectedAccountType => {
+				sqlx::query("UPDATE organizations SET account_type = 'Bot' WHERE id IN (1, 10)")
+					.execute(&pool)
+					.await
+					.unwrap();
+			}
+		}
+
+		// Path A: set_repository_link refuses to write for both installations.
+		assert_eq!(
+			set_repository_link(&pool, 100, 1, Some(alice_key.id))
+				.await
+				.unwrap(),
+			SetRepositoryLinkOutcome::InstallationChanged
+		);
+		assert_eq!(
+			set_repository_link(&pool, 200, 2, Some(alice_key.id))
+				.await
+				.unwrap(),
+			SetRepositoryLinkOutcome::InstallationChanged
+		);
+
+		// Seed legacy personal links directly to verify resolution and /account status.
+		insert_legacy_link(&pool, 100, 1, "alice/app", alice_key.id).await;
+		insert_legacy_link(&pool, 200, 2, "acme/service", alice_key.id).await;
+
+		// Path B: resolve_key_for_github_repository NEVER returns any key.
+		for (repo_id, owner_id) in [(90001, 101), (90001, 202), (90002, 5001), (90002, 6001)] {
+			let lookup = resolve_key_for_github_repository(&pool, repo_id, owner_id)
+				.await
+				.unwrap();
+			assert!(
+				!matches!(
+					lookup,
+					RepositoryModelLookup::Installed { key: Some(_), .. }
+				),
+				"unverified owner must never resolve a key: {lookup:?}"
+			);
+		}
+
+		// Path C: find_repository_ownership classifies both as Unknown.
+		assert_eq!(
+			find_repository_ownership(&pool, 100)
+				.await
+				.unwrap()
+				.unwrap()
+				.owner_kind,
+			RepositoryOwnerKind::Unknown
+		);
+		assert_eq!(
+			find_repository_ownership(&pool, 200)
+				.await
+				.unwrap()
+				.unwrap()
+				.owner_kind,
+			RepositoryOwnerKind::Unknown
+		);
+
+		// Path D: installation_owner_kinds (dashboard) classifies both as Unknown.
+		let kinds = installation_owner_kinds(&pool, &[1, 2]).await.unwrap();
+		assert_eq!(kinds.get(&1), Some(&RepositoryOwnerKind::Unknown));
+		assert_eq!(kinds.get(&2), Some(&RepositoryOwnerKind::Unknown));
+
+		// Path E: list_user_key_links (/account) marks both links inactive.
+		let links = list_user_key_links(&pool, 1).await.unwrap();
+		assert_eq!(links.len(), 2);
+		assert!(links.iter().all(|link| link.inactive));
 	}
 }

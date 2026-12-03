@@ -148,6 +148,24 @@ fn now_rfc3339() -> String {
 	chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
 }
 
+/// Single source of truth for joining a GitHub `installations` row (`i`) to its
+/// verified `organizations` row (`o`).
+///
+/// An installation's owner is verified only when all of these hold:
+/// - `i.provider = 'github'`
+/// - `i.github_account_id IS NOT NULL`
+/// - `o.id = i.organization_id`
+/// - `o.provider = 'github'`
+/// - `o.github_id = i.github_account_id`
+///
+/// Every key-resolution, link-write, ownership-lookup, account-link-status, and
+/// dashboard-classification path must join through this predicate.
+const VERIFIED_OWNER_PREDICATE: &str = "i.provider = 'github' \
+	 AND i.github_account_id IS NOT NULL \
+	 AND o.id = i.organization_id \
+	 AND o.provider = 'github' \
+	 AND o.github_id = i.github_account_id";
+
 const MODEL_KEY_COLUMNS: &str = "id, user_id, organization_id, label, provider, base_url, model, sealed_api_key, key_hint, created_at, updated_at, last_used_at";
 
 fn record_from_row(row: &sqlx::sqlite::SqliteRow) -> ModelKeyRecord {
@@ -363,27 +381,24 @@ pub async fn set_repository_link(
 	};
 
 	let now = now_rfc3339();
-	let result = sqlx::query(
+	let result = sqlx::query(&format!(
 		"INSERT INTO repository_model_links (
 			repository_id, installation_id, repository_full_name, model_key_id, created_at, updated_at
 		 )
 		 SELECT r.id, r.installation_id, r.github_full_name, $3, $4, $4
 		 FROM repositories r
 		 JOIN installations i ON i.id = r.installation_id
-		 JOIN organizations o
-		   ON o.id = i.organization_id
-		  AND o.provider = i.provider
+		 JOIN organizations o ON {VERIFIED_OWNER_PREDICATE}
 		 WHERE r.id = $1
 		   AND r.installation_id = $2
 		   AND r.provider = 'github'
-		   AND i.provider = 'github'
 		   AND o.account_type = 'User'
 		 ON CONFLICT(repository_id) DO UPDATE SET
 		     installation_id = excluded.installation_id,
 		     repository_full_name = excluded.repository_full_name,
 		     model_key_id = excluded.model_key_id,
-		     updated_at = excluded.updated_at",
-	)
+		     updated_at = excluded.updated_at"
+	))
 	.bind(repository_id)
 	.bind(expected_installation_id)
 	.bind(model_key_id)
@@ -428,10 +443,10 @@ pub async fn list_user_key_links(
 	pool: &DbPool,
 	user_id: i32,
 ) -> Result<Vec<UserModelKeyLinkRecord>, sqlx::Error> {
-	let rows = sqlx::query(
+	let rows = sqlx::query(&format!(
 		"SELECT l.repository_id, l.repository_full_name,
 		        k.id AS model_key_id, k.label AS model_key_label, k.key_hint AS model_key_hint,
-		        o.account_type AS organization_account_type
+		        o.account_type AS verified_account_type
 		 FROM repository_model_links l
 		 JOIN model_keys k ON k.id = l.model_key_id
 		 LEFT JOIN repositories r ON r.id = l.repository_id
@@ -439,21 +454,19 @@ pub async fn list_user_key_links(
 		   ON i.id = r.installation_id
 		  AND i.id = l.installation_id
 		  AND i.provider = 'github'
-		 LEFT JOIN organizations o
-		   ON o.id = i.organization_id
-		  AND o.provider = i.provider
+		 LEFT JOIN organizations o ON {VERIFIED_OWNER_PREDICATE}
 		 WHERE k.user_id = $1 AND k.organization_id IS NULL
-		 ORDER BY l.repository_full_name ASC, l.repository_id ASC",
-	)
+		 ORDER BY l.repository_full_name ASC, l.repository_id ASC"
+	))
 	.bind(user_id)
 	.fetch_all(pool)
 	.await?;
 	Ok(rows
 		.into_iter()
 		.map(|row| {
-			let organization_account_type: Option<String> = row.get("organization_account_type");
+			let verified_account_type: Option<String> = row.get("verified_account_type");
 			let owner_kind =
-				RepositoryOwnerKind::from_account_type(organization_account_type.as_deref());
+				RepositoryOwnerKind::from_account_type(verified_account_type.as_deref());
 			UserModelKeyLinkRecord {
 				repository_id: row.get("repository_id"),
 				repository_full_name: row.get("repository_full_name"),
@@ -499,51 +512,52 @@ pub async fn organizations_with_active_keys(
 		return Ok(HashSet::new());
 	}
 
+	let ids_json = serde_json::to_string(organization_ids).unwrap_or_else(|_| "[]".to_owned());
 	let rows = sqlx::query(
-		"SELECT organization_id
-		 FROM model_keys
-		 WHERE organization_id IS NOT NULL",
+		"SELECT DISTINCT k.organization_id
+		 FROM json_each($1) AS req
+		 JOIN model_keys k ON k.organization_id = CAST(req.value AS INTEGER)
+		 WHERE k.user_id IS NULL",
 	)
+	.bind(ids_json)
 	.fetch_all(pool)
 	.await?;
-	let allowed: HashSet<i32> = organization_ids.iter().copied().collect();
 	Ok(rows
 		.into_iter()
 		.filter_map(|row| row.get::<Option<i32>, _>("organization_id"))
-		.filter(|id| allowed.contains(id))
 		.collect())
 }
 
-/// Classify the stored `organizations.account_type` for each id in
-/// `organization_ids`.
-pub async fn organization_owner_kinds(
+/// Classify the verified owner kind for each installation in `installation_ids`,
+/// filtering strictly by the requested ids in SQL via `json_each` and applying
+/// [`VERIFIED_OWNER_PREDICATE`].
+pub async fn installation_owner_kinds(
 	pool: &DbPool,
-	organization_ids: &[i32],
+	installation_ids: &[i32],
 ) -> Result<HashMap<i32, RepositoryOwnerKind>, sqlx::Error> {
-	if organization_ids.is_empty() {
+	if installation_ids.is_empty() {
 		return Ok(HashMap::new());
 	}
 
-	let rows = sqlx::query(
-		"SELECT id, account_type
-		 FROM organizations
-		 WHERE provider = 'github'",
-	)
+	let ids_json = serde_json::to_string(installation_ids).unwrap_or_else(|_| "[]".to_owned());
+	let rows = sqlx::query(&format!(
+		"SELECT DISTINCT i.id AS installation_id, o.account_type AS verified_account_type
+		 FROM json_each($1) AS req
+		 JOIN installations i ON i.id = CAST(req.value AS INTEGER)
+		 LEFT JOIN organizations o ON {VERIFIED_OWNER_PREDICATE}"
+	))
+	.bind(ids_json)
 	.fetch_all(pool)
 	.await?;
-	let allowed: HashSet<i32> = organization_ids.iter().copied().collect();
 	Ok(rows
 		.into_iter()
-		.filter_map(|row| {
-			let id: i32 = row.get("id");
-			if !allowed.contains(&id) {
-				return None;
-			}
-			let account_type: String = row.get("account_type");
-			Some((
+		.map(|row| {
+			let id: i32 = row.get("installation_id");
+			let verified_account_type: Option<String> = row.get("verified_account_type");
+			(
 				id,
-				RepositoryOwnerKind::from_account_type(Some(&account_type)),
-			))
+				RepositoryOwnerKind::from_account_type(verified_account_type.as_deref()),
+			)
 		})
 		.collect())
 }
@@ -553,71 +567,159 @@ pub async fn find_repository_ownership(
 	pool: &DbPool,
 	repository_id: i32,
 ) -> Result<Option<RepositoryOwnership>, sqlx::Error> {
-	let row = sqlx::query(
+	let row = sqlx::query(&format!(
 		"SELECT r.id AS repository_id, i.id AS installation_id, i.github_installation_id,
 		        i.user_id AS installer_user_id, i.organization_id,
-		        o.account_type AS organization_account_type,
+		        o.account_type AS verified_account_type,
 		        i.target_type
 		 FROM repositories r
 		 JOIN installations i ON i.id = r.installation_id
-		 LEFT JOIN organizations o
-		   ON o.id = i.organization_id
-		  AND o.provider = i.provider
-		 WHERE r.id = $1 AND r.provider = 'github' AND i.provider = 'github'",
-	)
+		 LEFT JOIN organizations o ON {VERIFIED_OWNER_PREDICATE}
+		 WHERE r.id = $1 AND r.provider = 'github' AND i.provider = 'github'"
+	))
 	.bind(repository_id)
 	.fetch_optional(pool)
 	.await?;
 	Ok(row.map(|row| {
-		let organization_account_type: Option<String> = row.get("organization_account_type");
+		let verified_account_type: Option<String> = row.get("verified_account_type");
 		RepositoryOwnership {
 			repository_id: row.get("repository_id"),
 			installation_id: row.get("installation_id"),
 			github_installation_id: row.get("github_installation_id"),
 			installer_user_id: row.get("installer_user_id"),
-			owner_kind: RepositoryOwnerKind::from_account_type(
-				organization_account_type.as_deref(),
-			),
+			owner_kind: RepositoryOwnerKind::from_account_type(verified_account_type.as_deref()),
 			organization_id: row.get("organization_id"),
 			suspended: row.get::<String, _>("target_type") == "suspended",
 		}
 	}))
 }
 
+fn resolved_record_from_row(row: &sqlx::sqlite::SqliteRow) -> Option<ModelKeyRecord> {
+	let id: i32 = row.get::<Option<i32>, _>("key_id")?;
+	Some(ModelKeyRecord {
+		id,
+		user_id: row.get("key_user_id"),
+		organization_id: row.get("key_organization_id"),
+		label: row.get("key_label"),
+		provider: row.get("key_provider"),
+		base_url: row.get("key_base_url"),
+		model: row.get("key_model"),
+		sealed_api_key: row.get("key_sealed_api_key"),
+		key_hint: row.get("key_hint"),
+		created_at: row.get("key_created_at"),
+		updated_at: row.get("key_updated_at"),
+		last_used_at: row.get("key_last_used_at"),
+	})
+}
+
 /// Resolve the effective CI model key for a GitHub repository by its numeric
 /// GitHub repository id (`repositories.github_repo_id`) and verified OIDC
-/// owner id (`repository_owner_id`).
+/// owner id (`repository_owner_id`) in one consistent SQL read.
 ///
 /// Suspended installations (`installations.target_type = 'suspended'`) resolve
 /// as [`RepositoryModelLookup::NotInstalled`]. Installations whose
-/// `github_account_id` is `NULL` or differs from `expected_owner_id` resolve
-/// as [`RepositoryModelLookup::OwnerMismatch`] without returning any key.
+/// `github_account_id` is `NULL` or differs from `expected_owner_id`, or whose
+/// linked `organizations` row fails [`VERIFIED_OWNER_PREDICATE`], resolve as
+/// [`RepositoryModelLookup::OwnerMismatch`] without returning any key.
 ///
 /// Key scoping by verified `organizations.account_type`:
 /// - `Organization`: returns the organization's active key, or `None` (personal
 ///   repository links are ignored).
 /// - `User`: returns the repository's linked personal key, or `None`.
-/// - `Unknown` (missing organization link or unrecognized `account_type`):
+/// - `Unknown` (unlinked installation or unrecognized `account_type`):
 ///   always returns `None`.
 pub async fn resolve_key_for_github_repository(
 	pool: &DbPool,
 	github_repo_id: i64,
 	expected_owner_id: i64,
 ) -> Result<RepositoryModelLookup, sqlx::Error> {
-	let repo_row = sqlx::query(
-		"SELECT r.id AS repository_id, i.id AS installation_id,
-		        i.github_account_id, i.organization_id,
-		        o.account_type AS organization_account_type
+	let repo_row = sqlx::query(&format!(
+		"SELECT r.id AS repository_id,
+		        i.id AS installation_id,
+		        i.github_account_id,
+		        i.organization_id,
+		        o.id AS verified_org_id,
+		        o.account_type AS verified_account_type,
+		        CASE
+		            WHEN o.account_type = 'Organization' THEN org_k.id
+		            WHEN o.account_type = 'User' THEN user_k.id
+		            ELSE NULL
+		        END AS key_id,
+		        CASE
+		            WHEN o.account_type = 'Organization' THEN org_k.user_id
+		            WHEN o.account_type = 'User' THEN user_k.user_id
+		            ELSE NULL
+		        END AS key_user_id,
+		        CASE
+		            WHEN o.account_type = 'Organization' THEN org_k.organization_id
+		            WHEN o.account_type = 'User' THEN user_k.organization_id
+		            ELSE NULL
+		        END AS key_organization_id,
+		        CASE
+		            WHEN o.account_type = 'Organization' THEN org_k.label
+		            WHEN o.account_type = 'User' THEN user_k.label
+		            ELSE NULL
+		        END AS key_label,
+		        CASE
+		            WHEN o.account_type = 'Organization' THEN org_k.provider
+		            WHEN o.account_type = 'User' THEN user_k.provider
+		            ELSE NULL
+		        END AS key_provider,
+		        CASE
+		            WHEN o.account_type = 'Organization' THEN org_k.base_url
+		            WHEN o.account_type = 'User' THEN user_k.base_url
+		            ELSE NULL
+		        END AS key_base_url,
+		        CASE
+		            WHEN o.account_type = 'Organization' THEN org_k.model
+		            WHEN o.account_type = 'User' THEN user_k.model
+		            ELSE NULL
+		        END AS key_model,
+		        CASE
+		            WHEN o.account_type = 'Organization' THEN org_k.sealed_api_key
+		            WHEN o.account_type = 'User' THEN user_k.sealed_api_key
+		            ELSE NULL
+		        END AS key_sealed_api_key,
+		        CASE
+		            WHEN o.account_type = 'Organization' THEN org_k.key_hint
+		            WHEN o.account_type = 'User' THEN user_k.key_hint
+		            ELSE NULL
+		        END AS key_hint,
+		        CASE
+		            WHEN o.account_type = 'Organization' THEN org_k.created_at
+		            WHEN o.account_type = 'User' THEN user_k.created_at
+		            ELSE NULL
+		        END AS key_created_at,
+		        CASE
+		            WHEN o.account_type = 'Organization' THEN org_k.updated_at
+		            WHEN o.account_type = 'User' THEN user_k.updated_at
+		            ELSE NULL
+		        END AS key_updated_at,
+		        CASE
+		            WHEN o.account_type = 'Organization' THEN org_k.last_used_at
+		            WHEN o.account_type = 'User' THEN user_k.last_used_at
+		            ELSE NULL
+		        END AS key_last_used_at
 		 FROM repositories r
 		 JOIN installations i ON i.id = r.installation_id
-		 LEFT JOIN organizations o
-		   ON o.id = i.organization_id
-		  AND o.provider = i.provider
+		 LEFT JOIN organizations o ON {VERIFIED_OWNER_PREDICATE}
+		 LEFT JOIN model_keys org_k
+		   ON o.account_type = 'Organization'
+		  AND org_k.organization_id = o.id
+		  AND org_k.user_id IS NULL
+		 LEFT JOIN repository_model_links l
+		   ON o.account_type = 'User'
+		  AND l.repository_id = r.id
+		  AND l.installation_id = r.installation_id
+		 LEFT JOIN model_keys user_k
+		   ON user_k.id = l.model_key_id
+		  AND user_k.user_id IS NOT NULL
+		  AND user_k.organization_id IS NULL
 		 WHERE r.github_repo_id = $1
 		   AND r.provider = 'github'
 		   AND i.provider = 'github'
-		   AND i.target_type <> 'suspended'",
-	)
+		   AND i.target_type <> 'suspended'"
+	))
 	.bind(github_repo_id)
 	.fetch_optional(pool)
 	.await?;
@@ -638,70 +740,23 @@ pub async fn resolve_key_for_github_repository(
 	}
 
 	let organization_id: Option<i32> = repo_row.get("organization_id");
-	let organization_account_type: Option<String> = repo_row.get("organization_account_type");
-
-	if let Some(org_id) = organization_id {
-		let organization_matches: Option<i32> = sqlx::query_scalar(
-			"SELECT 1
-			 FROM organizations
-			 WHERE id = $1
-			   AND provider = 'github'
-			   AND github_id = $2",
-		)
-		.bind(org_id)
-		.bind(expected_owner_id)
-		.fetch_optional(pool)
-		.await?;
-		if organization_matches.is_none() {
-			return Ok(RepositoryModelLookup::OwnerMismatch {
-				repository_id,
-				installation_id,
-				stored_account_id,
-			});
-		}
+	let verified_org_id: Option<i32> = repo_row.get("verified_org_id");
+	if organization_id.is_some() && verified_org_id.is_none() {
+		return Ok(RepositoryModelLookup::OwnerMismatch {
+			repository_id,
+			installation_id,
+			stored_account_id,
+		});
 	}
 
-	match RepositoryOwnerKind::from_account_type(organization_account_type.as_deref()) {
-		RepositoryOwnerKind::Organization => {
-			let key = match organization_id {
-				Some(org_id) => get_organization_key(pool, org_id).await?.map(Box::new),
-				None => None,
-			};
-			Ok(RepositoryModelLookup::Installed { repository_id, key })
+	let verified_account_type: Option<String> = repo_row.get("verified_account_type");
+	let key = match RepositoryOwnerKind::from_account_type(verified_account_type.as_deref()) {
+		RepositoryOwnerKind::Organization | RepositoryOwnerKind::User => {
+			resolved_record_from_row(&repo_row).map(Box::new)
 		}
-		RepositoryOwnerKind::User => {
-			let linked_row = sqlx::query(
-				"SELECT k.id, k.user_id, k.organization_id, k.label, k.provider, k.base_url,
-				        k.model, k.sealed_api_key, k.key_hint, k.created_at, k.updated_at, k.last_used_at
-				 FROM repositories r
-				 JOIN repository_model_links l
-				   ON l.repository_id = r.id
-				  AND l.installation_id = r.installation_id
-				 JOIN model_keys k ON k.id = l.model_key_id
-				 WHERE r.id = $1
-				   AND r.installation_id = $2
-				   AND k.user_id IS NOT NULL
-				   AND k.organization_id IS NULL",
-			)
-			.bind(repository_id)
-			.bind(installation_id)
-			.fetch_optional(pool)
-			.await?;
-
-			Ok(RepositoryModelLookup::Installed {
-				repository_id,
-				key: linked_row
-					.as_ref()
-					.map(|row| Box::new(record_from_row(row))),
-			})
-		}
-		RepositoryOwnerKind::Unknown => {
-			Ok(RepositoryModelLookup::Installed {
-				repository_id,
-				key: None,
-			})
-		}
-	}
+		RepositoryOwnerKind::Unknown => None,
+	};
+	Ok(RepositoryModelLookup::Installed { repository_id, key })
 }
 
 /// Record that `key_id` was successfully used by `hosted_ci_decide`.

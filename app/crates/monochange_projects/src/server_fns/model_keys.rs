@@ -286,17 +286,54 @@ async fn require_organization_admin(
 	Ok(org)
 }
 
-/// Confirm `user_id` may modify the repository-level model link on `repository_id`:
-/// - For a personal (`User`) or unverified (`Unknown`) installation, they must
-///   be the installer.
-/// - For an organization installation (`Organization`), they must currently
-///   administer that organization.
-///
-/// Note: linking a personal key to an `Organization` or `Unknown` repository is
-/// rejected by [`set_repository_model_link`] after authorization; unlinking
-/// remains allowed on every repository.
+/// Confirm `user_id` holds verified repository authority over `repository_id`:
+/// - For a verified personal (`User`) installation, they must be the installer.
+/// - For a verified organization installation (`Organization`), they must
+///   currently administer that organization.
+/// - For an unverified (`Unknown`) installation, no user holds verified
+///   repository authority (so an Unknown installer cannot clear another user's
+///   link).
 #[cfg(not(target_arch = "wasm32"))]
-async fn require_repository_link_permission(
+async fn require_verified_repository_authority(
+	state: &monochange_app_api::AppState,
+	user_id: i32,
+	repository_id: i32,
+) -> Result<monochange_app_db::model_keys::RepositoryOwnership, server_fn::ServerFnError> {
+	let forbidden = || server_err("You do not have permission to configure this repository.");
+	let Some(ownership) =
+		monochange_app_db::model_keys::find_repository_ownership(&state.db, repository_id)
+			.await
+			.map_err(db_err)?
+	else {
+		return Err(forbidden());
+	};
+
+	match ownership.owner_kind {
+		monochange_app_db::model_keys::RepositoryOwnerKind::User
+			if ownership.installer_user_id == user_id =>
+		{
+			Ok(ownership)
+		}
+		monochange_app_db::model_keys::RepositoryOwnerKind::Organization => {
+			let org_id = ownership.organization_id.ok_or_else(forbidden)?;
+			let is_admin = verify_organization_admin_by_id(state, user_id, org_id).await?;
+
+			if !is_admin {
+				return Err(forbidden());
+			}
+
+			Ok(ownership)
+		}
+		_ => Err(forbidden()),
+	}
+}
+
+/// Confirm `user_id` may attempt to link a personal key to `repository_id` and
+/// return the repository's ownership metadata so [`set_repository_model_link`]
+/// can return distinct scope errors for `Organization` and `Unknown` owners
+/// without disclosing repository existence to unauthorized callers.
+#[cfg(not(target_arch = "wasm32"))]
+async fn require_repository_link_scope(
 	state: &monochange_app_api::AppState,
 	user_id: i32,
 	repository_id: i32,
@@ -464,25 +501,30 @@ pub async fn list_dashboard_model_config() -> Result<DashboardModelConfig, serve
 	let links = monochange_app_db::model_keys::list_user_repository_links(&state.db, user.user_id)
 		.await
 		.map_err(db_err)?;
+	let installation_ids: Vec<i32> = accessible.iter().map(|repo| repo.installation_id).collect();
+	let installation_kinds =
+		monochange_app_db::model_keys::installation_owner_kinds(&state.db, &installation_ids)
+			.await
+			.map_err(db_err)?;
 	let org_ids: Vec<i32> = accessible
 		.iter()
+		.filter(|repo| {
+			installation_kinds.get(&repo.installation_id)
+				== Some(&monochange_app_db::model_keys::RepositoryOwnerKind::Organization)
+		})
 		.filter_map(|repo| repo.organization_id)
 		.collect();
 	let orgs_with_keys =
 		monochange_app_db::model_keys::organizations_with_active_keys(&state.db, &org_ids)
 			.await
 			.map_err(db_err)?;
-	let org_owner_kinds =
-		monochange_app_db::model_keys::organization_owner_kinds(&state.db, &org_ids)
-			.await
-			.map_err(db_err)?;
 
 	let repositories = accessible
 		.into_iter()
 		.map(|repo| {
-			let owner_kind = repo
-				.organization_id
-				.and_then(|org_id| org_owner_kinds.get(&org_id).copied())
+			let owner_kind = installation_kinds
+				.get(&repo.installation_id)
+				.copied()
 				.unwrap_or(monochange_app_db::model_keys::RepositoryOwnerKind::Unknown);
 			match owner_kind {
 				monochange_app_db::model_keys::RepositoryOwnerKind::User => {
@@ -522,7 +564,10 @@ pub async fn list_dashboard_model_config() -> Result<DashboardModelConfig, serve
 ///
 /// Personal keys can only be linked to repositories owned by a verified
 /// personal (`User`) account. Pass an empty `model_key_id` string to remove an
-/// existing link on any repository.
+/// existing link: the owner of the linked personal key can always remove their
+/// own link, while removing any other link requires verified repository
+/// authority (verified `User` installer or verified active `Organization`
+/// admin).
 #[api(crate = "leptoskit_rpc", tag = "model_keys")]
 #[server(endpoint = "set_repository_model_link")]
 pub async fn set_repository_model_link(
@@ -534,31 +579,62 @@ pub async fn set_repository_model_link(
 	require_same_origin(&state).await?;
 
 	let parsed_key_id = resolve_owned_personal_key_id(&state, user.user_id, &model_key_id).await?;
-	let ownership = require_repository_link_permission(&state, user.user_id, repository_id).await?;
-
-	if parsed_key_id.is_some() {
-		match ownership.owner_kind {
-			monochange_app_db::model_keys::RepositoryOwnerKind::Organization => {
-				return Err(server_err(ORG_PERSONAL_KEY_ERROR));
-			}
-			monochange_app_db::model_keys::RepositoryOwnerKind::Unknown => {
-				return Err(server_err(UNKNOWN_OWNER_KEY_ERROR));
-			}
-			monochange_app_db::model_keys::RepositoryOwnerKind::User => {}
+	let Some(key_id) = parsed_key_id else {
+		// The key owner can always remove their own link regardless of current
+		// repository or installation state.
+		if monochange_app_db::model_keys::delete_user_key_link(
+			&state.db,
+			user.user_id,
+			repository_id,
+		)
+		.await
+		.map_err(db_err)?
+		{
+			return Ok(());
 		}
 
-		if ownership.suspended {
+		// Any other removal requires verified repository authority (never an
+		// Unknown installer clearing someone else's link).
+		let ownership =
+			require_verified_repository_authority(&state, user.user_id, repository_id).await?;
+		let outcome = monochange_app_db::model_keys::set_repository_link(
+			&state.db,
+			repository_id,
+			ownership.installation_id,
+			None,
+		)
+		.await
+		.map_err(db_err)?;
+		if outcome == monochange_app_db::model_keys::SetRepositoryLinkOutcome::InstallationChanged {
 			return Err(server_err(
-				"The GitHub App installation for this repository is suspended.",
+				"This repository's installation changed while saving the model key link. Refresh and try again.",
 			));
 		}
+		return Ok(());
+	};
+
+	let ownership = require_repository_link_scope(&state, user.user_id, repository_id).await?;
+	match ownership.owner_kind {
+		monochange_app_db::model_keys::RepositoryOwnerKind::Organization => {
+			return Err(server_err(ORG_PERSONAL_KEY_ERROR));
+		}
+		monochange_app_db::model_keys::RepositoryOwnerKind::Unknown => {
+			return Err(server_err(UNKNOWN_OWNER_KEY_ERROR));
+		}
+		monochange_app_db::model_keys::RepositoryOwnerKind::User => {}
+	}
+
+	if ownership.suspended {
+		return Err(server_err(
+			"The GitHub App installation for this repository is suspended.",
+		));
 	}
 
 	let outcome = monochange_app_db::model_keys::set_repository_link(
 		&state.db,
 		repository_id,
 		ownership.installation_id,
-		parsed_key_id,
+		Some(key_id),
 	)
 	.await
 	.map_err(db_err)?;

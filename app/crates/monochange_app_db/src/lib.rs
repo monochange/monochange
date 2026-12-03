@@ -69,6 +69,7 @@ pub async fn run_migrations(pool: &DbPool) -> Result<(), DbError> {
 		create_repository_merged_prs,
 		create_model_keys,
 		add_installation_github_account_id,
+		clear_model_links_on_installation_owner_change,
 	];
 
 	welds::migrations::up(&client, migrations)
@@ -189,6 +190,17 @@ fn add_installation_github_account_id(
 	))
 }
 
+// The welds migration callback requires this Result signature.
+#[allow(clippy::unnecessary_wraps)]
+fn clear_model_links_on_installation_owner_change(
+	_state: &welds::migrations::TableState,
+) -> Result<welds::migrations::MigrationStep, welds::WeldsError> {
+	Ok(welds::migrations::MigrationStep::new(
+		"011_clear_model_links_on_installation_owner_change",
+		ClearModelLinksOnInstallationOwnerChange,
+	))
+}
+
 pub(crate) struct CreateUsersTable;
 pub(crate) struct CreateReleaseAutomationTables;
 pub(crate) struct AddGitHubUserTokenRefresh;
@@ -199,6 +211,7 @@ pub(crate) struct CreateClientSessions;
 pub(crate) struct CreateRepositoryMergedPrs;
 pub(crate) struct CreateModelKeys;
 pub(crate) struct AddInstallationGitHubAccountId;
+pub(crate) struct ClearModelLinksOnInstallationOwnerChange;
 
 fn sql_statements(sql: &str) -> Vec<String> {
 	sql.split(';')
@@ -671,5 +684,30 @@ impl welds::migrations::MigrationWriter for AddInstallationGitHubAccountId {
 
 	fn down_sql(&self, _syntax: welds::Syntax) -> Vec<String> {
 		sql_statements("ALTER TABLE installations DROP COLUMN github_account_id;")
+	}
+}
+
+/// Defence in depth: a personal repository model-key link must never survive an
+/// installation's owner change (`github_account_id`, `organization_id`, or
+/// `user_id` changing from a previously recorded owner). Backfilling an initial
+/// `NULL` `github_account_id` or `NULL` `organization_id` does not fire the
+/// trigger.
+impl welds::migrations::MigrationWriter for ClearModelLinksOnInstallationOwnerChange {
+	fn up_sql(&self, _syntax: welds::Syntax) -> Vec<String> {
+		vec![
+			r"CREATE TRIGGER IF NOT EXISTS trg_installations_clear_model_link_on_owner_change
+                AFTER UPDATE OF github_account_id, organization_id, user_id ON installations
+                WHEN (OLD.github_account_id IS NOT NULL AND NEW.github_account_id IS NOT OLD.github_account_id)
+                  OR (OLD.organization_id IS NOT NULL AND NEW.organization_id IS NOT OLD.organization_id)
+                  OR (NEW.user_id <> OLD.user_id)
+                BEGIN
+                    DELETE FROM repository_model_links WHERE installation_id = NEW.id;
+                END;"
+				.to_owned(),
+		]
+	}
+
+	fn down_sql(&self, _syntax: welds::Syntax) -> Vec<String> {
+		sql_statements("DROP TRIGGER IF EXISTS trg_installations_clear_model_link_on_owner_change;")
 	}
 }

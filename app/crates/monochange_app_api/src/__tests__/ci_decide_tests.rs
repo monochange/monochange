@@ -1371,14 +1371,20 @@ async fn legacy_null_installation_accepts_matching_owner_after_resync_and_reject
 	)
 	.await
 	.unwrap();
-	set_repository_link(&state.db, 100, 1, Some(key.id))
-		.await
-		.unwrap();
-
-	// Simulate an unlinked pre-#927 installation with NULL github_account_id.
+	// Simulate an unlinked pre-#927 installation with NULL github_account_id
+	// that already has a pre-existing personal model key link.
 	sqlx::query(
 		"UPDATE installations SET github_account_id = NULL, organization_id = NULL WHERE id = 1",
 	)
+	.execute(&state.db)
+	.await
+	.unwrap();
+	sqlx::query(
+		"INSERT INTO repository_model_links (
+			repository_id, installation_id, repository_full_name, model_key_id, created_at, updated_at
+		 ) VALUES (100, 1, 'alice/repo', $1, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+	)
+	.bind(key.id)
 	.execute(&state.db)
 	.await
 	.unwrap();
@@ -1554,5 +1560,76 @@ async fn legacy_linked_installation_with_null_github_account_id_stays_null_and_f
 	let (status, response) = post_decide(&state, Some(&matching), body).await;
 	assert_eq!(status, StatusCode::FORBIDDEN, "{response}");
 	assert_eq!(response["error"], "repository_not_installed");
+	provider_mock.assert_calls_async(0).await;
+}
+
+#[tokio::test]
+async fn same_installation_relink_to_different_account_org_gives_no_key_and_zero_provider_calls() {
+	let jwks = MockServer::start_async().await;
+	let provider = MockServer::start_async().await;
+	let state = test_state(&jwks, &provider).await;
+
+	let alice_key = create_user_key(
+		&state.db,
+		1,
+		&NewModelKey {
+			label: "Alice personal key",
+			provider: "openrouter",
+			base_url: None,
+			model: "deepseek/deepseek-v4.1-flash",
+			sealed_api_key: &state
+				.token_vault
+				.seal_with_purpose("sk-alice-relink-1111", VaultPurpose::ModelKey),
+			key_hint: "1111",
+		},
+	)
+	.await
+	.unwrap();
+	set_repository_link(&state.db, 100, 1, Some(alice_key.id))
+		.await
+		.unwrap();
+
+	// Add another user account B (github_id = 202) in organizations and relink
+	// Alice's installation 1 (github_account_id = 101) to account B's org row.
+	sqlx::query(
+		"INSERT INTO organizations (id, provider, github_id, github_login, account_type)
+		 VALUES (2, 'github', 202, 'bob', 'User')",
+	)
+	.execute(&state.db)
+	.await
+	.unwrap();
+	sqlx::query("UPDATE installations SET organization_id = 2 WHERE id = 1")
+		.execute(&state.db)
+		.await
+		.unwrap();
+
+	// The owner-change trigger cleared Alice's link; also insert a link row directly
+	// to prove the resolver STILL fails closed with 0 provider calls even if a row exists.
+	sqlx::query(
+		"INSERT INTO repository_model_links (
+			repository_id, installation_id, repository_full_name, model_key_id
+		 ) VALUES (100, 1, 'alice/app', $1)",
+	)
+	.bind(alice_key.id)
+	.execute(&state.db)
+	.await
+	.unwrap();
+
+	let provider_mock = provider
+		.mock_async(|when, then| {
+			when.method(POST).path("/openrouter/chat/completions");
+			then.status(200).json_body(json!({
+				"choices": [{"message": {"content": "{\"lint\":{\"run\":true,\"reason\":\"ok\"}}"}}]
+			}));
+		})
+		.await;
+
+	let body = serde_json::to_vec(&valid_payload()).unwrap();
+	for owner_id in [101, 202] {
+		let token = valid_token_for_owner(90001, owner_id);
+		let (status, response) = post_decide(&state, Some(&token), body.clone()).await;
+		assert_eq!(status, StatusCode::FORBIDDEN, "owner={owner_id} {response}");
+		assert_eq!(response["error"], "repository_not_installed");
+	}
 	provider_mock.assert_calls_async(0).await;
 }
