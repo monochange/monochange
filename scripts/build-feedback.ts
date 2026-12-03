@@ -1,5 +1,5 @@
 import { build } from "tsdown";
-import { copyFile, mkdir, readFile } from "node:fs/promises";
+import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { gzipSync } from "node:zlib";
 
 await build({
@@ -46,29 +46,59 @@ await copyFile(
 	"packages/monochange__feedback/dist/embed/feedback.iife.js",
 	"app/public/embed/feedback.js",
 );
-await build({
-	config: false,
-	entry: { "feedback-frame": "packages/monochange__feedback/src/hosted-entry.ts" },
-	outDir: "packages/monochange__feedback/dist/hosted",
-	target: "es2022",
-	platform: "browser",
-	format: "iife",
-	minify: true,
-	dts: false,
-});
-await copyFile(
-	"packages/monochange__feedback/dist/hosted/feedback-frame.iife.js",
-	"app/public/embed/feedback-frame.js",
-);
-await Promise.all(
-	["feedback.html", "feedback-auth.html", "feedback-frame.css"].map((file) =>
-		copyFile(`packages/monochange__feedback/embed/${file}`, `app/public/embed/${file}`),
+await Promise.all([
+	build({
+		config: false,
+		entry: { "feedback-frame": "packages/monochange__feedback/src/hosted-entry.ts" },
+		outDir: "packages/monochange__feedback/dist/hosted",
+		target: "es2022",
+		platform: "browser",
+		format: "iife",
+		minify: true,
+		dts: false,
+	}),
+	build({
+		config: false,
+		entry: { "feedback-auth": "packages/monochange__feedback/src/hosted-auth-entry.ts" },
+		outDir: "packages/monochange__feedback/dist/hosted",
+		target: "es2022",
+		platform: "browser",
+		format: "iife",
+		minify: true,
+		dts: false,
+	}),
+]);
+const [frameJs, authJs, frameHtml, authHtml] = await Promise.all([
+	readFile("packages/monochange__feedback/dist/hosted/feedback-frame.iife.js", "utf8"),
+	readFile("packages/monochange__feedback/dist/hosted/feedback-auth.iife.js", "utf8"),
+	readFile("packages/monochange__feedback/embed/feedback.html", "utf8"),
+	readFile("packages/monochange__feedback/embed/feedback-auth.html", "utf8"),
+]);
+const inlineBoot = (html: string, src: string, script: string) =>
+	html
+		.replace(/\r?\n/g, "")
+		.replace(`<script src="${src}" defer></script>`, "")
+		.replace("</body>", `<script>${script.trim()}</script></body>`);
+await Promise.all([
+	writeFile("app/public/embed/feedback-frame.js", frameJs),
+	writeFile("app/public/embed/feedback-auth.js", authJs),
+	writeFile(
+		"app/public/embed/feedback.html",
+		inlineBoot(frameHtml, "/embed/feedback-frame.js", frameJs),
 	),
-);
+	writeFile(
+		"app/public/embed/feedback-auth.html",
+		inlineBoot(authHtml, "/embed/feedback-auth.js", authJs),
+	),
+	copyFile(
+		"packages/monochange__feedback/embed/feedback-frame.css",
+		"app/public/embed/feedback-frame.css",
+	),
+]);
 
 const browserBundleBudget = { raw: 32_000, gzip: 10_000 };
 await Promise.all(
-	["feedback.js", "feedback-frame.js"].map(async (file) => {
+	["feedback.js", "feedback-frame.js", "feedback-auth.js"].map(async (file) => {
 		const browserBundle = await readFile(`app/public/embed/${file}`);
 		if (
 			browserBundle.length > browserBundleBudget.raw ||

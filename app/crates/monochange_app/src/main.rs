@@ -87,18 +87,42 @@ async fn main() -> Result<(), MonochangeError> {
 	let secrets = resolved_secrets.secrets;
 	let database_url = secrets.database_url.clone();
 	// patch-coverage:ignore-end
-	// Create database connection pool
-	info!("Connecting to database...");
-	let pool = monochange_app_db::create_pool(&database_url)
-		.await
-		.map_err(|e| MonochangeError::Database(e.to_string()))?;
+	// Leptos configuration: the site root and pkg layout the leptoskit build
+	// assembled, shared by both browser frontends.
+	let conf = get_configuration(None).map_err(|e| MonochangeError::Server(e.to_string()))?;
+	let leptos_options = conf.leptos_options.clone();
+	let site_root = std::path::PathBuf::from(leptos_options.site_root.as_ref());
 
-	// Run database migrations (skip if already applied)
-	info!("Running migrations...");
-	monochange_app_db::run_migrations(&pool)
-		.await
-		.map_err(|e| MonochangeError::Database(e.to_string()))?;
-	info!("Database ready");
+	// Overlap CPU/filesystem startup (route discovery + static asset preload)
+	// with SQLite connection setup and migrations so cold boot is bounded by
+	// whichever branch finishes last instead of their sum.
+	let assets_task = tokio::task::spawn_blocking(move || {
+		let routes = monochange_app::router::routes();
+		let static_assets = Arc::new(monochange_app::static_assets::StaticAssets::load(
+			&site_root,
+		));
+		(routes, static_assets)
+	});
+
+	let db_task = async {
+		info!("Connecting to database...");
+		let pool = monochange_app_db::create_pool(&database_url)
+			.await
+			.map_err(|e| MonochangeError::Database(e.to_string()))?;
+
+		// Run database migrations (skip if already applied)
+		info!("Running migrations...");
+		monochange_app_db::run_migrations(&pool)
+			.await
+			.map_err(|e| MonochangeError::Database(e.to_string()))?;
+		info!("Database ready");
+		Ok::<_, MonochangeError>(pool)
+	};
+
+	let (pool_result, assets_result) = tokio::join!(db_task, assets_task);
+	let pool = pool_result?;
+	let (routes, static_assets) = assets_result
+		.map_err(|e| MonochangeError::Server(format!("startup preload failed: {e}")))?;
 
 	let automation_config = monochange_app_automation::AutomationRuntimeConfig::from_env()
 		.map_err(|error| MonochangeError::Server(error.to_string()))?;
@@ -124,15 +148,16 @@ async fn main() -> Result<(), MonochangeError> {
 		.ci_decide_rate_limiter
 		.spawn_cleanup(monochange_app::rate_limit::CLEANUP_INTERVAL);
 
-	// Leptos configuration: the site root and pkg layout the leptoskit build
-	// assembled, shared by both browser frontends.
-	let conf = get_configuration(None).map_err(|e| MonochangeError::Server(e.to_string()))?;
-	let leptos_options = conf.leptos_options.clone();
-
 	// One router composes both browser frontends behind the same backend:
 	// the website entry and the projects entry. Listings merge before
 	// registration, so the server-function `/api` routes register once.
-	let app = monochange_app::router::build_router(&app_state, leptos_options.clone(), rate_limit);
+	let app = monochange_app::router::build_router_with_assets(
+		&app_state,
+		leptos_options.clone(),
+		rate_limit,
+		routes,
+		static_assets,
+	);
 
 	let addr = std::env::var("PORT")
 		.ok()

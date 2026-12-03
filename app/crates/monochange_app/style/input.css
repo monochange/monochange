@@ -1,12 +1,23 @@
 @import "tailwindcss" source(none);
-@source "../src/**/*.rs";
-@source "../../monochange_projects/src/**/*.rs";
-@source "../../monochange_projects_web/src/**/*.rs";
+@source "../src/app.rs";
+@source "../src/error.rs";
+@source "../src/components/**/*.rs";
+@source "../src/pages/**/*.rs";
+@source not "../src/**/__tests__/**";
+@source "../../monochange_projects/src/components/**/*.rs";
+@source "../../monochange_projects/src/pages/**/*.rs";
+@source not "../../monochange_projects/src/**/__tests__/**";
+@source "../../monochange_projects_web/src/app.rs";
+@source "../../monochange_projects_web/src/pages/**/*.rs";
+@source not "../../monochange_projects_web/src/**/__tests__/**";
 @custom-variant dark (&:where(.dark, .dark *));
 
-@font-face { font-family: "Bricolage Grotesque"; src: url("/fonts/bricolage-800.woff2") format("woff2"); font-weight: 800; font-display: swap; unicode-range: U+0000-024F, U+0300-036F, U+2000-206F, U+20AC, U+2122, U+2190-21FF, U+2212, U+2215, U+FEFF, U+FFFD; }
-@font-face { font-family: "Hanken Grotesk"; src: url("/fonts/hanken-400.woff2") format("woff2"); font-weight: 400; font-display: swap; unicode-range: U+0000-024F, U+0300-036F, U+2000-206F, U+20AC, U+2122, U+2190-21FF, U+2212, U+2215, U+FEFF, U+FFFD; }
-@font-face { font-family: "Hanken Grotesk"; src: url("/fonts/hanken-700.woff2") format("woff2"); font-weight: 700; font-display: swap; unicode-range: U+0000-024F, U+0300-036F, U+2000-206F, U+20AC, U+2122, U+2190-21FF, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: "Bricolage Grotesque"; src: url("/fonts/bricolage-800.woff2") format("woff2"); font-weight: 800; font-display: swap; unicode-range: U+0020-007E, U+00A0, U+00A9, U+2013-2014, U+2018-2019, U+201C-201D, U+2022, U+2026, U+2190, U+2192; }
+@font-face { font-family: "Bricolage Grotesque"; src: url("/fonts/bricolage-800-ext.woff2") format("woff2"); font-weight: 800; font-display: swap; unicode-range: U+00A1-00A8, U+00AA-024F, U+0300-036F, U+2000-2012, U+2015-2017, U+201A-201B, U+201E-2021, U+2023-2025, U+2027-206F, U+20AC, U+2122, U+2191, U+2193-21FF, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: "Hanken Grotesk"; src: url("/fonts/hanken-400.woff2") format("woff2"); font-weight: 400; font-display: swap; unicode-range: U+0020-007E, U+00A0, U+00A9, U+2013-2014, U+2018-2019, U+201C-201D, U+2022, U+2026, U+2190, U+2192; }
+@font-face { font-family: "Hanken Grotesk"; src: url("/fonts/hanken-400-ext.woff2") format("woff2"); font-weight: 400; font-display: swap; unicode-range: U+00A1-00A8, U+00AA-024F, U+0300-036F, U+2000-2012, U+2015-2017, U+201A-201B, U+201E-2021, U+2023-2025, U+2027-206F, U+20AC, U+2122, U+2191, U+2193-21FF, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: "Hanken Grotesk"; src: url("/fonts/hanken-700.woff2") format("woff2"); font-weight: 700; font-display: swap; unicode-range: U+0020-007E, U+00A0, U+00A9, U+2013-2014, U+2018-2019, U+201C-201D, U+2022, U+2026, U+2190, U+2192; }
+@font-face { font-family: "Hanken Grotesk"; src: url("/fonts/hanken-700-ext.woff2") format("woff2"); font-weight: 700; font-display: swap; unicode-range: U+00A1-00A8, U+00AA-024F, U+0300-036F, U+2000-2012, U+2015-2017, U+201A-201B, U+201E-2021, U+2023-2025, U+2027-206F, U+20AC, U+2122, U+2191, U+2193-21FF, U+2212, U+2215, U+FEFF, U+FFFD; }
 
 @theme {
   --color-brand-50: #f6f4ff;
@@ -52,7 +63,6 @@
     --mc-hero: #190c42;
     --mc-hero-fg: #f3f2fc;
     --mc-hero-muted: #bdb9dc;
-    --mc-signal: #ffc641;
     --mc-glow: #6943ee59;
     --mc-mint-text: #066f51;
     --mc-mint-dot: #049e74;
@@ -62,7 +72,6 @@
     --mc-radius-control: 12px;
     --mc-radius-panel: 16px;
     --mc-gap-action: 1rem;
-    --mc-space-section: 5rem;
     --mc-site-max: 1280px;
     /* Legacy aliases mapped to Release floor tokens during migration. */
     --page: var(--mc-page);
@@ -85,7 +94,6 @@
     --mc-hero: #190c42;
     --mc-hero-fg: #f3f2fc;
     --mc-hero-muted: #bdb9dc;
-    --mc-signal: #ffc641;
     --mc-glow: #6943ee59;
     --mc-mint-text: #a0eecd;
     --mc-mint-dot: #62e5b5;
@@ -586,7 +594,6 @@ button.button:disabled, .button[aria-disabled="true"] { opacity: .55; cursor: pr
   .portal-tracker span { font-size: .65rem; }
 }
 @media (prefers-reduced-motion: reduce) { .portal-vote-button:hover:not(:disabled) { transform: none; } }
-.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .editor { border: 1.5px solid var(--rule); border-radius: 16px; overflow: hidden; background: var(--page); }
 .editor:focus-within { border-color: var(--accent); }
 .editor-bar { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: .5rem .5rem .5rem 1rem; border-bottom: 1px solid var(--rule); background: var(--surface); }
@@ -608,15 +615,11 @@ button.button:disabled, .button[aria-disabled="true"] { opacity: .55; cursor: pr
 ::-webkit-scrollbar-thumb { background: var(--rule); border-radius: 8px; }
 @media (max-width: 1050px) {
   .site-width { width: calc(100% - 4rem); }
-  .hero h1 { font-size: 3.3rem; }
-  .workflow-layout, .login-section { gap: 3rem; }
+  .login-section { gap: 3rem; }
 }
 @media (max-width: 760px) {
   .site-width { width: calc(100% - 2.5rem); }
-  .hero-layout, .section-intro, .workflow-layout, .install-layout, .github-app-section, .login-section { grid-template-columns: 1fr; }
-  .hero h1 { font-size: clamp(2.4rem, 9vw, 3.6rem); }
-  .ecosystem-section, .workflow-section { padding-block: 4rem; }
-  .section-intro { gap: 1.5rem; }
+  .install-layout, .github-app-section, .login-section { grid-template-columns: 1fr; }
   .install-section, .login-section { padding-block: 3.5rem; }
   .install-layout { margin-top: 3rem; gap: 2.5rem; }
   .github-app-section { margin-top: 3rem; padding-top: 3rem; gap: 1rem; }
@@ -653,6 +656,7 @@ button.button:disabled, .button[aria-disabled="true"] { opacity: .55; cursor: pr
 @media (max-width: 760px) { .release-layout { grid-template-columns: minmax(0, 1fr); gap: 2rem; } .release-heading .eyebrow { width: 100%; } }
 
 .brand-icon { display: inline-block; flex: none; width: 1.2em; height: 1.2em; background: currentColor; mask: var(--brand-icon) center / contain no-repeat; vertical-align: -.15em; }
+.brand-wordmark { display: inline-block; flex: none; aspect-ratio: 940 / 175; background: currentColor; mask: url("/branding/wordmark.svg") center / contain no-repeat; }
 /* The book: a docs layout anchored under the sticky site header. */
 .book-shell { --book-top: 89px; --book-sidebar: 16rem; --book-toc: 13rem; --book-gap: 2.5rem; position: relative; }
 @media (max-width: 1100px) { .book-shell { --book-top: 77px; } }

@@ -115,6 +115,12 @@ fn close_menus_on_key(
 	}
 }
 
+/// Shared session resource provided by [`NavBar`] so pages such as the
+/// homepage can read the active session without issuing a duplicate
+/// `get_session` server-function call.
+#[derive(Clone, Copy)]
+pub struct SharedSession(pub Resource<Result<Option<SessionUser>, server_fn::ServerFnError>>);
+
 /// Public navigation, including a direct link to the published book.
 #[component]
 pub fn NavBar() -> impl IntoView {
@@ -129,6 +135,7 @@ pub fn NavBar() -> impl IntoView {
 		move || (location.pathname.get(), sign_out.version().get()),
 		|_| get_session(),
 	);
+	provide_context(SharedSession(session));
 
 	// A route change collapses the panel and both menus exactly like Escape,
 	// without moving focus. Effects only run in the browser after hydration,
@@ -168,32 +175,7 @@ pub fn NavBar() -> impl IntoView {
 			>
 				<a href="/" target=move || target("/") class="inline-flex items-center gap-3 text-2xl font-bold tracking-[-0.035em] no-underline max-[1100px]:gap-2.5 max-[1100px]:text-[1.3rem]" aria-label="monochange home">
 					<img src="/branding/mark.svg" width="36" height="36" alt="" class="shrink-0" />
-					<img
-						src="/branding/wordmark.svg"
-						width="154"
-						height="29"
-						alt=""
-						class=move || {
-							if on_home.get() {
-								"hidden h-auto w-[154px] max-[1100px]:w-[138px]"
-							} else {
-								"h-auto w-[154px] max-[1100px]:w-[138px] dark:hidden"
-							}
-						}
-					/>
-					<img
-						src="/branding/wordmark-dark.svg"
-						width="154"
-						height="29"
-						alt=""
-						class=move || {
-							if on_home.get() {
-								"block h-auto w-[154px] max-[1100px]:w-[138px]"
-							} else {
-								"hidden h-auto w-[154px] max-[1100px]:w-[138px] dark:block"
-							}
-						}
-					/>
+					<span class="brand-wordmark w-[154px] max-[1100px]:w-[138px]" aria-hidden="true" />
 				</a>
 				<div class=move || {
 					if on_home.get() {

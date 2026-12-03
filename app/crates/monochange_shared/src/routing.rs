@@ -95,6 +95,37 @@ pub fn cross_surface_target(current: &str, href: &str) -> Option<&'static str> {
 	(surface_for_path(current) != surface_for_path(href)).then_some("_self")
 }
 
+/// Encode a single query-string value using WHATWG `application/x-www-form-urlencoded`
+/// percent-encoding without pulling the `url`/`idna`/`icu` Unicode tables into WASM.
+#[must_use]
+pub fn form_urlencoded_component(input: &str) -> String {
+	fn hex_digit(nibble: u8) -> char {
+		if nibble < 10 {
+			char::from(b'0' + nibble)
+		} else {
+			char::from(b'A' + (nibble - 10))
+		}
+	}
+
+	let mut out = String::with_capacity(input.len());
+
+	for byte in input.bytes() {
+		match byte {
+			b' ' => out.push('+'),
+			b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'*' | b'-' | b'.' | b'_' => {
+				out.push(char::from(byte));
+			}
+			other => {
+				out.push('%');
+				out.push(hex_digit(other >> 4));
+				out.push(hex_digit(other & 0x0f));
+			}
+		}
+	}
+
+	out
+}
+
 #[cfg(test)]
 #[path = "__tests__/routing_tests.rs"]
 mod tests;

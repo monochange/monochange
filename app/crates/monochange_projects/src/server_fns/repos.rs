@@ -5,7 +5,6 @@
 mod tests;
 
 use leptos::server;
-use leptoskit_rpc::api;
 pub use monochange_shared::RepoInfo;
 #[cfg(not(target_arch = "wasm32"))]
 use serde::Deserialize;
@@ -104,53 +103,78 @@ pub async fn accessible_repositories(
 		})
 		.collect();
 	link_legacy_installations(state, &mut candidates).await?;
-	let mut repos = Vec::with_capacity(candidates.len());
-	let mut organizations = HashMap::new();
-	let mut access_token = None;
+	// Collect unique organization identities that need GitHub ownership verification.
+	let mut unique_orgs: Vec<((i32, String), i64)> = Vec::new();
+	let mut seen_orgs: std::collections::HashSet<(i32, String)> = std::collections::HashSet::new();
+	for repository in &candidates {
+		if repository.account_type != "Organization" {
+			continue;
+		}
+		let Some(organization_id) = repository.organization_id else {
+			continue;
+		};
+		let identity = (organization_id, repository.info.installation_login.clone());
+		if !seen_orgs.insert(identity.clone()) {
+			continue;
+		}
+		let Some(organization) = monochange_app_db::projects::find_organization_by_id(
+			&state.db,
+			monochange_app_db::projects::GITHUB,
+			organization_id,
+		)
+		.await
+		.map_err(storage_err)?
+		else {
+			continue;
+		};
+		unique_orgs.push((identity, organization.external_id));
+	}
 
+	let mut organizations = HashMap::with_capacity(unique_orgs.len());
+	if !unique_orgs.is_empty() {
+		let token = super::auth::github_user_access_token(state, user_id).await?;
+		if unique_orgs.len() == 1 {
+			let Some((identity, external_id)) = unique_orgs.into_iter().next() else {
+				return Ok(Vec::new());
+			};
+			let allowed = organization_owner(state, &token, &identity.1, external_id).await?;
+			organizations.insert(identity, allowed);
+		} else {
+			let mut join_set = tokio::task::JoinSet::new();
+			for (identity, external_id) in unique_orgs {
+				let state_clone = state.clone();
+				let token = token.clone();
+				join_set.spawn(async move {
+					let allowed =
+						organization_owner(&state_clone, &token, &identity.1, external_id).await;
+					(identity, allowed)
+				});
+			}
+			while let Some(joined) = join_set.join_next().await {
+				let (identity, allowed) = joined.map_err(|error| {
+					server_fn::ServerFnError::new(format!(
+						"organization verification failed: {error}"
+					))
+				})?;
+				organizations.insert(identity, allowed?);
+			}
+		}
+	}
+
+	let mut repos = Vec::with_capacity(candidates.len());
 	for repository in candidates {
 		if repository.account_type == "User" {
 			repos.push(repository);
 			continue;
 		}
-
 		if repository.account_type != "Organization" {
 			continue;
 		}
-
 		let Some(organization_id) = repository.organization_id else {
 			continue;
 		};
-		let installation_login = &repository.info.installation_login;
-		let identity = (organization_id, installation_login.clone());
-		let allowed = if let Some(allowed) = organizations.get(&identity) {
-			*allowed
-		} else {
-			let Some(organization) = monochange_app_db::projects::find_organization_by_id(
-				&state.db,
-				monochange_app_db::projects::GITHUB,
-				organization_id,
-			)
-			.await
-			.map_err(storage_err)?
-			else {
-				continue;
-			};
-			let token = match access_token {
-				Some(ref token) => token,
-				None => {
-					access_token
-						.insert(super::auth::github_user_access_token(state, user_id).await?)
-				}
-			};
-			let allowed =
-				organization_owner(state, token, installation_login, organization.external_id)
-					.await?;
-			organizations.insert(identity, allowed);
-			allowed
-		};
-
-		if allowed {
+		let identity = (organization_id, repository.info.installation_login.clone());
+		if organizations.get(&identity).copied().unwrap_or(false) {
 			repos.push(repository);
 		}
 	}
@@ -244,7 +268,10 @@ async fn link_legacy_installations(
 	Ok(())
 }
 
-#[api(crate = "leptoskit_rpc", tag = "repos")]
+#[cfg_attr(
+	not(target_arch = "wasm32"),
+	leptoskit_rpc::api(crate = "leptoskit_rpc", tag = "repos")
+)]
 #[server(endpoint = "list_repos")]
 pub async fn list_repos() -> Result<Vec<RepoInfo>, server_fn::ServerFnError> {
 	use std::sync::Arc;
@@ -332,7 +359,10 @@ pub(crate) async fn organization_owner(
 		&& membership.organization.id == expected_id)
 }
 
-#[api(crate = "leptoskit_rpc", tag = "repos")]
+#[cfg_attr(
+	not(target_arch = "wasm32"),
+	leptoskit_rpc::api(crate = "leptoskit_rpc", tag = "repos")
+)]
 #[server(endpoint = "get_repo")]
 pub async fn get_repo(full_name: String) -> Result<Option<RepoInfo>, server_fn::ServerFnError> {
 	Ok(list_repos()

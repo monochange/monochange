@@ -183,6 +183,7 @@ pub(crate) async fn build_release_targets(
 		.map(|group| (group.group_id.as_str(), group))
 		.collect::<std::collections::HashMap<_, _>>();
 
+	let release_now = resolve_release_datetime();
 	let mut release_targets = Vec::with_capacity(configuration.groups.len() + plan.decisions.len());
 	release_targets.extend(configuration.groups.iter().filter_map(|group| {
 		planned_group_by_id.get(group.id.as_str()).and_then(|pg| {
@@ -196,13 +197,14 @@ pub(crate) async fn build_release_targets(
 					"group",
 					&group.version_format,
 				);
-				let ctx = TitleRenderContext::new(
+				let ctx = TitleRenderContext::with_datetime(
 					&group.id,
 					&vs,
 					changes_count,
 					source,
 					&tag,
 					prev.as_ref().map(|(tag, version)| (*tag, version)),
+					release_now,
 				);
 				let rt = effective_title_template(
 					group.release_title.as_deref(),
@@ -296,13 +298,14 @@ pub(crate) async fn build_release_targets(
 			package_definition.package_type.as_str(),
 			&version_format,
 		);
-		let ctx = TitleRenderContext::new(
+		let ctx = TitleRenderContext::with_datetime(
 			owner_id,
 			&vs,
 			changes_count,
 			source,
 			&tag,
 			prev.as_ref().map(|(tag, version)| (*tag, version)),
+			release_now,
 		);
 		let rt = effective_title_template(
 			package_definition.release_title.as_deref(),
@@ -568,25 +571,6 @@ struct TitleRenderContext {
 }
 
 impl TitleRenderContext {
-	fn new(
-		id: &str,
-		version: &str,
-		changes_count: usize,
-		source: Option<&SourceConfiguration>,
-		tag_name: &str,
-		previous_tag: Option<(&str, &semver::Version)>,
-	) -> Self {
-		Self::with_datetime(
-			id,
-			version,
-			changes_count,
-			source,
-			tag_name,
-			previous_tag,
-			resolve_release_datetime(),
-		)
-	}
-
 	fn with_datetime(
 		id: &str,
 		version: &str,
@@ -625,6 +609,33 @@ impl TitleRenderContext {
 	}
 
 	fn render(&self, template: &str) -> String {
+		// Fast-path built-in templates to avoid compiling hundreds of Jinja
+		// environments per release in large monorepos.
+		match template {
+			DEFAULT_RELEASE_TITLE_PRIMARY => return format!("v{} ({})", self.version, self.date),
+			DEFAULT_RELEASE_TITLE_NAMESPACED => {
+				return format!("{} v{} ({})", self.id, self.version, self.date);
+			}
+			DEFAULT_CHANGELOG_VERSION_TITLE_PRIMARY => {
+				return if self.tag_url.is_empty() {
+					format!("{} ({})", self.version, self.date)
+				} else {
+					format!("[{}]({}) ({})", self.version, self.tag_url, self.date)
+				};
+			}
+			DEFAULT_CHANGELOG_VERSION_TITLE_NAMESPACED => {
+				return if self.tag_url.is_empty() {
+					format!("{} {} ({})", self.id, self.version, self.date)
+				} else {
+					format!(
+						"{} [{}]({}) ({})",
+						self.id, self.version, self.tag_url, self.date
+					)
+				};
+			}
+			_ => {}
+		}
+
 		let context = minijinja::context! {
 			id => &self.id,
 			version => &self.version,
@@ -741,17 +752,28 @@ pub(crate) fn build_dart_manifest_updates(
 
 #[must_use = "the file update result must be checked"]
 pub(crate) fn apply_file_updates(updates: &[FileUpdate]) -> MonochangeResult<()> {
+	let mut seen_parents = std::collections::HashSet::with_capacity(updates.len());
 	for update in updates {
-		if let Some(parent) = update.path.parent() {
+		if let Some(parent) = update.path.parent()
+			&& seen_parents.insert(parent)
+		{
 			fs::create_dir_all(parent).map_err(|error| {
 				MonochangeError::Io(format!("failed to create {}: {error}", parent.display()))
 			})?;
 		}
-
-		atomic_write(&update.path, &update.content)?;
 	}
 
-	Ok(())
+	if updates.len() <= 1 {
+		for update in updates {
+			atomic_write(&update.path, &update.content)?;
+		}
+		return Ok(());
+	}
+
+	use rayon::prelude::*;
+	updates
+		.par_iter()
+		.try_for_each(|update| atomic_write(&update.path, &update.content))
 }
 
 /// Write file content atomically: write to a temporary file in the same

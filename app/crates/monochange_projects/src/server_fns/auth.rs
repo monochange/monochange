@@ -6,7 +6,6 @@ mod tests;
 
 use leptos::prelude::*;
 use leptos::server;
-use leptoskit_rpc::api;
 pub use monochange_shared::SessionUser;
 #[cfg(not(target_arch = "wasm32"))]
 use serde::Deserialize;
@@ -170,7 +169,10 @@ impl GitHubUserTokenResponse {
 	}
 }
 
-#[api(crate = "leptoskit_rpc", tag = "auth")]
+#[cfg_attr(
+	not(target_arch = "wasm32"),
+	leptoskit_rpc::api(crate = "leptoskit_rpc", tag = "auth")
+)]
 #[server(endpoint = "get_session")]
 pub async fn get_session() -> Result<Option<SessionUser>, server_fn::ServerFnError> {
 	let principal = super::principal().await?;
@@ -191,7 +193,10 @@ pub async fn get_session() -> Result<Option<SessionUser>, server_fn::ServerFnErr
 #[allow(clippy::unused_async)]
 /// The GitHub authorization URL. Sign-in returns to `next` afterwards when it
 /// is a path on this site, and to the dashboard otherwise.
-#[api(crate = "leptoskit_rpc", tag = "auth")]
+#[cfg_attr(
+	not(target_arch = "wasm32"),
+	leptoskit_rpc::api(crate = "leptoskit_rpc", tag = "auth")
+)]
 #[server(endpoint = "get_login_url")]
 pub async fn get_login_url(next: Option<String>) -> Result<String, server_fn::ServerFnError> {
 	use std::sync::Arc;
@@ -232,7 +237,10 @@ pub async fn get_login_url(next: Option<String>) -> Result<String, server_fn::Se
 	Ok(url.into())
 }
 
-#[api(crate = "leptoskit_rpc", tag = "auth")]
+#[cfg_attr(
+	not(target_arch = "wasm32"),
+	leptoskit_rpc::api(crate = "leptoskit_rpc", tag = "auth")
+)]
 #[server(endpoint = "exchange_code")]
 pub async fn exchange_code(
 	code: String,
@@ -390,11 +398,10 @@ pub async fn exchange_code(
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) async fn github_user_access_token(
+async fn read_stored_github_token(
 	state: &monochange_app_api::AppState,
 	user_id: i32,
-) -> Result<String, server_fn::ServerFnError> {
-	let _refresh_guard = state.github_token_refresh_lock.lock().await;
+) -> Result<(String, Option<String>, Option<i64>, Option<i64>), server_fn::ServerFnError> {
 	let stored: Option<StoredGitHubUserToken> = sqlx::query_as(
 		"SELECT github_access_token, github_refresh_token,
 		        github_access_token_expires_at, github_refresh_token_expires_at
@@ -433,8 +440,33 @@ pub(crate) async fn github_user_access_token(
 		));
 	}
 
-	let now = chrono::Utc::now().timestamp();
+	Ok((
+		access_token,
+		refresh_token,
+		access_expires_at,
+		refresh_expires_at,
+	))
+}
 
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) async fn github_user_access_token(
+	state: &monochange_app_api::AppState,
+	user_id: i32,
+) -> Result<String, server_fn::ServerFnError> {
+	// Fast path: check token freshness without serializing all users behind the
+	// global refresh mutex.
+	let (access_token, _, access_expires_at, _) = read_stored_github_token(state, user_id).await?;
+	let now = chrono::Utc::now().timestamp();
+	if access_expires_at.is_none_or(|expires_at| expires_at > now + 60) {
+		return Ok(access_token);
+	}
+
+	// Slow path: serialize refresh-token rotation and re-read in case another
+	// request already rotated this user's token while we waited for the lock.
+	let _refresh_guard = state.github_token_refresh_lock.lock().await;
+	let (access_token, refresh_token, access_expires_at, refresh_expires_at) =
+		read_stored_github_token(state, user_id).await?;
+	let now = chrono::Utc::now().timestamp();
 	if access_expires_at.is_none_or(|expires_at| expires_at > now + 60) {
 		return Ok(access_token);
 	}
@@ -494,7 +526,10 @@ pub(crate) async fn github_user_access_token(
 
 // Leptos server functions must be async.
 #[allow(clippy::unused_async)]
-#[api(crate = "leptoskit_rpc", tag = "auth")]
+#[cfg_attr(
+	not(target_arch = "wasm32"),
+	leptoskit_rpc::api(crate = "leptoskit_rpc", tag = "auth")
+)]
 #[server(endpoint = "logout")]
 pub async fn logout() -> Result<(), server_fn::ServerFnError> {
 	use leptos_axum::ResponseOptions;

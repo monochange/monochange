@@ -5,7 +5,6 @@
 mod tests;
 
 use leptos::server;
-use leptoskit_rpc::api;
 pub use monochange_shared::PermissionUpdate;
 pub use monochange_shared::ReleaseCutSetupResult;
 pub use monochange_shared::ReleaseCutSuggestion;
@@ -15,7 +14,10 @@ pub use monochange_shared::RepositoryConnectionStatus;
 ///
 /// # Errors
 /// Returns an error for an invalid session or a failed configured-app lookup.
-#[api(crate = "leptoskit_rpc", tag = "installation")]
+#[cfg_attr(
+	not(target_arch = "wasm32"),
+	leptoskit_rpc::api(crate = "leptoskit_rpc", tag = "installation")
+)]
 #[server(endpoint = "repository_connection")]
 pub async fn repository_connection() -> Result<RepositoryConnectionStatus, server_fn::ServerFnError>
 {
@@ -74,7 +76,10 @@ pub async fn repository_connection() -> Result<RepositoryConnectionStatus, serve
 ///
 /// # Errors
 /// Returns an error for an invalid session or an unverifiable organisation.
-#[api(crate = "leptoskit_rpc", tag = "installation")]
+#[cfg_attr(
+	not(target_arch = "wasm32"),
+	leptoskit_rpc::api(crate = "leptoskit_rpc", tag = "installation")
+)]
 #[server(endpoint = "permission_updates")]
 pub async fn permission_updates() -> Result<Vec<PermissionUpdate>, server_fn::ServerFnError> {
 	use std::sync::Arc;
@@ -114,13 +119,22 @@ pub async fn permission_updates() -> Result<Vec<PermissionUpdate>, server_fn::Se
 			return Ok(vec![]);
 		}
 	};
-	let mut updates = Vec::new();
+	let mut join_set = tokio::task::JoinSet::new();
+	for (index, (installation_id, account, personal)) in installations.into_iter().enumerate() {
+		let app = app.clone();
+		let http = state.http.clone();
+		join_set.spawn(async move {
+			let result = app.installation_permissions(&http, installation_id).await;
+			(index, installation_id, account, personal, result)
+		});
+	}
 
-	for (installation_id, account, personal) in installations {
-		let granted = match app
-			.installation_permissions(&state.http, installation_id)
-			.await
-		{
+	let mut ordered_updates: Vec<(usize, PermissionUpdate)> = Vec::new();
+	while let Some(joined) = join_set.join_next().await {
+		let Ok((index, installation_id, account, personal, result)) = joined else {
+			continue;
+		};
+		let granted = match result {
 			Ok(granted) => granted,
 			Err(error) => {
 				tracing::warn!(%error, installation = installation_id, "installation permission lookup failed");
@@ -138,14 +152,21 @@ pub async fn permission_updates() -> Result<Vec<PermissionUpdate>, server_fn::Se
 			continue;
 		}
 
-		updates.push(PermissionUpdate {
-			review_url: installation_settings_url(&account, personal, installation_id),
-			account,
-			missing: missing.join(", "),
-		});
+		ordered_updates.push((
+			index,
+			PermissionUpdate {
+				review_url: installation_settings_url(&account, personal, installation_id),
+				account,
+				missing: missing.join(", "),
+			},
+		));
 	}
 
-	Ok(updates)
+	ordered_updates.sort_by_key(|(index, _)| *index);
+	Ok(ordered_updates
+		.into_iter()
+		.map(|(_, update)| update)
+		.collect())
 }
 
 /// Connected repositories whose merge velocity crossed the high-frequency
@@ -154,7 +175,10 @@ pub async fn permission_updates() -> Result<Vec<PermissionUpdate>, server_fn::Se
 ///
 /// # Errors
 /// Returns an error for an invalid session or an unverifiable organisation.
-#[api(crate = "leptoskit_rpc", tag = "installation")]
+#[cfg_attr(
+	not(target_arch = "wasm32"),
+	leptoskit_rpc::api(crate = "leptoskit_rpc", tag = "installation")
+)]
 #[server(endpoint = "release_cut_suggestions")]
 pub async fn release_cut_suggestions() -> Result<Vec<ReleaseCutSuggestion>, server_fn::ServerFnError>
 {
@@ -205,7 +229,10 @@ pub async fn release_cut_suggestions() -> Result<Vec<ReleaseCutSuggestion>, serv
 /// # Errors
 /// Returns an error if the session is invalid, the repository is not
 /// accessible to the signed-in user, or the GitHub App cannot open the PR.
-#[api(crate = "leptoskit_rpc", tag = "installation")]
+#[cfg_attr(
+	not(target_arch = "wasm32"),
+	leptoskit_rpc::api(crate = "leptoskit_rpc", tag = "installation")
+)]
 #[server(endpoint = "open_release_cut_setup_pr")]
 pub async fn open_release_cut_setup_pr(
 	repository: String,

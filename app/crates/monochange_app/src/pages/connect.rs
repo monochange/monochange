@@ -30,10 +30,8 @@ pub fn ConnectPage() -> impl IntoView {
 	let next = move || format!("/connect?{}", location.search.get());
 	let login = move || {
 		format!(
-			"/login?{}",
-			url::form_urlencoded::Serializer::new(String::new())
-				.append_pair("next", &next())
-				.finish()
+			"/login?next={}",
+			monochange_shared::routing::form_urlencoded_component(&next())
 		)
 	};
 	view! {

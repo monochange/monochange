@@ -21,6 +21,7 @@ use monochange_core::PackageDependency;
 use monochange_core::PackageRecord;
 use monochange_core::PublishState;
 use monochange_core::ShellConfig;
+use monochange_core::WorkspaceDiscoveryScan;
 use monochange_core::normalize_path;
 use monochange_publish::PublishRequest;
 use monochange_publish::go_module_path;
@@ -45,6 +46,18 @@ impl EcosystemAdapter for GoAdapter {
 
 	fn discover(&self, root: &Path) -> MonochangeResult<AdapterDiscovery> {
 		discover_go_modules(root)
+	}
+
+	fn uses_workspace_scan(&self) -> bool {
+		true
+	}
+
+	fn discover_with_scan(
+		&self,
+		root: &Path,
+		scan: &WorkspaceDiscoveryScan,
+	) -> MonochangeResult<AdapterDiscovery> {
+		Ok(discover_go_modules_from_manifests(root, &scan.go_manifests))
 	}
 
 	fn load_configured(
@@ -350,11 +363,16 @@ fn update_require_line(
 
 #[tracing::instrument(skip_all)]
 pub fn discover_go_modules(root: &Path) -> MonochangeResult<AdapterDiscovery> {
+	let manifests = find_all_go_mod_files(root);
+	Ok(discover_go_modules_from_manifests(root, &manifests))
+}
+
+fn discover_go_modules_from_manifests(root: &Path, manifests: &[PathBuf]) -> AdapterDiscovery {
 	let mut packages = Vec::new();
 	let mut warnings = Vec::new();
 
-	for go_mod_path in find_all_go_mod_files(root) {
-		match parse_go_module(&go_mod_path, root) {
+	for go_mod_path in manifests {
+		match parse_go_module(go_mod_path, root) {
 			Ok(Some(package)) => packages.push(package),
 			Ok(None) => {}
 			Err(error) => {
@@ -368,7 +386,7 @@ pub fn discover_go_modules(root: &Path) -> MonochangeResult<AdapterDiscovery> {
 
 	tracing::debug!(packages = packages.len(), "discovered go modules");
 
-	Ok(AdapterDiscovery { packages, warnings })
+	AdapterDiscovery { packages, warnings }
 }
 
 /// Load the package record for a configured Go module directory.

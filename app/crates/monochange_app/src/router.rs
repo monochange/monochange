@@ -10,17 +10,27 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use axum::Router;
+use axum::http::HeaderValue;
+use axum::http::header;
 use axum::middleware::from_fn;
 use axum::middleware::from_fn_with_state;
-use axum::response::Json;
+use axum::response::IntoResponse;
 use axum::routing::get;
+use bytes::Bytes;
 use leptos::prelude::LeptosOptions;
 use leptos::prelude::provide_context;
 use leptos_axum::AxumRouteListing;
 use leptos_axum::LeptosRoutes;
 use leptos_axum::generate_route_list;
 use monochange_app_api::AppState;
-use serde::Serialize;
+
+/// Pre-serialized health probe JSON so `/health` allocates nothing per request.
+const HEALTH_JSON: &[u8] = concat!(
+	r#"{"status":"ok","http":"up","version":""#,
+	env!("CARGO_PKG_VERSION"),
+	r#""}"#
+)
+.as_bytes();
 
 /// The website listings discovered from the Leptos route tree.
 ///
@@ -72,16 +82,22 @@ pub fn routes() -> Vec<leptos_axum::AxumRouteListing> {
 		.clone()
 }
 
-#[derive(Serialize)]
-struct HealthResponse {
-	status: &'static str,
-	http: &'static str,
-	version: &'static str,
+async fn health() -> impl IntoResponse {
+	(
+		[
+			(
+				header::CONTENT_TYPE,
+				HeaderValue::from_static("application/json"),
+			),
+			(header::CACHE_CONTROL, HeaderValue::from_static("no-store")),
+		],
+		Bytes::from_static(HEALTH_JSON),
+	)
 }
 
 /// Builds the production router: health and machine APIs, the SSR routes of
-/// both frontends on one registration, the static file handler, and the
-/// auth/rate-limit middleware stack.
+/// both frontends on one registration, in-memory static asset and anonymous
+/// SSR caches, and the auth/rate-limit middleware stack.
 pub fn build_router(
 	state: &Arc<AppState>,
 	options: LeptosOptions,
@@ -90,6 +106,24 @@ pub fn build_router(
 	// Route discovery temporarily suppresses resource loads process-wide.
 	// Match production startup: discover once before any request can run.
 	let routes = routes();
+
+	let static_assets = Arc::new(crate::static_assets::StaticAssets::load(
+		std::path::Path::new(options.site_root.as_ref()),
+	));
+	build_router_with_assets(state, options, rate_limit, routes, static_assets)
+}
+
+/// Builds the production router using pre-discovered SSR route listings and
+/// preloaded static assets so server startup can overlap them with database
+/// connection and migration work.
+pub fn build_router_with_assets(
+	state: &Arc<AppState>,
+	options: LeptosOptions,
+	rate_limit: crate::rate_limit::RateLimit,
+	routes: Vec<leptos_axum::AxumRouteListing>,
+	static_assets: Arc<crate::static_assets::StaticAssets>,
+) -> Router {
+	let ssr_cache = Arc::new(crate::ssr_cache::SsrCache::new());
 
 	let ssr_router = Router::<LeptosOptions>::new()
 		.leptos_routes_with_context(
@@ -118,20 +152,7 @@ pub fn build_router(
 		}))
 		.with_state(options);
 
-	Router::<()>::new()
-		.merge(crate::public_routes::book_redirects())
-		.route(
-			"/health",
-			get(|| {
-				async move {
-					Json(HealthResponse {
-						status: "ok",
-						version: env!("CARGO_PKG_VERSION"),
-						http: "up",
-					})
-				}
-			}),
-		)
+	let dynamic_router = Router::<()>::new()
 		// Class B machine APIs (webhooks, hosted release OIDC, embed SDK, tasks).
 		.merge(monochange_backend::machine_api_router(
 			state.as_ref().clone(),
@@ -159,7 +180,20 @@ pub fn build_router(
 			monochange_app_api::sessions::principal_middleware,
 		))
 		.layer(from_fn(crate::public_routes::pkg_cache_control))
-		.layer(from_fn_with_state(rate_limit, crate::rate_limit::limit))
+		.layer(from_fn_with_state(rate_limit, crate::rate_limit::limit));
+
+	Router::<()>::new()
+		.merge(crate::public_routes::book_redirects())
+		.route("/health", get(health))
+		.merge(dynamic_router)
+		.layer(from_fn_with_state(
+			ssr_cache,
+			crate::ssr_cache::SsrCache::middleware,
+		))
+		.layer(from_fn_with_state(
+			static_assets,
+			crate::static_assets::StaticAssets::middleware,
+		))
 }
 
 #[cfg(test)]

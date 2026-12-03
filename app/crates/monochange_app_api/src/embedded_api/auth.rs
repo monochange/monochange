@@ -153,23 +153,42 @@ pub async fn cors_for_project(
 		return response;
 	};
 	let allowed = if let Some(project) = project {
-		match scope(state, project).await {
-			Ok(scope) => {
-				feedback::load(state, &scope)
-					.await
-					.ok()
-					.is_some_and(|loaded| {
-						loaded.service.embedded().integrations.iter().any(|app| {
-							!app.revoked
-								&& app.surfaces.contains(&ClientSurface::Web)
-								&& app
-									.origins
-									.iter()
-									.any(|allowed| allowed.as_bytes() == origin.as_bytes())
-						})
-					})
+		let cached = state
+			.feedback_origin_cache
+			.read()
+			.ok()
+			.and_then(|cache| cache.get(&project).cloned());
+		if let Some(origins) = cached {
+			origins
+				.iter()
+				.any(|allowed| allowed.as_bytes() == origin.as_bytes())
+		} else {
+			match scope(state, project).await {
+				Ok(scope) => {
+					if let Ok(loaded) = feedback::load(state, &scope).await {
+						let origins: Vec<String> = loaded
+							.service
+							.embedded()
+							.integrations
+							.iter()
+							.filter(|app| {
+								!app.revoked && app.surfaces.contains(&ClientSurface::Web)
+							})
+							.flat_map(|app| app.origins.iter().cloned())
+							.collect();
+						let matched = origins
+							.iter()
+							.any(|allowed| allowed.as_bytes() == origin.as_bytes());
+						if let Ok(mut cache) = state.feedback_origin_cache.write() {
+							cache.insert(project, origins);
+						}
+						matched
+					} else {
+						false
+					}
+				}
+				Err(_) => false,
 			}
-			Err(_) => false,
 		}
 	} else {
 		false
@@ -203,6 +222,7 @@ pub async fn cors_for_project(
 		"access-control-expose-headers",
 		HeaderValue::from_static("Retry-After"),
 	);
+	headers.insert("access-control-max-age", HeaderValue::from_static("7200"));
 
 	headers.append("vary", HeaderValue::from_static("Origin"));
 	headers.insert("cache-control", HeaderValue::from_static("no-store"));

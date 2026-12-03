@@ -263,7 +263,9 @@ fn init_rendering_helpers_cover_duplicate_names_changelogs_and_package_types() {
 fn validate_and_discover_release_workspace_cover_fallback_and_errors() {
 	let empty_root = tempfile::tempdir().unwrap_or_else(|error| panic!("tempdir: {error}"));
 	fs::write(empty_root.path().join("monochange.toml"), "").unwrap();
-	validate_cargo_workspace_version_groups(empty_root.path())
+	let empty_config = load_workspace_configuration(empty_root.path())
+		.unwrap_or_else(|error| panic!("load empty config: {error}"));
+	validate_cargo_workspace_version_groups_with_config(empty_root.path(), &empty_config)
 		.unwrap_or_else(|error| panic!("validate empty workspace: {error}"));
 
 	let fixture = setup_fixture("monochange/release-base");
@@ -474,7 +476,9 @@ path = "packages/web"
 		r#"{ "name": "web", "version": "1.0.0" }"#,
 	)
 	.unwrap_or_else(|error| panic!("write package.json: {error}"));
-	validate_cargo_workspace_version_groups(non_cargo_root.path())
+	let non_cargo_config = load_workspace_configuration(non_cargo_root.path())
+		.unwrap_or_else(|error| panic!("load npm-only config: {error}"));
+	validate_cargo_workspace_version_groups_with_config(non_cargo_root.path(), &non_cargo_config)
 		.unwrap_or_else(|error| panic!("validate npm-only workspace: {error}"));
 }
 
@@ -762,9 +766,14 @@ cwd = "."
 	fs::write(&config_path, config)
 		.unwrap_or_else(|error| panic!("write monochange.toml: {error}"));
 
-	let prepared = prepare_release_execution_with_file_diffs(fixture.path(), false, false, false)
-		.await
-		.unwrap_or_else(|error| panic!("prepare release: {error}"));
+	let prepared = Box::pin(prepare_release_execution_with_file_diffs(
+		fixture.path(),
+		false,
+		false,
+		false,
+	))
+	.await
+	.unwrap_or_else(|error| panic!("prepare release: {error}"));
 
 	assert!(
 		prepared

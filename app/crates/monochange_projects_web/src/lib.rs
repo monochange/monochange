@@ -34,8 +34,11 @@ mod tests;
 #[cfg(all(target_arch = "wasm32", feature = "hydrate"))]
 #[wasm_bindgen::prelude::wasm_bindgen]
 pub async fn hydrate() {
-	console_error_panic_hook::set_once();
-	_ = console_log::init_with_level(log::Level::Debug);
+	#[cfg(debug_assertions)]
+	{
+		console_error_panic_hook::set_once();
+		_ = console_log::init_with_level(log::Level::Debug);
+	}
 	_ = any_spawner::Executor::init_wasm_bindgen();
 
 	// Lazy routes hydrate through their own chunk-loading mount; hydrate_body

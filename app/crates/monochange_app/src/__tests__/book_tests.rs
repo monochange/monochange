@@ -73,6 +73,49 @@ fn real_book_has_all_listed_chapters_and_working_internal_links() {
 }
 
 #[test]
+fn compiled_book_matches_runtime_rendered_book() {
+	let (runtime, runtime_index) = Book::read_indexed(&BOOK_FILES).unwrap();
+	let precompiled = compiled_book().unwrap();
+	let precompiled_index = compiled_index().unwrap();
+
+	assert_eq!(precompiled.chapters.len(), runtime.chapters.len());
+	assert_eq!(
+		precompiled_index.navigation.len(),
+		runtime_index.navigation.len()
+	);
+	for (left, right) in precompiled_index
+		.navigation
+		.iter()
+		.zip(&runtime_index.navigation)
+	{
+		assert_eq!(left.title, right.title);
+		assert_eq!(left.href, right.href);
+		assert_eq!(left.section, right.section);
+		assert_eq!(left.depth, right.depth);
+	}
+	for (left, right) in precompiled.chapters.iter().zip(&runtime.chapters) {
+		assert_eq!(left.title, right.title);
+		assert_eq!(left.href, right.href);
+		assert_eq!(left.html, right.html);
+		assert_eq!(left.headings, right.headings);
+		assert_eq!(left.source, right.source);
+		assert_eq!(left.section, right.section);
+		assert_eq!(
+			left.previous.as_ref().map(|link| &link.href),
+			right.previous.as_ref().map(|link| &link.href)
+		);
+		assert_eq!(
+			left.next.as_ref().map(|link| &link.href),
+			right.next.as_ref().map(|link| &link.href)
+		);
+	}
+	assert_eq!(
+		precompiled_index.search("changeset", SEARCH_LIMIT),
+		runtime_index.search("changeset", SEARCH_LIMIT),
+	);
+}
+
+#[test]
 fn invalid_books_fail_instead_of_serving_empty_content() {
 	assert!(Book::read(FIXTURE.get_dir("branding").unwrap()).is_err());
 	assert_eq!(

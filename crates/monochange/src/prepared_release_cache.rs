@@ -1,15 +1,12 @@
 use std::collections::BTreeSet;
+use std::collections::HashSet;
 use std::fs;
-use std::io::BufReader;
-use std::io::BufWriter;
-use std::io::Write;
 use std::path::Path;
 use std::path::PathBuf;
 use std::time::Instant;
 
 use monochange_core::MonochangeError;
 use monochange_core::MonochangeResult;
-use monochange_core::PackageDefinition;
 use monochange_core::PackageType;
 use monochange_core::WorkspaceConfiguration;
 use monochange_core::git::git_command_output;
@@ -266,7 +263,6 @@ pub(crate) async fn save_prepared_release_execution(
 	cut_base_commit: Option<&str>,
 ) -> MonochangeResult<()> {
 	let artifact_path = resolve_prepared_release_artifact_path(root, explicit_path);
-	ensure_monochange_artifact_ignored(root, &artifact_path).await?;
 
 	if let Some(parent) = artifact_path.parent() {
 		fs::create_dir_all(parent).map_err(|error| {
@@ -277,25 +273,46 @@ pub(crate) async fn save_prepared_release_execution(
 		})?;
 	}
 
+	let configuration_snapshot = configuration_snapshot(configuration)?;
+	let package_specs: Vec<(PackageType, PathBuf)> = configuration
+		.packages
+		.iter()
+		.map(|package| (package.package_type, package.path.clone()))
+		.collect();
+	let fp_root = root.to_path_buf();
+	let fp_handle = tokio::task::spawn_blocking(move || {
+		prepared_release_input_fingerprint_for_specs(&fp_root, &package_specs)
+	});
+
+	let (ignore_res, head_res, status_res, tracked_res) = tokio::join!(
+		ensure_monochange_artifact_ignored(root, &artifact_path),
+		git_head_commit(root),
+		git_status_snapshot(root, Some(&artifact_path)),
+		tracked_path_snapshots(root, prepared_release),
+	);
+	ignore_res?;
+	let head_commit = head_res?;
+	let worktree_status = status_res?;
+	let tracked_paths = tracked_res?;
+	let input_fingerprint = fp_handle.await.map_err(|error| {
+		MonochangeError::Io(format!("prepared release fingerprint task failed: {error}"))
+	})??;
+
 	let artifact = PreparedReleaseArtifactRef {
 		schema_version: PREPARED_RELEASE_ARTIFACT_SCHEMA_VERSION,
 		originating_command,
 		cut_base_commit,
-		configuration_snapshot: configuration_snapshot(configuration)?,
-		input_fingerprint: prepared_release_input_fingerprint(root, configuration)?,
-		head_commit: git_head_commit(root).await?,
-		worktree_status: git_status_snapshot(root, Some(&artifact_path)).await?,
-		tracked_paths: tracked_path_snapshots(root, prepared_release).await?,
+		configuration_snapshot,
+		input_fingerprint,
+		head_commit,
+		worktree_status,
+		tracked_paths,
 		prepared_release,
 		file_diffs: PreparedFileDiffsRef(file_diffs),
 	};
-	let file = fs::File::create(&artifact_path)
-		.map_err(|error| prepared_release_artifact_io_error(&artifact_path, &error))?;
-	let mut writer = BufWriter::new(file);
-	serde_json::to_writer_pretty(&mut writer, &artifact)
+	let bytes = serde_json::to_vec(&artifact)
 		.map_err(|error| prepared_release_artifact_write_error(&artifact_path, &error))?;
-	writer
-		.flush()
+	fs::write(&artifact_path, bytes)
 		.map_err(|error| prepared_release_artifact_io_error(&artifact_path, &error))
 }
 
@@ -323,13 +340,13 @@ fn prepared_release_artifact_write_error(
 }
 
 fn read_prepared_release_artifact(path: &Path) -> MonochangeResult<PreparedReleaseArtifact> {
-	let file = fs::File::open(path).map_err(|error| {
+	let bytes = fs::read(path).map_err(|error| {
 		MonochangeError::Io(format!(
 			"failed to read prepared release artifact {}: {error}",
 			path.display()
 		))
 	})?;
-	serde_json::from_reader(BufReader::new(file)).map_err(|error| {
+	serde_json::from_slice(&bytes).map_err(|error| {
 		MonochangeError::Config(format!(
 			"failed to parse prepared release artifact {}: {error}",
 			path.display()
@@ -363,6 +380,13 @@ async fn validate_prepared_release_artifact(
 		));
 	}
 
+	if build_file_diffs && artifact.file_diffs.is_empty() {
+		return Err(stale_artifact_error(
+			artifact_path,
+			"diff previews were not captured in the saved prepared release",
+		));
+	}
+
 	if configuration_snapshot(configuration)? != artifact.configuration_snapshot {
 		return Err(stale_artifact_error(
 			artifact_path,
@@ -378,9 +402,17 @@ async fn validate_prepared_release_artifact(
 	// An explicit `--prepared-release <PATH>` is a deliberate user override, so
 	// it bypasses this check and loads even when its fingerprint is missing (an
 	// artifact written by an older binary) or no longer matches.
-	if explicit_path.is_none() {
-		validate_prepared_release_input_fingerprint(root, configuration, artifact_path, artifact)?;
-	}
+	let expected_fingerprint = if explicit_path.is_none() {
+		let Some(saved) = artifact.input_fingerprint.as_deref() else {
+			return Err(stale_artifact_error(
+				artifact_path,
+				"the saved prepared release predates input fingerprinting and cannot prove its plan is current",
+			));
+		};
+		Some(saved)
+	} else {
+		None
+	};
 
 	let current_head = git_head_commit(root).await?;
 
@@ -394,7 +426,36 @@ async fn validate_prepared_release_artifact(
 		));
 	}
 
-	let current_status = git_status_snapshot(root, Some(artifact_path)).await?;
+	let fp_handle = expected_fingerprint.map(|_| {
+		let package_specs: Vec<(PackageType, PathBuf)> = configuration
+			.packages
+			.iter()
+			.map(|package| (package.package_type, package.path.clone()))
+			.collect();
+		let fp_root = root.to_path_buf();
+		tokio::task::spawn_blocking(move || {
+			prepared_release_input_fingerprint_for_specs(&fp_root, &package_specs)
+		})
+	});
+
+	let (status_res, tracked_res) = tokio::join!(
+		git_status_snapshot(root, Some(artifact_path)),
+		tracked_path_snapshots(root, &artifact.prepared_release),
+	);
+
+	if let (Some(saved), Some(handle)) = (expected_fingerprint, fp_handle) {
+		let current = handle.await.map_err(|error| {
+			MonochangeError::Io(format!("prepared release fingerprint task failed: {error}"))
+		})??;
+		if saved != current {
+			return Err(stale_artifact_error(
+				artifact_path,
+				"workspace inputs changed since the saved prepared release",
+			));
+		}
+	}
+
+	let current_status = status_res?;
 
 	if current_status != artifact.worktree_status {
 		return Err(stale_artifact_error(
@@ -403,19 +464,12 @@ async fn validate_prepared_release_artifact(
 		));
 	}
 
-	let current_tracked_paths = tracked_path_snapshots(root, &artifact.prepared_release).await?;
+	let current_tracked_paths = tracked_res?;
 
 	if current_tracked_paths != artifact.tracked_paths {
 		return Err(stale_artifact_error(
 			artifact_path,
 			"workspace content drifted from the saved prepared release",
-		));
-	}
-
-	if build_file_diffs && artifact.file_diffs.is_empty() {
-		return Err(stale_artifact_error(
-			artifact_path,
-			"diff previews were not captured in the saved prepared release",
 		));
 	}
 
@@ -430,34 +484,16 @@ fn stale_artifact_error(path: &Path, detail: impl AsRef<str>) -> MonochangeError
 	))
 }
 
-/// Reject an implicit cache whose inputs no longer match the saved plan.
-///
-/// The implicit cache must never serve a stale plan, so both a missing
-/// fingerprint (written by a binary that predates input fingerprinting) and a
-/// changed one are stale.
-fn validate_prepared_release_input_fingerprint(
-	root: &Path,
-	configuration: &WorkspaceConfiguration,
-	artifact_path: &Path,
-	artifact: &PreparedReleaseArtifact,
-) -> MonochangeResult<()> {
-	let Some(saved) = artifact.input_fingerprint.as_deref() else {
-		return Err(stale_artifact_error(
-			artifact_path,
-			"the saved prepared release predates input fingerprinting and cannot prove its plan is current",
-		));
-	};
-
-	let current = prepared_release_input_fingerprint(root, configuration)?;
-
-	if saved == current {
-		return Ok(());
+fn fast_root_relative(root: &Path, path: &Path) -> PathBuf {
+	if let Ok(stripped) = path.strip_prefix(root) {
+		return if stripped.as_os_str().is_empty() {
+			PathBuf::from(".")
+		} else {
+			stripped.to_path_buf()
+		};
 	}
 
-	Err(stale_artifact_error(
-		artifact_path,
-		"workspace inputs changed since the saved prepared release",
-	))
+	root_relative(root, path)
 }
 
 /// Fingerprint every workspace input the release plan is computed from.
@@ -481,23 +517,49 @@ fn validate_prepared_release_input_fingerprint(
 /// Paths are workspace-relative so the fingerprint does not depend on where the
 /// checkout lives, and each record is length-delimited so adjacent files cannot
 /// collide.
-fn prepared_release_input_fingerprint(
+fn prepared_release_input_fingerprint_for_specs(
 	root: &Path,
-	configuration: &WorkspaceConfiguration,
+	package_specs: &[(PackageType, PathBuf)],
 ) -> MonochangeResult<String> {
+	use rayon::prelude::*;
+
 	let mut inputs = BTreeSet::new();
 	insert_existing_file(&mut inputs, root.join(CONFIG_FILE_NAME));
 	insert_existing_file(&mut inputs, root.join(PRERELEASE_STATE_PATH));
 	insert_changeset_inputs(&mut inputs, root);
 
-	for package in &configuration.packages {
-		insert_package_manifest_inputs(&mut inputs, root, package);
+	let mut visited_dirs: HashSet<(&'static str, PathBuf)> = HashSet::new();
+	for (package_type, package_path) in package_specs {
+		insert_package_manifest_inputs(
+			&mut inputs,
+			&mut visited_dirs,
+			root,
+			*package_type,
+			package_path,
+		);
 	}
 
 	insert_release_record_inputs(&mut inputs, root);
 
 	let frame = monochange_analysis::ChangeFrame::detect(root)
 		.map_or_else(|_| "unknown".to_string(), |frame| frame.revision_range());
+	let sorted_inputs: Vec<PathBuf> = inputs.into_iter().collect();
+	let loaded_inputs: Vec<(String, Vec<u8>)> = sorted_inputs
+		.par_iter()
+		.map(|path| {
+			let relative = fast_root_relative(root, path)
+				.to_string_lossy()
+				.replace('\\', "/");
+			let contents = fs::read(path).map_err(|error| {
+				MonochangeError::Io(format!(
+					"failed to read prepared release input {}: {error}",
+					path.display()
+				))
+			})?;
+			Ok((relative, contents))
+		})
+		.collect::<MonochangeResult<Vec<_>>>()?;
+
 	let mut hash = FNV_OFFSET_BASIS;
 	hash = update_input_fingerprint_hash(hash, INPUT_FINGERPRINT_DOMAIN);
 	hash = update_input_fingerprint_hash(hash, b"\0");
@@ -506,21 +568,12 @@ fn prepared_release_input_fingerprint(
 	hash = update_input_fingerprint_hash(hash, frame.as_bytes());
 	hash = update_input_fingerprint_hash(hash, b"\0");
 
-	for path in &inputs {
-		let relative = root_relative(root, path)
-			.to_string_lossy()
-			.replace('\\', "/");
-		let contents = fs::read(path).map_err(|error| {
-			MonochangeError::Io(format!(
-				"failed to read prepared release input {}: {error}",
-				path.display()
-			))
-		})?;
+	for (relative, contents) in &loaded_inputs {
 		hash = update_input_fingerprint_hash(hash, relative.as_bytes());
 		hash = update_input_fingerprint_hash(hash, b"\0");
 		hash = update_input_fingerprint_hash(hash, contents.len().to_string().as_bytes());
 		hash = update_input_fingerprint_hash(hash, b"\0");
-		hash = update_input_fingerprint_hash(hash, &contents);
+		hash = update_input_fingerprint_hash(hash, contents);
 		hash = update_input_fingerprint_hash(hash, b"\0");
 	}
 
@@ -546,11 +599,13 @@ fn insert_changeset_inputs(inputs: &mut BTreeSet<PathBuf>, root: &Path) {
 
 fn insert_package_manifest_inputs(
 	inputs: &mut BTreeSet<PathBuf>,
+	visited_dirs: &mut HashSet<(&'static str, PathBuf)>,
 	root: &Path,
-	package: &PackageDefinition,
+	package_type: PackageType,
+	package_path: &Path,
 ) {
-	let package_root = root.join(&package.path);
-	let manifest_names = package_manifest_names(package.package_type);
+	let package_root = root.join(package_path);
+	let manifest_names = package_manifest_names(package_type);
 
 	// Package manifests and every ancestor manifest up to the repository root:
 	// workspace manifests carry inherited versions and dependency constraints
@@ -559,6 +614,10 @@ fn insert_package_manifest_inputs(
 
 	while let Some(current) = directory {
 		if !current.starts_with(root) {
+			break;
+		}
+
+		if !visited_dirs.insert((package_type.as_str(), current.to_path_buf())) {
 			break;
 		}
 
@@ -639,7 +698,7 @@ async fn git_status_snapshot(
 		)));
 	}
 
-	let excluded = excluded_path.map(|path| root_relative(root, path));
+	let excluded = excluded_path.map(|path| fast_root_relative(root, path));
 	let stdout = String::from_utf8_lossy(&output.stdout);
 	let mut lines = stdout
 		.lines()
@@ -685,7 +744,7 @@ async fn tracked_path_snapshots(
 		let absolute_path = resolve_config_path(root, path);
 
 		if absolute_path.exists() {
-			let relative_path = root_relative(root, &absolute_path);
+			let relative_path = fast_root_relative(root, &absolute_path);
 			let relative = relative_path.to_string_lossy().into_owned();
 			file_paths.push(relative);
 			file_snapshot_indices.push(snapshots.len());
@@ -719,6 +778,14 @@ async fn hash_files_at_paths(root: &Path, paths: &[String]) -> MonochangeResult<
 		return Ok(Vec::new());
 	}
 
+	if can_hash_git_blobs_directly(root) {
+		let root = root.to_path_buf();
+		let paths = paths.to_vec();
+		return tokio::task::spawn_blocking(move || hash_files_git_blob_parallel(&root, &paths))
+			.await
+			.map_err(|error| MonochangeError::Io(format!("failed to hash files: {error}")))?;
+	}
+
 	let mut args = Vec::with_capacity(paths.len() + 2);
 	args.push("hash-object");
 	args.push("--");
@@ -736,6 +803,53 @@ async fn hash_files_at_paths(root: &Path, paths: &[String]) -> MonochangeResult<
 	}
 
 	parse_hash_object_output(&output.stdout, paths.len())
+}
+
+fn can_hash_git_blobs_directly(root: &Path) -> bool {
+	if root.join(".gitattributes").exists() {
+		return false;
+	}
+	let git_info_attrs = root.join(".git/info/attributes");
+	if git_info_attrs.is_file()
+		&& fs::read_to_string(&git_info_attrs).is_ok_and(|content| {
+			content.lines().any(|line| {
+				let trimmed = line.trim();
+				!trimmed.is_empty() && !trimmed.starts_with('#')
+			})
+		}) {
+		return false;
+	}
+	true
+}
+
+fn hash_files_git_blob_parallel(root: &Path, paths: &[String]) -> MonochangeResult<Vec<String>> {
+	use rayon::prelude::*;
+
+	paths
+		.par_iter()
+		.map(|relative| {
+			let full_path = root.join(relative);
+			let bytes = fs::read(&full_path).map_err(|error| {
+				MonochangeError::Io(format!("failed to hash files ({relative}): {error}"))
+			})?;
+			Ok(git_blob_sha1_hex(&bytes))
+		})
+		.collect()
+}
+
+fn git_blob_sha1_hex(bytes: &[u8]) -> String {
+	use std::fmt::Write as _;
+
+	let mut ctx = ring::digest::Context::new(&ring::digest::SHA1_FOR_LEGACY_USE_ONLY);
+	let header = format!("blob {}\0", bytes.len());
+	ctx.update(header.as_bytes());
+	ctx.update(bytes);
+	let digest = ctx.finish();
+	let mut hex = String::with_capacity(40);
+	for byte in digest.as_ref() {
+		let _ = write!(hex, "{byte:02x}");
+	}
+	hex
 }
 
 fn parse_hash_object_output(stdout: &[u8], expected_count: usize) -> MonochangeResult<Vec<String>> {
@@ -766,19 +880,22 @@ pub(crate) async fn ensure_monochange_artifact_ignored(
 		return Ok(());
 	}
 
-	let output = git_command_output(root, &["rev-parse", "--git-path", "info/exclude"])
-		.await
-		.map_err(|error| {
-			MonochangeError::Io(format!("failed to resolve git exclude path: {error}"))
-		})?;
+	let git_dir = root.join(".git");
+	let exclude_path = if git_dir.is_dir() {
+		git_dir.join("info/exclude")
+	} else {
+		let output = git_command_output(root, &["rev-parse", "--git-path", "info/exclude"])
+			.await
+			.map_err(|error| {
+				MonochangeError::Io(format!("failed to resolve git exclude path: {error}"))
+			})?;
 
-	if !output.status.success() {
-		// Non-git workspaces can still use the artifact; the ignore rule is only
-		// needed to keep git status clean when a repository exists.
-		return Ok(());
-	}
+		if !output.status.success() {
+			// Non-git workspaces can still use the artifact; the ignore rule is only
+			// needed to keep git status clean when a repository exists.
+			return Ok(());
+		}
 
-	let exclude_path = {
 		let raw_path = PathBuf::from(String::from_utf8_lossy(&output.stdout).trim());
 		if raw_path.is_absolute() {
 			raw_path

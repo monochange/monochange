@@ -50,10 +50,30 @@ fn git_executable_name() -> &'static str {
 	"git"
 }
 
+/// Return the resolved path to the `git` executable (cached once per process)
+/// so repeated `Command::new` calls avoid linear `PATH` scans on every spawn.
+#[must_use]
+pub fn git_binary() -> &'static Path {
+	static GIT_BIN: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+	GIT_BIN
+		.get_or_init(|| {
+			if let Some(path_var) = stable_process_path() {
+				for entry in std::env::split_paths(path_var) {
+					let candidate = entry.join(git_executable_name());
+					if candidate.is_file() {
+						return candidate;
+					}
+				}
+			}
+			PathBuf::from(git_executable_name())
+		})
+		.as_path()
+}
+
 /// Build a `git` command scoped to `root` with conflicting git env removed.
 #[must_use]
 pub fn git_command(root: &Path) -> Command {
-	let mut command = Command::new("git");
+	let mut command = Command::new(git_binary());
 	command.current_dir(root);
 
 	if let Some(path) = stable_process_path() {
@@ -198,6 +218,10 @@ pub async fn git_current_branch(root: &Path) -> MonochangeResult<String> {
 /// Return the full HEAD commit SHA for the repository at `root`.
 #[must_use = "the HEAD commit result must be checked"]
 pub async fn git_head_commit(root: &Path) -> MonochangeResult<String> {
+	if let Some(sha) = read_head_commit_fast(root) {
+		return Ok(sha);
+	}
+
 	let output = git_command_output(root, &["rev-parse", "HEAD"])
 		.await
 		.map_err(|error| MonochangeError::Io(format!("failed to read HEAD commit: {error}")))?;
@@ -210,6 +234,45 @@ pub async fn git_head_commit(root: &Path) -> MonochangeResult<String> {
 	}
 
 	Ok(git_stdout_trimmed(&output))
+}
+
+fn read_head_commit_fast(root: &Path) -> Option<String> {
+	let git_dir = root.join(".git");
+	if !git_dir.is_dir() {
+		return None;
+	}
+	let head = std::fs::read_to_string(git_dir.join("HEAD")).ok()?;
+	let trimmed = head.trim();
+	if let Some(ref_path) = trimmed.strip_prefix("ref: ") {
+		let ref_name = ref_path.trim();
+		let ref_file = git_dir.join(ref_name);
+		if let Ok(contents) = std::fs::read_to_string(ref_file) {
+			let sha = contents.trim();
+			if is_hex_commit_sha(sha) {
+				return Some(sha.to_string());
+			}
+		}
+		if let Ok(packed) = std::fs::read_to_string(git_dir.join("packed-refs")) {
+			for line in packed.lines() {
+				if line.starts_with('#') || line.starts_with('^') {
+					continue;
+				}
+				if let Some((sha, name)) = line.split_once(' ')
+					&& name.trim() == ref_name
+					&& is_hex_commit_sha(sha)
+				{
+					return Some(sha.to_string());
+				}
+			}
+		}
+		return None;
+	}
+
+	is_hex_commit_sha(trimmed).then(|| trimmed.to_string())
+}
+
+fn is_hex_commit_sha(value: &str) -> bool {
+	(value.len() == 40 || value.len() == 64) && value.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
 #[tracing::instrument(skip_all, fields(args = ?args))]

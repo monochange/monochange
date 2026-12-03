@@ -12,7 +12,6 @@ use std::time::Instant;
 use chrono::Utc;
 #[cfg(feature = "cargo")]
 use monochange_cargo::CargoAdapter;
-use monochange_cargo::discover_cargo_packages;
 use monochange_config::apply_version_groups;
 use monochange_config::build_changeset_load_context;
 use monochange_config::load_change_signals;
@@ -1065,35 +1064,44 @@ fn incomplete_cargo_lockfile_warnings(
 		return Vec::new();
 	}
 
-	let cargo_packages = packages
+	let mut packages_by_lockfile: BTreeMap<PathBuf, Vec<&PackageRecord>> = BTreeMap::new();
+	let mut released_lockfiles: BTreeSet<PathBuf> = BTreeSet::new();
+
+	for package in packages
 		.iter()
 		.filter(|package| package.ecosystem == Ecosystem::Cargo)
-		.collect::<Vec<_>>();
+	{
+		let is_released = released_versions.contains_key(&package.id);
+		for lockfile in monochange_cargo::discover_lockfiles(package) {
+			if is_released {
+				released_lockfiles.insert(lockfile.clone());
+			}
+			packages_by_lockfile
+				.entry(lockfile)
+				.or_default()
+				.push(package);
+		}
+	}
+
 	let mut warned_lockfiles = BTreeSet::new();
 	let mut warnings = Vec::new();
 
-	for package in released_packages {
-		for lockfile in monochange_cargo::discover_lockfiles(package) {
-			let shared_packages = cargo_packages
-				.iter()
-				.copied()
-				.filter(|candidate| {
-					monochange_cargo::discover_lockfiles(candidate).contains(&lockfile)
-				})
-				.collect::<Vec<_>>();
+	for lockfile in released_lockfiles {
+		let shared_packages = packages_by_lockfile
+			.get(&lockfile)
+			.map_or(&[][..], Vec::as_slice);
 
-			if !monochange_cargo::lockfile_requires_command_refresh(&lockfile, &shared_packages) {
-				continue;
-			}
+		if !monochange_cargo::lockfile_requires_command_refresh(&lockfile, shared_packages) {
+			continue;
+		}
 
-			let relative_lockfile = root_relative(root, &lockfile);
+		let relative_lockfile = root_relative(root, &lockfile);
 
-			if warned_lockfiles.insert(relative_lockfile.clone()) {
-				warnings.push(format!(
-					"`{}` still looks incomplete after monochange rewrote it directly; run `cargo generate-lockfile`, `cargo check`, or configure `[ecosystems.cargo].lockfile_commands` if you want cargo to refresh it automatically",
-					relative_lockfile.display(),
-				));
-			}
+		if warned_lockfiles.insert(relative_lockfile.clone()) {
+			warnings.push(format!(
+				"`{}` still looks incomplete after monochange rewrote it directly; run `cargo generate-lockfile`, `cargo check`, or configure `[ecosystems.cargo].lockfile_commands` if you want cargo to refresh it automatically",
+				relative_lockfile.display(),
+			));
 		}
 	}
 
@@ -1149,20 +1157,36 @@ fn dedup_lockfile_command_executions(
 
 #[must_use = "the validation result must be checked"]
 #[cfg(feature = "cargo")]
-pub(crate) fn validate_cargo_workspace_version_groups(root: &Path) -> MonochangeResult<()> {
-	let configuration = load_workspace_configuration(root)?;
-
+pub(crate) fn validate_cargo_workspace_version_groups_with_config(
+	root: &Path,
+	configuration: &monochange_core::WorkspaceConfiguration,
+) -> MonochangeResult<()> {
 	if configuration.packages.is_empty() {
 		return Ok(());
 	}
 
-	let mut packages = discover_cargo_packages(root)?.packages;
+	let cargo_paths: Vec<PathBuf> = configuration
+		.packages
+		.iter()
+		.filter(|package| package.package_type == PackageType::Cargo)
+		.map(|package| root.join(&package.path))
+		.collect();
 
-	if packages.is_empty() {
+	if cargo_paths.len() < 2 {
 		return Ok(());
 	}
 
-	apply_version_groups(&mut packages, &configuration)?;
+	let mut packages: Vec<PackageRecord> =
+		monochange_cargo::load_configured_cargo_packages(root, &cargo_paths)?
+			.into_iter()
+			.flatten()
+			.collect();
+
+	if packages.len() < 2 {
+		return Ok(());
+	}
+
+	apply_version_groups(&mut packages, configuration)?;
 
 	monochange_cargo::validate_workspace_version_groups(&packages)
 }
@@ -1184,7 +1208,8 @@ pub(crate) fn discover_workspace_with_configuration(
 	root: &Path,
 	configuration: &monochange_core::WorkspaceConfiguration,
 ) -> MonochangeResult<DiscoveryReport> {
-	let discovery = build_ecosystem_registry().discover_all(root)?;
+	let discovery =
+		build_ecosystem_registry().discover_all_for_configuration(root, configuration)?;
 	let mut warnings = discovery.warnings;
 	let mut packages = monochange_core::filter_discovered_packages_by_ecosystem_settings(
 		root,
@@ -1237,29 +1262,41 @@ pub(crate) fn discover_release_workspace(
 		return discover_workspace(root);
 	}
 
-	use rayon::prelude::*;
-
 	let registry = build_ecosystem_registry();
-	let mut packages = configuration
-		.packages
-		.par_iter()
-		.map(|package_definition| {
-			let path = root.join(&package_definition.path);
-			if package_definition.package_type == PackageType::GitHubActions {
-				return load_configured_github_actions_package(root, &path, package_definition);
-			}
+	let mut packages = Vec::with_capacity(configuration.packages.len());
+	let mut by_ecosystem: BTreeMap<Ecosystem, Vec<(&monochange_core::PackageDefinition, PathBuf)>> =
+		BTreeMap::new();
 
-			registry
-				.load_configured(root, &path, package_definition.package_type.into())?
-				.ok_or_else(|| {
-					MonochangeError::Discovery(format!(
-						"configured package `{}` at {} could not be discovered",
-						package_definition.id,
-						package_definition.path.display()
-					))
-				})
-		})
-		.collect::<MonochangeResult<Vec<_>>>()?;
+	for package_definition in &configuration.packages {
+		let path = root.join(&package_definition.path);
+		if package_definition.package_type == PackageType::GitHubActions {
+			packages.push(load_configured_github_actions_package(
+				root,
+				&path,
+				package_definition,
+			)?);
+			continue;
+		}
+		by_ecosystem
+			.entry(package_definition.package_type.into())
+			.or_default()
+			.push((package_definition, path));
+	}
+
+	for (ecosystem, entries) in by_ecosystem {
+		let paths: Vec<PathBuf> = entries.iter().map(|(_, path)| path.clone()).collect();
+		let loaded = registry.load_configured_batch(root, &paths, ecosystem)?;
+		for ((package_definition, _), record) in entries.into_iter().zip(loaded) {
+			let record = record.ok_or_else(|| {
+				MonochangeError::Discovery(format!(
+					"configured package `{}` at {} could not be discovered",
+					package_definition.id,
+					package_definition.path.display()
+				))
+			})?;
+			packages.push(record);
+		}
+	}
 
 	normalize_package_ids(root, &mut packages);
 	packages.sort_by(|left, right| left.id.cmp(&right.id));
@@ -1974,9 +2011,11 @@ pub async fn prepare_release(root: &Path, dry_run: bool) -> MonochangeResult<Pre
 	// Building unified diffs for large lockfiles can dominate wall time, so skip
 	// that work here unless a caller explicitly asks for the richer execution
 	// report via `prepare_release_execution`.
-	prepare_release_execution_with_file_diffs(root, dry_run, false, false)
-		.await
-		.map(|execution| execution.prepared_release)
+	Box::pin(prepare_release_execution_with_file_diffs(
+		root, dry_run, false, false,
+	))
+	.await
+	.map(|execution| execution.prepared_release)
 }
 
 pub(crate) async fn prepare_release_execution_with_file_diffs(
@@ -2104,6 +2143,21 @@ pub(crate) async fn prepare_release_execution_with_configuration(
 		});
 	}
 
+	let normalized_root = monochange_core::normalize_path(root);
+	let fast_relative = |path: &Path| {
+		path.strip_prefix(root)
+			.or_else(|_| path.strip_prefix(&normalized_root))
+			.map_or_else(|_| root_relative(root, path), Path::to_path_buf)
+	};
+	let changeset_relative_paths = changeset_paths
+		.iter()
+		.map(|path| fast_relative(path))
+		.collect::<Vec<_>>();
+	let mut bg_git_contexts = Some(spawn_changeset_contexts_load(
+		root,
+		changeset_relative_paths.clone(),
+	));
+
 	// Build the shared changeset lookup context once.
 	//
 	// This command is extremely sensitive to repeated per-file setup work because
@@ -2141,11 +2195,25 @@ pub(crate) async fn prepare_release_execution_with_configuration(
 		.iter()
 		.flat_map(|changeset| changeset.signals.clone())
 		.collect::<Vec<_>>();
-	let prepared_changesets =
-		measure_prepare_phase(&mut phase_timings, "build prepared changesets", || {
-			Ok(build_prepared_changesets(root, loaded_changesets))
-		})?;
-	let mut changesets = Some(prepared_changesets);
+	let mut deferred_loaded_changesets = Some(loaded_changesets);
+	let mut changesets: Option<Vec<PreparedChangeset>> = if configuration.source.is_some() {
+		let loaded = deferred_loaded_changesets.take().unwrap_or_default();
+		let git_contexts = bg_git_contexts
+			.take()
+			.and_then(|handle| handle.join().ok())
+			.unwrap_or_default();
+		let prepared =
+			measure_prepare_phase(&mut phase_timings, "build prepared changesets", || {
+				Ok(build_prepared_changesets_with_contexts(
+					loaded,
+					changeset_relative_paths.clone(),
+					git_contexts,
+				))
+			})?;
+		Some(prepared)
+	} else {
+		None
+	};
 	let background_changeset_context =
 		configuration
 			.source
@@ -2300,64 +2368,84 @@ pub(crate) async fn prepare_release_execution_with_configuration(
 	if configuration.prerelease.enabled && !configuration.prerelease.publish_packages {
 		package_publications.clear();
 	}
-	let changesets = if let Some(handle) = background_changeset_context {
-		join_source_changeset_context_task(&mut phase_timings, handle).await?
-	} else {
-		changesets
+	if let Some(handle) = background_changeset_context {
+		changesets = Some(join_source_changeset_context_task(&mut phase_timings, handle).await?);
+	}
+
+	let needs_changelogs = (!configuration.prerelease.enabled
+		|| configuration.prerelease.release_notes)
+		&& (!changelog_targets.0.is_empty()
+			|| !changelog_targets.1.is_empty()
+			|| !configuration.changelog.outputs.is_empty());
+
+	if needs_changelogs && changesets.is_none() {
+		let loaded = deferred_loaded_changesets.take().unwrap_or_default();
+		let git_contexts = bg_git_contexts
 			.take()
-			.unwrap_or_else(|| panic!("changesets should be available after local planning"))
-	};
+			.and_then(|handle| handle.join().ok())
+			.unwrap_or_default();
+		changesets = Some(measure_prepare_phase(
+			&mut phase_timings,
+			"build prepared changesets",
+			|| {
+				Ok(build_prepared_changesets_with_contexts(
+					loaded,
+					changeset_relative_paths.clone(),
+					git_contexts,
+				))
+			},
+		)?);
+	}
 
-	let changelog_release_targets = release_targets
-		.iter()
-		.map(|target| {
-			monochange_changelog::ReleaseTarget {
-				id: target.id.clone(),
-				kind: target.kind,
-				version: target.version.clone(),
-				tag: target.tag,
-				release: target.release,
-				version_format: target.version_format.clone(),
-				tag_name: target.tag_name.clone(),
-				members: target.members.clone(),
-				rendered_title: target.rendered_title.clone(),
-				rendered_changelog_title: target.rendered_changelog_title.clone(),
-			}
-		})
-		.collect::<Vec<_>>();
-	// Prerelease mode reports only the changes added since the previous
-	// prerelease. `keep_changesets` leaves earlier changeset files in place, so
-	// the delta is what the hosted release notes should describe.
-	let release_note_signals = if configuration.prerelease.enabled {
-		prerelease_release_note_signals(
-			root,
-			change_signals.clone(),
-			previous_prerelease_state.as_ref(),
-			&configuration.prerelease,
-		)
-	} else {
-		change_signals.clone()
-	};
-
-	let changelog_updates =
-		if configuration.prerelease.enabled && !configuration.prerelease.release_notes {
-			Vec::new()
+	let changelog_updates = if needs_changelogs {
+		let changelog_release_targets = release_targets
+			.iter()
+			.map(|target| {
+				monochange_changelog::ReleaseTarget {
+					id: target.id.clone(),
+					kind: target.kind,
+					version: target.version.clone(),
+					tag: target.tag,
+					release: target.release,
+					version_format: target.version_format.clone(),
+					tag_name: target.tag_name.clone(),
+					members: target.members.clone(),
+					rendered_title: target.rendered_title.clone(),
+					rendered_changelog_title: target.rendered_changelog_title.clone(),
+				}
+			})
+			.collect::<Vec<_>>();
+		// Prerelease mode reports only the changes added since the previous
+		// prerelease. `keep_changesets` leaves earlier changeset files in place, so
+		// the delta is what the hosted release notes should describe.
+		let release_note_signals = if configuration.prerelease.enabled {
+			prerelease_release_note_signals(
+				root,
+				change_signals.clone(),
+				previous_prerelease_state.as_ref(),
+				&configuration.prerelease,
+			)
 		} else {
-			measure_prepare_phase(&mut phase_timings, "build changelog updates", || {
-				build_changelog_updates(
-					ChangelogBuildContext::builder()
-						.root(root)
-						.configuration(configuration)
-						.packages(&discovery.packages)
-						.plan(&plan)
-						.change_signals(&release_note_signals)
-						.changesets(&changesets)
-						.changelog_targets(&changelog_targets)
-						.release_targets(&changelog_release_targets)
-						.build(),
-				)
-			})?
+			change_signals.clone()
 		};
+		let changesets_ref = changesets.as_deref().unwrap_or(&[]);
+		measure_prepare_phase(&mut phase_timings, "build changelog updates", || {
+			build_changelog_updates(
+				ChangelogBuildContext::builder()
+					.root(root)
+					.configuration(configuration)
+					.packages(&discovery.packages)
+					.plan(&plan)
+					.change_signals(&release_note_signals)
+					.changesets(changesets_ref)
+					.changelog_targets(&changelog_targets)
+					.release_targets(&changelog_release_targets)
+					.build(),
+			)
+		})?
+	} else {
+		Vec::new()
+	};
 	// Prerelease mode publishes hosted release notes without rewriting changelog
 	// files unless `changelog = true`, so the rendered artifacts and the files
 	// written to disk are tracked separately.
@@ -2431,7 +2519,7 @@ pub(crate) async fn prepare_release_execution_with_configuration(
 
 	let mut changed_files = file_updates
 		.iter()
-		.map(|update| root_relative(root, &update.path))
+		.map(|update| fast_relative(&update.path))
 		.collect::<Vec<_>>();
 	// Counter files are stamped on disk so the release commit carries the new
 	// values and the release diff shows `build: 3 -> 4`.
@@ -2455,7 +2543,7 @@ pub(crate) async fn prepare_release_execution_with_configuration(
 				owner_kind: update.owner_kind,
 				output: update.output.clone(),
 				stream: update.stream.clone(),
-				path: root_relative(root, &update.file.path),
+				path: fast_relative(&update.file.path),
 				format: update.format,
 				notes: update.notes.clone(),
 				rendered: update.rendered.clone(),
@@ -2466,7 +2554,7 @@ pub(crate) async fn prepare_release_execution_with_configuration(
 	// prerelease that only publishes notes does not claim to have changed them.
 	let updated_changelogs = changelog_file_updates
 		.iter()
-		.map(|update| root_relative(root, &update.path))
+		.map(|update| fast_relative(&update.path))
 		.collect::<Vec<_>>();
 	// Diff rendering is far more expensive than preparing the release itself on
 	// large workspaces because unified diffs need to read and compare every
@@ -2486,20 +2574,40 @@ pub(crate) async fn prepare_release_execution_with_configuration(
 
 	if !dry_run {
 		measure_prepare_phase(&mut phase_timings, "apply release changes", || {
-			// When lockfile commands ran, materialize_lockfile_command_updates
-			// already applied base_updates in-place. Only apply when we
-			// skipped that path (no lockfile commands).
-			if lockfile_commands.is_empty() {
-				apply_file_updates(&file_updates)?;
-			}
-			if !(configuration.prerelease.enabled && configuration.prerelease.keep_changesets) {
-				for path in changeset_paths
-					.iter()
-					.chain(stale_released_changeset_paths.iter())
-				{
-					delete_changeset_file(path)?;
-					deleted_changesets.push(root_relative(root, path));
-				}
+			use rayon::prelude::*;
+
+			let should_apply_files = lockfile_commands.is_empty();
+			let should_delete_changesets =
+				!(configuration.prerelease.enabled && configuration.prerelease.keep_changesets);
+
+			let (apply_res, delete_res) = rayon::join(
+				|| {
+					if should_apply_files {
+						apply_file_updates(&file_updates)
+					} else {
+						Ok(())
+					}
+				},
+				|| {
+					if should_delete_changesets {
+						changeset_paths
+							.par_iter()
+							.chain(stale_released_changeset_paths.par_iter())
+							.try_for_each(|path| delete_changeset_file(path))
+					} else {
+						Ok(())
+					}
+				},
+			);
+			apply_res?;
+			delete_res?;
+			if should_delete_changesets {
+				deleted_changesets.extend(changeset_relative_paths.iter().cloned());
+				deleted_changesets.extend(
+					stale_released_changeset_paths
+						.iter()
+						.map(|path| root_relative(root, path)),
+				);
 			}
 			if !configuration.prerelease.enabled && previous_prerelease_state.is_some() {
 				let path = prerelease_state_path(root);
@@ -2516,6 +2624,23 @@ pub(crate) async fn prepare_release_execution_with_configuration(
 			Ok(())
 		})?;
 	}
+
+	let changesets = if let Some(changesets) = changesets {
+		changesets
+	} else {
+		let loaded = deferred_loaded_changesets.take().unwrap_or_default();
+		let git_contexts = bg_git_contexts
+			.take()
+			.and_then(|handle| handle.join().ok())
+			.unwrap_or_default();
+		measure_prepare_phase(&mut phase_timings, "build prepared changesets", || {
+			Ok(build_prepared_changesets_with_contexts(
+				loaded,
+				changeset_relative_paths,
+				git_contexts,
+			))
+		})?
+	};
 
 	tracing::info!(
 		changed_files = changed_files.len(),
@@ -2641,15 +2766,34 @@ async fn resolve_release_values_for_prepare(
 		return Ok(ResolvedReleaseValues::default());
 	}
 
-	let timestamp = release_timestamp_from_datetime(resolve_release_datetime());
-	let (previous_inputs, previous_version) = previous_release_versioning(root).await;
-
 	// Re-preparing a release that already has a record must not advance
 	// counters again. The record path is a deterministic function of the
-	// release targets, so this is a direct lookup.
+	// release targets, so this is a direct lookup before touching git history.
 	if let Some(frozen) = existing_release_values(root, plan)? {
 		return Ok(frozen);
 	}
+
+	let needs_versioning = configuration.packages.iter().any(|package| {
+		released.contains_key(&package.id)
+			&& (!package.values.is_empty()
+				|| package.display_version.is_some()
+				|| package
+					.versioned_files
+					.iter()
+					.any(|file| file.value_template.is_some()))
+	}) || configuration.groups.iter().any(|group| {
+		group
+			.versioned_files
+			.iter()
+			.any(|file| file.value_template.is_some())
+	});
+
+	if !needs_versioning {
+		return Ok(ResolvedReleaseValues::default());
+	}
+
+	let timestamp = release_timestamp_from_datetime(resolve_release_datetime());
+	let (previous_inputs, previous_version) = previous_release_versioning(root).await;
 
 	let context = ResolveContext {
 		root,

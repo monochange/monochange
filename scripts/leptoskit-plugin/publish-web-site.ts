@@ -144,8 +144,10 @@ const SPLIT_LOADER = /^__wasm_split\..+\.js$/u;
 const CHUNK_STEM = /^(?:chunk_\d+|split___[a-z0-9_]+_\d+)$/u;
 /** Chunk wasm files, referenced or stale. */
 const CHUNK_FILE = /^(?:chunk_\d+|split___[a-z0-9_]+_\d+)\.wasm$/u;
-// The compressible set upstream's compress.rs precompresses.
-const COMPRESSIBLE = /\.(?:wasm|js|mjs|css|html|svg|json|map|txt|xml|webmanifest)$/u;
+// The compressible set upstream's compress.rs precompresses plus uncompressed .ico icons.
+const COMPRESSIBLE = /\.(?:wasm|js|mjs|css|html|svg|json|map|txt|xml|webmanifest|ico)$/u;
+// UTF-8 text formats benefit from Brotli's built-in text dictionary mode.
+const TEXT_COMPRESSIBLE = /\.(?:js|mjs|css|html|svg|json|map|txt|xml|webmanifest)$/u;
 // Upstream's twin names: `<file>.gz` and `<file>.br` beside the source.
 const PRECOMPRESSED = /\.(?:gz|br)$/u;
 
@@ -568,6 +570,10 @@ export function precompressTree(root: string): { gzip: number; brotli: number } 
 					params: {
 						[zlibConstants.BROTLI_PARAM_QUALITY]: 11,
 						[zlibConstants.BROTLI_PARAM_LGWIN]: 24,
+						[zlibConstants.BROTLI_PARAM_SIZE_HINT]: raw.byteLength,
+						[zlibConstants.BROTLI_PARAM_MODE]: TEXT_COMPRESSIBLE.test(path)
+							? zlibConstants.BROTLI_MODE_TEXT
+							: zlibConstants.BROTLI_MODE_GENERIC,
 					},
 				}),
 			);
@@ -768,6 +774,10 @@ function stageGeneration(webRoot: string, staging: string): StagedGeneration {
 			join(webRoot, FRONTENDS[0].outDir, ".font-subsets", `${font}.woff2`),
 			join(fonts, `${font}.woff2`),
 		);
+		const extSource = join(webRoot, FRONTENDS[0].outDir, ".font-subsets", `${font}-ext.woff2`);
+		if (existsSync(extSource)) {
+			cpSync(extSource, join(fonts, `${font}-ext.woff2`));
+		}
 	}
 
 	const compressed = precompressTree(staging);

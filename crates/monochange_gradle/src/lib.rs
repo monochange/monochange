@@ -49,6 +49,7 @@ use monochange_core::MonochangeError;
 use monochange_core::MonochangeResult;
 use monochange_core::PackageRecord;
 use monochange_core::PublishState;
+use monochange_core::WorkspaceDiscoveryScan;
 use monochange_core::normalize_path;
 use regex::Regex;
 use semver::Version;
@@ -78,6 +79,21 @@ impl EcosystemAdapter for GradleAdapter {
 
 	fn discover(&self, root: &Path) -> MonochangeResult<AdapterDiscovery> {
 		discover_gradle_projects(root)
+	}
+
+	fn uses_workspace_scan(&self) -> bool {
+		true
+	}
+
+	fn discover_with_scan(
+		&self,
+		root: &Path,
+		scan: &WorkspaceDiscoveryScan,
+	) -> MonochangeResult<AdapterDiscovery> {
+		Ok(discover_gradle_projects_from_manifests(
+			root,
+			&scan.gradle_manifests,
+		))
 	}
 
 	fn load_configured(
@@ -122,11 +138,16 @@ pub fn supported_versioned_file_kind(path: &Path) -> Option<GradleVersionedFileK
 
 #[tracing::instrument(skip_all)]
 pub fn discover_gradle_projects(root: &Path) -> MonochangeResult<AdapterDiscovery> {
+	let manifests = find_all_gradle_properties_files(root);
+	Ok(discover_gradle_projects_from_manifests(root, &manifests))
+}
+
+fn discover_gradle_projects_from_manifests(root: &Path, manifests: &[PathBuf]) -> AdapterDiscovery {
 	let mut packages = Vec::new();
 	let mut warnings = Vec::new();
 
-	for properties_path in find_all_gradle_properties_files(root) {
-		match parse_gradle_properties(&properties_path, root) {
+	for properties_path in manifests {
+		match parse_gradle_properties(properties_path, root) {
 			Ok(Some(package)) => packages.push(package),
 			Ok(None) => {}
 			Err(error) => {
@@ -140,7 +161,7 @@ pub fn discover_gradle_projects(root: &Path) -> MonochangeResult<AdapterDiscover
 
 	tracing::debug!(packages = packages.len(), "discovered gradle projects");
 
-	Ok(AdapterDiscovery { packages, warnings })
+	AdapterDiscovery { packages, warnings }
 }
 
 /// Load the package record for a configured Gradle project directory.

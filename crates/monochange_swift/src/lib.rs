@@ -44,6 +44,7 @@ use monochange_core::MonochangeError;
 use monochange_core::MonochangeResult;
 use monochange_core::PackageRecord;
 use monochange_core::PublishState;
+use monochange_core::WorkspaceDiscoveryScan;
 use monochange_core::normalize_path;
 use regex::Regex;
 use walkdir::DirEntry;
@@ -65,6 +66,21 @@ impl EcosystemAdapter for SwiftAdapter {
 
 	fn discover(&self, root: &Path) -> MonochangeResult<AdapterDiscovery> {
 		discover_swift_packages(root)
+	}
+
+	fn uses_workspace_scan(&self) -> bool {
+		true
+	}
+
+	fn discover_with_scan(
+		&self,
+		root: &Path,
+		scan: &WorkspaceDiscoveryScan,
+	) -> MonochangeResult<AdapterDiscovery> {
+		Ok(discover_swift_packages_from_manifests(
+			root,
+			&scan.swift_manifests,
+		))
 	}
 
 	fn load_configured(
@@ -109,11 +125,16 @@ pub fn supported_versioned_file_kind(path: &Path) -> Option<SwiftVersionedFileKi
 
 #[tracing::instrument(skip_all)]
 pub fn discover_swift_packages(root: &Path) -> MonochangeResult<AdapterDiscovery> {
+	let manifests = find_all_package_swift_files(root);
+	Ok(discover_swift_packages_from_manifests(root, &manifests))
+}
+
+fn discover_swift_packages_from_manifests(root: &Path, manifests: &[PathBuf]) -> AdapterDiscovery {
 	let mut packages = Vec::new();
 	let mut warnings = Vec::new();
 
-	for package_swift_path in find_all_package_swift_files(root) {
-		match parse_package_swift(&package_swift_path, root) {
+	for package_swift_path in manifests {
+		match parse_package_swift(package_swift_path, root) {
 			Ok(Some(package)) => packages.push(package),
 			Ok(None) => {}
 			Err(error) => {
@@ -127,7 +148,7 @@ pub fn discover_swift_packages(root: &Path) -> MonochangeResult<AdapterDiscovery
 
 	tracing::debug!(packages = packages.len(), "discovered swift packages");
 
-	Ok(AdapterDiscovery { packages, warnings })
+	AdapterDiscovery { packages, warnings }
 }
 
 /// Load the package record for a configured Swift package directory.

@@ -115,6 +115,12 @@ async fn push_git_tags_with_options(
 
 #[must_use = "the ref resolution result must be checked"]
 pub(crate) async fn resolve_git_commit_ref(root: &Path, from: &str) -> MonochangeResult<String> {
+	if from == "HEAD"
+		&& let Ok(head) = monochange_core::git::git_head_commit(root).await
+	{
+		return Ok(head);
+	}
+
 	run_git_capture(
 		root,
 		&["rev-parse", "--verify", &format!("{from}^{{commit}}")],
@@ -123,76 +129,139 @@ pub(crate) async fn resolve_git_commit_ref(root: &Path, from: &str) -> Monochang
 	.await
 }
 
-#[must_use = "the commit history result must be checked"]
+/// One first-parent commit that introduced or modified at least one durable
+/// `.monochange/releases/<id>/release.json` file relative to its first parent
+/// (or at a root / shallow-clone graft boundary).
+#[derive(Debug)]
+pub(crate) struct ReleaseRecordCommitCandidate {
+	pub(crate) commit: String,
+	pub(crate) files: Vec<String>,
+}
+
+const RELEASE_RECORD_COMMIT_MARKER: &str = "__MONOCHANGE_COMMIT__";
+
+/// Find first-parent commits that contain added/modified release record files
+/// in a single `git log` invocation.
+///
+/// Combining `--first-parent` with `-m` makes Git diff merge commits ONLY
+/// against their first parent (so merging a branch cut before a release never
+/// re-reports an older release record). `--root` includes root commits and
+/// shallow-clone graft boundaries, while `--diff-filter=d` excludes commits
+/// that only delete a record (such as release reverts).
+#[must_use = "the release record candidate list must be checked"]
 #[tracing::instrument(skip_all, fields(commit))]
-pub(crate) async fn first_parent_history(
+pub(crate) async fn find_first_parent_release_record_commits(
 	root: &Path,
 	commit: &str,
-) -> MonochangeResult<FirstParentHistory> {
+) -> MonochangeResult<Vec<ReleaseRecordCommitCandidate>> {
+	find_first_parent_release_record_commits_limited(root, commit, None).await
+}
+
+/// Variant of [`find_first_parent_release_record_commits`] that stops Git after
+/// `max_count` matching commits when `Some(n)` is supplied.
+#[must_use = "the release record candidate list must be checked"]
+#[tracing::instrument(skip_all, fields(commit, max_count))]
+pub(crate) async fn find_first_parent_release_record_commits_limited(
+	root: &Path,
+	commit: &str,
+	max_count: Option<usize>,
+) -> MonochangeResult<Vec<ReleaseRecordCommitCandidate>> {
+	let format_arg = format!("--format={RELEASE_RECORD_COMMIT_MARKER}%H");
+	let max_count_arg = max_count.map(|count| format!("--max-count={count}"));
+	let mut args = vec![
+		"-c",
+		"core.quotepath=false",
+		"log",
+		"--first-parent",
+		"-m",
+		"--root",
+		"--name-only",
+		"--diff-filter=d",
+	];
+	if let Some(limit) = max_count_arg.as_deref() {
+		args.push(limit);
+	}
+	args.push(format_arg.as_str());
+	args.push(commit);
+	args.push("--");
+	args.push(".monochange/releases");
+
 	let output = run_git_capture(
 		root,
-		&["log", "--first-parent", "--format=%H %P", commit],
-		"failed to read first-parent commit ancestry",
+		&args,
+		"failed to read first-parent release record ancestry",
 	)
 	.await?;
 
-	let mut entries = Vec::new();
-	for line in output.lines().filter(|line| !line.is_empty()) {
-		let (commit, parents) = line.split_once(' ').unwrap_or((line, ""));
-		let first_parent = parents
-			.split(' ')
-			.next()
-			.filter(|parent| !parent.is_empty())
-			.map(str::to_string);
-		entries.push(FirstParentEntry {
-			commit: commit.to_string(),
-			first_parent,
-		});
-	}
+	let prefix = ".monochange/releases/";
+	let suffix = "/release.json";
+	let mut candidates = Vec::new();
+	let mut current_commit: Option<String> = None;
+	let mut current_files: Vec<String> = Vec::new();
+	let mut seen_files: std::collections::HashSet<String> = std::collections::HashSet::new();
 
-	Ok(FirstParentHistory::from_entries(entries))
-}
+	for line in output.lines() {
+		if let Some(sha) = line.strip_prefix(RELEASE_RECORD_COMMIT_MARKER) {
+			if let Some(commit_sha) = current_commit.take()
+				&& !current_files.is_empty()
+			{
+				candidates.push(ReleaseRecordCommitCandidate {
+					commit: commit_sha,
+					files: std::mem::take(&mut current_files),
+				});
+			}
+			current_commit = Some(sha.trim().to_string());
+			current_files.clear();
+			seen_files.clear();
+			continue;
+		}
 
-/// One commit in a first-parent walk plus its first parent.
-///
-/// `first_parent` is `None` at a graft boundary: the root commit, or the cut
-/// of a shallow clone, where git reports no parents for the boundary commit.
-#[derive(Debug)]
-pub(crate) struct FirstParentEntry {
-	pub(crate) commit: String,
-	pub(crate) first_parent: Option<String>,
-}
-
-/// First-parent ancestry resolved by one `git log` run.
-///
-/// The walk also remembers which commits it contains, so a commit whose
-/// recorded first parent never appears in the walk is recognized as sitting
-/// at a cut boundary — the parent object is not available to diff against.
-#[derive(Debug)]
-pub(crate) struct FirstParentHistory {
-	entries: Vec<FirstParentEntry>,
-	walk_commits: std::collections::HashSet<String>,
-}
-
-impl FirstParentHistory {
-	fn from_entries(entries: Vec<FirstParentEntry>) -> Self {
-		let walk_commits = entries
-			.iter()
-			.map(|entry| entry.commit.clone())
-			.collect::<std::collections::HashSet<_>>();
-		Self {
-			entries,
-			walk_commits,
+		let trimmed = line.trim();
+		if trimmed.starts_with(prefix)
+			&& trimmed.ends_with(suffix)
+			&& seen_files.insert(trimmed.to_string())
+		{
+			current_files.push(trimmed.to_string());
 		}
 	}
 
-	pub(crate) fn iter(&self) -> impl Iterator<Item = &FirstParentEntry> {
-		self.entries.iter()
+	if let Some(commit_sha) = current_commit
+		&& !current_files.is_empty()
+	{
+		candidates.push(ReleaseRecordCommitCandidate {
+			commit: commit_sha,
+			files: current_files,
+		});
 	}
 
-	fn contains_commit(&self, commit: &str) -> bool {
-		self.walk_commits.contains(commit)
+	Ok(candidates)
+}
+
+/// Count the first-parent commit distance from `ancestor` to `descendant`.
+#[must_use = "the commit distance result must be checked"]
+pub(crate) async fn first_parent_commit_distance(
+	root: &Path,
+	ancestor: &str,
+	descendant: &str,
+) -> MonochangeResult<usize> {
+	if ancestor == descendant {
+		return Ok(0);
 	}
+
+	let range = format!("{ancestor}..{descendant}");
+	let output = run_git_capture(
+		root,
+		&["rev-list", "--first-parent", "--count", &range],
+		"failed to compute first-parent distance to release record commit",
+	)
+	.await?;
+
+	output.trim().parse::<usize>().map_err(|error| {
+		MonochangeError::Discovery(format!(
+			"failed to parse first-parent distance `{}`: {error}",
+			output.trim()
+		))
+	})
 }
 
 pub(crate) async fn read_git_file_at_commit(
@@ -206,53 +275,6 @@ pub(crate) async fn read_git_file_at_commit(
 		&format!("failed to read `{path}` at commit `{commit}`"),
 	)
 	.await
-}
-
-pub(crate) async fn find_release_record_files_at_commit(
-	root: &Path,
-	entry: &FirstParentEntry,
-	history: &FirstParentHistory,
-) -> MonochangeResult<Vec<String>> {
-	let prefix = ".monochange/releases/";
-	let suffix = "/release.json";
-	let filter = |line: &&str| line.starts_with(prefix) && line.ends_with(suffix);
-
-	if let Some(parent) = entry.first_parent.as_deref()
-		&& history.contains_commit(parent)
-	{
-		// Exclude deleted paths: a commit that removes a release record (for
-		// example when reverting a release preparation) must not make the
-		// discovery walk treat the deleted record as present at that commit.
-		//
-		// Diff against the first parent only. `-m` diffs a merge commit
-		// against every parent, so a branch that was cut before a release
-		// re-reports that release's record relative to its older second
-		// parent, and every post-release merge of such a branch looks like a
-		// new release commit.
-		let args = [
-			"diff-tree",
-			"--no-commit-id",
-			"--name-only",
-			"-r",
-			"--diff-filter=d",
-			parent,
-			&entry.commit,
-		];
-		let output = run_git_capture(root, &args, "failed to list files at commit").await?;
-		Ok(output
-			.lines()
-			.filter(filter)
-			.map(str::to_string)
-			.collect::<std::collections::HashSet<_>>()
-			.into_iter()
-			.collect())
-	} else {
-		// The parent object is unavailable (root or shallow cut), so the only
-		// way to see which records this commit carries is its full tree.
-		let args = ["ls-tree", "-r", "--name-only", &entry.commit];
-		let output = run_git_capture(root, &args, "failed to list files at commit").await?;
-		Ok(output.lines().filter(filter).map(str::to_string).collect())
-	}
 }
 
 #[allow(dead_code)]

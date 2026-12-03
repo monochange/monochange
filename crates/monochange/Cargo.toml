@@ -93,7 +93,6 @@ monochange_semver = { workspace = true }
 monochange_snapshot = { workspace = true }
 monochange_swift = { workspace = true, optional = true }
 monochange_telemetry = { workspace = true }
-monochange_test_helpers = { workspace = true }
 rayon = { workspace = true }
 regex = { workspace = true }
 reqwest = { workspace = true }
@@ -125,6 +124,7 @@ httpmock = { workspace = true, default-features = true }
 insta = { workspace = true, default-features = true }
 insta-cmd = { workspace = true, default-features = true }
 monochange_config = { workspace = true }
+monochange_test_helpers = { workspace = true }
 portable-pty = { workspace = true, default-features = true }
 rstest = { workspace = true, default-features = true }
 similar-asserts = { workspace = true, default-features = true }

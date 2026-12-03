@@ -353,15 +353,36 @@ pub(crate) fn build_prepared_changesets(
 	root: &Path,
 	loaded_changesets: Vec<monochange_config::LoadedChangesetFile>,
 ) -> Vec<PreparedChangeset> {
+	let normalized_root = monochange_core::normalize_path(root);
 	let relative_paths = loaded_changesets
 		.iter()
-		.map(|changeset| root_relative(root, &changeset.path))
+		.map(|changeset| {
+			changeset
+				.path
+				.strip_prefix(root)
+				.or_else(|_| changeset.path.strip_prefix(&normalized_root))
+				.map_or_else(|_| root_relative(root, &changeset.path), Path::to_path_buf)
+		})
 		.collect::<Vec<_>>();
 
-	// Batch-load all changeset git context in a single pass instead of
-	// spawning two git-log subprocesses per changeset (which was O(2N)
-	// subprocess spawns and dominated release planning time).
-	let mut git_contexts = batch_load_changeset_contexts(root, &relative_paths).into_iter();
+	let git_contexts = batch_load_changeset_contexts(root, &relative_paths);
+	build_prepared_changesets_with_contexts(loaded_changesets, relative_paths, git_contexts)
+}
+
+pub(crate) fn spawn_changeset_contexts_load(
+	root: &Path,
+	relative_paths: Vec<PathBuf>,
+) -> std::thread::JoinHandle<Vec<ChangesetContext>> {
+	let root = root.to_path_buf();
+	std::thread::spawn(move || batch_load_changeset_contexts(&root, &relative_paths))
+}
+
+pub(crate) fn build_prepared_changesets_with_contexts(
+	loaded_changesets: Vec<monochange_config::LoadedChangesetFile>,
+	relative_paths: Vec<PathBuf>,
+	git_contexts: Vec<ChangesetContext>,
+) -> Vec<PreparedChangeset> {
+	let mut git_contexts = git_contexts.into_iter();
 
 	loaded_changesets
 		.into_iter()
@@ -403,7 +424,7 @@ pub(crate) fn build_prepared_changesets(
 		.collect()
 }
 
-/// Load git context for all changesets in two batched git-log calls instead
+/// Load git context for all changesets in a batched git-log pass instead
 /// of 2*N individual subprocess spawns.
 #[tracing::instrument(skip_all, fields(count = relative_paths.len()))]
 fn batch_load_changeset_contexts(root: &Path, relative_paths: &[PathBuf]) -> Vec<ChangesetContext> {
@@ -447,12 +468,64 @@ fn batch_load_changeset_contexts(root: &Path, relative_paths: &[PathBuf]) -> Vec
 		.collect()
 }
 
-/// Run a single `git log` command covering the entire `.changeset/` directory
-/// and return both the introduced and last-updated revision maps.
-///
-/// This replaces two independent history walks with one pass over the same git
-/// log stream. The first time we see a file is its latest update; the last
-/// added entry we see for the file is the commit that introduced it.
+fn run_changeset_git_log(root: &Path, rev_range: Option<&str>) -> Option<Vec<u8>> {
+	let mut command = ProcessCommand::new("git");
+	command.current_dir(root).args([
+		"-c",
+		"diff.renames=false",
+		"log",
+		"--no-renames",
+		"--format=%H%x1f%an%x1f%ae%x1f%aI%x1f%cI",
+		"--name-status",
+		// Existing pending changesets only need the commits that added or updated
+		// them. Filtering out deletes, type changes, and other unrelated status
+		// records keeps large history scans smaller without changing introduced or
+		// last-updated attribution for files still present in `.changeset/`.
+		"--diff-filter=AM",
+	]);
+	if let Some(range) = rev_range {
+		command.arg(range);
+	}
+	command.arg("--").arg(".changeset/");
+
+	let output = command.output().ok()?;
+	output.status.success().then_some(output.stdout)
+}
+
+fn linear_history_split_commit(root: &Path) -> Option<String> {
+	let output = ProcessCommand::new("git")
+		.current_dir(root)
+		.args(["rev-list", "--parents", "HEAD"])
+		.output()
+		.ok()?;
+	if !output.status.success() {
+		return None;
+	}
+	let stdout = std::str::from_utf8(&output.stdout).ok()?;
+	let mut commits = Vec::new();
+	for line in stdout.lines() {
+		let mut iter = line.split_whitespace();
+		let sha = iter.next()?;
+		let _first_parent = iter.next();
+		if iter.next().is_some() {
+			// History contains merge commits; keep single-pass ordering.
+			return None;
+		}
+		commits.push(sha);
+	}
+	if commits.len() < 120 {
+		return None;
+	}
+	// Recent commits carry larger `.changeset/` trees, so splitting at ~30%
+	// from HEAD balances diff work across both halves.
+	commits
+		.get(commits.len() * 3 / 10)
+		.map(|sha| (*sha).to_string())
+}
+
+/// Run a single `git log` pass (or a 2-way disjoint partition on deep linear
+/// histories) covering `.changeset/` and return both the introduced and
+/// last-updated revision maps.
 #[tracing::instrument(skip_all, fields(count = paths.len()))]
 fn batch_git_log(
 	root: &Path,
@@ -467,25 +540,30 @@ fn batch_git_log(
 		return (HashMap::new(), HashMap::new());
 	}
 
-	let mut command = ProcessCommand::new("git");
-	command
-		.current_dir(root)
-		.arg("log")
-		.arg("--format=%H%x1f%an%x1f%ae%x1f%aI%x1f%cI")
-		.arg("--name-status")
-		// Existing pending changesets only need the commits that added or updated
-		// them. Filtering out deletes, type changes, and other unrelated status
-		// records keeps large history scans smaller without changing introduced or
-		// last-updated attribution for files still present in `.changeset/`.
-		.arg("--diff-filter=AM");
-	command.arg("--").arg(".changeset/");
+	let parallel_ok = paths.len() >= 64
+		&& std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get) >= 2;
+	if parallel_ok && let Some(mid) = linear_history_split_commit(root) {
+		let top_range = format!("{mid}..HEAD");
+		let (top, bottom) = std::thread::scope(|scope| {
+			let top_handle = scope.spawn(|| run_changeset_git_log(root, Some(&top_range)));
+			let bottom_out = run_changeset_git_log(root, Some(&mid));
+			let top_out = top_handle.join().ok().flatten();
+			(top_out, bottom_out)
+		});
+		if let (Some(top_bytes), Some(bottom_bytes)) = (top, bottom)
+			&& let (Ok(top_str), Ok(bottom_str)) = (
+				std::str::from_utf8(&top_bytes),
+				std::str::from_utf8(&bottom_bytes),
+			) {
+			return parse_batch_git_log_chunks(&[top_str, bottom_str], paths);
+		}
+	}
 
-	let output = match command.output() {
-		Ok(output) if output.status.success() => output,
-		_ => return (HashMap::new(), HashMap::new()),
+	let Some(stdout) = run_changeset_git_log(root, None) else {
+		return (HashMap::new(), HashMap::new());
 	};
 
-	parse_batch_git_log_bytes(&output.stdout, paths)
+	parse_batch_git_log_bytes(&stdout, paths)
 }
 
 fn parse_batch_git_log_bytes(
@@ -510,6 +588,16 @@ fn parse_batch_git_log_output(
 	std::collections::HashMap<String, ChangesetRevision>,
 	std::collections::HashMap<String, ChangesetRevision>,
 ) {
+	parse_batch_git_log_chunks(&[stdout], paths)
+}
+
+fn parse_batch_git_log_chunks(
+	chunks: &[&str],
+	paths: &[PathBuf],
+) -> (
+	std::collections::HashMap<String, ChangesetRevision>,
+	std::collections::HashMap<String, ChangesetRevision>,
+) {
 	use std::collections::HashMap;
 
 	let wanted_paths: std::collections::HashSet<String> = paths
@@ -525,77 +613,80 @@ fn parse_batch_git_log_output(
 	let mut introduced = HashMap::new();
 	let mut last_updated = HashMap::new();
 
-	let mut current_fields: Option<Vec<&str>> = None;
+	for stdout in chunks {
+		let mut current_fields: Option<Vec<&str>> = None;
 
-	for line in stdout.lines() {
-		let trimmed = line.trim();
+		for line in stdout.lines() {
+			let trimmed = line.trim();
 
-		if trimmed.is_empty() {
-			// Blank lines separate the header from filenames AND separate
-			// commits from each other. Don't reset current_fields here —
-			// a new header line (containing \x1f) will replace it.
-			continue;
-		}
+			if trimmed.is_empty() {
+				// Blank lines separate the header from filenames AND separate
+				// commits from each other. Don't reset current_fields here —
+				// a new header line (containing \x1f) will replace it.
+				continue;
+			}
 
-		if trimmed.contains('\u{1f}') {
-			// This is a commit header line — start a new commit block.
-			current_fields = Some(trimmed.split('\u{1f}').collect());
-			continue;
-		}
+			if trimmed.contains('\u{1f}') {
+				// This is a commit header line — start a new commit block.
+				current_fields = Some(trimmed.split('\u{1f}').collect());
+				continue;
+			}
 
-		// This is a filename line associated with the current commit.
-		let Some(ref fields) = current_fields else {
-			continue;
-		};
+			// This is a filename line associated with the current commit.
+			let Some(ref fields) = current_fields else {
+				continue;
+			};
 
-		if fields.len() != 5 {
-			continue;
-		}
+			if fields.len() != 5 {
+				continue;
+			}
 
-		let mut parts = trimmed.splitn(2, '\t');
-		let Some(status) = parts.next() else {
-			continue;
-		};
-		let Some(file_path) = parts.next() else {
-			continue;
-		};
+			let mut parts = trimmed.splitn(2, '\t');
+			let Some(status) = parts.next() else {
+				continue;
+			};
+			let Some(file_path) = parts.next() else {
+				continue;
+			};
 
-		if !wanted_paths.contains(file_path) {
-			continue;
-		}
+			if !wanted_paths.contains(file_path) {
+				continue;
+			}
 
-		let [sha, author_name, author_email, authored_at, committed_at] = fields.as_slice() else {
-			continue;
-		};
-		let revision = ChangesetRevision {
-			actor: Some(HostedActorRef {
-				provider: HostingProviderKind::GenericGit,
-				host: None,
-				id: None,
-				login: None,
-				display_name: Some((*author_name).to_string()),
-				url: None,
-				source: HostedActorSourceKind::CommitAuthor,
-			}),
-			commit: Some(HostedCommitRef {
-				provider: HostingProviderKind::GenericGit,
-				host: None,
-				sha: (*sha).to_string(),
-				short_sha: short_commit_sha(sha),
-				url: None,
-				author_name: Some((*author_name).to_string()),
-				author_email: Some((*author_email).to_string()),
-				authored_at: Some((*authored_at).to_string()),
-				committed_at: Some((*committed_at).to_string()),
-			}),
-			review_request: None,
-		};
-		last_updated
-			.entry(file_path.to_string())
-			.or_insert_with(|| revision.clone());
+			let [sha, author_name, author_email, authored_at, committed_at] = fields.as_slice()
+			else {
+				continue;
+			};
+			let revision = ChangesetRevision {
+				actor: Some(HostedActorRef {
+					provider: HostingProviderKind::GenericGit,
+					host: None,
+					id: None,
+					login: None,
+					display_name: Some((*author_name).to_string()),
+					url: None,
+					source: HostedActorSourceKind::CommitAuthor,
+				}),
+				commit: Some(HostedCommitRef {
+					provider: HostingProviderKind::GenericGit,
+					host: None,
+					sha: (*sha).to_string(),
+					short_sha: short_commit_sha(sha),
+					url: None,
+					author_name: Some((*author_name).to_string()),
+					author_email: Some((*author_email).to_string()),
+					authored_at: Some((*authored_at).to_string()),
+					committed_at: Some((*committed_at).to_string()),
+				}),
+				review_request: None,
+			};
+			last_updated
+				.entry(file_path.to_string())
+				.or_insert_with(|| revision.clone());
 
-		if status == "A" {
-			introduced.insert(file_path.to_string(), revision);
+			if status == "A" {
+				introduced.insert(file_path.to_string(), revision);
+			}
 		}
 	}
 

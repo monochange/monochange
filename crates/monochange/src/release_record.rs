@@ -19,8 +19,9 @@ use serde::Serialize;
 
 use crate::OutputFormat;
 use crate::git_support::create_git_tag;
-use crate::git_support::find_release_record_files_at_commit;
-use crate::git_support::first_parent_history;
+use crate::git_support::find_first_parent_release_record_commits;
+use crate::git_support::find_first_parent_release_record_commits_limited;
+use crate::git_support::first_parent_commit_distance;
 use crate::git_support::git_is_ancestor;
 use crate::git_support::move_git_tag;
 use crate::git_support::push_git_tags;
@@ -65,46 +66,75 @@ pub async fn discover_release_record(
 	from: &str,
 ) -> MonochangeResult<ReleaseRecordDiscovery> {
 	let resolved_commit = resolve_git_commit_ref(root, from).await?;
-	let history = first_parent_history(root, &resolved_commit).await?;
 
-	for (distance, entry) in history.iter().enumerate() {
+	// Fast path: ask git for only the newest matching commit so large histories
+	// stop scanning as soon as the latest release record is reached. Fall back
+	// to the full history scan only if that candidate does not contain a valid
+	// release record.
+	let first_candidates =
+		find_first_parent_release_record_commits_limited(root, &resolved_commit, Some(1)).await?;
+	if let Some(discovery) =
+		try_resolve_release_record_candidates(root, from, &resolved_commit, first_candidates)
+			.await?
+	{
+		return Ok(discovery);
+	}
+
+	let candidates = find_first_parent_release_record_commits(root, &resolved_commit).await?;
+	if let Some(discovery) =
+		try_resolve_release_record_candidates(root, from, &resolved_commit, candidates).await?
+	{
+		return Ok(discovery);
+	}
+
+	Err(MonochangeError::Discovery(format!(
+		"no monochange release record found in first-parent ancestry from `{from}`"
+	)))
+}
+
+async fn try_resolve_release_record_candidates(
+	root: &Path,
+	from: &str,
+	resolved_commit: &str,
+	candidates: Vec<crate::git_support::ReleaseRecordCommitCandidate>,
+) -> MonochangeResult<Option<ReleaseRecordDiscovery>> {
+	for candidate in candidates {
 		tracing::trace!(
-			commit = &entry.commit[..7],
-			distance,
-			"scanning for release record files"
+			commit = crate::short_commit_sha(&candidate.commit),
+			"scanning candidate release record commit"
 		);
-		let files = find_release_record_files_at_commit(root, entry, &history).await?;
-
-		if files.is_empty() {
+		let Some(record_path) = candidate.files.into_iter().next() else {
 			continue;
-		}
-
-		let record_path = files.into_iter().next().unwrap_or_default();
-		let json_text = read_git_file_at_commit(root, &entry.commit, &record_path).await?;
+		};
+		let (json_res, distance_res) = tokio::join!(
+			read_git_file_at_commit(root, &candidate.commit, &record_path),
+			first_parent_commit_distance(root, &candidate.commit, resolved_commit),
+		);
+		let json_text = json_res?;
 
 		match parse_release_record_json(&json_text) {
 			Ok(record) => {
-				return Ok(ReleaseRecordDiscovery {
+				let distance = distance_res?;
+				return Ok(Some(ReleaseRecordDiscovery {
 					input_ref: from.to_string(),
-					resolved_commit: resolved_commit.clone(),
-					record_commit: entry.commit.clone(),
+					resolved_commit: resolved_commit.to_string(),
+					record_commit: candidate.commit,
 					distance,
 					record,
-				});
+				}));
 			}
 			Err(monochange_core::ReleaseRecordError::UnsupportedSchemaVersionValue(version)) => {
 				return Err(MonochangeError::Discovery(format!(
 					"release record in commit {} uses unsupported schema_version {} (upgrade monochange to read this record)",
-					crate::short_commit_sha(&entry.commit),
+					crate::short_commit_sha(&candidate.commit),
 					version
 				)));
 			}
 			Err(_) => {}
 		}
 	}
-	Err(MonochangeError::Discovery(format!(
-		"no monochange release record found in first-parent ancestry from `{from}`"
-	)))
+
+	Ok(None)
 }
 
 /// Build a retarget plan for a previously published release.

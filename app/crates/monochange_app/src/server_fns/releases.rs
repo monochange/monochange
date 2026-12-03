@@ -1,13 +1,15 @@
 //! Website-owned presentation of monochange's structured release notes.
 
 use leptos::server;
-use leptoskit_rpc::api;
 pub use monochange_shared::WebsiteEntry;
 pub use monochange_shared::WebsiteRelease;
 pub use monochange_shared::WebsiteSection;
 
 /// Load the release artifacts shipped with this application image.
-#[api(crate = "leptoskit_rpc", tag = "releases")]
+#[cfg_attr(
+	not(target_arch = "wasm32"),
+	leptoskit_rpc::api(crate = "leptoskit_rpc", tag = "releases")
+)]
 #[server(endpoint = "get_website_releases")]
 pub async fn get_website_releases() -> Result<Vec<WebsiteRelease>, server_fn::ServerFnError> {
 	let site = std::env::var_os("LEPTOS_SITE_ROOT").map_or_else(
@@ -22,11 +24,24 @@ pub async fn get_website_releases() -> Result<Vec<WebsiteRelease>, server_fn::Se
 		})
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+type ReleaseFingerprint = Vec<(std::ffi::OsString, u64, Option<std::time::SystemTime>)>;
+
+#[cfg(not(target_arch = "wasm32"))]
+type ReleasesCache =
+	std::collections::HashMap<std::path::PathBuf, (ReleaseFingerprint, Vec<WebsiteRelease>)>;
+
 /// Read only version-named JSON documents, newest stable version first.
+///
+/// Results are cached in memory per directory and invalidated automatically
+/// whenever any `.json` file is added, removed, resized, or modified.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) async fn load_releases(
 	directory: &std::path::Path,
 ) -> Result<Vec<WebsiteRelease>, Box<dyn std::error::Error + Send + Sync>> {
+	static CACHE: std::sync::OnceLock<std::sync::RwLock<ReleasesCache>> =
+		std::sync::OnceLock::new();
+
 	let mut entries = match tokio::fs::read_dir(directory).await {
 		Ok(entries) => entries,
 
@@ -34,7 +49,8 @@ pub(crate) async fn load_releases(
 		Err(error) => return Err(error.into()),
 	};
 
-	let mut releases = Vec::new();
+	let mut files = Vec::new();
+	let mut fingerprint: ReleaseFingerprint = Vec::new();
 
 	while let Some(entry) = entries.next_entry().await? {
 		let path = entry.path();
@@ -43,6 +59,22 @@ pub(crate) async fn load_releases(
 			continue;
 		}
 
+		let metadata = entry.metadata().await?;
+		fingerprint.push((entry.file_name(), metadata.len(), metadata.modified().ok()));
+		files.push(path);
+	}
+
+	fingerprint.sort_by(|left, right| left.0.cmp(&right.0));
+	let cache = CACHE.get_or_init(|| std::sync::RwLock::new(ReleasesCache::new()));
+	if let Ok(guard) = cache.read()
+		&& let Some((cached_fp, cached_releases)) = guard.get(directory)
+		&& cached_fp == &fingerprint
+	{
+		return Ok(cached_releases.clone());
+	}
+
+	let mut releases = Vec::with_capacity(files.len());
+	for path in files {
 		let version = semver::Version::parse(
 			path.file_stem()
 				.and_then(|value| value.to_str())
@@ -68,7 +100,13 @@ pub(crate) async fn load_releases(
 	}
 
 	releases.sort_by(|(left, _), (right, _)| right.cmp(left));
-	Ok(releases.into_iter().map(|(_, release)| release).collect())
+	let result: Vec<WebsiteRelease> = releases.into_iter().map(|(_, release)| release).collect();
+
+	if let Ok(mut guard) = cache.write() {
+		guard.insert(directory.to_path_buf(), (fingerprint, result.clone()));
+	}
+
+	Ok(result)
 }
 
 #[cfg(not(target_arch = "wasm32"))]

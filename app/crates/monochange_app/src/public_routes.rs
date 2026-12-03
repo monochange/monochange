@@ -2,6 +2,8 @@
 
 use axum::Router;
 use axum::extract::Path;
+use axum::http::HeaderMap;
+use axum::http::HeaderValue;
 use axum::http::StatusCode;
 use axum::http::header;
 use axum::response::IntoResponse;
@@ -22,7 +24,9 @@ pub fn book_redirects() -> Router {
 		)
 		.route(
 			"/book-assets/{*asset}",
-			get(|Path(asset): Path<String>| async move { book_asset(&asset) }),
+			get(|headers: HeaderMap, Path(asset): Path<String>| {
+				async move { book_asset(&headers, &asset) }
+			}),
 		)
 }
 
@@ -32,7 +36,7 @@ fn book_redirect() -> Redirect {
 	Redirect::permanent(&book)
 }
 
-fn book_asset(asset: &str) -> Response {
+fn book_asset(headers: &HeaderMap, asset: &str) -> Response {
 	let mime = match std::path::Path::new(asset)
 		.extension()
 		.and_then(|extension| extension.to_str())
@@ -46,14 +50,39 @@ fn book_asset(asset: &str) -> Response {
 
 	match crate::book::BOOK_FILES.get_file(asset) {
 		Some(file) => {
-			(
+			let contents = file.contents();
+			let etag = format!("\"{}\"", crate::static_assets::sha256_etag_prefix(contents));
+			if headers.contains_key(header::IF_NONE_MATCH)
+				&& crate::static_assets::etag_matches(headers, &etag)
+			{
+				let mut response = StatusCode::NOT_MODIFIED.into_response();
+				let resp_headers = response.headers_mut();
+				if let Ok(value) = HeaderValue::from_str(&etag) {
+					resp_headers.insert(header::ETAG, value);
+				}
+				resp_headers.insert(
+					header::CACHE_CONTROL,
+					HeaderValue::from_static("public, max-age=3600"),
+				);
+				return response;
+			}
+
+			let mut response = (
 				[
-					(header::CONTENT_TYPE, mime),
-					(header::CACHE_CONTROL, "public, max-age=3600"),
+					(header::CONTENT_TYPE, HeaderValue::from_static(mime)),
+					(
+						header::CACHE_CONTROL,
+						HeaderValue::from_static("public, max-age=3600"),
+					),
+					(header::CONTENT_LENGTH, HeaderValue::from(contents.len())),
 				],
-				file.contents(),
+				contents,
 			)
-				.into_response()
+				.into_response();
+			if let Ok(value) = HeaderValue::from_str(&etag) {
+				response.headers_mut().insert(header::ETAG, value);
+			}
+			response
 		}
 		None => StatusCode::NOT_FOUND.into_response(),
 	}

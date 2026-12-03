@@ -171,7 +171,7 @@ pub async fn update<R>(
 ) -> Result<R, FeedbackError> {
 	for _ in 0..UPDATE_ATTEMPTS {
 		let mut feedback = load(state, scope).await?;
-		let before = serde_json::to_string(&feedback.service.state())?;
+		let before = feedback.service.state();
 		let result = operation(&mut feedback.service)?;
 		let notifications = feedback
 			.service
@@ -185,11 +185,12 @@ pub async fn update<R>(
 				})
 			})
 			.collect::<Result<Vec<_>, serde_json::Error>>()?;
-		let state_json = serde_json::to_string(&feedback.service.state())?;
+		let after = feedback.service.state();
 
-		if state_json == before && notifications.is_empty() {
+		if after == before && notifications.is_empty() {
 			return Ok(result);
 		}
+		let state_json = serde_json::to_string(&after)?;
 		match monochange_app_db::feedback::save_feedback(
 			&state.db,
 			scope.project_id,
@@ -199,7 +200,12 @@ pub async fn update<R>(
 		)
 		.await?
 		{
-			SaveOutcome::Saved { .. } => return Ok(result),
+			SaveOutcome::Saved { .. } => {
+				if let Ok(mut cache) = state.feedback_origin_cache.write() {
+					cache.remove(&scope.project_id);
+				}
+				return Ok(result);
+			}
 			SaveOutcome::Conflict => {}
 		}
 	}
@@ -287,7 +293,7 @@ pub async fn start_agent_build(
 		.github_app
 		.as_ref()
 		.ok_or(FeedbackError::GitHubAppMissing)?;
-	let request = load(state, scope).await?.service.build_request(item_id)?;
+	let request = loaded.service.build_request(item_id)?;
 	let target = scope.repository(&request.repository)?;
 	let token = app
 		.installation_token(&state.http, target.github_installation_id)

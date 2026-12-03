@@ -25,6 +25,7 @@ use monochange_core::PackageRecord;
 use monochange_core::PublishState;
 use monochange_core::ShellConfig;
 use monochange_core::SourceConfiguration;
+use monochange_core::WorkspaceDiscoveryScan;
 use monochange_core::normalize_path;
 use monochange_publish::PublishRequest;
 use semver::Version;
@@ -112,6 +113,18 @@ impl EcosystemAdapter for PythonAdapter {
 
 	fn discover(&self, root: &Path) -> MonochangeResult<AdapterDiscovery> {
 		discover_python_packages(root)
+	}
+
+	fn uses_workspace_scan(&self) -> bool {
+		true
+	}
+
+	fn discover_with_scan(
+		&self,
+		root: &Path,
+		scan: &WorkspaceDiscoveryScan,
+	) -> MonochangeResult<AdapterDiscovery> {
+		discover_python_packages_from_manifests(root, &scan.python_manifests)
 	}
 
 	fn load_configured(
@@ -437,6 +450,14 @@ fn normalize_python_package_name(name: &str) -> String {
 
 #[tracing::instrument(skip_all)]
 pub fn discover_python_packages(root: &Path) -> MonochangeResult<AdapterDiscovery> {
+	let manifests = find_all_pyproject_files(root);
+	discover_python_packages_from_manifests(root, &manifests)
+}
+
+fn discover_python_packages_from_manifests(
+	root: &Path,
+	manifests: &[PathBuf],
+) -> MonochangeResult<AdapterDiscovery> {
 	let mut packages = Vec::new();
 	let mut warnings = Vec::new();
 	let mut included_manifests = BTreeSet::new();
@@ -471,8 +492,8 @@ pub fn discover_python_packages(root: &Path) -> MonochangeResult<AdapterDiscover
 	// Phase 2: scan for standalone pyproject.toml files not already discovered.
 	// Parse errors are treated as warnings since the walker picks up all
 	// pyproject.toml files including test fixtures and generated files.
-	for manifest_path in find_all_pyproject_files(root) {
-		let normalized = normalize_path(&manifest_path);
+	for manifest_path in manifests {
+		let normalized = normalize_path(manifest_path);
 
 		if included_manifests.contains(&normalized) {
 			continue;
@@ -483,7 +504,7 @@ pub fn discover_python_packages(root: &Path) -> MonochangeResult<AdapterDiscover
 			.unwrap_or_else(|| Path::new("."))
 			.to_path_buf();
 
-		match parse_python_package(&manifest_path, &manifest_dir) {
+		match parse_python_package(manifest_path, &manifest_dir) {
 			Ok(Some(package)) => packages.push(package),
 			Ok(None) => {}
 			Err(error) => {

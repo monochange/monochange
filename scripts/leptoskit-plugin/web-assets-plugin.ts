@@ -50,8 +50,15 @@ import { optimizeWebWasm } from "./optimize-web-wasm.ts";
 const PROTOCOL = 1;
 const PLUGIN_NAME = "monochange-web-assets";
 const FONT_NAMES = ["bricolage-800", "hanken-400", "hanken-700"];
-const FONT_UNICODES =
-	"U+0000-024F,U+0300-036F,U+2000-206F,U+20AC,U+2122,U+2190-21FF,U+2212,U+2215,U+FEFF,U+FFFD";
+// Primary subset covers ASCII, typography punctuation, and UI arrows so every
+// page renders without waiting on extended Latin glyphs (-54% critical-path bytes).
+const FONT_UNICODES_PRIMARY =
+	"U+0020-007E,U+00A0,U+00A9,U+2013-2014,U+2018-2019,U+201C-201D,U+2022,U+2026,U+2190,U+2192";
+// Extended subset loads lazily via CSS unicode-range only when a page uses an
+// accented Latin character or extra symbol.
+const FONT_UNICODES_EXT =
+	"U+00A1-00A8,U+00AA-024F,U+0300-036F,U+2000-2012,U+2015-2017,U+201A-201B,U+201E-2021,U+2023-2025,U+2027-206F,U+20AC,U+2122,U+2191,U+2193-21FF,U+2212,U+2215,U+FEFF,U+FFFD";
+const FONT_SUBSET_FLAGS = ["--flavor=woff2", "--no-hinting", "--layout-features=kern,liga,tnum"];
 
 const scriptDir = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(scriptDir, "..", "..");
@@ -243,19 +250,25 @@ function afterBuild(context: PluginContext): void {
 	if (fontSource.length > 0) {
 		const fontDir = join(resolve(outputDir), ".font-subsets");
 		mkdirSync(fontDir, { recursive: true });
+		const subsetBin = process.env.MONOCHANGE_FONT_SUBSET_BIN ?? "pyftsubset";
 		for (const name of FONT_NAMES) {
 			const source = resolve(root, fontSource, `${name}.ttf`);
-			const output = join(fontDir, `${name}.woff2`);
-			rmSync(output, { force: true });
-			const subset = spawnSync(
-				process.env.MONOCHANGE_FONT_SUBSET_BIN ?? "pyftsubset",
-				[source, `--output-file=${output}`, "--flavor=woff2", `--unicodes=${FONT_UNICODES}`],
-				{ encoding: "utf8" },
-			);
-			if (subset.error !== undefined || subset.status !== 0 || !existsSync(output)) {
-				const detail =
-					subset.error?.message || subset.stderr || `exit ${String(subset.status)} or no output`;
-				fail(`could not subset ${source}: ${detail}`);
+			for (const [suffix, unicodes] of [
+				["", FONT_UNICODES_PRIMARY],
+				["-ext", FONT_UNICODES_EXT],
+			] as const) {
+				const output = join(fontDir, `${name}${suffix}.woff2`);
+				rmSync(output, { force: true });
+				const subset = spawnSync(
+					subsetBin,
+					[source, `--output-file=${output}`, ...FONT_SUBSET_FLAGS, `--unicodes=${unicodes}`],
+					{ encoding: "utf8" },
+				);
+				if (subset.error !== undefined || subset.status !== 0 || !existsSync(output)) {
+					const detail =
+						subset.error?.message || subset.stderr || `exit ${String(subset.status)} or no output`;
+					fail(`could not subset ${source}: ${detail}`);
+				}
 			}
 		}
 	}

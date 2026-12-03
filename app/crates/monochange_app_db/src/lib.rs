@@ -40,10 +40,14 @@ pub async fn create_pool(database_url: &str) -> Result<DbPool, DbError> {
 		.create_if_missing(true)
 		.foreign_keys(true)
 		.journal_mode(sqlx::sqlite::SqliteJournalMode::Wal)
+		.synchronous(sqlx::sqlite::SqliteSynchronous::Normal)
+		.pragma("temp_store", "MEMORY")
+		.pragma("cache_size", "-16000")
+		.pragma("mmap_size", "67108864")
 		.busy_timeout(std::time::Duration::from_secs(5));
 
 	SqlitePoolOptions::new()
-		.max_connections(5)
+		.max_connections(10)
 		.connect_with(options)
 		.await
 		.map_err(|error| DbError::Connection(error.to_string()))
@@ -75,6 +79,16 @@ pub async fn run_migrations(pool: &DbPool) -> Result<(), DbError> {
 	welds::migrations::up(&client, migrations)
 		.await
 		.map_err(|error| DbError::Migration(error.to_string()))?;
+
+	for statement in [
+		"CREATE INDEX IF NOT EXISTS idx_organizations_provider_login ON organizations(provider, github_login COLLATE NOCASE)",
+		"CREATE INDEX IF NOT EXISTS idx_repositories_full_name ON repositories(github_full_name)",
+	] {
+		sqlx::query(statement)
+			.execute(pool)
+			.await
+			.map_err(|error| DbError::Migration(error.to_string()))?;
+	}
 
 	Ok(())
 }

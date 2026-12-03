@@ -4782,7 +4782,7 @@ fn path_uses_glob(path: &str) -> bool {
 #[derive(Default)]
 struct VersionedFileValidationCache {
 	checked_globs: BTreeSet<(String, &'static str)>,
-	workspace_files: Option<Vec<PathBuf>>,
+	workspace_files_by_root: BTreeMap<PathBuf, Vec<PathBuf>>,
 }
 
 impl VersionedFileValidationCache {
@@ -4807,10 +4807,14 @@ impl VersionedFileValidationCache {
 			MonochangeError::Config(format!("invalid glob pattern `{glob_path}`: {error}"))
 		})?;
 
+		if glob_only_matches_supported_ecosystem_files(pattern_text, ecosystem_type) {
+			return Ok(None);
+		}
+
 		if pattern_path.is_absolute() {
 			let root = root.to_path_buf();
 			return Ok(self
-				.workspace_files(root.as_path())?
+				.workspace_files_in(root.as_path(), root.as_path())?
 				.iter()
 				.find_map(|relative_path| {
 					let absolute_path = root.join(relative_path);
@@ -4820,8 +4824,13 @@ impl VersionedFileValidationCache {
 				}));
 		}
 
+		let search_root = monochange_core::workspace_glob_search_root(root, pattern_text);
+		if !search_root.exists() {
+			return Ok(None);
+		}
+
 		Ok(self
-			.workspace_files(root)?
+			.workspace_files_in(root, &search_root)?
 			.iter()
 			.find_map(|relative_path| {
 				(pattern.matches_path(relative_path)
@@ -4830,12 +4839,52 @@ impl VersionedFileValidationCache {
 			}))
 	}
 
-	fn workspace_files(&mut self, root: &Path) -> MonochangeResult<&[PathBuf]> {
-		if self.workspace_files.is_none() {
-			self.workspace_files = Some(collect_workspace_files(root)?);
+	fn workspace_files_in(
+		&mut self,
+		root: &Path,
+		search_root: &Path,
+	) -> MonochangeResult<&[PathBuf]> {
+		let key = search_root.to_path_buf();
+		if !self.workspace_files_by_root.contains_key(&key) {
+			let files = collect_workspace_files_in(root, search_root)?;
+			self.workspace_files_by_root.insert(key.clone(), files);
 		}
 
-		Ok(self.workspace_files.as_deref().unwrap_or(&[]))
+		Ok(self
+			.workspace_files_by_root
+			.get(&key)
+			.map_or(&[], Vec::as_slice))
+	}
+}
+
+fn glob_only_matches_supported_ecosystem_files(
+	pattern_text: &str,
+	ecosystem_type: EcosystemType,
+) -> bool {
+	let last_segment = pattern_text.rsplit('/').next().unwrap_or(pattern_text);
+	if last_segment.is_empty() {
+		return false;
+	}
+
+	if !monochange_core::workspace_glob_has_magic(last_segment) {
+		return path_is_supported_for_ecosystem(Path::new(last_segment), ecosystem_type);
+	}
+
+	if last_segment.contains("**") {
+		return false;
+	}
+
+	let Some((_, ext)) = last_segment.rsplit_once('.') else {
+		return false;
+	};
+	if monochange_core::workspace_glob_has_magic(ext) {
+		return false;
+	}
+
+	match ecosystem_type {
+		EcosystemType::Cargo => ext.eq_ignore_ascii_case("toml"),
+		EcosystemType::Npm => ext == "json",
+		_ => false,
 	}
 }
 
@@ -4849,9 +4898,9 @@ fn normalize_relative_glob(path: &str) -> &str {
 	normalized
 }
 
-fn collect_workspace_files(root: &Path) -> MonochangeResult<Vec<PathBuf>> {
+fn collect_workspace_files_in(root: &Path, search_root: &Path) -> MonochangeResult<Vec<PathBuf>> {
 	let path_filter = DiscoveryPathFilter::new(root);
-	let mut builder = WalkBuilder::new(root);
+	let mut builder = WalkBuilder::new(search_root);
 	builder
 		.hidden(false)
 		.ignore(true)
@@ -4859,13 +4908,19 @@ fn collect_workspace_files(root: &Path) -> MonochangeResult<Vec<PathBuf>> {
 		.git_exclude(true)
 		.git_global(false)
 		.parents(true)
-		.filter_entry(move |entry| entry.depth() == 0 || path_filter.should_descend(entry.path()));
+		.filter_entry(move |entry| {
+			entry.depth() == 0
+				|| !entry
+					.file_type()
+					.is_some_and(|file_type| file_type.is_dir())
+				|| path_filter.should_descend_child(entry.path())
+		});
 
 	let mut files = Vec::new();
 
 	for entry in builder.build() {
 		let entry = entry.map_err(|error| {
-			MonochangeError::Io(format!("failed to walk {}: {error}", root.display()))
+			MonochangeError::Io(format!("failed to walk {}: {error}", search_root.display()))
 		})?;
 
 		if entry
@@ -7581,16 +7636,72 @@ pub fn apply_version_groups(
 		.map(|package| (package.id.as_str(), package))
 		.collect::<BTreeMap<_, _>>();
 
+	let normalized_root = normalize_path(&configuration.root_path);
+	let mut indices_by_eco_dir: HashMap<(Ecosystem, PathBuf), Vec<usize>> =
+		HashMap::with_capacity(packages.len());
+	let mut indices_by_manifest: HashMap<String, Vec<usize>> =
+		HashMap::with_capacity(packages.len());
+	let mut indices_by_dir: HashMap<String, Vec<usize>> = HashMap::with_capacity(packages.len());
+	let mut indices_by_name: HashMap<String, Vec<usize>> = HashMap::with_capacity(packages.len());
+	let mut indices_by_id: HashMap<String, Vec<usize>> = HashMap::with_capacity(packages.len());
+
+	for (index, package) in packages.iter().enumerate() {
+		let rel_manifest = package
+			.manifest_path
+			.strip_prefix(&normalized_root)
+			.ok()
+			.map(Path::to_path_buf)
+			.or_else(|| relative_to_root(&normalized_root, &package.manifest_path));
+
+		if let Some(rel_manifest) = &rel_manifest {
+			if let Some(manifest_str) = rel_manifest.to_str() {
+				indices_by_manifest
+					.entry(manifest_str.to_string())
+					.or_default()
+					.push(index);
+			}
+			let rel_dir = rel_manifest.parent().unwrap_or_else(|| Path::new(""));
+			let normalized_dir = if rel_dir.as_os_str().is_empty() {
+				PathBuf::from(".")
+			} else {
+				rel_dir.to_path_buf()
+			};
+			indices_by_eco_dir
+				.entry((package.ecosystem, normalized_dir))
+				.or_default()
+				.push(index);
+			if let Some(dir_str) = rel_dir.to_str() {
+				indices_by_dir
+					.entry(dir_str.to_string())
+					.or_default()
+					.push(index);
+			}
+		}
+
+		indices_by_name
+			.entry(package.name.clone())
+			.or_default()
+			.push(index);
+		indices_by_id
+			.entry(package.id.clone())
+			.or_default()
+			.push(index);
+	}
+
+	let mut indices_by_config_id: HashMap<String, Vec<usize>> =
+		HashMap::with_capacity(configuration.packages.len());
+
 	for package_definition in &configuration.packages {
-		for package_index in find_matching_package_indices_for_definition(
-			packages,
-			&configuration.root_path,
-			package_definition,
-		) {
+		let matching_indices = indices_for_definition(&indices_by_eco_dir, package_definition);
+		for package_index in matching_indices {
 			if let Some(package) = packages.get_mut(package_index) {
 				package
 					.metadata
 					.insert("config_id".to_string(), package_definition.id.clone());
+				indices_by_config_id
+					.entry(package_definition.id.clone())
+					.or_default()
+					.push(package_index);
 			}
 		}
 	}
@@ -7605,13 +7716,21 @@ pub fn apply_version_groups(
 		for member in &group_members {
 			let matching_indices =
 				if let Some(package_definition) = config_packages_by_id.get(member.as_str()) {
-					find_matching_package_indices_for_definition(
-						packages,
-						&configuration.root_path,
-						package_definition,
-					)
+					indices_for_definition(&indices_by_eco_dir, package_definition)
 				} else {
-					find_matching_package_indices(packages, &configuration.root_path, member)
+					let mut matched = BTreeSet::new();
+					for map in [
+						&indices_by_manifest,
+						&indices_by_dir,
+						&indices_by_name,
+						&indices_by_id,
+						&indices_by_config_id,
+					] {
+						if let Some(indices) = map.get(member.as_str()) {
+							matched.extend(indices.iter().copied());
+						}
+					}
+					matched.into_iter().collect()
 				};
 
 			if matching_indices.is_empty() {
@@ -7670,6 +7789,34 @@ pub fn apply_version_groups(
 	Ok((groups, warnings))
 }
 
+fn indices_for_definition(
+	indices_by_eco_dir: &HashMap<(Ecosystem, PathBuf), Vec<usize>>,
+	definition: &PackageDefinition,
+) -> Vec<usize> {
+	let Some(ecosystem) = ecosystem_for_package_type(definition.package_type) else {
+		return Vec::new();
+	};
+	indices_by_eco_dir
+		.get(&(ecosystem, definition.path.clone()))
+		.cloned()
+		.unwrap_or_default()
+}
+
+fn ecosystem_for_package_type(package_type: PackageType) -> Option<Ecosystem> {
+	match package_type {
+		PackageType::Cargo => Some(Ecosystem::Cargo),
+		PackageType::Npm => Some(Ecosystem::Npm),
+		PackageType::Deno => Some(Ecosystem::Deno),
+		PackageType::Dart => Some(Ecosystem::Dart),
+		PackageType::Python => Some(Ecosystem::Python),
+		PackageType::Go => Some(Ecosystem::Go),
+		PackageType::Swift => Some(Ecosystem::Swift),
+		PackageType::CocoaPods => Some(Ecosystem::CocoaPods),
+		PackageType::Gradle => Some(Ecosystem::Gradle),
+		_ => None,
+	}
+}
+
 fn find_matching_package_indices(
 	packages: &[PackageRecord],
 	root: &Path,
@@ -7726,10 +7873,9 @@ fn find_matching_package_ids(
 		return configured_ids;
 	}
 
-	packages
-		.iter()
-		.filter(|package| package_matches_reference(package, root, reference))
-		.map(|package| package.id.clone())
+	find_matching_package_indices(packages, root, reference)
+		.into_iter()
+		.filter_map(|index| packages.get(index).map(|package| package.id.clone()))
 		.collect()
 }
 

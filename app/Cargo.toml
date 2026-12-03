@@ -58,7 +58,7 @@ pulldown-cmark = "0.13"
 semver = "1"
 
 # HTTP client
-reqwest = { version = "0.13", default-features = false, features = ["form", "json", "rustls"] }
+reqwest = { version = "0.13", default-features = false, features = ["form", "json", "gzip", "rustls"] }
 
 # Templating
 minijinja = "2"

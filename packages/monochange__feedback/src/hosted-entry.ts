@@ -1,4 +1,3 @@
-import { startFeedbackSignIn, startHostedFeedback } from "./hosted.ts";
+import { startHostedFeedback } from "./hosted.ts";
 
-if (document.querySelector("[data-continue]")) startFeedbackSignIn(window);
-else startHostedFeedback(window);
+startHostedFeedback(window);

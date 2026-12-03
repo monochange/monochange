@@ -195,13 +195,35 @@ function execute(
 	});
 }
 
-/** Export pinned git blobs without copying .git, local changes, or host credentials. */
-export async function exportRepository(
+const IO_CONCURRENCY = 32;
+
+async function runConcurrent<T>(
+	items: readonly T[],
+	concurrency: number,
+	worker: (item: T) => Promise<void>,
+): Promise<void> {
+	let index = 0;
+	const runners = Array.from({ length: Math.min(concurrency, items.length) }, async () => {
+		while (index < items.length) {
+			const current = items[index++]!;
+			await worker(current);
+		}
+	});
+	await Promise.all(runners);
+}
+
+interface ExportedEntry {
+	path: string;
+	content: Buffer;
+	executable: boolean;
+}
+
+async function readAndWriteRepositoryBlobs(
 	repository: string,
 	commit: string,
 	target: string,
 	signal?: AbortSignal,
-): Promise<Map<string, RepositoryFile>> {
+): Promise<ExportedEntry[]> {
 	if (!/^[a-f0-9]{40}$/iu.test(commit)) throw new Error("Expected a pinned git commit");
 	const tree = await execute(
 		"git",
@@ -239,7 +261,8 @@ export async function exportRepository(
 		["--no-replace-objects", "-C", repository, "cat-file", "--batch"],
 		{ input: files.map((file) => file.sha).join("\n") + "\n", signal, limit: 100 * 1024 * 1024 },
 	);
-	const baseline = new Map<string, RepositoryFile>();
+	const entries: ExportedEntry[] = [];
+	const directories = new Set<string>();
 	let offset = 0;
 
 	for (const file of files) {
@@ -259,25 +282,79 @@ export async function exportRepository(
 
 		if (content.length !== size) throw new Error("Truncated git blob");
 		offset = newline + size + 2;
-		const destination = join(target, file.path);
+		const parent = dirname(join(target, file.path));
+		if (parent !== target) directories.add(parent);
+		entries.push({ path: file.path, content, executable: file.mode === "100755" });
+	}
 
-		await mkdir(dirname(destination), { recursive: true });
-		await writeFile(destination, content, { mode: file.mode === "100755" ? 0o755 : 0o644 });
-		baseline.set(file.path, { content, executable: file.mode === "100755" });
+	await runConcurrent([...directories], IO_CONCURRENCY, async (directory) => {
+		await mkdir(directory, { recursive: true });
+	});
+	await runConcurrent(entries, IO_CONCURRENCY, async (entry) => {
+		await writeFile(join(target, entry.path), entry.content, {
+			mode: entry.executable ? 0o755 : 0o644,
+		});
+	});
+
+	return entries;
+}
+
+/** Export pinned git blobs without copying .git, local changes, or host credentials. */
+export async function exportRepository(
+	repository: string,
+	commit: string,
+	target: string,
+	signal?: AbortSignal,
+): Promise<Map<string, RepositoryFile>> {
+	const entries = await readAndWriteRepositoryBlobs(repository, commit, target, signal);
+	const baseline = new Map<string, RepositoryFile>();
+
+	for (const entry of entries) {
+		baseline.set(entry.path, { content: entry.content, executable: entry.executable });
 	}
 
 	return baseline;
 }
 
-async function checkedFile(root: string, path: string): Promise<string> {
+/** Export pinned git blobs and retain only SHA-256 digests so large repos do not pin ~100 MB in RAM. */
+async function exportRepositoryDigests(
+	repository: string,
+	commit: string,
+	target: string,
+	signal?: AbortSignal,
+): Promise<Map<string, RepositoryFileDigest>> {
+	const entries = await readAndWriteRepositoryBlobs(repository, commit, target, signal);
+	const baseline = new Map<string, RepositoryFileDigest>();
+
+	for (const entry of entries) {
+		baseline.set(entry.path, {
+			sha256: hash(entry.content),
+			size: entry.content.length,
+			executable: entry.executable,
+		});
+	}
+
+	return baseline;
+}
+
+async function checkedFile(
+	root: string,
+	path: string,
+	verifiedDirs?: Set<string>,
+): Promise<string> {
 	if (!safePath(path)) throw new Error("Path is outside the worker's permitted checkout");
+	const parts = path.split("/");
 	let current = root;
 
-	for (const part of path.split("/")) {
-		current = join(current, part);
+	for (let i = 0; i < parts.length; i += 1) {
+		current = join(current, parts[i]!);
+		const isDirSegment = i < parts.length - 1;
+		if (isDirSegment && verifiedDirs?.has(current)) continue;
 		try {
-			if ((await lstat(current)).isSymbolicLink())
+			const stat = await lstat(current);
+			if (stat.isSymbolicLink())
 				throw new Error("Symlinks are not permitted in agent file operations");
+			if (isDirSegment && stat.isDirectory()) verifiedDirs?.add(current);
 		} catch (error) {
 			if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
 		}
@@ -417,16 +494,38 @@ async function check(
 				},
 			)
 		).toString("utf8");
-	} finally {
+	} catch (error) {
 		await execute(config.container.engine, ["rm", "--force", name], { timeout: 10_000 }).catch(
 			() => {},
 		);
+		throw error;
 	}
+}
+
+interface RepositoryFile {
+	content: Buffer;
+	executable: boolean;
+}
+
+interface RepositoryFileDigest {
+	sha256: string;
+	size: number;
+	executable: boolean;
+}
+
+type BaselineEntry = RepositoryFile | RepositoryFileDigest;
+
+function entryMatchesContent(previous: BaselineEntry, content: Buffer): boolean {
+	if ("sha256" in previous) {
+		return previous.size === content.length && previous.sha256 === hash(content);
+	}
+
+	return previous.content.length === content.length && previous.content.equals(content);
 }
 
 export async function collectChanges(
 	root: string,
-	baseline: Map<string, RepositoryFile>,
+	baseline: Map<string, BaselineEntry>,
 	scopes: string[],
 ): Promise<Change[]> {
 	const paths = new Set(baseline.keys());
@@ -448,11 +547,13 @@ export async function collectChanges(
 		}
 	}
 	await walk(root);
-	const changes: Change[] = [];
-	let bytes = 0;
 
-	for (const path of paths) {
-		const file = await checkedFile(root, path);
+	const orderedPaths = [...paths];
+	const verifiedDirs = new Set<string>();
+	const detected = new Map<string, Buffer | undefined>();
+
+	await runConcurrent(orderedPaths, IO_CONCURRENCY, async (path) => {
+		const file = await checkedFile(root, path, verifiedDirs);
 		let content: Buffer | undefined;
 		try {
 			content = await readFile(file);
@@ -460,8 +561,17 @@ export async function collectChanges(
 			if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
 		}
 		const previous = baseline.get(path);
+		if (previous && content && entryMatchesContent(previous, content)) return;
+		detected.set(path, content);
+	});
 
-		if (previous && content && hash(previous.content) === hash(content)) continue;
+	const changes: Change[] = [];
+	let bytes = 0;
+
+	for (const path of orderedPaths) {
+		if (!detected.has(path)) continue;
+		const content = detected.get(path);
+		const previous = baseline.get(path);
 
 		if (!allowedPath(path, scopes))
 			throw new Error(`A check changed a tracked file outside the approved plan: ${path}`);
@@ -484,11 +594,6 @@ export async function collectChanges(
 	if (!changes.length) throw new Error("Agent returned no changes");
 
 	return changes;
-}
-
-interface RepositoryFile {
-	content: Buffer;
-	executable: boolean;
 }
 interface ModelAction {
 	action?: string;
@@ -576,7 +681,7 @@ async function finishJob(
 	config: WorkerConfig,
 	job: Job,
 	root: string,
-	baseline: Map<string, RepositoryFile>,
+	baseline: Map<string, BaselineEntry>,
 	plan: Plan | undefined,
 	signal: AbortSignal,
 ): Promise<{ plan?: Plan; changes?: Change[] }> {
@@ -617,7 +722,7 @@ export async function runAgent(
 	const root = await mkdtemp(join(tmpdir(), "monochange-feedback-"));
 	await chmod(root, 0o700);
 	try {
-		const baseline = await exportRepository(repository, job.brief.commit, root, signal);
+		const baseline = await exportRepositoryDigests(repository, job.brief.commit, root, signal);
 		const history: any[] = [
 			{
 				role: "system",
@@ -823,8 +928,9 @@ async function pairWorker(config: WorkerConfig, file: string) {
 
 async function pollWorker(config: WorkerConfig, file: string, once: string | undefined) {
 	for (;;) {
+		let worked = false;
 		try {
-			await runOnce(config, `${file}.pending.json`);
+			worked = await runOnce(config, `${file}.pending.json`);
 		} catch (error) {
 			console.error(String(error));
 
@@ -832,7 +938,7 @@ async function pollWorker(config: WorkerConfig, file: string, once: string | und
 		}
 
 		if (once === "--once") break;
-		await new Promise((accept) => setTimeout(accept, 10_000));
+		if (!worked) await new Promise((accept) => setTimeout(accept, 10_000));
 	}
 }
 

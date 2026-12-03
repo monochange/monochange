@@ -43,6 +43,7 @@ const SNIPPET_LENGTH: usize = 160;
 /// The canonical table of contents and its rendered chapters.
 pub struct Book {
 	pub chapters: Vec<BookChapter>,
+	chapters_by_href: HashMap<String, usize>,
 }
 
 /// Navigation and full-text search built alongside a [`Book`].
@@ -91,12 +92,9 @@ impl Book {
 	/// pass over the sources.
 	pub fn read_indexed(files: &include_dir::Dir<'_>) -> Result<(Self, BookIndex), String> {
 		let summary = read_file(files, "SUMMARY.md")?;
-		let syntax = book_syntaxes()?;
 		let mut section = "Overview".to_owned();
-		let mut chapters = Vec::new();
-		let mut navigation = Vec::new();
-		let mut sections = Vec::new();
 		let mut list_depth = 0_u8;
+		let mut raw_chapters: Vec<(String, String, String, u8, &str)> = Vec::new();
 		let mut events = Parser::new(summary);
 
 		while let Some(event) = events.next() {
@@ -121,46 +119,103 @@ impl Book {
 					);
 					let source = dest_url.trim_start_matches("./").to_owned();
 					let markdown = read_file(files, &source)?;
-					let rendered = render_markdown(markdown, &source, &syntax)?;
-					let index = chapters.len();
-					sections.extend(rendered.sections.into_iter().map(|rendered| {
-						SearchSection {
-							chapter: index,
-							heading_lower: rendered
-								.heading
-								.as_deref()
-								.unwrap_or_default()
-								.to_ascii_lowercase(),
-							text_lower: rendered.text.to_ascii_lowercase(),
-							heading: rendered.heading,
-							anchor: rendered.anchor,
-							text: rendered.text,
-						}
-					}));
-					let href = chapter_href(&source);
-					navigation.push(ChapterLink {
-						title: title.clone(),
-						href: href.clone(),
-						section: section.clone(),
-						depth: list_depth.saturating_sub(1),
-					});
-					chapters.push(BookChapter {
+					raw_chapters.push((
 						title,
-						href,
-						html: rendered.html,
-						headings: rendered.headings,
 						source,
-						section: section.clone(),
-						previous: None,
-						next: None,
-					});
+						section.clone(),
+						list_depth.saturating_sub(1),
+						markdown,
+					));
 				}
 				_ => {}
 			}
 		}
 
-		if chapters.is_empty() {
+		if raw_chapters.is_empty() {
 			return Err("book has no chapters".to_owned());
+		}
+
+		let syntax = book_syntaxes()?;
+		let worker_count = std::thread::available_parallelism()
+			.map_or(1, std::num::NonZeroUsize::get)
+			.min(raw_chapters.len());
+
+		let mut rendered_chapters: Vec<Result<RenderedChapter, String>> = if worker_count <= 1 {
+			raw_chapters
+				.iter()
+				.map(|(_, source, _, _, markdown)| render_markdown(markdown, source, &syntax))
+				.collect()
+		} else {
+			let chunk_size = raw_chapters.len().div_ceil(worker_count);
+			std::thread::scope(|scope| {
+				let handles: Vec<_> = raw_chapters
+					.chunks(chunk_size)
+					.map(|chunk| {
+						let syntax = &syntax;
+						scope.spawn(move || {
+							chunk
+								.iter()
+								.map(|(_, source, _, _, markdown)| {
+									render_markdown(markdown, source, syntax)
+								})
+								.collect::<Vec<_>>()
+						})
+					})
+					.collect();
+
+				let mut combined = Vec::with_capacity(raw_chapters.len());
+				for handle in handles {
+					let chunk_results = handle
+						.join()
+						.unwrap_or_else(|_| vec![Err("book render worker panicked".to_owned())]);
+					combined.extend(chunk_results);
+				}
+				combined
+			})
+		};
+
+		let mut chapters = Vec::with_capacity(raw_chapters.len());
+		let mut navigation = Vec::with_capacity(raw_chapters.len());
+		let mut sections = Vec::new();
+		let mut chapters_by_href = HashMap::with_capacity(raw_chapters.len());
+
+		for ((title, source, section, depth, _), rendered_result) in
+			raw_chapters.into_iter().zip(rendered_chapters.drain(..))
+		{
+			let rendered = rendered_result?;
+			let index = chapters.len();
+			sections.extend(rendered.sections.into_iter().map(|rendered| {
+				SearchSection {
+					chapter: index,
+					heading_lower: rendered
+						.heading
+						.as_deref()
+						.unwrap_or_default()
+						.to_ascii_lowercase(),
+					text_lower: rendered.text.to_ascii_lowercase(),
+					heading: rendered.heading,
+					anchor: rendered.anchor,
+					text: rendered.text,
+				}
+			}));
+			let href = chapter_href(&source);
+			chapters_by_href.entry(href.clone()).or_insert(index);
+			navigation.push(ChapterLink {
+				title: title.clone(),
+				href: href.clone(),
+				section: section.clone(),
+				depth,
+			});
+			chapters.push(BookChapter {
+				title,
+				href,
+				html: rendered.html,
+				headings: rendered.headings,
+				source,
+				section,
+				previous: None,
+				next: None,
+			});
 		}
 
 		for (index, chapter) in chapters.iter_mut().enumerate() {
@@ -172,7 +227,10 @@ impl Book {
 		}
 
 		Ok((
-			Self { chapters },
+			Self {
+				chapters,
+				chapters_by_href,
+			},
 			BookIndex {
 				navigation,
 				sections,
@@ -184,7 +242,9 @@ impl Book {
 	pub fn chapter(&self, slug: &str) -> Option<&BookChapter> {
 		let href = chapter_slug_href(slug);
 
-		self.chapters.iter().find(|chapter| chapter.href == href)
+		self.chapters_by_href
+			.get(href.as_str())
+			.and_then(|&index| self.chapters.get(index))
 	}
 }
 
@@ -278,12 +338,86 @@ impl BookIndex {
 	}
 }
 
-/// Render once per server process; source files are embedded in the binary.
+include!(concat!(env!("OUT_DIR"), "/compiled_book.rs"));
+
+/// Load the build-time pre-rendered book and search index once per server process.
 fn compiled() -> Result<&'static (Book, BookIndex), String> {
 	static BOOK: OnceLock<Result<(Book, BookIndex), String>> = OnceLock::new();
-	BOOK.get_or_init(|| Book::read_indexed(&BOOK_FILES))
-		.as_ref()
-		.map_err(Clone::clone)
+	BOOK.get_or_init(|| {
+		if PRECOMPILED_CHAPTERS.is_empty() {
+			return Book::read_indexed(&BOOK_FILES);
+		}
+
+		let mut chapters = Vec::with_capacity(PRECOMPILED_CHAPTERS.len());
+		let mut navigation = Vec::with_capacity(PRECOMPILED_CHAPTERS.len());
+		let mut chapters_by_href = HashMap::with_capacity(PRECOMPILED_CHAPTERS.len());
+
+		for (index, &(title, href, html, source, section, depth, headings)) in
+			PRECOMPILED_CHAPTERS.iter().enumerate()
+		{
+			chapters_by_href.entry(href.to_owned()).or_insert(index);
+			navigation.push(ChapterLink {
+				title: title.to_owned(),
+				href: href.to_owned(),
+				section: section.to_owned(),
+				depth,
+			});
+			chapters.push(BookChapter {
+				title: title.to_owned(),
+				href: href.to_owned(),
+				html: html.to_owned(),
+				headings: headings
+					.iter()
+					.map(|&(level, text, id)| {
+						BookHeading {
+							level,
+							text: text.to_owned(),
+							id: id.to_owned(),
+						}
+					})
+					.collect(),
+				source: source.to_owned(),
+				section: section.to_owned(),
+				previous: None,
+				next: None,
+			});
+		}
+
+		for (index, chapter) in chapters.iter_mut().enumerate() {
+			chapter.previous = index
+				.checked_sub(1)
+				.and_then(|previous| navigation.get(previous))
+				.cloned();
+			chapter.next = navigation.get(index + 1).cloned();
+		}
+
+		let sections = PRECOMPILED_SECTIONS
+			.iter()
+			.map(|&(chapter, heading, anchor, text)| {
+				SearchSection {
+					chapter,
+					heading_lower: heading.unwrap_or_default().to_ascii_lowercase(),
+					text_lower: text.to_ascii_lowercase(),
+					heading: heading.map(str::to_owned),
+					anchor: anchor.map(str::to_owned),
+					text: text.to_owned(),
+				}
+			})
+			.collect();
+
+		Ok((
+			Book {
+				chapters,
+				chapters_by_href,
+			},
+			BookIndex {
+				navigation,
+				sections,
+			},
+		))
+	})
+	.as_ref()
+	.map_err(Clone::clone)
 }
 
 /// The book, rendered once per server process.

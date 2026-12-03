@@ -95,15 +95,7 @@ async fn build_report(
 ) -> MonochangeResult<AnalyzeReport> {
 	let (release_ref, main_ref, head_ref) = refs;
 	let configuration = load_workspace_configuration(root)?;
-	let discovery = discover_workspace(root)?;
-	let selected_record_id =
-		resolve_package_reference(package_reference, root, &discovery.packages)?;
-	let selected_package = discovery
-		.packages
-		.iter()
-		.find(|package| package.id == selected_record_id)
-		.cloned()
-		.expect("resolved package should exist in discovery packages");
+	let selected_package = resolve_selected_package(root, &configuration, package_reference)?;
 	let selected_package_id = preferred_package_id(&selected_package);
 	let selected_manifest_path = selected_package
 		.relative_manifest_path(root)
@@ -133,6 +125,8 @@ async fn build_report(
 		detection_level,
 		..AnalysisConfig::default()
 	};
+	let session = monochange_analysis::AnalysisSession::new(root, config)?
+		.with_package_filter(Some(vec![selected_package_id.clone()]));
 	let mut warnings = Vec::new();
 	let (first_release, frames) = if let Some(release_ref) = &resolved_release_ref {
 		let refs = ReleaseTrajectoryRefs {
@@ -141,7 +135,7 @@ async fn build_report(
 			head_ref: head_ref.clone(),
 		};
 		let trajectory =
-			monochange_analysis::analyze_release_trajectory_for_refs(root, &refs, &config)?;
+			monochange_analysis::analyze_release_trajectory_for_refs_in_session(&session, &refs)?;
 		warnings.extend(trajectory.warnings);
 		(
 			false,
@@ -168,7 +162,7 @@ async fn build_report(
 			release_identity.as_ref(),
 		));
 		let main_to_head =
-			analyze_package_range(root, &main_ref, &head_ref, &config, &selected_package_id)?;
+			analyze_package_range(&session, &main_ref, &head_ref, &selected_package_id)?;
 		(
 			true,
 			AnalyzeFrames {
@@ -202,17 +196,16 @@ async fn build_report(
 }
 
 fn analyze_package_range(
-	root: &Path,
+	session: &monochange_analysis::AnalysisSession,
 	base: &str,
 	head: &str,
-	config: &AnalysisConfig,
 	selected_package_id: &str,
 ) -> MonochangeResult<ChangeAnalysis> {
 	let frame = ChangeFrame::CustomRange {
 		base: base.to_string(),
 		head: head.to_string(),
 	};
-	let analysis = monochange_analysis::analyze_changes(root, &frame, config)?;
+	let analysis = session.analyze(&frame)?;
 
 	Ok(filter_change_analysis(analysis, selected_package_id))
 }
@@ -276,6 +269,64 @@ async fn fallback_default_branch(root: &Path) -> MonochangeResult<String> {
 	))
 }
 
+fn resolve_selected_package(
+	root: &Path,
+	configuration: &monochange_core::WorkspaceConfiguration,
+	package_reference: &str,
+) -> MonochangeResult<PackageRecord> {
+	if let Some(definition) = configuration.package_by_id(package_reference)
+		&& definition.package_type != monochange_core::PackageType::GitHubActions
+	{
+		let registry = crate::workspace_ops::build_ecosystem_registry();
+		let path = root.join(&definition.path);
+		if let Ok(Some(mut package)) =
+			registry.load_configured(root, &path, definition.package_type.into())
+		{
+			package.rebase_id(root);
+			package
+				.metadata
+				.insert("config_id".to_string(), definition.id.clone());
+			if let Some(group) = configuration
+				.groups
+				.iter()
+				.find(|group| group.packages.iter().any(|member| member == &definition.id))
+			{
+				package.version_group_id = Some(group.id.clone());
+			}
+			return Ok(package);
+		}
+	}
+
+	let discovery = discover_workspace(root)?;
+	let selected_record_id =
+		resolve_package_reference(package_reference, root, &discovery.packages)?;
+	Ok(discovery
+		.packages
+		.iter()
+		.find(|package| package.id == selected_record_id)
+		.cloned()
+		.expect("resolved package should exist in discovery packages"))
+}
+
+fn has_no_git_tags_fast(root: &Path) -> bool {
+	let git_dir = root.join(".git");
+	if !git_dir.is_dir() {
+		return false;
+	}
+	let tags_dir = git_dir.join("refs/tags");
+	let has_loose_tags = tags_dir.is_dir()
+		&& std::fs::read_dir(&tags_dir)
+			.ok()
+			.and_then(|mut entries| entries.next())
+			.is_some();
+	if has_loose_tags {
+		return false;
+	}
+	let packed_has_tags = std::fs::read_to_string(git_dir.join("packed-refs"))
+		.is_ok_and(|contents| contents.contains("refs/tags/"));
+	!packed_has_tags
+}
+
 async fn latest_release_tag_for_identity(
 	root: &Path,
 	release_identity: Option<&EffectiveReleaseIdentity>,
@@ -286,6 +337,10 @@ async fn latest_release_tag_for_identity(
 	};
 
 	if !release_identity.tag {
+		return Ok(None);
+	}
+
+	if has_no_git_tags_fast(root) {
 		return Ok(None);
 	}
 

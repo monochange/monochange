@@ -10,6 +10,7 @@
 
 pub mod auth;
 pub mod book;
+pub mod client_types;
 pub mod installation;
 pub mod model_keys;
 pub mod organizations;
@@ -37,16 +38,6 @@ pub use book::BookPage;
 pub use book::BookSearchHit;
 pub use book::ChapterLink;
 #[cfg(feature = "client")]
-pub use client_auth::ClientKind;
-#[cfg(feature = "client")]
-pub use client_auth::ClientSession;
-#[cfg(feature = "client")]
-pub use client_auth::ClientSessionInfo;
-#[cfg(feature = "client")]
-pub use client_auth::ClientTokenRequest;
-#[cfg(feature = "client")]
-pub use client_auth::ConnectPreview;
-#[cfg(feature = "client")]
 pub use client_auth::code_challenge;
 #[cfg(feature = "client")]
 pub use client_auth::is_valid_code_challenge;
@@ -56,6 +47,11 @@ pub use client_auth::is_valid_code_verifier;
 pub use client_auth::is_valid_state;
 #[cfg(feature = "client")]
 pub use client_auth::pkce_pair;
+pub use client_types::ClientKind;
+pub use client_types::ClientSession;
+pub use client_types::ClientSessionInfo;
+pub use client_types::ClientTokenRequest;
+pub use client_types::ConnectPreview;
 pub use installation::PermissionUpdate;
 pub use installation::ReleaseCutSetupResult;
 pub use installation::ReleaseCutSuggestion;
