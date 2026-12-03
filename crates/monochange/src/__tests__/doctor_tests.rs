@@ -1,6 +1,7 @@
 //! Tests for the `monochange doctor` environment checks.
 
 use std::fs;
+use std::path::PathBuf;
 
 use monochange_config::load_workspace_configuration;
 use tempfile::tempdir;
@@ -10,6 +11,12 @@ use super::DoctorStatus;
 use super::collect_doctor_report;
 use crate::OutputFormat;
 use crate::doctor::render_doctor_report;
+
+fn fixture_path(relative: &str) -> PathBuf {
+	PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+		.join("../../fixtures/tests")
+		.join(relative)
+}
 
 fn write_config(contents: &str) -> tempfile::TempDir {
 	let tempdir = tempdir().unwrap_or_else(|error| panic!("tempdir: {error}"));
@@ -193,19 +200,15 @@ fn summary_reports_all_checks_passed_with_no_missing() {
 	assert_eq!(report.summary_text(), "all 1 checks passed");
 }
 
+/// The silent tool is a committed executable fixture. Creating it here would
+/// hold a write descriptor in the multi-threaded test process, and a sibling
+/// test thread that forks before this test execs the script would leave the
+/// child holding that descriptor until exec, making the kernel reject the
+/// script with ETXTBSY on Linux.
 #[test]
 #[cfg(unix)]
 fn tool_that_prints_no_version_is_reported_missing() {
-	let dir = tempdir().unwrap_or_else(|error| panic!("tempdir: {error}"));
-	let script = dir.path().join("silent-tool");
-	fs::write(&script, "#!/bin/sh\nexit 0\n")
-		.unwrap_or_else(|error| panic!("write script: {error}"));
-	use std::os::unix::fs::PermissionsExt;
-	let mut permissions = fs::metadata(&script)
-		.unwrap_or_else(|error| panic!("metadata: {error}"))
-		.permissions();
-	permissions.set_mode(0o755);
-	fs::set_permissions(&script, permissions).unwrap_or_else(|error| panic!("chmod: {error}"));
+	let script = fixture_path("doctor/silent-tool");
 
 	let status = super::tool_version(script.to_str().unwrap_or_default());
 
