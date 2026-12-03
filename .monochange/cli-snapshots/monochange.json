@@ -3,7 +3,7 @@
 	"kind": "cli-surface",
 	"tool": {
 		"name": "monochange",
-		"version": "0.22.1"
+		"version": "0.23.0"
 	},
 	"provenance": {
 		"extractor": "clap",
@@ -317,6 +317,22 @@
 					"path": [
 						"migrate",
 						"release-records"
+					],
+					"hidden": false,
+					"max_bump": "major",
+					"parser": {
+						"flags_are_posix_noncompliant": false,
+						"options_must_precede_arguments": false,
+						"option_arg_separators": [
+							" ",
+							"="
+						]
+					}
+				},
+				{
+					"path": [
+						"migrate",
+						"ci-config"
 					],
 					"hidden": false,
 					"max_bump": "major",
