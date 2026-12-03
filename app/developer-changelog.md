@@ -2,6 +2,73 @@
 
 Release notes for website developers and operators.
 
+## 0.5.5
+
+### 🐛 Fixed
+
+#### Add `opencode-go-decision` provider for `monochange ci decide`
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #933](https://github.com/monochange/monochange/pull/933)
+
+> **Breaking change:** `monochange::ci::CiDecisionProvider` and `monochange_config::CiModelProvider` are now `#[non_exhaustive]`, `CiDecisionProvider` gained the `OpencodeGoDecision` variant, and `CiModelProvider` gained `thresholds: Option<CiModelThresholds>`.
+>
+> Update exhaustive `match` arms on `CiDecisionProvider` to include `CiDecisionProvider::OpencodeGoDecision` and a wildcard (`_ => ...`) arm, and replace external struct literals constructing `CiModelProvider` with `CiModelProvider::new(...)` (setting optional fields afterward).
+
+`monochange ci decide` now supports `provider = "opencode-go-decision"` under `[ci.model]` and `--provider opencode-go-decision` to query OpenCode Go's System One decision endpoint (`https://opencode.ai/inference/go/systemone/v1/systemone`, overridable via `OPENCODE_GO_DECISION_API_URL`, `[ci.model].url`, or `--api-url`) using `OPENCODE_GO_API_KEY` and defaulting to `gpt-6-luna-decision`. Each decide run sends one names-only `POST` with `User-Agent: monochange-ci/1.0` (and no `x-opencode-session` header), omitting `always = true` and learned-rule jobs, and evaluates valid per-job `noul` probabilities with `noul >= threshold[rigor]` (falling back per job to the workspace graph on invalid or missing `noul`).
+
+```toml
+[ci.model]
+provider = "opencode-go-decision"
+name = "gpt-6-luna-decision"
+
+[ci.model.thresholds]
+lenient = 0.70
+balanced = 0.50
+strict = 0.30
+pedantic = 0.05
+```
+
+The built-in thresholds (`0.70` / `0.50` / `0.30` / `0.05`) are provisional and untuned; they will change after a held-out evaluation on a fresh scenario set, so pin `[ci.model.thresholds]` if you need stable behaviour.
+
+```rust
+// before
+// let cfg = CiModelProvider { provider: "openrouter".into(), name: None, api_key_env: None, url: None };
+
+// after
+let mut cfg = monochange_config::CiModelProvider::new("opencode-go-decision");
+cfg.thresholds = Some(monochange_config::DEFAULT_DECISION_THRESHOLDS);
+```
+
+#### Reconcile legacy installation account IDs on resync and harden org binding
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #934](https://github.com/monochange/monochange/pull/934)
+
+Existing GitHub App installations recorded before `installations.github_account_id` existed kept `NULL` in that column, causing `POST /api/hosted_ci_decide` to reject their GitHub Actions OIDC requests with `403 repository_not_installed` until an installation webhook arrived.
+
+This change reconciles missing account IDs live against GitHub during dashboard resyncs and hardens installation-to-organisation binding without altering the CI-decide request path:
+
+- **Dashboard reconciliation (`link_legacy_installations`)**: Visits any accessible installation missing either `organization_id` or `github_account_id` (capped at 20 GitHub lookups per request, with no retries and non-blocking error handling). A `200` from `GET /app/installations/{id}` fills `NULL` `github_account_id` through `link_installation_organization`, while a `404` or other failure leaves the row unchanged and `NULL` so revoked or uninstalled installations continue to fail closed.
+- **Refuse conflicting links (`link_installation_organization`)**: Returns `LinkInstallationOutcome::AccountConflict` and writes nothing to `organizations` or `installations` when the installation already records a different `github_account_id` or is already linked to an organisation with a different `(provider, github_id)`, and likewise rolls back and writes nothing when the installation has vanished (`InstallationUnavailable`) or a GitHub account ID is non-positive (`InvalidAccount`). Emits a `tracing::warn!` carrying the installation ID only. Webhook deliveries (`sync_installation`) do not fail on a non-linked outcome, and dashboard resyncs do not mark repositories linked to the conflicting organisation.
+- **Resolve-time defence in depth (`resolve_key_for_github_repository`)**: When an installation has a linked `organization_id`, verifies that the linked `organizations` row has `provider = 'github'` and `github_id = expected_owner_id`, returning `RepositoryModelLookup::OwnerMismatch` (403, zero provider calls) otherwise.
+
+Existing installations start working with hosted CI-decide after one dashboard visit by someone with access to them, or after any installation webhook.
+
+#### Document `[ci]` rigor, default-skip jobs, and `migrate ci-config`
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #926](https://github.com/monochange/monochange/pull/926)
+
+The embedded configuration book and published `monochange.schema.json` now document the redesigned `[ci]` gatekeeper configuration, including the `default` and `rigor` reference tables (missing model verdicts falling back to the graph at every rigor, `strict`/`pedantic` preventing model vetoes on unowned files, and `pedantic` running jobs on unowned ignored edits such as README or changeset-only PRs), per-default GitHub Actions `if:` snippets, `--on-error run-all` behaviour for default-skip jobs, and the legacy-key migration table for `monochange migrate ci-config`.
+
+- **Replace provisional CI threshold wording with held-out check results.** The `opencode-go-decision` threshold documentation in `monochange_config`, the generated `monochange.schema.json` schemas, and the configuration guide no longer describe the built-in `noul` defaults (`0.70` / `0.50` / `0.30` / `0.05`) as provisional or untuned. The docs now record that these defaults were checked post hoc against a 20-scenario held-out set with no missed must-run jobs at `balanced`, `strict`, or `pedantic` (with `lenient` not covered and a tuned flat `0.65` vector rejected), link to `evals/ci-gatekeeper/report-decision-v2.md`, recommend the default model `gpt-6-luna-decision`, and keep the advice to pin `[ci.model.thresholds]` for stable behaviour. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #938](https://github.com/monochange/monochange/pull/938)
+
+#### Prevent debug WASM hydration from overflowing the 1 MiB shadow stack
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #932](https://github.com/monochange/monochange/pull/932)
+
+Debug web builds (`leptoskit dev` and `build:web` without `--release`) previously trapped during client hydration with `RuntimeError: memory access out of bounds` on every route in both the website (`monochange_app`) and projects (`monochange_projects_web`) browser entries. Because `tachys` implements `RenderHtml::hydrate_async` as unboxed async state machines across nested static view tuples, unoptimized (`opt-level = 0`) frames from `wasm-bindgen`'s `future_to_promise` through `hydrate_from_async` into `NavBar` accumulated more than the default 1 MiB (`1,048,576` B) shadow stack and underflowed `__stack_pointer`, leaving global 0 corrupted for all subsequent WASM calls.
+
+`NavBar` in `monochange_projects` now erases its view tree at the component boundary with `.into_any()` (heap-boxing its `hydrate_async` future), and both browser `hydrate()` entrypoints (`monochange_app` and `monochange_projects_web`) wrap `leptos::mount::hydrate_from_async(...)` in `Box::pin(...)` so the outer `wasm-bindgen` async wrapper frames no longer carry the root view future on the shadow stack. This keeps the default 1 MiB shadow stack and initial linear memory footprint unchanged, shrinks the largest debug shadow stack frames from `209.4 KiB` / `195.0 KiB` to `50.5 KiB` / `44.5 KiB` (and release frames from `94.2 KiB` / `86.7 KiB` to `9.9 KiB` / `6.4 KiB`), and adds a unit test (`navbar_erases_its_view_type_at_the_component_boundary`) to catch regressions.
+
 ## 0.5.4
 
 ### 🚀 Feature
