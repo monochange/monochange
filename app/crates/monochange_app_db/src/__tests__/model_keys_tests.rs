@@ -1090,6 +1090,14 @@ async fn installation_owner_change_trigger_clears_personal_links_without_clearin
 	);
 }
 
+enum VerifiedOwnerFailureMode {
+	NullAccountId,
+	NullOrganizationLink,
+	NonGithubOrgProvider,
+	MismatchedOrgGithubId,
+	UnexpectedAccountType,
+}
+
 #[tokio::test]
 async fn verified_owner_rule_is_enforced_across_every_key_and_classification_path() {
 	// 1. Structural enforcement: VERIFIED_OWNER_PREDICATE carries all three
@@ -1119,20 +1127,12 @@ async fn verified_owner_rule_is_enforced_across_every_key_and_classification_pat
 	// 2. Behavioural enforcement across every failure mode of the unifying rule
 	// for all 5 paths: resolve, link-write, ownership lookup, dashboard
 	// classification, and account link inactive status.
-	enum FailureMode {
-		NullAccountId,
-		NullOrganizationLink,
-		NonGithubOrgProvider,
-		MismatchedOrgGithubId,
-		UnexpectedAccountType,
-	}
-
 	for mode in [
-		FailureMode::NullAccountId,
-		FailureMode::NullOrganizationLink,
-		FailureMode::NonGithubOrgProvider,
-		FailureMode::MismatchedOrgGithubId,
-		FailureMode::UnexpectedAccountType,
+		VerifiedOwnerFailureMode::NullAccountId,
+		VerifiedOwnerFailureMode::NullOrganizationLink,
+		VerifiedOwnerFailureMode::NonGithubOrgProvider,
+		VerifiedOwnerFailureMode::MismatchedOrgGithubId,
+		VerifiedOwnerFailureMode::UnexpectedAccountType,
 	] {
 		let pool = setup_db().await;
 		let alice_key = create_user_key(
@@ -1186,26 +1186,26 @@ async fn verified_owner_rule_is_enforced_across_every_key_and_classification_pat
 		.unwrap();
 
 		match mode {
-			FailureMode::NullAccountId => {
+			VerifiedOwnerFailureMode::NullAccountId => {
 				// Legacy inferred User + Org rows with github_account_id = NULL.
 				sqlx::query("UPDATE installations SET github_account_id = NULL WHERE id IN (1, 2)")
 					.execute(&pool)
 					.await
 					.unwrap();
 			}
-			FailureMode::NullOrganizationLink => {
+			VerifiedOwnerFailureMode::NullOrganizationLink => {
 				sqlx::query("UPDATE installations SET organization_id = NULL WHERE id IN (1, 2)")
 					.execute(&pool)
 					.await
 					.unwrap();
 			}
-			FailureMode::NonGithubOrgProvider => {
+			VerifiedOwnerFailureMode::NonGithubOrgProvider => {
 				sqlx::query("UPDATE organizations SET provider = 'gitlab' WHERE id IN (1, 10)")
 					.execute(&pool)
 					.await
 					.unwrap();
 			}
-			FailureMode::MismatchedOrgGithubId => {
+			VerifiedOwnerFailureMode::MismatchedOrgGithubId => {
 				// Same-installation relink to a different account's org row.
 				sqlx::query("UPDATE installations SET organization_id = 2 WHERE id = 1")
 					.execute(&pool)
@@ -1216,7 +1216,7 @@ async fn verified_owner_rule_is_enforced_across_every_key_and_classification_pat
 					.await
 					.unwrap();
 			}
-			FailureMode::UnexpectedAccountType => {
+			VerifiedOwnerFailureMode::UnexpectedAccountType => {
 				sqlx::query("UPDATE organizations SET account_type = 'Bot' WHERE id IN (1, 10)")
 					.execute(&pool)
 					.await

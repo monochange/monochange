@@ -465,14 +465,17 @@ async fn installations_record_their_organisation_for_projects() {
 async fn sparse_new_installation_webhooks_return_400_log_missing_field_and_create_no_rows() {
 	use tracing::instrument::WithSubscriber;
 
-	struct FieldRecorder<'a>(&'a mut Vec<(String, String)>);
+	type CapturedLogFields = Vec<(String, String)>;
+	type CapturedLogEvents = std::sync::Arc<std::sync::Mutex<Vec<CapturedLogFields>>>;
+
+	struct FieldRecorder<'a>(&'a mut CapturedLogFields);
 	impl tracing::field::Visit for FieldRecorder<'_> {
 		fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
 			self.0.push((field.name().to_owned(), format!("{value:?}")));
 		}
 	}
 
-	struct WarnCapture(std::sync::Arc<std::sync::Mutex<Vec<Vec<(String, String)>>>>);
+	struct WarnCapture(CapturedLogEvents);
 	impl tracing::Subscriber for WarnCapture {
 		fn enabled(&self, metadata: &tracing::Metadata<'_>) -> bool {
 			*metadata.level() <= tracing::Level::WARN
