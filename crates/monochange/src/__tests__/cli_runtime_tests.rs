@@ -2046,46 +2046,28 @@ fn cut_prepare_and_standalone_open_release_request_use_latest_green_and_exclude_
 			.await;
 		server
 			.mock_async(|when, then| {
-				when.method(httpmock::Method::GET)
-					.path("/repos/acme/widgets/commits")
-					.query_param("sha", "main");
-				then.status(200)
-					.json_body(serde_json::json!([{ "sha": m2 }, { "sha": m1 }]));
-			})
-			.await;
-		server
-			.mock_async(|when, then| {
-				when.method(httpmock::Method::GET)
-					.path(format!("/repos/acme/widgets/commits/{m2}/status"));
-				then.status(200)
-					.json_body(serde_json::json!({ "state": "pending", "total_count": 0 }));
-			})
-			.await;
-		server
-			.mock_async(|when, then| {
-				when.method(httpmock::Method::GET)
-					.path(format!("/repos/acme/widgets/commits/{m2}/check-runs"));
+				when.method(httpmock::Method::POST).path("/graphql");
 				then.status(200).json_body(serde_json::json!({
-					"total_count": 1,
-					"check_runs": [{ "status": "completed", "conclusion": "failure" }]
-				}));
-			})
-			.await;
-		server
-			.mock_async(|when, then| {
-				when.method(httpmock::Method::GET)
-					.path(format!("/repos/acme/widgets/commits/{m1}/status"));
-				then.status(200)
-					.json_body(serde_json::json!({ "state": "success", "total_count": 1 }));
-			})
-			.await;
-		server
-			.mock_async(|when, then| {
-				when.method(httpmock::Method::GET)
-					.path(format!("/repos/acme/widgets/commits/{m1}/check-runs"));
-				then.status(200).json_body(serde_json::json!({
-					"total_count": 1,
-					"check_runs": [{ "status": "completed", "conclusion": "success" }]
+					"data": {
+						"repository": {
+							"ref": {
+								"target": {
+									"history": {
+										"nodes": [
+											{
+												"oid": m2,
+												"statusCheckRollup": { "state": "FAILURE" }
+											},
+											{
+												"oid": m1,
+												"statusCheckRollup": { "state": "SUCCESS" }
+											}
+										]
+									}
+								}
+							}
+						}
+					}
 				}));
 			})
 			.await;

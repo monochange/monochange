@@ -1630,16 +1630,13 @@ async fn build_sticky_banner_body(
 	else {
 		return Ok(active_pr.body.clone());
 	};
-	let sorted_tags = load_sorted_tags(root).await;
-	let unsynced = release_cut::collect_unsynced_published_releases(root, &sorted_tags).await?;
-	let consumed = release_cut::unsynced_consumed_changeset_paths(root, &unsynced);
 	let base_ref = resolve_cut_banner_base_ref(root, &source.pull_requests.base).await;
 	let banner = release_cut::compute_cut_status_banner(
 		root,
 		&metadata,
 		&base_ref,
 		&source.pull_requests.cut.refresh_command,
-		&consumed,
+		None,
 	)
 	.await?;
 	Ok(monochange_hosting::cut::upsert_cut_status_banner(
@@ -2474,7 +2471,8 @@ async fn execute_tag_release_step(
 		.get("push")
 		.and_then(|values| values.first())
 		.is_none_or(|value| value == "true");
-	if let Ok(discovery) = discover_release_record(state.root, from).await
+	let discovery = discover_release_record(state.root, from).await;
+	if let Ok(discovery) = discovery.as_ref()
 		&& discovery.distance == 0
 		&& let Some(source_commit) = discovery.record.synced_from_commit.as_deref()
 	{
@@ -2492,11 +2490,12 @@ async fn execute_tag_release_step(
 		from,
 	)
 	.await?;
+	let discovery = discovery?;
 
 	Ok(Some(
-		render_release_tag_report(
+		render_release_tag_report_for_discovery(
 			state.root,
-			from,
+			&discovery,
 			context.output_format,
 			push,
 			context.dry_run,

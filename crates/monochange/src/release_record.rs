@@ -18,17 +18,18 @@ use monochange_core::release_record_tag_names;
 use serde::Serialize;
 
 use crate::OutputFormat;
-use crate::git_support::create_git_tag;
 use crate::git_support::find_first_parent_release_record_commits;
 use crate::git_support::find_first_parent_release_record_commits_limited;
 use crate::git_support::first_parent_commit_distance;
 use crate::git_support::git_is_ancestor;
+use crate::git_support::load_tag_commit_map;
 use crate::git_support::move_git_tag;
 use crate::git_support::push_git_tags;
 use crate::git_support::push_git_tags_without_force;
 use crate::git_support::read_git_file_at_commit;
 use crate::git_support::resolve_git_commit_ref;
 use crate::git_support::resolve_git_tag_commit;
+use crate::git_support::update_git_tags_batch;
 use crate::hosted_sources;
 use crate::output::text::Outcome;
 use crate::output::text::TableCell;
@@ -135,6 +136,47 @@ async fn try_resolve_release_record_candidates(
 	}
 
 	Ok(None)
+}
+
+/// Discover a durable release record located directly on `commit_sha` (`distance == 0`)
+/// without walking ancestor history.
+pub(crate) async fn discover_release_record_at_commit(
+	root: &Path,
+	input_ref: &str,
+	commit_sha: &str,
+) -> MonochangeResult<Option<ReleaseRecordDiscovery>> {
+	let candidates =
+		find_first_parent_release_record_commits_limited(root, commit_sha, Some(1)).await?;
+	let Some(candidate) = candidates.into_iter().next() else {
+		return Ok(None);
+	};
+	if candidate.commit != commit_sha {
+		return Ok(None);
+	}
+
+	let Some(record_path) = candidate.files.into_iter().next() else {
+		return Ok(None);
+	};
+	let json_text = read_git_file_at_commit(root, &candidate.commit, &record_path).await?;
+	match parse_release_record_json(&json_text) {
+		Ok(record) => {
+			Ok(Some(ReleaseRecordDiscovery {
+				input_ref: input_ref.to_string(),
+				resolved_commit: commit_sha.to_string(),
+				record_commit: candidate.commit,
+				distance: 0,
+				record,
+			}))
+		}
+		Err(monochange_core::ReleaseRecordError::UnsupportedSchemaVersionValue(version)) => {
+			Err(MonochangeError::Discovery(format!(
+				"release record in commit {} uses unsupported schema_version {} (upgrade monochange to read this record)",
+				crate::short_commit_sha(&candidate.commit),
+				version
+			)))
+		}
+		Err(_) => Ok(None),
+	}
 }
 
 /// Build a retarget plan for a previously published release.
@@ -395,15 +437,14 @@ pub(crate) struct ReleaseTagReport {
 	pub status: String,
 }
 
-pub(crate) async fn render_release_tag_report(
+pub(crate) async fn render_release_tag_report_for_discovery(
 	root: &Path,
-	from: &str,
+	discovery: &ReleaseRecordDiscovery,
 	format: OutputFormat,
 	push: bool,
 	dry_run: bool,
 ) -> MonochangeResult<String> {
-	let discovery = discover_release_record(root, from).await?;
-	let report = create_release_tags(root, &discovery, push, dry_run).await?;
+	let report = create_release_tags(root, discovery, push, dry_run).await?;
 
 	match format {
 		OutputFormat::Json | OutputFormat::JsonMin => {
@@ -446,10 +487,16 @@ pub(crate) async fn create_release_tags(
 		.collect::<Vec<_>>();
 	tag_targets.sort_by(|left, right| left.tag_name.cmp(&right.tag_name));
 
-	let mut tag_results = Vec::new();
+	let existing_tags = if tag_targets.is_empty() {
+		std::collections::HashMap::new()
+	} else {
+		load_tag_commit_map(root).await.unwrap_or_default()
+	};
+
+	let mut tag_results = Vec::with_capacity(tag_targets.len());
 
 	for target in &tag_targets {
-		let existing_commit = resolve_git_tag_commit(root, &target.tag_name).await.ok();
+		let existing_commit = existing_tags.get(&target.tag_name).cloned();
 		let operation = if existing_commit.as_deref() == Some(discovery.record_commit.as_str()) {
 			ReleaseTagOperation::AlreadyUpToDate
 		} else {
@@ -487,7 +534,7 @@ pub(crate) async fn create_release_tags(
 						continue;
 					}
 
-					let previous_commit = resolve_git_tag_commit(root, &rendered).await.ok();
+					let previous_commit = existing_tags.get(&rendered).cloned();
 					floating_results.push(ReleaseFloatingTagResult {
 						tag_name: rendered,
 						previous_commit,
@@ -518,22 +565,34 @@ pub(crate) async fn create_release_tags(
 	}
 
 	if !dry_run {
-		for tag_result in &mut tag_results {
-			if tag_result.operation == ReleaseTagOperation::AlreadyUpToDate {
-				continue;
-			}
-
-			create_git_tag(root, &tag_result.tag_name, &tag_result.target_commit).await?;
-			tag_result.operation = ReleaseTagOperation::Created;
-		}
-
+		let mut batch_updates = Vec::<(&str, &str)>::new();
 		for tag_result in &tag_results {
 			if tag_result.operation == ReleaseTagOperation::AlreadyUpToDate {
 				continue;
 			}
-
+			batch_updates.push((
+				tag_result.tag_name.as_str(),
+				tag_result.target_commit.as_str(),
+			));
+		}
+		for tag_result in &tag_results {
+			if tag_result.operation == ReleaseTagOperation::AlreadyUpToDate {
+				continue;
+			}
 			for floating_result in &tag_result.floating_results {
-				move_git_tag(root, &floating_result.tag_name, &tag_result.target_commit).await?;
+				batch_updates.push((
+					floating_result.tag_name.as_str(),
+					tag_result.target_commit.as_str(),
+				));
+			}
+		}
+
+		if !batch_updates.is_empty() {
+			update_git_tags_batch(root, &batch_updates).await?;
+			for tag_result in &mut tag_results {
+				if tag_result.operation != ReleaseTagOperation::AlreadyUpToDate {
+					tag_result.operation = ReleaseTagOperation::Created;
+				}
 			}
 		}
 

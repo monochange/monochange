@@ -2447,24 +2447,24 @@ fn git_stage_paths_skips_gitignored_symlink_descendants() {
 }
 
 #[test]
-fn git_path_is_tracked_reports_command_failures() {
+fn git_tracked_paths_batch_reports_command_failures() {
 	let tempdir = tempdir().unwrap_or_else(|error| panic!("tempdir: {error}"));
 	let root = tempdir.path().join("missing");
 
 	let error = tokio::runtime::Runtime::new()
 		.unwrap()
-		.block_on(git_path_is_tracked(&root, Path::new("release.txt")))
+		.block_on(git_tracked_paths_batch(&root, &["release.txt"]))
 		.err()
 		.unwrap_or_else(|| panic!("expected tracked command failure"));
 	assert!(
 		error
 			.to_string()
-			.contains("failed to inspect tracked git path release.txt")
+			.contains("failed to inspect tracked git paths")
 	);
 }
 
 #[test]
-fn git_path_is_tracked_reports_inspection_failures() {
+fn git_tracked_paths_batch_reports_inspection_failures() {
 	let tempdir = tempdir().unwrap_or_else(|error| panic!("tempdir: {error}"));
 	let repo = tempdir.path().join("repo");
 	must_ok(fs::create_dir_all(&repo), "create repo dir");
@@ -2475,18 +2475,18 @@ fn git_path_is_tracked_reports_inspection_failures() {
 
 	let error = tokio::runtime::Runtime::new()
 		.unwrap()
-		.block_on(git_path_is_tracked(&repo, Path::new("release.txt")))
+		.block_on(git_tracked_paths_batch(&repo, &["release.txt"]))
 		.err()
 		.unwrap_or_else(|| panic!("expected tracked inspection failure"));
 	assert!(
 		error
 			.to_string()
-			.contains("failed to inspect tracked git path release.txt")
+			.contains("failed to inspect tracked git paths")
 	);
 }
 
 #[test]
-fn git_path_is_ignored_reports_false_for_unignored_paths() {
+fn git_ignored_paths_batch_reports_empty_for_unignored_paths() {
 	let tempdir = tempdir().unwrap_or_else(|error| panic!("tempdir: {error}"));
 	let repo = tempdir.path().join("repo");
 	git(tempdir.path(), &["init", repo.to_string_lossy().as_ref()]);
@@ -2496,15 +2496,16 @@ fn git_path_is_ignored_reports_false_for_unignored_paths() {
 	);
 
 	assert!(
-		!tokio::runtime::Runtime::new()
+		tokio::runtime::Runtime::new()
 			.unwrap()
-			.block_on(git_path_is_ignored(&repo, Path::new("release.txt")))
+			.block_on(git_ignored_paths_batch(&repo, &["release.txt"]))
 			.unwrap_or_else(|error| panic!("git path ignored: {error}"))
+			.is_empty()
 	);
 }
 
 #[test]
-fn git_path_is_ignored_reports_inspection_failures() {
+fn git_ignored_paths_batch_reports_inspection_failures() {
 	let tempdir = tempdir().unwrap_or_else(|error| panic!("tempdir: {error}"));
 	let repo = tempdir.path().join("repo");
 	must_ok(fs::create_dir_all(&repo), "create repo dir");
@@ -2515,30 +2516,30 @@ fn git_path_is_ignored_reports_inspection_failures() {
 
 	let error = tokio::runtime::Runtime::new()
 		.unwrap()
-		.block_on(git_path_is_ignored(&repo, Path::new("release.txt")))
+		.block_on(git_ignored_paths_batch(&repo, &["release.txt"]))
 		.err()
 		.unwrap_or_else(|| panic!("expected ignored inspection failure"));
 	assert!(
 		error
 			.to_string()
-			.contains("failed to inspect ignored git path release.txt")
+			.contains("failed to inspect ignored git paths")
 	);
 }
 
 #[test]
-fn git_path_is_ignored_reports_command_failures() {
+fn git_ignored_paths_batch_reports_command_failures() {
 	let tempdir = tempdir().unwrap_or_else(|error| panic!("tempdir: {error}"));
 	let root = tempdir.path().join("missing");
 
 	let error = tokio::runtime::Runtime::new()
 		.unwrap()
-		.block_on(git_path_is_ignored(&root, Path::new("release.txt")))
+		.block_on(git_ignored_paths_batch(&root, &["release.txt"]))
 		.err()
 		.unwrap_or_else(|| panic!("expected ignored command failure"));
 	assert!(
 		error
 			.to_string()
-			.contains("failed to inspect ignored git path release.txt")
+			.contains("failed to inspect ignored git paths")
 	);
 }
 
@@ -5235,40 +5236,28 @@ async fn lookup_latest_green_commit_picks_newest_green_and_handles_no_checks_or_
 	source.api_url = Some(server.base_url());
 
 	server.mock(|when, then| {
-		when.method(GET)
-			.path("/repos/ifiokjr/monochange/commits")
-			.query_param("sha", "main");
-		then.status(200).json_body(json!([
-			{ "sha": "tip-pending" },
-			{ "sha": "older-green" }
-		]));
-	});
-	server.mock(|when, then| {
-		when.method(GET)
-			.path("/repos/ifiokjr/monochange/commits/tip-pending/status");
-		then.status(200)
-			.json_body(json!({ "state": "pending", "total_count": 0 }));
-	});
-	server.mock(|when, then| {
-		when.method(GET)
-			.path("/repos/ifiokjr/monochange/commits/tip-pending/check-runs");
+		when.method(POST).path("/graphql");
 		then.status(200).json_body(json!({
-			"total_count": 1,
-			"check_runs": [{ "status": "in_progress", "conclusion": null }]
-		}));
-	});
-	server.mock(|when, then| {
-		when.method(GET)
-			.path("/repos/ifiokjr/monochange/commits/older-green/status");
-		then.status(200)
-			.json_body(json!({ "state": "success", "total_count": 1 }));
-	});
-	server.mock(|when, then| {
-		when.method(GET)
-			.path("/repos/ifiokjr/monochange/commits/older-green/check-runs");
-		then.status(200).json_body(json!({
-			"total_count": 1,
-			"check_runs": [{ "status": "completed", "conclusion": "success" }]
+			"data": {
+				"repository": {
+					"ref": {
+						"target": {
+							"history": {
+								"nodes": [
+									{
+										"oid": "tip-pending",
+										"statusCheckRollup": { "state": "PENDING" }
+									},
+									{
+										"oid": "older-green",
+										"statusCheckRollup": { "state": "SUCCESS" }
+									}
+								]
+							}
+						}
+					}
+				}
+			}
 		}));
 	});
 
@@ -5285,10 +5274,18 @@ async fn lookup_latest_green_commit_picks_newest_green_and_handles_no_checks_or_
 	let mut empty_source = monochange_source();
 	empty_source.api_url = Some(empty_server.base_url());
 	empty_server.mock(|when, then| {
-		when.method(GET)
-			.path("/repos/ifiokjr/monochange/commits")
-			.query_param("sha", "main");
-		then.status(200).json_body(json!([]));
+		when.method(POST).path("/graphql");
+		then.status(200).json_body(json!({
+			"data": {
+				"repository": {
+					"ref": {
+						"target": {
+							"history": { "nodes": [] }
+						}
+					}
+				}
+			}
+		}));
 	});
 	let empty_found = temp_env::async_with_vars(
 		[("GITHUB_TOKEN", Some("test-token"))],
@@ -5303,22 +5300,20 @@ async fn lookup_latest_green_commit_picks_newest_green_and_handles_no_checks_or_
 	let mut unchecked_source = monochange_source();
 	unchecked_source.api_url = Some(unchecked_server.base_url());
 	unchecked_server.mock(|when, then| {
-		when.method(GET)
-			.path("/repos/ifiokjr/monochange/commits")
-			.query_param("sha", "main");
-		then.status(200).json_body(json!([{ "sha": "no-ci" }]));
-	});
-	unchecked_server.mock(|when, then| {
-		when.method(GET)
-			.path("/repos/ifiokjr/monochange/commits/no-ci/status");
-		then.status(200)
-			.json_body(json!({ "state": "pending", "total_count": 0 }));
-	});
-	unchecked_server.mock(|when, then| {
-		when.method(GET)
-			.path("/repos/ifiokjr/monochange/commits/no-ci/check-runs");
-		then.status(200)
-			.json_body(json!({ "total_count": 0, "check_runs": [] }));
+		when.method(POST).path("/graphql");
+		then.status(200).json_body(json!({
+			"data": {
+				"repository": {
+					"ref": {
+						"target": {
+							"history": {
+								"nodes": [{ "oid": "no-ci", "statusCheckRollup": null }]
+							}
+						}
+					}
+				}
+			}
+		}));
 	});
 	let unchecked_found = temp_env::async_with_vars(
 		[("GITHUB_TOKEN", Some("test-token"))],
@@ -5333,23 +5328,22 @@ async fn lookup_latest_green_commit_picks_newest_green_and_handles_no_checks_or_
 	let mut failing_source = monochange_source();
 	failing_source.api_url = Some(failing_server.base_url());
 	failing_server.mock(|when, then| {
-		when.method(GET)
-			.path("/repos/ifiokjr/monochange/commits")
-			.query_param("sha", "main");
-		then.status(200).json_body(json!([{ "sha": "red-commit" }]));
-	});
-	failing_server.mock(|when, then| {
-		when.method(GET)
-			.path("/repos/ifiokjr/monochange/commits/red-commit/status");
-		then.status(200)
-			.json_body(json!({ "state": "failure", "total_count": 1 }));
-	});
-	failing_server.mock(|when, then| {
-		when.method(GET)
-			.path("/repos/ifiokjr/monochange/commits/red-commit/check-runs");
+		when.method(POST).path("/graphql");
 		then.status(200).json_body(json!({
-			"total_count": 1,
-			"check_runs": [{ "status": "completed", "conclusion": "failure" }]
+			"data": {
+				"repository": {
+					"ref": {
+						"target": {
+							"history": {
+								"nodes": [{
+									"oid": "red-commit",
+									"statusCheckRollup": { "state": "FAILURE" }
+								}]
+							}
+						}
+					}
+				}
+			}
 		}));
 	});
 	let failing_error = temp_env::async_with_vars(

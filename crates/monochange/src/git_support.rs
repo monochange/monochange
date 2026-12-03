@@ -48,17 +48,88 @@ pub(crate) async fn git_is_ancestor(
 	}
 }
 
-pub(crate) async fn create_git_tag(
+/// Atomically create or update multiple lightweight tags in a single `git update-ref --stdin` call.
+pub(crate) async fn update_git_tags_batch(
 	root: &Path,
-	tag_name: &str,
-	target_commit: &str,
+	updates: &[(&str, &str)],
 ) -> MonochangeResult<()> {
-	run_git_status(
-		root,
-		&["tag", tag_name, target_commit],
-		&format!("failed to create tag `{tag_name}`"),
-	)
+	if updates.is_empty() {
+		return Ok(());
+	}
+
+	let mut stdin_payload = String::new();
+	for (tag_name, target_commit) in updates {
+		stdin_payload.push_str("update refs/tags/");
+		stdin_payload.push_str(tag_name);
+		stdin_payload.push(' ');
+		stdin_payload.push_str(target_commit);
+		stdin_payload.push('\n');
+	}
+
+	let root = root.to_path_buf();
+	let output = tokio::task::spawn_blocking(move || {
+		use std::io::Write as _;
+		use std::process::Stdio;
+
+		let mut child = ProcessCommand::new("git")
+			.current_dir(&root)
+			.args(["update-ref", "--stdin"])
+			.stdin(Stdio::piped())
+			.stdout(Stdio::piped())
+			.stderr(Stdio::piped())
+			.spawn()?;
+		if let Some(mut stdin) = child.stdin.take() {
+			stdin.write_all(stdin_payload.as_bytes())?;
+		}
+		child.wait_with_output()
+	})
 	.await
+	.map_err(|error| MonochangeError::Io(format!("failed to join git update-ref task: {error}")))?
+	.map_err(|error| {
+		MonochangeError::Discovery(format!("failed to update release tags: {error}"))
+	})?;
+
+	if !output.status.success() {
+		return Err(MonochangeError::Config(format!(
+			"failed to update release tags: {}",
+			git_error_detail(&output)
+		)));
+	}
+
+	Ok(())
+}
+
+/// Resolve all local `refs/tags/*` to their peeled commit SHAs in a single
+/// `git for-each-ref` call.
+#[must_use = "the tag commit map must be checked"]
+pub(crate) async fn load_tag_commit_map(
+	root: &Path,
+) -> MonochangeResult<std::collections::HashMap<String, String>> {
+	let output = run_git_capture(
+		root,
+		&[
+			"for-each-ref",
+			"--format=%(refname:short)%09%(*objectname)%09%(objectname)",
+			"refs/tags",
+		],
+		"failed to list repository tags",
+	)
+	.await?;
+
+	let mut tags = std::collections::HashMap::new();
+	for line in output.lines().filter(|line| !line.is_empty()) {
+		let mut parts = line.split('\t');
+		let Some(name) = parts.next() else {
+			continue;
+		};
+		let peeled = parts.next().unwrap_or_default();
+		let direct = parts.next().unwrap_or_default();
+		let commit = if peeled.is_empty() { direct } else { peeled };
+		if !name.is_empty() && !commit.is_empty() {
+			tags.insert(name.to_string(), commit.to_string());
+		}
+	}
+	Ok(tags)
 }
 
 pub(crate) async fn move_git_tag(
