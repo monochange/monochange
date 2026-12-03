@@ -2,8 +2,17 @@
 
 use super::*;
 
+fn page(slug: &str) -> BookPage {
+	let book = crate::book::compiled_book().unwrap();
+	let index = crate::book::compiled_index().unwrap();
+	BookPage {
+		chapter: book.chapter(slug).unwrap().clone(),
+		navigation: index.navigation.clone(),
+	}
+}
+
 #[tokio::test]
-async fn book_route_view_wraps_resolved_chapter_in_site_layout() {
+async fn book_route_view_renders_the_shell_and_search_dialog() {
 	// Rendered inside a router, as production book pages are: the not-found
 	// branch renders the shared error page, which reads the location.
 	let html = crate::tests::render_at("/book", || {
@@ -11,7 +20,11 @@ async fn book_route_view_wraps_resolved_chapter_in_site_layout() {
 		book_route_view(chapter)
 	})
 	.await;
-	assert!(html.contains("book-layout"), "{html}");
+	assert!(html.contains("book-shell"), "{html}");
+	assert!(html.contains("role=\"dialog\""), "{html}");
+	assert!(html.contains("Search the book"), "{html}");
+	assert!(html.contains("Search every chapter"), "{html}");
+	assert!(html.contains("book-search-results"), "{html}");
 	assert!(
 		html.contains("Chapter not found") || html.contains("Loading the book"),
 		"{html}"
@@ -36,16 +49,7 @@ async fn chapter_errors_distinguish_not_found_and_unavailable() {
 
 #[test]
 fn rendered_chapter_keeps_site_navigation_and_source_links() {
-	let book = crate::book::compiled_book().unwrap();
-	let chapter = book.chapter("guide/02-setup").unwrap().clone();
-	let page = BookPage {
-		chapter,
-		navigation: book
-			.chapters
-			.iter()
-			.map(crate::book::chapter_link)
-			.collect(),
-	};
+	let page = page("guide/02-setup");
 	let html = Owner::new().with(|| view! { <BookPageView result=Ok(Some(page)) /> }.to_html());
 	assert!(html.contains("Back to monochange.dev"));
 	assert!(html.contains("aria-current=\"page\""));
@@ -55,6 +59,107 @@ fn rendered_chapter_keeps_site_navigation_and_source_links() {
 		)
 	);
 	assert!(html.contains("Previous"));
-
+	assert!(html.contains("rel=\"prev\""));
 	assert!(html.contains("Next"));
+	assert!(html.contains("rel=\"next\""));
+}
+
+#[test]
+fn rendered_chapter_groups_the_sidebar_and_outlines_the_page() {
+	let page = page("guide/04-configuration");
+	let html = Owner::new().with(|| view! { <BookPageView result=Ok(Some(page)) /> }.to_html());
+	assert!(html.contains("class=\"book-nav-heading\""), "{html}");
+	assert!(html.contains("data-depth=\"1\""), "{html}");
+	assert!(html.contains("On this page"), "{html}");
+	assert!(html.contains("data-level=\"2\""), "{html}");
+	assert!(html.contains("book-search-trigger"), "{html}");
+	assert!(html.contains("book-breadcrumbs"), "{html}");
+	assert!(html.contains("aria-controls=\"book-sidebar\""), "{html}");
+	assert!(
+		!html.contains("<p class=\"book-nav-heading\">Overview</p>"),
+		"the lone introduction needs no group label"
+	);
+}
+
+#[test]
+fn chapters_without_subheadings_skip_the_outline() {
+	let mut page = page("guide/02-setup");
+	page.chapter.headings.retain(|heading| heading.level == 1);
+	let html = Owner::new().with(|| view! { <BookPageView result=Ok(Some(page)) /> }.to_html());
+	assert!(!html.contains("On this page"), "{html}");
+}
+
+#[test]
+fn search_shortcuts_respect_text_fields() {
+	assert!(is_search_shortcut("k", true, false));
+	assert!(is_search_shortcut("K", true, true));
+	assert!(is_search_shortcut("/", false, false));
+	assert!(!is_search_shortcut("/", false, true));
+	assert!(!is_search_shortcut("k", false, false));
+	assert!(!is_search_shortcut("j", true, false));
+}
+
+#[test]
+fn navigation_groups_follow_table_of_contents_sections() {
+	let link = |title: &str, section: &str| {
+		ChapterLink {
+			title: title.to_owned(),
+			href: format!("/book/{title}"),
+			section: section.to_owned(),
+			depth: 0,
+		}
+	};
+	let groups = group_navigation(vec![
+		link("intro", "Overview"),
+		link("a", "Guide"),
+		link("b", "Guide"),
+		link("c", "Reference"),
+	]);
+	let shape = groups
+		.iter()
+		.map(|(section, links)| (section.as_str(), links.len()))
+		.collect::<Vec<_>>();
+	assert_eq!(shape, vec![("Overview", 1), ("Guide", 2), ("Reference", 1)]);
+}
+
+#[test]
+fn outline_keeps_second_and_third_level_headings() {
+	let heading = |level: u8| {
+		BookHeading {
+			level,
+			text: format!("h{level}"),
+			id: format!("h{level}"),
+		}
+	};
+	let kept = outline(&[heading(1), heading(2), heading(3), heading(4)])
+		.into_iter()
+		.map(|heading| heading.level)
+		.collect::<Vec<_>>();
+	assert_eq!(kept, vec![2, 3]);
+}
+
+#[test]
+fn highlight_marks_every_term_case_insensitively() {
+	assert_eq!(
+		highlight("Run Monochange preview", "monochange PREVIEW"),
+		vec![
+			("Run ".to_owned(), false),
+			("Monochange".to_owned(), true),
+			(" ".to_owned(), false),
+			("preview".to_owned(), true),
+		]
+	);
+	assert_eq!(highlight("café", "zz"), vec![("café".to_owned(), false)]);
+	assert_eq!(
+		highlight("aaa", "aa"),
+		vec![("aa".to_owned(), true), ("a".to_owned(), false)]
+	);
+	assert!(highlight("", "x").is_empty());
+}
+
+#[test]
+fn search_state_starts_idle() {
+	assert_eq!(SearchState::Idle, SearchState::Idle);
+	assert_ne!(SearchState::Loading, SearchState::Failed);
+	assert_ne!(SearchState::Done(Vec::new()), SearchState::Idle);
 }

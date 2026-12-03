@@ -2,37 +2,101 @@
 
 use std::borrow::Cow;
 use std::collections::HashMap;
+use std::fmt::Write as _;
 use std::sync::OnceLock;
 
 use pulldown_cmark::CodeBlockKind;
 use pulldown_cmark::Event;
+use pulldown_cmark::HeadingLevel;
 use pulldown_cmark::Options;
 use pulldown_cmark::Parser;
 use pulldown_cmark::Tag;
 use pulldown_cmark::TagEnd;
 use syntect::html::ClassStyle;
 use syntect::html::ClassedHTMLGenerator;
+use syntect::parsing::SyntaxDefinition;
 use syntect::parsing::SyntaxSet;
 use syntect::util::LinesWithEndings;
 
 pub use crate::server_fns::book::BookChapter;
+pub use crate::server_fns::book::BookHeading;
+pub use crate::server_fns::book::BookSearchHit;
 pub use crate::server_fns::book::ChapterLink;
 
 pub static BOOK_FILES: include_dir::Dir<'_> =
 	include_dir::include_dir!("$CARGO_MANIFEST_DIR/../../../docs/src");
+
+/// Grammar for TOML code blocks, which syntect's default syntaxes lack.
+const TOML_SYNTAX: &str = include_str!("syntaxes/toml.sublime-syntax");
+
+/// Most search results returned for one query.
+pub const SEARCH_LIMIT: usize = 20;
+/// Most results returned from a single chapter, so one long page cannot crowd out the rest.
+const SEARCH_PER_CHAPTER: usize = 4;
+/// Longest query accepted; longer input is truncated.
+const SEARCH_QUERY_MAX: usize = 100;
+/// Most distinct terms considered from one query.
+const SEARCH_TERMS_MAX: usize = 8;
+/// Approximate excerpt length, in bytes, around the first match.
+const SNIPPET_LENGTH: usize = 160;
 
 /// The canonical table of contents and its rendered chapters.
 pub struct Book {
 	pub chapters: Vec<BookChapter>,
 }
 
+/// Navigation and full-text search built alongside a [`Book`].
+pub struct BookIndex {
+	/// The table of contents in reading order, with nesting depth. Entry `i`
+	/// describes `Book::chapters[i]`.
+	pub navigation: Vec<ChapterLink>,
+	/// Searchable text, one entry per heading section of every chapter.
+	sections: Vec<SearchSection>,
+}
+
+/// Plain text under one heading, kept in memory for full-text search.
+struct SearchSection {
+	/// Index into [`BookIndex::navigation`] and [`Book::chapters`].
+	chapter: usize,
+	heading: Option<String>,
+	/// Heading anchor, or `None` for text before the first subheading.
+	anchor: Option<String>,
+	text: String,
+	heading_lower: String,
+	text_lower: String,
+}
+
+/// Output of rendering one chapter's Markdown.
+#[derive(Debug)]
+struct RenderedChapter {
+	html: String,
+	headings: Vec<BookHeading>,
+	sections: Vec<RenderedSection>,
+}
+
+#[derive(Debug)]
+struct RenderedSection {
+	heading: Option<String>,
+	anchor: Option<String>,
+	text: String,
+}
+
 impl Book {
 	/// Validate and render every chapter named by the book's table of contents.
 	pub fn read(files: &include_dir::Dir<'_>) -> Result<Self, String> {
+		Self::read_indexed(files).map(|(book, _)| book)
+	}
+
+	/// [`Book::read`], plus the navigation and search index built from the same
+	/// pass over the sources.
+	pub fn read_indexed(files: &include_dir::Dir<'_>) -> Result<(Self, BookIndex), String> {
 		let summary = read_file(files, "SUMMARY.md")?;
-		let syntax = SyntaxSet::load_defaults_newlines();
+		let syntax = book_syntaxes()?;
 		let mut section = "Overview".to_owned();
 		let mut chapters = Vec::new();
+		let mut navigation = Vec::new();
+		let mut sections = Vec::new();
+		let mut list_depth = 0_u8;
 		let mut events = Parser::new(summary);
 
 		while let Some(event) = events.next() {
@@ -47,6 +111,8 @@ impl Book {
 						section = title;
 					}
 				}
+				Event::Start(Tag::List(_)) => list_depth = list_depth.saturating_add(1),
+				Event::End(TagEnd::List(_)) => list_depth = list_depth.saturating_sub(1),
 				Event::Start(Tag::Link { dest_url, .. }) => {
 					let title = plain_text(
 						events
@@ -55,10 +121,34 @@ impl Book {
 					);
 					let source = dest_url.trim_start_matches("./").to_owned();
 					let markdown = read_file(files, &source)?;
+					let rendered = render_markdown(markdown, &source, &syntax)?;
+					let index = chapters.len();
+					sections.extend(rendered.sections.into_iter().map(|rendered| {
+						SearchSection {
+							chapter: index,
+							heading_lower: rendered
+								.heading
+								.as_deref()
+								.unwrap_or_default()
+								.to_ascii_lowercase(),
+							text_lower: rendered.text.to_ascii_lowercase(),
+							heading: rendered.heading,
+							anchor: rendered.anchor,
+							text: rendered.text,
+						}
+					}));
+					let href = chapter_href(&source);
+					navigation.push(ChapterLink {
+						title: title.clone(),
+						href: href.clone(),
+						section: section.clone(),
+						depth: list_depth.saturating_sub(1),
+					});
 					chapters.push(BookChapter {
 						title,
-						href: chapter_href(&source),
-						html: render_markdown(markdown, &source, &syntax)?,
+						href,
+						html: rendered.html,
+						headings: rendered.headings,
 						source,
 						section: section.clone(),
 						previous: None,
@@ -73,17 +163,21 @@ impl Book {
 			return Err("book has no chapters".to_owned());
 		}
 
-		let links = chapters.iter().map(chapter_link).collect::<Vec<_>>();
-
 		for (index, chapter) in chapters.iter_mut().enumerate() {
 			chapter.previous = index
 				.checked_sub(1)
-				.and_then(|previous| links.get(previous))
+				.and_then(|previous| navigation.get(previous))
 				.cloned();
-			chapter.next = links.get(index + 1).cloned();
+			chapter.next = navigation.get(index + 1).cloned();
 		}
 
-		Ok(Self { chapters })
+		Ok((
+			Self { chapters },
+			BookIndex {
+				navigation,
+				sections,
+			},
+		))
 	}
 
 	/// Resolve only chapters listed in the table of contents.
@@ -94,20 +188,121 @@ impl Book {
 	}
 }
 
+impl BookIndex {
+	/// Rank heading sections that contain every term of `query`.
+	///
+	/// Matching is ASCII case-insensitive. Headings and chapter titles outrank
+	/// body text, and an exact phrase outranks scattered terms.
+	pub fn search(&self, query: &str, limit: usize) -> Vec<BookSearchHit> {
+		let query = truncate_at_boundary(query.trim(), SEARCH_QUERY_MAX).to_ascii_lowercase();
+		let terms = search_terms(&query);
+
+		if query.len() < 2 || terms.is_empty() {
+			return Vec::new();
+		}
+
+		let mut scored = self
+			.sections
+			.iter()
+			.enumerate()
+			.filter_map(|(order, section)| {
+				let chapter = self.navigation.get(section.chapter)?;
+				let title = chapter.title.to_ascii_lowercase();
+				let mut score = 0_u32;
+
+				for term in &terms {
+					let in_title = title.contains(term.as_str());
+					let in_heading = section.heading_lower.contains(term.as_str());
+					let in_text = section.text_lower.matches(term.as_str()).take(4).count() as u32;
+
+					if !in_title && !in_heading && in_text == 0 {
+						return None;
+					}
+
+					if in_title && section.anchor.is_none() {
+						score += 8;
+					} else if in_title {
+						score += 1;
+					}
+					if in_heading {
+						score += 6;
+					}
+					score += in_text;
+				}
+
+				if terms.len() > 1 {
+					if section.anchor.is_none() && title.contains(query.as_str()) {
+						// The whole chapter is about this phrase.
+						score += 24;
+					} else if section.heading_lower.contains(query.as_str()) {
+						score += 12;
+					} else if section.text_lower.contains(query.as_str()) {
+						score += 4;
+					}
+				}
+
+				if section.heading_lower == query || (section.anchor.is_none() && title == query) {
+					score += 10;
+				}
+
+				Some((score, order, section))
+			})
+			.collect::<Vec<_>>();
+
+		scored.sort_by(|left, right| right.0.cmp(&left.0).then(left.1.cmp(&right.1)));
+
+		let mut per_chapter = HashMap::<usize, usize>::new();
+		scored
+			.into_iter()
+			.filter(|(_, _, section)| {
+				let count = per_chapter.entry(section.chapter).or_default();
+				*count += 1;
+				*count <= SEARCH_PER_CHAPTER
+			})
+			.take(limit)
+			.filter_map(|(_, _, section)| {
+				let chapter = self.navigation.get(section.chapter)?;
+				let href = match &section.anchor {
+					Some(anchor) => format!("{}#{anchor}", chapter.href),
+					None => chapter.href.clone(),
+				};
+				Some(BookSearchHit {
+					chapter: chapter.title.clone(),
+					section: chapter.section.clone(),
+					heading: section.heading.clone(),
+					href,
+					snippet: snippet(&section.text, &section.text_lower, &query, &terms),
+				})
+			})
+			.collect()
+	}
+}
+
 /// Render once per server process; source files are embedded in the binary.
-pub fn compiled_book() -> Result<&'static Book, String> {
-	static BOOK: OnceLock<Result<Book, String>> = OnceLock::new();
-	BOOK.get_or_init(|| Book::read(&BOOK_FILES))
+fn compiled() -> Result<&'static (Book, BookIndex), String> {
+	static BOOK: OnceLock<Result<(Book, BookIndex), String>> = OnceLock::new();
+	BOOK.get_or_init(|| Book::read_indexed(&BOOK_FILES))
 		.as_ref()
 		.map_err(Clone::clone)
 }
 
-pub(crate) fn chapter_link(chapter: &BookChapter) -> ChapterLink {
-	ChapterLink {
-		title: chapter.title.clone(),
-		href: chapter.href.clone(),
-		section: chapter.section.clone(),
-	}
+/// The book, rendered once per server process.
+pub fn compiled_book() -> Result<&'static Book, String> {
+	compiled().map(|(book, _)| book)
+}
+
+/// The book's navigation and search index, built with [`compiled_book`].
+pub fn compiled_index() -> Result<&'static BookIndex, String> {
+	compiled().map(|(_, index)| index)
+}
+
+/// syntect's default syntaxes plus the book's TOML grammar.
+fn book_syntaxes() -> Result<SyntaxSet, String> {
+	let mut builder = SyntaxSet::load_defaults_newlines().into_builder();
+	let toml = SyntaxDefinition::load_from_str(TOML_SYNTAX, true, None)
+		.map_err(|error| format!("book TOML grammar is invalid: {error}"))?;
+	builder.add(toml);
+	Ok(builder.build())
 }
 
 fn read_file<'a>(files: &'a include_dir::Dir<'_>, path: &str) -> Result<&'a str, String> {
@@ -148,9 +343,116 @@ fn plain_text<'a>(events: impl Iterator<Item = Event<'a>>) -> String {
 		.collect()
 }
 
-fn render_markdown(markdown: &str, source: &str, syntax: &SyntaxSet) -> Result<String, String> {
+/// Distinct lower-cased query terms, longest first so snippets favour specific words.
+fn search_terms(query: &str) -> Vec<String> {
+	let mut terms = Vec::<String>::new();
+	for term in query.split_whitespace() {
+		if !terms.iter().any(|existing| existing == term) {
+			terms.push(term.to_owned());
+		}
+	}
+	terms.truncate(SEARCH_TERMS_MAX);
+	terms.sort_by_key(|term| std::cmp::Reverse(term.len()));
+	terms
+}
+
+fn truncate_at_boundary(text: &str, max: usize) -> &str {
+	if text.len() <= max {
+		return text;
+	}
+	let mut end = max;
+	while !text.is_char_boundary(end) {
+		end -= 1;
+	}
+	&text[..end]
+}
+
+/// A plain-text excerpt around the first match of the phrase or of any term.
+///
+/// `lower` is the ASCII-lowercased `text`, so byte offsets are shared.
+fn snippet(text: &str, lower: &str, query: &str, terms: &[String]) -> String {
+	let position = lower.find(query).or_else(|| {
+		terms
+			.iter()
+			.filter_map(|term| lower.find(term.as_str()))
+			.min()
+	});
+
+	let mut start = position.map_or(0, |position| position.saturating_sub(SNIPPET_LENGTH / 3));
+	while !text.is_char_boundary(start) {
+		start -= 1;
+	}
+	// Begin on a word boundary instead of mid-word.
+	if start > 0
+		&& let Some(space) = text[start..].find(' ')
+		&& position.is_none_or(|position| start + space < position)
+	{
+		start += space + 1;
+	}
+
+	let mut end = (start + SNIPPET_LENGTH).min(text.len());
+	while !text.is_char_boundary(end) {
+		end += 1;
+	}
+	if end < text.len()
+		&& let Some(space) = text[start..end].rfind(' ')
+		&& space > SNIPPET_LENGTH / 2
+	{
+		end = start + space;
+	}
+
+	let mut excerpt = String::new();
+	if start > 0 {
+		excerpt.push('…');
+	}
+	excerpt.push_str(text[start..end].trim());
+	if end < text.len() {
+		excerpt.push('…');
+	}
+	excerpt
+}
+
+/// Append text to a search section, collapsing whitespace.
+fn push_search_text(target: &mut String, text: &str) {
+	for word in text.split_whitespace() {
+		if !target.is_empty() {
+			target.push(' ');
+		}
+		target.push_str(word);
+	}
+}
+
+fn heading_level_number(level: HeadingLevel) -> u8 {
+	match level {
+		HeadingLevel::H1 => 1,
+		HeadingLevel::H2 => 2,
+		HeadingLevel::H3 => 3,
+		HeadingLevel::H4 => 4,
+		HeadingLevel::H5 => 5,
+		HeadingLevel::H6 => 6,
+	}
+}
+
+fn escape_html(text: &str) -> String {
+	text.replace('&', "&amp;")
+		.replace('<', "&lt;")
+		.replace('>', "&gt;")
+		.replace('"', "&quot;")
+}
+
+fn render_markdown(
+	markdown: &str,
+	source: &str,
+	syntax: &SyntaxSet,
+) -> Result<RenderedChapter, String> {
 	let mut rendered = Vec::new();
 	let mut headings = HashMap::<String, usize>::new();
+	let mut outline = Vec::new();
+	let mut sections = vec![RenderedSection {
+		heading: None,
+		anchor: None,
+		text: String::new(),
+	}];
 	let mut events = Parser::new_ext(
 		markdown,
 		Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS,
@@ -184,14 +486,38 @@ fn render_markdown(markdown: &str, source: &str, syntax: &SyntaxSet) -> Result<S
 					format!("{slug}-{count}")
 				};
 				*count += 1;
+				let number = heading_level_number(level);
+
+				if number > 1 {
+					sections.push(RenderedSection {
+						heading: Some(text.clone()),
+						anchor: Some(id.clone()),
+						text: String::new(),
+					});
+				}
+				outline.push(BookHeading {
+					level: number,
+					text,
+					id: id.clone(),
+				});
+
 				rendered.push(Event::Start(Tag::Heading {
 					level,
-					id: Some(id.into()),
+					id: Some(id.clone().into()),
 					classes: Vec::new(),
 					attrs: Vec::new(),
 				}));
-
 				rendered.extend(contents);
+				if number > 1 {
+					rendered.push(Event::InlineHtml(
+						format!(
+							"<a class=\"heading-anchor\" href=\"#{}\" aria-label=\"Link to this \
+							 section\">#</a>",
+							escape_html(&id)
+						)
+						.into(),
+					));
+				}
 				rendered.push(Event::End(TagEnd::Heading(level)));
 			}
 			Event::Start(Tag::CodeBlock(kind)) => {
@@ -205,7 +531,10 @@ fn render_markdown(markdown: &str, source: &str, syntax: &SyntaxSet) -> Result<S
 						.by_ref()
 						.take_while(|event| !matches!(event, Event::End(TagEnd::CodeBlock))),
 				);
-				let language = language.split(',').next().unwrap_or_default();
+				if let Some(section) = sections.last_mut() {
+					push_search_text(&mut section.text, &code);
+				}
+				let language = language.split(',').next().unwrap_or_default().trim();
 				let token = match language {
 					"bash" | "shell" | "console" => "sh",
 					language => language,
@@ -224,9 +553,36 @@ fn render_markdown(markdown: &str, source: &str, syntax: &SyntaxSet) -> Result<S
 						})?;
 				}
 
-				rendered.push(Event::Html(
-					format!("<pre><code>{}</code></pre>", generator.finalize()).into(),
-				));
+				let mut block =
+					String::from("<div class=\"code-block\"><div class=\"code-block-bar\">");
+				if !language.is_empty() && language != "text" {
+					let _ = write!(
+						block,
+						"<span class=\"code-block-language\">{}</span>",
+						escape_html(language)
+					);
+				}
+				let _ = write!(
+					block,
+					"<button type=\"button\" class=\"code-copy\" aria-label=\"Copy code to \
+					 clipboard\">Copy</button></div><pre><code>{}</code></pre></div>",
+					generator.finalize()
+				);
+				rendered.push(Event::Html(block.into()));
+			}
+			Event::Start(Tag::Table(alignment)) => {
+				rendered.push(Event::Html("<div class=\"table-wrap\">".into()));
+				rendered.push(Event::Start(Tag::Table(alignment)));
+			}
+			Event::End(TagEnd::Table) => {
+				rendered.push(Event::End(TagEnd::Table));
+				rendered.push(Event::Html("</div>".into()));
+			}
+			Event::Text(ref text) | Event::Code(ref text) => {
+				if let Some(section) = sections.last_mut() {
+					push_search_text(&mut section.text, text);
+				}
+				rendered.push(event);
 			}
 			event => rendered.push(event),
 		}
@@ -234,8 +590,10 @@ fn render_markdown(markdown: &str, source: &str, syntax: &SyntaxSet) -> Result<S
 
 	let mut html = String::new();
 	pulldown_cmark::html::push_html(&mut html, rendered.into_iter());
-	Ok(ammonia::Builder::default()
-		.add_generic_attributes(&["id", "class"])
+	let html = ammonia::Builder::default()
+		.add_tags(&["button"])
+		.add_tag_attributes("button", &["type"])
+		.add_generic_attributes(&["id", "class", "aria-label"])
 		// Rewrite both Markdown URLs and URLs in embedded HTML. Invalid URLs are removed.
 		.url_relative(ammonia::UrlRelative::Custom(Box::new(BookLinks {
 			base: url::Url::parse(&format!(
@@ -244,7 +602,16 @@ fn render_markdown(markdown: &str, source: &str, syntax: &SyntaxSet) -> Result<S
 			.unwrap_or_else(|error| panic!("book source has an invalid HTTPS URL: {error}")),
 		})))
 		.clean(&html)
-		.to_string())
+		.to_string();
+
+	Ok(RenderedChapter {
+		html,
+		headings: outline,
+		sections: sections
+			.into_iter()
+			.filter(|section| section.heading.is_some() || !section.text.is_empty())
+			.collect(),
+	})
 }
 
 struct BookLinks {
