@@ -285,7 +285,7 @@ pub(super) async fn query_external_decision_provider_with_timeout(
 
 /// Build the shared HTTP client with bounded timeouts.
 fn build_http_client(request_timeout: Duration) -> Result<Client, String> {
-	let _ = rustls::crypto::ring::default_provider().install_default();
+	monochange_hosting::ensure_rustls_provider();
 
 	Client::builder()
 		.connect_timeout(HTTP_CONNECT_TIMEOUT)

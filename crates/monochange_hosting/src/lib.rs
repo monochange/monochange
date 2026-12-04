@@ -34,7 +34,6 @@ use monochange_core::git::run_command;
 use monochange_core::git::run_git_commit_message;
 use reqwest::Client;
 use reqwest::header::HeaderMap;
-use rustls::crypto::ring::default_provider as ring_provider;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
@@ -60,7 +59,11 @@ static RUSTLS_PROVIDER_INSTALLED: OnceLock<()> = OnceLock::new();
 /// Safe to call multiple times; subsequent calls are no-ops.
 pub fn ensure_rustls_provider() {
 	let () = RUSTLS_PROVIDER_INSTALLED.get_or_init(|| {
-		let _ = ring_provider().install_default();
+		// rustls 0.23.48 deprecated `ring::default_provider` because `ring`
+		// lacks post-quantum key exchange; monochange intentionally stays on
+		// `ring` for musl/Windows ARM64 cross-compilation and license policy.
+		#[allow(deprecated)]
+		let _ = rustls::crypto::ring::default_provider().install_default();
 	});
 }
 
