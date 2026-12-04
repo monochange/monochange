@@ -45,7 +45,7 @@ jobs:
           printf 'labels=%s\n' "$labels" >> "$GITHUB_OUTPUT"
 
       - name: run changeset policy
-        uses: monochange/actions/changeset-policy@447e7c81cc9c86724eebc9f4cee128f0b66ccda7 # v0.12.4
+        uses: monochange/actions/changeset-policy@faa18e1f7384008da6929b66f2a059614a094d4b # v0.12.5
         with:
           setup-monochange: ${{ github.workspace }}/target/debug/monochange
           from: origin/main
