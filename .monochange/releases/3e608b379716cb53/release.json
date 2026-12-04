@@ -1,0 +1,3088 @@
+{
+	"schema_version": "0.11",
+	"kind": "monochange.releaseRecord",
+	"created_at": "2026-12-04T09:38:05Z",
+	"command": "release",
+	"version": null,
+	"versions": {
+		"@monochange/feedback": "0.4.0",
+		"@monochange/feedback-react-native": "0.2.2",
+		"@monochange/feedback-worker": "0.3.0",
+		"main": "0.25.0",
+		"monochange_app": "0.6.0",
+		"monochange_classification": "0.4.14",
+		"monochange_extension": "0.2.3"
+	},
+	"release_targets": [
+		{
+			"id": "@monochange/feedback",
+			"kind": "package",
+			"version": "0.4.0",
+			"version_format": "namespaced",
+			"tag": false,
+			"release": false,
+			"tag_name": "@monochange/feedback/v0.4.0",
+			"rendered_title": "@monochange/feedback v0.4.0 (2026-12-04)",
+			"rendered_changelog_title": "@monochange/feedback [0.4.0](https://github.com/monochange/monochange/releases/tag/@monochange/feedback/v0.4.0) (2026-12-04)",
+			"members": [
+				"@monochange/feedback"
+			]
+		},
+		{
+			"id": "@monochange/feedback-react-native",
+			"kind": "package",
+			"version": "0.2.2",
+			"version_format": "namespaced",
+			"tag": false,
+			"release": false,
+			"tag_name": "@monochange/feedback-react-native/v0.2.2",
+			"rendered_title": "@monochange/feedback-react-native v0.2.2 (2026-12-04)",
+			"rendered_changelog_title": "@monochange/feedback-react-native [0.2.2](https://github.com/monochange/monochange/releases/tag/@monochange/feedback-react-native/v0.2.2) (2026-12-04)",
+			"members": [
+				"@monochange/feedback-react-native"
+			]
+		},
+		{
+			"id": "@monochange/feedback-worker",
+			"kind": "package",
+			"version": "0.3.0",
+			"version_format": "namespaced",
+			"tag": false,
+			"release": false,
+			"tag_name": "@monochange/feedback-worker/v0.3.0",
+			"rendered_title": "@monochange/feedback-worker v0.3.0 (2026-12-04)",
+			"rendered_changelog_title": "@monochange/feedback-worker [0.3.0](https://github.com/monochange/monochange/releases/tag/@monochange/feedback-worker/v0.3.0) (2026-12-04)",
+			"members": [
+				"@monochange/feedback-worker"
+			]
+		},
+		{
+			"id": "main",
+			"kind": "group",
+			"version": "0.25.0",
+			"version_format": "primary",
+			"tag": true,
+			"release": true,
+			"tag_name": "v0.25.0",
+			"rendered_title": "v0.25.0 (2026-12-04)",
+			"rendered_changelog_title": "[0.25.0](https://github.com/monochange/monochange/releases/tag/v0.25.0) (2026-12-04)",
+			"members": [
+				"@monochange/cli",
+				"@monochange/cli-darwin-arm64",
+				"@monochange/cli-darwin-x64",
+				"@monochange/cli-linux-arm64-gnu",
+				"@monochange/cli-linux-arm64-musl",
+				"@monochange/cli-linux-x64-gnu",
+				"@monochange/cli-linux-x64-musl",
+				"@monochange/cli-win32-arm64-msvc",
+				"@monochange/cli-win32-x64-msvc",
+				"@monochange/skill",
+				"monochange",
+				"monochange_analysis",
+				"monochange_cargo",
+				"monochange_changelog",
+				"monochange_cocoapods",
+				"monochange_config",
+				"monochange_core",
+				"monochange_dart",
+				"monochange_deno",
+				"monochange_ecmascript",
+				"monochange_forgejo",
+				"monochange_gitea",
+				"monochange_github",
+				"monochange_gitlab",
+				"monochange_go",
+				"monochange_gradle",
+				"monochange_graph",
+				"monochange_hosting",
+				"monochange_lint",
+				"monochange_linting",
+				"monochange_npm",
+				"monochange_publish",
+				"monochange_python",
+				"monochange_semver",
+				"monochange_swift",
+				"monochange_telemetry",
+				"monochange_test_helpers"
+			]
+		},
+		{
+			"id": "monochange_app",
+			"kind": "package",
+			"version": "0.6.0",
+			"version_format": "namespaced",
+			"tag": true,
+			"release": true,
+			"tag_name": "monochange_app/v0.6.0",
+			"rendered_title": "monochange.dev 0.6.0",
+			"rendered_changelog_title": "0.6.0",
+			"members": [
+				"monochange_app"
+			]
+		},
+		{
+			"id": "monochange_classification",
+			"kind": "package",
+			"version": "0.4.14",
+			"version_format": "namespaced",
+			"tag": true,
+			"release": false,
+			"tag_name": "monochange_classification/v0.4.14",
+			"rendered_title": "monochange_classification v0.4.14 (2026-12-04)",
+			"rendered_changelog_title": "monochange_classification [0.4.14](https://github.com/monochange/monochange/releases/tag/monochange_classification/v0.4.14) (2026-12-04)",
+			"members": [
+				"monochange_classification"
+			]
+		},
+		{
+			"id": "monochange_extension",
+			"kind": "package",
+			"version": "0.2.3",
+			"version_format": "namespaced",
+			"tag": false,
+			"release": false,
+			"tag_name": "monochange_extension/v0.2.3",
+			"rendered_title": "monochange_extension v0.2.3 (2026-12-04)",
+			"rendered_changelog_title": "monochange_extension [0.2.3](https://github.com/monochange/monochange/releases/tag/monochange_extension/v0.2.3) (2026-12-04)",
+			"members": [
+				"monochange_extension"
+			]
+		}
+	],
+	"released_packages": [
+		"@monochange/cli",
+		"@monochange/cli-darwin-arm64",
+		"@monochange/cli-darwin-x64",
+		"@monochange/cli-linux-arm64-gnu",
+		"@monochange/cli-linux-arm64-musl",
+		"@monochange/cli-linux-x64-gnu",
+		"@monochange/cli-linux-x64-musl",
+		"@monochange/cli-win32-arm64-msvc",
+		"@monochange/cli-win32-x64-msvc",
+		"@monochange/feedback",
+		"@monochange/feedback-react-native",
+		"@monochange/feedback-worker",
+		"@monochange/skill",
+		"monochange",
+		"monochange_analysis",
+		"monochange_app",
+		"monochange_cargo",
+		"monochange_changelog",
+		"monochange_classification",
+		"monochange_cocoapods",
+		"monochange_config",
+		"monochange_core",
+		"monochange_dart",
+		"monochange_deno",
+		"monochange_ecmascript",
+		"monochange_extension_app",
+		"monochange_forgejo",
+		"monochange_gitea",
+		"monochange_github",
+		"monochange_gitlab",
+		"monochange_go",
+		"monochange_gradle",
+		"monochange_graph",
+		"monochange_hosting",
+		"monochange_lint",
+		"monochange_linting",
+		"monochange_npm",
+		"monochange_publish",
+		"monochange_python",
+		"monochange_semver",
+		"monochange_swift",
+		"monochange_telemetry",
+		"monochange_test_helpers"
+	],
+	"changed_files": [
+		"Cargo.lock",
+		"Cargo.toml",
+		"app/Cargo.lock",
+		"app/Cargo.toml",
+		"app/changelog.md",
+		"app/crates/monochange_app/Cargo.toml",
+		"app/developer-changelog.md",
+		"app/leptoskit.toml",
+		"app/projects/leptoskit.toml",
+		"app/public/releases/0.6.0.json",
+		"changelog.md",
+		"crates/monochange/Cargo.toml",
+		"crates/monochange/changelog.md",
+		"crates/monochange_analysis/Cargo.toml",
+		"crates/monochange_analysis/changelog.md",
+		"crates/monochange_cargo/Cargo.toml",
+		"crates/monochange_cargo/changelog.md",
+		"crates/monochange_changelog/Cargo.toml",
+		"crates/monochange_changelog/changelog.md",
+		"crates/monochange_classification/Cargo.toml",
+		"crates/monochange_classification/changelog.md",
+		"crates/monochange_cocoapods/Cargo.toml",
+		"crates/monochange_cocoapods/changelog.md",
+		"crates/monochange_config/Cargo.toml",
+		"crates/monochange_config/changelog.md",
+		"crates/monochange_core/Cargo.toml",
+		"crates/monochange_core/changelog.md",
+		"crates/monochange_dart/Cargo.toml",
+		"crates/monochange_dart/changelog.md",
+		"crates/monochange_deno/Cargo.toml",
+		"crates/monochange_deno/changelog.md",
+		"crates/monochange_ecmascript/Cargo.toml",
+		"crates/monochange_ecmascript/changelog.md",
+		"crates/monochange_forgejo/Cargo.toml",
+		"crates/monochange_forgejo/changelog.md",
+		"crates/monochange_gitea/Cargo.toml",
+		"crates/monochange_gitea/changelog.md",
+		"crates/monochange_github/Cargo.toml",
+		"crates/monochange_github/changelog.md",
+		"crates/monochange_gitlab/Cargo.toml",
+		"crates/monochange_gitlab/changelog.md",
+		"crates/monochange_go/Cargo.toml",
+		"crates/monochange_go/changelog.md",
+		"crates/monochange_gradle/Cargo.toml",
+		"crates/monochange_gradle/changelog.md",
+		"crates/monochange_graph/Cargo.toml",
+		"crates/monochange_graph/changelog.md",
+		"crates/monochange_hosting/Cargo.toml",
+		"crates/monochange_hosting/changelog.md",
+		"crates/monochange_lint/Cargo.toml",
+		"crates/monochange_lint/changelog.md",
+		"crates/monochange_linting/Cargo.toml",
+		"crates/monochange_linting/changelog.md",
+		"crates/monochange_npm/Cargo.toml",
+		"crates/monochange_npm/changelog.md",
+		"crates/monochange_publish/Cargo.toml",
+		"crates/monochange_publish/changelog.md",
+		"crates/monochange_python/Cargo.toml",
+		"crates/monochange_python/changelog.md",
+		"crates/monochange_semver/Cargo.toml",
+		"crates/monochange_semver/changelog.md",
+		"crates/monochange_swift/Cargo.toml",
+		"crates/monochange_swift/changelog.md",
+		"crates/monochange_telemetry/Cargo.toml",
+		"crates/monochange_telemetry/changelog.md",
+		"crates/monochange_test_helpers/Cargo.toml",
+		"crates/monochange_test_helpers/changelog.md",
+		"extension/Cargo.toml",
+		"extension/monochange_extension_app/Cargo.toml",
+		"packages/monochange__cli/changelog.md",
+		"packages/monochange__cli/package.json",
+		"packages/monochange__cli-darwin-arm64/changelog.md",
+		"packages/monochange__cli-darwin-arm64/package.json",
+		"packages/monochange__cli-darwin-x64/changelog.md",
+		"packages/monochange__cli-darwin-x64/package.json",
+		"packages/monochange__cli-linux-arm64-gnu/changelog.md",
+		"packages/monochange__cli-linux-arm64-gnu/package.json",
+		"packages/monochange__cli-linux-arm64-musl/changelog.md",
+		"packages/monochange__cli-linux-arm64-musl/package.json",
+		"packages/monochange__cli-linux-x64-gnu/changelog.md",
+		"packages/monochange__cli-linux-x64-gnu/package.json",
+		"packages/monochange__cli-linux-x64-musl/changelog.md",
+		"packages/monochange__cli-linux-x64-musl/package.json",
+		"packages/monochange__cli-win32-arm64-msvc/changelog.md",
+		"packages/monochange__cli-win32-arm64-msvc/package.json",
+		"packages/monochange__cli-win32-x64-msvc/changelog.md",
+		"packages/monochange__cli-win32-x64-msvc/package.json",
+		"packages/monochange__feedback/changelog.md",
+		"packages/monochange__feedback/package.json",
+		"packages/monochange__feedback-react-native/changelog.md",
+		"packages/monochange__feedback-react-native/package.json",
+		"packages/monochange__feedback-worker/changelog.md",
+		"packages/monochange__feedback-worker/package.json",
+		"packages/monochange__skill/changelog.md",
+		"packages/monochange__skill/package.json",
+		"pnpm-lock.yaml"
+	],
+	"package_publications": [
+		{
+			"package": "@monochange/cli",
+			"ecosystem": "npm",
+			"registry": "npm",
+			"version": "0.25.0",
+			"mode": "builtin",
+			"trusted_publishing": {
+				"enabled": true,
+				"mode": "required",
+				"repository": null,
+				"workflow": null,
+				"environment": null
+			}
+		},
+		{
+			"package": "@monochange/cli-darwin-arm64",
+			"ecosystem": "npm",
+			"registry": "npm",
+			"version": "0.25.0",
+			"mode": "builtin",
+			"trusted_publishing": {
+				"enabled": true,
+				"mode": "required",
+				"repository": null,
+				"workflow": null,
+				"environment": null
+			}
+		},
+		{
+			"package": "@monochange/cli-darwin-x64",
+			"ecosystem": "npm",
+			"registry": "npm",
+			"version": "0.25.0",
+			"mode": "builtin",
+			"trusted_publishing": {
+				"enabled": true,
+				"mode": "required",
+				"repository": null,
+				"workflow": null,
+				"environment": null
+			}
+		},
+		{
+			"package": "@monochange/cli-linux-arm64-gnu",
+			"ecosystem": "npm",
+			"registry": "npm",
+			"version": "0.25.0",
+			"mode": "builtin",
+			"trusted_publishing": {
+				"enabled": true,
+				"mode": "required",
+				"repository": null,
+				"workflow": null,
+				"environment": null
+			}
+		},
+		{
+			"package": "@monochange/cli-linux-arm64-musl",
+			"ecosystem": "npm",
+			"registry": "npm",
+			"version": "0.25.0",
+			"mode": "builtin",
+			"trusted_publishing": {
+				"enabled": true,
+				"mode": "required",
+				"repository": null,
+				"workflow": null,
+				"environment": null
+			}
+		},
+		{
+			"package": "@monochange/cli-linux-x64-gnu",
+			"ecosystem": "npm",
+			"registry": "npm",
+			"version": "0.25.0",
+			"mode": "builtin",
+			"trusted_publishing": {
+				"enabled": true,
+				"mode": "required",
+				"repository": null,
+				"workflow": null,
+				"environment": null
+			}
+		},
+		{
+			"package": "@monochange/cli-linux-x64-musl",
+			"ecosystem": "npm",
+			"registry": "npm",
+			"version": "0.25.0",
+			"mode": "builtin",
+			"trusted_publishing": {
+				"enabled": true,
+				"mode": "required",
+				"repository": null,
+				"workflow": null,
+				"environment": null
+			}
+		},
+		{
+			"package": "@monochange/cli-win32-arm64-msvc",
+			"ecosystem": "npm",
+			"registry": "npm",
+			"version": "0.25.0",
+			"mode": "builtin",
+			"trusted_publishing": {
+				"enabled": true,
+				"mode": "required",
+				"repository": null,
+				"workflow": null,
+				"environment": null
+			}
+		},
+		{
+			"package": "@monochange/cli-win32-x64-msvc",
+			"ecosystem": "npm",
+			"registry": "npm",
+			"version": "0.25.0",
+			"mode": "builtin",
+			"trusted_publishing": {
+				"enabled": true,
+				"mode": "required",
+				"repository": null,
+				"workflow": null,
+				"environment": null
+			}
+		},
+		{
+			"package": "@monochange/feedback",
+			"ecosystem": "npm",
+			"registry": "npm",
+			"version": "0.4.0",
+			"mode": "builtin",
+			"trusted_publishing": {
+				"enabled": true,
+				"mode": "required",
+				"repository": null,
+				"workflow": null,
+				"environment": null
+			}
+		},
+		{
+			"package": "@monochange/feedback-react-native",
+			"ecosystem": "npm",
+			"registry": "npm",
+			"version": "0.2.2",
+			"mode": "builtin",
+			"trusted_publishing": {
+				"enabled": true,
+				"mode": "required",
+				"repository": null,
+				"workflow": null,
+				"environment": null
+			}
+		},
+		{
+			"package": "@monochange/feedback-worker",
+			"ecosystem": "npm",
+			"registry": "npm",
+			"version": "0.3.0",
+			"mode": "builtin",
+			"trusted_publishing": {
+				"enabled": true,
+				"mode": "required",
+				"repository": null,
+				"workflow": null,
+				"environment": null
+			}
+		},
+		{
+			"package": "@monochange/skill",
+			"ecosystem": "npm",
+			"registry": "npm",
+			"version": "0.25.0",
+			"mode": "builtin",
+			"trusted_publishing": {
+				"enabled": true,
+				"mode": "required",
+				"repository": null,
+				"workflow": null,
+				"environment": null
+			}
+		},
+		{
+			"package": "monochange",
+			"ecosystem": "cargo",
+			"registry": "crates_io",
+			"version": "0.25.0",
+			"mode": "builtin",
+			"trusted_publishing": {
+				"enabled": true,
+				"mode": "required",
+				"repository": null,
+				"workflow": null,
+				"environment": null
+			}
+		},
+		{
+			"package": "monochange_analysis",
+			"ecosystem": "cargo",
+			"registry": "crates_io",
+			"version": "0.25.0",
+			"mode": "builtin",
+			"trusted_publishing": {
+				"enabled": true,
+				"mode": "required",
+				"repository": null,
+				"workflow": null,
+				"environment": null
+			}
+		},
+		{
+			"package": "monochange_cargo",
+			"ecosystem": "cargo",
+			"registry": "crates_io",
+			"version": "0.25.0",
+			"mode": "builtin",
+			"trusted_publishing": {
+				"enabled": true,
+				"mode": "required",
+				"repository": null,
+				"workflow": null,
+				"environment": null
+			}
+		},
+		{
+			"package": "monochange_changelog",
+			"ecosystem": "cargo",
+			"registry": "crates_io",
+			"version": "0.25.0",
+			"mode": "builtin",
+			"trusted_publishing": {
+				"enabled": true,
+				"mode": "required",
+				"repository": null,
+				"workflow": null,
+				"environment": null
+			}
+		},
+		{
+			"package": "monochange_classification",
+			"ecosystem": "cargo",
+			"registry": "crates_io",
+			"version": "0.4.14",
+			"mode": "builtin",
+			"trusted_publishing": {
+				"enabled": true,
+				"mode": "required",
+				"repository": null,
+				"workflow": null,
+				"environment": null
+			}
+		},
+		{
+			"package": "monochange_cocoapods",
+			"ecosystem": "cargo",
+			"registry": "crates_io",
+			"version": "0.25.0",
+			"mode": "builtin",
+			"trusted_publishing": {
+				"enabled": true,
+				"mode": "required",
+				"repository": null,
+				"workflow": null,
+				"environment": null
+			}
+		},
+		{
+			"package": "monochange_config",
+			"ecosystem": "cargo",
+			"registry": "crates_io",
+			"version": "0.25.0",
+			"mode": "builtin",
+			"trusted_publishing": {
+				"enabled": true,
+				"mode": "required",
+				"repository": null,
+				"workflow": null,
+				"environment": null
+			}
+		},
+		{
+			"package": "monochange_core",
+			"ecosystem": "cargo",
+			"registry": "crates_io",
+			"version": "0.25.0",
+			"mode": "builtin",
+			"trusted_publishing": {
+				"enabled": true,
+				"mode": "required",
+				"repository": null,
+				"workflow": null,
+				"environment": null
+			}
+		},
+		{
+			"package": "monochange_dart",
+			"ecosystem": "cargo",
+			"registry": "crates_io",
+			"version": "0.25.0",
+			"mode": "builtin",
+			"trusted_publishing": {
+				"enabled": true,
+				"mode": "required",
+				"repository": null,
+				"workflow": null,
+				"environment": null
+			}
+		},
+		{
+			"package": "monochange_deno",
+			"ecosystem": "cargo",
+			"registry": "crates_io",
+			"version": "0.25.0",
+			"mode": "builtin",
+			"trusted_publishing": {
+				"enabled": true,
+				"mode": "required",
+				"repository": null,
+				"workflow": null,
+				"environment": null
+			}
+		},
+		{
+			"package": "monochange_ecmascript",
+			"ecosystem": "cargo",
+			"registry": "crates_io",
+			"version": "0.25.0",
+			"mode": "builtin",
+			"trusted_publishing": {
+				"enabled": true,
+				"mode": "required",
+				"repository": null,
+				"workflow": null,
+				"environment": null
+			}
+		},
+		{
+			"package": "monochange_forgejo",
+			"ecosystem": "cargo",
+			"registry": "crates_io",
+			"version": "0.25.0",
+			"mode": "builtin",
+			"trusted_publishing": {
+				"enabled": true,
+				"mode": "required",
+				"repository": null,
+				"workflow": null,
+				"environment": null
+			}
+		},
+		{
+			"package": "monochange_gitea",
+			"ecosystem": "cargo",
+			"registry": "crates_io",
+			"version": "0.25.0",
+			"mode": "builtin",
+			"trusted_publishing": {
+				"enabled": true,
+				"mode": "required",
+				"repository": null,
+				"workflow": null,
+				"environment": null
+			}
+		},
+		{
+			"package": "monochange_github",
+			"ecosystem": "cargo",
+			"registry": "crates_io",
+			"version": "0.25.0",
+			"mode": "builtin",
+			"trusted_publishing": {
+				"enabled": true,
+				"mode": "required",
+				"repository": null,
+				"workflow": null,
+				"environment": null
+			}
+		},
+		{
+			"package": "monochange_gitlab",
+			"ecosystem": "cargo",
+			"registry": "crates_io",
+			"version": "0.25.0",
+			"mode": "builtin",
+			"trusted_publishing": {
+				"enabled": true,
+				"mode": "required",
+				"repository": null,
+				"workflow": null,
+				"environment": null
+			}
+		},
+		{
+			"package": "monochange_go",
+			"ecosystem": "cargo",
+			"registry": "crates_io",
+			"version": "0.25.0",
+			"mode": "builtin",
+			"trusted_publishing": {
+				"enabled": true,
+				"mode": "required",
+				"repository": null,
+				"workflow": null,
+				"environment": null
+			}
+		},
+		{
+			"package": "monochange_gradle",
+			"ecosystem": "cargo",
+			"registry": "crates_io",
+			"version": "0.25.0",
+			"mode": "builtin",
+			"trusted_publishing": {
+				"enabled": true,
+				"mode": "required",
+				"repository": null,
+				"workflow": null,
+				"environment": null
+			}
+		},
+		{
+			"package": "monochange_graph",
+			"ecosystem": "cargo",
+			"registry": "crates_io",
+			"version": "0.25.0",
+			"mode": "builtin",
+			"trusted_publishing": {
+				"enabled": true,
+				"mode": "required",
+				"repository": null,
+				"workflow": null,
+				"environment": null
+			}
+		},
+		{
+			"package": "monochange_hosting",
+			"ecosystem": "cargo",
+			"registry": "crates_io",
+			"version": "0.25.0",
+			"mode": "builtin",
+			"trusted_publishing": {
+				"enabled": true,
+				"mode": "required",
+				"repository": null,
+				"workflow": null,
+				"environment": null
+			}
+		},
+		{
+			"package": "monochange_lint",
+			"ecosystem": "cargo",
+			"registry": "crates_io",
+			"version": "0.25.0",
+			"mode": "builtin",
+			"trusted_publishing": {
+				"enabled": true,
+				"mode": "required",
+				"repository": null,
+				"workflow": null,
+				"environment": null
+			}
+		},
+		{
+			"package": "monochange_linting",
+			"ecosystem": "cargo",
+			"registry": "crates_io",
+			"version": "0.25.0",
+			"mode": "builtin",
+			"trusted_publishing": {
+				"enabled": true,
+				"mode": "required",
+				"repository": null,
+				"workflow": null,
+				"environment": null
+			}
+		},
+		{
+			"package": "monochange_npm",
+			"ecosystem": "cargo",
+			"registry": "crates_io",
+			"version": "0.25.0",
+			"mode": "builtin",
+			"trusted_publishing": {
+				"enabled": true,
+				"mode": "required",
+				"repository": null,
+				"workflow": null,
+				"environment": null
+			}
+		},
+		{
+			"package": "monochange_publish",
+			"ecosystem": "cargo",
+			"registry": "crates_io",
+			"version": "0.25.0",
+			"mode": "builtin",
+			"trusted_publishing": {
+				"enabled": true,
+				"mode": "required",
+				"repository": null,
+				"workflow": null,
+				"environment": null
+			}
+		},
+		{
+			"package": "monochange_python",
+			"ecosystem": "cargo",
+			"registry": "crates_io",
+			"version": "0.25.0",
+			"mode": "builtin",
+			"trusted_publishing": {
+				"enabled": true,
+				"mode": "required",
+				"repository": null,
+				"workflow": null,
+				"environment": null
+			}
+		},
+		{
+			"package": "monochange_semver",
+			"ecosystem": "cargo",
+			"registry": "crates_io",
+			"version": "0.25.0",
+			"mode": "builtin",
+			"trusted_publishing": {
+				"enabled": true,
+				"mode": "required",
+				"repository": null,
+				"workflow": null,
+				"environment": null
+			}
+		},
+		{
+			"package": "monochange_swift",
+			"ecosystem": "cargo",
+			"registry": "crates_io",
+			"version": "0.25.0",
+			"mode": "builtin",
+			"trusted_publishing": {
+				"enabled": true,
+				"mode": "required",
+				"repository": null,
+				"workflow": null,
+				"environment": null
+			}
+		},
+		{
+			"package": "monochange_telemetry",
+			"ecosystem": "cargo",
+			"registry": "crates_io",
+			"version": "0.25.0",
+			"mode": "builtin",
+			"trusted_publishing": {
+				"enabled": true,
+				"mode": "required",
+				"repository": null,
+				"workflow": null,
+				"environment": null
+			}
+		},
+		{
+			"package": "monochange_test_helpers",
+			"ecosystem": "cargo",
+			"registry": "crates_io",
+			"version": "0.25.0",
+			"mode": "builtin",
+			"trusted_publishing": {
+				"enabled": true,
+				"mode": "required",
+				"repository": null,
+				"workflow": null,
+				"environment": null
+			}
+		}
+	],
+	"updated_changelogs": [
+		"app/changelog.md",
+		"app/developer-changelog.md",
+		"app/public/releases/0.6.0.json",
+		"changelog.md",
+		"crates/monochange/changelog.md",
+		"crates/monochange_analysis/changelog.md",
+		"crates/monochange_cargo/changelog.md",
+		"crates/monochange_changelog/changelog.md",
+		"crates/monochange_classification/changelog.md",
+		"crates/monochange_cocoapods/changelog.md",
+		"crates/monochange_config/changelog.md",
+		"crates/monochange_core/changelog.md",
+		"crates/monochange_dart/changelog.md",
+		"crates/monochange_deno/changelog.md",
+		"crates/monochange_ecmascript/changelog.md",
+		"crates/monochange_forgejo/changelog.md",
+		"crates/monochange_gitea/changelog.md",
+		"crates/monochange_github/changelog.md",
+		"crates/monochange_gitlab/changelog.md",
+		"crates/monochange_go/changelog.md",
+		"crates/monochange_gradle/changelog.md",
+		"crates/monochange_graph/changelog.md",
+		"crates/monochange_hosting/changelog.md",
+		"crates/monochange_lint/changelog.md",
+		"crates/monochange_linting/changelog.md",
+		"crates/monochange_npm/changelog.md",
+		"crates/monochange_publish/changelog.md",
+		"crates/monochange_python/changelog.md",
+		"crates/monochange_semver/changelog.md",
+		"crates/monochange_swift/changelog.md",
+		"crates/monochange_telemetry/changelog.md",
+		"crates/monochange_test_helpers/changelog.md",
+		"packages/monochange__cli/changelog.md",
+		"packages/monochange__cli-darwin-arm64/changelog.md",
+		"packages/monochange__cli-darwin-x64/changelog.md",
+		"packages/monochange__cli-linux-arm64-gnu/changelog.md",
+		"packages/monochange__cli-linux-arm64-musl/changelog.md",
+		"packages/monochange__cli-linux-x64-gnu/changelog.md",
+		"packages/monochange__cli-linux-x64-musl/changelog.md",
+		"packages/monochange__cli-win32-arm64-msvc/changelog.md",
+		"packages/monochange__cli-win32-x64-msvc/changelog.md",
+		"packages/monochange__feedback/changelog.md",
+		"packages/monochange__feedback-react-native/changelog.md",
+		"packages/monochange__feedback-worker/changelog.md",
+		"packages/monochange__skill/changelog.md"
+	],
+	"deleted_changesets": [
+		".changeset/book-search-api.md",
+		".changeset/fix-rustls-ring-deprecation.md",
+		".changeset/perf-app-startup-assets-and-wasm.md",
+		".changeset/perf-cli-discovery-cache-analysis.md",
+		".changeset/perf-cli-git-release-cut.md",
+		".changeset/perf-feedback-sdk-and-worker.md",
+		".changeset/webapp-and-ci-performance.md",
+		".changeset/website-book-search-redesign.md",
+		".changeset/website-faster-loads-and-embeds.md"
+	],
+	"changesets": [
+		{
+			"path": ".changeset/book-search-api.md",
+			"summary": "Add book search and heading outlines to the book API",
+			"details": "The book now has a `search_book` server function (`POST /api/search_book`, tag `book`). It takes `{ \"query\": \"…\" }` and returns up to 20 `BookSearchHit { chapter, section, heading, href, snippet }` values. Every term in the query has to match. Results are ranked by matches in the chapter title, then section headings, then body text, with at most four hits per chapter. `href` links to the heading anchor, and `snippet` is plain text centred on the first match. Queries shorter than two characters return nothing. Queries are capped at 100 bytes and eight terms, and the anonymous server-function rate limit applies.\n\n`monochange_app::book` adds `BookIndex`, which holds the navigation (`navigation: Vec<ChapterLink>`) and a private search index, with `BookIndex::search(query, limit)`. Build it with `Book::read_indexed(files) -> Result<(Book, BookIndex), String>`, or use the process-wide `compiled_index()` that sits beside `compiled_book()`. `Book` and `Book::read` are unchanged.\n\nThe DTOs in `monochange_shared::book` gain fields that are additive and default when missing, so the extension, which shares the crate, needs no changes:\n\n- `ChapterLink.depth` records how deeply a chapter is nested in `docs/src/SUMMARY.md`.\n- `BookChapter.headings` lists `BookHeading { level, text, id }` for the chapter's headings, in order.\n\nRendered chapters now include:\n\n- heading anchor links;\n- a language label and copy button on every fenced code block;\n- a `table-wrap` scroll container around tables;\n- TOML highlighting, from a bundled `syntaxes/toml.sublime-syntax` grammar.\n\nThe ammonia allow-list adds `button[type]` and `aria-label` for these. `docs/src/SUMMARY.md` splits the old \"User Guide\" part into \"Get started\", \"Core concepts\", \"Feedback\", and \"Advanced\". Chapter order and URLs are unchanged.",
+			"targets": [
+				{
+					"id": "monochange_app",
+					"kind": "package",
+					"bump": "minor",
+					"origin": "direct-change",
+					"evidence_refs": [],
+					"change_type": "feat"
+				},
+				{
+					"id": "monochange_extension",
+					"kind": "package",
+					"bump": "patch",
+					"origin": "direct-change",
+					"evidence_refs": [],
+					"change_type": "patch"
+				}
+			],
+			"context": {
+				"provider": "github",
+				"host": "github.com",
+				"capabilities": {
+					"commit_web_urls": true,
+					"actor_profiles": true,
+					"review_request_lookup": true,
+					"related_issues": true,
+					"issue_comments": true
+				},
+				"introduced": {
+					"actor": {
+						"provider": "github",
+						"host": "github.com",
+						"id": null,
+						"login": "ifiokjr",
+						"display_name": "ifiokjr",
+						"url": "https://github.com/ifiokjr",
+						"source": "review_request_author"
+					},
+					"commit": {
+						"provider": "github",
+						"host": "github.com",
+						"sha": "46757b5339cd99e6883a073126f75c6b0382c16c",
+						"short_sha": "46757b5",
+						"url": "https://github.com/monochange/monochange/commit/46757b5339cd99e6883a073126f75c6b0382c16c",
+						"authored_at": "2026-12-03T11:46:32Z",
+						"committed_at": "2026-12-03T11:46:32Z",
+						"author_name": "Ifiok Jr.",
+						"author_email": "1160934+ifiokjr@users.noreply.github.com"
+					},
+					"review_request": {
+						"provider": "github",
+						"host": "github.com",
+						"kind": "pull_request",
+						"id": "#940",
+						"title": "feat(app): redesign the book with search, grouped navigation, and an on-this-page outline",
+						"url": "https://github.com/monochange/monochange/pull/940",
+						"author": {
+							"provider": "github",
+							"host": "github.com",
+							"id": null,
+							"login": "ifiokjr",
+							"display_name": "ifiokjr",
+							"url": "https://github.com/ifiokjr",
+							"source": "review_request_author"
+						}
+					}
+				},
+				"last_updated": {
+					"actor": {
+						"provider": "github",
+						"host": "github.com",
+						"id": null,
+						"login": "ifiokjr",
+						"display_name": "ifiokjr",
+						"url": "https://github.com/ifiokjr",
+						"source": "review_request_author"
+					},
+					"commit": {
+						"provider": "github",
+						"host": "github.com",
+						"sha": "46757b5339cd99e6883a073126f75c6b0382c16c",
+						"short_sha": "46757b5",
+						"url": "https://github.com/monochange/monochange/commit/46757b5339cd99e6883a073126f75c6b0382c16c",
+						"authored_at": "2026-12-03T11:46:32Z",
+						"committed_at": "2026-12-03T11:46:32Z",
+						"author_name": "Ifiok Jr.",
+						"author_email": "1160934+ifiokjr@users.noreply.github.com"
+					},
+					"review_request": {
+						"provider": "github",
+						"host": "github.com",
+						"kind": "pull_request",
+						"id": "#940",
+						"title": "feat(app): redesign the book with search, grouped navigation, and an on-this-page outline",
+						"url": "https://github.com/monochange/monochange/pull/940",
+						"author": {
+							"provider": "github",
+							"host": "github.com",
+							"id": null,
+							"login": "ifiokjr",
+							"display_name": "ifiokjr",
+							"url": "https://github.com/ifiokjr",
+							"source": "review_request_author"
+						}
+					}
+				},
+				"related_issues": []
+			}
+		},
+		{
+			"path": ".changeset/fix-rustls-ring-deprecation.md",
+			"summary": "Keep `rustls` 0.23.48 builds warning-free under `-D warnings`",
+			"details": "- Scope `#[allow(deprecated)]` to the `rustls::crypto::ring::default_provider()` calls in `monochange_hosting::ensure_rustls_provider`, `monochange_publish::registry_client`, and `monochange_test_helpers::install_rustls_ring_provider` (and reuse `monochange_hosting::ensure_rustls_provider` in `monochange::ci::provider`), keeping `ring` for musl/Windows ARM64 cross-compilation and license policy compatibility while allowing `rustls 0.23.48+`.\n- Update `Cargo.lock` to `rustls 0.23.48` so CI validates against the latest `rustls` patch release directly on `main`.",
+			"targets": [
+				{
+					"id": "monochange",
+					"kind": "package",
+					"bump": "patch",
+					"origin": "direct-change",
+					"evidence_refs": [],
+					"change_type": "patch"
+				},
+				{
+					"id": "monochange_hosting",
+					"kind": "package",
+					"bump": "patch",
+					"origin": "direct-change",
+					"evidence_refs": [],
+					"change_type": "patch"
+				},
+				{
+					"id": "monochange_publish",
+					"kind": "package",
+					"bump": "patch",
+					"origin": "direct-change",
+					"evidence_refs": [],
+					"change_type": "patch"
+				},
+				{
+					"id": "monochange_test_helpers",
+					"kind": "package",
+					"bump": "patch",
+					"origin": "direct-change",
+					"evidence_refs": [],
+					"change_type": "patch"
+				}
+			],
+			"context": {
+				"provider": "github",
+				"host": "github.com",
+				"capabilities": {
+					"commit_web_urls": true,
+					"actor_profiles": true,
+					"review_request_lookup": true,
+					"related_issues": true,
+					"issue_comments": true
+				},
+				"introduced": {
+					"actor": {
+						"provider": "github",
+						"host": "github.com",
+						"id": null,
+						"login": "ifiokjr",
+						"display_name": "ifiokjr",
+						"url": "https://github.com/ifiokjr",
+						"source": "review_request_author"
+					},
+					"commit": {
+						"provider": "github",
+						"host": "github.com",
+						"sha": "5b122f21c59d6580d6d7d74a4242759281826bd0",
+						"short_sha": "5b122f2",
+						"url": "https://github.com/monochange/monochange/commit/5b122f21c59d6580d6d7d74a4242759281826bd0",
+						"authored_at": "2026-12-04T09:22:03Z",
+						"committed_at": "2026-12-04T09:22:03Z",
+						"author_name": "Ifiok Jr.",
+						"author_email": "1160934+ifiokjr@users.noreply.github.com"
+					},
+					"review_request": {
+						"provider": "github",
+						"host": "github.com",
+						"kind": "pull_request",
+						"id": "#946",
+						"title": "fix(tls): allow deprecated rustls::crypto::ring::default_provider for rustls 0.23.48+",
+						"url": "https://github.com/monochange/monochange/pull/946",
+						"author": {
+							"provider": "github",
+							"host": "github.com",
+							"id": null,
+							"login": "ifiokjr",
+							"display_name": "ifiokjr",
+							"url": "https://github.com/ifiokjr",
+							"source": "review_request_author"
+						}
+					}
+				},
+				"last_updated": {
+					"actor": {
+						"provider": "github",
+						"host": "github.com",
+						"id": null,
+						"login": "ifiokjr",
+						"display_name": "ifiokjr",
+						"url": "https://github.com/ifiokjr",
+						"source": "review_request_author"
+					},
+					"commit": {
+						"provider": "github",
+						"host": "github.com",
+						"sha": "5b122f21c59d6580d6d7d74a4242759281826bd0",
+						"short_sha": "5b122f2",
+						"url": "https://github.com/monochange/monochange/commit/5b122f21c59d6580d6d7d74a4242759281826bd0",
+						"authored_at": "2026-12-04T09:22:03Z",
+						"committed_at": "2026-12-04T09:22:03Z",
+						"author_name": "Ifiok Jr.",
+						"author_email": "1160934+ifiokjr@users.noreply.github.com"
+					},
+					"review_request": {
+						"provider": "github",
+						"host": "github.com",
+						"kind": "pull_request",
+						"id": "#946",
+						"title": "fix(tls): allow deprecated rustls::crypto::ring::default_provider for rustls 0.23.48+",
+						"url": "https://github.com/monochange/monochange/pull/946",
+						"author": {
+							"provider": "github",
+							"host": "github.com",
+							"id": null,
+							"login": "ifiokjr",
+							"display_name": "ifiokjr",
+							"url": "https://github.com/ifiokjr",
+							"source": "review_request_author"
+						}
+					}
+				},
+				"related_issues": []
+			}
+		},
+		{
+			"path": ".changeset/perf-app-startup-assets-and-wasm.md",
+			"summary": "Speed up web app cold startup, asset delivery, SSR caching, and WASM bundle size",
+			"details": "Adds compile-time book and search-index pre-rendering (`app/crates/monochange_app/build.rs`), parallelized in-memory static asset caching (`monochange_app::static_assets::StaticAssets`) with precompressed `.br`/`.gz` negotiation and `ETag`/`If-Modified-Since` 304 handling, anonymous public-route SSR response caching (`monochange_app::ssr_cache::SsrCache`), and `build_router_with_assets` so server startup overlaps route discovery and asset preloading with database initialization.\n\nAlso slims both browser WASM bundles via `app/.cargo/config.toml` (`-Zlocation-detail=none`, `-Zfmt-debug=none`), `#[lazy_route]` home splitting, moving server-only dependencies (`leptoskit_rpc`, `chrono`, `tracing`, `url`, `schemars`) under `[target.'cfg(not(target_arch = \"wasm32\"))'.dependencies]` and removing `leptoskit_rpc/web` from the `hydrate` feature, splitting `monochange_shared::client_types`, subsetting critical fonts, optimizing PNGs and `.ico` compression, and caching GitHub App RSA keys/JWTs and feedback CORS origin lookups while parallelizing organization repository verification.",
+			"targets": [
+				{
+					"id": "monochange_app",
+					"kind": "package",
+					"bump": "major",
+					"origin": "direct-change",
+					"evidence_refs": [],
+					"change_type": "major"
+				},
+				{
+					"id": "monochange_extension",
+					"kind": "package",
+					"bump": "patch",
+					"origin": "direct-change",
+					"evidence_refs": [],
+					"change_type": "patch"
+				}
+			],
+			"context": {
+				"provider": "github",
+				"host": "github.com",
+				"capabilities": {
+					"commit_web_urls": true,
+					"actor_profiles": true,
+					"review_request_lookup": true,
+					"related_issues": true,
+					"issue_comments": true
+				},
+				"introduced": {
+					"actor": {
+						"provider": "github",
+						"host": "github.com",
+						"id": null,
+						"login": "ifiokjr",
+						"display_name": "ifiokjr",
+						"url": "https://github.com/ifiokjr",
+						"source": "review_request_author"
+					},
+					"commit": {
+						"provider": "github",
+						"host": "github.com",
+						"sha": "55e45b9f8af83e59e5f0c8fe876ca92385c9fcad",
+						"short_sha": "55e45b9",
+						"url": "https://github.com/monochange/monochange/commit/55e45b9f8af83e59e5f0c8fe876ca92385c9fcad",
+						"authored_at": "2026-12-03T14:52:42Z",
+						"committed_at": "2026-12-03T14:52:42Z",
+						"author_name": "Ifiok Jr.",
+						"author_email": "1160934+ifiokjr@users.noreply.github.com"
+					},
+					"review_request": {
+						"provider": "github",
+						"host": "github.com",
+						"kind": "pull_request",
+						"id": "#943",
+						"title": "perf: accelerate CLI, web app, and feedback SDK across latency, startup, and transfer size",
+						"url": "https://github.com/monochange/monochange/pull/943",
+						"author": {
+							"provider": "github",
+							"host": "github.com",
+							"id": null,
+							"login": "ifiokjr",
+							"display_name": "ifiokjr",
+							"url": "https://github.com/ifiokjr",
+							"source": "review_request_author"
+						}
+					}
+				},
+				"last_updated": {
+					"actor": {
+						"provider": "github",
+						"host": "github.com",
+						"id": null,
+						"login": "ifiokjr",
+						"display_name": "ifiokjr",
+						"url": "https://github.com/ifiokjr",
+						"source": "review_request_author"
+					},
+					"commit": {
+						"provider": "github",
+						"host": "github.com",
+						"sha": "55e45b9f8af83e59e5f0c8fe876ca92385c9fcad",
+						"short_sha": "55e45b9",
+						"url": "https://github.com/monochange/monochange/commit/55e45b9f8af83e59e5f0c8fe876ca92385c9fcad",
+						"authored_at": "2026-12-03T14:52:42Z",
+						"committed_at": "2026-12-03T14:52:42Z",
+						"author_name": "Ifiok Jr.",
+						"author_email": "1160934+ifiokjr@users.noreply.github.com"
+					},
+					"review_request": {
+						"provider": "github",
+						"host": "github.com",
+						"kind": "pull_request",
+						"id": "#943",
+						"title": "perf: accelerate CLI, web app, and feedback SDK across latency, startup, and transfer size",
+						"url": "https://github.com/monochange/monochange/pull/943",
+						"author": {
+							"provider": "github",
+							"host": "github.com",
+							"id": null,
+							"login": "ifiokjr",
+							"display_name": "ifiokjr",
+							"url": "https://github.com/ifiokjr",
+							"source": "review_request_author"
+						}
+					}
+				},
+				"related_issues": []
+			}
+		},
+		{
+			"path": ".changeset/perf-cli-discovery-cache-analysis.md",
+			"summary": "Accelerate workspace discovery, validation, release planning, and analysis across the CLI and core crates",
+			"details": "Introduces a single-pass, bitmask-pruned `WorkspaceDiscoveryScan` in `monochange_core` shared across all nine ecosystem adapters (`monochange_cargo`, `monochange_npm`, `monochange_deno`, `monochange_dart`, `monochange_python`, `monochange_go`, `monochange_gradle`, `monochange_swift`, `monochange_cocoapods`), along with cached `git_binary()` resolution and packed-ref `HEAD` reads (`read_head_commit_fast`).\n\nAlso switches the `monochange` CLI entrypoint to a synchronous dispatcher (`run_cli_binary_from_env_sync`) that answers `--version` and pure-sync subcommands without starting a Tokio runtime, adds parallel in-process Git blob SHA-1 fingerprinting in `prepared_release_cache`, adds `AnalysisSession::with_package_filter` and `analyze_release_trajectory_for_refs_in_session` alongside cached tree/snapshot lookups and snapshot-derived changed-file reads in `monochange_analysis`, optimizes release-record discovery with `--max-count=1` and concurrent reads, avoids whole-repo glob walks during config loading when globs are statically proven covered (`monochange_config`), parallelizes versioned-file and changeset updates in `workspace_ops`, and enables `panic = \"abort\"` in `[profile.dist]`.",
+			"targets": [
+				{
+					"id": "monochange",
+					"kind": "package",
+					"bump": "minor",
+					"origin": "direct-change",
+					"evidence_refs": [],
+					"change_type": "minor"
+				},
+				{
+					"id": "monochange_analysis",
+					"kind": "package",
+					"bump": "major",
+					"origin": "direct-change",
+					"evidence_refs": [],
+					"change_type": "major"
+				},
+				{
+					"id": "monochange_cargo",
+					"kind": "package",
+					"bump": "minor",
+					"origin": "direct-change",
+					"evidence_refs": [],
+					"change_type": "minor"
+				},
+				{
+					"id": "monochange_changelog",
+					"kind": "package",
+					"bump": "patch",
+					"origin": "direct-change",
+					"evidence_refs": [],
+					"change_type": "patch"
+				},
+				{
+					"id": "monochange_cocoapods",
+					"kind": "package",
+					"bump": "patch",
+					"origin": "direct-change",
+					"evidence_refs": [],
+					"change_type": "patch"
+				},
+				{
+					"id": "monochange_config",
+					"kind": "package",
+					"bump": "patch",
+					"origin": "direct-change",
+					"evidence_refs": [],
+					"change_type": "patch"
+				},
+				{
+					"id": "monochange_core",
+					"kind": "package",
+					"bump": "minor",
+					"origin": "direct-change",
+					"evidence_refs": [],
+					"change_type": "minor"
+				},
+				{
+					"id": "monochange_dart",
+					"kind": "package",
+					"bump": "patch",
+					"origin": "direct-change",
+					"evidence_refs": [],
+					"change_type": "patch"
+				},
+				{
+					"id": "monochange_deno",
+					"kind": "package",
+					"bump": "patch",
+					"origin": "direct-change",
+					"evidence_refs": [],
+					"change_type": "patch"
+				},
+				{
+					"id": "monochange_go",
+					"kind": "package",
+					"bump": "patch",
+					"origin": "direct-change",
+					"evidence_refs": [],
+					"change_type": "patch"
+				},
+				{
+					"id": "monochange_gradle",
+					"kind": "package",
+					"bump": "patch",
+					"origin": "direct-change",
+					"evidence_refs": [],
+					"change_type": "patch"
+				},
+				{
+					"id": "monochange_npm",
+					"kind": "package",
+					"bump": "patch",
+					"origin": "direct-change",
+					"evidence_refs": [],
+					"change_type": "patch"
+				},
+				{
+					"id": "monochange_python",
+					"kind": "package",
+					"bump": "patch",
+					"origin": "direct-change",
+					"evidence_refs": [],
+					"change_type": "patch"
+				},
+				{
+					"id": "monochange_swift",
+					"kind": "package",
+					"bump": "patch",
+					"origin": "direct-change",
+					"evidence_refs": [],
+					"change_type": "patch"
+				}
+			],
+			"context": {
+				"provider": "github",
+				"host": "github.com",
+				"capabilities": {
+					"commit_web_urls": true,
+					"actor_profiles": true,
+					"review_request_lookup": true,
+					"related_issues": true,
+					"issue_comments": true
+				},
+				"introduced": {
+					"actor": {
+						"provider": "github",
+						"host": "github.com",
+						"id": null,
+						"login": "ifiokjr",
+						"display_name": "ifiokjr",
+						"url": "https://github.com/ifiokjr",
+						"source": "review_request_author"
+					},
+					"commit": {
+						"provider": "github",
+						"host": "github.com",
+						"sha": "55e45b9f8af83e59e5f0c8fe876ca92385c9fcad",
+						"short_sha": "55e45b9",
+						"url": "https://github.com/monochange/monochange/commit/55e45b9f8af83e59e5f0c8fe876ca92385c9fcad",
+						"authored_at": "2026-12-03T14:52:42Z",
+						"committed_at": "2026-12-03T14:52:42Z",
+						"author_name": "Ifiok Jr.",
+						"author_email": "1160934+ifiokjr@users.noreply.github.com"
+					},
+					"review_request": {
+						"provider": "github",
+						"host": "github.com",
+						"kind": "pull_request",
+						"id": "#943",
+						"title": "perf: accelerate CLI, web app, and feedback SDK across latency, startup, and transfer size",
+						"url": "https://github.com/monochange/monochange/pull/943",
+						"author": {
+							"provider": "github",
+							"host": "github.com",
+							"id": null,
+							"login": "ifiokjr",
+							"display_name": "ifiokjr",
+							"url": "https://github.com/ifiokjr",
+							"source": "review_request_author"
+						}
+					}
+				},
+				"last_updated": {
+					"actor": {
+						"provider": "github",
+						"host": "github.com",
+						"id": null,
+						"login": "ifiokjr",
+						"display_name": "ifiokjr",
+						"url": "https://github.com/ifiokjr",
+						"source": "review_request_author"
+					},
+					"commit": {
+						"provider": "github",
+						"host": "github.com",
+						"sha": "55e45b9f8af83e59e5f0c8fe876ca92385c9fcad",
+						"short_sha": "55e45b9",
+						"url": "https://github.com/monochange/monochange/commit/55e45b9f8af83e59e5f0c8fe876ca92385c9fcad",
+						"authored_at": "2026-12-03T14:52:42Z",
+						"committed_at": "2026-12-03T14:52:42Z",
+						"author_name": "Ifiok Jr.",
+						"author_email": "1160934+ifiokjr@users.noreply.github.com"
+					},
+					"review_request": {
+						"provider": "github",
+						"host": "github.com",
+						"kind": "pull_request",
+						"id": "#943",
+						"title": "perf: accelerate CLI, web app, and feedback SDK across latency, startup, and transfer size",
+						"url": "https://github.com/monochange/monochange/pull/943",
+						"author": {
+							"provider": "github",
+							"host": "github.com",
+							"id": null,
+							"login": "ifiokjr",
+							"display_name": "ifiokjr",
+							"url": "https://github.com/ifiokjr",
+							"source": "review_request_author"
+						}
+					}
+				},
+				"related_issues": []
+			}
+		},
+		{
+			"path": ".changeset/perf-cli-git-release-cut.md",
+			"summary": "Accelerate GitHub release-cut lookups, tag creation, and branch ancestry checks",
+			"details": "- **Single-query GitHub green-commit lookup**: Replace the sequential 41-request REST loop in `monochange_github::lookup_latest_green_commit` with a single GraphQL `statusCheckRollup` query and cache `gh auth token` per `PATH`.\n- **Batched git tag and branch operations**: Batch tag resolution via `git for-each-ref`, batch tag creation and floating-tag moves via `git update-ref --stdin`, replace per-branch ancestry checks with `git for-each-ref --contains`, and avoid redundant release-record discovery during `tag-release`.\n- **Parallelized release-cut & sync orchestration**: Parallelize independent git/GitHub checks in `prepare-release`, `sync-release`, and sticky banner updates, skip no-op banner `PATCH` requests, and filter `affected-packages --verify` semantic analysis to requested packages.",
+			"targets": [
+				{
+					"id": "monochange",
+					"kind": "package",
+					"bump": "patch",
+					"origin": "direct-change",
+					"evidence_refs": [],
+					"change_type": "patch"
+				},
+				{
+					"id": "monochange_github",
+					"kind": "package",
+					"bump": "patch",
+					"origin": "direct-change",
+					"evidence_refs": [],
+					"change_type": "patch"
+				}
+			],
+			"context": {
+				"provider": "github",
+				"host": "github.com",
+				"capabilities": {
+					"commit_web_urls": true,
+					"actor_profiles": true,
+					"review_request_lookup": true,
+					"related_issues": true,
+					"issue_comments": true
+				},
+				"introduced": {
+					"actor": {
+						"provider": "github",
+						"host": "github.com",
+						"id": null,
+						"login": "ifiokjr",
+						"display_name": "ifiokjr",
+						"url": "https://github.com/ifiokjr",
+						"source": "review_request_author"
+					},
+					"commit": {
+						"provider": "github",
+						"host": "github.com",
+						"sha": "b4307600b7d78bd249f2535926637048301a92a4",
+						"short_sha": "b430760",
+						"url": "https://github.com/monochange/monochange/commit/b4307600b7d78bd249f2535926637048301a92a4",
+						"authored_at": "2026-12-03T15:12:46Z",
+						"committed_at": "2026-12-03T15:12:46Z",
+						"author_name": "Ifiok Jr.",
+						"author_email": "1160934+ifiokjr@users.noreply.github.com"
+					},
+					"review_request": {
+						"provider": "github",
+						"host": "github.com",
+						"kind": "pull_request",
+						"id": "#942",
+						"title": "perf(cli): single-query GitHub green-commit lookup, batched git tags, and parallel release-cut checks",
+						"url": "https://github.com/monochange/monochange/pull/942",
+						"author": {
+							"provider": "github",
+							"host": "github.com",
+							"id": null,
+							"login": "ifiokjr",
+							"display_name": "ifiokjr",
+							"url": "https://github.com/ifiokjr",
+							"source": "review_request_author"
+						}
+					}
+				},
+				"last_updated": {
+					"actor": {
+						"provider": "github",
+						"host": "github.com",
+						"id": null,
+						"login": "ifiokjr",
+						"display_name": "ifiokjr",
+						"url": "https://github.com/ifiokjr",
+						"source": "review_request_author"
+					},
+					"commit": {
+						"provider": "github",
+						"host": "github.com",
+						"sha": "b4307600b7d78bd249f2535926637048301a92a4",
+						"short_sha": "b430760",
+						"url": "https://github.com/monochange/monochange/commit/b4307600b7d78bd249f2535926637048301a92a4",
+						"authored_at": "2026-12-03T15:12:46Z",
+						"committed_at": "2026-12-03T15:12:46Z",
+						"author_name": "Ifiok Jr.",
+						"author_email": "1160934+ifiokjr@users.noreply.github.com"
+					},
+					"review_request": {
+						"provider": "github",
+						"host": "github.com",
+						"kind": "pull_request",
+						"id": "#942",
+						"title": "perf(cli): single-query GitHub green-commit lookup, batched git tags, and parallel release-cut checks",
+						"url": "https://github.com/monochange/monochange/pull/942",
+						"author": {
+							"provider": "github",
+							"host": "github.com",
+							"id": null,
+							"login": "ifiokjr",
+							"display_name": "ifiokjr",
+							"url": "https://github.com/ifiokjr",
+							"source": "review_request_author"
+						}
+					}
+				},
+				"related_issues": []
+			}
+		},
+		{
+			"path": ".changeset/perf-feedback-sdk-and-worker.md",
+			"summary": "Reduce embedded feedback payload size, eliminate extra embed round-trips, and cut worker memory use",
+			"details": "Splits the popup sign-in bundle (`hosted-auth-entry.ts` / `hosted-auth.ts`) from the iframe shell (`hosted-entry.ts` / `hosted.ts`), lazy-loads `/embed/feedback.js` only after sign-in, rewrites `startHostedFeedback` as a minification-friendly closure returning `{ dispose() }` (breaking for callers expecting the former `HostedFeedback` class instance; `startFeedbackSignIn` moves to `hosted-auth.ts` and remains re-exported from `hosted.ts`), and inlines CSS and minified boot scripts directly into `embed/feedback.html` and `embed/feedback-auth.html` via `scripts/build-feedback.ts` so both embeds load in a single HTTP request.\n\nAlso caches direct DOM references and pauses background polling while `document.hidden` in `widget.ts`, and updates `@monochange/feedback-worker`'s `collectChanges` signature to accept compact `{ sha256, size, executable }` digests instead of full git blob `Buffer`s in memory, batch filesystem writes with bounded concurrency, memoize `lstat` calls, and eliminate idle polling gaps between queued jobs.",
+			"targets": [
+				{
+					"id": "@monochange/feedback",
+					"kind": "package",
+					"bump": "major",
+					"origin": "direct-change",
+					"evidence_refs": [],
+					"change_type": "major"
+				},
+				{
+					"id": "@monochange/feedback-react-native",
+					"kind": "package",
+					"bump": "patch",
+					"origin": "direct-change",
+					"evidence_refs": [],
+					"change_type": "patch"
+				},
+				{
+					"id": "@monochange/feedback-worker",
+					"kind": "package",
+					"bump": "major",
+					"origin": "direct-change",
+					"evidence_refs": [],
+					"change_type": "major"
+				}
+			],
+			"context": {
+				"provider": "github",
+				"host": "github.com",
+				"capabilities": {
+					"commit_web_urls": true,
+					"actor_profiles": true,
+					"review_request_lookup": true,
+					"related_issues": true,
+					"issue_comments": true
+				},
+				"introduced": {
+					"actor": {
+						"provider": "github",
+						"host": "github.com",
+						"id": null,
+						"login": "ifiokjr",
+						"display_name": "ifiokjr",
+						"url": "https://github.com/ifiokjr",
+						"source": "review_request_author"
+					},
+					"commit": {
+						"provider": "github",
+						"host": "github.com",
+						"sha": "55e45b9f8af83e59e5f0c8fe876ca92385c9fcad",
+						"short_sha": "55e45b9",
+						"url": "https://github.com/monochange/monochange/commit/55e45b9f8af83e59e5f0c8fe876ca92385c9fcad",
+						"authored_at": "2026-12-03T14:52:42Z",
+						"committed_at": "2026-12-03T14:52:42Z",
+						"author_name": "Ifiok Jr.",
+						"author_email": "1160934+ifiokjr@users.noreply.github.com"
+					},
+					"review_request": {
+						"provider": "github",
+						"host": "github.com",
+						"kind": "pull_request",
+						"id": "#943",
+						"title": "perf: accelerate CLI, web app, and feedback SDK across latency, startup, and transfer size",
+						"url": "https://github.com/monochange/monochange/pull/943",
+						"author": {
+							"provider": "github",
+							"host": "github.com",
+							"id": null,
+							"login": "ifiokjr",
+							"display_name": "ifiokjr",
+							"url": "https://github.com/ifiokjr",
+							"source": "review_request_author"
+						}
+					}
+				},
+				"last_updated": {
+					"actor": {
+						"provider": "github",
+						"host": "github.com",
+						"id": null,
+						"login": "ifiokjr",
+						"display_name": "ifiokjr",
+						"url": "https://github.com/ifiokjr",
+						"source": "review_request_author"
+					},
+					"commit": {
+						"provider": "github",
+						"host": "github.com",
+						"sha": "55e45b9f8af83e59e5f0c8fe876ca92385c9fcad",
+						"short_sha": "55e45b9",
+						"url": "https://github.com/monochange/monochange/commit/55e45b9f8af83e59e5f0c8fe876ca92385c9fcad",
+						"authored_at": "2026-12-03T14:52:42Z",
+						"committed_at": "2026-12-03T14:52:42Z",
+						"author_name": "Ifiok Jr.",
+						"author_email": "1160934+ifiokjr@users.noreply.github.com"
+					},
+					"review_request": {
+						"provider": "github",
+						"host": "github.com",
+						"kind": "pull_request",
+						"id": "#943",
+						"title": "perf: accelerate CLI, web app, and feedback SDK across latency, startup, and transfer size",
+						"url": "https://github.com/monochange/monochange/pull/943",
+						"author": {
+							"provider": "github",
+							"host": "github.com",
+							"id": null,
+							"login": "ifiokjr",
+							"display_name": "ifiokjr",
+							"url": "https://github.com/ifiokjr",
+							"source": "review_request_author"
+						}
+					}
+				},
+				"related_issues": []
+			}
+		},
+		{
+			"path": ".changeset/webapp-and-ci-performance.md",
+			"summary": "Accelerate web app SQLite/API paths and CI/local build times",
+			"details": "- **Batched velocity backfills & indexed project lookups (`monochange_app_db`)**: Batch merged-PR velocity backfills inside a single SQLite transaction (`record_merged_pull_requests_batch`, `recent_merged_timestamps_batch`) and switch organization/repository lookups in `projects` to covering-index queries.\n- **Pooled HTTP clients, release-cut scan caching & static-asset auth bypass (`monochange_app_api`)**: Reuse a shared non-redirecting `reqwest::Client` across preset AI model proxy/CI-decide calls, parallelize and cache per-repository high-velocity release-cut scans with webhook invalidation, and bypass JWT/SQLite session resolution in `principal_middleware` for static public assets even when browsers send session cookies.\n- **Faster CI, Docker, and local Rust builds**: Set `debug = \"line-tables-only\"` in `[profile.dev]`, drop unused `monochange_app_feedback` from `monochange_integration_tests`, enable ThinLTO on `app/` native release builds, share `rust-cache` keys and pnpm caches across CI jobs, reuse the attested CLI release binary in `publish.yml`, install prebuilt `mdbook` with path filters in `docs-release.yml`, and build `monochange` once in `devenv.nix` lint/fix scripts.",
+			"targets": [
+				{
+					"id": "monochange_app",
+					"kind": "package",
+					"bump": "patch",
+					"origin": "direct-change",
+					"evidence_refs": [],
+					"change_type": "patch"
+				}
+			],
+			"context": {
+				"provider": "github",
+				"host": "github.com",
+				"capabilities": {
+					"commit_web_urls": true,
+					"actor_profiles": true,
+					"review_request_lookup": true,
+					"related_issues": true,
+					"issue_comments": true
+				},
+				"introduced": {
+					"actor": {
+						"provider": "github",
+						"host": "github.com",
+						"id": null,
+						"login": "ifiokjr",
+						"display_name": "ifiokjr",
+						"url": "https://github.com/ifiokjr",
+						"source": "review_request_author"
+					},
+					"commit": {
+						"provider": "github",
+						"host": "github.com",
+						"sha": "c70deee6f6bc3cba210e6dac17204d64dd396662",
+						"short_sha": "c70deee",
+						"url": "https://github.com/monochange/monochange/commit/c70deee6f6bc3cba210e6dac17204d64dd396662",
+						"authored_at": "2026-12-04T08:19:53Z",
+						"committed_at": "2026-12-04T08:19:53Z",
+						"author_name": "Ifiok Jr.",
+						"author_email": "1160934+ifiokjr@users.noreply.github.com"
+					},
+					"review_request": {
+						"provider": "github",
+						"host": "github.com",
+						"kind": "pull_request",
+						"id": "#944",
+						"title": "perf(app,ci): batch velocity backfills, pool HTTP clients, cache release-cut scans, and speed up CI builds",
+						"url": "https://github.com/monochange/monochange/pull/944",
+						"author": {
+							"provider": "github",
+							"host": "github.com",
+							"id": null,
+							"login": "ifiokjr",
+							"display_name": "ifiokjr",
+							"url": "https://github.com/ifiokjr",
+							"source": "review_request_author"
+						}
+					}
+				},
+				"last_updated": {
+					"actor": {
+						"provider": "github",
+						"host": "github.com",
+						"id": null,
+						"login": "ifiokjr",
+						"display_name": "ifiokjr",
+						"url": "https://github.com/ifiokjr",
+						"source": "review_request_author"
+					},
+					"commit": {
+						"provider": "github",
+						"host": "github.com",
+						"sha": "c70deee6f6bc3cba210e6dac17204d64dd396662",
+						"short_sha": "c70deee",
+						"url": "https://github.com/monochange/monochange/commit/c70deee6f6bc3cba210e6dac17204d64dd396662",
+						"authored_at": "2026-12-04T08:19:53Z",
+						"committed_at": "2026-12-04T08:19:53Z",
+						"author_name": "Ifiok Jr.",
+						"author_email": "1160934+ifiokjr@users.noreply.github.com"
+					},
+					"review_request": {
+						"provider": "github",
+						"host": "github.com",
+						"kind": "pull_request",
+						"id": "#944",
+						"title": "perf(app,ci): batch velocity backfills, pool HTTP clients, cache release-cut scans, and speed up CI builds",
+						"url": "https://github.com/monochange/monochange/pull/944",
+						"author": {
+							"provider": "github",
+							"host": "github.com",
+							"id": null,
+							"login": "ifiokjr",
+							"display_name": "ifiokjr",
+							"url": "https://github.com/ifiokjr",
+							"source": "review_request_author"
+						}
+					}
+				},
+				"related_issues": []
+			}
+		},
+		{
+			"path": ".changeset/website-book-search-redesign.md",
+			"summary": "Search the book and find your place in it faster",
+			"details": "The book at monochange.dev/book has a new reading layout. Press `⌘ K` (or `Ctrl K`, or `/`) anywhere in the book to search every chapter. Results jump straight to the matching section and highlight what you typed.\n\n- The chapter list is now a full-height column that lines up with the site header and stays put as you read. It is grouped by topic, from Get started to Reference, shows a scrollbar only when you hover over it, and keeps the current chapter in view.\n- Wide screens show an \"On this page\" outline that follows you as you scroll. Every heading has a link you can copy.\n- Code examples show their language and have a Copy button, and configuration examples are now syntax highlighted.\n- Each chapter ends with a link to edit it on GitHub and larger previous and next cards.\n- On phones and tablets the chapter list opens from a Menu button, and search fills the screen.",
+			"targets": [
+				{
+					"id": "monochange_app",
+					"kind": "package",
+					"bump": "minor",
+					"origin": "direct-change",
+					"evidence_refs": [],
+					"change_type": "website_feature"
+				}
+			],
+			"context": {
+				"provider": "github",
+				"host": "github.com",
+				"capabilities": {
+					"commit_web_urls": true,
+					"actor_profiles": true,
+					"review_request_lookup": true,
+					"related_issues": true,
+					"issue_comments": true
+				},
+				"introduced": {
+					"actor": {
+						"provider": "github",
+						"host": "github.com",
+						"id": null,
+						"login": "ifiokjr",
+						"display_name": "ifiokjr",
+						"url": "https://github.com/ifiokjr",
+						"source": "review_request_author"
+					},
+					"commit": {
+						"provider": "github",
+						"host": "github.com",
+						"sha": "46757b5339cd99e6883a073126f75c6b0382c16c",
+						"short_sha": "46757b5",
+						"url": "https://github.com/monochange/monochange/commit/46757b5339cd99e6883a073126f75c6b0382c16c",
+						"authored_at": "2026-12-03T11:46:32Z",
+						"committed_at": "2026-12-03T11:46:32Z",
+						"author_name": "Ifiok Jr.",
+						"author_email": "1160934+ifiokjr@users.noreply.github.com"
+					},
+					"review_request": {
+						"provider": "github",
+						"host": "github.com",
+						"kind": "pull_request",
+						"id": "#940",
+						"title": "feat(app): redesign the book with search, grouped navigation, and an on-this-page outline",
+						"url": "https://github.com/monochange/monochange/pull/940",
+						"author": {
+							"provider": "github",
+							"host": "github.com",
+							"id": null,
+							"login": "ifiokjr",
+							"display_name": "ifiokjr",
+							"url": "https://github.com/ifiokjr",
+							"source": "review_request_author"
+						}
+					}
+				},
+				"last_updated": {
+					"actor": {
+						"provider": "github",
+						"host": "github.com",
+						"id": null,
+						"login": "ifiokjr",
+						"display_name": "ifiokjr",
+						"url": "https://github.com/ifiokjr",
+						"source": "review_request_author"
+					},
+					"commit": {
+						"provider": "github",
+						"host": "github.com",
+						"sha": "46757b5339cd99e6883a073126f75c6b0382c16c",
+						"short_sha": "46757b5",
+						"url": "https://github.com/monochange/monochange/commit/46757b5339cd99e6883a073126f75c6b0382c16c",
+						"authored_at": "2026-12-03T11:46:32Z",
+						"committed_at": "2026-12-03T11:46:32Z",
+						"author_name": "Ifiok Jr.",
+						"author_email": "1160934+ifiokjr@users.noreply.github.com"
+					},
+					"review_request": {
+						"provider": "github",
+						"host": "github.com",
+						"kind": "pull_request",
+						"id": "#940",
+						"title": "feat(app): redesign the book with search, grouped navigation, and an on-this-page outline",
+						"url": "https://github.com/monochange/monochange/pull/940",
+						"author": {
+							"provider": "github",
+							"host": "github.com",
+							"id": null,
+							"login": "ifiokjr",
+							"display_name": "ifiokjr",
+							"url": "https://github.com/ifiokjr",
+							"source": "review_request_author"
+						}
+					}
+				},
+				"related_issues": []
+			}
+		},
+		{
+			"path": ".changeset/website-faster-loads-and-embeds.md",
+			"summary": "Make monochange.dev pages, documentation, and embedded feedback load much faster",
+			"details": "Pages across monochange.dev now load with significantly lower latency and smaller downloads on both first and repeat visits:\n\n- Public pages, the changelog, and documentation chapters respond faster and transfer substantially fewer bytes, with instant revalidation on repeat visits.\n- Critical web fonts, icons, and interactive scripts are smaller and load without blocking initial rendering.\n- The embedded feedback widget and sign-in popup now load in a single request with much smaller payloads and pause background refreshes when their tab is hidden.",
+			"targets": [
+				{
+					"id": "monochange_app",
+					"kind": "package",
+					"bump": "patch",
+					"origin": "direct-change",
+					"evidence_refs": [],
+					"change_type": "website_fix"
+				}
+			],
+			"context": {
+				"provider": "github",
+				"host": "github.com",
+				"capabilities": {
+					"commit_web_urls": true,
+					"actor_profiles": true,
+					"review_request_lookup": true,
+					"related_issues": true,
+					"issue_comments": true
+				},
+				"introduced": {
+					"actor": {
+						"provider": "github",
+						"host": "github.com",
+						"id": null,
+						"login": "ifiokjr",
+						"display_name": "ifiokjr",
+						"url": "https://github.com/ifiokjr",
+						"source": "review_request_author"
+					},
+					"commit": {
+						"provider": "github",
+						"host": "github.com",
+						"sha": "55e45b9f8af83e59e5f0c8fe876ca92385c9fcad",
+						"short_sha": "55e45b9",
+						"url": "https://github.com/monochange/monochange/commit/55e45b9f8af83e59e5f0c8fe876ca92385c9fcad",
+						"authored_at": "2026-12-03T14:52:42Z",
+						"committed_at": "2026-12-03T14:52:42Z",
+						"author_name": "Ifiok Jr.",
+						"author_email": "1160934+ifiokjr@users.noreply.github.com"
+					},
+					"review_request": {
+						"provider": "github",
+						"host": "github.com",
+						"kind": "pull_request",
+						"id": "#943",
+						"title": "perf: accelerate CLI, web app, and feedback SDK across latency, startup, and transfer size",
+						"url": "https://github.com/monochange/monochange/pull/943",
+						"author": {
+							"provider": "github",
+							"host": "github.com",
+							"id": null,
+							"login": "ifiokjr",
+							"display_name": "ifiokjr",
+							"url": "https://github.com/ifiokjr",
+							"source": "review_request_author"
+						}
+					}
+				},
+				"last_updated": {
+					"actor": {
+						"provider": "github",
+						"host": "github.com",
+						"id": null,
+						"login": "ifiokjr",
+						"display_name": "ifiokjr",
+						"url": "https://github.com/ifiokjr",
+						"source": "review_request_author"
+					},
+					"commit": {
+						"provider": "github",
+						"host": "github.com",
+						"sha": "55e45b9f8af83e59e5f0c8fe876ca92385c9fcad",
+						"short_sha": "55e45b9",
+						"url": "https://github.com/monochange/monochange/commit/55e45b9f8af83e59e5f0c8fe876ca92385c9fcad",
+						"authored_at": "2026-12-03T14:52:42Z",
+						"committed_at": "2026-12-03T14:52:42Z",
+						"author_name": "Ifiok Jr.",
+						"author_email": "1160934+ifiokjr@users.noreply.github.com"
+					},
+					"review_request": {
+						"provider": "github",
+						"host": "github.com",
+						"kind": "pull_request",
+						"id": "#943",
+						"title": "perf: accelerate CLI, web app, and feedback SDK across latency, startup, and transfer size",
+						"url": "https://github.com/monochange/monochange/pull/943",
+						"author": {
+							"provider": "github",
+							"host": "github.com",
+							"id": null,
+							"login": "ifiokjr",
+							"display_name": "ifiokjr",
+							"url": "https://github.com/ifiokjr",
+							"source": "review_request_author"
+						}
+					}
+				},
+				"related_issues": []
+			}
+		}
+	],
+	"changelogs": [
+		{
+			"owner_id": "monochange_app",
+			"owner_kind": "package",
+			"output": "website",
+			"stream": "website",
+			"path": "app/changelog.md",
+			"format": "keep_a_changelog",
+			"notes": {
+				"title": "0.6.0",
+				"summary": [],
+				"sections": [
+					{
+						"title": "New",
+						"collapsed": false,
+						"entries": [
+							"#### Search the book and find your place in it faster\n\n_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #940](https://github.com/monochange/monochange/pull/940)\n\nThe book at monochange.dev/book has a new reading layout. Press `⌘ K` (or `Ctrl K`, or `/`) anywhere in the book to search every chapter. Results jump straight to the matching section and highlight what you typed.\n\n- The chapter list is now a full-height column that lines up with the site header and stays put as you read. It is grouped by topic, from Get started to Reference, shows a scrollbar only when you hover over it, and keeps the current chapter in view.\n- Wide screens show an \"On this page\" outline that follows you as you scroll. Every heading has a link you can copy.\n- Code examples show their language and have a Copy button, and configuration examples are now syntax highlighted.\n- Each chapter ends with a link to edit it on GitHub and larger previous and next cards.\n- On phones and tablets the chapter list opens from a Menu button, and search fills the screen."
+						]
+					},
+					{
+						"title": "Improved",
+						"collapsed": false,
+						"entries": [
+							"#### Make monochange.dev pages, documentation, and embedded feedback load much faster\n\n_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #943](https://github.com/monochange/monochange/pull/943)\n\nPages across monochange.dev now load with significantly lower latency and smaller downloads on both first and repeat visits:\n\n- Public pages, the changelog, and documentation chapters respond faster and transfer substantially fewer bytes, with instant revalidation on repeat visits.\n- Critical web fonts, icons, and interactive scripts are smaller and load without blocking initial rendering.\n- The embedded feedback widget and sign-in popup now load in a single request with much smaller payloads and pause background refreshes when their tab is hidden."
+						]
+					}
+				]
+			},
+			"rendered": "## 0.6.0\n\n### New\n\n#### Search the book and find your place in it faster\n\n_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #940](https://github.com/monochange/monochange/pull/940)\n\nThe book at monochange.dev/book has a new reading layout. Press `⌘ K` (or `Ctrl K`, or `/`) anywhere in the book to search every chapter. Results jump straight to the matching section and highlight what you typed.\n\n- The chapter list is now a full-height column that lines up with the site header and stays put as you read. It is grouped by topic, from Get started to Reference, shows a scrollbar only when you hover over it, and keeps the current chapter in view.\n- Wide screens show an \"On this page\" outline that follows you as you scroll. Every heading has a link you can copy.\n- Code examples show their language and have a Copy button, and configuration examples are now syntax highlighted.\n- Each chapter ends with a link to edit it on GitHub and larger previous and next cards.\n- On phones and tablets the chapter list opens from a Menu button, and search fills the screen.\n\n### Improved\n\n#### Make monochange.dev pages, documentation, and embedded feedback load much faster\n\n_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #943](https://github.com/monochange/monochange/pull/943)\n\nPages across monochange.dev now load with significantly lower latency and smaller downloads on both first and repeat visits:\n\n- Public pages, the changelog, and documentation chapters respond faster and transfer substantially fewer bytes, with instant revalidation on repeat visits.\n- Critical web fonts, icons, and interactive scripts are smaller and load without blocking initial rendering.\n- The embedded feedback widget and sign-in popup now load in a single request with much smaller payloads and pause background refreshes when their tab is hidden."
+		},
+		{
+			"owner_id": "monochange_app",
+			"owner_kind": "package",
+			"output": "website_developer",
+			"stream": "default",
+			"path": "app/developer-changelog.md",
+			"format": "keep_a_changelog",
+			"notes": {
+				"title": "0.6.0",
+				"summary": [],
+				"sections": [
+					{
+						"title": "💥 Breaking Change",
+						"collapsed": false,
+						"entries": [
+							"#### Speed up web app cold startup, asset delivery, SSR caching, and WASM bundle size\n\n_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #943](https://github.com/monochange/monochange/pull/943)\n\nAdds compile-time book and search-index pre-rendering (`app/crates/monochange_app/build.rs`), parallelized in-memory static asset caching (`monochange_app::static_assets::StaticAssets`) with precompressed `.br`/`.gz` negotiation and `ETag`/`If-Modified-Since` 304 handling, anonymous public-route SSR response caching (`monochange_app::ssr_cache::SsrCache`), and `build_router_with_assets` so server startup overlaps route discovery and asset preloading with database initialization.\n\nAlso slims both browser WASM bundles via `app/.cargo/config.toml` (`-Zlocation-detail=none`, `-Zfmt-debug=none`), `#[lazy_route]` home splitting, moving server-only dependencies (`leptoskit_rpc`, `chrono`, `tracing`, `url`, `schemars`) under `[target.'cfg(not(target_arch = \"wasm32\"))'.dependencies]` and removing `leptoskit_rpc/web` from the `hydrate` feature, splitting `monochange_shared::client_types`, subsetting critical fonts, optimizing PNGs and `.ico` compression, and caching GitHub App RSA keys/JWTs and feedback CORS origin lookups while parallelizing organization repository verification."
+						]
+					},
+					{
+						"title": "🚀 Feature",
+						"collapsed": false,
+						"entries": [
+							"#### Add book search and heading outlines to the book API\n\n_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #940](https://github.com/monochange/monochange/pull/940)\n\nThe book now has a `search_book` server function (`POST /api/search_book`, tag `book`). It takes `{ \"query\": \"…\" }` and returns up to 20 `BookSearchHit { chapter, section, heading, href, snippet }` values. Every term in the query has to match. Results are ranked by matches in the chapter title, then section headings, then body text, with at most four hits per chapter. `href` links to the heading anchor, and `snippet` is plain text centred on the first match. Queries shorter than two characters return nothing. Queries are capped at 100 bytes and eight terms, and the anonymous server-function rate limit applies.\n\n`monochange_app::book` adds `BookIndex`, which holds the navigation (`navigation: Vec<ChapterLink>`) and a private search index, with `BookIndex::search(query, limit)`. Build it with `Book::read_indexed(files) -> Result<(Book, BookIndex), String>`, or use the process-wide `compiled_index()` that sits beside `compiled_book()`. `Book` and `Book::read` are unchanged.\n\nThe DTOs in `monochange_shared::book` gain fields that are additive and default when missing, so the extension, which shares the crate, needs no changes:\n\n- `ChapterLink.depth` records how deeply a chapter is nested in `docs/src/SUMMARY.md`.\n- `BookChapter.headings` lists `BookHeading { level, text, id }` for the chapter's headings, in order.\n\nRendered chapters now include:\n\n- heading anchor links;\n- a language label and copy button on every fenced code block;\n- a `table-wrap` scroll container around tables;\n- TOML highlighting, from a bundled `syntaxes/toml.sublime-syntax` grammar.\n\nThe ammonia allow-list adds `button[type]` and `aria-label` for these. `docs/src/SUMMARY.md` splits the old \"User Guide\" part into \"Get started\", \"Core concepts\", \"Feedback\", and \"Advanced\". Chapter order and URLs are unchanged."
+						]
+					},
+					{
+						"title": "🐛 Fixed",
+						"collapsed": false,
+						"entries": [
+							"#### Accelerate web app SQLite/API paths and CI/local build times\n\n_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #944](https://github.com/monochange/monochange/pull/944)\n\n- **Batched velocity backfills & indexed project lookups (`monochange_app_db`)**: Batch merged-PR velocity backfills inside a single SQLite transaction (`record_merged_pull_requests_batch`, `recent_merged_timestamps_batch`) and switch organization/repository lookups in `projects` to covering-index queries.\n- **Pooled HTTP clients, release-cut scan caching & static-asset auth bypass (`monochange_app_api`)**: Reuse a shared non-redirecting `reqwest::Client` across preset AI model proxy/CI-decide calls, parallelize and cache per-repository high-velocity release-cut scans with webhook invalidation, and bypass JWT/SQLite session resolution in `principal_middleware` for static public assets even when browsers send session cookies.\n- **Faster CI, Docker, and local Rust builds**: Set `debug = \"line-tables-only\"` in `[profile.dev]`, drop unused `monochange_app_feedback` from `monochange_integration_tests`, enable ThinLTO on `app/` native release builds, share `rust-cache` keys and pnpm caches across CI jobs, reuse the attested CLI release binary in `publish.yml`, install prebuilt `mdbook` with path filters in `docs-release.yml`, and build `monochange` once in `devenv.nix` lint/fix scripts."
+						]
+					}
+				]
+			},
+			"rendered": "## 0.6.0\n\n### 💥 Breaking Change\n\n#### Speed up web app cold startup, asset delivery, SSR caching, and WASM bundle size\n\n_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #943](https://github.com/monochange/monochange/pull/943)\n\nAdds compile-time book and search-index pre-rendering (`app/crates/monochange_app/build.rs`), parallelized in-memory static asset caching (`monochange_app::static_assets::StaticAssets`) with precompressed `.br`/`.gz` negotiation and `ETag`/`If-Modified-Since` 304 handling, anonymous public-route SSR response caching (`monochange_app::ssr_cache::SsrCache`), and `build_router_with_assets` so server startup overlaps route discovery and asset preloading with database initialization.\n\nAlso slims both browser WASM bundles via `app/.cargo/config.toml` (`-Zlocation-detail=none`, `-Zfmt-debug=none`), `#[lazy_route]` home splitting, moving server-only dependencies (`leptoskit_rpc`, `chrono`, `tracing`, `url`, `schemars`) under `[target.'cfg(not(target_arch = \"wasm32\"))'.dependencies]` and removing `leptoskit_rpc/web` from the `hydrate` feature, splitting `monochange_shared::client_types`, subsetting critical fonts, optimizing PNGs and `.ico` compression, and caching GitHub App RSA keys/JWTs and feedback CORS origin lookups while parallelizing organization repository verification.\n\n### 🚀 Feature\n\n#### Add book search and heading outlines to the book API\n\n_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #940](https://github.com/monochange/monochange/pull/940)\n\nThe book now has a `search_book` server function (`POST /api/search_book`, tag `book`). It takes `{ \"query\": \"…\" }` and returns up to 20 `BookSearchHit { chapter, section, heading, href, snippet }` values. Every term in the query has to match. Results are ranked by matches in the chapter title, then section headings, then body text, with at most four hits per chapter. `href` links to the heading anchor, and `snippet` is plain text centred on the first match. Queries shorter than two characters return nothing. Queries are capped at 100 bytes and eight terms, and the anonymous server-function rate limit applies.\n\n`monochange_app::book` adds `BookIndex`, which holds the navigation (`navigation: Vec<ChapterLink>`) and a private search index, with `BookIndex::search(query, limit)`. Build it with `Book::read_indexed(files) -> Result<(Book, BookIndex), String>`, or use the process-wide `compiled_index()` that sits beside `compiled_book()`. `Book` and `Book::read` are unchanged.\n\nThe DTOs in `monochange_shared::book` gain fields that are additive and default when missing, so the extension, which shares the crate, needs no changes:\n\n- `ChapterLink.depth` records how deeply a chapter is nested in `docs/src/SUMMARY.md`.\n- `BookChapter.headings` lists `BookHeading { level, text, id }` for the chapter's headings, in order.\n\nRendered chapters now include:\n\n- heading anchor links;\n- a language label and copy button on every fenced code block;\n- a `table-wrap` scroll container around tables;\n- TOML highlighting, from a bundled `syntaxes/toml.sublime-syntax` grammar.\n\nThe ammonia allow-list adds `button[type]` and `aria-label` for these. `docs/src/SUMMARY.md` splits the old \"User Guide\" part into \"Get started\", \"Core concepts\", \"Feedback\", and \"Advanced\". Chapter order and URLs are unchanged.\n\n### 🐛 Fixed\n\n#### Accelerate web app SQLite/API paths and CI/local build times\n\n_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #944](https://github.com/monochange/monochange/pull/944)\n\n- **Batched velocity backfills & indexed project lookups (`monochange_app_db`)**: Batch merged-PR velocity backfills inside a single SQLite transaction (`record_merged_pull_requests_batch`, `recent_merged_timestamps_batch`) and switch organization/repository lookups in `projects` to covering-index queries.\n- **Pooled HTTP clients, release-cut scan caching & static-asset auth bypass (`monochange_app_api`)**: Reuse a shared non-redirecting `reqwest::Client` across preset AI model proxy/CI-decide calls, parallelize and cache per-repository high-velocity release-cut scans with webhook invalidation, and bypass JWT/SQLite session resolution in `principal_middleware` for static public assets even when browsers send session cookies.\n- **Faster CI, Docker, and local Rust builds**: Set `debug = \"line-tables-only\"` in `[profile.dev]`, drop unused `monochange_app_feedback` from `monochange_integration_tests`, enable ThinLTO on `app/` native release builds, share `rust-cache` keys and pnpm caches across CI jobs, reuse the attested CLI release binary in `publish.yml`, install prebuilt `mdbook` with path filters in `docs-release.yml`, and build `monochange` once in `devenv.nix` lint/fix scripts."
+		},
+		{
+			"owner_id": "monochange_app",
+			"owner_kind": "package",
+			"output": "website_json",
+			"stream": "website",
+			"path": "app/public/releases/0.6.0.json",
+			"format": "json",
+			"notes": {
+				"title": "0.6.0",
+				"summary": [],
+				"sections": [
+					{
+						"title": "New",
+						"collapsed": false,
+						"entries": [
+							"#### Search the book and find your place in it faster\n\n_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #940](https://github.com/monochange/monochange/pull/940)\n\nThe book at monochange.dev/book has a new reading layout. Press `⌘ K` (or `Ctrl K`, or `/`) anywhere in the book to search every chapter. Results jump straight to the matching section and highlight what you typed.\n\n- The chapter list is now a full-height column that lines up with the site header and stays put as you read. It is grouped by topic, from Get started to Reference, shows a scrollbar only when you hover over it, and keeps the current chapter in view.\n- Wide screens show an \"On this page\" outline that follows you as you scroll. Every heading has a link you can copy.\n- Code examples show their language and have a Copy button, and configuration examples are now syntax highlighted.\n- Each chapter ends with a link to edit it on GitHub and larger previous and next cards.\n- On phones and tablets the chapter list opens from a Menu button, and search fills the screen."
+						]
+					},
+					{
+						"title": "Improved",
+						"collapsed": false,
+						"entries": [
+							"#### Make monochange.dev pages, documentation, and embedded feedback load much faster\n\n_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #943](https://github.com/monochange/monochange/pull/943)\n\nPages across monochange.dev now load with significantly lower latency and smaller downloads on both first and repeat visits:\n\n- Public pages, the changelog, and documentation chapters respond faster and transfer substantially fewer bytes, with instant revalidation on repeat visits.\n- Critical web fonts, icons, and interactive scripts are smaller and load without blocking initial rendering.\n- The embedded feedback widget and sign-in popup now load in a single request with much smaller payloads and pause background refreshes when their tab is hidden."
+						]
+					}
+				]
+			},
+			"rendered": "{\n  \"title\": \"0.6.0\",\n  \"summary\": [],\n  \"sections\": [\n    {\n      \"title\": \"New\",\n      \"collapsed\": false,\n      \"entries\": [\n        {\n          \"summary\": \"Search the book and find your place in it faster\",\n          \"details_markdown\": \"The book at monochange.dev/book has a new reading layout. Press `⌘ K` (or `Ctrl K`, or `/`) anywhere in the book to search every chapter. Results jump straight to the matching section and highlight what you typed.\\n\\n- The chapter list is now a full-height column that lines up with the site header and stays put as you read. It is grouped by topic, from Get started to Reference, shows a scrollbar only when you hover over it, and keeps the current chapter in view.\\n- Wide screens show an \\\"On this page\\\" outline that follows you as you scroll. Every heading has a link you can copy.\\n- Code examples show their language and have a Copy button, and configuration examples are now syntax highlighted.\\n- Each chapter ends with a link to edit it on GitHub and larger previous and next cards.\\n- On phones and tablets the chapter list opens from a Menu button, and search fills the screen.\",\n          \"change_type\": \"website_feature\",\n          \"bump\": \"minor\",\n          \"stream\": \"website\",\n          \"style\": \"expanded\",\n          \"provenance\": {\n            \"source_path\": \".changeset/website-book-search-redesign.md\",\n            \"changeset_path\": \".changeset/website-book-search-redesign.md\",\n            \"change_owner\": {\n              \"label\": \"@ifiokjr\",\n              \"url\": \"https://github.com/ifiokjr\"\n            },\n            \"review_request\": {\n              \"label\": \"PR #940\",\n              \"url\": \"https://github.com/monochange/monochange/pull/940\"\n            },\n            \"introduced_commit\": {\n              \"label\": \"46757b5\",\n              \"url\": \"https://github.com/monochange/monochange/commit/46757b5339cd99e6883a073126f75c6b0382c16c\"\n            }\n          }\n        }\n      ]\n    },\n    {\n      \"title\": \"Improved\",\n      \"collapsed\": false,\n      \"entries\": [\n        {\n          \"summary\": \"Make monochange.dev pages, documentation, and embedded feedback load much faster\",\n          \"details_markdown\": \"Pages across monochange.dev now load with significantly lower latency and smaller downloads on both first and repeat visits:\\n\\n- Public pages, the changelog, and documentation chapters respond faster and transfer substantially fewer bytes, with instant revalidation on repeat visits.\\n- Critical web fonts, icons, and interactive scripts are smaller and load without blocking initial rendering.\\n- The embedded feedback widget and sign-in popup now load in a single request with much smaller payloads and pause background refreshes when their tab is hidden.\",\n          \"change_type\": \"website_fix\",\n          \"bump\": \"patch\",\n          \"stream\": \"website\",\n          \"style\": \"expanded\",\n          \"provenance\": {\n            \"source_path\": \".changeset/website-faster-loads-and-embeds.md\",\n            \"changeset_path\": \".changeset/website-faster-loads-and-embeds.md\",\n            \"change_owner\": {\n              \"label\": \"@ifiokjr\",\n              \"url\": \"https://github.com/ifiokjr\"\n            },\n            \"review_request\": {\n              \"label\": \"PR #943\",\n              \"url\": \"https://github.com/monochange/monochange/pull/943\"\n            },\n            \"introduced_commit\": {\n              \"label\": \"55e45b9\",\n              \"url\": \"https://github.com/monochange/monochange/commit/55e45b9f8af83e59e5f0c8fe876ca92385c9fcad\"\n            }\n          }\n        }\n      ]\n    }\n  ]\n}"
+		},
+		{
+			"owner_id": "main",
+			"owner_kind": "group",
+			"output": "default",
+			"stream": "default",
+			"path": "changelog.md",
+			"format": "monochange",
+			"notes": {
+				"title": "[0.25.0](https://github.com/monochange/monochange/releases/tag/v0.25.0) (2026-12-04)",
+				"summary": [
+					"Grouped release for `main`."
+				],
+				"sections": [
+					{
+						"title": "💥 Breaking Change",
+						"collapsed": false,
+						"entries": [
+							"#### Accelerate workspace discovery, validation, release planning, and analysis across the CLI and core crates\n\n_Packages:_ 🟠 _monochange_, 🟠 _monochange_cargo_, 🟠 _monochange_core_, 🔴 _monochange_analysis_, 🟢 _monochange_changelog_, 🟢 _monochange_cocoapods_, 🟢 _monochange_config_, 🟢 _monochange_dart_, 🟢 _monochange_deno_, 🟢 _monochange_go_, 🟢 _monochange_gradle_, 🟢 _monochange_npm_, 🟢 _monochange_python_, 🟢 _monochange_swift_\n\n_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #943](https://github.com/monochange/monochange/pull/943)\n\nIntroduces a single-pass, bitmask-pruned `WorkspaceDiscoveryScan` in `monochange_core` shared across all nine ecosystem adapters (`monochange_cargo`, `monochange_npm`, `monochange_deno`, `monochange_dart`, `monochange_python`, `monochange_go`, `monochange_gradle`, `monochange_swift`, `monochange_cocoapods`), along with cached `git_binary()` resolution and packed-ref `HEAD` reads (`read_head_commit_fast`).\n\nAlso switches the `monochange` CLI entrypoint to a synchronous dispatcher (`run_cli_binary_from_env_sync`) that answers `--version` and pure-sync subcommands without starting a Tokio runtime, adds parallel in-process Git blob SHA-1 fingerprinting in `prepared_release_cache`, adds `AnalysisSession::with_package_filter` and `analyze_release_trajectory_for_refs_in_session` alongside cached tree/snapshot lookups and snapshot-derived changed-file reads in `monochange_analysis`, optimizes release-record discovery with `--max-count=1` and concurrent reads, avoids whole-repo glob walks during config loading when globs are statically proven covered (`monochange_config`), parallelizes versioned-file and changeset updates in `workspace_ops`, and enables `panic = \"abort\"` in `[profile.dist]`."
+						]
+					},
+					{
+						"title": "🐛 Fixed",
+						"collapsed": false,
+						"entries": [
+							"#### Keep `rustls` 0.23.48 builds warning-free under `-D warnings`\n\n_Packages:_ 🟢 _monochange_, 🟢 _monochange_hosting_, 🟢 _monochange_publish_, 🟢 _monochange_test_helpers_\n\n_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #946](https://github.com/monochange/monochange/pull/946)\n\n- Scope `#[allow(deprecated)]` to the `rustls::crypto::ring::default_provider()` calls in `monochange_hosting::ensure_rustls_provider`, `monochange_publish::registry_client`, and `monochange_test_helpers::install_rustls_ring_provider` (and reuse `monochange_hosting::ensure_rustls_provider` in `monochange::ci::provider`), keeping `ring` for musl/Windows ARM64 cross-compilation and license policy compatibility while allowing `rustls 0.23.48+`.\n- Update `Cargo.lock` to `rustls 0.23.48` so CI validates against the latest `rustls` patch release directly on `main`.",
+							"#### Accelerate GitHub release-cut lookups, tag creation, and branch ancestry checks\n\n_Packages:_ 🟢 _monochange_, 🟢 _monochange_github_\n\n_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #942](https://github.com/monochange/monochange/pull/942)\n\n- **Single-query GitHub green-commit lookup**: Replace the sequential 41-request REST loop in `monochange_github::lookup_latest_green_commit` with a single GraphQL `statusCheckRollup` query and cache `gh auth token` per `PATH`.\n- **Batched git tag and branch operations**: Batch tag resolution via `git for-each-ref`, batch tag creation and floating-tag moves via `git update-ref --stdin`, replace per-branch ancestry checks with `git for-each-ref --contains`, and avoid redundant release-record discovery during `tag-release`.\n- **Parallelized release-cut & sync orchestration**: Parallelize independent git/GitHub checks in `prepare-release`, `sync-release`, and sticky banner updates, skip no-op banner `PATCH` requests, and filter `affected-packages --verify` semantic analysis to requested packages."
+						]
+					}
+				]
+			},
+			"rendered": "## [0.25.0](https://github.com/monochange/monochange/releases/tag/v0.25.0) (2026-12-04)\n\nGrouped release for `main`.\n\n### 💥 Breaking Change\n\n#### Accelerate workspace discovery, validation, release planning, and analysis across the CLI and core crates\n\n_Packages:_ 🟠 _monochange_, 🟠 _monochange_cargo_, 🟠 _monochange_core_, 🔴 _monochange_analysis_, 🟢 _monochange_changelog_, 🟢 _monochange_cocoapods_, 🟢 _monochange_config_, 🟢 _monochange_dart_, 🟢 _monochange_deno_, 🟢 _monochange_go_, 🟢 _monochange_gradle_, 🟢 _monochange_npm_, 🟢 _monochange_python_, 🟢 _monochange_swift_\n\n_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #943](https://github.com/monochange/monochange/pull/943)\n\nIntroduces a single-pass, bitmask-pruned `WorkspaceDiscoveryScan` in `monochange_core` shared across all nine ecosystem adapters (`monochange_cargo`, `monochange_npm`, `monochange_deno`, `monochange_dart`, `monochange_python`, `monochange_go`, `monochange_gradle`, `monochange_swift`, `monochange_cocoapods`), along with cached `git_binary()` resolution and packed-ref `HEAD` reads (`read_head_commit_fast`).\n\nAlso switches the `monochange` CLI entrypoint to a synchronous dispatcher (`run_cli_binary_from_env_sync`) that answers `--version` and pure-sync subcommands without starting a Tokio runtime, adds parallel in-process Git blob SHA-1 fingerprinting in `prepared_release_cache`, adds `AnalysisSession::with_package_filter` and `analyze_release_trajectory_for_refs_in_session` alongside cached tree/snapshot lookups and snapshot-derived changed-file reads in `monochange_analysis`, optimizes release-record discovery with `--max-count=1` and concurrent reads, avoids whole-repo glob walks during config loading when globs are statically proven covered (`monochange_config`), parallelizes versioned-file and changeset updates in `workspace_ops`, and enables `panic = \"abort\"` in `[profile.dist]`.\n\n### 🐛 Fixed\n\n#### Keep `rustls` 0.23.48 builds warning-free under `-D warnings`\n\n_Packages:_ 🟢 _monochange_, 🟢 _monochange_hosting_, 🟢 _monochange_publish_, 🟢 _monochange_test_helpers_\n\n_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #946](https://github.com/monochange/monochange/pull/946)\n\n- Scope `#[allow(deprecated)]` to the `rustls::crypto::ring::default_provider()` calls in `monochange_hosting::ensure_rustls_provider`, `monochange_publish::registry_client`, and `monochange_test_helpers::install_rustls_ring_provider` (and reuse `monochange_hosting::ensure_rustls_provider` in `monochange::ci::provider`), keeping `ring` for musl/Windows ARM64 cross-compilation and license policy compatibility while allowing `rustls 0.23.48+`.\n- Update `Cargo.lock` to `rustls 0.23.48` so CI validates against the latest `rustls` patch release directly on `main`.\n\n#### Accelerate GitHub release-cut lookups, tag creation, and branch ancestry checks\n\n_Packages:_ 🟢 _monochange_, 🟢 _monochange_github_\n\n_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #942](https://github.com/monochange/monochange/pull/942)\n\n- **Single-query GitHub green-commit lookup**: Replace the sequential 41-request REST loop in `monochange_github::lookup_latest_green_commit` with a single GraphQL `statusCheckRollup` query and cache `gh auth token` per `PATH`.\n- **Batched git tag and branch operations**: Batch tag resolution via `git for-each-ref`, batch tag creation and floating-tag moves via `git update-ref --stdin`, replace per-branch ancestry checks with `git for-each-ref --contains`, and avoid redundant release-record discovery during `tag-release`.\n- **Parallelized release-cut & sync orchestration**: Parallelize independent git/GitHub checks in `prepare-release`, `sync-release`, and sticky banner updates, skip no-op banner `PATCH` requests, and filter `affected-packages --verify` semantic analysis to requested packages."
+		},
+		{
+			"owner_id": "monochange",
+			"owner_kind": "package",
+			"output": "default",
+			"stream": "default",
+			"path": "crates/monochange/changelog.md",
+			"format": "keep_a_changelog",
+			"notes": {
+				"title": "[0.25.0](https://github.com/monochange/monochange/releases/tag/v0.25.0) (2026-12-04)",
+				"summary": [],
+				"sections": [
+					{
+						"title": "🚀 Feature",
+						"collapsed": false,
+						"entries": [
+							"#### Accelerate workspace discovery, validation, release planning, and analysis across the CLI and core crates\n\n_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #943](https://github.com/monochange/monochange/pull/943)\n\nIntroduces a single-pass, bitmask-pruned `WorkspaceDiscoveryScan` in `monochange_core` shared across all nine ecosystem adapters (`monochange_cargo`, `monochange_npm`, `monochange_deno`, `monochange_dart`, `monochange_python`, `monochange_go`, `monochange_gradle`, `monochange_swift`, `monochange_cocoapods`), along with cached `git_binary()` resolution and packed-ref `HEAD` reads (`read_head_commit_fast`).\n\nAlso switches the `monochange` CLI entrypoint to a synchronous dispatcher (`run_cli_binary_from_env_sync`) that answers `--version` and pure-sync subcommands without starting a Tokio runtime, adds parallel in-process Git blob SHA-1 fingerprinting in `prepared_release_cache`, adds `AnalysisSession::with_package_filter` and `analyze_release_trajectory_for_refs_in_session` alongside cached tree/snapshot lookups and snapshot-derived changed-file reads in `monochange_analysis`, optimizes release-record discovery with `--max-count=1` and concurrent reads, avoids whole-repo glob walks during config loading when globs are statically proven covered (`monochange_config`), parallelizes versioned-file and changeset updates in `workspace_ops`, and enables `panic = \"abort\"` in `[profile.dist]`."
+						]
+					},
+					{
+						"title": "🐛 Fixed",
+						"collapsed": false,
+						"entries": [
+							"#### Keep `rustls` 0.23.48 builds warning-free under `-D warnings`\n\n_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #946](https://github.com/monochange/monochange/pull/946)\n\n- Scope `#[allow(deprecated)]` to the `rustls::crypto::ring::default_provider()` calls in `monochange_hosting::ensure_rustls_provider`, `monochange_publish::registry_client`, and `monochange_test_helpers::install_rustls_ring_provider` (and reuse `monochange_hosting::ensure_rustls_provider` in `monochange::ci::provider`), keeping `ring` for musl/Windows ARM64 cross-compilation and license policy compatibility while allowing `rustls 0.23.48+`.\n- Update `Cargo.lock` to `rustls 0.23.48` so CI validates against the latest `rustls` patch release directly on `main`.",
+							"#### Accelerate GitHub release-cut lookups, tag creation, and branch ancestry checks\n\n_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #942](https://github.com/monochange/monochange/pull/942)\n\n- **Single-query GitHub green-commit lookup**: Replace the sequential 41-request REST loop in `monochange_github::lookup_latest_green_commit` with a single GraphQL `statusCheckRollup` query and cache `gh auth token` per `PATH`.\n- **Batched git tag and branch operations**: Batch tag resolution via `git for-each-ref`, batch tag creation and floating-tag moves via `git update-ref --stdin`, replace per-branch ancestry checks with `git for-each-ref --contains`, and avoid redundant release-record discovery during `tag-release`.\n- **Parallelized release-cut & sync orchestration**: Parallelize independent git/GitHub checks in `prepare-release`, `sync-release`, and sticky banner updates, skip no-op banner `PATCH` requests, and filter `affected-packages --verify` semantic analysis to requested packages."
+						]
+					}
+				]
+			},
+			"rendered": "## [0.25.0](https://github.com/monochange/monochange/releases/tag/v0.25.0) (2026-12-04)\n\n### 🚀 Feature\n\n#### Accelerate workspace discovery, validation, release planning, and analysis across the CLI and core crates\n\n_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #943](https://github.com/monochange/monochange/pull/943)\n\nIntroduces a single-pass, bitmask-pruned `WorkspaceDiscoveryScan` in `monochange_core` shared across all nine ecosystem adapters (`monochange_cargo`, `monochange_npm`, `monochange_deno`, `monochange_dart`, `monochange_python`, `monochange_go`, `monochange_gradle`, `monochange_swift`, `monochange_cocoapods`), along with cached `git_binary()` resolution and packed-ref `HEAD` reads (`read_head_commit_fast`).\n\nAlso switches the `monochange` CLI entrypoint to a synchronous dispatcher (`run_cli_binary_from_env_sync`) that answers `--version` and pure-sync subcommands without starting a Tokio runtime, adds parallel in-process Git blob SHA-1 fingerprinting in `prepared_release_cache`, adds `AnalysisSession::with_package_filter` and `analyze_release_trajectory_for_refs_in_session` alongside cached tree/snapshot lookups and snapshot-derived changed-file reads in `monochange_analysis`, optimizes release-record discovery with `--max-count=1` and concurrent reads, avoids whole-repo glob walks during config loading when globs are statically proven covered (`monochange_config`), parallelizes versioned-file and changeset updates in `workspace_ops`, and enables `panic = \"abort\"` in `[profile.dist]`.\n\n### 🐛 Fixed\n\n#### Keep `rustls` 0.23.48 builds warning-free under `-D warnings`\n\n_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #946](https://github.com/monochange/monochange/pull/946)\n\n- Scope `#[allow(deprecated)]` to the `rustls::crypto::ring::default_provider()` calls in `monochange_hosting::ensure_rustls_provider`, `monochange_publish::registry_client`, and `monochange_test_helpers::install_rustls_ring_provider` (and reuse `monochange_hosting::ensure_rustls_provider` in `monochange::ci::provider`), keeping `ring` for musl/Windows ARM64 cross-compilation and license policy compatibility while allowing `rustls 0.23.48+`.\n- Update `Cargo.lock` to `rustls 0.23.48` so CI validates against the latest `rustls` patch release directly on `main`.\n\n#### Accelerate GitHub release-cut lookups, tag creation, and branch ancestry checks\n\n_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #942](https://github.com/monochange/monochange/pull/942)\n\n- **Single-query GitHub green-commit lookup**: Replace the sequential 41-request REST loop in `monochange_github::lookup_latest_green_commit` with a single GraphQL `statusCheckRollup` query and cache `gh auth token` per `PATH`.\n- **Batched git tag and branch operations**: Batch tag resolution via `git for-each-ref`, batch tag creation and floating-tag moves via `git update-ref --stdin`, replace per-branch ancestry checks with `git for-each-ref --contains`, and avoid redundant release-record discovery during `tag-release`.\n- **Parallelized release-cut & sync orchestration**: Parallelize independent git/GitHub checks in `prepare-release`, `sync-release`, and sticky banner updates, skip no-op banner `PATCH` requests, and filter `affected-packages --verify` semantic analysis to requested packages."
+		},
+		{
+			"owner_id": "monochange_analysis",
+			"owner_kind": "package",
+			"output": "default",
+			"stream": "default",
+			"path": "crates/monochange_analysis/changelog.md",
+			"format": "keep_a_changelog",
+			"notes": {
+				"title": "[0.25.0](https://github.com/monochange/monochange/releases/tag/v0.25.0) (2026-12-04)",
+				"summary": [],
+				"sections": [
+					{
+						"title": "💥 Breaking Change",
+						"collapsed": false,
+						"entries": [
+							"#### Accelerate workspace discovery, validation, release planning, and analysis across the CLI and core crates\n\n_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #943](https://github.com/monochange/monochange/pull/943)\n\nIntroduces a single-pass, bitmask-pruned `WorkspaceDiscoveryScan` in `monochange_core` shared across all nine ecosystem adapters (`monochange_cargo`, `monochange_npm`, `monochange_deno`, `monochange_dart`, `monochange_python`, `monochange_go`, `monochange_gradle`, `monochange_swift`, `monochange_cocoapods`), along with cached `git_binary()` resolution and packed-ref `HEAD` reads (`read_head_commit_fast`).\n\nAlso switches the `monochange` CLI entrypoint to a synchronous dispatcher (`run_cli_binary_from_env_sync`) that answers `--version` and pure-sync subcommands without starting a Tokio runtime, adds parallel in-process Git blob SHA-1 fingerprinting in `prepared_release_cache`, adds `AnalysisSession::with_package_filter` and `analyze_release_trajectory_for_refs_in_session` alongside cached tree/snapshot lookups and snapshot-derived changed-file reads in `monochange_analysis`, optimizes release-record discovery with `--max-count=1` and concurrent reads, avoids whole-repo glob walks during config loading when globs are statically proven covered (`monochange_config`), parallelizes versioned-file and changeset updates in `workspace_ops`, and enables `panic = \"abort\"` in `[profile.dist]`."
+						]
+					}
+				]
+			},
+			"rendered": "## [0.25.0](https://github.com/monochange/monochange/releases/tag/v0.25.0) (2026-12-04)\n\n### 💥 Breaking Change\n\n#### Accelerate workspace discovery, validation, release planning, and analysis across the CLI and core crates\n\n_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #943](https://github.com/monochange/monochange/pull/943)\n\nIntroduces a single-pass, bitmask-pruned `WorkspaceDiscoveryScan` in `monochange_core` shared across all nine ecosystem adapters (`monochange_cargo`, `monochange_npm`, `monochange_deno`, `monochange_dart`, `monochange_python`, `monochange_go`, `monochange_gradle`, `monochange_swift`, `monochange_cocoapods`), along with cached `git_binary()` resolution and packed-ref `HEAD` reads (`read_head_commit_fast`).\n\nAlso switches the `monochange` CLI entrypoint to a synchronous dispatcher (`run_cli_binary_from_env_sync`) that answers `--version` and pure-sync subcommands without starting a Tokio runtime, adds parallel in-process Git blob SHA-1 fingerprinting in `prepared_release_cache`, adds `AnalysisSession::with_package_filter` and `analyze_release_trajectory_for_refs_in_session` alongside cached tree/snapshot lookups and snapshot-derived changed-file reads in `monochange_analysis`, optimizes release-record discovery with `--max-count=1` and concurrent reads, avoids whole-repo glob walks during config loading when globs are statically proven covered (`monochange_config`), parallelizes versioned-file and changeset updates in `workspace_ops`, and enables `panic = \"abort\"` in `[profile.dist]`."
+		},
+		{
+			"owner_id": "monochange_cargo",
+			"owner_kind": "package",
+			"output": "default",
+			"stream": "default",
+			"path": "crates/monochange_cargo/changelog.md",
+			"format": "keep_a_changelog",
+			"notes": {
+				"title": "[0.25.0](https://github.com/monochange/monochange/releases/tag/v0.25.0) (2026-12-04)",
+				"summary": [],
+				"sections": [
+					{
+						"title": "🚀 Feature",
+						"collapsed": false,
+						"entries": [
+							"#### Accelerate workspace discovery, validation, release planning, and analysis across the CLI and core crates\n\n_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #943](https://github.com/monochange/monochange/pull/943)\n\nIntroduces a single-pass, bitmask-pruned `WorkspaceDiscoveryScan` in `monochange_core` shared across all nine ecosystem adapters (`monochange_cargo`, `monochange_npm`, `monochange_deno`, `monochange_dart`, `monochange_python`, `monochange_go`, `monochange_gradle`, `monochange_swift`, `monochange_cocoapods`), along with cached `git_binary()` resolution and packed-ref `HEAD` reads (`read_head_commit_fast`).\n\nAlso switches the `monochange` CLI entrypoint to a synchronous dispatcher (`run_cli_binary_from_env_sync`) that answers `--version` and pure-sync subcommands without starting a Tokio runtime, adds parallel in-process Git blob SHA-1 fingerprinting in `prepared_release_cache`, adds `AnalysisSession::with_package_filter` and `analyze_release_trajectory_for_refs_in_session` alongside cached tree/snapshot lookups and snapshot-derived changed-file reads in `monochange_analysis`, optimizes release-record discovery with `--max-count=1` and concurrent reads, avoids whole-repo glob walks during config loading when globs are statically proven covered (`monochange_config`), parallelizes versioned-file and changeset updates in `workspace_ops`, and enables `panic = \"abort\"` in `[profile.dist]`."
+						]
+					}
+				]
+			},
+			"rendered": "## [0.25.0](https://github.com/monochange/monochange/releases/tag/v0.25.0) (2026-12-04)\n\n### 🚀 Feature\n\n#### Accelerate workspace discovery, validation, release planning, and analysis across the CLI and core crates\n\n_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #943](https://github.com/monochange/monochange/pull/943)\n\nIntroduces a single-pass, bitmask-pruned `WorkspaceDiscoveryScan` in `monochange_core` shared across all nine ecosystem adapters (`monochange_cargo`, `monochange_npm`, `monochange_deno`, `monochange_dart`, `monochange_python`, `monochange_go`, `monochange_gradle`, `monochange_swift`, `monochange_cocoapods`), along with cached `git_binary()` resolution and packed-ref `HEAD` reads (`read_head_commit_fast`).\n\nAlso switches the `monochange` CLI entrypoint to a synchronous dispatcher (`run_cli_binary_from_env_sync`) that answers `--version` and pure-sync subcommands without starting a Tokio runtime, adds parallel in-process Git blob SHA-1 fingerprinting in `prepared_release_cache`, adds `AnalysisSession::with_package_filter` and `analyze_release_trajectory_for_refs_in_session` alongside cached tree/snapshot lookups and snapshot-derived changed-file reads in `monochange_analysis`, optimizes release-record discovery with `--max-count=1` and concurrent reads, avoids whole-repo glob walks during config loading when globs are statically proven covered (`monochange_config`), parallelizes versioned-file and changeset updates in `workspace_ops`, and enables `panic = \"abort\"` in `[profile.dist]`."
+		},
+		{
+			"owner_id": "monochange_changelog",
+			"owner_kind": "package",
+			"output": "default",
+			"stream": "default",
+			"path": "crates/monochange_changelog/changelog.md",
+			"format": "keep_a_changelog",
+			"notes": {
+				"title": "[0.25.0](https://github.com/monochange/monochange/releases/tag/v0.25.0) (2026-12-04)",
+				"summary": [],
+				"sections": [
+					{
+						"title": "🐛 Fixed",
+						"collapsed": false,
+						"entries": [
+							"#### Accelerate workspace discovery, validation, release planning, and analysis across the CLI and core crates\n\n_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #943](https://github.com/monochange/monochange/pull/943)\n\nIntroduces a single-pass, bitmask-pruned `WorkspaceDiscoveryScan` in `monochange_core` shared across all nine ecosystem adapters (`monochange_cargo`, `monochange_npm`, `monochange_deno`, `monochange_dart`, `monochange_python`, `monochange_go`, `monochange_gradle`, `monochange_swift`, `monochange_cocoapods`), along with cached `git_binary()` resolution and packed-ref `HEAD` reads (`read_head_commit_fast`).\n\nAlso switches the `monochange` CLI entrypoint to a synchronous dispatcher (`run_cli_binary_from_env_sync`) that answers `--version` and pure-sync subcommands without starting a Tokio runtime, adds parallel in-process Git blob SHA-1 fingerprinting in `prepared_release_cache`, adds `AnalysisSession::with_package_filter` and `analyze_release_trajectory_for_refs_in_session` alongside cached tree/snapshot lookups and snapshot-derived changed-file reads in `monochange_analysis`, optimizes release-record discovery with `--max-count=1` and concurrent reads, avoids whole-repo glob walks during config loading when globs are statically proven covered (`monochange_config`), parallelizes versioned-file and changeset updates in `workspace_ops`, and enables `panic = \"abort\"` in `[profile.dist]`."
+						]
+					}
+				]
+			},
+			"rendered": "## [0.25.0](https://github.com/monochange/monochange/releases/tag/v0.25.0) (2026-12-04)\n\n### 🐛 Fixed\n\n#### Accelerate workspace discovery, validation, release planning, and analysis across the CLI and core crates\n\n_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #943](https://github.com/monochange/monochange/pull/943)\n\nIntroduces a single-pass, bitmask-pruned `WorkspaceDiscoveryScan` in `monochange_core` shared across all nine ecosystem adapters (`monochange_cargo`, `monochange_npm`, `monochange_deno`, `monochange_dart`, `monochange_python`, `monochange_go`, `monochange_gradle`, `monochange_swift`, `monochange_cocoapods`), along with cached `git_binary()` resolution and packed-ref `HEAD` reads (`read_head_commit_fast`).\n\nAlso switches the `monochange` CLI entrypoint to a synchronous dispatcher (`run_cli_binary_from_env_sync`) that answers `--version` and pure-sync subcommands without starting a Tokio runtime, adds parallel in-process Git blob SHA-1 fingerprinting in `prepared_release_cache`, adds `AnalysisSession::with_package_filter` and `analyze_release_trajectory_for_refs_in_session` alongside cached tree/snapshot lookups and snapshot-derived changed-file reads in `monochange_analysis`, optimizes release-record discovery with `--max-count=1` and concurrent reads, avoids whole-repo glob walks during config loading when globs are statically proven covered (`monochange_config`), parallelizes versioned-file and changeset updates in `workspace_ops`, and enables `panic = \"abort\"` in `[profile.dist]`."
+		},
+		{
+			"owner_id": "monochange_classification",
+			"owner_kind": "package",
+			"output": "default",
+			"stream": "default",
+			"path": "crates/monochange_classification/changelog.md",
+			"format": "keep_a_changelog",
+			"notes": {
+				"title": "monochange_classification [0.4.14](https://github.com/monochange/monochange/releases/tag/monochange_classification/v0.4.14) (2026-12-04)",
+				"summary": [],
+				"sections": [
+					{
+						"title": "Changed",
+						"collapsed": false,
+						"entries": [
+							"- **No package-specific changes were recorded; `monochange_classification` was updated to 0.4.14.**"
+						]
+					}
+				]
+			},
+			"rendered": "## monochange_classification [0.4.14](https://github.com/monochange/monochange/releases/tag/monochange_classification/v0.4.14) (2026-12-04)\n\n### Changed\n\n- **No package-specific changes were recorded; `monochange_classification` was updated to 0.4.14.**"
+		},
+		{
+			"owner_id": "monochange_cocoapods",
+			"owner_kind": "package",
+			"output": "default",
+			"stream": "default",
+			"path": "crates/monochange_cocoapods/changelog.md",
+			"format": "keep_a_changelog",
+			"notes": {
+				"title": "[0.25.0](https://github.com/monochange/monochange/releases/tag/v0.25.0) (2026-12-04)",
+				"summary": [],
+				"sections": [
+					{
+						"title": "🐛 Fixed",
+						"collapsed": false,
+						"entries": [
+							"#### Accelerate workspace discovery, validation, release planning, and analysis across the CLI and core crates\n\n_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #943](https://github.com/monochange/monochange/pull/943)\n\nIntroduces a single-pass, bitmask-pruned `WorkspaceDiscoveryScan` in `monochange_core` shared across all nine ecosystem adapters (`monochange_cargo`, `monochange_npm`, `monochange_deno`, `monochange_dart`, `monochange_python`, `monochange_go`, `monochange_gradle`, `monochange_swift`, `monochange_cocoapods`), along with cached `git_binary()` resolution and packed-ref `HEAD` reads (`read_head_commit_fast`).\n\nAlso switches the `monochange` CLI entrypoint to a synchronous dispatcher (`run_cli_binary_from_env_sync`) that answers `--version` and pure-sync subcommands without starting a Tokio runtime, adds parallel in-process Git blob SHA-1 fingerprinting in `prepared_release_cache`, adds `AnalysisSession::with_package_filter` and `analyze_release_trajectory_for_refs_in_session` alongside cached tree/snapshot lookups and snapshot-derived changed-file reads in `monochange_analysis`, optimizes release-record discovery with `--max-count=1` and concurrent reads, avoids whole-repo glob walks during config loading when globs are statically proven covered (`monochange_config`), parallelizes versioned-file and changeset updates in `workspace_ops`, and enables `panic = \"abort\"` in `[profile.dist]`."
+						]
+					}
+				]
+			},
+			"rendered": "## [0.25.0](https://github.com/monochange/monochange/releases/tag/v0.25.0) (2026-12-04)\n\n### 🐛 Fixed\n\n#### Accelerate workspace discovery, validation, release planning, and analysis across the CLI and core crates\n\n_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #943](https://github.com/monochange/monochange/pull/943)\n\nIntroduces a single-pass, bitmask-pruned `WorkspaceDiscoveryScan` in `monochange_core` shared across all nine ecosystem adapters (`monochange_cargo`, `monochange_npm`, `monochange_deno`, `monochange_dart`, `monochange_python`, `monochange_go`, `monochange_gradle`, `monochange_swift`, `monochange_cocoapods`), along with cached `git_binary()` resolution and packed-ref `HEAD` reads (`read_head_commit_fast`).\n\nAlso switches the `monochange` CLI entrypoint to a synchronous dispatcher (`run_cli_binary_from_env_sync`) that answers `--version` and pure-sync subcommands without starting a Tokio runtime, adds parallel in-process Git blob SHA-1 fingerprinting in `prepared_release_cache`, adds `AnalysisSession::with_package_filter` and `analyze_release_trajectory_for_refs_in_session` alongside cached tree/snapshot lookups and snapshot-derived changed-file reads in `monochange_analysis`, optimizes release-record discovery with `--max-count=1` and concurrent reads, avoids whole-repo glob walks during config loading when globs are statically proven covered (`monochange_config`), parallelizes versioned-file and changeset updates in `workspace_ops`, and enables `panic = \"abort\"` in `[profile.dist]`."
+		},
+		{
+			"owner_id": "monochange_config",
+			"owner_kind": "package",
+			"output": "default",
+			"stream": "default",
+			"path": "crates/monochange_config/changelog.md",
+			"format": "keep_a_changelog",
+			"notes": {
+				"title": "[0.25.0](https://github.com/monochange/monochange/releases/tag/v0.25.0) (2026-12-04)",
+				"summary": [],
+				"sections": [
+					{
+						"title": "🐛 Fixed",
+						"collapsed": false,
+						"entries": [
+							"#### Accelerate workspace discovery, validation, release planning, and analysis across the CLI and core crates\n\n_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #943](https://github.com/monochange/monochange/pull/943)\n\nIntroduces a single-pass, bitmask-pruned `WorkspaceDiscoveryScan` in `monochange_core` shared across all nine ecosystem adapters (`monochange_cargo`, `monochange_npm`, `monochange_deno`, `monochange_dart`, `monochange_python`, `monochange_go`, `monochange_gradle`, `monochange_swift`, `monochange_cocoapods`), along with cached `git_binary()` resolution and packed-ref `HEAD` reads (`read_head_commit_fast`).\n\nAlso switches the `monochange` CLI entrypoint to a synchronous dispatcher (`run_cli_binary_from_env_sync`) that answers `--version` and pure-sync subcommands without starting a Tokio runtime, adds parallel in-process Git blob SHA-1 fingerprinting in `prepared_release_cache`, adds `AnalysisSession::with_package_filter` and `analyze_release_trajectory_for_refs_in_session` alongside cached tree/snapshot lookups and snapshot-derived changed-file reads in `monochange_analysis`, optimizes release-record discovery with `--max-count=1` and concurrent reads, avoids whole-repo glob walks during config loading when globs are statically proven covered (`monochange_config`), parallelizes versioned-file and changeset updates in `workspace_ops`, and enables `panic = \"abort\"` in `[profile.dist]`."
+						]
+					}
+				]
+			},
+			"rendered": "## [0.25.0](https://github.com/monochange/monochange/releases/tag/v0.25.0) (2026-12-04)\n\n### 🐛 Fixed\n\n#### Accelerate workspace discovery, validation, release planning, and analysis across the CLI and core crates\n\n_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #943](https://github.com/monochange/monochange/pull/943)\n\nIntroduces a single-pass, bitmask-pruned `WorkspaceDiscoveryScan` in `monochange_core` shared across all nine ecosystem adapters (`monochange_cargo`, `monochange_npm`, `monochange_deno`, `monochange_dart`, `monochange_python`, `monochange_go`, `monochange_gradle`, `monochange_swift`, `monochange_cocoapods`), along with cached `git_binary()` resolution and packed-ref `HEAD` reads (`read_head_commit_fast`).\n\nAlso switches the `monochange` CLI entrypoint to a synchronous dispatcher (`run_cli_binary_from_env_sync`) that answers `--version` and pure-sync subcommands without starting a Tokio runtime, adds parallel in-process Git blob SHA-1 fingerprinting in `prepared_release_cache`, adds `AnalysisSession::with_package_filter` and `analyze_release_trajectory_for_refs_in_session` alongside cached tree/snapshot lookups and snapshot-derived changed-file reads in `monochange_analysis`, optimizes release-record discovery with `--max-count=1` and concurrent reads, avoids whole-repo glob walks during config loading when globs are statically proven covered (`monochange_config`), parallelizes versioned-file and changeset updates in `workspace_ops`, and enables `panic = \"abort\"` in `[profile.dist]`."
+		},
+		{
+			"owner_id": "monochange_core",
+			"owner_kind": "package",
+			"output": "default",
+			"stream": "default",
+			"path": "crates/monochange_core/changelog.md",
+			"format": "keep_a_changelog",
+			"notes": {
+				"title": "[0.25.0](https://github.com/monochange/monochange/releases/tag/v0.25.0) (2026-12-04)",
+				"summary": [],
+				"sections": [
+					{
+						"title": "🚀 Feature",
+						"collapsed": false,
+						"entries": [
+							"#### Accelerate workspace discovery, validation, release planning, and analysis across the CLI and core crates\n\n_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #943](https://github.com/monochange/monochange/pull/943)\n\nIntroduces a single-pass, bitmask-pruned `WorkspaceDiscoveryScan` in `monochange_core` shared across all nine ecosystem adapters (`monochange_cargo`, `monochange_npm`, `monochange_deno`, `monochange_dart`, `monochange_python`, `monochange_go`, `monochange_gradle`, `monochange_swift`, `monochange_cocoapods`), along with cached `git_binary()` resolution and packed-ref `HEAD` reads (`read_head_commit_fast`).\n\nAlso switches the `monochange` CLI entrypoint to a synchronous dispatcher (`run_cli_binary_from_env_sync`) that answers `--version` and pure-sync subcommands without starting a Tokio runtime, adds parallel in-process Git blob SHA-1 fingerprinting in `prepared_release_cache`, adds `AnalysisSession::with_package_filter` and `analyze_release_trajectory_for_refs_in_session` alongside cached tree/snapshot lookups and snapshot-derived changed-file reads in `monochange_analysis`, optimizes release-record discovery with `--max-count=1` and concurrent reads, avoids whole-repo glob walks during config loading when globs are statically proven covered (`monochange_config`), parallelizes versioned-file and changeset updates in `workspace_ops`, and enables `panic = \"abort\"` in `[profile.dist]`."
+						]
+					}
+				]
+			},
+			"rendered": "## [0.25.0](https://github.com/monochange/monochange/releases/tag/v0.25.0) (2026-12-04)\n\n### 🚀 Feature\n\n#### Accelerate workspace discovery, validation, release planning, and analysis across the CLI and core crates\n\n_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #943](https://github.com/monochange/monochange/pull/943)\n\nIntroduces a single-pass, bitmask-pruned `WorkspaceDiscoveryScan` in `monochange_core` shared across all nine ecosystem adapters (`monochange_cargo`, `monochange_npm`, `monochange_deno`, `monochange_dart`, `monochange_python`, `monochange_go`, `monochange_gradle`, `monochange_swift`, `monochange_cocoapods`), along with cached `git_binary()` resolution and packed-ref `HEAD` reads (`read_head_commit_fast`).\n\nAlso switches the `monochange` CLI entrypoint to a synchronous dispatcher (`run_cli_binary_from_env_sync`) that answers `--version` and pure-sync subcommands without starting a Tokio runtime, adds parallel in-process Git blob SHA-1 fingerprinting in `prepared_release_cache`, adds `AnalysisSession::with_package_filter` and `analyze_release_trajectory_for_refs_in_session` alongside cached tree/snapshot lookups and snapshot-derived changed-file reads in `monochange_analysis`, optimizes release-record discovery with `--max-count=1` and concurrent reads, avoids whole-repo glob walks during config loading when globs are statically proven covered (`monochange_config`), parallelizes versioned-file and changeset updates in `workspace_ops`, and enables `panic = \"abort\"` in `[profile.dist]`."
+		},
+		{
+			"owner_id": "monochange_dart",
+			"owner_kind": "package",
+			"output": "default",
+			"stream": "default",
+			"path": "crates/monochange_dart/changelog.md",
+			"format": "keep_a_changelog",
+			"notes": {
+				"title": "[0.25.0](https://github.com/monochange/monochange/releases/tag/v0.25.0) (2026-12-04)",
+				"summary": [],
+				"sections": [
+					{
+						"title": "🐛 Fixed",
+						"collapsed": false,
+						"entries": [
+							"#### Accelerate workspace discovery, validation, release planning, and analysis across the CLI and core crates\n\n_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #943](https://github.com/monochange/monochange/pull/943)\n\nIntroduces a single-pass, bitmask-pruned `WorkspaceDiscoveryScan` in `monochange_core` shared across all nine ecosystem adapters (`monochange_cargo`, `monochange_npm`, `monochange_deno`, `monochange_dart`, `monochange_python`, `monochange_go`, `monochange_gradle`, `monochange_swift`, `monochange_cocoapods`), along with cached `git_binary()` resolution and packed-ref `HEAD` reads (`read_head_commit_fast`).\n\nAlso switches the `monochange` CLI entrypoint to a synchronous dispatcher (`run_cli_binary_from_env_sync`) that answers `--version` and pure-sync subcommands without starting a Tokio runtime, adds parallel in-process Git blob SHA-1 fingerprinting in `prepared_release_cache`, adds `AnalysisSession::with_package_filter` and `analyze_release_trajectory_for_refs_in_session` alongside cached tree/snapshot lookups and snapshot-derived changed-file reads in `monochange_analysis`, optimizes release-record discovery with `--max-count=1` and concurrent reads, avoids whole-repo glob walks during config loading when globs are statically proven covered (`monochange_config`), parallelizes versioned-file and changeset updates in `workspace_ops`, and enables `panic = \"abort\"` in `[profile.dist]`."
+						]
+					}
+				]
+			},
+			"rendered": "## [0.25.0](https://github.com/monochange/monochange/releases/tag/v0.25.0) (2026-12-04)\n\n### 🐛 Fixed\n\n#### Accelerate workspace discovery, validation, release planning, and analysis across the CLI and core crates\n\n_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #943](https://github.com/monochange/monochange/pull/943)\n\nIntroduces a single-pass, bitmask-pruned `WorkspaceDiscoveryScan` in `monochange_core` shared across all nine ecosystem adapters (`monochange_cargo`, `monochange_npm`, `monochange_deno`, `monochange_dart`, `monochange_python`, `monochange_go`, `monochange_gradle`, `monochange_swift`, `monochange_cocoapods`), along with cached `git_binary()` resolution and packed-ref `HEAD` reads (`read_head_commit_fast`).\n\nAlso switches the `monochange` CLI entrypoint to a synchronous dispatcher (`run_cli_binary_from_env_sync`) that answers `--version` and pure-sync subcommands without starting a Tokio runtime, adds parallel in-process Git blob SHA-1 fingerprinting in `prepared_release_cache`, adds `AnalysisSession::with_package_filter` and `analyze_release_trajectory_for_refs_in_session` alongside cached tree/snapshot lookups and snapshot-derived changed-file reads in `monochange_analysis`, optimizes release-record discovery with `--max-count=1` and concurrent reads, avoids whole-repo glob walks during config loading when globs are statically proven covered (`monochange_config`), parallelizes versioned-file and changeset updates in `workspace_ops`, and enables `panic = \"abort\"` in `[profile.dist]`."
+		},
+		{
+			"owner_id": "monochange_deno",
+			"owner_kind": "package",
+			"output": "default",
+			"stream": "default",
+			"path": "crates/monochange_deno/changelog.md",
+			"format": "keep_a_changelog",
+			"notes": {
+				"title": "[0.25.0](https://github.com/monochange/monochange/releases/tag/v0.25.0) (2026-12-04)",
+				"summary": [],
+				"sections": [
+					{
+						"title": "🐛 Fixed",
+						"collapsed": false,
+						"entries": [
+							"#### Accelerate workspace discovery, validation, release planning, and analysis across the CLI and core crates\n\n_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #943](https://github.com/monochange/monochange/pull/943)\n\nIntroduces a single-pass, bitmask-pruned `WorkspaceDiscoveryScan` in `monochange_core` shared across all nine ecosystem adapters (`monochange_cargo`, `monochange_npm`, `monochange_deno`, `monochange_dart`, `monochange_python`, `monochange_go`, `monochange_gradle`, `monochange_swift`, `monochange_cocoapods`), along with cached `git_binary()` resolution and packed-ref `HEAD` reads (`read_head_commit_fast`).\n\nAlso switches the `monochange` CLI entrypoint to a synchronous dispatcher (`run_cli_binary_from_env_sync`) that answers `--version` and pure-sync subcommands without starting a Tokio runtime, adds parallel in-process Git blob SHA-1 fingerprinting in `prepared_release_cache`, adds `AnalysisSession::with_package_filter` and `analyze_release_trajectory_for_refs_in_session` alongside cached tree/snapshot lookups and snapshot-derived changed-file reads in `monochange_analysis`, optimizes release-record discovery with `--max-count=1` and concurrent reads, avoids whole-repo glob walks during config loading when globs are statically proven covered (`monochange_config`), parallelizes versioned-file and changeset updates in `workspace_ops`, and enables `panic = \"abort\"` in `[profile.dist]`."
+						]
+					}
+				]
+			},
+			"rendered": "## [0.25.0](https://github.com/monochange/monochange/releases/tag/v0.25.0) (2026-12-04)\n\n### 🐛 Fixed\n\n#### Accelerate workspace discovery, validation, release planning, and analysis across the CLI and core crates\n\n_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #943](https://github.com/monochange/monochange/pull/943)\n\nIntroduces a single-pass, bitmask-pruned `WorkspaceDiscoveryScan` in `monochange_core` shared across all nine ecosystem adapters (`monochange_cargo`, `monochange_npm`, `monochange_deno`, `monochange_dart`, `monochange_python`, `monochange_go`, `monochange_gradle`, `monochange_swift`, `monochange_cocoapods`), along with cached `git_binary()` resolution and packed-ref `HEAD` reads (`read_head_commit_fast`).\n\nAlso switches the `monochange` CLI entrypoint to a synchronous dispatcher (`run_cli_binary_from_env_sync`) that answers `--version` and pure-sync subcommands without starting a Tokio runtime, adds parallel in-process Git blob SHA-1 fingerprinting in `prepared_release_cache`, adds `AnalysisSession::with_package_filter` and `analyze_release_trajectory_for_refs_in_session` alongside cached tree/snapshot lookups and snapshot-derived changed-file reads in `monochange_analysis`, optimizes release-record discovery with `--max-count=1` and concurrent reads, avoids whole-repo glob walks during config loading when globs are statically proven covered (`monochange_config`), parallelizes versioned-file and changeset updates in `workspace_ops`, and enables `panic = \"abort\"` in `[profile.dist]`."
+		},
+		{
+			"owner_id": "monochange_ecmascript",
+			"owner_kind": "package",
+			"output": "default",
+			"stream": "default",
+			"path": "crates/monochange_ecmascript/changelog.md",
+			"format": "keep_a_changelog",
+			"notes": {
+				"title": "[0.25.0](https://github.com/monochange/monochange/releases/tag/v0.25.0) (2026-12-04)",
+				"summary": [],
+				"sections": [
+					{
+						"title": "Changed",
+						"collapsed": false,
+						"entries": [
+							"#### No package-specific changes were recorded; `monochange_ecmascript` was updated to 0.25.0 as part of group `main`."
+						]
+					}
+				]
+			},
+			"rendered": "## [0.25.0](https://github.com/monochange/monochange/releases/tag/v0.25.0) (2026-12-04)\n\n### Changed\n\n#### No package-specific changes were recorded; `monochange_ecmascript` was updated to 0.25.0 as part of group `main`."
+		},
+		{
+			"owner_id": "monochange_forgejo",
+			"owner_kind": "package",
+			"output": "default",
+			"stream": "default",
+			"path": "crates/monochange_forgejo/changelog.md",
+			"format": "keep_a_changelog",
+			"notes": {
+				"title": "[0.25.0](https://github.com/monochange/monochange/releases/tag/v0.25.0) (2026-12-04)",
+				"summary": [],
+				"sections": [
+					{
+						"title": "Changed",
+						"collapsed": false,
+						"entries": [
+							"#### No package-specific changes were recorded; `monochange_forgejo` was updated to 0.25.0 as part of group `main`."
+						]
+					}
+				]
+			},
+			"rendered": "## [0.25.0](https://github.com/monochange/monochange/releases/tag/v0.25.0) (2026-12-04)\n\n### Changed\n\n#### No package-specific changes were recorded; `monochange_forgejo` was updated to 0.25.0 as part of group `main`."
+		},
+		{
+			"owner_id": "monochange_gitea",
+			"owner_kind": "package",
+			"output": "default",
+			"stream": "default",
+			"path": "crates/monochange_gitea/changelog.md",
+			"format": "keep_a_changelog",
+			"notes": {
+				"title": "[0.25.0](https://github.com/monochange/monochange/releases/tag/v0.25.0) (2026-12-04)",
+				"summary": [],
+				"sections": [
+					{
+						"title": "Changed",
+						"collapsed": false,
+						"entries": [
+							"#### No package-specific changes were recorded; `monochange_gitea` was updated to 0.25.0 as part of group `main`."
+						]
+					}
+				]
+			},
+			"rendered": "## [0.25.0](https://github.com/monochange/monochange/releases/tag/v0.25.0) (2026-12-04)\n\n### Changed\n\n#### No package-specific changes were recorded; `monochange_gitea` was updated to 0.25.0 as part of group `main`."
+		},
+		{
+			"owner_id": "monochange_github",
+			"owner_kind": "package",
+			"output": "default",
+			"stream": "default",
+			"path": "crates/monochange_github/changelog.md",
+			"format": "keep_a_changelog",
+			"notes": {
+				"title": "[0.25.0](https://github.com/monochange/monochange/releases/tag/v0.25.0) (2026-12-04)",
+				"summary": [],
+				"sections": [
+					{
+						"title": "🐛 Fixed",
+						"collapsed": false,
+						"entries": [
+							"#### Accelerate GitHub release-cut lookups, tag creation, and branch ancestry checks\n\n_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #942](https://github.com/monochange/monochange/pull/942)\n\n- **Single-query GitHub green-commit lookup**: Replace the sequential 41-request REST loop in `monochange_github::lookup_latest_green_commit` with a single GraphQL `statusCheckRollup` query and cache `gh auth token` per `PATH`.\n- **Batched git tag and branch operations**: Batch tag resolution via `git for-each-ref`, batch tag creation and floating-tag moves via `git update-ref --stdin`, replace per-branch ancestry checks with `git for-each-ref --contains`, and avoid redundant release-record discovery during `tag-release`.\n- **Parallelized release-cut & sync orchestration**: Parallelize independent git/GitHub checks in `prepare-release`, `sync-release`, and sticky banner updates, skip no-op banner `PATCH` requests, and filter `affected-packages --verify` semantic analysis to requested packages."
+						]
+					}
+				]
+			},
+			"rendered": "## [0.25.0](https://github.com/monochange/monochange/releases/tag/v0.25.0) (2026-12-04)\n\n### 🐛 Fixed\n\n#### Accelerate GitHub release-cut lookups, tag creation, and branch ancestry checks\n\n_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #942](https://github.com/monochange/monochange/pull/942)\n\n- **Single-query GitHub green-commit lookup**: Replace the sequential 41-request REST loop in `monochange_github::lookup_latest_green_commit` with a single GraphQL `statusCheckRollup` query and cache `gh auth token` per `PATH`.\n- **Batched git tag and branch operations**: Batch tag resolution via `git for-each-ref`, batch tag creation and floating-tag moves via `git update-ref --stdin`, replace per-branch ancestry checks with `git for-each-ref --contains`, and avoid redundant release-record discovery during `tag-release`.\n- **Parallelized release-cut & sync orchestration**: Parallelize independent git/GitHub checks in `prepare-release`, `sync-release`, and sticky banner updates, skip no-op banner `PATCH` requests, and filter `affected-packages --verify` semantic analysis to requested packages."
+		},
+		{
+			"owner_id": "monochange_gitlab",
+			"owner_kind": "package",
+			"output": "default",
+			"stream": "default",
+			"path": "crates/monochange_gitlab/changelog.md",
+			"format": "keep_a_changelog",
+			"notes": {
+				"title": "[0.25.0](https://github.com/monochange/monochange/releases/tag/v0.25.0) (2026-12-04)",
+				"summary": [],
+				"sections": [
+					{
+						"title": "Changed",
+						"collapsed": false,
+						"entries": [
+							"#### No package-specific changes were recorded; `monochange_gitlab` was updated to 0.25.0 as part of group `main`."
+						]
+					}
+				]
+			},
+			"rendered": "## [0.25.0](https://github.com/monochange/monochange/releases/tag/v0.25.0) (2026-12-04)\n\n### Changed\n\n#### No package-specific changes were recorded; `monochange_gitlab` was updated to 0.25.0 as part of group `main`."
+		},
+		{
+			"owner_id": "monochange_go",
+			"owner_kind": "package",
+			"output": "default",
+			"stream": "default",
+			"path": "crates/monochange_go/changelog.md",
+			"format": "keep_a_changelog",
+			"notes": {
+				"title": "[0.25.0](https://github.com/monochange/monochange/releases/tag/v0.25.0) (2026-12-04)",
+				"summary": [],
+				"sections": [
+					{
+						"title": "🐛 Fixed",
+						"collapsed": false,
+						"entries": [
+							"#### Accelerate workspace discovery, validation, release planning, and analysis across the CLI and core crates\n\n_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #943](https://github.com/monochange/monochange/pull/943)\n\nIntroduces a single-pass, bitmask-pruned `WorkspaceDiscoveryScan` in `monochange_core` shared across all nine ecosystem adapters (`monochange_cargo`, `monochange_npm`, `monochange_deno`, `monochange_dart`, `monochange_python`, `monochange_go`, `monochange_gradle`, `monochange_swift`, `monochange_cocoapods`), along with cached `git_binary()` resolution and packed-ref `HEAD` reads (`read_head_commit_fast`).\n\nAlso switches the `monochange` CLI entrypoint to a synchronous dispatcher (`run_cli_binary_from_env_sync`) that answers `--version` and pure-sync subcommands without starting a Tokio runtime, adds parallel in-process Git blob SHA-1 fingerprinting in `prepared_release_cache`, adds `AnalysisSession::with_package_filter` and `analyze_release_trajectory_for_refs_in_session` alongside cached tree/snapshot lookups and snapshot-derived changed-file reads in `monochange_analysis`, optimizes release-record discovery with `--max-count=1` and concurrent reads, avoids whole-repo glob walks during config loading when globs are statically proven covered (`monochange_config`), parallelizes versioned-file and changeset updates in `workspace_ops`, and enables `panic = \"abort\"` in `[profile.dist]`."
+						]
+					}
+				]
+			},
+			"rendered": "## [0.25.0](https://github.com/monochange/monochange/releases/tag/v0.25.0) (2026-12-04)\n\n### 🐛 Fixed\n\n#### Accelerate workspace discovery, validation, release planning, and analysis across the CLI and core crates\n\n_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #943](https://github.com/monochange/monochange/pull/943)\n\nIntroduces a single-pass, bitmask-pruned `WorkspaceDiscoveryScan` in `monochange_core` shared across all nine ecosystem adapters (`monochange_cargo`, `monochange_npm`, `monochange_deno`, `monochange_dart`, `monochange_python`, `monochange_go`, `monochange_gradle`, `monochange_swift`, `monochange_cocoapods`), along with cached `git_binary()` resolution and packed-ref `HEAD` reads (`read_head_commit_fast`).\n\nAlso switches the `monochange` CLI entrypoint to a synchronous dispatcher (`run_cli_binary_from_env_sync`) that answers `--version` and pure-sync subcommands without starting a Tokio runtime, adds parallel in-process Git blob SHA-1 fingerprinting in `prepared_release_cache`, adds `AnalysisSession::with_package_filter` and `analyze_release_trajectory_for_refs_in_session` alongside cached tree/snapshot lookups and snapshot-derived changed-file reads in `monochange_analysis`, optimizes release-record discovery with `--max-count=1` and concurrent reads, avoids whole-repo glob walks during config loading when globs are statically proven covered (`monochange_config`), parallelizes versioned-file and changeset updates in `workspace_ops`, and enables `panic = \"abort\"` in `[profile.dist]`."
+		},
+		{
+			"owner_id": "monochange_gradle",
+			"owner_kind": "package",
+			"output": "default",
+			"stream": "default",
+			"path": "crates/monochange_gradle/changelog.md",
+			"format": "keep_a_changelog",
+			"notes": {
+				"title": "[0.25.0](https://github.com/monochange/monochange/releases/tag/v0.25.0) (2026-12-04)",
+				"summary": [],
+				"sections": [
+					{
+						"title": "🐛 Fixed",
+						"collapsed": false,
+						"entries": [
+							"#### Accelerate workspace discovery, validation, release planning, and analysis across the CLI and core crates\n\n_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #943](https://github.com/monochange/monochange/pull/943)\n\nIntroduces a single-pass, bitmask-pruned `WorkspaceDiscoveryScan` in `monochange_core` shared across all nine ecosystem adapters (`monochange_cargo`, `monochange_npm`, `monochange_deno`, `monochange_dart`, `monochange_python`, `monochange_go`, `monochange_gradle`, `monochange_swift`, `monochange_cocoapods`), along with cached `git_binary()` resolution and packed-ref `HEAD` reads (`read_head_commit_fast`).\n\nAlso switches the `monochange` CLI entrypoint to a synchronous dispatcher (`run_cli_binary_from_env_sync`) that answers `--version` and pure-sync subcommands without starting a Tokio runtime, adds parallel in-process Git blob SHA-1 fingerprinting in `prepared_release_cache`, adds `AnalysisSession::with_package_filter` and `analyze_release_trajectory_for_refs_in_session` alongside cached tree/snapshot lookups and snapshot-derived changed-file reads in `monochange_analysis`, optimizes release-record discovery with `--max-count=1` and concurrent reads, avoids whole-repo glob walks during config loading when globs are statically proven covered (`monochange_config`), parallelizes versioned-file and changeset updates in `workspace_ops`, and enables `panic = \"abort\"` in `[profile.dist]`."
+						]
+					}
+				]
+			},
+			"rendered": "## [0.25.0](https://github.com/monochange/monochange/releases/tag/v0.25.0) (2026-12-04)\n\n### 🐛 Fixed\n\n#### Accelerate workspace discovery, validation, release planning, and analysis across the CLI and core crates\n\n_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #943](https://github.com/monochange/monochange/pull/943)\n\nIntroduces a single-pass, bitmask-pruned `WorkspaceDiscoveryScan` in `monochange_core` shared across all nine ecosystem adapters (`monochange_cargo`, `monochange_npm`, `monochange_deno`, `monochange_dart`, `monochange_python`, `monochange_go`, `monochange_gradle`, `monochange_swift`, `monochange_cocoapods`), along with cached `git_binary()` resolution and packed-ref `HEAD` reads (`read_head_commit_fast`).\n\nAlso switches the `monochange` CLI entrypoint to a synchronous dispatcher (`run_cli_binary_from_env_sync`) that answers `--version` and pure-sync subcommands without starting a Tokio runtime, adds parallel in-process Git blob SHA-1 fingerprinting in `prepared_release_cache`, adds `AnalysisSession::with_package_filter` and `analyze_release_trajectory_for_refs_in_session` alongside cached tree/snapshot lookups and snapshot-derived changed-file reads in `monochange_analysis`, optimizes release-record discovery with `--max-count=1` and concurrent reads, avoids whole-repo glob walks during config loading when globs are statically proven covered (`monochange_config`), parallelizes versioned-file and changeset updates in `workspace_ops`, and enables `panic = \"abort\"` in `[profile.dist]`."
+		},
+		{
+			"owner_id": "monochange_graph",
+			"owner_kind": "package",
+			"output": "default",
+			"stream": "default",
+			"path": "crates/monochange_graph/changelog.md",
+			"format": "keep_a_changelog",
+			"notes": {
+				"title": "[0.25.0](https://github.com/monochange/monochange/releases/tag/v0.25.0) (2026-12-04)",
+				"summary": [],
+				"sections": [
+					{
+						"title": "Changed",
+						"collapsed": false,
+						"entries": [
+							"#### No package-specific changes were recorded; `monochange_graph` was updated to 0.25.0 as part of group `main`."
+						]
+					}
+				]
+			},
+			"rendered": "## [0.25.0](https://github.com/monochange/monochange/releases/tag/v0.25.0) (2026-12-04)\n\n### Changed\n\n#### No package-specific changes were recorded; `monochange_graph` was updated to 0.25.0 as part of group `main`."
+		},
+		{
+			"owner_id": "monochange_hosting",
+			"owner_kind": "package",
+			"output": "default",
+			"stream": "default",
+			"path": "crates/monochange_hosting/changelog.md",
+			"format": "keep_a_changelog",
+			"notes": {
+				"title": "[0.25.0](https://github.com/monochange/monochange/releases/tag/v0.25.0) (2026-12-04)",
+				"summary": [],
+				"sections": [
+					{
+						"title": "🐛 Fixed",
+						"collapsed": false,
+						"entries": [
+							"#### Keep `rustls` 0.23.48 builds warning-free under `-D warnings`\n\n_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #946](https://github.com/monochange/monochange/pull/946)\n\n- Scope `#[allow(deprecated)]` to the `rustls::crypto::ring::default_provider()` calls in `monochange_hosting::ensure_rustls_provider`, `monochange_publish::registry_client`, and `monochange_test_helpers::install_rustls_ring_provider` (and reuse `monochange_hosting::ensure_rustls_provider` in `monochange::ci::provider`), keeping `ring` for musl/Windows ARM64 cross-compilation and license policy compatibility while allowing `rustls 0.23.48+`.\n- Update `Cargo.lock` to `rustls 0.23.48` so CI validates against the latest `rustls` patch release directly on `main`."
+						]
+					}
+				]
+			},
+			"rendered": "## [0.25.0](https://github.com/monochange/monochange/releases/tag/v0.25.0) (2026-12-04)\n\n### 🐛 Fixed\n\n#### Keep `rustls` 0.23.48 builds warning-free under `-D warnings`\n\n_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #946](https://github.com/monochange/monochange/pull/946)\n\n- Scope `#[allow(deprecated)]` to the `rustls::crypto::ring::default_provider()` calls in `monochange_hosting::ensure_rustls_provider`, `monochange_publish::registry_client`, and `monochange_test_helpers::install_rustls_ring_provider` (and reuse `monochange_hosting::ensure_rustls_provider` in `monochange::ci::provider`), keeping `ring` for musl/Windows ARM64 cross-compilation and license policy compatibility while allowing `rustls 0.23.48+`.\n- Update `Cargo.lock` to `rustls 0.23.48` so CI validates against the latest `rustls` patch release directly on `main`."
+		},
+		{
+			"owner_id": "monochange_lint",
+			"owner_kind": "package",
+			"output": "default",
+			"stream": "default",
+			"path": "crates/monochange_lint/changelog.md",
+			"format": "keep_a_changelog",
+			"notes": {
+				"title": "[0.25.0](https://github.com/monochange/monochange/releases/tag/v0.25.0) (2026-12-04)",
+				"summary": [],
+				"sections": [
+					{
+						"title": "Changed",
+						"collapsed": false,
+						"entries": [
+							"#### No package-specific changes were recorded; `monochange_lint` was updated to 0.25.0 as part of group `main`."
+						]
+					}
+				]
+			},
+			"rendered": "## [0.25.0](https://github.com/monochange/monochange/releases/tag/v0.25.0) (2026-12-04)\n\n### Changed\n\n#### No package-specific changes were recorded; `monochange_lint` was updated to 0.25.0 as part of group `main`."
+		},
+		{
+			"owner_id": "monochange_linting",
+			"owner_kind": "package",
+			"output": "default",
+			"stream": "default",
+			"path": "crates/monochange_linting/changelog.md",
+			"format": "keep_a_changelog",
+			"notes": {
+				"title": "[0.25.0](https://github.com/monochange/monochange/releases/tag/v0.25.0) (2026-12-04)",
+				"summary": [],
+				"sections": [
+					{
+						"title": "Changed",
+						"collapsed": false,
+						"entries": [
+							"#### No package-specific changes were recorded; `monochange_linting` was updated to 0.25.0 as part of group `main`."
+						]
+					}
+				]
+			},
+			"rendered": "## [0.25.0](https://github.com/monochange/monochange/releases/tag/v0.25.0) (2026-12-04)\n\n### Changed\n\n#### No package-specific changes were recorded; `monochange_linting` was updated to 0.25.0 as part of group `main`."
+		},
+		{
+			"owner_id": "monochange_npm",
+			"owner_kind": "package",
+			"output": "default",
+			"stream": "default",
+			"path": "crates/monochange_npm/changelog.md",
+			"format": "keep_a_changelog",
+			"notes": {
+				"title": "[0.25.0](https://github.com/monochange/monochange/releases/tag/v0.25.0) (2026-12-04)",
+				"summary": [],
+				"sections": [
+					{
+						"title": "🐛 Fixed",
+						"collapsed": false,
+						"entries": [
+							"#### Accelerate workspace discovery, validation, release planning, and analysis across the CLI and core crates\n\n_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #943](https://github.com/monochange/monochange/pull/943)\n\nIntroduces a single-pass, bitmask-pruned `WorkspaceDiscoveryScan` in `monochange_core` shared across all nine ecosystem adapters (`monochange_cargo`, `monochange_npm`, `monochange_deno`, `monochange_dart`, `monochange_python`, `monochange_go`, `monochange_gradle`, `monochange_swift`, `monochange_cocoapods`), along with cached `git_binary()` resolution and packed-ref `HEAD` reads (`read_head_commit_fast`).\n\nAlso switches the `monochange` CLI entrypoint to a synchronous dispatcher (`run_cli_binary_from_env_sync`) that answers `--version` and pure-sync subcommands without starting a Tokio runtime, adds parallel in-process Git blob SHA-1 fingerprinting in `prepared_release_cache`, adds `AnalysisSession::with_package_filter` and `analyze_release_trajectory_for_refs_in_session` alongside cached tree/snapshot lookups and snapshot-derived changed-file reads in `monochange_analysis`, optimizes release-record discovery with `--max-count=1` and concurrent reads, avoids whole-repo glob walks during config loading when globs are statically proven covered (`monochange_config`), parallelizes versioned-file and changeset updates in `workspace_ops`, and enables `panic = \"abort\"` in `[profile.dist]`."
+						]
+					}
+				]
+			},
+			"rendered": "## [0.25.0](https://github.com/monochange/monochange/releases/tag/v0.25.0) (2026-12-04)\n\n### 🐛 Fixed\n\n#### Accelerate workspace discovery, validation, release planning, and analysis across the CLI and core crates\n\n_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #943](https://github.com/monochange/monochange/pull/943)\n\nIntroduces a single-pass, bitmask-pruned `WorkspaceDiscoveryScan` in `monochange_core` shared across all nine ecosystem adapters (`monochange_cargo`, `monochange_npm`, `monochange_deno`, `monochange_dart`, `monochange_python`, `monochange_go`, `monochange_gradle`, `monochange_swift`, `monochange_cocoapods`), along with cached `git_binary()` resolution and packed-ref `HEAD` reads (`read_head_commit_fast`).\n\nAlso switches the `monochange` CLI entrypoint to a synchronous dispatcher (`run_cli_binary_from_env_sync`) that answers `--version` and pure-sync subcommands without starting a Tokio runtime, adds parallel in-process Git blob SHA-1 fingerprinting in `prepared_release_cache`, adds `AnalysisSession::with_package_filter` and `analyze_release_trajectory_for_refs_in_session` alongside cached tree/snapshot lookups and snapshot-derived changed-file reads in `monochange_analysis`, optimizes release-record discovery with `--max-count=1` and concurrent reads, avoids whole-repo glob walks during config loading when globs are statically proven covered (`monochange_config`), parallelizes versioned-file and changeset updates in `workspace_ops`, and enables `panic = \"abort\"` in `[profile.dist]`."
+		},
+		{
+			"owner_id": "monochange_publish",
+			"owner_kind": "package",
+			"output": "default",
+			"stream": "default",
+			"path": "crates/monochange_publish/changelog.md",
+			"format": "keep_a_changelog",
+			"notes": {
+				"title": "[0.25.0](https://github.com/monochange/monochange/releases/tag/v0.25.0) (2026-12-04)",
+				"summary": [],
+				"sections": [
+					{
+						"title": "🐛 Fixed",
+						"collapsed": false,
+						"entries": [
+							"#### Keep `rustls` 0.23.48 builds warning-free under `-D warnings`\n\n_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #946](https://github.com/monochange/monochange/pull/946)\n\n- Scope `#[allow(deprecated)]` to the `rustls::crypto::ring::default_provider()` calls in `monochange_hosting::ensure_rustls_provider`, `monochange_publish::registry_client`, and `monochange_test_helpers::install_rustls_ring_provider` (and reuse `monochange_hosting::ensure_rustls_provider` in `monochange::ci::provider`), keeping `ring` for musl/Windows ARM64 cross-compilation and license policy compatibility while allowing `rustls 0.23.48+`.\n- Update `Cargo.lock` to `rustls 0.23.48` so CI validates against the latest `rustls` patch release directly on `main`."
+						]
+					}
+				]
+			},
+			"rendered": "## [0.25.0](https://github.com/monochange/monochange/releases/tag/v0.25.0) (2026-12-04)\n\n### 🐛 Fixed\n\n#### Keep `rustls` 0.23.48 builds warning-free under `-D warnings`\n\n_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #946](https://github.com/monochange/monochange/pull/946)\n\n- Scope `#[allow(deprecated)]` to the `rustls::crypto::ring::default_provider()` calls in `monochange_hosting::ensure_rustls_provider`, `monochange_publish::registry_client`, and `monochange_test_helpers::install_rustls_ring_provider` (and reuse `monochange_hosting::ensure_rustls_provider` in `monochange::ci::provider`), keeping `ring` for musl/Windows ARM64 cross-compilation and license policy compatibility while allowing `rustls 0.23.48+`.\n- Update `Cargo.lock` to `rustls 0.23.48` so CI validates against the latest `rustls` patch release directly on `main`."
+		},
+		{
+			"owner_id": "monochange_python",
+			"owner_kind": "package",
+			"output": "default",
+			"stream": "default",
+			"path": "crates/monochange_python/changelog.md",
+			"format": "keep_a_changelog",
+			"notes": {
+				"title": "[0.25.0](https://github.com/monochange/monochange/releases/tag/v0.25.0) (2026-12-04)",
+				"summary": [],
+				"sections": [
+					{
+						"title": "🐛 Fixed",
+						"collapsed": false,
+						"entries": [
+							"#### Accelerate workspace discovery, validation, release planning, and analysis across the CLI and core crates\n\n_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #943](https://github.com/monochange/monochange/pull/943)\n\nIntroduces a single-pass, bitmask-pruned `WorkspaceDiscoveryScan` in `monochange_core` shared across all nine ecosystem adapters (`monochange_cargo`, `monochange_npm`, `monochange_deno`, `monochange_dart`, `monochange_python`, `monochange_go`, `monochange_gradle`, `monochange_swift`, `monochange_cocoapods`), along with cached `git_binary()` resolution and packed-ref `HEAD` reads (`read_head_commit_fast`).\n\nAlso switches the `monochange` CLI entrypoint to a synchronous dispatcher (`run_cli_binary_from_env_sync`) that answers `--version` and pure-sync subcommands without starting a Tokio runtime, adds parallel in-process Git blob SHA-1 fingerprinting in `prepared_release_cache`, adds `AnalysisSession::with_package_filter` and `analyze_release_trajectory_for_refs_in_session` alongside cached tree/snapshot lookups and snapshot-derived changed-file reads in `monochange_analysis`, optimizes release-record discovery with `--max-count=1` and concurrent reads, avoids whole-repo glob walks during config loading when globs are statically proven covered (`monochange_config`), parallelizes versioned-file and changeset updates in `workspace_ops`, and enables `panic = \"abort\"` in `[profile.dist]`."
+						]
+					}
+				]
+			},
+			"rendered": "## [0.25.0](https://github.com/monochange/monochange/releases/tag/v0.25.0) (2026-12-04)\n\n### 🐛 Fixed\n\n#### Accelerate workspace discovery, validation, release planning, and analysis across the CLI and core crates\n\n_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #943](https://github.com/monochange/monochange/pull/943)\n\nIntroduces a single-pass, bitmask-pruned `WorkspaceDiscoveryScan` in `monochange_core` shared across all nine ecosystem adapters (`monochange_cargo`, `monochange_npm`, `monochange_deno`, `monochange_dart`, `monochange_python`, `monochange_go`, `monochange_gradle`, `monochange_swift`, `monochange_cocoapods`), along with cached `git_binary()` resolution and packed-ref `HEAD` reads (`read_head_commit_fast`).\n\nAlso switches the `monochange` CLI entrypoint to a synchronous dispatcher (`run_cli_binary_from_env_sync`) that answers `--version` and pure-sync subcommands without starting a Tokio runtime, adds parallel in-process Git blob SHA-1 fingerprinting in `prepared_release_cache`, adds `AnalysisSession::with_package_filter` and `analyze_release_trajectory_for_refs_in_session` alongside cached tree/snapshot lookups and snapshot-derived changed-file reads in `monochange_analysis`, optimizes release-record discovery with `--max-count=1` and concurrent reads, avoids whole-repo glob walks during config loading when globs are statically proven covered (`monochange_config`), parallelizes versioned-file and changeset updates in `workspace_ops`, and enables `panic = \"abort\"` in `[profile.dist]`."
+		},
+		{
+			"owner_id": "monochange_semver",
+			"owner_kind": "package",
+			"output": "default",
+			"stream": "default",
+			"path": "crates/monochange_semver/changelog.md",
+			"format": "keep_a_changelog",
+			"notes": {
+				"title": "[0.25.0](https://github.com/monochange/monochange/releases/tag/v0.25.0) (2026-12-04)",
+				"summary": [],
+				"sections": [
+					{
+						"title": "Changed",
+						"collapsed": false,
+						"entries": [
+							"#### No package-specific changes were recorded; `monochange_semver` was updated to 0.25.0 as part of group `main`."
+						]
+					}
+				]
+			},
+			"rendered": "## [0.25.0](https://github.com/monochange/monochange/releases/tag/v0.25.0) (2026-12-04)\n\n### Changed\n\n#### No package-specific changes were recorded; `monochange_semver` was updated to 0.25.0 as part of group `main`."
+		},
+		{
+			"owner_id": "monochange_swift",
+			"owner_kind": "package",
+			"output": "default",
+			"stream": "default",
+			"path": "crates/monochange_swift/changelog.md",
+			"format": "keep_a_changelog",
+			"notes": {
+				"title": "[0.25.0](https://github.com/monochange/monochange/releases/tag/v0.25.0) (2026-12-04)",
+				"summary": [],
+				"sections": [
+					{
+						"title": "🐛 Fixed",
+						"collapsed": false,
+						"entries": [
+							"#### Accelerate workspace discovery, validation, release planning, and analysis across the CLI and core crates\n\n_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #943](https://github.com/monochange/monochange/pull/943)\n\nIntroduces a single-pass, bitmask-pruned `WorkspaceDiscoveryScan` in `monochange_core` shared across all nine ecosystem adapters (`monochange_cargo`, `monochange_npm`, `monochange_deno`, `monochange_dart`, `monochange_python`, `monochange_go`, `monochange_gradle`, `monochange_swift`, `monochange_cocoapods`), along with cached `git_binary()` resolution and packed-ref `HEAD` reads (`read_head_commit_fast`).\n\nAlso switches the `monochange` CLI entrypoint to a synchronous dispatcher (`run_cli_binary_from_env_sync`) that answers `--version` and pure-sync subcommands without starting a Tokio runtime, adds parallel in-process Git blob SHA-1 fingerprinting in `prepared_release_cache`, adds `AnalysisSession::with_package_filter` and `analyze_release_trajectory_for_refs_in_session` alongside cached tree/snapshot lookups and snapshot-derived changed-file reads in `monochange_analysis`, optimizes release-record discovery with `--max-count=1` and concurrent reads, avoids whole-repo glob walks during config loading when globs are statically proven covered (`monochange_config`), parallelizes versioned-file and changeset updates in `workspace_ops`, and enables `panic = \"abort\"` in `[profile.dist]`."
+						]
+					}
+				]
+			},
+			"rendered": "## [0.25.0](https://github.com/monochange/monochange/releases/tag/v0.25.0) (2026-12-04)\n\n### 🐛 Fixed\n\n#### Accelerate workspace discovery, validation, release planning, and analysis across the CLI and core crates\n\n_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #943](https://github.com/monochange/monochange/pull/943)\n\nIntroduces a single-pass, bitmask-pruned `WorkspaceDiscoveryScan` in `monochange_core` shared across all nine ecosystem adapters (`monochange_cargo`, `monochange_npm`, `monochange_deno`, `monochange_dart`, `monochange_python`, `monochange_go`, `monochange_gradle`, `monochange_swift`, `monochange_cocoapods`), along with cached `git_binary()` resolution and packed-ref `HEAD` reads (`read_head_commit_fast`).\n\nAlso switches the `monochange` CLI entrypoint to a synchronous dispatcher (`run_cli_binary_from_env_sync`) that answers `--version` and pure-sync subcommands without starting a Tokio runtime, adds parallel in-process Git blob SHA-1 fingerprinting in `prepared_release_cache`, adds `AnalysisSession::with_package_filter` and `analyze_release_trajectory_for_refs_in_session` alongside cached tree/snapshot lookups and snapshot-derived changed-file reads in `monochange_analysis`, optimizes release-record discovery with `--max-count=1` and concurrent reads, avoids whole-repo glob walks during config loading when globs are statically proven covered (`monochange_config`), parallelizes versioned-file and changeset updates in `workspace_ops`, and enables `panic = \"abort\"` in `[profile.dist]`."
+		},
+		{
+			"owner_id": "monochange_telemetry",
+			"owner_kind": "package",
+			"output": "default",
+			"stream": "default",
+			"path": "crates/monochange_telemetry/changelog.md",
+			"format": "keep_a_changelog",
+			"notes": {
+				"title": "[0.25.0](https://github.com/monochange/monochange/releases/tag/v0.25.0) (2026-12-04)",
+				"summary": [],
+				"sections": [
+					{
+						"title": "Changed",
+						"collapsed": false,
+						"entries": [
+							"#### No package-specific changes were recorded; `monochange_telemetry` was updated to 0.25.0 as part of group `main`."
+						]
+					}
+				]
+			},
+			"rendered": "## [0.25.0](https://github.com/monochange/monochange/releases/tag/v0.25.0) (2026-12-04)\n\n### Changed\n\n#### No package-specific changes were recorded; `monochange_telemetry` was updated to 0.25.0 as part of group `main`."
+		},
+		{
+			"owner_id": "monochange_test_helpers",
+			"owner_kind": "package",
+			"output": "default",
+			"stream": "default",
+			"path": "crates/monochange_test_helpers/changelog.md",
+			"format": "keep_a_changelog",
+			"notes": {
+				"title": "[0.25.0](https://github.com/monochange/monochange/releases/tag/v0.25.0) (2026-12-04)",
+				"summary": [],
+				"sections": [
+					{
+						"title": "🐛 Fixed",
+						"collapsed": false,
+						"entries": [
+							"#### Keep `rustls` 0.23.48 builds warning-free under `-D warnings`\n\n_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #946](https://github.com/monochange/monochange/pull/946)\n\n- Scope `#[allow(deprecated)]` to the `rustls::crypto::ring::default_provider()` calls in `monochange_hosting::ensure_rustls_provider`, `monochange_publish::registry_client`, and `monochange_test_helpers::install_rustls_ring_provider` (and reuse `monochange_hosting::ensure_rustls_provider` in `monochange::ci::provider`), keeping `ring` for musl/Windows ARM64 cross-compilation and license policy compatibility while allowing `rustls 0.23.48+`.\n- Update `Cargo.lock` to `rustls 0.23.48` so CI validates against the latest `rustls` patch release directly on `main`."
+						]
+					}
+				]
+			},
+			"rendered": "## [0.25.0](https://github.com/monochange/monochange/releases/tag/v0.25.0) (2026-12-04)\n\n### 🐛 Fixed\n\n#### Keep `rustls` 0.23.48 builds warning-free under `-D warnings`\n\n_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #946](https://github.com/monochange/monochange/pull/946)\n\n- Scope `#[allow(deprecated)]` to the `rustls::crypto::ring::default_provider()` calls in `monochange_hosting::ensure_rustls_provider`, `monochange_publish::registry_client`, and `monochange_test_helpers::install_rustls_ring_provider` (and reuse `monochange_hosting::ensure_rustls_provider` in `monochange::ci::provider`), keeping `ring` for musl/Windows ARM64 cross-compilation and license policy compatibility while allowing `rustls 0.23.48+`.\n- Update `Cargo.lock` to `rustls 0.23.48` so CI validates against the latest `rustls` patch release directly on `main`."
+		},
+		{
+			"owner_id": "@monochange/cli",
+			"owner_kind": "package",
+			"output": "default",
+			"stream": "default",
+			"path": "packages/monochange__cli/changelog.md",
+			"format": "keep_a_changelog",
+			"notes": {
+				"title": "[0.25.0](https://github.com/monochange/monochange/releases/tag/v0.25.0) (2026-12-04)",
+				"summary": [],
+				"sections": [
+					{
+						"title": "Changed",
+						"collapsed": false,
+						"entries": [
+							"#### No package-specific changes were recorded; `@monochange/cli` was updated to 0.25.0 as part of group `main`."
+						]
+					}
+				]
+			},
+			"rendered": "## [0.25.0](https://github.com/monochange/monochange/releases/tag/v0.25.0) (2026-12-04)\n\n### Changed\n\n#### No package-specific changes were recorded; `@monochange/cli` was updated to 0.25.0 as part of group `main`."
+		},
+		{
+			"owner_id": "@monochange/cli-darwin-arm64",
+			"owner_kind": "package",
+			"output": "default",
+			"stream": "default",
+			"path": "packages/monochange__cli-darwin-arm64/changelog.md",
+			"format": "keep_a_changelog",
+			"notes": {
+				"title": "[0.25.0](https://github.com/monochange/monochange/releases/tag/v0.25.0) (2026-12-04)",
+				"summary": [],
+				"sections": [
+					{
+						"title": "Changed",
+						"collapsed": false,
+						"entries": [
+							"#### No package-specific changes were recorded; `@monochange/cli-darwin-arm64` was updated to 0.25.0 as part of group `main`."
+						]
+					}
+				]
+			},
+			"rendered": "## [0.25.0](https://github.com/monochange/monochange/releases/tag/v0.25.0) (2026-12-04)\n\n### Changed\n\n#### No package-specific changes were recorded; `@monochange/cli-darwin-arm64` was updated to 0.25.0 as part of group `main`."
+		},
+		{
+			"owner_id": "@monochange/cli-darwin-x64",
+			"owner_kind": "package",
+			"output": "default",
+			"stream": "default",
+			"path": "packages/monochange__cli-darwin-x64/changelog.md",
+			"format": "keep_a_changelog",
+			"notes": {
+				"title": "[0.25.0](https://github.com/monochange/monochange/releases/tag/v0.25.0) (2026-12-04)",
+				"summary": [],
+				"sections": [
+					{
+						"title": "Changed",
+						"collapsed": false,
+						"entries": [
+							"#### No package-specific changes were recorded; `@monochange/cli-darwin-x64` was updated to 0.25.0 as part of group `main`."
+						]
+					}
+				]
+			},
+			"rendered": "## [0.25.0](https://github.com/monochange/monochange/releases/tag/v0.25.0) (2026-12-04)\n\n### Changed\n\n#### No package-specific changes were recorded; `@monochange/cli-darwin-x64` was updated to 0.25.0 as part of group `main`."
+		},
+		{
+			"owner_id": "@monochange/cli-linux-arm64-gnu",
+			"owner_kind": "package",
+			"output": "default",
+			"stream": "default",
+			"path": "packages/monochange__cli-linux-arm64-gnu/changelog.md",
+			"format": "keep_a_changelog",
+			"notes": {
+				"title": "[0.25.0](https://github.com/monochange/monochange/releases/tag/v0.25.0) (2026-12-04)",
+				"summary": [],
+				"sections": [
+					{
+						"title": "Changed",
+						"collapsed": false,
+						"entries": [
+							"#### No package-specific changes were recorded; `@monochange/cli-linux-arm64-gnu` was updated to 0.25.0 as part of group `main`."
+						]
+					}
+				]
+			},
+			"rendered": "## [0.25.0](https://github.com/monochange/monochange/releases/tag/v0.25.0) (2026-12-04)\n\n### Changed\n\n#### No package-specific changes were recorded; `@monochange/cli-linux-arm64-gnu` was updated to 0.25.0 as part of group `main`."
+		},
+		{
+			"owner_id": "@monochange/cli-linux-arm64-musl",
+			"owner_kind": "package",
+			"output": "default",
+			"stream": "default",
+			"path": "packages/monochange__cli-linux-arm64-musl/changelog.md",
+			"format": "keep_a_changelog",
+			"notes": {
+				"title": "[0.25.0](https://github.com/monochange/monochange/releases/tag/v0.25.0) (2026-12-04)",
+				"summary": [],
+				"sections": [
+					{
+						"title": "Changed",
+						"collapsed": false,
+						"entries": [
+							"#### No package-specific changes were recorded; `@monochange/cli-linux-arm64-musl` was updated to 0.25.0 as part of group `main`."
+						]
+					}
+				]
+			},
+			"rendered": "## [0.25.0](https://github.com/monochange/monochange/releases/tag/v0.25.0) (2026-12-04)\n\n### Changed\n\n#### No package-specific changes were recorded; `@monochange/cli-linux-arm64-musl` was updated to 0.25.0 as part of group `main`."
+		},
+		{
+			"owner_id": "@monochange/cli-linux-x64-gnu",
+			"owner_kind": "package",
+			"output": "default",
+			"stream": "default",
+			"path": "packages/monochange__cli-linux-x64-gnu/changelog.md",
+			"format": "keep_a_changelog",
+			"notes": {
+				"title": "[0.25.0](https://github.com/monochange/monochange/releases/tag/v0.25.0) (2026-12-04)",
+				"summary": [],
+				"sections": [
+					{
+						"title": "Changed",
+						"collapsed": false,
+						"entries": [
+							"#### No package-specific changes were recorded; `@monochange/cli-linux-x64-gnu` was updated to 0.25.0 as part of group `main`."
+						]
+					}
+				]
+			},
+			"rendered": "## [0.25.0](https://github.com/monochange/monochange/releases/tag/v0.25.0) (2026-12-04)\n\n### Changed\n\n#### No package-specific changes were recorded; `@monochange/cli-linux-x64-gnu` was updated to 0.25.0 as part of group `main`."
+		},
+		{
+			"owner_id": "@monochange/cli-linux-x64-musl",
+			"owner_kind": "package",
+			"output": "default",
+			"stream": "default",
+			"path": "packages/monochange__cli-linux-x64-musl/changelog.md",
+			"format": "keep_a_changelog",
+			"notes": {
+				"title": "[0.25.0](https://github.com/monochange/monochange/releases/tag/v0.25.0) (2026-12-04)",
+				"summary": [],
+				"sections": [
+					{
+						"title": "Changed",
+						"collapsed": false,
+						"entries": [
+							"#### No package-specific changes were recorded; `@monochange/cli-linux-x64-musl` was updated to 0.25.0 as part of group `main`."
+						]
+					}
+				]
+			},
+			"rendered": "## [0.25.0](https://github.com/monochange/monochange/releases/tag/v0.25.0) (2026-12-04)\n\n### Changed\n\n#### No package-specific changes were recorded; `@monochange/cli-linux-x64-musl` was updated to 0.25.0 as part of group `main`."
+		},
+		{
+			"owner_id": "@monochange/cli-win32-arm64-msvc",
+			"owner_kind": "package",
+			"output": "default",
+			"stream": "default",
+			"path": "packages/monochange__cli-win32-arm64-msvc/changelog.md",
+			"format": "keep_a_changelog",
+			"notes": {
+				"title": "[0.25.0](https://github.com/monochange/monochange/releases/tag/v0.25.0) (2026-12-04)",
+				"summary": [],
+				"sections": [
+					{
+						"title": "Changed",
+						"collapsed": false,
+						"entries": [
+							"#### No package-specific changes were recorded; `@monochange/cli-win32-arm64-msvc` was updated to 0.25.0 as part of group `main`."
+						]
+					}
+				]
+			},
+			"rendered": "## [0.25.0](https://github.com/monochange/monochange/releases/tag/v0.25.0) (2026-12-04)\n\n### Changed\n\n#### No package-specific changes were recorded; `@monochange/cli-win32-arm64-msvc` was updated to 0.25.0 as part of group `main`."
+		},
+		{
+			"owner_id": "@monochange/cli-win32-x64-msvc",
+			"owner_kind": "package",
+			"output": "default",
+			"stream": "default",
+			"path": "packages/monochange__cli-win32-x64-msvc/changelog.md",
+			"format": "keep_a_changelog",
+			"notes": {
+				"title": "[0.25.0](https://github.com/monochange/monochange/releases/tag/v0.25.0) (2026-12-04)",
+				"summary": [],
+				"sections": [
+					{
+						"title": "Changed",
+						"collapsed": false,
+						"entries": [
+							"#### No package-specific changes were recorded; `@monochange/cli-win32-x64-msvc` was updated to 0.25.0 as part of group `main`."
+						]
+					}
+				]
+			},
+			"rendered": "## [0.25.0](https://github.com/monochange/monochange/releases/tag/v0.25.0) (2026-12-04)\n\n### Changed\n\n#### No package-specific changes were recorded; `@monochange/cli-win32-x64-msvc` was updated to 0.25.0 as part of group `main`."
+		},
+		{
+			"owner_id": "@monochange/feedback",
+			"owner_kind": "package",
+			"output": "default",
+			"stream": "default",
+			"path": "packages/monochange__feedback/changelog.md",
+			"format": "keep_a_changelog",
+			"notes": {
+				"title": "@monochange/feedback [0.4.0](https://github.com/monochange/monochange/releases/tag/@monochange/feedback/v0.4.0) (2026-12-04)",
+				"summary": [],
+				"sections": [
+					{
+						"title": "💥 Breaking Change",
+						"collapsed": false,
+						"entries": [
+							"#### Reduce embedded feedback payload size, eliminate extra embed round-trips, and cut worker memory use\n\n_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #943](https://github.com/monochange/monochange/pull/943)\n\nSplits the popup sign-in bundle (`hosted-auth-entry.ts` / `hosted-auth.ts`) from the iframe shell (`hosted-entry.ts` / `hosted.ts`), lazy-loads `/embed/feedback.js` only after sign-in, rewrites `startHostedFeedback` as a minification-friendly closure returning `{ dispose() }` (breaking for callers expecting the former `HostedFeedback` class instance; `startFeedbackSignIn` moves to `hosted-auth.ts` and remains re-exported from `hosted.ts`), and inlines CSS and minified boot scripts directly into `embed/feedback.html` and `embed/feedback-auth.html` via `scripts/build-feedback.ts` so both embeds load in a single HTTP request.\n\nAlso caches direct DOM references and pauses background polling while `document.hidden` in `widget.ts`, and updates `@monochange/feedback-worker`'s `collectChanges` signature to accept compact `{ sha256, size, executable }` digests instead of full git blob `Buffer`s in memory, batch filesystem writes with bounded concurrency, memoize `lstat` calls, and eliminate idle polling gaps between queued jobs."
+						]
+					}
+				]
+			},
+			"rendered": "## @monochange/feedback [0.4.0](https://github.com/monochange/monochange/releases/tag/@monochange/feedback/v0.4.0) (2026-12-04)\n\n### 💥 Breaking Change\n\n#### Reduce embedded feedback payload size, eliminate extra embed round-trips, and cut worker memory use\n\n_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #943](https://github.com/monochange/monochange/pull/943)\n\nSplits the popup sign-in bundle (`hosted-auth-entry.ts` / `hosted-auth.ts`) from the iframe shell (`hosted-entry.ts` / `hosted.ts`), lazy-loads `/embed/feedback.js` only after sign-in, rewrites `startHostedFeedback` as a minification-friendly closure returning `{ dispose() }` (breaking for callers expecting the former `HostedFeedback` class instance; `startFeedbackSignIn` moves to `hosted-auth.ts` and remains re-exported from `hosted.ts`), and inlines CSS and minified boot scripts directly into `embed/feedback.html` and `embed/feedback-auth.html` via `scripts/build-feedback.ts` so both embeds load in a single HTTP request.\n\nAlso caches direct DOM references and pauses background polling while `document.hidden` in `widget.ts`, and updates `@monochange/feedback-worker`'s `collectChanges` signature to accept compact `{ sha256, size, executable }` digests instead of full git blob `Buffer`s in memory, batch filesystem writes with bounded concurrency, memoize `lstat` calls, and eliminate idle polling gaps between queued jobs."
+		},
+		{
+			"owner_id": "@monochange/feedback-react-native",
+			"owner_kind": "package",
+			"output": "default",
+			"stream": "default",
+			"path": "packages/monochange__feedback-react-native/changelog.md",
+			"format": "keep_a_changelog",
+			"notes": {
+				"title": "@monochange/feedback-react-native [0.2.2](https://github.com/monochange/monochange/releases/tag/@monochange/feedback-react-native/v0.2.2) (2026-12-04)",
+				"summary": [],
+				"sections": [
+					{
+						"title": "🐛 Fixed",
+						"collapsed": false,
+						"entries": [
+							"#### Reduce embedded feedback payload size, eliminate extra embed round-trips, and cut worker memory use\n\n_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #943](https://github.com/monochange/monochange/pull/943)\n\nSplits the popup sign-in bundle (`hosted-auth-entry.ts` / `hosted-auth.ts`) from the iframe shell (`hosted-entry.ts` / `hosted.ts`), lazy-loads `/embed/feedback.js` only after sign-in, rewrites `startHostedFeedback` as a minification-friendly closure returning `{ dispose() }` (breaking for callers expecting the former `HostedFeedback` class instance; `startFeedbackSignIn` moves to `hosted-auth.ts` and remains re-exported from `hosted.ts`), and inlines CSS and minified boot scripts directly into `embed/feedback.html` and `embed/feedback-auth.html` via `scripts/build-feedback.ts` so both embeds load in a single HTTP request.\n\nAlso caches direct DOM references and pauses background polling while `document.hidden` in `widget.ts`, and updates `@monochange/feedback-worker`'s `collectChanges` signature to accept compact `{ sha256, size, executable }` digests instead of full git blob `Buffer`s in memory, batch filesystem writes with bounded concurrency, memoize `lstat` calls, and eliminate idle polling gaps between queued jobs."
+						]
+					}
+				]
+			},
+			"rendered": "## @monochange/feedback-react-native [0.2.2](https://github.com/monochange/monochange/releases/tag/@monochange/feedback-react-native/v0.2.2) (2026-12-04)\n\n### 🐛 Fixed\n\n#### Reduce embedded feedback payload size, eliminate extra embed round-trips, and cut worker memory use\n\n_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #943](https://github.com/monochange/monochange/pull/943)\n\nSplits the popup sign-in bundle (`hosted-auth-entry.ts` / `hosted-auth.ts`) from the iframe shell (`hosted-entry.ts` / `hosted.ts`), lazy-loads `/embed/feedback.js` only after sign-in, rewrites `startHostedFeedback` as a minification-friendly closure returning `{ dispose() }` (breaking for callers expecting the former `HostedFeedback` class instance; `startFeedbackSignIn` moves to `hosted-auth.ts` and remains re-exported from `hosted.ts`), and inlines CSS and minified boot scripts directly into `embed/feedback.html` and `embed/feedback-auth.html` via `scripts/build-feedback.ts` so both embeds load in a single HTTP request.\n\nAlso caches direct DOM references and pauses background polling while `document.hidden` in `widget.ts`, and updates `@monochange/feedback-worker`'s `collectChanges` signature to accept compact `{ sha256, size, executable }` digests instead of full git blob `Buffer`s in memory, batch filesystem writes with bounded concurrency, memoize `lstat` calls, and eliminate idle polling gaps between queued jobs."
+		},
+		{
+			"owner_id": "@monochange/feedback-worker",
+			"owner_kind": "package",
+			"output": "default",
+			"stream": "default",
+			"path": "packages/monochange__feedback-worker/changelog.md",
+			"format": "keep_a_changelog",
+			"notes": {
+				"title": "@monochange/feedback-worker [0.3.0](https://github.com/monochange/monochange/releases/tag/@monochange/feedback-worker/v0.3.0) (2026-12-04)",
+				"summary": [],
+				"sections": [
+					{
+						"title": "💥 Breaking Change",
+						"collapsed": false,
+						"entries": [
+							"#### Reduce embedded feedback payload size, eliminate extra embed round-trips, and cut worker memory use\n\n_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #943](https://github.com/monochange/monochange/pull/943)\n\nSplits the popup sign-in bundle (`hosted-auth-entry.ts` / `hosted-auth.ts`) from the iframe shell (`hosted-entry.ts` / `hosted.ts`), lazy-loads `/embed/feedback.js` only after sign-in, rewrites `startHostedFeedback` as a minification-friendly closure returning `{ dispose() }` (breaking for callers expecting the former `HostedFeedback` class instance; `startFeedbackSignIn` moves to `hosted-auth.ts` and remains re-exported from `hosted.ts`), and inlines CSS and minified boot scripts directly into `embed/feedback.html` and `embed/feedback-auth.html` via `scripts/build-feedback.ts` so both embeds load in a single HTTP request.\n\nAlso caches direct DOM references and pauses background polling while `document.hidden` in `widget.ts`, and updates `@monochange/feedback-worker`'s `collectChanges` signature to accept compact `{ sha256, size, executable }` digests instead of full git blob `Buffer`s in memory, batch filesystem writes with bounded concurrency, memoize `lstat` calls, and eliminate idle polling gaps between queued jobs."
+						]
+					}
+				]
+			},
+			"rendered": "## @monochange/feedback-worker [0.3.0](https://github.com/monochange/monochange/releases/tag/@monochange/feedback-worker/v0.3.0) (2026-12-04)\n\n### 💥 Breaking Change\n\n#### Reduce embedded feedback payload size, eliminate extra embed round-trips, and cut worker memory use\n\n_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #943](https://github.com/monochange/monochange/pull/943)\n\nSplits the popup sign-in bundle (`hosted-auth-entry.ts` / `hosted-auth.ts`) from the iframe shell (`hosted-entry.ts` / `hosted.ts`), lazy-loads `/embed/feedback.js` only after sign-in, rewrites `startHostedFeedback` as a minification-friendly closure returning `{ dispose() }` (breaking for callers expecting the former `HostedFeedback` class instance; `startFeedbackSignIn` moves to `hosted-auth.ts` and remains re-exported from `hosted.ts`), and inlines CSS and minified boot scripts directly into `embed/feedback.html` and `embed/feedback-auth.html` via `scripts/build-feedback.ts` so both embeds load in a single HTTP request.\n\nAlso caches direct DOM references and pauses background polling while `document.hidden` in `widget.ts`, and updates `@monochange/feedback-worker`'s `collectChanges` signature to accept compact `{ sha256, size, executable }` digests instead of full git blob `Buffer`s in memory, batch filesystem writes with bounded concurrency, memoize `lstat` calls, and eliminate idle polling gaps between queued jobs."
+		},
+		{
+			"owner_id": "@monochange/skill",
+			"owner_kind": "package",
+			"output": "default",
+			"stream": "default",
+			"path": "packages/monochange__skill/changelog.md",
+			"format": "keep_a_changelog",
+			"notes": {
+				"title": "[0.25.0](https://github.com/monochange/monochange/releases/tag/v0.25.0) (2026-12-04)",
+				"summary": [],
+				"sections": [
+					{
+						"title": "Changed",
+						"collapsed": false,
+						"entries": [
+							"#### No package-specific changes were recorded; `@monochange/skill` was updated to 0.25.0 as part of group `main`."
+						]
+					}
+				]
+			},
+			"rendered": "## [0.25.0](https://github.com/monochange/monochange/releases/tag/v0.25.0) (2026-12-04)\n\n### Changed\n\n#### No package-specific changes were recorded; `@monochange/skill` was updated to 0.25.0 as part of group `main`."
+		}
+	],
+	"provider": {
+		"kind": "github",
+		"owner": "monochange",
+		"repo": "monochange",
+		"host": null
+	}
+}

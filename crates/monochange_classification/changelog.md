@@ -2,6 +2,12 @@
 
 All notable changes to this crate are documented here. See [keep a changelog](https://keepachangelog.com/en/1.1.0/) for the format.
 
+## monochange_classification [0.4.14](https://github.com/monochange/monochange/releases/tag/monochange_classification/v0.4.14) (2026-12-04)
+
+### Changed
+
+- **No package-specific changes were recorded; `monochange_classification` was updated to 0.4.14.**
+
 ## monochange_classification [0.4.13](https://github.com/monochange/monochange/releases/tag/monochange_classification/v0.4.13) (2026-12-03)
 
 ### Changed

@@ -4,6 +4,17 @@ All notable changes to this project will be documented in this file.
 
 This changelog is managed by [monochange](https://github.com/monochange/monochange).
 
+## [0.25.0](https://github.com/monochange/monochange/releases/tag/v0.25.0) (2026-12-04)
+
+### 🐛 Fixed
+
+#### Keep `rustls` 0.23.48 builds warning-free under `-D warnings`
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #946](https://github.com/monochange/monochange/pull/946)
+
+- Scope `#[allow(deprecated)]` to the `rustls::crypto::ring::default_provider()` calls in `monochange_hosting::ensure_rustls_provider`, `monochange_publish::registry_client`, and `monochange_test_helpers::install_rustls_ring_provider` (and reuse `monochange_hosting::ensure_rustls_provider` in `monochange::ci::provider`), keeping `ring` for musl/Windows ARM64 cross-compilation and license policy compatibility while allowing `rustls 0.23.48+`.
+- Update `Cargo.lock` to `rustls 0.23.48` so CI validates against the latest `rustls` patch release directly on `main`.
+
 ## [0.24.0](https://github.com/monochange/monochange/releases/tag/v0.24.0) (2026-12-03)
 
 ### Changed

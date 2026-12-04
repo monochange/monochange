@@ -2,6 +2,52 @@
 
 Release notes for website developers and operators.
 
+## 0.6.0
+
+### 💥 Breaking Change
+
+#### Speed up web app cold startup, asset delivery, SSR caching, and WASM bundle size
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #943](https://github.com/monochange/monochange/pull/943)
+
+Adds compile-time book and search-index pre-rendering (`app/crates/monochange_app/build.rs`), parallelized in-memory static asset caching (`monochange_app::static_assets::StaticAssets`) with precompressed `.br`/`.gz` negotiation and `ETag`/`If-Modified-Since` 304 handling, anonymous public-route SSR response caching (`monochange_app::ssr_cache::SsrCache`), and `build_router_with_assets` so server startup overlaps route discovery and asset preloading with database initialization.
+
+Also slims both browser WASM bundles via `app/.cargo/config.toml` (`-Zlocation-detail=none`, `-Zfmt-debug=none`), `#[lazy_route]` home splitting, moving server-only dependencies (`leptoskit_rpc`, `chrono`, `tracing`, `url`, `schemars`) under `[target.'cfg(not(target_arch = "wasm32"))'.dependencies]` and removing `leptoskit_rpc/web` from the `hydrate` feature, splitting `monochange_shared::client_types`, subsetting critical fonts, optimizing PNGs and `.ico` compression, and caching GitHub App RSA keys/JWTs and feedback CORS origin lookups while parallelizing organization repository verification.
+
+### 🚀 Feature
+
+#### Add book search and heading outlines to the book API
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #940](https://github.com/monochange/monochange/pull/940)
+
+The book now has a `search_book` server function (`POST /api/search_book`, tag `book`). It takes `{ "query": "…" }` and returns up to 20 `BookSearchHit { chapter, section, heading, href, snippet }` values. Every term in the query has to match. Results are ranked by matches in the chapter title, then section headings, then body text, with at most four hits per chapter. `href` links to the heading anchor, and `snippet` is plain text centred on the first match. Queries shorter than two characters return nothing. Queries are capped at 100 bytes and eight terms, and the anonymous server-function rate limit applies.
+
+`monochange_app::book` adds `BookIndex`, which holds the navigation (`navigation: Vec<ChapterLink>`) and a private search index, with `BookIndex::search(query, limit)`. Build it with `Book::read_indexed(files) -> Result<(Book, BookIndex), String>`, or use the process-wide `compiled_index()` that sits beside `compiled_book()`. `Book` and `Book::read` are unchanged.
+
+The DTOs in `monochange_shared::book` gain fields that are additive and default when missing, so the extension, which shares the crate, needs no changes:
+
+- `ChapterLink.depth` records how deeply a chapter is nested in `docs/src/SUMMARY.md`.
+- `BookChapter.headings` lists `BookHeading { level, text, id }` for the chapter's headings, in order.
+
+Rendered chapters now include:
+
+- heading anchor links;
+- a language label and copy button on every fenced code block;
+- a `table-wrap` scroll container around tables;
+- TOML highlighting, from a bundled `syntaxes/toml.sublime-syntax` grammar.
+
+The ammonia allow-list adds `button[type]` and `aria-label` for these. `docs/src/SUMMARY.md` splits the old "User Guide" part into "Get started", "Core concepts", "Feedback", and "Advanced". Chapter order and URLs are unchanged.
+
+### 🐛 Fixed
+
+#### Accelerate web app SQLite/API paths and CI/local build times
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #944](https://github.com/monochange/monochange/pull/944)
+
+- **Batched velocity backfills & indexed project lookups (`monochange_app_db`)**: Batch merged-PR velocity backfills inside a single SQLite transaction (`record_merged_pull_requests_batch`, `recent_merged_timestamps_batch`) and switch organization/repository lookups in `projects` to covering-index queries.
+- **Pooled HTTP clients, release-cut scan caching & static-asset auth bypass (`monochange_app_api`)**: Reuse a shared non-redirecting `reqwest::Client` across preset AI model proxy/CI-decide calls, parallelize and cache per-repository high-velocity release-cut scans with webhook invalidation, and bypass JWT/SQLite session resolution in `principal_middleware` for static public assets even when browsers send session cookies.
+- **Faster CI, Docker, and local Rust builds**: Set `debug = "line-tables-only"` in `[profile.dev]`, drop unused `monochange_app_feedback` from `monochange_integration_tests`, enable ThinLTO on `app/` native release builds, share `rust-cache` keys and pnpm caches across CI jobs, reuse the attested CLI release binary in `publish.yml`, install prebuilt `mdbook` with path filters in `docs-release.yml`, and build `monochange` once in `devenv.nix` lint/fix scripts.
+
 ## 0.5.5
 
 ### 🐛 Fixed

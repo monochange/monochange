@@ -1,0 +1,66 @@
+{
+	"title": "0.6.0",
+	"summary": [],
+	"sections": [
+		{
+			"title": "New",
+			"collapsed": false,
+			"entries": [
+				{
+					"summary": "Search the book and find your place in it faster",
+					"details_markdown": "The book at monochange.dev/book has a new reading layout. Press `⌘ K` (or `Ctrl K`, or `/`) anywhere in the book to search every chapter. Results jump straight to the matching section and highlight what you typed.\n\n- The chapter list is now a full-height column that lines up with the site header and stays put as you read. It is grouped by topic, from Get started to Reference, shows a scrollbar only when you hover over it, and keeps the current chapter in view.\n- Wide screens show an \"On this page\" outline that follows you as you scroll. Every heading has a link you can copy.\n- Code examples show their language and have a Copy button, and configuration examples are now syntax highlighted.\n- Each chapter ends with a link to edit it on GitHub and larger previous and next cards.\n- On phones and tablets the chapter list opens from a Menu button, and search fills the screen.",
+					"change_type": "website_feature",
+					"bump": "minor",
+					"stream": "website",
+					"style": "expanded",
+					"provenance": {
+						"source_path": ".changeset/website-book-search-redesign.md",
+						"changeset_path": ".changeset/website-book-search-redesign.md",
+						"change_owner": {
+							"label": "@ifiokjr",
+							"url": "https://github.com/ifiokjr"
+						},
+						"review_request": {
+							"label": "PR #940",
+							"url": "https://github.com/monochange/monochange/pull/940"
+						},
+						"introduced_commit": {
+							"label": "46757b5",
+							"url": "https://github.com/monochange/monochange/commit/46757b5339cd99e6883a073126f75c6b0382c16c"
+						}
+					}
+				}
+			]
+		},
+		{
+			"title": "Improved",
+			"collapsed": false,
+			"entries": [
+				{
+					"summary": "Make monochange.dev pages, documentation, and embedded feedback load much faster",
+					"details_markdown": "Pages across monochange.dev now load with significantly lower latency and smaller downloads on both first and repeat visits:\n\n- Public pages, the changelog, and documentation chapters respond faster and transfer substantially fewer bytes, with instant revalidation on repeat visits.\n- Critical web fonts, icons, and interactive scripts are smaller and load without blocking initial rendering.\n- The embedded feedback widget and sign-in popup now load in a single request with much smaller payloads and pause background refreshes when their tab is hidden.",
+					"change_type": "website_fix",
+					"bump": "patch",
+					"stream": "website",
+					"style": "expanded",
+					"provenance": {
+						"source_path": ".changeset/website-faster-loads-and-embeds.md",
+						"changeset_path": ".changeset/website-faster-loads-and-embeds.md",
+						"change_owner": {
+							"label": "@ifiokjr",
+							"url": "https://github.com/ifiokjr"
+						},
+						"review_request": {
+							"label": "PR #943",
+							"url": "https://github.com/monochange/monochange/pull/943"
+						},
+						"introduced_commit": {
+							"label": "55e45b9",
+							"url": "https://github.com/monochange/monochange/commit/55e45b9f8af83e59e5f0c8fe876ca92385c9fcad"
+						}
+					}
+				}
+			]
+		}
+	]
+}

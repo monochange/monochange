@@ -3990,7 +3990,7 @@ dependencies = [
 
 [[package]]
 name = "monochange_app"
-version = "0.5.5"
+version = "0.6.0"
 dependencies = [
  "ammonia",
  "any_spawner",
@@ -4060,7 +4060,7 @@ dependencies = [
 
 [[package]]
 name = "monochange_app_api"
-version = "0.5.5"
+version = "0.6.0"
 dependencies = [
  "aes-gcm",
  "axum",
@@ -4104,7 +4104,7 @@ dependencies = [
 
 [[package]]
 name = "monochange_app_automation"
-version = "0.5.5"
+version = "0.6.0"
 dependencies = [
  "async-trait",
  "chrono",
@@ -4120,7 +4120,7 @@ dependencies = [
 
 [[package]]
 name = "monochange_app_db"
-version = "0.5.5"
+version = "0.6.0"
 dependencies = [
  "chrono",
  "hex",
@@ -4141,7 +4141,7 @@ dependencies = [
 
 [[package]]
 name = "monochange_app_feedback"
-version = "0.5.5"
+version = "0.6.0"
 dependencies = [
  "schemars",
  "serde",
@@ -4151,7 +4151,7 @@ dependencies = [
 
 [[package]]
 name = "monochange_backend"
-version = "0.5.5"
+version = "0.6.0"
 dependencies = [
  "axum",
  "monochange_app_api",
@@ -4162,7 +4162,7 @@ dependencies = [
 
 [[package]]
 name = "monochange_core"
-version = "0.24.0"
+version = "0.25.0"
 dependencies = [
  "async-trait",
  "glob",
@@ -4180,7 +4180,7 @@ dependencies = [
 
 [[package]]
 name = "monochange_github"
-version = "0.24.0"
+version = "0.25.0"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -4202,7 +4202,7 @@ dependencies = [
 
 [[package]]
 name = "monochange_hosting"
-version = "0.24.0"
+version = "0.25.0"
 dependencies = [
  "monochange_core",
  "reqwest 0.13.5",
@@ -4287,7 +4287,7 @@ dependencies = [
 
 [[package]]
 name = "monochange_publish"
-version = "0.24.0"
+version = "0.25.0"
 dependencies = [
  "chrono",
  "monochange_core",
@@ -4313,7 +4313,7 @@ dependencies = [
 
 [[package]]
 name = "monochange_shared"
-version = "0.5.5"
+version = "0.6.0"
 dependencies = [
  "base64 0.22.1",
  "rstest",
@@ -5741,9 +5741,9 @@ dependencies = [
 
 [[package]]
 name = "rustls"
-version = "0.23.47"
+version = "0.23.48"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4ac0e747c10d93d873fd4c50b26ef47ad92d1bfb48f6922003bb514070f6e88c"
+checksum = "86c8de8f13bac4bb046743409c751e2343621c0293a805c143ede57c5c95c3f8"
 dependencies = [
  "aws-lc-rs",
  "log",
