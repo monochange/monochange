@@ -479,3 +479,43 @@ async fn a_resolution_outage_answers_503_and_never_calls_downstream() {
 	assert_eq!(response.status(), axum::http::StatusCode::OK);
 	assert!(reached.load(Ordering::SeqCst));
 }
+
+#[tokio::test]
+async fn static_public_assets_skip_database_session_resolution() {
+	let state = state().await;
+	insert_user(&state, 1, 101).await;
+	let cookie_value = format!("{}={}", SESSION_COOKIE_NAME, browser_token(&state, 0));
+
+	// Close the database so any attempt to verify the session cookie against SQLite would fail 503.
+	state.db.close().await;
+
+	let router = axum::Router::new()
+		.route("/pkg/{*path}", axum::routing::get(middleware_echo))
+		.route("/fonts/{*path}", axum::routing::get(middleware_echo))
+		.route("/branding/{*path}", axum::routing::get(middleware_echo))
+		.route("/robots.txt", axum::routing::get(middleware_echo))
+		.layer(axum::middleware::from_fn_with_state(
+			Arc::new(state),
+			crate::sessions::principal_middleware,
+		));
+
+	for path in [
+		"/pkg/site/monochange_app.js",
+		"/fonts/hanken-400.woff2",
+		"/branding/mark.svg",
+		"/robots.txt",
+	] {
+		let request = axum::extract::Request::builder()
+			.method("GET")
+			.uri(path)
+			.header(header::COOKIE, cookie_value.as_str())
+			.body(axum::body::Body::empty())
+			.unwrap();
+		let response = router.clone().oneshot(request).await.unwrap();
+		assert_eq!(response.status(), axum::http::StatusCode::OK, "path {path}");
+		let body = axum::body::to_bytes(response.into_body(), 1024)
+			.await
+			.unwrap();
+		assert_eq!(&body[..], b"anonymous", "path {path}");
+	}
+}

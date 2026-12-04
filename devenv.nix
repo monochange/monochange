@@ -489,9 +489,10 @@ in
     "fix:monochange" = {
       exec = ''
         set -euo pipefail
-        monochange format
-        monochange step validate
-        monochange check --fix
+        cargo build --quiet --package monochange --bin monochange
+        ./target/debug/monochange format
+        ./target/debug/monochange step validate
+        ./target/debug/monochange check --fix
       '';
       description = "Format monochange.toml, then fix configuration and manifest lint issues.";
       binary = "bash";
@@ -602,9 +603,10 @@ in
     "lint:monochange" = {
       exec = ''
         set -euo pipefail
-        monochange format --check
-        monochange step validate
-        monochange check
+        cargo build --quiet --package monochange --bin monochange
+        ./target/debug/monochange format --check
+        ./target/debug/monochange step validate
+        ./target/debug/monochange check
       '';
       description = "Verify monochange.toml formatting and run configuration and manifest lint rules.";
       binary = "bash";

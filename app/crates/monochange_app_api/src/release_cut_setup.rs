@@ -1,11 +1,18 @@
 //! High-velocity release cut detection, agent prompt generation, and one-click
 //! setup pull requests for `monochange.dev`.
 
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::sync::Mutex;
+use std::time::Duration;
+use std::time::Instant;
+
 use chrono::DateTime;
 use monochange_app_db::velocity::VELOCITY_LOOKBACK_SECS;
 use monochange_app_db::velocity::detect_high_velocity_burst;
 use monochange_app_db::velocity::recent_merged_timestamps;
-use monochange_app_db::velocity::record_merged_pull_request;
+use monochange_app_db::velocity::recent_merged_timestamps_batch;
+use monochange_app_db::velocity::record_merged_pull_requests_batch;
 use monochange_shared::ReleaseCutSetupResult;
 use monochange_shared::ReleaseCutSuggestion;
 use serde::Deserialize;
@@ -18,6 +25,41 @@ use toml_edit::value;
 
 use crate::AppState;
 use crate::github_app::GitHubAppError;
+
+/// How long a repository's release-cut detection result (positive or negative)
+/// stays cached before re-checking GitHub. New merged-PR webhooks invalidate
+/// the affected repository immediately.
+const RELEASE_CUT_CACHE_TTL: Duration = Duration::from_secs(5 * 60);
+
+/// Maximum concurrent GitHub API inspections when scanning many repositories
+/// for high-velocity merge bursts on `/dashboard`.
+const MAX_CONCURRENT_VELOCITY_CHECKS: usize = 8;
+
+/// Cached per-repository release-cut detection outcome.
+#[derive(Debug, Clone)]
+pub struct CachedReleaseCutSuggestion {
+	pub suggestion: Option<ReleaseCutSuggestion>,
+	pub expires_at: Instant,
+}
+
+/// Shared per-repository cache for release-cut suggestions stored on [`AppState`].
+pub type ReleaseCutSuggestionCache = Arc<Mutex<HashMap<i64, CachedReleaseCutSuggestion>>>;
+
+/// Input descriptor for batch release-cut velocity detection.
+#[derive(Debug, Clone)]
+pub struct ReleaseCutCandidate {
+	pub github_repo_id: i64,
+	pub github_installation_id: i64,
+	pub full_name: String,
+}
+
+/// Evict any cached release-cut suggestion for `github_repo_id` (called when a
+/// new PR merges or a setup PR is opened).
+pub fn invalidate_release_cut_suggestion_cache(state: &AppState, github_repo_id: i64) {
+	if let Ok(mut cache) = state.release_cut_suggestion_cache.lock() {
+		cache.remove(&github_repo_id);
+	}
+}
 
 /// Relative path to the frozen release cuts guide in the embedded book.
 pub const GUIDE_URL: &str = "/book/guide/16-frozen-release-cuts";
@@ -402,6 +444,11 @@ Reference guide: https://monochange.dev{GUIDE_URL}
 	)
 }
 
+enum CacheLookup {
+	Hit(Option<ReleaseCutSuggestion>),
+	Miss,
+}
+
 /// Evaluate whether `full_name` crossed the high-velocity merge threshold in
 /// the last 24 hours and is not yet using `strategy = "cut"`.
 pub async fn detect_repository_release_cut_suggestion(
@@ -411,16 +458,143 @@ pub async fn detect_repository_release_cut_suggestion(
 	full_name: &str,
 	now_unix: i64,
 ) -> Option<ReleaseCutSuggestion> {
+	if let CacheLookup::Hit(cached) = cached_release_cut_suggestion(state, github_repo_id) {
+		return cached;
+	}
+
 	let since_unix = now_unix.saturating_sub(VELOCITY_LOOKBACK_SECS);
-	let mut timestamps = recent_merged_timestamps(&state.db, github_repo_id, since_unix)
+	let timestamps = recent_merged_timestamps(&state.db, github_repo_id, since_unix)
 		.await
 		.unwrap_or_default();
+
+	detect_repository_release_cut_suggestion_with_timestamps(
+		state,
+		github_repo_id,
+		github_installation_id,
+		full_name,
+		now_unix,
+		timestamps,
+	)
+	.await
+}
+
+/// Evaluate many connected repositories for high-velocity release-cut
+/// suggestions using the in-memory cooldown cache, one batched `SQLite` query
+/// for local merge timestamps, and bounded concurrent GitHub API inspections.
+pub async fn detect_repositories_release_cut_suggestions(
+	state: &AppState,
+	candidates: &[ReleaseCutCandidate],
+	now_unix: i64,
+) -> Vec<ReleaseCutSuggestion> {
+	if candidates.is_empty() {
+		return Vec::new();
+	}
+
+	let mut suggestions = Vec::new();
+	let mut uncached = Vec::new();
+	for candidate in candidates {
+		match cached_release_cut_suggestion(state, candidate.github_repo_id) {
+			CacheLookup::Hit(Some(suggestion)) => suggestions.push(suggestion),
+			CacheLookup::Hit(None) => {}
+			CacheLookup::Miss => uncached.push(candidate.clone()),
+		}
+	}
+
+	if uncached.is_empty() {
+		return suggestions;
+	}
+
+	let since_unix = now_unix.saturating_sub(VELOCITY_LOOKBACK_SECS);
+	let repo_ids: Vec<i64> = uncached
+		.iter()
+		.map(|candidate| candidate.github_repo_id)
+		.collect();
+	let mut timestamps_by_repo = recent_merged_timestamps_batch(&state.db, &repo_ids, since_unix)
+		.await
+		.unwrap_or_default();
+
+	let semaphore = Arc::new(tokio::sync::Semaphore::new(MAX_CONCURRENT_VELOCITY_CHECKS));
+	let mut join_set = tokio::task::JoinSet::new();
+
+	for candidate in uncached {
+		let state = state.clone();
+		let semaphore = Arc::clone(&semaphore);
+		let timestamps = timestamps_by_repo
+			.remove(&candidate.github_repo_id)
+			.unwrap_or_default();
+		join_set.spawn(async move {
+			let Ok(_permit) = semaphore.acquire_owned().await else {
+				return None;
+			};
+			detect_repository_release_cut_suggestion_with_timestamps(
+				&state,
+				candidate.github_repo_id,
+				candidate.github_installation_id,
+				&candidate.full_name,
+				now_unix,
+				timestamps,
+			)
+			.await
+		});
+	}
+
+	while let Some(joined) = join_set.join_next().await {
+		if let Ok(Some(suggestion)) = joined {
+			suggestions.push(suggestion);
+		}
+	}
+
+	suggestions
+}
+
+fn cached_release_cut_suggestion(state: &AppState, github_repo_id: i64) -> CacheLookup {
+	let now_instant = Instant::now();
+	let Ok(guard) = state.release_cut_suggestion_cache.lock() else {
+		return CacheLookup::Miss;
+	};
+	let Some(entry) = guard.get(&github_repo_id) else {
+		return CacheLookup::Miss;
+	};
+	if now_instant < entry.expires_at {
+		CacheLookup::Hit(entry.suggestion.clone())
+	} else {
+		CacheLookup::Miss
+	}
+}
+
+fn store_release_cut_suggestion_cache(
+	state: &AppState,
+	github_repo_id: i64,
+	suggestion: Option<ReleaseCutSuggestion>,
+) {
+	if let Ok(mut guard) = state.release_cut_suggestion_cache.lock() {
+		guard.insert(
+			github_repo_id,
+			CachedReleaseCutSuggestion {
+				suggestion,
+				expires_at: Instant::now() + RELEASE_CUT_CACHE_TTL,
+			},
+		);
+	}
+}
+
+async fn detect_repository_release_cut_suggestion_with_timestamps(
+	state: &AppState,
+	github_repo_id: i64,
+	github_installation_id: i64,
+	full_name: &str,
+	now_unix: i64,
+	mut timestamps: Vec<i64>,
+) -> Option<ReleaseCutSuggestion> {
+	let since_unix = now_unix.saturating_sub(VELOCITY_LOOKBACK_SECS);
 	let mut burst = detect_high_velocity_burst(&timestamps, now_unix);
 	let mut default_branch = "main".to_owned();
+	let mut default_branch_fetched = false;
 	let mut cached_token: Option<String> = None;
 
 	// If local webhook rows don't show a burst yet and GitHub App credentials are
-	// available, inspect recent merged PRs from GitHub and persist them locally.
+	// available, inspect recent merged PRs from GitHub and persist them locally
+	// in a single SQLite transaction.
 	if burst.is_none()
 		&& let Some(app) = state.github_app.as_ref()
 		&& let Ok(token) = app
@@ -431,6 +605,7 @@ pub async fn detect_repository_release_cut_suggestion(
 			fetch_default_branch(&state.http, &state.github_api_origin, &token, full_name).await
 		{
 			default_branch = branch;
+			default_branch_fetched = true;
 		}
 		if let Ok(github_merges) = recent_merged_prs_from_github(
 			&state.http,
@@ -440,25 +615,25 @@ pub async fn detect_repository_release_cut_suggestion(
 			&default_branch,
 			since_unix,
 		)
-		.await
+		.await && !github_merges.is_empty()
 		{
-			for (pr_number, merged_at_unix) in github_merges {
-				let _ = record_merged_pull_request(
-					&state.db,
-					github_repo_id,
-					pr_number,
-					&default_branch,
-					merged_at_unix,
-				)
-				.await;
-				timestamps.push(merged_at_unix);
-			}
+			let _ = record_merged_pull_requests_batch(
+				&state.db,
+				github_repo_id,
+				&default_branch,
+				&github_merges,
+			)
+			.await;
+			timestamps.extend(github_merges.into_iter().map(|(_, merged_at)| merged_at));
 			burst = detect_high_velocity_burst(&timestamps, now_unix);
 		}
 		cached_token = Some(token);
 	}
 
-	let burst = burst?;
+	let Some(burst) = burst else {
+		store_release_cut_suggestion_cache(state, github_repo_id, None);
+		return None;
+	};
 
 	// Skip repositories that already adopted `strategy = "cut"` in `monochange.toml`.
 	if let Some(app) = state.github_app.as_ref() {
@@ -471,7 +646,7 @@ pub async fn detect_repository_release_cut_suggestion(
 			}
 		};
 		if let Some(token) = token {
-			if default_branch == "main"
+			if !default_branch_fetched
 				&& let Ok(branch) =
 					fetch_default_branch(&state.http, &state.github_api_origin, &token, full_name)
 						.await
@@ -488,6 +663,7 @@ pub async fn detect_repository_release_cut_suggestion(
 			)
 			.await && already_uses_release_cuts(&config)
 			{
+				store_release_cut_suggestion_cache(state, github_repo_id, None);
 				return None;
 			}
 		}
@@ -496,14 +672,16 @@ pub async fn detect_repository_release_cut_suggestion(
 	let burst_summary = burst.format_summary();
 	let agent_prompt = build_release_cut_agent_prompt(full_name, &burst_summary, &default_branch);
 
-	Some(ReleaseCutSuggestion {
+	let suggestion = ReleaseCutSuggestion {
 		repository: full_name.to_owned(),
 		peak_prs_in_hour: burst.peak_prs_in_hour,
 		merged_prs_24h: burst.merged_prs_24h,
 		burst_summary,
 		guide_url: GUIDE_URL.to_owned(),
 		agent_prompt,
-	})
+	};
+	store_release_cut_suggestion_cache(state, github_repo_id, Some(suggestion.clone()));
+	Some(suggestion)
 }
 
 /// Open (or update) a pull request enabling `strategy = "cut"` on `full_name`.

@@ -6,6 +6,10 @@ inputs:
     description: Cargo workspace directories to cache. Defaults to the repository root.
     required: false
     default: "."
+  shared-key:
+    description: Shared cache key prefix so compatible jobs reuse compiled dependencies.
+    required: false
+    default: "monochange-rust"
 
 runs:
   using: composite
@@ -17,3 +21,4 @@ runs:
       uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       with:
         workspaces: ${{ inputs.workspaces }}
+        shared-key: ${{ inputs.shared-key }}

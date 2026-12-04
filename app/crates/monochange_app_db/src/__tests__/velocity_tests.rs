@@ -78,3 +78,52 @@ async fn record_merged_pull_request_deduplicates_queries_and_prunes_old_rows() {
 	let all_for_42 = recent_merged_timestamps(&pool, 42, 0).await.unwrap();
 	assert_eq!(all_for_42, vec![now - 300, now - 100]);
 }
+
+#[tokio::test]
+async fn batch_velocity_insert_and_query_handle_empty_multi_repo_dedup_and_pruning() {
+	let pool = crate::create_pool("sqlite::memory:").await.unwrap();
+	crate::run_migrations(&pool).await.unwrap();
+
+	let now = 1_700_300_000_i64;
+	// Empty inputs are clean no-ops.
+	record_merged_pull_requests_batch(&pool, 100, "main", &[])
+		.await
+		.unwrap();
+	assert!(
+		recent_merged_timestamps_batch(&pool, &[], now - VELOCITY_LOOKBACK_SECS)
+			.await
+			.unwrap()
+			.is_empty()
+	);
+
+	// Insert old + recent + duplicate PRs in one transaction.
+	record_merged_pull_requests_batch(
+		&pool,
+		100,
+		"main",
+		&[
+			(1, now - 60 * 3600),
+			(2, now - 400),
+			(2, now - 350),
+			(3, now - 100),
+		],
+	)
+	.await
+	.unwrap();
+	record_merged_pull_requests_batch(&pool, 200, "main", &[(10, now - 200), (11, now - 50)])
+		.await
+		.unwrap();
+
+	let batched =
+		recent_merged_timestamps_batch(&pool, &[100, 200, 300], now - VELOCITY_LOOKBACK_SECS)
+			.await
+			.unwrap();
+	assert_eq!(batched.get(&100), Some(&vec![now - 400, now - 100]));
+	assert_eq!(batched.get(&200), Some(&vec![now - 200, now - 50]));
+	assert_eq!(batched.get(&300), None);
+	// Stale row for repo 100 was pruned inside the batch transaction.
+	assert_eq!(
+		recent_merged_timestamps(&pool, 100, 0).await.unwrap(),
+		vec![now - 400, now - 100]
+	);
+}

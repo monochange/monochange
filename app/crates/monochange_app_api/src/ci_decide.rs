@@ -40,7 +40,6 @@ use crate::AppState;
 use crate::model_proxy::JobDecision;
 use crate::model_proxy::ModelProxyError;
 use crate::model_proxy::ProxyMessage;
-use crate::model_proxy::request_ci_decisions;
 use crate::oidc::CI_DECIDE_AUDIENCE;
 use crate::token_vault::VaultPurpose;
 
@@ -441,7 +440,7 @@ pub async fn decide(
 			)
 		})?;
 
-	let decisions = request_ci_decisions(
+	let decisions = crate::model_proxy::request_ci_decisions_with_client(
 		provider,
 		key_record.base_url.as_deref(),
 		&key_record.model,
@@ -449,6 +448,7 @@ pub async fn decide(
 		&request.jobs,
 		&request.messages,
 		&state.model_proxy_overrides,
+		state.preset_model_http.as_ref(),
 	)
 	.await
 	.map_err(|error| {

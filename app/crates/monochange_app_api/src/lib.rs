@@ -234,6 +234,12 @@ pub struct AppState {
 	/// Cached allowed web origins per project id for embedded feedback CORS,
 	/// invalidated whenever a project's feedback document is saved.
 	pub feedback_origin_cache: Arc<std::sync::RwLock<std::collections::HashMap<i32, Vec<String>>>>,
+	/// Shared non-redirecting HTTP client reused across fixed preset AI
+	/// providers (`openrouter`, `opencode-go`, `ollama`).
+	pub preset_model_http: Option<reqwest::Client>,
+	/// Short-lived per-repository cache for high-velocity release-cut detection
+	/// results (positive and negative), invalidated on new merged-PR webhooks.
+	pub release_cut_suggestion_cache: release_cut_setup::ReleaseCutSuggestionCache,
 }
 
 /// Parse a comma- or whitespace-separated allowlist, falling back to `default`
@@ -341,6 +347,8 @@ impl AppState {
 			feedback_origin_cache: Arc::new(std::sync::RwLock::new(
 				std::collections::HashMap::new(),
 			)),
+			preset_model_http: model_proxy::build_preset_provider_client().ok(),
+			release_cut_suggestion_cache: release_cut_setup::ReleaseCutSuggestionCache::default(),
 		})
 	}
 }
