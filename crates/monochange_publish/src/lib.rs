@@ -36,7 +36,6 @@ use monochange_core::WorkspaceConfiguration;
 use monochange_core::default_publish_order_dependency_fields;
 pub use reqwest::Client;
 use reqwest::StatusCode;
-use rustls::crypto::ring::default_provider as ring_provider;
 use serde::Deserialize;
 use serde::Serialize;
 use serde_json::Value as JsonValue;
@@ -5087,7 +5086,11 @@ impl RegistryEndpoints {
 }
 
 pub fn registry_client() -> MonochangeResult<Client> {
-	let _ = ring_provider().install_default();
+	// rustls 0.23.48 deprecated `ring::default_provider` because `ring`
+	// lacks post-quantum key exchange; monochange intentionally stays on
+	// `ring` for musl/Windows ARM64 cross-compilation and license policy.
+	#[allow(deprecated)]
+	let _ = rustls::crypto::ring::default_provider().install_default();
 
 	Client::builder()
 		.user_agent(format!("monochange/{}", env!("CARGO_PKG_VERSION")))

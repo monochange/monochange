@@ -78,6 +78,10 @@ pub fn get_cargo_bin(name: &str) -> std::path::PathBuf {
 pub fn install_rustls_ring_provider() {
 	static INIT: std::sync::OnceLock<()> = std::sync::OnceLock::new();
 	INIT.get_or_init(|| {
+		// rustls 0.23.48 deprecated `ring::default_provider` because `ring`
+		// lacks post-quantum key exchange; monochange intentionally stays on
+		// `ring` for musl/Windows ARM64 cross-compilation and license policy.
+		#[allow(deprecated)]
 		let _ = rustls::crypto::ring::default_provider().install_default();
 	});
 }
