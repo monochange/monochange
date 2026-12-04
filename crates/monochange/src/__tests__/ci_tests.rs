@@ -107,7 +107,15 @@ fn ci_auth_init_verify_token_and_rejects_cross_repo_or_tampered_tokens() {
 	);
 
 	// Tampered signature rejection on repo A
-	let tampered_token = format!("{}00", &init_report.token[..init_report.token.len() - 2]);
+	let tampered_suffix = if init_report.token.ends_with("00") {
+		"ff"
+	} else {
+		"00"
+	};
+	let tampered_token = format!(
+		"{}{tampered_suffix}",
+		&init_report.token[..init_report.token.len() - 2]
+	);
 	let tampered_err = run_mc(
 		repo_a.path(),
 		&["ci", "auth", "verify", "--token", &tampered_token],
