@@ -20,7 +20,7 @@ Add `[cli.*]` tables only when you want repository-specific named workflows that
 
 ### Commit `.monochange/`, gitignore only `.monochange/local/`
 
-monochange writes committed state under `.monochange/`. The most important file is the release record at `.monochange/releases/<id>/release.json`, which `CommitRelease` writes and later `publish-readiness`, `tag-release`, and provider release automation read from git history. Prerelease state in `.monochange/prerelease-state.json` is committed too.
+monochange writes committed state under `.monochange/`. The most important file is the release record at `.monochange/releases/<id>/release.json`, which `CommitRelease` writes and later `publish-readiness`, `tag-release`, and provider release automation read from git history. Prerelease state in `.monochange/prerelease-state.json` and optional branch-level configuration overrides in `.monochange/overrides.toml` are committed too.
 
 Only the `.monochange/local/` directory holds local artifacts. Never add `.monochange/` as a whole to `.gitignore`: ignoring it hides new release records from git and makes releases unpublishable. monochange keeps local state out of `git status` by adding `.monochange/local/` to `.git/info/exclude` automatically when it writes a local artifact, so local runs should either use the default `.monochange/local/` paths or write artifacts to a temporary directory.
 

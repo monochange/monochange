@@ -443,6 +443,10 @@ warn_on_group_mismatch = true
 #   version_format          - "namespaced" (default: "pkg/v1.0.0") or
 #                             "primary" (just "v1.0.0"); only one package/group
 #                             may use "primary"
+#   prerelease              - optional per-package prerelease override: `true`,
+#                             `false`, a channel string (e.g. "rc"), or a
+#                             [package.<id>.prerelease] table; may also be set
+#                             per-branch in `.monochange/overrides.toml`
 
 {% for pkg in packages %}
 [package.{{ pkg.toml_key }}]
@@ -451,6 +455,14 @@ type = "{{ pkg.type }}"
 {% if pkg.changelog %}
 changelog = "{{ pkg.changelog }}"
 {% endif %}
+# prerelease = "rc"
+# [package.{{ pkg.toml_key }}.prerelease]
+# enabled = true
+# channel = "rc"
+# numbering = "increment"
+# start_number = 1
+# base = "planned"
+# publish_packages = false
 # [package.{{ pkg.toml_key }}.publish]
 # enabled = true
 # mode = "builtin"
@@ -498,6 +510,9 @@ changelog = "{{ pkg.changelog }}"
 #   tag                     - create a git tag for the group release (default: false)
 #   release                 - create a provider release for the group (default: false)
 #   version_format          - "namespaced" (default) or "primary"
+#   prerelease              - optional per-group prerelease override (`true`,
+#                             `false`, channel string, or [group.<id>.prerelease]
+#                             table; may also live in `.monochange/overrides.toml`)
 #
 # Rules:
 #   - group members must be declared under [package.*]

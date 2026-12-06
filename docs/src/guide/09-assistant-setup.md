@@ -130,7 +130,7 @@ Keep instructions like these close to your project guidance:
 - Use `monochange_lint_catalog` and `monochange_lint_explain` when you need lint metadata without shelling out.
 - Prefer `monochange run change` plus `.changeset/*.md` files over ad hoc release notes.
 - Use `monochange step prepare-release --dry-run --format json` before mutating release state.
-- Gitignore only `.monochange/local/`. Never ignore the whole `.monochange/` directory: release records and prerelease state are committed release state that publish, tag, and readiness steps read from git history, so ignoring them makes releases unpublishable.
+- Gitignore only `.monochange/local/`. Never ignore the whole `.monochange/` directory: release records, prerelease state, and optional branch-level `.monochange/overrides.toml` overlays are committed release state that validation, publish, tag, and readiness steps read from git, so ignoring them breaks releases.
 
 <!-- {/assistantRepoGuidance} -->
 
