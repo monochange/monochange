@@ -216,6 +216,14 @@ pub(crate) async fn build_release_targets(
 					defaults_changelog_title,
 					default_changelog_version_title_for_format(&group.version_format),
 				);
+				let active_members = group
+					.packages
+					.iter()
+					.filter(|member_id| {
+						!configuration.is_package_prerelease_detached(member_id, &group.id)
+					})
+					.cloned()
+					.collect::<Vec<_>>();
 				ReleaseTarget {
 					id: group.id.clone(),
 					kind: ReleaseOwnerKind::Group,
@@ -224,7 +232,7 @@ pub(crate) async fn build_release_targets(
 					release: group.release,
 					version_format: group.version_format.clone(),
 					tag_name: tag,
-					members: group.packages.clone(),
+					members: active_members,
 					rendered_title: ctx.render(rt),
 					rendered_changelog_title: ctx.render(ct),
 					floating_tags: group.floating_tags.clone(),
@@ -263,15 +271,42 @@ pub(crate) async fn build_release_targets(
 			members,
 			floating_tags_for_release_target,
 		) = if let Some(group) = group_by_package_id.get(config_id.as_str()).copied() {
-			(
-				&group.id,
-				ReleaseOwnerKind::Group,
-				group.tag,
-				group.release,
-				group.version_format.clone(),
-				group.packages.clone(),
-				group.floating_tags.clone(),
-			)
+			if configuration.is_package_prerelease_detached(&config_id, &group.id) {
+				let detached_format = if package_definition.version_format == VersionFormat::Primary
+					&& group.version_format == VersionFormat::Primary
+				{
+					VersionFormat::Namespaced
+				} else {
+					package_definition.version_format.clone()
+				};
+				(
+					&package_definition.id,
+					ReleaseOwnerKind::Package,
+					package_definition.tag || group.tag,
+					package_definition.release || group.release,
+					detached_format,
+					vec![package_definition.id.clone()],
+					package_definition.floating_tags.clone(),
+				)
+			} else {
+				let active_members = group
+					.packages
+					.iter()
+					.filter(|member_id| {
+						!configuration.is_package_prerelease_detached(member_id, &group.id)
+					})
+					.cloned()
+					.collect::<Vec<_>>();
+				(
+					&group.id,
+					ReleaseOwnerKind::Group,
+					group.tag,
+					group.release,
+					group.version_format.clone(),
+					active_members,
+					group.floating_tags.clone(),
+				)
+			}
 		} else {
 			(
 				&package_definition.id,

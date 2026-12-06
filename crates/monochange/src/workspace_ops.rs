@@ -125,6 +125,11 @@ struct PrereleaseState {
 	/// while `keep_changesets` leaves the file in the working tree.
 	#[serde(default)]
 	release_note_changesets: BTreeSet<String>,
+	/// Workspace-relative changeset paths whose stable package targets have
+	/// already been released while a sibling prerelease target kept the file on
+	/// disk.
+	#[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+	settled_changeset_targets: BTreeMap<String, BTreeSet<String>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -135,6 +140,27 @@ struct PrereleaseStateEntry {
 	planned_stable: Version,
 	#[serde(rename = "latest_prerelease_version")]
 	latest_prerelease: Version,
+	/// Per-entry channel when selective prerelease mode or a custom channel is used.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	channel: Option<String>,
+	/// Workspace-relative changeset paths already covered by this entry's
+	/// active prerelease series.
+	#[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+	release_note_changesets: BTreeSet<String>,
+}
+
+impl PrereleaseStateEntry {
+	fn effective_channel<'a>(&'a self, state: &'a PrereleaseState) -> &'a str {
+		self.channel.as_deref().unwrap_or(state.channel.as_str())
+	}
+
+	fn is_changeset_covered(&self, state: &PrereleaseState, rel_path: &str) -> bool {
+		if self.channel.is_some() {
+			self.release_note_changesets.contains(rel_path)
+		} else {
+			state.release_note_changesets.contains(rel_path)
+		}
+	}
 }
 
 #[derive(Debug, Clone)]
@@ -144,6 +170,13 @@ struct PrereleasePreparedState {
 
 fn prerelease_state_path(root: &Path) -> PathBuf {
 	root.join(PRERELEASE_STATE_PATH)
+}
+
+fn package_config_id(package: &PackageRecord) -> &str {
+	package
+		.metadata
+		.get("config_id")
+		.map_or(package.name.as_str(), String::as_str)
 }
 
 fn load_prerelease_state(root: &Path) -> MonochangeResult<Option<PrereleaseState>> {
@@ -202,27 +235,101 @@ fn original_group_version(
 		})
 }
 
-fn discovery_with_prerelease_baselines(
+/// Build the planning view of `discovery` accounting for per-package and per-group
+/// prerelease baselines, group detachment, and dependency isolation.
+///
+/// Returns `(planning_discovery, suppressed_stable_on_prerelease_edges)` where each
+/// suppressed edge records `(stable_dependent_config_id, prerelease_dependency_record_id,
+/// prerelease_dependency_config_id)` so a warning can be emitted if the prerelease
+/// dependency actually releases.
+fn prepare_discovery_for_prerelease_planning(
 	discovery: &DiscoveryReport,
+	configuration: &monochange_core::WorkspaceConfiguration,
 	state: Option<&PrereleaseState>,
-	configuration: &PrereleaseConfiguration,
-) -> DiscoveryReport {
+) -> (DiscoveryReport, Vec<(String, String, String)>) {
 	let mut adjusted = discovery.clone();
+	let mut detached_record_ids = BTreeSet::new();
+	let mut active_prerelease_record_ids = BTreeSet::new();
+	let mut config_id_by_record_id = BTreeMap::new();
 
 	for package in &mut adjusted.packages {
-		let baseline = match configuration.base {
-			PrereleaseBase::Fixed => configuration.base_version.clone(),
-			PrereleaseBase::Planned | PrereleaseBase::CurrentStable => {
-				original_package_version(state, package)
-			}
-		};
+		let config_id = package_config_id(package).to_string();
+		config_id_by_record_id.insert(package.id.clone(), config_id.clone());
+		let pkg_cfg = configuration.effective_package_prerelease(&config_id);
 
-		if let Some(version) = baseline {
-			package.current_version = Some(version);
+		if pkg_cfg.enabled {
+			active_prerelease_record_ids.insert(package.id.clone());
+			let baseline = match pkg_cfg.base {
+				PrereleaseBase::Fixed => pkg_cfg.base_version.clone(),
+				PrereleaseBase::Planned | PrereleaseBase::CurrentStable => {
+					original_package_version(state, package)
+				}
+			};
+			if let Some(version) = baseline {
+				package.current_version = Some(version);
+			}
+		} else if let Some(entry) = state.and_then(|s| s.packages.get(&package.id)) {
+			// Package is graduating from prerelease back to stable: restore its
+			// pre-prerelease stable version as the planning baseline.
+			package.current_version = Some(entry.original_stable.clone());
+		}
+
+		if let Some(group_id) = package.version_group_id.clone()
+			&& configuration.is_package_prerelease_detached(&config_id, &group_id)
+		{
+			detached_record_ids.insert(package.id.clone());
+			package.version_group_id = None;
 		}
 	}
 
-	adjusted
+	if !detached_record_ids.is_empty() {
+		let versions_by_id = adjusted
+			.packages
+			.iter()
+			.map(|package| (package.id.as_str(), package.current_version.clone()))
+			.collect::<BTreeMap<_, _>>();
+		adjusted.version_groups.retain_mut(|group| {
+			group
+				.members
+				.retain(|member| !detached_record_ids.contains(member));
+			if group.members.is_empty() {
+				return false;
+			}
+			let distinct_versions = group
+				.members
+				.iter()
+				.filter_map(|member| versions_by_id.get(member.as_str()).and_then(Option::as_ref))
+				.map(ToString::to_string)
+				.collect::<BTreeSet<_>>();
+			group.mismatch_detected = distinct_versions.len() > 1;
+			true
+		});
+	}
+
+	// Never propagate prerelease bumps into stable dependents: a stable package
+	// cannot release against an unpublished/prerelease dependency version.
+	let mut suppressed_edges = Vec::new();
+	if !active_prerelease_record_ids.is_empty() {
+		adjusted.dependencies.retain(|edge| {
+			let to_is_prerelease = active_prerelease_record_ids.contains(&edge.to_package_id);
+			let from_is_prerelease = active_prerelease_record_ids.contains(&edge.from_package_id);
+			if to_is_prerelease && !from_is_prerelease {
+				let from_config = config_id_by_record_id
+					.get(&edge.from_package_id)
+					.cloned()
+					.unwrap_or_else(|| edge.from_package_id.clone());
+				let to_config = config_id_by_record_id
+					.get(&edge.to_package_id)
+					.cloned()
+					.unwrap_or_else(|| edge.to_package_id.clone());
+				suppressed_edges.push((from_config, edge.to_package_id.clone(), to_config));
+				return false;
+			}
+			true
+		});
+	}
+
+	(adjusted, suppressed_edges)
 }
 
 fn prerelease_identifier(
@@ -249,7 +356,7 @@ fn prerelease_identifier(
 
 					counter.parse::<u64>().ok()
 				})
-				.map_or(0, |value| value + 1);
+				.map_or(config.start_number, |value| value + 1);
 			format!("{channel}.{next}")
 		}
 		PrereleaseNumbering::Date => format!("{channel}.{}", Utc::now().format("%Y%m%d")),
@@ -272,27 +379,14 @@ fn append_prerelease(
 	Ok(version)
 }
 
-/// Keep only the change signals that the previous prerelease has not reported.
-///
-/// Prerelease mode preserves changesets by default, so every run rediscovers the
-/// same files. Release notes for a prerelease describe what changed since the
-/// previous prerelease, which means previously reported changesets are dropped
-/// and edits to an already reported changeset are ignored on purpose.
-fn prerelease_release_note_signals(
+/// Filter out change signals whose package target was already released stably
+/// from a shared changeset file that was kept on disk for a sibling prerelease.
+fn filter_settled_change_signals(
 	root: &Path,
 	signals: Vec<ChangeSignal>,
 	previous: Option<&PrereleaseState>,
-	config: &PrereleaseConfiguration,
 ) -> Vec<ChangeSignal> {
-	if !config.release_notes {
-		return Vec::new();
-	}
-
-	let Some(state) = previous.filter(|state| {
-		// A channel switch starts a new series, so the first release of the new
-		// channel reports every pending change again.
-		state.channel.eq_ignore_ascii_case(&config.channel)
-	}) else {
+	let Some(state) = previous.filter(|state| !state.settled_changeset_targets.is_empty()) else {
 		return signals;
 	};
 	signals
@@ -301,9 +395,296 @@ fn prerelease_release_note_signals(
 			let path = root_relative(root, &signal.source_path)
 				.display()
 				.to_string();
-			!state.release_note_changesets.contains(&path)
+			!state
+				.settled_changeset_targets
+				.get(&path)
+				.is_some_and(|settled| settled.contains(&signal.package_id))
 		})
 		.collect()
+}
+
+/// Keep only the change signals that should appear in release notes.
+///
+/// Stable packages always retain all of their signals. Prerelease packages
+/// preserve changesets by default, so their notes report only what is new since
+/// the previous prerelease on the same channel; switching channels restarts the
+/// series and reports all pending changes again.
+fn release_note_signals_for_workspace(
+	root: &Path,
+	signals: Vec<ChangeSignal>,
+	discovery: &DiscoveryReport,
+	configuration: &monochange_core::WorkspaceConfiguration,
+	previous: Option<&PrereleaseState>,
+) -> Vec<ChangeSignal> {
+	let package_by_id = discovery
+		.packages
+		.iter()
+		.map(|package| (package.id.as_str(), package))
+		.collect::<BTreeMap<_, _>>();
+
+	signals
+		.into_iter()
+		.filter(|signal| {
+			let Some(package) = package_by_id.get(signal.package_id.as_str()).copied() else {
+				return true;
+			};
+			let config_id = package_config_id(package);
+			let cfg = configuration.effective_package_prerelease(config_id);
+			if !cfg.enabled {
+				return true;
+			}
+			if !cfg.release_notes && !cfg.changelog {
+				return false;
+			}
+			let Some(state) = previous else {
+				return true;
+			};
+			let rel_path = root_relative(root, &signal.source_path)
+				.display()
+				.to_string();
+			if let Some(entry) = state.packages.get(&signal.package_id) {
+				if !entry
+					.effective_channel(state)
+					.eq_ignore_ascii_case(&cfg.channel)
+				{
+					return true;
+				}
+				return !entry.is_changeset_covered(state, &rel_path);
+			}
+			if let Some(group_id) = package.version_group_id.as_deref()
+				&& let Some(entry) = state.groups.get(group_id)
+			{
+				if !entry
+					.effective_channel(state)
+					.eq_ignore_ascii_case(&cfg.channel)
+				{
+					return true;
+				}
+				return !entry.is_changeset_covered(state, &rel_path);
+			}
+			true
+		})
+		.collect()
+}
+
+/// In selective (per-package / per-group) prerelease mode, skip prerelease
+/// targets whose pending changesets have already been covered on the same
+/// channel and planned stable version, with no newly releasing upstream
+/// dependency. This prevents unrelated stable releases or empty CI pushes from
+/// repeatedly cutting empty prereleases.
+fn prune_unchanged_selective_prereleases(
+	root: &Path,
+	plan: &mut ReleasePlan,
+	planning_discovery: &DiscoveryReport,
+	configuration: &monochange_core::WorkspaceConfiguration,
+	signals: &[ChangeSignal],
+	previous: Option<&PrereleaseState>,
+) {
+	if configuration.prerelease.enabled {
+		return;
+	}
+	let Some(state) = previous else {
+		return;
+	};
+
+	let package_by_id = planning_discovery
+		.packages
+		.iter()
+		.map(|package| (package.id.as_str(), package))
+		.collect::<BTreeMap<_, _>>();
+
+	// Map each package_id to the workspace-relative changeset paths directly signaling it.
+	let mut direct_paths_by_package = BTreeMap::<String, BTreeSet<String>>::new();
+	for signal in signals {
+		let rel_path = root_relative(root, &signal.source_path)
+			.display()
+			.to_string();
+		direct_paths_by_package
+			.entry(signal.package_id.clone())
+			.or_default()
+			.insert(rel_path);
+	}
+
+	// Collect packages that definitely have a fresh trigger in this run (any releasing
+	// stable package, or any prerelease package with uncovered signals, channel change,
+	// planned-stable change, or no previous state entry).
+	let mut fresh_packages = BTreeSet::<String>::new();
+	for decision in &plan.decisions {
+		if !decision.recommended_bump.is_release() {
+			continue;
+		}
+		let Some(package) = package_by_id.get(decision.package_id.as_str()).copied() else {
+			continue;
+		};
+		let config_id = package_config_id(package);
+		let cfg = configuration.effective_package_prerelease(config_id);
+		if !cfg.enabled {
+			fresh_packages.insert(decision.package_id.clone());
+			continue;
+		}
+		let Some(planned) = decision.planned_version.as_ref() else {
+			continue;
+		};
+		let base = resolve_package_prerelease_base(
+			planned,
+			&cfg,
+			state.packages.get(&decision.package_id),
+			package,
+		);
+		let entry = if let Some(group_id) = decision.group_id.as_deref() {
+			state.groups.get(group_id)
+		} else {
+			state.packages.get(&decision.package_id)
+		};
+		let Some(prev) = entry else {
+			fresh_packages.insert(decision.package_id.clone());
+			continue;
+		};
+		let channel_changed = !prev
+			.effective_channel(state)
+			.eq_ignore_ascii_case(&cfg.channel);
+		let stable_changed = prev.planned_stable != stable_version(&base);
+		let has_uncovered_direct_signal = direct_paths_by_package
+			.get(&decision.package_id)
+			.is_some_and(|paths| {
+				paths
+					.iter()
+					.any(|path| !prev.is_changeset_covered(state, path))
+			});
+		if channel_changed || stable_changed || has_uncovered_direct_signal {
+			fresh_packages.insert(decision.package_id.clone());
+		}
+	}
+
+	// Any prerelease package whose upstream_sources includes a fresh package also
+	// has a new trigger (e.g. a stable dependency just released and propagated to it).
+	let mut active_packages = fresh_packages;
+	let mut changed = true;
+	while changed {
+		changed = false;
+		for decision in &plan.decisions {
+			if !decision.recommended_bump.is_release()
+				|| active_packages.contains(&decision.package_id)
+			{
+				continue;
+			}
+			if decision
+				.upstream_sources
+				.iter()
+				.any(|source| active_packages.contains(source))
+			{
+				active_packages.insert(decision.package_id.clone());
+				changed = true;
+			}
+		}
+	}
+
+	// Keep any prerelease group that has at least one active member or whose own
+	// group-level channel/base changed.
+	let mut dropped_groups = BTreeSet::new();
+	plan.groups.retain(|group| {
+		let group_cfg = configuration.effective_group_prerelease(&group.group_id);
+		if !group_cfg.enabled {
+			return true;
+		}
+		let has_active_member = group
+			.members
+			.iter()
+			.any(|member| active_packages.contains(member));
+		if has_active_member {
+			return true;
+		}
+		let Some(planned) = group.planned_version.as_ref() else {
+			return false;
+		};
+		let base = resolve_group_prerelease_base(
+			planned,
+			&group_cfg,
+			Some(state),
+			&group.group_id,
+			&planning_discovery.packages,
+		);
+		let unchanged = state.groups.get(&group.group_id).is_some_and(|prev| {
+			prev.effective_channel(state)
+				.eq_ignore_ascii_case(&group_cfg.channel)
+				&& prev.planned_stable == stable_version(&base)
+		});
+		if unchanged {
+			dropped_groups.insert(group.group_id.clone());
+			false
+		} else {
+			true
+		}
+	});
+
+	for decision in &mut plan.decisions {
+		if !decision.recommended_bump.is_release() {
+			continue;
+		}
+		let Some(package) = package_by_id.get(decision.package_id.as_str()).copied() else {
+			continue;
+		};
+		let config_id = package_config_id(package);
+		let cfg = configuration.effective_package_prerelease(config_id);
+		if !cfg.enabled {
+			continue;
+		}
+		let keep = if let Some(group_id) = decision.group_id.as_deref() {
+			!dropped_groups.contains(group_id)
+		} else {
+			active_packages.contains(&decision.package_id)
+		};
+		if !keep {
+			decision.recommended_bump = BumpSeverity::None;
+			decision.planned_version = None;
+			decision.trigger_type = "none".to_string();
+			decision.reasons.clear();
+		}
+	}
+}
+
+fn resolve_group_prerelease_base(
+	planned: &Version,
+	config: &PrereleaseConfiguration,
+	state: Option<&PrereleaseState>,
+	group_id: &str,
+	packages: &[PackageRecord],
+) -> Version {
+	match config.base {
+		PrereleaseBase::Planned => planned.clone(),
+		PrereleaseBase::CurrentStable => {
+			original_group_version(state, group_id, packages).unwrap_or_else(|| planned.clone())
+		}
+		PrereleaseBase::Fixed => {
+			config
+				.base_version
+				.clone()
+				.unwrap_or_else(|| planned.clone())
+		}
+	}
+}
+
+fn resolve_package_prerelease_base(
+	planned: &Version,
+	config: &PrereleaseConfiguration,
+	state_entry: Option<&PrereleaseStateEntry>,
+	package: &PackageRecord,
+) -> Version {
+	match config.base {
+		PrereleaseBase::Planned => planned.clone(),
+		PrereleaseBase::CurrentStable => {
+			state_entry
+				.map(|entry| entry.original_stable.clone())
+				.or_else(|| package.current_version.as_ref().map(stable_version))
+				.unwrap_or_else(|| planned.clone())
+		}
+		PrereleaseBase::Fixed => {
+			config
+				.base_version
+				.clone()
+				.unwrap_or_else(|| planned.clone())
+		}
+	}
 }
 
 fn apply_prerelease_versions_to_plan(
@@ -324,14 +705,13 @@ fn apply_prerelease_versions_to_plan(
 			continue;
 		};
 
-		let base = match config.base {
-			PrereleaseBase::Planned => planned,
-			PrereleaseBase::CurrentStable => {
-				original_group_version(state, &group.group_id, &discovery.packages)
-					.unwrap_or(planned)
-			}
-			PrereleaseBase::Fixed => config.base_version.clone().unwrap_or(planned),
-		};
+		let base = resolve_group_prerelease_base(
+			&planned,
+			config,
+			state,
+			&group.group_id,
+			&discovery.packages,
+		);
 
 		let latest = state
 			.and_then(|state| state.groups.get(&group.group_id))
@@ -354,15 +734,22 @@ fn apply_prerelease_versions_to_plan(
 		}
 		let package = package_by_id.get(decision.package_id.as_str()).copied();
 
-		let base = match config.base {
-			PrereleaseBase::Planned => planned,
-			PrereleaseBase::CurrentStable => {
-				package
-					.and_then(|package| original_package_version(state, package))
-					.unwrap_or(planned)
-			}
-			PrereleaseBase::Fixed => config.base_version.clone().unwrap_or(planned),
-		};
+		let base = package.map_or_else(
+			|| {
+				match config.base {
+					PrereleaseBase::Fixed => config.base_version.clone().unwrap_or(planned.clone()),
+					PrereleaseBase::Planned | PrereleaseBase::CurrentStable => planned.clone(),
+				}
+			},
+			|pkg| {
+				resolve_package_prerelease_base(
+					&planned,
+					config,
+					state.and_then(|s| s.packages.get(&decision.package_id)),
+					pkg,
+				)
+			},
+		);
 
 		let latest = state
 			.and_then(|state| state.packages.get(&decision.package_id))
@@ -371,6 +758,156 @@ fn apply_prerelease_versions_to_plan(
 	}
 
 	Ok(())
+}
+
+/// Apply effective per-package and per-group prerelease versions to `plan`.
+///
+/// Stable packages and groups keep their planned stable versions untouched.
+/// Prerelease packages and groups receive prerelease suffixes according to their
+/// effective `PrereleaseConfiguration`. When no state entry exists yet, an existing
+/// prerelease version in the raw manifest (`raw_discovery`) is used as `latest` so
+/// a brand-new package starting at e.g. `0.1.0-alpha.0` advances cleanly to `0.1.0-alpha.1`.
+fn apply_workspace_prerelease_versions_to_plan(
+	plan: &mut ReleasePlan,
+	planning_discovery: &DiscoveryReport,
+	raw_discovery: &DiscoveryReport,
+	state: Option<&PrereleaseState>,
+	configuration: &monochange_core::WorkspaceConfiguration,
+) -> MonochangeResult<()> {
+	let has_any_target_override = configuration
+		.packages
+		.iter()
+		.any(|package| package.prerelease.is_some())
+		|| configuration
+			.groups
+			.iter()
+			.any(|group| group.prerelease.is_some());
+	let has_raw_prerelease_without_state = state.is_none()
+		&& raw_discovery.packages.iter().any(|pkg| {
+			pkg.current_version
+				.as_ref()
+				.is_some_and(|v| !v.pre.is_empty())
+		});
+	if configuration.prerelease.enabled
+		&& !has_any_target_override
+		&& !has_raw_prerelease_without_state
+	{
+		return apply_prerelease_versions_to_plan(
+			plan,
+			planning_discovery,
+			state,
+			&configuration.prerelease,
+		);
+	}
+	let package_by_id = planning_discovery
+		.packages
+		.iter()
+		.map(|package| (package.id.as_str(), package))
+		.collect::<BTreeMap<_, _>>();
+	let raw_package_by_id = raw_discovery
+		.packages
+		.iter()
+		.map(|package| (package.id.as_str(), package))
+		.collect::<BTreeMap<_, _>>();
+	let mut planned_group_versions = BTreeMap::new();
+
+	for group in &mut plan.groups {
+		let Some(planned) = group.planned_version.clone() else {
+			continue;
+		};
+		let group_cfg = configuration.effective_group_prerelease(&group.group_id);
+		if !group_cfg.enabled {
+			planned_group_versions.insert(group.group_id.clone(), planned);
+			continue;
+		}
+
+		let base = resolve_group_prerelease_base(
+			&planned,
+			&group_cfg,
+			state,
+			&group.group_id,
+			&planning_discovery.packages,
+		);
+		let raw_latest = group
+			.members
+			.iter()
+			.filter_map(|member| raw_package_by_id.get(member.as_str()).copied())
+			.filter_map(|pkg| pkg.current_version.as_ref().filter(|v| !v.pre.is_empty()))
+			.max();
+		let latest = state
+			.and_then(|state| state.groups.get(&group.group_id))
+			.map(|entry| &entry.latest_prerelease)
+			.or(raw_latest);
+		let prerelease = append_prerelease(&base, &group_cfg, latest)?;
+		planned_group_versions.insert(group.group_id.clone(), prerelease.clone());
+		group.planned_version = Some(prerelease);
+	}
+
+	for decision in &mut plan.decisions {
+		let Some(planned) = decision.planned_version.clone() else {
+			continue;
+		};
+
+		if let Some(group_id) = decision.group_id.as_ref()
+			&& let Some(group_version) = planned_group_versions.get(group_id)
+		{
+			decision.planned_version = Some(group_version.clone());
+			continue;
+		}
+
+		let Some(package) = package_by_id.get(decision.package_id.as_str()).copied() else {
+			continue;
+		};
+		let config_id = package_config_id(package);
+		let pkg_cfg = configuration.effective_package_prerelease(config_id);
+		if !pkg_cfg.enabled {
+			continue;
+		}
+
+		let base = resolve_package_prerelease_base(
+			&planned,
+			&pkg_cfg,
+			state.and_then(|s| s.packages.get(&decision.package_id)),
+			package,
+		);
+		let raw_latest = raw_package_by_id
+			.get(decision.package_id.as_str())
+			.and_then(|pkg| pkg.current_version.as_ref().filter(|v| !v.pre.is_empty()));
+		let latest = state
+			.and_then(|state| state.packages.get(&decision.package_id))
+			.map(|entry| &entry.latest_prerelease)
+			.or(raw_latest);
+		decision.planned_version = Some(append_prerelease(&base, &pkg_cfg, latest)?);
+	}
+
+	Ok(())
+}
+
+fn synthesize_no_changeset_prerelease_plan_for_workspace(
+	discovery: &DiscoveryReport,
+	configuration: &monochange_core::WorkspaceConfiguration,
+) -> ReleasePlan {
+	let mut plan = synthesize_no_changeset_prerelease_plan(discovery);
+	let package_by_id = discovery
+		.packages
+		.iter()
+		.map(|package| (package.id.as_str(), package))
+		.collect::<BTreeMap<_, _>>();
+	plan.groups.retain(|group| {
+		configuration
+			.effective_group_prerelease(&group.group_id)
+			.enabled
+	});
+	plan.decisions.retain(|decision| {
+		package_by_id
+			.get(decision.package_id.as_str())
+			.is_some_and(|package| {
+				configuration
+					.effective_package_prerelease(package_config_id(package))
+					.enabled
+			})
+	});
+	plan
 }
 
 fn synthesize_no_changeset_prerelease_plan(discovery: &DiscoveryReport) -> ReleasePlan {
@@ -455,12 +992,13 @@ fn build_prerelease_state_update(
 		packages: BTreeMap::new(),
 		groups: BTreeMap::new(),
 		// Switching channel starts a new series, so the first release of the new
-		// channel presents every pending change instead of only the delta since a
+		// channel presents every pending change again instead of only the delta since a
 		// prerelease on the previous channel.
 		release_note_changesets: previous
 			.filter(|state| state.channel.eq_ignore_ascii_case(&config.channel))
 			.map(|state| state.release_note_changesets.clone())
 			.unwrap_or_default(),
+		settled_changeset_targets: BTreeMap::new(),
 	};
 	state.release_note_changesets.extend(
 		changeset_paths
@@ -487,6 +1025,8 @@ fn build_prerelease_state_update(
 					.unwrap_or_else(|| stable_version(&latest)),
 				planned_stable: stable_version(&latest),
 				latest_prerelease: latest,
+				channel: None,
+				release_note_changesets: BTreeSet::new(),
 			},
 		);
 	}
@@ -506,6 +1046,8 @@ fn build_prerelease_state_update(
 				.unwrap_or_else(|| stable_version(&latest)),
 				planned_stable: stable_version(&latest),
 				latest_prerelease: latest,
+				channel: None,
+				release_note_changesets: BTreeSet::new(),
 			},
 		);
 	}
@@ -521,6 +1063,262 @@ fn build_prerelease_state_update(
 			content,
 		},
 	})
+}
+
+/// Build the updated `.monochange/prerelease-state.json` for a workspace that may
+/// mix normal stable packages and per-package/per-group prerelease packages.
+///
+/// Returns `Ok(None)` when no prerelease entries remain and workspace prerelease
+/// mode is disabled (in which case any existing state file should be deleted).
+#[allow(clippy::too_many_arguments)]
+fn build_workspace_prerelease_state_update(
+	root: &Path,
+	plan: &ReleasePlan,
+	planning_discovery: &DiscoveryReport,
+	previous: Option<&PrereleaseState>,
+	configuration: &monochange_core::WorkspaceConfiguration,
+	changeset_paths: &[PathBuf],
+	kept_changeset_paths: &BTreeSet<String>,
+	change_signals: &[ChangeSignal],
+) -> MonochangeResult<Option<PrereleasePreparedState>> {
+	let package_by_id = planning_discovery
+		.packages
+		.iter()
+		.map(|package| (package.id.as_str(), package))
+		.collect::<BTreeMap<_, _>>();
+
+	// Fast path: pure workspace-wide prerelease mode with no per-package/per-group
+	// overrides delegates to `build_prerelease_state_update` so JSON output stays
+	// byte-for-byte identical to schema v1 snapshots.
+	let has_any_target_override = configuration
+		.packages
+		.iter()
+		.any(|package| package.prerelease.is_some())
+		|| configuration
+			.groups
+			.iter()
+			.any(|group| group.prerelease.is_some());
+	if configuration.prerelease.enabled && !has_any_target_override {
+		return build_prerelease_state_update(
+			root,
+			plan,
+			planning_discovery,
+			previous,
+			&configuration.prerelease,
+			changeset_paths,
+		)
+		.map(Some);
+	}
+
+	let now = Utc::now().to_rfc3339();
+	let top_channel = configuration.prerelease.channel.to_ascii_lowercase();
+	let mut state = PrereleaseState {
+		schema_version: PRERELEASE_STATE_SCHEMA_VERSION,
+		channel: top_channel.clone(),
+		numbering: configuration.prerelease.numbering,
+		base: configuration.prerelease.base,
+		created_at: previous.map_or_else(|| now.clone(), |state| state.created_at.clone()),
+		updated_at: now,
+		packages: BTreeMap::new(),
+		groups: BTreeMap::new(),
+		release_note_changesets: BTreeSet::new(),
+		settled_changeset_targets: BTreeMap::new(),
+	};
+
+	// Carry forward existing entries for prerelease-enabled targets that did not
+	// release in this run; drop entries for targets that have graduated/disabled.
+	if let Some(prev) = previous {
+		for (package_id, entry) in &prev.packages {
+			let still_enabled = package_by_id.get(package_id.as_str()).is_some_and(|pkg| {
+				configuration
+					.effective_package_prerelease(package_config_id(pkg))
+					.enabled
+			});
+			if still_enabled {
+				state.packages.insert(package_id.clone(), entry.clone());
+			}
+		}
+		for (group_id, entry) in &prev.groups {
+			if configuration.effective_group_prerelease(group_id).enabled {
+				state.groups.insert(group_id.clone(), entry.clone());
+			}
+		}
+		// Carry forward settled targets only for changeset files still kept on disk.
+		for (rel_path, settled) in &prev.settled_changeset_targets {
+			if kept_changeset_paths.contains(rel_path) {
+				state
+					.settled_changeset_targets
+					.insert(rel_path.clone(), settled.clone());
+			}
+		}
+	}
+
+	// Collect workspace-relative changeset paths per package from active signals.
+	let mut signal_paths_by_package = BTreeMap::<String, BTreeSet<String>>::new();
+	for signal in change_signals {
+		let rel_path = root_relative(root, &signal.source_path)
+			.display()
+			.to_string();
+		signal_paths_by_package
+			.entry(signal.package_id.clone())
+			.or_default()
+			.insert(rel_path);
+	}
+
+	let releasing_stable_packages = plan
+		.decisions
+		.iter()
+		.filter(|decision| decision.recommended_bump.is_release())
+		.filter(|decision| {
+			package_by_id
+				.get(decision.package_id.as_str())
+				.is_some_and(|pkg| {
+					!configuration
+						.effective_package_prerelease(package_config_id(pkg))
+						.enabled
+				})
+		})
+		.map(|decision| decision.package_id.clone())
+		.collect::<BTreeSet<_>>();
+
+	// Record stable targets settled by this run in any kept shared changeset file.
+	for signal in change_signals {
+		let rel_path = root_relative(root, &signal.source_path)
+			.display()
+			.to_string();
+		if kept_changeset_paths.contains(&rel_path)
+			&& releasing_stable_packages.contains(&signal.package_id)
+		{
+			state
+				.settled_changeset_targets
+				.entry(rel_path)
+				.or_default()
+				.insert(signal.package_id.clone());
+		}
+	}
+
+	for decision in &plan.decisions {
+		if !decision.recommended_bump.is_release() {
+			continue;
+		}
+		let Some(latest) = decision.planned_version.clone() else {
+			continue;
+		};
+		let Some(package) = package_by_id.get(decision.package_id.as_str()).copied() else {
+			continue;
+		};
+		let pkg_cfg = configuration.effective_package_prerelease(package_config_id(package));
+		if !pkg_cfg.enabled {
+			continue;
+		}
+		let entry_channel = pkg_cfg.channel.to_ascii_lowercase();
+		let mut covered = previous
+			.and_then(|prev| {
+				prev.packages.get(&decision.package_id).and_then(|entry| {
+					entry
+						.effective_channel(prev)
+						.eq_ignore_ascii_case(&entry_channel)
+						.then(|| {
+							if entry.channel.is_some() {
+								entry.release_note_changesets.clone()
+							} else {
+								prev.release_note_changesets.clone()
+							}
+						})
+				})
+			})
+			.unwrap_or_default();
+		if let Some(paths) = signal_paths_by_package.get(&decision.package_id) {
+			covered.extend(paths.iter().cloned());
+		}
+		state
+			.release_note_changesets
+			.extend(covered.iter().cloned());
+		state.packages.insert(
+			decision.package_id.clone(),
+			PrereleaseStateEntry {
+				original_stable: original_package_version(previous, package)
+					.unwrap_or_else(|| stable_version(&latest)),
+				planned_stable: stable_version(&latest),
+				latest_prerelease: latest,
+				channel: Some(entry_channel),
+				release_note_changesets: covered,
+			},
+		);
+	}
+
+	for group in &plan.groups {
+		if !group.recommended_bump.is_release() {
+			continue;
+		}
+		let Some(latest) = group.planned_version.clone() else {
+			continue;
+		};
+		let group_cfg = configuration.effective_group_prerelease(&group.group_id);
+		if !group_cfg.enabled {
+			continue;
+		}
+		let entry_channel = group_cfg.channel.to_ascii_lowercase();
+		let mut covered = previous
+			.and_then(|prev| {
+				prev.groups.get(&group.group_id).and_then(|entry| {
+					entry
+						.effective_channel(prev)
+						.eq_ignore_ascii_case(&entry_channel)
+						.then(|| {
+							if entry.channel.is_some() {
+								entry.release_note_changesets.clone()
+							} else {
+								prev.release_note_changesets.clone()
+							}
+						})
+				})
+			})
+			.unwrap_or_default();
+		for member in &group.members {
+			if let Some(paths) = signal_paths_by_package.get(member) {
+				covered.extend(paths.iter().cloned());
+			}
+		}
+		state
+			.release_note_changesets
+			.extend(covered.iter().cloned());
+		state.groups.insert(
+			group.group_id.clone(),
+			PrereleaseStateEntry {
+				original_stable: original_group_version(
+					previous,
+					&group.group_id,
+					&planning_discovery.packages,
+				)
+				.unwrap_or_else(|| stable_version(&latest)),
+				planned_stable: stable_version(&latest),
+				latest_prerelease: latest,
+				channel: Some(entry_channel),
+				release_note_changesets: covered,
+			},
+		);
+	}
+
+	if state.packages.is_empty()
+		&& state.groups.is_empty()
+		&& state.settled_changeset_targets.is_empty()
+		&& !configuration.prerelease.enabled
+	{
+		return Ok(None);
+	}
+
+	// patch-coverage:ignore-start -- PrereleaseState contains only serializable primitives validated before construction.
+	let content = serde_json::to_vec_pretty(&state).map_err(|error| {
+		MonochangeError::Config(format!("failed to serialize prerelease state: {error}"))
+	})?;
+	// patch-coverage:ignore-end
+	Ok(Some(PrereleasePreparedState {
+		state_update: FileUpdate {
+			path: prerelease_state_path(root),
+			content,
+		},
+	}))
 }
 
 /// Initialize a new monochange workspace.
@@ -2064,15 +2862,16 @@ pub(crate) async fn prepare_release_execution_with_configuration(
 		measure_prepare_phase(&mut phase_timings, "load prerelease state", || {
 			load_prerelease_state(root)
 		})?;
-	let planning_discovery =
-		if configuration.prerelease.enabled || previous_prerelease_state.is_some() {
-			discovery_with_prerelease_baselines(
+	let any_prerelease_enabled = configuration.has_any_prerelease_enabled();
+	let (planning_discovery, suppressed_stable_on_prerelease_edges) =
+		if any_prerelease_enabled || previous_prerelease_state.is_some() {
+			prepare_discovery_for_prerelease_planning(
 				&discovery,
+				configuration,
 				previous_prerelease_state.as_ref(),
-				&configuration.prerelease,
 			)
 		} else {
-			discovery.clone()
+			(discovery.clone(), Vec::new())
 		};
 	let is_cut_strategy = configuration
 		.source
@@ -2191,10 +2990,23 @@ pub(crate) async fn prepare_release_execution_with_configuration(
 				})
 				.collect::<MonochangeResult<Vec<_>>>()
 		})?;
-	let change_signals = loaded_changesets
+	let changeset_target_packages = loaded_changesets
+		.iter()
+		.map(|changeset| {
+			let packages = changeset
+				.signals
+				.iter()
+				.map(|signal| signal.package_id.clone())
+				.collect::<Vec<_>>();
+			(changeset.path.clone(), packages)
+		})
+		.collect::<Vec<_>>();
+	let raw_change_signals = loaded_changesets
 		.iter()
 		.flat_map(|changeset| changeset.signals.clone())
 		.collect::<Vec<_>>();
+	let change_signals =
+		filter_settled_change_signals(root, raw_change_signals, previous_prerelease_state.as_ref());
 	let mut deferred_loaded_changesets = Some(loaded_changesets);
 	let mut changesets: Option<Vec<PreparedChangeset>> = if configuration.source.is_some() {
 		let loaded = deferred_loaded_changesets.take().unwrap_or_default();
@@ -2243,21 +3055,51 @@ pub(crate) async fn prepare_release_execution_with_configuration(
 	// patch-coverage:ignore-end
 	let mut plan = measure_prepare_phase(&mut phase_timings, "build release plan", || {
 		if configuration.prerelease.enabled && change_signals.is_empty() {
-			Ok(synthesize_no_changeset_prerelease_plan(&planning_discovery))
+			Ok(synthesize_no_changeset_prerelease_plan_for_workspace(
+				&planning_discovery,
+				configuration,
+			))
 		} else {
 			build_release_plan_from_signals(configuration, &planning_discovery, &change_signals)
 		}
 	})?;
 
-	if configuration.prerelease.enabled {
+	if any_prerelease_enabled {
+		prune_unchanged_selective_prereleases(
+			root,
+			&mut plan,
+			&planning_discovery,
+			configuration,
+			&change_signals,
+			previous_prerelease_state.as_ref(),
+		);
 		measure_prepare_phase(&mut phase_timings, "apply prerelease versions", || {
-			apply_prerelease_versions_to_plan(
+			apply_workspace_prerelease_versions_to_plan(
 				&mut plan,
 				&planning_discovery,
+				&discovery,
 				previous_prerelease_state.as_ref(),
-				&configuration.prerelease,
+				configuration,
 			)
 		})?;
+	}
+
+	// Record warnings when a releasing prerelease package has stable dependents
+	// whose dependency bump and version sync were intentionally withheld.
+	let releasing_record_ids = plan
+		.decisions
+		.iter()
+		.filter(|decision| decision.recommended_bump.is_release())
+		.map(|decision| decision.package_id.as_str())
+		.collect::<BTreeSet<_>>();
+	for (stable_dependent, prerelease_record_id, prerelease_config_id) in
+		&suppressed_stable_on_prerelease_edges
+	{
+		if releasing_record_ids.contains(prerelease_record_id.as_str()) {
+			plan.warnings.push(format!(
+				"stable package `{stable_dependent}` depends on prerelease package `{prerelease_config_id}`; `{stable_dependent}` was not bumped or synced to the prerelease version"
+			));
+		}
 	}
 
 	let released_packages = released_package_names(&discovery.packages, &plan);
@@ -2267,10 +3109,75 @@ pub(crate) async fn prepare_release_execution_with_configuration(
 	);
 
 	if released_packages.is_empty() {
+		if allow_empty_changesets {
+			return Ok(PreparedReleaseExecution {
+				prepared_release: PreparedRelease {
+					plan,
+					changeset_paths,
+					changesets: Vec::new(),
+					released_packages,
+					package_publications: Vec::new(),
+					version: None,
+					group_version: None,
+					release_targets: Vec::new(),
+					changed_files: Vec::new(),
+					changelogs: Vec::new(),
+					updated_changelogs: Vec::new(),
+					deleted_changesets: Vec::new(),
+					dry_run,
+					versioning: ResolvedReleaseValues::default(),
+				},
+				file_diffs: Vec::new(),
+				phase_timings,
+				warnings: Vec::new(),
+			});
+		}
 		return Err(MonochangeError::Config(
 			"no releaseable packages were found in discovered changesets".to_string(),
 		));
 	}
+
+	let package_by_record_id = discovery
+		.packages
+		.iter()
+		.map(|package| (package.id.as_str(), package))
+		.collect::<BTreeMap<_, _>>();
+	let skip_manifest_record_ids = plan
+		.decisions
+		.iter()
+		.filter(|decision| decision.recommended_bump.is_release())
+		.filter(|decision| {
+			package_by_record_id
+				.get(decision.package_id.as_str())
+				.is_some_and(|pkg| {
+					let cfg = configuration.effective_package_prerelease(package_config_id(pkg));
+					cfg.enabled && !cfg.write_manifests
+				})
+		})
+		.map(|decision| decision.package_id.clone())
+		.collect::<BTreeSet<_>>();
+	let manifest_plan = if skip_manifest_record_ids.is_empty() {
+		plan.clone()
+	} else {
+		let mut filtered = plan.clone();
+		for decision in &mut filtered.decisions {
+			if skip_manifest_record_ids.contains(&decision.package_id) {
+				decision.recommended_bump = BumpSeverity::None;
+				decision.planned_version = None;
+			}
+		}
+		filtered.groups.retain(|group| {
+			!group
+				.members
+				.iter()
+				.all(|member| skip_manifest_record_ids.contains(member))
+		});
+		filtered
+	};
+	let all_manifests_skipped = manifest_plan
+		.decisions
+		.iter()
+		.all(|decision| !decision.recommended_bump.is_release());
 
 	let (
 		(changelog_targets_result, manifest_updates_result),
@@ -2285,7 +3192,11 @@ pub(crate) async fn prepare_release_execution_with_configuration(
 				},
 				|| {
 					capture_prepare_phase("build manifest updates", || {
-						build_manifest_updates_parallel(&discovery.packages, &plan)
+						if all_manifests_skipped {
+							Ok(Vec::new())
+						} else {
+							build_manifest_updates_parallel(&discovery.packages, &manifest_plan)
+						}
 					})
 				},
 			)
@@ -2303,7 +3214,7 @@ pub(crate) async fn prepare_release_execution_with_configuration(
 							root,
 							configuration,
 							&discovery.packages,
-							&plan,
+							&manifest_plan,
 						)
 					})
 				},
@@ -2317,12 +3228,7 @@ pub(crate) async fn prepare_release_execution_with_configuration(
 		lockfile_commands_result.1,
 	]);
 	let changelog_targets = changelog_targets_result.0?;
-	let manifest_updates =
-		if configuration.prerelease.enabled && !configuration.prerelease.write_manifests {
-			Vec::new()
-		} else {
-			manifest_updates_result.0?
-		};
+	let manifest_updates = manifest_updates_result.0?;
 	// Resolve declared release values before versioned files render, because a
 	// `value_template` can reference any declared counter or calendar part.
 	let versioning = measure_async_prepare_phase(
@@ -2336,25 +3242,36 @@ pub(crate) async fn prepare_release_execution_with_configuration(
 	let dependency_sync_updates = measure_prepare_phase(
 		&mut phase_timings,
 		"sync internal dependency constraints",
-		|| build_dependency_sync_updates(root, &discovery, &plan, &manifest_updates),
-	)?;
-	let manifest_updates = merge_file_updates(manifest_updates, dependency_sync_updates);
-	let versioned_file_updates =
-		if configuration.prerelease.enabled && !configuration.prerelease.write_manifests {
-			Vec::new()
-		} else {
-			let _deferred_versioned_file_updates = versioned_file_updates_result.0?;
-			measure_prepare_phase(&mut phase_timings, "build versioned file updates", || {
-				build_versioned_file_updates_with_base_updates(
+		|| {
+			if all_manifests_skipped {
+				Ok(Vec::new())
+			} else {
+				build_dependency_sync_updates_for_configuration(
 					root,
 					configuration,
-					&discovery.packages,
-					&plan,
+					&discovery,
+					&manifest_plan,
 					&manifest_updates,
-					&versioning,
 				)
-			})?
-		};
+			}
+		},
+	)?;
+	let manifest_updates = merge_file_updates(manifest_updates, dependency_sync_updates);
+	let versioned_file_updates = if all_manifests_skipped {
+		Vec::new()
+	} else {
+		let _deferred_versioned_file_updates = versioned_file_updates_result.0?;
+		measure_prepare_phase(&mut phase_timings, "build versioned file updates", || {
+			build_versioned_file_updates_with_base_updates(
+				root,
+				configuration,
+				&discovery.packages,
+				&manifest_plan,
+				&manifest_updates,
+				&versioning,
+			)
+		})?
+	};
 	let release_targets = measure_async_prepare_phase(
 		&mut phase_timings,
 		"build release targets",
@@ -2364,16 +3281,33 @@ pub(crate) async fn prepare_release_execution_with_configuration(
 	let (lockfile_commands, warnings) = lockfile_commands_result.0?;
 	let mut package_publications =
 		build_package_publication_targets(configuration, &discovery.packages, &plan);
-
-	if configuration.prerelease.enabled && !configuration.prerelease.publish_packages {
-		package_publications.clear();
-	}
+	package_publications.retain(|target| {
+		let cfg = configuration.effective_package_prerelease(&target.package);
+		!cfg.enabled || cfg.publish_packages
+	});
 	if let Some(handle) = background_changeset_context {
 		changesets = Some(join_source_changeset_context_task(&mut phase_timings, handle).await?);
 	}
 
-	let needs_changelogs = (!configuration.prerelease.enabled
-		|| configuration.prerelease.release_notes)
+	let owner_prerelease_cfg = |owner_id: &str, owner_kind: ReleaseOwnerKind| {
+		match owner_kind {
+			ReleaseOwnerKind::Group => configuration.effective_group_prerelease(owner_id),
+			ReleaseOwnerKind::Package => configuration.effective_package_prerelease(owner_id),
+		}
+	};
+	let any_releasing_needs_notes = release_targets.iter().any(|target| {
+		let cfg = owner_prerelease_cfg(&target.id, target.kind);
+		!cfg.enabled || cfg.release_notes || cfg.changelog
+	}) || plan.decisions.iter().any(|decision| {
+		decision.recommended_bump.is_release()
+			&& package_by_record_id
+				.get(decision.package_id.as_str())
+				.is_some_and(|pkg| {
+					let cfg = configuration.effective_package_prerelease(package_config_id(pkg));
+					!cfg.enabled || cfg.release_notes || cfg.changelog
+				})
+	});
+	let needs_changelogs = any_releasing_needs_notes
 		&& (!changelog_targets.0.is_empty()
 			|| !changelog_targets.1.is_empty()
 			|| !configuration.changelog.outputs.is_empty());
@@ -2397,7 +3331,7 @@ pub(crate) async fn prepare_release_execution_with_configuration(
 		)?);
 	}
 
-	let changelog_updates = if needs_changelogs {
+	let mut changelog_updates = if needs_changelogs {
 		let changelog_release_targets = release_targets
 			.iter()
 			.map(|target| {
@@ -2417,13 +3351,15 @@ pub(crate) async fn prepare_release_execution_with_configuration(
 			.collect::<Vec<_>>();
 		// Prerelease mode reports only the changes added since the previous
 		// prerelease. `keep_changesets` leaves earlier changeset files in place, so
-		// the delta is what the hosted release notes should describe.
-		let release_note_signals = if configuration.prerelease.enabled {
-			prerelease_release_note_signals(
+		// the delta is what the hosted release notes should describe, while stable
+		// packages retain all of their non-settled signals.
+		let release_note_signals = if any_prerelease_enabled {
+			release_note_signals_for_workspace(
 				root,
 				change_signals.clone(),
+				&planning_discovery,
+				configuration,
 				previous_prerelease_state.as_ref(),
-				&configuration.prerelease,
 			)
 		} else {
 			change_signals.clone()
@@ -2446,26 +3382,29 @@ pub(crate) async fn prepare_release_execution_with_configuration(
 	} else {
 		Vec::new()
 	};
+	changelog_updates.retain(|update| {
+		let cfg = owner_prerelease_cfg(&update.owner_id, update.owner_kind);
+		!cfg.enabled || cfg.release_notes || cfg.changelog
+	});
 	// Prerelease mode publishes hosted release notes without rewriting changelog
 	// files unless `changelog = true`, so the rendered artifacts and the files
-	// written to disk are tracked separately.
-	let write_changelog_files =
-		!configuration.prerelease.enabled || configuration.prerelease.changelog;
-	let mut changelog_file_updates = if write_changelog_files {
-		changelog_updates
-			.iter()
-			.map(|update| {
-				FileUpdate {
-					path: update.file.path.clone(),
-					content: update.file.content.clone(),
-				}
-			})
-			.collect::<Vec<_>>()
-	} else {
-		Vec::new()
-	};
+	// written to disk are tracked separately per release owner.
+	let mut changelog_file_updates = changelog_updates
+		.iter()
+		.filter(|update| {
+			let cfg = owner_prerelease_cfg(&update.owner_id, update.owner_kind);
+			!cfg.enabled || cfg.changelog
+		})
+		.map(|update| {
+			FileUpdate {
+				path: update.file.path.clone(),
+				content: update.file.content.clone(),
+			}
+		})
+		.collect::<Vec<_>>();
 
-	if write_changelog_files && !unsynced_published_releases.is_empty() {
+	let any_writes_changelog_files = !changelog_file_updates.is_empty() || !any_prerelease_enabled;
+	if any_writes_changelog_files && !unsynced_published_releases.is_empty() {
 		release_cut::carry_forward_unsynced_changelogs(
 			root,
 			&unsynced_published_releases,
@@ -2473,15 +3412,44 @@ pub(crate) async fn prepare_release_execution_with_configuration(
 			&mut changelog_file_updates,
 		)?;
 	}
-	let prerelease_prepared_state = if configuration.prerelease.enabled {
-		Some(build_prerelease_state_update(
+
+	// Determine per-changeset deletion vs preservation:
+	// - Keep any changeset that targets at least one prerelease package with
+	//   `keep_changesets = true` (or a prerelease package that did not release in
+	//   this run).
+	// - Delete changesets whose targets are all stable or consumed prereleases.
+	let mut kept_changeset_paths = BTreeSet::<String>::new();
+	let mut deletable_changeset_paths = Vec::<PathBuf>::new();
+	for (path, target_package_ids) in &changeset_target_packages {
+		let should_keep = target_package_ids.iter().any(|package_id| {
+			package_by_record_id
+				.get(package_id.as_str())
+				.is_some_and(|pkg| {
+					let cfg = configuration.effective_package_prerelease(package_config_id(pkg));
+					cfg.enabled
+						&& (cfg.keep_changesets
+							|| !releasing_record_ids.contains(package_id.as_str()))
+				})
+		});
+		if should_keep {
+			kept_changeset_paths.insert(root_relative(root, path).display().to_string());
+		} else {
+			deletable_changeset_paths.push(path.clone());
+		}
+	}
+
+	let prerelease_prepared_state = if any_prerelease_enabled || previous_prerelease_state.is_some()
+	{
+		build_workspace_prerelease_state_update(
 			root,
 			&plan,
 			&planning_discovery,
 			previous_prerelease_state.as_ref(),
-			&configuration.prerelease,
+			configuration,
 			&changeset_paths,
-		)?)
+			&kept_changeset_paths,
+			&change_signals,
+		)?
 	} else {
 		None
 	};
@@ -2571,14 +3539,16 @@ pub(crate) async fn prepare_release_execution_with_configuration(
 	let version = shared_release_version(&plan);
 	let group_version = shared_group_version(&plan);
 	let mut deleted_changesets = Vec::new();
+	let should_delete_prerelease_state =
+		prerelease_prepared_state.is_none() && previous_prerelease_state.is_some();
 
 	if !dry_run {
 		measure_prepare_phase(&mut phase_timings, "apply release changes", || {
 			use rayon::prelude::*;
 
 			let should_apply_files = lockfile_commands.is_empty();
-			let should_delete_changesets =
-				!(configuration.prerelease.enabled && configuration.prerelease.keep_changesets);
+			let should_delete_any_changesets =
+				!deletable_changeset_paths.is_empty() || !stale_released_changeset_paths.is_empty();
 
 			let (apply_res, delete_res) = rayon::join(
 				|| {
@@ -2589,8 +3559,8 @@ pub(crate) async fn prepare_release_execution_with_configuration(
 					}
 				},
 				|| {
-					if should_delete_changesets {
-						changeset_paths
+					if should_delete_any_changesets {
+						deletable_changeset_paths
 							.par_iter()
 							.chain(stale_released_changeset_paths.par_iter())
 							.try_for_each(|path| delete_changeset_file(path))
@@ -2601,15 +3571,19 @@ pub(crate) async fn prepare_release_execution_with_configuration(
 			);
 			apply_res?;
 			delete_res?;
-			if should_delete_changesets {
-				deleted_changesets.extend(changeset_relative_paths.iter().cloned());
+			if should_delete_any_changesets {
+				deleted_changesets.extend(
+					deletable_changeset_paths
+						.iter()
+						.map(|path| fast_relative(path)),
+				);
 				deleted_changesets.extend(
 					stale_released_changeset_paths
 						.iter()
 						.map(|path| root_relative(root, path)),
 				);
 			}
-			if !configuration.prerelease.enabled && previous_prerelease_state.is_some() {
+			if should_delete_prerelease_state {
 				let path = prerelease_state_path(root);
 				// patch-coverage:ignore-start -- deleting the stable-release cleanup target is covered on the success path; OS-level removal races are not deterministic.
 				if path.exists() {
@@ -2669,6 +3643,125 @@ pub(crate) async fn prepare_release_execution_with_configuration(
 		phase_timings,
 		warnings,
 	})
+}
+
+fn build_dependency_sync_updates_for_configuration(
+	root: &Path,
+	configuration: &monochange_core::WorkspaceConfiguration,
+	discovery: &DiscoveryReport,
+	plan: &ReleasePlan,
+	base_updates: &[FileUpdate],
+) -> MonochangeResult<Vec<FileUpdate>> {
+	let released_versions = released_versions_by_record_id(plan);
+	let prerelease_record_ids = discovery
+		.packages
+		.iter()
+		.filter(|package| {
+			configuration
+				.effective_package_prerelease(package_config_id(package))
+				.enabled
+		})
+		.map(|package| package.id.as_str())
+		.collect::<BTreeSet<_>>();
+	let has_releasing_prerelease = prerelease_record_ids
+		.iter()
+		.any(|id| released_versions.contains_key(*id));
+	let has_stable_package = discovery
+		.packages
+		.iter()
+		.any(|package| !prerelease_record_ids.contains(package.id.as_str()));
+
+	if !has_releasing_prerelease || !has_stable_package {
+		return build_dependency_sync_updates(root, discovery, plan, base_updates);
+	}
+
+	let prerelease_manifest_paths = discovery
+		.packages
+		.iter()
+		.filter(|package| prerelease_record_ids.contains(package.id.as_str()))
+		.map(|package| package.manifest_path.clone())
+		.collect::<BTreeSet<_>>();
+	let manifest_contents = base_updates
+		.iter()
+		.filter_map(|update| {
+			String::from_utf8(update.content.clone())
+				.ok()
+				.map(|contents| (root.join(&update.path), contents))
+		})
+		.collect::<BTreeMap<_, _>>();
+
+	// Stable manifests never sync dependency constraints to a prerelease version.
+	let stable_version_map = discovery
+		.packages
+		.iter()
+		.filter_map(|package| {
+			let version = if prerelease_record_ids.contains(package.id.as_str()) {
+				package
+					.current_version
+					.as_ref()
+					.map(|v| stable_version(v).to_string())
+			} else {
+				released_versions
+					.get(&package.id)
+					.cloned()
+					.or_else(|| package.current_version.as_ref().map(ToString::to_string))
+			};
+			version.map(|v| (package.name.clone(), v))
+		})
+		.collect::<BTreeMap<_, _>>();
+	let full_version_map = discovery
+		.packages
+		.iter()
+		.filter_map(|package| {
+			released_versions
+				.get(&package.id)
+				.cloned()
+				.or_else(|| package.current_version.as_ref().map(ToString::to_string))
+				.map(|version| (package.name.clone(), version))
+		})
+		.collect::<BTreeMap<_, _>>();
+
+	let stable_sync = sync::plan_discovered_workspace_versions_with_overrides(
+		root,
+		VersionStrategy::Default,
+		discovery,
+		&stable_version_map,
+		&manifest_contents,
+	)?;
+	let prerelease_sync = sync::plan_discovered_workspace_versions_with_overrides(
+		root,
+		VersionStrategy::Default,
+		discovery,
+		&full_version_map,
+		&manifest_contents,
+	)?;
+
+	let mut updates = Vec::new();
+	for file in stable_sync
+		.files
+		.iter()
+		.filter(|file| !prerelease_manifest_paths.contains(&file.manifest_path))
+	{
+		let updated_contents =
+			sync::apply_sync_changes(&file.contents, &file.changes, file.ecosystem)?;
+		updates.push(FileUpdate {
+			path: file.manifest_path.clone(),
+			content: updated_contents.into_bytes(),
+		});
+	}
+	for file in prerelease_sync
+		.files
+		.iter()
+		.filter(|file| prerelease_manifest_paths.contains(&file.manifest_path))
+	{
+		let updated_contents =
+			sync::apply_sync_changes(&file.contents, &file.changes, file.ecosystem)?;
+		updates.push(FileUpdate {
+			path: file.manifest_path.clone(),
+			content: updated_contents.into_bytes(),
+		});
+	}
+	Ok(updates)
 }
 
 pub(crate) fn build_dependency_sync_updates(

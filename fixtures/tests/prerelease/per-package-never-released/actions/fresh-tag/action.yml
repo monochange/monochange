@@ -1,0 +1,5 @@
+name: Fresh Tag Action
+description: Never-released tag-versioned action
+runs:
+  using: node24
+  main: dist/index.js

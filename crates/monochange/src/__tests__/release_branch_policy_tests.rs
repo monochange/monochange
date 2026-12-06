@@ -485,3 +485,50 @@ fn run_git(root: &Path, args: &[&str]) {
 		String::from_utf8_lossy(&output.stderr)
 	);
 }
+
+#[test]
+fn selective_prerelease_branches_union_with_stable_release_branches() {
+	let tempdir = tempdir().unwrap_or_else(|error| panic!("tempdir: {error}"));
+	let root = tempdir.path();
+	std::fs::create_dir_all(root.join("crates/core")).expect("mkdir core");
+	std::fs::create_dir_all(root.join(".monochange")).expect("mkdir .monochange");
+	std::fs::write(
+		root.join("crates/core/Cargo.toml"),
+		"[package]\nname = \"core\"\nversion = \"1.0.0\"\n",
+	)
+	.expect("write Cargo.toml");
+	std::fs::write(
+		root.join("monochange.toml"),
+		r#"[defaults]
+package_type = "cargo"
+
+[package.core]
+path = "crates/core"
+
+[source]
+provider = "github"
+owner = "acme"
+repo = "workspace"
+
+[source.releases]
+branches = ["main"]
+"#,
+	)
+	.expect("write monochange.toml");
+	std::fs::write(
+		root.join(".monochange/overrides.toml"),
+		r#"[package.core.prerelease]
+channel = "rc"
+branches = ["prerelease/*"]
+"#,
+	)
+	.expect("write overrides.toml");
+
+	let config = monochange_config::load_workspace_configuration(root).expect("load config");
+	let effective = effective_prerelease_for_branch_policy(&config);
+	assert!(effective.enabled);
+	assert_eq!(
+		effective.branches,
+		vec!["main".to_string(), "prerelease/*".to_string()]
+	);
+}

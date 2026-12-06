@@ -1,0 +1,41 @@
+[defaults]
+parent_bump = "patch"
+package_type = "cargo"
+changelog = "{{ path }}/CHANGELOG.md"
+
+[package.core]
+path = "crates/core"
+tag = true
+release = true
+floating_tags = ["core/v{{ major }}"]
+
+[package.utils]
+path = "crates/utils"
+tag = true
+release = true
+floating_tags = ["utils/v{{ major }}"]
+
+[source]
+provider = "github"
+owner = "acme"
+repo = "workspace"
+
+[ecosystems.cargo]
+enabled = true
+
+[ecosystems.cargo.publish]
+enabled = true
+mode = "builtin"
+
+[cli.prepare-ci]
+
+[[cli.prepare-ci.inputs]]
+name = "format"
+type = "choice"
+choices = ["text", "json"]
+default = "text"
+
+[[cli.prepare-ci.steps]]
+type = "PrepareRelease"
+allow_empty_changesets = true
+inputs = ["format"]

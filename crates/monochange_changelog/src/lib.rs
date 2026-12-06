@@ -388,7 +388,18 @@ pub fn build_changelog_updates(
 			.groups
 			.iter()
 			.find(|group| group.id == planned_group.group_id)
-			.map(|group| group.packages.clone())
+			.map(|group| {
+				group
+					.packages
+					.iter()
+					.filter(|member_id| {
+						!context
+							.configuration
+							.is_package_prerelease_detached(member_id, &planned_group.group_id)
+					})
+					.cloned()
+					.collect::<Vec<_>>()
+			})
 			.unwrap_or_default();
 		let group_definition = group_definitions_by_id
 			.get(planned_group.group_id.as_str())

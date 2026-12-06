@@ -1,0 +1,34 @@
+[defaults]
+parent_bump = "patch"
+package_type = "cargo"
+changelog = "{{ path }}/CHANGELOG.md"
+
+[package.fresh-zero]
+path = "crates/fresh-zero"
+tag = true
+release = true
+
+[package.fresh-point-one]
+path = "crates/fresh-point-one"
+tag = true
+release = true
+
+[package.fresh-pre]
+path = "crates/fresh-pre"
+tag = true
+release = true
+
+[package.fresh-tag]
+path = "actions/fresh-tag"
+type = "github_actions"
+initial_version = "0.1.0"
+tag = true
+release = true
+
+[source]
+provider = "github"
+owner = "acme"
+repo = "fresh"
+
+[ecosystems.cargo]
+enabled = true

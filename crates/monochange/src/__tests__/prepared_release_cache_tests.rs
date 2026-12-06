@@ -171,3 +171,29 @@ async fn read_status_hash_and_ignore_helpers_report_non_git_cases() {
 		.await
 		.unwrap_or_else(|error| panic!("non-git artifact ignore should succeed: {error}"));
 }
+
+#[test]
+fn input_fingerprint_changes_when_overrides_toml_changes() {
+	let tempdir = setup_prepared_release_repo();
+	let root = tempdir.path();
+	let configuration = load_workspace_configuration(root).expect("load config");
+	let specs: Vec<(PackageType, PathBuf)> = configuration
+		.packages
+		.iter()
+		.map(|package| (package.package_type, package.path.clone()))
+		.collect();
+
+	let before =
+		prepared_release_input_fingerprint_for_specs(root, &specs).expect("fingerprint before");
+	let overrides_path = monochange_config::overrides_config_path(root);
+	fs::create_dir_all(overrides_path.parent().expect("parent")).expect("mkdir .monochange");
+	fs::write(&overrides_path, "[package.core]\nprerelease = \"rc\"\n").expect("write overrides");
+	let after_add =
+		prepared_release_input_fingerprint_for_specs(root, &specs).expect("fingerprint after add");
+	assert_ne!(before, after_add);
+
+	fs::write(&overrides_path, "[package.core]\nprerelease = \"beta\"\n").expect("edit overrides");
+	let after_edit =
+		prepared_release_input_fingerprint_for_specs(root, &specs).expect("fingerprint after edit");
+	assert_ne!(after_add, after_edit);
+}
