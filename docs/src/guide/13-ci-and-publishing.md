@@ -28,7 +28,7 @@ These are common commands for repositories using monochange. Optional `[cli.*]` 
 | Check package publish readiness  | `monochange publish readiness --from HEAD --output <path>`          | You want a non-mutating preflight report before package publication                                                                |
 | Dry-run configured publishing    | `monochange run publish-check`                                      | This repository, or another repo with a similar `[cli.publish-check]`, should exercise publishing in CI without registry mutations |
 | Plan ready package publishing    | `monochange step plan-publish-rate-limits --readiness <path>`       | You want rate-limit batches that exclude non-ready package work                                                                    |
-| Publish packages to registries   | `monochange publish packages --output <path>`                       | You want `cargo publish`, `npm publish`, `deno publish`, or `dart pub publish` style package publication                           |
+| Publish packages to registries   | `monochange publish packages --output <path>`                       | You want `cargo publish`, `npm publish`, or `dart pub publish` style package publication                                           |
 | Bootstrap release packages       | `monochange publish placeholder`                                    | You need a release-record-scoped placeholder bootstrap artifact before rerunning readiness                                         |
 | Create post-merge release tags   | `monochange step tag-release --from HEAD`                           | You merged a monochange release commit and now need to create and push its declared tag set                                        |
 | Repair a recent release          | `monochange step retarget-release --from <tag> --target <commit>`   | You need to retarget a just-created release to a later commit                                                                      |
@@ -83,23 +83,23 @@ Keep a dry-run publish check in the release workflow as the final gate before re
 
 <!-- {=projectCapabilityMatrix} -->
 
-| Capability                                                                     | Current status                                                                                                                        |
-| ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------- |
-| Multi-ecosystem discovery                                                      | Cargo, npm/pnpm/Yarn/Bun, Deno, Dart, Flutter, Python, Go                                                                             |
-| Package release planning                                                       | Built in                                                                                                                              |
-| Grouped/shared versioning                                                      | Built in                                                                                                                              |
-| Internal dependency version synchronization                                    | All supported ecosystems via `monochange versions`; release planning also updates supported ecosystems during releases                |
-| Dry-run release diff previews                                                  | Built in via `monochange preview --diff`; configured workflows may expose `monochange run release --dry-run --diff`                   |
-| Durable release history and post-merge tagging                                 | Built in via `ReleaseRecord`, `monochange step release-record`, `monochange step tag-release`, and `monochange step retarget-release` |
-| Hosted provider releases                                                       | GitHub, GitLab, Gitea, Forgejo                                                                                                        |
-| Hosted release requests                                                        | GitHub, GitLab, Gitea, Forgejo                                                                                                        |
-| Python release planning                                                        | Built in for discovery, version rewrites, dependency rewrites, lockfile command inference, and PyPI publishing                        |
-| Go release planning                                                            | Built in for `go.mod` discovery, dependency rewrites, `go mod tidy` inference, and Go proxy tag publishing                            |
-| Built-in registry publishing                                                   | `crates.io`, `npm`, `jsr`, `pub.dev`, `pypi`, Go proxy tags; use external mode for custom registries                                  |
-| GitHub npm trusted-publishing diagnostics                                      | Built in; registry-side enrollment stays manual or external                                                                           |
-| GitHub trusted-publishing guidance for `crates.io`, `jsr`, `pub.dev`, and PyPI | Built in, but manual registry enrollment is still required                                                                            |
-| GitLab trusted-publishing auto-derivation                                      | Not built in                                                                                                                          |
-| Release-retarget sync for hosted releases                                      | GitHub first                                                                                                                          |
+| Capability                                                              | Current status                                                                                                                        |
+| ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| Multi-ecosystem discovery                                               | Cargo, npm/pnpm/Yarn/Bun, Dart, Flutter, Python, Go                                                                                   |
+| Package release planning                                                | Built in                                                                                                                              |
+| Grouped/shared versioning                                               | Built in                                                                                                                              |
+| Internal dependency version synchronization                             | All supported ecosystems via `monochange versions`; release planning also updates supported ecosystems during releases                |
+| Dry-run release diff previews                                           | Built in via `monochange preview --diff`; configured workflows may expose `monochange run release --dry-run --diff`                   |
+| Durable release history and post-merge tagging                          | Built in via `ReleaseRecord`, `monochange step release-record`, `monochange step tag-release`, and `monochange step retarget-release` |
+| Hosted provider releases                                                | GitHub, GitLab, Gitea, Forgejo                                                                                                        |
+| Hosted release requests                                                 | GitHub, GitLab, Gitea, Forgejo                                                                                                        |
+| Python release planning                                                 | Built in for discovery, version rewrites, dependency rewrites, lockfile command inference, and PyPI publishing                        |
+| Go release planning                                                     | Built in for `go.mod` discovery, dependency rewrites, `go mod tidy` inference, and Go proxy tag publishing                            |
+| Built-in registry publishing                                            | `crates.io`, `npm`, `pub.dev`, `pypi`, Go proxy tags; use external mode for custom registries                                         |
+| GitHub npm trusted-publishing diagnostics                               | Built in; registry-side enrollment stays manual or external                                                                           |
+| GitHub trusted-publishing guidance for `crates.io`, `pub.dev`, and PyPI | Built in, but manual registry enrollment is still required                                                                            |
+| GitLab trusted-publishing auto-derivation                               | Not built in                                                                                                                          |
+| Release-retarget sync for hosted releases                               | GitHub first                                                                                                                          |
 
 <!-- {/projectCapabilityMatrix} -->
 
@@ -108,7 +108,7 @@ Keep a dry-run publish check in the release workflow as the final gate before re
 The workflow sketches below assume the job already has:
 
 - the `monochange` CLI available as `monochange`
-- the native ecosystem toolchain it needs (`npm`/`pnpm`, `cargo`, `deno`, `dart`, `flutter`, `uv`, `poetry`, or your external publishing tool)
+- the native ecosystem toolchain it needs (`npm`/`pnpm`, `cargo`, `dart`, `flutter`, `uv`, `poetry`, or your external publishing tool)
 - repository checkout with enough history for release-record inspection
 
 In the monochange repository itself, that usually means entering the `devenv` shell. In other repositories, it may mean installing `@monochange/cli` or `monochange` explicitly before the publish step.
@@ -351,68 +351,6 @@ Recommended setup:
    - `mode = "builtin"` and let monochange own the publish command, or
    - `mode = "external"` and use the official crates.io auth action directly
 
-### GitHub + Deno / JSR trusted publishing
-
-Config:
-
-```toml
-[source]
-provider = "github"
-owner = "owner"
-repo = "repo"
-
-[ecosystems.deno.publish]
-enabled = true
-mode = "builtin"
-trusted_publishing = true
-registry = "jsr"
-```
-
-Workflow sketch:
-
-```yaml
-name: publish-jsr
-
-on:
-  push:
-    branches: [main]
-
-jobs:
-  publish:
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      id-token: write
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          fetch-depth: 0
-
-      - uses: ./.github/actions/devenv
-        with:
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: detect monochange release commit
-        shell: bash
-        run: |
-          set -euo pipefail
-          if ! devenv shell -- monochange step release-record --from HEAD --format json >/tmp/release-record.json 2>/dev/null; then
-            echo "HEAD is not a monochange release commit; skipping publish"
-            exit 0
-          fi
-
-      - name: publish JSR packages
-        run: |
-          devenv shell -- monochange publish readiness --from HEAD --output .monochange/readiness.json
-          devenv shell -- monochange run publish
-```
-
-Current behavior matches Cargo more than npm:
-
-- monochange can validate the trust expectation and report the setup URL
-- monochange does **not** auto-configure JSR trust on GitHub
-- manual registry enrollment is still required before the built-in publish can proceed
-
 ### GitHub + Dart / Flutter (`pub.dev`) trusted publishing
 
 Config for monochange-managed release planning:
@@ -645,41 +583,6 @@ publish_cargo:
 
 If you need a crates.io token or a more customized release process, inject the credential in GitLab CI or switch the package to `mode = "external"`.
 
-### GitLab + Deno / JSR
-
-Config:
-
-```toml
-[ecosystems.deno.publish]
-enabled = true
-mode = "builtin"
-trusted_publishing = false
-registry = "jsr"
-```
-
-Workflow sketch:
-
-```yaml
-publish_jsr:
-  image: denoland/deno:latest
-  stage: publish
-  rules:
-    - if: "$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH"
-  script:
-    - git fetch --force --tags origin
-    - |
-      set -euo pipefail
-      if monochange step release-record --from HEAD --format json >/tmp/release-record.json 2>/dev/null; then
-        monochange step tag-release --from HEAD
-        monochange publish readiness --from HEAD --output .monochange/readiness.json
-        monochange publish packages
-      else
-        echo "not a release commit"
-      fi
-```
-
-If your JSR auth bootstrap is more specialized than the built-in path expects, prefer `mode = "external"` and run the native publish command yourself.
-
 ### GitLab + Dart / Flutter
 
 Config:
@@ -713,7 +616,7 @@ publish_pub_dev:
       fi
 ```
 
-As with JSR, use `mode = "external"` when you need CI-specific auth or publish orchestration outside monochange's built-in assumptions.
+If you need CI-specific auth or publish orchestration outside monochange's built-in assumptions, use `mode = "external"`.
 
 ## Long-running release PR branch flow
 

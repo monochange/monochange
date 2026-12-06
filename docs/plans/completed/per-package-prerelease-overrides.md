@@ -9,7 +9,7 @@ In practice, teams frequently need **selective** prerelease mode:
 1. **Incubating / never-released package**: a brand-new package is added to the repository (often inside an existing version group) and is not yet ready for stable consumption, while every other package must continue shipping normally.
 2. **Pre-release testing on an already-released package**: a package already at `1.0.0` has breaking or experimental v2 work (`2.0.0-rc.1`, `2.0.0-rc.2`, or `2.0.0-alpha.1`) that early adopters should test without editing the canonical `monochange.toml` on `main`.
 3. **Branch-scoped overrides**: a release or preview branch needs package-level or group-level prerelease overrides without mutating `monochange.toml` (avoiding merge conflicts when syncing with `main`).
-4. **Grouped packages**: most packages ship together inside a `[group.<id>]`, and a branch override needs to put *one* member of that group into prerelease mode without forcing a breaking bump on the rest of the stable group.
+4. **Grouped packages**: most packages ship together inside a `[group.<id>]`, and a branch override needs to put _one_ member of that group into prerelease mode without forcing a breaking bump on the rest of the stable group.
 
 ## Design decisions
 
@@ -45,14 +45,14 @@ A group member `pkg` detaches from its group `G` during release planning if and 
 
 ### 3. Never-released vs already-released packages
 
-| Starting state | Recommended settings | Prerelease progression | Graduation |
-|---|---|---|---|
-| Already released `1.0.0`, breaking v2 work | `base = "planned"` (default), `channel = "rc"`, `start_number = 1` | `2.0.0-rc.1` → `2.0.0-rc.2` | `2.0.0` (from `original_stable = 1.0.0`) |
-| Never released `0.0.0`, heading for `0.1.0` | `base = "planned"`, `channel = "alpha"`, `start_number = 1` + `major` changeset | `0.1.0-alpha.1` → `0.1.0-alpha.2` | `0.1.0` |
-| Never released `0.1.0`, previewing `0.1.0` | `base = "current-stable"`, `channel = "alpha"` | `0.1.0-alpha.0` → `0.1.0-alpha.1` | `0.1.1` with preserved changesets (or `0.1.0` with explicit version) |
-| Never released manifest already `0.1.0-alpha.0` | `base = "current-stable"`, `channel = "alpha"` | `0.1.0-alpha.1` (reads manifest prerelease as `latest` when no state exists yet) | `0.1.0` / `0.1.1` |
-| Never released tag-versioned (`initial_version = "0.1.0"`, no tags) | `base = "current-stable"`, `channel = "rc"`, `start_number = 1` | `0.1.0-rc.1` → `0.1.0-rc.2` | `0.1.1` (or `0.1.0`) |
-| Never released `0.1.0` inside mature group `1.4.0` | `[package.exp.prerelease]` `channel = "alpha"`, `base = "current-stable"` | `exp` ships `0.1.0-alpha.0` while group ships `1.4.1` | Rejoins group in lockstep at `1.5.0` |
+| Starting state                                                      | Recommended settings                                                            | Prerelease progression                                                           | Graduation                                                           |
+| ------------------------------------------------------------------- | ------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- | -------------------------------------------------------------------- |
+| Already released `1.0.0`, breaking v2 work                          | `base = "planned"` (default), `channel = "rc"`, `start_number = 1`              | `2.0.0-rc.1` → `2.0.0-rc.2`                                                      | `2.0.0` (from `original_stable = 1.0.0`)                             |
+| Never released `0.0.0`, heading for `0.1.0`                         | `base = "planned"`, `channel = "alpha"`, `start_number = 1` + `major` changeset | `0.1.0-alpha.1` → `0.1.0-alpha.2`                                                | `0.1.0`                                                              |
+| Never released `0.1.0`, previewing `0.1.0`                          | `base = "current-stable"`, `channel = "alpha"`                                  | `0.1.0-alpha.0` → `0.1.0-alpha.1`                                                | `0.1.1` with preserved changesets (or `0.1.0` with explicit version) |
+| Never released manifest already `0.1.0-alpha.0`                     | `base = "current-stable"`, `channel = "alpha"`                                  | `0.1.0-alpha.1` (reads manifest prerelease as `latest` when no state exists yet) | `0.1.0` / `0.1.1`                                                    |
+| Never released tag-versioned (`initial_version = "0.1.0"`, no tags) | `base = "current-stable"`, `channel = "rc"`, `start_number = 1`                 | `0.1.0-rc.1` → `0.1.0-rc.2`                                                      | `0.1.1` (or `0.1.0`)                                                 |
+| Never released `0.1.0` inside mature group `1.4.0`                  | `[package.exp.prerelease]` `channel = "alpha"`, `base = "current-stable"`       | `exp` ships `0.1.0-alpha.0` while group ships `1.4.1`                            | Rejoins group in lockstep at `1.5.0`                                 |
 
 ### 4. Mixed-mode invariants (avoiding footguns)
 
@@ -63,7 +63,7 @@ A group member `pkg` detaches from its group `G` during release planning if and 
    - When a single changeset file targets both stable and prerelease packages (including direct `group: minor` changesets with a detached prerelease member), the already-released stable targets are recorded in `.monochange/prerelease-state.json` under `settled_changeset_targets` so they are never re-bumped on later runs while the file stays alive for the prerelease package.
 3. **Dependency graph safety**:
    - Prerelease packages never propagate bumps into stable dependents and stable manifests are never synced to depend on prerelease versions (`2.0.0-rc.1`). A clear plan warning explains the withheld bump/sync.
-   - Stable releases *do* propagate into prerelease dependents and sync their dependency constraints normally.
+   - Stable releases _do_ propagate into prerelease dependents and sync their dependency constraints normally.
    - Prerelease-to-prerelease dependencies propagate and sync normally.
 4. **Per-target changelogs, release notes, publishing, tags, and hosted releases**:
    - Stable targets write changelog files, publish packages, move floating tags, and create normal GitHub/Gitea/Forgejo releases (`prerelease: false`).
@@ -88,6 +88,6 @@ A group member `pkg` detaches from its group `G` during release planning if and 
 ## Open questions / follow-ups for review
 
 1. **0-based vs 1-based default**: `start_number` defaults to `0` (`alpha.0`, `rc.0`) for backward compatibility with existing `[prerelease]` workflows, and can be set to `1` (`rc.1`, `alpha.1`). Should `1` become the default for a future major version, or stay `0` with `start_number = 1` opt-in?
-2. **Validation during graduation PRs**: today `monochange check` rejects `.monochange/prerelease-state.json` when no prerelease mode is enabled anywhere. When a PR deletes `.monochange/overrides.toml` to graduate the *last* prerelease package, `monochange check` on that PR will currently require either deleting the state file manually or teaching `check` to recognize a pending graduation (when `.monochange/prerelease-state.json` matches a prerelease manifest version on disk and changesets exist to graduate it). Worth deciding before shipping!
-3. **Explicit "hold back / never release" mode**: if a team wants a package to not release *at all* (not even as a prerelease tag), that is a distinct `release = false` / `frozen` override in `.monochange/overrides.toml` rather than prerelease mode, and `.monochange/overrides.toml` naturally gives a clean home for future per-branch overrides beyond `prerelease` (e.g., `publish`, `bump_ceiling`, `frozen`).
+2. **Validation during graduation PRs**: today `monochange check` rejects `.monochange/prerelease-state.json` when no prerelease mode is enabled anywhere. When a PR deletes `.monochange/overrides.toml` to graduate the _last_ prerelease package, `monochange check` on that PR will currently require either deleting the state file manually or teaching `check` to recognize a pending graduation (when `.monochange/prerelease-state.json` matches a prerelease manifest version on disk and changesets exist to graduate it). Worth deciding before shipping!
+3. **Explicit "hold back / never release" mode**: if a team wants a package to not release _at all_ (not even as a prerelease tag), that is a distinct `release = false` / `frozen` override in `.monochange/overrides.toml` rather than prerelease mode, and `.monochange/overrides.toml` naturally gives a clean home for future per-branch overrides beyond `prerelease` (e.g., `publish`, `bump_ceiling`, `frozen`).
 4. **JSON Schema & docs site**: run `cargo run -p xtask -- schema update` and update `docs/src/guide/04-configuration.md` once the final TOML shape is approved.

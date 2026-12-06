@@ -21,7 +21,7 @@ Use `PlaceholderPublish` when you want monochange to handle the initial registry
 That gives you:
 
 - automatic registry detection (the step skips packages that already exist)
-- ecosystem-aware publish commands (`cargo publish`, `npm publish`, `dart pub publish`, `deno publish`, and so on)
+- ecosystem-aware publish commands (`cargo publish`, `npm publish`, `dart pub publish`, and so on)
 - rate-limit planning before any mutation happens
 - dry-run previews that show what would be published without touching registries
 - structured `publish.*` template context for later `Command` steps

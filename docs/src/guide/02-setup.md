@@ -129,7 +129,7 @@ You get a concrete preview of the release plan without publishing anything or op
 When you are ready to move beyond planning:
 
 - use `monochange publish placeholder --dry-run` if some packages still need a bootstrap `0.0.0` release so they exist in their registries first
-- use `monochange publish packages --dry-run` to preview built-in package publication to `crates.io`, `npm`, `jsr`, or `pub.dev`
+- use `monochange publish packages --dry-run` to preview built-in package publication to `crates.io`, `npm`, or `pub.dev`
 - before real package publication, optionally write a readiness artifact with `monochange publish readiness --from HEAD --output .monochange/local/readiness.json` for preflight review, then run `monochange publish packages`
 - use `monochange step publish-release --dry-run --format json` only for hosted/provider releases such as GitHub releases
 

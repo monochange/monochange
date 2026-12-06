@@ -8,7 +8,7 @@
 
 `monochange` is the top-level entry point for the workspace.
 
-Reach for this crate when you want one API and CLI surface that discovers packages across Cargo, npm/pnpm/Yarn/Bun, Deno, Dart/Flutter, Python, and Go workspaces, exposes top-level commands from `monochange.toml`, and runs configured CLI commands from those definitions.
+Reach for this crate when you want one API and CLI surface that discovers packages across Cargo, npm/pnpm/Yarn/Bun, Dart/Flutter, Python, and Go workspaces, exposes top-level commands from `monochange.toml`, and runs configured CLI commands from those definitions.
 
 ## Why use it?
 
@@ -487,6 +487,8 @@ Reach for this crate when you want one adapter for npm, pnpm, Yarn, and Bun work
 <!-- {/monochangeNpmCrateDocs} -->
 
 <!-- {@monochangeDenoCrateDocs} -->
+
+> **Deprecated:** `monochange_deno`, Deno packages, and JSR publishing are deprecated and will be removed in monochange 1.0.0. The crate keeps working until then.
 
 `monochange_deno` discovers Deno packages and workspace members for the shared planner.
 

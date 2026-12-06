@@ -43,7 +43,7 @@ path = "crates/acme_cli"
 type = "cargo"
 ```
 
-Supported types are `cargo`, `npm`, `deno`, `dart`, `python`, and `go`. The older `flutter` spelling still parses and normalizes to the `dart` ecosystem.
+Supported types are `cargo`, `npm`, `dart`, `python`, and `go`. The older `flutter` spelling still parses and normalizes to the `dart` ecosystem.
 
 ## Package fields
 
@@ -276,7 +276,7 @@ versioned_files = [
 ]
 ```
 
-Accepted prefixes are `^`, `~`, `>=`, `=`, `v`, and `""`. Without one, typed entries use the ecosystem default: `^` for npm, deno, and dart, `>=` for python, `v` for go, and empty for cargo. `[ecosystems.<name>] dependency_version_prefix` overrides this default for typed `versioned_files` entries only. Automatic native dependency synchronization during preparation uses its own default strategy; changing the ecosystem prefix alone does not change native manifests. Add a typed entry for each native manifest whose dependency prefix you want to override. Selected entries run after native synchronization and before lockfile commands. The prefix affects internal dependency references only; a package's own `version` field is always written bare. See [Python and Go version writing](#python-and-go-version-writing) for ecosystems that have no built-in version writer. `format` and `regex` entries do not accept `prefix`.
+Accepted prefixes are `^`, `~`, `>=`, `=`, `v`, and `""`. Without one, typed entries use the ecosystem default: `^` for npm and dart, `>=` for python, `v` for go, and empty for cargo. `[ecosystems.<name>] dependency_version_prefix` overrides this default for typed `versioned_files` entries only. Automatic native dependency synchronization during preparation uses its own default strategy; changing the ecosystem prefix alone does not change native manifests. Add a typed entry for each native manifest whose dependency prefix you want to override. Selected entries run after native synchronization and before lockfile commands. The prefix affects internal dependency references only; a package's own `version` field is always written bare. See [Python and Go version writing](#python-and-go-version-writing) for ecosystems that have no built-in version writer. `format` and `regex` entries do not accept `prefix`.
 
 For a package-owned typed entry, a dependency field such as `fields = ["dependencies"]` selects that package's native manifest name by default; it does not update every dependency in the field. Entries run when their owning package releases. A `name` override accepts a configured package id, resolved to its native manifest name, or a literal native name. Dependency references use the selected dependency's planned release version; selecting another package does not stamp it with the owner's version. The selected dependency must also be in the release plan.
 
@@ -341,7 +341,7 @@ Regex entries cannot set `type`, `prefix`, `fields`, or `name`, because they ope
 
 ### Python and Go version writing
 
-Native manifest version fields are rewritten automatically for Cargo (`Cargo.toml`), npm (`package.json`), Deno (`deno.json`), and Dart (`pubspec.yaml`). Python and Go have no built-in manifest version writer, so a release can plan a new version and rewrite internal dependency constraints while leaving the package's own version untouched unless you configure it.
+Native manifest version fields are rewritten automatically for Cargo (`Cargo.toml`), npm (`package.json`), and Dart (`pubspec.yaml`). Python and Go have no built-in manifest version writer, so a release can plan a new version and rewrite internal dependency constraints while leaving the package's own version untouched unless you configure it.
 
 **Python**: `pyproject.toml` `[project].version` or Poetry `[tool.poetry].version` is only rewritten when a typed `versioned_files` entry for that file lists `version` in `fields`:
 
@@ -526,7 +526,7 @@ require_registry_provenance = false
 
 Only npm and JSR treat provenance as enforceable. PyPI, crates.io, pub.dev, and Go proxy publishing reject this requirement, because monochange cannot verify equivalent registry-native attestations for those flows.
 
-Built-in publishing targets the canonical public registry for each ecosystem: Cargo to `crates.io`, npm to `npm`, Deno to `jsr`, Dart and Flutter to `pub.dev`, Python to `pypi`, and Go modules to a proxy through VCS tags. Use `mode = "external"` for private registries and custom release jobs.
+Built-in publishing targets the canonical public registry for each ecosystem: Cargo to `crates.io`, npm to `npm`, Dart and Flutter to `pub.dev`, Python to `pypi`, and Go modules to a proxy through VCS tags. Use `mode = "external"` for private registries and custom release jobs.
 
 ## Changelog configuration
 

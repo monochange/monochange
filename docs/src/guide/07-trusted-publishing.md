@@ -4,7 +4,6 @@ monochange supports built-in package publishing for the canonical public registr
 
 - Cargo → `crates.io`
 - npm packages → `npm`
-- Deno packages → `jsr`
 - Dart / Flutter packages → `pub.dev`
 - Python packages → `pypi`
 - Go modules → `go_proxy` via VCS tags
@@ -32,7 +31,6 @@ Trusted publishing support is not uniform across registries or CI providers. mon
 | -------------- | --------- | -------------------------------------------------- | ----------------------------------- | -------------------------------------------------------- | ----------------------------------------------------- | ----------------------------------------- |
 | npm            | npm       | GitHub Actions, GitLab CI/CD                       | Yes                                 | GitHub Actions context only                              | No; run `npm trust github ...` manually or externally | Yes, npm provenance                       |
 | cargo          | crates.io | GitHub Actions                                     | Yes                                 | No                                                       | No                                                    | No registry-native package provenance     |
-| deno           | jsr       | GitHub Actions                                     | Yes                                 | No                                                       | No                                                    | Yes, JSR package provenance               |
 | dart / flutter | pub.dev   | GitHub Actions, Google Cloud Build                 | Yes                                 | No                                                       | No                                                    | No registry-native package provenance     |
 | python         | PyPI      | GitHub Actions, GitLab CI/CD, Google Cloud Build   | Yes                                 | No                                                       | No                                                    | Yes, PEP 740 digital attestations         |
 | go             | Go proxy  | None; VCS tags are used instead                    | N/A                                 | N/A                                                      | Creates module tags                                   | Source-control provenance only            |
@@ -44,7 +42,7 @@ npm is the only ecosystem where monochange can render precise GitHub trusted-pub
 
 Go module publishing is included in the built-in package publisher, but it is not an OIDC trusted-publishing flow. Go versions are published by creating VCS tags. monochange uses `git tag`, choosing `v1.2.3` for a root module and path-prefixed tags such as `api/v1.2.3` for submodules, then checks availability through the Go module proxy.
 
-For `crates.io`, `jsr`, `pub.dev`, and PyPI, monochange reports the setup URL for each package and blocks the next built-in registry publish until the trust configuration has been completed manually. It also preflights the trusted-publishing context for those registries, surfacing the provider capability message and, for GitHub contexts, the repository, workflow, and environment it expects when that context can be resolved.
+For `crates.io`, `pub.dev`, and PyPI, monochange reports the setup URL for each package and blocks the next built-in registry publish until the trust configuration has been completed manually. It also preflights the trusted-publishing context for those registries, surfacing the provider capability message and, for GitHub contexts, the repository, workflow, and environment it expects when that context can be resolved.
 
 ## monochange configuration
 
@@ -71,12 +69,6 @@ require_registry_provenance = true
 
 [ecosystems.cargo.publish]
 trusted_publishing = true
-
-[ecosystems.deno.publish]
-trusted_publishing = true
-
-[ecosystems.deno.publish.attestations]
-require_registry_provenance = true
 
 [ecosystems.dart.publish]
 trusted_publishing = true
@@ -157,7 +149,7 @@ Behavior details:
 Trusted publishing and attestations answer different questions:
 
 - **trusted publishing** decides which CI/OIDC identity may publish a package
-- **registry-native package provenance** records where a published package came from in registries that support it, such as npm provenance, JSR provenance, and PyPI PEP 740 attestations
+- **registry-native package provenance** records where a published package came from in registries that support it, such as npm provenance and PyPI PEP 740 attestations
 - **GitHub release artifact attestations** cover release assets uploaded to GitHub Releases and are separate from package-registry provenance
 
 Trusted publishing does not automatically require registry provenance. Enable provenance explicitly for registries where you want monochange to enforce it:
@@ -183,7 +175,7 @@ When `publish.attestations.require_registry_provenance = true`, built-in release
 2. The current environment exposes a verifiable CI/OIDC identity.
 3. The provider/registry capability matrix says registry-native provenance is available for that identity.
 
-Today this is enforceable for npm trusted publishing and JSR publishing from supported OIDC contexts. The capability matrix records PyPI PEP 740 attestations as registry-native provenance, but monochange rejects `require_registry_provenance` for PyPI until the built-in Python publisher exposes a publish command that can require uploading those attestations. It also rejects `crates.io`, `pub.dev`, Go proxy publication, and custom registries because those flows do not expose registry-native package provenance that monochange can require without creating false assurance.
+Today this is enforceable for npm trusted publishing from supported OIDC contexts. The capability matrix records PyPI PEP 740 attestations as registry-native provenance, but monochange rejects `require_registry_provenance` for PyPI until the built-in Python publisher exposes a publish command that can require uploading those attestations. It also rejects `crates.io`, `pub.dev`, Go proxy publication, and custom registries because those flows do not expose registry-native package provenance that monochange can require without creating false assurance.
 
 For GitHub release assets, keep the policy under `[source.releases.attestations]`:
 
@@ -385,52 +377,6 @@ Useful references:
 - `https://crates.io/docs/trusted-publishing`
 - `https://rust-lang.github.io/rfcs/3691-trusted-publishing-cratesio.html`
 
-## jsr
-
-### Registry-side setup
-
-JSR supports tokenless publishing from GitHub Actions.
-
-**Manual setup step**
-
-- go to the package on `jsr.io`
-- open **Settings**
-- link the package to the GitHub repository that is allowed to publish it
-
-monochange reports the package URL and expects this repository-linking step to be completed manually.
-
-### Workflow setup
-
-A minimal GitHub Actions job looks like this:
-
-```yaml
-permissions:
-  contents: read
-  id-token: write
-
-steps:
-  - uses: actions/checkout@v6
-  - run: npx jsr publish
-```
-
-You can also publish with:
-
-```bash
-deno publish
-```
-
-### monochange notes
-
-- JSR's tokenless publishing is GitHub Actions focused.
-- Other CI providers still need token-based publishing.
-- monochange does not yet link the package to the repository for you.
-- If the package does not exist yet, placeholder publishing can bootstrap the registry entry before you finish the repository-link step.
-
-Useful references:
-
-- `https://jsr.io/docs/publishing-packages`
-- `https://jsr.io/docs/trust`
-
 ## pub.dev
 
 ### Registry-side setup
@@ -616,18 +562,17 @@ In those cases, you can still use the same registry-side trusted-publishing setu
 
 monochange is intentionally conservative here.
 
-Today, monochange does not perform registry-side trusted-publishing enrollment during real package publishing. npm has the richest repair guidance because monochange can render the expected `npm trust github ...` command, but the command is still manual or external. For `crates.io`, `jsr`, `pub.dev`, and PyPI, monochange focuses on setup guidance, preflight checks, and actionable diagnostics instead of trying to mutate registry-side trust records automatically.
+Today, monochange does not perform registry-side trusted-publishing enrollment during real package publishing. npm has the richest repair guidance because monochange can render the expected `npm trust github ...` command, but the command is still manual or external. For `crates.io`, `pub.dev`, and PyPI, monochange focuses on setup guidance, preflight checks, and actionable diagnostics instead of trying to mutate registry-side trust records automatically.
 
 Areas that may become more automated later, where the registry and CI contracts make it safe enough, include:
 
 - **`crates.io`**: stronger preflight validation around explicit workflow filenames, environment alignment, and clearer checks for first-publish bootstrap versus post-bootstrap trusted publishing
-- **`jsr`**: better repository-link diagnostics and package metadata checks before publish, especially when the package already exists but repository-side linking is incomplete
 - **`pub.dev`**: stronger validation that tag patterns, workflow triggers, working directories, and optional environments still match the automated-publishing setup expected by pub.dev
 - **PyPI**: stronger validation that the project trusted-publisher settings match the workflow name, environment, and package path monochange expects before running `uv publish`
 
 Areas that monochange does **not** promise:
 
-- auto-enrolling registry-side trusted-publisher records for any registry, including npm, `crates.io`, `jsr`, `pub.dev`, or PyPI
+- auto-enrolling registry-side trusted-publisher records for any registry, including npm, `crates.io`, `pub.dev`, or PyPI
 - bypassing browser-confirmed or admin-page-only steps that the registry intentionally keeps manual
 - inferring enough registry-side state to claim a package is fully enrolled when the registry does not expose that state safely or consistently
 

@@ -38,6 +38,15 @@ use walkdir::WalkDir;
 
 pub const DENO_MANIFEST_FILES: [&str; 2] = ["deno.json", "deno.jsonc"];
 
+/// Notice emitted while Deno and JSR support still work.
+const DEPRECATION_NOTICE: &str = "Deno and JSR support is deprecated and will be removed in monochange 1.0.0; migrate Deno packages before upgrading";
+
+fn warn_if_deprecated(in_use: bool) {
+	if in_use {
+		tracing::warn!("{DEPRECATION_NOTICE}");
+	}
+}
+
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub enum DenoVersionedFileKind {
 	Manifest,
@@ -231,6 +240,9 @@ impl EcosystemAdapter for DenoAdapter {
 #[tracing::instrument(skip_all)]
 #[must_use = "the discovery result must be checked"]
 /// Discover Deno packages rooted at `root`.
+///
+/// A deprecation warning is emitted through `tracing` when at least one package
+/// is found.
 pub fn discover_deno_packages(root: &Path) -> MonochangeResult<AdapterDiscovery> {
 	// Walk the directory tree once and reuse the results for both workspace
 	// manifest discovery and standalone package discovery.
@@ -280,12 +292,15 @@ fn discover_deno_packages_from_manifests(
 
 	packages.sort_by(|left, right| left.id.cmp(&right.id));
 	packages.dedup_by(|left, right| left.id == right.id);
+	warn_if_deprecated(!packages.is_empty());
 	tracing::debug!(packages = packages.len(), "discovered deno packages");
 
 	Ok(AdapterDiscovery { packages, warnings })
 }
 
 /// Load one explicitly configured Deno package without scanning unrelated manifests.
+///
+/// A deprecation warning is emitted through `tracing` when a package is loaded.
 #[must_use = "the package result must be checked"]
 pub fn load_configured_deno_package(
 	root: &Path,
@@ -301,7 +316,9 @@ pub fn load_configured_deno_package(
 			.unwrap_or_else(|| package_path.join(DENO_MANIFEST_FILES[0]))
 	};
 
-	parse_manifest(&manifest_path, manifest_path.parent().unwrap_or(root))
+	let package = parse_manifest(&manifest_path, manifest_path.parent().unwrap_or(root))?;
+	warn_if_deprecated(package.is_some());
+	Ok(package)
 }
 
 fn discover_workspace_packages(

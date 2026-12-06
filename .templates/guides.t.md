@@ -8,7 +8,6 @@ Tag baselines use the highest semantic version among repository tags that match 
 
 - Cargo workspaces and standalone crates
 - npm workspaces, pnpm workspaces, Bun workspaces, and standalone `package.json` packages
-- Deno workspaces and standalone `deno.json` / `deno.jsonc` packages
 - Dart and Flutter workspaces plus standalone `pubspec.yaml` packages
 - Python uv workspaces, Poetry projects, and standalone `pyproject.toml` packages
 - Go modules discovered from standalone `go.mod` files
@@ -642,10 +641,6 @@ lockfile_commands = [
 	# `cwd` is relative to the workspace root.
 	{ command = "pnpm install --lockfile-only", cwd = "packages/web" },
 ]
-
-[ecosystems.deno]
-enabled = true
-# Deno has no inferred lockfile command.
 
 [ecosystems.dart]
 enabled = true
@@ -1633,7 +1628,7 @@ Set `allow_workspace_inheritance = true` only when you intentionally want to per
 
 ## npm-family manifest lint rules
 
-npm-family rules apply to `package.json` manifests discovered through npm, pnpm, yarn, Bun, and Deno/npm-style package graphs.
+npm-family rules apply to `package.json` manifests discovered through npm, pnpm, yarn, and Bun.
 
 ### `npm/workspace-protocol`
 

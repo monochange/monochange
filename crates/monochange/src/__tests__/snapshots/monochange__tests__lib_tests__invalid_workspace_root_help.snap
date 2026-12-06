@@ -2,7 +2,7 @@
 source: crates/monochange/src/__tests__/lib_tests.rs
 expression: help
 ---
-monochange discovers packages across Cargo, npm/pnpm/Bun, Deno, Dart/Flutter, Python, and Go, then coordinates version bumps, changelogs, and release automation from a single monochange.toml config.
+monochange discovers packages across Cargo, npm/pnpm/Bun, Dart/Flutter, Python, and Go, then coordinates version bumps, changelogs, and release automation from a single monochange.toml config.
 
 Usage: monochange [OPTIONS] <COMMAND>
 

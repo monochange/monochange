@@ -82,7 +82,7 @@ Identical evidence found in several comparisons shares one finding and lists eve
 
 monochange compares package manifests at both endpoints. Adding or removing a package produces a `monochange/package-lifecycle` finding with `complete` coverage and high confidence. Removing a package proposes `major`, even when the package has no modeled public symbols. Adding one proposes `minor`.
 
-The built-in Cargo, JavaScript, Deno, and Dart source analyzers inspect syntax and package metadata. Their findings are `partial` and medium-confidence because they do not prove every language compatibility rule. Cargo packages can opt into a cargo-semver-checks matrix for stronger Rust evidence.
+The built-in Cargo, JavaScript, and Dart source analyzers inspect syntax and package metadata. Their findings are `partial` and medium-confidence because they do not prove every language compatibility rule. Cargo packages can opt into a cargo-semver-checks matrix for stronger Rust evidence.
 
 One Rust case carries a stronger verdict than the syntax default. A public `const` or `static` whose declared type is a slice (`&[T]`), a fixed-size array (`[T; N]`), or `Vec<T>` and whose initializer is a literal is compared element by element. Adding elements to the end is `additive` with a `minor` proposal and high confidence, matching `cargo semver-checks`, because the element type and every existing element stay the same. Removing an element, reordering elements, editing an existing element, or changing the declared element type stays `breaking`, and a non-literal initializer such as a path or a `vec![value; count]` repeat stays conservative because its elements cannot be enumerated.
 

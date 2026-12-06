@@ -237,7 +237,7 @@ A few built-ins are deliberately narrow:
 `monochange versions` has two supported subcommands:
 
 - `monochange versions list` prints a read-only flat inventory of current package and group versions, keyed by the exact monochange id.
-- `monochange versions sync` synchronizes internal workspace dependency constraints across all supported ecosystems (Cargo, Dart, Deno, Go, npm, and Python).
+- `monochange versions sync` synchronizes internal workspace dependency constraints across all supported ecosystems (Cargo, Dart, Go, npm, and Python).
 
 ```bash
 # Read-only version inventory

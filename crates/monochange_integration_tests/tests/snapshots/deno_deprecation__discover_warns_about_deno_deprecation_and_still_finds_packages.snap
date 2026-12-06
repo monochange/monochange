@@ -1,0 +1,5 @@
+---
+source: crates/monochange_integration_tests/tests/deno_deprecation.rs
+expression: stderr
+---
+warning: Deno and JSR support is deprecated and will be removed in monochange 1.0.0; migrate Deno packages before upgrading

@@ -4,7 +4,9 @@ Use this when adding monochange to an existing monorepo.
 
 ## Discovery
 
-1. List package ecosystems: Cargo, npm, Deno, Dart/Flutter, Python, Go.
+1. List package ecosystems: Cargo, npm, Dart/Flutter, Python, Go.
+
+   Deno packages (`deno.json`, `deno.jsonc`) and `jsr` publishing are deprecated and will be removed in monochange 1.0.0. Keep them working where a repository already configures them and say so in your summary, but do not set them up for new packages.
 2. Identify package ids that should be release-managed.
 3. Identify private packages or applications that should be excluded from releases.
 4. Identify groups that must share a version.

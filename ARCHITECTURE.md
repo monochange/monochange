@@ -41,7 +41,7 @@
 - Ecosystem crates own package-manager-specific behavior:
   - `crates/monochange_cargo`
   - `crates/monochange_npm`
-  - `crates/monochange_deno`
+  - `crates/monochange_deno` (deprecated; frozen until removal in monochange 1.0.0)
   - `crates/monochange_dart`
   - `crates/monochange_python`
   - `crates/monochange_go`

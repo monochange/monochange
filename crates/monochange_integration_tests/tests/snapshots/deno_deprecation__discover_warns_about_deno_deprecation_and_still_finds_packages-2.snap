@@ -1,0 +1,39 @@
+---
+source: crates/monochange_integration_tests/tests/deno_deprecation.rs
+expression: discovery
+---
+{
+  "dependencies": [
+    {
+      "direct": true,
+      "from": "deno:packages/tool/deno.json",
+      "kind": "runtime",
+      "to": "deno:packages/shared/deno.json"
+    }
+  ],
+  "packages": [
+    {
+      "ecosystem": "deno",
+      "id": "deno:packages/shared/deno.json",
+      "manifest_path": "packages/shared/deno.json",
+      "name": "deno-shared",
+      "publish_state": "public",
+      "version": "1.0.0",
+      "version_group": null,
+      "workspace_root": "."
+    },
+    {
+      "ecosystem": "deno",
+      "id": "deno:packages/tool/deno.json",
+      "manifest_path": "packages/tool/deno.json",
+      "name": "deno-tool",
+      "publish_state": "public",
+      "version": "1.0.0",
+      "version_group": null,
+      "workspace_root": "."
+    }
+  ],
+  "version_groups": [],
+  "warnings": [],
+  "workspace_root": "."
+}
