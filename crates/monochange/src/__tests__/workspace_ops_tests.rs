@@ -313,6 +313,7 @@ fn validate_and_discover_release_workspace_cover_fallback_and_errors() {
 			cli: None,
 			display_version: None,
 			values: BTreeMap::new(),
+			prerelease: None,
 		}],
 		..configuration
 	};
@@ -362,6 +363,7 @@ fn validate_and_discover_release_workspace_cover_fallback_and_errors() {
 			cli: None,
 			display_version: None,
 			values: BTreeMap::new(),
+			prerelease: None,
 		}],
 		groups: Vec::new(),
 		cli: Vec::new(),
@@ -427,6 +429,7 @@ fn validate_and_discover_release_workspace_cover_fallback_and_errors() {
 			cli: None,
 			display_version: None,
 			values: BTreeMap::new(),
+			prerelease: None,
 		}],
 		groups: Vec::new(),
 		cli: Vec::new(),
@@ -1026,6 +1029,7 @@ fn github_actions_definition(id: &str, path: &str) -> monochange_core::PackageDe
 		cli: None,
 		display_version: None,
 		values: BTreeMap::new(),
+		prerelease: None,
 	}
 }
 

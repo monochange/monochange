@@ -123,6 +123,7 @@ fn sample_package_definition(config_id: &str) -> PackageDefinition {
 		cli: None,
 		display_version: None,
 		values: BTreeMap::new(),
+		prerelease: None,
 	}
 }
 
@@ -152,6 +153,7 @@ fn sample_group_definition(include: GroupChangelogInclude) -> GroupDefinition {
 		classification_enforced: None,
 
 		floating_tags: Vec::new(),
+		prerelease: None,
 	}
 }
 

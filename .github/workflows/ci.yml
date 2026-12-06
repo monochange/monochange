@@ -103,7 +103,7 @@ jobs:
         run: |
           set -euo pipefail
           cargo test --locked --all-features -p monochange --test affected --test changeset_policy --test release_apply --test release_record --test pre_stable_versioning --test changelog_formats --test release_notes_and_propagation --test ci_gatekeeper
-          cargo test --locked --all-features -p monochange_integration_tests --test bump_propagation --test cargo_api_classification --test changelog_streams --test create_change_file --test config_loading_globs --test prerelease_workflow --test publish_plan_order --test release_values --test release_record_artifacts
+          cargo test --locked --all-features -p monochange_integration_tests --test bump_propagation --test cargo_api_classification --test changelog_streams --test create_change_file --test config_loading_globs --test overrides_schema --test prerelease_workflow --test publish_plan_order --test release_values --test release_record_artifacts
 
       # Publishing from release tags: the integration test runs the `monochange`
       # binary, built first, on each tag of a release. Unit tests for

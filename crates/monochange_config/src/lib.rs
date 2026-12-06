@@ -56,6 +56,7 @@ use monochange_core::PackageRecord;
 use monochange_core::PackageType;
 use monochange_core::PrereleaseBase;
 use monochange_core::PrereleaseConfiguration;
+use monochange_core::PrereleaseOverride;
 use monochange_core::ProviderMergeRequestSettings;
 use monochange_core::ProviderReleaseNotesSource;
 use monochange_core::ProviderReleaseSettings;
@@ -388,6 +389,97 @@ pub(crate) struct RawPackageDefinition {
 	publish: RawPublishSettings,
 	#[serde(default)]
 	cli: Option<RawPackageCliDefinition>,
+	#[serde(default)]
+	prerelease: Option<RawPrereleaseOverride>,
+}
+
+/// Raw prerelease override accepted on `[package.<id>]`, `[group.<id>]`, or in
+/// `.monochange/overrides.toml`.
+///
+/// Supports three forms:
+/// - `prerelease = true` / `prerelease = false`
+/// - `prerelease = "rc"` (enables prerelease mode on the named channel)
+/// - `[package.<id>.prerelease]` / `[group.<id>.prerelease]` detailed table
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(untagged)]
+#[cfg_attr(feature = "schema", schemars(rename = "prerelease_override"))]
+pub(crate) enum RawPrereleaseOverride {
+	Enabled(bool),
+	Channel(String),
+	Detailed(PrereleaseOverride),
+}
+
+impl RawPrereleaseOverride {
+	fn into_override(self) -> PrereleaseOverride {
+		match self {
+			Self::Enabled(enabled) => {
+				PrereleaseOverride {
+					enabled: Some(enabled),
+					..PrereleaseOverride::default()
+				}
+			}
+			Self::Channel(channel) => {
+				PrereleaseOverride {
+					enabled: Some(true),
+					channel: Some(channel),
+					..PrereleaseOverride::default()
+				}
+			}
+			Self::Detailed(override_cfg) => override_cfg,
+		}
+	}
+}
+
+/// Raw `.monochange/overrides.toml` document layered onto `monochange.toml`.
+///
+/// Use this optional branch-scoped overlay to enable or customize prerelease
+/// mode for specific packages, groups, or branch defaults without modifying
+/// the canonical `monochange.toml`.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Deserialize, Default)]
+#[cfg_attr(feature = "schema", schemars(rename = "overrides_configuration"))]
+#[serde(deny_unknown_fields)]
+struct RawWorkspaceOverridesConfiguration {
+	/// Workspace-level `[prerelease]` override or shared branch defaults.
+	///
+	/// When specified as a `[prerelease]` table without an explicit `enabled`
+	/// field, the base `enabled` flag from `monochange.toml` is preserved so a
+	/// branch can share settings (such as `start_number = 1` or `branches`)
+	/// across per-package overrides without enabling workspace-wide prerelease
+	/// mode.
+	#[serde(default)]
+	prerelease: Option<RawPrereleaseOverride>,
+	/// Per-package overrides keyed by configured `[package.<id>]` id.
+	#[serde(default)]
+	package: BTreeMap<String, RawPackageOverride>,
+	/// Per-group overrides keyed by configured `[group.<id>]` id.
+	#[serde(default)]
+	group: BTreeMap<String, RawGroupOverride>,
+}
+
+/// Package-level override entry inside `.monochange/overrides.toml`.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Deserialize, Default)]
+#[cfg_attr(feature = "schema", schemars(rename = "package_override"))]
+#[serde(deny_unknown_fields)]
+struct RawPackageOverride {
+	/// Override prerelease behavior for this package (`true`, `false`, channel
+	/// string such as `"rc"`, or a `[package.<id>.prerelease]` table).
+	#[serde(default)]
+	prerelease: Option<RawPrereleaseOverride>,
+}
+
+/// Group-level override entry inside `.monochange/overrides.toml`.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Deserialize, Default)]
+#[cfg_attr(feature = "schema", schemars(rename = "group_override"))]
+#[serde(deny_unknown_fields)]
+struct RawGroupOverride {
+	/// Override prerelease behavior for this group (`true`, `false`, channel
+	/// string such as `"rc"`, or a `[group.<id>.prerelease]` table).
+	#[serde(default)]
+	prerelease: Option<RawPrereleaseOverride>,
 }
 
 /// Raw `[package.<id>].cli` value: the binary name plus the command that
@@ -491,6 +583,8 @@ pub(crate) struct RawGroupDefinition {
 	initial_version: Option<Version>,
 	#[serde(default)]
 	floating_tags: Vec<FloatingTagFormat>,
+	#[serde(default)]
+	prerelease: Option<RawPrereleaseOverride>,
 }
 
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -1040,6 +1134,15 @@ fn parse_group_changelog_include(
 /// Return the canonical `monochange.toml` path under `root`.
 pub fn config_path(root: &Path) -> PathBuf {
 	root.join(CONFIG_FILE)
+}
+
+/// Workspace-relative path to the optional branch-level configuration overrides file.
+pub const OVERRIDES_CONFIG_PATH: &str = ".monochange/overrides.toml";
+
+#[must_use]
+/// Return the canonical `.monochange/overrides.toml` path under `root`.
+pub fn overrides_config_path(root: &Path) -> PathBuf {
+	root.join(OVERRIDES_CONFIG_PATH)
 }
 
 #[allow(clippy::match_same_arms)]
@@ -2162,6 +2265,7 @@ fn build_package_definitions(
 				values: package.values,
 				display_version: package.display_version,
 				publish,
+				prerelease: package.prerelease.map(RawPrereleaseOverride::into_override),
 			})
 		})
 		.collect::<Result<Vec<_>, _>>()
@@ -2307,6 +2411,7 @@ fn build_group_definitions(
 				floating_tags: group.floating_tags,
 				bump_ceiling: group.bump_ceiling,
 				classification_enforced: group.classification_enforced,
+				prerelease: group.prerelease.map(RawPrereleaseOverride::into_override),
 			})
 		})
 		.collect::<Result<Vec<_>, _>>()
@@ -2423,6 +2528,7 @@ fn discover_auto_packages(
 				values: BTreeMap::new(),
 				display_version: None,
 				publish: ecosystem_settings.publish.clone(),
+				prerelease: None,
 			});
 		}
 	}
@@ -2589,19 +2695,21 @@ pub fn load_workspace_configuration(root: &Path) -> MonochangeResult<WorkspaceCo
 		packages.push(discovered);
 	}
 
-	let groups = build_group_definitions(
+	let mut prerelease = prerelease;
+	let mut groups = build_group_definitions(
 		&contents,
 		group,
 		defaults.version_source,
 		default_changelog_format,
 		default_changelog_initial_header.as_deref(),
 	)?;
+	apply_workspace_overrides(root, &mut prerelease, &mut packages, &mut groups)?;
 	let source = resolve_source_configuration(source);
 
 	validate_cli(&cli)?;
 	validate_changelog_configuration(&contents, &changelog, &packages, &groups)?;
 	validate_changesets_configuration(&changesets, &packages)?;
-	validate_prerelease_configuration(&prerelease)?;
+	validate_all_prerelease_configurations(&prerelease, &packages, &groups)?;
 	let changelog = build_changelog_settings(changelog);
 	let changeset_lints = changeset_lint_settings_from_rules(&lints.rules)?;
 	validate_changeset_lint_settings(&changeset_lints, &changelog)?;
@@ -6368,16 +6476,141 @@ fn validate_changesets_configuration(
 	Ok(())
 }
 
-fn validate_prerelease_configuration(prerelease: &PrereleaseConfiguration) -> MonochangeResult<()> {
+fn apply_workspace_overrides(
+	root: &Path,
+	prerelease: &mut PrereleaseConfiguration,
+	packages: &mut [PackageDefinition],
+	groups: &mut [GroupDefinition],
+) -> MonochangeResult<()> {
+	let path = overrides_config_path(root);
+
+	if !path.exists() {
+		return Ok(());
+	}
+
+	let contents = fs::read_to_string(&path).map_err(|error| {
+		MonochangeError::Io(format!("failed to read {}: {error}", path.display()))
+	})?;
+	let raw = toml::from_str::<RawWorkspaceOverridesConfiguration>(&contents).map_err(|error| {
+		MonochangeError::Config(format!("failed to parse {}: {error}", path.display()))
+	})?;
+
+	if let Some(workspace_override) = raw.prerelease {
+		match workspace_override {
+			RawPrereleaseOverride::Enabled(enabled) => {
+				prerelease.enabled = enabled;
+			}
+			RawPrereleaseOverride::Channel(channel) => {
+				prerelease.enabled = true;
+				prerelease.channel = channel;
+			}
+			RawPrereleaseOverride::Detailed(override_cfg) => {
+				// A `[prerelease]` table in overrides.toml without an explicit `enabled`
+				// preserves the base `enabled` flag so branches can set shared defaults
+				// (such as `start_number = 1` or `branches = [...]`) alongside per-package
+				// overrides without enabling workspace-wide prerelease mode.
+				let effective_enabled = override_cfg.enabled.unwrap_or(prerelease.enabled);
+				let mut merged = override_cfg.apply_to(prerelease);
+				merged.enabled = effective_enabled;
+				*prerelease = merged;
+			}
+		}
+	}
+
+	for (group_id, group_override) in raw.group {
+		let Some(group) = groups.iter_mut().find(|group| group.id == group_id) else {
+			return Err(MonochangeError::Config(format!(
+				"{} references unknown group `{group_id}`",
+				path.display()
+			)));
+		};
+		if let Some(prerelease_override) = group_override.prerelease {
+			let incoming = prerelease_override.into_override();
+			group.prerelease = Some(
+				group
+					.prerelease
+					.as_ref()
+					.map_or(incoming.clone(), |existing| existing.merge(&incoming)),
+			);
+		}
+	}
+
+	for (package_id, package_override) in raw.package {
+		let Some(package) = packages.iter_mut().find(|package| package.id == package_id) else {
+			return Err(MonochangeError::Config(format!(
+				"{} references unknown package `{package_id}`",
+				path.display()
+			)));
+		};
+		if let Some(prerelease_override) = package_override.prerelease {
+			let incoming = prerelease_override.into_override();
+			package.prerelease = Some(
+				package
+					.prerelease
+					.as_ref()
+					.map_or(incoming.clone(), |existing| existing.merge(&incoming)),
+			);
+		}
+	}
+
+	Ok(())
+}
+
+fn validate_all_prerelease_configurations(
+	prerelease: &PrereleaseConfiguration,
+	packages: &[PackageDefinition],
+	groups: &[GroupDefinition],
+) -> MonochangeResult<()> {
+	validate_prerelease_configuration_at("[prerelease]", prerelease)?;
+
+	let group_effective = groups
+		.iter()
+		.map(|group| {
+			let effective = group
+				.prerelease
+				.as_ref()
+				.map_or_else(|| prerelease.clone(), |cfg| cfg.apply_to(prerelease));
+			if group.prerelease.is_some() {
+				validate_prerelease_configuration_at(
+					&format!("[group.{}.prerelease]", group.id),
+					&effective,
+				)?;
+			}
+			Ok::<_, MonochangeError>((group.id.as_str(), effective))
+		})
+		.collect::<MonochangeResult<BTreeMap<_, _>>>()?;
+
+	for package in packages {
+		if let Some(override_cfg) = package.prerelease.as_ref() {
+			let inherited = groups
+				.iter()
+				.find(|group| group.packages.iter().any(|member| member == &package.id))
+				.and_then(|group| group_effective.get(group.id.as_str()))
+				.unwrap_or(prerelease);
+			let effective = override_cfg.apply_to(inherited);
+			validate_prerelease_configuration_at(
+				&format!("[package.{}.prerelease]", package.id),
+				&effective,
+			)?;
+		}
+	}
+
+	Ok(())
+}
+
+fn validate_prerelease_configuration_at(
+	section: &str,
+	prerelease: &PrereleaseConfiguration,
+) -> MonochangeResult<()> {
 	if prerelease.channel.trim().is_empty() {
-		return Err(MonochangeError::Config(
-			"[prerelease].channel must not be empty".to_string(),
-		));
+		return Err(MonochangeError::Config(format!(
+			"{section}.channel must not be empty"
+		)));
 	}
 
 	Version::parse(&format!("0.0.0-{}.0", prerelease.channel)).map_err(|error| {
 		MonochangeError::Config(format!(
-			"[prerelease].channel must be a valid SemVer prerelease identifier: {error}"
+			"{section}.channel must be a valid SemVer prerelease identifier: {error}"
 		))
 	})?;
 
@@ -6386,26 +6619,30 @@ fn validate_prerelease_configuration(prerelease: &PrereleaseConfiguration) -> Mo
 		.iter()
 		.any(|branch| branch.trim().is_empty())
 	{
-		return Err(MonochangeError::Config(
-			"[prerelease].branches must not contain empty branch patterns".to_string(),
-		));
+		return Err(MonochangeError::Config(format!(
+			"{section}.branches must not contain empty branch patterns"
+		)));
 	}
 
 	match (prerelease.base, prerelease.base_version.as_ref()) {
-		(PrereleaseBase::Fixed, None) => Err(MonochangeError::Config(
-			"[prerelease].base_version is required when base is `fixed`".to_string(),
-		)),
+		(PrereleaseBase::Fixed, None) => {
+			Err(MonochangeError::Config(format!(
+				"{section}.base_version is required when base is `fixed`"
+			)))
+		}
 
-		(PrereleaseBase::Fixed, Some(version)) if !version.pre.is_empty() || !version.build.is_empty() => {
-			Err(MonochangeError::Config(
-				"[prerelease].base_version must be a stable SemVer version without prerelease or build metadata".to_string(),
-			))
+		(PrereleaseBase::Fixed, Some(version))
+			if !version.pre.is_empty() || !version.build.is_empty() =>
+		{
+			Err(MonochangeError::Config(format!(
+				"{section}.base_version must be a stable SemVer version without prerelease or build metadata"
+			)))
 		}
 
 		(PrereleaseBase::Planned | PrereleaseBase::CurrentStable, Some(_)) => {
-			Err(MonochangeError::Config(
-				"[prerelease].base_version is only valid when base is `fixed`".to_string(),
-			))
+			Err(MonochangeError::Config(format!(
+				"{section}.base_version is only valid when base is `fixed`"
+			)))
 		}
 		_ => Ok(()),
 	}
@@ -7956,7 +8193,7 @@ pub fn validate_workspace_with_config(
 	configuration: &WorkspaceConfiguration,
 ) -> MonochangeResult<()> {
 	// patch-coverage:ignore-start -- stale prerelease state rejection is covered by config and CLI integration tests; the closing branch marker is compiler-generated.
-	if !configuration.prerelease.enabled {
+	if !configuration.has_any_prerelease_enabled() {
 		let prerelease_state_path = root.join(".monochange/prerelease-state.json");
 
 		if prerelease_state_path.exists() {
@@ -8327,6 +8564,12 @@ pub mod schema {
 	pub fn workspace_configuration() -> schemars::Schema {
 		schemars::schema_for!(super::RawWorkspaceConfiguration)
 	}
+}
+
+/// Generate the JSON Schema for `.monochange/overrides.toml` branch-level overrides.
+#[cfg(feature = "schema")]
+pub fn workspace_overrides_schema() -> schemars::Schema {
+	schemars::schema_for!(RawWorkspaceOverridesConfiguration)
 }
 
 #[cfg(test)]

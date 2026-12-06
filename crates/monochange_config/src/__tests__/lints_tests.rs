@@ -367,6 +367,7 @@ fn collect_targets_populates_target_types_from_configuration() {
 			cli: None,
 			display_version: None,
 			values: BTreeMap::new(),
+			prerelease: None,
 		});
 	configuration.groups.push(monochange_core::GroupDefinition {
 		id: "group".to_string(),
@@ -389,6 +390,7 @@ fn collect_targets_populates_target_types_from_configuration() {
 		classification_enforced: None,
 
 		floating_tags: Vec::new(),
+		prerelease: None,
 	});
 
 	let targets = must(

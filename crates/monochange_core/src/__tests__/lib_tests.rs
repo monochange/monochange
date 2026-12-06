@@ -1153,3 +1153,80 @@ fn native_ecosystem_conversions_and_defaults() {
 		Some("gradle.properties")
 	);
 }
+
+#[test]
+fn prerelease_override_merge_apply_lane_and_dist_tag_helpers() {
+	let base = crate::PrereleaseConfiguration {
+		enabled: false,
+		channel: "alpha".to_string(),
+		base: crate::PrereleaseBase::Fixed,
+		base_version: Some(semver::Version::new(0, 0, 0)),
+		start_number: 0,
+		..crate::PrereleaseConfiguration::default()
+	};
+
+	let lower = crate::PrereleaseOverride {
+		channel: Some("beta".to_string()),
+		start_number: Some(1),
+		base: Some(crate::PrereleaseBase::Fixed),
+		base_version: Some(semver::Version::new(0, 1, 0)),
+		..crate::PrereleaseOverride::default()
+	};
+	let higher = crate::PrereleaseOverride {
+		channel: Some("rc".to_string()),
+		base: Some(crate::PrereleaseBase::Planned),
+		..crate::PrereleaseOverride::default()
+	};
+	let merged = lower.merge(&higher);
+	assert_eq!(merged.channel.as_deref(), Some("rc"));
+	assert_eq!(merged.start_number, Some(1));
+	assert_eq!(merged.base, Some(crate::PrereleaseBase::Planned));
+	assert_eq!(
+		merged.base_version, None,
+		"switching away from fixed base must clear inherited base_version"
+	);
+
+	let applied = merged.apply_to(&base);
+	assert!(applied.enabled);
+	assert_eq!(applied.channel, "rc");
+	assert_eq!(applied.start_number, 1);
+	assert_eq!(applied.base, crate::PrereleaseBase::Planned);
+	assert_eq!(applied.base_version, None);
+
+	let disabled_a = crate::PrereleaseConfiguration {
+		enabled: false,
+		channel: "alpha".to_string(),
+		..crate::PrereleaseConfiguration::default()
+	};
+	let disabled_b = crate::PrereleaseConfiguration {
+		enabled: false,
+		channel: "rc".to_string(),
+		..crate::PrereleaseConfiguration::default()
+	};
+	assert!(disabled_a.shares_release_lane(&disabled_b));
+	assert!(!disabled_a.shares_release_lane(&applied));
+	assert!(
+		applied.shares_release_lane(&crate::PrereleaseConfiguration {
+			channel: "RC".to_string(),
+			..applied.clone()
+		})
+	);
+
+	assert!(!crate::is_prerelease_version("1.0.0"));
+	assert!(crate::is_prerelease_version("2.0.0-rc.1"));
+	assert!(!crate::is_prerelease_version("not-semver"));
+
+	assert_eq!(crate::prerelease_dist_tag("1.0.0"), None);
+	assert_eq!(
+		crate::prerelease_dist_tag("2.0.0-RC.1"),
+		Some("rc".to_string())
+	);
+	assert_eq!(
+		crate::prerelease_dist_tag("0.1.0-alpha.0"),
+		Some("alpha".to_string())
+	);
+	assert_eq!(
+		crate::prerelease_dist_tag("1.0.0-0"),
+		Some("next".to_string())
+	);
+}

@@ -16,6 +16,7 @@ A version gets a guide when its release contains at least one change that breaks
 
 ## Guides
 
+- [Upgrading to 0.26](0.26.md)
 - [Upgrading to 0.20](0.20.md)
 - [Upgrading to 0.19](0.19.md)
 - [Upgrading to 0.11](0.11.md)

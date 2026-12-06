@@ -995,7 +995,7 @@
 			"type": "array"
 		},
 		"schema_version": {
-			"default": "0.11",
+			"default": "0.12",
 			"type": "string"
 		},
 		"synced_from_commit": {

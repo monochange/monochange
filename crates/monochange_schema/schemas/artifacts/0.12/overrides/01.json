@@ -1,0 +1,12 @@
+{
+	"group": {
+		"pewv": {
+			"prerelease": "rc"
+		}
+	},
+	"package": {
+		"fwi": {
+			"prerelease": "rc"
+		}
+	}
+}

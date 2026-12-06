@@ -430,6 +430,39 @@ pub mod config {
 	}
 }
 
+/// Branch-level `.monochange/overrides.toml` schema artifact support.
+pub mod overrides {
+	/// Render a deterministic populated overrides-configuration artifact.
+	#[must_use]
+	pub fn populated_artifact_json() -> String {
+		let artifact = serde_json::json!({
+			"prerelease": {
+				"start_number": 1,
+				"branches": ["next", "prerelease/*"]
+			},
+			"group": {
+				"sdk": {
+					"prerelease": "beta"
+				}
+			},
+			"package": {
+				"core": {
+					"prerelease": false
+				},
+				"experimental": {
+					"prerelease": {
+						"channel": "rc",
+						"base": "planned",
+						"publish_packages": false
+					}
+				}
+			}
+		});
+		serde_json::to_string_pretty(&artifact)
+			.unwrap_or_else(|error| panic!("serialize overrides artifact fixture: {error}"))
+	}
+}
+
 #[cfg(test)]
 #[path = "__tests__/lib_tests.rs"]
 mod tests;

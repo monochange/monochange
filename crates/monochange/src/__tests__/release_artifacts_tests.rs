@@ -259,6 +259,7 @@ async fn release_target_and_title_helpers_cover_provider_and_skip_paths() {
 		cli: None,
 		display_version: None,
 		values: BTreeMap::new(),
+		prerelease: None,
 	}];
 	configuration.groups = vec![monochange_core::GroupDefinition {
 		id: "sdk".to_string(),
@@ -281,6 +282,7 @@ async fn release_target_and_title_helpers_cover_provider_and_skip_paths() {
 		classification_enforced: None,
 
 		floating_tags: Vec::new(),
+		prerelease: None,
 	}];
 	let package = sample_package(root, "pkg-a", PackageType::Cargo);
 	let sorted_tags = vec![
@@ -498,6 +500,7 @@ fn build_package_publication_targets_filters_disabled_and_preserves_publish_meta
 			cli: None,
 			display_version: None,
 			values: BTreeMap::new(),
+			prerelease: None,
 		},
 		PackageDefinition {
 			id: "web".to_string(),
@@ -530,6 +533,7 @@ fn build_package_publication_targets_filters_disabled_and_preserves_publish_meta
 			cli: None,
 			display_version: None,
 			values: BTreeMap::new(),
+			prerelease: None,
 		},
 		PackageDefinition {
 			id: "disabled".to_string(),
@@ -562,6 +566,7 @@ fn build_package_publication_targets_filters_disabled_and_preserves_publish_meta
 			cli: None,
 			display_version: None,
 			values: BTreeMap::new(),
+			prerelease: None,
 		},
 		PackageDefinition {
 			id: "private".to_string(),
@@ -593,6 +598,7 @@ fn build_package_publication_targets_filters_disabled_and_preserves_publish_meta
 			cli: None,
 			display_version: None,
 			values: BTreeMap::new(),
+			prerelease: None,
 		},
 	];
 

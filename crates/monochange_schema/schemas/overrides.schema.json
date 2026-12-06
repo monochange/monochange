@@ -1,0 +1,195 @@
+{
+	"$defs": {
+		"PrereleaseBase": {
+			"enum": [
+				"planned",
+				"current-stable",
+				"fixed"
+			],
+			"type": "string"
+		},
+		"PrereleaseNumbering": {
+			"enum": [
+				"increment",
+				"date",
+				"datetime"
+			],
+			"type": "string"
+		},
+		"PrereleaseOverride": {
+			"additionalProperties": false,
+			"description": "Partial prerelease configuration override layered onto workspace, group, or\npackage settings (from `monochange.toml` or `.monochange/overrides.toml`).",
+			"properties": {
+				"base": {
+					"anyOf": [
+						{
+							"$ref": "#/$defs/PrereleaseBase"
+						},
+						{
+							"type": "null"
+						}
+					]
+				},
+				"base_version": {
+					"type": [
+						"string",
+						"null"
+					]
+				},
+				"branches": {
+					"items": {
+						"type": "string"
+					},
+					"type": [
+						"array",
+						"null"
+					]
+				},
+				"changelog": {
+					"type": [
+						"boolean",
+						"null"
+					]
+				},
+				"channel": {
+					"type": [
+						"string",
+						"null"
+					]
+				},
+				"enabled": {
+					"type": [
+						"boolean",
+						"null"
+					]
+				},
+				"keep_changesets": {
+					"type": [
+						"boolean",
+						"null"
+					]
+				},
+				"numbering": {
+					"anyOf": [
+						{
+							"$ref": "#/$defs/PrereleaseNumbering"
+						},
+						{
+							"type": "null"
+						}
+					]
+				},
+				"publish_packages": {
+					"type": [
+						"boolean",
+						"null"
+					]
+				},
+				"release_notes": {
+					"type": [
+						"boolean",
+						"null"
+					]
+				},
+				"start_number": {
+					"format": "uint64",
+					"minimum": 0,
+					"type": [
+						"integer",
+						"null"
+					]
+				},
+				"write_manifests": {
+					"type": [
+						"boolean",
+						"null"
+					]
+				}
+			},
+			"type": "object"
+		},
+		"group_override": {
+			"additionalProperties": false,
+			"description": "Group-level override entry inside `.monochange/overrides.toml`.",
+			"properties": {
+				"prerelease": {
+					"anyOf": [
+						{
+							"$ref": "#/$defs/prerelease_override"
+						},
+						{
+							"type": "null"
+						}
+					],
+					"description": "Override prerelease behavior for this group (`true`, `false`, channel\nstring such as `\"rc\"`, or a `[group.<id>.prerelease]` table)."
+				}
+			},
+			"type": "object"
+		},
+		"package_override": {
+			"additionalProperties": false,
+			"description": "Package-level override entry inside `.monochange/overrides.toml`.",
+			"properties": {
+				"prerelease": {
+					"anyOf": [
+						{
+							"$ref": "#/$defs/prerelease_override"
+						},
+						{
+							"type": "null"
+						}
+					],
+					"description": "Override prerelease behavior for this package (`true`, `false`, channel\nstring such as `\"rc\"`, or a `[package.<id>.prerelease]` table)."
+				}
+			},
+			"type": "object"
+		},
+		"prerelease_override": {
+			"anyOf": [
+				{
+					"type": "boolean"
+				},
+				{
+					"type": "string"
+				},
+				{
+					"$ref": "#/$defs/PrereleaseOverride"
+				}
+			],
+			"description": "Raw prerelease override accepted on `[package.<id>]`, `[group.<id>]`, or in\n`.monochange/overrides.toml`.\n\nSupports three forms:\n- `prerelease = true` / `prerelease = false`\n- `prerelease = \"rc\"` (enables prerelease mode on the named channel)\n- `[package.<id>.prerelease]` / `[group.<id>.prerelease]` detailed table"
+		}
+	},
+	"$id": "https://monochange.github.io/monochange/schemas/overrides.schema.json",
+	"$schema": "https://json-schema.org/draft/2020-12/schema",
+	"additionalProperties": false,
+	"description": "JSON Schema for .monochange/overrides.toml branch-level configuration overrides.",
+	"properties": {
+		"group": {
+			"additionalProperties": {
+				"$ref": "#/$defs/group_override"
+			},
+			"description": "Per-group overrides keyed by configured `[group.<id>]` id.",
+			"type": "object"
+		},
+		"package": {
+			"additionalProperties": {
+				"$ref": "#/$defs/package_override"
+			},
+			"description": "Per-package overrides keyed by configured `[package.<id>]` id.",
+			"type": "object"
+		},
+		"prerelease": {
+			"anyOf": [
+				{
+					"$ref": "#/$defs/prerelease_override"
+				},
+				{
+					"type": "null"
+				}
+			],
+			"description": "Workspace-level `[prerelease]` override or shared branch defaults.\n\nWhen specified as a `[prerelease]` table without an explicit `enabled`\nfield, the base `enabled` flag from `monochange.toml` is preserved so a\nbranch can share settings (such as `start_number = 1` or `branches`)\nacross per-package overrides without enabling workspace-wide prerelease\nmode."
+		}
+	},
+	"title": "monochange overrides configuration",
+	"type": "object"
+}

@@ -94,6 +94,7 @@ async fn enforce_publish_rate_limits_blocks_multi_batch_runs_when_enabled() {
 					cli: None,
 					display_version: None,
 					values: BTreeMap::new(),
+					prerelease: None,
 				}
 			})
 			.collect(),

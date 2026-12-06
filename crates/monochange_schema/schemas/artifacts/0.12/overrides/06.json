@@ -1,0 +1,10 @@
+{
+	"package": {
+		"pzqowrsl": {
+			"prerelease": "rc"
+		}
+	},
+	"prerelease": {
+		"start_number": 1
+	}
+}

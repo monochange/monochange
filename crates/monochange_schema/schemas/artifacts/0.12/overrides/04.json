@@ -1,0 +1,15 @@
+{
+	"group": {
+		"gepljvufo": {
+			"prerelease": true
+		}
+	},
+	"package": {
+		"pjbyha": {
+			"prerelease": false
+		}
+	},
+	"prerelease": {
+		"start_number": 0
+	}
+}
