@@ -16,7 +16,7 @@ For each package with a planned release version, the step:
 - checks whether the version already exists (skipping if it does)
 - defers a trusted pub.dev package to its own release tag when the run is on another ref (see [Packages that publish from their own tag](#packages-that-publish-from-their-own-tag))
 - plans against registry rate limits before attempting any mutation
-- runs the ecosystem-specific publish command (`cargo publish`, `npm publish`, `dart pub publish`, `flutter pub publish`, `deno publish`, and so on)
+- runs the ecosystem-specific publish command (`cargo publish`, `npm publish`, `dart pub publish`, `flutter pub publish`, and so on)
 - produces a structured report of what was published, skipped, or planned
 
 You can filter the publish set with the `package` input, or use an empty set to publish everything from the selected release state.
@@ -122,7 +122,7 @@ Use `PlaceholderPublish` instead when you need to bootstrap a package that does 
 - `format`: `text`, `markdown`, or `json`
 - `package`: optional repeated package ids used to filter the publish set
 - `group`: optional repeated group ids; all packages in each group are added to the publish set
-- `ecosystem`: optional repeated ecosystem names (`cargo`, `npm`, `deno`, `dart`, `python`, `go`; `flutter` is accepted as a legacy alias for `dart`); only packages targeting the selected ecosystems are published
+- `ecosystem`: optional repeated ecosystem names (`cargo`, `npm`, `dart`, `python`, `go`; `flutter` is accepted as a legacy alias for `dart`); only packages targeting the selected ecosystems are published
 - `resume`: optional path to a JSON result artifact from an earlier real `monochange publish packages` or configured publish workflow run; completed package versions are skipped and failed or pending work is retried
 - `output`: optional path where monochange writes the package publish result JSON artifact for retry/resume workflows
 - `show-all`: include every package's status, trusted-publishing metadata, command, and captured output in human-readable results
@@ -190,7 +190,7 @@ help_text = "Group ids whose member packages should be published"
 [[cli.publish.inputs]]
 name = "ecosystem"
 type = "string_list"
-help_text = "Ecosystems to publish (cargo, npm, deno, dart/flutter, python, go)"
+help_text = "Ecosystems to publish (cargo, npm, dart/flutter, python, go)"
 
 [[cli.publish.inputs]]
 name = "resume"

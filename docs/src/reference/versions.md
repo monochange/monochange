@@ -49,21 +49,21 @@ Passing `--strategy` overrides the built-in style for the whole command. `monoch
 
 What each ecosystem receives for an internal dependency on a package at `1.2.3`:
 
-| Strategy     | Cargo     | npm       | Deno     | Dart      | Python    | Go         |
-| ------------ | --------- | --------- | -------- | --------- | --------- | ---------- |
-| `default`    | `1.2.3`   | `^1.2.3`  | `^1.2.3` | `^1.2.3`  | `>=1.2.3` | `v1.2.3`   |
-| `exact`      | `1.2.3`   | `1.2.3`   | `1.2.3`  | `1.2.3`   | `1.2.3`   | `v1.2.3`   |
-| `caret`      | `1.2.3`   | `^1.2.3`  | `^1.2.3` | `^1.2.3`  | `>=1.2.3` | `v1.2.3`   |
-| `compatible` | `>=1.2.3` | `>=1.2.3` | `^1.2.3` | `>=1.2.3` | `>=1.2.3` | `>=v1.2.3` |
+| Strategy     | Cargo     | npm       | Dart      | Python    | Go         |
+| ------------ | --------- | --------- | --------- | --------- | ---------- |
+| `default`    | `1.2.3`   | `^1.2.3`  | `^1.2.3`  | `>=1.2.3` | `v1.2.3`   |
+| `exact`      | `1.2.3`   | `1.2.3`   | `1.2.3`   | `1.2.3`   | `v1.2.3`   |
+| `caret`      | `1.2.3`   | `^1.2.3`  | `^1.2.3`  | `>=1.2.3` | `v1.2.3`   |
+| `compatible` | `>=1.2.3` | `>=1.2.3` | `>=1.2.3` | `>=1.2.3` | `>=v1.2.3` |
 
 Keep these limits in mind:
 
 - `versions sync` never writes tilde (`~`) or equality (`=`) prefixes. To stamp internal dependency references with a custom prefix such as `~` or `=` at release time, use a typed `versioned_files` entry with an explicit `prefix` (see [Versioned files](../guide/04-configuration.md#versioned-files)).
-- Deno keeps `^` under `compatible`, and Go's `compatible` output keeps the mandatory `v` module prefix (`>=v1.2.3`); prefer `default`, `exact`, or `caret` for those two ecosystems.
+- Go's `compatible` output keeps the mandatory `v` module prefix (`>=v1.2.3`); prefer `default`, `exact`, or `caret` for that ecosystem.
 - Cargo reads a bare requirement such as `1.2.3` as a caret range, so `--strategy exact` does not produce a Cargo exact pin (`=1.2.3`).
 
 ## Supported ecosystems
 
-`monochange versions` updates internal dependency constraints for all ecosystems monochange discovers: Cargo `Cargo.toml`, Dart `pubspec.yaml` / `pubspec.yml`, Deno `deno.json`, Go `go.mod`, npm `package.json`, and Python `pyproject.toml` manifests.
+`monochange versions` updates internal dependency constraints for all ecosystems monochange discovers: Cargo `Cargo.toml`, Dart `pubspec.yaml` / `pubspec.yml`, Go `go.mod`, npm `package.json`, and Python `pyproject.toml` manifests.
 
 For Dart workspaces that use `resolution: workspace`, internal dependencies should use versioned constraints instead of `path:` references. `monochange versions` converts eligible internal `path:` references to the configured version constraint.

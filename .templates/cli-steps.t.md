@@ -578,7 +578,7 @@ help_text = "Group ids whose member packages should be published"
 [[cli.publish.inputs]]
 name = "ecosystem"
 type = "string_list"
-help_text = "Ecosystems to publish (cargo, npm, deno, dart/flutter, python, go)"
+help_text = "Ecosystems to publish (cargo, npm, dart/flutter, python, go)"
 
 [[cli.publish.inputs]]
 name = "resume"

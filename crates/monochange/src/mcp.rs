@@ -383,7 +383,7 @@ impl ServerHandler for MonochangeMcpServer {
 	fn get_info(&self) -> ServerConfig {
 		let mut info = ServerConfig::default();
 		info.instructions = Some(
-			"monochange manages versions and releases across Cargo, npm, Deno, Dart/Flutter, \
+			"monochange manages versions and releases across Cargo, npm, Dart/Flutter, \
 			 Python, and Go workspaces. Prefer validation and dry-run planning before mutating \
 			 release state. \
 			 Read monochange.toml first, inspect the normalized model with discover, classify \

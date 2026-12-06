@@ -59,7 +59,7 @@ None. `Validate` is standalone.
 **Content checks** (verify files on disk):
 
 - versioned file paths that are not globs must resolve to an existing file
-- ecosystem-typed versioned files (Cargo.toml, package.json, deno.json, pubspec.yaml) must contain a readable version field
+- ecosystem-typed versioned files (Cargo.toml, package.json, pubspec.yaml) must contain a readable version field
 - regex versioned file patterns must match at least once in the target file
 - glob patterns that match zero files produce a non-fatal warning printed to stderr
 

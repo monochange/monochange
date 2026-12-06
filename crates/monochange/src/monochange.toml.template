@@ -707,6 +707,7 @@ enabled = true
 # workflow = "publish.yml"
 # registry = "npm"
 
+# Deprecated: Deno and JSR support will be removed in monochange 1.0.0.
 {% if has_deno %}
 [ecosystems.deno]
 enabled = true
@@ -714,14 +715,6 @@ enabled = true
 # [ecosystems.deno]
 # enabled = true
 {% endif %}
-# [ecosystems.deno.publish]
-# enabled = true
-# mode = "builtin"
-# trusted_publishing = true
-# [ecosystems.deno.publish.trusted_publishing]
-# enabled = true
-# workflow = "publish.yml"
-# registry = "jsr"
 
 {% if has_dart %}
 [ecosystems.dart]

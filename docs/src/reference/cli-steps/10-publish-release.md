@@ -19,7 +19,7 @@ That gives you:
 - a typed boundary between planning and provider mutation
 - source-provider integration driven by the same manifest and release target model as the rest of monochange
 
-Use `monochange publish packages` instead when you want monochange to run `cargo publish`, `pnpm publish`, `dart pub publish`, `flutter pub publish`, or `deno publish` style package-registry commands. Run `monochange publish readiness --from HEAD --output <path>` first only when you want a reviewable preflight report.
+Use `monochange publish packages` instead when you want monochange to run `cargo publish`, `pnpm publish`, `dart pub publish`, or `flutter pub publish` style package-registry commands. Run `monochange publish readiness --from HEAD --output <path>` first only when you want a reviewable preflight report.
 
 ## Inputs
 

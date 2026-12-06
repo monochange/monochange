@@ -14,7 +14,6 @@ monochange uses ecosystem adapters to translate native package-manager files int
 | -------------- | ----------------- | -------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------- |
 | Cargo          | `cargo`           | `Cargo.toml` workspaces and standalone crates                                                            | `Cargo.toml` package versions and internal dependency requirements                           | Direct `Cargo.lock` rewrite by default; configure `cargo generate-lockfile`, `cargo check`, or another command when you need package-manager resolution                                                                       | `crates.io`                                        |
 | npm-family     | `npm`             | npm workspaces, pnpm workspaces, Yarn workspaces, Bun workspaces, and standalone `package.json` packages | `package.json` versions and dependency ranges                                                | Direct `package-lock.json`, `pnpm-lock.yaml` (including pnpm 12 two-document lockfiles), `yarn.lock` (Classic and Berry), `bun.lock`, and `bun.lockb` updates by default; command overrides support package-manager refreshes | `npm`                                              |
-| Deno           | `deno`            | Deno workspaces and standalone `deno.json` / `deno.jsonc` packages                                       | Deno manifest versions, exports/imports metadata, and dependency references                  | Direct `deno.lock` update when possible; no inferred lockfile command                                                                                                                                                         | `jsr`                                              |
 | Dart / Flutter | `dart`, `flutter` | Dart and Flutter workspaces plus standalone `pubspec.yaml` packages                                      | `pubspec.yaml` versions and dependency ranges                                                | Direct `pubspec.lock` update by default; configure `dart pub get` or `flutter pub get` when you need full solver refreshes                                                                                                    | `pub.dev`                                          |
 | Python         | `python`          | uv workspaces, Poetry projects, and standalone `pyproject.toml` packages                                 | PEP 621 `[project]` and Poetry `[tool.poetry]` package versions plus dependency specifiers   | Does not mutate `uv.lock` or `poetry.lock` directly; infers `uv lock` and `poetry lock` commands; unknown Python lockfiles are skipped                                                                                        | `pypi`                                             |
 | Go             | `go`              | Standalone `go.mod` modules                                                                              | Internal `require` directives in `go.mod`; package versions stay in VCS tags                 | Does not mutate `go.sum` directly; infers `go mod tidy` so the Go toolchain refreshes `go.mod` and checksum data                                                                                                              | Go module proxy via VCS tags                       |
@@ -24,6 +23,12 @@ monochange uses ecosystem adapters to translate native package-manager files int
 | Gradle         | `gradle`          | `gradle.properties` manifests declaring `VERSION_NAME`                                                   | `VERSION_NAME` (and other listed keys) in `gradle.properties`                                | Not applicable, no lockfiles                                                                                                                                                                                                  | `maven_central` (Sonatype Central Portal)          |
 
 The built-in publishing column is intentionally narrower than release planning. It lists only the canonical public registry for each supported ecosystem; private registries and custom publication flows should use `mode = "external"`.
+
+## Deprecated: Deno and JSR
+
+Deno and JSR support is deprecated and will be removed in monochange 1.0.0. Deno's maintainers will end official development of the Deno runtime one year after [Deno joined Cloudflare](https://deno.com/blog/cloudflare), so monochange is no longer investing in the ecosystem.
+
+Until 1.0.0, `deno.json` and `deno.jsonc` packages are still discovered, versioned, and published to `jsr`, and `type = "deno"`, `[ecosystems.deno]`, and `registry = "jsr"` are still accepted. monochange prints a warning whenever it discovers or loads a Deno package. To prepare, move Deno packages out of your release plan and publish them from your own CI before upgrading to 1.0.0.
 
 ## Shared behavior across ecosystems
 
@@ -49,7 +54,7 @@ monochange versions sync --dry-run
 monochange versions sync --strategy exact
 ```
 
-The `--strategy` flag accepts `default`, `exact`, `caret`, or `compatible`. `default` uses each supported ecosystem's normal constraint style; for `monochange versions` that means each ecosystem's configured or default constraint style. Dart version sync scans `dependencies`, `dev_dependencies`, and `dependency_overrides`; when a pubspec uses `resolution: workspace`, path references to internal packages are converted to version constraints. npm version sync scans package dependency sections and leaves `workspace:*` protocol references alone. Cargo, Deno, Go, and Python manifests are also rewritten when they reference another workspace package.
+The `--strategy` flag accepts `default`, `exact`, `caret`, or `compatible`. `default` uses each supported ecosystem's normal constraint style; for `monochange versions` that means each ecosystem's configured or default constraint style. Dart version sync scans `dependencies`, `dev_dependencies`, and `dependency_overrides`; when a pubspec uses `resolution: workspace`, path references to internal packages are converted to version constraints. npm version sync scans package dependency sections and leaves `workspace:*` protocol references alone. Cargo, Go, and Python manifests are also rewritten when they reference another workspace package.
 
 [Internal dependency versions](../reference/versions.md) lists the exact constraint each strategy writes per ecosystem. `versions sync` cannot write custom prefixes such as `~` or `=`; to stamp internal dependency references with those, use a typed `versioned_files` entry with an explicit `prefix`, or set `[ecosystems.<name>] dependency_version_prefix` to change the prefix typed versioned files write by default (see [Versioned files](04-configuration.md#versioned-files)).
 
@@ -96,25 +101,6 @@ npm-family behavior:
 - direct rewrites move resolved version pins of released workspace packages and leave `workspace:` and `link:` protocol references untouched; configure `lockfile_commands` when you need package-manager resolution for checksums or entry keys
 - built-in publishing targets the public `npm` registry
 - GitHub npm trusted-publishing diagnostics are built in; registry-side enrollment stays manual or external, and trusted npm publishes use the `npm` CLI directly
-
-## Deno
-
-Deno support is for packages described by `deno.json` or `deno.jsonc`, including workspaces that publish to JSR.
-
-Use Deno support when your repository has:
-
-- `deno.json` or `deno.jsonc` package manifests
-- Deno workspace members
-- `imports` entries that connect internal packages
-- packages published to `jsr`
-
-Deno behavior:
-
-- internal dependency ranges default to `^`
-- `imports` are the primary dependency field
-- `deno.lock` can be updated directly when present
-- monochange does not infer a default Deno lockfile command; configure one if your release flow needs `deno cache`, `deno task`, or another resolver step
-- built-in publishing targets `jsr`
 
 ## Dart and Flutter
 

@@ -137,7 +137,6 @@ Supported `type` values:
 
 - `cargo`
 - `npm`
-- `deno`
 - `dart`
 - `flutter`
 - `python`
@@ -480,7 +479,6 @@ Built-in publishing targets only the canonical public registry for each supporte
 
 - Cargo → `crates.io`
 - npm packages → `npm`
-- Deno packages → `jsr`
 - Dart / Flutter packages → `pub.dev`
 - Python packages → `pypi`
 - Go modules → `go_proxy` via VCS tags
@@ -505,7 +503,7 @@ For each publishable package, monochange:
 
 ### Publish order dependency fields
 
-`publish_order.dependency_fields` controls which manifest dependency fields create publish-order edges for an ecosystem. npm defaults to `dependencies` and `devDependencies`, so peer packages do not block publishing unless opted in. Cargo defaults stay `dependencies`, `dev-dependencies`, and `build-dependencies`. Deno defaults to `dependencies` and `imports`, Dart/Flutter default to `dependencies` and `dev_dependencies`, Python defaults to `dependencies`, and Go defaults to `require`. Optional Python extras (`optional-dependencies`) and Poetry groups (`group.dependencies`) only affect publish order when you opt in.
+`publish_order.dependency_fields` controls which manifest dependency fields create publish-order edges for an ecosystem. npm defaults to `dependencies` and `devDependencies`, so peer packages do not block publishing unless opted in. Cargo defaults stay `dependencies`, `dev-dependencies`, and `build-dependencies`. Dart/Flutter default to `dependencies` and `dev_dependencies`, Python defaults to `dependencies`, and Go defaults to `require`. Optional Python extras (`optional-dependencies`) and Poetry groups (`group.dependencies`) only affect publish order when you opt in.
 
 ```toml
 [ecosystems.npm.publish_order]
@@ -558,7 +556,7 @@ When `trusted_publishing` is enabled:
 - npm package publishing must run from a verifiable CI/OIDC identity and must not use long-lived npm token environment variables
 - npm trusted-publisher enrollment is manual or external: monochange can render the expected `npm trust github ...` repair command and verify the GitHub workflow context, but `monochange publish packages` does not run `npm trust` automatically
 - pnpm workspaces publish with `pnpm publish` (pnpm 11.1.3 or later is required for trusted publishing) so `workspace:` ranges are rewritten on publish; other npm-family workspaces publish with the `npm` CLI
-- Cargo, `jsr`, `pub.dev`, and `PyPI` also require manual trusted-publishing setup; monochange reports the setup URL and blocks built-in release publishing until trust is configured
+- Cargo, `pub.dev`, and `PyPI` also require manual trusted-publishing setup; monochange reports the setup URL and blocks built-in release publishing until trust is configured
 
 ### Attestation policy
 
@@ -575,7 +573,7 @@ require_registry_provenance = true
 require_registry_provenance = false
 ```
 
-monochange treats npm provenance and JSR package provenance as enforceable built-in registry provenance. `PyPI` PEP 740 attestations are modeled in the capability matrix, but `require_registry_provenance` is rejected for `PyPI` until the built-in Python publisher exposes a publish command that can require uploading those attestations. `crates.io`, `pub.dev`, Go proxy publishing, and custom registries are also rejected when this requirement is enabled because monochange cannot verify equivalent registry-native package attestations for those flows.
+monochange treats npm provenance as enforceable built-in registry provenance. `PyPI` PEP 740 attestations are modeled in the capability matrix, but `require_registry_provenance` is rejected for `PyPI` until the built-in Python publisher exposes a publish command that can require uploading those attestations. `crates.io`, `pub.dev`, Go proxy publishing, and custom registries are also rejected when this requirement is enabled because monochange cannot verify equivalent registry-native package attestations for those flows.
 
 GitHub release asset attestations are a separate release policy under `[source.releases.attestations]` and are valid only for the GitHub source provider:
 
@@ -712,7 +710,7 @@ Resolution order for the prefix:
 
 1. the entry's `prefix`
 2. `[ecosystems.<type>] dependency_version_prefix` (see the `[ecosystems.*]` reference in [Ecosystems](ecosystems.md))
-3. the ecosystem default: `^` for npm, deno, and dart; `>=` for python; `v` for go; empty for cargo
+3. the ecosystem default: `^` for npm and dart; `>=` for python; `v` for go; empty for cargo
 
 The prefix applies to internal dependency references only. The package's own `version` field is written without it. `format` entries ignore `prefix` and always write the bare version, and `regex` entries cannot set `prefix`. `monochange versions sync --strategy` uses its own fixed per-ecosystem prefixes and ignores `dependency_version_prefix`; see [Internal dependency versions](../reference/versions.md) for that table.
 
@@ -784,7 +782,6 @@ Built-in direct lockfile updates cover:
 
 - Cargo: `Cargo.lock`
 - npm-family: `package-lock.json`, `pnpm-lock.yaml`, `bun.lock`, and `bun.lockb`
-- Deno: `deno.lock`
 - Dart / Flutter: `pubspec.lock`
 
 <!-- {=pythonLockfileCommandInference} -->
@@ -1195,10 +1192,6 @@ lockfile_commands = [
 	# `cwd` is relative to the workspace root.
 	{ command = "pnpm install --lockfile-only", cwd = "packages/web" },
 ]
-
-[ecosystems.deno]
-enabled = true
-# Deno has no inferred lockfile command.
 
 [ecosystems.dart]
 enabled = true

@@ -21,6 +21,8 @@
 
 <!-- {=monochangeDenoCrateDocs} -->
 
+> **Deprecated:** `monochange_deno`, Deno packages, and JSR publishing are deprecated and will be removed in monochange 1.0.0. The crate keeps working until then.
+
 `monochange_deno` discovers Deno packages and workspace members for the shared planner.
 
 Reach for this crate when you need to scan `deno.json` or `deno.jsonc` files, expand Deno workspaces, and normalize Deno dependencies into `monochange_core` records.

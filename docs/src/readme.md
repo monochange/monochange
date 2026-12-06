@@ -117,7 +117,7 @@ If you want a slower, more guided walkthrough, continue with [Start here](./guid
 
 Recent `monochange` improvements made package publishing guidance and diagnostics much more actionable:
 
-- a dedicated trusted-publishing guide covers `npm`, `crates.io`, `jsr`, and `pub.dev`
+- a dedicated trusted-publishing guide covers `npm`, `crates.io`, and `pub.dev`
 - CI examples prefer the official registry-maintained workflows for `crates.io` and `pub.dev`
 - a dedicated multi-package publishing guide covers monorepo tag, workflow, and package-boundary patterns
 - CLI output gives clearer manual next steps for registries that still require registry-side trusted-publishing enrollment
@@ -148,7 +148,7 @@ These are common commands for repositories using monochange. Optional `[cli.*]` 
 | Check package publish readiness  | `monochange publish readiness --from HEAD --output <path>`          | You want a non-mutating preflight report before package publication                                                                |
 | Dry-run configured publishing    | `monochange run publish-check`                                      | This repository, or another repo with a similar `[cli.publish-check]`, should exercise publishing in CI without registry mutations |
 | Plan ready package publishing    | `monochange step plan-publish-rate-limits --readiness <path>`       | You want rate-limit batches that exclude non-ready package work                                                                    |
-| Publish packages to registries   | `monochange publish packages --output <path>`                       | You want `cargo publish`, `npm publish`, `deno publish`, or `dart pub publish` style package publication                           |
+| Publish packages to registries   | `monochange publish packages --output <path>`                       | You want `cargo publish`, `npm publish`, or `dart pub publish` style package publication                                           |
 | Bootstrap release packages       | `monochange publish placeholder`                                    | You need a release-record-scoped placeholder bootstrap artifact before rerunning readiness                                         |
 | Create post-merge release tags   | `monochange step tag-release --from HEAD`                           | You merged a monochange release commit and now need to create and push its declared tag set                                        |
 | Repair a recent release          | `monochange step retarget-release --from <tag> --target <commit>`   | You need to retarget a just-created release to a later commit                                                                      |
@@ -162,7 +162,7 @@ These are common commands for repositories using monochange. Optional `[cli.*]` 
 
 <!-- {=projectMilestoneCapabilities} -->
 
-- discover Cargo, npm/pnpm/Yarn/Bun, Deno, Dart, Flutter, Python, and Go packages
+- discover Cargo, npm/pnpm/Yarn/Bun, Dart, Flutter, Python, and Go packages
 - normalize dependency edges across ecosystems
 - coordinate shared package groups from `monochange.toml`
 - compute release plans from explicit change input

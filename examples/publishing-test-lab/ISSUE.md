@@ -39,7 +39,7 @@ The repository should:
 
 ### In scope
 
-- GitHub-based publish verification for `npm`, `crates.io`, `jsr`, and `pub.dev`
+- GitHub-based publish verification for `npm`, `crates.io`, and `pub.dev`
 - GitLab-based publish verification where monochange supports a realistic external workflow
 - trusted-publishing / OIDC enrollment checks
 - publish ordering tests for multi-package releases
@@ -65,10 +65,6 @@ Prefer the safest non-production target that still exercises the behavior you ca
 
 - use dedicated long-lived public test crate names for canonical publish verification
 - use alternate Cargo registries only for non-canonical protocol checks, not as a substitute for real crates.io verification
-
-### JSR
-
-- use a dedicated JSR scope or organization for long-lived test packages
 
 ### pub.dev
 

@@ -815,10 +815,7 @@ cwd = "app"
 [ecosystems.npm]
 enabled = true
 
-# Uncomment to enable Deno or Dart/Flutter discovery:
-# [ecosystems.deno]
-# enabled = true
-#
+# Uncomment to enable Dart/Flutter discovery:
 # [ecosystems.dart]
 # enabled = true
 

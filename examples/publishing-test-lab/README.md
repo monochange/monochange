@@ -18,7 +18,7 @@ Stand up a separate repository that exercises real registry publication across t
 
 - mirror a small set of monochange-controlled fixture packages into an external test repo
 - validate GitHub and GitLab publish shapes where possible
-- test npm, `crates.io`, `jsr`, and `pub.dev` separately
+- test npm, `crates.io`, and `pub.dev` separately
 - add scenarios that intentionally hit publish ordering and rate-limit edges
 - document when to use sandbox registries, alternate registries, or dedicated public test namespaces
 

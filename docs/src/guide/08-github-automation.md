@@ -118,7 +118,7 @@ Avoid indexing `tagResults[0]` for workflow control. `tagResults` remains the au
 Package publishing is separate from provider release publishing:
 
 - `monochange publish readiness --from HEAD --output <path>` checks package registries before mutation
-- `monochange publish packages` handles package registries such as `crates.io`, `npm`, `jsr`, and `pub.dev`
+- `monochange publish packages` handles package registries such as `crates.io`, `npm`, and `pub.dev`
 - `monochange step publish-release` handles hosted source-provider releases such as GitHub releases
 
 When `publish.trusted_publishing` is enabled, monochange can derive GitHub trust metadata from the workflow runtime and the configured `[source]` block. npm packages get the richest built-in diagnostics:
@@ -128,11 +128,11 @@ When `publish.trusted_publishing` is enabled, monochange can derive GitHub trust
 - if npm trust needs repair, monochange reports the exact `npm trust github ...` command to run manually or in separate tooling
 - real `monochange publish packages` runs do not execute `npm trust` or `npm trust list`; trusted-publishing npm publishes use the `npm` CLI directly
 
-For `crates.io`, `jsr`, and `pub.dev`, monochange reports the setup URL for the package and requires manual trusted-publishing setup before the next built-in release publish. Placeholder publishing can still proceed so the package exists before that manual step.
+For `crates.io` and `pub.dev`, monochange reports the setup URL for the package and requires manual trusted-publishing setup before the next built-in release publish. Placeholder publishing can still proceed so the package exists before that manual step.
 
 For exact registry-side setup steps and field mappings, see [Trusted publishing and OIDC](./07-trusted-publishing.md).
 
-For full GitHub and GitLab CI examples by ecosystem, including npm, Cargo, Deno/JSR, and Dart/pub.dev, see [Advanced: CI, package publishing, and release PR flows](./13-ci-and-publishing.md).
+For full GitHub and GitLab CI examples by ecosystem, including npm, Cargo, and Dart/pub.dev, see [Advanced: CI, package publishing, and release PR flows](./13-ci-and-publishing.md).
 
 ## Release notes, GitHub releases, and release PRs
 

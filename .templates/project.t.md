@@ -4,7 +4,7 @@
 
 It discovers packages, normalizes dependency data, applies group rules, turns explicit change files into release plans, and can run config-defined release preparation from those same inputs.
 
-Use it when your repository has outgrown one-ecosystem release tooling and you want one model for Cargo, npm/pnpm/Yarn/Bun, Deno, Dart/Flutter, Python, and Go.
+Use it when your repository has outgrown one-ecosystem release tooling and you want one model for Cargo, npm/pnpm/Yarn/Bun, Dart/Flutter, Python, and Go.
 
 <!-- {/projectReadmeOverview} -->
 
@@ -32,16 +32,16 @@ Use it when your repository has outgrown one-ecosystem release tooling and you w
 | `monochange_forgejo`    | [![Crates.io](https://img.shields.io/badge/crates.io-monochange__forgejo-orange?logo=rust)](https://crates.io/crates/monochange_forgejo) [![Docs.rs](https://img.shields.io/badge/docs.rs-monochange__forgejo-1f425f?logo=docs.rs)](https://docs.rs/monochange_forgejo/)             | converts release manifests into Forgejo automation requests.                                    |
 | `monochange_hosting`    | [![Crates.io](https://img.shields.io/badge/crates.io-monochange__hosting-orange?logo=rust)](https://crates.io/crates/monochange_hosting) [![Docs.rs](https://img.shields.io/badge/docs.rs-monochange__hosting-1f425f?logo=docs.rs)](https://docs.rs/monochange_hosting/)             | shared release-request abstractions for GitHub, GitLab, Gitea, and Forgejo providers.           |
 | `monochange_publish`    | [![Crates.io](https://img.shields.io/badge/crates.io-monochange__publish-orange?logo=rust)](https://crates.io/crates/monochange_publish) [![Docs.rs](https://img.shields.io/badge/docs.rs-monochange__publish-1f425f?logo=docs.rs)](https://docs.rs/monochange_publish/)             | publishing support and trusted-publishing capability helpers for package registries.            |
-| `monochange_ecmascript` | [![Crates.io](https://img.shields.io/badge/crates.io-monochange__ecmascript-orange?logo=rust)](https://crates.io/crates/monochange_ecmascript) [![Docs.rs](https://img.shields.io/badge/docs.rs-monochange__ecmascript-1f425f?logo=docs.rs)](https://docs.rs/monochange_ecmascript/) | shared JavaScript/TypeScript ecosystem utilities for npm, Deno, and JSR discovery.              |
+| `monochange_ecmascript` | [![Crates.io](https://img.shields.io/badge/crates.io-monochange__ecmascript-orange?logo=rust)](https://crates.io/crates/monochange_ecmascript) [![Docs.rs](https://img.shields.io/badge/docs.rs-monochange__ecmascript-1f425f?logo=docs.rs)](https://docs.rs/monochange_ecmascript/) | shared JavaScript/TypeScript ecosystem utilities for npm-family discovery.                      |
 | `monochange_semver`     | [![Crates.io](https://img.shields.io/badge/crates.io-monochange__semver-orange?logo=rust)](https://crates.io/crates/monochange_semver) [![Docs.rs](https://img.shields.io/badge/docs.rs-monochange__semver-1f425f?logo=docs.rs)](https://docs.rs/monochange_semver/)                 | merges requested bumps with compatibility-provider evidence.                                    |
 | `monochange_telemetry`  | [![Crates.io](https://img.shields.io/badge/crates.io-monochange__telemetry-orange?logo=rust)](https://crates.io/crates/monochange_telemetry) [![Docs.rs](https://img.shields.io/badge/docs.rs-monochange__telemetry-1f425f?logo=docs.rs)](https://docs.rs/monochange_telemetry/)     | local-only telemetry event sink and privacy-preserving event schema helpers.                    |
 | `monochange_cargo`      | [![Crates.io](https://img.shields.io/badge/crates.io-monochange__cargo-orange?logo=rust)](https://crates.io/crates/monochange_cargo) [![Docs.rs](https://img.shields.io/badge/docs.rs-monochange__cargo-1f425f?logo=docs.rs)](https://docs.rs/monochange_cargo/)                     | Cargo discovery plus Rust semver evidence integration.                                          |
 | `monochange_npm`        | [![Crates.io](https://img.shields.io/badge/crates.io-monochange__npm-orange?logo=rust)](https://crates.io/crates/monochange_npm) [![Docs.rs](https://img.shields.io/badge/docs.rs-monochange__npm-1f425f?logo=docs.rs)](https://docs.rs/monochange_npm/)                             | npm, pnpm, Yarn, and Bun workspace discovery.                                                   |
-| `monochange_deno`       | [![Crates.io](https://img.shields.io/badge/crates.io-monochange__deno-orange?logo=rust)](https://crates.io/crates/monochange_deno) [![Docs.rs](https://img.shields.io/badge/docs.rs-monochange__deno-1f425f?logo=docs.rs)](https://docs.rs/monochange_deno/)                         | Deno workspace and package discovery.                                                           |
+| `monochange_deno`       | [![Crates.io](https://img.shields.io/badge/crates.io-monochange__deno-orange?logo=rust)](https://crates.io/crates/monochange_deno) [![Docs.rs](https://img.shields.io/badge/docs.rs-monochange__deno-1f425f?logo=docs.rs)](https://docs.rs/monochange_deno/)                         | Deno workspace and package discovery (deprecated; removal planned for monochange 1.0.0).        |
 | `monochange_dart`       | [![Crates.io](https://img.shields.io/badge/crates.io-monochange__dart-orange?logo=rust)](https://crates.io/crates/monochange_dart) [![Docs.rs](https://img.shields.io/badge/docs.rs-monochange__dart-1f425f?logo=docs.rs)](https://docs.rs/monochange_dart/)                         | Dart and Flutter workspace discovery.                                                           |
 | `monochange_python`     | [![Crates.io](https://img.shields.io/badge/crates.io-monochange__python-orange?logo=rust)](https://crates.io/crates/monochange_python) [![Docs.rs](https://img.shields.io/badge/docs.rs-monochange__python-1f425f?logo=docs.rs)](https://docs.rs/monochange_python/)                 | Python uv workspace, Poetry, and pyproject.toml discovery.                                      |
 | `monochange_go`         | [![Crates.io](https://img.shields.io/badge/crates.io-monochange__go-orange?logo=rust)](https://crates.io/crates/monochange_go) [![Docs.rs](https://img.shields.io/badge/docs.rs-monochange__go-1f425f?logo=docs.rs)](https://docs.rs/monochange_go/)                                 | Go module discovery, go.mod dependency rewrites, and tag-based release metadata.                |
-| `monochange_analysis`   | [![Crates.io](https://img.shields.io/badge/crates.io-monochange__analysis-orange?logo=rust)](https://crates.io/crates/monochange_analysis) [![Docs.rs](https://img.shields.io/badge/docs.rs-monochange__analysis-1f425f?logo=docs.rs)](https://docs.rs/monochange_analysis/)         | semantic diff analysis for Cargo, npm, Deno, and Dart/Flutter packages.                         |
+| `monochange_analysis`   | [![Crates.io](https://img.shields.io/badge/crates.io-monochange__analysis-orange?logo=rust)](https://crates.io/crates/monochange_analysis) [![Docs.rs](https://img.shields.io/badge/docs.rs-monochange__analysis-1f425f?logo=docs.rs)](https://docs.rs/monochange_analysis/)         | semantic diff analysis for Cargo, npm, and Dart/Flutter packages.                               |
 | `monochange_changelog`  | [![Crates.io](https://img.shields.io/badge/crates.io-monochange__changelog-orange?logo=rust)](https://crates.io/crates/monochange_changelog) [![Docs.rs](https://img.shields.io/badge/docs.rs-monochange__changelog-1f425f?logo=docs.rs)](https://docs.rs/monochange_changelog/)     | changelog and release-note rendering.                                                           |
 | `monochange_lint`       | [![Crates.io](https://img.shields.io/badge/crates.io-monochange__lint-orange?logo=rust)](https://crates.io/crates/monochange_lint) [![Docs.rs](https://img.shields.io/badge/docs.rs-monochange__lint-1f425f?logo=docs.rs)](https://docs.rs/monochange_lint/)                         | manifest lint rule definitions and presets.                                                     |
 | `monochange_linting`    | [![Crates.io](https://img.shields.io/badge/crates.io-monochange__linting-orange?logo=rust)](https://crates.io/crates/monochange_linting) [![Docs.rs](https://img.shields.io/badge/docs.rs-monochange__linting-1f425f?logo=docs.rs)](https://docs.rs/monochange_linting/)             | the `monochange check` lint engine and reporters.                                               |
@@ -52,7 +52,7 @@ Use it when your repository has outgrown one-ecosystem release tooling and you w
 
 <!-- {@projectMilestoneCapabilities} -->
 
-- discover Cargo, npm/pnpm/Yarn/Bun, Deno, Dart, Flutter, Python, and Go packages
+- discover Cargo, npm/pnpm/Yarn/Bun, Dart, Flutter, Python, and Go packages
 - normalize dependency edges across ecosystems
 - coordinate shared package groups from `monochange.toml`
 - compute release plans from explicit change input
@@ -78,7 +78,7 @@ Use it when your repository has outgrown one-ecosystem release tooling and you w
 
 Recent `monochange` improvements made package publishing guidance and diagnostics much more actionable:
 
-- a dedicated trusted-publishing guide covers `npm`, `crates.io`, `jsr`, and `pub.dev`
+- a dedicated trusted-publishing guide covers `npm`, `crates.io`, and `pub.dev`
 - CI examples prefer the official registry-maintained workflows for `crates.io` and `pub.dev`
 - a dedicated multi-package publishing guide covers monorepo tag, workflow, and package-boundary patterns
 - CLI output gives clearer manual next steps for registries that still require registry-side trusted-publishing enrollment
@@ -151,7 +151,7 @@ These are common commands for repositories using monochange. Optional `[cli.*]` 
 | Check package publish readiness  | `monochange publish readiness --from HEAD --output <path>`          | You want a non-mutating preflight report before package publication                                                                |
 | Dry-run configured publishing    | `monochange run publish-check`                                      | This repository, or another repo with a similar `[cli.publish-check]`, should exercise publishing in CI without registry mutations |
 | Plan ready package publishing    | `monochange step plan-publish-rate-limits --readiness <path>`       | You want rate-limit batches that exclude non-ready package work                                                                    |
-| Publish packages to registries   | `monochange publish packages --output <path>`                       | You want `cargo publish`, `npm publish`, `deno publish`, or `dart pub publish` style package publication                           |
+| Publish packages to registries   | `monochange publish packages --output <path>`                       | You want `cargo publish`, `npm publish`, or `dart pub publish` style package publication                                           |
 | Bootstrap release packages       | `monochange publish placeholder`                                    | You need a release-record-scoped placeholder bootstrap artifact before rerunning readiness                                         |
 | Create post-merge release tags   | `monochange step tag-release --from HEAD`                           | You merged a monochange release commit and now need to create and push its declared tag set                                        |
 | Repair a recent release          | `monochange step retarget-release --from <tag> --target <commit>`   | You need to retarget a just-created release to a later commit                                                                      |
@@ -167,23 +167,23 @@ These are common commands for repositories using monochange. Optional `[cli.*]` 
 
 <!-- {@projectCapabilityMatrix} -->
 
-| Capability                                                                     | Current status                                                                                                                        |
-| ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------- |
-| Multi-ecosystem discovery                                                      | Cargo, npm/pnpm/Yarn/Bun, Deno, Dart, Flutter, Python, Go                                                                             |
-| Package release planning                                                       | Built in                                                                                                                              |
-| Grouped/shared versioning                                                      | Built in                                                                                                                              |
-| Internal dependency version synchronization                                    | All supported ecosystems via `monochange versions`; release planning also updates supported ecosystems during releases                |
-| Dry-run release diff previews                                                  | Built in via `monochange preview --diff`; configured workflows may expose `monochange run release --dry-run --diff`                   |
-| Durable release history and post-merge tagging                                 | Built in via `ReleaseRecord`, `monochange step release-record`, `monochange step tag-release`, and `monochange step retarget-release` |
-| Hosted provider releases                                                       | GitHub, GitLab, Gitea, Forgejo                                                                                                        |
-| Hosted release requests                                                        | GitHub, GitLab, Gitea, Forgejo                                                                                                        |
-| Python release planning                                                        | Built in for discovery, version rewrites, dependency rewrites, lockfile command inference, and PyPI publishing                        |
-| Go release planning                                                            | Built in for `go.mod` discovery, dependency rewrites, `go mod tidy` inference, and Go proxy tag publishing                            |
-| Built-in registry publishing                                                   | `crates.io`, `npm`, `jsr`, `pub.dev`, `pypi`, Go proxy tags; use external mode for custom registries                                  |
-| GitHub npm trusted-publishing diagnostics                                      | Built in; registry-side enrollment stays manual or external                                                                           |
-| GitHub trusted-publishing guidance for `crates.io`, `jsr`, `pub.dev`, and PyPI | Built in, but manual registry enrollment is still required                                                                            |
-| GitLab trusted-publishing auto-derivation                                      | Not built in                                                                                                                          |
-| Release-retarget sync for hosted releases                                      | GitHub first                                                                                                                          |
+| Capability                                                              | Current status                                                                                                                        |
+| ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| Multi-ecosystem discovery                                               | Cargo, npm/pnpm/Yarn/Bun, Dart, Flutter, Python, Go                                                                                   |
+| Package release planning                                                | Built in                                                                                                                              |
+| Grouped/shared versioning                                               | Built in                                                                                                                              |
+| Internal dependency version synchronization                             | All supported ecosystems via `monochange versions`; release planning also updates supported ecosystems during releases                |
+| Dry-run release diff previews                                           | Built in via `monochange preview --diff`; configured workflows may expose `monochange run release --dry-run --diff`                   |
+| Durable release history and post-merge tagging                          | Built in via `ReleaseRecord`, `monochange step release-record`, `monochange step tag-release`, and `monochange step retarget-release` |
+| Hosted provider releases                                                | GitHub, GitLab, Gitea, Forgejo                                                                                                        |
+| Hosted release requests                                                 | GitHub, GitLab, Gitea, Forgejo                                                                                                        |
+| Python release planning                                                 | Built in for discovery, version rewrites, dependency rewrites, lockfile command inference, and PyPI publishing                        |
+| Go release planning                                                     | Built in for `go.mod` discovery, dependency rewrites, `go mod tidy` inference, and Go proxy tag publishing                            |
+| Built-in registry publishing                                            | `crates.io`, `npm`, `pub.dev`, `pypi`, Go proxy tags; use external mode for custom registries                                         |
+| GitHub npm trusted-publishing diagnostics                               | Built in; registry-side enrollment stays manual or external                                                                           |
+| GitHub trusted-publishing guidance for `crates.io`, `pub.dev`, and PyPI | Built in, but manual registry enrollment is still required                                                                            |
+| GitLab trusted-publishing auto-derivation                               | Not built in                                                                                                                          |
+| Release-retarget sync for hosted releases                               | GitHub first                                                                                                                          |
 
 <!-- {/projectCapabilityMatrix} -->
 
