@@ -2890,3 +2890,45 @@ fn failed_run_summary_counts_deferred_and_out_of_scope_packages() {
 	assert!(error.contains("1 deferred to release tags"), "{error}");
 	assert!(error.contains("1 out of scope for this ref"), "{error}");
 }
+
+#[test]
+fn npm_release_publish_command_adds_dist_tag_for_prerelease_versions() {
+	let make_request = |version: &str, manager: Option<&str>| {
+		let mut request = sample_publish_request_for_registry(RegistryKind::Npm);
+		request.package_id = "web".to_string();
+		request.package_name = "@acme/web".to_string();
+		request.version = version.to_string();
+		request.package_manager = manager.map(str::to_string);
+		request
+	};
+
+	let stable = build_npm_release_publish_command(&make_request("1.0.1", None));
+	assert!(!stable.args.contains(&"--tag".to_string()));
+
+	let rc = build_npm_release_publish_command(&make_request("2.0.0-rc.1", None));
+	assert_eq!(
+		rc.args,
+		vec!["publish", "--access", "public", "--tag", "rc"]
+	);
+
+	let pnpm_alpha =
+		build_npm_release_publish_command(&make_request("0.1.0-alpha.0", Some("pnpm")));
+	assert_eq!(pnpm_alpha.program, "pnpm");
+	assert_eq!(
+		pnpm_alpha.args,
+		vec![
+			"publish",
+			"--access",
+			"public",
+			"--tag",
+			"alpha",
+			"--no-git-checks"
+		]
+	);
+
+	let numeric_pre = build_npm_release_publish_command(&make_request("1.0.0-0", None));
+	assert_eq!(
+		numeric_pre.args,
+		vec!["publish", "--access", "public", "--tag", "next"]
+	);
+}

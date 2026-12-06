@@ -3887,6 +3887,11 @@ pub fn build_npm_release_publish_command(request: &PublishRequest) -> CommandSpe
 	args.push("--access".to_string());
 	args.push("public".to_string());
 
+	if let Some(dist_tag) = monochange_core::prerelease_dist_tag(&request.version) {
+		args.push("--tag".to_string());
+		args.push(dist_tag);
+	}
+
 	if request.attestations.require_registry_provenance {
 		args.push("--provenance".to_string());
 	}
