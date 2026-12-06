@@ -5,6 +5,7 @@ use leptos_router::LazyRoute;
 use leptos_router::lazy_route;
 
 /// Workspace landing page, loaded separately from organization details.
+#[derive(Clone)]
 pub struct ProjectsHomeRoute;
 
 #[lazy_route]

@@ -156,6 +156,7 @@ fn PreviewPane(result: Result<String, ServerFnError>) -> impl IntoView {
 }
 
 /// Public feedback portal data, split into its own WASM chunk.
+#[derive(Clone)]
 pub struct PortalRoute {
 	share: ServerAction<ShareFeedback>,
 	vote: ServerAction<PortalVote>,

@@ -35,6 +35,16 @@ pub struct DashboardRoute {
 	connection: Resource<Result<RepositoryConnectionStatus, server_fn::ServerFnError>>,
 }
 
+impl Clone for DashboardRoute {
+	fn clone(&self) -> Self {
+		Self {
+			user: self.user,
+			organizations: self.organizations,
+			connection: self.connection,
+		}
+	}
+}
+
 /// Dashboard page shown after login, split into its own WASM chunk.
 #[lazy_route]
 impl LazyRoute for DashboardRoute {

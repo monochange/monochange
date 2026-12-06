@@ -18,6 +18,14 @@ pub struct BookRoute {
 	chapter: Resource<Result<Option<BookPage>, server_fn::ServerFnError>>,
 }
 
+impl Clone for BookRoute {
+	fn clone(&self) -> Self {
+		Self {
+			chapter: self.chapter,
+		}
+	}
+}
+
 /// Read a chapter without leaving monochange.dev.
 #[lazy_route]
 impl LazyRoute for BookRoute {

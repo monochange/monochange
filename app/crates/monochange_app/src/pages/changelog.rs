@@ -13,6 +13,14 @@ pub struct ChangelogRoute {
 	releases: Resource<Result<Vec<WebsiteRelease>, server_fn::ServerFnError>>,
 }
 
+impl Clone for ChangelogRoute {
+	fn clone(&self) -> Self {
+		Self {
+			releases: self.releases,
+		}
+	}
+}
+
 /// Show approved website releases and a reusable integration example.
 #[lazy_route]
 impl LazyRoute for ChangelogRoute {

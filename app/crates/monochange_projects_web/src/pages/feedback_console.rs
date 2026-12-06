@@ -109,6 +109,7 @@ impl TaskActions {
 }
 
 /// Maintainer console data, split into its own WASM chunk.
+#[derive(Clone)]
 pub struct FeedbackConsoleRoute {
 	act: ServerAction<FeedbackAction>,
 	reply: ServerAction<MaintainerReply>,
