@@ -371,7 +371,8 @@ pub fn build_release_requests(
 
 				body: release_body(source, manifest, target),
 				draft: source.releases.draft,
-				prerelease: source.releases.prerelease,
+				prerelease: source.releases.prerelease
+					|| monochange_core::is_prerelease_version(&target.version),
 				generate_release_notes: source.releases.generate_notes,
 			}
 		})

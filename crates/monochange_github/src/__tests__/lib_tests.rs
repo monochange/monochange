@@ -5483,3 +5483,78 @@ async fn cut_pull_request_helpers_discover_patch_supersede_and_delete_branch() {
 	delete_missing.assert();
 	delete_forbidden.assert();
 }
+
+#[test]
+fn build_release_requests_marks_only_prerelease_targets_in_mixed_manifest() {
+	let source = SourceConfiguration {
+		provider: SourceProvider::GitHub,
+		owner: "acme".to_string(),
+		repo: "workspace".to_string(),
+		host: None,
+		api_url: None,
+		releases: ProviderReleaseSettings::default(),
+		pull_requests: ProviderMergeRequestSettings::default(),
+	};
+	let manifest = ReleaseManifest {
+		command: "release".to_string(),
+		dry_run: false,
+		version: None,
+		group_version: None,
+		release_targets: vec![
+			ReleaseManifestTarget {
+				id: "core".to_string(),
+				kind: ReleaseOwnerKind::Package,
+				version: "2.0.0-rc.1".to_string(),
+				tag: true,
+				release: true,
+				version_format: VersionFormat::Namespaced,
+				tag_name: "core/v2.0.0-rc.1".to_string(),
+				members: vec!["core".to_string()],
+				rendered_title: "core v2.0.0-rc.1".to_string(),
+				rendered_changelog_title: "core 2.0.0-rc.1".to_string(),
+				floating_tags: Vec::new(),
+			},
+			ReleaseManifestTarget {
+				id: "utils".to_string(),
+				kind: ReleaseOwnerKind::Package,
+				version: "1.0.1".to_string(),
+				tag: true,
+				release: true,
+				version_format: VersionFormat::Namespaced,
+				tag_name: "utils/v1.0.1".to_string(),
+				members: vec!["utils".to_string()],
+				rendered_title: "utils v1.0.1".to_string(),
+				rendered_changelog_title: "utils 1.0.1".to_string(),
+				floating_tags: Vec::new(),
+			},
+		],
+		released_packages: vec!["core".to_string(), "utils".to_string()],
+		changed_files: Vec::new(),
+		changelogs: Vec::new(),
+		changesets: Vec::new(),
+		deleted_changesets: Vec::new(),
+		plan: ReleaseManifestPlan {
+			workspace_root: PathBuf::from("."),
+			decisions: Vec::new(),
+			groups: Vec::new(),
+			warnings: Vec::new(),
+			unresolved_items: Vec::new(),
+			compatibility_evidence: Vec::new(),
+		},
+		package_publications: Vec::new(),
+		label_inputs: monochange_core::versioning::LabelInputs::default(),
+		labels: BTreeMap::new(),
+		values: BTreeMap::new(),
+	};
+
+	let requests = build_release_requests(&source, &manifest);
+	assert_eq!(requests.len(), 2);
+	assert!(
+		requests[0].prerelease,
+		"2.0.0-rc.1 must be marked prerelease"
+	);
+	assert!(
+		!requests[1].prerelease,
+		"1.0.1 must remain a stable release"
+	);
+}

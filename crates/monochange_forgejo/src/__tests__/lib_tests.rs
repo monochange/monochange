@@ -72,6 +72,51 @@ async fn hosted_source_adapter_reports_forgejo_features_and_delegates_context_an
 }
 
 #[test]
+fn build_release_requests_marks_prerelease_per_target_in_mixed_manifest() {
+	let source = sample_source(None, Some("https://codeberg.org".to_string()));
+	let mut manifest = sample_manifest();
+	manifest.release_targets = vec![
+		ReleaseManifestTarget {
+			id: "core".to_string(),
+			kind: ReleaseOwnerKind::Package,
+			version: "2.0.0-rc.1".to_string(),
+			tag: true,
+			release: true,
+			version_format: VersionFormat::Namespaced,
+			tag_name: "core/v2.0.0-rc.1".to_string(),
+			members: vec!["core".to_string()],
+			rendered_title: "core v2.0.0-rc.1".to_string(),
+			rendered_changelog_title: "core 2.0.0-rc.1".to_string(),
+			floating_tags: Vec::new(),
+		},
+		ReleaseManifestTarget {
+			id: "utils".to_string(),
+			kind: ReleaseOwnerKind::Package,
+			version: "1.0.1".to_string(),
+			tag: true,
+			release: true,
+			version_format: VersionFormat::Namespaced,
+			tag_name: "utils/v1.0.1".to_string(),
+			members: vec!["utils".to_string()],
+			rendered_title: "utils v1.0.1".to_string(),
+			rendered_changelog_title: "utils 1.0.1".to_string(),
+			floating_tags: Vec::new(),
+		},
+	];
+
+	let requests = build_release_requests(&source, &manifest);
+	assert_eq!(requests.len(), 2);
+	assert!(
+		requests[0].prerelease,
+		"2.0.0-rc.1 must be marked prerelease"
+	);
+	assert!(
+		!requests[1].prerelease,
+		"1.0.1 must remain a stable release"
+	);
+}
+
+#[test]
 fn validate_source_configuration_rejects_missing_host_and_unsupported_features() {
 	let error = validate_source_configuration(&sample_source(None, None))
 		.err()
