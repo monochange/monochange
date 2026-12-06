@@ -298,6 +298,7 @@ Enable `[prerelease]` when you want repeatable alpha/rc/binary prerelease builds
 enabled = true
 channel = "alpha"
 numbering = "increment" # increment | date | datetime
+start_number = 0 # first numeric counter for `numbering = "increment"` (e.g. 0 -> alpha.0, 1 -> rc.1)
 base = "planned" # planned | current-stable | fixed
 base_version = "0.0.0" # required when base = "fixed"
 branches = [
@@ -318,11 +319,61 @@ Base strategies:
 - `current-stable`: use the current/original stable manifest version as the prerelease base.
 - `fixed`: use `base_version`, which is useful for binary/nightly workflows such as `0.0.0-alpha.0`.
 
-When no changesets exist, prerelease mode still synthesizes release decisions from discovered packages and version groups. Repeated prerelease runs persist state in `.monochange/prerelease-state.json` so a series advances from `alpha.0` to `alpha.1` without repeatedly reapplying the same stable bump. Set `branches` when prerelease tag/publish workflow steps should be allowed from a different branch set than stable releases. Disable prerelease mode for the final stable release; successful stable preparation removes the state file. If prerelease mode is disabled and `.monochange/prerelease-state.json` is still present, validation/check fails so stale prerelease state is not ignored.
+When no changesets exist, workspace-wide prerelease mode still synthesizes release decisions from discovered packages and version groups. Repeated prerelease runs persist state in `.monochange/prerelease-state.json` so a series advances from `alpha.0` to `alpha.1` (or `rc.1` to `rc.2` when `start_number = 1`) without repeatedly reapplying the same stable bump. Set `branches` when prerelease tag/publish workflow steps should be allowed from a different branch set than stable releases. Disable prerelease mode for the final stable release; successful stable preparation removes the state file (or removes only the graduated target's entry when other targets stay in prerelease mode). If prerelease mode is disabled for every target and `.monochange/prerelease-state.json` is still present, validation/check fails so stale prerelease state is not ignored.
+
+### Per-package, per-group, and branch-level overrides (`.monochange/overrides.toml`)
+
+You can enable prerelease mode selectively for individual packages or version groups while keeping the rest of the workspace in normal stable mode.
+
+Overrides can be written inline in `monochange.toml` under `[package.<id>]` or `[group.<id>]`, or placed on a branch in `.monochange/overrides.toml` so `monochange.toml` stays untouched across branches. `.monochange/overrides.toml` is validated against the published `overrides.schema.json` contract:
+
+```toml
+#:schema https://monochange.github.io/monochange/schemas/overrides.schema.json
+
+# Optional shared prerelease defaults for targets enabled below.
+# Omitting `enabled` here leaves workspace-wide prerelease mode off.
+[prerelease]
+start_number = 1
+branches = ["next"]
+
+# Short forms: `true`, `false`, or a channel string such as `"rc"`.
+[package.experimental]
+prerelease = "rc"
+
+# Full table form for fine-grained per-target control:
+[package.core.prerelease]
+channel = "rc"
+start_number = 1
+publish_packages = true
+
+# Put an entire group into prerelease mode while opting one member back out:
+[group.sdk]
+prerelease = "beta"
+
+[package.stable_helper]
+prerelease = false
+```
+
+Resolution precedence from lowest to highest is:
+
+1. `monochange.toml` `[prerelease]`
+2. `.monochange/overrides.toml` `[prerelease]`
+3. `monochange.toml` `[group.<id>].prerelease`
+4. `.monochange/overrides.toml` `[group.<id>].prerelease`
+5. `monochange.toml` `[package.<id>].prerelease`
+6. `.monochange/overrides.toml` `[package.<id>].prerelease`
+
+Key behaviors in mixed workspaces:
+
+- **Group detachment and rejoining**: when a member of `[group.<id>]` resolves to a different prerelease lane than its group (for example, the group is stable while one member uses `prerelease = "rc"`), monochange detaches that member from lockstep group planning. It receives its own prerelease version, tag, and hosted release notes while the remaining group members continue releasing stably together. Removing the override graduates the package and rejoins it with its group.
+- **Never-released packages**: packages starting at `0.0.0`, `0.1.0`, `0.1.0-alpha.0`, or tag-versioned packages without an existing tag can incubate in prerelease mode independently (including inside an already-mature version group) and graduate to their first stable release when ready.
+- **Mixed dependency isolation**: stable dependents are never bumped or rewritten onto a prerelease dependency version (monochange emits a warning instead), while prerelease dependents still update when stable or prerelease dependencies release.
+- **Partial changeset settlement**: when a changeset targets both stable and prerelease owners, stable targets are consumed while pending prerelease targets remain in the changeset file until those packages graduate.
+- **Hosted releases and npm dist-tags**: GitHub, Gitea, and Forgejo mark `prerelease = true` per release target based on whether each target's version is a SemVer prerelease, leaving stable targets in the same manifest as stable releases. For npm and pnpm publishing, SemVer prerelease versions automatically pass `--tag <channel>` (or `--tag next` for numeric-only prereleases) so prereleases never overwrite npm's `latest` dist-tag.
 
 ### Prerelease release notes
 
-`release_notes = true` (the default) renders hosted release notes for each prerelease even though `changelog = false` skips changelog _file_ updates. Notes come from the same configured `[changelog.outputs]` artifacts that stable releases use, so `[source.releases].changelog_output` selects the prerelease body too.
+`release_notes = true` (the default) renders hosted release notes for each prerelease even though `changelog = false` skips changelog _file_ updates. Notes come from the same configured `[changelog.outputs]` artifacts that stable releases use, so `[source.releases].changelog_output` selects the prerelease body too. For a detached group member that relies on its group's changelog rather than declaring its own package changelog file, monochange synthesizes hosted release notes for the detached target without writing a package changelog file to disk.
 
 Because `keep_changesets = true` leaves earlier changeset files in place, each prerelease reports only the changesets that were **added since the previous prerelease**. A changeset already covered by an earlier prerelease in the same series is omitted from later notes, and editing the body of an already reported changeset does not make it reappear. The already reported changesets are tracked in `.monochange/prerelease-state.json` under `release_note_changesets`.
 
@@ -335,9 +386,9 @@ Two situations restart the series and present every pending change again:
 
 ### Prerelease versions and floating tags
 
-A prerelease version never moves a `floating_tags` alias. Aliases such as `v1` or `latest` keep pointing at the newest stable release commit while a prerelease series is active, and only a stable release repoints them.
+A prerelease version never moves a `floating_tags` alias. Aliases such as `v1` or `latest` keep pointing at the newest stable release commit while a prerelease series is active, and only a stable release repoints them. In mixed releases, stable targets move their floating tags normally while prerelease targets skip them.
 
-Switching `channel` also restarts the increment sequence. With `numbering = "increment"`, a series at `1.1.0-alpha.4` becomes `1.1.0-beta.0` after switching to `beta` rather than continuing at `beta.5`.
+Switching `channel` also restarts the increment sequence. With `numbering = "increment"`, a series at `1.1.0-alpha.4` becomes `1.1.0-beta.0` (or `1.1.0-beta.1` when `start_number = 1`) after switching to `beta` rather than continuing at `beta.5`.
 
 ## Rust semantic compatibility
 
