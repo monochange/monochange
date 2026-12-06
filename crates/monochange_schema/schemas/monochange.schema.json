@@ -1820,6 +1820,13 @@
 					"default": true,
 					"type": "boolean"
 				},
+				"start_number": {
+					"default": 0,
+					"description": "Starting counter for `numbering = \"increment\"` (defaults to `0`, producing\n`<channel>.0`, `<channel>.1`, ...; set to `1` for `<channel>.1`, `<channel>.2`, ...).",
+					"format": "uint64",
+					"minimum": 0,
+					"type": "integer"
+				},
 				"write_manifests": {
 					"default": true,
 					"type": "boolean"
@@ -1834,6 +1841,98 @@
 				"datetime"
 			],
 			"type": "string"
+		},
+		"PrereleaseOverride": {
+			"additionalProperties": false,
+			"description": "Partial prerelease configuration override layered onto workspace, group, or\npackage settings (from `monochange.toml` or `.monochange/overrides.toml`).",
+			"properties": {
+				"base": {
+					"anyOf": [
+						{
+							"$ref": "#/$defs/PrereleaseBase"
+						},
+						{
+							"type": "null"
+						}
+					]
+				},
+				"base_version": {
+					"type": [
+						"string",
+						"null"
+					]
+				},
+				"branches": {
+					"items": {
+						"type": "string"
+					},
+					"type": [
+						"array",
+						"null"
+					]
+				},
+				"changelog": {
+					"type": [
+						"boolean",
+						"null"
+					]
+				},
+				"channel": {
+					"type": [
+						"string",
+						"null"
+					]
+				},
+				"enabled": {
+					"type": [
+						"boolean",
+						"null"
+					]
+				},
+				"keep_changesets": {
+					"type": [
+						"boolean",
+						"null"
+					]
+				},
+				"numbering": {
+					"anyOf": [
+						{
+							"$ref": "#/$defs/PrereleaseNumbering"
+						},
+						{
+							"type": "null"
+						}
+					]
+				},
+				"publish_packages": {
+					"type": [
+						"boolean",
+						"null"
+					]
+				},
+				"release_notes": {
+					"type": [
+						"boolean",
+						"null"
+					]
+				},
+				"start_number": {
+					"format": "uint64",
+					"minimum": 0,
+					"type": [
+						"integer",
+						"null"
+					]
+				},
+				"write_manifests": {
+					"type": [
+						"boolean",
+						"null"
+					]
+				}
+			},
+			"type": "object"
 		},
 		"ProviderMergeRequestSettings": {
 			"additionalProperties": false,
@@ -3644,6 +3743,16 @@
 					},
 					"type": "array"
 				},
+				"prerelease": {
+					"anyOf": [
+						{
+							"$ref": "#/$defs/prerelease_override"
+						},
+						{
+							"type": "null"
+						}
+					]
+				},
 				"release": {
 					"default": null,
 					"type": [
@@ -3857,6 +3966,16 @@
 				"path": {
 					"type": "string"
 				},
+				"prerelease": {
+					"anyOf": [
+						{
+							"$ref": "#/$defs/prerelease_override"
+						},
+						{
+							"type": "null"
+						}
+					]
+				},
 				"publish": {
 					"$ref": "#/$defs/publish_settings"
 				},
@@ -3945,6 +4064,20 @@
 				}
 			},
 			"type": "object"
+		},
+		"prerelease_override": {
+			"anyOf": [
+				{
+					"type": "boolean"
+				},
+				{
+					"type": "string"
+				},
+				{
+					"$ref": "#/$defs/PrereleaseOverride"
+				}
+			],
+			"description": "Raw prerelease override accepted on `[package.<id>]`, `[group.<id>]`, or in\n`.monochange/overrides.toml`.\n\nSupports three forms:\n- `prerelease = true` / `prerelease = false`\n- `prerelease = \"rc\"` (enables prerelease mode on the named channel)\n- `[package.<id>.prerelease]` / `[group.<id>.prerelease]` detailed table"
 		},
 		"publish_attestation_settings": {
 			"additionalProperties": false,
@@ -4296,6 +4429,7 @@
 				"numbering": "increment",
 				"publish_packages": false,
 				"release_notes": true,
+				"start_number": 0,
 				"write_manifests": true
 			}
 		},

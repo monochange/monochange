@@ -197,6 +197,7 @@ fn sample_package_definition(
 		cli: None,
 		display_version: None,
 		values: BTreeMap::new(),
+		prerelease: None,
 	}
 }
 

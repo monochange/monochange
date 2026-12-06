@@ -3383,6 +3383,9 @@ pub struct PackageDefinition {
 	pub display_version: Option<String>,
 	#[serde(default)]
 	pub publish: PublishSettings,
+	/// Optional per-package prerelease configuration override.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub prerelease: Option<PrereleaseOverride>,
 }
 
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -3439,6 +3442,9 @@ pub struct GroupDefinition {
 	/// do not declare `classification_enforced` themselves.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub classification_enforced: Option<bool>,
+	/// Optional per-group prerelease configuration override.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub prerelease: Option<PrereleaseOverride>,
 }
 
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -8149,6 +8155,10 @@ pub struct PrereleaseConfiguration {
 	pub channel: String,
 	#[serde(default)]
 	pub numbering: PrereleaseNumbering,
+	/// Starting counter for `numbering = "increment"` (defaults to `0`, producing
+	/// `<channel>.0`, `<channel>.1`, ...; set to `1` for `<channel>.1`, `<channel>.2`, ...).
+	#[serde(default)]
+	pub start_number: u64,
 	#[serde(default)]
 	pub branches: Vec<String>,
 	#[serde(default)]
@@ -8174,6 +8184,7 @@ impl Default for PrereleaseConfiguration {
 			enabled: false,
 			channel: default_prerelease_channel(),
 			numbering: PrereleaseNumbering::default(),
+			start_number: 0,
 			branches: Vec::new(),
 			base: PrereleaseBase::default(),
 			base_version: None,
@@ -8182,6 +8193,173 @@ impl Default for PrereleaseConfiguration {
 			release_notes: default_prerelease_release_notes(),
 			publish_packages: false,
 			write_manifests: default_prerelease_write_manifests(),
+		}
+	}
+}
+
+impl PrereleaseConfiguration {
+	/// Return `true` when two prerelease configurations belong to the same release lane.
+	///
+	/// Two disabled configurations share the normal stable lane regardless of unused
+	/// prerelease settings. Two enabled configurations share a lane only when their
+	/// effective prerelease behavior matches.
+	#[must_use]
+	pub fn shares_release_lane(&self, other: &Self) -> bool {
+		if !self.enabled && !other.enabled {
+			return true;
+		}
+		if self.enabled != other.enabled {
+			return false;
+		}
+		self.channel.eq_ignore_ascii_case(&other.channel)
+			&& self.numbering == other.numbering
+			&& self.start_number == other.start_number
+			&& self.base == other.base
+			&& self.base_version == other.base_version
+			&& self.keep_changesets == other.keep_changesets
+			&& self.changelog == other.changelog
+			&& self.release_notes == other.release_notes
+			&& self.publish_packages == other.publish_packages
+			&& self.write_manifests == other.write_manifests
+	}
+}
+
+/// Return `true` when `version` parses as a `SemVer` prerelease version.
+#[must_use]
+pub fn is_prerelease_version(version: &str) -> bool {
+	Version::parse(version).is_ok_and(|parsed| !parsed.pre.is_empty())
+}
+
+/// Extract a registry dist-tag (such as `"rc"`, `"alpha"`, or `"beta"`) for a
+/// `SemVer` prerelease version, returning `None` for stable versions.
+///
+/// Falls back to `"next"` when the prerelease identifier has no leading
+/// alphabetic segment (for example `1.0.0-0`).
+#[must_use]
+pub fn prerelease_dist_tag(version: &str) -> Option<String> {
+	let parsed = Version::parse(version).ok()?;
+	if parsed.pre.is_empty() {
+		return None;
+	}
+	let candidate = parsed
+		.pre
+		.as_str()
+		.split('.')
+		.next()
+		.unwrap_or_default()
+		.trim();
+	if !candidate.is_empty() && candidate.chars().any(|ch| ch.is_ascii_alphabetic()) {
+		Some(candidate.to_ascii_lowercase())
+	} else {
+		Some("next".to_string())
+	}
+}
+
+/// Partial prerelease configuration override layered onto workspace, group, or
+/// package settings (from `monochange.toml` or `.monochange/overrides.toml`).
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PrereleaseOverride {
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub enabled: Option<bool>,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub channel: Option<String>,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub numbering: Option<PrereleaseNumbering>,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub start_number: Option<u64>,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub branches: Option<Vec<String>>,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub base: Option<PrereleaseBase>,
+	#[cfg_attr(feature = "schema", schemars(with = "Option<String>"))]
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub base_version: Option<Version>,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub keep_changesets: Option<bool>,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub changelog: Option<bool>,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub release_notes: Option<bool>,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub publish_packages: Option<bool>,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub write_manifests: Option<bool>,
+}
+
+impl PrereleaseOverride {
+	/// Layer `higher_priority` onto `self`, preferring set fields from `higher_priority`.
+	#[must_use]
+	pub fn merge(&self, higher_priority: &Self) -> Self {
+		let base = higher_priority.base.or(self.base);
+		let base_version = if higher_priority.base_version.is_some() {
+			higher_priority.base_version.clone()
+		} else if matches!(
+			higher_priority.base,
+			Some(PrereleaseBase::Planned | PrereleaseBase::CurrentStable)
+		) {
+			None
+		} else {
+			self.base_version.clone()
+		};
+		Self {
+			enabled: higher_priority.enabled.or(self.enabled),
+			channel: higher_priority
+				.channel
+				.clone()
+				.or_else(|| self.channel.clone()),
+			numbering: higher_priority.numbering.or(self.numbering),
+			start_number: higher_priority.start_number.or(self.start_number),
+			branches: higher_priority
+				.branches
+				.clone()
+				.or_else(|| self.branches.clone()),
+			base,
+			base_version,
+			keep_changesets: higher_priority.keep_changesets.or(self.keep_changesets),
+			changelog: higher_priority.changelog.or(self.changelog),
+			release_notes: higher_priority.release_notes.or(self.release_notes),
+			publish_packages: higher_priority.publish_packages.or(self.publish_packages),
+			write_manifests: higher_priority.write_manifests.or(self.write_manifests),
+		}
+	}
+
+	/// Resolve this override on top of `base`.
+	///
+	/// When `enabled` is omitted on a present override, it defaults to `true` so
+	/// declaring `[package.<id>.prerelease]` with `channel = "rc"` enables prerelease
+	/// mode without redundant boilerplate. Set `enabled = false` (or `prerelease = false`)
+	/// to explicitly opt out.
+	#[must_use]
+	pub fn apply_to(&self, base: &PrereleaseConfiguration) -> PrereleaseConfiguration {
+		let resolved_base = self.base.unwrap_or(base.base);
+		let base_version = if self.base_version.is_some() {
+			self.base_version.clone()
+		} else if matches!(
+			self.base,
+			Some(PrereleaseBase::Planned | PrereleaseBase::CurrentStable)
+		) {
+			None
+		} else {
+			base.base_version.clone()
+		};
+		PrereleaseConfiguration {
+			enabled: self.enabled.unwrap_or(true),
+			channel: self.channel.clone().unwrap_or_else(|| base.channel.clone()),
+			numbering: self.numbering.unwrap_or(base.numbering),
+			start_number: self.start_number.unwrap_or(base.start_number),
+			branches: self
+				.branches
+				.clone()
+				.unwrap_or_else(|| base.branches.clone()),
+			base: resolved_base,
+			base_version,
+			keep_changesets: self.keep_changesets.unwrap_or(base.keep_changesets),
+			changelog: self.changelog.unwrap_or(base.changelog),
+			release_notes: self.release_notes.unwrap_or(base.release_notes),
+			publish_packages: self.publish_packages.unwrap_or(base.publish_packages),
+			write_manifests: self.write_manifests.unwrap_or(base.write_manifests),
 		}
 	}
 }
@@ -8254,6 +8432,91 @@ impl WorkspaceConfiguration {
 		self.groups
 			.iter()
 			.find(|group| group.packages.iter().any(|member| member == package_id))
+	}
+
+	/// Resolve the effective prerelease configuration for a group, falling back
+	/// to the workspace-wide `[prerelease]` configuration.
+	#[must_use]
+	pub fn effective_group_prerelease(&self, group_id: &str) -> PrereleaseConfiguration {
+		self.group_by_id(group_id)
+			.and_then(|group| group.prerelease.as_ref())
+			.map_or_else(
+				|| self.prerelease.clone(),
+				|override_cfg| override_cfg.apply_to(&self.prerelease),
+			)
+	}
+
+	/// Resolve the effective prerelease configuration for a package.
+	///
+	/// Precedence (most specific first): package override → owning group override →
+	/// workspace `[prerelease]`.
+	#[must_use]
+	pub fn effective_package_prerelease(&self, package_id: &str) -> PrereleaseConfiguration {
+		let inherited = self.group_for_package(package_id).map_or_else(
+			|| self.prerelease.clone(),
+			|group| self.effective_group_prerelease(&group.id),
+		);
+		self.package_by_id(package_id)
+			.and_then(|package| package.prerelease.as_ref())
+			.map_or(inherited.clone(), |override_cfg| {
+				override_cfg.apply_to(&inherited)
+			})
+	}
+
+	/// Return `true` when prerelease mode is enabled at the workspace level or
+	/// for any configured package or group.
+	#[must_use]
+	pub fn has_any_prerelease_enabled(&self) -> bool {
+		self.prerelease.enabled
+			|| self
+				.groups
+				.iter()
+				.any(|group| self.effective_group_prerelease(&group.id).enabled)
+			|| self
+				.packages
+				.iter()
+				.any(|package| self.effective_package_prerelease(&package.id).enabled)
+	}
+
+	/// Return `true` when `package_id` has an effective prerelease configuration
+	/// in a different release lane from `group_id` and must release independently
+	/// of the group while the override is active.
+	#[must_use]
+	pub fn is_package_prerelease_detached(&self, package_id: &str, group_id: &str) -> bool {
+		let group_cfg = self.effective_group_prerelease(group_id);
+		let package_cfg = self.effective_package_prerelease(package_id);
+		!package_cfg.shares_release_lane(&group_cfg)
+	}
+
+	/// Collect branch patterns allowed by active prerelease configurations.
+	#[must_use]
+	pub fn active_prerelease_branches(&self) -> Vec<String> {
+		let mut branches = Vec::new();
+		let mut push_unique = |list: &[String]| {
+			for branch in list {
+				if !branches.contains(branch) {
+					branches.push(branch.clone());
+				}
+			}
+		};
+
+		if self.prerelease.enabled {
+			push_unique(&self.prerelease.branches);
+		}
+		for group in &self.groups {
+			let cfg = self.effective_group_prerelease(&group.id);
+			if cfg.enabled {
+				push_unique(&cfg.branches);
+			}
+		}
+		for package in &self.packages {
+			let cfg = self.effective_package_prerelease(&package.id);
+			if cfg.enabled {
+				push_unique(&cfg.branches);
+			}
+		}
+
+		branches
 	}
 
 	/// Resolve the effective outward release identity for a package.

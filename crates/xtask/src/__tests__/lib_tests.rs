@@ -296,8 +296,11 @@ fn run_cli_round_trip() {
 	assert!(current_artifacts.join("release-record/10.json").exists());
 	assert!(current_artifacts.join("monochange/01.json").exists());
 	assert!(current_artifacts.join("monochange/10.json").exists());
+	assert!(current_artifacts.join("overrides/01.json").exists());
+	assert!(current_artifacts.join("overrides/10.json").exists());
 	assert!(!artifacts.join("release-record.current.json").exists());
 	assert!(!artifacts.join("monochange.current.json").exists());
+	assert!(!artifacts.join("overrides.current.json").exists());
 
 	assert!(
 		!artifacts
@@ -306,8 +309,10 @@ fn run_cli_round_trip() {
 			.exists()
 	);
 	assert!(!artifacts.join(version).join("monochange/01.json").exists());
+	assert!(!artifacts.join(version).join("overrides/01.json").exists());
 	assert!(docs.join("release-record.schema.json").exists());
 	assert!(docs.join("monochange.schema.json").exists());
+	assert!(docs.join("overrides.schema.json").exists());
 	assert!(docs.join("command-snapshot.schema.json").exists());
 	assert!(
 		!docs
@@ -317,6 +322,11 @@ fn run_cli_round_trip() {
 	assert!(
 		!docs
 			.join(format!("monochange.v{version}.schema.json"))
+			.exists()
+	);
+	assert!(
+		!docs
+			.join(format!("overrides.v{version}.schema.json"))
 			.exists()
 	);
 	assert!(
@@ -377,11 +387,15 @@ fn run_cli_round_trip() {
 	assert!(current_artifacts.join("release-record/10.json").exists());
 	assert!(current_artifacts.join("monochange/01.json").exists());
 	assert!(current_artifacts.join("monochange/10.json").exists());
+	assert!(current_artifacts.join("overrides/01.json").exists());
+	assert!(current_artifacts.join("overrides/10.json").exists());
 	assert!(versioned_artifacts.join("release-record/01.json").exists());
 
 	assert!(versioned_artifacts.join("release-record/10.json").exists());
 	assert!(versioned_artifacts.join("monochange/01.json").exists());
 	assert!(versioned_artifacts.join("monochange/10.json").exists());
+	assert!(versioned_artifacts.join("overrides/01.json").exists());
+	assert!(versioned_artifacts.join("overrides/10.json").exists());
 	assert!(
 		docs.join(format!("release-record.v{version}.schema.json"))
 			.exists()
@@ -389,6 +403,25 @@ fn run_cli_round_trip() {
 	assert!(
 		docs.join(format!("monochange.v{version}.schema.json"))
 			.exists()
+	);
+	let overrides_versioned = docs.join(format!("overrides.v{version}.schema.json"));
+	assert!(overrides_versioned.exists());
+	let overrides_versioned_value: serde_json::Value =
+		serde_json::from_str(&fs::read_to_string(&overrides_versioned).unwrap()).unwrap();
+	assert_eq!(
+		overrides_versioned_value
+			.pointer("/$id")
+			.and_then(|id| id.as_str()),
+		Some(
+			format!(
+				"https://monochange.github.io/monochange/schemas/overrides.v{version}.schema.json"
+			)
+			.as_str()
+		)
+	);
+	assert_eq!(
+		overrides_versioned_value.get("additionalProperties"),
+		Some(&serde_json::Value::Bool(false))
 	);
 	// The command snapshot contract versions independently, so its immutable copy
 	// is named after the snapshot schema version rather than the monochange one.

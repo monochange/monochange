@@ -4624,6 +4624,7 @@ fn sample_group_definition(include: GroupChangelogInclude) -> monochange_core::G
 		classification_enforced: None,
 
 		floating_tags: Vec::new(),
+		prerelease: None,
 	}
 }
 

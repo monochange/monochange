@@ -30,6 +30,12 @@
 - v0.9: <https://monochange.github.io/monochange/schemas/monochange.v0.9.schema.json>
 - v0.10: <https://monochange.github.io/monochange/schemas/monochange.v0.10.schema.json>
 - v0.11: <https://monochange.github.io/monochange/schemas/monochange.v0.11.schema.json>
+- v0.12: <https://monochange.github.io/monochange/schemas/monochange.v0.12.schema.json>
+
+**`overrides.schema.json`**
+
+- Current: <https://monochange.github.io/monochange/schemas/overrides.schema.json>
+- v0.12: <https://monochange.github.io/monochange/schemas/overrides.v0.12.schema.json>
 
 **`release-record.schema.json`**
 
@@ -46,15 +52,17 @@
 - v0.9: <https://monochange.github.io/monochange/schemas/release-record.v0.9.schema.json>
 - v0.10: <https://monochange.github.io/monochange/schemas/release-record.v0.10.schema.json>
 - v0.11: <https://monochange.github.io/monochange/schemas/release-record.v0.11.schema.json>
+- v0.12: <https://monochange.github.io/monochange/schemas/release-record.v0.12.schema.json>
 
 <!-- {/projectSchemaAssetIndex} -->
 
-Snapshot documents set `additionalProperties: false`, so unknown fields fail validation. That is deliberate: it turns a misspelled field in a foreign emitter into a local error instead of silently dropping data.
+Snapshot and overrides documents set `additionalProperties: false`, so unknown fields fail validation. That is deliberate: it turns a misspelled field in a foreign emitter or branch override file into a local error instead of silently dropping data.
 
-Schema-aware TOML editors such as Taplo can opt in to the configuration schema with a directive at the top of `monochange.toml`:
+Schema-aware TOML editors such as Taplo can opt in to the configuration schemas with a directive at the top of `monochange.toml` or `.monochange/overrides.toml`:
 
 ```text
 #:schema https://monochange.github.io/monochange/schemas/monochange.schema.json
+#:schema https://monochange.github.io/monochange/schemas/overrides.schema.json
 ```
 
 ## Version namespaces
@@ -62,7 +70,7 @@ Schema-aware TOML editors such as Taplo can opt in to the configuration schema w
 Contract versions are independent per artifact family:
 
 - Snapshot documents carry the `monochange_snapshot` contract version, derived from that crate's package version.
-- `monochange.toml` and release records carry the `monochange_schema` contract version.
+- `monochange.toml`, `.monochange/overrides.toml`, and release records carry the `monochange_schema` contract version.
 
 A version bump only affects the artifact family it belongs to, so a new snapshot contract does not invalidate configuration or release-record assets. Versioned URLs are generated during release preparation; the moving aliases always describe the latest release.
 
@@ -102,4 +110,5 @@ The same files are available from GitHub raw content, which is useful when you w
 
 - <https://raw.githubusercontent.com/monochange/monochange/main/docs/src/schemas/command-snapshot.schema.json>
 - <https://raw.githubusercontent.com/monochange/monochange/main/docs/src/schemas/monochange.schema.json>
+- <https://raw.githubusercontent.com/monochange/monochange/main/docs/src/schemas/overrides.schema.json>
 - <https://raw.githubusercontent.com/monochange/monochange/main/docs/src/schemas/release-record.schema.json>

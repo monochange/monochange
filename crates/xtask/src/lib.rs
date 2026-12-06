@@ -148,6 +148,24 @@ pub fn post_process_config(schema: &mut serde_json::Value, id: &str, title: &str
 	close_def_objects(schema);
 }
 
+/// Post-process a `.monochange/overrides.toml` schema by pinning metadata and
+/// disallowing unknown properties at the root and on every `$defs` object.
+pub fn post_process_overrides(schema: &mut serde_json::Value, id: &str, title: &str) {
+	post_process(
+		schema,
+		id,
+		title,
+		"JSON Schema for .monochange/overrides.toml branch-level configuration overrides.",
+	);
+	close_def_objects(schema);
+	if let Some(obj) = schema.as_object_mut() {
+		obj.insert(
+			"additionalProperties".to_string(),
+			serde_json::Value::Bool(false),
+		);
+	}
+}
+
 /// Post-process a command snapshot schema.
 ///
 /// Snapshot documents are written by foreign CLIs, so the generated schema pins
@@ -292,6 +310,21 @@ struct ConfigVariant {
 	with_lints: bool,
 	auto_merge: bool,
 	verified_commits: bool,
+}
+
+#[derive(Clone, Debug)]
+struct OverridesVariant {
+	include_workspace_prerelease: bool,
+	workspace_start_number: u64,
+	workspace_branches: bool,
+	group_id: String,
+	group_mode: String,
+	package_id: String,
+	package_mode: String,
+	channel: String,
+	base: String,
+	publish_packages: bool,
+	write_manifests: bool,
 }
 
 /// Core schema generation logic with configurable output directories.
@@ -470,6 +503,14 @@ fn monochange_schema_files(
 		"monochange configuration",
 	);
 
+	let overrides_schema = monochange_config::workspace_overrides_schema();
+	let mut overrides_value = overrides_schema.to_value();
+	post_process_overrides(
+		&mut overrides_value,
+		"https://monochange.github.io/monochange/schemas/overrides.schema.json",
+		"monochange overrides configuration",
+	);
+
 	let command_snapshot_schema = monochange_snapshot::schema::command_snapshot();
 	let mut command_snapshot_value = command_snapshot_schema.to_value();
 	post_process_command_snapshot(
@@ -480,6 +521,7 @@ fn monochange_schema_files(
 
 	let release_json = serde_json::to_string_pretty(&release_value).unwrap();
 	let config_json = serde_json::to_string_pretty(&config_value).unwrap();
+	let overrides_json = serde_json::to_string_pretty(&overrides_value).unwrap();
 	let command_snapshot_json = serde_json::to_string_pretty(&command_snapshot_value).unwrap();
 
 	let artifacts_dir = schemas_dir.join("artifacts");
@@ -493,6 +535,10 @@ fn monochange_schema_files(
 			contents: config_json.clone(),
 		},
 		GeneratedFile {
+			path: schemas_dir.join("overrides.schema.json"),
+			contents: overrides_json.clone(),
+		},
+		GeneratedFile {
 			path: schemas_dir.join("command-snapshot.schema.json"),
 			contents: command_snapshot_json.clone(),
 		},
@@ -503,6 +549,10 @@ fn monochange_schema_files(
 		GeneratedFile {
 			path: docs_schemas_dir.join("monochange.schema.json"),
 			contents: config_json,
+		},
+		GeneratedFile {
+			path: docs_schemas_dir.join("overrides.schema.json"),
+			contents: overrides_json,
 		},
 		GeneratedFile {
 			path: docs_schemas_dir.join("command-snapshot.schema.json"),
@@ -519,6 +569,7 @@ fn monochange_schema_files(
 	if include_versioned {
 		let mut release_versioned_value = release_value.clone();
 		let mut config_versioned_value = config_value.clone();
+		let mut overrides_versioned_value = overrides_value.clone();
 		// The command snapshot contract is versioned independently of
 		// `monochange_schema`, so its immutable copy follows the version that
 		// snapshot documents actually declare in `schema_version`.
@@ -539,6 +590,13 @@ fn monochange_schema_files(
 			),
 			"monochange configuration",
 		);
+		post_process_overrides(
+			&mut overrides_versioned_value,
+			&format!(
+				"https://monochange.github.io/monochange/schemas/overrides.v{version}.schema.json"
+			),
+			"monochange overrides configuration",
+		);
 		post_process_command_snapshot(
 			&mut command_snapshot_versioned_value,
 			&format!(
@@ -558,6 +616,10 @@ fn monochange_schema_files(
 				contents: serde_json::to_string_pretty(&config_versioned_value).unwrap(),
 			},
 			GeneratedFile {
+				path: docs_schemas_dir.join(format!("overrides.v{version}.schema.json")),
+				contents: serde_json::to_string_pretty(&overrides_versioned_value).unwrap(),
+			},
+			GeneratedFile {
 				path: docs_schemas_dir
 					.join(format!("command-snapshot.v{snapshot_version}.schema.json")),
 				contents: serde_json::to_string_pretty(&command_snapshot_versioned_value).unwrap(),
@@ -575,8 +637,9 @@ fn artifact_files(
 ) -> Vec<GeneratedFile> {
 	let release_variants = current_release_record_variants();
 	let config_variants = current_config_variants();
+	let overrides_variants = current_overrides_variants();
 	let artifacts_version_dir = artifacts_dir.join(version_dir);
-	let mut files = Vec::with_capacity(CURRENT_ARTIFACT_FIXTURE_COUNT * 2);
+	let mut files = Vec::with_capacity(CURRENT_ARTIFACT_FIXTURE_COUNT * 3);
 
 	for (index, variant) in release_variants.iter().enumerate() {
 		let name = format!("{:02}.json", index + 1);
@@ -591,6 +654,14 @@ fn artifact_files(
 		files.push(GeneratedFile {
 			path: artifacts_version_dir.join("monochange").join(&name),
 			contents: config_artifact_fixture(index + 1, variant),
+		});
+	}
+
+	for (index, variant) in overrides_variants.iter().enumerate() {
+		let name = format!("{:02}.json", index + 1);
+		files.push(GeneratedFile {
+			path: artifacts_version_dir.join("overrides").join(&name),
+			contents: overrides_artifact_fixture(variant),
 		});
 	}
 
@@ -787,6 +858,70 @@ fn current_config_variants() -> Vec<ConfigVariant> {
 				.new_tree(&mut runner)
 				.unwrap_or_else(|error| {
 					panic!("generate current config artifact fixture variant: {error}")
+				})
+				.current()
+		})
+		.collect()
+}
+
+fn current_overrides_variants() -> Vec<OverridesVariant> {
+	let group_id = prop::collection::vec(prop::char::range('a', 'z'), 3..=10)
+		.prop_map(|chars| chars.into_iter().collect::<String>());
+	let package_id = prop::collection::vec(prop::char::range('a', 'z'), 3..=10)
+		.prop_map(|chars| chars.into_iter().collect::<String>());
+	let strategy = (
+		(
+			any::<bool>(),
+			prop::sample::select(&[0_u64, 1_u64][..]),
+			any::<bool>(),
+			group_id,
+			prop::sample::select(&["none", "bool", "channel", "table"][..]),
+		),
+		(
+			package_id,
+			prop::sample::select(&["bool", "channel", "table"][..]),
+			prop::sample::select(&["alpha", "beta", "rc", "next"][..]),
+			prop::sample::select(&["planned", "current-stable", "fixed"][..]),
+			any::<bool>(),
+			any::<bool>(),
+		),
+	)
+		.prop_map(
+			|(
+				(
+					include_workspace_prerelease,
+					workspace_start_number,
+					workspace_branches,
+					group_id,
+					group_mode,
+				),
+				(package_id, package_mode, channel, base, publish_packages, write_manifests),
+			)| {
+				OverridesVariant {
+					include_workspace_prerelease,
+					workspace_start_number,
+					workspace_branches,
+					group_id,
+					group_mode: group_mode.to_string(),
+					package_id,
+					package_mode: package_mode.to_string(),
+					channel: channel.to_string(),
+					base: base.to_string(),
+					publish_packages,
+					write_manifests,
+				}
+			},
+		);
+	let mut runner = TestRunner::new_with_rng(
+		Config::default(),
+		TestRng::from_seed(RngAlgorithm::ChaCha, b"monochange-overrides-schema-seed"),
+	);
+	(0..CURRENT_ARTIFACT_FIXTURE_COUNT)
+		.map(|_| {
+			strategy
+				.new_tree(&mut runner)
+				.unwrap_or_else(|error| {
+					panic!("generate current overrides artifact fixture variant: {error}")
 				})
 				.current()
 		})
@@ -1260,6 +1395,76 @@ fn config_artifact_fixture(_fixture_index: usize, variant: &ConfigVariant) -> St
 		.unwrap_or_else(|error| panic!("serialize config artifact fixture: {error}"))
 }
 
+fn overrides_artifact_fixture(variant: &OverridesVariant) -> String {
+	let mut root = Map::new();
+
+	if variant.include_workspace_prerelease {
+		let mut workspace_prerelease = Map::new();
+		workspace_prerelease.insert(
+			"start_number".to_string(),
+			json!(variant.workspace_start_number),
+		);
+		if variant.workspace_branches {
+			workspace_prerelease.insert("branches".to_string(), json!(["next", "prerelease/*"]));
+		}
+		root.insert(
+			"prerelease".to_string(),
+			Value::Object(workspace_prerelease),
+		);
+	}
+
+	if variant.group_mode != "none" {
+		let mut group_entry = Map::new();
+		let group_prerelease = match variant.group_mode.as_str() {
+			"bool" => json!(true),
+			"channel" => json!(&variant.channel),
+			_ => {
+				let mut table = Map::new();
+				table.insert("channel".to_string(), json!(&variant.channel));
+				table.insert(
+					"start_number".to_string(),
+					json!(variant.workspace_start_number),
+				);
+				Value::Object(table)
+			}
+		};
+		group_entry.insert("prerelease".to_string(), group_prerelease);
+		let mut groups = Map::new();
+		groups.insert(variant.group_id.clone(), Value::Object(group_entry));
+		root.insert("group".to_string(), Value::Object(groups));
+	}
+
+	let mut package_entry = Map::new();
+	let package_prerelease = match variant.package_mode.as_str() {
+		"bool" => json!(variant.group_mode == "none"),
+		"channel" => json!(&variant.channel),
+		_ => {
+			let mut table = Map::new();
+			table.insert("channel".to_string(), json!(&variant.channel));
+			table.insert("base".to_string(), json!(&variant.base));
+			if variant.base == "fixed" {
+				table.insert("base_version".to_string(), json!("2.0.0"));
+			}
+			table.insert(
+				"publish_packages".to_string(),
+				json!(variant.publish_packages),
+			);
+			table.insert(
+				"write_manifests".to_string(),
+				json!(variant.write_manifests),
+			);
+			Value::Object(table)
+		}
+	};
+	package_entry.insert("prerelease".to_string(), package_prerelease);
+	let mut packages = Map::new();
+	packages.insert(variant.package_id.clone(), Value::Object(package_entry));
+	root.insert("package".to_string(), Value::Object(packages));
+
+	serde_json::to_string_pretty(&Value::Object(root))
+		.unwrap_or_else(|error| panic!("serialize overrides artifact fixture: {error}"))
+}
+
 fn write_generated_file(generated_file: &GeneratedFile) -> Result<(), String> {
 	if let Some(parent) = generated_file.path.parent() {
 		fs::create_dir_all(parent)
@@ -1305,8 +1510,10 @@ fn stale_artifact_files(schemas_dir: &Path) -> Result<Vec<PathBuf>, String> {
 	let mut paths = vec![
 		artifacts_dir.join("release-record.current.json"),
 		artifacts_dir.join("monochange.current.json"),
+		artifacts_dir.join("overrides.current.json"),
 		current_artifacts_dir.join("release-record.json"),
 		current_artifacts_dir.join("monochange.json"),
+		current_artifacts_dir.join("overrides.json"),
 	];
 
 	if !artifacts_dir.exists() {
@@ -1324,14 +1531,16 @@ fn stale_artifact_files(schemas_dir: &Path) -> Result<Vec<PathBuf>, String> {
 			continue;
 		};
 
-		if (name.starts_with("release-record.v") || name.starts_with("monochange.v"))
+		if (name.starts_with("release-record.v")
+			|| name.starts_with("monochange.v")
+			|| name.starts_with("overrides.v"))
 			&& name.ends_with(".json")
 		{
 			paths.push(path);
 		}
 	}
 
-	for kind in ["release-record", "monochange"] {
+	for kind in ["release-record", "monochange", "overrides"] {
 		let kind_dir = current_artifacts_dir.join(kind);
 
 		if kind_dir.exists() {

@@ -51,6 +51,7 @@ fn package(id: &str, values: Vec<(&str, ValueDefinition)>) -> PackageDefinition 
 			.collect(),
 		display_version: None,
 		publish: monochange_core::PublishSettings::default(),
+		prerelease: None,
 	}
 }
 

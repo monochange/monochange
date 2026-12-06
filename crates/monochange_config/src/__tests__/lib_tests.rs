@@ -1176,6 +1176,7 @@ fn changelog_output_and_provider_validation_accepts_only_compatible_destinations
 		classification_enforced: None,
 
 		floating_tags: Vec::new(),
+		prerelease: None,
 	};
 	expect_config_error(
 		crate::validate_changelog_configuration(
@@ -1586,6 +1587,7 @@ fn package_definition(id: &str, path: &str) -> monochange_core::PackageDefinitio
 
 		values: BTreeMap::new(),
 		display_version: None,
+		prerelease: None,
 	}
 }
 
@@ -3014,6 +3016,7 @@ fn matching_package_helpers_cover_references_and_definitions() {
 
 		values: BTreeMap::new(),
 		display_version: None,
+		prerelease: None,
 	};
 	assert_eq!(
 		crate::find_matching_package_indices_for_definition(&packages, &root, &definition),
@@ -3356,6 +3359,111 @@ fn load_workspace_configuration_rejects_invalid_prerelease_settings() {
 			"expected `{expected}` in `{error}`"
 		);
 	}
+}
+
+#[test]
+fn load_workspace_configuration_layers_overrides_toml_and_resolves_precedence() {
+	let tempdir = tempdir().unwrap_or_else(|error| panic!("tempdir: {error}"));
+	let root = tempdir.path();
+	fs::create_dir_all(root.join("crates/core"))
+		.unwrap_or_else(|error| panic!("mkdir core: {error}"));
+	fs::create_dir_all(root.join("crates/cli"))
+		.unwrap_or_else(|error| panic!("mkdir cli: {error}"));
+	fs::create_dir_all(root.join("crates/exp"))
+		.unwrap_or_else(|error| panic!("mkdir exp: {error}"));
+	fs::create_dir_all(root.join(".monochange"))
+		.unwrap_or_else(|error| panic!("mkdir .monochange: {error}"));
+	fs::write(
+		root.join("crates/core/Cargo.toml"),
+		"[package]\nname = \"core\"\nversion = \"1.0.0\"\n",
+	)
+	.unwrap_or_else(|error| panic!("write core: {error}"));
+	fs::write(
+		root.join("crates/cli/Cargo.toml"),
+		"[package]\nname = \"cli\"\nversion = \"1.0.0\"\n",
+	)
+	.unwrap_or_else(|error| panic!("write cli: {error}"));
+	fs::write(
+		root.join("crates/exp/Cargo.toml"),
+		"[package]\nname = \"exp\"\nversion = \"0.1.0\"\n",
+	)
+	.unwrap_or_else(|error| panic!("write exp: {error}"));
+	fs::write(
+		root.join("monochange.toml"),
+		r#"[defaults]
+package_type = "cargo"
+
+[package.core]
+path = "crates/core"
+
+[package.cli]
+path = "crates/cli"
+
+[package.exp]
+path = "crates/exp"
+
+[group.sdk]
+packages = ["core", "cli", "exp"]
+"#,
+	)
+	.unwrap_or_else(|error| panic!("write monochange.toml: {error}"));
+	fs::write(
+		root.join(".monochange/overrides.toml"),
+		r#"[prerelease]
+start_number = 1
+branches = ["next", "prerelease/*"]
+
+[group.sdk]
+prerelease = "beta"
+
+[package.core]
+prerelease = false
+
+[package.exp.prerelease]
+channel = "alpha"
+base = "current-stable"
+publish_packages = true
+"#,
+	)
+	.unwrap_or_else(|error| panic!("write overrides.toml: {error}"));
+
+	let config = load_workspace_configuration(root)
+		.unwrap_or_else(|error| panic!("load config with overrides: {error}"));
+	// Top-level [prerelease] table without `enabled` keeps workspace-wide prerelease off,
+	// while still sharing defaults (`start_number`, `branches`) with enabled targets.
+	assert!(!config.prerelease.enabled);
+	assert_eq!(config.prerelease.start_number, 1);
+	assert!(config.has_any_prerelease_enabled());
+
+	let sdk = config.effective_group_prerelease("sdk");
+	assert!(sdk.enabled);
+	assert_eq!(sdk.channel, "beta");
+	assert_eq!(sdk.start_number, 1);
+
+	// `core` explicitly opted out of group prerelease -> detached back to stable lane.
+	let core = config.effective_package_prerelease("core");
+	assert!(!core.enabled);
+	assert!(config.is_package_prerelease_detached("core", "sdk"));
+
+	// `cli` inherits group `sdk` beta lane -> stays attached to `sdk`.
+	let cli = config.effective_package_prerelease("cli");
+	assert!(cli.enabled);
+	assert_eq!(cli.channel, "beta");
+	assert!(!config.is_package_prerelease_detached("cli", "sdk"));
+
+	// `exp` overrides to `alpha` + `current-stable` + `publish_packages = true` -> detached.
+	let exp = config.effective_package_prerelease("exp");
+	assert!(exp.enabled);
+	assert_eq!(exp.channel, "alpha");
+	assert_eq!(exp.base, monochange_core::PrereleaseBase::CurrentStable);
+	assert!(exp.publish_packages);
+	assert_eq!(exp.start_number, 1);
+	assert!(config.is_package_prerelease_detached("exp", "sdk"));
+
+	assert_eq!(
+		config.active_prerelease_branches(),
+		vec!["next".to_string(), "prerelease/*".to_string()]
+	);
 }
 
 #[test]

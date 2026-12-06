@@ -45,8 +45,9 @@ Current moving aliases are published with the documentation site:
 
 - <https://monochange.github.io/monochange/schemas/release-record.schema.json>
 - <https://monochange.github.io/monochange/schemas/monochange.schema.json>
+- <https://monochange.github.io/monochange/schemas/overrides.schema.json>
 
-Stable versioned copies are also generated for durable/editor integrations that need a non-moving URL, starting with `release-record.v0.1.schema.json` and `monochange.v0.1.schema.json`.
+Stable versioned copies are also generated for durable/editor integrations that need a non-moving URL, starting with `release-record.v0.1.schema.json`, `monochange.v0.1.schema.json`, and `overrides.v0.12.schema.json`.
 
 Run the repository scripts when changing schema templates or public constants:
 

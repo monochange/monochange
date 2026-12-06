@@ -77,6 +77,22 @@ fn populated_config_artifact_is_deterministic() {
 }
 
 #[test]
+fn populated_overrides_artifact_is_deterministic() {
+	let first = crate::overrides::populated_artifact_json();
+	let second = crate::overrides::populated_artifact_json();
+	assert_eq!(first, second);
+	let value: Value = serde_json::from_str(&first)
+		.unwrap_or_else(|error| panic!("parse populated overrides artifact: {error}"));
+	assert_eq!(value["prerelease"]["start_number"], 1);
+	assert_eq!(value["group"]["sdk"]["prerelease"], "beta");
+	assert_eq!(value["package"]["core"]["prerelease"], false);
+	assert_eq!(
+		value["package"]["experimental"]["prerelease"]["channel"],
+		"rc"
+	);
+}
+
+#[test]
 fn release_record_rust_migration_edges_reject_missing_paths() {
 	let current =
 		current_schema_version().unwrap_or_else(|error| panic!("current schema version: {error}"));
