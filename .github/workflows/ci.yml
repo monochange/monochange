@@ -112,7 +112,7 @@ jobs:
         run: |
           set -euo pipefail
           cargo build --locked --all-features -p monochange --bin monochange
-          cargo test --locked --all-features -p monochange_integration_tests --test pub_dev_release_tags
+          cargo test --locked --all-features -p monochange_integration_tests --test pub_dev_release_tags --test per_package_prerelease
 
   build:
     timeout-minutes: 45

@@ -194,6 +194,40 @@ pub(crate) async fn verify_release_ref_for_commit(
 		.map(Some)
 }
 
+/// Build a `PrereleaseConfiguration` view suitable for branch-policy checks.
+///
+/// When workspace-wide `[prerelease]` is enabled, its branch override replaces
+/// `[source.releases].branches` (existing behavior). When only selective
+/// package/group prereleases are enabled and declare `branches`, those patterns
+/// are unioned with `[source.releases].branches` so both stable and prerelease
+/// branches are accepted.
+pub(crate) fn effective_prerelease_for_branch_policy(
+	configuration: &monochange_core::WorkspaceConfiguration,
+) -> PrereleaseConfiguration {
+	if configuration.prerelease.enabled {
+		return configuration.prerelease.clone();
+	}
+	let extra_branches = configuration.active_prerelease_branches();
+	if extra_branches.is_empty() {
+		return configuration.prerelease.clone();
+	}
+	let mut merged = configuration
+		.source
+		.as_ref()
+		.map(|source| source.releases.branches.clone())
+		.unwrap_or_default();
+	for branch in extra_branches {
+		if !merged.contains(&branch) {
+			merged.push(branch);
+		}
+	}
+	PrereleaseConfiguration {
+		enabled: true,
+		branches: merged,
+		..configuration.prerelease.clone()
+	}
+}
+
 fn effective_release_branch_policy(
 	stable: &ProviderReleaseSettings,
 	prerelease: &PrereleaseConfiguration,

@@ -1,0 +1,7 @@
+[package]
+name = "deps-experimental"
+version = "1.0.0"
+edition = "2021"
+
+[dependencies]
+deps-core = { path = "../core", version = "1.0.0" }

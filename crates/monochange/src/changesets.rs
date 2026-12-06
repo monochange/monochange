@@ -996,19 +996,38 @@ pub(crate) fn resolve_changelog_targets(
 	let mut group_targets = BTreeMap::new();
 
 	for package_definition in &configuration.packages {
-		let Some(changelog_path) = &package_definition.changelog else {
-			continue;
-		};
 		let package_id =
 			resolve_package_reference(&package_definition.id, &configuration.root_path, packages)?;
-		package_targets.insert(
-			package_id,
-			ChangelogTarget {
-				path: resolve_config_path(&configuration.root_path, &changelog_path.path),
-				format: changelog_path.format,
-				initial_header: changelog_path.initial_header.clone(),
-			},
-		);
+		if let Some(changelog_path) = &package_definition.changelog {
+			package_targets.insert(
+				package_id,
+				ChangelogTarget {
+					path: resolve_config_path(&configuration.root_path, &changelog_path.path),
+					format: changelog_path.format,
+					initial_header: changelog_path.initial_header.clone(),
+				},
+			);
+			continue;
+		}
+		if let Some(group) = configuration.group_for_package(&package_definition.id)
+			&& let Some(group_changelog) = &group.changelog
+			&& configuration.is_package_prerelease_detached(&package_definition.id, &group.id)
+		{
+			let pkg_cfg = configuration.effective_package_prerelease(&package_definition.id);
+			if pkg_cfg.enabled && pkg_cfg.release_notes && !pkg_cfg.changelog {
+				package_targets.insert(
+					package_id,
+					ChangelogTarget {
+						path: resolve_config_path(
+							&configuration.root_path,
+							&package_definition.path.join("CHANGELOG.md"),
+						),
+						format: group_changelog.format,
+						initial_header: None,
+					},
+				);
+			}
+		}
 	}
 
 	for group_definition in &configuration.groups {

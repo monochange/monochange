@@ -1,0 +1,28 @@
+[defaults]
+parent_bump = "patch"
+package_type = "cargo"
+changelog = "{{ path }}/CHANGELOG.md"
+
+[package.core]
+path = "crates/core"
+
+[package.cli]
+path = "crates/cli"
+
+[package.experimental]
+path = "crates/experimental"
+
+[group.sdk]
+packages = ["core", "cli", "experimental"]
+version_format = "primary"
+tag = true
+release = true
+changelog = "CHANGELOG.md"
+
+[source]
+provider = "github"
+owner = "acme"
+repo = "sdk"
+
+[ecosystems.cargo]
+enabled = true

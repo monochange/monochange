@@ -1693,10 +1693,12 @@ async fn execute_publish_release_step(
 	)?;
 
 	if !context.dry_run {
+		let prerelease_policy =
+			release_branch_policy::effective_prerelease_for_branch_policy(state.configuration);
 		release_branch_policy::verify_release_ref_for_publish(
 			state.root,
 			Some(&source),
-			&state.configuration.prerelease,
+			&prerelease_policy,
 			&verify_ref,
 		)
 		.await?;
@@ -1813,10 +1815,12 @@ async fn execute_publish_packages_step(
 	let stream_output = boolean_step_input(state.step_inputs, "stream-output");
 
 	if !context.dry_run {
+		let prerelease_policy =
+			release_branch_policy::effective_prerelease_for_branch_policy(state.configuration);
 		release_branch_policy::verify_release_ref_for_publish(
 			state.root,
 			state.configuration.source.as_ref(),
-			&state.configuration.prerelease,
+			&prerelease_policy,
 			"HEAD",
 		)
 		.await?;
@@ -2483,10 +2487,12 @@ async fn execute_tag_release_step(
 			short_commit_sha(source_commit),
 		)));
 	}
+	let prerelease_policy =
+		release_branch_policy::effective_prerelease_for_branch_policy(state.configuration);
 	release_branch_policy::verify_release_ref_for_tags(
 		state.root,
 		state.configuration.source.as_ref(),
-		&state.configuration.prerelease,
+		&prerelease_policy,
 		from,
 	)
 	.await?;

@@ -525,6 +525,7 @@ fn prepared_release_input_fingerprint_for_specs(
 
 	let mut inputs = BTreeSet::new();
 	insert_existing_file(&mut inputs, root.join(CONFIG_FILE_NAME));
+	insert_existing_file(&mut inputs, monochange_config::overrides_config_path(root));
 	insert_existing_file(&mut inputs, root.join(PRERELEASE_STATE_PATH));
 	insert_changeset_inputs(&mut inputs, root);
 
