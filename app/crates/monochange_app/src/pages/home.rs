@@ -374,6 +374,12 @@ pub fn HomePage() -> impl IntoView {
 /// download the homepage's interactive plan console on hydration.
 pub struct HomeRoute;
 
+impl Clone for HomeRoute {
+	fn clone(&self) -> Self {
+		Self
+	}
+}
+
 #[leptos_router::lazy_route]
 impl leptos_router::LazyRoute for HomeRoute {
 	fn data() -> Self {

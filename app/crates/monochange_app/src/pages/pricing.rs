@@ -12,6 +12,12 @@ use crate::links::SOURCE_URL;
 /// Pricing page marker, split into its own WASM chunk.
 pub struct PricingRoute;
 
+impl Clone for PricingRoute {
+	fn clone(&self) -> Self {
+		Self
+	}
+}
+
 /// State the free product offering plainly.
 #[lazy_route]
 impl LazyRoute for PricingRoute {

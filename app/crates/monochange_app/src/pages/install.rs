@@ -11,6 +11,12 @@ use crate::links::BOOK_URL;
 /// Install page marker, split into its own WASM chunk.
 pub struct InstallRoute;
 
+impl Clone for InstallRoute {
+	fn clone(&self) -> Self {
+		Self
+	}
+}
+
 /// Give visitors a working install path and explain hosted app availability.
 #[lazy_route]
 impl LazyRoute for InstallRoute {

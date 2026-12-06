@@ -19,6 +19,7 @@ use monochange_projects::server_fns::organizations::project_overview;
 use crate::pages::organization::Unavailable;
 
 /// One-project page data, split into its own WASM chunk.
+#[derive(Clone)]
 pub struct ProjectRoute {
 	details: Resource<
 		Result<Option<ProjectDetails>, server_fn::ServerFnError>,

@@ -27,6 +27,7 @@ use monochange_projects::server_fns::organizations::project_path;
 use crate::resource_codec::JsonSliceCodec;
 
 /// One-organisation page data, split into its own WASM chunk.
+#[derive(Clone)]
 pub struct OrganizationRoute {
 	login: Memo<String>,
 	overview:

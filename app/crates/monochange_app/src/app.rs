@@ -255,6 +255,7 @@ fn LoginPage() -> impl IntoView {
 
 // ── Auth Callback Page ──
 /// Login and device-management pages load independently.
+#[derive(Clone)]
 struct LoginRoute;
 
 #[lazy_route]
@@ -268,6 +269,7 @@ impl LazyRoute for LoginRoute {
 	}
 }
 
+#[derive(Clone)]
 struct ConnectRoute;
 
 #[lazy_route]
@@ -281,6 +283,7 @@ impl LazyRoute for ConnectRoute {
 	}
 }
 
+#[derive(Clone)]
 struct AccountRoute;
 
 #[lazy_route]
@@ -294,6 +297,7 @@ impl LazyRoute for AccountRoute {
 	}
 }
 
+#[derive(Clone)]
 struct AuthCallbackRoute {
 	result: Resource<Result<SessionUser, String>>,
 }
