@@ -57,7 +57,7 @@ jobs:
         run: cargo clippy --workspace --all-features --locked -- -D warnings
 
       - name: install cargo-deny
-        uses: taiki-e/install-action@b581dad4aab2de49d9f6c9a8dfadeeef765c8960 # v2.90.13
+        uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
         with:
           tool: cargo-deny@0.19.0
 
@@ -243,7 +243,7 @@ jobs:
 
       - name: install dprint for release
         if: steps.release_record.outputs.is_release_commit != 'true' && steps.pending_changesets.outputs.has_changesets == 'true'
-        uses: taiki-e/install-action@b581dad4aab2de49d9f6c9a8dfadeeef765c8960 # v2.90.13
+        uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
         with:
           # dprint 0.60.1 matches the repo toolchain. `dprint.json` also shells
           # out to taplo for TOML and shfmt for shell files; rustfmt comes from
