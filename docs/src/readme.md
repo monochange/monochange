@@ -96,13 +96,13 @@ For human-readable local output, `monochange run release --dry-run` defaults to 
 
 This book is maintained with `mdt` so shared content blocks stay synchronized across pages. See the [Configuration reference](guide/04-configuration.md#shared-documentation) for how template updates work.
 
-If you want a slower, more guided walkthrough, continue with [Start here](./guide/00-start-here.md) and [Your first release plan](./guide/02-setup.md).
+If you want a slower, more guided walkthrough, continue with [Quick start](./guide/00-start-here.md) and [Plan your first release](./guide/02-setup.md).
 
 ## What to read next
 
-- [Start here](./guide/00-start-here.md): install, `monochange init`, validation, discovery, and `--dry-run`
+- [Quick start](./guide/00-start-here.md): install, `monochange init`, validation, discovery, and `--dry-run`
 - [Installation](./guide/01-installation.md): npm, Cargo, optional assistant tooling, and repository development setup
-- [Your first release plan](./guide/02-setup.md): generated config first, package ids before groups
+- [Plan your first release](./guide/02-setup.md): generated config first, package ids before groups
 - [Configuration reference](./guide/04-configuration.md): the full package, group, changelog, and CLI model
 - [Release planning](./guide/06-release-planning.md): changesets, dry runs, diff previews, and planning rules
 - [Advanced: GitHub automation](./guide/08-github-automation.md): provider publishing and release requests

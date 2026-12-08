@@ -22,7 +22,7 @@ async fn book_route_view_renders_the_shell_and_search_dialog() {
 	.await;
 	assert!(html.contains("book-shell"), "{html}");
 	assert!(html.contains("role=\"dialog\""), "{html}");
-	assert!(html.contains("Search the book"), "{html}");
+	assert!(html.contains("Search the docs"), "{html}");
 	assert!(html.contains("Search every chapter"), "{html}");
 	assert!(html.contains("book-search-results"), "{html}");
 	assert!(
@@ -162,4 +162,43 @@ fn search_state_starts_idle() {
 	assert_eq!(SearchState::Idle, SearchState::Idle);
 	assert_ne!(SearchState::Loading, SearchState::Failed);
 	assert_ne!(SearchState::Done(Vec::new()), SearchState::Idle);
+}
+
+#[test]
+fn chapter_descriptions_come_from_the_introduction() {
+	// Short fragments are skipped for the first paragraph that stands alone.
+	assert_eq!(
+		chapter_description(
+			"<h1>Title</h1><p>See below.</p><p>Plan &amp; preview a release from one changeset.</p>"
+		),
+		"Plan & preview a release from one changeset."
+	);
+	// A single-sentence lead-in into a list ends in a full stop.
+	assert_eq!(
+		chapter_description(
+			"<p>monochange ships two <code>assistant</code> surfaces:</p><ul><li>one</li></ul>"
+		),
+		"monochange ships two assistant surfaces."
+	);
+	// With earlier sentences, the lead-in itself is dropped.
+	assert_eq!(
+		chapter_description("<p>Releases follow your changesets closely. Run these steps:</p>"),
+		"Releases follow your changesets closely."
+	);
+	// Text after the first section heading never describes the chapter.
+	assert!(
+		chapter_description(
+			"<p>Hi.</p><h2 id=\"x\">Later</h2><p>This paragraph belongs to a later section.</p>"
+		)
+		.starts_with("The monochange docs")
+	);
+	// Long text is cut at a word, never inside an unclosed parenthesis.
+	let long = format!(
+		"<p>{} steps (Config, Validate, Discover, AffectedPackages, and every other built-in step you can run)</p>",
+		"The CLI runs many configurable built-in ".repeat(3)
+	);
+	let description = chapter_description(&long);
+	assert!(description.ends_with('…'), "{description}");
+	assert!(!description.contains('('), "{description}");
+	assert!(description.chars().count() <= 156, "{description}");
 }

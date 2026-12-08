@@ -26,7 +26,7 @@ pub fn EmbeddedFeedbackPanel(organization: String, project: String) -> impl Into
 	);
 	view! {
 		<section class="repository-section" id="feedback-settings" aria-labelledby="embedded-feedback-heading">
-			<div class="repository-heading"><h2 id="embedded-feedback-heading">"Website and app feedback"</h2></div>
+			<div class="repository-heading"><h2 id="embedded-feedback-heading">"Feedback settings"</h2></div>
 			<p class="console-lede">"Collect feedback inside your own website or app, connect an agent that drafts implementation plans, and choose which requests get planned."</p>
 			{move || view! { <ActionNotice result=action.value().get() /> }}
 
@@ -86,7 +86,8 @@ fn EmbeddedContent(
 
 	view! {
 		<div class="console-settings">
-		<p>"Project ID " <code class="project-id">{data.project_id.to_string()}</code> ". Install the web, React Native, or Flutter SDK with a client token issued by your backend."</p>
+		<p class="project-id-row"><span>"Project ID"</span><code class="project-id">{data.project_id.to_string()}</code></p>
+		<p>"Install the web, React Native, or Flutter SDK with a client token issued by your backend."</p>
 		<details class="console-tool"><summary>"Register an app"</summary>
 			<div class="console-tool-body">
 			<ActionForm action=action attr:class="project-form">
@@ -131,8 +132,9 @@ fn EmbeddedContent(
 		<section class="console-tool" aria-labelledby="embedded-planning-heading">
 			<h3 id="embedded-planning-heading">"Planning"</h3>
 			<div class="console-tool-body">
+			{(!data.assistant_enabled).then(|| view! { <p class="console-tool-lede">"Until an agent is connected, similar requests on the portal are found by basic text matching."</p> })}
 			<div class="console-subsection">
-				<h4 class="console-subheading">"Automatic planning" <span class="status-chip" data-state=if automatic {"on"} else {"off"}>{if automatic {"On"} else {"Off"}}</span></h4>
+				<h4 class="console-subheading">"Automatic planning" <span class="sr-only">", "</span><span class="status-chip" data-state=if automatic {"on"} else {"off"}>{if automatic {"On"} else {"Off"}}</span></h4>
 				<p>{enabled_message}</p>
 				<ActionForm action=action attr:class="project-form">
 					<Fields organization=organization.get_value() project=project.get_value() command="policy" id=String::new() />
@@ -150,13 +152,12 @@ fn EmbeddedContent(
 				<ActionForm action=action attr:class="project-form">
 					<Fields organization=organization.get_value() project=project.get_value() command="plan" id=String::new() />
 					<div class="console-form-row">
-						<label class="field"><span>"Request"</span><select name="id" required>{data.items.into_iter().map(|(id,title)|view! { <option value=id>{title}</option> }).collect::<Vec<_>>()}</select></label>
+						<label class="field"><span>"Request"</span><select name="id" required><option value="" disabled selected>"Choose a request…"</option>{data.items.into_iter().map(|(id,title)|{ let label = format!("{id} · {title}"); view! { <option value=id>{label}</option> } }).collect::<Vec<_>>()}</select></label>
 						<RepositorySelect repositories=repositories.get_value() selected=selected.get_value() />
 					</div>
 					<div class="console-form-actions"><button class="button button-quiet" type="submit">"Generate plan"</button></div>
 				</ActionForm>
 			</div>
-			{(!data.assistant_enabled).then(|| view! { <p class="form-note">"Similar-request suggestions use basic text matching for now."</p> })}
 			</div>
 		</section>
 		{data.jobs.into_iter().map(|job|view! { <JobCard job=job organization=organization.get_value() project=project.get_value() action=action /> }).collect::<Vec<_>>()}

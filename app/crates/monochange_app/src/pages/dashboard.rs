@@ -65,7 +65,23 @@ impl LazyRoute for DashboardRoute {
 		// GitHub lookups per installation and model-key link config stream in
 		// after the page so they never block the repository list.
 		let permissions = Resource::new(|| (), |()| permission_updates());
-		let model_config = Resource::new(|| (), |()| list_dashboard_model_config());
+		// A key added from a repository row reloads every row's key choices.
+		let keys_changed = monochange_projects::components::model_keys::ModelKeysChanged::new();
+		provide_context(keys_changed);
+		let model_config = Resource::new(
+			move || keys_changed.version.get(),
+			|_| list_dashboard_model_config(),
+		);
+		// patch-coverage:ignore-start -- focus moves only in a hydrated browser.
+		Effect::new(move |_| {
+			if matches!(model_config.get(), Some(Ok(_)))
+				&& let Some(id) = keys_changed.focus.get_untracked()
+			{
+				keys_changed.focus.set(None);
+				monochange_projects::components::model_keys::focus_after_render(id);
+			}
+		});
+		// patch-coverage:ignore-end
 		let cut_suggestions = Resource::new(
 			move || {
 				organizations
@@ -167,11 +183,12 @@ fn DashboardContent(
 			<ReleaseCutSuggestionNotice suggestions=cut_suggestions />
 			<RepositoryConnectionPanel connection=connection />
 			<section class="repository-section" id="organizations" aria-labelledby="organizations-title">
-				<div class="repository-heading"><h2 id="organizations-title">"Organizations"</h2><p aria-live="polite">{move || if filter.get().is_active() { format!("{} of {} match", matches.get(), repository_count_label(repository_count)) } else { format!("{} connected", repository_count_label(repository_count)) }}</p></div>
+				<p class="model-key-notice dashboard-key-status" role="status">{move || use_context::<monochange_projects::components::model_keys::ModelKeysChanged>().and_then(|changed| changed.message.get())}</p>
+				<div class="repository-heading"><h2 id="organizations-title">"Accounts and organizations"</h2><p aria-live="polite">{move || if filter.get().is_active() { format!("{} of {} match", matches.get(), repository_count_label(repository_count)) } else { format!("{} connected", repository_count_label(repository_count)) }}</p></div>
 
 				{if organizations.is_empty() {
 					view! {
-						<div class="repository-empty"><h3>"No repositories connected yet"</h3><p>"The installation guide explains GitHub App availability and repository setup."</p><a href="/install#github-app" class="button button-brand">"Read the setup guide"</a></div>
+						<div class="repository-empty"><h3>"No repositories connected yet"</h3><p>"Connected repositories appear here, each with a choice of AI model key."</p></div>
 					}.into_any()
 				} else {
 					view! {
@@ -184,7 +201,7 @@ fn DashboardContent(
 				}}
 
 			</section>
-			<div class="workspace-guide"><h2>"Plan a release from your CLI"</h2><p>"Use the CLI locally or in your existing CI workflow to configure and review each repository's release plan."</p><a href=crate::links::FIRST_PLAN_URL class="text-link">"Follow your first release plan" <ArrowIcon /></a></div>
+			<div class="workspace-guide"><h2>"Plan a release from your CLI"</h2><p>"Use the CLI locally or in your existing CI workflow to configure and review each repository's release plan."</p><a href=crate::links::FIRST_PLAN_URL class="text-link">"Plan your first release" <ArrowIcon /></a></div>
 		</div>
 	}
 }
@@ -423,8 +440,8 @@ fn RepositoryConnectionPanel(
 					}.into_any(),
 					Ok(RepositoryConnectionStatus::Unavailable) => view! {
 						<div class="availability-note">
-							<h2>"New repositories can't be connected yet"</h2>
-							<p>"The GitHub App is still being set up on this deployment. Repositories that are already connected keep working, and the CLI works everywhere."</p>
+							<h2>"The monochange GitHub App isn't available yet"</h2>
+							<p>"New repositories can't be connected until it is. The CLI works now, and repositories you already connected keep working."</p>
 							<a href="/install#github-app" class="text-link">"About the GitHub App" <ArrowIcon /></a>
 						</div>
 					}.into_any(),

@@ -567,6 +567,42 @@ fn heading_level_number(level: HeadingLevel) -> u8 {
 	}
 }
 
+/// Inline code as HTML that wraps only where a reader expects: short code
+/// never breaks, `--flag value` pairs stay together, and hyphenated names
+/// never split.
+fn inline_code_html(text: &str) -> String {
+	if text.chars().count() <= 32 {
+		return format!("<code class=\"code-token\">{}</code>", escape_html(text));
+	}
+	let tokens: Vec<&str> = text.split(' ').collect();
+	let mut parts = Vec::new();
+	let mut index = 0;
+	while index < tokens.len() {
+		let token = tokens[index];
+		let value = tokens
+			.get(index + 1)
+			.filter(|next| token.starts_with("--") && !next.is_empty() && !next.starts_with('-'));
+		if let Some(value) = value {
+			parts.push(format!(
+				"<span class=\"code-token\">{} {}</span>",
+				escape_html(token),
+				escape_html(value)
+			));
+			index += 2;
+		} else if token.contains('-') {
+			parts.push(format!(
+				"<span class=\"code-token\">{}</span>",
+				escape_html(token)
+			));
+			index += 1;
+		} else {
+			parts.push(escape_html(token));
+			index += 1;
+		}
+	}
+	format!("<code>{}</code>", parts.join(" "))
+}
+
 fn escape_html(text: &str) -> String {
 	text.replace('&', "&amp;")
 		.replace('<', "&lt;")
@@ -590,6 +626,9 @@ fn render_markdown(
 	// Column headings of the current table, repeated on each body cell as
 	// `data-label` so stacked rows on phones still name their columns.
 	let mut table_headers: Vec<String> = Vec::new();
+	let mut code_blocks = 0;
+	// Tables are named after the heading above them.
+	let mut table_label = String::from("Chapter");
 	let mut in_table_head = false;
 	let mut table_column = 0;
 	let mut events = Parser::new_ext(
@@ -634,6 +673,8 @@ fn render_markdown(
 						text: String::new(),
 					});
 				}
+				let anchor_label = text.clone();
+				table_label.clone_from(&text);
 				outline.push(BookHeading {
 					level: number,
 					text,
@@ -650,9 +691,10 @@ fn render_markdown(
 				if number > 1 {
 					rendered.push(Event::InlineHtml(
 						format!(
-							"<a class=\"heading-anchor\" href=\"#{}\" aria-label=\"Link to this \
-							 section\">#</a>",
-							escape_html(&id)
+							"<a class=\"heading-anchor\" href=\"#{}\" aria-label=\"Link to section: \
+							 {}\">#</a>",
+							escape_html(&id),
+							escape_html(&anchor_label)
 						)
 						.into(),
 					));
@@ -692,6 +734,7 @@ fn render_markdown(
 						})?;
 				}
 
+				code_blocks += 1;
 				let mut block =
 					String::from("<div class=\"code-block\"><div class=\"code-block-bar\">");
 				if !language.is_empty() && language != "text" {
@@ -701,17 +744,32 @@ fn render_markdown(
 						escape_html(language)
 					);
 				}
+				// Each block is named after its section, so copy buttons and
+				// scroll regions are told apart by more than a number.
+				let block_name = format!(
+					"{}, {} example {}",
+					escape_html(&table_label),
+					if language.is_empty() || language == "text" {
+						"code".to_owned()
+					} else {
+						escape_html(language)
+					},
+					code_blocks
+				);
 				let _ = write!(
 					block,
-					"<button type=\"button\" class=\"code-copy\" aria-label=\"Copy code to \
-					 clipboard\">Copy</button></div><pre tabindex=\"0\" role=\"region\" aria-label=\"Code\"><code>{}</code></pre></div>",
+					"<button type=\"button\" class=\"code-copy\" aria-label=\"Copy {block_name}\">Copy</button></div><pre id=\"code-block-{code_blocks}\" tabindex=\"0\" role=\"region\" aria-label=\"{block_name}\"><code>{}</code></pre></div>",
 					generator.finalize()
 				);
 				rendered.push(Event::Html(block.into()));
 			}
 			Event::Start(Tag::Table(alignment)) => {
 				rendered.push(Event::Html(
-					"<div class=\"table-wrap\" tabindex=\"0\" role=\"region\" aria-label=\"Table\">".into(),
+					format!(
+						"<div class=\"table-wrap\" tabindex=\"0\" role=\"region\" aria-label=\"{} table\">",
+						escape_html(&table_label)
+					)
+					.into(),
 				));
 				rendered.push(Event::Start(Tag::Table(alignment)));
 			}
@@ -743,24 +801,12 @@ fn render_markdown(
 					format!("<td data-label=\"{}\">", escape_html(label)).into(),
 				));
 			}
-			// Inline code with hyphenated flags or names breaks only at spaces,
-			// so a wrapped command never splits inside `--flag` or `a-b-c`.
-			Event::Code(ref text) if text.contains('-') && !in_table_head => {
+			// Inline code wraps only at sensible points; see `inline_code_html`.
+			Event::Code(ref text) if !in_table_head => {
 				if let Some(section) = sections.last_mut() {
 					push_search_text(&mut section.text, text);
 				}
-				let tokens = text
-					.split(' ')
-					.map(|token| {
-						if token.contains('-') {
-							format!("<span class=\"code-token\">{}</span>", escape_html(token))
-						} else {
-							escape_html(token)
-						}
-					})
-					.collect::<Vec<_>>()
-					.join(" ");
-				rendered.push(Event::InlineHtml(format!("<code>{tokens}</code>").into()));
+				rendered.push(Event::InlineHtml(inline_code_html(text).into()));
 			}
 			Event::Text(ref text) | Event::Code(ref text) => {
 				if in_table_head && let Some(header) = table_headers.last_mut() {

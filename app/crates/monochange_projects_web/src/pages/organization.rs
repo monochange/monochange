@@ -6,6 +6,7 @@ use leptos_meta::Title;
 use leptos_router::LazyRoute;
 use leptos_router::hooks::use_params_map;
 use leptos_router::lazy_route;
+use monochange_projects::components::arrow::ArrowIcon;
 use monochange_projects::components::model_keys::OrganizationModelKeySection;
 use monochange_projects::components::repository_list::RepositoryFilters;
 use monochange_projects::components::repository_list::RepositoryPager;
@@ -106,7 +107,7 @@ fn OrganizationContent(organization: OrganizationSummary) -> impl IntoView {
 			// project starts where the projects are.
 			{(organization.supports_projects || !organization.projects.is_empty()).then(|| view! {
 				<ul class="project-grid">
-					{organization.projects.iter().map(|project| view! { <ProjectCard href=monochange_shared::project_path(&login, &project.slug) project=project.clone() /> }.into_inner()).collect::<Vec<_>>()}
+					{organization.projects.iter().map(|project| view! { <ProjectCard href=monochange_shared::project_path(&login, &project.slug) organization=login.clone() project=project.clone() /> }.into_inner()).collect::<Vec<_>>()}
 					{organization.supports_projects.then(|| view! { <li class="project-new"><NewProjectForm organization=organization.clone() /></li> })}
 				</ul>
 			})}
@@ -120,6 +121,7 @@ fn OrganizationContent(organization: OrganizationSummary) -> impl IntoView {
 				let search = filter.get().search;
 				if search.trim().is_empty() { format!("{total} connected") } else { format!("{} of {total} match", count_matches(&searchable.read_value(), &search)) }
 			}}</p></div>
+			<p class="repository-keys-link"><a class="text-link" href="/dashboard" target="_self">"Choose AI model keys in Repositories and keys" <ArrowIcon /></a></p>
 			<RepositoryFilters filter=filter path=organization_path(&login) organizations=Vec::new() />
 			<RepositoryPager repositories=organization.repositories search=Signal::derive(move || filter.get().search) label=format!("{login} repositories") />
 		</section>
@@ -151,7 +153,7 @@ fn NewProjectForm(organization: OrganizationSummary) -> impl IntoView {
 			<ActionForm action=create attr:class="project-form">
 				<input type="hidden" name="organization" value=login />
 				<label class="field"><span>"Name"</span><input name="name" required maxlength=MAX_NAME_CHARS autocomplete="off" aria-describedby="project-address-hint" /></label>
-				<p class="field-hint" id="project-address-hint">"Its address comes from the name: “Invoices” lives at " {example}</p>
+				<p class="field-hint" id="project-address-hint">"Its address comes from the name: a project named Invoices lives at " {example}</p>
 				<label class="field"><span>"Description " <small>"(optional)"</small></span><textarea name="description" rows="2" maxlength=MAX_DESCRIPTION_CHARS></textarea></label>
 				<RepositoryPicker repositories=organization.repositories />
 				{move || create.value().get().and_then(Result::err).map(|error| view! { <p class="form-error" role="alert">{action_error(&error)}</p> })}

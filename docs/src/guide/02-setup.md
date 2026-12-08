@@ -1,4 +1,4 @@
-# Your first release plan
+# Plan your first release
 
 Use this guide after installation when you want one local, beginner-safe walkthrough.
 

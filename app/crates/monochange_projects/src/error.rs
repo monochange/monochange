@@ -70,7 +70,7 @@ pub fn ErrorTemplate(
 				</div>
 				<p class="status-links">
 					<a href="/install" target=move || cross_surface_target(&current_path(), "/install") class="text-link">"Install the CLI"</a>
-					<a href="/projects" target=move || cross_surface_target(&current_path(), "/projects") class="text-link">"Your projects"</a>
+					<a href="/projects" target=move || cross_surface_target(&current_path(), "/projects") class="text-link">"Open your projects"</a>
 				</p>
 			</div>
 		</div>

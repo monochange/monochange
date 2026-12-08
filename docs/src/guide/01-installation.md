@@ -9,7 +9,7 @@ npm install -g @monochange/cli
 monochange --help
 ```
 
-Then continue with [Start here](./00-start-here.md) or [Your first release plan](./02-setup.md).
+Then continue with [Quick start](./00-start-here.md) or [Plan your first release](./02-setup.md).
 
 ## Optional: GitHub App
 

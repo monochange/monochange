@@ -6,6 +6,7 @@
 mod tests;
 
 use leptos::prelude::*;
+use leptos_meta::Meta;
 use leptos_meta::Title;
 use leptos_router::LazyRoute;
 use leptos_router::hooks::use_params_map;
@@ -54,6 +55,26 @@ const STATUS_ORDER: [(PublicStatus, &str, &str); 3] = [
 /// as the chip instead of a second line.
 const GROUP_STATUS_LINES: [&str; 3] = ["Open for votes", "Accepted and planned", "In development"];
 
+/// A visitor's own item in the roadmap's words, so one status reads the same
+/// everywhere on the portal.
+pub fn own_status(body: &str) -> &str {
+	match body {
+		"Accepted and planned" => "Planned",
+		"In development" => "In progress",
+		other => other,
+	}
+}
+
+/// An update on a followed item as the change it made.
+fn update_line(body: &str) -> String {
+	match own_status(body) {
+		status @ ("Planned" | "In progress" | "Shipped" | "Open for votes") => {
+			format!("Now {}", status.to_lowercase())
+		}
+		other => other.to_owned(),
+	}
+}
+
 /// Draws every `[redacted]` token as a redaction bar.
 pub fn with_redaction_bars(text: &str) -> Vec<AnyView> {
 	let mut parts = Vec::new();
@@ -85,6 +106,15 @@ fn ship_window(window: &ShipWindow) -> Option<String> {
 		}
 		ShipWindow::Planned => Some("Planned · no date yet".to_owned()),
 		ShipWindow::Unscheduled => None,
+	}
+}
+
+/// The count read after a group heading: ", 1 item" or ", N items".
+fn item_count(count: usize) -> String {
+	if count == 1 {
+		", 1 item".to_owned()
+	} else {
+		format!(", {count} items")
 	}
 }
 
@@ -120,7 +150,7 @@ fn author_label(author: PublicAuthor) -> &'static str {
 		PublicAuthor::Submitter => "Reporter",
 		PublicAuthor::Community => "Someone else",
 		PublicAuthor::Maintainer => "Team",
-		PublicAuthor::Assistant => "Assistant",
+		PublicAuthor::Assistant => "Team · automated",
 	}
 }
 
@@ -234,6 +264,15 @@ impl LazyRoute for PortalRoute {
 			snapshot,
 			shared,
 		} = this;
+		let last = LastReply(RwSignal::new(None));
+		// patch-coverage:ignore-start -- action input only changes after a browser submit.
+		Effect::new(move |_| {
+			if let Some(input) = reply.input().get() {
+				last.0.set(Some(input.item));
+			}
+		});
+		// patch-coverage:ignore-end
+		provide_context(last);
 		view! {
 			<Suspense fallback=|| view! { <p class="site-width dashboard-section" role="status">"Loading feedback…"</p> }>
 				{move || snapshot.get().map(|result| match result {
@@ -249,8 +288,13 @@ impl LazyRoute for PortalRoute {
 }
 
 /// The steps a visitor's own item moves through, in order.
-pub(crate) const TRACKER_STEPS: [&str; 5] =
-	["Shared", "Reviewed", "Planned", "Building", "Shipped"];
+pub(crate) const TRACKER_STEPS: [&str; 5] = [
+	"Shared",
+	"Under review",
+	"Planned",
+	"In progress",
+	"Shipped",
+];
 
 /// How far along the tracker `stage` is, or `None` once the item was
 /// declined or closed and will not move again.
@@ -349,15 +393,16 @@ fn PortalContent(
 		("Shipped", snapshot.feed.shipped.len()),
 	];
 
+	let maintains = snapshot.maintains;
 	let identity = match snapshot.viewer.clone() {
 		Some(viewer) => {
 			view! {
 				<div class="portal-viewer">
 					{match viewer.avatar_url {
 						Some(url) => view! { <img src=url alt="" width="32" height="32" /> }.into_any(),
-						None => view! { <span class="portal-viewer-initial" aria-hidden="true">{viewer.login.chars().next().map(|c| c.to_ascii_uppercase()).unwrap_or('?')}</span> }.into_any(),
+						None => view! { <span class="portal-viewer-initial" aria-hidden="true">{viewer.login.chars().next().map_or('?', |c| c.to_ascii_uppercase())}</span> }.into_any(),
 					}}
-					<span><b>{format!("@{}", viewer.login)}</b><small>"Your name stays private here"</small></span>
+					<span><b>{format!("@{}", viewer.login)}</b><small class:portal-viewer-role=maintains>{if maintains { view! { "Maintainer" }.into_any() } else { view! { <span class="viewer-note-long">"Your name stays private here"</span><span class="viewer-note-short">"Name kept private"</span> }.into_any() }}</small></span>
 				</div>
 			}
 			.into_any()
@@ -370,6 +415,25 @@ fn PortalContent(
 		.iter()
 		.filter(|own| own.question.is_some())
 		.count();
+	let layout_class = if awaiting_answers == 0 {
+		"site-width portal-layout"
+	} else {
+		"site-width portal-layout has-question"
+	};
+	// Items waiting on the visitor's answer lead "Yours"; the rest keep their order.
+	let mut own_items = snapshot.own.clone();
+	own_items.sort_by_key(|own| own.question.is_none());
+	let first_question = own_items
+		.iter()
+		.find(|own| own.question.is_some())
+		.map_or_else(|| "#yours".to_owned(), |own| format!("#yours-{}", own.id));
+	let own_ids: std::collections::HashSet<String> =
+		own_items.iter().map(|own| own.id.clone()).collect();
+	let asked_ids: std::collections::HashSet<String> = own_items
+		.iter()
+		.filter(|own| own.question.is_some())
+		.map(|own| own.id.clone())
+		.collect();
 	let row = {
 		let (organization, project, voted, threads) = (
 			organization.clone(),
@@ -378,12 +442,13 @@ fn PortalContent(
 			snapshot.threads.clone(),
 		);
 		move |entry: RoadmapEntry| {
+			let asks_you = asked_ids.contains(&entry.id);
 			let voted = voted.contains(&entry.id);
 			let thread = threads.get(&entry.id).cloned().unwrap_or_default();
 			let sign_in = (!signed_in).then(|| {
 				portal_sign_in_path(&organization, &project, &format!("item-{}", entry.id))
 			});
-			view! { <RoadmapRow entry=entry voted=voted thread=thread organization=organization.clone() project=project.clone() vote=vote reply=reply sign_in=sign_in /> }
+			view! { <RoadmapRow entry=entry asks_you=asks_you maintains=maintains voted=voted thread=thread organization=organization.clone() project=project.clone() vote=vote reply=reply sign_in=sign_in /> }
 		}
 	};
 	// The newest update for each item, so an item never shows two states.
@@ -391,12 +456,79 @@ fn PortalContent(
 	let updates = snapshot
 		.updates
 		.iter()
-		.filter(|notification| seen.insert(notification.item_id.clone()))
+		.filter(|notification| {
+			!own_ids.contains(&notification.item_id) && seen.insert(notification.item_id.clone())
+		})
 		.cloned()
 		.collect::<Vec<_>>();
 
+	// The pills follow the page: "Yours" leads both when an answer is owed.
+	let yours_leads = awaiting_answers > 0;
+	let yours_pill = move || {
+		view! {
+			<a href="#yours">"Yours"{(awaiting_answers > 0).then(|| view! { <span class="portal-jump-badge">{awaiting_answers}<span class="sr-only">{if awaiting_answers == 1 { ", needs your answer" } else { ", need your answer" }}</span></span> })}</a>
+		}
+	};
+	let maintainer_bar = maintains.then(|| {
+		let console = format!("/projects/{organization}/projects/{project}/feedback");
+		view! {
+			<div class="portal-maintainer-bar">
+				<p class="site-width">"You maintain this portal. Visitors don't see this bar." <a href=console.clone() target=monochange_shared::routing::cross_surface_target("/p", &console)>"Open the feedback console"</a></p>
+			</div>
+		}
+	});
+
+	// A reply's outcome shows beside the form that sent it; this slot only
+	// catches errors before the browser knows which form that was.
+	let last_reply = use_context::<LastReply>();
+	// When the visitor owes an answer, "Yours" comes first in reading order too.
+	let yours = view! {
+		<section id="yours" class="portal-panel portal-yours" aria-labelledby="yours-title">
+			<h2 id="yours-title">"Yours"</h2>
+			{move || last_reply.is_none_or(|last| last.0.get().is_none()).then(|| reply.value().get().and_then(Result::err).map(|error| view! { <p class="form-error" role="alert">{action_error(&error)}</p> })).flatten()}
+
+			{if !signed_in {
+				view! {
+					<div class="portal-gate-quiet">
+						<p>"Sign in to follow what you share, from the first reply to the release that ships it."</p>
+						{let href = sign_in("yours"); view! { <a class="button button-quiet button-compact" href=href.clone() target=monochange_shared::routing::cross_surface_target("/p", &href)>"Continue with GitHub"<span class="sr-only">" to follow what you share"</span></a> }}
+					</div>
+				}.into_any()
+			} else if snapshot.own.is_empty() {
+				view! { <p class="project-empty">"What you share appears here, with every update until it ships."</p> }.into_any()
+			} else {
+				view! {
+					<ul class="portal-own-list">
+						{own_items.iter().cloned().map(|own| view! { <OwnRow own=own organization=organization.clone() project=project.clone() reply=reply /> }).collect::<Vec<_>>()}
+					</ul>
+				}.into_any()
+			}}
+			{(!updates.is_empty()).then(|| view! {
+				<div class="portal-group">
+					<h3>"Updates on items you follow"</h3>
+					<ul class="portal-updates">
+						{updates.iter().map(|notification| view! {
+							<li><a class="portal-update-title" href=format!("#item-{}", notification.item_id)>{with_redaction_bars(&notification.update.title)}</a><span>{update_line(&notification.update.body)}</span></li>
+						}).collect::<Vec<_>>()}
+					</ul>
+				</div>
+			})}
+
+		</section>
+	};
+	// Shared portal links describe the project, not monochange.
+	let page_description = portal_description(&snapshot.project_name, &snapshot.description);
+	let (yours_first, yours_last) = if awaiting_answers > 0 {
+		(Some(yours), None)
+	} else {
+		(None, Some(yours))
+	};
+
 	view! {
 		<Title text=format!("{} feedback — monochange", snapshot.project_name) />
+		<Meta name="description" content=page_description.clone() />
+		<Meta property="og:description" content=page_description />
+		{maintainer_bar}
 		<section class="portal-hero">
 			<div class="site-width">
 				<div class="portal-hero-top">
@@ -409,21 +541,22 @@ fn PortalContent(
 					{stats.into_iter().map(|(label, value)| view! { <div><dt>{label}</dt><dd>{value}</dd></div> }).collect::<Vec<_>>()}
 				</dl>
 				{(awaiting_answers > 0).then(|| view! {
-					<p class="portal-hero-banner" role="status">
-						{if awaiting_answers == 1 { "The team asked you a question about your feedback.".to_owned() } else { format!("The team asked you {awaiting_answers} questions about your feedback.") }}
-						<a href="#yours">"Answer in Yours"</a>
-					</p>
+					<a class="portal-hero-banner" href=first_question.clone()>
+						<span>{if awaiting_answers == 1 { "The team asked you a question about your feedback.".to_owned() } else { format!("The team asked you {awaiting_answers} questions about your feedback.") }}</span>
+						<b>"Answer in Yours"<span aria-hidden="true">" →"</span></b>
+					</a>
 				})}
-				<nav class="portal-jump" aria-label="Sections"><a href="#share">"Share"</a><a href="#roadmap">"Roadmap"</a><a href="#yours">"Yours"{(awaiting_answers > 0).then(|| view! { <span class="portal-jump-badge">{awaiting_answers}<span class="sr-only">{if awaiting_answers == 1 { " needs your answer" } else { " need your answer" }}</span></span> })}</a></nav>
+				<nav class="portal-jump" aria-label="Sections">{yours_leads.then(yours_pill)}<a href="#share">"Share"</a><a href="#roadmap">"Roadmap"</a>{(!yours_leads).then(yours_pill)}</nav>
 			</div>
 		</section>
-		<div class="site-width portal-layout">
+		<div class=layout_class>
+			{yours_first}
 			<section id="share" class="portal-panel portal-share" aria-labelledby="share-title">
 				<h2 id="share-title">"Share a bug or an idea"</h2>
-				{shared.map(|id| view! { <p class="portal-thanks" role="status"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5" /></svg>{format!("Thanks! It's filed as {id}. Follow it under “Yours”.")}</p> })}
+				{shared.map(|id| view! { <p class="portal-thanks" role="status"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5" /></svg>{format!("Thanks! It's filed as {id}. Follow it under ")}<strong>"Yours"</strong>"."</p> })}
 
 				{if signed_in {
-					view! { <ShareForm organization=organization.clone() project=project.clone() share=share /> }.into_any()
+					view! { <ShareForm organization=organization.clone() project=project.clone() share=share maintains=maintains /> }.into_any()
 				} else {
 					view! {
 						<div class="portal-gate">
@@ -438,17 +571,22 @@ fn PortalContent(
 			<section id="roadmap" class="portal-panel portal-roadmap" aria-labelledby="roadmap-title">
 				<div class="portal-panel-head">
 					<h2 id="roadmap-title">"Roadmap"</h2>
-					<p>"Vote for what you want next. The team decides what to build, and every step shows here."</p>
+					{if maintains {
+						let console = format!("/projects/{organization}/projects/{project}/feedback");
+						view! { <p>"Visitors vote for what they want next, so your counts are read-only. Accept requests in the " <a class="text-link-inline" href=console.clone() target=monochange_shared::routing::cross_surface_target("/p", &console)>"feedback console"</a> "."</p> }.into_any()
+					} else {
+						view! { <p>"Vote for what you want next. The team decides what to build, and every step shows here."</p> }.into_any()
+					}}
 				</div>
 				{move || vote.value().get().and_then(Result::err).map(|error| view! { <p class="form-error" role="alert">{action_error(&error)}</p> })}
 
 				{if has_roadmap {
 					view! {
 						<div class="portal-groups">{groups.into_iter().map(|(status, heading, empty, entries)| {
-							let rows = entries.iter().cloned().map(|entry| row(entry)).collect::<Vec<_>>();
+							let rows = entries.iter().cloned().map(&row).collect::<Vec<_>>();
 							view! {
 								<div class="portal-group" data-status=status_class(status)>
-									<h3><span class="portal-dot" aria-hidden="true"></span>{heading}<span class="portal-count" aria-hidden="true">{entries.len()}</span><span class="sr-only">{format!(", {}", entries.len())}</span></h3>
+									<h3><span class="portal-dot" aria-hidden="true"></span>{heading}<span class="portal-count" aria-hidden="true">{entries.len()}</span><span class="sr-only">{item_count(entries.len())}</span></h3>
 									{if entries.is_empty() {
 										view! { <p class="portal-group-empty">{empty}</p> }.into_any()
 									} else {
@@ -457,12 +595,6 @@ fn PortalContent(
 								</div>
 							}
 						}).collect::<Vec<_>>()}
-						{(!declined.is_empty()).then(|| view! {
-							<details class="portal-group portal-declined" data-status="declined">
-								<summary><h3><span class="portal-dot" aria-hidden="true"></span>"Declined"<span class="portal-count" aria-hidden="true">{declined.len()}</span><span class="sr-only">{format!(", {}", declined.len())}</span></h3></summary>
-								<ul class="portal-list">{declined.iter().cloned().map(|entry| row(entry)).collect::<Vec<_>>()}</ul>
-							</details>
-						})}
 						</div>
 					}.into_any()
 				} else {
@@ -470,13 +602,13 @@ fn PortalContent(
 				}}
 				{snapshot.feed.shipped.is_empty().then(|| view! {
 					<div class="portal-group" data-status="shipped">
-						<h3><span class="portal-dot" aria-hidden="true"></span>"Shipped"<span class="portal-count" aria-hidden="true">"0"</span><span class="sr-only">", 0"</span></h3>
+						<h3><span class="portal-dot" aria-hidden="true"></span>"Shipped"<span class="portal-count" aria-hidden="true">"0"</span><span class="sr-only">", 0 items"</span></h3>
 						<p class="portal-group-empty">"Nothing has shipped yet."</p>
 					</div>
 				})}
 				{(!snapshot.feed.shipped.is_empty()).then(|| view! {
 					<div class="portal-group" data-status="shipped">
-						<h3><span class="portal-dot" aria-hidden="true"></span>"Recently shipped"<span class="portal-count" aria-hidden="true">{snapshot.feed.shipped.len()}</span><span class="sr-only">{format!(", {}", snapshot.feed.shipped.len())}</span></h3>
+						<h3><span class="portal-dot" aria-hidden="true"></span>"Recently shipped"<span class="portal-count" aria-hidden="true">{snapshot.feed.shipped.len()}</span><span class="sr-only">{item_count(snapshot.feed.shipped.len())}</span></h3>
 						<ol class="portal-timeline">
 							{snapshot.feed.shipped.iter().map(|entry| view! {
 								<li>
@@ -487,40 +619,15 @@ fn PortalContent(
 						</ol>
 					</div>
 				})}
-
-			</section>
-			<section id="yours" class="portal-panel portal-yours" aria-labelledby="yours-title">
-				<h2 id="yours-title">"Yours"</h2>
-				{move || reply.value().get().and_then(Result::err).map(|error| view! { <p class="form-error" role="alert">{action_error(&error)}</p> })}
-
-				{if !signed_in {
-					view! {
-						<p class="portal-gate-quiet">
-							{let href = sign_in("yours"); view! { <a class="text-link-inline" href=href.clone() target=monochange_shared::routing::cross_surface_target("/p", &href)>"Sign in"</a> }}
-							" to follow what you share, from the first reply to the release that ships it."
-						</p>
-					}.into_any()
-				} else if snapshot.own.is_empty() {
-					view! { <p class="project-empty">"What you share appears here, with every update until it ships."</p> }.into_any()
-				} else {
-					view! {
-						<ul class="portal-own-list">
-							{snapshot.own.iter().cloned().map(|own| view! { <OwnRow own=own organization=organization.clone() project=project.clone() reply=reply /> }).collect::<Vec<_>>()}
-						</ul>
-					}.into_any()
-				}}
-				{(!updates.is_empty()).then(|| view! {
-					<div class="portal-group">
-						<h3>"Updates on items you follow"</h3>
-						<ul class="portal-updates">
-							{updates.iter().map(|notification| view! {
-								<li><span class="portal-id">{notification.item_id.clone()}</span><strong>{with_redaction_bars(&notification.update.title)}</strong><span>{with_redaction_bars(&notification.update.body)}</span></li>
-							}).collect::<Vec<_>>()}
-						</ul>
-					</div>
+				{(!declined.is_empty()).then(|| view! {
+					<details class="portal-group portal-declined" data-status="declined">
+						<summary><h3><span class="portal-dot" aria-hidden="true"></span>"Declined"<span class="portal-count" aria-hidden="true">{declined.len()}</span><span class="sr-only">{item_count(declined.len())}</span></h3></summary>
+						<ul class="portal-list">{declined.iter().cloned().map(&row).collect::<Vec<_>>()}</ul>
+					</details>
 				})}
 
 			</section>
+			{yours_last}
 		</div>
 	}
 }
@@ -529,6 +636,10 @@ fn PortalContent(
 #[allow(clippy::too_many_arguments)]
 fn RoadmapRow(
 	entry: RoadmapEntry,
+	/// The visitor reported this item and the team is waiting on their answer.
+	asks_you: bool,
+	/// The visitor maintains this project: they see counts, not vote buttons.
+	maintains: bool,
 	voted: bool,
 	thread: Vec<monochange_app_feedback::PublicMessage>,
 	organization: String,
@@ -553,6 +664,10 @@ fn RoadmapRow(
 	let chevron = view! { <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 14 6-6 6 6" /></svg> };
 
 	let vote_control = match &sign_in {
+		_ if maintains => view! {
+			<span class="portal-vote-button portal-vote-count" title="Maintainers don't vote"><span aria-hidden="true">{entry.votes}</span><span class="sr-only">{vote_count(entry.votes)}</span></span>
+		}
+		.into_any(),
 		Some(href) if votable => {
 			// The sign-in href leaves the projects entry for the website's
 			// /login screen.
@@ -563,20 +678,16 @@ fn RoadmapRow(
 		}
 
 		_ => {
-			let vote_label = if !votable {
+			// One name for both vote states: `aria-pressed` says whether the
+			// vote is in, so the label never contradicts it.
+			let vote_label = if votable {
+				format!("Vote for {} ({})", entry.title, vote_count(entry.votes))
+			} else {
 				format!(
 					"Voting closed: {} ({})",
 					entry.title,
 					vote_count(entry.votes)
 				)
-			} else if voted {
-				format!(
-					"Remove your vote for {} ({})",
-					entry.title,
-					vote_count(entry.votes)
-				)
-			} else {
-				format!("Vote for {} ({})", entry.title, vote_count(entry.votes))
 			};
 
 			let (organization, project, item) =
@@ -595,6 +706,19 @@ fn RoadmapRow(
 	};
 
 	let anchor = format!("item-{}", entry.id);
+	let asked = entry.status_line == "We have a follow-up question";
+	let chip = ship_window(&entry.ship_window)
+		.map(|label| (label, "committed"))
+		.or_else(|| {
+			(entry.status == PublicStatus::UnderReview).then(|| {
+				match (asked, asks_you) {
+					(true, true) => ("Needs your answer".to_owned(), "signal"),
+					(true, false) if maintains => ("Waiting on reporter".to_owned(), "signal"),
+					(true, false) => ("Waiting for an answer".to_owned(), "signal"),
+					_ => ("Open for votes".to_owned(), ""),
+				}
+			})
+		});
 	let show_status = !GROUP_STATUS_LINES.contains(&entry.status_line.as_str());
 	let body_class = if show_status || !entry.links.is_empty() {
 		"portal-card-body"
@@ -605,15 +729,16 @@ fn RoadmapRow(
 		view! { <Thread thread=thread item=entry.id.clone() organization=organization.clone() project=project.clone() reply=reply discussable=discussable sign_in=sign_in.clone() title=entry.title.clone() /> }
 	});
 
+	// The title comes first in reading order; the grid places the vote
+	// column beside it.
 	view! {
 		<li class="portal-card" id=anchor>
-			{vote_control}
 			<div class=body_class>
-				<div class="portal-card-tags">
-					<span class="portal-kind-tag"><KindIcon kind=entry.kind />{kind}</span>
-					{ship_window(&entry.ship_window).or_else(|| (entry.status == PublicStatus::UnderReview).then(|| if entry.status_line == "We have a follow-up question" { "Needs info".to_owned() } else { "Open for votes".to_owned() })).map(|label| { let tone = if label == "Needs info" { "signal" } else { "" }; view! { <span class="portal-ship" data-tone=tone>{label}</span> } })}
-				</div>
 				<h4>{with_redaction_bars(&entry.title)}</h4>
+				<div class="portal-card-tags">
+					<span class="portal-kind-tag"><KindIcon kind=entry.kind /><span class="portal-kind-word">{kind}</span></span>
+					{chip.map(|(label, tone)| view! { <span class="portal-ship" data-tone=tone>{label}</span> })}
+				</div>
 				{show_status.then(|| view! { <p class="portal-card-status">{with_redaction_bars(&entry.status_line)}</p> })}
 				{(!entry.links.is_empty()).then(|| view! {
 					<div class="portal-links">
@@ -622,6 +747,7 @@ fn RoadmapRow(
 				})}
 				{thread_view}
 			</div>
+			{vote_control}
 		</li>
 	}
 }
@@ -640,11 +766,18 @@ fn Thread(
 	title: String,
 ) -> impl IntoView {
 	let context = format!(" on {title}");
+	// Phones show the count beside the item's tags; the word stays for screen readers.
 	let summary = match thread.len() {
-		0 => "Start the discussion".to_owned(),
-		1 => "1 comment".to_owned(),
-		count => format!("{count} comments"),
+		0 => view! { "Start the discussion" }.into_any(),
+		1 => view! { "1"<span class="portal-thread-word">" comment"</span> }.into_any(),
+		count => {
+			view! { {count.to_string()}<span class="portal-thread-word">" comments"</span> }
+				.into_any()
+		}
 	};
+	let outcome = reply_outcome(reply, item.clone());
+	let open = use_context::<LastReply>()
+		.is_some_and(|last| last.0.get_untracked().as_deref() == Some(item.as_str()));
 	let composer = discussable.then(|| match sign_in {
 		Some(href) => view! { <a class="text-link portal-thread-sign-in" href=href.clone() target=monochange_shared::routing::cross_surface_target("/p", &href)>"Continue with GitHub to join the discussion"<span class="sr-only">{context.clone()}</span></a> }.into_any(),
 		None => {
@@ -655,6 +788,8 @@ fn Thread(
 					<input type="hidden" name="item" value=item />
 					<label class="field"><span class="sr-only">"Add to the discussion"</span><textarea name="body" rows="2" required placeholder="Add to the discussion"></textarea></label>
 					<button type="submit" class="button button-quiet">"Comment"</button>
+					<p class="portal-reply-status" role="status">{move || matches!(outcome.get(), Some(Ok(()))).then_some("Comment posted.")}</p>
+					{move || outcome.get().and_then(Result::err).map(|error| view! { <p class="form-error" role="alert">{error}</p> })}
 				</ActionForm>
 			}
 			.into_any()
@@ -662,7 +797,7 @@ fn Thread(
 	});
 
 	view! {
-		<details class="portal-thread">
+		<details class="portal-thread" open=open>
 			<summary><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v11H9l-5 4V5Z" /></svg>{summary}<span class="sr-only">{context}</span></summary>
 			<div class="portal-messages">
 				{thread.iter().map(|message| view! {
@@ -690,7 +825,7 @@ fn PortalTracker(stage: Stage) -> impl IntoView {
 					std::cmp::Ordering::Greater => "next",
 				};
 
-				view! { <li data-state=progress aria-current=(index == current).then_some("step")><span>{*step}</span>{(progress == "done").then(|| view! { <span class="sr-only">" (done)"</span> })}</li> }
+				view! { <li data-state=progress aria-current=(index == current).then_some("step")><span>{*step}{(index == current).then(|| format!(" · {} of {}", index + 1, TRACKER_STEPS.len()))}</span>{(progress == "done").then(|| view! { <span class="sr-only">" (done)"</span> })}</li> }
 			}).collect::<Vec<_>>()}
 		</ol>
 	}
@@ -707,6 +842,7 @@ fn OwnRow(
 	let anchor = format!("yours-{}", own.id);
 	let awaiting = own.question.is_some();
 	let item_id = own.id.clone();
+	let outcome = reply_outcome(reply, own.id.clone());
 	let question = own.question.clone().map(|question| {
 		view! {
 			<div class="portal-question"><b>"We have a question"</b><p>{with_redaction_bars(&question)}</p></div>
@@ -721,10 +857,11 @@ fn OwnRow(
 	});
 	view! {
 		<li class="portal-own" class:awaiting=awaiting id=anchor>
-			<div class="portal-own-head"><span class="portal-id">{own.id.clone()}</span>{awaiting.then(|| view! { <span class="portal-needs-you">"Needs your answer"</span> })}</div>
+			<div class="portal-own-head">{awaiting.then(|| view! { <span class="portal-needs-you">"Needs your answer"</span> })}</div>
 			<h3>{with_redaction_bars(&own.update.title)}</h3>
-			<p class="portal-status">{with_redaction_bars(&own.update.body)}</p>
 			<PortalTracker stage=own.stage />
+			<p class="portal-reply-status" role="status">{move || matches!(outcome.get(), Some(Ok(()))).then_some("Sent. The team sees it now, and this card follows each step.")}</p>
+			{move || outcome.get().and_then(Result::err).map(|error| view! { <p class="form-error" role="alert">{error}</p> })}
 			{question}
 		</li>
 	}
@@ -735,6 +872,9 @@ fn ShareForm(
 	organization: String,
 	project: String,
 	share: ServerAction<ShareFeedback>,
+	/// The visitor maintains this project, so their post is filed as a visitor's.
+	#[prop(optional)]
+	maintains: bool,
 ) -> impl IntoView {
 	let (text, set_text) = signal(String::new());
 	let similar = {
@@ -746,6 +886,7 @@ fn ShareForm(
 		)
 	};
 
+	let console = format!("/projects/{organization}/projects/{project}/feedback");
 	view! {
 		<ActionForm action=share attr:class="portal-form">
 			<input type="hidden" name="organization" value=organization />
@@ -761,7 +902,11 @@ fn ShareForm(
 			</Suspense>
 			{move || share.value().get().and_then(Result::err).map(|error| view! { <p class="form-error" role="alert">{action_error(&error)}</p> })}
 			<div class="portal-form-foot">
-				<p>"The team reads everything. You'll see each step under “Yours”."</p>
+				{if maintains {
+					view! { <p>"Anything you send here is filed as visitor feedback. Triage it in the " <a class="text-link-inline" href=console.clone() target=monochange_shared::routing::cross_surface_target("/p", &console)>"feedback console"</a> "."</p> }.into_any()
+				} else {
+					view! { <p>"The team reads everything. You'll see each step under " <strong>"Yours"</strong> "."</p> }.into_any()
+				}}
 				<button type="submit" class="button button-brand" disabled=move || share.pending().get()>{move || if share.pending().get() { "Sending…" } else { "Send feedback" }}</button>
 			</div>
 		</ActionForm>
@@ -826,4 +971,43 @@ pub fn MarkdownEditor(
 			</Suspense>
 		</div>
 	}
+}
+
+/// The description a shared portal link shows: the project's own
+/// description, then what visitors can do there.
+fn portal_description(project_name: &str, description: &str) -> String {
+	let invitation = format!(
+		"Share bugs and ideas with the {project_name} team and follow them until they ship."
+	);
+	let description = description.trim();
+	if description.is_empty() {
+		invitation
+	} else if description.ends_with(['.', '!', '?']) {
+		format!("{project_name} — {description} {invitation}")
+	} else {
+		format!("{project_name} — {description}. {invitation}")
+	}
+}
+
+/// The item the visitor last replied to, so that item's own form can say
+/// how the reply went after the page refreshes.
+#[derive(Clone, Copy)]
+struct LastReply(RwSignal<Option<String>>);
+
+/// How the latest reply went, when it was sent from `item`'s forms.
+fn reply_outcome(
+	reply: ServerAction<PortalReply>,
+	item: String,
+) -> Signal<Option<Result<(), String>>> {
+	let last = use_context::<LastReply>();
+	Signal::derive(move || {
+		let replied_here = last.is_some_and(|last| last.0.get().as_deref() == Some(item.as_str()));
+		if !replied_here {
+			return None;
+		}
+		reply
+			.value()
+			.get()
+			.map(|outcome| outcome.map_err(|error| action_error(&error)))
+	})
 }

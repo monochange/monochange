@@ -1,4 +1,4 @@
-# Start here
+# Quick start
 
 monochange is easiest to learn with one safe local walkthrough.
 
@@ -148,12 +148,12 @@ If you need a silent safety check, run `monochange run release --dry-run --quiet
 - `monochange init` says a config already exists: keep the existing `monochange.toml` and continue with `monochange step validate`, or pass `--force` to regenerate.
 - `monochange step validate` reports problems: fix the reported config or changeset issue, then rerun `monochange step validate`.
 - `monochange run change` rejects your target: rerun `monochange step discover --format json` and copy a valid package id.
-- You are not sure what to do next: continue with [Your first release plan](./02-setup.md).
+- You are not sure what to do next: continue with [Plan your first release](./02-setup.md).
 
 ## Next steps
 
 - [Installation](./01-installation.md): install paths, optional assistant tooling, and repository development setup
-- [Your first release plan](./02-setup.md): a fuller walkthrough built around `monochange init`
+- [Plan your first release](./02-setup.md): a fuller walkthrough built around `monochange init`
 - [Discovery](./03-discovery.md): what discovery finds and how ids are rendered
 - [Configuration](./04-configuration.md): evolve the generated config once the basics feel familiar
 - [Release planning](./06-release-planning.md): compare preview modes, grouped releases, and planning rules

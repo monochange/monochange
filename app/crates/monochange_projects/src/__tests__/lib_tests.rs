@@ -52,7 +52,14 @@ pub(crate) async fn render_at<V: leptos::prelude::IntoView + 'static>(
 		.unwrap();
 	render_request(request, move || {
 		let app = app.clone();
-		view! { <leptos_router::components::Router>{app()}</leptos_router::components::Router> }
+		leptos_meta::provide_meta_context();
+		view! {
+			<!DOCTYPE html>
+			<html>
+				<head><leptos_meta::MetaTags /></head>
+				<body><leptos_router::components::Router>{app()}</leptos_router::components::Router></body>
+			</html>
+		}
 	})
 	.await
 }
@@ -72,7 +79,18 @@ pub(crate) async fn render_with_cookie<V: leptos::prelude::IntoView + 'static>(
 		.unwrap();
 	let render = leptos_axum::render_app_to_stream_in_order_with_context(
 		move || leptos::prelude::provide_context(state.clone()),
-		app,
+		move || {
+			use leptos::prelude::*;
+			let app = app.clone();
+			leptos_meta::provide_meta_context();
+			view! {
+				<!DOCTYPE html>
+				<html>
+					<head><leptos_meta::MetaTags /></head>
+					<body>{app()}</body>
+				</html>
+			}
+		},
 	);
 
 	collect(render(request).await).await
@@ -84,7 +102,13 @@ async fn render_request<V: leptos::prelude::IntoView + 'static>(
 	app: impl Fn() -> V + Clone + Send + Sync + 'static,
 ) -> String {
 	routes();
-	let render = leptos_axum::render_app_to_stream_in_order(app);
+	// Pages load their data through server functions, which read the
+	// website's state; an empty fixture keeps those loads harmless.
+	let state = feedback::state().await;
+	let render = leptos_axum::render_app_to_stream_in_order_with_context(
+		move || leptos::prelude::provide_context(state.clone()),
+		app,
+	);
 
 	collect(render(request).await).await
 }

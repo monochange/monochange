@@ -221,3 +221,15 @@ Reject or expand a changeset if its body matches any of these patterns:
 - A PR title copy-pasted verbatim.
 
 The bar is: _could a user who has never seen this repository understand what changed, whether it affects them, and what to do about it?_ If not, the changeset needs more detail.
+
+## Voice for user-facing notes
+
+User-stream notes (such as the monochange.dev changelog) follow the website's voice:
+
+- Title each entry with the outcome a reader gets, such as "Repository lists scroll with the page", not the task that produced it.
+- Use American spelling and the serial (Oxford) comma.
+- Write "homepage", "sign in" for the verb, and "sign-in" for the noun. Never write "login".
+- Call people on a public feedback portal "visitors".
+- Name UI labels in bold, such as **Open your projects**, and say "AI model key" for the keys people save.
+- Leave operator-only detail, such as deployment or release-pipeline fixes, to the developer stream.
+- Use straight quotes in copy. Curly quotes are kept only around text a person typed, such as a search term.

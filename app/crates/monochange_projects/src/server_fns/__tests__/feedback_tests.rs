@@ -292,7 +292,7 @@ async fn the_console_shows_items_newest_first_through_the_gate() {
 	let bug = &view.items[1];
 	assert_eq!(
 		bug.portal_title.as_deref(),
-		Some("Problem: Totals break in [redacted]")
+		Some("Totals break in [redacted]")
 	);
 	assert_eq!(bug.redacted, ["internal path"]);
 	assert_eq!(bug.withheld, None);
@@ -480,7 +480,7 @@ async fn accepted_items_become_github_issues() {
 		)
 		.await,
 		Err(
-			"The GitHub App isn't configured on this deployment, so monochange can't reach GitHub yet."
+			"The monochange GitHub App isn't available yet, so monochange can't open issues on GitHub. The CLI works now."
 				.to_owned()
 		)
 	);

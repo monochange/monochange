@@ -52,10 +52,6 @@ colors:
   danger-soft: "#ffe3e6"
   danger-dark: "#fca0a7"
   danger-soft-dark: "#4a1020"
-  signal-soft: "#feefc7"
-  signal-deep: "#8d5403"
-  signal-soft-dark: "#462d0b"
-  signal-text-dark: "#fbe08a"
   field-border-light: "#817d9f"
   field-border-dark: "#7a75a0"
 typography:
@@ -197,11 +193,11 @@ components:
 
 The flowing three-part mark and exact custom SVG wordmark identify monochange. Rounded display lettering gives headings their character. Package names, versions, commands, and repository rows carry the product detail in a readable layout with clear rules between records.
 
-Light pages use a lavender paper ground (`--mc-page`) with aubergine ink, the same ink the wordmark is drawn in. Dark pages use a deep aubergine night. The interface accent is the mark’s own violet, so the logo, the browser icons and every link, button and focus ring speak one colour. The hero band is a saturated ultraviolet, not black. Saffron is the one warm signal, and the release console adds a small warming scale for bump levels. Panels have modest curves; controls use bold text and visible keyboard focus.
+Light pages use a lavender paper ground (`--mc-page`) with aubergine ink, the same ink the wordmark is drawn in. Dark pages use a deep aubergine night. The interface accent is the mark’s own violet, so the logo, the browser icons and every link, button and focus ring speak one color. The hero band is a saturated ultraviolet, not black. Saffron is the one warm signal, and the release console adds a small warming scale for bump levels. Panels have modest curves; controls use bold text and visible keyboard focus.
 
 **Landing and marketing chrome** compose layout and color with Tailwind utilities mapped through `@theme` (`bg-hero`, `text-mute`, `font-display`, `bg-brand-700`, …). Do not add new semantic CSS class catalogs for those surfaces; shared `--mc-*` custom properties remain for tokens and legacy pages.
 
-This document records the implemented app in `crates/monochange_app/style/input.css` and its Rust components. The frontmatter contains the reusable values. `.impeccable/design.json` adds component previews, motion, breakpoints, and notes scoped to the public pages. The published book has its own reading layout.
+This document records the implemented app in `crates/monochange_app/style/input.css` and its Rust components. The frontmatter contains the reusable values. `.impeccable/design.json` adds component previews, motion, breakpoints, and notes scoped to the public pages. The docs at `/book` have their own reading layout.
 
 **Key Characteristics:**
 
@@ -212,15 +208,15 @@ This document records the implemented app in `crates/monochange_app/style/input.
 
 ## Colors
 
-**Ultraviolet.** monochange is one hue. The mark, the wordmark ink, the browser icons and the interface accent all come from the same violet, and the neutrals are tinted towards it, so the interface and the logo finally read as one brand. Colour other than violet means something: saffron is the signal, and the release console warms from mint to saffron to flare as a change grows. Nothing else gets a hue.
+**Ultraviolet.** monochange is one hue. The mark, the wordmark ink, the browser icons and the interface accent all come from the same violet, and the neutrals are tinted towards it, so the interface and the logo finally read as one brand. Color other than violet means something: saffron is the signal, and the release console warms from mint to saffron to flare as a change grows. Nothing else gets a hue.
 
 Every value was chosen in OKLCH so the steps are perceptually even across both themes, then stored as the sRGB hex it maps to. The brand ramp holds lightness on a steady staircase (`0.972` at `brand-50` down to `0.255` at `brand-950`), peaks in chroma at `brand-600` (`0.24`), and drifts in hue from lavender (`293°`) to indigo (`279°`) the way the mark's gradient does. Light tints are clipped to the sRGB gamut, so they stay soft instead of fluorescent.
 
 ### Primary
 
-- `brand-600` (`oklch(0.535 0.24 285)`) is the light-theme accent (`--mc-accent`): links, current navigation, focus rings, step numerals and ecosystem icons. `brand-700` (`--mc-accent-deep`) fills primary buttons, colours chip text on the soft accent, and is the browser `theme-color`; `brand-800` is its hover.
+- `brand-600` (`oklch(0.535 0.24 285)`) is the light-theme accent (`--mc-accent`): links, current navigation, focus rings, step numerals and ecosystem icons. `brand-700` (`--mc-accent-deep`) fills primary buttons, colors chip text on the soft accent, and is the browser `theme-color`; `brand-800` is its hover.
 - `brand-400` (`oklch(0.72 0.175 287)`) is the dark-theme accent and the accent on the hero, including the hero navigation. `brand-500` is the dark theme's deep accent.
-- `brand-300` colours the changeset package name and dependency rows in the console, borders the outlined hero button, and fills the pressed package choice with `brand-950` text.
+- `brand-300` colors the changeset package name and dependency rows in the console, borders the outlined hero button, and fills the pressed package choice with `brand-950` text.
 - `brand-100` fills the hero's light button and the current-page navigation pill (`brand-700` or `brand-800` text); `brand-200` is its hover. In the dark theme the current-page pill is a soft `brand-400` tint (15% over the page) with `brand-100` text, so the current state has the same weight in both themes and never reads as a primary button.
 
 ### Neutral
@@ -237,13 +233,13 @@ Four hues sit away from violet so they never read as the accent. Each has a brig
 | Hue                | Bright (hero, dark) | Deep on soft (light)                   | Roles                                                         |
 | ------------------ | ------------------- | -------------------------------------- | ------------------------------------------------------------- |
 | Mint               | `#62e5b5`           | `#066f51` on `#cef8e5`                 | Patch bump, success, shipped                                  |
-| Saffron (`signal`) | `#ffc641`           | `#8d5403` on `#feefc7`                 | Minor bump, the hero eyebrow and live dot, caution and voting |
+| Saffron (`signal`) | `#ffc641`           | `#8d5403` on `#feefc7`                 | Minor bump, the hero eyebrow and live dot, and anything waiting on someone's answer |
 | Flare              | `#ff906d`           | —                                      | Major bump only                                               |
 | Danger             | `#fca0a7`           | `#900d2a` on `#ffe3e6`; fill `#b61537` | Destructive actions and errors                                |
 
-**The Bump Scale Rule.** In the home console a bump level owns its hue everywhere it appears: the word in the changeset, the pressed bump choice, the row's tint and left rule, the next version and the status tag. Patch is mint, minor is saffron, major is flare, so the scale runs cooler to hotter as the change grows. A dependency row keeps the brand violet (`brand-300` text, `brand-500` rule), because it is monochange that pulled it into the release; unchanged rows stay `hero-muted`. Labels always accompany the colour. Flare is reserved for major bumps and is never used for errors; danger stays the separate crimson pair.
+**The Bump Scale Rule.** In the home console a bump level owns its hue everywhere it appears: the word in the changeset, the pressed bump choice, the row's tint and left rule, the next version and the status tag. Patch is mint, minor is saffron, major is flare, so the scale runs cooler to hotter as the change grows. A dependency row keeps the brand violet (`brand-300` text, `brand-500` rule), because it is monochange that pulled it into the release; unchanged rows stay `hero-muted`. Labels always accompany the color. Flare is reserved for major bumps and is never used for errors; danger stays the separate crimson pair.
 
-**The Theme Pairing Rule.** Prefer `--mc-*` tokens (`--mc-page`, `--mc-surface`, `--mc-ink`, `--mc-muted`, `--mc-rule`, `--mc-accent`, `--mc-accent-deep`, `--mc-accent-soft`). Legacy `--page` / `--ink` / `--accent` aliases map to the same values during migration. A fill that carries text in both themes gets an explicit text colour per theme; in the dark theme, text on an accent fill is `--mc-page`, never `--mc-ink`.
+**The Theme Pairing Rule.** Prefer `--mc-*` tokens (`--mc-page`, `--mc-surface`, `--mc-ink`, `--mc-muted`, `--mc-rule`, `--mc-accent`, `--mc-accent-deep`, `--mc-accent-soft`). Legacy `--page` / `--ink` / `--accent` aliases map to the same values during migration. A fill that carries text in both themes gets an explicit text color per theme; in the dark theme, text on an accent fill is `--mc-page`, never `--mc-ink`.
 
 ### Contrast
 
@@ -277,7 +273,7 @@ WCAG 2 ratios for the key pairs, measured on the stored hex values. Console rows
 | `danger-hover` `#900d2a` | `#ffe3e6`                     | Form error                       | 7.63:1  |
 | `danger-dark` `#fca0a7`  | `page-dark` `#120f24`         | Danger-zone toggle, dark         | 9.58:1  |
 | `#066f51`                | `#cef8e5`                     | Shipped badge, light             | 5.35:1  |
-| `#8d5403`                | `#feefc7`                     | Voting badge, light              | 5.40:1  |
+| `#8d5403`                | `#feefc7`                     | Waiting badge, light             | 5.40:1  |
 
 ## Typography
 
@@ -312,7 +308,7 @@ The manifest enters with a `12px` upward settling movement over `.7s`, using `cu
 
 ## Shapes
 
-Chips and inline code use the `chip` curve, and status pills, counts and jump links use the `pill` curve. Version strategy controls use the smallest recorded curve. Theme and menu controls use the navigation-control curve. Buttons, commands, and availability notices use the control curve. The release manifest and login panel use the panel curve. One-pixel rules separate content. Avatar images are circular.
+Inline code and keycaps use the `chip` curve; chips, status pills, counts and jump links use the `pill` curve (`--mc-radius-pill`). Version strategy controls use the smallest recorded curve. Theme and menu controls use the navigation-control curve. Buttons, commands, and availability notices use the control curve. The release manifest and login panel use the panel curve. One-pixel rules separate content. Avatar images are circular.
 
 The selected three-part mark uses flowing curved silhouettes. Use `public/branding/mark.svg` as the canonical vector. The wordmark is custom lettering; keep its proportions and use the dark asset when the page is dark.
 
@@ -358,7 +354,7 @@ The two strategy buttons use `aria-pressed` and minimum `44px` heights. Switchin
 
 The homepage hero's console pairs a changeset with a plan table. Each row names a package, its current and next version, and a status tag (`minor`, `dependency`, and so on) beside the tinted, left-ruled row. At `760px` and below the table has no room for a status column, so the column gives way and the same tag sits under the package name; every row fits the panel without horizontal scrolling at `360px`. Only one copy of the tag is displayed at a time, so the status is read once. The package and bump buttons keep their markup at every width.
 
-Colour carries the bump level (see **The Bump Scale Rule**): the changed row, its next version, its tag, the bump word in the changeset and the pressed bump choice all take mint, saffron or flare for patch, minor or major. The dependency row stays violet and unchanged rows stay muted, so the eye finds the change, then what it pulled along. The pressed package choice stays `brand-300`.
+Color carries the bump level (see **The Bump Scale Rule**): the changed row, its next version, its tag, the bump word in the changeset and the pressed bump choice all take mint, saffron or flare for patch, minor or major. The dependency row stays violet and unchanged rows stay muted, so the eye finds the change, then what it pulled along. The pressed package choice stays `brand-300`.
 
 ### Panels and commands
 
@@ -384,11 +380,11 @@ The reading column is capped at `46rem`. Headings carry a hover `#` anchor. Code
 
 ### Feedback portal
 
-The public portal at `/p/{org}/{project}` opens with the ultraviolet hero: the project name, its description, four counts (under review, planned, in progress, shipped) in a ruled strip, and the visitor's GitHub identity or a light **Sign in with GitHub** button. Two violet radial glows sit behind the hero; they are decoration, so the hero still reads on the flat `hero` field. Roadmap status dots use the semantic hues: violet for planned and in progress, saffron for under review, mint for shipped and a muted violet-grey for declined.
+The public portal at `/p/{org}/{project}` opens with the ultraviolet hero: the project name, its description, four counts (under review, planned, in progress, shipped) in a ruled strip, and, when signed in, the visitor's GitHub identity chip. Signed-out visitors get the composer's **Continue with GitHub** invitation, and "Yours" shows a quiet outlined **Continue with GitHub** button. A maintainer viewing their own portal sees a slim brand bar above the hero that links back to the feedback console. Two violet radial glows sit behind the hero; they are decoration, so the hero still reads on the flat `hero` field. Roadmap status dots use the semantic hues: a soft violet for under review (`brand-400` in light, `brand-200` in dark), solid violet for planned, a violet ring for in progress, mint for shipped and a muted violet-grey for declined.
 
-Below it, the roadmap is a board of cards grouped by status, each group marked by a coloured dot and a count. Wide layouts put the composer and the roadmap on the left and "Yours" on the right, matching the reading order; narrow layouts stack composer, roadmap, then "Yours". Roadmap groups follow the stat order (under review, planned, in progress, shipped), empty groups show one dashed line, and declined items fold into a closed disclosure. Saffron means "waiting on you": the question banner, the "Yours" count, the "Needs your answer" chip and the "Needs info" card chip. The vote control is a tall pill with a chevron and a tabular count; the pressed state fills with the brand gradient and uses `aria-pressed`. Signed-out visitors see the same control as a sign-in link.
+Below it, the roadmap is a board of cards grouped by status, each group marked by a colored dot and a count. Wide layouts put the composer and the roadmap on the left and "Yours" on the right, matching the reading order; narrow layouts stack composer, roadmap, then "Yours", except that "Yours" (and its jump pill) moves first when the visitor owes an answer. Roadmap groups follow the stat order (under review, planned, in progress, shipped), empty groups show one dashed line, and declined items fold into a closed disclosure. Saffron means someone owes an answer: the question banner, the "Yours" count, and one chip worded for whoever is looking: "Needs your answer" for the reporter, "Waiting on reporter" for maintainers (console and their own portal) and "Waiting for an answer" for other visitors. "Open for votes" is violet on the portal and in the console; planned and in-progress chips add an accent ring. Maintainers see vote counts on their own portal, not vote buttons, and a "Maintainer" identity chip. The vote control is a tall pill with a chevron and a tabular count; the pressed state fills with the brand gradient in light (a flat `brand-400` fill with page-colored text in dark) and uses `aria-pressed`. Signed-out visitors see the same control as a sign-in link.
 
-Writing needs GitHub sign-in, so signed-out composers and discussions show a dashed invitation panel instead of a form; reading never does. A visitor's own items carry a five-step tracker (shared, reviewed, planned, building, shipped) with `aria-current="step"`, and declined or closed items show their status instead. Every action stays a plain form that works before hydration.
+Writing needs GitHub sign-in, so signed-out composers and discussions show a dashed invitation panel instead of a form; reading never does. A visitor's own items carry a five-step tracker (shared, under review, planned, in progress, shipped) with `aria-current="step"`; in "Yours" and on phones only the current step is labeled, with its position ("Under review · 2 of 5"), and declined or closed items show their status instead. Every action stays a plain form that works before hydration.
 
 ## Do's and Don'ts
 
@@ -399,7 +395,7 @@ Writing needs GitHub sign-in, so signed-out composers and discussions show a das
 - Do preserve visible focus, the skip link, descriptive control labels, and the menu's keyboard behavior.
 - Do keep public primary controls at least `44px` tall and preserve the existing `48px` button minimum.
 - Do label example release data and keep package names, ecosystems, and versions readable on mobile.
-- Do describe the CLI as available and free, link documentation to the published book, and state that hosted GitHub App installation is pending.
+- Do describe the CLI as available and free, link documentation to the docs at `/book`, and state that hosted GitHub App installation is pending.
 
 ### Don't:
 

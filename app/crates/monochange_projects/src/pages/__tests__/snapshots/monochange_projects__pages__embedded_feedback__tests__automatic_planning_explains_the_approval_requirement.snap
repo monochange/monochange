@@ -1,6 +1,7 @@
 ---
 source: crates/monochange_projects/src/pages/__tests__/embedded_feedback_tests.rs
-expression: "html.replace(\"><\",\">\\n<\")"
+assertion_line: 136
+expression: "html.replace(\"><\", \">\\n<\")"
 ---
 <!DOCTYPE html>
 <html>
@@ -8,87 +9,147 @@ expression: "html.replace(\"><\",\">\\n<\")"
 <!--HEAD-->
 </head>
 <body>
-<p>Project ID: 1. Install the web, React Native, or Flutter SDK using a client token issued by your backend.</p>
-<details>
+<div class="console-settings">
+<p class="project-id-row">
+<span>Project ID</span>
+<code class="project-id">1</code>
+</p>
+<p>Install the web, React Native, or Flutter SDK with a client token issued by your backend.</p>
+<details class="console-tool">
 <summary>Register an app</summary>
-<form action="/api/embedded_action" method="post">
+<div class="console-tool-body">
+<form action="/api/embedded_action" method="post" class="project-form">
 <input type="hidden" name="organization" value="alice">
 <input type="hidden" name="project" value="pocketbook">
 <input type="hidden" name="action" value="register">
 <!>
-<label>App name<input name="name" required maxlength="120">
+<div class="console-form-row">
+<label class="field">
+<span>App name</span>
+<input name="name" required maxlength="120">
 </label>
-<label>Account namespace<input name="namespace" required maxlength="120" placeholder="customer-accounts">
+<label class="field">
+<span>Account namespace</span>
+<input name="namespace" required maxlength="120" placeholder="customer-accounts">
 </label>
-<p>Use the same account namespace when web and mobile share user accounts and votes.</p>
-<label>Surfaces<select name="surfaces">
+</div>
+<p class="form-note">Use the same account namespace when web and mobile share user accounts and votes.</p>
+<label class="field">
+<span>Surfaces</span>
+<select name="surfaces">
 <option value="both">Web and mobile</option>
 <option value="web">Web</option>
 <option value="mobile">Mobile</option>
 </select>
 </label>
-<label>Allowed website origins, one per line<textarea name="origins" rows="3" placeholder="https://app.example.com">
+<label class="field">
+<span>Allowed website origins <small>(one per line)</small>
+</span>
+<textarea name="origins" rows="3" placeholder="https://app.example.com">
 </textarea>
 </label>
-<button type="submit" class="button-primary">Create backend credential</button>
+<div class="console-form-actions">
+<button class="button button-brand" type="submit">Create backend credential</button>
+</div>
 </form>
+</div>
 </details>
 <!>
-<details>
+<details class="console-tool">
 <summary>Connect a local or self-hosted agent</summary>
+<div class="console-tool-body">
 <p>Create a pairing code for your worker. Codes expire after ten minutes and can be used once.</p>
-<form action="/api/embedded_action" method="post">
+<form action="/api/embedded_action" method="post" class="project-form">
 <input type="hidden" name="organization" value="alice">
 <input type="hidden" name="project" value="pocketbook">
 <input type="hidden" name="action" value="pair_worker">
 <!>
-<label>Worker name<input name="name" required maxlength="120">
+<div class="console-form-row">
+<label class="field">
+<span>Worker name</span>
+<input name="name" required maxlength="120">
 </label>
-<label>Repository<select name="repository" required>
+<label class="field">
+<span>Repository</span>
+<select name="repository" required>
 <option value="alice/web">alice/web</option>
 <!>
 </select>
 </label>
-<button type="submit">Create pairing code</button>
+</div>
+<div class="console-form-actions">
+<button class="button button-brand" type="submit">Create pairing code</button>
+</div>
 </form>
+</div>
 </details>
 <!>
-<h3>Planning</h3>
+<section aria-labelledby="embedded-planning-heading" class="console-tool">
+<h3 id="embedded-planning-heading">Planning</h3>
+<div class="console-tool-body">
+<!>
+<div class="console-subsection">
+<h4 class="console-subheading">Automatic planning<span class="sr-only">, </span>
+<span data-state="on" class="status-chip">On</span>
+</h4>
 <p>New eligible feature requests are planned automatically. Every implementation still needs your approval.</p>
-<form action="/api/embedded_action" method="post">
+<form action="/api/embedded_action" method="post" class="project-form">
 <input type="hidden" name="organization" value="alice">
 <input type="hidden" name="project" value="pocketbook">
 <input type="hidden" name="action" value="policy">
 <!>
 <input type="hidden" name="automatic" value="false">
-<label>Repository<select name="repository" required>
+<div class="console-form-row">
+<label class="field">
+<span>Repository</span>
+<select name="repository" required>
 <option value="alice/web">alice/web</option>
 <!>
 </select>
 </label>
-<label>Maximum plans per day<input type="number" name="daily_limit" min="1" max="100" value="10" required>
+<label class="field">
+<span>Maximum plans per day</span>
+<input type="number" name="daily_limit" min="1" max="100" value="10" required>
 </label>
-<button type="submit">Use manual selection</button>
+</div>
+<div class="console-form-actions">
+<button type="submit" class="button button-quiet">Turn off automatic planning</button>
+</div>
+<p class="form-note">Automatic planning waits for complete triage and skips bugs, held reports, and duplicates.</p>
 </form>
-<p>Automatic planning waits for complete triage and skips bugs, held reports, and duplicates. Existing requests are planned only when you select them.</p>
-<form action="/api/embedded_action" method="post">
+</div>
+<div class="console-subsection">
+<h4 class="console-subheading">Plan one request now</h4>
+<form action="/api/embedded_action" method="post" class="project-form">
 <input type="hidden" name="organization" value="alice">
 <input type="hidden" name="project" value="pocketbook">
 <input type="hidden" name="action" value="plan">
 <!>
-<label>Request<select name="id" required>
+<div class="console-form-row">
+<label class="field">
+<span>Request</span>
+<select name="id" required>
+<option value="" disabled selected>Choose a request…</option>
 <!>
 </select>
 </label>
-<label>Repository<select name="repository" required>
+<label class="field">
+<span>Repository</span>
+<select name="repository" required>
 <option value="alice/web">alice/web</option>
 <!>
 </select>
 </label>
-<button type="submit">Generate plan</button>
+</div>
+<div class="console-form-actions">
+<button class="button button-quiet" type="submit">Generate plan</button>
+</div>
 </form>
+</div>
+</div>
+</section>
 <!>
-<!>
+</div>
 </body>
 </html>
 <script nonce="[nonce]">__RESOLVED_RESOURCES={};__SERIALIZED_ERRORS=[];__PENDING_RESOURCES=[];__INCOMPLETE_CHUNKS=[];__RESOURCE_RESOLVERS=[];</script>

@@ -318,11 +318,11 @@ fn status_tag(label: &'static str, class: &'static str) -> impl IntoView {
 /// pressed choice.
 fn pill_class(pressed: bool, pressed_class: &str) -> String {
 	format!(
-		"inline-flex min-h-11 items-center rounded-full px-3.5 font-mono text-[0.8rem] transition-colors {}",
+		"inline-flex min-h-11 items-center justify-center rounded-full border px-3.5 font-mono text-[0.8rem] transition-colors {}",
 		if pressed {
-			pressed_class
+			format!("border-transparent {pressed_class}")
 		} else {
-			"text-hero-muted hover:bg-[color-mix(in_srgb,var(--mc-hero-fg)_10%,transparent)] hover:text-mist"
+			"border-[color-mix(in_srgb,var(--mc-hero-fg)_15%,transparent)] text-hero-muted hover:bg-[color-mix(in_srgb,var(--mc-hero-fg)_10%,transparent)] hover:text-mist".to_owned()
 		}
 	)
 }
@@ -408,7 +408,7 @@ fn HomeHero(workspace_href: Memo<String>) -> impl IntoView {
 						"Change one package. See every release it touches."
 					</h1>
 					<p class="mt-6 max-w-[42ch] text-[1.2rem] text-hero-muted max-[760px]:mt-4 max-[760px]:text-[1.05rem]">
-						"monochange turns a changeset into a release plan across Cargo, npm, Dart, Python, Go, and Deno — dependents, versions, and changelogs — before anything ships."
+						"monochange turns a changeset into a release plan across Cargo, npm, Dart, Python, and Go\u{a0}— dependents, versions, and changelogs\u{a0}— before anything ships."
 					</p>
 					<div class="mt-8 flex flex-wrap items-center gap-3 max-[760px]:mt-6 max-[480px]:flex-col max-[480px]:items-stretch">
 						<a href="/install" class=format!("{BTN} {BTN_LIGHT}")>
@@ -423,7 +423,7 @@ fn HomeHero(workspace_href: Memo<String>) -> impl IntoView {
 							"Open your projects"
 						</a>
 					</div>
-					<a href="/pricing" class="mt-5 inline-block text-[0.9rem] text-hero-muted underline">
+					<a href="/pricing" class="mt-2 inline-block py-3 text-[0.9rem] text-hero-muted underline">
 						"Free and open source."
 					</a>
 				</div>
@@ -453,7 +453,7 @@ fn PlanConsole() -> impl IntoView {
 				"\n---\n\n# "
 				{move || changeset_note(selected.get())}
 			</pre>
-			<div class="mt-3 flex flex-wrap gap-x-6 gap-y-2">
+			<div class="mt-3 grid gap-3 min-[481px]:flex min-[481px]:flex-wrap min-[481px]:gap-x-6 min-[481px]:gap-y-2">
 				<div class="flex flex-wrap items-center gap-1.5" role="group" aria-label="Changed package">
 					{CHOICES
 						.iter()
@@ -592,7 +592,7 @@ fn WorkflowSection() -> impl IntoView {
 		(
 			"Describe the change",
 			"Record which package changed, how much, and why.",
-			"monochange create --package acme-core \\\n  --bump minor",
+			"monochange create \\\n  --package acme-core \\\n  --bump minor",
 		),
 		(
 			"Preview the plan",
@@ -614,7 +614,7 @@ fn WorkflowSection() -> impl IntoView {
 					"Changesets live beside the code they describe. Nothing is written until you prepare, and nothing ships until you publish."
 				</p>
 			</div>
-			<ol class="mt-12 grid list-none grid-cols-3 gap-10 border-t border-rule max-[1050px]:gap-6 max-[760px]:grid-cols-1 max-[760px]:gap-8">
+			<ol class="mt-12 grid list-none grid-cols-3 gap-10 border-t border-rule max-[1050px]:gap-6 max-[1023px]:grid-cols-1 max-[760px]:gap-8">
 				{STEPS
 					.iter()
 					.enumerate()
@@ -625,9 +625,9 @@ fn WorkflowSection() -> impl IntoView {
 									{format!("{:02}", index + 1)}
 								</span>
 								<h3 class="mt-3 text-[1.35rem] font-bold">{*title}</h3>
-								<p class="mt-2 max-w-[34ch] min-[761px]:mb-4 text-[0.98rem] text-mute max-[760px]:max-w-none">{*copy}</p>
-								<div class=format!("{CHIP} flex items-center min-[761px]:mt-auto min-[761px]:min-h-[4.4rem]")>
-									<code class="block whitespace-pre-wrap break-words font-mono text-[0.85rem] leading-relaxed">{*command}</code>
+								<p class="mt-2 max-w-[34ch] text-[0.98rem] text-pretty text-mute max-[1023px]:max-w-none min-[1024px]:mb-4">{*copy}</p>
+								<div class=format!("{CHIP} flex items-center mt-4 min-[1024px]:mt-auto min-[1024px]:min-h-[6.1rem]")>
+									<code class="block overflow-x-auto whitespace-pre font-mono text-[0.85rem] leading-relaxed">{*command}</code>
 								</div>
 							</li>
 						}
@@ -635,7 +635,7 @@ fn WorkflowSection() -> impl IntoView {
 					.collect_view()}
 			</ol>
 			<a href=FIRST_PLAN_URL class=format!("mt-10 {TEXT_LINK}")>
-				"Follow your first release plan"
+				"Plan your first release"
 				<ArrowIcon />
 			</a>
 		</section>
@@ -645,13 +645,12 @@ fn WorkflowSection() -> impl IntoView {
 /// The ecosystems a workspace can span, kept as a ruled row rather than cards.
 #[component]
 fn EcosystemSection() -> impl IntoView {
-	const ECOSYSTEMS: [(&str, &str, &str); 6] = [
+	const ECOSYSTEMS: [(&str, &str, &str); 5] = [
 		("rust", "Cargo", "Rust crates"),
 		("npm", "npm", "JS & TS packages"),
 		("dart", "Dart", "Dart & Flutter"),
 		("python", "Python", "Python packages"),
 		("go", "Go", "Go modules"),
-		("deno", "Deno", "Deno & JSR"),
 	];
 
 	view! {
@@ -660,15 +659,15 @@ fn EcosystemSection() -> impl IntoView {
 				<h2 class=DISPLAY>"Your tools stay. The plan is shared."</h2>
 			</div>
 			<ul
-				class="mt-12 grid grid-cols-6 max-[1050px]:grid-cols-3 max-[760px]:grid-cols-2"
+				class="mt-12 grid grid-cols-5 max-[760px]:grid-cols-2"
 				aria-label="Supported package ecosystems"
 			>
 				{ECOSYSTEMS
 					.iter()
 					.map(|(brand, name, caption)| {
 						view! {
-							<li class="border-l border-rule px-5 py-2 max-[760px]:px-4">
-								<span class="inline-flex text-[1.7rem] text-brand-600 dark:text-brand-400">
+							<li class="border-l border-rule px-5 py-2 max-[1050px]:px-3 max-[760px]:px-4 max-[760px]:last:col-span-2">
+								<span class="flex h-[1.7rem] items-center text-[1.7rem] text-brand-600 dark:text-brand-400">
 									<BrandIcon name=*brand />
 								</span>
 								<strong class="mt-3 block text-[1.05rem] font-bold">{*name}</strong>
@@ -678,6 +677,10 @@ fn EcosystemSection() -> impl IntoView {
 					})
 					.collect_view()}
 			</ul>
+			<p class="ecosystem-more mt-8 text-[0.95rem] text-mute text-pretty">
+				"Also Swift, CocoaPods, Gradle, and GitHub Actions. "
+				<a class="font-semibold text-brand-600 underline underline-offset-4 dark:text-brand-400" href="/book/guide/ecosystems">"See every ecosystem"<span aria-hidden="true">" →"</span></a>
+			</p>
 		</section>
 	}
 }
@@ -747,7 +750,7 @@ fn ClosingSection() -> impl IntoView {
 		<section class=format!("{SITE} py-24 text-center max-[760px]:py-16")>
 			<img src="/branding/mark.svg" width="64" height="64" alt="" class="mx-auto size-16" />
 			<h2 class=format!("mt-8 {DISPLAY}")>"Hey, this is free."</h2>
-			<p class="mx-auto mt-5 max-w-[46ch] text-[1.1rem] text-mute">
+			<p class="mx-auto mt-5 max-w-[46ch] text-[1.1rem] text-balance text-mute">
 				"No tiers, no seats. Install the CLI and plan your next release."
 			</p>
 			<div class="mt-8 flex flex-wrap items-center justify-center gap-4">

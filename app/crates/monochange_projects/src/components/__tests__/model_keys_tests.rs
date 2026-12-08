@@ -164,7 +164,7 @@ fn model_key_form_fields_render_four_presets_password_input_and_placeholder() {
 	assert!(!html.contains("claude"), "{html}");
 	assert!(html.contains("type=\"password\""), "{html}");
 	assert!(
-		html.contains("placeholder=\"deepseek/deepseek-v4.1-flash\""),
+		html.contains("placeholder=\"e.g. deepseek/deepseek-v4.1-flash\""),
 		"{html}"
 	);
 	// Base URL input is hidden when provider defaults to OpenRouter.
@@ -311,7 +311,7 @@ fn repository_model_link_control_renders_org_states_unknown_explanation_and_user
 		"{linked_select}"
 	);
 	assert!(
-		linked_select.contains("CI OpenRouter (OpenRouter · ••••9f8e)"),
+		linked_select.contains("CI OpenRouter (ends 9f8e)"),
 		"{linked_select}"
 	);
 
@@ -330,7 +330,16 @@ fn repository_model_link_control_renders_org_states_unknown_explanation_and_user
 			/>
 		}
 	});
-	assert!(no_keys.contains("href=\"/account#ai-models\""), "{no_keys}");
+	// Without keys the row adds one in place and links it on save.
+	assert!(
+		no_keys.contains("action=\"/api/create_and_link_user_model_key\""),
+		"{no_keys}"
+	);
+	assert!(no_keys.contains("New key for alice/app"), "{no_keys}");
+	assert!(
+		no_keys.contains("<span class=\"sr-only\"> for alice/app</span>"),
+		"{no_keys}"
+	);
 }
 
 #[test]
@@ -488,7 +497,7 @@ fn key_and_link_lists_have_empty_filled_and_failed_states() {
 			view! { <UserModelKeyLinkList links=Signal::stored(Some(result())) unlink=ServerAction::new() /> }
 		})
 	};
-	assert!(links(|| Ok(Vec::new())).contains("No repositories use your keys."));
+	assert!(links(|| Ok(Vec::new())).contains("No repositories use your keys yet."));
 	assert!(links(|| Ok(vec![sample_link()])).contains("alice/app"));
 	let failed = links(failure);
 	assert!(failed.contains("couldn't be loaded"), "{failed}");
@@ -566,9 +575,11 @@ fn a_failed_save_comes_back_with_its_form_open() {
 #[tokio::test]
 async fn sections_explain_the_keys_and_keep_the_secret_input_empty() {
 	let account = crate::tests::render_at("/account", || view! { <UserModelKeysSection /> }).await;
-	assert!(account.contains("AI models for CI"), "{account}");
+	assert!(account.contains("AI model keys"), "{account}");
+	assert!(account.contains("decide which CI jobs to run"), "{account}");
 	assert!(account.contains("never shows it again"), "{account}");
-	assert!(account.contains("Add a key"), "{account}");
+	assert!(account.contains("Add AI model key"), "{account}");
+	assert!(account.contains("href=\"/dashboard\""), "{account}");
 	assert!(account.contains("Linked repositories"), "{account}");
 
 	let organization = crate::tests::render_at("/projects/acme", || {

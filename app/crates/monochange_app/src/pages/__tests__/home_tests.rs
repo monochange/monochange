@@ -254,7 +254,7 @@ async fn status_tag_names_the_status_in_its_style() {
 	.await;
 
 	assert!(html.contains(">minor</span>"), "{html}");
-	assert!(html.contains("uppercase"), "{html}");
+	assert!(html.contains("font-mono"), "{html}");
 	assert!(html.contains("border border-signal text-signal"), "{html}");
 }
 
@@ -265,13 +265,13 @@ async fn the_console_keeps_every_status_within_a_narrow_table() {
 	// acme-core is the changed package and acme-cli its only dependent: each
 	// shows its status under the package name on narrow screens, and in the
 	// status column otherwise.
-	assert_eq!(html.matches("mt-1.5 hidden max-[760px]:block").count(), 2);
+	assert_eq!(html.matches("mt-1.5 hidden max-[1099px]:block").count(), 2);
 	assert_eq!(
-		html.matches("py-2 pr-3 text-right max-[760px]:hidden")
+		html.matches("py-2 pr-3 text-right max-[1099px]:hidden")
 			.count(),
 		6
 	);
 	assert!(html.contains(">minor</span>"), "{html}");
 	assert!(html.contains(">dependency</span>"), "{html}");
-	assert!(html.contains("max-[760px]:min-w-0"), "{html}");
+	assert!(html.contains("max-[1099px]:min-w-0"), "{html}");
 }

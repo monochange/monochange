@@ -73,7 +73,7 @@
     --mc-radius-panel: 16px;
     --mc-gap-action: 1rem;
     --mc-site-max: 1280px;
-    /* Legacy aliases mapped to Release floor tokens during migration. */
+    /* Legacy aliases mapped to the --mc-* tokens. */
     --page: var(--mc-page);
     --surface: var(--mc-surface);
     --ink: var(--mc-ink);
@@ -210,7 +210,7 @@
 .repository-empty p { margin-block: .75rem 1.5rem; max-width: 55ch; }
 .repository-list { margin-top: 1.5rem; }
 .repository-list li { display: flex; gap: 1rem; justify-content: space-between; padding-block: 1rem; border-top: 1px solid var(--rule); overflow-wrap: anywhere; }
-.repository-list p { font-size: .9rem; }
+.repository-list p:not(.field-hint, .form-note) { font-size: .9rem; }
 /* Installations waiting for an owner to approve new app permissions. */
 .permission-update { margin-bottom: 2rem; padding: 1.25rem 1.5rem; border: 1.5px solid var(--accent); border-radius: 16px; background: var(--surface); }
 .permission-update h2 { font-size: 1.35rem; }
@@ -297,13 +297,13 @@ details[open] > .organization-summary .chevron { transform: rotate(180deg); }
 .model-keys > h3 { margin-top: 2rem; font-size: 1.2rem; font-weight: 700; scroll-margin-top: 7rem; }
 .model-keys .project-empty a { color: var(--accent); text-decoration: underline; }
 .model-keys .project-form-panel { margin-top: 1.25rem; }
-.model-keys .project-form .field-hint { font-family: inherit; }
-.model-keys .project-form :is(input, select):focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+:is(.model-keys, .repo-model-add) .project-form .field-hint { font-family: inherit; }
+:is(.model-keys, .repo-model-add) .project-form :is(input, select):focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
 .model-keys .form-error, .repo-model-link .form-error { color: #900d2a; }
 .model-keys .form-error { max-width: 40rem; margin-top: .75rem; }
 .model-key-provider { position: relative; }
 .model-key-provider svg { position: absolute; right: .85rem; bottom: .9rem; color: var(--muted); pointer-events: none; }
-.model-keys .model-key-provider select { appearance: none; padding-right: 2.6rem; background: var(--page); cursor: pointer; }
+:is(.model-keys, .repo-model-add) .model-key-provider select { appearance: none; padding-right: 2.6rem; background: var(--page); cursor: pointer; }
 .model-keys .model-key-list { margin-top: 1rem; border-bottom: 1px solid var(--rule); }
 .model-key-list li { flex-wrap: wrap; justify-content: flex-start; gap: 0 .5rem; padding-block: .75rem; }
 .model-key-list li > div:first-child { flex: 1 1 18rem; min-width: 0; padding-right: .5rem; }
@@ -327,7 +327,7 @@ details[open] > .organization-summary .chevron { transform: rotate(180deg); }
 /* Dashboard rows: the key control sits before the visibility chip on wide
    screens and takes its own line under the repository on narrow ones. */
 .repository-page > li > div:first-child { flex: 1 1 0; min-width: 0; }
-.repository-page > li > .chip { order: 1; flex: none; min-width: 4.25rem; justify-content: center; }
+.repository-page > li > .chip { order: 0; flex: none; min-width: 4.25rem; justify-content: center; }
 .repo-model-link { flex: none; }
 .repo-model-link-form { display: flex; align-items: center; gap: .5rem; }
 .repo-model-link label { position: relative; display: flex; align-items: center; }
@@ -415,7 +415,7 @@ button.button:disabled, .button[aria-disabled="true"] { opacity: .55; cursor: pr
 .console-card > summary::-webkit-details-marker { display: none; }
 .console-id { color: var(--muted); font-family: var(--font-mono); font-size: .8rem; }
 .console-title { overflow: hidden; font-weight: 700; text-overflow: ellipsis; white-space: nowrap; }
-.stage-badge { display: inline-block; padding: .1rem .6rem; border-radius: 99px; background: var(--page); color: var(--muted); font-size: .8rem; font-weight: 700; white-space: nowrap; }
+.stage-badge { display: inline-block; padding: .1rem .6rem; border-radius: var(--mc-radius-pill); background: var(--page); color: var(--muted); font-size: .8rem; font-weight: 700; white-space: nowrap; }
 .stage-badge::first-letter { text-transform: uppercase; }
 .stage-badge[data-stage="quarantined"] { background: #ffe3e6; color: #900d2a; }
 .stage-badge[data-stage="declined"], .stage-badge[data-stage="closed"] { background: var(--page); color: var(--muted); box-shadow: inset 0 0 0 1px var(--rule); }
@@ -479,9 +479,9 @@ button.button:disabled, .button[aria-disabled="true"] { opacity: .55; cursor: pr
 .console-form-actions { display: flex; flex-wrap: wrap; gap: .75rem; }
 .field select { appearance: auto; }
 .project-id { display: inline-flex; align-items: center; gap: .5rem; padding: .25rem .65rem; border: 1px solid var(--rule); border-radius: var(--mc-radius-strategy); background: var(--page); font-family: var(--font-mono); font-size: .9rem; }
-.status-chip { display: inline-flex; align-items: center; padding: .05rem .55rem; border-radius: 99px; background: var(--mc-accent-soft); color: var(--mc-accent-deep); font-family: var(--font-sans); font-size: .8rem; font-weight: 700; letter-spacing: 0; vertical-align: .3em; }
+.status-chip { display: inline-flex; align-items: center; padding: .05rem .55rem; border-radius: var(--mc-radius-pill); background: var(--mc-accent-soft); color: var(--mc-accent-deep); font-family: var(--font-sans); font-size: .8rem; font-weight: 700; letter-spacing: 0; vertical-align: .3em; }
 :root.dark .status-chip { color: var(--mc-accent); }
-.console-shared-compute .availability-note { margin-top: 1rem; max-width: 46rem; }
+.console-shared-compute .availability-note { margin-top: 1rem; max-width: 44rem; }
 .console-shared-compute .availability-note > p:first-child { color: var(--muted); font-weight: 400; }
 .console-shared-compute h2 small { margin-left: .5rem; }
 .console-shared-compute > p, .console-shared-compute .console-block > p { margin-top: .5rem; max-width: 65ch; color: var(--muted); }
@@ -492,10 +492,10 @@ button.button:disabled, .button[aria-disabled="true"] { opacity: .55; cursor: pr
 .portal-hero { position: relative; overflow: hidden; padding-block: 3rem 2.5rem; background: radial-gradient(70rem 30rem at 92% -20%, var(--mc-glow) 0%, transparent 60%), radial-gradient(50rem 26rem at -10% 130%, color-mix(in srgb, var(--mc-accent-deep) 70%, transparent) 0%, transparent 62%), var(--mc-hero); color: var(--mc-hero-fg); }
 .portal-hero::after { content: ""; position: absolute; inset: auto 0 0; height: 1px; background: linear-gradient(90deg, transparent, color-mix(in srgb, #9f93ff 50%, transparent), transparent); }
 .portal-hero-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 1rem; margin-bottom: 1.75rem; }
-.portal-eyebrow { display: inline-flex; align-items: center; min-height: 32px; padding: .2rem .8rem; border: 1px solid color-mix(in srgb, #9f93ff 40%, transparent); border-radius: 99px; background: #ffffff0f; color: var(--mc-hero-muted); font-size: .85rem; font-weight: 700; }
+.portal-eyebrow { display: inline-flex; align-items: center; min-height: 32px; padding: .2rem .8rem; border: 1px solid color-mix(in srgb, #9f93ff 40%, transparent); border-radius: var(--mc-radius-pill); background: #ffffff0f; color: var(--mc-hero-muted); font-size: .85rem; font-weight: 700; }
 .portal-hero h1 { font-size: clamp(2.8rem, 6vw, 4.75rem); }
 .portal-lede { max-width: 55ch; margin-top: 1rem; color: var(--mc-hero-muted); font-size: 1.2rem; }
-.portal-viewer { display: inline-flex; align-items: center; gap: .75rem; padding: .45rem 1.1rem .45rem .45rem; border: 1px solid color-mix(in srgb, #9f93ff 40%, transparent); border-radius: 99px; background: #ffffff14; }
+.portal-viewer { display: inline-flex; align-items: center; gap: .75rem; padding: .45rem 1.1rem .45rem .45rem; border: 1px solid color-mix(in srgb, #9f93ff 40%, transparent); border-radius: var(--mc-radius-pill); background: #ffffff14; }
 .portal-viewer img { width: 32px; height: 32px; border-radius: 50%; }
 .portal-viewer span { display: grid; gap: .15rem; line-height: 1.2; }
 .portal-viewer small { color: var(--mc-hero-muted); font-size: .8rem; }
@@ -508,7 +508,7 @@ button.button:disabled, .button[aria-disabled="true"] { opacity: .55; cursor: pr
 .portal-stats dt { color: var(--mc-hero-muted); font-size: .85rem; font-weight: 700; }
 .portal-stats dd { font-family: "Bricolage Grotesque", sans-serif; font-size: 2rem; font-weight: 800; line-height: 1.1; font-variant-numeric: tabular-nums; }
 .portal-jump { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: 1.75rem; }
-.portal-jump a { display: inline-flex; align-items: center; min-height: 44px; padding: .5rem 1rem; border: 1px solid color-mix(in srgb, #9f93ff 55%, transparent); border-radius: 99px; color: var(--mc-hero-fg); font-weight: 700; text-decoration: none; transition: background-color .18s ease; }
+.portal-jump a { display: inline-flex; align-items: center; min-height: 44px; padding: .5rem 1rem; border: 1px solid color-mix(in srgb, #9f93ff 55%, transparent); border-radius: var(--mc-radius-pill); color: var(--mc-hero-fg); font-weight: 700; text-decoration: none; transition: background-color .18s ease; }
 .portal-jump a:hover { background: #ffffff1f; }
 .portal-hero :focus-visible { outline-color: #d8d3fe; }
 .portal-layout { display: grid; gap: 1.5rem; padding-block: 2.5rem 6rem; }
@@ -527,7 +527,7 @@ button.button:disabled, .button[aria-disabled="true"] { opacity: .55; cursor: pr
 .portal-gate-icons { flex-wrap: wrap; }
 .portal-gate-icons span { display: inline-flex; align-items: center; gap: .5rem; min-height: 44px; padding: .4rem .85rem .4rem .6rem; border-radius: var(--mc-radius-control); background: var(--surface); color: var(--accent); box-shadow: 0 0 0 1px var(--rule); }
 .portal-gate-icons b { color: var(--ink); font-size: .95rem; }
-.portal-jump-badge { display: inline-grid; place-items: center; min-width: 1.4rem; height: 1.4rem; margin-left: .5rem; padding-inline: .35rem; border-radius: 99px; background: #ffc641; color: #190c42; font-size: .8rem; font-weight: 800; }
+.portal-jump-badge { display: inline-grid; place-items: center; min-width: 1.4rem; height: 1.4rem; margin-left: .5rem; padding-inline: .35rem; border-radius: var(--mc-radius-pill); background: #ffc641; color: #190c42; font-size: .8rem; font-weight: 800; }
 .kind-icon { width: 1.25rem; height: 1.25rem; flex: none; }
 .portal-form { display: grid; gap: 1.1rem; }
 .portal-kind { display: grid; grid-template-columns: 1fr 1fr; gap: .6rem; border: 0; padding: 0; margin: 0; }
@@ -553,10 +553,9 @@ button.button:disabled, .button[aria-disabled="true"] { opacity: .55; cursor: pr
 .portal-yours .portal-group { margin-top: 1.5rem; }
 .portal-yours .portal-group > h3 { color: var(--muted); font-size: .9rem; }
 .portal-dot { width: .6rem; height: .6rem; border-radius: 50%; background: var(--dot, var(--accent)); box-shadow: 0 0 0 4px color-mix(in srgb, var(--dot, var(--accent)) 22%, transparent); }
-.portal-count { padding: 0 .5rem; border-radius: 99px; background: var(--page); color: var(--muted); font-size: .8rem; font-variant-numeric: tabular-nums; }
+.portal-count { padding: 0 .5rem; border-radius: var(--mc-radius-pill); background: var(--page); color: var(--muted); font-size: .8rem; font-variant-numeric: tabular-nums; }
 [data-status="in-progress"] { --dot: var(--mc-accent); }
 [data-status="planned"] { --dot: var(--mc-accent-deep); }
-[data-status="under-review"] { --dot: #d08506; }
 [data-status="shipped"] { --dot: #049e74; }
 [data-status="declined"] { --dot: #8885a0; }
 .portal-list { display: grid; gap: .75rem; }
@@ -567,10 +566,10 @@ button.button:disabled, .button[aria-disabled="true"] { opacity: .55; cursor: pr
 .portal-card-tags { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; margin-bottom: .35rem; }
 .portal-kind-tag { display: inline-flex; align-items: center; gap: .3rem; color: var(--muted); font-size: .8rem; font-weight: 700; }
 .portal-kind-tag .kind-icon { width: 1rem; height: 1rem; }
-.portal-ship { display: inline-flex; align-items: center; padding: .05rem .55rem; border-radius: 99px; background: var(--page); color: var(--accent); font-size: .8rem; font-weight: 700; white-space: nowrap; }
+.portal-ship { display: inline-flex; align-items: center; padding: .05rem .55rem; border-radius: var(--mc-radius-pill); background: var(--page); color: var(--accent); font-size: .8rem; font-weight: 700; white-space: nowrap; }
 .portal-card-status { margin-top: .2rem; color: var(--muted); font-size: .92rem; }
 .portal-links { display: flex; flex-wrap: wrap; gap: .4rem; margin-top: .6rem; }
-.portal-links a { display: inline-flex; align-items: center; min-height: 32px; padding: .15rem .65rem; border: 1px solid var(--rule); border-radius: 99px; color: var(--accent); font-size: .82rem; font-weight: 700; text-decoration: none; }
+.portal-links a { display: inline-flex; align-items: center; min-height: 32px; padding: .15rem .65rem; border: 1px solid var(--rule); border-radius: var(--mc-radius-pill); color: var(--accent); font-size: .82rem; font-weight: 700; text-decoration: none; }
 .portal-links a:hover { border-color: var(--accent); }
 .portal-vote-button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .1rem; width: 3.5rem; min-height: 4rem; border: 1.5px solid var(--rule); border-radius: var(--mc-radius-control); background: var(--page); color: var(--accent); font-weight: 800; font-variant-numeric: tabular-nums; text-decoration: none; transition: border-color .18s ease, background-color .18s ease, color .18s ease, transform .18s ease, box-shadow .18s ease; }
 .portal-vote-button svg { width: 1.15rem; height: 1.15rem; }
@@ -605,17 +604,17 @@ button.button:disabled, .button[aria-disabled="true"] { opacity: .55; cursor: pr
 .portal-own { padding: 1.1rem; border: 1px solid var(--rule); border-radius: 16px; background: var(--surface); scroll-margin-top: 7rem; }
 .portal-own.awaiting { border-color: var(--accent); box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 14%, transparent); }
 .portal-own-head { display: flex; align-items: center; justify-content: space-between; gap: .5rem; margin-bottom: .2rem; }
-.portal-needs-you { padding: .05rem .55rem; border-radius: 99px; background: var(--mc-accent-deep); color: #fff; font-size: .8rem; font-weight: 700; }
+.portal-needs-you { padding: .05rem .55rem; border-radius: var(--mc-radius-pill); background: var(--mc-accent-deep); color: #fff; font-size: .8rem; font-weight: 700; }
 .portal-id { color: var(--muted); font-family: var(--font-mono); font-size: .8rem; }
 .portal-status { color: var(--muted); font-size: .92rem; }
 .portal-tracker { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: .3rem; margin-top: .9rem; }
 .portal-tracker li { display: grid; gap: .35rem; color: var(--muted); font-size: .8rem; font-weight: 700; }
-.portal-tracker li::before { content: ""; height: 4px; border-radius: 99px; background: var(--rule); }
+.portal-tracker li::before { content: ""; height: 4px; border-radius: var(--mc-radius-pill); background: var(--rule); }
 .portal-tracker li[data-state="done"]::before { background: var(--mc-accent-deep); }
 .portal-tracker li[data-state="current"] { color: var(--ink); }
 .portal-tracker li[data-state="current"]::before { background: linear-gradient(90deg, var(--mc-accent-deep), var(--mc-accent)); box-shadow: 0 0 0 3px color-mix(in srgb, var(--mc-accent) 25%, transparent); }
 .portal-tracker span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.portal-closed { display: inline-flex; margin-top: .75rem; padding: .1rem .6rem; border-radius: 99px; background: var(--page); color: var(--muted); font-size: .8rem; font-weight: 700; }
+.portal-closed { display: inline-flex; margin-top: .75rem; padding: .1rem .6rem; border-radius: var(--mc-radius-pill); background: var(--page); color: var(--muted); font-size: .8rem; font-weight: 700; }
 .portal-question { margin-top: .9rem; padding: .8rem 1rem; border-radius: 12px; background: var(--page); }
 .portal-question p { white-space: pre-wrap; }
 .portal-updates li { display: grid; grid-template-columns: auto 1fr; gap: .1rem .75rem; padding-block: .7rem; border-top: 1px solid var(--rule); }
@@ -663,7 +662,7 @@ button.button:disabled, .button[aria-disabled="true"] { opacity: .55; cursor: pr
 .editor textarea:focus { outline: none; }
 .editor-preview { min-height: 11rem; padding: 1rem 1.25rem; }
 :root.dark .chip { color: var(--mc-accent); }
-.chip { display: inline-flex; align-items: center; padding: .1rem .55rem; border-radius: 99px; background: var(--mc-accent-soft); color: var(--mc-accent-deep); font-size: .8rem; font-weight: 700; white-space: nowrap; }
+.chip { display: inline-flex; align-items: center; padding: .1rem .55rem; border-radius: var(--mc-radius-pill); background: var(--mc-accent-soft); color: var(--mc-accent-deep); font-size: .8rem; font-weight: 700; white-space: nowrap; }
 .redaction { display: inline-block; min-width: 5.5em; height: 1.05em; margin-inline: .1em; border-radius: 3px; background: repeating-linear-gradient(-45deg, var(--mc-ink) 0 6px, var(--mc-surface) 6px 12px); color: transparent; vertical-align: -.15em; user-select: none; }
 ::-webkit-scrollbar { width: 10px; height: 10px; }
 ::-webkit-scrollbar-track { background: var(--page); }
@@ -697,7 +696,7 @@ button.button:disabled, .button[aria-disabled="true"] { opacity: .55; cursor: pr
 .release-heading h2 { font-size: 2.5rem; }
 .release-heading .text-link { margin-left: auto; }
 .release-section { margin-top: 2rem; }
-.release-section h3 { display: inline-flex; align-items: center; padding: .1rem .65rem; border-radius: 99px; background: var(--mc-accent-soft); color: var(--mc-accent-deep); font-size: .85rem; font-weight: 700; margin-bottom: .5rem; }
+.release-section h3 { display: inline-flex; align-items: center; padding: .1rem .65rem; border-radius: var(--mc-radius-pill); background: var(--mc-accent-soft); color: var(--mc-accent-deep); font-size: .85rem; font-weight: 700; margin-bottom: .5rem; }
 :root.dark .release-section h3 { color: var(--mc-accent); }
 .release-section ul { list-style: none; padding: 0; }
 .release-section > ul > li { margin-block: 1.25rem; padding-top: 1.25rem; border-top: 1px solid var(--rule); }
@@ -732,7 +731,7 @@ button.button:disabled, .button[aria-disabled="true"] { opacity: .55; cursor: pr
 .book-sidebar { position: sticky; top: var(--book-top); height: calc(100dvh - var(--book-top)); overflow-y: auto; display: flex; flex-direction: column; padding: 0 1.25rem 1.5rem 0; border-right: 1px solid var(--mc-rule); scrollbar-width: thin; scrollbar-color: transparent transparent; }
 .book-sidebar:hover, .book-sidebar:focus-within { scrollbar-color: var(--mc-rule) transparent; }
 .book-sidebar::-webkit-scrollbar { width: 6px; }
-.book-sidebar::-webkit-scrollbar-thumb { background: transparent; border-radius: 999px; }
+.book-sidebar::-webkit-scrollbar-thumb { background: transparent; border-radius: var(--mc-radius-pill); }
 .book-sidebar:hover::-webkit-scrollbar-thumb { background: var(--mc-rule); }
 /* Sticky offsets are measured inside the scroller's padding, so the sidebar has no top padding and this bar carries it. */
 .book-sidebar-top { position: sticky; top: 0; z-index: 1; padding: 1.5rem 0 1rem; background: linear-gradient(var(--mc-page) 85%, transparent); }
@@ -1016,7 +1015,7 @@ footer nav a, footer .footer-link { display: inline-flex; align-items: center; m
   .release-example .release-index { display: none; }
   .release-index-inline { display: block; margin-top: 1.5rem; padding-top: 0; border-top: 0; }
   .release-index-inline ul { display: flex; gap: .5rem; overflow-x: auto; padding-bottom: .25rem; }
-  .release-index-inline a { min-height: 44px; padding-inline: .85rem; border: 1px solid var(--rule); border-radius: 99px; background: var(--surface); white-space: nowrap; }
+  .release-index-inline a { min-height: 44px; padding-inline: .85rem; border: 1px solid var(--rule); border-radius: var(--mc-radius-pill); background: var(--surface); white-space: nowrap; }
 }
 
 /* ---- Round 4 refinements ---- */
@@ -1109,7 +1108,7 @@ main { min-height: calc(100svh - 18rem); }
 }
 
 /* Portal: the reporter's alert is saffron everywhere it appears. */
-.portal-needs-you, :root.dark .portal-needs-you { padding: .05rem .55rem; border-radius: 99px; background: #feefc7; color: #8d5403; }
+.portal-needs-you, :root.dark .portal-needs-you { padding: .05rem .55rem; border-radius: var(--mc-radius-pill); background: #feefc7; color: #8d5403; }
 :root.dark .portal-needs-you { background: #462d0b; color: #fbe08a; }
 /* Portal layout: share then roadmap on the left, the visitor's own items on the right, in reading order. */
 @media (min-width: 900px) {
@@ -1183,7 +1182,7 @@ main { min-height: calc(100svh - 18rem); }
 .portal-card-body { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 1rem; }
 .portal-card-body > :is(.portal-card-tags, h4, .portal-links) { flex-basis: 100%; }
 /* Without a status line, the title shares its row with the discussion link. */
-.portal-card-body.no-status > h4 { flex: 1 1 18rem; }
+.portal-card-body.no-status > h4 { flex: 1 1 100%; }
 .portal-card-body > .portal-card-status { flex: 1 1 auto; }
 .portal-card-body > .portal-thread { flex: 0 0 auto; margin-left: auto; }
 .portal-card-body > .portal-thread[open] { flex-basis: 100%; margin-left: 0; }
@@ -1192,9 +1191,9 @@ main { min-height: calc(100svh - 18rem); }
 .portal-gate-quiet { color: var(--muted); }
 @media (min-width: 900px) { .portal-yours { position: sticky; top: 6rem; } }
 .portal-hero-banner a { display: inline-flex; align-items: center; min-height: 44px; }
-.portal-viewer-initial { background: #ebe8ff; color: #241a63; text-transform: uppercase; font-size: .95rem; }
+.portal-viewer-initial { background: #ebe8ff; text-transform: uppercase; font-size: .95rem; }
 /* Phones: portal sections breathe between their rules. */
-@media (max-width: 899px) {
+@media (max-width: 760px) {
   .portal-layout > .portal-panel + .portal-panel { margin-top: 1.5rem; padding-top: 2rem; }
   .portal-layout > .portal-panel:first-child { border-top: 0; }
 }
@@ -1237,3 +1236,404 @@ kbd { white-space: nowrap; }
 /* Phone tracker labels stay at the 0.8rem floor. */
 @media (max-width: 640px) { .portal-tracker span { font-size: .8rem; } }
 .portal-tracker li[data-state="done"] span:first-child::before { content: "✓ " / ""; }
+/* Round 6: council refinements. */
+:root { --mc-radius-pill: 999px; }
+.portal-viewer-initial { color: #302486; }
+/* Changelog: "Back to versions" only where the version index is not beside the release. */
+.release-top { display: none; margin-top: 1.5rem; align-items: center; gap: .4rem; min-height: 44px; color: var(--accent); font-weight: 700; font-size: .92rem; text-decoration: underline; text-underline-offset: .2em; }
+@media (max-width: 1023px) { .release-top { display: inline-flex; } }
+.release-intro p { color: var(--muted); }
+/* Portal phones: a question for the visitor puts their items first. */
+/* Portal hero on phones: a compact identity chip and a single stats row. */
+@media (max-width: 480px) {
+  .portal-viewer { padding: .3rem .85rem .3rem .3rem; gap: .55rem; }
+  .portal-viewer img, .portal-viewer-initial { width: 28px; height: 28px; }
+  .portal-viewer small { display: none; }
+  .portal-stats { grid-template-columns: repeat(4, minmax(0, 1fr)); margin-top: 1.5rem; }
+  .portal-stats div { padding: .6rem .5rem; text-align: center; }
+  .portal-stats div:nth-child(3) { border-left: 1px solid color-mix(in srgb, #9f93ff 25%, transparent); }
+  .portal-stats div:nth-child(n + 3) { border-top: 0; }
+  .portal-stats dt { font-size: .8rem; }
+  .portal-stats dd { font-size: 1.35rem; }
+  .portal-gate-icons { grid-template-columns: 1fr; }
+}
+.portal-gate-quiet { margin: 0; padding: 0; }
+.portal-tracker li { gap: .5rem; }
+/* Repository rows: h4 rows read like h3 rows, and the link fills its row. */
+.repository-list h4 { min-width: 0; font-size: 1.05rem; font-weight: 700; }
+.repository-list h3:has(> .repository-link) { flex: 1; }
+.repository-link { display: inline-flex; align-items: center; gap: .4rem; min-height: 44px; color: var(--ink); text-decoration: none; }
+.repository-link:hover { color: var(--accent); text-decoration: underline; text-underline-offset: .2em; }
+.repository-link-icon { flex: none; color: var(--muted); }
+/* Console notes and planning hints stay quiet on phones. */
+@media (max-width: 640px) {
+  .console-shared-compute .availability-note, .console-intro .form-note { font-size: .875rem; padding: 1rem; }
+}
+.console-subsection + .console-subsection { margin-top: 1.25rem; }
+.console-subsection .form-note { margin-top: .4rem; }
+/* Book tables: inline code in cells is a touch smaller than body text. */
+.book-prose td code { font-size: .88em; }
+/* Overflowing code shows a right-edge cue that fades when scrolled to the end. */
+.book-prose pre, .install-command pre {
+  background-image: linear-gradient(to left, var(--mc-hero) 40%, color-mix(in srgb, var(--mc-hero) 0%, transparent)), linear-gradient(to left, color-mix(in srgb, var(--mc-hero-fg) 22%, transparent), transparent);
+  background-position: right center, right center;
+  background-size: 2.5rem 100%, 1.25rem 100%;
+  background-repeat: no-repeat;
+  background-attachment: local, scroll;
+}
+/* Install: the details toggle shows a chevron that turns when open. */
+.install-command summary { display: flex; align-items: center; gap: .5rem; cursor: pointer; list-style: none; }
+.install-command summary::-webkit-details-marker { display: none; }
+.install-command summary::after { content: ""; width: .5rem; height: .5rem; border-right: 2px solid currentColor; border-bottom: 2px solid currentColor; transform: rotate(45deg) translateY(-2px); transition: transform .18s ease; }
+.install-command details[open] > summary::after { transform: rotate(225deg) translateY(-2px); }
+/* Round 7: council refinements. */
+/* Portal stats: figures share a baseline even when a label wraps. */
+.portal-stats div { display: flex; flex-direction: column; justify-content: space-between; }
+/* One status, one colour: voting is violet everywhere; saffron means someone owes an answer. */
+.stage-badge[data-stage="voting"] { background: var(--mc-accent-soft); color: var(--mc-accent-deep); }
+:root.dark .stage-badge[data-stage="voting"] { background: var(--mc-accent-soft); color: var(--mc-accent); }
+/* The visitor's own trackers name only the current step; the bar shows the rest. */
+.portal-yours .portal-tracker { gap: .25rem; }
+.portal-yours .portal-tracker li:not([data-state="current"]) span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.portal-yours .portal-tracker li[data-state="current"] span { overflow: visible; white-space: nowrap; }
+.portal-yours .portal-tracker li[data-state="current"]:nth-last-child(-n+2) span { justify-self: end; text-align: end; }
+.portal-yours .portal-tracker li[data-state="done"] span::before { content: none; }
+.portal-tracker span { text-overflow: clip; }
+/* Console header: the visibility note is a quiet line, not a second lede. */
+.project-heading .console-visibility-note { max-width: 60ch; font-size: .875rem; color: var(--muted); }
+/* Notices keep one measure on every page. */
+.availability-note { max-width: 44rem; }
+/* Console accordions use the shared chevron. */
+.console-tool > summary::after, .console-tool[open] > summary::after { content: ""; flex: none; width: .55rem; height: .55rem; border-right: 2px solid var(--accent); border-bottom: 2px solid var(--accent); transform: rotate(45deg) translateY(-2px); transition: transform .18s ease; }
+.console-tool[open] > summary::after { transform: rotate(225deg) translateY(-2px); }
+/* Account: subsections sit closer to their own text than to the section above. */
+.model-keys > h3 { margin-top: 2.5rem; margin-bottom: .5rem; }
+.model-keys > h3:first-of-type { margin-top: 1.5rem; }
+.model-keys .project-empty { margin-top: .5rem; }
+/* Running text: keycaps never split, centred ledes balance. */
+.release-entry code, .release-details code { white-space: nowrap; }
+.console-lede, .project-heading > p:first-of-type { text-wrap: pretty; }
+/* Planning hints attach to their controls. */
+.console-subsection .actions + .form-note, .console-subsection form + .form-note, .console-subsection .button + .form-note { margin-top: .6rem; }
+/* Portal cards: title first in reading order; tags and the comment count share the top line. */
+.portal-card-body { align-items: center; }
+.portal-card-body > .portal-card-tags { order: -2; margin-bottom: 0; }
+.portal-card-body > .portal-thread { order: 3; }
+@media (min-width: 761px) {
+  .portal-card-body > .portal-card-tags { flex: 1 1 auto; flex-basis: auto; }
+  .portal-card-body > .portal-thread:not([open]) { order: -1; margin: 0 0 0 auto; }
+  .portal-card-body > .portal-thread[open] { flex-basis: 100%; }
+}
+.portal-card-body > h4 { margin-top: .15rem; }
+.portal-card-tags + h4 { margin-top: 0; }
+/* A maintainer on their own portal gets a way back to the console. */
+.portal-maintainer-bar { border-bottom: 1px solid var(--rule); background: var(--mc-accent-soft); color: var(--ink); font-size: .92rem; }
+.portal-maintainer-bar p { display: flex; flex-wrap: wrap; align-items: center; gap: 0 .75rem; min-height: 44px; padding-block: .1rem; margin-inline: auto; }
+.portal-maintainer-bar a { display: inline-flex; align-items: center; min-height: 44px; color: var(--accent); font-weight: 700; text-decoration: underline; text-underline-offset: .2em; }
+/* Workspace cards: the summary is metadata; only the first, actionable count is bold. */
+.project-card .project-feedback-summary { color: var(--muted); font-size: .92rem; font-weight: 400; }
+.project-card .project-feedback-summary > :first-child { color: var(--ink); font-weight: 700; }
+/* Repository rows: subtle underline marks the off-site link; the whole row is the target. */
+.repository-link { text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 35%, transparent); text-underline-offset: .2em; }
+.repository-list li:has(> h3 > .repository-link) { position: relative; }
+.repository-list h3 > .repository-link::after { content: ""; position: absolute; inset: 0; }
+/* Book: heading anchors have a 24px target and stay discoverable on touch. */
+.book-prose .heading-anchor { display: inline-flex; min-width: 24px; justify-content: center; }
+@media (hover: none) { .book-prose .heading-anchor { display: inline-flex; opacity: .85; font-size: .8em; } }
+.book-search-kbd, .book-kbd-other, .book-kbd-mac { font-size: .8rem; }
+/* Install CTA matches the other pages on phones. */
+@media (max-width: 480px) { .install-layout .actions .button, .install-next .button { width: 100%; } }
+/* Round 8: council refinements. */
+.project-card .project-feedback-summary > span { display: inline; margin-top: 0; padding-top: 0; color: var(--muted); font-weight: 500; }
+.project-card .project-feedback-summary > span:first-child { color: var(--ink); font-weight: 700; }
+.project-card .project-feedback-summary { display: flex; flex-wrap: wrap; }
+:root.dark .status-chip[data-state="off"] { background: var(--mc-page); color: var(--mc-muted); box-shadow: inset 0 0 0 1px var(--mc-rule); }
+.console-subsection .console-form-actions + .form-note { margin-top: -.5rem; }
+.release-details pre code { white-space: inherit; overflow-wrap: anywhere; }
+.account-sign-out { border-top: 0; padding-top: 0; }
+/* Roadmap dots: the queue is a quiet violet, planned is solid, in progress is a ring; saffron stays for answers owed. */
+[data-status="under-review"] { --dot: #9f93ff; }
+[data-status="in-progress"] .portal-dot { background: var(--mc-surface); box-shadow: inset 0 0 0 2.5px var(--dot), 0 0 0 4px color-mix(in srgb, var(--dot) 22%, transparent); }
+/* Tracker segments keep equal widths when the current label overflows its own segment. */
+.portal-tracker { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.portal-tracker li { min-width: 0; grid-template-columns: minmax(0, 1fr); }
+/* Round 9: council refinements. */
+:root.dark [data-status="under-review"] { --dot: #d8d3fe; }
+/* Committed stages read stronger than voting: a ring marks the team's commitment. */
+.stage-badge:is([data-stage="accepted"], [data-stage="building"], [data-stage="in review"], [data-stage="merged"]), .portal-ship[data-tone="committed"] { box-shadow: inset 0 0 0 1px var(--mc-accent); }
+:root.dark .stage-badge:is([data-stage="accepted"], [data-stage="building"], [data-stage="in review"], [data-stage="merged"]), :root.dark .portal-ship[data-tone="committed"] { box-shadow: inset 0 0 0 1px var(--mc-accent); }
+.portal-maintainer-bar p { text-wrap: pretty; }
+.project-feedback-summary > span:not(:first-child) { color: var(--muted); font-weight: 500; }
+.install-next .small-note { margin-top: .5rem; }
+.account-sign-out { max-width: 40rem; justify-content: flex-start; }
+:is(.console-group, .console-section) p, .release-details li, .release-details p { text-wrap: pretty; }
+/* Inline key form on a repository row takes the row's full width when open. */
+.repository-list li:has(> .repo-model-add[open]) { flex-wrap: wrap; }
+.repo-model-add[open] { flex-basis: 100%; }
+.repo-model-add > summary { gap: .4rem; cursor: pointer; list-style: none; }
+.repo-model-add > summary svg { transition: transform .18s ease; }
+.repo-model-add[open] > summary svg { transform: rotate(180deg); }
+.repo-model-add[open] > summary { display: flex; width: fit-content; margin-left: auto; }
+.repo-model-add .project-form > .form-note:first-of-type { margin: 0; }
+@media (min-width: 761px) { .repo-model-add .project-form .button-brand { justify-self: start; width: auto; } }
+.repo-model-add > summary::-webkit-details-marker { display: none; }
+.repo-model-add .project-form { margin-top: .75rem; padding: 1.25rem; border: 1px solid var(--rule); border-radius: var(--mc-radius-control); background: var(--surface); }
+/* Code focus: an outer accent ring on light pages, the lavender inset ring inside dark sections. */
+.book-prose .code-block:has(pre:focus-visible) { box-shadow: 0 0 0 3px var(--mc-accent); }
+:root:not(.dark) .install-command pre:focus-visible { outline: 3px solid var(--mc-accent); outline-offset: 2px; }
+/* Long project names and stat labels never clip in the portal hero. */
+.portal-hero h1, .project-heading h1 { overflow-wrap: anywhere; }
+@media (max-width: 359px) {
+  .portal-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .portal-stats div:nth-child(3) { border-left: 0; }
+  .portal-stats div:nth-child(n + 3) { border-top: 1px solid color-mix(in srgb, #9f93ff 25%, transparent); }
+  .portal-stats dt { overflow-wrap: anywhere; }
+}
+/* Console phone trackers name the current step with its position; wide screens label every step. */
+.stage-track-count { display: none; }
+@media (max-width: 480px) { .stage-track-count { display: inline; } }
+/* Workspace pages start closer to the header on phones. */
+@media (max-width: 480px) { .dashboard-section { padding-top: 1.75rem; } }
+@media (max-width: 760px) {
+  .portal-card-body > .portal-card-tags { flex: 1 1 auto; flex-basis: auto; }
+  .portal-card-body > .portal-thread:not([open]) { order: -1; margin: 0 0 0 auto; }
+  .portal-card-body > .portal-thread[open] { flex-basis: 100%; }
+  .portal-card-body > .portal-thread:not([open]) .portal-thread-word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+}
+.repo-model-add { flex: none; }
+.repo-model-add .form-error { color: #900d2a; }
+.repository-list li:has(> .repo-model-add[open]) > div:first-child { order: -2; flex: 1; }
+.repository-list li:has(> .repo-model-add[open]) > .chip { order: -1; }
+.repo-model-add .project-form { max-width: 40rem; }
+/* Round 10: council refinements. */
+p, li, h4 { text-wrap: pretty; }
+.dashboard-key-status:empty { display: none; }
+.dashboard-key-status { margin-bottom: 1rem; }
+.console-viewer { white-space: nowrap; }
+@media (max-width: 760px) { .portal-card-body > .portal-thread:not([open]) > summary { min-width: 44px; justify-content: flex-end; padding-inline-start: .5rem; } }
+@media (max-width: 480px) {
+  .breadcrumbs > span[aria-current="page"], .breadcrumbs > span:has(+ span[aria-current="page"]) { display: none; }
+  .portal-viewer small.portal-viewer-role { display: block; }
+}
+:root.dark .account-avatar-initial, :root.dark .session-initial { background: var(--mc-accent-soft); color: var(--mc-accent); }
+.portal-vote-count { cursor: default; border-style: dashed; background: none; }
+.portal-vote-count:hover { background: none; }
+.portal-update-title { color: var(--ink); font-weight: 700; text-decoration: none; }
+.portal-update-title:hover { color: var(--accent); text-decoration: underline; }
+.project-card .project-card-meta { margin-top: .5rem; color: var(--muted); font-size: .92rem; }
+.repository-keys-link { margin-block: .25rem .75rem; }
+.install-next .button { margin-block: 1.5rem .5rem; }
+/* The Go wordmark is wide and short; it gets a larger box so it reads at the same size as the square marks. */
+.brand-icon[style*="/go.svg"] { width: 1.9em; height: 1.9em; margin-block: -.35em; }
+/* Round 11: council refinements. */
+/* The save message stays in the accessibility tree while empty, so its first message is announced. */
+.dashboard-key-status:empty { display: block; margin: 0; }
+.dashboard-key-status { color: var(--mc-mint-text); font-weight: 700; }
+/* Repository rows on phones: name and chip on the first line, the key control on its own line. */
+@media (max-width: 760px) {
+  .repository-page > li > div:first-child { flex: 1 1 auto; min-width: min(10ch, 100%); }
+  .repository-page > li h4 { overflow-wrap: break-word; }
+  .repository-page > li > .repo-model-add { flex: 0 0 100%; }
+  .repository-page > li > .repo-model-add:not(.repo-model-link + .repo-model-add) > summary { width: 100%; justify-content: center; }
+}
+/* An opened key form hangs under its trigger and names the repository it is for. */
+.repo-model-add[open] > .project-form { margin-left: auto; }
+.repo-model-add-caption { margin: 0; color: var(--ink); font-weight: 700; overflow-wrap: anywhere; }
+.repo-model-add .project-form > .repo-model-add-caption + .form-note { margin: 0; }
+.repo-model-link + .repo-model-add > summary { border-style: dashed; }
+/* Every form select uses the same stroked chevron. */
+.field:not(.model-key-provider) select, .console-action select { appearance: none; padding-right: 2.6rem; background: var(--page) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='20' viewBox='0 0 24 24' fill='none' stroke='%23625f7e' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") no-repeat right .85rem center / 20px; text-overflow: ellipsis; cursor: pointer; }
+:root.dark .field:not(.model-key-provider) select, :root.dark .console-action select { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='20' viewBox='0 0 24 24' fill='none' stroke='%23b4b0cf' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E"); }
+/* Both add-key forms keep their button to its label on wide screens. */
+@media (min-width: 761px) { .model-keys .project-form .button-brand { justify-self: start; width: auto; } }
+/* The Planning card opens with its note directly under the heading. */
+.console-tool-body > .form-note:first-child { margin-block: 0; }
+/* Project ID reads as a labeled value above the setup text. */
+.project-id-row { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .75rem; margin-bottom: .5rem; }
+.project-id-row > span { color: var(--muted); font-weight: 600; }
+/* The portal question banner is one link. */
+a.portal-hero-banner { width: fit-content; text-decoration: none; }
+a.portal-hero-banner b { display: inline-flex; align-items: center; min-height: 44px; color: #ffc641; font-weight: 700; }
+a.portal-hero-banner:hover b { text-decoration: underline; text-underline-offset: 4px; }
+a.portal-hero-banner:focus-visible { outline: 3px solid #ffc641; outline-offset: 3px; }
+/* Update statuses never wrap mid-phrase. */
+.portal-updates li { grid-template-columns: minmax(0, 1fr) max-content; align-items: baseline; }
+.portal-updates li > span:last-child { grid-column: auto; white-space: nowrap; }
+@media (max-width: 480px) { .portal-updates li { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 480px) {
+  .portal-viewer small { display: block; }
+  /* Home release-picker pills hug their labels. */
+  :is([aria-label="Changed package"], [aria-label="Bump"]) > button { justify-self: start; }
+}
+.ecosystem-more a { white-space: nowrap; }
+/* Narrow phones: the kind icon stands alone, and an opened thread uses the card's full width. */
+@media (max-width: 379px) {
+  .portal-kind-word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+}
+@media (max-width: 420px) {
+  .portal-card-body > .portal-thread[open] { margin-inline-start: calc(-3rem - .8rem); }
+}
+/* Older changelog releases list their changes; each opens to its details. */
+.release-entry-more > summary { display: flex; align-items: flex-start; justify-content: space-between; gap: 1rem; min-height: 44px; cursor: pointer; list-style: none; }
+.release-entry-more > summary::-webkit-details-marker { display: none; }
+.release-entry-more > summary h4 { margin-bottom: 0; }
+.release-entry-more > summary:hover h4 { color: var(--mc-accent-deep); }
+:root.dark .release-entry-more > summary:hover h4 { color: var(--mc-accent); }
+.release-entry-more > summary svg { flex: none; margin-top: .2rem; color: var(--muted); transition: transform .18s ease; }
+.release-entry-more[open] > summary svg { transform: rotate(180deg); }
+.release-entry-more[open] > summary { margin-bottom: .4rem; }
+.release-entry-more > summary:focus-visible { outline: 3px solid var(--mc-accent); outline-offset: 4px; border-radius: 6px; }
+.release-section > ul > li:has(> .release-entry-more) { margin-block: .5rem; padding-top: .75rem; }
+/* Install commands wrap at every width, so they never need a scroll stop. */
+.install-command pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+/* Secondary console decisions open on request, spanning the decision panel. */
+.console-more-decisions { grid-column: 1 / -1; border-top: 1px solid var(--rule); padding-top: .5rem; }
+.console-more-decisions > summary { display: inline-flex; align-items: center; gap: .4rem; min-height: 44px; color: var(--mc-accent-deep); font-weight: 700; cursor: pointer; list-style: none; }
+:root.dark .console-more-decisions > summary { color: var(--mc-accent); }
+.console-more-decisions > summary::-webkit-details-marker { display: none; }
+.console-more-decisions > summary svg { transition: transform .18s ease; }
+.console-more-decisions[open] > summary svg { transform: rotate(180deg); }
+.console-more-decisions > summary:focus-visible { outline: 3px solid var(--mc-accent); outline-offset: 3px; border-radius: 6px; }
+.console-more-body { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(16rem, 100%), 1fr)); gap: .75rem; margin-top: .5rem; }
+a.portal-hero-banner b { gap: .35rem; }
+/* Round 12: council refinements. */
+/* Planning opens with its lede right under the heading; the subsection copy steps down. */
+.console-tool > h3:has(+ .console-tool-body > .console-tool-lede:first-child) { min-height: 0; padding-bottom: .35rem; }
+.console-tool-lede { margin: 0 0 .25rem; color: var(--ink); font-size: 1rem; max-width: 65ch; }
+.console-tool .console-subsection > p:not(.form-note) { color: var(--muted); font-size: .95rem; max-width: 65ch; }
+/* Desktop: an opened first-key form keeps its trigger on the repository's own line. */
+@media (min-width: 761px) {
+  .repository-page > li { position: relative; }
+  .repository-page > li > .chip + .repo-model-add[open] > summary { position: absolute; top: 1rem; right: 0; margin: 0; }
+  .repository-page > li:has(> .chip + .repo-model-add[open]) > .chip { margin-right: 12.5rem; }
+  .repository-page > li:has(> .chip + .repo-model-add[open]) { align-items: flex-start; }
+}
+/* "Add another key" sits under the select at every width and stays put when opened. */
+.repository-page > li > .repo-model-link + .repo-model-add { flex: 0 0 100%; }
+.repository-page > li > .repo-model-link + .repo-model-add > summary, .repository-page > li > .repo-model-link + .repo-model-add[open] > summary { display: flex; width: fit-content; margin-left: auto; }
+.repo-model-link select { border-color: var(--mc-field-border); }
+:root.dark .repo-model-link + .repo-model-add > summary { border-color: var(--muted); }
+/* Phone rows: the chip stays top-right and only the name wraps. */
+@media (max-width: 760px) {
+  .repository-page > li > div:first-child { flex: 1 1 0; min-width: 0; }
+  .repository-page > li > .chip { align-self: flex-start; }
+}
+.repo-model-add .project-form > .repo-model-add-caption { color: var(--ink); font-size: 1rem; }
+/* The account add-key trigger is the same quiet disclosure as on the dashboard. */
+.model-keys .project-form-panel > summary { gap: .4rem; cursor: pointer; }
+.model-keys .project-form-panel > summary svg { transition: transform .18s ease; }
+.model-keys .project-form-panel[open] > summary svg { transform: rotate(180deg); }
+/* Console decision panel: fields stand off the tinted panel, buttons line up, links start left. */
+:root:not(.dark) .console-actions :is(input, select) { background-color: var(--surface); }
+.console-actions .field input { min-height: 48px; }
+.console-action:has(> .text-link) { justify-items: start; }
+@media (min-width: 761px) { .console-reply .button { justify-self: start; width: auto; } }
+.console-ready { color: var(--mc-mint-text); font-weight: 700; }
+.console-actions .field span .field-hint { display: block; margin-top: .15rem; color: var(--muted); font-weight: 500; font-size: .85rem; }
+/* Collapsed changelog rows span the release; their opened text keeps the reading measure. */
+.release-section > ul > li:has(> .release-entry-more) { max-width: none; }
+.release-entry-more > .release-details { max-width: 68ch; }
+/* Opened portal threads use the whole card on narrow phones. */
+@media (max-width: 420px) {
+  .portal-card-body > .portal-thread[open] { flex-basis: calc(100% + 3rem + .8rem); max-width: none; }
+}
+@media (max-width: 389px) {
+  .portal-kind-word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+}
+/* Phone hero: compact stats labels and a shorter question banner. */
+@media (max-width: 480px) {
+  .portal-stats dt { font-size: .7rem; letter-spacing: 0; white-space: nowrap; }
+  a.portal-hero-banner { padding: .7rem .9rem; gap: .15rem .75rem; }
+  a.portal-hero-banner b { min-height: 0; }
+}
+.portal-gate-quiet { display: grid; gap: .75rem; justify-items: start; }
+.portal-gate-quiet p { margin: 0; }
+.ecosystem-more a { display: inline-block; padding-block: .6rem; }
+.repository-keys-link { text-wrap: balance; }
+.console-actions .field-hint { font-family: inherit; letter-spacing: 0; }
+/* Round 13: council refinements. */
+/* A row with a saved key wraps: name, chip, select and Save on one line, "Add another key" under them. */
+.repository-page > li:has(> .repo-model-link) { flex-wrap: wrap; align-items: center; }
+.repository-page > li:has(> .repo-model-link) > div:first-child { flex: 1 1 0; min-width: 0; }
+@media (min-width: 761px) {
+  .repo-model-link select { width: min(22rem, 100%); }
+  .repository-page > li:has(> .chip + .repo-model-add[open]) > div:first-child { margin-top: .6rem; }
+  .repository-page > li:has(> .chip + .repo-model-add[open]) > .chip { margin-top: .7rem; margin-right: 12.7rem; }
+}
+/* Dark console fields stand off their panel too. */
+:root.dark .console-actions :is(input, select, textarea) { background-color: var(--surface); }
+/* One control height and one button height. */
+.field :is(input:not([type=checkbox]), select), .console-action :is(input, select) { box-sizing: border-box; min-height: 3.125rem; }
+.button-brand, .button-danger { border: 1px solid transparent; }
+.console-action { row-gap: 1.25rem; }
+.console-action .field-hint { margin-top: -.25rem; }
+/* Two secondary text sizes. */
+.field-hint, .form-note { font-size: .875rem; }
+.repo-model-add .project-form > .repo-model-add-caption + .form-note { margin-top: -.5rem; }
+.project-form input::placeholder { text-overflow: ellipsis; }
+.project-form input { text-overflow: ellipsis; }
+/* Portal phone stats: 12px labels that may wrap. */
+@media (max-width: 480px) {
+  .portal-stats dt { font-size: .75rem; letter-spacing: -.01em; white-space: normal; line-height: 1.2; }
+}
+/* The visitor's privacy note shortens on narrow phones so the chip shares the pill row. */
+.portal-viewer small > span { display: inline; }
+.portal-viewer small > .viewer-note-short { display: none; }
+@media (max-width: 411px) {
+  .portal-viewer small > .viewer-note-long { display: none; }
+  .portal-viewer small > .viewer-note-short { display: inline; }
+}
+.portal-maintainer-bar p { text-wrap: balance; }
+/* Opened threads use the card's width until the tablet layout. */
+@media (min-width: 421px) and (max-width: 560px) {
+  .portal-card-body > .portal-thread[open] { flex-basis: calc(100% + 3rem + .8rem); max-width: none; margin-inline-start: calc(-3rem - .8rem); }
+}
+/* Title first in the DOM, vote column first on screen. */
+.portal-card > .portal-card-body { grid-column: 2; grid-row: 1; }
+.portal-card > :not(.portal-card-body) { grid-column: 1; grid-row: 1; }
+/* Collapsed changelog titles read as headings. */
+.release-entry-title { font-size: 1.2rem; font-weight: 700; line-height: 1.35; }
+.release-entry-more > summary:hover .release-entry-title { color: var(--mc-accent-deep); }
+:root.dark .release-entry-more > summary:hover .release-entry-title { color: var(--mc-accent); }
+/* The phone ecosystem row's last mark lies across its two columns. */
+@media (max-width: 760px) {
+  ul[aria-label="Supported package ecosystems"] > li:last-child { display: grid; grid-template-columns: auto 1fr; column-gap: 1rem; align-items: center; }
+  ul[aria-label="Supported package ecosystems"] > li:last-child > span:first-child { grid-row: span 2; }
+  ul[aria-label="Supported package ecosystems"] > li:last-child > strong { margin-top: 0; }
+}
+/* Round 14: council refinements. */
+.section-lede { max-width: 60ch; margin-block: .5rem 1rem; color: var(--muted); font-size: 1rem; }
+.session-slot:empty { display: none; }
+/* Console trackers: labels wrap instead of colliding; the filled bar marks done steps. */
+.console-card > summary .portal-tracker { max-width: 36rem; column-gap: .5rem; }
+.console-card .portal-tracker li[data-state="done"] span:first-child::before { content: none; }
+@media (min-width: 481px) { .console-card .portal-tracker span { white-space: normal; overflow: visible; line-height: 1.2; } }
+@media (max-width: 480px) { .console-card .portal-tracker.off { margin-bottom: 1.4rem; } }
+.console-block :is(p, li) { max-width: 72ch; }
+/* A card's decision outcome sits in its summary line; empty, it takes no space. */
+.console-decision-status { color: var(--mc-mint-text); font-weight: 700; }
+.console-decision-error { color: #b61537; font-weight: 700; }
+:root.dark .console-decision-error { color: #ff8fa6; }
+.meta-row > .console-decision-status:empty { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+.meta-row > .console-decision-status:empty::before { content: none; }
+.portal-reply-status { color: var(--mc-mint-text); font-weight: 700; }
+.portal-reply-status:empty { margin: 0; }
+/* Phone rows with a saved key: the select takes the full line, Save and "Add another key" share the next. */
+@media (max-width: 760px) {
+  .repository-page > li > .repo-model-link, .repository-page > li > .repo-model-link > .repo-model-link-form { display: contents; }
+  .repository-page > li > .repo-model-link > .repo-model-link-form > label { flex: 1 0 100%; order: 1; }
+  .repository-page > li > .repo-model-link > .repo-model-link-form > button { order: 2; }
+  .repository-page > li > .repo-model-link + .repo-model-add { flex: 1 1 auto; order: 3; }
+  .repository-page > li > .repo-model-link + .repo-model-add[open] { flex-basis: 100%; }
+  .repository-page > li > .repo-model-link > :not(form) { flex: 1 0 100%; order: 4; }
+}
+/* Opened threads use the card's width until the tablet layout. */
+@media (min-width: 561px) and (max-width: 760px) {
+  .portal-card-body > .portal-thread[open] { flex-basis: calc(100% + 3rem + .8rem); max-width: none; margin-inline-start: calc(-3rem - .8rem); }
+}
+.model-keys .model-key-hint, .model-keys code { font-size: .8rem; }
+.model-key-manage-link { margin-top: 1rem; }
+
+/* round 15: accept-early label matches the field label weight */
+.console-actions .field > label { font-weight: 600; }
+.console-actions .field > label small { font-weight: 400; }

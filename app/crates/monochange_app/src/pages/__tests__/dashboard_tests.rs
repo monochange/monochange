@@ -28,7 +28,7 @@ async fn expired_session_offers_sign_in_instead_of_repository_installation() {
 
 	assert!(html.contains("href=\"/login\""), "{html}");
 	assert!(html.contains("Sign in to connect repositories"));
-	assert!(!html.contains("Connect repositories on GitHub"));
+	assert!(!html.contains(">Connect repositories on GitHub</a>"));
 	assert!(!html.contains("https://github.com/apps/"));
 }
 
@@ -145,14 +145,21 @@ async fn organisations_start_folded_with_their_counts() {
 
 	assert!(html.contains("3 repositories connected"), "{html}");
 	assert!(
-		html.contains("Personal account · 2 repositories · 0 projects"),
+		html.contains(
+			"<span>Personal account</span><span>2 repositories</span><span>0 projects</span>"
+		),
 		"{html}"
 	);
 	assert!(
-		html.contains("Organisation · 1 repository · 0 projects"),
+		html.contains("<span>Organization</span><span>1 repository</span><span>0 projects</span>"),
 		"{html}"
 	);
-	assert_eq!(html.matches("<details>").count(), 2, "{html}");
+	assert_eq!(
+		html.matches("<details class=\"organization-details\">")
+			.count(),
+		2,
+		"{html}"
+	);
 	assert!(
 		!html.contains("<li hidden class=\"organization-card\""),
 		"{html}"
@@ -162,10 +169,7 @@ async fn organisations_start_folded_with_their_counts() {
 		html.contains("<div hidden class=\"repository-empty\""),
 		"{html}"
 	);
-	assert!(
-		html.contains("Open <!>acme<!> to manage projects"),
-		"{html}"
-	);
+	assert!(html.contains("Manage <!>acme<!>'s projects"), "{html}");
 	assert!(!html.contains("Free</span>"), "{html}");
 }
 
@@ -265,7 +269,7 @@ async fn searches_open_matching_organisations_and_hide_the_rest() {
 
 	assert!(html.contains("2 of 3 repositories match"), "{html}");
 	assert!(
-		html.contains("Personal account · 1 of 2 repositories match"),
+		html.contains("<span>Personal account</span><span>1 of 2 repositories match</span>"),
 		"{html}"
 	);
 	assert_eq!(html.matches("<details open").count(), 2, "{html}");
@@ -278,7 +282,7 @@ async fn the_account_filter_hides_other_organisations() {
 
 	assert!(html.contains("1 of 3 repositories match"), "{html}");
 	assert!(
-		html.contains("Personal account · 0 of 2 repositories match"),
+		html.contains("<span>Personal account</span><span>0 of 2 repositories match</span>"),
 		"{html}"
 	);
 	assert_eq!(
@@ -357,7 +361,7 @@ async fn dashboard_renders_model_key_select_and_organization_key_states() {
 	.await;
 
 	assert!(
-		html.contains("Personal Key (OpenRouter · ••••1234)"),
+		html.contains("Personal Key (OpenRouter, ends 1234)"),
 		"{html}"
 	);
 	assert!(html.contains("Using organization key"), "{html}");

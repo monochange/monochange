@@ -64,12 +64,15 @@ fn changelog_route_view(
 #[component]
 fn VersionIndex(releases: Vec<WebsiteRelease>, inline: bool) -> impl IntoView {
 	view! {
-		<nav class=if inline { "release-index release-index-inline" } else { "release-index" } aria-label=if inline { "Versions" } else { "All versions" }>
+		<nav class=if inline { "release-index release-index-inline" } else { "release-index" } id=inline.then_some("versions") aria-label=if inline { "Versions" } else { "All versions" }>
 			{(!inline).then(|| view! { <h3>"Versions"</h3> })}
 			<ul>{releases.into_iter().map(|release| view! { <li><a href=format!("#v{}", release.version)>{format!("v{}", release.version)}</a></li> }).collect_view()}</ul>
 		</nav>
 	}
 }
+
+/// How many of the newest releases show every entry's details.
+const OPEN_RELEASES: usize = 2;
 
 #[component]
 fn ReleaseHistory(result: Result<Vec<WebsiteRelease>, ServerFnError>) -> impl IntoView {
@@ -89,7 +92,11 @@ fn ReleaseHistory(result: Result<Vec<WebsiteRelease>, ServerFnError>) -> impl In
 		Ok(releases) => {
 			releases
 				.into_iter()
-				.map(|release| {
+				.enumerate()
+				.map(|(index, release)| {
+					// The two newest releases read in full; older ones list their
+					// changes, each opening to its details.
+					let collapsed = index >= OPEN_RELEASES;
 					view! {
 						<article class="release-card" id=format!("v{}", release.version)>
 							<div class="release-heading">
@@ -103,12 +110,27 @@ fn ReleaseHistory(result: Result<Vec<WebsiteRelease>, ServerFnError>) -> impl In
 									<h3>{section.title}</h3>
 									<ul>{section.entries.into_iter().map(|entry| view! {
 										<li>
-											<h4>{entry.summary}</h4>
-											<div class="release-details" inner_html=entry.details_html />
+											{if collapsed {
+												// Headings inside a summary are flattened by some screen
+												// readers, so the heading sits just before the disclosure.
+												view! {
+													<h4 class="sr-only">{entry.summary.clone()}</h4>
+													<details class="release-entry-more">
+														<summary><span class="release-entry-title">{entry.summary}</span><svg class="chevron" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg></summary>
+														<div class="release-details" inner_html=entry.details_html />
+													</details>
+												}.into_any()
+											} else {
+												view! {
+													<h4>{entry.summary}</h4>
+													<div class="release-details" inner_html=entry.details_html />
+												}.into_any()
+											}}
 										</li>
 									}).collect_view()}</ul>
 								</section>
 							}).collect_view()}
+							<a class="release-top" href="#versions">"Back to versions"<span class="sr-only">{format!(" from v{}", release.version)}</span></a>
 						</article>
 					}
 				})

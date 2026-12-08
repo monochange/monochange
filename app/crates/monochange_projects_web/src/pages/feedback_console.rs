@@ -61,14 +61,14 @@ const CONSOLE_GROUPS: [(&str, &str, &[Stage]); 5] = [
 		&[Stage::Received, Stage::Triaging, Stage::Quarantined],
 	),
 	(
-		"Waiting on the reporter",
-		"You asked a question; the portal shows it as needing their answer.",
-		&[Stage::Discussing],
+		"Open for votes",
+		"Visitors vote on these. Accept one when it's ready to plan.",
+		&[Stage::Voting],
 	),
 	(
-		"Open for votes",
-		"Users can vote on these. Accept one when it's ready to plan.",
-		&[Stage::Voting],
+		"Waiting on reporter",
+		"The reporter was asked a question; the portal asks them to answer it.",
+		&[Stage::Discussing],
 	),
 	(
 		"Planned and in progress",
@@ -92,8 +92,8 @@ fn console_chip(stage: Stage) -> &'static str {
 	match stage {
 		Stage::Received | Stage::Triaging => "New",
 		Stage::Quarantined => "Held",
-		Stage::Discussing => "Needs answer",
-		Stage::Voting => "Voting",
+		Stage::Discussing => "Waiting on reporter",
+		Stage::Voting => "Open for votes",
 		Stage::Accepted => "Planned",
 		Stage::Building | Stage::InReview | Stage::Merged => "In progress",
 		Stage::Shipped => "Shipped",
@@ -102,18 +102,10 @@ fn console_chip(stage: Stage) -> &'static str {
 	}
 }
 
-/// The status the public portal shows for a stage.
-fn public_label(stage: Stage) -> &'static str {
-	match stage {
-		Stage::Received | Stage::Triaging | Stage::Quarantined => "not public yet",
-		Stage::Discussing => "needs the reporter's answer",
-		Stage::Voting => "open for votes",
-		Stage::Accepted => "planned",
-		Stage::Building | Stage::InReview | Stage::Merged => "in progress",
-		Stage::Shipped => "shipped",
-		Stage::Declined => "declined",
-		Stage::Closed => "closed",
-	}
+/// An anonymous viewer id short enough to compare at a glance.
+fn short_viewer(viewer: &str) -> String {
+	let id = viewer.strip_prefix("v-").unwrap_or(viewer);
+	format!("#{}", id.chars().take(4).collect::<String>())
 }
 
 /// A timeline event as a sentence instead of its command name.
@@ -135,7 +127,18 @@ fn event_label(command: &str) -> String {
 		"open-pull-request" => "Pull request opened",
 		"mark-merged" => "Pull request merged",
 		"mark-shipped" => "Shipped",
-		other => return other.replace('-', " "),
+		"accept" => "Accepted",
+		"decline" => "Declined",
+		"quarantine" => "Held for review",
+		"close" => "Closed",
+		other => {
+			let words = other.replace('-', " ");
+			let mut chars = words.chars();
+			return chars
+				.next()
+				.map(|first| first.to_uppercase().chain(chars).collect())
+				.unwrap_or_default();
+		}
 	};
 	label.to_owned()
 }
@@ -238,11 +241,27 @@ impl LazyRoute for FeedbackConsoleRoute {
 			tasks,
 			console,
 		} = this;
+		let last = LastDecision(RwSignal::new(None));
+		// patch-coverage:ignore-start -- action input only changes after a browser submit.
+		Effect::new(move |_| {
+			if let Some(input) = act.input().get() {
+				last.0.set(Some((input.item, input.action)));
+			}
+		});
+		// patch-coverage:ignore-end
+		provide_context(last);
 		view! {
 			<section class="site-width dashboard-section">
 				<Suspense fallback=|| view! { <p role="status">"Loading feedback…"</p> }>
 					{move || console.get().map(|result| match result {
-						Ok(Some(view)) => view! { <ConsoleContent view=view act=act reply=reply tasks=tasks /> }.into_any(),
+						Ok(Some(view)) => {
+							let (organization, project) = (view.organization.clone(), view.project_slug.clone());
+							view! {
+								<ConsoleContent view=view act=act reply=reply tasks=tasks>
+									<monochange_projects::pages::embedded_feedback::EmbeddedFeedbackPanel organization=organization project=project />
+								</ConsoleContent>
+							}.into_any()
+						}
 						Ok(None) => view! { <Unavailable title="Project not found" message="It may have been renamed or deleted, or it belongs to an organization you don't own." /> }.into_any(),
 						Err(_) => view! { <Unavailable title="Feedback couldn't be loaded" message="Please reload the page to try again." /> }.into_any(),
 					})}
@@ -260,13 +279,17 @@ fn ConsoleContent(
 	act: ServerAction<FeedbackAction>,
 	reply: ServerAction<MaintainerReply>,
 	tasks: TaskActions,
+	/// The project's feedback settings, shown between the items and the
+	/// shared compute opt-in.
+	#[prop(optional)]
+	children: Option<Children>,
 ) -> impl IntoView {
 	let visibility_note = match view.visibility {
 		monochange_app_feedback::RepositoryVisibility::Private => {
-			"This project includes a private repository, so users see titles with internal paths, addresses, secrets, and personal details redacted."
+			"This project includes a private repository, so visitors see titles with internal paths, addresses, secrets, and personal details redacted."
 		}
 		monochange_app_feedback::RepositoryVisibility::Public => {
-			"Every repository in this project is public, so users see code paths; internal addresses, secrets, and personal details are still redacted."
+			"Every repository in this project is public, so visitors see code paths; internal addresses, secrets, and personal details are still redacted."
 		}
 	};
 
@@ -275,6 +298,9 @@ fn ConsoleContent(
 	let count = view.items.len();
 	let others = view.items.clone();
 
+	// A decision's outcome shows on its card; this slot only catches errors
+	// before the browser knows which card sent them.
+	let last_decision = use_context::<LastDecision>();
 	view! {
 		<Title text=format!("Feedback · {} — monochange", view.project_name) />
 		<nav class="breadcrumbs" aria-label="Breadcrumb">
@@ -285,21 +311,23 @@ fn ConsoleContent(
 		</nav>
 		<div class="project-heading">
 			<h1>"Feedback"</h1>
-			<p>{format!("Triage the bugs and ideas {} users share, then decide what ships next.", view.project_name)}</p>
-			<p class="form-note">{visibility_note}</p>
-			<div class="actions"><a class="text-link" href=monochange_projects::server_fns::portal::portal_path(&organization, &project)>"Open the public portal"</a><a class="text-link" href="#feedback-settings">"Settings"</a></div>
+			<p>{format!("Triage the bugs and ideas visitors share about {}, then decide what ships next.", view.project_name)}</p>
+			<p class="form-note console-visibility-note">{visibility_note}</p>
+			<div class="actions"><a class="text-link" href=monochange_projects::server_fns::portal::portal_path(&organization, &project)>"Open the public portal"</a><a class="text-link" href="#feedback-settings">"Feedback settings"</a></div>
 		</div>
-		{move || act.value().get().and_then(Result::err).map(|error| view! { <p class="form-error" role="alert">{action_error(&error)}</p> })}
+		{move || last_decision.is_none_or(|last| last.0.get().is_none()).then(|| act.value().get().and_then(Result::err).map(|error| view! { <p class="form-error" role="alert">{action_error(&error)}</p> })).flatten()}
 		{move || reply.value().get().and_then(Result::err).map(|error| view! { <p class="form-error" role="alert">{action_error(&error)}</p> })}
 		{move || tasks.error().map(|error| view! { <p class="form-error" role="alert">{action_error(&error)}</p> })}
 		<section class="repository-section" aria-labelledby="feedback-items-title">
 			<div class="repository-heading"><h2 id="feedback-items-title">"Items"</h2><p>{plural(count, "item")}</p></div>
 
 			{if view.items.is_empty() {
-				view! { <p class="project-empty">"No feedback yet. Share the public portal link with your users; what they send appears here for triage."</p> }.into_any()
+				view! { <p class="project-empty">"No feedback yet. Share the public portal link; what visitors send appears here for triage."</p> }.into_any()
 			} else {
 				let groups = CONSOLE_GROUPS.iter().map(|(heading, note, stages)| {
-					let entries = view.items.iter().filter(|entry| stages.contains(&entry.item.stage)).cloned().collect::<Vec<_>>();
+					let mut entries = view.items.iter().filter(|entry| stages.contains(&entry.item.stage)).cloned().collect::<Vec<_>>();
+					// Items that reached the vote threshold lead their group: they are ready to accept.
+					entries.sort_by_key(|entry| !(entry.item.stage == Stage::Voting && entry.item.votes.total() >= view.acceptance_threshold));
 					(*heading, *note, entries)
 				}).filter(|(_, _, entries)| !entries.is_empty()).collect::<Vec<_>>();
 				view! {
@@ -307,7 +335,7 @@ fn ConsoleContent(
 						let count = entries.len();
 						view! {
 							<section class="console-group" aria-label=heading>
-								<h3>{heading}<span class="portal-count" aria-hidden="true">{count}</span><span class="sr-only">{format!(", {count}")}</span></h3>
+								<h3>{heading}<span class="portal-count" aria-hidden="true">{count}</span><span class="sr-only">{format!(", {}", plural(count, "item"))}</span></h3>
 								<p>{note}</p>
 								<div class="console-list">
 									{entries.into_iter().map(|entry| {
@@ -334,7 +362,7 @@ fn ConsoleContent(
 			}}
 
 		</section>
-		<monochange_projects::pages::embedded_feedback::EmbeddedFeedbackPanel organization=organization.clone() project=project.clone() />
+		{children.map(|settings| settings())}
 		<SharedComputePanel organization=organization.clone() project=project.clone() enabled=view.shared_compute visibility=view.visibility opt_in=tasks.opt_in />
 	}
 }
@@ -351,7 +379,7 @@ fn SharedComputePanel(
 ) -> impl IntoView {
 	let public = visibility == monochange_app_feedback::RepositoryVisibility::Public;
 	let body = if !public {
-		view! { <p>"Shared compute needs every repository in this project to be public, because shared tasks are public."</p> }.into_any()
+		view! { <p>"Shared tasks need every repository in this project to be public, because anyone can see them."</p> }.into_any()
 	} else if enabled {
 		view! { <p>"On. Accepted items with a GitHub issue can be shared as tasks that contributors run with their own agents. Every task is screened before it lists, and nothing merges without you."</p> }.into_any()
 	} else {
@@ -360,7 +388,7 @@ fn SharedComputePanel(
 
 	view! {
 		<section class="repository-section console-shared-compute" aria-labelledby="shared-compute-title">
-			<div class="repository-heading"><h2 id="shared-compute-title">"Shared compute" <small class="status-chip">"Experimental"</small></h2></div>
+			<div class="repository-heading"><h2 id="shared-compute-title">"Shared tasks" <span class="sr-only">", "</span><small class="status-chip">"Experimental"</small></h2></div>
 			<div class="availability-note">{body}<a class="text-link" href="/book/guide/feedback-shared-tasks" target="_self">"How shared tasks work"<ArrowIcon /></a></div>
 			{(public || enabled).then(|| view! {
 				<ActionForm action=opt_in attr:class="console-action">
@@ -466,7 +494,8 @@ fn StageTrack(stage: Stage) -> impl IntoView {
 		<ol class="portal-tracker" class:off=off aria-hidden="true">
 			{PUBLIC_STEPS.iter().enumerate().map(|(index, step)| {
 				let state = if index < reached { "done" } else if index == reached && !off { "current" } else if index == reached { "done" } else { "todo" };
-				view! { <li data-state=state><span>{*step}</span></li> }
+				let count = (state == "current").then(|| view! { <span class="stage-track-count">{format!(" · {} of {}", index + 1, PUBLIC_STEPS.len())}</span> });
+				view! { <li data-state=state><span>{*step}{count}</span></li> }
 			}).collect::<Vec<_>>()}
 		</ol>
 	}
@@ -477,7 +506,7 @@ fn author_name(author: &Actor, submitter: &str) -> String {
 		Actor::User(id) if id == submitter => format!("{id} (reporter)"),
 		Actor::User(id) => id.clone(),
 		Actor::Maintainer(login) => format!("@{login}"),
-		Actor::Ai => "Assistant".to_owned(),
+		Actor::Ai => "Team · automated".to_owned(),
 		Actor::System => "System".to_owned(),
 	}
 }
@@ -647,6 +676,17 @@ fn ConsoleCard(
 			.position(|id| id == other)
 			.unwrap_or(usize::MAX)
 	});
+	// Folding, retitling and declining sit behind one "More actions"
+	// disclosure, so an opened card leads with its main decision.
+	let decided = decision_outcome(act, item.id.clone());
+	let threshold_hint = format!("{}-threshold-hint", item.id);
+	let override_id = format!("{}-override", item.id);
+	let more_actions_for = format!(" for {}", item.id);
+	let ready_to_accept =
+		!below_threshold && has(ConsoleAction::Accept) && item.stage == Stage::Voting;
+	let more_decisions = (has(ConsoleAction::Duplicate) && !duplicate_targets.is_empty())
+		|| has(ConsoleAction::EditSummary)
+		|| has(ConsoleAction::Decline);
 
 	view! {
 		<details class="console-card" id=format!("item-{}", item.id)>
@@ -657,14 +697,17 @@ fn ConsoleCard(
 				<span class="console-meta meta-row">
 					<span>{kind_label}</span>
 					<span>{plural(item.votes.total() as usize, "vote")}</span>
-					{(!public_label(item.stage).eq_ignore_ascii_case(console_chip(item.stage))).then(|| view! { <span class="console-public">{format!("Portal: {}", public_label(item.stage))}</span> })}
+					{ready_to_accept.then(|| view! { <span class="console-ready">"Ready to accept"</span> })}
+					<span class="console-decision-status" role="status">{move || decided.get().and_then(Result::ok)}</span>
+					{move || decided.get().and_then(Result::err).map(|error| view! { <span class="console-decision-error" role="alert">{error}</span> })}
+					{matches!(item.stage, Stage::Received | Stage::Triaging | Stage::Quarantined).then(|| view! { <span class="console-public">"Not on the portal yet"</span> })}
 				</span>
 				<span class="console-chevron" aria-hidden="true"><span>"Review"</span><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6" /></svg></span>
 				<StageTrack stage=item.stage />
 			</summary>
 			<div class="console-body">
 				<h4 class="sr-only">{format!("{} · {}", item.id, heading_title)}</h4>
-				<div class="console-block"><h5>"Report from an anonymous user " <code class="console-viewer">{submitter.clone()}</code></h5><p class="console-quote">{item.submission.description.clone()}</p></div>
+				<div class="console-block"><h5>"Report from an anonymous visitor " <code class="console-viewer" title=submitter.clone()>{short_viewer(&submitter)}</code></h5><p class="console-quote">{item.submission.description.clone()}</p></div>
 				<div class="console-block"><h5>"Context"</h5><ul>{context_lines(&item, threshold).into_iter().map(|line| view! { <li>{line}</li> }).collect::<Vec<_>>()}</ul></div>
 				{item.triage.clone().map(|report| view! {
 					<div class="console-block">
@@ -681,7 +724,7 @@ fn ConsoleCard(
 					<h5>"What the portal shows"</h5>
 
 					{match (&entry.withheld, &entry.portal_title) {
-						(Some(reason), _) => view! { <p class="form-error">"Withheld from users: " {reason.clone()} ". Rewrite its public title."</p> }.into_any(),
+						(Some(reason), _) => view! { <p class="form-error">"Withheld from visitors: " {reason.clone()} ". Rewrite its public title."</p> }.into_any(),
 						(None, Some(portal_title)) => view! {
 							<div class="console-preview">
 								<strong>{portal_title.clone()}</strong>
@@ -715,9 +758,9 @@ fn ConsoleCard(
 						{has(ConsoleAction::Accept).then(|| view! {
 							<ActionForm action=act attr:class="console-action">
 								{accept_target}
-								<label class="field"><span>"Why accept"</span><input name="rationale" autocomplete="off" /></label>
+								<label class="field"><span>"Why accept " <small>"(optional, shown in the timeline)"</small></span><input name="rationale" autocomplete="off" /></label>
 								{below_threshold.then(|| view! {
-									<label class="field"><span>{format!("Only {} of {threshold} votes: why accept anyway?", item.votes.total())}</span><input name="override_rationale" required autocomplete="off" /></label>
+									<div class="field"><label for=override_id.clone()>"Why accept early " <small>"(required)"</small></label><small class="field-hint" id=threshold_hint.clone()>{format!("Only {} of {threshold} votes so far.", item.votes.total())}</small><input id=override_id.clone() name="override_rationale" required autocomplete="off" aria-describedby=threshold_hint.clone() /></div>
 								}.into_any())}
 								<button type="submit" class="button button-brand">"Accept"</button>
 							</ActionForm>
@@ -744,31 +787,38 @@ fn ConsoleCard(
 								<button type="submit" class="button button-brand">"Build with an agent"</button>
 							</ActionForm>
 						}.into_any())}
-						{(has(ConsoleAction::Duplicate) && !duplicate_targets.is_empty()).then(|| view! {
-							<ActionForm action=act attr:class="console-action">
-								{duplicate_target}
-								<label class="field"><span>"Fold into"</span>
-									<select name="duplicate_of">{duplicate_targets.iter().map(|(other, other_title)| {
-										let label = if suggested.contains(other) { format!("Similar · {other} · {other_title}") } else { format!("{other} · {other_title}") };
-										view! { <option value=other.clone()>{label}</option> }
-									}).collect::<Vec<_>>()}</select>
-								</label>
-								<button type="submit" class="button button-quiet">"Fold in as duplicate"</button>
-							</ActionForm>
-						}.into_any())}
-						{has(ConsoleAction::EditSummary).then(|| view! {
-							<ActionForm action=act attr:class="console-action">
-								{edit_summary_target}
-								<label class="field"><span>"Public title"</span><input name="summary" required autocomplete="off" value=item.summary_override.clone().or_else(|| item.triage.as_ref().map(|report| report.product_summary.clone())).unwrap_or_default() /></label>
-								<button type="submit" class="button button-quiet">"Save public title"</button>
-							</ActionForm>
-						}.into_any())}
-						{has(ConsoleAction::Decline).then(|| view! {
-							<ActionForm action=act attr:class="console-action">
-								{decline_target}
-								<label class="field"><span>"Why decline " <small>"(shown to users)"</small></span><input name="rationale" required autocomplete="off" /></label>
-								<button type="submit" class="button button-danger">"Decline"</button>
-							</ActionForm>
+						{more_decisions.then(|| view! {
+							<details class="console-more-decisions">
+								<summary>"More actions"<span class="sr-only">{more_actions_for.clone()}</span><svg class="chevron" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg></summary>
+								<div class="console-more-body">
+								{(has(ConsoleAction::Duplicate) && !duplicate_targets.is_empty()).then(|| view! {
+									<ActionForm action=act attr:class="console-action">
+										{duplicate_target}
+										<label class="field"><span>"Fold into"</span>
+											<select name="duplicate_of" required><option value="" disabled selected>"Choose the original…"</option>{duplicate_targets.iter().map(|(other, other_title)| {
+												let label = if suggested.contains(other) { format!("Similar · {other} · {other_title}") } else { format!("{other} · {other_title}") };
+												view! { <option value=other.clone()>{label}</option> }
+											}).collect::<Vec<_>>()}</select>
+										</label>
+										<button type="submit" class="button button-quiet">"Fold in as duplicate"</button>
+									</ActionForm>
+								}.into_any())}
+								{has(ConsoleAction::EditSummary).then(|| view! {
+									<ActionForm action=act attr:class="console-action">
+										{edit_summary_target}
+										<label class="field"><span>"Public title"</span><input name="summary" required autocomplete="off" value=item.summary_override.clone().or_else(|| item.triage.as_ref().map(|report| report.product_summary.clone())).unwrap_or_default() /></label>
+										<button type="submit" class="button button-quiet">"Save public title"</button>
+									</ActionForm>
+								}.into_any())}
+								{has(ConsoleAction::Decline).then(|| view! {
+									<ActionForm action=act attr:class="console-action">
+										{decline_target}
+										<label class="field"><span>"Why decline " <small>"(shown to visitors)"</small></span><input name="rationale" required autocomplete="off" /></label>
+										<button type="submit" class="button button-danger">"Decline"</button>
+									</ActionForm>
+								}.into_any())}
+								</div>
+							</details>
 						}.into_any())}
 						{has(ConsoleAction::Close).then(|| view! {
 							<ActionForm action=act attr:class="console-action">
@@ -791,4 +841,44 @@ fn ConsoleCard(
 		</details>
 	}
 	.into_any()
+}
+
+/// The item and action of the console's latest decision, so that item's card
+/// can say how it went after the page refreshes.
+#[derive(Clone, Copy)]
+struct LastDecision(RwSignal<Option<(String, String)>>);
+
+/// How the latest decision on `item` went: a short confirmation, or the error.
+fn decision_outcome(
+	act: ServerAction<FeedbackAction>,
+	item: String,
+) -> Signal<Option<Result<String, String>>> {
+	let last = use_context::<LastDecision>();
+	Signal::derive(move || {
+		let (decided_item, action) = last.and_then(|last| last.0.get())?;
+		if decided_item != item {
+			return None;
+		}
+		act.value().get().map(|outcome| {
+			outcome
+				.map(|()| decision_message(&action).to_owned())
+				.map_err(|error| action_error(&error))
+		})
+	})
+}
+
+/// What a card says after a decision succeeds.
+fn decision_message(action: &str) -> &'static str {
+	match action {
+		"accept" => "Accepted · now planned",
+		"decline" => "Declined · the reporter sees why",
+		"duplicate" => "Folded in as a duplicate",
+		"edit_summary" => "Public title saved",
+		"open_voting" => "Voting is open",
+		"create_issue" => "GitHub issue created",
+		"build_with_agent" => "Agent build started",
+		"resume" => "Triage is running again",
+		"close" => "Closed",
+		_ => "Saved",
+	}
 }

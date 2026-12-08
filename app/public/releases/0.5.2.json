@@ -7,7 +7,7 @@
 			"collapsed": false,
 			"entries": [
 				{
-					"summary": "Explain how to recover rejected release pull request updates",
+					"summary": "Rejected release pull request updates explain how to recover",
 					"details_markdown": "When a hosted release workflow can't update a release pull request that monochange didn't open, monochange.dev now tells you why, and asks you to close that pull request once and re-run the workflow so monochange opens a verified one.",
 					"change_type": "website_fix",
 					"bump": "patch",

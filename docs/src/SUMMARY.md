@@ -4,10 +4,10 @@
 
 # Get started
 
-- [Start here](guide/00-start-here.md)
+- [Quick start](guide/00-start-here.md)
 - [Installation](guide/01-installation.md)
 - [GitHub App installation](guide/github-app.md)
-- [Your first release plan](guide/02-setup.md)
+- [Plan your first release](guide/02-setup.md)
 
 # Core concepts
 
@@ -23,7 +23,7 @@
 - [Build accepted feedback with an agent](guide/feedback-agent-builds.md)
 - [Install feedback in a website or app](guide/feedback-widget.md)
 - [Connect a local or self-hosted feedback agent](guide/feedback-connected-agents.md)
-- [Share tasks with contributors](guide/feedback-shared-tasks.md)
+- [Shared tasks](guide/feedback-shared-tasks.md)
 
 # Advanced
 

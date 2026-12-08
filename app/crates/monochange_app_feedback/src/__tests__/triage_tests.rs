@@ -72,10 +72,7 @@ fn complete_bug_reports_suggest_verification_without_claiming_reproduction() {
 		ReproductionOutcome::NotReproduced { reasons: vec!["Suggested verification steps (not executed): Open /reports/quarterly in the app; Repeat the action described in the report; Compare the result with the reported behavior".into()] }
 	);
 	assert!(report.questions.is_empty());
-	assert_eq!(
-		report.product_summary,
-		"Problem on /reports/quarterly: Totals are off"
-	);
+	assert_eq!(report.product_summary, "Totals are off");
 }
 
 #[test]
@@ -119,7 +116,7 @@ fn bugs_without_context_ask_for_it() {
 			"Which app version are you running?",
 		]
 	);
-	assert_eq!(report.product_summary, "Problem: It crashed");
+	assert_eq!(report.product_summary, "It crashed");
 
 	let mut versionless = submission(FeedbackKind::BugReport, "It crashed");
 	versionless.page = Some(page("/reports", None));

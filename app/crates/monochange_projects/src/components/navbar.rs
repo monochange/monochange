@@ -3,7 +3,7 @@
 //! Both browser entries render this one header, so the website and the
 //! projects workspace share identical chrome: the site sections in the
 //! middle, and one primary action plus one account menu on the right.
-//! Marketing chrome uses Tailwind utilities + Release floor `@theme` tokens.
+//! Marketing chrome uses Tailwind utilities + the `--mc-*` `@theme` tokens.
 
 use leptos::html::Details;
 use leptos::html::Summary;
@@ -199,7 +199,7 @@ pub fn NavBar() -> impl IntoView {
 							<circle cx="12" cy="12" r="4" /><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5M17.5 17.5L19 19M5 19l1.5-1.5M17.5 6.5L19 5" />
 						</svg>
 					</button>
-					<div class="hidden items-center gap-3 min-[1024px]:flex">
+					<div class="session-slot hidden items-center gap-3 min-[1024px]:flex">
 						<SessionControls session=session sign_out=sign_out menu=desktop_menu />
 					</div>
 					<button
@@ -226,7 +226,7 @@ pub fn NavBar() -> impl IntoView {
 					}>
 						<SectionLinks />
 					</div>
-					<SessionControls session=session sign_out=sign_out menu=mobile_menu />
+					<SessionControls session=session sign_out=sign_out menu=mobile_menu mobile=true />
 				</div>
 			</nav>
 		</header>
@@ -286,6 +286,9 @@ fn SessionControls(
 	session: Resource<Result<Option<SessionUser>, server_fn::ServerFnError>>,
 	sign_out: ServerAction<Logout>,
 	menu: AccountMenu,
+	/// The mobile panel's copy keeps the portal's sign-in, so its menu is never empty.
+	#[prop(optional)]
+	mobile: bool,
 ) -> impl IntoView {
 	let location = use_location();
 	let pathname = location.pathname;
@@ -302,7 +305,7 @@ fn SessionControls(
 				Ok(Some(user)) => view! { <AccountControls user=user.clone() sign_out=sign_out menu=menu /> }.into_any(),
 				// The sign-in page is already the sign-in action, and a public
 				// portal carries its own sign-in prompts.
-				Ok(None) => (pathname.get() != "/login" && !pathname.get().starts_with("/p/")).then(|| sign_in("Sign in")).into_any(),
+				Ok(None) => (pathname.get() != "/login" && (mobile || !pathname.get().starts_with("/p/"))).then(|| sign_in("Sign in")).into_any(),
 				Err(_) => sign_in("Sign in again").into_any(),
 			})}
 
@@ -321,7 +324,9 @@ fn ProjectsLink() -> impl IntoView {
 	let current = move || in_workspace(&location.pathname.get());
 	let exact = move || location.pathname.get().trim_end_matches('/') == "/projects";
 	let class = move || {
-		let state = if current() {
+		// On a public portal the page's own call to action leads, so the
+		// workspace link stays tonal there.
+		let state = if current() || location.pathname.get().starts_with("/p/") {
 			BUTTON_CURRENT
 		} else {
 			BUTTON_BRAND
@@ -351,7 +356,7 @@ fn UserAvatar(user: SessionUser) -> impl IntoView {
 		.map_or('?', |character| character.to_ascii_uppercase());
 
 	view! {
-		<span class="grid size-8 shrink-0 place-items-center rounded-full bg-brand-100 font-display text-[0.95rem] font-extrabold text-brand-800" aria-hidden="true">
+		<span class="grid size-8 shrink-0 place-items-center rounded-full bg-brand-100 font-display text-[0.95rem] font-extrabold text-brand-800 dark:bg-brand-400/20 dark:text-brand-100" aria-hidden="true">
 			{initial.to_string()}
 		</span>
 	}

@@ -1,4 +1,4 @@
-# Share tasks with contributors
+# Shared tasks
 
 > **Experimental.** Projects can share and screen tasks today, and anyone can read them through the task API. The `monochange tasks` command that runs them on a contributor's machine and sends the work back comes next.
 

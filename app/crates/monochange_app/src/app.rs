@@ -35,13 +35,37 @@ use crate::server_fns::auth::SessionUser;
 // Leptos strips literal comments. The inert template below preserves this
 // contract in server output and occupies the same node during hydration.
 const WEBSITE_DIRECTION: &str = "<!--
-THESIS: Brand-first Release floor — ship every package from one calm workspace.
-OWN-WORLD: Mist/graphite grounds, teal accent, hero atmosphere, Bricolage + Hanken, --mc-* tokens.
-STORY: Open the workspace or install the CLI; prove product surfaces before the release-plan demo.
-FIRST VIEWPORT: Full-bleed hero with mark + wordmark, one headline, one sentence, CTAs. No cards or demo in the hero.
-FORM: Product floor → release manifest demo → ecosystems → workflow → close.
-FINISH: Align with docs/landing-design.md; keep auth and dashboard routes intact.
+THESIS: Change one package. See every release it touches.
+OWN-WORLD: Ultraviolet hero (#190c42), violet brand, saffron signal, mint/saffron/flare bumps, Bricolage + Hanken, --mc-* tokens.
+STORY: Install the CLI or open your projects; prove the release plan, then the workspace and feedback portal.
+FIRST VIEWPORT: Full-bleed hero with mark + wordmark, one headline, one sentence, CTAs.
+FINISH: Follow app/DESIGN.md; keep auth and workspace routes intact.
 -->";
+
+/// The site-wide description; portal pages set their own.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const SITE_DESCRIPTION: &str = "Free, open-source release planning for monorepos. Coordinate projects, releases, and feedback for your organizations across Cargo, npm, Dart, Python, and Go.";
+
+/// The description a shared link to `path` shows. Public feedback portals
+/// (`/p/…`) describe their own project, so they get none here.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn page_description(path: &str) -> Option<&'static str> {
+	let section = path.trim_end_matches('/');
+	// Feedback portals and docs chapters describe themselves.
+	if section.starts_with("/p/") || section == "/book" || section.starts_with("/book/") {
+		return None;
+	}
+	Some(match section {
+		"/changelog" => {
+			"What's new on monochange.dev, version by version. The CLI has its own release notes."
+		}
+		"/install" => {
+			"Install the monochange CLI with npm, Cargo, or Nix, then preview your first release plan."
+		}
+		"/pricing" => "monochange is free and open source. No tiers, no seats, no checkout.",
+		_ => SITE_DESCRIPTION,
+	})
+}
 
 // A fixed script can be allowed by its SHA-256 CSP hash; it runs before CSS
 // paints so a saved dark preference does not flash the server's light theme.
@@ -57,6 +81,8 @@ pub(crate) const THEME_INIT: &str = include_str!("theme-init.js");
 #[cfg(not(target_arch = "wasm32"))]
 pub fn shell(options: LeptosOptions) -> impl IntoView {
 	let frontend = crate::frontend::Frontend::current();
+	// A public feedback portal describes its own project instead of monochange.
+	let site_description = page_description(&crate::frontend::request_path());
 	view! {
 		<!DOCTYPE html>
 		<html lang="en">
@@ -65,18 +91,13 @@ pub fn shell(options: LeptosOptions) -> impl IntoView {
 				<meta name="viewport" content="width=device-width, initial-scale=1.0" />
 				<script inner_html=THEME_INIT></script>
 				<meta name="theme-color" content="#5433d1" />
-				<meta
-					name="description"
-					content="Free, open-source release planning for monorepos. Coordinate projects, releases, feedback, and org workspaces across six ecosystems."
-				/>
+				{site_description.map(|content| view! { <meta name="description" content=content /> })}
 				<link rel="icon" type="image/svg+xml" href="/favicon.svg" />
 				<link rel="icon" sizes="any" href="/favicon.ico" />
 				<link rel="manifest" href="/site.webmanifest" />
 				<meta property="og:image" content="https://monochange.dev/branding/social.png" />
-				<meta
-					property="og:image:alt"
-					content="monochange — release planning for monorepos"
-				/>
+				{site_description.map(|content| leptos::html::meta().attr("property", "og:description").attr("content", content))}
+				{leptos::html::meta().attr("property", "og:image:alt").attr("content", "monochange — release planning for monorepos")}
 				<meta name="twitter:card" content="summary_large_image" />
 				<link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
 				<AutoReload options=options.clone() />

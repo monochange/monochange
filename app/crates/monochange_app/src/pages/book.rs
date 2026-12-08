@@ -1,6 +1,7 @@
 //! The book inside the public website, with shared navigation and theme.
 
 use leptos::prelude::*;
+use leptos_meta::Meta;
 use leptos_meta::Title;
 use leptos_router::LazyRoute;
 use leptos_router::hooks::use_params_map;
@@ -194,9 +195,12 @@ fn book_chapter_view(page: BookPage) -> impl IntoView {
 	// patch-coverage:ignore-end
 
 	let groups = group_navigation(navigation);
+	let description = chapter_description(&chapter.html);
 
 	view! {
-		<Title text=format!("{} | monochange book", chapter.title) />
+		<Title text=format!("{} — monochange docs", chapter.title) />
+		<Meta name="description" content=description.clone() />
+		<Meta property="og:description" content=description />
 		<div class="book-layout">
 			<div class="book-mobilebar">
 				<button
@@ -242,11 +246,12 @@ fn book_chapter_view(page: BookPage) -> impl IntoView {
 				</div>
 				<nav class="book-nav" aria-label="Book chapters">
 					{groups.into_iter().map(|(section, links)| {
-						let heading = (section != "Overview").then(|| view! { <p class="book-nav-heading">{section}</p> });
+						let heading_id = (section != "Overview").then(|| format!("book-nav-{}", section.to_ascii_lowercase().replace(' ', "-")));
+						let heading = heading_id.clone().map(|id| view! { <p class="book-nav-heading" id=id>{section}</p> });
 						view! {
 							<div class="book-nav-group">
 								{heading}
-								<ul>
+								<ul aria-labelledby=heading_id>
 									{links.into_iter().map(|link| {
 										let active = current == link.href;
 										view! {
@@ -275,9 +280,8 @@ fn book_chapter_view(page: BookPage) -> impl IntoView {
 			<article class="book-article">
 				<nav class="book-breadcrumbs" aria-label="Breadcrumb">
 					<a href="/book">"Docs"</a>
-					<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg>
-					<span>{section}</span>
-					<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg>
+					<span aria-hidden="true">"/"</span>
+					{(section != "Overview").then(|| view! { <span>{section}</span><span aria-hidden="true">"/"</span> })}
 					<span aria-current="page">{leaf_title}</span>
 				</nav>
 				<div class="book-prose" inner_html=chapter.html on:click=copy_code />
@@ -502,7 +506,7 @@ fn BookSearch(open: RwSignal<bool>) -> impl IntoView {
 								<p class="book-search-empty" role="alert">"Search is unavailable right now. Please try again."</p>
 							}.into_any(),
 							SearchState::Done(hits) if hits.is_empty() => view! {
-								<p class="book-search-empty" role="status">"No results for “"{text}"”"</p>
+								<p class="book-search-empty" role="status">"No results for “"{text}"”."</p>
 							}.into_any(),
 							_ => ().into_any(),
 						}
@@ -594,6 +598,16 @@ mod browser {
 						f64::from(link.offset_top()) - f64::from(sidebar.client_height()) / 2.0;
 					sidebar.set_scroll_top(top.max(0.0) as i32);
 				}
+				// Code that fits its box needs no scroll stop or landmark.
+				let mut index = 1;
+				while let Some(block) = document.get_element_by_id(&format!("code-block-{index}")) {
+					if block.scroll_width() <= block.client_width() {
+						for attribute in ["tabindex", "role", "aria-label"] {
+							let _ = block.remove_attribute(attribute);
+						}
+					}
+					index += 1;
+				}
 				if let Ok(hash) = window().location().hash()
 					&& let Some(target) = hash
 						.strip_prefix('#')
@@ -683,6 +697,9 @@ mod browser {
 		let _ = button.class_list().add_1("is-copied");
 		let _ = set_timeout(
 			move || {
+				if let Some(status) = document().get_element_by_id("book-copy-status") {
+					status.set_text_content(Some(""));
+				}
 				button.set_text_content(Some("Copy"));
 				let _ = button.class_list().remove_1("is-copied");
 			},
@@ -775,6 +792,71 @@ mod browser {
 			}
 		});
 	}
+}
+
+/// The description a shared chapter link shows: the first paragraph that
+/// stands on its own, as plain text cut at a word near 155 characters. A
+/// paragraph that only introduces a list or example (ending in a colon)
+/// keeps its earlier sentences, or is skipped when it has none.
+pub(crate) fn chapter_description(html: &str) -> String {
+	const FALLBACK: &str = "The monochange docs: plan releases across Cargo, npm, Dart, Python, Go, and more, from changesets to published packages.";
+	const LIMIT: usize = 155;
+	// Only the chapter's introduction describes the whole chapter.
+	let introduction = html.split("<h2").next().unwrap_or(html);
+	let text = introduction.split("<p>").skip(1).find_map(|rest| {
+		let paragraph = rest.split("</p>").next().unwrap_or(rest);
+		standalone_text(&plain_text(paragraph))
+	});
+	let Some(text) = text else {
+		return FALLBACK.to_owned();
+	};
+	if text.chars().count() <= LIMIT {
+		return text;
+	}
+	let cut: String = text.chars().take(LIMIT).collect();
+	let mut cut = cut.rsplit_once(' ').map_or(cut.as_str(), |(head, _)| head);
+	// Never end inside a parenthesis the reader can't see closed.
+	if cut.matches('(').count() > cut.matches(')').count() {
+		cut = cut.rsplit_once(" (").map_or(cut, |(head, _)| head);
+	}
+	format!("{}…", cut.trim_end_matches([',', ';', ':', '.']))
+}
+
+/// `html` without tags, entities decoded and whitespace collapsed.
+fn plain_text(html: &str) -> String {
+	let mut text = String::with_capacity(html.len());
+	let mut in_tag = false;
+	for character in html.chars() {
+		match character {
+			'<' => in_tag = true,
+			'>' => in_tag = false,
+			_ if !in_tag => text.push(character),
+			_ => {}
+		}
+	}
+	let text = text
+		.replace("&amp;", "&")
+		.replace("&quot;", "\"")
+		.replace("&#39;", "'")
+		.replace("&lt;", "<")
+		.replace("&gt;", ">");
+	text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// The part of a paragraph that reads on its own, or `None` for a lead-in
+/// or a fragment too short to describe a page.
+fn standalone_text(text: &str) -> Option<String> {
+	// A lead-in into a list reads as a sentence once it ends in a full stop;
+	// with earlier sentences, those stand on their own instead.
+	let text = if let Some(lead) = text.strip_suffix(':') {
+		match lead.rsplit_once(". ") {
+			Some((head, _)) => format!("{head}."),
+			None => format!("{lead}."),
+		}
+	} else {
+		text.to_owned()
+	};
+	(text.split_whitespace().count() >= 4).then_some(text)
 }
 
 #[cfg(test)]

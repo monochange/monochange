@@ -34,12 +34,13 @@ async fn organization_avatars_use_the_image_or_an_accessible_initial_fallback() 
 #[tokio::test]
 async fn empty_workspace_offers_the_next_step_for_each_session() {
 	let signed_out = crate::tests::render(|| view! { <WorkspaceEmpty signed_in=false /> }).await;
-	assert!(signed_out.contains("Sign in with GitHub"));
-	assert!(!signed_out.contains("Connect repositories"));
+	assert!(signed_out.contains("Continue with GitHub"), "{signed_out}");
+	assert!(!signed_out.contains("Install the CLI"), "{signed_out}");
 
 	let signed_in = crate::tests::render(|| view! { <WorkspaceEmpty signed_in=true /> }).await;
-	assert!(signed_in.contains("Connect repositories"));
-	assert!(!signed_in.contains("Sign in with GitHub"));
+	assert!(signed_in.contains("Install the CLI"), "{signed_in}");
+	assert!(signed_in.contains("/book/guide/github-app"), "{signed_in}");
+	assert!(!signed_in.contains("Continue with GitHub"), "{signed_in}");
 }
 
 fn organization(
@@ -136,5 +137,42 @@ async fn a_workspace_that_fails_to_load_says_how_to_recover() {
 	assert!(
 		html.contains("<p role=\"alert\" class=\"project-empty\">Projects couldn't be loaded."),
 		"{html}"
+	);
+}
+
+#[test]
+fn feedback_summaries_lead_with_the_maintainers_turn() {
+	use monochange_app_feedback::Stage;
+	assert_eq!(
+		super::feedback_summary([Stage::Shipped, Stage::Declined].into_iter()),
+		vec!["Nothing waiting on you".to_owned()]
+	);
+	assert_eq!(
+		super::feedback_summary(
+			[
+				Stage::Received,
+				Stage::Triaging,
+				Stage::Voting,
+				Stage::Discussing,
+				Stage::Accepted,
+				Stage::Building,
+			]
+			.into_iter()
+		),
+		vec![
+			"2 need triage".to_owned(),
+			"1 open for votes".to_owned(),
+			"1 waiting on reporter".to_owned(),
+			"2 planned or in progress".to_owned(),
+		]
+	);
+	assert_eq!(
+		super::feedback_summary(
+			[Stage::Quarantined, Stage::Discussing, Stage::Discussing].into_iter()
+		),
+		vec![
+			"1 needs triage".to_owned(),
+			"2 waiting on reporters".to_owned()
+		]
 	);
 }

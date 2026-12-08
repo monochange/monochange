@@ -13,12 +13,13 @@ pub fn AccountPage() -> impl IntoView {
 	view! {
 		<section class="site-width dashboard-section">
 			<leptos_meta::Title text="Account and devices — monochange" />
+			<nav class="breadcrumbs" aria-label="Breadcrumb"><a href="/projects" target="_self">"Projects"</a><span aria-hidden="true">"/"</span><span aria-current="page">"Account and devices"</span></nav>
 			<h1>"Account and devices"</h1>
 			<p class="workspace-lede">
-				"Manage the AI model keys your projects use and the devices signed in to your monochange account."
+				"Manage the AI model keys your repositories use and the devices signed in to your monochange account."
 			</p>
 			<UserModelKeysSection />
-			<section class="repository-section account-devices" aria-labelledby="account-devices-title">
+			<section class="repository-section account-devices" id="devices" aria-labelledby="account-devices-title">
 			<div class="repository-heading"><h2 id="account-devices-title">"Devices"</h2></div>
 			<Suspense fallback=|| view! { <p role="status">"Loading devices…"</p> }>
 				{move || {

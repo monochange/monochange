@@ -67,7 +67,7 @@ pub fn ProjectsApp() -> impl IntoView {
 }
 
 /// The deployed website release. Release automation stamps it into the
-/// projects entry's `leptoskit.toml` with every monochange_app version, so
+/// projects entry's `leptoskit.toml` with every `monochange_app` version, so
 /// both entries' footers show the same release.
 fn website_version() -> &'static str {
 	include_str!("../../../projects/leptoskit.toml")

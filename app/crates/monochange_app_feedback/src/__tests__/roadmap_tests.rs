@@ -106,7 +106,7 @@ fn titles_prefer_the_maintainer_override() {
 	let mut item = bug_at(Stage::Voting);
 	assert_eq!(
 		public_title(&item).as_deref(),
-		Some("Problem on /reports/quarterly: Totals break in /app/src/billing.rs")
+		Some("Totals break in /app/src/billing.rs")
 	);
 	item.summary_override = Some("Quarterly totals are wrong".to_owned());
 	assert_eq!(
@@ -227,10 +227,7 @@ fn entries_describe_the_item_through_the_gate() {
 	assert!(public.title.contains("/app/src/billing.rs"));
 
 	let private = roadmap_entry(&item, policy(RepositoryVisibility::Private), &cadence()).unwrap();
-	assert_eq!(
-		private.title,
-		"Problem on /reports/quarterly: Totals break in [redacted]"
-	);
+	assert_eq!(private.title, "Totals break in [redacted]");
 	assert!(private.links.is_empty());
 }
 
