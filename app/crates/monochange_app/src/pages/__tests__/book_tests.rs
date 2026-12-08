@@ -26,7 +26,7 @@ async fn book_route_view_renders_the_shell_and_search_dialog() {
 	assert!(html.contains("Search every chapter"), "{html}");
 	assert!(html.contains("book-search-results"), "{html}");
 	assert!(
-		html.contains("Chapter not found") || html.contains("Loading the book"),
+		html.contains("Chapter not found") || html.contains("Loading the docs"),
 		"{html}"
 	);
 }

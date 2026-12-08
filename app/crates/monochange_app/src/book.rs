@@ -587,6 +587,11 @@ fn render_markdown(
 		anchor: None,
 		text: String::new(),
 	}];
+	// Column headings of the current table, repeated on each body cell as
+	// `data-label` so stacked rows on phones still name their columns.
+	let mut table_headers: Vec<String> = Vec::new();
+	let mut in_table_head = false;
+	let mut table_column = 0;
 	let mut events = Parser::new_ext(
 		markdown,
 		Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS,
@@ -699,20 +704,68 @@ fn render_markdown(
 				let _ = write!(
 					block,
 					"<button type=\"button\" class=\"code-copy\" aria-label=\"Copy code to \
-					 clipboard\">Copy</button></div><pre><code>{}</code></pre></div>",
+					 clipboard\">Copy</button></div><pre tabindex=\"0\" role=\"region\" aria-label=\"Code\"><code>{}</code></pre></div>",
 					generator.finalize()
 				);
 				rendered.push(Event::Html(block.into()));
 			}
 			Event::Start(Tag::Table(alignment)) => {
-				rendered.push(Event::Html("<div class=\"table-wrap\">".into()));
+				rendered.push(Event::Html(
+					"<div class=\"table-wrap\" tabindex=\"0\" role=\"region\" aria-label=\"Table\">".into(),
+				));
 				rendered.push(Event::Start(Tag::Table(alignment)));
 			}
 			Event::End(TagEnd::Table) => {
 				rendered.push(Event::End(TagEnd::Table));
 				rendered.push(Event::Html("</div>".into()));
 			}
+			Event::Start(Tag::TableHead) => {
+				table_headers.clear();
+				in_table_head = true;
+				rendered.push(event);
+			}
+			Event::End(TagEnd::TableHead) => {
+				in_table_head = false;
+				rendered.push(event);
+			}
+			Event::Start(Tag::TableRow) => {
+				table_column = 0;
+				rendered.push(event);
+			}
+			Event::Start(Tag::TableCell) if in_table_head => {
+				table_headers.push(String::new());
+				rendered.push(event);
+			}
+			Event::Start(Tag::TableCell) => {
+				let label = table_headers.get(table_column).map_or("", String::as_str);
+				table_column += 1;
+				rendered.push(Event::Html(
+					format!("<td data-label=\"{}\">", escape_html(label)).into(),
+				));
+			}
+			// Inline code with hyphenated flags or names breaks only at spaces,
+			// so a wrapped command never splits inside `--flag` or `a-b-c`.
+			Event::Code(ref text) if text.contains('-') && !in_table_head => {
+				if let Some(section) = sections.last_mut() {
+					push_search_text(&mut section.text, text);
+				}
+				let tokens = text
+					.split(' ')
+					.map(|token| {
+						if token.contains('-') {
+							format!("<span class=\"code-token\">{}</span>", escape_html(token))
+						} else {
+							escape_html(token)
+						}
+					})
+					.collect::<Vec<_>>()
+					.join(" ");
+				rendered.push(Event::InlineHtml(format!("<code>{tokens}</code>").into()));
+			}
 			Event::Text(ref text) | Event::Code(ref text) => {
+				if in_table_head && let Some(header) = table_headers.last_mut() {
+					header.push_str(text);
+				}
 				if let Some(section) = sections.last_mut() {
 					push_search_text(&mut section.text, text);
 				}
@@ -725,9 +778,10 @@ fn render_markdown(
 	let mut html = String::new();
 	pulldown_cmark::html::push_html(&mut html, rendered.into_iter());
 	let html = ammonia::Builder::default()
-		.add_tags(&["button"])
+		.add_tags(&["button", "span"])
 		.add_tag_attributes("button", &["type"])
-		.add_generic_attributes(&["id", "class", "aria-label"])
+		.add_generic_attributes(&["id", "class", "aria-label", "tabindex", "role"])
+		.add_tag_attributes("td", &["data-label"])
 		// Rewrite both Markdown URLs and URLs in embedded HTML. Invalid URLs are removed.
 		.url_relative(ammonia::UrlRelative::Custom(Box::new(BookLinks {
 			base: url::Url::parse(&format!(

@@ -26,15 +26,15 @@ const BUTTON: &str = "inline-flex min-h-12 shrink-0 items-center justify-center 
 /// The header's one filled action: sign in, or open your projects.
 const BUTTON_BRAND: &str = "bg-brand-700 text-white hover:bg-brand-800";
 /// The projects action while the visitor is already in the workspace.
-const BUTTON_CURRENT: &str = "bg-brand-100 text-brand-800 hover:bg-brand-200 dark:bg-brand-900 dark:text-brand-100 dark:hover:bg-brand-800";
+const BUTTON_CURRENT: &str = "bg-brand-100 text-brand-800 hover:bg-brand-200 dark:bg-brand-400/15 dark:text-brand-100 dark:hover:bg-brand-400/25";
 /// One row in the account menu. Rows inherit the menu's text colour, so the
 /// same hover tint works in the dropdown and on the homepage's mobile panel.
 const MENU_ROW: &str = "flex min-h-11 w-full items-center rounded-[10px] px-3 text-left font-bold no-underline transition-colors hover:bg-current/10";
 /// The account toggle: an avatar pill on wide screens, a full-width row naming
 /// the account in the mobile panel. Only the wide pill draws the outside-click layer.
-const ACCOUNT_TOGGLE: &str = "flex min-h-11 cursor-pointer list-none items-center gap-1.5 rounded-full border border-current/25 p-1 pr-2 transition-colors hover:border-brand-500 [&::-webkit-details-marker]:hidden min-[1101px]:group-open:before:fixed min-[1101px]:group-open:before:inset-0 min-[1101px]:group-open:before:cursor-default max-[1100px]:gap-3 max-[1100px]:rounded-[10px] max-[1100px]:border-0 max-[1100px]:px-3 max-[1100px]:py-1.5 max-[1100px]:font-bold max-[1100px]:hover:bg-current/10";
+const ACCOUNT_TOGGLE: &str = "flex min-h-11 cursor-pointer list-none items-center gap-1.5 rounded-full border border-current/25 p-1 pr-2 transition-colors hover:border-brand-500 [&::-webkit-details-marker]:hidden min-[1024px]:group-open:before:fixed min-[1024px]:group-open:before:inset-0 min-[1024px]:group-open:before:cursor-default max-[1023px]:gap-3 max-[1023px]:rounded-[10px] max-[1023px]:border-0 max-[1023px]:px-3 max-[1023px]:py-1.5 max-[1023px]:font-bold max-[1023px]:hover:bg-current/10";
 /// Buttons in the mobile panel span its width below the site sections.
-const MOBILE_BUTTON: &str = "max-[1100px]:mt-4 max-[1100px]:w-full";
+const MOBILE_BUTTON: &str = "max-[1023px]:mt-4 max-[1023px]:w-full";
 
 /// The site sections every page links to, in header order.
 const SECTIONS: [(&str, &str); 4] = [
@@ -169,24 +169,24 @@ pub fn NavBar() -> impl IntoView {
 			}
 		}>
 			<nav
-				class=format!("{SITE} relative flex min-h-[88px] items-center justify-between gap-8 max-[1100px]:min-h-[76px] max-[1100px]:flex-wrap max-[1100px]:gap-x-4 max-[1100px]:gap-y-0")
+				class=format!("{SITE} relative flex min-h-[88px] items-center justify-between gap-8 min-[1024px]:grid min-[1024px]:grid-cols-[1fr_auto_1fr] max-[1023px]:min-h-[76px] max-[1023px]:flex-wrap max-[1023px]:gap-x-4 max-[1023px]:gap-y-0")
 				aria-label="Main navigation"
 				on:keydown=move |event| close_menus_on_key(&event.key(), set_mobile_open, desktop_menu, mobile_menu)
 			>
-				<a href="/" target=move || target("/") class="inline-flex items-center gap-3 text-2xl font-bold tracking-[-0.035em] no-underline max-[1100px]:gap-2.5 max-[1100px]:text-[1.3rem]" aria-label="monochange home">
+				<a href="/" target=move || target("/") class="inline-flex items-center gap-3 text-2xl font-bold tracking-[-0.035em] no-underline max-[1023px]:gap-2.5 max-[1023px]:text-[1.3rem]" aria-label="monochange home">
 					<img src="/branding/mark.svg" width="36" height="36" alt="" class="shrink-0" />
-					<span class="brand-wordmark w-[154px] max-[1100px]:w-[138px]" aria-hidden="true" />
+					<span class="brand-wordmark w-[154px] max-[1023px]:w-[138px]" aria-hidden="true" />
 				</a>
 				<div class=move || {
 					if on_home.get() {
-						"hidden items-center gap-8 min-[1101px]:flex [&_a]:py-[0.65rem] [&_a]:font-bold [&_a]:text-mist [&_a:hover]:text-brand-400 [&_a[aria-current=page]]:text-brand-400"
+						"hidden items-center gap-8 min-[1024px]:flex [&_a]:py-[0.65rem] [&_a]:font-bold [&_a]:text-mist [&_a:hover]:text-brand-400 [&_a[aria-current=page]]:text-brand-400 [&_a[aria-current=page]]:underline [&_a[aria-current=page]]:decoration-2 [&_a[aria-current=page]]:underline-offset-8"
 					} else {
-						"hidden items-center gap-8 min-[1101px]:flex [&_a]:py-[0.65rem] [&_a]:font-bold [&_a:hover]:text-brand-600 [&_a[aria-current=page]]:text-brand-600 dark:[&_a:hover]:text-brand-400 dark:[&_a[aria-current=page]]:text-brand-400"
+						"hidden items-center gap-8 min-[1024px]:flex [&_a]:py-[0.65rem] [&_a]:font-bold [&_a:hover]:text-brand-600 [&_a[aria-current=page]]:text-brand-600 dark:[&_a:hover]:text-brand-400 dark:[&_a[aria-current=page]]:text-brand-400 [&_a[aria-current=page]]:underline [&_a[aria-current=page]]:decoration-2 [&_a[aria-current=page]]:underline-offset-8"
 					}
 				}>
 					<SectionLinks />
 				</div>
-				<div class="flex items-center gap-3 max-[1100px]:gap-1">
+				<div class="flex items-center gap-3 justify-self-end max-[1023px]:gap-1">
 					<button
 						class=control
 						on:click=move |_| color_mode.toggle.run(())
@@ -199,11 +199,11 @@ pub fn NavBar() -> impl IntoView {
 							<circle cx="12" cy="12" r="4" /><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5M17.5 17.5L19 19M5 19l1.5-1.5M17.5 6.5L19 5" />
 						</svg>
 					</button>
-					<div class="hidden items-center gap-3 min-[1101px]:flex">
+					<div class="hidden items-center gap-3 min-[1024px]:flex">
 						<SessionControls session=session sign_out=sign_out menu=desktop_menu />
 					</div>
 					<button
-						class=move || format!("{} min-[1101px]:hidden", control())
+						class=move || format!("{} min-[1024px]:hidden", control())
 						aria-label="Toggle navigation menu"
 						aria-expanded=move || mobile_open.get().to_string()
 						aria-controls="mobile-navigation"
@@ -214,7 +214,7 @@ pub fn NavBar() -> impl IntoView {
 				</div>
 				<div
 					id="mobile-navigation"
-					class="flex w-full flex-col border-t border-current/15 pb-5 pt-3 min-[1101px]:hidden"
+					class="flex w-full flex-col border-t border-current/15 pb-5 pt-3 min-[1024px]:hidden"
 					hidden=move || !mobile_open.get()
 				>
 					<div class=move || {
@@ -243,11 +243,26 @@ pub fn NavBar() -> impl IntoView {
 fn SectionLinks() -> impl IntoView {
 	let location = use_location();
 
-	SECTIONS.map(|(href, label)| {
-		view! {
-			<a href=href target=move || cross_surface_target(&location.pathname.get(), href) aria-current=move || section_is_current(&location.pathname.get(), href).then_some("page")>{label}</a>
-		}
-	})
+	// A project's public portal belongs to that project's users, so it keeps
+	// the header to the brand, theme, and account controls.
+	move || {
+		(!location.pathname.get().starts_with("/p/")).then(|| {
+			SECTIONS.map(|(href, label)| {
+				view! {
+					<a href=href target=move || cross_surface_target(&location.pathname.get(), href) aria-current=move || section_is_current(&location.pathname.get(), href).then_some("page")>{label}</a>
+				}
+			})
+		})
+	}
+}
+
+/// Whether `pathname` is part of the signed-in workspace.
+fn in_workspace(pathname: &str) -> bool {
+	!pathname.starts_with("/p/")
+		&& (is_projects_path(pathname)
+			|| ["/account", "/dashboard", "/connect"]
+				.iter()
+				.any(|prefix| pathname == *prefix || pathname.starts_with(&format!("{prefix}/"))))
 }
 
 /// Whether `pathname` is inside the site section that `href` links to.
@@ -264,7 +279,7 @@ fn section_is_current(pathname: &str, href: &str) -> bool {
 /// the header never flashes a loading state between pages.
 ///
 /// The wide header and the mobile panel each render one copy. Each copy is
-/// only displayed on its side of the 1100px breakpoint, so breakpoint
+/// only displayed on its side of the 1024px breakpoint, so breakpoint
 /// variants in one set of classes give each copy its own layout.
 #[component]
 fn SessionControls(
@@ -273,6 +288,7 @@ fn SessionControls(
 	menu: AccountMenu,
 ) -> impl IntoView {
 	let location = use_location();
+	let pathname = location.pathname;
 	let sign_in = move |label: &'static str| {
 		let href = navigation_sign_in_path(&location.pathname.get());
 		let target = cross_surface_target(&location.pathname.get(), &href);
@@ -284,7 +300,9 @@ fn SessionControls(
 		<Transition fallback=|| view! { <span class="sr-only" role="status">"Loading account…"</span> }>
 			{move || session.map(|result| match result {
 				Ok(Some(user)) => view! { <AccountControls user=user.clone() sign_out=sign_out menu=menu /> }.into_any(),
-				Ok(None) => sign_in("Sign in").into_any(),
+				// The sign-in page is already the sign-in action, and a public
+				// portal carries its own sign-in prompts.
+				Ok(None) => (pathname.get() != "/login" && !pathname.get().starts_with("/p/")).then(|| sign_in("Sign in")).into_any(),
 				Err(_) => sign_in("Sign in again").into_any(),
 			})}
 
@@ -298,7 +316,10 @@ fn SessionControls(
 #[component]
 fn ProjectsLink() -> impl IntoView {
 	let location = use_location();
-	let current = move || is_projects_path(&location.pathname.get());
+	// The workspace covers the projects pages and the account pages that
+	// manage it; a project's public portal (/p/…) is not part of it.
+	let current = move || in_workspace(&location.pathname.get());
+	let exact = move || location.pathname.get().trim_end_matches('/') == "/projects";
 	let class = move || {
 		let state = if current() {
 			BUTTON_CURRENT
@@ -306,13 +327,13 @@ fn ProjectsLink() -> impl IntoView {
 			BUTTON_BRAND
 		};
 
-		format!("{BUTTON} {state} {MOBILE_BUTTON} max-[1100px]:order-last")
+		format!("{BUTTON} {state} {MOBILE_BUTTON} max-[1023px]:order-last")
 	};
 
 	view! {
 		// /projects belongs to the projects browser entry; the link must load
 		// that entry as a document navigation.
-		<a href="/projects" target=cross_surface_target("/", "/projects") class=class aria-current=move || current().then_some("page")>"Projects"</a>
+		<a href="/projects" target=cross_surface_target("/", "/projects") class=class aria-current=move || if exact() { Some("page") } else if location.pathname.get().starts_with("/projects/") { Some("true") } else { None }>"Projects"</a>
 	}
 }
 
@@ -339,7 +360,7 @@ fn UserAvatar(user: SessionUser) -> impl IntoView {
 
 /// Account pages that live on the website entry, in menu order.
 const ACCOUNT_LINKS: [(&str, &str); 2] = [
-	("/dashboard", "Connect repositories"),
+	("/dashboard", "Repositories and keys"),
 	("/account", "Account and devices"),
 ];
 
@@ -359,17 +380,17 @@ fn AccountControls(
 
 	view! {
 		<ProjectsLink />
-		<details class="group relative max-[1100px]:mt-3 max-[1100px]:border-t max-[1100px]:border-current/15 max-[1100px]:pt-3" node_ref=menu.menu>
+		<details class="group relative max-[1023px]:mt-3 max-[1023px]:border-t max-[1023px]:border-current/15 max-[1023px]:pt-3" node_ref=menu.menu>
 			<summary class=ACCOUNT_TOGGLE node_ref=menu.toggle>
 				<UserAvatar user=user />
-				<span class="min-w-0 text-left min-[1101px]:sr-only">
+				<span class="min-w-0 text-left min-[1024px]:sr-only">
 					<span class="block text-[0.85rem] font-normal opacity-75"><span class="sr-only">"Account menu, "</span>"Signed in as"</span>
 					<span class="block truncate">{login.clone()}</span>
 				</span>
 				<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="16" height="16" aria-hidden="true" class="ml-auto shrink-0 transition-transform group-open:rotate-180"><path d="m6 9 6 6 6-6" /></svg>
 			</summary>
-			<div class="min-[1101px]:absolute min-[1101px]:right-0 min-[1101px]:top-[calc(100%+0.6rem)] min-[1101px]:z-10 min-[1101px]:w-72 min-[1101px]:rounded-2xl min-[1101px]:border min-[1101px]:border-rule min-[1101px]:bg-surface min-[1101px]:p-2 min-[1101px]:text-ink min-[1101px]:shadow-[0_24px_48px_-20px_rgb(25_21_46/0.35)] max-[1100px]:pl-11">
-				<p class="mb-1 border-b border-rule px-3 pb-3 pt-2 text-[0.85rem] text-mute max-[1100px]:hidden">
+			<div class="min-[1024px]:absolute min-[1024px]:right-0 min-[1024px]:top-[calc(100%+0.6rem)] min-[1024px]:z-10 min-[1024px]:w-72 min-[1024px]:rounded-2xl min-[1024px]:border min-[1024px]:border-rule min-[1024px]:bg-surface min-[1024px]:p-2 min-[1024px]:text-ink min-[1024px]:shadow-[0_24px_48px_-20px_rgb(25_21_46/0.35)] max-[1023px]:pl-11">
+				<p class="mb-1 border-b border-rule px-3 pb-3 pt-2 text-[0.85rem] text-mute max-[1023px]:hidden">
 					"Signed in as" <span class="block truncate text-base font-bold text-ink">{login}</span>
 				</p>
 				{ACCOUNT_LINKS.map(|(href, label)| view! {

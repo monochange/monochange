@@ -34,12 +34,25 @@ use monochange_projects::server_fns::portal::similar_requests;
 
 use crate::pages::organization::Unavailable;
 
-const STATUS_ORDER: [(PublicStatus, &str); 4] = [
-	(PublicStatus::InProgress, "In progress"),
-	(PublicStatus::Planned, "Planned"),
-	(PublicStatus::UnderReview, "Under review"),
-	(PublicStatus::Declined, "Declined"),
+/// Roadmap groups in the same order as the stats above them, each with the
+/// line shown while it is empty.
+const STATUS_ORDER: [(PublicStatus, &str, &str); 3] = [
+	(
+		PublicStatus::UnderReview,
+		"Under review",
+		"Nothing is waiting for votes right now.",
+	),
+	(PublicStatus::Planned, "Planned", "Nothing is planned yet."),
+	(
+		PublicStatus::InProgress,
+		"In progress",
+		"Nothing is in progress yet.",
+	),
 ];
+
+/// The status lines that only repeat a card's group or chip; cards show them
+/// as the chip instead of a second line.
+const GROUP_STATUS_LINES: [&str; 3] = ["Open for votes", "Accepted and planned", "In development"];
 
 /// Draws every `[redacted]` token as a redaction bar.
 pub fn with_redaction_bars(text: &str) -> Vec<AnyView> {
@@ -72,6 +85,15 @@ fn ship_window(window: &ShipWindow) -> Option<String> {
 		}
 		ShipWindow::Planned => Some("Planned · no date yet".to_owned()),
 		ShipWindow::Unscheduled => None,
+	}
+}
+
+/// "1 vote" or "N votes".
+fn vote_count(votes: u32) -> String {
+	if votes == 1 {
+		"1 vote".to_owned()
+	} else {
+		format!("{votes} votes")
 	}
 }
 
@@ -227,14 +249,16 @@ impl LazyRoute for PortalRoute {
 }
 
 /// The steps a visitor's own item moves through, in order.
-const TRACKER_STEPS: [&str; 5] = ["Shared", "Reviewed", "Planned", "Building", "Shipped"];
+pub(crate) const TRACKER_STEPS: [&str; 5] =
+	["Shared", "Reviewed", "Planned", "Building", "Shipped"];
 
 /// How far along the tracker `stage` is, or `None` once the item was
 /// declined or closed and will not move again.
-fn tracker_step(stage: Stage) -> Option<usize> {
+pub(crate) fn tracker_step(stage: Stage) -> Option<usize> {
 	match stage {
-		Stage::Received | Stage::Quarantined | Stage::Triaging | Stage::Discussing => Some(0),
-		Stage::Voting => Some(1),
+		Stage::Received | Stage::Quarantined | Stage::Triaging => Some(0),
+		// The team has looked at it and asked the reporter a question.
+		Stage::Discussing | Stage::Voting => Some(1),
 		Stage::Accepted => Some(2),
 		Stage::Building | Stage::InReview | Stage::Merged => Some(3),
 		Stage::Shipped => Some(4),
@@ -289,7 +313,7 @@ fn KindIcon(kind: FeedbackKind) -> impl IntoView {
 /// document navigation.
 #[component]
 fn SignInButton(href: String, #[prop(into)] label: String, class: &'static str) -> impl IntoView {
-	view! { <a href=href.clone() target=monochange_shared::routing::cross_surface_target("/p", &href) class=format!("button {class}")><GitHubMark />{label}</a> }
+	view! { <a href=href.clone() target=monochange_shared::routing::cross_surface_target("/p", &href) class=format!("button {class}")><GitHubMark />{label}<ArrowIcon /></a> }
 }
 
 #[component]
@@ -305,18 +329,19 @@ fn PortalContent(
 	let signed_in = snapshot.viewer.is_some();
 	let sign_in = |anchor: &str| portal_sign_in_path(&organization, &project, anchor);
 	let roadmap = snapshot.feed.roadmap.clone();
+	let entries_for = |status: PublicStatus| -> Vec<RoadmapEntry> {
+		roadmap
+			.iter()
+			.filter(|entry| entry.status == status)
+			.cloned()
+			.collect()
+	};
 	let groups = STATUS_ORDER
 		.iter()
-		.filter_map(|(status, heading)| {
-			let entries: Vec<RoadmapEntry> = roadmap
-				.iter()
-				.filter(|entry| entry.status == *status)
-				.cloned()
-				.collect();
-			(!entries.is_empty()).then_some((*status, *heading, entries))
-		})
+		.map(|(status, heading, empty)| (*status, *heading, *empty, entries_for(*status)))
 		.collect::<Vec<_>>();
-	let has_roadmap = !groups.is_empty();
+	let declined = entries_for(PublicStatus::Declined);
+	let has_roadmap = !roadmap.is_empty();
 	let stats = [
 		("Under review", count(&roadmap, PublicStatus::UnderReview)),
 		("Planned", count(&roadmap, PublicStatus::Planned)),
@@ -328,14 +353,47 @@ fn PortalContent(
 		Some(viewer) => {
 			view! {
 				<div class="portal-viewer">
-					{viewer.avatar_url.map(|url| view! { <img src=url alt="" width="32" height="32" /> })}
+					{match viewer.avatar_url {
+						Some(url) => view! { <img src=url alt="" width="32" height="32" /> }.into_any(),
+						None => view! { <span class="portal-viewer-initial" aria-hidden="true">{viewer.login.chars().next().map(|c| c.to_ascii_uppercase()).unwrap_or('?')}</span> }.into_any(),
+					}}
 					<span><b>{format!("@{}", viewer.login)}</b><small>"Your name stays private here"</small></span>
 				</div>
 			}
 			.into_any()
 		}
-		None => view! { <SignInButton href=sign_in("share") label="Sign in with GitHub" class="button-light portal-hero-sign-in" /> }.into_any(),
+		None => ().into_any(),
 	};
+
+	let awaiting_answers = snapshot
+		.own
+		.iter()
+		.filter(|own| own.question.is_some())
+		.count();
+	let row = {
+		let (organization, project, voted, threads) = (
+			organization.clone(),
+			project.clone(),
+			snapshot.voted.clone(),
+			snapshot.threads.clone(),
+		);
+		move |entry: RoadmapEntry| {
+			let voted = voted.contains(&entry.id);
+			let thread = threads.get(&entry.id).cloned().unwrap_or_default();
+			let sign_in = (!signed_in).then(|| {
+				portal_sign_in_path(&organization, &project, &format!("item-{}", entry.id))
+			});
+			view! { <RoadmapRow entry=entry voted=voted thread=thread organization=organization.clone() project=project.clone() vote=vote reply=reply sign_in=sign_in /> }
+		}
+	};
+	// The newest update for each item, so an item never shows two states.
+	let mut seen = std::collections::HashSet::new();
+	let updates = snapshot
+		.updates
+		.iter()
+		.filter(|notification| seen.insert(notification.item_id.clone()))
+		.cloned()
+		.collect::<Vec<_>>();
 
 	view! {
 		<Title text=format!("{} feedback — monochange", snapshot.project_name) />
@@ -350,7 +408,13 @@ fn PortalContent(
 				<dl class="portal-stats">
 					{stats.into_iter().map(|(label, value)| view! { <div><dt>{label}</dt><dd>{value}</dd></div> }).collect::<Vec<_>>()}
 				</dl>
-				<nav class="portal-jump" aria-label="Sections"><a href="#share">"Share"</a><a href="#roadmap">"Roadmap"</a><a href="#yours">"Yours"</a></nav>
+				{(awaiting_answers > 0).then(|| view! {
+					<p class="portal-hero-banner" role="status">
+						{if awaiting_answers == 1 { "The team asked you a question about your feedback.".to_owned() } else { format!("The team asked you {awaiting_answers} questions about your feedback.") }}
+						<a href="#yours">"Answer in Yours"</a>
+					</p>
+				})}
+				<nav class="portal-jump" aria-label="Sections"><a href="#share">"Share"</a><a href="#roadmap">"Roadmap"</a><a href="#yours">"Yours"{(awaiting_answers > 0).then(|| view! { <span class="portal-jump-badge">{awaiting_answers}<span class="sr-only">{if awaiting_answers == 1 { " needs your answer" } else { " need your answer" }}</span></span> })}</a></nav>
 			</div>
 		</section>
 		<div class="site-width portal-layout">
@@ -363,7 +427,7 @@ fn PortalContent(
 				} else {
 					view! {
 						<div class="portal-gate">
-							<div class="portal-gate-icons" aria-hidden="true"><span><KindIcon kind=FeedbackKind::BugReport /></span><span><KindIcon kind=FeedbackKind::FeatureRequest /></span></div>
+							<div class="portal-gate-icons" aria-hidden="true"><span><KindIcon kind=FeedbackKind::BugReport /><b>"Something's wrong"</b></span><span><KindIcon kind=FeedbackKind::FeatureRequest /><b>"I have an idea"</b></span></div>
 							<p>"Sign in with GitHub to share, vote, and hear about every step until it ships. One account counts once, and your GitHub name isn't shown on this page."</p>
 							<SignInButton href=sign_in("share") label="Continue with GitHub" class="button-brand" />
 						</div>
@@ -380,26 +444,39 @@ fn PortalContent(
 
 				{if has_roadmap {
 					view! {
-						<div class="portal-groups">{groups.into_iter().map(|(status, heading, entries)| view! {
-							<div class="portal-group" data-status=status_class(status)>
-								<h3><span class="portal-dot" aria-hidden="true"></span>{heading}<span class="portal-count">{entries.len()}</span></h3>
-								<ul class="portal-list">
-									{entries.into_iter().map(|entry| {
-										let voted = snapshot.voted.contains(&entry.id);
-										let thread = snapshot.threads.get(&entry.id).cloned().unwrap_or_default();
-										let sign_in = sign_in(&format!("item-{}", entry.id));
-										view! { <RoadmapRow entry=entry voted=voted thread=thread organization=organization.clone() project=project.clone() vote=vote reply=reply sign_in=(!signed_in).then_some(sign_in) /> }
-									}).collect::<Vec<_>>()}
-								</ul>
-							</div>
-						}).collect::<Vec<_>>()}</div>
+						<div class="portal-groups">{groups.into_iter().map(|(status, heading, empty, entries)| {
+							let rows = entries.iter().cloned().map(|entry| row(entry)).collect::<Vec<_>>();
+							view! {
+								<div class="portal-group" data-status=status_class(status)>
+									<h3><span class="portal-dot" aria-hidden="true"></span>{heading}<span class="portal-count" aria-hidden="true">{entries.len()}</span><span class="sr-only">{format!(", {}", entries.len())}</span></h3>
+									{if entries.is_empty() {
+										view! { <p class="portal-group-empty">{empty}</p> }.into_any()
+									} else {
+										view! { <ul class="portal-list">{rows}</ul> }.into_any()
+									}}
+								</div>
+							}
+						}).collect::<Vec<_>>()}
+						{(!declined.is_empty()).then(|| view! {
+							<details class="portal-group portal-declined" data-status="declined">
+								<summary><h3><span class="portal-dot" aria-hidden="true"></span>"Declined"<span class="portal-count" aria-hidden="true">{declined.len()}</span><span class="sr-only">{format!(", {}", declined.len())}</span></h3></summary>
+								<ul class="portal-list">{declined.iter().cloned().map(|entry| row(entry)).collect::<Vec<_>>()}</ul>
+							</details>
+						})}
+						</div>
 					}.into_any()
 				} else {
 					view! { <div class="portal-empty"><KindIcon kind=FeedbackKind::FeatureRequest /><p>"Nothing on the roadmap yet. Be the first to share an idea."</p></div> }.into_any()
 				}}
+				{snapshot.feed.shipped.is_empty().then(|| view! {
+					<div class="portal-group" data-status="shipped">
+						<h3><span class="portal-dot" aria-hidden="true"></span>"Shipped"<span class="portal-count" aria-hidden="true">"0"</span><span class="sr-only">", 0"</span></h3>
+						<p class="portal-group-empty">"Nothing has shipped yet."</p>
+					</div>
+				})}
 				{(!snapshot.feed.shipped.is_empty()).then(|| view! {
 					<div class="portal-group" data-status="shipped">
-						<h3><span class="portal-dot" aria-hidden="true"></span>"Recently shipped"<span class="portal-count">{snapshot.feed.shipped.len()}</span></h3>
+						<h3><span class="portal-dot" aria-hidden="true"></span>"Recently shipped"<span class="portal-count" aria-hidden="true">{snapshot.feed.shipped.len()}</span><span class="sr-only">{format!(", {}", snapshot.feed.shipped.len())}</span></h3>
 						<ol class="portal-timeline">
 							{snapshot.feed.shipped.iter().map(|entry| view! {
 								<li>
@@ -418,10 +495,10 @@ fn PortalContent(
 
 				{if !signed_in {
 					view! {
-						<div class="portal-gate portal-gate-quiet">
-							<p>"Sign in to follow what you share, from the first reply to the release that ships it."</p>
-							<SignInButton href=sign_in("yours") label="Sign in with GitHub" class="button-quiet" />
-						</div>
+						<p class="portal-gate-quiet">
+							{let href = sign_in("yours"); view! { <a class="text-link-inline" href=href.clone() target=monochange_shared::routing::cross_surface_target("/p", &href)>"Sign in"</a> }}
+							" to follow what you share, from the first reply to the release that ships it."
+						</p>
 					}.into_any()
 				} else if snapshot.own.is_empty() {
 					view! { <p class="project-empty">"What you share appears here, with every update until it ships."</p> }.into_any()
@@ -432,11 +509,11 @@ fn PortalContent(
 						</ul>
 					}.into_any()
 				}}
-				{(!snapshot.updates.is_empty()).then(|| view! {
+				{(!updates.is_empty()).then(|| view! {
 					<div class="portal-group">
-						<h3>"Updates"</h3>
+						<h3>"Updates on items you follow"</h3>
 						<ul class="portal-updates">
-							{snapshot.updates.iter().map(|notification| view! {
+							{updates.iter().map(|notification| view! {
 								<li><span class="portal-id">{notification.item_id.clone()}</span><strong>{with_redaction_bars(&notification.update.title)}</strong><span>{with_redaction_bars(&notification.update.body)}</span></li>
 							}).collect::<Vec<_>>()}
 						</ul>
@@ -480,16 +557,26 @@ fn RoadmapRow(
 			// The sign-in href leaves the projects entry for the website's
 			// /login screen.
 			view! {
-				<a class="portal-vote-button" href=href.clone() target=monochange_shared::routing::cross_surface_target("/p", href) aria-label=format!("Sign in with GitHub to vote ({})", entry.votes)>{chevron}<span>{entry.votes}</span></a>
+				<a class="portal-vote-button" href=href.clone() target=monochange_shared::routing::cross_surface_target("/p", href) aria-label=format!("Sign in to vote for {} ({})", entry.title, vote_count(entry.votes))>{chevron}<span>{entry.votes}</span></a>
 			}
 			.into_any()
 		}
 
 		_ => {
-			let vote_label = if voted {
-				format!("Remove your vote ({})", entry.votes)
+			let vote_label = if !votable {
+				format!(
+					"Voting closed: {} ({})",
+					entry.title,
+					vote_count(entry.votes)
+				)
+			} else if voted {
+				format!(
+					"Remove your vote for {} ({})",
+					entry.title,
+					vote_count(entry.votes)
+				)
 			} else {
-				format!("Vote ({})", entry.votes)
+				format!("Vote for {} ({})", entry.title, vote_count(entry.votes))
 			};
 
 			let (organization, project, item) =
@@ -508,20 +595,26 @@ fn RoadmapRow(
 	};
 
 	let anchor = format!("item-{}", entry.id);
+	let show_status = !GROUP_STATUS_LINES.contains(&entry.status_line.as_str());
+	let body_class = if show_status || !entry.links.is_empty() {
+		"portal-card-body"
+	} else {
+		"portal-card-body no-status"
+	};
 	let thread_view = (discussable || !thread.is_empty()).then(|| {
-		view! { <Thread thread=thread item=entry.id.clone() organization=organization.clone() project=project.clone() reply=reply discussable=discussable sign_in=sign_in.clone() /> }
+		view! { <Thread thread=thread item=entry.id.clone() organization=organization.clone() project=project.clone() reply=reply discussable=discussable sign_in=sign_in.clone() title=entry.title.clone() /> }
 	});
 
 	view! {
 		<li class="portal-card" id=anchor>
 			{vote_control}
-			<div class="portal-card-body">
+			<div class=body_class>
 				<div class="portal-card-tags">
 					<span class="portal-kind-tag"><KindIcon kind=entry.kind />{kind}</span>
-					{ship_window(&entry.ship_window).map(|label| view! { <span class="portal-ship">{label}</span> })}
+					{ship_window(&entry.ship_window).or_else(|| (entry.status == PublicStatus::UnderReview).then(|| if entry.status_line == "We have a follow-up question" { "Needs info".to_owned() } else { "Open for votes".to_owned() })).map(|label| { let tone = if label == "Needs info" { "signal" } else { "" }; view! { <span class="portal-ship" data-tone=tone>{label}</span> } })}
 				</div>
 				<h4>{with_redaction_bars(&entry.title)}</h4>
-				<p class="portal-card-status">{with_redaction_bars(&entry.status_line)}</p>
+				{show_status.then(|| view! { <p class="portal-card-status">{with_redaction_bars(&entry.status_line)}</p> })}
 				{(!entry.links.is_empty()).then(|| view! {
 					<div class="portal-links">
 						{entry.links.iter().map(|link| { let (label, url) = link_label(link); view! { <a href=url rel="noopener noreferrer">{label}</a> } }).collect::<Vec<_>>()}
@@ -542,14 +635,18 @@ fn Thread(
 	reply: ServerAction<PortalReply>,
 	discussable: bool,
 	sign_in: Option<String>,
+	/// The item's public title, read after the link text by screen readers.
+	#[prop(optional, into)]
+	title: String,
 ) -> impl IntoView {
+	let context = format!(" on {title}");
 	let summary = match thread.len() {
 		0 => "Start the discussion".to_owned(),
 		1 => "1 comment".to_owned(),
 		count => format!("{count} comments"),
 	};
 	let composer = discussable.then(|| match sign_in {
-		Some(href) => view! { <a class="text-link portal-thread-sign-in" href=href.clone() target=monochange_shared::routing::cross_surface_target("/p", &href)>"Sign in with GitHub to join the discussion"</a> }.into_any(),
+		Some(href) => view! { <a class="text-link portal-thread-sign-in" href=href.clone() target=monochange_shared::routing::cross_surface_target("/p", &href)>"Continue with GitHub to join the discussion"<span class="sr-only">{context.clone()}</span></a> }.into_any(),
 		None => {
 			view! {
 				<ActionForm action=reply attr:class="portal-reply">
@@ -566,7 +663,7 @@ fn Thread(
 
 	view! {
 		<details class="portal-thread">
-			<summary><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v11H9l-5 4V5Z" /></svg>{summary}</summary>
+			<summary><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v11H9l-5 4V5Z" /></svg>{summary}<span class="sr-only">{context}</span></summary>
 			<div class="portal-messages">
 				{thread.iter().map(|message| view! {
 					<div class="portal-message" data-author=author_class(message.author)><b>{author_label(message.author)}</b><p>{with_redaction_bars(&message.body)}</p></div>
@@ -593,7 +690,7 @@ fn PortalTracker(stage: Stage) -> impl IntoView {
 					std::cmp::Ordering::Greater => "next",
 				};
 
-				view! { <li data-state=progress aria-current=(index == current).then_some("step")><span>{*step}</span></li> }
+				view! { <li data-state=progress aria-current=(index == current).then_some("step")><span>{*step}</span>{(progress == "done").then(|| view! { <span class="sr-only">" (done)"</span> })}</li> }
 			}).collect::<Vec<_>>()}
 		</ol>
 	}
@@ -607,7 +704,7 @@ fn OwnRow(
 	project: String,
 	reply: ServerAction<PortalReply>,
 ) -> impl IntoView {
-	let anchor = format!("item-{}", own.id);
+	let anchor = format!("yours-{}", own.id);
 	let awaiting = own.question.is_some();
 	let item_id = own.id.clone();
 	let question = own.question.clone().map(|question| {
@@ -625,7 +722,7 @@ fn OwnRow(
 	view! {
 		<li class="portal-own" class:awaiting=awaiting id=anchor>
 			<div class="portal-own-head"><span class="portal-id">{own.id.clone()}</span>{awaiting.then(|| view! { <span class="portal-needs-you">"Needs your answer"</span> })}</div>
-			<h4>{with_redaction_bars(&own.update.title)}</h4>
+			<h3>{with_redaction_bars(&own.update.title)}</h3>
 			<p class="portal-status">{with_redaction_bars(&own.update.body)}</p>
 			<PortalTracker stage=own.stage />
 			{question}
@@ -704,14 +801,14 @@ pub fn MarkdownEditor(
 		<div class="editor">
 			<div class="editor-bar">
 				<span class="editor-label" id=format!("{name}-label")>{label}</span>
-				<div class="editor-tabs" role="tablist">
-					<button type="button" role="tab" aria-selected=move || (!previewing.get()).to_string() on:click=move |_| set_previewing.set(false)>"Write"</button>
-					<button type="button" role="tab" aria-selected=move || previewing.get().to_string() on:click=move |_| set_previewing.set(true)>"Preview"</button>
+				<div class="editor-tabs" role="group" aria-label="Editor mode">
+					<button type="button" aria-pressed=move || (!previewing.get()).to_string() on:click=move |_| set_previewing.set(false)>"Write"</button>
+					<button type="button" aria-pressed=move || previewing.get().to_string() on:click=move |_| set_previewing.set(true)>"Preview"</button>
 				</div>
 			</div>
 			<div class="editor-toolbar" role="toolbar" aria-label="Formatting" hidden=move || previewing.get()>
 				{MarkdownFormat::TOOLBAR.into_iter().map(|action| view! {
-					<button type="button" title=action.label() aria-label=action.label() on:click=move |_| format(action)>{action.glyph()}</button>
+					<button type="button" title=action.label() aria-label=action.label() on:click=move |_| format(action)><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d=action.icon_path() /></svg></button>
 				}).collect::<Vec<_>>()}
 			</div>
 			<textarea

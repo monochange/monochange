@@ -223,7 +223,7 @@ fn require_projects(
 
 #[cfg(not(target_arch = "wasm32"))]
 fn not_found() -> server_fn::ServerFnError {
-	server_fn::ServerFnError::new("That organisation or project isn't available to you.")
+	server_fn::ServerFnError::new("That organization or project isn't available to you.")
 }
 
 /// A project the signed-in user maintains, resolved for feedback.

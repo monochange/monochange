@@ -87,10 +87,10 @@ fn line_formats_work_on_the_last_line() {
 }
 
 #[rstest]
-fn every_toolbar_button_has_a_name_and_glyph() {
+fn every_toolbar_button_has_a_name_and_icon() {
 	for format in MarkdownFormat::TOOLBAR {
 		assert!(!format.label().is_empty());
-		assert!(!format.glyph().is_empty());
+		assert!(!format.icon_path().is_empty());
 	}
 
 	assert_eq!(MarkdownFormat::BulletList.label(), "Bulleted list");

@@ -68,6 +68,7 @@ pub fn ProjectsHome() -> impl IntoView {
 		},
 	);
 	view! {
+		<leptos_meta::Title text="Your projects — monochange" />
 		<section class="site-width dashboard-section projects-home">
 			<h1>"Your projects"</h1>
 			<p class="projects-intro">"One place for the products you ship."</p>
@@ -102,9 +103,10 @@ fn WorkspaceOrganization(organization: OrganizationSummary) -> AnyView {
 				<div><h2><a href=path.clone()>{login.clone()}</a></h2><p>{count}</p></div>
 			</div>
 			{if organization.projects.is_empty() {
-				view! { <p class="project-empty">"No projects yet. " <a href=path class="text-link">"Open " {login} " to manage projects" <ArrowIcon /></a></p> }.into_any()
+				view! { <p class="project-empty">"No projects yet. " <a href=path class="text-link">"Manage " {login} "'s projects" <ArrowIcon /></a></p> }.into_any()
 			} else {
-				view! { <ul class="project-grid">{organization.projects.into_iter().map(|project| view! { <ProjectCard href=monochange_shared::project_path(&login, &project.slug) project=project /> }.into_inner()).collect::<Vec<_>>()}</ul> }.into_any()
+				let new_project = format!("{path}#new-project");
+				view! { <ul class="project-grid">{organization.projects.into_iter().map(|project| view! { <ProjectCard href=monochange_shared::project_path(&login, &project.slug) project=project /> }.into_inner()).collect::<Vec<_>>()}<li><a class="project-new-toggle" href=new_project><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>"New project"<span class="sr-only">{format!(" in {login}")}</span></a></li></ul> }.into_any()
 			}}
 		</li>
 	}
@@ -113,10 +115,12 @@ fn WorkspaceOrganization(organization: OrganizationSummary) -> AnyView {
 
 #[component]
 fn WorkspaceEmpty(signed_in: bool) -> impl IntoView {
+	// Signed in without repositories, the CLI is the quickest start; the
+	// repository page explains when connecting opens.
 	let (href, label) = if signed_in {
-		("/dashboard", "Connect repositories")
+		("/install", "Install the CLI")
 	} else {
-		("/login?next=%2Fprojects", "Sign in with GitHub")
+		("/login?next=%2Fprojects", "Continue with GitHub")
 	};
 	view! {
 		<div class="projects-empty">
@@ -126,7 +130,8 @@ fn WorkspaceEmpty(signed_in: bool) -> impl IntoView {
 				<p>"Bring your repositories together in a workspace for the products you ship."</p>
 				<div class="actions">
 					<a class="button button-brand" href=href target="_self">{label}</a>
-					<a class="text-link" href="/book" target="_self">"Read the book"</a>
+					{signed_in.then(|| view! { <a class="text-link" href="/dashboard" target="_self">"Repositories and keys"</a> })}
+					<a class="text-link" href="/book" target="_self">"Read the docs"</a>
 				</div>
 			</div>
 		</div>

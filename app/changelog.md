@@ -40,16 +40,16 @@ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #927](https://g
 
 You can now connect your own AI provider API keys on monochange.dev so GitHub Actions workflows can request CI job decisions through the monochange GitHub App without storing provider secrets in every repository.
 
-- **Account AI model keys (`/account`)** — Save encrypted API keys for OpenRouter, OpenCode Go, Ollama Cloud, or any HTTPS OpenAI-compatible endpoint. Keys are write-only (only the last four characters appear after saving), can be verified with a live **Test** check through the server proxy, and can be deleted at any time. The account page also lists every repository linked to your personal keys and lets you remove any link directly, even after losing organization access or when an installation is suspended.
-- **Repository linking (`/dashboard`)** — Choose which of your saved personal keys powers each personal repository on your dashboard, or clear the selection when a personal repository should not use a key. Organization repositories show their organization key state and do not accept personal keys.
-- **Organization keys (`/projects/:organization`)** — Organization owners and admins can configure a single active organization key for the organization's repositories. Personal model keys apply only to repositories owned by a user account, and organization repositories require an organization key.
-- **GitHub Actions CI decision proxy (`POST /api/hosted_ci_decide`)** — A public leptoskit RPC operation (`hosted_ci_decide`, request body `{"request": ...}`) allowing workflows in repositories with the monochange GitHub App installed to authenticate with their GitHub Actions OIDC token (`aud = https://monochange.dev`) and request per-job run/skip decisions using the organization's key for organization repositories or the linked personal key for personal user repositories. Errors return `{"status", "error", "message"}`; upstream provider failures return HTTP 502 with fixed server-authored status messages (balance, rejected key, rate limit, or generic failure) and never forward raw provider response bodies.
+- **AI model keys in Account and devices** — Save encrypted API keys for OpenRouter, OpenCode Go, Ollama Cloud, or any HTTPS OpenAI-compatible endpoint. Keys are write-only (only the last four characters appear after saving), can be verified with a live **Test** check through the server proxy, and can be deleted at any time. The account page also lists every repository linked to your personal keys and lets you remove any link directly, even after losing organization access or when an installation is suspended.
+- **Keys for each repository in Repositories and keys** — Choose which of your saved personal keys powers each personal repository, or clear the selection when a personal repository should not use a key. Organization repositories show their organization key state and do not accept personal keys.
+- **Organization keys on your organization page** — Organization owners and admins can configure a single active organization key for the organization's repositories. Personal model keys apply only to repositories owned by a user account, and organization repositories require an organization key.
+- **CI decisions from GitHub Actions** — Workflows in repositories with the monochange GitHub App installed sign in with their GitHub Actions identity and ask which jobs to run. Organization repositories use the organization's key, and personal repositories use the key you linked. When your AI provider can't answer, you see a short reason (low balance, rejected key, or rate limit) instead of the provider's raw response.
 
 ## 0.5.2
 
 ### Improved
 
-- **Explain how to recover rejected release pull request updates.** When a hosted release workflow fails to refresh an existing release pull request with HTTP 422 because the pull request was not created by this deployment's verified flow, monochange.dev now tells you why it was rejected and to close that pull request once and re-run the release workflow so monochange opens a verified one. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #915](https://github.com/monochange/monochange/pull/915) · _Related issues:_ [#138](https://github.com/monochange/monochange/issues/138)
+- **Explain how to recover rejected release pull request updates.** When a hosted release workflow can't update a release pull request that monochange didn't open, monochange.dev now tells you why, and asks you to close that pull request once and re-run the workflow so monochange opens a verified one. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #915](https://github.com/monochange/monochange/pull/915) · _Related issues:_ [#138](https://github.com/monochange/monochange/issues/138)
 
 ## 0.5.1
 
@@ -88,7 +88,7 @@ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #893](https://g
 
 The website and the projects workspace now share the violet of the monochange logo instead of a borrowed teal. Pages sit on a soft lavender ground in the light theme and a deep aubergine in the dark theme, and the homepage opens on a rich ultraviolet band. Links, buttons and focus outlines stay easy to see in both themes.
 
-The release preview on the homepage now shows each change by its colour as well as its label: a patch shows in mint, a minor in saffron and a major in coral. Packages that only release because they depend on the change stay violet, so you can see at a glance what you changed and what it pulled along. Status badges, notices and errors in the workspace use the same small set of colours, so they look the same wherever you see them.
+The release preview on the homepage now shows each change by its colour as well as its label: a patch shows in mint, a minor in saffron and a major in orange. Packages that only release because they depend on the change stay violet, so you can see at a glance what you changed and what it pulled along. Status badges, notices and errors in the workspace use the same small set of colours, so they look the same wherever you see them.
 
 ### Improved
 
@@ -128,7 +128,7 @@ Install commands and code samples in the book are now readable in the dark theme
 
 ### New
 
-- **Document `[ci]` configuration for the `monochange ci` gatekeeper.** The configuration guide now documents the `[ci]` table: provider settings, `ai_can_skip`, unconditional and ignored paths, `[ci.jobs.<id>]` roots, paths and `always`, feature-aware root tables that pin the cargo feature selection a job builds, the `--on-error run-all` fail-safe, and a recommended gate workflow. The published JSON schemas include the new section. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #867](https://github.com/monochange/monochange/pull/867)
+- **Learn how to set up the CI gatekeeper.** The docs now explain how to set up the CI gatekeeper: which providers it uses, which paths always run or never run, how each job's files are chosen, and the safe default that runs everything when a decision fails. A recommended workflow shows the whole setup. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #867](https://github.com/monochange/monochange/pull/867)
 
 #### Collect feedback inside your apps and review agent plans
 
@@ -144,12 +144,10 @@ Website builders and CMS pages can also paste a hosted iframe without installing
 
 _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #872](https://github.com/monochange/monochange/pull/872)
 
-Visitors see a mist/graphite page with teal actions instead of the old violet/indigo marketing chrome, and the homepage opens with the brand before any demo.
+The website got a new look, and the home page now opens with the brand before any demo.
 
 - **Brand-first hero** — Full-bleed dark hero with the mark and wordmark, one headline (“Ship every package from one floor.”), one supporting sentence, and CTAs to open the workspace or install the CLI. The interactive release-plan demo moves below the fold.
 - **Product floor** — Linked Projects, Releases, Feedback, and Org/dashboard rows sit under the hero so the site reads as a workspace product, not only a CLI pitch.
-- **Shared `--mc-*` tokens** — Light/dark CSS custom properties (`--mc-page`, `--mc-accent`, `--mc-hero`, …) and Tailwind `@theme` colors drive chrome and atmosphere; landing/nav/footer compose with utilities instead of new semantic CSS class stacks.
-- **Lint-ready components** — Homepage sections use `#[component]` + `view!` with PascalCase names for leptoskit component lints.
 
 ### Improved
 

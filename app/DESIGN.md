@@ -51,6 +51,13 @@ colors:
   danger-hover: "#900d2a"
   danger-soft: "#ffe3e6"
   danger-dark: "#fca0a7"
+  danger-soft-dark: "#4a1020"
+  signal-soft: "#feefc7"
+  signal-deep: "#8d5403"
+  signal-soft-dark: "#462d0b"
+  signal-text-dark: "#fbe08a"
+  field-border-light: "#817d9f"
+  field-border-dark: "#7a75a0"
 typography:
   display:
     fontFamily: "Bricolage Grotesque, sans-serif"
@@ -117,6 +124,8 @@ rounded:
   navigation-control: "10px"
   control: "12px"
   panel: "16px"
+  chip: "6px"
+  pill: "999px"
 spacing:
   action-gap: "1rem"
   inset: "1.5rem"
@@ -212,14 +221,14 @@ Every value was chosen in OKLCH so the steps are perceptually even across both t
 - `brand-600` (`oklch(0.535 0.24 285)`) is the light-theme accent (`--mc-accent`): links, current navigation, focus rings, step numerals and ecosystem icons. `brand-700` (`--mc-accent-deep`) fills primary buttons, colours chip text on the soft accent, and is the browser `theme-color`; `brand-800` is its hover.
 - `brand-400` (`oklch(0.72 0.175 287)`) is the dark-theme accent and the accent on the hero, including the hero navigation. `brand-500` is the dark theme's deep accent.
 - `brand-300` colours the changeset package name and dependency rows in the console, borders the outlined hero button, and fills the pressed package choice with `brand-950` text.
-- `brand-100` fills the hero's light button and the current-page navigation pill (`brand-700` or `brand-800` text); `brand-200` is its hover. In the dark theme the current-page pill is `brand-900` with `brand-100` text.
+- `brand-100` fills the hero's light button and the current-page navigation pill (`brand-700` or `brand-800` text); `brand-200` is its hover. In the dark theme the current-page pill is a soft `brand-400` tint (15% over the page) with `brand-100` text, so the current state has the same weight in both themes and never reads as a primary button.
 
 ### Neutral
 
 - Light: `page-light` (`#f1effb`, lavender paper), `surface-light` (white panels), `ink-light` (`#19152e`, the wordmark's aubergine), `muted-light` (`#625f7e`) and `rule-light` (`#d5d3e9`).
 - Dark: `page-dark` (`#120f24`, aubergine night), `surface-dark` (`#1f1a36`), `ink-dark` (`#f3f2fc`), `muted-dark` (`#b4b0cf`) and `rule-dark` (`#383456`).
 - `accent-soft-light` and `accent-soft-dark` fill status chips, selection and the mark tiles on the login and pricing pages.
-- `hero` (`#190c42`, `oklch(0.215 0.095 286)`) is the ultraviolet band behind the home hero, the pricing statement, the portal hero and every command block, in both themes. `hero-fg` and `hero-muted` are its text. The light theme's workspace band uses `ink-light` instead; the dark theme uses `hero`.
+- `hero` (`#190c42`, `oklch(0.215 0.095 286)`) is the ultraviolet band behind the home hero, the pricing statement, the portal hero and every command block, in both themes. `hero-fg` and `hero-muted` are its text. The home page's sign-in band uses `hero` too, so every page has one dark.
 
 ### Semantic hues
 
@@ -303,7 +312,7 @@ The manifest enters with a `12px` upward settling movement over `.7s`, using `cu
 
 ## Shapes
 
-Version strategy controls use the smallest recorded curve. Theme and menu controls use the navigation-control curve. Buttons, commands, and availability notices use the control curve. The release manifest and login panel use the panel curve. One-pixel rules separate content. Avatar images are circular.
+Chips and inline code use the `chip` curve, and status pills, counts and jump links use the `pill` curve. Version strategy controls use the smallest recorded curve. Theme and menu controls use the navigation-control curve. Buttons, commands, and availability notices use the control curve. The release manifest and login panel use the panel curve. One-pixel rules separate content. Avatar images are circular.
 
 The selected three-part mark uses flowing curved silhouettes. Use `public/branding/mark.svg` as the canonical vector. The wordmark is custom lettering; keep its proportions and use the dark asset when the page is dark.
 
@@ -313,25 +322,29 @@ The selected three-part mark uses flowing curved silhouettes. Use `public/brandi
 
 Buttons have a minimum height of `48px`, centered content, bold text, and the recorded padding and curve. Primary buttons use the brand variant; light and outlined buttons sit on the ultraviolet hero band. The outlined variant has a one-pixel `brand-300` border. All variants retain their respective hover colors.
 
-Keyboard focus uses a three-pixel accent outline with a four-pixel offset. The portal hero changes that outline to `brand-200`. Text actions use underlines, bold text, and vertical padding. Decorative arrow SVGs inherit the action color and do not supply its accessible name.
+Keyboard focus uses a three-pixel accent outline with a four-pixel offset. On the ultraviolet hero and command blocks the outline is `brand-200`; focusable code blocks draw it inside the block (offset `-3px`) so it is never clipped or set against the light page.
+
+The **surface button** (`button-quiet`) is the secondary action on light grounds: `surface` fill, a one-pixel `rule` border, `mc-accent` text, the control curve and `48px` height. Destructive surface buttons use danger text (`button-danger-quiet`). Use it for "Read the docs" on status pages, "Edit project", "Generate plan" and "Sign out everywhere".
+
+Form fields (inputs, selects, textareas, the Markdown editor, search fields and the vote pill) use `field-border` for their outline, which meets the 3:1 non-text contrast rule; `rule` stays for dividers. Text actions use underlines, bold text, and vertical padding. Decorative arrow SVGs inherit the action color and do not supply its accessible name.
 
 ### Navigation
 
 The home link pairs the selected mark with the appropriate exact wordmark. Desktop links show an accent hover and current-page state. At the narrow breakpoint, the desktop group and sign-in button give way to a menu control. The menu exposes `aria-expanded` and `aria-controls`, closes on Escape or a route change, and gives each row a minimum `44px` height.
 
-Both browser entries render the same header, so the website and the projects workspace share one set of chrome. Signed out, the right-hand end holds the theme toggle and one filled sign-in button.
+Both browser entries render the same header, so the website and the projects workspace share one set of chrome. Signed out, the right-hand end holds the theme toggle and one filled sign-in button; `/login` and a project's public portal leave that button out because the page already carries its own sign-in. A project's public portal (`/p/…`) also drops the section links, keeping the header to the mark, theme and account controls, and ends with a one-line "Feedback powered by monochange" footer.
 
 ### Account menu
 
 Signed in, the right-hand end holds the theme toggle, a **Projects** link, and one account menu in place of the separate buttons it replaces. The Projects link is the header's one filled action and takes the tinted current-page treatment while the visitor is inside the workspace.
 
-The account menu is a `<details>` disclosure. On wide screens its toggle is a pill holding the GitHub avatar (the visitor's initial on a `brand-100` disc when there is no avatar) and a chevron, with the account named for screen readers only. The open menu is a `w-72` panel with the panel curve, a rule border and a soft shadow. It opens with "Signed in as" and the login, followed by **Connect repositories**, **Account and devices**, and **Sign out**. Every row is at least `44px` tall and tints on hover from its own text color, so the same row works in the dropdown and on the homepage's dark mobile panel.
+The account menu is a `<details>` disclosure. On wide screens its toggle is a pill holding the GitHub avatar (the visitor's initial on a `brand-100` disc when there is no avatar) and a chevron, with the account named for screen readers only. The open menu is a `w-72` panel with the panel curve, a rule border and a soft shadow. It opens with "Signed in as" and the login, followed by **Repositories and keys**, **Account and devices**, and **Sign out**. Every row is at least `44px` tall and tints on hover from its own text color, so the same row works in the dropdown and on the homepage's dark mobile panel.
 
 The menu closes on Escape, on a route change, and on an outside click, with CSS only: the open menu draws a transparent full-viewport layer from its toggle. Focus returns to the toggle. In the mobile panel the toggle becomes a full-width row naming the account, the same rows open in place beneath it, and the Projects link closes the panel as a full-width button. Session refetches keep the current controls on screen, so the header never flashes between pages.
 
 ### Footer
 
-One shared footer ends every public page and every projects page, so a visitor never notices which entry served the page. It has a hairline top rule and three columns on wide screens: the mark and wordmark above a one-line statement of what monochange is ("Release planning for monorepos."); the site links (Install, Read the book, Changelog, It's free) and GitHub; and the free-and-open-source line with its attribution. Below `760px` the columns stack into one. The tagline stays plain and describes the product, never repeating the homepage headline. Links between the two entries use document navigation, and only the website entry shows the deployed website version, linked to its changelog.
+One shared footer ends every public page and every projects page, so a visitor never notices which entry served the page. It has a hairline top rule and three columns on wide screens: the mark and wordmark above a one-line statement of what monochange is ("Release planning for monorepos."); the site links (Install, Docs, Changelog, Pricing) and GitHub; and the free-and-open-source line with its attribution. Below `760px` the columns stack into one. The tagline stays plain and describes the product, never repeating the homepage headline. Links between the two entries use document navigation, and both entries show the deployed website version, linked to its changelog.
 
 Theme and menu controls have minimum `44px` square hit areas. The theme button names the theme it will select. The app restores a stored preference after hydration, otherwise uses the system preference. The skip link appears on focus and targets `#main-content`. Header anchor clearance uses `7rem` scroll padding.
 
@@ -351,11 +364,11 @@ Colour carries the bump level (see **The Bump Scale Rule**): the changed row, it
 
 The login panel uses the theme-aware panel background, the panel curve, and `2.5rem` padding. On narrow screens it uses `2rem 1.5rem`. Its GitHub action appears only when authentication has a usable URL; unavailable sign-in has an explicit notice. The app uses GitHub sign-in rather than a styled text-input form.
 
-The GitHub App availability notice uses the theme-aware panel background, the control curve, and the inset padding. Installation commands use the `hero` ground with `hero-fg` text in both themes; book code highlights keywords in `brand-400`, strings in mint, constants in saffron and names in flare. The dark walkthrough command uses a border against the section background. Both preserve whitespace and allow local horizontal scrolling.
+The GitHub App availability notice uses the theme-aware panel background, the control curve, and the inset padding. Installation commands use the `hero` ground with `hero-fg` text in both themes; book code highlights keywords in `brand-400`, strings in mint, constants in saffron and names in flare. The dark walkthrough command uses a border against the section background. Command blocks preserve whitespace; long shell snippets wrap below desktop widths instead of hiding a scroll, and a long command is broken deliberately with a trailing `\`. Inline code never breaks inside a hyphenated flag or name.
 
 ### Workspace and status content
 
-Repository lists use ruled rows, a bold repository name, secondary access and installation details, and a free label. Loading, session failure, repository failure, and empty states use direct messages and the relevant sign-in, book, or setup action. Green and red authentication callback utilities are local status treatments, not additional brand accents.
+Repository lists use ruled rows, a bold repository name, secondary access and installation details, and a free label. Loading, session failure, repository failure, and empty states use direct messages and the relevant sign-in, book, or setup action. The sign-in result page is a surface panel with a mint (success) or danger (failure) icon disc, an h1 and one brand button.
 
 Status chips use the soft accent fill with `mc-accent-deep` text, and `mc-accent` text in the dark theme, so they stay legible in both themes.
 
@@ -365,7 +378,7 @@ Status chips use the soft accent fill with `mc-accent-deep` text, and `mc-accent
 
 The book at `/book` uses a docs layout that lines up with the header container. It has three parts: the chapter sidebar, the reading column, and an "On this page" outline. The sidebar is a `16rem`-wide column with a hairline right rule. It sticks below the header and fills the rest of the viewport height. Its scrollbar is thin and only appears on hover, and it keeps the current chapter scrolled into view. At the top of the sidebar sits the search trigger, which shows the `⌘ K` or `Ctrl K` shortcut. Below that, chapters are grouped under the `SUMMARY.md` part headings, nested chapters are indented by `data-depth`, and the current chapter takes the tinted `aria-current` treatment. The `13rem` outline appears only at `1280px` and wider. It lists second- and third-level headings and highlights the section being read.
 
-Below `1024px` the sidebar becomes a drawer. A sticky bar holds the Menu button, the breadcrumb, and a search icon. The drawer closes on Escape, on a backdrop click, and on a route change. At `760px` and below, code blocks and tables run full bleed, and the previous and next cards stack.
+Below `1024px` the sidebar becomes a drawer. A sticky bar holds the Menu button, the breadcrumb, and a search icon. The drawer closes on Escape, on a backdrop click, and on a route change. At `760px` and below, code blocks and tables run full bleed, tables stack into one record per row (each cell keeps the page gutter and is prefixed with its column heading), and the previous and next cards stack.
 
 The reading column is capped at `46rem`. Headings carry a hover `#` anchor. Code blocks have a bar with the language label and a Copy button, and tables scroll inside their own wrapper. Each chapter ends with an "Edit this chapter on GitHub" link and previous and next cards. Search is a modal dialog with a combobox input and grouped results, where matched terms are marked; it fills the screen at `640px` and below. A thin progress bar and a skeleton cover chapter loads, so the layout never collapses between pages.
 
@@ -373,7 +386,7 @@ The reading column is capped at `46rem`. Headings carry a hover `#` anchor. Code
 
 The public portal at `/p/{org}/{project}` opens with the ultraviolet hero: the project name, its description, four counts (under review, planned, in progress, shipped) in a ruled strip, and the visitor's GitHub identity or a light **Sign in with GitHub** button. Two violet radial glows sit behind the hero; they are decoration, so the hero still reads on the flat `hero` field. Roadmap status dots use the semantic hues: violet for planned and in progress, saffron for under review, mint for shipped and a muted violet-grey for declined.
 
-Below it, the roadmap is a board of cards grouped by status, each group marked by a coloured dot and a count. Wide layouts put the roadmap on the left and the composer and "Yours" on the right; narrow layouts stack composer, roadmap, then "Yours". The vote control is a tall pill with a chevron and a tabular count; the pressed state fills with the brand gradient and uses `aria-pressed`. Signed-out visitors see the same control as a sign-in link.
+Below it, the roadmap is a board of cards grouped by status, each group marked by a coloured dot and a count. Wide layouts put the composer and the roadmap on the left and "Yours" on the right, matching the reading order; narrow layouts stack composer, roadmap, then "Yours". Roadmap groups follow the stat order (under review, planned, in progress, shipped), empty groups show one dashed line, and declined items fold into a closed disclosure. Saffron means "waiting on you": the question banner, the "Yours" count, the "Needs your answer" chip and the "Needs info" card chip. The vote control is a tall pill with a chevron and a tabular count; the pressed state fills with the brand gradient and uses `aria-pressed`. Signed-out visitors see the same control as a sign-in link.
 
 Writing needs GitHub sign-in, so signed-out composers and discussions show a dashed invitation panel instead of a form; reading never does. A visitor's own items carry a five-step tracker (shared, reviewed, planned, building, shipped) with `aria-current="step"`, and declined or closed items show their status instead. Every action stays a plain form that works before hydration.
 

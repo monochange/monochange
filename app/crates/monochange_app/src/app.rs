@@ -176,13 +176,14 @@ fn LoginPage() -> impl IntoView {
 				<p>
 					"Sign in to see your connected repositories and manage your monochange workspace."
 				</p>
-				<a href=BOOK_URL class="text-link">"Just looking for the CLI? Read the book."</a>
+				<a href=BOOK_URL class="text-link">"Just looking for the CLI? Read the docs."</a>
 			</div>
 		}
 		.into_any()
 	};
 
 	view! {
+		<Title text="Sign in — monochange" />
 		<section class="login-section site-width">
 			{copy}
 			<div class="login-panel">
@@ -197,15 +198,15 @@ fn LoginPage() -> impl IntoView {
 				<div class="mt-10">
 					<Suspense fallback=|| {
 						view! {
-							<div class="mx-auto h-12 w-64 animate-pulse rounded-xl bg-gray-100 dark:bg-gray-800" />
+							<div class="login-skeleton" aria-hidden="true" />
 						}
 					}>
 						{move || {
 							login_url.get().map(|url| {
 								if url.is_empty() {
 									view! {
-										<div class="rounded-xl border border-red-200 bg-red-50 p-4 dark:border-red-800 dark:bg-red-950">
-											<p class="text-sm text-red-600 dark:text-red-400">
+										<div class="login-error" role="alert">
+											<p>
 												GitHub sign-in is unavailable right now. Please try again later.
 											</p>
 										</div>
@@ -224,8 +225,9 @@ fn LoginPage() -> impl IntoView {
 											</svg>
 											Continue with GitHub
 											<svg
-												class="size-4 transition-transform group-hover:translate-x-0.5"
+												class="size-4"
 												fill="none"
+												aria-hidden="true"
 												viewBox="0 0 24 24"
 												stroke-width="2"
 												stroke="currentColor"
@@ -329,106 +331,57 @@ impl LazyRoute for AuthCallbackRoute {
 
 	fn view(this: Self) -> AnyView {
 		let AuthCallbackRoute { result } = this;
+		let projects_target =
+			monochange_shared::routing::cross_surface_target("/auth/callback", "/projects");
 		view! {
-					<div class="flex min-h-[80vh] items-center justify-center">
-						<Suspense fallback=|| {
-							view! {
-								<div class="text-center">
-									<div class="mx-auto size-12 animate-spin rounded-full border-4 border-brand-200 border-t-brand-600" />
-									<p class="mt-4 text-sm text-gray-500">Completing sign in...</p>
-								</div>
-							}
-						}>
-							{move || {
-								result.get().map(|r| {
-									match r {
-										Ok(user) => {
-											view! {
-												<div class="text-center">
-													<div class="mx-auto mb-4 flex size-16 items-center justify-center rounded-full bg-green-100 dark:bg-green-900">
-														<svg
-															class="size-8 text-green-600 dark:text-green-400"
-															fill="none"
-															viewBox="0 0 24 24"
-															stroke-width="2"
-															stroke="currentColor"
-														>
-															<path
-																stroke-linecap="round"
-																stroke-linejoin="round"
-																d="M4.5 12.75l6 6 9-13.5"
-															/>
-														</svg>
-													</div>
-													<h2 class="text-2xl font-bold text-gray-900 dark:text-white">
-														Signed in!
-													</h2>
-													<p class="mt-2 text-gray-600 dark:text-gray-400">
-														Welcome, {user.github_login}!
-													</p>
-													<a
-														href="/dashboard"
-														class="mt-8 inline-flex items-center gap-x-2 rounded-xl bg-brand-600 px-6 py-3 text-sm font-semibold text-white shadow-sm hover:bg-brand-700 transition-colors"
-													>
-														Go to dashboard
-														<svg
-															class="size-4"
-															fill="none"
-															viewBox="0 0 24 24"
-															stroke-width="2"
-															stroke="currentColor"
-														>
-															<path
-																stroke-linecap="round"
-																stroke-linejoin="round"
-																d="M13.5 4.5L21 12m0 0l-7.5 7.5M21 12H3"
-															/>
-														</svg>
-													</a>
-												</div>
-											}
-											.into_any()
-										}
-										Err(e) => {
-											view! {
-												<div class="text-center">
-													<div class="mx-auto mb-4 flex size-16 items-center justify-center rounded-full bg-red-100 dark:bg-red-900">
-														<svg
-															class="size-8 text-red-600 dark:text-red-400"
-															fill="none"
-															viewBox="0 0 24 24"
-															stroke-width="2"
-															stroke="currentColor"
-														>
-															<path
-																stroke-linecap="round"
-																stroke-linejoin="round"
-																d="M6 18L18 6M6 6l12 12"
-															/>
-														</svg>
-													</div>
-													<h2 class="text-2xl font-bold text-red-600 dark:text-red-400">
-														Sign in failed
-													</h2>
-													<p class="mt-2 text-gray-600 dark:text-gray-400">
-														{e}
-													</p>
-													<a
-														href="/login"
-														class="mt-8 inline-block rounded-xl bg-brand-600 px-6 py-3 text-sm font-semibold text-white hover:bg-brand-700 transition-colors"
-													>
-														Try again
-													</a>
-												</div>
-											}
-											.into_any()
-										}
+			<Title text="Signing in — monochange" />
+			<section class="site-width auth-result">
+				<Suspense fallback=|| {
+					view! {
+						<div class="auth-panel" role="status">
+							<div class="auth-spinner" aria-hidden="true" />
+							<p class="auth-detail">"Completing sign-in…"</p>
+						</div>
+					}
+				}>
+					{move || {
+						result.get().map(|r| {
+							match r {
+								Ok(user) => {
+									view! {
+										<div class="auth-panel" role="status">
+											<span class="auth-icon" data-tone="success" aria-hidden="true">
+												<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 12.75l6 6 9-13.5" /></svg>
+											</span>
+											<h1>"You're signed in."</h1>
+											<p class="auth-detail">{format!("Welcome, @{}.", user.github_login)}</p>
+											<a href="/projects" target=projects_target class="button button-brand">
+												"Open your projects"
+												<svg class="size-4" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M13.5 4.5L21 12m0 0l-7.5 7.5M21 12H3" /></svg>
+											</a>
+										</div>
 									}
-								})
-							}}
-						</Suspense>
-					</div>
-				}
+									.into_any()
+								}
+								Err(e) => {
+									view! {
+										<div class="auth-panel" role="alert">
+											<span class="auth-icon" data-tone="danger" aria-hidden="true">
+												<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18L18 6M6 6l12 12" /></svg>
+											</span>
+											<h1>"Sign-in didn't finish."</h1>
+											<p class="auth-detail">{e}</p>
+											<a href="/login" class="button button-brand">"Try again"</a>
+										</div>
+									}
+									.into_any()
+								}
+							}
+						})
+					}}
+				</Suspense>
+			</section>
+		}
 				.into_any()
 	}
 }

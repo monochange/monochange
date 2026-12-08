@@ -107,7 +107,7 @@ fn BookSkeleton() -> impl IntoView {
 				<div class="book-skeleton-line"></div>
 			</aside>
 			<article class="book-article">
-				<p class="sr-only" role="status">"Loading the book…"</p>
+				<p class="sr-only" role="status">"Loading the docs…"</p>
 				<div class="book-skeleton-title"></div>
 				<div class="book-skeleton-line is-wide"></div>
 				<div class="book-skeleton-line is-wide"></div>
@@ -144,7 +144,7 @@ fn BookPageView(result: Result<Option<BookPage>, ServerFnError>) -> impl IntoVie
 		Err(_) => {
 			view! {
 				<div class="book-message site-width">
-					<p role="alert">"The book is unavailable right now. Please try again."</p>
+					<p role="alert">"The docs are unavailable right now. Please try again."</p>
 				</div>
 			}
 			.into_any()
@@ -184,6 +184,7 @@ fn book_chapter_view(page: BookPage) -> impl IntoView {
 	let section = chapter.section.clone();
 	let crumb_section = chapter.section.clone();
 	let crumb_title = chapter.title.clone();
+	let leaf_title = chapter.title.clone();
 
 	// patch-coverage:ignore-start -- scroll position, focus, and clipboard only exist in the browser after hydration.
 	#[cfg(target_arch = "wasm32")]
@@ -213,7 +214,7 @@ fn book_chapter_view(page: BookPage) -> impl IntoView {
 					<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg>
 					<span class="is-current">{crumb_title}</span>
 				</p>
-				<button type="button" class="book-mobilebar-search" aria-label="Search the book" on:click=open_search>
+				<button type="button" class="book-mobilebar-search" aria-label="Search the docs" on:click=open_search>
 					<SearchIcon />
 				</button>
 			</div>
@@ -231,7 +232,7 @@ fn book_chapter_view(page: BookPage) -> impl IntoView {
 				<div class="book-sidebar-top">
 					<button type="button" class="book-search-trigger" on:click=open_search>
 						<SearchIcon />
-						<span>"Search the book"</span>
+						<span>"Search the docs"</span>
 						<kbd class="book-search-kbd">
 							<span class="book-kbd-mac">"⌘"</span>
 							<span class="book-kbd-other">"Ctrl "</span>
@@ -273,11 +274,14 @@ fn book_chapter_view(page: BookPage) -> impl IntoView {
 			</aside>
 			<article class="book-article">
 				<nav class="book-breadcrumbs" aria-label="Breadcrumb">
-					<a href="/book">"Book"</a>
+					<a href="/book">"Docs"</a>
 					<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg>
 					<span>{section}</span>
+					<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg>
+					<span aria-current="page">{leaf_title}</span>
 				</nav>
 				<div class="book-prose" inner_html=chapter.html on:click=copy_code />
+				<p id="book-copy-status" class="sr-only" role="status"></p>
 				<footer class="book-article-footer">
 					<a class="book-edit" href=format!("https://github.com/monochange/monochange/blob/main/docs/src/{}", chapter.source)>
 						<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9" /><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" /></svg>
@@ -458,17 +462,18 @@ fn BookSearch(open: RwSignal<bool>) -> impl IntoView {
 	view! {
 		<div class="book-search" class:is-open=move || open.get() hidden=move || !open.get()>
 			<div class="book-search-backdrop" on:click=move |_| open.set(false)></div>
-			<div class="book-search-dialog" role="dialog" aria-modal="true" aria-label="Search the book">
+			<div class="book-search-dialog" role="dialog" aria-modal="true" aria-label="Search the docs">
 				<div class="book-search-field">
 					<SearchIcon />
 					<input
 						node_ref=input
 						type="search"
-						placeholder="Search the book"
+						placeholder="Search the docs"
+						aria-label="Search the docs"
 						autocomplete="off"
 						spellcheck="false"
 						role="combobox"
-						aria-expanded="true"
+						aria-expanded=move || matches!(state.get(), SearchState::Done(ref hits) if !hits.is_empty()).to_string()
 						aria-controls="book-search-results"
 						aria-autocomplete="list"
 						aria-activedescendant=move || {
@@ -669,6 +674,11 @@ mod browser {
 			return;
 		};
 		let _ = window().navigator().clipboard().write_text(&code);
+		// The button's static label hides its text change, so a status
+		// region announces the copy.
+		if let Some(status) = document().get_element_by_id("book-copy-status") {
+			status.set_text_content(Some("Copied to clipboard"));
+		}
 		button.set_text_content(Some("Copied"));
 		let _ = button.class_list().add_1("is-copied");
 		let _ = set_timeout(

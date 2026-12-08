@@ -25,8 +25,9 @@ pub fn EmbeddedFeedbackPanel(organization: String, project: String) -> impl Into
 		move |_| embedded_console(org.clone(), slug.clone()),
 	);
 	view! {
-		<section class="repository-section" aria-labelledby="embedded-feedback-heading">
-			<h2 id="embedded-feedback-heading">"Website and app feedback"</h2>
+		<section class="repository-section" id="feedback-settings" aria-labelledby="embedded-feedback-heading">
+			<div class="repository-heading"><h2 id="embedded-feedback-heading">"Website and app feedback"</h2></div>
+			<p class="console-lede">"Collect feedback inside your own website or app, connect an agent that drafts implementation plans, and choose which requests get planned."</p>
 			{move || view! { <ActionNotice result=action.value().get() /> }}
 
 			<Suspense fallback=|| view! { <p>"Loading integrations and plans…"</p> }>
@@ -61,7 +62,7 @@ fn Fields(
 
 #[component]
 fn RepositorySelect(repositories: Vec<String>, selected: String) -> impl IntoView {
-	view! { <label>"Repository"<select name="repository" required>{repositories.into_iter().map(|repository| { let active = repository == selected; let label = repository.clone(); view! { <option value=repository selected=active>{label}</option> } }).collect::<Vec<_>>()}</select></label> }
+	view! { <label class="field"><span>"Repository"</span><select name="repository" required>{repositories.into_iter().map(|repository| { let active = repository == selected; let label = repository.clone(); view! { <option value=repository selected=active>{label}</option> } }).collect::<Vec<_>>()}</select></label> }
 }
 
 #[component]
@@ -80,58 +81,86 @@ fn EmbeddedContent(
 	let enabled_message = if automatic {
 		"New eligible feature requests are planned automatically. Every implementation still needs your approval."
 	} else {
-		"Choose which requests get a plan. Enable automatic planning to prepare plans for new feature requests."
+		"Plans are made only for the requests you pick below. Turn this on to plan new feature requests as they arrive."
 	};
 
 	view! {
-		<p>{format!("Project ID: {}. Install the web, React Native, or Flutter SDK using a client token issued by your backend.",data.project_id)}</p>
-		<details><summary>"Register an app"</summary>
-			<ActionForm action=action>
+		<div class="console-settings">
+		<p>"Project ID " <code class="project-id">{data.project_id.to_string()}</code> ". Install the web, React Native, or Flutter SDK with a client token issued by your backend."</p>
+		<details class="console-tool"><summary>"Register an app"</summary>
+			<div class="console-tool-body">
+			<ActionForm action=action attr:class="project-form">
 				<Fields organization=organization.get_value() project=project.get_value() command="register" id=String::new() />
-				<label>"App name"<input name="name" required maxlength="120" /></label>
-				<label>"Account namespace"<input name="namespace" required maxlength="120" placeholder="customer-accounts" /></label>
-				<p>"Use the same account namespace when web and mobile share user accounts and votes."</p>
-				<label>"Surfaces"<select name="surfaces"><option value="both">"Web and mobile"</option><option value="web">"Web"</option><option value="mobile">"Mobile"</option></select></label>
-				<label>"Allowed website origins, one per line"<textarea name="origins" rows="3" placeholder="https://app.example.com"></textarea></label>
-				<button class="button-primary" type="submit">"Create backend credential"</button>
+				<div class="console-form-row">
+					<label class="field"><span>"App name"</span><input name="name" required maxlength="120" /></label>
+					<label class="field"><span>"Account namespace"</span><input name="namespace" required maxlength="120" placeholder="customer-accounts" /></label>
+				</div>
+				<p class="form-note">"Use the same account namespace when web and mobile share user accounts and votes."</p>
+				<label class="field"><span>"Surfaces"</span><select name="surfaces"><option value="both">"Web and mobile"</option><option value="web">"Web"</option><option value="mobile">"Mobile"</option></select></label>
+				<label class="field"><span>"Allowed website origins " <small>"(one per line)"</small></span><textarea name="origins" rows="3" placeholder="https://app.example.com"></textarea></label>
+				<div class="console-form-actions"><button class="button button-brand" type="submit">"Create backend credential"</button></div>
 			</ActionForm>
+			</div>
 		</details>
 		{data.integrations.into_iter().map(|app| { let app_id = StoredValue::new(app.id.clone()); view! {
 			<article class="console-card"><h3>{app.name}</h3><p>{format!("Account namespace: {} · {}",app.namespace,if app.revoked {"Revoked"} else {"Active"})}</p><p>{app.origins.join(", ")}</p>
 				{if app.revoked { ().into_any() } else {view! { <div class="actions">
-					<ActionForm action=action><Fields organization=organization.get_value() project=project.get_value() command="rotate" id=app_id.get_value() /><button type="submit">"Rotate credential and expire sessions"</button></ActionForm>
-					<ActionForm action=action><Fields organization=organization.get_value() project=project.get_value() command="revoke_integration" id=app_id.get_value() /><button type="submit">"Revoke app"</button></ActionForm>
+					<ActionForm action=action><Fields organization=organization.get_value() project=project.get_value() command="rotate" id=app_id.get_value() /><button class="button button-quiet" type="submit">"Rotate credential and expire sessions"</button></ActionForm>
+					<ActionForm action=action><Fields organization=organization.get_value() project=project.get_value() command="revoke_integration" id=app_id.get_value() /><button class="button button-quiet button-danger-quiet" type="submit">"Revoke app"</button></ActionForm>
 				</div> }.into_any()}}
 			</article>
 		} }).collect::<Vec<_>>()}
 
-		<details><summary>"Connect a local or self-hosted agent"</summary>
+		<details class="console-tool"><summary>"Connect a local or self-hosted agent"</summary>
+			<div class="console-tool-body">
 			<p>"Create a pairing code for your worker. Codes expire after ten minutes and can be used once."</p>
-			<ActionForm action=action><Fields organization=organization.get_value() project=project.get_value() command="pair_worker" id=String::new() /><label>"Worker name"<input name="name" required maxlength="120" /></label><RepositorySelect repositories=repositories.get_value() selected=String::new() /><button type="submit">"Create pairing code"</button></ActionForm>
+			<ActionForm action=action attr:class="project-form"><Fields organization=organization.get_value() project=project.get_value() command="pair_worker" id=String::new() />
+				<div class="console-form-row">
+					<label class="field"><span>"Worker name"</span><input name="name" required maxlength="120" /></label>
+					<RepositorySelect repositories=repositories.get_value() selected=String::new() />
+				</div>
+				<div class="console-form-actions"><button class="button button-brand" type="submit">"Create pairing code"</button></div>
+			</ActionForm>
+			</div>
 		</details>
 		{data.workers.into_iter().map(|worker| view! {
 			<article class="console-card"><h3>{worker.name}</h3><p>{worker.repositories.join(", ")}</p><p>{format!("{} · Last contact {}",if worker.revoked {"Revoked"} else {"Connected worker"}, worker.last_seen)}</p>
-				{(!worker.revoked).then(|| view! { <ActionForm action=action><Fields organization=organization.get_value() project=project.get_value() command="revoke_worker" id=worker.id /><button type="submit">"Revoke worker"</button></ActionForm> })}
+				{(!worker.revoked).then(|| view! { <ActionForm action=action><Fields organization=organization.get_value() project=project.get_value() command="revoke_worker" id=worker.id /><button class="button button-quiet button-danger-quiet" type="submit">"Revoke worker"</button></ActionForm> })}
 			</article>
 		}).collect::<Vec<_>>()}
-		<h3>"Planning"</h3><p>{enabled_message}</p>
-		<ActionForm action=action>
-			<Fields organization=organization.get_value() project=project.get_value() command="policy" id=String::new() />
-			<input type="hidden" name="automatic" value=(!automatic).to_string() />
-			<RepositorySelect repositories=repositories.get_value() selected=selected.get_value() />
-			<label>"Maximum plans per day"<input type="number" name="daily_limit" min="1" max="100" value=daily_limit.to_string() required /></label>
-
-			<button type="submit">{if automatic {"Use manual selection"} else {"Automatically plan feature requests"}}</button>
-		</ActionForm>
-		<p>"Automatic planning waits for complete triage and skips bugs, held reports, and duplicates. Existing requests are planned only when you select them."</p>
-		<ActionForm action=action>
-			<Fields organization=organization.get_value() project=project.get_value() command="plan" id=String::new() />
-			<label>"Request"<select name="id" required>{data.items.into_iter().map(|(id,title)|view! { <option value=id>{title}</option> }).collect::<Vec<_>>()}</select></label>
-			<RepositorySelect repositories=repositories.get_value() selected=selected.get_value() />
-			<button type="submit">"Generate plan"</button>
-		</ActionForm>
-		{(!data.assistant_enabled).then(|| view! { <p>"Conversation assistance is using basic matching. A deployment operator can configure a model provider for semantic suggestions."</p> })}
+		<section class="console-tool" aria-labelledby="embedded-planning-heading">
+			<h3 id="embedded-planning-heading">"Planning"</h3>
+			<div class="console-tool-body">
+			<div class="console-subsection">
+				<h4 class="console-subheading">"Automatic planning" <span class="status-chip" data-state=if automatic {"on"} else {"off"}>{if automatic {"On"} else {"Off"}}</span></h4>
+				<p>{enabled_message}</p>
+				<ActionForm action=action attr:class="project-form">
+					<Fields organization=organization.get_value() project=project.get_value() command="policy" id=String::new() />
+					<input type="hidden" name="automatic" value=(!automatic).to_string() />
+					<div class="console-form-row">
+						<RepositorySelect repositories=repositories.get_value() selected=selected.get_value() />
+						<label class="field"><span>"Maximum plans per day"</span><input type="number" name="daily_limit" min="1" max="100" value=daily_limit.to_string() required /></label>
+					</div>
+					<div class="console-form-actions"><button class=if automatic {"button button-quiet"} else {"button button-brand"} type="submit">{if automatic {"Turn off automatic planning"} else {"Turn on automatic planning"}}</button></div>
+					<p class="form-note">"Automatic planning waits for complete triage and skips bugs, held reports, and duplicates."</p>
+				</ActionForm>
+			</div>
+			<div class="console-subsection">
+				<h4 class="console-subheading">"Plan one request now"</h4>
+				<ActionForm action=action attr:class="project-form">
+					<Fields organization=organization.get_value() project=project.get_value() command="plan" id=String::new() />
+					<div class="console-form-row">
+						<label class="field"><span>"Request"</span><select name="id" required>{data.items.into_iter().map(|(id,title)|view! { <option value=id>{title}</option> }).collect::<Vec<_>>()}</select></label>
+						<RepositorySelect repositories=repositories.get_value() selected=selected.get_value() />
+					</div>
+					<div class="console-form-actions"><button class="button button-quiet" type="submit">"Generate plan"</button></div>
+				</ActionForm>
+			</div>
+			{(!data.assistant_enabled).then(|| view! { <p class="form-note">"Similar-request suggestions use basic text matching for now."</p> })}
+			</div>
+		</section>
 		{data.jobs.into_iter().map(|job|view! { <JobCard job=job organization=organization.get_value() project=project.get_value() action=action /> }).collect::<Vec<_>>()}
+		</div>
 	}
 }
 
@@ -166,13 +195,13 @@ fn JobCard(
 			})}
 			{review.then(||view! {
 				<p>"Accept the request and create its issue before approving implementation. Approval applies to this exact plan revision."</p>
-				<ActionForm action=action><Fields organization=organization.get_value() project=project.get_value() command="approve" id=job_id.get_value() /><button class="button-primary" type="submit">"Approve and build"</button></ActionForm>
-				<ActionForm action=action><Fields organization=organization.get_value() project=project.get_value() command="changes" id=job_id.get_value() /><label>"Changes needed"<textarea name="rationale" maxlength="2000" required></textarea></label><button type="submit">"Request changes"</button></ActionForm>
-				<ActionForm action=action><Fields organization=organization.get_value() project=project.get_value() command="reject" id=job_id.get_value() /><label>"Reason"<textarea name="rationale" maxlength="2000" required></textarea></label><button type="submit">"Reject plan"</button></ActionForm>
+				<ActionForm action=action><Fields organization=organization.get_value() project=project.get_value() command="approve" id=job_id.get_value() /><button class="button button-brand" type="submit">"Approve and build"</button></ActionForm>
+				<ActionForm action=action><Fields organization=organization.get_value() project=project.get_value() command="changes" id=job_id.get_value() /><label class="field"><span>"Changes needed"</span><textarea name="rationale" maxlength="2000" required></textarea></label><button class="button button-quiet" type="submit">"Request changes"</button></ActionForm>
+				<ActionForm action=action><Fields organization=organization.get_value() project=project.get_value() command="reject" id=job_id.get_value() /><label class="field"><span>"Reason"</span><textarea name="rationale" maxlength="2000" required></textarea></label><button class="button button-quiet" type="submit">"Reject plan"</button></ActionForm>
 			})}
-			{cancellable.then(||view! { <ActionForm action=action><Fields organization=organization.get_value() project=project.get_value() command="cancel" id=job_id.get_value() /><button type="submit">"Cancel job"</button></ActionForm> })}
-			{retryable.then(||view! { <ActionForm action=action><Fields organization=organization.get_value() project=project.get_value() command="retry" id=job_id.get_value() /><button type="submit">"Retry this approved scope"</button></ActionForm> })}
-			{stopped.then(||view! { <details><summary>"Worker disconnected?"</summary><p>"Wait for its lease to expire, stop the agent on its machine, then confirm before retrying."</p><ActionForm action=action><Fields organization=organization.get_value() project=project.get_value() command="confirm_stopped" id=job_id.get_value() /><label>"How you verified the worker stopped"<textarea name="rationale" maxlength="2000" required></textarea></label><button type="submit">"Confirm worker has stopped"</button></ActionForm></details> })}
+			{cancellable.then(||view! { <ActionForm action=action><Fields organization=organization.get_value() project=project.get_value() command="cancel" id=job_id.get_value() /><button class="button button-quiet" type="submit">"Cancel job"</button></ActionForm> })}
+			{retryable.then(||view! { <ActionForm action=action><Fields organization=organization.get_value() project=project.get_value() command="retry" id=job_id.get_value() /><button class="button button-quiet" type="submit">"Retry this approved scope"</button></ActionForm> })}
+			{stopped.then(||view! { <details><summary>"Worker disconnected?"</summary><p>"Wait for its lease to expire, stop the agent on its machine, then confirm before retrying."</p><ActionForm action=action><Fields organization=organization.get_value() project=project.get_value() command="confirm_stopped" id=job_id.get_value() /><label class="field"><span>"How you verified the worker stopped"</span><textarea name="rationale" maxlength="2000" required></textarea></label><button class="button button-quiet" type="submit">"Confirm worker has stopped"</button></ActionForm></details> })}
 			{job.pull_request.map(|url|view! { <a class="text-link" href=url>"Review draft pull request"</a> })}
 		</article>
 	}
@@ -183,11 +212,11 @@ fn job_status_label(status: JobStatus) -> &'static str {
 		JobStatus::Queued => "Queued",
 		JobStatus::Running => "Running",
 		JobStatus::Publishing => "Publishing",
-		JobStatus::AwaitingApproval => "AwaitingApproval",
+		JobStatus::AwaitingApproval => "Awaiting approval",
 		JobStatus::Approved => "Approved",
-		JobStatus::ChangesRequested => "ChangesRequested",
+		JobStatus::ChangesRequested => "Changes requested",
 		JobStatus::Rejected => "Rejected",
-		JobStatus::CancelRequested => "CancelRequested",
+		JobStatus::CancelRequested => "Cancel requested",
 		JobStatus::Cancelled => "Cancelled",
 		JobStatus::Failed => "Failed",
 		JobStatus::Completed => "Completed",

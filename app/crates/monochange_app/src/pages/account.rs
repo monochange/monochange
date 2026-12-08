@@ -12,13 +12,20 @@ pub fn AccountPage() -> impl IntoView {
 	);
 	view! {
 		<section class="site-width dashboard-section">
+			<leptos_meta::Title text="Account and devices — monochange" />
 			<h1>"Account and devices"</h1>
+			<p class="workspace-lede">
+				"Manage the AI model keys your projects use and the devices signed in to your monochange account."
+			</p>
+			<UserModelKeysSection />
+			<section class="repository-section account-devices" aria-labelledby="account-devices-title">
+			<div class="repository-heading"><h2 id="account-devices-title">"Devices"</h2></div>
 			<Suspense fallback=|| view! { <p role="status">"Loading devices…"</p> }>
 				{move || {
 					sessions.get().map(|result| {
 						match result {
 							Ok(sessions) if sessions.is_empty() => {
-								view! { <p>"No connected devices."</p> }.into_any()
+								view! { <p class="project-empty">"No devices are connected. When you sign in from the CLI or a local agent, it appears here so you can revoke it."</p> }.into_any()
 							}
 							Ok(sessions) => {
 								view! {
@@ -60,7 +67,7 @@ pub fn AccountPage() -> impl IntoView {
 									<p role="alert">
 										"Your devices couldn't be loaded. Sign in or reload to try again."
 									</p>
-									<a href="/login?next=%2Faccount">"Sign in"</a>
+									<a class="text-link" href="/login?next=%2Faccount">"Sign in"</a>
 								}
 								.into_any()
 							}
@@ -69,10 +76,11 @@ pub fn AccountPage() -> impl IntoView {
 				}}
 			</Suspense>
 			<SessionActionFeedback revoke everywhere />
-			<leptos::form::ActionForm action=everywhere>
-				<button type="submit" class="button button-brand">"Sign out everywhere"</button>
+			<leptos::form::ActionForm action=everywhere attr:class="account-sign-out">
+				<p>"Signs out this browser and every connected device."</p>
+				<button type="submit" class="button button-quiet button-danger-quiet">"Sign out everywhere"</button>
 			</leptos::form::ActionForm>
-			<UserModelKeysSection />
+			</section>
 		</section>
 	}
 }

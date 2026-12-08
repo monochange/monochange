@@ -84,7 +84,7 @@ impl LazyRoute for DashboardRoute {
 			},
 		);
 		view! {
-			<Title text="Your workspace — monochange" />
+			<Title text="Repositories and keys — monochange" />
 			<section class="site-width dashboard-section">
 				<Suspense fallback=|| view! { <p role="status">"Loading your workspace…"</p> }>
 					{move || user.get().map(|result| match result {
@@ -108,7 +108,7 @@ impl LazyRoute for DashboardRoute {
 fn DashboardNotice(title: &'static str, message: &'static str) -> impl IntoView {
 	view! {
 		<div class="status-page">
-			<div><img src="/branding/mark.svg" width="64" height="64" alt="" class="mx-auto" /><h1>{title}</h1><p>{message}</p><div class="actions"><a href="/login" class="button button-brand">"Sign in with GitHub"</a><a href=BOOK_URL class="text-link">"Read the book"</a></div></div>
+			<div><img src="/branding/mark.svg" width="64" height="64" alt="" class="mx-auto" /><h1>{title}</h1><p>{message}</p><div class="actions"><a href="/login" class="button button-brand">"Continue with GitHub"</a><a href=BOOK_URL class="text-link">"Read the docs"</a></div></div>
 		</div>
 	}
 }
@@ -158,15 +158,16 @@ fn DashboardContent(
 
 	view! {
 		<div>
+			<nav class="breadcrumbs" aria-label="Breadcrumb"><a href="/projects" target="_self">"Projects"</a><span aria-hidden="true">"/"</span><span aria-current="page">"Repositories and keys"</span></nav>
 			<div class="workspace-heading">
 				{user.github_avatar_url.map(|url| view! { <img src=url alt="" width="56" height="56" /> })}
-				<div><h1>"Welcome, " {user.github_login}</h1><p>"Your free monochange workspace."</p></div>
+				<div><h1>"Repositories and keys"</h1><p class="workspace-lede">"Signed in as " {user.github_login} ". Choose which AI model key each repository uses."</p></div>
 			</div>
 			<PermissionUpdateNotice permissions=permissions />
 			<ReleaseCutSuggestionNotice suggestions=cut_suggestions />
 			<RepositoryConnectionPanel connection=connection />
 			<section class="repository-section" id="organizations" aria-labelledby="organizations-title">
-				<div class="repository-heading"><h2 id="organizations-title">"Organisations"</h2><p aria-live="polite">{move || if filter.get().is_active() { format!("{} of {} match", matches.get(), repository_count_label(repository_count)) } else { format!("{} connected", repository_count_label(repository_count)) }}</p></div>
+				<div class="repository-heading"><h2 id="organizations-title">"Organizations"</h2><p aria-live="polite">{move || if filter.get().is_active() { format!("{} of {} match", matches.get(), repository_count_label(repository_count)) } else { format!("{} connected", repository_count_label(repository_count)) }}</p></div>
 
 				{if organizations.is_empty() {
 					view! {
@@ -183,7 +184,7 @@ fn DashboardContent(
 				}}
 
 			</section>
-			<div class="workspace-guide"><h2>"Plan a release from your CLI."</h2><p>"Use the CLI locally or in your existing CI workflow to configure and review each repository's release plan."</p><a href=BOOK_URL class="text-link">"Open the monochange book" <ArrowIcon /></a></div>
+			<div class="workspace-guide"><h2>"Plan a release from your CLI"</h2><p>"Use the CLI locally or in your existing CI workflow to configure and review each repository's release plan."</p><a href=crate::links::FIRST_PLAN_URL class="text-link">"Follow your first release plan" <ArrowIcon /></a></div>
 		</div>
 	}
 }
@@ -204,7 +205,7 @@ fn OrganizationCard(
 	let kind = if organization.personal {
 		"Personal account"
 	} else {
-		"Organisation"
+		"Organization"
 	};
 
 	let projects = match organization.projects.len() {
@@ -223,13 +224,9 @@ fn OrganizationCard(
 	});
 	let summary = move || {
 		if filter.get().is_active() {
-			format!(
-				"{kind} · {} of {} match",
-				matches.get(),
-				repository_count_label(total)
-			)
+			view! { <span>{kind}</span><span>{format!("{} of {} match", matches.get(), repository_count_label(total))}</span> }.into_any()
 		} else {
-			format!("{kind} · {} · {projects}", repository_count_label(total))
+			view! { <span>{kind}</span><span>{repository_count_label(total)}</span><span>{projects.clone()}</span> }.into_any()
 		}
 	};
 	let search = Signal::derive(move || filter.get().search);
@@ -241,15 +238,15 @@ fn OrganizationCard(
 
 	view! {
 		<li class="organization-card" hidden=move || matches.get() == 0>
-			<details open=move || open.get()>
-				<summary class="organization-summary">
-					<OrganizationAvatar login=login.clone() avatar_url=organization.avatar_url.clone() />
-					<div><h3>{login.clone()}</h3><p>{summary}</p></div>
-					<ChevronIcon />
-				</summary>
+			<div class="organization-summary">
+				<OrganizationAvatar login=login.clone() avatar_url=organization.avatar_url.clone() />
+				<div><h3>{login.clone()}</h3><p class="meta-row">{summary}</p></div>
+			</div>
+			<details class="organization-details" open=move || open.get()>
+				<summary class="organization-toggle">"Repositories"<span class="sr-only">{format!(" in {login}")}</span><ChevronIcon /></summary>
 				<div class="organization-body">
 					<RepositoryPager repositories=organization.repositories search=search label=format!("{login} repositories") model_config=Some(model_config) />
-					<a href=path class="text-link">"Open " {login.clone()} " to manage projects" <ArrowIcon /></a>
+					<a href=path class="text-link">"Manage " {login.clone()} "'s projects" <ArrowIcon /></a>
 				</div>
 			</details>
 		</li>
@@ -416,7 +413,7 @@ fn RepositoryConnectionPanel(
 	connection: Resource<Result<RepositoryConnectionStatus, server_fn::ServerFnError>>,
 ) -> impl IntoView {
 	view! {
-		<section class="repository-empty" aria-label="Connect repositories">
+		<section class="connection-panel" aria-label="Connect repositories on GitHub">
 			<Suspense fallback=|| view! { <p role="status">"Loading repository setup…"</p> }>
 				{move || connection.get().map(|result| match result {
 					Ok(RepositoryConnectionStatus::Available { installation_url }) => view! {
@@ -425,8 +422,11 @@ fn RepositoryConnectionPanel(
 						<a href=installation_url rel="external" class="button button-brand">"Connect repositories on GitHub"</a>
 					}.into_any(),
 					Ok(RepositoryConnectionStatus::Unavailable) => view! {
-						<h2>"Repository connection is unavailable"</h2>
-						<p>"The GitHub App isn't configured on this deployment yet. You can use the CLI while repository connection is being set up."</p>
+						<div class="availability-note">
+							<h2>"New repositories can't be connected yet"</h2>
+							<p>"The GitHub App is still being set up on this deployment. Repositories that are already connected keep working, and the CLI works everywhere."</p>
+							<a href="/install#github-app" class="text-link">"About the GitHub App" <ArrowIcon /></a>
+						</div>
 					}.into_any(),
 					Ok(RepositoryConnectionStatus::SignedOut) => view! { <a href="/login" class="button button-brand">"Sign in to connect repositories"</a> }.into_any(),
 					Err(_) => view! {

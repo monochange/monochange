@@ -38,28 +38,40 @@ pub fn ErrorTemplate(
 		}
 	};
 
+	// The heading names the problem once; a bare "not found" message gets a
+	// helpful sentence instead of repeating it.
+	let detail = if message == title() || message == "Page not found" {
+		match status {
+			404 => {
+				"That address doesn't exist or has moved. The docs and the install guide are good places to start."
+			}
+			401 => "Sign in with GitHub to see this page.",
+			_ => "Something went wrong on our side. Try again in a moment.",
+		}
+	} else {
+		message
+	};
+
 	view! {
+		<leptos_meta::Title text=format!("{} — monochange", title()) />
 		<div class="site-width status-page">
 			<div class="text-center">
 				<img src="/branding/mark.svg" width="64" height="64" alt="" class="mx-auto" />
-				<h1>
-					{status}
-				</h1>
-				<h2>
-					{title}
-				</h2>
-				<p>{message}</p>
+				<p class="status-code">{format!("Error {status}")}</p>
+				<h1>{title}</h1>
+				<p>{detail}</p>
 				<div class="actions">
-					// "Go home" crosses the website/projects boundary when the
-					// error page renders on a projects path, so it must load
-					// the website entry as a document navigation.
 					<a href="/" target=move || cross_surface_target(&current_path(), "/") class="button button-brand">
-						<svg class="size-4" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor">
-							<path stroke-linecap="round" stroke-linejoin="round" d="M10.5 19.5L3 12m0 0l7.5-7.5M3 12h18" />
-						</svg>
-						Go home
+						"Go home"
+					</a>
+					<a href="/book" target=move || cross_surface_target(&current_path(), "/book") class="button button-quiet">
+						"Read the docs"
 					</a>
 				</div>
+				<p class="status-links">
+					<a href="/install" target=move || cross_surface_target(&current_path(), "/install") class="text-link">"Install the CLI"</a>
+					<a href="/projects" target=move || cross_surface_target(&current_path(), "/projects") class="text-link">"Your projects"</a>
+				</p>
 			</div>
 		</div>
 	}

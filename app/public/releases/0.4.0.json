@@ -7,8 +7,8 @@
 			"collapsed": false,
 			"entries": [
 				{
-					"summary": "Document `[ci]` configuration for the `monochange ci` gatekeeper",
-					"details_markdown": "The configuration guide now documents the `[ci]` table: provider settings, `ai_can_skip`, unconditional and ignored paths, `[ci.jobs.<id>]` roots, paths and `always`, feature-aware root tables that pin the cargo feature selection a job builds, the `--on-error run-all` fail-safe, and a recommended gate workflow. The published JSON schemas include the new section.",
+					"summary": "Learn how to set up the CI gatekeeper",
+					"details_markdown": "The docs now explain how to set up the CI gatekeeper: which providers it uses, which paths always run or never run, how each job's files are chosen, and the safe default that runs everything when a decision fails. A recommended workflow shows the whole setup.",
 					"change_type": "website_feature",
 					"bump": "minor",
 					"stream": "website",
@@ -56,7 +56,7 @@
 				},
 				{
 					"summary": "Refresh the website to the Release floor look",
-					"details_markdown": "Visitors see a mist/graphite page with teal actions instead of the old violet/indigo marketing chrome, and the homepage opens with the brand before any demo.\n\n- **Brand-first hero** — Full-bleed dark hero with the mark and wordmark, one headline (“Ship every package from one floor.”), one supporting sentence, and CTAs to open the workspace or install the CLI. The interactive release-plan demo moves below the fold.\n- **Product floor** — Linked Projects, Releases, Feedback, and Org/dashboard rows sit under the hero so the site reads as a workspace product, not only a CLI pitch.\n- **Shared `--mc-*` tokens** — Light/dark CSS custom properties (`--mc-page`, `--mc-accent`, `--mc-hero`, …) and Tailwind `@theme` colors drive chrome and atmosphere; landing/nav/footer compose with utilities instead of new semantic CSS class stacks.\n- **Lint-ready components** — Homepage sections use `#[component]` + `view!` with PascalCase names for leptoskit component lints.",
+					"details_markdown": "The website got a new look, and the home page now opens with the brand before any demo.\n\n- **Brand-first hero** — Full-bleed dark hero with the mark and wordmark, one headline (“Ship every package from one floor.”), one supporting sentence, and CTAs to open the workspace or install the CLI. The interactive release-plan demo moves below the fold.\n- **Product floor** — Linked Projects, Releases, Feedback, and Org/dashboard rows sit under the hero so the site reads as a workspace product, not only a CLI pitch.",
 					"change_type": "website_feature",
 					"bump": "minor",
 					"stream": "website",

@@ -53,7 +53,7 @@ impl LazyRoute for ProjectRoute {
 			<Suspense fallback=|| view! { <p class="site-width dashboard-section" role="status">"Loading project…"</p> }>
 				{move || details.get().map(|result| match result {
 					Ok(Some(details)) => view! { <ProjectContent details=details /> }.into_any(),
-					Ok(None) => view! { <section class="site-width"><Unavailable title="Project not found" message="It may have been renamed or deleted, or it belongs to an organisation you don't own." /></section> }.into_any(),
+					Ok(None) => view! { <section class="site-width"><Unavailable title="Project not found" message="It may have been renamed or deleted, or it belongs to an organization you don't own." /></section> }.into_any(),
 					Err(_) => view! { <section class="site-width"><Unavailable title="This project couldn't be loaded" message="Please reload the page to try again." /></section> }.into_any(),
 				})}
 
@@ -77,7 +77,7 @@ fn ProjectContent(details: ProjectDetails) -> impl IntoView {
 		<Title text=format!("{} — monochange", project.name) />
 		<section class="site-width dashboard-section">
 			<nav class="breadcrumbs" aria-label="Breadcrumb">
-				<a href="/projects">"Workspace"</a><span aria-hidden="true">"/"</span>
+				<a href="/projects">"Projects"</a><span aria-hidden="true">"/"</span>
 				<a href=organization_path(&organization)>{organization.clone()}</a><span aria-hidden="true">"/"</span>
 				<span aria-current="page">{project.name.clone()}</span>
 			</nav>
@@ -85,6 +85,15 @@ fn ProjectContent(details: ProjectDetails) -> impl IntoView {
 				<h1>{project.name.clone()}</h1>
 				{(!project.description.is_empty()).then(|| view! { <p>{project.description.clone()}</p> })}
 			</div>
+			<section class="repository-section" aria-labelledby="project-feedback-title">
+				<div class="repository-heading"><h2 id="project-feedback-title">"Feedback"</h2></div>
+				<p class="form-note">"Bugs and ideas from this project's users, with triage, votes, and the decisions that turn them into issues."</p>
+				<FeedbackSummary organization=organization.clone() project=project.slug.clone() />
+				<div class="actions">
+					<a class="button button-brand" href=feedback_console_path(&organization, &project.slug)>"Open the feedback console"</a>
+					<a class="text-link" href=monochange_projects::server_fns::portal::portal_path(&organization, &project.slug)>"View the public portal"</a>
+				</div>
+			</section>
 			<section class="repository-section" aria-labelledby="project-repositories-title">
 				<div class="repository-heading"><h2 id="project-repositories-title">"Repositories"</h2><p>{details.repositories.len()} " in this project"</p></div>
 				{(disconnected > 0).then(|| view! {
@@ -102,26 +111,88 @@ fn ProjectContent(details: ProjectDetails) -> impl IntoView {
 									None => "Disconnected",
 								};
 
-								view! { <li><h3>{repository.full_name.clone()}</h3><span class="chip">{state}</span></li> }
+								view! { <li><h3><a class="repository-link" href=format!("https://github.com/{}", repository.full_name) rel="external noopener noreferrer">{repository.full_name.rsplit('/').next().unwrap_or(&repository.full_name).to_owned()}</a></h3><span class="chip">{state}</span></li> }
 							}).collect::<Vec<_>>()}
 						</ul>
 					}.into_any()
 				}}
 			</section>
-			<section class="repository-section" aria-labelledby="project-feedback-title">
-				<div class="repository-heading"><h2 id="project-feedback-title">"Feedback"</h2></div>
-				<p class="form-note">"Bugs and ideas from this project's users, with triage, votes, and the decisions that turn them into issues."</p>
+			<section class="repository-section" aria-labelledby="project-releases-title">
+				<div class="repository-heading"><h2 id="project-releases-title">"Releases"</h2></div>
+				<p class="form-note">"monochange plans each release from the changesets in these repositories. Preview what ships next from your terminal or CI, before anything is published."</p>
+				<pre class="command-block project-command"><code>"monochange preview --diff"</code></pre>
 				<div class="actions">
-					<a class="button button-brand" href=feedback_console_path(&organization, &project.slug)>"Open the feedback console"</a>
-					<a class="text-link" href=monochange_projects::server_fns::portal::portal_path(&organization, &project.slug)>"View the public portal"</a>
+					<a class="text-link" href="/book/guide/02-setup" target="_self">"Plan your first release" <monochange_projects::components::arrow::ArrowIcon /></a>
 				</div>
 			</section>
 			<section class="repository-section" aria-labelledby="project-settings-title">
 				<div class="repository-heading"><h2 id="project-settings-title">"Settings"</h2></div>
-				<EditProjectForm details=details.clone() />
-				<DeleteProjectForm organization=organization project=project.slug.clone() />
+				<div class="project-settings-actions">
+					<EditProjectForm details=details.clone() />
+					<DeleteProjectForm organization=organization project=project.slug.clone() />
+				</div>
 			</section>
 		</section>
+	}
+}
+
+/// What needs the maintainer in the feedback console, as one line.
+#[component]
+fn FeedbackSummary(organization: String, project: String) -> impl IntoView {
+	let console: Resource<
+		Result<
+			Option<monochange_projects::server_fns::feedback::ConsoleView>,
+			server_fn::ServerFnError,
+		>,
+		crate::resource_codec::JsonSliceCodec,
+	> = Resource::new_with_options(
+		move || (organization.clone(), project.clone()),
+		|(organization, project)| {
+			monochange_projects::server_fns::feedback::feedback_console(organization, project)
+		},
+		true,
+	);
+
+	view! {
+		<Suspense fallback=|| ()>
+			{move || console.get().and_then(Result::ok).flatten().map(|view| {
+				let parts = feedback_summary(view.items.iter().map(|entry| entry.item.stage));
+				view! { <p class="project-feedback-summary meta-row">{parts.into_iter().map(|part| view! { <span>{part}</span> }).collect::<Vec<_>>()}</p> }
+			})}
+		</Suspense>
+	}
+}
+
+/// Counts of items by what they need next, leading with the maintainer's turn.
+pub(crate) fn feedback_summary(
+	stages: impl Iterator<Item = monochange_app_feedback::Stage>,
+) -> Vec<String> {
+	use monochange_app_feedback::Stage;
+	let (mut triage, mut waiting, mut voting, mut planned) = (0, 0, 0, 0);
+	for stage in stages {
+		match stage {
+			Stage::Received | Stage::Triaging | Stage::Quarantined => triage += 1,
+			Stage::Discussing => waiting += 1,
+			Stage::Voting => voting += 1,
+			Stage::Accepted | Stage::Building | Stage::InReview | Stage::Merged => planned += 1,
+			Stage::Shipped | Stage::Declined | Stage::Closed => {}
+		}
+	}
+	let parts = [
+		(triage, "needs triage", "need triage"),
+		(waiting, "waiting on the reporter", "waiting on reporters"),
+		(voting, "open for votes", "open for votes"),
+		(planned, "planned or in progress", "planned or in progress"),
+	];
+	let summary: Vec<String> = parts
+		.into_iter()
+		.filter(|(count, ..)| *count > 0)
+		.map(|(count, one, many)| format!("{count} {}", if count == 1 { one } else { many }))
+		.collect();
+	if summary.is_empty() {
+		vec!["Nothing waiting on you".to_owned()]
+	} else {
+		summary
 	}
 }
 
@@ -155,7 +226,7 @@ fn DeleteProjectForm(organization: String, project: String) -> impl IntoView {
 	let delete = ServerAction::<DeleteProject>::new();
 	view! {
 		<details class="project-form-panel danger-zone">
-			<summary class="text-link">"Delete project"</summary>
+			<summary class="button button-quiet button-danger-quiet">"Delete project"</summary>
 			<ActionForm action=delete attr:class="project-form">
 				<input type="hidden" name="organization" value=organization />
 				<input type="hidden" name="project" value=project />

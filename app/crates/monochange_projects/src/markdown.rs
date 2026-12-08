@@ -42,16 +42,22 @@ impl MarkdownFormat {
 		}
 	}
 
-	/// The button's visible glyph.
-	pub fn glyph(self) -> &'static str {
+	/// The button's icon, as SVG path data on a 24px grid (Lucide shapes).
+	pub fn icon_path(self) -> &'static str {
 		match self {
-			MarkdownFormat::Bold => "B",
-			MarkdownFormat::Italic => "I",
-			MarkdownFormat::Code => "</>",
-			MarkdownFormat::Link => "Link",
-			MarkdownFormat::Quote => "“ ”",
-			MarkdownFormat::BulletList => "•",
-			MarkdownFormat::NumberedList => "1.",
+			MarkdownFormat::Bold => {
+				"M6 12h9a4 4 0 0 1 0 8H7a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h7a4 4 0 0 1 0 8"
+			}
+			MarkdownFormat::Italic => "M19 4h-9M14 20H5M15 4 9 20",
+			MarkdownFormat::Code => "m16 18 6-6-6-6M8 6l-6 6 6 6",
+			MarkdownFormat::Link => {
+				"M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"
+			}
+			MarkdownFormat::Quote => "M17 6H3M21 12H8M21 18H8M3 12v6",
+			MarkdownFormat::BulletList => "M3 12h.01M3 18h.01M3 6h.01M8 12h13M8 18h13M8 6h13",
+			MarkdownFormat::NumberedList => {
+				"M10 12h11M10 18h11M10 6h11M4 10h2M4 6h1v4M6 18H4c0-1 2-2 2-3s-1-1.5-2-1"
+			}
 		}
 	}
 }

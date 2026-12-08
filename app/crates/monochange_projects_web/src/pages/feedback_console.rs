@@ -16,6 +16,7 @@ use monochange_app_feedback::FeedbackKind;
 use monochange_app_feedback::ReproductionOutcome;
 use monochange_app_feedback::Sensitivity;
 use monochange_app_feedback::Stage;
+use monochange_projects::components::arrow::ArrowIcon;
 use monochange_projects::error::action_error;
 use monochange_projects::server_fns::feedback::ConsoleAction;
 use monochange_projects::server_fns::feedback::ConsoleItem;
@@ -32,19 +33,6 @@ use monochange_projects::server_fns::organizations::project_path;
 
 use crate::pages::organization::Unavailable;
 
-/// The stages an item moves through on its way to users, for its progress
-/// track.
-const TRACK: [Stage; 8] = [
-	Stage::Triaging,
-	Stage::Discussing,
-	Stage::Voting,
-	Stage::Accepted,
-	Stage::Building,
-	Stage::InReview,
-	Stage::Merged,
-	Stage::Shipped,
-];
-
 pub fn stage_label(stage: Stage) -> &'static str {
 	match stage {
 		Stage::Received => "received",
@@ -60,6 +48,96 @@ pub fn stage_label(stage: Stage) -> &'static str {
 		Stage::Shipped => "shipped",
 		Stage::Closed => "closed",
 	}
+}
+
+/// The steps contributors see on the public portal, in order.
+use crate::pages::portal::TRACKER_STEPS as PUBLIC_STEPS;
+
+/// Console groups, ordered by what needs the maintainer first.
+const CONSOLE_GROUPS: [(&str, &str, &[Stage]); 5] = [
+	(
+		"Needs triage",
+		"New reports waiting for a first look.",
+		&[Stage::Received, Stage::Triaging, Stage::Quarantined],
+	),
+	(
+		"Waiting on the reporter",
+		"You asked a question; the portal shows it as needing their answer.",
+		&[Stage::Discussing],
+	),
+	(
+		"Open for votes",
+		"Users can vote on these. Accept one when it's ready to plan.",
+		&[Stage::Voting],
+	),
+	(
+		"Planned and in progress",
+		"Accepted work on its way to a release.",
+		&[
+			Stage::Accepted,
+			Stage::Building,
+			Stage::InReview,
+			Stage::Merged,
+		],
+	),
+	(
+		"Closed",
+		"Shipped, declined, or closed without a decision.",
+		&[Stage::Shipped, Stage::Declined, Stage::Closed],
+	),
+];
+
+/// The console's own word for a stage, matching its group heading.
+fn console_chip(stage: Stage) -> &'static str {
+	match stage {
+		Stage::Received | Stage::Triaging => "New",
+		Stage::Quarantined => "Held",
+		Stage::Discussing => "Needs answer",
+		Stage::Voting => "Voting",
+		Stage::Accepted => "Planned",
+		Stage::Building | Stage::InReview | Stage::Merged => "In progress",
+		Stage::Shipped => "Shipped",
+		Stage::Declined => "Declined",
+		Stage::Closed => "Closed",
+	}
+}
+
+/// The status the public portal shows for a stage.
+fn public_label(stage: Stage) -> &'static str {
+	match stage {
+		Stage::Received | Stage::Triaging | Stage::Quarantined => "not public yet",
+		Stage::Discussing => "needs the reporter's answer",
+		Stage::Voting => "open for votes",
+		Stage::Accepted => "planned",
+		Stage::Building | Stage::InReview | Stage::Merged => "in progress",
+		Stage::Shipped => "shipped",
+		Stage::Declined => "declined",
+		Stage::Closed => "closed",
+	}
+}
+
+/// A timeline event as a sentence instead of its command name.
+fn event_label(command: &str) -> String {
+	let label = match command {
+		"receive" => "Received",
+		"start-triage" => "Triage started",
+		"complete-triage" => "Triage finished",
+		"ask-user" => "Asked the reporter a question",
+		"post-message" => "Message posted",
+		"open-voting" => "Opened for votes",
+		"record-vote" => "Vote recorded",
+		"retract-vote" => "Vote withdrawn",
+		"edit-summary" => "Public title edited",
+		"mark-duplicate" => "Marked as a duplicate",
+		"absorb-duplicate" => "Duplicate folded in",
+		"link-issue" => "GitHub issue linked",
+		"start-build" => "Build started",
+		"open-pull-request" => "Pull request opened",
+		"mark-merged" => "Pull request merged",
+		"mark-shipped" => "Shipped",
+		other => return other.replace('-', " "),
+	};
+	label.to_owned()
 }
 
 fn sensitivity_label(sensitivity: Sensitivity) -> &'static str {
@@ -154,9 +232,6 @@ impl LazyRoute for FeedbackConsoleRoute {
 	}
 
 	fn view(this: Self) -> AnyView {
-		let params = use_params_map();
-		let embedded_organization = params.read().get("organization").unwrap_or_default();
-		let embedded_project = params.read().get("project").unwrap_or_default();
 		let FeedbackConsoleRoute {
 			act,
 			reply,
@@ -168,12 +243,11 @@ impl LazyRoute for FeedbackConsoleRoute {
 				<Suspense fallback=|| view! { <p role="status">"Loading feedback…"</p> }>
 					{move || console.get().map(|result| match result {
 						Ok(Some(view)) => view! { <ConsoleContent view=view act=act reply=reply tasks=tasks /> }.into_any(),
-						Ok(None) => view! { <Unavailable title="Project not found" message="It may have been renamed or deleted, or it belongs to an organisation you don't own." /> }.into_any(),
+						Ok(None) => view! { <Unavailable title="Project not found" message="It may have been renamed or deleted, or it belongs to an organization you don't own." /> }.into_any(),
 						Err(_) => view! { <Unavailable title="Feedback couldn't be loaded" message="Please reload the page to try again." /> }.into_any(),
 					})}
 
 				</Suspense>
-				<monochange_projects::pages::embedded_feedback::EmbeddedFeedbackPanel organization=embedded_organization project=embedded_project />
 			</section>
 		}
 		.into_any()
@@ -204,49 +278,64 @@ fn ConsoleContent(
 	view! {
 		<Title text=format!("Feedback · {} — monochange", view.project_name) />
 		<nav class="breadcrumbs" aria-label="Breadcrumb">
-			<a href="/projects">"Workspace"</a><span aria-hidden="true">"/"</span>
+			<a href="/projects">"Projects"</a><span aria-hidden="true">"/"</span>
 			<a href=organization_path(&organization)>{organization.clone()}</a><span aria-hidden="true">"/"</span>
 			<a href=project_path(&organization, &project)>{view.project_name.clone()}</a><span aria-hidden="true">"/"</span>
 			<span aria-current="page">"Feedback"</span>
 		</nav>
 		<div class="project-heading">
 			<h1>"Feedback"</h1>
-			<p>{visibility_note}</p>
-			<div class="actions"><a class="text-link" href=monochange_projects::server_fns::portal::portal_path(&organization, &project)>"Open the public portal"</a></div>
+			<p>{format!("Triage the bugs and ideas {} users share, then decide what ships next.", view.project_name)}</p>
+			<p class="form-note">{visibility_note}</p>
+			<div class="actions"><a class="text-link" href=monochange_projects::server_fns::portal::portal_path(&organization, &project)>"Open the public portal"</a><a class="text-link" href="#feedback-settings">"Settings"</a></div>
 		</div>
 		{move || act.value().get().and_then(Result::err).map(|error| view! { <p class="form-error" role="alert">{action_error(&error)}</p> })}
 		{move || reply.value().get().and_then(Result::err).map(|error| view! { <p class="form-error" role="alert">{action_error(&error)}</p> })}
 		{move || tasks.error().map(|error| view! { <p class="form-error" role="alert">{action_error(&error)}</p> })}
-		<SharedComputePanel organization=organization.clone() project=project.clone() enabled=view.shared_compute visibility=view.visibility opt_in=tasks.opt_in />
 		<section class="repository-section" aria-labelledby="feedback-items-title">
 			<div class="repository-heading"><h2 id="feedback-items-title">"Items"</h2><p>{plural(count, "item")}</p></div>
 
 			{if view.items.is_empty() {
 				view! { <p class="project-empty">"No feedback yet. Share the public portal link with your users; what they send appears here for triage."</p> }.into_any()
 			} else {
+				let groups = CONSOLE_GROUPS.iter().map(|(heading, note, stages)| {
+					let entries = view.items.iter().filter(|entry| stages.contains(&entry.item.stage)).cloned().collect::<Vec<_>>();
+					(*heading, *note, entries)
+				}).filter(|(_, _, entries)| !entries.is_empty()).collect::<Vec<_>>();
 				view! {
-					<div class="console-list">
-						{view.items.into_iter().map(|entry| {
-							let others = others.iter().filter(|other| other.item.id != entry.item.id && other.portal_title.is_some() && other.item.stage.is_open()).map(|other| (other.item.id.clone(), other.portal_title.clone().unwrap_or_default())).collect::<Vec<_>>();
-							view! {
-								<ConsoleCard
-									entry=entry
-									organization=organization.clone()
-									project=project.clone()
-									threshold=view.acceptance_threshold
-									repositories=view.repositories.clone()
-									others=others
-									act=act
-									reply=reply
-									tasks=tasks
-								/>
-							}
-						}).collect::<Vec<_>>()}
-					</div>
+					{groups.into_iter().map(|(heading, note, entries)| {
+						let count = entries.len();
+						view! {
+							<section class="console-group" aria-label=heading>
+								<h3>{heading}<span class="portal-count" aria-hidden="true">{count}</span><span class="sr-only">{format!(", {count}")}</span></h3>
+								<p>{note}</p>
+								<div class="console-list">
+									{entries.into_iter().map(|entry| {
+										let others = others.iter().filter(|other| other.item.id != entry.item.id && other.portal_title.is_some() && other.item.stage.is_open()).map(|other| (other.item.id.clone(), other.portal_title.clone().unwrap_or_default())).collect::<Vec<_>>();
+										view! {
+											<ConsoleCard
+												entry=entry
+												organization=organization.clone()
+												project=project.clone()
+												threshold=view.acceptance_threshold
+												repositories=view.repositories.clone()
+												others=others
+												act=act
+												reply=reply
+												tasks=tasks
+											/>
+										}
+									}).collect::<Vec<_>>()}
+								</div>
+							</section>
+						}
+					}).collect::<Vec<_>>()}
 				}.into_any()
 			}}
 
 		</section>
+		<monochange_projects::pages::embedded_feedback::EmbeddedFeedbackPanel organization=organization.clone() project=project.clone() />
+		<SharedComputePanel organization=organization.clone() project=project.clone() enabled=view.shared_compute visibility=view.visibility opt_in=tasks.opt_in />
 	}
 }
 
@@ -270,9 +359,9 @@ fn SharedComputePanel(
 	};
 
 	view! {
-		<section class="console-shared-compute" aria-labelledby="shared-compute-title">
-			<h2 id="shared-compute-title">"Shared compute " <small>"Experimental"</small></h2>
-			{body}
+		<section class="repository-section console-shared-compute" aria-labelledby="shared-compute-title">
+			<div class="repository-heading"><h2 id="shared-compute-title">"Shared compute" <small class="status-chip">"Experimental"</small></h2></div>
+			<div class="availability-note">{body}<a class="text-link" href="/book/guide/feedback-shared-tasks" target="_self">"How shared tasks work"<ArrowIcon /></a></div>
 			{(public || enabled).then(|| view! {
 				<ActionForm action=opt_in attr:class="console-action">
 					<input type="hidden" name="organization" value=organization />
@@ -333,7 +422,7 @@ fn ItemTasks(
 
 	view! {
 		<div class="console-block">
-			<h4>"Contributor tasks"</h4>
+			<h5>"Contributor tasks"</h5>
 			{has_tasks.then(|| view! { <ul class="console-tasks">{list}</ul> })}
 			{shareable.then(|| view! {
 				<ActionForm action=actions.share attr:class="console-action console-share">
@@ -369,15 +458,17 @@ fn ActionTarget(
 
 #[component]
 fn StageTrack(stage: Stage) -> impl IntoView {
-	let reached = TRACK.iter().position(|step| *step == stage);
+	// The same five steps, from the same mapping, that the reporter sees on
+	// the public portal. Declined and closed items stop after review.
+	let reached = crate::pages::portal::tracker_step(stage).unwrap_or(1);
 	let off = matches!(stage, Stage::Declined | Stage::Closed | Stage::Quarantined);
 	view! {
-		<span class="stage-track" class:off=off aria-hidden="true">
-			{TRACK.iter().enumerate().map(|(index, _)| {
-				let done = reached.is_some_and(|reached| index <= reached);
-				view! { <i class:done=done></i> }
+		<ol class="portal-tracker" class:off=off aria-hidden="true">
+			{PUBLIC_STEPS.iter().enumerate().map(|(index, step)| {
+				let state = if index < reached { "done" } else if index == reached && !off { "current" } else if index == reached { "done" } else { "todo" };
+				view! { <li data-state=state><span>{*step}</span></li> }
 			}).collect::<Vec<_>>()}
-		</span>
+		</ol>
 	}
 }
 
@@ -484,6 +575,10 @@ fn ConsoleCard(
 	let item = entry.item.clone();
 	let id = item.id.clone();
 	let submitter = item.submission.submitter.anonymous_id.clone();
+	let kind_label = match item.submission.kind {
+		monochange_app_feedback::FeedbackKind::BugReport => "Bug",
+		monochange_app_feedback::FeedbackKind::FeatureRequest => "Idea",
+	};
 	let title = entry
 		.portal_title
 		.clone()
@@ -493,6 +588,7 @@ fn ConsoleCard(
 				.map(|report| report.product_summary.clone())
 		})
 		.unwrap_or_else(|| item.submission.description.clone());
+	let heading_title = title.clone();
 	let below_threshold = item.votes.total() < threshold;
 	let can_reply = matches!(
 		item.stage,
@@ -556,26 +652,33 @@ fn ConsoleCard(
 		<details class="console-card" id=format!("item-{}", item.id)>
 			<summary>
 				<span class="console-id">{item.id.clone()}</span>
-				<span class="console-title">{title}</span>
-				<span class="stage-badge" data-stage=stage_label(item.stage)>{stage_label(item.stage)}</span>
+				<span class="console-title">{title.clone()}</span>
+				<span class="stage-badge" data-stage=stage_label(item.stage)>{console_chip(item.stage)}</span>
+				<span class="console-meta meta-row">
+					<span>{kind_label}</span>
+					<span>{plural(item.votes.total() as usize, "vote")}</span>
+					{(!public_label(item.stage).eq_ignore_ascii_case(console_chip(item.stage))).then(|| view! { <span class="console-public">{format!("Portal: {}", public_label(item.stage))}</span> })}
+				</span>
+				<span class="console-chevron" aria-hidden="true"><span>"Review"</span><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6" /></svg></span>
 				<StageTrack stage=item.stage />
 			</summary>
 			<div class="console-body">
-				<div class="console-block"><h4>"Report from " <code class="console-viewer">{submitter.clone()}</code></h4><p class="console-quote">{item.submission.description.clone()}</p></div>
-				<div class="console-block"><h4>"Context"</h4><ul>{context_lines(&item, threshold).into_iter().map(|line| view! { <li>{line}</li> }).collect::<Vec<_>>()}</ul></div>
+				<h4 class="sr-only">{format!("{} · {}", item.id, heading_title)}</h4>
+				<div class="console-block"><h5>"Report from an anonymous user " <code class="console-viewer">{submitter.clone()}</code></h5><p class="console-quote">{item.submission.description.clone()}</p></div>
+				<div class="console-block"><h5>"Context"</h5><ul>{context_lines(&item, threshold).into_iter().map(|line| view! { <li>{line}</li> }).collect::<Vec<_>>()}</ul></div>
 				{item.triage.clone().map(|report| view! {
 					<div class="console-block">
-						<h4>"Triage · " {match report.classification { FeedbackKind::BugReport => "bug", FeedbackKind::FeatureRequest => "feature" }}</h4>
+						<h5>"Triage · " {match report.classification { FeedbackKind::BugReport => "bug", FeedbackKind::FeatureRequest => "feature" }}</h5>
 						<ReproductionView outcome=report.reproduction />
 						{(!report.questions.is_empty()).then(|| view! { <p>"Open questions: " {report.questions.join(" ")}</p> })}
 						{(!report.findings.is_empty()).then(|| view! {
-							<h4>"Sensitive details found"</h4>
+							<h5>"Sensitive details found"</h5>
 							<ul class="console-findings">{report.findings.iter().map(|finding| view! { <li><code>{finding.detail.clone()}</code><span class="sensitivity">{sensitivity_label(finding.sensitivity)}</span></li> }).collect::<Vec<_>>()}</ul>
 						}.into_any())}
 					</div>
 				}.into_any())}
 				<div class="console-block">
-					<h4>"What users see"</h4>
+					<h5>"What the portal shows"</h5>
 
 					{match (&entry.withheld, &entry.portal_title) {
 						(Some(reason), _) => view! { <p class="form-error">"Withheld from users: " {reason.clone()} ". Rewrite its public title."</p> }.into_any(),
@@ -591,7 +694,7 @@ fn ConsoleCard(
 				</div>
 				{(!item.discussion.is_empty()).then(|| view! {
 					<div class="console-block">
-						<h4>"Discussion"</h4>
+						<h5>"Discussion"</h5>
 						{item.discussion.iter().map(|message| view! {
 							<div class="console-message" class:held=message.held>
 								<b>{author_name(&message.author, &submitter)}{message.held.then_some(" · held by screening")}</b>
@@ -683,7 +786,7 @@ fn ConsoleCard(
 						<button type="submit" class="button button-quiet">"Post reply"</button>
 					</ActionForm>
 				}.into_any())}
-				<div class="console-block"><h4>"Timeline"</h4><div class="console-timeline">{item.events.iter().map(|event| view! { <span>{event.command.clone()}</span> }).collect::<Vec<_>>()}</div></div>
+				<div class="console-block"><h5>"Timeline"</h5><div class="console-timeline">{item.events.iter().map(|event| view! { <span>{event_label(&event.command)}</span> }).collect::<Vec<_>>()}</div></div>
 			</div>
 		</details>
 	}

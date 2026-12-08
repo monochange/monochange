@@ -44,7 +44,8 @@ fn changelog_route_view(
 		<section class="site-width release-intro">
 			<p class="eyebrow">"The website, version by version"</p>
 			<h1>"What's new."</h1>
-			<p>"Updates that make monochange.dev better for you. The CLI has its own "<a href="https://github.com/monochange/monochange/releases">"release notes"</a>"."</p>
+			<p>"Updates that make monochange.dev better for you. The CLI has its own "<a class="inline-link" href="https://github.com/monochange/monochange/releases">"release notes"</a>"."</p>
+			<Suspense fallback=|| ()>{move || releases.get().and_then(Result::ok).map(|releases| view! { <VersionIndex releases=releases inline=true /> })}</Suspense>
 		</section>
 		<section class="site-width release-layout" aria-label="Website release history">
 			<div class="release-history">
@@ -52,10 +53,22 @@ fn changelog_route_view(
 					{move || releases.get().map(|result| view! { <ReleaseHistory result=result /> })}
 				</Suspense>
 			</div>
-			<aside class="release-example"><img src="/branding/mark.svg" width="64" height="64" alt="" /><h2>"Your notes. Your layout."</h2><p>"This page uses monochange's generated JSON. Use the same release notes in your own website, app, or update feed."</p><a class="text-link" href="/book/guide/website-release-notes">"Build your own changelog"</a></aside>
+			<aside class="release-example"><img src="/branding/mark.svg" width="64" height="64" alt="" /><h2>"Your notes. Your layout."</h2><p>"This page uses monochange's generated JSON. Use the same release notes in your own website, app, or update feed."</p><a class="text-link" href="/book/guide/website-release-notes">"Build your own changelog"</a><Suspense fallback=|| ()>{move || releases.get().and_then(Result::ok).map(|releases| view! { <VersionIndex releases=releases inline=false /> })}</Suspense></aside>
 		</section>
 	}
 	.into_any()
+}
+
+/// Links to each release on the page: a chip row on narrow screens, a list
+/// in the side card on wide ones.
+#[component]
+fn VersionIndex(releases: Vec<WebsiteRelease>, inline: bool) -> impl IntoView {
+	view! {
+		<nav class=if inline { "release-index release-index-inline" } else { "release-index" } aria-label=if inline { "Versions" } else { "All versions" }>
+			{(!inline).then(|| view! { <h3>"Versions"</h3> })}
+			<ul>{releases.into_iter().map(|release| view! { <li><a href=format!("#v{}", release.version)>{format!("v{}", release.version)}</a></li> }).collect_view()}</ul>
+		</nav>
+	}
 }
 
 #[component]
@@ -82,7 +95,7 @@ fn ReleaseHistory(result: Result<Vec<WebsiteRelease>, ServerFnError>) -> impl In
 							<div class="release-heading">
 								<p class="eyebrow">"Website release"</p>
 								<h2>{format!("v{}", release.version)}</h2>
-								<a class="text-link" href=format!("/releases/{}.json", release.version)>"View JSON"</a>
+								<a class="text-link" href=format!("/releases/{}.json", release.version)>"View JSON"<span class="sr-only">{format!(" for v{}", release.version)}</span></a>
 							</div>
 							{release.summary.into_iter().map(|summary| view! { <p>{summary}</p> }).collect_view()}
 							{release.sections.into_iter().map(|section| view! {

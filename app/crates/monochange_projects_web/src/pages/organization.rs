@@ -47,14 +47,18 @@ impl LazyRoute for OrganizationRoute {
 
 	fn view(this: Self) -> AnyView {
 		let OrganizationRoute { login, overview } = this;
+		// The server renders the title after the route's reactive owner may
+		// have been disposed, so fall back to the login read at render time
+		// instead of panicking and dropping the response.
+		let rendered_login = login.get_untracked();
 		view! {
-			<Title text=move || format!("{} — monochange", login.get()) />
+			<Title text=move || format!("{} — monochange", login.try_get().unwrap_or_else(|| rendered_login.clone())) />
 			<section class="site-width dashboard-section">
-				<Suspense fallback=|| view! { <p role="status">"Loading organisation…"</p> }>
+				<Suspense fallback=|| view! { <p role="status">"Loading organization…"</p> }>
 					{move || overview.get().map(|result| match result {
 						Ok(Some(organization)) => view! { <OrganizationContent organization=organization /> }.into_any(),
-						Ok(None) => view! { <Unavailable title="Organisation not found" message="It isn't connected, or you're not one of its owners." /> }.into_any(),
-						Err(_) => view! { <Unavailable title="This organisation couldn't be loaded" message="Please reload the page to try again." /> }.into_any(),
+						Ok(None) => view! { <Unavailable title="Organization not found" message="It isn't connected, or you're not one of its owners." /> }.into_any(),
+						Err(_) => view! { <Unavailable title="This organization couldn't be loaded" message="Please reload the page to try again." /> }.into_any(),
 					})}
 
 				</Suspense>
@@ -79,7 +83,7 @@ fn OrganizationContent(organization: OrganizationSummary) -> impl IntoView {
 	let kind = if organization.personal {
 		"Personal account"
 	} else {
-		"GitHub organisation"
+		"GitHub organization"
 	};
 
 	let login = organization.login.clone();
@@ -87,16 +91,16 @@ fn OrganizationContent(organization: OrganizationSummary) -> impl IntoView {
 	let total = organization.repositories.len();
 	let searchable = StoredValue::new(organization.repositories.clone());
 	view! {
-		<nav class="breadcrumbs" aria-label="Breadcrumb"><a href="/projects">"Workspace"</a><span aria-hidden="true">"/"</span><span aria-current="page">{login.clone()}</span></nav>
+		<nav class="breadcrumbs" aria-label="Breadcrumb"><a href="/projects">"Projects"</a><span aria-hidden="true">"/"</span><span aria-current="page">{login.clone()}</span></nav>
 		<div class="workspace-heading">
 			<OrganizationAvatar login=login.clone() avatar_url=organization.avatar_url.clone() />
-			<div><h1>{login.clone()}</h1><p>{kind} " · " {format!("{} connected", repository_count(organization.repositories.len()))}</p></div>
+			<div><h1>{login.clone()}</h1><p class="meta-row"><span>{kind}</span><span>{format!("{} connected", repository_count(organization.repositories.len()))}</span></p></div>
 		</div>
 		<section class="repository-section" aria-labelledby="projects-title">
 			<div class="repository-heading"><h2 id="projects-title">"Projects"</h2><p>"Group repositories that ship one product."</p></div>
 
 			{organization.projects.is_empty().then(|| view! {
-				<p class="project-empty">"No projects yet. A project brings several of this organisation's repositories together under one name."</p>
+				<p class="project-empty">"No projects yet. A project brings several of this organization's repositories together under one name."</p>
 			})}
 			// "New project" closes the grid as one more card, so creating a
 			// project starts where the projects are.
@@ -142,7 +146,7 @@ fn NewProjectForm(organization: OrganizationSummary) -> impl IntoView {
 	let example = project_path(&login, "invoices");
 
 	view! {
-		<details>
+		<details id="new-project">
 			<summary class="project-new-toggle"><PlusIcon />"New project"</summary>
 			<ActionForm action=create attr:class="project-form">
 				<input type="hidden" name="organization" value=login />

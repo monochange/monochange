@@ -8,7 +8,7 @@
 			"entries": [
 				{
 					"summary": "Explain how to recover rejected release pull request updates",
-					"details_markdown": "When a hosted release workflow fails to refresh an existing release pull request with HTTP 422 because the pull request was not created by this deployment's verified flow, monochange.dev now tells you why it was rejected and to close that pull request once and re-run the release workflow so monochange opens a verified one.",
+					"details_markdown": "When a hosted release workflow can't update a release pull request that monochange didn't open, monochange.dev now tells you why, and asks you to close that pull request once and re-run the workflow so monochange opens a verified one.",
 					"change_type": "website_fix",
 					"bump": "patch",
 					"stream": "website",

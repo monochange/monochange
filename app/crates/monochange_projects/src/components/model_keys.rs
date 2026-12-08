@@ -464,7 +464,7 @@ fn UserModelKeyList(
 					view! {
 						<p class="project-empty">
 							"No keys saved yet. Add one, then choose which repositories use it on "
-							<a href="/dashboard">"your dashboard"</a> "."
+							<a class="text-link-inline" href="/dashboard">"Repositories and keys"</a> "."
 						</p>
 					}
 					.into_any(),
@@ -514,7 +514,7 @@ fn UserModelKeyLinkList(
 					view! {
 						<p class="project-empty">
 							"No repositories use your keys. Choose a key for a personal repository on "
-							<a href="/dashboard">"your dashboard"</a> "."
+							<a class="text-link-inline" href="/dashboard">"Repositories and keys"</a> "."
 						</p>
 					}
 					.into_any(),
@@ -1016,7 +1016,7 @@ pub fn RepositoryModelLinkControl(
 			return view! {
 				<p class="repo-model-link model-key-source model-key-source-empty">
 					<span class="sr-only">{format!("AI model key for {repository_name}: ")}</span>
-					"Account type unverified. Refresh your dashboard or reinstall the app."
+					"Account type unverified. Refresh Repositories and keys or reinstall the app."
 				</p>
 			}
 			.into_any();
@@ -1026,7 +1026,7 @@ pub fn RepositoryModelLinkControl(
 
 	if keys.is_empty() {
 		return view! {
-			<a href="/account#ai-models" class="text-link repo-model-link">"Add AI model key"</a>
+			<a href="/account#ai-models" class="text-link repo-model-link">"Add AI model key"<span class="sr-only">{format!(" for {repository_name}")}</span></a>
 		}
 		.into_any();
 	}

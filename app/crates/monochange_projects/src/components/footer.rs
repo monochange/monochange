@@ -15,16 +15,45 @@ pub const SOURCE_URL: &str = "https://github.com/monochange/monochange";
 /// Site destinations in footer order.
 const LINKS: [(&str, &str); 4] = [
 	("/install", "Install"),
-	("/book", "Read the book"),
+	("/book", "Docs"),
 	("/changelog", "Changelog"),
-	("/pricing", "It's free"),
+	("/pricing", "Pricing"),
 ];
 
 /// Public footer. `website_version` links the deployed website release to
-/// its changelog; only the website entry knows that version, so other
-/// entries leave it out.
+/// its changelog. A project's public portal belongs to that project, so it
+/// ends with one quiet credit instead of the site's footer.
 #[component]
 pub fn Footer(#[prop(optional)] website_version: Option<&'static str>) -> impl IntoView {
+	let location = use_location();
+	let portal = Memo::new(move |_| location.pathname.get().starts_with("/p/"));
+
+	move || {
+		if portal.get() {
+			view! { <PortalFooter /> }.into_any()
+		} else {
+			view! { <SiteFooter website_version=website_version /> }.into_any()
+		}
+	}
+}
+
+#[component]
+fn PortalFooter() -> impl IntoView {
+	let location = use_location();
+	let target = move |href: &str| cross_surface_target(&location.pathname.get(), href);
+
+	view! {
+		<footer class="portal-footer border-t border-rule py-8">
+			<p class="mx-auto w-[min(80rem,calc(100%-6rem))] text-[0.9rem] text-mute max-[1050px]:w-[calc(100%-4rem)] max-[760px]:w-[calc(100%-2.5rem)]">
+				"Feedback powered by "
+				<a href="/" target=move || target("/") class="footer-link font-bold underline">"monochange"</a>
+			</p>
+		</footer>
+	}
+}
+
+#[component]
+fn SiteFooter(website_version: Option<&'static str>) -> impl IntoView {
 	let location = use_location();
 	let target = move |href: &str| cross_surface_target(&location.pathname.get(), href);
 
@@ -38,7 +67,7 @@ pub fn Footer(#[prop(optional)] website_version: Option<&'static str>) -> impl I
 					</a>
 					<p class="mt-2.5 text-[0.95rem] text-mute">"Release planning for monorepos."</p>
 				</div>
-				<nav class="grid grid-cols-2 gap-x-8 gap-y-2.5" aria-label="Footer navigation">
+				<nav class="grid grid-cols-2 gap-x-8" aria-label="Footer navigation">
 					{LINKS.map(|(href, label)| view! {
 						<a href=href target=move || target(href) class="hover:text-brand-600 dark:hover:text-brand-400">{label}</a>
 					})}
@@ -48,10 +77,10 @@ pub fn Footer(#[prop(optional)] website_version: Option<&'static str>) -> impl I
 					</a>
 				</nav>
 				<p class="text-right text-mute max-[760px]:text-left">
-					"Free and open source." <br /> "Made by " <a href="https://github.com/ifiokjr" class="underline">"Ifiok Jr."</a>
+					"Free and open source." <br /> "Made by " <a href="https://github.com/ifiokjr" class="footer-link underline">"Ifiok Jr."</a>
 					{website_version.map(|version| view! {
 						<br />
-						<a href="/changelog" target=move || target("/changelog") class="underline">{format!("Website v{version}")}</a>
+						<a href="/changelog" target=move || target("/changelog") class="footer-link underline">{format!("Website v{version}")}</a>
 					})}
 				</p>
 			</div>

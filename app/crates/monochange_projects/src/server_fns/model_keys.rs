@@ -27,7 +27,7 @@ pub use monochange_shared::UserModelKeyLink;
 #[cfg(not(target_arch = "wasm32"))]
 const ORG_PERSONAL_KEY_ERROR: &str = "Personal model keys can't be used on organization repositories. Ask an organization owner to add an organization key.";
 #[cfg(not(target_arch = "wasm32"))]
-const UNKNOWN_OWNER_KEY_ERROR: &str = "This repository's GitHub account type couldn't be verified. Refresh your dashboard or reinstall the monochange GitHub App, then try again.";
+const UNKNOWN_OWNER_KEY_ERROR: &str = "This repository's GitHub account type couldn't be verified. Refresh Repositories and keys or reinstall the monochange GitHub App, then try again.";
 
 #[cfg(not(target_arch = "wasm32"))]
 const MAX_LABEL_CHARS: usize = 100;
