@@ -172,9 +172,9 @@ If you do not know which package id to target, rerun `monochange step discover -
 
 ## Next Steps
 
-- [Quick start](docs/src/guide/00-start-here.md): the shortest beginner path through installation, `monochange init`, and `--dry-run`
+- [Start here](docs/src/guide/00-start-here.md): the shortest beginner path through installation, `monochange init`, and `--dry-run`
 - [Installation](docs/src/guide/01-installation.md): npm, Cargo, optional assistant tooling, and repository-development setup
-- [Plan your first release](docs/src/guide/02-setup.md): a fuller walkthrough built around generated config
+- [Your first release plan](docs/src/guide/02-setup.md): a fuller walkthrough built around generated config
 - [Discovery](docs/src/guide/03-discovery.md): what monochange finds and how ids are rendered
 - [Configuration reference](docs/src/guide/04-configuration.md): evolve the generated config once the basics feel familiar
 - [Groups and shared release identity](docs/src/guide/05-version-groups.md): when to reach for group ids instead of package ids
