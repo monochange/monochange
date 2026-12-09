@@ -90,7 +90,7 @@ jobs:
       - name: setup node
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: 24
+          node-version: 24.24.0
           cache: pnpm
 
       - name: install node dependencies
@@ -231,7 +231,7 @@ jobs:
         if: steps.release_record.outputs.is_release_commit != 'true' && steps.pending_changesets.outputs.has_changesets == 'true'
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: 24
+          node-version: 24.24.0
           # The release job needs a runtime, not a dependency cache.
           package-manager-cache: false
 
