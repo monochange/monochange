@@ -1,10 +1,6 @@
 <!-- {@monochangeLocalTelemetryDocs} -->
 
-monochange can write local-only telemetry events for CLI command and step execution. The first implementation does not send data over the network and does not require a telemetry backend.
-
-## Current scope
-
-This release only supports a local JSON Lines sink with OpenTelemetry-style event envelopes. It is intended for debugging, support bundles, and validating the event schema before any hosted or remote telemetry work is considered.
+`monochange` can write local-only telemetry events for CLI command and step execution. Events are written exclusively to a local JSON Lines (JSONL) file in OpenTelemetry-style envelopes — nothing is ever sent over the network, and no telemetry backend is required.
 
 ## Enabling local telemetry
 
@@ -20,7 +16,7 @@ By default, events are appended to:
 $XDG_STATE_HOME/monochange/telemetry.jsonl
 ```
 
-When `XDG_STATE_HOME` is not set, monochange falls back to:
+When `XDG_STATE_HOME` is not set, `monochange` falls back to:
 
 ```text
 $HOME/.local/state/monochange/telemetry.jsonl
@@ -87,7 +83,7 @@ Each line is one JSON object:
 {
 	"resource": {
 		"service.name": "monochange",
-		"service.version": "0.2.0"
+		"service.version": "0.12.0"
 	},
 	"scope": {
 		"name": "monochange.telemetry",
@@ -114,10 +110,6 @@ Each line is one JSON object:
 
 ## Privacy boundaries
 
-The local sink intentionally records only low-cardinality command metadata and sanitized error categories. It does not record package names, paths, repository URLs, branch names, tag names, commit hashes, issue numbers, pull request numbers, shell command strings, environment values, changeset content, changelog content, release notes, or raw error messages.
-
-## Future work
-
-Remote export, a user-facing telemetry command group, persistent opt-in configuration, hosted dashboards, and richer workspace-shape events are tracked as follow-up issues. Until those are implemented, telemetry remains local-only and best-effort.
+The local sink intentionally records only low-cardinality command metadata and sanitized error categories. It never records package names, paths, repository URLs, branch names, tag names, commit hashes, issue numbers, pull request numbers, shell command strings, environment values, changeset content, changelog content, release notes, or raw error messages.
 
 <!-- {/monochangeLocalTelemetryDocs} -->

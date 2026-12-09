@@ -1,3 +1,5 @@
+#:schema https://monochange.github.io/monochange/schemas/monochange.schema.json
+
 [defaults]
 package_type = "npm"
 warn_on_group_mismatch = true
@@ -6,20 +8,20 @@ warn_on_group_mismatch = true
 path = "{{ path }}/CHANGELOG.md"
 format = "keep_a_changelog"
 
+[package.app]
+path = "packages/app"
+
 [package.shared]
 path = "packages/shared"
 
-[package.app]
-path = "packages/app"
+[lints]
+use = ["changesets/recommended", "npm/recommended"]
+
+[lints.rules]
+"npm/unlisted-package-private" = "error"
 
 [ecosystems.npm]
 enabled = true
 
 [ecosystems.npm.publish]
 enabled = false
-
-[lints]
-use = ["npm/recommended"]
-
-[lints.rules]
-"npm/unlisted-package-private" = "error"

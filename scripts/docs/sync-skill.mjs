@@ -22,24 +22,30 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", ".
 const source = path.join(root, "packages", "monochange__skill");
 const destination = path.join(root, "crates", "monochange", "skill");
 
-// Keep this list in lockstep with the `REFERENCES` table in
-// `crates/monochange/src/skill.rs`: the CLI can only serve what is copied here.
+// Keep this list in lockstep with `TOPICS` in `crates/monochange/src/skill.rs`:
+// the CLI can only serve what is copied here.
 const SKILL_FILES = [
 	"adoption.md",
 	"artifact-types.md",
 	"change-classification.md",
 	"changeset-guide.md",
 	"changesets.md",
+	"ci-gatekeeper.md",
 	"commands.md",
 	"configuration.md",
+	"ecosystems.md",
+	"feedback.md",
 	"linting.md",
+	"mcp.md",
 	"multi-package-publishing.md",
 	"readme.md",
 	"reference.md",
+	"release-workflows.md",
 	"trusted-publishing.md",
 ];
 const EXAMPLE_FILES = [
-	"migration.md",
+	"mcp-and-ci.md",
+	"mixed-workspace.md",
 	"publishing.md",
 	"quickstart.md",
 	"readme.md",

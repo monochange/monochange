@@ -5,19 +5,19 @@ Create a changeset with the CLI:
 <!-- {=releaseChangesAddCommand} -->
 
 ```bash
-monochange run change --package sdk-core --bump minor --reason "public API addition"
-monochange run change --package sdk-core --bump patch --type security --reason "rotate signing keys" --details "Roll the signing key before the release window closes."
-monochange run change --package sdk-core --bump none --type docs --reason "clarify migration guidance" --output .changeset/sdk-core-docs.md
-monochange run change --package sdk-core --bump major --version 2.0.0 --reason "break the public API" --output .changeset/sdk-core-major.md
+monochange create --package sdk-core --bump minor --reason "public API addition"
+monochange create --package sdk-core --bump patch --type security --reason "rotate signing keys" --details "Roll the signing key before the release window closes."
+monochange create --package sdk-core --bump none --type docs --reason "clarify configuration options" --output .changeset/sdk-core-docs.md
+monochange create --package sdk-core --bump major --version 2.0.0 --reason "break the public API" --output .changeset/sdk-core-major.md
 ```
 
 Or use interactive mode to select packages, bumps, and options from a guided wizard:
 
 ```bash
-monochange run change -i
+monochange create -i
 ```
 
-Interactive mode automatically prevents conflicting selections (a group and one of its members) and lets you pick per-package bumps and optional explicit versions.
+Interactive mode automatically prevents conflicting selections (a group and one of its members) and lets you pick per-package bumps and optional explicit versions. If your repository defines a `[cli.change]` workflow, `monochange run change` accepts the inputs configured there.
 
 <!-- {/releaseChangesAddCommand} -->
 
@@ -78,7 +78,7 @@ A quick rule of thumb:
 
 <!-- {=releaseExplicitVersionChangesetExample} -->
 
-Prefer the inline form: write a configured change type as the target value when its default bump is what you want (`sdk-core: docs` for a documentation-only change, `sdk-core: fix` for a patch fix). Use scalar bumps (`sdk-core: minor`) for plain bumps without a custom type. Use the object syntax only when you need to pin an exact version, combine `bump`, `version`, and `type`, or override a type's default bump (for example `docs` with a `patch` bump):
+Prefer the inline form: write a configured change type as the target value when its default bump is what you want (`sdk-core: docs` for a documentation-only change, `sdk-core: fix` for a patch fix). Use scalar bumps (`sdk-core: minor`) for plain bumps without a custom type. Use the object syntax only when you need to pin an exact version, combine `bump`, `version`, and `type`, specify `caused_by`, or override a type's default bump (for example `docs` with a `patch` bump):
 
 ```markdown
 ---
@@ -90,7 +90,7 @@ sdk-core:
 # promote to stable
 ```
 
-When `version` is provided without `bump`, the bump is inferred from the current version. If the package belongs to a version group, the explicit version propagates to the whole group. Overriding a type's default bump is possible but should be avoided unless the user explicitly asks for that version behavior.
+When `version` is provided without `bump`, the bump is inferred from the current version. If the package belongs to a version group, the explicit version propagates to the whole group. Overriding a type's default bump is possible but should be avoided unless explicitly requested.
 
 <!-- {/releaseExplicitVersionChangesetExample} -->
 
@@ -150,7 +150,7 @@ Before writing a changeset, use `monochange change classify --format json` to co
 
 Release planning and release repair use two different artifacts on purpose.
 
-- the cached release manifest at `.monochange/release-manifest.json` captures **what monochange is preparing right now** during command execution.
+- the cached release manifest at `.monochange/local/release-manifest.json` captures **what monochange is preparing right now** during command execution.
 - `ReleaseRecord` captures **what a release commit historically declared** inside the monochange-managed release commit body.
 
 Use the manifest when you want execution-time automation such as CI artifacts, MCP/server responses, previews, or downstream machine-readable release data.
@@ -224,39 +224,34 @@ When you want command semantics without any command-line noise, add `--quiet`. Q
 <!-- {=projectReleaseCommand} -->
 
 ```bash
-monochange run release
+monochange prepare
 ```
 
 <!-- {/projectReleaseCommand} -->
 
 <!-- {=releaseWorkflowBehavior} -->
 
-`monochange run release` is a config-driven workflow command only when your repository defines a `[cli.release]` table. `monochange init` writes a minimal starter config and does not seed default workflow aliases, so use `monochange preview` and `monochange prepare` unless you add your own named workflow. Use `monochange command` or edit `[cli.*]` tables to customize workflows. The legacy `monochange populate` command currently adds nothing because the default workflow set is empty; it does not rediscover packages or upgrade settings.
-
-The binary no longer ships a hidden default workflow set for commands such as `discover`, `change`, `release`, `affected`, `diagnostics`, `repair-release`, `publish`, or `publish-plan`. Those names exist under `monochange run <name>` only when your config defines them. If a repository has not opted into a named workflow, use the built-in command instead, for example `monochange step discover`, `monochange step create-change-file`, `monochange step prepare-release`, `monochange step affected-packages`, `monochange step diagnose-changesets`, `monochange step retarget-release`, `monochange publish readiness`, or `monochange step plan-publish-rate-limits`.
+Built-in commands such as `monochange preview`, `monochange prepare`, `monochange create`, `monochange next`, `monochange affected`, `monochange check`, and every `monochange step <name>` work out of the box with zero `[cli.*]` boilerplate. Add `[cli.<name>]` tables in `monochange.toml` (or run `monochange command` interactively) whenever you want named composite workflows that chain multiple steps, bind custom inputs, or run shell `Command` steps via `monochange run <name>`.
 
 `monochange step validate` is the immutable built-in step command for normal preflight checks. Do not define `[cli.validate]` or `[cli.step]` in `monochange.toml`; those names are reserved for built-in commands.
 
-Configured workflows like `monochange run commit-release` combine `PrepareRelease` with later stateful steps such as `CommitRelease`. Provider request workflows such as `monochange run release-pr` can add `OpenReleaseRequest`. Keep both as explicit `[cli.*]` workflow commands when you want a durable, named release process.
+Configured workflows such as `monochange run commit-release` or `monochange run release-pr` combine `PrepareRelease` with stateful steps like `CommitRelease` and `OpenReleaseRequest` into one repeatable command.
 
-Current `PrepareRelease` behavior:
+`PrepareRelease` behavior:
 
 - reads `.changeset/*.md`
 - computes one synchronized release plan from discovered change files
-- updates native manifests plus configured changelogs and versioned files
-- renders changelog files through structured release notes using the configured `monochange` or `keep_a_changelog` format
-- groups release notes into default `Breaking changes`, `Features`, `Fixes`, and `Notes` sections, with package/group overrides available through changelog `types` and `sections`
+- updates native manifests, lockfiles, configured changelogs, named release-note outputs, and extra `versioned_files`
+- renders changelog files through structured release notes using `monochange`, `keep_a_changelog`, `json`, or `text`
+- groups release notes into default `Breaking changes`, `Features`, `Fixes`, and `Notes` sections, with package/group overrides available through changelog `types`, `sections`, and `streams`
 - applies workspace-wide release-note templates from `[changelog].templates`
-- refreshes the cached `.monochange/release-manifest.json` artifact during `PrepareRelease` for downstream automation
-- can preview or publish provider releases via `PublishRelease`
-- can preview or open/update release requests via `OpenReleaseRequest`
-- can comment on released issues via `CommentReleasedIssues`
-- can evaluate pull-request changeset policy via `AffectedPackages` using changed paths and labels supplied by CI
+- refreshes the cached `.monochange/local/release-manifest.json` artifact during `PrepareRelease` for downstream automation
+- feeds `PublishRelease`, `OpenReleaseRequest`, `CommitRelease`, and `CommentReleasedIssues` from the same prepared release state
 - applies group-owned release identity for outward `tag`, `release`, and `version_format`
 - deletes consumed change files only after a successful non-dry-run execution
-- leaves the workspace untouched during `--dry-run` except for explicitly requested outputs such as a rendered release manifest or release preview
+- leaves the workspace untouched during `--dry-run` except for explicitly requested outputs such as a rendered release manifest or diff preview
 
-A GitHub Actions check can pass changed paths and labels directly into a policy workflow, for example:
+A GitHub Actions check can enforce changeset policy directly using `monochange/actions`:
 
 <!-- {/releaseWorkflowBehavior} -->
 
@@ -280,46 +275,22 @@ concurrency:
 
 jobs:
   check:
-    timeout-minutes: 60
+    timeout-minutes: 15
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      pull-requests: read
+      pull-requests: write
     steps:
       - name: checkout repository
-        uses: actions/checkout@v6
-
-      - name: setup
-        uses: ./.github/actions/devenv
+        uses: actions/checkout@v5
         with:
+          fetch-depth: 0
+
+      - name: enforce changeset policy
+        uses: monochange/actions@v0
+        with:
+          name: changeset-policy
           github-token: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: collect changed files
-        id: changed
-        uses: tj-actions/changed-files@v46
-
-      - name: run changeset policy
-        env:
-          PR_LABELS_JSON: ${{ toJson(github.event.pull_request.labels.*.name) }}
-          CHANGED_FILES: ${{ steps.changed.outputs.all_changed_files }}
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          mapfile -t labels < <(jq -r '.[]' <<<"$PR_LABELS_JSON")
-          args=(step affected-packages --format json --verify)
-
-          for path in $CHANGED_FILES; do
-            args+=(--changed-paths "$path")
-          done
-
-          for label in "${labels[@]}"; do
-            args+=(--label "$label")
-          done
-
-          devenv shell -- monochange "${args[@]}" | tee policy.raw
-          awk 'BEGIN { capture = 0 } /^\{/ { capture = 1 } capture { print }' policy.raw > policy.json
-          jq -e '.status != "failed"' policy.json >/dev/null
 ```
 
 <!-- {/changesetPolicyGitHubActionWorkflow} -->
@@ -328,17 +299,16 @@ Planning rules:
 
 <!-- {=releasePlanningRules} -->
 
-- `monochange run change` defaults `--bump` to `patch`; use `--bump none` when you want a type-only or version-only entry, and pass `--version` to pin an explicit release version
+- `monochange create` defaults `--bump` to `patch`; use `--bump none` with `--type` or `--version` when you want a type-only or version-only entry, and pass `--version` to pin an explicit release version
 - markdown change files use package/group ids as the only top-level frontmatter keys, with scalar shorthand for `none`/`patch`/`minor`/`major` or configured change types, plus object syntax for `bump`, `version`, `type`, and `caused_by`
 - when `version` is given without `bump`, the bump is inferred by comparing the current and target versions
 - explicit versions from grouped members propagate to the group version; conflicts take the highest semver or fail when `defaults.strict_version_conflicts = true`
 - prefer package ids over group ids in authored changesets when possible; direct package changes still propagate to dependents and synchronize configured groups
-- optional change `type` values can route entries into custom changelog sections, and configured section `default_bump` values let scalar type shorthand imply the desired semver behavior
-- `caused_by` references package or group ids and suppresses only the matching dependency-propagation records; use object syntax whenever you need it
-- `monochange run change` accepts repeated `--caused-by <id>` flags, and `--bump none` is the right fit when you want to acknowledge an affected package without forcing a user-facing version bump
-- `monochange run change` can write to a deterministic path with `--output ...`
+- optional change `type` values can route entries into custom changelog sections and audience streams, and configured types imply the desired semver bump via scalar shorthand
+- `caused_by` references package or group ids and suppresses only the matching dependency-propagation records; declare `caused_by` in frontmatter object syntax or via the `monochange_change` MCP tool
+- `monochange create` can write to a deterministic path with `--output ...`
 - change templates support detailed multi-line release-note entries through `{{ details }}`, compact metadata blocks through `{{ context }}`, and fine-grained linked metadata like `{{ change_owner_link }}`, `{{ review_request_link }}`, and `{{ closed_issue_links }}`
-- dependents resolve their propagation policy most-specific-first: `[[package]].bump_propagation` overrides `group` declarations, which override `[defaults].bump_propagation`, which falls back to the `[defaults].parent_bump` floor; `inherit` matches the source's own severity (optionally clamped by `bump_propagation_max`) and fixed severities act as floors
+- dependents resolve their propagation policy most-specific-first: `[package.<id>].bump_propagation` overrides `[group.<id>]`, which overrides `[defaults].bump_propagation`, falling back to `[defaults].parent_bump`; `inherit` matches the source's own severity (optionally clamped by `bump_propagation_max`) and fixed severities act as floors
 - computed compatibility evidence can still escalate both the changed crate and its dependents when provider analysis produces it
 - configured groups synchronize before final output is rendered
 - release targets carry effective `tag`, `release`, and `version_format` metadata

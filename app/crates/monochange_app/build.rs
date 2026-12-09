@@ -9,6 +9,7 @@ use std::fs;
 use std::path::Path;
 use std::path::PathBuf;
 
+use pulldown_cmark::BlockQuoteKind;
 use pulldown_cmark::CodeBlockKind;
 use pulldown_cmark::Event;
 use pulldown_cmark::HeadingLevel;
@@ -268,6 +269,16 @@ fn escape_html(text: &str) -> String {
 		.replace('"', "&quot;")
 }
 
+fn callout_metadata(kind: BlockQuoteKind) -> (&'static str, &'static str) {
+	match kind {
+		BlockQuoteKind::Note => ("is-note", "Note"),
+		BlockQuoteKind::Tip => ("is-tip", "Tip"),
+		BlockQuoteKind::Important => ("is-important", "Important"),
+		BlockQuoteKind::Warning => ("is-warning", "Warning"),
+		BlockQuoteKind::Caution => ("is-caution", "Caution"),
+	}
+}
+
 fn render_markdown(
 	markdown: &str,
 	source: &str,
@@ -279,7 +290,10 @@ fn render_markdown(
 	let mut sections = vec![(None::<String>, None::<String>, String::new())];
 	let mut events = Parser::new_ext(
 		markdown,
-		Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS,
+		Options::ENABLE_TABLES
+			| Options::ENABLE_STRIKETHROUGH
+			| Options::ENABLE_TASKLISTS
+			| Options::ENABLE_GFM,
 	);
 
 	while let Some(event) = events.next() {
@@ -336,6 +350,26 @@ fn render_markdown(
 				}
 				rendered.push(Event::End(TagEnd::Heading(level)));
 			}
+			Event::Start(Tag::BlockQuote(Some(kind))) => {
+				let (class, label) = callout_metadata(kind);
+				rendered.push(Event::Html(
+					format!(
+						"<aside class=\"book-callout {class}\"><p class=\"book-callout-title\">{label}</p>"
+					)
+					.into(),
+				));
+			}
+			Event::End(TagEnd::BlockQuote(Some(_))) => {
+				rendered.push(Event::Html("</aside>".into()));
+			}
+			Event::TaskListMarker(checked) => {
+				let marker = if checked {
+					"<span class=\"book-task is-done\" aria-hidden=\"true\">✓</span>"
+				} else {
+					"<span class=\"book-task\" aria-hidden=\"true\"></span>"
+				};
+				rendered.push(Event::InlineHtml(marker.into()));
+			}
 			Event::Start(Tag::CodeBlock(kind)) => {
 				let language = match kind {
 					CodeBlockKind::Fenced(language) => language.into_string(),
@@ -351,7 +385,9 @@ fn render_markdown(
 				}
 				let language = language.split(',').next().unwrap_or_default().trim();
 				let token = match language {
-					"bash" | "shell" | "console" => "sh",
+					"bash" | "shell" | "console" | "nu" | "dotenv" | "env" => "sh",
+					"ts" | "tsx" | "typescript" | "mjs" | "cjs" => "js",
+					"yml" => "yaml",
 					language => language,
 				};
 				let grammar = syntax
@@ -405,9 +441,9 @@ fn render_markdown(
 	let mut html = String::new();
 	pulldown_cmark::html::push_html(&mut html, rendered.into_iter());
 	let html = ammonia::Builder::default()
-		.add_tags(&["button"])
+		.add_tags(&["button", "aside", "kbd"])
 		.add_tag_attributes("button", &["type"])
-		.add_generic_attributes(&["id", "class", "aria-label"])
+		.add_generic_attributes(&["id", "class", "aria-label", "aria-hidden"])
 		.url_relative(ammonia::UrlRelative::Custom(Box::new(BookLinks {
 			base: url::Url::parse(&format!(
 				"https://github.com/monochange/monochange/blob/main/docs/src/{source}"

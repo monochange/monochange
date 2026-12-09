@@ -13,7 +13,7 @@
 
 <!-- {=crateReadmeBadgeRow:"monochange_graph"} -->
 
-[![Crates.io](https://img.shields.io/badge/crates.io-monochange**graph-orange?logo=rust)](https://crates.io/crates/monochange_graph) [![Docs.rs](https://img.shields.io/badge/docs.rs-monochange**graph-1f425f?logo=docs.rs)](https://docs.rs/monochange_graph/) [![CI](https://github.com/monochange/monochange/actions/workflows/ci.yml/badge.svg)](https://github.com/monochange/monochange/actions/workflows/ci.yml) [![Coverage](https://codecov.io/gh/monochange/monochange/branch/main/graph/badge.svg?flag=monochange_graph)](https://codecov.io/gh/monochange/monochange?flag=monochange_graph) [![License](https://img.shields.io/badge/license-Unlicense-blue.svg)](https://opensource.org/license/unlicense)
+[![Crates.io](https://img.shields.io/badge/crates.io-monochange__graph-orange?logo=rust)](https://crates.io/crates/monochange_graph) [![Docs.rs](https://img.shields.io/badge/docs.rs-monochange__graph-1f425f?logo=docs.rs)](https://docs.rs/monochange_graph/) [![CI](https://github.com/monochange/monochange/actions/workflows/ci.yml/badge.svg)](https://github.com/monochange/monochange/actions/workflows/ci.yml) [![Coverage](https://codecov.io/gh/monochange/monochange/branch/main/graph/badge.svg?flag=monochange_graph)](https://codecov.io/gh/monochange/monochange?flag=monochange_graph) [![License](https://img.shields.io/badge/license-Unlicense-blue.svg)](https://opensource.org/license/unlicense)
 
 <!-- {/crateReadmeBadgeRow} -->
 
@@ -40,7 +40,7 @@ Reach for this crate when you already have discovered packages, dependency edges
 ## Public entry points
 
 - `NormalizedGraph` builds adjacency and reverse-dependency views over package data
-- `build_release_plan(workspace_root, packages, dependency_edges, defaults, version_groups, change_signals, compatibility_evidence, default_parent_bump, bump_propagations, strict_version_conflicts)` computes the release plan, honoring per-package and per-group `bump_propagation` declarations (most-specific-first: package beats group beats defaults)
+- `build_release_plan(workspace_root, packages, dependency_edges, version_groups, change_signals, compatibility_evidence, default_parent_bump, bump_propagations, strict_version_conflicts)` computes the release plan, honoring per-package and per-group `bump_propagation` declarations (most-specific-first: package beats group beats defaults)
 
 ## Responsibilities
 

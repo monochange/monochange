@@ -1,6 +1,6 @@
 # Internal dependency versions
 
-Use `monochange versions sync` to keep internal workspace dependency constraints aligned with each package's canonical version. It is useful when migrating an existing monorepo to monochange and when package versions change during normal release work.
+Use `monochange versions sync` to keep internal workspace dependency constraints aligned with each package's canonical version when onboarding a repository or after package versions change.
 
 ```sh
 monochange versions sync --dry-run

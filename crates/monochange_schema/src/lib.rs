@@ -3,7 +3,62 @@
 	html_favicon_url = "https://raw.githubusercontent.com/monochange/monochange/main/assets/favicon.ico"
 )]
 
-//! Durable JSON schema versions and migration pipelines for monochange artifacts.
+//! <!-- {=monochangeSchemaCrateDocs|trim|linePrefix:"//! ":true} -->
+//! `monochange_schema` owns durable JSON wire contracts for `monochange` artifacts that are embedded in git history or written to disk for configuration and automation.
+//!
+//! Reach for this crate when you need to render, validate, or normalize public artifact versions (`monochange.toml`, `.monochange/overrides.toml`, and release records) without depending on the release planner.
+//!
+//! ## Why use it?
+//!
+//! - keep durable wire schemas separate from internal Rust structs
+//! - parse and format schema versions in the public `major.minor` format written as `schema_version`
+//! - validate commit-embedded and file-backed release records before deserializing into domain types
+//!
+//! ## Version policy
+//!
+//! The crate package version and durable artifact schema version are intentionally independent:
+//!
+//! - `CURRENT_SCHEMA_VERSION_TEXT` declares the active `major.minor` wire contract version.
+//! - Patch releases of this crate do not change a durable `schema_version` value.
+//! - Breaking wire contract changes advance `major.minor` and ship committed JSON Schema assets under `schemas/`.
+//!
+//! ## Public schema assets
+//!
+//! Moving aliases are published with the documentation site:
+//!
+//! - <https://monochange.github.io/monochange/schemas/release-record.schema.json>
+//! - <https://monochange.github.io/monochange/schemas/monochange.schema.json>
+//! - <https://monochange.github.io/monochange/schemas/overrides.schema.json>
+//!
+//! ## Example
+//!
+//! ```rust
+//! use monochange_schema::CURRENT_SCHEMA_VERSION_TEXT;
+//! use monochange_schema::release_record;
+//! use serde_json::json;
+//!
+//! let durable = release_record::render_current_value(json!({
+//!     "schema_version": 1,
+//!     "kind": release_record::KIND,
+//!     "created_at": "2026-04-06T12:00:00Z",
+//!     "command": "release-pr",
+//!     "release_targets": [],
+//!     "released_packages": [],
+//!     "changed_files": []
+//! }))?;
+//!
+//! assert_eq!(durable["schema_version"], CURRENT_SCHEMA_VERSION_TEXT);
+//! assert!(durable.get("v").is_none());
+//! # Ok::<(), monochange_schema::SchemaError>(())
+//! ```
+//!
+//! ## Scope
+//!
+//! - `SchemaVersion` parsing and rendering
+//! - `release_record` durable wire validation and normalization helpers
+//! - committed JSON Schema assets under `schemas/`
+//! <!-- {/monochangeSchemaCrateDocs} -->
+
 use std::fmt;
 use std::str::FromStr;
 

@@ -6,21 +6,16 @@ A good changeset answers three questions: what public behavior changed, who is a
 
 ## CLI creation
 
-Prefer the repository's configured workflow if present:
+Prefer the repository's configured workflow if `monochange help` lists one, or use the built-in `monochange create` command (equivalent to `monochange step create-change-file`):
 
 ```bash
-monochange run change --package @acme/api --bump minor --type feat --reason "Add webhook delivery filters"
+monochange create --package @acme/api --bump minor --type feat --reason "Add webhook delivery filters"
+monochange create -i
 ```
 
-If `monochange run change` is not configured, use the step command directly:
+Always run `monochange step validate` after creating or editing changesets. It checks configuration and target resolution but does not check changelog streams; run `monochange preview --format json` before release to catch audience-stream conflicts (see [Audience streams](#audience-streams)).
 
-```bash
-monochange step create-change-file --package @acme/api --bump minor --reason "Add webhook delivery filters"
-```
-
-Always run `monochange step validate` after creating or editing changesets. It checks configuration and target resolution but does not check changelog streams; run a release preview before release to catch audience-stream conflicts (see [Audience streams](#audience-streams)).
-
-The configured command may expose more inputs than the portable step command, such as `--type`, `--caused-by`, or repository-specific defaults. Check `monochange help change` or the `[cli.change]` table before relying on a flag name.
+When using MCP, `monochange_change` accepts the same fields plus `caused_by`. In `.changeset/*.md` frontmatter, `caused_by` is authored with YAML object syntax.
 
 ## File shape
 
@@ -219,7 +214,7 @@ Use `caused_by` when a package is affected because another package changed.
 No user-facing UI behavior changed.
 ```
 
-`caused_by` can reference package ids or group ids. In CLI form, pass repeated `--caused-by <id>` flags when the configured workflow exposes that input.
+`caused_by` can reference package ids or group ids. Author it in `.changeset/*.md` YAML object syntax or pass `caused_by: [...]` to the `monochange_change` MCP tool.
 
 Use `caused_by` to explain propagation instead of pretending a dependent package has its own feature or fix. This keeps changelogs honest while still preserving enough metadata for release planning and policy checks.
 

@@ -1,8 +1,8 @@
 ---
-core: patch
-web: patch
+core: fix
+web: fix
 ---
 
-#### prepare placeholder bootstrap examples
+# Tighten public package metadata before initial release
 
-Adds a small pending release so the placeholder example can still demonstrate normal release planning alongside placeholder configuration.
+Adds canonical repository links and placeholder package descriptions across `core` and `web` ahead of first-time registry enrollment.

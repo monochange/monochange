@@ -3,8 +3,8 @@
 `monochange step plan-publish-rate-limits` previews package-registry publish work against monochange's built-in ecosystem rate-limit metadata.
 
 ```bash
-monochange publish readiness --from HEAD --output .monochange/readiness.json
-monochange step plan-publish-rate-limits --readiness .monochange/readiness.json --format json
+monochange publish readiness --from HEAD --output .monochange/local/readiness.json
+monochange step plan-publish-rate-limits --readiness .monochange/local/readiness.json --format json
 monochange step plan-publish-rate-limits --mode placeholder --format json
 monochange step plan-publish-rate-limits --ci github-actions
 ```

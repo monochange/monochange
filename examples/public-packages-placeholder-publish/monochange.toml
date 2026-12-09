@@ -1,3 +1,5 @@
+#:schema https://monochange.github.io/monochange/schemas/monochange.schema.json
+
 [defaults]
 warn_on_group_mismatch = true
 
@@ -9,9 +11,18 @@ format = "keep_a_changelog"
 path = "crates/core"
 type = "cargo"
 
+[package.core.publish.placeholder]
+readme_file = "docs/core-placeholder.md"
+
 [package.web]
 path = "packages/web"
 type = "npm"
+
+[package.web.publish.placeholder]
+readme_file = "docs/web-placeholder.md"
+
+[lints]
+use = ["changesets/recommended", "cargo/recommended", "npm/recommended"]
 
 [ecosystems.cargo]
 enabled = true
@@ -29,12 +40,3 @@ enabled = true
 mode = "builtin"
 registry = "npm"
 trusted_publishing = true
-
-[package.core.publish.placeholder]
-readme_file = "docs/core-placeholder.md"
-
-[package.web.publish.placeholder]
-readme_file = "docs/web-placeholder.md"
-
-[lints]
-use = ["cargo/recommended", "npm/recommended"]

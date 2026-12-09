@@ -12,39 +12,29 @@ jobs:
       pull-requests: write
       id-token: write
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v5
         with:
           fetch-depth: 0
 
-      - uses: dtolnay/rust-toolchain@stable
-
-      - name: install monochange
-        run: cargo install monochange
-
-      - name: fetch tags
-        run: git fetch --force --tags origin
-
       - name: detect merged release commit
         id: release_record
-        shell: bash
-        run: |
-          set -euo pipefail
-          if monochange step release-record --from HEAD --format json >/tmp/release-record.json 2>/dev/null; then
-            echo "is_release_commit=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "is_release_commit=false" >> "$GITHUB_OUTPUT"
-          fi
+        uses: monochange/actions@v0.9
+        with:
+          name: release-record
+          ref: HEAD
+          allow-missing: true
 
-      - name: refresh release PR
-        if: steps.release_record.outputs.is_release_commit != 'true'
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: monochange release-pr
+      - name: refresh release PR (verified bot commit via monochange GitHub App)
+        if: steps.release_record.outputs.found != 'true'
+        uses: monochange/actions@v0.9
+        with:
+          name: hosted-release
+          github-token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: create release tags
-        if: steps.release_record.outputs.is_release_commit == 'true'
-        run: monochange step tag-release --from HEAD
-
-      - name: downstream publish jobs would run here
-        if: steps.release_record.outputs.is_release_commit == 'true'
-        run: echo "run package publish or provider release workflows after tags exist"
+        if: steps.release_record.outputs.found == 'true'
+        uses: monochange/actions@v0.9
+        with:
+          name: tag-release
+          ref: HEAD
+          github-token: ${{ secrets.GITHUB_TOKEN }}

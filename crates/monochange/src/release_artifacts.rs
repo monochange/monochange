@@ -2190,7 +2190,7 @@ fn prepare_release_commit(
 pub(crate) struct HostedCommitOptions {
 	/// Authentication mode resolved from the step's `hosted_auth` setting.
 	pub(crate) auth: monochange_core::HostedCommitAuth,
-	/// Monochange app base URL without a trailing slash.
+	/// Base URL for the monochange app without a trailing slash.
 	pub(crate) url: String,
 	/// Audience for the GitHub Actions OIDC token.
 	pub(crate) oidc_audience: String,

@@ -1,0 +1,60 @@
+#:schema https://monochange.github.io/monochange/schemas/monochange.schema.json
+
+[defaults]
+package_type = "cargo"
+warn_on_group_mismatch = true
+
+[defaults.changelog]
+path = "{{ path }}/CHANGELOG.md"
+format = "keep_a_changelog"
+
+[package.cli]
+path = "crates/cli"
+
+[package.core]
+path = "crates/core"
+
+[group.sdk]
+packages = ["cli", "core"]
+tag = true
+release = true
+version_format = "primary"
+
+[lints]
+use = ["changesets/recommended", "cargo/recommended"]
+
+[lints.rules]
+"cargo/sorted-dependencies" = "error"
+
+[[lints.scopes]]
+name = "managed crates"
+match = { ecosystems = ["cargo"], managed = true }
+rules = { "cargo/internal-dependency-workspace" = "error" }
+
+[ecosystems.cargo]
+enabled = true
+
+[ecosystems.cargo.publish]
+enabled = true
+mode = "external"
+trusted_publishing = false
+
+[source]
+provider = "gitlab"
+owner = "acme"
+repo = "platform"
+host = "https://gitlab.example.com"
+
+[source.releases]
+enabled = true
+draft = false
+prerelease = false
+source = "monochange"
+
+[source.pull_requests]
+enabled = true
+branch_prefix = "monochange/release"
+base = "main"
+title = "chore(release): prepare release"
+labels = ["release", "automated"]
+auto_merge = false

@@ -54,21 +54,25 @@ Do not skip review before commit, tag, provider-release, or package-publish step
 
 ## Package publishing flow
 
-Current built-in package publishing is release-record oriented:
+Built-in package publishing is release-record oriented. Store transient readiness and publish artifacts under `.monochange/local/`:
 
 ```bash
-monochange publish readiness --from HEAD --output readiness.json
+monochange publish readiness --from HEAD --output .monochange/local/readiness.json
 monochange publish placeholder
-monochange step plan-publish-rate-limits --readiness readiness.json --format json
-monochange publish packages --output publish-result.json
+monochange step plan-publish-rate-limits --readiness .monochange/local/readiness.json --format json
+monochange publish packages --output .monochange/local/publish-result.json
 ```
 
-Prefer `monochange publish readiness`, `monochange publish placeholder`, and `monochange publish packages` over `monochange step publish-readiness`, `monochange step placeholder-publish`, and `monochange step publish-packages`; both spellings run the same step with the same inputs. `monochange step plan-publish-rate-limits` has no short form, and all four steps are built in. Repositories may define shorter workflow aliases such as `monochange run publish-plan` or `monochange run publish`, but those names are not universal.
+Prefer `monochange publish readiness`, `monochange publish placeholder`, and `monochange publish packages` over `monochange step publish-readiness`, `monochange step placeholder-publish`, and `monochange step publish-packages`; both spellings run the exact same steps. `monochange step plan-publish-rate-limits` has no short alias.
 
-Use `mode = "external"` for private/custom registries or when existing CI handles package publication.
+Use `mode = "external"` for private registries or custom CI publication pipelines.
 
-## MCP usage
+## Frozen release cuts, CI gatekeeper, and feedback
 
-Run `monochange mcp` to expose structured tools to an MCP client. Use MCP for agent workflows that need JSON by default, especially validation, discovery, diagnostics, changeset creation, release previews, affected-package checks, and lint explanations.
+- **Frozen release cuts (`strategy = "cut"`)**: isolate shipping from continuous merges on `main`, then sync bookkeeping back with `monochange step sync-release` / `monochange step open-sync-request`. See [release-workflows.md](./release-workflows.md).
+- **Conditional CI gatekeeper (`monochange ci`)**: skip unaffected CI jobs safely using workspace dependency graphs and optional decision models, validated with `monochange ci check`. See [ci-gatekeeper.md](./ci-gatekeeper.md).
+- **Product feedback SDKs & connected worker**: web widget/client/iframe (`@monochange/feedback`), React Native, Flutter, and `@monochange/feedback-worker`. See [feedback.md](./feedback.md).
 
-Current tools are listed in `SKILL.md`.
+## MCP and offline skill usage
+
+Run `monochange mcp` to expose 12 structured JSON tools over stdio (11 read-only/dry-run plus `monochange_change`). See [mcp.md](./mcp.md) for tool parameters, the `skip_cli_snapshots` caveat, and MCP vs. CLI best practices. When an external skill directory is not mounted, run `monochange skill` and `monochange skill read <topic>` directly from the CLI.

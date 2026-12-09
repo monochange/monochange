@@ -1,3 +1,387 @@
+/* Ultraviolet Release Floor theme for the standalone mdBook build. */
+
+:root {
+	--mc-brand-400: #9f93ff;
+	--mc-brand-600: #6943ee;
+	--mc-brand-700: #5433d1;
+	--mc-hero: #190c42;
+	--mc-hero-fg: #f3f2fc;
+	--mc-hero-muted: #bdb9dc;
+	--mc-radius-sm: 8px;
+	--mc-radius-md: 12px;
+	--mc-font-sans: "Hanken Grotesk", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+	--mc-font-display: "Bricolage Grotesque", "Hanken Grotesk", -apple-system, sans-serif;
+	--mc-font-mono: ui-monospace, "SFMono-Regular", Consolas, Menlo, monospace;
+}
+
+.light,
+.rust {
+	--bg: #f1effb;
+	--fg: #19152e;
+	--mc-surface: #ffffff;
+	--mc-muted: #625f7e;
+	--mc-rule: #d5d3e9;
+	--mc-accent: #6943ee;
+	--mc-accent-deep: #5433d1;
+	--mc-accent-soft: #e6e2fe;
+	--sidebar-bg: #ebe8ff;
+	--sidebar-fg: #19152e;
+	--sidebar-non-existant: #625f7e;
+	--sidebar-active: #5433d1;
+	--sidebar-spacer: #d5d3e9;
+	--scrollbar: #c4bfe2;
+	--icons: #625f7e;
+	--icons-hover: #5433d1;
+	--links: #5433d1;
+	--inline-code-color: #302486;
+	--theme-popup-bg: #ffffff;
+	--theme-popup-border: #d5d3e9;
+	--theme-hover: #ebe8ff;
+	--quote-bg: #e6e2fe;
+	--quote-border: #6943ee;
+	--table-border-color: #d5d3e9;
+	--table-header-bg: #e6e2fe;
+	--table-alternate-bg: #f6f4ff;
+	--searchbar-border-color: #d5d3e9;
+	--searchbar-bg: #ffffff;
+	--searchbar-fg: #19152e;
+	--searchbar-shadow-color: rgb(25 21 46 / 0.14);
+	--searchresults-header-fg: #625f7e;
+	--searchresults-border-color: #d5d3e9;
+	--searchresults-li-bg: #f6f4ff;
+	--search-mark-bg: #d8d3fe;
+}
+
+.coal,
+.navy,
+.ayu {
+	--bg: #120f24;
+	--fg: #f3f2fc;
+	--mc-surface: #1f1a36;
+	--mc-muted: #b4b0cf;
+	--mc-rule: #383456;
+	--mc-accent: #9f93ff;
+	--mc-accent-deep: #8167ff;
+	--mc-accent-soft: #302661;
+	--sidebar-bg: #17132c;
+	--sidebar-fg: #f3f2fc;
+	--sidebar-non-existant: #8885a0;
+	--sidebar-active: #beb7fe;
+	--sidebar-spacer: #383456;
+	--scrollbar: #453f69;
+	--icons: #b4b0cf;
+	--icons-hover: #beb7fe;
+	--links: #9f93ff;
+	--inline-code-color: #d8d3fe;
+	--theme-popup-bg: #1f1a36;
+	--theme-popup-border: #383456;
+	--theme-hover: #302661;
+	--quote-bg: #241d46;
+	--quote-border: #9f93ff;
+	--table-border-color: #383456;
+	--table-header-bg: #241d46;
+	--table-alternate-bg: #1a1530;
+	--searchbar-border-color: #383456;
+	--searchbar-bg: #1f1a36;
+	--searchbar-fg: #f3f2fc;
+	--searchbar-shadow-color: rgb(0 0 0 / 0.4);
+	--searchresults-header-fg: #b4b0cf;
+	--searchresults-border-color: #383456;
+	--searchresults-li-bg: #1f1a36;
+	--search-mark-bg: #4128ac;
+}
+
+body {
+	font-family: var(--mc-font-sans);
+	line-height: 1.7;
+	-webkit-font-smoothing: antialiased;
+}
+
+.content main {
+	max-width: 780px;
+}
+
+.content main h1,
+.content main h2 {
+	font-family: var(--mc-font-display);
+	font-weight: 800;
+	letter-spacing: -0.025em;
+	line-height: 1.15;
+	text-wrap: balance;
+}
+
+.content main h1 {
+	font-size: clamp(2rem, 3.2vw, 2.75rem);
+	margin-block: 0.75rem 1.5rem;
+}
+
+.content main h2 {
+	font-size: clamp(1.45rem, 2vw, 1.75rem);
+	margin-top: 2.5rem;
+	padding-top: 1.5rem;
+	border-top: 1px solid var(--mc-rule);
+}
+
+.content main a {
+	text-underline-offset: 0.2em;
+}
+
+/* Header & sidebar refinements. */
+.menu-bar {
+	border-bottom: 1px solid var(--mc-rule);
+}
+
+.menu-title {
+	font-family: var(--mc-font-display);
+	font-weight: 800;
+	letter-spacing: -0.02em;
+}
+
+.sidebar .chapter li.chapter-item a {
+	border-radius: var(--mc-radius-sm);
+	padding: 0.3rem 0.65rem;
+	transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.sidebar .chapter li.chapter-item a:hover {
+	background: color-mix(in srgb, var(--mc-accent-soft) 55%, transparent);
+}
+
+.sidebar .chapter li.chapter-item a.active {
+	background: var(--mc-accent-soft);
+	font-weight: 700;
+}
+
+.sidebar .part-title {
+	color: var(--mc-muted);
+	font-size: 0.78rem;
+	font-weight: 700;
+	letter-spacing: 0.05em;
+	text-transform: uppercase;
+	margin-top: 1.25rem;
+}
+
+/* Inline code and code blocks. */
+:not(pre) > .hljs,
+:not(pre) > code {
+	font-family: var(--mc-font-mono);
+	font-size: 0.86em;
+	padding: 0.1em 0.38em;
+	border: 1px solid var(--mc-rule);
+	border-radius: 6px;
+	background: color-mix(in srgb, var(--mc-accent-soft) 35%, var(--mc-surface));
+}
+
+pre {
+	border: 1px solid color-mix(in srgb, var(--mc-hero-fg) 14%, transparent);
+	border-radius: var(--mc-radius-md);
+	overflow: hidden;
+}
+
+pre > .hljs,
+pre > code {
+	font-family: var(--mc-font-mono);
+	font-size: 0.875rem;
+	line-height: 1.65;
+	background: var(--mc-hero);
+	color: var(--mc-hero-fg);
+}
+
+/* High-contrast Ultraviolet syntax palette on the always-dark code surface. */
+pre > .hljs .hljs-comment,
+pre > .hljs .hljs-quote {
+	color: #9e99bf;
+	font-style: italic;
+}
+
+pre > .hljs .hljs-keyword,
+pre > .hljs .hljs-selector-tag,
+pre > .hljs .hljs-meta-keyword {
+	color: #c4b5fd;
+}
+
+pre > .hljs .hljs-attr,
+pre > .hljs .hljs-attribute,
+pre > .hljs .hljs-section,
+pre > .hljs .hljs-name,
+pre > .hljs .hljs-selector-attr,
+pre > .hljs .hljs-tag {
+	color: #93c5fd;
+}
+
+pre > .hljs .hljs-string,
+pre > .hljs .hljs-regexp,
+pre > .hljs .hljs-addition {
+	color: #86efac;
+}
+
+pre > .hljs .hljs-number,
+pre > .hljs .hljs-literal,
+pre > .hljs .hljs-symbol,
+pre > .hljs .hljs-bullet,
+pre > .hljs .hljs-template-variable,
+pre > .hljs .hljs-variable {
+	color: #fcd34d;
+}
+
+pre > .hljs .hljs-built_in,
+pre > .hljs .hljs-title,
+pre > .hljs .hljs-type,
+pre > .hljs .hljs-class .hljs-title {
+	color: #f9a8d4;
+}
+
+pre > .hljs .hljs-meta,
+pre > .hljs .hljs-meta-string {
+	color: #a5b4fc;
+}
+
+pre > .hljs .hljs-deletion {
+	color: #fca5a5;
+}
+
+pre > .hljs .hljs-punctuation,
+pre > .hljs .hljs-subst {
+	color: #d8d3fe;
+}
+
+/* Framed tables. */
+.content main table {
+	width: 100%;
+	border-collapse: separate;
+	border-spacing: 0;
+	border: 1px solid var(--mc-rule);
+	border-radius: var(--mc-radius-md);
+	overflow: hidden;
+	background: var(--mc-surface);
+	font-size: 0.92rem;
+}
+
+.content main table thead th {
+	background: var(--table-header-bg);
+	font-weight: 700;
+	font-size: 0.84rem;
+}
+
+.content main table th,
+.content main table td {
+	border: 0;
+	border-bottom: 1px solid var(--mc-rule);
+	padding: 0.65rem 0.9rem;
+	vertical-align: top;
+}
+
+.content main table tbody tr:last-child td {
+	border-bottom: 0;
+}
+
+/* Blockquotes and GFM alert callouts (mdBook native .blockquote-tag). */
+.content main blockquote {
+	border: 0;
+	border-left: 3px solid var(--mc-accent);
+	border-radius: 0 var(--mc-radius-md) var(--mc-radius-md) 0;
+	padding: 0.85rem 1.15rem;
+	margin-inline: 0;
+}
+
+.content main blockquote.blockquote-tag {
+	margin-block: 1.35rem;
+	padding: 0.95rem 1.15rem;
+	border: 1px solid var(--callout-border, var(--mc-rule));
+	border-left: 4px solid var(--callout-accent, var(--mc-accent));
+	border-radius: var(--mc-radius-md);
+	background: var(--callout-bg, color-mix(in srgb, var(--mc-accent-soft) 45%, var(--mc-surface)));
+	color: var(--fg);
+}
+
+.content main blockquote.blockquote-tag > :last-child {
+	margin-bottom: 0;
+}
+
+.content main blockquote.blockquote-tag .blockquote-tag-title {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.45rem;
+	margin: 0 0 0.45rem;
+	color: var(--callout-title, var(--mc-accent-deep));
+	font-size: 0.82rem;
+	font-weight: 700;
+	letter-spacing: 0.04em;
+	text-transform: uppercase;
+}
+
+.content main blockquote.blockquote-tag .blockquote-tag-title svg {
+	fill: currentColor;
+	flex-shrink: 0;
+}
+
+.content main blockquote.blockquote-tag-tip {
+	--callout-accent: #049e74;
+	--callout-title: #066f51;
+	--callout-bg: color-mix(in srgb, #cef8e5 55%, var(--mc-surface));
+	--callout-border: color-mix(in srgb, #049e74 30%, var(--mc-rule));
+}
+
+.content main blockquote.blockquote-tag-important {
+	--callout-accent: #5433d1;
+	--callout-title: #5433d1;
+	--callout-bg: color-mix(in srgb, var(--mc-accent-soft) 70%, var(--mc-surface));
+	--callout-border: color-mix(in srgb, var(--mc-accent) 35%, var(--mc-rule));
+}
+
+.content main blockquote.blockquote-tag-warning {
+	--callout-accent: #d08506;
+	--callout-title: #8d5403;
+	--callout-bg: color-mix(in srgb, #feefc7 65%, var(--mc-surface));
+	--callout-border: color-mix(in srgb, #d08506 32%, var(--mc-rule));
+}
+
+.content main blockquote.blockquote-tag-caution {
+	--callout-accent: #b61537;
+	--callout-title: #900d2a;
+	--callout-bg: color-mix(in srgb, #ffe3e6 75%, var(--mc-surface));
+	--callout-border: color-mix(in srgb, #b61537 32%, var(--mc-rule));
+}
+
+html.coal .content main blockquote.blockquote-tag,
+html.navy .content main blockquote.blockquote-tag,
+html.ayu .content main blockquote.blockquote-tag {
+	--callout-title: var(--mc-accent);
+	--callout-bg: color-mix(in srgb, var(--mc-accent-soft) 55%, var(--mc-surface));
+}
+
+html.coal .content main blockquote.blockquote-tag-tip,
+html.navy .content main blockquote.blockquote-tag-tip,
+html.ayu .content main blockquote.blockquote-tag-tip {
+	--callout-accent: #62e5b5;
+	--callout-title: #a0eecd;
+	--callout-bg: color-mix(in srgb, #06402e 70%, var(--mc-surface));
+}
+
+html.coal .content main blockquote.blockquote-tag-important,
+html.navy .content main blockquote.blockquote-tag-important,
+html.ayu .content main blockquote.blockquote-tag-important {
+	--callout-accent: #9f93ff;
+	--callout-title: #d8d3fe;
+}
+
+html.coal .content main blockquote.blockquote-tag-warning,
+html.navy .content main blockquote.blockquote-tag-warning,
+html.ayu .content main blockquote.blockquote-tag-warning {
+	--callout-accent: #ffc641;
+	--callout-title: #fbe08a;
+	--callout-bg: color-mix(in srgb, #462d0b 75%, var(--mc-surface));
+}
+
+html.coal .content main blockquote.blockquote-tag-caution,
+html.navy .content main blockquote.blockquote-tag-caution,
+html.ayu .content main blockquote.blockquote-tag-caution {
+	--callout-accent: #fca0a7;
+	--callout-title: #fca0a7;
+	--callout-bg: color-mix(in srgb, #4a1220 75%, var(--mc-surface));
+}
+
+/* Logo switching and toolbar link. */
 .monochange-guide-logo {
 	margin-bottom: 2rem;
 }
@@ -24,6 +408,11 @@ html.ayu .monochange-logo-dark {
 	min-height: 50px;
 	padding-inline: 1rem;
 	font-size: 14px;
-	font-weight: 600;
-	color: var(--fg);
+	font-weight: 700;
+	color: var(--links);
+	text-decoration: none;
+}
+
+.monochange-site-link:hover {
+	text-decoration: underline;
 }

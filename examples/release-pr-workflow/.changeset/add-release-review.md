@@ -1,7 +1,7 @@
 ---
-app: minor
+app: feat
 ---
 
-#### add release PR review example
+# Expose health check endpoint on the application server
 
-Adds a sample release note so this example can preview how a long-running release PR branch would package pending work.
+Adds a `GET /healthz` handler returning JSON readiness status so deployment health checks can verify the service before shifting traffic.

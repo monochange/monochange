@@ -12,13 +12,13 @@ jobs:
       pull-requests: write
       id-token: write
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v5
         with:
           fetch-depth: 0
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 22.24.0
+          node-version: 24
 
       - name: enable corepack
         run: corepack enable
@@ -44,12 +44,14 @@ jobs:
         if: steps.release_record.outputs.is_release_commit != 'true'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: monochange release-pr
+        run: |
+          monochange prepare
+          monochange step commit-release
+          monochange step open-release-request
 
-      - name: create release tags
+      - name: tag and publish npm packages
         if: steps.release_record.outputs.is_release_commit == 'true'
-        run: monochange step tag-release --from HEAD
-
-      - name: publish npm packages
-        if: steps.release_record.outputs.is_release_commit == 'true'
-        run: monochange publish
+        run: |
+          monochange step tag-release --from HEAD
+          monochange publish readiness --from HEAD --output .monochange/local/readiness.json
+          monochange publish packages --output .monochange/local/publish-result.json

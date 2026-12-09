@@ -12,9 +12,11 @@ This is a repo-shaped example for teams that want discovery, changelogs, changes
 ## Recommended validation flow
 
 ```bash
+monochange format --check
 monochange step validate
 monochange check
-monochange run release --dry-run --diff
+monochange next --format json
+monochange preview --diff
 ```
 
 ## Why this example is opinionated

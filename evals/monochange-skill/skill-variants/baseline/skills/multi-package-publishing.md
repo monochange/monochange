@@ -31,7 +31,7 @@ The dry run resolves the same publish set and dependency-aware batches as a real
 Use it at two checkpoints:
 
 1. **A required CI job on every pull request.** Changes that would break publication fail CI instead of merging. This protects the default branch, but the pull request tree is not yet the release tree, so problems that only appear after versions change can still slip through.
-2. **A simulated release commit.** In the same pull request, create the release commit locally without pushing (`monochange run release --commit`), run the dry-run publish check against that tree, then discard the commit. This validates the exact bumped versions, manifests, and changelogs the release will publish, and it is the strongest pre-merge signal.
+2. **A simulated release commit.** In the same pull request, create a local release commit without pushing (`monochange prepare && monochange step commit-release`, or your repository's release workflow), run `monochange publish packages --dry-run` against that tree, then discard the commit. This validates the exact bumped versions, manifests, and changelogs the release will publish, and it is the strongest pre-merge signal.
 
 For compiled ecosystems, also verify packages build from their packaged tarballs (for example `cargo package --workspace`) so a tarball that cannot compile fails CI instead of surfacing during publication.
 

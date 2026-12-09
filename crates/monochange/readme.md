@@ -27,45 +27,42 @@ Dependency-driven version bumps are declarative too. Packages and groups declare
 
 <!-- {=monochangeCrateDocs} -->
 
-`monochange` is the top-level entry point for the workspace.
+`monochange` is the top-level CLI and orchestration library for the workspace.
 
-Reach for this crate when you want one API and CLI surface that discovers packages across Cargo, npm/pnpm/Yarn/Bun, Dart/Flutter, Python, and Go workspaces, exposes top-level commands from `monochange.toml`, and runs configured CLI commands from those definitions.
+Reach for this crate when you want one API and CLI surface that discovers packages across Cargo, npm/pnpm/Yarn/Bun, Dart/Flutter, Python, Go, Swift, `CocoaPods`, Gradle, and GitHub Actions, plans synchronized releases, checks manifests, evaluates conditional CI gates, and exposes MCP tools and an offline agent skill from one `monochange.toml` config.
 
 ## Why use it?
 
-- coordinate one config-defined CLI across several package ecosystems
-- expose discovery, change creation, and release preparation as both commands and library calls
-- connect configuration loading, package discovery, graph propagation, and semver evidence in one place
+- coordinate one release-planning, linting, and publishing model across multiple ecosystems
+- expose discovery, change classification, changeset authoring, release preparation, and CI gating as both commands and library calls
+- connect configuration loading, package discovery, graph propagation, semantic analysis, and hosting providers in one place
 
 ## Best for
 
-- shipping the `monochange` CLI in CI or local release tooling
-- embedding the full end-to-end planner instead of wiring the lower-level crates together yourself
-- generating starter config with `monochange init` and then evolving the CLI command surface over time
+- running the `monochange` CLI locally and in CI release workflows
+- embedding the end-to-end planner instead of wiring lower-level crates together yourself
+- shipping an offline-accessible agent skill (`monochange skill`) and stdio MCP server (`monochange mcp`) alongside the CLI
 
 ## Key commands
 
 ```bash
 monochange init
-monochange skill install --dir ~/.claude/skills/monochange
+monochange step validate
 monochange discover --format json
-monochange run change --package monochange --bump patch --reason "describe the change"
-monochange preview --format json
+monochange create --package monochange --bump patch --reason "describe the change"
+monochange preview --diff
+monochange skill
 monochange mcp
 ```
 
 ## Responsibilities
 
-- aggregate all supported ecosystem adapters
-- load `monochange.toml`
-- load config-defined `[cli.*]` workflow commands from `monochange.toml`
-- expose binary commands such as `init`, `check`, `analyze`, `mcp`, `help`, and `version`
-- generate immutable `monochange step *` commands from the built-in step schemas
-- resolve change input files
-- render discovery and release command output in text or JSON
-- execute configured workflow commands plus built-in MCP commands
-- preview or publish provider releases from prepared release data
-- evaluate pull-request changeset policy from CI-supplied changed paths and labels
-- expose JSON-first MCP tools for assistant workflows
+- aggregate all supported ecosystem and source-provider adapters
+- load `monochange.toml`, `.monochange/overrides.toml`, and `.changeset/*.md`
+- expose short built-ins (`create`, `discover`, `preview`, `prepare`, `next`, `publish`, `affected`, `diagnose`), binary commands (`init`, `format`, `check`, `lint`, `versions`, `change`, `changeset`, `api`, `analyze`, `notes`, `ci`, `gh`, `snapshot`, `doctor`, `skill`, `subagents`, `mcp`, `completions`), and immutable `monochange step <name>` commands
+- execute config-defined `[cli.*]` workflows as `monochange run <name>`
+- render discovery, release plans, release records, and diagnostics in text, Markdown, or JSON (with `--jq` filtering)
+- preview or execute hosted releases, release requests, frozen release cuts, and multi-registry package publishes
+- expose JSON-first MCP tools and the bundled offline agent skill for AI-assisted workflows
 
 <!-- {/monochangeCrateDocs} -->

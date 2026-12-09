@@ -1,8 +1,8 @@
 ---
-web: minor
-shared: patch
+web: feat
+shared: fix
 ---
 
-#### add dashboard release planning example
+# Add live status filter to the web dashboard
 
-Adds a sample feature note for the `web` package and a compatibility follow-up for `shared` so this example has a realistic pending release plan.
+Introduces status filtering in `@acme/web` and normalizes empty query filters in `@acme/shared` so bookmarked filter URLs round-trip cleanly.

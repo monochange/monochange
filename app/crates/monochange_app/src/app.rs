@@ -32,17 +32,6 @@ use crate::pages::install::InstallRoute;
 use crate::pages::pricing::PricingRoute;
 use crate::server_fns::auth::SessionUser;
 
-// Leptos strips literal comments. The inert template below preserves this
-// contract in server output and occupies the same node during hydration.
-const WEBSITE_DIRECTION: &str = "<!--
-THESIS: Brand-first Release floor — ship every package from one calm workspace.
-OWN-WORLD: Mist/graphite grounds, teal accent, hero atmosphere, Bricolage + Hanken, --mc-* tokens.
-STORY: Open the workspace or install the CLI; prove product surfaces before the release-plan demo.
-FIRST VIEWPORT: Full-bleed hero with mark + wordmark, one headline, one sentence, CTAs. No cards or demo in the hero.
-FORM: Product floor → release manifest demo → ecosystems → workflow → close.
-FINISH: Align with docs/landing-design.md; keep auth and dashboard routes intact.
--->";
-
 // A fixed script can be allowed by its SHA-256 CSP hash; it runs before CSS
 // paints so a saved dark preference does not flash the server's light theme.
 #[cfg(not(target_arch = "wasm32"))]
@@ -67,7 +56,7 @@ pub fn shell(options: LeptosOptions) -> impl IntoView {
 				<meta name="theme-color" content="#5433d1" />
 				<meta
 					name="description"
-					content="Free, open-source release planning for monorepos. Coordinate projects, releases, feedback, and org workspaces across six ecosystems."
+					content="Free, open-source release planning for monorepos. Coordinate versions, changelogs, publishing, feedback, and org workspaces across every package ecosystem."
 				/>
 				<link rel="icon" type="image/svg+xml" href="/favicon.svg" />
 				<link rel="icon" sizes="any" href="/favicon.ico" />
@@ -111,7 +100,6 @@ pub fn App() -> impl IntoView {
 	provide_meta_context();
 
 	view! {
-		<template id="website-direction" inner_html=WEBSITE_DIRECTION />
 		<Stylesheet id="leptos" href=monochange_shared::routing::WEBSITE_STYLESHEET />
 		<Title text="monochange — Release planning for monorepos" />
 		<Router>
@@ -197,15 +185,15 @@ fn LoginPage() -> impl IntoView {
 				<div class="mt-10">
 					<Suspense fallback=|| {
 						view! {
-							<div class="mx-auto h-12 w-64 animate-pulse rounded-xl bg-gray-100 dark:bg-gray-800" />
+							<div class="mx-auto h-12 w-64 animate-pulse rounded-xl bg-page" />
 						}
 					}>
 						{move || {
 							login_url.get().map(|url| {
 								if url.is_empty() {
 									view! {
-										<div class="rounded-xl border border-red-200 bg-red-50 p-4 dark:border-red-800 dark:bg-red-950">
-											<p class="text-sm text-red-600 dark:text-red-400">
+										<div class="form-error text-sm font-normal">
+											<p>
 												GitHub sign-in is unavailable right now. Please try again later.
 											</p>
 										</div>
@@ -253,7 +241,6 @@ fn LoginPage() -> impl IntoView {
 	}
 }
 
-// ── Auth Callback Page ──
 /// Login and device-management pages load independently.
 #[derive(Clone)]
 struct LoginRoute;
@@ -335,7 +322,7 @@ impl LazyRoute for AuthCallbackRoute {
 							view! {
 								<div class="text-center">
 									<div class="mx-auto size-12 animate-spin rounded-full border-4 border-brand-200 border-t-brand-600" />
-									<p class="mt-4 text-sm text-gray-500">Completing sign in...</p>
+									<p class="mt-4 text-sm text-mute">Completing sign in...</p>
 								</div>
 							}
 						}>
@@ -345,9 +332,9 @@ impl LazyRoute for AuthCallbackRoute {
 										Ok(user) => {
 											view! {
 												<div class="text-center">
-													<div class="mx-auto mb-4 flex size-16 items-center justify-center rounded-full bg-green-100 dark:bg-green-900">
+													<div class="mx-auto mb-4 flex size-16 items-center justify-center rounded-full portal-thanks">
 														<svg
-															class="size-8 text-green-600 dark:text-green-400"
+															class="size-8"
 															fill="none"
 															viewBox="0 0 24 24"
 															stroke-width="2"
@@ -360,15 +347,15 @@ impl LazyRoute for AuthCallbackRoute {
 															/>
 														</svg>
 													</div>
-													<h2 class="text-2xl font-bold text-gray-900 dark:text-white">
+													<h2 class="text-2xl font-bold text-ink">
 														Signed in!
 													</h2>
-													<p class="mt-2 text-gray-600 dark:text-gray-400">
+													<p class="mt-2 text-mute">
 														Welcome, {user.github_login}!
 													</p>
 													<a
 														href="/dashboard"
-														class="mt-8 inline-flex items-center gap-x-2 rounded-xl bg-brand-600 px-6 py-3 text-sm font-semibold text-white shadow-sm hover:bg-brand-700 transition-colors"
+														class="mt-8 button button-brand"
 													>
 														Go to dashboard
 														<svg
@@ -392,9 +379,9 @@ impl LazyRoute for AuthCallbackRoute {
 										Err(e) => {
 											view! {
 												<div class="text-center">
-													<div class="mx-auto mb-4 flex size-16 items-center justify-center rounded-full bg-red-100 dark:bg-red-900">
+													<div class="mx-auto mb-4 flex size-16 items-center justify-center rounded-full form-error">
 														<svg
-															class="size-8 text-red-600 dark:text-red-400"
+															class="size-8"
 															fill="none"
 															viewBox="0 0 24 24"
 															stroke-width="2"
@@ -407,15 +394,15 @@ impl LazyRoute for AuthCallbackRoute {
 															/>
 														</svg>
 													</div>
-													<h2 class="text-2xl font-bold text-red-600 dark:text-red-400">
+													<h2 class="text-2xl font-bold text-ink">
 														Sign in failed
 													</h2>
-													<p class="mt-2 text-gray-600 dark:text-gray-400">
+													<p class="mt-2 text-mute">
 														{e}
 													</p>
 													<a
 														href="/login"
-														class="mt-8 inline-block rounded-xl bg-brand-600 px-6 py-3 text-sm font-semibold text-white hover:bg-brand-700 transition-colors"
+														class="mt-8 button button-brand"
 													>
 														Try again
 													</a>

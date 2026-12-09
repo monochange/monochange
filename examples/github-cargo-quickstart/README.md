@@ -13,9 +13,11 @@ This is a repo-shaped example for a greenfield Cargo workspace that wants GitHub
 ## Recommended validation flow
 
 ```bash
+monochange format --check
 monochange step validate
 monochange check
-monochange run release --dry-run --diff
+monochange next --format json
+monochange preview --diff
 ```
 
 ## Why this example is opinionated

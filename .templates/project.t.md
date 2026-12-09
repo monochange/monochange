@@ -1,208 +1,192 @@
 <!-- {@projectReadmeOverview} -->
 
-`monochange` is a release-planning toolkit for monorepos that span more than one package ecosystem.
+`monochange` is a unified release-planning, manifest-linting, and CI automation toolkit for polyglot monorepos.
 
-It discovers packages, normalizes dependency data, applies group rules, turns explicit change files into release plans, and can run config-defined release preparation from those same inputs.
-
-Use it when your repository has outgrown one-ecosystem release tooling and you want one model for Cargo, npm/pnpm/Yarn/Bun, Dart/Flutter, Python, and Go.
+It discovers packages across Cargo, npm/pnpm/Yarn/Bun, Dart/Flutter, Python, Go, Swift, CocoaPods, Gradle, and GitHub Actions, normalizes internal dependency edges into one graph, turns explicit `.changeset/*.md` files into deterministic release plans, and drives changelogs, release pull requests, tags, registry publishing, semantic change classification, and conditional CI gating from a single `monochange.toml`.
 
 <!-- {/projectReadmeOverview} -->
 
 <!-- {@projectWhyUse} -->
 
-- use one release-planning model across several language ecosystems
-- replace ad hoc scripts with explicit change files and deterministic release output
-- keep related packages synchronized with `[group.<id>]`
-- propagate dependent bumps through one normalized dependency graph
-- expose repository-defined workflow commands as `monochange run <command>` from `[cli.<command>]` entries in `monochange.toml`
+- coordinate versions, changelogs, and tags across multiple language ecosystems from one `monochange.toml`
+- turn explicit `.changeset/*.md` files into deterministic, reviewable release plans and audience-specific release notes
+- synchronize related packages with `[group.<id>]` and propagate dependent bumps through one normalized dependency graph
+- verify manifests and changesets with `monochange check`, classify API and CLI surface diffs with `monochange change classify`, and gate expensive CI jobs with `monochange ci`
+- ship with durable git-embedded release records, rolling release PRs or frozen release cuts, built-in OIDC trusted publishing, an offline agent skill (`monochange skill`), and a stdio MCP server (`monochange mcp`)
 
 <!-- {/projectWhyUse} -->
 
 <!-- {@projectCrateCatalog} -->
 
-| Crate                   | Badges                                                                                                                                                                                                                                                                               | Description                                                                                     |
-| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------- |
-| `monochange`            | [![Crates.io](https://img.shields.io/badge/crates.io-monochange-orange?logo=rust)](https://crates.io/crates/monochange) [![Docs.rs](https://img.shields.io/badge/docs.rs-monochange-1f425f?logo=docs.rs)](https://docs.rs/monochange/)                                               | end-user CLI and orchestration layer for discovery, planning, and CLI-defined release commands. |
-| `monochange_core`       | [![Crates.io](https://img.shields.io/badge/crates.io-monochange__core-orange?logo=rust)](https://crates.io/crates/monochange_core) [![Docs.rs](https://img.shields.io/badge/docs.rs-monochange__core-1f425f?logo=docs.rs)](https://docs.rs/monochange_core/)                         | shared domain model for packages, dependency edges, groups, change signals, and release plans.  |
-| `monochange_config`     | [![Crates.io](https://img.shields.io/badge/crates.io-monochange__config-orange?logo=rust)](https://crates.io/crates/monochange_config) [![Docs.rs](https://img.shields.io/badge/docs.rs-monochange__config-1f425f?logo=docs.rs)](https://docs.rs/monochange_config/)                 | loads `monochange.toml`, parses `.changeset/*.md`, and validates CLI command inputs.            |
-| `monochange_graph`      | [![Crates.io](https://img.shields.io/badge/crates.io-monochange__graph-orange?logo=rust)](https://crates.io/crates/monochange_graph) [![Docs.rs](https://img.shields.io/badge/docs.rs-monochange__graph-1f425f?logo=docs.rs)](https://docs.rs/monochange_graph/)                     | propagates release impact through dependency edges and synchronized groups.                     |
-| `monochange_github`     | [![Crates.io](https://img.shields.io/badge/crates.io-monochange__github-orange?logo=rust)](https://crates.io/crates/monochange_github) [![Docs.rs](https://img.shields.io/badge/docs.rs-monochange__github-1f425f?logo=docs.rs)](https://docs.rs/monochange_github/)                 | converts release manifests into GitHub release payloads and publishing operations.              |
-| `monochange_gitlab`     | [![Crates.io](https://img.shields.io/badge/crates.io-monochange__gitlab-orange?logo=rust)](https://crates.io/crates/monochange_gitlab) [![Docs.rs](https://img.shields.io/badge/docs.rs-monochange__gitlab-1f425f?logo=docs.rs)](https://docs.rs/monochange_gitlab/)                 | converts release manifests into GitLab release payloads and merge-request operations.           |
-| `monochange_gitea`      | [![Crates.io](https://img.shields.io/badge/crates.io-monochange__gitea-orange?logo=rust)](https://crates.io/crates/monochange_gitea) [![Docs.rs](https://img.shields.io/badge/docs.rs-monochange__gitea-1f425f?logo=docs.rs)](https://docs.rs/monochange_gitea/)                     | converts release manifests into Gitea release payloads and pull-request operations.             |
-| `monochange_forgejo`    | [![Crates.io](https://img.shields.io/badge/crates.io-monochange__forgejo-orange?logo=rust)](https://crates.io/crates/monochange_forgejo) [![Docs.rs](https://img.shields.io/badge/docs.rs-monochange__forgejo-1f425f?logo=docs.rs)](https://docs.rs/monochange_forgejo/)             | converts release manifests into Forgejo automation requests.                                    |
-| `monochange_hosting`    | [![Crates.io](https://img.shields.io/badge/crates.io-monochange__hosting-orange?logo=rust)](https://crates.io/crates/monochange_hosting) [![Docs.rs](https://img.shields.io/badge/docs.rs-monochange__hosting-1f425f?logo=docs.rs)](https://docs.rs/monochange_hosting/)             | shared release-request abstractions for GitHub, GitLab, Gitea, and Forgejo providers.           |
-| `monochange_publish`    | [![Crates.io](https://img.shields.io/badge/crates.io-monochange__publish-orange?logo=rust)](https://crates.io/crates/monochange_publish) [![Docs.rs](https://img.shields.io/badge/docs.rs-monochange__publish-1f425f?logo=docs.rs)](https://docs.rs/monochange_publish/)             | publishing support and trusted-publishing capability helpers for package registries.            |
-| `monochange_ecmascript` | [![Crates.io](https://img.shields.io/badge/crates.io-monochange__ecmascript-orange?logo=rust)](https://crates.io/crates/monochange_ecmascript) [![Docs.rs](https://img.shields.io/badge/docs.rs-monochange__ecmascript-1f425f?logo=docs.rs)](https://docs.rs/monochange_ecmascript/) | shared JavaScript/TypeScript ecosystem utilities for npm-family discovery.                      |
-| `monochange_semver`     | [![Crates.io](https://img.shields.io/badge/crates.io-monochange__semver-orange?logo=rust)](https://crates.io/crates/monochange_semver) [![Docs.rs](https://img.shields.io/badge/docs.rs-monochange__semver-1f425f?logo=docs.rs)](https://docs.rs/monochange_semver/)                 | merges requested bumps with compatibility-provider evidence.                                    |
-| `monochange_telemetry`  | [![Crates.io](https://img.shields.io/badge/crates.io-monochange__telemetry-orange?logo=rust)](https://crates.io/crates/monochange_telemetry) [![Docs.rs](https://img.shields.io/badge/docs.rs-monochange__telemetry-1f425f?logo=docs.rs)](https://docs.rs/monochange_telemetry/)     | local-only telemetry event sink and privacy-preserving event schema helpers.                    |
-| `monochange_cargo`      | [![Crates.io](https://img.shields.io/badge/crates.io-monochange__cargo-orange?logo=rust)](https://crates.io/crates/monochange_cargo) [![Docs.rs](https://img.shields.io/badge/docs.rs-monochange__cargo-1f425f?logo=docs.rs)](https://docs.rs/monochange_cargo/)                     | Cargo discovery plus Rust semver evidence integration.                                          |
-| `monochange_npm`        | [![Crates.io](https://img.shields.io/badge/crates.io-monochange__npm-orange?logo=rust)](https://crates.io/crates/monochange_npm) [![Docs.rs](https://img.shields.io/badge/docs.rs-monochange__npm-1f425f?logo=docs.rs)](https://docs.rs/monochange_npm/)                             | npm, pnpm, Yarn, and Bun workspace discovery.                                                   |
-| `monochange_deno`       | [![Crates.io](https://img.shields.io/badge/crates.io-monochange__deno-orange?logo=rust)](https://crates.io/crates/monochange_deno) [![Docs.rs](https://img.shields.io/badge/docs.rs-monochange__deno-1f425f?logo=docs.rs)](https://docs.rs/monochange_deno/)                         | Deno workspace and package discovery (deprecated; removal planned for monochange 1.0.0).        |
-| `monochange_dart`       | [![Crates.io](https://img.shields.io/badge/crates.io-monochange__dart-orange?logo=rust)](https://crates.io/crates/monochange_dart) [![Docs.rs](https://img.shields.io/badge/docs.rs-monochange__dart-1f425f?logo=docs.rs)](https://docs.rs/monochange_dart/)                         | Dart and Flutter workspace discovery.                                                           |
-| `monochange_python`     | [![Crates.io](https://img.shields.io/badge/crates.io-monochange__python-orange?logo=rust)](https://crates.io/crates/monochange_python) [![Docs.rs](https://img.shields.io/badge/docs.rs-monochange__python-1f425f?logo=docs.rs)](https://docs.rs/monochange_python/)                 | Python uv workspace, Poetry, and pyproject.toml discovery.                                      |
-| `monochange_go`         | [![Crates.io](https://img.shields.io/badge/crates.io-monochange__go-orange?logo=rust)](https://crates.io/crates/monochange_go) [![Docs.rs](https://img.shields.io/badge/docs.rs-monochange__go-1f425f?logo=docs.rs)](https://docs.rs/monochange_go/)                                 | Go module discovery, go.mod dependency rewrites, and tag-based release metadata.                |
-| `monochange_analysis`   | [![Crates.io](https://img.shields.io/badge/crates.io-monochange__analysis-orange?logo=rust)](https://crates.io/crates/monochange_analysis) [![Docs.rs](https://img.shields.io/badge/docs.rs-monochange__analysis-1f425f?logo=docs.rs)](https://docs.rs/monochange_analysis/)         | semantic diff analysis for Cargo, npm, and Dart/Flutter packages.                               |
-| `monochange_changelog`  | [![Crates.io](https://img.shields.io/badge/crates.io-monochange__changelog-orange?logo=rust)](https://crates.io/crates/monochange_changelog) [![Docs.rs](https://img.shields.io/badge/docs.rs-monochange__changelog-1f425f?logo=docs.rs)](https://docs.rs/monochange_changelog/)     | changelog and release-note rendering.                                                           |
-| `monochange_lint`       | [![Crates.io](https://img.shields.io/badge/crates.io-monochange__lint-orange?logo=rust)](https://crates.io/crates/monochange_lint) [![Docs.rs](https://img.shields.io/badge/docs.rs-monochange__lint-1f425f?logo=docs.rs)](https://docs.rs/monochange_lint/)                         | manifest lint rule definitions and presets.                                                     |
-| `monochange_linting`    | [![Crates.io](https://img.shields.io/badge/crates.io-monochange__linting-orange?logo=rust)](https://crates.io/crates/monochange_linting) [![Docs.rs](https://img.shields.io/badge/docs.rs-monochange__linting-1f425f?logo=docs.rs)](https://docs.rs/monochange_linting/)             | the `monochange check` lint engine and reporters.                                               |
-| `monochange_schema`     | [![Crates.io](https://img.shields.io/badge/crates.io-monochange__schema-orange?logo=rust)](https://crates.io/crates/monochange_schema) [![Docs.rs](https://img.shields.io/badge/docs.rs-monochange__schema-1f425f?logo=docs.rs)](https://docs.rs/monochange_schema/)                 | JSON Schema generation for `monochange.toml` editor support.                                    |
-| `monochange_snapshot`   | [![Crates.io](https://img.shields.io/badge/crates.io-monochange__snapshot-orange?logo=rust)](https://crates.io/crates/monochange_snapshot) [![Docs.rs](https://img.shields.io/badge/docs.rs-monochange__snapshot-1f425f?logo=docs.rs)](https://docs.rs/monochange_snapshot/)         | deterministic snapshot-output helpers for CLI rendering.                                        |
+| Crate                       | Badges                                                                                                                                                                                                                                                                                               | Description                                                                                                  |
+| --------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `monochange`                | [![Crates.io](https://img.shields.io/badge/crates.io-monochange-orange?logo=rust)](https://crates.io/crates/monochange) [![Docs.rs](https://img.shields.io/badge/docs.rs-monochange-1f425f?logo=docs.rs)](https://docs.rs/monochange/)                                                               | End-user CLI, workflow runner, CI gatekeeper, embedded agent skill, and stdio MCP server.                    |
+| `monochange_core`           | [![Crates.io](https://img.shields.io/badge/crates.io-monochange__core-orange?logo=rust)](https://crates.io/crates/monochange_core) [![Docs.rs](https://img.shields.io/badge/docs.rs-monochange__core-1f425f?logo=docs.rs)](https://docs.rs/monochange_core/)                                         | Shared domain model for packages, dependency edges, groups, change signals, release plans, and lint traits.  |
+| `monochange_config`         | [![Crates.io](https://img.shields.io/badge/crates.io-monochange__config-orange?logo=rust)](https://crates.io/crates/monochange_config) [![Docs.rs](https://img.shields.io/badge/docs.rs-monochange__config-1f425f?logo=docs.rs)](https://docs.rs/monochange_config/)                                 | Loads and formats `monochange.toml`, merges `.monochange/overrides.toml`, and parses `.changeset/*.md`.      |
+| `monochange_graph`          | [![Crates.io](https://img.shields.io/badge/crates.io-monochange__graph-orange?logo=rust)](https://crates.io/crates/monochange_graph) [![Docs.rs](https://img.shields.io/badge/docs.rs-monochange__graph-1f425f?logo=docs.rs)](https://docs.rs/monochange_graph/)                                     | Propagates release impact through dependency edges and synchronized version groups.                          |
+| `monochange_changelog`      | [![Crates.io](https://img.shields.io/badge/crates.io-monochange__changelog-orange?logo=rust)](https://crates.io/crates/monochange_changelog) [![Docs.rs](https://img.shields.io/badge/docs.rs-monochange__changelog-1f425f?logo=docs.rs)](https://docs.rs/monochange_changelog/)                     | Structured release-note and multi-stream changelog rendering (`monochange`, `keep_a_changelog`, JSON, text). |
+| `monochange_semver`         | [![Crates.io](https://img.shields.io/badge/crates.io-monochange__semver-orange?logo=rust)](https://crates.io/crates/monochange_semver) [![Docs.rs](https://img.shields.io/badge/docs.rs-monochange__semver-1f425f?logo=docs.rs)](https://docs.rs/monochange_semver/)                                 | Merges requested bumps with compatibility-provider semver evidence.                                          |
+| `monochange_analysis`       | [![Crates.io](https://img.shields.io/badge/crates.io-monochange__analysis-orange?logo=rust)](https://crates.io/crates/monochange_analysis) [![Docs.rs](https://img.shields.io/badge/docs.rs-monochange__analysis-1f425f?logo=docs.rs)](https://docs.rs/monochange_analysis/)                         | Semantic diff analysis across Cargo, npm/TypeScript, and Dart/Flutter packages.                              |
+| `monochange_classification` | [![Crates.io](https://img.shields.io/badge/crates.io-monochange__classification-orange?logo=rust)](https://crates.io/crates/monochange_classification) [![Docs.rs](https://img.shields.io/badge/docs.rs-monochange__classification-1f425f?logo=docs.rs)](https://docs.rs/monochange_classification/) | Evidence-backed PR and latest-release change classification with API and CLI surface diffing.                |
+| `monochange_lint`           | [![Crates.io](https://img.shields.io/badge/crates.io-monochange__lint-orange?logo=rust)](https://crates.io/crates/monochange_lint) [![Docs.rs](https://img.shields.io/badge/docs.rs-monochange__lint-1f425f?logo=docs.rs)](https://docs.rs/monochange_lint/)                                         | Ecosystem-agnostic manifest lint engine, preset registry, and `monochange check` runner.                     |
+| `monochange_linting`        | [![Crates.io](https://img.shields.io/badge/crates.io-monochange__linting-orange?logo=rust)](https://crates.io/crates/monochange_linting) [![Docs.rs](https://img.shields.io/badge/docs.rs-monochange__linting-1f425f?logo=docs.rs)](https://docs.rs/monochange_linting/)                             | Lint rule authoring macros (`declare_lint_rule!`) and shared suite helpers.                                  |
+| `monochange_publish`        | [![Crates.io](https://img.shields.io/badge/crates.io-monochange__publish-orange?logo=rust)](https://crates.io/crates/monochange_publish) [![Docs.rs](https://img.shields.io/badge/docs.rs-monochange__publish-1f425f?logo=docs.rs)](https://docs.rs/monochange_publish/)                             | Registry publishing workflows, placeholder bootstrapping, rate-limit batching, and OIDC readiness checks.    |
+| `monochange_hosting`        | [![Crates.io](https://img.shields.io/badge/crates.io-monochange__hosting-orange?logo=rust)](https://crates.io/crates/monochange_hosting) [![Docs.rs](https://img.shields.io/badge/docs.rs-monochange__hosting-1f425f?logo=docs.rs)](https://docs.rs/monochange_hosting/)                             | Shared release-request abstractions for GitHub, GitLab, Gitea, and Forgejo providers.                        |
+| `monochange_github`         | [![Crates.io](https://img.shields.io/badge/crates.io-monochange__github-orange?logo=rust)](https://crates.io/crates/monochange_github) [![Docs.rs](https://img.shields.io/badge/docs.rs-monochange__github-1f425f?logo=docs.rs)](https://docs.rs/monochange_github/)                                 | Converts release manifests into GitHub releases, pull requests, and issue comments.                          |
+| `monochange_gitlab`         | [![Crates.io](https://img.shields.io/badge/crates.io-monochange__gitlab-orange?logo=rust)](https://crates.io/crates/monochange_gitlab) [![Docs.rs](https://img.shields.io/badge/docs.rs-monochange__gitlab-1f425f?logo=docs.rs)](https://docs.rs/monochange_gitlab/)                                 | Converts release manifests into GitLab releases and merge-request automation.                                |
+| `monochange_gitea`          | [![Crates.io](https://img.shields.io/badge/crates.io-monochange__gitea-orange?logo=rust)](https://crates.io/crates/monochange_gitea) [![Docs.rs](https://img.shields.io/badge/docs.rs-monochange__gitea-1f425f?logo=docs.rs)](https://docs.rs/monochange_gitea/)                                     | Converts release manifests into Gitea releases and pull-request automation.                                  |
+| `monochange_forgejo`        | [![Crates.io](https://img.shields.io/badge/crates.io-monochange__forgejo-orange?logo=rust)](https://crates.io/crates/monochange_forgejo) [![Docs.rs](https://img.shields.io/badge/docs.rs-monochange__forgejo-1f425f?logo=docs.rs)](https://docs.rs/monochange_forgejo/)                             | Converts release manifests into Forgejo release and pull-request automation.                                 |
+| `monochange_cargo`          | [![Crates.io](https://img.shields.io/badge/crates.io-monochange__cargo-orange?logo=rust)](https://crates.io/crates/monochange_cargo) [![Docs.rs](https://img.shields.io/badge/docs.rs-monochange__cargo-1f425f?logo=docs.rs)](https://docs.rs/monochange_cargo/)                                     | Cargo workspace discovery, `Cargo.lock` updates, manifest lints, and Rust semver evidence.                   |
+| `monochange_ecmascript`     | [![Crates.io](https://img.shields.io/badge/crates.io-monochange__ecmascript-orange?logo=rust)](https://crates.io/crates/monochange_ecmascript) [![Docs.rs](https://img.shields.io/badge/docs.rs-monochange__ecmascript-1f425f?logo=docs.rs)](https://docs.rs/monochange_ecmascript/)                 | Shared `oxc_parser`-based JavaScript and TypeScript export snapshot and diff helpers.                        |
+| `monochange_npm`            | [![Crates.io](https://img.shields.io/badge/crates.io-monochange__npm-orange?logo=rust)](https://crates.io/crates/monochange_npm) [![Docs.rs](https://img.shields.io/badge/docs.rs-monochange__npm-1f425f?logo=docs.rs)](https://docs.rs/monochange_npm/)                                             | npm, pnpm, Yarn, and Bun workspace discovery, lockfile updates, and manifest lints.                          |
+| `monochange_dart`           | [![Crates.io](https://img.shields.io/badge/crates.io-monochange__dart-orange?logo=rust)](https://crates.io/crates/monochange_dart) [![Docs.rs](https://img.shields.io/badge/docs.rs-monochange__dart-1f425f?logo=docs.rs)](https://docs.rs/monochange_dart/)                                         | Dart and Flutter workspace discovery, `pubspec.lock` updates, and manifest lints.                            |
+| `monochange_python`         | [![Crates.io](https://img.shields.io/badge/crates.io-monochange__python-orange?logo=rust)](https://crates.io/crates/monochange_python) [![Docs.rs](https://img.shields.io/badge/docs.rs-monochange__python-1f425f?logo=docs.rs)](https://docs.rs/monochange_python/)                                 | Python uv workspace, Poetry, and PEP 621 `pyproject.toml` discovery and version updates.                     |
+| `monochange_go`             | [![Crates.io](https://img.shields.io/badge/crates.io-monochange__go-orange?logo=rust)](https://crates.io/crates/monochange_go) [![Docs.rs](https://img.shields.io/badge/docs.rs-monochange__go-1f425f?logo=docs.rs)](https://docs.rs/monochange_go/)                                                 | Go module discovery, `go.mod` dependency rewrites, and tag-based release metadata.                           |
+| `monochange_swift`          | [![Crates.io](https://img.shields.io/badge/crates.io-monochange__swift-orange?logo=rust)](https://crates.io/crates/monochange_swift) [![Docs.rs](https://img.shields.io/badge/docs.rs-monochange__swift-1f425f?logo=docs.rs)](https://docs.rs/monochange_swift/)                                     | SwiftPM `Package.swift` discovery and tag-based release planning.                                            |
+| `monochange_cocoapods`      | [![Crates.io](https://img.shields.io/badge/crates.io-monochange__cocoapods-orange?logo=rust)](https://crates.io/crates/monochange_cocoapods) [![Docs.rs](https://img.shields.io/badge/docs.rs-monochange__cocoapods-1f425f?logo=docs.rs)](https://docs.rs/monochange_cocoapods/)                     | CocoaPods `.podspec` / `.podspec.json` discovery and version updates.                                        |
+| `monochange_gradle`         | [![Crates.io](https://img.shields.io/badge/crates.io-monochange__gradle-orange?logo=rust)](https://crates.io/crates/monochange_gradle) [![Docs.rs](https://img.shields.io/badge/docs.rs-monochange__gradle-1f425f?logo=docs.rs)](https://docs.rs/monochange_gradle/)                                 | Gradle `gradle.properties` discovery and Maven Central release support.                                      |
+| `monochange_deno`           | [![Crates.io](https://img.shields.io/badge/crates.io-monochange__deno-orange?logo=rust)](https://crates.io/crates/monochange_deno) [![Docs.rs](https://img.shields.io/badge/docs.rs-monochange__deno-1f425f?logo=docs.rs)](https://docs.rs/monochange_deno/)                                         | Deno `deno.json` / `deno.jsonc` discovery (deprecated).                                                      |
+| `monochange_schema`         | [![Crates.io](https://img.shields.io/badge/crates.io-monochange__schema-orange?logo=rust)](https://crates.io/crates/monochange_schema) [![Docs.rs](https://img.shields.io/badge/docs.rs-monochange__schema-1f425f?logo=docs.rs)](https://docs.rs/monochange_schema/)                                 | Versioned JSON wire contracts and JSON Schema generation for config and release records.                     |
+| `monochange_snapshot`       | [![Crates.io](https://img.shields.io/badge/crates.io-monochange__snapshot-orange?logo=rust)](https://crates.io/crates/monochange_snapshot) [![Docs.rs](https://img.shields.io/badge/docs.rs-monochange__snapshot-1f425f?logo=docs.rs)](https://docs.rs/monochange_snapshot/)                         | Framework-neutral CLI command-surface snapshots (`clap` extractor + foreign emitters) and semantic diffing.  |
+| `monochange_telemetry`      | [![Crates.io](https://img.shields.io/badge/crates.io-monochange__telemetry-orange?logo=rust)](https://crates.io/crates/monochange_telemetry) [![Docs.rs](https://img.shields.io/badge/docs.rs-monochange__telemetry-1f425f?logo=docs.rs)](https://docs.rs/monochange_telemetry/)                     | Local-only OpenTelemetry-style JSONL telemetry sink with strict privacy boundaries.                          |
 
 <!-- {/projectCrateCatalog} -->
 
+<!-- {@ecosystemsCapabilityMatrix} -->
+
+| Ecosystem      | Package type      | Discovery sources                                                                                        | Version and dependency updates                                                             | Lockfile behavior                                                                                                                                                                                                             | Built-in registry publishing              |
+| -------------- | ----------------- | -------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------- |
+| Cargo          | `cargo`           | `Cargo.toml` workspaces and standalone crates                                                            | `Cargo.toml` package versions and internal dependency requirements                         | Direct `Cargo.lock` rewrite by default; configure `cargo generate-lockfile`, `cargo check`, or another command when you need package-manager resolution                                                                       | `crates.io`                               |
+| npm-family     | `npm`             | npm workspaces, pnpm workspaces, Yarn workspaces, Bun workspaces, and standalone `package.json` packages | `package.json` versions and dependency ranges                                              | Direct `package-lock.json`, `pnpm-lock.yaml` (including pnpm 12 two-document lockfiles), `yarn.lock` (Classic and Berry), `bun.lock`, and `bun.lockb` updates by default; command overrides support package-manager refreshes | `npm`                                     |
+| Dart / Flutter | `dart`, `flutter` | Dart and Flutter workspaces plus standalone `pubspec.yaml` packages                                      | `pubspec.yaml` versions and dependency ranges                                              | Direct `pubspec.lock` update by default; configure `dart pub get` or `flutter pub get` when you need full solver refreshes                                                                                                    | `pub.dev`                                 |
+| Python         | `python`          | uv workspaces, Poetry projects, and standalone `pyproject.toml` packages                                 | PEP 621 `[project]` and Poetry `[tool.poetry]` package versions plus dependency specifiers | Infers `uv lock` for `uv.lock` and `poetry lock` for `poetry.lock`; unknown Python lockfiles are skipped                                                                                                                      | `pypi`                                    |
+| Go             | `go`              | Standalone `go.mod` modules                                                                              | Internal `require` directives in `go.mod`; package versions stay in VCS tags               | Infers `go mod tidy` so the Go toolchain refreshes `go.mod` and `go.sum` checksum data                                                                                                                                        | Go module proxy via VCS tags              |
+| GitHub Actions | `github_actions`  | Configured `[package.<id>]` declarations with `action.yml` (or `action.yaml`) in the package directory   | Releases are git tags; a sibling `package.json` `version` field is synced when present     | Not applicable                                                                                                                                                                                                                | Tag and GitHub release                    |
+| Swift          | `swift`           | `Package.swift` manifests                                                                                | `Package.swift` carries no version field; releases are repository tags                     | Not applicable                                                                                                                                                                                                                | Tag and provider release                  |
+| CocoaPods      | `cocoapods`       | `.podspec` and `.podspec.json` manifests                                                                 | `s.version` declarations in podspecs, including JSON podspecs                              | Not applicable                                                                                                                                                                                                                | `cocoapods_trunk`                         |
+| Gradle         | `gradle`          | `gradle.properties` manifests declaring `VERSION_NAME`                                                   | `VERSION_NAME` (and configured extra keys) in `gradle.properties`                          | Not applicable                                                                                                                                                                                                                | `maven_central` (Sonatype Central Portal) |
+
+<!-- {/ecosystemsCapabilityMatrix} -->
+
 <!-- {@projectMilestoneCapabilities} -->
 
-- discover Cargo, npm/pnpm/Yarn/Bun, Dart, Flutter, Python, and Go packages
-- normalize dependency edges across ecosystems
-- coordinate shared package groups from `monochange.toml`
-- compute release plans from explicit change input
-- expose repository-defined workflow commands as `monochange run <command>` from `[cli.<command>]` definitions
-- run config-defined release commands from `.changeset/*.md`
-- render changelogs through structured release notes and configurable formats
-- emit stable release-manifest JSON for downstream automation
-- preview or publish provider releases and release requests from typed command steps and shared release data
-- inspect durable release records from tags or descendant commits with `monochange step release-record`
-- create post-merge release tags from a merged release commit with `monochange step tag-release --from HEAD`
-- repair a recent source/provider release by retargeting its release tags with `monochange step retarget-release`
-- inspect changeset context and review metadata with `monochange step diagnose-changesets` for both human and automation workflows
-- apply Rust semver evidence when provided
-- expose a bundled assistant skill plus a stdio MCP server with `monochange mcp`
-- publish the CLI as `@monochange/cli` and the bundled agent skill as `@monochange/skill`
-- publish end-user documentation through the mdBook in `docs/`
+- discover and plan releases across Cargo, npm/pnpm/Yarn/Bun, Dart/Flutter, Python, Go, Swift, CocoaPods, Gradle, and GitHub Actions
+- normalize internal dependency edges into one graph and synchronize shared package groups with `[group.<id>]`
+- enforce workspace manifest and changeset quality rules with `monochange check` and `--fix`
+- classify pull-request and latest-release API/CLI diffs with `monochange change classify` and validate changeset evidence with `monochange changeset validate`
+- render audience-specific multi-stream changelogs and release notes in Markdown (`monochange`, `keep_a_changelog`), JSON, and plain text, or preview one artifact with `monochange notes`
+- run rolling release PRs or frozen release cuts (`strategy = "cut"`) with prerelease states, branch-level `.monochange/overrides.toml`, and git-embedded `ReleaseRecord` bookkeeping
+- gate expensive CI jobs deterministically (and optionally with an AI decision model) via `monochange ci`
+- publish packages with non-mutating readiness checks, placeholder bootstrapping, rate-limit batching, and OIDC trusted publishing
+- automate verified release commits and cross-repo dispatches through the free monochange GitHub App and `monochange/actions`
+- integrate AI coding agents offline through the embedded skill (`monochange skill`), generated repo-local subagents (`monochange subagents`), and the stdio MCP server (`monochange mcp`)
 
 <!-- {/projectMilestoneCapabilities} -->
-
-<!-- {@projectRecentPublishingImprovements} -->
-
-### Publishing
-
-Recent `monochange` improvements made package publishing guidance and diagnostics much more actionable:
-
-- a dedicated trusted-publishing guide covers `npm`, `crates.io`, and `pub.dev`
-- CI examples prefer the official registry-maintained workflows for `crates.io` and `pub.dev`
-- a dedicated multi-package publishing guide covers monorepo tag, workflow, and package-boundary patterns
-- CLI output gives clearer manual next steps for registries that still require registry-side trusted-publishing enrollment
-- built-in publish preflight validates and reports the expected GitHub repository, workflow, and environment context for manual registries when it can infer them
-- the monochange repository wires `monochange run publish-check` as a dry-run `PublishPackages` workflow so CI can verify package-publishing readiness without publishing
-
-<!-- {/projectRecentPublishingImprovements} -->
 
 <!-- {@projectCliAfterLongHelp} -->
 
 ### Quick Start
 
-1. Create or update `monochange.toml` for your workspace:
+1. Generate a starter `monochange.toml` for your workspace:
 
 ```bash
 monochange init
 ```
 
-Run `monochange format` after editing the config to keep sections, packages, groups, and CLI workflows in canonical order.
+Run `monochange format` after editing `monochange.toml` to keep sections, packages, groups, and CLI workflows in canonical order.
 
-2. Validate configuration and changeset targets before making release changes:
+2. Validate configuration, manifests, and changesets:
 
 ```bash
 monochange step validate
+monochange check
 ```
 
-3. Inspect detected package ids and groups when authoring changesets or workflow inputs:
+3. Discover package ids, dependency edges, and groups:
 
 ```bash
 monochange discover --format json
 ```
 
-4. Check what the next version will be before preparing a release. This reads pending changesets and writes nothing:
+4. Author a changeset and preview the release plan without mutating files:
 
 ```bash
+monochange create --package <id> --bump patch --reason "describe the change"
 monochange next
-monochange next --format json
-```
-
-5. Run repository-defined workflows as `monochange <command>` (or `monochange run <command>`, which also works when a built-in command shares the name), or call immutable built-in steps directly with `monochange step <name>`.
-
-6. Preview before mutating files, publishing packages, creating tags, or opening release requests:
-
-```bash
-monochange run release --dry-run --diff
 monochange preview --diff
 ```
 
-Run `monochange help <command>` or `monochange help step <name>` for command-specific options.
+5. Run built-in steps directly with `monochange step <name>`, or run repository-defined `[cli.<name>]` workflows with `monochange run <name>`.
+
+### Offline Agent Skill & MCP
+
+The full `monochange` reference skill is embedded inside this binary — no external skill install or network access is required:
+
+```bash
+monochange skill                        # read the main skill entrypoint and topic list
+monochange skill read <topic>           # read any bundled topic (e.g. commands, configuration, mcp, ci-gatekeeper)
+monochange skill install --dir <path>   # install the full skill bundle into an agent skills directory
+monochange mcp                          # start the stdio MCP server (12 structured tools)
+monochange subagents claude codex       # generate repo-local subagent definitions
+```
+
+Run `monochange help <command>` or `monochange help step <name>` for command-specific flags and examples.
 
 <!-- {/projectCliAfterLongHelp} -->
 
 <!-- {@projectCommandAutomationMatrix} -->
 
-These are common commands for repositories using monochange. Optional `[cli.*]` workflows run as `monochange run <name>`; built-ins such as `discover`, `create`, `preview`, `prepare`, and `affected` work without those definitions. Every built-in step is also exposed as `monochange step <name>`.
+Built-in commands such as `discover`, `check`, `create`, `next`, `preview`, `prepare`, `notes`, `affected`, `ci`, `publish`, `skill`, and `mcp` work without `[cli.*]` definitions. Every built-in step is also exposed as `monochange step <name>`. Optional `[cli.<name>]` tables run as `monochange run <name>`.
 
-| Goal                             | Command                                                             | Use it when                                                                                                                        |
-| -------------------------------- | ------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| Validate config and changesets   | `monochange step validate`                                          | You changed `monochange.toml` or `.changeset/*.md` files                                                                           |
-| Format configuration             | `monochange format`                                                 | You want canonical section, package, group, and CLI ordering without manually re-sorting entries                                   |
-| Inspect package ids and groups   | `monochange discover --format json`                                 | You need the normalized workspace model                                                                                            |
-| Sync internal dependency ranges  | `monochange versions sync --dry-run`                                | You want internal dependency references to match canonical workspace package versions                                              |
-| Check the next version           | `monochange next`                                                   | You want the next release group and package versions from pending changesets, without writing any release state                    |
-| Create release intent            | `monochange create --package <id> --bump <severity> --reason "..."` | You need a new `.changeset/*.md` file                                                                                              |
-| Audit pending release context    | `monochange step diagnose-changesets --format json`                 | You need git provenance, PR/MR links, or related issues                                                                            |
-| Preview the release plan         | `monochange preview --diff`                                         | You want changelog/version patches without mutating the repo                                                                       |
-| Create a durable release commit  | `monochange step commit-release`                                    | You want a monochange-managed release commit with an embedded `ReleaseRecord`                                                      |
-| Open or update a release request | `monochange step open-release-request`                              | You want a long-lived release PR/MR branch updated from current release state                                                      |
-| Inspect a past release commit    | `monochange step release-record --from <ref>`                       | You need the durable release declaration from git history                                                                          |
-| Check package publish readiness  | `monochange publish readiness --from HEAD --output <path>`          | You want a non-mutating preflight report before package publication                                                                |
-| Dry-run configured publishing    | `monochange run publish-check`                                      | This repository, or another repo with a similar `[cli.publish-check]`, should exercise publishing in CI without registry mutations |
-| Plan ready package publishing    | `monochange step plan-publish-rate-limits --readiness <path>`       | You want rate-limit batches that exclude non-ready package work                                                                    |
-| Publish packages to registries   | `monochange publish packages --output <path>`                       | You want `cargo publish`, `npm publish`, or `dart pub publish` style package publication                                           |
-| Bootstrap release packages       | `monochange publish placeholder`                                    | You need a release-record-scoped placeholder bootstrap artifact before rerunning readiness                                         |
-| Create post-merge release tags   | `monochange step tag-release --from HEAD`                           | You merged a monochange release commit and now need to create and push its declared tag set                                        |
-| Repair a recent release          | `monochange step retarget-release --from <tag> --target <commit>`   | You need to retarget a just-created release to a later commit                                                                      |
-| Publish hosted/provider releases | `monochange step publish-release`                                   | You want GitHub/GitLab/Gitea release objects from prepared release state                                                           |
+| Goal                                  | Command                                                                                 | Use it when                                                                                                |
+| ------------------------------------- | --------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| Validate config and changesets        | `monochange step validate`                                                              | You edited `monochange.toml`, `.monochange/overrides.toml`, or `.changeset/*.md`                           |
+| Lint manifests and changesets         | `monochange check`                                                                      | You want validation plus ecosystem manifest and changeset lint rules (`--fix` applies safe autofixes)      |
+| Format configuration                  | `monochange format`                                                                     | You want canonical section, package, group, and workflow ordering in `monochange.toml`                     |
+| Inspect package ids and groups        | `monochange discover --format json`                                                     | You need the normalized workspace model and dependency graph                                               |
+| Sync internal dependency ranges       | `monochange versions sync --dry-run`                                                    | You want internal dependency references aligned to canonical workspace versions                            |
+| Classify API and CLI diffs            | `monochange change classify --detection-level semantic --format json`                   | You want evidence-backed bump proposals comparing the PR against both base and latest release              |
+| Create release intent                 | `monochange create --package <id> --bump <severity> --reason "..."`                     | You need a new `.changeset/*.md` file (or pass `-i` for the interactive wizard)                            |
+| Audit pending changeset provenance    | `monochange step diagnose-changesets --format json`                                     | You need git provenance, PR/MR links, or linked issues for pending changesets                              |
+| Check next versions (read-only)       | `monochange next`                                                                       | You want planned package and group versions from pending changesets without writing files                  |
+| Preview release plan and file diffs   | `monochange preview --diff`                                                             | You want full changelog and manifest diffs without mutating the workspace                                  |
+| Render one release-note output        | `monochange notes --output <id> [--target <id>]`                                        | You want one configured audience output (Markdown, JSON, or text) without preparing a release              |
+| Evaluate PR changeset coverage        | `monochange affected --verify --from origin/main --format json`                         | CI should verify changed packages have matching changesets                                                 |
+| Gate conditional CI jobs              | `monochange ci decide --format github-outputs --on-error run-all`                       | CI should skip unaffected jobs safely based on the dependency graph (and optional decision model)          |
+| Create a durable release commit       | `monochange step commit-release`                                                        | You want a release commit carrying a durable `ReleaseRecord`                                               |
+| Open or update a release request      | `monochange step open-release-request`                                                  | You want a rolling release PR/MR or frozen release cut updated from current release state                  |
+| Inspect a past release record         | `monochange step release-record --from <ref>`                                           | You need the durable release declaration from a commit or tag                                              |
+| Create post-merge release tags        | `monochange step tag-release --from HEAD`                                               | A release commit landed on the release branch and needs its declared git tags                              |
+| Sync published cut bookkeeping        | `monochange step open-sync-request --from HEAD`                                         | A frozen release cut published and needs its release record and changelog synced back to the base branch   |
+| Check package publish readiness       | `monochange publish readiness --from HEAD --output .monochange/local/readiness.json`    | You want non-mutating registry and OIDC preflight checks before publishing                                 |
+| Bootstrap missing registry packages   | `monochange publish placeholder`                                                        | First-time packages need a `0.0.0` placeholder published before trusted-publishing enrollment              |
+| Plan rate-limited publish batches     | `monochange step plan-publish-rate-limits --readiness .monochange/local/readiness.json` | You want dependency-ordered publish batches sized for registry rate limits                                 |
+| Publish packages to registries        | `monochange publish packages --output .monochange/local/publish-result.json`            | You want built-in publishing to `crates.io`, `npm`, `pub.dev`, PyPI, Go proxy, CocoaPods, or Maven Central |
+| Publish hosted/provider releases      | `monochange step publish-release`                                                       | You want GitHub, GitLab, Gitea, or Forgejo releases created from prepared release state                    |
+| Repair a recent release               | `monochange step retarget-release --from <tag> --target <commit>`                       | You need to move a recently created release tag set to a follow-up commit                                  |
+| Read offline agent skill or start MCP | `monochange skill` / `monochange mcp`                                                   | An AI agent needs full bundled documentation or structured JSON tools over stdio                           |
 
 <!-- {/projectCommandAutomationMatrix} -->
 
-`monochange next` answers "what version comes next" from pending changesets alone. It prints one version per release group and one version for every package that releases independently, accepts `--format text|json|json-min|md`, and writes nothing: no `release.json`, no prepared-release cache, and no committed file changes. It is the read-only alias for `monochange step display-versions`, and reports `no package or group versions were planned` when the changeset directory is empty. Use `monochange preview` instead when you also need changelog and release-artifact previews.
-
-`monochange publish` groups the built-in publishing steps behind short subcommands. Each one runs the same step as its `monochange step *` equivalent, with the same inputs and output formats: `monochange publish packages` runs `step publish-packages`, `monochange publish readiness` runs `step publish-readiness`, and `monochange publish placeholder` runs `step placeholder-publish`. Prefer the `monochange publish` forms in CI, scripts, and docs; the `monochange step *` forms stay supported for compatibility.
-
-`monochange publish readiness` performs non-mutating registry checks before `monochange publish packages`. For built-in Cargo publishes to crates.io it also verifies current manifest publishability: `publish = false` blocks publishing, `publish = [...]` must include `crates-io`, `description` must be set, and either `license` or `license-file` must be set. Workspace-inherited Cargo metadata is accepted, and already-published versions remain non-blocking in readiness reports. The artifact fingerprints `monochange.toml`, package manifests, lockfiles, and registry/tooling files, so rerun `monochange publish readiness` after those inputs change. `monochange step plan-publish-rate-limits --readiness <path>` validates the artifact for planning and limits rate-limit batches to package ids that are ready in both the artifact and the fresh local readiness check. `monochange publish packages` publishes directly from prepared release or `HEAD` release state and does not require the readiness artifact. If readiness shows missing first-time registry packages, run `monochange publish placeholder`, then rerun readiness before real publishing. Python packages support built-in PyPI publishing with `uv build` and `uv publish`. Go packages publish by creating VCS tags (`v1.2.3` for root modules, `path/v1.2.3` for submodules) and checking visibility through the Go module proxy. Keep `mode = "external"` for private registries or custom publication flows.
-
 <!-- {@projectCapabilityMatrix} -->
 
-| Capability                                                              | Current status                                                                                                                        |
-| ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| Multi-ecosystem discovery                                               | Cargo, npm/pnpm/Yarn/Bun, Dart, Flutter, Python, Go                                                                                   |
-| Package release planning                                                | Built in                                                                                                                              |
-| Grouped/shared versioning                                               | Built in                                                                                                                              |
-| Internal dependency version synchronization                             | All supported ecosystems via `monochange versions`; release planning also updates supported ecosystems during releases                |
-| Dry-run release diff previews                                           | Built in via `monochange preview --diff`; configured workflows may expose `monochange run release --dry-run --diff`                   |
-| Durable release history and post-merge tagging                          | Built in via `ReleaseRecord`, `monochange step release-record`, `monochange step tag-release`, and `monochange step retarget-release` |
-| Hosted provider releases                                                | GitHub, GitLab, Gitea, Forgejo                                                                                                        |
-| Hosted release requests                                                 | GitHub, GitLab, Gitea, Forgejo                                                                                                        |
-| Python release planning                                                 | Built in for discovery, version rewrites, dependency rewrites, lockfile command inference, and PyPI publishing                        |
-| Go release planning                                                     | Built in for `go.mod` discovery, dependency rewrites, `go mod tidy` inference, and Go proxy tag publishing                            |
-| Built-in registry publishing                                            | `crates.io`, `npm`, `pub.dev`, `pypi`, Go proxy tags; use external mode for custom registries                                         |
-| GitHub npm trusted-publishing diagnostics                               | Built in; registry-side enrollment stays manual or external                                                                           |
-| GitHub trusted-publishing guidance for `crates.io`, `pub.dev`, and PyPI | Built in, but manual registry enrollment is still required                                                                            |
-| GitLab trusted-publishing auto-derivation                               | Not built in                                                                                                                          |
-| Release-retarget sync for hosted releases                               | GitHub first                                                                                                                          |
+| Capability                                | Support                                                                                                                    |
+| ----------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| Multi-ecosystem discovery & planning      | Cargo, npm/pnpm/Yarn/Bun, Dart/Flutter, Python, Go, Swift, CocoaPods, Gradle, GitHub Actions                               |
+| Synchronized version groups & propagation | `[group.<id>]`, declarative `bump_propagation` (`inherit` / fixed floors), explicit version pinning, prerelease state      |
+| Multi-stream release notes                | Developer and product streams; `monochange`, `keep_a_changelog`, JSON, and plain-text outputs via `monochange notes`       |
+| Manifest & changeset linting              | `monochange check` with `--fix`, 10 presets (`changesets`, `cargo`, `npm`, `dart`), and scoped overrides                   |
+| Semantic diff & change classification     | Rust, JS/TS (`oxc_parser`), Dart/Flutter, plus framework-neutral CLI surface snapshots (`monochange snapshot` / `api`)     |
+| Internal dependency synchronization       | `monochange versions sync` (`default`, `exact`, `caret`, `compatible`) and automatic updates during release preparation    |
+| Release workflows & durable records       | Rolling release PRs, frozen release cuts (`strategy = "cut"`), git-embedded `ReleaseRecord`, `tag-release`, `sync-release` |
+| Hosted providers                          | GitHub, GitLab, Gitea, Forgejo (releases, release PRs/MRs, verified commits, hosted GitHub App backend)                    |
+| Built-in registry publishing              | `crates.io`, `npm`, `pub.dev`, PyPI, Go module proxy tags, CocoaPods trunk, Maven Central (`mode = "external"` for others) |
+| OIDC trusted publishing & preflight       | Built-in readiness checks, placeholder bootstrap, rate-limit batching, npm OIDC diagnostics, registry enrollment guidance  |
+| Conditional CI gatekeeper                 | `monochange ci` (`decide`, `verify`, `check`, `analytics`, `history`, `auth`) with feature-aware Cargo graph + AI models   |
+| AI agent integration                      | Embedded offline skill (`monochange skill`), repo-local `monochange subagents`, and 12-tool stdio MCP server               |
+| Product feedback & connected agents       | Web widget/client/iframe (`@monochange/feedback`), React Native, Flutter, and `@monochange/feedback-worker`                |
 
 <!-- {/projectCapabilityMatrix} -->
-
-<!-- {@projectGitHubAutomationOverview} -->
-{% raw %}
-monochange can promote one prepared release into several source-provider automation flows without changing the underlying release-plan model.
-
-- `monochange run release --dry-run --format json` refreshes the cached manifest and shows downstream automation data, including authored changesets plus linked release context metadata
-- `monochange step publish-release --dry-run --format json` previews provider release payloads before publishing
-- `monochange step open-release-request --dry-run --format json` previews the release branch, commit, and release-request body
-- when `[source.pull_requests].verified_commits = true` and `OpenReleaseRequest` runs on GitHub Actions for the configured GitHub repository, the GitHub provider pushes a normal release branch commit first, then attempts to replace it with a Git Database API commit that GitHub reports as verified; if verification or the API update fails, the normal pushed commit remains in place
-- `monochange step release-record --from <tag>` inspects the durable release declaration stored in the release commit body
-- `monochange step tag-release --from HEAD --dry-run --format json` previews the post-merge release tag set declared by that durable record
-- `monochange step retarget-release --from <tag> --dry-run` previews a release-retarget plan before mutating tags
-- changelog templates can render linked change owners, review requests, commits, and closed issues through `{{ context }}` or fine-grained metadata variables
-- `monochange step affected-packages --format json --verify --changed-paths ...` evaluates pull-request changeset policy from CI-supplied paths and labels without requiring a config-defined wrapper command
-- `monochange step diagnose-changesets --format json` shows all discovered changeset context or restricts to explicit inputs
-{% endraw %}
-<!-- {/projectGitHubAutomationOverview} -->
 
 <!-- {@projectTagReleaseJsonTagsMap} -->
 {% raw %}
@@ -241,27 +225,78 @@ Avoid indexing `tagResults[0]` for workflow control. `tagResults` remains the au
 {% endraw %}
 <!-- {/projectTagReleaseJsonTagsMap} -->
 
+<!-- {@githubActionsCatalog} -->
+
+Reusable GitHub Actions are published in [`monochange/actions`](https://github.com/monochange/actions). Invoke any variant from the root action with `name: <variant>` (for example `uses: monochange/actions@v0` with `with: { name: changeset-policy }`) or directly via its subpath (`uses: monochange/actions/changeset-policy@v0`); pin to a full commit SHA in production workflows.
+
+| Action variant                        | Purpose                                                                                                    |
+| ------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `setup-monochange`                    | Resolve and cache the pinned `monochange` CLI binary for subsequent workflow steps                         |
+| `check`                               | Run `monochange check` workspace validation and manifest/changeset lints                                   |
+| `changeset-policy`                    | Enforce pull-request changeset coverage via `monochange step affected-packages`                            |
+| `change-classification`               | Classify PR vs. base and latest-release diffs and post evidence-backed severity guidance                   |
+| `ci`                                  | Run `monochange ci` (`decide`, `verify`, or `check`) conditional gatekeeper and emit `decisions`/`run-all` |
+| `release-preview`                     | Preview `monochange step prepare-release --dry-run` plans and diffs on pull requests                       |
+| `open-release-request` / `release-pr` | Prepare a release and open or refresh a release pull request                                               |
+| `hosted-release`                      | Create a verified release commit and PR via `monochange.dev` and the monochange GitHub App (OIDC)          |
+| `merge`                               | Fast-forward-only (or `cherry-pick`) merge for release pull requests without merge commits                 |
+| `post-merge-release`                  | Tag and publish after a release PR merges, with optional frozen-cut sync and next-cut chaining             |
+| `release-record`                      | Inspect and expose the durable `ReleaseRecord` at a ref                                                    |
+| `tag-release`                         | Create or report release tags from a merged release record                                                 |
+| `publish-draft-releases`              | Publish draft GitHub releases for a release record with retries                                            |
+| `publish-readiness`                   | Run non-mutating registry and OIDC readiness checks from a release record                                  |
+| `publish-plan`                        | Plan dependency-ordered registry publish batches against rate limits                                       |
+| `publish-packages`                    | Publish packages to configured registries from readiness and release state                                 |
+| `sync-release`                        | Replay published frozen-cut release bookkeeping onto the base branch via a coalesced sync PR               |
+| `fail-when`                           | Conditionally fail a workflow step with a clear message when an earlier gate requires it                   |
+
+<!-- {/githubActionsCatalog} -->
+
+<!-- {@mcpIntegrationBestPractices} -->
+
+### Best practices for MCP integration
+
+`monochange mcp` exposes a JSON-first stdio Model Context Protocol server designed around an explicit **inspect → classify → author → verify → preview** safety boundary:
+
+- **11 of the 12 tools are strictly read-only or dry-run.** Only `monochange_change` writes to disk (creating a `.changeset/*.md` file). None of the MCP tools commit, push, create tags, open pull requests, or publish to registries.
+- **Prefer the CLI when shell access is available, and use MCP for structured tool-calling harnesses.** Both surfaces share the same Rust engine. Generated repo-local subagents (`monochange subagents`) treat the CLI as primary and MCP as an optional structured fallback.
+- **Watch the CLI snapshot boundary in `monochange_classify_changes`.** For safety inside unattended MCP servers, `monochange_classify_changes` runs with `skip_cli_snapshots = true` so it never executes arbitrary external snapshot commands configured under `[package.<id>].cli`. When a repository declares CLI snapshot emitters, run `monochange change classify --detection-level semantic --format json --dependency-propagation public` (or `monochange api diff`) via the CLI to include CLI-surface findings.
+- **Follow the deterministic agent loop:**
+  1. Read `monochange.toml` (and `.monochange/overrides.toml` if present), then call `monochange_validate` and `monochange_discover` to learn exact package ids, group ownership, and configured changelog streams/types.
+  2. Call `monochange_classify_changes` with `detection_level: "semantic"` and `dependency_propagation: "public"` to separate the PR's incremental impact (`proposedChangesetBump`) from the cumulative `releaseFloor` since the latest release. Trace every proposed bump back to finding ids and inspect partial/advisory evidence before accepting it.
+  3. Call `monochange_change` to author one audience-specific `.changeset/*.md` file per stream (targeting leaf package ids rather than group ids unless the change is truly group-owned; pass `caused_by` when documenting dependency-only follow-up).
+  4. Call `monochange_validate_changeset` and `monochange_validate` to confirm target ids, stream consistency, and diff alignment.
+  5. Call `monochange_release_preview` or `monochange_release_manifest` to verify resulting versions, rendered release notes, and changed files before handing off to human review or CI.
+- **Keep MCP tool queries scoped.** Pass an explicit `path` when operating in multi-root or worktree setups, use `monochange_lint_catalog` / `monochange_lint_explain` instead of guessing lint rule options, and use `monochange_diagnostics` when auditing pending changesets and their linked commits/PRs/issues.
+- **Use the offline embedded skill when external skill files are not mounted.** Any agent with access to the CLI can run `monochange skill` and `monochange skill read <topic>` (for example `monochange skill read mcp`, `monochange skill read configuration`, or `monochange skill read ci-gatekeeper`) to load the complete skill bundle directly from the binary with zero network access.
+
+<!-- {/mcpIntegrationBestPractices} -->
+
+<!-- {@ciGatekeeperOverview} -->
+
+`monochange ci` is a conditional CI gatekeeper that decides which jobs actually need to run on a pull request or branch push, cutting wasted runner minutes while preserving safety.
+
+It combines:
+
+1. **Deterministic workspace dependency graph analysis (`G`)** — maps changed files to owning packages, expands transitive dependencies (with feature-aware Cargo resolution for facade crates), applies per-job `paths` globs and `[ci.ignore].paths`, and fails safe on unowned files.
+2. **Optional AI decision model (`M`)** — supports `off` (pure graph), OpenCode Go (`opencode-go`, `opencode-go-decision` System One calibrated probabilities), OpenRouter (`openrouter`), Cloudflare (`cloudflare`), `jev`, and any HTTPS `openai-compatible` endpoint.
+3. **Per-job defaults and rigor levels** — every job chooses `default = "run"` (fail open when the gate errors) or `default = "skip"` (expensive jobs like iOS/E2E that stay skipped on gate failure), plus `rigor = "lenient" | "balanced" | "strict" | "pedantic"` (floored at `strict` on `main`/`master` and raisable via `ci:rigor:<level>` PR labels).
+4. **Closed-loop verification and memory (`.monochange/ci-memory.json`)** — `monochange ci verify` compares post-run outcomes against recorded `would_run` predictions, learns deterministic rules from false negatives, and feeds `monochange ci analytics` and `monochange ci history`.
+5. **Workflow validation (`monochange ci check`)** — statically verifies `[ci]` config globs, root packages, and GitHub Actions job `if:` expressions so a broken gate can never silently skip required checks.
+
+<!-- {/ciGatekeeperOverview} -->
+
 <!-- {@repoDevEnvironmentSetupCode} -->
 
 ```bash
+# Enter the pinned Nix/devenv shell (Rust, Node, pnpm, mdt, mdbook, dprint)
 devenv shell
+
+# Install workspace dependencies and verify the repository
 install:all
 monochange step validate
-monochange discover --format json
-monochange run change --package monochange --bump minor --reason "add release planning"
-monochange step diagnose-changesets --format json
-monochange run release --dry-run --format json
-monochange step publish-release --dry-run --format json
-monochange step open-release-request --dry-run --format json
-monochange step release-record --from v1.2.3
-monochange step tag-release --from HEAD --dry-run --format json
-monochange publish readiness --from HEAD --output .monochange/readiness.json
-monochange publish placeholder
-monochange publish readiness --from HEAD --output .monochange/readiness.json
-monochange step plan-publish-rate-limits --readiness .monochange/readiness.json --format json
-monochange publish packages --output .monochange/publish-result.json
-monochange step retarget-release --from v1.2.3 --target HEAD --dry-run
-monochange run release
+monochange check
+monochange preview --diff
 ```
 
 <!-- {/repoDevEnvironmentSetupCode} -->
@@ -275,6 +310,7 @@ docs:update     # synchronize shared docs via mdt update
 schema:check    # verify committed JSON schemas are current
 schema:update   # regenerate schema assets from source
 monochange step validate
+monochange check
 lint:all
 test:all
 coverage:all
@@ -292,7 +328,8 @@ monochange --help
 docs:check
 docs:update
 monochange step validate
-monochange run change --package monochange --bump patch --reason "describe the change"
+monochange check
+monochange create --package monochange --bump patch --reason "describe the change"
 lint:all
 test:all
 coverage:all
@@ -325,8 +362,9 @@ templates = [
 
 [package.sdk-core]
 path = "crates/sdk_core"
+
 [package.sdk-core.changelog.types]
-security = { bump = "patch", section = "Security" }
+security = { bump = "patch", section = "security" }
 
 [package.web-sdk]
 path = "packages/web-sdk"
@@ -348,8 +386,8 @@ format = "monochange"
 
 [source]
 provider = "github"
-owner = "ifiokjr"
-repo = "monochange"
+owner = "acme"
+repo = "sdk"
 
 [source.releases]
 source = "monochange"
@@ -366,71 +404,11 @@ enabled = true
 required = true
 skip_labels = ["no-changeset-required"]
 comment_on_failure = true
-changed_paths = ["crates/**", "packages/**", "npm/**", "skills/**"]
-ignored_paths = [
-	"docs/**",
-	"specs/**",
-	"readme.md",
-	"CONTRIBUTING.md",
-	"license",
-]
+changed_paths = ["crates/**", "packages/**"]
+ignored_paths = ["docs/**", "README.md", "CONTRIBUTING.md", "LICENSE"]
 
-[cli.discover]
-help_text = "Discover packages across supported ecosystems"
-
-[[cli.discover.inputs]]
-name = "format"
-type = "choice"
-choices = ["text", "json", "json-min"]
-default = "text"
-
-[[cli.discover.steps]]
-name = "discover packages"
-type = "Discover"
-inputs = ["format"]
-
-[cli.change]
-help_text = "Create a change file for one or more packages"
-
-[[cli.change.inputs]]
-name = "interactive"
-type = "boolean"
-short = "i"
-
-[[cli.change.inputs]]
-name = "package"
-type = "string_list"
-
-[[cli.change.inputs]]
-name = "bump"
-type = "choice"
-choices = ["none", "patch", "minor", "major"]
-default = "patch"
-
-[[cli.change.inputs]]
-name = "version"
-type = "string"
-
-[[cli.change.inputs]]
-name = "reason"
-type = "string"
-
-[[cli.change.inputs]]
-name = "type"
-type = "string"
-
-[[cli.change.inputs]]
-name = "details"
-type = "string"
-
-[[cli.change.inputs]]
-name = "output"
-type = "path"
-
-[[cli.change.steps]]
-name = "create change file"
-type = "CreateChangeFile"
-inputs = ["interactive", "package", "bump", "version", "type", "reason", "details", "output"]
+[lints]
+use = ["changesets/recommended", "cargo/recommended", "npm/recommended", "dart/recommended"]
 
 [cli.release]
 help_text = "Prepare a release from discovered change files"
@@ -444,25 +422,6 @@ default = "text"
 [[cli.release.steps]]
 name = "prepare release"
 type = "PrepareRelease"
-inputs = ["format"]
-
-[cli.publish-release]
-help_text = "Prepare a release and publish provider releases"
-
-[[cli.publish-release.inputs]]
-name = "format"
-type = "choice"
-choices = ["text", "json", "json-min"]
-default = "text"
-
-[[cli.publish-release.steps]]
-name = "prepare release"
-type = "PrepareRelease"
-inputs = ["format"]
-
-[[cli.publish-release.steps]]
-name = "publish release"
-type = "PublishRelease"
 inputs = ["format"]
 
 [cli.release-pr]
@@ -483,36 +442,13 @@ inputs = ["format"]
 name = "open release request"
 type = "OpenReleaseRequest"
 inputs = ["format"]
-
-[cli.affected]
-help_text = "Evaluate pull-request changeset policy"
-
-[[cli.affected.inputs]]
-name = "format"
-type = "choice"
-choices = ["text", "json", "json-min"]
-default = "text"
-
-[[cli.affected.inputs]]
-name = "changed_paths"
-type = "string_list"
-required = true
-
-[[cli.affected.inputs]]
-name = "label"
-type = "string_list"
-
-[[cli.affected.steps]]
-name = "evaluate affected packages"
-type = "AffectedPackages"
-inputs = ["format", "changed_paths", "label"]
 ```
 {% endraw %}
 <!-- {/projectSetupConfig} -->
 
 <!-- {@projectSetupConfigNote} -->
 
-This guide shows the preferred package/group configuration model together with an expanded CLI command surface.
+This configuration combines multi-ecosystem packages, a synchronized version group, manifest and changeset linting, GitHub source automation, and optional custom `[cli.*]` workflows.
 
 <!-- {/projectSetupConfigNote} -->
 
@@ -543,21 +479,10 @@ monochange preview
 <!-- {@projectReleaseCommand} -->
 
 ```bash
-monochange run release
+monochange prepare
 ```
 
 <!-- {/projectReleaseCommand} -->
-
-<!-- {@projectValidationCommands} -->
-
-```bash
-lint:all
-test:all
-build:all
-build:book
-```
-
-<!-- {/projectValidationCommands} -->
 
 <!-- {@projectDiscoveryOutputIncludes} -->
 
@@ -580,63 +505,63 @@ build:book
 
 <!-- {@projectCoreWorkflow} -->
 
-Generate a starter config from the packages monochange detects:
+Generate a starter configuration from the packages `monochange` detects:
 
 ```bash
 monochange init
 ```
 
-`monochange init` writes an annotated, minimal `monochange.toml` without default `[cli.*]` workflow aliases. Use short built-ins such as `monochange create`, `monochange preview`, and `monochange prepare` immediately; every built-in step is also exposed as `monochange step <name>`. Add `[cli.*]` tables for repository-specific named workflows, or use `monochange command` to edit them interactively. The legacy `monochange populate` command currently adds nothing because the default workflow set is empty. `init --force` replaces the config rather than incrementally updating it.
+`monochange init` writes a minimal, annotated `monochange.toml`. Built-in commands such as `monochange create`, `monochange check`, `monochange next`, `monochange preview`, `monochange prepare`, and every `monochange step <name>` work immediately with no `[cli.*]` definitions required. Add `[cli.<name>]` tables (or run `monochange command` interactively) whenever you want repository-specific composite workflows. Pass `init --force` to regenerate the starter configuration from scratch.
 
-For automated CI setup, include the `--provider` flag:
+For automated CI setup, include `--provider`:
 
 ```bash
 monochange init --provider github
 ```
 
-This configures the `[source]` section and creates GitHub Actions workflows for changeset policy and release automation. It intentionally does not add `[cli.*]` workflow commands.
+This configures `[source]` from your `origin` remote and creates GitHub Actions workflows for changeset policy and release automation.
 
-Validate the workspace:
+Validate the workspace and run manifest/changeset lints:
 
 ```bash
 monochange step validate
+monochange check
 ```
 
-Discover the package ids you will use in commands and changesets:
+Discover the package ids and groups used in commands and changesets:
 
 ```bash
 monochange discover --format json
 ```
 
-Create one change file for a package id:
+Create a change file for a package id:
 
 ```bash
 monochange create --package <id> --bump patch --reason "describe the change"
 ```
 
-Most changes should target a package id. Use group ids only when the change is intentionally owned by the whole group.
+Most changes should target a leaf package id; use a group id only when the change is intentionally owned by the entire group.
 
-When a package is only changing because another dependency or version group moved first, author that context explicitly instead of relying on anonymous propagation:
+When a dependent package only changes because an upstream dependency or group moved first, record `caused_by` explicitly in the `.changeset/*.md` frontmatter (or via the `monochange_change` MCP tool):
 
-```bash
-monochange create --package <dependent-id> --bump none --caused-by <upstream-id> --reason "dependency-only follow-up"
+```markdown
+---
+dependent-id:
+  bump: none
+  caused_by: [upstream-id]
+---
+
+# Follow up on upstream release
 ```
 
-Preview the release plan safely:
+Check planned versions and preview unified diffs safely without mutating the workspace:
 
 ```bash
-monochange preview --format json
-```
-
-Add `--diff` when you want unified file previews for version and changelog updates without mutating the workspace:
-
-```bash
+monochange next
 monochange preview --diff
 ```
 
-This first run is safe: nothing is published. Stop here until you are ready to prepare release files locally.
-
-When you are ready to prepare the release locally, run `monochange prepare`. Preparation updates versioned files and changelogs and consumes applied changesets. Use `monochange run release` instead when your repository defines a release workflow and its steps match the task.
+Nothing is written or published during preview. When you are ready to update manifests, lockfiles, and changelogs and consume applied changesets locally, run `monochange prepare` (or `monochange run <workflow>` when your repository defines a custom release workflow).
 
 <!-- {/projectCoreWorkflow} -->
 

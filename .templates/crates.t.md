@@ -1,51 +1,48 @@
 <!-- {@crateReadmeBadgeRow:"crate_name"} -->
 
-[![Crates.io](https://img.shields.io/badge/crates.io-{{ crate_name|replace("_", "**") }}-orange?logo=rust)](https://crates.io/crates/{{ crate_name }}) [![Docs.rs](https://img.shields.io/badge/docs.rs-{{ crate_name|replace("_", "**") }}-1f425f?logo=docs.rs)](https://docs.rs/{{ crate_name }}/) [![CI](https://github.com/monochange/monochange/actions/workflows/ci.yml/badge.svg)](https://github.com/monochange/monochange/actions/workflows/ci.yml) [![Coverage](https://codecov.io/gh/monochange/monochange/branch/main/graph/badge.svg?flag={{ crate_name }})](https://codecov.io/gh/monochange/monochange?flag={{ crate_name }}) [![License](https://img.shields.io/badge/license-Unlicense-blue.svg)](https://opensource.org/license/unlicense)
+[![Crates.io](https://img.shields.io/badge/crates.io-{{ crate_name|replace("_", "__") }}-orange?logo=rust)](https://crates.io/crates/{{ crate_name }}) [![Docs.rs](https://img.shields.io/badge/docs.rs-{{ crate_name|replace("_", "__") }}-1f425f?logo=docs.rs)](https://docs.rs/{{ crate_name }}/) [![CI](https://github.com/monochange/monochange/actions/workflows/ci.yml/badge.svg)](https://github.com/monochange/monochange/actions/workflows/ci.yml) [![Coverage](https://codecov.io/gh/monochange/monochange/branch/main/graph/badge.svg?flag={{ crate_name }})](https://codecov.io/gh/monochange/monochange?flag={{ crate_name }}) [![License](https://img.shields.io/badge/license-Unlicense-blue.svg)](https://opensource.org/license/unlicense)
 
 <!-- {/crateReadmeBadgeRow} -->
 
 <!-- {@monochangeCrateDocs} -->
 
-`monochange` is the top-level entry point for the workspace.
+`monochange` is the top-level CLI and orchestration library for the workspace.
 
-Reach for this crate when you want one API and CLI surface that discovers packages across Cargo, npm/pnpm/Yarn/Bun, Dart/Flutter, Python, and Go workspaces, exposes top-level commands from `monochange.toml`, and runs configured CLI commands from those definitions.
+Reach for this crate when you want one API and CLI surface that discovers packages across Cargo, npm/pnpm/Yarn/Bun, Dart/Flutter, Python, Go, Swift, `CocoaPods`, Gradle, and GitHub Actions, plans synchronized releases, checks manifests, evaluates conditional CI gates, and exposes MCP tools and an offline agent skill from one `monochange.toml` config.
 
 ## Why use it?
 
-- coordinate one config-defined CLI across several package ecosystems
-- expose discovery, change creation, and release preparation as both commands and library calls
-- connect configuration loading, package discovery, graph propagation, and semver evidence in one place
+- coordinate one release-planning, linting, and publishing model across multiple ecosystems
+- expose discovery, change classification, changeset authoring, release preparation, and CI gating as both commands and library calls
+- connect configuration loading, package discovery, graph propagation, semantic analysis, and hosting providers in one place
 
 ## Best for
 
-- shipping the `monochange` CLI in CI or local release tooling
-- embedding the full end-to-end planner instead of wiring the lower-level crates together yourself
-- generating starter config with `monochange init` and then evolving the CLI command surface over time
+- running the `monochange` CLI locally and in CI release workflows
+- embedding the end-to-end planner instead of wiring lower-level crates together yourself
+- shipping an offline-accessible agent skill (`monochange skill`) and stdio MCP server (`monochange mcp`) alongside the CLI
 
 ## Key commands
 
 ```bash
 monochange init
-monochange skill install --dir ~/.claude/skills/monochange
+monochange step validate
 monochange discover --format json
-monochange run change --package monochange --bump patch --reason "describe the change"
-monochange preview --format json
+monochange create --package monochange --bump patch --reason "describe the change"
+monochange preview --diff
+monochange skill
 monochange mcp
 ```
 
 ## Responsibilities
 
-- aggregate all supported ecosystem adapters
-- load `monochange.toml`
-- load config-defined `[cli.*]` workflow commands from `monochange.toml`
-- expose binary commands such as `init`, `check`, `analyze`, `mcp`, `help`, and `version`
-- generate immutable `monochange step *` commands from the built-in step schemas
-- resolve change input files
-- render discovery and release command output in text or JSON
-- execute configured workflow commands plus built-in MCP commands
-- preview or publish provider releases from prepared release data
-- evaluate pull-request changeset policy from CI-supplied changed paths and labels
-- expose JSON-first MCP tools for assistant workflows
+- aggregate all supported ecosystem and source-provider adapters
+- load `monochange.toml`, `.monochange/overrides.toml`, and `.changeset/*.md`
+- expose short built-ins (`create`, `discover`, `preview`, `prepare`, `next`, `publish`, `affected`, `diagnose`), binary commands (`init`, `format`, `check`, `lint`, `versions`, `change`, `changeset`, `api`, `analyze`, `notes`, `ci`, `gh`, `snapshot`, `doctor`, `skill`, `subagents`, `mcp`, `completions`), and immutable `monochange step <name>` commands
+- execute config-defined `[cli.*]` workflows as `monochange run <name>`
+- render discovery, release plans, release records, and diagnostics in text, Markdown, or JSON (with `--jq` filtering)
+- preview or execute hosted releases, release requests, frozen release cuts, and multi-registry package publishes
+- expose JSON-first MCP tools and the bundled offline agent skill for AI-assisted workflows
 
 <!-- {/monochangeCrateDocs} -->
 
@@ -70,11 +67,11 @@ Reach for this crate when you are building ecosystem adapters, release planners,
 ## What it provides
 
 - normalized package and dependency records
-- version-group definitions and planned group outcomes
-- change signals and compatibility assessments
+- version-group definitions, version schemes, declared release values, and planned group outcomes
+- change signals, semantic diffs, and compatibility assessments
 - `PackagePathMatcher` for applying configured package roots, additional paths, and ignored paths consistently
-- changelog formats, changelog targets, structured release-note types, release-manifest types, source-automation config types, and changeset-policy evaluation types
-- shared error and result types
+- changelog formats, streams, named outputs, structured release-note types, release-manifest types, source-automation config types, and changeset-policy evaluation types
+- shared lint contracts, CLI step definitions, and error/result types
 
 ## Example
 
@@ -106,7 +103,7 @@ assert!(rendered.contains("### Features"));
 assert!(rendered.contains("- add keep-a-changelog output"));
 ```
 
-`ReleaseNotesDocument` defaults to legacy string entries for source compatibility. New integrations can use `ReleaseNotesDocument<ReleaseNotesEntry>` with `render_structured_release_notes` to render Markdown, plain text, or JSON from structured data. Use `to_legacy_markdown` when migrating a caller that still accepts string entries.
+Use `ReleaseNotesDocument<ReleaseNotesEntry>` with `render_structured_release_notes` to render Markdown, plain text, or JSON directly from structured release-note entries.
 
 <!-- {/monochangeCoreCrateDocs} -->
 
@@ -266,7 +263,7 @@ Reach for this crate when you already have discovered packages, dependency edges
 ## Public entry points
 
 - `NormalizedGraph` builds adjacency and reverse-dependency views over package data
-- `build_release_plan(workspace_root, packages, dependency_edges, defaults, version_groups, change_signals, compatibility_evidence, default_parent_bump, bump_propagations, strict_version_conflicts)` computes the release plan, honoring per-package and per-group `bump_propagation` declarations (most-specific-first: package beats group beats defaults)
+- `build_release_plan(workspace_root, packages, dependency_edges, version_groups, change_signals, compatibility_evidence, default_parent_bump, bump_propagations, strict_version_conflicts)` computes the release plan, honoring per-package and per-group `bump_propagation` declarations (most-specific-first: package beats group beats defaults)
 
 ## Responsibilities
 
@@ -391,8 +388,8 @@ Reach for this crate when you want to preview or publish Gitea releases and rele
 
 ## Public entry points
 
-- `build_release_requests(manifest, source)` builds release payloads from prepared release state
-- `build_change_request(manifest, source)` builds a pull-request payload for the release
+- `build_release_requests(source, manifest)` builds release payloads from prepared release state
+- `build_release_pull_request_request(source, manifest)` builds a pull-request payload for the release
 - `validate_source_configuration(source)` validates Gitea-specific source config
 - `source_capabilities()` returns provider feature flags
 
@@ -418,8 +415,8 @@ Reach for this crate when you want to preview or publish GitLab releases and mer
 
 ## Public entry points
 
-- `build_release_requests(manifest, source)` builds release payloads from prepared release state
-- `build_change_request(manifest, source)` builds a merge-request payload for the release
+- `build_release_requests(source, manifest)` builds release payloads from prepared release state
+- `build_release_pull_request_request(source, manifest)` builds a merge-request payload for the release
 - `validate_source_configuration(source)` validates GitLab-specific source config
 - `source_capabilities()` returns provider feature flags
 
@@ -435,7 +432,7 @@ Reach for this crate when you are implementing GitHub, Gitea, Forgejo, or GitLab
 
 - keep provider adapters focused on provider-specific payloads instead of repeated plumbing
 - share one markdown rendering path for release bodies and release pull requests
-- reuse one set of blocking HTTP helpers with consistent error messages
+- reuse one set of HTTP helpers with consistent retry and error handling
 
 ## Best for
 
@@ -488,7 +485,7 @@ Reach for this crate when you want one adapter for npm, pnpm, Yarn, and Bun work
 
 <!-- {@monochangeDenoCrateDocs} -->
 
-> **Deprecated:** `monochange_deno`, Deno packages, and JSR publishing are deprecated and will be removed in monochange 1.0.0. The crate keeps working until then.
+> **Deprecated:** `monochange_deno`, Deno packages, and JSR publishing are deprecated. Prefer external CI workflows for Deno packages.
 
 `monochange_deno` discovers Deno packages and workspace members for the shared planner.
 
@@ -868,8 +865,8 @@ Reach for this crate when you want to preview or publish Forgejo releases and re
 
 ## Public entry points
 
-- `build_release_requests(manifest, source)` builds release payloads from prepared release state
-- `build_change_request(manifest, source)` builds a pull-request payload for the release
+- `build_release_requests(source, manifest)` builds release payloads from prepared release state
+- `build_release_pull_request_request(source, manifest)` builds a pull-request payload for the release
 - `validate_source_configuration(source)` validates Forgejo-specific source config
 - `source_capabilities()` returns provider feature flags
 
@@ -926,3 +923,233 @@ Reach for this crate when you are implementing lint rules for an ecosystem adapt
 - If a rule eventually needs extra construction state or a custom constructor, an explicit `struct` plus `LintRule::new(...)` is still fine.
 
 <!-- {/monochangeLintingCrateDocs} -->
+
+<!-- {@monochangeChangelogCrateDocs} -->
+
+`monochange_changelog` renders changelogs, release notes, and named audience-stream outputs from structured release data.
+
+Reach for this crate when you need to turn resolved changesets, git provenance, and release targets into Markdown (`monochange` or `keep_a_changelog`), plain text, or JSON release-note artifacts.
+
+## Why use it?
+
+- keep changelog template evaluation, section ordering, and threshold collapsing in one reusable crate
+- route changesets cleanly across audience streams (`default` and custom streams) and named `[changelog.outputs.*]` artifacts
+- update existing cumulative changelog files newest-first while preserving file headers and introductions
+
+## Best for
+
+- rendering package and group changelogs during release planning and preparation
+- exporting standalone current-release notes in Markdown, JSON, or plain text
+- applying `[changelog.style]` and `[group.<id>.changelog].include` rules deterministically
+
+## Public entry points
+
+- `build_changelog_updates(...)` computes all planned changelog and named-output updates for a release
+- `insert_changelog_section(current, version, section, initial_header)` inserts a new release entry above earlier versions
+- `changelog_contains_version(current, version)` checks whether a changelog already records a version
+- `render_jinja_template(...)` and `render_message_template(...)` evaluate minijinja entry and fallback templates
+
+<!-- {/monochangeChangelogCrateDocs} -->
+
+<!-- {@monochangeClassificationCrateDocs} -->
+
+`monochange_classification` owns the compatibility-finding types and report contract produced by `monochange change classify`.
+
+Reach for this crate when you need to deserialize, inspect, validate, or produce release-aware change classification reports and CLI surface findings.
+
+## Why use it?
+
+- separate the published classification report contract from analyzer execution
+- represent both pull-request findings and release-interval floors with explicit confidence, coverage, and evidence references
+- version the classification schema independently through `SCHEMA_VERSION` and committed JSON Schema assets under `schemas/`
+
+## Best for
+
+- consuming `monochange change classify --format json` output in CI, GitHub Actions, or AI agents
+- implementing new compatibility analyzers or CLI surface diff checks
+- validating classification artifacts against `classification.schema.json`
+
+## Public entry points
+
+- `SCHEMA_VERSION` exposes the current classification schema version text
+- `ChangeClassificationReport` models the top-level report contract
+- `cli_surface` maps `monochange_snapshot` command-surface diffs into classification findings
+- `schema::classification_report` generates the JSON Schema when the `schema` feature is enabled
+
+<!-- {/monochangeClassificationCrateDocs} -->
+
+<!-- {@monochangeEcmascriptCrateDocs} -->
+
+`monochange_ecmascript` provides shared JavaScript and TypeScript semantic-analysis helpers for `monochange` ecosystem adapters.
+
+Reach for this crate when you need fast `oxc_parser`-based extraction and diffing of ECMAScript and TypeScript module exports without coupling to a specific package manager.
+
+## Why use it?
+
+- parse JS, JSX, TS, and TSX modules with `oxc_parser` to extract exported functions, classes, types, interfaces, and values
+- share one module-export snapshot and diff pipeline across npm-family and Deno adapters
+- keep ecosystem-specific manifest and lockfile logic in the adapter crates
+
+## Best for
+
+- building JavaScript/TypeScript semantic diff analysis in ecosystem adapters
+- comparing public exports between two git snapshots of a package
+
+## Public entry points
+
+- `EcmascriptExportConfig` configures entry-point and export extraction rules
+- `snapshot_exported_symbols(...)` extracts exported symbols from package source files
+- `api_snapshot(...)` builds a normalized `ApiSnapshot` for an ECMAScript package
+- `diff_public_symbols(...)` compares before/after snapshots into `SemanticChange` records
+
+<!-- {/monochangeEcmascriptCrateDocs} -->
+
+<!-- {@monochangePublishCrateDocs} -->
+
+`monochange_publish` handles multi-registry package publishing, placeholder bootstrapping, trusted-publishing (OIDC) verification, and rate-limit batch planning.
+
+Reach for this crate when you need registry-aware publish commands, OIDC context checks, duplicate-version probing, or dependency-ordered publish batching across supported ecosystems.
+
+## Why use it?
+
+- unify built-in release and placeholder publishing across `crates.io`, `npm` (direct and staged flows), `pub.dev`, `PyPI`, Go module proxy tags, `CocoaPods` trunk, and Maven Central
+- verify GitHub Actions / CI OIDC trust contexts and forbid long-lived npm tokens when trusted publishing is required
+- plan rate-limit-aware publish batches ordered by workspace dependency edges
+
+## Best for
+
+- running registry preflight readiness checks before mutating any registry
+- bootstrapping first-time package names with `0.0.0` placeholder publishes
+- building CI release orchestration with resumable publish reports
+
+## Public entry points
+
+- `select_release_publication_targets(...)` resolves which release targets and packages will publish
+- `PublishRequest`, `PackagePublishReport`, `PackagePublishOutcome`, and `PackagePublishSummary` model publish execution and results
+- `oidc` provides OIDC token detection and registry trust verification helpers
+- `reject_npm_token_environment(...)` and `enforce_release_attestation_prerequisites(...)` enforce publish safety policies
+- `manual_setup_url(request)` renders the registry trusted-publishing enrollment URL
+
+<!-- {/monochangePublishCrateDocs} -->
+
+<!-- {@monochangeSchemaCrateDocs} -->
+
+`monochange_schema` owns durable JSON wire contracts for `monochange` artifacts that are embedded in git history or written to disk for configuration and automation.
+
+Reach for this crate when you need to render, validate, or normalize public artifact versions (`monochange.toml`, `.monochange/overrides.toml`, and release records) without depending on the release planner.
+
+## Why use it?
+
+- keep durable wire schemas separate from internal Rust structs
+- parse and format schema versions in the public `major.minor` format written as `schema_version`
+- validate commit-embedded and file-backed release records before deserializing into domain types
+
+## Version policy
+
+The crate package version and durable artifact schema version are intentionally independent:
+
+- `CURRENT_SCHEMA_VERSION_TEXT` declares the active `major.minor` wire contract version.
+- Patch releases of this crate do not change a durable `schema_version` value.
+- Breaking wire contract changes advance `major.minor` and ship committed JSON Schema assets under `schemas/`.
+
+## Public schema assets
+
+Moving aliases are published with the documentation site:
+
+- <https://monochange.github.io/monochange/schemas/release-record.schema.json>
+- <https://monochange.github.io/monochange/schemas/monochange.schema.json>
+- <https://monochange.github.io/monochange/schemas/overrides.schema.json>
+
+## Example
+
+```rust
+use monochange_schema::CURRENT_SCHEMA_VERSION_TEXT;
+use monochange_schema::release_record;
+use serde_json::json;
+
+let durable = release_record::render_current_value(json!({
+    "schema_version": 1,
+    "kind": release_record::KIND,
+    "created_at": "2026-04-06T12:00:00Z",
+    "command": "release-pr",
+    "release_targets": [],
+    "released_packages": [],
+    "changed_files": []
+}))?;
+
+assert_eq!(durable["schema_version"], CURRENT_SCHEMA_VERSION_TEXT);
+assert!(durable.get("v").is_none());
+# Ok::<(), monochange_schema::SchemaError>(())
+```
+
+## Scope
+
+- `SchemaVersion` parsing and rendering
+- `release_record` durable wire validation and normalization helpers
+- committed JSON Schema assets under `schemas/`
+
+<!-- {/monochangeSchemaCrateDocs} -->
+
+<!-- {@monochangeSnapshotCrateDocs} -->
+
+`monochange_snapshot` owns normalized, framework-neutral snapshots for command and API surfaces that `monochange` can render, compare, and classify.
+
+Reach for this crate when you need a deterministic, agent-readable description of a CLI surface for semantic diffing without tying downstream tooling to one command framework.
+
+## Why use it?
+
+- keep snapshot wire contracts separate from CLI implementation details
+- render deterministic JSON for assistant workflows, committed baselines, and semantic diffing
+- extract `clap` command trees directly while supporting foreign emitters in TypeScript, Python, Go, Dart, and other languages
+- classify command, option, positional, and value-contract changes as semver-impacting differences
+- cap release impact for intentionally unstable command trees with `max_bump`
+
+## Version policy
+
+Snapshot files carry a public `schema_version` in `major.minor` format derived from the `monochange_snapshot` crate version by dropping the patch component. Patch releases do not change `SNAPSHOT_SCHEMA_VERSION`.
+
+## Example
+
+```rust
+use clap::Command;
+use monochange_snapshot::ClapCommandSurfaceExtractor;
+use monochange_snapshot::CommandSurfaceExtractor;
+use monochange_snapshot::SnapshotKind;
+
+let command = Command::new("tool")
+    .about("Example tool")
+    .subcommand(Command::new("run").about("Run the tool"));
+let extractor = ClapCommandSurfaceExtractor::new(&command);
+let snapshot = extractor.extract();
+
+assert_eq!(snapshot.kind, SnapshotKind::CliSurface);
+assert_eq!(snapshot.provenance.extractor, "clap");
+```
+
+## Public entry points
+
+- `CommandSnapshot` is the normalized CLI snapshot wire shape.
+- `CommandNode::max_bump` caps the release impact for changes at or below a command path.
+- `CommandSurfaceExtractor` is the framework-neutral extraction trait.
+- `ClapCommandSurfaceExtractor` and `snapshot_from_clap` extract snapshots from `clap` command trees.
+- `diff_command_snapshots` classifies snapshot-to-snapshot CLI surface changes.
+- `schema::command_snapshot` renders the JSON Schema for snapshot documents when the `schema` feature is enabled.
+
+## JSON Schema
+
+Enable the `schema` feature to emit the JSON Schema wire contract locally:
+
+```rust
+# #[cfg(feature = "schema")]
+# {
+use monochange_snapshot::schema::command_snapshot;
+
+let schema = command_snapshot().to_value();
+assert!(schema.pointer("/$defs/CommandNode").is_some());
+assert!(schema.pointer("/properties/standard_entrypoints").is_some());
+# }
+```
+
+The committed asset is published at <https://monochange.github.io/monochange/schemas/command-snapshot.schema.json>. See the [CLI snapshot emitters](https://monochange.dev/book/reference/cli-snapshot-emitters) guide for per-language emitter examples.
+
+<!-- {/monochangeSnapshotCrateDocs} -->

@@ -383,13 +383,17 @@ impl ServerHandler for MonochangeMcpServer {
 	fn get_info(&self) -> ServerConfig {
 		let mut info = ServerConfig::default();
 		info.instructions = Some(
-			"monochange manages versions and releases across Cargo, npm, Dart/Flutter, \
-			 Python, and Go workspaces. Prefer validation and dry-run planning before mutating \
-			 release state. \
-			 Read monochange.toml first, inspect the normalized model with discover, classify \
-			 the pull request and latest-release comparisons with classify_changes, use change \
-			 to write explicit .changeset files, validate the chosen severity, and use release \
-			 preview or release manifest tools before source-provider publishing."
+			"monochange manages versions, manifest linting, change classification, and releases \
+			 across Cargo, npm/pnpm/Yarn/Bun, Dart/Flutter, Python, Go, Swift, CocoaPods, Gradle, \
+			 and GitHub Actions workspaces. All tools except monochange_change are read-only or \
+			 dry-run. Read monochange.toml (and .monochange/overrides.toml if present) first, \
+			 inspect packages with monochange_discover, classify changes with \
+			 monochange_classify_changes (note: MCP sets skip_cli_snapshots=true; use `monochange \
+			 change classify` over the CLI when packages register CLI snapshot emitters), author \
+			 explicit .changeset files with monochange_change, validate with \
+			 monochange_validate_changeset and monochange_validate, and preview with \
+			 monochange_release_preview or monochange_release_manifest. Run `monochange skill read \
+			 mcp` for full offline agent guidance."
 				.into(),
 		);
 		info.capabilities = ServerCapabilities::builder().enable_tools().build();
@@ -780,7 +784,6 @@ impl MonochangeMcpServer {
 
 		let root = resolve_root(params.path.as_deref());
 
-		// Determine the change frame
 		let frame = match params.frame {
 			Some(frame_str) => parse_frame(&frame_str),
 			None => {
@@ -799,8 +802,6 @@ impl MonochangeMcpServer {
 			}
 		};
 
-		// Configure analysis
-		// Configure analysis
 		let detection_level = params.detection_level.as_deref().map(parse_detection_level);
 		let config = AnalysisConfig {
 			detection_level: detection_level.unwrap_or_else(|| {
@@ -811,7 +812,6 @@ impl MonochangeMcpServer {
 			max_suggestions: params.max_suggestions.unwrap_or(10),
 		};
 
-		// Run analysis
 		let analysis = match monochange_analysis::analyze_changes(&root, &frame, &config) {
 			Ok(a) => a,
 			Err(e) => {
@@ -825,7 +825,6 @@ impl MonochangeMcpServer {
 			}
 		};
 
-		// Convert to JSON
 		let analysis_json = serde_json::to_value(&analysis)
 			.map_err(|e| McpError::internal_error(e.to_string(), None))?;
 
@@ -940,7 +939,6 @@ impl MonochangeMcpServer {
 		let root = resolve_root(params.path.as_deref());
 		let changeset_path = root.join(&params.changeset_path);
 
-		// Load the changeset
 		let configuration = match monochange_config::load_workspace_configuration(&root) {
 			Ok(c) => c,
 			Err(e) => {

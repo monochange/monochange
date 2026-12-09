@@ -241,8 +241,10 @@ fn get_info_exposes_tool_instructions_and_capabilities() {
 	let info = MonochangeMcpServer::new().get_info();
 	assert!(info.instructions.as_ref().is_some_and(|text| {
 		text.contains(
-			"monochange manages versions and releases across Cargo, npm, Dart/Flutter, Python, and Go workspaces",
-		) && text.contains("classify_changes")
+			"Cargo, npm/pnpm/Yarn/Bun, Dart/Flutter, Python, Go, Swift, CocoaPods, Gradle, and GitHub Actions",
+		) && text.contains("monochange_classify_changes")
+			&& text.contains("skip_cli_snapshots=true")
+			&& text.contains("monochange skill read mcp")
 	}));
 	assert!(info.capabilities.tools.is_some());
 }

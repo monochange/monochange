@@ -12,9 +12,11 @@ This is a repo-shaped example for a long-running release PR branch flow where re
 ## Recommended validation flow
 
 ```bash
+monochange format --check
 monochange step validate
 monochange check
-monochange run release --dry-run --diff
+monochange next --format json
+monochange preview --diff
 ```
 
 ## Why this example is opinionated

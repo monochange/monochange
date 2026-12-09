@@ -124,7 +124,7 @@ bump_propagation = "major"
 
 - `inherit` matches the target's own release severity: a breaking change in the package means breaking changes for its dependents. `bump_propagation_max` clamps the inherited severity (only valid with `inherit`).
 - A fixed severity (`none`, `patch`, `minor`, `major`) is a floor: dependents release at least that severity whenever the package releases. `none` disables dependency propagation entirely.
-- Declarations resolve most-specific-first: a package declaration overrides its group's declaration, which overrides `[defaults].bump_propagation`. Targets matching no declaration fall back to the legacy `[defaults].parent_bump` floor. Semantic compatibility evidence can still escalate beyond the declared floor.
+- Declarations resolve most-specific-first: a package declaration overrides its group's declaration, which overrides `[defaults].bump_propagation`. Targets matching no declaration fall back to the `[defaults].parent_bump` floor. Semantic compatibility evidence can still escalate beyond the declared floor.
 
 <!-- {/configurationBumpPropagationSnippet} -->
 
@@ -925,8 +925,9 @@ templates = [
 
 [package.core]
 path = "crates/core"
-[package.sdk-core.changelog.types]
-security = { bump = "patch", section = "Security" }
+
+[package.core.changelog.types]
+security = { bump = "patch", section = "security" }
 
 [cli.discover]
 help_text = "Discover packages across supported ecosystems"
@@ -1168,13 +1169,13 @@ These settings are parsed from config and document intended control points for d
 
 <!-- {=configurationEcosystemSettingsSnippet} -->
 
-Each key below is parsed and validated. `enabled`, `roots`, and `exclude` do not currently filter discovery, so treat them as declared intent rather than an active filter.
+Each `[ecosystems.<name>]` table configures discovery filtering, dependency version prefixes, extra versioned files, publish defaults, and lockfile commands. Setting `enabled = false` drops that ecosystem from discovery, `roots` restricts discovery to manifests under those repository-relative directories, and `exclude` omits manifests matching any listed glob pattern.
 
 ```toml
 [ecosystems.cargo]
 enabled = true
-roots = ["crates/*"]
-exclude = ["crates/experimental/*"]
+roots = ["crates"]
+exclude = ["crates/experimental/**"]
 # Range operator written into internal Cargo dependency references.
 dependency_version_prefix = "^"
 # Extra files to version-stamp in matching packages.
@@ -1184,8 +1185,8 @@ lockfile_commands = [{ command = "cargo generate-lockfile" }]
 
 [ecosystems.npm]
 enabled = true
-roots = ["packages/*"]
-exclude = ["packages/legacy/*"]
+roots = ["packages"]
+exclude = ["packages/fixtures/**"]
 dependency_version_prefix = "^"
 versioned_files = ["**/packages/*/package.json"]
 lockfile_commands = [
@@ -1645,7 +1646,7 @@ pedantic = 0.05
 
 - **Endpoint & authentication:** Override the default endpoint with `[ci.model].url`, `--api-url`, or `OPENCODE_GO_DECISION_API_URL` (kept separate from the chat provider's `OPENCODE_GO_API_URL`). Authentication reads `OPENCODE_GO_API_KEY` only (no `OPENCODE_API_KEY` fallback) unless `[ci.model].api_key_env` overrides the variable name.
 - **Request shape:** Each `decide` run sends one `POST` with `User-Agent: monochange-ci/1.0` and no `x-opencode-session` header. `state` carries names only (changed file paths, affected workspace packages, recent history, and per-job graph verdicts — never diffs or source contents), and `questions` asks one self-contained `noul` yes/no question per queried job (excluding `always = true` and learned-rule jobs).
-- **Thresholds & fallback:** A valid `noul` probability runs the job when `noul >= threshold[rigor]` (exact ties run). The built-in thresholds (`0.70` / `0.50` / `0.30` / `0.05`) were checked post hoc against a 20-scenario held-out set: no missed must-run job at balanced, strict or pedantic for either model at these defaults (lenient is not covered); a tuned flat 0.65 vector was rejected (see [report-decision-v2.md](../../../evals/ci-gatekeeper/report-decision-v2.md)). Pin `[ci.model.thresholds]` if you need stable behaviour, and prefer the default model `gpt-6-luna-decision` (`gemini-decision-1` stays available). Thresholds in `[ci.model.thresholds]` are decimals in `0.0` to `1.0` converted by rounding to the nearest basis point (`0..=10000`) during validation, the merged result must satisfy `pedantic <= strict <= balanced <= lenient`, and `[ci.model.thresholds]` is rejected on any other provider. Missing, non-numeric, non-finite, wrong-type, or out-of-range `noul` answers leave only that job out so it falls back to the workspace graph without affecting valid siblings; a malformed top-level response fails the provider phase and falls back to the graph for every job.
+- **Thresholds & fallback:** A valid `noul` probability runs the job when `noul >= threshold[rigor]` (exact ties run). The built-in thresholds (`0.70` / `0.50` / `0.30` / `0.05`) are calibrated so balanced, strict, and pedantic modes prioritize catching must-run jobs. Pin `[ci.model.thresholds]` if you need fixed behaviour, and prefer the default model `gpt-6-luna-decision` (`gemini-decision-1` is also available). Thresholds in `[ci.model.thresholds]` are decimals in `0.0` to `1.0` converted by rounding to the nearest basis point (`0..=10000`) during validation, the merged result must satisfy `pedantic <= strict <= balanced <= lenient`, and `[ci.model.thresholds]` is rejected on any other provider. Missing, non-numeric, non-finite, wrong-type, or out-of-range `noul` answers leave only that job out so it falls back to the workspace graph without affecting valid siblings; a malformed top-level response fails the provider phase and falls back to the graph for every job.
 
 > [!WARNING]
 > **Data retention for `opencode-go-decision`:** These models are not zero-data-retention: OpenCode's model catalog marks them `zdr: false`. OpenCode's documentation doesn't list a retention period for the decision models themselves; the underlying providers' abuse-monitoring retention for the base models is up to 30 days (OpenAI) and up to 55 days (Google). Changed file paths, package names and job names are sent to OpenCode. Check OpenCode's current privacy documentation ([OpenCode Go docs](https://opencode.ai/v2/docs/console/go/)) before enabling this provider.
@@ -1697,7 +1698,7 @@ jobs:
       decisions: ${{ steps.gate.outputs.decisions }}
       run-all: ${{ steps.gate.outputs.run-all }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           fetch-depth: 0
       - name: Decide which jobs run
@@ -1732,30 +1733,7 @@ If even the fallback write fails, the command exits non-zero.
 - `default = "run"` and `always = true` jobs must match `!cancelled() && (needs.<gate>.result != 'success' || needs.<gate>.outputs.run-all == 'true' || fromJSON(needs.<gate>.outputs.decisions)['<id>'])`.
 - `default = "skip"` jobs must match `!cancelled() && needs.<gate>.result == 'success' && fromJSON(needs.<gate>.outputs.decisions)['<id>']`.
 
-Errors print the exact expected expression. Comments, `env:` values, and `run:` scripts are ignored.
-
-### Legacy keys
-
-Previous flat `[ci]` keys are still accepted and emit a deprecation warning naming their replacement (including in `monochange check`). Setting a legacy key together with its replacement is a configuration error naming both.
-
-| Legacy key                                                                | Replacement                                                                                |
-| ------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
-| `provider = "graph"`                                                      | `model = "off"`                                                                            |
-| `provider = "<other>"` (with optional string `model`)                     | `[ci.model]` (`provider` / `name`); defaults `rigor = "strict"` when `ai_can_skip` omitted |
-| `ai_can_skip = true`                                                      | `rigor = "balanced"`                                                                       |
-| `ai_can_skip = false` (set explicitly)                                    | `rigor = "strict"`                                                                         |
-| `max_skips_on_main`                                                       | `[ci.run_everything].after_skips_on_main`                                                  |
-| `unconditional_events` / `unconditional_branches` / `unconditional_paths` | `[ci.run_everything].events` / `branches` / `paths`                                        |
-| `ignore_paths`                                                            | `[ci.ignore].paths`                                                                        |
-
-Legacy configs keep the same job decisions on pull requests, with these exceptions:
-
-- With `ai_can_skip = true` (mapped to `rigor = "balanced"`), runs on `main`/`master` now enforce a `strict` rigor floor, so the model can no longer skip a job the workspace graph flagged on `main`.
-- `max_skips_on_main` (`[ci.run_everything].after_skips_on_main`) now forces only the job that reached the skip limit to run instead of running every job or setting `run-all=true`.
-- `run-all` in `--format github-outputs` is now `true` only for a whole-run `[ci.run_everything]` trigger (previously it was `true` whenever every job ran or `--on-error run-all` fell back).
-- Under `--on-error run-all`, an unloadable or unparseable `monochange.toml` now prints an escaped `::error::` annotation and stderr fallback notice and exits non-zero (while post-config failures write `run-all=false` and keep `default = "skip"` jobs `false`).
-
-Run `monochange migrate ci-config --dry-run` to preview a unified diff of the rewrite, and `monochange migrate ci-config` to rewrite `[ci]` in place while preserving comments and other tables.
+Errors print the exact expected expression. Comments, `env:` values, and `run:` scripts are ignored. See [Conditional CI gatekeeper](./17-ci-gatekeeper.md) for end-to-end walkthroughs, analytics, and closed-loop verification.
 
 ## Package references
 
@@ -1775,14 +1753,14 @@ Use a group id only when the change is intentionally owned by the whole group an
 
 Implementation notes:
 
-- `[defaults].include_private` is parsed and validated, but discovery reports private packages either way. Rely on `include_private` only for release planning, not for filtering what `step discover` prints.
-- `[ecosystems.*].enabled`, `.roots`, and `.exclude` are parsed and validated but do not filter raw discovery or registered package ownership. `monochange discover` inventories all supported ecosystems. `[ecosystems.<name>.auto_discover].include` and `.exclude` select registrations in the resolved configuration shown by `monochange config`; explicit `[package.*]` entries remain registered even when auto-discovery excludes their paths. To narrow an `init` adoption, edit its generated package tables and group membership as well as any auto-discovery settings, then verify ownership with `monochange config --format json`.
+- `[defaults].include_private` controls release planning for private packages; `monochange discover` still inventories private packages so dependency edges stay visible.
+- `[ecosystems.<name>].enabled`, `.roots`, and `.exclude` actively filter workspace discovery (`monochange discover`). `[ecosystems.<name>.auto_discover].include` and `.exclude` select which discovered packages are automatically registered in the resolved configuration shown by `monochange config`; explicit `[package.*]` entries always remain registered. Verify ownership with `monochange config --format json`.
 - `[defaults].strict_version_conflicts` controls conflicting explicit `version` entries across changesets. The default warns and picks the highest; setting it to `true` fails planning instead.
 - Source automation reads `[source]`, provider release settings under `[source.releases]`, pull request settings under `[source.pull_requests]`, and affected-package policy under `[changesets.affected]`. GitHub is the default provider.
-- Live GitHub release and release-request publishing uses `octocrab` with `GITHUB_TOKEN` or `GH_TOKEN`, falling back to the authenticated GitHub CLI credential from `gh auth token` when neither variable is set. GitLab and Gitea use direct HTTP APIs.
-- Release-request publishing uses local `git` for branch, commit, and push operations before provider API updates when not in dry-run mode.
-- Changeset policy commands apply only to the GitHub provider and expect `[changesets.affected]`, a `changed_paths` command input, and diagnostics formatted for GitHub Actions.
-- Supported `[[cli.<command>.steps]]` types are `Config`, `Validate`, `Discover`, `DisplayVersions`, `CreateChangeFile`, `PrepareRelease`, `CommitRelease`, `VerifyReleaseBranch`, `PublishRelease`, `PlaceholderPublish`, `PublishPackages`, `PlanPublishRateLimits`, `OpenReleaseRequest`, `CommentReleasedIssues`, `AffectedPackages`, `DiagnoseChangesets`, `RetargetRelease`, `ReleaseRecord`, `PublishReadiness`, `TagRelease`, and `Command`.
+- Live GitHub release and release-request publishing uses `octocrab` with `GITHUB_TOKEN` or `GH_TOKEN`, falling back to `gh auth token` when neither variable is set. GitLab, Gitea, and Forgejo use direct HTTP APIs.
+- Local release-request publishing uses `git` for branch, commit, and push operations before provider API updates when not in dry-run mode. Set `commit_backend = "hosted"` / `backend = "hosted"` (or `MONOCHANGE_RELEASE_BACKEND=hosted`) to use the monochange GitHub App backend via OIDC.
+- Changeset policy evaluation (`monochange affected` / `monochange step affected-packages`) reads `[changesets.affected]`, `--changed-paths` (or `--from <ref>`), and optional `--label` inputs.
+- Supported `[[cli.<command>.steps]]` types are `Config`, `Validate`, `Discover`, `DisplayVersions`, `CreateChangeFile`, `PrepareRelease`, `CommitRelease`, `VerifyReleaseBranch`, `PublishRelease`, `PlaceholderPublish`, `PublishPackages`, `PlanPublishRateLimits`, `OpenReleaseRequest`, `CommentReleasedIssues`, `AffectedPackages`, `DiagnoseChangesets`, `RetargetRelease`, `ReleaseRecord`, `PublishReadiness`, `TagRelease`, `SyncRelease`, `OpenSyncRequest`, and `Command`.
 - See the [CLI step reference](../reference/cli-steps/00-index.md) for per-step guidance, prerequisites, and composition examples.
 
 <!-- {/configurationCurrentStatus} -->

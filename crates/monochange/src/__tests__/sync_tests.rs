@@ -256,8 +256,9 @@ fn cli_command_after_help_describes_configured_versions_command() {
 	};
 	let help = cli::cli_command_after_help(&cli_command)
 		.unwrap_or_else(|| panic!("versions command should have after-help"));
-	assert!(help.contains("monochange versions --dry-run"));
-	assert!(help.contains("This command syncs internal workspace dependency constraints."));
+	assert!(help.contains("monochange versions list --format json"));
+	assert!(help.contains("monochange versions sync --dry-run"));
+	assert!(help.contains("Bare `monochange versions` checks internal dependency constraints"));
 	assert!(help.contains("Strategy precedence is package config"));
 }
 

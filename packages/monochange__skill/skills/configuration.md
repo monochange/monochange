@@ -43,7 +43,7 @@ path = "crates/acme_cli"
 type = "cargo"
 ```
 
-Supported types are `cargo`, `npm`, `dart`, `python`, and `go`. The older `flutter` spelling still parses and normalizes to the `dart` ecosystem.
+Supported types are `cargo`, `npm`, `dart`, `python`, `go`, `swift`, `cocoapods`, `gradle`, and `github_actions` (`flutter` is accepted as an alias for `dart`; `deno` is deprecated). See [ecosystems.md](./ecosystems.md) for per-ecosystem rules.
 
 ## Package fields
 
@@ -208,7 +208,7 @@ packages = ["core"]
 bump_propagation = "major"
 ```
 
-`inherit` matches the target's own release severity, so breaking changes in the package mean breaking changes for its dependents. A fixed severity (`none`, `patch`, `minor`, `major`) is a floor. `bump_propagation_max` clamps inherit mode and is rejected without `bump_propagation = "inherit"`. Declarations resolve most-specific-first: package beats group beats `[defaults]`, and targets matching no declaration fall back to the legacy `[defaults].parent_bump` floor.
+`inherit` matches the target's own release severity, so breaking changes in the package mean breaking changes for its dependents. A fixed severity (`none`, `patch`, `minor`, `major`) is a floor. `bump_propagation_max` clamps inherit mode and is rejected without `bump_propagation = "inherit"`. Declarations resolve most-specific-first: package beats group beats `[defaults]`, and targets matching no declaration fall back to the `[defaults].parent_bump` floor.
 
 ## Groups
 
@@ -376,8 +376,8 @@ The configured release id and native Go module path serve different purposes. `n
 ```toml
 [ecosystems.cargo]
 enabled = true
-roots = ["crates/*"] # declared intent; does not filter discovery or ownership
-exclude = ["crates/experimental/*"]
+roots = ["crates"] # restricts Cargo discovery to manifests under these directories
+exclude = ["crates/experimental/**"] # omits Cargo manifests matching these globs
 dependency_version_prefix = "^"
 versioned_files = ["Cargo.toml"]
 lockfile_commands = [
@@ -387,10 +387,10 @@ lockfile_commands = [
 
 [ecosystems.npm]
 enabled = true
-roots = ["packages/*"]
+roots = ["packages"]
 lockfile_commands = [
 	{ command = "pnpm install --lockfile-only", cwd = "packages/web" },
-	{ command = "npm install --package-lock-only", cwd = "packages/legacy", shell = true },
+	{ command = "npm install --package-lock-only", cwd = "packages/internal", shell = true },
 ]
 ```
 
@@ -524,9 +524,9 @@ mode = "external"
 require_registry_provenance = false
 ```
 
-Only npm and JSR treat provenance as enforceable. PyPI, crates.io, pub.dev, and Go proxy publishing reject this requirement, because monochange cannot verify equivalent registry-native attestations for those flows.
+Only npm and JSR treat provenance as enforceable. PyPI, crates.io, pub.dev, Go proxy, CocoaPods trunk, and Maven Central reject this requirement because monochange cannot verify equivalent registry-native attestations for those flows.
 
-Built-in publishing targets the canonical public registry for each ecosystem: Cargo to `crates.io`, npm to `npm`, Dart and Flutter to `pub.dev`, Python to `pypi`, and Go modules to a proxy through VCS tags. Use `mode = "external"` for private registries and custom release jobs.
+Built-in publishing targets the canonical public registry for each ecosystem: Cargo to `crates.io`, npm to `npm`, Dart/Flutter to `pub.dev`, Python to `pypi`, Go modules to a proxy via VCS tags, CocoaPods to `cocoapods_trunk`, and Gradle to `maven_central`. Swift and GitHub Actions publish via git tags and provider releases. Use `mode = "external"` for private registries and custom release jobs.
 
 ## Changelog configuration
 
@@ -657,11 +657,10 @@ inputs = [
 	{ name = "bump", type = "choice", choices = ["none", "patch", "minor", "major"], default = "patch" },
 	{ name = "reason", type = "string", required = true },
 	{ name = "type", type = "string" },
-	{ name = "caused_by", type = "string_list" },
 ]
 steps = [
 	# Command inputs are not inherited. List every input this step should see.
-	{ name = "create change file", type = "CreateChangeFile", inputs = ["package", "bump", "type", "caused_by", "reason"] },
+	{ name = "create change file", type = "CreateChangeFile", inputs = ["package", "bump", "type", "reason"] },
 ]
 
 [cli.release]
@@ -712,6 +711,19 @@ monochange run publish --interactive
 ```
 
 Interactive steps capture no output, so `steps.<id>.stdout` and `steps.<id>.stderr` stay empty and downstream steps cannot read what the command printed.
+
+## Branch-level overrides (`.monochange/overrides.toml`)
+
+Commit `.monochange/overrides.toml` on a release or prerelease branch (such as `next` or `release/1.x`) to override `[prerelease]`, `[source.pull_requests]`, or `[source.releases]` without modifying `monochange.toml` on `main`. `monochange` merges `.monochange/overrides.toml` automatically when loading workspace configuration. Never gitignore `.monochange/overrides.toml`.
+
+## Custom version schemes and values
+
+For repositories that need build numbers, calendar/date templates, or computed values alongside SemVer, declare `[version_scheme.<id>]` and `[values.<id>]` tables in `monochange.toml` (for example `counter` or `hash` values stamped into manifests via `versioned_files`). Inspect resolved schemes with `monochange config --format json`.
+
+## Frozen release cuts and conditional CI
+
+- Configure frozen release cuts under `[source.pull_requests]` (`strategy = "cut"`, `[source.pull_requests.cut]`, `[source.pull_requests.sync]`); see [release-workflows.md](./release-workflows.md).
+- Configure conditional CI gating under `[ci]` (`default`, `rigor`, `model`, `[ci.run_everything]`, `[ci.ignore]`, `[ci.jobs.<id>]`); see [ci-gatekeeper.md](./ci-gatekeeper.md).
 
 ## Formatting
 
