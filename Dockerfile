@@ -107,17 +107,17 @@ RUN arch="$(dpkg --print-architecture)" \
     && mv "tailwindcss-linux-${tw_arch}" /usr/local/bin/tailwindcss \
     && tailwindcss --help
 
-# Pinned Node.js LTS (same major as CI's actions/setup-node) so the leptoskit
-# tooling plugin runs here exactly as it does in CI. The plugin is
-# dependency-free TypeScript (Node type stripping, no node_modules); verify
-# the pinned digest from the official SHASUMS256.txt before extracting.
+# Pinned Node.js 24.24.0, the same release CI's actions/setup-node installs,
+# so the leptoskit tooling plugin runs here exactly as it does in CI. The
+# plugin is dependency-free TypeScript (Node type stripping, no node_modules);
+# verify the pinned digest from the official SHASUMS256.txt before extracting.
 RUN arch="$(dpkg --print-architecture)" \
     && case "$arch" in \
-        amd64) node_arch=x64; node_sha=48cc0e21e048790e54c0cf5749c2725005313d652651c40b7a21feb9697aaf75 ;; \
-        arm64) node_arch=arm64; node_sha=eb187837a2230d4047161ac0be008584e16b46f726e9c9490ee35dc6b17d9ba8 ;; \
+        amd64) node_arch=x64; node_sha=e18f625c59096773a08eabc889e41a9b44a265478ca3ad36441b66f8216dde17 ;; \
+        arm64) node_arch=arm64; node_sha=1d72b6c0f94bed300f455af7a57c373b1b899cf6768c51176b336a200db5de31 ;; \
         *) echo "unsupported architecture: $arch" >&2; exit 1 ;; \
     esac \
-    && curl -fsSL "https://nodejs.org/dist/v24.22.2/node-v24.22.2-linux-${node_arch}.tar.xz" -o /tmp/node.tar.xz \
+    && curl -fsSL "https://nodejs.org/dist/v24.24.0/node-v24.24.0-linux-${node_arch}.tar.xz" -o /tmp/node.tar.xz \
     && printf '%s  /tmp/node.tar.xz\n' "$node_sha" | sha256sum -c - \
     && tar -xJf /tmp/node.tar.xz -C /usr/local --strip-components=1 --no-same-owner \
     && rm -f /tmp/node.tar.xz \

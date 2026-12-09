@@ -331,7 +331,7 @@ jobs:
       - name: setup node for publish
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: 24
+          node-version: 24.24.0
           # Keep the publish job free of restore-key caching: the runtime
           # downloads must come from the release, not from a poisoned cache.
           package-manager-cache: false
