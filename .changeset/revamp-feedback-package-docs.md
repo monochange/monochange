@@ -1,8 +1,8 @@
 ---
-"@monochange/feedback": docs
-"@monochange/feedback-react-native": docs
-"@monochange/feedback-worker": docs
-monochange_feedback: docs
+"@monochange/feedback": patch
+"@monochange/feedback-react-native": patch
+"@monochange/feedback-worker": patch
+monochange_feedback: patch
 ---
 
 # Document feedback SDK architecture, APIs, and worker setup via MDT
