@@ -222,11 +222,11 @@ inputs = ["format", "package", "group", "ecosystem", "resume", "output", "show-a
 Use `monochange publish readiness` when you want a reviewable preflight report, then publish directly from the same release state:
 
 ```bash
-monochange publish readiness --from HEAD --output .monochange/readiness.json
-monochange publish packages --output .monochange/publish-result.json
+monochange publish readiness --from HEAD --output .monochange/local/readiness.json
+monochange publish packages --output .monochange/local/publish-result.json
 ```
 
-The readiness artifact is informational for `PublishPackages`; it is not required by `monochange publish packages`. If a real publish fails after writing `.monochange/publish-result.json`, fix the registry/auth issue and rerun with `monochange publish packages --resume .monochange/publish-result.json --output .monochange/publish-result.json`.
+The readiness artifact is informational for `PublishPackages`; it is not required by `monochange publish packages`. If a real publish fails after writing `.monochange/local/publish-result.json`, fix the registry/auth issue and rerun with `monochange publish packages --resume .monochange/local/publish-result.json --output .monochange/local/publish-result.json`.
 
 ### Publish only a specific package
 

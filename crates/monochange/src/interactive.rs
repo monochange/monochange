@@ -74,7 +74,6 @@ pub fn run_interactive_change(
 		));
 	}
 
-	// Step 1: Select packages/groups
 	let selected = prompt_select_targets(&targets)?;
 
 	if selected.is_empty() {
@@ -83,7 +82,6 @@ pub fn run_interactive_change(
 		));
 	}
 
-	// Step 2: For each selected target, choose bump, optional version, and optional change type
 	let mut interactive_targets = Vec::new();
 
 	for target in &selected {
@@ -99,14 +97,12 @@ pub fn run_interactive_change(
 		});
 	}
 
-	// Step 3: Reason (required) — use CLI value if provided
 	let reason = if let Some(reason) = &options.reason {
 		reason.clone()
 	} else {
 		prompt_reason()?
 	};
 
-	// Step 4: Details (optional) — use CLI value if provided
 	let details = if let Some(details) = &options.details {
 		Some(details.clone())
 	} else {
@@ -130,7 +126,6 @@ fn build_selectable_targets(configuration: &WorkspaceConfiguration) -> Vec<Selec
 
 	let mut targets = Vec::new();
 
-	// Groups first
 	for group in &configuration.groups {
 		let configured_types = configuration
 			.changelog
@@ -148,7 +143,6 @@ fn build_selectable_targets(configuration: &WorkspaceConfiguration) -> Vec<Selec
 		});
 	}
 
-	// Then standalone packages (not in any group)
 	for package in &configuration.packages {
 		if !grouped_package_ids.contains(&package.id) {
 			let configured_types = configuration
@@ -168,7 +162,6 @@ fn build_selectable_targets(configuration: &WorkspaceConfiguration) -> Vec<Selec
 		}
 	}
 
-	// Then grouped packages (selectable individually or alongside their group)
 	for package in &configuration.packages {
 		if grouped_package_ids.contains(&package.id) {
 			let group = configuration

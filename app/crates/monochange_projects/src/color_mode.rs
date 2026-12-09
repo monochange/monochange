@@ -105,9 +105,19 @@ fn initial_mode() -> ColorMode {
 fn apply_mode(mode: ColorMode) {
 	if let Some(window) = web_sys::window() {
 		if let Some(document) = window.document() {
-			let html = document.document_element().unwrap();
-			let _ = html.set_attribute("class", mode.as_str());
-			// Save preference
+			if let Some(html) = document.document_element() {
+				let classes = html.class_list();
+				match mode {
+					ColorMode::Dark => {
+						let _ = classes.remove_1("light");
+						let _ = classes.add_1("dark");
+					}
+					ColorMode::Light => {
+						let _ = classes.remove_1("dark");
+						let _ = classes.add_1("light");
+					}
+				}
+			}
 			if let Ok(Some(storage)) = window.local_storage() {
 				let _ = storage.set_item("monochange-color-mode", mode.as_str());
 			}

@@ -4,7 +4,40 @@
 )]
 #![deny(clippy::all)]
 #![forbid(clippy::indexing_slicing)]
-#![doc = include_str!("crate_docs.md")]
+//! <!-- {=monochangeGoCrateDocs|trim|linePrefix:"//! ":true} -->
+//! `monochange_go` discovers Go modules from `go.mod` files for the shared planner.
+//!
+//! Reach for this crate when you need to scan standalone `go.mod` files, parse module metadata and `require` dependencies, infer `go mod tidy`, and preserve Go's tag-based versioning model in mixed-language release plans.
+//!
+//! ## Why use it?
+//!
+//! - discover root and multi-module Go repositories through `go.mod` manifests
+//! - normalize Go module paths and `require` edges for shared release planning
+//! - update internal dependency requirements without treating `go.sum` as a lockfile
+//! - model Go releases as VCS tags, including path-prefixed tags for submodules
+//!
+//! ## Best for
+//!
+//! - scanning Go modules into normalized workspace records
+//! - adding Go dependency edges to a mixed-language release plan
+//! - refreshing `go.mod` and `go.sum` through `go mod tidy` after manifest rewrites
+//! - publishing Go modules by creating tags such as `v1.2.3` or `api/v1.2.3`
+//!
+//! ## Public entry points
+//!
+//! - `discover_go_modules(root)` discovers `go.mod` modules under a repository root
+//! - `parse_go_module(path, root)` parses one module manifest into package metadata
+//! - `update_go_mod_text(contents, dependencies)` rewrites matching `require` directives
+//! - `discover_lockfiles(package)` reports Go checksum artifacts for command-based refreshes
+//!
+//! ## Scope
+//!
+//! - `go.mod` module directive parsing
+//! - direct and grouped `require` dependency extraction
+//! - Go semantic import version handling through module paths
+//! - command inference for `go mod tidy`
+//! - metadata used by publishing for Go proxy lookup and path-prefixed VCS tags
+//! <!-- {/monochangeGoCrateDocs} -->
 
 use std::fs;
 use std::path::Path;
@@ -173,7 +206,6 @@ pub fn update_go_mod_text(
 		result.push('\n');
 	}
 
-	// Preserve trailing newline status from the original content
 	if !contents.ends_with('\n') && result.ends_with('\n') {
 		result.pop();
 	}
@@ -274,7 +306,6 @@ fn update_require_line(
 ) -> String {
 	let trimmed = line.trim();
 
-	// Skip empty lines, comments, and non-require directives
 	if trimmed.is_empty()
 		|| trimmed.starts_with("//")
 		|| trimmed.starts_with("module ")
@@ -289,11 +320,9 @@ fn update_require_line(
 		return line.to_string();
 	}
 
-	// Handle `require module/path v1.2.3` (single-line require)
 	let parts: Vec<&str> = if let Some(rest) = trimmed.strip_prefix("require ") {
 		rest.split_whitespace().collect()
 	} else {
-		// Inside a require block: `	module/path v1.2.3`
 		trimmed.split_whitespace().collect()
 	};
 
@@ -307,8 +336,6 @@ fn update_require_line(
 	// matching so a quoted require resolves like a bare one, while the original
 	// spelling is what gets written back.
 	let module_path = unquote_module_path(raw_module_path);
-
-	// Extract the module name (last path segment) for matching
 	let module_name = module_path.rsplit('/').next().unwrap_or(module_path);
 
 	// Strip version suffix from module name (e.g., `shared/v2` → `shared`)
@@ -334,14 +361,12 @@ fn update_require_line(
 	let via_short = resolved_short.and_then(|_| versioned_deps.get(clean_name));
 
 	if let Some(new_version) = direct.or(via_short) {
-		// Ensure the version has a `v` prefix for Go
 		let go_version = if new_version.starts_with('v') {
 			new_version.clone()
 		} else {
 			format!("v{new_version}")
 		};
 
-		// Preserve the original line structure (indentation, comments)
 		let prefix = &line[..line.len() - line.trim_start().len()];
 		let comment = if let Some(comment_start) = trimmed.find("//") {
 			let after_version = &trimmed[comment_start..];
@@ -350,7 +375,6 @@ fn update_require_line(
 			String::new()
 		};
 
-		// Write the module path back exactly as it appeared, quotes included.
 		if trimmed.starts_with("require ") {
 			format!("{prefix}require {raw_module_path} {go_version}{comment}")
 		} else {
@@ -417,7 +441,6 @@ fn parse_go_module(go_mod_path: &Path, root: &Path) -> MonochangeResult<Option<P
 		return Ok(None);
 	};
 
-	// Derive the package name from the module path (last non-version segment)
 	let name = derive_module_name(&module_path);
 
 	let manifest_dir = go_mod_path.parent().unwrap_or_else(|| Path::new("."));
@@ -431,12 +454,10 @@ fn parse_go_module(go_mod_path: &Path, root: &Path) -> MonochangeResult<Option<P
 		PublishState::Public,
 	);
 
-	// Store the full module path as metadata for tag resolution
 	record
 		.metadata
 		.insert("module_path".to_string(), module_path.clone());
 
-	// Store the relative path for tag prefix computation
 	let normalized_dir = normalize_path(manifest_dir);
 	let normalized_root = normalize_path(root);
 	let relative_path = normalized_dir
@@ -456,11 +477,6 @@ fn parse_go_module(go_mod_path: &Path, root: &Path) -> MonochangeResult<Option<P
 	Ok(Some(record))
 }
 
-/// Parse the `module` directive from a go.mod file.
-///
-/// ```text
-/// module github.com/org/repo/api
-/// ```
 fn parse_module_path(contents: &str) -> Option<String> {
 	for line in contents.lines() {
 		let trimmed = line.trim();
@@ -485,14 +501,12 @@ fn parse_module_path(contents: &str) -> Option<String> {
 pub fn derive_module_name(module_path: &str) -> String {
 	let segments: Vec<&str> = module_path.split('/').collect();
 
-	// Walk backwards to find the first non-version segment
 	for segment in segments.iter().rev() {
 		if !is_major_version_suffix(segment) {
 			return (*segment).to_string();
 		}
 	}
 
-	// Fallback to the full path if everything is a version
 	module_path.to_string()
 }
 
@@ -507,7 +521,6 @@ fn is_major_version_suffix(segment: &str) -> bool {
 	})
 }
 
-/// Parse `require` directives from go.mod content.
 fn parse_require_directives(contents: &str) -> Vec<PackageDependency> {
 	let mut deps = Vec::new();
 	let mut in_require_block = false;
@@ -525,7 +538,6 @@ fn parse_require_directives(contents: &str) -> Vec<PackageDependency> {
 			continue;
 		}
 
-		// Handle single-line require: `require module/path v1.2.3`
 		if let Some(rest) = trimmed.strip_prefix("require ") {
 			if !rest.starts_with('(')
 				&& let Some(dep) = parse_require_entry(rest)
@@ -535,7 +547,6 @@ fn parse_require_directives(contents: &str) -> Vec<PackageDependency> {
 			continue;
 		}
 
-		// Handle entries inside require block
 		if in_require_block && let Some(dep) = parse_require_entry(trimmed) {
 			deps.push(dep);
 		}
@@ -544,7 +555,6 @@ fn parse_require_directives(contents: &str) -> Vec<PackageDependency> {
 	deps
 }
 
-/// Parse a single require entry like `github.com/org/shared v1.2.3 // indirect`.
 fn parse_require_entry(entry: &str) -> Option<PackageDependency> {
 	let parts: Vec<&str> = entry.split_whitespace().collect();
 
@@ -555,11 +565,8 @@ fn parse_require_entry(entry: &str) -> Option<PackageDependency> {
 	let module_path = *parts.first()?;
 	let version_str = *parts.get(1)?;
 	let is_indirect = parts.contains(&"indirect");
-
-	// Extract the module name (last path segment, excluding version suffixes)
 	let name = derive_module_name(module_path);
 
-	// Parse version string, stripping the `v` prefix
 	let constraint = version_str
 		.strip_prefix('v')
 		.map(ToString::to_string)
@@ -605,10 +612,9 @@ fn should_descend(entry: &DirEntry) -> bool {
 	)
 }
 
-/// Return the default dependency-version prefix for this ecosystem.
 /// Validate that a Go versioned file contains a readable version field.
 ///
-/// Currently returns `Ok(())` because Go ecosystem files (go.mod)
+/// Currently returns `Ok(())` because Go ecosystem files (`go.mod`)
 /// are not validated at the config layer.
 pub fn validate_versioned_file(
 	_full_path: &Path,
@@ -618,6 +624,7 @@ pub fn validate_versioned_file(
 	Ok(())
 }
 
+/// Return the default dependency-version prefix for this ecosystem.
 #[must_use]
 pub fn default_dependency_version_prefix() -> &'static str {
 	""

@@ -51,7 +51,7 @@ const TOPICS: &[Topic] = &[
 	Topic {
 		name: "adoption",
 		file: "skills/adoption.md",
-		description: "adoption checklist for migrating an existing release workflow",
+		description: "onboarding checklist for setting up monochange in a repository",
 		content: include_str!("../skill/skills/adoption.md"),
 	},
 	Topic {
@@ -79,6 +79,12 @@ const TOPICS: &[Topic] = &[
 		content: include_str!("../skill/skills/changesets.md"),
 	},
 	Topic {
+		name: "ci-gatekeeper",
+		file: "skills/ci-gatekeeper.md",
+		description: "conditional CI gatekeeper (monochange ci), rigor/default matrix, and verification",
+		content: include_str!("../skill/skills/ci-gatekeeper.md"),
+	},
+	Topic {
 		name: "commands",
 		file: "skills/commands.md",
 		description: "verified command inventory and [cli.*] step composition",
@@ -87,14 +93,32 @@ const TOPICS: &[Topic] = &[
 	Topic {
 		name: "configuration",
 		file: "skills/configuration.md",
-		description: "monochange.toml structure, package ids, ecosystems, and workflows",
+		description: "monochange.toml, .monochange/overrides.toml, package ids, ecosystems, and workflows",
 		content: include_str!("../skill/skills/configuration.md"),
+	},
+	Topic {
+		name: "ecosystems",
+		file: "skills/ecosystems.md",
+		description: "ecosystem behavior across Cargo, npm, Dart/Flutter, Python, Go, Swift, CocoaPods, Gradle, and Actions",
+		content: include_str!("../skill/skills/ecosystems.md"),
+	},
+	Topic {
+		name: "feedback",
+		file: "skills/feedback.md",
+		description: "product feedback SDKs (Web, React Native, Flutter), hosted iframe, and feedback worker",
+		content: include_str!("../skill/skills/feedback.md"),
 	},
 	Topic {
 		name: "linting",
 		file: "skills/linting.md",
 		description: "monochange check, lint presets, and manifest policy",
 		content: include_str!("../skill/skills/linting.md"),
+	},
+	Topic {
+		name: "mcp",
+		file: "skills/mcp.md",
+		description: "stdio MCP server (monochange mcp), all 12 tools, safety boundary, and best practices",
+		content: include_str!("../skill/skills/mcp.md"),
 	},
 	Topic {
 		name: "multi-package-publishing",
@@ -115,16 +139,28 @@ const TOPICS: &[Topic] = &[
 		content: include_str!("../skill/skills/reference.md"),
 	},
 	Topic {
+		name: "release-workflows",
+		file: "skills/release-workflows.md",
+		description: "rolling release PRs, frozen cuts (strategy = \"cut\"), GitHub App, Actions, and tag repair",
+		content: include_str!("../skill/skills/release-workflows.md"),
+	},
+	Topic {
 		name: "trusted-publishing",
 		file: "skills/trusted-publishing.md",
 		description: "OIDC and trusted-publishing setup for registries",
 		content: include_str!("../skill/skills/trusted-publishing.md"),
 	},
 	Topic {
-		name: "example-migration",
-		file: "examples/migration.md",
-		description: "example: migrate a mixed Cargo and npm repository",
-		content: include_str!("../skill/examples/migration.md"),
+		name: "example-mcp-and-ci",
+		file: "examples/mcp-and-ci.md",
+		description: "example: MCP agent loop and conditional CI gatekeeper",
+		content: include_str!("../skill/examples/mcp-and-ci.md"),
+	},
+	Topic {
+		name: "example-mixed-workspace",
+		file: "examples/mixed-workspace.md",
+		description: "example: polyglot Cargo, npm, and Python workspace",
+		content: include_str!("../skill/examples/mixed-workspace.md"),
 	},
 	Topic {
 		name: "example-publishing",
@@ -147,7 +183,7 @@ const TOPICS: &[Topic] = &[
 	Topic {
 		name: "example-release-pr",
 		file: "examples/release-pr.md",
-		description: "example: release pull request workflow",
+		description: "example: release pull request and hosted GitHub App workflow",
 		content: include_str!("../skill/examples/release-pr.md"),
 	},
 ];
@@ -238,7 +274,6 @@ fn listing() -> String {
 		String::from("The monochange agent skill is bundled in this binary. Read a topic:\n");
 
 	for topic in topics() {
-		// Writing to a `String` cannot fail.
 		let _ = writeln!(
 			output,
 			"  {:<topic_width$}{:<file_width$}{}",
@@ -391,7 +426,6 @@ fn missing_destination_message() -> String {
 
 	if suggestions.is_empty() {
 		for runtime in [".claude", ".codex", ".agents"] {
-			// Writing to a `String` cannot fail.
 			let _ = writeln!(
 				message,
 				"  monochange skill install --dir ~/{runtime}/skills/monochange"
@@ -399,7 +433,6 @@ fn missing_destination_message() -> String {
 		}
 	} else {
 		for suggestion in suggestions {
-			// Writing to a `String` cannot fail.
 			let _ = writeln!(
 				message,
 				"  monochange skill install --dir {}",

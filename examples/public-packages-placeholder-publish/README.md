@@ -12,9 +12,11 @@ This is a repo-shaped example for reserving public package names before the real
 ## Recommended validation flow
 
 ```bash
+monochange format --check
 monochange step validate
 monochange check
-monochange run release --dry-run --diff
+monochange next --format json
+monochange preview --diff
 ```
 
 ## Recommended publish preview

@@ -1,7 +1,7 @@
 ---
-sdk: minor
+sdk: feat
 ---
 
-#### unify mixed-workspace release planning
+# Add streaming event API across Rust and TypeScript
 
-Uses a group-targeted changeset so the mixed Cargo and npm packages share one outward release identity.
+Exposes a matching `subscribe_events` / `subscribeEvents` streaming contract across both the Rust core crate and the npm web package in one synchronized SDK release.

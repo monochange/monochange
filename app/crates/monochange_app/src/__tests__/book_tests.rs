@@ -369,3 +369,67 @@ fn real_book_search_finds_guides() {
 		"the chapter about the phrase comes first: {hits:?}"
 	);
 }
+
+#[test]
+fn render_markdown_supports_gfm_callouts_tasklists_and_language_aliases() {
+	let syntax = book_syntaxes().unwrap();
+	let markdown = "\
+> [!NOTE]
+> Heads up on `monochange.toml`.
+
+> [!TIP]
+> Run `monochange preview --diff`.
+
+> [!IMPORTANT]
+> Keep `.monochange/releases/` committed.
+
+> [!WARNING]
+> Check publish order before tagging.
+
+> [!CAUTION]
+> Never ignore `.monochange/` wholesale.
+
+- [x] Done step
+- [ ] Open step
+
+```ts
+const release = \"ready\";
+```
+
+```nu
+echo \"ok\"
+```
+
+```yml
+name: release
+```
+";
+	let rendered = render_markdown(markdown, "guide/test.md", &syntax).unwrap();
+	assert!(rendered.html.contains("class=\"book-callout is-note\""));
+	assert!(rendered.html.contains("class=\"book-callout is-tip\""));
+	assert!(
+		rendered
+			.html
+			.contains("class=\"book-callout is-important\"")
+	);
+	assert!(rendered.html.contains("class=\"book-callout is-warning\""));
+	assert!(rendered.html.contains("class=\"book-callout is-caution\""));
+	assert!(rendered.html.contains("class=\"book-task is-done\""));
+	assert!(rendered.html.contains("class=\"book-task\""));
+	assert!(
+		rendered
+			.html
+			.contains("<span class=\"code-block-language\">ts</span>")
+	);
+	assert!(
+		rendered
+			.html
+			.contains("<span class=\"code-block-language\">nu</span>")
+	);
+	assert!(
+		rendered
+			.html
+			.contains("<span class=\"code-block-language\">yml</span>")
+	);
+	assert!(rendered.html.contains("storage type js"));
+}

@@ -3,6 +3,31 @@
 	html_favicon_url = "https://raw.githubusercontent.com/monochange/monochange/main/assets/favicon.ico"
 )]
 
+//! <!-- {=monochangeChangelogCrateDocs|trim|linePrefix:"//! ":true} -->
+//! `monochange_changelog` renders changelogs, release notes, and named audience-stream outputs from structured release data.
+//!
+//! Reach for this crate when you need to turn resolved changesets, git provenance, and release targets into Markdown (`monochange` or `keep_a_changelog`), plain text, or JSON release-note artifacts.
+//!
+//! ## Why use it?
+//!
+//! - keep changelog template evaluation, section ordering, and threshold collapsing in one reusable crate
+//! - route changesets cleanly across audience streams (`default` and custom streams) and named `[changelog.outputs.*]` artifacts
+//! - update existing cumulative changelog files newest-first while preserving file headers and introductions
+//!
+//! ## Best for
+//!
+//! - rendering package and group changelogs during release planning and preparation
+//! - exporting standalone current-release notes in Markdown, JSON, or plain text
+//! - applying `[changelog.style]` and `[group.<id>.changelog].include` rules deterministically
+//!
+//! ## Public entry points
+//!
+//! - `build_changelog_updates(...)` computes all planned changelog and named-output updates for a release
+//! - `insert_changelog_section(current, version, section, initial_header)` inserts a new release entry above earlier versions
+//! - `changelog_contains_version(current, version)` checks whether a changelog already records a version
+//! - `render_jinja_template(...)` and `render_message_template(...)` evaluate minijinja entry and fallback templates
+//! <!-- {/monochangeChangelogCrateDocs} -->
+
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 use std::fs;

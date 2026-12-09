@@ -10,7 +10,7 @@ license = { workspace = true }
 readme = "readme.md"
 repository = { workspace = true }
 rust-version = { workspace = true }
-description = "Manage versions and releases for your multiplatform, multilanguage monorepo"
+description = "Shared domain types, configuration models, and release contracts for monochange"
 
 [features]
 http = ["reqwest"]

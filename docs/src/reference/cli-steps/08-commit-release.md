@@ -195,7 +195,7 @@ A raw shell commit can create a commit, but it cannot automatically preserve the
 ## Common mistakes
 
 - treating `CommitRelease` as a replacement for `PrepareRelease`
-- assuming the cached `.monochange/release-manifest.json` artifact must be committed for `CommitRelease` to succeed
+- assuming the cached `.monochange/local/release-manifest.json` artifact must be committed for `CommitRelease` to succeed
 - assuming it publishes releases or opens a release request by itself
 - forgetting that `--dry-run` previews the commit rather than creating it
 - reaching for a custom `git commit` command and then losing durable release metadata

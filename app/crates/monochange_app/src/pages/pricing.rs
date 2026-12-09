@@ -40,7 +40,17 @@ impl LazyRoute for PricingRoute {
 					<img src="/branding/mark.svg" width="256" height="256" alt="" class="free-mark" />
 				</div>
 			</section>
-			<section class="site-width free-details"><h2>"Open source, too."</h2><p>"Read the code, report an issue, or contribute an improvement. The CLI and application live in the same repository."</p><a href=SOURCE_URL class="text-link">"Visit monochange on GitHub" <ArrowIcon /></a></section>
+			<section class="site-width free-details">
+				<h2>"Everything is included."</h2>
+				<p>"Read the code, report an issue, or contribute an improvement. The CLI, MCP server, agent skill, and web application live in the same open-source repository."</p>
+				<ul class="free-included">
+					<li><strong>"Every package ecosystem"</strong><span>"Cargo, npm, Deno, Dart, Python, Go, Composer, Swift, Maven, and GitHub Actions."</span></li>
+					<li><strong>"Agent-ready CLI & MCP"</strong><span>"Built-in MCP server and offline skill modules so coding agents work accurately."</span></li>
+					<li><strong>"Release automation"</strong><span>"Release PRs, frozen release cuts, multi-stream changelogs, and trusted publishing."</span></li>
+					<li><strong>"Workspace & feedback"</strong><span>"GitHub org workspaces, release previews, and a contributor feedback portal."</span></li>
+				</ul>
+				<a href=SOURCE_URL class="text-link">"Visit monochange on GitHub" <ArrowIcon /></a>
+			</section>
 		}
 		.into_any()
 	}

@@ -4,13 +4,13 @@ version = { workspace = true }
 categories = { workspace = true }
 documentation = "https://docs.rs/monochange_cargo"
 edition = { workspace = true }
-include = ["src/**/*.rs", "Cargo.toml", "src/crate_docs.md", "readme.md"]
+include = ["src/**/*.rs", "Cargo.toml", "readme.md"]
 keywords = ["cli", "changelog", "releases", "versioning", "monorepo"]
 license = { workspace = true }
 readme = "readme.md"
 repository = { workspace = true }
 rust-version = { workspace = true }
-description = "Manage versions and releases for your multiplatform, multilanguage monorepo"
+description = "Cargo ecosystem adapter and Rust semver evidence integration for monochange"
 
 [dependencies]
 monochange_core = { workspace = true }

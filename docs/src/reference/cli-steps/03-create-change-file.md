@@ -96,10 +96,6 @@ name = "type"
 type = "string"
 
 [[cli.change.inputs]]
-name = "caused_by"
-type = "string_list"
-
-[[cli.change.inputs]]
 name = "reason"
 type = "string"
 
@@ -109,7 +105,7 @@ type = "string"
 
 [[cli.change.inputs]]
 name = "output"
-type = "string"
+type = "path"
 
 [[cli.change.steps]]
 type = "CreateChangeFile"
@@ -119,7 +115,6 @@ inputs = [
 	"bump",
 	"version",
 	"type",
-	"caused_by",
 	"reason",
 	"details",
 	"output",

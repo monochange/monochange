@@ -89,7 +89,6 @@ Typical pattern:
 
 ```bash
 monochange step validate
-monochange step validate
 ```
 
 `validate` is a built-in step command, so do not define `[cli.validate]` in `monochange.toml`. Use `monochange step validate` for the normal workspace preflight, or compose the step under a non-reserved workflow name:

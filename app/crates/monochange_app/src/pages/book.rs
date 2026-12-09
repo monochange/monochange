@@ -1,6 +1,7 @@
 //! The book inside the public website, with shared navigation and theme.
 
 use leptos::prelude::*;
+use leptos_meta::Meta;
 use leptos_meta::Title;
 use leptos_router::LazyRoute;
 use leptos_router::hooks::use_params_map;
@@ -12,6 +13,24 @@ use crate::server_fns::book::BookPage;
 use crate::server_fns::book::BookSearchHit;
 use crate::server_fns::book::ChapterLink;
 use crate::server_fns::book::get_book_page;
+
+const QUICK_JUMPS: &[(&str, &str, &str)] = &[
+	("Start here", "Guide", "/book/guide/00-start-here"),
+	("Workspace setup", "Guide", "/book/guide/02-setup"),
+	("Configuration", "Guide", "/book/guide/04-configuration"),
+	("Ecosystems", "Guide", "/book/guide/ecosystems"),
+	(
+		"AI assistant & MCP",
+		"Guide",
+		"/book/guide/09-assistant-setup",
+	),
+	("CI gatekeeper", "Guide", "/book/guide/17-ci-gatekeeper"),
+	(
+		"Frozen release cuts",
+		"Guide",
+		"/book/guide/16-frozen-release-cuts",
+	),
+];
 
 /// Book page data, split into its own WASM chunk.
 pub struct BookRoute {
@@ -129,6 +148,49 @@ pub(crate) fn group_navigation(navigation: Vec<ChapterLink>) -> Vec<(String, Vec
 	groups
 }
 
+/// A top-level sidebar chapter and any nested child chapters underneath it.
+#[derive(Clone, Debug)]
+pub(crate) struct NavBranch {
+	pub(crate) item: ChapterLink,
+	pub(crate) children: Vec<ChapterLink>,
+}
+
+/// Nest depth-1 chapters under their preceding depth-0 chapter.
+pub(crate) fn nest_navigation(links: Vec<ChapterLink>) -> Vec<NavBranch> {
+	let mut branches: Vec<NavBranch> = Vec::new();
+	for link in links {
+		if link.depth > 0
+			&& let Some(parent) = branches.last_mut()
+		{
+			parent.children.push(link);
+		} else {
+			branches.push(NavBranch {
+				item: link,
+				children: Vec::new(),
+			});
+		}
+	}
+	branches
+}
+
+/// Group hits from the same chapter together while preserving the rank order of
+/// each chapter's first appearance.
+pub(crate) fn group_search_hits(hits: Vec<BookSearchHit>) -> Vec<BookSearchHit> {
+	let mut chapters: Vec<String> = Vec::new();
+	let mut buckets: Vec<Vec<BookSearchHit>> = Vec::new();
+	for hit in hits {
+		if let Some(index) = chapters.iter().position(|chapter| *chapter == hit.chapter) {
+			if let Some(bucket) = buckets.get_mut(index) {
+				bucket.push(hit);
+			}
+		} else {
+			chapters.push(hit.chapter.clone());
+			buckets.push(vec![hit]);
+		}
+	}
+	buckets.into_iter().flatten().collect()
+}
+
 /// The second- and third-level headings shown in "On this page".
 pub(crate) fn outline(headings: &[BookHeading]) -> Vec<BookHeading> {
 	headings
@@ -168,6 +230,7 @@ fn book_chapter_view(page: BookPage) -> impl IntoView {
 	} = page;
 	let current = chapter.href.clone();
 	let toc = outline(&chapter.headings);
+	let mobile_toc = toc.clone();
 	let toc_ids = toc
 		.iter()
 		.map(|heading| heading.id.clone())
@@ -184,6 +247,10 @@ fn book_chapter_view(page: BookPage) -> impl IntoView {
 	let section = chapter.section.clone();
 	let crumb_section = chapter.section.clone();
 	let crumb_title = chapter.title.clone();
+	let meta_description = format!(
+		"{} — {} in the monochange book.",
+		chapter.title, chapter.section
+	);
 
 	// patch-coverage:ignore-start -- scroll position, focus, and clipboard only exist in the browser after hydration.
 	#[cfg(target_arch = "wasm32")]
@@ -196,6 +263,7 @@ fn book_chapter_view(page: BookPage) -> impl IntoView {
 
 	view! {
 		<Title text=format!("{} | monochange book", chapter.title) />
+		<Meta name="description" content=meta_description />
 		<div class="book-layout">
 			<div class="book-mobilebar">
 				<button
@@ -242,23 +310,71 @@ fn book_chapter_view(page: BookPage) -> impl IntoView {
 				<nav class="book-nav" aria-label="Book chapters">
 					{groups.into_iter().map(|(section, links)| {
 						let heading = (section != "Overview").then(|| view! { <p class="book-nav-heading">{section}</p> });
+						let branches = nest_navigation(links);
 						view! {
 							<div class="book-nav-group">
 								{heading}
 								<ul>
-									{links.into_iter().map(|link| {
-										let active = current == link.href;
-										view! {
-											<li>
-												<a
-													href=link.href
-													class="book-nav-link"
-													data-depth=link.depth.to_string()
-													aria-current=active.then_some("page")
-												>
-													{link.title}
-												</a>
-											</li>
+									{branches.into_iter().map(|branch| {
+										let active = current == branch.item.href;
+										if branch.children.is_empty() {
+											view! {
+												<li>
+													<a
+														href=branch.item.href
+														class="book-nav-link"
+														data-depth=branch.item.depth.to_string()
+														aria-current=active.then_some("page")
+														on:click=move |_| set_menu_open.set(false)
+													>
+														{branch.item.title}
+													</a>
+												</li>
+											}.into_any()
+										} else {
+											let child_active = branch
+												.children
+												.iter()
+												.any(|child| current == child.href);
+											let open_branch = active || child_active;
+											view! {
+												<li>
+													<details class="book-nav-branch" open=open_branch>
+														<summary class="book-nav-branch-head">
+															<a
+																href=branch.item.href
+																class="book-nav-link"
+																data-depth=branch.item.depth.to_string()
+																aria-current=active.then_some("page")
+																on:click=move |_| set_menu_open.set(false)
+															>
+																{branch.item.title}
+															</a>
+															<span class="book-nav-caret" aria-hidden="true">
+																<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="m9 6 6 6-6 6" /></svg>
+															</span>
+														</summary>
+														<ul class="book-nav-children">
+															{branch.children.into_iter().map(|child| {
+																let child_is_active = current == child.href;
+																view! {
+																	<li>
+																		<a
+																			href=child.href
+																			class="book-nav-link"
+																			data-depth=child.depth.to_string()
+																			aria-current=child_is_active.then_some("page")
+																			on:click=move |_| set_menu_open.set(false)
+																		>
+																			{child.title}
+																		</a>
+																	</li>
+																}
+															}).collect_view()}
+														</ul>
+													</details>
+												</li>
+											}.into_any()
 										}
 									}).collect_view()}
 								</ul>
@@ -277,6 +393,25 @@ fn book_chapter_view(page: BookPage) -> impl IntoView {
 					<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg>
 					<span>{section}</span>
 				</nav>
+				{(!mobile_toc.is_empty()).then(|| view! {
+					<details class="book-mobile-toc">
+						<summary>
+							<span>"On this page"</span>
+							<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg>
+						</summary>
+						<ul>
+							{mobile_toc.into_iter().map(|heading| {
+								view! {
+									<li>
+										<a href=format!("#{}", heading.id) data-level=heading.level.to_string()>
+											{heading.text}
+										</a>
+									</li>
+								}
+							}).collect_view()}
+						</ul>
+					</details>
+				})}
 				<div class="book-prose" inner_html=chapter.html on:click=copy_code />
 				<footer class="book-article-footer">
 					<a class="book-edit" href=format!("https://github.com/monochange/monochange/blob/main/docs/src/{}", chapter.source)>
@@ -418,18 +553,31 @@ fn BookSearch(open: RwSignal<bool>) -> impl IntoView {
 
 	let hits = move || {
 		match state.get() {
-			SearchState::Done(hits) => hits,
+			SearchState::Done(hits) => group_search_hits(hits),
 			_ => Vec::new(),
 		}
 	};
 	let select = move |index: usize| {
 		let href = match state.get_untracked() {
-			SearchState::Done(hits) => hits.get(index).map(|hit| hit.href.clone()),
+			SearchState::Done(hits) => {
+				group_search_hits(hits)
+					.get(index)
+					.map(|hit| hit.href.clone())
+			}
 			_ => None,
 		};
 		if let Some(href) = href {
 			open.set(false);
 			navigate(&href, leptos_router::NavigateOptions::default());
+		}
+	};
+	let clear_query = move |_| {
+		query.set(String::new());
+		state.set(SearchState::Idle);
+		#[cfg(target_arch = "wasm32")]
+		if let Some(field) = input.get_untracked() {
+			field.set_value("");
+			let _ = field.focus();
 		}
 	};
 	let on_keydown = move |event: leptos::ev::KeyboardEvent| {
@@ -478,6 +626,15 @@ fn BookSearch(open: RwSignal<bool>) -> impl IntoView {
 						on:input=move |event| query.set(event_target_value(&event))
 						on:keydown=on_keydown
 					/>
+					<button
+						type="button"
+						class="book-search-clear"
+						aria-label="Clear search"
+						hidden=move || query.with(String::is_empty)
+						on:click=clear_query
+					>
+						"×"
+					</button>
 					<button type="button" class="book-search-close" on:click=move |_| open.set(false)>
 						<kbd>"Esc"</kbd>
 						<span class="sr-only">"Close search"</span>
@@ -488,7 +645,22 @@ fn BookSearch(open: RwSignal<bool>) -> impl IntoView {
 						let text = query.get();
 						match state.get() {
 							SearchState::Idle => view! {
-								<p class="book-search-empty">"Search every chapter: commands, configuration keys, and guides."</p>
+								<div class="book-search-idle">
+									<p class="book-search-empty">"Search every chapter: commands, configuration keys, and guides."</p>
+									<p class="book-search-quick-title">"Popular chapters"</p>
+									<ul class="book-search-quick">
+										{QUICK_JUMPS.iter().map(|&(title, section, href)| {
+											view! {
+												<li>
+													<a href=href class="book-search-hit" on:click=move |_| open.set(false)>
+														<span class="book-search-hit-title">{title}</span>
+														<span class="book-search-hit-snippet">{section}</span>
+													</a>
+												</li>
+											}
+										}).collect_view()}
+									</ul>
+								</div>
 							}.into_any(),
 							SearchState::Loading if hits().is_empty() => view! {
 								<p class="book-search-empty" role="status">"Searching…"</p>
@@ -619,6 +791,23 @@ mod browser {
 			return;
 		}
 
+		// Keep the active outline item visible inside long "On this page" rails.
+		Effect::new(move || {
+			let id = active_heading.get();
+			if id.is_empty() {
+				return;
+			}
+			if let Some(link) = document()
+				.query_selector(".book-toc a.is-active")
+				.ok()
+				.flatten()
+			{
+				let options = web_sys::ScrollIntoViewOptions::new();
+				options.set_block(web_sys::ScrollLogicalPosition::Nearest);
+				link.scroll_into_view_with_scroll_into_view_options(&options);
+			}
+		});
+
 		let update = move || {
 			let document = document();
 			let mut current = toc_ids.first().cloned().unwrap_or_default();
@@ -696,8 +885,9 @@ mod browser {
 			let _ = root.class_list().toggle_with_force("is-mac", mac);
 		}
 
-		// Focus the field on open, and lock page scrolling behind the dialog.
-		Effect::new(move || {
+		// Focus the field on open, restore previous focus on close, and lock page scroll.
+		let previous_focus = StoredValue::new_local(None::<web_sys::HtmlElement>);
+		Effect::new(move |was_open: Option<bool>| {
 			let is_open = open.get();
 			if let Some(body) = document().body() {
 				let _ = body
@@ -705,13 +895,25 @@ mod browser {
 					.toggle_with_force("book-search-open", is_open);
 			}
 			if is_open {
+				if was_open != Some(true) {
+					let active_el = document()
+						.active_element()
+						.and_then(|el| el.dyn_into::<web_sys::HtmlElement>().ok());
+					previous_focus.set_value(active_el);
+				}
 				let _ = request_animation_frame(move || {
 					if let Some(field) = input.get_untracked() {
 						let _ = field.focus();
 						field.select();
 					}
 				});
+			} else if was_open == Some(true)
+				&& let Some(target) = previous_focus.get_value()
+			{
+				previous_focus.set_value(None);
+				let _ = target.focus();
 			}
+			is_open
 		});
 		on_cleanup(|| {
 			if let Some(body) = document().body() {

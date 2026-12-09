@@ -1,7 +1,7 @@
 ---
-app: patch
+app: fix
 ---
 
-#### update internal admin example
+# Preserve pagination cursor across admin table refreshes
 
-Adds a sample internal-only change note so this example can still preview normal release planning and changelog output.
+Keeps the active page cursor in `@internal/app` when background data refreshes complete instead of jumping operators back to page one.

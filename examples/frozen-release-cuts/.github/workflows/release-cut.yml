@@ -1,0 +1,55 @@
+name: release-cut
+
+on:
+  push:
+    branches: [main, "release/*"]
+  issue_comment:
+    types: [created]
+  workflow_dispatch:
+    inputs:
+      refresh:
+        type: boolean
+        default: false
+
+jobs:
+  cut-pr:
+    if: >-
+      (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'issue_comment' && github.event.issue.pull_request && contains(github.event.comment.body, '/refresh'))
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: monochange/actions@v0.9
+        with:
+          name: release-pr
+          refresh: ${{ github.event_name == 'issue_comment' || inputs.refresh || false }}
+          minimum-reviewer-permission: write
+
+  post-merge:
+    if: >-
+      github.event_name == 'push' &&
+      startsWith(github.ref, 'refs/heads/release/') &&
+      !github.event.created &&
+      !github.event.deleted
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: monochange/actions@v0.9
+        with:
+          name: post-merge-release
+          ref: HEAD
+          sync-release: true
+          open-next-cut: true

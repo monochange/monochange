@@ -8,7 +8,7 @@ web
 
 ## Product Purpose
 
-monochange plans monorepo releases from changesets across Cargo, npm, Dart, Python, Go, and Deno. The website introduces the toolkit, links to the monochange book, and provides GitHub sign-in and repository management.
+monochange plans monorepo releases from changesets across Cargo, npm, Deno, Dart, Python, Go, Composer, Swift, Maven, and GitHub Actions. The website introduces the toolkit, serves the monochange book, and provides GitHub sign-in and repository management.
 
 ## Users
 

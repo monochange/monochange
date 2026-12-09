@@ -4697,9 +4697,11 @@ fn skill_command_installs_a_tree_and_refuses_to_clobber_without_force() {
 	};
 	let summary = run_cli(tempdir.path(), install_args())
 		.unwrap_or_else(|error| panic!("install skill: {error}"));
-	assert!(summary.contains("Installed 18 files"));
+	assert!(summary.contains("Installed 24 files"));
 	assert!(destination.join("SKILL.md").is_file());
 	assert!(destination.join("skills/configuration.md").is_file());
+	assert!(destination.join("skills/mcp.md").is_file());
+	assert!(destination.join("skills/ci-gatekeeper.md").is_file());
 	assert!(destination.join("examples/quickstart.md").is_file());
 
 	let error = run_cli(tempdir.path(), install_args())
@@ -4712,7 +4714,7 @@ fn skill_command_installs_a_tree_and_refuses_to_clobber_without_force() {
 	forced_args.push(OsString::from("--force"));
 	let forced = run_cli(tempdir.path(), forced_args)
 		.unwrap_or_else(|error| panic!("forced install: {error}"));
-	assert!(forced.contains("Installed 18 files"));
+	assert!(forced.contains("Installed 24 files"));
 }
 
 #[test]
@@ -4831,28 +4833,40 @@ fn subagents_command_supports_all_targets_in_default_text_output() {
 #[test]
 fn cli_command_after_help_covers_supported_commands_and_custom_commands() {
 	let cases = [
+		("create", "Prefer configured package ids"),
+		("create-change-file", "Prefer configured package ids"),
 		("change", "Prefer configured package ids"),
+		("preview", "Direct package changes propagate to dependents"),
+		("prepare", "Direct package changes propagate to dependents"),
+		(
+			"prepare-release",
+			"Direct package changes propagate to dependents",
+		),
 		("release", "Direct package changes propagate to dependents"),
+		(
+			"publish-release",
+			"monochange step publish-release --dry-run --format json",
+		),
 		("commit-release", "Embeds a durable release record block"),
+		("open-release-request", "MONOCHANGE_RELEASE_BACKEND=hosted"),
 		("affected", "Group-owned changesets cover all members"),
+		(
+			"affected-packages",
+			"Group-owned changesets cover all members",
+		),
+		("diagnose", "linked review request"),
+		("diagnose-changesets", "linked review request"),
 		("diagnostics", "linked review request"),
-		("repair-release", "Defaults to descendant-only retargets"),
+		("retarget-release", "Defaults to descendant-only retargets"),
 		(
-			"step publish-release",
-			"monochange step publish-release --prepared-release prepared-release.json",
-		),
-		(
-			"step prepare-release",
-			"monochange step prepare-release --output prepared-release.json",
-		),
-		(
-			"step affected-packages",
-			"Computes packages affected by a change or release plan",
-		),
-		(
-			"step tag-release",
+			"tag-release",
 			"Treats reruns on the same commit as already up to date",
 		),
+		("sync-release", "strategy = \"cut\""),
+		("open-sync-request", "strategy = \"cut\""),
+		("publish-readiness", "monochange publish readiness"),
+		("publish-packages", "monochange publish packages"),
+		("versions", "monochange versions sync --dry-run"),
 	];
 
 	for (name, expected) in cases {
@@ -4864,7 +4878,10 @@ fn cli_command_after_help_covers_supported_commands_and_custom_commands() {
 			dry_run: false,
 		})
 		.unwrap_or_else(|| panic!("expected after_help for {name}"));
-		assert!(after_help.contains(expected));
+		assert!(
+			after_help.contains(expected),
+			"expected after_help for `{name}` to contain `{expected}`, got:\n{after_help}"
+		);
 	}
 
 	assert!(

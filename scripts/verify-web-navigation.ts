@@ -1499,11 +1499,11 @@ async function runBrowserJourney(options: {
 	out("lazy public route replay:");
 	await navigateToDocument(cdp, trace, `${baseUrl}/book`);
 	await cdp.send("Runtime.evaluate", {
-		expression: 'document.querySelector(".book-chapters-toggle").click()',
+		expression: 'document.querySelector(".book-menu-button").click()',
 	});
 	await waitForHydration(cdp);
 	const chapters = await cdp.send("Runtime.evaluate", {
-		expression: 'document.querySelector(".book-chapters-toggle").getAttribute("aria-expanded")',
+		expression: 'document.querySelector(".book-menu-button").getAttribute("aria-expanded")',
 		returnByValue: true,
 	});
 	log.check(

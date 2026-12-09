@@ -1,58 +1,44 @@
 # @monochange/skill
 
-Agent guidance for using monochange as a CLI-driven release-planning harness.
+Agent skill bundle for operating `monochange` across polyglot monorepos — covering release planning, manifest linting, semantic change classification, conditional CI gating, trusted publishing, MCP integration, and product feedback components.
 
-The package is intentionally task-oriented: start with the short [SKILL.md](./SKILL.md) at runtime, then open the focused files under [skills/](./skills/readme.md) only when a task needs more context. The [examples](./examples/readme.md) are small enough to copy into a new repository and then tailor to its package graph.
+The same skill is embedded directly inside the `monochange` CLI binary (`monochange skill`, `monochange skill read <topic>`, and `monochange skill install --dir <path>`), so agents can read every topic offline with zero external dependencies.
 
-monochange discovers packages in a monorepo, reads release intent from `.changeset/*.md`, computes package and group versions, updates versioned files, creates release records, and can drive provider/package publishing workflows configured in `monochange.toml`.
+## Skill layout
 
-## Start here
+<!-- {=assistantSkillBundleContents} -->
 
-- [SKILL.md](./SKILL.md): short runtime instructions for agents.
-- [skills/readme.md](./skills/readme.md): index of focused modules and when to open each one.
-- [skills/commands.md](./skills/commands.md): verified built-in commands, step commands, and step types.
-- [skills/configuration.md](./skills/configuration.md): authoring `monochange.toml` with copyable examples.
-- [skills/changesets.md](./skills/changesets.md): creating and maintaining `.changeset/*.md` files.
-- [skills/change-classification.md](./skills/change-classification.md): deciding major, minor, patch, or none from release-aware evidence.
-- [skills/reference.md](./skills/reference.md): complete reference for day-to-day operation.
-- [skills/linting.md](./skills/linting.md): `monochange check`, lint presets, rule severity, and manifest policy.
-- [skills/multi-package-publishing.md](./skills/multi-package-publishing.md): readiness, bootstrap, and package publishing flows.
-- [skills/trusted-publishing.md](./skills/trusted-publishing.md): OIDC/trusted-publishing notes for package registries.
-- [examples/readme.md](./examples/readme.md): scenario examples.
+The bundled skill (`monochange skill`, `monochange skill read <topic>`, or `monochange skill install --dir <path>`) is organized in layers so assistants load only what they need:
 
-<!-- {=manifestRepositoryLintReadmeSummary} -->
+- `SKILL.md`: concise entrypoint and topic router for agents
+- `skills/reference.md`: end-to-end operational reference with examples
+- `skills/readme.md`: index of focused topic guides
+- `skills/adoption.md`: repository setup-depth questions and configuration patterns
+- `skills/artifact-types.md`: matching changelog writing style to libraries, CLIs, apps, and services
+- `skills/change-classification.md`: release-aware API and CLI surface classification and severity decisions
+- `skills/changesets.md`: changeset authoring, multi-stream routing, and lifecycle rules
+- `skills/changeset-guide.md`: practical authoring craft for high-signal release notes
+- `skills/ci-gatekeeper.md`: conditional CI gating (`monochange ci`), rigor/default matrices, and verification loops
+- `skills/commands.md`: complete built-in CLI command and step catalog
+- `skills/configuration.md`: `monochange.toml` and `.monochange/overrides.toml` configuration reference
+- `skills/ecosystems.md`: Cargo, npm/pnpm/Yarn/Bun, Dart/Flutter, Python, Go, Swift, CocoaPods, Gradle, and GitHub Actions behavior
+- `skills/feedback.md`: product feedback SDKs (Web, React Native, Flutter), hosted iframe, and `@monochange/feedback-worker`
+- `skills/linting.md`: `[lints]` presets, `monochange check`, autofixes, and scoped overrides
+- `skills/mcp.md`: stdio MCP server (`monochange mcp`), all 12 tools, safety boundaries, and best practices
+- `skills/multi-package-publishing.md`: monorepo tag, workflow, rate-limit, and package-boundary publishing patterns
+- `skills/release-workflows.md`: rolling release PRs, frozen release cuts (`strategy = "cut"`), prereleases, GitHub App, and repairable releases
+- `skills/trusted-publishing.md`: OIDC trusted publishing setup for npm, crates.io, pub.dev, and PyPI
+- `examples/readme.md`: agent-grade scenario walkthroughs (quickstart, mixed workspace, release PR, publishing, MCP & CI)
 
-### Repository Lints
+<!-- {/assistantSkillBundleContents} -->
 
-monochange includes opt-in repository URL lint rules for Cargo, Dart, and npm-family manifests:
+## Command model
 
-```toml
-[lints.rules]
-"cargo/manifest-repository" = "error"
-"dart/manifest-repository" = "error"
-"npm/manifest-repository" = "error"
-```
+`monochange` organizes commands into four clear layers:
 
-These rules compare each manifest's `repository` field with the repository configured under `[source]` in `monochange.toml`. Root-level packages use the base repository URL, while packages in subdirectories use `{repo_url}/tree/{default_branch}/{relative_package_dir}`. Run `monochange check --fix` to insert or update repository fields; there is no per-rule `fix` option.
+1. **Binary commands** built directly into the CLI (`init`, `format`, `check`, `lint`, `versions`, `change classify`, `changeset validate`, `api diff`, `notes`, `ci`, `gh`, `snapshot`, `doctor`, `skill`, `subagents`, `mcp`).
+2. **Step commands** generated from every built-in `CliStepDefinition` (`monochange step <name>`, such as `monochange step validate`, `monochange step tag-release`, `monochange step open-sync-request`).
+3. **Top-level step aliases** (`create`, `discover`, `config`, `next`, `preview`, `prepare`, `affected`, `diagnose`, `publish packages|readiness|placeholder`) running the exact same step implementations.
+4. **Repository workflows** declared under `[cli.<name>]` in `monochange.toml` and invoked as `monochange run <name>`.
 
-Cargo also resolves `repository = { workspace = true }` by reading the root manifest's `[workspace.package].repository` (falling back to root `[package].repository`). If you intentionally want to allow workspace inheritance without validating the package-specific URL, configure:
-
-```toml
-[lints.rules]
-"cargo/manifest-repository" = { level = "error", allow_workspace_inheritance = true }
-```
-
-For full rule-by-rule behavior, see the manifest linting reference and `monochange lint explain <rule-id>`.
-
-<!-- {/manifestRepositoryLintReadmeSummary} -->
-
-## Important distinction
-
-The CLI has four command classes:
-
-1. **Binary commands** wired by the binary, such as `monochange init`, `monochange check`, and `monochange mcp`; typed operations such as validation and publish readiness are exposed as `monochange step *` commands.
-2. **Step commands** generated from built-in step variants, such as `monochange step discover` and `monochange step prepare-release`.
-3. **Short top-level step aliases**, such as `monochange discover`, `monochange preview`, and `monochange publish readiness`, which run the same step with the same inputs as their `monochange step *` equivalent.
-4. **User-defined workflow commands** created by `[cli.<name>]` in `monochange.toml`, such as `monochange run release` or `monochange run publish` in repositories that define them.
-
-Always inspect `monochange help` or `monochange.toml` before assuming a user-defined workflow command exists. A repository can expose friendly commands such as `monochange run release`, `monochange run change`, or `monochange run publish`, but those names are configuration, not CLI guarantees. The step commands remain the portable fallback, including for steps that have no short alias.
+Always check `monochange.toml` and `monochange help` before assuming a `[cli.<name>]` workflow exists. Built-in short commands and `monochange step <name>` work in every repository.

@@ -13,7 +13,7 @@
 
 <!-- {=crateReadmeBadgeRow:"monochange_gitlab"} -->
 
-[![Crates.io](https://img.shields.io/badge/crates.io-monochange**gitlab-orange?logo=rust)](https://crates.io/crates/monochange_gitlab) [![Docs.rs](https://img.shields.io/badge/docs.rs-monochange**gitlab-1f425f?logo=docs.rs)](https://docs.rs/monochange_gitlab/) [![CI](https://github.com/monochange/monochange/actions/workflows/ci.yml/badge.svg)](https://github.com/monochange/monochange/actions/workflows/ci.yml) [![Coverage](https://codecov.io/gh/monochange/monochange/branch/main/graph/badge.svg?flag=monochange_gitlab)](https://codecov.io/gh/monochange/monochange?flag=monochange_gitlab) [![License](https://img.shields.io/badge/license-Unlicense-blue.svg)](https://opensource.org/license/unlicense)
+[![Crates.io](https://img.shields.io/badge/crates.io-monochange__gitlab-orange?logo=rust)](https://crates.io/crates/monochange_gitlab) [![Docs.rs](https://img.shields.io/badge/docs.rs-monochange__gitlab-1f425f?logo=docs.rs)](https://docs.rs/monochange_gitlab/) [![CI](https://github.com/monochange/monochange/actions/workflows/ci.yml/badge.svg)](https://github.com/monochange/monochange/actions/workflows/ci.yml) [![Coverage](https://codecov.io/gh/monochange/monochange/branch/main/graph/badge.svg?flag=monochange_gitlab)](https://codecov.io/gh/monochange/monochange?flag=monochange_gitlab) [![License](https://img.shields.io/badge/license-Unlicense-blue.svg)](https://opensource.org/license/unlicense)
 
 <!-- {/crateReadmeBadgeRow} -->
 
@@ -39,8 +39,8 @@ Reach for this crate when you want to preview or publish GitLab releases and mer
 
 ## Public entry points
 
-- `build_release_requests(manifest, source)` builds release payloads from prepared release state
-- `build_change_request(manifest, source)` builds a merge-request payload for the release
+- `build_release_requests(source, manifest)` builds release payloads from prepared release state
+- `build_release_pull_request_request(source, manifest)` builds a merge-request payload for the release
 - `validate_source_configuration(source)` validates GitLab-specific source config
 - `source_capabilities()` returns provider feature flags
 

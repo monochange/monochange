@@ -1,33 +1,24 @@
 # monochange skill modules
 
-Use these focused guides when the top-level [SKILL.md](../SKILL.md) is not enough context.
+Open these focused guides whenever [SKILL.md](../SKILL.md) needs deeper coverage. From the CLI, read any module offline with `monochange skill read <topic>`.
 
 ## Task routing
 
-| If the user asks about...                                                                                              | Open this first                                                                         |
-| ---------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
-| Which `monochange` command to run, whether a command is built in, or how `[cli.*].steps` compose                       | [commands.md](./commands.md)                                                            |
-| Writing or reviewing `monochange.toml`, package/group ids, providers, ecosystems, versioned files, or custom workflows | [configuration.md](./configuration.md)                                                  |
-| Creating, editing, validating, or diagnosing `.changeset/*.md` release intent                                          | [changesets.md](./changesets.md)                                                        |
-| Deciding whether a change is major, minor, patch, or none across the pull-request and release baselines                | [change-classification.md](./change-classification.md)                                  |
-| Manifest policy, lint presets, `monochange check`, or rule explanations                                                | [linting.md](./linting.md)                                                              |
-| Publish readiness, bootstrap placeholders, publish plans, partial retries, or registry package publishing              | [multi-package-publishing.md](./multi-package-publishing.md)                            |
-| OIDC and trusted-publishing setup                                                                                      | [trusted-publishing.md](./trusted-publishing.md)                                        |
-| Migrating an existing monorepo/release workflow into monochange                                                        | [adoption.md](./adoption.md)                                                            |
-| Release note style and changeset wording quality                                                                       | [artifact-types.md](./artifact-types.md) and [changeset-guide.md](./changeset-guide.md) |
-| A broader end-to-end operating reference                                                                               | [reference.md](./reference.md)                                                          |
-| Copyable scenario examples                                                                                             | [../examples/readme.md](../examples/readme.md)                                          |
-
-## Module list
-
-- [commands.md](./commands.md): command inventory and `[cli.*]` step composition.
-- [configuration.md](./configuration.md): `monochange.toml` examples and configuration rules.
-- [changesets.md](./changesets.md): authoring release intent.
-- [change-classification.md](./change-classification.md): release-aware severity decisions and evidence review.
-- [reference.md](./reference.md): complete usage reference.
-- [linting.md](./linting.md): `monochange check` and manifest lint configuration.
-- [multi-package-publishing.md](./multi-package-publishing.md): package publishing workflows.
-- [trusted-publishing.md](./trusted-publishing.md): OIDC/trusted-publishing notes.
-- [adoption.md](./adoption.md): migration checklist for existing monorepos.
-- [artifact-types.md](./artifact-types.md) and [changeset-guide.md](./changeset-guide.md): writing high-quality release notes.
-- [../examples/readme.md](../examples/readme.md): copyable scenario examples.
+| If the task involves...                                                                                                | Topic                               | File                                                                                 |
+| ---------------------------------------------------------------------------------------------------------------------- | ----------------------------------- | ------------------------------------------------------------------------------------ |
+| Choosing a `monochange` command, built-in steps, `versions`, or composing `[cli.*]` workflows                          | `commands`                          | [commands.md](./commands.md)                                                         |
+| Authoring or editing `monochange.toml`, `.monochange/overrides.toml`, groups, streams, or `versioned_files`            | `configuration`                     | [configuration.md](./configuration.md)                                               |
+| Ecosystem behavior across Cargo, npm/pnpm/Yarn/Bun, Dart/Flutter, Python, Go, Swift, CocoaPods, Gradle, GitHub Actions | `ecosystems`                        | [ecosystems.md](./ecosystems.md)                                                     |
+| Creating, editing, validating, or diagnosing `.changeset/*.md` files and audience streams                              | `changesets`                        | [changesets.md](./changesets.md)                                                     |
+| Release-note style by artifact type and high-signal wording examples                                                   | `artifact-types`, `changeset-guide` | [artifact-types.md](./artifact-types.md), [changeset-guide.md](./changeset-guide.md) |
+| Deciding `major`, `minor`, `patch`, or `none` from API and CLI surface evidence                                        | `change-classification`             | [change-classification.md](./change-classification.md)                               |
+| Manifest and changeset lint presets, `monochange check`, `--fix`, and scoped rules                                     | `linting`                           | [linting.md](./linting.md)                                                           |
+| Rolling release PRs, frozen release cuts (`strategy = "cut"`), GitHub App, `monochange/actions`, or tag repair         | `release-workflows`                 | [release-workflows.md](./release-workflows.md)                                       |
+| Publish readiness, placeholder bootstrap, rate-limit batching, retries, and registry publishing                        | `multi-package-publishing`          | [multi-package-publishing.md](./multi-package-publishing.md)                         |
+| OIDC trusted publishing for npm, crates.io, pub.dev, and PyPI                                                          | `trusted-publishing`                | [trusted-publishing.md](./trusted-publishing.md)                                     |
+| Conditional CI gatekeeper (`monochange ci`), rigor/default matrix, feature-aware roots, verification                   | `ci-gatekeeper`                     | [ci-gatekeeper.md](./ci-gatekeeper.md)                                               |
+| Stdio MCP server (`monochange mcp`), all 12 tools, best practices, and `monochange subagents`                          | `mcp`                               | [mcp.md](./mcp.md)                                                                   |
+| Product feedback SDKs (Web, React Native, Flutter), hosted iframe, and `@monochange/feedback-worker`                   | `feedback`                          | [feedback.md](./feedback.md)                                                         |
+| Setting up `monochange` in a repository for the first time                                                             | `adoption`                          | [adoption.md](./adoption.md)                                                         |
+| Broad end-to-end operating guide                                                                                       | `reference`                         | [reference.md](./reference.md)                                                       |
+| Copyable, agent-grade scenario configurations                                                                          | `example-readme`                    | [../examples/readme.md](../examples/readme.md)                                       |

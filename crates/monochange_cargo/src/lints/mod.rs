@@ -597,9 +597,6 @@ impl LintRuleRunner for InternalDependencyWorkspaceRule {
 				continue;
 			}
 
-			// Fix by mutating a copy of the parsed manifest and serializing
-			// the whole document so the rewrite can never drop unrelated
-			// content (see `LintFix::document`).
 			let shared_fix = if config.bool_option("fix", true) {
 				let mut document = file.document.clone();
 				Self::rewrite_internal_dependencies(&mut document, section, &offending_deps);
@@ -816,9 +813,6 @@ impl LintRuleRunner for SortedDependenciesRule {
 				continue;
 			}
 
-			// Fix by mutating a copy of the parsed manifest and serializing
-			// the whole document so the rewrite can never drop unrelated
-			// content (see `LintFix::document`).
 			let shared_fix = if config.bool_option("fix", true) {
 				let mut document = file.document.clone();
 				Self::sort_section_dependencies(&mut document, section);
@@ -984,7 +978,6 @@ impl LintRuleRunner for ManifestRepositoryRule {
 
 		let expected = expected_repo_url(&file.repo_url, &file.default_branch, &relative_dir);
 
-		// Read the current repository value from the Cargo.toml
 		let package = file.document.get("package");
 		let Some(package_table) = package.and_then(|p| p.as_table()) else {
 			return Vec::new();
@@ -994,7 +987,6 @@ impl LintRuleRunner for ManifestRepositoryRule {
 
 		match repo_item {
 			None => {
-				// Repository field is missing
 				let location = LintLocation::new(ctx.manifest_path, 1, 1);
 				let mut doc = file.document.clone();
 				if let Some(pkg) = doc.get_mut("package").and_then(Item::as_table_mut) {

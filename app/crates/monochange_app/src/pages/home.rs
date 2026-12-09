@@ -395,7 +395,7 @@ impl leptos_router::LazyRoute for HomeRoute {
 #[component]
 fn HomeHero(workspace_href: Memo<String>) -> impl IntoView {
 	view! {
-		<section class="relative overflow-hidden bg-hero text-mist" aria-label="monochange">
+		<section class="relative overflow-hidden bg-hero hero-glow text-mist" aria-label="monochange">
 			<div class=format!(
 				"{SITE} grid min-h-[min(100svh,60rem)] grid-cols-1 content-center items-center gap-12 py-[clamp(3rem,7vh,5rem)] min-[1050px]:grid-cols-[minmax(0,1fr)_minmax(0,32rem)] min-[1050px]:gap-12 max-[760px]:gap-8"
 			)>
@@ -407,7 +407,7 @@ fn HomeHero(workspace_href: Memo<String>) -> impl IntoView {
 						"Change one package. See every release it touches."
 					</h1>
 					<p class="mt-6 max-w-[42ch] text-[1.2rem] text-hero-muted max-[760px]:mt-4 max-[760px]:text-[1.05rem]">
-						"monochange turns a changeset into a release plan across Cargo, npm, Dart, Python, Go, and Deno — dependents, versions, and changelogs — before anything ships."
+						"monochange turns a changeset into a release plan across Cargo, npm, Deno, Dart, Python, Go, and more — dependents, versions, and changelogs — before anything ships."
 					</p>
 					<div class="mt-8 flex flex-wrap items-center gap-3 max-[760px]:mt-6">
 						<a
@@ -515,6 +515,11 @@ fn PlanConsole() -> impl IntoView {
 									let status = row_status(package, selected.get(), bump.get());
 									let style = row_style(status);
 									let next = next_version_text(package, status);
+									let next_motion = if status == RowStatus::Unchanged {
+										"inline-block"
+									} else {
+										"inline-block animate-[version-roll_0.45s_cubic-bezier(0.16,1,0.3,1)] motion-reduce:animate-none"
+									};
 									view! {
 										<tr class=format!(
 											"border-b border-[color-mix(in_srgb,var(--mc-hero-fg)_10%,transparent)] last:border-0 {}",
@@ -556,7 +561,7 @@ fn PlanConsole() -> impl IntoView {
 												"whitespace-nowrap py-2 pr-3 font-mono text-[0.8rem] {}",
 												style.next,
 											)>
-												<span class="inline-block animate-[version-roll_0.45s_cubic-bezier(0.16,1,0.3,1)] motion-reduce:animate-none">
+												<span class=next_motion>
 													{next}
 												</span>
 											</td>
@@ -596,7 +601,7 @@ fn WorkflowSection() -> impl IntoView {
 		),
 		(
 			"Prepare the release",
-			"Write versions and changelogs, then publish from CI when you're ready.",
+			"Write versions and changelogs, then open release PRs and publish from CI.",
 			"monochange prepare",
 		),
 	];
@@ -629,7 +634,7 @@ fn WorkflowSection() -> impl IntoView {
 					})
 					.collect_view()}
 			</ol>
-			<a href=BOOK_URL class=format!("mt-10 {TEXT_LINK}")>
+			<a href=format!("{BOOK_URL}/guide/00-start-here") class=format!("mt-10 {TEXT_LINK}")>
 				"Follow your first release plan"
 				<ArrowIcon />
 			</a>
@@ -655,7 +660,7 @@ fn EcosystemSection() -> impl IntoView {
 				<h2 class=DISPLAY>"Your tools stay. The plan is shared."</h2>
 			</div>
 			<ul
-				class="mt-12 grid grid-cols-6 max-[1050px]:grid-cols-3 max-[760px]:grid-cols-2"
+				class="mt-12 grid grid-cols-6 gap-y-8 max-[1050px]:grid-cols-3 max-[760px]:grid-cols-2"
 				aria-label="Supported package ecosystems"
 			>
 				{ECOSYSTEMS
@@ -673,6 +678,13 @@ fn EcosystemSection() -> impl IntoView {
 					})
 					.collect_view()}
 			</ul>
+			<p class="mt-8 text-[0.95rem] text-mute">
+				"Also supports Composer, Swift, Maven, and GitHub Actions repositories. "
+				<a href=format!("{BOOK_URL}/guide/ecosystems") class=TEXT_LINK>
+					"Compare all ecosystems"
+					<ArrowIcon />
+				</a>
+			</p>
 		</section>
 	}
 }
@@ -709,6 +721,7 @@ fn WorkspaceSection(workspace_href: Memo<String>) -> impl IntoView {
 						class=format!("mt-8 {BTN} {BTN_LIGHT}")
 					>
 						"Open workspace"
+						<ArrowIcon />
 					</a>
 				</div>
 				<ul class="list-none">

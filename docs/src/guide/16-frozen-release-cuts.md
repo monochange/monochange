@@ -308,17 +308,17 @@ jobs:
 When your repositories are connected to the monochange GitHub App, `monochange.dev` monitors merge velocity across every rolling 24-hour window. If any repository merges **more than 1 pull request every 10 minutes on average for at least an hour** (7 or more merged PRs inside any 60-minute window) and is not yet using `strategy = "cut"`, your `/dashboard` surfaces a recommendation card with two options:
 
 1. **Open setup PR**: creates a ready-to-review pull request (`monochange/enable-release-cuts`) that patches `monochange.toml` and adds `.github/workflows/release-cut.yml` automatically.
-2. **Copy prompt for agent**: copies a repository-specific migration prompt you can paste directly into Claude Code, Cursor, Codex, or any coding agent.
+2. **Copy prompt for agent**: copies a repository-specific setup prompt you can paste directly into Claude Code, Cursor, Codex, or any coding agent.
 
 ## Copy-paste prompt for your coding agent
 
-If you want a coding agent to migrate an existing repository manually, paste this prompt:
+To have a coding agent configure frozen release cuts for your repository, paste this prompt:
 
 ```text
-Switch this repository from rolling release PRs to monochange's frozen release cut workflow (`strategy = "cut"`).
+Configure monochange's frozen release cut workflow (`strategy = "cut"`) for this repository.
 
 1. Update `monochange.toml` to enable `[source.releases]` (`branches = ["release/*"]`), `[source.pull_requests]` (`strategy = "cut"`), `[source.pull_requests.cut]` (`branch_template = "release/{{ cut_id }}"`, `trigger = "sticky"`, `source_commit = "latest_green"`, `refresh_command = "/refresh"`, `status_banner = true`, `retention = "delete"`), and `[source.pull_requests.sync]` (`mode = "semantic_pr"`, or `"merge_pr"` if this repo uses merge commits and wants tags in `git log main`).
 2. Add or update `.github/workflows/release-cut.yml` using `monochange/actions` (`name: release-pr` for pushes to `main` + `/refresh` comments, and `name: post-merge-release` with `sync-release: true` and `open-next-cut: true` for pushes to `release/*`).
 3. Preserve all existing package/group definitions, lockfile commands, and publish steps.
-4. Verify with `monochange step validate` and `monochange run release --dry-run`.
+4. Verify with `monochange step validate` and `monochange preview --diff`.
 ```

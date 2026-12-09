@@ -1,40 +1,33 @@
 # Publishing workflow
 
-Readiness and bootstrap are built-in commands:
+Readiness and placeholder bootstrap are built-in commands — store intermediate artifacts under `.monochange/local/` so they stay gitignored:
 
 ```bash
-monochange publish readiness --from HEAD --output readiness.json
+monochange publish readiness --from HEAD --output .monochange/local/readiness.json
 monochange publish placeholder
+monochange step plan-publish-rate-limits --readiness .monochange/local/readiness.json --format json
+monochange publish packages --output .monochange/local/publish-result.json
 ```
 
-Prefer these commands over `monochange step publish-readiness` and `monochange step placeholder-publish`; both spellings run the same step.
+Prefer `monochange publish readiness`, `monochange publish placeholder`, and `monochange publish packages` over their `monochange step *` spellings; both run the exact same steps.
 
-A repository workflow wraps publish planning and publishing. Every input a step binds must also be declared on the command, so the example below declares `format`, `package`, and `readiness` before passing them:
+A repository workflow can wrap publish planning and publishing under `[cli.*]`. Every input a step binds must be declared on the command:
 
 ```toml
-[cli.publish-plan]
-help_text = "Plan package publishing"
+[cli.publish-check]
+help_text = "Dry-run package publishing in CI without registry mutations"
+dry_run = true
 
-[[cli.publish-plan.inputs]]
+[[cli.publish-check.inputs]]
 name = "format"
 type = "choice"
 choices = ["text", "json"]
 default = "text"
 
-[[cli.publish-plan.inputs]]
-name = "package"
-type = "string_list"
-help_text = "Limit the plan to these package ids"
-
-[[cli.publish-plan.inputs]]
-name = "readiness"
-type = "path"
-help_text = "Readiness artifact from a publish-readiness run"
-
-[[cli.publish-plan.steps]]
-name = "plan publish rate limits"
-type = "PlanPublishRateLimits"
-inputs = ["format", "package", "readiness"]
+[[cli.publish-check.steps]]
+name = "dry-run publish"
+type = "PublishPackages"
+inputs = ["format"]
 
 [cli.publish]
 help_text = "Publish package artifacts"
@@ -66,4 +59,4 @@ type = "PublishPackages"
 inputs = ["format", "package", "resume", "output"]
 ```
 
-`PlanPublishRateLimits` and `PublishPackages` accept the same `package`, `group`, and `ecosystem` selectors, so add those inputs to the command when a workflow needs to narrow or widen the publish set. Keep the JSON artifacts from every run: `--resume` reads the previous result to skip versions that already published, which is how a partial failure recovers without republishing.
+`PlanPublishRateLimits` and `PublishPackages` accept the same `package`, `group`, and `ecosystem` selectors. Keep the JSON result artifact from every run: `--resume` reads the previous result to skip versions that already published, recovering cleanly from partial failures without republishing.

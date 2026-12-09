@@ -5,7 +5,45 @@
 #![allow(unstable_features)]
 #![cfg_attr(test, allow(unused_imports, unused_qualifications))]
 #![feature(coverage_attribute)]
-#![doc = include_str!("crate_docs.md")]
+//! <!-- {=monochangeCrateDocs|trim|linePrefix:"//! ":true} -->
+//! `monochange` is the top-level CLI and orchestration library for the workspace.
+//!
+//! Reach for this crate when you want one API and CLI surface that discovers packages across Cargo, npm/pnpm/Yarn/Bun, Dart/Flutter, Python, Go, Swift, `CocoaPods`, Gradle, and GitHub Actions, plans synchronized releases, checks manifests, evaluates conditional CI gates, and exposes MCP tools and an offline agent skill from one `monochange.toml` config.
+//!
+//! ## Why use it?
+//!
+//! - coordinate one release-planning, linting, and publishing model across multiple ecosystems
+//! - expose discovery, change classification, changeset authoring, release preparation, and CI gating as both commands and library calls
+//! - connect configuration loading, package discovery, graph propagation, semantic analysis, and hosting providers in one place
+//!
+//! ## Best for
+//!
+//! - running the `monochange` CLI locally and in CI release workflows
+//! - embedding the end-to-end planner instead of wiring lower-level crates together yourself
+//! - shipping an offline-accessible agent skill (`monochange skill`) and stdio MCP server (`monochange mcp`) alongside the CLI
+//!
+//! ## Key commands
+//!
+//! ```bash
+//! monochange init
+//! monochange step validate
+//! monochange discover --format json
+//! monochange create --package monochange --bump patch --reason "describe the change"
+//! monochange preview --diff
+//! monochange skill
+//! monochange mcp
+//! ```
+//!
+//! ## Responsibilities
+//!
+//! - aggregate all supported ecosystem and source-provider adapters
+//! - load `monochange.toml`, `.monochange/overrides.toml`, and `.changeset/*.md`
+//! - expose short built-ins (`create`, `discover`, `preview`, `prepare`, `next`, `publish`, `affected`, `diagnose`), binary commands (`init`, `format`, `check`, `lint`, `versions`, `change`, `changeset`, `api`, `analyze`, `notes`, `ci`, `gh`, `snapshot`, `doctor`, `skill`, `subagents`, `mcp`, `completions`), and immutable `monochange step <name>` commands
+//! - execute config-defined `[cli.*]` workflows as `monochange run <name>`
+//! - render discovery, release plans, release records, and diagnostics in text, Markdown, or JSON (with `--jq` filtering)
+//! - preview or execute hosted releases, release requests, frozen release cuts, and multi-registry package publishes
+//! - expose JSON-first MCP tools and the bundled offline agent skill for AI-assisted workflows
+//! <!-- {/monochangeCrateDocs} -->
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 use std::ffi::OsString;

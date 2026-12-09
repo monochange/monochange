@@ -13,7 +13,7 @@
 
 <!-- {=crateReadmeBadgeRow:"monochange_cocoapods"} -->
 
-[![Crates.io](https://img.shields.io/badge/crates.io-monochange**cocoapods-orange?logo=rust)](https://crates.io/crates/monochange_cocoapods) [![Docs.rs](https://img.shields.io/badge/docs.rs-monochange**cocoapods-1f425f?logo=docs.rs)](https://docs.rs/monochange_cocoapods/) [![CI](https://github.com/monochange/monochange/actions/workflows/ci.yml/badge.svg)](https://github.com/monochange/monochange/actions/workflows/ci.yml) [![Coverage](https://codecov.io/gh/monochange/monochange/branch/main/graph/badge.svg?flag=monochange_cocoapods)](https://codecov.io/gh/monochange/monochange?flag=monochange_cocoapods) [![License](https://img.shields.io/badge/license-Unlicense-blue.svg)](https://opensource.org/license/unlicense)
+[![Crates.io](https://img.shields.io/badge/crates.io-monochange__cocoapods-orange?logo=rust)](https://crates.io/crates/monochange_cocoapods) [![Docs.rs](https://img.shields.io/badge/docs.rs-monochange__cocoapods-1f425f?logo=docs.rs)](https://docs.rs/monochange_cocoapods/) [![CI](https://github.com/monochange/monochange/actions/workflows/ci.yml/badge.svg)](https://github.com/monochange/monochange/actions/workflows/ci.yml) [![Coverage](https://codecov.io/gh/monochange/monochange/branch/main/graph/badge.svg?flag=monochange_cocoapods)](https://codecov.io/gh/monochange/monochange?flag=monochange_cocoapods) [![License](https://img.shields.io/badge/license-Unlicense-blue.svg)](https://opensource.org/license/unlicense)
 
 <!-- {/crateReadmeBadgeRow} -->
 

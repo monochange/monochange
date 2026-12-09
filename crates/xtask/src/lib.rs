@@ -327,13 +327,13 @@ struct OverridesVariant {
 	write_manifests: bool,
 }
 
-/// Core schema generation logic with configurable output directories.
 /// One schema crate's inputs for `run_with_paths`.
 pub struct SchemaCrateRunInput {
 	pub paths: SchemaCratePaths,
 	pub version: String,
 }
 
+/// Core schema generation logic with configurable output directories.
 pub fn run_with_paths(
 	update_mode: bool,
 	mode: SchemaMode,
@@ -942,7 +942,6 @@ fn release_record_artifact_fixture(
 	);
 	root.insert("command".to_string(), json!(&variant.command));
 
-	// release targets
 	let mut release_targets = Vec::new();
 
 	for i in 0..variant.release_target_count {
@@ -980,19 +979,16 @@ fn release_record_artifact_fixture(
 
 	root.insert("release_targets".to_string(), json!(release_targets));
 
-	// released packages
 	let released_packages: Vec<String> = (0..variant.released_package_count)
 		.map(|i| format!("{}_{}", variant.owner, i))
 		.collect();
 	root.insert("released_packages".to_string(), json!(released_packages));
 
-	// changed files
 	let changed_files: Vec<String> = (0..variant.changed_file_count)
 		.map(|i| format!("crates/{}_{}/src/lib.rs", variant.owner, i))
 		.collect();
 	root.insert("changed_files".to_string(), json!(changed_files));
 
-	// provider — always present
 	{
 		let mut provider = Map::new();
 		provider.insert("kind".to_string(), json!(&variant.provider_kind));
@@ -1011,13 +1007,11 @@ fn release_record_artifact_fixture(
 		root.insert("provider".to_string(), Value::Object(provider));
 	}
 
-	// version (nullable)
 	root.insert(
 		"version".to_string(),
 		json!(format!("{version}.{fixture_index}")),
 	);
 
-	// versions object
 	let mut versions = Map::new();
 	versions.insert(
 		"main".to_string(),
@@ -1033,7 +1027,6 @@ fn release_record_artifact_fixture(
 
 	root.insert("versions".to_string(), Value::Object(versions));
 
-	// changesets — targets is an array of PreparedChangesetTarget objects
 	let mut changeset = Map::new();
 	changeset.insert(
 		"path".to_string(),
@@ -1051,7 +1044,6 @@ fn release_record_artifact_fixture(
 		)),
 	);
 
-	// Build the changeset target entry
 	let mut cs_target = Map::new();
 	cs_target.insert("id".to_string(), json!(format!("{}_0", variant.owner)));
 	cs_target.insert("kind".to_string(), json!("package"));
@@ -1094,7 +1086,6 @@ fn release_record_artifact_fixture(
 
 	root.insert("changesets".to_string(), json!([Value::Object(changeset)]));
 
-	// changelogs — ReleaseManifestChangelog objects
 	if variant.with_changelogs {
 		let mut changelog = Map::new();
 		changelog.insert("owner_id".to_string(), json!("main"));
@@ -1129,7 +1120,6 @@ fn release_record_artifact_fixture(
 		root.insert("changelogs".to_string(), json!(Vec::<String>::new()));
 	}
 
-	// package_publications
 	if variant.with_publications {
 		let publications: Vec<Value> = (0..variant.released_package_count)
 			.map(|i| {
@@ -1154,13 +1144,11 @@ fn release_record_artifact_fixture(
 		);
 	}
 
-	// deleted_changesets
 	root.insert(
 		"deleted_changesets".to_string(),
 		json!([format!(".changeset/schema-artifact-{fixture_index}.md")]),
 	);
 
-	// updated_changelogs
 	root.insert(
 		"updated_changelogs".to_string(),
 		json!([format!("fixtures/changelog-{fixture_index}.md")]),
@@ -1173,7 +1161,6 @@ fn release_record_artifact_fixture(
 fn config_artifact_fixture(_fixture_index: usize, variant: &ConfigVariant) -> String {
 	let mut root = Map::new();
 
-	// === source ===
 	let mut source = Map::new();
 	source.insert("provider".to_string(), json!(&variant.provider_kind));
 	source.insert("owner".to_string(), json!(&variant.owner));
@@ -1213,7 +1200,6 @@ fn config_artifact_fixture(_fixture_index: usize, variant: &ConfigVariant) -> St
 	source.insert("pull_requests".to_string(), Value::Object(pull_requests));
 	root.insert("source".to_string(), Value::Object(source));
 
-	// === defaults ===
 	let mut defaults = Map::new();
 	defaults.insert(
 		"package_type".to_string(),
@@ -1259,7 +1245,6 @@ fn config_artifact_fixture(_fixture_index: usize, variant: &ConfigVariant) -> St
 
 	root.insert("defaults".to_string(), Value::Object(defaults));
 
-	// === changelog ===
 	if variant.with_changelog {
 		let mut changelog = Map::new();
 		let mut style = Map::new();
@@ -1303,7 +1288,6 @@ fn config_artifact_fixture(_fixture_index: usize, variant: &ConfigVariant) -> St
 		root.insert("changelog".to_string(), Value::Object(changelog));
 	}
 
-	// === changesets ===
 	if variant.with_changesets_affected {
 		let mut changesets = Map::new();
 		let mut affected = Map::new();
@@ -1321,7 +1305,6 @@ fn config_artifact_fixture(_fixture_index: usize, variant: &ConfigVariant) -> St
 		root.insert("changesets".to_string(), Value::Object(changesets));
 	}
 
-	// === ecosystems ===
 	if variant.with_ecosystems {
 		let mut ecosystems = Map::new();
 		let mut eco_settings = Map::new();
@@ -1341,7 +1324,6 @@ fn config_artifact_fixture(_fixture_index: usize, variant: &ConfigVariant) -> St
 		root.insert("ecosystems".to_string(), Value::Object(ecosystems));
 	}
 
-	// === group ===
 	if variant.with_group {
 		let mut group_entry = Map::new();
 		group_entry.insert(
@@ -1360,7 +1342,6 @@ fn config_artifact_fixture(_fixture_index: usize, variant: &ConfigVariant) -> St
 		root.insert("group".to_string(), Value::Object(group));
 	}
 
-	// === lints ===
 	if variant.with_lints {
 		let mut lints = Map::new();
 		let mut rules = Map::new();
@@ -1374,7 +1355,6 @@ fn config_artifact_fixture(_fixture_index: usize, variant: &ConfigVariant) -> St
 		root.insert("lints".to_string(), Value::Object(lints));
 	}
 
-	// === package ===
 	let mut packages = Map::new();
 
 	for i in 0..variant.package_count {
@@ -1383,9 +1363,9 @@ fn config_artifact_fixture(_fixture_index: usize, variant: &ConfigVariant) -> St
 		pkg.insert("path".to_string(), json!(format!("crates/{pkg_name}")));
 		pkg.insert("type".to_string(), json!(&variant.default_ecosystem));
 		pkg.insert("version_format".to_string(), json!("namespaced"));
-		pkg.insert("release".to_string(), json!(i == 0)); // first package is released
+		pkg.insert("release".to_string(), json!(i == 0));
 
-		pkg.insert("tag".to_string(), json!(i == 0)); // first package is tagged
+		pkg.insert("tag".to_string(), json!(i == 0));
 		packages.insert(pkg_name, Value::Object(pkg));
 	}
 

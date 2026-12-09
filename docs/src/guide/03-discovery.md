@@ -6,11 +6,15 @@ Supported sources:
 
 <!-- {=discoverySupportedSources} -->
 
-- Cargo workspaces and standalone crates
-- npm workspaces, pnpm workspaces, Bun workspaces, and standalone `package.json` packages
+- Cargo workspaces and standalone crates (`Cargo.toml`)
+- npm, pnpm, Yarn, and Bun workspaces plus standalone `package.json` packages
 - Dart and Flutter workspaces plus standalone `pubspec.yaml` packages
 - Python uv workspaces, Poetry projects, and standalone `pyproject.toml` packages
-- Go modules discovered from standalone `go.mod` files
+- Go modules (`go.mod`)
+- Swift packages (`Package.swift`)
+- CocoaPods podspecs (`.podspec`, `.podspec.json`)
+- Gradle projects (`gradle.properties` with `VERSION_NAME`)
+- Configured GitHub Actions packages (`action.yml` / `action.yaml`)
 
 <!-- {/discoverySupportedSources} -->
 
@@ -32,10 +36,10 @@ Key behaviors:
 - dependency names are normalized into one graph
 - package ids and manifest paths in CLI output are rendered relative to the repository root for deterministic automation
 - gitignored paths and nested git worktrees are skipped during discovery
+- `[ecosystems.<name>]` `enabled = false`, `roots`, and `exclude` actively filter discovered packages
 - version-group assignments are attached after discovery
 - unmatched group members (declared in config but not found during discovery) produce warnings
-- unresolvable group members (invalid package IDs in `group.packages`) produce errors during configuration loading
-- discovery scans all supported ecosystems regardless of `[ecosystems.*]` toggles in `monochange.toml`
+- unresolvable group members (invalid package ids in `group.packages`) produce errors during configuration loading
 
 <!-- {/discoveryKeyBehaviors} -->
 
