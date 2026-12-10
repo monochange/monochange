@@ -4,6 +4,50 @@ All notable changes to this project will be documented in this file.
 
 This changelog is managed by [monochange](https://github.com/monochange/monochange).
 
+## [0.26.0](https://github.com/monochange/monochange/releases/tag/v0.26.0) (2026-12-10)
+
+### 💥 Breaking Change
+
+#### Add per-package prerelease types and versioned overrides schema
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #948](https://github.com/monochange/monochange/pull/948)
+
+> **Breaking change:** Rust callers constructing complete struct literals for `monochange_core::PrereleaseConfiguration`, `monochange_core::PackageDefinition`, or `monochange_core::GroupDefinition` must initialize the new `start_number` and `prerelease` fields (or use `..Default::default()`). Existing `monochange.toml` files need no changes. See `docs/src/guide/migrations/0.26.md`.
+
+Adds `PrereleaseOverride`, `PrereleaseConfiguration.start_number`, `PackageDefinition.prerelease`, `GroupDefinition.prerelease`, lane-sharing and effective-resolution helpers on `WorkspaceConfiguration`, and `is_prerelease_version` / `prerelease_dist_tag` helpers.
+
+Advances the `monochange_schema` contract from `0.11` to `0.12` with a no-op release-record migration edge (`0.11` to `0.12`), keeping published `v0.11` schema assets frozen while adding the versioned `.monochange/overrides.toml` schema (`overrides.schema.json` and `overrides.v0.12.schema.json`).
+
+```rust
+use monochange_core::PrereleaseConfiguration;
+use monochange_core::PrereleaseOverride;
+
+let config = PrereleaseConfiguration {
+	enabled: true,
+	channel: "rc".to_string(),
+	start_number: 1,
+	..PrereleaseConfiguration::default()
+};
+
+let override_cfg = PrereleaseOverride {
+	channel: Some("rc".to_string()),
+	start_number: Some(1),
+	..PrereleaseOverride::default()
+};
+```
+
+### 🐛 Fixed
+
+#### Revamp CLI help, MCP descriptions, bundled agent skill, and MDT crate docs
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #958](https://github.com/monochange/monochange/pull/958)
+
+Reorganizes and validates the CLI, MCP server, bundled agent skill, and Rust crate documentation against current workspace behavior from shared `mdt` templates:
+
+- **Self-sufficient CLI help and MCP guidance**: Updates root and subcommand `--help` text (`cli.rs`, `cli_after_long_help.md`) and `monochange mcp` tool descriptions (`mcp.rs`) to document all supported ecosystems, the 12 MCP tools, the `skip_cli_snapshots = true` safety boundary, and offline skill commands (`monochange skill`, `monochange skill read <topic>`).
+- **Complete 24-file bundled agent skill**: Expands `@monochange/skill` and `crates/monochange/skill/` with dedicated modules for ecosystems (`ecosystems`), MCP integration (`mcp`), rolling/cut release workflows (`release-workflows`), conditional CI gating (`ci-gatekeeper`), and product feedback components (`feedback`), alongside refreshed agent-grade examples (`mixed-workspace`, `mcp-and-ci`).
+- **Unified MDT crate documentation**: Moves all publishable crates from `#![doc = include_str!("crate_docs.md")]` to direct `//!` module doc comments synchronized with crate `readme.md` files via `.templates/crates.t.md`, cleans superfluous inline comments, and fixes misplaced rustdoc comments in `monochange_go` and `xtask`.
+
 ## [0.25.0](https://github.com/monochange/monochange/releases/tag/v0.25.0) (2026-12-04)
 
 ### 🚀 Feature

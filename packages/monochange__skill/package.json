@@ -1,6 +1,6 @@
 {
 	"name": "@monochange/skill",
-	"version": "0.25.0",
+	"version": "0.26.0",
 	"description": "Skill for monochange adoption, release planning, and publishing guidance",
 	"keywords": [
 		"agent",
