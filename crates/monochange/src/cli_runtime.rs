@@ -3768,7 +3768,6 @@ pub(crate) fn build_cli_template_context(
 		);
 	}
 
-	// Core release variables
 	template_context.insert(
 		"version".to_string(),
 		serde_json::Value::String(cli_command_variable_value(
@@ -3805,7 +3804,6 @@ pub(crate) fn build_cli_template_context(
 		)),
 	);
 
-	// Released packages list (structured)
 	if let Some(prepared) = &context.prepared_release {
 		template_context.insert(
 			"released_packages_list".to_string(),
@@ -3828,10 +3826,8 @@ pub(crate) fn build_cli_template_context(
 		template_context.insert("changeset_count".to_string(), number_of_changesets);
 	}
 
-	// Structured release.* namespace
 	template_context.insert("release".to_string(), build_release_template_value(context));
 
-	// Structured manifest.* namespace
 	if let Some(path) = &context.release_manifest_path {
 		let mut manifest_map = serde_json::Map::new();
 		manifest_map.insert(
@@ -3844,7 +3840,6 @@ pub(crate) fn build_cli_template_context(
 		);
 	}
 
-	// Structured affected.* namespace
 	if let Some(evaluation) = &context.changeset_policy_evaluation {
 		let mut affected_map = serde_json::Map::new();
 		affected_map.insert(
@@ -3861,7 +3856,6 @@ pub(crate) fn build_cli_template_context(
 		);
 	}
 
-	// Structured retarget.* namespace
 	if let Some(report) = &context.retarget_report {
 		template_context.insert(
 			"retarget".to_string(),
@@ -3869,14 +3863,12 @@ pub(crate) fn build_cli_template_context(
 		);
 	}
 
-	// Structured sync.* namespace
 	if let Some(report) = &context.sync_report
 		&& let Ok(value) = serde_json::to_value(report)
 	{
 		template_context.insert("sync".to_string(), value);
 	}
 
-	// Structured release_commit.* namespace
 	if let Some(report) = &context.release_commit_report {
 		template_context.insert(
 			"release_commit".to_string(),
@@ -3884,7 +3876,6 @@ pub(crate) fn build_cli_template_context(
 		);
 	}
 
-	// Structured publish.* namespace
 	if let Some(report) = &context.package_publish_report {
 		template_context.insert(
 			"publish".to_string(),
@@ -3897,7 +3888,6 @@ pub(crate) fn build_cli_template_context(
 		);
 	}
 
-	// Structured steps.<id>.* namespace from command step outputs
 	if !context.step_outputs.is_empty() {
 		let mut steps_map = serde_json::Map::new();
 
@@ -3917,14 +3907,12 @@ pub(crate) fn build_cli_template_context(
 		template_context.insert("steps".to_string(), serde_json::Value::Object(steps_map));
 	}
 
-	// User-provided inputs
 	let input_context = cli_inputs_template_value(inputs);
 	template_context.insert(
 		"inputs".to_string(),
 		serde_json::Value::Object(input_context),
 	);
 
-	// Custom template variables
 	if let Some(variables) = variables {
 		for (needle, variable) in variables {
 			template_context.insert(

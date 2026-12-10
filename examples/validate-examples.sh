@@ -11,9 +11,10 @@ else
 fi
 
 examples=(
+	frozen-release-cuts
 	github-cargo-quickstart
 	github-npm-quickstart
-	gitlab-migration
+	gitlab-external-publish
 	internal-only-workspace
 	mixed-workspace
 	public-packages-placeholder-publish
@@ -25,10 +26,13 @@ for example in "${examples[@]}"; do
 	echo "== validating $example =="
 	(
 		cd "$example_dir"
-		"${mc_cmd[@]}" validate
+		trap 'rm -rf .monochange/local; rmdir .monochange 2>/dev/null || true' EXIT
+		"${mc_cmd[@]}" format --check
+		"${mc_cmd[@]}" step validate
 		"${mc_cmd[@]}" check
-		"${mc_cmd[@]}" release --dry-run --diff >/dev/null
+		"${mc_cmd[@]}" next --format json >/dev/null
+		"${mc_cmd[@]}" preview --diff >/dev/null
 	)
 done
 
-echo "All repo-shaped examples passed validate/check/release --dry-run --diff."
+echo "All ${#examples[@]} repo-shaped examples passed format/validate/check/next/preview."

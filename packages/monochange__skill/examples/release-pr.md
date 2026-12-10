@@ -1,6 +1,6 @@
 # Release pull request workflow
 
-A release PR command is user-defined. `OpenReleaseRequest` needs `[source]`, so the example configures the provider first:
+A release PR command is configured via `[cli.<name>]`. `OpenReleaseRequest` reads `[source]` and `[source.pull_requests]`:
 
 ```toml
 [source]
@@ -13,38 +13,50 @@ base = "main"
 title = "chore(release): prepare release"
 labels = ["release", "automated"]
 
-[cli.release-pr]
+[cli.release]
 help_text = "Prepare a release pull request"
 
-[[cli.release-pr.inputs]]
+[[cli.release.inputs]]
 name = "format"
 type = "choice"
 choices = ["markdown", "json"]
 default = "markdown"
 
-[[cli.release-pr.steps]]
+[[cli.release.steps]]
 name = "plan release"
 type = "PrepareRelease"
 inputs = ["format"]
 
-[[cli.release-pr.steps]]
+[[cli.release.steps]]
 name = "refresh lockfile"
 type = "Command"
 command = "pnpm install --lockfile-only"
-# `when` skips the step when there is nothing to release, so an empty
-# changeset set does not create an empty commit.
+# `when` skips the step when there is nothing to release, avoiding empty commits.
 when = "{{ number_of_changesets > 0 }}"
 
-[[cli.release-pr.steps]]
+[[cli.release.steps]]
 name = "create release commit"
 type = "CommitRelease"
+inputs = { stage_all = true }
 when = "{{ number_of_changesets > 0 }}"
 
-[[cli.release-pr.steps]]
+[[cli.release.steps]]
 name = "open release request"
 type = "OpenReleaseRequest"
 inputs = ["format"]
 when = "{{ number_of_changesets > 0 }}"
 ```
 
-Preview with `monochange run release-pr --dry-run` before allowing the workflow to mutate branches. Dry-run mode performs every step's planning work without writing files, committing, pushing, or contacting the provider.
+Preview safely before mutating branches:
+
+```bash
+monochange run release --dry-run --diff
+```
+
+## Verified bot commits via the hosted GitHub App
+
+To run the same workflow on GitHub Actions so the release PR gets verified bot commits and triggers CI checks without a personal access token, grant `id-token: write` and `contents: write` on the job and set `MONOCHANGE_RELEASE_BACKEND=hosted` (or use `monochange/actions@v0` with `name: hosted-release`).
+
+## High-velocity repositories: frozen cuts
+
+If PRs merge faster than CI completes on your rolling release PR, add `strategy = "cut"` under `[source.pull_requests]` and wire `monochange step open-sync-request --from HEAD` after publishing. See [skills/release-workflows.md](../skills/release-workflows.md) for the complete frozen-cut lifecycle.

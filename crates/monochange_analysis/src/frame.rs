@@ -99,7 +99,6 @@ impl ChangeFrame {
 	///
 	/// Returns an error if git state cannot be determined.
 	pub fn detect(repo_root: &Path) -> Result<Self, FrameError> {
-		// Check for PR environment variables first.
 		if let Some(pr_info) = detect_pr_environment(repo_root) {
 			return Ok(Self::PullRequest {
 				target: pr_info.target_branch,
@@ -107,13 +106,10 @@ impl ChangeFrame {
 			});
 		}
 
-		// Get current branch
 		let current = get_current_branch(repo_root)?;
 		let default = default_branch_name(repo_root).unwrap_or_else(|_| "main".to_string());
 
-		// If we're not on the default branch, compare against it
 		if current != default {
-			// Find merge base for accurate comparison
 			let merge_base = get_merge_base(repo_root, &default, &current)?;
 
 			return Ok(Self::BranchRange {
@@ -122,7 +118,6 @@ impl ChangeFrame {
 			});
 		}
 
-		// Default to working directory
 		Ok(Self::WorkingDirectory)
 	}
 
@@ -249,7 +244,6 @@ fn detect_pr_environment(repo_root: &Path) -> Option<PrEnvironment> {
 }
 
 fn detect_raw_pr_environment() -> Option<PrEnvironment> {
-	// GitHub Actions
 	if let Ok(event_name) = env::var("GITHUB_EVENT_NAME")
 		&& (event_name == "pull_request" || event_name == "pull_request_target")
 	{
@@ -261,7 +255,6 @@ fn detect_raw_pr_environment() -> Option<PrEnvironment> {
 		});
 	}
 
-	// GitLab CI
 	if env::var("GITLAB_CI").is_ok() {
 		let source = env::var("CI_MERGE_REQUEST_SOURCE_BRANCH_NAME")
 			.or_else(|_| env::var("CI_COMMIT_REF_NAME"))
@@ -278,7 +271,6 @@ fn detect_raw_pr_environment() -> Option<PrEnvironment> {
 		});
 	}
 
-	// CircleCI
 	if env::var("CIRCLECI").is_ok() {
 		return Some(PrEnvironment {
 			source_branch: env::var("CIRCLE_BRANCH").ok()?,
@@ -290,7 +282,6 @@ fn detect_raw_pr_environment() -> Option<PrEnvironment> {
 		});
 	}
 
-	// Travis CI
 	if env::var("TRAVIS").is_ok() {
 		let pr = env::var("TRAVIS_PULL_REQUEST").ok();
 		let is_pr = pr.as_deref() != Some("false");
@@ -305,7 +296,6 @@ fn detect_raw_pr_environment() -> Option<PrEnvironment> {
 		}
 	}
 
-	// Azure Pipelines
 	if env::var("TF_BUILD").is_ok() {
 		let reason = env::var("BUILD_REASON").ok()?;
 
@@ -325,7 +315,6 @@ fn detect_raw_pr_environment() -> Option<PrEnvironment> {
 		}
 	}
 
-	// Buildkite
 	if env::var("BUILDKITE").is_ok() {
 		return Some(PrEnvironment {
 			source_branch: env::var("BUILDKITE_BRANCH").ok()?,
@@ -388,7 +377,6 @@ fn is_detached_head(repo_root: &Path) -> bool {
 	output.status.success() && String::from_utf8_lossy(&output.stdout).trim().is_empty()
 }
 
-/// Get the current git branch name.
 fn get_current_branch(repo_root: &Path) -> Result<String, FrameError> {
 	let git_dir = repo_root.join(".git");
 	if git_dir.is_dir()
@@ -422,7 +410,6 @@ fn get_current_branch(repo_root: &Path) -> Result<String, FrameError> {
 	Ok(branch)
 }
 
-/// Get the default branch (usually `main` or `master`).
 pub(crate) fn default_branch_name(repo_root: &Path) -> Result<String, FrameError> {
 	let git_dir = repo_root.join(".git");
 	if git_dir.is_dir() {
@@ -445,7 +432,6 @@ pub(crate) fn default_branch_name(repo_root: &Path) -> Result<String, FrameError
 		}
 	}
 
-	// Try to get from git config
 	let output = Command::new(monochange_core::git::git_binary())
 		.current_dir(repo_root)
 		.args(["rev-parse", "--abbrev-ref", "origin/HEAD"])
@@ -465,7 +451,6 @@ pub(crate) fn default_branch_name(repo_root: &Path) -> Result<String, FrameError
 		}
 	}
 
-	// Fallback: check common branch names
 	for branch in ["main", "master"] {
 		let output = Command::new(monochange_core::git::git_binary())
 			.current_dir(repo_root)
@@ -484,7 +469,6 @@ pub(crate) fn default_branch_name(repo_root: &Path) -> Result<String, FrameError
 	))
 }
 
-/// Get the merge base between two branches.
 fn get_merge_base(repo_root: &Path, base: &str, head: &str) -> Result<String, FrameError> {
 	let output = Command::new(monochange_core::git::git_binary())
 		.current_dir(repo_root)
@@ -505,9 +489,7 @@ fn get_merge_base(repo_root: &Path, base: &str, head: &str) -> Result<String, Fr
 	Ok(sha)
 }
 
-/// Get branch name from environment variables.
 fn get_branch_from_env() -> Result<String, FrameError> {
-	// Try common env vars
 	for var in [
 		"GITHUB_REF_NAME",
 		"CI_COMMIT_REF_NAME",
@@ -526,7 +508,6 @@ fn get_branch_from_env() -> Result<String, FrameError> {
 	))
 }
 
-/// Get short SHA as fallback for detached HEAD.
 fn get_short_sha(repo_root: &Path) -> Result<String, FrameError> {
 	let output = Command::new(monochange_core::git::git_binary())
 		.current_dir(repo_root)
@@ -546,7 +527,6 @@ fn get_short_sha(repo_root: &Path) -> Result<String, FrameError> {
 	Ok(sha)
 }
 
-/// Run git diff --name-only and return list of files.
 fn run_git_diff_name_only(
 	repo_root: &Path,
 	args: &[&str],

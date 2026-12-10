@@ -1,3 +1,5 @@
+#:schema https://monochange.github.io/monochange/schemas/monochange.schema.json
+
 [defaults]
 package_type = "cargo"
 warn_on_group_mismatch = true
@@ -10,6 +12,12 @@ format = "keep_a_changelog"
 path = "crates/app"
 tag = true
 release = true
+
+[lints]
+use = ["changesets/recommended", "cargo/recommended"]
+
+[ecosystems.cargo]
+enabled = true
 
 [source]
 provider = "github"
@@ -29,9 +37,3 @@ base = "main"
 title = "chore(release): prepare release"
 labels = ["release", "automated"]
 auto_merge = false
-
-[ecosystems.cargo]
-enabled = true
-
-[lints]
-use = ["cargo/recommended"]

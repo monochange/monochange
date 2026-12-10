@@ -1,155 +1,106 @@
 ---
 name: monochange
-description: Use the monochange CLI and MCP tooling to configure monorepo package versioning, create changesets, preview releases, generate versioned package files, and run configured publish workflows. Use when working with monochange.toml, .changeset/*.md, [cli.*] workflow commands, package/group version plans, manifest linting, release records, or the monochange MCP server.
+description: Use the monochange CLI and MCP tooling to configure monorepo package versioning, create changesets, preview releases, lint manifests, classify API and CLI diffs, gate conditional CI jobs, publish packages, and integrate feedback SDKs. Use when working with monochange.toml, .monochange/overrides.toml, .changeset/*.md, [cli.*] workflows, [ci] gatekeeper rules, manifest linting, release records, or the monochange MCP server.
 ---
 
 # monochange
 
-Use this skill to operate monochange in a repository or to author a `monochange.toml`.
+Use this skill to operate `monochange` in a repository, author `monochange.toml`, classify changes, write changesets, configure CI gating, or integrate `monochange` automation and feedback components.
 
-monochange plans releases for monorepos that span several package ecosystems. It discovers package manifests, maps them to configured package and group ids, reads release intent from `.changeset/*.md`, computes versions, updates native manifests and extra versioned files, and then exposes release, source-provider, and package-publishing actions through built-in steps or repository-defined workflows.
+`monochange` coordinates releases, manifest lints, semantic change classification, and conditional CI across Cargo, npm/pnpm/Yarn/Bun, Dart/Flutter, Python, Go, Swift, CocoaPods, Gradle, and GitHub Actions from one `monochange.toml`.
 
-Inspect config first, prefer JSON and dry-run output while planning, and record release intent in files. Carry out local changes the user has requested; preserve their existing authorization and the repository's restrictions on commits, provider actions, tags, and registry publishing. A request to prepare release files does not itself authorize publication.
+Inspect configuration first, prefer JSON and dry-run output while planning, and record release intent in `.changeset/*.md` files. Carry out local changes the user requested while respecting the repository's restrictions on commits, provider actions, tags, and registry publishing. A request to prepare release files does not authorize publishing.
 
 ## Source-of-truth rules
 
-- Read `monochange.toml` before recommending commands. Configured `[cli.<name>]` workflows run as `monochange run <name>` and differ per repository.
-- Do not assume `discover`, `change`, `release`, `publish`, or similar workflow names exist in every repository. They are user-defined, so invoke them as `monochange run <name>` only when they appear in `monochange help` for that workspace.
-- Binary commands are wired by the CLI. Step commands are exposed as `monochange step <step-name>` for every built-in step variant except the generic `Command` step.
-- Prefer the repository's configured `monochange run <name>` workflow when it exists. Without one, short built-in commands such as `monochange create`, `monochange discover`, `monochange preview`, and `monochange prepare` are the primary spelling for the steps they expose. Use `monochange step <name>` for any built-in step that has no short command and whenever you need the exact step implementation that `[cli.*]` step types bind to.
-- When authoring `[cli.*]` workflows, command inputs are explicit per step. Add `inputs = ["name"]` to a step to pass a command input through unchanged, or use the map form for overrides and renamed values.
-- Prefer package or group ids from `monochange.toml` over manifest names.
-- Python own-version writing requires a typed `versioned_files` entry for `pyproject.toml` with `fields = ["version"]`, for both PEP 621 `[project]` and Poetry `[tool.poetry]`. A computed release target alone does not prove the manifest will change. See [skills/configuration.md](skills/configuration.md).
-- `monochange versions sync --strategy exact|caret|compatible` never writes `~` or `=`. Release preparation also uses the native default strategy for automatic dependency synchronization. Custom release prefixes require typed `versioned_files` entries targeting the manifests to change; `[ecosystems.<name>] dependency_version_prefix` supplies their default, rather than changing native synchronization globally. See [skills/configuration.md](skills/configuration.md) for dependency-name selection and native-manifest overrides.
-- Use dry-run or preview commands before mutating versions, committing, tagging, releasing, or publishing.
-- A package that ships a CLI can register it under `[package.<id>].cli = { name, snapshot }` so change classification reports command-surface breaks instead of unclassified changes. Refresh baselines with `monochange snapshot --package <id> --save` during release preparation. Rust and clap CLIs get the snapshot document from `monochange snapshot --view index`; TypeScript, Python, Go, and Dart CLIs emit it through a small script validated against the published command snapshot schema. See [skills/configuration.md](skills/configuration.md).
-- Gate CI on a dry-run publish check (`monochange publish packages --dry-run`), ideally also against a simulated release commit (`monochange run release --commit` without pushing), so changes that would break publication never merge. See [skills/multi-package-publishing.md](skills/multi-package-publishing.md).
-- Never publish with local credentials on behalf of a user unless they explicitly own that operation and the project rules allow it.
-- Gitignore only `.monochange/local/`. Never ignore the whole `.monochange/` directory, because release records (`.monochange/releases/<id>/release.json`) and prerelease state are committed release state that publish, tag, and readiness steps read from git history. Ignoring them makes releases unpublishable.
+- Read `monochange.toml` (and `.monochange/overrides.toml` if present) before recommending commands. Configured `[cli.<name>]` workflows run as `monochange run <name>` and differ per repository.
+- Do not assume `discover`, `change`, `release`, or `publish` exist as `[cli.*]` workflows in every repository. Invoke `monochange run <name>` only when `monochange help` lists it.
+- Built-in short commands (`create`, `discover`, `config`, `next`, `preview`, `prepare`, `affected`, `diagnose`, `publish packages|readiness|placeholder`) and `monochange step <name>` commands work in every repository without `[cli.*]` boilerplate.
+- When authoring `[cli.*]` workflows, command inputs are explicit per step: list `inputs = ["name"]` to pass an input through unchanged, or use the map form for overrides and templates.
+- Prefer configured package ids from `monochange.toml` over native manifest names. Target leaf package ids unless the change is intentionally owned by an entire group.
+- Python own-version writing requires a typed `versioned_files` entry for `pyproject.toml` with `fields = ["version"]` (both PEP 621 `[project]` and Poetry `[tool.poetry]`). See [skills/configuration.md](skills/configuration.md).
+- `monochange versions sync --strategy exact|caret|compatible` never writes `~` or `=`. Custom release prefixes require typed `versioned_files` entries targeting the manifests to change; `[ecosystems.<name>].dependency_version_prefix` supplies their default.
+- Register package CLIs under `[package.<id>].cli = { name, snapshot }` so change classification diffs the command surface against `.monochange/cli-snapshots/<name>.json`. Refresh baselines with `monochange snapshot --package <id> --save`.
+- Gate CI on a dry-run publish check (`monochange publish packages --dry-run`), ideally also against a local simulated release commit, so unpublishable changes never merge.
+- Never publish with local credentials on behalf of a user unless they explicitly own that operation and project rules allow it.
+- Gitignore only `.monochange/local/`. Never ignore `.monochange/` as a whole — `.monochange/releases/<id>/release.json`, `.monochange/prerelease-state.json`, `.monochange/overrides.toml`, `.monochange/cli-snapshots/`, and `.monochange/ci-memory.json` are committed repository state.
 
 ## Fast workflow
 
-1. Check whether `monochange.toml` exists, then inspect it with `monochange config` and `monochange help`. `monochange step validate` checks parsing and target resolution but also succeeds without a config, so its success alone does not prove adoption is complete. For initialization or upgrades, read [skills/adoption.md](skills/adoption.md).
-2. Inspect packages with the configured workflow command (often `monochange run discover --format json`) or `monochange discover --format json` (equivalently `monochange step discover --format json`). Prefer JSON when another tool or agent consumes the package graph.
-3. Classify change severity before writing release intent: run `monochange change classify --detection-level semantic --format json --dependency-propagation public`, or call `monochange_classify_changes` with `detection_level: "semantic"`. Read [skills/change-classification.md](skills/change-classification.md), then account for every affected package, finding, coverage boundary, pending changeset action, and registered CLI surface finding.
-4. Create release intent with a configured workflow command (often `monochange run change ...`) or by writing `.changeset/*.md` manually. Read existing changesets first so you update or merge related intent instead of creating duplicates. Read configured stream and type descriptions to choose the intended reader, then inspect output destinations. An app can use developer types for deployment or CI and product types for visible behavior. Follow [skills/changesets.md](skills/changesets.md) before selecting types or writing notes.
-5. Preview versioned files with the configured workflow command (often `monochange run release --dry-run --format json` or `--diff`) or `monochange preview` (the built-in dry-run form of `monochange prepare` / `monochange step prepare-release`). Verify versions, changelog entries, generated manifests, lockfile work, and `compatibility_evidence`. JSON `changed_files` lists planned writes, not files already written. If an expected manifest is absent, inspect version ownership and `versioned_files`; a planned version with no own-version writer can leave that manifest unchanged. Go's tag-based version has no own manifest field. The classified compatibility verdict lives in the `monochange change classify` report as `decision.compatibility_impact`; previews and classification reports use different fields.
-6. Extract a named release-note artifact when it needs separate review or delivery: `monochange notes --output <id> [--target <id>]`. It prints to stdout by default; use `--file <path>` for a CI artifact. This is read-only and does not prepare a release.
-7. Run validation and linting: `monochange check`, `monochange step validate`, and `monochange changeset validate --api`. API validation enforces only high-confidence evidence by default, so use `--strict` only after the repository has calibrated partial analyzers.
-8. When local preparation is requested, run `monochange prepare` or the configured preparation workflow and review its diff. Preparation consumes applied changesets. Commit, provider, tag, and publish actions must stay within the user's authorization and project rules. Keep release-record, readiness, bootstrap, plan, and publish artifacts when the workflow emits them.
+1. Check whether `monochange.toml` exists, then inspect it with `monochange config` and `monochange help`. For new setups, read [skills/adoption.md](skills/adoption.md).
+2. Inspect packages, groups, and dependency edges with `monochange discover --format json` (or `monochange_discover`).
+3. Classify change severity before authoring release intent: run `monochange change classify --detection-level semantic --format json --dependency-propagation public` (or `monochange_classify_changes` via MCP — note MCP skips external CLI snapshot emitters, so prefer the CLI when `[package.<id>].cli` is configured). Read [skills/change-classification.md](skills/change-classification.md).
+4. Read existing `.changeset/*.md` files first so you update, merge, or remove related intent instead of duplicating it. Check `[changelog.streams]`, `[changelog.types]`, and `[changelog.outputs]` to pick the right audience stream, then author with `monochange create` (or `monochange_change`, or manual `.changeset/*.md`). Follow [skills/changesets.md](skills/changesets.md).
+5. Preview versions, changelogs, and diffs safely without writing files: `monochange next --format json` and `monochange preview --diff` (or `monochange run release --dry-run --diff` if configured). Preview is what rejects mixed-stream changeset files.
+6. Extract a named release-note output for review or delivery with `monochange notes --output <id> [--target <id>] [--file <path>]`.
+7. Validate configuration, lints, and API evidence: `monochange step validate`, `monochange check`, and `monochange changeset validate --api`.
+8. When local preparation is explicitly requested, run `monochange prepare` (or the repository's configured release workflow) and review the diff. Keep commit, tag, hosted release, and registry publishing within explicit authorization.
 
-## What to open next
+## Topic routing
 
-- [skills/readme.md](skills/readme.md): index of all focused skill modules.
-- [skills/commands.md](skills/commands.md): verified built-in commands, step commands, user-defined command behavior, and all CLI step types.
-- [skills/configuration.md](skills/configuration.md): current `monochange.toml` structure and examples.
-- [skills/changesets.md](skills/changesets.md): changeset file shape, CLI creation, and lifecycle rules.
-- [skills/change-classification.md](skills/change-classification.md): release-aware severity decisions, uncertainty, and ecosystem review.
-- [skills/linting.md](skills/linting.md): `monochange check`, lint presets, and manifest policy.
-- [skills/multi-package-publishing.md](skills/multi-package-publishing.md): readiness, bootstrap, and package publishing flows.
-- [skills/trusted-publishing.md](skills/trusted-publishing.md): registry trust and OIDC notes for publishing.
-- [skills/reference.md](skills/reference.md): full operating guide.
-- [examples/readme.md](examples/readme.md): copyable example scenarios.
+Read any topic offline with `monochange skill read <topic>`, or open the file directly:
+
+| Task                                                                                  | Topic / File                                                                                          |
+| ------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| Full index of focused skill modules                                                   | `readme` — [skills/readme.md](skills/readme.md)                                                       |
+| Built-in commands, step commands, `[cli.*]` composition, `versions`                   | `commands` — [skills/commands.md](skills/commands.md)                                                 |
+| `monochange.toml`, `.monochange/overrides.toml`, groups, streams, versioned files     | `configuration` — [skills/configuration.md](skills/configuration.md)                                  |
+| Cargo, npm/pnpm/Yarn/Bun, Dart/Flutter, Python, Go, Swift, CocoaPods, Gradle, Actions | `ecosystems` — [skills/ecosystems.md](skills/ecosystems.md)                                           |
+| Changeset syntax, audience streams, `caused_by`, lifecycle                            | `changesets` — [skills/changesets.md](skills/changesets.md)                                           |
+| Release-note style by artifact type & practical writing examples                      | `artifact-types`, `changeset-guide`                                                                   |
+| Release-aware API & CLI change classification and severity decisions                  | `change-classification` — [skills/change-classification.md](skills/change-classification.md)          |
+| `[lints]` presets, `monochange check`, autofixes, scoped overrides                    | `linting` — [skills/linting.md](skills/linting.md)                                                    |
+| Rolling release PRs, frozen cuts (`strategy = "cut"`), GitHub App, Actions, repair    | `release-workflows` — [skills/release-workflows.md](skills/release-workflows.md)                      |
+| Publish readiness, placeholder bootstrap, rate limits, resume, multi-package CI       | `multi-package-publishing` — [skills/multi-package-publishing.md](skills/multi-package-publishing.md) |
+| OIDC trusted publishing for npm, crates.io, pub.dev, and PyPI                         | `trusted-publishing` — [skills/trusted-publishing.md](skills/trusted-publishing.md)                   |
+| Conditional CI gatekeeper (`monochange ci`), rigor/default matrix, verification       | `ci-gatekeeper` — [skills/ci-gatekeeper.md](skills/ci-gatekeeper.md)                                  |
+| Stdio MCP server (`monochange mcp`), 12 tools, best practices, subagents              | `mcp` — [skills/mcp.md](skills/mcp.md)                                                                |
+| Product feedback SDKs (Web, React Native, Flutter), iframe, and feedback worker       | `feedback` — [skills/feedback.md](skills/feedback.md)                                                 |
+| Onboarding a repository to `monochange`                                               | `adoption` — [skills/adoption.md](skills/adoption.md)                                                 |
+| End-to-end operating guide                                                            | `reference` — [skills/reference.md](skills/reference.md)                                              |
+| Copyable agent-grade scenario walkthroughs                                            | `example-readme` — [examples/readme.md](examples/readme.md)                                           |
 
 ## Verified command inventory
 
-The command inventory in this skill is based on `crates/monochange/src/cli.rs`, `crates/monochange_core/src/lib.rs`, and the CLI help snapshot `crates/monochange/tests/snapshots/cli_help__help_overview_lists_all_commands@help_overview_lists_all_commands.snap`.
+Built-in commands in `monochange`:
 
-Built-in commands in the current CLI:
+- **Release**: `next` / `next-versions`, `create`, `preview`, `prepare`, `publish packages|readiness|placeholder`, `affected`, `diagnose`
+- **Workspace**: `init`, `format`, `discover`, `config`, `check`, `versions list|sync` (bare `monochange versions` is read-only), `lint list|explain|new`, `doctor`, `migrate`
+- **Change analysis**: `change classify`, `changeset validate`, `api diff`, `analyze`, `notes`
+- **Automation & agents**: `run <workflow>`, `step <step-name>`, `gh workflow run`, `command`, `mcp`, `skill [read|install]`, `subagents`, `snapshot`, `ci decide|verify|check|analytics|history|auth`, `completions`, `help`
 
-- `monochange init`: create a starter `monochange.toml` from discovered manifests.
-- `monochange format`: sort configuration sections, package and group tables, group members, and CLI workflows; use `--check` in CI.
-- `monochange populate`: legacy default-workflow population command; the current default set is empty, so it preserves an existing config without adding workflows.
-- `monochange skill`: list, read, or install the bundled monochange agent skill.
-- `monochange subagents`: generate repository-local agent or subagent guidance for monochange work.
-- `monochange analyze`: inspect semantic changes for a package.
-- `monochange create`: create a `.changeset/*.md` file for one or more packages; runs `monochange step create-change-file`.
-- `monochange discover`: discover packages across supported ecosystems; runs `monochange step discover`.
-- `monochange config`: render resolved configuration and workspace metadata; runs `monochange step config`.
-- `monochange preview`: plan version bumps, changelogs, and release artifacts without writing files; runs `monochange step prepare-release` with dry-run forced on.
-- `monochange prepare`: prepare version bumps, changelogs, and release artifacts; runs `monochange step prepare-release`.
-- `monochange affected`: evaluate affected packages and changeset coverage; runs `monochange step affected-packages`.
-- `monochange diagnose`: inspect changeset provenance and review metadata; runs `monochange step diagnose-changesets`.
-- `monochange next` and `monochange next-versions`: read-only planned next versions for each group and package; both run `monochange step display-versions`.
-- `monochange notes --output <id>`: render one configured release-note output to stdout or an explicit file without modifying release state.
-- `monochange change classify --detection-level semantic --format json --dependency-propagation public`: compare the pull request and latest release, run the richest available ecosystem analysis, report finding evidence, and propose package bumps.
-- `monochange api diff --base origin/main --format json`: inspect API diff classification as structured data.
-- `monochange changeset validate --api --format markdown`: validate pending changesets against high-confidence classification evidence; add `--strict` to enforce advisory proposals.
-- `monochange step tag-release`: create release tags from an embedded release record.
-- `monochange step release-record`: inspect the release record reachable from a tag or commit.
-- `monochange check`: validate configuration, changesets, and manifest lint rules.
-- `monochange lint`: list, explain, or scaffold lint rules and presets.
-- `monochange mcp`: run the stdio MCP server.
-- `monochange step validate`: validate `monochange.toml` and changeset targets.
-- `monochange publish readiness`: verify publishability from a release record without publishing.
-- `monochange publish packages|readiness|placeholder`: the preferred spelling for package publishing; `monochange step publish-packages`, `step publish-readiness`, and `step placeholder-publish` run the same steps.
-- `monochange publish placeholder`: publish first-time placeholder versions for packages in a release record.
-- `monochange versions list [--format text|json|json-min]`: read-only flat inventory of current package and group versions.
-- `monochange versions sync [--dry-run] [--format text|json|json-min] [--strategy default|exact|caret|compatible]`: synchronize internal workspace dependency constraints across all supported ecosystems. Bare `monochange versions` still runs the sync behavior but prints a deprecation warning; use `monochange versions sync` instead.
+All 22 built-in `monochange step <name>` commands:
 
-Built-in step commands:
+`config`, `validate`, `discover`, `display-versions`, `create-change-file`, `prepare-release`, `commit-release`, `verify-release-branch`, `publish-release`, `placeholder-publish`, `publish-packages`, `plan-publish-rate-limits`, `open-release-request`, `comment-released-issues`, `affected-packages`, `diagnose-changesets`, `release-record`, `publish-readiness`, `tag-release`, `retarget-release`, `sync-release`, `open-sync-request`. (`Command` is valid only inside `[cli.<name>].steps`.)
 
-- `monochange step config`
-- `monochange step validate`
-- `monochange step discover`
-- `monochange step display-versions`
-- `monochange step create-change-file`
-- `monochange step prepare-release`
-- `monochange step commit-release`
-- `monochange step verify-release-branch`
-- `monochange step publish-release`
-- `monochange step placeholder-publish`
-- `monochange step publish-packages`
-- `monochange step plan-publish-rate-limits`
-- `monochange step open-release-request`
-- `monochange step comment-released-issues`
-- `monochange step affected-packages`
-- `monochange step diagnose-changesets`
-- `monochange step retarget-release`
+## MCP tools (`monochange mcp`)
 
-Short built-in commands and `monochange step <name>` commands run the same `CliStepDefinition` implementations, so each short command accepts the flags of its step equivalent. Reach for the repository's configured `monochange run <name>` workflow first, then the short built-in when one exists. Keep using `monochange step <name>` for steps that have no short command (for example `commit-release`, `tag-release`, `plan-publish-rate-limits`, and `retarget-release`) and whenever you need the portable form that `[cli.*]` step types bind to. See [skills/commands.md](skills/commands.md) for the full alias table.
+<!-- {=mcpToolsList} -->
 
-`Command` is a valid `[cli.*].steps[].type` for running shell commands, but it is not exposed as `monochange step command`.
+- `monochange_validate`: validate `monochange.toml` and `.changeset` targets
+- `monochange_discover`: discover packages, dependencies, and groups across the repository
+- `monochange_diagnostics`: inspect pending changesets with git and review context as structured JSON
+- `monochange_change`: write a `.changeset` markdown file for one or more package or group ids
+- `monochange_release_preview`: prepare a dry-run release preview from discovered `.changeset` files
+- `monochange_release_manifest`: generate a dry-run release manifest JSON document for downstream automation
+- `monochange_affected_packages`: evaluate changeset policy from changed paths and optional labels
+- `monochange_lint_catalog`: list registered manifest lint rules and presets
+- `monochange_lint_explain`: explain one manifest lint rule or preset
+- `monochange_analyze_changes`: analyze git diff state and return ecosystem-specific semantic changes
+- `monochange_classify_changes`: compare the pull request and latest release, then return evidence-backed package bumps
+- `monochange_validate_changeset`: validate one changeset against the current semantic diff
 
-## MCP tools
+<!-- {/mcpToolsList} -->
 
-The `monochange mcp` server exposes these tools:
-
-- `monochange_validate`: validate config and changeset targets.
-- `monochange_discover`: return structured packages, groups, dependencies, and ecosystems.
-- `monochange_diagnostics`: inspect pending changesets with git and review context.
-- `monochange_change`: create a changeset through structured tool input.
-- `monochange_release_preview`: run a dry-run release preview.
-- `monochange_release_manifest`: produce a release manifest payload for downstream automation.
-- `monochange_affected_packages`: evaluate changed paths and changeset coverage.
-- `monochange_lint_catalog`: list lint rules and presets.
-- `monochange_lint_explain`: explain one lint rule or preset.
-- `monochange_analyze_changes`: inspect semantic diffs for package-aware changes.
-- `monochange_classify_changes`: compare the pull request and latest release, then return evidence-backed package bumps.
-- `monochange_validate_changeset`: check one changeset against the current semantic diff.
-
-Prefer MCP tools when the caller needs structured data, and the shell when you need to run the exact repository workflow that maintainers use locally or in CI.
+All tools except `monochange_change` are read-only or dry-run. Read `monochange skill read mcp` (or [skills/mcp.md](skills/mcp.md)) for tool schemas, the `skip_cli_snapshots` caveat, and MCP vs. CLI best practices.
 
 ## Semantic SemVer guardrails
 
-Release planning treats built-in semantic analysis as advisory evidence. `monochange change classify` reports the current pull request separately from the full interval since the package's latest release. Compare this evidence with human-authored changesets:
+`monochange change classify` separates the pull request's `proposedChangesetBump` from the accumulated `releaseFloor` since the latest release:
 
-- removed or incompatibly modified public API evidence implies at least `major`;
-- a removed `monochange/package-lifecycle` package implies at least `major` with high-confidence evidence;
-- added public API evidence implies at least `minor`;
-- dependency or metadata evidence is usually `patch` context;
-- resolve warnings about semantic changes without matching changesets before release.
+- removed or incompatibly modified public API or CLI surface implies at least `major`;
+- removed package (`monochange/package-lifecycle`) implies at least `major` (high-confidence);
+- added public API or CLI surface implies at least `minor`;
+- dependency or metadata updates are typically `patch` context.
 
-Package lifecycle findings are complete and high-confidence. TypeScript declaration findings can also be complete and high-confidence when semantic mode resolves the workspace compiler, config, dependencies, and explicit typed entrypoints. Cargo findings can be complete for the configured cargo-semver-checks feature and target matrix. Syntax fallbacks and unchecked runtime behavior remain partial. Follow [skills/change-classification.md](skills/change-classification.md) to inspect engine versions, every `coverage.checks` cell, and all coverage gaps before choosing release intent.
-
-To compare two refs, use `monochange analyze`:
-
-```bash
-monochange analyze --package core --main-ref <base-ref> --head-ref <head-ref>
-```
-
-For a release-aware trajectory:
-
-```bash
-monochange analyze --package core --release-ref <last-release-tag> --main-ref main --head-ref HEAD --format json
-```
+Inspect `coverage.checks` and partial/advisory gaps before finalizing release intent. For targeted two-ref comparisons, use `monochange analyze --package <id> --main-ref <base> --head-ref <head> --format json`.

@@ -1,22 +1,58 @@
-# Linting
+# Linting (`monochange check`)
 
-`monochange check` validates monochange configuration, changesets, and package manifests using configured lint rules.
+`monochange check` runs workspace validation plus all configured changeset and manifest lint rules under `[lints]` in `monochange.toml`.
 
-Use `monochange step validate` when you only need to know whether monochange can load the workspace and changesets. Use `monochange check` when package metadata consistency matters: publishability fields, workspace dependency protocols, duplicate changesets, package ownership, and other ecosystem-specific policy.
+Use `monochange step validate` for fast config/target validation alone. Use `monochange check` (and `monochange check --fix` for safe autofixes) whenever manifest metadata, dependency hygiene, or changeset quality matters.
 
-## Commands
+## Commands and MCP equivalents
 
 ```bash
 monochange check
 monochange check --fix
-monochange lint list
-monochange lint explain <rule-or-preset-id>
+monochange check --format json
+monochange lint list --format json
+monochange lint explain cargo/recommended
 ```
 
 MCP equivalents:
 
-- `monochange_lint_catalog`: list rules and presets for an agent UI or planning step.
-- `monochange_lint_explain`: explain why a rule exists, which manifests it applies to, and what remediation usually looks like.
+- `monochange_lint_catalog`: list all registered rules and presets.
+- `monochange_lint_explain`: explain one rule or preset, including options and remediation.
+
+## Presets at a glance
+
+| Preset                   | Purpose                                                                                                                                                        |
+| ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `changesets/recommended` | Enforces H1 summary (`changesets/summary`), non-repetitive description (`changesets/summary-description`), and inline frontmatter (`changesets/prefer-inline`) |
+| `cargo/baseline`         | Gentle onboarding warnings for internal workspace deps, publishable deps, required fields, and unlisted private crates                                         |
+| `cargo/recommended`      | Balanced Cargo manifest policy (correctness errors + style warnings)                                                                                           |
+| `cargo/strict`           | Promotes `cargo/dependency-field-order` and `cargo/sorted-dependencies` to `error`                                                                             |
+| `npm/baseline`           | Gentle onboarding warnings for duplicate deps, required fields, root prod deps, and unlisted private packages                                                  |
+| `npm/recommended`        | Balanced npm-family policy (`npm/workspace-protocol` stays `off` by default; enable it explicitly or use `npm/strict`)                                         |
+| `npm/strict`             | Promotes `npm/workspace-protocol` and `npm/sorted-dependencies` to `error`                                                                                     |
+| `dart/baseline`          | Gentle onboarding warnings for SDK constraint, required fields (`description`, `repository`), git deps, and unlisted private packages                          |
+| `dart/recommended`       | Balanced Dart/Flutter metadata, publishability, and SDK hygiene                                                                                                |
+| `dart/strict`            | Enforces modern SDK bounds, dependency overrides, internal path/workspace version consistency, Flutter metadata consistency, and sorted assets/deps            |
+
+## Configuration pattern
+
+```toml
+[lints]
+use = ["changesets/recommended", "cargo/recommended", "npm/recommended", "dart/recommended"]
+exclude = ["examples/**", "fixtures/**"]
+
+[lints.rules]
+"cargo/internal-dependency-workspace" = "error"
+"npm/workspace-protocol" = "error"
+"changesets/types/breaking" = { level = "error", min_body_chars = 60, require_code_block = true }
+
+[[lints.scopes]]
+name = "published cargo packages"
+match = { ecosystems = ["cargo"], managed = true, publishable = true }
+rules = { "cargo/required-package-fields" = "error" }
+```
+
+Rules accept either a severity (`"error"`, `"warning"`, `"off"`) or a table `{ level = "...", ...options }`. Autofixes validate every whole-manifest rewrite against the ecosystem parser before writing so invalid files are never produced.
 
 <!-- {=manifestRepositoryLintReadmeSummary} -->
 
@@ -44,37 +80,4 @@ For full rule-by-rule behavior, see the manifest linting reference and `monochan
 
 <!-- {/manifestRepositoryLintReadmeSummary} -->
 
-## Configuration
-
-```toml
-[lints]
-use = ["cargo/recommended", "npm/recommended"]
-exclude = ["examples/**", "fixtures/**"]
-
-[lints.rules]
-"cargo/internal-dependency-workspace" = "error"
-"npm/workspace-protocol" = "error"
-"changesets/duplicate" = "error"
-
-[[lints.scopes]]
-name = "published cargo packages"
-match = { ecosystems = ["cargo"], managed = true, publishable = true }
-rules = { "cargo/required-package-fields" = "error" }
-```
-
-Rules accept either a simple severity (`"error"`, `"warning"`, `"off"`) or a table with `level` and rule-specific options.
-
-Use presets for the baseline policy and then layer explicit rules or scopes for exceptions. Scopes are useful when published packages need stricter metadata than fixtures, examples, private tools, or generated manifests.
-
-### Type-scoped changeset rules
-
-Changelog types can carry their own body policy through `changesets/types/<type>` rules. The `<type>` segment must match a configured changelog type (for example a `breaking` type can require migration notes even when the repo has multiple bump severities):
-
-```toml
-[lints.rules]
-"changesets/types/breaking" = { level = "error", min_body_chars = 60, require_code_block = true }
-```
-
-Scoped options mirror `changesets/bump/<severity>`: `min_body_chars`, `max_body_chars`, `require_code_block`, and `required_bump`.
-
-Run `monochange check` before release previews and before merging configuration changes.
+Run `monochange check` before release previews and before merging configuration or manifest edits.

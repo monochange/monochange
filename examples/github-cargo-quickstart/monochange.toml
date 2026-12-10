@@ -1,3 +1,5 @@
+#:schema https://monochange.github.io/monochange/schemas/monochange.schema.json
+
 [defaults]
 package_type = "cargo"
 warn_on_group_mismatch = true
@@ -6,17 +8,31 @@ warn_on_group_mismatch = true
 path = "{{ path }}/CHANGELOG.md"
 format = "keep_a_changelog"
 
-[package.core]
-path = "crates/core"
-
 [package.cli]
 path = "crates/cli"
 
+[package.core]
+path = "crates/core"
+
 [group.sdk]
-packages = ["core", "cli"]
+packages = ["cli", "core"]
 tag = true
 release = true
 version_format = "primary"
+
+[lints]
+use = ["changesets/recommended", "cargo/recommended"]
+
+[lints.rules]
+"cargo/sorted-dependencies" = "error"
+
+[ecosystems.cargo]
+enabled = true
+
+[ecosystems.cargo.publish]
+enabled = true
+mode = "external"
+trusted_publishing = true
 
 [source]
 provider = "github"
@@ -44,17 +60,3 @@ skip_labels = ["no-changeset-required"]
 comment_on_failure = true
 changed_paths = ["crates/**"]
 ignored_paths = ["docs/**", "README.md"]
-
-[ecosystems.cargo]
-enabled = true
-
-[ecosystems.cargo.publish]
-enabled = true
-mode = "external"
-trusted_publishing = true
-
-[lints]
-use = ["cargo/recommended"]
-
-[lints.rules]
-"cargo/sorted-dependencies" = "error"

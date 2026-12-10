@@ -18,7 +18,7 @@ It is the step that unlocks:
 - changelog rendering
 - release target calculation
 - structured `release.*` template context
-- the cached `.monochange/release-manifest.json` artifact exposed as `manifest.path`
+- the cached `.monochange/local/release-manifest.json` artifact exposed as `manifest.path`
 - later steps such as `CommitRelease`, `PublishRelease`, `OpenReleaseRequest`, and `CommentReleasedIssues`
 
 If your command eventually needs release metadata, start with `PrepareRelease` rather than trying to reconstruct that state in shell.
@@ -63,7 +63,7 @@ It can produce:
 - updated changelogs
 - deleted or consumed changeset files
 - release target information
-- a cached release manifest at `.monochange/release-manifest.json`
+- a cached release manifest at `.monochange/local/release-manifest.json`
 - final command output in markdown, text, or JSON form
 - structured `release.*` template values for later `Command` steps
 - `manifest.path` for later `Command` steps that need the on-disk JSON artifact

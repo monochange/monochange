@@ -12,41 +12,22 @@ Examples:
 
 monochange solves that by storing a durable release declaration in git history and then using that declaration to move the whole release set forward together.
 
-## The two artifacts: release manifest vs release record
+## The two artifacts: release manifest vs. release record
 
-monochange has two related but different release artifacts:
+`monochange` uses two distinct release artifacts:
 
-| Artifact                                                      | What it means                                  | When it exists                                    | What it is for                                                                    |
-| ------------------------------------------------------------- | ---------------------------------------------- | ------------------------------------------------- | --------------------------------------------------------------------------------- |
-| cached release manifest (`.monochange/release-manifest.json`) | what monochange is preparing right now         | during command execution and cached locally       | CI, MCP/server consumers, previews, downstream automation, and AI/agent workflows |
-| `ReleaseRecord`                                               | what this release commit historically declared | inside the monochange-managed release commit body | later inspection and repair from git history                                      |
+| Artifact                                                            | What it means                                  | Where it lives                                                                   | What it is for                                                                  |
+| ------------------------------------------------------------------- | ---------------------------------------------- | -------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| cached release manifest (`.monochange/local/release-manifest.json`) | what `monochange` is preparing right now       | transient local cache (gitignored under `.monochange/local/`)                    | CI, MCP consumers, previews, downstream automation, and agent workflows         |
+| `ReleaseRecord`                                                     | what this release commit historically declared | embedded in the release commit body and `.monochange/releases/<id>/release.json` | post-merge tagging, publish readiness, package publishing, sync, and tag repair |
 
-Plain-language summary:
-
-- manifest = "what monochange is preparing right now"
-- release record = "what this release commit historically declared"
-
-If you prefer the emphasized version:
-
-- **manifest** = "what monochange is preparing right now"
-- **release record** = "what this release commit historically declared"
-
-The important consequence is that `ReleaseRecord` does **not** replace the cached release manifest.
-
-Use the manifest when you want execution-time automation. Use the release record when you want history-time inspection, post-merge tagging, or repair.
+Use the cached release manifest for execution-time previews and automation. Use the durable `ReleaseRecord` for history-time inspection, post-merge tagging, registry publishing, and release repair.
 
 ## Where the release record lives
 
-monochange writes the durable `ReleaseRecord` into the body of the monochange-managed release commit.
+`monochange` writes the durable `ReleaseRecord` both in the release commit body (inside a reserved structured JSON block beneath a compact human summary) and as a committed JSON file at `.monochange/releases/<id>/release.json`. Because the record travels with git history, downstream jobs can always reconstruct the exact release set from a commit or tag.
 
-That means the repair anchor travels with git history itself instead of living in a mutable receipt file somewhere in the repository tree.
-
-The release commit body contains:
-
-1. a compact human-readable release summary
-2. a reserved monochange release-record block with structured JSON
-
-The `ReleaseRecord` JSON schema is published with the book at <https://monochange.github.io/monochange/schemas/release-record.schema.json>. Stable generated copies use public schema-version suffixes, starting with <https://monochange.github.io/monochange/schemas/release-record.v0.1.schema.json>.
+The `ReleaseRecord` JSON schema is published at <https://monochange.github.io/monochange/schemas/release-record.schema.json>.
 
 ## How monochange finds a release later
 
@@ -180,11 +161,9 @@ The main fields exposed there are:
 - `retarget.provider_results`
 - `retarget.status`
 
-## Provider scope in v1
+## Provider scope
 
-GitHub is the first provider with release retarget sync support.
-
-When provider sync is unsupported, monochange reports that clearly in dry-run and real execution paths rather than pretending the operation completed.
+GitHub supports automatic release retarget sync. When provider sync is unsupported for another host, `monochange` reports that clearly in both dry-run and real execution paths rather than pretending the operation completed.
 
 ## Keep using release manifests for automation
 

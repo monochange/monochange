@@ -66,8 +66,8 @@ jobs:
 
       - name: publish packages
         run: |
-          devenv shell -- monochange publish readiness --from HEAD --output .monochange/readiness.json
-          devenv shell -- monochange publish packages --output .monochange/publish-result.json
+          monochange publish readiness --from HEAD --output .monochange/local/readiness.json
+          monochange publish packages --output .monochange/local/publish-result.json
 ```
 
 This is the best fit when:

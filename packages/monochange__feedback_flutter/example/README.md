@@ -1,15 +1,19 @@
-# feedback_example
+# `monochange_feedback` Flutter example
 
-A new Flutter project.
+Example Flutter host application demonstrating `FeedbackClient`, `ClientToken`, and `FeedbackSheet` across Android and iOS.
 
-## Getting Started
+## What this example demonstrates
 
-This project is a starting point for a Flutter application.
+- Requesting a backend-issued mobile feedback session token via `getClientToken` (keeping host credentials strictly on the server)
+- Passing a stable `identityKey` and clearing cached session state when switching signed-in accounts
+- Presenting `FeedbackSheet` from a custom launcher with screen context (`route`, app version, locale)
+- Disposing the owned `FeedbackClient` with `close()` on widget teardown
 
-A few resources to get you started if this is your first Flutter project:
+## Running locally
 
-- [Learn Flutter](https://docs.flutter.dev/get-started/learn-flutter)
-- [Write your first Flutter app](https://docs.flutter.dev/get-started/codelab)
-- [Flutter learning resources](https://docs.flutter.dev/reference/learning-resources)
+```bash
+flutter pub get
+flutter run
+```
 
-For help getting started with Flutter development, view the [online documentation](https://docs.flutter.dev/), which offers tutorials, samples, guidance on mobile development, and a full API reference.
+See the [Flutter integration guide](https://monochange.dev/book/guide/feedback-widget#flutter) for backend session token setup and customization options.

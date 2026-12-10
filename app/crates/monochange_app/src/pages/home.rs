@@ -14,7 +14,6 @@ use leptos_meta::Title;
 use crate::components::arrow::ArrowIcon;
 use crate::components::brand_icon::BrandIcon;
 use crate::links::BOOK_URL;
-use crate::links::FIRST_PLAN_URL;
 use crate::links::SOURCE_URL;
 use crate::server_fns::auth::SessionUser;
 use crate::server_fns::auth::get_session;
@@ -396,7 +395,7 @@ impl leptos_router::LazyRoute for HomeRoute {
 #[component]
 fn HomeHero(workspace_href: Memo<String>) -> impl IntoView {
 	view! {
-		<section class="relative overflow-hidden bg-hero text-mist" aria-label="monochange">
+		<section class="relative overflow-hidden bg-hero hero-glow text-mist" aria-label="monochange">
 			<div class=format!(
 				"{SITE} grid min-h-[min(100svh,60rem)] grid-cols-1 content-center items-center gap-12 py-[clamp(3rem,7vh,5rem)] min-[900px]:grid-cols-[minmax(0,1fr)_minmax(0,24rem)] min-[1050px]:grid-cols-[minmax(0,1fr)_minmax(0,32rem)] min-[900px]:gap-10 min-[1050px]:gap-12 max-[760px]:gap-8"
 			)>
@@ -516,6 +515,11 @@ fn PlanConsole() -> impl IntoView {
 									let status = row_status(package, selected.get(), bump.get());
 									let style = row_style(status);
 									let next = next_version_text(package, status);
+									let next_motion = if status == RowStatus::Unchanged {
+										"inline-block"
+									} else {
+										"inline-block animate-[version-roll_0.45s_cubic-bezier(0.16,1,0.3,1)] motion-reduce:animate-none"
+									};
 									view! {
 										<tr class=format!(
 											"border-b border-[color-mix(in_srgb,var(--mc-hero-fg)_10%,transparent)] last:border-0 {}",
@@ -557,7 +561,7 @@ fn PlanConsole() -> impl IntoView {
 												"whitespace-nowrap py-2 pr-3 font-mono text-[0.8rem] {}",
 												style.next,
 											)>
-												<span class="inline-block animate-[version-roll_0.45s_cubic-bezier(0.16,1,0.3,1)] motion-reduce:animate-none">
+												<span class=next_motion>
 													{if next == "—" {
 														view! { <span aria-hidden="true">"—"</span><span class="sr-only">"No release"</span> }.into_any()
 													} else {
@@ -601,7 +605,7 @@ fn WorkflowSection() -> impl IntoView {
 		),
 		(
 			"Prepare the release",
-			"Write versions and changelogs, then publish from CI when you're ready.",
+			"Write versions and changelogs, then open release PRs and publish from CI.",
 			"monochange prepare",
 		),
 	];
@@ -634,8 +638,8 @@ fn WorkflowSection() -> impl IntoView {
 					})
 					.collect_view()}
 			</ol>
-			<a href=FIRST_PLAN_URL class=format!("mt-10 {TEXT_LINK}")>
-				"Plan your first release"
+			<a href=format!("{BOOK_URL}/guide/00-start-here") class=format!("mt-10 {TEXT_LINK}")>
+				"Follow your first release plan"
 				<ArrowIcon />
 			</a>
 		</section>
@@ -679,7 +683,10 @@ fn EcosystemSection() -> impl IntoView {
 			</ul>
 			<p class="ecosystem-more mt-8 text-[0.95rem] text-mute text-pretty">
 				"Also Swift, CocoaPods, Gradle, and GitHub Actions. "
-				<a class="font-semibold text-brand-600 underline underline-offset-4 dark:text-brand-400" href="/book/guide/ecosystems">"See every ecosystem"<span aria-hidden="true">" →"</span></a>
+				<a href=format!("{BOOK_URL}/guide/ecosystems") class=TEXT_LINK>
+					"See every ecosystem"
+					<ArrowIcon />
+				</a>
 			</p>
 		</section>
 	}
@@ -717,6 +724,7 @@ fn WorkspaceSection(workspace_href: Memo<String>) -> impl IntoView {
 						class=format!("mt-8 {BTN} {BTN_LIGHT}")
 					>
 						"Open your projects"
+						<ArrowIcon />
 					</a>
 				</div>
 				<ul class="list-none">

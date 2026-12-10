@@ -19,8 +19,8 @@ Inferred from the existing toolkit and documentation: developers maintaining sev
 - The name is always lowercase: monochange.
 - Keep the selected flowing three-part mark and custom wordmark, with the Ultraviolet release floor identity (`--mc-*`): the mark’s violet is the interface accent over lavender and aubergine neutrals.
 - The product is free. Pricing must explicitly say “Hey, this is free” and offer no paid tiers.
-- Docs live at https://monochange.dev/book and are labeled "Docs" in the UI.
-- Explain GitHub App installation in the docs. The current public GitHub App URL returns 404; do not present it as an available installation until setup is complete.
+- Docs must lead to the published monochange book at https://monochange.github.io/monochange/.
+- Explain GitHub App installation in the book. The current public GitHub App URL returns 404; do not present it as an available installation until setup is complete.
 - Preserve working GitHub authentication, repository management, light/dark themes, and browser icons.
 - Use the existing Rust/Leptos application and DigitalOcean deployment. Do not publish packages or manually trigger docs/release workflows.
 

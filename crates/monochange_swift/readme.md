@@ -13,7 +13,7 @@
 
 <!-- {=crateReadmeBadgeRow:"monochange_swift"} -->
 
-[![Crates.io](https://img.shields.io/badge/crates.io-monochange**swift-orange?logo=rust)](https://crates.io/crates/monochange_swift) [![Docs.rs](https://img.shields.io/badge/docs.rs-monochange**swift-1f425f?logo=docs.rs)](https://docs.rs/monochange_swift/) [![CI](https://github.com/monochange/monochange/actions/workflows/ci.yml/badge.svg)](https://github.com/monochange/monochange/actions/workflows/ci.yml) [![Coverage](https://codecov.io/gh/monochange/monochange/branch/main/graph/badge.svg?flag=monochange_swift)](https://codecov.io/gh/monochange/monochange?flag=monochange_swift) [![License](https://img.shields.io/badge/license-Unlicense-blue.svg)](https://opensource.org/license/unlicense)
+[![Crates.io](https://img.shields.io/badge/crates.io-monochange__swift-orange?logo=rust)](https://crates.io/crates/monochange_swift) [![Docs.rs](https://img.shields.io/badge/docs.rs-monochange__swift-1f425f?logo=docs.rs)](https://docs.rs/monochange_swift/) [![CI](https://github.com/monochange/monochange/actions/workflows/ci.yml/badge.svg)](https://github.com/monochange/monochange/actions/workflows/ci.yml) [![Coverage](https://codecov.io/gh/monochange/monochange/branch/main/graph/badge.svg?flag=monochange_swift)](https://codecov.io/gh/monochange/monochange?flag=monochange_swift) [![License](https://img.shields.io/badge/license-Unlicense-blue.svg)](https://opensource.org/license/unlicense)
 
 <!-- {/crateReadmeBadgeRow} -->
 

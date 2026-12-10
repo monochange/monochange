@@ -202,3 +202,58 @@ fn chapter_descriptions_come_from_the_introduction() {
 	assert!(!description.contains('('), "{description}");
 	assert!(description.chars().count() <= 156, "{description}");
 }
+
+#[test]
+fn nest_navigation_attaches_child_chapters_to_parent_branch() {
+	let make = |title: &str, depth: u8| {
+		ChapterLink {
+			title: title.to_owned(),
+			href: format!("/book/{title}"),
+			section: "Reference".to_owned(),
+			depth,
+		}
+	};
+	let branches = nest_navigation(vec![
+		make("cli-steps", 0),
+		make("step-validate", 1),
+		make("step-prepare", 1),
+		make("versions", 0),
+	]);
+	assert_eq!(branches.len(), 2);
+	assert_eq!(branches[0].item.title, "cli-steps");
+	assert_eq!(branches[0].children.len(), 2);
+	assert_eq!(branches[1].item.title, "versions");
+	assert!(branches[1].children.is_empty());
+}
+
+#[test]
+fn group_search_hits_keeps_chapter_rank_and_groups_duplicates() {
+	let hit = |chapter: &str, href: &str| {
+		BookSearchHit {
+			chapter: chapter.to_owned(),
+			section: "Guide".to_owned(),
+			heading: Some(href.to_owned()),
+			href: href.to_owned(),
+			snippet: String::new(),
+		}
+	};
+	let grouped = group_search_hits(vec![
+		hit("Config", "/a#1"),
+		hit("Setup", "/b#1"),
+		hit("Config", "/a#2"),
+		hit("Setup", "/b#2"),
+	]);
+	let hrefs = grouped
+		.iter()
+		.map(|item| item.href.as_str())
+		.collect::<Vec<_>>();
+	assert_eq!(hrefs, vec!["/a#1", "/a#2", "/b#1", "/b#2"]);
+}
+
+#[test]
+fn rendered_book_includes_mobile_toc_and_collapsible_nested_branches() {
+	let page = page("reference/cli-steps/01-validate");
+	let html = Owner::new().with(|| view! { <BookPageView result=Ok(Some(page)) /> }.to_html());
+	assert!(html.contains("class=\"book-mobile-toc\""), "{html}");
+	assert!(html.contains("class=\"book-nav-branch\""), "{html}");
+}

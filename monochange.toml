@@ -127,8 +127,7 @@ This changelog is managed by [monochange](https://github.com/monochange/monochan
 #   {{ target_id }}     — release owner id (package or group)
 #   {{ bump }}          — bump severity (none, patch, minor, major)
 #   {{ type }}          — optional change type (e.g. "security", "note")
-#   {{ context }}       — rendered context context block
-#   {{ context }}    — alias for {{ context }}
+#   {{ context }}       — rendered provenance context block
 #   {{ changeset_path }} — path to the changeset file
 #   {{ change_owner }}, {{ change_owner_link }}
 #   {{ review_request }}, {{ review_request_link }}
@@ -255,7 +254,8 @@ mode = "release"
 #   path  — relative path from repo root to the package directory
 #
 # Optional fields:
-#   type                    — "cargo", "npm", "deno", "dart", "flutter"
+#   type                    — "cargo", "npm", "dart", "python", "go", "swift",
+#                             "cocoapods", "gradle", "github_actions"
 #                             (not needed when defaults.package_type is set)
 #   changelog               — true, false, "path/to/changelog.md", or a table
 #                             with { path, format }; overrides [defaults.changelog]

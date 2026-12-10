@@ -278,15 +278,15 @@ The feedback protocol is a set of leptoskit RPC operations. Each is a `POST /api
 | `feedback_sdk_reply`                | `project`, `id`, `input: {body}`              | Add a discussion reply                                                |
 | `feedback_sdk_vote`                 | `project`, `id`, `voted`                      | Add (`true`) or remove (`false`) the current user's vote              |
 
-Each operation publishes its argument and result JSON Schema through leptoskit's API catalog. The REST routes under `/api/v1/feedback/{project}` (`/suggestions`, `/conversations`, `/items`, and so on) remain as aliases for SDK releases that predate the RPC operations; both run the same handlers.
+Each operation publishes its argument and result JSON Schema through leptoskit's API catalog. Equivalent REST routes under `/api/v1/feedback/{project}` (`/suggestions`, `/conversations`, `/items`, and so on) invoke the same handlers.
 
 Choosing a match does not silently submit or vote. The SDKs preserve submission keys across retries. Stale draft versions return `409`; reload the draft before editing further. Errors have `code` and `message`; quota failures return `429` with `Retry-After`. Quotas are persisted per project, app, and subject, while the existing server middleware also limits client addresses. Refreshing a token cannot reset a user's quota.
 
-Draft conversations are private and expire after 30 days. Sessions expire after ten minutes; idempotency records are kept for a day. The current storage uses the project's versioned feedback document, so very large projects should plan a move to per-item storage before exhausting document limits.
+Draft conversations are private and expire after 30 days. Sessions expire after ten minutes; idempotency records are kept for a day.
 
 ## Context and privacy
 
-The first release accepts text and explicit route or screen context, app version, locale, and an optional stable element identifier. SDKs strip query strings and fragments from supplied routes. Prefer safe route templates over URLs containing account data. Screenshots, recordings, DOM scraping, and automatic logs are separate future opt-ins.
+Feedback submissions accept text, explicit route or screen context, app version, locale, and an optional stable element identifier. SDKs strip query strings and fragments from supplied routes. Prefer safe route templates over URLs containing account data; do not attach sensitive user data or DOM dumps.
 
 Suggestions contain only requests permitted on the project's user-facing roadmap. Plans, private drafts, held reports, and maintainer discussion never become suggestion candidates. Existing disclosure and screening rules apply to published titles, discussion, repository briefs, and model input.
 

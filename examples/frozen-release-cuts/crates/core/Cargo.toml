@@ -1,0 +1,7 @@
+[package]
+name = "velocity_core"
+version = "1.2.0"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Core library for the frozen release cuts example"

@@ -32,16 +32,6 @@ use crate::pages::install::InstallRoute;
 use crate::pages::pricing::PricingRoute;
 use crate::server_fns::auth::SessionUser;
 
-// Leptos strips literal comments. The inert template below preserves this
-// contract in server output and occupies the same node during hydration.
-const WEBSITE_DIRECTION: &str = "<!--
-THESIS: Change one package. See every release it touches.
-OWN-WORLD: Ultraviolet hero (#190c42), violet brand, saffron signal, mint/saffron/flare bumps, Bricolage + Hanken, --mc-* tokens.
-STORY: Install the CLI or open your projects; prove the release plan, then the workspace and feedback portal.
-FIRST VIEWPORT: Full-bleed hero with mark + wordmark, one headline, one sentence, CTAs.
-FINISH: Follow app/DESIGN.md; keep auth and workspace routes intact.
--->";
-
 /// The site-wide description; portal pages set their own.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const SITE_DESCRIPTION: &str = "Free, open-source release planning for monorepos. Coordinate projects, releases, and feedback for your organizations across Cargo, npm, Dart, Python, and Go.";
@@ -132,7 +122,6 @@ pub fn App() -> impl IntoView {
 	provide_meta_context();
 
 	view! {
-		<template id="website-direction" inner_html=WEBSITE_DIRECTION />
 		<Stylesheet id="leptos" href=monochange_shared::routing::WEBSITE_STYLESHEET />
 		<Title text="monochange — Release planning for monorepos" />
 		<Router>
@@ -276,7 +265,6 @@ fn LoginPage() -> impl IntoView {
 	}
 }
 
-// ── Auth Callback Page ──
 /// Login and device-management pages load independently.
 #[derive(Clone)]
 struct LoginRoute;

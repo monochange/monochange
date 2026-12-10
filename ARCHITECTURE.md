@@ -27,12 +27,12 @@
 
 - `crates/monochange_core` defines shared domain types, command definitions, release artifacts, and lint contracts.
 - `crates/monochange_graph` builds release plans from normalized package and dependency data.
-- `crates/monochange_semver` and `crates/monochange_analysis` provide compatibility and semantic-diff evidence.
-- `crates/monochange_changelog` renders changelogs and release notes from structured change data.
-- `crates/monochange_publish` handles registry publishing and trusted-publishing capability helpers.
-- `crates/monochange_ecmascript` shares JavaScript/TypeScript ecosystem utilities across the npm, Deno, and JSR adapters.
-- `crates/monochange_schema` owns the generated JSON Schema assets for `monochange.toml`.
-- `crates/monochange_snapshot` provides snapshot-style output helpers for deterministic CLI rendering.
+- `crates/monochange_semver`, `crates/monochange_analysis`, and `crates/monochange_classification` provide compatibility, semantic-diff, and evidence-backed change classification.
+- `crates/monochange_changelog` renders changelogs and multi-stream release notes from structured change data.
+- `crates/monochange_publish` handles registry publishing, placeholder bootstrapping, rate-limit batching, and trusted-publishing capability helpers.
+- `crates/monochange_ecmascript` shares `oxc_parser`-based JavaScript/TypeScript export-snapshot and semantic-diff utilities across the npm and Deno adapters.
+- `crates/monochange_schema` owns versioned JSON wire contracts and generated JSON Schema assets for `monochange.toml`, `.monochange/overrides.toml`, and release records.
+- `crates/monochange_snapshot` owns framework-neutral CLI command-surface snapshots (`clap` extractor + foreign emitters) and semantic diffing.
 - `crates/monochange_telemetry` provides the local-only telemetry event sink.
 - `crates/monochange_test_helpers` shares fixture and assertion helpers across unit tests.
 
@@ -41,10 +41,13 @@
 - Ecosystem crates own package-manager-specific behavior:
   - `crates/monochange_cargo`
   - `crates/monochange_npm`
-  - `crates/monochange_deno` (deprecated; frozen until removal in monochange 1.0.0)
   - `crates/monochange_dart`
   - `crates/monochange_python`
   - `crates/monochange_go`
+  - `crates/monochange_swift`
+  - `crates/monochange_cocoapods`
+  - `crates/monochange_gradle`
+  - `crates/monochange_deno` (deprecated)
 - Source-provider crates own hosted automation behavior:
   - `crates/monochange_github`
   - `crates/monochange_gitlab`
@@ -54,13 +57,14 @@
 
 ### Configuration and linting support
 
-- `crates/monochange_config` parses and normalizes `monochange.toml`, then delegates adapter-specific validation when behavior depends on a concrete ecosystem or provider.
-- `crates/monochange_lint` and `crates/monochange_linting` provide the generic lint engine and authoring helpers.
+- `crates/monochange_config` parses, formats, and normalizes `monochange.toml` and `.monochange/overrides.toml`, then delegates adapter-specific validation when behavior depends on a concrete ecosystem or provider.
+- `crates/monochange_lint` provides the generic lint engine and `monochange_linting` provides authoring helpers and macros.
 
 ### Packages and assistant surfaces
 
-- `packages/monochange__cli` ships the npm CLI wrapper.
-- `packages/monochange__skill` ships the layered assistant skill bundle.
+- `packages/monochange__cli` ships the npm CLI wrapper (`@monochange/cli`).
+- `packages/monochange__skill` ships the layered agent skill bundle (`@monochange/skill`), synced into `crates/monochange/skill/` for offline CLI access.
+- `packages/monochange__feedback`, `packages/monochange__feedback-react-native`, `packages/monochange__feedback_flutter`, and `packages/monochange__feedback-worker` ship the product feedback SDKs and connected agent worker.
 
 ## Placement rules
 

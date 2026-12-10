@@ -9,24 +9,14 @@ This repository uses `devenv` for a reproducible shell.
 <!-- {=repoDevEnvironmentSetupCode} -->
 
 ```bash
+# Enter the pinned Nix/devenv shell (Rust, Node, pnpm, mdt, mdbook, dprint)
 devenv shell
+
+# Install workspace dependencies and verify the repository
 install:all
 monochange step validate
-monochange discover --format json
-monochange run change --package monochange --bump minor --reason "add release planning"
-monochange step diagnose-changesets --format json
-monochange run release --dry-run --format json
-monochange step publish-release --dry-run --format json
-monochange step open-release-request --dry-run --format json
-monochange step release-record --from v1.2.3
-monochange step tag-release --from HEAD --dry-run --format json
-monochange publish readiness --from HEAD --output .monochange/readiness.json
-monochange publish placeholder
-monochange publish readiness --from HEAD --output .monochange/readiness.json
-monochange step plan-publish-rate-limits --readiness .monochange/readiness.json --format json
-monochange publish packages --output .monochange/publish-result.json
-monochange step retarget-release --from v1.2.3 --target HEAD --dry-run
-monochange run release
+monochange check
+monochange preview --diff
 ```
 
 <!-- {/repoDevEnvironmentSetupCode} -->
@@ -56,7 +46,8 @@ monochange --help
 docs:check
 docs:update
 monochange step validate
-monochange run change --package monochange --bump patch --reason "describe the change"
+monochange check
+monochange create --package monochange --bump patch --reason "describe the change"
 lint:all
 test:all
 coverage:all
@@ -80,7 +71,7 @@ build:book
 
 - Every non-trivial behavior change starts with a failing test.
 - Release-planning logic needs realistic fixture coverage.
-- Cross-ecosystem behavior should remain consistent across Cargo, npm-family, Deno, Dart, Flutter, Python, and Go.
+- Cross-ecosystem behavior should remain consistent across Cargo, npm-family, Dart/Flutter, Python, Go, Swift, CocoaPods, Gradle, and GitHub Actions.
 - `monochange step validate` should stay green alongside the rest of the validation suite.
 
 ## Agent skill evals

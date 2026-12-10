@@ -10,29 +10,35 @@ These commands solve different automation problems:
 
 <!-- {=projectCommandAutomationMatrix} -->
 
-These are common commands for repositories using monochange. Optional `[cli.*]` workflows run as `monochange run <name>`; built-ins such as `discover`, `create`, `preview`, `prepare`, and `affected` work without those definitions. Every built-in step is also exposed as `monochange step <name>`.
+Built-in commands such as `discover`, `check`, `create`, `next`, `preview`, `prepare`, `notes`, `affected`, `ci`, `publish`, `skill`, and `mcp` work without `[cli.*]` definitions. Every built-in step is also exposed as `monochange step <name>`. Optional `[cli.<name>]` tables run as `monochange run <name>`.
 
-| Goal                             | Command                                                             | Use it when                                                                                                                        |
-| -------------------------------- | ------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| Validate config and changesets   | `monochange step validate`                                          | You changed `monochange.toml` or `.changeset/*.md` files                                                                           |
-| Format configuration             | `monochange format`                                                 | You want canonical section, package, group, and CLI ordering without manually re-sorting entries                                   |
-| Inspect package ids and groups   | `monochange discover --format json`                                 | You need the normalized workspace model                                                                                            |
-| Sync internal dependency ranges  | `monochange versions sync --dry-run`                                | You want internal dependency references to match canonical workspace package versions                                              |
-| Check the next version           | `monochange next`                                                   | You want the next release group and package versions from pending changesets, without writing any release state                    |
-| Create release intent            | `monochange create --package <id> --bump <severity> --reason "..."` | You need a new `.changeset/*.md` file                                                                                              |
-| Audit pending release context    | `monochange step diagnose-changesets --format json`                 | You need git provenance, PR/MR links, or related issues                                                                            |
-| Preview the release plan         | `monochange preview --diff`                                         | You want changelog/version patches without mutating the repo                                                                       |
-| Create a durable release commit  | `monochange step commit-release`                                    | You want a monochange-managed release commit with an embedded `ReleaseRecord`                                                      |
-| Open or update a release request | `monochange step open-release-request`                              | You want a long-lived release PR/MR branch updated from current release state                                                      |
-| Inspect a past release commit    | `monochange step release-record --from <ref>`                       | You need the durable release declaration from git history                                                                          |
-| Check package publish readiness  | `monochange publish readiness --from HEAD --output <path>`          | You want a non-mutating preflight report before package publication                                                                |
-| Dry-run configured publishing    | `monochange run publish-check`                                      | This repository, or another repo with a similar `[cli.publish-check]`, should exercise publishing in CI without registry mutations |
-| Plan ready package publishing    | `monochange step plan-publish-rate-limits --readiness <path>`       | You want rate-limit batches that exclude non-ready package work                                                                    |
-| Publish packages to registries   | `monochange publish packages --output <path>`                       | You want `cargo publish`, `npm publish`, or `dart pub publish` style package publication                                           |
-| Bootstrap release packages       | `monochange publish placeholder`                                    | You need a release-record-scoped placeholder bootstrap artifact before rerunning readiness                                         |
-| Create post-merge release tags   | `monochange step tag-release --from HEAD`                           | You merged a monochange release commit and now need to create and push its declared tag set                                        |
-| Repair a recent release          | `monochange step retarget-release --from <tag> --target <commit>`   | You need to retarget a just-created release to a later commit                                                                      |
-| Publish hosted/provider releases | `monochange step publish-release`                                   | You want GitHub/GitLab/Gitea release objects from prepared release state                                                           |
+| Goal                                  | Command                                                                                 | Use it when                                                                                                |
+| ------------------------------------- | --------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| Validate config and changesets        | `monochange step validate`                                                              | You edited `monochange.toml`, `.monochange/overrides.toml`, or `.changeset/*.md`                           |
+| Lint manifests and changesets         | `monochange check`                                                                      | You want validation plus ecosystem manifest and changeset lint rules (`--fix` applies safe autofixes)      |
+| Format configuration                  | `monochange format`                                                                     | You want canonical section, package, group, and workflow ordering in `monochange.toml`                     |
+| Inspect package ids and groups        | `monochange discover --format json`                                                     | You need the normalized workspace model and dependency graph                                               |
+| Sync internal dependency ranges       | `monochange versions sync --dry-run`                                                    | You want internal dependency references aligned to canonical workspace versions                            |
+| Classify API and CLI diffs            | `monochange change classify --detection-level semantic --format json`                   | You want evidence-backed bump proposals comparing the PR against both base and latest release              |
+| Create release intent                 | `monochange create --package <id> --bump <severity> --reason "..."`                     | You need a new `.changeset/*.md` file (or pass `-i` for the interactive wizard)                            |
+| Audit pending changeset provenance    | `monochange step diagnose-changesets --format json`                                     | You need git provenance, PR/MR links, or linked issues for pending changesets                              |
+| Check next versions (read-only)       | `monochange next`                                                                       | You want planned package and group versions from pending changesets without writing files                  |
+| Preview release plan and file diffs   | `monochange preview --diff`                                                             | You want full changelog and manifest diffs without mutating the workspace                                  |
+| Render one release-note output        | `monochange notes --output <id> [--target <id>]`                                        | You want one configured audience output (Markdown, JSON, or text) without preparing a release              |
+| Evaluate PR changeset coverage        | `monochange affected --verify --from origin/main --format json`                         | CI should verify changed packages have matching changesets                                                 |
+| Gate conditional CI jobs              | `monochange ci decide --format github-outputs --on-error run-all`                       | CI should skip unaffected jobs safely based on the dependency graph (and optional decision model)          |
+| Create a durable release commit       | `monochange step commit-release`                                                        | You want a release commit carrying a durable `ReleaseRecord`                                               |
+| Open or update a release request      | `monochange step open-release-request`                                                  | You want a rolling release PR/MR or frozen release cut updated from current release state                  |
+| Inspect a past release record         | `monochange step release-record --from <ref>`                                           | You need the durable release declaration from a commit or tag                                              |
+| Create post-merge release tags        | `monochange step tag-release --from HEAD`                                               | A release commit landed on the release branch and needs its declared git tags                              |
+| Sync published cut bookkeeping        | `monochange step open-sync-request --from HEAD`                                         | A frozen release cut published and needs its release record and changelog synced back to the base branch   |
+| Check package publish readiness       | `monochange publish readiness --from HEAD --output .monochange/local/readiness.json`    | You want non-mutating registry and OIDC preflight checks before publishing                                 |
+| Bootstrap missing registry packages   | `monochange publish placeholder`                                                        | First-time packages need a `0.0.0` placeholder published before trusted-publishing enrollment              |
+| Plan rate-limited publish batches     | `monochange step plan-publish-rate-limits --readiness .monochange/local/readiness.json` | You want dependency-ordered publish batches sized for registry rate limits                                 |
+| Publish packages to registries        | `monochange publish packages --output .monochange/local/publish-result.json`            | You want built-in publishing to `crates.io`, `npm`, `pub.dev`, PyPI, Go proxy, CocoaPods, or Maven Central |
+| Publish hosted/provider releases      | `monochange step publish-release`                                                       | You want GitHub, GitLab, Gitea, or Forgejo releases created from prepared release state                    |
+| Repair a recent release               | `monochange step retarget-release --from <tag> --target <commit>`                       | You need to move a recently created release tag set to a follow-up commit                                  |
+| Read offline agent skill or start MCP | `monochange skill` / `monochange mcp`                                                   | An AI agent needs full bundled documentation or structured JSON tools over stdio                           |
 
 <!-- {/projectCommandAutomationMatrix} -->
 
@@ -71,7 +77,7 @@ The dry run resolves the same publish set and dependency-aware batches as a real
 Use it at two checkpoints:
 
 1. **A required CI job on every pull request.** Changes that would break publication fail CI instead of merging. This protects the default branch, but the pull request tree is not yet the release tree, so problems that only appear after versions change can still slip through.
-2. **A simulated release commit.** In the same pull request, create the release commit locally without pushing (`monochange run release --commit`), run the dry-run publish check against that tree, then discard the commit. This validates the exact bumped versions, manifests, and changelogs the release will publish, and it is the strongest pre-merge signal.
+2. **A simulated release commit.** In the same pull request, create a local release commit without pushing (`monochange prepare && monochange step commit-release`, or your repository's release workflow), run `monochange publish packages --dry-run` against that tree, then discard the commit. This validates the exact bumped versions, manifests, and changelogs the release will publish, and it is the strongest pre-merge signal.
 
 For compiled ecosystems, also verify packages build from their packaged tarballs (for example `cargo package --workspace`) so a tarball that cannot compile fails CI instead of surfacing during publication.
 
@@ -83,23 +89,21 @@ Keep a dry-run publish check in the release workflow as the final gate before re
 
 <!-- {=projectCapabilityMatrix} -->
 
-| Capability                                                              | Current status                                                                                                                        |
-| ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| Multi-ecosystem discovery                                               | Cargo, npm/pnpm/Yarn/Bun, Dart, Flutter, Python, Go                                                                                   |
-| Package release planning                                                | Built in                                                                                                                              |
-| Grouped/shared versioning                                               | Built in                                                                                                                              |
-| Internal dependency version synchronization                             | All supported ecosystems via `monochange versions`; release planning also updates supported ecosystems during releases                |
-| Dry-run release diff previews                                           | Built in via `monochange preview --diff`; configured workflows may expose `monochange run release --dry-run --diff`                   |
-| Durable release history and post-merge tagging                          | Built in via `ReleaseRecord`, `monochange step release-record`, `monochange step tag-release`, and `monochange step retarget-release` |
-| Hosted provider releases                                                | GitHub, GitLab, Gitea, Forgejo                                                                                                        |
-| Hosted release requests                                                 | GitHub, GitLab, Gitea, Forgejo                                                                                                        |
-| Python release planning                                                 | Built in for discovery, version rewrites, dependency rewrites, lockfile command inference, and PyPI publishing                        |
-| Go release planning                                                     | Built in for `go.mod` discovery, dependency rewrites, `go mod tidy` inference, and Go proxy tag publishing                            |
-| Built-in registry publishing                                            | `crates.io`, `npm`, `pub.dev`, `pypi`, Go proxy tags; use external mode for custom registries                                         |
-| GitHub npm trusted-publishing diagnostics                               | Built in; registry-side enrollment stays manual or external                                                                           |
-| GitHub trusted-publishing guidance for `crates.io`, `pub.dev`, and PyPI | Built in, but manual registry enrollment is still required                                                                            |
-| GitLab trusted-publishing auto-derivation                               | Not built in                                                                                                                          |
-| Release-retarget sync for hosted releases                               | GitHub first                                                                                                                          |
+| Capability                                | Support                                                                                                                    |
+| ----------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| Multi-ecosystem discovery & planning      | Cargo, npm/pnpm/Yarn/Bun, Dart/Flutter, Python, Go, Swift, CocoaPods, Gradle, GitHub Actions                               |
+| Synchronized version groups & propagation | `[group.<id>]`, declarative `bump_propagation` (`inherit` / fixed floors), explicit version pinning, prerelease state      |
+| Multi-stream release notes                | Developer and product streams; `monochange`, `keep_a_changelog`, JSON, and plain-text outputs via `monochange notes`       |
+| Manifest & changeset linting              | `monochange check` with `--fix`, 10 presets (`changesets`, `cargo`, `npm`, `dart`), and scoped overrides                   |
+| Semantic diff & change classification     | Rust, JS/TS (`oxc_parser`), Dart/Flutter, plus framework-neutral CLI surface snapshots (`monochange snapshot` / `api`)     |
+| Internal dependency synchronization       | `monochange versions sync` (`default`, `exact`, `caret`, `compatible`) and automatic updates during release preparation    |
+| Release workflows & durable records       | Rolling release PRs, frozen release cuts (`strategy = "cut"`), git-embedded `ReleaseRecord`, `tag-release`, `sync-release` |
+| Hosted providers                          | GitHub, GitLab, Gitea, Forgejo (releases, release PRs/MRs, verified commits, hosted GitHub App backend)                    |
+| Built-in registry publishing              | `crates.io`, `npm`, `pub.dev`, PyPI, Go module proxy tags, CocoaPods trunk, Maven Central (`mode = "external"` for others) |
+| OIDC trusted publishing & preflight       | Built-in readiness checks, placeholder bootstrap, rate-limit batching, npm OIDC diagnostics, registry enrollment guidance  |
+| Conditional CI gatekeeper                 | `monochange ci` (`decide`, `verify`, `check`, `analytics`, `history`, `auth`) with feature-aware Cargo graph + AI models   |
+| AI agent integration                      | Embedded offline skill (`monochange skill`), repo-local `monochange subagents`, and 12-tool stdio MCP server               |
+| Product feedback & connected agents       | Web widget/client/iframe (`@monochange/feedback`), React Native, Flutter, and `@monochange/feedback-worker`                |
 
 <!-- {/projectCapabilityMatrix} -->
 
@@ -127,7 +131,7 @@ For GitHub Actions, the most common structure is:
 
 The important current implementation detail is that `monochange publish readiness` can write a preflight artifact from the `ReleaseRecord` on `HEAD`, `monochange publish placeholder` can run release-record-scoped first-time placeholder setup, `monochange publish packages` publishes directly from prepared release or `HEAD` release state, `monochange step tag-release` can create the declared release tags from that same durable record, and `monochange step publish-release` still works from prepared release state when you want a manifest-driven hosted-release job. The readiness artifact also fingerprints publish inputs that affect registry behavior for planning: `monochange.toml`, package manifests, lockfiles, and registry/tooling files such as `.npmrc`, `.cargo/config.toml`, `rust-toolchain.toml`, workspace `Cargo.toml`, and ecosystem manifests.
 
-If the same post-merge job is responsible for both tags and package publication, run `monochange step tag-release --from HEAD` immediately after release-commit detection, then run `monochange publish readiness --from HEAD --output <path>`, use `monochange publish placeholder` only when first-time package setup is required, optionally inspect `monochange step plan-publish-rate-limits --readiness <path>`, and finally run `monochange publish packages --output .monochange/publish-result.json`. Rerun `monochange publish readiness` if CI setup edits publish inputs after the artifact is written. If a registry command fails after some packages were published, fix the cause and rerun `monochange publish packages --resume .monochange/publish-result.json --output .monochange/publish-result.json`; monochange skips completed package versions from the previous result and retries the remaining release work.
+If the same post-merge job is responsible for both tags and package publication, run `monochange step tag-release --from HEAD` immediately after release-commit detection, then run `monochange publish readiness --from HEAD --output <path>`, use `monochange publish placeholder` only when first-time package setup is required, optionally inspect `monochange step plan-publish-rate-limits --readiness <path>`, and finally run `monochange publish packages --output .monochange/local/publish-result.json`. Rerun `monochange publish readiness` if CI setup edits publish inputs after the artifact is written. If a registry command fails after some packages were published, fix the cause and rerun `monochange publish packages --resume .monochange/local/publish-result.json --output .monochange/local/publish-result.json`; monochange skips completed package versions from the previous result and retries the remaining release work.
 
 ### Tag-release JSON for follow-up workflows
 
@@ -221,7 +225,7 @@ jobs:
 
       - name: publish npm packages
         run: |
-          devenv shell -- monochange publish readiness --from HEAD --output .monochange/readiness.json
+          devenv shell -- monochange publish readiness --from HEAD --output .monochange/local/readiness.json
           devenv shell -- monochange run publish
 ```
 
@@ -286,7 +290,7 @@ jobs:
 
       - name: publish Cargo packages
         run: |
-          devenv shell -- monochange publish readiness --from HEAD --output .monochange/readiness.json
+          devenv shell -- monochange publish readiness --from HEAD --output .monochange/local/readiness.json
           devenv shell -- monochange run publish
 ```
 
@@ -494,7 +498,7 @@ If you want package publication to happen **after** the release PR merges, the s
 
 1. merge the release PR so the monochange release commit lands on `main`
 2. run `monochange step release-record --from HEAD --format json` in CI
-3. if the command succeeds, run `monochange publish readiness --from HEAD --output .monochange/readiness.json`
+3. if the command succeeds, run `monochange publish readiness --from HEAD --output .monochange/local/readiness.json`
 4. run `monochange publish packages` only after readiness succeeds
 5. if release-record detection or readiness fails, exit early before registry mutation
 
@@ -540,7 +544,7 @@ publish_npm:
       set -euo pipefail
       if monochange step release-record --from HEAD --format json >/tmp/release-record.json 2>/dev/null; then
         monochange step tag-release --from HEAD
-        monochange publish readiness --from HEAD --output .monochange/readiness.json
+        monochange publish readiness --from HEAD --output .monochange/local/readiness.json
         monochange publish packages
       else
         echo "not a release commit"
@@ -574,7 +578,7 @@ publish_cargo:
       set -euo pipefail
       if monochange step release-record --from HEAD --format json >/tmp/release-record.json 2>/dev/null; then
         monochange step tag-release --from HEAD
-        monochange publish readiness --from HEAD --output .monochange/readiness.json
+        monochange publish readiness --from HEAD --output .monochange/local/readiness.json
         monochange publish packages
       else
         echo "not a release commit"
@@ -609,7 +613,7 @@ publish_pub_dev:
       set -euo pipefail
       if monochange step release-record --from HEAD --format json >/tmp/release-record.json 2>/dev/null; then
         monochange step tag-release --from HEAD
-        monochange publish readiness --from HEAD --output .monochange/readiness.json
+        monochange publish readiness --from HEAD --output .monochange/local/readiness.json
         monochange publish packages
       else
         echo "not a release commit"
@@ -712,7 +716,7 @@ jobs:
       - name: publish packages
         if: steps.release_record.outputs.is_release_commit == 'true'
         run: |
-          monochange publish readiness --from HEAD --output .monochange/readiness.json
+          monochange publish readiness --from HEAD --output .monochange/local/readiness.json
           monochange run publish
 ```
 
@@ -729,7 +733,7 @@ release_pr_or_publish:
       set -euo pipefail
       if monochange step release-record --from HEAD --format json >/tmp/release-record.json 2>/dev/null; then
         monochange step tag-release --from HEAD
-        monochange publish readiness --from HEAD --output .monochange/readiness.json
+        monochange publish readiness --from HEAD --output .monochange/local/readiness.json
         monochange publish packages
       else
         monochange step open-release-request

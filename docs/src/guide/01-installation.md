@@ -9,7 +9,7 @@ npm install -g @monochange/cli
 monochange --help
 ```
 
-Then continue with [Quick start](./00-start-here.md) or [Plan your first release](./02-setup.md).
+Then continue with [Start here](./00-start-here.md) or [Your first release plan](./02-setup.md).
 
 ## Optional: GitHub App
 
@@ -70,28 +70,31 @@ The skill ships inside the binary, so it needs no network access or npm install.
 
 <!-- {=assistantSkillBundleContents} -->
 
-After copying the bundled skill, you get a small documentation set that is designed to load in layers:
+The bundled skill (`monochange skill`, `monochange skill read <topic>`, or `monochange skill install --dir <path>`) is organized in layers so assistants load only what they need:
 
-- `SKILL.md`: concise entrypoint for agents
-- `skills/reference.md`: broader reference with more examples
-- `skills/readme.md`: index of focused deep dives
-- `skills/adoption.md`: setup-depth questions, migration guidance, and recommendation patterns
-- `skills/change-classification.md`: release-aware severity decisions, uncertainty, and ecosystem review
-- `skills/changesets.md`: changeset authoring and lifecycle guidance
-- `skills/commands.md`: built-in command catalog and workflow selection
-- `skills/configuration.md`: `monochange.toml` setup and editing guidance
-- `skills/linting.md`: `[lints]` presets, `monochange check`, and manifest-focused examples
-- `examples/readme.md`: condensed scenario examples for quick recommendations
-
-This layout keeps the top-level skill small while still making the richer guidance available when an assistant needs more context.
+- `SKILL.md`: concise entrypoint and topic router for agents
+- `skills/reference.md`: end-to-end operational reference with examples
+- `skills/readme.md`: index of focused topic guides
+- `skills/adoption.md`: repository setup-depth questions and configuration patterns
+- `skills/artifact-types.md`: matching changelog writing style to libraries, CLIs, apps, and services
+- `skills/change-classification.md`: release-aware API and CLI surface classification and severity decisions
+- `skills/changesets.md`: changeset authoring, multi-stream routing, and lifecycle rules
+- `skills/changeset-guide.md`: practical authoring craft for high-signal release notes
+- `skills/ci-gatekeeper.md`: conditional CI gating (`monochange ci`), rigor/default matrices, and verification loops
+- `skills/commands.md`: complete built-in CLI command and step catalog
+- `skills/configuration.md`: `monochange.toml` and `.monochange/overrides.toml` configuration reference
+- `skills/ecosystems.md`: Cargo, npm/pnpm/Yarn/Bun, Dart/Flutter, Python, Go, Swift, CocoaPods, Gradle, and GitHub Actions behavior
+- `skills/feedback.md`: product feedback SDKs (Web, React Native, Flutter), hosted iframe, and `@monochange/feedback-worker`
+- `skills/linting.md`: `[lints]` presets, `monochange check`, autofixes, and scoped overrides
+- `skills/mcp.md`: stdio MCP server (`monochange mcp`), all 12 tools, safety boundaries, and best practices
+- `skills/multi-package-publishing.md`: monorepo tag, workflow, rate-limit, and package-boundary publishing patterns
+- `skills/release-workflows.md`: rolling release PRs, frozen release cuts (`strategy = "cut"`), prereleases, GitHub App, and repairable releases
+- `skills/trusted-publishing.md`: OIDC trusted publishing setup for npm, crates.io, pub.dev, and PyPI
+- `examples/readme.md`: agent-grade scenario walkthroughs (quickstart, mixed workspace, release PR, publishing, MCP & CI)
 
 <!-- {/assistantSkillBundleContents} -->
 
-Assistant-specific setup is covered in [Advanced: Assistant setup and MCP](./09-assistant-setup.md).
-
-## CLI name
-
-The CLI executable is `monochange`. The old `mc` binary alias was removed, so repository automation should call `monochange` directly.
+Assistant-specific setup is covered in [Subagents and MCP](./09-assistant-setup.md).
 
 ## Repository development
 
@@ -100,24 +103,14 @@ If you are working on the monochange repository itself, use the reproducible dev
 <!-- {=repoDevEnvironmentSetupCode} -->
 
 ```bash
+# Enter the pinned Nix/devenv shell (Rust, Node, pnpm, mdt, mdbook, dprint)
 devenv shell
+
+# Install workspace dependencies and verify the repository
 install:all
 monochange step validate
-monochange discover --format json
-monochange run change --package monochange --bump minor --reason "add release planning"
-monochange step diagnose-changesets --format json
-monochange run release --dry-run --format json
-monochange step publish-release --dry-run --format json
-monochange step open-release-request --dry-run --format json
-monochange step release-record --from v1.2.3
-monochange step tag-release --from HEAD --dry-run --format json
-monochange publish readiness --from HEAD --output .monochange/readiness.json
-monochange publish placeholder
-monochange publish readiness --from HEAD --output .monochange/readiness.json
-monochange step plan-publish-rate-limits --readiness .monochange/readiness.json --format json
-monochange publish packages --output .monochange/publish-result.json
-monochange step retarget-release --from v1.2.3 --target HEAD --dry-run
-monochange run release
+monochange check
+monochange preview --diff
 ```
 
 <!-- {/repoDevEnvironmentSetupCode} -->
@@ -133,6 +126,7 @@ docs:update     # synchronize shared docs via mdt update
 schema:check    # verify committed JSON schemas are current
 schema:update   # regenerate schema assets from source
 monochange step validate
+monochange check
 lint:all
 test:all
 coverage:all

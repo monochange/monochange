@@ -1,9 +1,13 @@
-# React Native feedback
+# @monochange/feedback-react-native
 
-Install `@monochange/feedback-react-native` with React 18+ and React Native 0.76+. It exports `FeedbackSheet` and `FeedbackClient`, with native controls for conversations, suggestions, votes, submissions, replies, and delivery status.
+<!-- {=feedbackReactNativePackage} -->
 
-Read the [mobile integration guide](https://github.com/monochange/monochange/blob/main/docs/src/guide/feedback-widget.md#react-native).
+Install `@monochange/feedback-react-native` with React 18+ and React Native 0.76+. It exports `FeedbackSheet` and `FeedbackClient`, providing native controls for conversations, suggestions, votes, submissions, replies, and delivery status with no WebView required.
+
+Read the [React Native integration guide](https://monochange.dev/book/guide/feedback-widget#react-native).
 
 `FeedbackSheet` requires a stable `client`, `visible`, `identityKey`, and `onClose`. Optional properties are `onSubmitted`, `theme`, and `labels`. Changing `identityKey` clears the prior account's draft and credentials. The component refreshes delivery status while visible and after resuming; the host owns the client's final `destroy()` call.
 
-Use backend-issued **mobile** sessions. No backend credential or model key belongs in the app bundle, and no WebView is required. The example `App.tsx` shows host authentication, a custom launcher, and both mobile platform configurations.
+Use backend-issued **mobile** sessions. Never ship a backend credential or model key in the app bundle. See the [example `App.tsx`](https://github.com/monochange/monochange/blob/main/packages/monochange__feedback-react-native/examples/App.tsx) for host authentication, a custom launcher, and iOS/Android configuration.
+
+<!-- {/feedbackReactNativePackage} -->

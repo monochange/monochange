@@ -133,7 +133,7 @@ fn monochange_styles() -> clap::builder::Styles {
 
 const GLOBAL_OPTIONS_HELP_HEADING: &str = "Global Options";
 const RELEASE_OPTIONS_HELP_HEADING: &str = "Release Options";
-const ROOT_LONG_ABOUT: &str = "monochange discovers packages across Cargo, npm/pnpm/Bun, Dart/Flutter, Python, and Go, then coordinates version bumps, changelogs, and release automation from a single monochange.toml config.";
+const ROOT_LONG_ABOUT: &str = "monochange discovers packages across Cargo, npm/pnpm/Yarn/Bun, Dart/Flutter, Python, Go, Swift, CocoaPods, Gradle, and GitHub Actions, then coordinates version bumps, changelogs, manifest lints, change classification, conditional CI gating, and release automation from a single monochange.toml config. Run `monochange skill` for the full offline agent reference or `monochange mcp` for the stdio MCP server.";
 const ROOT_AFTER_LONG_HELP_MARKDOWN: &str = include_str!("cli_after_long_help.md");
 
 fn root_after_long_help() -> String {
@@ -408,8 +408,10 @@ The starter config does not generate [cli.*] command aliases.",
 				Command::new("mcp")
 					.about("Start the monochange MCP (Model Context Protocol) server over stdin/stdout")
 					.after_help(
-						"Examples:\n  monochange mcp\n\nAgent runtimes launch this command themselves; `monochange subagents` \
-writes the MCP config that does so.",
+						"Examples:\n  monochange mcp\n\n\
+Exposes 12 JSON-first tools (11 read-only/dry-run plus monochange_change). Agent runtimes \
+launch this command themselves; `monochange subagents` writes the MCP config that does so. \
+Run `monochange skill read mcp` for tool schemas, CLI-snapshot caveats, and best practices.",
 					)
 			}
 			#[cfg(not(feature = "mcp"))]
@@ -1352,6 +1354,12 @@ fn step_command_summary(kebab: &str) -> String {
 		}
 		"tag-release" => "Create and push release tags from a release record",
 		"retarget-release" => "Repair a recent release by retargeting its release tags",
+		"sync-release" => {
+			"Replay published frozen-cut release bookkeeping onto the base branch locally"
+		}
+		"open-sync-request" => {
+			"Open or update the coalesced sync pull request for published release cuts"
+		}
 		kebab => return format!("Run the built-in {kebab} release workflow step"),
 	}
 	.to_string()
@@ -1700,114 +1708,43 @@ fn cli_command_examples(cli_command: &CliCommandDefinition, usage_prefix: &str) 
 
 pub(crate) fn cli_command_after_help(cli_command: &CliCommandDefinition) -> Option<&'static str> {
 	match cli_command.name.as_str() {
-		"step publish-release" => {
+		"publish-release" => {
 			Some(
 				r"What this step does:
-  - Reads a prepared release artifact produced by prepare-release.
-  - Creates or updates source-control provider release objects, such as GitHub, GitLab, or Gitea releases.
-  - Uploads provider release notes and asset metadata according to the configured source provider.
+  - Reads the prepared release manifest (`.monochange/local/release-manifest.json` or `--prepared-release <PATH>`).
+  - Creates or updates source-control provider releases (GitHub, GitLab, Gitea, or Forgejo).
 
 What this step does not do:
-  - It does not publish package artifacts to registries such as npm, crates.io, pub.dev, or PyPI.
-  - Registry publication is handled by the publish planning and publish commands.
+  - It does not publish packages to registries (`crates.io`, `npm`, `pub.dev`, PyPI, etc.).
+  - Use `monochange publish readiness` and `monochange publish packages` for registry publication.
 
-Typical release flow:
-  monochange step prepare-release --output prepared-release.json
-  monochange step publish-release --prepared-release prepared-release.json
+Examples:
+  monochange preview --format json
+  monochange step publish-release --dry-run --format json
 
-Related commands:
-  monochange help step prepare-release
+Related:
   monochange help publish readiness
-  monochange help publish packages",
+  monochange help publish packages
+  monochange skill read release-workflows",
 			)
 		}
-		"step prepare-release" => {
-			Some(
-				r"What this step does:
-  - Reads pending changesets and workspace package metadata.
-  - Calculates version bumps, changelog entries, and release artifacts.
-  - Writes a prepared release artifact that later steps can consume.
-
-Typical release flow:
-  monochange step prepare-release --output prepared-release.json
-  monochange step publish-release --prepared-release prepared-release.json",
-			)
-		}
-		"step affected-packages" => {
-			Some(
-				r"What this step does:
-  - Computes packages affected by a change or release plan.
-  - Includes direct changes, grouped packages, and dependent packages according to monochange propagation rules.
-
-Use this command when debugging release scope before preparing or publishing a release.",
-			)
-		}
-		"step create-change-file" => {
-			Some(
-				r"What this step does:
-  - Creates a changeset file for one or more packages.
-  - Records bump intent, reason text, and dependency-caused relationships.
-
-Prefer configured package ids in change files whenever a leaf package changed.",
-			)
-		}
-		"change" => {
-			Some(
-				r#"Examples:
-  monochange run change --package sdk-core --bump patch --reason "fix panic"
-  monochange run change --package sdk-core --bump minor --reason "add API" --output .changeset/sdk-core.md
-  monochange run change --package sdk --bump minor --reason "coordinated release"
-  monochange run change --package sdk-config --bump none --caused-by sdk-core --reason "dependency-only follow-up"
-
-Rules:
-  - Prefer configured package ids in change files whenever a leaf package changed.
-  - Use a group id only when the change is intentionally owned by the whole group.
-  - Dependents and grouped members are propagated automatically during planning.
-  - Use `--caused-by` when a package is only changing because another package or group moved first.
-  - Legacy manifest paths may still resolve during migration, but declared ids are the stable interface."#,
-			)
-		}
-		"release" => {
+		"prepare-release" | "preview" | "prepare" | "release" => {
 			Some(
 				r"Examples:
-  monochange run release --dry-run --format text
-  monochange run release --dry-run --format json
-  monochange run release --dry-run --diff
-  monochange run release
+  monochange next
+  monochange preview --diff
+  monochange preview --format json
+  monochange prepare
 
 Planning reminders:
+  - Reads `.changeset/*.md`, computes versions and changelogs, and refreshes `.monochange/local/release-manifest.json`.
   - Direct package changes propagate to dependents using defaults.parent_bump or the target's bump_propagation override (including inherit with an optional bump_propagation_max clamp).
   - Group synchronization happens before final output is rendered.
-  - Explicit versions on grouped members propagate to the whole group.",
+  - Explicit versions on grouped members propagate to the whole group.
+  - Run `monochange skill read release-workflows` for rolling PR and frozen cut workflows.",
 			)
 		}
-		"versions" => {
-			Some(
-				r"Examples:
-  monochange versions --dry-run
-  monochange versions
-  monochange versions --dry-run --format json
-
-Summary notes:
-  - This command syncs internal workspace dependency constraints.
-  - Use --dry-run to preview manifest edits before writing files.
-  - Strategy precedence is package config, ecosystem config, ecosystem default; --strategy overrides.",
-			)
-		}
-		"commit-release" => {
-			Some(
-				r"Examples:
-  monochange run commit-release --dry-run --format json
-  monochange run commit-release --dry-run --diff
-  monochange run commit-release
-
-Commit notes:
-  - Reuses the standard monochange release commit subject/body contract.
-  - Embeds a durable release record block in the commit body.
-  - Can run before OpenReleaseRequest in the same workflow.",
-			)
-		}
-		"affected" => {
+		"affected-packages" | "affected" => {
 			Some(
 				r"Examples:
   monochange affected --changed-paths crates/core/src/lib.rs --format json
@@ -1819,10 +1756,64 @@ Verification reminders:
   - Ignored paths and skip labels are controlled from [changesets.affected].",
 			)
 		}
-		"diagnostics" => {
+		"create-change-file" | "create" | "change" => {
+			Some(
+				r#"Examples:
+  monochange create -i
+  monochange create --package sdk-core --bump patch --reason "fix panic"
+  monochange create --package sdk-core --bump minor --type feat --reason "add API" --output .changeset/sdk-core.md
+  monochange create --package sdk --bump minor --reason "coordinated release"
+
+Rules:
+  - Prefer configured package ids in change files whenever a leaf package changed.
+  - Use a group id only when the change is intentionally owned by the whole group.
+  - Dependents and grouped members are propagated automatically during planning.
+  - Author `caused_by` in `.changeset/*.md` YAML frontmatter (or via the `monochange_change` MCP tool) when documenting dependency-only follow-up.
+  - Run `monochange skill read changesets` for audience streams and wording craft."#,
+			)
+		}
+		"versions" => {
 			Some(
 				r"Examples:
-  monochange step diagnose-changesets --format json
+  monochange versions list --format json
+  monochange versions sync --dry-run
+  monochange versions sync --dry-run --format json
+  monochange versions sync --strategy exact
+
+Summary notes:
+  - Bare `monochange versions` checks internal dependency constraints without writing files.
+  - Run `monochange versions sync` to write updates across supported ecosystems.
+  - Strategy precedence is package config, ecosystem config, ecosystem default; --strategy overrides.",
+			)
+		}
+		"commit-release" => {
+			Some(
+				r"Examples:
+  monochange step commit-release --dry-run --format json
+  monochange step commit-release --commit-backend hosted
+
+Commit notes:
+  - Reuses the standard monochange release commit subject/body contract.
+  - Embeds a durable release record block in the commit body and `.monochange/releases/<id>/release.json`.
+  - Set `MONOCHANGE_RELEASE_BACKEND=hosted` on GitHub Actions to commit through the monochange GitHub App.
+  - Can run before OpenReleaseRequest in the same workflow.",
+			)
+		}
+		"open-release-request" => {
+			Some(
+				r#"Examples:
+  monochange step open-release-request --dry-run --format json
+
+Notes:
+  - Supports rolling release PRs (default) and frozen release cuts (`[source.pull_requests].strategy = "cut"`).
+  - Set `MONOCHANGE_RELEASE_BACKEND=hosted` on GitHub Actions for verified bot commits via the monochange GitHub App.
+  - Run `monochange skill read release-workflows` for the complete guide."#,
+			)
+		}
+		"diagnose-changesets" | "diagnose" | "diagnostics" => {
+			Some(
+				r"Examples:
+  monochange diagnose --format json
   monochange step diagnose-changesets --changeset .changeset/feature.md
 
 Diagnostics include:
@@ -1832,11 +1823,11 @@ Diagnostics include:
   - related issue references",
 			)
 		}
-		"repair-release" => {
+		"retarget-release" => {
 			Some(
 				r"Examples:
-  monochange repair-release --from v1.2.3 --dry-run
-  monochange repair-release --from v1.2.3 --target HEAD --format json
+  monochange step retarget-release --from v1.2.3 --dry-run
+  monochange step retarget-release --from v1.2.3 --target HEAD --format json
 
 Repair notes:
   - Finds the release record from history using the supplied ref.
@@ -1845,7 +1836,7 @@ Repair notes:
   - Hosted release sync runs by default and can be disabled with --sync-provider=false.",
 			)
 		}
-		"tag-release" | "step tag-release" => {
+		"tag-release" => {
 			Some(
 				r"Examples:
   monochange step tag-release --from HEAD
@@ -1854,9 +1845,39 @@ Repair notes:
 
 Tagging notes:
   - Requires the resolved ref itself to be the monochange release commit.
-  - Creates the full tag set declared by that release record.
+  - Creates the full tag set (and moves configured floating_tags) declared by that release record.
   - Treats reruns on the same commit as already up to date.
-  - Use `monochange repair-release` if you need to move existing tags later.",
+  - Use `monochange step retarget-release` if you need to move existing tags before registry publish.",
+			)
+		}
+		"sync-release" | "open-sync-request" => {
+			Some(
+				r#"Examples:
+  monochange step sync-release --from HEAD --dry-run --format json
+  monochange step open-sync-request --from HEAD --dry-run --format json
+
+Frozen-cut sync notes:
+  - Replays published `strategy = "cut"` release bookkeeping (deleted changesets, changelogs, synced release records, and optional manifests/lockfiles) back onto the base branch.
+  - Coalesces multiple unsynced published cuts in chronological order into a single sync PR.
+  - Run `monochange skill read release-workflows` for sync mode options (`semantic_pr`, `merge_pr`, `bookkeeping_only`, `none`)."#,
+			)
+		}
+		"publish-readiness"
+		| "publish-packages"
+		| "placeholder-publish"
+		| "plan-publish-rate-limits" => {
+			Some(
+				r"Examples:
+  monochange publish readiness --from HEAD --output .monochange/local/readiness.json
+  monochange publish placeholder
+  monochange step plan-publish-rate-limits --readiness .monochange/local/readiness.json --format json
+  monochange publish packages --dry-run
+  monochange publish packages --output .monochange/local/publish-result.json
+
+Publishing notes:
+  - Prefer `monochange publish readiness`, `monochange publish placeholder`, and `monochange publish packages`.
+  - Keep transient readiness and publish artifacts under `.monochange/local/`.
+  - Run `monochange skill read multi-package-publishing` and `monochange skill read trusted-publishing` for full guidance.",
 			)
 		}
 		_ => None,
@@ -2005,7 +2026,7 @@ match package versions without writing files. Run `monochange versions sync` to 
 				.about("Sync internal dependency constraints to package versions")
 				.after_help(
 					"Examples:\n  monochange versions sync --dry-run\n  monochange versions sync --dry-run --format json\n  monochange versions sync --strategy exact\n\n\
-Use this when migrating to monochange, checking whether manifests are already in sync, or \
+Use this when onboarding a repository, checking whether manifests are already in sync, or \
 normalizing constraints before grouping packages for shared releases. Strategy precedence is \
 package config, then ecosystem config, then the ecosystem default unless --strategy forces one \
 style for this run.",

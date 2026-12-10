@@ -163,8 +163,6 @@ repo = "monochange"
 [source.releases]
 enabled = true
 source = "monochange"
-
-[source.releases]
 branches = ["main"]
 enforce_for_tags = true
 enforce_for_publish = true
@@ -220,77 +218,34 @@ inputs = ["format"]
 
 When you want fine-grained changelog formatting instead of the default `{{ context }}` block, GitHub-backed release notes can reference individual metadata fields such as `{{ change_owner_link }}`, `{{ review_request_link }}`, `{{ introduced_commit_link }}`, `{{ closed_issue_links }}`, and `{{ related_issue_links }}`. Those variables render markdown links when host URLs are available, so generated changelogs can point directly at the responsible actor, the PR, and linked issues. The source changeset path stays available through `{{ changeset_path }}`, but `{{ context }}` keeps that transient file path out of the default rendered note.
 
-```toml
-[source]
-provider = "github"
-owner = "ifiokjr"
-repo = "monochange"
+## Reusable GitHub Actions (`monochange/actions`)
 
-[changesets.affected]
-enabled = true
-required = true
-skip_labels = ["no-changeset-required"]
-comment_on_failure = true
-changed_paths = [
-	"crates/**",
-	".github/**",
-	"Cargo.toml",
-	"Cargo.lock",
-	"devenv.nix",
-	"devenv.yaml",
-	"devenv.lock",
-	"monochange.toml",
-	"codecov.yml",
-	"deny.toml",
-	"scripts/**",
-	"npm/**",
-	"skills/**",
-]
-ignored_paths = [
-	".changeset/**",
-	"docs/**",
-	"specs/**",
-	"readme.md",
-	"CONTRIBUTING.md",
-	"license",
-]
+<!-- {=githubActionsCatalog} -->
 
-name = "docs"
-trigger = "release_published"
-workflow = "docs-release"
-environment = "github-pages"
-release_targets = ["main"]
-requires = ["main"]
-metadata = { site = "github-pages" }
+Reusable GitHub Actions are published in [`monochange/actions`](https://github.com/monochange/actions). Invoke any variant from the root action with `name: <variant>` (for example `uses: monochange/actions@v0` with `with: { name: changeset-policy }`) or directly via its subpath (`uses: monochange/actions/changeset-policy@v0`); pin to a full commit SHA in production workflows.
 
-name = "format"
-type = "choice"
-choices = ["text", "json"]
-default = "text"
+| Action variant                        | Purpose                                                                                                    |
+| ------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `setup-monochange`                    | Resolve and cache the pinned `monochange` CLI binary for subsequent workflow steps                         |
+| `check`                               | Run `monochange check` workspace validation and manifest/changeset lints                                   |
+| `changeset-policy`                    | Enforce pull-request changeset coverage via `monochange step affected-packages`                            |
+| `change-classification`               | Classify PR vs. base and latest-release diffs and post evidence-backed severity guidance                   |
+| `ci`                                  | Run `monochange ci` (`decide`, `verify`, or `check`) conditional gatekeeper and emit `decisions`/`run-all` |
+| `release-preview`                     | Preview `monochange step prepare-release --dry-run` plans and diffs on pull requests                       |
+| `open-release-request` / `release-pr` | Prepare a release and open or refresh a release pull request                                               |
+| `hosted-release`                      | Create a verified release commit and PR via `monochange.dev` and the monochange GitHub App (OIDC)          |
+| `merge`                               | Fast-forward-only (or `cherry-pick`) merge for release pull requests without merge commits                 |
+| `post-merge-release`                  | Tag and publish after a release PR merges, with optional frozen-cut sync and next-cut chaining             |
+| `release-record`                      | Inspect and expose the durable `ReleaseRecord` at a ref                                                    |
+| `tag-release`                         | Create or report release tags from a merged release record                                                 |
+| `publish-draft-releases`              | Publish draft GitHub releases for a release record with retries                                            |
+| `publish-readiness`                   | Run non-mutating registry and OIDC readiness checks from a release record                                  |
+| `publish-plan`                        | Plan dependency-ordered registry publish batches against rate limits                                       |
+| `publish-packages`                    | Publish packages to configured registries from readiness and release state                                 |
+| `sync-release`                        | Replay published frozen-cut release bookkeeping onto the base branch via a coalesced sync PR               |
+| `fail-when`                           | Conditionally fail a workflow step with a clear message when an earlier gate requires it                   |
 
-type = "PrepareRelease"
-
-[cli.affected]
-help_text = "Evaluate pull-request changeset policy"
-
-[[cli.affected.inputs]]
-name = "format"
-type = "choice"
-choices = ["text", "json"]
-default = "text"
-
-[[cli.affected.inputs]]
-name = "changed_paths"
-type = "string_list"
-required = true
-
-[[cli.affected.inputs]]
-name = "label"
-type = "string_list"
-
-[[cli.affected.steps]]
-type = "AffectedPackages"
-```
+<!-- {/githubActionsCatalog} -->
 
 ## Release and npm publish workflows
 
@@ -335,46 +290,22 @@ concurrency:
 
 jobs:
   check:
-    timeout-minutes: 60
+    timeout-minutes: 15
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      pull-requests: read
+      pull-requests: write
     steps:
       - name: checkout repository
-        uses: actions/checkout@v6
-
-      - name: setup
-        uses: ./.github/actions/devenv
+        uses: actions/checkout@v5
         with:
+          fetch-depth: 0
+
+      - name: enforce changeset policy
+        uses: monochange/actions@v0
+        with:
+          name: changeset-policy
           github-token: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: collect changed files
-        id: changed
-        uses: tj-actions/changed-files@v46
-
-      - name: run changeset policy
-        env:
-          PR_LABELS_JSON: ${{ toJson(github.event.pull_request.labels.*.name) }}
-          CHANGED_FILES: ${{ steps.changed.outputs.all_changed_files }}
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          mapfile -t labels < <(jq -r '.[]' <<<"$PR_LABELS_JSON")
-          args=(step affected-packages --format json --verify)
-
-          for path in $CHANGED_FILES; do
-            args+=(--changed-paths "$path")
-          done
-
-          for label in "${labels[@]}"; do
-            args+=(--label "$label")
-          done
-
-          devenv shell -- monochange "${args[@]}" | tee policy.raw
-          awk 'BEGIN { capture = 0 } /^\{/ { capture = 1 } capture { print }' policy.raw > policy.json
-          jq -e '.status != "failed"' policy.json >/dev/null
 ```
 
 <!-- {/changesetPolicyGitHubActionWorkflow} -->
@@ -383,10 +314,10 @@ jobs:
 
 <!-- {=githubAutomationDogfoodNotes} -->
 
-The monochange repository itself can dogfood this model by:
+The monochange repository itself dogfoods this model by:
 
 - declaring `[source]`, `[source.releases]`, and `[source.pull_requests]` in `monochange.toml`
-- running a real `changeset-policy` GitHub Actions workflow that shells into `monochange step affected-packages`
+- running a `changeset-policy` GitHub Actions workflow using `monochange step affected-packages`
 - publishing the CLI npm packages from `.github/workflows/publish.yml` with the protected `publisher` environment and `id-token: write`, without `NODE_AUTH_TOKEN` or `NPM_TOKEN`
 
 For monochange's own npm packages, register every package under the GitHub trusted-publishing context `monochange/monochange`, workflow file `publish.yml`, and environment `publisher` before the first tokenless publish:
@@ -401,7 +332,7 @@ For monochange's own npm packages, register every package under the GitHub trust
 - `@monochange/cli-win32-arm64-msvc`
 - `@monochange/cli-win32-x64-msvc`
 
-After publishing, verify npm provenance from the package page or with npm's provenance metadata for the released version. The expected publisher identity is the `publish.yml` workflow in `monochange/monochange`; a run that lacks npm trusted-publishing setup should fail instead of falling back to a long-lived registry token.
+After publishing, verify npm provenance from the package page or with npm's provenance metadata for the released version. The expected publisher identity is the `publish.yml` workflow in `monochange/monochange`; a run that lacks npm trusted-publishing setup fails instead of falling back to a long-lived registry token.
 
 <!-- {/githubAutomationDogfoodNotes} -->
 

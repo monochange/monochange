@@ -1,3 +1,5 @@
+#:schema https://monochange.github.io/monochange/schemas/monochange.schema.json
+
 [defaults]
 package_type = "npm"
 warn_on_group_mismatch = true
@@ -15,6 +17,26 @@ release = true
 path = "packages/web"
 tag = true
 release = true
+
+[lints]
+use = ["changesets/recommended", "npm/recommended"]
+
+[lints.rules]
+"npm/sorted-dependencies" = "error"
+
+[[lints.scopes]]
+name = "published npm packages"
+match = { ecosystems = ["npm"], managed = true, publishable = true }
+rules = { "npm/required-package-fields" = "error" }
+
+[ecosystems.npm]
+enabled = true
+
+[ecosystems.npm.publish]
+enabled = true
+mode = "builtin"
+registry = "npm"
+trusted_publishing = true
 
 [source]
 provider = "github"
@@ -42,23 +64,3 @@ skip_labels = ["no-changeset-required"]
 comment_on_failure = true
 changed_paths = ["packages/**"]
 ignored_paths = ["docs/**", "README.md"]
-
-[ecosystems.npm]
-enabled = true
-
-[ecosystems.npm.publish]
-enabled = true
-mode = "builtin"
-registry = "npm"
-trusted_publishing = true
-
-[lints]
-use = ["npm/recommended"]
-
-[lints.rules]
-"npm/sorted-dependencies" = "error"
-
-[[lints.scopes]]
-name = "published npm packages"
-match = { ecosystems = ["npm"], managed = true, publishable = true }
-rules = { "npm/required-package-fields" = "error" }

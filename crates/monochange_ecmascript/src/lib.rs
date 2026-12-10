@@ -2,9 +2,32 @@
 	html_logo_url = "https://raw.githubusercontent.com/monochange/monochange/main/assets/logo-512.png",
 	html_favicon_url = "https://raw.githubusercontent.com/monochange/monochange/main/assets/favicon.ico"
 )]
+
+//! <!-- {=monochangeEcmascriptCrateDocs|trim|linePrefix:"//! ":true} -->
+//! `monochange_ecmascript` provides shared JavaScript and TypeScript semantic-analysis helpers for `monochange` ecosystem adapters.
+//!
+//! Reach for this crate when you need fast `oxc_parser`-based extraction and diffing of ECMAScript and TypeScript module exports without coupling to a specific package manager.
+//!
+//! ## Why use it?
+//!
+//! - parse JS, JSX, TS, and TSX modules with `oxc_parser` to extract exported functions, classes, types, interfaces, and values
+//! - share one module-export snapshot and diff pipeline across npm-family and Deno adapters
+//! - keep ecosystem-specific manifest and lockfile logic in the adapter crates
+//!
+//! ## Best for
+//!
+//! - building JavaScript/TypeScript semantic diff analysis in ecosystem adapters
+//! - comparing public exports between two git snapshots of a package
+//!
+//! ## Public entry points
+//!
+//! - `EcmascriptExportConfig` configures entry-point and export extraction rules
+//! - `snapshot_exported_symbols(...)` extracts exported symbols from package source files
+//! - `api_snapshot(...)` builds a normalized `ApiSnapshot` for an ECMAScript package
+//! - `diff_public_symbols(...)` compares before/after snapshots into `SemanticChange` records
+//! <!-- {/monochangeEcmascriptCrateDocs} -->
 #![forbid(clippy::indexing_slicing)]
 
-//! Shared ECMAScript semantic-analysis helpers for `monochange` adapters.
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::path::PathBuf;

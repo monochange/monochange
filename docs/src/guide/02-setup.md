@@ -1,4 +1,4 @@
-# Plan your first release
+# Your first release plan
 
 Use this guide after installation when you want one local, beginner-safe walkthrough.
 
@@ -204,8 +204,9 @@ templates = [
 
 [package.sdk-core]
 path = "crates/sdk_core"
+
 [package.sdk-core.changelog.types]
-security = { bump = "patch", section = "Security" }
+security = { bump = "patch", section = "security" }
 
 [package.web-sdk]
 path = "packages/web-sdk"
@@ -227,8 +228,8 @@ format = "monochange"
 
 [source]
 provider = "github"
-owner = "ifiokjr"
-repo = "monochange"
+owner = "acme"
+repo = "sdk"
 
 [source.releases]
 source = "monochange"
@@ -245,71 +246,11 @@ enabled = true
 required = true
 skip_labels = ["no-changeset-required"]
 comment_on_failure = true
-changed_paths = ["crates/**", "packages/**", "npm/**", "skills/**"]
-ignored_paths = [
-	"docs/**",
-	"specs/**",
-	"readme.md",
-	"CONTRIBUTING.md",
-	"license",
-]
+changed_paths = ["crates/**", "packages/**"]
+ignored_paths = ["docs/**", "README.md", "CONTRIBUTING.md", "LICENSE"]
 
-[cli.discover]
-help_text = "Discover packages across supported ecosystems"
-
-[[cli.discover.inputs]]
-name = "format"
-type = "choice"
-choices = ["text", "json", "json-min"]
-default = "text"
-
-[[cli.discover.steps]]
-name = "discover packages"
-type = "Discover"
-inputs = ["format"]
-
-[cli.change]
-help_text = "Create a change file for one or more packages"
-
-[[cli.change.inputs]]
-name = "interactive"
-type = "boolean"
-short = "i"
-
-[[cli.change.inputs]]
-name = "package"
-type = "string_list"
-
-[[cli.change.inputs]]
-name = "bump"
-type = "choice"
-choices = ["none", "patch", "minor", "major"]
-default = "patch"
-
-[[cli.change.inputs]]
-name = "version"
-type = "string"
-
-[[cli.change.inputs]]
-name = "reason"
-type = "string"
-
-[[cli.change.inputs]]
-name = "type"
-type = "string"
-
-[[cli.change.inputs]]
-name = "details"
-type = "string"
-
-[[cli.change.inputs]]
-name = "output"
-type = "path"
-
-[[cli.change.steps]]
-name = "create change file"
-type = "CreateChangeFile"
-inputs = ["interactive", "package", "bump", "version", "type", "reason", "details", "output"]
+[lints]
+use = ["changesets/recommended", "cargo/recommended", "npm/recommended", "dart/recommended"]
 
 [cli.release]
 help_text = "Prepare a release from discovered change files"
@@ -323,25 +264,6 @@ default = "text"
 [[cli.release.steps]]
 name = "prepare release"
 type = "PrepareRelease"
-inputs = ["format"]
-
-[cli.publish-release]
-help_text = "Prepare a release and publish provider releases"
-
-[[cli.publish-release.inputs]]
-name = "format"
-type = "choice"
-choices = ["text", "json", "json-min"]
-default = "text"
-
-[[cli.publish-release.steps]]
-name = "prepare release"
-type = "PrepareRelease"
-inputs = ["format"]
-
-[[cli.publish-release.steps]]
-name = "publish release"
-type = "PublishRelease"
 inputs = ["format"]
 
 [cli.release-pr]
@@ -362,35 +284,12 @@ inputs = ["format"]
 name = "open release request"
 type = "OpenReleaseRequest"
 inputs = ["format"]
-
-[cli.affected]
-help_text = "Evaluate pull-request changeset policy"
-
-[[cli.affected.inputs]]
-name = "format"
-type = "choice"
-choices = ["text", "json", "json-min"]
-default = "text"
-
-[[cli.affected.inputs]]
-name = "changed_paths"
-type = "string_list"
-required = true
-
-[[cli.affected.inputs]]
-name = "label"
-type = "string_list"
-
-[[cli.affected.steps]]
-name = "evaluate affected packages"
-type = "AffectedPackages"
-inputs = ["format", "changed_paths", "label"]
 ```
 
 <!-- {/projectSetupConfig} -->
 
 <!-- {=projectSetupConfigNote} -->
 
-This guide shows the preferred package/group configuration model together with an expanded CLI command surface.
+This configuration combines multi-ecosystem packages, a synchronized version group, manifest and changeset linting, GitHub source automation, and optional custom `[cli.*]` workflows.
 
 <!-- {/projectSetupConfigNote} -->

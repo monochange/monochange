@@ -7,10 +7,10 @@ Treat publishing as a separate phase from release preparation. Release preparati
 ## Recommended flow
 
 1. Prepare and commit a release so a release record exists.
-2. Run `monochange publish readiness --from HEAD --output readiness.json`.
-3. Run any first-time bootstrap flow with `monochange publish placeholder` when packages are missing from registries.
-4. Run configured publish planning and publish workflows if the repo defines them.
-5. Store output artifacts so failed publishes can be resumed.
+2. Run `monochange publish readiness --from HEAD --output .monochange/local/readiness.json`.
+3. Run `monochange publish placeholder` when first-time packages are missing from registries, then re-run readiness.
+4. Run `monochange step plan-publish-rate-limits --readiness .monochange/local/readiness.json --format json` and `monochange publish packages --output .monochange/local/publish-result.json` (or the repository's configured publish workflow).
+5. Retain output artifacts under `.monochange/local/` (or CI job artifacts) so failed publishes can be resumed with `--resume`.
 
 Readiness and publish artifacts are part of the safety model. They make a publish job auditable, let later steps confirm they are operating on the same release record, and help distinguish already-published packages from packages that still need work.
 
@@ -31,7 +31,7 @@ The dry run resolves the same publish set and dependency-aware batches as a real
 Use it at two checkpoints:
 
 1. **A required CI job on every pull request.** Changes that would break publication fail CI instead of merging. This protects the default branch, but the pull request tree is not yet the release tree, so problems that only appear after versions change can still slip through.
-2. **A simulated release commit.** In the same pull request, create the release commit locally without pushing (`monochange run release --commit`), run the dry-run publish check against that tree, then discard the commit. This validates the exact bumped versions, manifests, and changelogs the release will publish, and it is the strongest pre-merge signal.
+2. **A simulated release commit.** In the same pull request, create a local release commit without pushing (`monochange prepare && monochange step commit-release`, or your repository's release workflow), run `monochange publish packages --dry-run` against that tree, then discard the commit. This validates the exact bumped versions, manifests, and changelogs the release will publish, and it is the strongest pre-merge signal.
 
 For compiled ecosystems, also verify packages build from their packaged tarballs (for example `cargo package --workspace`) so a tarball that cannot compile fails CI instead of surfacing during publication.
 

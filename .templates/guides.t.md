@@ -6,11 +6,15 @@ Tag baselines use the highest semantic version among repository tags that match 
 
 <!-- {@discoverySupportedSources} -->
 
-- Cargo workspaces and standalone crates
-- npm workspaces, pnpm workspaces, Bun workspaces, and standalone `package.json` packages
+- Cargo workspaces and standalone crates (`Cargo.toml`)
+- npm, pnpm, Yarn, and Bun workspaces plus standalone `package.json` packages
 - Dart and Flutter workspaces plus standalone `pubspec.yaml` packages
 - Python uv workspaces, Poetry projects, and standalone `pyproject.toml` packages
-- Go modules discovered from standalone `go.mod` files
+- Go modules (`go.mod`)
+- Swift packages (`Package.swift`)
+- CocoaPods podspecs (`.podspec`, `.podspec.json`)
+- Gradle projects (`gradle.properties` with `VERSION_NAME`)
+- Configured GitHub Actions packages (`action.yml` / `action.yaml`)
 
 <!-- {/discoverySupportedSources} -->
 
@@ -20,10 +24,10 @@ Tag baselines use the highest semantic version among repository tags that match 
 - dependency names are normalized into one graph
 - package ids and manifest paths in CLI output are rendered relative to the repository root for deterministic automation
 - gitignored paths and nested git worktrees are skipped during discovery
+- `[ecosystems.<name>]` `enabled = false`, `roots`, and `exclude` actively filter discovered packages
 - version-group assignments are attached after discovery
 - unmatched group members (declared in config but not found during discovery) produce warnings
-- unresolvable group members (invalid package IDs in `group.packages`) produce errors during configuration loading
-- discovery scans all supported ecosystems regardless of `[ecosystems.*]` toggles in `monochange.toml`
+- unresolvable group members (invalid package ids in `group.packages`) produce errors during configuration loading
 
 <!-- {/discoveryKeyBehaviors} -->
 
@@ -403,7 +407,7 @@ bump_propagation = "major"
 
 - `inherit` matches the target's own release severity: a breaking change in the package means breaking changes for its dependents. `bump_propagation_max` clamps the inherited severity (only valid with `inherit`).
 - A fixed severity (`none`, `patch`, `minor`, `major`) is a floor: dependents release at least that severity whenever the package releases. `none` disables dependency propagation entirely.
-- Declarations resolve most-specific-first: a package declaration overrides its group's declaration, which overrides `[defaults].bump_propagation`. Targets matching no declaration fall back to the legacy `[defaults].parent_bump` floor. Semantic compatibility evidence can still escalate beyond the declared floor.
+- Declarations resolve most-specific-first: a package declaration overrides its group's declaration, which overrides `[defaults].bump_propagation`. Targets matching no declaration fall back to the `[defaults].parent_bump` floor. Semantic compatibility evidence can still escalate beyond the declared floor.
 
 <!-- {/configurationBumpPropagationSnippet} -->
 
@@ -426,8 +430,9 @@ templates = [
 
 [package.core]
 path = "crates/core"
-[package.sdk-core.changelog.types]
-security = { bump = "patch", section = "Security" }
+
+[package.core.changelog.types]
+security = { bump = "patch", section = "security" }
 
 [cli.discover]
 help_text = "Discover packages across supported ecosystems"
@@ -617,13 +622,13 @@ skip_labels = ["release"]
 
 <!-- {@configurationEcosystemSettingsSnippet} -->
 
-Each key below is parsed and validated. `enabled`, `roots`, and `exclude` do not currently filter discovery, so treat them as declared intent rather than an active filter.
+Each `[ecosystems.<name>]` table configures discovery filtering, dependency version prefixes, extra versioned files, publish defaults, and lockfile commands. Setting `enabled = false` drops that ecosystem from discovery, `roots` restricts discovery to manifests under those repository-relative directories, and `exclude` omits manifests matching any listed glob pattern.
 
 ```toml
 [ecosystems.cargo]
 enabled = true
-roots = ["crates/*"]
-exclude = ["crates/experimental/*"]
+roots = ["crates"]
+exclude = ["crates/experimental/**"]
 # Range operator written into internal Cargo dependency references.
 dependency_version_prefix = "^"
 # Extra files to version-stamp in matching packages.
@@ -633,8 +638,8 @@ lockfile_commands = [{ command = "cargo generate-lockfile" }]
 
 [ecosystems.npm]
 enabled = true
-roots = ["packages/*"]
-exclude = ["packages/legacy/*"]
+roots = ["packages"]
+exclude = ["packages/fixtures/**"]
 dependency_version_prefix = "^"
 versioned_files = ["**/packages/*/package.json"]
 lockfile_commands = [
@@ -680,14 +685,14 @@ Use a group id only when the change is intentionally owned by the whole group an
 
 Implementation notes:
 
-- `[defaults].include_private` is parsed and validated, but discovery reports private packages either way. Rely on `include_private` only for release planning, not for filtering what `step discover` prints.
-- `[ecosystems.*].enabled`, `.roots`, and `.exclude` are parsed and validated but do not filter raw discovery or registered package ownership. `monochange discover` inventories all supported ecosystems. `[ecosystems.<name>.auto_discover].include` and `.exclude` select registrations in the resolved configuration shown by `monochange config`; explicit `[package.*]` entries remain registered even when auto-discovery excludes their paths. To narrow an `init` adoption, edit its generated package tables and group membership as well as any auto-discovery settings, then verify ownership with `monochange config --format json`.
+- `[defaults].include_private` controls release planning for private packages; `monochange discover` still inventories private packages so dependency edges stay visible.
+- `[ecosystems.<name>].enabled`, `.roots`, and `.exclude` actively filter workspace discovery (`monochange discover`). `[ecosystems.<name>.auto_discover].include` and `.exclude` select which discovered packages are automatically registered in the resolved configuration shown by `monochange config`; explicit `[package.*]` entries always remain registered. Verify ownership with `monochange config --format json`.
 - `[defaults].strict_version_conflicts` controls conflicting explicit `version` entries across changesets. The default warns and picks the highest; setting it to `true` fails planning instead.
 - Source automation reads `[source]`, provider release settings under `[source.releases]`, pull request settings under `[source.pull_requests]`, and affected-package policy under `[changesets.affected]`. GitHub is the default provider.
-- Live GitHub release and release-request publishing uses `octocrab` with `GITHUB_TOKEN` or `GH_TOKEN`, falling back to the authenticated GitHub CLI credential from `gh auth token` when neither variable is set. GitLab and Gitea use direct HTTP APIs.
-- Release-request publishing uses local `git` for branch, commit, and push operations before provider API updates when not in dry-run mode.
-- Changeset policy commands apply only to the GitHub provider and expect `[changesets.affected]`, a `changed_paths` command input, and diagnostics formatted for GitHub Actions.
-- Supported `[[cli.<command>.steps]]` types are `Config`, `Validate`, `Discover`, `DisplayVersions`, `CreateChangeFile`, `PrepareRelease`, `CommitRelease`, `VerifyReleaseBranch`, `PublishRelease`, `PlaceholderPublish`, `PublishPackages`, `PlanPublishRateLimits`, `OpenReleaseRequest`, `CommentReleasedIssues`, `AffectedPackages`, `DiagnoseChangesets`, `RetargetRelease`, `ReleaseRecord`, `PublishReadiness`, `TagRelease`, and `Command`.
+- Live GitHub release and release-request publishing uses `octocrab` with `GITHUB_TOKEN` or `GH_TOKEN`, falling back to `gh auth token` when neither variable is set. GitLab, Gitea, and Forgejo use direct HTTP APIs.
+- Local release-request publishing uses `git` for branch, commit, and push operations before provider API updates when not in dry-run mode. Set `commit_backend = "hosted"` / `backend = "hosted"` (or `MONOCHANGE_RELEASE_BACKEND=hosted`) to use the monochange GitHub App backend via OIDC.
+- Changeset policy evaluation (`monochange affected` / `monochange step affected-packages`) reads `[changesets.affected]`, `--changed-paths` (or `--from <ref>`), and optional `--label` inputs.
+- Supported `[[cli.<command>.steps]]` types are `Config`, `Validate`, `Discover`, `DisplayVersions`, `CreateChangeFile`, `PrepareRelease`, `CommitRelease`, `VerifyReleaseBranch`, `PublishRelease`, `PlaceholderPublish`, `PublishPackages`, `PlanPublishRateLimits`, `OpenReleaseRequest`, `CommentReleasedIssues`, `AffectedPackages`, `DiagnoseChangesets`, `RetargetRelease`, `ReleaseRecord`, `PublishReadiness`, `TagRelease`, `SyncRelease`, `OpenSyncRequest`, and `Command`.
 - See the [CLI step reference](../reference/cli-steps/00-index.md) for per-step guidance, prerequisites, and composition examples.
 
 <!-- {/configurationCurrentStatus} -->
@@ -733,19 +738,19 @@ Groups can also use `version_format = "namespaced"` or a custom tag template suc
 <!-- {@releaseChangesAddCommand} -->
 
 ```bash
-monochange run change --package sdk-core --bump minor --reason "public API addition"
-monochange run change --package sdk-core --bump patch --type security --reason "rotate signing keys" --details "Roll the signing key before the release window closes."
-monochange run change --package sdk-core --bump none --type docs --reason "clarify migration guidance" --output .changeset/sdk-core-docs.md
-monochange run change --package sdk-core --bump major --version 2.0.0 --reason "break the public API" --output .changeset/sdk-core-major.md
+monochange create --package sdk-core --bump minor --reason "public API addition"
+monochange create --package sdk-core --bump patch --type security --reason "rotate signing keys" --details "Roll the signing key before the release window closes."
+monochange create --package sdk-core --bump none --type docs --reason "clarify configuration options" --output .changeset/sdk-core-docs.md
+monochange create --package sdk-core --bump major --version 2.0.0 --reason "break the public API" --output .changeset/sdk-core-major.md
 ```
 
 Or use interactive mode to select packages, bumps, and options from a guided wizard:
 
 ```bash
-monochange run change -i
+monochange create -i
 ```
 
-Interactive mode automatically prevents conflicting selections (a group and one of its members) and lets you pick per-package bumps and optional explicit versions.
+Interactive mode automatically prevents conflicting selections (a group and one of its members) and lets you pick per-package bumps and optional explicit versions. If your repository defines a `[cli.change]` workflow, `monochange run change` accepts the inputs configured there.
 
 <!-- {/releaseChangesAddCommand} -->
 
@@ -767,7 +772,7 @@ Roll the signing key before the release window closes.
 
 <!-- {@releaseExplicitVersionChangesetExample} -->
 
-Prefer the inline form: write a configured change type as the target value when its default bump is what you want (`sdk-core: docs` for a documentation-only change, `sdk-core: fix` for a patch fix). Use scalar bumps (`sdk-core: minor`) for plain bumps without a custom type. Use the object syntax only when you need to pin an exact version, combine `bump`, `version`, and `type`, or override a type's default bump (for example `docs` with a `patch` bump):
+Prefer the inline form: write a configured change type as the target value when its default bump is what you want (`sdk-core: docs` for a documentation-only change, `sdk-core: fix` for a patch fix). Use scalar bumps (`sdk-core: minor`) for plain bumps without a custom type. Use the object syntax only when you need to pin an exact version, combine `bump`, `version`, and `type`, specify `caused_by`, or override a type's default bump (for example `docs` with a `patch` bump):
 
 ```markdown
 ---
@@ -779,23 +784,22 @@ sdk-core:
 # promote to stable
 ```
 
-When `version` is provided without `bump`, the bump is inferred from the current version. If the package belongs to a version group, the explicit version propagates to the whole group. Overriding a type's default bump is possible but should be avoided unless the user explicitly asks for that version behavior.
+When `version` is provided without `bump`, the bump is inferred from the current version. If the package belongs to a version group, the explicit version propagates to the whole group. Overriding a type's default bump is possible but should be avoided unless explicitly requested.
 
 <!-- {/releaseExplicitVersionChangesetExample} -->
 
 <!-- {@releasePlanningRules} -->
 {% raw %}
-- `monochange run change` defaults `--bump` to `patch`; use `--bump none` when you want a type-only or version-only entry, and pass `--version` to pin an explicit release version
+- `monochange create` defaults `--bump` to `patch`; use `--bump none` with `--type` or `--version` when you want a type-only or version-only entry, and pass `--version` to pin an explicit release version
 - markdown change files use package/group ids as the only top-level frontmatter keys, with scalar shorthand for `none`/`patch`/`minor`/`major` or configured change types, plus object syntax for `bump`, `version`, `type`, and `caused_by`
 - when `version` is given without `bump`, the bump is inferred by comparing the current and target versions
 - explicit versions from grouped members propagate to the group version; conflicts take the highest semver or fail when `defaults.strict_version_conflicts = true`
 - prefer package ids over group ids in authored changesets when possible; direct package changes still propagate to dependents and synchronize configured groups
-- optional change `type` values can route entries into custom changelog sections, and configured section `default_bump` values let scalar type shorthand imply the desired semver behavior
-- `caused_by` references package or group ids and suppresses only the matching dependency-propagation records; use object syntax whenever you need it
-- `monochange run change` accepts repeated `--caused-by <id>` flags, and `--bump none` is the right fit when you want to acknowledge an affected package without forcing a user-facing version bump
-- `monochange run change` can write to a deterministic path with `--output ...`
+- optional change `type` values can route entries into custom changelog sections and audience streams, and configured types imply the desired semver bump via scalar shorthand
+- `caused_by` references package or group ids and suppresses only the matching dependency-propagation records; declare `caused_by` in frontmatter object syntax or via the `monochange_change` MCP tool
+- `monochange create` can write to a deterministic path with `--output ...`
 - change templates support detailed multi-line release-note entries through `{{ details }}`, compact metadata blocks through `{{ context }}`, and fine-grained linked metadata like `{{ change_owner_link }}`, `{{ review_request_link }}`, and `{{ closed_issue_links }}`
-- dependents resolve their propagation policy most-specific-first: `[[package]].bump_propagation` overrides `group` declarations, which override `[defaults].bump_propagation`, which falls back to the `[defaults].parent_bump` floor; `inherit` matches the source's own severity (optionally clamped by `bump_propagation_max`) and fixed severities act as floors
+- dependents resolve their propagation policy most-specific-first: `[package.<id>].bump_propagation` overrides `[group.<id>]`, which overrides `[defaults].bump_propagation`, falling back to `[defaults].parent_bump`; `inherit` matches the source's own severity (optionally clamped by `bump_propagation_max`) and fixed severities act as floors
 - computed compatibility evidence can still escalate both the changed crate and its dependents when provider analysis produces it
 - configured groups synchronize before final output is rendered
 - release targets carry effective `tag`, `release`, and `version_format` metadata
@@ -810,32 +814,27 @@ When `version` is provided without `bump`, the bump is inferred from the current
 
 <!-- {@releaseWorkflowBehavior} -->
 
-`monochange run release` is a config-driven workflow command only when your repository defines a `[cli.release]` table. `monochange init` writes a minimal starter config and does not seed default workflow aliases, so use `monochange preview` and `monochange prepare` unless you add your own named workflow. Use `monochange command` or edit `[cli.*]` tables to customize workflows. The legacy `monochange populate` command currently adds nothing because the default workflow set is empty; it does not rediscover packages or upgrade settings.
-
-The binary no longer ships a hidden default workflow set for commands such as `discover`, `change`, `release`, `affected`, `diagnostics`, `repair-release`, `publish`, or `publish-plan`. Those names exist under `monochange run <name>` only when your config defines them. If a repository has not opted into a named workflow, use the built-in command instead, for example `monochange step discover`, `monochange step create-change-file`, `monochange step prepare-release`, `monochange step affected-packages`, `monochange step diagnose-changesets`, `monochange step retarget-release`, `monochange publish readiness`, or `monochange step plan-publish-rate-limits`.
+Built-in commands such as `monochange preview`, `monochange prepare`, `monochange create`, `monochange next`, `monochange affected`, `monochange check`, and every `monochange step <name>` work out of the box with zero `[cli.*]` boilerplate. Add `[cli.<name>]` tables in `monochange.toml` (or run `monochange command` interactively) whenever you want named composite workflows that chain multiple steps, bind custom inputs, or run shell `Command` steps via `monochange run <name>`.
 
 `monochange step validate` is the immutable built-in step command for normal preflight checks. Do not define `[cli.validate]` or `[cli.step]` in `monochange.toml`; those names are reserved for built-in commands.
 
-Configured workflows like `monochange run commit-release` combine `PrepareRelease` with later stateful steps such as `CommitRelease`. Provider request workflows such as `monochange run release-pr` can add `OpenReleaseRequest`. Keep both as explicit `[cli.*]` workflow commands when you want a durable, named release process.
+Configured workflows such as `monochange run commit-release` or `monochange run release-pr` combine `PrepareRelease` with stateful steps like `CommitRelease` and `OpenReleaseRequest` into one repeatable command.
 
-Current `PrepareRelease` behavior:
+`PrepareRelease` behavior:
 
 - reads `.changeset/*.md`
 - computes one synchronized release plan from discovered change files
-- updates native manifests plus configured changelogs and versioned files
-- renders changelog files through structured release notes using the configured `monochange` or `keep_a_changelog` format
-- groups release notes into default `Breaking changes`, `Features`, `Fixes`, and `Notes` sections, with package/group overrides available through changelog `types` and `sections`
+- updates native manifests, lockfiles, configured changelogs, named release-note outputs, and extra `versioned_files`
+- renders changelog files through structured release notes using `monochange`, `keep_a_changelog`, `json`, or `text`
+- groups release notes into default `Breaking changes`, `Features`, `Fixes`, and `Notes` sections, with package/group overrides available through changelog `types`, `sections`, and `streams`
 - applies workspace-wide release-note templates from `[changelog].templates`
-- refreshes the cached `.monochange/release-manifest.json` artifact during `PrepareRelease` for downstream automation
-- can preview or publish provider releases via `PublishRelease`
-- can preview or open/update release requests via `OpenReleaseRequest`
-- can comment on released issues via `CommentReleasedIssues`
-- can evaluate pull-request changeset policy via `AffectedPackages` using changed paths and labels supplied by CI
+- refreshes the cached `.monochange/local/release-manifest.json` artifact during `PrepareRelease` for downstream automation
+- feeds `PublishRelease`, `OpenReleaseRequest`, `CommitRelease`, and `CommentReleasedIssues` from the same prepared release state
 - applies group-owned release identity for outward `tag`, `release`, and `version_format`
 - deletes consumed change files only after a successful non-dry-run execution
-- leaves the workspace untouched during `--dry-run` except for explicitly requested outputs such as a rendered release manifest or release preview
+- leaves the workspace untouched during `--dry-run` except for explicitly requested outputs such as a rendered release manifest or diff preview
 
-A GitHub Actions check can pass changed paths and labels directly into a policy workflow, for example:
+A GitHub Actions check can enforce changeset policy directly using `monochange/actions`:
 
 <!-- {/releaseWorkflowBehavior} -->
 
@@ -859,46 +858,22 @@ concurrency:
 
 jobs:
   check:
-    timeout-minutes: 60
+    timeout-minutes: 15
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      pull-requests: read
+      pull-requests: write
     steps:
       - name: checkout repository
-        uses: actions/checkout@v6
-
-      - name: setup
-        uses: ./.github/actions/devenv
+        uses: actions/checkout@v5
         with:
+          fetch-depth: 0
+
+      - name: enforce changeset policy
+        uses: monochange/actions@v0
+        with:
+          name: changeset-policy
           github-token: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: collect changed files
-        id: changed
-        uses: tj-actions/changed-files@v46
-
-      - name: run changeset policy
-        env:
-          PR_LABELS_JSON: ${{ toJson(github.event.pull_request.labels.*.name) }}
-          CHANGED_FILES: ${{ steps.changed.outputs.all_changed_files }}
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          mapfile -t labels < <(jq -r '.[]' <<<"$PR_LABELS_JSON")
-          args=(step affected-packages --format json --verify)
-
-          for path in $CHANGED_FILES; do
-            args+=(--changed-paths "$path")
-          done
-
-          for label in "${labels[@]}"; do
-            args+=(--label "$label")
-          done
-
-          devenv shell -- monochange "${args[@]}" | tee policy.raw
-          awk 'BEGIN { capture = 0 } /^\{/ { capture = 1 } capture { print }' policy.raw > policy.json
-          jq -e '.status != "failed"' policy.json >/dev/null
 ```
 {% endraw %}
 <!-- {/changesetPolicyGitHubActionWorkflow} -->
@@ -954,8 +929,6 @@ repo = "monochange"
 [source.releases]
 enabled = true
 source = "monochange"
-
-[source.releases]
 branches = ["main"]
 enforce_for_tags = true
 enforce_for_publish = true
@@ -1009,84 +982,12 @@ inputs = ["format"]
 {% endraw %}
 <!-- {/githubAutomationReleaseConfigExample} -->
 
-```toml
-[source]
-provider = "github"
-owner = "ifiokjr"
-repo = "monochange"
-
-[changesets.affected]
-enabled = true
-required = true
-skip_labels = ["no-changeset-required"]
-comment_on_failure = true
-changed_paths = [
-	"crates/**",
-	".github/**",
-	"Cargo.toml",
-	"Cargo.lock",
-	"devenv.nix",
-	"devenv.yaml",
-	"devenv.lock",
-	"monochange.toml",
-	"codecov.yml",
-	"deny.toml",
-	"scripts/**",
-	"npm/**",
-	"skills/**",
-]
-ignored_paths = [
-	".changeset/**",
-	"docs/**",
-	"specs/**",
-	"readme.md",
-	"CONTRIBUTING.md",
-	"license",
-]
-
-name = "docs"
-trigger = "release_published"
-workflow = "docs-release"
-environment = "github-pages"
-release_targets = ["main"]
-requires = ["main"]
-metadata = { site = "github-pages" }
-
-name = "format"
-type = "choice"
-choices = ["text", "json", "json-min"]
-default = "text"
-
-type = "PrepareRelease"
-
-[cli.affected]
-help_text = "Evaluate pull-request changeset policy"
-
-[[cli.affected.inputs]]
-name = "format"
-type = "choice"
-choices = ["text", "json", "json-min"]
-default = "text"
-
-[[cli.affected.inputs]]
-name = "changed_paths"
-type = "string_list"
-required = true
-
-[[cli.affected.inputs]]
-name = "label"
-type = "string_list"
-
-[[cli.affected.steps]]
-type = "AffectedPackages"
-```
-
 <!-- {@githubAutomationDogfoodNotes} -->
 
-The monochange repository itself can dogfood this model by:
+The monochange repository itself dogfoods this model by:
 
 - declaring `[source]`, `[source.releases]`, and `[source.pull_requests]` in `monochange.toml`
-- running a real `changeset-policy` GitHub Actions workflow that shells into `monochange step affected-packages`
+- running a `changeset-policy` GitHub Actions workflow using `monochange step affected-packages`
 - publishing the CLI npm packages from `.github/workflows/publish.yml` with the protected `publisher` environment and `id-token: write`, without `NODE_AUTH_TOKEN` or `NPM_TOKEN`
 
 For monochange's own npm packages, register every package under the GitHub trusted-publishing context `monochange/monochange`, workflow file `publish.yml`, and environment `publisher` before the first tokenless publish:
@@ -1101,26 +1002,33 @@ For monochange's own npm packages, register every package under the GitHub trust
 - `@monochange/cli-win32-arm64-msvc`
 - `@monochange/cli-win32-x64-msvc`
 
-After publishing, verify npm provenance from the package page or with npm's provenance metadata for the released version. The expected publisher identity is the `publish.yml` workflow in `monochange/monochange`; a run that lacks npm trusted-publishing setup should fail instead of falling back to a long-lived registry token.
+After publishing, verify npm provenance from the package page or with npm's provenance metadata for the released version. The expected publisher identity is the `publish.yml` workflow in `monochange/monochange`; a run that lacks npm trusted-publishing setup fails instead of falling back to a long-lived registry token.
 
 <!-- {/githubAutomationDogfoodNotes} -->
 
 <!-- {@assistantSkillBundleContents} -->
 
-After copying the bundled skill, you get a small documentation set that is designed to load in layers:
+The bundled skill (`monochange skill`, `monochange skill read <topic>`, or `monochange skill install --dir <path>`) is organized in layers so assistants load only what they need:
 
-- `SKILL.md`: concise entrypoint for agents
-- `skills/reference.md`: broader reference with more examples
-- `skills/readme.md`: index of focused deep dives
-- `skills/adoption.md`: setup-depth questions, migration guidance, and recommendation patterns
-- `skills/change-classification.md`: release-aware severity decisions, uncertainty, and ecosystem review
-- `skills/changesets.md`: changeset authoring and lifecycle guidance
-- `skills/commands.md`: built-in command catalog and workflow selection
-- `skills/configuration.md`: `monochange.toml` setup and editing guidance
-- `skills/linting.md`: `[lints]` presets, `monochange check`, and manifest-focused examples
-- `examples/readme.md`: condensed scenario examples for quick recommendations
-
-This layout keeps the top-level skill small while still making the richer guidance available when an assistant needs more context.
+- `SKILL.md`: concise entrypoint and topic router for agents
+- `skills/reference.md`: end-to-end operational reference with examples
+- `skills/readme.md`: index of focused topic guides
+- `skills/adoption.md`: repository setup-depth questions and configuration patterns
+- `skills/artifact-types.md`: matching changelog writing style to libraries, CLIs, apps, and services
+- `skills/change-classification.md`: release-aware API and CLI surface classification and severity decisions
+- `skills/changesets.md`: changeset authoring, multi-stream routing, and lifecycle rules
+- `skills/changeset-guide.md`: practical authoring craft for high-signal release notes
+- `skills/ci-gatekeeper.md`: conditional CI gating (`monochange ci`), rigor/default matrices, and verification loops
+- `skills/commands.md`: complete built-in CLI command and step catalog
+- `skills/configuration.md`: `monochange.toml` and `.monochange/overrides.toml` configuration reference
+- `skills/ecosystems.md`: Cargo, npm/pnpm/Yarn/Bun, Dart/Flutter, Python, Go, Swift, CocoaPods, Gradle, and GitHub Actions behavior
+- `skills/feedback.md`: product feedback SDKs (Web, React Native, Flutter), hosted iframe, and `@monochange/feedback-worker`
+- `skills/linting.md`: `[lints]` presets, `monochange check`, autofixes, and scoped overrides
+- `skills/mcp.md`: stdio MCP server (`monochange mcp`), all 12 tools, safety boundaries, and best practices
+- `skills/multi-package-publishing.md`: monorepo tag, workflow, rate-limit, and package-boundary publishing patterns
+- `skills/release-workflows.md`: rolling release PRs, frozen release cuts (`strategy = "cut"`), prereleases, GitHub App, and repairable releases
+- `skills/trusted-publishing.md`: OIDC trusted publishing setup for npm, crates.io, pub.dev, and PyPI
+- `examples/readme.md`: agent-grade scenario walkthroughs (quickstart, mixed workspace, release PR, publishing, MCP & CI)
 
 <!-- {/assistantSkillBundleContents} -->
 
@@ -1158,15 +1066,16 @@ This layout keeps the top-level skill small while still making the richer guidan
 
 <!-- {@assistantRepoGuidance} -->
 
-- Read `monochange.toml` before proposing release workflow changes.
-- Run `monochange step validate` before and after release-affecting edits.
-- Use `monochange step discover --format json` to inspect package ids, group ownership, and dependency edges.
-- Use `monochange step diagnose-changesets --format json` or `monochange_diagnostics` for a structured view of all pending changesets with git and review context.
-- Run `monochange change classify --format json --dependency-propagation public` before writing release intent. Trace each proposed bump to its finding ids and review partial results.
-- Use `monochange_lint_catalog` and `monochange_lint_explain` when you need lint metadata without shelling out.
-- Prefer `monochange run change` plus `.changeset/*.md` files over ad hoc release notes.
-- Use `monochange step prepare-release --dry-run --format json` before mutating release state.
-- Gitignore only `.monochange/local/`. Never ignore the whole `.monochange/` directory: release records, prerelease state, and optional branch-level `.monochange/overrides.toml` overlays are committed release state that validation, publish, tag, and readiness steps read from git, so ignoring them breaks releases.
+- Read `monochange.toml` (and `.monochange/overrides.toml` if present) before proposing release or CI changes.
+- Run `monochange step validate` and `monochange check` before and after release-affecting edits.
+- Use `monochange discover --format json` (or `monochange_discover`) to inspect package ids, group ownership, and dependency edges.
+- Use `monochange step diagnose-changesets --format json` (or `monochange_diagnostics`) for a structured view of pending changesets with git and review provenance.
+- Run `monochange change classify --detection-level semantic --format json --dependency-propagation public` before writing release intent; trace each proposed bump to its finding ids and review advisory or partial results.
+- Use `monochange_lint_catalog` and `monochange_lint_explain` (or `monochange lint list` / `monochange lint explain`) instead of guessing lint options.
+- Author changesets with `monochange create` (or `monochange_change`), one audience stream per `.changeset/*.md` file.
+- Use `monochange step prepare-release --dry-run --format json` (or `monochange preview --diff`) before mutating release state.
+- Use `monochange skill` and `monochange skill read <topic>` whenever you need offline reference material directly from the binary.
+- Gitignore only `.monochange/local/`. Never ignore `.monochange/` as a whole: release records, prerelease state, CI memory, and `.monochange/overrides.toml` are committed state.
 
 <!-- {/assistantRepoGuidance} -->
 
@@ -1239,15 +1148,18 @@ Preset rules provide the baseline. Explicit entries in `[lints.rules]` override 
 
 ## Presets
 
-| Preset                   | What it is for                                                  | Rules enabled                                                                                                                                                                                                                                                                                                                           |
-| ------------------------ | --------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `changesets/recommended` | Baseline changeset hygiene.                                     | `changesets/summary = error` with an H1 heading, `changesets/summary-description = error`, `changesets/prefer-inline = error`                                                                                                                                                                                                           |
-| `cargo/recommended`      | Balanced Cargo manifest policy for most workspaces.             | `cargo/internal-dependency-workspace = error`, `cargo/publishable-dependencies = error`, `cargo/required-package-fields = error`, `cargo/dependency-field-order = warning`, `cargo/sorted-dependencies = warning`, `cargo/unlisted-package-private = warning`                                                                           |
-| `cargo/strict`           | Cargo policy with style rules promoted to errors.               | Same as `cargo/recommended`, but `cargo/dependency-field-order` and `cargo/sorted-dependencies` are `error`.                                                                                                                                                                                                                            |
-| `npm/recommended`        | Balanced npm-family manifest policy.                            | `npm/workspace-protocol = error`, `npm/no-duplicate-dependencies = error`, `npm/required-package-fields = error`, `npm/root-no-prod-deps = error`, `npm/sorted-dependencies = warning`, `npm/unlisted-package-private = warning`                                                                                                        |
-| `npm/strict`             | npm-family policy with dependency sorting promoted to an error. | Same as `npm/recommended`, but `npm/sorted-dependencies` is `error`.                                                                                                                                                                                                                                                                    |
-| `dart/recommended`       | Baseline Dart metadata, publishability, and SDK hygiene.        | `dart/sdk-constraint-present = error`, `dart/required-package-fields = error`, `dart/no-git-dependencies-in-published-packages = error`, `dart/unlisted-package-private = error`, `dart/dependency-sorted = warning`                                                                                                                    |
-| `dart/strict`            | Dart policy with workspace and Flutter policy rules enforced.   | Everything in `dart/recommended`, plus `dart/sdk-constraint-modern`, `dart/no-unexpected-dependency-overrides`, `dart/internal-path-dependency-policy`, `dart/workspace-internal-version-consistency`, `dart/flutter-package-metadata-consistent`, and `dart/assets-sorted` as errors; `dart/dependency-sorted` is promoted to `error`. |
+| Preset                   | What it is for                                                    | Rules enabled                                                                                                                                                                                                                                                                                                                           |
+| ------------------------ | ----------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `changesets/recommended` | Baseline changeset hygiene.                                       | `changesets/summary = error` with an H1 heading, `changesets/summary-description = error`, `changesets/prefer-inline = error`                                                                                                                                                                                                           |
+| `cargo/baseline`         | Gentle Cargo manifest linting for onboarding existing workspaces. | `cargo/internal-dependency-workspace = warning`, `cargo/publishable-dependencies = warning`, `cargo/required-package-fields = warning`, `cargo/unlisted-package-private = warning` (`cargo/dependency-field-order`, `cargo/sorted-dependencies`, `cargo/manifest-repository` off)                                                       |
+| `cargo/recommended`      | Balanced Cargo manifest policy for most workspaces.               | `cargo/internal-dependency-workspace = error`, `cargo/publishable-dependencies = error`, `cargo/required-package-fields = error`, `cargo/dependency-field-order = warning`, `cargo/sorted-dependencies = warning`, `cargo/unlisted-package-private = warning`                                                                           |
+| `cargo/strict`           | Cargo policy with style rules promoted to errors.                 | Same as `cargo/recommended`, with `cargo/dependency-field-order` and `cargo/sorted-dependencies` promoted to `error`.                                                                                                                                                                                                                   |
+| `npm/baseline`           | Gentle npm-family manifest linting for onboarding workspaces.     | `npm/no-duplicate-dependencies = warning`, `npm/required-package-fields = warning`, `npm/root-no-prod-deps = warning`, `npm/unlisted-package-private = warning` (`npm/workspace-protocol`, `npm/sorted-dependencies`, `npm/manifest-repository` off)                                                                                    |
+| `npm/recommended`        | Balanced npm-family manifest policy.                              | `npm/no-duplicate-dependencies = error`, `npm/required-package-fields = error`, `npm/root-no-prod-deps = error`, `npm/sorted-dependencies = warning`, `npm/unlisted-package-private = warning` (`npm/workspace-protocol` and `npm/manifest-repository` off)                                                                             |
+| `npm/strict`             | npm-family policy with workspace protocol and sorting enforced.   | Same as `npm/recommended`, with `npm/workspace-protocol = error` and `npm/sorted-dependencies = error`.                                                                                                                                                                                                                                 |
+| `dart/baseline`          | Gentle Dart manifest linting for onboarding existing workspaces.  | `dart/sdk-constraint-present = warning`, `dart/required-package-fields = warning`, `dart/no-git-dependencies-in-published-packages = warning`, `dart/unlisted-package-private = warning` (`dart/dependency-sorted`, `dart/manifest-repository` off)                                                                                     |
+| `dart/recommended`       | Balanced Dart metadata, publishability, and SDK hygiene.          | `dart/sdk-constraint-present = error`, `dart/required-package-fields = error`, `dart/no-git-dependencies-in-published-packages = error`, `dart/unlisted-package-private = error`, `dart/dependency-sorted = warning`                                                                                                                    |
+| `dart/strict`            | Dart policy with workspace and Flutter policy rules enforced.     | Everything in `dart/recommended`, plus `dart/sdk-constraint-modern`, `dart/no-unexpected-dependency-overrides`, `dart/internal-path-dependency-policy`, `dart/workspace-internal-version-consistency`, `dart/flutter-package-metadata-consistent`, and `dart/assets-sorted` as errors; `dart/dependency-sorted` is promoted to `error`. |
 
 ## Available rules at a glance
 
@@ -1909,7 +1821,6 @@ dependencies:
 
 - `description`
 - `repository`
-- `license`
 
 **Without the rule:**
 
@@ -1928,7 +1839,7 @@ Example:
 
 ```toml
 [lints.rules]
-"dart/required-package-fields" = { level = "error", fields = ["description", "repository"] }
+"dart/required-package-fields" = { level = "error", fields = ["description", "repository", "homepage"] }
 ```
 
 ### `dart/no-git-dependencies-in-published-packages`
@@ -2145,13 +2056,7 @@ For repository work:
 ```bash
 monochange step validate
 monochange check
-monochange step prepare-release --dry-run --diff
-```
-
-If you changed shared docs too:
-
-```bash
-devenv shell docs:check
+monochange preview --diff
 ```
 
 <!-- {/lintingPolicyReference} -->
@@ -2197,7 +2102,7 @@ The dry run resolves the same publish set and dependency-aware batches as a real
 Use it at two checkpoints:
 
 1. **A required CI job on every pull request.** Changes that would break publication fail CI instead of merging. This protects the default branch, but the pull request tree is not yet the release tree, so problems that only appear after versions change can still slip through.
-2. **A simulated release commit.** In the same pull request, create the release commit locally without pushing (`monochange run release --commit`), run the dry-run publish check against that tree, then discard the commit. This validates the exact bumped versions, manifests, and changelogs the release will publish, and it is the strongest pre-merge signal.
+2. **A simulated release commit.** In the same pull request, create a local release commit without pushing (`monochange prepare && monochange step commit-release`, or your repository's release workflow), run `monochange publish packages --dry-run` against that tree, then discard the commit. This validates the exact bumped versions, manifests, and changelogs the release will publish, and it is the strongest pre-merge signal.
 
 For compiled ecosystems, also verify packages build from their packaged tarballs (for example `cargo package --workspace`) so a tarball that cannot compile fails CI instead of surfacing during publication.
 

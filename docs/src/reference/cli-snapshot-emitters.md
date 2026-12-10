@@ -569,7 +569,7 @@ If a shared emitter is still worth it for your organization, keep it a thin wrap
 
 Snapshot documents carry their own `schema_version`, derived from the `monochange_snapshot` crate version rather than the configuration schema version. The two are independent:
 
-- `monochange.toml` uses one schema version (currently `0.6`).
+- `monochange.toml` uses one schema version (currently `0.12`).
 - Command snapshots use another (currently `0.1`).
 
 A snapshot captured with a version monochange does not support is rejected and reported as a capture warning, not a silent skip. Pin your emitter to the version that matches the monochange release you run in CI, and expect a version bump to require regenerating baselines.

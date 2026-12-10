@@ -71,15 +71,18 @@ Preset rules provide the baseline. Explicit entries in `[lints.rules]` override 
 
 ## Presets
 
-| Preset                   | What it is for                                                  | Rules enabled                                                                                                                                                                                                                                                                                                                           |
-| ------------------------ | --------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `changesets/recommended` | Baseline changeset hygiene.                                     | `changesets/summary = error` with an H1 heading, `changesets/summary-description = error`, `changesets/prefer-inline = error`                                                                                                                                                                                                           |
-| `cargo/recommended`      | Balanced Cargo manifest policy for most workspaces.             | `cargo/internal-dependency-workspace = error`, `cargo/publishable-dependencies = error`, `cargo/required-package-fields = error`, `cargo/dependency-field-order = warning`, `cargo/sorted-dependencies = warning`, `cargo/unlisted-package-private = warning`                                                                           |
-| `cargo/strict`           | Cargo policy with style rules promoted to errors.               | Same as `cargo/recommended`, but `cargo/dependency-field-order` and `cargo/sorted-dependencies` are `error`.                                                                                                                                                                                                                            |
-| `npm/recommended`        | Balanced npm-family manifest policy.                            | `npm/workspace-protocol = error`, `npm/no-duplicate-dependencies = error`, `npm/required-package-fields = error`, `npm/root-no-prod-deps = error`, `npm/sorted-dependencies = warning`, `npm/unlisted-package-private = warning`                                                                                                        |
-| `npm/strict`             | npm-family policy with dependency sorting promoted to an error. | Same as `npm/recommended`, but `npm/sorted-dependencies` is `error`.                                                                                                                                                                                                                                                                    |
-| `dart/recommended`       | Baseline Dart metadata, publishability, and SDK hygiene.        | `dart/sdk-constraint-present = error`, `dart/required-package-fields = error`, `dart/no-git-dependencies-in-published-packages = error`, `dart/unlisted-package-private = error`, `dart/dependency-sorted = warning`                                                                                                                    |
-| `dart/strict`            | Dart policy with workspace and Flutter policy rules enforced.   | Everything in `dart/recommended`, plus `dart/sdk-constraint-modern`, `dart/no-unexpected-dependency-overrides`, `dart/internal-path-dependency-policy`, `dart/workspace-internal-version-consistency`, `dart/flutter-package-metadata-consistent`, and `dart/assets-sorted` as errors; `dart/dependency-sorted` is promoted to `error`. |
+| Preset                   | What it is for                                                    | Rules enabled                                                                                                                                                                                                                                                                                                                           |
+| ------------------------ | ----------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `changesets/recommended` | Baseline changeset hygiene.                                       | `changesets/summary = error` with an H1 heading, `changesets/summary-description = error`, `changesets/prefer-inline = error`                                                                                                                                                                                                           |
+| `cargo/baseline`         | Gentle Cargo manifest linting for onboarding existing workspaces. | `cargo/internal-dependency-workspace = warning`, `cargo/publishable-dependencies = warning`, `cargo/required-package-fields = warning`, `cargo/unlisted-package-private = warning` (`cargo/dependency-field-order`, `cargo/sorted-dependencies`, `cargo/manifest-repository` off)                                                       |
+| `cargo/recommended`      | Balanced Cargo manifest policy for most workspaces.               | `cargo/internal-dependency-workspace = error`, `cargo/publishable-dependencies = error`, `cargo/required-package-fields = error`, `cargo/dependency-field-order = warning`, `cargo/sorted-dependencies = warning`, `cargo/unlisted-package-private = warning`                                                                           |
+| `cargo/strict`           | Cargo policy with style rules promoted to errors.                 | Same as `cargo/recommended`, with `cargo/dependency-field-order` and `cargo/sorted-dependencies` promoted to `error`.                                                                                                                                                                                                                   |
+| `npm/baseline`           | Gentle npm-family manifest linting for onboarding workspaces.     | `npm/no-duplicate-dependencies = warning`, `npm/required-package-fields = warning`, `npm/root-no-prod-deps = warning`, `npm/unlisted-package-private = warning` (`npm/workspace-protocol`, `npm/sorted-dependencies`, `npm/manifest-repository` off)                                                                                    |
+| `npm/recommended`        | Balanced npm-family manifest policy.                              | `npm/no-duplicate-dependencies = error`, `npm/required-package-fields = error`, `npm/root-no-prod-deps = error`, `npm/sorted-dependencies = warning`, `npm/unlisted-package-private = warning` (`npm/workspace-protocol` and `npm/manifest-repository` off)                                                                             |
+| `npm/strict`             | npm-family policy with workspace protocol and sorting enforced.   | Same as `npm/recommended`, with `npm/workspace-protocol = error` and `npm/sorted-dependencies = error`.                                                                                                                                                                                                                                 |
+| `dart/baseline`          | Gentle Dart manifest linting for onboarding existing workspaces.  | `dart/sdk-constraint-present = warning`, `dart/required-package-fields = warning`, `dart/no-git-dependencies-in-published-packages = warning`, `dart/unlisted-package-private = warning` (`dart/dependency-sorted`, `dart/manifest-repository` off)                                                                                     |
+| `dart/recommended`       | Balanced Dart metadata, publishability, and SDK hygiene.          | `dart/sdk-constraint-present = error`, `dart/required-package-fields = error`, `dart/no-git-dependencies-in-published-packages = error`, `dart/unlisted-package-private = error`, `dart/dependency-sorted = warning`                                                                                                                    |
+| `dart/strict`            | Dart policy with workspace and Flutter policy rules enforced.     | Everything in `dart/recommended`, plus `dart/sdk-constraint-modern`, `dart/no-unexpected-dependency-overrides`, `dart/internal-path-dependency-policy`, `dart/workspace-internal-version-consistency`, `dart/flutter-package-metadata-consistent`, and `dart/assets-sorted` as errors; `dart/dependency-sorted` is promoted to `error`. |
 
 ## Available rules at a glance
 
@@ -741,7 +744,6 @@ dependencies:
 
 - `description`
 - `repository`
-- `license`
 
 **Without the rule:**
 
@@ -760,7 +762,7 @@ Example:
 
 ```toml
 [lints.rules]
-"dart/required-package-fields" = { level = "error", fields = ["description", "repository"] }
+"dart/required-package-fields" = { level = "error", fields = ["description", "repository", "homepage"] }
 ```
 
 ### `dart/no-git-dependencies-in-published-packages`
@@ -977,13 +979,7 @@ For repository work:
 ```bash
 monochange step validate
 monochange check
-monochange step prepare-release --dry-run --diff
-```
-
-If you changed shared docs too:
-
-```bash
-devenv shell docs:check
+monochange preview --diff
 ```
 
 <!-- {/lintingPolicyReference} -->

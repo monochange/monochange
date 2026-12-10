@@ -44,7 +44,7 @@ fn changelog_route_view(
 		<section class="site-width release-intro">
 			<p class="eyebrow">"The website, version by version"</p>
 			<h1>"What's new."</h1>
-			<p>"Updates that make monochange.dev better for you. The CLI has its own "<a class="inline-link" href="https://github.com/monochange/monochange/releases">"release notes"</a>"."</p>
+			<p>"Updates that make monochange.dev better for you. The CLI has its own "<a class="release-intro-link" href="https://github.com/monochange/monochange/releases">"release notes"</a>"."</p>
 			<Suspense fallback=|| ()>{move || releases.get().and_then(Result::ok).map(|releases| view! { <VersionIndex releases=releases inline=true /> })}</Suspense>
 		</section>
 		<section class="site-width release-layout" aria-label="Website release history">

@@ -1,8 +1,8 @@
 ---
-cli: minor
-core: patch
+cli: feat
+core: fix
 ---
 
-#### add Cargo quickstart example output
+# Add JSON summary output to the workspace CLI
 
-Introduces a sample CLI-facing change note so this example has a realistic pending release plan for validation and dry-run release previews.
+Adds `--format json` to `acme-cli summary` so CI jobs can parse workspace metrics directly, and fixes empty-input handling in `acme-core::summarize`.

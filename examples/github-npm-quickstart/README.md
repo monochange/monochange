@@ -28,9 +28,11 @@ pnpm-workspace.yaml
 From this directory, run:
 
 ```bash
+monochange format --check
 monochange step validate
 monochange check
-monochange run release --dry-run --diff
+monochange next --format json
+monochange preview --diff
 ```
 
 ## Why this example is opinionated

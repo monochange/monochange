@@ -178,11 +178,9 @@ pub(super) fn sort_requests_by_dependencies(
 		}
 	}
 
-	// Build graph: dependency_id -> list of dependent_ids
 	let mut dependents: BTreeMap<String, Vec<String>> = BTreeMap::new();
 	let mut in_degree: BTreeMap<String, usize> = BTreeMap::new();
 
-	// Initialize all request IDs with in-degree 0
 	for id in &request_ids {
 		in_degree.insert(id.clone(), 0);
 	}
@@ -213,7 +211,6 @@ pub(super) fn sort_requests_by_dependencies(
 		}
 	}
 
-	// Kahn's algorithm: start with packages that have no dependencies
 	let mut queue: VecDeque<String> = in_degree
 		.iter()
 		.filter(|(_, deg)| **deg == 0)
@@ -246,14 +243,12 @@ pub(super) fn sort_requests_by_dependencies(
 		return;
 	}
 
-	// Map package_id -> index in sorted order
 	let order_map: BTreeMap<&str, usize> = sorted_ids
 		.iter()
 		.enumerate()
 		.map(|(idx, id)| (id.as_str(), idx))
 		.collect();
 
-	// Sort requests by their position in the topological order
 	requests.sort_by_key(|req| {
 		*order_map
 			.get(req.package_id.as_str())

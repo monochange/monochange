@@ -1,5 +1,6 @@
 [book]
 authors = ["Ifiok Jr."]
+description = "Release planning, versioning, changelogs, and publishing for multi-language monorepos."
 language = "en"
 src = "src"
 title = "monochange"
@@ -7,3 +8,16 @@ title = "monochange"
 [output.html]
 additional-css = ["theme/branding.css"]
 additional-js = ["theme/site-navigation.js"]
+default-theme = "light"
+preferred-dark-theme = "coal"
+git-repository-url = "https://github.com/monochange/monochange"
+edit-url-template = "https://github.com/monochange/monochange/edit/main/docs/{path}"
+
+[output.html.fold]
+enable = true
+level = 1
+
+[output.html.search]
+enable = true
+limit-results = 25
+use-boolean-and = true
