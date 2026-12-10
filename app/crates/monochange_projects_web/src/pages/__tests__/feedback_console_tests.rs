@@ -192,7 +192,7 @@ async fn issued_items_can_be_built_by_the_repository_agent() {
 async fn only_public_projects_can_turn_on_shared_compute() {
 	let html = render_console(console(RepositoryVisibility::Private, Vec::new())).await;
 	assert!(
-		html.contains("Shared compute needs every repository in this project to be public"),
+		html.contains("Shared tasks need every repository in this project to be public"),
 		"{html}"
 	);
 	assert!(!html.contains("Turn on"), "{html}");
@@ -283,4 +283,22 @@ async fn reproduced_outcomes_list_each_reproduction_step() {
 	assert!(html.contains("Reproduced"), "{html}");
 	assert!(html.contains("<li>Open invoices</li>"), "{html}");
 	assert!(html.contains("<li>Compare totals</li>"), "{html}");
+}
+
+#[test]
+fn each_decision_confirms_itself_in_a_few_words() {
+	for (action, message) in [
+		("accept", "Accepted · now planned"),
+		("decline", "Declined · the reporter sees why"),
+		("duplicate", "Folded in as a duplicate"),
+		("edit_summary", "Public title saved"),
+		("open_voting", "Voting is open"),
+		("create_issue", "GitHub issue created"),
+		("build_with_agent", "Agent build started"),
+		("resume", "Triage is running again"),
+		("close", "Closed"),
+		("something_else", "Saved"),
+	] {
+		assert_eq!(decision_message(action), message);
+	}
 }

@@ -48,7 +48,7 @@ async fn filters_show_the_url_search_and_account() {
 	assert!(html.contains("<option value=\"globex\" selected"), "{html}");
 	assert!(!html.contains("<option value=\"\" selected"), "{html}");
 	assert!(
-		html.contains("<button type=\"submit\" class=\"sr-only\">Search</button>"),
+		html.contains("<button type=\"submit\" class=\"sr-only\" tabindex=\"-1\">Search</button>"),
 		"{html}"
 	);
 }
@@ -114,7 +114,10 @@ fn lists_scroll_with_the_page() {
 	assert!(!page_rules.is_empty(), "{stylesheet}");
 	for rule in page_rules {
 		assert!(!rule.contains("max-height"), "{rule}");
-		assert!(!rule.contains("overflow"), "{rule}");
+		// Long names may wrap; nothing on the page may scroll on its own.
+		assert!(!rule.contains("overflow:"), "{rule}");
+		assert!(!rule.contains("overflow-x"), "{rule}");
+		assert!(!rule.contains("overflow-y"), "{rule}");
 	}
 	// Containment keeps the wheel from reaching the page at an inner
 	// scroller's edge, so no scroller on the site may use it.

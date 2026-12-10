@@ -52,7 +52,14 @@ pub(crate) async fn render_at<V: leptos::prelude::IntoView + 'static>(
 		.unwrap();
 	render_request(request, move || {
 		let app = app.clone();
-		view! { <leptos_router::components::Router>{app()}</leptos_router::components::Router> }
+		leptos_meta::provide_meta_context();
+		view! {
+			<!DOCTYPE html>
+			<html>
+				<head><leptos_meta::MetaTags /></head>
+				<body><leptos_router::components::Router>{app()}</leptos_router::components::Router></body>
+			</html>
+		}
 	})
 	.await
 }

@@ -27,7 +27,7 @@ pub use monochange_shared::UserModelKeyLink;
 #[cfg(not(target_arch = "wasm32"))]
 const ORG_PERSONAL_KEY_ERROR: &str = "Personal model keys can't be used on organization repositories. Ask an organization owner to add an organization key.";
 #[cfg(not(target_arch = "wasm32"))]
-const UNKNOWN_OWNER_KEY_ERROR: &str = "This repository's GitHub account type couldn't be verified. Refresh your dashboard or reinstall the monochange GitHub App, then try again.";
+const UNKNOWN_OWNER_KEY_ERROR: &str = "This repository's GitHub account type couldn't be verified. Refresh Repositories and keys or reinstall the monochange GitHub App, then try again.";
 
 #[cfg(not(target_arch = "wasm32"))]
 const MAX_LABEL_CHARS: usize = 100;
@@ -422,6 +422,26 @@ pub async fn create_user_model_key(
 	.await
 	.map_err(db_err)?;
 	to_summary(record)
+}
+
+/// Create a personal AI model key and use it for one personal repository, so
+/// a repository row can add its key in one step, with or without JavaScript.
+#[cfg_attr(
+	not(target_arch = "wasm32"),
+	leptoskit_rpc::api(crate = "leptoskit_rpc", tag = "model_keys")
+)]
+#[server(endpoint = "create_and_link_user_model_key")]
+pub async fn create_and_link_user_model_key(
+	repository_id: i32,
+	label: String,
+	provider: String,
+	#[server(default)] base_url: String,
+	model: String,
+	api_key: String,
+) -> Result<ModelKeySummary, server_fn::ServerFnError> {
+	let key = create_user_model_key(label, provider, base_url, model, api_key).await?;
+	set_repository_model_link(repository_id, key.id.to_string()).await?;
+	Ok(key)
 }
 
 /// Delete one personal AI model key owned by the signed-in browser user.

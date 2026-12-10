@@ -32,6 +32,31 @@ use crate::pages::install::InstallRoute;
 use crate::pages::pricing::PricingRoute;
 use crate::server_fns::auth::SessionUser;
 
+/// The site-wide description; portal pages set their own.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const SITE_DESCRIPTION: &str = "Free, open-source release planning for monorepos. Coordinate projects, releases, and feedback for your organizations across Cargo, npm, Dart, Python, and Go.";
+
+/// The description a shared link to `path` shows. Public feedback portals
+/// (`/p/…`) describe their own project, so they get none here.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn page_description(path: &str) -> Option<&'static str> {
+	let section = path.trim_end_matches('/');
+	// Feedback portals and docs chapters describe themselves.
+	if section.starts_with("/p/") || section == "/book" || section.starts_with("/book/") {
+		return None;
+	}
+	Some(match section {
+		"/changelog" => {
+			"What's new on monochange.dev, version by version. The CLI has its own release notes."
+		}
+		"/install" => {
+			"Install the monochange CLI with npm, Cargo, or Nix, then preview your first release plan."
+		}
+		"/pricing" => "monochange is free and open source. No tiers, no seats, no checkout.",
+		_ => SITE_DESCRIPTION,
+	})
+}
+
 // A fixed script can be allowed by its SHA-256 CSP hash; it runs before CSS
 // paints so a saved dark preference does not flash the server's light theme.
 #[cfg(not(target_arch = "wasm32"))]
@@ -46,6 +71,8 @@ pub(crate) const THEME_INIT: &str = include_str!("theme-init.js");
 #[cfg(not(target_arch = "wasm32"))]
 pub fn shell(options: LeptosOptions) -> impl IntoView {
 	let frontend = crate::frontend::Frontend::current();
+	// A public feedback portal describes its own project instead of monochange.
+	let site_description = page_description(&crate::frontend::request_path());
 	view! {
 		<!DOCTYPE html>
 		<html lang="en">
@@ -54,18 +81,13 @@ pub fn shell(options: LeptosOptions) -> impl IntoView {
 				<meta name="viewport" content="width=device-width, initial-scale=1.0" />
 				<script inner_html=THEME_INIT></script>
 				<meta name="theme-color" content="#5433d1" />
-				<meta
-					name="description"
-					content="Free, open-source release planning for monorepos. Coordinate versions, changelogs, publishing, feedback, and org workspaces across every package ecosystem."
-				/>
+				{site_description.map(|content| view! { <meta name="description" content=content /> })}
 				<link rel="icon" type="image/svg+xml" href="/favicon.svg" />
 				<link rel="icon" sizes="any" href="/favicon.ico" />
 				<link rel="manifest" href="/site.webmanifest" />
 				<meta property="og:image" content="https://monochange.dev/branding/social.png" />
-				<meta
-					property="og:image:alt"
-					content="monochange — release planning for monorepos"
-				/>
+				{site_description.map(|content| leptos::html::meta().attr("property", "og:description").attr("content", content))}
+				{leptos::html::meta().attr("property", "og:image:alt").attr("content", "monochange — release planning for monorepos")}
 				<meta name="twitter:card" content="summary_large_image" />
 				<link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
 				<AutoReload options=options.clone() />
@@ -164,13 +186,14 @@ fn LoginPage() -> impl IntoView {
 				<p>
 					"Sign in to see your connected repositories and manage your monochange workspace."
 				</p>
-				<a href=BOOK_URL class="text-link">"Just looking for the CLI? Read the book."</a>
+				<a href=BOOK_URL class="text-link">"Just looking for the CLI? Read the docs."</a>
 			</div>
 		}
 		.into_any()
 	};
 
 	view! {
+		<Title text="Sign in — monochange" />
 		<section class="login-section site-width">
 			{copy}
 			<div class="login-panel">
@@ -185,14 +208,14 @@ fn LoginPage() -> impl IntoView {
 				<div class="mt-10">
 					<Suspense fallback=|| {
 						view! {
-							<div class="mx-auto h-12 w-64 animate-pulse rounded-xl bg-page" />
+							<div class="login-skeleton" aria-hidden="true" />
 						}
 					}>
 						{move || {
 							login_url.get().map(|url| {
 								if url.is_empty() {
 									view! {
-										<div class="form-error text-sm font-normal">
+										<div class="login-error" role="alert">
 											<p>
 												GitHub sign-in is unavailable right now. Please try again later.
 											</p>
@@ -212,8 +235,9 @@ fn LoginPage() -> impl IntoView {
 											</svg>
 											Continue with GitHub
 											<svg
-												class="size-4 transition-transform group-hover:translate-x-0.5"
+												class="size-4"
 												fill="none"
+												aria-hidden="true"
 												viewBox="0 0 24 24"
 												stroke-width="2"
 												stroke="currentColor"
@@ -316,106 +340,57 @@ impl LazyRoute for AuthCallbackRoute {
 
 	fn view(this: Self) -> AnyView {
 		let AuthCallbackRoute { result } = this;
+		let projects_target =
+			monochange_shared::routing::cross_surface_target("/auth/callback", "/projects");
 		view! {
-					<div class="flex min-h-[80vh] items-center justify-center">
-						<Suspense fallback=|| {
-							view! {
-								<div class="text-center">
-									<div class="mx-auto size-12 animate-spin rounded-full border-4 border-brand-200 border-t-brand-600" />
-									<p class="mt-4 text-sm text-mute">Completing sign in...</p>
-								</div>
-							}
-						}>
-							{move || {
-								result.get().map(|r| {
-									match r {
-										Ok(user) => {
-											view! {
-												<div class="text-center">
-													<div class="mx-auto mb-4 flex size-16 items-center justify-center rounded-full portal-thanks">
-														<svg
-															class="size-8"
-															fill="none"
-															viewBox="0 0 24 24"
-															stroke-width="2"
-															stroke="currentColor"
-														>
-															<path
-																stroke-linecap="round"
-																stroke-linejoin="round"
-																d="M4.5 12.75l6 6 9-13.5"
-															/>
-														</svg>
-													</div>
-													<h2 class="text-2xl font-bold text-ink">
-														Signed in!
-													</h2>
-													<p class="mt-2 text-mute">
-														Welcome, {user.github_login}!
-													</p>
-													<a
-														href="/dashboard"
-														class="mt-8 button button-brand"
-													>
-														Go to dashboard
-														<svg
-															class="size-4"
-															fill="none"
-															viewBox="0 0 24 24"
-															stroke-width="2"
-															stroke="currentColor"
-														>
-															<path
-																stroke-linecap="round"
-																stroke-linejoin="round"
-																d="M13.5 4.5L21 12m0 0l-7.5 7.5M21 12H3"
-															/>
-														</svg>
-													</a>
-												</div>
-											}
-											.into_any()
-										}
-										Err(e) => {
-											view! {
-												<div class="text-center">
-													<div class="mx-auto mb-4 flex size-16 items-center justify-center rounded-full form-error">
-														<svg
-															class="size-8"
-															fill="none"
-															viewBox="0 0 24 24"
-															stroke-width="2"
-															stroke="currentColor"
-														>
-															<path
-																stroke-linecap="round"
-																stroke-linejoin="round"
-																d="M6 18L18 6M6 6l12 12"
-															/>
-														</svg>
-													</div>
-													<h2 class="text-2xl font-bold text-ink">
-														Sign in failed
-													</h2>
-													<p class="mt-2 text-mute">
-														{e}
-													</p>
-													<a
-														href="/login"
-														class="mt-8 button button-brand"
-													>
-														Try again
-													</a>
-												</div>
-											}
-											.into_any()
-										}
+			<Title text="Signing in — monochange" />
+			<section class="site-width auth-result">
+				<Suspense fallback=|| {
+					view! {
+						<div class="auth-panel" role="status">
+							<div class="auth-spinner" aria-hidden="true" />
+							<p class="auth-detail">"Completing sign-in…"</p>
+						</div>
+					}
+				}>
+					{move || {
+						result.get().map(|r| {
+							match r {
+								Ok(user) => {
+									view! {
+										<div class="auth-panel" role="status">
+											<span class="auth-icon" data-tone="success" aria-hidden="true">
+												<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 12.75l6 6 9-13.5" /></svg>
+											</span>
+											<h1>"You're signed in."</h1>
+											<p class="auth-detail">{format!("Welcome, @{}.", user.github_login)}</p>
+											<a href="/projects" target=projects_target class="button button-brand">
+												"Open your projects"
+												<svg class="size-4" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M13.5 4.5L21 12m0 0l-7.5 7.5M21 12H3" /></svg>
+											</a>
+										</div>
 									}
-								})
-							}}
-						</Suspense>
-					</div>
-				}
+									.into_any()
+								}
+								Err(e) => {
+									view! {
+										<div class="auth-panel" role="alert">
+											<span class="auth-icon" data-tone="danger" aria-hidden="true">
+												<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18L18 6M6 6l12 12" /></svg>
+											</span>
+											<h1>"Sign-in didn't finish."</h1>
+											<p class="auth-detail">{e}</p>
+											<a href="/login" class="button button-brand">"Try again"</a>
+										</div>
+									}
+									.into_any()
+								}
+							}
+						})
+					}}
+				</Suspense>
+			</section>
+		}
 				.into_any()
 	}
 }

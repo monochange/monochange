@@ -191,7 +191,7 @@ fn chapters_expose_an_outline_with_unique_anchor_ids() {
 	);
 	assert!(first.html.contains("class=\"heading-anchor\""));
 	assert!(first.html.contains("href=\"#see-the-plan-1\""));
-	assert!(first.html.contains("aria-label=\"Link to this section\""));
+	assert!(first.html.contains("aria-label=\"Link to section: "));
 	assert!(
 		!first.html.contains("href=\"#first-release\""),
 		"chapter titles do not get anchors"
@@ -247,7 +247,10 @@ fn code_blocks_and_tables_get_reader_affordances() {
 	);
 
 	let next = book.chapter("guide/next").unwrap();
-	assert!(next.html.contains("<div class=\"table-wrap\"><table>"));
+	assert!(
+		next.html
+			.contains("<div class=\"table-wrap\" tabindex=\"0\" role=\"region\" aria-label=\"")
+	);
 	let after_table = next.html.split_once("</table>").unwrap().1;
 	assert!(after_table.trim_start().starts_with("</div>"));
 }

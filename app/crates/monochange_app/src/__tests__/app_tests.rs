@@ -305,7 +305,7 @@ async fn dashboard_rechecks_organization_ownership_and_reports_expired_authoriza
 		.await;
 	let expired = dashboard_html(&app, &cookie).await;
 	assert!(expired.contains("Repositories couldn't be loaded"));
-	assert!(expired.contains("Sign in with GitHub"));
+	assert!(expired.contains("Continue with GitHub"));
 	assert!(!expired.contains("acme/private"));
 	assert!(!expired.contains("No repositories connected yet"));
 	assert!(!expired.contains("test-only-sensitive-provider-response"));
@@ -635,7 +635,7 @@ async fn invalid_session_dashboard_offers_sign_in_again_without_protected_data()
 	assert!(body.contains("Sign in again"));
 	assert!(body.contains("Your session couldn't be loaded"));
 	assert!(!body.contains("Sign out"));
-	assert!(!body.contains("Connect repositories on GitHub"));
+	assert!(!body.contains(">Connect repositories on GitHub</a>"));
 }
 
 #[tokio::test]
@@ -746,7 +746,7 @@ async fn failed_app_metadata_dashboard_shows_retry_without_unverified_install_li
 
 	assert!(body.contains("Try again"));
 	assert!(!body.contains("test-only-sensitive-response"));
-	assert!(!body.contains("Connect repositories on GitHub"));
+	assert!(!body.contains(">Connect repositories on GitHub</a>"));
 	metadata.assert_async().await;
 }
 
@@ -808,7 +808,10 @@ async fn callback_delivers_session_cookie_before_showing_success_and_dashboard_u
 		})
 		.collect();
 	let body = html(response).await;
-	assert!(body.contains("Signed in!"), "callback did not succeed");
+	assert!(
+		body.contains("You're signed in."),
+		"callback did not succeed"
+	);
 	token.assert_async().await;
 	user.assert_async().await;
 	let stored: (String, String, i64, i64) = sqlx::query_as(
@@ -855,7 +858,7 @@ async fn callback_delivers_session_cookie_before_showing_success_and_dashboard_u
 		.await
 		.unwrap();
 	let body = html(response).await;
-	assert!(body.contains("Welcome, "));
+	assert!(body.contains("Signed in as "));
 	assert!(body.contains("alice"));
 	assert!(body.contains("No repositories connected yet"));
 	assert!(!body.contains("Your workspace starts here."));
@@ -878,7 +881,7 @@ async fn signed_in_site_navigation_opens_projects_and_offers_sign_out() {
 		.await
 		.unwrap();
 	let body = html(response).await;
-	assert!(body.contains("Welcome, "));
+	assert!(body.contains("Signed in as "));
 	assert!(
 		body.contains("Sign out"),
 		"authenticated navigation must offer sign out"
@@ -990,7 +993,7 @@ async fn callback_failure_does_not_create_a_session_and_consumes_the_pending_log
 		})
 		.collect();
 	let body = html(response).await;
-	assert!(body.contains("Sign in failed"));
+	assert!(body.contains("Sign-in didn't finish."));
 
 	assert!(body.contains("GitHub rejected the sign-in: bad_verification_code"));
 
@@ -1052,7 +1055,7 @@ async fn callback_without_browser_state_cannot_exchange_a_code() {
 			.starts_with(oauth::SESSION_COOKIE_NAME)
 	}));
 	let body = html(response).await;
-	assert!(body.contains("Sign in failed"));
+	assert!(body.contains("Sign-in didn't finish."));
 	assert!(body.contains("Invalid or expired OAuth state"));
 	outbound.assert_calls_async(0).await;
 }
@@ -1244,7 +1247,7 @@ async fn organisations_lead_to_projects_that_work_without_javascript() {
 	assert!(organization.contains("No projects yet"));
 	assert!(organization.contains("/projects/alice/projects/invoices"));
 	let team = page_html(&app, "/projects/team", &cookie).await;
-	assert!(team.contains("GitHub organisation"));
+	assert!(team.contains("GitHub organization"));
 	let legacy = page_html(&app, "/projects/legacy", &cookie).await;
 
 	assert!(legacy.contains("still confirming this account with GitHub"));
@@ -1302,13 +1305,13 @@ async fn organisations_lead_to_projects_that_work_without_javascript() {
 	let missing = page_html(&app, "/projects/alice/projects/missing", &cookie).await;
 	assert!(missing.contains("Project not found"));
 	let stranger = page_html(&app, "/projects/someone-else", &cookie).await;
-	assert!(stranger.contains("Organisation not found"));
+	assert!(stranger.contains("Organization not found"));
 
 	let forged = format!("{}=forged", oauth::SESSION_COOKIE_NAME);
 	assert!(
 		page_html(&app, "/projects/alice", &forged)
 			.await
-			.contains("This organisation couldn't be loaded")
+			.contains("This organization couldn't be loaded")
 	);
 	assert!(
 		page_html(&app, "/projects/alice/projects/invoices", &forged)
@@ -1560,7 +1563,7 @@ async fn feedback_journey() {
 		"Interact with",
 		"Screening flagged this text",
 		"Folded into fb-3",
-		"Withheld from users",
+		"Withheld from visitors",
 		"held by screening",
 		"Similar · fb-3",
 		"Reply to the discussion",
@@ -1590,7 +1593,7 @@ async fn feedback_journey() {
 		"Release notes",
 		"class=\"redaction\"",
 		"Continue with GitHub",
-		"Sign in with GitHub to vote",
+		"Sign in to vote for",
 		"Sign in to follow what you share",
 	] {
 		assert!(portal.contains(expected), "portal is missing {expected:?}");
@@ -1675,7 +1678,8 @@ async fn feedback_journey() {
 	assert!(response.status().is_success(), "{}", response.status());
 	let updated = page_html(&app, "/p/alice/pocketbook#yours", &erin).await;
 	assert!(updated.contains("Accepted and planned"));
-	assert!(updated.contains("Updates"));
+	// The update shows on erin's own card rather than in a second list.
+	assert!(!updated.contains("Updates on items you follow"));
 
 	// Missing projects and broken sessions have their own states.
 	assert!(
@@ -1750,10 +1754,10 @@ async fn consent_requires_a_valid_request_and_preserves_login_return_query() {
 	let state = configured_state(&server).await;
 	let app = router(&state);
 	let consent = page_html(&app, "/connect?client=native&redirect_uri=dev.monochange.app%3A%2Fauth%2Fnative%2Freturn&code_challenge=challenge&code_challenge_method=S256&state=state", "").await;
-	assert!(consent.contains("Sign in to review this connection request"));
+	assert!(consent.contains("Sign in to review this request"));
 	assert!(consent.contains("next=%2Fconnect%3Fclient%3Dnative"));
 	let invalid = page_html(&app, "/connect?code_challenge_method=plain", "").await;
-	assert!(invalid.contains("This connection request is invalid"));
+	assert!(invalid.contains("This connection link isn't valid"));
 
 	let account = page_html(&app, "/account", "").await;
 	assert!(account.contains("Account and devices"));
@@ -1932,7 +1936,7 @@ async fn signed_in_consent_and_devices_share_the_projects_account() {
 		.await
 		.unwrap();
 	let empty_account = page_html(&app, "/account", &cookie).await;
-	assert!(empty_account.contains("No connected devices"));
+	assert!(empty_account.contains("No devices are connected"));
 	let projects = page_html(&app, "/projects", &cookie).await;
 	assert!(projects.contains("Pocketbook"));
 	assert!(projects.contains("/projects/alice/projects/pocketbook"));
@@ -2070,4 +2074,31 @@ async fn shell_hydrates_without_the_externref_import_map() {
 		"public hydration must wait for interaction: {html}"
 	);
 	assert!(!html.contains("wbindgen-externref-xform"));
+}
+
+#[test]
+fn shared_links_describe_each_page() {
+	use crate::app::SITE_DESCRIPTION;
+	use crate::app::page_description;
+	assert_eq!(page_description("/"), Some(SITE_DESCRIPTION));
+	assert_eq!(page_description("/dashboard"), Some(SITE_DESCRIPTION));
+	assert!(
+		page_description("/changelog/")
+			.unwrap()
+			.contains("version by version")
+	);
+	assert!(
+		page_description("/install")
+			.unwrap()
+			.contains("npm, Cargo, or Nix")
+	);
+	assert!(
+		page_description("/pricing")
+			.unwrap()
+			.contains("free and open source")
+	);
+	// Portals and docs chapters describe themselves.
+	assert_eq!(page_description("/p/alice/pocketbook"), None);
+	assert_eq!(page_description("/book"), None);
+	assert_eq!(page_description("/book/guide/install"), None);
 }

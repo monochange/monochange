@@ -196,7 +196,7 @@ pub(crate) fn feedback_error(
 		}
 		FeedbackError::GitHubAppMissing => {
 			server_fn::ServerFnError::new(
-				"The GitHub App isn't configured on this deployment, so monochange can't reach GitHub yet.",
+				"The monochange GitHub App isn't available yet, so monochange can't open issues on GitHub. The CLI works now.",
 			)
 		}
 		FeedbackError::UnknownRepository(repository) => {

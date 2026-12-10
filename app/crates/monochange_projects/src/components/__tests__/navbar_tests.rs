@@ -92,9 +92,9 @@ async fn the_account_menu_holds_every_account_action_behind_one_toggle() {
 	})
 	.await;
 
-	// Already in the workspace: the projects action is the current page.
+	// Inside the workspace: the projects action marks the current section.
 	assert!(
-		html.contains("href=\"/projects\" target=\"_self\" aria-current=\"page\""),
+		html.contains("href=\"/projects\" target=\"_self\" aria-current=\"true\""),
 		"{html}"
 	);
 	assert!(html.contains("bg-brand-100 text-brand-800"), "{html}");
@@ -147,15 +147,15 @@ async fn one_account_component_lays_out_for_the_wide_header_and_the_mobile_panel
 
 	// Wide screens: an avatar pill whose open menu closes on an outside click.
 	assert!(
-		html.contains("min-[1101px]:group-open:before:fixed"),
+		html.contains("min-[1024px]:group-open:before:fixed"),
 		"{html}"
 	);
-	assert!(html.contains("min-[1101px]:sr-only"), "{html}");
+	assert!(html.contains("min-[1024px]:sr-only"), "{html}");
 	// Mobile panel: the toggle names the account, rows open in place, and the
 	// projects action closes the list as a full-width button.
-	assert!(html.contains("max-[1100px]:pl-11"), "{html}");
+	assert!(html.contains("max-[1023px]:pl-11"), "{html}");
 	assert!(
-		html.contains("max-[1100px]:mt-4 max-[1100px]:w-full max-[1100px]:order-last"),
+		html.contains("max-[1023px]:mt-4 max-[1023px]:w-full max-[1023px]:order-last"),
 		"{html}"
 	);
 }

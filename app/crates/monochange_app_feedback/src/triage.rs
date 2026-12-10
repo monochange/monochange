@@ -273,14 +273,10 @@ fn product_summary(submission: &FeedbackSubmission, classification: FeedbackKind
 		};
 	}
 
+	// The kind chip already says "Bug" and the page is kept as metadata, so
+	// the title is the reporter's own first sentence for both kinds.
 	let plain = plain_text(&submission.description);
-	let sentence = first_sentence(&plain).to_owned();
-
-	match (classification, &submission.page) {
-		(FeedbackKind::BugReport, Some(page)) => format!("Problem on {}: {sentence}", page.route),
-		(FeedbackKind::BugReport, None) => format!("Problem: {sentence}"),
-		(FeedbackKind::FeatureRequest, _) => sentence,
-	}
+	first_sentence(&plain).to_owned()
 }
 
 /// Strips Markdown markers that would read as noise in a one-line title:

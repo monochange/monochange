@@ -108,7 +108,7 @@ fn private_issues_keep_internals_but_never_personal_data() {
 	let draft = issue_draft(&accepted_bug(), Private).unwrap();
 	assert_eq!(
 		draft.title,
-		"Problem on /invoices: Export crashes at src/export.rs:88 on https://staging.invoices.dev, mail me at [redacted]"
+		"Export crashes at src/export.rs:88 on https://staging.invoices.dev, mail me at [redacted]"
 	);
 	assert_eq!(draft.labels, ["feedback", "bug"]);
 	let body = &draft.body;
@@ -239,11 +239,7 @@ fn bug_briefs_fix_on_a_feedback_branch_and_never_merge() {
 	let brief = agent_brief(&with_issue(accepted_bug()), Private, &target()).unwrap();
 	assert_eq!(brief.branch, "fix/feedback-fb-1");
 	assert_eq!(brief.issue_number, 42);
-	assert!(
-		brief
-			.task
-			.starts_with("Fix: Problem on /invoices: Export crashes")
-	);
+	assert!(brief.task.starts_with("Fix: Export crashes"));
 	assert!(brief.reproduction.is_empty());
 	assert_eq!(
 		brief.acceptance_criteria[1],
@@ -257,11 +253,7 @@ fn bug_briefs_fix_on_a_feedback_branch_and_never_merge() {
 
 	assert!(brief.constraints[3].contains(".changeset/feedback-fb-1.md"));
 	assert_eq!(brief.constraints.len(), 5);
-	assert!(
-		brief
-			.pull_request_title
-			.starts_with("fix: problem on /invoices")
-	);
+	assert!(brief.pull_request_title.starts_with("fix: export crashes"));
 	assert!(brief.pull_request_body.starts_with("Closes #42\n\nFix: "));
 	assert!(brief.pull_request_body.ends_with("Feedback-Item: fb-1\n"));
 	assert!(!brief.task.contains("jane@acme.com"));
@@ -334,7 +326,7 @@ fn changesets_announce_the_fix_in_portal_safe_words() {
 	assert_eq!(draft.path, ".changeset/feedback-fb-1.md");
 	assert_eq!(
 		draft.contents,
-		"---\n\"invoices_web\": website_fix\n---\n\n# Problem on /invoices: Export crashes at [redacted] on [redacted], mail me at [redacted]\n\nFixed after people reported it through in-app feedback.\n"
+		"---\n\"invoices_web\": website_fix\n---\n\n# Export crashes at [redacted] on [redacted], mail me at [redacted]\n\nFixed after people reported it through in-app feedback.\n"
 	);
 
 	let mut feature = item_at(

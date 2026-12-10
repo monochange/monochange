@@ -110,7 +110,7 @@ pub fn RepositoryFilters(
 					<ChevronIcon />
 				</label>
 			})}
-			<button type="submit" class="sr-only">"Search"</button>
+			<button type="submit" class="sr-only" tabindex="-1">"Search"</button>
 		</form>
 	}
 }
@@ -136,10 +136,17 @@ fn RepositoryRow(
 	};
 	let repo_id = repository.id;
 	let full_name = repository.github_full_name.clone();
+	// On the dashboard the rows sit under an organization's own h3.
+	let title = repository.github_full_name.clone();
+	let heading = if model_config.is_some() {
+		view! { <h4 title=title>{name}</h4> }.into_any()
+	} else {
+		view! { <h3 title=title>{name}</h3> }.into_any()
+	};
 
 	view! {
 		<li>
-			<div><h3 title=repository.github_full_name.clone()>{name}</h3>{repository.installation_suspended.then(|| view! { <p>"Installation suspended"</p> })}</div>
+			<div>{heading}{repository.installation_suspended.then(|| view! { <p>"Installation suspended"</p> })}</div>
 			<span class="chip">{visibility}</span>
 			{model_config.map(|config_signal| {
 				let full_name = full_name.clone();

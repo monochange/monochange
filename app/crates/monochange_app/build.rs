@@ -262,6 +262,42 @@ fn heading_level_number(level: HeadingLevel) -> u8 {
 	}
 }
 
+/// Inline code as HTML that wraps only where a reader expects: short code
+/// never breaks, `--flag value` pairs stay together, and hyphenated names
+/// never split.
+fn inline_code_html(text: &str) -> String {
+	if text.chars().count() <= 32 {
+		return format!("<code class=\"code-token\">{}</code>", escape_html(text));
+	}
+	let tokens: Vec<&str> = text.split(' ').collect();
+	let mut parts = Vec::new();
+	let mut index = 0;
+	while index < tokens.len() {
+		let token = tokens[index];
+		let value = tokens
+			.get(index + 1)
+			.filter(|next| token.starts_with("--") && !next.is_empty() && !next.starts_with('-'));
+		if let Some(value) = value {
+			parts.push(format!(
+				"<span class=\"code-token\">{} {}</span>",
+				escape_html(token),
+				escape_html(value)
+			));
+			index += 2;
+		} else if token.contains('-') {
+			parts.push(format!(
+				"<span class=\"code-token\">{}</span>",
+				escape_html(token)
+			));
+			index += 1;
+		} else {
+			parts.push(escape_html(token));
+			index += 1;
+		}
+	}
+	format!("<code>{}</code>", parts.join(" "))
+}
+
 fn escape_html(text: &str) -> String {
 	text.replace('&', "&amp;")
 		.replace('<', "&lt;")
@@ -288,6 +324,14 @@ fn render_markdown(
 	let mut headings = HashMap::<String, usize>::new();
 	let mut outline = Vec::new();
 	let mut sections = vec![(None::<String>, None::<String>, String::new())];
+	// Column headings of the current table, repeated on each body cell as
+	// `data-label` so stacked rows on phones still name their columns.
+	let mut table_headers: Vec<String> = Vec::new();
+	let mut code_blocks = 0;
+	// Tables are named after the heading above them.
+	let mut table_label = String::from("Chapter");
+	let mut in_table_head = false;
+	let mut table_column = 0;
 	let mut events = Parser::new_ext(
 		markdown,
 		Options::ENABLE_TABLES
@@ -329,6 +373,8 @@ fn render_markdown(
 				if number > 1 {
 					sections.push((Some(text.clone()), Some(id.clone()), String::new()));
 				}
+				let anchor_label = text.clone();
+				table_label.clone_from(&text);
 				outline.push((number, text, id.clone()));
 
 				rendered.push(Event::Start(Tag::Heading {
@@ -341,9 +387,10 @@ fn render_markdown(
 				if number > 1 {
 					rendered.push(Event::InlineHtml(
 						format!(
-							"<a class=\"heading-anchor\" href=\"#{}\" aria-label=\"Link to this \
-							 section\">#</a>",
-							escape_html(&id)
+							"<a class=\"heading-anchor\" href=\"#{}\" aria-label=\"Link to section: \
+							 {}\">#</a>",
+							escape_html(&id),
+							escape_html(&anchor_label)
 						)
 						.into(),
 					));
@@ -403,6 +450,7 @@ fn render_markdown(
 						})?;
 				}
 
+				code_blocks += 1;
 				let mut block =
 					String::from("<div class=\"code-block\"><div class=\"code-block-bar\">");
 				if !language.is_empty() && language != "text" {
@@ -412,23 +460,74 @@ fn render_markdown(
 						escape_html(language)
 					);
 				}
+				// Each block is named after its section, so copy buttons and
+				// scroll regions are told apart by more than a number.
+				let block_name = format!(
+					"{}, {} example {}",
+					escape_html(&table_label),
+					if language.is_empty() || language == "text" {
+						"code".to_owned()
+					} else {
+						escape_html(language)
+					},
+					code_blocks
+				);
 				let _ = write!(
 					block,
-					"<button type=\"button\" class=\"code-copy\" aria-label=\"Copy code to \
-					 clipboard\">Copy</button></div><pre><code>{}</code></pre></div>",
+					"<button type=\"button\" class=\"code-copy\" aria-label=\"Copy {block_name}\">Copy</button></div><pre id=\"code-block-{code_blocks}\" tabindex=\"0\" role=\"region\" aria-label=\"{block_name}\"><code>{}</code></pre></div>",
 					generator.finalize()
 				);
 				rendered.push(Event::Html(block.into()));
 			}
 			Event::Start(Tag::Table(alignment)) => {
-				rendered.push(Event::Html("<div class=\"table-wrap\">".into()));
+				rendered.push(Event::Html(
+					format!(
+						"<div class=\"table-wrap\" tabindex=\"0\" role=\"region\" aria-label=\"{} table\">",
+						escape_html(&table_label)
+					)
+					.into(),
+				));
 				rendered.push(Event::Start(Tag::Table(alignment)));
 			}
 			Event::End(TagEnd::Table) => {
 				rendered.push(Event::End(TagEnd::Table));
 				rendered.push(Event::Html("</div>".into()));
 			}
+			Event::Start(Tag::TableHead) => {
+				table_headers.clear();
+				in_table_head = true;
+				rendered.push(event);
+			}
+			Event::End(TagEnd::TableHead) => {
+				in_table_head = false;
+				rendered.push(event);
+			}
+			Event::Start(Tag::TableRow) => {
+				table_column = 0;
+				rendered.push(event);
+			}
+			Event::Start(Tag::TableCell) if in_table_head => {
+				table_headers.push(String::new());
+				rendered.push(event);
+			}
+			Event::Start(Tag::TableCell) => {
+				let label = table_headers.get(table_column).map_or("", String::as_str);
+				table_column += 1;
+				rendered.push(Event::Html(
+					format!("<td data-label=\"{}\">", escape_html(label)).into(),
+				));
+			}
+			// Inline code wraps only at sensible points; see `inline_code_html`.
+			Event::Code(ref text) if !in_table_head => {
+				if let Some((_, _, section_text)) = sections.last_mut() {
+					push_search_text(section_text, text);
+				}
+				rendered.push(Event::InlineHtml(inline_code_html(text).into()));
+			}
 			Event::Text(ref text) | Event::Code(ref text) => {
+				if in_table_head && let Some(header) = table_headers.last_mut() {
+					header.push_str(text);
+				}
 				if let Some((_, _, section_text)) = sections.last_mut() {
 					push_search_text(section_text, text);
 				}
@@ -441,9 +540,17 @@ fn render_markdown(
 	let mut html = String::new();
 	pulldown_cmark::html::push_html(&mut html, rendered.into_iter());
 	let html = ammonia::Builder::default()
-		.add_tags(&["button", "aside", "kbd"])
+		.add_tags(&["button", "span", "aside", "kbd"])
 		.add_tag_attributes("button", &["type"])
-		.add_generic_attributes(&["id", "class", "aria-label", "aria-hidden"])
+		.add_generic_attributes(&[
+			"id",
+			"class",
+			"aria-label",
+			"aria-hidden",
+			"tabindex",
+			"role",
+		])
+		.add_tag_attributes("td", &["data-label"])
 		.url_relative(ammonia::UrlRelative::Custom(Box::new(BookLinks {
 			base: url::Url::parse(&format!(
 				"https://github.com/monochange/monochange/blob/main/docs/src/{source}"

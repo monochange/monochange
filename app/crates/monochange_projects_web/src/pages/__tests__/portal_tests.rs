@@ -61,6 +61,7 @@ fn snapshot(feed: StatusFeed) -> PortalSnapshot {
 		threads: BTreeMap::new(),
 		own: Vec::new(),
 		updates: Vec::new(),
+		maintains: false,
 	}
 }
 
@@ -152,12 +153,20 @@ async fn the_roadmap_shows_ship_windows_links_votes_and_every_voice() {
 			question: None,
 		},
 	];
-	snapshot.updates = vec![Notification {
-		recipient: "v-1".to_owned(),
-		item_id: "fb-7".to_owned(),
-		status: PublicStatus::Planned,
-		update: update("Bulk [redacted] export"),
-	}];
+	snapshot.updates = vec![
+		Notification {
+			recipient: "v-1".to_owned(),
+			item_id: "fb-7".to_owned(),
+			status: PublicStatus::Planned,
+			update: update("Bulk export"),
+		},
+		Notification {
+			recipient: "v-1".to_owned(),
+			item_id: "fb-4".to_owned(),
+			status: PublicStatus::UnderReview,
+			update: update("Faster [redacted] export"),
+		},
+	];
 
 	let html = render_portal(snapshot, Some("fb-7")).await;
 
@@ -173,22 +182,24 @@ async fn the_roadmap_shows_ship_windows_links_votes_and_every_voice() {
 		"Reporter",
 		"Someone else",
 		">Team<",
-		">Assistant<",
-		"Remove your vote (5)",
+		">Team · automated<",
+		"aria-pressed=\"true\" aria-label=\"Vote for",
 		"Recently shipped",
 		"We have a question",
-		"Updates",
 		"class=\"redaction\"",
 		"@carol",
 		"Your name stays private here",
 		"src=\"https://avatars.example/carol\"",
 		"Needs your answer",
-		"4 comments",
+		"4<span class=\"portal-thread-word\"> comments</span>",
 		"aria-current=\"step\"",
 		"Send feedback",
 	] {
 		assert!(html.contains(expected), "missing {expected}: {html}");
 	}
+	// fb-7's update already shows on its own card, so only fb-4's is listed.
+	assert!(html.contains("Updates on items you follow"), "{html}");
+	assert_eq!(html.matches("class=\"portal-update-title\"").count(), 1);
 	assert!(!html.contains("Nothing on the roadmap yet"));
 	assert!(!html.contains("Continue with GitHub"));
 	assert!(!html.contains("/login?next="));
@@ -211,8 +222,8 @@ async fn signed_out_visitors_read_everything_and_are_invited_to_sign_in() {
 	for expected in [
 		"Invoicing",
 		"Continue with GitHub",
-		"Sign in with GitHub to vote (5)",
-		"Sign in with GitHub to join the discussion",
+		"(5 votes)",
+		"Continue with GitHub to join the discussion",
 		"Sign in to follow what you share",
 		"href=\"/login?next=%2Fp%2Falice%2Fpocketbook%23share\"",
 		"href=\"/login?next=%2Fp%2Falice%2Fpocketbook%23item-fb-1\"",
@@ -229,12 +240,8 @@ async fn signed_out_visitors_read_everything_and_are_invited_to_sign_in() {
 	// can't be voted on even after signing in.
 	assert!(!html.contains("Send feedback"));
 	assert!(!html.contains("name=\"body\""));
-	assert_eq!(
-		html.matches("aria-label=\"Sign in with GitHub to vote")
-			.count(),
-		2
-	);
-	assert!(html.contains("aria-label=\"Vote (5)\""));
+	assert_eq!(html.matches("aria-label=\"Sign in to vote for").count(), 2);
+	assert!(html.contains("aria-label=\"Voting closed: "), "{html}");
 }
 
 #[tokio::test]
@@ -242,7 +249,7 @@ async fn the_tracker_follows_an_item_until_it_ships_or_stops() {
 	assert_eq!(tracker_step(Stage::Received), Some(0));
 	assert_eq!(tracker_step(Stage::Quarantined), Some(0));
 	assert_eq!(tracker_step(Stage::Triaging), Some(0));
-	assert_eq!(tracker_step(Stage::Discussing), Some(0));
+	assert_eq!(tracker_step(Stage::Discussing), Some(1));
 	assert_eq!(tracker_step(Stage::Voting), Some(1));
 	assert_eq!(tracker_step(Stage::Accepted), Some(2));
 	assert_eq!(tracker_step(Stage::Building), Some(3));
@@ -254,7 +261,10 @@ async fn the_tracker_follows_an_item_until_it_ships_or_stops() {
 
 	let building = render(|| view! { <PortalTracker stage=Stage::InReview /> }).await;
 	assert_eq!(building.matches("data-state=\"done\"").count(), 3);
-	assert!(building.contains("data-state=\"current\" aria-current=\"step\"><span>Building"));
+	assert!(
+		building
+			.contains("data-state=\"current\" aria-current=\"step\"><span>In progress<!> · 4 of 5")
+	);
 	assert_eq!(building.matches("data-state=\"next\"").count(), 1);
 	let declined = render(|| view! { <PortalTracker stage=Stage::Declined /> }).await;
 	assert!(declined.contains("portal-closed"), "{declined}");
@@ -345,4 +355,19 @@ async fn previews_render_drafts_and_explain_empty_or_failed_ones() {
 	let failed =
 		render(|| view! { <PreviewPane result=Err(ServerFnError::new("Too long")) /> }).await;
 	assert!(failed.contains("Too long"), "{failed}");
+}
+
+#[test]
+fn shared_portal_links_describe_the_project_then_invite() {
+	let invitation =
+		"Share bugs and ideas with the Pocketbook team and follow them until they ship.";
+	assert_eq!(portal_description("Pocketbook", "  "), invitation);
+	assert_eq!(
+		portal_description("Pocketbook", "Invoicing"),
+		format!("Pocketbook — Invoicing. {invitation}")
+	);
+	assert_eq!(
+		portal_description("Pocketbook", "Invoicing for teams!"),
+		format!("Pocketbook — Invoicing for teams! {invitation}")
+	);
 }

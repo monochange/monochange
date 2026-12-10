@@ -66,6 +66,10 @@ pub struct PortalSnapshot {
 	pub own: Vec<OwnItem>,
 	/// Newest first.
 	pub updates: Vec<Notification>,
+	/// Whether the signed-in visitor maintains this project, so the portal can
+	/// lead them back to the feedback console.
+	#[serde(default)]
+	pub maintains: bool,
 }
 
 pub fn portal_path(organization: &str, project: &str) -> String {
@@ -191,6 +195,12 @@ pub async fn portal_view(
 		return Ok(None);
 	};
 	let viewer = visitor.as_ref().map(|(_, viewer)| viewer.as_str());
+	let maintains = visitor.is_some()
+		&& super::organizations::maintained_project(&state, &organization, &project)
+			.await
+			.ok()
+			.flatten()
+			.is_some();
 	let feedback = monochange_app_api::feedback::load(&state, &public.scope)
 		.await
 		.map_err(feedback_error)?;
@@ -268,6 +278,7 @@ pub async fn portal_view(
 		threads,
 		own,
 		updates,
+		maintains,
 	}))
 }
 

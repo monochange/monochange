@@ -258,7 +258,7 @@ async fn reused_organization_logins_cannot_expose_or_mutate_the_previous_tenant(
 	] {
 		assert_eq!(
 			message(&result.unwrap_err()),
-			"That organisation or project isn't available to you."
+			"That organization or project isn't available to you."
 		);
 	}
 
@@ -482,7 +482,7 @@ async fn project_forms_explain_what_went_wrong() {
 			"bob",
 			"Invoices",
 			&["bob/private"],
-			"That organisation or project isn't available to you.",
+			"That organization or project isn't available to you.",
 		),
 		("alice", " ", &["alice/api"], "Give the project a name."),
 	];
@@ -536,7 +536,7 @@ async fn missing_projects_and_other_peoples_organisations_are_hidden() {
 	] {
 		assert_eq!(
 			message(&result.unwrap_err()),
-			"That organisation or project isn't available to you."
+			"That organization or project isn't available to you."
 		);
 	}
 	for result in [
@@ -557,7 +557,7 @@ async fn missing_projects_and_other_peoples_organisations_are_hidden() {
 	] {
 		assert_eq!(
 			message(&result.unwrap_err()),
-			"That organisation or project isn't available to you."
+			"That organization or project isn't available to you."
 		);
 	}
 	assert!(

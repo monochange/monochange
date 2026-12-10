@@ -8,7 +8,7 @@
 			"entries": [
 				{
 					"summary": "Open the GitHub App guide from the installation page",
-					"details_markdown": "The installation page's setup-guide link now opens the GitHub App chapter in the website's book. You can read about repository connection without reaching a missing page.",
+					"details_markdown": "The installation page's setup-guide link now opens the GitHub App chapter in the website's docs. You can read about repository connection without reaching a missing page.",
 					"change_type": "website_fix",
 					"bump": "patch",
 					"stream": "website",
@@ -56,7 +56,7 @@
 				},
 				{
 					"summary": "Find the changelog in website navigation",
-					"details_markdown": "The desktop menu, mobile menu and footer now have a clearly named Changelog link. Open it to read current and past website updates.",
+					"details_markdown": "The desktop menu, mobile menu, and footer now have a clearly named Changelog link. Open it to read current and past website updates.",
 					"change_type": "website_fix",
 					"bump": "patch",
 					"stream": "website",

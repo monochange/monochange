@@ -48,7 +48,7 @@ impl LazyRoute for InstallRoute {
 						<p class="small-note">"The first walkthrough stays local. Nothing is published."</p>
 					</div>
 				</div>
-				<section id="github-app" class="github-app-section"><div><h2>"A GitHub App," <br /> "when you want a bot."</h2><p>"The hosted workflow lets monochange create release commits and pull requests under its own bot identity."</p></div><div><p class="availability-note">"GitHub App installation is being finalized. The CLI is available now; hosted bot operations aren't available yet."</p><p>"The book explains repository access, GitHub Actions authentication, and the hosted release configuration for when the app is ready."</p><a href=format!("{BOOK_URL}/guide/github-app") class="text-link">"Read the GitHub App setup guide" <ArrowIcon /></a></div></section>
+				<section id="github-app" class="github-app-section"><div><h2>"A GitHub App," <br /> "when you want a bot."</h2><p>"The hosted workflow lets monochange create release commits and pull requests under its own bot identity."</p></div><div><div class="availability-note"><p>"The monochange GitHub App isn't available yet"</p><p>"The CLI works now, and repositories you already connected keep working."</p></div><p>"The docs explain repository access, GitHub Actions authentication, and the hosted release configuration for when the app is ready."</p><a href=format!("{BOOK_URL}/guide/github-app") class="text-link">"Read the GitHub App setup guide" <ArrowIcon /></a></div></section>
 			</section>
 		}
 		.into_any()

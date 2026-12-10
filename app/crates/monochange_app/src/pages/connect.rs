@@ -36,7 +36,12 @@ pub fn ConnectPage() -> impl IntoView {
 	};
 	view! {
 		<section class="site-width dashboard-section">
-			<h1>"Connect monochange projects"</h1>
+			<leptos_meta::Title text="Approve a device — monochange" />
+			<nav class="breadcrumbs" aria-label="Breadcrumb"><a href="/projects" target="_self">"Projects"</a><span aria-hidden="true">"/"</span><a href="/account">"Account and devices"</a><span aria-hidden="true">"/"</span><span aria-current="page">"Approve a device"</span></nav>
+			<h1>"Approve a device"</h1>
+			<p class="workspace-lede">
+				"Let the monochange CLI or a local agent read your organizations and projects. You approve each device here, and you can revoke it in Account and devices."
+			</p>
 			<Suspense fallback=|| view! { <p role="status">"Checking connection…"</p> }>
 				{move || {
 					request.get().map(|result| {
@@ -95,18 +100,32 @@ pub fn ConnectPage() -> impl IntoView {
 							}
 							Ok(None) => {
 								view! {
-									<p role="alert">
-										"This connection request is invalid. Return to the app and try again."
-									</p>
+									<div class="availability-note connect-note">
+										<h2>"This connection link isn't valid"</h2>
+										<p>
+											"It may have expired or been opened twice. Start the connection again from the CLI or agent, then open the new link it gives you."
+										</p>
+										<div class="actions">
+											<a class="button button-brand" href="/account#devices">
+												"Back to Account and devices"
+											</a>
+											<a class="text-link" href="/book">"Read the docs"</a>
+										</div>
+									</div>
 								}
 								.into_any()
 							}
 							Err(_) => {
 								view! {
-									<p>"Sign in to review this connection request."</p>
-									<a class="button button-brand" href=login>
-										"Sign in with GitHub"
-									</a>
+									<div class="availability-note connect-note">
+										<h2>"Sign in to review this request"</h2>
+										<p>"You'll see which client is asking before anything is shared."</p>
+										<div class="actions">
+											<a class="button button-brand" href=login>
+												"Continue with GitHub"
+											</a>
+										</div>
+									</div>
 								}
 								.into_any()
 							}

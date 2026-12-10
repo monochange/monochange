@@ -61,9 +61,19 @@ pub fn ProjectsApp() -> impl IntoView {
 					/>
 				</Routes>
 			</main>
-			<Footer />
+			<Footer website_version=website_version() />
 		</Router>
 	}
+}
+
+/// The deployed website release. Release automation stamps it into the
+/// projects entry's `leptoskit.toml` with every `monochange_app` version, so
+/// both entries' footers show the same release.
+fn website_version() -> &'static str {
+	include_str!("../../../projects/leptoskit.toml")
+		.lines()
+		.find_map(|line| line.strip_prefix("version = \"")?.strip_suffix('"'))
+		.unwrap_or(env!("CARGO_PKG_VERSION"))
 }
 
 #[cfg(test)]

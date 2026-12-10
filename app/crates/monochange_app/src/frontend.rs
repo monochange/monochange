@@ -80,9 +80,7 @@ impl Frontend {
 	/// including the fallback error shell.
 	#[must_use]
 	pub fn current() -> Self {
-		let path = use_context::<RequestUrl>()
-			.and_then(|request| request.parse().ok())
-			.map_or_else(String::new, |url| url.path().to_owned());
+		let path = request_path();
 
 		if monochange_shared::routing::is_projects_path(&path) {
 			Self::PROJECTS
@@ -90,6 +88,13 @@ impl Frontend {
 			Self::WEBSITE
 		}
 	}
+}
+
+/// The path of the request being rendered, or empty outside a request.
+pub fn request_path() -> String {
+	use_context::<RequestUrl>()
+		.and_then(|request| request.parse().ok())
+		.map_or_else(String::new, |url| url.path().to_owned())
 }
 
 /// The small loader waits for input on public documents and replays WASM controls.

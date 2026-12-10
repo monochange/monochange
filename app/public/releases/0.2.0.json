@@ -7,8 +7,8 @@
 			"collapsed": false,
 			"entries": [
 				{
-					"summary": "Use the website's book address for new documentation links",
-					"details_markdown": "> The website's documentation destination is now `/book` on `monochange.dev`.\n\nPoint new documentation links and bookmarks to `https://monochange.dev/book`. Existing `/docs` links redirect to the matching chapter. The standalone book remains available, with a link back to the website.\n\nFor example, update a documentation link in Markdown:\n\n```markdown\n[Read the book](https://monochange.dev/book)\n```",
+					"summary": "Use the website's docs address for new documentation links",
+					"details_markdown": "> The website's documentation destination is now `/book` on `monochange.dev`.\n\nPoint new documentation links and bookmarks to `https://monochange.dev/book`. Existing `/docs` links redirect to the matching chapter. The standalone docs site remains available, with a link back to the website.\n\nFor example, update a documentation link in Markdown:\n\n```markdown\n[Read the docs](https://monochange.dev/book)\n```",
 					"change_type": "website_change",
 					"bump": "major",
 					"stream": "website",
@@ -37,8 +37,8 @@
 			"collapsed": false,
 			"entries": [
 				{
-					"summary": "Read the monochange book without leaving the website",
-					"details_markdown": "The book now lives at `monochange.dev/book`, with the same navigation, typography, and light and dark themes as the rest of the website. Follow chapter links, copy highlighted code examples, and return to the homepage at any time. The homepage now uses `monochange preview`, and ecosystem marks make supported tools easier to recognize.",
+					"summary": "Read the monochange docs without leaving the website",
+					"details_markdown": "The docs now live at `monochange.dev/book`, with the same navigation, typography, and light and dark themes as the rest of the website. Follow chapter links, copy highlighted code examples, and return to the homepage at any time. The homepage now uses `monochange preview`, and ecosystem marks make supported tools easier to recognize.",
 					"change_type": "website_feature",
 					"bump": "minor",
 					"stream": "website",
@@ -62,7 +62,7 @@
 				},
 				{
 					"summary": "Follow what's new on monochange.dev",
-					"details_markdown": "Read the website's release notes on the new What's new page. Website updates now have their own versions, separate from the CLI, and approved releases deploy automatically.",
+					"details_markdown": "Read the website's release notes on the new What's new page. Website updates now have their own versions, separate from the CLI.",
 					"change_type": "website_feature",
 					"bump": "minor",
 					"stream": "website",

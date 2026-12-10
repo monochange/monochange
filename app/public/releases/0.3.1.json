@@ -8,7 +8,7 @@
 			"entries": [
 				{
 					"summary": "Fair use limits for the monochange.dev API",
-					"details_markdown": "monochange.dev now limits how quickly one client can call its API, so a single script can't slow the site down for everyone else. Normal browsing never comes close to the limit. Signed-in users get five times the allowance of anonymous visitors.\n\nIf you do hit the limit, the site tells you how many seconds to wait before trying again. Scripts that read the public task API get a `429 Too Many Requests` response with a `Retry-After` header, and every API response reports how many requests remain.",
+					"details_markdown": "monochange.dev now limits how quickly one client can call its API, so a single script can't slow the site down for everyone else. Normal browsing never comes close to the limit. Signed-in visitors get five times the allowance of anonymous ones.\n\nIf you do hit the limit, the site tells you how many seconds to wait before trying again. Scripts that read the public task API get a `429 Too Many Requests` response with a `Retry-After` header, and every API response reports how many requests remain.",
 					"change_type": "website_feature",
 					"bump": "minor",
 					"stream": "website",
@@ -32,7 +32,7 @@
 				},
 				{
 					"summary": "Search, filter, and page through your repositories",
-					"details_markdown": "The dashboard no longer lists every connected repository at once. Each account folds open to its repositories, 20 to a page, in a list that scrolls inside the window. Search by repository name, or pick one account, to narrow every list; the search stays in the address so you can reload or share the filtered view. An organisation's page gets the same search and pages, and the repository checkboxes when you create or edit a project can be filtered by name.\n\nThe \"Free\" label beside each repository is gone; each row now shows whether the repository is public or private.",
+					"details_markdown": "The dashboard no longer lists every connected repository at once. Each account folds open to its repositories, 20 to a page, in a list that scrolls inside the window. Search by repository name, or pick one account, to narrow every list; the search stays in the address so you can reload or share the filtered view. An organization's page gets the same search and pages, and the repository checkboxes when you create or edit a project can be filtered by name.\n\nThe **Free** label beside each repository is gone; each row now shows whether the repository is public or private.",
 					"change_type": "website_feature",
 					"bump": "minor",
 					"stream": "website",

@@ -1302,3 +1302,10 @@ mode = "append"
 ```
 
 - **Resolve production deployment credentials in the environment-bound job.** The website deployment job now runs directly in `ci.yml` with the `website-production` environment, so its SSH key reaches the deployment step without crossing a reusable-workflow secret boundary. The job validates key presence and parsing before building the update and removes the temporary key after use. Operators receive an early error when deployment credentials are missing or malformed. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #759](https://github.com/monochange/monochange/pull/759)
+
+## 0.2.1
+
+### 🐛 Fixed
+
+- **Deliver approved website updates automatically.** Website releases can now reach production after approval instead of stopping before deployment. This restores delivery of the integrated docs, ecosystem icons, and website changelog. Visitors do not need to change any settings. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #754](https://github.com/monochange/monochange/pull/754)
+- **Keep prepared website updates moving through approval.** Newly prepared website updates are recognized correctly by their release checks, so an update is not held for a second change note. This removes a timing problem that could delay improvements reaching the website. Visitors do not need to change any settings. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #756](https://github.com/monochange/monochange/pull/756)

@@ -24,6 +24,7 @@ use monochange_app_db::projects::GITHUB;
 use super::ORG_PERSONAL_KEY_ERROR;
 use super::RepositoryModelKeyScope;
 use super::UNKNOWN_OWNER_KEY_ERROR;
+use super::create_and_link_user_model_key;
 use super::create_user_model_key;
 use super::delete_organization_model_key;
 use super::delete_user_model_key;
@@ -1434,4 +1435,54 @@ async fn dashboard_recovery_fills_null_owner_id_and_refreshes_account_type() {
 	.unwrap();
 	assert_eq!(inst3_account_id, Some(5001));
 	assert_eq!(inst3_type, "Organization");
+}
+
+#[tokio::test]
+async fn a_repository_row_creates_and_links_a_key_in_one_step() {
+	let github = MockServer::start_async().await;
+	let provider = MockServer::start_async().await;
+	let state = test_state(&github, &provider).await;
+	let alice = user_context(&state, Some(1), Some(SITE_ORIGIN));
+
+	let created = alice
+		.with(|| {
+			ScopedFuture::new(create_and_link_user_model_key(
+				101,
+				"Row key".to_owned(),
+				"openrouter".to_owned(),
+				String::new(),
+				"deepseek/deepseek-v4.1-flash".to_owned(),
+				"sk-row-secret-4321".to_owned(),
+			))
+		})
+		.await
+		.unwrap();
+	assert_eq!(created.key_hint, "4321");
+
+	let links = alice
+		.with(|| ScopedFuture::new(list_user_model_key_links()))
+		.await
+		.unwrap();
+	assert_eq!(links.len(), 1);
+	assert_eq!(links[0].repository_id, 101);
+
+	// A key that can't be saved links nothing.
+	let error = alice
+		.with(|| {
+			ScopedFuture::new(create_and_link_user_model_key(
+				101,
+				String::new(),
+				"openrouter".to_owned(),
+				String::new(),
+				"deepseek/deepseek-v4.1-flash".to_owned(),
+				"sk-row-secret-8765".to_owned(),
+			))
+		})
+		.await;
+	assert!(error.is_err());
+	let keys = alice
+		.with(|| ScopedFuture::new(list_user_model_keys()))
+		.await
+		.unwrap();
+	assert_eq!(keys.len(), 1);
 }

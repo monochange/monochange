@@ -7,8 +7,8 @@
 			"collapsed": false,
 			"entries": [
 				{
-					"summary": "Open projects with the same GitHub account",
-					"details_markdown": "> Your workspace now opens at `/projects`.\n\nmonochange projects has its own workspace navigation while keeping the same GitHub account as the website. Open workspace returns you to projects after sign-in. Use Connect repositories to manage repository access on the website. Existing project and feedback bookmarks continue to point to their project through compatibility redirects.\n\nUpdate your bookmarks when convenient:\n\n```text\nPrevious bookmark: /dashboard/your-account/projects/your-project\nNew bookmark:      /projects/your-account/projects/your-project\n```\n\nReview connected devices and revoke their access in Account and devices. Native installations require an updated app binary to support browser sign-in.",
+					"summary": "Your projects use the same GitHub account",
+					"details_markdown": "> Your workspace now opens at `/projects`.\n\nYour projects now have their own workspace navigation and use the same GitHub account as the website. **Open your projects** returns you to your projects after sign-in. Use **Repositories and keys** to manage repository access on the website. Existing project and feedback bookmarks continue to point to their project through compatibility redirects.\n\nUpdate your bookmarks when convenient:\n\n```text\nPrevious bookmark: /dashboard/your-account/projects/your-project\nNew bookmark:      /projects/your-account/projects/your-project\n```\n\nReview connected devices and revoke their access in Account and devices. Update the monochange desktop app to sign in through your browser.",
 					"change_type": "website_change",
 					"bump": "major",
 					"stream": "website",
@@ -37,7 +37,7 @@
 			"collapsed": false,
 			"entries": [
 				{
-					"summary": "Try a release plan right on the homepage",
+					"summary": "A release plan you can try on the homepage",
 					"details_markdown": "The homepage now opens with a live release preview. Pick the package that changed and whether it is a patch, minor, or major change, then watch the changeset update and the plan show every package that releases, including dependents that follow with a patch release. The rest of the page walks through the three commands behind it, the supported ecosystems, the shared GitHub sign-in, and the fact that monochange is free.",
 					"change_type": "website_feature",
 					"bump": "minor",
@@ -61,8 +61,8 @@
 					}
 				},
 				{
-					"summary": "A brighter monochange, in its own colours",
-					"details_markdown": "The website and the projects workspace now share the violet of the monochange logo instead of a borrowed teal. Pages sit on a soft lavender ground in the light theme and a deep aubergine in the dark theme, and the homepage opens on a rich ultraviolet band. Links, buttons and focus outlines stay easy to see in both themes.\n\nThe release preview on the homepage now shows each change by its colour as well as its label: a patch shows in mint, a minor in saffron and a major in coral. Packages that only release because they depend on the change stay violet, so you can see at a glance what you changed and what it pulled along. Status badges, notices and errors in the workspace use the same small set of colours, so they look the same wherever you see them.",
+					"summary": "A brighter monochange, in its own colors",
+					"details_markdown": "The website and the projects workspace now share the violet of the monochange logo instead of a borrowed teal. Pages sit on a soft lavender ground in the light theme and a deep aubergine in the dark theme, and the homepage opens on a rich ultraviolet band. Links, buttons, and focus outlines stay easy to see in both themes.\n\nThe release preview on the homepage now shows each change by its color as well as its label: a patch shows in mint, a minor in saffron, and a major in orange. Packages that only release because they depend on the change stay violet, so you can see at a glance what you changed and what it pulled along. Status badges, notices, and errors in the workspace use the same small set of colors, so they look the same wherever you see them.",
 					"change_type": "website_feature",
 					"bump": "minor",
 					"stream": "website",
@@ -91,63 +91,15 @@
 			"collapsed": false,
 			"entries": [
 				{
-					"summary": "Download interactive pages once",
-					"details_markdown": "The website and projects workspace reuse their preloaded interactive code, reducing the data needed to open a page.",
+					"summary": "The website and your projects open faster",
+					"details_markdown": "- Each page downloads only the code it needs, and code that is already loaded is reused.\n- Text and headings appear sooner on slower connections, with smaller fonts and fewer shifts while loading.\n- Account pages, your workspace, and project pages open with less to download.",
 					"change_type": "website_fix",
 					"bump": "patch",
 					"stream": "website",
-					"style": "compact",
+					"style": "expanded",
 					"provenance": {
 						"source_path": ".changeset/avoid-duplicate-wasm-download.md",
 						"changeset_path": ".changeset/avoid-duplicate-wasm-download.md",
-						"change_owner": {
-							"label": "@ifiokjr",
-							"url": "https://github.com/ifiokjr"
-						},
-						"review_request": {
-							"label": "PR #893",
-							"url": "https://github.com/monochange/monochange/pull/893"
-						},
-						"introduced_commit": {
-							"label": "4e43d1d",
-							"url": "https://github.com/monochange/monochange/commit/4e43d1df7b57dd7d3974d598d9134cf852ef5c62"
-						}
-					}
-				},
-				{
-					"summary": "Load account pages independently",
-					"details_markdown": "Signing in, connecting an app, and managing devices now load only the code needed for the page you open.",
-					"change_type": "website_fix",
-					"bump": "patch",
-					"stream": "website",
-					"style": "compact",
-					"provenance": {
-						"source_path": ".changeset/lazy-identity-pages.md",
-						"changeset_path": ".changeset/lazy-identity-pages.md",
-						"change_owner": {
-							"label": "@ifiokjr",
-							"url": "https://github.com/ifiokjr"
-						},
-						"review_request": {
-							"label": "PR #893",
-							"url": "https://github.com/monochange/monochange/pull/893"
-						},
-						"introduced_commit": {
-							"label": "4e43d1d",
-							"url": "https://github.com/monochange/monochange/commit/4e43d1df7b57dd7d3974d598d9134cf852ef5c62"
-						}
-					}
-				},
-				{
-					"summary": "Load your workspace faster",
-					"details_markdown": "The projects landing page now loads less code when you open your workspace.",
-					"change_type": "website_fix",
-					"bump": "patch",
-					"stream": "website",
-					"style": "compact",
-					"provenance": {
-						"source_path": ".changeset/load-workspace-independently.md",
-						"changeset_path": ".changeset/load-workspace-independently.md",
 						"change_owner": {
 							"label": "@ifiokjr",
 							"url": "https://github.com/ifiokjr"
@@ -187,8 +139,8 @@
 					}
 				},
 				{
-					"summary": "Polish the projects workspace",
-					"details_markdown": "Organisation pages now describe a single connected repository correctly, and account initials and status labels are easier to read in dark mode.",
+					"summary": "Clearer organization pages",
+					"details_markdown": "Organization pages now describe a single connected repository correctly, and account initials and status labels are easier to read in dark mode.",
 					"change_type": "website_fix",
 					"bump": "patch",
 					"stream": "website",
@@ -211,31 +163,7 @@
 					}
 				},
 				{
-					"summary": "Pages show their text sooner",
-					"details_markdown": "Public pages show text sooner on slower connections, with fewer font shifts while loading. Website and projects workspace downloads are smaller.",
-					"change_type": "website_fix",
-					"bump": "patch",
-					"stream": "website",
-					"style": "compact",
-					"provenance": {
-						"source_path": ".changeset/public-page-loading.md",
-						"changeset_path": ".changeset/public-page-loading.md",
-						"change_owner": {
-							"label": "@ifiokjr",
-							"url": "https://github.com/ifiokjr"
-						},
-						"review_request": {
-							"label": "PR #893",
-							"url": "https://github.com/monochange/monochange/pull/893"
-						},
-						"introduced_commit": {
-							"label": "4e43d1d",
-							"url": "https://github.com/monochange/monochange/commit/4e43d1df7b57dd7d3974d598d9134cf852ef5c62"
-						}
-					}
-				},
-				{
-					"summary": "Read the release plan on a phone",
+					"summary": "The release plan fits on a phone",
 					"details_markdown": "The homepage's release plan now fits on a phone-sized screen, with each package's status shown under its name instead of running off the edge. The footer on the website and in projects now says \"Release planning for monorepos.\" in place of the old slogan.",
 					"change_type": "website_fix",
 					"bump": "patch",
@@ -259,7 +187,7 @@
 					}
 				},
 				{
-					"summary": "Keep your theme between pages",
+					"summary": "Your theme stays the same between pages",
 					"details_markdown": "Your saved light or dark theme now appears before the page paints when moving between the website and projects workspace.",
 					"change_type": "website_fix",
 					"bump": "patch",
@@ -283,55 +211,7 @@
 					}
 				},
 				{
-					"summary": "Load projects with a smaller download",
-					"details_markdown": "Projects pages now need less browser code to load their data.",
-					"change_type": "website_fix",
-					"bump": "patch",
-					"stream": "website",
-					"style": "compact",
-					"provenance": {
-						"source_path": ".changeset/smaller-projects-download.md",
-						"changeset_path": ".changeset/smaller-projects-download.md",
-						"change_owner": {
-							"label": "@ifiokjr",
-							"url": "https://github.com/ifiokjr"
-						},
-						"review_request": {
-							"label": "PR #893",
-							"url": "https://github.com/monochange/monochange/pull/893"
-						},
-						"introduced_commit": {
-							"label": "4e43d1d",
-							"url": "https://github.com/monochange/monochange/commit/4e43d1df7b57dd7d3974d598d9134cf852ef5c62"
-						}
-					}
-				},
-				{
-					"summary": "Load page typography with less data",
-					"details_markdown": "The website and projects workspace now use smaller self-hosted font files, helping pages show their headings sooner and reducing the data needed to load them.",
-					"change_type": "website_fix",
-					"bump": "patch",
-					"stream": "website",
-					"style": "compact",
-					"provenance": {
-						"source_path": ".changeset/subset-website-fonts.md",
-						"changeset_path": ".changeset/subset-website-fonts.md",
-						"change_owner": {
-							"label": "@ifiokjr",
-							"url": "https://github.com/ifiokjr"
-						},
-						"review_request": {
-							"label": "PR #893",
-							"url": "https://github.com/monochange/monochange/pull/893"
-						},
-						"introduced_commit": {
-							"label": "4e43d1d",
-							"url": "https://github.com/monochange/monochange/commit/4e43d1df7b57dd7d3974d598d9134cf852ef5c62"
-						}
-					}
-				},
-				{
-					"summary": "Help search engines find the right pages",
+					"summary": "Search engines find the right pages",
 					"details_markdown": "Website and workspace pages now identify their canonical addresses, and the site provides a sitemap for its public pages.",
 					"change_type": "website_fix",
 					"bump": "patch",
@@ -355,8 +235,8 @@
 					}
 				},
 				{
-					"summary": "Keep pages interactive after they load",
-					"details_markdown": "Opening a page left it stuck on the server-rendered view. Sign-in, navigation, and the dashboard never started.\n\nPages now finish loading their interactive parts, including the home page, install, pricing, the book, and the dashboard.",
+					"summary": "Pages stay interactive after they load",
+					"details_markdown": "Some pages loaded but stopped responding: sign-in, navigation, and the dashboard didn't work.\n\nPages now finish loading their interactive parts, including the homepage, install, pricing, the docs, and the dashboard.",
 					"change_type": "website_fix",
 					"bump": "patch",
 					"stream": "website",
@@ -379,8 +259,8 @@
 					}
 				},
 				{
-					"summary": "Make the website and projects feel like one place",
-					"details_markdown": "When you're signed in, the header is calmer. Connect repositories, Account and devices, and Sign out are now together in one account menu. That menu is the same on the website and in your projects, and it works with a keyboard and screen readers. On a phone, the menu groups the same account links under your name.\n\nProjects pages now end with the same footer as the rest of the website. Long organization and project names wrap instead of filling the screen. Projects appear as matching cards on your workspace and on each organization page, and \"New project\" sits at the end of that grid. A project with no repositories now tells you where to add them.\n\nInstall commands and code samples in the book are now readable in the dark theme. Headings, sections and status labels share one size and spacing across both themes.",
+					"summary": "The website and your projects feel like one place",
+					"details_markdown": "When you're signed in, the header is calmer. **Repositories and keys**, **Account and devices**, and **Sign out** are now together in one account menu. That menu is the same on the website and in your projects, and it works with a keyboard and screen readers. On a phone, the menu groups the same account links under your name.\n\nProjects pages now end with the same footer as the rest of the website. Long organization and project names wrap instead of filling the screen. Projects appear as matching cards on your workspace and on each organization page, and **New project** sits at the end of that grid. A project with no repositories now tells you where to add them.\n\nInstall commands and code samples in the docs are now readable in the dark theme. Headings, sections, and status labels share one size and spacing across both themes.",
 					"change_type": "website_fix",
 					"bump": "patch",
 					"stream": "website",
@@ -403,7 +283,7 @@
 					}
 				},
 				{
-					"summary": "Make release previews and links easier to read",
+					"summary": "Release previews and links are easier to read",
 					"details_markdown": "Release preview rows and navigation links now have clearer contrast in light and dark themes.",
 					"change_type": "website_fix",
 					"bump": "patch",
