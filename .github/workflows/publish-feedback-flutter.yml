@@ -1,0 +1,210 @@
+name: "publish monochange_feedback"
+
+# pub.dev automated publishing accepts an upload only from a workflow triggered
+# by a push of a tag matching the package's configured tag pattern
+# (`monochange_feedback/v{{version}}`). publish.yml runs on the primary `v*`
+# tag, so this separately versioned Flutter package keeps its own workflow and
+# its own tag. The `publisher` environment is the protected deployment target:
+# pub.dev can require it, and GitHub can hold the run for reviewer approval
+# before any token is minted or anything is uploaded.
+on:
+  push:
+    tags:
+      - "monochange_feedback/v[0-9]+.[0-9]+.[0-9]+"
+  # A retry must run on the package tag ref, for example
+  # `gh workflow run publish-feedback-flutter.yml --ref monochange_feedback/v0.2.2`.
+  # The job fails fast on any other ref because pub.dev rejects it.
+  workflow_dispatch:
+
+concurrency:
+  group: publish-monochange-feedback-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: verify package and dry-run
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: checkout the package tag
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: verify the tag and package identity
+        shell: bash -e {0}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+
+          case "${GITHUB_REF}" in
+            refs/tags/monochange_feedback/v*) ;;
+            *)
+              echo "::error::This workflow publishes only from the monochange_feedback/v<version> tag ref; it ran on ${GITHUB_REF}." >&2
+              exit 1
+              ;;
+          esac
+
+          tag_version="${GITHUB_REF#refs/tags/monochange_feedback/v}"
+          package_name="$(sed -n 's/^name:[[:space:]]*//p' packages/monochange__feedback_flutter/pubspec.yaml | head -n 1)"
+          package_version="$(sed -n 's/^version:[[:space:]]*//p' packages/monochange__feedback_flutter/pubspec.yaml | head -n 1)"
+
+          if [[ "${package_name}" != "monochange_feedback" ]]; then
+            echo "::error::pubspec.yaml declares '${package_name}', expected monochange_feedback." >&2
+            exit 1
+          fi
+
+          if [[ "${tag_version}" != "${package_version}" ]]; then
+            echo "::error::Tag version '${tag_version}' does not match pubspec version '${package_version}'." >&2
+            exit 1
+          fi
+
+          actual_commit="$(git rev-parse HEAD)"
+          tag_commit="$(git rev-list -n 1 "refs/tags/${GITHUB_REF_NAME}")"
+
+          if [[ "${actual_commit}" != "${tag_commit}" ]]; then
+            echo "::error::Checked-out commit ${actual_commit} does not match tag ${GITHUB_REF_NAME} (${tag_commit})." >&2
+            exit 1
+          fi
+
+          compare_status="$(curl -fsS \
+            -H "Authorization: Bearer ${GH_TOKEN}" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/${GITHUB_REPOSITORY}/compare/${actual_commit}...main" \
+            | jq -r '.status')"
+
+          if [[ "${compare_status}" != "ahead" && "${compare_status}" != "identical" ]]; then
+            echo "::error::Tag ${GITHUB_REF_NAME} (${actual_commit}) is not on the main branch (compare status: ${compare_status})." >&2
+            exit 1
+          fi
+
+          echo "Verified ${package_name} ${package_version} at ${actual_commit} from ${GITHUB_REF_NAME}"
+
+      - name: setup flutter
+        uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
+        with:
+          flutter-version: "3.47.9"
+          cache: false
+
+      - name: dry-run the package upload
+        shell: bash -e {0}
+        working-directory: packages/monochange__feedback_flutter
+        run: |
+          set -euo pipefail
+          flutter pub get
+          # `pub` exits 65 when it reports packaging warnings. This package keeps
+          # the lowercase `changelog.md` that monochange generates, so accept 65
+          # here and let the publish step report the remaining notes.
+          set +e
+          flutter pub publish --dry-run
+          status=$?
+          set -e
+          if [[ "${status}" -ne 0 && "${status}" -ne 65 ]]; then
+            echo "::error::flutter pub publish --dry-run failed with exit ${status}" >&2
+            exit "${status}"
+          fi
+
+  publish:
+    name: publish to pub.dev
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: publisher
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: checkout the package tag
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: re-verify the tag and package identity
+        shell: bash -e {0}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+
+          case "${GITHUB_REF}" in
+            refs/tags/monochange_feedback/v*) ;;
+            *)
+              echo "::error::This workflow publishes only from the monochange_feedback/v<version> tag ref; it ran on ${GITHUB_REF}." >&2
+              exit 1
+              ;;
+          esac
+
+          tag_version="${GITHUB_REF#refs/tags/monochange_feedback/v}"
+          package_name="$(sed -n 's/^name:[[:space:]]*//p' packages/monochange__feedback_flutter/pubspec.yaml | head -n 1)"
+          package_version="$(sed -n 's/^version:[[:space:]]*//p' packages/monochange__feedback_flutter/pubspec.yaml | head -n 1)"
+
+          if [[ "${package_name}" != "monochange_feedback" ]]; then
+            echo "::error::pubspec.yaml declares '${package_name}', expected monochange_feedback." >&2
+            exit 1
+          fi
+
+          if [[ "${tag_version}" != "${package_version}" ]]; then
+            echo "::error::Tag version '${tag_version}' does not match pubspec version '${package_version}'." >&2
+            exit 1
+          fi
+
+          actual_commit="$(git rev-parse HEAD)"
+          tag_commit="$(git rev-list -n 1 "refs/tags/${GITHUB_REF_NAME}")"
+
+          if [[ "${actual_commit}" != "${tag_commit}" ]]; then
+            echo "::error::Checked-out commit ${actual_commit} does not match tag ${GITHUB_REF_NAME} (${tag_commit})." >&2
+            exit 1
+          fi
+
+          compare_status="$(curl -fsS \
+            -H "Authorization: Bearer ${GH_TOKEN}" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/${GITHUB_REPOSITORY}/compare/${actual_commit}...main" \
+            | jq -r '.status')"
+
+          if [[ "${compare_status}" != "ahead" && "${compare_status}" != "identical" ]]; then
+            echo "::error::Tag ${GITHUB_REF_NAME} (${actual_commit}) is not on the main branch (compare status: ${compare_status})." >&2
+            exit 1
+          fi
+
+          echo "Verified ${package_name} ${package_version} at ${actual_commit} from ${GITHUB_REF_NAME}"
+
+      - name: setup flutter
+        uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
+        with:
+          flutter-version: "3.47.9"
+          cache: false
+
+      - name: mint the pub.dev trusted-publishing token
+        shell: bash -e {0}
+        run: |
+          set -euo pipefail
+          : "${ACTIONS_ID_TOKEN_REQUEST_URL:?permissions.id-token: write is required}"
+          : "${ACTIONS_ID_TOKEN_REQUEST_TOKEN:?permissions.id-token: write is required}"
+
+          token="$(curl -fsS \
+            -H "Authorization: bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" \
+            "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=https://pub.dev" | jq -r '.value')"
+
+          if [[ -z "${token}" || "${token}" == "null" ]]; then
+            echo "::error::GitHub did not return a pub.dev OIDC token." >&2
+            exit 1
+          fi
+
+          echo "::add-mask::${token}"
+          printf 'PUB_TOKEN=%s\n' "${token}" >> "${GITHUB_ENV}"
+          dart pub token add https://pub.dev --env-var PUB_TOKEN
+
+      - name: publish the package
+        shell: bash -e {0}
+        working-directory: packages/monochange__feedback_flutter
+        run: |
+          set -euo pipefail
+          flutter pub get
+          flutter pub publish --force
