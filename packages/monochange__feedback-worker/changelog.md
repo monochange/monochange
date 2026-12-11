@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 This changelog is managed by [monochange](https://github.com/monochange/monochange).
 
+## @monochange/feedback-worker [0.3.1](https://github.com/monochange/monochange/releases/tag/@monochange/feedback-worker/v0.3.1) (2026-12-10)
+
+### 🐛 Fixed
+
+- **Document feedback SDK architecture, APIs, and worker setup via MDT.** Refreshes the READMEs across `@monochange/feedback`, `@monochange/feedback-react-native`, `@monochange/feedback-worker`, and `monochange_feedback` using shared `mdt` templates (`.templates/feedback.t.md`) covering client options, hosted iframe embedding, Web/React Native/Flutter integration, and Cloudflare Worker relay configuration. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #958](https://github.com/monochange/monochange/pull/958)
+
 ## @monochange/feedback-worker [0.3.0](https://github.com/monochange/monochange/releases/tag/@monochange/feedback-worker/v0.3.0) (2026-12-04)
 
 ### 💥 Breaking Change

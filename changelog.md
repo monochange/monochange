@@ -4,6 +4,144 @@ All notable changes to this project will be documented in this file.
 
 This changelog is managed by [monochange](https://github.com/monochange/monochange).
 
+## [0.26.0](https://github.com/monochange/monochange/releases/tag/v0.26.0) (2026-12-10)
+
+Grouped release for `main`.
+
+### 💥 Breaking Change
+
+#### Add per-package prerelease types and versioned overrides schema
+
+_Packages:_ 🔴 _monochange_core_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #948](https://github.com/monochange/monochange/pull/948)
+
+> **Breaking change:** Rust callers constructing complete struct literals for `monochange_core::PrereleaseConfiguration`, `monochange_core::PackageDefinition`, or `monochange_core::GroupDefinition` must initialize the new `start_number` and `prerelease` fields (or use `..Default::default()`). Existing `monochange.toml` files need no changes. See `docs/src/guide/migrations/0.26.md`.
+
+Adds `PrereleaseOverride`, `PrereleaseConfiguration.start_number`, `PackageDefinition.prerelease`, `GroupDefinition.prerelease`, lane-sharing and effective-resolution helpers on `WorkspaceConfiguration`, and `is_prerelease_version` / `prerelease_dist_tag` helpers.
+
+Advances the `monochange_schema` contract from `0.11` to `0.12` with a no-op release-record migration edge (`0.11` to `0.12`), keeping published `v0.11` schema assets frozen while adding the versioned `.monochange/overrides.toml` schema (`overrides.schema.json` and `overrides.v0.12.schema.json`).
+
+```rust
+use monochange_core::PrereleaseConfiguration;
+use monochange_core::PrereleaseOverride;
+
+let config = PrereleaseConfiguration {
+	enabled: true,
+	channel: "rc".to_string(),
+	start_number: 1,
+	..PrereleaseConfiguration::default()
+};
+
+let override_cfg = PrereleaseOverride {
+	channel: Some("rc".to_string()),
+	start_number: Some(1),
+	..PrereleaseOverride::default()
+};
+```
+
+### 🚀 Feature
+
+#### Plan, apply, and release per-package and per-group prereleases alongside stable packages
+
+_Packages:_ 🟠 _monochange_, 🟠 _monochange_changelog_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #950](https://github.com/monochange/monochange/pull/950)
+
+Enables mixed prerelease and stable releases across a workspace when individual packages or version groups opt into prerelease mode via `.monochange/overrides.toml` or inline `prerelease` overrides in `monochange.toml`.
+
+###### Key behavior
+
+- **Per-target prerelease planning and version detachment**:
+  - Packages in a version group whose effective prerelease lane differs from their group automatically detach from lockstep group planning while in prerelease mode (getting their own prerelease target, tag, and prerelease state entry) and rejoin the group automatically once graduated back to stable.
+  - Supports configurable `start_number` (e.g. `2.0.0-rc.1` vs `2.0.0-rc.0`), never-released packages (`0.0.0`, `0.1.0`, `0.1.0-alpha.0`, and tag-versioned packages), channel switches, severity escalation, and partial graduation.
+- **Mixed dependency and changeset safety**:
+  - Stable dependents are never bumped or rewritten to depend on a prerelease version (an explicit warning is emitted instead), while prerelease dependents still update when stable or prerelease dependencies release.
+  - Changesets targeting both stable and prerelease owners are rewritten to retain only pending prerelease targets when the stable targets ship, instead of being deleted prematurely or duplicating notes.
+- **Changelogs, hosted notes, floating tags, caching, and branch policy**:
+  - Detached prerelease members are excluded from their group changelog's `member_ids` and still receive delta hosted release notes even when only their owning group declares a changelog file.
+  - Floating tags move only for stable targets and are skipped for prerelease targets in the same release.
+  - Prepared-release cache fingerprinting tracks `.monochange/overrides.toml`, and release branch policy validates per-target prerelease branch patterns.
+
+#### Load .monochange/overrides.toml and per-target prerelease configuration
+
+_Packages:_ 🟠 _monochange_config_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #948](https://github.com/monochange/monochange/pull/948)
+
+Adds support for optional branch-level configuration overlays in `.monochange/overrides.toml` as well as inline `prerelease` overrides on `[package.<id>]` and `[group.<id>]` in `monochange.toml`, and exposes `monochange_config::workspace_overrides_schema()` so editors and CI can validate `.monochange/overrides.toml` against the published schema.
+
+Teams can enable prerelease mode for individual packages or groups on a branch without editing `monochange.toml`:
+
+```toml
+#:schema https://monochange.github.io/monochange/schemas/overrides.schema.json
+
+[prerelease]
+start_number = 1
+
+[package.experimental.prerelease]
+channel = "rc"
+```
+
+Unknown package or group ids, invalid SemVer prerelease channels, empty branch patterns, and `base = "fixed"` without `base_version` are rejected during configuration loading and validation.
+
+#### Mark SemVer prereleases per target on hosted releases and publish npm dist-tags
+
+_Packages:_ 🟠 _monochange_forgejo_, 🟠 _monochange_gitea_, 🟠 _monochange_github_, 🟠 _monochange_publish_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #949](https://github.com/monochange/monochange/pull/949)
+
+Mixed releases that ship both stable versions (such as `1.0.1`) and prerelease versions (such as `2.0.0-rc.1`) in the same manifest now set prerelease metadata per release target instead of relying only on a single repository-wide setting:
+
+- **GitHub, Gitea, and Forgejo (`build_release_requests`)**: sets `prerelease = true` whenever either `[source.releases].prerelease = true` or `target.version` is a SemVer prerelease, leaving stable targets in the same manifest marked as stable releases.
+- **npm and pnpm publishing (`build_npm_release_publish_command`)**: passes `--tag <dist-tag>` for SemVer prerelease versions using the leading non-numeric prerelease identifier (e.g. `2.0.0-rc.1` → `--tag rc`, `0.1.0-alpha.0` → `--tag alpha`, numeric-only `1.0.0-0` → `--tag next`), preventing prereleases from accidentally replacing npm's `latest` dist-tag.
+
+### 📝 Changed
+
+#### Deprecate Deno and JSR support
+
+_Packages:_ 🟢 _@monochange/cli_, 🟢 _@monochange/skill_, 🟠 _monochange_, 🟠 _monochange_deno_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #954](https://github.com/monochange/monochange/pull/954)
+
+Deno packages (`deno.json`, `deno.jsonc`), the `deno` package type, and built-in publishing to `jsr` are deprecated and will be removed in monochange 1.0.0. Deno's maintainers will end official development of the Deno runtime one year after [Deno joined Cloudflare](https://deno.com/blog/cloudflare), so monochange is no longer investing in the ecosystem.
+
+Nothing is removed yet. Deno packages are still discovered, versioned, and published, and `type = "deno"`, `[ecosystems.deno]`, and `registry = "jsr"` are still accepted, so no configuration needs to change now. Two things are different:
+
+- monochange prints a warning whenever it discovers or loads a Deno package:
+
+  Command:
+
+  ```bash
+  monochange discover
+  ```
+
+  **After (stderr):**
+
+  ```text
+  warning: Deno and JSR support is deprecated and will be removed in monochange 1.0.0; migrate Deno packages before upgrading
+  ```
+
+- Deno and JSR are no longer presented as supported ecosystems in the CLI and MCP server descriptions, the book, the README, or the bundled agent skill.
+
+**Migration:** before upgrading to 1.0.0, move Deno packages out of monochange: remove their `[package.<id>]` entries, delete `[ecosystems.deno]`, and publish them with `deno publish` or `npx jsr publish` from your own CI. The [Ecosystems guide](https://monochange.github.io/monochange/guide/ecosystems.html) keeps the current status until then.
+
+### 🐛 Fixed
+
+#### Revamp CLI help, MCP descriptions, bundled agent skill, and MDT crate docs
+
+_Packages:_ 🟢 _@monochange/cli_, 🟢 _@monochange/skill_, 🟢 _monochange_, 🟢 _monochange_analysis_, 🟢 _monochange_cargo_, 🟢 _monochange_changelog_, 🟢 _monochange_cocoapods_, 🟢 _monochange_config_, 🟢 _monochange_core_, 🟢 _monochange_dart_, 🟢 _monochange_deno_, 🟢 _monochange_ecmascript_, 🟢 _monochange_forgejo_, 🟢 _monochange_gitea_, 🟢 _monochange_github_, 🟢 _monochange_gitlab_, 🟢 _monochange_go_, 🟢 _monochange_gradle_, 🟢 _monochange_graph_, 🟢 _monochange_hosting_, 🟢 _monochange_lint_, 🟢 _monochange_linting_, 🟢 _monochange_npm_, 🟢 _monochange_publish_, 🟢 _monochange_python_, 🟢 _monochange_semver_, 🟢 _monochange_swift_, 🟢 _monochange_telemetry_, 🟢 _monochange_test_helpers_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #958](https://github.com/monochange/monochange/pull/958)
+
+Reorganizes and validates the CLI, MCP server, bundled agent skill, and Rust crate documentation against current workspace behavior from shared `mdt` templates:
+
+- **Self-sufficient CLI help and MCP guidance**: Updates root and subcommand `--help` text (`cli.rs`, `cli_after_long_help.md`) and `monochange mcp` tool descriptions (`mcp.rs`) to document all supported ecosystems, the 12 MCP tools, the `skip_cli_snapshots = true` safety boundary, and offline skill commands (`monochange skill`, `monochange skill read <topic>`).
+- **Complete 24-file bundled agent skill**: Expands `@monochange/skill` and `crates/monochange/skill/` with dedicated modules for ecosystems (`ecosystems`), MCP integration (`mcp`), rolling/cut release workflows (`release-workflows`), conditional CI gating (`ci-gatekeeper`), and product feedback components (`feedback`), alongside refreshed agent-grade examples (`mixed-workspace`, `mcp-and-ci`).
+- **Unified MDT crate documentation**: Moves all publishable crates from `#![doc = include_str!("crate_docs.md")]` to direct `//!` module doc comments synchronized with crate `readme.md` files via `.templates/crates.t.md`, cleans superfluous inline comments, and fixes misplaced rustdoc comments in `monochange_go` and `xtask`.
+
+- **Document per-package prerelease overrides and `.monochange/overrides.toml`.** Updates the starter `monochange.toml` template generated by `monochange init` with commented per-package and per-group `prerelease` override examples, and documents per-package/per-group prerelease mode, `start_number`, `.monochange/overrides.toml` (`overrides.schema.json`), group detachment and rejoining, never-released packages, mixed dependency isolation, and npm dist-tags across the configuration, setup, and assistant guides. _Packages:_ 🟢 _monochange_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #951](https://github.com/monochange/monochange/pull/951)
+
 ## [0.25.0](https://github.com/monochange/monochange/releases/tag/v0.25.0) (2026-12-04)
 
 Grouped release for `main`.

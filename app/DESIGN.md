@@ -230,12 +230,12 @@ Every value was chosen in OKLCH so the steps are perceptually even across both t
 
 Four hues sit away from violet so they never read as the accent. Each has a bright step for the hero and dark grounds and a deep step with a soft fill for light grounds.
 
-| Hue                | Bright (hero, dark) | Deep on soft (light)                   | Roles                                                         |
-| ------------------ | ------------------- | -------------------------------------- | ------------------------------------------------------------- |
-| Mint               | `#62e5b5`           | `#066f51` on `#cef8e5`                 | Patch bump, success, shipped                                  |
+| Hue                | Bright (hero, dark) | Deep on soft (light)                   | Roles                                                                               |
+| ------------------ | ------------------- | -------------------------------------- | ----------------------------------------------------------------------------------- |
+| Mint               | `#62e5b5`           | `#066f51` on `#cef8e5`                 | Patch bump, success, shipped                                                        |
 | Saffron (`signal`) | `#ffc641`           | `#8d5403` on `#feefc7`                 | Minor bump, the hero eyebrow and live dot, and anything waiting on someone's answer |
-| Flare              | `#ff906d`           | —                                      | Major bump only                                               |
-| Danger             | `#fca0a7`           | `#900d2a` on `#ffe3e6`; fill `#b61537` | Destructive actions and errors                                |
+| Flare              | `#ff906d`           | —                                      | Major bump only                                                                     |
+| Danger             | `#fca0a7`           | `#900d2a` on `#ffe3e6`; fill `#b61537` | Destructive actions and errors                                                      |
 
 **The Bump Scale Rule.** In the home console a bump level owns its hue everywhere it appears: the word in the changeset, the pressed bump choice, the row's tint and left rule, the next version and the status tag. Patch is mint, minor is saffron, major is flare, so the scale runs cooler to hotter as the change grows. A dependency row keeps the brand violet (`brand-300` text, `brand-500` rule), because it is monochange that pulled it into the release; unchanged rows stay `hero-muted`. Labels always accompany the color. Flare is reserved for major bumps and is never used for errors; danger stays the separate crimson pair.
 

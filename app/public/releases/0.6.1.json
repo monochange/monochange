@@ -1,0 +1,60 @@
+{
+	"title": "0.6.1",
+	"summary": [],
+	"sections": [
+		{
+			"title": "New",
+			"collapsed": false,
+			"entries": [
+				{
+					"summary": "Upgrade the monochange.dev book with callouts, nested navigation, and smarter search",
+					"details_markdown": "Makes reading and navigating the documentation on `monochange.dev` faster and clearer across desktop and mobile:\n\n- **Richer documentation formatting**: Guides now render styled Note, Tip, Important, Warning, and Caution callouts alongside task-list checkboxes and expanded syntax highlighting.\n- **Easier navigation on every screen**: Sub-chapters nest cleanly inside collapsible sidebar branches, mobile and tablet readers get an inline \"On this page\" outline, and long outlines keep the active section in view as you scroll.\n- **Faster search**: Opening search now offers popular chapter quick jumps before you type, groups multiple matches under a single chapter heading, adds a one-click clear button, and restores focus cleanly when closed.\n- **Clearer onboarding across public pages**: Refreshes the home, install, pricing, and changelog pages with a 3-command install verification checklist, updated ecosystem coverage, and a summary of everything included for free.\n- **Reliable macOS shortcut hints**: Switching between light and dark themes now preserves macOS keyboard shortcut display (`⌘K`).",
+					"change_type": "website_feature",
+					"bump": "minor",
+					"stream": "website",
+					"style": "expanded",
+					"provenance": {
+						"source_path": ".changeset/website-book-and-docs-experience.md",
+						"changeset_path": ".changeset/website-book-and-docs-experience.md",
+						"change_owner": {
+							"label": "@ifiokjr",
+							"url": "https://github.com/ifiokjr"
+						},
+						"review_request": {
+							"label": "PR #958",
+							"url": "https://github.com/monochange/monochange/pull/958"
+						},
+						"introduced_commit": {
+							"label": "cad7a34",
+							"url": "https://github.com/monochange/monochange/commit/cad7a345f9f56bc7364a202df292f5c76f081fcc"
+						}
+					}
+				},
+				{
+					"summary": "Find your way around monochange.dev faster, on any screen",
+					"details_markdown": "Every page of monochange.dev got a careful pass for clarity, accessibility, and phones.\n\n- **Repositories and keys** lets you pick an AI model key for each repository, or add a new key right in the row. It says when a choice is saved.\n- **Your projects** cards say what is waiting in each project's feedback console, such as \"1 open for votes\" or \"2 planned or in progress\".\n- In the feedback console, each request has a five-step tracker from **Shared** to **Shipped**. Requests that are ready to accept come first. Every decision confirms itself on its own card, and rarely used actions sit under **More actions**.\n- On a public feedback portal, visitors who owe the team an answer see it first, with **Answer in Yours**. Replies confirm under the form they were sent from, and your own requests show each step until they ship.\n- The changelog keeps older releases short, so you can open just the entries you want.\n- Shared links to docs chapters, the changelog, the install guide, and pricing now show a description of that page.\n- Text is easier to read on phones, controls are at least 44 pixels tall, and screen readers hear clearer names for votes, keys, and status changes.",
+					"change_type": "website_feature",
+					"bump": "minor",
+					"stream": "website",
+					"style": "expanded",
+					"provenance": {
+						"source_path": ".changeset/website-design-council-polish.md",
+						"changeset_path": ".changeset/website-design-council-polish.md",
+						"change_owner": {
+							"label": "@ifiokjr",
+							"url": "https://github.com/ifiokjr"
+						},
+						"review_request": {
+							"label": "PR #956",
+							"url": "https://github.com/monochange/monochange/pull/956"
+						},
+						"introduced_commit": {
+							"label": "8d80410",
+							"url": "https://github.com/monochange/monochange/commit/8d804109b44f43ab50cb5a157fcec5d7764baa7b"
+						}
+					}
+				}
+			]
+		}
+	]
+}
