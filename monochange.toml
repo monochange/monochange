@@ -486,17 +486,20 @@ publish = { enabled = false }
 changelog = false
 ignore_ecosystem_versioned_files = true
 
-# pub.dev trusted publishing only accepts a run whose ref is
-# `refs/tags/<tag-pattern>` with `{{version}}` matching the version being
-# published, and publish.yml runs on the primary `v*` tag while this package
-# is versioned separately. The upload is rejected and aborts the rest of the
-# release, so keep the version bump and changelog but let another process own
-# the registry upload. Re-enable built-in publishing once a publish job runs
-# from this package's own `monochange_feedback/v{{version}}` tag.
+# pub.dev automated publishing only accepts an upload from a workflow triggered
+# by a push of a tag that matches the package's configured tag pattern with
+# `{{version}}` matching the version being published, and publish.yml runs on
+# the primary `v*` tag while this package is versioned separately. The upload is
+# owned by `.github/workflows/publish-feedback-flutter.yml`, which runs on this
+# package's own `monochange_feedback/v{{version}}` tag under the protected
+# `publisher` environment. Keep the registry upload external so release runs
+# never attempt it themselves; `tag = true` lets the release process create the
+# per-package tag that workflow publishes from.
 [package.monochange_feedback]
 path = "packages/monochange__feedback_flutter"
 type = "dart"
 version_format = "namespaced"
+tag = true
 publish = { mode = "external" }
 
 [package.monochange_forgejo]

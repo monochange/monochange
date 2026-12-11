@@ -46,3 +46,11 @@ jobs:
             packages/monochange__feedback_flutter/example/lib packages/monochange__feedback_flutter/example/test
           (cd packages/monochange__feedback_flutter && flutter analyze && flutter test)
           (cd packages/monochange__feedback_flutter/example && flutter analyze && flutter test)
+      - name: verify the publishable package
+        shell: bash -e {0}
+        run: |
+          set -euo pipefail
+          # Prints the name, version, and files pub.dev would receive. The
+          # package's own tag publishes it (publish-feedback-flutter.yml); this
+          # dry run keeps the checked-in contents verified on every change.
+          (cd packages/monochange__feedback_flutter && flutter pub publish --dry-run)
