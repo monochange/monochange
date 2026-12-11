@@ -69,29 +69,27 @@ FROM toolchain AS builder
 
 COPY --from=cli-pin /leptoskit-cli-pin.json /leptoskit-cli-pin.json
 
-# Build the provenance-verified leptoskit CLI from the SAME Git revision the
-# workspaces pin in [workspace.metadata.bin] — never the stale crates.io
-# release. `leptoskit generate deploy` cannot export this workspace (the
-# root crates monochange_core, monochange_github, and monochange_hosting are
-# path dependencies outside the app/ workspace, which the upstream exporter
-# refuses to move or vendor), so this hand-maintained recipe follows the
-# upstream deployment and runtime conventions with the real schemas instead:
-# it is a reviewed deployment, not generated output.
+# Build the provenance-verified leptoskit CLI from the SAME published release
+# the workspaces pin in [workspace.metadata.bin]. `leptoskit generate deploy`
+# cannot export this workspace (the root crates monochange_core,
+# monochange_github, and monochange_hosting are path dependencies outside the
+# app/ workspace, which the upstream exporter refuses to move or vendor), so
+# this hand-maintained recipe follows the upstream deployment and runtime
+# conventions with the real schemas instead: it is a reviewed deployment, not
+# generated output.
 #
-# After installing, cargo's own install manifest must name the pinned Git
-# revision and own the `leptoskit` binary before anything built with it is
+# After installing, cargo's own install manifest must name the pinned registry
+# source and own the `leptoskit` binary before anything built with it is
 # trusted — the same proof scripts/leptoskit-cli.sh enforces on the host.
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/tmp/leptoskit-install \
     set -eu \
     && pin="$(cat /leptoskit-cli-pin.json)" \
-    && cli_git="$(printf '%s' "${pin}" | jq -r '.git')" \
-    && cli_rev="$(printf '%s' "${pin}" | jq -r '.rev')" \
     && cli_version="$(printf '%s' "${pin}" | jq -r '.version')" \
     && cli_bin="$(printf '%s' "${pin}" | jq -r '.bins[0]')" \
-    && printf 'leptoskit CLI pin: leptoskit_cli %s from %s at %s\n' "${cli_version}" "${cli_git}" "${cli_rev}" \
-    && cargo install --root /usr/local --git "${cli_git}" --rev "${cli_rev}" --version "${cli_version}" --bin "${cli_bin}" --locked leptoskit_cli \
-    && jq -e --arg package "leptoskit_cli" --arg version "${cli_version}" --arg rev "${cli_rev}" --arg bin "${cli_bin}" '(.installs // {}) | to_entries | any((.key | startswith($package + " " + $version + " (git+") and endswith("#" + $rev + ")")) and ((.value.bins // []) | index($bin) != null))' /usr/local/.crates2.json >/dev/null \
+    && printf 'leptoskit CLI pin: leptoskit_cli %s from crates.io\n' "${cli_version}" \
+    && cargo install --root /usr/local --version "=${cli_version}" --bin "${cli_bin}" --locked leptoskit_cli \
+    && jq -e --arg key "leptoskit_cli ${cli_version} (registry+https://github.com/rust-lang/crates.io-index)" --arg bin "${cli_bin}" '(.installs // {}) | to_entries | any(.key == $key and ((.value.bins // []) | index($bin) != null))' /usr/local/.crates2.json >/dev/null \
     && leptoskit --version
 
 # Install Tailwind CSS v4 standalone binary (Linux glibc). The leptoskit

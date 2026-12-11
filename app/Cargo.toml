@@ -19,14 +19,15 @@ leptos_router = { version = "0.9.0-rc1", default-features = false }
 # Server functions (aligned with leptos 0.9)
 server_fn = { version = "0.9.0-rc1", default-features = false }
 
-# leptoskit SSR + RPC from the pinned upstream revision. Cargo.lock resolves the
-# same immutable rev, so lockfile regeneration cannot advance the source. To
-# upgrade, change this rev and the root [workspace.metadata.bin] leptoskit_cli
-# rev together, then regenerate every leptoskit lockfile in one deliberate change.
-leptoskit = { git = "https://github.com/leptoskit/leptoskit", rev = "fa3d29f8e8c837b19f92f1e9a95f699803543767", default-features = false }
-leptoskit_router = { git = "https://github.com/leptoskit/leptoskit", rev = "fa3d29f8e8c837b19f92f1e9a95f699803543767", default-features = false }
-leptoskit_rpc = { git = "https://github.com/leptoskit/leptoskit", rev = "fa3d29f8e8c837b19f92f1e9a95f699803543767", default-features = false }
-leptoskit_plugin_web_auth = { git = "https://github.com/leptoskit/leptoskit", rev = "fa3d29f8e8c837b19f92f1e9a95f699803543767", default-features = false }
+# leptoskit SSR + RPC from the published release. Cargo.lock resolves the same
+# registry version, so lockfile regeneration cannot advance the source. To
+# upgrade, change this version and the root [workspace.metadata.bin]
+# leptoskit_cli version together, then regenerate every leptoskit lockfile in
+# one deliberate change.
+leptoskit = { version = "0.4.0", default-features = false }
+leptoskit_router = { version = "0.4.0", default-features = false }
+leptoskit_rpc = { version = "0.4.0", default-features = false }
+leptoskit_plugin_web_auth = { version = "0.4.0", default-features = false }
 schemars = { version = "1.2", features = ["semver1"] }
 
 # Testing
@@ -47,8 +48,8 @@ welds = { version = "0.4", features = ["sqlite", "migrations"] }
 welds-connections = "0.4"
 
 # Secrets
-monosecret = { version = "0.3.5", default-features = false }
-monosecret_derive = "0.3.5"
+monosecret = { version = "0.5.4", default-features = false, features = ["runtime"] }
+monosecret_derive = "0.5.4"
 
 # Serialization
 serde = { version = "1", features = ["derive"] }

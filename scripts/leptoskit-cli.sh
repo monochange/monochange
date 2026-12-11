@@ -3,7 +3,7 @@
 # [workspace.metadata.bin]. One implementation of the pin, shared by
 # `lint:leptoskit`, `build:web`, `leptoskit migrate`, and `leptoskit workspace`
 # commands: the lockfile check, cache lookup, and install all read the same
-# definition and never trust a same-version registry binary.
+# definition and never trust an unverified registry binary.
 #
 # With no arguments, prints the verified binary path. With arguments, runs the
 # binary. Install output and failures go to stderr.
@@ -17,11 +17,10 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$root"
 
 package_name="leptoskit_cli"
-git_url=""
-git_rev=""
 package_version=""
 bin_name=""
 metadata_locked="false"
+registry_source="registry+https://github.com/rust-lang/crates.io-index"
 
 fail() {
 	printf 'error: %s\n' "$*" >&2
@@ -29,9 +28,9 @@ fail() {
 	exit 1
 }
 
-# Read the pinned source from [workspace.metadata.bin] so the lockfile check,
-# cache lookup, and install all use one definition. The revision and version
-# must not be copied into this script.
+# Read the pinned release from [workspace.metadata.bin] so the lockfile check,
+# cache lookup, and install all use one definition. The version must not be
+# copied into this script.
 read_bin_metadata() {
 	local metadata_json entry
 
@@ -44,16 +43,16 @@ read_bin_metadata() {
 		fail "leptoskit_cli is missing from [workspace.metadata.bin]"
 	fi
 
-	git_url="$(jq -r '.git // empty' <<<"${entry}")"
-	git_rev="$(jq -r '.rev // empty' <<<"${entry}")"
 	package_version="$(jq -r '.version // empty' <<<"${entry}")"
 	bin_name="$(jq -r 'if (.bins | type) == "array" and (.bins | length) == 1 then .bins[0] else empty end' <<<"${entry}")"
 	metadata_locked="$(jq -r '.locked // false' <<<"${entry}")"
 
-	[[ -n "${git_url}" ]] || fail "leptoskit_cli metadata must set git"
-	[[ "${git_rev}" =~ ^[0-9a-f]{40}$ ]] || fail "leptoskit_cli metadata must set a full 40-character rev (found '${git_rev}')"
 	[[ -n "${package_version}" ]] || fail "leptoskit_cli metadata must set version"
 	[[ -n "${bin_name}" ]] || fail "leptoskit_cli metadata must set exactly one entry in bins"
+
+	if [[ -n "$(jq -r '.git // empty' <<<"${entry}")" || -n "$(jq -r '.rev // empty' <<<"${entry}")" ]]; then
+		fail "leptoskit_cli metadata must pin a published release, not a git revision"
+	fi
 }
 
 # Print name, version, and source for every package in a Cargo.lock. Cargo
@@ -100,16 +99,14 @@ lock_packages() {
 	' "$1"
 }
 
-# Reject a workspace whose lockfile has leptoskit packages from a registry or a
-# different revision. Checking every package, not the first match, catches a
+# Reject a workspace whose lockfile has leptoskit packages from a git source or
+# a different release. Checking every package, not the first match, catches a
 # partial update that leaves one crate on the old source.
 verify_lockfile_sources() {
-	local lockfile package version source matched source_prefix source_suffix
+	local lockfile package version source matched
 
-	source_prefix="git+${git_url}"
-	source_suffix="#${git_rev}"
 	for lockfile in app/Cargo.lock app/native/Cargo.lock extension/Cargo.lock; do
-		[[ -f "${lockfile}" ]] || fail "missing ${lockfile}; cannot verify the leptoskit Git revision"
+		[[ -f "${lockfile}" ]] || fail "missing ${lockfile}; cannot verify the leptoskit release"
 
 		matched=0
 
@@ -118,12 +115,12 @@ verify_lockfile_sources() {
 
 			matched=1
 
-			if [[ "${source}" != "${source_prefix}${source_suffix}" && "${source}" != "${source_prefix}"?*"${source_suffix}" ]]; then
-				fail "${lockfile} has ${package} ${version} from '${source:-<no source>}'; expected git ${git_url} at ${git_rev}"
+			if [[ "${source}" != "${registry_source}" || "${version}" != "${package_version}" ]]; then
+				fail "${lockfile} has ${package} ${version} from '${source:-<no source>}'; expected crates.io ${package_version}"
 			fi
 		done < <(lock_packages "${lockfile}")
 
-		[[ "${matched}" -eq 1 ]] || fail "${lockfile} has no leptoskit packages; expected git ${git_url} at ${git_rev}"
+		[[ "${matched}" -eq 1 ]] || fail "${lockfile} has no leptoskit packages; expected crates.io ${package_version}"
 	done
 }
 
@@ -147,20 +144,19 @@ rust_toolchain_key() {
 }
 
 # Trust a cached binary only when cargo's sibling install manifest names the
-# pinned package version and full Git revision, and that install entry owns the
-# binary we are about to run. A registry install of the same version has a
-# different source and is rejected.
-manifest_proves_git_revision() {
+# pinned package version and registry source, and that install entry owns the
+# binary we are about to run. A build of the same version from a git checkout
+# has a different source and is rejected.
+manifest_proves_registry_version() {
 	local install_dir="$1"
+	local key="${package_name} ${package_version} (${registry_source})"
 
 	if [[ -f "${install_dir}/.crates2.json" ]]; then
 		jq -e \
-			--arg package "${package_name}" \
-			--arg version "${package_version}" \
-			--arg rev "${git_rev}" \
+			--arg key "${key}" \
 			--arg bin "${bin_name}" \
 			'(.installs // {}) | to_entries | any(
-				(.key | startswith($package + " " + $version + " (git+") and endswith("#" + $rev + ")")) and
+				.key == $key and
 				((.value.bins // []) | index($bin) != null)
 			)' \
 			"${install_dir}/.crates2.json" >/dev/null
@@ -170,15 +166,14 @@ manifest_proves_git_revision() {
 
 	if [[ -f "${install_dir}/.crates.toml" ]]; then
 		awk \
-			-v prefix="\"${package_name} ${package_version} (git+" \
-			-v suffix="#${git_rev})\"" \
+			-v prefix="\"${key}\"" \
 			-v bin="\"${bin_name}\"" '
 			BEGIN {
 				in_value = 0
 				found = 0
 			}
 			{
-				if (index($0, prefix) > 0 && index($0, suffix) > 0) {
+				if (index($0, prefix) > 0) {
 					in_value = 1
 				}
 
@@ -210,23 +205,21 @@ resolve_leptoskit() {
 	install_dir="${root}/.bin/rust-$(rust_toolchain_key)/${package_name}/${package_version}"
 	binary="${install_dir}/bin/${bin_name}"
 
-	if [[ -x "${binary}" ]] && manifest_proves_git_revision "${install_dir}"; then
+	if [[ -x "${binary}" ]] && manifest_proves_registry_version "${install_dir}"; then
 		printf '%s\n' "${binary}"
 
 		return 0
 	fi
 
-	# --force replaces a same-version registry binary that cargo-run-bin would
-	# otherwise keep because its install path does not include the Git source.
-	printf 'Installing %s %s from %s at %s\n' \
-		"${package_name}" "${package_version}" "${git_url}" "${git_rev}" >&2
+	# --force replaces a same-version binary that cargo-run-bin or a git
+	# checkout installed earlier.
+	printf 'Installing %s %s from crates.io\n' \
+		"${package_name}" "${package_version}" >&2
 
 	local install_args=(
 		--force
 		--root "${install_dir}"
-		--git "${git_url}"
-		--rev "${git_rev}"
-		--version "${package_version}"
+		--version "=${package_version}"
 		--bin "${bin_name}"
 	)
 
@@ -237,10 +230,10 @@ resolve_leptoskit() {
 	(
 		cd "${root}"
 		cargo install "${install_args[@]}" "${package_name}" >&2
-	) || fail "cargo install failed for ${package_name} ${package_version} at ${git_rev}; refusing to run a stale or unverified CLI"
+	) || fail "cargo install failed for ${package_name} ${package_version} from crates.io; refusing to run a stale or unverified CLI"
 
-	if ! manifest_proves_git_revision "${install_dir}"; then
-		fail "installed ${package_name} does not prove git ${git_url} at ${git_rev}; refusing to run it"
+	if ! manifest_proves_registry_version "${install_dir}"; then
+		fail "installed ${package_name} does not prove crates.io ${package_version}; refusing to run it"
 	fi
 
 	[[ -x "${binary}" ]] || fail "cargo install did not produce ${binary}"
