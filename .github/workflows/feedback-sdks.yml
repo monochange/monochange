@@ -53,4 +53,14 @@ jobs:
           # Prints the name, version, and files pub.dev would receive. The
           # package's own tag publishes it (publish-feedback-flutter.yml); this
           # dry run keeps the checked-in contents verified on every change.
+          # `pub` exits 65 when it reports packaging warnings, and this package
+          # keeps the lowercase `changelog.md` that monochange generates, so
+          # accept 65 and fail on every other non-zero code.
+          set +e
           (cd packages/monochange__feedback_flutter && flutter pub publish --dry-run)
+          status=$?
+          set -e
+          if [[ "${status}" -ne 0 && "${status}" -ne 65 ]]; then
+            echo "::error::flutter pub publish --dry-run failed with exit ${status}" >&2
+            exit "${status}"
+          fi
