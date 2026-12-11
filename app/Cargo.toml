@@ -48,7 +48,7 @@ welds = { version = "0.4", features = ["sqlite", "migrations"] }
 welds-connections = "0.4"
 
 # Secrets
-monosecret = { version = "0.5.4", default-features = false }
+monosecret = { version = "0.5.4", default-features = false, features = ["runtime"] }
 monosecret_derive = "0.5.4"
 
 # Serialization
