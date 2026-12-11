@@ -17,19 +17,19 @@ import { describe, test } from "vitest";
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "../../..");
 const scriptPath = join(repoRoot, "scripts/lint-leptoskit.sh");
 
+const registrySource = "registry+https://github.com/rust-lang/crates.io-index";
+
 const pinned = {
-	git: "https://github.com/leptoskit/leptoskit",
-	rev: "a93214edc8e5f6c7999c628285093f15cf188639",
-	version: "0.3.0",
+	version: "0.4.0",
 	bin: "leptoskit",
 };
 
 type MetadataEntry = {
 	version: string;
-	git: string;
-	rev: string;
 	locked: boolean;
 	bins: string[];
+	git?: string;
+	rev?: string;
 };
 
 type LockPackage = {
@@ -44,8 +44,7 @@ type FakeTools = {
 };
 
 type CachedBinaryOptions = {
-	source?: "git" | "registry";
-	rev?: string;
+	source?: "registry" | "git";
 	version?: string;
 	bin?: string;
 	toolchain?: string;
@@ -68,22 +67,32 @@ function readLines(path: string): string[] {
 		.filter((line) => line.length > 0);
 }
 
-function gitSource(options: { git?: string; rev?: string; version?: string } = {}) {
-	return `git+${options.git ?? pinned.git}?branch=main#${options.rev ?? pinned.rev}`;
+function gitSource(options: { version?: string } = {}) {
+	return `git+https://github.com/leptoskit/leptoskit?rev=${"f".repeat(40)}#${"f".repeat(40)}`;
 }
 
-function lockfile(packages: LockPackage[], options: { git?: string; rev?: string } = {}) {
+function lockfile(
+	packages: LockPackage[],
+	options: { source?: string | null; version?: string } = {},
+) {
 	const lines = ["version = 3", ""];
 
 	for (const pkg of packages) {
 		lines.push(
 			"[[package]]",
 			`name = "${pkg.name}"`,
-			`version = "${pkg.version ?? pinned.version}"`,
+			`version = "${pkg.version ?? options.version ?? pinned.version}"`,
 		);
 
-		if (pkg.source !== null) {
-			lines.push(`source = "${pkg.source ?? gitSource(options)}"`);
+		const source =
+			pkg.source === undefined
+				? options.source === undefined
+					? registrySource
+					: options.source
+				: pkg.source;
+
+		if (source !== null) {
+			lines.push(`source = "${source}"`);
 		}
 
 		lines.push("");
@@ -95,7 +104,7 @@ function lockfile(packages: LockPackage[], options: { git?: string; rev?: string
 function writeLockfiles(
 	root: string,
 	packages: LockPackage[],
-	options: { git?: string; rev?: string } = {},
+	options: { source?: string | null; version?: string } = {},
 ) {
 	for (const path of ["app/Cargo.lock", "app/native/Cargo.lock", "extension/Cargo.lock"]) {
 		writeFileSync(join(root, path), lockfile(packages, options));
@@ -140,8 +149,6 @@ function createFakeTools(
 						options.metadata ??
 						({
 							version: pinned.version,
-							git: pinned.git,
-							rev: pinned.rev,
 							locked: true,
 							bins: [pinned.bin],
 						} satisfies MetadataEntry),
@@ -178,8 +185,6 @@ fi
 
 root=""
 version=""
-rev=""
-git_url=""
 bin_name=""
 package=""
 while [[ $# -gt 0 ]]; do
@@ -190,14 +195,6 @@ while [[ $# -gt 0 ]]; do
 			;;
 		--version)
 			version="$2"
-			shift 2
-			;;
-		--rev)
-			rev="$2"
-			shift 2
-			;;
-		--git)
-			git_url="$2"
 			shift 2
 			;;
 		--bin)
@@ -214,9 +211,12 @@ while [[ $# -gt 0 ]]; do
 	esac
 done
 
-if [[ -n "\${FAKE_INSTALL_REV:-}" ]]; then
-	rev="\${FAKE_INSTALL_REV}"
+if [[ -n "\${FAKE_INSTALL_KEY_VERSION:-}" ]]; then
+	version="\${FAKE_INSTALL_KEY_VERSION}"
 fi
+
+# cargo records the resolved release, not the requirement spelling.
+version="\${version#=}"
 
 mkdir -p "$root/bin"
 cat > "$root/bin/$bin_name" <<'CLI'
@@ -225,7 +225,7 @@ printf '%s\\t%s\\n' "$PWD" "$*" >> "\${CLI_LOG}"
 CLI
 chmod +x "$root/bin/$bin_name"
 
-source="git+\${git_url}?rev=\${rev}#\${rev}"
+source="registry+https://github.com/rust-lang/crates.io-index"
 cat > "$root/.crates2.json" <<EOF
 {"installs":{"\${package} \${version} (\${source})":{"bins":["\${bin_name}"]}}}
 EOF
@@ -249,12 +249,8 @@ function createCachedBinary(root: string, options: CachedBinaryOptions = {}) {
 	const version = options.version ?? pinned.version;
 	const bin = options.bin ?? pinned.bin;
 	const toolchain = options.toolchain ?? "rust-nightly";
-	const rev = options.rev ?? pinned.rev;
 	const installDir = join(root, ".bin", toolchain, "leptoskit_cli", version);
-	const source =
-		options.source === "registry"
-			? "registry+https://github.com/rust-lang/crates.io-index"
-			: `git+${pinned.git}?rev=${rev}#${rev}`;
+	const source = options.source === "git" ? gitSource() : registrySource;
 	const key = `leptoskit_cli ${version} (${source})`;
 
 	mkdirSync(join(installDir, "bin"), { recursive: true });
@@ -307,7 +303,7 @@ const defaultPackages: LockPackage[] = [
 ];
 
 describe("lint-leptoskit resolver", () => {
-	test("reuses a cached binary only when its install manifest proves the pinned Git revision", () => {
+	test("reuses a cached binary only when its install manifest proves the pinned release", () => {
 		const root = createFixtureRoot();
 		const tools = createFakeTools(root);
 
@@ -328,34 +324,12 @@ describe("lint-leptoskit resolver", () => {
 		);
 	});
 
-	test("accepts lockfile sources that pin the revision through a rev query", () => {
-		const root = createFixtureRoot();
-		const tools = createFakeTools(root);
-
-		// Production lockfiles carry `?rev=<pin>#<pin>` sources because every
-		// manifest pins the immutable revision instead of a moving branch.
-		writeLockfiles(
-			root,
-			defaultPackages.map((pkg) => ({
-				...pkg,
-				source: `git+${pinned.git}?rev=${pinned.rev}#${pinned.rev}`,
-			})),
-		);
-		createCachedBinary(root);
-
-		const { result, installCalls, cliEntries } = runLint(root, tools);
-
-		assert.equal(result.status, 0, result.stderr);
-		assert.equal(installCalls.length, 0);
-		assert.equal(cliEntries.length, 3);
-	});
-
-	test("reinstalls a cached registry binary with the same version", () => {
+	test("reinstalls a cached binary built from a git checkout", () => {
 		const root = createFixtureRoot();
 		const tools = createFakeTools(root);
 
 		writeLockfiles(root, defaultPackages);
-		const installDir = createCachedBinary(root, { source: "registry" });
+		const installDir = createCachedBinary(root, { source: "git" });
 
 		const { result, installCalls, cliEntries } = runLint(root, tools);
 
@@ -367,12 +341,8 @@ describe("lint-leptoskit resolver", () => {
 			"--force",
 			"--root",
 			installDir,
-			"--git",
-			pinned.git,
-			"--rev",
-			pinned.rev,
 			"--version",
-			pinned.version,
+			`=${pinned.version}`,
 			"--bin",
 			pinned.bin,
 			"leptoskit_cli",
@@ -381,21 +351,20 @@ describe("lint-leptoskit resolver", () => {
 		assert.equal(cliEntries.length, 4);
 	});
 
-	test("requires the Git install entry to own the binary being run", () => {
+	test("requires the registry install entry to own the binary being run", () => {
 		const root = createFixtureRoot();
 		const tools = createFakeTools(root);
 
 		writeLockfiles(root, defaultPackages);
 		const installDir = createCachedBinary(root);
-		const gitKey = `leptoskit_cli ${pinned.version} (git+${pinned.git}?rev=${pinned.rev}#${pinned.rev})`;
-		const registryKey = `leptoskit_cli ${pinned.version} (registry+https://github.com/rust-lang/crates.io-index)`;
+		const registryKey = `leptoskit_cli ${pinned.version} (${registrySource})`;
 
 		writeFileSync(
 			join(installDir, ".crates2.json"),
 			JSON.stringify({
 				installs: {
-					[registryKey]: { bins: [pinned.bin] },
-					[gitKey]: { bins: ["lk"] },
+					[registryKey]: { bins: ["lk"] },
+					[`leptoskit_cli ${pinned.version} (${gitSource()})`]: { bins: [pinned.bin] },
 				},
 			}),
 		);
@@ -406,40 +375,55 @@ describe("lint-leptoskit resolver", () => {
 		assert.equal(installCalls.length, 1);
 	});
 
-	test("reinstalls a cached binary installed from a different Git revision", () => {
+	test("reinstalls a cached binary installed at a different version", () => {
 		const root = createFixtureRoot();
 		const tools = createFakeTools(root);
 
 		writeLockfiles(root, defaultPackages);
-		createCachedBinary(root, { rev: "b".repeat(40) });
+		createCachedBinary(root, { version: "0.3.0" });
 
 		const { result, installCalls } = runLint(root, tools);
 
 		assert.equal(result.status, 0, result.stderr);
 		assert.equal(installCalls.length, 1);
-		assert.match(installCalls[0] ?? "", new RegExp(`--rev ${pinned.rev} `));
+		assert.match(installCalls[0] ?? "", new RegExp(`--version =${pinned.version} `));
 	});
 
-	test("rejects a lockfile that keeps leptoskit on the registry", () => {
+	test("rejects a lockfile that keeps leptoskit on a git source", () => {
 		const root = createFixtureRoot();
 		const tools = createFakeTools(root);
 
 		writeLockfiles(root, defaultPackages);
 		writeFileSync(
 			join(root, "app/Cargo.lock"),
-			lockfile([
-				{ name: "leptoskit", source: "registry+https://github.com/rust-lang/crates.io-index" },
-				{ name: "leptoskit_rpc" },
-			]),
+			lockfile([{ name: "leptoskit", source: gitSource() }, { name: "leptoskit_rpc" }]),
 		);
 		createCachedBinary(root);
 
 		const { result, installCalls, cliEntries } = runLint(root, tools);
 
 		assert.equal(result.status, 1);
-		assert.match(result.stderr, /app\/Cargo\.lock has leptoskit 0\.3\.0 from 'registry\+/);
+		assert.match(result.stderr, /app\/Cargo\.lock has leptoskit 0\.4\.0 from 'git\+/);
 		assert.equal(installCalls.length, 0);
 		assert.deepEqual(cliEntries, []);
+	});
+
+	test("rejects a lockfile with a missing leptoskit source", () => {
+		const root = createFixtureRoot();
+		const tools = createFakeTools(root);
+
+		writeLockfiles(root, defaultPackages);
+		writeFileSync(
+			join(root, "extension/Cargo.lock"),
+			lockfile([{ name: "leptoskit", source: null }]),
+		);
+		createCachedBinary(root);
+
+		const { result, installCalls } = runLint(root, tools);
+
+		assert.equal(result.status, 1);
+		assert.match(result.stderr, /extension\/Cargo\.lock has leptoskit 0\.4\.0 from '<no source>'/);
+		assert.equal(installCalls.length, 0);
 	});
 
 	test("rejects one drifted leptoskit package even when another matches", () => {
@@ -449,17 +433,14 @@ describe("lint-leptoskit resolver", () => {
 		writeLockfiles(root, defaultPackages);
 		writeFileSync(
 			join(root, "app/Cargo.lock"),
-			lockfile([
-				{ name: "leptoskit" },
-				{ name: "leptoskit_rpc", source: gitSource({ rev: "c".repeat(40) }) },
-			]),
+			lockfile([{ name: "leptoskit" }, { name: "leptoskit_rpc", version: "0.3.0" }]),
 		);
 		createCachedBinary(root);
 
 		const { result, installCalls, cliEntries } = runLint(root, tools);
 
 		assert.equal(result.status, 1);
-		assert.match(result.stderr, /app\/Cargo\.lock has leptoskit_rpc 0\.3\.0 from 'git\+/);
+		assert.match(result.stderr, /app\/Cargo\.lock has leptoskit_rpc 0\.3\.0 from 'registry\+/);
 		assert.equal(installCalls.length, 0);
 		assert.deepEqual(cliEntries, []);
 	});
@@ -469,7 +450,7 @@ describe("lint-leptoskit resolver", () => {
 		const tools = createFakeTools(root);
 
 		writeLockfiles(root, defaultPackages);
-		createCachedBinary(root, { source: "registry" });
+		createCachedBinary(root, { source: "git" });
 
 		const { result, installCalls, cliEntries } = runLint(root, tools, {
 			env: { FAKE_INSTALL_FAIL: "1" },
@@ -481,22 +462,16 @@ describe("lint-leptoskit resolver", () => {
 		assert.deepEqual(cliEntries, []);
 	});
 
-	test("reads git, rev, version, and bin from cargo metadata instead of duplicating them", () => {
+	test("reads version, locked, and bin from cargo metadata instead of duplicating them", () => {
 		const root = createFixtureRoot();
 		const metadata = {
 			version: "4.5.6",
-			git: "https://example.test/leptoskit",
-			rev: "1".repeat(40),
-			locked: true,
+			locked: false,
 			bins: ["leptoskit-custom"],
 		};
 		const tools = createFakeTools(root, { metadata });
 
-		writeLockfiles(
-			root,
-			defaultPackages.map((pkg) => ({ ...pkg, version: metadata.version })),
-			{ git: metadata.git, rev: metadata.rev },
-		);
+		writeLockfiles(root, defaultPackages, { version: metadata.version });
 
 		const { result, installCalls, cliEntries } = runLint(root, tools);
 
@@ -504,21 +479,36 @@ describe("lint-leptoskit resolver", () => {
 		assert.equal(installCalls.length, 1);
 		assert.deepEqual(installCalls[0]?.split(" "), [
 			"install",
-			"--locked",
 			"--force",
 			"--root",
 			join(root, ".bin", "rust-nightly", "leptoskit_cli", metadata.version),
-			"--git",
-			metadata.git,
-			"--rev",
-			metadata.rev,
 			"--version",
-			metadata.version,
+			`=${metadata.version}`,
 			"--bin",
 			"leptoskit-custom",
 			"leptoskit_cli",
 		]);
 		assert.equal(cliEntries.length, 4);
+	});
+
+	test("rejects metadata that pins a git revision", () => {
+		const root = createFixtureRoot();
+		const tools = createFakeTools(root, {
+			metadata: {
+				version: pinned.version,
+				locked: true,
+				bins: [pinned.bin],
+				git: "https://github.com/leptoskit/leptoskit",
+				rev: "a".repeat(40),
+			},
+		});
+		createCachedBinary(root);
+
+		const { result, cliEntries } = runLint(root, tools);
+
+		assert.equal(result.status, 1);
+		assert.match(result.stderr, /must pin a published release, not a git revision/);
+		assert.deepEqual(cliEntries, []);
 	});
 
 	test("falls back to .crates.toml when .crates2.json is absent", () => {
@@ -550,19 +540,19 @@ describe("lint-leptoskit resolver", () => {
 		assert.equal(installCalls.length, 0);
 	});
 
-	test("refuses to run an install whose manifest names the wrong Git revision", () => {
+	test("refuses to run an install whose manifest names the wrong release", () => {
 		const root = createFixtureRoot();
 		const tools = createFakeTools(root);
 
 		writeLockfiles(root, defaultPackages);
-		createCachedBinary(root, { source: "registry" });
+		createCachedBinary(root, { source: "git" });
 
 		const { result, cliEntries } = runLint(root, tools, {
-			env: { FAKE_INSTALL_REV: "d".repeat(40) },
+			env: { FAKE_INSTALL_KEY_VERSION: "9.9.9" },
 		});
 
 		assert.equal(result.status, 1);
-		assert.match(result.stderr, /does not prove git/);
+		assert.match(result.stderr, /does not prove crates\.io/);
 		assert.equal(
 			cliEntries.some((entry) => entry.includes("\tlint ")),
 			false,

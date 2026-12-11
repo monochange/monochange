@@ -2046,7 +2046,7 @@ async fn native_projects_fixture_server() {
 
 #[tokio::test]
 async fn shell_hydrates_without_the_externref_import_map() {
-	// Upstream leptoskit glue (fa3d29f8) inlines externref table handling, so
+	// Upstream leptoskit glue (0.4.0) inlines externref table handling, so
 	// neither browser entry imports `__wbindgen_externref_xform__` anymore and
 	// the helper shim is retired. The regression contract keeps guarding the
 	// replacement: both entries must hydrate through their own frontend
