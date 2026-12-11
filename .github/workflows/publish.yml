@@ -127,13 +127,13 @@ jobs:
           toolchain: stable
 
       - name: setup cross toolchain
-        uses: taiki-e/setup-cross-toolchain-action@12b7ad4acfa95a1476779d6c06699b96ec1691f8 # v1.42.0
+        uses: taiki-e/setup-cross-toolchain-action@926f9eb3af2b3f41b71e29cebb5615c3114be767 # v1.44.0
         with:
           target: ${{ matrix.target }}
         if: startsWith(matrix.os, 'ubuntu') && !contains(matrix.target, '-musl')
 
       - name: install cross
-        uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
+        uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
         with:
           tool: cross
         if: contains(matrix.target, '-musl')
@@ -329,7 +329,7 @@ jobs:
         shell: bash -e {0}
 
       - name: setup node for publish
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24.24.0
           # Keep the publish job free of restore-key caching: the runtime
@@ -361,7 +361,7 @@ jobs:
         shell: bash -e {0}
 
       - name: check publish readiness
-        uses: monochange/actions@e8e9cb1c5213b777a39993716985fab25b2bb78e # v0.12.1
+        uses: monochange/actions@faa18e1f7384008da6929b66f2a059614a094d4b # v0.12.5
         env:
           CARGO_REGISTRY_TOKEN: ${{ steps.crates-oidc.outputs.token }}
         with:
@@ -387,7 +387,7 @@ jobs:
           cache: false
 
       - name: publish packages
-        uses: monochange/actions@e8e9cb1c5213b777a39993716985fab25b2bb78e # v0.12.1
+        uses: monochange/actions@faa18e1f7384008da6929b66f2a059614a094d4b # v0.12.5
         env:
           CARGO_REGISTRY_TOKEN: ${{ steps.crates-oidc.outputs.token }}
         with:
