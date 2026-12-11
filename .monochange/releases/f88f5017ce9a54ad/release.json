@@ -1,0 +1,323 @@
+{
+	"schema_version": "0.12",
+	"kind": "monochange.releaseRecord",
+	"created_at": "2026-12-11T13:31:48Z",
+	"command": "release",
+	"version": null,
+	"versions": {
+		"monochange_app": "0.6.2",
+		"monochange_extension": "0.2.5"
+	},
+	"release_targets": [
+		{
+			"id": "monochange_app",
+			"kind": "package",
+			"version": "0.6.2",
+			"version_format": "namespaced",
+			"tag": true,
+			"release": true,
+			"tag_name": "monochange_app/v0.6.2",
+			"rendered_title": "monochange.dev 0.6.2",
+			"rendered_changelog_title": "0.6.2",
+			"members": [
+				"monochange_app"
+			]
+		},
+		{
+			"id": "monochange_extension",
+			"kind": "package",
+			"version": "0.2.5",
+			"version_format": "namespaced",
+			"tag": false,
+			"release": false,
+			"tag_name": "monochange_extension/v0.2.5",
+			"rendered_title": "monochange_extension v0.2.5 (2026-12-11)",
+			"rendered_changelog_title": "monochange_extension [0.2.5](https://github.com/monochange/monochange/releases/tag/monochange_extension/v0.2.5) (2026-12-11)",
+			"members": [
+				"monochange_extension"
+			]
+		}
+	],
+	"released_packages": [
+		"monochange_app",
+		"monochange_extension_app"
+	],
+	"changed_files": [
+		"Cargo.lock",
+		"app/Cargo.lock",
+		"app/Cargo.toml",
+		"app/crates/monochange_app/Cargo.toml",
+		"app/developer-changelog.md",
+		"app/leptoskit.toml",
+		"app/projects/leptoskit.toml",
+		"extension/Cargo.toml",
+		"extension/monochange_extension_app/Cargo.toml"
+	],
+	"package_publications": [],
+	"updated_changelogs": [
+		"app/developer-changelog.md"
+	],
+	"deleted_changesets": [
+		".changeset/leptoskit-0-4-0.md",
+		".changeset/monosecret-locks-0-5-4.md"
+	],
+	"changesets": [
+		{
+			"path": ".changeset/leptoskit-0-4-0.md",
+			"summary": "Adopt the published leptoskit 0.4.0 and MonoSecret 0.5.4 releases",
+			"details": "The web app, native workspace, browser extension, and the managed `leptoskit` CLI now build against the published `0.4.0` release (upstream tag `v0.4.0`, commit `53bc831f18612affb2723f5b810f136eda4e94e8`) from crates.io instead of the immutably pinned Git revision `fa3d29f8e8c837b19f92f1e9a95f699803543767`. Every direct dependency in the three workspaces and the root CLI pin name the same version, and all three lockfiles resolve it from the registry.\n\nBefore:\n\n```toml\n# Cargo.toml [workspace.metadata.bin]\nleptoskit_cli = { version = \"0.3.0\", git = \"https://github.com/leptoskit/leptoskit\", rev = \"fa3d29f8e8c837b19f92f1e9a95f699803543767\", locked = true, bins = [\"leptoskit\"] }\n```\n\nAfter:\n\n```toml\n# Cargo.toml [workspace.metadata.bin]\nleptoskit_cli = { version = \"0.4.0\", locked = true, bins = [\"leptoskit\"] }\n```\n\n`scripts/leptoskit-cli.sh` now proves registry provenance instead of a Git revision: every `leptoskit*` package in `app/Cargo.lock`, `app/native/Cargo.lock`, and `extension/Cargo.lock` must resolve from crates.io at the pinned version, and a cached `.bin` install is reused only when cargo's install manifest names `leptoskit_cli <version> (registry+https://github.com/rust-lang/crates.io-index)` and owns the `leptoskit` binary. The Docker image installs and verifies the same pinned release. `wasm-bindgen` stays at `=0.2.129`, the version embedded in the new CLI's `wasm-bindgen-cli-support`.\n\nThe app's own MonoSecret dependency moves from `0.3.5` to the published `0.5.4` release, so one MonoSecret version serves both the app and leptoskit's dependency instead of resolving two copies. `declare_secrets!`, `Config::try_from`, and `Resolved<T>` keep their existing shapes; the secret-loading tests exercise the manifest and provider routing against the new release.",
+			"targets": [
+				{
+					"id": "monochange_app",
+					"kind": "package",
+					"bump": "patch",
+					"origin": "direct-change",
+					"evidence_refs": [],
+					"change_type": "fix"
+				},
+				{
+					"id": "monochange_extension",
+					"kind": "package",
+					"bump": "patch",
+					"origin": "direct-change",
+					"evidence_refs": [],
+					"change_type": "fix"
+				}
+			],
+			"context": {
+				"provider": "github",
+				"host": "github.com",
+				"capabilities": {
+					"commit_web_urls": true,
+					"actor_profiles": true,
+					"review_request_lookup": true,
+					"related_issues": true,
+					"issue_comments": true
+				},
+				"introduced": {
+					"actor": {
+						"provider": "github",
+						"host": "github.com",
+						"id": null,
+						"login": "ifiokjr",
+						"display_name": "ifiokjr",
+						"url": "https://github.com/ifiokjr",
+						"source": "review_request_author"
+					},
+					"commit": {
+						"provider": "github",
+						"host": "github.com",
+						"sha": "81c8a02172765fd9790cc9ad01a7f233d956f615",
+						"short_sha": "81c8a02",
+						"url": "https://github.com/monochange/monochange/commit/81c8a02172765fd9790cc9ad01a7f233d956f615",
+						"authored_at": "2026-12-11T10:58:51Z",
+						"committed_at": "2026-12-11T10:58:51Z",
+						"author_name": "Ifiok Jr.",
+						"author_email": "1160934+ifiokjr@users.noreply.github.com"
+					},
+					"review_request": {
+						"provider": "github",
+						"host": "github.com",
+						"kind": "pull_request",
+						"id": "#960",
+						"title": "fix(deps): adopt leptoskit 0.4.0, MonoSecret 0.5.4, and actions v0.12.6",
+						"url": "https://github.com/monochange/monochange/pull/960",
+						"author": {
+							"provider": "github",
+							"host": "github.com",
+							"id": null,
+							"login": "ifiokjr",
+							"display_name": "ifiokjr",
+							"url": "https://github.com/ifiokjr",
+							"source": "review_request_author"
+						}
+					}
+				},
+				"last_updated": {
+					"actor": {
+						"provider": "github",
+						"host": "github.com",
+						"id": null,
+						"login": "ifiokjr",
+						"display_name": "ifiokjr",
+						"url": "https://github.com/ifiokjr",
+						"source": "review_request_author"
+					},
+					"commit": {
+						"provider": "github",
+						"host": "github.com",
+						"sha": "81c8a02172765fd9790cc9ad01a7f233d956f615",
+						"short_sha": "81c8a02",
+						"url": "https://github.com/monochange/monochange/commit/81c8a02172765fd9790cc9ad01a7f233d956f615",
+						"authored_at": "2026-12-11T10:58:51Z",
+						"committed_at": "2026-12-11T10:58:51Z",
+						"author_name": "Ifiok Jr.",
+						"author_email": "1160934+ifiokjr@users.noreply.github.com"
+					},
+					"review_request": {
+						"provider": "github",
+						"host": "github.com",
+						"kind": "pull_request",
+						"id": "#960",
+						"title": "fix(deps): adopt leptoskit 0.4.0, MonoSecret 0.5.4, and actions v0.12.6",
+						"url": "https://github.com/monochange/monochange/pull/960",
+						"author": {
+							"provider": "github",
+							"host": "github.com",
+							"id": null,
+							"login": "ifiokjr",
+							"display_name": "ifiokjr",
+							"url": "https://github.com/ifiokjr",
+							"source": "review_request_author"
+						}
+					}
+				},
+				"related_issues": []
+			}
+		},
+		{
+			"path": ".changeset/monosecret-locks-0-5-4.md",
+			"summary": "Refresh the native and extension locks to MonoSecret 0.5.4",
+			"details": "`app/native/Cargo.lock` and `extension/Cargo.lock` still resolved MonoSecret 0.5.0 after the leptoskit 0.4.0 upgrade, while `app/Cargo.lock` already resolved 0.5.4 from the app's direct dependency. Both nested workspaces reach MonoSecret only through leptoskit 0.4.0, which requires `0.5.0` with the `client` feature and default features off. The caret requirement allows 0.5.4, and 0.5.4 provides the same `client` feature (`dep:secrecy`), so the lock refresh changes only the version and checksum. No new packages are pulled in.\n\nVerified with `cargo metadata --locked` in app, native, and extension, and `cargo check --locked` for the native host, the native `web` feature on wasm32, and the extension `extension` feature on wasm32.",
+			"targets": [
+				{
+					"id": "monochange_app",
+					"kind": "package",
+					"bump": "patch",
+					"origin": "direct-change",
+					"evidence_refs": [],
+					"change_type": "fix"
+				},
+				{
+					"id": "monochange_extension",
+					"kind": "package",
+					"bump": "patch",
+					"origin": "direct-change",
+					"evidence_refs": [],
+					"change_type": "fix"
+				}
+			],
+			"context": {
+				"provider": "github",
+				"host": "github.com",
+				"capabilities": {
+					"commit_web_urls": true,
+					"actor_profiles": true,
+					"review_request_lookup": true,
+					"related_issues": true,
+					"issue_comments": true
+				},
+				"introduced": {
+					"actor": {
+						"provider": "github",
+						"host": "github.com",
+						"id": null,
+						"login": "ifiokjr",
+						"display_name": "ifiokjr",
+						"url": "https://github.com/ifiokjr",
+						"source": "review_request_author"
+					},
+					"commit": {
+						"provider": "github",
+						"host": "github.com",
+						"sha": "8986f57388c53f1ecc94a3e58e6a03431fe39d86",
+						"short_sha": "8986f57",
+						"url": "https://github.com/monochange/monochange/commit/8986f57388c53f1ecc94a3e58e6a03431fe39d86",
+						"authored_at": "2026-12-11T13:17:49Z",
+						"committed_at": "2026-12-11T13:17:49Z",
+						"author_name": "Ifiok Jr.",
+						"author_email": "1160934+ifiokjr@users.noreply.github.com"
+					},
+					"review_request": {
+						"provider": "github",
+						"host": "github.com",
+						"kind": "pull_request",
+						"id": "#962",
+						"title": "fix(deps): refresh the native and extension locks to MonoSecret 0.5.4",
+						"url": "https://github.com/monochange/monochange/pull/962",
+						"author": {
+							"provider": "github",
+							"host": "github.com",
+							"id": null,
+							"login": "ifiokjr",
+							"display_name": "ifiokjr",
+							"url": "https://github.com/ifiokjr",
+							"source": "review_request_author"
+						}
+					}
+				},
+				"last_updated": {
+					"actor": {
+						"provider": "github",
+						"host": "github.com",
+						"id": null,
+						"login": "ifiokjr",
+						"display_name": "ifiokjr",
+						"url": "https://github.com/ifiokjr",
+						"source": "review_request_author"
+					},
+					"commit": {
+						"provider": "github",
+						"host": "github.com",
+						"sha": "8986f57388c53f1ecc94a3e58e6a03431fe39d86",
+						"short_sha": "8986f57",
+						"url": "https://github.com/monochange/monochange/commit/8986f57388c53f1ecc94a3e58e6a03431fe39d86",
+						"authored_at": "2026-12-11T13:17:49Z",
+						"committed_at": "2026-12-11T13:17:49Z",
+						"author_name": "Ifiok Jr.",
+						"author_email": "1160934+ifiokjr@users.noreply.github.com"
+					},
+					"review_request": {
+						"provider": "github",
+						"host": "github.com",
+						"kind": "pull_request",
+						"id": "#962",
+						"title": "fix(deps): refresh the native and extension locks to MonoSecret 0.5.4",
+						"url": "https://github.com/monochange/monochange/pull/962",
+						"author": {
+							"provider": "github",
+							"host": "github.com",
+							"id": null,
+							"login": "ifiokjr",
+							"display_name": "ifiokjr",
+							"url": "https://github.com/ifiokjr",
+							"source": "review_request_author"
+						}
+					}
+				},
+				"related_issues": []
+			}
+		}
+	],
+	"changelogs": [
+		{
+			"owner_id": "monochange_app",
+			"owner_kind": "package",
+			"output": "website_developer",
+			"stream": "default",
+			"path": "app/developer-changelog.md",
+			"format": "keep_a_changelog",
+			"notes": {
+				"title": "0.6.2",
+				"summary": [],
+				"sections": [
+					{
+						"title": "🐛 Fixed",
+						"collapsed": false,
+						"entries": [
+							"#### Adopt the published leptoskit 0.4.0 and MonoSecret 0.5.4 releases\n\n_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #960](https://github.com/monochange/monochange/pull/960)\n\nThe web app, native workspace, browser extension, and the managed `leptoskit` CLI now build against the published `0.4.0` release (upstream tag `v0.4.0`, commit `53bc831f18612affb2723f5b810f136eda4e94e8`) from crates.io instead of the immutably pinned Git revision `fa3d29f8e8c837b19f92f1e9a95f699803543767`. Every direct dependency in the three workspaces and the root CLI pin name the same version, and all three lockfiles resolve it from the registry.\n\nBefore:\n\n```toml\n# Cargo.toml [workspace.metadata.bin]\nleptoskit_cli = { version = \"0.3.0\", git = \"https://github.com/leptoskit/leptoskit\", rev = \"fa3d29f8e8c837b19f92f1e9a95f699803543767\", locked = true, bins = [\"leptoskit\"] }\n```\n\nAfter:\n\n```toml\n# Cargo.toml [workspace.metadata.bin]\nleptoskit_cli = { version = \"0.4.0\", locked = true, bins = [\"leptoskit\"] }\n```\n\n`scripts/leptoskit-cli.sh` now proves registry provenance instead of a Git revision: every `leptoskit*` package in `app/Cargo.lock`, `app/native/Cargo.lock`, and `extension/Cargo.lock` must resolve from crates.io at the pinned version, and a cached `.bin` install is reused only when cargo's install manifest names `leptoskit_cli <version> (registry+https://github.com/rust-lang/crates.io-index)` and owns the `leptoskit` binary. The Docker image installs and verifies the same pinned release. `wasm-bindgen` stays at `=0.2.129`, the version embedded in the new CLI's `wasm-bindgen-cli-support`.\n\nThe app's own MonoSecret dependency moves from `0.3.5` to the published `0.5.4` release, so one MonoSecret version serves both the app and leptoskit's dependency instead of resolving two copies. `declare_secrets!`, `Config::try_from`, and `Resolved<T>` keep their existing shapes; the secret-loading tests exercise the manifest and provider routing against the new release.",
+							"#### Refresh the native and extension locks to MonoSecret 0.5.4\n\n_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #962](https://github.com/monochange/monochange/pull/962)\n\n`app/native/Cargo.lock` and `extension/Cargo.lock` still resolved MonoSecret 0.5.0 after the leptoskit 0.4.0 upgrade, while `app/Cargo.lock` already resolved 0.5.4 from the app's direct dependency. Both nested workspaces reach MonoSecret only through leptoskit 0.4.0, which requires `0.5.0` with the `client` feature and default features off. The caret requirement allows 0.5.4, and 0.5.4 provides the same `client` feature (`dep:secrecy`), so the lock refresh changes only the version and checksum. No new packages are pulled in.\n\nVerified with `cargo metadata --locked` in app, native, and extension, and `cargo check --locked` for the native host, the native `web` feature on wasm32, and the extension `extension` feature on wasm32."
+						]
+					}
+				]
+			},
+			"rendered": "## 0.6.2\n\n### 🐛 Fixed\n\n#### Adopt the published leptoskit 0.4.0 and MonoSecret 0.5.4 releases\n\n_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #960](https://github.com/monochange/monochange/pull/960)\n\nThe web app, native workspace, browser extension, and the managed `leptoskit` CLI now build against the published `0.4.0` release (upstream tag `v0.4.0`, commit `53bc831f18612affb2723f5b810f136eda4e94e8`) from crates.io instead of the immutably pinned Git revision `fa3d29f8e8c837b19f92f1e9a95f699803543767`. Every direct dependency in the three workspaces and the root CLI pin name the same version, and all three lockfiles resolve it from the registry.\n\nBefore:\n\n```toml\n# Cargo.toml [workspace.metadata.bin]\nleptoskit_cli = { version = \"0.3.0\", git = \"https://github.com/leptoskit/leptoskit\", rev = \"fa3d29f8e8c837b19f92f1e9a95f699803543767\", locked = true, bins = [\"leptoskit\"] }\n```\n\nAfter:\n\n```toml\n# Cargo.toml [workspace.metadata.bin]\nleptoskit_cli = { version = \"0.4.0\", locked = true, bins = [\"leptoskit\"] }\n```\n\n`scripts/leptoskit-cli.sh` now proves registry provenance instead of a Git revision: every `leptoskit*` package in `app/Cargo.lock`, `app/native/Cargo.lock`, and `extension/Cargo.lock` must resolve from crates.io at the pinned version, and a cached `.bin` install is reused only when cargo's install manifest names `leptoskit_cli <version> (registry+https://github.com/rust-lang/crates.io-index)` and owns the `leptoskit` binary. The Docker image installs and verifies the same pinned release. `wasm-bindgen` stays at `=0.2.129`, the version embedded in the new CLI's `wasm-bindgen-cli-support`.\n\nThe app's own MonoSecret dependency moves from `0.3.5` to the published `0.5.4` release, so one MonoSecret version serves both the app and leptoskit's dependency instead of resolving two copies. `declare_secrets!`, `Config::try_from`, and `Resolved<T>` keep their existing shapes; the secret-loading tests exercise the manifest and provider routing against the new release.\n\n#### Refresh the native and extension locks to MonoSecret 0.5.4\n\n_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #962](https://github.com/monochange/monochange/pull/962)\n\n`app/native/Cargo.lock` and `extension/Cargo.lock` still resolved MonoSecret 0.5.0 after the leptoskit 0.4.0 upgrade, while `app/Cargo.lock` already resolved 0.5.4 from the app's direct dependency. Both nested workspaces reach MonoSecret only through leptoskit 0.4.0, which requires `0.5.0` with the `client` feature and default features off. The caret requirement allows 0.5.4, and 0.5.4 provides the same `client` feature (`dep:secrecy`), so the lock refresh changes only the version and checksum. No new packages are pulled in.\n\nVerified with `cargo metadata --locked` in app, native, and extension, and `cargo check --locked` for the native host, the native `web` feature on wasm32, and the extension `extension` feature on wasm32."
+		}
+	],
+	"provider": {
+		"kind": "github",
+		"owner": "monochange",
+		"repo": "monochange",
+		"host": null
+	}
+}
