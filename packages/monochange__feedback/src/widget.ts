@@ -232,18 +232,17 @@ class WidgetController implements FeedbackWidget {
 	}
 
 	private renderMatches(values: Suggestion[]) {
-		this.ui.matches.replaceChildren(
-			...values.map((suggestion) => this.matchCard(suggestion, values)),
-		);
+		this.ui.matches.replaceChildren(...values.map((suggestion) => this.matchCard(suggestion)));
 	}
 
-	private matchCard(suggestion: Suggestion, values: Suggestion[]) {
+	private matchCard(suggestion: Suggestion) {
 		const card = document.createElement("article");
 		card.className = "match";
 		const title = document.createElement("p");
 		title.textContent = suggestion.title;
 		const metadata = document.createElement("small");
-		metadata.textContent = `${suggestion.status.replaceAll("_", " ")} · ${suggestion.votes}`;
+		const statusLabel = suggestion.status.replaceAll("_", " ");
+		metadata.textContent = `${statusLabel} · ${suggestion.votes}`;
 		const vote = document.createElement("button");
 		vote.type = "button";
 
@@ -256,7 +255,9 @@ class WidgetController implements FeedbackWidget {
 					const result = await this.client.vote(suggestion.id, !suggestion.voted);
 					suggestion.voted = result.voted;
 					suggestion.votes = result.votes;
-					this.renderMatches(values);
+					metadata.textContent = `${statusLabel} · ${suggestion.votes}`;
+					vote.textContent = suggestion.voted ? this.ui.labels.voted : this.ui.labels.vote;
+					vote.setAttribute("aria-pressed", String(suggestion.voted));
 				}),
 		);
 		card.append(title, metadata, document.createElement("br"), vote);
@@ -381,7 +382,7 @@ class WidgetController implements FeedbackWidget {
 		this.ui.input.focus();
 
 		if (id) void this.run(() => this.refreshItem(id));
-		this.polling();
+		if (id || this.item) this.polling();
 	}
 	close() {
 		this.opened = false;

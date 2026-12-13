@@ -2,7 +2,17 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 
 const root = process.cwd();
-const ignoredDirectories = new Set([".git", "target", "worktrees"]);
+const ignoredDirectories = new Set([
+	".devenv",
+	".git",
+	".monochange",
+	"book",
+	"coverage",
+	"dist",
+	"node_modules",
+	"target",
+	"worktrees",
+]);
 const violations: string[] = [];
 
 function rustFiles(directory: string): string[] {

@@ -18,7 +18,7 @@
 // 5% guard instead of per-file checks. The current baseline names both
 // frontend entries, their routes and shared stylesheet, plus deployed WOFF2
 // fonts; each named asset has its own guard and the combined total uses 1%.
-import { readFileSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
+import { readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import process from "node:process";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -85,10 +85,10 @@ function measure(siteRoot) {
 		totalGzipBytes += gzipBytes;
 	}
 	for (const name of fontNames.toSorted()) {
-		const raw = readFileSync(join(siteRoot, "fonts", name));
-		files[`fonts/${name}`] = { bytes: raw.byteLength, gzipBytes: raw.byteLength };
-		totalBytes += raw.byteLength;
-		totalGzipBytes += raw.byteLength;
+		const size = statSync(join(siteRoot, "fonts", name)).size;
+		files[`fonts/${name}`] = { bytes: size, gzipBytes: size };
+		totalBytes += size;
+		totalGzipBytes += size;
 	}
 
 	return { files, totalBytes, totalGzipBytes };
@@ -115,7 +115,6 @@ type SiteMeasurement = ReturnType<typeof measure>;
 function render(
 	baseline: SiteMeasurement,
 	current: SiteMeasurement,
-	tolerance: number,
 	differences: string[],
 ) {
 	const lines = [
@@ -302,7 +301,7 @@ function main() {
 	const toleranceValue = DEFAULT_TOLERANCE;
 	const differences = compare(baseline, current, toleranceValue);
 
-	const report = render(baseline, current, toleranceValue, differences);
+	const report = render(baseline, current, differences);
 	console.log(report);
 
 	if (options.output) {

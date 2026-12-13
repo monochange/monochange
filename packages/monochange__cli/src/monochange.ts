@@ -115,30 +115,44 @@ function main() {
 		process.exit(1);
 	}
 
-	const failures = [];
+	const resolvedCandidates = [];
 
 	for (const pkgName of candidates) {
 		const binaryPath = resolveBinary(pkgName);
 
-		if (!binaryPath) {
-			continue;
+		if (binaryPath) {
+			resolvedCandidates.push({ binaryPath, pkgName });
 		}
+	}
 
+	const failures = [];
+
+	for (let index = 0; index < resolvedCandidates.length; index += 1) {
+		const { binaryPath, pkgName } = resolvedCandidates[index];
+		const isLast = index === resolvedCandidates.length - 1;
 		const prepared = prepareBinary(binaryPath);
 		const result = spawnSync(prepared.binaryPath, process.argv.slice(2), {
-			encoding: "utf8",
-			stdio: ["inherit", "pipe", "pipe"],
+			encoding: isLast ? undefined : "utf8",
+			stdio: isLast ? "inherit" : ["inherit", "pipe", "pipe"],
 			windowsHide: false,
 		});
 		prepared.cleanup();
 
-		if (shouldTryNextPackage(result)) {
+		if (!isLast && shouldTryNextPackage(result)) {
 			const detail = result.error?.message ?? result.stderr?.trim() ?? "failed to launch";
 			failures.push(`${pkgName}: ${detail}`);
 			continue;
 		}
 
-		forwardOutput(result);
+		if (isLast && result.error) {
+			failures.push(`${pkgName}: ${result.error.message}`);
+			continue;
+		}
+
+		if (!isLast) {
+			forwardOutput(result);
+		}
+
 		process.exit(result.status ?? 0);
 	}
 

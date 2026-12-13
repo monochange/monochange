@@ -338,12 +338,16 @@ class FeedbackClient {
     ),
   );
 
-  /// Clear both identity and pending replies when the host account changes.
-  void reset() {
+  void _clearState() {
     _generation++;
     _token = null;
     _refreshing = null;
     _submissionKeys.clear();
+  }
+
+  /// Clear both identity and pending replies when the host account changes.
+  void reset() {
+    _clearState();
 
     if (_ownsHttp) {
       _http.close();
@@ -352,7 +356,7 @@ class FeedbackClient {
   }
 
   void close() {
-    reset();
+    _clearState();
     _disposed = true;
 
     if (_ownsHttp) _http.close();

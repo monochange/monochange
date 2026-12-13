@@ -523,6 +523,8 @@ function entryMatchesContent(previous: BaselineEntry, content: Buffer): boolean 
 	return previous.content.length === content.length && previous.content.equals(content);
 }
 
+const utf8Decoder = new TextDecoder("utf-8", { fatal: true });
+
 export async function collectChanges(
 	root: string,
 	baseline: Map<string, BaselineEntry>,
@@ -531,7 +533,10 @@ export async function collectChanges(
 	const paths = new Set(baseline.keys());
 	let visited = 0;
 	async function walk(directory: string, prefix = "") {
-		for (const entry of await readdir(directory, { withFileTypes: true })) {
+		const entries = await readdir(directory, { withFileTypes: true });
+		const subdirs: [string, string][] = [];
+
+		for (const entry of entries) {
 			if (++visited > 30_000) throw new Error("Working tree exceeds its size limit");
 			const path = prefix + entry.name;
 
@@ -542,8 +547,12 @@ export async function collectChanges(
 				continue;
 			}
 
-			if (entry.isDirectory()) await walk(join(directory, entry.name), `${path}/`);
+			if (entry.isDirectory()) subdirs.push([join(directory, entry.name), `${path}/`]);
 			else if (entry.isFile() && allowedPath(path, scopes)) paths.add(path);
+		}
+
+		if (subdirs.length > 0) {
+			await runConcurrent(subdirs, IO_CONCURRENCY, ([dir, nextPrefix]) => walk(dir, nextPrefix));
 		}
 	}
 	await walk(root);
@@ -575,18 +584,22 @@ export async function collectChanges(
 
 		if (!allowedPath(path, scopes))
 			throw new Error(`A check changed a tracked file outside the approved plan: ${path}`);
-		if (
-			content &&
-			(content.includes(0) || !Buffer.from(content.toString("utf8"), "utf8").equals(content))
-		)
-			throw new Error("Only UTF-8 text changes are supported");
+		let decoded: string | null = null;
+		if (content) {
+			if (content.includes(0)) throw new Error("Only UTF-8 text changes are supported");
+			try {
+				decoded = utf8Decoder.decode(content);
+			} catch {
+				throw new Error("Only UTF-8 text changes are supported");
+			}
+		}
 		bytes += content?.length ?? 0;
 
 		if (bytes > 700_000 || changes.length >= 100)
 			throw new Error("Implementation exceeds the submission size limit");
 		changes.push({
 			path,
-			content: content?.toString("utf8") ?? null,
+			content: decoded,
 			executable: !!content && (previous?.executable ?? false),
 		});
 	}
@@ -607,9 +620,10 @@ interface ModelAction {
 export async function readAgentFiles(root: string, paths: unknown) {
 	if (!Array.isArray(paths) || paths.length > 10 || paths.some((path) => typeof path !== "string"))
 		throw new Error("Invalid read request");
+	const verifiedDirs = new Set<string>();
 	return Promise.all(
 		paths.map(async (path: string) => {
-			const content = await readFile(await checkedFile(root, path));
+			const content = await readFile(await checkedFile(root, path, verifiedDirs));
 			if (content.length > 32_000 || content.includes(0))
 				throw new Error("Requested file is binary or too large");
 			return { path, content: content.toString("utf8") };
@@ -619,6 +633,7 @@ export async function readAgentFiles(root: string, paths: unknown) {
 
 export async function writeAgentFiles(root: string, scopes: string[], files: unknown) {
 	if (!Array.isArray(files) || files.length > 20) throw new Error("Invalid write request");
+	const verifiedDirs = new Set<string>();
 
 	for (const file of files) {
 		if (
@@ -628,7 +643,7 @@ export async function writeAgentFiles(root: string, scopes: string[], files: unk
 			(file.content !== null && (typeof file.content !== "string" || file.content.length > 100_000))
 		)
 			throw new Error("Write is outside the approved plan");
-		const destination = await checkedFile(root, file.path);
+		const destination = await checkedFile(root, file.path, verifiedDirs);
 
 		if (file.content === null) await rm(destination);
 		else {

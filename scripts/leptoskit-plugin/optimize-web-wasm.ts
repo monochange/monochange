@@ -39,17 +39,13 @@ const PASSES = [
 	["--flatten", "--rereloop", "-O3", ...STRIP_METADATA],
 ];
 
-function compressedSizes(bytes: Buffer): [gzip: number, gzip9: number, brotli: number] {
-	return [
-		gzipSync(bytes).length,
-		gzipSync(bytes, { level: 9 }).length,
-		brotliCompressSync(bytes, {
-			params: {
-				[constants.BROTLI_PARAM_QUALITY]: 11,
-				[constants.BROTLI_PARAM_LGWIN]: 24,
-			},
-		}).length,
-	];
+function brotliSize(bytes: Buffer): number {
+	return brotliCompressSync(bytes, {
+		params: {
+			[constants.BROTLI_PARAM_QUALITY]: 11,
+			[constants.BROTLI_PARAM_LGWIN]: 24,
+		},
+	}).length;
 }
 
 function moduleInterface(bytes: Buffer): string {
@@ -76,9 +72,11 @@ export function optimizeWebWasm(pkgDir: string): { files: number; gzipSaved: num
 			const input = join(pkgDir, name);
 			const original = readFileSync(input);
 			const contract = moduleInterface(original);
-			const originalSizes = compressedSizes(original);
+			const originalGzip = gzipSync(original).length;
+			let originalGzip9: number | undefined;
+			let originalBrotli: number | undefined;
 			let best = original;
-			let bestSizes = originalSizes;
+			let bestGzip = originalGzip;
 
 			for (const passes of PASSES) {
 				const output = join(scratch, name);
@@ -99,20 +97,33 @@ export function optimizeWebWasm(pkgDir: string): { files: number; gzipSaved: num
 					throw new Error(`wasm-opt changed imports or exports for ${name}`);
 				}
 
-				// Raw size alone is a poor proxy for transfer size. Keep a candidate
-				// only when it improves the gate's gzip and neither deployed format grows.
-				const sizes = compressedSizes(candidate);
-
-				if (sizes[0] < bestSizes[0] && sizes.every((size, index) => size <= originalSizes[index])) {
-					best = candidate;
-					bestSizes = sizes;
+				// Raw size alone is a poor proxy for transfer size. Check fast default
+				// gzip first so rejected passes never pay for gzip-9 or Brotli-11.
+				const candidateGzip = gzipSync(candidate).length;
+				if (candidateGzip >= bestGzip) {
+					continue;
 				}
+
+				originalGzip9 ??= gzipSync(original, { level: 9 }).length;
+				const candidateGzip9 = gzipSync(candidate, { level: 9 }).length;
+				if (candidateGzip9 > originalGzip9) {
+					continue;
+				}
+
+				originalBrotli ??= brotliSize(original);
+				const candidateBrotli = brotliSize(candidate);
+				if (candidateBrotli > originalBrotli) {
+					continue;
+				}
+
+				best = candidate;
+				bestGzip = candidateGzip;
 			}
 
 			if (best !== original) {
 				writeFileSync(input, best);
 				files += 1;
-				gzipSaved += originalSizes[0] - bestSizes[0];
+				gzipSaved += originalGzip - bestGzip;
 			}
 		}
 	} finally {

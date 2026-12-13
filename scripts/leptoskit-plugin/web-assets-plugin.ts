@@ -113,7 +113,7 @@ function readStdin(): string {
 			}
 
 			if (read === 0) break;
-			chunks.push(buffer.subarray(0, read).subarray());
+			chunks.push(Buffer.from(buffer.subarray(0, read)));
 		}
 	} catch (error) {
 		fail(
