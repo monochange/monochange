@@ -75,14 +75,14 @@ dir = "crates/monochange_app/src/routes"
 output = "crates/monochange_app/src/routes.rs"
 
 [lint]
-# Prefer view! markup over builder trees for human-authored UI.
-markup = "view"
+# The website is a Leptos view! tree; accept either markup style.
+markup = "any"
 # Workspace `lint:clippy` already denies warnings; lint:leptoskit passes
 # `--no-clippy` so this flag only matters for a bare `leptoskit lint` run.
 clippy = true
 
 [lint.rules]
-# Always #[component], always view! XML, PascalCase components.
+# Always #[component], PascalCase components; either markup style is allowed.
 component_attribute = "deny"
 markup_style = "deny"
 

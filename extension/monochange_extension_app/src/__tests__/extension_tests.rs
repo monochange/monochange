@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 fn signed_in_projects_render_with_the_runtime_style_parser() {
-	let owner = leptos::prelude::Owner::new();
+	let owner = leptoskit::reactive::Owner::new();
 	owner.with(|| {
 		let controller = RwSignal::new(PopupState::Loading);
 		let ready = PopupReady {
@@ -27,7 +27,7 @@ fn signed_in_projects_render_with_the_runtime_style_parser() {
 			}],
 			releases: vec![],
 		};
-		let screen = view! { <ReadyBlock ready=ready.clone() controller=controller /> };
+		let screen = ReadyBlock(ready.clone(), controller);
 		fn contains(element: &Element, text: &str) -> bool {
 			element.props.text.as_deref() == Some(text)
 				|| element.children.iter().any(|child| contains(child, text))
@@ -35,7 +35,7 @@ fn signed_in_projects_render_with_the_runtime_style_parser() {
 		assert!(contains(&screen, "Pocketbook"));
 		assert!(contains(&screen, "Open projects"));
 		assert!(contains(&screen, "Sign out"));
-		let options = view! { <SurfaceRoot for_sign_in=true state=PopupState::Ready(ready) controller=controller /> };
+		let options = SurfaceRoot(true, PopupState::Ready(ready), controller);
 		assert!(contains(&options, "Connected as @alice"));
 		assert!(contains(&options, "Sign out"));
 	});

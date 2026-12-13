@@ -8,7 +8,7 @@ pub use monochange_shared::WebsiteSection;
 /// Load the release artifacts shipped with this application image.
 #[cfg_attr(
 	not(target_arch = "wasm32"),
-	leptoskit_rpc::api(crate = "leptoskit_rpc", tag = "releases")
+	monochange_rpc_macros::api(crate = "leptoskit_rpc", tag = "releases")
 )]
 #[server(endpoint = "get_website_releases")]
 pub async fn get_website_releases() -> Result<Vec<WebsiteRelease>, server_fn::ServerFnError> {

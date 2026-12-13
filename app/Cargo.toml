@@ -19,15 +19,14 @@ leptos_router = { version = "0.9.0-rc1", default-features = false }
 # Server functions (aligned with leptos 0.9)
 server_fn = { version = "0.9.0-rc1", default-features = false }
 
-# leptoskit SSR + RPC from the published release. Cargo.lock resolves the same
-# registry version, so lockfile regeneration cannot advance the source. To
-# upgrade, change this version and the root [workspace.metadata.bin]
-# leptoskit_cli version together, then regenerate every leptoskit lockfile in
-# one deliberate change.
-leptoskit = { version = "0.4.0", default-features = false }
-leptoskit_router = { version = "0.4.0", default-features = false }
-leptoskit_rpc = { version = "0.4.0", default-features = false }
-leptoskit_plugin_web_auth = { version = "0.4.0", default-features = false }
+# leptoskit RPC and file routes from the published release. Cargo.lock
+# resolves the same registry version, so lockfile regeneration cannot advance
+# the source. To upgrade, change these versions and the root
+# [workspace.metadata.bin] leptoskit_cli version together, then regenerate
+# every leptoskit lockfile in one deliberate change.
+leptoskit_router = { version = "0.5.0", default-features = false }
+leptoskit_rpc = { version = "0.5.0", default-features = false }
+leptoskit_plugin_web_auth = { version = "0.5.0", default-features = false }
 schemars = { version = "1.2", features = ["semver1"] }
 
 # Testing
@@ -97,6 +96,7 @@ monochange_app_api = { path = "crates/monochange_app_api" }
 monochange_app_automation = { path = "crates/monochange_app_automation" }
 monochange_app_db = { path = "crates/monochange_app_db" }
 monochange_app_feedback = { path = "crates/monochange_app_feedback" }
+monochange_rpc_macros = { path = "crates/monochange_rpc_macros" }
 monochange_backend = { path = "crates/monochange_backend" }
 monochange_shared = { path = "crates/monochange_shared" }
 

@@ -1,7 +1,7 @@
 //! AI server functions.
 
 use leptos::server;
-use leptoskit_rpc::api;
+use monochange_rpc_macros::api;
 
 // Leptos server functions must be async.
 #[allow(clippy::unused_async)]

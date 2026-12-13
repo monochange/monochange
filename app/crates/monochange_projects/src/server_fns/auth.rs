@@ -171,7 +171,7 @@ impl GitHubUserTokenResponse {
 
 #[cfg_attr(
 	not(target_arch = "wasm32"),
-	leptoskit_rpc::api(crate = "leptoskit_rpc", tag = "auth")
+	monochange_rpc_macros::api(crate = "leptoskit_rpc", tag = "auth")
 )]
 #[server(endpoint = "get_session")]
 pub async fn get_session() -> Result<Option<SessionUser>, server_fn::ServerFnError> {
@@ -195,7 +195,7 @@ pub async fn get_session() -> Result<Option<SessionUser>, server_fn::ServerFnErr
 /// is a path on this site, and to the dashboard otherwise.
 #[cfg_attr(
 	not(target_arch = "wasm32"),
-	leptoskit_rpc::api(crate = "leptoskit_rpc", tag = "auth")
+	monochange_rpc_macros::api(crate = "leptoskit_rpc", tag = "auth")
 )]
 #[server(endpoint = "get_login_url")]
 pub async fn get_login_url(next: Option<String>) -> Result<String, server_fn::ServerFnError> {
@@ -239,7 +239,7 @@ pub async fn get_login_url(next: Option<String>) -> Result<String, server_fn::Se
 
 #[cfg_attr(
 	not(target_arch = "wasm32"),
-	leptoskit_rpc::api(crate = "leptoskit_rpc", tag = "auth")
+	monochange_rpc_macros::api(crate = "leptoskit_rpc", tag = "auth")
 )]
 #[server(endpoint = "exchange_code")]
 pub async fn exchange_code(
@@ -528,7 +528,7 @@ pub(crate) async fn github_user_access_token(
 #[allow(clippy::unused_async)]
 #[cfg_attr(
 	not(target_arch = "wasm32"),
-	leptoskit_rpc::api(crate = "leptoskit_rpc", tag = "auth")
+	monochange_rpc_macros::api(crate = "leptoskit_rpc", tag = "auth")
 )]
 #[server(endpoint = "logout")]
 pub async fn logout() -> Result<(), server_fn::ServerFnError> {

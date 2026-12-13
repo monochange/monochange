@@ -169,7 +169,7 @@ async fn main() -> Result<(), MonochangeError> {
 		.await
 		.map_err(|e| MonochangeError::Server(e.to_string()))?;
 	// Anonymous clients are rate limited by address, which needs the peer.
-	leptoskit::server::axum::serve(
+	axum::serve(
 		listener,
 		app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
 	)

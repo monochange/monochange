@@ -22,6 +22,7 @@ use leptos::prelude::provide_context;
 use leptos_axum::AxumRouteListing;
 use leptos_axum::LeptosRoutes;
 use leptos_axum::generate_route_list;
+use leptos_router::SsrMode;
 use monochange_app_api::AppState;
 
 /// Pre-serialized health probe JSON so `/health` allocates nothing per request.
@@ -62,7 +63,16 @@ fn website_routes_from(discovered: &[AxumRouteListing]) -> Vec<AxumRouteListing>
 		.map(|listing| {
 			by_path
 				.get(listing.path())
-				.map_or(listing, |discovered| (*discovered).clone())
+				.copied()
+				.cloned()
+				.unwrap_or_else(|| {
+					AxumRouteListing::new(
+						listing.path().to_owned(),
+						SsrMode::Async,
+						std::iter::empty(),
+						Vec::new(),
+					)
+				})
 		})
 		.collect()
 }

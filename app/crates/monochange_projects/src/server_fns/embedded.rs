@@ -59,7 +59,7 @@ fn required(value: Option<&str>) -> Result<&str, server_fn::ServerFnError> {
 
 #[cfg_attr(
 	not(target_arch = "wasm32"),
-	leptoskit_rpc::api(crate = "leptoskit_rpc", tag = "embedded")
+	monochange_rpc_macros::api(crate = "leptoskit_rpc", tag = "embedded")
 )]
 #[server(endpoint = "embedded_console")]
 pub async fn embedded_console(
@@ -148,7 +148,7 @@ pub async fn embedded_console(
 #[allow(clippy::too_many_arguments)]
 #[cfg_attr(
 	not(target_arch = "wasm32"),
-	leptoskit_rpc::api(crate = "leptoskit_rpc", tag = "embedded")
+	monochange_rpc_macros::api(crate = "leptoskit_rpc", tag = "embedded")
 )]
 #[server(endpoint = "embedded_action")]
 pub async fn embedded_action(

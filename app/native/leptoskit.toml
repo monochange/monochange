@@ -30,7 +30,7 @@ wasm_opt = false
 precompress = false
 
 [lint]
-markup = "view"
+markup = "builder"
 clippy = true
 
 [lint.rules]

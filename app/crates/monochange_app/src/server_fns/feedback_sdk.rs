@@ -35,7 +35,6 @@ use axum::middleware::Next;
 use axum::response::Response;
 use leptos::prelude::expect_context;
 use leptos::server;
-use leptoskit_rpc::api;
 use monochange_app_api::AppState;
 use monochange_app_api::embedded_api::ApiFailure;
 use monochange_app_api::embedded_api::rpc;
@@ -49,6 +48,7 @@ use monochange_app_api::embedded_api::rpc::SessionInput;
 use monochange_app_api::embedded_api::rpc::SubmitInput;
 use monochange_app_api::embedded_api::rpc::SuggestInput;
 use monochange_app_api::embedded_api::rpc::WorkerResult;
+use monochange_rpc_macros::api;
 use serde::Deserialize;
 use serde::Serialize;
 use serde_json::Value;
@@ -159,7 +159,7 @@ where
 ///
 /// `400` when called from a browser or with an invalid user id, `401` for
 /// an invalid integration credential, `429` past the session quotas.
-#[api(crate = "leptoskit_rpc", tag = "feedback-sdk")]
+#[api(crate = "leptoskit_rpc", tag = "feedback-sdk", output = Value)]
 #[server(endpoint = "feedback_sdk_session", input = Json, output = Json)]
 pub async fn feedback_sdk_session(project: i32, input: SessionInput) -> Answer {
 	with_call(project, |call| rpc::session(call, input)).await
@@ -175,7 +175,7 @@ pub async fn feedback_sdk_session(project: i32, input: SessionInput) -> Answer {
 /// # Errors
 ///
 /// `401` for an invalid session, `429` past the assistant quota.
-#[api(crate = "leptoskit_rpc", tag = "feedback-sdk")]
+#[api(crate = "leptoskit_rpc", tag = "feedback-sdk", output = Value)]
 #[server(endpoint = "feedback_sdk_suggestions", input = Json, output = Json)]
 pub async fn feedback_sdk_suggestions(project: i32, input: SuggestInput) -> Answer {
 	with_call(project, |call| rpc::suggestions(call, input)).await
@@ -191,7 +191,7 @@ pub async fn feedback_sdk_suggestions(project: i32, input: SuggestInput) -> Answ
 /// # Errors
 ///
 /// `401` for an invalid session, `429` past the assistant quota.
-#[api(crate = "leptoskit_rpc", tag = "feedback-sdk")]
+#[api(crate = "leptoskit_rpc", tag = "feedback-sdk", output = Value)]
 #[server(endpoint = "feedback_sdk_create_conversation", input = Json, output = Json)]
 pub async fn feedback_sdk_create_conversation(project: i32, input: DraftInput) -> Answer {
 	with_call(project, |call| rpc::create_conversation(call, input)).await
@@ -207,7 +207,7 @@ pub async fn feedback_sdk_create_conversation(project: i32, input: DraftInput) -
 /// # Errors
 ///
 /// `401` for an invalid session, `404` for another user's conversation.
-#[api(crate = "leptoskit_rpc", tag = "feedback-sdk")]
+#[api(crate = "leptoskit_rpc", tag = "feedback-sdk", output = Value)]
 #[server(endpoint = "feedback_sdk_conversation", input = Json, output = Json)]
 pub async fn feedback_sdk_conversation(project: i32, id: String) -> Answer {
 	with_call(project, |call| rpc::conversation(call, id)).await
@@ -224,7 +224,7 @@ pub async fn feedback_sdk_conversation(project: i32, id: String) -> Answer {
 /// # Errors
 ///
 /// `401` for an invalid session, `409` when the version is stale.
-#[api(crate = "leptoskit_rpc", tag = "feedback-sdk")]
+#[api(crate = "leptoskit_rpc", tag = "feedback-sdk", output = Value)]
 #[server(endpoint = "feedback_sdk_conversation_message", input = Json, output = Json)]
 pub async fn feedback_sdk_conversation_message(
 	project: i32,
@@ -246,7 +246,7 @@ pub async fn feedback_sdk_conversation_message(
 ///
 /// `400` without an `Idempotency-Key`, `401` for an invalid session, `409`
 /// when the version is stale.
-#[api(crate = "leptoskit_rpc", tag = "feedback-sdk")]
+#[api(crate = "leptoskit_rpc", tag = "feedback-sdk", output = Value)]
 #[server(endpoint = "feedback_sdk_submit", input = Json, output = Json)]
 pub async fn feedback_sdk_submit(project: i32, input: SubmitInput) -> Answer {
 	with_call(project, |call| rpc::submit(call, input)).await
@@ -262,7 +262,7 @@ pub async fn feedback_sdk_submit(project: i32, input: SubmitInput) -> Answer {
 /// # Errors
 ///
 /// `401` for an invalid session, `404` for an item the user may not see.
-#[api(crate = "leptoskit_rpc", tag = "feedback-sdk")]
+#[api(crate = "leptoskit_rpc", tag = "feedback-sdk", output = Value)]
 #[server(endpoint = "feedback_sdk_item", input = Json, output = Json)]
 pub async fn feedback_sdk_item(project: i32, id: String) -> Answer {
 	with_call(project, |call| rpc::item(call, id)).await
@@ -279,7 +279,7 @@ pub async fn feedback_sdk_item(project: i32, id: String) -> Answer {
 /// # Errors
 ///
 /// `401` for an invalid session, `404` for an item the user may not see.
-#[api(crate = "leptoskit_rpc", tag = "feedback-sdk")]
+#[api(crate = "leptoskit_rpc", tag = "feedback-sdk", output = Value)]
 #[server(endpoint = "feedback_sdk_reply", input = Json, output = Json)]
 pub async fn feedback_sdk_reply(project: i32, id: String, input: ReplyInput) -> Answer {
 	with_call(project, |call| rpc::reply(call, id, input)).await
@@ -296,7 +296,7 @@ pub async fn feedback_sdk_reply(project: i32, id: String, input: ReplyInput) -> 
 /// # Errors
 ///
 /// `401` for an invalid session, `404` for an item not on the roadmap.
-#[api(crate = "leptoskit_rpc", tag = "feedback-sdk")]
+#[api(crate = "leptoskit_rpc", tag = "feedback-sdk", output = Value)]
 #[server(endpoint = "feedback_sdk_vote", input = Json, output = Json)]
 pub async fn feedback_sdk_vote(project: i32, id: String, voted: bool) -> Answer {
 	with_call(project, |call| rpc::vote(call, id, voted)).await
@@ -311,7 +311,7 @@ pub async fn feedback_sdk_vote(project: i32, id: String, voted: bool) -> Answer 
 /// # Errors
 ///
 /// `401` for an invalid or expired pairing code, or a browser caller.
-#[api(crate = "leptoskit_rpc", tag = "feedback-worker")]
+#[api(crate = "leptoskit_rpc", tag = "feedback-worker", output = Value)]
 #[server(endpoint = "feedback_worker_pair", input = Json, output = Json)]
 pub async fn feedback_worker_pair(project: i32) -> Answer {
 	with_call(project, rpc::worker_pair).await
@@ -326,7 +326,7 @@ pub async fn feedback_worker_pair(project: i32) -> Answer {
 /// # Errors
 ///
 /// `401` for an invalid worker token.
-#[api(crate = "leptoskit_rpc", tag = "feedback-worker")]
+#[api(crate = "leptoskit_rpc", tag = "feedback-worker", output = Value)]
 #[server(endpoint = "feedback_worker_claim", input = Json, output = Json)]
 pub async fn feedback_worker_claim(project: i32) -> Answer {
 	with_call(project, rpc::worker_claim).await
@@ -343,7 +343,7 @@ pub async fn feedback_worker_claim(project: i32) -> Answer {
 /// # Errors
 ///
 /// `401` for an invalid worker token or lease.
-#[api(crate = "leptoskit_rpc", tag = "feedback-worker")]
+#[api(crate = "leptoskit_rpc", tag = "feedback-worker", output = Value)]
 #[server(endpoint = "feedback_worker_heartbeat", input = Json, output = Json)]
 pub async fn feedback_worker_heartbeat(project: i32, id: String, input: Heartbeat) -> Answer {
 	with_call(project, |call| rpc::job_heartbeat(call, id, input)).await
@@ -360,7 +360,7 @@ pub async fn feedback_worker_heartbeat(project: i32, id: String, input: Heartbea
 /// # Errors
 ///
 /// `401` for an invalid worker token or lease, `409` when the job moved on.
-#[api(crate = "leptoskit_rpc", tag = "feedback-worker")]
+#[api(crate = "leptoskit_rpc", tag = "feedback-worker", output = Value)]
 #[server(endpoint = "feedback_worker_result", input = Json, output = Json)]
 pub async fn feedback_worker_result(project: i32, id: String, input: WorkerResult) -> Answer {
 	with_call(project, |call| rpc::job_result(call, id, input)).await
@@ -377,7 +377,7 @@ pub async fn feedback_worker_result(project: i32, id: String, input: WorkerResul
 ///
 /// `401` from another origin or without a website session, `404` for an
 /// unknown project.
-#[api(crate = "leptoskit_rpc", tag = "feedback-sdk")]
+#[api(crate = "leptoskit_rpc", tag = "feedback-sdk", output = Value)]
 #[server(endpoint = "feedback_iframe_session", input = Json, output = Json)]
 pub async fn feedback_iframe_session(input: IframeSessionInput) -> Answer {
 	let state = expect_context::<Arc<AppState>>();
