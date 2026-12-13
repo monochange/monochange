@@ -1,5 +1,5 @@
 ---
-monochange_app: patch
+monochange_app: major
 ---
 
 #### Reduce web app binary size, CSS output, and runtime overhead
