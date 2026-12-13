@@ -1,6 +1,6 @@
 ---
-main: patch
-monochange_classification: patch
+main: major
+monochange_classification: minor
 monochange_app: patch
 ---
 
