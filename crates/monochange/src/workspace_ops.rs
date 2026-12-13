@@ -1384,7 +1384,7 @@ pub(crate) struct RemoteInfo {
 /// Supports SSH (`git@host:owner/repo.git`) and HTTPS
 /// (`https://host/owner/repo.git`) formats.
 pub(crate) fn detect_remote_owner_repo(root: &Path) -> Option<RemoteInfo> {
-	let output = ProcessCommand::new("git")
+	let output = ProcessCommand::new(monochange_core::git::git_binary())
 		.current_dir(root)
 		.args(["remote", "get-url", "origin"])
 		.output()
@@ -2161,22 +2161,27 @@ fn load_configured_github_actions_package(
 /// matching the release owner's tag format — the same tags `tag-release`
 /// creates — falling back to the configured `initial_version` when no tag
 /// exists yet.
+pub(crate) fn workspace_needs_tag_seeding(
+	configuration: &monochange_core::WorkspaceConfiguration,
+	discovery: &DiscoveryReport,
+) -> bool {
+	let is_cut_strategy = configuration
+		.source
+		.as_ref()
+		.is_some_and(|source| source.pull_requests.strategy.is_cut());
+	is_cut_strategy
+		|| discovery
+			.packages
+			.iter()
+			.any(|package| package_reads_version_from_tags(package, configuration))
+}
+
 async fn seed_versions_from_release_tags(
 	root: &Path,
 	configuration: &monochange_core::WorkspaceConfiguration,
 	discovery: &mut DiscoveryReport,
 ) {
-	let is_cut_strategy = configuration
-		.source
-		.as_ref()
-		.is_some_and(|source| source.pull_requests.strategy.is_cut());
-	let needs_seeding = is_cut_strategy
-		|| discovery
-			.packages
-			.iter()
-			.any(|package| package_reads_version_from_tags(package, configuration));
-
-	if !needs_seeding {
+	if !workspace_needs_tag_seeding(configuration, discovery) {
 		return;
 	}
 
@@ -2189,6 +2194,10 @@ async fn seed_versions_from_release_tags(
 /// Commands like `monochange versions sync` run outside the async release
 /// pipeline, so they need a blocking variant of `load_sorted_tags`.
 pub(crate) fn load_sorted_tags_sync(root: &Path) -> Vec<String> {
+	if has_no_git_tags_fast(root) {
+		return Vec::new();
+	}
+
 	let output = monochange_core::git::git_command(root)
 		.args(["tag", "--list", "--sort=-v:refname"])
 		.output();
@@ -2348,7 +2357,7 @@ pub fn plan_change_file(
 	request: AddChangeFileRequest<'_>,
 ) -> MonochangeResult<PlannedChangeFile> {
 	let configuration = load_workspace_configuration(root)?;
-	let discovery = discover_workspace(root)?;
+	let discovery = discover_workspace_with_configuration(root, &configuration)?;
 	let packages = canonical_change_packages(
 		root,
 		request.package_refs,
@@ -2653,7 +2662,7 @@ pub(crate) fn render_interactive_changeset_markdown(
 #[must_use = "the release plan result must be checked"]
 pub fn plan_release(root: &Path, changes_path: &Path) -> MonochangeResult<ReleasePlan> {
 	let configuration = load_workspace_configuration(root)?;
-	let discovery = discover_workspace(root)?;
+	let discovery = discover_workspace_with_configuration(root, &configuration)?;
 	let change_signals = load_change_signals(changes_path, &configuration, &discovery.packages)?;
 	build_release_plan_from_signals(&configuration, &discovery, &change_signals)
 }
@@ -2863,16 +2872,19 @@ pub(crate) async fn prepare_release_execution_with_configuration(
 			load_prerelease_state(root)
 		})?;
 	let any_prerelease_enabled = configuration.has_any_prerelease_enabled();
-	let (planning_discovery, suppressed_stable_on_prerelease_edges) =
-		if any_prerelease_enabled || previous_prerelease_state.is_some() {
-			prepare_discovery_for_prerelease_planning(
-				&discovery,
-				configuration,
-				previous_prerelease_state.as_ref(),
-			)
-		} else {
-			(discovery.clone(), Vec::new())
-		};
+	let (planning_discovery, suppressed_stable_on_prerelease_edges): (
+		std::borrow::Cow<'_, DiscoveryReport>,
+		Vec<(String, String, String)>,
+	) = if any_prerelease_enabled || previous_prerelease_state.is_some() {
+		let (prepared, suppressed) = prepare_discovery_for_prerelease_planning(
+			&discovery,
+			configuration,
+			previous_prerelease_state.as_ref(),
+		);
+		(std::borrow::Cow::Owned(prepared), suppressed)
+	} else {
+		(std::borrow::Cow::Borrowed(&discovery), Vec::new())
+	};
 	let is_cut_strategy = configuration
 		.source
 		.as_ref()
@@ -3142,22 +3154,26 @@ pub(crate) async fn prepare_release_execution_with_configuration(
 		.iter()
 		.map(|package| (package.id.as_str(), package))
 		.collect::<BTreeMap<_, _>>();
-	let skip_manifest_record_ids = plan
-		.decisions
-		.iter()
-		.filter(|decision| decision.recommended_bump.is_release())
-		.filter(|decision| {
-			package_by_record_id
-				.get(decision.package_id.as_str())
-				.is_some_and(|pkg| {
-					let cfg = configuration.effective_package_prerelease(package_config_id(pkg));
-					cfg.enabled && !cfg.write_manifests
-				})
-		})
-		.map(|decision| decision.package_id.clone())
-		.collect::<BTreeSet<_>>();
-	let manifest_plan = if skip_manifest_record_ids.is_empty() {
-		plan.clone()
+	let skip_manifest_record_ids = if any_prerelease_enabled {
+		plan.decisions
+			.iter()
+			.filter(|decision| decision.recommended_bump.is_release())
+			.filter(|decision| {
+				package_by_record_id
+					.get(decision.package_id.as_str())
+					.is_some_and(|pkg| {
+						let cfg =
+							configuration.effective_package_prerelease(package_config_id(pkg));
+						cfg.enabled && !cfg.write_manifests
+					})
+			})
+			.map(|decision| decision.package_id.clone())
+			.collect::<BTreeSet<_>>()
+	} else {
+		BTreeSet::new()
+	};
+	let manifest_plan: std::borrow::Cow<'_, ReleasePlan> = if skip_manifest_record_ids.is_empty() {
+		std::borrow::Cow::Borrowed(&plan)
 	} else {
 		let mut filtered = plan.clone();
 		for decision in &mut filtered.decisions {
@@ -3172,59 +3188,47 @@ pub(crate) async fn prepare_release_execution_with_configuration(
 				.iter()
 				.all(|member| skip_manifest_record_ids.contains(member))
 		});
-		filtered
+		std::borrow::Cow::Owned(filtered)
 	};
 	let all_manifests_skipped = manifest_plan
 		.decisions
 		.iter()
 		.all(|decision| !decision.recommended_bump.is_release());
 
-	let (
-		(changelog_targets_result, manifest_updates_result),
-		(versioned_file_updates_result, lockfile_commands_result),
-	) = rayon::join(
-		|| {
-			rayon::join(
-				|| {
-					capture_prepare_phase("resolve changelog targets", || {
-						resolve_changelog_targets(configuration, &discovery.packages)
-					})
-				},
-				|| {
-					capture_prepare_phase("build manifest updates", || {
-						if all_manifests_skipped {
-							Ok(Vec::new())
-						} else {
-							build_manifest_updates_parallel(&discovery.packages, &manifest_plan)
-						}
-					})
-				},
-			)
-		},
-		|| {
-			rayon::join(
-				|| {
-					capture_prepare_phase("defer versioned file updates", || {
-						Ok(Vec::<FileUpdate>::new())
-					})
-				},
-				|| {
-					capture_prepare_phase("build lockfile refresh plan", || {
-						build_lockfile_command_executions(
-							root,
-							configuration,
-							&discovery.packages,
-							&manifest_plan,
-						)
-					})
-				},
-			)
-		},
-	);
+	let ((changelog_targets_result, manifest_updates_result), lockfile_commands_result) =
+		rayon::join(
+			|| {
+				rayon::join(
+					|| {
+						capture_prepare_phase("resolve changelog targets", || {
+							resolve_changelog_targets(configuration, &discovery.packages)
+						})
+					},
+					|| {
+						capture_prepare_phase("build manifest updates", || {
+							if all_manifests_skipped {
+								Ok(Vec::new())
+							} else {
+								build_manifest_updates_parallel(&discovery.packages, &manifest_plan)
+							}
+						})
+					},
+				)
+			},
+			|| {
+				capture_prepare_phase("build lockfile refresh plan", || {
+					build_lockfile_command_executions(
+						root,
+						configuration,
+						&discovery.packages,
+						&manifest_plan,
+					)
+				})
+			},
+		);
 	phase_timings.extend([
 		changelog_targets_result.1,
 		manifest_updates_result.1,
-		versioned_file_updates_result.1,
 		lockfile_commands_result.1,
 	]);
 	let changelog_targets = changelog_targets_result.0?;
@@ -3260,7 +3264,6 @@ pub(crate) async fn prepare_release_execution_with_configuration(
 	let versioned_file_updates = if all_manifests_skipped {
 		Vec::new()
 	} else {
-		let _deferred_versioned_file_updates = versioned_file_updates_result.0?;
 		measure_prepare_phase(&mut phase_timings, "build versioned file updates", || {
 			build_versioned_file_updates_with_base_updates(
 				root,
@@ -3281,10 +3284,12 @@ pub(crate) async fn prepare_release_execution_with_configuration(
 	let (lockfile_commands, warnings) = lockfile_commands_result.0?;
 	let mut package_publications =
 		build_package_publication_targets(configuration, &discovery.packages, &plan);
-	package_publications.retain(|target| {
-		let cfg = configuration.effective_package_prerelease(&target.package);
-		!cfg.enabled || cfg.publish_packages
-	});
+	if any_prerelease_enabled {
+		package_publications.retain(|target| {
+			let cfg = configuration.effective_package_prerelease(&target.package);
+			!cfg.enabled || cfg.publish_packages
+		});
+	}
 	if let Some(handle) = background_changeset_context {
 		changesets = Some(join_source_changeset_context_task(&mut phase_timings, handle).await?);
 	}
@@ -3295,10 +3300,11 @@ pub(crate) async fn prepare_release_execution_with_configuration(
 			ReleaseOwnerKind::Package => configuration.effective_package_prerelease(owner_id),
 		}
 	};
-	let any_releasing_needs_notes = release_targets.iter().any(|target| {
-		let cfg = owner_prerelease_cfg(&target.id, target.kind);
-		!cfg.enabled || cfg.release_notes || cfg.changelog
-	}) || plan.decisions.iter().any(|decision| {
+	let any_releasing_needs_notes = !any_prerelease_enabled
+		|| release_targets.iter().any(|target| {
+			let cfg = owner_prerelease_cfg(&target.id, target.kind);
+			!cfg.enabled || cfg.release_notes || cfg.changelog
+		}) || plan.decisions.iter().any(|decision| {
 		decision.recommended_bump.is_release()
 			&& package_by_record_id
 				.get(decision.package_id.as_str())
@@ -3382,16 +3388,21 @@ pub(crate) async fn prepare_release_execution_with_configuration(
 	} else {
 		Vec::new()
 	};
-	changelog_updates.retain(|update| {
-		let cfg = owner_prerelease_cfg(&update.owner_id, update.owner_kind);
-		!cfg.enabled || cfg.release_notes || cfg.changelog
-	});
+	if any_prerelease_enabled {
+		changelog_updates.retain(|update| {
+			let cfg = owner_prerelease_cfg(&update.owner_id, update.owner_kind);
+			!cfg.enabled || cfg.release_notes || cfg.changelog
+		});
+	}
 	// Prerelease mode publishes hosted release notes without rewriting changelog
 	// files unless `changelog = true`, so the rendered artifacts and the files
 	// written to disk are tracked separately per release owner.
 	let mut changelog_file_updates = changelog_updates
 		.iter()
 		.filter(|update| {
+			if !any_prerelease_enabled {
+				return true;
+			}
 			let cfg = owner_prerelease_cfg(&update.owner_id, update.owner_kind);
 			!cfg.enabled || cfg.changelog
 		})

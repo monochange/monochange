@@ -9,15 +9,14 @@ use monochange_core::PackageRecord;
 use monochange_core::PublishState;
 use monochange_semver::CompatibilityProvider;
 use tempfile::tempdir;
-use toml::Value;
 use toml_edit::DocumentMut;
 use toml_edit::Item;
 
 use crate::RustSemverProvider;
 use crate::default_lockfile_commands;
 use crate::discover_cargo_packages;
-use crate::discover_workspace_packages;
-use crate::has_workspace_section;
+use crate::discover_workspace_packages_from_value;
+use crate::parse_manifest_value;
 use crate::parse_package_manifest;
 use crate::workspace_package_version;
 
@@ -319,12 +318,9 @@ fn cargo_manifest_helpers_cover_workspace_and_error_paths() {
 	let versioned_root =
 		Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/cargo/workspace-versioned");
 	let root_manifest = versioned_root.join("Cargo.toml");
-	assert!(has_workspace_section(&root_manifest).unwrap());
-	let parsed = toml::from_str::<Value>(
-		&fs::read_to_string(&root_manifest)
-			.unwrap_or_else(|error| panic!("read workspace manifest: {error}")),
-	)
-	.unwrap_or_else(|error| panic!("parse workspace manifest: {error}"));
+	let parsed = parse_manifest_value(&root_manifest)
+		.unwrap_or_else(|error| panic!("parse workspace manifest: {error}"));
+	assert!(parsed.get("workspace").is_some());
 	assert_eq!(
 		workspace_package_version(&parsed)
 			.as_ref()
@@ -344,7 +340,7 @@ fn cargo_manifest_helpers_cover_workspace_and_error_paths() {
 
 	let invalid_workspace = Path::new(env!("CARGO_MANIFEST_DIR"))
 		.join("../../fixtures/tests/cargo/invalid-workspace/invalid-workspace.toml");
-	let invalid_workspace_error = has_workspace_section(&invalid_workspace)
+	let invalid_workspace_error = parse_manifest_value(&invalid_workspace)
 		.err()
 		.unwrap_or_else(|| panic!("expected invalid workspace error"));
 	assert!(
@@ -368,10 +364,17 @@ fn cargo_manifest_helpers_cover_workspace_and_error_paths() {
 		tempdir.path().join("crates/core/Cargo.toml"),
 	)
 	.unwrap_or_else(|error| panic!("copy package manifest: {error}"));
-	let discovery_error =
-		discover_workspace_packages(&tempdir.path().join("invalid-workspace.toml"))
-			.err()
-			.unwrap_or_else(|| panic!("expected invalid package discovery error"));
+	let invalid_manifest_path = tempdir.path().join("invalid-workspace.toml");
+	let invalid_manifest = parse_manifest_value(&invalid_manifest_path)
+		.unwrap_or_else(|error| panic!("parse invalid workspace manifest: {error}"));
+	let discovery_error = discover_workspace_packages_from_value(
+		&invalid_manifest_path,
+		&invalid_manifest,
+		&std::collections::HashMap::new(),
+		&monochange_core::DiscoveryPathFilter::new(tempdir.path()),
+	)
+	.err()
+	.unwrap_or_else(|| panic!("expected invalid package discovery error"));
 	assert!(discovery_error.to_string().contains("missing package.name"));
 }
 

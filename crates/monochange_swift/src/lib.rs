@@ -74,12 +74,13 @@ impl EcosystemAdapter for SwiftAdapter {
 
 	fn discover_with_scan(
 		&self,
-		root: &Path,
+		_root: &Path,
 		scan: &WorkspaceDiscoveryScan,
 	) -> MonochangeResult<AdapterDiscovery> {
 		Ok(discover_swift_packages_from_manifests(
-			root,
+			&scan.normalized_root,
 			&scan.swift_manifests,
+			true,
 		))
 	}
 
@@ -125,16 +126,25 @@ pub fn supported_versioned_file_kind(path: &Path) -> Option<SwiftVersionedFileKi
 
 #[tracing::instrument(skip_all)]
 pub fn discover_swift_packages(root: &Path) -> MonochangeResult<AdapterDiscovery> {
-	let manifests = find_all_package_swift_files(root);
-	Ok(discover_swift_packages_from_manifests(root, &manifests))
+	let normalized_root = normalize_path(root);
+	let manifests = find_all_package_swift_files(&normalized_root);
+	Ok(discover_swift_packages_from_manifests(
+		&normalized_root,
+		&manifests,
+		true,
+	))
 }
 
-fn discover_swift_packages_from_manifests(root: &Path, manifests: &[PathBuf]) -> AdapterDiscovery {
+fn discover_swift_packages_from_manifests(
+	root: &Path,
+	manifests: &[PathBuf],
+	already_normalized: bool,
+) -> AdapterDiscovery {
 	let mut packages = Vec::new();
 	let mut warnings = Vec::new();
 
 	for package_swift_path in manifests {
-		match parse_package_swift(package_swift_path, root) {
+		match parse_package_swift_normalized(package_swift_path, root, already_normalized) {
 			Ok(Some(package)) => packages.push(package),
 			Ok(None) => {}
 			Err(error) => {
@@ -173,6 +183,14 @@ pub fn parse_package_swift(
 	package_swift_path: &Path,
 	root: &Path,
 ) -> MonochangeResult<Option<PackageRecord>> {
+	parse_package_swift_normalized(package_swift_path, root, false)
+}
+
+fn parse_package_swift_normalized(
+	package_swift_path: &Path,
+	root: &Path,
+	already_normalized: bool,
+) -> MonochangeResult<Option<PackageRecord>> {
 	let contents = fs::read_to_string(package_swift_path).map_err(|error| {
 		MonochangeError::Io(format!(
 			"failed to read {}: {error}",
@@ -184,16 +202,29 @@ pub fn parse_package_swift(
 		return Ok(None);
 	};
 
-	Ok(Some(PackageRecord::new(
-		Ecosystem::Swift,
-		&name,
-		normalize_path(package_swift_path),
-		normalize_path(root),
-		// Swift Package Manager versions come from repository tags, not the
-		// manifest.
-		None,
-		PublishState::Public,
-	)))
+	let record = if already_normalized {
+		PackageRecord::new_normalized(
+			Ecosystem::Swift,
+			&name,
+			package_swift_path.to_path_buf(),
+			root.to_path_buf(),
+			None,
+			PublishState::Public,
+		)
+	} else {
+		PackageRecord::new(
+			Ecosystem::Swift,
+			&name,
+			package_swift_path.to_path_buf(),
+			root.to_path_buf(),
+			// Swift Package Manager versions come from repository tags, not the
+			// manifest.
+			None,
+			PublishState::Public,
+		)
+	};
+
+	Ok(Some(record))
 }
 
 /// Extract the package name from `Package.swift` text.
@@ -204,13 +235,14 @@ pub fn parse_package_swift(
 /// ```text
 /// let package = Package(name: "Canvist", platforms: [.iOS(.v17)])
 /// ```
+static PACKAGE_NAME_REGEX: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| {
+	Regex::new(r#"\bPackage\s*\(\s*name\s*:\s*"([^"]+)""#)
+		.unwrap_or_else(|error| panic!("invalid static package name regex: {error}"))
+});
+
 pub fn parse_package_name(contents: &str) -> Option<String> {
 	let contents = monochange_core::strip_json_comments(contents);
-	// patch-coverage:ignore-start -- the fixed regex literal is valid; an invalid literal is a programming error.
-	let name_pattern = Regex::new(r#"\bPackage\s*\(\s*name\s*:\s*"([^"]+)""#)
-		.unwrap_or_else(|error| panic!("invalid package name regex: {error}"));
-	// patch-coverage:ignore-end
-	name_pattern
+	PACKAGE_NAME_REGEX
 		.captures(&contents)?
 		.get(1)
 		.map(|name| name.as_str().to_string())

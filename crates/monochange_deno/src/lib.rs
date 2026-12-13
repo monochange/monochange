@@ -238,10 +238,10 @@ impl EcosystemAdapter for DenoAdapter {
 
 	fn discover_with_scan(
 		&self,
-		root: &Path,
+		_root: &Path,
 		scan: &WorkspaceDiscoveryScan,
 	) -> MonochangeResult<AdapterDiscovery> {
-		discover_deno_packages_from_manifests(root, &scan.deno_manifests)
+		discover_deno_packages_from_manifests(&scan.normalized_root, &scan.deno_manifests)
 	}
 
 	fn load_configured(
@@ -275,8 +275,9 @@ impl EcosystemAdapter for DenoAdapter {
 pub fn discover_deno_packages(root: &Path) -> MonochangeResult<AdapterDiscovery> {
 	// Walk the directory tree once and reuse the results for both workspace
 	// manifest discovery and standalone package discovery.
-	let all_manifests = find_all_manifests(root);
-	discover_deno_packages_from_manifests(root, &all_manifests)
+	let normalized_root = normalize_path(root);
+	let all_manifests = find_all_manifests(&normalized_root);
+	discover_deno_packages_from_manifests(&normalized_root, &all_manifests)
 }
 
 fn discover_deno_packages_from_manifests(
@@ -288,13 +289,20 @@ fn discover_deno_packages_from_manifests(
 		.filter(|path| has_workspace_section(path).unwrap_or(false))
 		.collect();
 
+	let root_filter = (!workspace_manifests.is_empty())
+		.then(|| DiscoveryPathFilter::from_normalized_root(root.to_path_buf()));
+
 	let mut included_manifests = HashSet::new();
 	let mut packages = Vec::new();
 	let mut warnings = Vec::new();
 
 	for workspace_manifest in workspace_manifests {
-		let (workspace_packages, workspace_warnings) =
-			discover_workspace_packages(workspace_manifest)?;
+		let (workspace_packages, workspace_warnings) = discover_workspace_packages(
+			workspace_manifest,
+			root_filter
+				.as_ref()
+				.expect("root_filter initialized when workspace_manifests is non-empty"),
+		)?;
 		warnings.extend(workspace_warnings);
 
 		for package in workspace_packages {
@@ -309,7 +317,7 @@ fn discover_deno_packages_from_manifests(
 		}
 
 		if let Some(package) =
-			parse_manifest(manifest_path, manifest_path.parent().unwrap_or(root))?
+			parse_manifest_normalized(manifest_path, manifest_path.parent().unwrap_or(root), true)?
 		{
 			packages.push(package);
 		}
@@ -352,6 +360,7 @@ pub fn load_configured_deno_package(
 
 fn discover_workspace_packages(
 	workspace_manifest: &Path,
+	root_filter: &DiscoveryPathFilter,
 ) -> MonochangeResult<(Vec<PackageRecord>, Vec<String>)> {
 	let parsed = parse_json_manifest(workspace_manifest)?;
 	let workspace_root = workspace_manifest
@@ -369,11 +378,12 @@ fn discover_workspace_packages(
 		})
 		.unwrap_or_default();
 	let mut warnings = Vec::new();
-	let member_manifests = expand_workspace_patterns(workspace_root, &patterns, &mut warnings);
+	let member_manifests =
+		expand_workspace_patterns(workspace_root, root_filter, &patterns, &mut warnings);
 	let mut packages = Vec::new();
 
 	for member_manifest in member_manifests {
-		if let Some(package) = parse_manifest(&member_manifest, workspace_root)? {
+		if let Some(package) = parse_manifest_normalized(&member_manifest, workspace_root, true)? {
 			packages.push(package);
 		}
 	}
@@ -383,16 +393,24 @@ fn discover_workspace_packages(
 
 fn expand_workspace_patterns(
 	root: &Path,
+	filter: &DiscoveryPathFilter,
 	patterns: &[String],
 	warnings: &mut Vec<String>,
 ) -> BTreeSet<PathBuf> {
-	let filter = DiscoveryPathFilter::new(root);
+	let glob_matches = monochange_core::workspace_glob_paths_many_with_filter(
+		root,
+		filter,
+		patterns.iter().map(String::as_str),
+		true,
+	)
+	.unwrap_or_default();
 	let mut manifests = BTreeSet::new();
 
 	for pattern in patterns {
-		let matches = monochange_core::workspace_glob_paths(root, pattern, true)
-			.unwrap_or_default()
+		let matches = glob_matches
+			.get(pattern.as_str())
 			.into_iter()
+			.flatten()
 			.filter(|path| filter.allows(path))
 			.collect::<Vec<_>>();
 
@@ -413,7 +431,7 @@ fn expand_workspace_patterns(
 
 				if manifest_path.file_name().and_then(|name| name.to_str()) == Some(manifest_name)
 					&& manifest_path.exists()
-					&& filter.allows(&manifest_path)
+					&& filter.allows_file(&manifest_path)
 				{
 					manifests.insert(manifest_path);
 				}
@@ -428,6 +446,14 @@ fn parse_manifest(
 	manifest_path: &Path,
 	workspace_root: &Path,
 ) -> MonochangeResult<Option<PackageRecord>> {
+	parse_manifest_normalized(manifest_path, workspace_root, false)
+}
+
+fn parse_manifest_normalized(
+	manifest_path: &Path,
+	workspace_root: &Path,
+	already_normalized: bool,
+) -> MonochangeResult<Option<PackageRecord>> {
 	let parsed = parse_json_manifest(manifest_path)?;
 	let Some(name) = parsed.get("name").and_then(Value::as_str) else {
 		return Ok(None);
@@ -437,14 +463,25 @@ fn parse_manifest(
 		.and_then(Value::as_str)
 		.and_then(|value| Version::parse(value).ok());
 
-	let mut package = PackageRecord::new(
-		Ecosystem::Deno,
-		name,
-		manifest_path.to_path_buf(),
-		workspace_root.to_path_buf(),
-		version,
-		PublishState::Public,
-	);
+	let mut package = if already_normalized {
+		PackageRecord::new_normalized(
+			Ecosystem::Deno,
+			name,
+			manifest_path.to_path_buf(),
+			workspace_root.to_path_buf(),
+			version,
+			PublishState::Public,
+		)
+	} else {
+		PackageRecord::new(
+			Ecosystem::Deno,
+			name,
+			manifest_path.to_path_buf(),
+			workspace_root.to_path_buf(),
+			version,
+			PublishState::Public,
+		)
+	};
 	package.declared_dependencies = ["dependencies", "imports"]
 		.into_iter()
 		.flat_map(|section| parse_dependency_map(&parsed, section))

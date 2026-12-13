@@ -271,27 +271,6 @@ fn type_scope_rule_reports_all_constraints_for_matching_changes() {
 	);
 }
 
-#[test]
-fn lint_rule_config_extension_reads_bool_and_string_list_options() {
-	let mut options = BTreeMap::new();
-	options.insert("enabled".to_string(), json!(true));
-	options.insert("names".to_string(), json!(["one", 2, "two"]));
-	let config = detailed(options);
-
-	assert!(<LintRuleConfig as LintRuleConfigExt>::bool_option(
-		&config, "enabled", false
-	));
-	assert!(<LintRuleConfig as LintRuleConfigExt>::bool_option(
-		&config, "missing", true
-	));
-	let names = <LintRuleConfig as LintRuleConfigExt>::string_list_option(&config, "names")
-		.expect("string list option");
-	assert_eq!(names, vec!["one".to_string(), "two".to_string()]);
-	assert!(
-		<LintRuleConfig as LintRuleConfigExt>::string_list_option(&config, "missing").is_none()
-	);
-}
-
 // ── Prefer inline rule ─────────────────────────────────────────────────────
 /// Run the prefer-inline rule against a full changeset file.
 fn run_prefer_inline(

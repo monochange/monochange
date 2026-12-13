@@ -1541,41 +1541,47 @@ fn render_jinja_template_with_behavior(
 	context: &minijinja::Value,
 	undefined_behavior: UndefinedBehavior,
 ) -> MonochangeResult<String> {
-	use std::collections::HashMap;
-
 	thread_local! {
-		static LENIENT_CACHE: std::cell::RefCell<HashMap<String, Environment<'static>>> =
-			std::cell::RefCell::new(HashMap::new());
-		static STRICT_CACHE: std::cell::RefCell<HashMap<String, Environment<'static>>> =
-			std::cell::RefCell::new(HashMap::new());
+		static LENIENT_ENV: std::cell::RefCell<Environment<'static>> = std::cell::RefCell::new({
+			let mut env = Environment::new();
+			env.set_undefined_behavior(UndefinedBehavior::Lenient);
+			env
+		});
+		static STRICT_ENV: std::cell::RefCell<Environment<'static>> = std::cell::RefCell::new({
+			let mut env = Environment::new();
+			env.set_undefined_behavior(UndefinedBehavior::Strict);
+			env
+		});
 	}
 
-	let render_with_cache =
-		|cache: &std::cell::RefCell<HashMap<String, Environment<'static>>>| -> MonochangeResult<String> {
-			cache.borrow_mut().entry(template_source.to_owned()).or_insert_with(|| {
-				let mut env = Environment::new();
-				env.set_undefined_behavior(undefined_behavior);
-				let _ = env.add_template_owned("t", template_source.to_owned());
-				env
-			});
-			let cache_ref = cache.borrow();
-			let env = cache_ref.get(template_source).unwrap_or_else(|| unreachable!("just inserted"));
+	let render_with_env =
+		|cell: &std::cell::RefCell<Environment<'static>>| -> MonochangeResult<String> {
+			if let Ok(tmpl) = cell.borrow().get_template(template_source) {
+				return tmpl.render(context).map_err(|error| {
+					MonochangeError::Config(format!("template rendering failed: {error}"))
+				});
+			}
 
-			match env.get_template("t") {
-				Ok(tmpl) => tmpl
-					.render(context)
-					.map_err(|error| MonochangeError::Config(format!("template rendering failed: {error}"))),
-				Err(_) => {
-					// Template failed to compile on insert; fall back to render_str.
-					env.render_str(template_source, context)
-						.map_err(|error| MonochangeError::Config(format!("template rendering failed: {error}")))
-				}
+			let compiled = cell
+				.borrow_mut()
+				.add_template_owned(template_source.to_owned(), template_source.to_owned())
+				.is_ok();
+			let env = cell.borrow();
+			if compiled && let Ok(tmpl) = env.get_template(template_source) {
+				tmpl.render(context).map_err(|error| {
+					MonochangeError::Config(format!("template rendering failed: {error}"))
+				})
+			} else {
+				// Template failed to compile on insert; fall back to render_str for the exact error.
+				env.render_str(template_source, context).map_err(|error| {
+					MonochangeError::Config(format!("template rendering failed: {error}"))
+				})
 			}
 		};
 
 	match undefined_behavior {
-		UndefinedBehavior::Lenient => LENIENT_CACHE.with(render_with_cache),
-		UndefinedBehavior::Strict => STRICT_CACHE.with(render_with_cache),
+		UndefinedBehavior::Lenient => LENIENT_ENV.with(render_with_env),
+		UndefinedBehavior::Strict => STRICT_ENV.with(render_with_env),
 		_ => {
 			let mut env = Environment::new();
 			env.set_undefined_behavior(undefined_behavior);

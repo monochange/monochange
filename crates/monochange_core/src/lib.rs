@@ -560,9 +560,32 @@ impl PackageRecord {
 		current_version: Option<Version>,
 		publish_state: PublishState,
 	) -> Self {
-		let name = name.into();
 		let normalized_workspace_root = normalize_path(&workspace_root);
 		let normalized_manifest_path = normalize_path(&manifest_path);
+		Self::new_normalized(
+			ecosystem,
+			name,
+			normalized_manifest_path,
+			normalized_workspace_root,
+			current_version,
+			publish_state,
+		)
+	}
+
+	/// Construct a package record from paths that are already normalized/canonicalized.
+	///
+	/// Avoids repeated `fs::canonicalize` syscalls when paths come from a shared
+	/// [`WorkspaceDiscoveryScan`] or pre-normalized root.
+	#[must_use]
+	pub fn new_normalized(
+		ecosystem: Ecosystem,
+		name: impl Into<String>,
+		normalized_manifest_path: PathBuf,
+		normalized_workspace_root: PathBuf,
+		current_version: Option<Version>,
+		publish_state: PublishState,
+	) -> Self {
+		let name = name.into();
 		let id_path = normalized_manifest_path
 			.strip_prefix(&normalized_workspace_root)
 			.ok()
@@ -755,6 +778,9 @@ pub struct DiscoveryPathFilter {
 	input_root: PathBuf,
 	gitignore: Gitignore,
 	nested_git_cache: std::sync::Arc<std::sync::RwLock<HashMap<PathBuf, bool>>>,
+	root_has_git: bool,
+	root_has_ancestor_ignore: bool,
+	local_ignore_cache: std::sync::Arc<std::sync::RwLock<HashMap<PathBuf, bool>>>,
 }
 
 impl DiscoveryPathFilter {
@@ -763,6 +789,17 @@ impl DiscoveryPathFilter {
 	pub fn new(root: &Path) -> Self {
 		let input_root = root.to_path_buf();
 		let root = normalize_path(root);
+		Self::from_normalized_parts(root, input_root)
+	}
+
+	/// Build a discovery filter when `root` is already canonicalized/normalized.
+	#[must_use]
+	pub fn from_normalized_root(root: PathBuf) -> Self {
+		let input_root = root.clone();
+		Self::from_normalized_parts(root, input_root)
+	}
+
+	fn from_normalized_parts(root: PathBuf, input_root: PathBuf) -> Self {
 		let mut builder = GitignoreBuilder::new(&root);
 
 		for path in [root.join(".gitignore"), root.join(".git/info/exclude")] {
@@ -772,13 +809,74 @@ impl DiscoveryPathFilter {
 		}
 
 		let gitignore = builder.build().unwrap_or_else(|_| Gitignore::empty());
+		let root_has_git = root.join(".git").exists();
+		let root_has_ancestor_ignore = root_has_git
+			&& root
+				.ancestors()
+				.any(|dir| dir.join(".ignore").exists() || dir.join(".rgignore").exists());
 
 		Self {
 			root,
 			input_root,
 			gitignore,
 			nested_git_cache: std::sync::Arc::new(std::sync::RwLock::new(HashMap::new())),
+			root_has_git,
+			root_has_ancestor_ignore,
+			local_ignore_cache: std::sync::Arc::new(std::sync::RwLock::new(HashMap::new())),
 		}
+	}
+
+	/// Return `true` when `dir` cannot safely use the root-only ignore rules
+	/// (either the root lacks a `.git` boundary, an ancestor has `.ignore`/`.rgignore`,
+	/// `dir` is outside `self.root`, or a directory between `dir` and `self.root`
+	/// has its own `.gitignore`/`.ignore`/`.rgignore`/`.git`).
+	fn has_local_ignore_to_root(&self, dir: &Path) -> bool {
+		if !self.root_has_git || self.root_has_ancestor_ignore {
+			return true;
+		}
+		if !dir.starts_with(&self.root) {
+			return true;
+		}
+
+		let mut uncached = Vec::new();
+		let mut current = dir.to_path_buf();
+		let mut found = false;
+
+		while current != self.root {
+			if let Ok(cache) = self.local_ignore_cache.read()
+				&& let Some(&cached) = cache.get(&current)
+			{
+				found = cached;
+				break;
+			}
+
+			if current.join(".gitignore").exists()
+				|| current.join(".ignore").exists()
+				|| current.join(".rgignore").exists()
+				|| current.join(".git").exists()
+			{
+				found = true;
+				uncached.push(current);
+				break;
+			}
+
+			uncached.push(current.clone());
+			let Some(parent) = current.parent() else {
+				found = true;
+				break;
+			};
+			current = parent.to_path_buf();
+		}
+
+		if !uncached.is_empty()
+			&& let Ok(mut cache) = self.local_ignore_cache.write()
+		{
+			for path in uncached {
+				cache.insert(path, found);
+			}
+		}
+
+		found
 	}
 
 	/// Return `true` when `path` should be considered during discovery.
@@ -983,8 +1081,39 @@ pub fn workspace_glob_paths_many<'a, I>(
 where
 	I: IntoIterator<Item = &'a str>,
 {
+	workspace_glob_paths_many_inner(root, None, patterns, include_directories)
+}
+
+/// Return workspace paths for many glob patterns reusing an existing
+/// [`DiscoveryPathFilter`] built at the repository root.
+///
+/// Reusing a shared filter avoids repeated `fs::canonicalize`, `.gitignore`
+/// parsing, and parent-directory ignore probes when expanding workspace member
+/// globs across many nested workspaces inside a repository scan.
+pub fn workspace_glob_paths_many_with_filter<'a, I>(
+	root: &Path,
+	path_filter: &DiscoveryPathFilter,
+	patterns: I,
+	include_directories: bool,
+) -> MonochangeResult<BTreeMap<String, Vec<PathBuf>>>
+where
+	I: IntoIterator<Item = &'a str>,
+{
+	workspace_glob_paths_many_inner(root, Some(path_filter), patterns, include_directories)
+}
+
+fn workspace_glob_paths_many_inner<'a, I>(
+	root: &Path,
+	existing_filter: Option<&DiscoveryPathFilter>,
+	patterns: I,
+	include_directories: bool,
+) -> MonochangeResult<BTreeMap<String, Vec<PathBuf>>>
+where
+	I: IntoIterator<Item = &'a str>,
+{
 	let mut matched_paths_by_pattern = BTreeMap::<String, Vec<PathBuf>>::new();
-	let mut glob_requests_by_search_root = BTreeMap::<PathBuf, Vec<WorkspaceGlobRequest>>::new();
+	let mut glob_requests_by_search_root =
+		BTreeMap::<PathBuf, (Option<usize>, Vec<WorkspaceGlobRequest>)>::new();
 
 	for pattern in patterns {
 		if matched_paths_by_pattern.contains_key(pattern) {
@@ -1005,23 +1134,58 @@ where
 			MonochangeError::Config(format!("invalid glob pattern `{pattern}`: {error}"))
 		})?;
 		let search_root = workspace_glob_search_root(root, &pattern_text);
+		let pattern_max_depth = workspace_glob_max_depth(&pattern_text);
 		matched_paths_by_pattern.insert(pattern.to_string(), Vec::new());
 
 		if search_root.exists() {
-			glob_requests_by_search_root
+			let entry = glob_requests_by_search_root
 				.entry(search_root)
-				.or_default()
-				.push(WorkspaceGlobRequest {
-					pattern: pattern.to_string(),
-					matcher: pattern_matcher,
-				});
+				.or_insert_with(|| (Some(0), Vec::new()));
+			entry.0 = match (entry.0, pattern_max_depth) {
+				(Some(existing), Some(depth)) => Some(existing.max(depth)),
+				_ => None,
+			};
+			entry.1.push(WorkspaceGlobRequest {
+				pattern: pattern.to_string(),
+				matcher: pattern_matcher,
+			});
 		}
 	}
 
-	let match_options = workspace_glob_match_options();
+	if glob_requests_by_search_root.is_empty() {
+		return Ok(matched_paths_by_pattern);
+	}
 
-	for (search_root, requests) in glob_requests_by_search_root {
-		let path_filter = DiscoveryPathFilter::new(root);
+	let match_options = workspace_glob_match_options();
+	let owned_filter = existing_filter
+		.is_none()
+		.then(|| DiscoveryPathFilter::new(root));
+	let path_filter = existing_filter.unwrap_or_else(|| {
+		owned_filter
+			.as_ref()
+			.expect("owned_filter initialized when existing_filter is None")
+	});
+
+	for (search_root, (search_max_depth, requests)) in glob_requests_by_search_root {
+		if !path_filter.has_local_ignore_to_root(&search_root)
+			&& let Some(fast_matches) = try_direct_workspace_glob(
+				root,
+				&search_root,
+				search_max_depth,
+				path_filter,
+				&requests,
+				match_options,
+				include_directories,
+			) {
+			for (pattern, path) in fast_matches {
+				if let Some(matched_paths) = matched_paths_by_pattern.get_mut(pattern) {
+					matched_paths.push(path);
+				}
+			}
+			continue;
+		}
+
+		let walker_filter = path_filter.clone();
 		let mut builder = WalkBuilder::new(&search_root);
 		builder
 			.hidden(false)
@@ -1030,12 +1194,13 @@ where
 			.git_exclude(true)
 			.git_global(false)
 			.parents(true)
+			.max_depth(search_max_depth)
 			.filter_entry(move |entry| {
 				entry.depth() == 0
 					|| !entry
 						.file_type()
 						.is_some_and(|file_type| file_type.is_dir())
-					|| path_filter.should_descend_child(entry.path())
+					|| walker_filter.should_descend_child(entry.path())
 			});
 
 		for entry in builder.build() {
@@ -1070,6 +1235,109 @@ where
 	}
 
 	Ok(matched_paths_by_pattern)
+}
+
+fn try_direct_workspace_glob<'a>(
+	root: &Path,
+	search_root: &Path,
+	max_depth: Option<usize>,
+	path_filter: &DiscoveryPathFilter,
+	requests: &'a [WorkspaceGlobRequest],
+	match_options: MatchOptions,
+	include_directories: bool,
+) -> Option<Vec<(&'a str, PathBuf)>> {
+	if !search_root.is_dir() {
+		return None;
+	}
+
+	let mut results = Vec::new();
+	let mut stack = vec![(search_root.to_path_buf(), 0usize)];
+	let mut entries_buf = Vec::new();
+
+	while let Some((dir, depth)) = stack.pop() {
+		if max_depth.is_some_and(|limit| depth >= limit) {
+			continue;
+		}
+		let read_dir = fs::read_dir(&dir).ok()?;
+		entries_buf.clear();
+		for entry in read_dir.flatten() {
+			let file_name = entry.file_name();
+			if depth > 0
+				&& (file_name == ".gitignore"
+					|| file_name == ".ignore"
+					|| file_name == ".rgignore"
+					|| file_name == ".git")
+			{
+				return None;
+			}
+			let Ok(file_type) = entry.file_type() else {
+				continue;
+			};
+			entries_buf.push((entry.path(), file_type));
+		}
+
+		let next_depth = depth + 1;
+		for (path, file_type) in entries_buf.drain(..) {
+			let is_dir = file_type.is_dir();
+			let is_file = file_type.is_file();
+
+			if is_dir {
+				if !path_filter.should_descend_child(&path) {
+					continue;
+				}
+				if include_directories {
+					let relative_path = path.strip_prefix(root).unwrap_or(&path);
+					for request in requests {
+						if request
+							.matcher
+							.matches_path_with(relative_path, match_options)
+						{
+							results.push((request.pattern.as_str(), path.clone()));
+						}
+					}
+				}
+				if max_depth.is_none_or(|limit| next_depth < limit) {
+					stack.push((path, next_depth));
+				}
+			} else if is_file {
+				if !path_filter.allows_file_in_allowed_dir(&path) {
+					continue;
+				}
+				let relative_path = path.strip_prefix(root).unwrap_or(&path);
+				for request in requests {
+					if request
+						.matcher
+						.matches_path_with(relative_path, match_options)
+					{
+						results.push((request.pattern.as_str(), path.clone()));
+					}
+				}
+			}
+		}
+	}
+
+	Some(results)
+}
+
+fn workspace_glob_max_depth(pattern: &str) -> Option<usize> {
+	let mut saw_magic = false;
+	let mut remaining = 0usize;
+
+	for component in Path::new(pattern).components() {
+		let text = component.as_os_str().to_string_lossy();
+		if !saw_magic {
+			if !workspace_glob_has_magic(&text) {
+				continue;
+			}
+			saw_magic = true;
+		}
+		if text.contains("**") {
+			return None;
+		}
+		remaining += 1;
+	}
+
+	Some(remaining)
 }
 
 /// Return workspace paths matching a glob pattern without traversing ignored workspace trees.
@@ -3229,6 +3497,13 @@ pub struct TrustedPublishingSettings {
 	#[serde(default)]
 	pub workflow: Option<String>,
 	#[serde(default)]
+	pub environment: Option<String>,
+}
+
+#[derive(Debug, Clone, Eq, PartialEq)]
+pub struct GitHubTrustContext {
+	pub repository: String,
+	pub workflow: String,
 	pub environment: Option<String>,
 }
 
@@ -8456,11 +8731,13 @@ impl WorkspaceConfiguration {
 			|| self.prerelease.clone(),
 			|group| self.effective_group_prerelease(&group.id),
 		);
-		self.package_by_id(package_id)
+		match self
+			.package_by_id(package_id)
 			.and_then(|package| package.prerelease.as_ref())
-			.map_or(inherited.clone(), |override_cfg| {
-				override_cfg.apply_to(&inherited)
-			})
+		{
+			Some(override_cfg) => override_cfg.apply_to(&inherited),
+			None => inherited,
+		}
 	}
 
 	/// Return `true` when prerelease mode is enabled at the workspace level or
@@ -8468,14 +8745,17 @@ impl WorkspaceConfiguration {
 	#[must_use]
 	pub fn has_any_prerelease_enabled(&self) -> bool {
 		self.prerelease.enabled
-			|| self
-				.groups
-				.iter()
-				.any(|group| self.effective_group_prerelease(&group.id).enabled)
-			|| self
-				.packages
-				.iter()
-				.any(|package| self.effective_package_prerelease(&package.id).enabled)
+			|| self.groups.iter().any(|group| {
+				group
+					.prerelease
+					.as_ref()
+					.is_some_and(|override_cfg| override_cfg.enabled.unwrap_or(true))
+			}) || self.packages.iter().any(|package| {
+			package
+				.prerelease
+				.as_ref()
+				.is_some_and(|override_cfg| override_cfg.enabled.unwrap_or(true))
+		})
 	}
 
 	/// Return `true` when `package_id` has an effective prerelease configuration
@@ -8841,7 +9121,7 @@ pub struct WorkspaceDiscoveryScan {
 
 impl WorkspaceDiscoveryScan {
 	#[must_use]
-	fn ecosystem_bit(ecosystem: Ecosystem) -> u16 {
+	pub fn ecosystem_bit(ecosystem: Ecosystem) -> u16 {
 		match ecosystem {
 			Ecosystem::Cargo => SCAN_CARGO,
 			Ecosystem::Npm => SCAN_NPM,
@@ -8876,7 +9156,7 @@ impl WorkspaceDiscoveryScan {
 	/// Walk `root` once, applying each ecosystem's directory pruning rules and
 	/// bucketing every discovered manifest path.
 	#[must_use]
-	fn scan(root: &Path, initial_mask: u16) -> Self {
+	pub fn scan(root: &Path, initial_mask: u16) -> Self {
 		let normalized_root = normalize_path(root);
 		let mut scan = Self {
 			normalized_root: normalized_root.clone(),
@@ -8887,8 +9167,8 @@ impl WorkspaceDiscoveryScan {
 			return scan;
 		}
 
-		let filter =
-			(initial_mask & SCAN_FILTERED != 0).then(|| DiscoveryPathFilter::new(&normalized_root));
+		let filter = (initial_mask & SCAN_FILTERED != 0)
+			.then(|| DiscoveryPathFilter::from_normalized_root(normalized_root.clone()));
 		let mut stack: Vec<(PathBuf, u16, bool)> = vec![(normalized_root, initial_mask, false)];
 		let mut dir_files: Vec<(PathBuf, std::ffi::OsString, bool)> = Vec::new();
 		let mut dir_subdirs: Vec<(PathBuf, std::ffi::OsString)> = Vec::new();
@@ -9004,7 +9284,16 @@ impl WorkspaceDiscoveryScan {
 				let name = file_name.to_string_lossy();
 				if matches!(
 					name.as_ref(),
-					".git" | "target" | "node_modules" | ".devenv" | "book"
+					".git"
+						| "target" | "node_modules"
+						| ".devenv" | "book"
+						| ".venv" | "venv" | "__pycache__"
+						| ".dart_tool" | "Pods"
+						| "DerivedData" | ".gradle"
+						| "coverage" | ".monochange"
+						| ".next" | ".nuxt"
+						| ".svelte-kit" | ".turbo"
+						| ".cache"
 				) {
 					continue;
 				}
@@ -9383,22 +9672,23 @@ pub fn default_publish_order_dependency_fields(ecosystem: Ecosystem) -> &'static
 }
 
 pub fn materialize_dependency_edges(packages: &[PackageRecord]) -> Vec<DependencyEdge> {
-	let mut package_ids_by_name = BTreeMap::<String, Vec<(String, Option<Ecosystem>)>>::new();
+	let mut package_ids_by_name =
+		HashMap::<&str, Vec<(&str, Option<Ecosystem>)>>::with_capacity(packages.len());
 
 	for package in packages {
-		let names = std::iter::once((&package.name, None)).chain(
+		let names = std::iter::once((package.name.as_str(), None)).chain(
 			package
 				.metadata
 				.get(PACKAGE_DEPENDENCY_NAME_METADATA_KEY)
 				.filter(|alias| *alias != &package.name)
-				.map(|alias| (alias, Some(package.ecosystem))),
+				.map(|alias| (alias.as_str(), Some(package.ecosystem))),
 		);
 
 		for (name, ecosystem) in names {
-			let ids = package_ids_by_name.entry(name.clone()).or_default();
+			let ids = package_ids_by_name.entry(name).or_default();
 
-			if !ids.iter().any(|(id, _)| id == &package.id) {
-				ids.push((package.id.clone(), ecosystem));
+			if !ids.iter().any(|(id, _)| *id == package.id.as_str()) {
+				ids.push((package.id.as_str(), ecosystem));
 			}
 		}
 	}
@@ -9407,15 +9697,15 @@ pub fn materialize_dependency_edges(packages: &[PackageRecord]) -> Vec<Dependenc
 
 	for package in packages {
 		for dependency in &package.declared_dependencies {
-			if let Some(target_package_ids) = package_ids_by_name.get(&dependency.name) {
-				for (target_package_id, ecosystem) in target_package_ids {
+			if let Some(target_package_ids) = package_ids_by_name.get(dependency.name.as_str()) {
+				for &(target_package_id, ecosystem) in target_package_ids {
 					if ecosystem.is_some_and(|ecosystem| ecosystem != package.ecosystem) {
 						continue;
 					}
 
 					edges.push(DependencyEdge {
 						from_package_id: package.id.clone(),
-						to_package_id: target_package_id.clone(),
+						to_package_id: target_package_id.to_string(),
 						dependency_kind: dependency.kind,
 						source_kind: DependencySourceKind::Manifest,
 						version_constraint: dependency.version_constraint.clone(),

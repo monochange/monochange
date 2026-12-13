@@ -206,6 +206,17 @@ pub fn run_package_snapshot(
 	view: monochange_snapshot::SnapshotView,
 ) -> MonochangeResult<String> {
 	let configuration = monochange_config::load_workspace_configuration(root)?;
+	run_package_snapshot_with_configuration(root, &configuration, package_id, save, view)
+}
+
+/// Capture one configured package CLI snapshot using an already-loaded workspace configuration.
+pub fn run_package_snapshot_with_configuration(
+	root: &Path,
+	configuration: &monochange_core::WorkspaceConfiguration,
+	package_id: &str,
+	save: bool,
+	view: monochange_snapshot::SnapshotView,
+) -> MonochangeResult<String> {
 	let definition = configuration
 		.package_by_id(package_id)
 		.ok_or_else(|| MonochangeError::Config(format!("unknown package `{package_id}`")))?;
@@ -236,6 +247,14 @@ pub fn run_package_snapshot(
 /// baseline status.
 pub fn list_registered_clis(root: &Path) -> MonochangeResult<String> {
 	let configuration = monochange_config::load_workspace_configuration(root)?;
+	list_registered_clis_with_configuration(root, &configuration)
+}
+
+/// Print registered package CLIs using an already-loaded workspace configuration.
+pub fn list_registered_clis_with_configuration(
+	root: &Path,
+	configuration: &monochange_core::WorkspaceConfiguration,
+) -> MonochangeResult<String> {
 	let mut lines = Vec::new();
 
 	for definition in &configuration.packages {

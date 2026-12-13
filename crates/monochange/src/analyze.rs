@@ -6,7 +6,6 @@ use monochange_analysis::ChangeAnalysis;
 use monochange_analysis::ChangeFrame;
 use monochange_analysis::DetectionLevel;
 use monochange_analysis::ReleaseTrajectoryRefs;
-use monochange_config::load_workspace_configuration;
 use monochange_config::resolve_package_reference;
 use monochange_core::EffectiveReleaseIdentity;
 use monochange_core::MonochangeError;
@@ -25,6 +24,7 @@ use crate::output::text::TextReport;
 use crate::output::text::TextTheme;
 use crate::output::text::Tone;
 use crate::output::text::plural;
+use crate::release_artifacts::has_no_git_tags_fast;
 use crate::release_artifacts::latest_release_tag_in;
 
 #[derive(Debug, Clone, Eq, PartialEq, Serialize)]
@@ -66,8 +66,10 @@ pub(crate) struct AnalyzeReport {
 	warnings: Vec<String>,
 }
 
-pub(crate) async fn render_analyze_report(
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn render_analyze_report_with_configuration(
 	root: &Path,
+	configuration: monochange_core::WorkspaceConfiguration,
 	package_reference: &str,
 	release_ref: Option<&str>,
 	main_ref: Option<&str>,
@@ -77,7 +79,14 @@ pub(crate) async fn render_analyze_report(
 ) -> MonochangeResult<String> {
 	let detection_level = parse_detection_level(detection_level)?;
 	let refs = (release_ref, main_ref, head_ref);
-	let report = build_report(root, package_reference, refs, detection_level).await?;
+	let report = build_report(
+		root,
+		configuration,
+		package_reference,
+		refs,
+		detection_level,
+	)
+	.await?;
 
 	match format {
 		OutputFormat::Json | OutputFormat::JsonMin => {
@@ -89,12 +98,12 @@ pub(crate) async fn render_analyze_report(
 
 async fn build_report(
 	root: &Path,
+	configuration: monochange_core::WorkspaceConfiguration,
 	package_reference: &str,
 	refs: (Option<&str>, Option<&str>, Option<&str>),
 	detection_level: DetectionLevel,
 ) -> MonochangeResult<AnalyzeReport> {
 	let (release_ref, main_ref, head_ref) = refs;
-	let configuration = load_workspace_configuration(root)?;
 	let selected_package = resolve_selected_package(root, &configuration, package_reference)?;
 	let selected_package_id = preferred_package_id(&selected_package);
 	let selected_manifest_path = selected_package
@@ -125,8 +134,9 @@ async fn build_report(
 		detection_level,
 		..AnalysisConfig::default()
 	};
-	let session = monochange_analysis::AnalysisSession::new(root, config)?
-		.with_package_filter(Some(vec![selected_package_id.clone()]));
+	let session =
+		monochange_analysis::AnalysisSession::new_with_configuration(root, configuration, config)
+			.with_package_filter(Some(vec![selected_package_id.clone()]));
 	let mut warnings = Vec::new();
 	let (first_release, frames) = if let Some(release_ref) = &resolved_release_ref {
 		let refs = ReleaseTrajectoryRefs {
@@ -306,25 +316,6 @@ fn resolve_selected_package(
 		.find(|package| package.id == selected_record_id)
 		.cloned()
 		.expect("resolved package should exist in discovery packages"))
-}
-
-fn has_no_git_tags_fast(root: &Path) -> bool {
-	let git_dir = root.join(".git");
-	if !git_dir.is_dir() {
-		return false;
-	}
-	let tags_dir = git_dir.join("refs/tags");
-	let has_loose_tags = tags_dir.is_dir()
-		&& std::fs::read_dir(&tags_dir)
-			.ok()
-			.and_then(|mut entries| entries.next())
-			.is_some();
-	if has_loose_tags {
-		return false;
-	}
-	let packed_has_tags = std::fs::read_to_string(git_dir.join("packed-refs"))
-		.is_ok_and(|contents| contents.contains("refs/tags/"));
-	!packed_has_tags
 }
 
 async fn latest_release_tag_for_identity(

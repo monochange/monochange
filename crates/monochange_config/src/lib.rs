@@ -86,9 +86,50 @@ use std::path::PathBuf;
 
 use glob::Pattern;
 use ignore::WalkBuilder;
-use miette::LabeledSpan;
-use miette::SourceSpan;
 use monochange_core::AutoDiscoverPackageDefaults;
+
+#[derive(Debug, Clone, Copy, Eq, PartialEq)]
+struct SourceSpan {
+	offset: usize,
+	len: usize,
+}
+
+impl From<(usize, usize)> for SourceSpan {
+	fn from((offset, len): (usize, usize)) -> Self {
+		Self { offset, len }
+	}
+}
+
+#[derive(Debug, Clone, Eq, PartialEq)]
+struct LabeledSpan {
+	label: Option<String>,
+	span: SourceSpan,
+}
+
+impl LabeledSpan {
+	fn new(label: Option<String>, offset: usize, len: usize) -> Self {
+		Self {
+			label,
+			span: SourceSpan { offset, len },
+		}
+	}
+
+	fn new_with_span(label: Option<String>, span: SourceSpan) -> Self {
+		Self { label, span }
+	}
+
+	fn offset(&self) -> usize {
+		self.span.offset
+	}
+
+	fn len(&self) -> usize {
+		self.span.len
+	}
+
+	fn label(&self) -> Option<&str> {
+		self.label.as_deref()
+	}
+}
 use monochange_core::AutoDiscoverSettings;
 use monochange_core::BumpPropagation;
 use monochange_core::BumpPropagationMode;
@@ -873,7 +914,11 @@ pub(crate) struct RawChangelogSettings {
 #[cfg_attr(feature = "schema", schemars(rename = "changelog_type"))]
 pub(crate) struct RawChangelogType {
 	#[serde(default)]
-	pub bump: BumpSeverity,
+	#[cfg_attr(
+		feature = "schema",
+		schemars(with = "BumpSeverity", default = "BumpSeverity::default")
+	)]
+	pub bump: Option<BumpSeverity>,
 	pub section: String,
 	#[serde(default)]
 	pub description: Option<String>,
@@ -2060,21 +2105,22 @@ fn normalize_publish_settings(
 
 fn load_raw_configuration(root: &Path) -> MonochangeResult<(String, RawWorkspaceConfiguration)> {
 	let path = config_path(root);
-	let contents = if path.exists() {
-		fs::read_to_string(&path).map_err(|error| {
-			MonochangeError::Io(format!("failed to read {}: {error}", path.display()))
-		})?
-	} else {
-		String::new()
-	};
-	let raw = if path.exists() {
-		toml::from_str::<RawWorkspaceConfiguration>(&contents)
-			.map_err(|error| toml_syntax_diagnostic(&path, &contents, &error))?
-	} else {
-		RawWorkspaceConfiguration::default()
-	};
-
-	Ok((contents, raw))
+	match fs::read_to_string(&path) {
+		Ok(contents) => {
+			let raw = toml::from_str::<RawWorkspaceConfiguration>(&contents)
+				.map_err(|error| toml_syntax_diagnostic(&path, &contents, &error))?;
+			Ok((contents, raw))
+		}
+		Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+			Ok((String::new(), RawWorkspaceConfiguration::default()))
+		}
+		Err(error) => {
+			Err(MonochangeError::Io(format!(
+				"failed to read {}: {error}",
+				path.display()
+			)))
+		}
+	}
 }
 
 /// Load only CLI command metadata from `monochange.toml`.
@@ -2908,6 +2954,7 @@ pub struct ChangesetLoadContext<'a> {
 	groups_by_id: HashMap<&'a str, &'a GroupDefinition>,
 	package_reference_matches: HashMap<String, Vec<&'a str>>,
 	package_versions: HashMap<&'a str, &'a Version>,
+	default_change_types: ChangeTypeLookup<'a>,
 	change_types_by_target: HashMap<&'a str, ChangeTypeLookup<'a>>,
 }
 
@@ -2949,44 +2996,55 @@ pub fn build_changeset_load_context<'a>(
 		})
 		.collect::<HashMap<_, _>>();
 	let mut package_reference_matches = HashMap::<String, Vec<&'a str>>::new();
-	let mut configured_id_matches = HashMap::<String, Vec<&'a str>>::new();
-	// Canonicalize the workspace root once instead of re-resolving it for every
-	// package reference below; discovery usually runs this per changeset file.
-	let normalized_root = normalize_path(configuration.root_path.as_path());
 
-	for package in packages {
-		if let Some(config_id) = package.metadata.get("config_id") {
-			configured_id_matches
-				.entry(config_id.clone())
-				.or_default()
-				.push(package.id.as_str());
+	if !packages.is_empty() {
+		let mut configured_id_matches = HashMap::<String, Vec<&'a str>>::new();
+		// Canonicalize the workspace root once instead of re-resolving it for every
+		// package reference below; discovery usually runs this per changeset file.
+		let normalized_root = normalize_path(configuration.root_path.as_path());
+
+		for package in packages {
+			if let Some(config_id) = package.metadata.get("config_id") {
+				configured_id_matches
+					.entry(config_id.clone())
+					.or_default()
+					.push(package.id.as_str());
+			}
+
+			for reference in changeset_package_references(&normalized_root, package) {
+				package_reference_matches
+					.entry(reference)
+					.or_default()
+					.push(package.id.as_str());
+			}
 		}
 
-		for reference in changeset_package_references(&normalized_root, package) {
-			package_reference_matches
-				.entry(reference)
-				.or_default()
-				.push(package.id.as_str());
-		}
+		// Explicit IDs identify one configured target even when published names overlap.
+		package_reference_matches.extend(configured_id_matches);
 	}
 
-	// Explicit IDs identify one configured target even when published names overlap.
-	package_reference_matches.extend(configured_id_matches);
-
+	let default_change_types = build_change_type_lookup(&configuration.changelog, &[]);
 	let mut change_types_by_target = HashMap::new();
 
 	for package in &configuration.packages {
-		change_types_by_target.insert(
-			package.id.as_str(),
-			build_change_type_lookup(&configuration.changelog, &package.excluded_changelog_types),
-		);
+		if !package.excluded_changelog_types.is_empty() {
+			change_types_by_target.insert(
+				package.id.as_str(),
+				build_change_type_lookup(
+					&configuration.changelog,
+					&package.excluded_changelog_types,
+				),
+			);
+		}
 	}
 
 	for group in &configuration.groups {
-		change_types_by_target.insert(
-			group.id.as_str(),
-			build_change_type_lookup(&configuration.changelog, &group.excluded_changelog_types),
-		);
+		if !group.excluded_changelog_types.is_empty() {
+			change_types_by_target.insert(
+				group.id.as_str(),
+				build_change_type_lookup(&configuration.changelog, &group.excluded_changelog_types),
+			);
+		}
 	}
 
 	ChangesetLoadContext {
@@ -2995,6 +3053,7 @@ pub fn build_changeset_load_context<'a>(
 		groups_by_id,
 		package_reference_matches,
 		package_versions,
+		default_change_types,
 		change_types_by_target,
 	}
 }
@@ -3436,14 +3495,25 @@ fn resolve_package_reference_with_context(
 	}
 }
 
+fn change_type_lookup_for_target<'a>(
+	context: &'a ChangesetLoadContext<'_>,
+	target: &str,
+) -> Option<&'a ChangeTypeLookup<'a>> {
+	if let Some(lookup) = context.change_types_by_target.get(target) {
+		return Some(lookup);
+	}
+	if context.package_ids.contains(target) || context.groups_by_id.contains_key(target) {
+		return Some(&context.default_change_types);
+	}
+	None
+}
+
 fn configured_change_type_default_bump_with_context(
 	context: &ChangesetLoadContext<'_>,
 	target: &str,
 	change_type: &str,
 ) -> Option<BumpSeverity> {
-	context
-		.change_types_by_target
-		.get(target)
+	change_type_lookup_for_target(context, target)
 		.and_then(|lookup| lookup.default_bumps.get(change_type))
 		.copied()
 }
@@ -3451,12 +3521,9 @@ fn configured_change_type_default_bump_with_context(
 fn configured_change_types_with_context<'a>(
 	context: &'a ChangesetLoadContext<'_>,
 	target: &str,
-) -> Vec<&'a str> {
-	context
-		.change_types_by_target
-		.get(target)
-		.map(|lookup| lookup.valid_types.clone())
-		.unwrap_or_default()
+) -> &'a [&'a str] {
+	change_type_lookup_for_target(context, target)
+		.map_or(&[], |lookup| lookup.valid_types.as_slice())
 }
 
 /// Normalize CRLF and bare-CR line endings to LF without copying LF-only text.
@@ -3469,6 +3536,125 @@ fn normalize_changeset_line_endings(contents: &str) -> Cow<'_, str> {
 	} else {
 		Cow::Borrowed(contents)
 	}
+}
+
+/// Fast-path parser for the common flat `target: change_type` YAML frontmatter.
+///
+/// Falls back to `None` (deferring to `serde_yaml_ng`) on any nested mapping,
+/// comment, escape sequence, YAML keyword/number literal, duplicate key, or
+/// syntax error so diagnostic messages and YAML semantics stay identical.
+fn try_parse_simple_scalar_frontmatter(frontmatter: &str) -> Option<Vec<(&str, &str)>> {
+	let mut entries: Vec<(&str, &str)> = Vec::new();
+
+	for raw_line in frontmatter.lines() {
+		let line = raw_line.trim_end_matches([' ', '\t']);
+		if line.is_empty() {
+			continue;
+		}
+		if line.starts_with([' ', '\t', '#', '-', '?', ':', '[', '{']) {
+			return None;
+		}
+		let (raw_key, raw_value) = line.split_once(':')?;
+		let key_trimmed = raw_key.trim_end_matches([' ', '\t']);
+		let key = if let Some(inner) = key_trimmed
+			.strip_prefix('"')
+			.and_then(|rest| rest.strip_suffix('"'))
+		{
+			if inner.is_empty() || inner.contains(['\\', '"']) {
+				return None;
+			}
+			inner
+		} else {
+			if key_trimmed.is_empty()
+				|| !is_simple_yaml_key(key_trimmed)
+				|| is_yaml_reserved_word(key_trimmed)
+			{
+				return None;
+			}
+			key_trimmed
+		};
+
+		let value = raw_value.trim_matches([' ', '\t']);
+		if value.is_empty() || !is_simple_yaml_scalar(value) || is_yaml_reserved_word(value) {
+			return None;
+		}
+
+		if entries.iter().any(|(existing, _)| *existing == key) {
+			return None;
+		}
+		entries.push((key, value));
+	}
+
+	(!entries.is_empty()).then_some(entries)
+}
+
+fn is_simple_yaml_key(text: &str) -> bool {
+	let bytes = text.as_bytes();
+	let Some(&first) = bytes.first() else {
+		return false;
+	};
+	if !(first.is_ascii_alphabetic() || first == b'_') {
+		return false;
+	}
+	bytes
+		.iter()
+		.all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'/'))
+}
+
+fn is_simple_yaml_scalar(text: &str) -> bool {
+	let bytes = text.as_bytes();
+	let Some(&first) = bytes.first() else {
+		return false;
+	};
+	if !(first.is_ascii_alphabetic() || first == b'_') {
+		return false;
+	}
+	bytes
+		.iter()
+		.all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+}
+
+fn is_yaml_reserved_word(text: &str) -> bool {
+	text.eq_ignore_ascii_case("true")
+		|| text.eq_ignore_ascii_case("false")
+		|| text.eq_ignore_ascii_case("null")
+		|| text.eq_ignore_ascii_case("yes")
+		|| text.eq_ignore_ascii_case("no")
+		|| text.eq_ignore_ascii_case("on")
+		|| text.eq_ignore_ascii_case("off")
+}
+
+fn resolve_scalar_change_type_with_context(
+	token: &str,
+	changes_path: &Path,
+	package: &str,
+	context: &ChangesetLoadContext<'_>,
+) -> MonochangeResult<ParsedMarkdownChangeTarget> {
+	if let Some(default_bump) =
+		configured_change_type_default_bump_with_context(context, package, token)
+	{
+		return Ok((
+			Some(default_bump),
+			None,
+			Some(token.to_string()),
+			Vec::new(),
+		));
+	}
+
+	if context.package_ids.contains(package) || context.groups_by_id.contains_key(package) {
+		let valid_types = configured_change_types_with_context(context, package);
+		let valid_types_help = if valid_types.is_empty() {
+			"no configured types are available for this target".to_string()
+		} else {
+			format!("valid types: {}", valid_types.join(", "))
+		};
+		return Err(MonochangeError::Config(format!(
+			"failed to parse {}: target `{package}` has invalid scalar change type `{token}`; {valid_types_help}",
+			changes_path.display()
+		)));
+	}
+
+	Ok((None, None, Some(token.to_string()), Vec::new()))
 }
 
 fn parse_markdown_change_file_with_context(
@@ -3490,9 +3676,29 @@ fn parse_markdown_change_file_with_context(
 		)));
 	};
 	let body = body_with_separator.trim();
+
+	if let Some(simple_entries) = try_parse_simple_scalar_frontmatter(frontmatter) {
+		let (reason, details) = markdown_change_text(body);
+		let mut changes = Vec::with_capacity(simple_entries.len());
+		for (package, token) in simple_entries {
+			let (requested_bump, explicit_version, change_type, caused_by) =
+				resolve_scalar_change_type_with_context(token, changes_path, package, context)?;
+			changes.push(RawChangeEntry {
+				package: package.to_string(),
+				bump: requested_bump,
+				version: explicit_version,
+				reason: reason.clone(),
+				details: details.clone(),
+				change_type,
+				caused_by,
+			});
+		}
+		return Ok(RawChangeFile { changes });
+	}
+
 	let mapping = parse_changeset_frontmatter(&contents, frontmatter, changes_path)?;
 	let (reason, details) = markdown_change_text(body);
-	let mut changes = Vec::new();
+	let mut changes = Vec::with_capacity(mapping.len());
 
 	for (key, value) in &mapping {
 		let Some(package) = key.as_str() else {
@@ -3532,31 +3738,7 @@ fn parse_markdown_change_target_with_context(
 		.map(str::trim)
 		.filter(|value| !value.is_empty())
 	{
-		if let Some(default_bump) =
-			configured_change_type_default_bump_with_context(context, package, token)
-		{
-			return Ok((
-				Some(default_bump),
-				None,
-				Some(token.to_string()),
-				Vec::new(),
-			));
-		}
-
-		if context.package_ids.contains(package) || context.groups_by_id.contains_key(package) {
-			let valid_types = configured_change_types_with_context(context, package);
-			let valid_types_help = if valid_types.is_empty() {
-				"no configured types are available for this target".to_string()
-			} else {
-				format!("valid types: {}", valid_types.join(", "))
-			};
-			return Err(MonochangeError::Config(format!(
-				"failed to parse {}: target `{package}` has invalid scalar change type `{token}`; {valid_types_help}",
-				changes_path.display()
-			)));
-		}
-
-		return Ok((None, None, Some(token.to_string()), Vec::new()));
+		return resolve_scalar_change_type_with_context(token, changes_path, package, context);
 	}
 
 	let Some(mapping) = value.as_mapping() else {
@@ -3782,55 +3964,6 @@ pub fn resolve_package_reference(
 			)))
 		}
 	}
-}
-
-/// Parse a markdown changeset file without a pre-built context.
-///
-/// Prefer [`parse_markdown_change_file_with_context`] for batch changeset loading
-/// as it reuses pre-computed lookup maps instead of rebuilding them for each file.
-fn parse_markdown_change_file(
-	contents: &str,
-	changes_path: &Path,
-	configuration: &WorkspaceConfiguration,
-) -> MonochangeResult<RawChangeFile> {
-	// Normalize all line ending styles to LF: CRLF (Windows), bare CR
-	// (classic Mac), and mixed endings.
-	let contents = normalize_changeset_line_endings(contents);
-	let Some(without_opening) = contents.strip_prefix("---") else {
-		return Err(MonochangeError::Config(format!(
-			"failed to parse {}: missing markdown frontmatter",
-			changes_path.display()
-		)));
-	};
-	let Some((frontmatter, body_with_separator)) = without_opening.split_once("\n---\n") else {
-		return Err(MonochangeError::Config(format!(
-			"failed to parse {}: unterminated markdown frontmatter",
-			changes_path.display()
-		)));
-	};
-	let body = body_with_separator.trim();
-	let mapping = parse_changeset_frontmatter(&contents, frontmatter, changes_path)?;
-	let (reason, details) = markdown_change_text(body);
-	let mut changes = Vec::new();
-
-	for (key, value) in &mapping {
-		let Some(package) = key.as_str() else {
-			continue;
-		};
-		let (requested_bump, explicit_version, change_type, caused_by) =
-			parse_markdown_change_target(value, changes_path, package, configuration)?;
-		changes.push(RawChangeEntry {
-			package: package.to_string(),
-			bump: requested_bump,
-			version: explicit_version,
-			reason: reason.clone(),
-			details: details.clone(),
-			change_type,
-			caused_by,
-		});
-	}
-
-	Ok(RawChangeFile { changes })
 }
 
 fn parse_changeset_frontmatter(
@@ -4132,233 +4265,6 @@ fn lint_bump_option(
 	})
 }
 
-#[allow(dead_code)]
-fn lint_markdown_changeset(
-	body: &str,
-	changes: &[RawChangeEntry],
-	settings: &ChangesetLintSettings,
-	changes_path: &Path,
-) -> MonochangeResult<()> {
-	lint_markdown_summary(body, settings, changes_path)?;
-
-	if settings.no_section_headings {
-		lint_markdown_no_section_headings(body, changes, changes_path)?;
-	}
-
-	for change in changes {
-		if let Some(bump) = change.bump
-			&& let Some(scoped) = settings.bump.get(&bump)
-		{
-			lint_markdown_scope(body, change, scoped, changes_path)?;
-		}
-
-		if let Some(change_type) = &change.change_type
-			&& let Some(scoped) = changeset_type_lint_settings(settings, change_type)
-		{
-			lint_markdown_scope(body, change, scoped, changes_path)?;
-		}
-	}
-
-	Ok(())
-}
-
-#[allow(dead_code)]
-fn lint_markdown_no_section_headings(
-	body: &str,
-	changes: &[RawChangeEntry],
-	changes_path: &Path,
-) -> MonochangeResult<()> {
-	let change_types = changes
-		.iter()
-		.filter_map(|change| change.change_type.as_deref())
-		.collect::<BTreeSet<_>>();
-
-	for change_type in change_types {
-		if markdown_has_heading(body, change_type) {
-			return Err(changeset_lint_error(
-				changes_path,
-				format!("changeset type `{change_type}` must not also be used as a heading"),
-			));
-		}
-	}
-
-	Ok(())
-}
-
-#[allow(dead_code)]
-fn changeset_type_lint_settings<'settings>(
-	settings: &'settings ChangesetLintSettings,
-	change_type: &str,
-) -> Option<&'settings ChangesetScopedLintSettings> {
-	settings.types.get(change_type).or_else(|| {
-		settings.types.iter().find_map(|(configured_type, scoped)| {
-			configured_type
-				.eq_ignore_ascii_case(change_type)
-				.then_some(scoped)
-		})
-	})
-}
-
-#[allow(dead_code)]
-fn lint_markdown_summary(
-	body: &str,
-	settings: &ChangesetLintSettings,
-	changes_path: &Path,
-) -> MonochangeResult<()> {
-	let summary_settings = &settings.summary;
-	let Some(first_line) = first_non_empty_line(body) else {
-		if summary_settings.required {
-			return Err(changeset_lint_error(
-				changes_path,
-				"changeset body must start with a summary heading",
-			));
-		}
-
-		return Ok(());
-	};
-
-	let heading_level = markdown_heading_level(first_line);
-
-	if summary_settings.required && heading_level.is_none() {
-		return Err(changeset_lint_error(
-			changes_path,
-			"changeset body must start with a summary heading",
-		));
-	}
-
-	if let (Some(required_level), Some(actual_level)) =
-		(summary_settings.heading_level, heading_level)
-		&& actual_level != required_level
-	{
-		return Err(changeset_lint_error(
-			changes_path,
-			format!(
-				"changeset summary heading must use level {required_level}, found level {actual_level}"
-			),
-		));
-	}
-
-	let summary =
-		markdown_heading_text(first_line).unwrap_or_else(|| first_line.trim().to_string());
-
-	if let Some(min_length) = summary_settings.min_length
-		&& summary.chars().count() < min_length
-	{
-		return Err(changeset_lint_error(
-			changes_path,
-			format!("changeset summary must be at least {min_length} characters"),
-		));
-	}
-	let summary_is_heading = heading_level.is_some();
-	let effective_max_length = if summary_is_heading {
-		summary_settings
-			.max_length
-			.or(summary_settings.max_heading_length)
-	} else {
-		summary_settings.max_length
-	};
-
-	if let Some(max) = effective_max_length
-		&& summary.chars().count() > max
-	{
-		let subject = if summary_is_heading {
-			"changeset header"
-		} else {
-			"changeset summary"
-		};
-		return Err(changeset_lint_error(
-			changes_path,
-			format!("{subject} must be at most {max} characters"),
-		));
-	}
-
-	if summary_settings.forbid_trailing_period && summary.ends_with('.') {
-		return Err(changeset_lint_error(
-			changes_path,
-			"changeset summary must not end with a period",
-		));
-	}
-
-	if summary_settings.forbid_conventional_commit_prefix
-		&& has_conventional_commit_prefix(&summary)
-	{
-		return Err(changeset_lint_error(
-			changes_path,
-			"changeset summary must not use a conventional-commit prefix",
-		));
-	}
-
-	Ok(())
-}
-
-#[allow(dead_code)]
-fn lint_markdown_scope(
-	body: &str,
-	change: &RawChangeEntry,
-	settings: &ChangesetScopedLintSettings,
-	changes_path: &Path,
-) -> MonochangeResult<()> {
-	if let Some(required_bump) = settings.required_bump
-		&& change.bump != Some(required_bump)
-	{
-		let actual = change
-			.bump
-			.map_or_else(|| "auto".to_string(), |bump| bump.to_string());
-		return Err(changeset_lint_error(
-			changes_path,
-			format!(
-				"changeset type `{}` requires bump `{required_bump}`, found `{actual}`",
-				change.change_type.as_deref().unwrap_or("<unknown>")
-			),
-		));
-	}
-
-	for section in &settings.required_sections {
-		if !markdown_has_heading(body, section) {
-			return Err(changeset_lint_error(
-				changes_path,
-				format!("changeset must include a `{section}` section"),
-			));
-		}
-	}
-
-	for heading in &settings.forbidden_headings {
-		if markdown_has_heading(body, heading) {
-			return Err(changeset_lint_error(
-				changes_path,
-				format!("changeset must not use `{heading}` as a heading"),
-			));
-		}
-	}
-
-	if let Some(min_body_chars) = settings.min_body_chars
-		&& body.trim().chars().count() < min_body_chars
-	{
-		return Err(changeset_lint_error(
-			changes_path,
-			format!("changeset body must be at least {min_body_chars} characters"),
-		));
-	}
-
-	if let Some(max_body_chars) = settings.max_body_chars
-		&& body.trim().chars().count() > max_body_chars
-	{
-		return Err(changeset_lint_error(
-			changes_path,
-			format!("changeset body must be at most {max_body_chars} characters"),
-		));
-	}
-
-	if settings.require_code_block && !markdown_has_code_block(body) {
-		return Err(changeset_lint_error(
-			changes_path,
-			"changeset must include a fenced code block",
-		));
-	}
-
-	Ok(())
-}
-
 pub(crate) fn first_non_empty_line(markdown: &str) -> Option<&str> {
 	markdown.lines().find_map(|line| {
 		let trimmed = line.trim();
@@ -4403,231 +4309,6 @@ pub(crate) fn has_conventional_commit_prefix(summary: &str) -> bool {
 		kind,
 		"build" | "chore" | "ci" | "docs" | "feat" | "fix" | "perf" | "refactor" | "style" | "test"
 	)
-}
-
-#[allow(dead_code)]
-fn changeset_lint_error(path: &Path, message: impl Into<String>) -> MonochangeError {
-	MonochangeError::Config(format!(
-		"changeset lint failed for {}: {}",
-		path.display(),
-		message.into()
-	))
-}
-
-fn configured_change_sections<'config>(
-	configuration: &'config WorkspaceConfiguration,
-	_target: &str,
-) -> &'config ChangelogSettings {
-	&configuration.changelog
-}
-
-fn configured_change_type_default_bump(
-	configuration: &WorkspaceConfiguration,
-	target: &str,
-	change_type: &str,
-) -> Option<BumpSeverity> {
-	let excluded = configured_excluded_types(configuration, target);
-
-	if excluded.contains(&change_type) {
-		return None;
-	}
-
-	configured_change_sections(configuration, target)
-		.types
-		.get(change_type)
-		.map(|typ| typ.bump)
-}
-
-fn configured_change_types(configuration: &WorkspaceConfiguration, target: &str) -> Vec<String> {
-	let excluded = configured_excluded_types(configuration, target);
-	configured_change_sections(configuration, target)
-		.types
-		.keys()
-		.filter(|key| !excluded.contains(&key.as_str()))
-		.cloned()
-		.collect::<BTreeSet<_>>()
-		.into_iter()
-		.collect()
-}
-
-fn configured_excluded_types<'a>(
-	configuration: &'a WorkspaceConfiguration,
-	target: &str,
-) -> Vec<&'a str> {
-	if let Some(package) = configuration.package_by_id(target) {
-		return package
-			.excluded_changelog_types
-			.iter()
-			.map(String::as_str)
-			.collect();
-	}
-
-	if let Some(group) = configuration.group_by_id(target) {
-		return group
-			.excluded_changelog_types
-			.iter()
-			.map(String::as_str)
-			.collect();
-	}
-
-	Vec::new()
-}
-
-fn validate_configured_change_type(
-	configuration: &WorkspaceConfiguration,
-	changes_path: &Path,
-	target: &str,
-	change_type: &str,
-) -> MonochangeResult<()> {
-	if configuration.package_by_id(target).is_none() && configuration.group_by_id(target).is_none()
-	{
-		return Ok(());
-	}
-	let valid_types = configured_change_types(configuration, target);
-
-	if valid_types.iter().any(|candidate| candidate == change_type) {
-		return Ok(());
-	}
-	let valid_types_help = if valid_types.is_empty() {
-		"no configured types are available for this target".to_string()
-	} else {
-		format!("valid types: {}", valid_types.join(", "))
-	};
-
-	Err(MonochangeError::Config(format!(
-		"failed to parse {}: target `{target}` has invalid type `{change_type}`; {valid_types_help}",
-		changes_path.display()
-	)))
-}
-
-/// Parse a markdown changeset target without a pre-built context.
-///
-/// Prefer [`parse_markdown_change_target_with_context`] for batch changeset loading.
-fn parse_markdown_change_target(
-	value: &serde_yaml_ng::Value,
-	changes_path: &Path,
-	package: &str,
-	configuration: &WorkspaceConfiguration,
-) -> MonochangeResult<ParsedMarkdownChangeTarget> {
-	if let Some(token) = value
-		.as_str()
-		.map(str::trim)
-		.filter(|value| !value.is_empty())
-	{
-		if let Some(default_bump) =
-			configured_change_type_default_bump(configuration, package, token)
-		{
-			return Ok((
-				Some(default_bump),
-				None,
-				Some(token.to_string()),
-				Vec::new(),
-			));
-		}
-
-		if configuration.package_by_id(package).is_some()
-			|| configuration.group_by_id(package).is_some()
-		{
-			let valid_types = configured_change_types(configuration, package);
-			let valid_types_help = if valid_types.is_empty() {
-				"no configured types are available for this target".to_string()
-			} else {
-				format!("valid types: {}", valid_types.join(", "))
-			};
-			return Err(MonochangeError::Config(format!(
-				"failed to parse {}: target `{package}` has invalid scalar change type `{token}`; {valid_types_help}",
-				changes_path.display()
-			)));
-		}
-
-		return Ok((None, None, Some(token.to_string()), Vec::new()));
-	}
-
-	let Some(mapping) = value.as_mapping() else {
-		return Err(MonochangeError::Config(format!(
-			"failed to parse {}: target `{package}` must map to a configured change type or to a table with `bump`, `version`, `type`, and/or `caused_by`",
-			changes_path.display()
-		)));
-	};
-
-	let allowed_keys = ["bump", "version", "type", "caused_by"];
-	let unknown_keys = mapping
-		.keys()
-		.filter_map(serde_yaml_ng::Value::as_str)
-		.filter(|key| !allowed_keys.contains(key))
-		.collect::<Vec<_>>();
-
-	if !unknown_keys.is_empty() {
-		return Err(MonochangeError::Config(format!(
-			"failed to parse {}: target `{package}` uses unsupported field(s): {}",
-			changes_path.display(),
-			unknown_keys.join(", ")
-		)));
-	}
-
-	let bump = mapping
-		.get(serde_yaml_ng::Value::String("bump".to_string()))
-		.and_then(serde_yaml_ng::Value::as_str)
-		.map(|value| {
-			parse_bump_severity(value).ok_or_else(|| {
-				MonochangeError::Config(format!(
-					"failed to parse {}: target `{package}` has invalid bump `{value}`; expected `none`, `patch`, `minor`, or `major`",
-					changes_path.display()
-				))
-			})
-		})
-		.transpose()?;
-	let version = mapping
-		.get(serde_yaml_ng::Value::String("version".to_string()))
-		.and_then(serde_yaml_ng::Value::as_str)
-		.map(|value| {
-			Version::parse(value).map_err(|error| {
-				MonochangeError::Config(format!(
-					"failed to parse {}: target `{package}` has invalid version `{value}`: {error}",
-					changes_path.display()
-				))
-			})
-		})
-		.transpose()?;
-	let change_type = mapping
-		.get(serde_yaml_ng::Value::String("type".to_string()))
-		.and_then(serde_yaml_ng::Value::as_str)
-		.map(str::trim)
-		.filter(|value| !value.is_empty())
-		.map(ToString::to_string);
-	let caused_by = parse_caused_by_refs(
-		mapping.get(serde_yaml_ng::Value::String("caused_by".to_string())),
-		changes_path,
-		package,
-		|reference| {
-			configuration.package_by_id(reference).is_some()
-				|| configuration.group_by_id(reference).is_some()
-		},
-	)?;
-
-	if let Some(change_type) = change_type.as_deref() {
-		validate_configured_change_type(configuration, changes_path, package, change_type)?;
-	}
-
-	if bump.is_none() && version.is_none() && change_type.is_none() {
-		return Err(MonochangeError::Config(format!(
-			"failed to parse {}: target `{package}` must declare `bump`, `version`, `type`, or a valid scalar shorthand",
-			changes_path.display()
-		)));
-	}
-
-	if bump == Some(BumpSeverity::None)
-		&& version.is_none()
-		&& change_type.is_none()
-		&& caused_by.is_empty()
-	{
-		return Err(MonochangeError::Config(format!(
-			"failed to parse {}: target `{package}` must not use `bump = \"none\"` without also declaring `type`, `version`, or `caused_by`",
-			changes_path.display()
-		)));
-	}
-
-	Ok((bump, version, change_type, caused_by))
 }
 
 pub(crate) fn parse_bump_severity(value: &str) -> Option<BumpSeverity> {
@@ -5758,25 +5439,21 @@ fn build_changelog_settings(raw: RawChangelogSettings) -> ChangelogSettings {
 		style,
 		release_notes,
 	} = raw;
-	let types = raw_types
-		.iter()
-		.map(|(name, typ)| {
-			(
-				name.clone(),
-				monochange_core::ChangelogType {
-					bump: typ.bump,
-					section: typ.section.clone(),
-					description: typ.description.clone(),
-				},
-			)
-		})
-		.collect::<BTreeMap<_, _>>();
-	let type_streams = raw_types
-		.into_iter()
-		.filter_map(|(name, typ)| {
-			(typ.stream != monochange_core::DEFAULT_CHANGELOG_STREAM).then_some((name, typ.stream))
-		})
-		.collect::<BTreeMap<_, _>>();
+	let mut types = BTreeMap::new();
+	let mut type_streams = BTreeMap::new();
+	for (name, typ) in raw_types {
+		if typ.stream != monochange_core::DEFAULT_CHANGELOG_STREAM {
+			type_streams.insert(name.clone(), typ.stream);
+		}
+		types.insert(
+			name,
+			monochange_core::ChangelogType {
+				bump: typ.bump.unwrap_or_default(),
+				section: typ.section,
+				description: typ.description,
+			},
+		);
+	}
 	streams
 		.entry(monochange_core::DEFAULT_CHANGELOG_STREAM.to_string())
 		.or_default();
@@ -5855,7 +5532,7 @@ fn validate_changelog_configuration(
 		));
 	}
 
-	validate_changelog_types(contents, changelog)?;
+	validate_changelog_types(changelog)?;
 
 	let configured_targets = packages
 		.iter()
@@ -5928,27 +5605,17 @@ fn validate_changelog_templates(templates: &[String]) -> MonochangeResult<()> {
 }
 
 /// Validates that each declared type sets a bump and names a section and stream that exist.
-///
-/// The bump check reads the raw TOML because the parsed type fills in a default, which would hide a
-/// type that never declared one.
-fn validate_changelog_types(
-	contents: &str,
-	changelog: &RawChangelogSettings,
-) -> MonochangeResult<()> {
+fn validate_changelog_types(changelog: &RawChangelogSettings) -> MonochangeResult<()> {
 	if changelog.types.is_empty() {
 		return Ok(());
 	}
-
-	let config_document = toml::from_str::<toml::Value>(contents).map_err(|error| {
-		MonochangeError::Config(format!("failed to parse monochange.toml: {error}"))
-	})?;
 
 	// Types and sections inherit the built-in set, so a declared type may name
 	// either a section it declares itself or a built-in one.
 	let built_in_sections = ChangelogSettings::defaults().sections;
 
 	for (type_key, typ) in &changelog.types {
-		if !raw_changelog_type_has_field(&config_document, type_key, "bump") {
+		if typ.bump.is_none() {
 			return Err(MonochangeError::Config(format!(
 				"[changelog].types.{type_key} must declare a `bump` default (`none`, `patch`, `minor`, or `major`)"
 			)));
@@ -6115,15 +5782,6 @@ fn validate_append_changelog_format(
 	Err(MonochangeError::Config(format!(
 		"{scope} changelog uses standalone format `{format}`; configure JSON or text under [changelog.outputs] with `mode = \"release\"`"
 	)))
-}
-
-fn raw_changelog_type_has_field(document: &toml::Value, type_key: &str, field: &str) -> bool {
-	document
-		.get("changelog")
-		.and_then(|changelog| changelog.get("types"))
-		.and_then(|types| types.get(type_key))
-		.and_then(toml::Value::as_table)
-		.is_some_and(|type_config| type_config.contains_key(field))
 }
 
 fn validate_changelog_keys<K, V>(
@@ -8294,36 +7952,12 @@ pub fn validate_workspace_with_config(
 		.collect::<Vec<_>>();
 	let mut errors = Vec::new();
 
-	// Build the package/group target lookup once instead of rebuilding the same
-	// sets for every changeset file.
-	let package_ids = configuration
-		.packages
-		.iter()
-		.map(|package| package.id.as_str())
-		.collect::<BTreeSet<_>>();
-	let group_members = configuration
-		.groups
-		.iter()
-		.map(|group| {
-			(
-				group.id.as_str(),
-				group
-					.packages
-					.iter()
-					.map(String::as_str)
-					.collect::<BTreeSet<_>>(),
-			)
-		})
-		.collect::<BTreeMap<_, _>>();
+	// Build the shared changeset load context once instead of rebuilding lookup
+	// tables and linearly scanning configured packages for every changeset file.
+	let load_context = build_changeset_load_context(configuration, &[]);
 
 	for changeset_path in changeset_paths {
-		#[allow(clippy::needless_borrow)]
-		if let Err(error) = validate_changeset_targets(
-			&configuration,
-			&changeset_path,
-			&package_ids,
-			&group_members,
-		) {
+		if let Err(error) = validate_changeset_targets(&changeset_path, &load_context) {
 			errors.push(error.render());
 		}
 	}
@@ -8575,10 +8209,8 @@ fn validate_ecosystem_version_readable(
 }
 
 fn validate_changeset_targets(
-	configuration: &WorkspaceConfiguration,
 	changeset_path: &Path,
-	package_ids: &BTreeSet<&str>,
-	group_members: &BTreeMap<&str, BTreeSet<&str>>,
+	load_context: &ChangesetLoadContext<'_>,
 ) -> MonochangeResult<()> {
 	let contents = fs::read_to_string(changeset_path).map_err(|error| {
 		MonochangeError::Io(format!(
@@ -8587,7 +8219,7 @@ fn validate_changeset_targets(
 		))
 	})?;
 	let raw = if changeset_path.extension().and_then(|value| value.to_str()) == Some("md") {
-		parse_markdown_change_file(&contents, changeset_path, configuration)?
+		parse_markdown_change_file_with_context(&contents, changeset_path, load_context)?
 	} else {
 		return Ok(());
 	};
@@ -8595,8 +8227,10 @@ fn validate_changeset_targets(
 	let mut errors = Vec::new();
 
 	for change in &raw.changes {
-		if !package_ids.contains(change.package.as_str())
-			&& !group_members.contains_key(change.package.as_str())
+		if !load_context.package_ids.contains(change.package.as_str())
+			&& !load_context
+				.groups_by_id
+				.contains_key(change.package.as_str())
 		{
 			errors.push(
 				changeset_diagnostic(

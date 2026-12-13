@@ -26,7 +26,6 @@ use toml_edit::Item;
 use toml_edit::Value as TomlValue;
 
 use crate::OutputFormat;
-use crate::discover_workspace;
 use crate::output::text::Outcome;
 use crate::output::text::TableCell;
 use crate::output::text::TextReport;
@@ -192,6 +191,16 @@ pub fn sync_workspace_versions(
 	apply_version_sync_plan(&plan, !dry_run)
 }
 
+pub(crate) fn sync_workspace_versions_with_configuration(
+	root: &Path,
+	configuration: &monochange_core::WorkspaceConfiguration,
+	strategy: VersionStrategy,
+	dry_run: bool,
+) -> MonochangeResult<SyncResult> {
+	let plan = plan_workspace_versions_with_configuration(root, configuration, strategy)?;
+	apply_version_sync_plan(&plan, !dry_run)
+}
+
 /// Build a version sync plan without writing files.
 ///
 /// Tag-versioned packages (currently Go) carry no version in their manifests,
@@ -204,8 +213,18 @@ pub fn plan_workspace_versions(
 	strategy: VersionStrategy,
 ) -> MonochangeResult<VersionSyncPlan> {
 	let configuration = monochange_config::load_workspace_configuration(root)?;
-	let mut discovery = discover_workspace_with_configuration(root, &configuration)?;
-	seed_versions_from_tag_list(&configuration, &mut discovery, &load_sorted_tags_sync(root));
+	plan_workspace_versions_with_configuration(root, &configuration, strategy)
+}
+
+pub(crate) fn plan_workspace_versions_with_configuration(
+	root: &Path,
+	configuration: &monochange_core::WorkspaceConfiguration,
+	strategy: VersionStrategy,
+) -> MonochangeResult<VersionSyncPlan> {
+	let mut discovery = discover_workspace_with_configuration(root, configuration)?;
+	if crate::workspace_ops::workspace_needs_tag_seeding(configuration, &discovery) {
+		seed_versions_from_tag_list(configuration, &mut discovery, &load_sorted_tags_sync(root));
+	}
 	plan_discovered_workspace_versions(root, strategy, &discovery)
 }
 
@@ -991,9 +1010,11 @@ pub(crate) fn format_sync_result_for_cli(
 	}
 }
 
-/// Parse a strategy string from CLI into a `VersionStrategy` enum.
-pub fn list_workspace_versions(root: &Path) -> MonochangeResult<VersionInventory> {
-	let discovery = discover_workspace(root)?;
+pub(crate) fn list_workspace_versions_with_configuration(
+	root: &Path,
+	configuration: &monochange_core::WorkspaceConfiguration,
+) -> MonochangeResult<VersionInventory> {
+	let discovery = discover_workspace_with_configuration(root, configuration)?;
 	Ok(version_inventory(&discovery))
 }
 

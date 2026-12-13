@@ -19,7 +19,7 @@ monochange_hosting = { workspace = true }
 reqwest = { workspace = true }
 serde = { workspace = true, default-features = true }
 serde_json = { workspace = true, default-features = true }
-tokio = { workspace = true, default-features = true }
+tokio = { workspace = true }
 tracing = { workspace = true, default-features = true }
 urlencoding = { workspace = true, default-features = true }
 

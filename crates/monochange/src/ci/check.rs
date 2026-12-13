@@ -199,21 +199,33 @@ fn workflow_problems(
 /// Matches `fromJSON(needs.<job>.outputs.decisions)['<id>']` and the dot
 /// accessor form; a plain regex scan is enough because workflow expressions
 /// are line-oriented.
+static DECISIONS_BRACKET_RE: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| {
+	Regex::new(r#"fromJSON\(needs\.([A-Za-z0-9_-]+)\.outputs\.decisions\)\[['"]([^'"]+)['"]\]"#)
+		.unwrap_or_else(|error| panic!("decisions bracket regex must compile: {error}"))
+});
+static DECISIONS_DOT_RE: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| {
+	Regex::new(r"fromJSON\(needs\.([A-Za-z0-9_-]+)\.outputs\.decisions\)\.([A-Za-z0-9_-]+)")
+		.unwrap_or_else(|error| panic!("decisions dot regex must compile: {error}"))
+});
+static NEEDS_DECISIONS_RE: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| {
+	Regex::new(r"needs\.([A-Za-z0-9_-]+)\.outputs\.decisions")
+		.unwrap_or_else(|error| panic!("decisions needs regex must compile: {error}"))
+});
+static WORKFLOW_IF_KEY_RE: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| {
+	Regex::new(r"^(\s*)(?:-\s+)?if:\s*(.*)$")
+		.unwrap_or_else(|error| panic!("workflow if regex must compile: {error}"))
+});
+
 fn referenced_job_ids(workflow_text: &str) -> Vec<String> {
-	let bracket =
-		Regex::new(r#"fromJSON\(needs\.[A-Za-z0-9_-]+\.outputs\.decisions\)\[['"]([^'"]+)['"]\]"#)
-			.unwrap_or_else(|error| panic!("decisions bracket regex must compile: {error}"));
-	let dot =
-		Regex::new(r"fromJSON\(needs\.[A-Za-z0-9_-]+\.outputs\.decisions\)\.([A-Za-z0-9_-]+)")
-			.unwrap_or_else(|error| panic!("decisions dot regex must compile: {error}"));
-	let mut ids: Vec<String> = bracket
+	let mut ids: Vec<String> = DECISIONS_BRACKET_RE
 		.captures_iter(workflow_text)
-		.filter_map(|captures| captures.get(1).map(|id| id.as_str().to_string()))
+		.filter_map(|captures| captures.get(2).map(|id| id.as_str().to_string()))
 		.collect();
 
 	ids.extend(
-		dot.captures_iter(workflow_text)
-			.filter_map(|captures| captures.get(1).map(|id| id.as_str().to_string())),
+		DECISIONS_DOT_RE
+			.captures_iter(workflow_text)
+			.filter_map(|captures| captures.get(2).map(|id| id.as_str().to_string())),
 	);
 
 	ids
@@ -231,15 +243,9 @@ fn fail_safe_problems(
 	contents: &str,
 	settings: &CiSettings,
 ) -> Vec<CiCheckProblem> {
-	let bracket = Regex::new(
-		r#"fromJSON\(needs\.([A-Za-z0-9_-]+)\.outputs\.decisions\)\[['"]([^'"]+)['"]\]"#,
-	)
-	.unwrap_or_else(|error| panic!("decisions bracket regex must compile: {error}"));
-	let dot =
-		Regex::new(r"fromJSON\(needs\.([A-Za-z0-9_-]+)\.outputs\.decisions\)\.([A-Za-z0-9_-]+)")
-			.unwrap_or_else(|error| panic!("decisions dot regex must compile: {error}"));
-	let needs_decisions = Regex::new(r"needs\.([A-Za-z0-9_-]+)\.outputs\.decisions")
-		.unwrap_or_else(|error| panic!("decisions needs regex must compile: {error}"));
+	let bracket = &*DECISIONS_BRACKET_RE;
+	let dot = &*DECISIONS_DOT_RE;
+	let needs_decisions = &*NEEDS_DECISIONS_RE;
 
 	workflow_conditions(contents)
 		.into_iter()
@@ -420,8 +426,7 @@ struct WorkflowCondition {
 /// script that mentions `decisions` is not a gated job and must not trigger a
 /// fail-safe problem.
 fn workflow_conditions(contents: &str) -> Vec<WorkflowCondition> {
-	let if_key = Regex::new(r"^(\s*)(?:-\s+)?if:\s*(.*)$")
-		.unwrap_or_else(|error| panic!("workflow if regex must compile: {error}"));
+	let if_key = &*WORKFLOW_IF_KEY_RE;
 	let mut conditions = Vec::new();
 	let mut lines = contents.lines().enumerate().peekable();
 

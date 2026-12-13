@@ -52,7 +52,6 @@ use monochange_core::ReleasePlan;
 use monochange_core::VersionGroup;
 use monochange_semver::direct_release_severity;
 use monochange_semver::propagated_release_severity;
-use monochange_semver::strongest_assessment_for_package;
 use semver::Version;
 
 /// Reverse-dependency graph over discovered packages.
@@ -70,7 +69,7 @@ pub struct NormalizedGraph<'a> {
 #[derive(Debug, Clone)]
 struct DecisionState {
 	severity: BumpSeverity,
-	trigger_type: String,
+	trigger_type: &'static str,
 	reasons: BTreeSet<String>,
 	upstream_sources: BTreeSet<String>,
 	warnings: Vec<String>,
@@ -80,7 +79,7 @@ impl Default for DecisionState {
 	fn default() -> Self {
 		Self {
 			severity: BumpSeverity::None,
-			trigger_type: "none".to_string(),
+			trigger_type: "none",
 			reasons: BTreeSet::new(),
 			upstream_sources: BTreeSet::new(),
 			warnings: Vec::new(),
@@ -124,9 +123,11 @@ impl<'a> NormalizedGraph<'a> {
 		let mut queue: VecDeque<&str> = VecDeque::from([package_id]);
 
 		while let Some(current) = queue.pop_front() {
-			for dependent in self.direct_dependents(current) {
-				if discovered.insert(dependent) {
-					queue.push_back(dependent);
+			if let Some(dependents) = self.reverse_edges.get(current) {
+				for &dependent in dependents {
+					if discovered.insert(dependent) {
+						queue.push_back(dependent);
+					}
 				}
 			}
 		}
@@ -166,6 +167,21 @@ pub fn build_release_plan(
 		.map(|group| (group.group_id.as_str(), group))
 		.collect::<BTreeMap<_, _>>();
 
+	let mut strongest_assessment_by_package: std::collections::HashMap<
+		&str,
+		&CompatibilityAssessment,
+	> = std::collections::HashMap::new();
+	for assessment in compatibility_evidence {
+		strongest_assessment_by_package
+			.entry(assessment.package_id.as_str())
+			.and_modify(|current| {
+				if assessment.severity >= current.severity {
+					*current = assessment;
+				}
+			})
+			.or_insert(assessment);
+	}
+
 	let (explicit_package_versions, explicit_group_versions, warnings) = resolve_explicit_versions(
 		&package_by_id,
 		&group_by_id,
@@ -177,28 +193,20 @@ pub fn build_release_plan(
 
 	let mut states = packages
 		.iter()
-		.map(|package| {
-			(
-				package.id.as_str(),
-				DecisionState {
-					trigger_type: "none".to_string(),
-					..DecisionState::default()
-				},
-			)
-		})
+		.map(|package| (package.id.as_str(), DecisionState::default()))
 		.collect::<BTreeMap<&str, _>>();
 	let mut queue: VecDeque<&str> = VecDeque::new();
 
 	// Process all change signals to establish initial decisions.
 	for change_signal in change_signals {
-		let assessment =
-			strongest_assessment_for_package(compatibility_evidence, &change_signal.package_id);
-		let direct_severity =
-			direct_release_severity(change_signal.requested_bump, assessment.as_ref());
+		let assessment = strongest_assessment_by_package
+			.get(change_signal.package_id.as_str())
+			.copied();
+		let direct_severity = direct_release_severity(change_signal.requested_bump, assessment);
 		let reason = change_signal
 			.notes
-			.clone()
-			.unwrap_or_else(|| "explicit change input".to_string());
+			.as_deref()
+			.unwrap_or("explicit change input");
 		let upstream_sources =
 			resolved_upstream_sources(change_signal, &package_by_id, &group_by_id);
 
@@ -208,64 +216,79 @@ pub fn build_release_plan(
 			&change_signal.package_id,
 			direct_severity,
 			"direct-change",
-			&reason,
+			reason,
 			&upstream_sources,
 		);
 	}
 
 	// Propagate decisions through the dependency graph.
 	while let Some(source_package_id) = queue.pop_front() {
-		let source_state = if let Some(state) = states.get(source_package_id) {
-			state.clone()
-		} else {
+		let Some(source_severity) = states.get(source_package_id).map(|state| state.severity)
+		else {
 			continue;
 		};
 
-		if !source_state.severity.is_release() {
+		if !source_severity.is_release() {
 			continue;
 		}
 
-		let source_assessment =
-			strongest_assessment_for_package(compatibility_evidence, source_package_id);
+		let source_assessment = strongest_assessment_by_package
+			.get(source_package_id)
+			.copied();
 		let declaration = bump_propagations.get(source_package_id);
 		let propagated_severity = propagated_release_severity(
 			default_parent_bump,
 			declaration,
-			source_state.severity,
-			source_assessment.as_ref(),
+			source_severity,
+			source_assessment,
 		);
 
-		if propagated_severity.is_release() {
-			for dependent_id in graph.direct_dependents(source_package_id) {
+		let dependents = propagated_severity
+			.is_release()
+			.then(|| graph.reverse_edges.get(source_package_id))
+			.flatten();
+		let group = package_by_id
+			.get(source_package_id)
+			.and_then(|package| package.version_group_id.as_deref())
+			.and_then(|group_id| group_by_id.get(group_id).copied());
+
+		if dependents.is_none() && group.is_none() {
+			continue;
+		}
+
+		let upstream_sources = states
+			.get(source_package_id)
+			.map(|state| state.upstream_sources.clone())
+			.unwrap_or_default();
+
+		if let Some(dependents) = dependents {
+			let mut reason: Option<String> = None;
+			for &dependent_id in dependents {
 				if propagation_is_suppressed(
 					dependent_id,
-					&source_state.upstream_sources,
+					&upstream_sources,
 					&propagation_suppression,
 				) {
 					continue;
 				}
-				let reason = format!("depends on `{source_package_id}`");
+				let reason =
+					reason.get_or_insert_with(|| format!("depends on `{source_package_id}`"));
 				apply_decision(
 					&mut states,
 					&mut queue,
 					dependent_id,
 					propagated_severity,
 					"transitive-dependency",
-					&reason,
-					&source_state.upstream_sources,
+					reason,
+					&upstream_sources,
 				);
 			}
 		}
 
-		let group_id = package_by_id
-			.get(source_package_id)
-			.and_then(|package| package.version_group_id.as_deref());
-		let Some(group_id) = group_id else {
+		let Some(group) = group else {
 			continue;
 		};
-		let Some(group) = group_by_id.get(group_id) else {
-			continue;
-		};
+		let group_id = group.group_id.as_str();
 
 		let group_max = group
 			.members
@@ -295,7 +318,7 @@ pub fn build_release_plan(
 					group_max,
 					"version-group-synchronization",
 					&reason,
-					&source_state.upstream_sources,
+					&upstream_sources,
 				);
 			}
 		}
@@ -313,7 +336,7 @@ pub fn build_release_plan(
 	let decisions = packages
 		.iter()
 		.map(|package| {
-			let state = states.get(package.id.as_str()).cloned().unwrap_or_default();
+			let state = states.remove(package.id.as_str()).unwrap_or_default();
 			let planned_version = package.version_group_id.as_deref().and_then(|group_id| {
 				planned_group_by_id
 					.get(group_id)
@@ -336,7 +359,7 @@ pub fn build_release_plan(
 
 			ReleaseDecision {
 				package_id: package.id.clone(),
-				trigger_type: state.trigger_type,
+				trigger_type: state.trigger_type.to_string(),
 				recommended_bump: state.severity,
 				planned_version: planned_version.or(standalone_planned_version),
 				group_id: package.version_group_id.clone(),
@@ -597,7 +620,7 @@ fn apply_decision<'a>(
 	queue: &mut VecDeque<&'a str>,
 	package_id: &'a str,
 	new_severity: BumpSeverity,
-	trigger_type: &str,
+	trigger_type: &'static str,
 	reason: &str,
 	upstream_sources: &BTreeSet<String>,
 ) {
@@ -610,14 +633,18 @@ fn apply_decision<'a>(
 		queue.push_back(package_id);
 	}
 
-	if trigger_priority(trigger_type) > trigger_priority(&state.trigger_type) {
-		state.trigger_type = trigger_type.to_string();
+	if trigger_priority(trigger_type) > trigger_priority(state.trigger_type) {
+		state.trigger_type = trigger_type;
 	}
 
-	state.reasons.insert(reason.to_string());
-	state
-		.upstream_sources
-		.extend(upstream_sources.iter().cloned());
+	if !state.reasons.contains(reason) {
+		state.reasons.insert(reason.to_string());
+	}
+	for source in upstream_sources {
+		if !state.upstream_sources.contains(source.as_str()) {
+			state.upstream_sources.insert(source.clone());
+		}
+	}
 }
 
 fn trigger_priority(trigger_type: &str) -> u8 {

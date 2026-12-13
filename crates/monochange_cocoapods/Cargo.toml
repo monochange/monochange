@@ -14,7 +14,7 @@ description = "CocoaPods ecosystem adapter for monochange — discovers podspecs
 
 [dependencies]
 monochange_core = { workspace = true }
-regex = { workspace = true, default-features = true }
+regex = { workspace = true }
 semver = { workspace = true, default-features = true }
 serde_json = { workspace = true, default-features = true }
 tracing = { workspace = true, default-features = true }

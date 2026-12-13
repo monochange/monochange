@@ -27,6 +27,7 @@
 //! - `LintSelection` narrows suites and rules; `LintRegistry` resolves rules and presets
 //! <!-- {/monochangeLintCrateDocs} -->
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -45,11 +46,11 @@ use monochange_core::lint::LintReport;
 use monochange_core::lint::LintRule;
 use monochange_core::lint::LintRuleConfig;
 use monochange_core::lint::LintRuleRegistry;
+use monochange_core::lint::LintScopeConfig;
 use monochange_core::lint::LintSelector;
 use monochange_core::lint::LintSeverity;
 use monochange_core::lint::LintSuite;
 use monochange_core::lint::LintTarget;
-use monochange_core::lint::NoopLintProgressReporter;
 use monochange_core::lint::WorkspaceLintSettings;
 
 /// Optional filters applied when running the linter.
@@ -210,26 +211,52 @@ impl Linter {
 		self.warn_for_missing_presets(&mut report);
 		let gitignore_filter =
 			(!self.settings.disable_gitignore).then(|| build_gitignore_filter(workspace_root));
+		let compiled_filters = CompiledLintFilters::new(&self.settings);
 
-		let active_suites: Vec<&str> = self
+		let active_suites: Vec<(&str, &Box<dyn LintSuite>)> = self
 			.registry
 			.suites
-			.keys()
-			.filter(|suite_id| self.selection.allows_suite(suite_id))
-			.map(String::as_str)
+			.iter()
+			.filter(|(suite_id, _)| self.selection.allows_suite(suite_id))
+			.map(|(suite_id, suite)| (suite_id.as_str(), suite))
 			.collect();
-		reporter.planning_started(&active_suites);
+		let active_suite_ids: Vec<&str> = active_suites.iter().map(|(id, _)| *id).collect();
+		reporter.planning_started(&active_suite_ids);
+
+		let scan_mask = active_suites
+			.iter()
+			.fold(0u16, |mask, (_, suite)| mask | suite.discovery_scan_mask());
+		let shared_scan = (scan_mask != 0)
+			.then(|| monochange_core::WorkspaceDiscoveryScan::scan(workspace_root, scan_mask));
+
+		let collected: Vec<(
+			&str,
+			monochange_core::MonochangeResult<Vec<LintTarget>>,
+			usize,
+		)> = active_suites
+			.iter()
+			.map(|(suite_id, suite)| {
+				let targets = match shared_scan.as_ref() {
+					Some(scan) if suite.discovery_scan_mask() != 0 => {
+						suite.collect_targets_with_scan(workspace_root, configuration, scan)
+					}
+					_ => suite.collect_targets(workspace_root, configuration),
+				};
+				let applicable_rules = suite
+					.rules()
+					.iter()
+					.filter(|rule| self.selection.allows_rule(&rule.rule().id))
+					.count();
+				(*suite_id, targets, applicable_rules)
+			})
+			.collect();
 
 		let mut total_files = 0usize;
 		let mut total_rules = 0usize;
-		let mut suite_targets: Vec<(String, Vec<LintTarget>, usize)> = Vec::new();
+		let mut suite_targets: Vec<(&str, Vec<LintTarget>, usize)> = Vec::new();
 
-		for (suite_id, suite) in &self.registry.suites {
-			if !self.selection.allows_suite(suite_id) {
-				continue;
-			}
-
-			let targets = match suite.collect_targets(workspace_root, configuration) {
+		for (suite_id, targets_result, applicable_rules) in collected {
+			let targets = match targets_result {
 				Ok(targets) => targets,
 				Err(error) => {
 					report.warn(format!(
@@ -239,15 +266,9 @@ impl Linter {
 				}
 			};
 
-			let applicable_rules = suite
-				.rules()
-				.iter()
-				.filter(|rule| self.selection.allows_rule(&rule.rule().id))
-				.count();
-
 			total_files += targets.len();
 			total_rules += applicable_rules * targets.len();
-			suite_targets.push((suite_id.clone(), targets, applicable_rules));
+			suite_targets.push((suite_id, targets, applicable_rules));
 		}
 
 		reporter.planning_finished(total_files, total_rules);
@@ -260,11 +281,12 @@ impl Linter {
 			let mut suite_fixable = 0usize;
 
 			for target in targets {
-				if !self.target_is_included(target, gitignore_filter.as_ref()) {
+				if !compiled_filters.target_is_included(target, gitignore_filter.as_ref()) {
 					continue;
 				}
 
-				let target_report = self.lint_target_with_reporter(target, reporter);
+				let target_report =
+					self.lint_target_with_reporter(target, &compiled_filters, reporter);
 				suite_result_count += target_report.results.len();
 				suite_fixable += target_report.autofixable().len();
 				report.merge(target_report);
@@ -334,6 +356,7 @@ impl Linter {
 	fn lint_target_with_reporter(
 		&self,
 		target: &LintTarget,
+		compiled_filters: &CompiledLintFilters,
 		reporter: &dyn LintProgressReporter,
 	) -> LintReport {
 		let mut report = LintReport::new();
@@ -343,6 +366,7 @@ impl Linter {
 			return report;
 		}
 
+		let matching_scopes = compiled_filters.matching_scopes(&self.settings.scopes, target);
 		reporter.file_started(&target.manifest_path, applicable_rules.len());
 
 		for rule in applicable_rules {
@@ -360,7 +384,7 @@ impl Linter {
 			}
 
 			let config = self
-				.resolve_rule_config(target, rule_id)
+				.resolve_rule_config(rule_id, &matching_scopes)
 				.unwrap_or(LintRuleConfig::Severity(LintSeverity::Error));
 
 			if !config.severity().is_enabled() {
@@ -395,13 +419,11 @@ impl Linter {
 		report
 	}
 
-	/// Lint a single target without progress reporting (convenience).
-	#[allow(dead_code)]
-	fn lint_target(&self, target: &LintTarget) -> LintReport {
-		self.lint_target_with_reporter(target, &NoopLintProgressReporter)
-	}
-
-	fn resolve_rule_config(&self, target: &LintTarget, rule_id: &str) -> Option<LintRuleConfig> {
+	fn resolve_rule_config(
+		&self,
+		rule_id: &str,
+		matching_scopes: &[&LintScopeConfig],
+	) -> Option<LintRuleConfig> {
 		let mut resolved = None;
 
 		for preset_id in &self.settings.presets {
@@ -416,11 +438,7 @@ impl Linter {
 
 		resolved = merge_config(resolved, self.settings.rules.get(rule_id));
 
-		for scope in &self.settings.scopes {
-			if !selector_matches(&scope.selector, target) {
-				continue;
-			}
-
+		for scope in matching_scopes {
 			for preset_id in &scope.presets {
 				resolved = merge_config(
 					resolved,
@@ -449,6 +467,38 @@ impl Linter {
 			}
 		}
 	}
+}
+
+struct CompiledScopePaths {
+	has_paths: bool,
+	patterns: Vec<Pattern>,
+}
+
+struct CompiledLintFilters {
+	has_include: bool,
+	include_patterns: Vec<Pattern>,
+	exclude_patterns: Vec<Pattern>,
+	scope_paths: Vec<CompiledScopePaths>,
+}
+
+impl CompiledLintFilters {
+	fn new(settings: &WorkspaceLintSettings) -> Self {
+		Self {
+			has_include: !settings.include.is_empty(),
+			include_patterns: compile_lint_path_patterns(&settings.include, "include"),
+			exclude_patterns: compile_lint_path_patterns(&settings.exclude, "exclude"),
+			scope_paths: settings
+				.scopes
+				.iter()
+				.map(|scope| {
+					CompiledScopePaths {
+						has_paths: !scope.selector.paths.is_empty(),
+						patterns: compile_lint_path_patterns(&scope.selector.paths, "scope"),
+					}
+				})
+				.collect(),
+		}
+	}
 
 	fn target_is_included(
 		&self,
@@ -461,28 +511,50 @@ impl Linter {
 			return false;
 		}
 
+		if !self.has_include && self.exclude_patterns.is_empty() {
+			return true;
+		}
+
 		let relative = target.metadata.relative_path.to_string_lossy();
 
-		if !self.settings.include.is_empty()
+		if self.has_include
 			&& !self
-				.settings
-				.include
+				.include_patterns
 				.iter()
-				.any(|pattern| lint_path_pattern_matches(pattern, relative.as_ref(), "include"))
+				.any(|pattern| pattern.matches(relative.as_ref()))
 		{
 			return false;
 		}
 
 		if self
-			.settings
-			.exclude
+			.exclude_patterns
 			.iter()
-			.any(|pattern| lint_path_pattern_matches(pattern, relative.as_ref(), "exclude"))
+			.any(|pattern| pattern.matches(relative.as_ref()))
 		{
 			return false;
 		}
 
 		true
+	}
+
+	fn matching_scopes<'a>(
+		&self,
+		scopes: &'a [LintScopeConfig],
+		target: &LintTarget,
+	) -> Vec<&'a LintScopeConfig> {
+		if scopes.is_empty() {
+			return Vec::new();
+		}
+
+		let mut relative: Option<Cow<'_, str>> = None;
+		scopes
+			.iter()
+			.zip(self.scope_paths.iter())
+			.filter(|(scope, compiled_paths)| {
+				compiled_selector_matches(&scope.selector, compiled_paths, target, &mut relative)
+			})
+			.map(|(scope, _)| scope)
+			.collect()
 	}
 }
 
@@ -521,14 +593,19 @@ fn line_column_for_offset(contents: &str, offset: usize) -> Option<(usize, usize
 	Some((line, column))
 }
 
-fn lint_path_pattern_matches(pattern: &str, relative_path: &str, kind: &str) -> bool {
-	Pattern::new(pattern).map_or_else(
-		|error| {
-			tracing::warn!(pattern, kind, error = %error, "invalid lint path pattern");
-			false
-		},
-		|pattern| pattern.matches(relative_path),
-	)
+fn compile_lint_path_patterns(patterns: &[String], kind: &str) -> Vec<Pattern> {
+	patterns
+		.iter()
+		.filter_map(|pattern| {
+			match Pattern::new(pattern) {
+				Ok(compiled) => Some(compiled),
+				Err(error) => {
+					tracing::warn!(pattern, kind, error = %error, "invalid lint path pattern");
+					None
+				}
+			}
+		})
+		.collect()
 }
 
 fn build_gitignore_filter(workspace_root: &Path) -> Gitignore {
@@ -571,7 +648,12 @@ fn merge_config(
 	}
 }
 
-fn selector_matches(selector: &LintSelector, target: &LintTarget) -> bool {
+fn compiled_selector_matches<'a>(
+	selector: &LintSelector,
+	compiled_paths: &CompiledScopePaths,
+	target: &'a LintTarget,
+	relative_cache: &mut Option<Cow<'a, str>>,
+) -> bool {
 	if !selector.ecosystems.is_empty()
 		&& !selector
 			.ecosystems
@@ -581,19 +663,14 @@ fn selector_matches(selector: &LintSelector, target: &LintTarget) -> bool {
 		return false;
 	}
 
-	if !selector.paths.is_empty() {
-		let relative = target.metadata.relative_path.to_string_lossy();
-		let matches_path = selector.paths.iter().any(|pattern| {
-			Pattern::new(pattern).map_or_else(
-				|error| {
-					tracing::warn!(pattern, error = %error, "invalid lint scope path pattern");
-					false
-				},
-				|pattern| pattern.matches(relative.as_ref()),
-			)
-		});
-
-		if !matches_path {
+	if compiled_paths.has_paths {
+		let relative =
+			relative_cache.get_or_insert_with(|| target.metadata.relative_path.to_string_lossy());
+		if !compiled_paths
+			.patterns
+			.iter()
+			.any(|pattern| pattern.matches(relative.as_ref()))
+		{
 			return false;
 		}
 	}

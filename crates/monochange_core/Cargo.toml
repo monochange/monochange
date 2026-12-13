@@ -28,10 +28,7 @@ serde = { workspace = true, default-features = true }
 serde_json = { workspace = true, default-features = true }
 tempfile = { workspace = true, default-features = true }
 thiserror = { workspace = true, default-features = true }
-tokio = { workspace = true, default-features = true, features = [
-	"process",
-	"fs",
-] }
+tokio = { workspace = true, features = ["process", "fs"] }
 tracing = { workspace = true, default-features = true }
 
 [dev-dependencies]
@@ -42,6 +39,7 @@ rstest = { workspace = true, default-features = true }
 rustls = { workspace = true, default-features = true }
 serde_json = { workspace = true, default-features = true }
 similar-asserts = { workspace = true, default-features = true }
+tokio = { workspace = true, features = ["rt-multi-thread"] }
 toml = { workspace = true, default-features = true }
 
 [lints]

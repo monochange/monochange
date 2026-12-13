@@ -87,12 +87,13 @@ impl EcosystemAdapter for GradleAdapter {
 
 	fn discover_with_scan(
 		&self,
-		root: &Path,
+		_root: &Path,
 		scan: &WorkspaceDiscoveryScan,
 	) -> MonochangeResult<AdapterDiscovery> {
 		Ok(discover_gradle_projects_from_manifests(
-			root,
+			&scan.normalized_root,
 			&scan.gradle_manifests,
+			true,
 		))
 	}
 
@@ -138,16 +139,25 @@ pub fn supported_versioned_file_kind(path: &Path) -> Option<GradleVersionedFileK
 
 #[tracing::instrument(skip_all)]
 pub fn discover_gradle_projects(root: &Path) -> MonochangeResult<AdapterDiscovery> {
-	let manifests = find_all_gradle_properties_files(root);
-	Ok(discover_gradle_projects_from_manifests(root, &manifests))
+	let normalized_root = normalize_path(root);
+	let manifests = find_all_gradle_properties_files(&normalized_root);
+	Ok(discover_gradle_projects_from_manifests(
+		&normalized_root,
+		&manifests,
+		true,
+	))
 }
 
-fn discover_gradle_projects_from_manifests(root: &Path, manifests: &[PathBuf]) -> AdapterDiscovery {
+fn discover_gradle_projects_from_manifests(
+	root: &Path,
+	manifests: &[PathBuf],
+	already_normalized: bool,
+) -> AdapterDiscovery {
 	let mut packages = Vec::new();
 	let mut warnings = Vec::new();
 
 	for properties_path in manifests {
-		match parse_gradle_properties(properties_path, root) {
+		match parse_gradle_properties_normalized(properties_path, root, already_normalized) {
 			Ok(Some(package)) => packages.push(package),
 			Ok(None) => {}
 			Err(error) => {
@@ -186,6 +196,14 @@ pub fn parse_gradle_properties(
 	properties_path: &Path,
 	root: &Path,
 ) -> MonochangeResult<Option<PackageRecord>> {
+	parse_gradle_properties_normalized(properties_path, root, false)
+}
+
+fn parse_gradle_properties_normalized(
+	properties_path: &Path,
+	root: &Path,
+	already_normalized: bool,
+) -> MonochangeResult<Option<PackageRecord>> {
 	let contents = fs::read_to_string(properties_path).map_err(|error| {
 		MonochangeError::Io(format!(
 			"failed to read {}: {error}",
@@ -220,16 +238,28 @@ pub fn parse_gradle_properties(
 		artifact_id.clone()
 	};
 
-	let mut record = PackageRecord::new(
-		Ecosystem::Gradle,
-		&name,
-		normalize_path(properties_path),
-		normalize_path(root),
-		properties
-			.get(VERSION_NAME_KEY)
-			.and_then(|version| Version::parse(version).ok()),
-		PublishState::Public,
-	);
+	let version = properties
+		.get(VERSION_NAME_KEY)
+		.and_then(|version| Version::parse(version).ok());
+	let mut record = if already_normalized {
+		PackageRecord::new_normalized(
+			Ecosystem::Gradle,
+			&name,
+			properties_path.to_path_buf(),
+			root.to_path_buf(),
+			version,
+			PublishState::Public,
+		)
+	} else {
+		PackageRecord::new(
+			Ecosystem::Gradle,
+			&name,
+			properties_path.to_path_buf(),
+			root.to_path_buf(),
+			version,
+			PublishState::Public,
+		)
+	};
 
 	if let Some(group_id) = group_id.filter(|group| !group.is_empty()) {
 		record
@@ -312,10 +342,13 @@ pub fn project_name_from_settings(manifest_dir: &Path) -> Option<String> {
 	// patch-coverage:ignore-end
 }
 
-pub fn parse_root_project_name(contents: &str) -> Option<String> {
-	let pattern = Regex::new(r#"rootProject\.name\s*=\s*["']([^"']+)["']"#).ok()?;
+static ROOT_PROJECT_NAME_REGEX: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| {
+	Regex::new(r#"rootProject\.name\s*=\s*["']([^"']+)["']"#)
+		.unwrap_or_else(|error| panic!("invalid static rootProject.name regex: {error}"))
+});
 
-	pattern
+pub fn parse_root_project_name(contents: &str) -> Option<String> {
+	ROOT_PROJECT_NAME_REGEX
 		.captures(contents)
 		.and_then(|capture| capture.get(1))
 		.map(|name| name.as_str().to_string())

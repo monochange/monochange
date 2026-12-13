@@ -3648,9 +3648,9 @@ fn sample_pull_request_request() -> GitHubPullRequestRequest {
 	}
 }
 
-fn build_test_client(server: &MockServer) -> Octocrab {
+fn build_test_client(server: &MockServer) -> GitHubClient {
 	build_github_client("test-token", Some(&server.base_url()))
-		.unwrap_or_else(|error| panic!("octocrab client: {error}"))
+		.unwrap_or_else(|error| panic!("github client: {error}"))
 }
 
 fn github_release_section(title: &str, entries: Vec<&str>) -> ReleaseNotesSection {
@@ -5024,9 +5024,7 @@ fn unix_now_seconds_is_after_the_epoch() {
 
 #[test]
 fn github_error_status_is_empty_without_a_github_response() {
-	let error = octocrab::Error::Installation {
-		backtrace: std::backtrace::Backtrace::disabled(),
-	};
+	let error = GitHubClientError::Other("network failure".to_string());
 
 	assert_eq!(github_error_status(&error), (0, ""));
 }
@@ -5216,17 +5214,12 @@ async fn immediate_github_clients_do_not_wait_for_rate_limits() {
 
 #[test]
 fn github_retry_notices_announce_rate_limits_and_server_errors_only() {
-	let request = http::Request::builder()
-		.method("POST")
-		.uri("https://api.github.com/repos/acme/widgets/git/trees")
-		.body(octocrab::OctoBody::empty())
-		.unwrap_or_else(|error| panic!("request: {error}"));
-	let notices = GitHubRetryNotices;
+	let path = "/repos/acme/widgets/git/trees";
 
-	notices.rate_limited(&request, http::StatusCode::FORBIDDEN, 2, 60);
-	notices.retry_after_error(&request, http::StatusCode::BAD_GATEWAY, 1);
-	// A `403` octocrab will not retry is not announced as a retry.
-	notices.retry_after_error(&request, http::StatusCode::FORBIDDEN, 0);
+	GitHubRetryNotices::rate_limited("POST", path, http::StatusCode::FORBIDDEN, 2, 60);
+	GitHubRetryNotices::retry_after_error("POST", path, http::StatusCode::BAD_GATEWAY, 1);
+	// A `403` that will not be retried is not announced as a retry.
+	GitHubRetryNotices::retry_after_error("POST", path, http::StatusCode::FORBIDDEN, 0);
 }
 
 #[tokio::test(flavor = "multi_thread")]

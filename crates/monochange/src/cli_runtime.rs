@@ -188,6 +188,7 @@ pub(crate) fn collect_cli_command_inputs(
 
 fn resolve_step_inputs(
 	context: &CliContext,
+	configuration: Option<&monochange_core::WorkspaceConfiguration>,
 	step: &CliStepDefinition,
 ) -> MonochangeResult<BTreeMap<String, Vec<String>>> {
 	if step.inputs().is_empty() {
@@ -202,7 +203,14 @@ fn resolve_step_inputs(
 			CliStepInputValue::Inherited => {
 				context.inputs.get(input_name).cloned().unwrap_or_default()
 			}
-			_ => resolve_step_input_override(input_value, context, &mut template_context)?,
+			_ => {
+				resolve_step_input_override(
+					input_value,
+					context,
+					configuration,
+					&mut template_context,
+				)?
+			}
 		};
 
 		resolved.insert(input_name.clone(), values);
@@ -214,6 +222,7 @@ fn resolve_step_inputs(
 fn resolve_step_input_override(
 	input_value: &CliStepInputValue,
 	context: &CliContext,
+	configuration: Option<&monochange_core::WorkspaceConfiguration>,
 	template_context: &mut Option<serde_json::Map<String, serde_json::Value>>,
 ) -> MonochangeResult<Vec<String>> {
 	match input_value {
@@ -222,14 +231,15 @@ fn resolve_step_input_override(
 		CliStepInputValue::List(values) => {
 			let mut resolved = Vec::new();
 			for value in values {
-				let values = resolve_step_input_template(value, context, template_context)?;
+				let values =
+					resolve_step_input_template(value, context, configuration, template_context)?;
 				resolved.extend(values);
 			}
 
 			Ok(resolved)
 		}
 		CliStepInputValue::String(value) => {
-			resolve_step_input_template(value, context, template_context)
+			resolve_step_input_template(value, context, configuration, template_context)
 		}
 	}
 }
@@ -237,6 +247,7 @@ fn resolve_step_input_override(
 fn resolve_step_input_template(
 	template: &str,
 	context: &CliContext,
+	configuration: Option<&monochange_core::WorkspaceConfiguration>,
 	template_context: &mut Option<serde_json::Map<String, serde_json::Value>>,
 ) -> MonochangeResult<Vec<String>> {
 	if !command_contains_template(template) {
@@ -247,19 +258,26 @@ fn resolve_step_input_template(
 		return Ok(context.inputs.get(input_name).cloned().unwrap_or_default());
 	}
 
-	let template_context = template_context
-		.get_or_insert_with(|| build_cli_template_context(context, &context.inputs, None));
-
-	if let Some(path) = parse_direct_template_reference(template) {
-		return Ok(lookup_template_value(
-			&serde_json::Value::Object(template_context.clone()),
-			path,
+	let needs_config = template.contains("config");
+	let template_context = template_context.get_or_insert_with(|| {
+		build_cli_template_context_inner(
+			context,
+			configuration,
+			&context.inputs,
+			None,
+			needs_config,
 		)
-		.map_or_else(Vec::new, template_value_to_input_values));
+	});
+	if needs_config {
+		ensure_template_context_config(template_context, context, configuration);
 	}
 
-	let jinja_context =
-		minijinja::Value::from_serialize(serde_json::Value::Object(template_context.clone()));
+	if let Some(path) = parse_direct_template_reference(template) {
+		return Ok(lookup_template_value_in_map(template_context, path)
+			.map_or_else(Vec::new, template_value_to_input_values));
+	}
+
+	let jinja_context = minijinja::Value::from_serialize(&*template_context);
 	Ok(vec![render_jinja_template(template, &jinja_context)?])
 }
 
@@ -293,13 +311,15 @@ pub(crate) fn parse_direct_template_reference(template: &str) -> Option<&str> {
 	Some(inner)
 }
 
-pub(crate) fn lookup_template_value<'a>(
-	value: &'a serde_json::Value,
+fn lookup_template_value_in_map<'a>(
+	map: &'a serde_json::Map<String, serde_json::Value>,
 	path: &str,
 ) -> Option<&'a serde_json::Value> {
-	let mut current = value;
+	let mut segments = path.split('.');
+	let first = segments.next()?;
+	let mut current = map.get(first)?;
 
-	for segment in path.split('.') {
+	for segment in segments {
 		current = match current {
 			serde_json::Value::Object(map) => map.get(segment)?,
 			serde_json::Value::Array(items) => items.get(segment.parse::<usize>().ok()?)?,
@@ -727,7 +747,7 @@ pub(crate) async fn execute_cli_command_with_options(
 			progress.step_started(step_index, step);
 		}
 
-		let step_inputs = match resolve_step_inputs(&context, step) {
+		let step_inputs = match resolve_step_inputs(&context, Some(configuration), step) {
 			Ok(step_inputs) => step_inputs,
 			Err(error) => {
 				let elapsed = step_started_at.elapsed();
@@ -745,7 +765,12 @@ pub(crate) async fn execute_cli_command_with_options(
 			}
 		};
 
-		let should_execute = match should_execute_cli_step(step, &context, &step_inputs) {
+		let should_execute = match should_execute_cli_step_with_configuration(
+			step,
+			&context,
+			Some(configuration),
+			&step_inputs,
+		) {
 			Ok(should_execute) => should_execute,
 			Err(error) => {
 				let elapsed = step_started_at.elapsed();
@@ -1286,12 +1311,13 @@ async fn execute_prepare_release_step(
 			.get(state.step_index + 1..)
 			.is_some_and(steps_reference_release_file_diffs);
 	let mut can_skip_resave = false;
-	let current_head = git_head_commit(state.root).await.ok();
-	let cut_base_differs_from_head = context
-		.cut_context
-		.cut_base_commit
-		.as_deref()
-		.is_some_and(|cut_sha| current_head.as_deref() != Some(cut_sha));
+	let cut_base_differs_from_head =
+		if let Some(cut_sha) = context.cut_context.cut_base_commit.as_deref() {
+			let current_head = git_head_commit(state.root).await.ok();
+			current_head.as_deref() != Some(cut_sha)
+		} else {
+			false
+		};
 	let (prepared_execution, originating_command) = if cut_base_differs_from_head {
 		let cut_sha = context
 			.cut_context
@@ -2950,15 +2976,16 @@ impl<'a> CliTelemetry<'a> {
 	}
 }
 
-pub(crate) fn should_execute_cli_step(
+pub(crate) fn should_execute_cli_step_with_configuration(
 	step: &CliStepDefinition,
 	context: &CliContext,
+	configuration: Option<&monochange_core::WorkspaceConfiguration>,
 	step_inputs: &BTreeMap<String, Vec<String>>,
 ) -> MonochangeResult<bool> {
 	let Some(condition) = step.when() else {
 		return Ok(true);
 	};
-	evaluate_cli_step_condition(condition, context, step_inputs)
+	evaluate_cli_step_condition(condition, context, configuration, step_inputs)
 }
 
 fn steps_reference_release_file_diffs(steps: &[CliStepDefinition]) -> bool {
@@ -3001,6 +3028,7 @@ fn step_references_release_file_diffs(step: &CliStepDefinition) -> bool {
 fn evaluate_cli_step_condition(
 	condition: &str,
 	context: &CliContext,
+	configuration: Option<&monochange_core::WorkspaceConfiguration>,
 	step_inputs: &BTreeMap<String, Vec<String>>,
 ) -> MonochangeResult<bool> {
 	let trimmed = condition.trim();
@@ -3014,11 +3042,17 @@ fn evaluate_cli_step_condition(
 	}
 
 	let condition_inputs = cli_step_condition_inputs(context, step_inputs);
-	let template_context = build_cli_template_context(context, &condition_inputs, None);
-	let template_context_json = serde_json::Value::Object(template_context.clone());
+	let include_config = trimmed.contains("config");
+	let template_context = build_cli_template_context_inner(
+		context,
+		configuration,
+		&condition_inputs,
+		None,
+		include_config,
+	);
 
 	if let Some(path) = parse_direct_template_reference(trimmed) {
-		let Some(value) = lookup_template_value(&template_context_json, path) else {
+		let Some(value) = lookup_template_value_in_map(&template_context, path) else {
 			return Err(MonochangeError::Config(format!(
 				"failed to evaluate `when` condition `{condition}`: unknown template path `{path}`"
 			)));
@@ -3028,8 +3062,7 @@ fn evaluate_cli_step_condition(
 	}
 
 	let normalized = normalize_when_expression(trimmed);
-	let jinja_context =
-		minijinja::Value::from_serialize(serde_json::Value::Object(template_context));
+	let jinja_context = minijinja::Value::from_serialize(&template_context);
 	let rendered = render_jinja_template(&normalized, &jinja_context)?;
 	parse_string_as_boolean(&rendered, condition)
 }
@@ -3735,10 +3768,33 @@ fn cli_input_template_value(input_values: &[String]) -> serde_json::Value {
 	)
 }
 
-pub(crate) fn build_cli_template_context(
+fn ensure_template_context_config(
+	template_context: &mut serde_json::Map<String, serde_json::Value>,
 	context: &CliContext,
+	configuration: Option<&monochange_core::WorkspaceConfiguration>,
+) {
+	if template_context.contains_key("config") {
+		return;
+	}
+	if let Some(configuration) = configuration {
+		template_context.insert(
+			"config".to_string(),
+			serde_json::to_value(configuration).unwrap_or(serde_json::Value::Null),
+		);
+	} else if let Ok(configuration) = load_workspace_configuration(&context.root) {
+		template_context.insert(
+			"config".to_string(),
+			serde_json::to_value(configuration).unwrap_or(serde_json::Value::Null),
+		);
+	}
+}
+
+pub(crate) fn build_cli_template_context_inner(
+	context: &CliContext,
+	configuration: Option<&monochange_core::WorkspaceConfiguration>,
 	inputs: &BTreeMap<String, Vec<String>>,
 	variables: Option<&BTreeMap<String, CommandVariable>>,
+	include_config: bool,
 ) -> serde_json::Map<String, serde_json::Value> {
 	let mut template_context = serde_json::Map::new();
 
@@ -3761,11 +3817,8 @@ pub(crate) fn build_cli_template_context(
 		),
 	);
 
-	if let Ok(configuration) = load_workspace_configuration(&context.root) {
-		template_context.insert(
-			"config".to_string(),
-			serde_json::to_value(configuration).unwrap_or(serde_json::Value::Null),
-		);
+	if include_config {
+		ensure_template_context_config(&mut template_context, context, configuration);
 	}
 
 	template_context.insert(
@@ -5377,9 +5430,10 @@ fn interpolate_cli_command_command(
 		return command.to_string();
 	}
 
-	let template_context = build_command_interpolation_context(context, step_inputs, variables);
-	let jinja_context =
-		minijinja::Value::from_serialize(serde_json::Value::Object(template_context));
+	let include_config = command.contains("config");
+	let template_context =
+		build_command_interpolation_context(context, step_inputs, variables, include_config);
+	let jinja_context = minijinja::Value::from_serialize(&template_context);
 	render_jinja_template(command, &jinja_context).unwrap_or_else(|_| command.to_string())
 }
 
@@ -5396,8 +5450,10 @@ fn build_command_interpolation_context(
 	context: &CliContext,
 	step_inputs: &BTreeMap<String, Vec<String>>,
 	variables: Option<&BTreeMap<String, CommandVariable>>,
+	include_config: bool,
 ) -> serde_json::Map<String, serde_json::Value> {
-	let mut template_context = build_cli_template_context(context, step_inputs, variables);
+	let mut template_context =
+		build_cli_template_context_inner(context, None, step_inputs, variables, include_config);
 
 	if let Some(prepared) = &context.prepared_release {
 		template_context.insert(

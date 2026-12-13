@@ -469,7 +469,7 @@ fn batch_load_changeset_contexts(root: &Path, relative_paths: &[PathBuf]) -> Vec
 }
 
 fn run_changeset_git_log(root: &Path, rev_range: Option<&str>) -> Option<Vec<u8>> {
-	let mut command = ProcessCommand::new("git");
+	let mut command = ProcessCommand::new(monochange_core::git::git_binary());
 	command.current_dir(root).args([
 		"-c",
 		"diff.renames=false",
@@ -493,7 +493,7 @@ fn run_changeset_git_log(root: &Path, rev_range: Option<&str>) -> Option<Vec<u8>
 }
 
 fn linear_history_split_commit(root: &Path) -> Option<String> {
-	let output = ProcessCommand::new("git")
+	let output = ProcessCommand::new(monochange_core::git::git_binary())
 		.current_dir(root)
 		.args(["rev-list", "--parents", "HEAD"])
 		.output()
@@ -598,54 +598,60 @@ fn parse_batch_git_log_chunks(
 	std::collections::HashMap<String, ChangesetRevision>,
 	std::collections::HashMap<String, ChangesetRevision>,
 ) {
+	use std::borrow::Cow;
 	use std::collections::HashMap;
+	use std::collections::HashSet;
 
-	let wanted_paths: std::collections::HashSet<String> = paths
-		.iter()
-		.map(|p| p.to_string_lossy().into_owned())
-		.collect();
+	let wanted_owned: Vec<Cow<'_, str>> = paths.iter().map(|p| p.to_string_lossy()).collect();
+	let wanted_paths: HashSet<&str> = wanted_owned.iter().map(Cow::as_ref).collect();
 
 	// Parse the git log output. Format is blocks separated by blank lines:
 	// <sha>\x1f<name>\x1f<email>\x1f<author_date>\x1f<commit_date>
 	// <status>\t<filename>
 	//
 	// (blank line between commits)
-	let mut introduced = HashMap::new();
-	let mut last_updated = HashMap::new();
+	let mut introduced = HashMap::with_capacity(wanted_paths.len());
+	let mut last_updated = HashMap::with_capacity(wanted_paths.len());
 
 	for stdout in chunks {
-		let mut current_fields: Option<Vec<&str>> = None;
+		let mut current_fields: Option<[&str; 5]> = None;
 
 		for line in stdout.lines() {
 			let trimmed = line.trim();
 
 			if trimmed.is_empty() {
-				// Blank lines separate the header from filenames AND separate
-				// commits from each other. Don't reset current_fields here —
-				// a new header line (containing \x1f) will replace it.
 				continue;
 			}
 
 			if trimmed.contains('\u{1f}') {
-				// This is a commit header line — start a new commit block.
-				current_fields = Some(trimmed.split('\u{1f}').collect());
+				let mut parts = trimmed.split('\u{1f}');
+				current_fields = match (
+					parts.next(),
+					parts.next(),
+					parts.next(),
+					parts.next(),
+					parts.next(),
+					parts.next(),
+				) {
+					(
+						Some(sha),
+						Some(author_name),
+						Some(author_email),
+						Some(authored_at),
+						Some(committed_at),
+						None,
+					) => Some([sha, author_name, author_email, authored_at, committed_at]),
+					_ => None,
+				};
 				continue;
 			}
 
-			// This is a filename line associated with the current commit.
-			let Some(ref fields) = current_fields else {
+			let Some([sha, author_name, author_email, authored_at, committed_at]) = current_fields
+			else {
 				continue;
 			};
 
-			if fields.len() != 5 {
-				continue;
-			}
-
-			let mut parts = trimmed.splitn(2, '\t');
-			let Some(status) = parts.next() else {
-				continue;
-			};
-			let Some(file_path) = parts.next() else {
+			let Some((status, file_path)) = trimmed.split_once('\t') else {
 				continue;
 			};
 
@@ -653,38 +659,43 @@ fn parse_batch_git_log_chunks(
 				continue;
 			}
 
-			let [sha, author_name, author_email, authored_at, committed_at] = fields.as_slice()
-			else {
+			let needs_last_updated = !last_updated.contains_key(file_path);
+			let is_added = status == "A";
+			if !needs_last_updated && !is_added {
 				continue;
-			};
+			}
+
 			let revision = ChangesetRevision {
 				actor: Some(HostedActorRef {
 					provider: HostingProviderKind::GenericGit,
 					host: None,
 					id: None,
 					login: None,
-					display_name: Some((*author_name).to_string()),
+					display_name: Some(author_name.to_string()),
 					url: None,
 					source: HostedActorSourceKind::CommitAuthor,
 				}),
 				commit: Some(HostedCommitRef {
 					provider: HostingProviderKind::GenericGit,
 					host: None,
-					sha: (*sha).to_string(),
+					sha: sha.to_string(),
 					short_sha: short_commit_sha(sha),
 					url: None,
-					author_name: Some((*author_name).to_string()),
-					author_email: Some((*author_email).to_string()),
-					authored_at: Some((*authored_at).to_string()),
-					committed_at: Some((*committed_at).to_string()),
+					author_name: Some(author_name.to_string()),
+					author_email: Some(author_email.to_string()),
+					authored_at: Some(authored_at.to_string()),
+					committed_at: Some(committed_at.to_string()),
 				}),
 				review_request: None,
 			};
-			last_updated
-				.entry(file_path.to_string())
-				.or_insert_with(|| revision.clone());
 
-			if status == "A" {
+			if needs_last_updated && is_added {
+				let key = file_path.to_string();
+				last_updated.insert(key.clone(), revision.clone());
+				introduced.insert(key, revision);
+			} else if needs_last_updated {
+				last_updated.insert(file_path.to_string(), revision);
+			} else if is_added {
 				introduced.insert(file_path.to_string(), revision);
 			}
 		}
@@ -714,6 +725,7 @@ pub(crate) fn build_release_plan_from_signals(
 
 	let (semantic_evidence, semantic_warnings) = semantic_compatibility_evidence(
 		&discovery.workspace_root,
+		configuration,
 		&discovery.packages,
 		change_signals,
 	);
@@ -810,6 +822,7 @@ fn enforce_classification_policy(
 
 fn semantic_compatibility_evidence(
 	root: &Path,
+	configuration: &monochange_core::WorkspaceConfiguration,
 	packages: &[PackageRecord],
 	change_signals: &[ChangeSignal],
 ) -> (Vec<CompatibilityAssessment>, Vec<String>) {
@@ -834,18 +847,22 @@ fn semantic_compatibility_evidence(
 		return (Vec::new(), Vec::new());
 	}
 
-	let analysis =
-		match monochange_analysis::analyze_changes(root, &frame, &AnalysisConfig::default()) {
-			Ok(analysis) => analysis,
-			Err(error) => {
-				return (
-					Vec::new(),
-					vec![format!(
-						"semantic SemVer analysis was skipped because semantic analysis failed: {error}"
-					)],
-				);
-			}
-		};
+	let session = monochange_analysis::AnalysisSession::new_with_configuration(
+		root,
+		configuration.clone(),
+		AnalysisConfig::default(),
+	);
+	let analysis = match session.analyze(&frame) {
+		Ok(analysis) => analysis,
+		Err(error) => {
+			return (
+				Vec::new(),
+				vec![format!(
+					"semantic SemVer analysis was skipped because semantic analysis failed: {error}"
+				)],
+			);
+		}
+	};
 	let changeset_packages = change_signals
 		.iter()
 		.map(|signal| signal.package_id.as_str())

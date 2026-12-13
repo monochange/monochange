@@ -343,7 +343,9 @@ enabled = true
 		root,
 	)))
 	.unwrap_or_else(|error| panic!("versions list: {error}"));
-	let inventory = sync::list_workspace_versions(root)
+	let configuration = monochange_config::load_workspace_configuration(root)
+		.unwrap_or_else(|error| panic!("load config: {error}"));
+	let inventory = sync::list_workspace_versions_with_configuration(root, &configuration)
 		.unwrap_or_else(|error| panic!("list workspace versions: {error}"));
 	let expected_output = sync::format_version_inventory_for_cli(&inventory, OutputFormat::Json)
 		.unwrap_or_else(|error| panic!("render inventory json: {error}"));

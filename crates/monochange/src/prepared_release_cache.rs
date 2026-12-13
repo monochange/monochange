@@ -16,7 +16,6 @@ use monochange_core::root_relative;
 use serde::Deserialize;
 use serde::Serialize;
 use serde::ser::SerializeSeq;
-use similar::TextDiff;
 
 use crate::PreparedFileDiff;
 use crate::PreparedRelease;
@@ -426,25 +425,42 @@ async fn validate_prepared_release_artifact(
 		));
 	}
 
-	let fp_handle = expected_fingerprint.map(|_| {
+	if let Some(saved) = expected_fingerprint {
+		// Implicit cache lookups discard the error detail on any staleness, so
+		// run the cheap existence check before spawning git/hashing tasks, then
+		// overlap git status, tracked-path hashing, and input fingerprinting so
+		// warm cache hits on large workspaces do not serialize I/O.
+		if !tracked_paths_existence_matches(root, &artifact.tracked_paths) {
+			return Err(stale_artifact_error(
+				artifact_path,
+				"workspace content drifted from the saved prepared release",
+			));
+		}
+
 		let package_specs: Vec<(PackageType, PathBuf)> = configuration
 			.packages
 			.iter()
 			.map(|package| (package.package_type, package.path.clone()))
 			.collect();
 		let fp_root = root.to_path_buf();
-		tokio::task::spawn_blocking(move || {
+		let fp_handle = tokio::task::spawn_blocking(move || {
 			prepared_release_input_fingerprint_for_specs(&fp_root, &package_specs)
-		})
-	});
+		});
+		let (status_res, tracked_res, fp_res) = tokio::join!(
+			git_status_snapshot(root, Some(artifact_path)),
+			tracked_path_snapshots(root, &artifact.prepared_release),
+			fp_handle,
+		);
 
-	let (status_res, tracked_res) = tokio::join!(
-		git_status_snapshot(root, Some(artifact_path)),
-		tracked_path_snapshots(root, &artifact.prepared_release),
-	);
+		let current_tracked_paths = tracked_res?;
+		if current_tracked_paths != artifact.tracked_paths {
+			return Err(stale_artifact_error(
+				artifact_path,
+				"workspace content drifted from the saved prepared release",
+			));
+		}
 
-	if let (Some(saved), Some(handle)) = (expected_fingerprint, fp_handle) {
-		let current = handle.await.map_err(|error| {
+		let current = fp_res.map_err(|error| {
 			MonochangeError::Io(format!("prepared release fingerprint task failed: {error}"))
 		})??;
 		if saved != current {
@@ -453,7 +469,22 @@ async fn validate_prepared_release_artifact(
 				"workspace inputs changed since the saved prepared release",
 			));
 		}
+
+		let current_status = status_res?;
+		if current_status != artifact.worktree_status {
+			return Err(stale_artifact_error(
+				artifact_path,
+				"workspace status no longer matches the saved prepared release",
+			));
+		}
+
+		return Ok(());
 	}
+
+	let (status_res, tracked_res) = tokio::join!(
+		git_status_snapshot(root, Some(artifact_path)),
+		tracked_path_snapshots(root, &artifact.prepared_release),
+	);
 
 	let current_status = status_res?;
 
@@ -474,6 +505,16 @@ async fn validate_prepared_release_artifact(
 	}
 
 	Ok(())
+}
+
+fn tracked_paths_existence_matches(root: &Path, expected: &[PreparedReleaseTrackedPath]) -> bool {
+	expected.iter().all(|entry| {
+		let exists = resolve_config_path(root, &entry.path).exists();
+		match entry.state {
+			PreparedReleaseTrackedPathState::File => exists,
+			PreparedReleaseTrackedPathState::Deleted => !exists,
+		}
+	})
 }
 
 fn stale_artifact_error(path: &Path, detail: impl AsRef<str>) -> MonochangeError {
@@ -936,20 +977,6 @@ pub(crate) async fn ensure_monochange_artifact_ignored(
 			exclude_path.display()
 		))
 	})
-}
-
-#[allow(dead_code)]
-fn render_unified_file_diff(path: &Path, before: &[u8], after: &[u8]) -> String {
-	let before_text = String::from_utf8_lossy(before);
-	let after_text = String::from_utf8_lossy(after);
-	let context_radius = before_text.lines().count().max(after_text.lines().count());
-	let diff = TextDiff::from_lines(before_text.as_ref(), after_text.as_ref());
-	let mut unified = diff.unified_diff();
-	unified.context_radius(context_radius).header(
-		&format!("a/{}", path.display()),
-		&format!("b/{}", path.display()),
-	);
-	unified.to_string().trim_end_matches('\n').to_string()
 }
 
 #[cfg(test)]

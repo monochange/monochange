@@ -16,8 +16,6 @@ keywords = ["lint", "manifest", "validation", "releases", "monorepo"]
 glob = { workspace = true, default-features = true }
 ignore = { workspace = true, default-features = true }
 monochange_core = { workspace = true }
-serde = { workspace = true, default-features = true }
-serde_json = { workspace = true, default-features = true }
 tracing = { workspace = true, default-features = true }
 
 [dev-dependencies]

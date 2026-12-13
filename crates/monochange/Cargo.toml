@@ -66,7 +66,7 @@ chrono = { workspace = true }
 clap = { workspace = true, default-features = true, features = ["color"] }
 clap_complete = { workspace = true }
 glob = { workspace = true }
-inquire = { workspace = true, default-features = true, features = ["crossterm"] }
+inquire = { workspace = true, features = ["crossterm", "fuzzy"] }
 minijinja = { workspace = true }
 monochange_analysis = { workspace = true }
 monochange_cargo = { workspace = true, optional = true }
@@ -98,7 +98,6 @@ regex = { workspace = true }
 reqwest = { workspace = true }
 ring = { workspace = true }
 rmcp = { workspace = true, features = ["server", "transport-io", "macros"], optional = true }
-rustls = { workspace = true }
 semver = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
@@ -106,15 +105,13 @@ serde_yaml_ng = { workspace = true }
 shlex = { workspace = true }
 similar = { workspace = true }
 tempfile = { workspace = true }
-thiserror = { workspace = true }
-tokio = { workspace = true, features = ["rt-multi-thread", "macros", "process"] }
+tokio = { workspace = true, features = ["macros", "process"] }
 toml = { workspace = true }
 toml_edit = { workspace = true }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
 typed-builder = { workspace = true }
 unicode-width = { workspace = true }
-urlencoding = { workspace = true }
 uuid = { workspace = true }
 
 [dev-dependencies]
@@ -129,6 +126,7 @@ portable-pty = { workspace = true, default-features = true }
 rstest = { workspace = true, default-features = true }
 similar-asserts = { workspace = true, default-features = true }
 temp-env = { workspace = true, default-features = true }
+tokio = { workspace = true, features = ["rt-multi-thread"] }
 
 [[bench]]
 name = "cli_commands"

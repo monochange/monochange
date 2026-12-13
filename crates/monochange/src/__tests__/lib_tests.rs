@@ -52,10 +52,9 @@ use crate::cli::build_subagents_subcommand;
 use crate::cli::cli_command_after_help;
 use crate::cli::cli_commands_for_root;
 use crate::cli::configured_change_type_choices;
-use crate::cli_runtime::build_cli_template_context;
+use crate::cli_runtime::build_cli_template_context_inner;
 use crate::cli_runtime::build_retarget_release_report;
 use crate::cli_runtime::inferred_retarget_source_configuration;
-use crate::cli_runtime::lookup_template_value;
 use crate::cli_runtime::normalize_when_expression;
 use crate::cli_runtime::parse_boolean_step_input;
 use crate::cli_runtime::parse_change_bump;
@@ -64,10 +63,9 @@ use crate::cli_runtime::render_cli_command_markdown_result;
 use crate::cli_runtime::render_cli_command_result;
 use crate::cli_runtime::render_retarget_release_report;
 use crate::cli_runtime::retarget_operation_label;
-use crate::cli_runtime::should_execute_cli_step;
+use crate::cli_runtime::should_execute_cli_step_with_configuration;
 use crate::cli_runtime::template_value_to_input_values;
 use crate::discover_workspace;
-use crate::git_support::read_git_commit_message;
 use crate::git_support::run_git_capture;
 use crate::git_support::run_git_process;
 use crate::git_support::run_git_status;
@@ -1695,8 +1693,13 @@ fn should_execute_cli_step_gates_on_release_streams_and_outputs() {
 		}
 	};
 	let evaluate = |condition: &str| {
-		should_execute_cli_step(&step_for(condition), &context, &step_inputs)
-			.unwrap_or_else(|error| panic!("when condition `{condition}`: {error}"))
+		should_execute_cli_step_with_configuration(
+			&step_for(condition),
+			&context,
+			None,
+			&step_inputs,
+		)
+		.unwrap_or_else(|error| panic!("when condition `{condition}`: {error}"))
 	};
 	assert!(
 		evaluate("{{ 'onchain' in release.streams }}"),
@@ -1730,7 +1733,8 @@ fn should_execute_cli_step_rejects_non_scalar_condition_value() {
 		variables: None,
 		inputs: BTreeMap::new(),
 	};
-	let error = should_execute_cli_step(&step, &context, &step_inputs).unwrap_err();
+	let error = should_execute_cli_step_with_configuration(&step, &context, None, &step_inputs)
+		.unwrap_err();
 	assert!(error.to_string().contains("is not a scalar boolean value"));
 }
 
@@ -2000,7 +2004,8 @@ fn template_context_exposes_publish_namespace() {
 		command_logs: Vec::new(),
 		command_results: Vec::new(),
 	};
-	let template_context = build_cli_template_context(&context, &BTreeMap::new(), None);
+	let template_context =
+		build_cli_template_context_inner(&context, None, &BTreeMap::new(), None, true);
 	assert_eq!(
 		template_context
 			.get("publish")
@@ -2099,7 +2104,8 @@ fn template_context_exposes_manifest_affected_steps_and_custom_variables() {
 			monochange_core::CommandVariable::Changesets,
 		),
 	]);
-	let template_context = build_cli_template_context(&context, &inputs, Some(&variables));
+	let template_context =
+		build_cli_template_context_inner(&context, None, &inputs, Some(&variables), true);
 	assert_eq!(
 		template_context
 			.get("manifest")
@@ -6210,4 +6216,37 @@ async fn completions_and_doctor_dispatch_render_outputs() {
 		doctor.contains("Environment checks"),
 		"doctor dispatch: {doctor}"
 	);
+}
+
+#[test]
+fn pure_sync_cli_invocation_excludes_async_display_versions_and_includes_sync_commands() {
+	let args = |parts: &[&str]| parts.iter().map(OsString::from).collect::<Vec<_>>();
+	assert!(
+		!crate::is_pure_sync_cli_invocation(&args(&["monochange", "step", "display-versions"])),
+		"`step display-versions` uses async git tag inspection and must run on a Tokio runtime"
+	);
+	assert!(crate::is_pure_sync_cli_invocation(&args(&[
+		"monochange",
+		"step",
+		"validate"
+	])));
+	assert!(crate::is_pure_sync_cli_invocation(&args(&[
+		"monochange",
+		"format",
+		"--check"
+	])));
+	assert!(crate::is_pure_sync_cli_invocation(&args(&[
+		"monochange",
+		"check"
+	])));
+	assert!(crate::is_pure_sync_cli_invocation(&args(&[
+		"monochange",
+		"doctor"
+	])));
+	assert!(!crate::is_pure_sync_cli_invocation(&args(&[
+		"monochange",
+		"change",
+		"--package",
+		"core"
+	])));
 }

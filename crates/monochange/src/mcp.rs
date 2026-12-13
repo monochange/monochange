@@ -952,7 +952,10 @@ impl MonochangeMcpServer {
 			}
 		};
 
-		let discovery = match crate::discover_workspace(&root) {
+		let discovery = match crate::workspace_ops::discover_workspace_with_configuration(
+			&root,
+			&configuration,
+		) {
 			Ok(d) => d,
 			Err(e) => {
 				return Ok(json_error_result(json!({

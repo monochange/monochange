@@ -21,9 +21,8 @@ quote = { workspace = true, default-features = true }
 rayon = { workspace = true }
 semver = { workspace = true, default-features = true }
 serde = { workspace = true, default-features = true }
-syn = { workspace = true, features = ["visit-mut"], default-features = true }
+syn = { workspace = true, features = ["full", "parsing", "printing", "visit-mut"] }
 tempfile = { workspace = true, default-features = true }
-thiserror = { workspace = true, default-features = true }
 toml = { workspace = true, default-features = true }
 toml_edit = { workspace = true, default-features = true }
 tracing = { workspace = true, default-features = true }

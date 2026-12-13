@@ -333,7 +333,7 @@ pub(crate) fn compute_changed_paths_since(
 	root: &Path,
 	since_rev: &str,
 ) -> MonochangeResult<Vec<String>> {
-	let mut diff_command = ProcessCommand::new("git");
+	let mut diff_command = ProcessCommand::new(monochange_core::git::git_binary());
 	diff_command
 		.args(["diff", "--name-only", since_rev])
 		.current_dir(root);
@@ -357,7 +357,7 @@ pub(crate) fn compute_changed_paths_since(
 		.filter(|line| !line.is_empty())
 		.collect();
 
-	let mut untracked_command = ProcessCommand::new("git");
+	let mut untracked_command = ProcessCommand::new(monochange_core::git::git_binary());
 	untracked_command
 		.args(["ls-files", "--others", "--exclude-standard"])
 		.current_dir(root);
