@@ -170,7 +170,12 @@ fn rebase_discovered_workspace_reports_outside_paths_and_rewrites_warnings() {
 	let snapshot = tempdir().unwrap_or_else(|error| panic!("tempdir: {error}"));
 	let repo = tempdir().unwrap_or_else(|error| panic!("tempdir: {error}"));
 	let snapshot_root = normalize_path(snapshot.path());
-	let workspace_matcher = PackagePathMatcher::new("workspace", Path::new(""), &[], &[]);
+	let workspace_matcher = Arc::new(PackagePathMatcher::new(
+		"workspace",
+		Path::new(""),
+		&[],
+		&[],
+	));
 	let make_workspace = |package: PackageRecord| {
 		AnalysisWorkspace {
 			cargo_semver_checks: CargoSemverChecksSettings::default(),
@@ -178,7 +183,7 @@ fn rebase_discovered_workspace_reports_outside_paths_and_rewrites_warnings() {
 			release_identities: BTreeMap::new(),
 			path_matchers: BTreeMap::new(),
 			workspace_path_matchers: BTreeMap::new(),
-			workspace_path_matcher: workspace_matcher.clone(),
+			workspace_path_matcher: Arc::clone(&workspace_matcher),
 			warnings: Vec::new(),
 		}
 	};

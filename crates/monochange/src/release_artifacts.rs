@@ -491,7 +491,34 @@ pub(crate) fn compare_url_for_provider(
 	)
 }
 
+/// Fast check for repositories with an on-disk `.git` directory and zero tags.
+///
+/// Worktrees and submodules have a `.git` file rather than a directory, so
+/// this returns `false` for them and falls back to `git tag`.
+pub(crate) fn has_no_git_tags_fast(root: &Path) -> bool {
+	let git_dir = root.join(".git");
+	if !git_dir.is_dir() {
+		return false;
+	}
+	let tags_dir = git_dir.join("refs/tags");
+	let has_loose_tags = tags_dir.is_dir()
+		&& fs::read_dir(&tags_dir)
+			.ok()
+			.and_then(|mut entries| entries.next())
+			.is_some();
+	if has_loose_tags {
+		return false;
+	}
+	let packed_has_tags = fs::read_to_string(git_dir.join("packed-refs"))
+		.is_ok_and(|contents| contents.contains("refs/tags/"));
+	!packed_has_tags
+}
+
 pub(crate) async fn load_sorted_tags(root: &Path) -> Vec<String> {
+	if has_no_git_tags_fast(root) {
+		return Vec::new();
+	}
+
 	let output = match monochange_core::git::git_command_output(
 		root,
 		&["tag", "--list", "--sort=-v:refname"],
@@ -791,6 +818,7 @@ pub(crate) fn apply_file_updates(updates: &[FileUpdate]) -> MonochangeResult<()>
 	for update in updates {
 		if let Some(parent) = update.path.parent()
 			&& seen_parents.insert(parent)
+			&& !parent.is_dir()
 		{
 			fs::create_dir_all(parent).map_err(|error| {
 				MonochangeError::Io(format!("failed to create {}: {error}", parent.display()))
@@ -825,16 +853,19 @@ fn atomic_write(path: &Path, content: &[u8]) -> MonochangeResult<()> {
 		))
 	})?;
 	write_temp_file(&mut temp, path, content)?;
-	persist_temp_file(temp, path)?;
-	// Restore original permissions after rename.
+	// Apply original permissions on the open file descriptor before atomic rename
+	// to save a post-rename path lookup and prevent a transient 0600 window.
 	if let Some(permissions) = original_permissions {
-		fs::set_permissions(path, permissions).map_err(|error| {
-			MonochangeError::Io(format!(
-				"failed to restore permissions on {}: {error}",
-				path.display()
-			))
-		})?;
+		temp.as_file()
+			.set_permissions(permissions)
+			.map_err(|error| {
+				MonochangeError::Io(format!(
+					"failed to restore permissions on {}: {error}",
+					path.display()
+				))
+			})?;
 	}
+	persist_temp_file(temp, path)?;
 
 	Ok(())
 }
@@ -1872,7 +1903,6 @@ pub(crate) fn validate_release_record_file(
 /// `release_targets`. It is computed on demand rather than stored in the
 /// manifest so that the manifest remains portable and the path format can
 /// evolve without invalidating cached manifests.
-#[allow(dead_code)]
 pub(crate) struct ReleasePaths {
 	/// Hexadecimal hash derived from the release targets.
 	pub hash: String,
@@ -1894,7 +1924,6 @@ impl ReleasePaths {
 	/// Compute paths from an already-built `ReleaseRecord`.
 	///
 	/// Use this when you have the record in hand to avoid rebuilding it.
-	#[allow(dead_code)]
 	pub fn from_record(root: &Path, record: &ReleaseRecord) -> Self {
 		let hash = release_targets_hash(&record.release_targets);
 		let relative = PathBuf::from(".monochange/releases")

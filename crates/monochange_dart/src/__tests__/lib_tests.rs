@@ -23,8 +23,8 @@ fn yaml_bool(mapping: &Mapping, key: &str) -> Option<bool> {
 }
 
 use crate::default_lockfile_commands;
-use crate::discover_workspace_packages;
-use crate::has_workspace_section;
+use crate::discover_workspace_packages_from_mapping;
+use crate::mapping_has_workspace_section;
 use crate::parse_manifest;
 use crate::parse_yaml_manifest;
 use crate::update_dependency_fields;
@@ -190,9 +190,9 @@ fn workspace_and_manifest_helpers_cover_yaml_and_error_paths() {
 	let fixture_root = Path::new(env!("CARGO_MANIFEST_DIR"))
 		.join("../../fixtures/tests/dart/workspace-pattern-warnings");
 	let workspace_manifest = fixture_root.join("pubspec.yaml");
-	assert!(has_workspace_section(&workspace_manifest).unwrap());
 	let parsed = parse_yaml_manifest(&workspace_manifest)
 		.unwrap_or_else(|error| panic!("workspace yaml: {error}"));
+	assert!(mapping_has_workspace_section(&parsed));
 	assert_eq!(
 		yaml_array_strings(&parsed, "workspace"),
 		vec!["packages/*".to_string(), "missing/*".to_string()]
@@ -240,8 +240,17 @@ fn workspace_and_manifest_helpers_cover_yaml_and_error_paths() {
 	.unwrap_or_else(|| panic!("expected workspace root package"));
 	assert_eq!(workspace_root.publish_state, PublishState::Private);
 
-	let discovery = discover_workspace_packages(&workspace_manifest)
-		.unwrap_or_else(|error| panic!("workspace discovery: {error}"));
+	let discovery = discover_workspace_packages_from_mapping(
+		&workspace_manifest,
+		&parsed,
+		&std::collections::HashMap::new(),
+		&monochange_core::DiscoveryPathFilter::new(
+			workspace_manifest
+				.parent()
+				.unwrap_or_else(|| Path::new(".")),
+		),
+	)
+	.unwrap_or_else(|error| panic!("workspace discovery: {error}"));
 	assert_eq!(discovery.0.len(), 2);
 	assert!(discovery.1.iter().any(|warning| {
 		warning.contains("missing/*") && warning.contains("matched no packages")
@@ -260,7 +269,7 @@ dependencies:
 
 	let invalid_workspace = Path::new(env!("CARGO_MANIFEST_DIR"))
 		.join("../../fixtures/tests/dart/invalid-workspace/invalid-workspace.yaml");
-	let invalid_workspace_error = has_workspace_section(&invalid_workspace)
+	let invalid_workspace_error = parse_yaml_manifest(&invalid_workspace)
 		.err()
 		.unwrap_or_else(|| panic!("expected invalid workspace error"));
 	assert!(

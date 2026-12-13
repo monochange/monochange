@@ -15,19 +15,20 @@ description = "Publishing support and trusted-publishing capabilities for monoch
 [dependencies]
 chrono = { workspace = true }
 monochange_core = { workspace = true }
-regex = { workspace = true, default-features = true }
+regex = { workspace = true }
 reqwest = { workspace = true, features = ["json"] }
 rustls = { workspace = true }
 serde = { workspace = true, default-features = true }
 serde_json = { workspace = true, default-features = true }
 tempfile = { workspace = true, default-features = true }
-tokio = { workspace = true, features = ["rt-multi-thread"], default-features = true }
+tokio = { workspace = true }
 tracing = { workspace = true, default-features = true }
 urlencoding = { workspace = true, default-features = true }
 
 [dev-dependencies]
 httpmock = { workspace = true, default-features = true }
 insta = { workspace = true, default-features = true }
+tokio = { workspace = true, features = ["rt-multi-thread"] }
 
 [lints]
 workspace = true

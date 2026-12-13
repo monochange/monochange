@@ -37,15 +37,15 @@ pub struct PublishRateLimitHit {
 
 static RETRY_AT_DATE: LazyLock<Regex> = LazyLock::new(|| {
 	pattern(
-		r"(?i)(?:try again|retry) after:? ([A-Za-z]{3}, \d{1,2} [A-Za-z]{3} \d{4} \d{2}:\d{2}:\d{2} GMT)",
+		r"(?i-u)(?:try again|retry) after:? ([A-Za-z]{3}, \d{1,2} [A-Za-z]{3} \d{4} \d{2}:\d{2}:\d{2} GMT)",
 	)
 });
 static RETRY_AFTER_SECONDS: LazyLock<Regex> =
-	LazyLock::new(|| pattern(r"(?i)retry-after:?\s*(\d+)"));
+	LazyLock::new(|| pattern(r"(?i-u)retry-after:?\s*(\d+)"));
 static RETRY_IN: LazyLock<Regex> =
-	LazyLock::new(|| pattern(r"(?i)try again in (\d+) (second|minute|hour)s?"));
+	LazyLock::new(|| pattern(r"(?i-u)try again in (\d+) (second|minute|hour)s?"));
 static RETRY_SENTENCE: LazyLock<Regex> =
-	LazyLock::new(|| pattern(r"(?i)\s*(?:please )?(?:try again|retry)\b.*$"));
+	LazyLock::new(|| pattern(r"\s*(?i-u:(?:please )?(?:try again|retry))\b.*$"));
 static URL: LazyLock<Regex> = LazyLock::new(|| pattern(r"https?://[^\s)]+[^\s).,]"));
 
 fn pattern(source: &str) -> Regex {

@@ -70,13 +70,21 @@ pub fn collect_assessments(
 	packages: &[PackageRecord],
 	change_signals: &[ChangeSignal],
 ) -> Vec<CompatibilityAssessment> {
+	if providers.is_empty() || change_signals.is_empty() || packages.is_empty() {
+		return Vec::new();
+	}
+
+	let package_by_id: std::collections::HashMap<&str, &PackageRecord> = packages
+		.iter()
+		.map(|package| (package.id.as_str(), package))
+		.collect();
+
 	change_signals
 		.iter()
 		.filter_map(|change_signal| {
-			packages
-				.iter()
-				.find(|package| package.id == change_signal.package_id)
-				.map(|package| (package, change_signal))
+			package_by_id
+				.get(change_signal.package_id.as_str())
+				.map(|package| (*package, change_signal))
 		})
 		.flat_map(|(package, change_signal)| {
 			providers
@@ -99,8 +107,8 @@ pub fn strongest_assessment(
 ) -> Option<CompatibilityAssessment> {
 	assessments
 		.iter()
-		.cloned()
 		.max_by_key(|assessment| assessment.severity)
+		.cloned()
 }
 
 /// Return the strongest assessment for a specific package.
@@ -109,13 +117,11 @@ pub fn strongest_assessment_for_package(
 	assessments: &[CompatibilityAssessment],
 	package_id: &str,
 ) -> Option<CompatibilityAssessment> {
-	let matching = assessments
+	assessments
 		.iter()
 		.filter(|assessment| assessment.package_id == package_id)
+		.max_by_key(|assessment| assessment.severity)
 		.cloned()
-		.collect::<Vec<_>>();
-
-	strongest_assessment(&matching)
 }
 
 /// Calculate the effective direct-release severity for a package.

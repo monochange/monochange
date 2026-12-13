@@ -15,7 +15,6 @@ description = "Go ecosystem adapter for monochange — discovers Go modules and 
 [dependencies]
 monochange_core = { workspace = true }
 monochange_publish = { workspace = true }
-regex = { workspace = true, default-features = true }
 semver = { workspace = true, default-features = true }
 tracing = { workspace = true, default-features = true }
 walkdir = { workspace = true, default-features = true }

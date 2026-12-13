@@ -1373,29 +1373,6 @@ fn parse_quoted_entry_key(line: &str) -> Option<(String, usize)> {
 	Some((key, after_colon))
 }
 
-// ── Trait extension for LintRuleConfig ─────────────────────────────────────
-#[allow(dead_code)]
-trait LintRuleConfigExt {
-	fn bool_option(&self, key: &str, default: bool) -> bool;
-	fn string_list_option(&self, key: &str) -> Option<Vec<String>>;
-}
-
-impl LintRuleConfigExt for LintRuleConfig {
-	fn bool_option(&self, key: &str, default: bool) -> bool {
-		self.option(key)
-			.and_then(serde_json::Value::as_bool)
-			.unwrap_or(default)
-	}
-
-	fn string_list_option(&self, key: &str) -> Option<Vec<String>> {
-		self.option(key)?.as_array().map(|arr| {
-			arr.iter()
-				.filter_map(|v| v.as_str().map(ToString::to_string))
-				.collect()
-		})
-	}
-}
-
 #[cfg(test)]
 #[path = "__tests__/lints_tests.rs"]
 mod tests;

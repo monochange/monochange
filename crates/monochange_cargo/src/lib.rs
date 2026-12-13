@@ -105,10 +105,10 @@ impl EcosystemAdapter for CargoAdapter {
 
 	fn discover_with_scan(
 		&self,
-		root: &Path,
+		_root: &Path,
 		scan: &WorkspaceDiscoveryScan,
 	) -> MonochangeResult<AdapterDiscovery> {
-		discover_cargo_packages_from_manifests(root, &scan.cargo_manifests)
+		discover_cargo_packages_from_manifests(&scan.normalized_root, &scan.cargo_manifests)
 	}
 
 	fn load_configured(
@@ -767,28 +767,60 @@ impl CompatibilityProvider for RustSemverProvider {
 pub fn discover_cargo_packages(root: &Path) -> MonochangeResult<AdapterDiscovery> {
 	// Walk the directory tree once and reuse the results for both workspace
 	// manifest discovery and standalone package discovery.
-	let all_manifests = find_all_manifests(root);
-	discover_cargo_packages_from_manifests(root, &all_manifests)
+	let normalized_root = normalize_path(root);
+	let all_manifests = find_all_manifests(&normalized_root);
+	discover_cargo_packages_from_manifests(&normalized_root, &all_manifests)
 }
 
-fn discover_cargo_packages_from_manifests(
+pub(crate) fn discover_cargo_packages_from_manifests(
 	root: &Path,
 	all_manifests: &[PathBuf],
 ) -> MonochangeResult<AdapterDiscovery> {
+	use std::collections::HashMap;
+
 	use rayon::prelude::*;
 
-	let workspace_manifests: Vec<&PathBuf> = all_manifests
-		.par_iter()
-		.filter(|path| has_workspace_section(path).unwrap_or(false))
+	let parsed_manifests: Vec<(&PathBuf, MonochangeResult<Value>)> = if all_manifests.len() >= 16 {
+		all_manifests
+			.par_iter()
+			.map(|path| (path, parse_manifest_value(path)))
+			.collect()
+	} else {
+		all_manifests
+			.iter()
+			.map(|path| (path, parse_manifest_value(path)))
+			.collect()
+	};
+
+	let parsed_by_path: HashMap<&Path, &Value> = parsed_manifests
+		.iter()
+		.filter_map(|(path, result)| result.as_ref().ok().map(|value| (path.as_path(), value)))
 		.collect();
+
+	let workspace_manifests: Vec<(&PathBuf, &Value)> = parsed_manifests
+		.iter()
+		.filter_map(|(path, result)| {
+			let value = result.as_ref().ok()?;
+			value.get("workspace").is_some().then_some((*path, value))
+		})
+		.collect();
+
+	let root_filter = (!workspace_manifests.is_empty())
+		.then(|| DiscoveryPathFilter::from_normalized_root(root.to_path_buf()));
 
 	let mut included_manifests = HashSet::new();
 	let mut packages = Vec::new();
 	let mut warnings = Vec::new();
 
-	for workspace_manifest in workspace_manifests {
-		let (workspace_packages, workspace_warnings) =
-			discover_workspace_packages(workspace_manifest)?;
+	for (workspace_manifest, parsed) in workspace_manifests {
+		let (workspace_packages, workspace_warnings) = discover_workspace_packages_from_value(
+			workspace_manifest,
+			parsed,
+			&parsed_by_path,
+			root_filter
+				.as_ref()
+				.expect("root_filter initialized when workspace_manifests is non-empty"),
+		)?;
 		warnings.extend(workspace_warnings);
 
 		for package in workspace_packages {
@@ -797,16 +829,49 @@ fn discover_cargo_packages_from_manifests(
 		}
 	}
 
-	let standalone_manifests: Vec<&PathBuf> = all_manifests
-		.iter()
-		.filter(|manifest_path| !included_manifests.contains(*manifest_path))
-		.collect();
-	let standalone_packages = standalone_manifests
-		.par_iter()
-		.map(|manifest_path| {
-			parse_package_manifest(manifest_path, manifest_path.parent().unwrap_or(root), None)
-		})
-		.collect::<MonochangeResult<Vec<_>>>()?;
+	let standalone_packages = if parsed_manifests.len() >= 32 {
+		parsed_manifests
+			.par_iter()
+			.filter(|(manifest_path, _)| !included_manifests.contains(*manifest_path))
+			.map(|(manifest_path, parsed)| {
+				let Ok(parsed) = parsed else {
+					return parse_package_manifest(
+						manifest_path,
+						manifest_path.parent().unwrap_or(root),
+						None,
+					);
+				};
+				parse_package_manifest_value_normalized(
+					manifest_path,
+					manifest_path.parent().unwrap_or(root),
+					None,
+					parsed,
+					true,
+				)
+			})
+			.collect::<MonochangeResult<Vec<_>>>()?
+	} else {
+		parsed_manifests
+			.iter()
+			.filter(|(manifest_path, _)| !included_manifests.contains(*manifest_path))
+			.map(|(manifest_path, parsed)| {
+				let Ok(parsed) = parsed else {
+					return parse_package_manifest(
+						manifest_path,
+						manifest_path.parent().unwrap_or(root),
+						None,
+					);
+				};
+				parse_package_manifest_value_normalized(
+					manifest_path,
+					manifest_path.parent().unwrap_or(root),
+					None,
+					parsed,
+					true,
+				)
+			})
+			.collect::<MonochangeResult<Vec<_>>>()?
+	};
 	packages.extend(standalone_packages.into_iter().flatten());
 
 	for package in &mut packages {
@@ -833,11 +898,12 @@ pub fn load_configured_cargo_package(
 	root: &Path,
 	package_path: &Path,
 ) -> MonochangeResult<Option<PackageRecord>> {
-	load_configured_cargo_package_with_cache(root, package_path, None)
+	load_configured_cargo_package_with_cache(root, package_path, None, None)
 }
 
 type WorkspaceAncestorCache =
 	std::sync::RwLock<std::collections::HashMap<PathBuf, Option<(PathBuf, Option<Version>)>>>;
+type CanonicalDirCache = std::sync::RwLock<std::collections::HashMap<PathBuf, PathBuf>>;
 
 /// Load many configured Cargo packages in parallel while sharing workspace ancestor lookups.
 #[must_use = "the package results must be checked"]
@@ -848,18 +914,72 @@ pub fn load_configured_cargo_packages(
 	use rayon::prelude::*;
 
 	let cache: WorkspaceAncestorCache = std::sync::RwLock::new(std::collections::HashMap::new());
+	let dir_cache: CanonicalDirCache = std::sync::RwLock::new(std::collections::HashMap::new());
 	package_paths
 		.par_iter()
 		.map(|package_path| {
-			load_configured_cargo_package_with_cache(root, package_path, Some(&cache))
+			load_configured_cargo_package_with_cache(
+				root,
+				package_path,
+				Some(&cache),
+				Some(&dir_cache),
+			)
 		})
 		.collect()
+}
+
+fn normalize_manifest_with_dir_cache(
+	manifest_path: &Path,
+	dir_cache: Option<&CanonicalDirCache>,
+) -> PathBuf {
+	let Some(dir_cache) = dir_cache else {
+		return normalize_path(manifest_path);
+	};
+	let Some(manifest_dir) = manifest_path.parent() else {
+		return normalize_path(manifest_path);
+	};
+	let Some(file_name) = manifest_path.file_name() else {
+		return normalize_path(manifest_path);
+	};
+	let Some(parent_dir) = manifest_dir.parent() else {
+		return normalize_path(manifest_path);
+	};
+	let Some(dir_name) = manifest_dir.file_name() else {
+		return normalize_path(manifest_path);
+	};
+
+	let canonical_parent = if let Ok(guard) = dir_cache.read()
+		&& let Some(cached) = guard.get(parent_dir)
+	{
+		cached.clone()
+	} else {
+		let resolved = normalize_path(parent_dir);
+		if let Ok(mut guard) = dir_cache.write() {
+			guard.insert(parent_dir.to_path_buf(), resolved.clone());
+		}
+		resolved
+	};
+
+	let candidate_dir = canonical_parent.join(dir_name);
+	if fs::symlink_metadata(&candidate_dir)
+		.is_ok_and(|meta| meta.file_type().is_dir() && !meta.file_type().is_symlink())
+	{
+		let candidate_manifest = candidate_dir.join(file_name);
+		if fs::symlink_metadata(&candidate_manifest)
+			.is_ok_and(|meta| meta.file_type().is_file() && !meta.file_type().is_symlink())
+		{
+			return candidate_manifest;
+		}
+	}
+
+	normalize_path(manifest_path)
 }
 
 fn load_configured_cargo_package_with_cache(
 	root: &Path,
 	package_path: &Path,
 	ancestor_cache: Option<&WorkspaceAncestorCache>,
+	dir_cache: Option<&CanonicalDirCache>,
 ) -> MonochangeResult<Option<PackageRecord>> {
 	let manifest_path =
 		if package_path.file_name().and_then(|name| name.to_str()) == Some(CARGO_MANIFEST_FILE) {
@@ -893,6 +1013,22 @@ fn load_configured_cargo_package_with_cache(
 		}
 	}
 
+	if dir_cache.is_some() {
+		let normalized_manifest = normalize_manifest_with_dir_cache(&manifest_path, dir_cache);
+		let normalized_workspace_root = workspace_root.unwrap_or_else(|| {
+			normalized_manifest
+				.parent()
+				.map_or_else(|| normalize_path(root), Path::to_path_buf)
+		});
+		return parse_package_manifest_value_normalized(
+			&normalized_manifest,
+			&normalized_workspace_root,
+			workspace_version.as_ref(),
+			&manifest,
+			true,
+		);
+	}
+
 	let workspace_root = workspace_root.as_deref().unwrap_or(manifest_directory);
 
 	parse_package_manifest_value(
@@ -904,7 +1040,7 @@ fn load_configured_cargo_package_with_cache(
 }
 
 /// Find the closest ancestor directory of `start_dir` whose Cargo.toml declares
-/// a workspace, returning the directory and its `workspace.package.version`.
+/// a workspace, returning the normalized directory and its `workspace.package.version`.
 ///
 /// Candidate manifests that cannot be read or parsed are skipped rather than
 /// surfaced as errors, matching the discovery walk's behavior.
@@ -932,7 +1068,10 @@ fn find_workspace_ancestor_cached(
 			&& let Ok(parsed) = parse_manifest_value(&candidate)
 			&& parsed.get("workspace").is_some()
 		{
-			found = Some((directory.to_path_buf(), workspace_package_version(&parsed)));
+			found = Some((
+				normalize_path(directory),
+				workspace_package_version(&parsed),
+			));
 			visited.push(directory.to_path_buf());
 			break;
 		}
@@ -958,27 +1097,16 @@ fn find_workspace_ancestor_cached(
 	found
 }
 
-fn discover_workspace_packages(
+fn discover_workspace_packages_from_value(
 	workspace_manifest: &Path,
+	parsed: &Value,
+	parsed_by_path: &std::collections::HashMap<&Path, &Value>,
+	root_filter: &DiscoveryPathFilter,
 ) -> MonochangeResult<(Vec<PackageRecord>, Vec<String>)> {
-	use rayon::prelude::*;
-
-	let contents = fs::read_to_string(workspace_manifest).map_err(|error| {
-		MonochangeError::Io(format!(
-			"failed to read {}: {error}",
-			workspace_manifest.display()
-		))
-	})?;
-	let parsed = toml::from_str::<Value>(&contents).map_err(|error| {
-		MonochangeError::Discovery(format!(
-			"failed to parse {}: {error}",
-			workspace_manifest.display()
-		))
-	})?;
 	let workspace_root = workspace_manifest
 		.parent()
 		.unwrap_or_else(|| Path::new("."));
-	let workspace_version = workspace_package_version(&parsed);
+	let workspace_version = workspace_package_version(parsed);
 	let workspace = parsed
 		.get("workspace")
 		.and_then(Value::as_table)
@@ -1007,6 +1135,7 @@ fn discover_workspace_packages(
 	let mut warnings = Vec::new();
 	let member_manifests: Vec<PathBuf> = expand_manifest_patterns(
 		workspace_root,
+		root_filter,
 		&member_patterns,
 		&exclude_patterns,
 		&mut warnings,
@@ -1014,9 +1143,19 @@ fn discover_workspace_packages(
 	.into_iter()
 	.collect();
 	let packages = member_manifests
-		.par_iter()
+		.iter()
 		.map(|manifest_path| {
-			parse_package_manifest(manifest_path, workspace_root, workspace_version.as_ref())
+			if let Some(cached) = parsed_by_path.get(manifest_path.as_path()) {
+				parse_package_manifest_value_normalized(
+					manifest_path,
+					workspace_root,
+					workspace_version.as_ref(),
+					cached,
+					true,
+				)
+			} else {
+				parse_package_manifest(manifest_path, workspace_root, workspace_version.as_ref())
+			}
 		})
 		.collect::<MonochangeResult<Vec<_>>>()?
 		.into_iter()
@@ -1028,19 +1167,29 @@ fn discover_workspace_packages(
 
 fn expand_manifest_patterns(
 	root: &Path,
+	filter: &DiscoveryPathFilter,
 	member_patterns: &[&str],
 	exclude_patterns: &[&str],
 	warnings: &mut Vec<String>,
 ) -> BTreeSet<PathBuf> {
-	let filter = DiscoveryPathFilter::new(root);
+	let glob_matches = monochange_core::workspace_glob_paths_many_with_filter(
+		root,
+		filter,
+		exclude_patterns
+			.iter()
+			.chain(member_patterns.iter())
+			.copied(),
+		true,
+	)
+	.unwrap_or_default();
 	let excluded = exclude_patterns
 		.iter()
-		.flat_map(|pattern| workspace_manifest_pattern_paths(root, pattern))
+		.flat_map(|pattern| glob_matches.get(*pattern).into_iter().flatten().cloned())
 		.collect::<HashSet<_>>();
 	let mut manifests = BTreeSet::new();
 
 	for pattern in member_patterns {
-		let matches = workspace_manifest_pattern_paths(root, pattern);
+		let matches = glob_matches.get(*pattern).map_or(&[][..], Vec::as_slice);
 
 		if matches.is_empty() {
 			warnings.push(format!(
@@ -1053,11 +1202,11 @@ fn expand_manifest_patterns(
 			let manifest_path = if matched_path.is_dir() {
 				matched_path.join(CARGO_MANIFEST_FILE)
 			} else {
-				matched_path
+				matched_path.clone()
 			};
 
 			if manifest_path.file_name().and_then(|name| name.to_str()) != Some(CARGO_MANIFEST_FILE)
-				|| !filter.allows(&manifest_path)
+				|| !filter.allows_file(&manifest_path)
 			{
 				continue;
 			}
@@ -1069,10 +1218,6 @@ fn expand_manifest_patterns(
 	}
 
 	manifests
-}
-
-fn workspace_manifest_pattern_paths(root: &Path, pattern: &str) -> Vec<PathBuf> {
-	monochange_core::workspace_glob_paths(root, pattern, true).unwrap_or_default()
 }
 
 /// Read and parse one Cargo manifest, with the shared error messages used by
@@ -1098,7 +1243,13 @@ fn parse_package_manifest(
 	workspace_version: Option<&Version>,
 ) -> MonochangeResult<Option<PackageRecord>> {
 	let parsed = parse_manifest_value(manifest_path)?;
-	parse_package_manifest_value(manifest_path, workspace_root, workspace_version, &parsed)
+	parse_package_manifest_value_normalized(
+		manifest_path,
+		workspace_root,
+		workspace_version,
+		&parsed,
+		false,
+	)
 }
 
 /// Build the package record from an already-parsed manifest so callers that
@@ -1108,6 +1259,22 @@ fn parse_package_manifest_value(
 	workspace_root: &Path,
 	workspace_version: Option<&Version>,
 	parsed: &Value,
+) -> MonochangeResult<Option<PackageRecord>> {
+	parse_package_manifest_value_normalized(
+		manifest_path,
+		workspace_root,
+		workspace_version,
+		parsed,
+		false,
+	)
+}
+
+fn parse_package_manifest_value_normalized(
+	manifest_path: &Path,
+	workspace_root: &Path,
+	workspace_version: Option<&Version>,
+	parsed: &Value,
+	already_normalized: bool,
 ) -> MonochangeResult<Option<PackageRecord>> {
 	let Some(package) = parsed.get("package").and_then(Value::as_table) else {
 		return Ok(None);
@@ -1128,14 +1295,25 @@ fn parse_package_manifest_value(
 		PublishState::Public
 	};
 
-	let mut package_record = PackageRecord::new(
-		Ecosystem::Cargo,
-		name,
-		manifest_path.to_path_buf(),
-		workspace_root.to_path_buf(),
-		version,
-		publish_state,
-	);
+	let mut package_record = if already_normalized {
+		PackageRecord::new_normalized(
+			Ecosystem::Cargo,
+			name,
+			manifest_path.to_path_buf(),
+			workspace_root.to_path_buf(),
+			version,
+			publish_state,
+		)
+	} else {
+		PackageRecord::new(
+			Ecosystem::Cargo,
+			name,
+			manifest_path.to_path_buf(),
+			workspace_root.to_path_buf(),
+			version,
+			publish_state,
+		)
+	};
 	let uses_workspace_version = package
 		.get("version")
 		.and_then(Value::as_table)
@@ -1228,25 +1406,6 @@ fn dependency_constraint(value: &Value) -> Option<String> {
 		.and_then(|table| table.get("version"))
 		.and_then(Value::as_str)
 		.map(ToString::to_string)
-}
-
-fn has_workspace_section(manifest_path: &Path) -> MonochangeResult<bool> {
-	let contents = fs::read_to_string(manifest_path).map_err(|error| {
-		MonochangeError::Io(format!(
-			"failed to read {}: {error}",
-			manifest_path.display()
-		))
-	})?;
-	if !contents.contains("workspace") {
-		return Ok(false);
-	}
-	let parsed = toml::from_str::<Value>(&contents).map_err(|error| {
-		MonochangeError::Discovery(format!(
-			"failed to parse {}: {error}",
-			manifest_path.display()
-		))
-	})?;
-	Ok(parsed.get("workspace").is_some())
 }
 
 fn find_all_manifests(root: &Path) -> Vec<PathBuf> {

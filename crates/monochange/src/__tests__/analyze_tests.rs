@@ -62,15 +62,18 @@ fn setup_analyze_repo(tag_release: bool, with_origin_head: bool) -> TempDir {
 #[tokio::test(flavor = "multi_thread")]
 async fn render_analyze_report_supports_json_with_explicit_refs() {
 	let tempdir = setup_analyze_repo(true, true);
-	let rendered = render_analyze_report(
+	let configuration = monochange_config::load_workspace_configuration(tempdir.path())
+		.unwrap_or_else(|error| panic!("load analyze config: {error}"));
+	let rendered = Box::pin(render_analyze_report_with_configuration(
 		tempdir.path(),
+		configuration,
 		"core",
 		Some("v1.0.0"),
 		Some("main"),
 		Some("HEAD"),
 		"semantic",
 		OutputFormat::Json,
-	)
+	))
 	.await
 	.unwrap_or_else(|error| panic!("render analyze json: {error}"));
 
@@ -83,15 +86,18 @@ async fn render_analyze_report_supports_json_with_explicit_refs() {
 #[tokio::test(flavor = "multi_thread")]
 async fn render_analyze_report_supports_first_release_fallback_and_text_warnings() {
 	let tempdir = setup_analyze_repo(false, false);
-	let rendered = render_analyze_report(
+	let configuration = monochange_config::load_workspace_configuration(tempdir.path())
+		.unwrap_or_else(|error| panic!("load analyze config: {error}"));
+	let rendered = Box::pin(render_analyze_report_with_configuration(
 		tempdir.path(),
+		configuration,
 		"core",
 		None,
 		None,
 		None,
 		"signature",
 		OutputFormat::Text,
-	)
+	))
 	.await
 	.unwrap_or_else(|error| panic!("render analyze text: {error}"));
 

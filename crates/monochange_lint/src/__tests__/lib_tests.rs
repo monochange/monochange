@@ -7,6 +7,7 @@ use monochange_core::lint::LintMaturity;
 use monochange_core::lint::LintResult;
 use monochange_core::lint::LintRuleRunner;
 use monochange_core::lint::LintTargetMetadata;
+use monochange_core::lint::NoopLintProgressReporter;
 
 use super::*;
 
@@ -163,11 +164,7 @@ fn sample_workspace_configuration(root: &Path) -> WorkspaceConfiguration {
 #[test]
 fn merge_config_and_selector_helpers_cover_edge_cases() {
 	assert!(merge_config(None, None).is_none());
-	assert!(!lint_path_pattern_matches(
-		"[",
-		"packages/example/package.json",
-		"include"
-	));
+	assert!(compile_lint_path_patterns(&["[".to_string()], "include").is_empty());
 	assert_eq!(
 		merge_config(None, Some(&LintRuleConfig::Severity(LintSeverity::Warning)))
 			.expect("config")
@@ -197,55 +194,47 @@ fn merge_config_and_selector_helpers_cover_edge_cases() {
 		},
 		Box::new(()),
 	);
-	assert!(!selector_matches(
-		&LintSelector {
-			ecosystems: vec!["cargo".to_string()],
-			..LintSelector::default()
-		},
-		&target,
-	));
-	assert!(!selector_matches(
-		&LintSelector {
-			paths: vec!["[".to_string()],
-			..LintSelector::default()
-		},
-		&target,
-	));
-	assert!(!selector_matches(
-		&LintSelector {
-			package_ids: vec!["other".to_string()],
-			..LintSelector::default()
-		},
-		&target,
-	));
-	assert!(!selector_matches(
-		&LintSelector {
-			group_ids: vec!["other".to_string()],
-			..LintSelector::default()
-		},
-		&target,
-	));
-	assert!(!selector_matches(
-		&LintSelector {
-			managed: Some(true),
-			..LintSelector::default()
-		},
-		&target,
-	));
-	assert!(!selector_matches(
-		&LintSelector {
-			private: Some(true),
-			..LintSelector::default()
-		},
-		&target,
-	));
-	assert!(!selector_matches(
-		&LintSelector {
-			publishable: Some(false),
-			..LintSelector::default()
-		},
-		&target,
-	));
+	let invalid_include = CompiledLintFilters::new(&WorkspaceLintSettings {
+		include: vec!["[".to_string()],
+		..WorkspaceLintSettings::default()
+	});
+	assert!(!invalid_include.target_is_included(&target, None));
+	let check_selector = |selector: LintSelector| {
+		let compiled_paths = CompiledScopePaths {
+			has_paths: !selector.paths.is_empty(),
+			patterns: compile_lint_path_patterns(&selector.paths, "scope"),
+		};
+		let mut relative = None;
+		compiled_selector_matches(&selector, &compiled_paths, &target, &mut relative)
+	};
+	assert!(!check_selector(LintSelector {
+		ecosystems: vec!["cargo".to_string()],
+		..LintSelector::default()
+	}));
+	assert!(!check_selector(LintSelector {
+		paths: vec!["[".to_string()],
+		..LintSelector::default()
+	}));
+	assert!(!check_selector(LintSelector {
+		package_ids: vec!["other".to_string()],
+		..LintSelector::default()
+	}));
+	assert!(!check_selector(LintSelector {
+		group_ids: vec!["other".to_string()],
+		..LintSelector::default()
+	}));
+	assert!(!check_selector(LintSelector {
+		managed: Some(true),
+		..LintSelector::default()
+	}));
+	assert!(!check_selector(LintSelector {
+		private: Some(true),
+		..LintSelector::default()
+	}));
+	assert!(!check_selector(LintSelector {
+		publishable: Some(false),
+		..LintSelector::default()
+	}));
 }
 
 #[test]
@@ -253,7 +242,7 @@ fn scope_presets_and_empty_targets_are_covered() {
 	let root = tempfile::tempdir().unwrap();
 	let configuration = sample_workspace_configuration(root.path());
 	let settings = WorkspaceLintSettings {
-		scopes: vec![monochange_core::lint::LintScopeConfig {
+		scopes: vec![LintScopeConfig {
 			name: Some("preset scope".to_string()),
 			selector: LintSelector {
 				ecosystems: vec!["example".to_string()],

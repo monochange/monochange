@@ -45,7 +45,6 @@ pub fn lint_suite() -> DartLintSuite {
 #[derive(Debug, Clone, Copy, Default)]
 pub struct DartLintSuite;
 
-#[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub(crate) struct DartLintFile {
 	pub manifest: Mapping,
@@ -209,119 +208,148 @@ impl LintSuite for DartLintSuite {
 		]
 	}
 
+	fn discovery_scan_mask(&self) -> u16 {
+		monochange_core::WorkspaceDiscoveryScan::ecosystem_bit(monochange_core::Ecosystem::Dart)
+	}
+
 	fn collect_targets(
 		&self,
 		workspace_root: &Path,
 		configuration: &WorkspaceConfiguration,
 	) -> MonochangeResult<Vec<LintTarget>> {
 		let discovery = discover_dart_packages(workspace_root)?;
-		let workspace_package_names = Arc::new(
-			discovery
-				.packages
-				.iter()
-				.map(|package| package.name.clone())
-				.collect::<BTreeSet<_>>(),
-		);
-		let workspace_package_versions = Arc::new(
-			discovery
-				.packages
-				.iter()
-				.filter_map(|package| {
-					package
-						.current_version
-						.clone()
-						.map(|version| (package.name.clone(), version))
-				})
-				.collect::<BTreeMap<_, _>>(),
-		);
+		collect_dart_lint_targets(workspace_root, configuration, discovery)
+	}
 
-		let repo_url = Arc::new(configuration.source.as_ref().map_or_else(
-			String::new,
-			monochange_core::SourceConfiguration::repository_url,
-		));
-		let default_branch = Arc::new(configuration.source.as_ref().map_or_else(
-			|| String::from("main"),
-			|source| source.default_branch().to_string(),
-		));
-
-		discovery
-			.packages
-			.into_iter()
-			.filter(|package| {
-				is_lintable_workspace_manifest(workspace_root, &package.manifest_path)
-			})
-			.map(|package| {
-				let contents = fs::read_to_string(&package.manifest_path).map_err(|error| {
-					monochange_core::MonochangeError::IoSource {
-						path: package.manifest_path.clone(),
-						source: error,
-					}
-				})?;
-				let manifest = serde_yaml_ng::from_str::<Mapping>(&contents).map_err(|error| {
-					monochange_core::MonochangeError::Parse {
-						path: package.manifest_path.clone(),
-						source: Box::new(error),
-					}
-				})?;
-				let manifest_dir = package.manifest_path.parent().unwrap_or(workspace_root);
-				let configured_package =
-					configured_package(configuration, workspace_root, manifest_dir);
-				let package_id = configured_package.map(ToString::to_string);
-				let group_id = configured_package.and_then(|package_id| {
-					configuration
-						.group_for_package(package_id)
-						.map(|group| group.id.clone())
-				});
-				let relative_path = relative_to_root(workspace_root, &package.manifest_path)
-					.unwrap_or_else(|| package.manifest_path.clone());
-				let private = matches!(
-					manifest_publish_state(&manifest),
-					monochange_core::PublishState::Private
-				);
-
-				Ok(LintTarget::new(
-					workspace_root.to_path_buf(),
-					package.manifest_path.clone(),
-					contents,
-					LintTargetMetadata {
-						ecosystem: "dart".to_string(),
-						relative_path,
-						package_name: Some(package.name),
-						package_id,
-						group_id,
-						managed: configured_package.is_some(),
-						private: Some(private),
-						publishable: Some(!private),
-					},
-					Box::new(DartLintFile {
-						manifest,
-						workspace_package_names: Arc::clone(&workspace_package_names),
-						workspace_package_versions: Arc::clone(&workspace_package_versions),
-						repo_url: Arc::clone(&repo_url),
-						default_branch: Arc::clone(&default_branch),
-					}),
-				))
-			})
-			.collect()
+	fn collect_targets_with_scan(
+		&self,
+		workspace_root: &Path,
+		configuration: &WorkspaceConfiguration,
+		scan: &monochange_core::WorkspaceDiscoveryScan,
+	) -> MonochangeResult<Vec<LintTarget>> {
+		let discovery =
+			crate::discover_dart_packages_from_manifests(workspace_root, &scan.dart_manifests)?;
+		collect_dart_lint_targets(workspace_root, configuration, discovery)
 	}
 }
 
-fn is_lintable_workspace_manifest(workspace_root: &Path, manifest_path: &Path) -> bool {
-	!(manifest_path.starts_with(workspace_root.join("fixtures"))
-		|| manifest_path.starts_with(workspace_root.join("target"))
-		|| manifest_path.starts_with(workspace_root.join(".git")))
-}
-
-fn configured_package<'a>(
-	configuration: &'a WorkspaceConfiguration,
+fn collect_dart_lint_targets(
 	workspace_root: &Path,
-	manifest_dir: &Path,
-) -> Option<&'a str> {
-	let relative_dir = relative_to_root(workspace_root, manifest_dir)?;
-	configuration
+	configuration: &WorkspaceConfiguration,
+	discovery: monochange_core::AdapterDiscovery,
+) -> MonochangeResult<Vec<LintTarget>> {
+	use rayon::prelude::*;
+
+	let workspace_package_names = Arc::new(
+		discovery
+			.packages
+			.iter()
+			.map(|package| package.name.clone())
+			.collect::<BTreeSet<_>>(),
+	);
+	let workspace_package_versions = Arc::new(
+		discovery
+			.packages
+			.iter()
+			.filter_map(|package| {
+				package
+					.current_version
+					.clone()
+					.map(|version| (package.name.clone(), version))
+			})
+			.collect::<BTreeMap<_, _>>(),
+	);
+
+	let repo_url = Arc::new(configuration.source.as_ref().map_or_else(
+		String::new,
+		monochange_core::SourceConfiguration::repository_url,
+	));
+	let default_branch = Arc::new(configuration.source.as_ref().map_or_else(
+		|| String::from("main"),
+		|source| source.default_branch().to_string(),
+	));
+
+	let fixtures_dir = workspace_root.join("fixtures");
+	let target_dir = workspace_root.join("target");
+	let git_dir = workspace_root.join(".git");
+	let configured_packages: std::collections::HashMap<&Path, &str> = configuration
 		.packages
 		.iter()
-		.find_map(|package| (package.path == relative_dir).then_some(package.id.as_str()))
+		.map(|package| (package.path.as_path(), package.id.as_str()))
+		.collect();
+
+	let lintable: Vec<_> = discovery
+		.packages
+		.into_iter()
+		.filter(|package| {
+			!(package.manifest_path.starts_with(&fixtures_dir)
+				|| package.manifest_path.starts_with(&target_dir)
+				|| package.manifest_path.starts_with(&git_dir))
+		})
+		.collect();
+
+	let parsed_targets = lintable
+		.into_par_iter()
+		.map(|package| {
+			let contents = fs::read_to_string(&package.manifest_path).map_err(|error| {
+				monochange_core::MonochangeError::IoSource {
+					path: package.manifest_path.clone(),
+					source: error,
+				}
+			})?;
+			let manifest = serde_yaml_ng::from_str::<Mapping>(&contents).map_err(|error| {
+				monochange_core::MonochangeError::Parse {
+					path: package.manifest_path.clone(),
+					source: Box::new(error),
+				}
+			})?;
+			Ok((package, contents, manifest))
+		})
+		.collect::<MonochangeResult<Vec<_>>>()?;
+
+	Ok(parsed_targets
+		.into_iter()
+		.map(|(package, contents, manifest)| {
+			let manifest_dir = package.manifest_path.parent().unwrap_or(workspace_root);
+			let configured_package = relative_to_root(workspace_root, manifest_dir)
+				.and_then(|relative_dir| configured_packages.get(relative_dir.as_path()).copied());
+			let package_id = configured_package.map(ToString::to_string);
+			let group_id = configured_package.and_then(|package_id| {
+				configuration
+					.group_for_package(package_id)
+					.map(|group| group.id.clone())
+			});
+			let relative_path = relative_to_root(workspace_root, &package.manifest_path)
+				.unwrap_or_else(|| package.manifest_path.clone());
+			let private = matches!(
+				manifest_publish_state(&manifest),
+				monochange_core::PublishState::Private
+			);
+
+			LintTarget::new(
+				workspace_root.to_path_buf(),
+				package.manifest_path,
+				contents,
+				LintTargetMetadata {
+					ecosystem: "dart".to_string(),
+					relative_path,
+					package_name: Some(package.name),
+					package_id,
+					group_id,
+					managed: configured_package.is_some(),
+					private: Some(private),
+					publishable: Some(!private),
+				},
+				Box::new(DartLintFile {
+					manifest,
+					workspace_package_names: Arc::clone(&workspace_package_names),
+					workspace_package_versions: Arc::clone(&workspace_package_versions),
+					repo_url: Arc::clone(&repo_url),
+					default_branch: Arc::clone(&default_branch),
+				}),
+			)
+		})
+		.collect())
 }
 
 fn dart_file<'a>(ctx: &'a LintContext<'a>) -> Option<&'a DartLintFile> {
@@ -496,6 +524,13 @@ fn unquote_yaml_key(key: &str) -> Cow<'_, str> {
 
 	if key.len() < 2 || !key.ends_with(quote) {
 		return Cow::Borrowed(key);
+	}
+
+	if let Some(inner) = key.get(1..key.len() - 1)
+		&& ((quote == '\'' && !inner.contains('\''))
+			|| (quote == '"' && !inner.contains(['\\', '"'])))
+	{
+		return Cow::Borrowed(inner);
 	}
 
 	serde_yaml_ng::from_str::<String>(key).map_or(Cow::Borrowed(key), Cow::Owned)

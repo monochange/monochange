@@ -161,10 +161,15 @@ use monochange_hosting::release_pull_request_branch;
 use monochange_hosting::retry::RetryNotice;
 use monochange_hosting::retry::RetryReason;
 use monochange_hosting::retry::warn_retry;
-use octocrab::Octocrab;
-use octocrab::service::middleware::retry::RateLimitMetrics;
-use octocrab::service::middleware::retry::RetryConfig;
 use regex::Regex;
+use reqwest::Method;
+use reqwest::header::ACCEPT;
+use reqwest::header::AUTHORIZATION;
+use reqwest::header::CONTENT_TYPE;
+use reqwest::header::HeaderMap;
+use reqwest::header::HeaderName;
+use reqwest::header::HeaderValue;
+use reqwest::header::USER_AGENT;
 use serde::Deserialize;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -832,7 +837,7 @@ pub fn build_release_pull_request_request(
 }
 
 async fn enrich_changeset_context_with_client(
-	client: &Octocrab,
+	client: &GitHubClient,
 	source: &SourceConfiguration,
 	changesets: &mut [PreparedChangeset],
 ) {
@@ -977,7 +982,7 @@ fn issue_number_from_id(id: &str) -> Option<u64> {
 /// Ask GitHub which of `numbers` are issues, as opposed to pull requests or
 /// numbers that do not exist in the repository.
 async fn resolve_issue_references_with_client(
-	client: &Octocrab,
+	client: &GitHubClient,
 	source: &SourceConfiguration,
 	numbers: &BTreeSet<u64>,
 ) -> MonochangeResult<BTreeMap<u64, ResolvedIssue>> {
@@ -1079,7 +1084,7 @@ fn collect_review_request_lookup_shas(changesets: &[PreparedChangeset]) -> Vec<S
 
 // patch-coverage:ignore-start -- GitHub review-request batching requires live Octocrab API calls; empty-input and parsing paths are covered.
 async fn load_review_requests_for_commits_with_client(
-	client: &Octocrab,
+	client: &GitHubClient,
 	source: &SourceConfiguration,
 	shas: &[String],
 ) -> MonochangeResult<BTreeMap<String, Option<GitHubRelatedReviewRequest>>> {
@@ -1111,7 +1116,7 @@ async fn load_review_requests_for_commits_with_client(
 }
 // patch-coverage:ignore-end
 async fn load_review_request_batch_with_client(
-	client: &Octocrab,
+	client: &GitHubClient,
 	source: &SourceConfiguration,
 	shas: &[String],
 ) -> MonochangeResult<BTreeMap<String, Option<GitHubRelatedReviewRequest>>> {
@@ -1276,7 +1281,7 @@ fn issue_reference_regex() -> &'static Regex {
 fn closing_issue_reference_regex() -> &'static Regex {
 	static CLOSING_ISSUE_REFERENCE_RE: OnceLock<Regex> = OnceLock::new();
 	CLOSING_ISSUE_REFERENCE_RE.get_or_init(|| {
-		Regex::new(r"(?i)\b(?:close|closes|closed|fix|fixes|fixed|resolve|resolves|resolved)\b[:\s]*(?P<refs>(?:[\w.-]+/[\w.-]+)?#\d+(?:\s*(?:,|and)\s*(?:[\w.-]+/[\w.-]+)?#\d+)*)")
+		Regex::new(r"(?i-u)\b(?:close|closes|closed|fix|fixes|fixed|resolve|resolves|resolved)\b[:\s]*(?P<refs>(?:[\w.-]+/[\w.-]+)?#\d+(?:\s*(?:,|and)\s*(?:[\w.-]+/[\w.-]+)?#\d+)*)")
 		.unwrap_or_else(|error| panic!("closing issue regex should compile: {error}"))
 	})
 }
@@ -1428,7 +1433,7 @@ pub async fn comment_released_issues_with_plans(
 }
 
 async fn comment_released_issues_with_client(
-	client: &Octocrab,
+	client: &GitHubClient,
 	source: &SourceConfiguration,
 	plans: &[GitHubIssueCommentPlan],
 ) -> MonochangeResult<Vec<GitHubIssueCommentOutcome>> {
@@ -1513,7 +1518,7 @@ async fn comment_released_issues_with_client(
 /// request claimed. Closing an already-closed issue is a no-op on the API, so
 /// this is safe to attempt for every release run.
 async fn close_issue(
-	client: &Octocrab,
+	client: &GitHubClient,
 	source: &SourceConfiguration,
 	issue_number: u64,
 ) -> MonochangeResult<()> {
@@ -1815,7 +1820,7 @@ pub async fn delete_branch_ref(
 		source.owner, source.repo
 	);
 
-	match client._delete(&path, None::<&()>).await {
+	match client.delete_raw(&path).await {
 		Ok(response) => {
 			let status = response.status();
 			if status.is_success() {
@@ -1829,8 +1834,8 @@ pub async fn delete_branch_ref(
 				)))
 			}
 		}
-		Err(octocrab::Error::GitHub { source, .. })
-			if matches!(source.status_code.as_u16(), 404 | 422) =>
+		Err(GitHubClientError::GitHub { status_code, .. })
+			if matches!(status_code.as_u16(), 404 | 422) =>
 		{
 			Ok(false)
 		}
@@ -1886,7 +1891,7 @@ fn github_actions_release_commit_verification_enabled(source: &SourceConfigurati
 }
 
 async fn create_verified_github_commit_for_release_pull_request(
-	client: &Octocrab,
+	client: &GitHubClient,
 	request: &GitHubPullRequestRequest,
 	fallback_commit: &str,
 	root: &Path,
@@ -2009,7 +2014,7 @@ async fn create_verified_github_commit_for_release_pull_request(
 }
 
 async fn update_github_branch_ref_to_verified_commit(
-	client: &Octocrab,
+	client: &GitHubClient,
 	request: &GitHubPullRequestRequest,
 	fallback_commit: &str,
 	verified_commit: &str,
@@ -2338,7 +2343,7 @@ enum GitObjectWrite<T> {
 /// `limits.rate_limit_max_wait`, or the token lacks `contents: write`, the
 /// write is [`GitObjectWrite::Refused`] with a reason naming the actual cause.
 async fn write_git_object<Body, Response>(
-	client: &Octocrab,
+	client: &GitHubClient,
 	repository: &str,
 	path: &str,
 	body: &Body,
@@ -2348,14 +2353,14 @@ where
 	Body: Serialize + ?Sized,
 	Response: DeserializeOwned,
 {
-	let api_error = |error: &octocrab::Error| {
+	let api_error = |error: &GitHubClientError| {
 		MonochangeError::Config(format_github_api_error("POST", path, error))
 	};
 	let mut delays = limits.rate_limit_retry_delays.iter();
 
 	loop {
 		let response = client
-			._post(path, Some(body))
+			.post_raw(path, Some(body))
 			.await
 			.map_err(|error| api_error(&error))?;
 		let header = |name: &str| {
@@ -2371,13 +2376,8 @@ where
 			unix_now_seconds(),
 		);
 
-		let error = match octocrab::map_github_error(response).await {
-			Ok(response) => {
-				return <Response as octocrab::FromResponse>::from_response(response)
-					.await
-					.map(GitObjectWrite::Created)
-					.map_err(|error| api_error(&error));
-			}
+		let error = match map_github_response::<Response>(response).await {
+			Ok(parsed) => return Ok(GitObjectWrite::Created(parsed)),
 			Err(error) => error,
 		};
 
@@ -2427,12 +2427,14 @@ where
 
 /// The HTTP status and message of a GitHub API error, or `(0, "")` for an
 /// error that never got a GitHub response.
-fn github_error_status(error: &octocrab::Error) -> (u16, &str) {
+fn github_error_status(error: &GitHubClientError) -> (u16, &str) {
 	match error {
-		octocrab::Error::GitHub { source, .. } => {
-			(source.status_code.as_u16(), source.message.as_str())
-		}
-		_ => (0, ""),
+		GitHubClientError::GitHub {
+			status_code,
+			message,
+			..
+		} => (status_code.as_u16(), message.as_str()),
+		GitHubClientError::Other(_) => (0, ""),
 	}
 }
 
@@ -2491,7 +2493,7 @@ pub async fn sync_retargeted_releases(
 }
 
 async fn publish_release_requests_with_client(
-	client: &Octocrab,
+	client: &GitHubClient,
 	requests: &[GitHubReleaseRequest],
 ) -> MonochangeResult<Vec<GitHubReleaseOutcome>> {
 	let mut outcomes = Vec::with_capacity(requests.len());
@@ -2504,7 +2506,7 @@ async fn publish_release_requests_with_client(
 }
 
 async fn publish_release_request_with_client(
-	client: &Octocrab,
+	client: &GitHubClient,
 	request: &GitHubReleaseRequest,
 ) -> MonochangeResult<GitHubReleaseOutcome> {
 	tracing::info!(tag = %request.tag_name, repository = %request.repository, "publishing GitHub release");
@@ -2557,7 +2559,7 @@ async fn publish_release_request_with_client(
 
 #[cfg_attr(not(test), allow(dead_code))]
 async fn publish_release_pull_request_with_client(
-	client: &Octocrab,
+	client: &GitHubClient,
 	request: &GitHubPullRequestRequest,
 ) -> MonochangeResult<GitHubPullRequestOutcome> {
 	let existing = lookup_existing_pull_request_with_client(client, request).await?;
@@ -2566,7 +2568,7 @@ async fn publish_release_pull_request_with_client(
 }
 
 async fn publish_release_pull_request_with_existing_pull_request(
-	client: &Octocrab,
+	client: &GitHubClient,
 	request: &GitHubPullRequestRequest,
 	existing: Option<&GitHubExistingPullRequest>,
 	head_commit: &str,
@@ -2657,7 +2659,7 @@ async fn publish_release_pull_request_with_existing_pull_request(
 }
 
 async fn sync_retargeted_releases_with_client(
-	client: &Octocrab,
+	client: &GitHubClient,
 	source: &SourceConfiguration,
 	tag_updates: &[RetargetTagResult],
 	dry_run: bool,
@@ -2727,7 +2729,7 @@ async fn sync_retargeted_releases_with_client(
 }
 
 async fn sync_existing_pull_request_metadata(
-	client: &Octocrab,
+	client: &GitHubClient,
 	request: &GitHubPullRequestRequest,
 	existing: &GitHubExistingPullRequest,
 ) -> MonochangeResult<GitHubPullRequestResponse> {
@@ -2747,7 +2749,7 @@ async fn sync_existing_pull_request_metadata(
 }
 
 async fn lookup_existing_release_with_client(
-	client: &Octocrab,
+	client: &GitHubClient,
 	request: &GitHubReleaseRequest,
 ) -> MonochangeResult<Option<GitHubExistingRelease>> {
 	get_optional_json(
@@ -2763,7 +2765,7 @@ async fn lookup_existing_release_with_client(
 }
 
 async fn lookup_existing_pull_request_with_client(
-	client: &Octocrab,
+	client: &GitHubClient,
 	request: &GitHubPullRequestRequest,
 ) -> MonochangeResult<Option<GitHubExistingPullRequest>> {
 	let path = format!(
@@ -2788,7 +2790,7 @@ async fn lookup_existing_pull_request(
 }
 
 async fn enable_pull_request_auto_merge_with_client(
-	client: &Octocrab,
+	client: &GitHubClient,
 	node_id: &str,
 ) -> MonochangeResult<()> {
 	let response = client
@@ -2892,7 +2894,7 @@ async fn github_cli_token() -> Result<String, String> {
 	Ok(token)
 }
 
-async fn github_client_from_env(source: &SourceConfiguration) -> MonochangeResult<Octocrab> {
+async fn github_client_from_env(source: &SourceConfiguration) -> MonochangeResult<GitHubClient> {
 	let token = resolve_github_token().await.map_err(|error| {
 		MonochangeError::Config(format!(
 			"set `GITHUB_TOKEN` (or `GH_TOKEN`) before running GitHub automation, or sign in with `gh auth login`: {error}"
@@ -2906,7 +2908,7 @@ async fn github_client_from_env(source: &SourceConfiguration) -> MonochangeResul
 /// Client specifically for Git Database API operations that create blobs, trees,
 /// commits, and update refs. In GitHub Actions, this must use `GITHUB_TOKEN`
 /// (not a PAT) for GitHub to auto-sign commits with the web-flow GPG key.
-fn github_commit_client_from_env(source: &SourceConfiguration) -> MonochangeResult<Octocrab> {
+fn github_commit_client_from_env(source: &SourceConfiguration) -> MonochangeResult<GitHubClient> {
 	let token = env::var("GITHUB_COMMIT_TOKEN")
 		.or_else(|_| env::var("GITHUB_TOKEN"))
 		.map_err(|_| {
@@ -2949,20 +2951,302 @@ enum GitHubRetries {
 	Immediate,
 }
 
-impl GitHubRetries {
-	fn config(self) -> RetryConfig {
+const DEFAULT_GITHUB_API_BASE_URL: &str = "https://api.github.com";
+
+#[derive(Debug)]
+enum GitHubClientError {
+	GitHub {
+		status_code: http::StatusCode,
+		message: String,
+		documentation_url: Option<String>,
+		errors: Option<Vec<serde_json::Value>>,
+	},
+	Other(String),
+}
+
+impl std::fmt::Display for GitHubClientError {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
 		match self {
-			Self::WaitForRateLimits => {
-				RetryConfig::HandleRateLimits {
-					metrics: std::sync::Arc::new(GitHubRetryNotices),
-					max_retries: GITHUB_MAX_RETRIES,
-					min_wait_seconds: GITHUB_MIN_RATE_LIMIT_WAIT_SECONDS,
-					retry_on_forbidden: false,
-				}
-			}
-			Self::Immediate => RetryConfig::Simple(GITHUB_MAX_RETRIES),
+			Self::GitHub {
+				status_code,
+				message,
+				..
+			} => write!(f, "status {}: {message}", status_code.as_u16()),
+			Self::Other(message) => f.write_str(message),
 		}
 	}
+}
+
+#[derive(Debug, Clone)]
+struct GitHubClient {
+	http: reqwest::Client,
+	base_uri: String,
+	retries: GitHubRetries,
+}
+
+#[derive(Debug, Deserialize)]
+struct GitHubApiErrorPayload {
+	#[serde(default)]
+	message: Option<String>,
+	#[serde(default)]
+	documentation_url: Option<String>,
+	#[serde(default)]
+	errors: Option<Vec<serde_json::Value>>,
+}
+
+impl GitHubClient {
+	fn url_for(&self, path: &str) -> String {
+		if path.starts_with("http://") || path.starts_with("https://") {
+			return path.to_string();
+		}
+		if path.starts_with('/') {
+			format!("{}{path}", self.base_uri)
+		} else {
+			format!("{}/{path}", self.base_uri)
+		}
+	}
+
+	async fn send_once(
+		&self,
+		method: Method,
+		path: &str,
+		body_bytes: Option<&[u8]>,
+	) -> Result<reqwest::Response, GitHubClientError> {
+		let mut builder = self.http.request(method, self.url_for(path));
+		if let Some(bytes) = body_bytes {
+			builder = builder
+				.header(CONTENT_TYPE, "application/json")
+				.body(bytes.to_vec());
+		}
+		builder
+			.send()
+			.await
+			.map_err(|error| GitHubClientError::Other(error.to_string()))
+	}
+
+	async fn send_with_retries(
+		&self,
+		method: Method,
+		path: &str,
+		body_bytes: Option<&[u8]>,
+	) -> Result<reqwest::Response, GitHubClientError> {
+		for attempt in 0..=GITHUB_MAX_RETRIES {
+			let result = self.send_once(method.clone(), path, body_bytes).await;
+			let retries_remaining = GITHUB_MAX_RETRIES.saturating_sub(attempt + 1);
+			let can_retry = attempt < GITHUB_MAX_RETRIES;
+
+			let response = match result {
+				Ok(response) => response,
+				Err(error) if can_retry => {
+					if matches!(self.retries, GitHubRetries::WaitForRateLimits) {
+						GitHubRetryNotices::announce(
+							method.as_str(),
+							path,
+							RetryReason::Failed(&error.to_string()),
+							Duration::ZERO,
+							retries_remaining,
+						);
+					}
+					continue;
+				}
+				Err(error) => return Err(error),
+			};
+
+			let status = response.status();
+			if status.is_success() || !can_retry {
+				return Ok(response);
+			}
+
+			match self.retries {
+				GitHubRetries::WaitForRateLimits => {
+					if status.is_server_error() {
+						GitHubRetryNotices::retry_after_error(
+							method.as_str(),
+							path,
+							status,
+							retries_remaining,
+						);
+						continue;
+					}
+
+					let header = |name: &str| {
+						response
+							.headers()
+							.get(name)
+							.and_then(|value| value.to_str().ok())
+					};
+					let retry_after = header("retry-after");
+					let remaining = header("x-ratelimit-remaining");
+					let reset = header("x-ratelimit-reset");
+					let is_rate_limited = status.as_u16() == 429
+						|| (status.as_u16() == 403
+							&& (retry_after.is_some() || remaining.map(str::trim) == Some("0")));
+
+					if is_rate_limited {
+						let wait = github_rate_limit_wait(
+							retry_after,
+							remaining,
+							reset,
+							unix_now_seconds(),
+						)
+						.unwrap_or(Duration::from_secs(GITHUB_MIN_RATE_LIMIT_WAIT_SECONDS));
+						GitHubRetryNotices::rate_limited(
+							method.as_str(),
+							path,
+							status,
+							retries_remaining,
+							wait.as_secs(),
+						);
+						tokio::time::sleep(wait).await;
+						continue;
+					}
+				}
+				GitHubRetries::Immediate => {
+					if status.is_server_error() || status.as_u16() == 429 {
+						continue;
+					}
+				}
+			}
+
+			return Ok(response);
+		}
+
+		Err(GitHubClientError::Other(
+			"GitHub request exhausted retry attempts".to_string(),
+		))
+	}
+
+	async fn get<T, P, Q>(&self, path: P, _query: Option<&Q>) -> Result<T, GitHubClientError>
+	where
+		T: DeserializeOwned,
+		P: AsRef<str>,
+		Q: Serialize + ?Sized,
+	{
+		let response = self
+			.send_with_retries(Method::GET, path.as_ref(), None)
+			.await?;
+		map_github_response(response).await
+	}
+
+	async fn post<B, T>(&self, path: &str, body: Option<&B>) -> Result<T, GitHubClientError>
+	where
+		B: Serialize + ?Sized,
+		T: DeserializeOwned,
+	{
+		let body_bytes = serialize_optional_body(body)?;
+		let response = self
+			.send_with_retries(Method::POST, path, body_bytes.as_deref())
+			.await?;
+		map_github_response(response).await
+	}
+
+	async fn patch<B, T>(&self, path: &str, body: Option<&B>) -> Result<T, GitHubClientError>
+	where
+		B: Serialize + ?Sized,
+		T: DeserializeOwned,
+	{
+		let body_bytes = serialize_optional_body(body)?;
+		let response = self
+			.send_with_retries(Method::PATCH, path, body_bytes.as_deref())
+			.await?;
+		map_github_response(response).await
+	}
+
+	async fn post_raw<B>(
+		&self,
+		path: &str,
+		body: Option<&B>,
+	) -> Result<reqwest::Response, GitHubClientError>
+	where
+		B: Serialize + ?Sized,
+	{
+		let body_bytes = serialize_optional_body(body)?;
+		self.send_once(Method::POST, path, body_bytes.as_deref())
+			.await
+	}
+
+	async fn delete_raw(&self, path: &str) -> Result<reqwest::Response, GitHubClientError> {
+		self.send_with_retries(Method::DELETE, path, None).await
+	}
+
+	async fn graphql<T>(&self, payload: &impl Serialize) -> Result<T, GitHubClientError>
+	where
+		T: DeserializeOwned,
+	{
+		let response: serde_json::Value = self.post("/graphql", Some(payload)).await?;
+		if let Some(errors) = response
+			.get("errors")
+			.and_then(serde_json::Value::as_array)
+			.filter(|errors| !errors.is_empty())
+		{
+			let detail = errors
+				.iter()
+				.map(|error| {
+					error
+						.get("message")
+						.and_then(serde_json::Value::as_str)
+						.map_or_else(|| error.to_string(), ToString::to_string)
+				})
+				.collect::<Vec<_>>()
+				.join("; ");
+			return Err(GitHubClientError::Other(format!("GraphQL error: {detail}")));
+		}
+
+		let target = response.get("data").cloned().unwrap_or(response);
+		serde_json::from_value(target).map_err(|error| GitHubClientError::Other(error.to_string()))
+	}
+}
+
+fn serialize_optional_body<B: Serialize + ?Sized>(
+	body: Option<&B>,
+) -> Result<Option<Vec<u8>>, GitHubClientError> {
+	body.map(|value| {
+		serde_json::to_vec(value).map_err(|error| GitHubClientError::Other(error.to_string()))
+	})
+	.transpose()
+}
+
+async fn map_github_response<T: DeserializeOwned>(
+	response: reqwest::Response,
+) -> Result<T, GitHubClientError> {
+	let status = response.status();
+	let body = response
+		.bytes()
+		.await
+		.map_err(|error| GitHubClientError::Other(error.to_string()))?;
+
+	if !status.is_success() {
+		let parsed = serde_json::from_slice::<GitHubApiErrorPayload>(&body).ok();
+		let fallback = || {
+			let text = String::from_utf8_lossy(&body).trim().to_string();
+			if text.is_empty() {
+				status
+					.canonical_reason()
+					.unwrap_or("request failed")
+					.to_string()
+			} else {
+				text
+			}
+		};
+		let (message, documentation_url, errors) = match parsed {
+			Some(payload) => {
+				(
+					payload.message.unwrap_or_else(fallback),
+					payload.documentation_url,
+					payload.errors,
+				)
+			}
+			None => (fallback(), None, None),
+		};
+		return Err(GitHubClientError::GitHub {
+			status_code: status,
+			message,
+			documentation_url,
+			errors,
+		});
+	}
+
+	serde_json::from_slice(&body).map_err(|error| GitHubClientError::Other(error.to_string()))
 }
 
 /// Announces the GitHub client's retries, so a run waiting out a rate limit
@@ -2971,12 +3255,13 @@ struct GitHubRetryNotices;
 
 impl GitHubRetryNotices {
 	fn announce(
-		request: &http::Request<octocrab::OctoBody>,
+		method: &str,
+		path: &str,
 		reason: RetryReason<'_>,
 		wait: Duration,
 		retries_remaining: usize,
 	) {
-		let operation = format!("{} {}", request.method(), request.uri().path());
+		let operation = format!("{method} {path}");
 		warn_retry(&RetryNotice {
 			service: "GitHub",
 			operation: &operation,
@@ -2986,21 +3271,19 @@ impl GitHubRetryNotices {
 			max_retries: GITHUB_MAX_RETRIES,
 		});
 	}
-}
 
-impl RateLimitMetrics for GitHubRetryNotices {
 	fn retry_after_error(
-		&self,
-		request: &http::Request<octocrab::OctoBody>,
+		method: &str,
+		path: &str,
 		status_code: http::StatusCode,
 		retries_remaining: usize,
 	) {
-		// Octocrab also reports a `403` it will not retry here; only a `5xx`
-		// is retried, and at once.
+		// Only a `5xx` is retried immediately; a non-rate-limit `403` is not retried.
 		if status_code.is_server_error() {
 			let detail = format!("HTTP {}", status_code.as_u16());
 			Self::announce(
-				request,
+				method,
+				path,
 				RetryReason::Failed(&detail),
 				Duration::ZERO,
 				retries_remaining,
@@ -3009,14 +3292,15 @@ impl RateLimitMetrics for GitHubRetryNotices {
 	}
 
 	fn rate_limited(
-		&self,
-		request: &http::Request<octocrab::OctoBody>,
+		method: &str,
+		path: &str,
 		_status_code: http::StatusCode,
 		retries_remaining: usize,
 		waiting_seconds: u64,
 	) {
 		Self::announce(
-			request,
+			method,
+			path,
 			RetryReason::RateLimited,
 			Duration::from_secs(waiting_seconds),
 			retries_remaining,
@@ -3024,7 +3308,7 @@ impl RateLimitMetrics for GitHubRetryNotices {
 	}
 }
 
-fn build_github_client(token: &str, base_uri: Option<&str>) -> MonochangeResult<Octocrab> {
+fn build_github_client(token: &str, base_uri: Option<&str>) -> MonochangeResult<GitHubClient> {
 	build_github_client_with_retries(token, base_uri, GitHubRetries::WaitForRateLimits)
 }
 
@@ -3032,41 +3316,66 @@ fn build_github_client_with_retries(
 	token: &str,
 	base_uri: Option<&str>,
 	retries: GitHubRetries,
-) -> MonochangeResult<Octocrab> {
+) -> MonochangeResult<GitHubClient> {
 	ensure_rustls_provider();
-	let builder = Octocrab::builder()
-		.add_retry_config(retries.config())
-		.set_connect_timeout(Some(PROVIDER_HTTP_CONNECT_TIMEOUT))
-		.set_read_timeout(Some(GITHUB_READ_TIMEOUT))
-		.personal_token(token.to_string());
-	let builder = if let Some(base_uri) = base_uri {
-		builder.base_uri(base_uri).map_err(|error| {
-			MonochangeError::Config(format!(
-				"failed to configure GitHub base URL `{base_uri}`: {error}"
-			))
-		})?
-	} else {
-		builder
+	let resolved_base = match base_uri {
+		Some(raw) => {
+			let parsed = reqwest::Url::parse(raw).map_err(|error| {
+				MonochangeError::Config(format!(
+					"failed to configure GitHub base URL `{raw}`: {error}"
+				))
+			})?;
+			parsed.as_str().trim_end_matches('/').to_string()
+		}
+		None => DEFAULT_GITHUB_API_BASE_URL.to_string(),
 	};
 
-	builder.build().map_err(|error| {
+	let mut headers = HeaderMap::new();
+	headers.insert(
+		ACCEPT,
+		HeaderValue::from_static("application/vnd.github+json"),
+	);
+	headers.insert(USER_AGENT, HeaderValue::from_static("monochange"));
+	headers.insert(
+		HeaderName::from_static("x-github-api-version"),
+		HeaderValue::from_static("2022-11-28"),
+	);
+	let auth_value = HeaderValue::from_str(&format!("Bearer {token}")).map_err(|error| {
 		MonochangeError::Config(format!("failed to build GitHub API client: {error}"))
+	})?;
+	headers.insert(AUTHORIZATION, auth_value);
+
+	let http = reqwest::Client::builder()
+		.default_headers(headers)
+		.connect_timeout(PROVIDER_HTTP_CONNECT_TIMEOUT)
+		.read_timeout(GITHUB_READ_TIMEOUT)
+		.build()
+		.map_err(|error| {
+			MonochangeError::Config(format!("failed to build GitHub API client: {error}"))
+		})?;
+
+	Ok(GitHubClient {
+		http,
+		base_uri: resolved_base,
+		retries,
 	})
 }
 
-fn format_github_api_error(method: &str, path: &str, error: &octocrab::Error) -> String {
+fn format_github_api_error(method: &str, path: &str, error: &GitHubClientError) -> String {
 	match error {
-		octocrab::Error::GitHub { source, .. } => {
-			let mut parts = vec![
-				format!("status {}", source.status_code.as_u16()),
-				source.message.clone(),
-			];
-			if let Some(documentation_url) = &source.documentation_url {
+		GitHubClientError::GitHub {
+			status_code,
+			message,
+			documentation_url,
+			errors,
+		} => {
+			let mut parts = vec![format!("status {}", status_code.as_u16()), message.clone()];
+			if let Some(documentation_url) = documentation_url {
 				parts.push(format!("documentation: {documentation_url}"));
 			}
 
 			let mut rejects_long_body = false;
-			if let Some(errors) = &source.errors
+			if let Some(errors) = errors
 				&& !errors.is_empty()
 			{
 				for error in errors {
@@ -3082,7 +3391,9 @@ fn format_github_api_error(method: &str, path: &str, error: &octocrab::Error) ->
 
 			message
 		}
-		_ => format!("GitHub API {method} `{path}` failed: {error}"),
+		GitHubClientError::Other(message) => {
+			format!("GitHub API {method} `{path}` failed: {message}")
+		}
 	}
 }
 
@@ -3098,14 +3409,14 @@ fn github_body_limit_hint() -> String {
 	)
 }
 
-async fn get_optional_json<T>(client: &Octocrab, path: &str) -> MonochangeResult<Option<T>>
+async fn get_optional_json<T>(client: &GitHubClient, path: &str) -> MonochangeResult<Option<T>>
 where
 	T: DeserializeOwned,
 {
-	match client.get::<T, _, _>(path, None::<&()>).await {
+	match client.get::<T, _, ()>(path, None).await {
 		Ok(value) => Ok(Some(value)),
 
-		Err(octocrab::Error::GitHub { source, .. }) if source.status_code.as_u16() == 404 => {
+		Err(GitHubClientError::GitHub { status_code, .. }) if status_code.as_u16() == 404 => {
 			Ok(None)
 		}
 
@@ -3117,11 +3428,11 @@ where
 	}
 }
 
-async fn get_json<T>(client: &Octocrab, path: &str) -> MonochangeResult<T>
+async fn get_json<T>(client: &GitHubClient, path: &str) -> MonochangeResult<T>
 where
 	T: DeserializeOwned,
 {
-	match client.get::<T, _, _>(path, None::<&()>).await {
+	match client.get::<T, _, ()>(path, None).await {
 		Ok(value) => Ok(value),
 		Err(error) => {
 			Err(MonochangeError::Config(format_github_api_error(
@@ -3132,7 +3443,7 @@ where
 }
 
 async fn post_json<Body, Response>(
-	client: &Octocrab,
+	client: &GitHubClient,
 	path: &str,
 	body: &Body,
 ) -> MonochangeResult<Response>
@@ -3147,7 +3458,7 @@ where
 }
 
 async fn patch_json<Body, Response>(
-	client: &Octocrab,
+	client: &GitHubClient,
 	path: &str,
 	body: &Body,
 ) -> MonochangeResult<Response>
@@ -3482,12 +3793,7 @@ use serde_yaml_ng::Value as YamlValue;
 pub const GITHUB_ACTIONS_ID_TOKEN_REQUEST_TOKEN: &str = "ACTIONS_ID_TOKEN_REQUEST_TOKEN";
 pub const GITHUB_ACTIONS_ID_TOKEN_REQUEST_URL: &str = "ACTIONS_ID_TOKEN_REQUEST_URL";
 
-#[derive(Debug, Clone, Eq, PartialEq)]
-pub struct GitHubTrustContext {
-	pub repository: String,
-	pub workflow: String,
-	pub environment: Option<String>,
-}
+pub use monochange_core::GitHubTrustContext;
 
 pub fn verify_github_trust_context(
 	request: &PublishRequest,

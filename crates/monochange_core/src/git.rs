@@ -199,6 +199,10 @@ pub fn git_push_branch_command(root: &Path, branch: &str, no_verify: bool) -> Co
 /// Return the current branch name for the repository at `root`.
 #[must_use = "the git branch result must be checked"]
 pub async fn git_current_branch(root: &Path) -> MonochangeResult<String> {
+	if let Some(branch) = read_current_branch_fast(root) {
+		return Ok(branch);
+	}
+
 	let output = git_command_output(root, &["symbolic-ref", "--short", "HEAD"])
 		.await
 		.map_err(|error| {
@@ -213,6 +217,16 @@ pub async fn git_current_branch(root: &Path) -> MonochangeResult<String> {
 	}
 
 	Ok(git_stdout_trimmed(&output))
+}
+
+fn read_current_branch_fast(root: &Path) -> Option<String> {
+	let git_dir = root.join(".git");
+	if !git_dir.is_dir() {
+		return None;
+	}
+	let head = std::fs::read_to_string(git_dir.join("HEAD")).ok()?;
+	let branch = head.trim().strip_prefix("ref: refs/heads/")?.trim();
+	(!branch.is_empty()).then(|| branch.to_string())
 }
 
 /// Return the full HEAD commit SHA for the repository at `root`.

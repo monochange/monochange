@@ -79,12 +79,13 @@ impl EcosystemAdapter for CocoaPodsAdapter {
 
 	fn discover_with_scan(
 		&self,
-		root: &Path,
+		_root: &Path,
 		scan: &WorkspaceDiscoveryScan,
 	) -> MonochangeResult<AdapterDiscovery> {
 		Ok(discover_pods_from_manifests(
-			root,
+			&scan.normalized_root,
 			&scan.cocoapods_manifests,
+			true,
 		))
 	}
 
@@ -136,16 +137,25 @@ pub fn supported_versioned_file_kind(path: &Path) -> Option<CocoaPodsVersionedFi
 
 #[tracing::instrument(skip_all)]
 pub fn discover_pods(root: &Path) -> MonochangeResult<AdapterDiscovery> {
-	let manifests = find_all_podspec_files(root);
-	Ok(discover_pods_from_manifests(root, &manifests))
+	let normalized_root = normalize_path(root);
+	let manifests = find_all_podspec_files(&normalized_root);
+	Ok(discover_pods_from_manifests(
+		&normalized_root,
+		&manifests,
+		true,
+	))
 }
 
-fn discover_pods_from_manifests(root: &Path, manifests: &[PathBuf]) -> AdapterDiscovery {
+fn discover_pods_from_manifests(
+	root: &Path,
+	manifests: &[PathBuf],
+	already_normalized: bool,
+) -> AdapterDiscovery {
 	let mut packages = Vec::new();
 	let mut warnings = Vec::new();
 
 	for podspec_path in manifests {
-		match parse_podspec(podspec_path, root) {
+		match parse_podspec_normalized(podspec_path, root, already_normalized) {
 			Ok(Some(package)) => packages.push(package),
 			Ok(None) => {}
 			Err(error) => {
@@ -180,6 +190,14 @@ pub fn load_configured_pod(
 }
 
 pub fn parse_podspec(podspec_path: &Path, root: &Path) -> MonochangeResult<Option<PackageRecord>> {
+	parse_podspec_normalized(podspec_path, root, false)
+}
+
+fn parse_podspec_normalized(
+	podspec_path: &Path,
+	root: &Path,
+	already_normalized: bool,
+) -> MonochangeResult<Option<PackageRecord>> {
 	let contents = fs::read_to_string(podspec_path).map_err(|error| {
 		MonochangeError::Io(format!(
 			"failed to read {}: {error}",
@@ -191,14 +209,28 @@ pub fn parse_podspec(podspec_path: &Path, root: &Path) -> MonochangeResult<Optio
 		return Ok(None);
 	};
 
-	Ok(Some(PackageRecord::new(
-		Ecosystem::CocoaPods,
-		&name,
-		normalize_path(podspec_path),
-		normalize_path(root),
-		parse_podspec_version(&contents),
-		PublishState::Public,
-	)))
+	let version = parse_podspec_version(&contents);
+	let record = if already_normalized {
+		PackageRecord::new_normalized(
+			Ecosystem::CocoaPods,
+			&name,
+			podspec_path.to_path_buf(),
+			root.to_path_buf(),
+			version,
+			PublishState::Public,
+		)
+	} else {
+		PackageRecord::new(
+			Ecosystem::CocoaPods,
+			&name,
+			podspec_path.to_path_buf(),
+			root.to_path_buf(),
+			version,
+			PublishState::Public,
+		)
+	};
+
+	Ok(Some(record))
 }
 
 /// Extract the pod name from podspec text.
@@ -240,16 +272,39 @@ fn capture_podspec_attribute(contents: &str, attribute: &str) -> Option<String> 
 			.map(str::to_string);
 	}
 
-	let pattern = Regex::new(&format!(
-		r#"(?:^|\n)\s*[A-Za-z_][A-Za-z0-9_]*\.{attribute}\s*=\s*['"]([^'"]+)['"]"#
-	))
-	.ok()?;
+	let owned_pattern;
+	let pattern = match attribute {
+		"name" => &*PODSPEC_NAME_REGEX,
+		"version" => &*PODSPEC_VERSION_ATTR_REGEX,
+		_ => {
+			owned_pattern = Regex::new(&format!(
+				r#"(?:^|\n)\s*[A-Za-z_][A-Za-z0-9_]*\.{attribute}\s*=\s*['"]([^'"]+)['"]"#
+			))
+			.ok()?;
+			&owned_pattern
+		}
+	};
 
 	pattern
 		.captures(contents)
 		.and_then(|capture| capture.get(1))
 		.map(|value| value.as_str().to_string())
 }
+
+static PODSPEC_NAME_REGEX: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| {
+	Regex::new(r#"(?:^|\n)\s*[A-Za-z_][A-Za-z0-9_]*\.name\s*=\s*['"]([^'"]+)['"]"#)
+		.unwrap_or_else(|error| panic!("invalid static podspec name regex: {error}"))
+});
+static PODSPEC_VERSION_ATTR_REGEX: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| {
+	Regex::new(r#"(?:^|\n)\s*[A-Za-z_][A-Za-z0-9_]*\.version\s*=\s*['"]([^'"]+)['"]"#)
+		.unwrap_or_else(|error| panic!("invalid static podspec version attribute regex: {error}"))
+});
+static PODSPEC_VERSION_UPDATE_REGEX: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| {
+	Regex::new(
+		r#"(?m)^([\t ]*[A-Za-z_][A-Za-z0-9_]*\.version[\t ]*=[\t ]*)(['"])([^'"\r\n]+)(['"])"#,
+	)
+	.unwrap_or_else(|error| panic!("invalid static podspec version update regex: {error}"))
+});
 
 /// Rewrite the `s.version` declaration in podspec text, preserving the quote
 /// style and indentation of the original declaration.
@@ -265,14 +320,7 @@ fn capture_podspec_attribute(contents: &str, attribute: &str) -> Option<String> 
 /// ```
 #[must_use]
 pub fn update_podspec_version(contents: &str, version: &str) -> String {
-	// patch-coverage:ignore-start -- the pattern literal is compile-time valid; the fallback only exists because Regex::new returns a Result.
-	let Ok(pattern) = Regex::new(
-		r#"(?m)^([\t ]*[A-Za-z_][A-Za-z0-9_]*\.version[\t ]*=[\t ]*)(['"])([^'"\r\n]+)(['"])"#,
-	) else {
-		return contents.to_string();
-	};
-	// patch-coverage:ignore-end
-	pattern
+	PODSPEC_VERSION_UPDATE_REGEX
 		.replace(contents, |capture: &regex::Captures<'_>| {
 			let prefix = capture.get(1).map_or(".version = ", |found| found.as_str());
 			let open_quote = capture.get(2).map_or("'", |found| found.as_str());

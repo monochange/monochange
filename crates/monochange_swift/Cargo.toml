@@ -14,8 +14,7 @@ description = "Swift package ecosystem adapter for monochange — discovers Swif
 
 [dependencies]
 monochange_core = { workspace = true }
-regex = { workspace = true, default-features = true }
-semver = { workspace = true, default-features = true }
+regex = { workspace = true }
 tracing = { workspace = true, default-features = true }
 walkdir = { workspace = true, default-features = true }
 

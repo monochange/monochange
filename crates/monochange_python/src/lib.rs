@@ -153,10 +153,10 @@ impl EcosystemAdapter for PythonAdapter {
 
 	fn discover_with_scan(
 		&self,
-		root: &Path,
+		_root: &Path,
 		scan: &WorkspaceDiscoveryScan,
 	) -> MonochangeResult<AdapterDiscovery> {
-		discover_python_packages_from_manifests(root, &scan.python_manifests)
+		discover_python_packages_from_manifests(&scan.normalized_root, &scan.python_manifests)
 	}
 
 	fn load_configured(
@@ -525,9 +525,7 @@ fn discover_python_packages_from_manifests(
 	// Parse errors are treated as warnings since the walker picks up all
 	// pyproject.toml files including test fixtures and generated files.
 	for manifest_path in manifests {
-		let normalized = normalize_path(manifest_path);
-
-		if included_manifests.contains(&normalized) {
+		if included_manifests.contains(manifest_path) {
 			continue;
 		}
 
@@ -536,7 +534,7 @@ fn discover_python_packages_from_manifests(
 			.unwrap_or_else(|| Path::new("."))
 			.to_path_buf();
 
-		match parse_python_package(manifest_path, &manifest_dir) {
+		match parse_python_package_normalized(manifest_path, &manifest_dir, true) {
 			Ok(Some(package)) => packages.push(package),
 			Ok(None) => {}
 			Err(error) => {
@@ -617,11 +615,15 @@ fn expand_workspace_members(
 	patterns: &[String],
 	warnings: &mut Vec<String>,
 ) -> BTreeSet<PathBuf> {
+	let glob_matches =
+		monochange_core::workspace_glob_paths_many(root, patterns.iter().map(String::as_str), true)
+			.unwrap_or_default();
 	let mut manifests = BTreeSet::new();
 
 	for pattern in patterns {
-		let matches =
-			monochange_core::workspace_glob_paths(root, pattern, true).unwrap_or_default();
+		let matches = glob_matches
+			.get(pattern.as_str())
+			.map_or(&[][..], Vec::as_slice);
 
 		if matches.is_empty() {
 			warnings.push(format!(
@@ -636,7 +638,7 @@ fn expand_workspace_members(
 			} else if matched_path.file_name().and_then(|name| name.to_str())
 				== Some(PYPROJECT_FILE)
 			{
-				matched_path
+				matched_path.clone()
 			} else {
 				continue;
 			};
@@ -653,6 +655,14 @@ fn expand_workspace_members(
 fn parse_python_package(
 	manifest_path: &Path,
 	workspace_root: &Path,
+) -> MonochangeResult<Option<PackageRecord>> {
+	parse_python_package_normalized(manifest_path, workspace_root, false)
+}
+
+fn parse_python_package_normalized(
+	manifest_path: &Path,
+	workspace_root: &Path,
+	already_normalized: bool,
 ) -> MonochangeResult<Option<PackageRecord>> {
 	let contents = fs::read_to_string(manifest_path).map_err(|error| {
 		MonochangeError::Io(format!(
@@ -698,14 +708,25 @@ fn parse_python_package(
 		return Ok(None);
 	};
 
-	let mut record = PackageRecord::new(
-		Ecosystem::Python,
-		name,
-		normalize_path(manifest_path),
-		normalize_path(workspace_root),
-		version,
-		PublishState::Public,
-	);
+	let mut record = if already_normalized {
+		PackageRecord::new_normalized(
+			Ecosystem::Python,
+			name,
+			manifest_path.to_path_buf(),
+			workspace_root.to_path_buf(),
+			version,
+			PublishState::Public,
+		)
+	} else {
+		PackageRecord::new(
+			Ecosystem::Python,
+			name,
+			manifest_path.to_path_buf(),
+			workspace_root.to_path_buf(),
+			version,
+			PublishState::Public,
+		)
+	};
 	let dependency_name = normalize_python_package_name(name);
 
 	if dependency_name != name {

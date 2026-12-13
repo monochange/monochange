@@ -21,7 +21,6 @@ use monochange_core::SourceChangeRequest;
 use monochange_core::SourceConfiguration;
 use monochange_core::SyncMode;
 use monochange_core::WorkspaceConfiguration;
-use monochange_core::parse_release_record_json;
 use monochange_core::relative_to_root;
 use monochange_hosting::cut::CutMetadata;
 use monochange_hosting::cut::CutStatusBanner;
@@ -111,7 +110,7 @@ pub(crate) async fn collect_unsynced_published_releases(
 	)?;
 	let synced_commits_on_disk = load_synced_from_commits_on_disk(root);
 	let mut seen_commits = BTreeSet::new();
-	let mut unsynced = Vec::new();
+	let mut candidates = Vec::new();
 
 	for tag in sorted_tags {
 		if merged_tags.contains(tag) {
@@ -130,13 +129,61 @@ pub(crate) async fn collect_unsynced_published_releases(
 			continue;
 		}
 
-		let Ok(Some(discovery)) =
-			crate::release_record::discover_release_record_at_commit(root, tag, commit_sha).await
-		else {
-			continue;
-		};
+		candidates.push((tag.clone(), commit_sha.clone()));
+	}
 
-		if discovery.record.synced_from_commit.is_some() {
+	let mut discoveries = Vec::with_capacity(candidates.len());
+	if candidates.len() <= 1 {
+		for (tag, commit_sha) in candidates {
+			if let Ok(Some(discovery)) =
+				crate::release_record::discover_release_record_at_commit(root, &tag, &commit_sha)
+					.await
+			{
+				discoveries.push((tag, discovery));
+			}
+		}
+	} else {
+		let mut join_set = tokio::task::JoinSet::new();
+		let mut candidate_iter = candidates.into_iter();
+		const MAX_CONCURRENT_PROBES: usize = 8;
+
+		for (tag, commit_sha) in candidate_iter.by_ref().take(MAX_CONCURRENT_PROBES) {
+			let root_owned = root.to_path_buf();
+			join_set.spawn(async move {
+				let res = crate::release_record::discover_release_record_at_commit(
+					&root_owned,
+					&tag,
+					&commit_sha,
+				)
+				.await;
+				(tag, res)
+			});
+		}
+
+		while let Some(joined) = join_set.join_next().await {
+			if let Some((tag, commit_sha)) = candidate_iter.next() {
+				let root_owned = root.to_path_buf();
+				join_set.spawn(async move {
+					let res = crate::release_record::discover_release_record_at_commit(
+						&root_owned,
+						&tag,
+						&commit_sha,
+					)
+					.await;
+					(tag, res)
+				});
+			}
+			if let Ok((tag, Ok(Some(discovery)))) = joined {
+				discoveries.push((tag, discovery));
+			}
+		}
+	}
+
+	let mut unsynced = Vec::new();
+	for (tag, discovery) in discoveries {
+		if discovery.record.synced_from_commit.is_some()
+			|| synced_commits_on_disk.contains(&discovery.record_commit)
+		{
 			continue;
 		}
 
@@ -144,13 +191,8 @@ pub(crate) async fn collect_unsynced_published_releases(
 		let record_relative =
 			repository_relative_path(root, &record_paths.relative, "read a release record")?;
 
-		if is_record_already_synced_on_disk(&root.join(&record_relative), &discovery.record_commit)
-		{
-			continue;
-		}
-
 		unsynced.push(PublishedReleaseRecord {
-			tag_name: tag.clone(),
+			tag_name: tag,
 			commit: discovery.record_commit,
 			record_path: record_relative,
 			record: discovery.record,
@@ -191,17 +233,6 @@ fn load_synced_from_commits_on_disk(root: &Path) -> std::collections::HashSet<St
 		}
 	}
 	synced
-}
-
-fn is_record_already_synced_on_disk(record_path: &Path, release_commit: &str) -> bool {
-	let Ok(text) = fs::read_to_string(record_path) else {
-		return false;
-	};
-	let Ok(existing) = parse_release_record_json(&text) else {
-		return false;
-	};
-
-	existing.synced_from_commit.as_deref() == Some(release_commit)
 }
 
 /// Collect root-relative paths of changesets already consumed by unsynced published releases.

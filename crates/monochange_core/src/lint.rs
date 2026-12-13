@@ -820,12 +820,28 @@ pub trait LintSuite: Send + Sync {
 		Vec::new()
 	}
 
+	/// Return the [`crate::WorkspaceDiscoveryScan`] bitmask needed by this suite,
+	/// or `0` if the suite does not use the shared workspace scan.
+	fn discovery_scan_mask(&self) -> u16 {
+		0
+	}
+
 	/// Discover and parse lint targets for this suite.
 	fn collect_targets(
 		&self,
 		workspace_root: &Path,
 		configuration: &crate::WorkspaceConfiguration,
 	) -> crate::MonochangeResult<Vec<LintTarget>>;
+
+	/// Discover and parse lint targets using a shared [`crate::WorkspaceDiscoveryScan`].
+	fn collect_targets_with_scan(
+		&self,
+		workspace_root: &Path,
+		configuration: &crate::WorkspaceConfiguration,
+		_scan: &crate::WorkspaceDiscoveryScan,
+	) -> crate::MonochangeResult<Vec<LintTarget>> {
+		self.collect_targets(workspace_root, configuration)
+	}
 
 	/// Check whether `contents` is a syntactically valid manifest for this suite.
 	///

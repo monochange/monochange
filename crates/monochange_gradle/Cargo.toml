@@ -14,7 +14,7 @@ description = "Gradle ecosystem adapter for monochange — discovers Gradle proj
 
 [dependencies]
 monochange_core = { workspace = true }
-regex = { workspace = true, default-features = true }
+regex = { workspace = true }
 semver = { workspace = true, default-features = true }
 tracing = { workspace = true, default-features = true }
 walkdir = { workspace = true, default-features = true }

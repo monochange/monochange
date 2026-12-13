@@ -757,8 +757,9 @@ fn join_quoted(values: &[String]) -> String {
 /// Build the graph from configured and discovered (non-Cargo-resolved) packages.
 fn discovered_graph(root: &Path) -> WorkspaceGraph {
 	let mut graph = WorkspaceGraph::empty();
+	let configuration = load_workspace_configuration(root).ok();
 
-	if let Ok(configuration) = load_workspace_configuration(root) {
+	if let Some(configuration) = configuration.as_ref() {
 		for package in &configuration.packages {
 			let rel_dir = package
 				.path
@@ -780,7 +781,13 @@ fn discovered_graph(root: &Path) -> WorkspaceGraph {
 		}
 	}
 
-	let Ok(discovery) = discover_workspace(root) else {
+	let discovery = match configuration.as_ref() {
+		Some(configuration) => {
+			crate::workspace_ops::discover_workspace_with_configuration(root, configuration)
+		}
+		None => discover_workspace(root),
+	};
+	let Ok(discovery) = discovery else {
 		return graph;
 	};
 

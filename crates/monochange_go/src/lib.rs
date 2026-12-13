@@ -87,10 +87,14 @@ impl EcosystemAdapter for GoAdapter {
 
 	fn discover_with_scan(
 		&self,
-		root: &Path,
+		_root: &Path,
 		scan: &WorkspaceDiscoveryScan,
 	) -> MonochangeResult<AdapterDiscovery> {
-		Ok(discover_go_modules_from_manifests(root, &scan.go_manifests))
+		Ok(discover_go_modules_from_manifests(
+			&scan.normalized_root,
+			&scan.go_manifests,
+			true,
+		))
 	}
 
 	fn load_configured(
@@ -387,16 +391,25 @@ fn update_require_line(
 
 #[tracing::instrument(skip_all)]
 pub fn discover_go_modules(root: &Path) -> MonochangeResult<AdapterDiscovery> {
-	let manifests = find_all_go_mod_files(root);
-	Ok(discover_go_modules_from_manifests(root, &manifests))
+	let normalized_root = normalize_path(root);
+	let manifests = find_all_go_mod_files(&normalized_root);
+	Ok(discover_go_modules_from_manifests(
+		&normalized_root,
+		&manifests,
+		true,
+	))
 }
 
-fn discover_go_modules_from_manifests(root: &Path, manifests: &[PathBuf]) -> AdapterDiscovery {
+fn discover_go_modules_from_manifests(
+	root: &Path,
+	manifests: &[PathBuf],
+	already_normalized: bool,
+) -> AdapterDiscovery {
 	let mut packages = Vec::new();
 	let mut warnings = Vec::new();
 
 	for go_mod_path in manifests {
-		match parse_go_module(go_mod_path, root) {
+		match parse_go_module_normalized(go_mod_path, root, already_normalized) {
 			Ok(Some(package)) => packages.push(package),
 			Ok(None) => {}
 			Err(error) => {
@@ -432,6 +445,14 @@ pub fn load_configured_go_package(
 }
 
 fn parse_go_module(go_mod_path: &Path, root: &Path) -> MonochangeResult<Option<PackageRecord>> {
+	parse_go_module_normalized(go_mod_path, root, false)
+}
+
+fn parse_go_module_normalized(
+	go_mod_path: &Path,
+	root: &Path,
+	already_normalized: bool,
+) -> MonochangeResult<Option<PackageRecord>> {
 	let contents = fs::read_to_string(go_mod_path).map_err(|error| {
 		MonochangeError::Io(format!("failed to read {}: {error}", go_mod_path.display()))
 	})?;
@@ -443,25 +464,36 @@ fn parse_go_module(go_mod_path: &Path, root: &Path) -> MonochangeResult<Option<P
 
 	let name = derive_module_name(&module_path);
 
-	let manifest_dir = go_mod_path.parent().unwrap_or_else(|| Path::new("."));
-
-	let mut record = PackageRecord::new(
-		Ecosystem::Go,
-		&name,
-		normalize_path(go_mod_path),
-		normalize_path(root),
-		None, // Go versions come from git tags, not manifest files
-		PublishState::Public,
-	);
+	let mut record = if already_normalized {
+		PackageRecord::new_normalized(
+			Ecosystem::Go,
+			&name,
+			go_mod_path.to_path_buf(),
+			root.to_path_buf(),
+			None, // Go versions come from git tags, not manifest files
+			PublishState::Public,
+		)
+	} else {
+		PackageRecord::new(
+			Ecosystem::Go,
+			&name,
+			go_mod_path.to_path_buf(),
+			root.to_path_buf(),
+			None, // Go versions come from git tags, not manifest files
+			PublishState::Public,
+		)
+	};
 
 	record
 		.metadata
 		.insert("module_path".to_string(), module_path.clone());
 
-	let normalized_dir = normalize_path(manifest_dir);
-	let normalized_root = normalize_path(root);
+	let normalized_dir = record
+		.manifest_path
+		.parent()
+		.unwrap_or_else(|| Path::new("."));
 	let relative_path = normalized_dir
-		.strip_prefix(&normalized_root)
+		.strip_prefix(&record.workspace_root)
 		.unwrap_or(Path::new(""))
 		.to_string_lossy()
 		.to_string();

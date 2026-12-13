@@ -4,6 +4,7 @@ use std::path::Path;
 use std::path::PathBuf;
 
 use monochange_core::Ecosystem;
+use monochange_core::GitHubTrustContext;
 use monochange_core::PackageRecord;
 use monochange_core::PublishAttestationSettings;
 use monochange_core::PublishMode;
@@ -11,7 +12,6 @@ use monochange_core::PublishState;
 use monochange_core::PublishTimeoutSettings;
 use monochange_core::RegistryKind;
 use monochange_core::TrustedPublishingSettings;
-use monochange_github::GitHubTrustContext;
 use monochange_publish::PublishRequest;
 use semver::Version;
 use serde_json::json;
@@ -20,8 +20,7 @@ use tempfile::tempdir;
 
 use crate::default_lockfile_commands;
 use crate::discover_npm_packages;
-use crate::discover_package_json_workspace;
-use crate::discover_pnpm_workspace;
+use crate::discover_pnpm_workspace_with_cache;
 use crate::package_json_declares_workspaces;
 use crate::parse_package_json;
 use crate::update_bun_lock;
@@ -263,16 +262,15 @@ fn package_json_parsing_and_workspace_detection_report_parse_errors() {
 		.unwrap_or_else(|| panic!("expected invalid workspace parse error"));
 	assert!(error.to_string().contains("failed to parse"));
 
-	let workspace_error = discover_package_json_workspace(&invalid_workspace)
-		.err()
-		.unwrap_or_else(|| panic!("expected workspace discovery error"));
-	assert!(workspace_error.to_string().contains("failed to parse"));
-
 	let invalid_pnpm = Path::new(env!("CARGO_MANIFEST_DIR"))
 		.join("../../fixtures/tests/npm/invalid-pnpm-workspace/invalid-pnpm-workspace.yaml");
-	let pnpm_error = discover_pnpm_workspace(&invalid_pnpm)
-		.err()
-		.unwrap_or_else(|| panic!("expected pnpm parse error"));
+	let pnpm_error = discover_pnpm_workspace_with_cache(
+		&invalid_pnpm,
+		&std::collections::HashMap::new(),
+		&monochange_core::DiscoveryPathFilter::new(Path::new(".")),
+	)
+	.err()
+	.unwrap_or_else(|| panic!("expected pnpm parse error"));
 	assert!(pnpm_error.to_string().contains("failed to parse"));
 
 	let invalid_package = Path::new(env!("CARGO_MANIFEST_DIR"))

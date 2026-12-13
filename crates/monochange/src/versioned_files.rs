@@ -1440,17 +1440,16 @@ fn update_format_versioned_file_text(
 	}
 }
 
-fn update_versioned_file_regex(
-	contents: &str,
-	pattern: &str,
-	version: &str,
-) -> MonochangeResult<String> {
-	let regex = Regex::new(pattern).map_err(|error| {
+fn compile_versioned_file_regex(pattern: &str) -> MonochangeResult<Regex> {
+	Regex::new(pattern).map_err(|error| {
 		MonochangeError::Config(format!(
 			"invalid versioned_files regex `{pattern}`: {error}"
 		))
-	})?;
-	Ok(regex
+	})
+}
+
+fn apply_versioned_file_regex(contents: &str, regex: &Regex, version: &str) -> String {
+	regex
 		.replace_all(contents, |captures: &regex::Captures<'_>| {
 			let whole_match = captures
 				.get(0)
@@ -1462,7 +1461,7 @@ fn update_versioned_file_regex(
 			let suffix = &whole_match.as_str()[version_match.end() - whole_match.start()..];
 			format!("{prefix}{version}{suffix}")
 		})
-		.into_owned())
+		.into_owned()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1485,12 +1484,12 @@ fn render_versioned_file_value(
 		.cloned()
 		.unwrap_or_default();
 	let (identity, prerelease) = split_identity(owner_version);
-	let ecosystem = ecosystem_type.map(ecosystem_type_str).unwrap_or_default();
+	let ecosystem = ecosystem_type.map_or("", ecosystem_type_str);
 	let mut variables = monochange_core::versioning::template_variables(
 		identity,
 		prerelease,
 		package_id,
-		&ecosystem,
+		ecosystem,
 		&context.label_inputs,
 		&values,
 	);
@@ -1515,7 +1514,7 @@ fn render_versioned_file_value(
 	Ok(rendered)
 }
 
-fn ecosystem_type_str(ecosystem: monochange_core::EcosystemType) -> String {
+const fn ecosystem_type_str(ecosystem: monochange_core::EcosystemType) -> &'static str {
 	match ecosystem {
 		monochange_core::EcosystemType::Cargo => "cargo",
 		monochange_core::EcosystemType::Npm => "npm",
@@ -1530,7 +1529,6 @@ fn ecosystem_type_str(ecosystem: monochange_core::EcosystemType) -> String {
 		_ => "",
 		// patch-coverage:ignore-end
 	}
-	.to_string()
 }
 
 /// Split a version string into its identity core and prerelease parts.
@@ -1543,14 +1541,17 @@ fn split_identity(version: &str) -> (&str, &str) {
 	}
 }
 
+static SEMVER_REPLACE_REGEX: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| {
+	Regex::new(r"\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?")
+		.unwrap_or_else(|error| panic!("static semver replacement regex should compile: {error}"))
+});
+
 /// Replace a versioned file's version value while preserving its contents.
 ///
 /// Text documents are matched by their existing version text; structured
 /// documents are parsed so the field is replaced precisely.
 fn replace_versioned_file_version(contents: &str, value: &str) -> MonochangeResult<String> {
-	use regex::Regex;
-	let pattern = Regex::new(r"\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?")
-		.map_err(|error| MonochangeError::Config(format!("invalid version pattern: {error}")))?;
+	let pattern = &*SEMVER_REPLACE_REGEX;
 
 	if !pattern.is_match(contents) {
 		return Err(MonochangeError::Config(
@@ -1569,6 +1570,28 @@ pub(crate) fn apply_versioned_file_definition_to_paths<N: AsRef<str>>(
 	site: &VersionedFileSite<'_, N>,
 	context: &VersionedFileUpdateContext<'_>,
 ) -> MonochangeResult<()> {
+	let dep_names = site.dep_names.iter().map(AsRef::as_ref).collect::<Vec<_>>();
+	apply_versioned_file_definition_to_paths_inner(
+		root,
+		updates,
+		definition,
+		&VersionedFileSite {
+			resolved_paths: site.resolved_paths,
+			owner_version: site.owner_version,
+			shared_release_version: site.shared_release_version,
+			dep_names: &dep_names,
+		},
+		context,
+	)
+}
+
+fn apply_versioned_file_definition_to_paths_inner(
+	root: &Path,
+	updates: &mut BTreeMap<PathBuf, CachedDocument>,
+	definition: &VersionedFileDefinition,
+	site: &VersionedFileSite<'_, &str>,
+	context: &VersionedFileUpdateContext<'_>,
+) -> MonochangeResult<()> {
 	let resolved_paths = site.resolved_paths;
 	let owner_version = site.owner_version;
 	let shared_release_version = site.shared_release_version;
@@ -1577,7 +1600,7 @@ pub(crate) fn apply_versioned_file_definition_to_paths<N: AsRef<str>>(
 	// version, so declared counters and calendar parts can reach store-facing
 	// files such as an Expo app manifest or a Flutter pubspec.
 	if let Some(template) = definition.value_template.as_deref() {
-		let name = dep_names.first().map(AsRef::as_ref);
+		let name = dep_names.first().copied();
 		// An explicit `format` with `fields` names exactly where the rendered
 		// value belongs. Replacing the first version-looking text in the file
 		// instead could stamp an unrelated field, or fail outright when the
@@ -1635,16 +1658,13 @@ pub(crate) fn apply_versioned_file_definition_to_paths<N: AsRef<str>>(
 	}
 
 	if let Some(pattern) = &definition.regex {
+		let regex = compile_versioned_file_regex(pattern)?;
 		for resolved_path in resolved_paths {
 			let resolved_path = resolved_path.clone();
 			let contents = read_cached_text_document(updates, &resolved_path)?;
 			updates.insert(
 				resolved_path,
-				CachedDocument::Text(update_versioned_file_regex(
-					&contents,
-					pattern,
-					owner_version,
-				)?),
+				CachedDocument::Text(apply_versioned_file_regex(&contents, &regex, owner_version)),
 			);
 		}
 
@@ -1658,7 +1678,7 @@ pub(crate) fn apply_versioned_file_definition_to_paths<N: AsRef<str>>(
 				definition.path
 			))
 		})?;
-		let name = dep_names.first().map(AsRef::as_ref);
+		let name = dep_names.first().copied();
 
 		for resolved_path in resolved_paths {
 			let resolved_path = resolved_path.clone();
@@ -1705,8 +1725,7 @@ pub(crate) fn apply_versioned_file_definition_to_paths<N: AsRef<str>>(
 
 	let versioned_deps: BTreeMap<String, String> = dep_names
 		.iter()
-		.filter_map(|name| {
-			let name = name.as_ref();
+		.filter_map(|&name| {
 			context
 				.released_versions_by_native_name
 				.get(name)
@@ -1715,8 +1734,7 @@ pub(crate) fn apply_versioned_file_definition_to_paths<N: AsRef<str>>(
 		.collect();
 	let raw_versions: BTreeMap<String, String> = dep_names
 		.iter()
-		.filter_map(|name| {
-			let name = name.as_ref();
+		.filter_map(|&name| {
 			context
 				.released_versions_by_native_name
 				.get(name)
@@ -1750,31 +1768,6 @@ pub(crate) fn apply_versioned_file_definition_to_paths<N: AsRef<str>>(
 			)));
 		};
 
-		let package_paths_by_name = dep_names
-			.iter()
-			.filter_map(|name| {
-				let name = name.as_ref();
-				context.package_by_native_name.get(name).map(|package| {
-					(
-						name.to_string(),
-						relative_to_root(
-							resolved_path.parent().unwrap_or(root),
-							package
-								.manifest_path
-								.parent()
-								.unwrap_or(&package.workspace_root),
-						)
-						.unwrap_or_else(|| {
-							package
-								.manifest_path
-								.parent()
-								.unwrap_or(&package.workspace_root)
-								.to_path_buf()
-						}),
-					)
-				})
-			})
-			.collect::<BTreeMap<_, _>>();
 		let mut document = read_cached_document(updates, &resolved_path, ecosystem_type)?;
 
 		match (&mut document, kind) {
@@ -1830,6 +1823,30 @@ pub(crate) fn apply_versioned_file_definition_to_paths<N: AsRef<str>>(
 				CachedDocument::Json(value),
 				VersionedFileKind::Npm(monochange_npm::NpmVersionedFileKind::PackageLock),
 			) => {
+				let package_paths_by_name = dep_names
+					.iter()
+					.filter_map(|&name| {
+						context.package_by_native_name.get(name).map(|package| {
+							(
+								name.to_string(),
+								relative_to_root(
+									resolved_path.parent().unwrap_or(root),
+									package
+										.manifest_path
+										.parent()
+										.unwrap_or(&package.workspace_root),
+								)
+								.unwrap_or_else(|| {
+									package
+										.manifest_path
+										.parent()
+										.unwrap_or(&package.workspace_root)
+										.to_path_buf()
+								}),
+							)
+						})
+					})
+					.collect::<BTreeMap<_, _>>();
 				monochange_npm::update_package_lock(value, &package_paths_by_name, &raw_versions);
 			}
 			#[cfg(feature = "npm")]
@@ -1839,8 +1856,7 @@ pub(crate) fn apply_versioned_file_definition_to_paths<N: AsRef<str>>(
 			) => {
 				let old_versions = dep_names
 					.iter()
-					.filter_map(|name| {
-						let name = name.as_ref();
+					.filter_map(|&name| {
 						context
 							.current_versions_by_native_name
 							.get(name)

@@ -71,7 +71,7 @@ pub(crate) async fn update_git_tags_batch(
 		use std::io::Write as _;
 		use std::process::Stdio;
 
-		let mut child = ProcessCommand::new("git")
+		let mut child = ProcessCommand::new(monochange_core::git::git_binary())
 			.current_dir(&root)
 			.args(["update-ref", "--stdin"])
 			.stdin(Stdio::piped())
@@ -344,17 +344,6 @@ pub(crate) async fn read_git_file_at_commit(
 		root,
 		&["show", &format!("{commit}:{path}")],
 		&format!("failed to read `{path}` at commit `{commit}`"),
-	)
-	.await
-}
-
-#[allow(dead_code)]
-#[must_use = "the commit message result must be checked"]
-pub(crate) async fn read_git_commit_message(root: &Path, commit: &str) -> MonochangeResult<String> {
-	run_git_capture(
-		root,
-		&["show", "-s", "--format=%B", commit],
-		&format!("failed to read commit message for `{commit}`"),
 	)
 	.await
 }
@@ -662,12 +651,7 @@ pub(crate) async fn git_changed_paths(root: &Path) -> MonochangeResult<Vec<PathB
 
 #[must_use = "the HEAD commit result must be checked"]
 pub(crate) async fn git_head_commit(root: &Path) -> MonochangeResult<String> {
-	run_git_capture(
-		root,
-		&["rev-parse", "HEAD"],
-		"failed to read release commit sha",
-	)
-	.await
+	monochange_core::git::git_head_commit(root).await
 }
 
 /// Return the set of tag names reachable as ancestors of `target_ref`.
@@ -910,7 +894,7 @@ pub(crate) async fn git_worktree_add_detached(
 
 /// Best-effort removal of a temporary git worktree.
 pub(crate) fn git_worktree_remove_force_sync(root: &Path, worktree_path: &Path) {
-	let _ = ProcessCommand::new("git")
+	let _ = ProcessCommand::new(monochange_core::git::git_binary())
 		.current_dir(root)
 		.args(["worktree", "remove", "--force"])
 		.arg(worktree_path)

@@ -15,8 +15,6 @@ description = "npm, pnpm, Yarn, and Bun ecosystem adapter for monochange"
 [dependencies]
 monochange_core = { workspace = true }
 monochange_ecmascript = { workspace = true }
-monochange_github = { workspace = true }
-monochange_linting = { workspace = true }
 monochange_publish = { workspace = true }
 rayon = { workspace = true }
 semver = { workspace = true, default-features = true }
@@ -24,7 +22,6 @@ serde = { workspace = true, default-features = true }
 serde_json = { workspace = true, default-features = true }
 serde_yaml_ng = { workspace = true, default-features = true }
 tempfile = { workspace = true, default-features = true }
-thiserror = { workspace = true, default-features = true }
 tracing = { workspace = true, default-features = true }
 wait-timeout = { workspace = true, default-features = true }
 walkdir = { workspace = true, default-features = true }

@@ -88,20 +88,25 @@ fn resolve_step_input_template_uses_fast_paths_for_literals_and_inputs() {
 		.insert("no_verify".to_string(), vec!["true".to_string()]);
 	let mut template_context = None;
 
-	let literal = resolve_step_input_template("HEAD", &context, &mut template_context)
+	let literal = resolve_step_input_template("HEAD", &context, None, &mut template_context)
 		.unwrap_or_else(|error| panic!("resolve literal input: {error}"));
 	assert_eq!(literal, vec!["HEAD".to_string()]);
 	assert!(template_context.is_none());
 
-	let inherited =
-		resolve_step_input_template("{{ inputs.no_verify }}", &context, &mut template_context)
-			.unwrap_or_else(|error| panic!("resolve direct input template: {error}"));
+	let inherited = resolve_step_input_template(
+		"{{ inputs.no_verify }}",
+		&context,
+		None,
+		&mut template_context,
+	)
+	.unwrap_or_else(|error| panic!("resolve direct input template: {error}"));
 	assert_eq!(inherited, vec!["true".to_string()]);
 	assert!(template_context.is_none());
 
 	let nested_input_path = resolve_step_input_template(
 		"{{ inputs.no_verify.enabled }}",
 		&context,
+		None,
 		&mut template_context,
 	)
 	.unwrap_or_else(|error| panic!("resolve nested input path template: {error}"));

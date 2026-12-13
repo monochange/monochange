@@ -37,6 +37,7 @@ use std::path::Path;
 use std::path::PathBuf;
 use std::process::Command;
 use std::process::Stdio;
+use std::sync::Arc;
 use std::sync::Mutex;
 
 #[cfg(feature = "cargo")]
@@ -53,6 +54,7 @@ use monochange_core::PackagePathMatch;
 use monochange_core::PackagePathMatcher;
 use monochange_core::PackageRecord;
 use monochange_core::SemanticAnalyzer;
+use monochange_core::WorkspaceConfiguration;
 use monochange_core::git;
 use monochange_core::normalize_path;
 use monochange_core::relative_to_root;
@@ -252,8 +254,8 @@ struct AnalysisWorkspace {
 	packages: Vec<PackageRecord>,
 	release_identities: BTreeMap<String, EffectiveReleaseIdentity>,
 	path_matchers: BTreeMap<String, PackagePathMatcher>,
-	workspace_path_matchers: BTreeMap<String, PackagePathMatcher>,
-	workspace_path_matcher: PackagePathMatcher,
+	workspace_path_matchers: BTreeMap<String, Arc<PackagePathMatcher>>,
+	workspace_path_matcher: Arc<PackagePathMatcher>,
 	warnings: Vec<String>,
 }
 
@@ -261,6 +263,7 @@ struct AnalysisWorkspace {
 #[non_exhaustive]
 pub struct AnalysisSession {
 	repo_root: PathBuf,
+	configuration: WorkspaceConfiguration,
 	workspace: std::sync::OnceLock<AnalysisWorkspace>,
 	workspace_cache: Mutex<BTreeMap<String, AnalysisWorkspace>>,
 	tree_fingerprints: Mutex<BTreeMap<String, String>>,
@@ -286,10 +289,26 @@ impl AnalysisSession {
 	pub fn new(repo_root: &Path, config: AnalysisConfig) -> MonochangeResult<Self> {
 		let repo_root = normalize_path(repo_root);
 		let configuration = load_workspace_configuration(&repo_root)?;
-		let registry = AnalyzerRegistry::new(configuration.cargo.semver_checks);
+		Ok(Self::new_with_configuration(
+			&repo_root,
+			configuration,
+			config,
+		))
+	}
 
-		Ok(Self {
+	/// Prepare a reusable analysis session using an already-loaded workspace configuration.
+	#[must_use]
+	pub fn new_with_configuration(
+		repo_root: &Path,
+		configuration: WorkspaceConfiguration,
+		config: AnalysisConfig,
+	) -> Self {
+		let repo_root = normalize_path(repo_root);
+		let registry = AnalyzerRegistry::new(configuration.cargo.semver_checks.clone());
+
+		Self {
 			repo_root,
+			configuration,
 			workspace: std::sync::OnceLock::new(),
 			workspace_cache: Mutex::new(BTreeMap::new()),
 			tree_fingerprints: Mutex::new(BTreeMap::new()),
@@ -299,7 +318,7 @@ impl AnalysisSession {
 			registry,
 			config,
 			package_filter: None,
-		})
+		}
 	}
 
 	/// Restrict analysis to matching package ids (configured id or record id).
@@ -341,9 +360,7 @@ impl AnalysisSession {
 			.map(|revision| format!("{revision}^{{tree}}"))
 			.collect();
 		let mut cmd = Command::new(git::git_binary());
-		cmd.current_dir(&self.repo_root)
-			.arg("rev-parse")
-			.arg("--verify");
+		cmd.current_dir(&self.repo_root).arg("rev-parse");
 		for object in &objects {
 			cmd.arg(object);
 		}
@@ -453,7 +470,8 @@ impl AnalysisSession {
 			return Ok(workspace.clone());
 		}
 
-		let workspace = discover_analysis_workspace(&self.repo_root)?;
+		let workspace =
+			discover_analysis_workspace_with_configuration(&self.repo_root, &self.configuration)?;
 		let _ = self.workspace.set(workspace.clone());
 		Ok(workspace)
 	}
@@ -556,41 +574,140 @@ pub fn analyze_changes(
 	AnalysisSession::new(repo_root, config.clone())?.analyze(frame)
 }
 
+fn revision_matches_working_tree_discovery_files(repo_root: &Path, revision: &str) -> bool {
+	let (diff_res, untracked_res) = std::thread::scope(|scope| {
+		let untracked_handle = scope.spawn(|| {
+			Command::new(git::git_binary())
+				.current_dir(repo_root)
+				.args([
+					"-c",
+					"core.quotepath=false",
+					"ls-files",
+					"--others",
+					"--exclude-standard",
+				])
+				.output()
+		});
+		let diff_output = Command::new(git::git_binary())
+			.current_dir(repo_root)
+			.args([
+				"-c",
+				"core.quotepath=false",
+				"diff",
+				"--name-only",
+				revision,
+			])
+			.output();
+		let untracked_output = untracked_handle.join().ok();
+		(diff_output, untracked_output)
+	});
+
+	let Ok(diff_output) = diff_res else {
+		return false;
+	};
+	let Some(Ok(untracked_output)) = untracked_res else {
+		return false;
+	};
+	if !diff_output.status.success() || !untracked_output.status.success() {
+		return false;
+	}
+
+	let Ok(diff_stdout) = std::str::from_utf8(&diff_output.stdout) else {
+		return false;
+	};
+	if diff_stdout
+		.lines()
+		.any(|line| !line.is_empty() && is_discovery_file(Path::new(line)))
+	{
+		return false;
+	}
+
+	let Ok(untracked_stdout) = std::str::from_utf8(&untracked_output.stdout) else {
+		return false;
+	};
+	!untracked_stdout
+		.lines()
+		.any(|line| !line.is_empty() && is_discovery_file(Path::new(line)))
+}
+
 fn analyze_changes_in_session(
 	session: &AnalysisSession,
 	frame: &ChangeFrame,
 ) -> MonochangeResult<ChangeAnalysis> {
 	let targets = resolve_snapshot_targets(&session.repo_root, frame)?;
-	let (changed_paths_res, before_workspace_res) = std::thread::scope(|scope| {
-		let changed_handle = scope.spawn(|| frame.changed_files(&session.repo_root));
-		if let (SnapshotTarget::GitRevision(before_rev), SnapshotTarget::GitRevision(after_rev)) =
-			(&targets.before, &targets.after)
-		{
-			let _ = session.preload_git_trees(&[before_rev.as_str(), after_rev.as_str()]);
+	let (changed_paths, workspace) = match (&targets.before, &targets.after) {
+		(SnapshotTarget::GitRevision(before_rev), SnapshotTarget::GitRevision(after_rev)) => {
+			let (changed_paths_res, matches_working_tree) = std::thread::scope(|scope| {
+				let changed_handle = scope.spawn(|| frame.changed_files(&session.repo_root));
+				let matches_wt =
+					revision_matches_working_tree_discovery_files(&session.repo_root, before_rev);
+				let changed_paths = changed_handle.join().unwrap_or_else(|_| {
+					Err(FrameError::Git(
+						"changed_files discovery worker panicked".to_string(),
+					))
+				});
+				(changed_paths, matches_wt)
+			});
+			let changed_paths = changed_paths_res?;
+			let discovery_changed = changed_paths.iter().any(|path| is_discovery_file(path));
+			let before_workspace = if matches_working_tree {
+				session.working_tree_workspace()?
+			} else {
+				let _ = session.preload_git_trees(&[before_rev.as_str(), after_rev.as_str()]);
+				session.workspace_for_target(&targets.before)?
+			};
+			let workspace = if discovery_changed {
+				let after_workspace = session.workspace_for_target(&targets.after)?;
+				merge_analysis_workspaces(before_workspace, after_workspace)
+			} else {
+				before_workspace
+			};
+			(changed_paths, workspace)
 		}
-		let before_workspace = session.workspace_for_target(&targets.before);
-		let changed_paths = changed_handle.join().unwrap_or_else(|_| {
-			Err(FrameError::Git(
-				"changed_files discovery worker panicked".to_string(),
-			))
-		});
-		(changed_paths, before_workspace)
-	});
-	let changed_paths = changed_paths_res?;
-	let before_workspace = before_workspace_res?;
-	let both_git_revisions = matches!(
-		(&targets.before, &targets.after),
-		(
-			SnapshotTarget::GitRevision(_),
-			SnapshotTarget::GitRevision(_)
-		)
-	);
-	let discovery_changed = changed_paths.iter().any(|path| is_discovery_file(path));
-	let workspace = if both_git_revisions && !discovery_changed {
-		before_workspace
-	} else {
-		let after_workspace = session.workspace_for_target(&targets.after)?;
-		merge_analysis_workspaces(before_workspace, after_workspace)
+		(SnapshotTarget::GitRevision(before_rev), SnapshotTarget::WorkingTree) => {
+			let (changed_paths_res, after_workspace_res) = std::thread::scope(|scope| {
+				let changed_handle = scope.spawn(|| frame.changed_files(&session.repo_root));
+				let after_workspace = session.working_tree_workspace();
+				let changed_paths = changed_handle.join().unwrap_or_else(|_| {
+					Err(FrameError::Git(
+						"changed_files discovery worker panicked".to_string(),
+					))
+				});
+				(changed_paths, after_workspace)
+			});
+			let changed_paths = changed_paths_res?;
+			let after_workspace = after_workspace_res?;
+			let discovery_changed = changed_paths.iter().any(|path| is_discovery_file(path));
+			let workspace = if !discovery_changed
+				&& (before_rev == "HEAD"
+					|| revision_matches_working_tree_discovery_files(
+						&session.repo_root,
+						before_rev,
+					)) {
+				after_workspace
+			} else {
+				let before_workspace = session.workspace_for_target(&targets.before)?;
+				merge_analysis_workspaces(before_workspace, after_workspace)
+			};
+			(changed_paths, workspace)
+		}
+		_ => {
+			let (changed_paths_res, before_workspace_res) = std::thread::scope(|scope| {
+				let changed_handle = scope.spawn(|| frame.changed_files(&session.repo_root));
+				let before_workspace = session.workspace_for_target(&targets.before);
+				let changed_paths = changed_handle.join().unwrap_or_else(|_| {
+					Err(FrameError::Git(
+						"changed_files discovery worker panicked".to_string(),
+					))
+				});
+				(changed_paths, before_workspace)
+			});
+			let changed_paths = changed_paths_res?;
+			let before_workspace = before_workspace_res?;
+			let after_workspace = session.workspace_for_target(&targets.after)?;
+			let workspace = merge_analysis_workspaces(before_workspace, after_workspace);
+			(changed_paths, workspace)
+		}
 	};
 	let changed_paths = changed_paths
 		.into_iter()
@@ -934,6 +1051,13 @@ fn default_branch_ref(repo_root: &Path) -> MonochangeResult<String> {
 
 fn discover_analysis_workspace(root: &Path) -> MonochangeResult<AnalysisWorkspace> {
 	let configuration = load_workspace_configuration(root)?;
+	discover_analysis_workspace_with_configuration(root, &configuration)
+}
+
+fn discover_analysis_workspace_with_configuration(
+	root: &Path,
+	configuration: &WorkspaceConfiguration,
+) -> MonochangeResult<AnalysisWorkspace> {
 	let configured_ecosystems: Option<BTreeSet<Ecosystem>> = if configuration.packages.is_empty() {
 		None
 	} else {
@@ -977,7 +1101,21 @@ fn discover_analysis_workspace(root: &Path) -> MonochangeResult<AnalysisWorkspac
 	}
 	#[cfg(feature = "npm")]
 	if should_discover(Ecosystem::Npm) {
-		tasks.push(monochange_npm::discover_npm_packages);
+		if configuration.packages.is_empty() {
+			tasks.push(monochange_npm::discover_npm_packages);
+		} else {
+			let npm_paths: Vec<PathBuf> = configuration
+				.packages
+				.iter()
+				.filter(|package| package.package_type == monochange_core::PackageType::Npm)
+				.map(|package| root.join(&package.path))
+				.filter(|path| path.join(monochange_npm::PACKAGE_JSON_FILE).is_file())
+				.collect();
+			if !npm_paths.is_empty() {
+				let loaded = monochange_npm::load_configured_npm_packages(root, &npm_paths)?;
+				packages.extend(loaded.into_iter().flatten());
+			}
+		}
 	}
 	#[cfg(feature = "deno")]
 	if should_discover(Ecosystem::Deno) {
@@ -985,7 +1123,21 @@ fn discover_analysis_workspace(root: &Path) -> MonochangeResult<AnalysisWorkspac
 	}
 	#[cfg(feature = "dart")]
 	if should_discover(Ecosystem::Dart) {
-		tasks.push(monochange_dart::discover_dart_packages);
+		if configuration.packages.is_empty() {
+			tasks.push(monochange_dart::discover_dart_packages);
+		} else {
+			let dart_paths: Vec<PathBuf> = configuration
+				.packages
+				.iter()
+				.filter(|package| package.package_type == monochange_core::PackageType::Dart)
+				.map(|package| root.join(&package.path))
+				.filter(|path| path.join(monochange_dart::PUBSPEC_FILE).is_file())
+				.collect();
+			if !dart_paths.is_empty() {
+				let loaded = monochange_dart::load_configured_dart_packages(root, &dart_paths)?;
+				packages.extend(loaded.into_iter().flatten());
+			}
+		}
 	}
 
 	if tasks.len() <= 1 {
@@ -1023,22 +1175,22 @@ fn discover_analysis_workspace(root: &Path) -> MonochangeResult<AnalysisWorkspac
 	packages.sort_by(|left, right| left.id.cmp(&right.id));
 	packages.dedup_by(|left, right| left.id == right.id);
 
-	let (_, version_group_warnings) = apply_version_groups(&mut packages, &configuration)?;
+	let (_, version_group_warnings) = apply_version_groups(&mut packages, configuration)?;
 	warnings.extend(version_group_warnings);
 
 	if !configuration.packages.is_empty() {
 		packages.retain(|package| package.metadata.contains_key("config_id"));
 	} // patch-coverage:ignore-start patch-coverage:ignore-end -- configured-package filtering is exercised by every configured analysis fixture; llvm-cov attributes the closing brace inconsistently.
 
-	let workspace_path_matcher = PackagePathMatcher::new(
+	let workspace_path_matcher = Arc::new(PackagePathMatcher::new(
 		"workspace",
 		Path::new(""),
 		&[],
 		&configuration.changesets.affected.ignored_paths,
-	);
+	));
 	let workspace_path_matchers = packages
 		.iter()
-		.map(|package| (package.id.clone(), workspace_path_matcher.clone()))
+		.map(|package| (package.id.clone(), Arc::clone(&workspace_path_matcher)))
 		.collect();
 	let path_matchers = packages
 		.iter()
@@ -1479,7 +1631,7 @@ fn match_package_changed_paths(
 	repo_root: &Path,
 	packages: &[PackageRecord],
 	path_matchers: &BTreeMap<String, PackagePathMatcher>,
-	workspace_path_matchers: &BTreeMap<String, PackagePathMatcher>,
+	workspace_path_matchers: &BTreeMap<String, Arc<PackagePathMatcher>>,
 	changed_paths: &[PathBuf],
 	package_filter: Option<&[String]>,
 ) -> (BTreeMap<String, Vec<(PathBuf, PathBuf)>>, BTreeSet<PathBuf>) {
@@ -1658,7 +1810,7 @@ fn packages_for_path<'a>(
 	repo_root: &Path,
 	packages: &'a [PackageRecord],
 	path_matchers: &BTreeMap<String, PackagePathMatcher>,
-	workspace_path_matchers: &BTreeMap<String, PackagePathMatcher>,
+	workspace_path_matchers: &BTreeMap<String, Arc<PackagePathMatcher>>,
 	changed_path: &Path,
 ) -> Vec<&'a PackageRecord> {
 	let configured_matches = packages
@@ -2260,7 +2412,7 @@ fn read_text_file_from_git_object_with_limit(
 	object: &str,
 	max_file_size: usize,
 ) -> MonochangeResult<Option<String>> {
-	let output = Command::new("git")
+	let output = Command::new(git::git_binary())
 		.current_dir(repo_root)
 		.args(["show", object])
 		.output()

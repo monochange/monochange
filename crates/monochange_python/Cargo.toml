@@ -16,7 +16,6 @@ description = "Python ecosystem adapter for monochange — discovers uv workspac
 monochange_core = { workspace = true }
 monochange_publish = { workspace = true }
 semver = { workspace = true, default-features = true }
-serde = { workspace = true, default-features = true }
 toml = { workspace = true, default-features = true }
 toml_edit = { workspace = true, default-features = true }
 tracing = { workspace = true, default-features = true }

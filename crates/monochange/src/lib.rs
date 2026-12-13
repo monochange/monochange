@@ -59,7 +59,7 @@ use std::time::Duration;
 use std::time::SystemTime;
 use std::time::UNIX_EPOCH;
 
-use analyze::render_analyze_report;
+use analyze::render_analyze_report_with_configuration;
 pub(crate) use monochange_changelog::ChangelogBuildContext;
 pub(crate) use monochange_changelog::build_changelog_updates;
 pub(crate) use monochange_changelog::render_jinja_template;
@@ -738,11 +738,12 @@ fn is_pure_sync_cli_invocation(args: &[OsString]) -> bool {
 	};
 
 	match first {
-		"validate" | "discover" | "config" | "versions" | "lint" | "completions" | "skill" => true,
+		"validate" | "discover" | "config" | "versions" | "lint" | "completions" | "skill"
+		| "format" | "init" | "doctor" | "subagents" | "check" | "migrate" | "snapshot" => true,
 		"step" => {
 			matches!(
 				command_args.next(),
-				Some("validate" | "discover" | "display-versions" | "config")
+				Some("validate" | "discover" | "config")
 			)
 		}
 		_ => false,
@@ -1079,6 +1080,7 @@ fn render_cli_snapshot_classification_text(
 /// check when `check_only` is set.
 fn run_versions_sync(
 	root: &Path,
+	configuration: &monochange_core::WorkspaceConfiguration,
 	matches: &clap::ArgMatches,
 	check_only: bool,
 ) -> MonochangeResult<String> {
@@ -1091,7 +1093,8 @@ fn run_versions_sync(
 		.get_one::<String>("format")
 		.map_or("text", String::as_str);
 	let format = sync::parse_versions_output_format(format_str)?;
-	let result = sync_workspace_versions(root, strategy, dry_run)?;
+	let result =
+		sync::sync_workspace_versions_with_configuration(root, configuration, strategy, dry_run)?;
 
 	Ok(sync::format_sync_result_for_cli(
 		root, &result, dry_run, check_only, format,
@@ -1411,13 +1414,28 @@ async fn dispatch_cli_args(
 		return Ok(rendered);
 	}
 
-	let configuration = load_configuration_with_progress(root, &args, progress);
-	let cli = cli_commands_from_config(&configuration);
+	let first_subcommand =
+		command_args_after_globals(&args).find(|argument| !argument.starts_with('-'));
+	let skips_workspace_configuration = matches!(
+		first_subcommand,
+		Some("format" | "init" | "skill" | "subagents" | "gh" | "lint")
+	);
+	let (configuration, cli) = if skips_workspace_configuration {
+		(None, monochange_core::default_cli_commands())
+	} else {
+		let loaded = load_configuration_with_progress(root, &args, progress);
+		let cli = cli_commands_from_config(&loaded);
+		(Some(loaded), cli)
+	};
 	let quiet = extract_quiet_from_args(args.iter().cloned());
 
 	let matches = match build_command_with_cli(bin_name, &cli).try_get_matches_from(args.clone()) {
 		Ok(matches) => matches,
-		Err(error) => return render_clap_parse_failure(&error, &args, &cli, configuration),
+		Err(error) => {
+			let configuration = configuration
+				.unwrap_or_else(|| load_configuration_with_progress(root, &args, progress));
+			return render_clap_parse_failure(&error, &args, &cli, configuration);
+		}
 	};
 
 	if let Some(warning) = missing_configuration_warning(matches.subcommand_name(), root) {
@@ -1451,14 +1469,13 @@ async fn dispatch_cli_args(
 /// repository's configuration defines so configured workflows complete too.
 fn render_shell_completions(
 	bin_name: &'static str,
-	root: &Path,
+	cli: &[CliCommandDefinition],
 	shell: &str,
 ) -> MonochangeResult<String> {
 	let shell = shell.parse::<clap_complete::Shell>().map_err(|error| {
 		MonochangeError::Config(format!("unknown shell `{shell}` for completions: {error}"))
 	})?;
-	let cli = cli_commands_for_root(root);
-	let mut command = build_command_with_cli(bin_name, &cli);
+	let mut command = build_command_with_cli(bin_name, cli);
 	let mut buffer = Vec::new();
 	clap_complete::generate(shell, &mut command, bin_name, &mut buffer);
 
@@ -1517,12 +1534,15 @@ fn render_config_free_request(
 		return Ok(None);
 	}
 
-	let base_command = build_command_with_cli(bin_name, &monochange_core::default_cli_commands());
+	let default_cli = monochange_core::default_cli_commands();
+	let base_command = build_command_with_cli(bin_name, &default_cli);
 
 	Ok(base_command
 		.try_get_matches_from(args.iter().cloned())
 		.err()
-		.and_then(|error| render_config_free_clap_output(bin_name, args, root, &error)))
+		.and_then(|error| {
+			render_config_free_clap_output(bin_name, args, root, &default_cli, &error)
+		}))
 }
 
 /// Renders version or command help that does not depend on the workspace configuration.
@@ -1534,6 +1554,7 @@ fn render_config_free_clap_output(
 	bin_name: &'static str,
 	args: &[OsString],
 	root: &Path,
+	default_cli: &[CliCommandDefinition],
 	error: &clap::Error,
 ) -> Option<String> {
 	if matches!(error.kind(), ErrorKind::DisplayVersion) {
@@ -1550,6 +1571,9 @@ fn render_config_free_clap_output(
 	}
 
 	let cli = cli_commands_for_root(root);
+	if cli == default_cli && matches!(error.kind(), ErrorKind::DisplayHelp) {
+		return Some(format_clap_error(error, output::color::stdout_color()));
+	}
 
 	build_command_with_cli(bin_name, &cli)
 		.try_get_matches_from(args.iter().cloned())
@@ -1694,13 +1718,17 @@ struct SubcommandContext<'context> {
 async fn run_cli_subcommand(
 	context: &SubcommandContext<'_>,
 	matches: &clap::ArgMatches,
-	configuration: MonochangeResult<monochange_core::WorkspaceConfiguration>,
+	configuration: Option<MonochangeResult<monochange_core::WorkspaceConfiguration>>,
 	progress: &mut output::ProgressReporter,
 ) -> MonochangeResult<String> {
 	let root = context.root;
+	let resolve_configuration =
+		|| configuration.unwrap_or_else(|| load_workspace_configuration(root));
 
 	match matches.subcommand() {
-		Some(("snapshot", snapshot_matches)) => run_snapshot_subcommand(context, snapshot_matches),
+		Some(("snapshot", snapshot_matches)) => {
+			run_snapshot_subcommand(context, resolve_configuration(), snapshot_matches)
+		}
 		Some(("init", init_matches)) => {
 			let provider = init_matches
 				.get_one::<String>("provider")
@@ -1716,9 +1744,10 @@ async fn run_cli_subcommand(
 				.get_one::<String>("shell")
 				.map_or("bash", String::as_str);
 
-			render_shell_completions(context.bin_name, root, shell)
+			render_shell_completions(context.bin_name, context.cli, shell)
 		}
 		Some(("doctor", doctor_matches)) => {
+			let configuration = resolve_configuration();
 			doctor::render_doctor_report(
 				root,
 				&configuration,
@@ -1749,9 +1778,16 @@ async fn run_cli_subcommand(
 
 			render_changeset_api_validation(root, &classify_options_from_matches(validate_matches)?)
 		}
-		Some(("analyze", analyze_matches)) => run_analyze_subcommand(root, analyze_matches).await,
+		Some(("analyze", analyze_matches)) => {
+			Box::pin(run_analyze_subcommand(
+				root,
+				resolve_configuration()?,
+				analyze_matches,
+			))
+			.await
+		}
 		Some(("notes", notes_matches)) => {
-			run_notes_subcommand(root, &configuration?, notes_matches).await
+			run_notes_subcommand(root, &resolve_configuration()?, notes_matches).await
 		}
 		Some(("migrate", migrate_matches)) => {
 			run_migration_command(root, context.quiet, migrate_matches)
@@ -1759,10 +1795,12 @@ async fn run_cli_subcommand(
 		#[cfg(feature = "mcp")]
 		Some(("mcp", _)) => run_mcp_command_with(context.quiet, mcp::run_server).await,
 		Some(("check", check_matches)) => {
-			run_check_subcommand(root, &configuration?, check_matches, progress)
+			run_check_subcommand(root, &resolve_configuration()?, check_matches, progress)
 		}
 		Some(("lint", lint_matches)) => lint::handle_lint_subcommand(root, lint_matches),
-		Some(("versions", versions_matches)) => run_versions_subcommand(root, versions_matches),
+		Some(("versions", versions_matches)) => {
+			run_versions_subcommand(root, &resolve_configuration()?, versions_matches)
+		}
 		Some(("gh", gh_matches)) => {
 			let workflow_matches = gh_matches
 				.subcommand_matches("workflow")
@@ -1777,7 +1815,7 @@ async fn run_cli_subcommand(
 			let (publish_command, publish_command_matches) = publish_matches
 				.subcommand()
 				.expect("clap requires a publish subcommand");
-			let configuration = configuration?;
+			let configuration = resolve_configuration()?;
 			let synthetic = cli::publish_step_command_definition(publish_command)?;
 
 			run_synthetic_command(
@@ -1794,7 +1832,7 @@ async fn run_cli_subcommand(
 			let (step_name, step_command_matches) = step_matches
 				.subcommand()
 				.expect("clap requires a step subcommand");
-			let configuration = configuration?;
+			let configuration = resolve_configuration()?;
 			let synthetic = synthetic_step_command_definition(step_name)?;
 
 			run_synthetic_command(
@@ -1812,7 +1850,7 @@ async fn run_cli_subcommand(
 		{
 			let alias = cli::top_level_step_alias(cli_command_name)
 				.expect("alias was checked in match guard");
-			let configuration = configuration?;
+			let configuration = resolve_configuration()?;
 			let synthetic = cli::top_level_step_alias_command_definition(alias)
 				.expect("top-level step alias target exists");
 
@@ -1833,7 +1871,7 @@ async fn run_cli_subcommand(
 
 			run_configured_command(
 				context,
-				&configuration?,
+				&resolve_configuration()?,
 				cli_command_name,
 				cli_command_matches,
 				progress,
@@ -1844,7 +1882,7 @@ async fn run_cli_subcommand(
 		Some((cli_command_name, cli_command_matches)) => {
 			run_configured_command(
 				context,
-				&configuration?,
+				&resolve_configuration()?,
 				cli_command_name,
 				cli_command_matches,
 				progress,
@@ -1877,17 +1915,22 @@ fn snapshot_view_from_matches(matches: &clap::ArgMatches) -> monochange_snapshot
 /// Lists, saves, or renders a CLI surface snapshot.
 fn run_snapshot_subcommand(
 	context: &SubcommandContext<'_>,
+	configuration: MonochangeResult<monochange_core::WorkspaceConfiguration>,
 	matches: &clap::ArgMatches,
 ) -> MonochangeResult<String> {
 	if matches.get_flag("list") {
-		return monochange_classification::cli_surface::list_registered_clis(context.root);
+		return monochange_classification::cli_surface::list_registered_clis_with_configuration(
+			context.root,
+			&configuration?,
+		);
 	}
 
 	let view = snapshot_view_from_matches(matches);
 
 	if let Some(package_id) = matches.get_one::<String>("package") {
-		return monochange_classification::cli_surface::run_package_snapshot(
+		return monochange_classification::cli_surface::run_package_snapshot_with_configuration(
 			context.root,
+			&configuration?,
 			package_id,
 			matches.get_flag("save"),
 			view,
@@ -1935,6 +1978,7 @@ fn run_subagents_subcommand(root: &Path, matches: &clap::ArgMatches) -> Monochan
 /// Analyzes one package's API between release, main, and head refs.
 async fn run_analyze_subcommand(
 	root: &Path,
+	configuration: monochange_core::WorkspaceConfiguration,
 	matches: &clap::ArgMatches,
 ) -> MonochangeResult<String> {
 	let package = matches
@@ -1951,15 +1995,16 @@ async fn run_analyze_subcommand(
 		.get_one::<String>("format")
 		.map_or(Ok(OutputFormat::Text), |value| parse_output_format(value))?;
 
-	render_analyze_report(
+	Box::pin(render_analyze_report_with_configuration(
 		root,
+		configuration,
 		package,
 		release_ref,
 		main_ref,
 		head_ref,
 		detection_level,
 		format,
-	)
+	))
 	.await
 }
 
@@ -2043,20 +2088,24 @@ fn run_check_subcommand(
 }
 
 /// Lists or synchronizes workspace versions; a bare `versions` checks them.
-fn run_versions_subcommand(root: &Path, matches: &clap::ArgMatches) -> MonochangeResult<String> {
+fn run_versions_subcommand(
+	root: &Path,
+	configuration: &monochange_core::WorkspaceConfiguration,
+	matches: &clap::ArgMatches,
+) -> MonochangeResult<String> {
 	match matches.subcommand() {
 		Some(("list", list_matches)) => {
 			let format_name = list_matches
 				.get_one::<String>("format")
 				.map_or("text", String::as_str);
 			let format = sync::parse_versions_output_format(format_name)?;
-			let inventory = sync::list_workspace_versions(root)?;
+			let inventory = sync::list_workspace_versions_with_configuration(root, configuration)?;
 
 			Ok(sync::format_version_inventory_for_cli(&inventory, format)?)
 		}
 		// `sync` is the only other subcommand clap defines for `versions`.
-		Some((_, sync_matches)) => run_versions_sync(root, sync_matches, false),
-		None => run_versions_sync(root, matches, true),
+		Some((_, sync_matches)) => run_versions_sync(root, configuration, sync_matches, false),
+		None => run_versions_sync(root, configuration, matches, true),
 	}
 }
 

@@ -6,7 +6,6 @@ use std::fs;
 use std::path::Path;
 use std::path::PathBuf;
 
-use miette::LabeledSpan;
 use monochange_core::AutoDiscoverPackageDefaults;
 use monochange_core::AutoDiscoverSettings;
 use monochange_core::BumpSeverity;
@@ -46,7 +45,9 @@ use monochange_test_helpers::snapshot_settings;
 use semver::Version;
 use tempfile::tempdir;
 
+use crate::LabeledSpan;
 use crate::apply_version_groups;
+use crate::build_changeset_load_context;
 use crate::cli_input_kind_matches_step_input;
 use crate::frontmatter_span_for_line_column;
 use crate::line_and_column_for_offset;
@@ -567,18 +568,6 @@ fn changeset_lint_rules(entries: &[(&str, LintRuleConfig)]) -> BTreeMap<String, 
 		.collect()
 }
 
-fn raw_change(bump: Option<BumpSeverity>, change_type: Option<&str>) -> crate::RawChangeEntry {
-	crate::RawChangeEntry {
-		package: "cargo-core".to_string(),
-		bump,
-		version: None,
-		reason: None,
-		details: None,
-		change_type: change_type.map(str::to_string),
-		caused_by: Vec::new(),
-	}
-}
-
 fn expect_config_error(result: MonochangeResult<()>, expected: &str) {
 	let error = result.expect_err("expected config error").to_string();
 	assert!(error.contains(expected), "unexpected error: {error}");
@@ -817,206 +806,6 @@ fn changeset_lint_validation_covers_summary_and_scoped_rule_errors() {
 }
 
 #[test]
-fn lint_markdown_changeset_covers_summary_type_and_scope_failures() {
-	let path = Path::new("change.md");
-	let changes = [raw_change(Some(BumpSeverity::Minor), Some("Feature"))];
-	let mut settings = ChangesetLintSettings::default();
-	assert!(crate::lint_markdown_changeset("", &changes, &settings, path).is_ok());
-
-	settings.summary.required = true;
-	expect_config_error(
-		crate::lint_markdown_changeset("", &changes, &settings, path),
-		"changeset body must start with a summary heading",
-	);
-	expect_config_error(
-		crate::lint_markdown_changeset("plain summary", &changes, &settings, path),
-		"changeset body must start with a summary heading",
-	);
-
-	settings.summary.heading_level = Some(2);
-	expect_config_error(
-		crate::lint_markdown_changeset("# Wrong level", &changes, &settings, path),
-		"summary heading must use level 2",
-	);
-
-	settings.summary.min_length = Some(20);
-	expect_config_error(
-		crate::lint_markdown_changeset("## Short", &changes, &settings, path),
-		"summary must be at least 20 characters",
-	);
-	settings.summary.min_length = None;
-	settings.summary.max_length = Some(5);
-	expect_config_error(
-		crate::lint_markdown_changeset("## Summary too long", &changes, &settings, path),
-		"header must be at most 5 characters",
-	);
-	settings.summary.required = false;
-	expect_config_error(
-		crate::lint_markdown_changeset("summary too long", &changes, &settings, path),
-		"summary must be at most 5 characters",
-	);
-	settings.summary.required = true;
-
-	settings.summary.max_length = None;
-	settings.summary.forbid_trailing_period = true;
-	expect_config_error(
-		crate::lint_markdown_changeset("## Summary.", &changes, &settings, path),
-		"summary must not end with a period",
-	);
-	settings.summary.forbid_trailing_period = false;
-	settings.summary.forbid_conventional_commit_prefix = true;
-	expect_config_error(
-		crate::lint_markdown_changeset("## feat(core): add behavior", &changes, &settings, path),
-		"summary must not use a conventional-commit prefix",
-	);
-	assert!(!crate::has_conventional_commit_prefix("Add behavior"));
-
-	settings.summary = ChangesetSummaryLintSettings::default();
-	settings.no_section_headings = true;
-	expect_config_error(
-		crate::lint_markdown_changeset("# Summary\n\n## Feature", &changes, &settings, path),
-		"must not also be used as a heading",
-	);
-	assert!(
-		crate::lint_markdown_changeset("# Summary\n\n## Details", &changes, &settings, path)
-			.is_ok()
-	);
-
-	settings.no_section_headings = false;
-	settings.types.insert(
-		"feature".to_string(),
-		ChangesetScopedLintSettings {
-			required_sections: vec!["Impact".to_string()],
-			..ChangesetScopedLintSettings::default()
-		},
-	);
-	expect_config_error(
-		crate::lint_markdown_changeset("# Summary", &changes, &settings, path),
-		"changeset must include a `Impact` section",
-	);
-	assert!(
-		crate::lint_markdown_changeset("# Summary\n\n## Impact", &changes, &settings, path).is_ok()
-	);
-}
-
-#[test]
-fn lint_markdown_scope_covers_each_configured_requirement() {
-	let path = Path::new("change.md");
-	let body = "# Summary\n\n## Impact\n\n```rust\nlet value = 1;\n```";
-	let change = raw_change(Some(BumpSeverity::Patch), Some("breaking"));
-
-	expect_config_error(
-		crate::lint_markdown_scope(
-			body,
-			&change,
-			&ChangesetScopedLintSettings {
-				required_bump: Some(BumpSeverity::Major),
-				..ChangesetScopedLintSettings::default()
-			},
-			path,
-		),
-		"requires bump `major`, found `patch`",
-	);
-	expect_config_error(
-		crate::lint_markdown_scope(
-			body,
-			&raw_change(None, Some("breaking")),
-			&ChangesetScopedLintSettings {
-				required_bump: Some(BumpSeverity::Major),
-				..ChangesetScopedLintSettings::default()
-			},
-			path,
-		),
-		"requires bump `major`, found `auto`",
-	);
-	expect_config_error(
-		crate::lint_markdown_scope(
-			"# Summary",
-			&change,
-			&ChangesetScopedLintSettings {
-				required_sections: vec!["Impact".to_string()],
-				..ChangesetScopedLintSettings::default()
-			},
-			path,
-		),
-		"changeset must include a `Impact` section",
-	);
-	expect_config_error(
-		crate::lint_markdown_scope(
-			body,
-			&change,
-			&ChangesetScopedLintSettings {
-				forbidden_headings: vec!["Impact".to_string()],
-				..ChangesetScopedLintSettings::default()
-			},
-			path,
-		),
-		"changeset must not use `Impact` as a heading",
-	);
-	assert!(
-		crate::lint_markdown_scope(
-			body,
-			&change,
-			&ChangesetScopedLintSettings {
-				forbidden_headings: vec!["Missing".to_string()],
-				..ChangesetScopedLintSettings::default()
-			},
-			path,
-		)
-		.is_ok()
-	);
-	expect_config_error(
-		crate::lint_markdown_scope(
-			"# Tiny",
-			&change,
-			&ChangesetScopedLintSettings {
-				min_body_chars: Some(20),
-				..ChangesetScopedLintSettings::default()
-			},
-			path,
-		),
-		"body must be at least 20 characters",
-	);
-	expect_config_error(
-		crate::lint_markdown_scope(
-			body,
-			&change,
-			&ChangesetScopedLintSettings {
-				max_body_chars: Some(10),
-				..ChangesetScopedLintSettings::default()
-			},
-			path,
-		),
-		"body must be at most 10 characters",
-	);
-	expect_config_error(
-		crate::lint_markdown_scope(
-			"# Summary\n\n## Impact",
-			&change,
-			&ChangesetScopedLintSettings {
-				require_code_block: true,
-				..ChangesetScopedLintSettings::default()
-			},
-			path,
-		),
-		"must include a fenced code block",
-	);
-
-	assert!(
-		crate::lint_markdown_scope(
-			"# Summary\n\n~~~text\ncode\n~~~",
-			&change,
-			&ChangesetScopedLintSettings {
-				require_code_block: true,
-				..ChangesetScopedLintSettings::default()
-			},
-			path,
-		)
-		.is_ok()
-	);
-}
-
-#[test]
 fn changelog_stream_validation_rejects_ambiguous_or_invalid_outputs() {
 	let package = package_definition("app", "crates/app");
 	let mut settings = raw_changelog_settings();
@@ -1031,7 +820,7 @@ fn changelog_stream_validation_rejects_ambiguous_or_invalid_outputs() {
 	settings.types.insert(
 		"app_feature".to_string(),
 		crate::RawChangelogType {
-			bump: BumpSeverity::Minor,
+			bump: Some(BumpSeverity::Minor),
 			section: "features".to_string(),
 			description: None,
 			stream: "missing".to_string(),
@@ -2351,17 +2140,18 @@ fn parse_markdown_change_target_and_validation_helpers_cover_remaining_error_pat
 	let root = fixture_path("changeset-target-metadata/render-workspace");
 	let configuration = load_workspace_configuration(&root)
 		.unwrap_or_else(|error| panic!("configuration: {error}"));
+	let context = build_changeset_load_context(&configuration, &[]);
 
 	// The workspace configures `security` and `test`; `docs` is neither declared
 	// there nor unknown to monochange, because the built-in vocabulary is
 	// inherited. Use a key that exists nowhere.
 	let invalid_scalar = serde_yaml_ng::from_str::<serde_yaml_ng::Value>("nope")
 		.unwrap_or_else(|error| panic!("yaml parse: {error}"));
-	let scalar_error = crate::parse_markdown_change_target(
+	let scalar_error = crate::parse_markdown_change_target_with_context(
 		&invalid_scalar,
 		Path::new("change.md"),
 		"core",
-		&configuration,
+		&context,
 	)
 	.err()
 	.unwrap_or_else(|| panic!("expected invalid scalar error"));
@@ -2374,11 +2164,11 @@ fn parse_markdown_change_target_and_validation_helpers_cover_remaining_error_pat
 
 	let unknown_keys = serde_yaml_ng::from_str::<serde_yaml_ng::Value>("extra: true")
 		.unwrap_or_else(|error| panic!("yaml parse: {error}"));
-	let unknown_keys_error = crate::parse_markdown_change_target(
+	let unknown_keys_error = crate::parse_markdown_change_target_with_context(
 		&unknown_keys,
 		Path::new("change.md"),
 		"core",
-		&configuration,
+		&context,
 	)
 	.err()
 	.unwrap_or_else(|| panic!("expected unsupported field error"));
@@ -2390,11 +2180,11 @@ fn parse_markdown_change_target_and_validation_helpers_cover_remaining_error_pat
 
 	let invalid_bump = serde_yaml_ng::from_str::<serde_yaml_ng::Value>("bump: nope")
 		.unwrap_or_else(|error| panic!("yaml parse: {error}"));
-	let invalid_bump_error = crate::parse_markdown_change_target(
+	let invalid_bump_error = crate::parse_markdown_change_target_with_context(
 		&invalid_bump,
 		Path::new("change.md"),
 		"core",
-		&configuration,
+		&context,
 	)
 	.err()
 	.unwrap_or_else(|| panic!("expected invalid bump error"));
@@ -2406,11 +2196,11 @@ fn parse_markdown_change_target_and_validation_helpers_cover_remaining_error_pat
 
 	let invalid_version = serde_yaml_ng::from_str::<serde_yaml_ng::Value>("version: nope")
 		.unwrap_or_else(|error| panic!("yaml parse: {error}"));
-	let invalid_version_error = crate::parse_markdown_change_target(
+	let invalid_version_error = crate::parse_markdown_change_target_with_context(
 		&invalid_version,
 		Path::new("change.md"),
 		"core",
-		&configuration,
+		&context,
 	)
 	.err()
 	.unwrap_or_else(|| panic!("expected invalid version error"));
@@ -2422,11 +2212,11 @@ fn parse_markdown_change_target_and_validation_helpers_cover_remaining_error_pat
 
 	let none_only = serde_yaml_ng::from_str::<serde_yaml_ng::Value>("bump: none")
 		.unwrap_or_else(|error| panic!("yaml parse: {error}"));
-	let none_only_error = crate::parse_markdown_change_target(
+	let none_only_error = crate::parse_markdown_change_target_with_context(
 		&none_only,
 		Path::new("change.md"),
 		"core",
-		&configuration,
+		&context,
 	)
 	.err()
 	.unwrap_or_else(|| panic!("expected none-only error"));
@@ -2439,11 +2229,11 @@ fn parse_markdown_change_target_and_validation_helpers_cover_remaining_error_pat
 	let none_with_caused_by =
 		serde_yaml_ng::from_str::<serde_yaml_ng::Value>("bump: none\ncaused_by: [\"sdk\"]")
 			.unwrap_or_else(|error| panic!("yaml parse: {error}"));
-	let parsed_none_with_caused_by = crate::parse_markdown_change_target(
+	let parsed_none_with_caused_by = crate::parse_markdown_change_target_with_context(
 		&none_with_caused_by,
 		Path::new("change.md"),
 		"core",
-		&configuration,
+		&context,
 	)
 	.unwrap_or_else(|error| panic!("parse none caused_by: {error}"));
 	assert_eq!(
@@ -2459,11 +2249,11 @@ fn parse_markdown_change_target_and_validation_helpers_cover_remaining_error_pat
 	let unknown_caused_by =
 		serde_yaml_ng::from_str::<serde_yaml_ng::Value>("bump: patch\ncaused_by: [\"missing\"]")
 			.unwrap_or_else(|error| panic!("yaml parse: {error}"));
-	let unknown_caused_by_error = crate::parse_markdown_change_target(
+	let unknown_caused_by_error = crate::parse_markdown_change_target_with_context(
 		&unknown_caused_by,
 		Path::new("change.md"),
 		"core",
-		&configuration,
+		&context,
 	)
 	.err()
 	.unwrap_or_else(|| panic!("expected unknown caused_by error"));
@@ -2487,8 +2277,9 @@ fn parse_markdown_change_target_and_validation_helpers_cover_remaining_error_pat
 	.unwrap_or_else(|error| panic!("write Cargo.toml: {error}"));
 	let no_types_configuration = load_workspace_configuration(tempdir.path())
 		.unwrap_or_else(|error| panic!("workspace configuration: {error}"));
-	let no_types_error = crate::validate_configured_change_type(
-		&no_types_configuration,
+	let no_types_context = build_changeset_load_context(&no_types_configuration, &[]);
+	let no_types_error = crate::validate_configured_change_type_with_context(
+		&no_types_context,
 		Path::new("change.md"),
 		"core",
 		"custom_unknown_type",
@@ -2507,14 +2298,15 @@ fn parse_markdown_change_target_covers_caused_by_scalar_and_error_paths() {
 	let root = fixture_path("changeset-target-metadata/render-workspace");
 	let configuration = load_workspace_configuration(&root)
 		.unwrap_or_else(|error| panic!("configuration: {error}"));
+	let context = build_changeset_load_context(&configuration, &[]);
 
 	let scalar_type = serde_yaml_ng::from_str::<serde_yaml_ng::Value>("security")
 		.unwrap_or_else(|error| panic!("yaml parse: {error}"));
-	let parsed_scalar_type = crate::parse_markdown_change_target(
+	let parsed_scalar_type = crate::parse_markdown_change_target_with_context(
 		&scalar_type,
 		Path::new("change.md"),
 		"core",
-		&configuration,
+		&context,
 	)
 	.unwrap_or_else(|error| panic!("parse scalar type: {error}"));
 	assert_eq!(
@@ -2529,11 +2321,11 @@ fn parse_markdown_change_target_covers_caused_by_scalar_and_error_paths() {
 
 	let invalid_compound = serde_yaml_ng::from_str::<serde_yaml_ng::Value>("- security")
 		.unwrap_or_else(|error| panic!("yaml parse: {error}"));
-	let invalid_compound_error = crate::parse_markdown_change_target(
+	let invalid_compound_error = crate::parse_markdown_change_target_with_context(
 		&invalid_compound,
 		Path::new("change.md"),
 		"core",
-		&configuration,
+		&context,
 	)
 	.err()
 	.unwrap_or_else(|| panic!("expected invalid compound error"));
@@ -2566,11 +2358,11 @@ fn parse_markdown_change_target_covers_caused_by_scalar_and_error_paths() {
 	] {
 		let value = serde_yaml_ng::from_str::<serde_yaml_ng::Value>(yaml)
 			.unwrap_or_else(|error| panic!("yaml parse for {label}: {error}"));
-		let error = crate::parse_markdown_change_target(
+		let error = crate::parse_markdown_change_target_with_context(
 			&value,
 			Path::new("change.md"),
 			"core",
-			&configuration,
+			&context,
 		)
 		.err()
 		.unwrap_or_else(|| panic!("expected caused_by error for {label}"));
@@ -4053,12 +3845,12 @@ fn configured_id_precedence_keeps_name_fallbacks_and_ambiguity_checks() {
 	let root = &configuration.root_path;
 	let mut packages = shared_ecosystem_packages(root);
 	packages[0].metadata.clear();
-	let context = crate::build_changeset_load_context(&configuration, &packages);
+	let context = build_changeset_load_context(&configuration, &packages);
 	assert!(resolve_package_reference("shared", root, &packages).is_err());
 
 	assert!(crate::resolve_package_reference_with_context("shared", &context).is_err());
 	packages.truncate(1);
-	let context = crate::build_changeset_load_context(&configuration, &packages);
+	let context = build_changeset_load_context(&configuration, &packages);
 	assert_eq!(
 		resolve_package_reference("shared", root, &packages)
 			.unwrap_or_else(|error| panic!("unique name: {error}")),
@@ -4074,7 +3866,7 @@ fn configured_id_precedence_keeps_name_fallbacks_and_ambiguity_checks() {
 	packages[1]
 		.metadata
 		.insert("config_id".into(), "shared".into());
-	let context = crate::build_changeset_load_context(&configuration, &packages);
+	let context = build_changeset_load_context(&configuration, &packages);
 	assert!(resolve_package_reference("shared", root, &packages).is_err());
 	assert!(crate::resolve_package_reference_with_context("shared", &context).is_err());
 }

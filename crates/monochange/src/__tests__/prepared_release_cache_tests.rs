@@ -83,19 +83,6 @@ fn prepared_release_artifact_write_error_reports_io_and_serialization_context() 
 	assert!(message.contains("failed to serialize prepared release artifact"));
 }
 
-#[test]
-fn render_unified_file_diff_includes_expected_headers() {
-	let diff = render_unified_file_diff(
-		Path::new("crates/core/Cargo.toml"),
-		b"version = \"1.0.0\"\n",
-		b"version = \"1.0.1\"\n",
-	);
-	assert!(diff.contains("--- a/crates/core/Cargo.toml"));
-	assert!(diff.contains("+++ b/crates/core/Cargo.toml"));
-	assert!(diff.contains("-version = \"1.0.0\""));
-	assert!(diff.contains("+version = \"1.0.1\""));
-}
-
 #[tokio::test(flavor = "multi_thread")]
 async fn load_prepared_release_execution_returns_cached_release_with_message_and_timings() {
 	let tempdir = setup_prepared_release_repo();

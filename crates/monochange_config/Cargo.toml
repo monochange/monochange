@@ -18,20 +18,18 @@ schema = ["dep:schemars", "monochange_core/schema"]
 [dependencies]
 glob = { workspace = true, default-features = true }
 ignore = { workspace = true, default-features = true }
-miette = { workspace = true, default-features = true }
-minijinja = { workspace = true, default-features = true }
+minijinja = { workspace = true, features = ["builtins"] }
 monochange_cocoapods = { workspace = true }
 monochange_core = { workspace = true }
 monochange_gradle = { workspace = true }
 monochange_swift = { workspace = true }
-regex = { workspace = true, default-features = true }
+regex = { workspace = true }
 schemars = { workspace = true, optional = true, default-features = true }
 semver = { workspace = true, default-features = true }
 serde = { workspace = true, default-features = true }
 serde_json = { workspace = true, default-features = true }
 serde_yaml_ng = { workspace = true, default-features = true }
 taplo = { workspace = true }
-thiserror = { workspace = true, default-features = true }
 toml = { workspace = true, default-features = true }
 toml_edit = { workspace = true, features = ["display"] }
 tracing = { workspace = true, default-features = true }
