@@ -640,6 +640,9 @@ in
     "build:web" = {
       exec = ''
         set -euo pipefail
+        # The 0.5 CLI's bundle step runs esbuild; use the version pinned by
+        # package.json (and the Docker image) instead of requiring a global.
+        export PATH="${currentDir}/node_modules/.bin:$PATH"
         leptoskit_bin="$(${currentDir}/scripts/leptoskit-cli.sh)"
         # Fresh per-invocation scratch directories under the ignored local
         # artifacts: upstream wipes a build's pkg/ only when its fingerprint

@@ -42,33 +42,177 @@ impl HomeModel {
 #[component]
 pub fn Home(model: HomeModel) -> Element {
 	let HomeModel { credential, state } = model;
-	view! { <View class=format!("p-6 {}", theme::PAGE)><View class=theme::GAP_ACTION>
-						<ui::Title text="monochange projects" />
-			{move || credential.get().map(|saved| view! { <ui::Quiet text=format!("Signed in as {}", saved.user.github_login) /> }).unwrap_or_else(|| view! { <View /> })}<ui::Quiet text="The products you ship, together." />
-						{move || match state.get() {
-							State::Loading => view! { <ui::Loading what="projects" /> },
-							State::SignedOut => view! { <ui::Quiet text="Sign in with your monochange account." /> },
-							State::Failed(error) => view! { <ui::Problem message=&error /> },
-							State::Detail(project) => view! { <ui::Panel><ui::Section text=project.project.name /><ui::Quiet text=project.project.description /><ui::Quiet text=format!("Manage this project at {}{}", crate::SERVER, monochange_shared::project_path(&project.organization, &project.project.slug)) />{project.repositories.into_iter().map(|repo| view! { <ui::Quiet text=repo.full_name /> }).collect::<Fragment>()}</ui::Panel> },
-				State::Ready(orgs) if orgs.is_empty() => view! { <ui::Quiet text="No organizations yet. Connect repositories on the website to get started." /> },
-							State::Ready(orgs) => view! { <View>{orgs.into_iter().map(|org| view! { <ui::Panel><ui::Section text=org.login.clone() />{org.projects.into_iter().map(|project| view! { <View><ui::Section text=project.name /><ui::Quiet text=project.description /><ui::Secondary label="Open project" on_press={let organization = org.login.clone(); let slug = project.slug; move || { let organization=organization.clone();let slug=slug.clone(); state.set(State::Loading);crate::tasks::spawn(async move { let saved = credential.get();match session::client(saved.as_ref()).project(&organization,&slug).await { Ok(Some(project)) => state.set(State::Detail(project)), Ok(None) => state.set(State::Failed("Project not found".into())), Err(error) => handle_error(credential, state, error).await } }); }} /></View> }).collect::<Fragment>()}</ui::Panel> }).collect::<Fragment>()}</View> },
-						}}
-						{move || if credential.get().is_none() && !matches!(state.get(), State::Loading) { view! { <ui::Primary label="Sign in" enabled=true on_press=move || {
-							state.set(State::Loading);
-							crate::tasks::spawn(async move { match session::sign_in().await { Ok(saved) => { credential.set(Some(saved)); refresh(credential,state); }, Err(error) => state.set(State::Failed(error)) } });
-						} /> }.into() } else { view! { <View /> } }}
-						<ui::Secondary label="Manage projects on the website" on_press=move || { crate::tasks::spawn(async move { if let Err(error) = session::open_projects().await { state.set(State::Failed(error)); } }); } />
-		{move || if credential.get().is_some() { view! { <View><ui::Secondary label="Refresh projects" on_press=move || refresh(credential,state) />
-						<ui::Secondary label="Sign out" on_press=move || {
+
+	View().class(format!("p-6 {}", theme::PAGE)).child(
+		View()
+			.class(theme::GAP_ACTION)
+			.child(ui::Title("monochange projects"))
+			.children(Fragment::new().with(move || {
+				credential
+					.get()
+					.map(|saved| ui::Quiet(format!("Signed in as {}", saved.user.github_login)))
+					.unwrap_or_else(|| View())
+			}))
+			.child(ui::Quiet("The products you ship, together."))
+			.children(Fragment::new().with(move || {
+				match state.get() {
+					State::Loading => ui::Loading("projects"),
+					State::SignedOut => ui::Quiet("Sign in with your monochange account."),
+					State::Failed(error) => ui::Problem(&error),
+					State::Detail(project) => {
+						ui::Panel(
+							Fragment::new()
+								.with(ui::Section(project.project.name))
+								.with(ui::Quiet(project.project.description))
+								.with(ui::Quiet(format!(
+									"Manage this project at {}{}",
+									crate::SERVER,
+									monochange_shared::project_path(
+										&project.organization,
+										&project.project.slug
+									)
+								)))
+								.with(
+									project
+										.repositories
+										.into_iter()
+										.map(|repo| ui::Quiet(repo.full_name))
+										.collect::<Fragment>(),
+								),
+						)
+					}
+					State::Ready(orgs) if orgs.is_empty() => {
+						ui::Quiet(
+							"No organizations yet. Connect repositories on the website to get started.",
+						)
+					}
+					State::Ready(orgs) => {
+						View().children(
+							orgs.into_iter()
+								.map(|org| {
+									ui::Panel(
+										Fragment::new().with(ui::Section(org.login.clone())).with(
+											org.projects
+												.into_iter()
+												.map(|project| {
+													View()
+														.child(ui::Section(project.name))
+														.child(ui::Quiet(project.description))
+														.child(ui::Secondary("Open project", {
+															let organization = org.login.clone();
+															let slug = project.slug;
+															move || {
+																let organization =
+																	organization.clone();
+																let slug = slug.clone();
+																state.set(State::Loading);
+																crate::tasks::spawn(async move {
+																	let saved = credential.get();
+																	match session::client(
+																		saved.as_ref(),
+																	)
+																	.project(&organization, &slug)
+																	.await
+																	{
+																		Ok(Some(project)) => {
+																			state.set(
+																				State::Detail(
+																					project,
+																				),
+																			)
+																		}
+																		Ok(None) => {
+																			state
+																				.set(State::Failed(
+																				"Project not found"
+																					.into(),
+																			))
+																		}
+																		Err(error) => {
+																			handle_error(
+																				credential, state,
+																				error,
+																			)
+																			.await
+																		}
+																	}
+																});
+															}
+														}))
+												})
+												.collect::<Fragment>(),
+										),
+									)
+								})
+								.collect::<Fragment>(),
+						)
+					}
+				}
+			}))
+			.children(Fragment::new().with(move || {
+				if credential.get().is_none() && !matches!(state.get(), State::Loading) {
+					ui::Primary("Sign in", true, move || {
+						state.set(State::Loading);
+						crate::tasks::spawn(async move {
+							match session::sign_in().await {
+								Ok(saved) => {
+									credential.set(Some(saved));
+									refresh(credential, state);
+								}
+								Err(error) => state.set(State::Failed(error)),
+							}
+						});
+					})
+				} else {
+					View()
+				}
+			}))
+			.child(ui::Secondary("Manage projects on the website", move || {
+				crate::tasks::spawn(async move {
+					if let Err(error) = session::open_projects().await {
+						state.set(State::Failed(error));
+					}
+				});
+			}))
+			.children(Fragment::new().with(move || {
+				if credential.get().is_some() {
+					View()
+						.child(ui::Secondary("Refresh projects", move || {
+							refresh(credential, state)
+						}))
+						.child(ui::Secondary("Sign out", move || {
 							state.set(State::Loading);
 							crate::tasks::spawn(async move {
 								let saved = credential.get();
-								let revoked = if let Some(saved) = saved.as_ref() { session::client(Some(saved)).revoke(&saved.access_token).await.map_err(|e| e.to_string()) } else { Ok(()) };
-								match session::clear().await { Ok(()) => { credential.set(None); state.set(match revoked { Ok(()) => State::SignedOut, Err(error) => State::Failed(format!("Signed out on this device; remote revocation failed: {error}")) }); }, Err(error) => state.set(State::Failed(error)) }
+								let revoked = if let Some(saved) = saved.as_ref() {
+									session::client(Some(saved))
+										.revoke(&saved.access_token)
+										.await
+										.map_err(|error| error.to_string())
+								} else {
+									Ok(())
+								};
+								match session::clear().await {
+									Ok(()) => {
+										credential.set(None);
+										state.set(match revoked {
+											Ok(()) => State::SignedOut,
+											Err(error) => {
+												State::Failed(format!(
+													"Signed out on this device; remote revocation failed: {error}"
+												))
+											}
+										});
+									}
+									Err(error) => state.set(State::Failed(error)),
+								}
 							});
-						} />
-	</View> }.into() } else { view! { <View /> } }}
-					</View></View> }
+						}))
+				} else {
+					View()
+				}
+			})),
+	)
 }
 fn refresh(credential: RwSignal<Option<ClientSession>>, state: RwSignal<State>) {
 	let Some(saved) = credential.get() else {

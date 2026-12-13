@@ -51,9 +51,7 @@ pub fn main(surface: Surface) -> impl Fn() -> Element + Send + Sync + 'static {
 		state.set(loaded);
 	});
 
-	move || {
-		view! { <SurfaceRoot for_sign_in=for_sign_in state=state.get() controller=state /> }
-	}
+	move || SurfaceRoot(for_sign_in, state.get(), state)
 }
 
 /// Registers worker handlers for glance refresh and session changes.
@@ -115,86 +113,55 @@ pub fn background(worker: &Background) {
 #[component]
 fn SurfaceRoot(for_sign_in: bool, state: PopupState, controller: RwSignal<PopupState>) -> Element {
 	match state {
-		PopupState::Loading if for_sign_in => view! { <SignInLoading /> },
+		PopupState::Loading if for_sign_in => SignInLoading(),
 		PopupState::Loading => {
-			view! {
-				<Shell>
-					<StatusBlock message="Loading your workspace…" />
-				</Shell>
-			}
+			Shell(Fragment::new().with(StatusBlock("Loading your workspace…".to_string())))
 		}
-		PopupState::SignedOut { login_url } if for_sign_in => {
-			view! { <SignInReady login_url=login_url controller=controller /> }
-		}
+		PopupState::SignedOut { login_url } if for_sign_in => SignInReady(login_url, controller),
 		PopupState::SignedOut { login_url } => {
-			view! {
-				<Shell>
-					<SignedOutBlock login_url=login_url controller=controller />
-				</Shell>
-			}
+			Shell(Fragment::new().with(SignedOutBlock(login_url, controller)))
 		}
 		PopupState::Ready(ready) if for_sign_in => {
-			view! { <SignInConnected login=ready.user.github_login.clone() controller=controller /> }
+			SignInConnected(ready.user.github_login.clone(), controller)
 		}
-		PopupState::Ready(ready) => {
-			view! {
-				<Shell>
-					<ReadyBlock ready=ready controller=controller />
-				</Shell>
-			}
-		}
-		PopupState::Error { message } => {
-			view! {
-				<Shell>
-					<StatusBlock message=message />
-				</Shell>
-			}
-		}
+		PopupState::Ready(ready) => Shell(Fragment::new().with(ReadyBlock(ready, controller))),
+		PopupState::Error { message } => Shell(Fragment::new().with(StatusBlock(message))),
 	}
 }
 
 /// Brand chrome around a popup body.
 #[component]
 fn Shell(children: Children) -> Element {
-	view! {
-		<View class=chrome::SHELL>
-			<ChromeHeader />
-			{children}
-		</View>
-	}
+	View()
+		.class(chrome::SHELL)
+		.child(ChromeHeader())
+		.children(children)
 }
 
 /// Compact brand row: mark name + Release floor label.
 #[component]
 fn ChromeHeader() -> Element {
-	view! {
-		<View class=chrome::CHROME>
-			<Button
-				class=chrome::BRAND
-				on:press=|| {
-					wasm_bindgen_futures::spawn_local(async {
-						let _ = tabs::open("https://monochange.dev").await;
-					});
-				}
-			>
-				"monochange"
-			</Button>
-			<Text class=chrome::EYEBROW>"projects"</Text>
-		</View>
-	}
+	View()
+		.class(chrome::CHROME)
+		.child(Button("monochange").class(chrome::BRAND).on_press(|| {
+			wasm_bindgen_futures::spawn_local(async {
+				let _ = tabs::open("https://monochange.dev").await;
+			});
+		}))
+		.child(Text("projects").class(chrome::EYEBROW))
 }
 
 /// Options page while the login URL is loading.
 #[component]
 fn SignInLoading() -> Element {
-	view! {
-		<Shell>
-			<View class=chrome::PANEL>
-				<Text class=chrome::TITLE>"Sign in"</Text>
-				<Text class=chrome::STATUS>"Preparing GitHub sign-in…"</Text>
-			</View>
-		</Shell>
-	}
+	Shell(
+		Fragment::new().with(
+			View()
+				.class(chrome::PANEL)
+				.child(Text("Sign in").class(chrome::TITLE))
+				.child(Text("Preparing GitHub sign-in…").class(chrome::STATUS)),
+		),
+	)
 }
 
 /// Options page with a GitHub sign-in action.
@@ -202,70 +169,67 @@ fn SignInLoading() -> Element {
 fn SignInReady(#[prop(into)] login_url: String, controller: RwSignal<PopupState>) -> Element {
 	let _ = login_url;
 
-	view! {
-		<Shell>
-			<View class=chrome::PANEL>
-				<Text class=chrome::TITLE>"Sign in"</Text>
-				<Text class=chrome::COPY>"Connect GitHub to glance at projects and releases."</Text>
-				<SessionButton sign_in=true controller=controller />
-			</View>
-		</Shell>
-	}
+	Shell(
+		Fragment::new().with(
+			View()
+				.class(chrome::PANEL)
+				.child(Text("Sign in").class(chrome::TITLE))
+				.child(
+					Text("Connect GitHub to glance at projects and releases.").class(chrome::COPY),
+				)
+				.child(SessionButton(true, controller)),
+		),
+	)
 }
 
 /// Options page when a session is already present.
 #[component]
 fn SignInConnected(#[prop(into)] login: String, controller: RwSignal<PopupState>) -> Element {
-	view! {
-		<Shell>
-			<View class=chrome::PANEL>
-				<Text class=chrome::TITLE>"Signed in"</Text>
-				<Text class=chrome::COPY>{format!("Connected as @{login}")}</Text><SessionButton sign_in=false controller=controller />
-				<OpenButton
-					label="Open projects"
-					url=format!("{}/projects", runtime::server().unwrap_or(DEFAULT_SERVER))
-					quiet=false
-				/>
-			</View>
-		</Shell>
-	}
+	Shell(
+		Fragment::new().with(
+			View()
+				.class(chrome::PANEL)
+				.child(Text("Signed in").class(chrome::TITLE))
+				.child(Text(format!("Connected as @{login}")).class(chrome::COPY))
+				.child(SessionButton(false, controller))
+				.child(OpenButton(
+					"Open projects",
+					format!("{}/projects", runtime::server().unwrap_or(DEFAULT_SERVER)),
+					false,
+				)),
+		),
+	)
 }
 
 /// Quiet status panel.
 #[component]
 fn StatusBlock(#[prop(into)] message: String) -> Element {
-	view! {
-		<View class=chrome::PANEL>
-			<Text class=chrome::STATUS>{message}</Text>
-		</View>
-	}
+	View()
+		.class(chrome::PANEL)
+		.child(Text(message).class(chrome::STATUS))
 }
 
 /// Signed-out popup body with sign-in and options actions.
 #[component]
 fn SignedOutBlock(#[prop(into)] login_url: String, controller: RwSignal<PopupState>) -> Element {
 	let _ = login_url;
-	view! {
-		<View class=chrome::PANEL>
-			<Text class=chrome::TITLE>"Ship from one floor"</Text>
-			<Text class=chrome::COPY>
-				"Sign in to see projects and the latest release status on monochange.dev."
-			</Text>
-			<View class=chrome::ACTIONS>
-				<SessionButton sign_in=true controller=controller />
-				<Button
-					class=chrome::BUTTON_QUIET
-					on:press=|| {
-						wasm_bindgen_futures::spawn_local(async {
-							let _ = runtime::open_options().await;
-						});
-					}
-				>
-					"Options"
-				</Button>
-			</View>
-		</View>
-	}
+	View()
+		.class(chrome::PANEL)
+		.child(Text("Ship from one floor").class(chrome::TITLE))
+		.child(
+			Text("Sign in to see projects and the latest release status on monochange.dev.")
+				.class(chrome::COPY),
+		)
+		.child(
+			View()
+				.class(chrome::ACTIONS)
+				.child(SessionButton(true, controller))
+				.child(Button("Options").class(chrome::BUTTON_QUIET).on_press(|| {
+					wasm_bindgen_futures::spawn_local(async {
+						let _ = runtime::open_options().await;
+					});
+				})),
+		)
 }
 
 /// Signed-in glance: release status and project rows.
@@ -276,37 +240,27 @@ fn ReadyBlock(ready: PopupReady, controller: RwSignal<PopupState>) -> Element {
 	let project_total = ready.projects();
 	let rows = ready.project_rows();
 	let project_list = if rows.is_empty() {
-		view! {
-			<Text class=chrome::COPY>
-				"No projects yet. Open projects to group repositories."
-			</Text>
-		}
+		Text("No projects yet. Open projects to group repositories.").class(chrome::COPY)
 	} else {
-		view! {
-			<View class="gap-0">
-				{rows
-					.into_iter()
-					.take(6)
-					.map(|row| view! { <ProjectRowView row=row /> })
-					.collect::<Vec<_>>()}
-			</View>
-		}
+		View().class("gap-0").children(
+			rows.into_iter()
+				.take(6)
+				.map(ProjectRowView)
+				.collect::<Fragment>(),
+		)
 	};
 
-	view! {
-		<View class=chrome::PANEL>
-			<Text class=chrome::STATUS_LIVE>{format!("@{login} · {status}")}</Text>
-			<Text class=chrome::EYEBROW>{format!("{project_total} projects")}</Text>
-			{project_list}<SessionButton sign_in=false controller=controller />
-			<View class=chrome::ACTIONS>
-				<OpenButton
-					label="Open projects"
-					url=format!("{}/projects", runtime::server().unwrap_or(DEFAULT_SERVER))
-					quiet=false
-				/>
-			</View>
-		</View>
-	}
+	View()
+		.class(chrome::PANEL)
+		.child(Text(format!("@{login} · {status}")).class(chrome::STATUS_LIVE))
+		.child(Text(format!("{project_total} projects")).class(chrome::EYEBROW))
+		.child(project_list)
+		.child(SessionButton(false, controller))
+		.child(View().class(chrome::ACTIONS).child(OpenButton(
+			"Open projects",
+			format!("{}/projects", runtime::server().unwrap_or(DEFAULT_SERVER)),
+			false,
+		)))
 }
 
 /// One project line in the glance list.
@@ -314,12 +268,10 @@ fn ReadyBlock(ready: PopupReady, controller: RwSignal<PopupState>) -> Element {
 fn ProjectRowView(row: ProjectRow) -> Element {
 	let title = row.name.clone();
 	let meta = row.meta();
-	view! {
-		<View class=chrome::ROW>
-			<Text class="font-bold text-[var(--mc-ink)]">{title}</Text>
-			<Text class="text-sm text-[var(--mc-muted)]">{meta}</Text>
-		</View>
-	}
+	View()
+		.class(chrome::ROW)
+		.child(Text(title).class("font-bold text-[var(--mc-ink)]"))
+		.child(Text(meta).class("text-sm text-[var(--mc-muted)]"))
 }
 
 /// Opens a URL in a new tab when pressed.
@@ -330,19 +282,12 @@ fn OpenButton(label: &'static str, #[prop(into)] url: String, quiet: bool) -> El
 	} else {
 		chrome::BUTTON
 	};
-	view! {
-		<Button
-			class=class
-			on:press=move || {
-				let url = url.clone();
-				wasm_bindgen_futures::spawn_local(async move {
-					let _ = tabs::open(&url).await;
-				});
-			}
-		>
-			{label}
-		</Button>
-	}
+	Button(label).class(class).on_press(move || {
+		let url = url.clone();
+		wasm_bindgen_futures::spawn_local(async move {
+			let _ = tabs::open(&url).await;
+		});
+	})
 }
 
 async fn api_client() -> Result<ApiClient<ExtensionFetch>, RpcError> {
@@ -464,18 +409,38 @@ impl Transport for ExtensionFetch {
 #[component]
 fn SessionButton(sign_in: bool, controller: RwSignal<PopupState>) -> Element {
 	let status = RwSignal::new(String::new());
-	view! { <View><Button class=chrome::BUTTON on:press=move || {
-		 status.set("Working…".into());
-		 wasm_bindgen_futures::spawn_local(async move {
-		  let message = if sign_in { ExtensionMessage::SignIn } else { ExtensionMessage::SignedOut };
-		  match runtime::send::<ExtensionMessage,ExtensionReply>(&message).await {
-		   Ok(ExtensionReply::Failed(error)) => status.set(error),
-		   Ok(ExtensionReply::State(wire)) => controller.set(PopupState::from(wire)),
-	Ok(ExtensionReply::Done) => controller.set(PopupState::SignedOut { login_url: String::new() }),
-		   Err(error) => status.set(error.to_string()),
-		  }
-		 });
-		}>{if sign_in { "Sign in with GitHub" } else { "Sign out" }}</Button><Text>{move || status.get()}</Text></View> }
+	View()
+		.child(
+			Button(if sign_in {
+				"Sign in with GitHub"
+			} else {
+				"Sign out"
+			})
+			.class(chrome::BUTTON)
+			.on_press(move || {
+				status.set("Working…".into());
+				wasm_bindgen_futures::spawn_local(async move {
+					let message = if sign_in {
+						ExtensionMessage::SignIn
+					} else {
+						ExtensionMessage::SignedOut
+					};
+					match runtime::send::<ExtensionMessage, ExtensionReply>(&message).await {
+						Ok(ExtensionReply::Failed(error)) => status.set(error),
+						Ok(ExtensionReply::State(wire)) => {
+							controller.set(PopupState::from(wire));
+						}
+						Ok(ExtensionReply::Done) => {
+							controller.set(PopupState::SignedOut {
+								login_url: String::new(),
+							});
+						}
+						Err(error) => status.set(error.to_string()),
+					}
+				});
+			}),
+		)
+		.child(Text(move || status.get()))
 }
 
 #[cfg(test)]

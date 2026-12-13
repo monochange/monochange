@@ -35,7 +35,7 @@ use monochange_shared::is_valid_state;
 /// redirect, challenge, or state is not acceptable.
 #[cfg_attr(
 	not(target_arch = "wasm32"),
-	leptoskit_rpc::api(crate = "leptoskit_rpc", tag = "session")
+	monochange_rpc_macros::api(crate = "leptoskit_rpc", tag = "session")
 )]
 #[server(endpoint = "connect_request")]
 pub async fn connect_request(
@@ -72,7 +72,7 @@ pub async fn connect_request(
 /// The browser user's own client sessions, without bearer tokens.
 #[cfg_attr(
 	not(target_arch = "wasm32"),
-	leptoskit_rpc::api(crate = "leptoskit_rpc", tag = "session")
+	monochange_rpc_macros::api(crate = "leptoskit_rpc", tag = "session")
 )]
 #[server(endpoint = "list_client_sessions")]
 pub async fn list_client_sessions() -> Result<Vec<ClientSessionInfo>, server_fn::ServerFnError> {
@@ -101,7 +101,7 @@ pub async fn list_client_sessions() -> Result<Vec<ClientSessionInfo>, server_fn:
 /// Revoke one of the browser user's own client sessions.
 #[cfg_attr(
 	not(target_arch = "wasm32"),
-	leptoskit_rpc::api(crate = "leptoskit_rpc", tag = "session")
+	monochange_rpc_macros::api(crate = "leptoskit_rpc", tag = "session")
 )]
 #[server(endpoint = "revoke_client_session")]
 pub async fn revoke_client_session(id: String) -> Result<(), server_fn::ServerFnError> {
@@ -120,7 +120,7 @@ pub async fn revoke_client_session(id: String) -> Result<(), server_fn::ServerFn
 /// clear the browser cookie. The current browser session stops resolving.
 #[cfg_attr(
 	not(target_arch = "wasm32"),
-	leptoskit_rpc::api(crate = "leptoskit_rpc", tag = "session")
+	monochange_rpc_macros::api(crate = "leptoskit_rpc", tag = "session")
 )]
 #[server(endpoint = "sign_out_everywhere")]
 pub async fn sign_out_everywhere() -> Result<(), server_fn::ServerFnError> {
@@ -302,7 +302,7 @@ fn gate_rejection(
 /// Switch browser accounts without losing a pending client consent request.
 #[cfg_attr(
 	not(target_arch = "wasm32"),
-	leptoskit_rpc::api(crate = "leptoskit_rpc", tag = "session")
+	monochange_rpc_macros::api(crate = "leptoskit_rpc", tag = "session")
 )]
 #[server(endpoint = "switch_connect_account")]
 pub async fn switch_connect_account(next: String) -> Result<(), server_fn::ServerFnError> {

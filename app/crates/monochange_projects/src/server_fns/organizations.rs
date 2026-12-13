@@ -295,7 +295,7 @@ pub(crate) async fn maintained_project(
 /// The signed-in user's organisations with their repositories and projects.
 #[cfg_attr(
 	not(target_arch = "wasm32"),
-	leptoskit_rpc::api(crate = "leptoskit_rpc", tag = "organizations")
+	monochange_rpc_macros::api(crate = "leptoskit_rpc", tag = "organizations")
 )]
 #[server(endpoint = "list_organizations")]
 pub async fn list_organizations() -> Result<Vec<OrganizationSummary>, server_fn::ServerFnError> {
@@ -317,7 +317,7 @@ pub async fn list_organizations() -> Result<Vec<OrganizationSummary>, server_fn:
 /// One organisation, or `None` when it isn't the user's to manage.
 #[cfg_attr(
 	not(target_arch = "wasm32"),
-	leptoskit_rpc::api(crate = "leptoskit_rpc", tag = "organizations")
+	monochange_rpc_macros::api(crate = "leptoskit_rpc", tag = "organizations")
 )]
 #[server(endpoint = "organization_overview")]
 pub async fn organization_overview(
@@ -337,7 +337,7 @@ pub async fn organization_overview(
 /// opens it.
 #[cfg_attr(
 	not(target_arch = "wasm32"),
-	leptoskit_rpc::api(crate = "leptoskit_rpc", tag = "organizations")
+	monochange_rpc_macros::api(crate = "leptoskit_rpc", tag = "organizations")
 )]
 #[server(endpoint = "create_project")]
 pub async fn create_project(
@@ -371,7 +371,7 @@ pub async fn create_project(
 /// A project with its repositories, or `None` when it isn't the user's.
 #[cfg_attr(
 	not(target_arch = "wasm32"),
-	leptoskit_rpc::api(crate = "leptoskit_rpc", tag = "organizations")
+	monochange_rpc_macros::api(crate = "leptoskit_rpc", tag = "organizations")
 )]
 #[server(endpoint = "project_overview")]
 pub async fn project_overview(
@@ -426,7 +426,7 @@ pub async fn project_overview(
 /// Renames a project or changes its repositories.
 #[cfg_attr(
 	not(target_arch = "wasm32"),
-	leptoskit_rpc::api(crate = "leptoskit_rpc", tag = "organizations")
+	monochange_rpc_macros::api(crate = "leptoskit_rpc", tag = "organizations")
 )]
 #[server(endpoint = "update_project")]
 pub async fn update_project(
@@ -465,7 +465,7 @@ pub async fn update_project(
 /// Deletes a project. Its repositories stay connected to monochange.
 #[cfg_attr(
 	not(target_arch = "wasm32"),
-	leptoskit_rpc::api(crate = "leptoskit_rpc", tag = "organizations")
+	monochange_rpc_macros::api(crate = "leptoskit_rpc", tag = "organizations")
 )]
 #[server(endpoint = "delete_project")]
 pub async fn delete_project(

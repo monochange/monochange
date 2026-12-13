@@ -178,7 +178,7 @@ fn back_to_portal(public: &monochange_app_api::feedback::PublicProject, query: &
 /// unknown project.
 #[cfg_attr(
 	not(target_arch = "wasm32"),
-	leptoskit_rpc::api(crate = "leptoskit_rpc", tag = "portal")
+	monochange_rpc_macros::api(crate = "leptoskit_rpc", tag = "portal")
 )]
 #[server(endpoint = "portal_view")]
 pub async fn portal_view(
@@ -285,7 +285,7 @@ pub async fn portal_view(
 /// Shares a bug report or feature request through the portal.
 #[cfg_attr(
 	not(target_arch = "wasm32"),
-	leptoskit_rpc::api(crate = "leptoskit_rpc", tag = "portal")
+	monochange_rpc_macros::api(crate = "leptoskit_rpc", tag = "portal")
 )]
 #[server(endpoint = "share_feedback")]
 pub async fn share_feedback(
@@ -332,7 +332,7 @@ pub async fn share_feedback(
 /// Adds or removes the visitor's vote.
 #[cfg_attr(
 	not(target_arch = "wasm32"),
-	leptoskit_rpc::api(crate = "leptoskit_rpc", tag = "portal")
+	monochange_rpc_macros::api(crate = "leptoskit_rpc", tag = "portal")
 )]
 #[server(endpoint = "portal_vote")]
 pub async fn portal_vote(
@@ -362,7 +362,7 @@ pub async fn portal_vote(
 /// Adds the visitor's message to an item's discussion.
 #[cfg_attr(
 	not(target_arch = "wasm32"),
-	leptoskit_rpc::api(crate = "leptoskit_rpc", tag = "portal")
+	monochange_rpc_macros::api(crate = "leptoskit_rpc", tag = "portal")
 )]
 #[server(endpoint = "portal_reply")]
 pub async fn portal_reply(
@@ -392,7 +392,7 @@ pub async fn portal_reply(
 /// filing a duplicate.
 #[cfg_attr(
 	not(target_arch = "wasm32"),
-	leptoskit_rpc::api(crate = "leptoskit_rpc", tag = "portal")
+	monochange_rpc_macros::api(crate = "leptoskit_rpc", tag = "portal")
 )]
 #[server(endpoint = "similar_requests")]
 pub async fn similar_requests(
@@ -422,7 +422,7 @@ pub async fn similar_requests(
 #[allow(clippy::unused_async)]
 #[cfg_attr(
 	not(target_arch = "wasm32"),
-	leptoskit_rpc::api(crate = "leptoskit_rpc", tag = "portal")
+	monochange_rpc_macros::api(crate = "leptoskit_rpc", tag = "portal")
 )]
 #[server(endpoint = "preview_markdown")]
 pub async fn preview_markdown(text: String) -> Result<String, server_fn::ServerFnError> {

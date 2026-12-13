@@ -12,7 +12,7 @@ pub use monochange_shared::ChapterLink;
 #[allow(clippy::unused_async)]
 #[cfg_attr(
 	not(target_arch = "wasm32"),
-	leptoskit_rpc::api(crate = "leptoskit_rpc", tag = "book")
+	monochange_rpc_macros::api(crate = "leptoskit_rpc", tag = "book")
 )]
 #[server(endpoint = "get_book_page")]
 pub async fn get_book_page(chapter: String) -> Result<Option<BookPage>, server_fn::ServerFnError> {
@@ -31,7 +31,7 @@ pub async fn get_book_page(chapter: String) -> Result<Option<BookPage>, server_f
 #[allow(clippy::unused_async)]
 #[cfg_attr(
 	not(target_arch = "wasm32"),
-	leptoskit_rpc::api(crate = "leptoskit_rpc", tag = "book")
+	monochange_rpc_macros::api(crate = "leptoskit_rpc", tag = "book")
 )]
 #[server(endpoint = "search_book")]
 pub async fn search_book(query: String) -> Result<Vec<BookSearchHit>, server_fn::ServerFnError> {

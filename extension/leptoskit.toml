@@ -45,16 +45,16 @@ include_internal = false
 targets = []
 
 # Same `[lint]` gate as `app/leptoskit.toml` (PR #871 / lint:leptoskit). Keep
-# popup/options UI as PascalCase #[component] + view! XML (no builder trees).
+# popup/options UI as PascalCase #[component] builder trees.
 [lint]
-# Prefer view! markup over builder trees for human-authored UI.
-markup = "view"
+# Builder calls: `Text("Hi").class("p-4")`.
+markup = "builder"
 # Workspace `lint:clippy` already denies warnings; lint:leptoskit passes
 # `--no-clippy` so this flag only matters for a bare `leptoskit lint` run.
 clippy = true
 
 [lint.rules]
-# Always #[component], always view! XML, PascalCase components.
+# Always #[component], PascalCase components, builder trees.
 component_attribute = "deny"
 markup_style = "deny"
 

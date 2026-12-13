@@ -1,0 +1,21 @@
+[package]
+name = "monochange_rpc_macros"
+version = "0.6.1"
+authors.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+repository.workspace = true
+description = "Publishes the app's Leptos server functions to leptoskit_rpc 0.5's OpenAPI registry."
+
+[lib]
+proc-macro = true
+
+[dependencies]
+heck = "0.5"
+proc-macro2 = "1"
+quote = "1"
+syn = { version = "2", features = ["full"] }
+
+[lints]
+workspace = true

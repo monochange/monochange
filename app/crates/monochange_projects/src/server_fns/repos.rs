@@ -270,7 +270,7 @@ async fn link_legacy_installations(
 
 #[cfg_attr(
 	not(target_arch = "wasm32"),
-	leptoskit_rpc::api(crate = "leptoskit_rpc", tag = "repos")
+	monochange_rpc_macros::api(crate = "leptoskit_rpc", tag = "repos")
 )]
 #[server(endpoint = "list_repos")]
 pub async fn list_repos() -> Result<Vec<RepoInfo>, server_fn::ServerFnError> {
@@ -361,7 +361,7 @@ pub(crate) async fn organization_owner(
 
 #[cfg_attr(
 	not(target_arch = "wasm32"),
-	leptoskit_rpc::api(crate = "leptoskit_rpc", tag = "repos")
+	monochange_rpc_macros::api(crate = "leptoskit_rpc", tag = "repos")
 )]
 #[server(endpoint = "get_repo")]
 pub async fn get_repo(full_name: String) -> Result<Option<RepoInfo>, server_fn::ServerFnError> {

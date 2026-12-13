@@ -16,7 +16,7 @@ pub use monochange_shared::RepositoryConnectionStatus;
 /// Returns an error for an invalid session or a failed configured-app lookup.
 #[cfg_attr(
 	not(target_arch = "wasm32"),
-	leptoskit_rpc::api(crate = "leptoskit_rpc", tag = "installation")
+	monochange_rpc_macros::api(crate = "leptoskit_rpc", tag = "installation")
 )]
 #[server(endpoint = "repository_connection")]
 pub async fn repository_connection() -> Result<RepositoryConnectionStatus, server_fn::ServerFnError>
@@ -78,7 +78,7 @@ pub async fn repository_connection() -> Result<RepositoryConnectionStatus, serve
 /// Returns an error for an invalid session or an unverifiable organisation.
 #[cfg_attr(
 	not(target_arch = "wasm32"),
-	leptoskit_rpc::api(crate = "leptoskit_rpc", tag = "installation")
+	monochange_rpc_macros::api(crate = "leptoskit_rpc", tag = "installation")
 )]
 #[server(endpoint = "permission_updates")]
 pub async fn permission_updates() -> Result<Vec<PermissionUpdate>, server_fn::ServerFnError> {
@@ -177,7 +177,7 @@ pub async fn permission_updates() -> Result<Vec<PermissionUpdate>, server_fn::Se
 /// Returns an error for an invalid session or an unverifiable organisation.
 #[cfg_attr(
 	not(target_arch = "wasm32"),
-	leptoskit_rpc::api(crate = "leptoskit_rpc", tag = "installation")
+	monochange_rpc_macros::api(crate = "leptoskit_rpc", tag = "installation")
 )]
 #[server(endpoint = "release_cut_suggestions")]
 pub async fn release_cut_suggestions() -> Result<Vec<ReleaseCutSuggestion>, server_fn::ServerFnError>
@@ -231,7 +231,7 @@ pub async fn release_cut_suggestions() -> Result<Vec<ReleaseCutSuggestion>, serv
 /// accessible to the signed-in user, or the GitHub App cannot open the PR.
 #[cfg_attr(
 	not(target_arch = "wasm32"),
-	leptoskit_rpc::api(crate = "leptoskit_rpc", tag = "installation")
+	monochange_rpc_macros::api(crate = "leptoskit_rpc", tag = "installation")
 )]
 #[server(endpoint = "open_release_cut_setup_pr")]
 pub async fn open_release_cut_setup_pr(

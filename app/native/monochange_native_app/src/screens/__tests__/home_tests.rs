@@ -10,10 +10,10 @@ fn home_constructs_a_projects_screen_with_sign_in_and_management_actions() {
 			text(child, output);
 		}
 	}
-	let owner = reactive_graph::owner::Owner::new();
+	let owner = leptoskit::reactive::Owner::new();
 	let model = owner.with(HomeModel::restore);
 	model.state.set(State::SignedOut);
-	let home = owner.with(|| view! { <Home model=model /> });
+	let home = owner.with(|| Home(model));
 	let mut labels = Vec::new();
 	text(&home, &mut labels);
 	assert!(labels.iter().any(|label| label == "monochange projects"));
@@ -25,7 +25,7 @@ fn home_constructs_a_projects_screen_with_sign_in_and_management_actions() {
 	);
 	assert!(!labels.iter().any(|label| label == "Sign out"));
 	model.state.set(State::Failed("offline".into()));
-	let updated = owner.with(|| view! { <Home model=model /> });
+	let updated = owner.with(|| Home(model));
 	labels.clear();
 	text(&updated, &mut labels);
 	assert!(labels.iter().any(|label| label.contains("offline")));
@@ -49,7 +49,7 @@ fn signed_in_model() -> HomeModel {
 
 #[tokio::test]
 async fn offline_project_error_keeps_the_device_credential() {
-	let owner = reactive_graph::owner::Owner::new();
+	let owner = leptoskit::reactive::Owner::new();
 	let model = owner.with(signed_in_model);
 	handle_error(
 		model.credential,
@@ -63,7 +63,7 @@ async fn offline_project_error_keeps_the_device_credential() {
 
 #[tokio::test]
 async fn failed_secure_storage_cleanup_is_visible_after_an_unauthorized_response() {
-	let owner = reactive_graph::owner::Owner::new();
+	let owner = leptoskit::reactive::Owner::new();
 	let model = owner.with(signed_in_model);
 	handle_error(
 		model.credential,

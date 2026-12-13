@@ -16,19 +16,17 @@ default = []
 web = [
 	"dep:leptoskit",
 	"leptoskit/web",
-	"dep:leptos",
 	"dep:wasm-bindgen",
 	"dep:wasm-bindgen-futures",
 	"dep:js-sys",
 	"dep:web-sys",
 ]
-csr = ["web", "leptos/csr"]
+csr = ["web"]
 # `leptoskit build --platform extension` turns this on.
 extension = ["csr", "leptoskit/extension"]
 
 [dependencies]
 js-sys = { version = "0.3", optional = true }
-leptos = { workspace = true, optional = true }
 leptoskit = { workspace = true, optional = true }
 monochange_extension_shared = { workspace = true }
 monochange_shared = { workspace = true }

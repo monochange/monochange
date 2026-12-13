@@ -22,11 +22,9 @@ pub const SERVER: &str = match option_env!("MONOCHANGE_SERVER") {
 #[cfg(all(target_arch = "wasm32", feature = "native", not(feature = "web")))]
 #[unsafe(no_mangle)]
 pub extern "C" fn leptoskit_main() {
-	let owner = reactive_graph::owner::Owner::new();
+	let owner = leptoskit::reactive::Owner::new();
 	let model = owner.with(screens::home::HomeModel::restore);
-	leptoskit::guest::mount(move || {
-		owner.with(|| leptoskit::view! { <screens::home::Home model=model /> })
-	});
+	leptoskit::guest::mount(move || owner.with(|| screens::home::Home(model)));
 }
 
 #[cfg(all(target_arch = "wasm32", feature = "native", not(feature = "web")))]

@@ -350,7 +350,7 @@ fn console_view(
 /// The project's feedback for its maintainer, or `None` when it isn't theirs.
 #[cfg_attr(
 	not(target_arch = "wasm32"),
-	leptoskit_rpc::api(crate = "leptoskit_rpc", tag = "feedback")
+	monochange_rpc_macros::api(crate = "leptoskit_rpc", tag = "feedback")
 )]
 #[server(endpoint = "feedback_console")]
 pub async fn feedback_console(
@@ -375,7 +375,7 @@ pub async fn feedback_console(
 /// ignored; empty fields count as missing.
 #[cfg_attr(
 	not(target_arch = "wasm32"),
-	leptoskit_rpc::api(crate = "leptoskit_rpc", tag = "feedback")
+	monochange_rpc_macros::api(crate = "leptoskit_rpc", tag = "feedback")
 )]
 #[server(endpoint = "feedback_action")]
 #[allow(clippy::too_many_arguments)]
@@ -462,7 +462,7 @@ pub async fn feedback_action(
 /// Posts a maintainer reply to an item's discussion.
 #[cfg_attr(
 	not(target_arch = "wasm32"),
-	leptoskit_rpc::api(crate = "leptoskit_rpc", tag = "feedback")
+	monochange_rpc_macros::api(crate = "leptoskit_rpc", tag = "feedback")
 )]
 #[server(endpoint = "maintainer_reply")]
 pub async fn maintainer_reply(
@@ -490,7 +490,7 @@ pub async fn maintainer_reply(
 /// Opts the project into, or out of, the shared compute experiment.
 #[cfg_attr(
 	not(target_arch = "wasm32"),
-	leptoskit_rpc::api(crate = "leptoskit_rpc", tag = "feedback")
+	monochange_rpc_macros::api(crate = "leptoskit_rpc", tag = "feedback")
 )]
 #[server(endpoint = "set_shared_compute")]
 pub async fn set_shared_compute(
@@ -523,7 +523,7 @@ fn lines(text: &str) -> Vec<String> {
 /// screening is kept, with its reasons, and never lists.
 #[cfg_attr(
 	not(target_arch = "wasm32"),
-	leptoskit_rpc::api(crate = "leptoskit_rpc", tag = "feedback")
+	monochange_rpc_macros::api(crate = "leptoskit_rpc", tag = "feedback")
 )]
 #[server(endpoint = "share_task")]
 pub async fn share_task(
@@ -564,7 +564,7 @@ pub async fn share_task(
 /// Takes a shared task down.
 #[cfg_attr(
 	not(target_arch = "wasm32"),
-	leptoskit_rpc::api(crate = "leptoskit_rpc", tag = "feedback")
+	monochange_rpc_macros::api(crate = "leptoskit_rpc", tag = "feedback")
 )]
 #[server(endpoint = "withdraw_task")]
 pub async fn withdraw_task(
