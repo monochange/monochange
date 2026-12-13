@@ -128,3 +128,27 @@ fn expands_a_server_function_with_the_metadata_impl() {
 	assert!(expanded.contains("impl :: leptoskit_rpc :: server_fn :: ServerFn for GetRepo"));
 	assert!(expanded.contains("const PATH : & 'static str = \"/api/get_repo\""));
 }
+
+#[test]
+fn reads_an_output_override_and_forwards_the_rest() {
+	let function: ItemFn = syn::parse_quote! {
+		#[server(endpoint = "feedback_sdk_session", input = Json, output = Json)]
+		async fn feedback_sdk_session() -> Answer {
+			unreachable!()
+		}
+	};
+
+	let expanded = expand(
+		&quote!(
+			crate = "leptoskit_rpc",
+			tag = "feedback-sdk",
+			output = Value
+		),
+		&function,
+	)
+	.unwrap_or_else(|error| panic!("the function expands: {error}"))
+	.to_string();
+
+	assert!(expanded.contains("type Output = Value"));
+	assert!(!expanded.contains("output = Value"));
+}

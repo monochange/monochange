@@ -11,8 +11,10 @@
 use heck::ToUpperCamelCase;
 use proc_macro::TokenStream;
 use proc_macro2::TokenStream as TokenStream2;
+use quote::ToTokens;
 use quote::quote;
 use syn::ItemFn;
+use syn::Meta;
 use syn::MetaNameValue;
 use syn::ReturnType;
 use syn::Token;
@@ -45,6 +47,7 @@ fn expand(args: &TokenStream2, function: &ItemFn) -> syn::Result<TokenStream2> {
 			)
 		})?;
 	let (prefix, endpoint, protocol) = server_path(server, function)?;
+	let (api_args, output_override) = split_api_args(args)?;
 	let struct_ident = syn::Ident::new(
 		&function
 			.sig
@@ -54,7 +57,7 @@ fn expand(args: &TokenStream2, function: &ItemFn) -> syn::Result<TokenStream2> {
 			.to_upper_camel_case(),
 		function.sig.ident.span(),
 	);
-	let output = ok_type(&function.sig.output);
+	let output = output_override.unwrap_or_else(|| ok_type(&function.sig.output));
 	let path = if prefix.is_empty() || prefix == "/" {
 		format!("/{}", endpoint.trim_start_matches('/'))
 	} else {
@@ -67,7 +70,7 @@ fn expand(args: &TokenStream2, function: &ItemFn) -> syn::Result<TokenStream2> {
 	let path = syn::LitStr::new(&path, function.sig.ident.span());
 
 	Ok(quote! {
-		#[::leptoskit_rpc::api(#args)]
+		#[::leptoskit_rpc::api(#api_args)]
 		#function
 
 		#[cfg(not(target_arch = "wasm32"))]
@@ -78,6 +81,26 @@ fn expand(args: &TokenStream2, function: &ItemFn) -> syn::Result<TokenStream2> {
 			type Protocol = #protocol;
 		}
 	})
+}
+
+/// Splits the adapter's `output` override from the arguments forwarded to
+/// `#[api]`.
+fn split_api_args(args: &TokenStream2) -> syn::Result<(TokenStream2, Option<Type>)> {
+	let metas = Punctuated::<Meta, Token![,]>::parse_terminated.parse2(args.clone())?;
+	let mut forwarded = Punctuated::<Meta, Token![,]>::new();
+	let mut output = None;
+
+	for meta in metas {
+		if let Meta::NameValue(value) = &meta
+			&& value.path.is_ident("output")
+		{
+			output = Some(syn::parse2(value.value.to_token_stream())?);
+		} else {
+			forwarded.push(meta);
+		}
+	}
+
+	Ok((quote!(#forwarded), output))
 }
 
 /// Reads the endpoint path and codecs from the `#[server]` attribute,
