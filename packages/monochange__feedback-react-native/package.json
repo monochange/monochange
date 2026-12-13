@@ -5,6 +5,7 @@
 	"description": "Native monochange feedback screens for React Native apps",
 	"license": "Unlicense",
 	"repository": "https://github.com/monochange/monochange",
+	"sideEffects": false,
 	"files": ["dist", "README.md"],
 	"exports": {
 		".": {

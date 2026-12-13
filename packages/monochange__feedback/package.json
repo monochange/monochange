@@ -5,7 +5,8 @@
 	"description": "Installable monochange feedback client and accessible website widget",
 	"license": "Unlicense",
 	"repository": "https://github.com/monochange/monochange",
-	"files": ["dist", "README.md"],
+	"sideEffects": false,
+	"files": ["dist/*.js", "dist/*.d.ts", "dist/embed", "README.md"],
 	"exports": {
 		".": { "types": "./dist/index.d.ts", "import": "./dist/index.js" },
 		"./client": { "types": "./dist/client.d.ts", "import": "./dist/client.js" },
