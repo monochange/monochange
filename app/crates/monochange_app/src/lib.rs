@@ -11,7 +11,7 @@ pub mod app;
 pub mod book;
 pub use monochange_projects::color_mode;
 pub mod components;
-pub mod error;
+pub use monochange_projects::error;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod frontend;
 

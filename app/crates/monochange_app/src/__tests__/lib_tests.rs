@@ -3,7 +3,6 @@
 use rstest::rstest;
 
 use crate::color_mode::*;
-use crate::error::*;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn routes() -> Vec<leptos_axum::AxumRouteListing> {
@@ -80,48 +79,6 @@ async fn render_request<V: leptos::prelude::IntoView + 'static>(
 	.unwrap()
 	.unwrap();
 	String::from_utf8(body.to_vec()).unwrap()
-}
-
-// ── AppError tests ──
-#[rstest]
-#[case(AppError::NotFound("test".into()), 404)]
-#[case(AppError::Unauthorized, 401)]
-#[case(AppError::Internal("err".into()), 500)]
-#[case(AppError::GitHub("api".into()), 502)]
-#[case(AppError::Database("db".into()), 500)]
-fn test_app_error_status_codes(#[case] error: AppError, #[case] expected: u16) {
-	assert_eq!(u16::from(error), expected);
-}
-
-#[rstest]
-fn test_app_error_display() {
-	assert_eq!(
-		AppError::NotFound("page".into()).to_string(),
-		"Not found: page"
-	);
-	assert_eq!(
-		AppError::Unauthorized.to_string(),
-		"Authentication required"
-	);
-	assert_eq!(
-		AppError::Internal("boom".into()).to_string(),
-		"Internal server error: boom"
-	);
-	assert_eq!(
-		AppError::GitHub("rate limit".into()).to_string(),
-		"GitHub API error: rate limit"
-	);
-	assert_eq!(
-		AppError::Database("timeout".into()).to_string(),
-		"Database error: timeout"
-	);
-}
-
-#[rstest]
-fn test_app_error_debug() {
-	let err = AppError::NotFound("x".into());
-	let debug = format!("{err:?}");
-	assert!(debug.contains("NotFound"));
 }
 
 // ── ColorMode tests ──

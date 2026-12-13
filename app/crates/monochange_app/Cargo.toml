@@ -53,8 +53,6 @@ governor = { workspace = true }
 serde_json = { workspace = true }
 ammonia = { workspace = true }
 pulldown-cmark = { workspace = true }
-include_dir = "0.7"
-syntect = { version = "5.3", default-features = false, features = ["default-fancy"] }
 semver = { workspace = true }
 tracing-subscriber = { workspace = true }
 jsonwebtoken = { workspace = true }
@@ -65,8 +63,6 @@ sqlx = { workspace = true }
 urlencoding = "2"
 uuid = { workspace = true }
 monochange_core = { workspace = true }
-monochange_github = { workspace = true }
-monochange_hosting = { workspace = true }
 monochange_app_db = { workspace = true }
 monochange_app_automation = { workspace = true }
 monochange_app_api = { workspace = true }
@@ -123,7 +119,9 @@ hydrate = ["monochange_projects/hydrate", "leptos/hydrate", "leptos/lazy"]
 
 [build-dependencies]
 ammonia = { workspace = true }
+hex = "0.4"
 pulldown-cmark = { workspace = true }
+sha2 = "0.10"
 syntect = { version = "5.3", default-features = false, features = ["default-fancy"] }
 url = { workspace = true }
 

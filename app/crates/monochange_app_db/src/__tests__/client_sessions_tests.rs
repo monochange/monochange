@@ -370,10 +370,10 @@ async fn expired_rows_are_pruned() {
 
 #[tokio::test]
 async fn migration_rolls_back_and_reapplies() {
-	use welds::migrations::MigrationWriter;
+	use crate::SqlMigration;
 
 	let pool = pool().await;
-	for statement in crate::CreateClientSessions.down_sql(welds::Syntax::Sqlite) {
+	for statement in crate::CreateClientSessions.down_sql() {
 		sqlx::query(&statement).execute(&pool).await.unwrap();
 	}
 	let columns: Vec<String> = sqlx::query_scalar("SELECT name FROM pragma_table_info('users')")
@@ -382,7 +382,7 @@ async fn migration_rolls_back_and_reapplies() {
 		.unwrap();
 	assert!(!columns.contains(&"session_epoch".to_string()));
 
-	for statement in crate::CreateClientSessions.up_sql(welds::Syntax::Sqlite) {
+	for statement in crate::CreateClientSessions.up_sql() {
 		sqlx::query(&statement).execute(&pool).await.unwrap();
 	}
 	user(&pool, 1, 101).await;

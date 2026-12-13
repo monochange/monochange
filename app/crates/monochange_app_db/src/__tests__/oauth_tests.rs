@@ -112,12 +112,12 @@ async fn storage_failure_cannot_claim_a_state() {
 
 #[tokio::test]
 async fn migration_can_be_rolled_back_and_reapplied() {
-	use welds::migrations::MigrationWriter;
+	use crate::SqlMigration;
 
 	let pool = pool().await;
 	let writer = crate::CreateOAuthStateUses;
 
-	for statement in writer.down_sql(welds::Syntax::Sqlite) {
+	for statement in writer.down_sql() {
 		sqlx::query(&statement).execute(&pool).await.unwrap();
 	}
 
@@ -127,7 +127,7 @@ async fn migration_can_be_rolled_back_and_reapplied() {
 			.is_err()
 	);
 
-	for statement in writer.up_sql(welds::Syntax::Sqlite) {
+	for statement in writer.up_sql() {
 		sqlx::query(&statement).execute(&pool).await.unwrap();
 	}
 

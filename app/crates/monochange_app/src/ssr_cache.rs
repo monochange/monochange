@@ -104,9 +104,22 @@ impl SsrCache {
 			return response;
 		}
 
+		if response
+			.headers()
+			.get(header::CONTENT_LENGTH)
+			.and_then(|value| value.to_str().ok())
+			.and_then(|value| value.parse::<usize>().ok())
+			.is_some_and(|len| len > MAX_CACHED_BODY_BYTES)
+		{
+			return response;
+		}
+
 		let (parts, body) = response.into_parts();
 		let Ok(raw) = to_bytes(body, MAX_CACHED_BODY_BYTES).await else {
-			return Response::from_parts(parts, Body::empty());
+			return Response::builder()
+				.status(StatusCode::INTERNAL_SERVER_ERROR)
+				.body(Body::empty())
+				.unwrap_or_else(|_| Response::new(Body::empty()));
 		};
 
 		let content_type = parts

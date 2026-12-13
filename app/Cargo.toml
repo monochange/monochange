@@ -43,8 +43,6 @@ governor = { version = "0.10", default-features = false, features = ["std", "das
 
 # Database
 sqlx = { version = "0.8", features = ["runtime-tokio", "sqlite", "chrono", "uuid"] }
-welds = { version = "0.4", features = ["sqlite", "migrations"] }
-welds-connections = "0.4"
 
 # Secrets
 monosecret = { version = "0.5.4", default-features = false, features = ["runtime"] }
@@ -60,9 +58,6 @@ semver = "1"
 # HTTP client
 reqwest = { version = "0.13", default-features = false, features = ["form", "json", "gzip", "rustls"] }
 
-# Templating
-minijinja = "2"
-
 # Error handling
 thiserror = "2"
 
@@ -74,7 +69,6 @@ url = "2"
 uuid = { version = "1", features = ["v4", "serde"] }
 
 # Auth
-argon2 = "0.5"
 async-trait = "0.1"
 jsonwebtoken = { version = "10", features = ["rust_crypto"] }
 
@@ -102,8 +96,6 @@ monochange_shared = { path = "crates/monochange_shared" }
 
 # monochange crates (path deps from parent workspace)
 monochange_core = { path = "../crates/monochange_core", version = "0.26.0", features = ["schema"] }
-monochange_github = { path = "../crates/monochange_github", version = "0.26.0" }
-monochange_hosting = { path = "../crates/monochange_hosting", version = "0.26.0" }
 
 # cargo-leptos loads [[workspace.metadata.leptos]] arrays only. This object
 # form is intentionally ignored; live config is [package.metadata.leptos] in

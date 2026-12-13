@@ -131,10 +131,7 @@ pub fn NavBar() -> impl IntoView {
 	let mobile_menu = AccountMenu::new();
 	let location = use_location();
 	let sign_out = ServerAction::<Logout>::new();
-	let session = Resource::new_blocking(
-		move || (location.pathname.get(), sign_out.version().get()),
-		|_| get_session(),
-	);
+	let session = Resource::new_blocking(move || sign_out.version().get(), |_| get_session());
 	provide_context(SharedSession(session));
 
 	// A route change collapses the panel and both menus exactly like Escape,

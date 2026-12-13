@@ -41,6 +41,7 @@ pub(crate) type PrecompiledChapter = (
 \t&'static [PrecompiledHeading],
 );
 pub(crate) type PrecompiledSection = (usize, Option<&'static str>, Option<&'static str>, &'static str);
+pub(crate) type PrecompiledBookAsset = (&'static str, &'static str, &'static str, &'static [u8]);
 ";
 
 fn main() {
@@ -48,11 +49,12 @@ fn main() {
 		PathBuf::from(std::env::var_os("OUT_DIR").unwrap_or_else(|| panic!("OUT_DIR must be set")));
 	let out_file = out_dir.join("compiled_book.rs");
 
-	if std::env::var_os("CARGO_FEATURE_SSR").is_none() {
+	if std::env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("wasm32") {
 		let stub = format!(
 			"{PRECOMPILED_TYPES}\
 pub(crate) const PRECOMPILED_CHAPTERS: &[PrecompiledChapter] = &[];\n\
-pub(crate) const PRECOMPILED_SECTIONS: &[PrecompiledSection] = &[];\n"
+pub(crate) const PRECOMPILED_SECTIONS: &[PrecompiledSection] = &[];\n\
+pub(crate) const PRECOMPILED_BOOK_ASSETS: &[PrecompiledBookAsset] = &[];\n"
 		);
 		if let Err(error) = fs::write(&out_file, stub) {
 			panic!("failed to write empty compiled_book.rs stub: {error}");
@@ -193,8 +195,50 @@ pub(crate) const PRECOMPILED_SECTIONS: &[PrecompiledSection] = &[];\n"
 	sections_code.push_str("];\n");
 	generated.push_str(&sections_code);
 
+	let mut assets = Vec::new();
+	collect_book_assets(&docs_root, &docs_root, &mut assets);
+	assets.sort_by(|left, right| left.0.cmp(&right.0));
+	generated.push_str("pub(crate) const PRECOMPILED_BOOK_ASSETS: &[PrecompiledBookAsset] = &[\n");
+	for (rel_path, mime, abs_path) in assets {
+		let bytes = fs::read(&abs_path)
+			.unwrap_or_else(|error| panic!("failed to read {}: {error}", abs_path.display()));
+		let digest = <sha2::Sha256 as sha2::Digest>::digest(&bytes);
+		let etag = format!("\"{}\"", hex::encode(&digest[..16]));
+		let abs_str = abs_path.to_string_lossy();
+		let _ = writeln!(
+			generated,
+			"\t({rel_path:?}, {mime:?}, {etag:?}, include_bytes!({abs_str:?})),"
+		);
+	}
+	generated.push_str("];\n");
+
 	if let Err(error) = fs::write(&out_file, generated) {
 		panic!("failed to write compiled_book.rs: {error}");
+	}
+}
+
+fn collect_book_assets(root: &Path, dir: &Path, out: &mut Vec<(String, &'static str, PathBuf)>) {
+	let Ok(entries) = fs::read_dir(dir) else {
+		return;
+	};
+	for entry in entries.flatten() {
+		let path = entry.path();
+		if path.is_dir() {
+			collect_book_assets(root, &path, out);
+			continue;
+		}
+		let mime = match path.extension().and_then(|ext| ext.to_str()) {
+			Some("svg") => "image/svg+xml",
+			Some("png") => "image/png",
+			Some("json") => "application/json",
+			_ => continue,
+		};
+		let Ok(rel) = path.strip_prefix(root) else {
+			continue;
+		};
+		let rel_str = rel.to_string_lossy().replace('\\', "/");
+		let canonical = fs::canonicalize(&path).unwrap_or(path);
+		out.push((rel_str, mime, canonical));
 	}
 }
 

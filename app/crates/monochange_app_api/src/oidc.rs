@@ -136,7 +136,7 @@ impl OidcClaims {
 
 /// A cached JWKS with its fetch time, refreshed well before keys rotate.
 struct CachedJwks {
-	keys_by_kid: HashMap<String, Jwk>,
+	keys_by_kid: HashMap<String, Result<DecodingKey, String>>,
 	fetched_at: Instant,
 }
 
@@ -148,7 +148,7 @@ struct JwksCache {
 
 impl JwksCache {
 	/// A fresh document answers even unknown key IDs without a refresh.
-	fn fresh_key(&self, kid: &str) -> Option<Result<Jwk, OidcError>> {
+	fn fresh_key(&self, kid: &str) -> Option<Result<DecodingKey, OidcError>> {
 		self.document
 			.as_ref()
 			.filter(|document| document.fetched_at.elapsed() < JWKS_CACHE_TTL)
@@ -156,8 +156,8 @@ impl JwksCache {
 				document
 					.keys_by_kid
 					.get(kid)
-					.cloned()
 					.ok_or(OidcError::NoMatchingKey)
+					.and_then(|entry| entry.clone().map_err(OidcError::InvalidToken))
 			})
 	}
 }
@@ -247,9 +247,7 @@ impl OidcVerifier {
 				"token header has no key id".to_string(),
 			));
 		};
-		let jwk = self.jwk_for_kid(&kid).await?;
-		let key = DecodingKey::from_jwk(&jwk)
-			.map_err(|error| OidcError::InvalidToken(error.to_string()))?;
+		let key = self.jwk_for_kid(&kid).await?;
 		let validation = self.build_validation(audience);
 		let data = decode::<OidcClaims>(token, &key, &validation).map_err(|error| {
 			OidcError::Validation(format!(
@@ -261,7 +259,7 @@ impl OidcVerifier {
 		Ok(data.claims)
 	}
 
-	async fn jwk_for_kid(&self, kid: &str) -> Result<Jwk, OidcError> {
+	async fn jwk_for_kid(&self, kid: &str) -> Result<DecodingKey, OidcError> {
 		let cached = self.cache.lock().await.fresh_key(kid);
 
 		if let Some(key) = cached {
@@ -303,10 +301,13 @@ impl OidcVerifier {
 		});
 		cache.retry_after = None;
 
-		key.ok_or(OidcError::NoMatchingKey)
+		key.ok_or(OidcError::NoMatchingKey)?
+			.map_err(OidcError::InvalidToken)
 	}
 
-	async fn fetch_signing_keys(&self) -> Result<HashMap<String, Jwk>, OidcError> {
+	async fn fetch_signing_keys(
+		&self,
+	) -> Result<HashMap<String, Result<DecodingKey, String>>, OidcError> {
 		let mut response = self
 			.http
 			.get(&self.jwks_url)
@@ -329,7 +330,11 @@ impl OidcVerifier {
 		Ok(document
 			.keys
 			.into_iter()
-			.filter_map(|jwk| jwk.common.key_id.clone().map(|kid| (kid, jwk)))
+			.filter_map(|jwk| {
+				let kid = jwk.common.key_id.clone()?;
+				let key = DecodingKey::from_jwk(&jwk).map_err(|error| error.to_string());
+				Some((kid, key))
+			})
 			.collect())
 	}
 }
