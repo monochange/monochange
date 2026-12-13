@@ -335,7 +335,7 @@ fn console_view(
 		project_name: maintained.project.name.clone(),
 		project_slug: maintained.project.slug.clone(),
 		visibility,
-		acceptance_threshold: service.state().rules.acceptance_threshold,
+		acceptance_threshold: service.acceptance_threshold(),
 		shared_compute: service.shared_compute(),
 		repositories: maintained
 			.scope

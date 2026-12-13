@@ -727,6 +727,11 @@ impl<T: TriageEngine> FeedbackService<T> {
 		self.shared_compute
 	}
 
+	/// Minimum score required to accept a feedback item without cloning full state.
+	pub fn acceptance_threshold(&self) -> u32 {
+		self.rules.acceptance_threshold
+	}
+
 	/// Opts the project into, or out of, the shared compute experiment.
 	/// Opting out stops every task listing; nothing is withdrawn, so opting
 	/// back in lists the unexpired ones again.

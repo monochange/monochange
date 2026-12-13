@@ -149,11 +149,11 @@ async fn database_failures_surface() {
 
 #[test]
 fn migration_creates_and_drops_feedback_tables() {
-	use welds::migrations::MigrationWriter;
+	use crate::SqlMigration;
 	let writer = crate::CreateProjectFeedback;
-	let up = writer.up_sql(welds::Syntax::Sqlite).join("\n");
+	let up = writer.up_sql().join("\n");
 	assert!(up.contains("CREATE TABLE IF NOT EXISTS project_feedback"));
 	assert!(up.contains("CREATE TABLE IF NOT EXISTS feedback_notifications"));
-	let down = writer.down_sql(welds::Syntax::Sqlite).join("\n");
+	let down = writer.down_sql().join("\n");
 	assert!(down.contains("DROP TABLE IF EXISTS project_feedback;"));
 }

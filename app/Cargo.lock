@@ -2800,25 +2800,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "include_dir"
-version = "0.7.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "923d117408f1e49d914f1a379a309cffe4f18c05cf4e3d12e613a15fc81bd0dd"
-dependencies = [
- "include_dir_macros",
-]
-
-[[package]]
-name = "include_dir_macros"
-version = "0.7.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7cab85a7ed0bd5f0e76d93846e0147172bed2e2d3f859bcc33a8d9699cad1a75"
-dependencies = [
- "proc-macro2",
- "quote",
-]
-
-[[package]]
 name = "indexmap"
 version = "2.14.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3721,17 +3702,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "47e1ffaa40ddd1f3ed91f717a33c8c0ee23fff369e3aa8772b9605cc1d22f4c3"
 
 [[package]]
-name = "maybe-async"
-version = "0.2.11"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "746873a384ad60adc5db74471dfaba74bd278afbdcfd81db93fafcdfc8b5ca0c"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 2.0.119",
-]
-
-[[package]]
 name = "md-5"
 version = "0.10.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3849,7 +3819,6 @@ dependencies = [
  "http-body",
  "httpdate",
  "httpmock",
- "include_dir",
  "insta",
  "jsonwebtoken",
  "leptos",
@@ -3865,8 +3834,6 @@ dependencies = [
  "monochange_app_feedback",
  "monochange_backend",
  "monochange_core",
- "monochange_github",
- "monochange_hosting",
  "monochange_projects",
  "monochange_projects_web",
  "monochange_rpc_macros",
@@ -3917,7 +3884,6 @@ dependencies = [
  "monochange_app_db",
  "monochange_app_feedback",
  "monochange_core",
- "monochange_github",
  "monochange_shared",
  "monosecret",
  "monosecret_derive",
@@ -3974,10 +3940,7 @@ dependencies = [
  "thiserror",
  "tokio",
  "tracing",
- "typed-builder",
  "uuid",
- "welds",
- "welds-connections",
 ]
 
 [[package]]
@@ -4016,39 +3979,6 @@ dependencies = [
  "tempfile",
  "thiserror",
  "tokio",
- "tracing",
-]
-
-[[package]]
-name = "monochange_github"
-version = "0.26.0"
-dependencies = [
- "async-trait",
- "base64 0.22.1",
- "http",
- "monochange_core",
- "monochange_hosting",
- "monochange_publish",
- "regex",
- "reqwest",
- "serde",
- "serde_json",
- "serde_yaml_ng",
- "tokio",
- "tracing",
- "urlencoding",
-]
-
-[[package]]
-name = "monochange_hosting"
-version = "0.26.0"
-dependencies = [
- "monochange_core",
- "reqwest",
- "rustls",
- "semver",
- "serde",
- "serde_json",
  "tracing",
 ]
 
@@ -4122,23 +4052,6 @@ dependencies = [
  "tower",
  "wasm-bindgen",
  "wasm-bindgen-futures",
-]
-
-[[package]]
-name = "monochange_publish"
-version = "0.26.0"
-dependencies = [
- "chrono",
- "monochange_core",
- "regex",
- "reqwest",
- "rustls",
- "serde",
- "serde_json",
- "tempfile",
- "tokio",
- "tracing",
- "urlencoding",
 ]
 
 [[package]]
@@ -5632,9 +5545,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "86c8de8f13bac4bb046743409c751e2343621c0293a805c143ede57c5c95c3f8"
 dependencies = [
  "aws-lc-rs",
- "log",
  "once_cell",
- "ring",
  "rustls-pki-types",
  "rustls-webpki",
  "subtle",
@@ -5956,19 +5867,6 @@ dependencies = [
  "itoa",
  "ryu",
  "serde",
-]
-
-[[package]]
-name = "serde_yaml_ng"
-version = "0.10.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7b4db627b98b36d4203a7b458cf3573730f2bb591b28871d916dfa9efabfd41f"
-dependencies = [
- "indexmap",
- "itoa",
- "ryu",
- "serde",
- "unsafe-libyaml",
 ]
 
 [[package]]
@@ -7311,12 +7209,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "unsafe-libyaml"
-version = "0.2.11"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "673aac59facbab8a9007c7f6108d11f63b603f7cabff99fabf650fea5c32b861"
-
-[[package]]
 name = "untrusted"
 version = "0.7.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7585,44 +7477,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "293198dcebfb821155b5092ab94b5a82ff180eddd7241df3bd6e66a4ffd1a585"
 dependencies = [
  "rustls-pki-types",
-]
-
-[[package]]
-name = "welds"
-version = "0.4.23"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "833bb7b15fd0577cf4dc7db7817e92fbc80714f53f4f6e031c2be0e195c3b7c8"
-dependencies = [
- "anyhow",
- "async-trait",
- "log",
- "maybe-async",
- "thiserror",
- "welds-connections",
- "welds-macros",
-]
-
-[[package]]
-name = "welds-connections"
-version = "0.4.23"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6109ec585034a30a074b69213b11417ae34d086e3fc6ac1033f271c5e96598a2"
-dependencies = [
- "async-trait",
- "log",
- "maybe-async",
- "sqlx",
-]
-
-[[package]]
-name = "welds-macros"
-version = "0.4.23"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2c96661252c028dfd961e1bbe60b7533a8eb5b600681d66f6dbb2ba973575ee2"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 2.0.119",
 ]
 
 [[package]]

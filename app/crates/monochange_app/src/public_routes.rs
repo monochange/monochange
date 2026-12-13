@@ -37,55 +37,39 @@ fn book_redirect() -> Redirect {
 }
 
 fn book_asset(headers: &HeaderMap, asset: &str) -> Response {
-	let mime = match std::path::Path::new(asset)
-		.extension()
-		.and_then(|extension| extension.to_str())
-	{
-		Some("svg") => "image/svg+xml",
-		Some("png") => "image/png",
-		Some("json") => "application/json",
-
-		_ => return StatusCode::NOT_FOUND.into_response(),
+	let Some((mime, etag, contents)) = crate::book::book_asset_entry(asset) else {
+		return StatusCode::NOT_FOUND.into_response();
 	};
 
-	match crate::book::BOOK_FILES.get_file(asset) {
-		Some(file) => {
-			let contents = file.contents();
-			let etag = format!("\"{}\"", crate::static_assets::sha256_etag_prefix(contents));
-			if headers.contains_key(header::IF_NONE_MATCH)
-				&& crate::static_assets::etag_matches(headers, &etag)
-			{
-				let mut response = StatusCode::NOT_MODIFIED.into_response();
-				let resp_headers = response.headers_mut();
-				if let Ok(value) = HeaderValue::from_str(&etag) {
-					resp_headers.insert(header::ETAG, value);
-				}
-				resp_headers.insert(
+	if headers.contains_key(header::IF_NONE_MATCH)
+		&& crate::static_assets::etag_matches(headers, etag)
+	{
+		return (
+			StatusCode::NOT_MODIFIED,
+			[
+				(header::ETAG, HeaderValue::from_static(etag)),
+				(
 					header::CACHE_CONTROL,
 					HeaderValue::from_static("public, max-age=3600"),
-				);
-				return response;
-			}
-
-			let mut response = (
-				[
-					(header::CONTENT_TYPE, HeaderValue::from_static(mime)),
-					(
-						header::CACHE_CONTROL,
-						HeaderValue::from_static("public, max-age=3600"),
-					),
-					(header::CONTENT_LENGTH, HeaderValue::from(contents.len())),
-				],
-				contents,
-			)
-				.into_response();
-			if let Ok(value) = HeaderValue::from_str(&etag) {
-				response.headers_mut().insert(header::ETAG, value);
-			}
-			response
-		}
-		None => StatusCode::NOT_FOUND.into_response(),
+				),
+			],
+		)
+			.into_response();
 	}
+
+	(
+		[
+			(header::CONTENT_TYPE, HeaderValue::from_static(mime)),
+			(header::ETAG, HeaderValue::from_static(etag)),
+			(
+				header::CACHE_CONTROL,
+				HeaderValue::from_static("public, max-age=3600"),
+			),
+			(header::CONTENT_LENGTH, HeaderValue::from(contents.len())),
+		],
+		contents,
+	)
+		.into_response()
 }
 
 /// Serves `/pkg` hydration assets with revalidation caching: the static file

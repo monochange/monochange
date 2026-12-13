@@ -509,7 +509,6 @@ button.button:disabled, .button[aria-disabled="true"] { opacity: .55; cursor: pr
 .portal-viewer img { width: 32px; height: 32px; border-radius: 50%; }
 .portal-viewer span { display: grid; gap: .15rem; line-height: 1.2; }
 .portal-viewer small { color: var(--mc-hero-muted); font-size: .8rem; }
-.portal-hero-sign-in { min-height: 44px; padding-block: .6rem; gap: .6rem; }
 .github-mark { width: 1.15em; height: 1.15em; flex: none; }
 .portal-gate .button, .portal-yours .button { gap: .6rem; }
 .portal-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); max-width: 44rem; margin-top: 2.25rem; border: 1px solid color-mix(in srgb, #9f93ff 30%, transparent); border-radius: var(--mc-radius-panel); background: #ffffff0d; }
@@ -615,8 +614,6 @@ button.button:disabled, .button[aria-disabled="true"] { opacity: .55; cursor: pr
 .portal-own.awaiting { border-color: var(--accent); box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 14%, transparent); }
 .portal-own-head { display: flex; align-items: center; justify-content: space-between; gap: .5rem; margin-bottom: .2rem; }
 .portal-needs-you { padding: .05rem .55rem; border-radius: var(--mc-radius-pill); background: var(--mc-accent-deep); color: #fff; font-size: .8rem; font-weight: 700; }
-.portal-id { color: var(--muted); font-family: var(--font-mono); font-size: .8rem; }
-.portal-status { color: var(--muted); font-size: .92rem; }
 .portal-tracker { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: .3rem; margin-top: .9rem; }
 .portal-tracker li { display: grid; gap: .35rem; color: var(--muted); font-size: .8rem; font-weight: 700; }
 .portal-tracker li::before { content: ""; height: 4px; border-radius: var(--mc-radius-pill); background: var(--rule); }
@@ -971,8 +968,6 @@ body.book-search-open { overflow: hidden; }
 }
 
 
-@source "../../monochange_projects/src/**/*.rs";
-
 /* Footer links keep the 44px target rule without adding visual space. */
 footer nav a, footer .footer-link { display: inline-flex; align-items: center; min-height: 44px; }
 /* Account: devices sit in their own ruled section; the session-wide sign-out is a quiet destructive control. */
@@ -1051,7 +1046,6 @@ footer nav a, footer .footer-link { display: inline-flex; align-items: center; m
 .connection-panel .text-link, .availability-note .text-link { min-height: 44px; display: inline-flex; align-items: center; }
 .status-page .status-code { color: var(--mc-muted); font-family: var(--font-sans); }
 /* Changelog: a version index beside the history, or a chip row above it on narrow screens. */
-.release-intro .inline-link { color: var(--accent); font-weight: 700; text-decoration: underline; }
 .release-index { margin-top: 1.5rem; padding-top: 1.25rem; border-top: 1px solid var(--rule); }
 .release-index h3 { margin-bottom: .5rem; color: var(--muted); font-size: .9rem; font-weight: 700; }
 .release-index ul { display: grid; grid-template-columns: repeat(auto-fill, minmax(5.5rem, 1fr)); gap: .25rem .5rem; }
@@ -1085,11 +1079,10 @@ footer nav a, footer .footer-link { display: inline-flex; align-items: center; m
 .meta-row > * + *::before { content: "·"; position: absolute; left: -.75rem; margin: 0; color: var(--mc-muted); }
 .meta-row > *:first-child::before { content: "·"; position: absolute; left: -.75rem; }
 /* Shared workspace text links in running copy. */
-.text-link-inline, .account-page a:not(.button):not(.text-link) { color: var(--accent); font-weight: 700; text-decoration: underline; text-underline-offset: .18em; }
+.text-link-inline { color: var(--accent); font-weight: 700; text-decoration: underline; text-underline-offset: .18em; }
 .account-devices { margin-top: 0; }
 /* Workspace: the organization heading carries its own action. */
-.workspace-organization-heading .workspace-new-project { margin-left: auto; }
-@media (max-width: 480px) { .workspace-organization-heading { flex-wrap: wrap; } .workspace-organization-heading .workspace-new-project { margin-left: 0; } }
+@media (max-width: 480px) { .workspace-organization-heading { flex-wrap: wrap; } }
 /* Dashboard: the organization heading sits outside its repository toggle. */
 .organization-card .organization-summary { cursor: default; }
 .organization-toggle { display: flex; align-items: center; gap: .5rem; min-height: 44px; border-top: 1px solid var(--rule); color: var(--accent); font-weight: 700; list-style: none; cursor: pointer; }
@@ -1202,7 +1195,6 @@ main { min-height: calc(100svh - 18rem); }
 /* Changelog: readable line length, clearer release boundaries, and a version row that shows it scrolls. */
 .release-section > ul > li { max-width: 68ch; }
 .release-card + .release-card { margin-top: 2rem; border-top: 2px solid color-mix(in srgb, var(--mc-ink) 14%, transparent); }
-.release-intro .inline-link { white-space: nowrap; }
 .release-details pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 @media (max-width: 1023px) {
   .release-index-inline ul { margin-inline: -1.25rem; padding-inline: 1.25rem; scroll-padding-inline: 1.25rem; -webkit-mask-image: linear-gradient(to right, transparent 0, #000 1.25rem, #000 calc(100% - 2.5rem), transparent); mask-image: linear-gradient(to right, transparent 0, #000 1.25rem, #000 calc(100% - 2.5rem), transparent); }
@@ -1214,7 +1206,6 @@ main { min-height: calc(100svh - 18rem); }
 /* Install: long commands wrap on phones. */
 @media (max-width: 760px) { .install-command pre { white-space: pre-wrap; overflow-wrap: anywhere; } }
 /* Pricing: the closing note sits centred. */
-.pricing-closing { margin-inline: auto; max-width: 46rem; text-align: center; }
 
 /* ---- Round 5 refinements ---- */
 .field input:not([type=checkbox]), .field textarea, .field select, .console-action select { border-color: var(--mc-field-border); }
@@ -1280,7 +1271,7 @@ main { min-height: calc(100svh - 18rem); }
 :is(.release-intro, .workspace-lede, .projects-intro, .free-details) p, .portal-lede { text-wrap: pretty; }
 kbd { white-space: nowrap; }
 /* Phone heroes: stacked full-width calls to action on every page. */
-@media (max-width: 480px) { .page-actions, .free-layout .actions { flex-direction: column; align-items: stretch; } }
+@media (max-width: 480px) { .free-layout .actions { flex-direction: column; align-items: stretch; } }
 /* Install: shell snippets wrap below desktop instead of hiding a scroll. */
 @media (max-width: 1023px) { .install-command pre { white-space: pre-wrap; overflow-wrap: anywhere; } }
 /* Phone tracker labels stay at the 0.8rem floor. */
@@ -1317,7 +1308,7 @@ kbd { white-space: nowrap; }
 .repository-link-icon { flex: none; color: var(--muted); }
 /* Console notes and planning hints stay quiet on phones. */
 @media (max-width: 640px) {
-  .console-shared-compute .availability-note, .console-intro .form-note { font-size: .875rem; padding: 1rem; }
+  .console-shared-compute .availability-note { font-size: .875rem; padding: 1rem; }
 }
 .console-subsection + .console-subsection { margin-top: 1.25rem; }
 .console-subsection .form-note { margin-top: .4rem; }
@@ -1416,7 +1407,7 @@ kbd { white-space: nowrap; }
 .project-feedback-summary > span:not(:first-child) { color: var(--muted); font-weight: 500; }
 .install-next .small-note { margin-top: .5rem; }
 .account-sign-out { max-width: 40rem; justify-content: flex-start; }
-:is(.console-group, .console-section) p, .release-details li, .release-details p { text-wrap: pretty; }
+.console-group p, .release-details li, .release-details p { text-wrap: pretty; }
 /* Inline key form on a repository row takes the row's full width when open. */
 .repository-list li:has(> .repo-model-add[open]) { flex-wrap: wrap; }
 .repo-model-add[open] { flex-basis: 100%; }
@@ -1465,7 +1456,6 @@ p, li, h4 { text-wrap: pretty; }
   .breadcrumbs > span[aria-current="page"], .breadcrumbs > span:has(+ span[aria-current="page"]) { display: none; }
   .portal-viewer small.portal-viewer-role { display: block; }
 }
-:root.dark .account-avatar-initial, :root.dark .session-initial { background: var(--mc-accent-soft); color: var(--mc-accent); }
 .portal-vote-count { cursor: default; border-style: dashed; background: none; }
 .portal-vote-count:hover { background: none; }
 .portal-update-title { color: var(--ink); font-weight: 700; text-decoration: none; }

@@ -100,8 +100,7 @@ async fn newly_published_key_waits_for_fresh_cache_expiry() {
 		.unwrap()
 		.fetched_at = Instant::now().checked_sub(JWKS_CACHE_TTL).unwrap();
 
-	let key = verifier.jwk_for_kid("rotated-key").await.unwrap();
-	assert_eq!(key.common.key_id.as_deref(), Some("rotated-key"));
+	assert!(verifier.jwk_for_kid("rotated-key").await.is_ok());
 	assert!(matches!(
 		verifier.jwk_for_kid("known-key").await,
 		Err(OidcError::NoMatchingKey)

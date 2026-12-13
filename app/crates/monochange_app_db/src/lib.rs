@@ -7,6 +7,8 @@
 #[path = "__tests__/lib_tests.rs"]
 mod tests;
 
+use std::collections::HashSet;
+
 use sqlx::sqlite::SqliteConnectOptions;
 use sqlx::sqlite::SqlitePoolOptions;
 use thiserror::Error;
@@ -14,13 +16,11 @@ use thiserror::Error;
 pub mod client_sessions;
 pub mod feedback;
 pub mod model_keys;
-pub mod models;
 pub mod oauth;
 pub mod projects;
 pub mod velocity;
 
 pub type DbPool = sqlx::SqlitePool;
-pub type DbClient = welds_connections::sqlite::SqliteClient;
 
 /// Database error type.
 #[derive(Debug, Error)]
@@ -53,36 +53,130 @@ pub async fn create_pool(database_url: &str) -> Result<DbPool, DbError> {
 		.map_err(|error| DbError::Connection(error.to_string()))
 }
 
-/// Get a Welds client from the pool for ORM operations.
-pub fn get_client(pool: &DbPool) -> Result<DbClient, DbError> {
-	Ok(welds_connections::sqlite::SqliteClient::from(pool.clone()))
+/// Schema migration definition.
+pub(crate) trait SqlMigration {
+	fn up_sql(&self) -> Vec<String>;
+	fn down_sql(&self) -> Vec<String>;
+}
+
+pub(crate) struct MigrationStep {
+	pub(crate) name: &'static str,
+	pub(crate) migration: &'static (dyn SqlMigration + Sync),
+}
+
+pub(crate) const MIGRATIONS: &[MigrationStep] = &[
+	MigrationStep {
+		name: "001_create_users",
+		migration: &CreateUsersTable,
+	},
+	MigrationStep {
+		name: "002_create_release_automation",
+		migration: &CreateReleaseAutomationTables,
+	},
+	MigrationStep {
+		name: "003_add_github_user_token_refresh",
+		migration: &AddGitHubUserTokenRefresh,
+	},
+	MigrationStep {
+		name: "004_add_organizations_and_projects",
+		migration: &AddOrganizationsAndProjects,
+	},
+	MigrationStep {
+		name: "005_create_project_feedback",
+		migration: &CreateProjectFeedback,
+	},
+	MigrationStep {
+		name: "006_create_oauth_state_uses",
+		migration: &CreateOAuthStateUses,
+	},
+	MigrationStep {
+		name: "007_create_client_sessions",
+		migration: &CreateClientSessions,
+	},
+	MigrationStep {
+		name: "008_create_repository_merged_prs",
+		migration: &CreateRepositoryMergedPrs,
+	},
+	MigrationStep {
+		name: "009_create_model_keys",
+		migration: &CreateModelKeys,
+	},
+	MigrationStep {
+		name: "010_add_installation_github_account_id",
+		migration: &AddInstallationGitHubAccountId,
+	},
+	MigrationStep {
+		name: "011_clear_model_links_on_installation_owner_change",
+		migration: &ClearModelLinksOnInstallationOwnerChange,
+	},
+];
+
+pub(crate) async fn run_migration_steps(
+	pool: &DbPool,
+	steps: &[MigrationStep],
+) -> Result<(), DbError> {
+	sqlx::query(
+		"CREATE TABLE IF NOT EXISTS _welds_migrations (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			name TEXT NOT NULL UNIQUE,
+			when_applied INTEGER NOT NULL,
+			rollback_sql TEXT NOT NULL
+		)",
+	)
+	.execute(pool)
+	.await
+	.map_err(|error| DbError::Migration(error.to_string()))?;
+
+	let applied: HashSet<String> = sqlx::query_scalar("SELECT name FROM _welds_migrations")
+		.fetch_all(pool)
+		.await
+		.map_err(|error| DbError::Migration(error.to_string()))?
+		.into_iter()
+		.collect();
+
+	for step in steps {
+		if applied.contains(step.name) {
+			continue;
+		}
+		let mut tx = pool
+			.begin()
+			.await
+			.map_err(|error| DbError::Migration(error.to_string()))?;
+		for statement in step.migration.up_sql() {
+			sqlx::query(&statement)
+				.execute(&mut *tx)
+				.await
+				.map_err(|error| DbError::Migration(format!("{}: {error}", step.name)))?;
+		}
+		let when_applied = chrono::Utc::now().timestamp();
+		let rollback_sql = step.migration.down_sql().join("\n");
+		sqlx::query(
+			"INSERT INTO _welds_migrations (name, when_applied, rollback_sql) VALUES (?, ?, ?)",
+		)
+		.bind(step.name)
+		.bind(when_applied)
+		.bind(rollback_sql)
+		.execute(&mut *tx)
+		.await
+		.map_err(|error| DbError::Migration(error.to_string()))?;
+		tx.commit()
+			.await
+			.map_err(|error| DbError::Migration(error.to_string()))?;
+	}
+
+	Ok(())
 }
 
 /// Run database migrations.
 pub async fn run_migrations(pool: &DbPool) -> Result<(), DbError> {
-	let client = get_client(pool)?;
-
-	let migrations: &[welds::migrations::MigrationFn] = &[
-		create_users_tables,
-		create_release_automation_tables,
-		add_github_user_token_refresh,
-		add_organizations_and_projects,
-		create_project_feedback,
-		create_oauth_state_uses,
-		create_client_sessions,
-		create_repository_merged_prs,
-		create_model_keys,
-		add_installation_github_account_id,
-		clear_model_links_on_installation_owner_change,
-	];
-
-	welds::migrations::up(&client, migrations)
-		.await
-		.map_err(|error| DbError::Migration(error.to_string()))?;
+	run_migration_steps(pool, MIGRATIONS).await?;
 
 	for statement in [
 		"CREATE INDEX IF NOT EXISTS idx_organizations_provider_login ON organizations(provider, github_login COLLATE NOCASE)",
 		"CREATE INDEX IF NOT EXISTS idx_repositories_full_name ON repositories(github_full_name)",
+		"CREATE INDEX IF NOT EXISTS idx_repository_model_links_installation ON repository_model_links(installation_id)",
+		"CREATE INDEX IF NOT EXISTS idx_release_jobs_schedule ON release_jobs(schedule_id)",
+		"CREATE INDEX IF NOT EXISTS idx_release_schedules_repository ON release_schedules(repository_id)",
 	] {
 		sqlx::query(statement)
 			.execute(pool)
@@ -91,128 +185,6 @@ pub async fn run_migrations(pool: &DbPool) -> Result<(), DbError> {
 	}
 
 	Ok(())
-}
-
-// ── Migration functions ──
-// The welds `MigrationFn` type alias requires the `Result` return type.
-#[allow(clippy::unnecessary_wraps)]
-fn create_users_tables(
-	_state: &welds::migrations::TableState,
-) -> Result<welds::migrations::MigrationStep, welds::WeldsError> {
-	Ok(welds::migrations::MigrationStep::new(
-		"001_create_users",
-		CreateUsersTable,
-	))
-}
-
-// The welds `MigrationFn` type alias requires the `Result` return type.
-#[allow(clippy::unnecessary_wraps)]
-fn create_release_automation_tables(
-	_state: &welds::migrations::TableState,
-) -> Result<welds::migrations::MigrationStep, welds::WeldsError> {
-	Ok(welds::migrations::MigrationStep::new(
-		"002_create_release_automation",
-		CreateReleaseAutomationTables,
-	))
-}
-
-// The welds `MigrationFn` type alias requires the `Result` return type.
-#[allow(clippy::unnecessary_wraps)]
-fn add_github_user_token_refresh(
-	_state: &welds::migrations::TableState,
-) -> Result<welds::migrations::MigrationStep, welds::WeldsError> {
-	Ok(welds::migrations::MigrationStep::new(
-		"003_add_github_user_token_refresh",
-		AddGitHubUserTokenRefresh,
-	))
-}
-
-// The welds `MigrationFn` type alias requires the `Result` return type.
-#[allow(clippy::unnecessary_wraps)]
-fn add_organizations_and_projects(
-	_state: &welds::migrations::TableState,
-) -> Result<welds::migrations::MigrationStep, welds::WeldsError> {
-	Ok(welds::migrations::MigrationStep::new(
-		"004_add_organizations_and_projects",
-		AddOrganizationsAndProjects,
-	))
-}
-
-// The welds `MigrationFn` type alias requires the `Result` return type.
-#[allow(clippy::unnecessary_wraps)]
-fn create_project_feedback(
-	_state: &welds::migrations::TableState,
-) -> Result<welds::migrations::MigrationStep, welds::WeldsError> {
-	Ok(welds::migrations::MigrationStep::new(
-		"005_create_project_feedback",
-		CreateProjectFeedback,
-	))
-}
-
-// The welds migration callback requires this Result signature.
-#[allow(clippy::unnecessary_wraps)]
-fn create_oauth_state_uses(
-	_state: &welds::migrations::TableState,
-) -> Result<welds::migrations::MigrationStep, welds::WeldsError> {
-	Ok(welds::migrations::MigrationStep::new(
-		"006_create_oauth_state_uses",
-		CreateOAuthStateUses,
-	))
-}
-
-// The welds migration callback requires this Result signature.
-#[allow(clippy::unnecessary_wraps)]
-fn create_client_sessions(
-	_state: &welds::migrations::TableState,
-) -> Result<welds::migrations::MigrationStep, welds::WeldsError> {
-	Ok(welds::migrations::MigrationStep::new(
-		"007_create_client_sessions",
-		CreateClientSessions,
-	))
-}
-
-// The welds migration callback requires this Result signature.
-#[allow(clippy::unnecessary_wraps)]
-fn create_repository_merged_prs(
-	_state: &welds::migrations::TableState,
-) -> Result<welds::migrations::MigrationStep, welds::WeldsError> {
-	Ok(welds::migrations::MigrationStep::new(
-		"008_create_repository_merged_prs",
-		CreateRepositoryMergedPrs,
-	))
-}
-
-// The welds migration callback requires this Result signature.
-#[allow(clippy::unnecessary_wraps)]
-fn create_model_keys(
-	_state: &welds::migrations::TableState,
-) -> Result<welds::migrations::MigrationStep, welds::WeldsError> {
-	Ok(welds::migrations::MigrationStep::new(
-		"009_create_model_keys",
-		CreateModelKeys,
-	))
-}
-
-// The welds migration callback requires this Result signature.
-#[allow(clippy::unnecessary_wraps)]
-fn add_installation_github_account_id(
-	_state: &welds::migrations::TableState,
-) -> Result<welds::migrations::MigrationStep, welds::WeldsError> {
-	Ok(welds::migrations::MigrationStep::new(
-		"010_add_installation_github_account_id",
-		AddInstallationGitHubAccountId,
-	))
-}
-
-// The welds migration callback requires this Result signature.
-#[allow(clippy::unnecessary_wraps)]
-fn clear_model_links_on_installation_owner_change(
-	_state: &welds::migrations::TableState,
-) -> Result<welds::migrations::MigrationStep, welds::WeldsError> {
-	Ok(welds::migrations::MigrationStep::new(
-		"011_clear_model_links_on_installation_owner_change",
-		ClearModelLinksOnInstallationOwnerChange,
-	))
 }
 
 pub(crate) struct CreateUsersTable;
@@ -235,8 +207,8 @@ fn sql_statements(sql: &str) -> Vec<String> {
 		.collect()
 }
 
-impl welds::migrations::MigrationWriter for CreateUsersTable {
-	fn up_sql(&self, _syntax: welds::Syntax) -> Vec<String> {
+impl SqlMigration for CreateUsersTable {
+	fn up_sql(&self) -> Vec<String> {
 		sql_statements(
 			r"
             CREATE TABLE IF NOT EXISTS users (
@@ -301,7 +273,7 @@ impl welds::migrations::MigrationWriter for CreateUsersTable {
 		)
 	}
 
-	fn down_sql(&self, _syntax: welds::Syntax) -> Vec<String> {
+	fn down_sql(&self) -> Vec<String> {
 		sql_statements(
 			r"
             DROP TABLE IF EXISTS repositories;
@@ -314,8 +286,8 @@ impl welds::migrations::MigrationWriter for CreateUsersTable {
 	}
 }
 
-impl welds::migrations::MigrationWriter for CreateReleaseAutomationTables {
-	fn up_sql(&self, _syntax: welds::Syntax) -> Vec<String> {
+impl SqlMigration for CreateReleaseAutomationTables {
+	fn up_sql(&self) -> Vec<String> {
 		sql_statements(
 			r"
             CREATE TABLE IF NOT EXISTS release_schedules (
@@ -360,7 +332,7 @@ impl welds::migrations::MigrationWriter for CreateReleaseAutomationTables {
 		)
 	}
 
-	fn down_sql(&self, _syntax: welds::Syntax) -> Vec<String> {
+	fn down_sql(&self) -> Vec<String> {
 		sql_statements(
 			r"
             DROP TABLE IF EXISTS release_jobs;
@@ -370,8 +342,8 @@ impl welds::migrations::MigrationWriter for CreateReleaseAutomationTables {
 	}
 }
 
-impl welds::migrations::MigrationWriter for AddGitHubUserTokenRefresh {
-	fn up_sql(&self, _syntax: welds::Syntax) -> Vec<String> {
+impl SqlMigration for AddGitHubUserTokenRefresh {
+	fn up_sql(&self) -> Vec<String> {
 		sql_statements(
 			r"
             ALTER TABLE users ADD COLUMN github_refresh_token TEXT;
@@ -381,7 +353,7 @@ impl welds::migrations::MigrationWriter for AddGitHubUserTokenRefresh {
 		)
 	}
 
-	fn down_sql(&self, _syntax: welds::Syntax) -> Vec<String> {
+	fn down_sql(&self) -> Vec<String> {
 		sql_statements(
 			r"
             ALTER TABLE users DROP COLUMN github_refresh_token_expires_at;
@@ -405,8 +377,8 @@ impl welds::migrations::MigrationWriter for AddGitHubUserTokenRefresh {
 /// than `repositories.id`, because uninstalling and reinstalling the app
 /// deletes and recreates repository rows. A project survives that round trip
 /// and simply shows its repositories as disconnected in between.
-impl welds::migrations::MigrationWriter for AddOrganizationsAndProjects {
-	fn up_sql(&self, _syntax: welds::Syntax) -> Vec<String> {
+impl SqlMigration for AddOrganizationsAndProjects {
+	fn up_sql(&self) -> Vec<String> {
 		sql_statements(
 			r"
             ALTER TABLE users ADD COLUMN provider TEXT NOT NULL DEFAULT 'github';
@@ -448,7 +420,7 @@ impl welds::migrations::MigrationWriter for AddOrganizationsAndProjects {
 	// SQLite cannot drop a column that is a foreign key, so rolling back
 	// leaves `installations.organization_id` in place; nothing reads it once
 	// this migration is reverted.
-	fn down_sql(&self, _syntax: welds::Syntax) -> Vec<String> {
+	fn down_sql(&self) -> Vec<String> {
 		sql_statements(
 			r"
             DROP INDEX IF EXISTS idx_project_repositories_repository;
@@ -469,8 +441,8 @@ impl welds::migrations::MigrationWriter for AddOrganizationsAndProjects {
 /// Each project's feedback is one versioned document, saved with optimistic
 /// concurrency; notifications for its subscribers are rows written in the
 /// same transaction as the document that produced them.
-impl welds::migrations::MigrationWriter for CreateProjectFeedback {
-	fn up_sql(&self, _syntax: welds::Syntax) -> Vec<String> {
+impl SqlMigration for CreateProjectFeedback {
+	fn up_sql(&self) -> Vec<String> {
 		sql_statements(
 			r"
             CREATE TABLE IF NOT EXISTS project_feedback (
@@ -494,7 +466,7 @@ impl welds::migrations::MigrationWriter for CreateProjectFeedback {
 		)
 	}
 
-	fn down_sql(&self, _syntax: welds::Syntax) -> Vec<String> {
+	fn down_sql(&self) -> Vec<String> {
 		sql_statements(
 			r"
             DROP INDEX IF EXISTS idx_feedback_notifications_recipient;
@@ -506,8 +478,8 @@ impl welds::migrations::MigrationWriter for CreateProjectFeedback {
 }
 
 /// Consumed browser state survives process restarts and concurrent callbacks.
-impl welds::migrations::MigrationWriter for CreateOAuthStateUses {
-	fn up_sql(&self, _syntax: welds::Syntax) -> Vec<String> {
+impl SqlMigration for CreateOAuthStateUses {
+	fn up_sql(&self) -> Vec<String> {
 		sql_statements(
 			r"
             CREATE TABLE IF NOT EXISTS oauth_state_uses (
@@ -519,7 +491,7 @@ impl welds::migrations::MigrationWriter for CreateOAuthStateUses {
 		)
 	}
 
-	fn down_sql(&self, _syntax: welds::Syntax) -> Vec<String> {
+	fn down_sql(&self) -> Vec<String> {
 		sql_statements("DROP TABLE IF EXISTS oauth_state_uses;")
 	}
 }
@@ -527,8 +499,8 @@ impl welds::migrations::MigrationWriter for CreateOAuthStateUses {
 /// Opaque client-session grants and tokens for the native guest and extension
 /// handoff. Only hashes are stored. `users.session_epoch` lets one transaction
 /// revoke every browser JWT and client credential a user owns.
-impl welds::migrations::MigrationWriter for CreateClientSessions {
-	fn up_sql(&self, _syntax: welds::Syntax) -> Vec<String> {
+impl SqlMigration for CreateClientSessions {
+	fn up_sql(&self) -> Vec<String> {
 		sql_statements(
 			r"
             ALTER TABLE users ADD COLUMN session_epoch INTEGER NOT NULL DEFAULT 0;
@@ -565,7 +537,7 @@ impl welds::migrations::MigrationWriter for CreateClientSessions {
 		)
 	}
 
-	fn down_sql(&self, _syntax: welds::Syntax) -> Vec<String> {
+	fn down_sql(&self) -> Vec<String> {
 		sql_statements(
 			r"
             DROP INDEX IF EXISTS idx_client_sessions_token;
@@ -583,8 +555,8 @@ impl welds::migrations::MigrationWriter for CreateClientSessions {
 
 /// Recent merged pull request timestamps per repository for high-velocity
 /// release cut recommendations.
-impl welds::migrations::MigrationWriter for CreateRepositoryMergedPrs {
-	fn up_sql(&self, _syntax: welds::Syntax) -> Vec<String> {
+impl SqlMigration for CreateRepositoryMergedPrs {
+	fn up_sql(&self) -> Vec<String> {
 		sql_statements(
 			r"
             CREATE TABLE IF NOT EXISTS repository_merged_prs (
@@ -602,7 +574,7 @@ impl welds::migrations::MigrationWriter for CreateRepositoryMergedPrs {
 		)
 	}
 
-	fn down_sql(&self, _syntax: welds::Syntax) -> Vec<String> {
+	fn down_sql(&self) -> Vec<String> {
 		sql_statements(
 			r"
             DROP INDEX IF EXISTS idx_repo_merged_prs_repo_time;
@@ -614,8 +586,8 @@ impl welds::migrations::MigrationWriter for CreateRepositoryMergedPrs {
 
 /// Encrypted user- and organization-owned AI provider keys and repository links
 /// for hosted CI decision proxying.
-impl welds::migrations::MigrationWriter for CreateModelKeys {
-	fn up_sql(&self, _syntax: welds::Syntax) -> Vec<String> {
+impl SqlMigration for CreateModelKeys {
+	fn up_sql(&self) -> Vec<String> {
 		let mut statements = sql_statements(
 			r"
             CREATE TABLE IF NOT EXISTS model_keys (
@@ -670,7 +642,7 @@ impl welds::migrations::MigrationWriter for CreateModelKeys {
 		statements
 	}
 
-	fn down_sql(&self, _syntax: welds::Syntax) -> Vec<String> {
+	fn down_sql(&self) -> Vec<String> {
 		sql_statements(
 			r"
             DROP TRIGGER IF EXISTS trg_repositories_clear_model_link_on_transfer;
@@ -691,12 +663,12 @@ impl welds::migrations::MigrationWriter for CreateModelKeys {
 /// updates `sqlite_schema` in O(1) without rewriting or rebuilding existing
 /// rows. Existing installations stay `NULL` (failing closed on CI decide) until
 /// a signed GitHub installation webhook populates `github_account_id`.
-impl welds::migrations::MigrationWriter for AddInstallationGitHubAccountId {
-	fn up_sql(&self, _syntax: welds::Syntax) -> Vec<String> {
+impl SqlMigration for AddInstallationGitHubAccountId {
+	fn up_sql(&self) -> Vec<String> {
 		sql_statements("ALTER TABLE installations ADD COLUMN github_account_id INTEGER;")
 	}
 
-	fn down_sql(&self, _syntax: welds::Syntax) -> Vec<String> {
+	fn down_sql(&self) -> Vec<String> {
 		sql_statements("ALTER TABLE installations DROP COLUMN github_account_id;")
 	}
 }
@@ -706,8 +678,8 @@ impl welds::migrations::MigrationWriter for AddInstallationGitHubAccountId {
 /// `user_id` changing from a previously recorded owner). Backfilling an initial
 /// `NULL` `github_account_id` or `NULL` `organization_id` does not fire the
 /// trigger.
-impl welds::migrations::MigrationWriter for ClearModelLinksOnInstallationOwnerChange {
-	fn up_sql(&self, _syntax: welds::Syntax) -> Vec<String> {
+impl SqlMigration for ClearModelLinksOnInstallationOwnerChange {
+	fn up_sql(&self) -> Vec<String> {
 		vec![
 			r"CREATE TRIGGER IF NOT EXISTS trg_installations_clear_model_link_on_owner_change
                 AFTER UPDATE OF github_account_id, organization_id, user_id ON installations
@@ -721,7 +693,7 @@ impl welds::migrations::MigrationWriter for ClearModelLinksOnInstallationOwnerCh
 		]
 	}
 
-	fn down_sql(&self, _syntax: welds::Syntax) -> Vec<String> {
+	fn down_sql(&self) -> Vec<String> {
 		sql_statements("DROP TRIGGER IF EXISTS trg_installations_clear_model_link_on_owner_change;")
 	}
 }

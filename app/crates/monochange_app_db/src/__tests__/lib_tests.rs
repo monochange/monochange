@@ -5,54 +5,14 @@
 #![allow(clippy::disallowed_methods)]
 
 use rstest::rstest;
-use welds::state::DbState;
 
-use crate::models::*;
-
-// ── Model construction tests ──
-#[rstest]
-fn test_user_new_has_defaults() {
-	let user = User::new();
-	assert_eq!(user.id, 0);
-	assert_eq!(user.github_id, 0);
-	assert_eq!(user.github_login, String::new());
-}
-
-#[rstest]
-fn test_installation_new() {
-	let inst = Installation::new();
-	assert_eq!(inst.github_installation_id, 0);
-	assert_eq!(inst.target_type, String::new());
-}
-
-#[rstest]
-fn test_repository_new() {
-	let repo = Repository::new();
-	assert!(!repo.github_private);
-	assert_eq!(repo.plan_tier, String::new());
-}
-
-#[rstest]
-fn test_organization_new() {
-	let org = Organization::new();
-	assert_eq!(org.github_id, 0);
-	assert_eq!(org.github_login, String::new());
-}
-
-#[rstest]
-fn test_org_member_new() {
-	let member = OrganizationMember::new();
-	assert_eq!(member.role, String::new());
-	assert_eq!(member.user_id, 0);
-	assert_eq!(member.org_id, 0);
-}
+use crate::SqlMigration;
 
 // ── Migration tests ──
 #[rstest]
 fn test_migration_writer_up_sql() {
-	use welds::migrations::MigrationWriter;
 	let writer = crate::CreateUsersTable;
-	let sql = writer.up_sql(welds::Syntax::Sqlite);
+	let sql = writer.up_sql();
 	assert!(!sql.is_empty());
 	let combined = sql.join("\n");
 	assert!(combined.contains("CREATE TABLE IF NOT EXISTS users"));
@@ -65,9 +25,8 @@ fn test_migration_writer_up_sql() {
 
 #[rstest]
 fn test_migration_writer_down_sql() {
-	use welds::migrations::MigrationWriter;
 	let writer = crate::CreateUsersTable;
-	let sql = writer.down_sql(welds::Syntax::Sqlite);
+	let sql = writer.down_sql();
 	let combined = sql.join("\n");
 	assert!(combined.contains("DROP TABLE IF EXISTS users"));
 	assert!(combined.contains("DROP TABLE IF EXISTS installations"));
@@ -76,9 +35,8 @@ fn test_migration_writer_down_sql() {
 
 #[rstest]
 fn test_release_automation_migration_writer_up_sql() {
-	use welds::migrations::MigrationWriter;
 	let writer = crate::CreateReleaseAutomationTables;
-	let sql = writer.up_sql(welds::Syntax::Sqlite);
+	let sql = writer.up_sql();
 	let combined = sql.join("\n");
 	assert!(combined.contains("CREATE TABLE IF NOT EXISTS release_schedules"));
 	assert!(combined.contains("CREATE TABLE IF NOT EXISTS release_jobs"));
@@ -87,9 +45,8 @@ fn test_release_automation_migration_writer_up_sql() {
 
 #[rstest]
 fn test_release_automation_migration_writer_down_sql() {
-	use welds::migrations::MigrationWriter;
 	let writer = crate::CreateReleaseAutomationTables;
-	let sql = writer.down_sql(welds::Syntax::Sqlite);
+	let sql = writer.down_sql();
 	let combined = sql.join("\n");
 	assert!(combined.contains("DROP TABLE IF EXISTS release_jobs"));
 	assert!(combined.contains("DROP TABLE IF EXISTS release_schedules"));
@@ -97,30 +54,27 @@ fn test_release_automation_migration_writer_down_sql() {
 
 #[rstest]
 fn test_github_user_token_refresh_migration_writer() {
-	use welds::migrations::MigrationWriter;
 	let writer = crate::AddGitHubUserTokenRefresh;
-	let up = writer.up_sql(welds::Syntax::Sqlite).join("\n");
+	let up = writer.up_sql().join("\n");
 	assert!(up.contains("github_refresh_token TEXT"));
 	assert!(up.contains("github_access_token_expires_at INTEGER"));
 	assert!(up.contains("github_refresh_token_expires_at INTEGER"));
-	let down = writer.down_sql(welds::Syntax::Sqlite).join("\n");
+	let down = writer.down_sql().join("\n");
 	assert!(down.contains("DROP COLUMN github_refresh_token"));
 }
 
 #[rstest]
 fn test_migration_writers_emit_one_statement_per_entry() {
-	use welds::migrations::MigrationWriter;
-
 	let statements = [
-		crate::CreateUsersTable.up_sql(welds::Syntax::Sqlite),
-		crate::CreateUsersTable.down_sql(welds::Syntax::Sqlite),
-		crate::CreateReleaseAutomationTables.up_sql(welds::Syntax::Sqlite),
-		crate::CreateReleaseAutomationTables.down_sql(welds::Syntax::Sqlite),
-		crate::AddGitHubUserTokenRefresh.up_sql(welds::Syntax::Sqlite),
-		crate::AddGitHubUserTokenRefresh.down_sql(welds::Syntax::Sqlite),
-		crate::AddInstallationGitHubAccountId.up_sql(welds::Syntax::Sqlite),
-		crate::AddInstallationGitHubAccountId.down_sql(welds::Syntax::Sqlite),
-		crate::ClearModelLinksOnInstallationOwnerChange.down_sql(welds::Syntax::Sqlite),
+		crate::CreateUsersTable.up_sql(),
+		crate::CreateUsersTable.down_sql(),
+		crate::CreateReleaseAutomationTables.up_sql(),
+		crate::CreateReleaseAutomationTables.down_sql(),
+		crate::AddGitHubUserTokenRefresh.up_sql(),
+		crate::AddGitHubUserTokenRefresh.down_sql(),
+		crate::AddInstallationGitHubAccountId.up_sql(),
+		crate::AddInstallationGitHubAccountId.down_sql(),
+		crate::ClearModelLinksOnInstallationOwnerChange.down_sql(),
 	]
 	.concat();
 
@@ -138,8 +92,7 @@ fn test_migration_writers_emit_one_statement_per_entry() {
 		);
 	}
 
-	let owner_trigger_up =
-		crate::ClearModelLinksOnInstallationOwnerChange.up_sql(welds::Syntax::Sqlite);
+	let owner_trigger_up = crate::ClearModelLinksOnInstallationOwnerChange.up_sql();
 	assert_eq!(owner_trigger_up.len(), 1);
 	assert!(owner_trigger_up[0].contains("trg_installations_clear_model_link_on_owner_change"));
 }
@@ -176,15 +129,11 @@ async fn sqlite_migrations_add_expiring_github_user_token_columns() {
 
 #[rstest]
 fn test_up_sql_includes_indexes() {
-	use welds::migrations::MigrationWriter;
 	let user_writer = crate::CreateUsersTable;
 	let automation_writer = crate::CreateReleaseAutomationTables;
-	let combined = [
-		user_writer.up_sql(welds::Syntax::Sqlite),
-		automation_writer.up_sql(welds::Syntax::Sqlite),
-	]
-	.concat()
-	.join("\n");
+	let combined = [user_writer.up_sql(), automation_writer.up_sql()]
+		.concat()
+		.join("\n");
 	assert!(combined.contains("CREATE INDEX IF NOT EXISTS"));
 	assert!(combined.contains("idx_release_jobs_due"));
 }
@@ -224,42 +173,6 @@ async fn sqlite_migrations_create_expected_timestamp_columns() {
 	}
 }
 
-#[tokio::test]
-async fn welds_timestamp_hooks_set_created_and_updated_at() {
-	let pool = crate::create_pool("sqlite::memory:")
-		.await
-		.unwrap_or_else(|error| panic!("create sqlite pool: {error}"));
-	crate::run_migrations(&pool)
-		.await
-		.unwrap_or_else(|error| panic!("run sqlite migrations: {error}"));
-	let client =
-		crate::get_client(&pool).unwrap_or_else(|error| panic!("create welds client: {error}"));
-
-	let stale = chrono::DateTime::from_timestamp(0, 0).unwrap_or_else(|| panic!("valid timestamp"));
-	let mut user = DbState::new_uncreated(
-		User::builder()
-			.github_id(42)
-			.github_login("octocat")
-			.github_access_token("token")
-			.created_at(stale)
-			.updated_at(stale)
-			.build(),
-	);
-	user.save(&client)
-		.await
-		.unwrap_or_else(|error| panic!("save user: {error}"));
-	assert!(user.created_at > stale);
-	assert_eq!(user.created_at, user.updated_at);
-
-	let created_at = user.created_at;
-	user.github_login = "octocat-renamed".to_string();
-	user.save(&client)
-		.await
-		.unwrap_or_else(|error| panic!("update user: {error}"));
-	assert_eq!(user.created_at, created_at);
-	assert!(user.updated_at >= created_at);
-}
-
 // ── Error type tests ──
 #[rstest]
 fn test_db_error_connection_display() {
@@ -282,13 +195,12 @@ fn test_db_error_debug() {
 
 #[rstest]
 fn organizations_and_projects_migration_is_reversible_where_sqlite_allows() {
-	use welds::migrations::MigrationWriter;
 	let writer = crate::AddOrganizationsAndProjects;
-	let up = writer.up_sql(welds::Syntax::Sqlite).join("\n");
+	let up = writer.up_sql().join("\n");
 	assert!(up.contains("CREATE TABLE IF NOT EXISTS projects"));
 	assert!(up.contains("CREATE TABLE IF NOT EXISTS project_repositories"));
 	assert!(up.contains("ALTER TABLE installations ADD COLUMN organization_id"));
-	let down = writer.down_sql(welds::Syntax::Sqlite).join("\n");
+	let down = writer.down_sql().join("\n");
 	assert!(down.contains("DROP TABLE IF EXISTS projects;"));
 	assert!(down.contains("ALTER TABLE users DROP COLUMN provider;"));
 
@@ -319,23 +231,15 @@ fn release_upgrade_fixture_content(name: &str) -> String {
 /// tag's implementation of these five writers is byte-identical to this
 /// crate's (verified against `monochange_app/v0.3.3`), so running them here
 /// builds an authentic legacy database.
-fn legacy_v033_migrations() -> &'static [welds::migrations::MigrationFn] {
-	&[
-		crate::create_users_tables,
-		crate::create_release_automation_tables,
-		crate::add_github_user_token_refresh,
-		crate::add_organizations_and_projects,
-		crate::create_project_feedback,
-	]
+fn legacy_v033_migrations() -> &'static [crate::MigrationStep] {
+	&crate::MIGRATIONS[..5]
 }
 
 async fn legacy_pool() -> sqlx::SqlitePool {
 	let pool = crate::create_pool("sqlite::memory:")
 		.await
 		.unwrap_or_else(|error| panic!("create sqlite pool: {error}"));
-	let client =
-		crate::get_client(&pool).unwrap_or_else(|error| panic!("create welds client: {error}"));
-	welds::migrations::up(&client, legacy_v033_migrations())
+	crate::run_migration_steps(&pool, legacy_v033_migrations())
 		.await
 		.unwrap_or_else(|error| panic!("run v0.3.3 migrations: {error}"));
 	sqlx::raw_sql(&release_upgrade_fixture_content("seed.sql"))
@@ -624,7 +528,7 @@ async fn assert_database_integrity(pool: &sqlx::SqlitePool) {
 
 #[rstest]
 fn release_upgrade_schema_fixtures_match_the_real_migration_writers() {
-	let legacy_writers: Vec<&dyn welds::migrations::MigrationWriter> = vec![
+	let legacy_writers: Vec<&dyn SqlMigration> = vec![
 		&crate::CreateUsersTable,
 		&crate::CreateReleaseAutomationTables,
 		&crate::AddGitHubUserTokenRefresh,
@@ -633,7 +537,7 @@ fn release_upgrade_schema_fixtures_match_the_real_migration_writers() {
 	];
 	let legacy = legacy_writers
 		.iter()
-		.flat_map(|writer| writer.up_sql(welds::Syntax::Sqlite))
+		.flat_map(|writer| writer.up_sql())
 		.collect::<Vec<_>>()
 		.join("\n");
 	assert_eq!(
@@ -642,11 +546,11 @@ fn release_upgrade_schema_fixtures_match_the_real_migration_writers() {
 		"legacy-schema.sql must stay byte-equal to the real first-five migration SQL",
 	);
 
-	let candidate_writers: Vec<&dyn welds::migrations::MigrationWriter> =
+	let candidate_writers: Vec<&dyn SqlMigration> =
 		vec![&crate::CreateOAuthStateUses, &crate::CreateClientSessions];
 	let candidate = candidate_writers
 		.iter()
-		.flat_map(|writer| writer.up_sql(welds::Syntax::Sqlite))
+		.flat_map(|writer| writer.up_sql())
 		.collect::<Vec<_>>()
 		.join("\n");
 	assert_eq!(
@@ -897,9 +801,7 @@ async fn legacy_v033_runner_no_ops_against_the_upgraded_schema() {
 	let digest_before = legacy_state_digest(&pool, &upgraded_columns).await;
 	let log_before = migration_log(&pool).await;
 
-	let client =
-		crate::get_client(&pool).unwrap_or_else(|error| panic!("create welds client: {error}"));
-	welds::migrations::up(&client, legacy_v033_migrations())
+	crate::run_migration_steps(&pool, legacy_v033_migrations())
 		.await
 		.unwrap_or_else(|error| panic!("v0.3.3 migration list over the upgraded schema: {error}"));
 
