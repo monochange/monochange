@@ -88,6 +88,7 @@ fn popup_ready_flattens_projects_and_status() {
 				name: "monochange".into(),
 				description: String::new(),
 				repository_count: 2,
+				feedback_counts: None,
 			}],
 		}],
 		releases: vec![WebsiteRelease {

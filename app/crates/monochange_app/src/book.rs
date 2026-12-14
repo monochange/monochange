@@ -30,6 +30,8 @@ pub struct BookIndex {
 	/// The table of contents in reading order, with nesting depth. Entry `i`
 	/// describes `Book::chapters[i]`.
 	pub navigation: Vec<ChapterLink>,
+	/// ASCII-lowercased chapter titles parallel to [`Self::navigation`].
+	chapter_titles_lower: Vec<String>,
 	/// Searchable text, one entry per heading section of every chapter.
 	sections: Vec<SearchSection>,
 }
@@ -75,8 +77,7 @@ impl BookIndex {
 			.iter()
 			.enumerate()
 			.filter_map(|(order, section)| {
-				let chapter = self.navigation.get(section.chapter)?;
-				let title = chapter.title.to_ascii_lowercase();
+				let title = self.chapter_titles_lower.get(section.chapter)?.as_str();
 				let mut score = 0_u32;
 
 				for term in &terms {
@@ -226,6 +227,11 @@ fn compiled() -> Result<&'static (Book, BookIndex), String> {
 			})
 			.collect();
 
+		let chapter_titles_lower = navigation
+			.iter()
+			.map(|chapter| chapter.title.to_ascii_lowercase())
+			.collect();
+
 		Ok((
 			Book {
 				chapters,
@@ -233,6 +239,7 @@ fn compiled() -> Result<&'static (Book, BookIndex), String> {
 			},
 			BookIndex {
 				navigation,
+				chapter_titles_lower,
 				sections,
 			},
 		))

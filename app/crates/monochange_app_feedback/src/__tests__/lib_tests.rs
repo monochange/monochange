@@ -850,3 +850,47 @@ fn merges_and_releases_match_the_pull_requests_repository() {
 	assert_eq!(service.item(&id).unwrap().stage, Stage::Shipped);
 	assert_eq!(service.ship_merged(None, &link), Ok(vec![]));
 }
+
+#[test]
+fn similar_for_all_items_matches_per_item_similar_and_scales_to_200_items() {
+	let mut service = service(RepositoryVisibility::Public);
+	let topics = [
+		"CSV export totals break on multi-currency invoices",
+		"Dark theme contrast on invoice table headers is too low",
+		"Webhook retry backoff needs exponential jitter for billing",
+		"PDF download strips unicode characters from customer names",
+		"Keyboard shortcut to archive completed quarterly reports",
+	];
+
+	for index in 0..200_usize {
+		let topic = topics[index % topics.len()];
+		let description = format!("{topic} scenario {index}");
+		let id = voting_bug(&mut service, &description, &format!("anon-{index}"));
+		if index % 17 == 0 {
+			service.decline(&id, decision(None)).unwrap();
+		} else if index % 7 == 0 {
+			service.vote(&id, &format!("voter-{index}")).unwrap();
+		}
+	}
+
+	let started = std::time::Instant::now();
+	let all_similar = service.similar_for_all_items(4);
+	let elapsed = started.elapsed();
+	assert_eq!(all_similar.len(), 200);
+	assert!(
+		elapsed < std::time::Duration::from_secs(2),
+		"similar_for_all_items(4) across 200 items took {elapsed:?}"
+	);
+
+	// Verify bit-for-bit parity against per-item `similar` on a representative sample
+	// covering listed, voted, and declined items.
+	for item in service.items().iter().step_by(11) {
+		let expected = service.similar(&item.submission.description, 4);
+		assert_eq!(
+			all_similar.get(&item.id),
+			Some(&expected),
+			"mismatch for item {}",
+			item.id
+		);
+	}
+}

@@ -33,8 +33,9 @@ pub fn OrganizationAvatar(
 }
 
 /// One project as a card linking to its page at `href`: the workspace landing
-/// and the organisation page show projects the same way. With `organization`,
-/// the card also says what is waiting in the project's feedback console.
+/// and the organisation page show projects the same way. When the server
+/// includes `project.feedback_counts`, the card also says what is waiting in
+/// the project's feedback console without firing an extra RPC per card.
 #[component]
 pub fn ProjectCard(
 	href: String,
@@ -45,9 +46,9 @@ pub fn ProjectCard(
 		1 => "1 repository".to_owned(),
 		count => format!("{count} repositories"),
 	};
-	let signal = organization.map(|organization| {
-		view! { <ProjectFeedbackSummary organization=organization project=project.slug.clone() /> }
-	});
+	let signal = organization
+		.and(project.feedback_counts)
+		.map(|counts| view! { <ProjectFeedbackSummary counts=counts /> });
 	view! {
 		<li><a href=href class="project-card">
 			<h3>{project.name}</h3>
@@ -62,45 +63,31 @@ pub fn ProjectCard(
 
 /// What is waiting in a project's feedback console, as one line.
 #[component]
-pub fn ProjectFeedbackSummary(organization: String, project: String) -> impl IntoView {
-	let console = Resource::new_blocking(
-		move || (organization.clone(), project.clone()),
-		|(organization, project)| {
-			crate::server_fns::feedback::feedback_console(organization, project)
-		},
-	);
-
+pub fn ProjectFeedbackSummary(counts: monochange_shared::FeedbackStageCounts) -> impl IntoView {
+	let parts = feedback_summary_from_counts(counts);
 	view! {
-		<Suspense fallback=|| ()>
-			{move || console.get().and_then(Result::ok).flatten().map(|view| {
-				let parts = feedback_summary(view.items.iter().map(|entry| entry.item.stage));
-				view! { <p class="project-feedback-summary meta-row">{parts.into_iter().map(|part| view! { <span>{part}</span> }).collect::<Vec<_>>()}</p> }
-			})}
-		</Suspense>
+		<p class="project-feedback-summary meta-row">
+			{parts.into_iter().map(|part| view! { <span>{part}</span> }).collect::<Vec<_>>()}
+		</p>
 	}
 }
 
-/// Counts of feedback items by what they need next, leading with the
-/// maintainer's turn.
-pub fn feedback_summary(
-	stages: impl Iterator<Item = monochange_app_feedback::Stage>,
-) -> Vec<String> {
-	use monochange_app_feedback::Stage;
-	let (mut triage, mut waiting, mut voting, mut planned) = (0, 0, 0, 0);
-	for stage in stages {
-		match stage {
-			Stage::Received | Stage::Triaging | Stage::Quarantined => triage += 1,
-			Stage::Discussing => waiting += 1,
-			Stage::Voting => voting += 1,
-			Stage::Accepted | Stage::Building | Stage::InReview | Stage::Merged => planned += 1,
-			Stage::Shipped | Stage::Declined | Stage::Closed => {}
-		}
-	}
+/// Format precomputed feedback stage counts into human-readable summary parts,
+/// leading with the maintainer's turn.
+pub fn feedback_summary_from_counts(counts: monochange_shared::FeedbackStageCounts) -> Vec<String> {
 	let parts = [
-		(triage, "needs triage", "need triage"),
-		(voting, "open for votes", "open for votes"),
-		(waiting, "waiting on reporter", "waiting on reporters"),
-		(planned, "planned or in progress", "planned or in progress"),
+		(counts.needs_triage, "needs triage", "need triage"),
+		(counts.open_for_votes, "open for votes", "open for votes"),
+		(
+			counts.waiting_on_reporter,
+			"waiting on reporter",
+			"waiting on reporters",
+		),
+		(
+			counts.planned_or_in_progress,
+			"planned or in progress",
+			"planned or in progress",
+		),
 	];
 	let summary: Vec<String> = parts
 		.into_iter()
@@ -112,6 +99,27 @@ pub fn feedback_summary(
 	} else {
 		summary
 	}
+}
+
+/// Counts of feedback items by what they need next, leading with the
+/// maintainer's turn.
+pub fn feedback_summary(
+	stages: impl Iterator<Item = monochange_app_feedback::Stage>,
+) -> Vec<String> {
+	use monochange_app_feedback::Stage;
+	let mut counts = monochange_shared::FeedbackStageCounts::default();
+	for stage in stages {
+		match stage {
+			Stage::Received | Stage::Triaging | Stage::Quarantined => counts.needs_triage += 1,
+			Stage::Discussing => counts.waiting_on_reporter += 1,
+			Stage::Voting => counts.open_for_votes += 1,
+			Stage::Accepted | Stage::Building | Stage::InReview | Stage::Merged => {
+				counts.planned_or_in_progress += 1;
+			}
+			Stage::Shipped | Stage::Declined | Stage::Closed => {}
+		}
+	}
+	feedback_summary_from_counts(counts)
 }
 
 /// Organization and project entry point, using the website's session authority.

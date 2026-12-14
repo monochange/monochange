@@ -157,3 +157,61 @@ fn migration_creates_and_drops_feedback_tables() {
 	let down = writer.down_sql().join("\n");
 	assert!(down.contains("DROP TABLE IF EXISTS project_feedback;"));
 }
+
+#[tokio::test]
+async fn load_feedback_stage_counts_batches_projects_and_ignores_malformed_json() {
+	let pool = pool().await;
+	assert!(
+		super::load_feedback_stage_counts(&pool, &[])
+			.await
+			.unwrap()
+			.is_empty()
+	);
+	sqlx::query(
+		"INSERT INTO projects (id, organization_id, slug, name) VALUES (2, 1, 'corrupt', 'Corrupt'), (3, 1, 'empty', 'Empty')",
+	)
+	.execute(&pool)
+	.await
+	.unwrap();
+
+	let state_json = serde_json::json!({
+		"items": [
+			{"stage": "received"},
+			{"stage": "triaging"},
+			{"stage": "quarantined"},
+			{"stage": "discussing"},
+			{"stage": "voting"},
+			{"stage": "voting"},
+			{"stage": "accepted"},
+			{"stage": "building"},
+			{"stage": "in_review"},
+			{"stage": "merged"},
+			{"stage": "shipped"},
+			{"stage": "declined"},
+			{"stage": "closed"}
+		]
+	})
+	.to_string();
+	save_feedback(&pool, 1, &state_json, None, &[])
+		.await
+		.unwrap();
+	save_feedback(&pool, 2, "not-valid-json", None, &[])
+		.await
+		.unwrap();
+
+	let counts = super::load_feedback_stage_counts(&pool, &[1, 2, 3, 999])
+		.await
+		.unwrap();
+	assert_eq!(
+		counts.get(&1).copied(),
+		Some(super::StoredFeedbackStageCounts {
+			needs_triage: 3,
+			open_for_votes: 2,
+			waiting_on_reporter: 1,
+			planned_or_in_progress: 4,
+		})
+	);
+	assert_eq!(counts.get(&2), None);
+	assert_eq!(counts.get(&3), None);
+	assert_eq!(counts.get(&999), None);
+}

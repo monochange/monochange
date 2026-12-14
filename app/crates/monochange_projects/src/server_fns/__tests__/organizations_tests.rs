@@ -1264,3 +1264,73 @@ fn transport_errors_are_shown_as_they_are() {
 	let error = server_fn::ServerFnError::Request("offline".to_owned());
 	assert_eq!(crate::error::action_error(&error), error.to_string());
 }
+
+#[tokio::test]
+async fn list_organizations_and_project_overview_embed_batched_feedback_counts() {
+	let server = MockServer::start_async().await;
+	let state = state(&server).await;
+	let (owner, _) = context(&state, Some(1));
+	create(&owner, "alice", "Invoices", &["alice/api"])
+		.await
+		.unwrap();
+	create(&owner, "alice", "Billing", &["alice/api"])
+		.await
+		.unwrap();
+
+	let invoices_id: i32 = sqlx::query_scalar("SELECT id FROM projects WHERE slug = 'invoices'")
+		.fetch_one(&state.db)
+		.await
+		.unwrap();
+	let feedback_doc = serde_json::json!({
+		"items": [
+			{"stage": "received"},
+			{"stage": "voting"},
+			{"stage": "voting"},
+			{"stage": "accepted"}
+		]
+	})
+	.to_string();
+	monochange_app_db::feedback::save_feedback(&state.db, invoices_id, &feedback_doc, None, &[])
+		.await
+		.unwrap();
+
+	let organizations = owner
+		.with(|| ScopedFuture::new(list_organizations()))
+		.await
+		.unwrap();
+	let alice = organizations
+		.iter()
+		.find(|org| org.login == "alice")
+		.unwrap();
+	let invoices = alice
+		.projects
+		.iter()
+		.find(|project| project.slug == "invoices")
+		.unwrap();
+	let billing = alice
+		.projects
+		.iter()
+		.find(|project| project.slug == "billing")
+		.unwrap();
+
+	assert_eq!(
+		invoices.feedback_counts,
+		Some(super::FeedbackStageCounts {
+			needs_triage: 1,
+			open_for_votes: 2,
+			waiting_on_reporter: 0,
+			planned_or_in_progress: 1,
+		})
+	);
+	assert_eq!(
+		billing.feedback_counts,
+		Some(super::FeedbackStageCounts::default())
+	);
+
+	let overview = owner
+		.with(|| ScopedFuture::new(project_overview("alice".to_owned(), "invoices".to_owned())))
+		.await
+		.unwrap()
+		.unwrap();
+	assert_eq!(overview.project.feedback_counts, invoices.feedback_counts);
+}

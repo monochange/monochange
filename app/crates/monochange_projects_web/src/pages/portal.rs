@@ -877,11 +877,40 @@ fn ShareForm(
 	maintains: bool,
 ) -> impl IntoView {
 	let (text, set_text) = signal(String::new());
+	let (debounced_text, set_debounced_text) = signal(String::new());
+	// patch-coverage:ignore-start -- Debounce timer only runs in a hydrated browser while typing; `similar_to_draft` length gating is covered by unit tests.
+	#[cfg(target_arch = "wasm32")]
+	{
+		let pending = StoredValue::new(None::<TimeoutHandle>);
+		Effect::new(move || {
+			let current = text.get();
+			if let Some(handle) = pending.get_value() {
+				handle.clear();
+			}
+			if current.trim().chars().count() < 8 {
+				set_debounced_text.set(String::new());
+				return;
+			}
+			let handle = set_timeout(
+				move || set_debounced_text.set(current),
+				std::time::Duration::from_millis(300),
+			);
+			pending.set_value(handle.ok());
+		});
+		on_cleanup(move || {
+			if let Some(handle) = pending.get_value() {
+				handle.clear();
+			}
+		});
+	}
+	#[cfg(not(target_arch = "wasm32"))]
+	let _ = set_debounced_text;
+	// patch-coverage:ignore-end
 	let similar = {
 		let organization = organization.clone();
 		let project = project.clone();
 		Resource::new(
-			move || text.get(),
+			move || debounced_text.get(),
 			move |text| similar_to_draft(organization.clone(), project.clone(), text),
 		)
 	};

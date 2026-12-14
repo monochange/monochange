@@ -645,3 +645,33 @@ async fn list_projects_for_organizations_batches_and_groups_projects() {
 	assert_eq!(grouped[&second_org][0].repository_count, 1);
 	assert!(!grouped.contains_key(&999));
 }
+
+#[tokio::test]
+async fn find_organizations_by_ids_batches_lookups_and_filters_provider() {
+	let pool = pool().await;
+	assert!(
+		super::find_organizations_by_ids(&pool, GITHUB, &[])
+			.await
+			.unwrap()
+			.is_empty()
+	);
+
+	let first_org = link(&pool, 1, &acme("acme", None)).await;
+	let mut beta = acme("beta", None);
+	beta.external_id = 5002;
+	let second_org = link(&pool, 2, &beta).await;
+
+	let fetched = super::find_organizations_by_ids(&pool, GITHUB, &[first_org, second_org, 999])
+		.await
+		.unwrap();
+	assert_eq!(fetched.len(), 2);
+	assert_eq!(fetched[&first_org].login, "acme");
+	assert_eq!(fetched[&second_org].login, "beta");
+	assert!(!fetched.contains_key(&999));
+	assert!(
+		super::find_organizations_by_ids(&pool, "gitlab", &[first_org, second_org])
+			.await
+			.unwrap()
+			.is_empty()
+	);
+}

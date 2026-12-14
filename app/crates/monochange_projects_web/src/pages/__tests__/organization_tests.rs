@@ -77,6 +77,7 @@ fn project(slug: &str) -> monochange_projects::server_fns::organizations::Projec
 		name: slug.to_uppercase(),
 		description: String::new(),
 		repository_count: 2,
+		feedback_counts: None,
 	}
 }
 

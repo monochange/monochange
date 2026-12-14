@@ -54,6 +54,7 @@ fn organization_summary_path_uses_login() {
 			name: "Core".into(),
 			description: String::new(),
 			repository_count: 1,
+			feedback_counts: None,
 		}],
 	};
 	assert_eq!(summary.path(), "/projects/acme");

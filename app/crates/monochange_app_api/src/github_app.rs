@@ -100,11 +100,23 @@ pub enum GitHubAppError {
 	EmptyTokenEncryptionKey,
 }
 
+/// Cache safety margin subtracted from GitHub's one-hour installation token
+/// lifetime so cached tokens never race expiry mid-request.
+const INSTALLATION_TOKEN_EXPIRY_BUFFER_SECS: i64 = 5 * 60;
+/// Fallback cache duration when a GitHub response omits `expires_at`.
+const INSTALLATION_TOKEN_FALLBACK_TTL_SECS: i64 = 45 * 60;
+/// Cap cached installation tokens to bound memory in long-lived servers.
+const MAX_CACHED_INSTALLATION_TOKENS: usize = 2048;
+/// Cache duration for `/app` requested permissions metadata.
+const REQUESTED_PERMISSIONS_TTL_SECS: i64 = 5 * 60;
+
 #[derive(Default)]
 struct AuthCache {
 	encoding_key: std::sync::OnceLock<EncodingKey>,
 	app_jwt: std::sync::RwLock<Option<(i64, String)>>,
 	installation_url: std::sync::OnceLock<String>,
+	installation_tokens: std::sync::RwLock<std::collections::HashMap<i64, (i64, String)>>,
+	requested_permissions: std::sync::RwLock<Option<(i64, PermissionLevels)>>,
 }
 
 impl std::fmt::Debug for AuthCache {
@@ -253,17 +265,32 @@ impl GitHubAppAuth {
 			return Err(GitHubAppError::InvalidAppSlug);
 		}
 
+		if !metadata.permissions.is_empty()
+			&& let Ok(mut guard) = self.cache.requested_permissions.write()
+		{
+			let expires = chrono::Utc::now().timestamp() + REQUESTED_PERMISSIONS_TTL_SECS;
+			*guard = Some((expires, metadata.permissions));
+		}
+
 		let url = format!("https://github.com/apps/{slug}/installations/new");
 		let _ = self.cache.installation_url.set(url.clone());
 		Ok(url)
 	}
 
-	/// Mint a one-hour installation token for one GitHub App installation.
+	/// Mint (or reuse a cached) one-hour installation token for one GitHub App installation.
 	pub async fn installation_token(
 		&self,
 		http: &reqwest::Client,
 		installation_id: i64,
 	) -> Result<String, GitHubAppError> {
+		let now = chrono::Utc::now().timestamp();
+		if let Ok(guard) = self.cache.installation_tokens.read()
+			&& let Some((expires_at, cached)) = guard.get(&installation_id)
+			&& *expires_at > now
+		{
+			return Ok(cached.clone());
+		}
+
 		let jwt = self.app_jwt()?;
 		let url = format!(
 			"{}/app/installations/{installation_id}/access_tokens",
@@ -288,6 +315,28 @@ impl GitHubAppAuth {
 		}
 
 		let token: InstallationTokenResponse = response.json().await?;
+		let cache_until = token
+			.expires_at
+			.as_deref()
+			.and_then(|raw| chrono::DateTime::parse_from_rfc3339(raw).ok())
+			.map_or(now + INSTALLATION_TOKEN_FALLBACK_TTL_SECS, |parsed| {
+				parsed.timestamp() - INSTALLATION_TOKEN_EXPIRY_BUFFER_SECS
+			});
+		if cache_until > now
+			&& let Ok(mut guard) = self.cache.installation_tokens.write()
+		{
+			guard.retain(|_, (expires_at, _)| *expires_at > now);
+			if guard.len() >= MAX_CACHED_INSTALLATION_TOKENS
+				&& !guard.contains_key(&installation_id)
+				&& let Some(oldest_id) = guard
+					.iter()
+					.min_by_key(|(_, (expires_at, _))| *expires_at)
+					.map(|(id, _)| *id)
+			{
+				guard.remove(&oldest_id);
+			}
+			guard.insert(installation_id, (cache_until, token.token.clone()));
+		}
 		Ok(token.token)
 	}
 
@@ -319,7 +368,8 @@ impl GitHubAppAuth {
 		})
 	}
 
-	/// The permissions the app registration currently requests.
+	/// The permissions the app registration currently requests, cached briefly
+	/// to avoid repeated `/app` lookups across dashboard loads.
 	///
 	/// # Errors
 	/// Returns an error if app signing or the GitHub request fails.
@@ -327,7 +377,21 @@ impl GitHubAppAuth {
 		&self,
 		http: &reqwest::Client,
 	) -> Result<PermissionLevels, GitHubAppError> {
+		let now = chrono::Utc::now().timestamp();
+		if let Ok(guard) = self.cache.requested_permissions.read()
+			&& let Some((expires_at, permissions)) = guard.as_ref()
+			&& *expires_at > now
+		{
+			return Ok(permissions.clone());
+		}
+
 		let metadata: AppMetadata = self.app_get(http, "/app", "read app metadata").await?;
+		if let Ok(mut guard) = self.cache.requested_permissions.write() {
+			*guard = Some((
+				now + REQUESTED_PERMISSIONS_TTL_SECS,
+				metadata.permissions.clone(),
+			));
+		}
 		Ok(metadata.permissions)
 	}
 
@@ -476,6 +540,8 @@ struct InstallationAccountResponse {
 #[derive(Debug, Deserialize)]
 struct InstallationTokenResponse {
 	token: String,
+	#[serde(default)]
+	expires_at: Option<String>,
 }
 
 #[derive(Debug, Serialize)]

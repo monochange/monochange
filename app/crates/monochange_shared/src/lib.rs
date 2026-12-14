@@ -63,6 +63,7 @@ pub use model_keys::ModelProvider;
 pub use model_keys::RepositoryModelKeyScope;
 pub use model_keys::RepositoryModelLinkStatus;
 pub use model_keys::UserModelKeyLink;
+pub use organizations::FeedbackStageCounts;
 pub use organizations::OrganizationSummary;
 pub use organizations::ProjectDetails;
 pub use organizations::ProjectRepositoryView;

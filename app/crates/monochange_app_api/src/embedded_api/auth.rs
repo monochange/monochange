@@ -124,6 +124,64 @@ pub(super) async fn mutate<R>(
 	.map_err(Into::into)
 }
 
+/// Authenticate a read-only client request, enforce all three quota layers
+/// (combining persisted counts with in-process read deltas), and return the
+/// loaded feedback service without writing `state_json` back to `SQLite`.
+pub(super) async fn read_loaded(
+	state: &AppState,
+	scope: &ProjectScope,
+	headers: &HeaderMap,
+	action: &str,
+	maximum: u32,
+) -> Result<(feedback::ProjectFeedback, FeedbackSession), ApiFailure> {
+	let digest = bearer(headers, "mcfs", scope.project_id)?;
+	let time = now();
+	let loaded = feedback::load(state, scope).await?;
+	let session = session(&loaded.service, &digest, headers, time)?;
+
+	let project_key = format!("project:{action}");
+	let app_key = format!("app:{}:{action}", session.integration);
+	let user_key = format!("user:{}:{action}", session.subject);
+	let persisted = |key: &str| -> u32 {
+		loaded
+			.service
+			.embedded()
+			.quotas
+			.get(key)
+			.filter(|(expires, _)| *expires > time)
+			.map_or(0, |(_, count)| *count)
+	};
+	let layers = [
+		(project_key.as_str(), persisted(&project_key), maximum * 100),
+		(app_key.as_str(), persisted(&app_key), maximum * 20),
+		(user_key.as_str(), persisted(&user_key), maximum),
+	];
+	state
+		.embedded_read_quotas
+		.check_and_record(scope.project_id, &layers, 3600, time)?;
+
+	Ok((loaded, session))
+}
+
+/// Run a read-only embedded client handler against a single `feedback::load`
+/// with zero database writes.
+pub(super) async fn read<R>(
+	state: &AppState,
+	scope: &ProjectScope,
+	headers: &HeaderMap,
+	action: &str,
+	maximum: u32,
+	operation: impl FnOnce(
+		&FeedbackService<RuleBasedTriage>,
+		&FeedbackSession,
+	) -> Result<R, ServiceError>,
+) -> Result<R, ApiFailure> {
+	let (loaded, session) = read_loaded(state, scope, headers, action, maximum).await?;
+	operation(&loaded.service, &session)
+		.map_err(crate::feedback::FeedbackError::from)
+		.map_err(Into::into)
+}
+
 /// Explicit origins only; preflight never grants credentials or bypasses authentication.
 pub async fn cors(State(state): State<AppState>, request: Request, next: Next) -> Response {
 	let project = request

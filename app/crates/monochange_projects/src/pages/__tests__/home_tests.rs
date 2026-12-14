@@ -66,6 +66,7 @@ fn project(
 		name: slug.to_uppercase(),
 		description: description.to_owned(),
 		repository_count,
+		feedback_counts: None,
 	}
 }
 
@@ -175,4 +176,30 @@ fn feedback_summaries_lead_with_the_maintainers_turn() {
 			"2 waiting on reporters".to_owned()
 		]
 	);
+}
+
+#[tokio::test]
+async fn project_cards_render_precomputed_feedback_counts_without_rpc_context() {
+	let mut summary = project("api", "Billing API", 2);
+	summary.feedback_counts = Some(monochange_shared::FeedbackStageCounts {
+		needs_triage: 1,
+		open_for_votes: 3,
+		waiting_on_reporter: 0,
+		planned_or_in_progress: 2,
+	});
+	// Rendered without any AppState context: succeeds synchronously with 0 feedback_console RPCs.
+	let html = crate::tests::render(move || {
+		view! {
+			<super::ProjectCard
+				href="/projects/acme/projects/api".to_owned()
+				organization="acme".to_owned()
+				project=summary.clone()
+			/>
+		}
+	})
+	.await;
+	assert!(html.contains("project-feedback-summary"), "{html}");
+	assert!(html.contains("1 needs triage"), "{html}");
+	assert!(html.contains("3 open for votes"), "{html}");
+	assert!(html.contains("2 planned or in progress"), "{html}");
 }
