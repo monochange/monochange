@@ -4,6 +4,129 @@ All notable changes to this project will be documented in this file.
 
 This changelog is managed by [monochange](https://github.com/monochange/monochange).
 
+## [0.27.0](https://github.com/monochange/monochange/releases/tag/v0.27.0) (2026-12-14)
+
+Grouped release for `main`.
+
+### 💥 Breaking Change
+
+#### Reduce CLI binary size by 33.8% and accelerate discovery, linting, and analysis
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #965](https://github.com/monochange/monochange/pull/965)
+
+Optimize the `monochange` CLI binary size and runtime performance across discovery, linting, release preparation, and semantic change analysis, while removing dead internal code:
+
+- **Binary size (-33.8%: 24.36 MiB → 16.13 MiB)**: replace `octocrab` with direct `reqwest` GitHub REST calls, drop unused `octocrab` and `miette` dependencies, trim Cargo features across workspace crates, de-monomorphize `versioned_files.rs`, and configure `[profile.dist]` with `opt-level = "s"`.
+- **Workspace discovery & linting (2.1×–3.2× faster)**: add `PackageRecord::new_normalized` and `DiscoveryPathFilter::from_normalized_root`, share cached root-ignore metadata and direct bounded glob walks via `workspace_glob_paths_many_with_filter`, parallelize manifest parsing and lint suites while avoiding inner Rayon contention, and cache compiled lint globs and `minijinja` environments.
+- **Changeset loading, analysis & release preparation (2.9× faster `analyze`)**: add a zero-allocation scalar frontmatter fast path in `monochange_config`, share one `ChangesetLoadContext` during validation, fast-path `monochange_analysis` to the working tree when discovery files are unchanged, read `.git/HEAD` directly for `git_current_branch`, use cached `git_binary()` paths, overlap cache validation checks in `prepared_release_cache`, and fix `step display-versions --dry-run --format json`.
+- **Dead code cleanup**: remove unused internal helpers (`LintRuleConfigExt`, `read_git_commit_message`, duplicate `render_unified_file_diff`, 7 duplicate non-context config helpers, and unused `templates/release-cut.yml`) and stale `#[allow(dead_code)]` attributes.
+
+The release binary and the faster commands can be checked with:
+
+```text
+monochange --version
+monochange analyze --format json
+```
+
+#### Reduce `monochange` CLI binary size by 2.23 MiB (-14.4%) and enforce a CI size budget
+
+_Packages:_ 🔴 _monochange_, 🟢 _monochange_config_, 🟢 _monochange_deno_, 🟢 _monochange_ecmascript_, 🟢 _monochange_forgejo_, 🟢 _monochange_github_, 🟢 _monochange_hosting_, 🟢 _monochange_npm_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #970](https://github.com/monochange/monochange/pull/970)
+
+Replace heavy single-purpose dependencies and duplicate serde monomorphizations in the `monochange` binary while keeping full functional and snapshot parity:
+
+- Replace `taplo` in `monochange_config::format_workspace_configuration` with native `toml_edit` formatting, eliminating `taplo`/`rowan` and speeding up `monochange format --check`.
+- Replace `rmcp` and `schemars` in `monochange mcp` with a lightweight stdio JSON-RPC 2.0 server exposing the same 12 tools, schemas, and structured outputs. The `mcp` feature no longer pulls in `rmcp`.
+- Replace `similar` in `monochange` diff rendering with a small internal Myers unified-diff implementation.
+- Replace `oxc_parser` (`oxc_allocator`, `oxc_ast`, `oxc_parser`, `oxc_span`) in `monochange_ecmascript` with a zero-dependency JavaScript/TypeScript top-level export scanner.
+- Eliminate duplicate `serde_json` `SliceRead` and `PrettyFormatter` monomorphizations across `monochange`, `monochange_classification`, `monochange_hosting`, `monochange_forgejo`, `monochange_github`, `monochange_npm`, and `monochange_deno`.
+- Lock in the reduction with `scripts/cli-binary-size-baseline.json` and `scripts/binary-size.ts check` in CI:
+
+```bash
+cargo build --profile dist --locked -p monochange --bin monochange
+node scripts/binary-size.ts check --bin target/dist/monochange
+```
+
+### 🚀 Feature
+
+#### Accelerate semantic analyzers, npm CLI startup, and worker git exports
+
+_Packages:_ 🟠 _@monochange/cli_, 🟠 _monochange_ecmascript_, 🟠 _monochange_npm_, 🟢 _monochange_analysis_, 🟢 _monochange_cargo_, 🟢 _monochange_deno_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #969](https://github.com/monochange/monochange/pull/969)
+
+`monochange_cargo` no longer holds the analyzer state mutex across `cargo-semver-checks` or git subprocesses, pools `CARGO_TARGET_DIR` directories for reuse across runs, and executes uncached matrix cells concurrently.
+
+`monochange_npm` adds `NpmSemanticAnalyzerSession` and `semantic_analyzer_session()` backed by a reusable `--worker` Node pool, precomputes O(1) virtual directory indexes, caches disk/lib lookups, shares a single TypeScript printer, and enables `skipDefaultLibCheck` in `typescript_analyzer.mjs`. `monochange_analysis` wires `NpmSemanticAnalyzerSession` into `AnalysisSession`.
+
+`monochange_ecmascript` adds `diff_exported_symbols_between_snapshots(...)` to skip parsing unchanged modules and non-exporting files, wired into `monochange_npm` and `monochange_deno`. `monochange_classification` hoists `git tag --merged` once per classification run and replaces the quadratic tag substring scan with an O(1) prefix/suffix matcher.
+
+`@monochange/cli` adds an atomic POSIX `postinstall` script (`bin/postinstall.js`) that swaps `bin/monochange.js` with the verified native binary on npm/bun installs while leaving Windows, pnpm, yarn, and read-only installs on the JavaScript launcher. `@monochange/feedback-worker` streams `git cat-file --batch` incrementally with bounded write concurrency and exports `exportRepositoryDigests(...)`. `monochange_feedback` adds `.pubignore` to exclude tests and native example build scaffolding from pub.dev tarballs.
+
+#### Accelerate CLI discovery, linting, change creation, and release I/O
+
+_Packages:_ 🟢 _monochange_, 🟢 _monochange_cargo_, 🟢 _monochange_config_, 🟢 _monochange_dart_, 🟢 _monochange_deno_, 🟢 _monochange_lint_, 🟢 _monochange_python_, 🟠 _monochange_analysis_, 🟠 _monochange_core_, 🟠 _monochange_npm_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #967](https://github.com/monochange/monochange/pull/967)
+
+Workspace linting, change-file authoring, discovery, version syncing, and release preparation now avoid redundant filesystem walks, re-reads, and repeated manifest parsing across large monorepos.
+
+On the `monochange` repository itself, `monochange run change --dry-run` drops from 135.7 ms to 13.4 ms (10.1x faster), `monochange check` drops from 167.9 ms to 45.6 ms (3.68x faster, reducing total syscalls from 29,798 to 3,370), and `build versioned file updates` during `prepare-release` drops from 38 ms to 23 ms (1.65x faster).
+
+Key improvements and new library helpers:
+
+- `monochange_core` adds `match_workspace_manifests_in_scan` to expand Cargo, npm, pnpm, Dart, Deno, and Python workspace member globs in memory against a pre-scanned manifest slice, and `WorkspaceDiscoveryScan::scan_pruned` to prune excluded subtrees before entering them.
+- `monochange_lint` prunes configured `[lints].exclude` `/**` directory prefixes during the shared discovery scan, while `monochange_cargo`, `monochange_npm`, and `monochange_dart` lint suites reuse manifest contents and parsed ASTs collected during discovery instead of re-reading every manifest from disk.
+- `monochange_config` skips `.git`, `.monochange`, `target`, `node_modules`, and other build directories during `auto_discover` walks.
+- `monochange_analysis` adds `ChangeFrame::changed_files_for_paths` so semantic guardrail checks in `monochange` scope working-tree `git diff` and `git ls-files --others` queries to configured package paths instead of scanning unrelated fixture trees.
+- `monochange_npm` adds `validate_pnpm_lock_text` and `update_pnpm_lock_text_validated` so `monochange` validates `pnpm-lock.yaml` once per release and mutates `Cargo.toml` documents in memory via a cached `toml_edit::DocumentMut` across multi-package updates.
+- `monochange` skips full-workspace discovery in `plan_change_file` when every requested `--package` matches a configured package or group id, parallelizes release diff previews and prepared-release input hashing, scopes `git log` to pending changeset paths, batches release-tag retarget lookups and updates, and switches TOML/Deno version sync checks from O(workspace) to O(declared dependencies).
+
+```rust
+use std::path::Path;
+use monochange_core::{Ecosystem, WorkspaceDiscoveryScan, match_workspace_manifests_in_scan};
+
+let scan = WorkspaceDiscoveryScan::scan_pruned(
+	Path::new("."),
+	WorkspaceDiscoveryScan::ecosystem_bit(Ecosystem::Cargo),
+	|rel| rel == Path::new("fixtures"),
+);
+let (manifests, unmatched) = match_workspace_manifests_in_scan(
+	Path::new("."),
+	&scan.cargo_manifests,
+	&["Cargo.toml"],
+	&["crates/*"],
+	&[],
+	None,
+);
+```
+
+### 🐛 Fixed
+
+#### Scope npm package prepack scripts and parallelize web/CI build pipelines
+
+_Packages:_ 🟢 _@monochange/cli_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #973](https://github.com/monochange/monochange/pull/973)
+
+- Scope `@monochange/cli`'s `build` and `prepack` scripts to `pnpm --dir ../.. exec tsdown` and remove the duplicate `prepublishOnly` build script so publishing `@monochange/cli` builds its wrapper once (~50 ms) instead of running the full workspace build twice.
+- Add `--only feedback|react-native|worker` support to `scripts/build-feedback.ts` and scope each feedback package's `build` and `prepack` scripts to its own target so per-package packing no longer rebuilds sibling packages.
+- Reuse BuildKit GHA layer and cargo mount caches in `.github/workflows/app.yml` (matching `app-ci.yml`) and guard Flutter SDK installation in `.github/workflows/publish.yml` so it runs only when `publish-readiness.json` contains a Dart/`pub_dev` package.
+- Parallelize `scripts/leptoskit-plugin/optimize-web-wasm.ts` (LPT-scheduled async `wasm-opt` pool with `BINARYEN_CORES=1` and async gzip-9/Brotli-11 checks), `scripts/leptoskit-plugin/web-assets-plugin.ts` (concurrent Tailwind CSS + 6 `pyftsubset` jobs), and `scripts/leptoskit-plugin/publish-web-site.ts` (`precompressTreeAsync` / `publishSiteAsync` in CLI mode) while preserving byte-for-byte identical outputs.
+
+#### Optimize JS/TS and Flutter packages and build scripts
+
+_Packages:_ 🟢 _@monochange/cli_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #964](https://github.com/monochange/monochange/pull/964)
+
+Reduce runtime overhead and published package/bundle sizes across the JavaScript, TypeScript, and Flutter packages and workspace build tooling:
+
+- `@monochange/cli`: streamline CLI launcher execution and enable minification in `tsdown.config.json`.
+- `@monochange/feedback`, `@monochange/feedback-react-native`, `@monochange/feedback-worker`, `monochange_feedback`, and `monochange_app` embedded `feedback.js`: trim package exports/files, optimize widget/worker runtime paths, and reuse HTTP clients in the Flutter feedback client.
+- Workspace build scripts (`scripts/build-feedback.ts`, `scripts/check-rust-cfg-test.ts`, `scripts/leptoskit-plugin/optimize-web-wasm.ts`, `scripts/leptoskit-plugin/web-assets-plugin.ts`, `scripts/website-size.ts`): skip redundant gzip-9/brotli-11 compression work when fast default gzip shows no improvement, and reduce filesystem/stat overhead.
+
 ## [0.26.0](https://github.com/monochange/monochange/releases/tag/v0.26.0) (2026-12-10)
 
 Grouped release for `main`.

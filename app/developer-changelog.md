@@ -2,6 +2,152 @@
 
 Release notes for website developers and operators.
 
+## 0.7.0
+
+### 💥 Breaking Change
+
+#### Reduce web app binary size, CSS output, and runtime overhead
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #966](https://github.com/monochange/monochange/pull/966)
+
+- Precompile static book assets (`.svg`, `.png`, `.json`) with build-time SHA-256 ETags in `build.rs` and remove runtime `include_dir`, `syntect`, and duplicate markdown rendering from `monochange_app::book`.
+- Replace `welds`, `welds-connections`, `typed-builder`, and unused ORM models in `monochange_app_db` with a lightweight `sqlx` migration runner over `_welds_migrations`, and add missing SQLite indexes on `repository_model_links(installation_id)`, `release_jobs(schedule_id)`, and `release_schedules(repository_id)`.
+- Remove unused workspace dependencies (`monochange_github`, `monochange_hosting`, `minijinja`, `argon2`), dead files (`wbindgen-externref-xform.js`, `index.html`, unused `AppError` / `ai_analyze_issue`), the stray `@source` directive in `style/input.css`, and 12 unreferenced CSS rules.
+- Cache parsed `DecodingKey` values in `OidcVerifier`'s JWKS cache, avoid deep-cloning `FeedbackState` in `console_view`, fix oversized-body handling in `SsrCache`, stop refetching `get_session()` on every pathname navigation in `NavBar`, and extract `MONOCHANGE_WEBSITE_VERSION` at compile time.
+
+The release bundle can be built and measured with:
+
+```text
+cargo build --profile dist -p monochange_app
+```
+
+#### Serve public website routes as zero-WASM SSR and shrink web bundles and server binary
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #972](https://github.com/monochange/monochange/pull/972)
+
+- Add `monochange_shared::routing::is_public_ssr_path` and route cross-boundary links via `cross_surface_target` so public pages (`/`, `/install`, `/pricing`, `/changelog`, `/book`, `/book/*`, `/login`) render pure SSR with a lightweight progressive script (`public-chrome.js`, 100% V8 test coverage) instead of preloading or hydrating WebAssembly.
+- Gate `monochange_app::pages::{book, changelog, home, install, pricing}` and `monochange_app::server_fns::{book, releases}` with `#[cfg(not(target_arch = "wasm32"))]` so they are excluded from the browser WASM bundle, reducing `site/` WASM by 636 KB raw (-25.9%) / 264 KB gzip (-26.5%) and the eager website entry (`monochange_app_bg.wasm`) by 78.4 KB raw (-9.4%) / 20.9 KB gzip (-6.4%). Callers targeting `wasm32` should only reference the interactive website modules (`account`, `connect`, `dashboard`).
+- Collapse 9 duplicate `<ActionForm>` monomorphizations in `monochange_projects_web`'s feedback console into a shared `ConsoleActionForm` helper (-5.3 KB raw on `split___feedback_console_route_view`).
+- Deflate precompiled book sections and static book assets in `monochange_app/build.rs` and inflate lazily on demand via `OnceLock`, shrinking the stripped `monochange_app` server binary by 3.20 MiB (-5.0%) and collapsing generated `compiled_book.rs` from 2.8 MB to 252 bytes.
+- Configure size-oriented release profiles (`opt-level = "z"`, strip, `panic = "abort"`) in `app/native/Cargo.toml`, `extension/Cargo.toml`, and `extension/leptoskit.toml` (`optimize = "size"`).
+- Refresh `scripts/website-size-baseline.json`, tighten `scripts/website-budgets.json` and `app/leptoskit.toml` (`budget_kib = 270`), and wire `node scripts/website-size.ts check` plus chrome/size Vitest suites into `.github/workflows/app-ci.yml`.
+
+Code importing public page modules from `monochange_app` should gate them to non-`wasm32` targets:
+
+```rust
+#[cfg(not(target_arch = "wasm32"))]
+use monochange_app::pages::book;
+#[cfg(not(target_arch = "wasm32"))]
+use monochange_app::pages::changelog;
+#[cfg(not(target_arch = "wasm32"))]
+use monochange_app::pages::home;
+#[cfg(not(target_arch = "wasm32"))]
+use monochange_app::pages::install;
+#[cfg(not(target_arch = "wasm32"))]
+use monochange_app::pages::pricing;
+```
+
+#### Eliminate web server N+1 queries, redundant GitHub calls, and read-only state writes
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #971](https://github.com/monochange/monochange/pull/971)
+
+- Embed precomputed `FeedbackStageCounts` on `ProjectSummary` via batched `SQLite` `json_each` aggregation (`monochange_app_db::feedback::load_feedback_stage_counts`) and `find_organizations_by_ids` / `list_projects_for_organizations`, removing per-card and project-page `feedback_console` RPC fan-outs. `ProjectFeedbackSummary` now takes precomputed `counts: FeedbackStageCounts` directly instead of fetching `feedback_console` per card.
+- Cache GitHub App installation tokens (bounded, respecting `expires_at` with a 5-minute safety buffer) and `/app` requested permissions in `GitHubAppAuth`, sharing `/app` metadata with `installation_url`.
+- Coalesce concurrent in-flight `organization_owner` GitHub membership checks via `AppState::org_owner_coalescer` with zero cross-request staleness.
+- Wire batched `detect_repositories_release_cut_suggestions` into the `release_cut_suggestions` server function.
+- Replace O(M^2) scans and repeated tokenization in `console_view` with single-pass `FeedbackService::similar_for_all_items` and indexed lookups, and debounce `ShareForm` draft similarity queries by 300 ms on `wasm32`.
+- Stop read-only embedded feedback endpoints (`POST /suggestions`, `GET /conversations/{id}`, `GET /items/{id}`) from rewriting `project_feedback.state_json` by tracking read quota deltas in `EmbeddedReadQuotaTracker` alongside persisted quotas, use `BEGIN IMMEDIATE` in `save_feedback`, and precompute lowercased book titles in `BookIndex`.
+
+Callers constructing `ProjectSummary` literals should populate `feedback_counts` (or set `None`):
+
+```rust
+let summary = ProjectSummary {
+	slug: "api".to_owned(),
+	name: "API".to_owned(),
+	description: String::new(),
+	repository_count: 1,
+	feedback_counts: None,
+};
+```
+
+### 🐛 Fixed
+
+#### Adopt the published leptoskit 0.4.0 and MonoSecret 0.5.4 releases
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #960](https://github.com/monochange/monochange/pull/960)
+
+The web app, native workspace, browser extension, and the managed `leptoskit` CLI now build against the published `0.4.0` release (upstream tag `v0.4.0`, commit `53bc831f18612affb2723f5b810f136eda4e94e8`) from crates.io instead of the immutably pinned Git revision `fa3d29f8e8c837b19f92f1e9a95f699803543767`. Every direct dependency in the three workspaces and the root CLI pin name the same version, and all three lockfiles resolve it from the registry.
+
+Before:
+
+```toml
+# Cargo.toml [workspace.metadata.bin]
+leptoskit_cli = { version = "0.3.0", git = "https://github.com/leptoskit/leptoskit", rev = "fa3d29f8e8c837b19f92f1e9a95f699803543767", locked = true, bins = ["leptoskit"] }
+```
+
+After:
+
+```toml
+# Cargo.toml [workspace.metadata.bin]
+leptoskit_cli = { version = "0.4.0", locked = true, bins = ["leptoskit"] }
+```
+
+`scripts/leptoskit-cli.sh` now proves registry provenance instead of a Git revision: every `leptoskit*` package in `app/Cargo.lock`, `app/native/Cargo.lock`, and `extension/Cargo.lock` must resolve from crates.io at the pinned version, and a cached `.bin` install is reused only when cargo's install manifest names `leptoskit_cli <version> (registry+https://github.com/rust-lang/crates.io-index)` and owns the `leptoskit` binary. The Docker image installs and verifies the same pinned release. `wasm-bindgen` stays at `=0.2.129`, the version embedded in the new CLI's `wasm-bindgen-cli-support`.
+
+The app's own MonoSecret dependency moves from `0.3.5` to the published `0.5.4` release, so one MonoSecret version serves both the app and leptoskit's dependency instead of resolving two copies. `declare_secrets!`, `Config::try_from`, and `Resolved<T>` keep their existing shapes; the secret-loading tests exercise the manifest and provider routing against the new release.
+
+#### Adopt the published leptoskit 0.5.0 release
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #963](https://github.com/monochange/monochange/pull/963)
+
+The web app, native workspace, browser extension, and managed `leptoskit` CLI now build against the published `0.5.0` release from crates.io. The web app keeps its Leptos 0.9 view tree; a small adapter (`monochange_rpc_macros`) publishes each existing Leptos `#[server]` function to `leptoskit_rpc` 0.5's OpenAPI registry, because 0.5 replaced the re-exported Leptos `ServerFn` trait with its own. The adapter records the same `/api/<endpoint>` path, successful output type, JSON error encoder, and default `POST`/JSON protocol, so the existing `#[api]` metadata and generated clients are unchanged.
+
+The native and extension screens moved from the removed `view!` markup to the typed builder API. The file-route map was regenerated with the 0.5 router plugin and still calls each route's `page()`. The web app no longer depends on the unused `leptoskit` facade, and the extension no longer depends on external Leptos. The managed CLI pin in `[workspace.metadata.bin]` is `0.5.0`; `scripts/leptoskit-cli.sh` installs and verifies that release from crates.io.
+
+#### Adopt the published leptoskit 0.5.1 patch
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #968](https://github.com/monochange/monochange/pull/968)
+
+The web app, native guest, browser extension, and managed `leptoskit` CLI now build against the published `0.5.1` release from crates.io. Every direct dependency in the three workspaces and the root `[workspace.metadata.bin]` `leptoskit_cli` pin name `0.5.1`, and all three lockfiles resolve it from the registry.
+
+The `monochange_rpc_macros` adapter keeps publishing the existing Leptos `#[server]` functions to `leptoskit_rpc` 0.5.1's `ServerFn` trait; the file-route map and the native/extension builder screens are unchanged. This is a patch for `monochange_app` and `monochange_extension`.
+
+#### Refresh the native and extension locks to MonoSecret 0.5.4
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #962](https://github.com/monochange/monochange/pull/962)
+
+`app/native/Cargo.lock` and `extension/Cargo.lock` still resolved MonoSecret 0.5.0 after the leptoskit 0.4.0 upgrade, while `app/Cargo.lock` already resolved 0.5.4 from the app's direct dependency. Both nested workspaces reach MonoSecret only through leptoskit 0.4.0, which requires `0.5.0` with the `client` feature and default features off. The caret requirement allows 0.5.4, and 0.5.4 provides the same `client` feature (`dep:secrecy`), so the lock refresh changes only the version and checksum. No new packages are pulled in.
+
+Verified with `cargo metadata --locked` in app, native, and extension, and `cargo check --locked` for the native host, the native `web` feature on wasm32, and the extension `extension` feature on wasm32.
+
+#### Reduce CLI binary size by 33.8% and accelerate discovery, linting, and analysis
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #965](https://github.com/monochange/monochange/pull/965)
+
+Optimize the `monochange` CLI binary size and runtime performance across discovery, linting, release preparation, and semantic change analysis, while removing dead internal code:
+
+- **Binary size (-33.8%: 24.36 MiB → 16.13 MiB)**: replace `octocrab` with direct `reqwest` GitHub REST calls, drop unused `octocrab` and `miette` dependencies, trim Cargo features across workspace crates, de-monomorphize `versioned_files.rs`, and configure `[profile.dist]` with `opt-level = "s"`.
+- **Workspace discovery & linting (2.1×–3.2× faster)**: add `PackageRecord::new_normalized` and `DiscoveryPathFilter::from_normalized_root`, share cached root-ignore metadata and direct bounded glob walks via `workspace_glob_paths_many_with_filter`, parallelize manifest parsing and lint suites while avoiding inner Rayon contention, and cache compiled lint globs and `minijinja` environments.
+- **Changeset loading, analysis & release preparation (2.9× faster `analyze`)**: add a zero-allocation scalar frontmatter fast path in `monochange_config`, share one `ChangesetLoadContext` during validation, fast-path `monochange_analysis` to the working tree when discovery files are unchanged, read `.git/HEAD` directly for `git_current_branch`, use cached `git_binary()` paths, overlap cache validation checks in `prepared_release_cache`, and fix `step display-versions --dry-run --format json`.
+- **Dead code cleanup**: remove unused internal helpers (`LintRuleConfigExt`, `read_git_commit_message`, duplicate `render_unified_file_diff`, 7 duplicate non-context config helpers, and unused `templates/release-cut.yml`) and stale `#[allow(dead_code)]` attributes.
+
+The release binary and the faster commands can be checked with:
+
+```text
+monochange --version
+monochange analyze --format json
+```
+
+#### Optimize JS/TS and Flutter packages and build scripts
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #964](https://github.com/monochange/monochange/pull/964)
+
+Reduce runtime overhead and published package/bundle sizes across the JavaScript, TypeScript, and Flutter packages and workspace build tooling:
+
+- `@monochange/cli`: streamline CLI launcher execution and enable minification in `tsdown.config.json`.
+- `@monochange/feedback`, `@monochange/feedback-react-native`, `@monochange/feedback-worker`, `monochange_feedback`, and `monochange_app` embedded `feedback.js`: trim package exports/files, optimize widget/worker runtime paths, and reuse HTTP clients in the Flutter feedback client.
+- Workspace build scripts (`scripts/build-feedback.ts`, `scripts/check-rust-cfg-test.ts`, `scripts/leptoskit-plugin/optimize-web-wasm.ts`, `scripts/leptoskit-plugin/web-assets-plugin.ts`, `scripts/website-size.ts`): skip redundant gzip-9/brotli-11 compression work when fast default gzip shows no improvement, and reduce filesystem/stat overhead.
+
 ## 0.6.1
 
 ### 🚀 Feature

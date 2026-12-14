@@ -1,0 +1,36 @@
+{
+	"title": "0.7.0",
+	"summary": [],
+	"sections": [
+		{
+			"title": "Improved",
+			"collapsed": false,
+			"entries": [
+				{
+					"summary": "Faster page loads on public monochange.dev pages",
+					"details_markdown": "Public pages on monochange.dev (the landing page, install guide, pricing, changelog, documentation book, and sign-in page) now load without downloading WebAssembly while keeping theme switching, mobile navigation, the interactive release plan preview, and live documentation search working immediately.",
+					"change_type": "website_fix",
+					"bump": "patch",
+					"stream": "website",
+					"style": "compact",
+					"provenance": {
+						"source_path": ".changeset/faster-public-pages-website.md",
+						"changeset_path": ".changeset/faster-public-pages-website.md",
+						"change_owner": {
+							"label": "@ifiokjr",
+							"url": "https://github.com/ifiokjr"
+						},
+						"review_request": {
+							"label": "PR #972",
+							"url": "https://github.com/monochange/monochange/pull/972"
+						},
+						"introduced_commit": {
+							"label": "69ae88b",
+							"url": "https://github.com/monochange/monochange/commit/69ae88b33785e6f274b80d40630a9a1726e99ad0"
+						}
+					}
+				}
+			]
+		}
+	]
+}
