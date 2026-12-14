@@ -370,17 +370,24 @@ jobs:
           ref: HEAD
           output: ${{ runner.temp }}/publish-readiness.json
 
+      - name: detect dart packages in release batch
+        id: publish_ecosystems
+        run: |
+          set -euo pipefail
+          has_dart="$(jq -r 'any(.packages[]?; .ecosystem == "dart" or .registry == "pub_dev")' "$RUNNER_TEMP/publish-readiness.json")"
+          echo "dart=$has_dart" >> "$GITHUB_OUTPUT"
+
       - name: setup cargo stable for publish
         uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
         with:
           toolchain: stable
 
-      # monochange publishes the Flutter feedback package with
-      # `flutter pub publish`; the composite publish action runs the monochange
-      # CLI with the runner PATH, where this action installs the SDK. Keep
-      # caching off like the node setup above: the publish job must not depend
-      # on restore-key caches.
+      # Only install the uncached Flutter SDK when this release batch actually
+      # publishes a Dart/Flutter package through monochange's built-in pub.dev
+      # publisher (externally published packages such as monochange_feedback
+      # run in their own workflow).
       - name: setup flutter for publish
+        if: steps.publish_ecosystems.outputs.dart == 'true'
         uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
         with:
           flutter-version: "3.47.9"

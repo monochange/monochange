@@ -38,7 +38,7 @@
 // declaration works from every project root.
 //
 // Logs go to stderr only; stdout carries the JSON reply and nothing else.
-import { spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readSync, rmSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import process from "node:process";
@@ -92,6 +92,35 @@ function fail(message: string): never {
 
 function log(message: string): void {
 	console.error(`[${PLUGIN_NAME}] ${message}`);
+}
+
+type SpawnOutcome = {
+	status: number | null;
+	stdout: string;
+	stderr: string;
+	error?: Error;
+};
+
+function spawnAsync(command: string, args: readonly string[]): Promise<SpawnOutcome> {
+	return new Promise((resolvePromise) => {
+		const child = spawn(command, args, { stdio: ["ignore", "pipe", "pipe"] });
+		let stdout = "";
+		let stderr = "";
+		child.stdout.setEncoding("utf8");
+		child.stderr.setEncoding("utf8");
+		child.stdout.on("data", (chunk: string) => {
+			stdout += chunk;
+		});
+		child.stderr.on("data", (chunk: string) => {
+			stderr += chunk;
+		});
+		child.on("error", (error) => {
+			resolvePromise({ status: null, stdout, stderr, error });
+		});
+		child.on("close", (status) => {
+			resolvePromise({ status, stdout, stderr });
+		});
+	});
 }
 
 function readStdin(): string {
@@ -151,16 +180,19 @@ function resolveTailwind(root: string): string {
 	return "tailwindcss";
 }
 
-function compileTailwind(input: string, output: string, tailwindBin: string): void {
+async function compileTailwind(input: string, output: string, tailwindBin: string): Promise<void> {
 	if (!existsSync(input)) {
 		fail(`the Tailwind input file does not exist: ${input}`);
 	}
 
-	const result = spawnSync(
-		tailwindBin,
-		["-i", input, "-o", output, "--minify", "--log-level=error"],
-		{ encoding: "utf8" },
-	);
+	const result = await spawnAsync(tailwindBin, [
+		"-i",
+		input,
+		"-o",
+		output,
+		"--minify",
+		"--log-level=error",
+	]);
 
 	if (result.error !== undefined) {
 		fail(
@@ -170,7 +202,10 @@ function compileTailwind(input: string, output: string, tailwindBin: string): vo
 	}
 
 	if (result.status !== 0) {
-		const detail = (result.stderr ?? result.stdout ?? `exit code ${result.status}`).slice(0, 4000);
+		const detail = (result.stderr || result.stdout || `exit code ${String(result.status)}`).slice(
+			0,
+			4000,
+		);
 		fail(`Tailwind failed for ${input}:\n${detail}`);
 	}
 
@@ -181,7 +216,41 @@ function compileTailwind(input: string, output: string, tailwindBin: string): vo
 	log(`compiled ${input} → ${output}`);
 }
 
-function afterBuild(context: PluginContext): void {
+async function subsetFonts(root: string, fontSource: string, outputDir: string): Promise<void> {
+	const fontDir = join(resolve(outputDir), ".font-subsets");
+	mkdirSync(fontDir, { recursive: true });
+	const subsetBin = process.env.MONOCHANGE_FONT_SUBSET_BIN ?? "pyftsubset";
+	const jobs: { source: string; output: string; unicodes: string }[] = [];
+	for (const name of FONT_NAMES) {
+		const source = resolve(root, fontSource, `${name}.ttf`);
+		for (const [suffix, unicodes] of [
+			["", FONT_UNICODES_PRIMARY],
+			["-ext", FONT_UNICODES_EXT],
+		] as const) {
+			const output = join(fontDir, `${name}${suffix}.woff2`);
+			rmSync(output, { force: true });
+			jobs.push({ source, output, unicodes });
+		}
+	}
+
+	await Promise.all(
+		jobs.map(async ({ source, output, unicodes }) => {
+			const subset = await spawnAsync(subsetBin, [
+				source,
+				`--output-file=${output}`,
+				...FONT_SUBSET_FLAGS,
+				`--unicodes=${unicodes}`,
+			]);
+			if (subset.error !== undefined || subset.status !== 0 || !existsSync(output)) {
+				const detail =
+					subset.error?.message || subset.stderr || `exit ${String(subset.status)} or no output`;
+				fail(`could not subset ${source}: ${detail}`);
+			}
+		}),
+	);
+}
+
+async function afterBuild(context: PluginContext): Promise<void> {
 	const platform = context.platform ?? "web";
 
 	if (platform !== "web") {
@@ -239,44 +308,23 @@ function afterBuild(context: PluginContext): void {
 	log(`minified ${summary.loaders.length} split loader(s) with ${summary.esbuildBin}`);
 	minifyEntryGlue(pkgDir, outputName, summary.esbuildBin);
 
-	// 2. Both frontends compile the same canonical stylesheet; the publisher
-	// verifies the two results agree byte for byte before staging.
+	// 2 & 3. Compile the shared Tailwind stylesheet and subset all 6 font files
+	// concurrently. Both frontends compile the same canonical stylesheet; the
+	// publisher verifies the two results agree byte for byte before staging.
 	const cssPath = join(pkgDir, "monochange_app.css");
-	compileTailwind(resolve(root, tailwindInput), cssPath, resolveTailwind(root));
+	const tailwindBin = resolveTailwind(root);
+	const [tailwindOutcome, fontsOutcome] = await Promise.allSettled([
+		compileTailwind(resolve(root, tailwindInput), cssPath, tailwindBin),
+		subsetFonts(root, fontSource, outputDir),
+	]);
+	if (tailwindOutcome.status === "rejected") throw tailwindOutcome.reason;
+	if (fontsOutcome.status === "rejected") throw fontsOutcome.reason;
 
-	// 3. Subset the shared fonts to WOFF2 inside the scratch output. The
-	// publisher deploys the website build's set; subsetting in both builds
-	// keeps the two scratch outputs independently complete.
-	if (fontSource.length > 0) {
-		const fontDir = join(resolve(outputDir), ".font-subsets");
-		mkdirSync(fontDir, { recursive: true });
-		const subsetBin = process.env.MONOCHANGE_FONT_SUBSET_BIN ?? "pyftsubset";
-		for (const name of FONT_NAMES) {
-			const source = resolve(root, fontSource, `${name}.ttf`);
-			for (const [suffix, unicodes] of [
-				["", FONT_UNICODES_PRIMARY],
-				["-ext", FONT_UNICODES_EXT],
-			] as const) {
-				const output = join(fontDir, `${name}${suffix}.woff2`);
-				rmSync(output, { force: true });
-				const subset = spawnSync(
-					subsetBin,
-					[source, `--output-file=${output}`, ...FONT_SUBSET_FLAGS, `--unicodes=${unicodes}`],
-					{ encoding: "utf8" },
-				);
-				if (subset.error !== undefined || subset.status !== 0 || !existsSync(output)) {
-					const detail =
-						subset.error?.message || subset.stderr || `exit ${String(subset.status)} or no output`;
-					fail(`could not subset ${source}: ${detail}`);
-				}
-			}
-		}
-	}
-
-	// 4. Release builds re-optimize the scratch WASM modules in place, so the
-	// SDK's own report and budget check measure the deployed bytes.
+	// 4. Release builds re-optimize the scratch WASM modules in place across all
+	// available cores, so the SDK's own report and budget check measure the
+	// deployed bytes.
 	if (context.release) {
-		const optimized = optimizeWebWasm(pkgDir);
+		const optimized = await optimizeWebWasm(pkgDir);
 		log(`optimized ${optimized.files} WASM module(s), saving ${optimized.gzipSaved} gzip bytes`);
 	}
 
@@ -288,7 +336,7 @@ function reply(payload: Record<string, unknown>): never {
 	process.exit(0);
 }
 
-function handle(envelope: Envelope): never {
+async function handle(envelope: Envelope): Promise<never> {
 	const hook = envelope.hook ?? fail("the envelope is missing the hook name");
 	switch (hook) {
 		case "describe": {
@@ -300,7 +348,7 @@ function handle(envelope: Envelope): never {
 			reply({});
 		}
 		case "after_build": {
-			afterBuild(envelope.context ?? {});
+			await afterBuild(envelope.context ?? {});
 			reply({});
 		}
 		case "command": {
@@ -312,7 +360,7 @@ function handle(envelope: Envelope): never {
 	}
 }
 
-function main(): never {
+async function main(): Promise<never> {
 	const envelope = JSON.parse(readStdin()) as Envelope;
 	if (envelope.protocol !== PROTOCOL) {
 		fail(`unsupported protocol ${String(envelope.protocol)}; this plugin speaks ${PROTOCOL}`);
@@ -321,13 +369,11 @@ function main(): never {
 		fail(`this plugin is ${PLUGIN_NAME}, not ${envelope.plugin}`);
 	}
 
-	handle(envelope);
+	return handle(envelope);
 }
 
-try {
-	main();
-} catch (error) {
+main().catch((error: unknown) => {
 	const message = error instanceof Error ? error.message : String(error);
 	console.error(`[${PLUGIN_NAME}] ${message}`);
 	process.exit(1);
-}
+});

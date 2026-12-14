@@ -9,8 +9,8 @@
 	"files": ["dist", "README.md"],
 	"engines": { "node": ">=22" },
 	"scripts": {
-		"build": "pnpm --dir ../.. build:feedback",
-		"prepack": "pnpm --dir ../.. build:feedback"
+		"build": "pnpm --dir ../.. build:feedback --only worker",
+		"prepack": "pnpm --dir ../.. build:feedback --only worker"
 	},
 	"publishConfig": { "access": "public", "provenance": true }
 }

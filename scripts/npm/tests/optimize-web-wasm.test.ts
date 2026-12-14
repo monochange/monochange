@@ -46,26 +46,39 @@ afterEach(() => {
 	for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
-test("keeps smaller valid modules and converges on repeated builds", () => {
+test("keeps smaller valid modules and converges on repeated builds", async () => {
 	const { root, input } = fixture("smaller");
-	const result = optimizeWebWasm(root);
+	const result = await optimizeWebWasm(root);
 	assert.equal(result.files, 1);
 	assert.ok(result.gzipSaved > 0);
 	assert.deepEqual(readFileSync(input), emptyModule);
-	assert.deepEqual(optimizeWebWasm(root), { files: 0, gzipSaved: 0 });
+	assert.deepEqual(await optimizeWebWasm(root), { files: 0, gzipSaved: 0 });
 });
 
-test("retains the original when optimization increases transferred bytes", () => {
+test("retains the original when optimization increases transferred bytes", async () => {
 	const { root, input, original } = fixture("larger");
-	assert.deepEqual(optimizeWebWasm(root), { files: 0, gzipSaved: 0 });
+	assert.deepEqual(await optimizeWebWasm(root), { files: 0, gzipSaved: 0 });
 	assert.deepEqual(readFileSync(input), original);
+});
+
+test("optimizes multiple modules concurrently without cross-file scratch collisions", async () => {
+	const { root, original } = fixture("smaller");
+	for (const extra of ["chunk_1.wasm", "chunk_2.wasm", "chunk_3.wasm"]) {
+		writeFileSync(join(root, extra), original);
+	}
+	const result = await optimizeWebWasm(root, { concurrency: 4 });
+	assert.equal(result.files, 4);
+	assert.ok(result.gzipSaved > 0);
+	for (const name of ["entry.wasm", "chunk_1.wasm", "chunk_2.wasm", "chunk_3.wasm"]) {
+		assert.deepEqual(readFileSync(join(root, name)), emptyModule);
+	}
 });
 
 test.each(["fail", "missing", "invalid", "exports"])(
 	"fails without replacing the input on %s output",
-	(mode) => {
+	async (mode) => {
 		const { root, input, original } = fixture(mode);
-		assert.throws(() => optimizeWebWasm(root));
+		await assert.rejects(() => optimizeWebWasm(root));
 		assert.deepEqual(readFileSync(input), original);
 	},
 );

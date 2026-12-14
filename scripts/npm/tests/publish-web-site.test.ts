@@ -23,7 +23,9 @@ import {
 	FONT_NAMES,
 	PublishFailure,
 	listTree,
+	precompressTreeAsync,
 	publishSite,
+	publishSiteAsync,
 	recoverAbandonedLease,
 	validateGeneration,
 	validateScratch,
@@ -778,5 +780,19 @@ describe("publish-web-site exclusive ownership", () => {
 			runCli(["--site-root", site, "--recover-abandoned-lease", "0".repeat(16)]).status,
 			1,
 		);
+	});
+
+	test("publishSiteAsync produces a tree byte-identical to sync publishSite", async () => {
+		const { webRoot } = buildScratches("async-parity");
+		const syncSite = join(scratchRoot("sync-site"), "site");
+		const asyncSite = join(scratchRoot("async-site"), "site");
+		const syncResult = publishSite(webRoot, syncSite);
+		const asyncResult = await publishSiteAsync(webRoot, asyncSite);
+		assert.equal(asyncResult.files, syncResult.files);
+		assert.equal(asyncResult.gzip, syncResult.gzip);
+		assert.equal(asyncResult.brotli, syncResult.brotli);
+		assert.equal(treeDigest(asyncSite), treeDigest(syncSite));
+		const emptyDir = scratchRoot("empty-precompress");
+		assert.deepEqual(await precompressTreeAsync(emptyDir), { gzip: 0, brotli: 0 });
 	});
 });
