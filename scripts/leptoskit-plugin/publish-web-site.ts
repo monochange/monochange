@@ -96,12 +96,22 @@ import {
 	statSync,
 	writeFileSync,
 } from "node:fs";
-import { hostname } from "node:os";
+import { writeFile } from "node:fs/promises";
+import { availableParallelism, hostname } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import process from "node:process";
 import { pathToFileURL } from "node:url";
-import { parseArgs } from "node:util";
-import { brotliCompressSync, constants as zlibConstants, gzipSync } from "node:zlib";
+import { parseArgs, promisify } from "node:util";
+import {
+	brotliCompress,
+	brotliCompressSync,
+	constants as zlibConstants,
+	gzip,
+	gzipSync,
+} from "node:zlib";
+
+const gzipAsync = promisify(gzip);
+const brotliCompressAsync = promisify(brotliCompress);
 
 /** One frontend's assembly coordinates. */
 export type FrontendSpec = {
@@ -545,10 +555,8 @@ export function listTree(root: string): string[] {
 	return collected.toSorted();
 }
 
-/** Precompresses every compressible file in `root` with upstream's twins. */
-export function precompressTree(root: string): { gzip: number; brotli: number } {
-	let gzipCount = 0;
-	let brotliCount = 0;
+function collectCompressibleFiles(root: string): string[] {
+	const collected: string[] = [];
 	const stack = [root];
 	while (stack.length > 0) {
 		const directory = stack.pop();
@@ -560,29 +568,82 @@ export function precompressTree(root: string): { gzip: number; brotli: number } 
 				continue;
 			}
 			if (!entry.isFile() || PRECOMPRESSED.test(path) || !COMPRESSIBLE.test(path)) continue;
-			const raw = readFileSync(path);
-			// The staging tree is fresh, so twins are new files here; writeFileSync
-			// replaces any leftover from an interrupted run of the same process.
-			writeFileSync(`${path}.gz`, gzipSync(raw, { level: 9 }));
-			writeFileSync(
-				`${path}.br`,
-				brotliCompressSync(raw, {
-					params: {
-						[zlibConstants.BROTLI_PARAM_QUALITY]: 11,
-						[zlibConstants.BROTLI_PARAM_LGWIN]: 24,
-						[zlibConstants.BROTLI_PARAM_SIZE_HINT]: raw.byteLength,
-						[zlibConstants.BROTLI_PARAM_MODE]: TEXT_COMPRESSIBLE.test(path)
-							? zlibConstants.BROTLI_MODE_TEXT
-							: zlibConstants.BROTLI_MODE_GENERIC,
-					},
-				}),
-			);
-			gzipCount += 1;
-			brotliCount += 1;
+			collected.push(path);
 		}
 	}
 
-	return { gzip: gzipCount, brotli: brotliCount };
+	return collected;
+}
+
+function brotliOptions(path: string, byteLength: number) {
+	return {
+		params: {
+			[zlibConstants.BROTLI_PARAM_QUALITY]: 11,
+			[zlibConstants.BROTLI_PARAM_LGWIN]: 24,
+			[zlibConstants.BROTLI_PARAM_SIZE_HINT]: byteLength,
+			[zlibConstants.BROTLI_PARAM_MODE]: TEXT_COMPRESSIBLE.test(path)
+				? zlibConstants.BROTLI_MODE_TEXT
+				: zlibConstants.BROTLI_MODE_GENERIC,
+		},
+	};
+}
+
+/** Precompresses every compressible file in `root` with upstream's twins. */
+export function precompressTree(root: string): { gzip: number; brotli: number } {
+	const files = collectCompressibleFiles(root);
+	for (const path of files) {
+		const raw = readFileSync(path);
+		// The staging tree is fresh, so twins are new files here; writeFileSync
+		// replaces any leftover from an interrupted run of the same process.
+		writeFileSync(`${path}.gz`, gzipSync(raw, { level: 9 }));
+		writeFileSync(`${path}.br`, brotliCompressSync(raw, brotliOptions(path, raw.byteLength)));
+	}
+
+	return { gzip: files.length, brotli: files.length };
+}
+
+/**
+ * Precompresses every compressible file in `root` concurrently on Node's
+ * threadpool, producing byte-identical `.gz` and `.br` twins to
+ * [`precompressTree`]. Largest files start first (LPT) so slow Brotli-11
+ * passes on WASM modules overlap instead of forming a serial tail.
+ */
+export async function precompressTreeAsync(
+	root: string,
+	options?: { concurrency?: number },
+): Promise<{ gzip: number; brotli: number }> {
+	const files = collectCompressibleFiles(root)
+		.map((path) => ({ path, size: statSync(path).size }))
+		.toSorted((left, right) => right.size - left.size);
+
+	if (files.length === 0) return { gzip: 0, brotli: 0 };
+
+	const workerCount = Math.min(
+		Math.max(1, options?.concurrency ?? availableParallelism()),
+		files.length,
+	);
+	let nextIndex = 0;
+
+	const runWorker = async (): Promise<void> => {
+		for (;;) {
+			const index = nextIndex;
+			nextIndex += 1;
+			if (index >= files.length) return;
+			const { path } = files[index];
+			const raw = readFileSync(path);
+			// eslint-disable-next-line eslint/no-await-in-loop -- bounded worker pool intentionally compresses one queued asset per worker slot.
+			const [gz, br] = await Promise.all([
+				gzipAsync(raw, { level: 9 }),
+				brotliCompressAsync(raw, brotliOptions(path, raw.byteLength)),
+			]);
+			// eslint-disable-next-line eslint/no-await-in-loop -- write twins before pulling the next queued file so peak memory stays bounded.
+			await Promise.all([writeFile(`${path}.gz`, gz), writeFile(`${path}.br`, br)]);
+		}
+	};
+
+	await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
+
+	return { gzip: files.length, brotli: files.length };
 }
 
 /**
@@ -740,15 +801,7 @@ function copyTree(source: string, target: string, skip: (name: string) => boolea
 /** A staged generation's file and twin counts. */
 type StagedGeneration = { files: number; gzip: number; brotli: number };
 
-/**
- * Stages a complete replacement from the current scratch outputs alone,
- * compresses it once exactly as the served bytes, and validates it.
- *
- * # Errors
- *
- * Throws [`PublishFailure`] when the staged generation is incomplete.
- */
-function stageGeneration(webRoot: string, staging: string): StagedGeneration {
+function copyStagingInputs(webRoot: string, staging: string): void {
 	for (const spec of FRONTENDS) {
 		copyTree(
 			join(webRoot, spec.outDir, "pkg"),
@@ -779,34 +832,33 @@ function stageGeneration(webRoot: string, staging: string): StagedGeneration {
 			cpSync(extSource, join(fonts, `${font}-ext.woff2`));
 		}
 	}
+}
 
+/**
+ * Stages a complete replacement from the current scratch outputs alone,
+ * compresses it once exactly as the served bytes, and validates it.
+ *
+ * # Errors
+ *
+ * Throws [`PublishFailure`] when the staged generation is incomplete.
+ */
+function stageGeneration(webRoot: string, staging: string): StagedGeneration {
+	copyStagingInputs(webRoot, staging);
 	const compressed = precompressTree(staging);
 	validateGeneration(staging);
 
 	return { files: listTree(staging).length, ...compressed };
 }
 
-/** A completed publication. */
-export type PublishResult = StagedGeneration & {
-	site: string;
-	/** What releasing the lease left behind; a leftover never fails the publication. */
-	cleanup: LeaseCleanup;
-};
+async function stageGenerationAsync(webRoot: string, staging: string): Promise<StagedGeneration> {
+	copyStagingInputs(webRoot, staging);
+	const compressed = await precompressTreeAsync(staging);
+	validateGeneration(staging);
 
-/**
- * Assembles, validates, and publishes the site from both scratch builds,
- * owning the destination's lease from staging through retirement.
- *
- * # Errors
- *
- * Throws [`PublishFailure`] on invalid inputs (nothing is touched), on a
- * held lease (nothing is changed), and on any staging, validation,
- * compression, or promotion failure (the site root keeps its last good
- * tree and the staging tree is discarded). Throws [`RecoveryRequired`] when
- * the swap and its rollback both failed: the last-good tree then waits in
- * the still-held lease, and the message names it and the recovery command.
- */
-export function publishSite(webRoot: string, siteRoot: string): PublishResult {
+	return { files: listTree(staging).length, ...compressed };
+}
+
+function preparePublish(webRoot: string, siteRoot: string): { site: string; lease: HeldLease } {
 	const site = resolve(siteRoot);
 
 	// 1. Validate the fresh inputs before touching anything.
@@ -833,7 +885,48 @@ export function publishSite(webRoot: string, siteRoot: string): PublishResult {
 	// 3. Own the destination. The staging tree lives inside the lease, beside
 	// the site root, so promotion renames stay on one filesystem (a web root
 	// on another device — a Docker cache mount — cannot break the swap).
-	const lease = acquireLease(site);
+	return { site, lease: acquireLease(site) };
+}
+
+function finishPublish(
+	site: string,
+	lease: HeldLease,
+	generation: StagedGeneration,
+): PublishResult {
+	// 5. Published. Releasing the lease retires the superseded tree; a
+	// leftover is reported, never a failed publication.
+	const cleanup = releaseLease(lease);
+	log(
+		`published ${site}: ${generation.files} files (${generation.gzip} gzip, ` +
+			`${generation.brotli} brotli twins)`,
+	);
+	reportCleanup(cleanup, lease);
+
+	return { ...generation, site, cleanup };
+}
+
+/** A completed publication. */
+export type PublishResult = StagedGeneration & {
+	site: string;
+	/** What releasing the lease left behind; a leftover never fails the publication. */
+	cleanup: LeaseCleanup;
+};
+
+/**
+ * Assembles, validates, and publishes the site from both scratch builds,
+ * owning the destination's lease from staging through retirement.
+ *
+ * # Errors
+ *
+ * Throws [`PublishFailure`] on invalid inputs (nothing is touched), on a
+ * held lease (nothing is changed), and on any staging, validation,
+ * compression, or promotion failure (the site root keeps its last good
+ * tree and the staging tree is discarded). Throws [`RecoveryRequired`] when
+ * the swap and its rollback both failed: the last-good tree then waits in
+ * the still-held lease, and the message names it and the recovery command.
+ */
+export function publishSite(webRoot: string, siteRoot: string): PublishResult {
+	const { site, lease } = preparePublish(webRoot, siteRoot);
 
 	// 4. Stage, compress, validate, and promote. The last-good tree survives
 	// every failure up to and during the swap.
@@ -849,16 +942,27 @@ export function publishSite(webRoot: string, siteRoot: string): PublishResult {
 		throw error;
 	}
 
-	// 5. Published. Releasing the lease retires the superseded tree; a
-	// leftover is reported, never a failed publication.
-	const cleanup = releaseLease(lease);
-	log(
-		`published ${site}: ${generation.files} files (${generation.gzip} gzip, ` +
-			`${generation.brotli} brotli twins)`,
-	);
-	reportCleanup(cleanup, lease);
+	return finishPublish(site, lease, generation);
+}
 
-	return { ...generation, site, cleanup };
+/**
+ * Async variant of [`publishSite`] that precompresses staged assets in parallel
+ * across Node's threadpool while keeping the identical lease, validation, and
+ * output-byte contract.
+ */
+export async function publishSiteAsync(webRoot: string, siteRoot: string): Promise<PublishResult> {
+	const { site, lease } = preparePublish(webRoot, siteRoot);
+
+	let generation: StagedGeneration;
+	try {
+		generation = await stageGenerationAsync(webRoot, join(lease.path, STAGING));
+		promoteGeneration(lease);
+	} catch (error) {
+		if (!(error instanceof RecoveryRequired)) reportCleanup(releaseLease(lease), lease);
+		throw error;
+	}
+
+	return finishPublish(site, lease, generation);
 }
 
 /** What recovery did with the tree an abandoned lease retained. */
@@ -981,7 +1085,7 @@ function parseCommand(args: string[]): Command | undefined {
 	return webRoot === undefined ? { kind: "recover", siteRoot, token } : undefined;
 }
 
-function main(): void {
+async function main(): Promise<void> {
 	const command = parseCommand(process.argv.slice(2));
 	if (command === undefined) {
 		console.error(USAGE);
@@ -989,8 +1093,12 @@ function main(): void {
 	}
 
 	try {
-		if (command.kind === "publish") publishSite(command.webRoot, command.siteRoot);
-		else recoverAbandonedLease(command.siteRoot, command.token);
+		if (command.kind === "publish") {
+			process.env.UV_THREADPOOL_SIZE ??= String(Math.min(16, Math.max(4, availableParallelism())));
+			await publishSiteAsync(command.webRoot, command.siteRoot);
+		} else {
+			recoverAbandonedLease(command.siteRoot, command.token);
+		}
 	} catch (error) {
 		log(errorText(error));
 		process.exit(1);
@@ -1003,5 +1111,5 @@ function main(): void {
 // while argv[1] keeps the invocation path.
 const entryPath = process.argv[1] ? pathToFileURL(realpathSync(process.argv[1])).href : undefined;
 if (entryPath !== undefined && import.meta.url === entryPath) {
-	main();
+	void main();
 }

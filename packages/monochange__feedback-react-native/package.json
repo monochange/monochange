@@ -22,8 +22,8 @@
 		"react-test-renderer": "^19.1.0"
 	},
 	"scripts": {
-		"build": "pnpm --dir ../.. build:feedback",
-		"prepack": "pnpm --dir ../.. build:feedback"
+		"build": "pnpm --dir ../.. build:feedback --only react-native",
+		"prepack": "pnpm --dir ../.. build:feedback --only react-native"
 	},
 	"publishConfig": { "access": "public", "provenance": true }
 }

@@ -166,10 +166,40 @@ jobs:
           test -s "$RUNNER_TEMP/website-release-notes.md"
           echo "notes_version=$notes_version" >> "$GITHUB_OUTPUT"
 
+      # Reuse the same BuildKit builder and GHA layer + cargo mount caches that
+      # app-ci seeds on main, so production release image builds compile only
+      # what changed instead of rebuilding the full toolchain and dependency
+      # graph from scratch.
+      - name: set up docker buildx
+        id: buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: restore cargo cache mounts
+        id: cargo-mounts
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/buildkit-cache-mounts
+          key: app-image-cargo-mounts-${{ hashFiles('Cargo.lock', 'app/Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: app-image-cargo-mounts-
+
+      - name: inject cargo cache mounts
+        uses: reproducible-containers/buildkit-cache-dance@5422eac04292c961a382e0f584ea0f03ad9da723 # v3.4.0
+        with:
+          builder: ${{ steps.buildx.outputs.name }}
+          cache-dir: ${{ runner.temp }}/buildkit-cache-mounts
+          dockerfile: Dockerfile
+          skip-extraction: ${{ steps.cargo-mounts.outputs.cache-hit }}
+
       - name: build the release image
-        env:
-          RELEASE_COMMIT: ${{ github.sha }}
-        run: docker build --progress=plain -t "monochange-app:$RELEASE_COMMIT" .
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: Dockerfile
+          load: true
+          push: false
+          tags: monochange-app:${{ github.sha }}
+          cache-from: type=gha,scope=app-image
+          cache-to: type=gha,scope=app-image,mode=max
 
       - name: verify the release image
         env:
