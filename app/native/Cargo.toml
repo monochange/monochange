@@ -44,8 +44,11 @@ publish = false
 path = "src/lib.rs"
 
 [profile.release]
+opt-level = "z"
 lto = "thin"
 codegen-units = 1
+strip = "symbols"
+panic = "abort"
 
 [profile.release.build-override]
 strip = "none"

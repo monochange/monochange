@@ -77,8 +77,30 @@ pub fn surface_for_path(path: &str) -> Surface {
 	}
 }
 
+/// Whether `path` is served as a pure-SSR public document without hydrating
+/// the website WASM runtime.
+///
+/// Pure-SSR pages use a tiny inline progressive-enhancement script instead of
+/// compiling their views into `monochange_app_bg.wasm`. Links that cross
+/// between pure-SSR routes and hydrated website routes (`/dashboard`,
+/// `/account`, `/connect`, `/auth/callback`) must therefore perform a document
+/// navigation so the client router does not intercept them and render a 404.
+#[must_use]
+pub fn is_public_ssr_path(path: &str) -> bool {
+	let path = path.split(['?', '#']).next().unwrap_or(path);
+	if path == "/" {
+		return true;
+	}
+	let trimmed = path.trim_end_matches('/');
+	matches!(
+		trimmed,
+		"/install" | "/pricing" | "/changelog" | "/login" | "/book"
+	) || trimmed.starts_with("/book/")
+}
+
 /// The anchor `target` that forces a document navigation when `href` leaves
-/// the browser entry that owns `current`, or `None` for a same-surface link.
+/// the browser entry that owns `current` (or crosses between a hydrated
+/// website route and a pure-SSR public route), or `None` for a same-surface link.
 ///
 /// `target="_self"` is the browser default, so the attribute changes nothing
 /// for the router's anchor interception except opting the link out of it:
@@ -92,7 +114,9 @@ pub fn cross_surface_target(current: &str, href: &str) -> Option<&'static str> {
 		return None;
 	}
 
-	(surface_for_path(current) != surface_for_path(href)).then_some("_self")
+	(surface_for_path(current) != surface_for_path(href)
+		|| is_public_ssr_path(current) != is_public_ssr_path(href))
+	.then_some("_self")
 }
 
 /// Encode a single query-string value using WHATWG `application/x-www-form-urlencoded`

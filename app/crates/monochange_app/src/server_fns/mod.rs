@@ -13,6 +13,7 @@
 //! `monochange_backend::machine_api_router`.
 
 pub use monochange_projects::server_fns::auth;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod book;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod client_handoff;
@@ -27,6 +28,7 @@ pub use monochange_projects::server_fns::model_keys;
 pub use monochange_projects::server_fns::organizations;
 pub use monochange_projects::server_fns::portal;
 
+#[cfg(not(target_arch = "wasm32"))]
 pub mod releases;
 
 pub use monochange_projects::server_fns::repos;

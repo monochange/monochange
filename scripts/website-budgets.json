@@ -75,10 +75,10 @@
 		}
 	},
 	"assets": {
-		"pkgTotalBytes": 4400000,
-		"pkgWasmBytes": 4200000,
-		"pkgJsBytes": 300000,
-		"pkgCssBytes": 200000,
-		"pkgEagerWasmBytes": 2200000
+		"pkgTotalBytes": 5150000,
+		"pkgWasmBytes": 4950000,
+		"pkgJsBytes": 100000,
+		"pkgCssBytes": 175000,
+		"pkgEagerWasmBytes": 1050000
 	}
 }

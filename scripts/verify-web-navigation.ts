@@ -1070,60 +1070,68 @@ async function runBrowserJourney(options: {
 	out("");
 	out("browser navigation (session cookie transported by Chrome itself via CDP):");
 
-	out("website entry:");
+	out("website entry (pure-SSR public landing, zero WASM):");
 	await navigateToDocument(cdp, trace, `${baseUrl}/`);
-	const replay = await cdp.send("Runtime.evaluate", {
+	const publicLanding = await cdp.send("Runtime.evaluate", {
 		expression: `(() => {
-			const before = document.documentElement.dataset.hydrated;
+			const publicSsr = document.querySelector('[data-public-ssr="true"]') !== null;
 			const wasDark = document.documentElement.classList.contains('dark');
 			const packageButton = [...document.querySelectorAll('[aria-label="Changed package"] button')].find(b => b.textContent === '@acme/sdk');
 			const major = [...document.querySelectorAll('[aria-label="Bump"] button')].find(b => b.textContent === 'major');
 			packageButton.click(); major.click();
 			document.querySelector('button[aria-label$="theme"]').click();
 			document.querySelector('button[aria-controls="mobile-navigation"]').click();
-			return { pending: before !== 'true', wasDark };
+			return {
+				publicSsr,
+				wasDark,
+				plan: [...document.querySelectorAll('[aria-pressed="true"]')].map(b => b.textContent).join('|') + '|' + document.querySelector('main pre').textContent.includes('@acme/sdk: major'),
+				dark: document.documentElement.classList.contains('dark'),
+				menu: document.querySelector('button[aria-controls="mobile-navigation"]').getAttribute('aria-expanded'),
+			};
 		})()`,
 		returnByValue: true,
 	});
-	const captured = (replay.result as { value?: { pending?: boolean; wasDark?: boolean } }).value;
-	log.check(captured?.pending === true, "console clicks occur before hydration completes");
-	await waitForHydration(cdp);
-	const applied = await cdp.send("Runtime.evaluate", {
-		expression: `[...document.querySelectorAll('[aria-pressed="true"]')].map(b => b.textContent).join('|') + '|' + document.querySelector('main pre').textContent.includes('@acme/sdk: major')`,
-		returnByValue: true,
-	});
+	const landingState = (
+		publicLanding.result as {
+			value?: {
+				publicSsr?: boolean;
+				wasDark?: boolean;
+				plan?: string;
+				dark?: boolean;
+				menu?: string;
+			};
+		}
+	).value;
 	log.check(
-		(applied.result as { value?: string }).value === "@acme/sdk|major|true",
-		"pre-hydration sdk then major clicks replay in order",
-	);
-	const chromeState = await cdp.send("Runtime.evaluate", {
-		expression: `({dark: document.documentElement.classList.contains('dark'), menu: document.querySelector('button[aria-controls="mobile-navigation"]').getAttribute('aria-expanded')})`,
-		returnByValue: true,
-	});
-	const controls = (chromeState.result as { value?: { dark?: boolean; menu?: string } }).value;
-	log.check(
-		controls?.dark === !captured?.wasDark,
-		"queued theme click toggles the pre-paint color mode exactly once",
+		landingState?.publicSsr === true,
+		"the landing document serves pure-SSR progressive chrome",
 	);
 	log.check(
-		controls?.menu === "true",
-		"queued homepage menu click opens navigation after hydration",
+		landingState?.plan === "@acme/sdk|major|true",
+		"plan console sdk then major clicks update immediately without WASM",
 	);
-	await waitForEntry(trace, "/pkg/site/monochange_app.js", 10_000);
+	log.check(
+		landingState?.dark === !landingState?.wasDark,
+		"theme click toggles the pre-paint color mode immediately without WASM",
+	);
+	log.check(
+		landingState?.menu === "true",
+		"homepage menu click opens navigation immediately without WASM",
+	);
 	await sleep(settleMs);
 	const landing = await renderBody(cdp);
 
-	log.check(
-		trace.hasStatusEntry("/pkg/site/monochange_app.js", 200),
-		"the landing document loads the website entry module",
-	);
 	log.check(
 		trace.hasStatusEntry("/pkg/site/monochange_app.css", 200),
 		"the landing document loads the website stylesheet",
 	);
 	log.check(
-		trace.hasEntry("/pkg/site/monochange_app_bg.wasm"),
-		"the landing document fetches the website wasm module",
+		!trace.hasEntry("/pkg/site/monochange_app.js"),
+		"the landing document transfers zero website entry JS",
+	);
+	log.check(
+		!trace.hasEntry("/pkg/site/monochange_app_bg.wasm"),
+		"the landing document transfers zero website WASM",
 	);
 	log.check(
 		!trace.entries.some((entry) => entry.url.includes("/pkg/projects/")),
@@ -1138,7 +1146,7 @@ async function runBrowserJourney(options: {
 		"the signed-in website nav links to /projects as a document navigation",
 	);
 
-	out("account menu (desktop disclosure, wide viewport):");
+	out("account menu (desktop disclosure, wide viewport, zero WASM):");
 	await cdp.send("Emulation.setDeviceMetricsOverride", {
 		width: 1280,
 		height: 800,
@@ -1250,59 +1258,7 @@ async function runBrowserJourney(options: {
 		mobile: false,
 	});
 
-	out("route-change menu collapse (client-side navigation inside one document):");
-	// The desktop Escape check closed the panel too. Open it explicitly so
-	// this navigation uses a visible section link and an open account menu.
-	await cdp.send("Runtime.evaluate", {
-		expression: `document.querySelector('button[aria-controls="mobile-navigation"]')?.click()`,
-	});
-	log.check(
-		(await waitForMobileMenuState(cdp, "true")) === "true",
-		"the mobile panel is open before the route-change check",
-	);
-	const mobileAccountBeforeRoute = await cdp.send("Runtime.evaluate", {
-		expression: `(() => { const details = document.querySelector('#mobile-navigation details'); details?.querySelector('summary')?.click(); return Boolean(details?.open); })()`,
-		returnByValue: true,
-	});
-	log.check(
-		(mobileAccountBeforeRoute.result as { value?: boolean }).value === true,
-		"the mobile account disclosure is open before client-side navigation",
-	);
-	await clickSelector(cdp, trace, '#mobile-navigation a[href="/pricing"]');
-	const collapsed = await waitForMobileMenuState(cdp, "false");
-	const panelHidden = await cdp.send("Runtime.evaluate", {
-		expression: `document.getElementById("mobile-navigation")?.hasAttribute("hidden")`,
-		returnByValue: true,
-	});
-	log.check(
-		trace.navigations() === 0,
-		"the panel's section link stays client-side inside the website entry",
-	);
-	log.check(
-		collapsed === "false",
-		`a client-side route change collapses the open mobile navigation (aria-expanded="${collapsed}")`,
-	);
-	log.check(
-		(panelHidden.result as { value?: boolean }).value === true,
-		"the collapsed mobile panel is removed from the accessibility tree",
-	);
-	const mobileAccountAfterRoute = await cdp.send("Runtime.evaluate", {
-		expression: `(() => { const details = document.querySelector('#mobile-navigation details'); const desktop = ${desktopDetailsSelector}; return { closed: Boolean(details && !details.open), desktopFocused: document.activeElement === desktop?.querySelector('summary') }; })()`,
-		returnByValue: true,
-	});
-	const routeAccountState = (
-		mobileAccountAfterRoute.result as { value?: { closed?: boolean; desktopFocused?: boolean } }
-	).value;
-	log.check(
-		routeAccountState?.closed === true,
-		"client-side navigation closes the mobile account disclosure",
-	);
-	log.check(
-		routeAccountState?.desktopFocused === false,
-		"route-change dismissal does not move focus to the desktop account toggle",
-	);
-
-	out("mobile navigation Escape dismissal:");
+	out("mobile navigation Escape dismissal (zero WASM):");
 	await cdp.send("Runtime.evaluate", {
 		expression: `document.querySelector('button[aria-controls="mobile-navigation"]')?.click()`,
 	});
@@ -1427,14 +1383,14 @@ async function runBrowserJourney(options: {
 		"the projects entry closes its account disclosure and restores toggle focus after one Escape",
 	);
 
-	out("cross-frontend navigation (projects → website):");
+	out("cross-frontend navigation (projects → website hydrated dashboard):");
 	const projectsAccountForNavigation = await cdp.send("Runtime.evaluate", {
 		expression: `(() => { const details = ${desktopDetailsSelector}; details?.querySelector('summary')?.click(); return Boolean(details?.open); })()`,
 		returnByValue: true,
 	});
 	log.check(
 		(projectsAccountForNavigation.result as { value?: boolean }).value === true,
-		"the account menu is open before selecting Connect repositories",
+		"the account menu is open before selecting Repositories and keys",
 	);
 	await clickSelector(
 		cdp,
@@ -1442,30 +1398,104 @@ async function runBrowserJourney(options: {
 		'nav[aria-label="Main navigation"] details[open] a[href="/dashboard"]',
 	);
 	await waitForEntry(trace, "/pkg/site/monochange_app.js", 10_000);
+	await waitForHydration(cdp);
 	await sleep(settleMs);
 	const dashboard = await renderBody(cdp);
 
 	log.check(trace.navigations() >= 1, "clicking /dashboard performed a document navigation");
 	log.check(
 		trace.hasStatusEntry("/pkg/site/monochange_app.js", 200),
-		"the dashboard document loads the website entry module again",
+		"the dashboard document loads the website entry module",
 	);
 	log.check(
 		dashboard.includes(identity.login) || dashboard.includes(identity.repoName),
 		"the dashboard renders the connected account or its fixture repository",
 	);
 
-	out("lazy navigation inside one entry:");
-	await clickSelector(cdp, trace, 'a[href="/install"]');
+	out("lazy navigation and route-change menu collapse inside hydrated website entry:");
+	await cdp.send("Emulation.setDeviceMetricsOverride", {
+		width: 900,
+		height: 800,
+		deviceScaleFactor: 1,
+		mobile: false,
+	});
+	await cdp.send("Runtime.evaluate", {
+		expression: `document.querySelector('button[aria-controls="mobile-navigation"]')?.click()`,
+	});
+	log.check(
+		(await waitForMobileMenuState(cdp, "true")) === "true",
+		"the mobile panel is open before hydrated client-side navigation",
+	);
+	const mobileAccountBeforeRoute = await cdp.send("Runtime.evaluate", {
+		expression: `(() => { const details = document.querySelector('#mobile-navigation details'); details?.querySelector('summary')?.click(); return Boolean(details?.open); })()`,
+		returnByValue: true,
+	});
+	log.check(
+		(mobileAccountBeforeRoute.result as { value?: boolean }).value === true,
+		"the mobile account disclosure is open before client-side navigation",
+	);
+	await clickSelector(cdp, trace, '#mobile-navigation a[href="/account"]');
+	const collapsed = await waitForMobileMenuState(cdp, "false");
 	await sleep(settleMs);
-	const install = await renderBody(cdp);
-
+	const account = await renderBody(cdp);
+	const panelHidden = await cdp.send("Runtime.evaluate", {
+		expression: `document.getElementById("mobile-navigation")?.hasAttribute("hidden")`,
+		returnByValue: true,
+	});
+	const mobileAccountAfterRoute = await cdp.send("Runtime.evaluate", {
+		expression: `(() => { const details = document.querySelector('#mobile-navigation details'); const desktop = ${desktopDetailsSelector}; return { closed: Boolean(details && !details.open), desktopFocused: document.activeElement === desktop?.querySelector('summary') }; })()`,
+		returnByValue: true,
+	});
+	const routeAccountState = (
+		mobileAccountAfterRoute.result as { value?: { closed?: boolean; desktopFocused?: boolean } }
+	).value;
 	log.check(
 		trace.navigations() === 0,
-		"the /install link stays client-side inside the website entry",
+		"the /account link stays client-side inside the hydrated website entry",
 	);
-	log.check(/[Ii]nstall/.test(install), "the lazy route rendered without a document reload");
+	log.check(
+		account.includes("Account and devices"),
+		"the lazy /account route rendered without a document reload",
+	);
 	log.check(trace.splitChunkRequests() > 0, "the lazy route loaded its own split chunk");
+	log.check(
+		collapsed === "false",
+		`a client-side route change collapses the open mobile navigation (aria-expanded="${collapsed}")`,
+	);
+	log.check(
+		(panelHidden.result as { value?: boolean }).value === true,
+		"the collapsed mobile panel is removed from the accessibility tree",
+	);
+	log.check(
+		routeAccountState?.closed === true,
+		"client-side navigation closes the mobile account disclosure",
+	);
+	log.check(
+		routeAccountState?.desktopFocused === false,
+		"route-change dismissal does not move focus to the desktop account toggle",
+	);
+
+	out("hydrated website → pure-SSR public page navigation:");
+	await cdp.send("Emulation.setDeviceMetricsOverride", {
+		width: 1280,
+		height: 800,
+		deviceScaleFactor: 1,
+		mobile: false,
+	});
+	const installLoaded = cdp.once("Page.loadEventFired");
+	await clickSelector(cdp, trace, 'nav[aria-label="Main navigation"] a[href="/install"]');
+	await installLoaded;
+	await sleep(settleMs);
+	const install = await renderBody(cdp);
+	log.check(
+		trace.navigations() >= 1,
+		"clicking /install from hydrated /account performed a document navigation",
+	);
+	log.check(/[Ii]nstall/.test(install), "the pure-SSR /install route rendered");
+	log.check(
+		!trace.hasEntry("/pkg/site/monochange_app_bg.wasm"),
+		"the pure-SSR /install document transfers zero WASM",
+	);
 
 	out("signed-out projects hydration:");
 	await cdp.send("Emulation.clearDeviceMetricsOverride", {});
@@ -1496,19 +1526,45 @@ async function runBrowserJourney(options: {
 		"signed-out projects replay the menu click after lazy hydration",
 	);
 
-	out("lazy public route replay:");
+	out("pure-SSR book drawer and search (zero WASM):");
 	await navigateToDocument(cdp, trace, `${baseUrl}/book`);
 	await cdp.send("Runtime.evaluate", {
 		expression: 'document.querySelector(".book-menu-button").click()',
 	});
-	await waitForHydration(cdp);
 	const chapters = await cdp.send("Runtime.evaluate", {
 		expression: 'document.querySelector(".book-menu-button").getAttribute("aria-expanded")',
 		returnByValue: true,
 	});
 	log.check(
 		(chapters.result as { value?: string }).value === "true",
-		"book chapter click waits for lazy route attachment",
+		"book chapter drawer opens immediately without WASM",
+	);
+	await cdp.send("Runtime.evaluate", {
+		expression: `(() => {
+			document.querySelector(".book-search-trigger").click();
+			const input = document.querySelector(".book-search input");
+			input.value = "changeset";
+			input.dispatchEvent(new Event("input", { bubbles: true }));
+		})()`,
+	});
+	let searchHitsFound = false;
+	for (let attempt = 0; attempt < 40; attempt += 1) {
+		// eslint-disable-next-line eslint/no-await-in-loop -- search results arrive asynchronously after debounce.
+		const count = await cdp.send("Runtime.evaluate", {
+			expression: 'document.querySelectorAll("#book-search-results .book-search-hit").length',
+			returnByValue: true,
+		});
+		if (Number((count.result as { value?: number }).value ?? 0) > 0) {
+			searchHitsFound = true;
+			break;
+		}
+		// eslint-disable-next-line eslint/no-await-in-loop -- sequential polling for debounced search results.
+		await sleep(50);
+	}
+	log.check(searchHitsFound, "book search returns live hits without WASM");
+	log.check(
+		!trace.hasEntry("/pkg/site/monochange_app_bg.wasm"),
+		"the pure-SSR /book document transfers zero WASM",
 	);
 
 	out("asset and console hygiene (whole run):");

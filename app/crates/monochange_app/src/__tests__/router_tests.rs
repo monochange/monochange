@@ -79,8 +79,12 @@ async fn website_pages_hydrate_through_the_website_entry() {
 	let (status, landing) = get(&app, "/").await;
 	assert_eq!(status, StatusCode::OK);
 	assert!(
-		landing.contains("\"pkg/site\", \"monochange_app\""),
-		"{landing}"
+		landing.contains("data-public-ssr=\"true\""),
+		"public landing must ship pure SSR with zero WASM: {landing}"
+	);
+	assert!(
+		!landing.contains("monochange_app_bg.wasm"),
+		"public landing must not fetch website WASM: {landing}"
 	);
 	assert!(landing.contains("rel=\"canonical\""), "{landing}");
 	assert!(
@@ -176,10 +180,30 @@ async fn paths_near_the_boundary_stay_on_the_website_entry() {
 	// /pricing must not classify as the /p portal prefix.
 	let (status, pricing) = get(&app, "/pricing").await;
 	assert_eq!(status, StatusCode::OK);
-	assert!(
-		pricing.contains("\"pkg/site\", \"monochange_app\""),
-		"{pricing}"
-	);
+	assert!(pricing.contains("data-public-ssr=\"true\""), "{pricing}");
+	assert!(!pricing.contains("/pkg/projects/"), "{pricing}");
+}
+
+#[tokio::test]
+async fn public_book_search_endpoint_returns_json_hits() {
+	let app = production_router(&state().await);
+	let response = app
+		.oneshot(
+			Request::builder()
+				.method("POST")
+				.uri("/api/search_book")
+				.header("content-type", "application/x-www-form-urlencoded")
+				.header("accept", "application/json")
+				.body(Body::from("query=changeset"))
+				.unwrap(),
+		)
+		.await
+		.unwrap();
+	assert_eq!(response.status(), StatusCode::OK);
+	let body = html(response).await;
+	let hits: Vec<crate::server_fns::book::BookSearchHit> =
+		serde_json::from_str(&body).expect("search_book must return JSON hits");
+	assert!(!hits.is_empty(), "{body}");
 }
 
 #[tokio::test]

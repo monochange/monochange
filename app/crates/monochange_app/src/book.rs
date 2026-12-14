@@ -150,102 +150,203 @@ impl BookIndex {
 
 include!(concat!(env!("OUT_DIR"), "/compiled_book.rs"));
 
+struct PayloadReader<'a> {
+	bytes: &'a [u8],
+	offset: usize,
+}
+
+impl<'a> PayloadReader<'a> {
+	fn new(bytes: &'a [u8]) -> Self {
+		Self { bytes, offset: 0 }
+	}
+
+	fn read_u8(&mut self) -> Result<u8, String> {
+		let byte = *self
+			.bytes
+			.get(self.offset)
+			.ok_or_else(|| "unexpected end of compiled book payload".to_owned())?;
+		self.offset += 1;
+		Ok(byte)
+	}
+
+	fn read_usize(&mut self) -> Result<usize, String> {
+		let end = self.offset + 4;
+		let slice = self
+			.bytes
+			.get(self.offset..end)
+			.ok_or_else(|| "unexpected end of compiled book payload".to_owned())?;
+		self.offset = end;
+		let raw = u32::from_le_bytes([slice[0], slice[1], slice[2], slice[3]]);
+		Ok(raw as usize)
+	}
+
+	fn read_bytes(&mut self) -> Result<Vec<u8>, String> {
+		let len = self.read_usize()?;
+		let end = self.offset + len;
+		let slice = self
+			.bytes
+			.get(self.offset..end)
+			.ok_or_else(|| "unexpected end of compiled book payload".to_owned())?;
+		self.offset = end;
+		Ok(slice.to_vec())
+	}
+
+	fn read_string(&mut self) -> Result<String, String> {
+		let bytes = self.read_bytes()?;
+		String::from_utf8(bytes)
+			.map_err(|error| format!("compiled book payload is not valid UTF-8: {error}"))
+	}
+
+	fn read_opt_string(&mut self) -> Result<Option<String>, String> {
+		match self.read_u8()? {
+			0 => Ok(None),
+			1 => self.read_string().map(Some),
+			tag => Err(format!("invalid optional tag in compiled book: {tag}")),
+		}
+	}
+}
+
+fn inflate_payload(compressed: &[u8]) -> Result<Vec<u8>, String> {
+	if compressed.is_empty() {
+		return Err("book payload is empty".to_owned());
+	}
+	let mut decoder = flate2::read::DeflateDecoder::new(compressed);
+	let mut raw = Vec::new();
+	std::io::Read::read_to_end(&mut decoder, &mut raw)
+		.map_err(|error| format!("failed to inflate compiled book payload: {error}"))?;
+	Ok(raw)
+}
+
+type DecodedBookAsset = (String, String, String, Vec<u8>);
+
+fn decode_book_assets(compressed: &[u8]) -> Result<Vec<DecodedBookAsset>, String> {
+	let raw = inflate_payload(compressed)?;
+	let mut reader = PayloadReader::new(&raw);
+	let count = reader.read_usize()?;
+	let mut assets = Vec::with_capacity(count);
+	for _ in 0..count {
+		let path = reader.read_string()?;
+		let mime = reader.read_string()?;
+		let etag = reader.read_string()?;
+		let bytes = reader.read_bytes()?;
+		assets.push((path, mime, etag, bytes));
+	}
+	Ok(assets)
+}
+
+fn decode_book(compressed: &[u8]) -> Result<(Book, BookIndex), String> {
+	let raw = inflate_payload(compressed)?;
+	let mut reader = PayloadReader::new(&raw);
+	let chapter_count = reader.read_usize()?;
+	if chapter_count == 0 {
+		return Err("book has no precompiled chapters".to_owned());
+	}
+
+	let mut chapters = Vec::with_capacity(chapter_count);
+	let mut navigation = Vec::with_capacity(chapter_count);
+	let mut chapters_by_href = HashMap::with_capacity(chapter_count);
+
+	for index in 0..chapter_count {
+		let title = reader.read_string()?;
+		let href = reader.read_string()?;
+		let html = reader.read_string()?;
+		let source = reader.read_string()?;
+		let section = reader.read_string()?;
+		let depth = reader.read_u8()?;
+		let heading_count = reader.read_usize()?;
+		let mut headings = Vec::with_capacity(heading_count);
+		for _ in 0..heading_count {
+			let level = reader.read_u8()?;
+			let text = reader.read_string()?;
+			let id = reader.read_string()?;
+			headings.push(BookHeading { level, text, id });
+		}
+
+		chapters_by_href.entry(href.clone()).or_insert(index);
+		navigation.push(ChapterLink {
+			title: title.clone(),
+			href: href.clone(),
+			section: section.clone(),
+			depth,
+		});
+		chapters.push(BookChapter {
+			title,
+			href,
+			html,
+			headings,
+			source,
+			section,
+			previous: None,
+			next: None,
+		});
+	}
+
+	for (index, chapter) in chapters.iter_mut().enumerate() {
+		chapter.previous = index
+			.checked_sub(1)
+			.and_then(|previous| navigation.get(previous))
+			.cloned();
+		chapter.next = navigation.get(index + 1).cloned();
+	}
+
+	let section_count = reader.read_usize()?;
+	let mut sections = Vec::with_capacity(section_count);
+	for _ in 0..section_count {
+		let chapter = reader.read_usize()?;
+		let heading = reader.read_opt_string()?;
+		let anchor = reader.read_opt_string()?;
+		let text = reader.read_string()?;
+		let heading_lower = heading.as_deref().unwrap_or_default().to_ascii_lowercase();
+		let text_lower = text.to_ascii_lowercase();
+		sections.push(SearchSection {
+			chapter,
+			heading,
+			anchor,
+			text,
+			heading_lower,
+			text_lower,
+		});
+	}
+
+	let chapter_titles_lower = navigation
+		.iter()
+		.map(|chapter| chapter.title.to_ascii_lowercase())
+		.collect();
+
+	Ok((
+		Book {
+			chapters,
+			chapters_by_href,
+		},
+		BookIndex {
+			navigation,
+			chapter_titles_lower,
+			sections,
+		},
+	))
+}
+
 /// Look up a precompiled static book asset (`.svg`, `.png`, or `.json`) by its
 /// relative path under `docs/src`, returning `(mime_type, quoted_etag, bytes)`.
 pub(crate) fn book_asset_entry(path: &str) -> Option<(&'static str, &'static str, &'static [u8])> {
-	PRECOMPILED_BOOK_ASSETS
-		.binary_search_by_key(&path, |&(asset_path, ..)| asset_path)
+	static ASSETS: OnceLock<Vec<DecodedBookAsset>> = OnceLock::new();
+	let assets = ASSETS
+		.get_or_init(|| decode_book_assets(PRECOMPILED_BOOK_ASSETS_DEFLATE).unwrap_or_default());
+	assets
+		.binary_search_by(|(asset_path, ..)| asset_path.as_str().cmp(path))
 		.ok()
 		.map(|index| {
-			let (_, mime, etag, bytes) = PRECOMPILED_BOOK_ASSETS[index];
-			(mime, etag, bytes)
+			let (_, mime, etag, bytes) = &assets[index];
+			(mime.as_str(), etag.as_str(), bytes.as_slice())
 		})
 }
 
 /// Load the build-time pre-rendered book and search index once per server process.
 fn compiled() -> Result<&'static (Book, BookIndex), String> {
 	static BOOK: OnceLock<Result<(Book, BookIndex), String>> = OnceLock::new();
-	BOOK.get_or_init(|| {
-		if PRECOMPILED_CHAPTERS.is_empty() {
-			return Err("book has no precompiled chapters".to_owned());
-		}
-
-		let mut chapters = Vec::with_capacity(PRECOMPILED_CHAPTERS.len());
-		let mut navigation = Vec::with_capacity(PRECOMPILED_CHAPTERS.len());
-		let mut chapters_by_href = HashMap::with_capacity(PRECOMPILED_CHAPTERS.len());
-
-		for (index, &(title, href, html, source, section, depth, headings)) in
-			PRECOMPILED_CHAPTERS.iter().enumerate()
-		{
-			chapters_by_href.entry(href.to_owned()).or_insert(index);
-			navigation.push(ChapterLink {
-				title: title.to_owned(),
-				href: href.to_owned(),
-				section: section.to_owned(),
-				depth,
-			});
-			chapters.push(BookChapter {
-				title: title.to_owned(),
-				href: href.to_owned(),
-				html: html.to_owned(),
-				headings: headings
-					.iter()
-					.map(|&(level, text, id)| {
-						BookHeading {
-							level,
-							text: text.to_owned(),
-							id: id.to_owned(),
-						}
-					})
-					.collect(),
-				source: source.to_owned(),
-				section: section.to_owned(),
-				previous: None,
-				next: None,
-			});
-		}
-
-		for (index, chapter) in chapters.iter_mut().enumerate() {
-			chapter.previous = index
-				.checked_sub(1)
-				.and_then(|previous| navigation.get(previous))
-				.cloned();
-			chapter.next = navigation.get(index + 1).cloned();
-		}
-
-		let sections = PRECOMPILED_SECTIONS
-			.iter()
-			.map(|&(chapter, heading, anchor, text)| {
-				SearchSection {
-					chapter,
-					heading_lower: heading.unwrap_or_default().to_ascii_lowercase(),
-					text_lower: text.to_ascii_lowercase(),
-					heading: heading.map(str::to_owned),
-					anchor: anchor.map(str::to_owned),
-					text: text.to_owned(),
-				}
-			})
-			.collect();
-
-		let chapter_titles_lower = navigation
-			.iter()
-			.map(|chapter| chapter.title.to_ascii_lowercase())
-			.collect();
-
-		Ok((
-			Book {
-				chapters,
-				chapters_by_href,
-			},
-			BookIndex {
-				navigation,
-				chapter_titles_lower,
-				sections,
-			},
-		))
-	})
-	.as_ref()
-	.map_err(Clone::clone)
+	BOOK.get_or_init(|| decode_book(PRECOMPILED_BOOK_DEFLATE))
+		.as_ref()
+		.map_err(Clone::clone)
 }
 
 /// The book, rendered once per server process.

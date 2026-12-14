@@ -109,7 +109,7 @@ pub fn ConnectPage() -> impl IntoView {
 											<a class="button button-brand" href="/account#devices">
 												"Back to Account and devices"
 											</a>
-											<a class="text-link" href="/book">"Read the docs"</a>
+											<a class="text-link" href="/book" target="_self">"Read the docs"</a>
 										</div>
 									</div>
 								}
@@ -121,7 +121,7 @@ pub fn ConnectPage() -> impl IntoView {
 										<h2>"Sign in to review this request"</h2>
 										<p>"You'll see which client is asking before anything is shared."</p>
 										<div class="actions">
-											<a class="button button-brand" href=login>
+											<a class="button button-brand" href=login target="_self">
 												"Continue with GitHub"
 											</a>
 										</div>

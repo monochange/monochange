@@ -68,7 +68,7 @@ pub fn AccountPage() -> impl IntoView {
 									<p role="alert">
 										"Your devices couldn't be loaded. Sign in or reload to try again."
 									</p>
-									<a class="text-link" href="/login?next=%2Faccount">"Sign in"</a>
+									<a class="text-link" href="/login?next=%2Faccount" target="_self">"Sign in"</a>
 								}
 								.into_any()
 							}
@@ -101,6 +101,17 @@ fn SessionActionFeedback(
 			everywhere.value().get().map(|result| {
 				match result {
 					Ok(()) => {
+						// patch-coverage:ignore-start -- wasm32 performs a real document navigation because /login is pure-SSR.
+						#[cfg(target_arch = "wasm32")]
+						{
+							if let Some(window) = web_sys::window() {
+								let _ = window.location().assign("/login");
+							}
+							view! { <p role="status">"Signed out. Redirecting to sign in…"</p> }
+								.into_any()
+						}
+						// patch-coverage:ignore-end
+						#[cfg(not(target_arch = "wasm32"))]
 						view! { <leptos_router::components::Redirect path="/login" /> }.into_any()
 					}
 					Err(_) => {

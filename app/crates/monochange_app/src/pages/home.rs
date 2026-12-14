@@ -439,18 +439,18 @@ fn PlanConsole() -> impl IntoView {
 	let (bump, set_bump) = signal(Bump::Minor);
 
 	view! {
-		<div class=PANEL>
+		<div class=PANEL data-plan-console="">
 			<div class="flex items-center gap-2 font-mono text-[0.8rem] text-hero-muted">
 				<span class="size-1.5 rounded-full bg-signal" aria-hidden="true"></span>
-				{move || format!(".changeset/{}.md", changeset_slug(selected.get()))}
+				<span data-plan-file="">{move || format!(".changeset/{}.md", changeset_slug(selected.get()))}</span>
 			</div>
 			<pre class="mt-3 whitespace-pre-wrap break-words rounded-xl border border-[color-mix(in_srgb,var(--mc-hero-fg)_10%,transparent)] bg-black/25 p-3 font-mono text-[0.8rem] leading-[1.5] text-mist">
 				"---\n"
-				<span class="text-brand-300">{move || selected.get().id()}</span>
+				<span class="text-brand-300" data-plan-pkg="">{move || selected.get().id()}</span>
 				": "
-				<span class=move || bump.get().tone().text>{move || bump.get().label()}</span>
+				<span class=move || bump.get().tone().text data-plan-bump="">{move || bump.get().label()}</span>
 				"\n---\n\n# "
-				{move || changeset_note(selected.get())}
+				<span data-plan-note="">{move || changeset_note(selected.get())}</span>
 			</pre>
 			<div class="mt-3 grid gap-3 min-[481px]:flex min-[481px]:flex-wrap min-[481px]:gap-x-6 min-[481px]:gap-y-2">
 				<div class="flex flex-wrap items-center gap-1.5" role="group" aria-label="Changed package">
@@ -461,6 +461,7 @@ fn PlanConsole() -> impl IntoView {
 							view! {
 								<button
 									type="button"
+									data-choice-pkg=choice.id()
 									class=move || pill_class(selected.get() == choice, PACKAGE_PRESSED)
 									aria-pressed=move || (selected.get() == choice).to_string()
 									on:click=move |_| select_package(set_selected, choice)
@@ -479,6 +480,7 @@ fn PlanConsole() -> impl IntoView {
 							view! {
 								<button
 									type="button"
+									data-choice-bump=choice.label()
 									class=move || pill_class(bump.get() == choice, choice.tone().pressed)
 									aria-pressed=move || (bump.get() == choice).to_string()
 									on:click=move |_| select_bump(set_bump, choice)
@@ -521,10 +523,13 @@ fn PlanConsole() -> impl IntoView {
 										"inline-block animate-[version-roll_0.45s_cubic-bezier(0.16,1,0.3,1)] motion-reduce:animate-none"
 									};
 									view! {
-										<tr class=format!(
-											"border-b border-[color-mix(in_srgb,var(--mc-hero-fg)_10%,transparent)] last:border-0 {}",
-											style.row,
-										)>
+										<tr
+											data-plan-row=package.id
+											class=format!(
+												"border-b border-[color-mix(in_srgb,var(--mc-hero-fg)_10%,transparent)] last:border-0 {}",
+												style.row,
+											)
+										>
 											<th
 												scope="row"
 												class=format!(
@@ -541,15 +546,18 @@ fn PlanConsole() -> impl IntoView {
 														{package.ecosystem}
 													</span>
 												</span>
-												{style
-													.tag_label
-													.map(|label| {
-														view! {
-															<span class="mt-1.5 hidden max-[1099px]:block">
-																{status_tag(label, style.tag_class)}
-															</span>
-														}
-													})}
+												<span
+													class=if style.tag_label.is_some() {
+														"mt-1.5 hidden max-[1099px]:block"
+													} else {
+														"hidden"
+													}
+													data-plan-mobile-tag=""
+												>
+													{style
+														.tag_label
+														.map(|label| status_tag(label, style.tag_class))}
+												</span>
 											</th>
 											<td class="whitespace-nowrap py-2 pr-2 font-mono text-[0.8rem] text-hero-muted">
 												{format_version(package.version)}
@@ -557,10 +565,13 @@ fn PlanConsole() -> impl IntoView {
 											<td class="pr-2 text-hero-muted" aria-hidden="true">
 												"→"
 											</td>
-											<td class=format!(
-												"whitespace-nowrap py-2 pr-3 font-mono text-[0.8rem] {}",
-												style.next,
-											)>
+											<td
+												data-plan-next=""
+												class=format!(
+													"whitespace-nowrap py-2 pr-3 font-mono text-[0.8rem] {}",
+													style.next,
+												)
+											>
 												<span class=next_motion>
 													{if next == "—" {
 														view! { <span aria-hidden="true">"—"</span><span class="sr-only">"No release"</span> }.into_any()
@@ -569,7 +580,7 @@ fn PlanConsole() -> impl IntoView {
 													}}
 												</span>
 											</td>
-											<td class="py-2 pr-3 text-right max-[1099px]:hidden">
+											<td class="py-2 pr-3 text-right max-[1099px]:hidden" data-plan-desktop-tag="">
 												{style
 													.tag_label
 													.map(|label| status_tag(label, style.tag_class))}
@@ -582,7 +593,7 @@ fn PlanConsole() -> impl IntoView {
 					</tbody>
 				</table>
 			</div>
-			<p class="mt-4 font-mono text-[0.8rem] text-hero-muted" aria-live="polite">
+			<p class="mt-4 font-mono text-[0.8rem] text-hero-muted" aria-live="polite" data-plan-summary="">
 				{move || plan_summary(selected.get())}
 			</p>
 		</div>

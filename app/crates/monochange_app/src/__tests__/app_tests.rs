@@ -2054,32 +2054,49 @@ async fn native_projects_fixture_server() {
 async fn shell_hydrates_without_the_externref_import_map() {
 	// Upstream leptoskit glue (0.4.0) inlines externref table handling, so
 	// neither browser entry imports `__wbindgen_externref_xform__` anymore and
-	// the helper shim is retired. The regression contract keeps guarding the
-	// replacement: both entries must hydrate through their own frontend
-	// scripts without any import map in the document.
+	// the helper shim is retired. Public pages ship pure SSR with zero WASM,
+	// while interactive website routes hydrate through their frontend scripts
+	// without any import map in the document.
 	let options = LeptosOptions::builder()
 		.output_name("monochange_app")
 		.site_root("target/site")
 		.build();
-	let html = crate::tests::render(move || crate::app::shell(options.clone())).await;
+	let public_html = crate::tests::render({
+		let options = options.clone();
+		move || crate::app::shell(options.clone())
+	})
+	.await;
 	assert!(
-		!html.contains("type=\"importmap\""),
-		"the inert externref import map must stay retired: {html}"
+		!public_html.contains("type=\"importmap\""),
+		"the inert externref import map must stay retired: {public_html}"
 	);
 	assert!(
-		html.contains("<script data-deferred-hydration=\"true\">"),
-		"{html}"
-	);
-	assert!(html.contains("data-deferred-hydration=\"true\""), "{html}");
-	assert!(
-		html.contains("\"pkg/site\", \"monochange_app\""),
-		"the public shell must initialize its website entry: {html}"
+		public_html.contains("<script data-public-ssr=\"true\">"),
+		"the public shell must ship pure SSR progressive chrome: {public_html}"
 	);
 	assert!(
-		!html.contains("rel=\"modulepreload\""),
-		"public hydration must wait for interaction: {html}"
+		!public_html.contains("rel=\"modulepreload\""),
+		"public pages must not preload WASM: {public_html}"
 	);
-	assert!(!html.contains("wbindgen-externref-xform"));
+	assert!(!public_html.contains("wbindgen-externref-xform"));
+
+	let server = MockServer::start();
+	let app_state = state(&server).await;
+	let hydrated_html = crate::tests::render(move || {
+		provide_context(app_state.clone());
+		provide_context(leptos_router::location::RequestUrl::new("/dashboard"));
+		crate::app::shell(options.clone())
+	})
+	.await;
+	assert!(
+		!hydrated_html.contains("type=\"importmap\""),
+		"the inert externref import map must stay retired: {hydrated_html}"
+	);
+	assert!(
+		hydrated_html.contains("\"pkg/site\", \"monochange_app\""),
+		"hydrated website routes must initialize the website entry: {hydrated_html}"
+	);
+	assert!(!hydrated_html.contains("wbindgen-externref-xform"));
 }
 
 #[test]

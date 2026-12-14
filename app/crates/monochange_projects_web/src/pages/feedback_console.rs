@@ -484,6 +484,27 @@ fn ActionTarget(
 	}
 }
 
+/// Shared console action form so every decision button reuses one
+/// `ActionForm<FeedbackAction>` monomorphization in the console WASM chunk.
+#[component]
+fn ConsoleActionForm(
+	act: ServerAction<FeedbackAction>,
+	organization: String,
+	project: String,
+	item: String,
+	action: ConsoleAction,
+	children: Children,
+) -> AnyView {
+	let body = children();
+	view! {
+		<ActionForm action=act attr:class="console-action">
+			<ActionTarget organization=organization project=project item=item action=action />
+			{body}
+		</ActionForm>
+	}
+	.into_any()
+}
+
 #[component]
 fn StageTrack(stage: Stage) -> impl IntoView {
 	// The same five steps, from the same mapping, that the reporter sees on
@@ -646,24 +667,12 @@ fn ConsoleCard(
 		<input type="hidden" name="project" value=project.clone() />
 		<input type="hidden" name="item" value=id.clone() />
 	};
-	let target = move |action: ConsoleAction| {
-		view! { <ActionTarget organization=organization.clone() project=project.clone() item=id.clone() action=action /> }
-	};
-	let resume_target = target(ConsoleAction::Resume);
-	let accept_target = target(ConsoleAction::Accept);
-	let open_voting_target = target(ConsoleAction::OpenVoting);
-	let create_issue_target = target(ConsoleAction::CreateIssue);
-	let build_target = target(ConsoleAction::BuildWithAgent);
+	let has = |action: ConsoleAction| entry.actions.contains(&action);
 	let build_repository = item
 		.issue
 		.as_ref()
 		.and_then(|issue| issue.repository.clone())
 		.unwrap_or_default();
-	let duplicate_target = target(ConsoleAction::Duplicate);
-	let edit_summary_target = target(ConsoleAction::EditSummary);
-	let decline_target = target(ConsoleAction::Decline);
-	let close_target = target(ConsoleAction::Close);
-	let has = |action: ConsoleAction| entry.actions.contains(&action);
 	let suggested: Vec<String> = entry
 		.similar
 		.iter()
@@ -749,51 +758,45 @@ fn ConsoleCard(
 				{(!entry.actions.is_empty()).then(|| view! {
 					<div class="console-actions">
 						{has(ConsoleAction::Resume).then(|| view! {
-							<ActionForm action=act attr:class="console-action">
-								{resume_target}
+							<ConsoleActionForm act=act organization=organization.clone() project=project.clone() item=id.clone() action=ConsoleAction::Resume>
 								<p>"Screening flagged this text. Vouch for it to let triage run."</p>
 								<button type="submit" class="button button-brand">"Vouch and triage"</button>
-							</ActionForm>
-						}.into_any())}
+							</ConsoleActionForm>
+						})}
 						{has(ConsoleAction::Accept).then(|| view! {
-							<ActionForm action=act attr:class="console-action">
-								{accept_target}
+							<ConsoleActionForm act=act organization=organization.clone() project=project.clone() item=id.clone() action=ConsoleAction::Accept>
 								<label class="field"><span>"Why accept " <small>"(optional, shown in the timeline)"</small></span><input name="rationale" autocomplete="off" /></label>
 								{below_threshold.then(|| view! {
 									<div class="field"><label for=override_id.clone()>"Why accept early " <small>"(required)"</small></label><small class="field-hint" id=threshold_hint.clone()>{format!("Only {} of {threshold} votes so far.", item.votes.total())}</small><input id=override_id.clone() name="override_rationale" required autocomplete="off" aria-describedby=threshold_hint.clone() /></div>
 								}.into_any())}
 								<button type="submit" class="button button-brand">"Accept"</button>
-							</ActionForm>
-						}.into_any())}
+							</ConsoleActionForm>
+						})}
 						{has(ConsoleAction::OpenVoting).then(|| view! {
-							<ActionForm action=act attr:class="console-action">
-								{open_voting_target}
+							<ConsoleActionForm act=act organization=organization.clone() project=project.clone() item=id.clone() action=ConsoleAction::OpenVoting>
 								<button type="submit" class="button button-quiet">"Open voting without waiting"</button>
-							</ActionForm>
-						}.into_any())}
+							</ConsoleActionForm>
+						})}
 						{has(ConsoleAction::CreateIssue).then(|| view! {
-							<ActionForm action=act attr:class="console-action">
-								{create_issue_target}
+							<ConsoleActionForm act=act organization=organization.clone() project=project.clone() item=id.clone() action=ConsoleAction::CreateIssue>
 								<label class="field"><span>"Open the issue in"</span>
 									<select name="repository">{repositories.iter().map(|repository| view! { <option value=repository.clone()>{repository.clone()}</option> }).collect::<Vec<_>>()}</select>
 								</label>
 								<button type="submit" class="button button-brand">"Create GitHub issue"</button>
-							</ActionForm>
-						}.into_any())}
+							</ConsoleActionForm>
+						})}
 						{has(ConsoleAction::BuildWithAgent).then(|| view! {
-							<ActionForm action=act attr:class="console-action">
-								{build_target}
+							<ConsoleActionForm act=act organization=organization.clone() project=project.clone() item=id.clone() action=ConsoleAction::BuildWithAgent>
 								<p>"Runs the agent workflow in " <code>{build_repository}</code> " from the issue. Its pull request comes back here for review and never merges on its own."</p>
 								<button type="submit" class="button button-brand">"Build with an agent"</button>
-							</ActionForm>
-						}.into_any())}
+							</ConsoleActionForm>
+						})}
 						{more_decisions.then(|| view! {
 							<details class="console-more-decisions">
 								<summary>"More actions"<span class="sr-only">{more_actions_for.clone()}</span><svg class="chevron" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg></summary>
 								<div class="console-more-body">
 								{(has(ConsoleAction::Duplicate) && !duplicate_targets.is_empty()).then(|| view! {
-									<ActionForm action=act attr:class="console-action">
-										{duplicate_target}
+									<ConsoleActionForm act=act organization=organization.clone() project=project.clone() item=id.clone() action=ConsoleAction::Duplicate>
 										<label class="field"><span>"Fold into"</span>
 											<select name="duplicate_of" required><option value="" disabled selected>"Choose the original…"</option>{duplicate_targets.iter().map(|(other, other_title)| {
 												let label = if suggested.contains(other) { format!("Similar · {other} · {other_title}") } else { format!("{other} · {other_title}") };
@@ -801,31 +804,28 @@ fn ConsoleCard(
 											}).collect::<Vec<_>>()}</select>
 										</label>
 										<button type="submit" class="button button-quiet">"Fold in as duplicate"</button>
-									</ActionForm>
-								}.into_any())}
+									</ConsoleActionForm>
+								})}
 								{has(ConsoleAction::EditSummary).then(|| view! {
-									<ActionForm action=act attr:class="console-action">
-										{edit_summary_target}
+									<ConsoleActionForm act=act organization=organization.clone() project=project.clone() item=id.clone() action=ConsoleAction::EditSummary>
 										<label class="field"><span>"Public title"</span><input name="summary" required autocomplete="off" value=item.summary_override.clone().or_else(|| item.triage.as_ref().map(|report| report.product_summary.clone())).unwrap_or_default() /></label>
 										<button type="submit" class="button button-quiet">"Save public title"</button>
-									</ActionForm>
-								}.into_any())}
+									</ConsoleActionForm>
+								})}
 								{has(ConsoleAction::Decline).then(|| view! {
-									<ActionForm action=act attr:class="console-action">
-										{decline_target}
+									<ConsoleActionForm act=act organization=organization.clone() project=project.clone() item=id.clone() action=ConsoleAction::Decline>
 										<label class="field"><span>"Why decline " <small>"(shown to visitors)"</small></span><input name="rationale" required autocomplete="off" /></label>
 										<button type="submit" class="button button-danger">"Decline"</button>
-									</ActionForm>
-								}.into_any())}
+									</ConsoleActionForm>
+								})}
 								</div>
 							</details>
 						}.into_any())}
 						{has(ConsoleAction::Close).then(|| view! {
-							<ActionForm action=act attr:class="console-action">
-								{close_target}
+							<ConsoleActionForm act=act organization=organization.clone() project=project.clone() item=id.clone() action=ConsoleAction::Close>
 								<button type="submit" class="text-link">"Close without a decision"</button>
-							</ActionForm>
-						}.into_any())}
+							</ConsoleActionForm>
+						})}
 					</div>
 				}.into_any())}
 				{task_block}
