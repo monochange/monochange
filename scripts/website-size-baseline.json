@@ -1,116 +1,108 @@
 {
 	"files": {
 		"projects/__wasm_split.______________________.js": {
-			"bytes": 2232,
-			"gzipBytes": 671
+			"bytes": 2818,
+			"gzipBytes": 710
 		},
 		"projects/__wasm_split_manifest.json": {
-			"bytes": 679,
-			"gzipBytes": 232
+			"bytes": 690,
+			"gzipBytes": 234
+		},
+		"projects/chunk_10.wasm": {
+			"bytes": 13956,
+			"gzipBytes": 6491
+		},
+		"projects/chunk_11.wasm": {
+			"bytes": 20800,
+			"gzipBytes": 8550
 		},
 		"projects/chunk_6.wasm": {
-			"bytes": 27801,
-			"gzipBytes": 13090
+			"bytes": 16595,
+			"gzipBytes": 7299
 		},
 		"projects/chunk_7.wasm": {
-			"bytes": 83146,
-			"gzipBytes": 31865
+			"bytes": 19973,
+			"gzipBytes": 8499
+		},
+		"projects/chunk_8.wasm": {
+			"bytes": 28091,
+			"gzipBytes": 13207
+		},
+		"projects/chunk_9.wasm": {
+			"bytes": 66559,
+			"gzipBytes": 27281
 		},
 		"projects/monochange_projects_web.js": {
-			"bytes": 26299,
-			"gzipBytes": 7473
+			"bytes": 27717,
+			"gzipBytes": 7576
 		},
 		"projects/monochange_projects_web_bg.wasm": {
-			"bytes": 903869,
-			"gzipBytes": 346733
+			"bytes": 952195,
+			"gzipBytes": 364967
 		},
-		"projects/split___feedback_console_route_view_8526866189374603487.wasm": {
-			"bytes": 564131,
-			"gzipBytes": 202344
+		"projects/split___feedback_console_route_view_10181422967612282941.wasm": {
+			"bytes": 620323,
+			"gzipBytes": 232949
 		},
-		"projects/split___organization_route_view_13495822508671786041.wasm": {
-			"bytes": 147422,
-			"gzipBytes": 64282
+		"projects/split___organization_route_view_6331169576080181342.wasm": {
+			"bytes": 524439,
+			"gzipBytes": 215824
 		},
-		"projects/split___portal_route_view_5891345368219601793.wasm": {
-			"bytes": 341209,
-			"gzipBytes": 142125
+		"projects/split___portal_route_view_6120289817362380480.wasm": {
+			"bytes": 451871,
+			"gzipBytes": 187175
 		},
-		"projects/split___project_route_view_10158607162556956734.wasm": {
-			"bytes": 92424,
-			"gzipBytes": 37325
+		"projects/split___project_route_view_13649765412463171281.wasm": {
+			"bytes": 103689,
+			"gzipBytes": 42523
 		},
-		"projects/split___projects_home_route_view_2703567038992046176.wasm": {
-			"bytes": 68692,
-			"gzipBytes": 29719
+		"projects/split___projects_home_route_view_6427817830152614676.wasm": {
+			"bytes": 77925,
+			"gzipBytes": 33837
 		},
 		"site/__wasm_split.______________________.js": {
-			"bytes": 3439,
-			"gzipBytes": 828
+			"bytes": 1953,
+			"gzipBytes": 633
 		},
 		"site/__wasm_split_manifest.json": {
-			"bytes": 1270,
-			"gzipBytes": 339
+			"bytes": 457,
+			"gzipBytes": 185
 		},
-		"site/chunk_11.wasm": {
-			"bytes": 8745,
-			"gzipBytes": 3665
+		"site/chunk_5.wasm": {
+			"bytes": 129777,
+			"gzipBytes": 50699
 		},
-		"site/chunk_12.wasm": {
-			"bytes": 26923,
-			"gzipBytes": 10873
+		"site/chunk_6.wasm": {
+			"bytes": 24850,
+			"gzipBytes": 10081
 		},
 		"site/monochange_app.css": {
-			"bytes": 79356,
-			"gzipBytes": 15639
+			"bytes": 148122,
+			"gzipBytes": 27434
 		},
 		"site/monochange_app.js": {
-			"bytes": 26169,
-			"gzipBytes": 7367
+			"bytes": 27174,
+			"gzipBytes": 7483
 		},
 		"site/monochange_app_bg.wasm": {
-			"bytes": 769204,
-			"gzipBytes": 304336
+			"bytes": 752207,
+			"gzipBytes": 303550
 		},
-		"site/split___account_route_view_6932707082206254765.wasm": {
-			"bytes": 81115,
-			"gzipBytes": 33840
+		"site/split___account_route_view_9496331874304007751.wasm": {
+			"bytes": 326786,
+			"gzipBytes": 126100
 		},
-		"site/split___auth_callback_route_view_5438459765960596319.wasm": {
-			"bytes": 23882,
-			"gzipBytes": 10429
+		"site/split___auth_callback_route_view_15915679926642730015.wasm": {
+			"bytes": 26190,
+			"gzipBytes": 11705
 		},
-		"site/split___book_route_view_17666993872358248534.wasm": {
-			"bytes": 47265,
-			"gzipBytes": 21145
+		"site/split___connect_route_view_12657637679104723571.wasm": {
+			"bytes": 68531,
+			"gzipBytes": 30026
 		},
-		"site/split___changelog_route_view_18050757885357555981.wasm": {
-			"bytes": 48485,
-			"gzipBytes": 22026
-		},
-		"site/split___connect_route_view_18014970763949099808.wasm": {
-			"bytes": 63073,
-			"gzipBytes": 27581
-		},
-		"site/split___dashboard_route_view_14578883471362314054.wasm": {
-			"bytes": 220707,
-			"gzipBytes": 95270
-		},
-		"site/split___home_route_view_7160323342643076220.wasm": {
-			"bytes": 136527,
-			"gzipBytes": 59127
-		},
-		"site/split___install_route_view_9651537698978891125.wasm": {
-			"bytes": 14476,
-			"gzipBytes": 6963
-		},
-		"site/split___login_route_view_15880509232005089775.wasm": {
-			"bytes": 43747,
-			"gzipBytes": 19885
-		},
-		"site/split___pricing_route_view_14841084612111332454.wasm": {
-			"bytes": 13610,
-			"gzipBytes": 6398
+		"site/split___dashboard_route_view_9896277627419764391.wasm": {
+			"bytes": 489946,
+			"gzipBytes": 201737
 		},
 		"fonts/bricolage-800-ext.woff2": {
 			"bytes": 11608,
@@ -137,6 +129,6 @@
 			"gzipBytes": 7488
 		}
 	},
-	"totalBytes": 3922397,
-	"totalGzipBytes": 1578070
+	"totalBytes": 4980134,
+	"totalGzipBytes": 1983255
 }

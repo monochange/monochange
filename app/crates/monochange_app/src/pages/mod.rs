@@ -5,10 +5,15 @@
 //! tree.
 
 pub mod account;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod book;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod changelog;
 pub mod connect;
 pub mod dashboard;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod home;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod install;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod pricing;

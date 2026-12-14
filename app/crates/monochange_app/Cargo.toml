@@ -119,6 +119,7 @@ hydrate = ["monochange_projects/hydrate", "leptos/hydrate", "leptos/lazy"]
 
 [build-dependencies]
 ammonia = { workspace = true }
+flate2 = "1"
 hex = "0.4"
 pulldown-cmark = { workspace = true }
 sha2 = "0.10"

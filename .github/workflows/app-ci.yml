@@ -15,9 +15,16 @@ on:
       - "scripts/check-wasm-externref-table.ts"
       - "scripts/minify-split-loader.ts"
       - "scripts/resolve-app-release-notes.ts"
+      - "scripts/website-size.ts"
+      - "scripts/website-size-baseline.json"
+      - "scripts/website-budgets.json"
       - "scripts/npm/tests/check-wasm-externref-table.test.ts"
+      - "scripts/npm/tests/deferred-hydration.test.ts"
       - "scripts/npm/tests/digitalocean-rollout.test.ts"
+      - "scripts/npm/tests/public-chrome.test.ts"
       - "scripts/npm/tests/resolve-app-release-notes.test.ts"
+      - "scripts/npm/tests/theme-init.test.ts"
+      - "scripts/npm/tests/website-size.test.ts"
       - "package.json"
       - "pnpm-lock.yaml"
   pull_request:
@@ -32,9 +39,16 @@ on:
       - "scripts/check-wasm-externref-table.ts"
       - "scripts/minify-split-loader.ts"
       - "scripts/resolve-app-release-notes.ts"
+      - "scripts/website-size.ts"
+      - "scripts/website-size-baseline.json"
+      - "scripts/website-budgets.json"
       - "scripts/npm/tests/check-wasm-externref-table.test.ts"
+      - "scripts/npm/tests/deferred-hydration.test.ts"
       - "scripts/npm/tests/digitalocean-rollout.test.ts"
+      - "scripts/npm/tests/public-chrome.test.ts"
       - "scripts/npm/tests/resolve-app-release-notes.test.ts"
+      - "scripts/npm/tests/theme-init.test.ts"
+      - "scripts/npm/tests/website-size.test.ts"
       - "package.json"
       - "pnpm-lock.yaml"
   merge_group:
@@ -73,8 +87,15 @@ jobs:
       - name: install test dependencies
         run: pnpm install --frozen-lockfile --ignore-scripts
 
-      - name: test app release notes and image smoke checks
-        run: pnpm vitest run scripts/npm/tests/resolve-app-release-notes.test.ts scripts/npm/tests/check-wasm-externref-table.test.ts
+      - name: test app release notes, chrome, and size checks
+        run: >-
+          pnpm vitest run
+          scripts/npm/tests/resolve-app-release-notes.test.ts
+          scripts/npm/tests/check-wasm-externref-table.test.ts
+          scripts/npm/tests/public-chrome.test.ts
+          scripts/npm/tests/deferred-hydration.test.ts
+          scripts/npm/tests/theme-init.test.ts
+          scripts/npm/tests/website-size.test.ts
 
       - name: test installed deployment helpers in isolated Linux
         run: |
@@ -204,6 +225,22 @@ jobs:
             found && $1 == "version = " { print $2; exit }' app/Cargo.toml)"
           test -n "$version"
           app/deploy/verify-image.sh monochange-app:smoke "$version"
+
+      - name: check website bundle size
+        run: |
+          set -euo pipefail
+          site_dir="$(mktemp -d)"
+          container_id=""
+          cleanup() {
+            if [ -n "$container_id" ]; then
+              docker rm -f "$container_id" >/dev/null 2>&1 || true
+            fi
+            rm -rf "$site_dir"
+          }
+          trap cleanup EXIT
+          container_id="$(docker create monochange-app:smoke)"
+          docker cp "$container_id:/app/site/." "$site_dir/"
+          node scripts/website-size.ts check --site-root "$site_dir"
 
       # Only after the smoke check passed, stamp the exact full-SHA tag so
       # `docker load` on the Droplet restores precisely this image.

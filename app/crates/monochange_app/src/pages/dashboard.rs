@@ -124,7 +124,7 @@ impl LazyRoute for DashboardRoute {
 fn DashboardNotice(title: &'static str, message: &'static str) -> impl IntoView {
 	view! {
 		<div class="status-page">
-			<div><img src="/branding/mark.svg" width="64" height="64" alt="" class="mx-auto" /><h1>{title}</h1><p>{message}</p><div class="actions"><a href="/login" class="button button-brand">"Continue with GitHub"</a><a href=BOOK_URL class="text-link">"Read the docs"</a></div></div>
+			<div><img src="/branding/mark.svg" width="64" height="64" alt="" class="mx-auto" /><h1>{title}</h1><p>{message}</p><div class="actions"><a href="/login" target="_self" class="button button-brand">"Continue with GitHub"</a><a href=BOOK_URL target="_self" class="text-link">"Read the docs"</a></div></div>
 		</div>
 	}
 }
@@ -201,7 +201,7 @@ fn DashboardContent(
 				}}
 
 			</section>
-			<div class="workspace-guide"><h2>"Plan a release from your CLI"</h2><p>"Use the CLI locally or in your existing CI workflow to configure and review each repository's release plan."</p><a href=crate::links::FIRST_PLAN_URL class="text-link">"Plan your first release" <ArrowIcon /></a></div>
+			<div class="workspace-guide"><h2>"Plan a release from your CLI"</h2><p>"Use the CLI locally or in your existing CI workflow to configure and review each repository's release plan."</p><a href=crate::links::FIRST_PLAN_URL target="_self" class="text-link">"Plan your first release" <ArrowIcon /></a></div>
 		</div>
 	}
 }
@@ -263,7 +263,7 @@ fn OrganizationCard(
 				<summary class="organization-toggle">"Repositories"<span class="sr-only">{format!(" in {login}")}</span><ChevronIcon /></summary>
 				<div class="organization-body">
 					<RepositoryPager repositories=organization.repositories search=search label=format!("{login} repositories") model_config=Some(model_config) />
-					<a href=path class="text-link">"Manage " {login.clone()} "'s projects" <ArrowIcon /></a>
+					<a href=path target="_self" class="text-link">"Manage " {login.clone()} "'s projects" <ArrowIcon /></a>
 				</div>
 			</details>
 		</li>
@@ -366,7 +366,7 @@ fn ReleaseCutSuggestionItem(suggestion: ReleaseCutSuggestion) -> impl IntoView {
 			<div class="suggestion-header">
 				<div class="suggestion-meta">
 					<h3>{suggestion.repository}</h3>
-					<p>{suggestion.burst_summary} " · " <a href=guide_url class="text-link">"How frozen cuts work"</a></p>
+					<p>{suggestion.burst_summary} " · " <a href=guide_url target="_self" class="text-link">"How frozen cuts work"</a></p>
 				</div>
 				<div class="suggestion-actions">
 					<ActionForm action=setup_action>
@@ -442,10 +442,10 @@ fn RepositoryConnectionPanel(
 						<div class="availability-note">
 							<h2>"The monochange GitHub App isn't available yet"</h2>
 							<p>"New repositories can't be connected until it is. The CLI works now, and repositories you already connected keep working."</p>
-							<a href="/install#github-app" class="text-link">"About the GitHub App" <ArrowIcon /></a>
+							<a href="/install#github-app" target="_self" class="text-link">"About the GitHub App" <ArrowIcon /></a>
 						</div>
 					}.into_any(),
-					Ok(RepositoryConnectionStatus::SignedOut) => view! { <a href="/login" class="button button-brand">"Sign in to connect repositories"</a> }.into_any(),
+					Ok(RepositoryConnectionStatus::SignedOut) => view! { <a href="/login" target="_self" class="button button-brand">"Sign in to connect repositories"</a> }.into_any(),
 					Err(_) => view! {
 						<h2>"Repository setup couldn't be loaded"</h2>
 						<p>"Please reload the page to try again."</p>

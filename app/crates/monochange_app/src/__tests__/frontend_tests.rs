@@ -367,24 +367,42 @@ fn only_public_links_and_buttons_defer(
 }
 
 #[rstest::rstest]
-#[case("/", monochange_app_api::sessions::Principal::Anonymous, true)]
+#[case("/", monochange_app_api::sessions::Principal::Anonymous, true, false)]
 #[case(
 	"/book/install",
 	monochange_app_api::sessions::Principal::Anonymous,
+	true,
+	false
+)]
+#[case(
+	"/projects",
+	monochange_app_api::sessions::Principal::Anonymous,
+	false,
 	true
 )]
-#[case("/projects", monochange_app_api::sessions::Principal::Anonymous, true)]
-#[case("/projects", monochange_app_api::sessions::Principal::Stale, true)]
-#[case("/projects", monochange_app_api::sessions::Principal::Invalid, false)]
+#[case(
+	"/projects",
+	monochange_app_api::sessions::Principal::Stale,
+	false,
+	true
+)]
+#[case(
+	"/projects",
+	monochange_app_api::sessions::Principal::Invalid,
+	false,
+	false
+)]
 #[case(
 	"/dashboard",
 	monochange_app_api::sessions::Principal::Anonymous,
+	false,
 	false
 )]
 #[tokio::test]
 async fn server_policy_controls_preloads(
 	#[case] path: &'static str,
 	#[case] principal: monochange_app_api::sessions::Principal,
+	#[case] public_ssr: bool,
 	#[case] deferred: bool,
 ) {
 	let options = LeptosOptions::builder()
@@ -399,14 +417,19 @@ async fn server_policy_controls_preloads(
 		view! { <FrontendScripts options=options.clone() frontend=Frontend::current() /> }
 	})
 	.await;
-	assert_eq!(html.contains("rel=\"modulepreload\""), !deferred, "{html}");
-	assert_eq!(
-		html.contains("type=\"application/wasm\""),
-		!deferred,
-		"{html}"
-	);
-	assert!(
-		html.contains(&format!("data-deferred-hydration=\"{deferred}\"")),
-		"{html}"
-	);
+	let eager = !public_ssr && !deferred;
+	assert_eq!(html.contains("rel=\"modulepreload\""), eager, "{html}");
+	assert_eq!(html.contains("type=\"application/wasm\""), eager, "{html}");
+	if public_ssr {
+		assert!(html.contains("data-public-ssr=\"true\""), "{html}");
+		assert!(!html.contains("data-deferred-hydration"), "{html}");
+		assert!(!html.contains("monochange_app.js"), "{html}");
+		assert!(!html.contains("monochange_app_bg.wasm"), "{html}");
+	} else {
+		assert!(!html.contains("data-public-ssr"), "{html}");
+		assert!(
+			html.contains(&format!("data-deferred-hydration=\"{deferred}\"")),
+			"{html}"
+		);
+	}
 }

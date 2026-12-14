@@ -27,5 +27,8 @@ leptoskit_rpc = { version = "0.5.1", default-features = false }
 wasm-bindgen = { version = "=0.2.129" }
 
 [profile.release]
+opt-level = "z"
 lto = "thin"
 codegen-units = 1
+strip = true
+panic = "abort"

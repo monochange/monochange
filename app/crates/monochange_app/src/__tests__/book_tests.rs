@@ -94,3 +94,30 @@ fn snippet_adds_ellipses_around_mid_text_matches() {
 	assert!(result.ends_with('…'));
 	assert!(result.contains("targetword"));
 }
+
+#[test]
+fn deflated_book_assets_include_json_schemas_and_reject_corrupt_payloads() {
+	let (mime, etag, bytes) = book_asset_entry("schemas/monochange.schema.json").unwrap();
+	assert_eq!(mime, "application/json");
+	assert!(etag.starts_with('"') && etag.ends_with('"'));
+	assert!(bytes.starts_with(b"{"));
+
+	assert!(decode_book(&[]).is_err());
+	assert!(decode_book(b"not-deflate").is_err());
+	assert!(decode_book_assets(&[]).is_err());
+
+	let compress = |raw: &[u8]| {
+		let mut encoder =
+			flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::fast());
+		std::io::Write::write_all(&mut encoder, raw).unwrap();
+		encoder.finish().unwrap()
+	};
+	assert!(decode_book(&compress(&0_u32.to_le_bytes())).is_err());
+	let mut reader = PayloadReader::new(&[2_u8]);
+	assert!(reader.read_opt_string().is_err());
+	let mut reader = PayloadReader::new(&[]);
+	assert!(reader.read_u8().is_err());
+	assert!(reader.read_usize().is_err());
+	let mut bad_utf8 = PayloadReader::new(&[1, 0, 0, 0, 0xff]);
+	assert!(bad_utf8.read_string().is_err());
+}

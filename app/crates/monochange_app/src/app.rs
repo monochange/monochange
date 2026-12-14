@@ -23,12 +23,18 @@ use monochange_projects::components::footer::Footer;
 
 use crate::components::navbar::NavBar;
 use crate::error::ErrorTemplate;
+#[cfg(not(target_arch = "wasm32"))]
 use crate::links::BOOK_URL;
+#[cfg(not(target_arch = "wasm32"))]
 use crate::pages::book::BookRoute;
+#[cfg(not(target_arch = "wasm32"))]
 use crate::pages::changelog::ChangelogRoute;
 use crate::pages::dashboard::DashboardRoute;
+#[cfg(not(target_arch = "wasm32"))]
 use crate::pages::home::HomeRoute;
+#[cfg(not(target_arch = "wasm32"))]
 use crate::pages::install::InstallRoute;
+#[cfg(not(target_arch = "wasm32"))]
 use crate::pages::pricing::PricingRoute;
 use crate::server_fns::auth::SessionUser;
 
@@ -116,6 +122,49 @@ pub fn SurfaceApp() -> impl IntoView {
 	}
 }
 
+/// Website routes rendered on SSR (all 11 routes, including pure-SSR public pages).
+#[cfg(not(target_arch = "wasm32"))]
+#[component]
+fn WebsiteRoutes() -> impl IntoView {
+	view! {
+		<Routes fallback=|| {
+			view! { <ErrorTemplate status=404 message="Page not found" /> }
+		}>
+			<Route path=path!("/") view={Lazy::<HomeRoute>::new()} />
+			<Route path=path!("/dashboard") view={Lazy::<DashboardRoute>::new()} />
+			<Route path=path!("/install") view={Lazy::<InstallRoute>::new()} />
+			<Route path=path!("/connect") view={Lazy::<ConnectRoute>::new()} />
+			<Route path=path!("/account") view={Lazy::<AccountRoute>::new()} />
+			<Route path=path!("/login") view={Lazy::<LoginRoute>::new()} />
+			<Route path=path!("/pricing") view={Lazy::<PricingRoute>::new()} />
+			<Route path=path!("/changelog") view={Lazy::<ChangelogRoute>::new()} />
+			<Route path=path!("/book") view={Lazy::<BookRoute>::new()} />
+			<Route path=path!("/book/*chapter") view={Lazy::<BookRoute>::new()} />
+			<Route path=path!("/auth/callback") view={Lazy::<AuthCallbackRoute>::new()} />
+		</Routes>
+	}
+}
+
+/// Hydrated website routes compiled into `monochange_app.wasm`.
+///
+/// Public pages (`/`, `/install`, `/pricing`, `/changelog`, `/book`, `/login`)
+/// render as pure SSR with `public-chrome.js`, so their route views and split
+/// chunks stay out of the browser WASM bundle completely.
+#[cfg(target_arch = "wasm32")]
+#[component]
+fn WebsiteRoutes() -> impl IntoView {
+	view! {
+		<Routes fallback=|| {
+			view! { <ErrorTemplate status=404 message="Page not found" /> }
+		}>
+			<Route path=path!("/dashboard") view={Lazy::<DashboardRoute>::new()} />
+			<Route path=path!("/connect") view={Lazy::<ConnectRoute>::new()} />
+			<Route path=path!("/account") view={Lazy::<AccountRoute>::new()} />
+			<Route path=path!("/auth/callback") view={Lazy::<AuthCallbackRoute>::new()} />
+		</Routes>
+	}
+}
+
 /// Root `<App/>` component: the website browser entry.
 #[component]
 pub fn App() -> impl IntoView {
@@ -128,21 +177,7 @@ pub fn App() -> impl IntoView {
 			<monochange_projects::components::canonical::Canonical />
 			<NavBar />
 			<main id="main-content" class="min-h-screen">
-				<Routes fallback=|| {
-					view! { <ErrorTemplate status=404 message="Page not found" /> }
-				}>
-					<Route path=path!("/") view={Lazy::<HomeRoute>::new()} />
-					<Route path=path!("/dashboard") view={Lazy::<DashboardRoute>::new()} />
-					<Route path=path!("/install") view={Lazy::<InstallRoute>::new()} />
-					<Route path=path!("/connect") view={Lazy::<ConnectRoute>::new()} />
-					<Route path=path!("/account") view={Lazy::<AccountRoute>::new()} />
-					<Route path=path!("/login") view={Lazy::<LoginRoute>::new()} />
-					<Route path=path!("/pricing") view={Lazy::<PricingRoute>::new()} />
-					<Route path=path!("/changelog") view={Lazy::<ChangelogRoute>::new()} />
-					<Route path=path!("/book") view={Lazy::<BookRoute>::new()} />
-					<Route path=path!("/book/*chapter") view={Lazy::<BookRoute>::new()} />
-					<Route path=path!("/auth/callback") view={Lazy::<AuthCallbackRoute>::new()} />
-				</Routes>
+				<WebsiteRoutes />
 			</main>
 			<Footer website_version=env!("CARGO_PKG_VERSION") />
 		</Router>
@@ -150,6 +185,7 @@ pub fn App() -> impl IntoView {
 }
 
 // ── Login Page ──
+#[cfg(not(target_arch = "wasm32"))]
 #[component]
 fn LoginPage() -> impl IntoView {
 	let query = leptos_router::hooks::use_query_map();
@@ -265,10 +301,12 @@ fn LoginPage() -> impl IntoView {
 	}
 }
 
-/// Login and device-management pages load independently.
+/// Pure-SSR sign-in page, kept out of the browser WASM bundle.
+#[cfg(not(target_arch = "wasm32"))]
 #[derive(Clone)]
 struct LoginRoute;
 
+#[cfg(not(target_arch = "wasm32"))]
 #[lazy_route]
 impl LazyRoute for LoginRoute {
 	fn data() -> Self {
@@ -342,6 +380,8 @@ impl LazyRoute for AuthCallbackRoute {
 		let AuthCallbackRoute { result } = this;
 		let projects_target =
 			monochange_shared::routing::cross_surface_target("/auth/callback", "/projects");
+		let login_target =
+			monochange_shared::routing::cross_surface_target("/auth/callback", "/login");
 		view! {
 			<Title text="Signing in — monochange" />
 			<section class="site-width auth-result">
@@ -380,7 +420,7 @@ impl LazyRoute for AuthCallbackRoute {
 											</span>
 											<h1>"Sign-in didn't finish."</h1>
 											<p class="auth-detail">{e}</p>
-											<a href="/login" class="button button-brand">"Try again"</a>
+											<a href="/login" target=login_target class="button button-brand">"Try again"</a>
 										</div>
 									}
 									.into_any()

@@ -29,20 +29,50 @@ struct RenderedChapter {
 	sections: Vec<(Option<String>, Option<String>, String)>,
 }
 
-const PRECOMPILED_TYPES: &str = "\
-pub(crate) type PrecompiledHeading = (u8, &'static str, &'static str);
-pub(crate) type PrecompiledChapter = (
-\t&'static str,
-\t&'static str,
-\t&'static str,
-\t&'static str,
-\t&'static str,
-\tu8,
-\t&'static [PrecompiledHeading],
-);
-pub(crate) type PrecompiledSection = (usize, Option<&'static str>, Option<&'static str>, &'static str);
-pub(crate) type PrecompiledBookAsset = (&'static str, &'static str, &'static str, &'static [u8]);
+const COMPILED_BOOK_STUB: &str = "\
+pub(crate) const PRECOMPILED_BOOK_DEFLATE: &[u8] = &[];
+pub(crate) const PRECOMPILED_BOOK_ASSETS_DEFLATE: &[u8] = &[];
 ";
+
+const COMPILED_BOOK_INCLUDES: &str = "\
+pub(crate) const PRECOMPILED_BOOK_DEFLATE: &[u8] = include_bytes!(concat!(env!(\"OUT_DIR\"), \"/compiled_book.deflate\"));
+pub(crate) const PRECOMPILED_BOOK_ASSETS_DEFLATE: &[u8] = include_bytes!(concat!(env!(\"OUT_DIR\"), \"/compiled_book_assets.deflate\"));
+";
+
+fn write_u32(out: &mut Vec<u8>, value: usize) {
+	let value = u32::try_from(value)
+		.unwrap_or_else(|_| panic!("compiled book payload field exceeds u32: {value}"));
+	out.extend_from_slice(&value.to_le_bytes());
+}
+
+fn write_str(out: &mut Vec<u8>, value: &str) {
+	write_u32(out, value.len());
+	out.extend_from_slice(value.as_bytes());
+}
+
+fn write_opt_str(out: &mut Vec<u8>, value: Option<&str>) {
+	match value {
+		Some(text) => {
+			out.push(1);
+			write_str(out, text);
+		}
+		None => out.push(0),
+	}
+}
+
+fn write_bytes(out: &mut Vec<u8>, value: &[u8]) {
+	write_u32(out, value.len());
+	out.extend_from_slice(value);
+}
+
+fn compress_deflate(raw: &[u8]) -> Vec<u8> {
+	let mut encoder = flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::best());
+	std::io::Write::write_all(&mut encoder, raw)
+		.unwrap_or_else(|error| panic!("failed to compress compiled book payload: {error}"));
+	encoder
+		.finish()
+		.unwrap_or_else(|error| panic!("failed to finish compiled book compression: {error}"))
+}
 
 fn main() {
 	let out_dir =
@@ -50,13 +80,7 @@ fn main() {
 	let out_file = out_dir.join("compiled_book.rs");
 
 	if std::env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("wasm32") {
-		let stub = format!(
-			"{PRECOMPILED_TYPES}\
-pub(crate) const PRECOMPILED_CHAPTERS: &[PrecompiledChapter] = &[];\n\
-pub(crate) const PRECOMPILED_SECTIONS: &[PrecompiledSection] = &[];\n\
-pub(crate) const PRECOMPILED_BOOK_ASSETS: &[PrecompiledBookAsset] = &[];\n"
-		);
-		if let Err(error) = fs::write(&out_file, stub) {
+		if let Err(error) = fs::write(&out_file, COMPILED_BOOK_STUB) {
 			panic!("failed to write empty compiled_book.rs stub: {error}");
 		}
 		return;
@@ -165,54 +189,69 @@ pub(crate) const PRECOMPILED_BOOK_ASSETS: &[PrecompiledBookAsset] = &[];\n"
 		})
 	};
 
-	let mut generated = String::from(PRECOMPILED_TYPES);
-	generated.push_str("pub(crate) const PRECOMPILED_CHAPTERS: &[PrecompiledChapter] = &[\n");
-	let mut sections_code =
-		String::from("pub(crate) const PRECOMPILED_SECTIONS: &[PrecompiledSection] = &[\n");
+	let mut book_raw = Vec::new();
+	write_u32(&mut book_raw, raw_chapters.len());
+	let mut sections: Vec<(usize, Option<String>, Option<String>, String)> = Vec::new();
 
 	for (chapter_index, ((title, source, section, depth, _), rendered)) in
 		raw_chapters.into_iter().zip(rendered_chapters).enumerate()
 	{
 		let href = chapter_href(&source);
-		let html = rendered.html;
-		let _ = write!(
-			generated,
-			"\t({title:?}, {href:?}, {html:?}, {source:?}, {section:?}, {depth}_u8, &["
-		);
+		write_str(&mut book_raw, &title);
+		write_str(&mut book_raw, &href);
+		write_str(&mut book_raw, &rendered.html);
+		write_str(&mut book_raw, &source);
+		write_str(&mut book_raw, &section);
+		book_raw.push(depth);
+		write_u32(&mut book_raw, rendered.headings.len());
 		for (level, text, id) in rendered.headings {
-			let _ = write!(generated, "({level}_u8, {text:?}, {id:?}), ");
+			book_raw.push(level);
+			write_str(&mut book_raw, &text);
+			write_str(&mut book_raw, &id);
 		}
-		generated.push_str("]),\n");
-
 		for (heading, anchor, text) in rendered.sections {
-			let _ = writeln!(
-				sections_code,
-				"\t({chapter_index}, {heading:?}, {anchor:?}, {text:?}),"
-			);
+			sections.push((chapter_index, heading, anchor, text));
 		}
 	}
-	generated.push_str("];\n");
-	sections_code.push_str("];\n");
-	generated.push_str(&sections_code);
+
+	write_u32(&mut book_raw, sections.len());
+	for (chapter_index, heading, anchor, text) in sections {
+		write_u32(&mut book_raw, chapter_index);
+		write_opt_str(&mut book_raw, heading.as_deref());
+		write_opt_str(&mut book_raw, anchor.as_deref());
+		write_str(&mut book_raw, &text);
+	}
+
+	let compressed_book = compress_deflate(&book_raw);
+	if let Err(error) = fs::write(out_dir.join("compiled_book.deflate"), compressed_book) {
+		panic!("failed to write compiled_book.deflate: {error}");
+	}
 
 	let mut assets = Vec::new();
 	collect_book_assets(&docs_root, &docs_root, &mut assets);
 	assets.sort_by(|left, right| left.0.cmp(&right.0));
-	generated.push_str("pub(crate) const PRECOMPILED_BOOK_ASSETS: &[PrecompiledBookAsset] = &[\n");
+	let mut assets_raw = Vec::new();
+	write_u32(&mut assets_raw, assets.len());
 	for (rel_path, mime, abs_path) in assets {
 		let bytes = fs::read(&abs_path)
 			.unwrap_or_else(|error| panic!("failed to read {}: {error}", abs_path.display()));
 		let digest = <sha2::Sha256 as sha2::Digest>::digest(&bytes);
 		let etag = format!("\"{}\"", hex::encode(&digest[..16]));
-		let abs_str = abs_path.to_string_lossy();
-		let _ = writeln!(
-			generated,
-			"\t({rel_path:?}, {mime:?}, {etag:?}, include_bytes!({abs_str:?})),"
-		);
+		write_str(&mut assets_raw, &rel_path);
+		write_str(&mut assets_raw, mime);
+		write_str(&mut assets_raw, &etag);
+		write_bytes(&mut assets_raw, &bytes);
 	}
-	generated.push_str("];\n");
 
-	if let Err(error) = fs::write(&out_file, generated) {
+	let compressed_assets = compress_deflate(&assets_raw);
+	if let Err(error) = fs::write(
+		out_dir.join("compiled_book_assets.deflate"),
+		compressed_assets,
+	) {
+		panic!("failed to write compiled_book_assets.deflate: {error}");
+	}
+
+	if let Err(error) = fs::write(&out_file, COMPILED_BOOK_INCLUDES) {
 		panic!("failed to write compiled_book.rs: {error}");
 	}
 }

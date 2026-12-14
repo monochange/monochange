@@ -97,37 +97,60 @@ pub fn request_path() -> String {
 		.map_or_else(String::new, |url| url.path().to_owned())
 }
 
-/// The small loader waits for input on public documents and replays WASM controls.
+/// The small loader waits for input on deferred hydrated documents and replays WASM controls.
 const HYDRATION_SCRIPT: &str = include_str!("hydration.js");
+
+/// Lightweight progressive enhancement for pure-SSR public routes (zero WASM).
+const PUBLIC_CHROME_SCRIPT: &str = include_str!("public-chrome.js");
+
+fn strip_inline_script(source: &str) -> String {
+	let mut source = source;
+	if let Some(rest) = source.trim_start().strip_prefix("/*")
+		&& let Some((_, after)) = rest.split_once("*/")
+	{
+		source = after;
+	}
+	source
+		.lines()
+		.map(str::trim)
+		.filter(|line| !line.is_empty() && !line.starts_with("//"))
+		.collect::<Vec<_>>()
+		.join("\n")
+}
 
 /// Pre-minified inline hydration loader computed once per server process so
 /// `hydration.js` stays readable for coverage tests while documents ship ~45%
 /// fewer inline script bytes.
 fn minified_hydration_loader() -> &'static str {
 	static LOADER: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
-		let mut source = HYDRATION_SCRIPT;
-		if let Some(rest) = source.trim_start().strip_prefix("/*")
-			&& let Some((_, after)) = rest.split_once("*/")
-		{
-			source = after;
-		}
-		let stripped: String = source
-			.lines()
-			.map(str::trim)
-			.filter(|line| !line.is_empty() && !line.starts_with("//"))
-			.collect::<Vec<_>>()
-			.join("\n");
-		stripped.trim_end_matches(';').to_owned()
+		strip_inline_script(HYDRATION_SCRIPT)
+			.trim_end_matches(';')
+			.to_owned()
 	});
 	LOADER.as_str()
 }
 
-/// Only these documents have links and buttons, with no editable form state.
+/// Pre-minified progressive enhancement script for pure-SSR public pages.
+fn minified_public_chrome() -> &'static str {
+	static SCRIPT: std::sync::LazyLock<String> =
+		std::sync::LazyLock::new(|| strip_inline_script(PUBLIC_CHROME_SCRIPT));
+	SCRIPT.as_str()
+}
+
+/// Whether `path` renders as a pure-SSR public document with zero WASM.
 ///
 /// The public set comes from the generated file routes, so adding a page
 /// updates the policy with its route instead of with a second URL list.
+fn is_public_ssr(path: &str) -> bool {
+	crate::typed_routes::is_deferred_public_path(path)
+}
+
+/// Whether a hydrated document waits for user interaction before fetching WASM.
+///
+/// Signed-out `/projects` renders its public landing page and defers
+/// `monochange_projects_web` until interaction or idle.
 fn defer_hydration(path: &str, signed_out: bool) -> bool {
-	crate::typed_routes::is_deferred_public_path(path) || (path == "/projects" && signed_out)
+	is_public_ssr(path) || (path == "/projects" && signed_out)
 }
 
 /// Parsed split manifests per frontend: `(pkg url prefix, preloads, loader)`.
@@ -180,6 +203,10 @@ fn read_manifest(frontend: &Frontend, site_root: &str) -> Option<SplitManifest> 
 /// The hydration head for one frontend: entry preloads and the split-manifest
 /// context the SSR stream reads for lazy-chunk preloads.
 ///
+/// Public website routes (`/`, `/install`, `/pricing`, `/changelog`, `/login`,
+/// `/book`, `/book/*`) ship pure SSR plus [`PUBLIC_CHROME_SCRIPT`] with zero
+/// WASM preloads or hydration scripts.
+///
 /// Renders nothing on the client: hydration mounts the route tree over the
 /// server document, and these tags belong to the server-rendered head only.
 #[component]
@@ -190,11 +217,23 @@ pub fn FrontendScripts(
 	/// The frontend whose bundle this document loads.
 	frontend: Frontend,
 ) -> impl IntoView {
-	let entry_js = frontend.entry_js();
-	let entry_wasm = frontend.entry_wasm();
 	let path = use_context::<RequestUrl>()
 		.and_then(|request| request.parse().ok())
 		.map_or_else(String::new, |url| url.path().to_owned());
+
+	if is_public_ssr(&path) {
+		let chrome = minified_public_chrome();
+		return view! {
+			<link rel="preload" href="/fonts/bricolage-800.woff2" r#as="font" r#type="font/woff2" crossorigin="anonymous" />
+			<link rel="preload" href="/fonts/hanken-400.woff2" r#as="font" r#type="font/woff2" crossorigin="anonymous" />
+			<link rel="preload" href="/fonts/hanken-700.woff2" r#as="font" r#type="font/woff2" crossorigin="anonymous" />
+			<script data-public-ssr="true" inner_html=chrome></script>
+		}
+		.into_any();
+	}
+
+	let entry_js = frontend.entry_js();
+	let entry_wasm = frontend.entry_wasm();
 	let signed_out = use_context::<axum::http::request::Parts>()
 		.and_then(|parts| {
 			parts
@@ -241,6 +280,7 @@ pub fn FrontendScripts(
 		})}
 		<script r#type=(!defer).then_some("module") data-deferred-hydration=defer.to_string()>{script}</script>
 	}
+	.into_any()
 }
 
 #[cfg(test)]
