@@ -474,6 +474,7 @@ case "$cmd" in
       *Uid*) echo "1000" ;;
       *NoNewPrivs*) echo "1" ;;
       *__wasm_split_manifest.json*) echo '{"route":["chunk_0"]}' ;;
+      *grep*) exit 0 ;;
       *) exit 1 ;;
     esac
     ;;

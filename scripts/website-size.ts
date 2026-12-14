@@ -112,11 +112,7 @@ function listFiles(dir, prefix) {
 
 type SiteMeasurement = ReturnType<typeof measure>;
 
-function render(
-	baseline: SiteMeasurement,
-	current: SiteMeasurement,
-	differences: string[],
-) {
+function render(baseline: SiteMeasurement, current: SiteMeasurement, differences: string[]) {
 	const lines = [
 		"## Website bundle size",
 		"",

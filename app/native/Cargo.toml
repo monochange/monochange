@@ -16,19 +16,19 @@ publish = false
 rust-version = "1.91"
 
 [workspace.dependencies]
-leptoskit_plugin_linking = { version = "0.5.0", default-features = false }
+leptoskit_plugin_linking = { version = "0.5.1", default-features = false }
 monochange_shared = { path = "../crates/monochange_shared", features = ["client"] }
-leptoskit_plugin_web_auth = { version = "0.5.0", default-features = false }
-leptoskit_plugin_crypto = { version = "0.5.0", default-features = false }
+leptoskit_plugin_web_auth = { version = "0.5.1", default-features = false }
+leptoskit_plugin_crypto = { version = "0.5.1", default-features = false }
 leptos = { version = "0.9.0-rc0", default-features = false }
 # Upstream leptoskit is pinned to the same published version as the app,
 # extension, and managed CLI. Upgrade all manifest versions, the CLI pin, and
 # the three lockfiles together.
-leptoskit = { version = "0.5.0", default-features = false }
-leptoskit_plugin_http = { version = "0.5.0", default-features = false }
-leptoskit_plugin_secure_store = { version = "0.5.0", default-features = false }
-leptoskit_bridge_ffi = { version = "0.5.0", default-features = false }
-leptoskit_build = { version = "0.5.0", default-features = false }
+leptoskit = { version = "0.5.1", default-features = false }
+leptoskit_plugin_http = { version = "0.5.1", default-features = false }
+leptoskit_plugin_secure_store = { version = "0.5.1", default-features = false }
+leptoskit_bridge_ffi = { version = "0.5.1", default-features = false }
+leptoskit_build = { version = "0.5.1", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
