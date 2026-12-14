@@ -6,7 +6,6 @@ use std::io::BufWriter;
 use monochange_hosting::retry::RetryNotice;
 use monochange_hosting::retry::RetryReason;
 use monochange_hosting::retry::warn_retry;
-use similar::TextDiff;
 
 use super::*;
 use crate::cli_runtime::build_release_request_result;
@@ -961,13 +960,15 @@ fn render_unified_file_diff(path: &Path, before: &[u8], after: &[u8]) -> String 
 	let before_text = String::from_utf8_lossy(before);
 	let after_text = String::from_utf8_lossy(after);
 	let context_radius = before_text.lines().count().max(after_text.lines().count());
-	let diff = TextDiff::from_lines(before_text.as_ref(), after_text.as_ref());
-	let mut unified = diff.unified_diff();
-	unified.context_radius(context_radius).header(
+	unified_diff::render_unified_diff(
+		before_text.as_ref(),
+		after_text.as_ref(),
 		&format!("a/{}", path.display()),
 		&format!("b/{}", path.display()),
-	);
-	unified.to_string().trim_end_matches('\n').to_string()
+		context_radius,
+	)
+	.trim_end_matches('\n')
+	.to_string()
 }
 
 fn render_display_file_diff(diff: &str, colorize: bool) -> String {
@@ -2891,9 +2892,12 @@ async fn request_github_actions_oidc_token(
 		)));
 	}
 
-	response
-		.json::<GithubActionsOidcResponse>()
-		.await
+	let body = response.text().await.map_err(|error| {
+		MonochangeError::Config(format!(
+			"hosted {operation} OIDC token response was invalid: {error}"
+		))
+	})?;
+	serde_json::from_str::<GithubActionsOidcResponse>(&body)
 		.map(|response| response.value)
 		.map_err(|error| {
 			MonochangeError::Config(format!(

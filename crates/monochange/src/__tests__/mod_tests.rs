@@ -21,3 +21,30 @@ mod lib_tests;
 
 #[path = "sync_tests.rs"]
 mod sync_tests;
+
+#[test]
+fn pretty_format_compact_json_matches_serde_json_pretty_exactly() {
+	let sample = serde_json::json!({
+		"empty_obj": {},
+		"empty_arr": [],
+		"nested": {
+			"text": "a:b,c \"quoted\" \\\\ [{]}\nline2",
+			"items": [1, true, false, null, {"k": "v"}],
+		},
+		"count": 42,
+	});
+	let expected = serde_json::to_string_pretty(&sample)
+		.unwrap_or_else(|error| panic!("serde pretty: {error}"));
+	let rendered = OutputFormat::Json
+		.render_json_value(&sample, "sample")
+		.unwrap_or_else(|error| panic!("render pretty: {error}"));
+	assert_eq!(rendered, expected);
+
+	let min = OutputFormat::JsonMin
+		.render_json_value(&sample, "sample")
+		.unwrap_or_else(|error| panic!("render min: {error}"));
+	assert_eq!(
+		min,
+		serde_json::to_string(&sample).unwrap_or_else(|error| panic!("serde min: {error}"))
+	);
+}

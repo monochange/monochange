@@ -556,7 +556,9 @@ pub fn parse_manifest_contents(contents: &str) -> Result<Value, serde_json::Erro
 		cursor += 1;
 	}
 
-	serde_json::from_slice(&bytes)
+	let normalized = String::from_utf8(bytes)
+		.unwrap_or_else(|error| String::from_utf8_lossy(error.as_bytes()).into_owned());
+	serde_json::from_str(&normalized)
 }
 
 /// Replace comments with whitespace so tokens and diagnostic positions stay intact.

@@ -1,40 +1,162 @@
 use std::collections::BTreeSet;
+use std::io::BufRead;
+use std::io::Write;
 use std::path::Path;
 use std::path::PathBuf;
 
 use monochange_config::validate_workspace;
 use monochange_core::CliCommandDefinition;
 use monochange_core::ReleaseManifest;
-use rmcp::ErrorData as McpError;
-use rmcp::ServerHandler;
-use rmcp::ServiceExt;
-use rmcp::handler::server::router::tool::ToolRouter;
-use rmcp::handler::server::wrapper::Parameters;
-use rmcp::model::ContentBlock;
-use rmcp::model::*;
-use rmcp::schemars;
-use rmcp::tool;
-use rmcp::tool_handler;
-use rmcp::tool_router;
 use serde::Deserialize;
 use serde::Serialize;
+use serde_json::Value;
 use serde_json::json;
 
 use crate::ChangeBump;
 use crate::PreparedRelease;
 
+const DEFAULT_PROTOCOL_VERSION: &str = "2025-03-26";
+const SUPPORTED_PROTOCOL_VERSIONS: &[&str] = &["2024-11-05", "2025-03-26", "2025-06-18"];
+const JSON_RPC_PARSE_ERROR: i64 = -32700;
+const JSON_RPC_INVALID_REQUEST: i64 = -32600;
+const JSON_RPC_METHOD_NOT_FOUND: i64 = -32601;
+const JSON_RPC_INVALID_PARAMS: i64 = -32602;
+const JSON_RPC_INTERNAL_ERROR: i64 = -32603;
+
+/// Wrapper matching the MCP parameter signature used by tool handlers.
+#[derive(Debug)]
+pub(crate) struct Parameters<T>(pub T);
+
+/// Structured error returned by MCP JSON-RPC handlers.
+#[derive(Debug, Clone, Eq, PartialEq)]
+pub(crate) struct McpError {
+	pub code: i64,
+	pub message: String,
+}
+
+impl McpError {
+	fn invalid_params(message: impl Into<String>) -> Self {
+		Self {
+			code: JSON_RPC_INVALID_PARAMS,
+			message: message.into(),
+		}
+	}
+
+	fn internal_error(message: impl Into<String>) -> Self {
+		Self {
+			code: JSON_RPC_INTERNAL_ERROR,
+			message: message.into(),
+		}
+	}
+}
+
+impl std::fmt::Display for McpError {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		write!(f, "{} (code {})", self.message, self.code)
+	}
+}
+
+/// Content item returned in an MCP `tools/call` response.
+#[derive(Debug, Clone, Serialize, Eq, PartialEq)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub(crate) enum ContentBlock {
+	Text { text: String },
+}
+
+impl ContentBlock {
+	fn text(text: impl Into<String>) -> Self {
+		Self::Text { text: text.into() }
+	}
+}
+
+/// Result returned by an MCP tool invocation.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct CallToolResult {
+	pub content: Vec<ContentBlock>,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub structured_content: Option<Value>,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub is_error: Option<bool>,
+}
+
+impl CallToolResult {
+	fn success(content: Vec<ContentBlock>) -> Self {
+		Self {
+			content,
+			structured_content: None,
+			is_error: Some(false),
+		}
+	}
+
+	fn error(content: Vec<ContentBlock>) -> Self {
+		Self {
+			content,
+			structured_content: None,
+			is_error: Some(true),
+		}
+	}
+}
+
+/// Server capability descriptor returned during MCP initialization.
+#[derive(Debug, Clone, Serialize)]
+pub(crate) struct ServerCapabilities {
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub tools: Option<Value>,
+}
+
+/// Server metadata returned during MCP initialization.
+#[derive(Debug, Clone, Serialize)]
+pub(crate) struct ServerConfig {
+	pub capabilities: ServerCapabilities,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub instructions: Option<String>,
+}
+
+/// Tool descriptor returned by MCP `tools/list`.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ToolDescriptor {
+	pub name: &'static str,
+	pub description: &'static str,
+	pub input_schema: Value,
+}
+
+#[derive(Debug, Deserialize)]
+struct JsonRpcRequest {
+	#[serde(default)]
+	id: Option<Value>,
+	method: String,
+	#[serde(default)]
+	params: Option<Value>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct InitializeParams {
+	#[serde(default)]
+	protocol_version: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct CallToolParams {
+	name: String,
+	#[serde(default)]
+	arguments: Option<Value>,
+}
+
 /// Common `path` parameter used by MCP tools that operate on a repository root.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Default, Deserialize)]
 pub struct PathParam {
 	pub path: Option<String>,
 }
 
 /// Empty payload for tools that do not need arguments.
-#[derive(Debug, Default, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Default, Deserialize)]
 pub struct EmptyParam {}
 
 /// Input payload for the MCP changeset diagnostics tool.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Default, Deserialize)]
 pub struct DiagnosticsParam {
 	pub path: Option<String>,
 	#[serde(default)]
@@ -42,13 +164,13 @@ pub struct DiagnosticsParam {
 }
 
 /// Input payload for the MCP lint explanation tool.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Deserialize)]
 pub struct LintExplainParam {
 	pub id: String,
 }
 
 /// Input payload for the MCP change-file creation tool.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Deserialize)]
 pub struct ChangeParam {
 	pub path: Option<String>,
 	pub package: Vec<String>,
@@ -64,7 +186,7 @@ pub struct ChangeParam {
 }
 
 /// Input payload for the MCP changeset-policy evaluation tool.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Deserialize)]
 pub struct AffectedParam {
 	pub path: Option<String>,
 	pub changed_paths: Vec<String>,
@@ -73,7 +195,7 @@ pub struct AffectedParam {
 }
 
 /// Input payload for the MCP analyze-changes tool.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Default, Deserialize)]
 pub struct AnalyzeChangesParam {
 	pub path: Option<String>,
 	/// Explicit frame specification (e.g., "working", "main...feature", "pr:target,source")
@@ -85,7 +207,7 @@ pub struct AnalyzeChangesParam {
 }
 
 /// Input payload for the MCP API change classification tool.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Default, Deserialize)]
 pub struct ClassifyChangesParam {
 	pub path: Option<String>,
 	/// Base git ref. Defaults to the repository's remote default branch.
@@ -107,7 +229,7 @@ pub struct ClassifyChangesParam {
 }
 
 /// Input payload for the MCP validate-changeset tool.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Deserialize)]
 pub struct ValidateChangesetParam {
 	pub path: Option<String>,
 	/// Path to the changeset file to validate
@@ -115,7 +237,7 @@ pub struct ValidateChangesetParam {
 }
 
 /// Validation issue for a changeset.
-#[derive(Debug, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Serialize)]
 #[non_exhaustive]
 pub struct ValidationIssue {
 	pub severity: String,
@@ -351,7 +473,7 @@ fn semantic_item_refs(
 }
 
 /// Semver bump accepted by the MCP change-file tool.
-#[derive(Debug, Clone, Copy, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Copy, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum McpChangeBump {
 	None,
@@ -372,34 +494,8 @@ impl From<McpChangeBump> for ChangeBump {
 }
 
 /// Stdio MCP server exposing structured `monochange` tools.
-#[derive(Debug, Clone)]
-pub struct MonochangeMcpServer {
-	#[allow(dead_code)]
-	tool_router: ToolRouter<Self>,
-}
-
-#[tool_handler]
-impl ServerHandler for MonochangeMcpServer {
-	fn get_info(&self) -> ServerConfig {
-		let mut info = ServerConfig::default();
-		info.instructions = Some(
-			"monochange manages versions, manifest linting, change classification, and releases \
-			 across Cargo, npm/pnpm/Yarn/Bun, Dart/Flutter, Python, Go, Swift, CocoaPods, Gradle, \
-			 and GitHub Actions workspaces. All tools except monochange_change are read-only or \
-			 dry-run. Read monochange.toml (and .monochange/overrides.toml if present) first, \
-			 inspect packages with monochange_discover, classify changes with \
-			 monochange_classify_changes (note: MCP sets skip_cli_snapshots=true; use `monochange \
-			 change classify` over the CLI when packages register CLI snapshot emitters), author \
-			 explicit .changeset files with monochange_change, validate with \
-			 monochange_validate_changeset and monochange_validate, and preview with \
-			 monochange_release_preview or monochange_release_manifest. Run `monochange skill read \
-			 mcp` for full offline agent guidance."
-				.into(),
-		);
-		info.capabilities = ServerCapabilities::builder().enable_tools().build();
-		info
-	}
-}
+#[derive(Debug, Clone, Default)]
+pub struct MonochangeMcpServer;
 
 fn resolve_root(path: Option<&str>) -> PathBuf {
 	resolve_root_with_current_dir(path, std::env::current_dir)
@@ -416,7 +512,7 @@ fn resolve_root_with_current_dir(
 	PathBuf::from(path_str)
 }
 
-fn json_result(value: serde_json::Value) -> CallToolResult {
+fn json_result(value: Value) -> CallToolResult {
 	let text = serde_json::to_string_pretty(&value)
 		.unwrap_or_else(|_| "{\"ok\":false,\"summary\":\"failed to serialize\"}".to_string());
 	let mut result = CallToolResult::success(vec![ContentBlock::text(text)]);
@@ -424,7 +520,7 @@ fn json_result(value: serde_json::Value) -> CallToolResult {
 	result
 }
 
-fn json_error_result(value: serde_json::Value) -> CallToolResult {
+fn json_error_result(value: Value) -> CallToolResult {
 	let text = serde_json::to_string_pretty(&value)
 		.unwrap_or_else(|_| "{\"ok\":false,\"summary\":\"failed to serialize\"}".to_string());
 	let mut result = CallToolResult::error(vec![ContentBlock::text(text)]);
@@ -443,7 +539,7 @@ fn manifest_for_prepared_release(prepared_release: &PreparedRelease) -> ReleaseM
 	super::build_release_manifest(&cli_command, prepared_release, None)
 }
 
-fn prepared_release_value(prepared_release: &PreparedRelease) -> serde_json::Value {
+fn prepared_release_value(prepared_release: &PreparedRelease) -> Value {
 	json!({
 		"dry_run": prepared_release.dry_run,
 		"version": prepared_release.version,
@@ -458,20 +554,401 @@ fn prepared_release_value(prepared_release: &PreparedRelease) -> serde_json::Val
 	})
 }
 
-#[tool_router]
+fn path_schema() -> Value {
+	json!({
+		"type": "object",
+		"properties": {
+			"path": { "type": ["string", "null"] }
+		}
+	})
+}
+
+fn parse_tool_arguments<T: for<'de> Deserialize<'de>>(
+	arguments: Option<Value>,
+) -> Result<T, McpError> {
+	let raw = arguments.unwrap_or_else(|| json!({}));
+	serde_json::from_value(raw)
+		.map_err(|error| McpError::invalid_params(format!("invalid tool arguments: {error}")))
+}
+
+fn negotiate_protocol_version(requested: Option<&str>) -> String {
+	match requested {
+		Some(version) if SUPPORTED_PROTOCOL_VERSIONS.contains(&version) => version.to_string(),
+		_ => DEFAULT_PROTOCOL_VERSION.to_string(),
+	}
+}
+
+fn json_rpc_result(id: &Value, result: &Value) -> Value {
+	json!({
+		"jsonrpc": "2.0",
+		"id": id,
+		"result": result,
+	})
+}
+
+fn json_rpc_error(id: &Value, code: i64, message: impl Into<String>) -> Value {
+	json!({
+		"jsonrpc": "2.0",
+		"id": id,
+		"error": {
+			"code": code,
+			"message": message.into(),
+		},
+	})
+}
+
+#[allow(clippy::unused_self, clippy::unnecessary_wraps)]
 impl MonochangeMcpServer {
-	/// Construct a server with the default tool router.
+	/// Construct a server with the default tool registry.
 	pub fn new() -> Self {
-		Self {
-			tool_router: Self::tool_router(),
+		Self
+	}
+
+	pub(crate) fn get_info(&self) -> ServerConfig {
+		ServerConfig {
+			capabilities: ServerCapabilities {
+				tools: Some(json!({})),
+			},
+			instructions: Some(
+				"monochange manages versions, manifest linting, change classification, and releases \
+				 across Cargo, npm/pnpm/Yarn/Bun, Dart/Flutter, Python, Go, Swift, CocoaPods, Gradle, \
+				 and GitHub Actions workspaces. All tools except monochange_change are read-only or \
+				 dry-run. Read monochange.toml (and .monochange/overrides.toml if present) first, \
+				 inspect packages with monochange_discover, classify changes with \
+				 monochange_classify_changes (note: MCP sets skip_cli_snapshots=true; use `monochange \
+				 change classify` over the CLI when packages register CLI snapshot emitters), author \
+				 explicit .changeset files with monochange_change, validate with \
+				 monochange_validate_changeset and monochange_validate, and preview with \
+				 monochange_release_preview or monochange_release_manifest. Run `monochange skill read \
+				 mcp` for full offline agent guidance."
+					.into(),
+			),
 		}
 	}
 
-	#[tool(
-		name = "monochange_validate",
-		description = "Validate monochange.toml and .changeset targets for a repository."
-	)]
-	async fn validate(
+	pub(crate) fn list_tools(&self) -> Vec<ToolDescriptor> {
+		vec![
+			ToolDescriptor {
+				name: "monochange_validate",
+				description: "Validate monochange.toml and .changeset targets for a repository.",
+				input_schema: path_schema(),
+			},
+			ToolDescriptor {
+				name: "monochange_discover",
+				description: "Discover packages, dependencies, and groups across the repository.",
+				input_schema: path_schema(),
+			},
+			ToolDescriptor {
+				name: "monochange_diagnostics",
+				description: "Inspect pending changesets with git and review context as structured JSON.",
+				input_schema: json!({
+					"type": "object",
+					"properties": {
+						"path": { "type": ["string", "null"] },
+						"changeset": {
+							"type": "array",
+							"items": { "type": "string" }
+						}
+					}
+				}),
+			},
+			ToolDescriptor {
+				name: "monochange_change",
+				description: "Write a .changeset markdown file for one or more package or group ids.",
+				input_schema: json!({
+					"type": "object",
+					"required": ["package", "bump", "reason"],
+					"properties": {
+						"path": { "type": ["string", "null"] },
+						"package": {
+							"type": "array",
+							"items": { "type": "string" }
+						},
+						"bump": {
+							"type": "string",
+							"enum": ["none", "patch", "minor", "major"]
+						},
+						"version": { "type": ["string", "null"] },
+						"reason": { "type": "string" },
+						"type": { "type": ["string", "null"] },
+						"caused_by": {
+							"type": "array",
+							"items": { "type": "string" }
+						},
+						"details": { "type": ["string", "null"] },
+						"output": { "type": ["string", "null"] }
+					}
+				}),
+			},
+			ToolDescriptor {
+				name: "monochange_release_preview",
+				description: "Prepare a dry-run release preview from discovered .changeset files.",
+				input_schema: path_schema(),
+			},
+			ToolDescriptor {
+				name: "monochange_release_manifest",
+				description: "Generate a dry-run release manifest JSON document for downstream automation.",
+				input_schema: path_schema(),
+			},
+			ToolDescriptor {
+				name: "monochange_affected_packages",
+				description: "Evaluate changeset policy from changed paths and optional labels.",
+				input_schema: json!({
+					"type": "object",
+					"required": ["changed_paths"],
+					"properties": {
+						"path": { "type": ["string", "null"] },
+						"changed_paths": {
+							"type": "array",
+							"items": { "type": "string" }
+						},
+						"labels": {
+							"type": "array",
+							"items": { "type": "string" }
+						}
+					}
+				}),
+			},
+			ToolDescriptor {
+				name: "monochange_lint_catalog",
+				description: "List registered manifest lint rules and presets as structured JSON.",
+				input_schema: json!({
+					"type": "object",
+					"properties": {}
+				}),
+			},
+			ToolDescriptor {
+				name: "monochange_lint_explain",
+				description: "Explain one manifest lint rule or preset as structured JSON.",
+				input_schema: json!({
+					"type": "object",
+					"required": ["id"],
+					"properties": {
+						"id": { "type": "string" }
+					}
+				}),
+			},
+			ToolDescriptor {
+				name: "monochange_analyze_changes",
+				description: "Analyze git diff and return ecosystem-specific semantic diffs for changed packages.",
+				input_schema: json!({
+					"type": "object",
+					"properties": {
+						"path": { "type": ["string", "null"] },
+						"frame": { "type": ["string", "null"] },
+						"detection_level": { "type": ["string", "null"] },
+						"max_suggestions": { "type": ["integer", "null"], "minimum": 0 }
+					}
+				}),
+			},
+			ToolDescriptor {
+				name: "monochange_classify_changes",
+				description: "Compare the pull-request candidate with the default branch and latest release, then return evidence-backed package bump recommendations.",
+				input_schema: json!({
+					"type": "object",
+					"properties": {
+						"path": { "type": ["string", "null"] },
+						"base": { "type": ["string", "null"] },
+						"head": { "type": ["string", "null"] },
+						"release": { "type": ["string", "null"] },
+						"packages": {
+							"type": "array",
+							"items": { "type": "string" }
+						},
+						"detection_level": { "type": ["string", "null"] },
+						"include_unchanged": { "type": "boolean" },
+						"dependency_propagation": { "type": ["string", "null"] }
+					}
+				}),
+			},
+			ToolDescriptor {
+				name: "monochange_validate_changeset",
+				description: "Validate that a changeset matches the current semantic diff for its targeted packages.",
+				input_schema: json!({
+					"type": "object",
+					"required": ["changeset_path"],
+					"properties": {
+						"path": { "type": ["string", "null"] },
+						"changeset_path": { "type": "string" }
+					}
+				}),
+			},
+		]
+	}
+
+	async fn dispatch_tool(
+		&self,
+		name: &str,
+		arguments: Option<Value>,
+	) -> Result<CallToolResult, McpError> {
+		match name {
+			"monochange_validate" => self.validate(Parameters(parse_tool_arguments(arguments)?)),
+			"monochange_discover" => self.discover(Parameters(parse_tool_arguments(arguments)?)),
+			"monochange_diagnostics" => {
+				self.diagnostics(Parameters(parse_tool_arguments(arguments)?))
+					.await
+			}
+			"monochange_change" => self.change(Parameters(parse_tool_arguments(arguments)?)),
+			"monochange_release_preview" => {
+				self.release_preview(Parameters(parse_tool_arguments(arguments)?))
+					.await
+			}
+			"monochange_release_manifest" => {
+				self.release_manifest(Parameters(parse_tool_arguments(arguments)?))
+					.await
+			}
+			"monochange_affected_packages" => {
+				self.affected_packages(Parameters(parse_tool_arguments(arguments)?))
+					.await
+			}
+			"monochange_lint_catalog" => {
+				self.lint_catalog(Parameters(parse_tool_arguments(arguments)?))
+			}
+			"monochange_lint_explain" => {
+				self.lint_explain(Parameters(parse_tool_arguments(arguments)?))
+			}
+			"monochange_analyze_changes" => {
+				self.analyze_changes(Parameters(parse_tool_arguments(arguments)?))
+			}
+			"monochange_classify_changes" => {
+				self.classify_changes(Parameters(parse_tool_arguments(arguments)?))
+			}
+			"monochange_validate_changeset" => {
+				self.validate_changeset(Parameters(parse_tool_arguments(arguments)?))
+			}
+			other => Err(McpError::invalid_params(format!("unknown tool `{other}`"))),
+		}
+	}
+
+	pub(crate) async fn handle_json_rpc_line(&self, line: &str) -> Option<Value> {
+		let trimmed = line.trim();
+		if trimmed.is_empty() {
+			return None;
+		}
+
+		let raw_value: Value = match serde_json::from_str(trimmed) {
+			Ok(value) => value,
+			Err(error) => {
+				return Some(json_rpc_error(
+					&Value::Null,
+					JSON_RPC_PARSE_ERROR,
+					format!("parse error: {error}"),
+				));
+			}
+		};
+
+		let fallback_id = raw_value.get("id").cloned();
+		let request: JsonRpcRequest = match serde_json::from_value(raw_value) {
+			Ok(request) => request,
+			Err(error) => {
+				let id = fallback_id.unwrap_or(Value::Null);
+				return Some(json_rpc_error(
+					&id,
+					JSON_RPC_INVALID_REQUEST,
+					format!("invalid request: {error}"),
+				));
+			}
+		};
+
+		let Some(id) = request.id else {
+			// JSON-RPC notifications (e.g. `notifications/initialized`) expect no response.
+			return None;
+		};
+
+		match request.method.as_str() {
+			"initialize" => {
+				let requested_version = request
+					.params
+					.and_then(|value| serde_json::from_value::<InitializeParams>(value).ok())
+					.and_then(|params| params.protocol_version);
+				let info = self.get_info();
+				Some(json_rpc_result(
+					&id,
+					&json!({
+						"protocolVersion": negotiate_protocol_version(requested_version.as_deref()),
+						"capabilities": info.capabilities,
+						"serverInfo": {
+							"name": "monochange",
+							"version": env!("CARGO_PKG_VERSION"),
+						},
+						"instructions": info.instructions,
+					}),
+				))
+			}
+			"ping" => Some(json_rpc_result(&id, &json!({}))),
+			"tools/list" => {
+				Some(json_rpc_result(
+					&id,
+					&json!({
+						"tools": self.list_tools(),
+					}),
+				))
+			}
+			"tools/call" => {
+				let params: CallToolParams = match request
+					.params
+					.ok_or_else(|| McpError::invalid_params("missing tools/call params"))
+					.and_then(|value| {
+						serde_json::from_value(value).map_err(|error| {
+							McpError::invalid_params(format!("invalid tools/call params: {error}"))
+						})
+					}) {
+					Ok(params) => params,
+					Err(error) => return Some(json_rpc_error(&id, error.code, error.message)),
+				};
+
+				match self.dispatch_tool(&params.name, params.arguments).await {
+					Ok(result) => {
+						match serde_json::to_value(result) {
+							Ok(value) => Some(json_rpc_result(&id, &value)),
+							Err(error) => {
+								Some(json_rpc_error(
+									&id,
+									JSON_RPC_INTERNAL_ERROR,
+									error.to_string(),
+								))
+							}
+						}
+					}
+					Err(error) => Some(json_rpc_error(&id, error.code, error.message)),
+				}
+			}
+			other => {
+				Some(json_rpc_error(
+					&id,
+					JSON_RPC_METHOD_NOT_FOUND,
+					format!("method not found: {other}"),
+				))
+			}
+		}
+	}
+
+	pub(crate) async fn serve_io<R: BufRead, W: Write>(
+		&self,
+		reader: &mut R,
+		writer: &mut W,
+	) -> std::io::Result<()> {
+		let mut line = String::new();
+		loop {
+			line.clear();
+			let bytes_read = reader.read_line(&mut line)?;
+			if bytes_read == 0 {
+				break;
+			}
+
+			if let Some(response) = self.handle_json_rpc_line(&line).await {
+				let encoded = serde_json::to_string(&response)
+					.map_err(|error| std::io::Error::other(error.to_string()))?;
+				writer.write_all(encoded.as_bytes())?;
+				writer.write_all(b"\n")?;
+				writer.flush()?;
+			}
+		}
+
+		Ok(())
+	}
+
+	fn validate(
 		&self,
 		Parameters(params): Parameters<PathParam>,
 	) -> Result<CallToolResult, McpError> {
@@ -495,11 +972,7 @@ impl MonochangeMcpServer {
 		})))
 	}
 
-	#[tool(
-		name = "monochange_discover",
-		description = "Discover packages, dependencies, and groups across the repository."
-	)]
-	async fn discover(
+	fn discover(
 		&self,
 		Parameters(params): Parameters<PathParam>,
 	) -> Result<CallToolResult, McpError> {
@@ -530,10 +1003,6 @@ impl MonochangeMcpServer {
 		})))
 	}
 
-	#[tool(
-		name = "monochange_diagnostics",
-		description = "Inspect pending changesets with git and review context as structured JSON."
-	)]
 	async fn diagnostics(
 		&self,
 		Parameters(params): Parameters<DiagnosticsParam>,
@@ -564,11 +1033,7 @@ impl MonochangeMcpServer {
 		})))
 	}
 
-	#[tool(
-		name = "monochange_change",
-		description = "Write a .changeset markdown file for one or more package or group ids."
-	)]
-	async fn change(
+	fn change(
 		&self,
 		Parameters(params): Parameters<ChangeParam>,
 	) -> Result<CallToolResult, McpError> {
@@ -609,10 +1074,6 @@ impl MonochangeMcpServer {
 		})))
 	}
 
-	#[tool(
-		name = "monochange_release_preview",
-		description = "Prepare a dry-run release preview from discovered .changeset files."
-	)]
 	async fn release_preview(
 		&self,
 		Parameters(params): Parameters<PathParam>,
@@ -643,10 +1104,6 @@ impl MonochangeMcpServer {
 		})))
 	}
 
-	#[tool(
-		name = "monochange_release_manifest",
-		description = "Generate a dry-run release manifest JSON document for downstream automation."
-	)]
 	async fn release_manifest(
 		&self,
 		Parameters(params): Parameters<PathParam>,
@@ -679,10 +1136,6 @@ impl MonochangeMcpServer {
 		})))
 	}
 
-	#[tool(
-		name = "monochange_affected_packages",
-		description = "Evaluate changeset policy from changed paths and optional labels."
-	)]
 	async fn affected_packages(
 		&self,
 		Parameters(params): Parameters<AffectedParam>,
@@ -711,11 +1164,7 @@ impl MonochangeMcpServer {
 		})))
 	}
 
-	#[tool(
-		name = "monochange_lint_catalog",
-		description = "List registered manifest lint rules and presets as structured JSON."
-	)]
-	async fn lint_catalog(
+	fn lint_catalog(
 		&self,
 		Parameters(_params): Parameters<EmptyParam>,
 	) -> Result<CallToolResult, McpError> {
@@ -735,11 +1184,7 @@ impl MonochangeMcpServer {
 		})))
 	}
 
-	#[tool(
-		name = "monochange_lint_explain",
-		description = "Explain one manifest lint rule or preset as structured JSON."
-	)]
-	async fn lint_explain(
+	fn lint_explain(
 		&self,
 		Parameters(params): Parameters<LintExplainParam>,
 	) -> Result<CallToolResult, McpError> {
@@ -771,11 +1216,7 @@ impl MonochangeMcpServer {
 		})))
 	}
 
-	#[tool(
-		name = "monochange_analyze_changes",
-		description = "Analyze git diff and return ecosystem-specific semantic diffs for changed packages."
-	)]
-	async fn analyze_changes(
+	fn analyze_changes(
 		&self,
 		Parameters(params): Parameters<AnalyzeChangesParam>,
 	) -> Result<CallToolResult, McpError> {
@@ -794,7 +1235,7 @@ impl MonochangeMcpServer {
 							"ok": false,
 							"action": "analyze_changes",
 							"root": root,
-							"summary": format!("Failed to detect change frame: {}", e),
+							"summary": format!("Failed to detect change frame: {e}"),
 							"error": e.to_string()
 						})));
 					}
@@ -825,8 +1266,8 @@ impl MonochangeMcpServer {
 			}
 		};
 
-		let analysis_json = serde_json::to_value(&analysis)
-			.map_err(|e| McpError::internal_error(e.to_string(), None))?;
+		let analysis_json =
+			serde_json::to_value(&analysis).map_err(|e| McpError::internal_error(e.to_string()))?;
 
 		let package_count = analysis.package_analyses.len();
 		let semantic_change_count = analysis
@@ -841,19 +1282,13 @@ impl MonochangeMcpServer {
 			"frame": frame.to_string(),
 			"analysis": analysis_json,
 			"summary": format!(
-				"Analyzed {} package(s) and found {} semantic change(s)",
-				package_count,
-				semantic_change_count,
+				"Analyzed {package_count} package(s) and found {semantic_change_count} semantic change(s)",
 			)
 		})))
 	}
 
-	#[tool(
-		name = "monochange_classify_changes",
-		description = "Compare the pull-request candidate with the default branch and latest release, then return evidence-backed package bump recommendations."
-	)]
 	#[coverage(off)]
-	async fn classify_changes(
+	fn classify_changes(
 		&self,
 		Parameters(params): Parameters<ClassifyChangesParam>,
 	) -> Result<CallToolResult, McpError> {
@@ -918,8 +1353,8 @@ impl MonochangeMcpServer {
 				})));
 			}
 		};
-		let report: serde_json::Value = serde_json::from_str(&output)
-			.map_err(|error| McpError::internal_error(error.to_string(), None))?;
+		let report: Value = serde_json::from_str(&output)
+			.map_err(|error| McpError::internal_error(error.to_string()))?;
 
 		Ok(json_result(json!({
 			"ok": true,
@@ -928,11 +1363,7 @@ impl MonochangeMcpServer {
 		})))
 	}
 
-	#[tool(
-		name = "monochange_validate_changeset",
-		description = "Validate that a changeset matches the current semantic diff for its targeted packages."
-	)]
-	async fn validate_changeset(
+	fn validate_changeset(
 		&self,
 		Parameters(params): Parameters<ValidateChangesetParam>,
 	) -> Result<CallToolResult, McpError> {
@@ -1046,19 +1477,15 @@ impl MonochangeMcpServer {
 }
 
 /// Run the stdio MCP server used by `monochange mcp`.
+#[coverage(off)]
 pub async fn run_server() {
 	let server = MonochangeMcpServer::new();
-	let transport = rmcp::transport::io::stdio();
+	let mut reader = std::io::BufReader::new(std::io::stdin());
+	let mut writer = std::io::stdout();
 
-	let running = match server.serve(transport).await {
-		Ok(running) => running,
-		Err(error) => {
-			eprintln!("monochange-mcp: failed to start server: {error}");
-			return;
-		}
-	};
-
-	let _ = running.waiting().await;
+	if let Err(error) = server.serve_io(&mut reader, &mut writer).await {
+		eprintln!("monochange-mcp: failed to serve stdio: {error}");
+	}
 }
 
 #[allow(clippy::disallowed_methods)]

@@ -1,9 +1,8 @@
 //! Canonical formatting for `monochange.toml`.
 //!
-//! Taplo formats TOML whitespace and can alphabetize keys inside a table, but
-//! it does not reorder tables. This module owns the monochange-specific
-//! ordering (sections, package tables, groups, and group members) and then
-//! delegates the final whitespace pass to taplo.
+//! This module owns the monochange-specific ordering (sections, package tables,
+//! groups, and group members) and normalizes TOML whitespace, inline tables,
+//! and multiline arrays directly through `toml_edit`.
 
 use std::cmp::Ordering;
 
@@ -11,6 +10,7 @@ use monochange_core::MonochangeError;
 use monochange_core::MonochangeResult;
 use toml_edit::Array;
 use toml_edit::DocumentMut;
+use toml_edit::InlineTable;
 use toml_edit::Item;
 use toml_edit::Table;
 use toml_edit::Value;
@@ -34,6 +34,8 @@ pub(crate) const ROOT_SECTION_ORDER: &[&str] = &[
 	"ci",
 ];
 
+const ARRAY_COLUMN_WIDTH: usize = 100;
+
 /// Reorder and format a `monochange.toml` document.
 ///
 /// Comments and formatting attached to a table move with that table. The
@@ -55,22 +57,21 @@ pub fn format_workspace_configuration(source: &str) -> MonochangeResult<String> 
 	})?;
 
 	reorder_document(&mut document);
+	format_table_entries(document.as_table_mut());
 
-	let reordered = document.to_string();
-	let formatted = taplo::formatter::format(&reordered, formatter_options());
+	let rendered = document.to_string();
+	let formatted = normalize_rendered_document(&rendered);
 	let formatted = if header.is_empty() {
-		formatted.trim_start_matches(['\r', '\n']).to_string()
+		formatted.trim_start_matches(['\r', '\n'])
 	} else {
-		formatted
+		formatted.as_str()
 	};
-	let mut output = String::with_capacity(header.len() + formatted.len());
+	let mut output = String::with_capacity(header.len() + formatted.len() + 1);
 	output.push_str(&header);
-	output.push_str(&formatted);
+	output.push_str(formatted);
 
 	if !output.is_empty() && !output.ends_with('\n') {
-		// patch-coverage:ignore-start -- taplo always emits a trailing newline; this is a defensive fallback.
 		output.push('\n');
-		// patch-coverage:ignore-end
 	}
 
 	Ok(output)
@@ -415,28 +416,255 @@ fn clear_table_positions(table: &mut Table) {
 	}
 }
 
-fn formatter_options() -> taplo::formatter::Options {
-	taplo::formatter::Options {
-		align_comments: false,
-		align_entries: false,
-		array_auto_collapse: false,
-		array_auto_expand: true,
-		array_trailing_comma: true,
-		column_width: 100,
-		compact_arrays: true,
-		compact_entries: false,
-		compact_inline_tables: false,
-		indent_entries: false,
-		indent_string: "\t".to_string(),
-		indent_tables: false,
-		inline_table_expand: false,
-		reorder_arrays: false,
-		reorder_inline_tables: false,
-		reorder_keys: false,
-		trailing_newline: true,
-		allowed_blank_lines: 1,
-		..taplo::formatter::Options::default()
+fn format_table_entries(table: &mut Table) {
+	for (mut key, item) in table.iter_mut() {
+		match item {
+			Item::Value(value) => {
+				let key_len = key.get().len();
+				let prefix = key
+					.leaf_decor()
+					.prefix()
+					.and_then(|decor| decor.as_str())
+					.map(normalize_comment_prefix)
+					.unwrap_or_default();
+				key.leaf_decor_mut().set_prefix(prefix);
+				key.leaf_decor_mut().set_suffix(" ");
+
+				let suffix = value
+					.decor()
+					.suffix()
+					.and_then(|decor| decor.as_str())
+					.map(normalize_inline_suffix)
+					.unwrap_or_default();
+				value.decor_mut().set_prefix(" ");
+				value.decor_mut().set_suffix(suffix);
+				format_value(value, key_len + 3);
+			}
+			Item::Table(nested) => {
+				let prefix = nested
+					.decor()
+					.prefix()
+					.and_then(|decor| decor.as_str())
+					.map(normalize_comment_prefix)
+					.unwrap_or_default();
+				nested.decor_mut().set_prefix(prefix);
+				format_table_entries(nested);
+			}
+			Item::ArrayOfTables(array) => {
+				for nested in array.iter_mut() {
+					let prefix = nested
+						.decor()
+						.prefix()
+						.and_then(|decor| decor.as_str())
+						.map(normalize_comment_prefix)
+						.unwrap_or_default();
+					nested.decor_mut().set_prefix(prefix);
+					format_table_entries(nested);
+				}
+			}
+			Item::None => {}
+		}
 	}
+}
+
+fn format_value(value: &mut Value, line_prefix_width: usize) {
+	match value {
+		Value::Array(array) => format_array(array, line_prefix_width),
+		Value::InlineTable(inline) => format_inline_table(inline),
+		_ => {}
+	}
+}
+
+fn format_array(array: &mut Array, line_prefix_width: usize) {
+	for item in array.iter_mut() {
+		format_value(item, 4);
+	}
+
+	if array.is_empty() {
+		array.set_trailing("");
+		array.set_trailing_comma(false);
+		return;
+	}
+
+	let already_multiline = array
+		.trailing()
+		.as_str()
+		.is_some_and(|trailing| trailing.contains('\n'))
+		|| array.iter().any(|item| {
+			item.decor()
+				.prefix()
+				.and_then(|prefix| prefix.as_str())
+				.is_some_and(|prefix| prefix.contains('\n'))
+				|| item
+					.decor()
+					.suffix()
+					.and_then(|suffix| suffix.as_str())
+					.is_some_and(|suffix| suffix.contains('\n'))
+		});
+
+	let expand = already_multiline || {
+		let mut single_line_width = line_prefix_width + 2; // `[` and `]`
+		let mut has_multiline_item = false;
+		for (index, item) in array.iter().enumerate() {
+			if index > 0 {
+				single_line_width += 2; // `, `
+			}
+			let mut cloned = item.clone();
+			cloned.decor_mut().clear();
+			let rendered = cloned.to_string();
+			if rendered.contains('\n') {
+				has_multiline_item = true;
+				break;
+			}
+			single_line_width += rendered.len();
+		}
+		has_multiline_item || single_line_width > ARRAY_COLUMN_WIDTH
+	};
+
+	if expand {
+		for item in array.iter_mut() {
+			let formatted_prefix = format_indented_item_prefix(
+				item.decor()
+					.prefix()
+					.and_then(|prefix| prefix.as_str())
+					.unwrap_or_default(),
+			);
+			let formatted_suffix = normalize_inline_suffix(
+				item.decor()
+					.suffix()
+					.and_then(|suffix| suffix.as_str())
+					.unwrap_or_default(),
+			);
+			item.decor_mut().set_prefix(formatted_prefix);
+			item.decor_mut().set_suffix(formatted_suffix);
+		}
+		let trailing = array.trailing().as_str().unwrap_or_default().to_string();
+		array.set_trailing_comma(true);
+		array.set_trailing(format_indented_array_trailing(&trailing));
+	} else {
+		for (index, item) in array.iter_mut().enumerate() {
+			item.decor_mut()
+				.set_prefix(if index == 0 { "" } else { " " });
+			item.decor_mut().set_suffix("");
+		}
+		array.set_trailing_comma(false);
+		array.set_trailing("");
+	}
+}
+
+fn format_inline_table(inline: &mut InlineTable) {
+	let len = inline.len();
+	if len == 0 {
+		return;
+	}
+
+	for (index, (mut key, value)) in inline.iter_mut().enumerate() {
+		key.leaf_decor_mut().set_prefix(" ");
+		key.leaf_decor_mut().set_suffix(" ");
+		value.decor_mut().set_prefix(" ");
+		value
+			.decor_mut()
+			.set_suffix(if index + 1 == len { " " } else { "" });
+		format_value(value, 0);
+	}
+}
+
+fn normalize_comment_prefix(prefix: &str) -> String {
+	if prefix.is_empty() {
+		return String::new();
+	}
+
+	let normalized = prefix.replace("\r\n", "\n");
+	let mut out = String::with_capacity(normalized.len());
+	let mut blank_run = 0usize;
+
+	for segment in normalized.split_inclusive('\n') {
+		let (content, has_newline) = segment
+			.strip_suffix('\n')
+			.map_or((segment, false), |stripped| (stripped, true));
+		let trimmed = content.trim_end_matches([' ', '\t']);
+
+		if trimmed.is_empty() {
+			if has_newline {
+				blank_run += 1;
+				if blank_run <= 2 {
+					out.push('\n');
+				}
+			}
+			continue;
+		}
+
+		blank_run = 0;
+		out.push_str(trimmed);
+		if has_newline {
+			out.push('\n');
+		}
+	}
+
+	out
+}
+
+fn normalize_inline_suffix(suffix: &str) -> String {
+	let trimmed = suffix.trim();
+	if trimmed.is_empty() {
+		String::new()
+	} else {
+		format!(" {trimmed}")
+	}
+}
+
+fn format_indented_item_prefix(prefix: &str) -> String {
+	let mut comment_lines = Vec::new();
+	for line in prefix.lines() {
+		let trimmed = line.trim();
+		if trimmed.starts_with('#') {
+			comment_lines.push(trimmed);
+		}
+	}
+
+	if comment_lines.is_empty() {
+		return "\n\t".to_string();
+	}
+
+	let mut out = String::from("\n");
+	for comment in comment_lines {
+		out.push('\t');
+		out.push_str(comment);
+		out.push('\n');
+	}
+	out.push('\t');
+	out
+}
+
+fn format_indented_array_trailing(trailing: &str) -> String {
+	let mut comment_lines = Vec::new();
+	for line in trailing.lines() {
+		let trimmed = line.trim();
+		if trimmed.starts_with('#') {
+			comment_lines.push(trimmed);
+		}
+	}
+
+	if comment_lines.is_empty() {
+		return "\n".to_string();
+	}
+
+	let mut out = String::from("\n");
+	for comment in comment_lines {
+		out.push('\t');
+		out.push_str(comment);
+		out.push('\n');
+	}
+	out
+}
+
+fn normalize_rendered_document(rendered: &str) -> String {
+	let normalized = rendered.replace("\r\n", "\n");
+	let trimmed = normalized.trim_end_matches('\n');
+	if trimmed.is_empty() {
+		return String::new();
+	}
+	format!("{trimmed}\n")
 }
 
 #[cfg(test)]

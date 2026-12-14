@@ -247,7 +247,11 @@ impl TypeScriptWorkerPool {
 			}
 		};
 
-		serde_json::from_slice(&line).map_err(|error| {
+		let line_str = std::str::from_utf8(&line).map_err(|error| {
+			let stderr = worker_stderr(&worker.stderr);
+			format!("failed to parse TypeScript analyzer output: {error}; stderr: {stderr}")
+		})?;
+		serde_json::from_str(line_str).map_err(|error| {
 			let stderr = worker_stderr(&worker.stderr);
 			format!("failed to parse TypeScript analyzer output: {error}; stderr: {stderr}")
 		})
@@ -627,7 +631,13 @@ fn run_typescript_process(
 		));
 	}
 
-	serde_json::from_slice(&stdout).map_err(|error| {
+	let stdout_str = std::str::from_utf8(&stdout).map_err(|error| {
+		format!(
+			"failed to parse TypeScript analyzer output: {error}; stderr: {}",
+			String::from_utf8_lossy(&stderr).trim()
+		)
+	})?;
+	serde_json::from_str(stdout_str).map_err(|error| {
 		format!(
 			"failed to parse TypeScript analyzer output: {error}; stderr: {}",
 			String::from_utf8_lossy(&stderr).trim()

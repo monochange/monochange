@@ -339,13 +339,13 @@ fn prepared_release_artifact_write_error(
 }
 
 fn read_prepared_release_artifact(path: &Path) -> MonochangeResult<PreparedReleaseArtifact> {
-	let bytes = fs::read(path).map_err(|error| {
+	let contents = fs::read_to_string(path).map_err(|error| {
 		MonochangeError::Io(format!(
 			"failed to read prepared release artifact {}: {error}",
 			path.display()
 		))
 	})?;
-	serde_json::from_slice(&bytes).map_err(|error| {
+	serde_json::from_str(&contents).map_err(|error| {
 		MonochangeError::Config(format!(
 			"failed to parse prepared release artifact {}: {error}",
 			path.display()

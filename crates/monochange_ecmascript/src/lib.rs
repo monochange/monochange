@@ -6,11 +6,11 @@
 //! <!-- {=monochangeEcmascriptCrateDocs|trim|linePrefix:"//! ":true} -->
 //! `monochange_ecmascript` provides shared JavaScript and TypeScript semantic-analysis helpers for `monochange` ecosystem adapters.
 //!
-//! Reach for this crate when you need fast `oxc_parser`-based extraction and diffing of ECMAScript and TypeScript module exports without coupling to a specific package manager.
+//! Reach for this crate when you need fast, zero-dependency extraction and diffing of ECMAScript and TypeScript module exports without coupling to a specific package manager.
 //!
 //! ## Why use it?
 //!
-//! - parse JS, JSX, TS, and TSX modules with `oxc_parser` to extract exported functions, classes, types, interfaces, and values
+//! - scan JS, JSX, TS, and TSX modules to extract exported functions, classes, types, interfaces, and values
 //! - share one module-export snapshot and diff pipeline across npm-family and Deno adapters
 //! - keep ecosystem-specific manifest and lockfile logic in the adapter crates
 //!
@@ -28,6 +28,8 @@
 //! <!-- {/monochangeEcmascriptCrateDocs} -->
 #![forbid(clippy::indexing_slicing)]
 
+mod parser;
+
 use std::collections::BTreeMap;
 use std::collections::HashMap;
 use std::collections::HashSet;
@@ -43,15 +45,6 @@ use monochange_core::PackageSnapshotFile;
 use monochange_core::SemanticChange;
 use monochange_core::SemanticChangeCategory;
 use monochange_core::SemanticChangeKind;
-use oxc_allocator::Allocator;
-use oxc_ast::ast::Declaration;
-use oxc_ast::ast::ExportDefaultDeclarationKind;
-use oxc_ast::ast::ExportSpecifier;
-use oxc_ast::ast::ImportOrExportKind;
-use oxc_ast::ast::ModuleDeclaration;
-use oxc_ast::ast::ModuleExportName;
-use oxc_parser::Parser;
-use oxc_span::SourceType;
 
 #[derive(Debug, Clone, Copy)]
 pub struct EcmascriptExportConfig {
@@ -296,329 +289,26 @@ fn parse_public_symbols(
 	file: &PackageSnapshotFile,
 	config: &EcmascriptExportConfig,
 ) -> Option<Vec<ExportedSymbol>> {
-	let source_type = SourceType::from_path(&file.path).ok()?;
-	let allocator = Allocator::default();
-	let parser_return = Parser::new(&allocator, &file.contents, source_type).parse();
+	if !parser::is_supported_ecmascript_path(&file.path) {
+		return None;
+	}
+
 	let module_prefix = module_prefix_for_file(&file.path, config);
-	let mut symbols = Vec::new();
-
-	for statement in &parser_return.program.body {
-		let Some(declaration) = statement.as_module_declaration() else {
-			continue;
-		};
-		collect_public_symbols_from_module_declaration(
-			declaration,
-			&module_prefix,
-			&file.path,
-			&file.contents,
-			&mut symbols,
-		);
-	}
-
-	Some(symbols)
+	Some(parser::parse_exported_symbols(
+		&file.contents,
+		&module_prefix,
+		&file.path,
+	))
 }
 
-fn collect_public_symbols_from_module_declaration(
-	declaration: &ModuleDeclaration<'_>,
-	module_prefix: &[String],
-	file_path: &Path,
-	source_text: &str,
-	output: &mut Vec<ExportedSymbol>,
-) {
-	match declaration {
-		ModuleDeclaration::ExportDeclaration(export) => {
-			let signature = export.span.source_text(source_text);
-			collect_public_symbols_from_declaration(
-				&export.declaration,
-				module_prefix,
-				file_path,
-				signature,
-				export.span.start,
-				output,
-			);
-		}
-		ModuleDeclaration::ExportNamedDeclaration(export) => {
-			let signature = normalize_signature(export.span.source_text(source_text));
-			push_specifier_reexports(
-				&export.specifiers,
-				export.export_kind,
-				module_prefix,
-				&signature,
-				file_path,
-				output,
-			);
-		}
-		ModuleDeclaration::ExportFromDeclaration(export) => {
-			let signature = normalize_signature(export.span.source_text(source_text));
-			push_specifier_reexports(
-				&export.specifiers,
-				export.export_kind,
-				module_prefix,
-				&signature,
-				file_path,
-				output,
-			);
-		}
-		ModuleDeclaration::ExportAllDeclaration(export) => {
-			let signature = normalize_signature(export.span.source_text(source_text));
-			if let Some(exported) = &export.exported {
-				push_symbol(
-					output,
-					"namespace_reexport",
-					module_prefix,
-					module_export_name(exported),
-					&signature,
-					file_path,
-				);
-				return;
-			}
-
-			push_symbol(
-				output,
-				"wildcard_reexport",
-				module_prefix,
-				export.source.value.to_string(),
-				&signature,
-				file_path,
-			);
-		}
-		ModuleDeclaration::ExportDefaultDeclaration(export) => {
-			let signature = export.span.source_text(source_text);
-			collect_public_symbols_from_default_export(
-				&export.declaration,
-				module_prefix,
-				file_path,
-				signature,
-				export.span.start,
-				output,
-			);
-		}
-		_ => {}
-	}
-}
-
-fn push_specifier_reexports(
-	specifiers: &[ExportSpecifier<'_>],
-	export_kind: ImportOrExportKind,
-	module_prefix: &[String],
+pub(crate) fn function_signature_without_body(
 	signature: &str,
-	file_path: &Path,
-	output: &mut Vec<ExportedSymbol>,
-) {
-	for specifier in specifiers {
-		let item_kind = if matches!(export_kind, ImportOrExportKind::Type)
-			|| matches!(specifier.export_kind, ImportOrExportKind::Type)
-		{
-			"type_reexport"
-		} else {
-			"reexport"
-		};
-		push_symbol(
-			output,
-			item_kind,
-			module_prefix,
-			module_export_name(&specifier.exported),
-			signature,
-			file_path,
-		);
-	}
-}
-
-fn collect_public_symbols_from_declaration(
-	declaration: &Declaration<'_>,
-	module_prefix: &[String],
-	file_path: &Path,
-	signature: &str,
-	signature_start: u32,
-	output: &mut Vec<ExportedSymbol>,
-) {
-	let normalized_signature = normalize_signature(signature);
-
-	match declaration {
-		Declaration::FunctionDeclaration(function) => {
-			if let Some(identifier) = &function.id {
-				let body_start = function
-					.body
-					.as_ref()
-					.map(|body| (body.span.start - signature_start) as usize);
-				let public_signature = function_signature_without_body(signature, body_start);
-				push_symbol(
-					output,
-					"function",
-					module_prefix,
-					identifier.name.to_string(),
-					&public_signature,
-					file_path,
-				);
-			}
-		}
-		Declaration::ClassDeclaration(class) => {
-			if let Some(identifier) = &class.id {
-				push_symbol(
-					output,
-					"class",
-					module_prefix,
-					identifier.name.to_string(),
-					&normalized_signature,
-					file_path,
-				);
-			}
-		}
-		Declaration::VariableDeclaration(variable) => {
-			let item_kind = variable_item_kind(variable.kind);
-			for declarator in &variable.declarations {
-				for identifier in declarator.id.get_binding_identifiers() {
-					push_symbol(
-						output,
-						item_kind,
-						module_prefix,
-						identifier.name.to_string(),
-						&normalized_signature,
-						file_path,
-					);
-				}
-			}
-		}
-		Declaration::TSInterfaceDeclaration(interface) => {
-			push_symbol(
-				output,
-				"interface",
-				module_prefix,
-				interface.id.name.to_string(),
-				&normalized_signature,
-				file_path,
-			);
-		}
-		Declaration::TSTypeAliasDeclaration(alias) => {
-			push_symbol(
-				output,
-				"type_alias",
-				module_prefix,
-				alias.id.name.to_string(),
-				&normalized_signature,
-				file_path,
-			);
-		}
-		Declaration::TSEnumDeclaration(declaration) => {
-			push_symbol(
-				output,
-				"enum",
-				module_prefix,
-				declaration.id.name.to_string(),
-				&normalized_signature,
-				file_path,
-			);
-		}
-		Declaration::TSNamespaceDeclaration(namespace) => {
-			push_symbol(
-				output,
-				"namespace",
-				module_prefix,
-				namespace.id.name.to_string(),
-				&normalized_signature,
-				file_path,
-			);
-		}
-		Declaration::TSExternalModuleDeclaration(external) => {
-			push_symbol(
-				output,
-				"namespace",
-				module_prefix,
-				external.id.to_string(),
-				&normalized_signature,
-				file_path,
-			);
-		}
-		Declaration::TSGlobalDeclaration(_) | Declaration::TSImportEqualsDeclaration(_) => {}
-	}
-}
-
-fn collect_public_symbols_from_default_export(
-	declaration: &ExportDefaultDeclarationKind<'_>,
-	module_prefix: &[String],
-	file_path: &Path,
-	signature: &str,
-	signature_start: u32,
-	output: &mut Vec<ExportedSymbol>,
-) {
-	let normalized_signature = normalize_signature(signature);
-
-	match declaration {
-		ExportDefaultDeclarationKind::FunctionDeclaration(function) => {
-			let body_start = function
-				.body
-				.as_ref()
-				.map(|body| (body.span.start - signature_start) as usize);
-			let public_signature = function_signature_without_body(signature, body_start);
-			if let Some(identifier) = &function.id {
-				push_symbol(
-					output,
-					"function",
-					module_prefix,
-					identifier.name.to_string(),
-					&public_signature,
-					file_path,
-				);
-			} else {
-				push_symbol(
-					output,
-					"default_export",
-					module_prefix,
-					"default",
-					&public_signature,
-					file_path,
-				);
-			}
-		}
-		ExportDefaultDeclarationKind::ClassDeclaration(class) => {
-			if let Some(identifier) = &class.id {
-				push_symbol(
-					output,
-					"class",
-					module_prefix,
-					identifier.name.to_string(),
-					&normalized_signature,
-					file_path,
-				);
-			} else {
-				push_symbol(
-					output,
-					"default_export",
-					module_prefix,
-					"default",
-					&normalized_signature,
-					file_path,
-				);
-			}
-		}
-		ExportDefaultDeclarationKind::TSInterfaceDeclaration(interface) => {
-			push_symbol(
-				output,
-				"interface",
-				module_prefix,
-				interface.id.name.to_string(),
-				&normalized_signature,
-				file_path,
-			);
-		}
-		_ => {
-			push_symbol(
-				output,
-				"default_export",
-				module_prefix,
-				"default",
-				&normalized_signature,
-				file_path,
-			);
-		}
-	}
-}
-
-fn function_signature_without_body(signature: &str, body_start: Option<usize>) -> String {
+	body_start: Option<usize>,
+) -> String {
 	let Some(body_start) = body_start else {
 		return normalize_signature(signature);
 	};
-	let prefix = normalize_signature(&signature[..body_start]);
+	let prefix = normalize_signature(signature.get(..body_start).unwrap_or(signature));
 	let prefix = prefix.trim_end();
 
 	if prefix.ends_with(';') {
@@ -628,19 +318,6 @@ fn function_signature_without_body(signature: &str, body_start: Option<usize>) -
 	}
 }
 
-fn module_export_name(name: &ModuleExportName<'_>) -> String {
-	name.to_string()
-}
-
-// patch-coverage:ignore-start -- parser helper declaration lines are not reliably attributed by llvm-cov; branches are covered by symbol extraction tests.
-fn variable_item_kind(kind: oxc_ast::ast::VariableDeclarationKind) -> &'static str {
-	if matches!(kind, oxc_ast::ast::VariableDeclarationKind::Const) {
-		"constant"
-	} else {
-		"variable"
-	}
-}
-// patch-coverage:ignore-end
 fn collect_public_symbols_with_legacy_scanner(
 	file: &PackageSnapshotFile,
 	config: &EcmascriptExportConfig,
@@ -699,7 +376,7 @@ fn collect_public_symbols_with_legacy_scanner(
 	symbols
 }
 
-fn normalize_signature(line: &str) -> String {
+pub(crate) fn normalize_signature(line: &str) -> String {
 	line.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
@@ -852,7 +529,7 @@ fn module_prefix_for_file(path: &Path, config: &EcmascriptExportConfig) -> Vec<S
 	components
 }
 
-fn push_symbol<S: Into<String>>(
+pub(crate) fn push_symbol<S: Into<String>>(
 	output: &mut Vec<ExportedSymbol>,
 	item_kind: &str,
 	module_prefix: &[String],

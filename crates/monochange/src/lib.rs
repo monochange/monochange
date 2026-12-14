@@ -316,6 +316,7 @@ mod sync;
 pub use sync::sync_workspace_versions;
 mod tracing_setup;
 mod trusted_publishing_readiness;
+mod unified_diff;
 mod versioned_files;
 mod versioning_state;
 mod workflow_dispatch;
@@ -351,13 +352,86 @@ impl OutputFormat {
 	where
 		T: Serialize,
 	{
-		match self {
-			Self::JsonMin => serde_json::to_string(value),
-			_ => serde_json::to_string_pretty(value),
-		}
-		.map_err(|error| {
+		let compact = serde_json::to_string(value).map_err(|error| {
 			MonochangeError::Config(format!("failed to render {context} as json: {error}"))
+		})?;
+
+		Ok(match self {
+			Self::JsonMin => compact,
+			_ => pretty_format_compact_json(&compact),
 		})
+	}
+}
+
+pub(crate) fn pretty_format_compact_json(compact: &str) -> String {
+	let bytes = compact.as_bytes();
+	let mut out = String::with_capacity(compact.len() + compact.len() / 2);
+	let mut indent = 0usize;
+	let mut index = 0usize;
+
+	while let Some(&byte) = bytes.get(index) {
+		match byte {
+			b'"' => {
+				let start = index;
+				index += 1;
+				while let Some(&ch) = bytes.get(index) {
+					index += 1;
+					if ch == b'\\' {
+						if index < bytes.len() {
+							index += 1;
+						}
+					} else if ch == b'"' {
+						break;
+					}
+				}
+				if let Some(slice) = compact.get(start..index) {
+					out.push_str(slice);
+				}
+			}
+			b'{' | b'[' => {
+				let closing = if byte == b'{' { b'}' } else { b']' };
+				if bytes.get(index + 1) == Some(&closing) {
+					out.push(byte as char);
+					out.push(closing as char);
+					index += 2;
+				} else {
+					out.push(byte as char);
+					indent += 1;
+					out.push('\n');
+					push_json_indent(&mut out, indent);
+					index += 1;
+				}
+			}
+			b'}' | b']' => {
+				indent = indent.saturating_sub(1);
+				out.push('\n');
+				push_json_indent(&mut out, indent);
+				out.push(byte as char);
+				index += 1;
+			}
+			b',' => {
+				out.push(',');
+				out.push('\n');
+				push_json_indent(&mut out, indent);
+				index += 1;
+			}
+			b':' => {
+				out.push_str(": ");
+				index += 1;
+			}
+			_ => {
+				out.push(byte as char);
+				index += 1;
+			}
+		}
+	}
+
+	out
+}
+
+fn push_json_indent(out: &mut String, indent: usize) {
+	for _ in 0..indent {
+		out.push_str("  ");
 	}
 }
 
