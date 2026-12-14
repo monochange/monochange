@@ -23,11 +23,11 @@
 
 `monochange_ecmascript` provides shared JavaScript and TypeScript semantic-analysis helpers for `monochange` ecosystem adapters.
 
-Reach for this crate when you need fast `oxc_parser`-based extraction and diffing of ECMAScript and TypeScript module exports without coupling to a specific package manager.
+Reach for this crate when you need fast, zero-dependency extraction and diffing of ECMAScript and TypeScript module exports without coupling to a specific package manager.
 
 ## Why use it?
 
-- parse JS, JSX, TS, and TSX modules with `oxc_parser` to extract exported functions, classes, types, interfaces, and values
+- scan JS, JSX, TS, and TSX modules to extract exported functions, classes, types, interfaces, and values
 - share one module-export snapshot and diff pipeline across npm-family and Deno adapters
 - keep ecosystem-specific manifest and lockfile logic in the adapter crates
 

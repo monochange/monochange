@@ -54,7 +54,7 @@ go = ["monochange_go"]
 swift = ["monochange_swift"]
 cocoapods = ["monochange_cocoapods"]
 gradle = ["monochange_gradle"]
-mcp = ["rmcp"]
+mcp = []
 github = ["monochange_github", "monochange_core/http"]
 gitlab = ["monochange_gitlab", "monochange_core/http"]
 gitea = ["monochange_gitea", "monochange_core/http"]
@@ -97,13 +97,11 @@ rayon = { workspace = true }
 regex = { workspace = true }
 reqwest = { workspace = true }
 ring = { workspace = true }
-rmcp = { workspace = true, features = ["server", "transport-io", "macros"], optional = true }
 semver = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 serde_yaml_ng = { workspace = true }
 shlex = { workspace = true }
-similar = { workspace = true }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["macros", "process"] }
 toml = { workspace = true }

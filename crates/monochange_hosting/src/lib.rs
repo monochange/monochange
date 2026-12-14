@@ -626,6 +626,74 @@ fn http_client_build_error(provider: &str, error: impl Display) -> MonochangeErr
 	MonochangeError::Config(format!("failed to build {provider} HTTP client: {error}"))
 }
 
+async fn send_json_request(
+	client: &Client,
+	method: reqwest::Method,
+	headers: &HeaderMap,
+	url: &str,
+	body_json: Option<String>,
+	provider: &str,
+	allow_not_found: bool,
+) -> MonochangeResult<Option<String>> {
+	let method_label = method.as_str();
+	let mut request = client.request(method.clone(), url).headers(headers.clone());
+	if let Some(body) = body_json {
+		request = request
+			.header(reqwest::header::CONTENT_TYPE, "application/json")
+			.body(body);
+	}
+
+	let response = request.send().await.map_err(|error| {
+		MonochangeError::Config(format!(
+			"{provider} API {method_label} `{url}` failed: {error}"
+		))
+	})?;
+
+	if allow_not_found && response.status().as_u16() == 404 {
+		return Ok(None);
+	}
+
+	if !response.status().is_success() {
+		return Err(MonochangeError::Config(format!(
+			"{provider} API {method_label} `{url}` failed with status {}",
+			response.status()
+		)));
+	}
+
+	let text = response.text().await.map_err(|error| {
+		MonochangeError::Config(format!(
+			"{provider} API {method_label} `{url}` failed: {error}"
+		))
+	})?;
+	Ok(Some(text))
+}
+
+fn decode_json_response<T: DeserializeOwned>(
+	text: &str,
+	provider: &str,
+	method_label: &str,
+	url: &str,
+) -> MonochangeResult<T> {
+	serde_json::from_str(text).map_err(|error| {
+		MonochangeError::Config(format!(
+			"{provider} API {method_label} `{url}` failed: {error}"
+		))
+	})
+}
+
+fn encode_json_body<Body: Serialize + ?Sized>(
+	body: &Body,
+	provider: &str,
+	method_label: &str,
+	url: &str,
+) -> MonochangeResult<String> {
+	serde_json::to_string(body).map_err(|error| {
+		MonochangeError::Config(format!(
+			"{provider} API {method_label} `{url}` failed: {error}"
+		))
+	})
+}
+
 /// Perform a GET request that treats `404` as `Ok(None)`.
 pub async fn get_optional_json<T>(
 	client: &Client,
@@ -636,29 +704,20 @@ pub async fn get_optional_json<T>(
 where
 	T: DeserializeOwned,
 {
-	let response = client
-		.get(url)
-		.headers(headers.clone())
-		.send()
-		.await
-		.map_err(|error| {
-			MonochangeError::Config(format!("{provider} API GET `{url}` failed: {error}"))
-		})?;
-
-	if response.status().as_u16() == 404 {
+	let Some(text) = send_json_request(
+		client,
+		reqwest::Method::GET,
+		headers,
+		url,
+		None,
+		provider,
+		true,
+	)
+	.await?
+	else {
 		return Ok(None);
-	}
-
-	if !response.status().is_success() {
-		return Err(MonochangeError::Config(format!(
-			"{provider} API GET `{url}` failed with status {}",
-			response.status()
-		)));
-	}
-
-	response.json::<T>().await.map(Some).map_err(|error| {
-		MonochangeError::Config(format!("{provider} API GET `{url}` failed: {error}"))
-	})
+	};
+	decode_json_response(&text, provider, "GET", url).map(Some)
 }
 
 /// Perform a GET request and deserialize a successful JSON response.
@@ -671,25 +730,18 @@ pub async fn get_json<T>(
 where
 	T: DeserializeOwned,
 {
-	let response = client
-		.get(url)
-		.headers(headers.clone())
-		.send()
-		.await
-		.map_err(|error| {
-			MonochangeError::Config(format!("{provider} API GET `{url}` failed: {error}"))
-		})?;
-
-	if !response.status().is_success() {
-		return Err(MonochangeError::Config(format!(
-			"{provider} API GET `{url}` failed with status {}",
-			response.status()
-		)));
-	}
-
-	response.json::<T>().await.map_err(|error| {
-		MonochangeError::Config(format!("{provider} API GET `{url}` failed: {error}"))
-	})
+	let text = send_json_request(
+		client,
+		reqwest::Method::GET,
+		headers,
+		url,
+		None,
+		provider,
+		false,
+	)
+	.await?
+	.unwrap_or_default();
+	decode_json_response(&text, provider, "GET", url)
 }
 
 /// Perform a POST request and deserialize a successful JSON response.
@@ -704,26 +756,19 @@ where
 	Body: Serialize + ?Sized,
 	Response: DeserializeOwned,
 {
-	let response = client
-		.post(url)
-		.headers(headers.clone())
-		.json(body)
-		.send()
-		.await
-		.map_err(|error| {
-			MonochangeError::Config(format!("{provider} API POST `{url}` failed: {error}"))
-		})?;
-
-	if !response.status().is_success() {
-		return Err(MonochangeError::Config(format!(
-			"{provider} API POST `{url}` failed with status {}",
-			response.status()
-		)));
-	}
-
-	response.json::<Response>().await.map_err(|error| {
-		MonochangeError::Config(format!("{provider} API POST `{url}` failed: {error}"))
-	})
+	let encoded = encode_json_body(body, provider, "POST", url)?;
+	let text = send_json_request(
+		client,
+		reqwest::Method::POST,
+		headers,
+		url,
+		Some(encoded),
+		provider,
+		false,
+	)
+	.await?
+	.unwrap_or_default();
+	decode_json_response(&text, provider, "POST", url)
 }
 
 /// Perform a PUT request and deserialize a successful JSON response.
@@ -738,26 +783,19 @@ where
 	Body: Serialize + ?Sized,
 	Response: DeserializeOwned,
 {
-	let response = client
-		.put(url)
-		.headers(headers.clone())
-		.json(body)
-		.send()
-		.await
-		.map_err(|error| {
-			MonochangeError::Config(format!("{provider} API PUT `{url}` failed: {error}"))
-		})?;
-
-	if !response.status().is_success() {
-		return Err(MonochangeError::Config(format!(
-			"{provider} API PUT `{url}` failed with status {}",
-			response.status()
-		)));
-	}
-
-	response.json::<Response>().await.map_err(|error| {
-		MonochangeError::Config(format!("{provider} API PUT `{url}` failed: {error}"))
-	})
+	let encoded = encode_json_body(body, provider, "PUT", url)?;
+	let text = send_json_request(
+		client,
+		reqwest::Method::PUT,
+		headers,
+		url,
+		Some(encoded),
+		provider,
+		false,
+	)
+	.await?
+	.unwrap_or_default();
+	decode_json_response(&text, provider, "PUT", url)
 }
 
 /// Perform a PATCH request and deserialize a successful JSON response.
@@ -772,26 +810,19 @@ where
 	Body: Serialize + ?Sized,
 	Response: DeserializeOwned,
 {
-	let response = client
-		.patch(url)
-		.headers(headers.clone())
-		.json(body)
-		.send()
-		.await
-		.map_err(|error| {
-			MonochangeError::Config(format!("{provider} API PATCH `{url}` failed: {error}"))
-		})?;
-
-	if !response.status().is_success() {
-		return Err(MonochangeError::Config(format!(
-			"{provider} API PATCH `{url}` failed with status {}",
-			response.status()
-		)));
-	}
-
-	response.json::<Response>().await.map_err(|error| {
-		MonochangeError::Config(format!("{provider} API PATCH `{url}` failed: {error}"))
-	})
+	let encoded = encode_json_body(body, provider, "PATCH", url)?;
+	let text = send_json_request(
+		client,
+		reqwest::Method::PATCH,
+		headers,
+		url,
+		Some(encoded),
+		provider,
+		false,
+	)
+	.await?
+	.unwrap_or_default();
+	decode_json_response(&text, provider, "PATCH", url)
 }
 
 /// Check out or reset the local release branch used for provider requests.

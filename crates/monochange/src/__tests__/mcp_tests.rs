@@ -12,29 +12,41 @@ use monochange_core::Ecosystem;
 use monochange_core::SemanticChange;
 use monochange_core::SemanticChangeCategory;
 use monochange_core::SemanticChangeKind;
-use monochange_test_helpers::content_text;
 use monochange_test_helpers::copy_directory;
 use monochange_test_helpers::current_test_name;
 use monochange_test_helpers::git;
 use monochange_test_helpers::snapshot_settings;
-use rmcp::ServerHandler;
-use rmcp::handler::server::wrapper::Parameters;
 use tempfile::tempdir;
 
 use super::AffectedParam;
+use super::CallToolResult;
 use super::ChangeParam;
 use super::ClassifyChangesParam;
+use super::ContentBlock;
 use super::DiagnosticsParam;
 use super::EmptyParam;
 use super::LintExplainParam;
 use super::McpChangeBump;
 use super::MonochangeMcpServer;
+use super::Parameters;
 use super::PathParam;
 use super::json_error_result;
 use super::json_result;
 use super::parse_frame;
 use super::resolve_root;
 use super::resolve_root_with_current_dir;
+
+fn content_text(result: &CallToolResult) -> String {
+	result
+		.content
+		.first()
+		.map(|block| {
+			match block {
+				ContentBlock::Text { text } => text.clone(),
+			}
+		})
+		.unwrap_or_default()
+}
 
 macro_rules! assert_readable_json_snapshot {
 	($value:expr) => {{
@@ -249,8 +261,8 @@ fn get_info_exposes_tool_instructions_and_capabilities() {
 	assert!(info.capabilities.tools.is_some());
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn classify_changes_matches_the_cli_report_with_public_dependency_propagation() {
+#[test]
+fn classify_changes_matches_the_cli_report_with_public_dependency_propagation() {
 	let fixture = setup_classification_workspace();
 	let options = monochange_classification::ClassifyOptions {
 		base: Some("HEAD~1".to_string()),
@@ -283,7 +295,6 @@ async fn classify_changes_matches_the_cli_report_with_public_dependency_propagat
 			include_unchanged: false,
 			dependency_propagation: Some("public".to_string()),
 		}))
-		.await
 		.unwrap_or_else(|error| panic!("MCP classification: {error}"));
 	let response = serde_json::from_str::<serde_json::Value>(&content_text(&result))
 		.unwrap_or_else(|error| panic!("parse MCP classification: {error}"));
@@ -292,8 +303,8 @@ async fn classify_changes_matches_the_cli_report_with_public_dependency_propagat
 	assert_eq!(response["report"], expected);
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn validate_reports_success_for_valid_workspace_fixture() {
+#[test]
+fn validate_reports_success_for_valid_workspace_fixture() {
 	let mut settings = snapshot_settings();
 	settings.set_snapshot_suffix(current_test_name());
 	let _guard = settings.bind_to_scope();
@@ -303,14 +314,13 @@ async fn validate_reports_success_for_valid_workspace_fixture() {
 		.validate(Parameters(PathParam {
 			path: Some(tempdir.path().display().to_string()),
 		}))
-		.await
 		.unwrap_or_else(|error| panic!("validate: {error}"));
 
 	assert_snapshot!(content_text(&result));
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn change_writes_markdown_changeset() {
+#[test]
+fn change_writes_markdown_changeset() {
 	let mut settings = snapshot_settings();
 	settings.set_snapshot_suffix(current_test_name());
 	let _guard = settings.bind_to_scope();
@@ -334,7 +344,6 @@ async fn change_writes_markdown_changeset() {
 					.to_string(),
 			),
 		}))
-		.await
 		.unwrap_or_else(|error| panic!("change: {error}"));
 
 	assert_snapshot!("response", content_text(&result));
@@ -343,8 +352,8 @@ async fn change_writes_markdown_changeset() {
 	assert_snapshot!("changeset", contents);
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn discover_reports_config_errors_for_invalid_workspace_fixture() {
+#[test]
+fn discover_reports_config_errors_for_invalid_workspace_fixture() {
 	let mut settings = snapshot_settings();
 	settings.set_snapshot_suffix(current_test_name());
 	let _guard = settings.bind_to_scope();
@@ -354,7 +363,6 @@ async fn discover_reports_config_errors_for_invalid_workspace_fixture() {
 		.discover(Parameters(PathParam {
 			path: Some(tempdir.path().display().to_string()),
 		}))
-		.await
 		.unwrap_or_else(|error| panic!("discover: {error}"));
 
 	assert_snapshot!(content_text(&result));
@@ -378,8 +386,8 @@ async fn diagnostics_reports_missing_requested_changesets() {
 	assert_snapshot!(content_text(&result));
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn change_reports_errors_for_unknown_package_ids() {
+#[test]
+fn change_reports_errors_for_unknown_package_ids() {
 	let mut settings = snapshot_settings();
 	settings.set_snapshot_suffix(current_test_name());
 	let _guard = settings.bind_to_scope();
@@ -397,7 +405,6 @@ async fn change_reports_errors_for_unknown_package_ids() {
 			details: None,
 			output: None,
 		}))
-		.await
 		.unwrap_or_else(|error| panic!("change: {error}"));
 
 	assert_snapshot!(content_text(&result));
@@ -491,22 +498,21 @@ async fn affected_packages_reports_configuration_errors() {
 	);
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn lint_catalog_lists_rules_and_presets() {
+#[test]
+fn lint_catalog_lists_rules_and_presets() {
 	let mut settings = snapshot_settings();
 	settings.set_snapshot_suffix(current_test_name());
 	let _guard = settings.bind_to_scope();
 
 	let result = MonochangeMcpServer::new()
 		.lint_catalog(Parameters(EmptyParam::default()))
-		.await
 		.unwrap_or_else(|error| panic!("lint catalog: {error}"));
 
 	assert_snapshot!(content_text(&result));
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn lint_explain_returns_rule_and_preset() {
+#[test]
+fn lint_explain_returns_rule_and_preset() {
 	let mut settings = snapshot_settings();
 	settings.set_snapshot_suffix(current_test_name());
 	let _guard = settings.bind_to_scope();
@@ -516,13 +522,11 @@ async fn lint_explain_returns_rule_and_preset() {
 		.lint_explain(Parameters(LintExplainParam {
 			id: "cargo/internal-dependency-workspace".to_string(),
 		}))
-		.await
 		.unwrap_or_else(|error| panic!("lint explain rule: {error}"));
 	let preset = server
 		.lint_explain(Parameters(LintExplainParam {
 			id: "cargo/recommended".to_string(),
 		}))
-		.await
 		.unwrap_or_else(|error| panic!("lint explain preset: {error}"));
 
 	let combined = serde_json::json!({
@@ -547,7 +551,6 @@ async fn agent_eval_release_workflow_stays_machine_readable() {
 		.discover(Parameters(PathParam {
 			path: Some(tempdir.path().display().to_string()),
 		}))
-		.await
 		.unwrap_or_else(|error| panic!("discover: {error}"));
 	let diagnostics = server
 		.diagnostics(Parameters(DiagnosticsParam {
@@ -575,8 +578,8 @@ async fn agent_eval_release_workflow_stays_machine_readable() {
 	assert_readable_json_snapshot!(eval);
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn analyze_changes_returns_semantic_diff_for_cargo_workspace() {
+#[test]
+fn analyze_changes_returns_semantic_diff_for_cargo_workspace() {
 	let tempdir = setup_analysis_workspace();
 	let result = MonochangeMcpServer::new()
 		.analyze_changes(Parameters(super::AnalyzeChangesParam {
@@ -585,7 +588,6 @@ async fn analyze_changes_returns_semantic_diff_for_cargo_workspace() {
 			detection_level: Some("signature".to_string()),
 			max_suggestions: None,
 		}))
-		.await
 		.unwrap_or_else(|error| panic!("analyze_changes: {error}"));
 
 	snapshot_settings().bind(|| {
@@ -593,8 +595,8 @@ async fn analyze_changes_returns_semantic_diff_for_cargo_workspace() {
 	});
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn validate_changeset_reports_stale_symbol_references() {
+#[test]
+fn validate_changeset_reports_stale_symbol_references() {
 	let tempdir = setup_analysis_workspace();
 	let changeset_dir = tempdir.path().join(".changeset");
 	fs::create_dir_all(&changeset_dir)
@@ -610,7 +612,6 @@ async fn validate_changeset_reports_stale_symbol_references() {
 			path: Some(tempdir.path().display().to_string()),
 			changeset_path: ".changeset/feature.md".to_string(),
 		}))
-		.await
 		.unwrap_or_else(|error| panic!("validate_changeset: {error}"));
 
 	snapshot_settings().bind(|| {
@@ -660,8 +661,8 @@ fn validate_changeset_content_warns_when_semantic_changes_are_empty() {
 	assert_eq!(issues[0].severity, "warning");
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn validate_changeset_reports_frame_detection_errors() {
+#[test]
+fn validate_changeset_reports_frame_detection_errors() {
 	let tempdir = setup_analysis_workspace_without_git();
 	let changeset_dir = tempdir.path().join(".changeset");
 	fs::create_dir_all(&changeset_dir)
@@ -677,15 +678,14 @@ async fn validate_changeset_reports_frame_detection_errors() {
 			path: Some(tempdir.path().display().to_string()),
 			changeset_path: ".changeset/feature.md".to_string(),
 		}))
-		.await
 		.unwrap_or_else(|error| panic!("validate_changeset: {error}"));
 	let rendered = content_text(&result);
 
 	assert!(rendered.contains("Failed to detect change frame"));
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn validate_changeset_reports_semantic_analysis_errors() {
+#[test]
+fn validate_changeset_reports_semantic_analysis_errors() {
 	let tempdir = setup_analysis_workspace_without_commits();
 	let changeset_dir = tempdir.path().join(".changeset");
 	fs::create_dir_all(&changeset_dir)
@@ -701,9 +701,162 @@ async fn validate_changeset_reports_semantic_analysis_errors() {
 			path: Some(tempdir.path().display().to_string()),
 			changeset_path: ".changeset/feature.md".to_string(),
 		}))
-		.await
 		.unwrap_or_else(|error| panic!("validate_changeset: {error}"));
 	let rendered = content_text(&result);
 
 	assert!(rendered.contains("Semantic analysis failed"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn stdio_json_rpc_handles_lifecycle_tool_listing_and_dispatch() {
+	let tempdir = setup_fixture("monochange/release-base");
+	let root = tempdir.path().display().to_string();
+	let server = MonochangeMcpServer::new();
+
+	let requests = format!(
+		concat!(
+			"\n",
+			"{{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{{\"protocolVersion\":\"2024-11-05\"}}}}\n",
+			"{{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"initialize\",\"params\":{{\"protocolVersion\":\"2099-01-01\"}}}}\n",
+			"{{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}}\n",
+			"{{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"ping\"}}\n",
+			"{{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/list\"}}\n",
+			"{{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"tools/call\",\"params\":{{\"name\":\"monochange_validate\",\"arguments\":{{\"path\":\"{root}\"}}}}}}\n",
+			"{{\"jsonrpc\":\"2.0\",\"id\":6,\"method\":\"tools/call\",\"params\":{{\"name\":\"monochange_lint_catalog\"}}}}\n",
+			"{{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"tools/call\",\"params\":{{\"name\":\"monochange_lint_explain\",\"arguments\":{{\"id\":\"cargo/recommended\"}}}}}}\n",
+			"{{\"jsonrpc\":\"2.0\",\"id\":8,\"method\":\"tools/call\",\"params\":{{\"name\":\"monochange_discover\",\"arguments\":{{\"path\":\"{root}\"}}}}}}\n",
+			"{{\"jsonrpc\":\"2.0\",\"id\":9,\"method\":\"tools/call\",\"params\":{{\"name\":\"monochange_diagnostics\",\"arguments\":{{\"path\":\"{root}\"}}}}}}\n",
+			"{{\"jsonrpc\":\"2.0\",\"id\":10,\"method\":\"tools/call\",\"params\":{{\"name\":\"monochange_release_preview\",\"arguments\":{{\"path\":\"{root}\"}}}}}}\n",
+			"{{\"jsonrpc\":\"2.0\",\"id\":11,\"method\":\"tools/call\",\"params\":{{\"name\":\"monochange_release_manifest\",\"arguments\":{{\"path\":\"{root}\"}}}}}}\n",
+			"{{\"jsonrpc\":\"2.0\",\"id\":12,\"method\":\"tools/call\",\"params\":{{\"name\":\"monochange_affected_packages\",\"arguments\":{{\"path\":\"{root}\",\"changed_paths\":[\"README.md\"]}}}}}}\n",
+			"{{\"jsonrpc\":\"2.0\",\"id\":13,\"method\":\"tools/call\",\"params\":{{\"name\":\"monochange_change\",\"arguments\":{{\"path\":\"{root}\",\"package\":[\"core\"],\"bump\":\"patch\",\"reason\":\"mcp rpc test\"}}}}}}\n",
+			"{{\"jsonrpc\":\"2.0\",\"id\":14,\"method\":\"tools/call\",\"params\":{{\"name\":\"monochange_analyze_changes\",\"arguments\":{{\"path\":\"{root}\",\"frame\":\"working\"}}}}}}\n",
+			"{{\"jsonrpc\":\"2.0\",\"id\":15,\"method\":\"tools/call\",\"params\":{{\"name\":\"monochange_classify_changes\",\"arguments\":{{\"path\":\"{root}\"}}}}}}\n",
+			"{{\"jsonrpc\":\"2.0\",\"id\":16,\"method\":\"tools/call\",\"params\":{{\"name\":\"monochange_validate_changeset\",\"arguments\":{{\"path\":\"{root}\",\"changeset_path\":\".changeset/missing.md\"}}}}}}\n",
+		),
+		root = root.replace('\\', "\\\\").replace('"', "\\\""),
+	);
+
+	let mut reader = std::io::Cursor::new(requests.as_bytes());
+	let mut output = Vec::new();
+	server
+		.serve_io(&mut reader, &mut output)
+		.await
+		.unwrap_or_else(|error| panic!("serve_io: {error}"));
+
+	let responses: Vec<serde_json::Value> = String::from_utf8(output)
+		.unwrap_or_else(|error| panic!("utf8 output: {error}"))
+		.lines()
+		.map(|line| {
+			serde_json::from_str(line).unwrap_or_else(|error| panic!("parse response: {error}"))
+		})
+		.collect();
+
+	assert_eq!(responses.len(), 16);
+	assert_eq!(responses[0]["result"]["protocolVersion"], "2024-11-05");
+	assert_eq!(responses[0]["result"]["serverInfo"]["name"], "monochange");
+	assert_eq!(responses[1]["result"]["protocolVersion"], "2025-03-26");
+	assert_eq!(responses[2]["result"], serde_json::json!({}));
+
+	let tools = responses[3]["result"]["tools"]
+		.as_array()
+		.unwrap_or_else(|| panic!("tools array"));
+	assert_eq!(tools.len(), 12);
+	assert!(tools.iter().any(|tool| {
+		tool["name"] == "monochange_validate" && tool["inputSchema"]["type"] == "object"
+	}));
+
+	assert_eq!(responses[4]["result"]["isError"], false);
+	assert_eq!(responses[4]["result"]["structuredContent"]["ok"], true);
+	assert_eq!(responses[5]["result"]["structuredContent"]["ok"], true);
+	assert_eq!(
+		responses[6]["result"]["structuredContent"]["kind"],
+		"preset"
+	);
+	assert_eq!(
+		responses[7]["result"]["structuredContent"]["action"],
+		"discover"
+	);
+	assert_eq!(
+		responses[8]["result"]["structuredContent"]["action"],
+		"diagnostics"
+	);
+	assert_eq!(
+		responses[9]["result"]["structuredContent"]["action"],
+		"release_preview"
+	);
+	assert_eq!(
+		responses[10]["result"]["structuredContent"]["action"],
+		"release_manifest"
+	);
+	assert_eq!(
+		responses[11]["result"]["structuredContent"]["action"],
+		"affected_packages"
+	);
+	assert_eq!(responses[12]["result"]["structuredContent"]["ok"], true);
+	assert_eq!(
+		responses[13]["result"]["structuredContent"]["action"],
+		"analyze_changes"
+	);
+	assert_eq!(
+		responses[14]["result"]["structuredContent"]["action"],
+		"classify_changes"
+	);
+	assert_eq!(
+		responses[15]["result"]["structuredContent"]["action"],
+		"validate_changeset"
+	);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn stdio_json_rpc_reports_protocol_and_parameter_errors() {
+	let server = MonochangeMcpServer::new();
+
+	let parse_err = server
+		.handle_json_rpc_line("{not-json")
+		.await
+		.unwrap_or_else(|| panic!("expected parse error"));
+	assert_eq!(parse_err["error"]["code"], -32700);
+
+	let invalid_req = server
+		.handle_json_rpc_line("{\"jsonrpc\":\"2.0\",\"id\":1}")
+		.await
+		.unwrap_or_else(|| panic!("expected invalid request error"));
+	assert_eq!(invalid_req["error"]["code"], -32600);
+	assert_eq!(invalid_req["id"], 1);
+
+	let unknown_method = server
+		.handle_json_rpc_line("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"unknown/method\"}")
+		.await
+		.unwrap_or_else(|| panic!("expected method not found"));
+	assert_eq!(unknown_method["error"]["code"], -32601);
+
+	let missing_params = server
+		.handle_json_rpc_line("{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\"}")
+		.await
+		.unwrap_or_else(|| panic!("expected missing params error"));
+	assert_eq!(missing_params["error"]["code"], -32602);
+
+	let bad_params = server
+		.handle_json_rpc_line(
+			"{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/call\",\"params\":{\"bad\":true}}",
+		)
+		.await
+		.unwrap_or_else(|| panic!("expected invalid params error"));
+	assert_eq!(bad_params["error"]["code"], -32602);
+
+	let unknown_tool = server
+		.handle_json_rpc_line("{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"tools/call\",\"params\":{\"name\":\"missing_tool\"}}")
+		.await
+		.unwrap_or_else(|| panic!("expected unknown tool error"));
+	assert_eq!(unknown_tool["error"]["code"], -32602);
+
+	let bad_tool_args = server
+		.handle_json_rpc_line("{\"jsonrpc\":\"2.0\",\"id\":6,\"method\":\"tools/call\",\"params\":{\"name\":\"monochange_lint_explain\",\"arguments\":{}}}")
+		.await
+		.unwrap_or_else(|| panic!("expected invalid tool arguments error"));
+	assert_eq!(bad_tool_args["error"]["code"], -32602);
+
+	let display = super::McpError::internal_error("boom").to_string();
+	assert!(display.contains("boom") && display.contains("-32603"));
 }

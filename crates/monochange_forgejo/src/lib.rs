@@ -51,22 +51,24 @@ use monochange_core::SourceReleaseOutcome;
 use monochange_core::SourceReleaseRequest;
 use monochange_core::git::git_head_commit;
 use monochange_hosting::build_http_client;
+use monochange_hosting::get_json;
+use monochange_hosting::get_optional_json;
 use monochange_hosting::git_checkout_branch;
 use monochange_hosting::git_commit_paths;
 use monochange_hosting::git_push_branch;
 use monochange_hosting::git_stage_paths;
+use monochange_hosting::patch_json;
+use monochange_hosting::post_json;
 use monochange_hosting::release_body;
 use monochange_hosting::release_pull_request_body_for_source;
 use monochange_hosting::release_pull_request_branch;
 use reqwest::Client;
-use reqwest::StatusCode;
 use reqwest::header::AUTHORIZATION;
 use reqwest::header::CONTENT_TYPE;
 use reqwest::header::HeaderMap;
 use reqwest::header::HeaderValue;
 use serde::Deserialize;
 use serde::Serialize;
-use serde::de::DeserializeOwned;
 use urlencoding::encode;
 
 /// Return the hosted-source capabilities supported by the Forgejo provider.
@@ -728,135 +730,6 @@ async fn join_existing_pull_request_lookup(
 	handle.await.map_err(|_| {
 		MonochangeError::Config("failed to join Forgejo pull request lookup task".to_string())
 	})?
-}
-
-async fn get_optional_json<T>(
-	client: &Client,
-	headers: &HeaderMap,
-	url: &str,
-	provider: &str,
-) -> MonochangeResult<Option<T>>
-where
-	T: DeserializeOwned,
-{
-	let response = client
-		.get(url)
-		.headers(headers.clone())
-		.send()
-		.await
-		.map_err(|error| {
-			MonochangeError::Config(format!("{provider} API GET `{url}` failed: {error}"))
-		})?;
-	let status = response.status();
-
-	if status == StatusCode::NOT_FOUND {
-		return Ok(None);
-	}
-
-	if !status.is_success() {
-		return Err(MonochangeError::Config(format!(
-			"{provider} API GET `{url}` failed with status {status}"
-		)));
-	}
-
-	response.json::<T>().await.map(Some).map_err(|error| {
-		MonochangeError::Config(format!("{provider} API GET `{url}` failed: {error}"))
-	})
-}
-async fn get_json<T>(
-	client: &Client,
-	headers: &HeaderMap,
-	url: &str,
-	provider: &str,
-) -> MonochangeResult<T>
-where
-	T: DeserializeOwned,
-{
-	let response = client
-		.get(url)
-		.headers(headers.clone())
-		.send()
-		.await
-		.map_err(|error| {
-			MonochangeError::Config(format!("{provider} API GET `{url}` failed: {error}"))
-		})?;
-	let status = response.status();
-
-	if !status.is_success() {
-		return Err(MonochangeError::Config(format!(
-			"{provider} API GET `{url}` failed with status {status}"
-		)));
-	}
-
-	response.json::<T>().await.map_err(|error| {
-		MonochangeError::Config(format!("{provider} API GET `{url}` failed: {error}"))
-	})
-}
-
-async fn post_json<Body, JsonResponse>(
-	client: &Client,
-	headers: &HeaderMap,
-	url: &str,
-	body: &Body,
-	provider: &str,
-) -> MonochangeResult<JsonResponse>
-where
-	Body: Serialize + ?Sized,
-	JsonResponse: DeserializeOwned,
-{
-	let response = client
-		.post(url)
-		.headers(headers.clone())
-		.json(body)
-		.send()
-		.await
-		.map_err(|error| {
-			MonochangeError::Config(format!("{provider} API POST `{url}` failed: {error}"))
-		})?;
-	let status = response.status();
-
-	if !status.is_success() {
-		return Err(MonochangeError::Config(format!(
-			"{provider} API POST `{url}` failed with status {status}"
-		)));
-	}
-
-	response.json::<JsonResponse>().await.map_err(|error| {
-		MonochangeError::Config(format!("{provider} API POST `{url}` failed: {error}"))
-	})
-}
-
-async fn patch_json<Body, JsonResponse>(
-	client: &Client,
-	headers: &HeaderMap,
-	url: &str,
-	body: &Body,
-	provider: &str,
-) -> MonochangeResult<JsonResponse>
-where
-	Body: Serialize + ?Sized,
-	JsonResponse: DeserializeOwned,
-{
-	let response = client
-		.patch(url)
-		.headers(headers.clone())
-		.json(body)
-		.send()
-		.await
-		.map_err(|error| {
-			MonochangeError::Config(format!("{provider} API PATCH `{url}` failed: {error}"))
-		})?;
-	let status = response.status();
-
-	if !status.is_success() {
-		return Err(MonochangeError::Config(format!(
-			"{provider} API PATCH `{url}` failed with status {status}"
-		)));
-	}
-
-	response.json::<JsonResponse>().await.map_err(|error| {
-		MonochangeError::Config(format!("{provider} API PATCH `{url}` failed: {error}"))
-	})
 }
 
 fn forgejo_token() -> MonochangeResult<String> {

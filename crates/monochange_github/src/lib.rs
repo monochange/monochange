@@ -3206,9 +3206,9 @@ fn serialize_optional_body<B: Serialize + ?Sized>(
 	.transpose()
 }
 
-async fn map_github_response<T: DeserializeOwned>(
+async fn read_github_response_text(
 	response: reqwest::Response,
-) -> Result<T, GitHubClientError> {
+) -> Result<String, GitHubClientError> {
 	let status = response.status();
 	let body = response
 		.bytes()
@@ -3216,7 +3216,9 @@ async fn map_github_response<T: DeserializeOwned>(
 		.map_err(|error| GitHubClientError::Other(error.to_string()))?;
 
 	if !status.is_success() {
-		let parsed = serde_json::from_slice::<GitHubApiErrorPayload>(&body).ok();
+		let parsed = std::str::from_utf8(&body)
+			.ok()
+			.and_then(|text| serde_json::from_str::<GitHubApiErrorPayload>(text).ok());
 		let fallback = || {
 			let text = String::from_utf8_lossy(&body).trim().to_string();
 			if text.is_empty() {
@@ -3246,7 +3248,14 @@ async fn map_github_response<T: DeserializeOwned>(
 		});
 	}
 
-	serde_json::from_slice(&body).map_err(|error| GitHubClientError::Other(error.to_string()))
+	String::from_utf8(body.to_vec()).map_err(|error| GitHubClientError::Other(error.to_string()))
+}
+
+async fn map_github_response<T: DeserializeOwned>(
+	response: reqwest::Response,
+) -> Result<T, GitHubClientError> {
+	let body = read_github_response_text(response).await?;
+	serde_json::from_str(&body).map_err(|error| GitHubClientError::Other(error.to_string()))
 }
 
 /// Announces the GitHub client's retries, so a run waiting out a rate limit

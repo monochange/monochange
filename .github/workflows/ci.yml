@@ -99,7 +99,7 @@ jobs:
       - name: test benchmark and wrapper scripts
         run: |
           pnpm exec tsdown
-          pnpm vitest run scripts/npm/tests/benchmark-repo-cli.test.ts scripts/npm/tests/monochange-bin.test.ts scripts/npm/tests/feedback-worker.test.ts scripts/npm/tests/typescript-analyzer.test.ts
+          pnpm vitest run scripts/npm/tests/benchmark-repo-cli.test.ts scripts/npm/tests/binary-size.test.ts scripts/npm/tests/monochange-bin.test.ts scripts/npm/tests/feedback-worker.test.ts scripts/npm/tests/typescript-analyzer.test.ts
 
       - name: test workspace libraries
         run: cargo test --locked --workspace --exclude xtask --all-features --lib
@@ -147,6 +147,20 @@ jobs:
       - name: build workspace
         if: matrix.os == 'ubuntu-latest'
         run: cargo build --workspace --all-features --locked
+
+      - name: setup node for binary size check
+        if: matrix.os == 'ubuntu-latest'
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24.24.0
+          package-manager-cache: false
+
+      - name: check CLI binary size budget
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          set -euo pipefail
+          cargo build --profile dist --locked -p monochange --bin monochange
+          node scripts/binary-size.ts check --bin target/dist/monochange
 
       - name: release artifacts for this OS are built by publish
         if: matrix.os != 'ubuntu-latest'

@@ -10,7 +10,6 @@ use monochange_core::MonochangeResult;
 use monochange_core::RELEASE_RECORD_SCHEMA_VERSION;
 use monochange_core::migrate_release_record_json_value;
 use serde::Serialize;
-use similar::TextDiff;
 
 use crate::OutputFormat;
 use crate::output::text::Outcome;
@@ -151,12 +150,17 @@ pub(crate) fn migrate_ci_config(
 
 	let migration = migrate_ci_configuration(&original)?;
 	let diff = if migration.changed {
-		let text_diff = TextDiff::from_lines(&migration.original, &migration.migrated);
-		let mut unified = text_diff.unified_diff();
-		unified
-			.context_radius(3)
-			.header("a/monochange.toml", "b/monochange.toml");
-		Some(unified.to_string().trim_end_matches('\n').to_string())
+		Some(
+			crate::unified_diff::render_unified_diff(
+				&migration.original,
+				&migration.migrated,
+				"a/monochange.toml",
+				"b/monochange.toml",
+				3,
+			)
+			.trim_end_matches('\n')
+			.to_string(),
+		)
 	} else {
 		None
 	};

@@ -1,0 +1,6 @@
+{
+	"target": "x86_64-unknown-linux-gnu",
+	"profile": "dist",
+	"baselineBytes": 13847808,
+	"maxBytes": 14540199
+}

@@ -1190,3 +1190,29 @@ fn reports_list_inherited_base_branch_findings_apart_from_the_pull_request() {
 	));
 	assert!(!text.contains('`'));
 }
+
+#[test]
+fn classification_format_pretty_json_matches_serde_json_pretty_exactly() {
+	let sample = serde_json::json!({
+		"empty_obj": {},
+		"empty_arr": [],
+		"nested": {
+			"text": "a:b,c \"quoted\" \\\\ [{]}\nline2",
+			"items": [1, true, false, null, {"k": "v"}],
+		},
+	});
+	let expected = serde_json::to_string_pretty(&sample)
+		.unwrap_or_else(|error| panic!("serde pretty: {error}"));
+	let rendered = ClassificationFormat::Json
+		.render_json_value(&sample, "sample")
+		.unwrap_or_else(|error| panic!("render pretty: {error}"));
+	assert_eq!(rendered, expected);
+
+	let min = ClassificationFormat::JsonMin
+		.render_json_value(&sample, "sample")
+		.unwrap_or_else(|error| panic!("render min: {error}"));
+	assert_eq!(
+		min,
+		serde_json::to_string(&sample).unwrap_or_else(|error| panic!("serde min: {error}"))
+	);
+}

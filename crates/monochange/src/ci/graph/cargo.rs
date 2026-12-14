@@ -58,7 +58,9 @@ pub(super) fn cargo_metadata_graph(root: &Path) -> MonochangeResult<Option<Works
 		return Err(metadata_error(root, &decode(&output.stderr)));
 	}
 
-	let metadata: CargoMetadata = match serde_json::from_slice(&output.stdout) {
+	let stdout = std::str::from_utf8(&output.stdout)
+		.map_err(|error| metadata_error(root, &format!("invalid UTF-8 JSON output: {error}")))?;
+	let metadata: CargoMetadata = match serde_json::from_str(stdout) {
 		Ok(metadata) => metadata,
 		// patch-coverage:ignore-start -- a successful `cargo metadata` exit always emits valid JSON.
 		Err(error) => {

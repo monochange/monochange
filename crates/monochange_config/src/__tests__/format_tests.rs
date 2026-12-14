@@ -89,3 +89,32 @@ path = "packages/alpha"
 
 	insta::assert_snapshot!(format_workspace_configuration(source).unwrap());
 }
+
+#[test]
+fn formats_repository_monochange_toml_without_drift_and_handles_arrays_and_inline_tables() {
+	let workspace_toml = std::fs::read_to_string(
+		std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../monochange.toml"),
+	)
+	.unwrap_or_else(|error| panic!("read repository monochange.toml: {error}"));
+	let formatted = format_workspace_configuration(&workspace_toml)
+		.unwrap_or_else(|error| panic!("format repository monochange.toml: {error}"));
+	similar_asserts::assert_eq!(formatted, workspace_toml);
+
+	let wide_and_inline = r#"[defaults]
+parent_bump="patch"
+short = [ "a" , "b" ]
+wide = ["alpha-package-name", "beta-package-name", "gamma-package-name", "delta-package-name", "epsilon-package-name"]
+meta = {a="1",b="2"}
+"#;
+	let rendered = format_workspace_configuration(wide_and_inline)
+		.unwrap_or_else(|error| panic!("format wide_and_inline: {error}"));
+	assert!(rendered.contains("parent_bump = \"patch\"\n"));
+	assert!(rendered.contains("short = [\"a\", \"b\"]\n"));
+	assert!(rendered.contains("wide = [\n\t\"alpha-package-name\",\n"));
+	assert!(rendered.contains("meta = { a = \"1\", b = \"2\" }\n"));
+	assert_eq!(
+		format_workspace_configuration(&rendered)
+			.unwrap_or_else(|error| panic!("reformat wide_and_inline: {error}")),
+		rendered
+	);
+}
