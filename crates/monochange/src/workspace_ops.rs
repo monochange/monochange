@@ -2357,12 +2357,26 @@ pub fn plan_change_file(
 	request: AddChangeFileRequest<'_>,
 ) -> MonochangeResult<PlannedChangeFile> {
 	let configuration = load_workspace_configuration(root)?;
-	let discovery = discover_workspace_with_configuration(root, &configuration)?;
+	let all_configured = request.package_refs.iter().all(|package_ref| {
+		configuration
+			.groups
+			.iter()
+			.any(|group| group.id == *package_ref)
+			|| configuration
+				.packages
+				.iter()
+				.any(|package| package.id == *package_ref)
+	});
+	let discovered_packages = if all_configured {
+		Vec::new()
+	} else {
+		discover_workspace_with_configuration(root, &configuration)?.packages
+	};
 	let packages = canonical_change_packages(
 		root,
 		request.package_refs,
 		&configuration,
-		&discovery.packages,
+		&discovered_packages,
 	)?;
 
 	let output_path = request

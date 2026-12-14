@@ -47,3 +47,50 @@ fn detect_uses_github_pr_environment_when_refs_exist() {
 		}
 	);
 }
+
+#[test]
+fn changed_files_for_paths_scopes_working_staged_and_branch_diffs() {
+	let tempdir = init_repo();
+	let root = tempdir.path();
+
+	fs::create_dir_all(root.join("crates/a")).unwrap_or_else(|error| panic!("mkdir a: {error}"));
+	fs::create_dir_all(root.join("fixtures/b")).unwrap_or_else(|error| panic!("mkdir b: {error}"));
+	fs::write(root.join("crates/a/lib.rs"), "pub fn a() {}\n")
+		.unwrap_or_else(|error| panic!("write a: {error}"));
+	fs::write(root.join("fixtures/b/lib.rs"), "pub fn b() {}\n")
+		.unwrap_or_else(|error| panic!("write b: {error}"));
+	git(root, &["add", "."]);
+	git(root, &["commit", "-m", "add packages"]);
+
+	// Modify tracked file in crates/a and add untracked file in fixtures/b.
+	fs::write(root.join("crates/a/lib.rs"), "pub fn a() -> usize { 1 }\n")
+		.unwrap_or_else(|error| panic!("edit a: {error}"));
+	fs::write(root.join("fixtures/b/untracked.rs"), "pub fn u() {}\n")
+		.unwrap_or_else(|error| panic!("write untracked: {error}"));
+
+	let scoped = ChangeFrame::WorkingDirectory
+		.changed_files_for_paths(root, &[std::path::PathBuf::from("crates/a")])
+		.unwrap_or_else(|error| panic!("scoped working diff: {error}"));
+	assert_eq!(scoped, vec![std::path::PathBuf::from("crates/a/lib.rs")]);
+
+	let unscoped = ChangeFrame::WorkingDirectory
+		.changed_files_for_paths(root, &[])
+		.unwrap_or_else(|error| panic!("unscoped working diff: {error}"));
+	assert!(unscoped.contains(&std::path::PathBuf::from("crates/a/lib.rs")));
+	assert!(unscoped.contains(&std::path::PathBuf::from("fixtures/b/untracked.rs")));
+
+	git(root, &["add", "crates/a/lib.rs", "fixtures/b/untracked.rs"]);
+	let staged = ChangeFrame::StagedOnly
+		.changed_files_for_paths(root, &[std::path::PathBuf::from("crates/a")])
+		.unwrap_or_else(|error| panic!("scoped staged diff: {error}"));
+	assert_eq!(staged, vec![std::path::PathBuf::from("crates/a/lib.rs")]);
+
+	git(root, &["commit", "-m", "update both"]);
+	let range = ChangeFrame::BranchRange {
+		base: "HEAD~1".to_string(),
+		head: "HEAD".to_string(),
+	}
+	.changed_files_for_paths(root, &[std::path::PathBuf::from("crates/a")])
+	.unwrap_or_else(|error| panic!("scoped branch diff: {error}"));
+	assert_eq!(range, vec![std::path::PathBuf::from("crates/a/lib.rs")]);
+}

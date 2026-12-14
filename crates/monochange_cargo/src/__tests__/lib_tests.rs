@@ -370,6 +370,7 @@ fn cargo_manifest_helpers_cover_workspace_and_error_paths() {
 	let discovery_error = discover_workspace_packages_from_value(
 		&invalid_manifest_path,
 		&invalid_manifest,
+		&[],
 		&std::collections::HashMap::new(),
 		&monochange_core::DiscoveryPathFilter::new(tempdir.path()),
 	)

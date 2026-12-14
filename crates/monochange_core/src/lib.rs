@@ -66,6 +66,7 @@
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 use std::collections::HashMap;
+use std::collections::HashSet;
 use std::env;
 use std::fmt;
 use std::fmt::Write as _;
@@ -1081,7 +1082,8 @@ pub fn workspace_glob_paths_many<'a, I>(
 where
 	I: IntoIterator<Item = &'a str>,
 {
-	workspace_glob_paths_many_inner(root, None, patterns, include_directories)
+	let patterns: Vec<&str> = patterns.into_iter().collect();
+	workspace_glob_paths_many_inner(root, None, &patterns, include_directories)
 }
 
 /// Return workspace paths for many glob patterns reusing an existing
@@ -1099,23 +1101,267 @@ pub fn workspace_glob_paths_many_with_filter<'a, I>(
 where
 	I: IntoIterator<Item = &'a str>,
 {
-	workspace_glob_paths_many_inner(root, Some(path_filter), patterns, include_directories)
+	let patterns: Vec<&str> = patterns.into_iter().collect();
+	workspace_glob_paths_many_inner(root, Some(path_filter), &patterns, include_directories)
 }
 
-fn workspace_glob_paths_many_inner<'a, I>(
+/// Expand workspace member and exclude patterns against an already-scanned list
+/// of manifest paths, avoiding per-workspace filesystem walks.
+///
+/// Returns `(matched_manifests, unmatched_member_patterns)`. Any member pattern
+/// that matches at least one manifest under `workspace_root` in `all_manifests`
+/// is resolved purely in memory using binary search when `all_manifests` is
+/// sorted. Patterns that match nothing in `all_manifests` (such as missing
+/// paths, empty directories, or explicitly named ignored paths) or traverse
+/// above `workspace_root` fall back to [`workspace_glob_paths_many_with_filter`]
+/// so warnings and edge-case discovery stay identical.
+#[must_use]
+pub fn match_workspace_manifests_in_scan<'a>(
+	workspace_root: &Path,
+	all_manifests: &[PathBuf],
+	manifest_file_names: &[&str],
+	member_patterns: &[&'a str],
+	exclude_patterns: &[&str],
+	filter: Option<&DiscoveryPathFilter>,
+) -> (BTreeSet<PathBuf>, Vec<&'a str>) {
+	let match_options = workspace_glob_match_options();
+	let candidates: Vec<&PathBuf> = if all_manifests.is_sorted() {
+		let start = all_manifests.partition_point(|path| path.as_path() < workspace_root);
+		all_manifests
+			.get(start..)
+			.unwrap_or_default()
+			.iter()
+			.take_while(|path| path.starts_with(workspace_root))
+			.filter(|path| {
+				path.file_name()
+					.and_then(|name| name.to_str())
+					.is_some_and(|name| manifest_file_names.contains(&name))
+			})
+			.collect()
+	} else {
+		all_manifests
+			.iter()
+			.filter(|path| {
+				path.starts_with(workspace_root)
+					&& path
+						.file_name()
+						.and_then(|name| name.to_str())
+						.is_some_and(|name| manifest_file_names.contains(&name))
+			})
+			.collect()
+	};
+
+	let candidate_rel: Vec<(&PathBuf, &Path, &Path)> = candidates
+		.into_iter()
+		.filter_map(|manifest| {
+			let rel_manifest = manifest.strip_prefix(workspace_root).ok()?;
+			let rel_dir = manifest
+				.parent()
+				.and_then(|parent| parent.strip_prefix(workspace_root).ok())
+				.unwrap_or_else(|| Path::new(""));
+			Some((manifest, rel_dir, rel_manifest))
+		})
+		.collect();
+
+	let mut excluded_manifests: HashSet<PathBuf> = HashSet::new();
+	let mut fallback_excludes: Vec<&str> = Vec::new();
+	for pattern in exclude_patterns {
+		if pattern_escapes_workspace(pattern) {
+			fallback_excludes.push(*pattern);
+			continue;
+		}
+		if !match_candidates_with_pattern(
+			workspace_root,
+			pattern,
+			&candidate_rel,
+			match_options,
+			|manifest| {
+				excluded_manifests.insert(manifest.clone());
+			},
+		) {
+			fallback_excludes.push(*pattern);
+		}
+	}
+
+	let mut manifests = BTreeSet::new();
+	let mut fallback_members: Vec<&'a str> = Vec::new();
+
+	for pattern in member_patterns {
+		if pattern_escapes_workspace(pattern) {
+			fallback_members.push(*pattern);
+			continue;
+		}
+		let mut pattern_matched = false;
+		match_candidates_with_pattern(
+			workspace_root,
+			pattern,
+			&candidate_rel,
+			match_options,
+			|manifest| {
+				pattern_matched = true;
+				if !excluded_manifests.contains(manifest) {
+					manifests.insert(manifest.clone());
+				}
+			},
+		);
+		if !pattern_matched {
+			fallback_members.push(*pattern);
+		}
+	}
+
+	let mut unmatched_patterns = Vec::new();
+	let has_escaping_exclude = fallback_excludes
+		.iter()
+		.any(|pattern| pattern_escapes_workspace(pattern));
+	if !fallback_members.is_empty() || has_escaping_exclude {
+		let fallback_query: Vec<&str> = fallback_excludes
+			.iter()
+			.copied()
+			.chain(fallback_members.iter().copied())
+			.collect();
+		let glob_matches = match filter {
+			Some(path_filter) => {
+				workspace_glob_paths_many_with_filter(
+					workspace_root,
+					path_filter,
+					fallback_query,
+					true,
+				)
+				.unwrap_or_default()
+			}
+			None => {
+				workspace_glob_paths_many(workspace_root, fallback_query, true).unwrap_or_default()
+			}
+		};
+
+		for pattern in &fallback_excludes {
+			if let Some(paths) = glob_matches.get(*pattern) {
+				for path in paths {
+					if path.is_dir() {
+						for file_name in manifest_file_names {
+							excluded_manifests.insert(normalize_path(&path.join(file_name)));
+						}
+					} else {
+						excluded_manifests.insert(normalize_path(path));
+					}
+				}
+			}
+		}
+
+		if !excluded_manifests.is_empty() {
+			manifests.retain(|manifest| !excluded_manifests.contains(manifest));
+		}
+
+		for pattern in fallback_members {
+			let matches: Vec<&PathBuf> = glob_matches
+				.get(pattern)
+				.into_iter()
+				.flatten()
+				.filter(|path| filter.is_none_or(|f| f.allows(path)))
+				.collect();
+
+			if matches.is_empty() {
+				unmatched_patterns.push(pattern);
+				continue;
+			}
+
+			for matched_path in matches {
+				if matched_path.is_dir() {
+					for file_name in manifest_file_names {
+						let candidate = matched_path.join(file_name);
+						if candidate.exists() && filter.is_none_or(|f| f.allows_file(&candidate)) {
+							let normalized = normalize_path(&candidate);
+							if !excluded_manifests.contains(&normalized) {
+								manifests.insert(normalized);
+							}
+							break;
+						}
+					}
+				} else if matched_path
+					.file_name()
+					.and_then(|name| name.to_str())
+					.is_some_and(|name| manifest_file_names.contains(&name))
+					&& matched_path.exists()
+					&& filter.is_none_or(|f| f.allows_file(matched_path))
+				{
+					let normalized = normalize_path(matched_path);
+					if !excluded_manifests.contains(&normalized) {
+						manifests.insert(normalized);
+					}
+				}
+			}
+		}
+	}
+
+	(manifests, unmatched_patterns)
+}
+
+fn pattern_escapes_workspace(pattern: &str) -> bool {
+	let path = Path::new(pattern);
+	path.is_absolute()
+		|| path
+			.components()
+			.any(|component| matches!(component, Component::ParentDir))
+}
+
+fn normalize_literal_workspace_pattern(pattern: &str) -> &str {
+	let mut trimmed = pattern.trim();
+	while let Some(rest) = trimmed.strip_prefix("./") {
+		trimmed = rest;
+	}
+	trimmed = trimmed.trim_end_matches('/');
+	if trimmed == "." { "" } else { trimmed }
+}
+
+fn match_candidates_with_pattern(
+	workspace_root: &Path,
+	pattern: &str,
+	candidates: &[(&PathBuf, &Path, &Path)],
+	match_options: MatchOptions,
+	mut on_match: impl FnMut(&PathBuf),
+) -> bool {
+	let mut matched = false;
+	if !workspace_glob_has_magic(pattern) {
+		let normalized = normalize_literal_workspace_pattern(pattern);
+		let target = Path::new(normalized);
+		for (manifest, rel_dir, rel_manifest) in candidates {
+			if *rel_dir == target || *rel_manifest == target {
+				matched = true;
+				on_match(manifest);
+			}
+		}
+		return matched;
+	}
+
+	let pattern_text = root_relative_workspace_glob_pattern(workspace_root, pattern);
+	let pattern_text = normalize_literal_workspace_pattern(&pattern_text);
+	let Ok(compiled_glob) = Pattern::new(pattern_text) else {
+		return false;
+	};
+
+	for (manifest, rel_dir, rel_manifest) in candidates {
+		if compiled_glob.matches_path_with(rel_dir, match_options)
+			|| compiled_glob.matches_path_with(rel_manifest, match_options)
+		{
+			matched = true;
+			on_match(manifest);
+		}
+	}
+
+	matched
+}
+
+fn workspace_glob_paths_many_inner(
 	root: &Path,
 	existing_filter: Option<&DiscoveryPathFilter>,
-	patterns: I,
+	patterns: &[&str],
 	include_directories: bool,
-) -> MonochangeResult<BTreeMap<String, Vec<PathBuf>>>
-where
-	I: IntoIterator<Item = &'a str>,
-{
+) -> MonochangeResult<BTreeMap<String, Vec<PathBuf>>> {
 	let mut matched_paths_by_pattern = BTreeMap::<String, Vec<PathBuf>>::new();
 	let mut glob_requests_by_search_root =
 		BTreeMap::<PathBuf, (Option<usize>, Vec<WorkspaceGlobRequest>)>::new();
 
-	for pattern in patterns {
+	for &pattern in patterns {
 		if matched_paths_by_pattern.contains_key(pattern) {
 			continue;
 		}
@@ -9157,6 +9403,17 @@ impl WorkspaceDiscoveryScan {
 	/// bucketing every discovered manifest path.
 	#[must_use]
 	pub fn scan(root: &Path, initial_mask: u16) -> Self {
+		Self::scan_pruned(root, initial_mask, |_| false)
+	}
+
+	/// Walk `root` once, skipping any relative child directory for which
+	/// `should_skip_dir` returns `true` before descending into it.
+	#[must_use]
+	pub fn scan_pruned(
+		root: &Path,
+		initial_mask: u16,
+		should_skip_dir: impl Fn(&Path) -> bool,
+	) -> Self {
 		let normalized_root = normalize_path(root);
 		let mut scan = Self {
 			normalized_root: normalized_root.clone(),
@@ -9295,6 +9552,14 @@ impl WorkspaceDiscoveryScan {
 						| ".svelte-kit" | ".turbo"
 						| ".cache"
 				) {
+					continue;
+				}
+
+				if child_path
+					.strip_prefix(&scan.normalized_root)
+					.ok()
+					.is_some_and(&should_skip_dir)
+				{
 					continue;
 				}
 

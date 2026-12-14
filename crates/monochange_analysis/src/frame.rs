@@ -175,15 +175,44 @@ impl ChangeFrame {
 	///
 	/// Returns an error if git commands fail.
 	pub fn changed_files(&self, repo_root: &Path) -> Result<Vec<std::path::PathBuf>, FrameError> {
+		self.changed_files_for_paths(repo_root, &[])
+	}
+
+	/// Get the list of changed files for this frame, optionally scoped to `pathspecs`.
+	///
+	/// Passing configured package roots avoids scanning unrelated directory trees
+	/// (such as large test fixture directories) when running `git ls-files --others`
+	/// on a working-directory frame.
+	///
+	/// # Errors
+	///
+	/// Returns an error if git commands fail.
+	pub fn changed_files_for_paths(
+		&self,
+		repo_root: &Path,
+		pathspecs: &[std::path::PathBuf],
+	) -> Result<Vec<std::path::PathBuf>, FrameError> {
+		let pathspec_strings: Vec<String> = pathspecs
+			.iter()
+			.map(|path| path.to_string_lossy().into_owned())
+			.collect();
+		let pathspec_refs: Vec<&str> = pathspec_strings.iter().map(String::as_str).collect();
+
 		let output = match self {
 			Self::WorkingDirectory => {
+				let mut diff_args: Vec<&str> = vec!["HEAD", "--diff-filter=ACMRTD"];
+				let mut untracked_args: Vec<&str> =
+					vec!["ls-files", "--others", "--exclude-standard"];
+				if !pathspec_refs.is_empty() {
+					diff_args.push("--");
+					diff_args.extend(pathspec_refs.iter().copied());
+					untracked_args.push("--");
+					untracked_args.extend(pathspec_refs.iter().copied());
+				}
 				let (diff_res, untracked_res) = std::thread::scope(|scope| {
-					let diff_handle = scope.spawn(|| {
-						run_git_diff_name_only(repo_root, &["HEAD", "--diff-filter=ACMRTD"])
-					});
-					let untracked_handle = scope.spawn(|| {
-						run_git_lines(repo_root, &["ls-files", "--others", "--exclude-standard"])
-					});
+					let diff_handle = scope.spawn(|| run_git_diff_name_only(repo_root, &diff_args));
+					let untracked_handle =
+						scope.spawn(|| run_git_lines(repo_root, &untracked_args));
 					let diff = diff_handle.join().unwrap_or_else(|_| {
 						Err(FrameError::Git("git diff worker panicked".to_string()))
 					});
@@ -201,14 +230,29 @@ impl ChangeFrame {
 				return Ok(changed);
 			}
 			Self::StagedOnly => {
-				run_git_diff_name_only(repo_root, &["--staged", "--diff-filter=ACMRTD"])?
+				let mut args: Vec<&str> = vec!["--staged", "--diff-filter=ACMRTD"];
+				if !pathspec_refs.is_empty() {
+					args.push("--");
+					args.extend(pathspec_refs.iter().copied());
+				}
+				run_git_diff_name_only(repo_root, &args)?
 			}
 			Self::BranchRange { base, head } | Self::CustomRange { base, head } => {
-				run_git_diff_name_only(repo_root, &[base, head, "--diff-filter=ACMRTD"])?
+				let mut args: Vec<&str> = vec![base, head, "--diff-filter=ACMRTD"];
+				if !pathspec_refs.is_empty() {
+					args.push("--");
+					args.extend(pathspec_refs.iter().copied());
+				}
+				run_git_diff_name_only(repo_root, &args)?
 			}
 			Self::PullRequest { .. } => {
 				let range = self.revision_range();
-				run_git_diff_name_only(repo_root, &[&range, "--diff-filter=ACMRTD"])?
+				let mut args: Vec<&str> = vec![&range, "--diff-filter=ACMRTD"];
+				if !pathspec_refs.is_empty() {
+					args.push("--");
+					args.extend(pathspec_refs.iter().copied());
+				}
+				run_git_diff_name_only(repo_root, &args)?
 			}
 		};
 

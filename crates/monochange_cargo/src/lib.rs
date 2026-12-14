@@ -373,11 +373,11 @@ pub fn update_versioned_file_text(
 }
 
 fn update_lockfile_text(contents: &str, raw_versions: &BTreeMap<String, String>) -> String {
-	let mut lines = contents
-		.split_inclusive('\n')
-		.map(ToString::to_string)
-		.collect::<Vec<_>>();
+	use std::borrow::Cow;
+
+	let mut lines: Vec<Cow<'_, str>> = contents.split_inclusive('\n').map(Cow::Borrowed).collect();
 	let mut line_index = 0;
+	let mut modified = false;
 
 	while let Some(current_line) = lines.get(line_index) {
 		if current_line.trim() != "[[package]]" {
@@ -413,19 +413,32 @@ fn update_lockfile_text(contents: &str, raw_versions: &BTreeMap<String, String>)
 			.skip(section_start)
 			.take(section_end.saturating_sub(section_start))
 		{
-			let Some((value_start, value_end, _)) =
+			let Some((value_start, value_end, existing)) =
 				parse_toml_basic_string_assignment(section_line, "version")
 			else {
 				continue;
 			};
-			section_line.replace_range(value_start..value_end, version);
+			if existing != *version {
+				let mut owned = section_line.as_ref().to_string();
+				owned.replace_range(value_start..value_end, version);
+				*section_line = Cow::Owned(owned);
+				modified = true;
+			}
 			break;
 		}
 
 		line_index = section_end;
 	}
 
-	lines.concat()
+	if !modified {
+		return contents.to_string();
+	}
+
+	let mut result = String::with_capacity(contents.len());
+	for line in lines {
+		result.push_str(&line);
+	}
+	result
 }
 
 fn parse_toml_basic_string_assignment(line: &str, key: &str) -> Option<(usize, usize, String)> {
@@ -776,31 +789,52 @@ pub(crate) fn discover_cargo_packages_from_manifests(
 	root: &Path,
 	all_manifests: &[PathBuf],
 ) -> MonochangeResult<AdapterDiscovery> {
+	let (discovery, _) = discover_cargo_packages_from_manifests_inner(root, all_manifests, false)?;
+	Ok(discovery)
+}
+
+pub(crate) fn discover_cargo_packages_from_manifests_with_contents(
+	root: &Path,
+	all_manifests: &[PathBuf],
+) -> MonochangeResult<(AdapterDiscovery, std::collections::HashMap<PathBuf, String>)> {
+	discover_cargo_packages_from_manifests_inner(root, all_manifests, true)
+}
+
+fn discover_cargo_packages_from_manifests_inner(
+	root: &Path,
+	all_manifests: &[PathBuf],
+	retain_contents: bool,
+) -> MonochangeResult<(AdapterDiscovery, std::collections::HashMap<PathBuf, String>)> {
 	use std::collections::HashMap;
 
 	use rayon::prelude::*;
 
-	let parsed_manifests: Vec<(&PathBuf, MonochangeResult<Value>)> = if all_manifests.len() >= 16 {
+	let parsed_manifests = if all_manifests.len() >= 16 {
 		all_manifests
 			.par_iter()
-			.map(|path| (path, parse_manifest_value(path)))
-			.collect()
+			.map(|path| (path, read_and_parse_manifest_value(path, retain_contents)))
+			.collect::<Vec<_>>()
 	} else {
 		all_manifests
 			.iter()
-			.map(|path| (path, parse_manifest_value(path)))
-			.collect()
+			.map(|path| (path, read_and_parse_manifest_value(path, retain_contents)))
+			.collect::<Vec<_>>()
 	};
 
 	let parsed_by_path: HashMap<&Path, &Value> = parsed_manifests
 		.iter()
-		.filter_map(|(path, result)| result.as_ref().ok().map(|value| (path.as_path(), value)))
+		.filter_map(|(path, result)| {
+			result
+				.as_ref()
+				.ok()
+				.map(|(_, value)| (path.as_path(), value))
+		})
 		.collect();
 
 	let workspace_manifests: Vec<(&PathBuf, &Value)> = parsed_manifests
 		.iter()
 		.filter_map(|(path, result)| {
-			let value = result.as_ref().ok()?;
+			let (_, value) = result.as_ref().ok()?;
 			value.get("workspace").is_some().then_some((*path, value))
 		})
 		.collect();
@@ -816,6 +850,7 @@ pub(crate) fn discover_cargo_packages_from_manifests(
 		let (workspace_packages, workspace_warnings) = discover_workspace_packages_from_value(
 			workspace_manifest,
 			parsed,
+			all_manifests,
 			&parsed_by_path,
 			root_filter
 				.as_ref()
@@ -829,12 +864,20 @@ pub(crate) fn discover_cargo_packages_from_manifests(
 		}
 	}
 
-	let standalone_packages = if parsed_manifests.len() >= 32 {
+	drop(parsed_by_path);
+
+	let mut retained_contents = if retain_contents {
+		HashMap::with_capacity(parsed_manifests.len())
+	} else {
+		HashMap::new()
+	};
+
+	let standalone_packages = if !retain_contents && parsed_manifests.len() >= 32 {
 		parsed_manifests
-			.par_iter()
+			.into_par_iter()
 			.filter(|(manifest_path, _)| !included_manifests.contains(*manifest_path))
 			.map(|(manifest_path, parsed)| {
-				let Ok(parsed) = parsed else {
+				let Ok((_, parsed)) = parsed else {
 					return parse_package_manifest(
 						manifest_path,
 						manifest_path.parent().unwrap_or(root),
@@ -845,32 +888,38 @@ pub(crate) fn discover_cargo_packages_from_manifests(
 					manifest_path,
 					manifest_path.parent().unwrap_or(root),
 					None,
-					parsed,
+					&parsed,
 					true,
 				)
 			})
 			.collect::<MonochangeResult<Vec<_>>>()?
 	} else {
-		parsed_manifests
-			.iter()
-			.filter(|(manifest_path, _)| !included_manifests.contains(*manifest_path))
-			.map(|(manifest_path, parsed)| {
-				let Ok(parsed) = parsed else {
-					return parse_package_manifest(
+		let mut built = Vec::new();
+		for (manifest_path, parsed) in parsed_manifests {
+			let Ok((raw, parsed)) = parsed else {
+				if !included_manifests.contains(manifest_path) {
+					built.push(parse_package_manifest(
 						manifest_path,
 						manifest_path.parent().unwrap_or(root),
 						None,
-					);
-				};
-				parse_package_manifest_value_normalized(
+					)?);
+				}
+				continue;
+			};
+			if !included_manifests.contains(manifest_path) {
+				built.push(parse_package_manifest_value_normalized(
 					manifest_path,
 					manifest_path.parent().unwrap_or(root),
 					None,
-					parsed,
+					&parsed,
 					true,
-				)
-			})
-			.collect::<MonochangeResult<Vec<_>>>()?
+				)?);
+			}
+			if let Some(contents) = raw {
+				retained_contents.insert(manifest_path.clone(), contents);
+			}
+		}
+		built
 	};
 	packages.extend(standalone_packages.into_iter().flatten());
 
@@ -882,7 +931,26 @@ pub(crate) fn discover_cargo_packages_from_manifests(
 	packages.dedup_by(|left, right| left.id == right.id);
 	tracing::debug!(packages = packages.len(), "discovered cargo packages");
 
-	Ok(AdapterDiscovery { packages, warnings })
+	Ok((AdapterDiscovery { packages, warnings }, retained_contents))
+}
+
+fn read_and_parse_manifest_value(
+	manifest_path: &Path,
+	retain_contents: bool,
+) -> MonochangeResult<(Option<String>, Value)> {
+	let contents = fs::read_to_string(manifest_path).map_err(|error| {
+		MonochangeError::Io(format!(
+			"failed to read {}: {error}",
+			manifest_path.display()
+		))
+	})?;
+	let parsed = toml::from_str::<Value>(&contents).map_err(|error| {
+		MonochangeError::Discovery(format!(
+			"failed to parse {}: {error}",
+			manifest_path.display()
+		))
+	})?;
+	Ok((retain_contents.then_some(contents), parsed))
 }
 
 /// Load one explicitly configured Cargo package without walking the whole repo.
@@ -1100,6 +1168,7 @@ fn find_workspace_ancestor_cached(
 fn discover_workspace_packages_from_value(
 	workspace_manifest: &Path,
 	parsed: &Value,
+	all_manifests: &[PathBuf],
 	parsed_by_path: &std::collections::HashMap<&Path, &Value>,
 	root_filter: &DiscoveryPathFilter,
 ) -> MonochangeResult<(Vec<PackageRecord>, Vec<String>)> {
@@ -1135,6 +1204,7 @@ fn discover_workspace_packages_from_value(
 	let mut warnings = Vec::new();
 	let member_manifests: Vec<PathBuf> = expand_manifest_patterns(
 		workspace_root,
+		all_manifests,
 		root_filter,
 		&member_patterns,
 		&exclude_patterns,
@@ -1167,56 +1237,26 @@ fn discover_workspace_packages_from_value(
 
 fn expand_manifest_patterns(
 	root: &Path,
+	all_manifests: &[PathBuf],
 	filter: &DiscoveryPathFilter,
 	member_patterns: &[&str],
 	exclude_patterns: &[&str],
 	warnings: &mut Vec<String>,
 ) -> BTreeSet<PathBuf> {
-	let glob_matches = monochange_core::workspace_glob_paths_many_with_filter(
+	let (manifests, unmatched) = monochange_core::match_workspace_manifests_in_scan(
 		root,
-		filter,
-		exclude_patterns
-			.iter()
-			.chain(member_patterns.iter())
-			.copied(),
-		true,
-	)
-	.unwrap_or_default();
-	let excluded = exclude_patterns
-		.iter()
-		.flat_map(|pattern| glob_matches.get(*pattern).into_iter().flatten().cloned())
-		.collect::<HashSet<_>>();
-	let mut manifests = BTreeSet::new();
-
-	for pattern in member_patterns {
-		let matches = glob_matches.get(*pattern).map_or(&[][..], Vec::as_slice);
-
-		if matches.is_empty() {
-			warnings.push(format!(
-				"cargo workspace pattern `{pattern}` under {} matched no packages",
-				root.display()
-			));
-		}
-
-		for matched_path in matches {
-			let manifest_path = if matched_path.is_dir() {
-				matched_path.join(CARGO_MANIFEST_FILE)
-			} else {
-				matched_path.clone()
-			};
-
-			if manifest_path.file_name().and_then(|name| name.to_str()) != Some(CARGO_MANIFEST_FILE)
-				|| !filter.allows_file(&manifest_path)
-			{
-				continue;
-			}
-
-			if !excluded.contains(&manifest_path) {
-				manifests.insert(manifest_path);
-			}
-		}
+		all_manifests,
+		&[CARGO_MANIFEST_FILE],
+		member_patterns,
+		exclude_patterns,
+		Some(filter),
+	);
+	for pattern in unmatched {
+		warnings.push(format!(
+			"cargo workspace pattern `{pattern}` under {} matched no packages",
+			root.display()
+		));
 	}
-
 	manifests
 }
 

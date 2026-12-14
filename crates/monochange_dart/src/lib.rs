@@ -590,22 +590,39 @@ pub(crate) fn discover_dart_packages_from_manifests(
 	root: &Path,
 	all_manifests: &[PathBuf],
 ) -> MonochangeResult<AdapterDiscovery> {
+	let (discovery, _) = discover_dart_packages_from_manifests_inner(root, all_manifests, false)?;
+	Ok(discovery)
+}
+
+pub(crate) type CachedDartManifests = HashMap<PathBuf, (String, Mapping)>;
+
+pub(crate) fn discover_dart_packages_from_manifests_with_contents(
+	root: &Path,
+	all_manifests: &[PathBuf],
+) -> MonochangeResult<(AdapterDiscovery, CachedDartManifests)> {
+	discover_dart_packages_from_manifests_inner(root, all_manifests, true)
+}
+
+fn discover_dart_packages_from_manifests_inner(
+	root: &Path,
+	all_manifests: &[PathBuf],
+	retain_contents: bool,
+) -> MonochangeResult<(AdapterDiscovery, CachedDartManifests)> {
 	use rayon::prelude::*;
 
 	// Read and parse every discovered `pubspec.yaml` once in parallel so
-	// workspace detection, member loading, and standalone loading reuse the
-	// parsed YAML mapping instead of parsing every manifest twice.
-	let parsed_manifests: Vec<(&PathBuf, MonochangeResult<Mapping>)> = if all_manifests.len() >= 16
-	{
+	// workspace detection, member loading, standalone loading, and lint target
+	// collection reuse the parsed YAML mapping instead of reading/parsing twice.
+	let parsed_manifests = if all_manifests.len() >= 16 {
 		all_manifests
 			.par_iter()
-			.map(|path| (path, parse_yaml_manifest(path)))
-			.collect()
+			.map(|path| (path, read_and_parse_yaml_manifest(path, retain_contents)))
+			.collect::<Vec<_>>()
 	} else {
 		all_manifests
 			.iter()
-			.map(|path| (path, parse_yaml_manifest(path)))
-			.collect()
+			.map(|path| (path, read_and_parse_yaml_manifest(path, retain_contents)))
+			.collect::<Vec<_>>()
 	};
 
 	let parsed_by_path: HashMap<&Path, &Mapping> = parsed_manifests
@@ -614,14 +631,14 @@ pub(crate) fn discover_dart_packages_from_manifests(
 			parsed
 				.as_ref()
 				.ok()
-				.map(|mapping| (path.as_path(), mapping))
+				.map(|(_, mapping)| (path.as_path(), mapping))
 		})
 		.collect();
 
 	let workspace_manifests: Vec<(&PathBuf, &Mapping)> = parsed_manifests
 		.iter()
 		.filter_map(|(path, parsed)| {
-			let mapping = parsed.as_ref().ok()?;
+			let (_, mapping) = parsed.as_ref().ok()?;
 			mapping_has_workspace_section(mapping).then_some((*path, mapping))
 		})
 		.collect();
@@ -637,6 +654,7 @@ pub(crate) fn discover_dart_packages_from_manifests(
 		let (workspace_packages, workspace_warnings) = discover_workspace_packages_from_mapping(
 			workspace_manifest,
 			parsed,
+			all_manifests,
 			&parsed_by_path,
 			root_filter
 				.as_ref()
@@ -652,12 +670,19 @@ pub(crate) fn discover_dart_packages_from_manifests(
 
 	drop(parsed_by_path);
 
-	let standalone_packages = if parsed_manifests.len() >= 32 {
-		parsed_manifests
+	let mut retained_contents = if retain_contents {
+		HashMap::with_capacity(parsed_manifests.len())
+	} else {
+		HashMap::new()
+	};
+
+	let mut standalone_packages = Vec::new();
+	if !retain_contents && parsed_manifests.len() >= 32 {
+		let built = parsed_manifests
 			.into_par_iter()
 			.filter(|(manifest_path, _)| !included_manifests.contains(*manifest_path))
 			.map(|(manifest_path, parsed)| {
-				let parsed = parsed?;
+				let (_, parsed) = parsed?;
 				Ok(build_package_from_mapping(
 					manifest_path,
 					manifest_path.parent().unwrap_or(root),
@@ -665,23 +690,34 @@ pub(crate) fn discover_dart_packages_from_manifests(
 					true,
 				))
 			})
-			.collect::<MonochangeResult<Vec<_>>>()?
+			.collect::<MonochangeResult<Vec<_>>>()?;
+		standalone_packages.extend(built.into_iter().flatten());
 	} else {
-		parsed_manifests
-			.into_iter()
-			.filter(|(manifest_path, _)| !included_manifests.contains(*manifest_path))
-			.map(|(manifest_path, parsed)| {
-				let parsed = parsed?;
-				Ok(build_package_from_mapping(
+		for (manifest_path, parsed) in parsed_manifests {
+			let (raw, mapping) = match parsed {
+				Ok(pair) => pair,
+				Err(error) => {
+					if !included_manifests.contains(manifest_path) {
+						return Err(error);
+					}
+					continue;
+				}
+			};
+			if !included_manifests.contains(manifest_path)
+				&& let Some(package) = build_package_from_mapping(
 					manifest_path,
 					manifest_path.parent().unwrap_or(root),
-					&parsed,
+					&mapping,
 					true,
-				))
-			})
-			.collect::<MonochangeResult<Vec<_>>>()?
-	};
-	packages.extend(standalone_packages.into_iter().flatten());
+				) {
+				standalone_packages.push(package);
+			}
+			if let Some(contents) = raw {
+				retained_contents.insert(manifest_path.clone(), (contents, mapping));
+			}
+		}
+	}
+	packages.extend(standalone_packages);
 
 	for package in &mut packages {
 		package.rebase_id(root);
@@ -691,7 +727,26 @@ pub(crate) fn discover_dart_packages_from_manifests(
 	packages.dedup_by(|left, right| left.id == right.id);
 	tracing::debug!(packages = packages.len(), "discovered dart packages");
 
-	Ok(AdapterDiscovery { packages, warnings })
+	Ok((AdapterDiscovery { packages, warnings }, retained_contents))
+}
+
+fn read_and_parse_yaml_manifest(
+	manifest_path: &Path,
+	retain_contents: bool,
+) -> MonochangeResult<(Option<String>, Mapping)> {
+	let contents = fs::read_to_string(manifest_path).map_err(|error| {
+		MonochangeError::Io(format!(
+			"failed to read {}: {error}",
+			manifest_path.display()
+		))
+	})?;
+	let mapping = serde_yaml_ng::from_str::<Mapping>(&contents).map_err(|error| {
+		MonochangeError::Discovery(format!(
+			"failed to parse {}: {error}",
+			manifest_path.display()
+		))
+	})?;
+	Ok((retain_contents.then_some(contents), mapping))
 }
 
 /// Load one explicitly configured Dart/Flutter package without walking the repo.
@@ -733,6 +788,7 @@ pub fn load_configured_dart_packages(
 fn discover_workspace_packages_from_mapping(
 	workspace_manifest: &Path,
 	parsed: &Mapping,
+	all_manifests: &[PathBuf],
 	parsed_by_path: &HashMap<&Path, &Mapping>,
 	root_filter: &DiscoveryPathFilter,
 ) -> MonochangeResult<(Vec<PackageRecord>, Vec<String>)> {
@@ -741,10 +797,15 @@ fn discover_workspace_packages_from_mapping(
 		.unwrap_or_else(|| Path::new("."));
 	let patterns = yaml_array_strings(parsed, "workspace");
 	let mut warnings = Vec::new();
-	let manifests: Vec<PathBuf> =
-		expand_workspace_patterns(workspace_root, root_filter, &patterns, &mut warnings)
-			.into_iter()
-			.collect();
+	let manifests: Vec<PathBuf> = expand_workspace_patterns(
+		workspace_root,
+		all_manifests,
+		root_filter,
+		&patterns,
+		&mut warnings,
+	)
+	.into_iter()
+	.collect();
 	let packages = manifests
 		.iter()
 		.map(|manifest_path| {
@@ -769,50 +830,26 @@ fn discover_workspace_packages_from_mapping(
 
 fn expand_workspace_patterns(
 	root: &Path,
+	all_manifests: &[PathBuf],
 	filter: &DiscoveryPathFilter,
 	patterns: &[String],
 	warnings: &mut Vec<String>,
 ) -> BTreeSet<PathBuf> {
-	let glob_matches = monochange_core::workspace_glob_paths_many_with_filter(
+	let pattern_refs: Vec<&str> = patterns.iter().map(String::as_str).collect();
+	let (manifests, unmatched) = monochange_core::match_workspace_manifests_in_scan(
 		root,
-		filter,
-		patterns.iter().map(String::as_str),
-		true,
-	)
-	.unwrap_or_default();
-	let mut manifests = BTreeSet::new();
-
-	for pattern in patterns {
-		let matches = glob_matches
-			.get(pattern.as_str())
-			.into_iter()
-			.flatten()
-			.filter(|path| filter.allows(path))
-			.collect::<Vec<_>>();
-
-		if matches.is_empty() {
-			warnings.push(format!(
-				"dart workspace pattern `{pattern}` under {} matched no packages",
-				root.display()
-			));
-		}
-
-		for matched_path in matches {
-			let manifest_path = if matched_path.is_dir() {
-				matched_path.join(PUBSPEC_FILE)
-			} else {
-				matched_path.clone()
-			};
-
-			if manifest_path.file_name().and_then(|name| name.to_str()) == Some(PUBSPEC_FILE)
-				&& manifest_path.exists()
-				&& filter.allows_file(&manifest_path)
-			{
-				manifests.insert(manifest_path);
-			}
-		}
+		all_manifests,
+		&[PUBSPEC_FILE],
+		&pattern_refs,
+		&[],
+		Some(filter),
+	);
+	for pattern in unmatched {
+		warnings.push(format!(
+			"dart workspace pattern `{pattern}` under {} matched no packages",
+			root.display()
+		));
 	}
-
 	manifests
 }
 

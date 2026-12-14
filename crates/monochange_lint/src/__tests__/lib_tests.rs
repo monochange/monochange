@@ -270,3 +270,106 @@ fn scope_presets_and_empty_targets_are_covered() {
 		empty_linter.lint_workspace(root.path(), &configuration, &NoopLintProgressReporter);
 	assert!(empty_report.results.is_empty());
 }
+
+#[derive(Default)]
+struct ScanInspectSuite;
+
+impl LintSuite for ScanInspectSuite {
+	fn suite_id(&self) -> &'static str {
+		"scan-inspect"
+	}
+
+	fn rules(&self) -> Vec<Box<dyn LintRuleRunner>> {
+		vec![Box::new(ExampleRule::new())]
+	}
+
+	fn presets(&self) -> Vec<LintPreset> {
+		Vec::new()
+	}
+
+	fn discovery_scan_mask(&self) -> u16 {
+		monochange_core::WorkspaceDiscoveryScan::ecosystem_bit(monochange_core::Ecosystem::Npm)
+	}
+
+	fn collect_targets(
+		&self,
+		workspace_root: &Path,
+		configuration: &WorkspaceConfiguration,
+	) -> MonochangeResult<Vec<LintTarget>> {
+		let scan = monochange_core::WorkspaceDiscoveryScan::scan(
+			workspace_root,
+			self.discovery_scan_mask(),
+		);
+		self.collect_targets_with_scan(workspace_root, configuration, &scan)
+	}
+
+	fn collect_targets_with_scan(
+		&self,
+		workspace_root: &Path,
+		_configuration: &WorkspaceConfiguration,
+		scan: &monochange_core::WorkspaceDiscoveryScan,
+	) -> MonochangeResult<Vec<LintTarget>> {
+		Ok(scan
+			.npm_package_jsons
+			.iter()
+			.map(|manifest| {
+				let relative_path = manifest
+					.strip_prefix(&scan.normalized_root)
+					.unwrap_or(manifest.as_path())
+					.to_path_buf();
+				let contents = std::fs::read_to_string(manifest).unwrap_or_default();
+				LintTarget::new(
+					workspace_root.to_path_buf(),
+					manifest.clone(),
+					contents,
+					LintTargetMetadata {
+						ecosystem: "scan-inspect".to_string(),
+						relative_path,
+						package_name: None,
+						package_id: None,
+						group_id: None,
+						managed: false,
+						private: None,
+						publishable: None,
+					},
+					Box::new(()),
+				)
+			})
+			.collect())
+	}
+}
+
+#[test]
+fn lint_workspace_prunes_excluded_subtree_directories_during_shared_scan() {
+	let root = tempfile::tempdir().unwrap();
+	let kept_dir = root.path().join("packages/kept");
+	let excluded_dir = root.path().join("fixtures/nested/ignored");
+	std::fs::create_dir_all(&kept_dir).unwrap();
+	std::fs::create_dir_all(&excluded_dir).unwrap();
+	std::fs::write(kept_dir.join("package.json"), "{\"name\":\"bad\"}\n").unwrap();
+	std::fs::write(excluded_dir.join("package.json"), "{\"name\":\"bad\"}\n").unwrap();
+
+	let configuration = sample_workspace_configuration(root.path());
+	let settings = WorkspaceLintSettings {
+		exclude: vec!["fixtures/**".to_string()],
+		rules: BTreeMap::from([(
+			"example/no-bad".to_string(),
+			LintRuleConfig::Severity(LintSeverity::Error),
+		)]),
+		..WorkspaceLintSettings::default()
+	};
+	let linter = Linter::new(vec![Box::new(ScanInspectSuite)], settings);
+	let report = linter.lint_workspace(root.path(), &configuration, &NoopLintProgressReporter);
+
+	assert_eq!(report.results.len(), 1);
+	assert_eq!(report.error_count, 1);
+	assert!(
+		report
+			.results
+			.first()
+			.expect("expected one lint result")
+			.location
+			.file_path
+			.ends_with("packages/kept/package.json")
+	);
+}

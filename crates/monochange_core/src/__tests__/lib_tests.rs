@@ -1230,3 +1230,75 @@ fn prerelease_override_merge_apply_lane_and_dist_tag_helpers() {
 		Some("next".to_string())
 	);
 }
+
+#[test]
+fn match_workspace_manifests_in_scan_covers_sorted_unsorted_excludes_and_fallbacks() {
+	let tempdir = tempfile::tempdir().unwrap_or_else(|error| panic!("tempdir: {error}"));
+	let root = crate::normalize_path(tempdir.path());
+	let workspace_root = root.join("workspace");
+	let outside_dir = root.join("shared");
+
+	for dir in [
+		workspace_root.join("crates/alpha"),
+		workspace_root.join("crates/beta"),
+		workspace_root.join("crates/excluded"),
+		outside_dir.clone(),
+	] {
+		std::fs::create_dir_all(&dir).unwrap_or_else(|error| panic!("mkdir: {error}"));
+		std::fs::write(dir.join("Cargo.toml"), "[package]\nname = \"x\"\n")
+			.unwrap_or_else(|error| panic!("write manifest: {error}"));
+	}
+
+	let sorted = vec![
+		outside_dir.join("Cargo.toml"),
+		workspace_root.join("crates/alpha/Cargo.toml"),
+		workspace_root.join("crates/beta/Cargo.toml"),
+		workspace_root.join("crates/excluded/Cargo.toml"),
+	];
+	let (matched, unmatched) = crate::match_workspace_manifests_in_scan(
+		&workspace_root,
+		&sorted,
+		&["Cargo.toml"],
+		&["crates/*", "../shared", "missing/*"],
+		&["crates/excluded"],
+		None,
+	);
+	assert!(matched.contains(&workspace_root.join("crates/alpha/Cargo.toml")));
+	assert!(matched.contains(&workspace_root.join("crates/beta/Cargo.toml")));
+	assert!(!matched.contains(&workspace_root.join("crates/excluded/Cargo.toml")));
+	assert!(matched.contains(&outside_dir.join("Cargo.toml")));
+	assert_eq!(unmatched, vec!["missing/*"]);
+
+	let unsorted = vec![
+		workspace_root.join("crates/beta/Cargo.toml"),
+		workspace_root.join("crates/alpha/Cargo.toml"),
+	];
+	let (unsorted_matched, unsorted_unmatched) = crate::match_workspace_manifests_in_scan(
+		&workspace_root,
+		&unsorted,
+		&["Cargo.toml"],
+		&["./crates/alpha/"],
+		&[],
+		None,
+	);
+	assert_eq!(
+		unsorted_matched.into_iter().collect::<Vec<_>>(),
+		vec![workspace_root.join("crates/alpha/Cargo.toml")]
+	);
+	assert!(unsorted_unmatched.is_empty());
+
+	let scan = crate::WorkspaceDiscoveryScan::scan_pruned(
+		&workspace_root,
+		crate::WorkspaceDiscoveryScan::ecosystem_bit(Ecosystem::Cargo),
+		|relative| relative == Path::new("crates/excluded"),
+	);
+	assert!(
+		scan.cargo_manifests
+			.contains(&workspace_root.join("crates/alpha/Cargo.toml"))
+	);
+	assert!(
+		!scan
+			.cargo_manifests
+			.contains(&workspace_root.join("crates/excluded/Cargo.toml"))
+	);
+}

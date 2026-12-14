@@ -910,38 +910,49 @@ pub(crate) fn build_file_diff_previews(
 		));
 	}
 
-	let mut previews = updates
-		.iter()
-		.filter_map(|update| {
-			let path = root_relative(root, &update.path);
-			let before = match fs::read(&update.path) {
-				Ok(content) => content,
-				Err(error)
-					if matches!(
-						error.kind(),
-						std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
-					) =>
-				{
-					Vec::new()
-				}
-				Err(error) => {
-					return Some(Err(MonochangeError::Io(format!(
-						"failed to read {}: {error}",
-						update.path.display()
-					))));
-				}
-			};
+	let compute_preview = |update: &FileUpdate| -> Option<MonochangeResult<PreparedFileDiff>> {
+		let path = root_relative(root, &update.path);
+		let before = match fs::read(&update.path) {
+			Ok(content) => content,
+			Err(error)
+				if matches!(
+					error.kind(),
+					std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+				) =>
+			{
+				Vec::new()
+			}
+			Err(error) => {
+				return Some(Err(MonochangeError::Io(format!(
+					"failed to read {}: {error}",
+					update.path.display()
+				))));
+			}
+		};
 
-			(before != update.content).then(|| {
-				let diff = render_unified_file_diff(&path, &before, &update.content);
-				Ok(PreparedFileDiff {
-					path: path.clone(),
-					display_diff: render_display_file_diff(&diff, colorize_diffs),
-					diff,
-				})
+		(before != update.content).then(|| {
+			let diff = render_unified_file_diff(&path, &before, &update.content);
+			Ok(PreparedFileDiff {
+				path: path.clone(),
+				display_diff: render_display_file_diff(&diff, colorize_diffs),
+				diff,
 			})
 		})
-		.collect::<MonochangeResult<Vec<_>>>()?;
+	};
+
+	let mut previews = if updates.len() >= 4 {
+		use rayon::prelude::*;
+
+		updates
+			.par_iter()
+			.filter_map(compute_preview)
+			.collect::<MonochangeResult<Vec<_>>>()?
+	} else {
+		updates
+			.iter()
+			.filter_map(compute_preview)
+			.collect::<MonochangeResult<Vec<_>>>()?
+	};
 	previews.sort_by(|left, right| left.path.cmp(&right.path));
 	Ok(previews)
 }

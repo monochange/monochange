@@ -510,7 +510,7 @@ fn discover_python_packages_from_manifests(
 			// Exclude the workspace root manifest from standalone discovery
 			included_manifests.insert(normalize_path(&root_manifest));
 			let member_manifests =
-				expand_workspace_members(root, &workspace_members, &mut warnings);
+				expand_workspace_members(root, manifests, &workspace_members, &mut warnings);
 
 			for manifest_path in member_manifests {
 				if let Some(package) = parse_python_package(&manifest_path, root)? {
@@ -612,43 +612,25 @@ fn parse_uv_workspace_members(manifest_path: &Path) -> MonochangeResult<Option<V
 
 fn expand_workspace_members(
 	root: &Path,
+	all_manifests: &[PathBuf],
 	patterns: &[String],
 	warnings: &mut Vec<String>,
 ) -> BTreeSet<PathBuf> {
-	let glob_matches =
-		monochange_core::workspace_glob_paths_many(root, patterns.iter().map(String::as_str), true)
-			.unwrap_or_default();
-	let mut manifests = BTreeSet::new();
-
-	for pattern in patterns {
-		let matches = glob_matches
-			.get(pattern.as_str())
-			.map_or(&[][..], Vec::as_slice);
-
-		if matches.is_empty() {
-			warnings.push(format!(
-				"uv workspace pattern `{pattern}` under {} matched no packages",
-				root.display()
-			));
-		}
-
-		for matched_path in matches {
-			let manifest_path = if matched_path.is_dir() {
-				matched_path.join(PYPROJECT_FILE)
-			} else if matched_path.file_name().and_then(|name| name.to_str())
-				== Some(PYPROJECT_FILE)
-			{
-				matched_path.clone()
-			} else {
-				continue;
-			};
-
-			if manifest_path.exists() {
-				manifests.insert(manifest_path);
-			}
-		}
+	let pattern_refs: Vec<&str> = patterns.iter().map(String::as_str).collect();
+	let (manifests, unmatched) = monochange_core::match_workspace_manifests_in_scan(
+		root,
+		all_manifests,
+		&[PYPROJECT_FILE],
+		&pattern_refs,
+		&[],
+		None,
+	);
+	for pattern in unmatched {
+		warnings.push(format!(
+			"uv workspace pattern `{pattern}` under {} matched no packages",
+			root.display()
+		));
 	}
-
 	manifests
 }
 

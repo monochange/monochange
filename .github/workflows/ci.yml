@@ -96,6 +96,9 @@ jobs:
       - name: install node dependencies
         run: pnpm install --frozen-lockfile --ignore-scripts
 
+      - name: test benchmark scripts
+        run: pnpm vitest run scripts/npm/tests/benchmark-repo-cli.test.ts
+
       - name: test workspace libraries
         run: cargo test --locked --workspace --exclude xtask --all-features --lib
 

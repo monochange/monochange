@@ -586,7 +586,7 @@ fn prepared_release_input_fingerprint_for_specs(
 	let frame = monochange_analysis::ChangeFrame::detect(root)
 		.map_or_else(|_| "unknown".to_string(), |frame| frame.revision_range());
 	let sorted_inputs: Vec<PathBuf> = inputs.into_iter().collect();
-	let loaded_inputs: Vec<(String, Vec<u8>)> = sorted_inputs
+	let hashed_inputs: Vec<(String, usize, u64)> = sorted_inputs
 		.par_iter()
 		.map(|path| {
 			let relative = fast_root_relative(root, path)
@@ -598,7 +598,8 @@ fn prepared_release_input_fingerprint_for_specs(
 					path.display()
 				))
 			})?;
-			Ok((relative, contents))
+			let file_hash = update_input_fingerprint_hash(FNV_OFFSET_BASIS, &contents);
+			Ok((relative, contents.len(), file_hash))
 		})
 		.collect::<MonochangeResult<Vec<_>>>()?;
 
@@ -610,12 +611,12 @@ fn prepared_release_input_fingerprint_for_specs(
 	hash = update_input_fingerprint_hash(hash, frame.as_bytes());
 	hash = update_input_fingerprint_hash(hash, b"\0");
 
-	for (relative, contents) in &loaded_inputs {
+	for (relative, len, file_hash) in &hashed_inputs {
 		hash = update_input_fingerprint_hash(hash, relative.as_bytes());
 		hash = update_input_fingerprint_hash(hash, b"\0");
-		hash = update_input_fingerprint_hash(hash, contents.len().to_string().as_bytes());
+		hash = update_input_fingerprint_hash(hash, &len.to_le_bytes());
 		hash = update_input_fingerprint_hash(hash, b"\0");
-		hash = update_input_fingerprint_hash(hash, contents);
+		hash = update_input_fingerprint_hash(hash, &file_hash.to_le_bytes());
 		hash = update_input_fingerprint_hash(hash, b"\0");
 	}
 

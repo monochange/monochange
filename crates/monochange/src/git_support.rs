@@ -132,19 +132,6 @@ pub(crate) async fn load_tag_commit_map(
 	Ok(tags)
 }
 
-pub(crate) async fn move_git_tag(
-	root: &Path,
-	tag_name: &str,
-	target_commit: &str,
-) -> MonochangeResult<()> {
-	run_git_status(
-		root,
-		&["tag", "--force", tag_name, target_commit],
-		&format!("failed to retarget tag `{tag_name}`"),
-	)
-	.await
-}
-
 #[must_use = "the push result must be checked"]
 pub(crate) async fn push_git_tags(root: &Path, tags: &[&str]) -> MonochangeResult<()> {
 	push_git_tags_with_options(root, tags, true, "failed to push retargeted release tags").await

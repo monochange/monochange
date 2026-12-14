@@ -468,7 +468,11 @@ fn batch_load_changeset_contexts(root: &Path, relative_paths: &[PathBuf]) -> Vec
 		.collect()
 }
 
-fn run_changeset_git_log(root: &Path, rev_range: Option<&str>) -> Option<Vec<u8>> {
+fn run_changeset_git_log(
+	root: &Path,
+	rev_range: Option<&str>,
+	scoped_paths: Option<&[PathBuf]>,
+) -> Option<Vec<u8>> {
 	let mut command = ProcessCommand::new(monochange_core::git::git_binary());
 	command.current_dir(root).args([
 		"-c",
@@ -486,7 +490,17 @@ fn run_changeset_git_log(root: &Path, rev_range: Option<&str>) -> Option<Vec<u8>
 	if let Some(range) = rev_range {
 		command.arg(range);
 	}
-	command.arg("--").arg(".changeset/");
+	command.arg("--");
+	match scoped_paths {
+		Some(paths) if !paths.is_empty() => {
+			for path in paths {
+				command.arg(root_relative(root, path));
+			}
+		}
+		_ => {
+			command.arg(".changeset/");
+		}
+	}
 
 	let output = command.output().ok()?;
 	output.status.success().then_some(output.stdout)
@@ -545,8 +559,8 @@ fn batch_git_log(
 	if parallel_ok && let Some(mid) = linear_history_split_commit(root) {
 		let top_range = format!("{mid}..HEAD");
 		let (top, bottom) = std::thread::scope(|scope| {
-			let top_handle = scope.spawn(|| run_changeset_git_log(root, Some(&top_range)));
-			let bottom_out = run_changeset_git_log(root, Some(&mid));
+			let top_handle = scope.spawn(|| run_changeset_git_log(root, Some(&top_range), None));
+			let bottom_out = run_changeset_git_log(root, Some(&mid), None);
 			let top_out = top_handle.join().ok().flatten();
 			(top_out, bottom_out)
 		});
@@ -559,7 +573,8 @@ fn batch_git_log(
 		}
 	}
 
-	let Some(stdout) = run_changeset_git_log(root, None) else {
+	let scoped = (paths.len() <= 64).then_some(paths);
+	let Some(stdout) = run_changeset_git_log(root, None, scoped) else {
 		return (HashMap::new(), HashMap::new());
 	};
 
@@ -841,7 +856,12 @@ fn semantic_compatibility_evidence(
 		}
 	};
 
-	let changed_files = frame.changed_files(root).unwrap_or_default();
+	let changed_files = semantic_guardrail_pathspecs(configuration)
+		.map_or_else(
+			|| frame.changed_files(root),
+			|pathspecs| frame.changed_files_for_paths(root, &pathspecs),
+		)
+		.unwrap_or_default();
 
 	if !has_semantic_guardrail_candidate(&changed_files) {
 		return (Vec::new(), Vec::new());
@@ -917,6 +937,70 @@ pub(crate) fn has_semantic_guardrail_candidate(changed_files: &[PathBuf]) -> boo
 				| "yml"
 		)
 	})
+}
+
+pub(crate) fn semantic_guardrail_pathspecs(
+	configuration: &monochange_core::WorkspaceConfiguration,
+) -> Option<Vec<PathBuf>> {
+	if configuration.packages.is_empty() {
+		return None;
+	}
+
+	let mut pathspecs = BTreeSet::new();
+	for package in &configuration.packages {
+		pathspecs.insert(normalized_git_pathspec(&package.path)?);
+		for additional in &package.additional_paths {
+			pathspecs.insert(literal_glob_pathspec_prefix(additional)?);
+		}
+	}
+
+	Some(pathspecs.into_iter().collect())
+}
+
+fn normalized_git_pathspec(path: &Path) -> Option<PathBuf> {
+	let mut normalized = PathBuf::new();
+	for component in path.components() {
+		match component {
+			std::path::Component::CurDir => {}
+			std::path::Component::Normal(part) => normalized.push(part),
+			std::path::Component::ParentDir
+			| std::path::Component::RootDir
+			| std::path::Component::Prefix(_) => return None,
+		}
+	}
+
+	if normalized.as_os_str().is_empty() {
+		return None;
+	}
+
+	Some(normalized)
+}
+
+fn literal_glob_pathspec_prefix(pattern: &str) -> Option<PathBuf> {
+	let trimmed = pattern.trim();
+	if trimmed.is_empty() || trimmed.starts_with('!') {
+		return None;
+	}
+
+	let mut prefix = PathBuf::new();
+	for segment in trimmed.split('/') {
+		if segment.is_empty() || segment == "." {
+			continue;
+		}
+		if segment == ".." {
+			return None;
+		}
+		if segment.contains(['*', '?', '[', '{']) {
+			break;
+		}
+		prefix.push(segment);
+	}
+
+	if prefix.as_os_str().is_empty() {
+		return None;
+	}
+
+	Some(prefix)
 }
 
 fn semantic_package_targets(

@@ -1199,7 +1199,7 @@ fn execute_discover_step(
 	context: &CliContext,
 ) -> MonochangeResult<Option<String>> {
 	Ok(Some(render_discovery_report(
-		&discover_workspace(state.root)?,
+		&workspace_ops::discover_workspace_with_configuration(state.root, state.configuration)?,
 		context.output_format,
 	)?))
 }

@@ -914,3 +914,154 @@ fn podspec_json_updates_report_invalid_json() {
 		"unexpected error: {error}"
 	);
 }
+
+#[test]
+fn cargo_manifest_and_pnpm_lock_reuse_parsed_and_validated_cached_documents() {
+	let tempdir = tempfile::tempdir().unwrap_or_else(|error| panic!("tempdir: {error}"));
+	let root = tempdir.path();
+	let cargo_path = root.join("Cargo.toml");
+	std::fs::write(
+		&cargo_path,
+		"[workspace]\nmembers = []\n\n[workspace.dependencies]\nalpha = \"1.0.0\"\nbeta = \"1.0.0\"\n",
+	)
+	.unwrap_or_else(|error| panic!("write Cargo.toml: {error}"));
+	let pnpm_path = root.join("pnpm-lock.yaml");
+	std::fs::write(
+		&pnpm_path,
+		"lockfileVersion: '9.0'\nimporters:\n  packages/app:\n    dependencies:\n      alpha:\n        version: 1.0.0\n      beta:\n        version: 1.0.0\n",
+	)
+	.unwrap_or_else(|error| panic!("write pnpm-lock.yaml: {error}"));
+
+	let configuration =
+		monochange_config::load_workspace_configuration(&fixture_path("monochange/release-base"))
+			.unwrap_or_else(|error| panic!("configuration: {error}"));
+	let context = native_context(&configuration, &[("alpha", "2.0.0"), ("beta", "3.0.0")]);
+
+	let cargo_definition = monochange_core::VersionedFileDefinition {
+		path: "Cargo.toml".to_string(),
+		ecosystem_type: Some(EcosystemType::Cargo),
+		format: None,
+		prefix: None,
+		fields: None,
+		name: None,
+		missing_field_behavior: monochange_core::MissingFieldBehavior::default(),
+		regex: None,
+		value_template: None,
+	};
+	let mut updates = BTreeMap::new();
+	apply_versioned_file_definition(
+		root,
+		&mut updates,
+		&cargo_definition,
+		"2.0.0",
+		None,
+		&["alpha"],
+		&context,
+	)
+	.unwrap_or_else(|error| panic!("apply alpha cargo update: {error}"));
+	assert!(matches!(
+		updates.get(&cargo_path),
+		Some(CachedDocument::CargoToml(_))
+	));
+	apply_versioned_file_definition(
+		root,
+		&mut updates,
+		&cargo_definition,
+		"3.0.0",
+		None,
+		&["beta"],
+		&context,
+	)
+	.unwrap_or_else(|error| panic!("apply beta cargo update: {error}"));
+	let rendered_cargo = super::render_cached_document_text(
+		&cargo_path,
+		updates
+			.remove(&cargo_path)
+			.unwrap_or_else(|| panic!("missing cached Cargo.toml")),
+	)
+	.unwrap_or_else(|error| panic!("render Cargo.toml: {error}"));
+	assert!(
+		rendered_cargo.contains("alpha = \"2.0.0\""),
+		"{rendered_cargo}"
+	);
+	assert!(
+		rendered_cargo.contains("beta = \"3.0.0\""),
+		"{rendered_cargo}"
+	);
+
+	// Verify seeded CachedDocument::Text upgrades cleanly to CargoToml and ValidatedPnpmLock.
+	let mut seeded = BTreeMap::from([
+		(
+			cargo_path.clone(),
+			CachedDocument::Text(
+				"[workspace.dependencies]\nalpha = \"1.0.0\"\n".to_string(),
+			),
+		),
+		(
+			pnpm_path.clone(),
+			CachedDocument::Text(
+				"lockfileVersion: '9.0'\nimporters:\n  packages/app:\n    dependencies:\n      alpha:\n        version: 1.0.0\n      beta:\n        version: 1.0.0\n"
+					.to_string(),
+			),
+		),
+	]);
+	apply_versioned_file_definition(
+		root,
+		&mut seeded,
+		&cargo_definition,
+		"2.0.0",
+		None,
+		&["alpha"],
+		&context,
+	)
+	.unwrap_or_else(|error| panic!("apply seeded cargo update: {error}"));
+	assert!(matches!(
+		seeded.get(&cargo_path),
+		Some(CachedDocument::CargoToml(_))
+	));
+
+	let pnpm_definition = monochange_core::VersionedFileDefinition {
+		path: "pnpm-lock.yaml".to_string(),
+		ecosystem_type: Some(EcosystemType::Npm),
+		format: None,
+		prefix: None,
+		fields: None,
+		name: None,
+		missing_field_behavior: monochange_core::MissingFieldBehavior::default(),
+		regex: None,
+		value_template: None,
+	};
+	apply_versioned_file_definition(
+		root,
+		&mut seeded,
+		&pnpm_definition,
+		"2.0.0",
+		None,
+		&["alpha"],
+		&context,
+	)
+	.unwrap_or_else(|error| panic!("apply seeded alpha pnpm update: {error}"));
+	assert!(matches!(
+		seeded.get(&pnpm_path),
+		Some(CachedDocument::ValidatedPnpmLock(_))
+	));
+	apply_versioned_file_definition(
+		root,
+		&mut seeded,
+		&pnpm_definition,
+		"3.0.0",
+		None,
+		&["beta"],
+		&context,
+	)
+	.unwrap_or_else(|error| panic!("apply beta pnpm update: {error}"));
+	let rendered_pnpm = super::render_cached_document_text(
+		&pnpm_path,
+		seeded
+			.remove(&pnpm_path)
+			.unwrap_or_else(|| panic!("missing cached pnpm-lock.yaml")),
+	)
+	.unwrap_or_else(|error| panic!("render pnpm-lock.yaml: {error}"));
+	assert!(rendered_pnpm.contains("version: 2.0.0"), "{rendered_pnpm}");
+	assert!(rendered_pnpm.contains("version: 3.0.0"), "{rendered_pnpm}");
+}

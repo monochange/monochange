@@ -327,6 +327,22 @@ pub fn update_pnpm_lock_text(
 	raw_versions: &BTreeMap<String, String>,
 ) -> MonochangeResult<String> {
 	validate_pnpm_lock_documents(contents)?;
+	Ok(update_pnpm_lock_text_validated(contents, raw_versions))
+}
+
+/// Validate `pnpm-lock.yaml` documents once so batched updates can call
+/// [`update_pnpm_lock_text_validated`] without re-parsing the full YAML stream
+/// for each package update.
+pub fn validate_pnpm_lock_text(contents: &str) -> MonochangeResult<()> {
+	validate_pnpm_lock_documents(contents)
+}
+
+/// Update an already-validated `pnpm-lock.yaml` text in place.
+#[must_use]
+pub fn update_pnpm_lock_text_validated(
+	contents: &str,
+	raw_versions: &BTreeMap<String, String>,
+) -> String {
 	let line_ranges = yaml_line_ranges(contents);
 	let mut replacements = Vec::<((usize, usize), String)>::new();
 
@@ -342,6 +358,10 @@ pub fn update_pnpm_lock_text(
 		}
 	}
 
+	if replacements.is_empty() {
+		return contents.to_string();
+	}
+
 	replacements.sort_by_key(|right| std::cmp::Reverse(right.0.0));
 	let mut updated = contents.to_string();
 
@@ -349,7 +369,7 @@ pub fn update_pnpm_lock_text(
 		updated.replace_range(start..end, &replacement);
 	}
 
-	Ok(updated)
+	updated
 }
 
 /// Validate that a pnpm lockfile parses as one or more YAML documents.
@@ -505,10 +525,30 @@ fn push_pnpm_scalar_replacement(
 }
 
 fn yaml_scalar_is_updatable(existing: &str) -> bool {
-	serde_yaml_ng::from_str::<serde_yaml_ng::Value>(existing)
-		.ok()
-		.and_then(|value| value.as_str().map(str::to_string))
-		.is_some_and(|text| !text.starts_with("link:") && !text.starts_with("workspace:"))
+	let trimmed = existing.trim();
+	if trimmed.is_empty() {
+		return false;
+	}
+	let unquoted = if let Some(inner) = trimmed
+		.strip_prefix('\'')
+		.and_then(|value| value.strip_suffix('\''))
+	{
+		inner
+	} else if let Some(inner) = trimmed
+		.strip_prefix('"')
+		.and_then(|value| value.strip_suffix('"'))
+	{
+		inner
+	} else if matches!(
+		trimmed,
+		"~" | "null" | "Null" | "NULL" | "true" | "True" | "TRUE" | "false" | "False" | "FALSE"
+	) || trimmed.starts_with(['[', '{', '|', '>', '&', '*'])
+	{
+		return false;
+	} else {
+		trimmed
+	};
+	!unquoted.starts_with("link:") && !unquoted.starts_with("workspace:")
 }
 
 /// Update `yarn.lock` text in place for Yarn Classic (v1) and Berry lockfiles.
@@ -1096,33 +1136,77 @@ pub(crate) fn discover_npm_packages_from_manifests(
 	all_package_json: &[PathBuf],
 	pnpm_workspace_manifests: &[PathBuf],
 ) -> MonochangeResult<AdapterDiscovery> {
+	let (discovery, _) = discover_npm_packages_from_manifests_inner(
+		root,
+		all_package_json,
+		pnpm_workspace_manifests,
+		false,
+	)?;
+	Ok(discovery)
+}
+
+pub(crate) type CachedNpmManifests = HashMap<PathBuf, (String, Value)>;
+
+pub(crate) fn discover_npm_packages_from_manifests_with_contents(
+	root: &Path,
+	all_package_json: &[PathBuf],
+	pnpm_workspace_manifests: &[PathBuf],
+) -> MonochangeResult<(AdapterDiscovery, CachedNpmManifests)> {
+	discover_npm_packages_from_manifests_inner(
+		root,
+		all_package_json,
+		pnpm_workspace_manifests,
+		true,
+	)
+}
+
+fn discover_npm_packages_from_manifests_inner(
+	root: &Path,
+	all_package_json: &[PathBuf],
+	pnpm_workspace_manifests: &[PathBuf],
+	retain_contents: bool,
+) -> MonochangeResult<(AdapterDiscovery, CachedNpmManifests)> {
 	use rayon::prelude::*;
 
 	// Read and parse every discovered `package.json` once in parallel so
-	// workspace detection, member loading, and standalone loading share the
-	// parsed JSON instead of re-reading every manifest twice.
-	let parsed_manifests: Vec<(&PathBuf, MonochangeResult<Value>)> = if all_package_json.len() >= 16
-	{
+	// workspace detection, member loading, standalone loading, and lint target
+	// collection share the parsed JSON instead of re-reading every manifest twice.
+	let parsed_manifests = if all_package_json.len() >= 16 {
 		all_package_json
 			.par_iter()
-			.map(|path| (path, parse_package_json_value(path)))
-			.collect()
+			.map(|path| {
+				(
+					path,
+					read_and_parse_package_json_value(path, retain_contents),
+				)
+			})
+			.collect::<Vec<_>>()
 	} else {
 		all_package_json
 			.iter()
-			.map(|path| (path, parse_package_json_value(path)))
-			.collect()
+			.map(|path| {
+				(
+					path,
+					read_and_parse_package_json_value(path, retain_contents),
+				)
+			})
+			.collect::<Vec<_>>()
 	};
 
 	let parsed_by_path: HashMap<&Path, &Value> = parsed_manifests
 		.iter()
-		.filter_map(|(path, parsed)| parsed.as_ref().ok().map(|value| (path.as_path(), value)))
+		.filter_map(|(path, parsed)| {
+			parsed
+				.as_ref()
+				.ok()
+				.map(|(_, value)| (path.as_path(), value))
+		})
 		.collect();
 
 	let npm_workspace_manifests: Vec<(&PathBuf, &Value)> = parsed_manifests
 		.iter()
 		.filter_map(|(path, parsed)| {
-			let value = parsed.as_ref().ok()?;
+			let (_, value) = parsed.as_ref().ok()?;
 			(!workspace_patterns_from_package_json(value).is_empty()).then_some((*path, value))
 		})
 		.collect();
@@ -1138,6 +1222,7 @@ pub(crate) fn discover_npm_packages_from_manifests(
 		let (workspace_packages, workspace_warnings) = discover_package_json_workspace_from_value(
 			workspace_manifest,
 			parsed,
+			all_package_json,
 			&parsed_by_path,
 			root_filter
 				.as_ref()
@@ -1154,6 +1239,7 @@ pub(crate) fn discover_npm_packages_from_manifests(
 	for workspace_manifest in pnpm_workspace_manifests {
 		let (workspace_packages, workspace_warnings) = discover_pnpm_workspace_with_cache(
 			workspace_manifest,
+			all_package_json,
 			&parsed_by_path,
 			root_filter
 				.as_ref()
@@ -1169,47 +1255,90 @@ pub(crate) fn discover_npm_packages_from_manifests(
 
 	drop(parsed_by_path);
 
-	let standalone_packages = if parsed_manifests.len() >= 32 {
-		parsed_manifests
+	let mut retained_contents = if retain_contents {
+		HashMap::with_capacity(parsed_manifests.len())
+	} else {
+		HashMap::new()
+	};
+
+	let pnpm_workspace_dirs: HashSet<&Path> = pnpm_workspace_manifests
+		.iter()
+		.filter_map(|path| path.parent())
+		.collect();
+
+	let mut standalone_packages = Vec::new();
+	if !retain_contents && parsed_manifests.len() >= 32 {
+		let built = parsed_manifests
 			.into_par_iter()
 			.filter(|(manifest_path, _)| !included_manifests.contains(*manifest_path))
 			.map(|(manifest_path, parsed)| {
 				let dir = manifest_path.parent().unwrap_or(root);
-				let parsed = parsed?;
+				let (_, parsed) = parsed?;
 				Ok(build_npm_package_from_value(
 					manifest_path,
 					dir,
-					detect_npm_manager(dir),
+					detect_npm_manager_with_pnpm_dirs(dir, &pnpm_workspace_dirs),
 					&parsed,
 					true,
 				))
 			})
-			.collect::<MonochangeResult<Vec<_>>>()?
+			.collect::<MonochangeResult<Vec<_>>>()?;
+		standalone_packages.extend(built.into_iter().flatten());
 	} else {
-		parsed_manifests
-			.into_iter()
-			.filter(|(manifest_path, _)| !included_manifests.contains(*manifest_path))
-			.map(|(manifest_path, parsed)| {
+		for (manifest_path, parsed) in parsed_manifests {
+			let (raw, parsed) = match parsed {
+				Ok(pair) => pair,
+				Err(error) => {
+					if !included_manifests.contains(manifest_path) {
+						return Err(error);
+					}
+					continue;
+				}
+			};
+			if !included_manifests.contains(manifest_path) {
 				let dir = manifest_path.parent().unwrap_or(root);
-				let parsed = parsed?;
-				Ok(build_npm_package_from_value(
+				if let Some(package) = build_npm_package_from_value(
 					manifest_path,
 					dir,
-					detect_npm_manager(dir),
+					detect_npm_manager_with_pnpm_dirs(dir, &pnpm_workspace_dirs),
 					&parsed,
 					true,
-				))
-			})
-			.collect::<MonochangeResult<Vec<_>>>()?
-	};
-	packages.extend(standalone_packages.into_iter().flatten());
+				) {
+					standalone_packages.push(package);
+				}
+			}
+			if let Some(contents) = raw {
+				retained_contents.insert(manifest_path.clone(), (contents, parsed));
+			}
+		}
+	}
+	packages.extend(standalone_packages);
 
 	normalize_package_ids(root, &mut packages);
 	packages.sort_by(|left, right| left.id.cmp(&right.id));
 	packages.dedup_by(|left, right| left.id == right.id);
 	tracing::debug!(packages = packages.len(), "discovered npm packages");
 
-	Ok(AdapterDiscovery { packages, warnings })
+	Ok((AdapterDiscovery { packages, warnings }, retained_contents))
+}
+
+fn read_and_parse_package_json_value(
+	manifest_path: &Path,
+	retain_contents: bool,
+) -> MonochangeResult<(Option<String>, Value)> {
+	let contents = fs::read_to_string(manifest_path).map_err(|error| {
+		MonochangeError::Io(format!(
+			"failed to read {}: {error}",
+			manifest_path.display()
+		))
+	})?;
+	let parsed = serde_json::from_str::<Value>(&contents).map_err(|error| {
+		MonochangeError::Discovery(format!(
+			"failed to parse {}: {error}",
+			manifest_path.display()
+		))
+	})?;
+	Ok((retain_contents.then_some(contents), parsed))
 }
 
 /// Load one explicitly configured npm package without recursively scanning the repo.
@@ -1378,6 +1507,7 @@ fn normalize_package_id(root: &Path, package: &mut PackageRecord) {
 fn discover_package_json_workspace_from_value(
 	workspace_manifest: &Path,
 	parsed: &Value,
+	all_package_json: &[PathBuf],
 	parsed_by_path: &HashMap<&Path, &Value>,
 	root_filter: &DiscoveryPathFilter,
 ) -> MonochangeResult<(Vec<PackageRecord>, Vec<String>)> {
@@ -1386,10 +1516,15 @@ fn discover_package_json_workspace_from_value(
 		.unwrap_or_else(|| Path::new("."));
 	let patterns = workspace_patterns_from_package_json(parsed);
 	let mut warnings = Vec::new();
-	let manifests: Vec<PathBuf> =
-		expand_member_patterns(workspace_root, root_filter, &patterns, &mut warnings)
-			.into_iter()
-			.collect();
+	let manifests: Vec<PathBuf> = expand_member_patterns(
+		workspace_root,
+		all_package_json,
+		root_filter,
+		&patterns,
+		&mut warnings,
+	)
+	.into_iter()
+	.collect();
 	let manager = detect_npm_manager(workspace_root);
 	let packages = manifests
 		.iter()
@@ -1416,6 +1551,7 @@ fn discover_package_json_workspace_from_value(
 
 fn discover_pnpm_workspace_with_cache(
 	workspace_manifest: &Path,
+	all_package_json: &[PathBuf],
 	parsed_by_path: &HashMap<&Path, &Value>,
 	root_filter: &DiscoveryPathFilter,
 ) -> MonochangeResult<(Vec<PackageRecord>, Vec<String>)> {
@@ -1446,10 +1582,15 @@ fn discover_pnpm_workspace_with_cache(
 		})
 		.unwrap_or_default();
 	let mut warnings = Vec::new();
-	let manifests: Vec<PathBuf> =
-		expand_member_patterns(workspace_root, root_filter, &patterns, &mut warnings)
-			.into_iter()
-			.collect();
+	let manifests: Vec<PathBuf> = expand_member_patterns(
+		workspace_root,
+		all_package_json,
+		root_filter,
+		&patterns,
+		&mut warnings,
+	)
+	.into_iter()
+	.collect();
 	let packages = manifests
 		.iter()
 		.map(|manifest| {
@@ -1621,6 +1762,21 @@ fn detect_npm_manager(workspace_root: &Path) -> &'static str {
 	}
 }
 
+fn detect_npm_manager_with_pnpm_dirs(
+	workspace_root: &Path,
+	pnpm_workspace_dirs: &HashSet<&Path>,
+) -> &'static str {
+	if workspace_root.join("bun.lockb").exists() || workspace_root.join("bun.lock").exists() {
+		"bun"
+	} else if workspace_root.join("yarn.lock").exists() {
+		"yarn"
+	} else if pnpm_workspace_dirs.contains(workspace_root) {
+		"pnpm"
+	} else {
+		"npm"
+	}
+}
+
 fn package_json_declares_workspaces(manifest_path: &Path) -> MonochangeResult<bool> {
 	let parsed = parse_package_json_value(manifest_path)?;
 	Ok(!workspace_patterns_from_package_json(&parsed).is_empty())
@@ -1628,50 +1784,26 @@ fn package_json_declares_workspaces(manifest_path: &Path) -> MonochangeResult<bo
 
 fn expand_member_patterns(
 	root: &Path,
+	all_package_json: &[PathBuf],
 	filter: &DiscoveryPathFilter,
 	patterns: &[String],
 	warnings: &mut Vec<String>,
 ) -> BTreeSet<PathBuf> {
-	let glob_matches = monochange_core::workspace_glob_paths_many_with_filter(
+	let pattern_refs: Vec<&str> = patterns.iter().map(String::as_str).collect();
+	let (manifests, unmatched) = monochange_core::match_workspace_manifests_in_scan(
 		root,
-		filter,
-		patterns.iter().map(String::as_str),
-		true,
-	)
-	.unwrap_or_default();
-	let mut manifests = BTreeSet::new();
-
-	for pattern in patterns {
-		let matches = glob_matches
-			.get(pattern.as_str())
-			.into_iter()
-			.flatten()
-			.filter(|path| filter.allows(path))
-			.collect::<Vec<_>>();
-
-		if matches.is_empty() {
-			warnings.push(format!(
-				"npm workspace pattern `{pattern}` under {} matched no packages",
-				root.display()
-			));
-		}
-
-		for matched_path in matches {
-			let manifest_path = if matched_path.is_dir() {
-				matched_path.join(PACKAGE_JSON_FILE)
-			} else {
-				matched_path.clone()
-			};
-
-			if manifest_path.file_name().and_then(|name| name.to_str()) == Some(PACKAGE_JSON_FILE)
-				&& manifest_path.exists()
-				&& filter.allows_file(&manifest_path)
-			{
-				manifests.insert(manifest_path);
-			}
-		}
+		all_package_json,
+		&[PACKAGE_JSON_FILE],
+		&pattern_refs,
+		&[],
+		Some(filter),
+	);
+	for pattern in unmatched {
+		warnings.push(format!(
+			"npm workspace pattern `{pattern}` under {} matched no packages",
+			root.display()
+		));
 	}
-
 	manifests
 }
 

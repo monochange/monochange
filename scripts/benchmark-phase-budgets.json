@@ -18,7 +18,7 @@
 				"parse changeset files": 120,
 				"build release plan": 80,
 				"build manifest updates": 80,
-				"build versioned file updates": 80,
+				"build versioned file updates": 60,
 				"build release targets": 80,
 				"build lockfile refresh plan": 40
 			}
@@ -31,7 +31,7 @@
 				"parse changeset files": 120,
 				"build release plan": 80,
 				"build manifest updates": 80,
-				"build versioned file updates": 80,
+				"build versioned file updates": 60,
 				"build release targets": 80,
 				"build lockfile refresh plan": 40,
 				"apply release changes": 160
@@ -47,7 +47,7 @@
 				"parse changeset files": 320,
 				"build release plan": 120,
 				"build manifest updates": 180,
-				"build versioned file updates": 180,
+				"build versioned file updates": 140,
 				"build release targets": 180,
 				"build lockfile refresh plan": 80
 			}
@@ -60,7 +60,7 @@
 				"parse changeset files": 320,
 				"build release plan": 120,
 				"build manifest updates": 180,
-				"build versioned file updates": 180,
+				"build versioned file updates": 140,
 				"build release targets": 180,
 				"build lockfile refresh plan": 80,
 				"apply release changes": 260
