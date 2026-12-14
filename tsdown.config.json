@@ -1,19 +1,38 @@
-{
-	"$schema": "https://raw.githubusercontent.com/sxzz/tsdown/main/schema.json",
-	"entry": {
-		"packages/monochange__cli/bin/monochange": "packages/monochange__cli/src/monochange.ts"
+[
+	{
+		"entry": {
+			"monochange": "packages/monochange__cli/src/monochange.ts"
+		},
+		"format": [
+			"esm"
+		],
+		"target": "node24",
+		"outDir": "packages/monochange__cli/bin",
+		"clean": false,
+		"sourcemap": false,
+		"platform": "node",
+		"treeshake": true,
+		"dts": false,
+		"minify": true,
+		"report": false,
+		"fixedExtension": false
 	},
-	"format": [
-		"esm"
-	],
-	"target": "node24",
-	"outDir": ".",
-	"clean": false,
-	"sourcemap": false,
-	"platform": "node",
-	"treeshake": true,
-	"dts": false,
-	"minify": true,
-	"report": false,
-	"fixedExtension": false
-}
+	{
+		"entry": {
+			"postinstall": "packages/monochange__cli/src/postinstall.ts"
+		},
+		"format": [
+			"esm"
+		],
+		"target": "node24",
+		"outDir": "packages/monochange__cli/bin",
+		"clean": false,
+		"sourcemap": false,
+		"platform": "node",
+		"treeshake": true,
+		"dts": false,
+		"minify": true,
+		"report": false,
+		"fixedExtension": false
+	}
+]

@@ -29,6 +29,8 @@
 #![forbid(clippy::indexing_slicing)]
 
 use std::collections::BTreeMap;
+use std::collections::HashMap;
+use std::collections::HashSet;
 use std::path::Path;
 use std::path::PathBuf;
 
@@ -109,6 +111,81 @@ pub fn snapshot_exported_symbols(
 		};
 
 		for symbol in collect_public_symbols(&file, config) {
+			symbols.insert((symbol.item_kind.clone(), symbol.item_path.clone()), symbol);
+		}
+	}
+
+	symbols
+}
+
+/// Diff exported symbols between two package snapshots while skipping unchanged
+/// source modules whose module prefix had no edits.
+#[must_use]
+pub fn diff_exported_symbols_between_snapshots(
+	before: Option<&PackageSnapshot>,
+	after: Option<&PackageSnapshot>,
+	changed_files: &[AnalyzedFileChange],
+	config: &EcmascriptExportConfig,
+) -> Vec<SemanticChange> {
+	let (Some(before_snapshot), Some(after_snapshot)) = (before, after) else {
+		let before_symbols = snapshot_exported_symbols(before, changed_files, config);
+		let after_symbols = snapshot_exported_symbols(after, changed_files, config);
+		return diff_public_symbols(&before_symbols, &after_symbols);
+	};
+
+	let before_files: HashMap<&Path, &str> = before_snapshot
+		.files
+		.iter()
+		.filter(|file| is_source_file(&file.path, config))
+		.map(|file| (file.path.as_path(), file.contents.as_str()))
+		.collect();
+	let after_files: HashMap<&Path, &str> = after_snapshot
+		.files
+		.iter()
+		.filter(|file| is_source_file(&file.path, config))
+		.map(|file| (file.path.as_path(), file.contents.as_str()))
+		.collect();
+
+	let mut affected_prefixes = HashSet::<Vec<String>>::new();
+	for (path, before_contents) in &before_files {
+		if after_files.get(path) != Some(before_contents) {
+			affected_prefixes.insert(module_prefix_for_file(path, config));
+		}
+	}
+	for path in after_files.keys() {
+		if !before_files.contains_key(path) {
+			affected_prefixes.insert(module_prefix_for_file(path, config));
+		}
+	}
+
+	if affected_prefixes.is_empty() {
+		return Vec::new();
+	}
+
+	let before_symbols =
+		snapshot_exported_symbols_for_prefixes(before_snapshot, &affected_prefixes, config);
+	let after_symbols =
+		snapshot_exported_symbols_for_prefixes(after_snapshot, &affected_prefixes, config);
+
+	diff_public_symbols(&before_symbols, &after_symbols)
+}
+
+fn snapshot_exported_symbols_for_prefixes(
+	snapshot: &PackageSnapshot,
+	affected_prefixes: &HashSet<Vec<String>>,
+	config: &EcmascriptExportConfig,
+) -> BTreeMap<(String, String), ExportedSymbol> {
+	let mut symbols = BTreeMap::new();
+
+	for file in &snapshot.files {
+		if !is_source_file(&file.path, config) {
+			continue;
+		}
+		if !affected_prefixes.contains(&module_prefix_for_file(&file.path, config)) {
+			continue;
+		}
+
+		for symbol in collect_public_symbols(file, config) {
 			symbols.insert((symbol.item_kind.clone(), symbol.item_path.clone()), symbol);
 		}
 	}
@@ -207,6 +284,10 @@ fn collect_public_symbols(
 	file: &PackageSnapshotFile,
 	config: &EcmascriptExportConfig,
 ) -> Vec<ExportedSymbol> {
+	if !file.contents.contains("export") {
+		return Vec::new();
+	}
+
 	parse_public_symbols(file, config)
 		.unwrap_or_else(|| collect_public_symbols_with_legacy_scanner(file, config))
 }

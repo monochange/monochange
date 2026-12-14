@@ -212,18 +212,23 @@ async function runConcurrent<T>(
 	await Promise.all(runners);
 }
 
-interface ExportedEntry {
+const MAX_REPOSITORY_FILES = 20_000;
+const MAX_BLOB_BYTES = 8 * 1024 * 1024;
+const MAX_BATCH_STREAM_BYTES = 100 * 1024 * 1024;
+const MAX_IN_FLIGHT_WRITE_BYTES = 8 * 1024 * 1024;
+const MAX_HEADER_LINE_BYTES = 1024;
+
+interface TreeBlobEntry {
 	path: string;
-	content: Buffer;
+	sha: string;
 	executable: boolean;
 }
 
-async function readAndWriteRepositoryBlobs(
+async function listRepositoryBlobs(
 	repository: string,
 	commit: string,
-	target: string,
 	signal?: AbortSignal,
-): Promise<ExportedEntry[]> {
+): Promise<TreeBlobEntry[]> {
 	if (!/^[a-f0-9]{40}$/iu.test(commit)) throw new Error("Expected a pinned git commit");
 	const tree = await execute(
 		"git",
@@ -252,51 +257,202 @@ async function readAndWriteRepositoryBlobs(
 		.filter(
 			(entry) =>
 				entry.type === "blob" && ["100644", "100755"].includes(entry.mode) && safePath(entry.path),
-		);
-
-	if (files.length > 20_000 || files.some((entry) => !/^[a-f0-9]{40}$/iu.test(entry.sha)))
-		throw new Error("Repository exceeds the worker file limit");
-	const blobs = await execute(
-		"git",
-		["--no-replace-objects", "-C", repository, "cat-file", "--batch"],
-		{ input: files.map((file) => file.sha).join("\n") + "\n", signal, limit: 100 * 1024 * 1024 },
-	);
-	const entries: ExportedEntry[] = [];
-	const directories = new Set<string>();
-	let offset = 0;
-
-	for (const file of files) {
-		const newline = blobs.indexOf(10, offset);
-		const header = blobs.subarray(offset, newline).toString("utf8").split(" ");
-		const size = Number(header[2]);
-		if (
-			newline < 0 ||
-			header[0] !== file.sha ||
-			header[1] !== "blob" ||
-			!Number.isSafeInteger(size) ||
-			size < 0 ||
-			size > 8 * 1024 * 1024
 		)
-			throw new Error("Invalid or oversized repository blob");
-		const content = blobs.subarray(newline + 1, newline + 1 + size);
+		.map((entry) => ({
+			path: entry.path,
+			sha: entry.sha,
+			executable: entry.mode === "100755",
+		}));
 
-		if (content.length !== size) throw new Error("Truncated git blob");
-		offset = newline + size + 2;
+	if (
+		files.length > MAX_REPOSITORY_FILES ||
+		files.some((entry) => !/^[a-f0-9]{40}$/iu.test(entry.sha))
+	)
+		throw new Error("Repository exceeds the worker file limit");
+
+	return files;
+}
+
+async function streamAndWriteRepositoryBlobs(
+	repository: string,
+	commit: string,
+	target: string,
+	onBlob: (entry: TreeBlobEntry, content: Buffer) => void,
+	signal?: AbortSignal,
+): Promise<void> {
+	const files = await listRepositoryBlobs(repository, commit, signal);
+	if (files.length === 0) return;
+
+	const directories = new Set<string>();
+	for (const file of files) {
 		const parent = dirname(join(target, file.path));
 		if (parent !== target) directories.add(parent);
-		entries.push({ path: file.path, content, executable: file.mode === "100755" });
 	}
-
 	await runConcurrent([...directories], IO_CONCURRENCY, async (directory) => {
 		await mkdir(directory, { recursive: true });
 	});
-	await runConcurrent(entries, IO_CONCURRENCY, async (entry) => {
-		await writeFile(join(target, entry.path), entry.content, {
-			mode: entry.executable ? 0o755 : 0o644,
-		});
-	});
 
-	return entries;
+	const child = spawn("git", ["--no-replace-objects", "-C", repository, "cat-file", "--batch"], {
+		shell: false,
+		env: toolEnvironment(),
+		signal,
+		windowsHide: true,
+		stdio: ["pipe", "pipe", "pipe"],
+	});
+	let errorText = "";
+	child.stderr.on("data", (chunk: Buffer) => {
+		if (errorText.length < 8000) errorText += chunk.toString("utf8");
+	});
+	const exitPromise = new Promise<number | null>((accept, reject) => {
+		child.on("error", reject);
+		child.on("close", (code) => accept(code));
+	});
+	const timer = setTimeout(() => child.kill("SIGKILL"), 30_000);
+	child.stdin.on("error", () => {});
+	child.stdin.end(`${files.map((file) => file.sha).join("\n")}\n`);
+
+	const inFlight = new Set<Promise<void>>();
+	let inFlightBytes = 0;
+	let writeError: Error | null = null;
+
+	const shouldThrottle = () =>
+		inFlight.size >= IO_CONCURRENCY || inFlightBytes >= MAX_IN_FLIGHT_WRITE_BYTES;
+
+	const scheduleWrite = async (file: TreeBlobEntry, content: Buffer) => {
+		while (shouldThrottle()) {
+			await Promise.race(inFlight);
+			if (writeError) throw writeError;
+		}
+		onBlob(file, content);
+		const byteLength = content.length;
+		inFlightBytes += byteLength;
+		const writePromise = writeFile(join(target, file.path), content, {
+			mode: file.executable ? 0o755 : 0o644,
+		})
+			.catch((error: unknown) => {
+				writeError ??= error instanceof Error ? error : new Error(String(error));
+			})
+			.finally(() => {
+				inFlightBytes -= byteLength;
+				inFlight.delete(writePromise);
+			});
+		inFlight.add(writePromise);
+	};
+
+	let totalStreamBytes = 0;
+	let fileIndex = 0;
+	let headerChunks: Buffer[] = [];
+	let headerBytes = 0;
+	let expectedBlobSize: number | null = null;
+	let blobChunks: Buffer[] = [];
+	let blobBytes = 0;
+	let awaitingNewline = false;
+
+	try {
+		for await (const rawChunk of child.stdout) {
+			const chunk = Buffer.isBuffer(rawChunk) ? rawChunk : Buffer.from(rawChunk);
+			totalStreamBytes += chunk.length;
+			if (totalStreamBytes > MAX_BATCH_STREAM_BYTES) {
+				child.kill("SIGKILL");
+				throw new Error("Tool output exceeded its size limit");
+			}
+
+			let offset = 0;
+			while (offset < chunk.length) {
+				if (expectedBlobSize === null) {
+					const expectedFile = files[fileIndex];
+					if (!expectedFile) throw new Error("Invalid or oversized repository blob");
+					const newline = chunk.indexOf(10, offset);
+					if (newline < 0) {
+						const tail = chunk.subarray(offset);
+						headerBytes += tail.length;
+						if (headerBytes > MAX_HEADER_LINE_BYTES)
+							throw new Error("Invalid or oversized repository blob");
+						headerChunks.push(tail);
+						offset = chunk.length;
+						continue;
+					}
+
+					const lineSegment = chunk.subarray(offset, newline);
+					headerBytes += lineSegment.length;
+					if (headerBytes > MAX_HEADER_LINE_BYTES)
+						throw new Error("Invalid or oversized repository blob");
+					const headerBuffer =
+						headerChunks.length === 0 ? lineSegment : Buffer.concat([...headerChunks, lineSegment]);
+					headerChunks = [];
+					headerBytes = 0;
+					offset = newline + 1;
+
+					const header = headerBuffer.toString("utf8").split(" ");
+					const size = Number(header[2]);
+					if (
+						header[0] !== expectedFile.sha ||
+						header[1] !== "blob" ||
+						!Number.isSafeInteger(size) ||
+						size < 0 ||
+						size > MAX_BLOB_BYTES
+					) {
+						throw new Error("Invalid or oversized repository blob");
+					}
+
+					expectedBlobSize = size;
+					blobChunks = [];
+					blobBytes = 0;
+					awaitingNewline = size === 0;
+					continue;
+				}
+
+				if (!awaitingNewline) {
+					const remaining = expectedBlobSize - blobBytes;
+					const take = Math.min(remaining, chunk.length - offset);
+					if (take > 0) {
+						blobChunks.push(chunk.subarray(offset, offset + take));
+						blobBytes += take;
+						offset += take;
+					}
+					if (blobBytes === expectedBlobSize) {
+						awaitingNewline = true;
+					}
+					continue;
+				}
+
+				if (chunk[offset] !== 10) throw new Error("Truncated git blob");
+				offset += 1;
+				const content =
+					blobChunks.length === 0
+						? Buffer.alloc(0)
+						: blobChunks.length === 1
+							? blobChunks[0]!
+							: Buffer.concat(blobChunks, expectedBlobSize);
+				const currentFile = files[fileIndex++]!;
+				expectedBlobSize = null;
+				blobChunks = [];
+				blobBytes = 0;
+				awaitingNewline = false;
+				await scheduleWrite(currentFile, content);
+			}
+		}
+
+		await Promise.all(inFlight);
+		if (writeError) throw writeError;
+
+		const code = await exitPromise;
+		if (code !== 0) {
+			throw new Error(`git failed (${code}): ${errorText.slice(0, 2000)}`);
+		}
+		if (expectedBlobSize !== null || headerChunks.length > 0 || fileIndex !== files.length) {
+			throw new Error("Truncated git blob");
+		}
+	} catch (error) {
+		if (child.exitCode === null && child.signalCode === null) {
+			child.kill("SIGKILL");
+		}
+		await Promise.allSettled(inFlight);
+		await exitPromise.catch(() => {});
+		throw error;
+	} finally {
+		clearTimeout(timer);
+	}
 }
 
 /** Export pinned git blobs without copying .git, local changes, or host credentials. */
@@ -306,33 +462,44 @@ export async function exportRepository(
 	target: string,
 	signal?: AbortSignal,
 ): Promise<Map<string, RepositoryFile>> {
-	const entries = await readAndWriteRepositoryBlobs(repository, commit, target, signal);
 	const baseline = new Map<string, RepositoryFile>();
-
-	for (const entry of entries) {
-		baseline.set(entry.path, { content: entry.content, executable: entry.executable });
-	}
+	await streamAndWriteRepositoryBlobs(
+		repository,
+		commit,
+		target,
+		(entry, content) => {
+			baseline.set(entry.path, {
+				content: Buffer.from(content),
+				executable: entry.executable,
+			});
+		},
+		signal,
+	);
 
 	return baseline;
 }
 
 /** Export pinned git blobs and retain only SHA-256 digests so large repos do not pin ~100 MB in RAM. */
-async function exportRepositoryDigests(
+export async function exportRepositoryDigests(
 	repository: string,
 	commit: string,
 	target: string,
 	signal?: AbortSignal,
 ): Promise<Map<string, RepositoryFileDigest>> {
-	const entries = await readAndWriteRepositoryBlobs(repository, commit, target, signal);
 	const baseline = new Map<string, RepositoryFileDigest>();
-
-	for (const entry of entries) {
-		baseline.set(entry.path, {
-			sha256: hash(entry.content),
-			size: entry.content.length,
-			executable: entry.executable,
-		});
-	}
+	await streamAndWriteRepositoryBlobs(
+		repository,
+		commit,
+		target,
+		(entry, content) => {
+			baseline.set(entry.path, {
+				sha256: hash(content),
+				size: content.length,
+				executable: entry.executable,
+			});
+		},
+		signal,
+	);
 
 	return baseline;
 }

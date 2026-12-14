@@ -63,7 +63,7 @@ use monochange_dart::semantic_analyzer as dart_semantic_analyzer;
 #[cfg(feature = "deno")]
 use monochange_deno::semantic_analyzer as deno_semantic_analyzer;
 #[cfg(feature = "npm")]
-use monochange_npm::semantic_analyzer as npm_semantic_analyzer;
+use monochange_npm::semantic_analyzer_session as npm_semantic_analyzer;
 use rayon::prelude::*;
 use serde::Deserialize;
 use serde::Serialize;

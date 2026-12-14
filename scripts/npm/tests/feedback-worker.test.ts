@@ -1,4 +1,5 @@
-import { copyFile, mkdtemp, mkdir, readFile, rm, symlink } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { copyFile, mkdtemp, mkdir, readFile, rm, stat, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { execFileSync } from "node:child_process";
@@ -9,6 +10,7 @@ import {
 	safePath,
 	runOnce,
 	exportRepository,
+	exportRepositoryDigests,
 	readAgentFiles,
 	writeAgentFiles,
 	validateConfig,
@@ -99,6 +101,57 @@ it("exports pinned Git blobs without credentials or secret files and preserves e
 		await expect(
 			writeAgentFiles(destination, ["main.js"], [{ path: "other.js", content: next }]),
 		).rejects.toThrow("approved plan");
+	} finally {
+		await rm(repository, { recursive: true, force: true });
+		await rm(destination, { recursive: true, force: true });
+	}
+});
+
+it("streams multi-chunk and empty Git blobs into digests without buffering the full repository", async () => {
+	const repository = await mkdtemp(join(tmpdir(), "monochange-worker-stream-git-"));
+	const destination = await mkdtemp(join(tmpdir(), "monochange-worker-stream-export-"));
+	const git = (args: string[], input?: Buffer | string) =>
+		execFileSync("git", ["-C", repository, ...args], { input, encoding: "utf8" }).trim();
+	try {
+		git(["init", "--quiet"]);
+		const emptyBlob = git(["hash-object", "-w", "--stdin"], Buffer.alloc(0));
+		const largeContent = Buffer.alloc(192 * 1024, "x");
+		const largeBlob = git(["hash-object", "-w", "--stdin"], largeContent);
+		const smallContent = Buffer.from("export const ok = true;\n");
+		const smallBlob = git(["hash-object", "-w", "--stdin"], smallContent);
+
+		const nestedTreeEntries: string[] = [];
+		for (let i = 0; i < 60; i += 1) {
+			nestedTreeEntries.push(`100644 blob ${smallBlob}\tfile-${i}.ts`);
+		}
+		const subTree = git(["mktree"], `${nestedTreeEntries.join("\n")}\n`);
+		const rootTree = git(
+			["mktree"],
+			[
+				`100644 blob ${emptyBlob}\tempty.txt`,
+				`100755 blob ${largeBlob}\tlarge.bin`,
+				`040000 tree ${subTree}\tsrc`,
+			].join("\n") + "\n",
+		);
+
+		const digests = await exportRepositoryDigests(repository, rootTree, destination);
+		expect(digests.size).toBe(62);
+		expect(digests.get("empty.txt")).toEqual({
+			sha256: createHash("sha256").update(Buffer.alloc(0)).digest("hex"),
+			size: 0,
+			executable: false,
+		});
+		expect(digests.get("large.bin")).toEqual({
+			sha256: createHash("sha256").update(largeContent).digest("hex"),
+			size: largeContent.length,
+			executable: true,
+		});
+		expect((await readFile(join(destination, "large.bin"))).equals(largeContent)).toBe(true);
+		expect((await readFile(join(destination, "empty.txt"))).length).toBe(0);
+		expect((await readFile(join(destination, "src/file-59.ts"))).equals(smallContent)).toBe(true);
+		if (process.platform !== "win32") {
+			expect((await stat(join(destination, "large.bin"))).mode & 0o111).toBe(0o111);
+		}
 	} finally {
 		await rm(repository, { recursive: true, force: true });
 		await rm(destination, { recursive: true, force: true });

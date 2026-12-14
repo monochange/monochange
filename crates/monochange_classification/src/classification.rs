@@ -587,6 +587,7 @@ pub fn build_change_classification_report(
 	}
 
 	let mut release_analyses = BTreeMap::<String, (ChangeAnalysis, ChangeAnalysis)>::new();
+	let mut merged_tags: Option<Vec<String>> = None;
 	let mut package_reports = Vec::new();
 
 	for package in &packages {
@@ -605,14 +606,26 @@ pub fn build_change_classification_report(
 		let latest_release = match &options.release {
 			Some(release) => Some(release.clone()),
 			None => {
-				// patch-coverage:ignore-start -- automatic tag discovery is covered directly; llvm-cov attributes the propagated `?` to this call site.
-				latest_release_tag(
-					root,
-					&default_branch,
-					release_identity.as_ref(),
-					package.ecosystem.as_str(),
-				)?
-				// patch-coverage:ignore-end
+				if release_identity
+					.as_ref()
+					.is_some_and(|identity| identity.tag)
+				{
+					let tags = if let Some(tags) = &merged_tags {
+						tags.as_slice()
+					} else {
+						// patch-coverage:ignore-start -- automatic tag discovery is covered directly; llvm-cov attributes the propagated `?` to this call site.
+						let loaded = merged_release_tags(root, &default_branch)?;
+						// patch-coverage:ignore-end
+						merged_tags.insert(loaded).as_slice()
+					};
+					latest_release_tag_in_list(
+						tags,
+						release_identity.as_ref(),
+						package.ecosystem.as_str(),
+					)
+				} else {
+					None
+				}
 			}
 		};
 
@@ -1371,20 +1384,7 @@ fn is_changeset_path(path: &Path) -> bool {
 			.is_some_and(|extension| extension.eq_ignore_ascii_case("md"))
 }
 
-fn latest_release_tag(
-	root: &Path,
-	reachable_from: &str,
-	release_identity: Option<&EffectiveReleaseIdentity>,
-	ecosystem: &str,
-) -> MonochangeResult<Option<String>> {
-	let Some(release_identity) = release_identity else {
-		return Ok(None);
-	};
-
-	if !release_identity.tag {
-		return Ok(None);
-	}
-
+fn merged_release_tags(root: &Path, reachable_from: &str) -> MonochangeResult<Vec<String>> {
 	let output = run_git(
 		root,
 		&[
@@ -1395,25 +1395,132 @@ fn latest_release_tag(
 			"--sort=-v:refname",
 		],
 	)?; // patch-coverage:ignore-start -- successful automatic tag discovery is exercised directly; llvm-cov attributes the propagated `?` to this call site. patch-coverage:ignore-end
-	let latest = output
+	Ok(output
 		.lines()
 		.map(str::trim)
-		.filter_map(|tag| {
-			release_tag_version(
-				tag,
-				&release_identity.version_format,
-				&release_identity.owner_id,
-				ecosystem,
-			)
-			.map(|version| (version, tag.to_string()))
-		})
-		.max_by(|(left, _), (right, _)| left.cmp(right))
-		.map(|(_, tag)| tag);
-
-	Ok(latest)
+		.filter(|tag| !tag.is_empty())
+		.map(ToString::to_string)
+		.collect())
 }
 
-fn release_tag_version(
+fn latest_release_tag_in_list(
+	tags: &[String],
+	release_identity: Option<&EffectiveReleaseIdentity>,
+	ecosystem: &str,
+) -> Option<String> {
+	let release_identity = release_identity?;
+	if !release_identity.tag {
+		return None;
+	}
+
+	let matcher = ReleaseTagMatcher::new(
+		&release_identity.version_format,
+		&release_identity.owner_id,
+		ecosystem,
+	);
+	tags.iter()
+		.filter_map(|tag| {
+			matcher
+				.parse_version(tag)
+				.map(|version| (version, tag.as_str()))
+		})
+		.max_by(|(left, _), (right, _)| left.cmp(right))
+		.map(|(_, tag)| tag.to_string())
+}
+
+enum ReleaseTagMatcher<'a> {
+	Affix {
+		prefix: String,
+		suffix: String,
+		verify_custom: Option<(&'a VersionFormat, &'a str, &'a str)>,
+	},
+	General {
+		version_format: &'a VersionFormat,
+		owner_id: &'a str,
+		ecosystem: &'a str,
+	},
+}
+
+impl<'a> ReleaseTagMatcher<'a> {
+	fn new(version_format: &'a VersionFormat, owner_id: &'a str, ecosystem: &'a str) -> Self {
+		match version_format {
+			VersionFormat::Namespaced => {
+				Self::Affix {
+					prefix: format!("{owner_id}/v"),
+					suffix: String::new(),
+					verify_custom: None,
+				}
+			}
+			VersionFormat::Primary => {
+				Self::Affix {
+					prefix: "v".to_string(),
+					suffix: String::new(),
+					verify_custom: None,
+				}
+			}
+			VersionFormat::Custom(template) => {
+				const SENTINEL: &str = "0.0.0-mcversionmatcher";
+				if !template.contains(SENTINEL)
+					&& !owner_id.contains(SENTINEL)
+					&& !ecosystem.contains(SENTINEL)
+					&& let Ok(rendered) = version_format.render_tag(owner_id, SENTINEL, ecosystem)
+					&& let Some((prefix, suffix)) = rendered.split_once(SENTINEL)
+					&& !suffix.contains(SENTINEL)
+				{
+					return Self::Affix {
+						prefix: prefix.to_string(),
+						suffix: suffix.to_string(),
+						verify_custom: Some((version_format, owner_id, ecosystem)),
+					};
+				}
+
+				Self::General {
+					version_format,
+					owner_id,
+					ecosystem,
+				}
+			}
+			_ => {
+				Self::General {
+					version_format,
+					owner_id,
+					ecosystem,
+				}
+			}
+		}
+	}
+
+	fn parse_version(&self, tag: &str) -> Option<semver::Version> {
+		match self {
+			Self::Affix {
+				prefix,
+				suffix,
+				verify_custom,
+			} => {
+				let candidate = tag.strip_prefix(prefix)?.strip_suffix(suffix)?;
+				if !candidate.as_bytes().first().is_some_and(u8::is_ascii_digit) {
+					return None;
+				}
+				let version = semver::Version::parse(candidate).ok()?;
+				if let Some((version_format, owner_id, ecosystem)) = verify_custom
+					&& !version_format
+						.render_tag(owner_id, candidate, ecosystem)
+						.is_ok_and(|rendered| rendered == tag)
+				{
+					return None;
+				}
+				Some(version)
+			}
+			Self::General {
+				version_format,
+				owner_id,
+				ecosystem,
+			} => release_tag_version_general(tag, version_format, owner_id, ecosystem),
+		}
+	}
+}
+
+fn release_tag_version_general(
 	tag: &str,
 	version_format: &VersionFormat,
 	owner_id: &str,

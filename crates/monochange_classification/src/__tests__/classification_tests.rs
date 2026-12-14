@@ -201,12 +201,10 @@ fn latest_release_tag_uses_effective_release_identity() {
 		bump_ceiling: None,
 		classification_enforced: true,
 	};
+	let tags = merged_release_tags(root, "main").unwrap();
+	assert_eq!(latest_release_tag_in_list(&tags, None, "cargo"), None);
 	assert_eq!(
-		latest_release_tag(root, "main", None, "cargo").unwrap(),
-		None
-	);
-	assert_eq!(
-		latest_release_tag(root, "main", Some(&enabled), "cargo").unwrap(),
+		latest_release_tag_in_list(&tags, Some(&enabled), "cargo"),
 		Some("core/v2.0.0".to_string())
 	);
 
@@ -215,8 +213,79 @@ fn latest_release_tag_uses_effective_release_identity() {
 		..enabled
 	};
 	assert_eq!(
-		latest_release_tag(root, "main", Some(&disabled), "cargo").unwrap(),
+		latest_release_tag_in_list(&tags, Some(&disabled), "cargo"),
 		None
+	);
+}
+
+#[test]
+fn release_tag_matcher_handles_primary_custom_and_general_formats() {
+	let tags = vec![
+		"unrelated".to_string(),
+		"v1.2.0".to_string(),
+		"v1.10.0".to_string(),
+		"vnot-semver".to_string(),
+		"cargo/core/v0.9.0-rc.1".to_string(),
+		"cargo/core/v0.9.0".to_string(),
+		"double-1.2.3-1.2.3".to_string(),
+		"double-2.0.0-2.0.0".to_string(),
+		"double-1.2.3-9.9.9".to_string(),
+	];
+
+	let primary = ReleaseTagMatcher::new(&VersionFormat::Primary, "core", "cargo");
+	assert_eq!(
+		primary.parse_version("v1.10.0"),
+		Some(semver::Version::new(1, 10, 0))
+	);
+	assert_eq!(primary.parse_version("vnot-semver"), None);
+	assert_eq!(primary.parse_version("core/v1.0.0"), None);
+
+	let custom_affix_format =
+		VersionFormat::Custom("{{ ecosystem }}/{{ name }}/v{{ version }}".to_string());
+	let custom_affix = ReleaseTagMatcher::new(&custom_affix_format, "core", "cargo");
+	assert_eq!(
+		custom_affix.parse_version("cargo/core/v0.9.0"),
+		Some(semver::Version::new(0, 9, 0))
+	);
+	assert_eq!(custom_affix.parse_version("npm/core/v0.9.0"), None);
+
+	let repeated_version_format =
+		VersionFormat::Custom("double-{{ version }}-{{ version }}".to_string());
+	let repeated_matcher = ReleaseTagMatcher::new(&repeated_version_format, "core", "cargo");
+	assert_eq!(
+		repeated_matcher.parse_version("double-2.0.0-2.0.0"),
+		Some(semver::Version::new(2, 0, 0))
+	);
+	assert_eq!(repeated_matcher.parse_version("double-1.2.3-9.9.9"), None);
+
+	let identity = |version_format| {
+		EffectiveReleaseIdentity {
+			owner_id: "core".to_string(),
+			owner_kind: ReleaseOwnerKind::Package,
+			group_id: None,
+			tag: true,
+			release: true,
+			version_format,
+			version_source: VersionSource::default(),
+			initial_version: None,
+			floating_tags: Vec::new(),
+			members: vec!["core".to_string()],
+			bump_ceiling: None,
+			classification_enforced: true,
+		}
+	};
+
+	assert_eq!(
+		latest_release_tag_in_list(&tags, Some(&identity(VersionFormat::Primary)), "cargo"),
+		Some("v1.10.0".to_string())
+	);
+	assert_eq!(
+		latest_release_tag_in_list(&tags, Some(&identity(custom_affix_format)), "cargo"),
+		Some("cargo/core/v0.9.0".to_string())
+	);
+	assert_eq!(
+		latest_release_tag_in_list(&tags, Some(&identity(repeated_version_format)), "cargo"),
+		Some("double-2.0.0-2.0.0".to_string())
 	);
 }
 

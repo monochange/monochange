@@ -13,8 +13,7 @@ use monochange_core::SemanticChange;
 use monochange_core::SemanticChangeCategory;
 use monochange_core::SemanticChangeKind;
 use monochange_ecmascript::EcmascriptExportConfig;
-use monochange_ecmascript::diff_public_symbols;
-use monochange_ecmascript::snapshot_exported_symbols;
+use monochange_ecmascript::diff_exported_symbols_between_snapshots;
 use serde_json::Value;
 
 /// Deno analyzer that extracts exported JS/TS symbols and `deno.json` semantic diffs.
@@ -44,17 +43,12 @@ impl SemanticAnalyzer for DenoSemanticAnalyzer {
 		let mut warnings = Vec::new();
 
 		if context.detection_level != DetectionLevel::Basic {
-			let before_symbols = snapshot_exported_symbols(
+			semantic_changes.extend(diff_exported_symbols_between_snapshots(
 				context.before_snapshot,
-				context.changed_files,
-				&DENO_ECMASCRIPT_EXPORT_CONFIG,
-			);
-			let after_symbols = snapshot_exported_symbols(
 				context.after_snapshot,
 				context.changed_files,
 				&DENO_ECMASCRIPT_EXPORT_CONFIG,
-			);
-			semantic_changes.extend(diff_public_symbols(&before_symbols, &after_symbols));
+			));
 		}
 
 		if let Some(manifest_change) = context

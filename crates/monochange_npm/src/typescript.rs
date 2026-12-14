@@ -1,12 +1,22 @@
 use std::ffi::OsStr;
+use std::ffi::OsString;
 use std::fs;
+use std::io::BufRead as _;
+use std::io::BufReader;
 use std::io::Read as _;
 use std::io::Write as _;
 use std::path::Component;
 use std::path::Path;
 use std::path::PathBuf;
+use std::process::Child;
+use std::process::ChildStdin;
 use std::process::Command;
 use std::process::Stdio;
+use std::sync::Arc;
+use std::sync::Mutex;
+use std::sync::OnceLock;
+use std::sync::PoisonError;
+use std::sync::mpsc;
 use std::time::Duration;
 
 use monochange_core::ApiConfidence;
@@ -23,14 +33,304 @@ use monochange_core::SemanticChangeKind;
 use monochange_core::normalize_path;
 use serde::Deserialize;
 use serde::Serialize;
+use tempfile::TempDir;
 use wait_timeout::ChildExt as _;
 
 const ANALYZER_ID: &str = "npm/typescript";
 const ENGINE: &str = "typescript";
 const HELPER: &str = include_str!("typescript_analyzer.mjs");
+const MAX_IDLE_WORKERS: usize = 4;
 const MAX_PROCESS_OUTPUT_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_REQUEST_BYTES: usize = 32 * 1024 * 1024;
 const PROCESS_TIMEOUT: Duration = Duration::from_secs(60);
+
+#[derive(Debug)]
+pub(super) struct TypeScriptWorkerPool {
+	node_executable: OsString,
+	helper: String,
+	timeout: Duration,
+	max_output_bytes: u64,
+	max_request_bytes: usize,
+	helper_dir: OnceLock<Result<HelperFile, String>>,
+	workers: Mutex<Vec<TypeScriptWorker>>,
+}
+
+#[derive(Debug)]
+struct HelperFile {
+	_dir: TempDir,
+	path: PathBuf,
+}
+
+#[derive(Debug)]
+struct TypeScriptWorker {
+	stdin: Option<ChildStdin>,
+	responses: mpsc::Receiver<Result<Vec<u8>, String>>,
+	stderr: Arc<Mutex<Vec<u8>>>,
+	child: Child,
+}
+
+impl Drop for TypeScriptWorker {
+	fn drop(&mut self) {
+		drop(self.stdin.take());
+		if let Ok(None) = self.child.wait_timeout(Duration::from_millis(200)) {
+			let _ = self.child.kill();
+			let _ = self.child.wait();
+		}
+	}
+}
+
+impl Default for TypeScriptWorkerPool {
+	fn default() -> Self {
+		Self::new()
+	}
+}
+
+impl TypeScriptWorkerPool {
+	pub(super) fn new() -> Self {
+		Self::with_options(
+			OsString::from("node"),
+			HELPER.to_string(),
+			PROCESS_TIMEOUT,
+			MAX_PROCESS_OUTPUT_BYTES,
+			MAX_REQUEST_BYTES,
+		)
+	}
+
+	fn with_options(
+		node_executable: OsString,
+		helper: String,
+		timeout: Duration,
+		max_output_bytes: u64,
+		max_request_bytes: usize,
+	) -> Self {
+		Self {
+			node_executable,
+			helper,
+			timeout,
+			max_output_bytes,
+			max_request_bytes,
+			helper_dir: OnceLock::new(),
+			workers: Mutex::new(Vec::new()),
+		}
+	}
+
+	fn helper_path(&self) -> Result<&Path, String> {
+		let entry = self.helper_dir.get_or_init(|| {
+			// patch-coverage:ignore-start -- exercising temporary-directory creation failure requires exhausting OS resources.
+			let dir = tempfile::Builder::new()
+				.prefix("monochange-typescript-worker-")
+				.tempdir()
+				.map_err(|error| {
+					format!("failed to create TypeScript analyzer directory: {error}")
+				})?;
+			let path = dir.path().join("analyzer.mjs");
+			fs::write(&path, &self.helper)
+				.map_err(|error| format!("failed to write TypeScript analyzer helper: {error}"))?;
+			// patch-coverage:ignore-end
+			Ok(HelperFile { _dir: dir, path })
+		});
+		entry
+			.as_ref()
+			.map(|file| file.path.as_path())
+			.map_err(Clone::clone)
+	}
+
+	fn spawn_worker(&self) -> Result<TypeScriptWorker, String> {
+		let helper_path = self.helper_path()?;
+		let mut child = Command::new(&self.node_executable)
+			.arg(helper_path)
+			.arg("--worker")
+			.current_dir(std::env::temp_dir())
+			.stdin(Stdio::piped())
+			.stdout(Stdio::piped())
+			.stderr(Stdio::piped())
+			.spawn()
+			.map_err(|error| format!("failed to start Node for TypeScript analysis: {error}"))?;
+		let stdin = child.stdin.take().expect("stdin was configured as piped");
+		let stdout = child.stdout.take().expect("stdout was configured as piped");
+		let stderr_pipe = child.stderr.take().expect("stderr was configured as piped");
+		let max_output_bytes = self.max_output_bytes;
+		let (tx, rx) = mpsc::channel();
+		std::thread::spawn(move || read_worker_lines(stdout, max_output_bytes, &tx));
+		let stderr = Arc::new(Mutex::new(Vec::new()));
+		let stderr_sink = Arc::clone(&stderr);
+		std::thread::spawn(move || {
+			let _ = read_bounded_into(stderr_pipe, MAX_PROCESS_OUTPUT_BYTES, &stderr_sink);
+		});
+
+		Ok(TypeScriptWorker {
+			stdin: Some(stdin),
+			responses: rx,
+			stderr,
+			child,
+		})
+	}
+
+	fn pop_worker(&self) -> Option<TypeScriptWorker> {
+		self.workers
+			.lock()
+			.unwrap_or_else(PoisonError::into_inner)
+			.pop()
+	}
+
+	fn return_worker(&self, worker: TypeScriptWorker) {
+		let mut guard = self.workers.lock().unwrap_or_else(PoisonError::into_inner);
+		if guard.len() < MAX_IDLE_WORKERS {
+			guard.push(worker);
+		}
+	}
+
+	fn run(&self, request: &TypeScriptRequest<'_>) -> Result<TypeScriptResponse, String> {
+		let mut request_body = serde_json::to_vec(request)
+			.map_err(|error| format!("failed to serialize TypeScript analyzer input: {error}"))?;
+
+		if request_body.len() > self.max_request_bytes {
+			return Err(format!(
+				"TypeScript analyzer input exceeded its {} byte limit",
+				self.max_request_bytes
+			));
+		}
+		request_body.push(b'\n');
+
+		let mut reused = false;
+		let mut worker = match self.pop_worker() {
+			Some(worker) => {
+				reused = true;
+				worker
+			}
+			None => self.spawn_worker()?,
+		};
+
+		let result = self.exchange(&mut worker, &request_body);
+		if result.is_err() && reused {
+			drop(worker);
+			let mut fresh = self.spawn_worker()?;
+			let retry = self.exchange(&mut fresh, &request_body);
+			if retry.is_ok() {
+				self.return_worker(fresh);
+			}
+			return retry;
+		}
+
+		if result.is_ok() {
+			self.return_worker(worker);
+		}
+		result
+	}
+
+	fn exchange(
+		&self,
+		worker: &mut TypeScriptWorker,
+		request_line: &[u8],
+	) -> Result<TypeScriptResponse, String> {
+		let Some(stdin) = worker.stdin.as_mut() else {
+			return Err("TypeScript analyzer worker stdin was closed".to_string());
+		};
+		if let Err(error) = stdin.write_all(request_line).and_then(|()| stdin.flush()) {
+			return Err(format!("failed to send TypeScript analyzer input: {error}"));
+		}
+
+		let line = match worker.responses.recv_timeout(self.timeout) {
+			Ok(Ok(line)) => line,
+			Ok(Err(error)) => return Err(error),
+			Err(mpsc::RecvTimeoutError::Timeout) => {
+				return Err(format!(
+					"TypeScript analysis exceeded its {} second limit",
+					self.timeout.as_secs_f64()
+				));
+			}
+			Err(mpsc::RecvTimeoutError::Disconnected) => {
+				let stderr = worker_stderr(&worker.stderr);
+				return Err(format!(
+					"TypeScript analyzer worker exited unexpectedly: {stderr}"
+				));
+			}
+		};
+
+		serde_json::from_slice(&line).map_err(|error| {
+			let stderr = worker_stderr(&worker.stderr);
+			format!("failed to parse TypeScript analyzer output: {error}; stderr: {stderr}")
+		})
+	}
+}
+
+fn worker_stderr(stderr: &Arc<Mutex<Vec<u8>>>) -> String {
+	let bytes = stderr.lock().unwrap_or_else(PoisonError::into_inner);
+	String::from_utf8_lossy(&bytes).trim().to_string()
+}
+
+fn read_bounded_into(
+	reader: impl std::io::Read,
+	max_bytes: u64,
+	sink: &Arc<Mutex<Vec<u8>>>,
+) -> std::io::Result<()> {
+	let mut buffer = Vec::new();
+	reader.take(max_bytes).read_to_end(&mut buffer)?;
+	let mut guard = sink.lock().unwrap_or_else(PoisonError::into_inner);
+	guard.extend_from_slice(&buffer);
+	Ok(())
+}
+
+fn read_worker_lines(
+	reader: impl std::io::Read,
+	max_bytes: u64,
+	sender: &mpsc::Sender<Result<Vec<u8>, String>>,
+) {
+	let mut buffered = BufReader::new(reader);
+	let limit = usize::try_from(max_bytes).unwrap_or(usize::MAX);
+
+	loop {
+		let mut line = Vec::new();
+		let mut total = 0usize;
+		loop {
+			match buffered.fill_buf() {
+				Ok([]) => {
+					if !line.is_empty() {
+						let _ = sender.send(Ok(line));
+					}
+					return;
+				}
+				Ok(available) => {
+					if let Some(pos) = available.iter().position(|byte| *byte == b'\n') {
+						let take = pos;
+						total = total.saturating_add(take);
+						if total > limit {
+							let _ = sender.send(Err(format!(
+								"TypeScript analyzer output exceeded its {max_bytes} byte limit"
+							)));
+							return;
+						}
+						if let Some(prefix) = available.get(..take) {
+							line.extend_from_slice(prefix);
+						}
+						buffered.consume(pos + 1);
+						break;
+					}
+					let len = available.len();
+					total = total.saturating_add(len);
+					if total > limit {
+						let _ = sender.send(Err(format!(
+							"TypeScript analyzer output exceeded its {max_bytes} byte limit"
+						)));
+						return;
+					}
+					line.extend_from_slice(available);
+					buffered.consume(len);
+				}
+				Err(error) => {
+					let _ = sender.send(Err(format!(
+						"failed to read TypeScript analyzer stdout: {error}"
+					)));
+					return;
+				}
+			}
+		}
+
+		if sender.send(Ok(line)).is_err() {
+			return;
+		}
+	}
+}
 
 #[derive(Debug)]
 pub(super) struct TypeScriptAnalysis {
@@ -159,6 +459,14 @@ pub(super) fn analyze_typescript(
 	syntax_changes: Vec<SemanticChange>,
 ) -> TypeScriptAnalysis {
 	analyze_typescript_with(context, syntax_changes, run_typescript)
+}
+
+pub(super) fn analyze_typescript_with_pool(
+	pool: &TypeScriptWorkerPool,
+	context: &PackageAnalysisContext<'_>,
+	syntax_changes: Vec<SemanticChange>,
+) -> TypeScriptAnalysis {
+	analyze_typescript_with(context, syntax_changes, |request| pool.run(request))
 }
 
 fn analyze_typescript_with(

@@ -194,3 +194,128 @@ fn analyzer_boundary_fallbacks_preserve_uncertainty() {
 		});
 	assert_eq!(fallback_response.warnings, ["compiler unavailable"]);
 }
+
+#[test]
+fn worker_pool_reuses_workers_and_enforces_limits_and_recovery() {
+	let repo = tempfile::tempdir().unwrap_or_else(|error| panic!("temporary repository: {error}"));
+	let before = PackageSnapshot {
+		label: "before".to_string(),
+		files: Vec::new(),
+	};
+	let after = PackageSnapshot {
+		label: "after".to_string(),
+		files: Vec::new(),
+	};
+	let request = TypeScriptRequest {
+		repo_root: repo.path(),
+		package_root: Path::new(""),
+		package_name: "fixture",
+		before: &before,
+		after: &after,
+	};
+
+	let echo_worker = concat!(
+		"import readline from 'node:readline';\n",
+		"let count = 0;\n",
+		"const rl = readline.createInterface({ input: process.stdin });\n",
+		"for await (const line of rl) {\n",
+		"  if (!line) continue;\n",
+		"  count += 1;\n",
+		"  process.stdout.write(JSON.stringify({ version: `${process.pid}:${count}`, fallback: false, coverage: 'ok', fallbackReason: null, warnings: [], changes: [] }) + '\\n');\n",
+		"}\n",
+	);
+	let pool = TypeScriptWorkerPool::with_options(
+		OsString::from("node"),
+		echo_worker.to_string(),
+		Duration::from_secs(5),
+		MAX_PROCESS_OUTPUT_BYTES,
+		MAX_REQUEST_BYTES,
+	);
+	let first = pool
+		.run(&request)
+		.unwrap_or_else(|error| panic!("first worker request: {error}"));
+	let second = pool
+		.run(&request)
+		.unwrap_or_else(|error| panic!("second worker request: {error}"));
+	let first_version = first.version.expect("first worker version");
+	let second_version = second.version.expect("second worker version");
+	let (first_pid, first_count) = first_version.split_once(':').expect("pid:count");
+	let (second_pid, second_count) = second_version.split_once(':').expect("pid:count");
+	assert_eq!(
+		first_pid, second_pid,
+		"pool should reuse the same Node worker"
+	);
+	assert_eq!(first_count, "1");
+	assert_eq!(second_count, "2");
+	assert_eq!(
+		pool.workers
+			.lock()
+			.unwrap_or_else(PoisonError::into_inner)
+			.len(),
+		1
+	);
+
+	// Request limit enforcement.
+	let small_request_pool = TypeScriptWorkerPool::with_options(
+		OsString::from("node"),
+		echo_worker.to_string(),
+		Duration::from_secs(2),
+		MAX_PROCESS_OUTPUT_BYTES,
+		4,
+	);
+	let request_err = small_request_pool
+		.run(&request)
+		.expect_err("request limit should fail");
+	assert!(request_err.contains("input exceeded"));
+
+	// Output limit enforcement.
+	let small_output_pool = TypeScriptWorkerPool::with_options(
+		OsString::from("node"),
+		echo_worker.to_string(),
+		Duration::from_secs(2),
+		4,
+		MAX_REQUEST_BYTES,
+	);
+	let output_err = small_output_pool
+		.run(&request)
+		.expect_err("output limit should fail");
+	assert!(output_err.contains("output exceeded"));
+
+	// Timeout enforcement.
+	let hang_pool = TypeScriptWorkerPool::with_options(
+		OsString::from("node"),
+		"import readline from 'node:readline'; const rl = readline.createInterface({ input: process.stdin }); for await (const _ of rl) { await new Promise(() => {}); }".to_string(),
+		Duration::from_millis(50),
+		MAX_PROCESS_OUTPUT_BYTES,
+		MAX_REQUEST_BYTES,
+	);
+	let timeout_err = hang_pool.run(&request).expect_err("timeout should fail");
+	assert!(timeout_err.contains("exceeded its 0.05 second limit"));
+
+	// Unexpected worker exit after serving 1 request should transparently respawn on retry.
+	let exit_after_one = concat!(
+		"import readline from 'node:readline';\n",
+		"const rl = readline.createInterface({ input: process.stdin });\n",
+		"for await (const line of rl) {\n",
+		"  if (!line) continue;\n",
+		"  process.stdout.write(JSON.stringify({ version: `${process.pid}`, fallback: false, coverage: 'ok', fallbackReason: null, warnings: [], changes: [] }) + '\\n');\n",
+		"  process.exit(0);\n",
+		"}\n",
+	);
+	let retry_pool = TypeScriptWorkerPool::with_options(
+		OsString::from("node"),
+		exit_after_one.to_string(),
+		Duration::from_secs(5),
+		MAX_PROCESS_OUTPUT_BYTES,
+		MAX_REQUEST_BYTES,
+	);
+	let first_run = retry_pool
+		.run(&request)
+		.unwrap_or_else(|error| panic!("initial run: {error}"));
+	// Give the exited worker a moment so the second call hits the stale-worker retry path.
+	std::thread::sleep(Duration::from_millis(40));
+	let second_run = retry_pool
+		.run(&request)
+		.unwrap_or_else(|error| panic!("retry run after worker exit: {error}"));
+	assert_ne!(first_run.version, second_run.version);
+}
