@@ -1,29 +1,75 @@
 import path from "node:path";
+import readline from "node:readline";
 import { createRequire } from "node:module";
 
 const VIRTUAL_ROOT = "/__monochange_typescript";
+const tsModuleCache = new Map();
+const tsLibFileCache = new Map();
 
-const input = await readStandardInput();
-const analysisRequest = JSON.parse(input);
-
-try {
-	const ts = loadTypeScript(analysisRequest);
-	const before = buildEndpoint(ts, analysisRequest, analysisRequest.before, "before");
-	const after = buildEndpoint(ts, analysisRequest, analysisRequest.after, "after");
-	const response = compareEndpoints(ts, analysisRequest, before, after);
-
+if (process.argv.includes("--worker")) {
+	await runWorkerLoop();
+} else {
+	const input = await readStandardInput();
+	const response = handleAnalysisInput(input);
 	process.stdout.write(JSON.stringify(response));
-} catch (error) {
-	process.stdout.write(
-		JSON.stringify({
+}
+
+async function runWorkerLoop() {
+	const lines = readline.createInterface({
+		input: process.stdin,
+		crlfDelay: Number.POSITIVE_INFINITY,
+	});
+
+	for await (const line of lines) {
+		if (line.length === 0) {
+			continue;
+		}
+
+		const response = handleAnalysisInput(line);
+		await writeLine(JSON.stringify(response));
+	}
+}
+
+function writeLine(text) {
+	return new Promise((resolve, reject) => {
+		const payload = `${text}\n`;
+		if (process.stdout.write(payload)) {
+			resolve();
+			return;
+		}
+
+		const onDrain = () => {
+			process.stdout.off("error", onError);
+			resolve();
+		};
+		const onError = (error) => {
+			process.stdout.off("drain", onDrain);
+			reject(error);
+		};
+		process.stdout.once("drain", onDrain);
+		process.stdout.once("error", onError);
+	});
+}
+
+function handleAnalysisInput(input) {
+	try {
+		const analysisRequest = JSON.parse(input);
+		const { ts, libDir } = loadTypeScript(analysisRequest);
+		const diskCache = createDiskCache(ts, libDir);
+		const before = buildEndpoint(ts, analysisRequest, analysisRequest.before, "before", diskCache);
+		const after = buildEndpoint(ts, analysisRequest, analysisRequest.after, "after", diskCache);
+
+		return compareEndpoints(ts, analysisRequest, before, after, diskCache);
+	} catch (error) {
+		return {
 			version: null,
 			fallback: true,
 			coverage: "TypeScript declaration compatibility was unavailable",
 			fallbackReason: errorMessage(error),
 			warnings: [],
 			changes: [],
-		}),
-	);
+		};
+	}
 }
 
 async function readStandardInput() {
@@ -44,11 +90,134 @@ function loadTypeScript(request) {
 		process.cwd(),
 	];
 	const modulePath = localRequire.resolve("typescript", { paths: searchPaths });
+	let entry = tsModuleCache.get(modulePath);
 
-	return localRequire(modulePath);
+	if (entry === undefined) {
+		entry = {
+			ts: localRequire(modulePath),
+			libDir: path.dirname(modulePath),
+		};
+		tsModuleCache.set(modulePath, entry);
+	}
+
+	return entry;
 }
 
-function buildEndpoint(ts, request, snapshot, side) {
+function createDiskCache(ts, libDir) {
+	const fileExistsCache = new Map();
+	const directoryExistsCache = new Map();
+	const readFileCache = new Map();
+	const getDirectoriesCache = new Map();
+	const realpathCache = new Map();
+	const libPrefix = libDir.endsWith(path.sep) ? libDir : `${libDir}${path.sep}`;
+
+	function fileExists(filePath) {
+		let cached = fileExistsCache.get(filePath);
+
+		if (cached === undefined) {
+			cached = ts.sys.fileExists(filePath);
+			fileExistsCache.set(filePath, cached);
+		}
+
+		return cached;
+	}
+
+	function directoryExists(directoryPath) {
+		let cached = directoryExistsCache.get(directoryPath);
+
+		if (cached === undefined) {
+			cached = ts.sys.directoryExists?.(directoryPath) ?? false;
+			directoryExistsCache.set(directoryPath, cached);
+		}
+
+		return cached;
+	}
+
+	function readFile(filePath) {
+		if (filePath.startsWith(libPrefix)) {
+			let cachedLib = tsLibFileCache.get(filePath);
+
+			if (cachedLib === undefined && !tsLibFileCache.has(filePath)) {
+				cachedLib = ts.sys.readFile(filePath);
+				tsLibFileCache.set(filePath, cachedLib);
+			}
+
+			return cachedLib;
+		}
+
+		if (readFileCache.has(filePath)) {
+			return readFileCache.get(filePath);
+		}
+
+		const contents = ts.sys.readFile(filePath);
+		readFileCache.set(filePath, contents);
+
+		return contents;
+	}
+
+	function getDirectories(directoryPath) {
+		let cached = getDirectoriesCache.get(directoryPath);
+
+		if (cached === undefined) {
+			cached = ts.sys.getDirectories?.(directoryPath) ?? [];
+			getDirectoriesCache.set(directoryPath, cached);
+		}
+
+		return cached;
+	}
+
+	function realpath(filePath) {
+		let cached = realpathCache.get(filePath);
+
+		if (cached === undefined) {
+			cached = ts.sys.realpath?.(filePath) ?? filePath;
+			realpathCache.set(filePath, cached);
+		}
+
+		return cached;
+	}
+
+	return { fileExists, directoryExists, readFile, getDirectories, realpath };
+}
+
+function normalizeDirectoryKey(directoryName) {
+	const normalized = normalizeAbsolutePath(directoryName);
+
+	return normalized.length > 1 && normalized.endsWith("/") ? normalized.slice(0, -1) : normalized;
+}
+
+function buildVirtualDirectoryIndex(files) {
+	const directories = new Set();
+	const childDirectories = new Map();
+
+	for (const fileName of files.keys()) {
+		let current = path.posix.dirname(fileName);
+
+		while (!directories.has(current)) {
+			directories.add(current);
+			const parent = path.posix.dirname(current);
+
+			if (parent === current) {
+				break;
+			}
+
+			const name = path.posix.basename(current);
+			let children = childDirectories.get(parent);
+
+			if (children === undefined) {
+				children = new Set();
+				childDirectories.set(parent, children);
+			}
+
+			children.add(name);
+			current = parent;
+		}
+	}
+
+	return { directories, childDirectories };
+}
+
+function buildEndpoint(ts, request, snapshot, side, diskCache) {
 	const workspaceRoot = path.posix.join(VIRTUAL_ROOT, side);
 	const packageRoot = path.posix.join(workspaceRoot, request.packageRoot);
 	const files = new Map(
@@ -67,6 +236,7 @@ function buildEndpoint(ts, request, snapshot, side) {
 		files,
 		externalInputs,
 		externalFiles,
+		diskCache,
 	);
 	const emitted = emitDeclarations(ts, packageRoot, files, hostAccess);
 	const manifestPath = path.posix.join(packageRoot, "package.json");
@@ -151,7 +321,10 @@ function createHostAccess(
 	files,
 	externalInputs,
 	externalFiles,
+	diskCache,
 ) {
+	const virtualIndex = buildVirtualDirectoryIndex(files);
+
 	function isSnapshotOwned(fileName) {
 		const normalized = normalizeAbsolutePath(fileName);
 
@@ -186,13 +359,13 @@ function createHostAccess(
 
 		const translated = translatedPath(normalized);
 
-		if (translated !== null && ts.sys.fileExists(translated)) {
+		if (translated !== null && diskCache.fileExists(translated)) {
 			externalInputs.add(normalized);
 
 			return true;
 		}
 
-		return ts.sys.fileExists(fileName);
+		return diskCache.fileExists(fileName);
 	}
 
 	function readFile(fileName) {
@@ -209,9 +382,9 @@ function createHostAccess(
 
 		const translated = translatedPath(normalized);
 
-		if (translated !== null && ts.sys.fileExists(translated)) {
+		if (translated !== null && diskCache.fileExists(translated)) {
 			externalInputs.add(normalized);
-			const contents = ts.sys.readFile(translated);
+			const contents = diskCache.readFile(translated);
 
 			if (contents !== undefined) {
 				externalFiles.set(normalized, contents);
@@ -220,14 +393,13 @@ function createHostAccess(
 			return contents;
 		}
 
-		return ts.sys.readFile(fileName);
+		return diskCache.readFile(fileName);
 	}
 
 	function directoryExists(directoryName) {
-		const normalized = normalizeAbsolutePath(directoryName);
-		const prefix = normalized.endsWith("/") ? normalized : `${normalized}/`;
+		const normalized = normalizeDirectoryKey(directoryName);
 
-		if ([...files.keys()].some((fileName) => fileName.startsWith(prefix))) {
+		if (virtualIndex.directories.has(normalized)) {
 			return true;
 		}
 
@@ -238,29 +410,35 @@ function createHostAccess(
 		const translated = translatedPath(normalized);
 
 		return translated === null
-			? (ts.sys.directoryExists?.(directoryName) ?? false)
-			: (ts.sys.directoryExists?.(translated) ?? false);
+			? diskCache.directoryExists(directoryName)
+			: diskCache.directoryExists(translated);
 	}
 
 	function readDirectory(rootDir, extensions, excludes, includes, depth) {
-		const normalizedRoot = normalizeAbsolutePath(rootDir);
+		const normalizedRoot = normalizeDirectoryKey(rootDir);
 		const prefix = normalizedRoot.endsWith("/") ? normalizedRoot : `${normalizedRoot}/`;
-		const inMemory = [...files.keys()].filter((fileName) => {
+		const inMemory = [];
+
+		for (const fileName of files.keys()) {
 			if (!fileName.startsWith(prefix)) {
-				return false;
+				continue;
 			}
 
-			return (
-				extensions === undefined || extensions.some((extension) => fileName.endsWith(extension))
-			);
-		});
+			if (
+				extensions === undefined ||
+				extensions.some((extension) => fileName.endsWith(extension))
+			) {
+				inMemory.push(fileName);
+			}
+		}
+
 		const translated = translatedPath(normalizedRoot);
 
 		if (isSnapshotOwned(normalizedRoot)) {
 			return inMemory;
 		}
 
-		if (translated === null || !ts.sys.directoryExists?.(translated)) {
+		if (translated === null || !diskCache.directoryExists(translated)) {
 			return inMemory;
 		}
 
@@ -347,6 +525,7 @@ function emitDeclarations(ts, packageRoot, sourceFiles, access) {
 		composite: false,
 		noEmit: false,
 		noEmitOnError: true,
+		skipDefaultLibCheck: true,
 		sourceMap: false,
 		tsBuildInfoFile: undefined,
 	};
@@ -565,7 +744,7 @@ function resolveDeclarationTarget(rawTarget, files, sourceDeclarations, packageR
 	return null;
 }
 
-function compareEndpoints(ts, request, before, after) {
+function compareEndpoints(ts, request, before, after, diskCache) {
 	const endpointErrors = [
 		...before.errors.map((error) => `before: ${error}`),
 		...after.errors.map((error) => `after: ${error}`),
@@ -587,9 +766,11 @@ function compareEndpoints(ts, request, before, after) {
 	}
 
 	const allFiles = new Map([...before.files, ...after.files]);
+	const virtualIndex = buildVirtualDirectoryIndex(allFiles);
 	const options = {
 		strict: true,
 		skipLibCheck: false,
+		skipDefaultLibCheck: true,
 		noEmit: true,
 		target: ts.ScriptTarget.ES2022,
 		module: ts.ModuleKind.NodeNext,
@@ -621,10 +802,7 @@ function compareEndpoints(ts, request, before, after) {
 		return null;
 	}
 	function hasVirtualDirectory(directoryName) {
-		const normalized = normalizeAbsolutePath(directoryName);
-		const prefix = normalized.endsWith("/") ? normalized : `${normalized}/`;
-
-		return [...allFiles.keys()].some((fileName) => fileName.startsWith(prefix));
+		return virtualIndex.directories.has(normalizeDirectoryKey(directoryName));
 	}
 	const host = {
 		...baseHost,
@@ -637,13 +815,13 @@ function compareEndpoints(ts, request, before, after) {
 
 			const access = translatedComparisonPath(normalized);
 
-			if (access !== null && baseHost.fileExists(access.real)) {
+			if (access !== null && diskCache.fileExists(access.real)) {
 				recordComparisonInput(access);
 
 				return true;
 			}
 
-			return baseHost.fileExists(fileName);
+			return diskCache.fileExists(fileName);
 		},
 		readFile(fileName) {
 			const normalized = normalizeAbsolutePath(fileName);
@@ -655,13 +833,13 @@ function compareEndpoints(ts, request, before, after) {
 
 			const access = translatedComparisonPath(normalized);
 
-			if (access !== null && baseHost.fileExists(access.real)) {
+			if (access !== null && diskCache.fileExists(access.real)) {
 				recordComparisonInput(access);
 
-				return baseHost.readFile(access.real);
+				return diskCache.readFile(access.real);
 			}
 
-			return baseHost.readFile(fileName);
+			return diskCache.readFile(fileName);
 		},
 		directoryExists(directoryName) {
 			if (hasVirtualDirectory(directoryName)) {
@@ -671,26 +849,28 @@ function compareEndpoints(ts, request, before, after) {
 			const access = translatedComparisonPath(directoryName);
 
 			return access !== null
-				? (baseHost.directoryExists?.(access.real) ?? false)
-				: (baseHost.directoryExists?.(directoryName) ?? false);
+				? diskCache.directoryExists(access.real)
+				: diskCache.directoryExists(directoryName);
 		},
 		getDirectories(directoryName) {
-			const normalized = normalizeAbsolutePath(directoryName);
-			const prefix = normalized.endsWith("/") ? normalized : `${normalized}/`;
-			const virtual = [...allFiles.keys()]
-				.filter((fileName) => fileName.startsWith(prefix))
-				.map((fileName) => fileName.slice(prefix.length).split("/")[0])
-				.filter((segment) => segment.length > 0);
+			const normalized = normalizeDirectoryKey(directoryName);
+			const virtual = virtualIndex.childDirectories.get(normalized);
 			const access = translatedComparisonPath(normalized);
 			const disk =
 				access === null
-					? (baseHost.getDirectories?.(directoryName) ?? [])
-					: (baseHost.getDirectories?.(access.real) ?? []).map((directory) =>
-							path.posix.join(
-								access.workspaceRoot,
-								normalizeRelativePath(path.relative(request.repoRoot, directory)),
-							),
-						);
+					? diskCache.getDirectories(directoryName)
+					: diskCache
+							.getDirectories(access.real)
+							.map((directory) =>
+								path.posix.join(
+									access.workspaceRoot,
+									normalizeRelativePath(path.relative(request.repoRoot, directory)),
+								),
+							);
+
+			if (virtual === undefined || virtual.size === 0) {
+				return disk;
+			}
 
 			return [...new Set([...virtual, ...disk])];
 		},
@@ -700,30 +880,37 @@ function compareEndpoints(ts, request, before, after) {
 
 			return allFiles.has(normalized) ||
 				hasVirtualDirectory(normalized) ||
-				(access !== null && baseHost.fileExists(access.real))
+				(access !== null && diskCache.fileExists(access.real))
 				? normalized
-				: (baseHost.realpath?.(fileName) ?? fileName);
+				: diskCache.realpath(fileName);
 		},
 		getSourceFile(fileName, languageVersion, onError, shouldCreateNewSourceFile) {
 			const normalized = normalizeAbsolutePath(fileName);
-			const text = allFiles.get(normalized);
+			const inMemory = allFiles.get(normalized);
 
-			if (text === undefined) {
-				return baseHost.getSourceFile(
-					fileName,
+			if (inMemory !== undefined) {
+				return ts.createSourceFile(
+					normalized,
+					inMemory,
 					languageVersion,
-					onError,
-					shouldCreateNewSourceFile,
+					true,
+					ts.getScriptKindFromFileName(normalized),
 				);
 			}
 
-			return ts.createSourceFile(
-				normalized,
-				text,
-				languageVersion,
-				true,
-				ts.getScriptKindFromFileName(normalized),
-			);
+			const diskText = diskCache.readFile(fileName);
+
+			if (diskText !== undefined) {
+				return ts.createSourceFile(
+					fileName,
+					diskText,
+					languageVersion,
+					true,
+					ts.getScriptKindFromFileName(fileName),
+				);
+			}
+
+			return baseHost.getSourceFile(fileName, languageVersion, onError, shouldCreateNewSourceFile);
 		},
 	};
 	const rootNames = [...new Set([...before.entrypoints.values(), ...after.entrypoints.values()])];
@@ -745,6 +932,7 @@ function compareEndpoints(ts, request, before, after) {
 	}
 
 	const checker = program.getTypeChecker();
+	const printer = ts.createPrinter({ removeComments: true });
 	const changes = [];
 	const entrypointNames = new Set([...before.entrypoints.keys(), ...after.entrypoints.keys()]);
 
@@ -781,7 +969,16 @@ function compareEndpoints(ts, request, before, after) {
 		}
 
 		changes.push(
-			...compareEntrypoint(ts, checker, program, request, entrypoint, beforePath, afterPath),
+			...compareEntrypoint(
+				ts,
+				checker,
+				printer,
+				program,
+				request,
+				entrypoint,
+				beforePath,
+				afterPath,
+			),
 		);
 	}
 
@@ -839,7 +1036,16 @@ function compareEndpoints(ts, request, before, after) {
 	};
 }
 
-function compareEntrypoint(ts, checker, program, request, entrypoint, beforePath, afterPath) {
+function compareEntrypoint(
+	ts,
+	checker,
+	printer,
+	program,
+	request,
+	entrypoint,
+	beforePath,
+	afterPath,
+) {
 	const beforeSymbols = exportsForFile(checker, program, beforePath);
 	const afterSymbols = exportsForFile(checker, program, afterPath);
 	const names = new Set([...beforeSymbols.keys(), ...afterSymbols.keys()]);
@@ -855,6 +1061,7 @@ function compareEntrypoint(ts, checker, program, request, entrypoint, beforePath
 				changeForSymbol(
 					ts,
 					checker,
+					printer,
 					request,
 					"additive",
 					"added",
@@ -873,6 +1080,7 @@ function compareEntrypoint(ts, checker, program, request, entrypoint, beforePath
 				changeForSymbol(
 					ts,
 					checker,
+					printer,
 					request,
 					"breaking",
 					"removed",
@@ -886,8 +1094,8 @@ function compareEntrypoint(ts, checker, program, request, entrypoint, beforePath
 			continue;
 		}
 
-		const beforeDescription = describeSymbol(ts, checker, beforeSymbol);
-		const afterDescription = describeSymbol(ts, checker, afterSymbol);
+		const beforeDescription = describeSymbol(ts, checker, printer, beforeSymbol);
+		const afterDescription = describeSymbol(ts, checker, printer, afterSymbol);
 
 		const sameSignature = beforeDescription.signature === afterDescription.signature;
 		if (
@@ -942,13 +1150,12 @@ function exportsForFile(checker, program, fileName) {
 	return new Map(checker.getExportsOfModule(moduleSymbol).map((symbol) => [symbol.name, symbol]));
 }
 
-function describeSymbol(ts, checker, exportedSymbol) {
+function describeSymbol(ts, checker, printer, exportedSymbol) {
 	const symbol =
 		exportedSymbol.flags & ts.SymbolFlags.Alias
 			? checker.getAliasedSymbol(exportedSymbol)
 			: exportedSymbol;
 	const declarations = symbol.declarations ?? exportedSymbol.declarations ?? [];
-	const printer = ts.createPrinter({ removeComments: true });
 	const signature = declarations
 		.map((declaration) =>
 			printer.printNode(ts.EmitHint.Unspecified, declaration, declaration.getSourceFile()),
@@ -1280,6 +1487,7 @@ function inconclusiveSymbol(itemKind, summary, reason) {
 function changeForSymbol(
 	ts,
 	checker,
+	printer,
 	request,
 	outcome,
 	kind,
@@ -1289,8 +1497,8 @@ function changeForSymbol(
 	declarationPath,
 	summary,
 ) {
-	const before = beforeSymbol === null ? null : describeSymbol(ts, checker, beforeSymbol);
-	const after = afterSymbol === null ? null : describeSymbol(ts, checker, afterSymbol);
+	const before = beforeSymbol === null ? null : describeSymbol(ts, checker, printer, beforeSymbol);
+	const after = afterSymbol === null ? null : describeSymbol(ts, checker, printer, afterSymbol);
 	const description = before ?? after;
 
 	return {

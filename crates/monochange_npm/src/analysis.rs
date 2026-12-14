@@ -15,8 +15,7 @@ use monochange_core::SemanticChange;
 use monochange_core::SemanticChangeCategory;
 use monochange_core::SemanticChangeKind;
 use monochange_ecmascript::EcmascriptExportConfig;
-use monochange_ecmascript::diff_public_symbols;
-use monochange_ecmascript::snapshot_exported_symbols;
+use monochange_ecmascript::diff_exported_symbols_between_snapshots;
 use serde_json::Value;
 
 use crate::PACKAGE_JSON_FILE;
@@ -25,10 +24,23 @@ use crate::PACKAGE_JSON_FILE;
 #[derive(Debug, Clone, Copy, Default)]
 pub struct NpmSemanticAnalyzer;
 
+/// Session-scoped npm-family analyzer that reuses warm TypeScript analyzer workers
+/// across multiple packages and comparison frames.
+#[derive(Debug, Default)]
+pub struct NpmSemanticAnalyzerSession {
+	typescript_pool: crate::typescript::TypeScriptWorkerPool,
+}
+
 /// Return the shared npm-family semantic analyzer.
 #[must_use]
 pub const fn semantic_analyzer() -> NpmSemanticAnalyzer {
 	NpmSemanticAnalyzer
+}
+
+/// Return a session-scoped npm-family semantic analyzer with pooled TypeScript workers.
+#[must_use]
+pub fn semantic_analyzer_session() -> NpmSemanticAnalyzerSession {
+	NpmSemanticAnalyzerSession::default()
 }
 
 impl SemanticAnalyzer for NpmSemanticAnalyzer {
@@ -44,72 +56,101 @@ impl SemanticAnalyzer for NpmSemanticAnalyzer {
 		&self,
 		context: &PackageAnalysisContext<'_>,
 	) -> MonochangeResult<PackageAnalysisResult> {
-		let mut semantic_changes = Vec::new();
-		let mut warnings = Vec::new();
+		Ok(analyze_npm_package(self.analyzer_id(), context, None))
+	}
+}
 
-		if context.detection_level != DetectionLevel::Basic {
-			let before_symbols = snapshot_exported_symbols(
-				context.before_snapshot,
-				context.changed_files,
-				&NPM_ECMASCRIPT_EXPORT_CONFIG,
-			);
-			let after_symbols = snapshot_exported_symbols(
-				context.after_snapshot,
-				context.changed_files,
-				&NPM_ECMASCRIPT_EXPORT_CONFIG,
-			);
-			let syntax_changes = diff_public_symbols(&before_symbols, &after_symbols);
+impl SemanticAnalyzer for NpmSemanticAnalyzerSession {
+	fn analyzer_id(&self) -> &'static str {
+		"npm/package-json"
+	}
 
-			if context.detection_level == DetectionLevel::Semantic
-				&& crate::typescript::has_typescript_surface(context)
-			{
-				let typescript = crate::typescript::analyze_typescript(context, syntax_changes);
-				semantic_changes.extend(typescript.changes);
-				warnings.extend(typescript.warnings);
-			} else {
-				semantic_changes.extend(syntax_changes);
-			}
+	fn applies_to(&self, package: &PackageRecord) -> bool {
+		package.ecosystem == Ecosystem::Npm
+	}
+
+	fn analyze_package(
+		&self,
+		context: &PackageAnalysisContext<'_>,
+	) -> MonochangeResult<PackageAnalysisResult> {
+		Ok(analyze_npm_package(
+			self.analyzer_id(),
+			context,
+			Some(&self.typescript_pool),
+		))
+	}
+}
+
+fn analyze_npm_package(
+	analyzer_id: &str,
+	context: &PackageAnalysisContext<'_>,
+	typescript_pool: Option<&crate::typescript::TypeScriptWorkerPool>,
+) -> PackageAnalysisResult {
+	let mut semantic_changes = Vec::new();
+	let mut warnings = Vec::new();
+
+	if context.detection_level != DetectionLevel::Basic {
+		let syntax_changes = diff_exported_symbols_between_snapshots(
+			context.before_snapshot,
+			context.after_snapshot,
+			context.changed_files,
+			&NPM_ECMASCRIPT_EXPORT_CONFIG,
+		);
+
+		if context.detection_level == DetectionLevel::Semantic
+			&& crate::typescript::has_typescript_surface(context)
+		{
+			let typescript = match typescript_pool {
+				Some(pool) => {
+					crate::typescript::analyze_typescript_with_pool(pool, context, syntax_changes)
+				}
+				None => crate::typescript::analyze_typescript(context, syntax_changes),
+			};
+			semantic_changes.extend(typescript.changes);
+			warnings.extend(typescript.warnings);
+		} else {
+			semantic_changes.extend(syntax_changes);
 		}
+	}
 
-		if let Some(manifest_change) = context
+	if let Some(manifest_change) = context
+		.changed_files
+		.iter()
+		.find(|change| change.package_path == Path::new(PACKAGE_JSON_FILE))
+	{
+		semantic_changes.extend(analyze_manifest_change(
+			context.package,
+			manifest_change,
+			&mut warnings,
+		));
+	}
+
+	semantic_changes.sort_by(|left, right| {
+		(
+			left.category,
+			left.kind,
+			left.item_kind.as_str(),
+			left.item_path.as_str(),
+		)
+			.cmp(&(
+				right.category,
+				right.kind,
+				right.item_kind.as_str(),
+				right.item_path.as_str(),
+			))
+	});
+
+	PackageAnalysisResult {
+		analyzer_id: analyzer_id.to_string(),
+		package_id: display_package_id(context.package),
+		ecosystem: context.package.ecosystem,
+		changed_files: context
 			.changed_files
 			.iter()
-			.find(|change| change.package_path == Path::new(PACKAGE_JSON_FILE))
-		{
-			semantic_changes.extend(analyze_manifest_change(
-				context.package,
-				manifest_change,
-				&mut warnings,
-			));
-		}
-
-		semantic_changes.sort_by(|left, right| {
-			(
-				left.category,
-				left.kind,
-				left.item_kind.as_str(),
-				left.item_path.as_str(),
-			)
-				.cmp(&(
-					right.category,
-					right.kind,
-					right.item_kind.as_str(),
-					right.item_path.as_str(),
-				))
-		});
-
-		Ok(PackageAnalysisResult {
-			analyzer_id: self.analyzer_id().to_string(),
-			package_id: display_package_id(context.package),
-			ecosystem: context.package.ecosystem,
-			changed_files: context
-				.changed_files
-				.iter()
-				.map(|file| file.package_path.clone())
-				.collect(),
-			semantic_changes,
-			warnings,
-		})
+			.map(|file| file.package_path.clone())
+			.collect(),
+		semantic_changes,
+		warnings,
 	}
 }
 

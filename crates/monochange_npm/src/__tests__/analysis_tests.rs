@@ -26,6 +26,40 @@ fn semantic_analysis_classifies_the_only_typed_entrypoint_removal_as_breaking() 
 		Some(SemanticAnalysisOutcome::Breaking)
 	);
 	assert!(result.warnings.is_empty());
+
+	let session = semantic_analyzer_session();
+	let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+		.join("../../fixtures/tests/npm/typescript-analysis/entrypoint-removed");
+	let before = fixture_snapshot(&fixture.join("before"), "before");
+	let after = fixture_snapshot(&fixture.join("after"), "after");
+	let package_root = Path::new("virtual");
+	let changed_files = fixture_changes(&before, &after, package_root);
+	let repo_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+	let package = PackageRecord::new(
+		Ecosystem::Npm,
+		"@fixture/entrypoint-removed",
+		repo_root.join(package_root).join("package.json"),
+		repo_root.clone(),
+		None,
+		monochange_core::PublishState::Public,
+	);
+	assert!(session.applies_to(&package));
+	let context = PackageAnalysisContext {
+		repo_root: &repo_root,
+		package: &package,
+		detection_level: DetectionLevel::Semantic,
+		changed_files: &changed_files,
+		before_snapshot: Some(&before),
+		after_snapshot: Some(&after),
+	};
+	let first = session
+		.analyze_package(&context)
+		.unwrap_or_else(|error| panic!("first session analyze: {error}"));
+	let second = session
+		.analyze_package(&context)
+		.unwrap_or_else(|error| panic!("second session analyze: {error}"));
+	assert_eq!(first, result);
+	assert_eq!(second, result);
 }
 
 fn analyze_typescript_fixture(scenario: &str) -> PackageAnalysisResult {

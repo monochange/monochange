@@ -47,7 +47,9 @@ use std::path::PathBuf;
 use std::sync::RwLock;
 
 pub use analysis::NpmSemanticAnalyzer;
+pub use analysis::NpmSemanticAnalyzerSession;
 pub use analysis::semantic_analyzer;
+pub use analysis::semantic_analyzer_session;
 use monochange_core::AdapterDiscovery;
 use monochange_core::DependencyKind;
 use monochange_core::DependencySyncChange;

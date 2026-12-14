@@ -101,3 +101,93 @@ test.skipIf(process.platform === "win32")(
 		assert.equal(statSync(binaryPath).mode & 0o111, 0o111);
 	},
 );
+
+test.skipIf(process.platform === "win32")(
+	"postinstall atomically swaps launcher with verified native binary without mutating original inode",
+	async () => {
+		const { linkSync, readFileSync, writeFileSync: writeFile } = await import("node:fs");
+		const { optimizeInstalledBinary } =
+			await import("../../../packages/monochange__cli/src/postinstall.ts");
+
+		const root = createSandbox();
+		createRoot(root);
+		const targetPath = join(root, "bin", "monochange.js");
+		// Simulate a pnpm/content-store hardlink to ensure atomic rename never mutates the original inode.
+		const storeHardlink = join(root, "original-launcher-store-copy.js");
+		linkSync(targetPath, storeHardlink);
+		const originalLauncherText = readFileSync(storeHardlink, "utf8");
+
+		createPackage(root, hostPackageName(), '#!/bin/sh\necho "monochange 0.26.0 $@"\n', 0o755);
+
+		const outcome = optimizeInstalledBinary({
+			binDir: join(root, "bin"),
+			env: { npm_config_user_agent: "npm/11.0.0 node/v24.0.0 linux x64" },
+		});
+		assert.ok(outcome.status === "linked" || outcome.status === "copied");
+
+		// Executing bin/monochange.js directly now invokes the native binary without Node.
+		const direct = spawnSync(targetPath, ["--version"], { cwd: root, encoding: "utf8" });
+		assert.equal(direct.status, 0, direct.stderr);
+		assert.match(direct.stdout, /monochange 0\.26\.0 --version/);
+
+		// Original hardlinked store inode must remain completely untouched.
+		assert.equal(readFileSync(storeHardlink, "utf8"), originalLauncherText);
+
+		// Verify all safety guards leave launcher untouched.
+		assert.equal(
+			optimizeInstalledBinary({ binDir: join(root, "bin"), platform: "win32" }).status,
+			"skipped",
+		);
+		assert.equal(
+			optimizeInstalledBinary({
+				binDir: join(root, "bin"),
+				env: { MONOCHANGE_SKIP_POSTINSTALL: "1" },
+			}).status,
+			"skipped",
+		);
+		assert.equal(
+			optimizeInstalledBinary({
+				binDir: join(root, "bin"),
+				env: { npm_config_user_agent: "pnpm/12.0.0 npm/? node/v24.0.0" },
+			}).status,
+			"skipped",
+		);
+		assert.equal(
+			optimizeInstalledBinary({
+				binDir: join(root, "bin"),
+				env: { npm_config_user_agent: "yarn/4.5.0 npm/? node/v24.0.0" },
+			}).status,
+			"skipped",
+		);
+
+		// Non-symlink .bin/monochange cmd-shim must also cause postinstall to skip.
+		const shimRoot = createSandbox();
+		const pkgRoot = join(shimRoot, "node_modules", "@monochange", "cli");
+		mkdirSync(join(pkgRoot, "bin"), { recursive: true });
+		mkdirSync(join(shimRoot, "node_modules", ".bin"), { recursive: true });
+		writeFile(join(shimRoot, "node_modules", ".bin", "monochange"), "#!/bin/sh\nexec node ...\n");
+		assert.equal(
+			optimizeInstalledBinary({
+				binDir: join(pkgRoot, "bin"),
+				env: {},
+			}).status,
+			"skipped",
+		);
+
+		// A failing candidate binary must not replace the JS launcher.
+		const failingRoot = createSandbox();
+		createRoot(failingRoot);
+		createPackage(failingRoot, hostPackageName(), "#!/bin/sh\nexit 127\n", 0o755);
+		assert.equal(
+			optimizeInstalledBinary({
+				binDir: join(failingRoot, "bin"),
+				env: {},
+			}).status,
+			"skipped",
+		);
+		assert.equal(
+			readFileSync(join(failingRoot, "bin", "monochange.js"), "utf8"),
+			originalLauncherText,
+		);
+	},
+);

@@ -441,3 +441,88 @@ fn legacy_scanner_and_snapshot_helpers_cover_remaining_patch_lines() {
 		Some(("class", "Base".to_string()))
 	);
 }
+
+#[test]
+fn diff_exported_symbols_between_snapshots_matches_full_diff_and_skips_unchanged_modules() {
+	let mut before_files = vec![
+		PackageSnapshotFile {
+			path: PathBuf::from("src/index.ts"),
+			contents: "export function greet(name: string): string { return name; }\n".to_string(),
+		},
+		PackageSnapshotFile {
+			path: PathBuf::from("lib/index.ts"),
+			contents: "export function fallback(): number { return 1; }\n".to_string(),
+		},
+		PackageSnapshotFile {
+			path: PathBuf::from("src/internal.ts"),
+			contents: "const secret = 42;\nfunction helper() { return secret; }\n".to_string(),
+		},
+		PackageSnapshotFile {
+			path: PathBuf::from("src/removed.ts"),
+			contents: "export const legacy = true;\n".to_string(),
+		},
+		PackageSnapshotFile {
+			path: PathBuf::from("README.md"),
+			contents: "# docs\n".to_string(),
+		},
+	];
+	for index in 0..40 {
+		before_files.push(PackageSnapshotFile {
+			path: PathBuf::from(format!("src/mod_{index}.ts")),
+			contents: format!(
+				"export function fn{index}(value: number): number {{ return value; }}\n"
+			),
+		});
+	}
+
+	let mut after_files = before_files
+		.iter()
+		.filter(|file| file.path != Path::new("src/removed.ts"))
+		.cloned()
+		.collect::<Vec<_>>();
+	for file in &mut after_files {
+		if file.path == Path::new("src/index.ts") {
+			file.contents =
+				"export function greet(name: string, loud?: boolean): string { return name; }\n"
+					.to_string();
+		}
+	}
+	after_files.push(PackageSnapshotFile {
+		path: PathBuf::from("src/added.ts"),
+		contents: "export const added = 1;\n".to_string(),
+	});
+
+	let before = PackageSnapshot {
+		label: "before".to_string(),
+		files: before_files,
+	};
+	let after = PackageSnapshot {
+		label: "after".to_string(),
+		files: after_files,
+	};
+
+	let incremental =
+		diff_exported_symbols_between_snapshots(Some(&before), Some(&after), &[], &NPM_CONFIG);
+	let expected_before = snapshot_exported_symbols(Some(&before), &[], &NPM_CONFIG);
+	let expected_after = snapshot_exported_symbols(Some(&after), &[], &NPM_CONFIG);
+	let expected = diff_public_symbols(&expected_before, &expected_after);
+	assert_eq!(incremental, expected);
+	assert_eq!(incremental.len(), 3);
+
+	// Identical snapshots skip parsing entirely and return no changes.
+	assert!(
+		diff_exported_symbols_between_snapshots(Some(&before), Some(&before), &[], &NPM_CONFIG)
+			.is_empty()
+	);
+
+	// Missing before/after snapshot falls back cleanly to changed_files.
+	let added_only = diff_exported_symbols_between_snapshots(None, Some(&after), &[], &NPM_CONFIG);
+	assert!(!added_only.is_empty());
+
+	// Files without any `export` keyword return empty without invoking the parser.
+	let internal_only = PackageSnapshotFile {
+		path: PathBuf::from("src/no_exports.ts"),
+		contents: "const x = 1; console.log(x);\n".to_string(),
+	};
+	assert!(collect_public_symbols(&internal_only, &NPM_CONFIG).is_empty());
+}

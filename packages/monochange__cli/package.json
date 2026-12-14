@@ -46,6 +46,7 @@
 	},
 	"scripts": {
 		"build": "pnpm --dir ../.. build",
+		"postinstall": "node bin/postinstall.js",
 		"prepack": "pnpm --dir ../.. build",
 		"prepublishOnly": "pnpm --dir ../.. build"
 	}

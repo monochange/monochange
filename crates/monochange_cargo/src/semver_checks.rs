@@ -5,6 +5,8 @@ use std::path::PathBuf;
 use std::process::Command;
 use std::process::Stdio;
 use std::sync::Mutex;
+use std::sync::MutexGuard;
+use std::sync::PoisonError;
 use std::time::Duration;
 
 use monochange_core::ApiConfidence;
@@ -45,6 +47,7 @@ struct AnalyzerState {
 	version: Option<Result<String, String>>,
 	workspaces: BTreeMap<String, MaterializedWorkspace>,
 	checks: BTreeMap<MatrixCacheKey, SemanticAnalyzerCheck>,
+	target_dirs: Vec<TempDir>,
 }
 
 #[derive(Debug, Clone, Eq, Ord, PartialEq, PartialOrd)]
@@ -75,6 +78,10 @@ struct ProcessOutput {
 	stderr: String,
 }
 
+fn lock_state(state: &Mutex<AnalyzerState>) -> MutexGuard<'_, AnalyzerState> {
+	state.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 impl CargoSemverChecksAnalyzer {
 	pub(crate) fn new(settings: CargoSemverChecksSettings) -> Self {
 		Self {
@@ -96,10 +103,7 @@ impl CargoSemverChecksAnalyzer {
 	}
 
 	fn analyze_enabled(&self, context: &PackageAnalysisContext<'_>) -> CargoSemverAnalysis {
-		let Ok(mut state) = self.state.lock() else {
-			return failed_analysis("cargo-semver-checks analyzer state was poisoned");
-		};
-		let version = analyzer_version(&mut state, &self.engine);
+		let version = analyzer_version(&self.state, &self.engine);
 		let version_text = version.as_ref().ok().cloned();
 		let before = context
 			.before_snapshot
@@ -137,12 +141,27 @@ impl CargoSemverChecksAnalyzer {
 
 		let package_relative = manifest_relative.parent().unwrap_or_else(|| Path::new(""));
 
-		let before_root = match materialize_workspace(&mut state, context.repo_root, before) {
+		let (before_result, after_result) = if before == after {
+			let shared = materialize_workspace(&self.state, context.repo_root, before);
+			(shared.clone(), shared)
+		} else {
+			std::thread::scope(|scope| {
+				let before_handle =
+					scope.spawn(|| materialize_workspace(&self.state, context.repo_root, before));
+				let after_root = materialize_workspace(&self.state, context.repo_root, after);
+				let before_root = before_handle.join().unwrap_or_else(|_| {
+					Err("baseline workspace materialization worker panicked".to_string())
+				});
+				(before_root, after_root)
+			})
+		};
+
+		let before_root = match before_result {
 			Ok(path) => path,
 			Err(reason) => return failed_analysis_with_version(&reason, version_text),
 		};
 
-		let after_root = match materialize_workspace(&mut state, context.repo_root, after) {
+		let after_root = match after_result {
 			Ok(path) => path,
 			Err(reason) => return failed_analysis_with_version(&reason, version_text),
 		};
@@ -157,7 +176,6 @@ impl CargoSemverChecksAnalyzer {
 			);
 		}
 
-		let mut checks = Vec::with_capacity(self.settings.matrix.len());
 		let run_context = MatrixRunContext {
 			engine: &self.engine,
 			timeout_seconds: self.settings.timeout_seconds,
@@ -168,28 +186,73 @@ impl CargoSemverChecksAnalyzer {
 			version: version_text.as_deref(),
 		};
 
-		for cell in &self.settings.matrix {
-			let key = MatrixCacheKey {
-				before: before.to_string(),
-				after: after.to_string(),
-				manifest: manifest_relative.clone(),
-				package_name: context.package.name.clone(),
-				cell: cell.clone(),
-			};
-			let check = state.checks.get(&key).cloned().unwrap_or_else(|| {
-				let check = run_matrix_cell(cell, &run_context);
-				state.checks.insert(key, check.clone());
-				check
-			});
-			checks.push(check);
+		let mut completed = BTreeMap::<usize, SemanticAnalyzerCheck>::new();
+		let mut pending = Vec::new();
+		{
+			let guard = lock_state(&self.state);
+			for (index, cell) in self.settings.matrix.iter().enumerate() {
+				let key = MatrixCacheKey {
+					before: before.to_string(),
+					after: after.to_string(),
+					manifest: manifest_relative.clone(),
+					package_name: context.package.name.clone(),
+					cell: cell.clone(),
+				};
+				if let Some(check) = guard.checks.get(&key) {
+					completed.insert(index, check.clone());
+				} else {
+					pending.push((index, key, cell));
+				}
+			}
 		}
 
+		let computed: Vec<(usize, MatrixCacheKey, SemanticAnalyzerCheck)> = if pending.len() <= 1 {
+			pending
+				.into_iter()
+				.map(|(index, key, cell)| {
+					let check = run_matrix_cell_with_pool(&self.state, cell, &run_context);
+					(index, key, check)
+				})
+				.collect()
+		} else {
+			std::thread::scope(|scope| {
+				let handles = pending
+					.into_iter()
+					.map(|(index, key, cell)| {
+						let state = &self.state;
+						let run_context = &run_context;
+						scope.spawn(move || {
+							let check = run_matrix_cell_with_pool(state, cell, run_context);
+							(index, key, check)
+						})
+					})
+					.collect::<Vec<_>>();
+				handles
+					.into_iter()
+					.map(|handle| {
+						handle.join().unwrap_or_else(|_| {
+							panic!("cargo-semver-checks matrix cell worker panicked")
+						})
+					})
+					.collect()
+			})
+		};
+
+		if !computed.is_empty() {
+			let mut guard = lock_state(&self.state);
+			for (index, key, check) in computed {
+				guard.checks.insert(key, check.clone());
+				completed.insert(index, check);
+			}
+		}
+
+		let checks = completed.into_values().collect();
 		aggregate_analysis(checks, version_text)
 	}
 }
 
-fn analyzer_version(state: &mut AnalyzerState, engine: &Path) -> Result<String, String> {
-	if let Some(version) = &state.version {
+fn analyzer_version(state: &Mutex<AnalyzerState>, engine: &Path) -> Result<String, String> {
+	if let Some(version) = &lock_state(state).version {
 		return version.clone();
 	}
 
@@ -209,8 +272,8 @@ fn analyzer_version(state: &mut AnalyzerState, engine: &Path) -> Result<String, 
 		Err(reason) => Err(reason),
 	};
 
-	state.version = Some(version.clone());
-	version
+	let mut guard = lock_state(state);
+	guard.version.get_or_insert(version).clone()
 }
 
 fn parse_version(stdout: &str, stderr: &str) -> Result<String, String> {
@@ -225,11 +288,11 @@ fn parse_version(stdout: &str, stderr: &str) -> Result<String, String> {
 }
 
 fn materialize_workspace(
-	state: &mut AnalyzerState,
+	state: &Mutex<AnalyzerState>,
 	repo_root: &Path,
 	label: &str,
 ) -> Result<PathBuf, String> {
-	if let Some(workspace) = state.workspaces.get(label) {
+	if let Some(workspace) = lock_state(state).workspaces.get(label) {
 		return Ok(workspace.path.clone());
 	}
 	let revision = if is_git_object_id(label) {
@@ -260,14 +323,34 @@ fn materialize_workspace(
 	run_git(temporary.path(), &["read-tree", &revision])?;
 	run_git(temporary.path(), &["checkout-index", "--all", "--force"])?;
 	let path = temporary.path().to_path_buf();
-	state.workspaces.insert(
-		label.to_string(),
-		MaterializedWorkspace {
-			_root: temporary,
-			path: path.clone(),
-		},
-	);
-	Ok(path)
+	let mut guard = lock_state(state);
+	let entry = guard
+		.workspaces
+		.entry(label.to_string())
+		.or_insert_with(|| {
+			MaterializedWorkspace {
+				_root: temporary,
+				path,
+			}
+		});
+	Ok(entry.path.clone())
+}
+
+fn acquire_target_dir(state: &Mutex<AnalyzerState>) -> Result<TempDir, String> {
+	if let Some(directory) = lock_state(state).target_dirs.pop() {
+		return Ok(directory);
+	}
+
+	tempfile::Builder::new()
+		// patch-coverage:ignore-start -- exercising temporary-directory allocation failure requires exhausting OS resources.
+		.prefix("monochange-cargo-semver-target-")
+		.tempdir()
+		.map_err(|error| format!("failed to allocate an isolated Cargo target directory: {error}"))
+	// patch-coverage:ignore-end
+}
+
+fn release_target_dir(state: &Mutex<AnalyzerState>, directory: TempDir) {
+	lock_state(state).target_dirs.push(directory);
 }
 
 fn git_stdout(repo_root: &Path, args: &[&str]) -> Result<String, String> {
@@ -316,31 +399,33 @@ struct MatrixRunContext<'a> {
 	version: Option<&'a str>,
 }
 
-fn run_matrix_cell(
+fn run_matrix_cell_with_pool(
+	state: &Mutex<AnalyzerState>,
 	cell: &CargoSemverMatrixCell,
 	context: &MatrixRunContext<'_>,
 ) -> SemanticAnalyzerCheck {
 	let configuration = matrix_configuration(cell);
-
-	let target_dir = match tempfile::Builder::new()
-		// patch-coverage:ignore-start -- exercising temporary-directory allocation failure requires exhausting OS resources.
-		.prefix("monochange-cargo-semver-target-")
-		.tempdir()
-	{
+	// patch-coverage:ignore-start -- exercising temporary-directory allocation failure requires exhausting OS resources.
+	let target_dir = match acquire_target_dir(state) {
 		Ok(directory) => directory,
-		Err(error) => {
-			return failed_check(
-				cell,
-				configuration,
-				format!("failed to allocate an isolated Cargo target directory: {error}"),
-			);
-		}
+		Err(reason) => return failed_check(cell, configuration, reason),
 	};
 	// patch-coverage:ignore-end
+	let check = run_matrix_cell_in_target_dir(cell, configuration, context, target_dir.path());
+	release_target_dir(state, target_dir);
+	check
+}
+
+fn run_matrix_cell_in_target_dir(
+	cell: &CargoSemverMatrixCell,
+	configuration: BTreeMap<String, String>,
+	context: &MatrixRunContext<'_>,
+	target_dir: &Path,
+) -> SemanticAnalyzerCheck {
 	let mut command = Command::new(context.engine);
 	command
 		.current_dir(context.current_root)
-		.env("CARGO_TARGET_DIR", target_dir.path())
+		.env("CARGO_TARGET_DIR", target_dir)
 		.env("CARGO_TERM_COLOR", "never")
 		.args(["semver-checks", "check-release", "--manifest-path"])
 		.arg(context.current_manifest)
@@ -655,10 +740,6 @@ fn aggregate_analysis(
 		)),
 		replace_syntax_changes: complete && outcome != SemanticAnalysisOutcome::Breaking,
 	}
-}
-
-fn failed_analysis(reason: &str) -> CargoSemverAnalysis {
-	failed_analysis_with_version(reason, None)
 }
 
 fn failed_analysis_with_version(reason: &str, version: Option<String>) -> CargoSemverAnalysis {
