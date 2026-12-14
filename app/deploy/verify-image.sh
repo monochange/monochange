@@ -66,13 +66,24 @@ for namespace in site projects; do
 	done <<<"$chunks"
 done
 
-# Serving the main modules is not enough: before hydration, wasm-bindgen's
-# glue grows the module's `__wbindgen_externrefs` table by 4. If a build step
-# maps that export to the fixed-size function table, every page still returns
-# 200 but no browser can hydrate it. Check the exact modules the image ships.
-docker cp "$name:/app/site/pkg/site/monochange_app_bg.wasm" "$modules/site.wasm"
-docker cp "$name:/app/site/pkg/projects/monochange_projects_web_bg.wasm" "$modules/projects.wasm"
-node "$scripts_root/scripts/check-wasm-externref-table.ts" "$modules/site.wasm" "$modules/projects.wasm"
+# Serving the main modules is not enough: when the generated glue still grows
+# the module's `__wbindgen_externrefs` table by 4, a build step that maps that
+# export to the fixed-size function table leaves every page returning 200 but
+# unable to hydrate. Check the exact modules the image ships, but only when the
+# glue references that export; the current wasm-bindgen output inlines or omits
+# it and needs no guard.
+for entry in \
+	"site monochange_app monochange_app" \
+	"projects monochange_projects_web monochange_projects_web"; do
+	read -r namespace glue wasm <<<"$entry"
+	glue_path="/app/site/pkg/${namespace}/${glue}.js"
+	if docker exec "$name" sh -c "grep -q '__wbindgen_externrefs' '${glue_path}'"; then
+		docker cp "$name:/app/site/pkg/${namespace}/${wasm}_bg.wasm" "$modules/${namespace}.wasm"
+		node "$scripts_root/scripts/check-wasm-externref-table.ts" "$modules/${namespace}.wasm"
+	else
+		echo "skip ${namespace} wasm externref check: the generated glue does not reference __wbindgen_externrefs"
+	fi
+done
 
 # The publisher precompressed every compressible asset; the file handler must
 # offer the twins to compression-capable clients instead of raw bytes, and it
