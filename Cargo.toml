@@ -133,7 +133,7 @@ cargo-semver-checks = { version = "0.47.0" }
 # Official leptoskit CLI (`leptoskit` / `lk`) from the published release that
 # matches the app/native/extension dependencies; used by lint:leptoskit.
 # Keep the version in sync when those lockfiles move.
-leptoskit_cli = { version = "0.5.0", locked = true, bins = ["leptoskit"] }
+leptoskit_cli = { version = "0.5.1", locked = true, bins = ["leptoskit"] }
 
 [workspace.lints.rust]
 rust_2021_compatibility = { level = "warn", priority = -1 }
