@@ -51,6 +51,75 @@ pub async fn load_feedback(
 	}))
 }
 
+/// Counts of active feedback items for one project grouped by what they need next.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct StoredFeedbackStageCounts {
+	pub needs_triage: usize,
+	pub open_for_votes: usize,
+	pub waiting_on_reporter: usize,
+	pub planned_or_in_progress: usize,
+}
+
+/// Compute active feedback stage counts across many projects in batched `SQLite`
+/// queries using `json_each`, avoiding transferring or deserializing full
+/// `state_json` documents just to render summary lines.
+pub async fn load_feedback_stage_counts(
+	pool: &DbPool,
+	project_ids: &[i32],
+) -> Result<std::collections::HashMap<i32, StoredFeedbackStageCounts>, sqlx::Error> {
+	use std::collections::HashMap;
+
+	use sqlx::Row;
+
+	let mut counts_by_project: HashMap<i32, StoredFeedbackStageCounts> =
+		HashMap::with_capacity(project_ids.len());
+	if project_ids.is_empty() {
+		return Ok(counts_by_project);
+	}
+
+	for chunk in project_ids.chunks(500) {
+		let mut builder = sqlx::QueryBuilder::new(
+			"SELECT pf.project_id AS project_id,
+			        json_extract(item.value, '$.stage') AS stage,
+			        COUNT(*) AS item_count
+			 FROM project_feedback pf,
+			      json_each(
+			          CASE
+			              WHEN json_valid(pf.state_json) AND json_type(pf.state_json, '$.items') = 'array'
+			              THEN pf.state_json
+			              ELSE '{\"items\":[]}'
+			          END,
+			          '$.items'
+			      ) AS item
+			 WHERE pf.project_id IN (",
+		);
+		let mut separated = builder.separated(", ");
+		for &project_id in chunk {
+			separated.push_bind(project_id);
+		}
+		separated.push_unseparated(") GROUP BY pf.project_id, stage");
+
+		let rows = builder.build().fetch_all(pool).await?;
+		for row in &rows {
+			let project_id: i32 = row.get("project_id");
+			let stage: Option<String> = row.get("stage");
+			let count = usize::try_from(row.get::<i64, _>("item_count")).unwrap_or(0);
+			let entry = counts_by_project.entry(project_id).or_default();
+			match stage.as_deref() {
+				Some("received" | "triaging" | "quarantined") => entry.needs_triage += count,
+				Some("discussing") => entry.waiting_on_reporter += count,
+				Some("voting") => entry.open_for_votes += count,
+				Some("accepted" | "building" | "in_review" | "merged") => {
+					entry.planned_or_in_progress += count;
+				}
+				_ => {}
+			}
+		}
+	}
+
+	Ok(counts_by_project)
+}
+
 /// Saves the document if it is still at `expected_version` (`None` for a
 /// project with no document yet) and stores `notifications` with it.
 pub async fn save_feedback(
@@ -60,7 +129,7 @@ pub async fn save_feedback(
 	expected_version: Option<i64>,
 	notifications: &[NotificationRecord],
 ) -> Result<SaveOutcome, sqlx::Error> {
-	let mut transaction = pool.begin().await?;
+	let mut transaction = pool.begin_with("BEGIN IMMEDIATE").await?;
 
 	let saved = match expected_version {
 		None => {

@@ -272,6 +272,45 @@ pub async fn find_organization_by_id(
 	Ok(row.as_ref().map(organization_from_row))
 }
 
+/// Resolves multiple stable organization identities in batched queries, keyed by `id`.
+///
+/// # Errors
+/// Returns a database error when an organization query fails.
+pub async fn find_organizations_by_ids(
+	pool: &DbPool,
+	provider: &str,
+	organization_ids: &[i32],
+) -> Result<std::collections::HashMap<i32, OrganizationRecord>, sqlx::Error> {
+	use std::collections::HashMap;
+
+	let mut by_id = HashMap::with_capacity(organization_ids.len());
+	if organization_ids.is_empty() {
+		return Ok(by_id);
+	}
+
+	for chunk in organization_ids.chunks(500) {
+		let mut builder = sqlx::QueryBuilder::new(
+			"SELECT id, provider, github_id, github_login, account_type, github_avatar_url
+			 FROM organizations WHERE provider = ",
+		);
+		builder.push_bind(provider);
+		builder.push(" AND id IN (");
+		let mut separated = builder.separated(", ");
+		for &organization_id in chunk {
+			separated.push_bind(organization_id);
+		}
+		separated.push_unseparated(")");
+
+		let rows = builder.build().fetch_all(pool).await?;
+		for row in &rows {
+			let record = organization_from_row(row);
+			by_id.insert(record.id, record);
+		}
+	}
+
+	Ok(by_id)
+}
+
 fn project_from_row(row: &sqlx::sqlite::SqliteRow) -> ProjectRecord {
 	ProjectRecord {
 		id: row.get("id"),

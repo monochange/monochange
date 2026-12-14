@@ -192,26 +192,24 @@ pub async fn release_cut_suggestions() -> Result<Vec<ReleaseCutSuggestion>, serv
 	};
 	let repositories = super::repos::accessible_repositories(&state, user_id).await?;
 	let now_unix = chrono::Utc::now().timestamp();
-	let mut suggestions = Vec::new();
-
-	for repository in repositories {
-		if repository.info.installation_suspended {
-			continue;
-		}
-
-		if let Some(suggestion) =
-			monochange_app_api::release_cut_setup::detect_repository_release_cut_suggestion(
-				&state,
-				repository.github_repo_id,
-				repository.github_installation_id,
-				&repository.info.github_full_name,
-				now_unix,
-			)
-			.await
-		{
-			suggestions.push(suggestion);
-		}
-	}
+	let candidates: Vec<monochange_app_api::release_cut_setup::ReleaseCutCandidate> = repositories
+		.into_iter()
+		.filter(|repository| !repository.info.installation_suspended)
+		.map(|repository| {
+			monochange_app_api::release_cut_setup::ReleaseCutCandidate {
+				github_repo_id: repository.github_repo_id,
+				github_installation_id: repository.github_installation_id,
+				full_name: repository.info.github_full_name,
+			}
+		})
+		.collect();
+	let mut suggestions =
+		monochange_app_api::release_cut_setup::detect_repositories_release_cut_suggestions(
+			&state,
+			&candidates,
+			now_unix,
+		)
+		.await;
 
 	suggestions.sort_by(|left, right| {
 		right

@@ -2245,3 +2245,128 @@ async fn iframe_exchange_preserves_integration_and_session_capacity_limits() {
 		);
 	}
 }
+
+#[tokio::test]
+async fn read_only_embedded_endpoints_avoid_state_writes_and_enforce_quotas() {
+	let (state, scope, integration) = setup().await;
+	let (_, session) = request(
+		&state,
+		"POST",
+		"/sessions",
+		&integration.token,
+		None,
+		json!({"user_id":"reader","surface":"mobile"}),
+	)
+	.await;
+	let token = session["token"].as_str().unwrap();
+
+	let (status, created) = request(
+		&state,
+		"POST",
+		"/conversations",
+		token,
+		None,
+		json!({"kind":"feature_request","message":"Export weekly invoices as CSV with totals."}),
+	)
+	.await;
+	assert_eq!(status, StatusCode::OK);
+	let conversation_id = created["conversation"]["id"].as_str().unwrap();
+	let version = created["conversation"]["version"].as_u64().unwrap();
+
+	let (status, submitted) = request(
+		&state,
+		"POST",
+		"/items",
+		token,
+		None,
+		json!({"conversation": conversation_id, "version": version}),
+	)
+	.await;
+	assert_eq!(status, StatusCode::OK);
+	let item_id = submitted["id"].as_str().unwrap();
+
+	let version_before = monochange_app_db::feedback::load_feedback(&state.db, scope.project_id)
+		.await
+		.unwrap()
+		.unwrap()
+		.version;
+
+	// Repeated read-only calls must succeed with zero state_json writes (DB version unchanged).
+	for _ in 0..5 {
+		let (status, _) = request(
+			&state,
+			"POST",
+			"/suggestions",
+			token,
+			None,
+			json!({"text":"CSV invoice export"}),
+		)
+		.await;
+		assert_eq!(status, StatusCode::OK);
+
+		let (status, _) = request(
+			&state,
+			"GET",
+			&format!("/conversations/{conversation_id}"),
+			token,
+			None,
+			Value::Null,
+		)
+		.await;
+		assert_eq!(status, StatusCode::OK);
+
+		let (status, _) = request(
+			&state,
+			"GET",
+			&format!("/items/{item_id}"),
+			token,
+			None,
+			Value::Null,
+		)
+		.await;
+		assert_eq!(status, StatusCode::OK);
+	}
+
+	let version_after = monochange_app_db::feedback::load_feedback(&state.db, scope.project_id)
+		.await
+		.unwrap()
+		.unwrap()
+		.version;
+	assert_eq!(
+		version_after, version_before,
+		"read-only embedded endpoints must not rewrite project_feedback.state_json"
+	);
+
+	// Persisted assistant quota + in-memory suggestions quota together still enforce the 60/hr limit.
+	let subject = crate::feedback::load(&state, &scope)
+		.await
+		.unwrap()
+		.service
+		.embedded()
+		.session(&fingerprint(token), now())
+		.unwrap()
+		.subject;
+	crate::feedback::update(&state, &scope, |service| {
+		service
+			.embedded_mut()
+			.quotas
+			.insert(format!("user:{subject}:assistant"), (now() + 3600, 55));
+		Ok(())
+	})
+	.await
+	.unwrap();
+	let (status, _) = request(
+		&state,
+		"POST",
+		"/suggestions",
+		token,
+		None,
+		json!({"text":"CSV invoice export"}),
+	)
+	.await;
+	assert_eq!(
+		status,
+		StatusCode::TOO_MANY_REQUESTS,
+		"combined persisted (55) + in-memory (5) read quota must reject the 61st call"
+	);
+}

@@ -728,3 +728,68 @@ async fn database_failure_cannot_be_reported_as_an_empty_workspace() {
 		"raw SQLx error leaked: {closed_err}"
 	);
 }
+
+#[tokio::test]
+async fn concurrent_organization_owner_checks_coalesce_without_stale_caching() {
+	use std::sync::atomic::AtomicUsize;
+	use std::sync::atomic::Ordering;
+
+	let hits = Arc::new(AtomicUsize::new(0));
+	let hits_for_handler = Arc::clone(&hits);
+	let router = axum::Router::new().route(
+		"/user/memberships/orgs/team",
+		axum::routing::get(move || {
+			let hits = Arc::clone(&hits_for_handler);
+			async move {
+				hits.fetch_add(1, Ordering::SeqCst);
+				tokio::time::sleep(std::time::Duration::from_millis(80)).await;
+				axum::Json(serde_json::json!({
+					"state": "active",
+					"role": "admin",
+					"organization": {"id": 5001}
+				}))
+			}
+		}),
+	);
+	let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+	let address = listener.local_addr().unwrap();
+	let server_task = tokio::spawn(async move {
+		axum::serve(listener, router).await.unwrap();
+	});
+
+	let unused_mock = MockServer::start_async().await;
+	let mut state_owned = (*organization_state(&unused_mock).await).clone();
+	state_owned.github_api_origin = format!("http://{address}");
+	let state = Arc::new(state_owned);
+
+	// Four concurrent checks for the same `(org, id, token)` coalesce into one live GitHub request.
+	let (r1, r2, r3, r4) = tokio::join!(
+		super::organization_owner(&state, "gho_same_token", "team", 5001),
+		super::organization_owner(&state, "gho_same_token", "TEAM", 5001),
+		super::organization_owner(&state, "gho_same_token", "team", 5001),
+		super::organization_owner(&state, "gho_same_token", "team", 5001),
+	);
+	assert!(r1.unwrap());
+	assert!(r2.unwrap());
+	assert!(r3.unwrap());
+	assert!(r4.unwrap());
+	assert_eq!(
+		hits.load(Ordering::SeqCst),
+		1,
+		"concurrent identical org-owner checks should coalesce into one live request"
+	);
+
+	// A subsequent sequential call performs a fresh live check (zero cross-request staleness).
+	assert!(
+		super::organization_owner(&state, "gho_same_token", "team", 5001)
+			.await
+			.unwrap()
+	);
+	assert_eq!(
+		hits.load(Ordering::SeqCst),
+		2,
+		"sequential org-owner check must hit GitHub freshly without stale caching"
+	);
+
+	server_task.abort();
+}

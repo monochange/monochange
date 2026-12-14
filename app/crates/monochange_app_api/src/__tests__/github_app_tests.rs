@@ -2247,3 +2247,73 @@ async fn supersede_verified_pull_request_reports_github_api_errors(
 		"expected {expected_op}, got {error}"
 	);
 }
+
+#[tokio::test]
+async fn installation_token_and_requested_permissions_reuse_auth_cache() {
+	let server = MockServer::start();
+	let far_future = (chrono::Utc::now() + chrono::Duration::hours(1)).to_rfc3339();
+	let soon_expiring = (chrono::Utc::now() + chrono::Duration::seconds(60)).to_rfc3339();
+	let app_mock = server.mock(|when, then| {
+		when.method(Method::GET).path("/app");
+		then.status(200).json_body(serde_json::json!({
+			"slug": "monochange",
+			"permissions": {"actions": "write", "contents": "write"}
+		}));
+	});
+	let token_1001 = server.mock(|when, then| {
+		when.method(Method::POST)
+			.path("/app/installations/1001/access_tokens");
+		then.status(201).json_body(serde_json::json!({
+			"token": "ghs_cached_1001",
+			"expires_at": far_future,
+		}));
+	});
+	let token_1002 = server.mock(|when, then| {
+		when.method(Method::POST)
+			.path("/app/installations/1002/access_tokens");
+		then.status(201).json_body(serde_json::json!({
+			"token": "ghs_short_1002",
+			"expires_at": soon_expiring,
+		}));
+	});
+
+	let client_auth = auth(&server);
+	let http = reqwest::Client::new();
+
+	// installation_url populates both the URL and requested_permissions from one /app call.
+	assert_eq!(
+		client_auth.installation_url(&http).await.unwrap(),
+		"https://github.com/apps/monochange/installations/new"
+	);
+	assert_eq!(
+		client_auth.requested_permissions(&http).await.unwrap(),
+		levels(&[("actions", "write"), ("contents", "write")])
+	);
+	assert_eq!(
+		client_auth.requested_permissions(&http).await.unwrap(),
+		levels(&[("actions", "write"), ("contents", "write")])
+	);
+	app_mock.assert_calls(1);
+
+	// Repeated installation_token calls within expiry buffer reuse the cached token.
+	assert_eq!(
+		client_auth.installation_token(&http, 1001).await.unwrap(),
+		"ghs_cached_1001"
+	);
+	assert_eq!(
+		client_auth.installation_token(&http, 1001).await.unwrap(),
+		"ghs_cached_1001"
+	);
+	token_1001.assert_calls(1);
+
+	// Tokens already inside the 5-minute expiry safety buffer are not cached.
+	assert_eq!(
+		client_auth.installation_token(&http, 1002).await.unwrap(),
+		"ghs_short_1002"
+	);
+	assert_eq!(
+		client_auth.installation_token(&http, 1002).await.unwrap(),
+		"ghs_short_1002"
+	);
+	token_1002.assert_calls(2);
+}

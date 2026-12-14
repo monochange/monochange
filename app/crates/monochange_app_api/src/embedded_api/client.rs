@@ -118,11 +118,7 @@ pub(super) async fn suggestions(
 	let input = super::json(input)?;
 	monochange_app_feedback::embedded::validate_message(&input.text)?;
 	let scope = auth::scope(&state, path.project).await?;
-	let session = auth::mutate(&state, &scope, &headers, "assistant", 60, |_, session| {
-		Ok(session.clone())
-	})
-	.await?;
-	let loaded = feedback::load(&state, &scope).await?;
+	let (loaded, session) = auth::read_loaded(&state, &scope, &headers, "assistant", 60).await?;
 	Ok(Json(
 		assistant::respond(
 			&state,
@@ -228,7 +224,7 @@ pub(super) async fn show_conversation(
 ) -> ApiResult<Value> {
 	let scope = auth::scope(&state, path.project).await?;
 	let id = path.id()?;
-	let conversation = auth::mutate(&state, &scope, &headers, "read", 240, |service, session| {
+	let conversation = auth::read(&state, &scope, &headers, "read", 240, |service, session| {
 		Ok(service.embedded().conversation(id, session, now())?.clone())
 	})
 	.await?;
@@ -355,7 +351,7 @@ pub(super) async fn item(
 ) -> ApiResult<Value> {
 	let scope = auth::scope(&state, path.project).await?;
 	let id = path.id()?;
-	let result = auth::mutate(&state, &scope, &headers, "read", 240, |service, session| {
+	let result = auth::read(&state, &scope, &headers, "read", 240, |service, session| {
 		visible(service, id, &session.subject)?;
 		let item = service.item(id).ok_or(EmbeddedError::NotFound)?;
 		let entry = service.status_feed().feed.roadmap.into_iter().find(|entry| entry.id == id);

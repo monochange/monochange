@@ -278,27 +278,54 @@ fn console_view(
 	maintained: &super::organizations::MaintainedProject,
 	service: &monochange_app_feedback::FeedbackService<monochange_app_feedback::RuleBasedTriage>,
 ) -> ConsoleView {
+	use std::collections::HashMap;
+	use std::collections::HashSet;
+
 	use monochange_app_feedback::Surface;
 	use monochange_app_feedback::disclosure::redact;
 	use monochange_app_feedback::roadmap;
 
 	let visibility = service.policy().visibility;
 	let feed = service.status_feed();
+	let withheld_by_item: HashMap<&str, &str> = feed
+		.withheld
+		.iter()
+		.map(|withheld| (withheld.id.as_str(), withheld.reason.as_str()))
+		.collect();
 	let now = chrono::Utc::now().timestamp();
-	let open = service.open_tasks(now);
+	let open_ids: HashSet<String> = service
+		.open_tasks(now)
+		.into_iter()
+		.map(|listed| listed.id)
+		.collect();
+	let mut tasks_by_item: HashMap<&str, Vec<ConsoleTask>> = HashMap::new();
+	for task in service.tasks().iter().rev() {
+		let is_open = open_ids.contains(task.id.as_str());
+		tasks_by_item
+			.entry(task.item.as_str())
+			.or_default()
+			.push(console_task(task, is_open));
+	}
+	let mut similar_by_item = service.similar_for_all_items(4);
+
 	let items = service
 		.items()
 		.iter()
 		.rev()
 		.map(|item| {
-			let withheld = feed
-				.withheld
-				.iter()
-				.find(|withheld: &&monochange_app_feedback::Withheld| withheld.id == item.id)
-				.map(|withheld| withheld.reason.clone());
+			let withheld = withheld_by_item
+				.get(item.id.as_str())
+				.map(|reason| (*reason).to_owned());
 			let redaction = roadmap::public_title(item)
 				.filter(|_| roadmap::is_listed(item))
 				.map(|title| redact(&title, Surface::Portal, visibility));
+			let similar = similar_by_item
+				.remove(&item.id)
+				.unwrap_or_default()
+				.into_iter()
+				.filter(|similar| similar.id != item.id)
+				.collect();
+			let tasks = tasks_by_item.remove(item.id.as_str()).unwrap_or_default();
 			ConsoleItem {
 				portal_title: redaction
 					.as_ref()
@@ -313,18 +340,8 @@ fn console_view(
 				}),
 				withheld,
 				actions: console_actions(item),
-				similar: service
-					.similar(&item.submission.description, 4)
-					.into_iter()
-					.filter(|similar| similar.id != item.id)
-					.collect(),
-				tasks: service
-					.tasks()
-					.iter()
-					.rev()
-					.filter(|task| task.item == item.id)
-					.map(|task| console_task(task, open.iter().any(|listed| listed.id == task.id)))
-					.collect(),
+				similar,
+				tasks,
 				shareable: service.task_repository(&item.id).is_ok(),
 				item: item.clone(),
 			}

@@ -5,6 +5,16 @@ use serde::Serialize;
 
 use crate::repos::RepoInfo;
 
+/// Counts of active feedback items grouped by what they need next.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct FeedbackStageCounts {
+	pub needs_triage: usize,
+	pub open_for_votes: usize,
+	pub waiting_on_reporter: usize,
+	pub planned_or_in_progress: usize,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct ProjectSummary {
@@ -12,6 +22,10 @@ pub struct ProjectSummary {
 	pub name: String,
 	pub description: String,
 	pub repository_count: i64,
+	/// Precomputed feedback stage counts so project cards and headers avoid
+	/// firing N+1 `feedback_console` RPCs.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub feedback_counts: Option<FeedbackStageCounts>,
 }
 
 /// One connected account and what the user can do with it.

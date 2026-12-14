@@ -406,6 +406,142 @@ impl<T: TriageEngine> FeedbackService<T> {
 		matches
 	}
 
+	/// Precomputes [`Self::similar`] for every item in a single pass, tokenizing
+	/// each description and evaluating disclosure gates once instead of O(M^2)
+	/// times. Results match calling `self.similar(&item.submission.description, limit)`
+	/// per item identically.
+	pub fn similar_for_all_items(
+		&self,
+		limit: usize,
+	) -> std::collections::HashMap<String, Vec<SimilarItem>> {
+		use std::collections::HashMap;
+
+		struct ListedCandidate {
+			entry: SimilarItem,
+			keyword_count: usize,
+		}
+
+		let mut results = HashMap::with_capacity(self.items.len());
+		if self.items.is_empty() || limit == 0 {
+			return results;
+		}
+
+		let item_keywords: Vec<std::collections::BTreeSet<String>> = self
+			.items
+			.iter()
+			.map(|item| similarity::keywords(&item.submission.description))
+			.collect();
+
+		let mut candidates: Vec<ListedCandidate> = Vec::new();
+		let mut inverted: HashMap<&str, Vec<usize>> = HashMap::new();
+
+		for (item, keywords) in self.items.iter().zip(item_keywords.iter()) {
+			if !roadmap::is_listed(item) || matches!(item.stage, Stage::Declined | Stage::Closed) {
+				continue;
+			}
+			let Ok(entry) = roadmap::roadmap_entry(item, self.policy, &self.cadence) else {
+				continue;
+			};
+			let candidate_index = candidates.len();
+			for word in keywords {
+				inverted
+					.entry(word.as_str())
+					.or_default()
+					.push(candidate_index);
+			}
+			candidates.push(ListedCandidate {
+				entry: SimilarItem {
+					id: entry.id,
+					title: entry.title,
+					status: entry.status,
+					votes: entry.votes,
+					similarity_percent: 0,
+				},
+				keyword_count: keywords.len(),
+			});
+		}
+
+		let mut stamp_for_candidate = vec![0_u32; candidates.len()];
+		let mut shared_for_candidate = vec![0_usize; candidates.len()];
+		let mut touched: Vec<usize> = Vec::new();
+		let mut current_stamp: u32 = 0;
+
+		for (item, wanted) in self.items.iter().zip(item_keywords.iter()) {
+			if wanted.is_empty() || candidates.is_empty() {
+				results.insert(item.id.clone(), Vec::new());
+				continue;
+			}
+
+			current_stamp = current_stamp.wrapping_add(1);
+			if current_stamp == 0 {
+				stamp_for_candidate.fill(0);
+				current_stamp = 1;
+			}
+			touched.clear();
+
+			for word in wanted {
+				if let Some(posting) = inverted.get(word.as_str()) {
+					for &candidate_index in posting {
+						if let (Some(stamp), Some(shared)) = (
+							stamp_for_candidate.get_mut(candidate_index),
+							shared_for_candidate.get_mut(candidate_index),
+						) {
+							if *stamp == current_stamp {
+								*shared += 1;
+							} else {
+								*stamp = current_stamp;
+								*shared = 1;
+								touched.push(candidate_index);
+							}
+						}
+					}
+				}
+			}
+
+			let mut scored: Vec<(u8, u32, usize)> = Vec::new();
+			for &candidate_index in &touched {
+				let Some(candidate) = candidates.get(candidate_index) else {
+					continue;
+				};
+				let shared = shared_for_candidate
+					.get(candidate_index)
+					.copied()
+					.unwrap_or(0);
+				let union = wanted.len() + candidate.keyword_count - shared;
+				if union == 0 {
+					continue;
+				}
+				let percent = u8::try_from(shared * 100 / union).unwrap_or(100);
+				if percent >= SIMILARITY_THRESHOLD_PERCENT {
+					scored.push((percent, candidate.entry.votes, candidate_index));
+				}
+			}
+
+			scored.sort_by(|left, right| {
+				right
+					.0
+					.cmp(&left.0)
+					.then(right.1.cmp(&left.1))
+					.then(left.2.cmp(&right.2))
+			});
+			scored.truncate(limit);
+
+			let matches = scored
+				.into_iter()
+				.filter_map(|(percent, _, candidate_index)| {
+					candidates.get(candidate_index).map(|candidate| {
+						let mut similar = candidate.entry.clone();
+						similar.similarity_percent = percent;
+						similar
+					})
+				})
+				.collect();
+			results.insert(item.id.clone(), matches);
+		}
+
+		results
+	}
+
 	/// Stores a submission and runs the automated prefix of the pipeline:
 	/// screening, triage, then either a follow-up question or open voting.
 	/// Quarantined items stop until [`Self::resume_triage`].

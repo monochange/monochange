@@ -688,8 +688,13 @@ async fn configured_dashboard_connects_to_verified_app_and_shows_suspended_repos
 	assert!(body.contains("Checks: write (now none)"), "{body}");
 	assert!(body.contains("href=\"https://github.com/settings/installations/1001\""));
 
-	// Once for the installation link, once for the requested permissions.
-	metadata.assert_calls_async(2).await;
+	// The installation link and requested permissions share `/app` metadata in AuthCache
+	// (1 call when installation_url populates the cache first, at most 2 if both race on cold start).
+	let metadata_calls = metadata.calls_async().await;
+	assert!(
+		(1..=2).contains(&metadata_calls),
+		"first visit made {metadata_calls} /app metadata requests"
+	);
 	// Concurrent organization, permission, and model-config resources may all see the legacy row.
 	let installation_calls = installation.calls_async().await;
 	assert!(
@@ -714,6 +719,7 @@ async fn configured_dashboard_connects_to_verified_app_and_shows_suspended_repos
 	let revisit = dashboard_html(&app, &cookie).await;
 	assert!(revisit.contains("alice/private"));
 	assert!(revisit.contains("Installation suspended"));
+	metadata.assert_calls_async(metadata_calls).await;
 	installation
 		.assert_calls_async(installation_calls + 1)
 		.await;

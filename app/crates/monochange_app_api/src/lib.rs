@@ -240,6 +240,169 @@ pub struct AppState {
 	/// Short-lived per-repository cache for high-velocity release-cut detection
 	/// results (positive and negative), invalidated on new merged-PR webhooks.
 	pub release_cut_suggestion_cache: release_cut_setup::ReleaseCutSuggestionCache,
+	/// In-flight coalescer for concurrent GitHub organization-ownership checks
+	/// on the same `(org, expected_id, token_fingerprint)`. Entries are removed
+	/// as soon as the live GitHub check completes so sequential requests always
+	/// verify fresh membership with zero staleness window.
+	pub org_owner_coalescer: OrgOwnerCoalescer,
+	/// In-process fixed-window quota deltas for read-only embedded feedback
+	/// endpoints, avoiding full `state_json` writes on GET/suggestion calls
+	/// while still enforcing the exact project/app/user quotas together with
+	/// persisted counts.
+	pub embedded_read_quotas: EmbeddedReadQuotaTracker,
+}
+
+/// Key for deduplicating concurrent live GitHub org-membership verifications.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct OrgOwnerKey {
+	pub organization_lower: String,
+	pub expected_id: i64,
+	pub token_fingerprint: String,
+}
+
+/// Outcome shared across concurrent callers waiting on one live org check.
+#[derive(Debug, Clone)]
+pub enum OrgOwnerLookupResult {
+	Allowed(bool),
+	Error(String),
+}
+
+type InFlightOrgOwnerWatch = tokio::sync::watch::Receiver<Option<OrgOwnerLookupResult>>;
+
+/// Singleflight coalescer for concurrent `organization_owner` calls.
+#[derive(Clone, Default)]
+pub struct OrgOwnerCoalescer {
+	inflight: Arc<std::sync::Mutex<std::collections::HashMap<OrgOwnerKey, InFlightOrgOwnerWatch>>>,
+}
+
+/// Guard returned to the leader of an in-flight `organization_owner` lookup.
+pub struct OrgOwnerFlight {
+	coalescer: OrgOwnerCoalescer,
+	key: OrgOwnerKey,
+	sender: Option<tokio::sync::watch::Sender<Option<OrgOwnerLookupResult>>>,
+}
+
+impl OrgOwnerFlight {
+	/// Publish the live GitHub verification result to all waiting callers and
+	/// remove the in-flight entry so subsequent requests perform a fresh check.
+	pub fn finish(mut self, result: OrgOwnerLookupResult) {
+		if let Ok(mut map) = self.coalescer.inflight.lock() {
+			map.remove(&self.key);
+		}
+		if let Some(sender) = self.sender.take() {
+			let _ = sender.send(Some(result));
+		}
+	}
+}
+
+impl Drop for OrgOwnerFlight {
+	fn drop(&mut self) {
+		if let Ok(mut map) = self.coalescer.inflight.lock() {
+			map.remove(&self.key);
+		}
+		if let Some(sender) = self.sender.take() {
+			let _ = sender.send(Some(OrgOwnerLookupResult::Error(
+				"organization access could not be verified".to_owned(),
+			)));
+		}
+	}
+}
+
+/// Registration result for [`OrgOwnerCoalescer::join_or_lead`].
+pub enum OrgOwnerRegistration {
+	Leader(OrgOwnerFlight),
+	Follower(InFlightOrgOwnerWatch),
+}
+
+impl OrgOwnerCoalescer {
+	/// Either claim leadership for a live lookup on `key`, or attach to the
+	/// already in-flight lookup for the exact same `key`.
+	#[must_use]
+	pub fn join_or_lead(&self, key: OrgOwnerKey) -> OrgOwnerRegistration {
+		let mut map = self
+			.inflight
+			.lock()
+			.unwrap_or_else(std::sync::PoisonError::into_inner);
+		if let Some(receiver) = map.get(&key) {
+			return OrgOwnerRegistration::Follower(receiver.clone());
+		}
+		let (sender, receiver) = tokio::sync::watch::channel(None);
+		map.insert(key.clone(), receiver);
+		OrgOwnerRegistration::Leader(OrgOwnerFlight {
+			coalescer: self.clone(),
+			key,
+			sender: Some(sender),
+		})
+	}
+}
+
+/// Cap tracked read-only embedded quota keys so arbitrary traffic cannot grow
+/// memory unboundedly.
+const MAX_EMBEDDED_READ_QUOTA_KEYS: usize = 10_000;
+
+type QuotaWindowMap = std::collections::HashMap<(i32, String), (i64, u32)>;
+
+/// In-memory fixed-window quota deltas for read-only embedded endpoints.
+#[derive(Clone, Default)]
+pub struct EmbeddedReadQuotaTracker {
+	windows: Arc<std::sync::Mutex<QuotaWindowMap>>,
+}
+
+impl EmbeddedReadQuotaTracker {
+	/// Atomically verify and increment all `(key, persisted_count, maximum)`
+	/// quota layers for `project_id` within `window` seconds.
+	///
+	/// If any layer would reach or exceed `maximum`, none of the counters are
+	/// incremented and [`monochange_app_feedback::embedded::EmbeddedError::RateLimited`]
+	/// is returned.
+	pub fn check_and_record(
+		&self,
+		project_id: i32,
+		layers: &[(&str, u32, u32)],
+		window: i64,
+		now: i64,
+	) -> Result<(), monochange_app_feedback::embedded::EmbeddedError> {
+		use monochange_app_feedback::embedded::EmbeddedError;
+
+		if window <= 0 {
+			return Err(EmbeddedError::Invalid("quota window"));
+		}
+
+		let expires = (now.div_euclid(window) + 1) * window;
+		let mut guard = self
+			.windows
+			.lock()
+			.unwrap_or_else(std::sync::PoisonError::into_inner);
+		guard.retain(|_, (entry_expires, _)| *entry_expires > now);
+
+		let mut missing_keys = 0_usize;
+		for &(key, persisted, maximum) in layers {
+			let lookup = (project_id, key.to_owned());
+			let in_memory = match guard.get(&lookup) {
+				Some((entry_expires, count)) if *entry_expires > now => *count,
+				_ => {
+					missing_keys += 1;
+					0
+				}
+			};
+			if persisted.saturating_add(in_memory) >= maximum {
+				return Err(EmbeddedError::RateLimited);
+			}
+		}
+
+		if guard.len().saturating_add(missing_keys) > MAX_EMBEDDED_READ_QUOTA_KEYS {
+			return Err(EmbeddedError::RateLimited);
+		}
+
+		for &(key, ..) in layers {
+			let entry = guard
+				.entry((project_id, key.to_owned()))
+				.or_insert((expires, 0));
+			entry.1 = entry.1.saturating_add(1);
+		}
+
+		Ok(())
+	}
 }
 
 /// Parse a comma- or whitespace-separated allowlist, falling back to `default`
@@ -349,6 +512,8 @@ impl AppState {
 			)),
 			preset_model_http: model_proxy::build_preset_provider_client().ok(),
 			release_cut_suggestion_cache: release_cut_setup::ReleaseCutSuggestionCache::default(),
+			org_owner_coalescer: OrgOwnerCoalescer::default(),
+			embedded_read_quotas: EmbeddedReadQuotaTracker::default(),
 		})
 	}
 }

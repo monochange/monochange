@@ -9,6 +9,7 @@
 mod tests;
 
 use leptos::server;
+pub use monochange_shared::FeedbackStageCounts;
 pub use monochange_shared::OrganizationSummary;
 pub use monochange_shared::ProjectDetails;
 pub use monochange_shared::ProjectRepositoryView;
@@ -54,6 +55,20 @@ async fn accessible_organizations(
 	};
 	let repositories = super::repos::accessible_repositories(state, user_id).await?;
 
+	let mut organization_ids: Vec<i32> = repositories
+		.iter()
+		.filter_map(|repository| repository.organization_id)
+		.collect();
+	organization_ids.sort_unstable();
+	organization_ids.dedup();
+	let records_by_id = monochange_app_db::projects::find_organizations_by_ids(
+		&state.db,
+		monochange_app_db::projects::GITHUB,
+		&organization_ids,
+	)
+	.await
+	.map_err(database_error)?;
+
 	let mut organizations: Vec<OrganizationAccess> = Vec::new();
 
 	for repository in repositories {
@@ -72,18 +87,9 @@ async fn accessible_organizations(
 			continue;
 		}
 
-		let record = match repository.organization_id {
-			Some(id) => {
-				monochange_app_db::projects::find_organization_by_id(
-					&state.db,
-					monochange_app_db::projects::GITHUB,
-					id,
-				)
-				.await
-				.map_err(database_error)?
-			}
-			None => None,
-		};
+		let record = repository
+			.organization_id
+			.and_then(|id| records_by_id.get(&id).cloned());
 
 		organizations.push(OrganizationAccess {
 			identity,
@@ -99,46 +105,98 @@ async fn accessible_organizations(
 }
 
 #[cfg(not(target_arch = "wasm32"))]
+fn feedback_counts_from_stored(
+	stored: monochange_app_db::feedback::StoredFeedbackStageCounts,
+) -> FeedbackStageCounts {
+	FeedbackStageCounts {
+		needs_triage: stored.needs_triage,
+		open_for_votes: stored.open_for_votes,
+		waiting_on_reporter: stored.waiting_on_reporter,
+		planned_or_in_progress: stored.planned_or_in_progress,
+	}
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+async fn summarize_all(
+	state: &monochange_app_api::AppState,
+	organizations: Vec<OrganizationAccess>,
+) -> ServerResult<Vec<OrganizationSummary>> {
+	let organization_ids: Vec<i32> = organizations
+		.iter()
+		.filter_map(|organization| organization.record.as_ref().map(|record| record.id))
+		.collect();
+	let mut projects_by_org =
+		monochange_app_db::projects::list_projects_for_organizations(&state.db, &organization_ids)
+			.await
+			.map_err(database_error)?;
+	let project_ids: Vec<i32> = projects_by_org
+		.values()
+		.flatten()
+		.map(|project| project.id)
+		.collect();
+	let counts_by_project =
+		monochange_app_db::feedback::load_feedback_stage_counts(&state.db, &project_ids)
+			.await
+			.map_err(database_error)?;
+
+	let summaries = organizations
+		.into_iter()
+		.map(|organization| {
+			let projects = organization
+				.record
+				.as_ref()
+				.and_then(|record| projects_by_org.remove(&record.id))
+				.unwrap_or_default()
+				.into_iter()
+				.map(|record| {
+					let counts = counts_by_project
+						.get(&record.id)
+						.copied()
+						.unwrap_or_default();
+					project_summary(record, Some(feedback_counts_from_stored(counts)))
+				})
+				.collect();
+			OrganizationSummary {
+				avatar_url: organization
+					.record
+					.as_ref()
+					.and_then(|record| record.avatar_url.clone()),
+				supports_projects: organization.record.is_some(),
+				login: organization.login,
+				personal: organization.personal,
+				repositories: organization
+					.repositories
+					.into_iter()
+					.map(|repository| repository.info)
+					.collect(),
+				projects,
+			}
+		})
+		.collect();
+
+	Ok(summaries)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 async fn summarize(
 	state: &monochange_app_api::AppState,
 	organization: OrganizationAccess,
 ) -> ServerResult<OrganizationSummary> {
-	let projects = match &organization.record {
-		Some(record) => {
-			monochange_app_db::projects::list_projects(&state.db, record.id)
-				.await
-				.map_err(database_error)?
-				.into_iter()
-				.map(project_summary)
-				.collect()
-		}
-		None => Vec::new(),
-	};
-
-	Ok(OrganizationSummary {
-		avatar_url: organization
-			.record
-			.as_ref()
-			.and_then(|record| record.avatar_url.clone()),
-		supports_projects: organization.record.is_some(),
-		login: organization.login,
-		personal: organization.personal,
-		repositories: organization
-			.repositories
-			.into_iter()
-			.map(|repository| repository.info)
-			.collect(),
-		projects,
-	})
+	let mut summaries = summarize_all(state, vec![organization]).await?;
+	summaries.pop().ok_or_else(not_found)
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn project_summary(record: monochange_app_db::projects::ProjectRecord) -> ProjectSummary {
+fn project_summary(
+	record: monochange_app_db::projects::ProjectRecord,
+	feedback_counts: Option<FeedbackStageCounts>,
+) -> ProjectSummary {
 	ProjectSummary {
 		slug: record.slug,
 		name: record.name,
 		description: record.description,
 		repository_count: record.repository_count,
+		feedback_counts,
 	}
 }
 
@@ -287,7 +345,7 @@ pub(crate) async fn maintained_project(
 			disconnected: linked.len().saturating_sub(repositories.len()),
 			repositories,
 		},
-		project: project_summary(found),
+		project: project_summary(found, None),
 		maintainer,
 	}))
 }
@@ -305,13 +363,8 @@ pub async fn list_organizations() -> Result<Vec<OrganizationSummary>, server_fn:
 	let Some((_, organizations)) = accessible_organizations(&state).await? else {
 		return Ok(Vec::new());
 	};
-	let mut summaries = Vec::with_capacity(organizations.len());
 
-	for organization in organizations {
-		summaries.push(summarize(&state, organization).await?);
-	}
-
-	Ok(summaries)
+	summarize_all(&state, organizations).await
 }
 
 /// One organisation, or `None` when it isn't the user's to manage.
@@ -410,10 +463,16 @@ pub async fn project_overview(
 			}
 		})
 		.collect();
+	let feedback_counts =
+		monochange_app_db::feedback::load_feedback_stage_counts(&state.db, &[found.id])
+			.await
+			.map_err(database_error)?
+			.remove(&found.id)
+			.unwrap_or_default();
 	Ok(Some(ProjectDetails {
 		organization: access.login.clone(),
 		personal: access.personal,
-		project: project_summary(found),
+		project: project_summary(found, Some(feedback_counts_from_stored(feedback_counts))),
 		repositories,
 		available: access
 			.repositories

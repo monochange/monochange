@@ -13,12 +13,14 @@ fn sample_orgs() -> Vec<OrganizationSummary> {
 					name: "monochange".into(),
 					description: "Release planning".into(),
 					repository_count: 1,
+					feedback_counts: None,
 				},
 				ProjectSummary {
 					slug: "other".into(),
 					name: "other".into(),
 					description: String::new(),
 					repository_count: 0,
+					feedback_counts: None,
 				},
 			],
 		},
@@ -33,6 +35,7 @@ fn sample_orgs() -> Vec<OrganizationSummary> {
 				name: "SDK".into(),
 				description: String::new(),
 				repository_count: 3,
+				feedback_counts: None,
 			}],
 		},
 	]

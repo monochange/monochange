@@ -104,6 +104,21 @@ pub async fn accessible_repositories(
 		.collect();
 	link_legacy_installations(state, &mut candidates).await?;
 	// Collect unique organization identities that need GitHub ownership verification.
+	let mut org_ids: Vec<i32> = candidates
+		.iter()
+		.filter(|repository| repository.account_type == "Organization")
+		.filter_map(|repository| repository.organization_id)
+		.collect();
+	org_ids.sort_unstable();
+	org_ids.dedup();
+	let org_records = monochange_app_db::projects::find_organizations_by_ids(
+		&state.db,
+		monochange_app_db::projects::GITHUB,
+		&org_ids,
+	)
+	.await
+	.map_err(storage_err)?;
+
 	let mut unique_orgs: Vec<((i32, String), i64)> = Vec::new();
 	let mut seen_orgs: std::collections::HashSet<(i32, String)> = std::collections::HashSet::new();
 	for repository in &candidates {
@@ -117,14 +132,7 @@ pub async fn accessible_repositories(
 		if !seen_orgs.insert(identity.clone()) {
 			continue;
 		}
-		let Some(organization) = monochange_app_db::projects::find_organization_by_id(
-			&state.db,
-			monochange_app_db::projects::GITHUB,
-			organization_id,
-		)
-		.await
-		.map_err(storage_err)?
-		else {
+		let Some(organization) = org_records.get(&organization_id) else {
 			continue;
 		};
 		unique_orgs.push((identity, organization.external_id));
@@ -290,8 +298,69 @@ pub async fn list_repos() -> Result<Vec<RepoInfo>, server_fn::ServerFnError> {
 // An installer can leave an organization while its app remains installed.
 // Verify their current owner role rather than treating that old link as access.
 // Bind the returned account ID too, because GitHub logins can be reused.
+// Concurrent requests for the exact same `(organization, expected_id, token)`
+// coalesce onto one live GitHub check and remove the entry as soon as it
+// completes, keeping zero cross-request staleness.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) async fn organization_owner(
+	state: &monochange_app_api::AppState,
+	access_token: &str,
+	organization: &str,
+	expected_id: i64,
+) -> Result<bool, server_fn::ServerFnError> {
+	use monochange_app_api::OrgOwnerKey;
+	use monochange_app_api::OrgOwnerLookupResult;
+	use monochange_app_api::OrgOwnerRegistration;
+
+	if access_token.trim().is_empty() {
+		return Err(server_fn::ServerFnError::new(
+			"please sign in again to verify organization access",
+		));
+	}
+
+	let key = OrgOwnerKey {
+		organization_lower: organization.to_ascii_lowercase(),
+		expected_id,
+		token_fingerprint: monochange_app_api::embedded_api::fingerprint(access_token),
+	};
+
+	match state.org_owner_coalescer.join_or_lead(key) {
+		OrgOwnerRegistration::Leader(flight) => {
+			let outcome =
+				fetch_organization_owner(state, access_token, organization, expected_id).await;
+			let shared = match &outcome {
+				Ok(allowed) => OrgOwnerLookupResult::Allowed(*allowed),
+				Err(error) => OrgOwnerLookupResult::Error(error.to_string()),
+			};
+			flight.finish(shared);
+			outcome
+		}
+		OrgOwnerRegistration::Follower(mut watch) => {
+			loop {
+				if let Some(result) = watch.borrow().clone() {
+					return match result {
+						OrgOwnerLookupResult::Allowed(allowed) => Ok(allowed),
+						OrgOwnerLookupResult::Error(message) => {
+							Err(server_fn::ServerFnError::new(message))
+						}
+					};
+				}
+				if watch.changed().await.is_err() {
+					return fetch_organization_owner(
+						state,
+						access_token,
+						organization,
+						expected_id,
+					)
+					.await;
+				}
+			}
+		}
+	}
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+async fn fetch_organization_owner(
 	state: &monochange_app_api::AppState,
 	access_token: &str,
 	organization: &str,
@@ -307,12 +376,6 @@ pub(crate) async fn organization_owner(
 	#[derive(Deserialize)]
 	struct MembershipOrganization {
 		id: i64,
-	}
-
-	if access_token.trim().is_empty() {
-		return Err(server_fn::ServerFnError::new(
-			"please sign in again to verify organization access",
-		));
 	}
 
 	let response = state

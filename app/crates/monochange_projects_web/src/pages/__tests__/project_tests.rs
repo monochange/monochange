@@ -32,6 +32,7 @@ async fn the_edit_form_keeps_the_project_selection() {
 			name: "Invoices".to_owned(),
 			description: String::new(),
 			repository_count: 1,
+			feedback_counts: None,
 		},
 		repositories: vec![ProjectRepositoryView {
 			full_name: "Acme/Web".to_owned(),
@@ -59,6 +60,7 @@ async fn a_project_without_repositories_says_where_to_add_them() {
 			name: "Invoices".to_owned(),
 			description: String::new(),
 			repository_count: 0,
+			feedback_counts: None,
 		},
 		repositories: Vec::new(),
 		available: Vec::new(),

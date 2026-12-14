@@ -88,7 +88,7 @@ fn ProjectContent(details: ProjectDetails) -> impl IntoView {
 			<section class="repository-section" aria-labelledby="project-feedback-title">
 				<div class="repository-heading"><h2 id="project-feedback-title">"Feedback"</h2></div>
 				<p class="section-lede">"Bugs and ideas visitors share about this project, with triage, votes, and the decisions that turn them into issues."</p>
-				<FeedbackSummary organization=organization.clone() project=project.slug.clone() />
+				{project.feedback_counts.map(|counts| view! { <monochange_projects::pages::home::ProjectFeedbackSummary counts=counts /> })}
 				<div class="actions">
 					<a class="button button-brand" href=feedback_console_path(&organization, &project.slug)>"Open the feedback console"</a>
 					<a class="text-link" href=monochange_projects::server_fns::portal::portal_path(&organization, &project.slug)>"Open the public portal"</a>
@@ -133,33 +133,6 @@ fn ProjectContent(details: ProjectDetails) -> impl IntoView {
 				</div>
 			</section>
 		</section>
-	}
-}
-
-/// What needs the maintainer in the feedback console, as one line.
-#[component]
-fn FeedbackSummary(organization: String, project: String) -> impl IntoView {
-	let console: Resource<
-		Result<
-			Option<monochange_projects::server_fns::feedback::ConsoleView>,
-			server_fn::ServerFnError,
-		>,
-		crate::resource_codec::JsonSliceCodec,
-	> = Resource::new_with_options(
-		move || (organization.clone(), project.clone()),
-		|(organization, project)| {
-			monochange_projects::server_fns::feedback::feedback_console(organization, project)
-		},
-		true,
-	);
-
-	view! {
-		<Suspense fallback=|| ()>
-			{move || console.get().and_then(Result::ok).flatten().map(|view| {
-				let parts = monochange_projects::pages::home::feedback_summary(view.items.iter().map(|entry| entry.item.stage));
-				view! { <p class="project-feedback-summary meta-row">{parts.into_iter().map(|part| view! { <span>{part}</span> }).collect::<Vec<_>>()}</p> }
-			})}
-		</Suspense>
 	}
 }
 

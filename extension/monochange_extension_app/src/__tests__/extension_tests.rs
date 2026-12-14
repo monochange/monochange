@@ -23,6 +23,7 @@ fn signed_in_projects_render_with_the_runtime_style_parser() {
 					name: "Pocketbook".into(),
 					description: "Invoicing".into(),
 					repository_count: 2,
+					feedback_counts: None,
 				}],
 			}],
 			releases: vec![],
