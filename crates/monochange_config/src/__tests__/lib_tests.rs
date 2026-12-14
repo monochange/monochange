@@ -4050,3 +4050,44 @@ steps = [{ type = "OpenSyncRequest" }]
 		);
 	}
 }
+
+#[test]
+fn auto_discover_skips_git_and_target_directories() {
+	let tempdir = tempdir().unwrap_or_else(|error| panic!("tempdir: {error}"));
+	let root = tempdir.path();
+
+	for (dir, name) in [
+		("crates/real", "real-pkg"),
+		(".git/worktrees/ghost", "git-ghost"),
+		("target/package/ghost", "target-ghost"),
+	] {
+		let path = root.join(dir);
+		fs::create_dir_all(&path).unwrap_or_else(|error| panic!("mkdir {dir}: {error}"));
+		fs::write(
+			path.join("Cargo.toml"),
+			format!("[package]\nname = \"{name}\"\nversion = \"1.0.0\"\n"),
+		)
+		.unwrap_or_else(|error| panic!("write Cargo.toml in {dir}: {error}"));
+	}
+
+	fs::write(
+		root.join("monochange.toml"),
+		r#"
+[defaults]
+package_type = "cargo"
+
+[ecosystems.cargo.auto_discover]
+include = ["**"]
+"#,
+	)
+	.unwrap_or_else(|error| panic!("write monochange.toml: {error}"));
+
+	let configuration =
+		load_workspace_configuration(root).unwrap_or_else(|error| panic!("load config: {error}"));
+	let ids: Vec<&str> = configuration
+		.packages
+		.iter()
+		.map(|package| package.id.as_str())
+		.collect();
+	assert_eq!(ids, vec!["real-pkg"]);
+}

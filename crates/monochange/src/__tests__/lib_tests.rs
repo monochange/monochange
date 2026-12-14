@@ -3902,7 +3902,7 @@ fn apply_versioned_file_definition_updates_npm_manifest_and_lock_variants() {
 
 	assert!(matches!(
 		pnpm_document,
-		crate::CachedDocument::Text(contents)
+		crate::CachedDocument::ValidatedPnpmLock(contents)
 			if contents.contains("core: 2.0.0")
 				&& contents.contains("lockfileVersion: '9.0'")
 	));

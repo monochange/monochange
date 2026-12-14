@@ -335,3 +335,57 @@ fn enforce_classification_policy_warns_when_advisory_evidence_would_raise_the_bu
 		warnings[0]
 	);
 }
+
+#[test]
+fn semantic_guardrail_pathspecs_scopes_configured_packages_and_falls_back_safely() {
+	let mut configuration = advisory_configuration(false);
+	// Root package `.` falls back to unscoped diff.
+	assert_eq!(
+		crate::changesets::semantic_guardrail_pathspecs(&configuration),
+		None
+	);
+
+	let mut pkg_a = configuration.packages[0].clone();
+	// Empty packages also fall back.
+	configuration.packages.clear();
+	assert_eq!(
+		crate::changesets::semantic_guardrail_pathspecs(&configuration),
+		None
+	);
+
+	pkg_a.id = "a".to_string();
+	pkg_a.path = PathBuf::from("./crates/a");
+	pkg_a.additional_paths = vec!["shared/types/**".to_string(), "docs/api.md".to_string()];
+	configuration.packages.push(pkg_a.clone());
+	assert_eq!(
+		crate::changesets::semantic_guardrail_pathspecs(&configuration),
+		Some(vec![
+			PathBuf::from("crates/a"),
+			PathBuf::from("docs/api.md"),
+			PathBuf::from("shared/types"),
+		])
+	);
+
+	// Wildcard without literal prefix falls back to unscoped diff.
+	pkg_a.additional_paths = vec!["**/*.rs".to_string()];
+	configuration.packages = vec![pkg_a.clone()];
+	assert_eq!(
+		crate::changesets::semantic_guardrail_pathspecs(&configuration),
+		None
+	);
+
+	// Negated or escaping additional path falls back to unscoped diff.
+	pkg_a.additional_paths = vec!["!fixtures/**".to_string()];
+	configuration.packages = vec![pkg_a.clone()];
+	assert_eq!(
+		crate::changesets::semantic_guardrail_pathspecs(&configuration),
+		None
+	);
+
+	pkg_a.additional_paths = vec!["../outside/lib.rs".to_string()];
+	configuration.packages = vec![pkg_a];
+	assert_eq!(
+		crate::changesets::semantic_guardrail_pathspecs(&configuration),
+		None
+	);
+}

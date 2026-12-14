@@ -266,6 +266,7 @@ fn package_json_parsing_and_workspace_detection_report_parse_errors() {
 		.join("../../fixtures/tests/npm/invalid-pnpm-workspace/invalid-pnpm-workspace.yaml");
 	let pnpm_error = discover_pnpm_workspace_with_cache(
 		&invalid_pnpm,
+		&[],
 		&std::collections::HashMap::new(),
 		&monochange_core::DiscoveryPathFilter::new(Path::new(".")),
 	)
@@ -425,4 +426,51 @@ fn npm_trust_command_wraps_npm_with_pnpm_for_pnpm_managed_packages() {
 		]
 	);
 	assert!(command.env.is_empty());
+}
+
+#[test]
+fn validate_and_update_pnpm_lock_text_validated_handles_scalars_and_invalid_yaml() {
+	let valid = "\
+lockfileVersion: '9.0'
+importers:
+  packages/app:
+    dependencies:
+      core:
+        specifier: ^1.0.0
+        version: '1.0.0'
+      quoted-double:
+        version: \"1.0.0\"
+      commented:
+        version: 1.0.0 # inline comment
+      multiline:
+        version: |
+          1.0.0
+      anchored:
+        version: &ver 1.0.0
+      flow:
+        version: [1.0.0]
+";
+	crate::validate_pnpm_lock_text(valid)
+		.unwrap_or_else(|error| panic!("expected valid pnpm lockfile: {error}"));
+	let invalid = crate::validate_pnpm_lock_text(": bad: [yaml");
+	assert!(invalid.is_err());
+
+	let versions = BTreeMap::from([
+		("core".to_string(), "2.0.0".to_string()),
+		("quoted-double".to_string(), "2.0.0".to_string()),
+		("commented".to_string(), "2.0.0".to_string()),
+		("multiline".to_string(), "2.0.0".to_string()),
+		("anchored".to_string(), "2.0.0".to_string()),
+		("flow".to_string(), "2.0.0".to_string()),
+	]);
+	let updated = crate::update_pnpm_lock_text_validated(valid, &versions);
+	assert!(updated.contains("version: '2.0.0'"), "{updated}");
+	assert!(updated.contains("version: \"2.0.0\""), "{updated}");
+	assert!(
+		updated.contains("version: 2.0.0 # inline comment"),
+		"{updated}"
+	);
+	assert!(updated.contains("version: |"), "{updated}");
+	assert!(updated.contains("version: &ver 1.0.0"), "{updated}");
+	assert!(updated.contains("version: [1.0.0]"), "{updated}");
 }

@@ -266,6 +266,12 @@ pub(crate) fn plan_discovered_workspace_versions_with_overrides(
 		.packages
 		.par_iter()
 		.map(|package| -> MonochangeResult<Option<VersionSyncPlanFile>> {
+			if matches!(
+				package.ecosystem,
+				Ecosystem::Swift | Ecosystem::CocoaPods | Ecosystem::Gradle
+			) {
+				return Ok(None);
+			}
 			let adapter = VersionSyncAdapter::for_ecosystem(package.ecosystem);
 			let manifest_path = root.join(&package.manifest_path);
 			let contents = manifest_contents
@@ -524,10 +530,11 @@ fn detect_toml_dependency_changes(
 			continue;
 		};
 
-		for dep_name in workspace_package_names {
-			let Some(item) = table.get(dep_name) else {
+		let start_len = changes.len();
+		for (dep_name, item) in table.iter() {
+			if !workspace_package_names.contains(dep_name) {
 				continue;
-			};
+			}
 			let Some(version) = version_map.get(dep_name) else {
 				continue;
 			};
@@ -546,6 +553,9 @@ fn detect_toml_dependency_changes(
 				continue;
 			};
 			push_change(&mut changes, dep_name, field, old_value, new_value);
+		}
+		if let Some(section_changes) = changes.get_mut(start_len..) {
+			section_changes.sort_by(|left, right| left.dependency_name.cmp(&right.dependency_name));
 		}
 	}
 
@@ -731,8 +741,12 @@ pub(crate) fn detect_deno_changes(
 			continue;
 		};
 
-		for dep_name in workspace_package_names {
-			let Some(old_value) = deps.get(dep_name).and_then(JsonValue::as_str) else {
+		let start_len = changes.len();
+		for (dep_name, value) in deps {
+			if !workspace_package_names.contains(dep_name) {
+				continue;
+			}
+			let Some(old_value) = value.as_str() else {
 				continue;
 			};
 			let Some(version) = version_map.get(dep_name) else {
@@ -745,6 +759,9 @@ pub(crate) fn detect_deno_changes(
 				old_value,
 				target_constraint(Ecosystem::Deno, version, strategy),
 			);
+		}
+		if let Some(section_changes) = changes.get_mut(start_len..) {
+			section_changes.sort_by(|left, right| left.dependency_name.cmp(&right.dependency_name));
 		}
 	}
 

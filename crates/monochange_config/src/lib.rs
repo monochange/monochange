@@ -1839,6 +1839,23 @@ pub(crate) fn discover_packages_from_ecosystem(
 			.git_ignore(true)
 			.git_global(false)
 			.git_exclude(false)
+			.filter_entry(|entry| {
+				entry.depth() == 0
+					|| !entry
+						.file_type()
+						.is_some_and(|file_type| file_type.is_dir())
+					|| !matches!(
+						entry.file_name().to_str(),
+						Some(
+							".git"
+								| ".monochange" | "target"
+								| "node_modules" | ".devenv"
+								| ".venv" | "venv" | "__pycache__"
+								| ".dart_tool" | "Pods" | "DerivedData"
+								| ".gradle" | "coverage"
+						)
+					)
+			})
 			.build();
 
 		for entry in walker.filter_map(Result::ok) {

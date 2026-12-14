@@ -242,7 +242,7 @@ fn private_workspace_helpers_cover_error_and_match_branches() {
 	assert!(parse_error.to_string().contains("failed to parse"));
 
 	let mut warnings = Vec::new();
-	let manifests = crate::expand_workspace_members(root, &members, &mut warnings);
+	let manifests = crate::expand_workspace_members(root, &[], &members, &mut warnings);
 	assert!(
 		manifests
 			.iter()

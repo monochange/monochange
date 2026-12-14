@@ -243,6 +243,7 @@ fn workspace_and_manifest_helpers_cover_yaml_and_error_paths() {
 	let discovery = discover_workspace_packages_from_mapping(
 		&workspace_manifest,
 		&parsed,
+		&[],
 		&std::collections::HashMap::new(),
 		&monochange_core::DiscoveryPathFilter::new(
 			workspace_manifest

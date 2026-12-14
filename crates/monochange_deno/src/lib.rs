@@ -299,6 +299,7 @@ fn discover_deno_packages_from_manifests(
 	for workspace_manifest in workspace_manifests {
 		let (workspace_packages, workspace_warnings) = discover_workspace_packages(
 			workspace_manifest,
+			all_manifests,
 			root_filter
 				.as_ref()
 				.expect("root_filter initialized when workspace_manifests is non-empty"),
@@ -360,6 +361,7 @@ pub fn load_configured_deno_package(
 
 fn discover_workspace_packages(
 	workspace_manifest: &Path,
+	all_manifests: &[PathBuf],
 	root_filter: &DiscoveryPathFilter,
 ) -> MonochangeResult<(Vec<PackageRecord>, Vec<String>)> {
 	let parsed = parse_json_manifest(workspace_manifest)?;
@@ -378,8 +380,13 @@ fn discover_workspace_packages(
 		})
 		.unwrap_or_default();
 	let mut warnings = Vec::new();
-	let member_manifests =
-		expand_workspace_patterns(workspace_root, root_filter, &patterns, &mut warnings);
+	let member_manifests = expand_workspace_patterns(
+		workspace_root,
+		all_manifests,
+		root_filter,
+		&patterns,
+		&mut warnings,
+	);
 	let mut packages = Vec::new();
 
 	for member_manifest in member_manifests {
@@ -393,52 +400,26 @@ fn discover_workspace_packages(
 
 fn expand_workspace_patterns(
 	root: &Path,
+	all_manifests: &[PathBuf],
 	filter: &DiscoveryPathFilter,
 	patterns: &[String],
 	warnings: &mut Vec<String>,
 ) -> BTreeSet<PathBuf> {
-	let glob_matches = monochange_core::workspace_glob_paths_many_with_filter(
+	let pattern_refs: Vec<&str> = patterns.iter().map(String::as_str).collect();
+	let (manifests, unmatched) = monochange_core::match_workspace_manifests_in_scan(
 		root,
-		filter,
-		patterns.iter().map(String::as_str),
-		true,
-	)
-	.unwrap_or_default();
-	let mut manifests = BTreeSet::new();
-
-	for pattern in patterns {
-		let matches = glob_matches
-			.get(pattern.as_str())
-			.into_iter()
-			.flatten()
-			.filter(|path| filter.allows(path))
-			.collect::<Vec<_>>();
-
-		if matches.is_empty() {
-			warnings.push(format!(
-				"deno workspace pattern `{pattern}` under {} matched no packages",
-				root.display()
-			));
-		}
-
-		for matched_path in matches {
-			for manifest_name in DENO_MANIFEST_FILES {
-				let manifest_path = if matched_path.is_dir() {
-					matched_path.join(manifest_name)
-				} else {
-					matched_path.clone()
-				};
-
-				if manifest_path.file_name().and_then(|name| name.to_str()) == Some(manifest_name)
-					&& manifest_path.exists()
-					&& filter.allows_file(&manifest_path)
-				{
-					manifests.insert(manifest_path);
-				}
-			}
-		}
+		all_manifests,
+		&DENO_MANIFEST_FILES,
+		&pattern_refs,
+		&[],
+		Some(filter),
+	);
+	for pattern in unmatched {
+		warnings.push(format!(
+			"deno workspace pattern `{pattern}` under {} matched no packages",
+			root.display()
+		));
 	}
-
 	manifests
 }
 

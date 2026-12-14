@@ -23,7 +23,6 @@ use crate::git_support::find_first_parent_release_record_commits_limited;
 use crate::git_support::first_parent_commit_distance;
 use crate::git_support::git_is_ancestor;
 use crate::git_support::load_tag_commit_map;
-use crate::git_support::move_git_tag;
 use crate::git_support::push_git_tags;
 use crate::git_support::push_git_tags_without_force;
 use crate::git_support::read_git_file_at_commit;
@@ -203,9 +202,18 @@ pub async fn plan_release_retarget(
 	validate_retarget_provider(discovery, source)?;
 
 	let mut git_tag_updates = Vec::new();
+	let tag_names = release_record_tag_names(&discovery.record);
+	let tag_commits = if tag_names.is_empty() {
+		std::collections::HashMap::new()
+	} else {
+		load_tag_commit_map(root).await.unwrap_or_default()
+	};
 
-	for tag_name in release_record_tag_names(&discovery.record) {
-		let from_commit = resolve_git_tag_commit(root, &tag_name).await?;
+	for tag_name in tag_names {
+		let from_commit = match tag_commits.get(&tag_name) {
+			Some(commit) => commit.clone(),
+			None => resolve_git_tag_commit(root, &tag_name).await?,
+		};
 		git_tag_updates.push(RetargetTagResult {
 			tag_name,
 			operation: if from_commit == target_commit {
@@ -274,14 +282,22 @@ pub async fn execute_release_retarget(
 	let mut git_tag_results = plan.git_tag_updates.clone();
 
 	if !plan.dry_run {
+		let mut batch_updates: Vec<(&str, &str)> = Vec::new();
 		for update in &mut git_tag_results {
 			if update.from_commit == update.to_commit {
 				update.operation = RetargetOperation::AlreadyUpToDate;
 				continue;
 			}
-
-			move_git_tag(root, &update.tag_name, &update.to_commit).await?;
 			update.operation = RetargetOperation::Moved;
+		}
+		for update in &git_tag_results {
+			if update.operation == RetargetOperation::Moved {
+				batch_updates.push((update.tag_name.as_str(), update.to_commit.as_str()));
+			}
+		}
+
+		if !batch_updates.is_empty() {
+			update_git_tags_batch(root, &batch_updates).await?;
 		}
 
 		let moved_tags = git_tag_results

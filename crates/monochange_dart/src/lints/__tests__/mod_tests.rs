@@ -9,7 +9,7 @@ use serde_yaml_ng::Mapping;
 
 use super::*;
 
-fn metadata_publishability_root() -> std::path::PathBuf {
+fn metadata_publishability_root() -> PathBuf {
 	fixture_path!("dart-lints/metadata-publishability/workspace")
 }
 
@@ -22,7 +22,7 @@ fn metadata_publishability_targets() -> Vec<LintTarget> {
 		.unwrap_or_else(|error| panic!("collect dart lint fixture targets: {error}"))
 }
 
-fn sdk_dependency_hygiene_root() -> std::path::PathBuf {
+fn sdk_dependency_hygiene_root() -> PathBuf {
 	fixture_path!("dart-lints/sdk-dependency-hygiene/workspace")
 }
 
@@ -35,7 +35,7 @@ fn sdk_dependency_hygiene_targets() -> Vec<LintTarget> {
 		.unwrap_or_else(|error| panic!("collect dart sdk fixture targets: {error}"))
 }
 
-fn advanced_workspace_flutter_root() -> std::path::PathBuf {
+fn advanced_workspace_flutter_root() -> PathBuf {
 	fixture_path!("dart-lints/advanced-workspace-flutter/workspace")
 }
 

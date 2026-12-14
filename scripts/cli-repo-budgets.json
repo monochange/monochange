@@ -1,0 +1,40 @@
+{
+	"commands": {
+		"version": {
+			"baselineMedianMs": 5.3,
+			"maxMedianMs": 20
+		},
+		"format-check": {
+			"baselineMedianMs": 12.8,
+			"maxMedianMs": 40
+		},
+		"step-validate": {
+			"baselineMedianMs": 28.1,
+			"maxMedianMs": 80
+		},
+		"step-discover": {
+			"baselineMedianMs": 191.5,
+			"maxMedianMs": 320
+		},
+		"check": {
+			"baselineMedianMs": 167.9,
+			"maxMedianMs": 95
+		},
+		"versions": {
+			"baselineMedianMs": 155.5,
+			"maxMedianMs": 280
+		},
+		"change-dry-run": {
+			"baselineMedianMs": 135.7,
+			"maxMedianMs": 45
+		},
+		"prepare-release-uncached": {
+			"baselineMedianMs": 206.1,
+			"maxMedianMs": 360
+		},
+		"prepare-release-cached": {
+			"baselineMedianMs": 125.9,
+			"maxMedianMs": 220
+		}
+	}
+}

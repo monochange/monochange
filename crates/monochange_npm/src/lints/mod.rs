@@ -6,6 +6,7 @@ use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::fs;
 use std::path::Path;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use monochange_core::MonochangeResult;
@@ -195,7 +196,12 @@ impl LintSuite for NpmLintSuite {
 		configuration: &WorkspaceConfiguration,
 	) -> MonochangeResult<Vec<LintTarget>> {
 		let discovery = discover_npm_packages(workspace_root)?;
-		collect_npm_lint_targets(workspace_root, configuration, discovery)
+		collect_npm_lint_targets(
+			workspace_root,
+			configuration,
+			discovery,
+			std::collections::HashMap::new(),
+		)
 	}
 
 	fn collect_targets_with_scan(
@@ -204,12 +210,13 @@ impl LintSuite for NpmLintSuite {
 		configuration: &WorkspaceConfiguration,
 		scan: &monochange_core::WorkspaceDiscoveryScan,
 	) -> MonochangeResult<Vec<LintTarget>> {
-		let discovery = crate::discover_npm_packages_from_manifests(
-			workspace_root,
-			&scan.npm_package_jsons,
-			&scan.pnpm_workspaces,
-		)?;
-		collect_npm_lint_targets(workspace_root, configuration, discovery)
+		let (discovery, cached_manifests) =
+			crate::discover_npm_packages_from_manifests_with_contents(
+				workspace_root,
+				&scan.npm_package_jsons,
+				&scan.pnpm_workspaces,
+			)?;
+		collect_npm_lint_targets(workspace_root, configuration, discovery, cached_manifests)
 	}
 }
 
@@ -217,6 +224,7 @@ fn collect_npm_lint_targets(
 	workspace_root: &Path,
 	configuration: &WorkspaceConfiguration,
 	discovery: monochange_core::AdapterDiscovery,
+	mut cached_manifests: std::collections::HashMap<PathBuf, (String, Value)>,
 ) -> MonochangeResult<Vec<LintTarget>> {
 	use rayon::prelude::*;
 
@@ -246,7 +254,7 @@ fn collect_npm_lint_targets(
 		.map(|package| (package.path.as_path(), package.id.as_str()))
 		.collect();
 
-	let lintable: Vec<_> = discovery
+	let lintable: Vec<(monochange_core::PackageRecord, Option<(String, Value)>)> = discovery
 		.packages
 		.into_iter()
 		.filter(|package| {
@@ -254,23 +262,32 @@ fn collect_npm_lint_targets(
 				|| package.manifest_path.starts_with(&target_dir)
 				|| package.manifest_path.starts_with(&git_dir))
 		})
+		.map(|package| {
+			let cached = cached_manifests.remove(&package.manifest_path);
+			(package, cached)
+		})
 		.collect();
 
 	let parsed_targets = lintable
 		.into_par_iter()
-		.map(|package| {
-			let contents = fs::read_to_string(&package.manifest_path).map_err(|error| {
-				monochange_core::MonochangeError::IoSource {
-					path: package.manifest_path.clone(),
-					source: error,
-				}
-			})?;
-			let manifest = serde_json::from_str::<Value>(&contents).map_err(|error| {
-				monochange_core::MonochangeError::Parse {
-					path: package.manifest_path.clone(),
-					source: Box::new(error),
-				}
-			})?;
+		.map(|(package, cached)| {
+			let (contents, manifest) = if let Some(pair) = cached {
+				pair
+			} else {
+				let contents = fs::read_to_string(&package.manifest_path).map_err(|error| {
+					monochange_core::MonochangeError::IoSource {
+						path: package.manifest_path.clone(),
+						source: error,
+					}
+				})?;
+				let manifest = serde_json::from_str::<Value>(&contents).map_err(|error| {
+					monochange_core::MonochangeError::Parse {
+						path: package.manifest_path.clone(),
+						source: Box::new(error),
+					}
+				})?;
+				(contents, manifest)
+			};
 			Ok((package, contents, manifest))
 		})
 		.collect::<MonochangeResult<Vec<_>>>()?;

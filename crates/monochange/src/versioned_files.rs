@@ -50,8 +50,12 @@ pub(crate) struct VersionedFileSite<'a, N> {
 
 #[derive(Debug)]
 pub(crate) enum CachedDocument {
+	#[cfg(feature = "cargo")]
+	CargoToml(toml_edit::DocumentMut),
 	Json(serde_json::Value),
 	Yaml(serde_yaml_ng::Mapping),
+	#[cfg(feature = "npm")]
+	ValidatedPnpmLock(String),
 	Text(String),
 	Bytes(Vec<u8>),
 }
@@ -589,6 +593,9 @@ fn render_cached_document_bytes(
 	document: CachedDocument,
 ) -> MonochangeResult<Vec<u8>> {
 	match document {
+		#[cfg(feature = "cargo")]
+		CachedDocument::CargoToml(document) => Ok(document.to_string().into_bytes()),
+
 		CachedDocument::Json(value) => {
 			let mut rendered = Vec::new();
 			serde_json::to_writer_pretty(&mut rendered, &value)
@@ -602,6 +609,9 @@ fn render_cached_document_bytes(
 				.map(String::into_bytes)
 				.map_err(|error| MonochangeError::Config(error.to_string()))
 		}
+
+		#[cfg(feature = "npm")]
+		CachedDocument::ValidatedPnpmLock(contents) => Ok(contents.into_bytes()),
 
 		CachedDocument::Text(contents) => Ok(contents.into_bytes()),
 
@@ -691,7 +701,22 @@ pub(crate) fn read_cached_document(
 
 	match kind {
 		#[cfg(feature = "cargo")]
-		VersionedFileKind::Cargo(_) => {
+		VersionedFileKind::Cargo(monochange_cargo::CargoVersionedFileKind::Manifest) => {
+			let Some(contents) = text_contents else {
+				return Err(MonochangeError::Config(format!(
+					"failed to parse {} as text",
+					path.display()
+				)));
+			};
+			let document = contents
+				.parse::<toml_edit::DocumentMut>()
+				.map_err(|error| {
+					MonochangeError::Config(format!("failed to parse {}: {error}", path.display()))
+				})?;
+			Ok(CachedDocument::CargoToml(document))
+		}
+		#[cfg(feature = "cargo")]
+		VersionedFileKind::Cargo(monochange_cargo::CargoVersionedFileKind::Lock) => {
 			let Some(contents) = text_contents else {
 				return Err(MonochangeError::Config(format!(
 					"failed to parse {} as text",
@@ -701,9 +726,21 @@ pub(crate) fn read_cached_document(
 			Ok(CachedDocument::Text(contents))
 		}
 		#[cfg(feature = "npm")]
+		VersionedFileKind::Npm(monochange_npm::NpmVersionedFileKind::PnpmLock) => {
+			let Some(contents) = text_contents else {
+				return Err(MonochangeError::Config(format!(
+					"failed to parse {} as text",
+					path.display()
+				)));
+			};
+			monochange_npm::validate_pnpm_lock_text(&contents).map_err(|error| {
+				MonochangeError::Config(format!("failed to parse {}: {error}", path.display()))
+			})?;
+			Ok(CachedDocument::ValidatedPnpmLock(contents))
+		}
+		#[cfg(feature = "npm")]
 		VersionedFileKind::Npm(
-			monochange_npm::NpmVersionedFileKind::PnpmLock
-			| monochange_npm::NpmVersionedFileKind::YarnLock
+			monochange_npm::NpmVersionedFileKind::YarnLock
 			| monochange_npm::NpmVersionedFileKind::BunLock
 			| monochange_npm::NpmVersionedFileKind::Manifest,
 		) => {
@@ -1770,12 +1807,61 @@ fn apply_versioned_file_definition_to_paths_inner(
 
 		let mut document = read_cached_document(updates, &resolved_path, ecosystem_type)?;
 
+		#[cfg(feature = "cargo")]
+		if kind == VersionedFileKind::Cargo(monochange_cargo::CargoVersionedFileKind::Manifest) {
+			document = match document {
+				CachedDocument::Text(contents) => {
+					let parsed = contents
+						.parse::<toml_edit::DocumentMut>()
+						.map_err(|error| {
+							MonochangeError::Config(format!(
+								"failed to parse {}: {error}",
+								resolved_path.display()
+							))
+						})?;
+					CachedDocument::CargoToml(parsed)
+				}
+				other => other,
+			};
+		}
+
+		#[cfg(feature = "npm")]
+		if kind == VersionedFileKind::Npm(monochange_npm::NpmVersionedFileKind::PnpmLock) {
+			document = match document {
+				CachedDocument::Text(contents) => {
+					monochange_npm::validate_pnpm_lock_text(&contents).map_err(|error| {
+						MonochangeError::Config(format!(
+							"failed to parse {}: {error}",
+							resolved_path.display()
+						))
+					})?;
+					CachedDocument::ValidatedPnpmLock(contents)
+				}
+				other => other,
+			};
+		}
+
 		match (&mut document, kind) {
 			#[cfg(feature = "cargo")]
-			(CachedDocument::Text(contents), VersionedFileKind::Cargo(kind)) => {
+			(CachedDocument::CargoToml(parsed), VersionedFileKind::Cargo(kind)) => {
+				monochange_cargo::update_versioned_file(
+					parsed,
+					kind,
+					&fields,
+					effective_owner_version,
+					shared_release_version.map(String::as_str),
+					&versioned_deps,
+					&raw_versions,
+				);
+			}
+			#[cfg(feature = "cargo")]
+			(
+				CachedDocument::Text(contents),
+				VersionedFileKind::Cargo(monochange_cargo::CargoVersionedFileKind::Lock),
+			) => {
 				*contents = monochange_cargo::update_versioned_file_text(
 					contents,
-					kind,
+					monochange_cargo::CargoVersionedFileKind::Lock,
 					&fields,
 					effective_owner_version,
 					shared_release_version.map(String::as_str),
@@ -1788,6 +1874,14 @@ fn apply_versioned_file_definition_to_paths_inner(
 						resolved_path.display()
 					))
 				})?;
+			}
+			#[cfg(feature = "npm")]
+			(
+				CachedDocument::ValidatedPnpmLock(contents),
+				VersionedFileKind::Npm(monochange_npm::NpmVersionedFileKind::PnpmLock),
+			) => {
+				*contents =
+					monochange_npm::update_pnpm_lock_text_validated(contents, &raw_versions);
 			}
 			#[cfg(feature = "npm")]
 			(CachedDocument::Text(contents), VersionedFileKind::Npm(kind)) => {
@@ -1808,14 +1902,6 @@ fn apply_versioned_file_definition_to_paths_inner(
 					*contents = monochange_npm::update_bun_lock(contents, &raw_versions);
 				} else if kind == monochange_npm::NpmVersionedFileKind::YarnLock {
 					*contents = monochange_npm::update_yarn_lock(contents, &raw_versions);
-				} else if kind == monochange_npm::NpmVersionedFileKind::PnpmLock {
-					*contents = monochange_npm::update_pnpm_lock_text(contents, &raw_versions)
-						.map_err(|error| {
-							MonochangeError::Config(format!(
-								"failed to parse {}: {error}",
-								resolved_path.display()
-							))
-						})?;
 				}
 			}
 			#[cfg(feature = "npm")]

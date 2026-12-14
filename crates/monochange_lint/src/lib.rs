@@ -226,8 +226,34 @@ impl Linter {
 		let scan_mask = active_suites
 			.iter()
 			.fold(0u16, |mask, (_, suite)| mask | suite.discovery_scan_mask());
-		let shared_scan = (scan_mask != 0)
-			.then(|| monochange_core::WorkspaceDiscoveryScan::scan(workspace_root, scan_mask));
+		let pruned_exclude_dirs: Vec<PathBuf> = self
+			.settings
+			.exclude
+			.iter()
+			.filter_map(|pattern| {
+				let prefix = pattern
+					.trim()
+					.trim_start_matches("./")
+					.strip_suffix("/**")?;
+				(!prefix.is_empty() && !monochange_core::workspace_glob_has_magic(prefix))
+					.then(|| PathBuf::from(prefix))
+			})
+			.collect();
+		let shared_scan = (scan_mask != 0).then(|| {
+			if pruned_exclude_dirs.is_empty() {
+				monochange_core::WorkspaceDiscoveryScan::scan(workspace_root, scan_mask)
+			} else {
+				monochange_core::WorkspaceDiscoveryScan::scan_pruned(
+					workspace_root,
+					scan_mask,
+					|relative_dir| {
+						pruned_exclude_dirs
+							.iter()
+							.any(|excluded| relative_dir == excluded.as_path())
+					},
+				)
+			}
+		});
 
 		let collected: Vec<(
 			&str,
