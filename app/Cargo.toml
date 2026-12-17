@@ -24,6 +24,9 @@ server_fn = { version = "0.9.0-rc1", default-features = false }
 # the source. To upgrade, change these versions and the root
 # [workspace.metadata.bin] leptoskit_cli version together, then regenerate
 # every leptoskit lockfile in one deliberate change.
+leptoskit_axum = { version = "0.5.1", default-features = false }
+leptoskit_config = { version = "0.5.1", default-features = false }
+leptoskit_mcp = { version = "0.5.1", default-features = false, features = ["server"] }
 leptoskit_router = { version = "0.5.1", default-features = false }
 leptoskit_rpc = { version = "0.5.1", default-features = false }
 leptoskit_plugin_web_auth = { version = "0.5.1", default-features = false }

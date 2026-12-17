@@ -323,6 +323,7 @@ fn content_type_for_extension(ext: Option<&str>) -> &'static str {
 		Some("webp") => "image/webp",
 		Some("jpg" | "jpeg") => "image/jpeg",
 		Some("json") => "application/json",
+		Some("zip") => "application/zip",
 		Some("webmanifest") => "application/manifest+json",
 		Some("html") => "text/html; charset=utf-8",
 		Some("txt") => "text/plain; charset=utf-8",

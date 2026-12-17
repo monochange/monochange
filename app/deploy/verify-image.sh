@@ -22,7 +22,7 @@ cleanup() {
 trap cleanup EXIT
 printf '%s' ci-service-account-test-token >"$token"
 chmod 600 "$token"
-docker run -d --name "$name" -p "127.0.0.1:${port}:3000" \
+docker run -d --user 0:0 --name "$name" -p "127.0.0.1:${port}:3000" \
 	--mount "type=bind,source=$token,target=/run/secrets/onepassword_service_account_token,readonly" \
 	-e MONOSECRET_PROFILE=production -e MONOSECRET_PROVIDER=env \
 	-e OP_SERVICE_ACCOUNT_TOKEN_FILE=/run/secrets/onepassword_service_account_token \
@@ -40,10 +40,17 @@ fi
 docker exec "$name" sh -c 'test "$(awk "/^Uid:/{print \$2}" /proc/1/status)" = 1000'
 docker exec "$name" sh -c 'test "$(awk "/^NoNewPrivs:/{print \$2}" /proc/1/status)" = 1'
 
+curl --fail --silent --show-error "$base/monochange-mcp.zip" -o "$modules/plugins.zip"
+unzip -tq "$modules/plugins.zip"
+curl --fail --silent --show-error "$base/.well-known/oauth-protected-resource/mcp" |
+	jq -e '.resource == "https://monochange.dev/mcp"'
+test "$(curl -sS -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' \
+	-d '{"jsonrpc":"2.0","method":"tools/list","id":1}' "$base/mcp")" = 401
+
 # Both frontend namespaces ship in one deployment tree (pkg/site for the
 # website entry, pkg/projects for the product entry), the shell-referenced
 # public assets, and the deployed WOFF2 fonts.
-for path in / /changelog /book /book/guide/02-setup \
+for path in /healthz /readyz / /changelog /book /book/guide/02-setup \
 	/book-assets/branding/logo-280.png /icons/github.svg /icons/rust.svg \
 	/favicon.ico /favicon.svg /site.webmanifest /branding/mark.svg /branding/social.png \
 	/fonts/bricolage-800.woff2 /fonts/hanken-400.woff2 /fonts/hanken-700.woff2 \

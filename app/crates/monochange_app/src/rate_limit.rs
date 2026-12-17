@@ -324,7 +324,10 @@ impl RateLimit {
 			Some(Surface::CiDecide)
 		} else if self.limits.server_fn_paths.contains(path) {
 			Some(Surface::ServerFunction)
-		} else if path.starts_with("/api/") && path != WEBHOOK_PATH {
+		} else if (path.starts_with("/api/") && path != WEBHOOK_PATH)
+			|| path.starts_with("/oauth/")
+			|| path == "/mcp"
+		{
 			Some(Surface::Rest)
 		} else {
 			None

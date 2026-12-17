@@ -74,6 +74,11 @@ pub enum Principal {
 	Stale,
 	Browser(BrowserPrincipal),
 	Client(ClientPrincipal),
+	/// Only constructed inside an authorized Cloud tool.
+	Agent {
+		user_id: i32,
+		account: SessionUser,
+	},
 }
 
 impl Principal {
@@ -82,6 +87,7 @@ impl Principal {
 	pub fn user_id(&self) -> Option<i32> {
 		match self {
 			Self::Browser(user) => Some(user.user_id),
+			Self::Agent { user_id, .. } => Some(*user_id),
 			Self::Client(user) => Some(user.user_id),
 			_ => None,
 		}
@@ -91,6 +97,7 @@ impl Principal {
 	#[must_use]
 	pub fn session_user(&self) -> Option<SessionUser> {
 		match self {
+			Self::Agent { account, .. } => Some(account.clone()),
 			Self::Browser(user) => {
 				Some(SessionUser {
 					github_id: user.github_id,
@@ -233,7 +240,9 @@ pub async fn principal_middleware(
 	next: Next,
 ) -> Response {
 	let headers_ref = request.headers();
-	if is_static_public_asset(request.uri().path())
+
+	if request.uri().path() == "/mcp"
+		|| is_static_public_asset(request.uri().path())
 		|| (!headers_ref.contains_key(axum::http::header::AUTHORIZATION)
 			&& !headers_ref.contains_key(axum::http::header::COOKIE))
 	{

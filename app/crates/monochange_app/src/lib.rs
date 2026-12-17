@@ -9,6 +9,8 @@
 pub mod app;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod book;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod cloud;
 pub use monochange_projects::color_mode;
 pub mod components;
 pub use monochange_projects::error;

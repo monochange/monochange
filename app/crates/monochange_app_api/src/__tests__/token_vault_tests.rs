@@ -1,5 +1,7 @@
 //! Unit tests for the database token vault.
 
+#![allow(clippy::disallowed_methods)]
+
 use super::SEALED_PREFIX;
 use super::TokenVault;
 use super::TokenVaultError;
@@ -120,4 +122,41 @@ fn separates_github_token_and_model_key_aads() {
 		vault.open_with_purpose("plaintext-model-key", VaultPurpose::ModelKey),
 		Err(TokenVaultError::Malformed)
 	);
+}
+
+#[tokio::test]
+async fn import_checks_every_credential_and_rejects_a_different_key_or_purpose() {
+	let db = monochange_app_db::create_pool("sqlite::memory:")
+		.await
+		.unwrap();
+	monochange_app_db::run_migrations(&db).await.unwrap();
+	let vault = TokenVault::new("original").unwrap();
+	vault.verify_import(&db).await.unwrap();
+	sqlx::query("INSERT INTO users (id, github_id, github_login, github_access_token, github_refresh_token) VALUES (1, 101, 'alice', ?, ?)")
+		.bind(vault.seal("access")).bind(vault.seal("refresh")).execute(&db).await.unwrap();
+	sqlx::query("INSERT INTO model_keys (user_id, label, provider, model, sealed_api_key, key_hint) VALUES (1, 'test', 'ollama', 'local', ?, 'test')")
+		.bind(vault.seal_with_purpose("model", VaultPurpose::ModelKey)).execute(&db).await.unwrap();
+	vault.verify_import(&db).await.unwrap();
+	assert!(
+		TokenVault::new("different")
+			.unwrap()
+			.verify_import(&db)
+			.await
+			.is_err()
+	);
+
+	sqlx::query("UPDATE model_keys SET sealed_api_key = ?")
+		.bind(vault.seal("wrong purpose"))
+		.execute(&db)
+		.await
+		.unwrap();
+	assert!(vault.verify_import(&db).await.is_err());
+	sqlx::query("UPDATE users SET github_refresh_token = 'v1:broken'")
+		.execute(&db)
+		.await
+		.unwrap();
+	assert!(matches!(
+		vault.verify_import(&db).await,
+		Err(super::ImportError::Vault(TokenVaultError::Malformed))
+	));
 }

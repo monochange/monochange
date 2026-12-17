@@ -315,3 +315,55 @@ pub async fn switch_connect_account(next: String) -> Result<(), server_fn::Serve
 	leptos_axum::redirect(&next, false);
 	Ok(())
 }
+
+/// List Cloud grants separately from read-only device credentials.
+#[cfg_attr(
+	not(target_arch = "wasm32"),
+	monochange_rpc_macros::api(crate = "leptoskit_rpc", tag = "session")
+)]
+#[server(endpoint = "list_cloud_grants")]
+pub async fn list_cloud_grants() -> Result<Vec<(String, String, String)>, server_fn::ServerFnError>
+{
+	let user = require_browser().await?;
+	let state = expect_context::<Arc<AppState>>();
+	let sessions = client_sessions::list_sessions(&state.db, user.user_id)
+		.await
+		.map_err(|_| server_fn::ServerFnError::new("Connection list unavailable"))?;
+	Ok(sessions
+		.into_iter()
+		.filter_map(|session| {
+			let (access, source) = crate::cloud::connection(&session.client)?;
+			let expires = chrono::DateTime::from_timestamp(session.expires_at, 0)?;
+			(session.session_epoch == user.epoch && expires > chrono::Utc::now()).then(|| {
+				(
+					session.id,
+					format!("{source} · {}", access.title()),
+					expires.format("%d %b %Y %H:%M UTC").to_string(),
+				)
+			})
+		})
+		.collect())
+}
+
+/// Issue an opaque, revocable token for clients with bearer-header support.
+#[cfg_attr(
+	not(target_arch = "wasm32"),
+	monochange_rpc_macros::api(crate = "leptoskit_rpc", tag = "session")
+)]
+#[server(endpoint = "create_cloud_token")]
+pub async fn create_cloud_token(scope: String) -> Result<String, server_fn::ServerFnError> {
+	use leptoskit_mcp::AccessLevels;
+	let user = require_browser().await?;
+	require_same_origin().await?;
+	let state = expect_context::<Arc<AppState>>();
+	let access = crate::cloud::Access::from_scope(&scope)
+		.ok_or_else(|| server_fn::ServerFnError::new("Invalid Cloud access level"))?;
+	let response = expect_context::<leptos_axum::ResponseOptions>();
+	response.insert_header(
+		axum::http::header::CACHE_CONTROL,
+		axum::http::HeaderValue::from_static("no-store"),
+	);
+	crate::cloud::issue(&state, user.user_id, user.epoch, access, None)
+		.await
+		.map_err(|_| server_fn::ServerFnError::new("Could not create a Cloud token"))
+}

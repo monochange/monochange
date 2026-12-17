@@ -1,8 +1,8 @@
 //! Server functions — product UI RPCs that run on the server.
 //!
-//! These use Leptos `#[server]` (and, as the leptoskit port lands,
-//! `leptoskit_rpc` `#[api]`) so the same signatures compile to client-side
-//! fetch calls and server-side implementations.
+//! Leptos `#[server]` generates client calls and server implementations.
+//! The `#[api]` attributes register their schemas with leptoskit RPC.
+//! The Cloud MCP inventory separately opts in to specific product operations.
 //!
 //! Wire DTOs that extension/native guests need live in `monochange_shared`
 //! and are re-exported from these modules so existing imports keep working.

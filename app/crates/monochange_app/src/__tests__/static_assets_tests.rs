@@ -164,3 +164,11 @@ fn accepts_encoding_respects_q_values() {
 	assert!(accepts_encoding(&headers, "gzip"));
 	assert!(!accepts_encoding(&headers, "br"));
 }
+
+#[test]
+fn plugin_bundle_is_a_zip_download() {
+	assert_eq!(
+		super::content_type_for_extension(Some("zip")),
+		"application/zip"
+	);
+}

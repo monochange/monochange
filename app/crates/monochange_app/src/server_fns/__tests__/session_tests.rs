@@ -810,3 +810,81 @@ async fn account_switch_keeps_only_a_same_origin_consent_return() {
 			.is_err()
 	);
 }
+
+#[tokio::test]
+async fn cloud_mcp_tokens_require_browser_consent_and_belong_to_their_owner() {
+	use super::create_cloud_token;
+	use super::list_cloud_grants;
+	let state = state().await;
+	let (owner, response) = context(&state, Some(cookie(&state, 1, 100)), Some(SITE_ORIGIN));
+	for (cookie, origin) in [
+		(None, Some(SITE_ORIGIN)),
+		(
+			Some(cookie(&state, 1, 100)),
+			Some("https://untrusted.example"),
+		),
+	] {
+		let (other, _) = context(&state, cookie, origin);
+		assert!(
+			other
+				.with(|| ScopedFuture::new(create_cloud_token("cloud:manage".into())))
+				.await
+				.is_err()
+		);
+	}
+	assert!(
+		owner
+			.with(|| ScopedFuture::new(create_cloud_token("native".into())))
+			.await
+			.is_err()
+	);
+	let token = owner
+		.with(|| ScopedFuture::new(create_cloud_token("cloud:manage".into())))
+		.await
+		.unwrap();
+	assert_eq!(
+		response.0.read().unwrap().headers[header::CACHE_CONTROL],
+		"no-store"
+	);
+	assert!(token.starts_with("mcp_"));
+	assert!(
+		owner
+			.with(|| ScopedFuture::new(list_client_sessions()))
+			.await
+			.unwrap()
+			.is_empty()
+	);
+
+	let grants = owner
+		.with(|| ScopedFuture::new(list_cloud_grants()))
+		.await
+		.unwrap();
+	assert_eq!(grants.len(), 1);
+	assert!(grants[0].1.contains("Manage"));
+	let (bob, _) = context(&state, Some(cookie(&state, 2, 200)), Some(SITE_ORIGIN));
+	assert!(
+		bob.with(|| ScopedFuture::new(list_cloud_grants()))
+			.await
+			.unwrap()
+			.is_empty()
+	);
+	let _ = bob
+		.with(|| ScopedFuture::new(revoke_client_session(grants[0].0.clone())))
+		.await;
+	assert!(
+		client_sessions::resolve_session(&state.db, &token)
+			.await
+			.unwrap()
+			.is_some()
+	);
+	owner
+		.with(|| ScopedFuture::new(revoke_client_session(grants[0].0.clone())))
+		.await
+		.unwrap();
+	assert!(
+		client_sessions::resolve_session(&state.db, &token)
+			.await
+			.unwrap()
+			.is_none()
+	);
+}
