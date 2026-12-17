@@ -20,18 +20,15 @@ fn unified_diff_handles_identical_insert_delete_modify_and_multi_hunks() {
 	assert!(no_nl.contains("-old\n\\ No newline at end of file"));
 	assert!(no_nl.contains("+new\n\\ No newline at end of file"));
 
-	let before = (1..=20).map(|i| format!("line {i}\n")).collect::<String>();
-	let after = (1..=20)
-		.map(|i| {
-			if i == 2 {
-				"LINE 2\n".to_string()
-			} else if i == 19 {
-				"LINE 19\n".to_string()
-			} else {
-				format!("line {i}\n")
-			}
-		})
-		.collect::<String>();
+	let mut before = String::new();
+	let mut after = String::new();
+	for i in 1..=20 {
+		writeln!(before, "line {i}")
+			.unwrap_or_else(|error| panic!("failed to write before fixture line {i}: {error}"));
+		let label = if matches!(i, 2 | 19) { "LINE" } else { "line" };
+		writeln!(after, "{label} {i}")
+			.unwrap_or_else(|error| panic!("failed to write after fixture line {i}: {error}"));
+	}
 	let split = render_unified_diff(&before, &after, "a/f", "b/f", 2);
 	assert_eq!(split.matches("@@ -").count(), 2);
 	assert!(split.contains("-line 2\n+LINE 2"));
