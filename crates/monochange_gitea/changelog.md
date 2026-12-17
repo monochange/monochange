@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 This changelog is managed by [monochange](https://github.com/monochange/monochange).
 
+## [0.27.0](https://github.com/monochange/monochange/releases/tag/v0.27.0) (2026-12-14)
+
+### Changed
+
+#### No package-specific changes were recorded; `monochange_gitea` was updated to 0.27.0 as part of group `main`.
+
 ## [0.26.0](https://github.com/monochange/monochange/releases/tag/v0.26.0) (2026-12-10)
 
 ### 🚀 Feature
