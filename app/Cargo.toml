@@ -48,8 +48,8 @@ governor = { version = "0.10", default-features = false, features = ["std", "das
 sqlx = { version = "0.8", features = ["runtime-tokio", "sqlite", "chrono", "uuid"] }
 
 # Secrets
-monosecret = { version = "0.5.4", default-features = false, features = ["runtime"] }
-monosecret_derive = "0.5.4"
+monosecret = { version = "0.5.5", default-features = false, features = ["runtime"] }
+monosecret_derive = "0.5.5"
 
 # Serialization
 serde = { version = "1", features = ["derive"] }
