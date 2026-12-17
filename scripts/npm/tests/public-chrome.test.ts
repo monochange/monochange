@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { Session } from "node:inspector";
 import { runInNewContext } from "node:vm";
-import { Window } from "happy-dom";
+import { type HTMLElement, type HTMLInputElement, Window } from "happy-dom";
 import { afterAll, expect, test, vi } from "vitest";
 
 const coverage = new Session();
@@ -333,8 +333,8 @@ test("book drawer, copy button, scroll-spy, and search dialog work with zero WAS
 	// Mock heading rects for scroll-spy before DOMContentLoaded runs initDom.
 	const secA = app.document.getElementById("sec-a") as HTMLElement;
 	const secB = app.document.getElementById("sec-b") as HTMLElement;
-	secA.getBoundingClientRect = () => ({ top: 40 }) as DOMRect;
-	secB.getBoundingClientRect = () => ({ top: 300 }) as DOMRect;
+	secA.getBoundingClientRect = () => new app.window.DOMRect(0, 40);
+	secB.getBoundingClientRect = () => new app.window.DOMRect(0, 300);
 	app.document.dispatchEvent(new app.window.Event("DOMContentLoaded"));
 	expect(app.document.documentElement.classList.contains("is-mac")).toBe(true);
 	app.flushRaf();
@@ -344,7 +344,7 @@ test("book drawer, copy button, scroll-spy, and search dialog work with zero WAS
 	).toBe(true);
 
 	// Scroll throttles duplicate scroll events until rAF runs.
-	secB.getBoundingClientRect = () => ({ top: 80 }) as DOMRect;
+	secB.getBoundingClientRect = () => new app.window.DOMRect(0, 80);
 	app.window.dispatchEvent(new app.window.Event("scroll"));
 	app.window.dispatchEvent(new app.window.Event("scroll"));
 	app.flushRaf();
