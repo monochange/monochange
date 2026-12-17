@@ -27,7 +27,8 @@ function extractToolNamesFromTemplate(contents) {
 }
 
 function extractToolNamesFromServer(contents) {
-	return new Set([...contents.matchAll(/name = "(monochange_[^"]+)"/g)].map((match) => match[1]));
+	const names = contents.matchAll(/^\s*ToolDescriptor\s*\{\s*name:\s*"([^"]+)"/gm);
+	return new Set([...names].map((match) => match[1]));
 }
 
 function assertSetEquals(label, actual, expected) {
