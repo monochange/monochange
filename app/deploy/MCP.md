@@ -4,7 +4,7 @@ Use the remote HTTP endpoint `https://monochange.dev/mcp`. The plugin bundle con
 
 ## Connect
 
-1. Open **Account and devices → AI connections** at [monochange.dev](https://monochange.dev/account#cloud). Start with read-only access.
+1. Open **Account and devices → AI connections** at [monochange.dev](https://monochange.dev/oauth/connections). Start with read-only access.
 2. For a client with remote MCP support, add the endpoint in its connector settings. If the client supports public OAuth with dynamic registration and S256, approve the connection in the browser after checking the return address and account. If the callback is unregistered, the operator must verify and allowlist the exact HTTPS address.
 3. For clients that support custom headers, create a token under AI connections and store it in the client's secret store. Send it as `Authorization: Bearer <token>`. Never paste the token into a prompt or check it into a project. Use a separate grant per assistant. Each grant expires in 30 days. Reconnect to renew, or revoke it from Account at any time.
 4. Ask “Which projects can I manage?” Then try “Show the improvements closest to their vote threshold for this project” or “Which automatic plans need my review?” Check the repository and proposed changes before granting management access.

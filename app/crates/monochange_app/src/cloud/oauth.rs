@@ -24,6 +24,7 @@ use axum::routing::post;
 use leptos::prelude::*;
 use leptoskit_mcp::AccessLevels;
 use monochange_app_api::AppState;
+use monochange_app_api::sessions::BrowserPrincipal;
 use monochange_app_api::sessions::Principal;
 use monochange_app_db::client_sessions;
 use serde::Deserialize;
@@ -112,6 +113,10 @@ fn routes(authority: Authority) -> Router {
 		.route("/.well-known/oauth-protected-resource", get(resource))
 		.route("/.well-known/oauth-authorization-server", get(metadata))
 		.route("/oauth/register", post(register))
+		.route(
+			"/oauth/connections",
+			get(connections).post(change_connection),
+		)
 		.route("/oauth/authorize", get(authorize).post(decide))
 		.route("/oauth/token", post(exchange))
 		.layer(DefaultBodyLimit::max(8192))
@@ -251,12 +256,11 @@ async fn authorize(
 	Ok(Html(format!("<!DOCTYPE html>{html}")).into_response())
 }
 
-async fn decide(
-	State(auth): State<Authority>,
-	Extension(principal): Extension<Principal>,
-	headers: HeaderMap,
-	Form(request): Form<Authorization>,
-) -> Result<Redirect, Failure> {
+fn consent_user(
+	auth: &Authority,
+	principal: Principal,
+	headers: &HeaderMap,
+) -> Result<BrowserPrincipal, Failure> {
 	let Principal::Browser(user) = principal else {
 		return Err(Failure("access_denied"));
 	};
@@ -268,6 +272,16 @@ async fn decide(
 	{
 		return Err(Failure("access_denied"));
 	}
+	Ok(user)
+}
+
+async fn decide(
+	State(auth): State<Authority>,
+	Extension(principal): Extension<Principal>,
+	headers: HeaderMap,
+	Form(request): Form<Authorization>,
+) -> Result<Redirect, Failure> {
+	let user = consent_user(&auth, principal, &headers)?;
 	let cap = auth.validate(&request)?;
 	let mut redirect =
 		url::Url::parse(&request.redirect_uri).map_err(|_| Failure("invalid_redirect_uri"))?;
@@ -355,7 +369,7 @@ async fn exchange(
 	))
 }
 
-pub(crate) async fn issue(
+async fn issue(
 	state: &AppState,
 	user: i32,
 	epoch: i64,
@@ -370,6 +384,10 @@ pub(crate) async fn issue(
 	client_sessions::create_session(&state.db, user, &client, epoch, &token).await?;
 	Ok(token)
 }
+
+mod connections;
+use connections::change_connection;
+use connections::connections;
 
 #[cfg(test)]
 #[path = "__tests__/oauth_tests.rs"]

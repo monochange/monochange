@@ -29,7 +29,6 @@ use crate::server_fns::organizations;
 use crate::server_fns::portal;
 
 mod oauth;
-pub(crate) use oauth::issue;
 
 leptoskit_mcp::levels! {
 	#[default_cap = Read]
@@ -45,7 +44,7 @@ leptoskit_mcp::levels! {
 
 /// The client column holds the grant scope and, for OAuth, its verified callback host.
 /// Device session kinds never match a Cloud scope.
-pub(crate) fn connection(client: &str) -> Option<(Access, &str)> {
+fn connection(client: &str) -> Option<(Access, &str)> {
 	let (scope, source) = client.split_once(' ').unwrap_or((client, "Personal token"));
 	Some((Access::from_scope(scope)?, source))
 }

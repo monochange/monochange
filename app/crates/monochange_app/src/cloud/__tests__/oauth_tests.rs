@@ -194,3 +194,82 @@ async fn cloud_mcp_authorization_binds_consent_client_resource_and_verifier() {
 		assert_eq!(send(&router, exchange()).await.0, StatusCode::BAD_REQUEST);
 	}
 }
+
+#[tokio::test]
+async fn personal_tokens_require_browser_consent_and_belong_to_their_owner() {
+	let auth = authority().await;
+	let anonymous = routes(auth.clone()).layer(Extension(Principal::Anonymous));
+	let signed_in = |user_id| {
+		routes(auth.clone()).layer(Extension(Principal::Browser(BrowserPrincipal {
+			user_id,
+			github_id: 101,
+			github_login: "alice".into(),
+			github_avatar_url: None,
+			plan_tier: "free".into(),
+			epoch: 0,
+		})))
+	};
+	let alice = signed_in(1);
+	let bob = signed_in(2);
+	let path = "/oauth/connections";
+	let page = || Request::get(path).body(Body::empty()).unwrap();
+	let create = "action=create&scope=cloud%3Amanage";
+	let (status, headers, _) = send(&anonymous, page()).await;
+	assert_eq!(status, StatusCode::SEE_OTHER);
+	assert_eq!(
+		headers[header::LOCATION],
+		"/login?next=%2Foauth%2Fconnections"
+	);
+	for (router, body, origin) in [
+		(&anonymous, create, ORIGIN),
+		(&alice, create, "https://untrusted.example"),
+		(&alice, "action=create&scope=native", ORIGIN),
+	] {
+		let (status, ..) = send(router, post(path, body.into(), origin)).await;
+		assert_eq!(status, StatusCode::BAD_REQUEST);
+	}
+	let (status, _, html) = send(&alice, post(path, create.into(), ORIGIN)).await;
+	assert_eq!(status, StatusCode::OK);
+	let token = html
+		.split_once("<code>mcp_")
+		.unwrap()
+		.1
+		.split_once("</code>")
+		.unwrap()
+		.0;
+	let token = format!("mcp_{token}");
+	let grant = client_sessions::resolve_session(&auth.app.db, &token)
+		.await
+		.unwrap()
+		.unwrap();
+	assert_eq!(grant.client, "cloud:manage");
+	assert_eq!(grant.user_id, 1);
+	let (_, _, html) = send(&alice, page()).await;
+	assert!(html.contains("Personal token"));
+	assert!(html.contains("Manage projects"));
+	assert!(!html.contains(&token));
+	assert!(!send(&bob, page()).await.2.contains(&grant.id));
+	let revoke = || post(path, format!("action=revoke&id={}", grant.id), ORIGIN);
+	send(&bob, revoke()).await;
+	assert!(
+		client_sessions::resolve_session(&auth.app.db, &token)
+			.await
+			.unwrap()
+			.is_some()
+	);
+	let (status, headers, _) = send(&alice, revoke()).await;
+	assert_eq!(status, StatusCode::SEE_OTHER);
+	assert_eq!(headers[header::LOCATION], path);
+	assert!(
+		client_sessions::resolve_session(&auth.app.db, &token)
+			.await
+			.unwrap()
+			.is_none()
+	);
+	assert!(
+		send(&alice, page())
+			.await
+			.2
+			.contains("No active AI connections")
+	);
+}

@@ -669,12 +669,13 @@ async fn existing_browser_login_can_inspect_grants_but_cannot_act_as_an_agent() 
 		.execute(&state.db).await.unwrap();
 	let login = monochange_app_api::create_token(&state.jwt_secret, 1, 101, "alice", 0).unwrap();
 	let cookie = format!("{}={login}", monochange_app_api::oauth::SESSION_COOKIE_NAME);
-	let grant = crate::cloud::issue(
-		&state,
+	let grant = "mcp_saved";
+	monochange_app_db::client_sessions::create_session(
+		&state.db,
 		1,
+		"cloud:read assistant.example",
 		0,
-		crate::cloud::Access::Read,
-		Some("assistant.example"),
+		grant,
 	)
 	.await
 	.unwrap();
@@ -692,6 +693,21 @@ async fn existing_browser_login_can_inspect_grants_but_cannot_act_as_an_agent() 
 	assert_eq!(page.status(), StatusCode::OK);
 
 	let page = html(page).await;
+	assert!(page.contains("AI connections"));
+	assert!(page.contains("href=\"/oauth/connections\""));
+	let page = app
+		.clone()
+		.oneshot(
+			Request::get("/oauth/connections")
+				.header("cookie", &cookie)
+				.body(Body::empty())
+				.unwrap(),
+		)
+		.await
+		.unwrap();
+	assert_eq!(page.status(), StatusCode::OK);
+	assert_eq!(page.headers()["cache-control"], "no-store");
+	let page = html(page).await;
 	for text in [
 		"AI connections",
 		"assistant.example",
@@ -700,7 +716,7 @@ async fn existing_browser_login_can_inspect_grants_but_cannot_act_as_an_agent() 
 	] {
 		assert!(page.contains(text), "{text} missing in account page");
 	}
-	assert!(!page.contains(&grant));
+	assert!(!page.contains(grant));
 	let denied = app
 		.oneshot(
 			Request::post("/mcp")
