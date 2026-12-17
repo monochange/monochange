@@ -41,8 +41,10 @@ in
         p.fonttools
         p.brotli
       ]))
+      restic
       rustup
       shfmt
+      sqlite
       taplo
       unzip
       which

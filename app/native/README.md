@@ -10,4 +10,6 @@ The guest uses upstream web-auth, crypto, HTTP, secure-store, and linking plugin
 
 Run builds through the devenv shell and mbx Cargo shim. Use the repository-managed Leptoskit CLI at the revision pinned in root Cargo metadata. The platform commands are `leptoskit native build ios-simulator` and `leptoskit native build android` for arm64 Android emulators/devices (`android-x86_64` for an x86 emulator). Xcode, the Android SDK/NDK, and the matching Rust targets must be available. Inspect `leptoskit doctor --all` in that environment before changing toolchains.
 
+The website release candidate runs the host builds on Linux and macOS in `app-ci`. It checks an unsigned Android release and an iOS simulator application. Store signing and distribution are separate maintainer actions. For the Cloud cutover, test a previously connected device, a new sign-in, sign-out and revocation against the same origin. See the [cutover checklist](../deploy/CLOUD.md).
+
 The root package only anchors host packaging. `ios/` and `android/` register the configured plugins; generated hosts and local artifacts remain under ignored `.leptoskit/` and managed build directories.

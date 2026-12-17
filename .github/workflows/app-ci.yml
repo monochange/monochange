@@ -8,6 +8,8 @@ on:
       - "app/**"
       - "Dockerfile"
       - ".dockerignore"
+      - ".leptoskitignore"
+      - "fixtures/tests/app-sqlite-release-upgrade/**"
       - ".github/workflows/app-ci.yml"
       - "leptoskit.workspace.toml"
       - "fixtures/tests/digitalocean-rollout/**"
@@ -32,6 +34,8 @@ on:
       - "app/**"
       - "Dockerfile"
       - ".dockerignore"
+      - ".leptoskitignore"
+      - "fixtures/tests/app-sqlite-release-upgrade/**"
       - ".github/workflows/app-ci.yml"
       - "leptoskit.workspace.toml"
       - "fixtures/tests/digitalocean-rollout/**"
@@ -97,6 +101,12 @@ jobs:
           scripts/npm/tests/theme-init.test.ts
           scripts/npm/tests/website-size.test.ts
 
+      - name: rehearse encrypted Cloud backup and restore
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends restic sqlite3
+          app/deploy/test-cloud-data.sh
+
       - name: test installed deployment helpers in isolated Linux
         run: |
           docker run --rm \
@@ -143,6 +153,50 @@ jobs:
           JWT_SECRET: "ci-test-jwt-secret-key-123"
           GITHUB_CLIENT_ID: "ci-test-client-id"
           GITHUB_CLIENT_SECRET: "ci-test-client-secret"
+
+  # Build both host applications before a website release. No store keys or
+  # publication credentials are available to these pull-request jobs.
+  mobile:
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'monochange/release/release'
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            platform: android
+            target: aarch64-linux-android
+          - runner: macos-15
+            platform: ios-simulator
+            target: aarch64-apple-ios-sim
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - name: checkout release candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: install rust toolchain
+        uses: $/.github/actions/rust
+        with:
+          workspaces: app/native
+          shared-key: monochange-mobile
+
+      - name: build the native application against the Cloud origin
+        env:
+          PLATFORM: ${{ matrix.platform }}
+          RUST_TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          rustup target add wasm32-unknown-unknown "$RUST_TARGET"
+          cli="$(scripts/leptoskit-cli.sh)"
+          cd app/native
+          cargo test --workspace --lib --locked
+          if [[ "$PLATFORM" == android ]]; then
+            "$cli" native build android --release --unsigned
+          else
+            "$cli" native build ios-simulator
+          fi
 
   # Native linux/amd64 production image smoke check. The automated release
   # PR (monochange/release/release -> main) additionally tags the

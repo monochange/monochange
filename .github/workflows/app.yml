@@ -70,7 +70,7 @@ jobs:
     needs: select-website-release
     if: ${{ !cancelled() && github.repository == 'monochange/monochange' && github.ref == 'refs/heads/main' && needs.select-website-release.outputs.tag != '' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 70
+    timeout-minutes: 120
     environment:
       name: website-production
       url: https://monochange.dev
@@ -83,21 +83,6 @@ jobs:
           ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
-
-      - name: prepare and validate the deployment key
-        env:
-          DEPLOY_KEY: ${{ secrets.WEBSITE_DEPLOY_SSH_KEY }}
-        run: |
-          set -euo pipefail
-          if [ -z "${DEPLOY_KEY:-}" ]; then
-            echo "::error::WEBSITE_DEPLOY_SSH_KEY is unavailable in website-production." >&2
-            exit 1
-          fi
-          key="$RUNNER_TEMP/website-deployment-key"
-          umask 077
-          printf '%s\n' "$DEPLOY_KEY" > "$key"
-          unset DEPLOY_KEY
-          ssh-keygen -y -P '' -f "$key" >/dev/null
 
       - name: install rust toolchain
         uses: $/.github/actions/rust
@@ -208,16 +193,20 @@ jobs:
           NOTES_VERSION: ${{ steps.website_identity.outputs.notes_version }}
         run: app/deploy/verify-image.sh "monochange-app:$RELEASE_COMMIT" "${RELEASE_TAG#monochange_app/v}" "$NOTES_VERSION"
 
-      - name: transfer and deploy through the restricted key
+      - name: resolve the pinned leptoskit CLI
+        run: echo "LEPTOSKIT_BIN=$(scripts/leptoskit-cli.sh)" >> "$GITHUB_ENV"
+
+      - name: deploy the verified release source to leptoskit Cloud
+        working-directory: app
         env:
-          RELEASE_COMMIT: ${{ github.sha }}
-          RELEASE_TAG: ${{ needs.select-website-release.outputs.tag }}
+          LEPTOSKIT_CLOUD_TOKEN: ${{ secrets.LEPTOSKIT_CLOUD_TOKEN }}
+          CLOUD_ORG: ${{ vars.LEPTOSKIT_CLOUD_ORG }}
         run: |
           set -euo pipefail
-          key="$RUNNER_TEMP/website-deployment-key"
-          docker save "monochange-app:$RELEASE_COMMIT" | gzip | \
-            ssh -F app/deploy/digitalocean/ssh_config -o IdentityFile=none -i "$key" \
-              monochange-production "deploy $RELEASE_COMMIT ${RELEASE_TAG#monochange_app/v}"
+          : "${LEPTOSKIT_CLOUD_TOKEN:?configure a project deployment token}"
+          : "${CLOUD_ORG:?configure the production organization}"
+          git diff --exit-code HEAD
+          "$LEPTOSKIT_BIN" cloud deploy --org "$CLOUD_ORG" --environment production
 
       - name: verify public website and publish its release notes
         env:
@@ -236,7 +225,3 @@ jobs:
             jq -e --arg version "$NOTES_VERSION" '.title == $version and all(.sections[].entries[]; .stream == "website")'
           gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \
             --notes-file "$RUNNER_TEMP/website-release-notes.md" --draft=false --latest=false
-
-      - name: remove the deployment key
-        if: ${{ always() }}
-        run: rm -f "$RUNNER_TEMP/website-deployment-key"

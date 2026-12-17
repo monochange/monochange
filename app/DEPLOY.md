@@ -1,17 +1,17 @@
 # deploy monochange.dev
 
-This guide covers how `monochange_app`, the Rust/Leptos SSR website and hosted API behind `https://monochange.dev`, reaches production, what an operator checks before each website release, how to recover a failed rollout, and how to rebuild the server from scratch.
-
-Production is one hardened DigitalOcean Droplet running Docker Compose with two containers: the `monochange_app` image built from this repository and Caddy for TLS. SQLite lives on the Droplet disk, and every runtime credential is read from one 1Password item through Monosecret.
+The website release job deploys the shared server, both browser bundles and the [assistant plugins](deploy/MCP.md) to leptoskit Cloud. Follow the [Cloud runbook](deploy/CLOUD.md) to migrate the existing logins, verify backups, switch traffic and recover from a failed rollout. The DigitalOcean host remains the source for the initial import and a manual fallback.
 
 - [Release-day checklist](#release-day-checklist): what to do before merging a release PR that bumps `monochange_app`.
 - [How a release reaches production](#how-a-release-reaches-production): the automated path, step by step.
 - [Recover a failed deployment](#recover-a-failed-deployment): diagnose, fix, re-run, or roll back.
-- [Runtime configuration](#runtime-configuration): secrets in 1Password and optional settings in `app.env`.
+- [Runtime configuration](#runtime-configuration): Cloud environment and fallback settings.
 - [Build a new production server](#build-a-new-production-server): the one-time bootstrap.
 - [CLI operations](deploy/digitalocean/OPERATIONS.md): SSH access, manual deploys, the DigitalOcean API token, OS updates, the CVE-2026-98432 mitigation, and DNS.
 
 ## production at a glance
+
+Cloud uses one persistent SQLite volume at `/data/app.db` and the `cloud` secret profile. The table below identifies the existing DigitalOcean source and manual fallback.
 
 | Item                 | Value                                                                                                         |
 | -------------------- | ------------------------------------------------------------------------------------------------------------- |
@@ -47,23 +47,15 @@ Production is one hardened DigitalOcean Droplet running Docker Compose with two 
      app/monosecret.toml Dockerfile app/deploy
    ```
 
-   The automated deployment only ships the image. It never copies `docker-compose.yml`, `Caddyfile`, or the helper scripts to the server, and it never edits 1Password. Anything that changed in that diff needs the matching manual step below.
+   Include `app/leptoskit.toml` and `.github/workflows/app.yml` when reviewing changes to the deployment target.
 
-3. **Add new required secrets.** A field added to `[profiles.production]` in `app/monosecret.toml` with `required = true` must exist in the `monochange.dev` item before the new image starts, or the app exits at startup and the deployment fails its health check. See [production secret layout](#production-secret-layout) and the [release notes for operators](#release-notes-for-operators).
+3. **Provision Cloud secrets.** Check the [Cloud configuration and recovery checklist](deploy/CLOUD.md) and rehearse restoring the latest backup into an isolated volume. Missing credentials or a failed backup prevent startup.
 
-4. **Install changed server files first.** Copying a Compose file or Caddyfile does not restart anything, so it is safe to do before the merge:
-
-   ```bash
-   scp -F app/deploy/digitalocean/ssh_config \
-     app/deploy/digitalocean/docker-compose.yml app/deploy/digitalocean/Caddyfile \
-     monochange-production:/opt/monochange/
-   ```
-
-   For changed helper scripts, see [update the server helpers](#update-the-server-helpers). Reload Caddy only when the Caddyfile changed: `ssh -F app/deploy/digitalocean/ssh_config monochange-production 'cd /opt/monochange && docker compose exec caddy caddy reload --config /etc/caddy/Caddyfile'`.
+4. **Prepare the fallback.** If you will need the old host, install the current Compose definition and [server helpers](#update-the-server-helpers). Keep that host stopped once the Cloud service starts accepting writes.
 
 5. **Check GitHub App permissions** when the release notes mention a new GitHub capability. The [GitHub App registration checklist](deploy/github-app-registration.md) lists the permissions the current code uses. GitHub asks each installation owner to approve added permissions, and the dashboard shows a review link until they do.
 
-6. **Merge the release PR** (maintainer only) and watch the `app` workflow run for the release commit. It needs about 15 minutes for the image build, then deploys. Expect the website's GitHub release to switch from draft to published when it succeeds.
+6. **Merge the release PR** (maintainer only) and watch the `app` workflow run for the release commit. Expect the website's GitHub release to switch from draft to published when it succeeds.
 
 ### release notes for operators
 
@@ -82,7 +74,7 @@ merge release PR ──► push to main
   ├─ ci.yml  release-post-merge: create tags + draft releases, dispatch publish.yml (CLI and packages)
   └─ app.yml select-website-release ──► website-deployment (environment: website-production)
         wait for tag ─► verify release identity ─► docker build ─► verify-image.sh
-        ─► docker save | ssh (forced command) ─► ci-deploy.sh ─► monochange-deploy ─► /health
+        ─► leptoskit cloud deploy ─► Cloud build ─► /readyz
         ─► public checks ─► publish the monochange_app GitHub release
 ```
 
@@ -90,21 +82,14 @@ merge release PR ──► push to main
 2. **Wait for the tag.** `release-post-merge` in `ci.yml` creates the `monochange_app/vX.Y.Z` tag and draft release concurrently. The deployment polls for the tag for up to 30 minutes.
 3. **Verify identity.** The job checks that `HEAD`, the tag, and the release record all name the same commit on `main`, and runs `scripts/resolve-app-release-notes.ts` to verify the recorded release notes: website-stream releases must ship `app/public/releases/X.Y.Z.json` and `app/changelog.md` for `X.Y.Z`, while developer-only releases carry `website_developer` notes and verify the latest published website release JSON instead.
 4. **Build and smoke-test.** It builds the repository `Dockerfile` on the runner and runs `app/deploy/verify-image.sh`, which starts the image with test credentials and checks `/health` (including `.version == X.Y.Z`), privilege dropping, the main pages, the WASM assets, precompression, and the resolved release JSON and `/changelog` card. A failure here leaves production untouched.
-5. **Transfer.** It streams `docker save | gzip` over SSH with the `WEBSITE_DEPLOY_SSH_KEY` secret. That key is restricted on the server to the forced command `/usr/local/bin/monochange-ci-deploy` (`ci-deploy.sh`), which validates the wire and calls the transaction owner `monochange-deploy`.
-6. **Roll out.** `monochange-deploy` (`monochange-deploy.sh`) writes `MONOCHANGE_IMAGE=monochange-app:<sha>` to `/opt/monochange/.env`, runs `docker compose up -d --pull never`, and waits up to 120 seconds for `http://127.0.0.1:3000/health`. On verified success `monochange-deploy` records the version in `/opt/monochange/.website-version`.
-7. **Verify publicly and publish notes.** The job checks `https://monochange.dev/health` reports the new version, `/changelog` renders the resolved website release card, and `/releases/<notes-version>.json` serves valid website-stream JSON. Only then does it publish the `monochange_app/vX.Y.Z` GitHub release with the recorded release notes (website-stream notes when present, otherwise `website_developer`).
-
-Deployments are serialized by the `monochange-website-production` concurrency group and the server lock. The workflow builds the exact tagged commit, so re-running it rebuilds the same image.
+5. **Deploy.** The pinned CLI packs the release source from the repository root and submits it to the production environment of the `monochange` project. The Cloud runtime uses the non-root image and verifies an off-volume snapshot before migrations.
+6. **Verify publicly and publish notes.** The job checks the version at `/health`, the website release card and the resolved website-stream JSON before publishing the recorded notes. Only one website deployment can run at a time.
 
 ## recover a failed deployment
 
-A failed `website-deployment` leaves the website release as a draft. Where it failed decides what production is running:
+A failed deployment leaves the website release as a draft. Check `leptoskit cloud status` and `leptoskit cloud logs` from `app/` against the intended organization. Check the release version at the public origin. For a failed build, correct the source or configuration. For a failed import, migration or rollout, follow [Cloud recovery](deploy/CLOUD.md#recovery-and-capacity) before trying again. Keep one writer throughout recovery.
 
-| Failed step                                             | Production state                                                                                                                  |
-| ------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| Any step up to and including `verify the release image` | Unchanged, still the previous version                                                                                             |
-| `transfer and deploy through the restricted key`        | Preflight failures preserve the old desired image; after the compose stage, inspect the receipt, desired image and running health |
-| `verify public website and publish its release notes`   | New version running locally; check Caddy, DNS, and the public checks                                                              |
+### inspect the DigitalOcean fallback
 
 1. **Read the startup logs.** The receipt records the failed stage; inspect startup logs directly:
 
@@ -122,9 +107,7 @@ A failed `website-deployment` leaves the website release as a draft. Where it fa
      'cd /opt/monochange && docker compose up -d --force-recreate app && sleep 20 && curl -fsS http://127.0.0.1:3000/health'
    ```
 
-3. **Finish the release.** Open the failed `app` run in Actions and choose **Re-run failed jobs**. Re-running is safe: it rebuilds the same commit, `ci-deploy.sh` accepts the same version again, and the job publishes the draft release after the public checks pass. Do not dispatch `app.yml` from `main` instead: it only deploys when the current `main` commit is itself the release commit, so it does nothing once later commits have landed.
-
-4. **Roll back only when a fix is not quick.** Images from earlier deployments stay loaded on the Droplet. Pick the previous one and deploy it with your personal key, which is not restricted to the forced command:
+3. **Roll back only when a fix is not quick.** Images from earlier deployments stay loaded on the Droplet. Pick the previous one and deploy it with your personal key, which is not restricted to the forced command:
 
    ```bash
    ssh -F app/deploy/digitalocean/ssh_config monochange-production \
@@ -144,6 +127,8 @@ A failed `website-deployment` leaves the website release as a draft. Where it fa
    A newer website release supersedes a failed one, but it needs the same fix before it can start.
 
 ## runtime configuration
+
+Cloud receives credentials from the environment as described in [Cloud setup](deploy/CLOUD.md). The remaining sections cover the previous Compose deployment and its recovery tools.
 
 ### production secret layout
 
@@ -166,11 +151,11 @@ The `production` profile in `app/monosecret.toml` reads every credential from th
 
 Operator credentials live beside it in a Secure Note titled `deploy` in the same `monochange` vault, as top-level password fields. The app never reads this item.
 
-| Field                       | Field type | Value                                                                                                   |
-| --------------------------- | ---------- | ------------------------------------------------------------------------------------------------------- |
-| `DIGITALOCEAN_ACCESS_TOKEN` | password   | Scoped DigitalOcean API token that operators resolve through `app/deploy/digitalocean/monosecret.toml`  |
-| `WEBSITE_DEPLOY_SSH_KEY`    | password   | Recovery copy of the forced-command deployment key held in the `website-production` Actions environment |
-| `OP_SERVICE_ACCOUNT_TOKEN`  | password   | Recovery copy of the read-only production service account token stored on the server                    |
+| Field                       | Field type | Value                                                                                                  |
+| --------------------------- | ---------- | ------------------------------------------------------------------------------------------------------ |
+| `DIGITALOCEAN_ACCESS_TOKEN` | password   | Scoped DigitalOcean API token that operators resolve through `app/deploy/digitalocean/monosecret.toml` |
+| `WEBSITE_DEPLOY_SSH_KEY`    | password   | Legacy deployment key for the previous SSH workflow                                                    |
+| `OP_SERVICE_ACCOUNT_TOKEN`  | password   | Recovery copy of the read-only production service account token stored on the server                   |
 
 Because the production service account reads the whole vault, deployed code can read the `deploy` item too; keep the DigitalOcean token scoped and short-lived as described in [CLI operations](deploy/digitalocean/OPERATIONS.md#api-credential).
 
@@ -359,23 +344,11 @@ EOF
 
 Take the token from the `OP_SERVICE_ACCOUNT_TOKEN` field of the `deploy` item. Create `/opt/monochange/app.env` now if production needs any [optional settings](#optional-settings-in-appenv).
 
-### 5. add the Actions deployment key
-
-Generate a dedicated key; never reuse a personal key in CI.
-
-```bash
-ssh-keygen -t ed25519 -N '' -C monochange-website-actions -f ./monochange-website-actions
-printf 'restrict,command="/usr/local/bin/monochange-ci-deploy" %s\n' "$(cat ./monochange-website-actions.pub)" |
-  ssh deploy@$DROPLET_IP 'cat >>~/.ssh/authorized_keys'
-```
-
-Store the private key as the `WEBSITE_DEPLOY_SSH_KEY` secret of the `website-production` Actions environment (restricted to `main`) and as the `WEBSITE_DEPLOY_SSH_KEY` field of the `deploy` item, then delete both local files. The key can only run `deploy <full-sha> <version>` with an image on stdin: no shell, PTY, or forwarding. Rotation and the other CLI details are in [OPERATIONS.md](deploy/digitalocean/OPERATIONS.md#automated-website-releases).
-
-### 6. first deployment
+### 5. first deployment
 
 For a genuinely new empty server, load the chosen image and run `monochange-deploy --bootstrap monochange-app:<full-sha> <stable-version>` manually. Bootstrap refuses prior deployment history or data and is unavailable through the CI wire. For a replacement server, restore and verify the chosen snapshot first, then use the routine version-required call without `--bootstrap`. Routine CI/manual rollouts reject a missing database; investigate vanished data rather than initializing an empty database.
 
-### 7. verify
+### 6. verify
 
 ```bash
 curl -fsS https://monochange.dev/health | jq

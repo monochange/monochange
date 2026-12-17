@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawn, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import {
 	chmodSync,
 	existsSync,
@@ -496,8 +496,26 @@ esac
 			options.servedReleaseVersions.map((version) => [version, makeWebsiteReleaseJson(version)]),
 		);
 
+		const bundle = execFileSync("zip", ["-qj", "-", join(repoRoot, "app/deploy/MCP.md")]);
+
 		const server = createServer((req, res) => {
 			const url = req.url ?? "/";
+
+			if (url === "/monochange-mcp.zip") {
+				res.end(bundle);
+				return;
+			}
+
+			if (url === "/.well-known/oauth-protected-resource/mcp") {
+				res.end(JSON.stringify({ resource: "https://monochange.dev/mcp" }));
+				return;
+			}
+
+			if (url === "/mcp") {
+				res.writeHead(401);
+				res.end();
+				return;
+			}
 
 			if (url === "/health") {
 				res.writeHead(HTTP_OK, { "content-type": "application/json" });

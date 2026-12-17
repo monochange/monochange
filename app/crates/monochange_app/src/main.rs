@@ -7,17 +7,20 @@
 //! ## Secret management
 //!
 //! Secrets are declared in `monosecret.toml` and loaded in-process via the
-//! Monosecret Rust SDK. `MONOSECRET_PROFILE` selects the profile, and each
-//! profile routes its own secrets: production reads one 1Password item with
-//! the service account token that Docker injects as a Docker secret, while
-//! development and CI never contact 1Password.
+//! Monosecret Rust SDK. `MONOSECRET_PROFILE` selects the profile.
+//! Cloud reads injected secrets. The Compose fallback reads a 1Password item with
+//! the service account token that Docker injects as a Docker secret.
+//! Development and CI never contact 1Password.
 //!
 //! ```bash
 //! # Development (reads app/.env, then the environment, then local defaults)
 //! # Prefer: MONOSECRET_PROFILE=development leptoskit serve  (from app/)
 //! MONOSECRET_PROFILE=development leptoskit serve
 //!
-//! # Production (the container entrypoint exports OP_SERVICE_ACCOUNT_TOKEN and
+//! # Cloud (environment provided by the platform)
+//! MONOSECRET_PROFILE=cloud ./monochange_app
+//!
+//! # Compose fallback (the container entrypoint exports OP_SERVICE_ACCOUNT_TOKEN and
 //! # the app reads the `monochange.dev` item in the `monochange` vault)
 //! MONOSECRET_PROFILE=production ./monochange_app
 //!
@@ -64,6 +67,8 @@ async fn main() -> Result<(), MonochangeError> {
 	// invokes the server binary with `LEPTOSKIT_RPC_SPEC_OUT`.
 	// patch-coverage:ignore-start -- binary startup is exercised by `leptoskit rpc spec` and `app/deploy/verify-image.sh`; RPC spec collection is covered by hosted_tests.
 	leptoskit_rpc::spec::export_if_requested();
+	monochange_app::cloud::export_if_requested()
+		.map_err(|error| MonochangeError::Server(error.to_string()))?;
 	// patch-coverage:ignore-end
 
 	// Initialize tracing
@@ -124,15 +129,26 @@ async fn main() -> Result<(), MonochangeError> {
 	let (routes, static_assets) = assets_result
 		.map_err(|e| MonochangeError::Server(format!("startup preload failed: {e}")))?;
 
-	let automation_config = monochange_app_automation::AutomationRuntimeConfig::from_env()
-		.map_err(|error| MonochangeError::Server(error.to_string()))?;
-	let _automation_worker: Option<tokio::task::JoinHandle<()>> =
-		monochange_app_automation::spawn_sqlite_automation_worker(pool.clone(), automation_config);
-
 	// Create application state
 	let app_state = Arc::new(
 		AppState::new(pool, secrets).map_err(|error| MonochangeError::Server(error.to_string()))?,
 	);
+
+	if std::env::var_os("MONOCHANGE_RESTORE_ID").is_some() {
+		app_state
+			.token_vault
+			.verify_import(&app_state.db)
+			.await
+			.map_err(|error| MonochangeError::Database(error.to_string()))?;
+	}
+
+	let automation_config = monochange_app_automation::AutomationRuntimeConfig::from_env()
+		.map_err(|error| MonochangeError::Server(error.to_string()))?;
+	let _automation_worker: Option<tokio::task::JoinHandle<()>> =
+		monochange_app_automation::spawn_sqlite_automation_worker(
+			app_state.db.clone(),
+			automation_config,
+		);
 
 	// Limit the API per client: signed-in users by user id, everyone else by
 	// address. Server function paths reject in the Leptos error encoding.
@@ -168,13 +184,11 @@ async fn main() -> Result<(), MonochangeError> {
 	let listener = tokio::net::TcpListener::bind(&addr)
 		.await
 		.map_err(|e| MonochangeError::Server(e.to_string()))?;
-	// Anonymous clients are rate limited by address, which needs the peer.
-	axum::serve(
-		listener,
-		app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
-	)
-	.await
-	.map_err(|e| MonochangeError::Server(e.to_string()))?;
-
+	let readiness = leptoskit_axum::Readiness::new();
+	let app = app.merge(readiness.routes());
+	let shutdown = leptoskit_axum::GracefulShutdown::new().readiness(&readiness);
+	leptoskit_axum::serve_listener_with(listener, app, shutdown)
+		.await
+		.map_err(|error| MonochangeError::Server(error.to_string()))?;
 	Ok(())
 }

@@ -1,0 +1,12 @@
+# Only package inputs to the website Dockerfile and the workspace configuration.
+.env
+.env.*
+/.bin/
+/.devenv/
+/.monochange/local/
+/fixtures/
+/extension/
+/app/pnpm-lock.yaml
+/app/native/.leptoskit/
+*.sqlite3
+*.db

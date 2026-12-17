@@ -191,3 +191,52 @@ impl TokenVault {
 		stored.starts_with(SEALED_PREFIX)
 	}
 }
+
+/// A failed import check must stop startup before any worker accepts work.
+#[derive(Debug, Error)]
+pub enum ImportError {
+	#[error("unable to read imported credentials")]
+	Database(#[from] sqlx::Error),
+	#[error(transparent)]
+	Vault(#[from] TokenVaultError),
+}
+
+impl TokenVault {
+	/// Verify every imported credential without contacting GitHub or a model
+	/// provider. Page by primary key to bound memory on large installations.
+	pub async fn verify_import(&self, pool: &sqlx::SqlitePool) -> Result<(), ImportError> {
+		for (query, purpose) in [
+			(
+				"SELECT id, github_access_token FROM users WHERE id > ? ORDER BY id LIMIT 256",
+				VaultPurpose::GitHubToken,
+			),
+			(
+				"SELECT id, github_refresh_token FROM users WHERE id > ? AND github_refresh_token IS NOT NULL ORDER BY id LIMIT 256",
+				VaultPurpose::GitHubToken,
+			),
+			(
+				"SELECT id, sealed_api_key FROM model_keys WHERE id > ? ORDER BY id LIMIT 256",
+				VaultPurpose::ModelKey,
+			),
+		] {
+			let mut cursor = i64::MIN;
+
+			loop {
+				let records = sqlx::query_as::<_, (i64, String)>(query)
+					.bind(cursor)
+					.fetch_all(pool)
+					.await?;
+
+				if records.is_empty() {
+					break;
+				}
+
+				for (id, value) in records {
+					self.open_with_purpose(&value, purpose)?;
+					cursor = id;
+				}
+			}
+		}
+		Ok(())
+	}
+}

@@ -12,6 +12,7 @@ ARG NIGHTLY_TOOLCHAIN=nightly-2026-05-08
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         brotli \
+        zip \
         jq \
         perl \
         pkg-config \
@@ -187,6 +188,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     && strip app/target/release/monochange_app \
     && cp -a "$run_root/site" /site \
     && cp app/target/release/monochange_app /monochange_app \
+    && app/deploy/mcp-plugins.sh leptoskit /monochange_app /site/monochange-mcp.zip \
     && test -f /site/pkg/site/monochange_app.js \
     && test -f /site/pkg/site/monochange_app_bg.wasm \
     && test -f /site/pkg/site/monochange_app.css \
@@ -212,7 +214,7 @@ FROM debian:bookworm-slim
 # image bundles it for the production profile.
 ARG OP_VERSION=v2.30.3
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates curl unzip util-linux \
+    && apt-get install -y --no-install-recommends ca-certificates curl unzip util-linux sqlite3 restic \
     && arch="$(dpkg --print-architecture)" \
     && case "$arch" in \
         amd64) op_arch=amd64 ;; \
@@ -234,6 +236,7 @@ RUN useradd -m -u 1000 app
 COPY --from=builder /site /app/site
 COPY --from=builder /monochange_app /app/monochange_app
 COPY app/monosecret.toml /app/monosecret.toml
+COPY --chmod=755 app/deploy/cloud-data.sh /usr/local/bin/cloud-data
 COPY app/deploy/docker-entrypoint.sh /usr/local/bin/monochange-app-entrypoint
 
 # Ensure correct permissions and create the SQLite data directory.
@@ -241,17 +244,17 @@ RUN mkdir -p /data \
     && chmod +x /usr/local/bin/monochange-app-entrypoint \
     && chown -R app:app /app /data
 
-# The entrypoint reads the root-only Compose secret and drops privileges before
-# starting the application. Local Compose secret mounts preserve host ownership.
-USER root
+# Cloud requires a numeric, unprivileged image user. Compose explicitly
+# starts the credential bootstrap as root, then drops to this same uid.
+USER 1000:1000
 WORKDIR /app
 
 # Monosecret (its config and audit log) and the 1Password CLI must use the
 # unprivileged user's home after the entrypoint drops privileges, rather than
 # probing root's private config.
 ENV HOME=/home/app
-ENV MONOSECRET_PROFILE=development
-ENV DATABASE_URL=sqlite:///data/monochange_app.sqlite3
+ENV MONOSECRET_PROFILE=cloud
+ENV DATABASE_URL=sqlite:///data/app.db
 ENV LEPTOS_SITE_ROOT=/app/site
 ENV LEPTOS_SITE_PKG_DIR=pkg
 ENV LEPTOS_ENV=PROD

@@ -2,11 +2,10 @@
 //!
 //! ## Product RPC (Class A)
 //!
-//! UI-facing operations stay as Leptos `#[server]` functions in
-//! `monochange_app::server_fns` while the leptoskit SSR + `leptoskit_rpc`
-//! port lands. Those modules will move here (or be re-exported from here)
-//! once the app links `leptoskit_rpc` 0.3 and annotates them with `#[api]`.
-//! Wire DTOs for those RPCs live in `monochange_shared`.
+//! The shared leptoskit Axum runtime serves Leptos SSR and server functions.
+//! The API attributes publish the leptoskit RPC inventory. Cloud assistants
+//! use the separate, explicitly scoped tools in `monochange_app::cloud`.
+//! Wire DTOs live in `monochange_shared`.
 //!
 //! ## Hosted workflow RPC
 //!

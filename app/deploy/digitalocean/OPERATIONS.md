@@ -1,4 +1,4 @@
-# production CLI operations
+# DigitalOcean fallback operations
 
 Run these commands from the repository root. `devenv shell` supplies DigitalOcean's official `doctl` CLI and OpenSSH. App updates use SSH; the API manages cloud resources. No registry publication is needed.
 
@@ -16,21 +16,11 @@ Run these commands from the repository root. `devenv shell` supplies DigitalOcea
 
 The committed `ssh_config` uses the existing personal SSH key and refuses interactive authentication or unknown host keys. Its ed25519 host key was verified through the authenticated DigitalOcean console: `SHA256:IDrE9qR3H3uh1KYauCGDRPGjeEj8pbtXfrmgCMHC6aE`. A replacement Droplet needs a newly verified host key and updated target; never bypass this check.
 
-## Automated website releases
+## Role during the Cloud cutover
 
-The `website-deployment` job in `.github/workflows/app.yml` runs after an approved release commit contains a `monochange_app` release target. [How a release reaches production](../../DEPLOY.md#how-a-release-reaches-production) walks through each step, and [recover a failed deployment](../../DEPLOY.md#recover-a-failed-deployment) covers re-runs and rollbacks. It reads the dedicated deployment key directly from the `website-production` environment and validates the key before tooling setup or image building. Library-only releases leave the website alone. The deployment validates the release record and builds the exact tagged commit on GitHub Actions, so the small Droplet only loads the image and restarts the application. The temporary key is removed even if an earlier step fails.
+The [website deployment job](../../DEPLOY.md#how-a-release-reaches-production) sends the release to leptoskit Cloud. Retain this host for the [initial import and recovery](../CLOUD.md). Keep the server stopped or in maintenance mode while Cloud accepts writes. Never start the old application against a stale volume after cutover.
 
-`harden-droplet.sh` installs `ci-deploy.sh` as root-owned `/usr/local/bin/monochange-ci-deploy` with mode 0755; on an existing server, follow [update the server helpers](../../DEPLOY.md#update-the-server-helpers). Add the dedicated key to the deploy user's `authorized_keys` with these options:
-
-```text
-restrict,command="/usr/local/bin/monochange-ci-deploy" ssh-ed25519 <public-key> monochange-website-actions
-```
-
-The key accepts only `deploy <full-commit-sha> <stable-version>` with a compressed image on stdin. It cannot request a shell, port forwarding, or a PTY. The forced command locks deployment, rejects an older version, loads the image, verifies its commit tag, backs up SQLite, and calls the existing deploy helper. Treat this key as production access: deployed application code can access runtime secrets through the container.
-
-Store its private key as the `WEBSITE_DEPLOY_SSH_KEY` secret in the `website-production` Actions environment, restricted to the `main` branch, and keep a recovery copy as the `WEBSITE_DEPLOY_SSH_KEY` field of the `deploy` item in the `monochange` vault. Do not copy the personal SSH key into CI. Rotation means installing a new dedicated public key, replacing both stored copies, verifying deployment, and removing the old authorized key.
-
-No API token, registry credential, DNS change, or additional paid service is required. Runtime passwords remain on the server. A failed build leaves production untouched; a failed rollout keeps the release draft. Inspect Actions and the current database before retrying or restoring a backup.
+The former forced command `monochange-ci-deploy` is unused by the Cloud deployment. Retire its dedicated SSH key when decommissioning the previous workflow. The following procedures cover manual maintenance of the old host.
 
 ## API credential
 

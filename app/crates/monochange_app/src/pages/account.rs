@@ -19,6 +19,13 @@ pub fn AccountPage() -> impl IntoView {
 				"Manage the AI model keys your repositories use and the devices signed in to your monochange account."
 			</p>
 			<UserModelKeysSection />
+			<section class="repository-section account-devices" id="cloud" aria-labelledby="cloud-title">
+				<div class="repository-heading"><h2 id="cloud-title">"AI connections"</h2></div>
+				<p>"Connect an assistant to your projects or review its access."</p>
+				<a class="button button-quiet" href="/oauth/connections" target="_self">"Manage AI connections"</a>
+				" "
+				<a class="text-link" href="/monochange-mcp.zip" target="_self">"Download assistant plugins"</a>
+			</section>
 			<section class="repository-section account-devices" id="devices" aria-labelledby="account-devices-title">
 			<div class="repository-heading"><h2 id="account-devices-title">"Devices"</h2></div>
 			<Suspense fallback=|| view! { <p role="status">"Loading devices…"</p> }>
@@ -78,7 +85,7 @@ pub fn AccountPage() -> impl IntoView {
 			</Suspense>
 			<SessionActionFeedback revoke everywhere />
 			<leptos::form::ActionForm action=everywhere attr:class="account-sign-out">
-				<p>"Signs out this browser and every connected device."</p>
+				<p>"Signs out this browser and every connected device and AI assistant."</p>
 				<button type="submit" class="button button-quiet button-danger-quiet">"Sign out everywhere"</button>
 			</leptos::form::ActionForm>
 			</section>

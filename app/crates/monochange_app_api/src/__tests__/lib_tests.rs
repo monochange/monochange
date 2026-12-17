@@ -492,6 +492,27 @@ mod secret_loading_tests {
 		assert_eq!(secrets.op_service_account_token, None);
 	}
 
+	#[test]
+	fn cloud_loads_existing_identity_keys_and_optional_services_without_a_bootstrap_token() {
+		let resolved = load_app_secrets(
+			AppSecrets::builder()
+				.with_profile(Profile::Cloud)
+				.with_provider(TEST_STORE),
+		)
+		.unwrap();
+		assert_eq!(resolved.profile, "cloud");
+		assert_eq!(resolved.secrets.jwt_secret, "loader-test-signing-key");
+		assert_eq!(
+			resolved.secrets.token_encryption_key,
+			"loader-test-token-encryption-key"
+		);
+		assert_eq!(
+			resolved.secrets.openrouter_api_key.as_deref(),
+			Some("loader-test-openrouter-key")
+		);
+		assert_eq!(resolved.secrets.op_service_account_token, None);
+	}
+
 	/// Render a provider chain as `provider/section` labels.
 	fn route(providers: &[ProviderRef]) -> Vec<String> {
 		providers

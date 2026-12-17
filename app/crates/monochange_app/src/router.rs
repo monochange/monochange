@@ -167,6 +167,7 @@ pub fn build_router_with_assets(
 		.merge(monochange_backend::machine_api_router(
 			state.as_ref().clone(),
 		))
+		.merge(crate::cloud::router(state))
 		.merge(ssr_router)
 		// Hosted release RPC operations authenticate their workflow before
 		// the body is read; the gate ignores every other path.
