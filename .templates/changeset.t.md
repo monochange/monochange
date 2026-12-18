@@ -20,6 +20,14 @@ Ensure each intended stream has an output for the package. A package with `chang
 
 <!-- {/changesetAudienceRules} -->
 
+<!-- {@changesetClassificationGate} -->
+
+Start with semantic classification of the exact PR base and head, using the CLI for any configured CLI snapshots. Read `breaking_changes` when present and use package decisions, findings, and existing changesets on older reports. Use the net PR evidence and its release-relative cap to choose the bump. Investigate uncertain findings and check for behavioral or generated-contract breaks the analyzer may miss.
+
+Rerun after each push and before merging. For a confirmed break against a released contract, require a dedicated breaking changeset with a migration. Declare `major` even before 1.0 under SemVer and let release planning apply the version shift. For a disputed finding, commit a specific explanation with evidence, such as a companion test or a tracked decision note, and obtain written maintainer review of the finding on that exact revision before merging.
+
+<!-- {/changesetClassificationGate} -->
+
 <!-- {@changesetLifecycleRules} -->
 
 As features are added and removed, changesets must be actively managed throughout the development lifecycle:

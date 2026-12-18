@@ -15,6 +15,43 @@ fn fixture_readme_contents() -> String {
 }
 
 #[test]
+fn generated_agents_classify_before_writing_changesets_and_require_review_before_merge() {
+	let targets = [
+		SubagentTarget::Claude,
+		SubagentTarget::Vscode,
+		SubagentTarget::Copilot,
+		SubagentTarget::Pi,
+		SubagentTarget::Codex,
+		SubagentTarget::Cursor,
+	];
+	for target in targets {
+		let files = generate_target_files(target, false, &mut Vec::new())
+			.unwrap_or_else(|error| panic!("generate {target:?} instructions: {error}"));
+		assert_eq!(files.len(), 1, "{target:?}");
+		let instructions = &files[0].contents;
+		let classify = instructions
+			.find("change classify --base <base-sha> --head <head-sha> --detection-level semantic")
+			.unwrap_or_else(|| panic!("{target:?} is missing exact PR classification"));
+		let write = instructions
+			.find("Read configured stream and type descriptions")
+			.unwrap_or_else(|| panic!("{target:?} is missing changeset authoring guidance"));
+		assert!(classify < write, "{target:?} must classify before writing");
+		for guidance in [
+			"`breaking_changes`",
+			"If the field is absent",
+			"Rerun classification after pushes and base updates",
+			"dedicated breaking changeset with migration",
+			"written maintainer review of that exact revision",
+		] {
+			assert!(
+				instructions.contains(guidance),
+				"{target:?} is missing {guidance}"
+			);
+		}
+	}
+}
+
+#[test]
 fn write_subagent_plan_reports_conflicts_and_io_failures() {
 	let workspace = setup_scenario_workspace_from(env!("CARGO_MANIFEST_DIR"), "subagents/basic");
 	let contents = fixture_readme_contents();

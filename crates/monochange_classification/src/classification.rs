@@ -381,8 +381,8 @@ pub struct ReleaseOwner {
 }
 
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Eq, PartialEq, Deserialize)]
+#[cfg_attr(feature = "schema", schemars(with = "ReportOutput"))]
 pub struct ChangeClassificationReport {
 	pub schema_version: String,
 	/// The base ref the candidate was compared with: `--base`, or the remote
@@ -409,6 +409,163 @@ pub struct ChangeClassificationReport {
 	/// Configured skip labels that matched labels on this pull request.
 	#[serde(default, skip_serializing_if = "Vec::is_empty")]
 	pub matched_skip_labels: Vec<String>,
+}
+
+// Keep the computed projection out of public struct literals and old report inputs.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Serialize)]
+#[serde(remote = "ChangeClassificationReport")]
+struct ReportOutput {
+	schema_version: String,
+	/// The base ref the candidate was compared with: `--base`, or the remote
+	/// default branch. A stacked pull request passes its own base branch here.
+	default_branch: String,
+	/// Commit the base ref resolved to when the report was built, so a reader
+	/// can tell whether the base moved since. Absent when the report was
+	/// built from a single analysis frame or the run was skipped.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	base_commit: Option<String>,
+	/// Commit `--head` resolved to. When local changes were materialized into
+	/// the candidate, this is the committed `HEAD` they were applied on.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	head_commit: Option<String>,
+	candidate: String,
+	comparisons: Vec<ResolvedComparison>,
+	recommendation: BumpSeverity,
+	packages: Vec<PackageClassification>,
+	/// Net breaking changes introduced by this pull request and their release intent.
+	#[serde(getter = "ChangeClassificationReport::breaking_changes")]
+	breaking_changes: Vec<BreakingChange>,
+	warnings: Vec<String>,
+	/// Whether classification was skipped before any package analysis ran.
+	skipped: bool,
+	#[serde(default, skip_serializing_if = "String::is_empty")]
+	summary: String,
+	/// Configured skip labels that matched labels on this pull request.
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	matched_skip_labels: Vec<String>,
+}
+
+impl Serialize for ChangeClassificationReport {
+	fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+		ReportOutput::serialize(self, serializer)
+	}
+}
+
+/// How a pull request accounts for a breaking change in one package.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, Copy, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BreakingChangeStatus {
+	/// A proposed breaking change has no attached changeset.
+	Missing,
+	/// Attached changesets lack a resolved major declaration for the break.
+	Understated,
+	/// A major declaration covers the break.
+	Matched,
+	/// The package has disabled classification enforcement for this proposal.
+	Review,
+}
+
+/// One effective breaking package with references into its classification findings.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize)]
+pub struct BreakingChange {
+	/// Configured package id used in the report.
+	pub package_id: String,
+	/// Whether attached changesets cover the breaking change.
+	pub status: BreakingChangeStatus,
+	/// Strongest attached declaration, or null when no bump could be resolved.
+	#[cfg_attr(
+		feature = "schema",
+		schemars(schema_with = "crate::schema::declared_bump")
+	)]
+	pub declared_bump: Option<BumpSeverity>,
+	/// Identifiers of the net breaking findings in this package.
+	pub finding_ids: Vec<String>,
+}
+
+impl ChangeClassificationReport {
+	/// Reconcile effective breaking changes with changesets attached to this pull request.
+	#[must_use]
+	pub fn breaking_changes(&self) -> Vec<BreakingChange> {
+		self.packages
+			.iter()
+			.filter_map(PackageClassification::breaking_change)
+			.collect()
+	}
+}
+
+impl PackageClassification {
+	fn breaking_change(&self) -> Option<BreakingChange> {
+		let decision = &self.decision;
+		if !decision.pull_request_changes || decision.proposed_changeset_bump != BumpSeverity::Major
+		{
+			return None;
+		}
+		// Only the decision knows which findings survived the release cap.
+		let supporting = decision.finding_ids.iter().collect::<BTreeSet<_>>();
+		let mut finding_ids = BTreeSet::new();
+		for finding in &self.findings {
+			if finding.impact == CompatibilityImpact::Breaking
+				&& finding.comparisons.contains(&ComparisonKind::PullRequest)
+				&& supporting.contains(&finding.id)
+			{
+				finding_ids.insert(finding.id.clone());
+			}
+		}
+		if finding_ids.is_empty() {
+			return None;
+		}
+		// Reconcile every proposed break. Confidence controls the optional
+		// API validation minimum independently of the need for an explanation.
+		let declared_bump = declared_bump(&self.existing_changesets);
+		let status = if declared_bump == Some(BumpSeverity::Major) {
+			BreakingChangeStatus::Matched
+		} else if !decision.classification_enforced {
+			BreakingChangeStatus::Review
+		} else if self.existing_changesets.is_empty() {
+			BreakingChangeStatus::Missing
+		} else {
+			BreakingChangeStatus::Understated
+		};
+		Some(BreakingChange {
+			package_id: self.package_id.clone(),
+			status,
+			declared_bump,
+			finding_ids: finding_ids.into_iter().collect(),
+		})
+	}
+
+	fn reconcile_breaking_change(&mut self) {
+		let Some(change) = self.breaking_change() else {
+			return;
+		};
+		let guidance = match change.status {
+			BreakingChangeStatus::Matched => {
+				"Major declaration matched. Keep the major changeset and check its migration instructions."
+			}
+			BreakingChangeStatus::Missing => {
+				"Major declaration missing. Verify the evidence. Add a major changeset with migration instructions for a confirmed break or obtain an authorized reviewer's written justification for an exception."
+			}
+			BreakingChangeStatus::Understated => {
+				"Breaking change understated. Verify the evidence. Raise the attached changeset to major and describe the migration for a confirmed break or obtain an authorized reviewer's written justification for an exception."
+			}
+			BreakingChangeStatus::Review => {
+				self.action = ChangesetAction::Review;
+				"Breaking change needs review. Check the breaking findings and release policy before choosing a bump."
+			}
+		};
+		self.decision.review_required |= change.status != BreakingChangeStatus::Matched;
+		guidance.clone_into(&mut self.summary);
+	}
+}
+
+fn declared_bump(changesets: &[ExistingChangeset]) -> Option<BumpSeverity> {
+	changesets
+		.iter()
+		.filter_map(|changeset| changeset.bump)
+		.max()
 }
 
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -526,12 +683,8 @@ fn changeset_validation_mismatches(
 				return None;
 			}
 
-			let declared = package
-				.existing_changesets
-				.iter()
-				.filter_map(|changeset| changeset.bump)
-				.max()
-				.unwrap_or(BumpSeverity::None);
+			let declared =
+				declared_bump(&package.existing_changesets).unwrap_or(BumpSeverity::None);
 			(declared < required).then(|| {
 				format!(
 					"package `{}` declares `{declared}` but requires at least `{required}`{}",
@@ -645,15 +798,20 @@ pub fn build_change_classification_report(
 				.map(|impact| preferred_report_package_id(&impact.dependent)),
 		);
 	}
-	// patch-coverage:ignore-start -- successful and invalid changeset inventory paths are covered end to end; llvm-cov attributes the propagated `?` line inconsistently.
+	// A conflicted comparison falls back to the source commit. Compare it
+	// with its merge base so a base-only deletion cannot resurrect a note.
+	let changeset_base = if candidate.status == ComparisonStatus::Conflicted {
+		&source_base
+	} else {
+		&base_commit
+	};
 	let (existing_changesets, changeset_warnings) = existing_changesets_by_package(
 		root,
 		&configuration,
 		&packages,
-		&source_delta,
-		working_tree.as_ref(),
+		changeset_base,
+		&candidate.reference,
 	)?;
-	// patch-coverage:ignore-end
 	warnings.extend(changeset_warnings);
 
 	if options.packages.is_empty() {
@@ -819,17 +977,20 @@ pub fn build_change_classification_report(
 				!pull_request_changed_files(&package_id, analysis).is_empty()
 			});
 		let mut findings = collect_findings(&package_id, &evidence, options.detection_level);
-		let mut cli_warnings = Vec::new();
 		let cli_classification = collect_cli_surface_classification(
 			root,
 			&configuration,
 			&package_id,
-			&changed_files,
+			&CliComparison {
+				changed_files: &changed_files,
+				base_commit: &base_commit,
+				release: latest_release.as_deref(),
+				candidate: &candidate,
+			},
 			options,
 			&mut findings,
-			&mut cli_warnings,
+			&mut warnings,
 		);
-		warnings.extend(cli_warnings);
 		ensure_unclassified_finding(
 			&package_id,
 			package.ecosystem,
@@ -901,6 +1062,9 @@ pub fn build_change_classification_report(
 		);
 	}
 
+	for package in &mut package_reports {
+		package.reconcile_breaking_change();
+	}
 	package_reports.sort_by(|left, right| left.package_id.cmp(&right.package_id));
 	let recommendation = package_reports
 		.iter()
@@ -1076,6 +1240,10 @@ pub fn classification_report(
 
 	if matches!(dependency_propagation, DependencyPropagation::Public) {
 		propagate_public_dependency_impacts(analysis, &mut packages, &mut recommendation);
+	}
+
+	for package in &mut packages {
+		package.reconcile_breaking_change();
 	}
 
 	ChangeClassificationReport {
@@ -1321,11 +1489,9 @@ fn run_git(root: &Path, args: &[&str]) -> MonochangeResult<String> {
 		)));
 	}
 
-	// patch-coverage:ignore-start -- every caller requests ASCII git refs, tags, or object ids.
 	String::from_utf8(output.stdout).map_err(|error| {
 		MonochangeError::Discovery(format!("git {args:?} returned invalid utf-8: {error}"))
 	})
-	// patch-coverage:ignore-end
 }
 
 fn working_tree_analysis(
@@ -1385,39 +1551,49 @@ fn existing_changesets_by_package(
 	root: &Path,
 	configuration: &monochange_core::WorkspaceConfiguration,
 	packages: &[PackageRecord],
-	source_delta: &ChangeAnalysis,
-	working_tree: Option<&ChangeAnalysis>,
+	base: &str,
+	candidate: &str,
 ) -> MonochangeResult<ExistingChangesetInventory> {
-	// patch-coverage:ignore-start -- inventory integration tests cover successful frame enumeration; llvm-cov attributes the propagated `?` expression inconsistently.
-	let mut paths = source_delta
-		.frame
-		.changed_files(root)?
-		.into_iter()
-		.collect::<BTreeSet<_>>();
-	// patch-coverage:ignore-end
-	if let Some(working_tree) = working_tree {
-		paths.extend(working_tree.frame.changed_files(root)?);
-	}
-
+	// Use one immutable tree for both paths and contents. The materialized
+	// candidate already includes local edits when the requested head is HEAD.
+	let paths = run_git(
+		root,
+		&[
+			"diff",
+			"--name-only",
+			"-z",
+			"--no-renames",
+			"--diff-filter=AMT",
+			base,
+			candidate,
+			"--",
+			".changeset",
+		],
+	)?;
 	let context = monochange_config::build_changeset_load_context(configuration, packages);
 	let mut changesets = BTreeMap::<String, Vec<ExistingChangeset>>::new();
 	let mut warnings = Vec::new();
 
-	for path in paths {
-		if !is_changeset_path(&path) || !root.join(&path).exists() {
-			continue;
-		}
-
-		match monochange_config::load_changeset_file_with_context(&root.join(&path), &context) {
+	for path in paths
+		.split_terminator('\0')
+		.map(PathBuf::from)
+		.filter(|path| is_changeset_path(path))
+	{
+		let object = format!("{candidate}:{}", path.display());
+		let loaded = run_git(root, &["cat-file", "blob", &object]).and_then(|contents| {
+			monochange_config::load_changeset_contents_with_context(&path, &contents, &context)
+		});
+		match loaded {
 			Ok(loaded) => {
 				for signal in loaded.signals {
+					let bump = attached_bump(packages, &signal);
 					let package_id = report_package_id_for_signal(packages, signal.package_id);
 					changesets
 						.entry(package_id)
 						.or_default()
 						.push(ExistingChangeset {
 							path: path.clone(),
-							bump: signal.requested_bump,
+							bump,
 							change_type: signal.change_type,
 						});
 				}
@@ -1438,6 +1614,26 @@ fn existing_changesets_by_package(
 	}
 
 	Ok((changesets, warnings))
+}
+
+fn attached_bump(
+	packages: &[PackageRecord],
+	signal: &monochange_core::ChangeSignal,
+) -> Option<BumpSeverity> {
+	// The loader infers the physical component for explicit versions. Before
+	// 1.0 a minor component increase fulfills a semantic major declaration.
+	if let Some(target) = &signal.explicit_version
+		&& let Some(current) = packages
+			.iter()
+			.find(|package| package.id == signal.package_id)
+			.and_then(|package| package.current_version.as_ref())
+		&& BumpSeverity::is_pre_stable(current)
+		&& target.major == 0
+		&& target.minor > current.minor
+	{
+		return Some(BumpSeverity::Major);
+	}
+	signal.requested_bump
 }
 
 fn report_package_id_for_signal(packages: &[PackageRecord], signal_package_id: String) -> String {
@@ -2018,14 +2214,45 @@ fn ensure_unclassified_finding(
 	});
 }
 
-/// Capture and diff the registered CLI command surface for one package.
-/// Findings are appended to `findings` before the recommendation is built so
-/// command-surface breaks participate in the proposed changeset bump.
+struct CliComparison<'a> {
+	changed_files: &'a [PathBuf],
+	base_commit: &'a str,
+	release: Option<&'a str>,
+	candidate: &'a CandidateResolution,
+}
+
+/// The emitter runs in the checkout. A merge tree can differ from the source
+/// branch, and an explicit head excludes any local edits.
+fn checkout_matches_candidate(root: &Path, candidate: &CandidateResolution) -> bool {
+	if candidate.status != ComparisonStatus::Analyzed {
+		return false;
+	}
+
+	let checkout = if candidate.includes_working_tree {
+		candidate.source_reference.as_str()
+	} else {
+		if candidate.source_reference != DEFAULT_HEAD_REF
+			&& !ChangeFrame::WorkingDirectory
+				.changed_files(root)
+				.is_ok_and(|files| files.is_empty())
+		{
+			return false;
+		}
+		DEFAULT_HEAD_REF
+	};
+	run_git(
+		root,
+		&["rev-parse", "--verify", &format!("{checkout}^{{tree}}")],
+	)
+	.is_ok_and(|tree| tree.trim() == candidate.reference)
+}
+
+/// Only read data from the release commit. Its snapshot command must never run.
 fn collect_cli_surface_classification(
 	root: &Path,
 	configuration: &monochange_core::WorkspaceConfiguration,
 	package_id: &str,
-	changed_files: &[PathBuf],
+	comparison: &CliComparison<'_>,
 	options: &ClassifyOptions,
 	findings: &mut Vec<ClassificationFinding>,
 	warnings: &mut Vec<String>,
@@ -2046,7 +2273,7 @@ fn collect_cli_surface_classification(
 		});
 	}
 
-	if changed_files.is_empty() {
+	if comparison.changed_files.is_empty() {
 		return None;
 	}
 
@@ -2064,7 +2291,17 @@ fn collect_cli_surface_classification(
 		}
 	};
 
-	let baseline = crate::cli_surface::read_cli_snapshot_baseline(root, &cli.name);
+	let release_commit = comparison
+		.release
+		.and_then(|release| resolve_commit(root, release).ok());
+	let released = release_commit.as_ref().and_then(|commit| {
+		let object = format!("{commit}:{}", baseline_path.replace('\\', "/"));
+		run_git(root, &["cat-file", "blob", &object]).ok()
+	});
+	let baseline = released.as_deref().map_or_else(
+		|| crate::cli_surface::read_cli_snapshot_baseline(root, &cli.name),
+		crate::cli_surface::parse_cli_snapshot_baseline,
+	);
 
 	let before = match &baseline {
 		crate::cli_surface::CliSnapshotBaseline::Current(snapshot) => snapshot,
@@ -2097,7 +2334,23 @@ fn collect_cli_surface_classification(
 		.max()
 		.unwrap_or(BumpSeverity::None);
 	let finding_count = report.changes.len();
-	findings.extend(cli_surface_findings(options.detection_level, &report));
+	if finding_count > 0 {
+		let gap = if released.is_none() {
+			Some("the CLI baseline could not be verified at a release commit")
+		} else if release_commit.as_deref() != Some(comparison.base_commit) {
+			Some("the release snapshot does not establish the CLI surface at the pull request base")
+		} else if !checkout_matches_candidate(root, comparison.candidate) {
+			Some("the checkout used for CLI capture could not be matched to the merge candidate")
+		} else {
+			None
+		};
+		if let Some(reason) = gap {
+			warnings.push(format!(
+				"review CLI changes for `{package_id}` before attributing them to this pull request because {reason}"
+			));
+		}
+		findings.extend(cli_surface_findings(options.detection_level, &report, gap));
+	}
 	Some(PackageCliClassification {
 		name: cli.name.clone(),
 		status: CliSnapshotStatus::Diffed,
@@ -2111,7 +2364,18 @@ fn collect_cli_surface_classification(
 fn cli_surface_findings(
 	detection_level: DetectionLevel,
 	report: &monochange_snapshot::SnapshotDiffReport,
+	attribution_gap: Option<&str>,
 ) -> Vec<ClassificationFinding> {
+	let mut comparisons = BTreeSet::from([ComparisonKind::Release]);
+	let (confidence, completeness) = if attribution_gap.is_some() {
+		(ClassificationConfidence::Low, AnalysisCompleteness::Partial)
+	} else {
+		comparisons.insert(ComparisonKind::PullRequest);
+		(
+			ClassificationConfidence::High,
+			AnalysisCompleteness::Complete,
+		)
+	};
 	let mut id_counts = BTreeMap::<String, usize>::new();
 	report
 		.changes
@@ -2140,7 +2404,7 @@ fn cli_surface_findings(
 				change: kind_name.to_string(),
 				impact: cli_surface_impact(&change.kind),
 				bump: bump_for_snapshot_severity(change.severity),
-				confidence: ClassificationConfidence::High,
+				confidence,
 				analyzer: FindingAnalyzer {
 					id: CLI_SURFACE_ANALYZER_ID.to_string(),
 					engine: None,
@@ -2148,16 +2412,16 @@ fn cli_surface_findings(
 				},
 				coverage: FindingCoverage {
 					detection_level,
-					completeness: AnalysisCompleteness::Complete,
+					completeness,
 					note: "command surface compared against the committed release baseline"
 						.to_string(),
-					fallback_reason: None,
+					fallback_reason: attribution_gap.map(str::to_owned),
 					checks: Vec::new(),
 				},
 				before: None,
 				after: None,
 				location,
-				comparisons: [ComparisonKind::PullRequest].into_iter().collect(),
+				comparisons: comparisons.clone(),
 				summary: change.summary.clone(),
 			}
 		})
@@ -2255,6 +2519,13 @@ fn build_recommendation(
 		.map(|finding| finding.bump)
 		.max()
 		.unwrap_or(BumpSeverity::None);
+	// An unrelated CLI break must not lift the cap for an unreleased source API.
+	let source_release_bump = release
+		.iter()
+		.filter(|finding| finding.analyzer.id != CLI_SURFACE_ANALYZER_ID)
+		.map(|finding| finding.bump)
+		.max()
+		.unwrap_or(BumpSeverity::None);
 	// A pull request finding is measured against the default branch, so it also
 	// sees breaks in an API the default branch added after the latest release.
 	// Nobody can observe that break from the released version, so the release
@@ -2262,8 +2533,11 @@ fn build_recommendation(
 	// stay uncapped: they are the safety floor for a surface the analyzers
 	// cannot model, and the release comparison cannot refute them.
 	let effective_bump = |finding: &ClassificationFinding| {
-		if has_release && finding.impact != CompatibilityImpact::Unmodeled {
-			finding.bump.min(release_bump)
+		if has_release
+			&& finding.impact != CompatibilityImpact::Unmodeled
+			&& finding.analyzer.id != CLI_SURFACE_ANALYZER_ID
+		{
+			finding.bump.min(source_release_bump)
 		} else {
 			finding.bump
 		}
@@ -2279,11 +2553,8 @@ fn build_recommendation(
 		.map(|finding| effective_bump(finding))
 		.max()
 		.unwrap_or(BumpSeverity::None);
-	let release_floor = if has_release {
-		std::cmp::max(release_bump, proposed_changeset_bump)
-	} else {
-		proposed_changeset_bump
-	};
+	// A committed CLI baseline can supply release evidence even without a tag.
+	let release_floor = release_bump.max(proposed_changeset_bump);
 
 	let compatibility_impact = highest_compatibility_impact(&current);
 	let release_impact = has_release.then(|| highest_compatibility_impact(&release));
@@ -2302,12 +2573,17 @@ fn build_recommendation(
 		&& current
 			.iter()
 			.all(|finding| finding.coverage.completeness == AnalysisCompleteness::Complete);
-	let completeness =
-		if !has_pull_request_changes || has_conclusive_major || all_current_findings_complete {
-			AnalysisCompleteness::Complete
-		} else {
-			AnalysisCompleteness::Partial
-		};
+	let cli_needs_review = release.iter().any(|finding| {
+		finding.analyzer.id == CLI_SURFACE_ANALYZER_ID
+			&& finding.coverage.completeness == AnalysisCompleteness::Partial
+	});
+	let completeness = if !cli_needs_review
+		&& (!has_pull_request_changes || has_conclusive_major || all_current_findings_complete)
+	{
+		AnalysisCompleteness::Complete
+	} else {
+		AnalysisCompleteness::Partial
+	};
 	let review_required = completeness != AnalysisCompleteness::Complete
 		|| compatibility_impact == CompatibilityImpact::Unmodeled;
 	let finding_ids = current
@@ -2398,11 +2674,7 @@ fn changeset_action(
 		return ChangesetAction::Create;
 	}
 
-	let existing_bump = existing
-		.iter()
-		.filter_map(|changeset| changeset.bump)
-		.max()
-		.unwrap_or(BumpSeverity::None);
+	let existing_bump = declared_bump(existing).unwrap_or(BumpSeverity::None);
 
 	if existing_bump < decision.proposed_changeset_bump {
 		ChangesetAction::Update

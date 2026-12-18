@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use crate::ExportedSymbol;
@@ -91,6 +92,114 @@ pub(crate) fn parse_exported_symbols(
 	}
 
 	symbols
+}
+
+// Restrict forwarding to a single value binding and an explicit sibling path.
+// Never guess a module by basename, follow another re-export, or resolve aliases.
+pub(super) fn forwarded_module<'a>(source: &'a str, name: &str) -> Option<&'a str> {
+	let tokens = tokenize(source);
+	let mut imported = None;
+	let mut exported = false;
+	for statement in module_statements(source, &tokens) {
+		let [keyword, open, ..] = statement else {
+			continue;
+		};
+		if open.kind != TokenKind::Punct('{') {
+			continue;
+		}
+		let end = skip_balanced(statement, 1, '{', '}');
+		let bindings = statement.get(2..end.checked_sub(1)?)?;
+		if !bindings
+			.split(|t| t.kind == TokenKind::Punct(','))
+			.any(|entry| matches!(entry, [binding] if binding.is_ident(source, name)))
+		{
+			continue;
+		}
+		if keyword.is_ident(source, "export") {
+			if exported {
+				return None;
+			}
+			exported = true;
+		}
+		if statement
+			.get(end)
+			.is_some_and(|t| t.is_ident(source, "from"))
+		{
+			let path = statement.get(end + 1)?;
+			if path.kind != TokenKind::String || imported.is_some() {
+				return None;
+			}
+			let raw = path.text(source);
+			imported = Some(raw.get(1..raw.len().checked_sub(1)?)?.strip_prefix("./")?);
+		}
+	}
+	let sibling = imported?;
+	(exported
+		&& !sibling.contains(['/', '\\'])
+		&& Path::new(sibling)
+			.extension()
+			.is_some_and(|ext| ext == "ts"))
+	.then_some(sibling)
+}
+
+// Do not equate inferred value returns using the body-free function signature.
+// Even a nested value return makes this check inconclusive.
+pub(super) fn direct_function_header<'a>(source: &'a str, name: &str) -> Option<&'a str> {
+	let tokens = tokenize(source);
+	let mut header = None;
+	for statement in module_statements(source, &tokens) {
+		let [export, function, identifier, open, ..] = statement else {
+			continue;
+		};
+		if !export.is_ident(source, "export")
+			|| !function.is_ident(source, "function")
+			|| !identifier.is_ident(source, name)
+		{
+			continue;
+		}
+		if header.is_some() || open.kind != TokenKind::Punct('(') {
+			return None;
+		}
+		let (cursor, typed) = function_body_start(statement, 3)?;
+		let block = statement.get(cursor)?;
+		let end = skip_balanced(statement, cursor, '{', '}');
+		let body = statement.get(cursor..end)?;
+		if body.last()?.kind != TokenKind::Punct('}') {
+			return None;
+		}
+		if !typed
+			&& body.iter().zip(body.iter().skip(1)).any(|(ret, next)| {
+				ret.is_ident(source, "return") && next.kind != TokenKind::Punct(';')
+			}) {
+			return None;
+		}
+		header = Some(source.get(export.start..block.start)?.trim_end());
+	}
+	header
+}
+
+fn module_statements<'a>(
+	source: &'a str,
+	tokens: &'a [Token],
+) -> impl Iterator<Item = &'a [Token]> {
+	let mut cursor = 0;
+	std::iter::from_fn(move || {
+		while let Some(token) = tokens.get(cursor) {
+			let start = cursor;
+			cursor = match token.kind {
+				TokenKind::Punct('{') => skip_balanced(tokens, cursor, '{', '}'),
+				TokenKind::Punct('(') => skip_balanced(tokens, cursor, '(', ')'),
+				TokenKind::Punct('[') => skip_balanced(tokens, cursor, '[', ']'),
+				_ => cursor + 1,
+			};
+			if matches!(token.text(source), "import" | "export")
+				&& !is_member_or_property_position(tokens, start)
+			{
+				return tokens.get(start..);
+			}
+		}
+		None
+	})
 }
 
 fn is_member_or_property_position(tokens: &[Token], index: usize) -> bool {
@@ -738,7 +847,34 @@ fn parse_class_export(
 	}
 
 	let (stmt_end, after_stmt) = consume_block_or_statement(source, tokens, cursor);
-	let signature = normalize_signature(source.get(export_start..stmt_end).unwrap_or_default());
+
+	// JavaScript constructors can declare public fields through assignments.
+	let signature = if matches!(
+		file_path.extension().and_then(|ext| ext.to_str()),
+		Some("ts" | "tsx" | "cts" | "mts")
+	) && let Some(identifier) = &name
+		&& let Some(block) = tokens.get(cursor..after_stmt)
+		&& let Some(mut members) = class_members(source, block)
+		&& let Some(open) = block.first()
+	{
+		let header = source.get(export_start..open.start).unwrap_or_default();
+		let constructor = members
+			.remove("constructor")
+			.map_or("", |(_, signature)| signature);
+		for (member, (kind, signature)) in members {
+			push_symbol(
+				output,
+				kind,
+				module_prefix,
+				format!("{identifier}::{member}"),
+				signature,
+				file_path,
+			);
+		}
+		normalize_signature(&format!("{header}{{ {constructor} }}"))
+	} else {
+		normalize_signature(source.get(export_start..stmt_end).unwrap_or_default())
+	};
 
 	if let Some(identifier) = name {
 		push_symbol(
@@ -761,6 +897,108 @@ fn parse_class_export(
 	}
 
 	after_stmt
+}
+
+// Only split plain classes when every public member has an explicit contract.
+// An inferred return or field may depend on private state, so keep the entire
+// original declaration if any member cannot be accounted for.
+type ClassMembers<'a> = BTreeMap<&'a str, (&'static str, &'a str)>;
+
+fn class_members<'a>(source: &'a str, tokens: &[Token]) -> Option<ClassMembers<'a>> {
+	let [open, body @ .., close] = tokens else {
+		return None;
+	};
+	if open.kind != TokenKind::Punct('{') || close.kind != TokenKind::Punct('}') {
+		return None;
+	}
+	let mut members = ClassMembers::new();
+	let mut cursor = 0;
+	while let Some(&start) = body.get(cursor) {
+		let member_start = cursor;
+		let private = start.is_ident(source, "private");
+		if private || matches!(start.text(source), "public" | "protected") {
+			cursor += 1;
+			if body.get(cursor)?.newline_before {
+				return None;
+			}
+		}
+		if matches!(body.get(cursor)?.text(source), "readonly" | "async")
+			&& body.get(cursor + 1)?.kind == TokenKind::Ident
+		{
+			cursor += 1;
+		}
+		let name = body.get(cursor)?;
+		if name.kind != TokenKind::Ident || (name.start != start.start && name.newline_before) {
+			return None;
+		}
+		cursor += 1;
+		if body.get(cursor)?.kind == TokenKind::Punct('<') {
+			cursor = skip_angle_brackets(body, cursor);
+		}
+		let constructor = name.is_ident(source, "constructor");
+		let (kind, end) = if body.get(cursor)?.kind == TokenKind::Punct('(') {
+			let (block_start, typed) = function_body_start(body, cursor)?;
+			if !private && !constructor && !typed {
+				return None;
+			}
+			let block = body.get(block_start)?;
+			cursor = skip_balanced(body, block_start, '{', '}');
+			("class_method", block.start)
+		} else {
+			if body.get(cursor)?.kind == TokenKind::Punct('?') {
+				cursor += 1;
+			}
+			let marker = body.get(cursor)?.kind;
+			if marker != TokenKind::Punct(':') && !(private && marker == TokenKind::Punct('=')) {
+				return None;
+			}
+			// Require a terminator so a private field cannot swallow another member via ASI.
+			while body.get(cursor)?.kind != TokenKind::Punct(';') {
+				if body.get(cursor)?.newline_before {
+					return None;
+				}
+				cursor += 1;
+			}
+			let end = body.get(cursor)?.end;
+			cursor += 1;
+			("class_field", end)
+		};
+		if !private || constructor {
+			// A public default or type query can depend on a private member.
+			if body
+				.get(member_start..cursor)?
+				.iter()
+				.take_while(|t| t.start < end)
+				.any(|t| t.is_ident(source, "this"))
+			{
+				return None;
+			}
+			let identifier = name.text(source);
+			let signature = source.get(start.start..end)?.trim_end();
+			if members.insert(identifier, (kind, signature)).is_some() {
+				return None;
+			}
+		}
+	}
+	Some(members)
+}
+
+// Accept only a simple named, generic, or object return type before the body.
+fn function_body_start(tokens: &[Token], params: usize) -> Option<(usize, bool)> {
+	let mut cursor = skip_balanced(tokens, params, '(', ')');
+	let typed = tokens.get(cursor)?.kind == TokenKind::Punct(':');
+	if typed {
+		cursor += 1;
+		cursor = match tokens.get(cursor)?.kind {
+			TokenKind::Ident if tokens.get(cursor + 1)?.kind == TokenKind::Punct('<') => {
+				skip_angle_brackets(tokens, cursor + 1)
+			}
+			TokenKind::Ident => cursor + 1,
+			TokenKind::Punct('{') => skip_balanced(tokens, cursor, '{', '}'),
+			_ => return None,
+		};
+	}
+	(tokens.get(cursor)?.kind == TokenKind::Punct('{')).then_some((cursor, typed))
 }
 
 #[allow(clippy::too_many_arguments)]

@@ -1,0 +1,24 @@
+---
+source: crates/monochange_integration_tests/tests/cargo_api_classification.rs
+expression: projection
+---
+{
+  "action": "keep",
+  "breaking_changes": [
+    {
+      "declared_bump": "major",
+      "finding_ids": [
+        "cargo/public-api/public_api/removed/function/legacy_api"
+      ],
+      "package_id": "core",
+      "status": "matched"
+    }
+  ],
+  "existing_changesets": [
+    {
+      "bump": "major",
+      "change_type": null,
+      "path": ".changeset/explicit-version.md"
+    }
+  ]
+}

@@ -103,6 +103,7 @@ fn stable_classification_projection(report: &Value) -> Value {
 
 	serde_json::json!({
 		"recommendation": report["recommendation"],
+		"breaking_changes": report["breaking_changes"],
 		"packages": packages,
 	})
 }
@@ -248,4 +249,47 @@ fn explicit_version_only_changeset_skips_bump_alignment() {
 	let affected_json = parse_json_stdout(&affected_output);
 	assert_eq!(affected_json["status"], "passed");
 	assert_eq!(affected_json["errors"], serde_json::json!([]));
+}
+
+#[test]
+fn classification_uses_changesets_from_the_requested_head() {
+	let tempdir = setup_two_commit_workspace("bump-none-alignment", "after-explicit-version");
+	let root = tempdir.path();
+	git(root, &["branch", "candidate"]);
+	git(root, &["checkout", "--detach", "HEAD~1"]);
+	copy_directory(
+		&fixture_path("bump-none-alignment", "after-bump-none"),
+		root,
+	);
+
+	let output = run_monochange(
+		root,
+		&[
+			"change",
+			"classify",
+			"--base",
+			"HEAD",
+			"--head",
+			"candidate",
+			"--format",
+			"json",
+		],
+	);
+	assert!(
+		output.status.success(),
+		"{}",
+		String::from_utf8_lossy(&output.stderr)
+	);
+	let report = parse_json_stdout(&output);
+	let schema_path = Path::new(env!("CARGO_MANIFEST_DIR"))
+		.join("../../docs/src/schemas/classification.v0.5.schema.json");
+	let schema: Value = serde_json::from_slice(&std::fs::read(schema_path).unwrap()).unwrap();
+	let validator = jsonschema::validator_for(&schema).unwrap();
+	validator.validate(&report).unwrap();
+	let projection = serde_json::json!({
+		"breaking_changes": report["breaking_changes"],
+		"existing_changesets": report["packages"][0]["existing_changesets"],
+		"action": report["packages"][0]["action"],
+	});
+	assert_json_snapshot!(projection);
 }

@@ -301,6 +301,11 @@ fn classify_changes_matches_the_cli_report_with_public_dependency_propagation() 
 
 	assert_eq!(response["ok"], true);
 	assert_eq!(response["report"], expected);
+	assert!(
+		response["report"]["breaking_changes"]
+			.as_array()
+			.is_some_and(|entries| !entries.is_empty())
+	);
 }
 
 #[test]

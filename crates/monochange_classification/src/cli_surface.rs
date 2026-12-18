@@ -51,7 +51,11 @@ pub fn read_cli_snapshot_baseline(root: &Path, name: &str) -> CliSnapshotBaselin
 		return CliSnapshotBaseline::Missing;
 	};
 
-	let snapshot: CommandSnapshot = match serde_json::from_str(&contents) {
+	parse_cli_snapshot_baseline(&contents)
+}
+
+pub(crate) fn parse_cli_snapshot_baseline(contents: &str) -> CliSnapshotBaseline {
+	let snapshot: CommandSnapshot = match serde_json::from_str(contents) {
 		Ok(snapshot) => snapshot,
 		Err(error) => return CliSnapshotBaseline::Invalid(error.to_string()),
 	};

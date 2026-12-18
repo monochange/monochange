@@ -526,3 +526,190 @@ fn diff_exported_symbols_between_snapshots_matches_full_diff_and_skips_unchanged
 	};
 	assert!(collect_public_symbols(&internal_only, &NPM_CONFIG).is_empty());
 }
+
+fn signature_changes(before: &str, after: &str, target: Option<&str>) -> Vec<SemanticChange> {
+	let snapshot = |source: &str| {
+		PackageSnapshot {
+			label: String::new(),
+			files: vec![PackageSnapshotFile {
+				path: "src/hosted.ts".into(),
+				contents: source.into(),
+			}],
+		}
+	};
+	let before = snapshot(before);
+	let mut after = snapshot(after);
+	if let Some(contents) = target {
+		after.files.push(PackageSnapshotFile {
+			path: "src/hosted-auth.ts".into(),
+			contents: contents.into(),
+		});
+	}
+	diff_exported_symbols_between_snapshots(Some(&before), Some(&after), &[], &NPM_CONFIG)
+}
+
+#[test]
+fn typed_class_ignores_implementation_edits_and_reports_added_field() {
+	let before = r"export class FeedbackClient {
+		readonly base: string;
+		private token?: Token;
+		constructor(private readonly options: Options) { this.base = options.url; }
+		private async request<T>(path: string): Promise<T> { throw path; }
+		vote(id: string, on = true): Promise<{ votes: number }> {
+			return this.request(id);
+		}
+	}";
+	let after = r"export class FeedbackClient {
+		/** Public endpoint */
+		readonly origin: string;
+		readonly base: string;
+		private legacy = false;
+		private requests = new Map<string, string>();
+		constructor(private readonly options: Options) { this.origin = this.base = options.url; }
+		private async request<T>(call: Call): Promise<T> { throw call; }
+		vote(id: string, on = true): Promise<{ votes: number }> {
+			return this.request({ args: { id, on } });
+		}
+	}";
+	let changes = signature_changes(before, after, None);
+	assert_eq!(changes.len(), 1);
+	let change = changes.first().expect("added field");
+	assert_eq!(change.kind, SemanticChangeKind::Added);
+	assert_eq!(change.item_path, "hosted::FeedbackClient::origin");
+	assert!(
+		signature_changes(before, &after.replace("readonly origin: string;", ""), None).is_empty()
+	);
+}
+
+#[test]
+fn class_changes_preserve_public_contracts_and_inference() {
+	let method = "get(): string { return ''; }";
+	for (old, new) in [
+		("readonly base: string;", ""),
+		("readonly base: string;", "readonly base: number;"),
+		("base: string;", "private base: string;"),
+		(method, ""),
+		(method, "protected get(): string { return ''; }"),
+		(method, "private get(): string { return ''; }"),
+		(method, "get(id: string): string { return id; }"),
+		(method, "get(): number { return 1; }"),
+		(
+			"get(): { a: string } { return { a: '' }; }",
+			"get(): { b: string } { return { b: '' }; }",
+		),
+		("constructor(x: number) {}", "constructor(x: string) {}"),
+		(
+			"constructor(public x: number) {}",
+			"constructor(private x: number) {}",
+		),
+		(
+			"private x = 1; get(v = this.x): void {}",
+			"private x = ''; get(v = this.x): void {}",
+		),
+		("constructor() {}", "private constructor() {}"),
+		("get() { return 1; }", "get() { return ''; }"),
+		("value = 1;", "value = '';"),
+		(
+			"private x = 1; get() { return this.x; }",
+			"private x = ''; get() { return this.x; }",
+		),
+		(
+			"private x = 1\nvalue: number;",
+			"private x = 1\nvalue: string;",
+		),
+	] {
+		let class = |member: &str| format!("export class C {{ {member} }}");
+		let changes = signature_changes(&class(old), &class(new), None);
+		assert!(
+			changes.iter().any(|change| {
+				matches!(
+					change.kind,
+					SemanticChangeKind::Removed | SemanticChangeKind::Modified
+				)
+			}),
+			"{old} -> {new}"
+		);
+	}
+}
+
+const SIGN_IN: &str =
+	"export function signIn(win: Window, fetcher = win.fetch.bind(win)) { win.open(); }";
+const FORWARD: &str = "import { links, signIn } from './hosted-auth.ts'; export { signIn };";
+
+#[test]
+fn named_forwarding_preserves_resolved_function_contract() {
+	let typed = "export function signIn(): string { return ''; }";
+	for (original, forwarding, target) in [
+		(
+			SIGN_IN,
+			FORWARD,
+			SIGN_IN.replace("win.open();", "if (!win) return; win.close();"),
+		),
+		(
+			typed,
+			"export { signIn } from './hosted-auth.ts';",
+			typed.replace("''", "'ok'"),
+		),
+	] {
+		let changes = signature_changes(original, forwarding, Some(&target));
+		assert_eq!(changes.len(), 1, "{changes:?}");
+		assert_eq!(
+			changes.first().expect("new module").item_path,
+			"hosted-auth::signIn"
+		);
+	}
+}
+
+fn assert_sign_in_removed(old: &str, forwarding: &str, target: Option<&str>) {
+	let changes = signature_changes(old, forwarding, target);
+	assert!(
+		changes.iter().any(|change| {
+			change.item_path == "hosted::signIn" && change.kind == SemanticChangeKind::Removed
+		}),
+		"{forwarding} {target:?}"
+	);
+}
+
+#[test]
+fn forwarding_requires_an_exact_value_binding_and_sibling_target() {
+	assert_sign_in_removed(SIGN_IN, FORWARD, None);
+	for forwarding in [
+		"export { signIn };",
+		"export { signIn } from './missing.ts';",
+		"export type { signIn } from './hosted-auth.ts';",
+		"import type { signIn } from './hosted-auth.ts'; export { signIn };",
+		"import { other as signIn } from './hosted-auth.ts'; export { signIn };",
+	] {
+		assert_sign_in_removed(SIGN_IN, forwarding, Some(SIGN_IN));
+	}
+	for target in [
+		"export { signIn } from './other.ts';",
+		&format!("export namespace Other {{ {SIGN_IN} }}"),
+		&SIGN_IN.replace("export function", "export default function"),
+	] {
+		assert_sign_in_removed(SIGN_IN, FORWARD, Some(target));
+	}
+}
+
+#[test]
+fn forwarding_does_not_hide_changed_parameters_or_return_types() {
+	for target in [
+		SIGN_IN.replace("Window", "string"),
+		SIGN_IN.replace("win.fetch.bind(win)", "fetch"),
+		SIGN_IN.replace("win.open();", "return 1;"),
+	] {
+		assert_sign_in_removed(SIGN_IN, FORWARD, Some(&target));
+	}
+	for (old, target) in [
+		(
+			"export function signIn() { return 1; }",
+			"export function signIn() { return 'x'; }",
+		),
+		(
+			"export function signIn(): string { return ''; }",
+			"export function signIn(): number { return 1; }",
+		),
+	] {
+		assert_sign_in_removed(old, FORWARD, Some(target));
+	}
+}

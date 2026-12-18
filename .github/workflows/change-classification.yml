@@ -38,14 +38,27 @@ jobs:
 
       - name: classify changes
         id: classify
-        uses: monochange/actions/change-classification@9a38cba7f11b10c228efce7d3a4015a92c922455 # v0.12.6
+        uses: monochange/actions/change-classification@403c8d516c28b0c86dc3e2596e47cac2aa16454f
         with:
           setup-monochange: ${{ github.workspace }}/target/debug/monochange
-          # Compare with the branch this pull request targets, not the default
-          # branch, so a stacked pull request does not inherit its parent's
-          # changes, and classify the exact head commit of this push.
-          base: origin/${{ github.event.pull_request.base.ref }}
+          base: ${{ github.event.pull_request.base.sha }}
           head: ${{ github.event.pull_request.head.sha }}
+          # A nonempty separator overrides event labels with an empty list.
+          labels: ","
           detection-level: signature
           dependency-propagation: public
+          post-comment: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: explain how to resolve unacknowledged breaks
+        if: steps.classify.outputs.explanation-required == 'true'
+        run: |
+          cat >> "$GITHUB_STEP_SUMMARY" <<'EOF'
+          Update the breaking changeset or ask an independent writer to approve this head.
+          Include one line per missing or understated package in the approving review:
+
+          `Breaking-change justification: <package_id>: <substantive reason>`
+
+          For PRs targeting main, rerun the required **coverage** job after approval.
+          See `docs/agents/breaking-review.md` for examples.
+          EOF

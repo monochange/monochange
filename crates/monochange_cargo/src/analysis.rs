@@ -33,6 +33,10 @@ use crate::CARGO_MANIFEST_FILE;
 use crate::semver_checks::CargoSemverAnalysis;
 use crate::semver_checks::CargoSemverChecksAnalyzer;
 
+mod declaration;
+mod imports;
+mod visibility;
+
 /// Cargo analyzer that extracts public Rust API, dependency, and manifest metadata diffs.
 #[derive(Debug)]
 pub struct CargoSemanticAnalyzer {
@@ -344,8 +348,12 @@ fn snapshot_public_symbols_skipping(
 	let mut symbols = BTreeMap::new();
 
 	if let Some(snapshot) = snapshot {
+		let private_files = visibility::private_files(snapshot, skip_paths);
 		for file in &snapshot.files {
-			if !is_rust_source_file(file) || skip_paths.contains(file.path.as_path()) {
+			if !is_rust_source_file(file)
+				|| skip_paths.contains(file.path.as_path())
+				|| private_files.contains(file.path.as_path())
+			{
 				continue;
 			}
 
@@ -408,7 +416,7 @@ fn collect_public_symbols(file: &PackageSnapshotFile) -> Result<Vec<PublicSymbol
 		file_path: &file.path,
 		output: &mut symbols,
 	};
-	collector.collect_items(&mut parsed.items);
+	collector.collect_items(&mut parsed.items, false);
 	Ok(symbols)
 }
 
@@ -579,6 +587,10 @@ fn extract_trait_member(item: &mut syn::TraitItem) -> Option<TraitMember> {
 	match item {
 		syn::TraitItem::Fn(method) => {
 			let dyn_reason = fn_dyn_incompatibility_reason(method);
+			// An empty body still distinguishes a provided method from a required one.
+			if let Some(body) = &mut method.default {
+				body.stmts.clear();
+			}
 			Some(TraitMember {
 				kind: TraitMemberKind::Fn,
 				name: method.sig.ident.to_string(),
@@ -816,9 +828,21 @@ struct SymbolCollector<'a> {
 }
 
 impl SymbolCollector<'_> {
-	fn collect_items(&mut self, items: &mut [syn::Item]) {
+	fn collect_items(&mut self, items: &mut [syn::Item], inline: bool) {
+		imports::normalize_type_paths(items);
+		let owners = visibility::local_types(items);
 		for item in items {
-			self.collect_item(item);
+			if let syn::Item::Impl(block) = item {
+				// Preserve inline contracts for unknown owners. At file scope,
+				// require a public declaration in this module before inferring
+				// that a method belongs to an exported type.
+				let owner = visibility::owner_visibility(block, &owners);
+				if owner.unwrap_or(inline) && (inline || block.trait_.is_none()) {
+					self.collect_impl(block);
+				}
+			} else {
+				self.collect_item(item, inline);
+			}
 		}
 	}
 
@@ -856,7 +880,7 @@ impl SymbolCollector<'_> {
 		);
 	}
 
-	fn collect_item(&mut self, item: &mut syn::Item) {
+	fn collect_item(&mut self, item: &mut syn::Item, inline: bool) {
 		match item {
 			syn::Item::Const(item) if is_public(&item.vis) => {
 				let initializer = slice_initializer(&item.ty, &item.expr);
@@ -875,6 +899,16 @@ impl SymbolCollector<'_> {
 				self.push_item("enum", name, item, |item| &mut item.attrs);
 			}
 
+			// Inline modules used to capture these contracts through their
+			// entire body. Track each declaration separately instead.
+			syn::Item::ForeignMod(block) if inline => self.collect_foreign(block),
+			syn::Item::Fn(item) if inline && is_public(&item.vis) => {
+				item.block.stmts.clear();
+				self.push_item("function", item.sig.ident.to_string(), item, |item| {
+					&mut item.attrs
+				});
+			}
+
 			syn::Item::Fn(item) if is_public(&item.vis) => {
 				let signature = render_signature(&item.sig);
 				self.push_symbol(
@@ -883,7 +917,7 @@ impl SymbolCollector<'_> {
 					SymbolData {
 						signature_without_attrs: signature.clone(),
 						signature,
-						outer_attributes: Vec::new(),
+						outer_attributes: extract_retained_attributes(&item.attrs),
 						initializer: None,
 						trait_surface: None,
 					},
@@ -943,9 +977,15 @@ impl SymbolCollector<'_> {
 
 	fn collect_module(&mut self, item: &mut syn::ItemMod) {
 		let module_name = item.ident.to_string();
+		// Render only the declaration and its attributes. Children have their
+		// own identities, so adding one must not also modify the module.
+		let contents = item
+			.content
+			.as_mut()
+			.map(|(_, items)| std::mem::take(items));
 		self.push_item("module", module_name.clone(), item, |item| &mut item.attrs);
 
-		if let Some((_, nested_items)) = &mut item.content {
+		if let Some(mut items) = contents {
 			let mut nested_prefix = self.module_prefix.to_vec();
 			nested_prefix.push(module_name);
 			let mut nested = SymbolCollector {
@@ -953,24 +993,84 @@ impl SymbolCollector<'_> {
 				file_path: self.file_path,
 				output: self.output,
 			};
-			nested.collect_items(nested_items);
+			nested.collect_items(&mut items, true);
+		}
+	}
+
+	fn collect_impl(&mut self, block: &mut syn::ItemImpl) {
+		let members = std::mem::take(&mut block.items);
+		let is_trait = block.trait_.is_some();
+		let owner = render_signature(&block.self_ty);
+		let prefix = if let Some((path, _)) = &block.trait_ {
+			let name = format!("<{owner} as {}>", render_signature(path));
+			self.push_item("impl", name.clone(), block, |item| &mut item.attrs);
+			name
+		} else {
+			owner
+		};
+		for mut member in members {
+			let ident = match &mut member {
+				syn::ImplItem::Fn(method) if is_trait || is_public(&method.vis) => {
+					method.block.stmts.clear();
+					&method.sig.ident
+				}
+				syn::ImplItem::Const(item) if is_trait || is_public(&item.vis) => &item.ident,
+				syn::ImplItem::Type(item) if is_trait || is_public(&item.vis) => &item.ident,
+				_ => continue,
+			};
+			let name = format!("{prefix}::{ident}");
+			block.items.push(member);
+			// The item signature still includes impl bounds and attributes.
+			// Compare method attributes separately, just as for trait methods.
+			self.push_item("associated_item", name, block, |item| {
+				match item.items.first_mut() {
+					Some(syn::ImplItem::Fn(method)) => &mut method.attrs,
+					_ => &mut item.attrs,
+				}
+			});
+			block.items.clear();
+		}
+	}
+
+	fn collect_foreign(&mut self, block: &mut syn::ItemForeignMod) {
+		for member in std::mem::take(&mut block.items) {
+			let name = match &member {
+				syn::ForeignItem::Fn(item) if is_public(&item.vis) => item.sig.ident.to_string(),
+				syn::ForeignItem::Static(item) if is_public(&item.vis) => item.ident.to_string(),
+				syn::ForeignItem::Type(item) if is_public(&item.vis) => item.ident.to_string(),
+				_ => continue,
+			};
+			block.items.push(member);
+			self.push_item("foreign_item", name, block, |item| &mut item.attrs);
+			block.items.clear();
 		}
 	}
 
 	fn collect_reexport(&mut self, item: &syn::ItemUse) {
-		let use_tree = render_signature(&item.tree);
-		let signature = format!("pub use {use_tree};");
-		self.push_symbol(
-			"reexport",
-			use_tree,
-			SymbolData {
-				signature_without_attrs: signature.clone(),
-				signature,
-				outer_attributes: Vec::new(),
-				initializer: None,
-				trait_surface: None,
-			},
-		);
+		let attrs = &item.attrs;
+		for leaf in imports::leaves(&item.tree) {
+			let name = leaf.spelling(item);
+			let signature_without_attrs = format!("pub use {name};");
+			let signature = if attrs.is_empty() {
+				signature_without_attrs.clone()
+			} else {
+				format!(
+					"{} {signature_without_attrs}",
+					render_signature(&quote::quote!(#(#attrs)*))
+				)
+			};
+			self.push_symbol(
+				"reexport",
+				name,
+				SymbolData {
+					signature_without_attrs,
+					signature,
+					outer_attributes: extract_retained_attributes(attrs),
+					initializer: None,
+					trait_surface: None,
+				},
+			);
+		}
 	}
 
 	fn push_symbol(&mut self, item_kind: &str, item_name: String, data: SymbolData) {
@@ -1181,11 +1281,90 @@ fn build_symbol_change(
 	change
 }
 
+/// A user can construct a named struct until it gains its first private
+/// field. Only compare the visible fields once both versions are opaque.
+/// Keep tuple arity and avoid guessing about layout or derived wire formats.
+fn opaque_struct_shape(symbol: &PublicSymbol) -> Option<String> {
+	const BUILTIN_DERIVES: &[&str] = &[
+		"Clone",
+		"Copy",
+		"Debug",
+		"Default",
+		"Eq",
+		"PartialEq",
+		"Ord",
+		"PartialOrd",
+		"Hash",
+	];
+	let mut item = syn::parse_str::<syn::ItemStruct>(&symbol.signature).ok()?;
+	for attr in &item.attrs {
+		if !attr.path().is_ident("derive") {
+			return None;
+		}
+		let derives = attr
+			.parse_args_with(
+				syn::punctuated::Punctuated::<syn::Ident, syn::Token![,]>::parse_terminated,
+			)
+			.ok()?;
+		if !derives
+			.iter()
+			.all(|name| BUILTIN_DERIVES.contains(&name.to_string().as_str()))
+		{
+			return None;
+		}
+	}
+	match &mut item.fields {
+		syn::Fields::Named(fields) => {
+			let original_len = fields.named.len();
+			if fields.named.iter().any(|field| {
+				matches!(field.vis, syn::Visibility::Inherited) && !field.attrs.is_empty()
+			}) {
+				return None;
+			}
+			fields.named = std::mem::take(&mut fields.named)
+				.into_iter()
+				.filter(|field| !matches!(field.vis, syn::Visibility::Inherited))
+				.collect();
+			if fields.named.len() == original_len {
+				return None;
+			}
+		}
+		syn::Fields::Unnamed(fields) => {
+			for field in &mut fields.unnamed {
+				if !matches!(field.vis, syn::Visibility::Inherited) || !field.attrs.is_empty() {
+					return None;
+				}
+				field.ty = syn::parse_quote!(_);
+			}
+		}
+		syn::Fields::Unit => return None,
+	}
+	Some(render_signature(&item))
+}
+
 fn apply_modified_symbol_assessment(
 	change: &mut SemanticChange,
 	before_symbol: &PublicSymbol,
 	after_symbol: &PublicSymbol,
 ) {
+	if before_symbol.item_kind == "struct"
+		&& let Some(shape) = opaque_struct_shape(before_symbol)
+		&& opaque_struct_shape(after_symbol).as_ref() == Some(&shape)
+	{
+		change.assessment = Some(SemanticChangeAssessment::new(
+			SemanticAnalysisOutcome::Inconclusive,
+			BumpSeverity::Patch,
+			ApiConfidence::Low,
+			SemanticAnalyzerEvidence::new(
+				"cargo/public-api",
+				"monochange",
+				SemanticAnalysisCompleteness::Partial,
+				"Only private state changed. Review derived behavior, auto traits such as Send and Sync and any layout assumptions, which syntax analysis cannot verify.",
+			),
+		));
+		return;
+	}
+
 	if let Some(assessment) = slice_append_assessment(before_symbol, after_symbol) {
 		change.assessment = Some(assessment);
 		return;
@@ -1201,9 +1380,8 @@ fn apply_modified_symbol_assessment(
 		return;
 	}
 
-	if let Some(assessment) = attribute_only_assessment(before_symbol, after_symbol) {
-		change.assessment = Some(assessment);
-	}
+	change.assessment = declaration::assessment(before_symbol, after_symbol)
+		.or_else(|| attribute_only_assessment(before_symbol, after_symbol));
 }
 
 /// Assess a slice literal that only gained elements as additive.

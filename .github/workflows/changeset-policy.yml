@@ -6,6 +6,7 @@ on:
       - opened
       - synchronize
       - reopened
+      - edited
       - labeled
       - unlabeled
 
@@ -45,9 +46,29 @@ jobs:
           printf 'labels=%s\n' "$labels" >> "$GITHUB_OUTPUT"
 
       - name: run changeset policy
+        id: policy
+        # Only PRs targeting main have the required breaking review check.
+        continue-on-error: ${{ github.base_ref == 'main' }}
         uses: monochange/actions/changeset-policy@9a38cba7f11b10c228efce7d3a4015a92c922455 # v0.12.6
         with:
           setup-monochange: ${{ github.workspace }}/target/debug/monochange
-          from: origin/main
+          from: ${{ github.event.pull_request.base.sha }}
           labels: ${{ join(fromJSON(steps.pull_request_labels.outputs.labels), ',') }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: defer only major bump alignment to breaking review
+        if: steps.policy.outcome == 'failure' && github.base_ref == 'main'
+        env:
+          POLICY: ${{ steps.policy.outputs.json }}
+          RESULT: ${{ steps.policy.outputs.result }}
+        run: |
+          # The CLI exposes alignment errors as strings. Unknown formats, missing
+          # coverage, mixed errors and action failures must still fail this job.
+          test "$RESULT" = failed
+          jq -es '
+            length == 1 and (.[0] |
+            .status == "failed" and .uncovered_package_ids == [] and
+            (.errors | type == "array" and length > 0 and all(.[];
+              test("^changeset bump for `[^`]+` is insufficient: requested `(none|patch|minor)`, API classification recommends `major`$"))))
+          ' <<< "$POLICY"
+          echo "Major bump alignment is handled by the required coverage job." >> "$GITHUB_STEP_SUMMARY"

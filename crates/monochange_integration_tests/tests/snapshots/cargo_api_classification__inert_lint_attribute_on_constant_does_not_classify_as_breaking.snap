@@ -3,6 +3,7 @@ source: crates/monochange_integration_tests/tests/cargo_api_classification.rs
 expression: stable_classification_projection(&classify_json)
 ---
 {
+  "breaking_changes": [],
   "packages": [
     {
       "action": "keep",
