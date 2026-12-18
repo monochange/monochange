@@ -6,13 +6,13 @@
 
 The classifier resolves these comparisons:
 
-| Kind               | Base                                                                         | Head                                                | Purpose                                                     |
-| ------------------ | ---------------------------------------------------------------------------- | --------------------------------------------------- | ----------------------------------------------------------- |
-| `pullRequest`      | `--base`, or the remote default branch                                       | The synthetic merge result of the base and `--head` | Changes introduced after the pull request merges            |
-| `sourceDelta`      | The merge base of the default branch and the source candidate                | The source candidate                                | Changes authored on the pull request branch                 |
-| `workingTree`      | `HEAD`                                                                       | The staged, unstaged, deleted, and untracked files  | A diagnostic view of local changes                          |
-| `release`          | The highest SemVer tag matching the owner's `version_format`, or `--release` | The synthetic merge result                          | Accumulated change since the latest release                 |
-| `releaseToDefault` | The same release tag                                                         | The default branch                                  | Change that has already accumulated before the pull request |
+| Kind                 | Base                                                                         | Head                                                | Purpose                                                     |
+| -------------------- | ---------------------------------------------------------------------------- | --------------------------------------------------- | ----------------------------------------------------------- |
+| `pull_request`       | `--base`, or the remote default branch                                       | The synthetic merge result of the base and `--head` | Changes introduced after the pull request merges            |
+| `source_delta`       | The merge base of the default branch and the source candidate                | The source candidate                                | Changes authored on the pull request branch                 |
+| `working_tree`       | `HEAD`                                                                       | The staged, unstaged, deleted, and untracked files  | A diagnostic view of local changes                          |
+| `release`            | The highest SemVer tag matching the owner's `version_format`, or `--release` | The synthetic merge result                          | Accumulated change since the latest release                 |
+| `release_to_default` | The same release tag                                                         | The default branch                                  | Change that has already accumulated before the pull request |
 
 <!-- {=tagBaselinePolicy} -->
 
@@ -20,7 +20,7 @@ Tag baselines use the highest semantic version among repository tags that match 
 
 <!-- {/tagBaselinePolicy} -->
 
-`pullRequest` and `release` are exact two-endpoint comparisons. `sourceDelta` uses the merge base only to identify work authored on the branch. When `--head` is `HEAD`, the source candidate materializes committed and local changes into one temporary Git commit. The bump comes from the net candidate comparison, while `workingTree` remains a diagnostic view. A local edit that reverses a committed breaking change therefore removes that break from the proposal instead of adding a second, contradictory signal.
+`pull_request` and `release` are exact two-endpoint comparisons. `source_delta` uses the merge base only to identify work authored on the branch. When `--head` is `HEAD`, the source candidate materializes committed and local changes into one temporary Git commit. The bump comes from the net candidate comparison, while `working_tree` remains a diagnostic view. A local edit that reverses a committed breaking change therefore removes that break from the proposal instead of adding a second, contradictory signal.
 
 A stacked pull request must pass its own base branch with `--base`. Without it, the classifier compares the branch with the remote default branch and attributes every change from the branch below it to this pull request.
 
@@ -47,7 +47,7 @@ Each package has a `decision` object with these fields:
 
 `compatibility_impact` describes the default-branch comparison, so it also sees breaks against an API the default branch has not released yet. `release_impact` describes the same candidate against the package's latest release. When a release comparison is analyzed, a modeled finding cannot propose a bump higher than the release-relative bump for the package, because nobody holding the latest release can observe a break in an item that release never shipped. A pull request that refines an unreleased API therefore reports `compatibility_impact: breaking` with `release_impact: additive` and a `minor` proposal instead of an inflated `major`. Unmodeled findings stay uncapped: they are the review floor for surfaces the analyzers cannot model, and the release comparison cannot refute them. `release_floor` still reports the complete unreleased interval, so a pull request can propose `patch` while the release floor is `major` because an earlier merged pull request introduced the breaking change.
 
-`pull_request_changes` decides what the contribution itself may propose. Findings from the `release` and `releaseToDefault` comparisons describe what the default branch accumulated since the latest release, so a package the pull request does not modify reports `proposed_changeset_bump: none`, `enforceable_minimum: none`, `completeness: complete`, and `review_required: false` while `release_floor` and `release_impact` keep the accumulated change. A pending changeset for such a package still reports `action: review`, because a changeset may intentionally describe a consumer-facing effect implemented in another package, but the report no longer escalates the bump or the review verdict for work someone else already merged. A package becomes pull-request-scoped through the net candidate or through the local working tree, so a branch change that a local edit reverts stays in scope and keeps requiring review.
+`pull_request_changes` decides what the contribution itself may propose. When it is false, the package reports `proposed_changeset_bump: none` and `enforceable_minimum: none` while `release_floor` and `release_impact` keep the accumulated change. Check warnings for CLI attribution gaps. A pending changeset for such a package still reports `action: review`, because a changeset may intentionally describe a consumer-facing effect implemented in another package. A branch change that a local edit reverts stays in scope and keeps requiring review.
 
 `none` is conclusive only when `completeness` is `complete` and `review_required` is `false`. A changed package without modeled semantic evidence receives a low-confidence `patch` proposal instead of a false `none` result. A decision is also complete when every current finding is complete. A high-confidence `major` finding makes the bump decision complete even when another analyzer is partial because no unmodeled finding can require a higher bump.
 
@@ -76,7 +76,7 @@ Each finding records its `rule_id`, API surface, change kind, compatibility impa
 
 `unmodeled` means the change is real but sits outside the public surface the analyzer models, so no compatibility verdict applies. The package is supported; only that file change is outside the model. A changed package with no modeled finding receives the low-confidence `monochange/unclassified-source` fallback, which proposes `patch` and requires review because no analyzer can rule out a break.
 
-A package keeps findings from every comparison in `findings`, because the release floor needs the inherited evidence. A finding whose `comparisons` include `pullRequest`, `sourceDelta`, or `workingTree` belongs to this pull request. A finding seen only in `release` and `releaseToDefault` describes work the base branch already carries. Markdown and text reports list those findings under "Unreleased changes already on `<base>` (not part of this pull request)" instead of counting them as the package's findings.
+A package keeps findings from every comparison in `findings`. Only `pull_request` describes the net change. Use `source_delta` and `working_tree` for diagnosis. Findings seen only in `release` and `release_to_default` can describe work the base branch already carries. A CLI snapshot diff confined to `release` can also mean monochange could not verify the PR base or candidate. Inspect its warning and compare both command surfaces before attributing the change.
 
 Identical evidence found in several comparisons shares one finding and lists every comparison. If the same item has different before or after signatures across the pull-request and release intervals, monochange emits distinct comparison-qualified finding ids so that an agent never applies one interval's signature evidence to another interval.
 
@@ -90,7 +90,7 @@ The Rust syntax analyzer also strips inert attributes—`#[doc(...)]` / doc comm
 
 ## CLI command-surface findings
 
-Packages that register a CLI under `[package.<id>].cli` get their command surface classified automatically. monochange diffs the committed baseline in `.monochange/cli-snapshots/<name>.json` against a fresh capture from the configured snapshot command and appends findings with `surface: "cli"`. Removed commands, options, or positionals and value narrowing are breaking and propose `major`; additions are additive and propose `minor`; description-only changes are compatible. See [package CLI registration](package-cli-registration.md).
+Packages that register a CLI under `[package.<id>].cli` get their command surface classified automatically. monochange diffs the committed baseline in `.monochange/cli-snapshots/<name>.json` against a fresh capture from the configured snapshot command and appends findings with `surface: "cli"`. CLI differences contribute to the release floor. They also contribute to the pull request recommendation when the release snapshot represents the base and the checkout matches the candidate. Otherwise the report requests review. See [package CLI registration](package-cli-registration.md).
 
 Skip the comparison with `--skip-cli-snapshots` or `MONOCHANGE_SKIP_CLI_SNAPSHOTS=1`.
 
@@ -176,6 +176,32 @@ cargo-semver-checks' active lint set is authoritative for the rules it runs, but
 
 > **Security:** cargo-semver-checks asks Cargo and rustdoc to build both endpoints. Build scripts and procedural macros can execute repository code. Enable this only for code you are prepared to execute. In CI, use a normal `pull_request` job with least-privilege credentials; do not run semantic classification on untrusted changes through `pull_request_target` or with publishing secrets.
 
+## Check breaking changes in a pull request
+
+Read `breaking_changes` first when deciding whether to add or revise a major changeset. For example, list the packages that need attention with the following command.
+
+```bash
+monochange change classify --base origin/main --format json |
+  jq '.breaking_changes[] | select(.status != "matched")'
+```
+
+Schema 0.5 always emits the array, including `[]` when there are no effective breaks. Check `skipped` before interpreting an empty result. An older report without this field needs reclassification or a reader that supports its schema.
+
+| Status        | Next step                                                                                     |
+| ------------- | --------------------------------------------------------------------------------------------- |
+| `missing`     | Add a major changeset for the named package and explain how to migrate.                       |
+| `understated` | Raise the strongest attached declaration to major and add migration instructions.             |
+| `matched`     | Keep the major declaration. Check the migration instructions and any remaining evidence gaps. |
+| `review`      | Inspect the evidence. This package has disabled classification enforcement.                   |
+
+Before merging, verify every `missing` or `understated` entry. If you dispute the finding, commit evidence of compatibility and obtain written justification from an authorized reviewer for the current revision. An attached changeset without a resolvable bump is `understated`. Medium- and low-confidence findings can require this review even when `monochange changeset validate --api` passes. The validator applies its own confidence threshold unless you pass `--strict`.
+
+Each entry's `package_id` selects one package in `packages`. Resolve its `finding_ids` against that package's `findings[].id`. Only breaking findings from the net pull request comparison that support an effective major proposal count. Inherited changes, local reversals and proposals capped below major by a release comparison or owner policy stay out of this array. A disabled enforcement policy keeps an uncovered major advisory.
+
+`declared_bump` is the highest resolved bump across attached changesets for that package, including group targets. JSON `null` means no resolved declaration. The string `"none"` is an explicit declaration. A major covers the break even if other changesets request less. A semantic major advances `0.2.1` to `0.3.0` before 1.0, so an explicit target of `0.3.0` covers that break too. With an explicit head revision, the classifier reads changeset content from that revision. With `HEAD`, the candidate includes local edits and deletions.
+
+Rust callers can use `report.breaking_changes()` on a `ChangeClassificationReport`. The MCP tool exposes the same array at `report.breaking_changes`. Markdown and text include the next step in the package summary. Missing, understated and review entries set `decision.review_required`. Classification still succeeds when a declaration needs work.
+
 ## Output and validation
 
 Markdown output is intended for terminal output, pull request comments, and job summaries:
@@ -186,7 +212,8 @@ monochange change classify --format markdown --dependency-propagation public
 
 JSON is the stable agent and automation interface. The top-level `schema_version` changes when the JSON contract changes:
 
-- **0.4** adds the top-level `base_commit` and `head_commit` fields. Markdown and text reports list only pull request findings under each package and move findings seen only in the `release` and `releaseToDefault` comparisons to a separate "not part of this pull request" list.
+- **0.5** adds the required `breaking_changes` array with one reconciliation per effective breaking package.
+- **0.4** adds the top-level `base_commit` and `head_commit` fields. Markdown and text reports list only pull request findings under each package and move findings seen only in the `release` and `release_to_default` comparisons to a separate "not part of this pull request" list.
 - **0.3** adds `decision.pull_request_changes` and scopes `decision.proposed_changeset_bump`, `decision.enforceable_minimum`, and `decision.review_required` to packages the pull request actually touches.
 - **0.2** adds `decision.release_impact` and caps `decision.proposed_changeset_bump`, `decision.enforceable_minimum`, and `decision.release_floor` with the release comparison.
 - **0.1** is the first contract published by the `monochange_classification` crate: snake_case keys, `unmodeled` instead of `unknown`, and the top-level `skipped`, `summary`, and `matched_skip_labels` fields.
@@ -244,7 +271,9 @@ jobs:
     if: ${{ github.event.action != 'edited' || github.event.changes.base }}
 ```
 
-The comment names the classified head commit and base commit. Every new push re-runs the job and replaces the comment, so a comment whose head commit differs from the pull request head is stale. The action exposes `json`, `markdown`, `recommendation`, `review-required`, and `summary` outputs. Use `recommendation` for routing, but inspect the package decisions in `json` before writing changesets whenever `review-required` is `true`. The action accepts every report with classification `schema_version` `0.1` or newer. The evidence fields the action reads (packages, decisions, findings) are stable across those schema versions.
+The comment names the classified head commit and base commit. Every new push re-runs the job and replaces the comment, so a comment whose head commit differs from the pull request head is stale. The action exposes `json`, `markdown`, `recommendation`, `review-required`, and `summary` outputs. Inspect the package decisions in `json` whenever `review-required` is `true`.
+
+With reconciliation support in the action and a schema 0.5 report, `breaking-changes` contains the JSON array and `explanation-required` is `true` for any `missing` or `understated` entry. Classification still succeeds. The action can also read older reports from schema 0.1 onward. For a skipped run or a legacy report, the reconciliation outputs default to `[]` and `false`. Confirm `json` contains `breaking_changes` and `skipped: false` before relying on those outputs for merge decisions.
 
 For complete TypeScript evidence, install the repository dependencies before this step. For configured Rust target cells, install those targets before the action. Keep the workflow on `pull_request`; the analyzer may execute changed build scripts and procedural macros. Comment creation is best-effort. Fork pull requests with read-only tokens still receive the action outputs and job summary.
 

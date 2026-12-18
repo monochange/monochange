@@ -2,6 +2,20 @@
 
 Agent rules for creating changesets for the intended audience across libraries, applications, CLI tools, and LSP/MCP servers.
 
+## Classify before choosing release intent
+
+<!-- {=changesetClassificationGate} -->
+
+Start with semantic classification of the exact PR base and head, using the CLI for any configured CLI snapshots. Read `breaking_changes` when present and use package decisions, findings, and existing changesets on older reports. Use the net PR evidence and its release-relative cap to choose the bump. Investigate uncertain findings and check for behavioral or generated-contract breaks the analyzer may miss.
+
+Rerun after each push and before merging. For a confirmed break against a released contract, require a dedicated breaking changeset with a migration. Declare `major` even before 1.0 under SemVer and let release planning apply the version shift. For a disputed finding, commit a specific explanation with evidence, such as a companion test or a tracked decision note, and obtain written maintainer review of the finding on that exact revision before merging.
+
+<!-- {/changesetClassificationGate} -->
+
+See [Choose changeset severity](../../crates/monochange/skill/skills/change-classification.md) for the exact CLI command, report fields, and disputed-finding evidence template.
+
+On a monochange PR targeting `main`, every `missing` or `understated` package needs a major changeset or an [approved exception](breaking-review.md). For an exception, a writer other than the author must approve the current head with one line per package in the review body, for example `Breaking-change justification: monochange_core: The removed helper only appeared on an unreleased branch.` Rerun the required `coverage` job after approval.
+
 ## Philosophy
 
 <!-- {=changesetPhilosophy} -->
@@ -1102,7 +1116,7 @@ When a PR contains multiple unrelated features:
 Before finalizing changesets, verify:
 
 - [ ] Each changeset targets exactly one package (or logical group)
-- [ ] Breaking changes have their own changeset with migration guide
+- [ ] Classification covers the latest PR base and head, confirmed breaks have dedicated changesets with migration guidance, and disputed results have committed evidence and written maintainer review of that revision
 - [ ] Before/after examples are syntactically valid for the ecosystem
 - [ ] Summary describes user impact, not implementation detail
 - [ ] Details explain why the change matters and how to use it

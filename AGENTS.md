@@ -57,8 +57,10 @@ These operations are **strictly prohibited** for the agent and must only be perf
 
 The agent must only write code, open and update pull requests, review code, run tests, and perform other development tasks. Release and publish operations are the sole responsibility of the human maintainer.
 
-## Release-note streams and changeset writing
+## Classification and changeset writing
 
+- Start release planning by running `monochange change classify --base "$PR_BASE_SHA" --head "$PR_HEAD_SHA" --detection-level semantic --format json --dependency-propagation public` for the actual PR endpoints. Read `breaking_changes` when present. For older reports, inspect package decisions, findings, and existing changesets. Check released compatibility before choosing a bump. See [Changeset generation](docs/agents/changeset-generation.md#classify-before-choosing-release-intent).
+- Rerun classification after pushes and base updates. Before merging, require a dedicated breaking changeset with migration guidance for a confirmed break, or a specific explanation committed with the change and written maintainer review of the exact revision for a disputed result.
 - Treat every `.changeset/*.md` file as one audience-specific release-note entry. All targets in that file must resolve to the same changelog stream.
 - Choose the audience independently of package type. Applications can use developer streams for deployment or CI and product streams for visible behavior. See [Audience selection](docs/agents/changeset-generation.md#audience-selection) before writing notes; operator-only changes need no product entry.
 - Types without an explicit `stream` belong to the built-in `default` stream, which is normally developer-facing. Custom streams such as `user` are declared in `monochange.toml` and reached through their configured types.

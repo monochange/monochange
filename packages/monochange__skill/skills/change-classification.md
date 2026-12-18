@@ -4,48 +4,59 @@ Use this workflow before you create or edit a changeset for code, configuration,
 
 ## Classify the change
 
-1. Fetch the default branch and release tags when the checkout is shallow.
-2. Run the canonical JSON command from the repository root:
+1. Fetch the PR's base branch and head commit, and ensure release tags are available.
+2. Run the command from the repository root with the PR's actual base and head SHAs, including for stacked PRs.
 
    ```bash
-   monochange change classify --detection-level semantic --format json --dependency-propagation public
+   monochange change classify --base "$PR_BASE_SHA" --head "$PR_HEAD_SHA" \
+     --detection-level semantic --format json --dependency-propagation public
    ```
 
-3. If the CLI is unavailable and the monochange MCP server is configured, call `monochange_classify_changes` with `packages: []`, `detection_level: "semantic"`, `include_unchanged: false`, and `dependency_propagation: "public"`.
-4. Read every returned package. Finish only after each affected package has release intent or a documented review decision.
+3. If the CLI is unavailable and the monochange MCP server is configured, call `monochange_classify_changes` with `base` and `head` set to those SHAs, `packages: []`, `detection_level: "semantic"`, and `dependency_propagation: "public"`. MCP skips CLI snapshot emitters. Use the CLI for final classification when `[package.<id>].cli` is configured.
+4. Verify `base_commit` and `head_commit` in the report before using it. Rerun after each push and whenever the PR base moves.
 
-The command detects the remote default branch. Pass `--base <ref>` when the pull request targets another branch, such as a stacked pull request, or when the detected branch is wrong. Pass `--release <ref>` to reproduce a known release baseline. Use repeated `--package <id-or-name>` flags only to narrow an investigation; classify the full change before final validation.
+Pass `--release <ref>` to reproduce a known release baseline. Use repeated `--package <id-or-name>` flags to narrow an investigation, then classify the full change before final validation.
 
-With the default `--head HEAD`, monochange materializes committed, staged, unstaged, deleted, and untracked files into one temporary Git candidate without changing the real index or worktree. Base the bump on `pullRequest`, which describes the net result after merge. Use `workingTree` only to explain the local part of that result; do not add its severity to the pull-request severity a second time.
+With the default `--head HEAD`, monochange materializes committed, staged, unstaged, deleted, and untracked files into one temporary Git candidate without changing the real index or worktree. Base the bump on `pull_request`, which describes the net result after merge. Use `working_tree` only to explain the local part of that result; do not add its severity to the pull-request severity a second time.
 
 ## Read the decision
 
+When present, start with `breaking_changes` at the top level of CLI JSON or inside MCP's `report`. Each entry contains `package_id`, `status` (`missing`, `understated`, `matched`, or `review`), `declared_bump` (a string or `null`), and `finding_ids` (an array of strings). Use the package's `findings` to inspect the evidence for those IDs.
+
+- `missing` or `understated` requires a major declaration with migration instructions or an authorized reviewer's written justification for the current revision. Verify the evidence even when default API validation passes. An unresolved declaration counts as `understated`.
+- `matched` still calls for checking the dedicated changeset and its migration instructions.
+- `review` means the package has disabled classification enforcement. Check coverage and reproduce the affected contract before deciding the bump.
+
+If the field is absent in an older report, use each package's `decision`, `findings`, `existing_changesets`, and `action` to make the same assessment. An empty list still warrants checking for missed breaks.
+
 Use `decision.proposed_changeset_bump` as the starting bump for the current pull request. It is already capped by the release comparison: a modeled finding never proposes more than the release-relative bump for the package, because nobody holding the latest release can observe a break in an API the release never shipped. Use `decision.release_impact` to read that release-relative verdict, and `decision.release_floor` to understand all unreleased changes since the latest release. Do not copy `release_floor` into the current changeset when an earlier merged change caused it.
 
-Use `decision.pull_request_changes` to tell whether this contribution touched the package at all. When it is `false`, every finding came from the `release`/`releaseToDefault` intervals, so `proposed_changeset_bump` is `none`, `review_required` is `false`, and the accumulated change appears only in `release_floor` and `release_impact`. Report the package as unaffected by this pull request and do not write a bump for it. An `action` of `review` on such a package means a pending changeset describes a cross-package consumer effect, not that the package needs a breaking bump, and the summary says so.
+If `decision.pull_request_changes` is `false`, the classifier has no evidence that this contribution changed the package. The proposal is `none`. Check warnings before declaring the package unaffected. A pending changeset may describe a cross-package effect.
 
-Findings whose `comparisons` contain only `release` and `releaseToDefault` describe work already on the base branch. Never attribute them to the current pull request; the Markdown report lists them separately as "not part of this pull request". Compare `head_commit` with the commit you are classifying before trusting a saved report.
+Findings whose `comparisons` contain only `release` and `release_to_default` can describe work already on the base branch. A CLI finding with only `release` can also signal uncertain attribution. Compare both endpoints before assigning it to the PR.
 
 Trace `decision.finding_ids` into `findings`. Confirm the source location, before and after signatures, and `comparisons` for each finding that determines a `major` or `minor` proposal.
 
-The same item can have separate comparison-qualified findings when its signatures differ between the pull request and release intervals. A finding that includes `pullRequest` but not `release` describes a break against the default branch only; the decision has already accounted for it, so write the changeset the decision proposes and describe the refinement in the changeset body. Use `release` findings to explain the accumulated release floor.
+The same item can have separate comparison-qualified findings when its signatures differ between the pull request and release intervals. A finding that includes `pull_request` but not `release` describes a break against the default branch only; the decision has already accounted for it, so write the changeset the decision proposes and describe the refinement in the changeset body. Use `release` findings to explain the accumulated release floor.
 
 Interpret the remaining fields together:
 
-- `compatibility_impact: breaking` means a caller of the default branch can require migration. Check `release_impact` before choosing the bump: when it is not `breaking`, the break applies only to unreleased work, so keep the capped `proposed_changeset_bump` instead of writing a major changeset. When both are `breaking`, write a dedicated major changeset with the old and new usage.
+- `compatibility_impact: breaking` means a caller of the PR base can require migration. Use `release_impact` and its findings to check whether the same contract breaks for a released caller. Keep the capped `proposed_changeset_bump` when the break affects only unreleased work. Review gaps in the release comparison before choosing the bump.
 - `compatibility_impact: additive` means the public surface grew compatibly. Start with a minor changeset.
 - `compatibility_impact: compatible` means the modeled public contract remains compatible. Use `proposed_changeset_bump`: `none` means no declaration-driven bump, while a future analyzer may still recommend `patch` for compatible behavior.
 - `compatibility_impact: unmodeled` means the built-in analyzer could not classify the surface. Inspect the diff before choosing a bump; unmodeled findings are never capped by the release comparison.
-- `review_required: true` means the recommendation is advisory. Keep the proposed bump unless repository policy or stronger evidence justifies another choice.
+- `review_required: true` means you must inspect the evidence. Use `breaking_changes` to identify packages that need a declaration or written justification.
 - `completeness: complete` with `proposed_changeset_bump: none` supports no release intent. A warning, unavailable comparison, or partial result requires review.
 
-A `monochange/package-lifecycle` finding comes from manifest presence at both comparison endpoints. Treat a removed package as high-confidence breaking evidence and use a major changeset. This finding makes the bump decision complete because no higher bump exists. The finding remains available when the candidate also removes the package entry from `monochange.toml`. Use its preserved `releaseOwner.latestRelease` to inspect the release interval.
+A `monochange/package-lifecycle` finding comes from manifest presence at both comparison endpoints. Treat a removed package as high-confidence breaking evidence and use a major changeset. This finding makes the bump decision complete because no higher bump exists. The finding remains available when the candidate also removes the package entry from `monochange.toml`. Use its preserved `release_owner.latest_release` to inspect the release interval.
 
 `action` describes the pending changeset work: `create`, `update`, `keep`, `review`, or `no_changeset`. For `review`, determine whether the changeset intentionally describes a cross-package consumer effect; remove it only after confirming that the release intent is stale. Read `existing_changesets` before adding a file so you do not duplicate release intent.
 
 ## Check the registered CLI surface
 
-For packages registered with `[package.<id>].cli`, the report includes a `cli` block and `monochange/cli-surface` findings from diffing the committed baseline under `.monochange/cli-snapshots/` against a fresh capture. Removed commands or options propose `major`; additions propose `minor`. If the status is `missing_baseline` or `stale_baseline`, capture one with `monochange snapshot --package <id> --save` during the next release preparation instead of raising the changeset severity by guesswork.
+For packages registered with `[package.<id>].cli`, inspect the `cli` block and `monochange/cli-surface` findings. The CLI compares a fresh capture with the committed baseline under `.monochange/cli-snapshots/`. Removed commands or options raise the release floor to `major`. Additions raise it to at least `minor`. They affect the PR proposal only when the verified release commit is the PR base and the checkout matches the merge candidate. Otherwise, review the warnings and compare the actual base and candidate command surfaces before attributing a break to the PR.
+
+If the status is `missing_baseline` or `stale_baseline`, capture one with `monochange snapshot --package <id> --save` during the next release preparation.
 
 A `failed` status means the configured snapshot command exited non-zero, printed unparsable JSON, or emitted a document that does not match the published command snapshot schema. Run `monochange snapshot --package <id>` to reproduce it and validate the output against <https://monochange.github.io/monochange/schemas/command-snapshot.schema.json>. Emitter code for TypeScript, Python, Go, and Dart CLIs is documented at [CLI snapshot emitters](https://monochange.github.io/monochange/reference/cli-snapshot-emitters.html).
 
@@ -101,7 +112,25 @@ cargo-semver-checks executes Cargo builds, including build scripts and procedura
 
 For JavaScript-only packages, inspect every published entrypoint manually. For TypeScript, inspect runtime behavior plus every fallback named in the report. For Rust, inspect `cfg`, features, traits, impls, and re-exports that are outside the analyzer's coverage note.
 
-## Write and validate release intent
+## Resolve breaking changes before merge
+
+Check runtime behavior and generated contracts even with a clean report. Reproduce any suspected break with a consumer test at both endpoints. Include changes to defaults, error behavior, generated declarations, schemas, or clients when they affect existing consumers.
+
+- For a confirmed break against a released contract, require a dedicated breaking changeset with the affected usage and concrete migration steps. Declare `major` for breaking intent under SemVer, including pre-1.0 packages. monochange applies its pre-1.0 version shift during planning, so a `major` intent at `0.4.2` yields `0.5.0`.
+- For a disputed result, require a specific explanation committed with the change, such as a companion code or test change that demonstrates compatibility, or a tracked decision note. Require written maintainer review that explicitly covers the finding and the exact revision before merging. Generic approval or a passing check leaves the dispute unresolved. If a later push changes the revision, rerun classification and obtain review of any remaining dispute on the new revision.
+
+Record the tracked explanation and upstream regression feedback with this template.
+
+```text
+Package: <package_id>
+Rule and finding: <rule_id> / <finding_id>
+Endpoints: <base SHA> -> <head SHA>; release <tag or SHA if relevant>
+Proof: <same consumer contract at both endpoints, with a test or diff link>
+Minimal reproduction: <fixture, feature/target if relevant, command, expected and actual result>
+Upstream regression feedback: <issue or regression test link, or where to file the reproduction>
+```
+
+## Validate release intent
 
 Write the changeset for the audience stream selected by its configured type. Put developer migration detail in the default stream and user-visible outcomes in a separate user stream when both audiences need the change.
 
@@ -117,7 +146,7 @@ monochange preview --format json
 
 The default API validation fails only on high-confidence evidence. To enforce every proposal after the repository has calibrated its analyzers, add `--strict`.
 
-Complete the workflow when every affected package has the intended changeset action, both validations pass, and the dry-run release manifest shows the expected package, stream, output, and bump.
+Before merging, confirm the report covers the current PR endpoints, every break or dispute meets the requirements above, both validations pass, and the dry-run release manifest shows the expected package, stream, output, and bump.
 
 ## Surface the decision on pull requests
 
@@ -144,7 +173,7 @@ Keep `fetch-depth: 0` so the classifier can resolve the merge base, default bran
 
 Install repository dependencies before the classification step when TypeScript packages publish declarations. The action writes the full report to the job summary and exposes `json`, `markdown`, `recommendation`, `review-required`, and `summary` outputs. With `post-comment: true`, it also updates one marker comment rather than adding a new comment on every run. The comment includes analyzer engine, version, completeness, coverage, and fallback reasons beneath each finding. Treat `recommendation` as a routing hint only: read `json` and resolve every package whose `review_required` is true before writing its changeset. Comment creation is best-effort so fork pull requests with read-only tokens still produce outputs and a job summary.
 
-The action accepts every report with classification `schema_version` 1 or newer, so new monochange CLI releases can extend the report without breaking the workflow.
+With reconciliation support in the action, read `breaking-changes` for the JSON array and `explanation-required` for any `missing` or `understated` package. Classification still succeeds. Confirm `json` contains `breaking_changes` and `skipped: false` before relying on a false flag. The action supports reports from schema 0.1 onward. Schema 0.5 adds the array. A skipped or legacy report yields `[]` and `false` for the new outputs.
 
 To make the policy gate enforce classification in CI, give the `changeset-policy` action a `from` ref instead of an explicit path list:
 
@@ -154,4 +183,4 @@ To make the policy gate enforce classification in CI, give the `changeset-policy
     from: origin/main
 ```
 
-With `from` set, a changeset whose bump is lower than the classified change type fails the check with the package name and both bumps; a higher bump only warns. Write changesets at `decision.proposed_changeset_bump` or above so the policy passes.
+With `from` set, the policy can reject an understated bump and warn on an overstated one. Use the evidence to resolve a mismatch before merging.

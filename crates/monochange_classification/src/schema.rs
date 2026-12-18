@@ -8,3 +8,8 @@ use crate::classification::ChangeClassificationReport;
 pub fn classification_report() -> Schema {
 	schemars::schema_for!(ChangeClassificationReport)
 }
+
+// The report always emits this key, including when its value is null.
+pub(crate) fn declared_bump(generator: &mut schemars::SchemaGenerator) -> Schema {
+	generator.subschema_for::<Option<monochange_core::BumpSeverity>>()
+}

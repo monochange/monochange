@@ -181,7 +181,10 @@ fn slice_append_covers_vec_and_fixed_size_array_declarations() {
 }
 
 /// Return every symbol change between two single-item sources.
-fn diff_public_symbols_allow_empty(before_source: &str, after_source: &str) -> Vec<SemanticChange> {
+pub(super) fn diff_public_symbols_allow_empty(
+	before_source: &str,
+	after_source: &str,
+) -> Vec<SemanticChange> {
 	let key = |symbol: PublicSymbol| (symbol.item_kind.clone(), symbol.item_path.clone());
 	let before = collect_public_symbols(&PackageSnapshotFile {
 		path: PathBuf::from("src/lib.rs"),
@@ -839,12 +842,6 @@ fn pina_parse_accounts_default_doc_hidden_method_is_additive() {
 	SemanticAnalysisOutcome::Additive,
 	BumpSeverity::Minor
 )]
-#[case::default_method_body_edit_only(
-	"pub trait Runner { fn count(&self) -> usize { 1 } }",
-	"pub trait Runner { fn count(&self) -> usize { 2 } }",
-	SemanticAnalysisOutcome::Compatible,
-	BumpSeverity::Patch
-)]
 #[case::trait_member_reorder_only(
 	"pub trait Runner { fn a(&self); fn b(&self); }",
 	"pub trait Runner { fn b(&self); fn a(&self); }",
@@ -1115,4 +1112,401 @@ fn trait_breaking_changes_remain_major(#[case] before: &str, #[case] after: &str
 		BumpSeverity::Major,
 		"expected major severity for {change:?}"
 	);
+}
+
+#[test]
+fn signature_regression_mediapipe_8_only_adds_one_reexport() {
+	let before = "pub use host_impl::{HostMediaPipe, host_plugin};";
+	let after = "pub use host_impl::{HostMediaPipe, host_plugin, try_host_plugin};";
+	let changes = diff_public_symbols_allow_empty(before, after);
+	let [added] = changes.as_slice() else {
+		panic!("{changes:#?}")
+	};
+	assert_eq!(added.kind, SemanticChangeKind::Added);
+	assert_eq!(added.item_path, "host_impl :: try_host_plugin");
+	let removed = diff_public_symbols_allow_empty(after, before);
+	assert!(
+		matches!(removed.as_slice(), [change] if change.kind == SemanticChangeKind::Removed && change.item_path == added.item_path)
+	);
+}
+
+#[test]
+fn signature_regression_mediapipe_6_keeps_private_field_uncertainty() {
+	let changes = diff_public_symbols_allow_empty(
+		"pub mod guest { use bridge::Plugin; #[derive(Clone, Copy)] pub struct GuestMediaPipe(Plugin); impl GuestMediaPipe { pub fn new() -> Self { Self(Plugin::resolve()) } } }",
+		"pub mod guest { use bridge::Client; #[derive(Clone, Copy)] pub struct GuestMediaPipe(Client); impl GuestMediaPipe { pub fn new() -> Self { Self(Client::new()) } } }",
+	);
+	let [field] = changes.as_slice() else {
+		panic!("{changes:#?}")
+	};
+	assert_eq!(field.item_path, "guest::GuestMediaPipe");
+	let Some(assessment) = &field.assessment else {
+		panic!("{field:#?}")
+	};
+	assert_eq!(assessment.outcome, SemanticAnalysisOutcome::Inconclusive);
+	assert_eq!(assessment.suggested_bump, BumpSeverity::Patch);
+	assert_eq!(assessment.confidence, ApiConfidence::Low);
+	assert_eq!(
+		assessment.evidence.completeness,
+		SemanticAnalysisCompleteness::Partial
+	);
+}
+
+#[rstest::rstest]
+#[case::default_method_body_edit_only(
+	"pub trait Runner { fn count(&self) -> usize { 1 } }",
+	"pub trait Runner { fn count(&self) -> usize { 2 } }"
+)]
+#[case::pina_661(
+	"pub trait Read { fn read(data: &[u8]) -> Self where Self: Sized { return <Self as PinaPodFixed>::read_exact(data); } }",
+	"pub trait Read { fn read(data: &[u8]) -> Self where Self: Sized { <Self as PinaPodFixed>::read_exact(data) } }"
+)]
+#[case::pina_668(
+	"pub enum SkillError { Write { source: std::io::Error } }",
+	"use std::io; use std::io::Write as _; pub enum SkillError { Write { source: io::Error } }"
+)]
+#[case::pina_579(
+	"/// One derivation costs roughly 3,000 compute units.\npub struct CreateProgramAccountWithUncheckedBump;",
+	"/// One derivation is cheaper for programs accepting an explicit bump.\npub struct CreateProgramAccountWithUncheckedBump;"
+)]
+#[case::nested_reexports(
+	"pub use ::a::{b::{self, C as D}, e::{self as f, *}};",
+	"pub use ::a::e::*; pub use ::a::b::C as D; pub use ::a::b; pub use ::a::e as f;"
+)]
+#[case::module_body(
+	"pub mod guest { fn private() {} pub fn run() { private(); } }",
+	"pub mod guest { pub fn run() {} }"
+)]
+#[case::import_alias(
+	"pub mod api { pub fn read() -> Option<std::io::Error> { None } }",
+	"pub mod api { use std::{io as disk, fs}; pub fn read() -> Option<disk::Error> { None } }"
+)]
+#[case::explicit_type(
+	"pub struct Problem { pub error: std::io::Error }",
+	"use std::io::Error as IoError; pub struct Problem { pub error: IoError }"
+)]
+#[case::private_method(
+	"pub mod api { pub struct T; impl T { fn private() {} } }",
+	"pub mod api { pub struct T; }"
+)]
+#[case::trait_impl_body(
+	"pub mod api { pub struct T; impl Default for T { fn default() -> Self { T } } }",
+	"pub mod api { pub struct T; impl Default for T { fn default() -> Self { Self } } }"
+)]
+fn signature_regression_preserves_surface(#[case] before: &str, #[case] after: &str) {
+	let changes = diff_public_symbols_allow_empty(before, after);
+	assert!(changes.is_empty(), "{changes:#?}");
+}
+
+#[rstest::rstest]
+#[case::renamed_export("pub use a::{B as C};", "pub use a::{B as D};")]
+#[case::changed_export("pub use a::B as C;", "pub use x::B as C;")]
+#[case::moved_glob("pub use a::*;", "pub use b::*;")]
+#[case::absolute_path("pub use ::a::B;", "pub use a::B;")]
+#[case::conditional_export("pub use a::B;", "#[cfg(unix)] pub use a::B;")]
+#[case::module_visibility("pub mod api {}", "mod api {}")]
+#[case::module_condition("pub mod api {}", "#[cfg(unix)] pub mod api {}")]
+#[case::nested_condition(
+	"pub mod api { pub fn run() {} }",
+	"pub mod api { #[cfg(unix)] pub fn run() {} }"
+)]
+#[case::nested_signature(
+	"pub mod api { pub fn run() {} }",
+	"pub mod api { pub fn run(x: u8) {} }"
+)]
+#[case::nested_trait(
+	"pub mod api { pub trait Run { fn run(&self) {} } }",
+	"pub mod api { pub trait Run { fn run(&self); } }"
+)]
+#[case::nested_removal("pub mod api { pub fn run() {} }", "pub mod api {}")]
+#[case::nested_constant(
+	"pub mod a { pub struct T; impl T { pub const N: usize = 1; } }",
+	"pub mod a { pub struct T; impl T { pub const N: usize = 2; } }"
+)]
+#[case::nested_impl_type(
+	"pub mod a { pub struct T; impl Trait for T { type Out = u8; } }",
+	"pub mod a { pub struct T; impl Trait for T { type Out = u16; } }"
+)]
+#[case::nested_abi(
+	"pub mod api { unsafe extern \"C\" { pub static X: u32; pub type Handle; fn private(); } }",
+	"pub mod api { unsafe extern \"system\" { pub static X: u32; pub type Handle; fn private(); } }"
+)]
+#[case::retargeted_import(
+	"use std::io; pub enum E { V(io::Error) }",
+	"use other::io; pub enum E { V(io::Error) }"
+)]
+#[case::nested_type(
+	"pub mod api { pub struct T(pub u8); }",
+	"pub mod api { pub struct T(pub u16); }"
+)]
+#[case::nested_method(
+	"pub mod a { pub struct T; impl T { pub fn run(&self) {} } }",
+	"pub mod a { pub struct T; impl T { pub fn run(&mut self) {} } }"
+)]
+#[case::private_to_public("pub struct T(u8);", "pub struct T(pub u8);")]
+#[case::public_to_private("pub struct T(pub u8);", "pub struct T(u8);")]
+#[case::private_arity("pub struct T(u8);", "pub struct T(u8, u8);")]
+#[case::private_repr("#[repr(C)] pub struct T(u8);", "#[repr(C)] pub struct T(u16);")]
+#[case::conditional_layout(
+	"#[cfg_attr(unix, repr(transparent))] pub struct T(u8);",
+	"#[cfg_attr(unix, repr(transparent))] pub struct T(u16);"
+)]
+#[case::private_derive("#[derive(Clone)] pub struct T(u8);", "pub struct T(u16);")]
+#[case::private_bound("pub struct T<A>(A);", "pub struct T<A: Clone>(Box<A>);")]
+#[case::different_import(
+	"pub enum E { V(std::io::Error) }",
+	"use other::io; pub enum E { V(io::Error) }"
+)]
+#[case::different_type(
+	"pub enum E { V(std::io::Error) }",
+	"use std::io; pub enum E { V(io::ErrorKind) }"
+)]
+#[case::generic_shadow(
+	"pub enum E<io> { V(std::io::Error) }",
+	"use std::io; pub enum E<io> { V(io::Error) }"
+)]
+#[case::local_shadow(
+	"pub enum E { V(std::io::Error) }",
+	"use std::io; mod io {} pub enum E { V(io::Error) }"
+)]
+#[case::root_shadow(
+	"pub enum E { V(std::io::Error) }",
+	"mod std {} use std::io; pub enum E { V(io::Error) }"
+)]
+#[case::conditional_import(
+	"pub enum E { V(std::io::Error) }",
+	"#[cfg(unix)] use std::io; pub enum E { V(io::Error) }"
+)]
+#[case::conflicting_import(
+	"pub enum E { V(std::io::Error) }",
+	"use std::io; use other::io; pub enum E { V(io::Error) }"
+)]
+#[case::glob(
+	"pub enum E { V(std::io::Error) }",
+	"use std::*; pub enum E { V(io::Error) }"
+)]
+#[case::outer_scope(
+	"pub mod api { pub enum E { V(std::io::Error) } }",
+	"use std::io; pub mod api { pub enum E { V(io::Error) } }"
+)]
+fn signature_regression_retains_breaking_evidence(#[case] before: &str, #[case] after: &str) {
+	let changes = diff_public_symbols_allow_empty(before, after);
+	assert!(
+		changes.iter().any(|change| {
+			monochange_semver::semantic_change_severity(change) == BumpSeverity::Major
+		}),
+		"{before} -> {after}: {changes:#?}"
+	);
+}
+
+fn module_changes(root: &str, sibling: &str, before: &str, after: &str) -> Vec<SemanticChange> {
+	let changed_symbols = |source: &str| {
+		let snapshot = PackageSnapshot {
+			label: String::new(),
+			files: [
+				("src/lib.rs", root),
+				("src/other.rs", sibling),
+				("src/api.rs", source),
+			]
+			.into_iter()
+			.map(|(path, contents)| {
+				PackageSnapshotFile {
+					path: path.into(),
+					contents: contents.into(),
+				}
+			})
+			.collect(),
+		};
+		let (symbols, warnings) = snapshot_public_symbols_skipping(
+			Some(&snapshot),
+			&[],
+			DetectionLevel::Signature,
+			&[Path::new("src/lib.rs"), Path::new("src/other.rs")].into(),
+		);
+		assert!(warnings.is_empty(), "{warnings:?}");
+		symbols
+	};
+	diff_public_symbols(&changed_symbols(before), &changed_symbols(after))
+}
+
+#[test]
+fn wallet_registration_methods_are_visible_through_a_glob() {
+	let changes = module_changes(
+		"mod api; pub use api::*;",
+		"",
+		r#"extern "C" { pub type Wallets; }
+		impl Wallets { pub fn on_register(&self) {} pub fn on_unregister(&self) {} }"#,
+		r#"extern "C" { pub type Wallets; }
+		impl Wallets { pub fn on_register_with(&self) {} pub fn on_unregister_with(&self) {} }"#,
+	);
+	let removals = changes
+		.iter()
+		.filter(|change| change.kind == SemanticChangeKind::Removed)
+		.map(|change| {
+			assert_eq!(
+				monochange_semver::semantic_change_severity(change),
+				BumpSeverity::Major
+			);
+			change.item_path.as_str()
+		})
+		.collect::<Vec<_>>();
+	assert_eq!(
+		removals,
+		["api::Wallets::on_register", "api::Wallets::on_unregister"]
+	);
+}
+
+#[rstest::rstest]
+#[case::internal_state("struct T; impl T { pub fn run(&self) {} }", "struct T;")]
+#[case::private_method(
+	"pub struct T; impl T { pub(crate) fn run(&self) {} }",
+	"pub struct T;"
+)]
+#[case::method_body(
+	"pub struct T; impl T { pub fn run(&self) {} }",
+	"pub struct T; impl T { pub fn run(&self) { work() } }"
+)]
+#[case::private_inline(
+	"pub mod api { struct T; impl T { pub fn run(&self) {} } }",
+	"pub mod api { struct T; }"
+)]
+fn implementation_details_do_not_remove_methods(#[case] before: &str, #[case] after: &str) {
+	assert!(diff_public_symbols_allow_empty(before, after).is_empty());
+}
+
+#[test]
+fn mcp_parameters_in_a_private_module_are_internal() {
+	let changes = module_changes(
+		"#[cfg(feature = \"mcp\")] mod api; fn dispatch() { api::run_server(); }",
+		"pub fn other() {}",
+		"pub struct ChangeParam { pub bump: String } pub fn run_server() {}",
+		"pub struct ChangeParam { pub bump: Bump } pub fn run_server() {}",
+	);
+	assert!(changes.is_empty(), "{changes:?}");
+}
+
+#[rstest::rstest]
+#[case::public("pub mod api;", "")]
+#[case::named("mod api; pub use crate::api::T as Thing;", "")]
+#[case::sibling("mod api; pub mod other;", "pub use super::api::*;")]
+#[case::exposed_return("mod api; pub fn make() -> api::T { todo!() }", "")]
+#[case::conditional("mod api; #[cfg(unix)] pub use api::*;", "")]
+#[case::macro_export("mod api; export_api!();", "")]
+#[case::unknown_root("mod api; [", "")]
+#[case::missing_root("", "")]
+#[case::path_attribute("#[path = \"alternate.rs\"] mod api;", "")]
+#[case::path_alias("mod api; #[path = \"api.rs\"] pub mod external;", "")]
+#[case::unknown_sibling("mod api; pub mod other;", "pub use crate::api::{")]
+fn exposed_or_uncertain_modules_retain_method_changes(#[case] root: &str, #[case] sibling: &str) {
+	let changes = module_changes(
+		root,
+		sibling,
+		"pub struct T<A>(A); impl<A> T<A> { pub fn run(&self) {} }",
+		"pub struct T<A>(A); impl<A> T<A> { pub fn run(&mut self) {} }",
+	);
+	assert!(
+		matches!(changes.as_slice(), [change] if change.kind == SemanticChangeKind::Modified
+		&& monochange_semver::semantic_change_severity(change) == BumpSeverity::Major),
+		"{changes:?}"
+	);
+}
+
+#[rstest::rstest]
+#[case::union("pub union T { pub x: u32 } impl self::T { pub fn update(&self) {} }")]
+#[case::enumeration("pub enum T { One } impl T { pub fn get(&self) {} }")]
+fn public_methods_on_other_local_types_are_tracked(#[case] source: &str) {
+	let changes = diff_public_symbols_allow_empty(source, &source.replace("pub fn", "fn"));
+	assert!(matches!(changes.as_slice(), [change] if change.kind == SemanticChangeKind::Removed));
+}
+
+#[rstest::rstest]
+#[case::pina_inline("#[inline(always)]", BumpSeverity::Patch)]
+#[case::conditional_inline("#[cfg_attr(unix, inline)]", BumpSeverity::Patch)]
+#[case::check_result("#[must_use]", BumpSeverity::Patch)]
+#[case::deprecated("#[deprecated]", BumpSeverity::Minor)]
+#[case::platform_gate("#[cfg(unix)]", BumpSeverity::Major)]
+fn inherent_method_attributes_preserve_impl_contract(
+	#[case] attr: &str,
+	#[case] bump: BumpSeverity,
+) {
+	let before = "pub struct AccountsCursor; impl AccountsCursor { pub fn next(&self) {} }";
+	let after = before.replace("pub fn", &format!("{attr} pub fn"));
+	let changes = diff_public_symbols_allow_empty(before, &after);
+	let [change] = changes.as_slice() else {
+		panic!("{changes:#?}")
+	};
+	assert_eq!(monochange_semver::semantic_change_severity(change), bump);
+}
+
+#[rstest::rstest]
+#[case::pina_bound(
+	"pub struct T<P>(P); impl<P> T<P> { pub fn invoke(&self) {} }",
+	"pub struct T<P>(P); impl<P: Copy> T<P> { #[inline] pub fn invoke(&self) {} }"
+)]
+#[case::method_bound(
+	"pub struct T; impl T { pub fn invoke<A>(&self) {} }",
+	"pub struct T; impl T { #[inline] pub fn invoke<A: Copy>(&self) {} }"
+)]
+#[case::impl_cfg(
+	"pub struct T; impl T { pub fn invoke(&self) {} }",
+	"pub struct T; #[cfg(unix)] impl T { #[inline] pub fn invoke(&self) {} }"
+)]
+#[case::visibility(
+	"pub struct T; impl T { pub fn invoke(&self) {} }",
+	"pub struct T; impl T { #[inline] pub(crate) fn invoke(&self) {} }"
+)]
+#[case::construction("pub struct T { pub x: u8 }", "pub struct T { pub x: u8, y: u8 }")]
+#[case::public_field(
+	"pub struct T { pub x: u8, y: u8 }",
+	"pub struct T { pub x: u16, y: u16 }"
+)]
+#[case::public_to_private("pub struct T { pub x: u8, y: u8 }", "pub struct T { x: u8, y: u8 }")]
+#[case::field_attr(
+	"pub struct T { #[cfg(unix)] y: u8 }",
+	"pub struct T { #[cfg(unix)] y: u8, z: u8 }"
+)]
+#[case::serialized(
+	"pub struct T { #[serde(default)] y: u8 }",
+	"pub struct T { #[serde(default)] y: u16 }"
+)]
+#[case::serde_derive(
+	"#[derive(serde::Serialize)] pub struct T { x: u8 }",
+	"#[derive(serde::Serialize)] pub struct T { x: u16 }"
+)]
+#[case::imported_derive(
+	"#[derive(Clone, Serialize)] pub struct T { x: u8 }",
+	"#[derive(Clone, Serialize)] pub struct T { x: u16 }"
+)]
+#[case::layout(
+	"#[repr(C)] pub struct T { x: u8 }",
+	"#[repr(C)] pub struct T { x: u8, y: u8 }"
+)]
+fn opaque_or_inlined_api_contract_changes_still_break(#[case] before: &str, #[case] after: &str) {
+	let changes = diff_public_symbols_allow_empty(before, after);
+	assert!(
+		changes.iter().any(|change| {
+			monochange_semver::semantic_change_severity(change) == BumpSeverity::Major
+		}),
+		"{changes:#?}"
+	);
+}
+
+#[rstest::rstest]
+#[case::book_index(
+	"pub struct BookIndex { pub navigation: Vec<ChapterLink>, sections: Vec<SearchSection> }",
+	"pub struct BookIndex { pub navigation: Vec<ChapterLink>, chapter_titles_lower: Vec<String>, sections: Vec<SearchSection> }"
+)]
+#[case::private_type(
+	"#[derive(Debug)] pub struct T { y: u8, pub x: u8 }",
+	"#[derive(Debug)] pub struct T { y: u16, pub x: u8 }"
+)]
+fn opaque_named_state_needs_review(#[case] before: &str, #[case] after: &str) {
+	let changes = diff_public_symbols_allow_empty(before, after);
+	let [change] = changes.as_slice() else {
+		panic!("{changes:#?}")
+	};
+	let assessment = change.assessment.as_ref().unwrap();
+	assert_eq!(assessment.outcome, SemanticAnalysisOutcome::Inconclusive);
+	assert_eq!(assessment.suggested_bump, BumpSeverity::Patch);
+	assert_eq!(assessment.confidence, ApiConfidence::Low);
 }

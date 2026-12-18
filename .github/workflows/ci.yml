@@ -7,6 +7,8 @@ on:
   pull_request:
     branches:
       - main
+    # Retargeting a stack onto main can leave the head SHA unchanged.
+    types: [opened, synchronize, reopened, edited]
   merge_group:
     branches:
       - main
@@ -101,6 +103,9 @@ jobs:
           pnpm exec tsdown
           pnpm vitest run scripts/npm/tests/benchmark-repo-cli.test.ts scripts/npm/tests/binary-size.test.ts scripts/npm/tests/monochange-bin.test.ts scripts/npm/tests/feedback-worker.test.ts scripts/npm/tests/typescript-analyzer.test.ts
 
+      - name: test breaking change review policy
+        run: pnpm vitest run scripts/npm/tests/breaking-review.test.ts
+
       - name: test workspace libraries
         run: cargo test --locked --workspace --exclude xtask --all-features --lib
 
@@ -166,14 +171,55 @@ jobs:
         if: matrix.os != 'ubuntu-latest'
         run: echo "publish.yml builds release artifacts for this OS."
 
-  # The main ruleset still requires a check named coverage. Measurement stays
-  # on the local coverage:all and coverage:patch tasks.
+  # This check is required before queue entry. A merge_group does not identify
+  # the original reviewed head of each PR in a batch.
   coverage:
-    timeout-minutes: 5
+    timeout-minutes: 60
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
     steps:
       - name: coverage runs outside pull request CI
         run: echo "Workspace and patch coverage stay on the local coverage tasks."
+
+      - name: checkout pull request with history
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: install rust toolchain
+        if: github.event_name == 'pull_request'
+        uses: $/.github/actions/rust
+
+      - name: setup node
+        if: github.event_name == 'pull_request'
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24.24.0
+          package-manager-cache: false
+
+      - name: classify the exact pull request without label skips
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          cargo build --locked --bin monochange -p monochange
+          target/debug/monochange change classify --format json-min \
+            --base "$BASE_SHA" --head "$HEAD_SHA" --detection-level signature \
+            --dependency-propagation public > "$RUNNER_TEMP/classification.json"
+
+      - name: require authorization for unacknowledged breaks
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: node scripts/breaking-review.ts < "$RUNNER_TEMP/classification.json"
 
   release-pr:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository_owner == 'monochange'

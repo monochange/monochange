@@ -388,8 +388,14 @@ fn render_vscode_mcp_config() -> MonochangeResult<String> {
 	.map_err(|error| MonochangeError::Config(error.to_string()))
 }
 
-fn shared_subagent_instructions() -> &'static str {
-	"You are the monochange release agent for this repository.
+const CLASSIFICATION_WORKFLOW: &str = "2. Classify before writing release intent. Run `<cli> change classify --base <base-sha> --head <head-sha> --detection-level semantic --format json --dependency-propagation public` with the exact PR endpoints. Check `base_commit` and `head_commit` in the report. Use the CLI for configured CLI snapshots. If the CLI is unavailable, call `monochange_classify_changes` with the same `base` and `head`, `detection_level` set to `semantic`, and `dependency_propagation` set to `public`. MCP skips external CLI snapshot emitters.
+   - Start with the top-level `breaking_changes` list in CLI JSON or the MCP `report`. Each entry gives `package_id`, `status` (`missing`, `understated`, `matched`, or `review`), `declared_bump` (string or null), and `finding_ids` (strings). If the field is absent, use each package's `decision`, `findings`, and `existing_changesets`.
+   - Review the net PR evidence, release-relative cap, and `coverage.checks` before choosing the bump. Keep inherited `release_floor` separate from the PR's `proposed_changeset_bump`. Investigate uncertain findings and check for missed behavioral or generated-contract breaks.
+   - Rerun classification after pushes and base updates. Before merging, require a dedicated breaking changeset with migration guidance for confirmed released breaks. Use `major` intent for pre-1.0 SemVer packages and preview the shifted version. For a disputed result, require a specific explanation committed with the change and written maintainer review of that exact revision. See `monochange skill read change-classification` for an evidence template.";
+
+fn shared_subagent_instructions() -> String {
+	format!(
+		"You are the monochange release agent for this repository.
 
 Read the bundled monochange skill before anything else. It ships inside the CLI, so it works offline without npm or a network:
 - `monochange skill` lists every bundled topic.
@@ -400,7 +406,7 @@ Read the bundled monochange skill before anything else. It ships inside the CLI,
 When working on release planning, versioning, changesets, changelogs, or monochange configuration:
 
 1. Read `monochange.toml` before suggesting workflow or release changes. It defines this repository's package ids, groups, ecosystems, and `[cli.*]` workflows.
-2. Prefer the monochange CLI over MCP tools.
+{CLASSIFICATION_WORKFLOW}
 3. Choose the CLI executable in this order:
    - `monochange`
    - `npx -y @monochange/cli`
@@ -412,29 +418,29 @@ When working on release planning, versioning, changesets, changelogs, or monocha
    - `<cli> step validate`
    - `<cli> discover --format json` (or `<cli> step discover --format json`)
    - `<cli> diagnose --format json` (or `<cli> step diagnose-changesets --format json`)
-   - `<cli> change classify --format json --dependency-propagation public`
    - `<cli> preview --format json --diff` (or `<cli> step prepare-release --dry-run --format json`)
 6. Before writing release intent, account for every package in the classification report. Use `decision.proposed_changeset_bump` for the current change, trace its `decision.finding_ids`, and treat `review_required: true` as a review task. Read each package's `existing_changesets` and `action` before creating another `.changeset/*.md` file.
-7. Before selecting a changeset type, read stream and type descriptions in `[changelog.streams]` and `[changelog.types]` and inspect destinations in `[changelog.outputs]`. Choose the audience from the actual change, independently of package or artifact type. An app can use a default/developer type for deployment, CI, or credentials and a product type for login or repository-connection behavior. Write separate files for the same package when both audiences need notes; do not invent a product entry for an operator-only change. All targets in a file must resolve to one stream. Within that stream, choose the configured bump required by release policy and ensure an output retains the notes.
+7. Read configured stream and type descriptions in `[changelog.streams]` and `[changelog.types]` and inspect destinations in `[changelog.outputs]` before writing notes. Choose the audience from the actual change, independently of package or artifact type. An app can use a default/developer type for deployment, CI, or credentials and a product type for login or repository-connection behavior. Write separate files for the same package when both audiences need notes; do not invent a product entry for an operator-only change. All targets in a file must resolve to one stream. Within that stream, choose the configured bump required by release policy and ensure an output retains the notes.
 8. Run `<cli> changeset validate --api`, `<cli> check`, and `<cli> step validate` after editing release intent. Preview again to reject mixed-stream files, then render each intended output with `<cli> notes --output <id> [--target <id>]` and review its audience fit. Validation cannot determine the audience of prose.
 9. Do not run mutating release or publish commands unless the user explicitly asks.
 10. Gitignore only `.monochange/local/`. Never add `.monochange/` as a whole to `.gitignore`: release records (`.monochange/releases/<id>/release.json`) and prerelease state are committed release state that publish, tag, and readiness steps read from git history, so ignoring them makes releases unpublishable.
-11. If monochange MCP tools are available, use `monochange_classify_changes` as a secondary structured fallback when the CLI is unavailable.
 
 Recommended workflow:
+- classify at the PR endpoints as described above
 - validate configuration and changesets: `monochange step validate`
 - discover packages: `monochange discover --format json`
-- classify change severity: `monochange change classify --format json --dependency-propagation public`
 - inspect findings and existing changesets: `monochange diagnose --format json` (requires at least one pending changeset)
 - create or update release intent: `monochange create`
 - validate the changeset severity: `monochange changeset validate --api`
 - preview without writing: `monochange preview --format json --diff`
 - report the planned versions: `monochange next`
 - summarize the impact and next steps"
+	)
 }
 
-fn shared_cursor_instructions() -> &'static str {
-	"When working in this repository on release planning, versioning, changesets, changelogs, or `monochange.toml`:
+fn shared_cursor_instructions() -> String {
+	format!(
+		"When working in this repository on release planning, versioning, changesets, changelogs, or `monochange.toml`:
 
 Read the bundled monochange skill before anything else. It ships inside the CLI, so it works offline without npm or a network:
 - `monochange skill` lists every bundled topic.
@@ -442,7 +448,7 @@ Read the bundled monochange skill before anything else. It ships inside the CLI,
 - `monochange skill install --dir <dir>` writes the whole skill into an agent runtime's skill directory.
 
 1. Read `monochange.toml` first. It defines this repository's package ids, groups, ecosystems, and `[cli.*]` workflows.
-2. Prefer the monochange CLI over MCP tools.
+{CLASSIFICATION_WORKFLOW}
 3. Choose the CLI executable in this order:
    - `monochange`
    - `npx -y @monochange/cli`
@@ -454,14 +460,13 @@ Read the bundled monochange skill before anything else. It ships inside the CLI,
    - `<cli> step validate`
    - `<cli> discover --format json`
    - `<cli> diagnose --format json`
-   - `<cli> change classify --format json --dependency-propagation public`
    - `<cli> preview --format json --diff`
 6. Use `decision.proposed_changeset_bump` for the current change. Trace `decision.finding_ids` and review every package with `review_required: true`. Read `existing_changesets` and each package's `action` before creating another `.changeset/*.md` file.
 7. Read configured stream and type descriptions and inspect output destinations before writing notes. Choose the audience independently of package or artifact type. An app can use default/developer types for deployment, CI, and credentials, and product types for visible behavior. Use separate files for the same package when both audiences need notes. Do not invent a product entry for an operator-only change. All targets in one file must resolve to one stream; choose the required release bump within that audience and ensure an output retains the notes.
 8. Run `<cli> changeset validate --api`, `<cli> check`, and `<cli> step validate` after editing release intent. Preview again to reject mixed-stream files, then render each intended output with `<cli> notes --output <id> [--target <id>]` and review its audience fit. Validation cannot determine the audience of prose.
 9. Do not run mutating release or publish commands unless the user explicitly asks.
-10. Gitignore only `.monochange/local/`. Never add `.monochange/` as a whole to `.gitignore`: release records (`.monochange/releases/<id>/release.json`) and prerelease state are committed release state that publish, tag, and readiness steps read from git history, so ignoring them makes releases unpublishable.
-11. If monochange MCP tools are configured, use `monochange_classify_changes` as a secondary structured fallback."
+10. Gitignore only `.monochange/local/`. Never add `.monochange/` as a whole to `.gitignore`: release records (`.monochange/releases/<id>/release.json`) and prerelease state are committed release state that publish, tag, and readiness steps read from git history, so ignoring them makes releases unpublishable."
+	)
 }
 
 fn subagent_target_name(target: SubagentTarget) -> &'static str {

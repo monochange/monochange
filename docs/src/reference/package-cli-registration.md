@@ -55,9 +55,10 @@ Useful commands:
 For every classified package with a registered CLI whose files changed, `monochange change classify` captures a fresh snapshot, diffs it against the committed baseline, and appends first-class findings:
 
 - analyzer id `monochange/cli-surface`, rule ids `monochange/cli-surface/<change-kind>`, `surface: "cli"`;
-- removed commands, options, or positionals and value narrowing propose `major` (breaking); additions and widening propose `minor` (additive); description-only changes are compatible patches;
-- per-command `max_bump` caps from the snapshot still apply;
-- findings are high confidence with complete coverage, so they raise `enforceableMinimum` and clear the "unknown impact" review requirement that unclassified changes otherwise trigger.
+- removals and value narrowing raise the release floor to `major`, additions and widening to `minor`, and description-only changes to `patch`.
+- per-command `max_bump` caps from the snapshot still apply.
+
+A CLI difference counts toward the pull request's enforceable minimum only when the release snapshot comes from the base commit and the checkout matches the merge candidate. Otherwise, the difference stays visible as release evidence and the report requests review. For example, if the base branch already removed an option, a follow-up documentation change no longer inherits a major CLI bump. Check the base and candidate command surfaces before attributing the removal to a specific pull request.
 
 Each classified package may also carry an additive `cli` block in the report: `{ name, status, recommendation?, findingCount?, baseline? }` with status `diffed`, `missing_baseline`, `stale_baseline`, `failed`, or `skipped`. Capture problems degrade to warnings so the pull request comment still posts.
 

@@ -8,6 +8,70 @@
 			],
 			"type": "string"
 		},
+		"BreakingChange": {
+			"additionalProperties": false,
+			"description": "One effective breaking package with references into its classification findings.",
+			"properties": {
+				"declared_bump": {
+					"anyOf": [
+						{
+							"$ref": "#/$defs/BumpSeverity"
+						},
+						{
+							"type": "null"
+						}
+					],
+					"description": "Strongest attached declaration, or null when no bump could be resolved."
+				},
+				"finding_ids": {
+					"description": "Identifiers of the net breaking findings in this package.",
+					"items": {
+						"type": "string"
+					},
+					"type": "array"
+				},
+				"package_id": {
+					"description": "Configured package id used in the report.",
+					"type": "string"
+				},
+				"status": {
+					"$ref": "#/$defs/BreakingChangeStatus",
+					"description": "Whether attached changesets cover the breaking change."
+				}
+			},
+			"required": [
+				"package_id",
+				"status",
+				"declared_bump",
+				"finding_ids"
+			],
+			"type": "object"
+		},
+		"BreakingChangeStatus": {
+			"description": "How a pull request accounts for a breaking change in one package.",
+			"oneOf": [
+				{
+					"const": "missing",
+					"description": "A proposed breaking change has no attached changeset.",
+					"type": "string"
+				},
+				{
+					"const": "understated",
+					"description": "Attached changesets lack a resolved major declaration for the break.",
+					"type": "string"
+				},
+				{
+					"const": "matched",
+					"description": "A major declaration covers the break.",
+					"type": "string"
+				},
+				{
+					"const": "review",
+					"description": "The package has disabled classification enforcement for this proposal.",
+					"type": "string"
+				}
+			]
+		},
 		"BumpSeverity": {
 			"enum": [
 				"none",
@@ -670,6 +734,13 @@
 				"null"
 			]
 		},
+		"breaking_changes": {
+			"description": "Net breaking changes introduced by this pull request and their release intent.",
+			"items": {
+				"$ref": "#/$defs/BreakingChange"
+			},
+			"type": "array"
+		},
 		"candidate": {
 			"type": "string"
 		},
@@ -730,6 +801,7 @@
 		"comparisons",
 		"recommendation",
 		"packages",
+		"breaking_changes",
 		"warnings",
 		"skipped"
 	],

@@ -157,8 +157,34 @@ pub fn diff_exported_symbols_between_snapshots(
 
 	let before_symbols =
 		snapshot_exported_symbols_for_prefixes(before_snapshot, &affected_prefixes, config);
-	let after_symbols =
+	let mut after_symbols =
 		snapshot_exported_symbols_for_prefixes(after_snapshot, &affected_prefixes, config);
+
+	// A direct declaration can become a named forwarding export without
+	// removing the function at its old path. Only reconcile this transition
+	// when both snapshots supply the actual declarations.
+	for (original_key @ (kind, path), original) in &before_symbols {
+		if kind != "function" || after_symbols.contains_key(original_key) {
+			continue;
+		}
+		let key = ("reexport".to_owned(), path.clone());
+		let Some(forward) = after_symbols.get(&key) else {
+			continue;
+		};
+		let name = path.rsplit("::").next().unwrap_or_default();
+		if original.file_path == forward.file_path
+			&& let Some(source) = after_files.get(forward.file_path.as_path())
+			&& let Some(module) = parser::forwarded_module(source, name)
+			&& let Some(target) =
+				after_files.get(forward.file_path.with_file_name(module).as_path())
+			&& let Some(before) = before_files.get(original.file_path.as_path())
+			&& let Some(header) = parser::direct_function_header(before, name)
+			&& parser::direct_function_header(target, name) == Some(header)
+		{
+			after_symbols.remove(&key);
+			after_symbols.insert(original_key.clone(), original.clone());
+		}
+	}
 
 	diff_public_symbols(&before_symbols, &after_symbols)
 }

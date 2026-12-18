@@ -70,6 +70,7 @@ fn git_candidate_helpers_cover_default_conflict_and_error_paths() {
 	let candidate = resolve_candidate(root, "main", "feature")
 		.unwrap_or_else(|error| panic!("resolve conflicted candidate: {error}"));
 	assert_eq!(candidate.status, ComparisonStatus::Conflicted);
+	assert!(!checkout_matches_candidate(root, &candidate));
 	assert_eq!(candidate.reference, "feature");
 	assert!(
 		candidate
@@ -896,6 +897,202 @@ fn report_with_one_breaking_change() -> ChangeClassificationReport {
 	classification_report(&analysis, DependencyPropagation::None)
 }
 
+fn cli_removal_repo() -> tempfile::TempDir {
+	let repo = init_classification_repo();
+	let root = repo.path();
+	monochange_test_helpers::copy_directory(
+		&monochange_test_helpers::fixture_path!("cli-snapshot-registration/before"),
+		root,
+	);
+	git(root, &["add", "."]);
+	git(root, &["commit", "-m", "release with --format"]);
+	git(root, &["branch", "released"]);
+	fs::copy(
+		monochange_test_helpers::fixture_path!(
+			"cli-snapshot-registration/after/crates/demo/cli.json"
+		),
+		root.join("crates/demo/cli.json"),
+	)
+	.unwrap();
+	git(root, &["commit", "-am", "remove --format"]);
+	repo
+}
+
+fn classify_demo(root: &Path, options: ClassifyOptions) -> PackageClassification {
+	let report = build_change_classification_report(
+		root,
+		&ClassifyOptions {
+			packages: vec!["demo".into()],
+			..options
+		},
+	)
+	.unwrap();
+	report.packages.into_iter().next().unwrap()
+}
+
+#[test]
+fn cli_removal_at_release_base_counts_for_both_intervals() {
+	let repo = cli_removal_repo();
+	let package = classify_demo(
+		repo.path(),
+		ClassifyOptions {
+			base: Some("released".into()),
+			release: Some("HEAD^".into()),
+			..ClassifyOptions::default()
+		},
+	);
+	assert_eq!(package.decision.enforceable_minimum, BumpSeverity::Major);
+	assert_eq!(
+		package.decision.proposed_changeset_bump,
+		BumpSeverity::Major
+	);
+	assert_eq!(package.decision.release_floor, BumpSeverity::Major);
+	assert_eq!(
+		package.decision.release_impact,
+		Some(CompatibilityImpact::Breaking)
+	);
+	assert_eq!(package.decision.confidence, ClassificationConfidence::High);
+	assert_eq!(
+		package.decision.completeness,
+		AnalysisCompleteness::Complete
+	);
+	assert!(package.decision.review_required);
+	let change = package.breaking_change().unwrap();
+	assert_eq!(change.status, BreakingChangeStatus::Missing);
+	assert_eq!(change.declared_bump, None);
+}
+
+#[test]
+fn inherited_cli_removal_stays_in_the_release_floor_on_a_follow_up() {
+	let repo = cli_removal_repo();
+	let root = repo.path();
+	fs::copy(root.join("README.md"), root.join("crates/demo/README.md")).unwrap();
+	let package = classify_demo(
+		root,
+		ClassifyOptions {
+			base: Some("main".into()),
+			release: Some("released".into()),
+			..ClassifyOptions::default()
+		},
+	);
+	assert_cli_review(&package);
+
+	// A source break against an unreleased API remains capped by the source
+	// release diff, even when a CLI break is present in the release interval.
+	let mut findings = report_with_one_breaking_change()
+		.packages
+		.remove(0)
+		.findings;
+	let source = &mut findings[0];
+	source.confidence = ClassificationConfidence::High;
+	source.coverage.completeness = AnalysisCompleteness::Complete;
+	let mut released = source.clone();
+	released.comparisons = [ComparisonKind::Release].into();
+	released.bump = BumpSeverity::Minor;
+	released.impact = CompatibilityImpact::Additive;
+	findings.push(released);
+	findings.extend(
+		package
+			.findings
+			.into_iter()
+			.filter(|finding| finding.surface == "cli"),
+	);
+	let decision = build_recommendation(&findings, true, true, None, true);
+	assert_eq!(decision.enforceable_minimum, BumpSeverity::Minor);
+	assert_eq!(decision.proposed_changeset_bump, BumpSeverity::Minor);
+	assert_eq!(decision.release_floor, BumpSeverity::Major);
+	assert!(decision.review_required);
+}
+
+#[test]
+fn cli_base_proof_uses_the_release_blob_even_if_the_candidate_refreshes_it() {
+	let repo = cli_removal_repo();
+	let root = repo.path();
+	fs::copy(
+		root.join("crates/demo/cli.json"),
+		root.join(".monochange/cli-snapshots/demo.json"),
+	)
+	.unwrap();
+	let package = classify_demo(
+		root,
+		ClassifyOptions {
+			base: Some("released".into()),
+			release: Some("released".into()),
+			..ClassifyOptions::default()
+		},
+	);
+	assert_eq!(package.decision.enforceable_minimum, BumpSeverity::Major);
+	assert_eq!(package.decision.release_floor, BumpSeverity::Major);
+}
+
+#[test]
+fn cli_removal_requires_a_matching_checkout_for_an_explicit_head() {
+	let repo = cli_removal_repo();
+	let root = repo.path();
+	let options = ClassifyOptions {
+		base: Some("released".into()),
+		release: Some("released".into()),
+		head: "main".into(),
+		..ClassifyOptions::default()
+	};
+	let clean = classify_demo(root, options.clone());
+	assert_eq!(clean.decision.enforceable_minimum, BumpSeverity::Major);
+
+	fs::copy(root.join("README.md"), root.join("crates/demo/README.md")).unwrap();
+	let dirty = classify_demo(root, options.clone());
+	assert_cli_review(&dirty);
+	git(root, &["checkout", "-b", "another"]);
+	git(root, &["add", "."]);
+	git(root, &["commit", "-m", "different checkout"]);
+	assert_cli_review(&classify_demo(root, options));
+}
+
+fn assert_cli_review(package: &PackageClassification) {
+	assert_eq!(package.decision.release_floor, BumpSeverity::Major);
+	assert_eq!(
+		package.decision.proposed_changeset_bump,
+		BumpSeverity::Patch
+	);
+	assert_eq!(package.decision.enforceable_minimum, BumpSeverity::None);
+	assert!(package.decision.review_required);
+	assert_eq!(package.cli.as_ref().unwrap().finding_count, Some(2));
+	for finding in package
+		.findings
+		.iter()
+		.filter(|finding| finding.surface == "cli")
+	{
+		assert_eq!(finding.comparisons, [ComparisonKind::Release].into());
+		assert_eq!(finding.coverage.completeness, AnalysisCompleteness::Partial);
+		assert!(finding.coverage.fallback_reason.is_some());
+	}
+}
+
+#[test]
+fn cli_baseline_without_a_release_ref_is_distinct_from_missing_or_skipped() {
+	let repo = cli_removal_repo();
+	let root = repo.path();
+	let mut options = ClassifyOptions {
+		base: Some("released".into()),
+		..ClassifyOptions::default()
+	};
+	let unverified = classify_demo(root, options.clone());
+	assert_cli_review(&unverified);
+	assert_eq!(unverified.decision.release_impact, None);
+
+	fs::remove_file(root.join(".monochange/cli-snapshots/demo.json")).unwrap();
+	let missing = classify_demo(root, options.clone());
+	assert_eq!(
+		missing.cli.unwrap().status,
+		CliSnapshotStatus::MissingBaseline
+	);
+	assert_eq!(missing.decision.release_floor, BumpSeverity::Patch);
+
+	options.skip_cli_snapshots = true;
+	let skipped = classify_demo(root, options);
+	assert_eq!(skipped.cli.unwrap().status, CliSnapshotStatus::Skipped);
+	assert_eq!(skipped.decision.release_floor, BumpSeverity::Patch);
+}
+
 fn sample_snapshot_change(
 	kind: monochange_snapshot::SnapshotChangeKind,
 	path: Vec<String>,
@@ -986,7 +1183,7 @@ fn cli_surface_findings_use_unique_ids_with_complete_coverage() {
 		],
 	};
 
-	let findings = cli_surface_findings(DetectionLevel::Signature, &report);
+	let findings = cli_surface_findings(DetectionLevel::Signature, &report, None);
 
 	assert_eq!(findings.len(), 3);
 	assert_eq!(
@@ -1011,7 +1208,10 @@ fn cli_surface_findings_use_unique_ids_with_complete_coverage() {
 			finding.coverage.completeness,
 			AnalysisCompleteness::Complete
 		);
-		assert!(finding.comparisons.contains(&ComparisonKind::PullRequest));
+		assert_eq!(
+			finding.comparisons,
+			[ComparisonKind::PullRequest, ComparisonKind::Release].into()
+		);
 	}
 
 	assert_eq!(findings[0].impact, CompatibilityImpact::Breaking);
@@ -1063,39 +1263,10 @@ fn cli_classification_description_describes_every_status() {
 
 #[test]
 fn collect_cli_surface_classification_skips_unchanged_registered_clis() {
-	let tempdir = tempdir().unwrap_or_else(|error| panic!("tempdir: {error}"));
-	let package_dir = tempdir.path().join("crates/demo");
-	fs::create_dir_all(&package_dir).unwrap_or_else(|error| panic!("create dir: {error}"));
-	fs::write(
-		package_dir.join("Cargo.toml"),
-		"[package]\nname = \"demo\"\nversion = \"1.0.0\"\n",
-	)
-	.unwrap_or_else(|error| panic!("write manifest: {error}"));
-	fs::write(
-		tempdir.path().join("monochange.toml"),
-		"[package.demo]\npath = \"crates/demo\"\ntype = \"cargo\"\ncli = { name = \"demo\", snapshot = \"cat cli.json\" }\n",
-	)
-	.unwrap_or_else(|error| panic!("write config: {error}"));
-	let configuration = monochange_config::load_workspace_configuration(tempdir.path())
-		.unwrap_or_else(|error| panic!("configuration: {error}"));
-
-	let options = ClassifyOptions::default();
-	let mut findings = Vec::new();
-	let mut warnings = Vec::new();
-
-	let classification = collect_cli_surface_classification(
-		tempdir.path(),
-		&configuration,
-		"demo",
-		&[],
-		&options,
-		&mut findings,
-		&mut warnings,
-	);
-
-	assert_eq!(classification, None);
-	assert!(findings.is_empty());
-	assert!(warnings.is_empty());
+	let repo = cli_removal_repo();
+	let package = classify_demo(repo.path(), ClassifyOptions::default());
+	assert_eq!(package.cli, None);
+	assert!(package.findings.is_empty());
 }
 
 #[test]
@@ -1120,8 +1291,13 @@ fn skipped_classification_defaults_to_skipping_the_release_label() {
 		.unwrap_or_else(|error| panic!("skip check: {error}"))
 		.unwrap_or_else(|| panic!("the release label should skip by default"));
 	assert!(report.skipped);
+	assert_eq!(
+		serde_json::json!(report)["breaking_changes"],
+		serde_json::json!([])
+	);
 }
 
+#[cfg(feature = "schema")]
 #[test]
 fn schema_module_generates_the_classification_report_schema() {
 	let schema = crate::schema::classification_report();
@@ -1134,6 +1310,18 @@ fn schema_module_generates_the_classification_report_schema() {
 	assert!(json["$id"].is_null() || json["$id"].as_str().is_none());
 	assert!(json["properties"]["schema_version"].is_object());
 	assert!(json["properties"]["packages"].is_object());
+	assert!(
+		json["required"]
+			.as_array()
+			.unwrap()
+			.contains(&"breaking_changes".into())
+	);
+	assert!(
+		json["$defs"]["BreakingChange"]["required"]
+			.as_array()
+			.unwrap()
+			.contains(&"declared_bump".into())
+	);
 }
 
 #[test]
@@ -1215,4 +1403,306 @@ fn classification_format_pretty_json_matches_serde_json_pretty_exactly() {
 		min,
 		serde_json::to_string(&sample).unwrap_or_else(|error| panic!("serde min: {error}"))
 	);
+}
+
+#[test]
+fn breaking_changes_are_a_stable_report_projection() {
+	let report = report_with_one_breaking_change();
+	let json = serde_json::json!(report);
+	assert_eq!(
+		json["breaking_changes"],
+		serde_json::json!([{
+			"package_id": "core",
+			"status": "missing",
+			"declared_bump": null,
+			"finding_ids": ["cargo/public-api/public_api/removed/function/crate::old"]
+		}])
+	);
+}
+
+#[test]
+fn reconciliation_preserves_old_inputs() {
+	let report = report_with_one_breaking_change();
+	let mut old = serde_json::json!(report);
+	old["schema_version"] = "0.4".into();
+	old.as_object_mut().unwrap().remove("breaking_changes");
+	let restored: ChangeClassificationReport = serde_json::from_value(old).unwrap();
+	assert_eq!(restored.breaking_changes(), report.breaking_changes());
+	assert_eq!(
+		serde_json::json!(report.breaking_changes()),
+		serde_json::json!(report)["breaking_changes"]
+	);
+}
+
+#[test]
+fn partial_breaks_require_explanation_without_raising_the_validation_minimum() {
+	for confidence in [
+		ClassificationConfidence::Medium,
+		ClassificationConfidence::Low,
+	] {
+		let mut report = report_with_one_breaking_change();
+		let package = report.packages.first_mut().unwrap();
+		package.findings.first_mut().unwrap().confidence = confidence;
+		package.decision = build_recommendation(&package.findings, true, false, None, true);
+		package.existing_changesets.push(ExistingChangeset {
+			path: ".changeset/subscriptions.md".into(),
+			bump: Some(BumpSeverity::Minor),
+			change_type: None,
+		});
+		package.action = changeset_action(&package.decision, &package.existing_changesets);
+		package.reconcile_breaking_change();
+		assert_eq!(package.action, ChangesetAction::Update);
+		assert_eq!(package.decision.enforceable_minimum, BumpSeverity::None);
+		assert!(package.decision.review_required);
+		let change = package.breaking_change().unwrap();
+		assert_eq!(change.status, BreakingChangeStatus::Understated);
+		assert_eq!(change.declared_bump, Some(BumpSeverity::Minor));
+		assert!(changeset_validation_mismatches(&report, false).is_empty());
+		assert_eq!(changeset_validation_mismatches(&report, true).len(), 1);
+		assert!(render_markdown_report(&report).contains("written justification"));
+	}
+}
+
+#[test]
+fn reconciliation_handles_multiple_declarations_and_preserves_validation_thresholds() {
+	use BreakingChangeStatus::Matched;
+	use BreakingChangeStatus::Missing;
+	use BreakingChangeStatus::Review;
+	use BreakingChangeStatus::Understated;
+	use BumpSeverity::Major;
+	use BumpSeverity::Minor;
+	use BumpSeverity::Patch;
+
+	for (declarations, enforced, expected, action, guidance) in [
+		(
+			vec![],
+			true,
+			Missing,
+			ChangesetAction::Create,
+			"Add a major changeset",
+		),
+		(
+			vec![Some(BumpSeverity::None)],
+			true,
+			Understated,
+			ChangesetAction::Update,
+			"Raise the attached",
+		),
+		(
+			vec![Some(Minor), Some(Patch)],
+			true,
+			Understated,
+			ChangesetAction::Update,
+			"Raise the attached",
+		),
+		(
+			vec![Some(Major), Some(Minor)],
+			true,
+			Matched,
+			ChangesetAction::Keep,
+			"Keep the major",
+		),
+		(
+			vec![None],
+			true,
+			Understated,
+			ChangesetAction::Update,
+			"Raise the attached",
+		),
+		(
+			vec![Some(Patch)],
+			false,
+			Review,
+			ChangesetAction::Review,
+			"Check the breaking",
+		),
+	] {
+		let mut report = report_with_one_breaking_change();
+		let package = report.packages.first_mut().unwrap();
+		let finding = package.findings.first_mut().unwrap();
+		finding.confidence = ClassificationConfidence::High;
+		finding.coverage.completeness = AnalysisCompleteness::Complete;
+		package.decision = build_recommendation(&package.findings, true, false, None, enforced);
+		package.existing_changesets = declarations
+			.iter()
+			.enumerate()
+			.map(|(index, bump)| {
+				ExistingChangeset {
+					path: format!(".changeset/note-{index}.md").into(),
+					bump: *bump,
+					change_type: None,
+				}
+			})
+			.collect();
+		package.action = changeset_action(&package.decision, &package.existing_changesets);
+		package.reconcile_breaking_change();
+		assert_eq!(package.action, action);
+		assert_eq!(package.decision.review_required, expected != Matched);
+		let entries = report.breaking_changes();
+		let entry = entries.first().unwrap();
+		assert_eq!(entry.status, expected);
+		assert_eq!(
+			entry.declared_bump,
+			declarations.into_iter().flatten().max()
+		);
+		assert!(render_markdown_report(&report).contains(guidance));
+		assert!(render_text_report(&report).contains(guidance));
+		for strict in [true, false] {
+			assert_eq!(
+				changeset_validation_mismatches(&report, strict).is_empty(),
+				!enforced || expected == Matched
+			);
+		}
+	}
+}
+
+#[test]
+fn reconciliation_only_references_net_uncapped_breaks() {
+	let mut report = report_with_one_breaking_change();
+	let package = report.packages.first_mut().unwrap();
+	let current = package.findings.first().unwrap().clone();
+	let mut inherited = current.clone();
+	inherited.id = "inherited".into();
+	inherited.comparisons = [ComparisonKind::Release, ComparisonKind::ReleaseToDefault].into();
+	let mut reverted = current.clone();
+	reverted.id = "reverted".into();
+	reverted.comparisons = [ComparisonKind::SourceDelta, ComparisonKind::WorkingTree].into();
+	let mut other = current.clone();
+	other.id = "another".into();
+	let diagnostics = vec![inherited, reverted];
+	package.findings.extend(diagnostics.clone());
+	package.findings.extend([other, current.clone()]);
+	package.decision = build_recommendation(&package.findings, true, true, None, true);
+	assert_eq!(
+		report.breaking_changes().first().unwrap().finding_ids,
+		["another", current.id.as_str()]
+	);
+
+	for (in_scope, has_release, ceiling, findings) in [
+		(false, false, None, vec![current.clone()]),
+		(true, true, None, vec![current.clone()]),
+		(true, false, Some(BumpSeverity::Minor), vec![current]),
+		(true, true, None, diagnostics),
+	] {
+		let package = report.packages.first_mut().unwrap();
+		package.findings = findings;
+		package.decision =
+			build_recommendation(&package.findings, in_scope, has_release, ceiling, true);
+		assert_eq!(
+			serde_json::json!(report)["breaking_changes"],
+			serde_json::json!([])
+		);
+	}
+}
+
+#[test]
+fn inventory_reads_the_source_commit_and_includes_local_edits_only_once() {
+	let repo = init_classification_repo();
+	let root = repo.path();
+	let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+		.join("../../fixtures/tests/api-classification/mixed-api/before");
+	monochange_test_helpers::copy_directory(&fixture, root);
+	fs::create_dir_all(root.join(".changeset")).unwrap();
+	let intent = fixture.join("../../pr-intent");
+	let note = root.join(".changeset/change.md");
+	let inherited = root.join(".changeset/inherited.md");
+	fs::copy(intent.join("inherited.md"), &inherited).unwrap();
+	git(root, &["add", "."]);
+	git(root, &["commit", "-m", "base configuration"]);
+	git(root, &["branch", "base"]);
+	fs::copy(intent.join("candidate.md"), &note).unwrap();
+	git(root, &["add", "."]);
+	git(root, &["commit", "-m", "declare intent"]);
+	fs::copy(intent.join("local.md"), &note).unwrap();
+	fs::remove_file(&inherited).unwrap();
+	let config = monochange_config::load_workspace_configuration(root).unwrap();
+	let mut packages = Vec::new();
+	for id in ["rust_core", "ts_client"] {
+		let mut package = npm_package(id, &format!("/repo/{id}/package.json"));
+		package.current_version = Some(semver::Version::new(0, 2, 1));
+		package.metadata.insert("config_id".into(), id.into());
+		packages.push(package);
+	}
+	let inventory = |head: &str| {
+		existing_changesets_by_package(root, &config, &packages, "base", head).unwrap()
+	};
+	let (notes, warnings) = inventory("HEAD");
+	assert!(warnings.is_empty(), "{warnings:?}");
+	assert_eq!(notes.get("rust_core").unwrap().len(), 1);
+	assert_eq!(
+		notes.get("rust_core").unwrap().first().unwrap().bump,
+		Some(BumpSeverity::Major)
+	);
+	assert_eq!(
+		notes.get("ts_client").unwrap().first().unwrap().bump,
+		Some(BumpSeverity::Minor)
+	);
+
+	let local = materialize_working_tree_commit(root, "HEAD").unwrap();
+	let (notes, warnings) = inventory(&local);
+	assert!(warnings.is_empty());
+	assert_eq!(notes.len(), 1);
+	assert_eq!(
+		notes.get("rust_core").unwrap().first().unwrap().bump,
+		Some(BumpSeverity::Patch)
+	);
+
+	fs::copy(intent.join("invalid.md"), &note).unwrap();
+	let invalid = materialize_working_tree_commit(root, "HEAD").unwrap();
+	let (notes, warnings) = inventory(&invalid);
+	assert!(notes.is_empty());
+	assert!(warnings.first().unwrap().contains(".changeset/change.md"));
+}
+
+#[test]
+fn a_shared_changeset_and_a_local_reversal_do_not_count_as_new_pr_intent() {
+	let repo = init_classification_repo();
+	let root = repo.path();
+	let fixture =
+		Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/tests/api-classification");
+	monochange_test_helpers::copy_directory(&fixture.join("mixed-api/before"), root);
+	git(root, &["add", "."]);
+	git(root, &["commit", "-m", "workspace"]);
+	git(root, &["checkout", "-b", "base"]);
+	fs::create_dir_all(root.join(".changeset")).unwrap();
+	fs::copy(
+		fixture.join("pr-intent/inherited.md"),
+		root.join(".changeset/note.md"),
+	)
+	.unwrap();
+	git(root, &["add", "."]);
+	git(root, &["commit", "-m", "release intent already on base"]);
+	git(root, &["checkout", "main"]);
+	git(root, &["checkout", "base", "--", ".changeset"]);
+	monochange_test_helpers::copy_directory(&fixture.join("mixed-api/after"), root);
+	git(root, &["add", "."]);
+	git(root, &["commit", "-m", "remove API with the same note"]);
+
+	let options = ClassifyOptions {
+		base: Some("base".into()),
+		skip_cli_snapshots: true,
+		..ClassifyOptions::default()
+	};
+	let report = build_change_classification_report(root, &options).unwrap();
+	let changes = report.breaking_changes();
+	assert_eq!(changes.len(), 1);
+	let change = changes.first().unwrap();
+	assert_eq!(change.package_id, "rust_core");
+	assert_eq!(change.declared_bump, None);
+	assert_eq!(change.status, BreakingChangeStatus::Missing);
+	assert!(render_text_report(&report).contains("written justification"));
+	assert!(changeset_validation_mismatches(&report, false).is_empty());
+	assert!(!changeset_validation_mismatches(&report, true).is_empty());
+
+	git(
+		root,
+		&[
+			"restore",
+			"--source=base",
+			"--worktree",
+			"crates/rust-core/src/lib.rs",
+		],
+	);
+	let reverted = build_change_classification_report(root, &options).unwrap();
+	assert!(reverted.breaking_changes().is_empty());
 }

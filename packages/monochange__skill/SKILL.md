@@ -11,6 +11,12 @@ Use this skill to operate `monochange` in a repository, author `monochange.toml`
 
 Inspect configuration first, prefer JSON and dry-run output while planning, and record release intent in `.changeset/*.md` files. Carry out local changes the user requested while respecting the repository's restrictions on commits, provider actions, tags, and registry publishing. A request to prepare release files does not authorize publishing.
 
+## Classify first and check before merge
+
+For a pull request, start release planning with semantic classification against its actual base and head. Use the CLI when a package registers a CLI snapshot. In CLI JSON or the MCP `report`, start with the top-level `breaking_changes` list when present. For older reports, read package decisions, findings, and existing changesets. Base release intent on the net PR and its release-relative evidence. [Classification workflow](skills/change-classification.md)
+
+Rerun classification after each push and before merging. Stop for confirmed breaks until a dedicated breaking changeset explains the migration. For a disputed result, require a specific explanation in the revision under review, backed by a test or tracked decision note, and written maintainer review of that revision. Check behavioral and generated contracts even when the analyzer reports no break.
+
 ## Source-of-truth rules
 
 - Read `monochange.toml` (and `.monochange/overrides.toml` if present) before recommending commands. Configured `[cli.<name>]` workflows run as `monochange run <name>` and differ per repository.
@@ -28,8 +34,8 @@ Inspect configuration first, prefer JSON and dry-run output while planning, and 
 ## Fast workflow
 
 1. Check whether `monochange.toml` exists, then inspect it with `monochange config` and `monochange help`. For new setups, read [skills/adoption.md](skills/adoption.md).
-2. Inspect packages, groups, and dependency edges with `monochange discover --format json` (or `monochange_discover`).
-3. Classify change severity before authoring release intent: run `monochange change classify --detection-level semantic --format json --dependency-propagation public` (or `monochange_classify_changes` via MCP — note MCP skips external CLI snapshot emitters, so prefer the CLI when `[package.<id>].cli` is configured). Read [skills/change-classification.md](skills/change-classification.md).
+2. Run `monochange change classify --base "$PR_BASE_SHA" --head "$PR_HEAD_SHA" --detection-level semantic --format json --dependency-propagation public` with the PR's commit SHAs. Use `monochange_classify_changes` as a fallback when the CLI is unavailable. MCP skips external CLI snapshot emitters.
+3. Inspect packages, groups, and dependency edges with `monochange discover --format json` (or `monochange_discover`).
 4. Read existing `.changeset/*.md` files first so you update, merge, or remove related intent instead of duplicating it. Check `[changelog.streams]`, `[changelog.types]`, and `[changelog.outputs]` to pick the right audience stream, then author with `monochange create` (or `monochange_change`, or manual `.changeset/*.md`). Follow [skills/changesets.md](skills/changesets.md).
 5. Preview versions, changelogs, and diffs safely without writing files: `monochange next --format json` and `monochange preview --diff` (or `monochange run release --dry-run --diff` if configured). Preview is what rejects mixed-stream changeset files.
 6. Extract a named release-note output for review or delivery with `monochange notes --output <id> [--target <id>] [--file <path>]`.
@@ -96,11 +102,10 @@ All tools except `monochange_change` are read-only or dry-run. Read `monochange 
 
 ## Semantic SemVer guardrails
 
-`monochange change classify` separates the pull request's `proposedChangesetBump` from the accumulated `releaseFloor` since the latest release:
+`monochange change classify` reports `decision.proposed_changeset_bump` for the pull request and `decision.release_floor` for all changes since the latest release. Compare both when assessing these changes.
 
-- removed or incompatibly modified public API or CLI surface implies at least `major`;
-- removed package (`monochange/package-lifecycle`) implies at least `major` (high-confidence);
+- a confirmed incompatibility with a released public API or CLI, including a removed package, requires `major` release intent;
 - added public API or CLI surface implies at least `minor`;
 - dependency or metadata updates are typically `patch` context.
 
-Inspect `coverage.checks` and partial/advisory gaps before finalizing release intent. For targeted two-ref comparisons, use `monochange analyze --package <id> --main-ref <base> --head-ref <head> --format json`.
+Declare breaking intent for pre-1.0 packages too. monochange applies the pre-1.0 version shift when planning the release. Inspect `coverage.checks` and partial or advisory gaps before finalizing release intent. For targeted two-ref comparisons, use `monochange analyze --package <id> --main-ref <base> --head-ref <head> --format json`.
