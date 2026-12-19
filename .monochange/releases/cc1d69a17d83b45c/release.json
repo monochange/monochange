@@ -1,0 +1,3306 @@
+{
+	"schema_version": "0.12",
+	"kind": "monochange.releaseRecord",
+	"created_at": "2026-12-19T07:15:06Z",
+	"command": "release",
+	"version": null,
+	"versions": {
+		"main": "0.27.1",
+		"monochange_app": "0.7.1",
+		"monochange_classification": "0.5.0",
+		"monochange_extension": "0.2.6"
+	},
+	"release_targets": [
+		{
+			"id": "main",
+			"kind": "group",
+			"version": "0.27.1",
+			"version_format": "primary",
+			"tag": true,
+			"release": true,
+			"tag_name": "v0.27.1",
+			"rendered_title": "v0.27.1 (2026-12-19)",
+			"rendered_changelog_title": "[0.27.1](https://github.com/monochange/monochange/releases/tag/v0.27.1) (2026-12-19)",
+			"members": [
+				"@monochange/cli",
+				"@monochange/cli-darwin-arm64",
+				"@monochange/cli-darwin-x64",
+				"@monochange/cli-linux-arm64-gnu",
+				"@monochange/cli-linux-arm64-musl",
+				"@monochange/cli-linux-x64-gnu",
+				"@monochange/cli-linux-x64-musl",
+				"@monochange/cli-win32-arm64-msvc",
+				"@monochange/cli-win32-x64-msvc",
+				"@monochange/skill",
+				"monochange",
+				"monochange_analysis",
+				"monochange_cargo",
+				"monochange_changelog",
+				"monochange_cocoapods",
+				"monochange_config",
+				"monochange_core",
+				"monochange_dart",
+				"monochange_deno",
+				"monochange_ecmascript",
+				"monochange_forgejo",
+				"monochange_gitea",
+				"monochange_github",
+				"monochange_gitlab",
+				"monochange_go",
+				"monochange_gradle",
+				"monochange_graph",
+				"monochange_hosting",
+				"monochange_lint",
+				"monochange_linting",
+				"monochange_npm",
+				"monochange_publish",
+				"monochange_python",
+				"monochange_semver",
+				"monochange_swift",
+				"monochange_telemetry",
+				"monochange_test_helpers"
+			]
+		},
+		{
+			"id": "monochange_app",
+			"kind": "package",
+			"version": "0.7.1",
+			"version_format": "namespaced",
+			"tag": true,
+			"release": true,
+			"tag_name": "monochange_app/v0.7.1",
+			"rendered_title": "monochange.dev 0.7.1",
+			"rendered_changelog_title": "0.7.1",
+			"members": [
+				"monochange_app"
+			]
+		},
+		{
+			"id": "monochange_classification",
+			"kind": "package",
+			"version": "0.5.0",
+			"version_format": "namespaced",
+			"tag": true,
+			"release": false,
+			"tag_name": "monochange_classification/v0.5.0",
+			"rendered_title": "monochange_classification v0.5.0 (2026-12-19)",
+			"rendered_changelog_title": "monochange_classification [0.5.0](https://github.com/monochange/monochange/releases/tag/monochange_classification/v0.5.0) (2026-12-19)",
+			"members": [
+				"monochange_classification"
+			]
+		},
+		{
+			"id": "monochange_extension",
+			"kind": "package",
+			"version": "0.2.6",
+			"version_format": "namespaced",
+			"tag": false,
+			"release": false,
+			"tag_name": "monochange_extension/v0.2.6",
+			"rendered_title": "monochange_extension v0.2.6 (2026-12-19)",
+			"rendered_changelog_title": "monochange_extension [0.2.6](https://github.com/monochange/monochange/releases/tag/monochange_extension/v0.2.6) (2026-12-19)",
+			"members": [
+				"monochange_extension"
+			]
+		}
+	],
+	"released_packages": [
+		"@monochange/cli",
+		"@monochange/cli-darwin-arm64",
+		"@monochange/cli-darwin-x64",
+		"@monochange/cli-linux-arm64-gnu",
+		"@monochange/cli-linux-arm64-musl",
+		"@monochange/cli-linux-x64-gnu",
+		"@monochange/cli-linux-x64-musl",
+		"@monochange/cli-win32-arm64-msvc",
+		"@monochange/cli-win32-x64-msvc",
+		"@monochange/skill",
+		"monochange",
+		"monochange_analysis",
+		"monochange_app",
+		"monochange_cargo",
+		"monochange_changelog",
+		"monochange_classification",
+		"monochange_cocoapods",
+		"monochange_config",
+		"monochange_core",
+		"monochange_dart",
+		"monochange_deno",
+		"monochange_ecmascript",
+		"monochange_extension_app",
+		"monochange_forgejo",
+		"monochange_gitea",
+		"monochange_github",
+		"monochange_gitlab",
+		"monochange_go",
+		"monochange_gradle",
+		"monochange_graph",
+		"monochange_hosting",
+		"monochange_lint",
+		"monochange_linting",
+		"monochange_npm",
+		"monochange_publish",
+		"monochange_python",
+		"monochange_semver",
+		"monochange_swift",
+		"monochange_telemetry",
+		"monochange_test_helpers"
+	],
+	"changed_files": [
+		"Cargo.lock",
+		"Cargo.toml",
+		"app/Cargo.lock",
+		"app/Cargo.toml",
+		"app/changelog.md",
+		"app/crates/monochange_app/Cargo.toml",
+		"app/developer-changelog.md",
+		"app/leptoskit.toml",
+		"app/native/Cargo.lock",
+		"app/projects/leptoskit.toml",
+		"app/public/releases/0.7.1.json",
+		"changelog.md",
+		"crates/monochange/Cargo.toml",
+		"crates/monochange/changelog.md",
+		"crates/monochange_analysis/Cargo.toml",
+		"crates/monochange_analysis/changelog.md",
+		"crates/monochange_cargo/Cargo.toml",
+		"crates/monochange_cargo/changelog.md",
+		"crates/monochange_changelog/Cargo.toml",
+		"crates/monochange_changelog/changelog.md",
+		"crates/monochange_classification/Cargo.toml",
+		"crates/monochange_classification/changelog.md",
+		"crates/monochange_cocoapods/Cargo.toml",
+		"crates/monochange_cocoapods/changelog.md",
+		"crates/monochange_config/Cargo.toml",
+		"crates/monochange_config/changelog.md",
+		"crates/monochange_core/Cargo.toml",
+		"crates/monochange_core/changelog.md",
+		"crates/monochange_dart/Cargo.toml",
+		"crates/monochange_dart/changelog.md",
+		"crates/monochange_deno/Cargo.toml",
+		"crates/monochange_deno/changelog.md",
+		"crates/monochange_ecmascript/Cargo.toml",
+		"crates/monochange_ecmascript/changelog.md",
+		"crates/monochange_forgejo/Cargo.toml",
+		"crates/monochange_forgejo/changelog.md",
+		"crates/monochange_gitea/Cargo.toml",
+		"crates/monochange_gitea/changelog.md",
+		"crates/monochange_github/Cargo.toml",
+		"crates/monochange_github/changelog.md",
+		"crates/monochange_gitlab/Cargo.toml",
+		"crates/monochange_gitlab/changelog.md",
+		"crates/monochange_go/Cargo.toml",
+		"crates/monochange_go/changelog.md",
+		"crates/monochange_gradle/Cargo.toml",
+		"crates/monochange_gradle/changelog.md",
+		"crates/monochange_graph/Cargo.toml",
+		"crates/monochange_graph/changelog.md",
+		"crates/monochange_hosting/Cargo.toml",
+		"crates/monochange_hosting/changelog.md",
+		"crates/monochange_lint/Cargo.toml",
+		"crates/monochange_lint/changelog.md",
+		"crates/monochange_linting/Cargo.toml",
+		"crates/monochange_linting/changelog.md",
+		"crates/monochange_npm/Cargo.toml",
+		"crates/monochange_npm/changelog.md",
+		"crates/monochange_publish/Cargo.toml",
+		"crates/monochange_publish/changelog.md",
+		"crates/monochange_python/Cargo.toml",
+		"crates/monochange_python/changelog.md",
+		"crates/monochange_semver/Cargo.toml",
+		"crates/monochange_semver/changelog.md",
+		"crates/monochange_swift/Cargo.toml",
+		"crates/monochange_swift/changelog.md",
+		"crates/monochange_telemetry/Cargo.toml",
+		"crates/monochange_telemetry/changelog.md",
+		"crates/monochange_test_helpers/Cargo.toml",
+		"crates/monochange_test_helpers/changelog.md",
+		"extension/Cargo.lock",
+		"extension/Cargo.toml",
+		"extension/monochange_extension_app/Cargo.toml",
+		"packages/monochange__cli/changelog.md",
+		"packages/monochange__cli/package.json",
+		"packages/monochange__cli-darwin-arm64/changelog.md",
+		"packages/monochange__cli-darwin-arm64/package.json",
+		"packages/monochange__cli-darwin-x64/changelog.md",
+		"packages/monochange__cli-darwin-x64/package.json",
+		"packages/monochange__cli-linux-arm64-gnu/changelog.md",
+		"packages/monochange__cli-linux-arm64-gnu/package.json",
+		"packages/monochange__cli-linux-arm64-musl/changelog.md",
+		"packages/monochange__cli-linux-arm64-musl/package.json",
+		"packages/monochange__cli-linux-x64-gnu/changelog.md",
+		"packages/monochange__cli-linux-x64-gnu/package.json",
+		"packages/monochange__cli-linux-x64-musl/changelog.md",
+		"packages/monochange__cli-linux-x64-musl/package.json",
+		"packages/monochange__cli-win32-arm64-msvc/changelog.md",
+		"packages/monochange__cli-win32-arm64-msvc/package.json",
+		"packages/monochange__cli-win32-x64-msvc/changelog.md",
+		"packages/monochange__cli-win32-x64-msvc/package.json",
+		"packages/monochange__feedback/package.json",
+		"packages/monochange__feedback-react-native/package.json",
+		"packages/monochange__feedback-worker/package.json",
+		"packages/monochange__skill/changelog.md",
+		"packages/monochange__skill/package.json",
+		"pnpm-lock.yaml"
+	],
+	"package_publications": [
+		{
+			"package": "@monochange/cli",
+			"ecosystem": "npm",
+			"registry": "npm",
+			"version": "0.27.1",
+			"mode": "builtin",
+			"trusted_publishing": {
+				"enabled": true,
+				"mode": "required",
+				"repository": null,
+				"workflow": null,
+				"environment": null
+			}
+		},
+		{
+			"package": "@monochange/cli-darwin-arm64",
+			"ecosystem": "npm",
+			"registry": "npm",
+			"version": "0.27.1",
+			"mode": "builtin",
+			"trusted_publishing": {
+				"enabled": true,
+				"mode": "required",
+				"repository": null,
+				"workflow": null,
+				"environment": null
+			}
+		},
+		{
+			"package": "@monochange/cli-darwin-x64",
+			"ecosystem": "npm",
+			"registry": "npm",
+			"version": "0.27.1",
+			"mode": "builtin",
+			"trusted_publishing": {
+				"enabled": true,
+				"mode": "required",
+				"repository": null,
+				"workflow": null,
+				"environment": null
+			}
+		},
+		{
+			"package": "@monochange/cli-linux-arm64-gnu",
+			"ecosystem": "npm",
+			"registry": "npm",
+			"version": "0.27.1",
+			"mode": "builtin",
+			"trusted_publishing": {
+				"enabled": true,
+				"mode": "required",
+				"repository": null,
+				"workflow": null,
+				"environment": null
+			}
+		},
+		{
+			"package": "@monochange/cli-linux-arm64-musl",
+			"ecosystem": "npm",
+			"registry": "npm",
+			"version": "0.27.1",
+			"mode": "builtin",
+			"trusted_publishing": {
+				"enabled": true,
+				"mode": "required",
+				"repository": null,
+				"workflow": null,
+				"environment": null
+			}
+		},
+		{
+			"package": "@monochange/cli-linux-x64-gnu",
+			"ecosystem": "npm",
+			"registry": "npm",
+			"version": "0.27.1",
+			"mode": "builtin",
+			"trusted_publishing": {
+				"enabled": true,
+				"mode": "required",
+				"repository": null,
+				"workflow": null,
+				"environment": null
+			}
+		},
+		{
+			"package": "@monochange/cli-linux-x64-musl",
+			"ecosystem": "npm",
+			"registry": "npm",
+			"version": "0.27.1",
+			"mode": "builtin",
+			"trusted_publishing": {
+				"enabled": true,
+				"mode": "required",
+				"repository": null,
+				"workflow": null,
+				"environment": null
+			}
+		},
+		{
+			"package": "@monochange/cli-win32-arm64-msvc",
+			"ecosystem": "npm",
+			"registry": "npm",
+			"version": "0.27.1",
+			"mode": "builtin",
+			"trusted_publishing": {
+				"enabled": true,
+				"mode": "required",
+				"repository": null,
+				"workflow": null,
+				"environment": null
+			}
+		},
+		{
+			"package": "@monochange/cli-win32-x64-msvc",
+			"ecosystem": "npm",
+			"registry": "npm",
+			"version": "0.27.1",
+			"mode": "builtin",
+			"trusted_publishing": {
+				"enabled": true,
+				"mode": "required",
+				"repository": null,
+				"workflow": null,
+				"environment": null
+			}
+		},
+		{
+			"package": "@monochange/skill",
+			"ecosystem": "npm",
+			"registry": "npm",
+			"version": "0.27.1",
+			"mode": "builtin",
+			"trusted_publishing": {
+				"enabled": true,
+				"mode": "required",
+				"repository": null,
+				"workflow": null,
+				"environment": null
+			}
+		},
+		{
+			"package": "monochange",
+			"ecosystem": "cargo",
+			"registry": "crates_io",
+			"version": "0.27.1",
+			"mode": "builtin",
+			"trusted_publishing": {
+				"enabled": true,
+				"mode": "required",
+				"repository": null,
+				"workflow": null,
+				"environment": null
+			}
+		},
+		{
+			"package": "monochange_analysis",
+			"ecosystem": "cargo",
+			"registry": "crates_io",
+			"version": "0.27.1",
+			"mode": "builtin",
+			"trusted_publishing": {
+				"enabled": true,
+				"mode": "required",
+				"repository": null,
+				"workflow": null,
+				"environment": null
+			}
+		},
+		{
+			"package": "monochange_cargo",
+			"ecosystem": "cargo",
+			"registry": "crates_io",
+			"version": "0.27.1",
+			"mode": "builtin",
+			"trusted_publishing": {
+				"enabled": true,
+				"mode": "required",
+				"repository": null,
+				"workflow": null,
+				"environment": null
+			}
+		},
+		{
+			"package": "monochange_changelog",
+			"ecosystem": "cargo",
+			"registry": "crates_io",
+			"version": "0.27.1",
+			"mode": "builtin",
+			"trusted_publishing": {
+				"enabled": true,
+				"mode": "required",
+				"repository": null,
+				"workflow": null,
+				"environment": null
+			}
+		},
+		{
+			"package": "monochange_classification",
+			"ecosystem": "cargo",
+			"registry": "crates_io",
+			"version": "0.5.0",
+			"mode": "builtin",
+			"trusted_publishing": {
+				"enabled": true,
+				"mode": "required",
+				"repository": null,
+				"workflow": null,
+				"environment": null
+			}
+		},
+		{
+			"package": "monochange_cocoapods",
+			"ecosystem": "cargo",
+			"registry": "crates_io",
+			"version": "0.27.1",
+			"mode": "builtin",
+			"trusted_publishing": {
+				"enabled": true,
+				"mode": "required",
+				"repository": null,
+				"workflow": null,
+				"environment": null
+			}
+		},
+		{
+			"package": "monochange_config",
+			"ecosystem": "cargo",
+			"registry": "crates_io",
+			"version": "0.27.1",
+			"mode": "builtin",
+			"trusted_publishing": {
+				"enabled": true,
+				"mode": "required",
+				"repository": null,
+				"workflow": null,
+				"environment": null
+			}
+		},
+		{
+			"package": "monochange_core",
+			"ecosystem": "cargo",
+			"registry": "crates_io",
+			"version": "0.27.1",
+			"mode": "builtin",
+			"trusted_publishing": {
+				"enabled": true,
+				"mode": "required",
+				"repository": null,
+				"workflow": null,
+				"environment": null
+			}
+		},
+		{
+			"package": "monochange_dart",
+			"ecosystem": "cargo",
+			"registry": "crates_io",
+			"version": "0.27.1",
+			"mode": "builtin",
+			"trusted_publishing": {
+				"enabled": true,
+				"mode": "required",
+				"repository": null,
+				"workflow": null,
+				"environment": null
+			}
+		},
+		{
+			"package": "monochange_deno",
+			"ecosystem": "cargo",
+			"registry": "crates_io",
+			"version": "0.27.1",
+			"mode": "builtin",
+			"trusted_publishing": {
+				"enabled": true,
+				"mode": "required",
+				"repository": null,
+				"workflow": null,
+				"environment": null
+			}
+		},
+		{
+			"package": "monochange_ecmascript",
+			"ecosystem": "cargo",
+			"registry": "crates_io",
+			"version": "0.27.1",
+			"mode": "builtin",
+			"trusted_publishing": {
+				"enabled": true,
+				"mode": "required",
+				"repository": null,
+				"workflow": null,
+				"environment": null
+			}
+		},
+		{
+			"package": "monochange_forgejo",
+			"ecosystem": "cargo",
+			"registry": "crates_io",
+			"version": "0.27.1",
+			"mode": "builtin",
+			"trusted_publishing": {
+				"enabled": true,
+				"mode": "required",
+				"repository": null,
+				"workflow": null,
+				"environment": null
+			}
+		},
+		{
+			"package": "monochange_gitea",
+			"ecosystem": "cargo",
+			"registry": "crates_io",
+			"version": "0.27.1",
+			"mode": "builtin",
+			"trusted_publishing": {
+				"enabled": true,
+				"mode": "required",
+				"repository": null,
+				"workflow": null,
+				"environment": null
+			}
+		},
+		{
+			"package": "monochange_github",
+			"ecosystem": "cargo",
+			"registry": "crates_io",
+			"version": "0.27.1",
+			"mode": "builtin",
+			"trusted_publishing": {
+				"enabled": true,
+				"mode": "required",
+				"repository": null,
+				"workflow": null,
+				"environment": null
+			}
+		},
+		{
+			"package": "monochange_gitlab",
+			"ecosystem": "cargo",
+			"registry": "crates_io",
+			"version": "0.27.1",
+			"mode": "builtin",
+			"trusted_publishing": {
+				"enabled": true,
+				"mode": "required",
+				"repository": null,
+				"workflow": null,
+				"environment": null
+			}
+		},
+		{
+			"package": "monochange_go",
+			"ecosystem": "cargo",
+			"registry": "crates_io",
+			"version": "0.27.1",
+			"mode": "builtin",
+			"trusted_publishing": {
+				"enabled": true,
+				"mode": "required",
+				"repository": null,
+				"workflow": null,
+				"environment": null
+			}
+		},
+		{
+			"package": "monochange_gradle",
+			"ecosystem": "cargo",
+			"registry": "crates_io",
+			"version": "0.27.1",
+			"mode": "builtin",
+			"trusted_publishing": {
+				"enabled": true,
+				"mode": "required",
+				"repository": null,
+				"workflow": null,
+				"environment": null
+			}
+		},
+		{
+			"package": "monochange_graph",
+			"ecosystem": "cargo",
+			"registry": "crates_io",
+			"version": "0.27.1",
+			"mode": "builtin",
+			"trusted_publishing": {
+				"enabled": true,
+				"mode": "required",
+				"repository": null,
+				"workflow": null,
+				"environment": null
+			}
+		},
+		{
+			"package": "monochange_hosting",
+			"ecosystem": "cargo",
+			"registry": "crates_io",
+			"version": "0.27.1",
+			"mode": "builtin",
+			"trusted_publishing": {
+				"enabled": true,
+				"mode": "required",
+				"repository": null,
+				"workflow": null,
+				"environment": null
+			}
+		},
+		{
+			"package": "monochange_lint",
+			"ecosystem": "cargo",
+			"registry": "crates_io",
+			"version": "0.27.1",
+			"mode": "builtin",
+			"trusted_publishing": {
+				"enabled": true,
+				"mode": "required",
+				"repository": null,
+				"workflow": null,
+				"environment": null
+			}
+		},
+		{
+			"package": "monochange_linting",
+			"ecosystem": "cargo",
+			"registry": "crates_io",
+			"version": "0.27.1",
+			"mode": "builtin",
+			"trusted_publishing": {
+				"enabled": true,
+				"mode": "required",
+				"repository": null,
+				"workflow": null,
+				"environment": null
+			}
+		},
+		{
+			"package": "monochange_npm",
+			"ecosystem": "cargo",
+			"registry": "crates_io",
+			"version": "0.27.1",
+			"mode": "builtin",
+			"trusted_publishing": {
+				"enabled": true,
+				"mode": "required",
+				"repository": null,
+				"workflow": null,
+				"environment": null
+			}
+		},
+		{
+			"package": "monochange_publish",
+			"ecosystem": "cargo",
+			"registry": "crates_io",
+			"version": "0.27.1",
+			"mode": "builtin",
+			"trusted_publishing": {
+				"enabled": true,
+				"mode": "required",
+				"repository": null,
+				"workflow": null,
+				"environment": null
+			}
+		},
+		{
+			"package": "monochange_python",
+			"ecosystem": "cargo",
+			"registry": "crates_io",
+			"version": "0.27.1",
+			"mode": "builtin",
+			"trusted_publishing": {
+				"enabled": true,
+				"mode": "required",
+				"repository": null,
+				"workflow": null,
+				"environment": null
+			}
+		},
+		{
+			"package": "monochange_semver",
+			"ecosystem": "cargo",
+			"registry": "crates_io",
+			"version": "0.27.1",
+			"mode": "builtin",
+			"trusted_publishing": {
+				"enabled": true,
+				"mode": "required",
+				"repository": null,
+				"workflow": null,
+				"environment": null
+			}
+		},
+		{
+			"package": "monochange_swift",
+			"ecosystem": "cargo",
+			"registry": "crates_io",
+			"version": "0.27.1",
+			"mode": "builtin",
+			"trusted_publishing": {
+				"enabled": true,
+				"mode": "required",
+				"repository": null,
+				"workflow": null,
+				"environment": null
+			}
+		},
+		{
+			"package": "monochange_telemetry",
+			"ecosystem": "cargo",
+			"registry": "crates_io",
+			"version": "0.27.1",
+			"mode": "builtin",
+			"trusted_publishing": {
+				"enabled": true,
+				"mode": "required",
+				"repository": null,
+				"workflow": null,
+				"environment": null
+			}
+		},
+		{
+			"package": "monochange_test_helpers",
+			"ecosystem": "cargo",
+			"registry": "crates_io",
+			"version": "0.27.1",
+			"mode": "builtin",
+			"trusted_publishing": {
+				"enabled": true,
+				"mode": "required",
+				"repository": null,
+				"workflow": null,
+				"environment": null
+			}
+		}
+	],
+	"updated_changelogs": [
+		"app/changelog.md",
+		"app/developer-changelog.md",
+		"app/public/releases/0.7.1.json",
+		"changelog.md",
+		"crates/monochange/changelog.md",
+		"crates/monochange_analysis/changelog.md",
+		"crates/monochange_cargo/changelog.md",
+		"crates/monochange_changelog/changelog.md",
+		"crates/monochange_classification/changelog.md",
+		"crates/monochange_cocoapods/changelog.md",
+		"crates/monochange_config/changelog.md",
+		"crates/monochange_core/changelog.md",
+		"crates/monochange_dart/changelog.md",
+		"crates/monochange_deno/changelog.md",
+		"crates/monochange_ecmascript/changelog.md",
+		"crates/monochange_forgejo/changelog.md",
+		"crates/monochange_gitea/changelog.md",
+		"crates/monochange_github/changelog.md",
+		"crates/monochange_gitlab/changelog.md",
+		"crates/monochange_go/changelog.md",
+		"crates/monochange_gradle/changelog.md",
+		"crates/monochange_graph/changelog.md",
+		"crates/monochange_hosting/changelog.md",
+		"crates/monochange_lint/changelog.md",
+		"crates/monochange_linting/changelog.md",
+		"crates/monochange_npm/changelog.md",
+		"crates/monochange_publish/changelog.md",
+		"crates/monochange_python/changelog.md",
+		"crates/monochange_semver/changelog.md",
+		"crates/monochange_swift/changelog.md",
+		"crates/monochange_telemetry/changelog.md",
+		"crates/monochange_test_helpers/changelog.md",
+		"packages/monochange__cli/changelog.md",
+		"packages/monochange__cli-darwin-arm64/changelog.md",
+		"packages/monochange__cli-darwin-x64/changelog.md",
+		"packages/monochange__cli-linux-arm64-gnu/changelog.md",
+		"packages/monochange__cli-linux-arm64-musl/changelog.md",
+		"packages/monochange__cli-linux-x64-gnu/changelog.md",
+		"packages/monochange__cli-linux-x64-musl/changelog.md",
+		"packages/monochange__cli-win32-arm64-msvc/changelog.md",
+		"packages/monochange__cli-win32-x64-msvc/changelog.md",
+		"packages/monochange__skill/changelog.md"
+	],
+	"deleted_changesets": [
+		".changeset/agent-breaking-change-workflow.md",
+		".changeset/cargo-public-signatures.md",
+		".changeset/classification-schema-reference.md",
+		".changeset/classify-pr-intent.md",
+		".changeset/cli-baseline-attribution.md",
+		".changeset/client-release-lockfiles.md",
+		".changeset/cloud-deployment.md",
+		".changeset/cloud-tools-developer.md",
+		".changeset/cloud-tools-website.md",
+		".changeset/ecmascript-signature-refactors.md",
+		".changeset/extension-bundle-mode.md",
+		".changeset/monosecret-0-5-5.md",
+		".changeset/pr-breaking-changes.md",
+		".changeset/rust-declaration-deltas.md"
+	],
+	"changesets": [
+		{
+			"path": ".changeset/agent-breaking-change-workflow.md",
+			"summary": "Check for breaking changes before writing release notes or merging",
+			"details": "The agent skill and instructions generated by `monochange subagents` now ask agents to classify the exact pull request revision before drafting changesets and to repeat the check after each push. A confirmed break needs a dedicated migration note. A disputed finding needs evidence committed with the change and written maintainer review of that revision. Agents can follow the same review steps with reports from older monochange versions by reading their package-level evidence.",
+			"targets": [
+				{
+					"id": "@monochange/skill",
+					"kind": "package",
+					"bump": "patch",
+					"origin": "direct-change",
+					"evidence_refs": [],
+					"change_type": "fix"
+				},
+				{
+					"id": "monochange",
+					"kind": "package",
+					"bump": "patch",
+					"origin": "direct-change",
+					"evidence_refs": [],
+					"change_type": "fix"
+				}
+			],
+			"context": {
+				"provider": "github",
+				"host": "github.com",
+				"capabilities": {
+					"commit_web_urls": true,
+					"actor_profiles": true,
+					"review_request_lookup": true,
+					"related_issues": true,
+					"issue_comments": true
+				},
+				"introduced": {
+					"actor": {
+						"provider": "github",
+						"host": "github.com",
+						"id": null,
+						"login": "ifiokjr",
+						"display_name": "ifiokjr",
+						"url": "https://github.com/ifiokjr",
+						"source": "review_request_author"
+					},
+					"commit": {
+						"provider": "github",
+						"host": "github.com",
+						"sha": "529fd02fef150387741f04fd8c136ca2d0a5aa23",
+						"short_sha": "529fd02",
+						"url": "https://github.com/monochange/monochange/commit/529fd02fef150387741f04fd8c136ca2d0a5aa23",
+						"authored_at": "2026-12-18T13:27:23Z",
+						"committed_at": "2026-12-18T13:27:23Z",
+						"author_name": "Ifiok Jr.",
+						"author_email": "1160934+ifiokjr@users.noreply.github.com"
+					},
+					"review_request": {
+						"provider": "github",
+						"host": "github.com",
+						"kind": "pull_request",
+						"id": "#978",
+						"title": "feat(classification): reconcile PR breaks and require justified exceptions",
+						"url": "https://github.com/monochange/monochange/pull/978",
+						"author": {
+							"provider": "github",
+							"host": "github.com",
+							"id": null,
+							"login": "ifiokjr",
+							"display_name": "ifiokjr",
+							"url": "https://github.com/ifiokjr",
+							"source": "review_request_author"
+						}
+					}
+				},
+				"last_updated": {
+					"actor": {
+						"provider": "github",
+						"host": "github.com",
+						"id": null,
+						"login": "ifiokjr",
+						"display_name": "ifiokjr",
+						"url": "https://github.com/ifiokjr",
+						"source": "review_request_author"
+					},
+					"commit": {
+						"provider": "github",
+						"host": "github.com",
+						"sha": "529fd02fef150387741f04fd8c136ca2d0a5aa23",
+						"short_sha": "529fd02",
+						"url": "https://github.com/monochange/monochange/commit/529fd02fef150387741f04fd8c136ca2d0a5aa23",
+						"authored_at": "2026-12-18T13:27:23Z",
+						"committed_at": "2026-12-18T13:27:23Z",
+						"author_name": "Ifiok Jr.",
+						"author_email": "1160934+ifiokjr@users.noreply.github.com"
+					},
+					"review_request": {
+						"provider": "github",
+						"host": "github.com",
+						"kind": "pull_request",
+						"id": "#978",
+						"title": "feat(classification): reconcile PR breaks and require justified exceptions",
+						"url": "https://github.com/monochange/monochange/pull/978",
+						"author": {
+							"provider": "github",
+							"host": "github.com",
+							"id": null,
+							"login": "ifiokjr",
+							"display_name": "ifiokjr",
+							"url": "https://github.com/ifiokjr",
+							"source": "review_request_author"
+						}
+					}
+				},
+				"related_issues": []
+			}
+		},
+		{
+			"path": ".changeset/cargo-public-signatures.md",
+			"summary": "Compare Rust public declarations independently of implementation details",
+			"details": "When `pub use host::{Host, start};` becomes `pub use host::{Host, start, try_start};`, `cargo/public-api` now reports one addition. Previously it also reported the original group as removed.\n\nInline module implementation edits, provided trait method bodies, and equivalent type spellings such as `std::io::Error` and `io::Error` with `use std::io;` no longer change the public signature. If only opaque private field types change, review the low-confidence finding for possible effects on layout and auto traits such as `Send` and `Sync`. Explicit representation and public field changes still receive breaking-change checks.\n\nThe analyzer now checks public inherent methods declared alongside their public types, including foreign handles exposed through glob exports. It also checks the library root and sibling files before excluding declarations inside unreferenced private modules.",
+			"targets": [
+				{
+					"id": "monochange_cargo",
+					"kind": "package",
+					"bump": "patch",
+					"origin": "direct-change",
+					"evidence_refs": [],
+					"change_type": "fix"
+				}
+			],
+			"context": {
+				"provider": "github",
+				"host": "github.com",
+				"capabilities": {
+					"commit_web_urls": true,
+					"actor_profiles": true,
+					"review_request_lookup": true,
+					"related_issues": true,
+					"issue_comments": true
+				},
+				"introduced": {
+					"actor": {
+						"provider": "github",
+						"host": "github.com",
+						"id": null,
+						"login": "ifiokjr",
+						"display_name": "ifiokjr",
+						"url": "https://github.com/ifiokjr",
+						"source": "review_request_author"
+					},
+					"commit": {
+						"provider": "github",
+						"host": "github.com",
+						"sha": "529fd02fef150387741f04fd8c136ca2d0a5aa23",
+						"short_sha": "529fd02",
+						"url": "https://github.com/monochange/monochange/commit/529fd02fef150387741f04fd8c136ca2d0a5aa23",
+						"authored_at": "2026-12-18T13:27:23Z",
+						"committed_at": "2026-12-18T13:27:23Z",
+						"author_name": "Ifiok Jr.",
+						"author_email": "1160934+ifiokjr@users.noreply.github.com"
+					},
+					"review_request": {
+						"provider": "github",
+						"host": "github.com",
+						"kind": "pull_request",
+						"id": "#978",
+						"title": "feat(classification): reconcile PR breaks and require justified exceptions",
+						"url": "https://github.com/monochange/monochange/pull/978",
+						"author": {
+							"provider": "github",
+							"host": "github.com",
+							"id": null,
+							"login": "ifiokjr",
+							"display_name": "ifiokjr",
+							"url": "https://github.com/ifiokjr",
+							"source": "review_request_author"
+						}
+					}
+				},
+				"last_updated": {
+					"actor": {
+						"provider": "github",
+						"host": "github.com",
+						"id": null,
+						"login": "ifiokjr",
+						"display_name": "ifiokjr",
+						"url": "https://github.com/ifiokjr",
+						"source": "review_request_author"
+					},
+					"commit": {
+						"provider": "github",
+						"host": "github.com",
+						"sha": "529fd02fef150387741f04fd8c136ca2d0a5aa23",
+						"short_sha": "529fd02",
+						"url": "https://github.com/monochange/monochange/commit/529fd02fef150387741f04fd8c136ca2d0a5aa23",
+						"authored_at": "2026-12-18T13:27:23Z",
+						"committed_at": "2026-12-18T13:27:23Z",
+						"author_name": "Ifiok Jr.",
+						"author_email": "1160934+ifiokjr@users.noreply.github.com"
+					},
+					"review_request": {
+						"provider": "github",
+						"host": "github.com",
+						"kind": "pull_request",
+						"id": "#978",
+						"title": "feat(classification): reconcile PR breaks and require justified exceptions",
+						"url": "https://github.com/monochange/monochange/pull/978",
+						"author": {
+							"provider": "github",
+							"host": "github.com",
+							"id": null,
+							"login": "ifiokjr",
+							"display_name": "ifiokjr",
+							"url": "https://github.com/ifiokjr",
+							"source": "review_request_author"
+						}
+					}
+				},
+				"related_issues": []
+			}
+		},
+		{
+			"path": ".changeset/classification-schema-reference.md",
+			"summary": "Document the classification 0.5 schema",
+			"details": "The change classification reference now shows how to inspect `breaking_changes` and follow each finding ID to its evidence. Use `classification.v0.5.schema.json` for new reports and retain `classification.v0.4.schema.json` for archived reports.",
+			"targets": [
+				{
+					"id": "monochange_app",
+					"kind": "package",
+					"bump": "patch",
+					"origin": "direct-change",
+					"evidence_refs": [],
+					"change_type": "patch"
+				}
+			],
+			"context": {
+				"provider": "github",
+				"host": "github.com",
+				"capabilities": {
+					"commit_web_urls": true,
+					"actor_profiles": true,
+					"review_request_lookup": true,
+					"related_issues": true,
+					"issue_comments": true
+				},
+				"introduced": {
+					"actor": {
+						"provider": "github",
+						"host": "github.com",
+						"id": null,
+						"login": "ifiokjr",
+						"display_name": "ifiokjr",
+						"url": "https://github.com/ifiokjr",
+						"source": "review_request_author"
+					},
+					"commit": {
+						"provider": "github",
+						"host": "github.com",
+						"sha": "529fd02fef150387741f04fd8c136ca2d0a5aa23",
+						"short_sha": "529fd02",
+						"url": "https://github.com/monochange/monochange/commit/529fd02fef150387741f04fd8c136ca2d0a5aa23",
+						"authored_at": "2026-12-18T13:27:23Z",
+						"committed_at": "2026-12-18T13:27:23Z",
+						"author_name": "Ifiok Jr.",
+						"author_email": "1160934+ifiokjr@users.noreply.github.com"
+					},
+					"review_request": {
+						"provider": "github",
+						"host": "github.com",
+						"kind": "pull_request",
+						"id": "#978",
+						"title": "feat(classification): reconcile PR breaks and require justified exceptions",
+						"url": "https://github.com/monochange/monochange/pull/978",
+						"author": {
+							"provider": "github",
+							"host": "github.com",
+							"id": null,
+							"login": "ifiokjr",
+							"display_name": "ifiokjr",
+							"url": "https://github.com/ifiokjr",
+							"source": "review_request_author"
+						}
+					}
+				},
+				"last_updated": {
+					"actor": {
+						"provider": "github",
+						"host": "github.com",
+						"id": null,
+						"login": "ifiokjr",
+						"display_name": "ifiokjr",
+						"url": "https://github.com/ifiokjr",
+						"source": "review_request_author"
+					},
+					"commit": {
+						"provider": "github",
+						"host": "github.com",
+						"sha": "529fd02fef150387741f04fd8c136ca2d0a5aa23",
+						"short_sha": "529fd02",
+						"url": "https://github.com/monochange/monochange/commit/529fd02fef150387741f04fd8c136ca2d0a5aa23",
+						"authored_at": "2026-12-18T13:27:23Z",
+						"committed_at": "2026-12-18T13:27:23Z",
+						"author_name": "Ifiok Jr.",
+						"author_email": "1160934+ifiokjr@users.noreply.github.com"
+					},
+					"review_request": {
+						"provider": "github",
+						"host": "github.com",
+						"kind": "pull_request",
+						"id": "#978",
+						"title": "feat(classification): reconcile PR breaks and require justified exceptions",
+						"url": "https://github.com/monochange/monochange/pull/978",
+						"author": {
+							"provider": "github",
+							"host": "github.com",
+							"id": null,
+							"login": "ifiokjr",
+							"display_name": "ifiokjr",
+							"url": "https://github.com/ifiokjr",
+							"source": "review_request_author"
+						}
+					}
+				},
+				"related_issues": []
+			}
+		},
+		{
+			"path": ".changeset/classify-pr-intent.md",
+			"summary": "Find breaking changes that need a changeset",
+			"details": "Run `monochange change classify --base origin/main --format json | jq '.breaking_changes'` to see which packages need a major changeset, a stronger declaration or human review. Previously, `jq '.packages[] | {decision, existing_changesets}'` left that comparison to the caller.\n\nMarkdown and text reports give the next step for each break. The MCP tool exposes the same entries under `report.breaking_changes`. An explicit `--head` now reads attached changesets from that revision even when a different branch is checked out. Classification remains informational.",
+			"targets": [
+				{
+					"id": "monochange",
+					"kind": "package",
+					"bump": "minor",
+					"origin": "direct-change",
+					"evidence_refs": [],
+					"change_type": "minor"
+				}
+			],
+			"context": {
+				"provider": "github",
+				"host": "github.com",
+				"capabilities": {
+					"commit_web_urls": true,
+					"actor_profiles": true,
+					"review_request_lookup": true,
+					"related_issues": true,
+					"issue_comments": true
+				},
+				"introduced": {
+					"actor": {
+						"provider": "github",
+						"host": "github.com",
+						"id": null,
+						"login": "ifiokjr",
+						"display_name": "ifiokjr",
+						"url": "https://github.com/ifiokjr",
+						"source": "review_request_author"
+					},
+					"commit": {
+						"provider": "github",
+						"host": "github.com",
+						"sha": "529fd02fef150387741f04fd8c136ca2d0a5aa23",
+						"short_sha": "529fd02",
+						"url": "https://github.com/monochange/monochange/commit/529fd02fef150387741f04fd8c136ca2d0a5aa23",
+						"authored_at": "2026-12-18T13:27:23Z",
+						"committed_at": "2026-12-18T13:27:23Z",
+						"author_name": "Ifiok Jr.",
+						"author_email": "1160934+ifiokjr@users.noreply.github.com"
+					},
+					"review_request": {
+						"provider": "github",
+						"host": "github.com",
+						"kind": "pull_request",
+						"id": "#978",
+						"title": "feat(classification): reconcile PR breaks and require justified exceptions",
+						"url": "https://github.com/monochange/monochange/pull/978",
+						"author": {
+							"provider": "github",
+							"host": "github.com",
+							"id": null,
+							"login": "ifiokjr",
+							"display_name": "ifiokjr",
+							"url": "https://github.com/ifiokjr",
+							"source": "review_request_author"
+						}
+					}
+				},
+				"last_updated": {
+					"actor": {
+						"provider": "github",
+						"host": "github.com",
+						"id": null,
+						"login": "ifiokjr",
+						"display_name": "ifiokjr",
+						"url": "https://github.com/ifiokjr",
+						"source": "review_request_author"
+					},
+					"commit": {
+						"provider": "github",
+						"host": "github.com",
+						"sha": "529fd02fef150387741f04fd8c136ca2d0a5aa23",
+						"short_sha": "529fd02",
+						"url": "https://github.com/monochange/monochange/commit/529fd02fef150387741f04fd8c136ca2d0a5aa23",
+						"authored_at": "2026-12-18T13:27:23Z",
+						"committed_at": "2026-12-18T13:27:23Z",
+						"author_name": "Ifiok Jr.",
+						"author_email": "1160934+ifiokjr@users.noreply.github.com"
+					},
+					"review_request": {
+						"provider": "github",
+						"host": "github.com",
+						"kind": "pull_request",
+						"id": "#978",
+						"title": "feat(classification): reconcile PR breaks and require justified exceptions",
+						"url": "https://github.com/monochange/monochange/pull/978",
+						"author": {
+							"provider": "github",
+							"host": "github.com",
+							"id": null,
+							"login": "ifiokjr",
+							"display_name": "ifiokjr",
+							"url": "https://github.com/ifiokjr",
+							"source": "review_request_author"
+						}
+					}
+				},
+				"related_issues": []
+			}
+		},
+		{
+			"path": ".changeset/cli-baseline-attribution.md",
+			"summary": "Keep earlier CLI breaks in the release floor",
+			"details": "Previously, `monochange change classify --format json` could blame a follow-up pull request for an option removed on the base branch. The same command now keeps the removal in `decision.release_floor` and flags uncertain attribution with `decision.review_required`. When the release commit is the base and the checkout matches the candidate, the removal also raises `decision.enforceable_minimum` to `major`, even if the library API stayed compatible.",
+			"targets": [
+				{
+					"id": "monochange_app",
+					"kind": "package",
+					"bump": "patch",
+					"origin": "direct-change",
+					"evidence_refs": [],
+					"change_type": "fix"
+				},
+				{
+					"id": "monochange_classification",
+					"kind": "package",
+					"bump": "patch",
+					"origin": "direct-change",
+					"evidence_refs": [],
+					"change_type": "fix"
+				}
+			],
+			"context": {
+				"provider": "github",
+				"host": "github.com",
+				"capabilities": {
+					"commit_web_urls": true,
+					"actor_profiles": true,
+					"review_request_lookup": true,
+					"related_issues": true,
+					"issue_comments": true
+				},
+				"introduced": {
+					"actor": {
+						"provider": "github",
+						"host": "github.com",
+						"id": null,
+						"login": "ifiokjr",
+						"display_name": "ifiokjr",
+						"url": "https://github.com/ifiokjr",
+						"source": "review_request_author"
+					},
+					"commit": {
+						"provider": "github",
+						"host": "github.com",
+						"sha": "529fd02fef150387741f04fd8c136ca2d0a5aa23",
+						"short_sha": "529fd02",
+						"url": "https://github.com/monochange/monochange/commit/529fd02fef150387741f04fd8c136ca2d0a5aa23",
+						"authored_at": "2026-12-18T13:27:23Z",
+						"committed_at": "2026-12-18T13:27:23Z",
+						"author_name": "Ifiok Jr.",
+						"author_email": "1160934+ifiokjr@users.noreply.github.com"
+					},
+					"review_request": {
+						"provider": "github",
+						"host": "github.com",
+						"kind": "pull_request",
+						"id": "#978",
+						"title": "feat(classification): reconcile PR breaks and require justified exceptions",
+						"url": "https://github.com/monochange/monochange/pull/978",
+						"author": {
+							"provider": "github",
+							"host": "github.com",
+							"id": null,
+							"login": "ifiokjr",
+							"display_name": "ifiokjr",
+							"url": "https://github.com/ifiokjr",
+							"source": "review_request_author"
+						}
+					}
+				},
+				"last_updated": {
+					"actor": {
+						"provider": "github",
+						"host": "github.com",
+						"id": null,
+						"login": "ifiokjr",
+						"display_name": "ifiokjr",
+						"url": "https://github.com/ifiokjr",
+						"source": "review_request_author"
+					},
+					"commit": {
+						"provider": "github",
+						"host": "github.com",
+						"sha": "529fd02fef150387741f04fd8c136ca2d0a5aa23",
+						"short_sha": "529fd02",
+						"url": "https://github.com/monochange/monochange/commit/529fd02fef150387741f04fd8c136ca2d0a5aa23",
+						"authored_at": "2026-12-18T13:27:23Z",
+						"committed_at": "2026-12-18T13:27:23Z",
+						"author_name": "Ifiok Jr.",
+						"author_email": "1160934+ifiokjr@users.noreply.github.com"
+					},
+					"review_request": {
+						"provider": "github",
+						"host": "github.com",
+						"kind": "pull_request",
+						"id": "#978",
+						"title": "feat(classification): reconcile PR breaks and require justified exceptions",
+						"url": "https://github.com/monochange/monochange/pull/978",
+						"author": {
+							"provider": "github",
+							"host": "github.com",
+							"id": null,
+							"login": "ifiokjr",
+							"display_name": "ifiokjr",
+							"url": "https://github.com/ifiokjr",
+							"source": "review_request_author"
+						}
+					}
+				},
+				"related_issues": []
+			}
+		},
+		{
+			"path": ".changeset/client-release-lockfiles.md",
+			"summary": "Keep native and extension lockfiles in sync with app releases",
+			"details": "Release preparation now updates both clients’ local Cargo packages when the app version changes. It verifies locked resolution before creating the release commit so Android and iOS builds can keep using `cargo test --workspace --lib --locked`.",
+			"targets": [
+				{
+					"id": "monochange_app",
+					"kind": "package",
+					"bump": "patch",
+					"origin": "direct-change",
+					"evidence_refs": [],
+					"change_type": "fix"
+				},
+				{
+					"id": "monochange_extension",
+					"kind": "package",
+					"bump": "patch",
+					"origin": "direct-change",
+					"evidence_refs": [],
+					"change_type": "fix"
+				}
+			],
+			"context": {
+				"provider": "github",
+				"host": "github.com",
+				"capabilities": {
+					"commit_web_urls": true,
+					"actor_profiles": true,
+					"review_request_lookup": true,
+					"related_issues": true,
+					"issue_comments": true
+				},
+				"introduced": {
+					"actor": {
+						"provider": "github",
+						"host": "github.com",
+						"id": null,
+						"login": "ifiokjr",
+						"display_name": "ifiokjr",
+						"url": "https://github.com/ifiokjr",
+						"source": "review_request_author"
+					},
+					"commit": {
+						"provider": "github",
+						"host": "github.com",
+						"sha": "0473b25e94fd2f369060b712087f9df3b54e797d",
+						"short_sha": "0473b25",
+						"url": "https://github.com/monochange/monochange/commit/0473b25e94fd2f369060b712087f9df3b54e797d",
+						"authored_at": "2026-12-19T07:11:47Z",
+						"committed_at": "2026-12-19T07:11:47Z",
+						"author_name": "Ifiok Jr.",
+						"author_email": "1160934+ifiokjr@users.noreply.github.com"
+					},
+					"review_request": {
+						"provider": "github",
+						"host": "github.com",
+						"kind": "pull_request",
+						"id": "#979",
+						"title": "fix(release): keep native and extension Cargo locks in sync with app releases",
+						"url": "https://github.com/monochange/monochange/pull/979",
+						"author": {
+							"provider": "github",
+							"host": "github.com",
+							"id": null,
+							"login": "ifiokjr",
+							"display_name": "ifiokjr",
+							"url": "https://github.com/ifiokjr",
+							"source": "review_request_author"
+						}
+					}
+				},
+				"last_updated": {
+					"actor": {
+						"provider": "github",
+						"host": "github.com",
+						"id": null,
+						"login": "ifiokjr",
+						"display_name": "ifiokjr",
+						"url": "https://github.com/ifiokjr",
+						"source": "review_request_author"
+					},
+					"commit": {
+						"provider": "github",
+						"host": "github.com",
+						"sha": "0473b25e94fd2f369060b712087f9df3b54e797d",
+						"short_sha": "0473b25",
+						"url": "https://github.com/monochange/monochange/commit/0473b25e94fd2f369060b712087f9df3b54e797d",
+						"authored_at": "2026-12-19T07:11:47Z",
+						"committed_at": "2026-12-19T07:11:47Z",
+						"author_name": "Ifiok Jr.",
+						"author_email": "1160934+ifiokjr@users.noreply.github.com"
+					},
+					"review_request": {
+						"provider": "github",
+						"host": "github.com",
+						"kind": "pull_request",
+						"id": "#979",
+						"title": "fix(release): keep native and extension Cargo locks in sync with app releases",
+						"url": "https://github.com/monochange/monochange/pull/979",
+						"author": {
+							"provider": "github",
+							"host": "github.com",
+							"id": null,
+							"login": "ifiokjr",
+							"display_name": "ifiokjr",
+							"url": "https://github.com/ifiokjr",
+							"source": "review_request_author"
+						}
+					}
+				},
+				"related_issues": []
+			}
+		},
+		{
+			"path": ".changeset/cloud-deployment.md",
+			"summary": "Deploy the shared server to leptoskit Cloud",
+			"details": "The website release job now deploys to leptoskit Cloud. Before the first rollout, follow the [cutover guide](https://github.com/monochange/monochange/blob/main/app/deploy/CLOUD.md) to provision the deployment token, transfer the existing signing and encryption keys, and restore a verified SQLite snapshot. The image runs as UID 1000 and requires an encrypted off-volume backup before starting. Install the updated Compose service definition before using the DigitalOcean fallback.",
+			"targets": [
+				{
+					"id": "monochange_app",
+					"kind": "package",
+					"bump": "minor",
+					"origin": "direct-change",
+					"evidence_refs": [],
+					"change_type": "feat"
+				}
+			],
+			"context": {
+				"provider": "github",
+				"host": "github.com",
+				"capabilities": {
+					"commit_web_urls": true,
+					"actor_profiles": true,
+					"review_request_lookup": true,
+					"related_issues": true,
+					"issue_comments": true
+				},
+				"introduced": {
+					"actor": {
+						"provider": "github",
+						"host": "github.com",
+						"id": null,
+						"login": "ifiokjr",
+						"display_name": "ifiokjr",
+						"url": "https://github.com/ifiokjr",
+						"source": "review_request_author"
+					},
+					"commit": {
+						"provider": "github",
+						"host": "github.com",
+						"sha": "ec2f8027b6c22c30355a492726844ec81d2789f2",
+						"short_sha": "ec2f802",
+						"url": "https://github.com/monochange/monochange/commit/ec2f8027b6c22c30355a492726844ec81d2789f2",
+						"authored_at": "2026-12-17T11:36:00Z",
+						"committed_at": "2026-12-17T11:36:00Z",
+						"author_name": "Ifiok Jr.",
+						"author_email": "1160934+ifiokjr@users.noreply.github.com"
+					},
+					"review_request": {
+						"provider": "github",
+						"host": "github.com",
+						"kind": "pull_request",
+						"id": "#974",
+						"title": "feat(cloud): deploy monochange with leptoskit and manage projects through MCP",
+						"url": "https://github.com/monochange/monochange/pull/974",
+						"author": {
+							"provider": "github",
+							"host": "github.com",
+							"id": null,
+							"login": "ifiokjr",
+							"display_name": "ifiokjr",
+							"url": "https://github.com/ifiokjr",
+							"source": "review_request_author"
+						}
+					}
+				},
+				"last_updated": {
+					"actor": {
+						"provider": "github",
+						"host": "github.com",
+						"id": null,
+						"login": "ifiokjr",
+						"display_name": "ifiokjr",
+						"url": "https://github.com/ifiokjr",
+						"source": "review_request_author"
+					},
+					"commit": {
+						"provider": "github",
+						"host": "github.com",
+						"sha": "ec2f8027b6c22c30355a492726844ec81d2789f2",
+						"short_sha": "ec2f802",
+						"url": "https://github.com/monochange/monochange/commit/ec2f8027b6c22c30355a492726844ec81d2789f2",
+						"authored_at": "2026-12-17T11:36:00Z",
+						"committed_at": "2026-12-17T11:36:00Z",
+						"author_name": "Ifiok Jr.",
+						"author_email": "1160934+ifiokjr@users.noreply.github.com"
+					},
+					"review_request": {
+						"provider": "github",
+						"host": "github.com",
+						"kind": "pull_request",
+						"id": "#974",
+						"title": "feat(cloud): deploy monochange with leptoskit and manage projects through MCP",
+						"url": "https://github.com/monochange/monochange/pull/974",
+						"author": {
+							"provider": "github",
+							"host": "github.com",
+							"id": null,
+							"login": "ifiokjr",
+							"display_name": "ifiokjr",
+							"url": "https://github.com/ifiokjr",
+							"source": "review_request_author"
+						}
+					}
+				},
+				"related_issues": []
+			}
+		},
+		{
+			"path": ".changeset/cloud-tools-developer.md",
+			"summary": "Connect assistants to the Cloud API",
+			"details": "The leptoskit Axum server exposes the scoped MCP endpoint at `/mcp` with OAuth discovery, S256 authorization codes and revocable bearer tokens. Set `MONOCHANGE_MCP_REDIRECT_URIS` to the exact HTTPS callbacks of approved public clients. Run `app/deploy/mcp-plugins.sh` to generate client bundles from the server inventory.",
+			"targets": [
+				{
+					"id": "monochange_app",
+					"kind": "package",
+					"bump": "minor",
+					"origin": "direct-change",
+					"evidence_refs": [],
+					"change_type": "feat"
+				}
+			],
+			"context": {
+				"provider": "github",
+				"host": "github.com",
+				"capabilities": {
+					"commit_web_urls": true,
+					"actor_profiles": true,
+					"review_request_lookup": true,
+					"related_issues": true,
+					"issue_comments": true
+				},
+				"introduced": {
+					"actor": {
+						"provider": "github",
+						"host": "github.com",
+						"id": null,
+						"login": "ifiokjr",
+						"display_name": "ifiokjr",
+						"url": "https://github.com/ifiokjr",
+						"source": "review_request_author"
+					},
+					"commit": {
+						"provider": "github",
+						"host": "github.com",
+						"sha": "ec2f8027b6c22c30355a492726844ec81d2789f2",
+						"short_sha": "ec2f802",
+						"url": "https://github.com/monochange/monochange/commit/ec2f8027b6c22c30355a492726844ec81d2789f2",
+						"authored_at": "2026-12-17T11:36:00Z",
+						"committed_at": "2026-12-17T11:36:00Z",
+						"author_name": "Ifiok Jr.",
+						"author_email": "1160934+ifiokjr@users.noreply.github.com"
+					},
+					"review_request": {
+						"provider": "github",
+						"host": "github.com",
+						"kind": "pull_request",
+						"id": "#974",
+						"title": "feat(cloud): deploy monochange with leptoskit and manage projects through MCP",
+						"url": "https://github.com/monochange/monochange/pull/974",
+						"author": {
+							"provider": "github",
+							"host": "github.com",
+							"id": null,
+							"login": "ifiokjr",
+							"display_name": "ifiokjr",
+							"url": "https://github.com/ifiokjr",
+							"source": "review_request_author"
+						}
+					}
+				},
+				"last_updated": {
+					"actor": {
+						"provider": "github",
+						"host": "github.com",
+						"id": null,
+						"login": "ifiokjr",
+						"display_name": "ifiokjr",
+						"url": "https://github.com/ifiokjr",
+						"source": "review_request_author"
+					},
+					"commit": {
+						"provider": "github",
+						"host": "github.com",
+						"sha": "ec2f8027b6c22c30355a492726844ec81d2789f2",
+						"short_sha": "ec2f802",
+						"url": "https://github.com/monochange/monochange/commit/ec2f8027b6c22c30355a492726844ec81d2789f2",
+						"authored_at": "2026-12-17T11:36:00Z",
+						"committed_at": "2026-12-17T11:36:00Z",
+						"author_name": "Ifiok Jr.",
+						"author_email": "1160934+ifiokjr@users.noreply.github.com"
+					},
+					"review_request": {
+						"provider": "github",
+						"host": "github.com",
+						"kind": "pull_request",
+						"id": "#974",
+						"title": "feat(cloud): deploy monochange with leptoskit and manage projects through MCP",
+						"url": "https://github.com/monochange/monochange/pull/974",
+						"author": {
+							"provider": "github",
+							"host": "github.com",
+							"id": null,
+							"login": "ifiokjr",
+							"display_name": "ifiokjr",
+							"url": "https://github.com/ifiokjr",
+							"source": "review_request_author"
+						}
+					}
+				},
+				"related_issues": []
+			}
+		},
+		{
+			"path": ".changeset/cloud-tools-website.md",
+			"summary": "Manage projects from your AI assistant",
+			"details": "Connect a compatible assistant to `https://monochange.dev/mcp` to see your projects, check user votes and review automatic improvement plans. Choose read access or allow your assistant to edit projects, respond to feedback and approve plans. Manage or revoke each connection under **Account and devices**.",
+			"targets": [
+				{
+					"id": "monochange_app",
+					"kind": "package",
+					"bump": "minor",
+					"origin": "direct-change",
+					"evidence_refs": [],
+					"change_type": "website_feature"
+				}
+			],
+			"context": {
+				"provider": "github",
+				"host": "github.com",
+				"capabilities": {
+					"commit_web_urls": true,
+					"actor_profiles": true,
+					"review_request_lookup": true,
+					"related_issues": true,
+					"issue_comments": true
+				},
+				"introduced": {
+					"actor": {
+						"provider": "github",
+						"host": "github.com",
+						"id": null,
+						"login": "ifiokjr",
+						"display_name": "ifiokjr",
+						"url": "https://github.com/ifiokjr",
+						"source": "review_request_author"
+					},
+					"commit": {
+						"provider": "github",
+						"host": "github.com",
+						"sha": "ec2f8027b6c22c30355a492726844ec81d2789f2",
+						"short_sha": "ec2f802",
+						"url": "https://github.com/monochange/monochange/commit/ec2f8027b6c22c30355a492726844ec81d2789f2",
+						"authored_at": "2026-12-17T11:36:00Z",
+						"committed_at": "2026-12-17T11:36:00Z",
+						"author_name": "Ifiok Jr.",
+						"author_email": "1160934+ifiokjr@users.noreply.github.com"
+					},
+					"review_request": {
+						"provider": "github",
+						"host": "github.com",
+						"kind": "pull_request",
+						"id": "#974",
+						"title": "feat(cloud): deploy monochange with leptoskit and manage projects through MCP",
+						"url": "https://github.com/monochange/monochange/pull/974",
+						"author": {
+							"provider": "github",
+							"host": "github.com",
+							"id": null,
+							"login": "ifiokjr",
+							"display_name": "ifiokjr",
+							"url": "https://github.com/ifiokjr",
+							"source": "review_request_author"
+						}
+					}
+				},
+				"last_updated": {
+					"actor": {
+						"provider": "github",
+						"host": "github.com",
+						"id": null,
+						"login": "ifiokjr",
+						"display_name": "ifiokjr",
+						"url": "https://github.com/ifiokjr",
+						"source": "review_request_author"
+					},
+					"commit": {
+						"provider": "github",
+						"host": "github.com",
+						"sha": "ec2f8027b6c22c30355a492726844ec81d2789f2",
+						"short_sha": "ec2f802",
+						"url": "https://github.com/monochange/monochange/commit/ec2f8027b6c22c30355a492726844ec81d2789f2",
+						"authored_at": "2026-12-17T11:36:00Z",
+						"committed_at": "2026-12-17T11:36:00Z",
+						"author_name": "Ifiok Jr.",
+						"author_email": "1160934+ifiokjr@users.noreply.github.com"
+					},
+					"review_request": {
+						"provider": "github",
+						"host": "github.com",
+						"kind": "pull_request",
+						"id": "#974",
+						"title": "feat(cloud): deploy monochange with leptoskit and manage projects through MCP",
+						"url": "https://github.com/monochange/monochange/pull/974",
+						"author": {
+							"provider": "github",
+							"host": "github.com",
+							"id": null,
+							"login": "ifiokjr",
+							"display_name": "ifiokjr",
+							"url": "https://github.com/ifiokjr",
+							"source": "review_request_author"
+						}
+					}
+				},
+				"related_issues": []
+			}
+		},
+		{
+			"path": ".changeset/ecmascript-signature-refactors.md",
+			"summary": "Distinguish TypeScript refactors from breaking export changes",
+			"details": "Signature checks now report a new `readonly origin: string` field on a fully typed class as an addition. Edits to private helpers and typed method bodies no longer mark the entire class as modified. Moving a function behind a named export also preserves its original API when the analyzer can resolve the sibling module and verify the signature.\n\nFor example, `diff_exported_symbols_between_snapshots` can now match `export function open(): void {}` with `export { open } from \"./auth.ts\"` when that file exports the same function signature. Unresolved targets still report a removal.",
+			"targets": [
+				{
+					"id": "monochange_ecmascript",
+					"kind": "package",
+					"bump": "patch",
+					"origin": "direct-change",
+					"evidence_refs": [],
+					"change_type": "fix"
+				}
+			],
+			"context": {
+				"provider": "github",
+				"host": "github.com",
+				"capabilities": {
+					"commit_web_urls": true,
+					"actor_profiles": true,
+					"review_request_lookup": true,
+					"related_issues": true,
+					"issue_comments": true
+				},
+				"introduced": {
+					"actor": {
+						"provider": "github",
+						"host": "github.com",
+						"id": null,
+						"login": "ifiokjr",
+						"display_name": "ifiokjr",
+						"url": "https://github.com/ifiokjr",
+						"source": "review_request_author"
+					},
+					"commit": {
+						"provider": "github",
+						"host": "github.com",
+						"sha": "529fd02fef150387741f04fd8c136ca2d0a5aa23",
+						"short_sha": "529fd02",
+						"url": "https://github.com/monochange/monochange/commit/529fd02fef150387741f04fd8c136ca2d0a5aa23",
+						"authored_at": "2026-12-18T13:27:23Z",
+						"committed_at": "2026-12-18T13:27:23Z",
+						"author_name": "Ifiok Jr.",
+						"author_email": "1160934+ifiokjr@users.noreply.github.com"
+					},
+					"review_request": {
+						"provider": "github",
+						"host": "github.com",
+						"kind": "pull_request",
+						"id": "#978",
+						"title": "feat(classification): reconcile PR breaks and require justified exceptions",
+						"url": "https://github.com/monochange/monochange/pull/978",
+						"author": {
+							"provider": "github",
+							"host": "github.com",
+							"id": null,
+							"login": "ifiokjr",
+							"display_name": "ifiokjr",
+							"url": "https://github.com/ifiokjr",
+							"source": "review_request_author"
+						}
+					}
+				},
+				"last_updated": {
+					"actor": {
+						"provider": "github",
+						"host": "github.com",
+						"id": null,
+						"login": "ifiokjr",
+						"display_name": "ifiokjr",
+						"url": "https://github.com/ifiokjr",
+						"source": "review_request_author"
+					},
+					"commit": {
+						"provider": "github",
+						"host": "github.com",
+						"sha": "529fd02fef150387741f04fd8c136ca2d0a5aa23",
+						"short_sha": "529fd02",
+						"url": "https://github.com/monochange/monochange/commit/529fd02fef150387741f04fd8c136ca2d0a5aa23",
+						"authored_at": "2026-12-18T13:27:23Z",
+						"committed_at": "2026-12-18T13:27:23Z",
+						"author_name": "Ifiok Jr.",
+						"author_email": "1160934+ifiokjr@users.noreply.github.com"
+					},
+					"review_request": {
+						"provider": "github",
+						"host": "github.com",
+						"kind": "pull_request",
+						"id": "#978",
+						"title": "feat(classification): reconcile PR breaks and require justified exceptions",
+						"url": "https://github.com/monochange/monochange/pull/978",
+						"author": {
+							"provider": "github",
+							"host": "github.com",
+							"id": null,
+							"login": "ifiokjr",
+							"display_name": "ifiokjr",
+							"url": "https://github.com/ifiokjr",
+							"source": "review_request_author"
+						}
+					}
+				},
+				"related_issues": []
+			}
+		},
+		{
+			"path": ".changeset/extension-bundle-mode.md",
+			"summary": "Use the supported extension bundle size setting",
+			"details": "The extension now uses `optimize = \"smallest\"` so the pinned leptoskit CLI accepts the workspace configuration during validation and builds.",
+			"targets": [
+				{
+					"id": "monochange_extension",
+					"kind": "package",
+					"bump": "patch",
+					"origin": "direct-change",
+					"evidence_refs": [],
+					"change_type": "fix"
+				}
+			],
+			"context": {
+				"provider": "github",
+				"host": "github.com",
+				"capabilities": {
+					"commit_web_urls": true,
+					"actor_profiles": true,
+					"review_request_lookup": true,
+					"related_issues": true,
+					"issue_comments": true
+				},
+				"introduced": {
+					"actor": {
+						"provider": "github",
+						"host": "github.com",
+						"id": null,
+						"login": "ifiokjr",
+						"display_name": "ifiokjr",
+						"url": "https://github.com/ifiokjr",
+						"source": "review_request_author"
+					},
+					"commit": {
+						"provider": "github",
+						"host": "github.com",
+						"sha": "ec2f8027b6c22c30355a492726844ec81d2789f2",
+						"short_sha": "ec2f802",
+						"url": "https://github.com/monochange/monochange/commit/ec2f8027b6c22c30355a492726844ec81d2789f2",
+						"authored_at": "2026-12-17T11:36:00Z",
+						"committed_at": "2026-12-17T11:36:00Z",
+						"author_name": "Ifiok Jr.",
+						"author_email": "1160934+ifiokjr@users.noreply.github.com"
+					},
+					"review_request": {
+						"provider": "github",
+						"host": "github.com",
+						"kind": "pull_request",
+						"id": "#974",
+						"title": "feat(cloud): deploy monochange with leptoskit and manage projects through MCP",
+						"url": "https://github.com/monochange/monochange/pull/974",
+						"author": {
+							"provider": "github",
+							"host": "github.com",
+							"id": null,
+							"login": "ifiokjr",
+							"display_name": "ifiokjr",
+							"url": "https://github.com/ifiokjr",
+							"source": "review_request_author"
+						}
+					}
+				},
+				"last_updated": {
+					"actor": {
+						"provider": "github",
+						"host": "github.com",
+						"id": null,
+						"login": "ifiokjr",
+						"display_name": "ifiokjr",
+						"url": "https://github.com/ifiokjr",
+						"source": "review_request_author"
+					},
+					"commit": {
+						"provider": "github",
+						"host": "github.com",
+						"sha": "ec2f8027b6c22c30355a492726844ec81d2789f2",
+						"short_sha": "ec2f802",
+						"url": "https://github.com/monochange/monochange/commit/ec2f8027b6c22c30355a492726844ec81d2789f2",
+						"authored_at": "2026-12-17T11:36:00Z",
+						"committed_at": "2026-12-17T11:36:00Z",
+						"author_name": "Ifiok Jr.",
+						"author_email": "1160934+ifiokjr@users.noreply.github.com"
+					},
+					"review_request": {
+						"provider": "github",
+						"host": "github.com",
+						"kind": "pull_request",
+						"id": "#974",
+						"title": "feat(cloud): deploy monochange with leptoskit and manage projects through MCP",
+						"url": "https://github.com/monochange/monochange/pull/974",
+						"author": {
+							"provider": "github",
+							"host": "github.com",
+							"id": null,
+							"login": "ifiokjr",
+							"display_name": "ifiokjr",
+							"url": "https://github.com/ifiokjr",
+							"source": "review_request_author"
+						}
+					}
+				},
+				"related_issues": []
+			}
+		},
+		{
+			"path": ".changeset/monosecret-0-5-5.md",
+			"summary": "Update monosecret to 0.5.5 with patched pgp 0.22.1",
+			"details": "The app workspace now resolves the published `monosecret`, `monosecret_derive`, and `monosecret_rpc` 0.5.5 crates from crates.io. `monosecret` 0.5.5 upgrades its OpenPGP dependency from `pgp` 0.20.0 to `pgp` 0.22.1, which includes the fix for CVE-2026-152081 (GHSA-4vxg-2w9c-g4c9) and requires `serde_json` 1.0.157, already locked in `app/Cargo.lock`. No `monochange_app_api` API changes are required: `declare_secrets!`, `Config::try_from`, `Resolved<T>`, and the generated builder keep their existing signatures and behavior.",
+			"targets": [
+				{
+					"id": "monochange_app",
+					"kind": "package",
+					"bump": "patch",
+					"origin": "direct-change",
+					"evidence_refs": [],
+					"change_type": "fix"
+				}
+			],
+			"context": {
+				"provider": "github",
+				"host": "github.com",
+				"capabilities": {
+					"commit_web_urls": true,
+					"actor_profiles": true,
+					"review_request_lookup": true,
+					"related_issues": true,
+					"issue_comments": true
+				},
+				"introduced": {
+					"actor": {
+						"provider": "github",
+						"host": "github.com",
+						"id": null,
+						"login": "ifiokjr",
+						"display_name": "ifiokjr",
+						"url": "https://github.com/ifiokjr",
+						"source": "review_request_author"
+					},
+					"commit": {
+						"provider": "github",
+						"host": "github.com",
+						"sha": "13e5fb2ffdd5728164b78c3c9c1944a5916b9953",
+						"short_sha": "13e5fb2",
+						"url": "https://github.com/monochange/monochange/commit/13e5fb2ffdd5728164b78c3c9c1944a5916b9953",
+						"authored_at": "2026-12-17T15:19:03Z",
+						"committed_at": "2026-12-17T15:19:03Z",
+						"author_name": "Ifiok Jr.",
+						"author_email": "1160934+ifiokjr@users.noreply.github.com"
+					},
+					"review_request": {
+						"provider": "github",
+						"host": "github.com",
+						"kind": "pull_request",
+						"id": "#977",
+						"title": "fix(deps): update monosecret to 0.5.5 with patched pgp 0.22.1",
+						"url": "https://github.com/monochange/monochange/pull/977",
+						"author": {
+							"provider": "github",
+							"host": "github.com",
+							"id": null,
+							"login": "ifiokjr",
+							"display_name": "ifiokjr",
+							"url": "https://github.com/ifiokjr",
+							"source": "review_request_author"
+						}
+					}
+				},
+				"last_updated": {
+					"actor": {
+						"provider": "github",
+						"host": "github.com",
+						"id": null,
+						"login": "ifiokjr",
+						"display_name": "ifiokjr",
+						"url": "https://github.com/ifiokjr",
+						"source": "review_request_author"
+					},
+					"commit": {
+						"provider": "github",
+						"host": "github.com",
+						"sha": "13e5fb2ffdd5728164b78c3c9c1944a5916b9953",
+						"short_sha": "13e5fb2",
+						"url": "https://github.com/monochange/monochange/commit/13e5fb2ffdd5728164b78c3c9c1944a5916b9953",
+						"authored_at": "2026-12-17T15:19:03Z",
+						"committed_at": "2026-12-17T15:19:03Z",
+						"author_name": "Ifiok Jr.",
+						"author_email": "1160934+ifiokjr@users.noreply.github.com"
+					},
+					"review_request": {
+						"provider": "github",
+						"host": "github.com",
+						"kind": "pull_request",
+						"id": "#977",
+						"title": "fix(deps): update monosecret to 0.5.5 with patched pgp 0.22.1",
+						"url": "https://github.com/monochange/monochange/pull/977",
+						"author": {
+							"provider": "github",
+							"host": "github.com",
+							"id": null,
+							"login": "ifiokjr",
+							"display_name": "ifiokjr",
+							"url": "https://github.com/ifiokjr",
+							"source": "review_request_author"
+						}
+					}
+				},
+				"related_issues": []
+			}
+		},
+		{
+			"path": ".changeset/pr-breaking-changes.md",
+			"summary": "Reconcile breaking changes with pull request declarations",
+			"details": "> Schema 0.5 adds a required `breaking_changes` array. Update strict validators to `classification.v0.5.schema.json` for 0.5 reports and keep the previous schema for saved 0.4 reports.\n\nRust consumers can replace manual joins between `report.packages`, findings and changesets with `report.breaking_changes()`. Each entry provides the package, status, strongest declaration and finding IDs. The accessor also works on older deserialized reports. Existing Rust struct literals remain valid.\n\n```sh\nmonochange change classify --base origin/main --format json |\n  jq '.breaking_changes[] | {package_id, status, finding_ids}'\n```\n\nThe schema version follows the crate's pre-1.0 release policy. A major changeset advances the minor version from 0.4 to 0.5.",
+			"targets": [
+				{
+					"id": "monochange_classification",
+					"kind": "package",
+					"bump": "major",
+					"origin": "direct-change",
+					"evidence_refs": [],
+					"change_type": "major"
+				}
+			],
+			"context": {
+				"provider": "github",
+				"host": "github.com",
+				"capabilities": {
+					"commit_web_urls": true,
+					"actor_profiles": true,
+					"review_request_lookup": true,
+					"related_issues": true,
+					"issue_comments": true
+				},
+				"introduced": {
+					"actor": {
+						"provider": "github",
+						"host": "github.com",
+						"id": null,
+						"login": "ifiokjr",
+						"display_name": "ifiokjr",
+						"url": "https://github.com/ifiokjr",
+						"source": "review_request_author"
+					},
+					"commit": {
+						"provider": "github",
+						"host": "github.com",
+						"sha": "529fd02fef150387741f04fd8c136ca2d0a5aa23",
+						"short_sha": "529fd02",
+						"url": "https://github.com/monochange/monochange/commit/529fd02fef150387741f04fd8c136ca2d0a5aa23",
+						"authored_at": "2026-12-18T13:27:23Z",
+						"committed_at": "2026-12-18T13:27:23Z",
+						"author_name": "Ifiok Jr.",
+						"author_email": "1160934+ifiokjr@users.noreply.github.com"
+					},
+					"review_request": {
+						"provider": "github",
+						"host": "github.com",
+						"kind": "pull_request",
+						"id": "#978",
+						"title": "feat(classification): reconcile PR breaks and require justified exceptions",
+						"url": "https://github.com/monochange/monochange/pull/978",
+						"author": {
+							"provider": "github",
+							"host": "github.com",
+							"id": null,
+							"login": "ifiokjr",
+							"display_name": "ifiokjr",
+							"url": "https://github.com/ifiokjr",
+							"source": "review_request_author"
+						}
+					}
+				},
+				"last_updated": {
+					"actor": {
+						"provider": "github",
+						"host": "github.com",
+						"id": null,
+						"login": "ifiokjr",
+						"display_name": "ifiokjr",
+						"url": "https://github.com/ifiokjr",
+						"source": "review_request_author"
+					},
+					"commit": {
+						"provider": "github",
+						"host": "github.com",
+						"sha": "529fd02fef150387741f04fd8c136ca2d0a5aa23",
+						"short_sha": "529fd02",
+						"url": "https://github.com/monochange/monochange/commit/529fd02fef150387741f04fd8c136ca2d0a5aa23",
+						"authored_at": "2026-12-18T13:27:23Z",
+						"committed_at": "2026-12-18T13:27:23Z",
+						"author_name": "Ifiok Jr.",
+						"author_email": "1160934+ifiokjr@users.noreply.github.com"
+					},
+					"review_request": {
+						"provider": "github",
+						"host": "github.com",
+						"kind": "pull_request",
+						"id": "#978",
+						"title": "feat(classification): reconcile PR breaks and require justified exceptions",
+						"url": "https://github.com/monochange/monochange/pull/978",
+						"author": {
+							"provider": "github",
+							"host": "github.com",
+							"id": null,
+							"login": "ifiokjr",
+							"display_name": "ifiokjr",
+							"url": "https://github.com/ifiokjr",
+							"source": "review_request_author"
+						}
+					}
+				},
+				"related_issues": []
+			}
+		},
+		{
+			"path": ".changeset/rust-declaration-deltas.md",
+			"summary": "Distinguish additive Rust declarations from breaking changes",
+			"details": "Cargo analysis now suggests a minor bump when a public struct or enum gains only `schemars::JsonSchema`, including through `#[cfg_attr(feature = \"schema\", derive(schemars::JsonSchema))]`. Adding a unit variant with a fresh explicit code to a non-exhaustive `#[repr(u32)]` enum also qualifies when every existing variant keeps its explicit code and position relative to the others.\n\nRenaming `pub fn validate(_fields: &[String])` to `pub fn validate(fields: &[String])` now suggests a patch. Callers still pass the same arguments. Changing a parameter type, removing a derive or changing an existing error code still calls for a major bump.\n\nEditing only the message in `#[error(\"...\")]` on an enum deriving `thiserror::Error` with no generic type parameters now suggests a patch. Review snapshots and callers that match the displayed message. Changes to variants or `#[from]` conversions still receive separate compatibility checks.",
+			"targets": [
+				{
+					"id": "monochange_cargo",
+					"kind": "package",
+					"bump": "patch",
+					"origin": "direct-change",
+					"evidence_refs": [],
+					"change_type": "fix"
+				}
+			],
+			"context": {
+				"provider": "github",
+				"host": "github.com",
+				"capabilities": {
+					"commit_web_urls": true,
+					"actor_profiles": true,
+					"review_request_lookup": true,
+					"related_issues": true,
+					"issue_comments": true
+				},
+				"introduced": {
+					"actor": {
+						"provider": "github",
+						"host": "github.com",
+						"id": null,
+						"login": "ifiokjr",
+						"display_name": "ifiokjr",
+						"url": "https://github.com/ifiokjr",
+						"source": "review_request_author"
+					},
+					"commit": {
+						"provider": "github",
+						"host": "github.com",
+						"sha": "529fd02fef150387741f04fd8c136ca2d0a5aa23",
+						"short_sha": "529fd02",
+						"url": "https://github.com/monochange/monochange/commit/529fd02fef150387741f04fd8c136ca2d0a5aa23",
+						"authored_at": "2026-12-18T13:27:23Z",
+						"committed_at": "2026-12-18T13:27:23Z",
+						"author_name": "Ifiok Jr.",
+						"author_email": "1160934+ifiokjr@users.noreply.github.com"
+					},
+					"review_request": {
+						"provider": "github",
+						"host": "github.com",
+						"kind": "pull_request",
+						"id": "#978",
+						"title": "feat(classification): reconcile PR breaks and require justified exceptions",
+						"url": "https://github.com/monochange/monochange/pull/978",
+						"author": {
+							"provider": "github",
+							"host": "github.com",
+							"id": null,
+							"login": "ifiokjr",
+							"display_name": "ifiokjr",
+							"url": "https://github.com/ifiokjr",
+							"source": "review_request_author"
+						}
+					}
+				},
+				"last_updated": {
+					"actor": {
+						"provider": "github",
+						"host": "github.com",
+						"id": null,
+						"login": "ifiokjr",
+						"display_name": "ifiokjr",
+						"url": "https://github.com/ifiokjr",
+						"source": "review_request_author"
+					},
+					"commit": {
+						"provider": "github",
+						"host": "github.com",
+						"sha": "529fd02fef150387741f04fd8c136ca2d0a5aa23",
+						"short_sha": "529fd02",
+						"url": "https://github.com/monochange/monochange/commit/529fd02fef150387741f04fd8c136ca2d0a5aa23",
+						"authored_at": "2026-12-18T13:27:23Z",
+						"committed_at": "2026-12-18T13:27:23Z",
+						"author_name": "Ifiok Jr.",
+						"author_email": "1160934+ifiokjr@users.noreply.github.com"
+					},
+					"review_request": {
+						"provider": "github",
+						"host": "github.com",
+						"kind": "pull_request",
+						"id": "#978",
+						"title": "feat(classification): reconcile PR breaks and require justified exceptions",
+						"url": "https://github.com/monochange/monochange/pull/978",
+						"author": {
+							"provider": "github",
+							"host": "github.com",
+							"id": null,
+							"login": "ifiokjr",
+							"display_name": "ifiokjr",
+							"url": "https://github.com/ifiokjr",
+							"source": "review_request_author"
+						}
+					}
+				},
+				"related_issues": []
+			}
+		}
+	],
+	"changelogs": [
+		{
+			"owner_id": "monochange_app",
+			"owner_kind": "package",
+			"output": "website",
+			"stream": "website",
+			"path": "app/changelog.md",
+			"format": "keep_a_changelog",
+			"notes": {
+				"title": "0.7.1",
+				"summary": [],
+				"sections": [
+					{
+						"title": "New",
+						"collapsed": false,
+						"entries": [
+							"- **Manage projects from your AI assistant.** Connect a compatible assistant to `https://monochange.dev/mcp` to see your projects, check user votes and review automatic improvement plans. Choose read access or allow your assistant to edit projects, respond to feedback and approve plans. Manage or revoke each connection under **Account and devices**.\n  _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #974](https://github.com/monochange/monochange/pull/974)"
+						]
+					}
+				]
+			},
+			"rendered": "## 0.7.1\n\n### New\n\n- **Manage projects from your AI assistant.** Connect a compatible assistant to `https://monochange.dev/mcp` to see your projects, check user votes and review automatic improvement plans. Choose read access or allow your assistant to edit projects, respond to feedback and approve plans. Manage or revoke each connection under **Account and devices**.\n  _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #974](https://github.com/monochange/monochange/pull/974)"
+		},
+		{
+			"owner_id": "monochange_app",
+			"owner_kind": "package",
+			"output": "website_developer",
+			"stream": "default",
+			"path": "app/developer-changelog.md",
+			"format": "keep_a_changelog",
+			"notes": {
+				"title": "0.7.1",
+				"summary": [],
+				"sections": [
+					{
+						"title": "🚀 Feature",
+						"collapsed": false,
+						"entries": [
+							"- **Deploy the shared server to leptoskit Cloud.** The website release job now deploys to leptoskit Cloud. Before the first rollout, follow the [cutover guide](https://github.com/monochange/monochange/blob/main/app/deploy/CLOUD.md) to provision the deployment token, transfer the existing signing and encryption keys, and restore a verified SQLite snapshot. The image runs as UID 1000 and requires an encrypted off-volume backup before starting. Install the updated Compose service definition before using the DigitalOcean fallback.\n  _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #974](https://github.com/monochange/monochange/pull/974)",
+							"- **Connect assistants to the Cloud API.** The leptoskit Axum server exposes the scoped MCP endpoint at `/mcp` with OAuth discovery, S256 authorization codes and revocable bearer tokens. Set `MONOCHANGE_MCP_REDIRECT_URIS` to the exact HTTPS callbacks of approved public clients. Run `app/deploy/mcp-plugins.sh` to generate client bundles from the server inventory.\n  _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #974](https://github.com/monochange/monochange/pull/974)"
+						]
+					},
+					{
+						"title": "🐛 Fixed",
+						"collapsed": false,
+						"entries": [
+							"- **Document the classification 0.5 schema.** The change classification reference now shows how to inspect `breaking_changes` and follow each finding ID to its evidence. Use `classification.v0.5.schema.json` for new reports and retain `classification.v0.4.schema.json` for archived reports.\n  _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #978](https://github.com/monochange/monochange/pull/978)",
+							"- **Keep earlier CLI breaks in the release floor.** Previously, `monochange change classify --format json` could blame a follow-up pull request for an option removed on the base branch. The same command now keeps the removal in `decision.release_floor` and flags uncertain attribution with `decision.review_required`. When the release commit is the base and the checkout matches the candidate, the removal also raises `decision.enforceable_minimum` to `major`, even if the library API stayed compatible.\n  _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #978](https://github.com/monochange/monochange/pull/978)",
+							"- **Keep native and extension lockfiles in sync with app releases.** Release preparation now updates both clients’ local Cargo packages when the app version changes. It verifies locked resolution before creating the release commit so Android and iOS builds can keep using `cargo test --workspace --lib --locked`.\n  _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #979](https://github.com/monochange/monochange/pull/979)",
+							"- **Update monosecret to 0.5.5 with patched pgp 0.22.1.** The app workspace now resolves the published `monosecret`, `monosecret_derive`, and `monosecret_rpc` 0.5.5 crates from crates.io. `monosecret` 0.5.5 upgrades its OpenPGP dependency from `pgp` 0.20.0 to `pgp` 0.22.1, which includes the fix for CVE-2026-152081 (GHSA-4vxg-2w9c-g4c9) and requires `serde_json` 1.0.157, already locked in `app/Cargo.lock`. No `monochange_app_api` API changes are required: `declare_secrets!`, `Config::try_from`, `Resolved<T>`, and the generated builder keep their existing signatures and behavior.\n  _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #977](https://github.com/monochange/monochange/pull/977)"
+						]
+					}
+				]
+			},
+			"rendered": "## 0.7.1\n\n### 🚀 Feature\n\n- **Deploy the shared server to leptoskit Cloud.** The website release job now deploys to leptoskit Cloud. Before the first rollout, follow the [cutover guide](https://github.com/monochange/monochange/blob/main/app/deploy/CLOUD.md) to provision the deployment token, transfer the existing signing and encryption keys, and restore a verified SQLite snapshot. The image runs as UID 1000 and requires an encrypted off-volume backup before starting. Install the updated Compose service definition before using the DigitalOcean fallback.\n  _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #974](https://github.com/monochange/monochange/pull/974)\n- **Connect assistants to the Cloud API.** The leptoskit Axum server exposes the scoped MCP endpoint at `/mcp` with OAuth discovery, S256 authorization codes and revocable bearer tokens. Set `MONOCHANGE_MCP_REDIRECT_URIS` to the exact HTTPS callbacks of approved public clients. Run `app/deploy/mcp-plugins.sh` to generate client bundles from the server inventory.\n  _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #974](https://github.com/monochange/monochange/pull/974)\n\n### 🐛 Fixed\n\n- **Document the classification 0.5 schema.** The change classification reference now shows how to inspect `breaking_changes` and follow each finding ID to its evidence. Use `classification.v0.5.schema.json` for new reports and retain `classification.v0.4.schema.json` for archived reports.\n  _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #978](https://github.com/monochange/monochange/pull/978)\n- **Keep earlier CLI breaks in the release floor.** Previously, `monochange change classify --format json` could blame a follow-up pull request for an option removed on the base branch. The same command now keeps the removal in `decision.release_floor` and flags uncertain attribution with `decision.review_required`. When the release commit is the base and the checkout matches the candidate, the removal also raises `decision.enforceable_minimum` to `major`, even if the library API stayed compatible.\n  _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #978](https://github.com/monochange/monochange/pull/978)\n- **Keep native and extension lockfiles in sync with app releases.** Release preparation now updates both clients’ local Cargo packages when the app version changes. It verifies locked resolution before creating the release commit so Android and iOS builds can keep using `cargo test --workspace --lib --locked`.\n  _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #979](https://github.com/monochange/monochange/pull/979)\n- **Update monosecret to 0.5.5 with patched pgp 0.22.1.** The app workspace now resolves the published `monosecret`, `monosecret_derive`, and `monosecret_rpc` 0.5.5 crates from crates.io. `monosecret` 0.5.5 upgrades its OpenPGP dependency from `pgp` 0.20.0 to `pgp` 0.22.1, which includes the fix for CVE-2026-152081 (GHSA-4vxg-2w9c-g4c9) and requires `serde_json` 1.0.157, already locked in `app/Cargo.lock`. No `monochange_app_api` API changes are required: `declare_secrets!`, `Config::try_from`, `Resolved<T>`, and the generated builder keep their existing signatures and behavior.\n  _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #977](https://github.com/monochange/monochange/pull/977)"
+		},
+		{
+			"owner_id": "monochange_app",
+			"owner_kind": "package",
+			"output": "website_json",
+			"stream": "website",
+			"path": "app/public/releases/0.7.1.json",
+			"format": "json",
+			"notes": {
+				"title": "0.7.1",
+				"summary": [],
+				"sections": [
+					{
+						"title": "New",
+						"collapsed": false,
+						"entries": [
+							"- **Manage projects from your AI assistant.** Connect a compatible assistant to `https://monochange.dev/mcp` to see your projects, check user votes and review automatic improvement plans. Choose read access or allow your assistant to edit projects, respond to feedback and approve plans. Manage or revoke each connection under **Account and devices**.\n  _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #974](https://github.com/monochange/monochange/pull/974)"
+						]
+					}
+				]
+			},
+			"rendered": "{\n  \"title\": \"0.7.1\",\n  \"summary\": [],\n  \"sections\": [\n    {\n      \"title\": \"New\",\n      \"collapsed\": false,\n      \"entries\": [\n        {\n          \"summary\": \"Manage projects from your AI assistant\",\n          \"details_markdown\": \"Connect a compatible assistant to `https://monochange.dev/mcp` to see your projects, check user votes and review automatic improvement plans. Choose read access or allow your assistant to edit projects, respond to feedback and approve plans. Manage or revoke each connection under **Account and devices**.\",\n          \"change_type\": \"website_feature\",\n          \"bump\": \"minor\",\n          \"stream\": \"website\",\n          \"style\": \"compact\",\n          \"provenance\": {\n            \"source_path\": \".changeset/cloud-tools-website.md\",\n            \"changeset_path\": \".changeset/cloud-tools-website.md\",\n            \"change_owner\": {\n              \"label\": \"@ifiokjr\",\n              \"url\": \"https://github.com/ifiokjr\"\n            },\n            \"review_request\": {\n              \"label\": \"PR #974\",\n              \"url\": \"https://github.com/monochange/monochange/pull/974\"\n            },\n            \"introduced_commit\": {\n              \"label\": \"ec2f802\",\n              \"url\": \"https://github.com/monochange/monochange/commit/ec2f8027b6c22c30355a492726844ec81d2789f2\"\n            }\n          }\n        }\n      ]\n    }\n  ]\n}"
+		},
+		{
+			"owner_id": "main",
+			"owner_kind": "group",
+			"output": "default",
+			"stream": "default",
+			"path": "changelog.md",
+			"format": "monochange",
+			"notes": {
+				"title": "[0.27.1](https://github.com/monochange/monochange/releases/tag/v0.27.1) (2026-12-19)",
+				"summary": [
+					"Grouped release for `main`."
+				],
+				"sections": [
+					{
+						"title": "🚀 Feature",
+						"collapsed": false,
+						"entries": [
+							"#### Find breaking changes that need a changeset\n\n_Packages:_ 🟠 _monochange_\n\n_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #978](https://github.com/monochange/monochange/pull/978)\n\nRun `monochange change classify --base origin/main --format json | jq '.breaking_changes'` to see which packages need a major changeset, a stronger declaration or human review. Previously, `jq '.packages[] | {decision, existing_changesets}'` left that comparison to the caller.\n\nMarkdown and text reports give the next step for each break. The MCP tool exposes the same entries under `report.breaking_changes`. An explicit `--head` now reads attached changesets from that revision even when a different branch is checked out. Classification remains informational."
+						]
+					},
+					{
+						"title": "🐛 Fixed",
+						"collapsed": false,
+						"entries": [
+							"#### Check for breaking changes before writing release notes or merging\n\n_Packages:_ 🟢 _@monochange/skill_, 🟢 _monochange_\n\n_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #978](https://github.com/monochange/monochange/pull/978)\n\nThe agent skill and instructions generated by `monochange subagents` now ask agents to classify the exact pull request revision before drafting changesets and to repeat the check after each push. A confirmed break needs a dedicated migration note. A disputed finding needs evidence committed with the change and written maintainer review of that revision. Agents can follow the same review steps with reports from older monochange versions by reading their package-level evidence.",
+							"#### Compare Rust public declarations independently of implementation details\n\n_Packages:_ 🟢 _monochange_cargo_\n\n_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #978](https://github.com/monochange/monochange/pull/978)\n\nWhen `pub use host::{Host, start};` becomes `pub use host::{Host, start, try_start};`, `cargo/public-api` now reports one addition. Previously it also reported the original group as removed.\n\nInline module implementation edits, provided trait method bodies, and equivalent type spellings such as `std::io::Error` and `io::Error` with `use std::io;` no longer change the public signature. If only opaque private field types change, review the low-confidence finding for possible effects on layout and auto traits such as `Send` and `Sync`. Explicit representation and public field changes still receive breaking-change checks.\n\nThe analyzer now checks public inherent methods declared alongside their public types, including foreign handles exposed through glob exports. It also checks the library root and sibling files before excluding declarations inside unreferenced private modules.",
+							"#### Distinguish additive Rust declarations from breaking changes\n\n_Packages:_ 🟢 _monochange_cargo_\n\n_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #978](https://github.com/monochange/monochange/pull/978)\n\nCargo analysis now suggests a minor bump when a public struct or enum gains only `schemars::JsonSchema`, including through `#[cfg_attr(feature = \"schema\", derive(schemars::JsonSchema))]`. Adding a unit variant with a fresh explicit code to a non-exhaustive `#[repr(u32)]` enum also qualifies when every existing variant keeps its explicit code and position relative to the others.\n\nRenaming `pub fn validate(_fields: &[String])` to `pub fn validate(fields: &[String])` now suggests a patch. Callers still pass the same arguments. Changing a parameter type, removing a derive or changing an existing error code still calls for a major bump.\n\nEditing only the message in `#[error(\"...\")]` on an enum deriving `thiserror::Error` with no generic type parameters now suggests a patch. Review snapshots and callers that match the displayed message. Changes to variants or `#[from]` conversions still receive separate compatibility checks.",
+							"#### Distinguish TypeScript refactors from breaking export changes\n\n_Packages:_ 🟢 _monochange_ecmascript_\n\n_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #978](https://github.com/monochange/monochange/pull/978)\n\nSignature checks now report a new `readonly origin: string` field on a fully typed class as an addition. Edits to private helpers and typed method bodies no longer mark the entire class as modified. Moving a function behind a named export also preserves its original API when the analyzer can resolve the sibling module and verify the signature.\n\nFor example, `diff_exported_symbols_between_snapshots` can now match `export function open(): void {}` with `export { open } from \"./auth.ts\"` when that file exports the same function signature. Unresolved targets still report a removal."
+						]
+					}
+				]
+			},
+			"rendered": "## [0.27.1](https://github.com/monochange/monochange/releases/tag/v0.27.1) (2026-12-19)\n\nGrouped release for `main`.\n\n### 🚀 Feature\n\n#### Find breaking changes that need a changeset\n\n_Packages:_ 🟠 _monochange_\n\n_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #978](https://github.com/monochange/monochange/pull/978)\n\nRun `monochange change classify --base origin/main --format json | jq '.breaking_changes'` to see which packages need a major changeset, a stronger declaration or human review. Previously, `jq '.packages[] | {decision, existing_changesets}'` left that comparison to the caller.\n\nMarkdown and text reports give the next step for each break. The MCP tool exposes the same entries under `report.breaking_changes`. An explicit `--head` now reads attached changesets from that revision even when a different branch is checked out. Classification remains informational.\n\n### 🐛 Fixed\n\n#### Check for breaking changes before writing release notes or merging\n\n_Packages:_ 🟢 _@monochange/skill_, 🟢 _monochange_\n\n_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #978](https://github.com/monochange/monochange/pull/978)\n\nThe agent skill and instructions generated by `monochange subagents` now ask agents to classify the exact pull request revision before drafting changesets and to repeat the check after each push. A confirmed break needs a dedicated migration note. A disputed finding needs evidence committed with the change and written maintainer review of that revision. Agents can follow the same review steps with reports from older monochange versions by reading their package-level evidence.\n\n#### Compare Rust public declarations independently of implementation details\n\n_Packages:_ 🟢 _monochange_cargo_\n\n_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #978](https://github.com/monochange/monochange/pull/978)\n\nWhen `pub use host::{Host, start};` becomes `pub use host::{Host, start, try_start};`, `cargo/public-api` now reports one addition. Previously it also reported the original group as removed.\n\nInline module implementation edits, provided trait method bodies, and equivalent type spellings such as `std::io::Error` and `io::Error` with `use std::io;` no longer change the public signature. If only opaque private field types change, review the low-confidence finding for possible effects on layout and auto traits such as `Send` and `Sync`. Explicit representation and public field changes still receive breaking-change checks.\n\nThe analyzer now checks public inherent methods declared alongside their public types, including foreign handles exposed through glob exports. It also checks the library root and sibling files before excluding declarations inside unreferenced private modules.\n\n#### Distinguish additive Rust declarations from breaking changes\n\n_Packages:_ 🟢 _monochange_cargo_\n\n_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #978](https://github.com/monochange/monochange/pull/978)\n\nCargo analysis now suggests a minor bump when a public struct or enum gains only `schemars::JsonSchema`, including through `#[cfg_attr(feature = \"schema\", derive(schemars::JsonSchema))]`. Adding a unit variant with a fresh explicit code to a non-exhaustive `#[repr(u32)]` enum also qualifies when every existing variant keeps its explicit code and position relative to the others.\n\nRenaming `pub fn validate(_fields: &[String])` to `pub fn validate(fields: &[String])` now suggests a patch. Callers still pass the same arguments. Changing a parameter type, removing a derive or changing an existing error code still calls for a major bump.\n\nEditing only the message in `#[error(\"...\")]` on an enum deriving `thiserror::Error` with no generic type parameters now suggests a patch. Review snapshots and callers that match the displayed message. Changes to variants or `#[from]` conversions still receive separate compatibility checks.\n\n#### Distinguish TypeScript refactors from breaking export changes\n\n_Packages:_ 🟢 _monochange_ecmascript_\n\n_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #978](https://github.com/monochange/monochange/pull/978)\n\nSignature checks now report a new `readonly origin: string` field on a fully typed class as an addition. Edits to private helpers and typed method bodies no longer mark the entire class as modified. Moving a function behind a named export also preserves its original API when the analyzer can resolve the sibling module and verify the signature.\n\nFor example, `diff_exported_symbols_between_snapshots` can now match `export function open(): void {}` with `export { open } from \"./auth.ts\"` when that file exports the same function signature. Unresolved targets still report a removal."
+		},
+		{
+			"owner_id": "monochange",
+			"owner_kind": "package",
+			"output": "default",
+			"stream": "default",
+			"path": "crates/monochange/changelog.md",
+			"format": "keep_a_changelog",
+			"notes": {
+				"title": "[0.27.1](https://github.com/monochange/monochange/releases/tag/v0.27.1) (2026-12-19)",
+				"summary": [],
+				"sections": [
+					{
+						"title": "🚀 Feature",
+						"collapsed": false,
+						"entries": [
+							"#### Find breaking changes that need a changeset\n\n_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #978](https://github.com/monochange/monochange/pull/978)\n\nRun `monochange change classify --base origin/main --format json | jq '.breaking_changes'` to see which packages need a major changeset, a stronger declaration or human review. Previously, `jq '.packages[] | {decision, existing_changesets}'` left that comparison to the caller.\n\nMarkdown and text reports give the next step for each break. The MCP tool exposes the same entries under `report.breaking_changes`. An explicit `--head` now reads attached changesets from that revision even when a different branch is checked out. Classification remains informational."
+						]
+					},
+					{
+						"title": "🐛 Fixed",
+						"collapsed": false,
+						"entries": [
+							"#### Check for breaking changes before writing release notes or merging\n\n_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #978](https://github.com/monochange/monochange/pull/978)\n\nThe agent skill and instructions generated by `monochange subagents` now ask agents to classify the exact pull request revision before drafting changesets and to repeat the check after each push. A confirmed break needs a dedicated migration note. A disputed finding needs evidence committed with the change and written maintainer review of that revision. Agents can follow the same review steps with reports from older monochange versions by reading their package-level evidence."
+						]
+					}
+				]
+			},
+			"rendered": "## [0.27.1](https://github.com/monochange/monochange/releases/tag/v0.27.1) (2026-12-19)\n\n### 🚀 Feature\n\n#### Find breaking changes that need a changeset\n\n_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #978](https://github.com/monochange/monochange/pull/978)\n\nRun `monochange change classify --base origin/main --format json | jq '.breaking_changes'` to see which packages need a major changeset, a stronger declaration or human review. Previously, `jq '.packages[] | {decision, existing_changesets}'` left that comparison to the caller.\n\nMarkdown and text reports give the next step for each break. The MCP tool exposes the same entries under `report.breaking_changes`. An explicit `--head` now reads attached changesets from that revision even when a different branch is checked out. Classification remains informational.\n\n### 🐛 Fixed\n\n#### Check for breaking changes before writing release notes or merging\n\n_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #978](https://github.com/monochange/monochange/pull/978)\n\nThe agent skill and instructions generated by `monochange subagents` now ask agents to classify the exact pull request revision before drafting changesets and to repeat the check after each push. A confirmed break needs a dedicated migration note. A disputed finding needs evidence committed with the change and written maintainer review of that revision. Agents can follow the same review steps with reports from older monochange versions by reading their package-level evidence."
+		},
+		{
+			"owner_id": "monochange_analysis",
+			"owner_kind": "package",
+			"output": "default",
+			"stream": "default",
+			"path": "crates/monochange_analysis/changelog.md",
+			"format": "keep_a_changelog",
+			"notes": {
+				"title": "[0.27.1](https://github.com/monochange/monochange/releases/tag/v0.27.1) (2026-12-19)",
+				"summary": [],
+				"sections": [
+					{
+						"title": "Changed",
+						"collapsed": false,
+						"entries": [
+							"- **No package-specific changes were recorded; `monochange_analysis` was updated to 0.27.1 as part of group `main`.**"
+						]
+					}
+				]
+			},
+			"rendered": "## [0.27.1](https://github.com/monochange/monochange/releases/tag/v0.27.1) (2026-12-19)\n\n### Changed\n\n- **No package-specific changes were recorded; `monochange_analysis` was updated to 0.27.1 as part of group `main`.**"
+		},
+		{
+			"owner_id": "monochange_cargo",
+			"owner_kind": "package",
+			"output": "default",
+			"stream": "default",
+			"path": "crates/monochange_cargo/changelog.md",
+			"format": "keep_a_changelog",
+			"notes": {
+				"title": "[0.27.1](https://github.com/monochange/monochange/releases/tag/v0.27.1) (2026-12-19)",
+				"summary": [],
+				"sections": [
+					{
+						"title": "🐛 Fixed",
+						"collapsed": false,
+						"entries": [
+							"#### Compare Rust public declarations independently of implementation details\n\n_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #978](https://github.com/monochange/monochange/pull/978)\n\nWhen `pub use host::{Host, start};` becomes `pub use host::{Host, start, try_start};`, `cargo/public-api` now reports one addition. Previously it also reported the original group as removed.\n\nInline module implementation edits, provided trait method bodies, and equivalent type spellings such as `std::io::Error` and `io::Error` with `use std::io;` no longer change the public signature. If only opaque private field types change, review the low-confidence finding for possible effects on layout and auto traits such as `Send` and `Sync`. Explicit representation and public field changes still receive breaking-change checks.\n\nThe analyzer now checks public inherent methods declared alongside their public types, including foreign handles exposed through glob exports. It also checks the library root and sibling files before excluding declarations inside unreferenced private modules.",
+							"#### Distinguish additive Rust declarations from breaking changes\n\n_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #978](https://github.com/monochange/monochange/pull/978)\n\nCargo analysis now suggests a minor bump when a public struct or enum gains only `schemars::JsonSchema`, including through `#[cfg_attr(feature = \"schema\", derive(schemars::JsonSchema))]`. Adding a unit variant with a fresh explicit code to a non-exhaustive `#[repr(u32)]` enum also qualifies when every existing variant keeps its explicit code and position relative to the others.\n\nRenaming `pub fn validate(_fields: &[String])` to `pub fn validate(fields: &[String])` now suggests a patch. Callers still pass the same arguments. Changing a parameter type, removing a derive or changing an existing error code still calls for a major bump.\n\nEditing only the message in `#[error(\"...\")]` on an enum deriving `thiserror::Error` with no generic type parameters now suggests a patch. Review snapshots and callers that match the displayed message. Changes to variants or `#[from]` conversions still receive separate compatibility checks."
+						]
+					}
+				]
+			},
+			"rendered": "## [0.27.1](https://github.com/monochange/monochange/releases/tag/v0.27.1) (2026-12-19)\n\n### 🐛 Fixed\n\n#### Compare Rust public declarations independently of implementation details\n\n_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #978](https://github.com/monochange/monochange/pull/978)\n\nWhen `pub use host::{Host, start};` becomes `pub use host::{Host, start, try_start};`, `cargo/public-api` now reports one addition. Previously it also reported the original group as removed.\n\nInline module implementation edits, provided trait method bodies, and equivalent type spellings such as `std::io::Error` and `io::Error` with `use std::io;` no longer change the public signature. If only opaque private field types change, review the low-confidence finding for possible effects on layout and auto traits such as `Send` and `Sync`. Explicit representation and public field changes still receive breaking-change checks.\n\nThe analyzer now checks public inherent methods declared alongside their public types, including foreign handles exposed through glob exports. It also checks the library root and sibling files before excluding declarations inside unreferenced private modules.\n\n#### Distinguish additive Rust declarations from breaking changes\n\n_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #978](https://github.com/monochange/monochange/pull/978)\n\nCargo analysis now suggests a minor bump when a public struct or enum gains only `schemars::JsonSchema`, including through `#[cfg_attr(feature = \"schema\", derive(schemars::JsonSchema))]`. Adding a unit variant with a fresh explicit code to a non-exhaustive `#[repr(u32)]` enum also qualifies when every existing variant keeps its explicit code and position relative to the others.\n\nRenaming `pub fn validate(_fields: &[String])` to `pub fn validate(fields: &[String])` now suggests a patch. Callers still pass the same arguments. Changing a parameter type, removing a derive or changing an existing error code still calls for a major bump.\n\nEditing only the message in `#[error(\"...\")]` on an enum deriving `thiserror::Error` with no generic type parameters now suggests a patch. Review snapshots and callers that match the displayed message. Changes to variants or `#[from]` conversions still receive separate compatibility checks."
+		},
+		{
+			"owner_id": "monochange_changelog",
+			"owner_kind": "package",
+			"output": "default",
+			"stream": "default",
+			"path": "crates/monochange_changelog/changelog.md",
+			"format": "keep_a_changelog",
+			"notes": {
+				"title": "[0.27.1](https://github.com/monochange/monochange/releases/tag/v0.27.1) (2026-12-19)",
+				"summary": [],
+				"sections": [
+					{
+						"title": "Changed",
+						"collapsed": false,
+						"entries": [
+							"- **No package-specific changes were recorded; `monochange_changelog` was updated to 0.27.1 as part of group `main`.**"
+						]
+					}
+				]
+			},
+			"rendered": "## [0.27.1](https://github.com/monochange/monochange/releases/tag/v0.27.1) (2026-12-19)\n\n### Changed\n\n- **No package-specific changes were recorded; `monochange_changelog` was updated to 0.27.1 as part of group `main`.**"
+		},
+		{
+			"owner_id": "monochange_classification",
+			"owner_kind": "package",
+			"output": "default",
+			"stream": "default",
+			"path": "crates/monochange_classification/changelog.md",
+			"format": "keep_a_changelog",
+			"notes": {
+				"title": "monochange_classification [0.5.0](https://github.com/monochange/monochange/releases/tag/monochange_classification/v0.5.0) (2026-12-19)",
+				"summary": [],
+				"sections": [
+					{
+						"title": "💥 Breaking Change",
+						"collapsed": false,
+						"entries": [
+							"#### Reconcile breaking changes with pull request declarations\n\n_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #978](https://github.com/monochange/monochange/pull/978)\n\n> Schema 0.5 adds a required `breaking_changes` array. Update strict validators to `classification.v0.5.schema.json` for 0.5 reports and keep the previous schema for saved 0.4 reports.\n\nRust consumers can replace manual joins between `report.packages`, findings and changesets with `report.breaking_changes()`. Each entry provides the package, status, strongest declaration and finding IDs. The accessor also works on older deserialized reports. Existing Rust struct literals remain valid.\n\n```sh\nmonochange change classify --base origin/main --format json |\n  jq '.breaking_changes[] | {package_id, status, finding_ids}'\n```\n\nThe schema version follows the crate's pre-1.0 release policy. A major changeset advances the minor version from 0.4 to 0.5."
+						]
+					},
+					{
+						"title": "🐛 Fixed",
+						"collapsed": false,
+						"entries": [
+							"- **Keep earlier CLI breaks in the release floor.** Previously, `monochange change classify --format json` could blame a follow-up pull request for an option removed on the base branch. The same command now keeps the removal in `decision.release_floor` and flags uncertain attribution with `decision.review_required`. When the release commit is the base and the checkout matches the candidate, the removal also raises `decision.enforceable_minimum` to `major`, even if the library API stayed compatible.\n  _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #978](https://github.com/monochange/monochange/pull/978)"
+						]
+					}
+				]
+			},
+			"rendered": "## monochange_classification [0.5.0](https://github.com/monochange/monochange/releases/tag/monochange_classification/v0.5.0) (2026-12-19)\n\n### 💥 Breaking Change\n\n#### Reconcile breaking changes with pull request declarations\n\n_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #978](https://github.com/monochange/monochange/pull/978)\n\n> Schema 0.5 adds a required `breaking_changes` array. Update strict validators to `classification.v0.5.schema.json` for 0.5 reports and keep the previous schema for saved 0.4 reports.\n\nRust consumers can replace manual joins between `report.packages`, findings and changesets with `report.breaking_changes()`. Each entry provides the package, status, strongest declaration and finding IDs. The accessor also works on older deserialized reports. Existing Rust struct literals remain valid.\n\n```sh\nmonochange change classify --base origin/main --format json |\n  jq '.breaking_changes[] | {package_id, status, finding_ids}'\n```\n\nThe schema version follows the crate's pre-1.0 release policy. A major changeset advances the minor version from 0.4 to 0.5.\n\n### 🐛 Fixed\n\n- **Keep earlier CLI breaks in the release floor.** Previously, `monochange change classify --format json` could blame a follow-up pull request for an option removed on the base branch. The same command now keeps the removal in `decision.release_floor` and flags uncertain attribution with `decision.review_required`. When the release commit is the base and the checkout matches the candidate, the removal also raises `decision.enforceable_minimum` to `major`, even if the library API stayed compatible.\n  _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #978](https://github.com/monochange/monochange/pull/978)"
+		},
+		{
+			"owner_id": "monochange_cocoapods",
+			"owner_kind": "package",
+			"output": "default",
+			"stream": "default",
+			"path": "crates/monochange_cocoapods/changelog.md",
+			"format": "keep_a_changelog",
+			"notes": {
+				"title": "[0.27.1](https://github.com/monochange/monochange/releases/tag/v0.27.1) (2026-12-19)",
+				"summary": [],
+				"sections": [
+					{
+						"title": "Changed",
+						"collapsed": false,
+						"entries": [
+							"- **No package-specific changes were recorded; `monochange_cocoapods` was updated to 0.27.1 as part of group `main`.**"
+						]
+					}
+				]
+			},
+			"rendered": "## [0.27.1](https://github.com/monochange/monochange/releases/tag/v0.27.1) (2026-12-19)\n\n### Changed\n\n- **No package-specific changes were recorded; `monochange_cocoapods` was updated to 0.27.1 as part of group `main`.**"
+		},
+		{
+			"owner_id": "monochange_config",
+			"owner_kind": "package",
+			"output": "default",
+			"stream": "default",
+			"path": "crates/monochange_config/changelog.md",
+			"format": "keep_a_changelog",
+			"notes": {
+				"title": "[0.27.1](https://github.com/monochange/monochange/releases/tag/v0.27.1) (2026-12-19)",
+				"summary": [],
+				"sections": [
+					{
+						"title": "Changed",
+						"collapsed": false,
+						"entries": [
+							"- **No package-specific changes were recorded; `monochange_config` was updated to 0.27.1 as part of group `main`.**"
+						]
+					}
+				]
+			},
+			"rendered": "## [0.27.1](https://github.com/monochange/monochange/releases/tag/v0.27.1) (2026-12-19)\n\n### Changed\n\n- **No package-specific changes were recorded; `monochange_config` was updated to 0.27.1 as part of group `main`.**"
+		},
+		{
+			"owner_id": "monochange_core",
+			"owner_kind": "package",
+			"output": "default",
+			"stream": "default",
+			"path": "crates/monochange_core/changelog.md",
+			"format": "keep_a_changelog",
+			"notes": {
+				"title": "[0.27.1](https://github.com/monochange/monochange/releases/tag/v0.27.1) (2026-12-19)",
+				"summary": [],
+				"sections": [
+					{
+						"title": "Changed",
+						"collapsed": false,
+						"entries": [
+							"- **No package-specific changes were recorded; `monochange_core` was updated to 0.27.1 as part of group `main`.**"
+						]
+					}
+				]
+			},
+			"rendered": "## [0.27.1](https://github.com/monochange/monochange/releases/tag/v0.27.1) (2026-12-19)\n\n### Changed\n\n- **No package-specific changes were recorded; `monochange_core` was updated to 0.27.1 as part of group `main`.**"
+		},
+		{
+			"owner_id": "monochange_dart",
+			"owner_kind": "package",
+			"output": "default",
+			"stream": "default",
+			"path": "crates/monochange_dart/changelog.md",
+			"format": "keep_a_changelog",
+			"notes": {
+				"title": "[0.27.1](https://github.com/monochange/monochange/releases/tag/v0.27.1) (2026-12-19)",
+				"summary": [],
+				"sections": [
+					{
+						"title": "Changed",
+						"collapsed": false,
+						"entries": [
+							"- **No package-specific changes were recorded; `monochange_dart` was updated to 0.27.1 as part of group `main`.**"
+						]
+					}
+				]
+			},
+			"rendered": "## [0.27.1](https://github.com/monochange/monochange/releases/tag/v0.27.1) (2026-12-19)\n\n### Changed\n\n- **No package-specific changes were recorded; `monochange_dart` was updated to 0.27.1 as part of group `main`.**"
+		},
+		{
+			"owner_id": "monochange_deno",
+			"owner_kind": "package",
+			"output": "default",
+			"stream": "default",
+			"path": "crates/monochange_deno/changelog.md",
+			"format": "keep_a_changelog",
+			"notes": {
+				"title": "[0.27.1](https://github.com/monochange/monochange/releases/tag/v0.27.1) (2026-12-19)",
+				"summary": [],
+				"sections": [
+					{
+						"title": "Changed",
+						"collapsed": false,
+						"entries": [
+							"- **No package-specific changes were recorded; `monochange_deno` was updated to 0.27.1 as part of group `main`.**"
+						]
+					}
+				]
+			},
+			"rendered": "## [0.27.1](https://github.com/monochange/monochange/releases/tag/v0.27.1) (2026-12-19)\n\n### Changed\n\n- **No package-specific changes were recorded; `monochange_deno` was updated to 0.27.1 as part of group `main`.**"
+		},
+		{
+			"owner_id": "monochange_ecmascript",
+			"owner_kind": "package",
+			"output": "default",
+			"stream": "default",
+			"path": "crates/monochange_ecmascript/changelog.md",
+			"format": "keep_a_changelog",
+			"notes": {
+				"title": "[0.27.1](https://github.com/monochange/monochange/releases/tag/v0.27.1) (2026-12-19)",
+				"summary": [],
+				"sections": [
+					{
+						"title": "🐛 Fixed",
+						"collapsed": false,
+						"entries": [
+							"#### Distinguish TypeScript refactors from breaking export changes\n\n_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #978](https://github.com/monochange/monochange/pull/978)\n\nSignature checks now report a new `readonly origin: string` field on a fully typed class as an addition. Edits to private helpers and typed method bodies no longer mark the entire class as modified. Moving a function behind a named export also preserves its original API when the analyzer can resolve the sibling module and verify the signature.\n\nFor example, `diff_exported_symbols_between_snapshots` can now match `export function open(): void {}` with `export { open } from \"./auth.ts\"` when that file exports the same function signature. Unresolved targets still report a removal."
+						]
+					}
+				]
+			},
+			"rendered": "## [0.27.1](https://github.com/monochange/monochange/releases/tag/v0.27.1) (2026-12-19)\n\n### 🐛 Fixed\n\n#### Distinguish TypeScript refactors from breaking export changes\n\n_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #978](https://github.com/monochange/monochange/pull/978)\n\nSignature checks now report a new `readonly origin: string` field on a fully typed class as an addition. Edits to private helpers and typed method bodies no longer mark the entire class as modified. Moving a function behind a named export also preserves its original API when the analyzer can resolve the sibling module and verify the signature.\n\nFor example, `diff_exported_symbols_between_snapshots` can now match `export function open(): void {}` with `export { open } from \"./auth.ts\"` when that file exports the same function signature. Unresolved targets still report a removal."
+		},
+		{
+			"owner_id": "monochange_forgejo",
+			"owner_kind": "package",
+			"output": "default",
+			"stream": "default",
+			"path": "crates/monochange_forgejo/changelog.md",
+			"format": "keep_a_changelog",
+			"notes": {
+				"title": "[0.27.1](https://github.com/monochange/monochange/releases/tag/v0.27.1) (2026-12-19)",
+				"summary": [],
+				"sections": [
+					{
+						"title": "Changed",
+						"collapsed": false,
+						"entries": [
+							"- **No package-specific changes were recorded; `monochange_forgejo` was updated to 0.27.1 as part of group `main`.**"
+						]
+					}
+				]
+			},
+			"rendered": "## [0.27.1](https://github.com/monochange/monochange/releases/tag/v0.27.1) (2026-12-19)\n\n### Changed\n\n- **No package-specific changes were recorded; `monochange_forgejo` was updated to 0.27.1 as part of group `main`.**"
+		},
+		{
+			"owner_id": "monochange_gitea",
+			"owner_kind": "package",
+			"output": "default",
+			"stream": "default",
+			"path": "crates/monochange_gitea/changelog.md",
+			"format": "keep_a_changelog",
+			"notes": {
+				"title": "[0.27.1](https://github.com/monochange/monochange/releases/tag/v0.27.1) (2026-12-19)",
+				"summary": [],
+				"sections": [
+					{
+						"title": "Changed",
+						"collapsed": false,
+						"entries": [
+							"- **No package-specific changes were recorded; `monochange_gitea` was updated to 0.27.1 as part of group `main`.**"
+						]
+					}
+				]
+			},
+			"rendered": "## [0.27.1](https://github.com/monochange/monochange/releases/tag/v0.27.1) (2026-12-19)\n\n### Changed\n\n- **No package-specific changes were recorded; `monochange_gitea` was updated to 0.27.1 as part of group `main`.**"
+		},
+		{
+			"owner_id": "monochange_github",
+			"owner_kind": "package",
+			"output": "default",
+			"stream": "default",
+			"path": "crates/monochange_github/changelog.md",
+			"format": "keep_a_changelog",
+			"notes": {
+				"title": "[0.27.1](https://github.com/monochange/monochange/releases/tag/v0.27.1) (2026-12-19)",
+				"summary": [],
+				"sections": [
+					{
+						"title": "Changed",
+						"collapsed": false,
+						"entries": [
+							"- **No package-specific changes were recorded; `monochange_github` was updated to 0.27.1 as part of group `main`.**"
+						]
+					}
+				]
+			},
+			"rendered": "## [0.27.1](https://github.com/monochange/monochange/releases/tag/v0.27.1) (2026-12-19)\n\n### Changed\n\n- **No package-specific changes were recorded; `monochange_github` was updated to 0.27.1 as part of group `main`.**"
+		},
+		{
+			"owner_id": "monochange_gitlab",
+			"owner_kind": "package",
+			"output": "default",
+			"stream": "default",
+			"path": "crates/monochange_gitlab/changelog.md",
+			"format": "keep_a_changelog",
+			"notes": {
+				"title": "[0.27.1](https://github.com/monochange/monochange/releases/tag/v0.27.1) (2026-12-19)",
+				"summary": [],
+				"sections": [
+					{
+						"title": "Changed",
+						"collapsed": false,
+						"entries": [
+							"- **No package-specific changes were recorded; `monochange_gitlab` was updated to 0.27.1 as part of group `main`.**"
+						]
+					}
+				]
+			},
+			"rendered": "## [0.27.1](https://github.com/monochange/monochange/releases/tag/v0.27.1) (2026-12-19)\n\n### Changed\n\n- **No package-specific changes were recorded; `monochange_gitlab` was updated to 0.27.1 as part of group `main`.**"
+		},
+		{
+			"owner_id": "monochange_go",
+			"owner_kind": "package",
+			"output": "default",
+			"stream": "default",
+			"path": "crates/monochange_go/changelog.md",
+			"format": "keep_a_changelog",
+			"notes": {
+				"title": "[0.27.1](https://github.com/monochange/monochange/releases/tag/v0.27.1) (2026-12-19)",
+				"summary": [],
+				"sections": [
+					{
+						"title": "Changed",
+						"collapsed": false,
+						"entries": [
+							"- **No package-specific changes were recorded; `monochange_go` was updated to 0.27.1 as part of group `main`.**"
+						]
+					}
+				]
+			},
+			"rendered": "## [0.27.1](https://github.com/monochange/monochange/releases/tag/v0.27.1) (2026-12-19)\n\n### Changed\n\n- **No package-specific changes were recorded; `monochange_go` was updated to 0.27.1 as part of group `main`.**"
+		},
+		{
+			"owner_id": "monochange_gradle",
+			"owner_kind": "package",
+			"output": "default",
+			"stream": "default",
+			"path": "crates/monochange_gradle/changelog.md",
+			"format": "keep_a_changelog",
+			"notes": {
+				"title": "[0.27.1](https://github.com/monochange/monochange/releases/tag/v0.27.1) (2026-12-19)",
+				"summary": [],
+				"sections": [
+					{
+						"title": "Changed",
+						"collapsed": false,
+						"entries": [
+							"- **No package-specific changes were recorded; `monochange_gradle` was updated to 0.27.1 as part of group `main`.**"
+						]
+					}
+				]
+			},
+			"rendered": "## [0.27.1](https://github.com/monochange/monochange/releases/tag/v0.27.1) (2026-12-19)\n\n### Changed\n\n- **No package-specific changes were recorded; `monochange_gradle` was updated to 0.27.1 as part of group `main`.**"
+		},
+		{
+			"owner_id": "monochange_graph",
+			"owner_kind": "package",
+			"output": "default",
+			"stream": "default",
+			"path": "crates/monochange_graph/changelog.md",
+			"format": "keep_a_changelog",
+			"notes": {
+				"title": "[0.27.1](https://github.com/monochange/monochange/releases/tag/v0.27.1) (2026-12-19)",
+				"summary": [],
+				"sections": [
+					{
+						"title": "Changed",
+						"collapsed": false,
+						"entries": [
+							"- **No package-specific changes were recorded; `monochange_graph` was updated to 0.27.1 as part of group `main`.**"
+						]
+					}
+				]
+			},
+			"rendered": "## [0.27.1](https://github.com/monochange/monochange/releases/tag/v0.27.1) (2026-12-19)\n\n### Changed\n\n- **No package-specific changes were recorded; `monochange_graph` was updated to 0.27.1 as part of group `main`.**"
+		},
+		{
+			"owner_id": "monochange_hosting",
+			"owner_kind": "package",
+			"output": "default",
+			"stream": "default",
+			"path": "crates/monochange_hosting/changelog.md",
+			"format": "keep_a_changelog",
+			"notes": {
+				"title": "[0.27.1](https://github.com/monochange/monochange/releases/tag/v0.27.1) (2026-12-19)",
+				"summary": [],
+				"sections": [
+					{
+						"title": "Changed",
+						"collapsed": false,
+						"entries": [
+							"- **No package-specific changes were recorded; `monochange_hosting` was updated to 0.27.1 as part of group `main`.**"
+						]
+					}
+				]
+			},
+			"rendered": "## [0.27.1](https://github.com/monochange/monochange/releases/tag/v0.27.1) (2026-12-19)\n\n### Changed\n\n- **No package-specific changes were recorded; `monochange_hosting` was updated to 0.27.1 as part of group `main`.**"
+		},
+		{
+			"owner_id": "monochange_lint",
+			"owner_kind": "package",
+			"output": "default",
+			"stream": "default",
+			"path": "crates/monochange_lint/changelog.md",
+			"format": "keep_a_changelog",
+			"notes": {
+				"title": "[0.27.1](https://github.com/monochange/monochange/releases/tag/v0.27.1) (2026-12-19)",
+				"summary": [],
+				"sections": [
+					{
+						"title": "Changed",
+						"collapsed": false,
+						"entries": [
+							"- **No package-specific changes were recorded; `monochange_lint` was updated to 0.27.1 as part of group `main`.**"
+						]
+					}
+				]
+			},
+			"rendered": "## [0.27.1](https://github.com/monochange/monochange/releases/tag/v0.27.1) (2026-12-19)\n\n### Changed\n\n- **No package-specific changes were recorded; `monochange_lint` was updated to 0.27.1 as part of group `main`.**"
+		},
+		{
+			"owner_id": "monochange_linting",
+			"owner_kind": "package",
+			"output": "default",
+			"stream": "default",
+			"path": "crates/monochange_linting/changelog.md",
+			"format": "keep_a_changelog",
+			"notes": {
+				"title": "[0.27.1](https://github.com/monochange/monochange/releases/tag/v0.27.1) (2026-12-19)",
+				"summary": [],
+				"sections": [
+					{
+						"title": "Changed",
+						"collapsed": false,
+						"entries": [
+							"- **No package-specific changes were recorded; `monochange_linting` was updated to 0.27.1 as part of group `main`.**"
+						]
+					}
+				]
+			},
+			"rendered": "## [0.27.1](https://github.com/monochange/monochange/releases/tag/v0.27.1) (2026-12-19)\n\n### Changed\n\n- **No package-specific changes were recorded; `monochange_linting` was updated to 0.27.1 as part of group `main`.**"
+		},
+		{
+			"owner_id": "monochange_npm",
+			"owner_kind": "package",
+			"output": "default",
+			"stream": "default",
+			"path": "crates/monochange_npm/changelog.md",
+			"format": "keep_a_changelog",
+			"notes": {
+				"title": "[0.27.1](https://github.com/monochange/monochange/releases/tag/v0.27.1) (2026-12-19)",
+				"summary": [],
+				"sections": [
+					{
+						"title": "Changed",
+						"collapsed": false,
+						"entries": [
+							"- **No package-specific changes were recorded; `monochange_npm` was updated to 0.27.1 as part of group `main`.**"
+						]
+					}
+				]
+			},
+			"rendered": "## [0.27.1](https://github.com/monochange/monochange/releases/tag/v0.27.1) (2026-12-19)\n\n### Changed\n\n- **No package-specific changes were recorded; `monochange_npm` was updated to 0.27.1 as part of group `main`.**"
+		},
+		{
+			"owner_id": "monochange_publish",
+			"owner_kind": "package",
+			"output": "default",
+			"stream": "default",
+			"path": "crates/monochange_publish/changelog.md",
+			"format": "keep_a_changelog",
+			"notes": {
+				"title": "[0.27.1](https://github.com/monochange/monochange/releases/tag/v0.27.1) (2026-12-19)",
+				"summary": [],
+				"sections": [
+					{
+						"title": "Changed",
+						"collapsed": false,
+						"entries": [
+							"- **No package-specific changes were recorded; `monochange_publish` was updated to 0.27.1 as part of group `main`.**"
+						]
+					}
+				]
+			},
+			"rendered": "## [0.27.1](https://github.com/monochange/monochange/releases/tag/v0.27.1) (2026-12-19)\n\n### Changed\n\n- **No package-specific changes were recorded; `monochange_publish` was updated to 0.27.1 as part of group `main`.**"
+		},
+		{
+			"owner_id": "monochange_python",
+			"owner_kind": "package",
+			"output": "default",
+			"stream": "default",
+			"path": "crates/monochange_python/changelog.md",
+			"format": "keep_a_changelog",
+			"notes": {
+				"title": "[0.27.1](https://github.com/monochange/monochange/releases/tag/v0.27.1) (2026-12-19)",
+				"summary": [],
+				"sections": [
+					{
+						"title": "Changed",
+						"collapsed": false,
+						"entries": [
+							"- **No package-specific changes were recorded; `monochange_python` was updated to 0.27.1 as part of group `main`.**"
+						]
+					}
+				]
+			},
+			"rendered": "## [0.27.1](https://github.com/monochange/monochange/releases/tag/v0.27.1) (2026-12-19)\n\n### Changed\n\n- **No package-specific changes were recorded; `monochange_python` was updated to 0.27.1 as part of group `main`.**"
+		},
+		{
+			"owner_id": "monochange_semver",
+			"owner_kind": "package",
+			"output": "default",
+			"stream": "default",
+			"path": "crates/monochange_semver/changelog.md",
+			"format": "keep_a_changelog",
+			"notes": {
+				"title": "[0.27.1](https://github.com/monochange/monochange/releases/tag/v0.27.1) (2026-12-19)",
+				"summary": [],
+				"sections": [
+					{
+						"title": "Changed",
+						"collapsed": false,
+						"entries": [
+							"- **No package-specific changes were recorded; `monochange_semver` was updated to 0.27.1 as part of group `main`.**"
+						]
+					}
+				]
+			},
+			"rendered": "## [0.27.1](https://github.com/monochange/monochange/releases/tag/v0.27.1) (2026-12-19)\n\n### Changed\n\n- **No package-specific changes were recorded; `monochange_semver` was updated to 0.27.1 as part of group `main`.**"
+		},
+		{
+			"owner_id": "monochange_swift",
+			"owner_kind": "package",
+			"output": "default",
+			"stream": "default",
+			"path": "crates/monochange_swift/changelog.md",
+			"format": "keep_a_changelog",
+			"notes": {
+				"title": "[0.27.1](https://github.com/monochange/monochange/releases/tag/v0.27.1) (2026-12-19)",
+				"summary": [],
+				"sections": [
+					{
+						"title": "Changed",
+						"collapsed": false,
+						"entries": [
+							"- **No package-specific changes were recorded; `monochange_swift` was updated to 0.27.1 as part of group `main`.**"
+						]
+					}
+				]
+			},
+			"rendered": "## [0.27.1](https://github.com/monochange/monochange/releases/tag/v0.27.1) (2026-12-19)\n\n### Changed\n\n- **No package-specific changes were recorded; `monochange_swift` was updated to 0.27.1 as part of group `main`.**"
+		},
+		{
+			"owner_id": "monochange_telemetry",
+			"owner_kind": "package",
+			"output": "default",
+			"stream": "default",
+			"path": "crates/monochange_telemetry/changelog.md",
+			"format": "keep_a_changelog",
+			"notes": {
+				"title": "[0.27.1](https://github.com/monochange/monochange/releases/tag/v0.27.1) (2026-12-19)",
+				"summary": [],
+				"sections": [
+					{
+						"title": "Changed",
+						"collapsed": false,
+						"entries": [
+							"- **No package-specific changes were recorded; `monochange_telemetry` was updated to 0.27.1 as part of group `main`.**"
+						]
+					}
+				]
+			},
+			"rendered": "## [0.27.1](https://github.com/monochange/monochange/releases/tag/v0.27.1) (2026-12-19)\n\n### Changed\n\n- **No package-specific changes were recorded; `monochange_telemetry` was updated to 0.27.1 as part of group `main`.**"
+		},
+		{
+			"owner_id": "monochange_test_helpers",
+			"owner_kind": "package",
+			"output": "default",
+			"stream": "default",
+			"path": "crates/monochange_test_helpers/changelog.md",
+			"format": "keep_a_changelog",
+			"notes": {
+				"title": "[0.27.1](https://github.com/monochange/monochange/releases/tag/v0.27.1) (2026-12-19)",
+				"summary": [],
+				"sections": [
+					{
+						"title": "Changed",
+						"collapsed": false,
+						"entries": [
+							"- **No package-specific changes were recorded; `monochange_test_helpers` was updated to 0.27.1 as part of group `main`.**"
+						]
+					}
+				]
+			},
+			"rendered": "## [0.27.1](https://github.com/monochange/monochange/releases/tag/v0.27.1) (2026-12-19)\n\n### Changed\n\n- **No package-specific changes were recorded; `monochange_test_helpers` was updated to 0.27.1 as part of group `main`.**"
+		},
+		{
+			"owner_id": "@monochange/cli",
+			"owner_kind": "package",
+			"output": "default",
+			"stream": "default",
+			"path": "packages/monochange__cli/changelog.md",
+			"format": "keep_a_changelog",
+			"notes": {
+				"title": "[0.27.1](https://github.com/monochange/monochange/releases/tag/v0.27.1) (2026-12-19)",
+				"summary": [],
+				"sections": [
+					{
+						"title": "Changed",
+						"collapsed": false,
+						"entries": [
+							"- **No package-specific changes were recorded; `@monochange/cli` was updated to 0.27.1 as part of group `main`.**"
+						]
+					}
+				]
+			},
+			"rendered": "## [0.27.1](https://github.com/monochange/monochange/releases/tag/v0.27.1) (2026-12-19)\n\n### Changed\n\n- **No package-specific changes were recorded; `@monochange/cli` was updated to 0.27.1 as part of group `main`.**"
+		},
+		{
+			"owner_id": "@monochange/cli-darwin-arm64",
+			"owner_kind": "package",
+			"output": "default",
+			"stream": "default",
+			"path": "packages/monochange__cli-darwin-arm64/changelog.md",
+			"format": "keep_a_changelog",
+			"notes": {
+				"title": "[0.27.1](https://github.com/monochange/monochange/releases/tag/v0.27.1) (2026-12-19)",
+				"summary": [],
+				"sections": [
+					{
+						"title": "Changed",
+						"collapsed": false,
+						"entries": [
+							"- **No package-specific changes were recorded; `@monochange/cli-darwin-arm64` was updated to 0.27.1 as part of group `main`.**"
+						]
+					}
+				]
+			},
+			"rendered": "## [0.27.1](https://github.com/monochange/monochange/releases/tag/v0.27.1) (2026-12-19)\n\n### Changed\n\n- **No package-specific changes were recorded; `@monochange/cli-darwin-arm64` was updated to 0.27.1 as part of group `main`.**"
+		},
+		{
+			"owner_id": "@monochange/cli-darwin-x64",
+			"owner_kind": "package",
+			"output": "default",
+			"stream": "default",
+			"path": "packages/monochange__cli-darwin-x64/changelog.md",
+			"format": "keep_a_changelog",
+			"notes": {
+				"title": "[0.27.1](https://github.com/monochange/monochange/releases/tag/v0.27.1) (2026-12-19)",
+				"summary": [],
+				"sections": [
+					{
+						"title": "Changed",
+						"collapsed": false,
+						"entries": [
+							"- **No package-specific changes were recorded; `@monochange/cli-darwin-x64` was updated to 0.27.1 as part of group `main`.**"
+						]
+					}
+				]
+			},
+			"rendered": "## [0.27.1](https://github.com/monochange/monochange/releases/tag/v0.27.1) (2026-12-19)\n\n### Changed\n\n- **No package-specific changes were recorded; `@monochange/cli-darwin-x64` was updated to 0.27.1 as part of group `main`.**"
+		},
+		{
+			"owner_id": "@monochange/cli-linux-arm64-gnu",
+			"owner_kind": "package",
+			"output": "default",
+			"stream": "default",
+			"path": "packages/monochange__cli-linux-arm64-gnu/changelog.md",
+			"format": "keep_a_changelog",
+			"notes": {
+				"title": "[0.27.1](https://github.com/monochange/monochange/releases/tag/v0.27.1) (2026-12-19)",
+				"summary": [],
+				"sections": [
+					{
+						"title": "Changed",
+						"collapsed": false,
+						"entries": [
+							"- **No package-specific changes were recorded; `@monochange/cli-linux-arm64-gnu` was updated to 0.27.1 as part of group `main`.**"
+						]
+					}
+				]
+			},
+			"rendered": "## [0.27.1](https://github.com/monochange/monochange/releases/tag/v0.27.1) (2026-12-19)\n\n### Changed\n\n- **No package-specific changes were recorded; `@monochange/cli-linux-arm64-gnu` was updated to 0.27.1 as part of group `main`.**"
+		},
+		{
+			"owner_id": "@monochange/cli-linux-arm64-musl",
+			"owner_kind": "package",
+			"output": "default",
+			"stream": "default",
+			"path": "packages/monochange__cli-linux-arm64-musl/changelog.md",
+			"format": "keep_a_changelog",
+			"notes": {
+				"title": "[0.27.1](https://github.com/monochange/monochange/releases/tag/v0.27.1) (2026-12-19)",
+				"summary": [],
+				"sections": [
+					{
+						"title": "Changed",
+						"collapsed": false,
+						"entries": [
+							"- **No package-specific changes were recorded; `@monochange/cli-linux-arm64-musl` was updated to 0.27.1 as part of group `main`.**"
+						]
+					}
+				]
+			},
+			"rendered": "## [0.27.1](https://github.com/monochange/monochange/releases/tag/v0.27.1) (2026-12-19)\n\n### Changed\n\n- **No package-specific changes were recorded; `@monochange/cli-linux-arm64-musl` was updated to 0.27.1 as part of group `main`.**"
+		},
+		{
+			"owner_id": "@monochange/cli-linux-x64-gnu",
+			"owner_kind": "package",
+			"output": "default",
+			"stream": "default",
+			"path": "packages/monochange__cli-linux-x64-gnu/changelog.md",
+			"format": "keep_a_changelog",
+			"notes": {
+				"title": "[0.27.1](https://github.com/monochange/monochange/releases/tag/v0.27.1) (2026-12-19)",
+				"summary": [],
+				"sections": [
+					{
+						"title": "Changed",
+						"collapsed": false,
+						"entries": [
+							"- **No package-specific changes were recorded; `@monochange/cli-linux-x64-gnu` was updated to 0.27.1 as part of group `main`.**"
+						]
+					}
+				]
+			},
+			"rendered": "## [0.27.1](https://github.com/monochange/monochange/releases/tag/v0.27.1) (2026-12-19)\n\n### Changed\n\n- **No package-specific changes were recorded; `@monochange/cli-linux-x64-gnu` was updated to 0.27.1 as part of group `main`.**"
+		},
+		{
+			"owner_id": "@monochange/cli-linux-x64-musl",
+			"owner_kind": "package",
+			"output": "default",
+			"stream": "default",
+			"path": "packages/monochange__cli-linux-x64-musl/changelog.md",
+			"format": "keep_a_changelog",
+			"notes": {
+				"title": "[0.27.1](https://github.com/monochange/monochange/releases/tag/v0.27.1) (2026-12-19)",
+				"summary": [],
+				"sections": [
+					{
+						"title": "Changed",
+						"collapsed": false,
+						"entries": [
+							"- **No package-specific changes were recorded; `@monochange/cli-linux-x64-musl` was updated to 0.27.1 as part of group `main`.**"
+						]
+					}
+				]
+			},
+			"rendered": "## [0.27.1](https://github.com/monochange/monochange/releases/tag/v0.27.1) (2026-12-19)\n\n### Changed\n\n- **No package-specific changes were recorded; `@monochange/cli-linux-x64-musl` was updated to 0.27.1 as part of group `main`.**"
+		},
+		{
+			"owner_id": "@monochange/cli-win32-arm64-msvc",
+			"owner_kind": "package",
+			"output": "default",
+			"stream": "default",
+			"path": "packages/monochange__cli-win32-arm64-msvc/changelog.md",
+			"format": "keep_a_changelog",
+			"notes": {
+				"title": "[0.27.1](https://github.com/monochange/monochange/releases/tag/v0.27.1) (2026-12-19)",
+				"summary": [],
+				"sections": [
+					{
+						"title": "Changed",
+						"collapsed": false,
+						"entries": [
+							"- **No package-specific changes were recorded; `@monochange/cli-win32-arm64-msvc` was updated to 0.27.1 as part of group `main`.**"
+						]
+					}
+				]
+			},
+			"rendered": "## [0.27.1](https://github.com/monochange/monochange/releases/tag/v0.27.1) (2026-12-19)\n\n### Changed\n\n- **No package-specific changes were recorded; `@monochange/cli-win32-arm64-msvc` was updated to 0.27.1 as part of group `main`.**"
+		},
+		{
+			"owner_id": "@monochange/cli-win32-x64-msvc",
+			"owner_kind": "package",
+			"output": "default",
+			"stream": "default",
+			"path": "packages/monochange__cli-win32-x64-msvc/changelog.md",
+			"format": "keep_a_changelog",
+			"notes": {
+				"title": "[0.27.1](https://github.com/monochange/monochange/releases/tag/v0.27.1) (2026-12-19)",
+				"summary": [],
+				"sections": [
+					{
+						"title": "Changed",
+						"collapsed": false,
+						"entries": [
+							"- **No package-specific changes were recorded; `@monochange/cli-win32-x64-msvc` was updated to 0.27.1 as part of group `main`.**"
+						]
+					}
+				]
+			},
+			"rendered": "## [0.27.1](https://github.com/monochange/monochange/releases/tag/v0.27.1) (2026-12-19)\n\n### Changed\n\n- **No package-specific changes were recorded; `@monochange/cli-win32-x64-msvc` was updated to 0.27.1 as part of group `main`.**"
+		},
+		{
+			"owner_id": "@monochange/skill",
+			"owner_kind": "package",
+			"output": "default",
+			"stream": "default",
+			"path": "packages/monochange__skill/changelog.md",
+			"format": "keep_a_changelog",
+			"notes": {
+				"title": "[0.27.1](https://github.com/monochange/monochange/releases/tag/v0.27.1) (2026-12-19)",
+				"summary": [],
+				"sections": [
+					{
+						"title": "🐛 Fixed",
+						"collapsed": false,
+						"entries": [
+							"#### Check for breaking changes before writing release notes or merging\n\n_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #978](https://github.com/monochange/monochange/pull/978)\n\nThe agent skill and instructions generated by `monochange subagents` now ask agents to classify the exact pull request revision before drafting changesets and to repeat the check after each push. A confirmed break needs a dedicated migration note. A disputed finding needs evidence committed with the change and written maintainer review of that revision. Agents can follow the same review steps with reports from older monochange versions by reading their package-level evidence."
+						]
+					}
+				]
+			},
+			"rendered": "## [0.27.1](https://github.com/monochange/monochange/releases/tag/v0.27.1) (2026-12-19)\n\n### 🐛 Fixed\n\n#### Check for breaking changes before writing release notes or merging\n\n_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #978](https://github.com/monochange/monochange/pull/978)\n\nThe agent skill and instructions generated by `monochange subagents` now ask agents to classify the exact pull request revision before drafting changesets and to repeat the check after each push. A confirmed break needs a dedicated migration note. A disputed finding needs evidence committed with the change and written maintainer review of that revision. Agents can follow the same review steps with reports from older monochange versions by reading their package-level evidence."
+		}
+	],
+	"provider": {
+		"kind": "github",
+		"owner": "monochange",
+		"repo": "monochange",
+		"host": null
+	}
+}

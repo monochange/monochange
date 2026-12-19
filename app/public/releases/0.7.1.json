@@ -1,0 +1,36 @@
+{
+	"title": "0.7.1",
+	"summary": [],
+	"sections": [
+		{
+			"title": "New",
+			"collapsed": false,
+			"entries": [
+				{
+					"summary": "Manage projects from your AI assistant",
+					"details_markdown": "Connect a compatible assistant to `https://monochange.dev/mcp` to see your projects, check user votes and review automatic improvement plans. Choose read access or allow your assistant to edit projects, respond to feedback and approve plans. Manage or revoke each connection under **Account and devices**.",
+					"change_type": "website_feature",
+					"bump": "minor",
+					"stream": "website",
+					"style": "compact",
+					"provenance": {
+						"source_path": ".changeset/cloud-tools-website.md",
+						"changeset_path": ".changeset/cloud-tools-website.md",
+						"change_owner": {
+							"label": "@ifiokjr",
+							"url": "https://github.com/ifiokjr"
+						},
+						"review_request": {
+							"label": "PR #974",
+							"url": "https://github.com/monochange/monochange/pull/974"
+						},
+						"introduced_commit": {
+							"label": "ec2f802",
+							"url": "https://github.com/monochange/monochange/commit/ec2f8027b6c22c30355a492726844ec81d2789f2"
+						}
+					}
+				}
+			]
+		}
+	]
+}
