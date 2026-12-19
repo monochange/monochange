@@ -215,7 +215,8 @@ jobs:
           if [[ "$PLATFORM" == android ]]; then
             "$cli" native build android --release --unsigned
           else
-            "$cli" native build ios-simulator
+            # Match the generated host target when Cargo compiles native dependencies.
+            IPHONEOS_DEPLOYMENT_TARGET=17.0 "$cli" native build ios-simulator
           fi
 
   # Native linux/amd64 production image smoke check. The automated release
