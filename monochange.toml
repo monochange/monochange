@@ -805,6 +805,25 @@ cwd = "."
 command = "cargo generate-lockfile"
 cwd = "app"
 
+# Both clients have independent locks but consume monochange_shared by path.
+# It inherits the app version. Refresh local packages without upgrading registry
+# dependencies, then require locked resolution before recording the release.
+[[ecosystems.cargo.lockfile_commands]]
+command = "cargo update --workspace"
+cwd = "app/native"
+
+[[ecosystems.cargo.lockfile_commands]]
+command = "cargo update --workspace"
+cwd = "extension"
+
+[[ecosystems.cargo.lockfile_commands]]
+command = "cargo tree --workspace --locked --depth 0"
+cwd = "app/native"
+
+[[ecosystems.cargo.lockfile_commands]]
+command = "cargo tree --workspace --locked --depth 0"
+cwd = "extension"
+
 [ecosystems.npm]
 enabled = true
 

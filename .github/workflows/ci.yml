@@ -124,6 +124,26 @@ jobs:
           cargo build --locked --all-features -p monochange --bin monochange
           cargo test --locked --all-features -p monochange_integration_tests --test pub_dev_release_tags --test per_package_prerelease
 
+      - name: verify client lockfiles before and after an app release
+        run: |
+          set -euo pipefail
+          # Rehearse a real bump even when the checkout has no pending changesets.
+          rehearsal="$(mktemp -d "$RUNNER_TEMP/client-release.XXXXXX")"
+          git archive HEAD -- . ':(exclude).changeset' | tar -x -C "$rehearsal"
+          cd "$rehearsal"
+          cp -r fixtures/tests/client-lockfiles .changeset
+          check_clients() {
+            for client in app/native extension; do
+              cargo tree --manifest-path "$client/Cargo.toml" --workspace --locked --depth 0
+            done
+          }
+          check_clients
+          "$GITHUB_WORKSPACE/target/debug/monochange" step prepare-release --format json > release.json
+          jq -e '.changed_files | contains([
+            "app/Cargo.toml", "extension/Cargo.toml", "app/native/Cargo.lock", "extension/Cargo.lock"
+          ])' release.json
+          check_clients
+
   build:
     timeout-minutes: 45
     strategy:
