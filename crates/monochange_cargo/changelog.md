@@ -4,6 +4,30 @@ All notable changes to this project will be documented in this file.
 
 This changelog is managed by [monochange](https://github.com/monochange/monochange).
 
+## [0.27.1](https://github.com/monochange/monochange/releases/tag/v0.27.1) (2026-12-19)
+
+### 🐛 Fixed
+
+#### Compare Rust public declarations independently of implementation details
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #978](https://github.com/monochange/monochange/pull/978)
+
+When `pub use host::{Host, start};` becomes `pub use host::{Host, start, try_start};`, `cargo/public-api` now reports one addition. Previously it also reported the original group as removed.
+
+Inline module implementation edits, provided trait method bodies, and equivalent type spellings such as `std::io::Error` and `io::Error` with `use std::io;` no longer change the public signature. If only opaque private field types change, review the low-confidence finding for possible effects on layout and auto traits such as `Send` and `Sync`. Explicit representation and public field changes still receive breaking-change checks.
+
+The analyzer now checks public inherent methods declared alongside their public types, including foreign handles exposed through glob exports. It also checks the library root and sibling files before excluding declarations inside unreferenced private modules.
+
+#### Distinguish additive Rust declarations from breaking changes
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #978](https://github.com/monochange/monochange/pull/978)
+
+Cargo analysis now suggests a minor bump when a public struct or enum gains only `schemars::JsonSchema`, including through `#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]`. Adding a unit variant with a fresh explicit code to a non-exhaustive `#[repr(u32)]` enum also qualifies when every existing variant keeps its explicit code and position relative to the others.
+
+Renaming `pub fn validate(_fields: &[String])` to `pub fn validate(fields: &[String])` now suggests a patch. Callers still pass the same arguments. Changing a parameter type, removing a derive or changing an existing error code still calls for a major bump.
+
+Editing only the message in `#[error("...")]` on an enum deriving `thiserror::Error` with no generic type parameters now suggests a patch. Review snapshots and callers that match the displayed message. Changes to variants or `#[from]` conversions still receive separate compatibility checks.
+
 ## [0.27.0](https://github.com/monochange/monochange/releases/tag/v0.27.0) (2026-12-14)
 
 ### 🐛 Fixed

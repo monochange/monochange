@@ -2,6 +2,29 @@
 
 All notable changes to this crate are documented here. See [keep a changelog](https://keepachangelog.com/en/1.1.0/) for the format.
 
+## monochange_classification [0.5.0](https://github.com/monochange/monochange/releases/tag/monochange_classification/v0.5.0) (2026-12-19)
+
+### 💥 Breaking Change
+
+#### Reconcile breaking changes with pull request declarations
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #978](https://github.com/monochange/monochange/pull/978)
+
+> Schema 0.5 adds a required `breaking_changes` array. Update strict validators to `classification.v0.5.schema.json` for 0.5 reports and keep the previous schema for saved 0.4 reports.
+
+Rust consumers can replace manual joins between `report.packages`, findings and changesets with `report.breaking_changes()`. Each entry provides the package, status, strongest declaration and finding IDs. The accessor also works on older deserialized reports. Existing Rust struct literals remain valid.
+
+```sh
+monochange change classify --base origin/main --format json |
+  jq '.breaking_changes[] | {package_id, status, finding_ids}'
+```
+
+The schema version follows the crate's pre-1.0 release policy. A major changeset advances the minor version from 0.4 to 0.5.
+
+### 🐛 Fixed
+
+- **Keep earlier CLI breaks in the release floor.** Previously, `monochange change classify --format json` could blame a follow-up pull request for an option removed on the base branch. The same command now keeps the removal in `decision.release_floor` and flags uncertain attribution with `decision.review_required`. When the release commit is the base and the checkout matches the candidate, the removal also raises `decision.enforceable_minimum` to `major`, even if the library API stayed compatible. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #978](https://github.com/monochange/monochange/pull/978)
+
 ## monochange_classification [0.4.16](https://github.com/monochange/monochange/releases/tag/monochange_classification/v0.4.16) (2026-12-14)
 
 ### 🚀 Feature

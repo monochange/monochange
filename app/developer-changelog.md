@@ -2,6 +2,20 @@
 
 Release notes for website developers and operators.
 
+## 0.7.1
+
+### 🚀 Feature
+
+- **Deploy the shared server to leptoskit Cloud.** The website release job now deploys to leptoskit Cloud. Before the first rollout, follow the [cutover guide](https://github.com/monochange/monochange/blob/main/app/deploy/CLOUD.md) to provision the deployment token, transfer the existing signing and encryption keys, and restore a verified SQLite snapshot. The image runs as UID 1000 and requires an encrypted off-volume backup before starting. Install the updated Compose service definition before using the DigitalOcean fallback. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #974](https://github.com/monochange/monochange/pull/974)
+- **Connect assistants to the Cloud API.** The leptoskit Axum server exposes the scoped MCP endpoint at `/mcp` with OAuth discovery, S256 authorization codes and revocable bearer tokens. Set `MONOCHANGE_MCP_REDIRECT_URIS` to the exact HTTPS callbacks of approved public clients. Run `app/deploy/mcp-plugins.sh` to generate client bundles from the server inventory. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #974](https://github.com/monochange/monochange/pull/974)
+
+### 🐛 Fixed
+
+- **Document the classification 0.5 schema.** The change classification reference now shows how to inspect `breaking_changes` and follow each finding ID to its evidence. Use `classification.v0.5.schema.json` for new reports and retain `classification.v0.4.schema.json` for archived reports. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #978](https://github.com/monochange/monochange/pull/978)
+- **Keep earlier CLI breaks in the release floor.** Previously, `monochange change classify --format json` could blame a follow-up pull request for an option removed on the base branch. The same command now keeps the removal in `decision.release_floor` and flags uncertain attribution with `decision.review_required`. When the release commit is the base and the checkout matches the candidate, the removal also raises `decision.enforceable_minimum` to `major`, even if the library API stayed compatible. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #978](https://github.com/monochange/monochange/pull/978)
+- **Keep native and extension lockfiles in sync with app releases.** Release preparation now updates both clients’ local Cargo packages when the app version changes. It verifies locked resolution before creating the release commit so Android and iOS builds can keep using `cargo test --workspace --lib --locked`. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #979](https://github.com/monochange/monochange/pull/979)
+- **Update monosecret to 0.5.5 with patched pgp 0.22.1.** The app workspace now resolves the published `monosecret`, `monosecret_derive`, and `monosecret_rpc` 0.5.5 crates from crates.io. `monosecret` 0.5.5 upgrades its OpenPGP dependency from `pgp` 0.20.0 to `pgp` 0.22.1, which includes the fix for CVE-2026-152081 (GHSA-4vxg-2w9c-g4c9) and requires `serde_json` 1.0.157, already locked in `app/Cargo.lock`. No `monochange_app_api` API changes are required: `declare_secrets!`, `Config::try_from`, `Resolved<T>`, and the generated builder keep their existing signatures and behavior. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #977](https://github.com/monochange/monochange/pull/977)
+
 ## 0.7.0
 
 ### 💥 Breaking Change
