@@ -176,6 +176,26 @@ jobs:
         with:
           persist-credentials: false
 
+      # The generated leptoskit host uses isolated deinit (Swift 6.2).
+      # macos-15 defaults to Xcode 16.4, which cannot compile it.
+      - name: select and verify Xcode for the iOS simulator
+        if: matrix.platform == 'ios-simulator'
+        env:
+          XCODE_VERSION: "26.3"
+        run: |
+          set -euo pipefail
+          export DEVELOPER_DIR="/Applications/Xcode_${XCODE_VERSION}.app/Contents/Developer"
+          if [[ ! -d "$DEVELOPER_DIR" ]] || ! xcodebuild -version | grep -Fx "Xcode $XCODE_VERSION"; then
+            echo "::error::Expected Xcode $XCODE_VERSION at $DEVELOPER_DIR for the Swift 6.2 host. Check the macos-15 runner image."
+            exit 1
+          fi
+          xcrun swiftc --version
+          if ! xcrun --sdk iphonesimulator --show-sdk-version; then
+            echo "::error::Xcode $XCODE_VERSION is missing the iOS Simulator SDK."
+            exit 1
+          fi
+          echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"
+
       - name: install rust toolchain
         uses: $/.github/actions/rust
         with:
