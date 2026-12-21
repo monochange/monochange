@@ -215,6 +215,7 @@ pub(crate) async fn try_run_publish_packages_with_resume(
 		root,
 		configuration,
 		prepared_release,
+		"HEAD",
 		selected_packages,
 		selected_groups,
 		selected_ecosystems,
@@ -229,6 +230,7 @@ pub(crate) async fn try_run_publish_packages_with_resume_and_progress(
 	root: &Path,
 	configuration: &WorkspaceConfiguration,
 	prepared_release: Option<&PreparedRelease>,
+	from: &str,
 	selected_packages: &BTreeSet<String>,
 	selected_groups: &BTreeSet<String>,
 	selected_ecosystems: &BTreeSet<Ecosystem>,
@@ -240,6 +242,7 @@ pub(crate) async fn try_run_publish_packages_with_resume_and_progress(
 		configuration,
 		prepared_release,
 		options.publish_all_configured_packages,
+		from,
 	)
 	.await
 	.map_err(|error| {
@@ -599,12 +602,13 @@ pub(crate) struct ReleasePublications {
 
 /// Read the packages to publish: every configured package with
 /// `publish_all_configured_packages`, otherwise the prepared release or the
-/// release record at `HEAD`.
+/// release record at `from` (default `HEAD`).
 pub(crate) async fn release_publications(
 	root: &Path,
 	configuration: &WorkspaceConfiguration,
 	prepared_release: Option<&PreparedRelease>,
 	publish_all_configured_packages: bool,
+	from: &str,
 ) -> MonochangeResult<ReleasePublications> {
 	if publish_all_configured_packages {
 		let discovery = discover_release_workspace(root, configuration)?;
@@ -618,12 +622,13 @@ pub(crate) async fn release_publications(
 		});
 	}
 
-	release_record_package_publications_from_prepared_or_head(root, prepared_release).await
+	release_record_package_publications_from_prepared_or_ref(root, prepared_release, from).await
 }
 
-pub(crate) async fn release_record_package_publications_from_prepared_or_head(
+pub(crate) async fn release_record_package_publications_from_prepared_or_ref(
 	root: &Path,
 	prepared_release: Option<&PreparedRelease>,
+	from: &str,
 ) -> MonochangeResult<ReleasePublications> {
 	if let Some(prepared_release) = prepared_release {
 		return Ok(ReleasePublications {
@@ -637,7 +642,7 @@ pub(crate) async fn release_record_package_publications_from_prepared_or_head(
 		});
 	}
 
-	let record = discover_release_record(root, "HEAD").await?.record;
+	let record = discover_release_record(root, from).await?.record;
 
 	Ok(ReleasePublications {
 		release_tags: Some(release_tags_from_targets(

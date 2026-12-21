@@ -1,0 +1,7 @@
+---
+source: crates/monochange_integration_tests/tests/publish_packages_from.rs
+expression: stderr.trim_end()
+---
+error[git.failed]: could not resolve ref `missing-ref` to a commit: fatal: Needed a single revision
+  command: monochange step publish-packages
+  help:    Check that the ref or path exists in this clone. CI checkouts are often shallow: fetch full history and tags (for example `fetch-depth: 0` with `actions/checkout`), then rerun.

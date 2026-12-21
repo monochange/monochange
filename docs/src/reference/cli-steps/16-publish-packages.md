@@ -6,7 +6,7 @@
 
 Run it from the command line with `monochange publish packages`. `monochange step publish-packages` runs the same step with the same inputs and remains supported for compatibility, but prefer `monochange publish packages` in CI, scripts, and docs.
 
-The step derives publish work from durable monochange release state: a prepared release artifact when the command has one, or the release record discoverable from `HEAD` otherwise. It does not require a `readiness` artifact. Before publishing, it orders selected package publications by internal publish-relevant dependencies so dependencies are attempted before dependents. Runtime, build, peer, workspace, and unknown dependency kinds participate in ordering and cycle validation; development-only dependency cycles are ignored.
+The step derives publish work from durable monochange release state: a prepared release artifact when the command has one, or the release record discoverable from `from` (default `HEAD`) otherwise. `from` selects the release record only; it does not check out source. Historical refs remain available for dry-run previews, while a real publish with an explicit `from` fails closed before contacting registries unless the current checkout is at the selected revision. The step does not require a `readiness` artifact. Before publishing, it orders selected package publications by internal publish-relevant dependencies so dependencies are attempted before dependents. Runtime, build, peer, workspace, and unknown dependency kinds participate in ordering and cycle validation; development-only dependency cycles are ignored.
 
 For each package with a planned release version, the step:
 
@@ -119,6 +119,7 @@ Use `PlaceholderPublish` instead when you need to bootstrap a package that does 
 
 ## Inputs
 
+- `from`: optional git ref that selects the release record to publish; defaults to `HEAD`. It does not check out source. Historical refs are allowed for dry-run previews; a real publish with an explicit `from` requires the selected revision to match the current checkout and fails before contacting registries otherwise
 - `format`: `text`, `markdown`, or `json`
 - `package`: optional repeated package ids used to filter the publish set
 - `group`: optional repeated group ids; all packages in each group are added to the publish set
@@ -149,14 +150,15 @@ always_run = true
 
 ## Prerequisites
 
-- a prepared release artifact or a release record discoverable from `HEAD` that contains the package publication targets
+- a prepared release artifact or a release record discoverable from `from` (default `HEAD`) that contains the package publication targets
+- for a real publish with an explicit `from`, the current checkout is at the selected revision
 - no cycles among selected publish-relevant internal dependencies; development-only cycles are allowed
 - for built-in Cargo publishes to crates.io, a publishable current `Cargo.toml`: no `publish = false`, any `publish = [...]` list includes `crates-io`, `description` is set, and either `license` or `license-file` is set; workspace-inherited values are accepted
 
 ## Side effects and outputs
 
 - in dry-run mode, plans and previews publish operations without touching registries
-- in normal mode, validates release-branch policy and publish-relevant dependency cycles, then publishes package versions to their configured registries
+- in normal mode, verifies that an explicit `from` matches the current checkout before any registry lookup, validates release-branch policy and publish-relevant dependency cycles, then publishes package versions to their configured registries
 - ends human-readable output with the package versions published or planned and a summary line with explicit per-status counts
 - keeps already-existing and external package rows, trusted-publishing metadata, commands, and captured output behind `--show-all`
 - returns every package row when `--format json` is selected, regardless of `--show-all`
@@ -171,6 +173,11 @@ always_run = true
 ```toml
 [cli.publish]
 help_text = "Publish package versions from monochange release state using built-in workflows"
+
+[[cli.publish.inputs]]
+name = "from"
+type = "string"
+help_text = "Git ref whose release record should be published without checking out source; defaults to HEAD"
 
 [[cli.publish.inputs]]
 name = "format"
@@ -210,7 +217,7 @@ help_text = "Include unchanged and skipped package details"
 [[cli.publish.steps]]
 name = "publish packages"
 type = "PublishPackages"
-inputs = ["format", "package", "group", "ecosystem", "resume", "output", "show-all"]
+inputs = ["from", "format", "package", "group", "ecosystem", "resume", "output", "show-all"]
 ```
 
 <!-- {/cliStepPublishPackagesExample} -->

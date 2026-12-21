@@ -45,10 +45,12 @@ impl PublishRateLimitMode {
 	}
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn plan_publish_rate_limits(
 	root: &Path,
 	configuration: &WorkspaceConfiguration,
 	prepared_release: Option<&PreparedRelease>,
+	from: &str,
 	selected_packages: &BTreeSet<String>,
 	mode: PublishRateLimitMode,
 	publish_all_configured_packages: bool,
@@ -63,6 +65,7 @@ pub(crate) async fn plan_publish_rate_limits(
 			root,
 			configuration,
 			prepared_release,
+			from,
 			packages,
 			selected_packages,
 			publish_all_configured_packages,
@@ -97,6 +100,7 @@ async fn build_release_plan_requests(
 	root: &Path,
 	configuration: &WorkspaceConfiguration,
 	prepared_release: Option<&PreparedRelease>,
+	from: &str,
 	packages: &[monochange_core::PackageRecord],
 	selected_packages: &BTreeSet<String>,
 	publish_all_configured_packages: bool,
@@ -105,6 +109,7 @@ async fn build_release_plan_requests(
 		root,
 		configuration,
 		prepared_release,
+		from,
 		packages,
 		selected_packages,
 		publish_all_configured_packages,
@@ -114,10 +119,12 @@ async fn build_release_plan_requests(
 	filter_pending_publish_requests(&requests).await
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn build_scoped_release_plan_requests(
 	root: &Path,
 	configuration: &WorkspaceConfiguration,
 	prepared_release: Option<&PreparedRelease>,
+	from: &str,
 	packages: &[monochange_core::PackageRecord],
 	selected_packages: &BTreeSet<String>,
 	publish_all_configured_packages: bool,
@@ -128,6 +135,7 @@ async fn build_scoped_release_plan_requests(
 		configuration,
 		prepared_release,
 		publish_all_configured_packages,
+		from,
 	)
 	.await?;
 

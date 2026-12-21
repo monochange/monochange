@@ -5417,7 +5417,7 @@ async fn cut_pull_request_helpers_discover_patch_supersede_and_delete_branch() {
 	});
 
 	temp_env::async_with_vars([("GITHUB_TOKEN", Some("test-token"))], async {
-		let active = find_active_cut_pull_request(&source, "monochange/release")
+		let active = find_active_cut_with_timeout(&source, "monochange/release")
 			.await
 			.unwrap_or_else(|error| panic!("find active: {error}"))
 			.unwrap_or_else(|| panic!("expected active cut PR"));
@@ -5425,7 +5425,7 @@ async fn cut_pull_request_helpers_discover_patch_supersede_and_delete_branch() {
 		assert_eq!(active.head_branch, "monochange/release/v1.0.0");
 		assert_eq!(active.base_branch, "release/v1.0.0");
 
-		let none_active = find_active_cut_pull_request(&source, "other/prefix")
+		let none_active = find_active_cut_with_timeout(&source, "other/prefix")
 			.await
 			.unwrap_or_else(|error| panic!("find non-matching active: {error}"));
 		assert!(none_active.is_none());
@@ -5475,6 +5475,261 @@ async fn cut_pull_request_helpers_discover_patch_supersede_and_delete_branch() {
 	delete_ref.assert();
 	delete_missing.assert();
 	delete_forbidden.assert();
+}
+
+const CUT_PR_PAGE_SIZE: usize = 100;
+
+fn open_pull_request_page(
+	offset: u64,
+	count: usize,
+	matching_index: Option<usize>,
+) -> serde_json::Value {
+	let body = "<!-- monochange:cut-meta:start {\"cut_id\":\"v1.0.0\"} monochange:cut-meta:end -->";
+	let pulls = (0..count)
+		.map(|index| {
+			let number = offset + index as u64;
+			let matching = matching_index == Some(index);
+			let head = if matching {
+				format!("monochange/release/v{number}.0.0")
+			} else {
+				"feature/unrelated".to_string()
+			};
+			let body = if matching {
+				body
+			} else {
+				"unrelated pull request"
+			};
+
+			json!({
+				"number": number,
+				"html_url": format!("https://github.com/ifiokjr/monochange/pull/{number}"),
+				"node_id": format!("PR_{number}"),
+				"title": format!("pull request {number}"),
+				"body": body,
+				"base": { "ref": "release/v1.0.0" },
+				"head": { "ref": head, "sha": format!("head{number}") },
+				"labels": []
+			})
+		})
+		.collect::<Vec<_>>();
+
+	serde_json::Value::Array(pulls)
+}
+
+fn github_source_with_server(server: &MockServer) -> SourceConfiguration {
+	let mut source = monochange_source();
+	source.api_url = Some(server.base_url());
+	source
+}
+
+async fn find_active_cut_with_timeout(
+	source: &SourceConfiguration,
+	head_prefix: &str,
+) -> MonochangeResult<Option<ActiveCutPullRequest>> {
+	tokio::time::timeout(
+		Duration::from_secs(10),
+		find_active_cut_pull_request(source, head_prefix),
+	)
+	.await
+	.unwrap_or_else(|_| panic!("find_active_cut_pull_request timed out"))
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn find_active_cut_pull_request_matches_on_a_later_page() {
+	let server = MockServer::start();
+	let source = github_source_with_server(&server);
+	let first_page = server.mock(|when, then| {
+		when.method(GET)
+			.path("/repos/ifiokjr/monochange/pulls")
+			.query_param("state", "open")
+			.query_param("per_page", "100")
+			.query_param("page", "1");
+		then.status(200)
+			.json_body(open_pull_request_page(1, CUT_PR_PAGE_SIZE, None));
+	});
+	let second_page = server.mock(|when, then| {
+		when.method(GET)
+			.path("/repos/ifiokjr/monochange/pulls")
+			.query_param("state", "open")
+			.query_param("per_page", "100")
+			.query_param("page", "2");
+		then.status(200)
+			.json_body(open_pull_request_page(101, 1, Some(0)));
+	});
+	let third_page = server.mock(|when, then| {
+		when.method(GET)
+			.path("/repos/ifiokjr/monochange/pulls")
+			.query_param("page", "3");
+		then.status(200).json_body(json!([]));
+	});
+
+	let active = temp_env::async_with_vars(
+		[("GITHUB_TOKEN", Some("test-token"))],
+		find_active_cut_with_timeout(&source, "monochange/release"),
+	)
+	.await
+	.unwrap_or_else(|error| panic!("find active cut PR: {error}"))
+	.unwrap_or_else(|| panic!("expected the match on page 2"));
+
+	assert_eq!(active.number, 101);
+	assert_eq!(active.head_branch, "monochange/release/v101.0.0");
+	assert_eq!(first_page.calls(), 1);
+	assert_eq!(second_page.calls(), 1);
+	assert_eq!(third_page.calls(), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn find_active_cut_pull_request_returns_none_after_all_pages() {
+	let server = MockServer::start();
+	let source = github_source_with_server(&server);
+	let pages = (1_u64..=3)
+		.map(|page| {
+			server.mock(|when, then| {
+				when.method(GET)
+					.path("/repos/ifiokjr/monochange/pulls")
+					.query_param("page", page.to_string());
+				let count = if page == 3 { 2 } else { CUT_PR_PAGE_SIZE };
+				then.status(200)
+					.json_body(open_pull_request_page(page * 100, count, None));
+			})
+		})
+		.collect::<Vec<_>>();
+	let fourth_page = server.mock(|when, then| {
+		when.method(GET)
+			.path("/repos/ifiokjr/monochange/pulls")
+			.query_param("page", "4");
+		then.status(200).json_body(json!([]));
+	});
+
+	let active = temp_env::async_with_vars(
+		[("GITHUB_TOKEN", Some("test-token"))],
+		find_active_cut_with_timeout(&source, "monochange/release"),
+	)
+	.await
+	.unwrap_or_else(|error| panic!("find active cut PR: {error}"));
+
+	assert!(active.is_none());
+	for page in &pages {
+		assert_eq!(page.calls(), 1);
+	}
+	assert_eq!(fourth_page.calls(), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn find_active_cut_pull_request_stops_after_matching_on_first_page() {
+	let server = MockServer::start();
+	let source = github_source_with_server(&server);
+	let first_page = server.mock(|when, then| {
+		when.method(GET)
+			.path("/repos/ifiokjr/monochange/pulls")
+			.query_param("per_page", "100")
+			.query_param("page", "1");
+		then.status(200).json_body(open_pull_request_page(
+			1,
+			CUT_PR_PAGE_SIZE,
+			Some(CUT_PR_PAGE_SIZE - 1),
+		));
+	});
+	let second_page = server.mock(|when, then| {
+		when.method(GET)
+			.path("/repos/ifiokjr/monochange/pulls")
+			.query_param("page", "2");
+		then.status(200).json_body(json!([]));
+	});
+
+	let active = temp_env::async_with_vars(
+		[("GITHUB_TOKEN", Some("test-token"))],
+		find_active_cut_with_timeout(&source, "monochange/release"),
+	)
+	.await
+	.unwrap_or_else(|error| panic!("find active cut PR: {error}"))
+	.unwrap_or_else(|| panic!("expected a match on page 1"));
+
+	assert_eq!(active.number, CUT_PR_PAGE_SIZE as u64);
+	assert_eq!(first_page.calls(), 1);
+	assert_eq!(second_page.calls(), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn find_active_cut_pull_request_matches_exact_head_prefix() {
+	let server = MockServer::start();
+	let source = github_source_with_server(&server);
+	let page = server.mock(|when, then| {
+		when.method(GET)
+			.path("/repos/ifiokjr/monochange/pulls")
+			.query_param("per_page", "100")
+			.query_param("page", "1");
+		then.status(200).json_body(json!([
+			{
+				"number": 10,
+				"html_url": "https://github.com/ifiokjr/monochange/pull/10",
+				"node_id": "PR_10",
+				"title": "prefix without slash boundary",
+				"body": "<!-- monochange:cut-meta:start {\"cut_id\":\"v1.0.0\"} monochange:cut-meta:end -->",
+				"base": { "ref": "release/v1.0.0" },
+				"head": { "ref": "monochange/release-other", "sha": "head10" },
+				"labels": []
+			},
+			{
+				"number": 11,
+				"html_url": "https://github.com/ifiokjr/monochange/pull/11",
+				"node_id": "PR_11",
+				"title": "exact head prefix",
+				"body": "<!-- monochange:cut-meta:start {\"cut_id\":\"v1.0.0\"} monochange:cut-meta:end -->",
+				"base": { "ref": "release/v1.0.0" },
+				"head": { "ref": "monochange/release", "sha": "head11" },
+				"labels": []
+			}
+		]));
+	});
+
+	let active = temp_env::async_with_vars(
+		[("GITHUB_TOKEN", Some("test-token"))],
+		find_active_cut_with_timeout(&source, "monochange/release/"),
+	)
+	.await
+	.unwrap_or_else(|error| panic!("find active cut PR: {error}"))
+	.unwrap_or_else(|| panic!("expected the exact head-prefix match"));
+
+	assert_eq!(page.calls(), 1);
+	assert_eq!(active.number, 11);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn find_active_cut_pull_request_surfaces_later_page_http_errors() {
+	let server = MockServer::start();
+	let source = github_source_with_server(&server);
+	let first_page = server.mock(|when, then| {
+		when.method(GET)
+			.path("/repos/ifiokjr/monochange/pulls")
+			.query_param("page", "1");
+		then.status(200)
+			.json_body(open_pull_request_page(1, CUT_PR_PAGE_SIZE, None));
+	});
+	let second_page = server.mock(|when, then| {
+		when.method(GET)
+			.path("/repos/ifiokjr/monochange/pulls")
+			.query_param("page", "2");
+		then.status(500)
+			.json_body(json!({ "message": "secondary page failed" }));
+	});
+
+	let error = temp_env::async_with_vars(
+		[("GITHUB_TOKEN", Some("test-token"))],
+		find_active_cut_with_timeout(&source, "monochange/release"),
+	)
+	.await
+	.expect_err("later page failure should surface");
+	let message = error.to_string();
+
+	assert_eq!(first_page.calls(), 1);
+	assert!(second_page.calls() >= 1);
+	assert!(
+		message.contains(
+			"GitHub API GET `/repos/ifiokjr/monochange/pulls?state=open&per_page=100&page=2` failed: status 500; secondary page failed"
+		),
+		"unexpected error: {message}"
+	);
 }
 
 #[test]

@@ -4620,6 +4620,11 @@ pub enum CliStepDefinition {
 		inputs: BTreeMap<String, CliStepInputValue>,
 	},
 	/// Publish package versions from durable monochange release state.
+	///
+	/// Reads a prepared release artifact, or the release record at a git ref
+	/// (default `HEAD`) when no prepared release is available. The ref selects
+	/// release metadata only and does not check out source; a real publish with
+	/// an explicit ref fails closed unless the current checkout matches it.
 	PublishPackages {
 		#[serde(default)]
 		name: Option<String>,
@@ -5144,6 +5149,7 @@ impl CliStepDefinition {
 			Self::PlaceholderPublish { .. } => Some(&["format", "package", "show-all", "otp"]),
 			Self::PublishPackages { .. } => {
 				Some(&[
+					"from",
 					"format",
 					"output",
 					"package",
@@ -5363,6 +5369,7 @@ impl CliStepDefinition {
 					"all" | "show-all" | "stream-output" | "fail-on-duplicate" => {
 						Some(CliInputKind::Boolean)
 					}
+					"from" => Some(CliInputKind::String),
 					_ => None,
 				}
 			}

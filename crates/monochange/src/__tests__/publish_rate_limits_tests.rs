@@ -1,5 +1,7 @@
 #![allow(clippy::disallowed_methods)]
 use std::fs;
+use std::path::Path;
+use std::process::Command;
 
 use httpmock::Method::GET;
 use httpmock::MockServer;
@@ -17,6 +19,9 @@ use monochange_core::TrustedPublishingSettings;
 use monochange_core::VersionSource;
 use monochange_publish::RegistryEndpoints;
 use monochange_publish::filter_pending_publish_requests_with_transport;
+use monochange_test_helpers::copy_directory;
+use monochange_test_helpers::git;
+use monochange_test_helpers::git::git_output_trimmed;
 use monochange_test_helpers::install_rustls_ring_provider;
 use semver::Version;
 use tempfile::tempdir;
@@ -197,6 +202,7 @@ enforce = true
 		root.path(),
 		&configuration,
 		None,
+		"HEAD",
 		&discovery.packages,
 		&selected,
 		true,
@@ -260,6 +266,7 @@ enforce = true
 		root.path(),
 		&configuration,
 		None,
+		"HEAD",
 		&discovery.packages,
 		&selected,
 		true,
@@ -306,6 +313,7 @@ enforce = true
 		root.path(),
 		&configuration,
 		None,
+		"HEAD",
 		&discovery.packages,
 		&selected,
 		true,
@@ -347,4 +355,128 @@ enforce = true
 	assert_eq!(direct_report.windows.len(), 1);
 	assert_eq!(direct_report.windows[0].registry, RegistryKind::CratesIo);
 	assert_eq!(direct_report.windows[0].pending, 1);
+}
+
+fn commit_synthetic_tree(root: &Path, parent: Option<&str>, message: &str, date: &str) -> String {
+	git::git(root, &["add", "."]);
+	let tree = git_output_trimmed(root, &["write-tree"]);
+	let mut command = Command::new("git");
+	command.current_dir(root);
+	for variable in [
+		"GIT_DIR",
+		"GIT_WORK_TREE",
+		"GIT_COMMON_DIR",
+		"GIT_INDEX_FILE",
+		"GIT_OBJECT_DIRECTORY",
+		"GIT_ALTERNATE_OBJECT_DIRECTORIES",
+	] {
+		command.env_remove(variable);
+	}
+	command
+		.env("GIT_AUTHOR_NAME", "monochange tests")
+		.env("GIT_AUTHOR_EMAIL", "monochange-tests@example.com")
+		.env("GIT_AUTHOR_DATE", date)
+		.env("GIT_COMMITTER_NAME", "monochange tests")
+		.env("GIT_COMMITTER_EMAIL", "monochange-tests@example.com")
+		.env("GIT_COMMITTER_DATE", date)
+		.args(["commit-tree", tree.as_str(), "-m", message]);
+	if let Some(parent) = parent {
+		command.args(["-p", parent]);
+	}
+	let output = command
+		.output()
+		.unwrap_or_else(|error| panic!("commit-tree: {error}"));
+	assert!(
+		output.status.success(),
+		"git commit-tree failed: {}",
+		String::from_utf8_lossy(&output.stderr)
+	);
+	let commit = String::from_utf8(output.stdout)
+		.unwrap_or_else(|error| panic!("commit-tree output utf8: {error}"))
+		.trim()
+		.to_string();
+	git::git(root, &["update-ref", "refs/heads/main", commit.as_str()]);
+	commit
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn publish_rate_limit_planning_reads_the_release_record_at_from() {
+	let tempdir = tempfile::tempdir().expect("tempdir:");
+	let root = tempdir.path();
+	copy_directory(
+		&monochange_test_helpers::fixture_path!("publish-packages-from/release-commit"),
+		root,
+	);
+	git::git(root, &["init", "-b", "main"]);
+	let release_commit = commit_synthetic_tree(
+		root,
+		None,
+		"chore(release): prepare release",
+		"2026-01-01T00:00:00Z",
+	);
+	copy_directory(
+		&monochange_test_helpers::fixture_path!("publish-packages-from/head-update"),
+		root,
+	);
+	commit_synthetic_tree(
+		root,
+		Some(&release_commit),
+		"chore(release): prepare next release",
+		"2026-01-02T00:00:00Z",
+	);
+
+	let configuration = crate::load_workspace_configuration(root).expect("configuration:");
+	let discovery = discover_release_workspace(root, &configuration).expect("discovery:");
+	let selected = BTreeSet::new();
+	let env_map = BTreeMap::new();
+
+	let from_release = build_scoped_release_plan_requests(
+		root,
+		&configuration,
+		None,
+		&release_commit,
+		&discovery.packages,
+		&selected,
+		false,
+		&env_map,
+	)
+	.await
+	.expect("requests from release commit:");
+	assert_eq!(from_release.len(), 1);
+	assert_eq!(from_release[0].package_id, "app");
+	assert_eq!(from_release[0].version, "1.0.0");
+
+	let from_head = build_scoped_release_plan_requests(
+		root,
+		&configuration,
+		None,
+		"HEAD",
+		&discovery.packages,
+		&selected,
+		false,
+		&env_map,
+	)
+	.await
+	.expect("requests from HEAD:");
+	assert_eq!(from_head.len(), 1);
+	assert_eq!(from_head[0].version, "2.0.0");
+
+	let error = plan_publish_rate_limits(
+		root,
+		&configuration,
+		None,
+		"missing-ref",
+		&selected,
+		PublishRateLimitMode::Publish,
+		false,
+		true,
+	)
+	.await
+	.expect_err("invalid from ref should fail planning");
+	assert!(
+		error
+			.to_string()
+			.contains("could not resolve ref `missing-ref` to a commit"),
+		"unexpected error: {error}"
+	);
 }

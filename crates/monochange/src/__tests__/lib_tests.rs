@@ -88,6 +88,162 @@ use crate::workspace_ops::change_type_default_bump;
 use crate::workspace_ops::prepare_release_execution_with_file_diffs;
 use crate::workspace_ops::render_interactive_changeset_markdown;
 
+#[tokio::test(flavor = "multi_thread")]
+async fn execute_publish_packages_step_resolves_from_ref() {
+	let tempdir = tempdir().unwrap_or_else(|error| panic!("tempdir: {error}"));
+	let root = tempdir.path();
+	copy_fixture("publish-packages-from/release-commit", root);
+	init_git_repo(root);
+	git_in_temp_repo(root, &["add", "."]);
+	git_in_temp_repo(root, &["commit", "-m", "chore(release): prepare release"]);
+	let configuration =
+		load_workspace_configuration(root).unwrap_or_else(|error| panic!("configuration: {error}"));
+
+	let publish_command = CliCommandDefinition {
+		name: "publish".to_string(),
+		help_text: None,
+		inputs: Vec::new(),
+		steps: vec![CliStepDefinition::PublishPackages {
+			name: None,
+			when: None,
+			always_run: false,
+			inputs: BTreeMap::from([
+				(
+					"from".to_string(),
+					monochange_core::CliStepInputValue::Inherited,
+				),
+				(
+					"format".to_string(),
+					monochange_core::CliStepInputValue::Inherited,
+				),
+			]),
+		}],
+		dry_run: true,
+	};
+
+	let error = execute_cli_command(
+		root,
+		&configuration,
+		&publish_command,
+		true,
+		BTreeMap::from([
+			("from".to_string(), vec!["missing-ref".to_string()]),
+			("format".to_string(), vec!["json".to_string()]),
+		]),
+	)
+	.await
+	.expect_err("invalid from ref should fail the publish step");
+	let message = error.to_string();
+
+	assert!(
+		message.contains("could not resolve ref `missing-ref` to a commit"),
+		"unexpected error: {message}"
+	);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn execute_publish_packages_step_rejects_unchecked_out_from_for_real_publish() {
+	let tempdir = tempdir().unwrap_or_else(|error| panic!("tempdir: {error}"));
+	let root = tempdir.path();
+	copy_fixture("publish-packages-from/release-commit", root);
+	init_git_repo(root);
+	git_in_temp_repo(root, &["add", "."]);
+	git_in_temp_repo(root, &["commit", "-m", "chore(release): prepare release"]);
+	let release_commit = git_output_in_temp_repo(root, &["rev-parse", "HEAD"]);
+	std::fs::write(
+		root.join("packages/app/package.json"),
+		"{ \"name\": \"app\", \"version\": \"2.0.0\" }\n",
+	)
+	.unwrap_or_else(|error| panic!("write package.json: {error}"));
+	git_in_temp_repo(root, &["add", "."]);
+	git_in_temp_repo(
+		root,
+		&["commit", "-m", "chore(release): prepare next release"],
+	);
+	let configuration =
+		load_workspace_configuration(root).unwrap_or_else(|error| panic!("configuration: {error}"));
+
+	let publish_command = CliCommandDefinition {
+		name: "publish".to_string(),
+		help_text: None,
+		inputs: Vec::new(),
+		steps: vec![CliStepDefinition::PublishPackages {
+			name: None,
+			when: None,
+			always_run: false,
+			inputs: BTreeMap::from([
+				(
+					"from".to_string(),
+					monochange_core::CliStepInputValue::Inherited,
+				),
+				(
+					"format".to_string(),
+					monochange_core::CliStepInputValue::Inherited,
+				),
+			]),
+		}],
+		dry_run: false,
+	};
+
+	let error = execute_cli_command(
+		root,
+		&configuration,
+		&publish_command,
+		false,
+		BTreeMap::from([
+			("from".to_string(), vec![release_commit.clone()]),
+			("format".to_string(), vec!["json".to_string()]),
+		]),
+	)
+	.await
+	.expect_err("historical from ref must fail a real publish");
+	let message = error.to_string();
+
+	assert!(
+		message.contains("cannot run a real publish with explicit `from ="),
+		"unexpected error: {message}"
+	);
+	assert!(
+		message.contains("selects the release record and does not check out source"),
+		"unexpected error: {message}"
+	);
+	assert!(
+		message.contains("Check out the selected revision first"),
+		"unexpected error: {message}"
+	);
+
+	std::fs::write(
+		root.join("monochange.toml"),
+		format!(
+			"{}publish = {{ enabled = false }}\n",
+			std::fs::read_to_string(root.join("monochange.toml"))
+				.unwrap_or_else(|error| panic!("read monochange.toml: {error}"))
+		),
+	)
+	.unwrap_or_else(|error| panic!("write monochange.toml: {error}"));
+	let configuration =
+		load_workspace_configuration(root).unwrap_or_else(|error| panic!("configuration: {error}"));
+	let dry_run_command = CliCommandDefinition {
+		dry_run: true,
+		..publish_command.clone()
+	};
+	let result = execute_cli_command(
+		root,
+		&configuration,
+		&dry_run_command,
+		true,
+		BTreeMap::from([
+			("from".to_string(), vec![release_commit]),
+			("format".to_string(), vec!["json".to_string()]),
+		]),
+	)
+	.await;
+	assert!(
+		result.is_ok(),
+		"historical `from` should remain available for dry-run previews: {result:?}"
+	);
+}
+
 async fn execute_cli_command(
 	root: &Path,
 	configuration: &monochange_core::WorkspaceConfiguration,

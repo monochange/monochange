@@ -1,0 +1,38 @@
+---
+source: crates/monochange_integration_tests/tests/publish_packages_from.rs
+expression: package_publish_json(&output)
+---
+{
+  "dry_run": true,
+  "mode": "release",
+  "packages": [
+    {
+      "command": "npm publish --access public --dry-run",
+      "ecosystem": "npm",
+      "message": "would publish app 1.0.0 to npm",
+      "package": "app",
+      "placeholder": false,
+      "registry": "npm",
+      "status": "planned",
+      "stdout": "npm publish dry run",
+      "trusted_publishing": {
+        "environment": null,
+        "message": "configure trusted publishing manually for `app` before the next built-in release publish; open https://www.npmjs.com/package/app/access and finish the GitHub context setup first: config error: trusted publishing could not determine the GitHub workflow; set `publish.trusted_publishing.workflow`. No supported CI provider identity was detected for npm trusted publishing; supported providers: GitHub Actions, GitLab CI/CD.",
+        "repository": null,
+        "setup_url": "https://www.npmjs.com/package/app/access",
+        "status": "manual_action_required",
+        "workflow": null
+      },
+      "version": "1.0.0"
+    }
+  ],
+  "summary": {
+    "already_exists": 0,
+    "blocked": 0,
+    "failed": 0,
+    "not_attempted": 0,
+    "planned": 1,
+    "published": 0,
+    "staged": 0
+  }
+}

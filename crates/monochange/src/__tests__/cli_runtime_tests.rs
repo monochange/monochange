@@ -2760,3 +2760,14 @@ fn release_manifest_and_sync_cache_paths_key_named_cohorts() {
 	clear_sync_release_report(tempdir.path());
 	assert!(!cache_file.exists());
 }
+
+#[test]
+fn publish_packages_from_ref_defaults_to_head_and_uses_explicit_input() {
+	assert_eq!(publish_packages_from_ref(&BTreeMap::new()), "HEAD");
+
+	let inputs = BTreeMap::from([(
+		"from".to_string(),
+		vec!["v1.2.3".to_string(), "ignored-later-value".to_string()],
+	)]);
+	assert_eq!(publish_packages_from_ref(&inputs), "v1.2.3");
+}

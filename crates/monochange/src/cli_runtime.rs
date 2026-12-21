@@ -1785,6 +1785,7 @@ async fn execute_placeholder_publish_step(
 		state.root,
 		state.configuration,
 		context.prepared_release.as_ref(),
+		"HEAD",
 		&selected_packages,
 		publish_rate_limits::PublishRateLimitMode::Placeholder,
 		false,
@@ -1839,6 +1840,8 @@ async fn execute_publish_packages_step(
 	context: &mut CliContext,
 	progress: &mut ProgressReporter,
 ) -> MonochangeResult<Option<String>> {
+	let explicit_from = string_step_input(state.step_inputs, "from");
+	let from = publish_packages_from_ref(state.step_inputs);
 	let selected_packages = selected_package_ids(state.step_inputs);
 	let publish_all = boolean_step_input(state.step_inputs, "all");
 	let fail_on_duplicate = boolean_step_input(state.step_inputs, "fail-on-duplicate");
@@ -1848,6 +1851,16 @@ async fn execute_publish_packages_step(
 	let output_path = optional_publish_output_artifact_path(state.step_inputs)?;
 	let stream_output = boolean_step_input(state.step_inputs, "stream-output");
 
+	if !context.dry_run
+		&& let Some(explicit_from) = explicit_from.as_deref()
+	{
+		release_branch_policy::verify_explicit_publish_from_matches_checkout(
+			state.root,
+			explicit_from,
+		)
+		.await?;
+	}
+
 	if !context.dry_run {
 		let prerelease_policy =
 			release_branch_policy::effective_prerelease_for_branch_policy(state.configuration);
@@ -1855,7 +1868,7 @@ async fn execute_publish_packages_step(
 			state.root,
 			state.configuration.source.as_ref(),
 			&prerelease_policy,
-			"HEAD",
+			&from,
 		)
 		.await?;
 	}
@@ -1864,6 +1877,7 @@ async fn execute_publish_packages_step(
 		state.root,
 		state.configuration,
 		context.prepared_release.as_ref(),
+		&from,
 		&selected_packages,
 		publish_rate_limits::PublishRateLimitMode::Publish,
 		publish_all,
@@ -1884,6 +1898,7 @@ async fn execute_publish_packages_step(
 		state.root,
 		state.configuration,
 		context.prepared_release.as_ref(),
+		&from,
 		&selected_packages,
 		&selected_groups,
 		&selected_ecosystems,
@@ -1952,6 +1967,7 @@ async fn execute_plan_publish_rate_limits_step(
 		state.root,
 		state.configuration,
 		context.prepared_release.as_ref(),
+		"HEAD",
 		&selected_packages,
 		mode,
 		boolean_step_input(state.step_inputs, "all"),
@@ -4372,6 +4388,10 @@ fn boolean_step_input(step_inputs: &BTreeMap<String, Vec<String>>, name: &str) -
 	step_inputs
 		.get(name)
 		.is_some_and(|values| values.iter().any(|value| value == "true"))
+}
+
+fn publish_packages_from_ref(inputs: &BTreeMap<String, Vec<String>>) -> String {
+	string_step_input(inputs, "from").unwrap_or_else(|| "HEAD".to_string())
 }
 
 fn optional_publish_plan_readiness_artifact_path(

@@ -5,6 +5,7 @@ use std::env;
 use std::fs;
 use std::path::Path;
 use std::path::PathBuf;
+use std::process::Command;
 
 use httpmock::Method::GET;
 use httpmock::MockServer;
@@ -57,7 +58,9 @@ use monochange_publish::resolve_placeholder_readme;
 use monochange_publish::resolve_registry_kind;
 use monochange_publish::set_npm_publish_otp_for_requests;
 use monochange_publish::write_publish_report_artifact;
+use monochange_test_helpers::copy_directory;
 use monochange_test_helpers::git;
+use monochange_test_helpers::git::git_output_trimmed;
 use monochange_test_helpers::install_rustls_ring_provider;
 use reqwest::Client;
 use semver::Version;
@@ -2780,5 +2783,152 @@ fn release_tags_come_from_the_targets_that_create_tags() {
 		release_tags_from_targets([(false, &primary, "v2.0.0")]),
 		monochange_publish::PublishReleaseTags::default(),
 		"a primary owner with `tag = false` creates no primary tag"
+	);
+}
+
+fn commit_synthetic_tree(root: &Path, parent: Option<&str>, message: &str, date: &str) -> String {
+	git::git(root, &["add", "."]);
+	let tree = git_output_trimmed(root, &["write-tree"]);
+	let mut command = Command::new("git");
+	command.current_dir(root);
+	for variable in [
+		"GIT_DIR",
+		"GIT_WORK_TREE",
+		"GIT_COMMON_DIR",
+		"GIT_INDEX_FILE",
+		"GIT_OBJECT_DIRECTORY",
+		"GIT_ALTERNATE_OBJECT_DIRECTORIES",
+	] {
+		command.env_remove(variable);
+	}
+	command
+		.env("GIT_AUTHOR_NAME", "monochange tests")
+		.env("GIT_AUTHOR_EMAIL", "monochange-tests@example.com")
+		.env("GIT_AUTHOR_DATE", date)
+		.env("GIT_COMMITTER_NAME", "monochange tests")
+		.env("GIT_COMMITTER_EMAIL", "monochange-tests@example.com")
+		.env("GIT_COMMITTER_DATE", date)
+		.args(["commit-tree", tree.as_str(), "-m", message]);
+	if let Some(parent) = parent {
+		command.args(["-p", parent]);
+	}
+	let output = command
+		.output()
+		.unwrap_or_else(|error| panic!("commit-tree: {error}"));
+	assert!(
+		output.status.success(),
+		"git commit-tree failed: {}",
+		String::from_utf8_lossy(&output.stderr)
+	);
+	let commit = String::from_utf8(output.stdout)
+		.unwrap_or_else(|error| panic!("commit-tree output utf8: {error}"))
+		.trim()
+		.to_string();
+	git::git(root, &["update-ref", "refs/heads/main", commit.as_str()]);
+	commit
+}
+
+fn setup_publish_packages_from_repo() -> (TempDir, String) {
+	let tempdir = tempfile::tempdir().expect("tempdir:");
+	let root = tempdir.path();
+	copy_directory(
+		&monochange_test_helpers::fixture_path!("publish-packages-from/release-commit"),
+		root,
+	);
+	git::git(root, &["init", "-b", "main"]);
+	let release_commit = commit_synthetic_tree(
+		root,
+		None,
+		"chore(release): prepare release",
+		"2026-01-01T00:00:00Z",
+	);
+
+	copy_directory(
+		&monochange_test_helpers::fixture_path!("publish-packages-from/head-update"),
+		root,
+	);
+	commit_synthetic_tree(
+		root,
+		Some(&release_commit),
+		"chore(release): prepare next release",
+		"2026-01-02T00:00:00Z",
+	);
+
+	(tempdir, release_commit)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn release_publications_reads_the_record_from_the_requested_ref() {
+	let (tempdir, release_commit) = setup_publish_packages_from_repo();
+	let root = tempdir.path();
+	let configuration = crate::load_workspace_configuration(root).expect("configuration:");
+
+	let from_release = release_publications(root, &configuration, None, false, &release_commit)
+		.await
+		.expect("release publications:");
+	assert_eq!(from_release.publications.len(), 1);
+	assert_eq!(from_release.publications[0].package, "app");
+	assert_eq!(from_release.publications[0].version, "1.0.0");
+	assert_eq!(
+		from_release
+			.release_tags
+			.as_ref()
+			.and_then(|tags| tags.primary.as_deref()),
+		Some("v1.0.0")
+	);
+
+	let from_head = release_publications(root, &configuration, None, false, "HEAD")
+		.await
+		.expect("release publications at HEAD:");
+	assert_eq!(from_head.publications.len(), 1);
+	assert_eq!(from_head.publications[0].version, "2.0.0");
+	assert_eq!(
+		from_head
+			.release_tags
+			.as_ref()
+			.and_then(|tags| tags.primary.as_deref()),
+		Some("v2.0.0")
+	);
+
+	let error = release_publications(root, &configuration, None, false, "missing-ref")
+		.await
+		.expect_err("invalid from ref:");
+	assert!(
+		error
+			.to_string()
+			.contains("could not resolve ref `missing-ref` to a commit"),
+		"unexpected error: {error}"
+	);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn try_run_publish_packages_forwards_from_ref() {
+	let (tempdir, _release_commit) = setup_publish_packages_from_repo();
+	let root = tempdir.path();
+	let configuration = crate::load_workspace_configuration(root).expect("configuration:");
+
+	let error = try_run_publish_packages_with_resume_and_progress(
+		root,
+		&configuration,
+		None,
+		"missing-ref",
+		&BTreeSet::new(),
+		&BTreeSet::new(),
+		&BTreeSet::new(),
+		PublishPackagesOptions {
+			dry_run: true,
+			..PublishPackagesOptions::default()
+		},
+		&monochange_publish::NoopPublishProgressReporter,
+	)
+	.await
+	.expect_err("invalid from ref should fail publish packages");
+
+	assert!(
+		error
+			.render()
+			.contains("could not resolve ref `missing-ref` to a commit"),
+		"unexpected error: {}",
+		error.render()
 	);
 }

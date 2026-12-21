@@ -8,6 +8,7 @@ use serde_json::json;
 use crate::BumpSeverity;
 use crate::ChangelogFormat;
 use crate::ChangelogStyle;
+use crate::CliInputKind;
 use crate::CliStepDefinition;
 use crate::CollapsedSectionStyle;
 use crate::Ecosystem;
@@ -217,6 +218,41 @@ fn ecosystem_registry_gracefully_handles_panicked_discovery_worker() {
 		result.warnings.iter().any(|w| w.contains("panicked")),
 		"should include a warning about the panicked worker, got: {:#?}",
 		result.warnings
+	);
+}
+
+#[test]
+fn publish_packages_step_exposes_optional_from_input() {
+	let step = CliStepDefinition::PublishPackages {
+		name: None,
+		when: None,
+		always_run: false,
+		inputs: BTreeMap::new(),
+	};
+
+	assert!(
+		step.valid_input_names()
+			.unwrap_or_default()
+			.contains(&"from")
+	);
+	assert_eq!(step.expected_input_kind("from"), Some(CliInputKind::String));
+	assert_eq!(
+		step.expected_input_kind("format"),
+		Some(CliInputKind::Choice)
+	);
+
+	let schema = step.step_inputs_schema();
+	let from = schema
+		.iter()
+		.find(|input| input.name == "from")
+		.unwrap_or_else(|| panic!("expected PublishPackages schema to include `from`"));
+
+	assert_eq!(from.kind, CliInputKind::String);
+	assert!(!from.required);
+	assert_eq!(from.default, None);
+	assert_eq!(
+		from.help_text.as_deref(),
+		Some("Git ref to use as the release, comparison, or verification source")
 	);
 }
 
