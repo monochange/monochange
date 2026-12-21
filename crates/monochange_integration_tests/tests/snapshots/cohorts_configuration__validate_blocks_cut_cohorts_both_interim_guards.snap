@@ -1,0 +1,11 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_configuration.rs
+expression: stderr_str(&cut_validate)
+---
+error[config.invalid]: workspace validation failed
+
+    release cohorts are declared under `[cohort.*]`, but cohort-scoped release planning is not available yet; inspect configured cohorts with `monochange cohorts list`
+    release cohorts do not support `strategy = "cut"` yet (effective cut strategy configured via `[cohort.runtime.pull_requests]`, `[cohort.sdk.pull_requests]`)
+
+  command: monochange step validate
+  help:    Check `monochange.toml` and the command arguments, then rerun the command.

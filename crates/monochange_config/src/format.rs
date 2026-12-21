@@ -24,7 +24,7 @@ pub(crate) const ROOT_SECTION_ORDER: &[&str] = &[
 	"version_scheme",
 	"package",
 	"group",
-	"deployments",
+	"cohort",
 	"lints",
 	"ecosystems",
 	"source",
@@ -121,11 +121,13 @@ fn reorder_document(document: &mut DocumentMut) {
 	let section_headers = [
 		("package", sort_child_tables(table, "package")),
 		("group", sort_child_tables(table, "group")),
+		("cohort", sort_child_tables(table, "cohort")),
 		("version_scheme", sort_child_tables(table, "version_scheme")),
 		("ecosystems", sort_child_tables(table, "ecosystems")),
 		("cli", sort_child_tables(table, "cli")),
 	];
 	sort_group_packages(table);
+	sort_cohort_members(table);
 	normalize_section_spacing(table);
 
 	for (parent, section_header) in section_headers {
@@ -381,6 +383,23 @@ fn sort_group_packages(table: &mut Table) {
 		};
 
 		sort_string_array(packages);
+	}
+}
+
+fn sort_cohort_members(table: &mut Table) {
+	let Some(Item::Table(cohorts)) = table.get_mut("cohort") else {
+		return;
+	};
+
+	for (_, item) in cohorts.iter_mut() {
+		let Item::Table(cohort) = item else {
+			continue;
+		};
+		let Some(Item::Value(Value::Array(members))) = cohort.get_mut("members") else {
+			continue;
+		};
+
+		sort_string_array(members);
 	}
 }
 

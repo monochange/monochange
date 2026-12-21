@@ -1,0 +1,20 @@
+[defaults]
+package_type = "cargo"
+
+[package.app]
+path = "crates/app"
+
+[package.core]
+path = "crates/core"
+version_format = "primary"
+
+[source]
+provider = "github"
+owner = "acme"
+repo = "legacy"
+
+[source.pull_requests]
+enabled = true
+strategy = "rolling"
+base = "main"
+branch_prefix = "monochange/release"

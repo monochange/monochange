@@ -1,0 +1,13 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_configuration.rs
+expression: validate_stderr
+---
+error[config.invalid]: failed to parse monochange.toml
+  --> monochange.toml:14:1
+   |
+14 | branch_prefix = "monochange/release-backend"
+   | ^^^^^^^^^^^^^ unknown field `branch_prefix`, expected one of `strategy`, `title`, `commit_subject`, `labels`, `auto_merge`, `verified_commits`, `body_style`, `max_body_chars`, `cut`
+
+  = help: `branch_prefix` is repository-wide and cannot be overridden per cohort; configure it under `[source.pull_requests]` instead
+
+  command: monochange step validate

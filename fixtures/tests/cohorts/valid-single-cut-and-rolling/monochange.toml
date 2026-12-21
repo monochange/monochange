@@ -1,0 +1,29 @@
+[defaults]
+package_type = "cargo"
+
+[package.app]
+path = "crates/app"
+
+[package.core]
+path = "crates/core"
+version_format = "primary"
+
+[cohort.app]
+members = ["app"]
+
+[cohort.app.pull_requests]
+strategy = "rolling"
+
+[source]
+provider = "github"
+owner = "acme"
+repo = "velocity"
+
+[source.pull_requests]
+enabled = true
+strategy = "cut"
+base = "main"
+branch_prefix = "monochange/release"
+
+[source.pull_requests.cut]
+branch_template = "release/{{ cut_id }}"

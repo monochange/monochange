@@ -1,0 +1,16 @@
+[defaults]
+package_type = "cargo"
+
+[package.api]
+path = "crates/api"
+changelog = "CHANGELOG.md"
+
+[package.web]
+path = "crates/web"
+changelog = "CHANGELOG.md"
+
+[cohort.backend]
+members = ["api"]
+
+[cohort.frontend]
+members = ["web"]

@@ -1,0 +1,50 @@
+[defaults]
+package_type = "cargo"
+
+[package.api]
+path = "crates/api"
+
+[package.docs]
+path = "crates/docs"
+
+[package.js]
+path = "crates/js"
+
+[package.swift]
+path = "crates/swift"
+
+[package.worker]
+path = "crates/worker"
+
+[group.sdk]
+packages = ["js", "swift"]
+version_format = "primary"
+
+[cohort.backend]
+members = ["api", "worker"]
+
+[cohort.backend.pull_requests]
+title = "chore(release): backend"
+commit_subject = "chore(release): prepare backend"
+labels = ["release", "backend"]
+auto_merge = true
+verified_commits = true
+body_style = "summary"
+max_body_chars = 8000
+
+[cohort.sdk]
+members = ["sdk"]
+cross_cohort_bumps = "error"
+
+[source]
+provider = "github"
+owner = "acme"
+repo = "monorepo"
+
+[source.pull_requests]
+enabled = true
+strategy = "rolling"
+base = "main"
+branch_prefix = "monochange/release"
+title = "chore(release): prepare release"
+labels = ["release"]

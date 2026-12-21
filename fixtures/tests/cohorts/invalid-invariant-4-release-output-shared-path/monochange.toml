@@ -1,0 +1,20 @@
+[defaults]
+package_type = "cargo"
+
+[changelog.outputs.release_notes]
+targets = ["api", "web"]
+path = "release-notes/{{ version }}.json"
+format = "json"
+mode = "release"
+
+[package.api]
+path = "crates/api"
+
+[package.web]
+path = "crates/web"
+
+[cohort.backend]
+members = ["api"]
+
+[cohort.frontend]
+members = ["web"]

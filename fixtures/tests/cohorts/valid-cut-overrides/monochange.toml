@@ -1,0 +1,54 @@
+[defaults]
+package_type = "cargo"
+
+[package.docs]
+path = "crates/docs"
+
+[package.engine]
+path = "crates/engine"
+
+[package.js]
+path = "crates/js"
+
+[package.swift]
+path = "crates/swift"
+
+[group.bindings]
+packages = ["js", "swift"]
+version_format = "primary"
+
+[cohort.runtime]
+members = ["engine"]
+
+[cohort.runtime.pull_requests]
+strategy = "cut"
+
+[cohort.runtime.pull_requests.cut]
+branch_template = "release/{{ cohort }}/{{ cut_id }}"
+
+[cohort.sdk]
+members = ["bindings"]
+cross_cohort_bumps = "error"
+
+[cohort.sdk.pull_requests]
+strategy = "cut"
+
+[cohort.sdk.pull_requests.cut]
+branch_template = "release/{{ cohort }}/{{ cut_id }}"
+
+[source]
+provider = "github"
+owner = "acme"
+repo = "runtime-bindings"
+
+[source.pull_requests]
+enabled = true
+strategy = "rolling"
+base = "main"
+branch_prefix = "monochange/release"
+title = "chore(release): prepare release"
+labels = ["release"]
+
+[source.pull_requests.cut]
+branch_template = "release/{{ cut_id }}"
+refresh_command = "/refresh"

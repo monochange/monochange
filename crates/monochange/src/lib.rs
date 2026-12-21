@@ -208,11 +208,20 @@ pub use workspace_ops::prepare_release;
 pub(crate) use workspace_ops::prepare_release_execution_with_configuration;
 pub(crate) use workspace_ops::push_change_target_markdown;
 
+#[derive(Serialize)]
+struct ConfigStepWithCohorts<'a> {
+	#[serde(flatten)]
+	configuration: &'a monochange_core::WorkspaceConfiguration,
+	cohorts: &'a [monochange_core::cohort::CohortDefinition],
+}
+
 pub(crate) fn render_config_step(
 	root: &Path,
 	configuration: &monochange_core::WorkspaceConfiguration,
 	format: OutputFormat,
 ) -> MonochangeResult<String> {
+	let declared_cohorts = monochange_config::load_declared_cohorts(root)?;
+
 	if matches!(format, OutputFormat::Text | OutputFormat::Markdown) {
 		let config_path = monochange_config::config_path(root);
 		let display_path = config_path.strip_prefix(root).unwrap_or(&config_path);
@@ -235,10 +244,21 @@ pub(crate) fn render_config_step(
 			format!("{} ({package_breakdown})", configuration.packages.len())
 		};
 
+		if declared_cohorts.is_empty() {
+			return Ok(format!(
+				"Workspace configuration\n\nPath: {}\nPackages: {packages}\nVersion groups: {}\nConfigured commands: {}\nChangelog streams: {}\n\nUse `--format json` to print the complete resolved configuration.",
+				display_path.display(),
+				configuration.groups.len(),
+				configuration.cli.len(),
+				configuration.changelog.streams.len(),
+			));
+		}
+
 		return Ok(format!(
-			"Workspace configuration\n\nPath: {}\nPackages: {packages}\nVersion groups: {}\nConfigured commands: {}\nChangelog streams: {}\n\nUse `--format json` to print the complete resolved configuration.",
+			"Workspace configuration\n\nPath: {}\nPackages: {packages}\nVersion groups: {}\nRelease cohorts: {}\nConfigured commands: {}\nChangelog streams: {}\n\nUse `--format json` to print the complete resolved configuration, or `monochange cohorts list --format json` to inspect effective cohort ownership and pending changesets.",
 			display_path.display(),
 			configuration.groups.len(),
+			declared_cohorts.len(),
 			configuration.cli.len(),
 			configuration.changelog.streams.len(),
 		));
@@ -250,11 +270,22 @@ pub(crate) fn render_config_step(
 		.display()
 		.to_string();
 	let config_path = monochange_config::config_path(root).display().to_string();
-	let output = serde_json::json!({
-		"project_root": project_root,
-		"config_path": config_path,
-		"config": configuration,
-	});
+	let output = if declared_cohorts.is_empty() {
+		serde_json::json!({
+			"project_root": project_root,
+			"config_path": config_path,
+			"config": configuration,
+		})
+	} else {
+		serde_json::json!({
+			"project_root": project_root,
+			"config_path": config_path,
+			"config": ConfigStepWithCohorts {
+				configuration,
+				cohorts: &declared_cohorts,
+			},
+		})
+	};
 
 	format.render_json_value(&output, "config step")
 }
@@ -288,8 +319,8 @@ mod changesets;
 pub mod ci;
 mod cli;
 mod cli_runtime;
-
 mod cli_theme;
+pub mod cohort;
 mod command_wizard;
 mod doctor;
 mod git_support;
@@ -1493,7 +1524,7 @@ async fn dispatch_cli_args(
 		command_args_after_globals(&args).find(|argument| !argument.starts_with('-'));
 	let skips_workspace_configuration = matches!(
 		first_subcommand,
-		Some("format" | "init" | "skill" | "subagents" | "gh" | "lint")
+		Some("format" | "init" | "skill" | "subagents" | "gh" | "lint" | "cohorts")
 	);
 	let (configuration, cli) = if skips_workspace_configuration {
 		(None, monochange_core::default_cli_commands())
@@ -1876,6 +1907,7 @@ async fn run_cli_subcommand(
 		Some(("versions", versions_matches)) => {
 			run_versions_subcommand(root, &resolve_configuration()?, versions_matches)
 		}
+		Some(("cohorts", cohorts_matches)) => cohort::run_cohorts_subcommand(root, cohorts_matches),
 		Some(("gh", gh_matches)) => {
 			let workflow_matches = gh_matches
 				.subcommand_matches("workflow")

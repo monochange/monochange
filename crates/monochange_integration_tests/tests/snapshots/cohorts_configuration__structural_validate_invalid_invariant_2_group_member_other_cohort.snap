@@ -1,0 +1,13 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_configuration.rs
+expression: validate_stderr
+---
+error[config.invalid]: cohort `backend` cannot list package `js` directly because it belongs to group `bindings` (group `bindings` belongs to cohort `sdk`)
+  --> monochange.toml:17:12
+   |
+17 | members = ["js"]
+   |            ^^^^ member of an atomic version group
+
+  = help: groups are atomic across cohorts; assign `bindings` to one cohort instead of listing `js`
+
+  command: monochange step validate

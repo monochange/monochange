@@ -60,7 +60,7 @@ pub(crate) async fn diagnose_changesets(
 	})
 }
 
-fn load_diagnostic_changesets(
+pub(crate) fn load_diagnostic_changesets(
 	root: &Path,
 	configuration: &monochange_core::WorkspaceConfiguration,
 	changeset_paths: &[PathBuf],

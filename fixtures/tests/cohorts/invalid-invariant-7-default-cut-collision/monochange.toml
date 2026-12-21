@@ -1,0 +1,28 @@
+[defaults]
+package_type = "cargo"
+
+[package.api]
+path = "crates/api"
+
+[package.web]
+path = "crates/web"
+
+[cohort.backend]
+members = ["api"]
+
+[cohort.backend.pull_requests]
+strategy = "cut"
+
+[cohort.backend.pull_requests.cut]
+branch_template = "release/{{ cohort }}/{{ cut_id }}"
+
+[source]
+provider = "github"
+owner = "acme"
+repo = "collide-default"
+
+[source.pull_requests]
+strategy = "cut"
+
+[source.pull_requests.cut]
+branch_template = "release/{{ cut_id }}"

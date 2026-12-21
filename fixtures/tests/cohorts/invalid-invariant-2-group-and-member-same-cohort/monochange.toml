@@ -1,0 +1,14 @@
+[defaults]
+package_type = "cargo"
+
+[package.js]
+path = "crates/js"
+
+[package.swift]
+path = "crates/swift"
+
+[group.bindings]
+packages = ["js", "swift"]
+
+[cohort.sdk]
+members = ["bindings", "js"]

@@ -1,0 +1,13 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_configuration.rs
+expression: validate_stderr
+---
+error[config.invalid]: append-mode changelog output `combined` spans multiple cohorts (`backend`, `frontend`)
+  --> monochange.toml:4:1
+  |
+4 | [changelog.outputs.combined]
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ append-mode output spans cohorts
+
+  = help: split `[changelog.outputs.<id>]` so each append-mode output targets owners from a single cohort
+
+  command: monochange step validate

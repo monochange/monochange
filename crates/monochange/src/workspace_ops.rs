@@ -2676,7 +2676,9 @@ pub(crate) fn render_interactive_changeset_markdown(
 /// Build a release plan from a single changeset file.
 #[must_use = "the release plan result must be checked"]
 pub fn plan_release(root: &Path, changes_path: &Path) -> MonochangeResult<ReleasePlan> {
-	let configuration = load_workspace_configuration(root)?;
+	let loaded = monochange_config::load_workspace_configuration_with_cohorts(root)?;
+	loaded.validate_interim_guards()?;
+	let configuration = loaded.configuration;
 	let discovery = discover_workspace_with_configuration(root, &configuration)?;
 	let change_signals = load_change_signals(changes_path, &configuration, &discovery.packages)?;
 	build_release_plan_from_signals(&configuration, &discovery, &change_signals)
@@ -2871,6 +2873,8 @@ pub(crate) async fn prepare_release_execution_with_configuration(
 	build_file_diffs: bool,
 	allow_empty_changesets: bool,
 ) -> MonochangeResult<PreparedReleaseExecution> {
+	cohort::enforce_cohort_planning_guards(root, configuration)?;
+
 	let mut phase_timings = Vec::new();
 	record_prepare_phase_timing(
 		&mut phase_timings,

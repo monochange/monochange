@@ -1,0 +1,16 @@
+[defaults]
+package_type = "cargo"
+
+[package.api]
+path = "crates/api"
+versioned_files = ["shared.toml"]
+
+[package.web]
+path = "crates/web"
+versioned_files = ["shared.toml"]
+
+[cohort.backend]
+members = ["api"]
+
+[cohort.frontend]
+members = ["web"]

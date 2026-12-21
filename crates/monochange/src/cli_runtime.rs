@@ -1266,6 +1266,8 @@ async fn execute_prepare_release_step(
 	reused_prepared_release_path: &mut Option<PathBuf>,
 	allow_empty_changesets: bool,
 ) -> MonochangeResult<Option<String>> {
+	cohort::enforce_cohort_planning_guards(state.root, state.configuration)?;
+
 	let write_empty_release_record =
 		parse_boolean_step_input(state.step_inputs, "write_empty_release_record")?.unwrap_or(false);
 	let write_release_json =

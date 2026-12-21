@@ -101,6 +101,11 @@ pub(crate) fn collect_workspace_validation_issues(
 		Err(error) => errors.push(error.render()),
 	}
 
+	errors.extend(crate::cohort::collect_cohort_interim_guard_errors(
+		root,
+		configuration,
+	));
+
 	(warnings, errors)
 }
 

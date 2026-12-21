@@ -1,0 +1,56 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_configuration.rs
+expression: cut_parsed
+---
+{
+  "cohorts": [
+    {
+      "cross_cohort_bumps": "handoff",
+      "id": "default",
+      "latest": false,
+      "members": [
+        "docs"
+      ],
+      "pending_changesets": {
+        "count": 1,
+        "paths": [
+          ".changeset/docs.md"
+        ]
+      },
+      "release_branch": "monochange/release/release",
+      "strategy": "rolling"
+    },
+    {
+      "cross_cohort_bumps": "handoff",
+      "id": "runtime",
+      "latest": false,
+      "members": [
+        "engine"
+      ],
+      "pending_changesets": {
+        "count": 1,
+        "paths": [
+          ".changeset/engine.md"
+        ]
+      },
+      "release_branch": "release/runtime/{{ cut_id }}",
+      "strategy": "cut"
+    },
+    {
+      "cross_cohort_bumps": "error",
+      "id": "sdk",
+      "latest": true,
+      "members": [
+        "bindings"
+      ],
+      "pending_changesets": {
+        "count": 1,
+        "paths": [
+          ".changeset/bindings.md"
+        ]
+      },
+      "release_branch": "release/sdk/{{ cut_id }}",
+      "strategy": "cut"
+    }
+  ]
+}

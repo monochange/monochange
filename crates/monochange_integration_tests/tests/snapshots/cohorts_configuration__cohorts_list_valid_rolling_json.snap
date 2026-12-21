@@ -1,0 +1,57 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_configuration.rs
+expression: parsed
+---
+{
+  "cohorts": [
+    {
+      "cross_cohort_bumps": "handoff",
+      "id": "default",
+      "latest": false,
+      "members": [
+        "docs"
+      ],
+      "pending_changesets": {
+        "count": 1,
+        "paths": [
+          ".changeset/docs-change.md"
+        ]
+      },
+      "release_branch": "monochange/release/release",
+      "strategy": "rolling"
+    },
+    {
+      "cross_cohort_bumps": "handoff",
+      "id": "backend",
+      "latest": false,
+      "members": [
+        "api",
+        "worker"
+      ],
+      "pending_changesets": {
+        "count": 1,
+        "paths": [
+          ".changeset/api-change.md"
+        ]
+      },
+      "release_branch": "monochange/release/backend",
+      "strategy": "rolling"
+    },
+    {
+      "cross_cohort_bumps": "error",
+      "id": "sdk",
+      "latest": true,
+      "members": [
+        "sdk"
+      ],
+      "pending_changesets": {
+        "count": 1,
+        "paths": [
+          ".changeset/sdk-change.md"
+        ]
+      },
+      "release_branch": "monochange/release/sdk",
+      "strategy": "rolling"
+    }
+  ]
+}

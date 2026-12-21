@@ -240,6 +240,51 @@ This filter applies only to the group's changelog file. `monochange notes` and p
 
 Use a group only for packages that genuinely release as one unit. A group collapses several package releases into a single outward release identity, so unrelated packages should stay out.
 
+## Release cohorts
+
+<!-- {=configurationReleaseCohortsSnippet} -->
+
+Release cohorts are opt-in `[cohort.<id>]` tables that partition release owners (packages and groups) into disjoint sets with optional `[cohort.<id>.pull_requests]` overrides:
+
+```toml
+[cohort.runtime]
+members = ["engine"]
+
+[cohort.runtime.pull_requests]
+strategy = "cut"
+
+[cohort.runtime.pull_requests.cut]
+branch_template = "release/{{ cohort }}/{{ cut_id }}"
+
+[cohort.sdk]
+members = ["bindings"] # group id, listed once
+latest = false
+cross_cohort_bumps = "error" # "handoff" (default) | "ignore" | "error"
+```
+
+When a dependency changes, set `cross_cohort_bumps` on the cohort that **would receive** the extra bump. Use `"error"` to block the originating release, `"handoff"` (the default) to request a later bump, or `"ignore"` to skip it. These policies take effect when scoped planning is available.
+
+For independent frozen cuts, set `strategy = "cut"` under each `[cohort.<id>.pull_requests]`. If multiple cohorts inherit a shared branch template, override only `branch_template = "release/{{ cohort }}/{{ cut_id }}"` under each `[cohort.<id>.pull_requests.cut]`. Omitted settings inherit the global `[source.pull_requests]` values; repository-wide keys (`enabled`, `base`, `branch_prefix`, and `sync`) stay under `[source.pull_requests]`. Keep each changeset within one cohort and preserve its bump and relevant detail when splitting it.
+
+> **Interim guard:** `monochange` currently parses, validates, formats, and inspects `[cohort.*]` configuration with `monochange cohorts list [--format json]`, but cohort-scoped release planning and cut-strategy cohort releases are not enabled yet. Declaring `[cohort.*]` fails `monochange step validate` and release planning until the scoped planning and cut layers land. Workspaces without `[cohort.*]` behave identically to today.
+
+Additional rules:
+
+- Cohort ids must match `^[a-z0-9]+(?:[-_][a-z0-9]+)*$`. `default`, `release`, and `all` are reserved.
+- Unassigned owners belong to the implicit `default` cohort, configured through `[source.pull_requests]`.
+- `members` must be non-empty and disjoint across cohorts; list each `[group.<id>]` as a whole rather than individual group members.
+- Owners that inherit Cargo `[workspace.package].version`, share a `versioned_files` path (including glob matches), or write the same changelog path must stay in one cohort; append-mode `[changelog.outputs.*]` entries cannot span cohorts.
+- At most one cohort may set `latest = true`. By default, the cohort holding the `version_format = "primary"` owner (or `default` when none exists) is `latest`.
+
+Inspect effective ownership, pending changesets, `cross_cohort_bumps`, strategy, `latest`, and release branches without mutating files:
+
+```bash
+monochange cohorts list
+monochange cohorts list --format json
+```
+
+<!-- {/configurationReleaseCohortsSnippet} -->
+
 ## Versioned files
 
 `versioned_files` lists extra files that `PrepareRelease` should version-stamp. A bare string infers the package ecosystem:
@@ -727,6 +772,6 @@ For repositories that need build numbers, calendar/date templates, or computed v
 
 ## Formatting
 
-Run `monochange format` after editing the file. It keeps comments and the document header, orders top-level sections, sorts `[package.*]`, `[group.*]`, `[version_scheme.*]`, `[ecosystems.*]`, and `[cli.*]` tables by id, sorts group members, and leaves CLI workflows at the end. Use `monochange format --check` in CI to fail when the file needs formatting without rewriting it.
+Run `monochange format` after editing the file. It keeps comments and the document header, orders top-level sections, sorts `[package.*]`, `[group.*]`, `[cohort.*]`, `[version_scheme.*]`, `[ecosystems.*]`, and `[cli.*]` tables by id, sorts group packages and cohort members, and leaves CLI workflows at the end. Use `monochange format --check` in CI to fail when the file needs formatting without rewriting it.
 
 Validate custom workflows with `monochange step validate` and inspect them with `monochange help`.

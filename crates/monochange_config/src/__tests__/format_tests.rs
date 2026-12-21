@@ -118,3 +118,48 @@ meta = {a="1",b="2"}
 		rendered
 	);
 }
+
+#[test]
+fn orders_cohorts_after_groups_sorts_members_and_drops_deployments_from_root_order() {
+	assert!(!ROOT_SECTION_ORDER.contains(&"deployments"));
+	assert!(ROOT_SECTION_ORDER.contains(&"cohort"));
+
+	let source = r#"
+[lints]
+use = ["changesets/recommended"]
+
+[cohort.sdk]
+members = ["zeta", "alpha"]
+latest = false
+
+[cohort.backend]
+members = ["worker", "api"]
+
+[cohort.backend.pull_requests]
+strategy = "rolling"
+
+[group.core]
+packages = ["b", "a"]
+
+[package.api]
+path = "crates/api"
+"#;
+
+	let formatted = format_workspace_configuration(source)
+		.unwrap_or_else(|error| panic!("format cohort configuration: {error}"));
+	let group_pos = formatted.find("[group.core]").expect("group section");
+	let backend_pos = formatted.find("[cohort.backend]").expect("backend cohort");
+	let sdk_pos = formatted.find("[cohort.sdk]").expect("sdk cohort");
+	let lints_pos = formatted.find("[lints]").expect("lints section");
+
+	assert!(group_pos < backend_pos);
+	assert!(backend_pos < sdk_pos);
+	assert!(sdk_pos < lints_pos);
+	assert!(formatted.contains("members = [\"api\", \"worker\"]"));
+	assert!(formatted.contains("members = [\"alpha\", \"zeta\"]"));
+	assert_eq!(
+		format_workspace_configuration(&formatted)
+			.unwrap_or_else(|error| panic!("reformat cohort configuration: {error}")),
+		formatted
+	);
+}

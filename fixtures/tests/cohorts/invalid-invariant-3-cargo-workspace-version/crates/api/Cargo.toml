@@ -1,0 +1,4 @@
+[package]
+name = "api"
+version.workspace = true
+edition = "2021"

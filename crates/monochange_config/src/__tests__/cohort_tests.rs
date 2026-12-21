@@ -1,0 +1,395 @@
+use monochange_core::ProviderPullRequestBodyStyle;
+use monochange_core::ReleasePullRequestStrategy;
+use monochange_core::cohort::CrossCohortBumps;
+use monochange_test_helpers::fs::fixture_path_from;
+use rstest::rstest;
+
+use super::*;
+use crate::load_workspace_configuration_with_cohorts;
+use crate::validate_workspace;
+
+fn cohort_fixture(name: &str) -> PathBuf {
+	fixture_path_from(env!("CARGO_MANIFEST_DIR"), &format!("cohorts/{name}"))
+}
+
+#[test]
+fn loads_valid_rolling_cohorts_with_groups_and_pr_overrides() {
+	let loaded =
+		load_workspace_configuration_with_cohorts(&cohort_fixture("valid-rolling-and-groups"))
+			.unwrap_or_else(|error| panic!("load valid-rolling-and-groups: {error}"));
+
+	assert!(loaded.has_cohorts());
+	assert_eq!(loaded.cohorts.len(), 2);
+	assert_eq!(loaded.cohort_for_owner("api"), "backend");
+	assert_eq!(loaded.cohort_for_owner("worker"), "backend");
+	assert_eq!(loaded.cohort_for_owner("sdk"), "sdk");
+	assert_eq!(loaded.cohort_for_owner("docs"), "default");
+	assert_eq!(loaded.cohort_for_package("js"), "sdk");
+	assert_eq!(loaded.cohort_for_package("swift"), "sdk");
+
+	assert_eq!(loaded.cohort_for_package("docs"), "default");
+
+	assert_eq!(loaded.resolved_cohorts.len(), 3);
+
+	let default_cohort = &loaded.resolved_cohorts[0];
+	assert_eq!(default_cohort.id, "default");
+	assert_eq!(default_cohort.members, vec!["docs"]);
+	assert_eq!(
+		default_cohort.pull_requests.strategy,
+		ReleasePullRequestStrategy::Rolling
+	);
+	assert_eq!(default_cohort.release_branch, "monochange/release/release");
+	assert!(!default_cohort.latest);
+	assert_eq!(default_cohort.cross_cohort_bumps, CrossCohortBumps::Handoff);
+
+	let backend = &loaded.resolved_cohorts[1];
+	assert_eq!(backend.id, "backend");
+	assert_eq!(backend.members, vec!["api", "worker"]);
+	assert_eq!(backend.pull_requests.title, "chore(release): backend");
+	assert_eq!(
+		backend.pull_requests.commit_subject.as_deref(),
+		Some("chore(release): prepare backend")
+	);
+	assert_eq!(backend.pull_requests.labels, vec!["release", "backend"]);
+	assert!(backend.pull_requests.auto_merge);
+	assert!(backend.pull_requests.verified_commits);
+
+	assert_eq!(
+		backend.pull_requests.body_style,
+		ProviderPullRequestBodyStyle::Summary
+	);
+	assert_eq!(backend.pull_requests.max_body_chars, Some(8000));
+	assert_eq!(backend.pull_requests.branch_prefix, "monochange/release");
+	assert_eq!(backend.pull_requests.base, "main");
+	assert_eq!(backend.release_branch, "monochange/release/backend");
+	assert!(!backend.latest);
+
+	let sdk = &loaded.resolved_cohorts[2];
+	assert_eq!(sdk.id, "sdk");
+	assert_eq!(sdk.members, vec!["sdk"]);
+	assert_eq!(sdk.release_branch, "monochange/release/sdk");
+	assert!(sdk.latest, "primary group owner should make sdk latest");
+	assert_eq!(sdk.cross_cohort_bumps, CrossCohortBumps::Error);
+
+	// Interim guard 1 fires (cohorts declared), guard 2 does not (all rolling).
+	let guard_errors = loaded.interim_guard_errors();
+	assert_eq!(guard_errors.len(), 1);
+	assert!(guard_errors[0].contains("cohort-scoped release planning is not available yet"));
+	assert!(loaded.validate_interim_guards().is_err());
+
+	let validate_err = validate_workspace(&cohort_fixture("valid-rolling-and-groups"))
+		.expect_err("validate_workspace must block declared cohorts during L3");
+	assert!(
+		validate_err
+			.render()
+			.contains("cohort-scoped release planning is not available yet")
+	);
+}
+
+#[test]
+fn loads_valid_cut_overrides_and_reports_both_interim_guards() {
+	let loaded = load_workspace_configuration_with_cohorts(&cohort_fixture("valid-cut-overrides"))
+		.unwrap_or_else(|error| panic!("load valid-cut-overrides: {error}"));
+
+	assert_eq!(loaded.resolved_cohorts.len(), 3);
+	assert_eq!(loaded.resolved_cohorts[0].id, "default");
+	assert_eq!(loaded.resolved_cohorts[0].members, vec!["docs"]);
+	assert_eq!(
+		loaded.resolved_cohorts[0].pull_requests.strategy,
+		ReleasePullRequestStrategy::Rolling
+	);
+	assert_eq!(
+		loaded.resolved_cohorts[0].release_branch,
+		"monochange/release/release"
+	);
+	assert!(!loaded.resolved_cohorts[0].latest);
+
+	assert_eq!(loaded.resolved_cohorts[1].id, "runtime");
+	assert_eq!(loaded.resolved_cohorts[1].members, vec!["engine"]);
+	assert_eq!(
+		loaded.resolved_cohorts[1].pull_requests.strategy,
+		ReleasePullRequestStrategy::Cut
+	);
+	assert_eq!(
+		loaded.resolved_cohorts[1].release_branch,
+		"release/runtime/{{ cut_id }}"
+	);
+	assert!(!loaded.resolved_cohorts[1].latest);
+
+	assert_eq!(loaded.resolved_cohorts[2].id, "sdk");
+	assert_eq!(loaded.resolved_cohorts[2].members, vec!["bindings"]);
+	assert_eq!(
+		loaded.resolved_cohorts[2].pull_requests.strategy,
+		ReleasePullRequestStrategy::Cut
+	);
+	assert_eq!(
+		loaded.resolved_cohorts[2].release_branch,
+		"release/sdk/{{ cut_id }}"
+	);
+	assert!(loaded.resolved_cohorts[2].latest);
+
+	let guard_errors = loaded.interim_guard_errors();
+	assert_eq!(guard_errors.len(), 2);
+	assert!(guard_errors[0].contains("cohort-scoped release planning is not available yet"));
+	assert!(guard_errors[1].contains("do not support `strategy = \"cut\"` yet"));
+	assert!(guard_errors[1].contains("[cohort.runtime.pull_requests]"));
+	assert!(guard_errors[1].contains("[cohort.sdk.pull_requests]"));
+}
+
+#[test]
+fn cut_cohorts_without_explicit_source_template_default_to_cohort_placeholder() {
+	let loaded =
+		load_workspace_configuration_with_cohorts(&cohort_fixture("valid-cut-default-templates"))
+			.unwrap_or_else(|error| panic!("load valid-cut-default-templates: {error}"));
+
+	assert_eq!(loaded.resolved_cohorts.len(), 3);
+	assert_eq!(
+		loaded.resolved_cohorts[0].release_branch,
+		"release/default/{{ cut_id }}"
+	);
+	assert_eq!(
+		loaded.resolved_cohorts[1].release_branch,
+		"release/backend/{{ cut_id }}"
+	);
+	assert_eq!(
+		loaded.resolved_cohorts[2].release_branch,
+		"release/frontend/{{ cut_id }}"
+	);
+	assert!(
+		loaded.resolved_cohorts[0].latest,
+		"without a primary owner, default should be latest"
+	);
+
+	let guard_errors = loaded.interim_guard_errors();
+	assert_eq!(guard_errors.len(), 2);
+	assert!(guard_errors[1].contains("[source.pull_requests]"));
+}
+
+#[test]
+fn single_cut_default_and_rolling_named_cohort_preserves_default_cut_branch() {
+	let loaded =
+		load_workspace_configuration_with_cohorts(&cohort_fixture("valid-single-cut-and-rolling"))
+			.unwrap_or_else(|error| panic!("load valid-single-cut-and-rolling: {error}"));
+
+	assert_eq!(loaded.resolved_cohorts.len(), 2);
+	assert_eq!(loaded.resolved_cohorts[0].id, "default");
+	assert_eq!(loaded.resolved_cohorts[0].members, vec!["core"]);
+	assert_eq!(
+		loaded.resolved_cohorts[0].pull_requests.strategy,
+		ReleasePullRequestStrategy::Cut
+	);
+	assert_eq!(
+		loaded.resolved_cohorts[0].release_branch,
+		"release/{{ cut_id }}"
+	);
+	assert!(loaded.resolved_cohorts[0].latest);
+
+	assert_eq!(loaded.resolved_cohorts[1].id, "app");
+	assert_eq!(loaded.resolved_cohorts[1].members, vec!["app"]);
+	assert_eq!(
+		loaded.resolved_cohorts[1].pull_requests.strategy,
+		ReleasePullRequestStrategy::Rolling
+	);
+	assert_eq!(
+		loaded.resolved_cohorts[1].release_branch,
+		"monochange/release/app"
+	);
+	assert!(!loaded.resolved_cohorts[1].latest);
+
+	let guard_errors = loaded.interim_guard_errors();
+	assert_eq!(guard_errors.len(), 2);
+	assert!(guard_errors[1].contains("[source.pull_requests]"));
+	assert!(!guard_errors[1].contains("[cohort.app.pull_requests]"));
+}
+
+#[test]
+fn omits_empty_default_when_all_owners_assigned_and_respects_explicit_latest() {
+	let loaded = load_workspace_configuration_with_cohorts(&cohort_fixture("valid-all-assigned"))
+		.unwrap_or_else(|error| panic!("load valid-all-assigned: {error}"));
+
+	assert_eq!(loaded.resolved_cohorts.len(), 2);
+	assert_eq!(loaded.resolved_cohorts[0].id, "backend");
+	assert!(!loaded.resolved_cohorts[0].latest);
+	assert_eq!(loaded.resolved_cohorts[1].id, "frontend");
+	assert!(loaded.resolved_cohorts[1].latest);
+}
+
+#[test]
+fn primary_cohort_can_opt_out_of_latest() {
+	let loaded =
+		load_workspace_configuration_with_cohorts(&cohort_fixture("valid-primary-opt-out"))
+			.unwrap_or_else(|error| panic!("load valid-primary-opt-out: {error}"));
+
+	assert_eq!(loaded.resolved_cohorts.len(), 2);
+	assert!(!loaded.resolved_cohorts[0].latest);
+	assert!(!loaded.resolved_cohorts[1].latest);
+}
+
+#[test]
+fn no_cohorts_workspace_has_no_guards_and_default_cohort_only() {
+	let loaded = load_workspace_configuration_with_cohorts(&cohort_fixture("valid-no-cohorts"))
+		.unwrap_or_else(|error| panic!("load valid-no-cohorts: {error}"));
+
+	assert!(!loaded.has_cohorts());
+	assert!(loaded.cohorts.is_empty());
+	assert!(loaded.interim_guard_errors().is_empty());
+	assert!(loaded.validate_interim_guards().is_ok());
+	assert_eq!(loaded.resolved_cohorts.len(), 1);
+	assert_eq!(loaded.resolved_cohorts[0].id, "default");
+	assert_eq!(loaded.resolved_cohorts[0].members, vec!["app", "core"]);
+	assert_eq!(
+		loaded.resolved_cohorts[0].release_branch,
+		"monochange/release/release"
+	);
+
+	assert!(loaded.resolved_cohorts[0].latest);
+
+	validate_workspace(&cohort_fixture("valid-no-cohorts"))
+		.unwrap_or_else(|error| panic!("validate_workspace must succeed without cohorts: {error}"));
+}
+
+#[rstest]
+#[case("invalid-id-reserved-default", "`default` is reserved")]
+#[case("invalid-id-reserved-release", "`release` is reserved")]
+#[case("invalid-id-reserved-all", "`all` is reserved")]
+#[case("invalid-id-format", "must match `^[a-z0-9]+(?:[-_][a-z0-9]+)*$`")]
+#[case("invalid-empty-members", "must declare at least one package or group")]
+#[case(
+	"invalid-unknown-member",
+	"references unknown package or group `missing`"
+)]
+#[case("invalid-duplicate-member", "lists `api` more than once")]
+#[case(
+	"invalid-unknown-cohort-key",
+	"supported keys under `[cohort.<id>]` are `members`, `latest`, `cross_cohort_bumps`, and `pull_requests`"
+)]
+#[case(
+	"invalid-unknown-pr-repo-key",
+	"`branch_prefix` is repository-wide and cannot be overridden per cohort"
+)]
+#[case(
+	"invalid-unknown-pr-key",
+	"supported keys under `[cohort.<id>.pull_requests]`"
+)]
+#[case(
+	"invalid-unknown-cut-key",
+	"supported keys under `[cohort.<id>.pull_requests.cut]`"
+)]
+#[case(
+	"invalid-pr-empty-title",
+	"[cohort.backend.pull_requests].title must not be empty"
+)]
+#[case(
+	"invalid-pr-empty-commit-subject",
+	"[cohort.backend.pull_requests].commit_subject must not be empty"
+)]
+#[case(
+	"invalid-pr-empty-label",
+	"[cohort.backend.pull_requests].labels must not include empty values"
+)]
+#[case(
+	"invalid-pr-zero-max-body",
+	"[cohort.backend.pull_requests].max_body_chars must be greater than 0"
+)]
+#[case(
+	"invalid-pr-cut-empty-template",
+	"[cohort.backend.pull_requests.cut].branch_template must not be empty"
+)]
+#[case(
+	"invalid-pr-cut-base-collision",
+	"[cohort.backend.pull_requests.cut].branch_template must not equal [source.pull_requests].base"
+)]
+#[case(
+	"invalid-pr-cut-empty-refresh",
+	"[cohort.backend.pull_requests.cut].refresh_command must not be empty"
+)]
+#[case(
+	"invalid-invariant-1-overlap",
+	"owner `api` is assigned to both cohort `backend` and cohort `frontend`"
+)]
+#[case(
+	"invalid-invariant-2-group-member-default",
+	"belongs to group `bindings`"
+)]
+#[case(
+	"invalid-invariant-2-group-member-other-cohort",
+	"group `bindings` belongs to cohort `sdk`"
+)]
+#[case(
+	"invalid-invariant-2-group-and-member-same-cohort",
+	"group `bindings` is already assigned to cohort `sdk`"
+)]
+#[case(
+	"invalid-invariant-3-cargo-workspace-version",
+	"inheriting `[workspace.package].version`"
+)]
+#[case(
+	"invalid-invariant-3-shared-versioned-files",
+	"versioned file `shared.toml` is shared across multiple cohorts"
+)]
+#[case(
+	"invalid-invariant-3-shared-versioned-files-glob",
+	"versioned file `shared/meta.toml` is shared across multiple cohorts"
+)]
+#[case(
+	"invalid-invariant-4-shared-changelog",
+	"changelog path `CHANGELOG.md` is written by multiple cohorts"
+)]
+#[case(
+	"invalid-invariant-4-append-output-cross-cohort",
+	"append-mode changelog output `combined` spans multiple cohorts"
+)]
+#[case(
+	"invalid-invariant-4-release-output-shared-path",
+	"changelog path `release-notes/{{version}}.json` is written by multiple cohorts"
+)]
+#[case(
+	"invalid-invariant-6-multiple-latest",
+	"at most one cohort may set `latest = true`"
+)]
+#[case(
+	"invalid-invariant-7-cut-branch-collision",
+	"multiple cohorts use `strategy = \"cut\"`, so cohort `backend` effective cut `branch_template`"
+)]
+#[case(
+	"invalid-invariant-7-default-cut-collision",
+	"multiple cohorts use `strategy = \"cut\"`, so `[source.pull_requests.cut].branch_template`"
+)]
+fn rejects_invalid_cohort_configurations(#[case] fixture: &str, #[case] expected: &str) {
+	let error = load_workspace_configuration_with_cohorts(&cohort_fixture(fixture))
+		.expect_err(&format!("expected {fixture} to fail cohort validation"));
+	let rendered = error.render();
+
+	assert!(
+		rendered.contains(expected),
+		"fixture `{fixture}` error did not contain `{expected}`:\n{rendered}"
+	);
+	assert!(
+		rendered.contains("monochange.toml:"),
+		"fixture `{fixture}` error should include a source-located diagnostic:\n{rendered}"
+	);
+}
+
+#[test]
+fn render_cohort_variable_handles_whitespace_and_preserves_other_placeholders() {
+	assert_eq!(
+		render_cohort_variable("release/{{ cohort }}/{{ cut_id }}", "backend"),
+		"release/backend/{{ cut_id }}"
+	);
+	assert_eq!(
+		render_cohort_variable("release/{{cohort}}/{{ cut_id }}", "sdk"),
+		"release/sdk/{{ cut_id }}"
+	);
+	assert_eq!(
+		render_cohort_variable("release/{{  cohort  }}/v1", "app"),
+		"release/app/v1"
+	);
+	assert_eq!(
+		render_cohort_variable("release/{{ cut_id }}", "default"),
+		"release/{{ cut_id }}"
+	);
+	assert_eq!(
+		render_cohort_variable("release/{{ unclosed", "app"),
+		"release/{{ unclosed"
+	);
+}
