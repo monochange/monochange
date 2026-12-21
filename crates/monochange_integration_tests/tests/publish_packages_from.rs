@@ -24,31 +24,68 @@ fn fixture_path(relative: &str) -> PathBuf {
 		.join(relative)
 }
 
+fn commit_synthetic_tree(root: &Path, parent: Option<&str>, message: &str, date: &str) -> String {
+	git(root, &["add", "."]);
+	let tree = git_output_trimmed(root, &["write-tree"]);
+	let mut command = Command::new("git");
+	command.current_dir(root);
+	for variable in [
+		"GIT_DIR",
+		"GIT_WORK_TREE",
+		"GIT_COMMON_DIR",
+		"GIT_INDEX_FILE",
+		"GIT_OBJECT_DIRECTORY",
+		"GIT_ALTERNATE_OBJECT_DIRECTORIES",
+	] {
+		command.env_remove(variable);
+	}
+	command
+		.env("GIT_AUTHOR_NAME", "monochange tests")
+		.env("GIT_AUTHOR_EMAIL", "monochange-tests@example.com")
+		.env("GIT_AUTHOR_DATE", date)
+		.env("GIT_COMMITTER_NAME", "monochange tests")
+		.env("GIT_COMMITTER_EMAIL", "monochange-tests@example.com")
+		.env("GIT_COMMITTER_DATE", date)
+		.args(["commit-tree", tree.as_str(), "-m", message]);
+	if let Some(parent) = parent {
+		command.args(["-p", parent]);
+	}
+	let output = command
+		.output()
+		.unwrap_or_else(|error| panic!("commit-tree: {error}"));
+	assert!(
+		output.status.success(),
+		"git commit-tree failed: {}",
+		String::from_utf8_lossy(&output.stderr)
+	);
+	let commit = String::from_utf8(output.stdout)
+		.unwrap_or_else(|error| panic!("commit-tree output utf8: {error}"))
+		.trim()
+		.to_string();
+	git(root, &["update-ref", "refs/heads/main", commit.as_str()]);
+	commit
+}
+
 fn setup_release_history() -> (TempDir, String) {
 	let tempdir = TempDir::new().unwrap_or_else(|error| panic!("tempdir: {error}"));
 	let root = tempdir.path();
 	copy_directory(&fixture_path("release-commit"), root);
 	git(root, &["init", "-b", "main"]);
-	git(root, &["config", "user.name", "monochange-tests"]);
-	git(
+	let release_commit = commit_synthetic_tree(
 		root,
-		&["config", "user.email", "monochange-tests@example.com"],
+		None,
+		"chore(release): prepare release",
+		"2026-01-01T00:00:00Z",
 	);
-	git(root, &["config", "commit.gpgsign", "false"]);
-	git(root, &["add", "."]);
-	git(root, &["commit", "-m", "chore(release): prepare release"]);
-	let release_commit = git_output_trimmed(root, &["rev-parse", "HEAD"]);
 
 	copy_directory(&fixture_path("head-update"), root);
-	git(root, &["add", "."]);
-	git(
+	let head_commit = commit_synthetic_tree(
 		root,
-		&["commit", "-m", "chore(release): prepare next release"],
+		Some(&release_commit),
+		"chore(release): prepare next release",
+		"2026-01-02T00:00:00Z",
 	);
-	assert_ne!(
-		release_commit,
-		git_output_trimmed(root, &["rev-parse", "HEAD"])
-	);
+	assert_ne!(release_commit, head_commit);
 
 	(tempdir, release_commit)
 }
