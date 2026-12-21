@@ -2728,3 +2728,35 @@ fn open_sync_request_works_both_single_invocation_and_after_separate_sync_releas
 		);
 	});
 }
+
+#[test]
+fn release_manifest_and_sync_cache_paths_key_named_cohorts() {
+	let root = Path::new("/workspace");
+	let default = monochange_core::cohort::CohortSelector::Default;
+	let backend = monochange_core::cohort::CohortSelector::named("backend").unwrap();
+
+	assert_eq!(
+		default_release_manifest_relative_path(&default),
+		PathBuf::from(".monochange/local/release-manifest.json")
+	);
+	assert_eq!(
+		default_release_manifest_relative_path(&backend),
+		PathBuf::from(".monochange/local/release-manifest.backend.json")
+	);
+	assert_eq!(
+		sync_release_cache_path(root, &default),
+		root.join(".monochange/local/sync-release-report.json")
+	);
+	assert_eq!(
+		sync_release_cache_path(root, &backend),
+		root.join(".monochange/local/sync-release-report.backend.json")
+	);
+
+	let tempdir = TempDir::new().expect("tempdir");
+	let cache_file = sync_release_cache_path(tempdir.path(), &default);
+	fs::create_dir_all(cache_file.parent().expect("parent")).expect("mkdir");
+	fs::write(&cache_file, "{}\n").expect("write sync cache");
+	assert!(cache_file.is_file());
+	clear_sync_release_report(tempdir.path());
+	assert!(!cache_file.exists());
+}

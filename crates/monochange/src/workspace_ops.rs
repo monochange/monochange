@@ -38,6 +38,7 @@ use monochange_core::ReleasePlan;
 use monochange_core::ReleaseRecord;
 use monochange_core::SourceConfiguration;
 use monochange_core::VersionStrategy;
+use monochange_core::cohort::CohortSelector;
 #[cfg(feature = "dart")]
 use monochange_dart::DartAdapter;
 use monochange_deno::DenoAdapter;
@@ -57,7 +58,7 @@ use typed_builder::TypedBuilder;
 use crate::interactive;
 use crate::release_artifacts::release_record_paths;
 use crate::release_artifacts::resolve_release_datetime;
-use crate::release_record::discover_release_record;
+use crate::release_record::discover_release_record_for_cohort;
 use crate::versioned_files::released_versions_by_record_id;
 use crate::versioning_state::PackageValues;
 use crate::versioning_state::ResolveContext;
@@ -3911,7 +3912,8 @@ async fn resolve_release_values_for_prepare(
 	}
 
 	let timestamp = release_timestamp_from_datetime(resolve_release_datetime());
-	let (previous_inputs, previous_version) = previous_release_versioning(root).await;
+	let (previous_inputs, previous_version) =
+		previous_release_versioning(root, &CohortSelector::Default).await;
 
 	let context = ResolveContext {
 		root,
@@ -4051,22 +4053,25 @@ fn values_from_record(record: &ReleaseRecord) -> ResolvedReleaseValues {
 	}
 }
 
-/// Read the label inputs and identity version from the previous release record,
-/// consulting unsynced published cut release tags when they are newer than `HEAD`.
+/// Read the label inputs and identity version from the previous release record
+/// for `cohort`, consulting unsynced published cut release tags when they are
+/// newer than `HEAD`.
 async fn previous_release_versioning(
 	root: &Path,
+	cohort: &CohortSelector,
 ) -> (
 	Option<monochange_core::versioning::LabelInputs>,
 	Option<String>,
 ) {
 	// The previous release record supplies both the ordinal chaining context
 	// and the identity that train-scoped counters compare against.
-	let head_record = discover_release_record(root, "HEAD")
+	let head_record = discover_release_record_for_cohort(root, "HEAD", cohort)
 		.await
 		.ok()
-		.map(|discovery| discovery.record);
+		.map(|discovery| discovery.record.into_record());
 	let sorted_tags = load_sorted_tags(root).await;
-	let unsynced = release_cut::latest_unsynced_release_versioning(root, &sorted_tags).await;
+	let unsynced =
+		release_cut::latest_unsynced_release_versioning(root, &sorted_tags, cohort).await;
 
 	match (head_record, unsynced) {
 		(Some(record), Some((unsynced_inputs, unsynced_version, unsynced_created_at)))

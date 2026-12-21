@@ -11,6 +11,7 @@ mod release_record_0_7_to_0_8;
 
 mod release_record_0_10_to_0_11;
 mod release_record_0_11_to_0_12;
+mod release_record_0_12_to_0_13;
 mod release_record_0_8_to_0_9;
 mod release_record_0_9_to_0_10;
 
@@ -88,6 +89,11 @@ const RELEASE_RECORD_EDGES: &[MigrationEdge] = &[
 		to: SchemaVersion::new(0, 12),
 		apply: release_record_0_11_to_0_12::apply,
 	},
+	MigrationEdge {
+		from: SchemaVersion::new(0, 12),
+		to: SchemaVersion::new(0, 13),
+		apply: release_record_0_12_to_0_13::apply,
+	},
 ];
 
 pub(crate) fn normalize_release_record_shape(value: &mut Value) -> Result<(), SchemaError> {
@@ -99,7 +105,8 @@ pub(crate) fn normalize_release_record_shape(value: &mut Value) -> Result<(), Sc
 	release_record_0_8_to_0_9::apply(value)?;
 	release_record_0_9_to_0_10::apply(value)?;
 	release_record_0_10_to_0_11::apply(value)?;
-	release_record_0_11_to_0_12::apply(value)
+	release_record_0_11_to_0_12::apply(value)?;
+	release_record_0_12_to_0_13::apply(value)
 }
 
 pub(crate) fn apply_release_record_edges(
@@ -176,6 +183,7 @@ pub(crate) fn release_record_edge_versions() -> &'static [(SchemaVersion, Schema
 		(SchemaVersion::new(0, 9), SchemaVersion::new(0, 10)),
 		(SchemaVersion::new(0, 10), SchemaVersion::new(0, 11)),
 		(SchemaVersion::new(0, 11), SchemaVersion::new(0, 12)),
+		(SchemaVersion::new(0, 12), SchemaVersion::new(0, 13)),
 	];
 	VERSIONS
 }

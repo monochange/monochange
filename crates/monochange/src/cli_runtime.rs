@@ -346,7 +346,13 @@ pub(crate) fn template_value_to_input_values(value: &serde_json::Value) -> Vec<S
 	}
 }
 
-const DEFAULT_RELEASE_MANIFEST_PATH: &str = ".monochange/local/release-manifest.json";
+const RELEASE_MANIFEST_FILE_NAME: &str = "release-manifest.json";
+
+fn default_release_manifest_relative_path(
+	cohort: &monochange_core::cohort::CohortSelector,
+) -> PathBuf {
+	monochange_core::cohort::local_cache_relative_path(RELEASE_MANIFEST_FILE_NAME, cohort)
+}
 
 pub(crate) async fn write_release_manifest_file(
 	root: &Path,
@@ -372,7 +378,9 @@ async fn write_default_release_manifest_file(
 	root: &Path,
 	manifest: &ReleaseManifest,
 ) -> MonochangeResult<PathBuf> {
-	write_release_manifest_file(root, Path::new(DEFAULT_RELEASE_MANIFEST_PATH), manifest).await
+	let path =
+		default_release_manifest_relative_path(&monochange_core::cohort::CohortSelector::Default);
+	write_release_manifest_file(root, &path, manifest).await
 }
 
 fn should_write_release_record_for_prepared_release(
@@ -2665,7 +2673,14 @@ async fn execute_retarget_release_step(
 	Ok(None)
 }
 
-const DEFAULT_SYNC_RELEASE_CACHE_PATH: &str = ".monochange/local/sync-release-report.json";
+const SYNC_RELEASE_CACHE_FILE_NAME: &str = "sync-release-report.json";
+
+fn sync_release_cache_path(
+	root: &Path,
+	cohort: &monochange_core::cohort::CohortSelector,
+) -> PathBuf {
+	monochange_core::cohort::local_cache_path(root, SYNC_RELEASE_CACHE_FILE_NAME, cohort)
+}
 
 #[derive(Debug, Clone, Eq, PartialEq, Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -2682,7 +2697,7 @@ async fn save_sync_release_report(
 	from: Option<&str>,
 	report: &release_cut::SyncReleaseReport,
 ) -> MonochangeResult<()> {
-	let path = root.join(DEFAULT_SYNC_RELEASE_CACHE_PATH);
+	let path = sync_release_cache_path(root, &monochange_core::cohort::CohortSelector::Default);
 	ensure_monochange_artifact_ignored(root, &path).await?;
 	let Ok(head_commit) = git_head_commit(root).await else {
 		return Ok(());
@@ -2717,7 +2732,7 @@ async fn maybe_load_sync_release_report(
 	from: Option<&str>,
 	mode_override: Option<monochange_core::SyncMode>,
 ) -> Option<release_cut::SyncReleaseReport> {
-	let path = root.join(DEFAULT_SYNC_RELEASE_CACHE_PATH);
+	let path = sync_release_cache_path(root, &monochange_core::cohort::CohortSelector::Default);
 	let contents = fs::read_to_string(&path).ok()?;
 	let persisted: PersistedSyncReleaseReport = serde_json::from_str(&contents).ok()?;
 	let current_head = git_head_commit(root).await.ok()?;
@@ -2758,7 +2773,7 @@ async fn maybe_load_sync_release_report(
 }
 
 fn clear_sync_release_report(root: &Path) {
-	let path = root.join(DEFAULT_SYNC_RELEASE_CACHE_PATH);
+	let path = sync_release_cache_path(root, &monochange_core::cohort::CohortSelector::Default);
 	if path.is_file() {
 		let _ = fs::remove_file(path);
 	}

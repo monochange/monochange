@@ -76,6 +76,7 @@ use std::path::Path;
 use std::path::PathBuf;
 
 pub mod analysis;
+pub mod cohort;
 pub mod git;
 pub mod lint;
 pub mod versioning;
@@ -7257,17 +7258,28 @@ fn release_record_schema_error_to_error(
 /// Render a `ReleaseRecord` into the reserved commit-message block format.
 #[must_use = "the rendered record result must be checked"]
 pub fn render_release_record_block(record: &ReleaseRecord) -> ReleaseRecordResult<String> {
-	if record.kind != RELEASE_RECORD_KIND {
-		return Err(ReleaseRecordError::UnsupportedKind(record.kind.clone()));
+	render_release_record_block_value(
+		&record.kind,
+		&record.schema_version,
+		serde_json::to_value(record)?,
+	)
+}
+
+pub(crate) fn render_release_record_block_value(
+	kind: &str,
+	schema_version: &str,
+	raw: serde_json::Value,
+) -> ReleaseRecordResult<String> {
+	if kind != RELEASE_RECORD_KIND {
+		return Err(ReleaseRecordError::UnsupportedKind(kind.to_string()));
 	}
 
-	if record.schema_version != RELEASE_RECORD_SCHEMA_VERSION {
+	if schema_version != RELEASE_RECORD_SCHEMA_VERSION {
 		return Err(ReleaseRecordError::UnsupportedSchemaVersionValue(
-			record.schema_version.clone(),
+			schema_version.to_string(),
 		));
 	}
 
-	let raw = serde_json::to_value(record)?;
 	let current = monochange_schema::release_record::render_current_value(raw)
 		.map_err(release_record_schema_error_to_error)?;
 	let json = serde_json::to_string_pretty(&current)?;
@@ -7304,7 +7316,9 @@ pub fn parse_release_record_json(json_text: &str) -> ReleaseRecordResult<Release
 	serde_json::from_value(current).map_err(ReleaseRecordError::InvalidJson)
 }
 
-pub fn parse_release_record_block(commit_message: &str) -> ReleaseRecordResult<ReleaseRecord> {
+pub(crate) fn extract_release_record_block_json(
+	commit_message: &str,
+) -> ReleaseRecordResult<String> {
 	let start_matches = commit_message
 		.match_indices(RELEASE_RECORD_START_MARKER)
 		.collect::<Vec<_>>();
@@ -7340,21 +7354,12 @@ pub fn parse_release_record_block(commit_message: &str) -> ReleaseRecordResult<R
 
 	let block_contents =
 		&commit_message[start_index + RELEASE_RECORD_START_MARKER.len()..end_index];
-	let json_text = extract_release_record_json(block_contents)?;
-	let mut raw = serde_json::from_str::<serde_json::Value>(&json_text)?;
-	normalize_legacy_schema_version(&mut raw);
-	let kind = raw
-		.get("kind")
-		.and_then(serde_json::Value::as_str)
-		.ok_or(ReleaseRecordError::MissingKind)?;
+	extract_release_record_json(block_contents)
+}
 
-	if kind != RELEASE_RECORD_KIND {
-		return Err(ReleaseRecordError::UnsupportedKind(kind.to_string()));
-	}
-
-	let current = monochange_schema::release_record::migrate_value(raw)
-		.map_err(release_record_schema_error_to_error)?;
-	serde_json::from_value(current).map_err(ReleaseRecordError::InvalidJson)
+pub fn parse_release_record_block(commit_message: &str) -> ReleaseRecordResult<ReleaseRecord> {
+	let json_text = extract_release_record_block_json(commit_message)?;
+	parse_release_record_json(&json_text)
 }
 
 fn extract_release_record_json(block_contents: &str) -> ReleaseRecordResult<String> {
@@ -9990,7 +9995,7 @@ pub fn materialize_dependency_edges(packages: &[PackageRecord]) -> Vec<Dependenc
 pub mod schema {
 	/// Generate the JSON Schema for the monochange release record.
 	pub fn release_record() -> schemars::Schema {
-		schemars::schema_for!(super::ReleaseRecord)
+		schemars::schema_for!(super::cohort::CohortReleaseRecord)
 	}
 }
 

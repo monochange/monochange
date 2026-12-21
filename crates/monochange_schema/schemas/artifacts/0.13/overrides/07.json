@@ -1,0 +1,19 @@
+{
+	"group": {
+		"ujoj": {
+			"prerelease": "rc"
+		}
+	},
+	"package": {
+		"zcfr": {
+			"prerelease": "rc"
+		}
+	},
+	"prerelease": {
+		"branches": [
+			"next",
+			"prerelease/*"
+		],
+		"start_number": 1
+	}
+}

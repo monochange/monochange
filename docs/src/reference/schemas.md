@@ -32,11 +32,13 @@
 - v0.10: <https://monochange.github.io/monochange/schemas/monochange.v0.10.schema.json>
 - v0.11: <https://monochange.github.io/monochange/schemas/monochange.v0.11.schema.json>
 - v0.12: <https://monochange.github.io/monochange/schemas/monochange.v0.12.schema.json>
+- v0.13: <https://monochange.github.io/monochange/schemas/monochange.v0.13.schema.json>
 
 **`overrides.schema.json`**
 
 - Current: <https://monochange.github.io/monochange/schemas/overrides.schema.json>
 - v0.12: <https://monochange.github.io/monochange/schemas/overrides.v0.12.schema.json>
+- v0.13: <https://monochange.github.io/monochange/schemas/overrides.v0.13.schema.json>
 
 **`release-record.schema.json`**
 
@@ -54,6 +56,7 @@
 - v0.10: <https://monochange.github.io/monochange/schemas/release-record.v0.10.schema.json>
 - v0.11: <https://monochange.github.io/monochange/schemas/release-record.v0.11.schema.json>
 - v0.12: <https://monochange.github.io/monochange/schemas/release-record.v0.12.schema.json>
+- v0.13: <https://monochange.github.io/monochange/schemas/release-record.v0.13.schema.json>
 
 <!-- {/projectSchemaAssetIndex} -->
 

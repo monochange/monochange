@@ -859,6 +859,43 @@ fn sample_release_record() -> ReleaseRecord {
 }
 
 #[test]
+fn legacy_release_record_struct_literal_remains_source_compatible() {
+	// Compile-time regression guard: callers constructing `ReleaseRecord` using
+	// the pre-cohort field set with no struct update syntax must continue to
+	// compile and round-trip identically.
+	let record = ReleaseRecord {
+		schema_version: RELEASE_RECORD_SCHEMA_VERSION.to_string(),
+		kind: RELEASE_RECORD_KIND.to_string(),
+		created_at: "2026-04-06T12:00:00Z".to_string(),
+		command: "release-pr".to_string(),
+		version: Some("1.0.0".to_string()),
+		versions: BTreeMap::from([("core".to_string(), "1.0.0".to_string())]),
+		release_targets: Vec::new(),
+		released_packages: vec!["core".to_string()],
+		changed_files: vec![PathBuf::from("Cargo.toml")],
+		package_publications: Vec::new(),
+		updated_changelogs: Vec::new(),
+		deleted_changesets: Vec::new(),
+		changesets: Vec::new(),
+		changelogs: Vec::new(),
+		values: BTreeMap::new(),
+		labels: BTreeMap::new(),
+		label_inputs: crate::versioning::LabelInputs::default(),
+		cut_base_commit: None,
+		synced_from_commit: None,
+		provider: None,
+	};
+
+	let rendered = crate::render_release_record_block(&record).unwrap();
+	let parsed = crate::parse_release_record_block(&rendered).unwrap();
+	assert_eq!(parsed, record);
+
+	let raw_json = serde_json::to_string(&record).unwrap();
+	let parsed_json = crate::parse_release_record_json(&raw_json).unwrap();
+	assert_eq!(parsed_json, record);
+}
+
+#[test]
 fn json_helper_functions_cover_error_paths() {
 	let range_error = crate::apply_json_replacements(
 		"{}",

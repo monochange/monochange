@@ -30,16 +30,20 @@ thread_local! {
 		std::cell::RefCell::new(std::collections::HashSet::new());
 }
 
-/// Path to the persistent deduplication index relative to the workspace root.
-const DEDUP_INDEX_PATH: &str = ".monochange/local/release-index.jsonl";
+/// File name for the persistent deduplication index under `.monochange/local/`.
+const DEDUP_INDEX_FILE_NAME: &str = "release-index.jsonl";
+
+fn dedup_index_path(root: &Path, cohort: &monochange_core::cohort::CohortSelector) -> PathBuf {
+	monochange_core::cohort::local_cache_path(root, DEDUP_INDEX_FILE_NAME, cohort)
+}
 
 /// Load the persistent deduplication index as a set of hashes.
 ///
-/// The index is stored as a JSONL file at `.monochange/local/release-index.jsonl`.
-/// Each line is a JSON object with a `hash` field. Missing or unreadable files
-/// are treated as empty indices.
+/// The index is stored as a JSONL file under `.monochange/local/` (by default
+/// `.monochange/local/release-index.jsonl`). Each line is a JSON object with a
+/// `hash` field. Missing or unreadable files are treated as empty indices.
 fn load_dedup_index(root: &Path) -> std::collections::HashSet<String> {
-	let path = root.join(DEDUP_INDEX_PATH);
+	let path = dedup_index_path(root, &monochange_core::cohort::CohortSelector::Default);
 	let Ok(file) = fs::File::open(&path) else {
 		return std::collections::HashSet::new();
 	};
@@ -88,7 +92,7 @@ fn save_dedup_index(
 	root: &Path,
 	index: &std::collections::HashSet<String>,
 ) -> MonochangeResult<()> {
-	let path = root.join(DEDUP_INDEX_PATH);
+	let path = dedup_index_path(root, &monochange_core::cohort::CohortSelector::Default);
 	let parent = path.parent().unwrap_or(root);
 	fs::create_dir_all(parent)
 		.map_err(|error| MonochangeError::Io(format!("create dedup index dir: {error}")))?;
@@ -1780,6 +1784,49 @@ pub(crate) fn render_release_cli_command_json(
 	format.render_json_value(&value, "release command output")
 }
 
+/// Durable `schema_version` written for on-disk `.monochange/releases/*/release.json`
+/// records whose payload uses only the unchanged `v0.12` wire shape (no `cohort`
+/// or `handoff_changesets` metadata).
+///
+/// Keeping non-cohort records on `0.12` preserves compatibility with older
+/// `v0.12` readers whose `migrate_value` rejects `0.13` as a future version,
+/// while payloads carrying `cohort` or `handoff_changesets` always emit
+/// [`monochange_core::RELEASE_RECORD_SCHEMA_VERSION`] (`0.13`).
+pub(crate) const LEGACY_COMPAT_RELEASE_RECORD_SCHEMA_VERSION: &str = "0.12";
+
+/// Serialize a durable cohort-aware release record to pretty-printed JSON using
+/// the backwards-compatible release-record wire policy.
+///
+/// - When `cohort` is `Some` or `handoff_changesets` is non-empty, the emitted
+///   `schema_version` is always [`monochange_core::RELEASE_RECORD_SCHEMA_VERSION`]
+///   (`0.13`). A payload with `cohort` or `handoff_changesets` is never
+///   relabeled as `0.12`.
+/// - When neither field is present, the emitted `schema_version` is
+///   [`LEGACY_COMPAT_RELEASE_RECORD_SCHEMA_VERSION`] (`0.12`) so existing
+///   repositories without `[cohort.*]` continue writing `v0.12`-compatible
+///   durable `release.json` artifacts.
+pub(crate) fn serialize_durable_cohort_release_record(
+	record: &monochange_core::cohort::CohortReleaseRecord,
+) -> MonochangeResult<String> {
+	let uses_cohort_wire_fields = record.cohort.is_some() || !record.handoff_changesets.is_empty();
+	let mut wire_record = record.clone();
+	wire_record.record.schema_version = if uses_cohort_wire_fields {
+		monochange_core::RELEASE_RECORD_SCHEMA_VERSION.to_string()
+	} else {
+		LEGACY_COMPAT_RELEASE_RECORD_SCHEMA_VERSION.to_string()
+	};
+	serde_json::to_string_pretty(&wire_record)
+		.map_err(|error| MonochangeError::Io(format!("serialize release record: {error}")))
+}
+
+/// Serialize a legacy [`ReleaseRecord`] through
+/// [`serialize_durable_cohort_release_record`].
+pub(crate) fn serialize_durable_release_record(record: &ReleaseRecord) -> MonochangeResult<String> {
+	serialize_durable_cohort_release_record(&monochange_core::cohort::CohortReleaseRecord::from(
+		record.clone(),
+	))
+}
+
 pub(crate) fn write_release_record_file(
 	root: &Path,
 	source: Option<&SourceConfiguration>,
@@ -1811,7 +1858,7 @@ pub(crate) fn write_release_record_file_with_cut_base(
 		&record.release_targets,
 		paths.absolute.parent().unwrap_or(root),
 	)?;
-	let json = serde_json::to_string_pretty(&record).unwrap_or_default();
+	let json = serialize_durable_release_record(&record)?;
 	fs::create_dir_all(paths.absolute.parent().unwrap_or(root))
 		.map_err(|error| MonochangeError::Io(format!("create release record dir: {error}")))?;
 	fs::write(&paths.absolute, json)
@@ -1872,8 +1919,7 @@ pub(crate) fn validate_release_record_file(
 			record.cut_base_commit = existing_record.cut_base_commit;
 		}
 	}
-	let json = serde_json::to_string_pretty(&record)
-		.map_err(|error| MonochangeError::Io(format!("serialize release record: {error}")))?;
+	let json = serialize_durable_release_record(&record)?;
 
 	if let Some(existing) = existing {
 		if !compare_json_strings(&existing, &json) {

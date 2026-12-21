@@ -929,6 +929,13 @@
 			},
 			"type": "array"
 		},
+		"cohort": {
+			"description": "Named release cohort that produced this record, omitted for the `default` cohort.",
+			"type": [
+				"string",
+				"null"
+			]
+		},
 		"command": {
 			"type": "string"
 		},
@@ -944,6 +951,13 @@
 		},
 		"deleted_changesets": {
 			"default": [],
+			"items": {
+				"type": "string"
+			},
+			"type": "array"
+		},
+		"handoff_changesets": {
+			"description": "Generated hand-off changeset paths written for downstream cohorts during\nthis release.",
 			"items": {
 				"type": "string"
 			},
@@ -995,7 +1009,7 @@
 			"type": "array"
 		},
 		"schema_version": {
-			"default": "0.12",
+			"default": "0.13",
 			"type": "string"
 		},
 		"synced_from_commit": {

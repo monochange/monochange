@@ -1,0 +1,39 @@
+{
+  "schema_version": "0.13",
+  "kind": "monochange.releaseRecord",
+  "created_at": "2026-12-21T10:00:00Z",
+  "command": "release-pr",
+  "version": "1.2.3",
+  "versions": {
+    "sdk": "1.2.3"
+  },
+  "release_targets": [
+    {
+      "id": "sdk",
+      "kind": "package",
+      "version": "1.2.3",
+      "version_format": "primary",
+      "tag": true,
+      "release": true,
+      "tag_name": "v1.2.3",
+      "members": []
+    }
+  ],
+  "released_packages": [
+    "sdk"
+  ],
+  "changed_files": [
+    "crates/sdk/Cargo.toml"
+  ],
+  "package_publications": [],
+  "updated_changelogs": [],
+  "deleted_changesets": [],
+  "changesets": [],
+  "changelogs": [],
+  "provider": {
+    "kind": "github",
+    "owner": "monochange",
+    "repo": "monochange",
+    "host": null
+  }
+}

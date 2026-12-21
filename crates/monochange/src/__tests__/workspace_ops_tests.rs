@@ -1243,3 +1243,106 @@ fn ecosystem_discovery_settings_filter_discovered_packages() {
 		"valid settings never warn: {warnings:?}"
 	);
 }
+
+#[tokio::test]
+async fn previous_release_versioning_scopes_records_by_cohort() {
+	let tempdir = tempfile::TempDir::new().expect("tempdir");
+	let root = tempdir.path();
+
+	let run_git = |args: &[&str]| {
+		let output = std::process::Command::new("git")
+			.current_dir(root)
+			.args(args)
+			.output()
+			.expect("run git");
+		assert!(
+			output.status.success(),
+			"git {args:?} failed: {}",
+			String::from_utf8_lossy(&output.stderr)
+		);
+	};
+
+	run_git(&["init", "--initial-branch", "main"]);
+	run_git(&["config", "user.name", "monochange-tests"]);
+	run_git(&["config", "user.email", "monochange-tests@example.com"]);
+	run_git(&["config", "commit.gpgsign", "false"]);
+
+	let make_record = |id: &str, version: &str, created_at: &str, cohort: Option<&str>| {
+		let mut wrapped = monochange_core::cohort::CohortReleaseRecord::from(ReleaseRecord {
+			schema_version: monochange_core::RELEASE_RECORD_SCHEMA_VERSION.to_string(),
+			kind: monochange_core::RELEASE_RECORD_KIND.to_string(),
+			created_at: created_at.to_string(),
+			command: "release".to_string(),
+			version: Some(version.to_string()),
+			versions: BTreeMap::from([(id.to_string(), version.to_string())]),
+			release_targets: vec![monochange_core::ReleaseRecordTarget {
+				id: id.to_string(),
+				kind: ReleaseOwnerKind::Package,
+				version: version.to_string(),
+				version_format: VersionFormat::Primary,
+				tag: true,
+				release: true,
+				tag_name: format!("{id}/v{version}"),
+				rendered_title: String::new(),
+				rendered_changelog_title: String::new(),
+				members: Vec::new(),
+				floating_tags: Vec::new(),
+			}],
+			released_packages: vec![id.to_string()],
+			changed_files: Vec::new(),
+			package_publications: Vec::new(),
+			updated_changelogs: Vec::new(),
+			deleted_changesets: Vec::new(),
+			changesets: Vec::new(),
+			changelogs: Vec::new(),
+			values: BTreeMap::new(),
+			labels: BTreeMap::new(),
+			label_inputs: monochange_core::versioning::LabelInputs::default(),
+			cut_base_commit: None,
+			synced_from_commit: None,
+			provider: None,
+		});
+		wrapped.cohort = cohort.map(ToString::to_string);
+		wrapped
+	};
+
+	// First commit on main: default cohort v1.0.0.
+	let default_record = make_record("cli", "1.0.0", "2026-12-01T00:00:00Z", None);
+	let default_path = root.join(".monochange/releases/default-1/release.json");
+	fs::create_dir_all(default_path.parent().expect("parent")).expect("mkdir");
+	fs::write(
+		&default_path,
+		serde_json::to_string_pretty(&default_record).unwrap(),
+	)
+	.expect("write");
+	run_git(&["add", "."]);
+	run_git(&["commit", "-m", "chore(release): default 1.0.0"]);
+
+	// Second commit on main: backend cohort v2.0.0.
+	let backend_record = make_record("api", "2.0.0", "2026-12-02T00:00:00Z", Some("backend"));
+	let backend_path = root.join(".monochange/releases/backend-2/release.json");
+	fs::create_dir_all(backend_path.parent().expect("parent")).expect("mkdir");
+	fs::write(
+		&backend_path,
+		serde_json::to_string_pretty(&backend_record).unwrap(),
+	)
+	.expect("write");
+	run_git(&["add", "."]);
+	run_git(&["commit", "-m", "chore(release): backend 2.0.0"]);
+
+	let backend = CohortSelector::named("backend").unwrap();
+	let frontend = CohortSelector::named("frontend").unwrap();
+
+	let (default_inputs, default_version) =
+		previous_release_versioning(root, &CohortSelector::Default).await;
+	assert_eq!(default_inputs, None);
+	assert_eq!(default_version.as_deref(), Some("1.0.0"));
+
+	let (backend_inputs, backend_version) = previous_release_versioning(root, &backend).await;
+	assert_eq!(backend_inputs, None);
+	assert_eq!(backend_version.as_deref(), Some("2.0.0"));
+
+	let (frontend_inputs, frontend_version) = previous_release_versioning(root, &frontend).await;
+	assert_eq!(frontend_inputs, None);
+	assert_eq!(frontend_version, None);
+}
