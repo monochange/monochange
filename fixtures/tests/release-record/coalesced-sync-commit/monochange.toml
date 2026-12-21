@@ -1,0 +1,12 @@
+[defaults]
+parent_bump = "patch"
+package_type = "cargo"
+
+[package.sdk]
+path = "crates/sdk"
+tag = true
+release = true
+version_format = "primary"
+
+[ecosystems.cargo]
+enabled = true

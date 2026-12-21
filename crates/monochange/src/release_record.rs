@@ -85,8 +85,11 @@ pub async fn discover_release_record(
 /// # Errors
 ///
 /// Returns an error if `from` cannot be resolved, if a candidate commit holds
-/// more than one record matching `cohort`, if a record uses an unsupported
-/// schema version, or if no matching record exists in first-parent ancestry.
+/// more than one conflicting record matching `cohort` (coalesced sync commits
+/// whose matching records all carry distinct non-empty `synced_from_commit`
+/// SHAs resolve deterministically to the first git path in cohort scope), if a
+/// record uses an unsupported schema version, or if no matching record exists
+/// in first-parent ancestry.
 pub async fn discover_release_record_for_cohort(
 	root: &Path,
 	from: &str,
@@ -162,7 +165,7 @@ async fn select_release_record_from_commit(
 		}
 	}
 
-	if matches.len() > 1 {
+	if matches.len() > 1 && !is_coalesced_synced_record_set(&matches) {
 		let mut matching_paths = matches.iter().map(|(path, _)| *path).collect::<Vec<_>>();
 		matching_paths.sort_unstable();
 		return Err(MonochangeError::Discovery(format!(
@@ -174,6 +177,20 @@ async fn select_release_record_from_commit(
 	}
 
 	Ok(matches.into_iter().next().map(|(_, record)| record))
+}
+
+fn is_coalesced_synced_record_set(matches: &[(&str, CohortReleaseRecord)]) -> bool {
+	let mut seen_synced_commits = std::collections::HashSet::with_capacity(matches.len());
+
+	matches.iter().all(|(_, record)| {
+		record
+			.record
+			.synced_from_commit
+			.as_deref()
+			.map(str::trim)
+			.filter(|sha| !sha.is_empty())
+			.is_some_and(|sha| seen_synced_commits.insert(sha))
+	})
 }
 
 async fn try_resolve_release_record_candidates(

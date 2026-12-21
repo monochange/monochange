@@ -1003,6 +1003,23 @@ async fn multi_release_sync_orders_records_carries_forward_untouched_changelogs_
 	.unwrap_or_else(|error| panic!("stage_all commit: {error}"));
 	assert!(!commit_sha.is_empty());
 
+	// Release-record discovery on the coalesced multi-release sync commit
+	// succeeds deterministically and selects the first git-path record.
+	let mut expected_paths = report.synced_record_paths.clone();
+	expected_paths.sort();
+	let first_record_json = std::fs::read_to_string(root.join(&expected_paths[0])).unwrap();
+	let first_record: ReleaseRecord = serde_json::from_str(&first_record_json).unwrap();
+	let discovered = crate::release_record::discover_release_record(root, "HEAD")
+		.await
+		.unwrap_or_else(|error| panic!("discover after multi-release sync: {error}"));
+	assert_eq!(discovered.record_commit, commit_sha);
+	assert_eq!(discovered.distance, 0);
+	assert_eq!(discovered.record.version, first_record.version);
+	assert_eq!(
+		discovered.record.synced_from_commit,
+		first_record.synced_from_commit
+	);
+
 	// Render text report for SyncMode::None with empty synced tags.
 	let skipped = execute_sync_release(root, &config, None, Some(SyncMode::None), false)
 		.await
