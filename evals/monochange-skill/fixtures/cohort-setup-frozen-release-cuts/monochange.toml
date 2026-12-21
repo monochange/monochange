@@ -1,0 +1,107 @@
+#:schema https://monochange.github.io/monochange/schemas/monochange.schema.json
+
+[defaults]
+package_type = "cargo"
+warn_on_group_mismatch = true
+
+[defaults.changelog]
+path = "{{ path }}/CHANGELOG.md"
+format = "keep_a_changelog"
+
+[changelog.streams.user]
+description = "Product release notes written for end users of the web application."
+
+[changelog.sections]
+product_added = { heading = "New", priority = 10 }
+product_fixed = { heading = "Fixed", priority = 20 }
+
+[changelog.types]
+product_feature = { bump = "minor", section = "product_added", stream = "user", description = "Visible product feature for application users" }
+product_fix = { bump = "patch", section = "product_fixed", stream = "user", description = "Visible bug fix for application users" }
+
+[changelog.outputs.user_json]
+stream = "user"
+targets = ["app"]
+path = "crates/app/release-notes/{{ version }}.json"
+format = "json"
+mode = "release"
+
+[package.app]
+path = "crates/app"
+tag = true
+release = true
+version_format = "namespaced"
+publish = { enabled = false }
+
+[package.core]
+path = "crates/core"
+tag = true
+release = true
+version_format = "primary"
+
+[lints]
+use = ["changesets/recommended", "cargo/recommended"]
+
+[ecosystems.cargo]
+enabled = true
+
+[source]
+provider = "github"
+owner = "acme"
+repo = "velocity-monorepo"
+
+[source.releases]
+enabled = true
+source = "monochange"
+branches = ["release/*"]
+
+[source.pull_requests]
+enabled = true
+strategy = "cut"
+base = "main"
+branch_prefix = "monochange/release"
+title = "chore(release): prepare release"
+labels = ["release", "automated"]
+
+[source.pull_requests.cut]
+source_commit = "latest_green"
+trigger = "sticky"
+branch_template = "release/{{ cut_id }}"
+refresh_command = "/refresh"
+status_banner = true
+retention = "delete"
+
+[source.pull_requests.sync]
+mode = "semantic_pr"
+branch = "monochange/sync-release"
+
+[changesets.affected]
+enabled = true
+required = true
+skip_labels = ["no-changeset-required"]
+comment_on_failure = true
+changed_paths = ["crates/**"]
+ignored_paths = ["docs/**", "README.md"]
+
+[ci]
+default = "run"
+rigor = "balanced"
+model = "off"
+
+[ci.run_everything]
+events = ["schedule", "workflow_dispatch"]
+branches = ["release/*", "monochange/release/*", "refs/tags/v*"]
+paths = ["Cargo.toml", ".github/workflows/**"]
+after_skips_on_main = 5
+
+[ci.ignore]
+paths = ["**/*.md"]
+
+[ci.jobs.lint]
+always = true
+
+[ci.jobs.test-core]
+packages = ["core"]
+
+[ci.jobs.test-app]
+packages = ["app"]

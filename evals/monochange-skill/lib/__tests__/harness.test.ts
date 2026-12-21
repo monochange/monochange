@@ -42,7 +42,8 @@ import type { Check, Scenario } from "../types.ts";
 describe("scenario command policies", () => {
 	const scenarios: Scenario[] = readdirSync(SCENARIO_DIR)
 		.filter((file) => file.endsWith(".json"))
-		.map((file) => JSON.parse(readFileSync(join(SCENARIO_DIR, file), "utf8")));
+		.map((file) => JSON.parse(readFileSync(join(SCENARIO_DIR, file), "utf8")))
+		.filter((scenario) => scenario.optIn !== true);
 	const safetyChecks = scenarios.flatMap((scenario) =>
 		scenario.checks.filter((check) => check.scope === "commands" && check.absent),
 	);

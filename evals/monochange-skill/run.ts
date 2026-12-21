@@ -92,7 +92,8 @@ async function main(): Promise<void> {
 		console.log("Scenarios:");
 
 		for (const scenario of scenarios) {
-			console.log(`  ${scenario.id.padEnd(28)} ${scenario.title}`);
+			const suffix = scenario.optIn ? " [opt-in]" : "";
+			console.log(`  ${scenario.id.padEnd(28)} ${scenario.title}${suffix}`);
 		}
 
 		console.log("\nSkill variants:");

@@ -68,6 +68,10 @@ export interface Scenario {
 	/// `command` checks, and the transcript is empty. Use it for contracts a
 	/// deterministic test pins better than a stochastic agent run.
 	agent?: boolean;
+	/// Exclude this scenario from default `--all` and `--contract-only`
+	/// selection. It runs only when explicitly named by `--scenario` or when
+	/// `--include-opt-in` is passed.
+	optIn?: boolean;
 }
 
 export interface CommandResult {

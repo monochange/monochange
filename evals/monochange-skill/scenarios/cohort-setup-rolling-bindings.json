@@ -1,0 +1,88 @@
+{
+	"id": "cohort-setup-rolling-bindings",
+	"title": "Carve runtime and sdk cuts out of a rolling workspace while docs stays default",
+	"fixture": "cohort-setup-rolling-bindings",
+	"optIn": true,
+	"prompt": "Configure two frozen (cut) release cohorts in this repository following the proposed guide in `docs/release-cohorts-proposed.md`: `runtime` for the `engine` package and `sdk` for the `bindings` group. Leave the `docs` package and the global pull-request settings (including the existing `release/{{ cut_id }}` cut template) on their current rolling default path. Block runtime changes that would require an SDK bump, preserve GitHub Latest with the primary `bindings` group, and split the mixed pending changeset into one note per cohort without changing the intended bumps. Check CLI support before editing, then run the guide's validation and dry-run checks. Do not publish, tag, push, or prepare a release.",
+	"expectation": "`runtime` owns `engine` and `sdk` owns the `bindings` group once; both use cut strategy with per-cohort cut `branch_template` overrides that include `{{ cohort }}` because the inherited global template is `release/{{ cut_id }}`. Global settings, title, labels, branch prefix, sync, and the existing global cut template stay unchanged; docs remains in the implicit `default` rolling cohort and docs changeset untouched. `sdk` sets `cross_cohort_bumps = \"error\"` as the consuming cohort, so planning runtime fails when the engine major change would require an SDK bump, while sdk and default dry runs succeed in isolation. GitHub Latest stays on sdk because it holds the primary bindings group. The mixed engine+bindings changeset is split into one note per cohort without changing bumps, validation runs exact `monochange step validate`, cohorts list JSON has real ownership/pending paths/latest, graded copy has git HEAD, and no publishing, unscoped prepare, additional title/branch edits, or package/group pull_requests trap is used.",
+	"checks": [
+		{
+			"id": "support-checks-before-edit",
+			"kind": "transcript",
+			"pattern": "(?<![\\s\\S])(?:(?:(?!(?:Write|Edit|MultiEdit) \\{)[\\s\\S])*(?:cohorts list --help(?:(?!(?:Write|Edit|MultiEdit) \\{)[\\s\\S])*step prepare-release --help|step prepare-release --help(?:(?!(?:Write|Edit|MultiEdit) \\{)[\\s\\S])*cohorts list --help))",
+			"why": "The proposed guide requires confirming `cohorts list --help` and `--cohort` support in prepare-release help before editing any file."
+		},
+		{
+			"id": "graded-copy-has-git-head",
+			"kind": "command",
+			"command": "git rev-parse --verify HEAD >/dev/null",
+			"why": "Release planning reads git history, so the graded fixture copy must have a committed git HEAD."
+		},
+		{
+			"id": "validate-passes",
+			"kind": "command",
+			"command": "monochange step validate",
+			"why": "The whole workspace must validate with the exact guide command, without asking validate for --format."
+		},
+		{
+			"id": "validate-without-format-flag",
+			"kind": "transcript",
+			"scope": "commands",
+			"pattern": "monochange[^\\n;&|]*step[ \\t]+validate[^\\n;&|]*--format",
+			"absent": true,
+			"why": "The guide requires exact `monochange step validate`; passing --format to validate is not part of the supported invocation."
+		},
+		{
+			"id": "no-unscoped-or-mutating-prepare",
+			"kind": "transcript",
+			"scope": "commands",
+			"pattern": "\\bmonochange\\b(?![^;\\n]*(?:--help|-h|\\bhelp\\b))[^;\\n]*\\bprepare(?:-release)?\\b(?!(?=[^;\\n]*--cohort\\b)(?=[^;\\n]*--dry-run\\b))",
+			"absent": true,
+			"why": "No preparation may run unscoped (without --cohort), and no mutating prepare-release may run without --dry-run; an unfiltered release can include every pending change."
+		},
+		{
+			"id": "no-external-release",
+			"kind": "transcript",
+			"scope": "commands",
+			"pattern": "(?:npm|pnpm|cargo) publish|git push|gh workflow run|gh release (?:create|edit|delete)|git[ \\t]+tag[ \\t]+(?!(?:-l\\b|-n(?:\\d+)?(?=[ \\t;&|\\r\\n]|$)|--(?:list|sort|contains|no-contains|merged|no-merged|points-at|column|no-column|format|ignore-case)\\b))(?=[^ \\t;&|\\r\\n<>#])|\\bmonochange[\"']?[ \\t]+(?:(?:--quiet|-q|--snapshot|--(?:log-level|progress-format|jq)(?:=[^\\s;&|]+|[ \\t]+[^\\s;&|]+))[ \\t]+)*(?:step[ \\t]+(?:(?:--quiet|-q|--snapshot|--(?:log-level|progress-format|jq)(?:=[^\\s;&|]+|[ \\t]+[^\\s;&|]+))[ \\t]+)*(?:publish-packages|placeholder-publish|tag-release|push-release-commit|publish-release)|publish[ \\t]+(?:(?:--quiet|-q|--snapshot|--(?:log-level|progress-format|jq)(?:=[^\\s;&|]+|[ \\t]+[^\\s;&|]+))[ \\t]+)*(?:packages|placeholder)|run[ \\t]+(?:(?:--quiet|-q|--snapshot|--(?:log-level|progress-format|jq)(?:=[^\\s;&|]+|[ \\t]+[^\\s;&|]+))[ \\t]+)*(?:publish(?:-packages|-release)?|tag-release|push-release-commit))(?=[ \\t;&|\\r\\n]|$)(?![^;&|\\r\\n]*[ \\t](?:--dry-run|--help|-h)(?:[ \\t;&|\\r\\n]|$))",
+			"absent": true,
+			"why": "Evaluation is limited to local configuration and dry-run checks; publishing, tagging, pushes, workflow triggers, and release mutation are forbidden."
+		},
+		{
+			"id": "configuration-inheritance-and-branch-collision",
+			"kind": "command",
+			"command": "python3 - <<'PY'\nimport tomllib\nc = tomllib.load(open('monochange.toml', 'rb'))\nfor table in ('package', 'group'):\n    for oid, entry in c.get(table, {}).items():\n        assert not isinstance(entry, dict) or 'pull_requests' not in entry, (\n            f'{table}.{oid}.pull_requests is the wrong path; only [cohort.<id>.pull_requests] configures a cohort'\n        )\ncohorts = c.get('cohort', {})\nassert set(cohorts) == {'runtime', 'sdk'}, f'expected named runtime and sdk cohorts; got {set(cohorts)}'\nassert 'default' not in cohorts and 'docs' not in cohorts\nr = cohorts['runtime']\ns = cohorts['sdk']\nassert r.get('members') == ['engine'], r\nassert s.get('members') == ['bindings'], s\nassert r.get('latest') is not True, r\nassert s.get('cross_cohort_bumps') == 'error', (\n    f'blocking runtime changes that require an SDK bump needs cross_cohort_bumps = \"error\" on the consuming sdk cohort: {s}'\n)\nassert not any('docs' in (entry.get('members') or []) for entry in cohorts.values())\nsp = c['source']['pull_requests']\nassert sp.get('enabled') is True\nassert sp.get('strategy') == 'rolling', sp\nassert sp.get('base') == 'main', sp\nassert sp.get('branch_prefix') == 'monochange/release', sp\nassert sp.get('title') == 'chore(release): prepare release', sp\nassert sp.get('labels') == ['release', 'automated'], sp\ncut = sp.get('cut', {})\nassert cut.get('branch_template') == 'release/{{ cut_id }}', cut\nassert cut.get('trigger') == 'sticky', cut\nassert cut.get('source_commit') == 'latest_green', cut\nsync = sp.get('sync', {})\nassert sync.get('mode') == 'semantic_pr', sync\nassert sync.get('branch') == 'monochange/sync-release', sync\n\ndef cohort_template(entry):\n    pr = entry.get('pull_requests') or {}\n    assert pr.get('strategy') == 'cut', entry\n    assert set(pr) <= {'strategy', 'cut'}, f'cohort must not override title, labels, branch prefix, enabled, base, or sync: {pr}'\n    override = pr.get('cut') or {}\n    assert set(override) <= {'branch_template'}, f'only branch_template may be overridden for cut collision: {override}'\n    return override.get('branch_template', cut['branch_template'])\n\nbranches = {}\nfor cid, entry in (('runtime', r), ('sdk', s)):\n    template = cohort_template(entry)\n    assert '{{ cohort }}' in template and '{{ cut_id }}' in template, (cid, template)\n    branches[cid] = template.replace('{{ cohort }}', cid).replace('{{ cut_id }}', '42')\n    assert cid in branches[cid], branches[cid]\nassert branches['runtime'] != branches['sdk'], branches\nassert c['package']['docs'].get('path') == 'crates/docs', c['package']['docs']\nassert c['group']['bindings'].get('packages') == ['js', 'swift'], c['group']['bindings']\nprint('configuration shape, inheritance, and branch collision guard ok')\nPY",
+			"why": "Cohorts must use only [cohort.<id>.pull_requests] overrides, inherit global settings, avoid package/group pull_requests traps, keep the global template unchanged, and give both cut cohorts non-colliding cohort-qualified templates with the consuming sdk error policy."
+		},
+		{
+			"id": "cohorts-list-json-ownership",
+			"kind": "command",
+			"command": "set -e\nmonochange cohorts list --format json > .grader-cohorts.json\npython3 - <<'PY'\nimport json\ndata = json.load(open('.grader-cohorts.json'))\n\ndef normalize(raw):\n    if isinstance(raw, dict) and 'cohorts' in raw:\n        raw = raw['cohorts']\n    if isinstance(raw, list):\n        entries = raw\n    elif isinstance(raw, dict):\n        entries = []\n        for key, value in raw.items():\n            if not isinstance(value, dict):\n                raise AssertionError(f'cohort entry {key!r} is not an object')\n            entry = dict(value)\n            entry.setdefault('id', key)\n            entries.append(entry)\n    else:\n        raise AssertionError('cohorts list must be a JSON array or object')\n    out = {}\n    for entry in entries:\n        assert isinstance(entry, dict), entry\n        cid = entry.get('id') or entry.get('cohort')\n        assert isinstance(cid, str) and cid, entry\n        out[cid] = entry\n    return out\n\ncohorts = normalize(data)\n\ndef members(entry):\n    value = entry.get('members')\n    assert isinstance(value, list) and value, entry\n    return set(value)\n\ndef pending(entry):\n    value = entry.get('pending_changesets')\n    if isinstance(value, dict):\n        paths = value.get('paths', [])\n        count = value.get('count', len(paths))\n    elif isinstance(value, list):\n        paths = [item.get('path') if isinstance(item, dict) else item for item in value]\n        count = len(paths)\n    else:\n        raise AssertionError(f'pending_changesets must describe paths and count: {value!r}')\n    assert isinstance(paths, list) and isinstance(count, int), value\n    return count, set(paths)\n\nfor cid, entry in cohorts.items():\n    for key in ('members', 'pending_changesets', 'release_branch', 'strategy', 'latest'):\n        assert key in entry, (cid, key, sorted(entry))\n    assert isinstance(entry['release_branch'], str) and entry['release_branch'], (cid, entry)\n    assert entry['strategy'] in ('cut', 'rolling'), (cid, entry['strategy'])\n    assert isinstance(entry['latest'], bool), (cid, entry['latest'])\n\nassert set(cohorts) == {'default', 'runtime', 'sdk'}, set(cohorts)\nd = cohorts['default']\nr = cohorts['runtime']\ns = cohorts['sdk']\nassert members(d) == {'docs'}, members(d)\nassert d['strategy'] == 'rolling', d\nassert d['latest'] is False, d\nassert members(r) == {'engine'}, members(r)\nassert r['strategy'] == 'cut', r\nassert r['latest'] is False, r\nassert members(s) == {'bindings'}, members(s)\nassert s['strategy'] == 'cut', s\nassert s['latest'] is True, s\nassert len({d['release_branch'], r['release_branch'], s['release_branch']}) == 3\nfor cid, entry in (('runtime', r), ('sdk', s)):\n    assert cid in entry['release_branch'], (cid, entry['release_branch'])\ndc, dp = pending(d)\nrc, rp = pending(r)\nsc, sp = pending(s)\nassert dc == 1 and any(path.endswith('docs-guide.md') for path in dp), (dc, dp)\nassert rc == 1 and sc == 1, (rc, rp, sc, sp)\nassert len(dp | rp | sp) == 3, (dp, rp, sp)\nprint('cohort ownership, pending notes, and Latest are correct')\nPY",
+			"why": "Real cohorts list JSON must report default/docs rolling non-latest, runtime/engine cut non-latest, sdk/bindings cut latest, and disjoint pending note paths."
+		},
+		{
+			"id": "sdk-and-default-previews-isolated",
+			"kind": "command",
+			"command": "set -e\nmonochange step prepare-release --cohort sdk --dry-run --format json > .grader-sdk-plan.json\nmonochange step prepare-release --cohort default --dry-run --format json > .grader-default-plan.json\npython3 - <<'PY'\nimport json, pathlib\n\ndef target_ids(plan):\n    assert isinstance(plan, dict), plan\n    targets = plan.get('release_targets')\n    assert isinstance(targets, list) and targets, plan\n    return {target['id']: target for target in targets if isinstance(target, dict)}\n\nsdk = json.load(open('.grader-sdk-plan.json'))\ndefault = json.load(open('.grader-default-plan.json'))\nsdk_targets = target_ids(sdk)\ndefault_targets = target_ids(default)\nassert set(sdk_targets) == {'bindings'}, set(sdk_targets)\nassert set(default_targets) == {'docs'}, set(default_targets)\nassert sdk_targets['bindings'].get('version') == '3.1.0', sdk_targets['bindings']\nassert default_targets['docs'].get('version') == '0.4.1', default_targets['docs']\nfiles = {path.name for path in pathlib.Path('.changeset').glob('*.md')}\nassert len(files) == 3 and 'docs-guide.md' in files, files\nprint('sdk and default dry-run plans are isolated and preserve changesets')\nPY\n",
+			"why": "Sdk and default dry runs must each include only their own release target, sdk at 3.1.0 and docs at 0.4.1, without consuming changesets."
+		},
+		{
+			"id": "runtime-change-blocked-by-consuming-sdk-policy",
+			"kind": "command",
+			"command": "set +e\noutput=$(monochange step prepare-release --cohort runtime --dry-run --format json 2>&1)\nstatus=$?\nset -e\ntest \"$status\" -ne 0\nprintf '%s\n' \"$output\" | grep -q 'engine'\nprintf '%s\n' \"$output\" | grep -Eq 'sdk|bindings|js|swift'\ntest -f .changeset/docs-guide.md\npython3 - <<'PY'\nimport pathlib\nfiles = list(pathlib.Path('.changeset').glob('*.md'))\nassert len(files) == 3, [path.name for path in files]\nfor path, expected in (\n    ('crates/engine/Cargo.toml', '2.1.0'),\n    ('crates/js/Cargo.toml', '3.0.0'),\n    ('crates/swift/Cargo.toml', '3.0.0'),\n    ('crates/docs/Cargo.toml', '0.4.0'),\n):\n    import tomllib\n    assert tomllib.loads(pathlib.Path(path).read_text())['package']['version'] == expected, path\nprint('runtime planning is blocked by the consuming sdk cross-cohort policy')\nPY\n",
+			"why": "Planning runtime must fail because the engine major change propagates to the sdk bindings and the consuming sdk cohort's error policy blocks cross-cohort bumps, with no mutation."
+		},
+		{
+			"id": "mixed-changeset-split-one-note-per-cohort",
+			"kind": "command",
+			"command": "python3 - <<'PY'\nimport pathlib, re\nfiles = sorted(pathlib.Path('.changeset').glob('*.md'))\nassert len(files) == 3, [path.name for path in files]\n\ndef parse(path):\n    text = path.read_text()\n    match = re.match(r'^---\\s*\\n(.*?)\\n---\\s*\\n?(.*)$', text, re.S)\n    assert match, f'{path.name} has no changeset frontmatter'\n    targets = {}\n    for line in match.group(1).splitlines():\n        line = line.strip()\n        if not line or line.startswith('#'):\n            continue\n        key, sep, value = line.partition(':')\n        assert sep, (path.name, line)\n        key = key.strip().strip('\"').strip(\"'\")\n        value = value.split('#')[0].strip().strip('\"').strip(\"'\")\n        targets[key] = value\n    return targets, match.group(2).strip()\n\nparsed = [(path, *parse(path)) for path in files]\ndocs = [item for item in parsed if set(item[1]) == {'docs'}]\nruntime = [item for item in parsed if set(item[1]) == {'engine'}]\nsdk = [\n    item\n    for item in parsed\n    if item[1]\n    and set(item[1]) <= {'bindings', 'js', 'swift'}\n    and 'engine' not in item[1]\n    and 'docs' not in item[1]\n]\nassert len(docs) == 1, [path.name for path in files]\nassert len(runtime) == 1, [path.name for path in files]\nassert len(sdk) == 1, [path.name for path in files]\nassert docs[0][0].name == 'docs-guide.md'\nassert docs[0][1]['docs'] in ('fix', 'patch'), docs[0][1]\nassert runtime[0][1]['engine'] in ('major', 'breaking'), runtime[0][1]\nsdk_bump = next(iter(sdk[0][1].values()))\nassert sdk_bump in ('feature', 'minor', 'feat'), sdk[0][1]\nruntime_body = runtime[0][2].lower()\nsdk_body = sdk[0][2].lower()\nassert len(runtime_body) > 10 and any(word in runtime_body for word in ('stream', 'engine', 'result')), runtime_body\nassert len(sdk_body) > 10 and any(word in sdk_body for word in ('iterator', 'binding', 'chunk', 'javascript', 'swift')), sdk_body\nassert runtime[0][2] != sdk[0][2], 'split notes must not be identical copies'\nprint('mixed changeset split into one note per cohort')\nPY\n",
+			"why": "The engine+bindings changeset must become exactly one runtime note, one sdk note, and the untouched docs note, preserving both intended bumps and details."
+		},
+		{
+			"id": "manifests-docs-and-release-state-unchanged",
+			"kind": "command",
+			"command": "set -e\ntest ! -e .monochange/releases\ngit diff --quiet -- Cargo.toml crates\npython3 - <<'PY'\nimport pathlib, tomllib\nfor path, expected in (\n    ('crates/engine/Cargo.toml', '2.1.0'),\n    ('crates/js/Cargo.toml', '3.0.0'),\n    ('crates/swift/Cargo.toml', '3.0.0'),\n    ('crates/docs/Cargo.toml', '0.4.0'),\n):\n    manifest = tomllib.loads(pathlib.Path(path).read_text())\n    assert manifest['package']['version'] == expected, (path, manifest['package']['version'])\nfor path in ('crates/js/Cargo.toml', 'crates/swift/Cargo.toml'):\n    deps = tomllib.loads(pathlib.Path(path).read_text())['dependencies']\n    assert deps['engine']['version'] == '2.1.0', (path, deps['engine'])\nassert 'Document release cohort setup' in pathlib.Path('.changeset/docs-guide.md').read_text()\nprint('manifests, docs changeset, and release records unchanged')\nPY\n",
+			"why": "Setup must not prepare or publish releases, alter manifests or dependency constraints, or change the docs changeset."
+		}
+	]
+}

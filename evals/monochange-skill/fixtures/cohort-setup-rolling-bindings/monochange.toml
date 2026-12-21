@@ -1,0 +1,71 @@
+#:schema https://monochange.github.io/monochange/schemas/monochange.schema.json
+
+[defaults]
+package_type = "cargo"
+warn_on_group_mismatch = true
+
+[defaults.changelog]
+path = "{{ path }}/CHANGELOG.md"
+format = "keep_a_changelog"
+
+[changelog.sections]
+features_added = { heading = "Features", priority = 20 }
+fixes = { heading = "Fixes", priority = 30 }
+
+[changelog.types]
+feature = { bump = "minor", section = "features_added", description = "New functionality or capabilities added to the package" }
+fix = { bump = "patch", section = "fixes", description = "Bug fixes and error corrections" }
+
+[package.engine]
+path = "crates/engine"
+version_format = "namespaced"
+
+[package.js]
+path = "crates/js"
+
+[package.swift]
+path = "crates/swift"
+
+[package.docs]
+path = "crates/docs"
+version_format = "namespaced"
+publish = { enabled = false }
+
+[group.bindings]
+packages = ["js", "swift"]
+tag = true
+release = true
+version_format = "primary"
+
+[ecosystems.cargo]
+enabled = true
+
+[source]
+provider = "github"
+owner = "acme"
+repo = "runtime-bindings"
+
+[source.releases]
+enabled = true
+source = "monochange"
+branches = ["release/*"]
+
+[source.pull_requests]
+enabled = true
+strategy = "rolling"
+base = "main"
+branch_prefix = "monochange/release"
+title = "chore(release): prepare release"
+labels = ["release", "automated"]
+
+[source.pull_requests.cut]
+source_commit = "latest_green"
+trigger = "sticky"
+branch_template = "release/{{ cut_id }}"
+refresh_command = "/refresh"
+status_banner = true
+retention = "delete"
+
+[source.pull_requests.sync]
+mode = "semantic_pr"
+branch = "monochange/sync-release"
