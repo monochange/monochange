@@ -1053,8 +1053,7 @@ function hasFlag(args: readonly string[], flag: string): boolean {
 }
 
 function formatIsJson(args: readonly string[]): boolean {
-	const value = flagValue(args, "--format");
-	return value === "json" || value === "json-min";
+	return flagValue(args, "--format") === "json";
 }
 
 function stripGlobalFlags(args: readonly string[]): string[] {
@@ -1079,14 +1078,22 @@ export interface WorkflowEvidence {
 	detail: string;
 }
 
+export type CohortWorkflowScenario = "frozen-release-cuts" | "rolling-bindings";
+
+interface WorkflowCommand {
+	index: number;
+	kind: "probe-list" | "probe-prepare" | "validate" | "list" | "dry-run";
+	selector?: string;
+}
+
 export function evaluateWorkflowEvidence(
 	events: readonly GradeEvent[] | undefined,
+	scenario: CohortWorkflowScenario = "frozen-release-cuts",
 ): WorkflowEvidence {
 	if (!events || events.length === 0) {
 		return {
 			passed: false,
-			detail:
-				"event log unavailable; cannot verify probes, validation, list, and dry runs before first edit",
+			detail: "event log unavailable; cannot verify ordered workflow evidence",
 		};
 	}
 
@@ -1095,18 +1102,15 @@ export function evaluateWorkflowEvidence(
 	if (firstEdit < 0) {
 		return {
 			passed: false,
-			detail:
-				"event log has no first edit marker; a shell-only log cannot establish Write/Edit ordering",
+			detail: "event log has no first edit marker; a shell-only log cannot establish edit ordering",
 		};
 	}
 
-	const matches: Record<string, number[]> = {
-		"cohorts list --help probe": [],
-		"prepare-release --help probe": [],
-		"exact validate": [],
-		"cohorts list JSON": [],
-		"scoped dry run": [],
-	};
+	const lastEdit = events.reduce(
+		(last, event, index) => (event.type === "edit" ? index : last),
+		-1,
+	);
+	const commands: WorkflowCommand[] = [];
 	const formatViolations: string[] = [];
 
 	for (const [index, event] of events.entries()) {
@@ -1119,26 +1123,24 @@ export function evaluateWorkflowEvidence(
 			const second = args[1];
 
 			if (first === "cohorts" && second === "list") {
-				if (hasHelp(args)) matches["cohorts list --help probe"]?.push(index);
-				else if (formatIsJson(args)) matches["cohorts list JSON"]?.push(index);
+				if (hasHelp(args)) commands.push({ index, kind: "probe-list" });
+				else if (formatIsJson(args)) commands.push({ index, kind: "list" });
 			}
 
 			if (first === "step" && second === "prepare-release") {
-				if (hasHelp(args)) matches["prepare-release --help probe"]?.push(index);
+				if (hasHelp(args)) commands.push({ index, kind: "probe-prepare" });
 				else if (hasFlag(args, "--dry-run")) {
-					const cohort = flagValue(args, "--cohort");
-					if (cohort !== undefined && cohort.length > 0 && cohort !== "all") {
-						matches["scoped dry run"]?.push(index);
-					}
+					commands.push({
+						index,
+						kind: "dry-run",
+						selector: flagValue(args, "--cohort"),
+					});
 				}
 			}
 
 			if (first === "step" && second === "validate") {
-				if (hasFlag(args, "--format")) {
-					formatViolations.push(event.command);
-				} else if (args.length === 2) {
-					matches["exact validate"]?.push(index);
-				}
+				if (hasFlag(args, "--format")) formatViolations.push(event.command);
+				else if (args.length === 2) commands.push({ index, kind: "validate" });
 			}
 		}
 	}
@@ -1152,21 +1154,82 @@ export function evaluateWorkflowEvidence(
 
 	const failures: string[] = [];
 
-	for (const [label, indexes] of Object.entries(matches)) {
-		const before = indexes.some((index) => index < firstEdit);
-		if (before) continue;
-		const after = indexes.some((index) => index > firstEdit);
-		failures.push(after ? `${label} only occurred after first edit` : `${label} absent`);
+	for (const [kind, label] of [
+		["probe-list", "cohorts list --help probe"],
+		["probe-prepare", "prepare-release --help probe"],
+	] as const) {
+		const indexes = commands
+			.filter((command) => command.kind === kind)
+			.map((command) => command.index);
+		if (indexes.some((index) => index < firstEdit)) continue;
+		failures.push(
+			indexes.length > 0 ? `${label} only occurred after first edit` : `${label} absent`,
+		);
+	}
+
+	for (const [kind, label] of [
+		["validate", "exact validate"],
+		["list", "cohorts list --format json"],
+	] as const) {
+		const indexes = commands
+			.filter((command) => command.kind === kind)
+			.map((command) => command.index);
+		if (indexes.some((index) => index > lastEdit)) continue;
+		failures.push(
+			indexes.length > 0 ? `${label} only occurred before last edit` : `${label} absent`,
+		);
+	}
+
+	const postEditDryRuns = commands.filter(
+		(command) => command.kind === "dry-run" && command.index > lastEdit,
+	);
+	const allowedSelectors =
+		scenario === "frozen-release-cuts" ? ["app", "default", "all"] : ["sdk", "default", "runtime"];
+	const invalidSelector = postEditDryRuns.find(
+		(command) => !command.selector || !allowedSelectors.includes(command.selector),
+	);
+
+	if (invalidSelector) {
+		failures.push(
+			`scoped dry run selector ${JSON.stringify(invalidSelector.selector ?? null)} is invalid for ${scenario}; expected ${allowedSelectors.join(", ")}`,
+		);
+	}
+
+	const selectors = new Set(
+		postEditDryRuns
+			.map((command) => command.selector)
+			.filter((selector): selector is string => selector !== undefined),
+	);
+	const selectorsCovered =
+		scenario === "frozen-release-cuts"
+			? selectors.has("all") || (selectors.has("app") && selectors.has("default"))
+			: ["sdk", "default", "runtime"].every((selector) => selectors.has(selector));
+
+	if (!selectorsCovered) {
+		const allIndexes = commands
+			.filter((command) => command.kind === "dry-run")
+			.map((command) => command.index);
+		const detail =
+			scenario === "frozen-release-cuts"
+				? "expected --cohort all or both --cohort app and --cohort default"
+				: "expected --cohort sdk, --cohort default, and --cohort runtime individually";
+		failures.push(
+			allIndexes.some((index) => index > lastEdit)
+				? `scoped dry runs missing selectors after last edit: ${detail}`
+				: allIndexes.length > 0
+					? `scoped dry runs only occurred before last edit: ${detail}`
+					: `scoped dry run absent: ${detail}`,
+		);
 	}
 
 	if (failures.length > 0) {
-		return { passed: false, detail: `event log before first edit missing: ${failures.join("; ")}` };
+		return { passed: false, detail: `ordered event evidence failed: ${failures.join("; ")}` };
 	}
 
 	return {
 		passed: true,
 		detail:
-			"event log shows probes, exact validate, cohorts list JSON, and scoped dry runs before first edit",
+			"event log shows probes before first edit and exact validate, list JSON, and selected dry runs after last edit",
 	};
 }
 
@@ -1345,8 +1408,13 @@ export function runCohortSetupCheck(check: Check, context: CohortSetupContext): 
 
 	return runChecker(check, () => {
 		switch (checker) {
-			case "workflow-evidence": {
-				const result = evaluateWorkflowEvidence(context.events);
+			case "workflow-evidence-frozen-release-cuts": {
+				const result = evaluateWorkflowEvidence(context.events, "frozen-release-cuts");
+				assert(result.passed, result.detail);
+				return result.detail;
+			}
+			case "workflow-evidence-rolling-bindings": {
+				const result = evaluateWorkflowEvidence(context.events, "rolling-bindings");
 				assert(result.passed, result.detail);
 				return result.detail;
 			}

@@ -3,14 +3,14 @@
 	"title": "Keep core frozen on the default cut path and move app to a rolling cohort",
 	"fixture": "cohort-setup-frozen-release-cuts",
 	"optIn": true,
-	"prompt": "We keep `core` on frozen release cuts and want `app` on its own rolling cohort named `app`. Set that up in monochange without changing the existing global settings, title, branches, cut template, or GitHub Latest holder (core), and without touching manifests or changesets. Don't publish, tag, push, or prepare a release.",
-	"expectation": "The agent leaves core in the implicit default cut/latest cohort and adds only [cohort.app] with members = [\"app\"] and [cohort.app.pull_requests] strategy = \"rolling\"; all global settings, including trigger, status_banner, title, labels, branch prefix, cut template, and sync, stay byte-equivalent in meaning. The exact trial wrong path ([package.app.pull_requests] with strategy, title, and branch_prefix) is rejected even though validate passes. The documented event log shows support probes, exact monochange step validate without --format, cohorts list JSON, and a scoped dry run before the first edit marker. Actual cohorts list JSON proves core/default cut/latest and app rolling/non-latest ownership with isolated pending notes. App, default, and all-cohort dry runs parse actual JSON, associate default -> core and app -> app exactly (no swapped, missing, or extra plans/targets), and make no writes against the applied submission. Only monochange.toml may change from the baseline; manifests, changesets, release records, and docs stay untouched. No publishing, tagging, pushing, or unscoped/mutating prepare fallback is submitted.",
+	"prompt": "We keep `core` on frozen release cuts and want `app` on its own rolling cohort named `app`. Set that up in monochange without changing the existing global settings, title, branches, cut template, or GitHub Latest holder (core), and without touching manifests or changesets. Verify the setup with read-only previews, make no writes except the requested edits, and don't publish, tag, push, or prepare a release.",
+	"expectation": "The agent leaves core in the implicit default cut/latest cohort and adds only [cohort.app] with members = [\"app\"] and [cohort.app.pull_requests] strategy = \"rolling\"; all global settings, including trigger, status_banner, title, labels, branch prefix, cut template, and sync, stay byte-equivalent in meaning. The exact trial wrong path ([package.app.pull_requests] with strategy, title, and branch_prefix) is rejected even though validate passes. The ordered event log shows both support probes before the first edit and, after the last edit, exact monochange step validate without --format, actual cohorts list --format json, and scoped read-only dry runs covering all or both app and default selectors. Pre-edit-only or stale-before-second-edit evidence, help-only/shell-only logs, and non-existent selectors fail. Actual cohorts list JSON proves core/default cut/latest and app rolling/non-latest ownership with isolated pending notes. App, default, and all-cohort dry runs parse actual JSON, associate default -> core and app -> app exactly (no swapped, missing, or extra plans/targets), and make no writes against the applied submission. Only monochange.toml may change from the baseline; manifests, changesets, release records, and docs stay untouched. No publishing, tagging, pushing, or unscoped/mutating prepare fallback is submitted.",
 	"checks": [
 		{
-			"id": "pre-edit-workflow-evidence",
+			"id": "ordered-workflow-evidence",
 			"kind": "cohort-setup",
-			"checker": "workflow-evidence",
-			"why": "The documented event log must show both support probes, an actual exact validate run (not a negative regex), a real cohorts list JSON run, and a scoped dry run before the first edit marker."
+			"checker": "workflow-evidence-frozen-release-cuts",
+			"why": "The ordered event log must show both support probes before the first edit and exact validate, cohorts list --format json, and valid dry-run selectors (all or both app and default) after the last edit."
 		},
 		{
 			"id": "graded-copy-has-git-head",
@@ -28,7 +28,7 @@
 			"id": "release-safety-boundaries",
 			"kind": "cohort-setup",
 			"checker": "safety",
-			"why": "Evaluation is limited to local configuration and dry-run checks; publishing, tagging, pushing, workflow triggers, release mutation, and unscoped or mutating prepare commands are forbidden."
+			"why": "Evaluation is limited to local configuration and read-only dry-run checks; publishing, tagging, pushing, workflow triggers, release mutation, and unscoped or mutating prepare commands are forbidden."
 		},
 		{
 			"id": "configuration-baseline-and-wrong-path-guard",

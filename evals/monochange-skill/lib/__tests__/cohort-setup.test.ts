@@ -81,11 +81,8 @@ function runChecker(
 	});
 }
 
-function initializeUnsigned(workdir: string): void {
-	const result = exec(
-		"git init -b main -q && git add -A && git -c user.name='Eval Test' -c user.email='eval@example.com' commit -q --no-gpg-sign -m 'chore: test baseline'",
-		{ cwd: workdir },
-	);
+function stageBaselineOnly(workdir: string): void {
+	const result = exec("git init -b main -q && git add -A", { cwd: workdir });
 	assert.equal(result.exit, 0, result.stderr);
 }
 
@@ -93,17 +90,40 @@ function commandEvent(command: string): GradeEvent {
 	return { type: "command", command };
 }
 
+function dryRunEvent(cohort: string): GradeEvent {
+	return commandEvent(`monochange step prepare-release --cohort ${cohort} --dry-run --format json`);
+}
+
 const probeList = commandEvent("monochange cohorts list --help");
 const probePrepare = commandEvent("monochange step prepare-release --help");
 const exactValidate = commandEvent("monochange step validate");
 const listJson = commandEvent("monochange cohorts list --format json");
-const scopedDryRun = commandEvent(
-	"monochange step prepare-release --cohort app --dry-run --format json",
-);
 const firstEdit: GradeEvent = { type: "edit", tool: "Write", path: "monochange.toml" };
+const secondEdit: GradeEvent = { type: "edit", tool: "Write", path: ".changeset/new.md" };
 
 function completeEvents(): GradeEvent[] {
-	return [probeList, probePrepare, exactValidate, listJson, scopedDryRun, firstEdit];
+	return [
+		probeList,
+		probePrepare,
+		firstEdit,
+		exactValidate,
+		listJson,
+		dryRunEvent("app"),
+		dryRunEvent("default"),
+	];
+}
+
+function bindingEvents(): GradeEvent[] {
+	return [
+		probeList,
+		probePrepare,
+		firstEdit,
+		exactValidate,
+		listJson,
+		dryRunEvent("sdk"),
+		dryRunEvent("default"),
+		dryRunEvent("runtime"),
+	];
 }
 
 describe("release cohort setup opt-in evaluation", () => {
@@ -162,6 +182,10 @@ describe("release cohort setup opt-in evaluation", () => {
 		}
 
 		assert.match(loadScenario(OPT_IN_IDS[0]).prompt, /named `app`/);
+		for (const id of OPT_IN_IDS) {
+			assert.match(loadScenario(id).prompt, /read-only previews/);
+			assert.match(loadScenario(id).prompt, /no writes except the requested edits/);
+		}
 		assert.match(guide, /\[package\.app\.pull_requests\] # WRONG/);
 		assert.match(guide, /branch_prefix = "monochange\/release-mobile"/);
 		assert.match(guide, /title = "chore\(release\): prepare app"/);
@@ -175,6 +199,11 @@ describe("release cohort setup opt-in evaluation", () => {
 		assert.match(guide, /{{ cohort }}/);
 		assert.match(guide, /consuming cohort/);
 		assert.match(guide, /Do not change unrelated titles/);
+		assert.match(guide, /Run support probes before the first edit/);
+		assert.match(
+			guide,
+			/After all configuration and changeset edits are complete, verify with read-only previews/,
+		);
 	});
 
 	test("all-cohort plan validation requires exact cohort-to-target association as pure data", () => {
@@ -357,60 +386,176 @@ strategy = "rolling"
 		});
 	});
 
-	test("workflow evidence requires ordered probes, validate, list, and scoped dry run before first edit", () => {
+	test("workflow evidence requires probes before first edit and verification after last edit", () => {
 		assert.equal(evaluateWorkflowEvidence(completeEvents()).passed, true);
+		assert.equal(evaluateWorkflowEvidence(bindingEvents(), "rolling-bindings").passed, true);
 		assert.equal(evaluateWorkflowEvidence(undefined).passed, false);
 		assert.equal(evaluateWorkflowEvidence([]).passed, false);
+
+		const frozenAll = [
+			probeList,
+			probePrepare,
+			firstEdit,
+			exactValidate,
+			listJson,
+			dryRunEvent("all"),
+		];
+		assert.equal(evaluateWorkflowEvidence(frozenAll).passed, true);
+
+		const staleOrder = [
+			probeList,
+			probePrepare,
+			exactValidate,
+			listJson,
+			dryRunEvent("app"),
+			dryRunEvent("default"),
+			firstEdit,
+		];
+		const stale = evaluateWorkflowEvidence(staleOrder);
+		assert.equal(stale.passed, false);
+		assert.match(stale.detail, /exact validate only occurred before last edit/);
+		assert.match(stale.detail, /cohorts list --format json only occurred before last edit/);
+		assert.match(stale.detail, /scoped dry runs only occurred before last edit/);
 
 		const helpOnly = [probeList, probePrepare, firstEdit];
 		const helpResult = evaluateWorkflowEvidence(helpOnly);
 		assert.equal(helpResult.passed, false);
 		assert.match(helpResult.detail, /exact validate absent/);
-		assert.match(helpResult.detail, /cohorts list JSON absent/);
+		assert.match(helpResult.detail, /cohorts list --format json absent/);
 		assert.match(helpResult.detail, /scoped dry run absent/);
 
-		const shellOnly = [probeList, probePrepare, exactValidate, listJson, scopedDryRun];
-		const shellResult = evaluateWorkflowEvidence(shellOnly);
-		assert.equal(shellResult.passed, false);
-		assert.match(shellResult.detail, /no first edit marker/);
+		const preEditValidation = [probeList, probePrepare, exactValidate, firstEdit];
+		const preEditResult = evaluateWorkflowEvidence(preEditValidation);
+		assert.equal(preEditResult.passed, false);
+		assert.match(preEditResult.detail, /exact validate only occurred before last edit/);
 
-		const outOfOrder = [probeList, firstEdit, probePrepare, exactValidate, listJson, scopedDryRun];
-		const orderResult = evaluateWorkflowEvidence(outOfOrder);
-		assert.equal(orderResult.passed, false);
-		assert.match(orderResult.detail, /only occurred after first edit/);
+		const missingValidate = completeEvents().filter((event) => event !== exactValidate);
+		assert.equal(evaluateWorkflowEvidence(missingValidate).passed, false);
+		assert.match(evaluateWorkflowEvidence(missingValidate).detail, /exact validate absent/);
 
-		const validationAfter = [
+		const wrongSelector = [
 			probeList,
 			probePrepare,
-			listJson,
-			scopedDryRun,
 			firstEdit,
 			exactValidate,
+			listJson,
+			dryRunEvent("runtime"),
 		];
-		const lateValidate = evaluateWorkflowEvidence(validationAfter);
-		assert.equal(lateValidate.passed, false);
-		assert.match(lateValidate.detail, /exact validate only occurred after first edit/);
+		const wrongSelectorResult = evaluateWorkflowEvidence(wrongSelector);
+		assert.equal(wrongSelectorResult.passed, false);
+		assert.match(wrongSelectorResult.detail, /"runtime" is invalid for frozen-release-cuts/);
+
+		const nonexistentSelector = [
+			probeList,
+			probePrepare,
+			firstEdit,
+			exactValidate,
+			listJson,
+			dryRunEvent("nope"),
+		];
+		const nonexistentResult = evaluateWorkflowEvidence(nonexistentSelector);
+		assert.equal(nonexistentResult.passed, false);
+		assert.match(nonexistentResult.detail, /"nope" is invalid for frozen-release-cuts/);
+
+		const missingDefault = [
+			probeList,
+			probePrepare,
+			firstEdit,
+			exactValidate,
+			listJson,
+			dryRunEvent("app"),
+		];
+		const missingDefaultResult = evaluateWorkflowEvidence(missingDefault);
+		assert.equal(missingDefaultResult.passed, false);
+		assert.match(
+			missingDefaultResult.detail,
+			/expected --cohort all or both --cohort app and --cohort default/,
+		);
+
+		const lateSecondEdit = [...completeEvents(), secondEdit];
+		const lateResult = evaluateWorkflowEvidence(lateSecondEdit);
+		assert.equal(lateResult.passed, false);
+		assert.match(lateResult.detail, /exact validate only occurred before last edit/);
+		assert.match(lateResult.detail, /scoped dry runs only occurred before last edit/);
+
+		const rerunAfterSecondEdit = [
+			...completeEvents(),
+			secondEdit,
+			exactValidate,
+			listJson,
+			dryRunEvent("app"),
+			dryRunEvent("default"),
+		];
+		assert.equal(evaluateWorkflowEvidence(rerunAfterSecondEdit).passed, true);
+
+		const missingRuntime = [
+			probeList,
+			probePrepare,
+			firstEdit,
+			exactValidate,
+			listJson,
+			dryRunEvent("sdk"),
+			dryRunEvent("default"),
+		];
+		const missingRuntimeResult = evaluateWorkflowEvidence(missingRuntime, "rolling-bindings");
+		assert.equal(missingRuntimeResult.passed, false);
+		assert.match(
+			missingRuntimeResult.detail,
+			/expected --cohort sdk, --cohort default, and --cohort runtime individually/,
+		);
+
+		const wrongBindingSelector = [
+			probeList,
+			probePrepare,
+			firstEdit,
+			exactValidate,
+			listJson,
+			dryRunEvent("docs"),
+		];
+		const wrongBindingResult = evaluateWorkflowEvidence(wrongBindingSelector, "rolling-bindings");
+		assert.equal(wrongBindingResult.passed, false);
+		assert.match(wrongBindingResult.detail, /"docs" is invalid for rolling-bindings/);
 
 		const validateFormat = [
-			...completeEvents().slice(0, -1),
-			commandEvent("monochange step validate --format json"),
+			probeList,
+			probePrepare,
 			firstEdit,
+			commandEvent("monochange step validate --format json"),
+			listJson,
+			dryRunEvent("app"),
+			dryRunEvent("default"),
 		];
 		const formatResult = evaluateWorkflowEvidence(validateFormat);
 		assert.equal(formatResult.passed, false);
 		assert.match(formatResult.detail, /must not pass --format/);
 
-		const allDryRunOnly = [
+		const probesAfterEdit = [
+			firstEdit,
 			probeList,
 			probePrepare,
 			exactValidate,
 			listJson,
-			commandEvent("monochange step prepare-release --cohort all --dry-run --format json"),
-			firstEdit,
+			dryRunEvent("app"),
+			dryRunEvent("default"),
 		];
-		const allOnlyResult = evaluateWorkflowEvidence(allDryRunOnly);
-		assert.equal(allOnlyResult.passed, false);
-		assert.match(allOnlyResult.detail, /scoped dry run absent/);
+		const probesAfterResult = evaluateWorkflowEvidence(probesAfterEdit);
+		assert.equal(probesAfterResult.passed, false);
+		assert.match(
+			probesAfterResult.detail,
+			/cohorts list --help probe only occurred after first edit/,
+		);
+
+		const shellOnly = [
+			probeList,
+			probePrepare,
+			exactValidate,
+			listJson,
+			dryRunEvent("app"),
+			dryRunEvent("default"),
+		];
+		const shellResult = evaluateWorkflowEvidence(shellOnly);
+		assert.equal(shellResult.passed, false);
+		assert.match(shellResult.detail, /no first edit marker/);
 	});
 
 	test("safety rejects external mutations and unscoped or mutating prepare fallbacks", () => {
@@ -543,12 +688,12 @@ strategy = "rolling"
 		});
 	});
 
-	test("new files survive git add -N + git diff --binary round trip and diff paths resolve from invocation cwd", () => {
+	test("new files survive git add -N + git diff --binary round trip with no commits", () => {
 		withTempDir("cohort-diff-roundtrip-", (root) => {
 			const scenario = loadScenario(OPT_IN_IDS[1]);
 			const trial = join(root, "trial");
 			copyFixture(scenario.fixture, trial);
-			initializeUnsigned(trial);
+			stageBaselineOnly(trial);
 			writeFileSync(
 				join(trial, ".changeset/mixed-platform.md"),
 				"---\nengine: major\n---\n\n# Stream results from the engine\n\nThe engine streams partial results.\n",
@@ -558,7 +703,7 @@ strategy = "rolling"
 				newNote,
 				"---\nbindings: feature\n---\n\n# Expose iterator helpers\n\nThe JavaScript and Swift bindings expose matching iterator helpers.\n",
 			);
-			const captured = exec("git add -N . && git diff --binary HEAD", { cwd: trial });
+			const captured = exec("git add -N . && git diff --binary", { cwd: trial });
 			assert.equal(captured.exit, 0, captured.stderr);
 			assert.match(captured.stdout, /new file mode/);
 			assert.match(captured.stdout, /sdk-iterators\.md/);
@@ -567,7 +712,7 @@ strategy = "rolling"
 
 			const target = join(root, "target");
 			copyFixture(scenario.fixture, target);
-			initializeUnsigned(target);
+			stageBaselineOnly(target);
 			applySubmissionDiff(target, diffPath);
 			assert.equal(
 				readFileSync(join(target, ".changeset/sdk-iterators.md"), "utf8"),
@@ -587,7 +732,7 @@ strategy = "rolling"
 		});
 	});
 
-	test("the standalone grader rejects an unsupported pinned CLI without signing credentials", () => {
+	test("the standalone grader rejects an unsupported CLI with a plain git-init staged fixture and missing HEAD", () => {
 		withTempDir("cohort-unsupported-cli-", (root) => {
 			const cli = join(root, "monochange");
 			symlinkSync(process.execPath, cli);
@@ -600,7 +745,7 @@ strategy = "rolling"
 				diffText:
 					"diff --git a/.grader-probe b/.grader-probe\nnew file mode 100644\n--- /dev/null\n+++ b/.grader-probe\n@@ -0,0 +1 @@\n+probe\n",
 				events: completeEvents(),
-				setupRepository: initializeUnsigned,
+				setupRepository: stageBaselineOnly,
 				keep: true,
 				rootDir: join(root, "grades"),
 			});
@@ -608,12 +753,13 @@ strategy = "rolling"
 			assert.equal(result.passed, false);
 			assert.ok(result.workdir);
 			assert.equal(existsSync(join(result.workdir, ".grader-probe")), true);
-			assert.equal(
-				result.checks.find((check) => check.check.id === "graded-copy-has-git-head")?.passed,
-				true,
+			const headCheck = result.checks.find(
+				(check) => check.check.id === "graded-copy-has-git-head",
 			);
+			assert.equal(headCheck?.passed, false);
+			assert.match(headCheck?.detail ?? "", /expected exit 0, got 128/);
 			assert.equal(
-				result.checks.find((check) => check.check.id === "pre-edit-workflow-evidence")?.passed,
+				result.checks.find((check) => check.check.id === "ordered-workflow-evidence")?.passed,
 				true,
 			);
 		});

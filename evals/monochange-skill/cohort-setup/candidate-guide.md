@@ -41,7 +41,7 @@ strategy = "rolling"
 - **Consuming dependency policy:** set `cross_cohort_bumps` on the consuming cohort: `"handoff"` (default) defers the dependency bump to its next PR, `"error"` blocks a change that requires a cross-cohort bump, and `"ignore"` skips it.
 - **Latest:** GitHub Latest follows the `version_format = "primary"` owner, otherwise the `default` cohort. Set `latest = true` on at most one cohort and `latest = false` on the previous named holder; preserve the existing Latest unless asked to move it.
 
-Validate the whole workspace once with the exact command (no `--format`):
+After all configuration and changeset edits are complete, verify with read-only previews; make no writes except the requested edits, and rerun the checks after any later edit. Run support probes before the first edit, then after the last edit run the whole-workspace validation once with the exact command (no `--format`):
 
 ```sh
 monochange step validate
@@ -50,4 +50,4 @@ monochange step prepare-release --cohort all --dry-run --format json
 monochange step prepare-release --cohort <id> --dry-run --format json
 ```
 
-Compare each dry-run plan with its member ids and pending notes. Preview a named cohort by id, or `default` for unassigned owners. Use `--cohort all` only with `--dry-run`. Select one cohort for every mutating command, and never run a release command without a cohort.
+Compare each dry-run plan with its member ids and pending notes. Preview a named cohort by id, or `default` for unassigned owners. Preview `all` or both `default` and each named cohort when all previews succeed; when a cohort is expected to block a cross-cohort bump, preview `default`, that cohort, and the blocking cohort individually (for example `default`, `sdk`, and `runtime`). Use `--cohort all` only with `--dry-run`. Select one cohort for every mutating command, and never run a release command without a cohort.

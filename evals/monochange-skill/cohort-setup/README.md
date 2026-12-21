@@ -33,16 +33,18 @@ Do not route DeepSeek through the Claude-only `runAgent`/`eval:skill` agent runn
    (cd "$trial" && git init -b main -q && git add -A && git commit -S -qm 'chore: trial baseline')
    ```
 
-   Use `cohort-setup-rolling-bindings` for the second prompt. The trial agent sees only the fixture workspace and one prompt from [prompts.md](prompts.md); give it no grading rubric, scenario checks, or prior feedback.
+   Use `cohort-setup-rolling-bindings` for the second prompt. The trial agent sees only the fixture workspace and one prompt from [prompts.md](prompts.md); give it no grading rubric, scenario checks, or prior feedback. Prompts ask for read-only previews and no writes except the requested edits.
 
 2. Start a fresh DeepSeek V4.1 Flash agent in `$trial` with the chosen clean prompt. Ask it to make its first-attempt edits without questions or follow-up feedback and return the first file diff. Capture an ordered JSONL **event log** at `$submission/events.jsonl` with exactly two event types:
 
    ```jsonl
    {"type":"command","command":"monochange cohorts list --help"}
+   {"type":"command","command":"monochange step prepare-release --help"}
    {"type":"edit","tool":"Write","path":"monochange.toml"}
+   {"type":"command","command":"monochange step validate"}
    ```
 
-   Record every submitted Bash call as a `command` event in order. Emit an `edit` event (at least the first edit marker) at the first file mutation, whether a Write/Edit/MultiEdit tool call or a shell command that edits the workspace, before later events. The grader requires the first edit marker and verifies that probes, exact validation, list JSON, and scoped dry runs all appear before it. A help-only log fails, and a shell-only command log cannot establish first-edit ordering.
+   Record every submitted Bash call as a `command` event in order. Emit an `edit` event for **every** workspace file modification, including the first edit marker, whether a Write/Edit/MultiEdit tool call or a shell command that edits the workspace. Only the two support probes belong before the first edit. Exact validation, `cohorts list --format json`, and read-only scoped dry runs must appear after the last edit event (rerun after any later edit). Frozen selectors must be `--cohort all` or both `--cohort app` and `--cohort default`; bindings selectors must be `--cohort sdk`, `--cohort default`, and `--cohort runtime` individually (runtime is expected to block). Help-only, shell-only, pre-edit-only, stale-before-last-edit, absent, and wrong-selector logs fail.
 
 3. Capture the first file diff with new files included (`git diff` alone drops new split changesets):
 
@@ -62,18 +64,18 @@ Do not route DeepSeek through the Claude-only `runAgent`/`eval:skill` agent runn
      --events "$submission/events.jsonl"
    ```
 
-   The grader resolves `--diff` and `--events` relative to the invocation working directory before it changes into a temporary workspace. It copies the static fixture, creates a real signed baseline commit, applies the submitted diff (including new files), grades a separate isolated copy with `gradeAll`, and runs support probes first. `lib/paths.ts` resolves `<repo>/target/debug/monochange` or `MONOCHANGE_EVAL_CLI_PATH` and never falls back to `PATH`. If the CLI lacks `cohorts list` or `--cohort`, or the event evidence is absent/out of order, the run exits nonzero. The grader exits 0 only when the support check and every check pass.
+   The grader resolves `--diff` and `--events` relative to the invocation working directory before it changes into a temporary workspace. It copies the static fixture, creates a real signed baseline commit, applies the submitted diff (including new files), grades a separate isolated copy with `gradeAll`, and runs support probes first. `lib/paths.ts` resolves `<repo>/target/debug/monochange` or `MONOCHANGE_EVAL_CLI_PATH` and never falls back to `PATH`. If the CLI lacks `cohorts list` or `--cohort`, or event evidence is absent/out of order, the run exits nonzero. The grader exits 0 only when the support check and every check pass.
 
 ## Checks and limits
 
 Both scenarios grade:
 
-- pre-edit event order for support probes, actual exact `monochange step
-  validate` (no `--format`), `cohorts list --format json`, and a scoped dry run before the first edit marker, plus release safety boundaries;
+- ordered event evidence for both support probes before the first edit, then actual exact `monochange step validate` (no `--format`), `cohorts list --format json`, and scenario-valid scoped dry runs after the last edit, plus release safety boundaries;
+- read-only verification semantics: prompts ask agents to verify with read-only previews and make no writes except the requested edits;
 - real `cohorts list --format json` ownership/pending paths/strategy/Latest and actual `prepare-release` dry-run JSON; `--cohort all` requires exact cohort-to-target association (swapped, missing, or extra plans fail);
 - baseline diffing that rejects unrelated files, unrelated keys such as `trigger`/`status_banner`, the package/group `pull_requests` wrong path, and edits to protected changesets (including `docs-guide.md`), while allowing only the intended config and split `.changeset/*.md` files;
 - dry-run isolation by snapshotting the applied submission before and after all preview commands, so any write during a dry run fails;
 - one note per cohort with preserved bumps/details, unchanged global settings and branch-template collision overrides, consuming `cross_cohort_bumps =
   "error"`, preserved Latest, and no publishing/tagging/pushing/release mutations.
 
-The transcripts are lexical checks, not a shell sandbox. The fixtures are small static synthetic workspaces. The current checkout's built CLI does not support release cohorts yet; therefore positive-path execution cannot pass until the feature lands, and only unsupported-CLI rejection and incorrect-answer rejection are demonstrated here. Do not weaken the support precheck or add a fake working CLI to manufacture a pass. Unit tests use an unsigned Git seam so default Vitest CI does not need signing credentials; the real grader always creates its signed baseline commit.
+The transcripts are lexical checks, not a shell sandbox. The fixtures are small static synthetic workspaces. The current checkout's built CLI does not support release cohorts yet; therefore positive-path execution cannot pass until the feature lands, and only unsupported-CLI rejection and incorrect-answer rejection are demonstrated here. Do not weaken the support precheck or add a fake working CLI to manufacture a pass. Unit tests stage fixtures with plain `git init`/`git add` and do not create commits, so default Vitest CI does not need signing credentials; the real grader always creates its signed baseline commit on its fixture copy.
