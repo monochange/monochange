@@ -1715,41 +1715,55 @@ pub async fn lookup_latest_green_commit(
 
 /// Find an active open cut pull request whose head branch starts with `head_prefix`
 /// and whose body carries monochange's cut metadata marker.
+///
+/// Walks pages of open pull requests until a match is found or a short page
+/// shows there are no more results.
 pub async fn find_active_cut_pull_request(
 	source: &SourceConfiguration,
 	head_prefix: &str,
 ) -> MonochangeResult<Option<ActiveCutPullRequest>> {
+	const PAGE_SIZE: usize = 100;
+
 	let client = github_client_from_env(source).await?;
-	let path = format!(
-		"/repos/{}/{}/pulls?state=open&per_page=50",
-		source.owner, source.repo
-	);
-	let pulls: Vec<GitHubExistingPullRequest> = get_json(&client, &path).await?;
 	let prefix = head_prefix.trim_end_matches('/');
+	let mut page = 1_u32;
 
-	for pull in pulls {
-		let matches_head = pull.head.ref_name == prefix
-			|| pull
-				.head
-				.ref_name
-				.strip_prefix(prefix)
-				.is_some_and(|rest| rest.starts_with('/'));
-		let body = pull.body.unwrap_or_default();
+	loop {
+		let path = format!(
+			"/repos/{}/{}/pulls?state=open&per_page={PAGE_SIZE}&page={page}",
+			source.owner, source.repo
+		);
+		let pulls: Vec<GitHubExistingPullRequest> = get_json(&client, &path).await?;
+		let has_next_page = pulls.len() >= PAGE_SIZE;
 
-		if matches_head && body.contains(monochange_hosting::cut::CUT_META_START) {
-			return Ok(Some(ActiveCutPullRequest {
-				number: pull.number,
-				head_branch: pull.head.ref_name,
-				base_branch: pull.base.ref_name,
-				title: pull.title,
-				body,
-				url: pull.html_url.unwrap_or_default(),
-				head_sha: pull.head.sha,
-			}));
+		for pull in pulls {
+			let matches_head = pull.head.ref_name == prefix
+				|| pull
+					.head
+					.ref_name
+					.strip_prefix(prefix)
+					.is_some_and(|rest| rest.starts_with('/'));
+			let body = pull.body.unwrap_or_default();
+
+			if matches_head && body.contains(monochange_hosting::cut::CUT_META_START) {
+				return Ok(Some(ActiveCutPullRequest {
+					number: pull.number,
+					head_branch: pull.head.ref_name,
+					base_branch: pull.base.ref_name,
+					title: pull.title,
+					body,
+					url: pull.html_url.unwrap_or_default(),
+					head_sha: pull.head.sha,
+				}));
+			}
 		}
-	}
 
-	Ok(None)
+		if !has_next_page {
+			return Ok(None);
+		}
+
+		page += 1;
+	}
 }
 
 /// Patch only the body of an open cut pull request (used for sticky status banner

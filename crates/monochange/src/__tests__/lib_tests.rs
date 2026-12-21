@@ -88,6 +88,59 @@ use crate::workspace_ops::change_type_default_bump;
 use crate::workspace_ops::prepare_release_execution_with_file_diffs;
 use crate::workspace_ops::render_interactive_changeset_markdown;
 
+#[tokio::test(flavor = "multi_thread")]
+async fn execute_publish_packages_step_resolves_from_ref() {
+	let tempdir = tempdir().unwrap_or_else(|error| panic!("tempdir: {error}"));
+	let root = tempdir.path();
+	copy_fixture("publish-packages-from/release-commit", root);
+	init_git_repo(root);
+	git_in_temp_repo(root, &["add", "."]);
+	git_in_temp_repo(root, &["commit", "-m", "chore(release): prepare release"]);
+	let configuration =
+		load_workspace_configuration(root).unwrap_or_else(|error| panic!("configuration: {error}"));
+
+	let publish_command = CliCommandDefinition {
+		name: "publish".to_string(),
+		help_text: None,
+		inputs: Vec::new(),
+		steps: vec![CliStepDefinition::PublishPackages {
+			name: None,
+			when: None,
+			always_run: false,
+			inputs: BTreeMap::from([
+				(
+					"from".to_string(),
+					monochange_core::CliStepInputValue::Inherited,
+				),
+				(
+					"format".to_string(),
+					monochange_core::CliStepInputValue::Inherited,
+				),
+			]),
+		}],
+		dry_run: true,
+	};
+
+	let error = execute_cli_command(
+		root,
+		&configuration,
+		&publish_command,
+		true,
+		BTreeMap::from([
+			("from".to_string(), vec!["missing-ref".to_string()]),
+			("format".to_string(), vec!["json".to_string()]),
+		]),
+	)
+	.await
+	.expect_err("invalid from ref should fail the publish step");
+	let message = error.to_string();
+
+	assert!(
+		message.contains("could not resolve ref `missing-ref` to a commit"),
+		"unexpected error: {message}"
+	);
+}
+
 async fn execute_cli_command(
 	root: &Path,
 	configuration: &monochange_core::WorkspaceConfiguration,

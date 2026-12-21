@@ -219,9 +219,10 @@ async fn build_publish_readiness_report_for_publish(
 	if let Some(prepared_release) = prepared_release {
 		let input_fingerprint = publish_readiness_input_fingerprint(root, configuration)?;
 		let publication_targets =
-			package_publish::release_record_package_publications_from_prepared_or_head(
+			package_publish::release_record_package_publications_from_prepared_or_ref(
 				root,
 				Some(prepared_release),
+				"HEAD",
 			)
 			.await?
 			.publications;

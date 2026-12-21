@@ -880,7 +880,7 @@
 				},
 				{
 					"additionalProperties": false,
-					"description": "Publish package versions from durable monochange release state.",
+					"description": "Publish package versions from durable monochange release state.\n\nReads a prepared release artifact, or the release record at a git ref\n(default `HEAD`) when no prepared release is available.",
 					"properties": {
 						"always_run": {
 							"default": false,

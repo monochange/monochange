@@ -17,6 +17,9 @@ use monochange_core::TrustedPublishingSettings;
 use monochange_core::VersionSource;
 use monochange_publish::RegistryEndpoints;
 use monochange_publish::filter_pending_publish_requests_with_transport;
+use monochange_test_helpers::copy_directory;
+use monochange_test_helpers::git;
+use monochange_test_helpers::git::git_output_trimmed;
 use monochange_test_helpers::install_rustls_ring_provider;
 use semver::Version;
 use tempfile::tempdir;
@@ -197,6 +200,7 @@ enforce = true
 		root.path(),
 		&configuration,
 		None,
+		"HEAD",
 		&discovery.packages,
 		&selected,
 		true,
@@ -260,6 +264,7 @@ enforce = true
 		root.path(),
 		&configuration,
 		None,
+		"HEAD",
 		&discovery.packages,
 		&selected,
 		true,
@@ -306,6 +311,7 @@ enforce = true
 		root.path(),
 		&configuration,
 		None,
+		"HEAD",
 		&discovery.packages,
 		&selected,
 		true,
@@ -347,4 +353,88 @@ enforce = true
 	assert_eq!(direct_report.windows.len(), 1);
 	assert_eq!(direct_report.windows[0].registry, RegistryKind::CratesIo);
 	assert_eq!(direct_report.windows[0].pending, 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn publish_rate_limit_planning_reads_the_release_record_at_from() {
+	let tempdir = tempfile::tempdir().expect("tempdir:");
+	let root = tempdir.path();
+	copy_directory(
+		&monochange_test_helpers::fixture_path!("publish-packages-from/release-commit"),
+		root,
+	);
+	git::git(root, &["init", "-b", "main"]);
+	git::git(root, &["config", "user.name", "monochange-tests"]);
+	git::git(
+		root,
+		&["config", "user.email", "monochange-tests@example.com"],
+	);
+	git::git(root, &["config", "commit.gpgsign", "false"]);
+	git::git(root, &["add", "."]);
+	git::git(root, &["commit", "-m", "chore(release): prepare release"]);
+	let release_commit = git_output_trimmed(root, &["rev-parse", "HEAD"]);
+	copy_directory(
+		&monochange_test_helpers::fixture_path!("publish-packages-from/head-update"),
+		root,
+	);
+	git::git(root, &["add", "."]);
+	git::git(
+		root,
+		&["commit", "-m", "chore(release): prepare next release"],
+	);
+
+	let configuration = crate::load_workspace_configuration(root).expect("configuration:");
+	let discovery = discover_release_workspace(root, &configuration).expect("discovery:");
+	let selected = BTreeSet::new();
+	let env_map = BTreeMap::new();
+
+	let from_release = build_scoped_release_plan_requests(
+		root,
+		&configuration,
+		None,
+		&release_commit,
+		&discovery.packages,
+		&selected,
+		false,
+		&env_map,
+	)
+	.await
+	.expect("requests from release commit:");
+	assert_eq!(from_release.len(), 1);
+	assert_eq!(from_release[0].package_id, "app");
+	assert_eq!(from_release[0].version, "1.0.0");
+
+	let from_head = build_scoped_release_plan_requests(
+		root,
+		&configuration,
+		None,
+		"HEAD",
+		&discovery.packages,
+		&selected,
+		false,
+		&env_map,
+	)
+	.await
+	.expect("requests from HEAD:");
+	assert_eq!(from_head.len(), 1);
+	assert_eq!(from_head[0].version, "2.0.0");
+
+	let error = plan_publish_rate_limits(
+		root,
+		&configuration,
+		None,
+		"missing-ref",
+		&selected,
+		PublishRateLimitMode::Publish,
+		false,
+		true,
+	)
+	.await
+	.expect_err("invalid from ref should fail planning");
+	assert!(
+		error
+			.to_string()
+			.contains("could not resolve ref `missing-ref` to a commit"),
+		"unexpected error: {error}"
+	);
 }

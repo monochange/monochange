@@ -200,9 +200,9 @@ merge_hosted_release_pr() {
 		--squash \
 		--delete-branch \
 		--admin >/dev/null 2>&1 || gh pr merge \
-		"$pr_url" \
-		--squash \
-		--delete-branch >/dev/null
+			"$pr_url" \
+			--squash \
+			--delete-branch >/dev/null
 	run_git "$root" checkout main >/dev/null
 	run_git "$root" pull --ff-only origin main >/dev/null
 }

@@ -1,0 +1,3 @@
+#!/bin/sh
+# Stand-in for npm: `npm publish` succeeds without touching the npm registry.
+echo "npm publish dry run"

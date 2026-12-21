@@ -1,0 +1,164 @@
+#![allow(clippy::disallowed_methods)]
+
+use std::env;
+use std::ffi::OsString;
+use std::path::Path;
+use std::path::PathBuf;
+use std::process::Command;
+use std::process::Output;
+
+use httpmock::Method::GET;
+use httpmock::MockServer;
+use insta::assert_json_snapshot;
+use insta::assert_snapshot;
+use monochange_test_helpers::copy_directory;
+use monochange_test_helpers::get_cargo_bin;
+use monochange_test_helpers::git::git;
+use monochange_test_helpers::git::git_output_trimmed;
+use serde_json::Value;
+use tempfile::TempDir;
+
+fn fixture_path(relative: &str) -> PathBuf {
+	Path::new(env!("CARGO_MANIFEST_DIR"))
+		.join("../../fixtures/tests/publish-packages-from")
+		.join(relative)
+}
+
+fn setup_release_history() -> (TempDir, String) {
+	let tempdir = TempDir::new().unwrap_or_else(|error| panic!("tempdir: {error}"));
+	let root = tempdir.path();
+	copy_directory(&fixture_path("release-commit"), root);
+	git(root, &["init", "-b", "main"]);
+	git(root, &["config", "user.name", "monochange-tests"]);
+	git(
+		root,
+		&["config", "user.email", "monochange-tests@example.com"],
+	);
+	git(root, &["config", "commit.gpgsign", "false"]);
+	git(root, &["add", "."]);
+	git(root, &["commit", "-m", "chore(release): prepare release"]);
+	let release_commit = git_output_trimmed(root, &["rev-parse", "HEAD"]);
+
+	copy_directory(&fixture_path("head-update"), root);
+	git(root, &["add", "."]);
+	git(
+		root,
+		&["commit", "-m", "chore(release): prepare next release"],
+	);
+	assert_ne!(
+		release_commit,
+		git_output_trimmed(root, &["rev-parse", "HEAD"])
+	);
+
+	(tempdir, release_commit)
+}
+
+fn path_with_tool_stubs() -> OsString {
+	let mut paths = vec![fixture_path("tools")];
+	paths.extend(env::split_paths(&env::var_os("PATH").unwrap_or_default()));
+	env::join_paths(paths).unwrap_or_else(|error| panic!("join PATH: {error}"))
+}
+
+fn unpublished_npm_registry() -> MockServer {
+	let server = MockServer::start();
+	server.mock(|when, then| {
+		when.method(GET).path("/npm/app");
+		then.status(404).json_body(serde_json::json!({
+			"error": "Not found"
+		}));
+	});
+	server
+}
+
+fn run_publish_packages(root: &Path, registry: &MockServer, extra_args: &[&str]) -> Output {
+	let mut command = Command::new(get_cargo_bin("monochange"));
+	command
+		.current_dir(root)
+		.env("NO_COLOR", "1")
+		.env("MONOCHANGE_NO_PROGRESS", "1")
+		.env("MONOCHANGE_NPM_REGISTRY_URL", registry.url("/npm"))
+		.env("PATH", path_with_tool_stubs())
+		.env_remove("RUST_LOG");
+
+	// The test process may itself run inside GitHub Actions; the run must be
+	// deterministic outside any CI context.
+	for name in [
+		"CI",
+		"GITHUB_ACTIONS",
+		"GITHUB_EVENT_NAME",
+		"GITHUB_REF",
+		"GITHUB_REF_NAME",
+		"GITHUB_REF_TYPE",
+		"GITHUB_REPOSITORY",
+		"GITHUB_WORKFLOW",
+		"GITHUB_WORKFLOW_REF",
+		"GITHUB_ENVIRONMENT",
+		"GITLAB_CI",
+		"CIRCLECI",
+		"PUB_TOKEN",
+		"ACTIONS_ID_TOKEN_REQUEST_URL",
+		"ACTIONS_ID_TOKEN_REQUEST_TOKEN",
+	] {
+		command.env_remove(name);
+	}
+
+	command
+		.args(["step", "publish-packages", "--dry-run", "--format", "json"])
+		.args(extra_args);
+	command
+		.output()
+		.unwrap_or_else(|error| panic!("run publish packages: {error}"))
+}
+
+fn assert_success(output: &Output, what: &str) {
+	assert!(
+		output.status.success(),
+		"{what} failed\nstdout:\n{}\nstderr:\n{}",
+		String::from_utf8_lossy(&output.stdout),
+		String::from_utf8_lossy(&output.stderr)
+	);
+}
+
+fn package_publish_json(output: &Output) -> Value {
+	let value: Value = serde_json::from_slice(&output.stdout)
+		.unwrap_or_else(|error| panic!("parse publish packages json: {error}"));
+	value["package_publish"].clone()
+}
+
+#[test]
+fn publish_packages_from_reads_the_release_record_at_the_selected_ref() {
+	let (tempdir, release_commit) = setup_release_history();
+	let registry = unpublished_npm_registry();
+
+	let output = run_publish_packages(
+		tempdir.path(),
+		&registry,
+		&["--from", release_commit.as_str()],
+	);
+	assert_success(&output, "publish packages --from release commit");
+
+	assert_json_snapshot!("from_release_commit", package_publish_json(&output));
+}
+
+#[test]
+fn publish_packages_without_from_reads_the_release_record_at_head() {
+	let (tempdir, _release_commit) = setup_release_history();
+	let registry = unpublished_npm_registry();
+
+	let output = run_publish_packages(tempdir.path(), &registry, &[]);
+	assert_success(&output, "publish packages without --from");
+
+	assert_json_snapshot!("default_head", package_publish_json(&output));
+}
+
+#[test]
+fn publish_packages_from_rejects_an_invalid_ref() {
+	let (tempdir, _release_commit) = setup_release_history();
+	let registry = unpublished_npm_registry();
+
+	let output = run_publish_packages(tempdir.path(), &registry, &["--from", "missing-ref"]);
+	assert!(!output.status.success(), "--from missing-ref should fail");
+	let stderr = String::from_utf8_lossy(&output.stderr);
+
+	assert_snapshot!("invalid_ref", stderr.trim_end());
+}
