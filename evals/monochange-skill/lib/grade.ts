@@ -10,7 +10,8 @@ import { dirname, join } from "node:path";
 import process from "node:process";
 
 import { exec } from "./paths.ts";
-import type { Check, CheckResult } from "./types.ts";
+import type { Check, CheckResult, GradeEvent } from "./types.ts";
+import { runCohortSetupCheck } from "../cohort-setup/checks.ts";
 
 export interface GradeContext {
 	/// The workdir the agent operated in.
@@ -21,6 +22,10 @@ export interface GradeContext {
 	commands?: string;
 	/// Separate submitted Bash inputs; bindings never transfer between tool calls.
 	commandInputs?: readonly string[];
+	/// Ordered trial events including the first edit marker.
+	events?: readonly GradeEvent[];
+	/// Static fixture root used to verify authorized file changes.
+	baselineDir?: string;
 	/// Absolute path to the repository's `monochange` CLI.
 	monochangeCli: string;
 }
@@ -36,6 +41,8 @@ export function runCheck(check: Check, context: GradeContext): CheckResult {
 			return runAbsentCheck(check, context);
 		case "transcript":
 			return runTranscriptCheck(check, context);
+		case "cohort-setup":
+			return runCohortSetupCheck(check, context);
 	}
 }
 

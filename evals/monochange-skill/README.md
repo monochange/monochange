@@ -26,6 +26,7 @@ evals/monochange-skill/
 │   └── types.ts           scenario and result types
 ├── fixtures/              throwaway monorepos the agent modifies
 ├── scenarios/             one JSON file per evaluation
+├── cohort-setup/          opt-in release cohort setup evaluation and standalone diff grader (see below)
 ├── skill-variants/        complete `monochange` skills to compare
 ├── results/               transcripts and reports (git-ignored)
 └── DESIGN.md              design notes and grading philosophy
@@ -43,7 +44,7 @@ devenv shell eval:skill --all --variant shipping-current --variant concise --var
 devenv shell eval:skill:contract
 ```
 
-Useful flags: `--model` (or `MONOCHANGE_EVAL_MODEL`), `--agent-bin` (or `MONOCHANGE_EVAL_AGENT_BIN`), `--timeout`, `--repeats`, `--instruction-variant`, `--skill-source`, `--contract-only`, `--list`, `--regrade`. `--instruction-variant` swaps in the wording from a scenario's `variants` map. `--all` is the default; repeated `--scenario` flags select a cohort. Misspelled flags and scenario IDs, nonpositive repeat counts, and empty selections fail before any agent runs. A failed suite exits nonzero.
+Useful flags: `--model` (or `MONOCHANGE_EVAL_MODEL`), `--agent-bin` (or `MONOCHANGE_EVAL_AGENT_BIN`), `--timeout`, `--repeats`, `--instruction-variant`, `--skill-source`, `--contract-only`, `--include-opt-in`, `--list`, `--regrade`. `--instruction-variant` swaps in the wording from a scenario's `variants` map. `--all` is the default; repeated `--scenario` flags select a cohort. Opt-in scenarios (`"optIn": true`) are excluded from default `--all` and `--contract-only` selection; name them with `--scenario` or pass `--include-opt-in`. Misspelled flags and scenario IDs, nonpositive repeat counts, and empty selections fail before any agent runs. A failed suite exits nonzero.
 
 `--skill-source installed` (the default) copies the variant into the run workdir as a project skill. `--skill-source cli` installs nothing: the agent starts with only the toolkit and has to find the guidance through the CLI, which is the path `monochange skill` serves. A scenario can pin the channel with a top-level `"skillSource": "cli"`. Runs are keyed by variant plus channel, so `package` and `package-cli` never overwrite each other.
 
@@ -81,7 +82,16 @@ Fixture and grading copies provide Git and artifact isolation, not filesystem co
 
 ## Scenario inventory
 
-63 scenarios: 38 agent tasks and 25 agent-free contracts. `devenv shell eval:skill --list` prints the current set.
+63 default scenarios: 38 agent tasks and 25 agent-free contracts. `devenv shell eval:skill --list` prints the current set, including two opt-in release cohort setup scenarios.
+
+### Opt-in release cohort setup evaluation
+
+Two additional opt-in scenarios prepare first-attempt release cohort setup against static fixtures:
+
+- [`cohort-setup-frozen-release-cuts`](cohort-setup/README.md) — keep `core` frozen on the default cut path while moving `app` to a rolling cohort in the `examples/frozen-release-cuts` workspace.
+- [`cohort-setup-rolling-bindings`](cohort-setup/README.md) — carve `runtime` (engine) and `sdk` (primary `bindings` group of js/swift) cut cohorts from a rolling workspace while `docs` stays default, block cross-cohort SDK bumps, preserve Latest, split a mixed note, and resolve cut branch collision against the existing global `release/{{ cut_id }}` template.
+
+They require proposed CLI cohort support and are excluded from the default suite. See [cohort-setup/README.md](cohort-setup/README.md) for the proposed candidate guide, clean prompts for fresh DeepSeek V4.1 Flash first-attempt trials, hidden grading expectations, the shared strict-TypeScript checks (`cohort-setup/checks.ts`), and the standalone pinned-CLI diff/event-log grader (`cohort-setup/grade.ts`). The guide and rubric cover the `[package.<id>.pull_requests]` wrong-path trap and state that `[source.pull_requests]` is repository-global. Evidence requires both support probes before the first edit marker, then exact validation, list JSON, and scenario-valid scoped read-only dry runs after the last edit marker; unauthorized baseline edits and dry-run writes fail. Unsupported CLI support checks fail closed; no publishing, default-suite change, or unscoped release fallback is allowed.
 
 `COVERAGE.md` maps every CLI decision surface to the scenario that pins it and records what is deliberately not tested. Run that file before adding a scenario, both to avoid duplicating a check and to find the gaps it lists.
 

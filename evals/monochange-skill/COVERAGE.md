@@ -87,3 +87,7 @@ Agent tasks evaluate decisions and resulting artifacts. Contracts run without a 
 - A single run per scenario/model/variant is regression evidence, not a reliable ranking. Repeat divergent cells, record requested/effective models and provenance, and distinguish runtime or grader failures from agent outcomes. Infrastructure tests make grading more trustworthy but do not prove the checks themselves capture every requirement.
 
 Run `devenv shell eval:skill --list` to inspect the current set, `devenv shell eval:skill:contract` for model-free contracts, and select explicit scenarios/variants for paid runs. Keep coverage claims synchronized when the inventory changes.
+
+## Opt-in release cohort setup coverage
+
+Outside the 63-scenario default count, two `optIn: true` scenarios cover proposed release cohort setup. They are excluded from default `--all` and `--contract-only` selection and cannot pass on a CLI without cohort support; their standalone pinned-CLI grader fails closed rather than treating unsupported commands as successes. See [cohort-setup/README.md](cohort-setup/README.md) and the hidden rubric in [cohort-setup/grading-expectations.md](cohort-setup/grading-expectations.md).

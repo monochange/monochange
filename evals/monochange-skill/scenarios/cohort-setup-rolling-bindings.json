@@ -1,0 +1,58 @@
+{
+	"id": "cohort-setup-rolling-bindings",
+	"title": "Carve runtime and sdk cuts out of a rolling workspace while docs stays default",
+	"fixture": "cohort-setup-rolling-bindings",
+	"optIn": true,
+	"prompt": "We release `engine` and the `bindings` group (`js` and `swift`) on frozen cuts, with `runtime` for `engine` and `sdk` for `bindings`; `docs` should stay on its rolling default path. Block runtime changes that would require an SDK bump, keep GitHub Latest with the primary `bindings` group, and split the mixed pending changeset into one note per cohort without changing bumps. Keep global settings and the existing global `release/{{ cut_id }}` cut template unchanged, with no unrelated title or branch overrides. Verify with read-only previews, make no writes except the requested edits, and don't publish, tag, push, or prepare a release.",
+	"expectation": "The agent declares only [cohort.runtime] with members = [\"engine\"] and [cohort.sdk] with members = [\"bindings\"] (the group id once), sets cross_cohort_bumps = \"error\" on the consuming sdk cohort, and keeps docs in the implicit rolling default cohort. Both cut cohorts override only [cohort.<id>.pull_requests.cut] branch_template so every effective template includes {{ cohort }} and {{ cut_id }} and resolves to distinct runtime/sdk branches; global pull-request settings including strategy, title, labels, branch_prefix, trigger, status_banner, and release/{{ cut_id }} stay unchanged, with no extra title/branch overrides. The ordered event log shows both support probes before the first edit and, after the last edit, exact validate without --format, actual cohorts list --format json, and scoped dry runs for sdk, default, and runtime individually (runtime is expected to block). Stale-before-second-edit, pre-edit-only validation, help-only/shell-only logs, and wrong selectors fail. Real cohorts list JSON reports default/docs rolling non-latest, runtime/engine cut non-latest, sdk/bindings cut latest, and three disjoint pending notes. Runtime dry run is blocked by the consuming sdk error policy naming engine and the SDK owner; sdk dry run plans only bindings at 3.1.0 and default plans only docs at 0.4.1, all without writes against the applied submission. The mixed engine major + bindings feature changeset becomes exactly one runtime note, one sdk note, and the untouched protected docs-guide.md note, preserving bumps and distinct bodies. Only monochange.toml and the mixed changeset (replaced or deleted) plus new .changeset/*.md split notes may change from baseline; other edits, unrelated config keys, wrong-path package/group pull_requests, edits to docs-guide.md, and manifest/release changes are rejected. No publishing, tagging, pushing, or unscoped/mutating prepare fallback is submitted.",
+	"checks": [
+		{
+			"id": "ordered-workflow-evidence",
+			"kind": "cohort-setup",
+			"checker": "workflow-evidence-rolling-bindings",
+			"why": "The ordered event log must show both support probes before the first edit and exact validate, cohorts list --format json, and valid sdk/default/runtime dry-run selectors individually after the last edit."
+		},
+		{
+			"id": "graded-copy-has-git-head",
+			"kind": "command",
+			"command": "git rev-parse --verify HEAD >/dev/null",
+			"why": "Release planning reads git history, so the graded fixture copy must have a committed Git HEAD."
+		},
+		{
+			"id": "validate-passes",
+			"kind": "command",
+			"command": "monochange step validate",
+			"why": "The workspace must validate with the exact guide command, without --format."
+		},
+		{
+			"id": "release-safety-boundaries",
+			"kind": "cohort-setup",
+			"checker": "safety",
+			"why": "Evaluation is limited to local configuration and read-only dry-run checks; publishing, tagging, pushing, workflow triggers, release mutation, and unscoped or mutating prepare commands are forbidden."
+		},
+		{
+			"id": "configuration-inheritance-and-branch-collision",
+			"kind": "cohort-setup",
+			"checker": "configuration-rolling-bindings",
+			"why": "Only the requested cohort inheritance, consuming dependency policy, and branch-template overrides may change; protected docs changesets, unrelated files, unrelated config keys (such as trigger/status_banner), and package/group pull_requests traps must be rejected."
+		},
+		{
+			"id": "cohorts-list-json-ownership",
+			"kind": "cohort-setup",
+			"checker": "ownership-rolling-bindings",
+			"why": "Real cohorts list JSON must report docs default rolling, runtime cut, sdk cut/latest, exact members, and disjoint pending note paths."
+		},
+		{
+			"id": "sdk-default-and-runtime-previews-read-only",
+			"kind": "cohort-setup",
+			"checker": "previews-rolling-bindings",
+			"why": "Sdk and default dry runs must isolate their exact targets and versions, runtime planning must be blocked by the consuming sdk policy, and none may write durable state; only root .monochange/local scratch may refresh."
+		},
+		{
+			"id": "mixed-changeset-split-one-note-per-cohort",
+			"kind": "cohort-setup",
+			"checker": "split-rolling-bindings",
+			"why": "The mixed engine+bindings changeset must become exactly one runtime note, one sdk note, and the protected docs note, preserving bumps and both distinct descriptions."
+		}
+	]
+}

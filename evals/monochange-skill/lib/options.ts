@@ -14,6 +14,7 @@ export interface Options {
 	keep: boolean;
 	regrade: boolean;
 	contractOnly: boolean;
+	includeOptIn: boolean;
 	skillSource: "installed" | "cli";
 }
 
@@ -42,6 +43,9 @@ function applyBooleanFlag(flag: string, options: Options): boolean {
 			return true;
 		case "--contract-only":
 			options.contractOnly = true;
+			return true;
+		case "--include-opt-in":
+			options.includeOptIn = true;
 			return true;
 		// Selecting every scenario is the default, so `--all` only exists for symmetry.
 		case "--all":
@@ -131,6 +135,7 @@ export function parseArgs(argv: string[]): Options {
 		keep: false,
 		regrade: false,
 		contractOnly: false,
+		includeOptIn: false,
 		skillSource: "installed",
 	};
 
@@ -174,6 +179,7 @@ export function selectScenarios(scenarios: Scenario[], options: Options): Scenar
 	return scenarios.filter(
 		(scenario) =>
 			(options.scenarios.length === 0 || options.scenarios.includes(scenario.id)) &&
+			(!scenario.optIn || options.includeOptIn || options.scenarios.includes(scenario.id)) &&
 			(!options.contractOnly || scenario.agent === false),
 	);
 }
