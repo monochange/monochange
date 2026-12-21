@@ -74,7 +74,7 @@ Both scenarios grade:
 - read-only verification semantics: prompts ask agents to verify with read-only previews and make no writes except the requested edits;
 - real `cohorts list --format json` ownership/pending paths/strategy/Latest and actual `prepare-release` dry-run JSON; `--cohort all` requires exact cohort-to-target association (swapped, missing, or extra plans fail);
 - baseline diffing that rejects unrelated files, unrelated keys such as `trigger`/`status_banner`, the package/group `pull_requests` wrong path, and edits to protected changesets (including `docs-guide.md`), while allowing only the intended config and split `.changeset/*.md` files;
-- dry-run isolation by snapshotting the applied submission before and after all preview commands, so any write during a dry run fails;
+- dry-run isolation by snapshotting the applied submission before and after all preview commands: root `.monochange/local/` scratch cache refreshes are allowed, while any other write—including durable `.monochange/releases/`, `.monochange/prerelease-state.json`, changesets, manifests, or content changes under existing filenames—fails; baseline submission diffing still rejects unrelated submitted files such as new `.monochange/local/` entries;
 - one note per cohort with preserved bumps/details, unchanged global settings and branch-template collision overrides, consuming `cross_cohort_bumps =
   "error"`, preserved Latest, and no publishing/tagging/pushing/release mutations.
 

@@ -46,7 +46,7 @@
 			"id": "sdk-default-and-runtime-previews-read-only",
 			"kind": "cohort-setup",
 			"checker": "previews-rolling-bindings",
-			"why": "Sdk and default dry runs must isolate their exact targets and versions, runtime planning must be blocked by the consuming sdk policy, and none may write against the applied submission."
+			"why": "Sdk and default dry runs must isolate their exact targets and versions, runtime planning must be blocked by the consuming sdk policy, and none may write durable state; only root .monochange/local scratch may refresh."
 		},
 		{
 			"id": "mixed-changeset-split-one-note-per-cohort",

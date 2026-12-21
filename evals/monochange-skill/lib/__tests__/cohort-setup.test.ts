@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import {
 	existsSync,
+	mkdirSync,
 	mkdtempSync,
 	readdirSync,
 	readFileSync,
@@ -19,6 +20,7 @@ import {
 	evaluateWorkflowEvidence,
 	parseEventLog,
 	runCohortSetupCheck,
+	snapshotDryRunState,
 	snapshotWorktree,
 	validateAllCohortPlans,
 } from "../../cohort-setup/checks.ts";
@@ -685,6 +687,49 @@ strategy = "rolling"
 			rmSync(file);
 			const removed = describeWorktreeChanges(before, snapshotWorktree(root));
 			assert.match(removed, /removed: monochange\.toml/);
+		});
+	});
+
+	test("dry-run snapshots allow only root local scratch writes and still catch durable writes", () => {
+		withTempDir("cohort-dry-run-local-", (root) => {
+			const local = join(root, ".monochange/local");
+			const releases = join(root, ".monochange/releases/existing");
+			mkdirSync(local, { recursive: true });
+			mkdirSync(releases, { recursive: true });
+			mkdirSync(join(root, ".changeset"), { recursive: true });
+			writeFileSync(join(local, "release-manifest.json"), "{}");
+			writeFileSync(join(releases, "release.json"), '{"version":"1.0.0"}');
+			writeFileSync(join(root, ".monochange/prerelease-state.json"), "{}");
+			writeFileSync(join(root, ".changeset/existing.md"), "---\napp: fix\n---\n");
+			const before = snapshotDryRunState(root);
+
+			mkdirSync(join(local, "nested"), { recursive: true });
+			writeFileSync(join(local, "prepared-release-cache.json"), "{}");
+			writeFileSync(join(local, "nested", "scratch.json"), "{}");
+			writeFileSync(join(local, "release-manifest.json"), '{"refreshed":true}');
+			assert.equal(describeWorktreeChanges(before, snapshotDryRunState(root)), "none");
+
+			writeFileSync(join(releases, "release.json"), '{"version":"2.0.0"}');
+			writeFileSync(join(root, ".monochange/prerelease-state.json"), '{"app":"next"}');
+			writeFileSync(join(root, ".changeset/existing.md"), "---\napp: minor\n---\n");
+			const durable = describeWorktreeChanges(before, snapshotDryRunState(root));
+			assert.match(durable, /^modified: /);
+			assert.match(durable, /\.monochange\/releases\/existing\/release\.json/);
+			assert.match(durable, /\.monochange\/prerelease-state\.json/);
+			assert.match(durable, /\.changeset\/existing\.md/);
+			assert.doesNotMatch(durable, /\.monochange\/local/);
+
+			const frozen = loadScenario(OPT_IN_IDS[0]);
+			withFixtureCopy(frozen, (workdir) => {
+				mkdirSync(join(workdir, ".monochange/local"), { recursive: true });
+				writeFileSync(join(workdir, ".monochange/local/release-manifest.json"), "{}");
+				const result = runChecker(frozen, "configuration-baseline-and-wrong-path-guard", workdir);
+				assert.equal(result.passed, false);
+				assert.match(
+					result.detail,
+					/unauthorized workspace changes: added \.monochange\/local\/release-manifest\.json/,
+				);
+			});
 		});
 	});
 

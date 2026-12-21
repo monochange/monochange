@@ -46,7 +46,7 @@
 			"id": "app-default-and-all-previews-read-only",
 			"kind": "cohort-setup",
 			"checker": "previews-frozen-release-cuts",
-			"why": "Per-cohort and all-cohort dry-run JSON must associate each cohort with exactly its own targets and must not write to the applied submission."
+			"why": "Per-cohort and all-cohort dry-run JSON must associate each cohort with exactly its own targets and must not write durable state; only root .monochange/local scratch may refresh."
 		}
 	]
 }

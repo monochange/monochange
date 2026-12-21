@@ -54,7 +54,7 @@ function jsonEqual(left: unknown, right: unknown): boolean {
 	return false;
 }
 
-function treeDigest(root: string): Map<string, string> {
+function treeDigest(root: string, ignoreLocalScratch = false): Map<string, string> {
 	const digest = new Map<string, string>();
 
 	function visit(directory: string, prefix: string): void {
@@ -69,6 +69,9 @@ function treeDigest(root: string): Map<string, string> {
 			const relativePath = prefix ? `${prefix}/${entry.name}` : entry.name;
 
 			if (entry.isDirectory()) {
+				// Dry runs may legitimately refresh root-local scratch caches.
+				// Durable release state, changesets, and submission diffs stay covered.
+				if (ignoreLocalScratch && relativePath === ".monochange/local") continue;
 				visit(path, relativePath);
 			} else if (entry.isFile()) {
 				digest.set(relativePath, createHash("sha256").update(readFileSync(path)).digest("hex"));
@@ -119,6 +122,13 @@ function differenceDetail(difference: TreeDifference): string {
 /// Snapshot every file's relative path and content digest. Exported for tests.
 export function snapshotWorktree(root: string): Map<string, string> {
 	return treeDigest(root);
+}
+
+/// Snapshot a workspace for dry-run read-only checks, ignoring only the root
+/// `.monochange/local/` scratch subtree. Durable release records, prerelease
+/// state, changesets, and all other paths remain tracked.
+export function snapshotDryRunState(root: string): Map<string, string> {
+	return treeDigest(root, true);
 }
 
 /// Describe added, removed, or byte-modified files between two snapshots.
@@ -721,7 +731,7 @@ function checkOwnershipBindings(context: CohortSetupContext): string {
 }
 
 function checkPreviewsFrozen(context: CohortSetupContext): string {
-	const before = treeDigest(context.workdir);
+	const before = snapshotDryRunState(context.workdir);
 	const app = parsePlan(
 		runMonochangeJson(
 			context,
@@ -749,14 +759,14 @@ function checkPreviewsFrozen(context: CohortSetupContext): string {
 	assert(error === undefined, error ?? "all-cohort plan mismatch");
 	assertTreeUnchanged(
 		before,
-		treeDigest(context.workdir),
+		snapshotDryRunState(context.workdir),
 		"dry runs modified the applied submission",
 	);
 	return "app/default/all-cohort dry runs exactly isolated and read-only";
 }
 
 function checkPreviewsBindings(context: CohortSetupContext): string {
-	const before = treeDigest(context.workdir);
+	const before = snapshotDryRunState(context.workdir);
 	const sdk = parsePlan(
 		runMonochangeJson(
 			context,
@@ -796,7 +806,7 @@ function checkPreviewsBindings(context: CohortSetupContext): string {
 	);
 	assertTreeUnchanged(
 		before,
-		treeDigest(context.workdir),
+		snapshotDryRunState(context.workdir),
 		"dry runs modified the applied submission",
 	);
 	return "sdk/default dry runs isolated; runtime dry run blocked read-only";
