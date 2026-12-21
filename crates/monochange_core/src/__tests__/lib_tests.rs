@@ -235,6 +235,11 @@ fn publish_packages_step_exposes_optional_from_input() {
 			.unwrap_or_default()
 			.contains(&"from")
 	);
+	assert_eq!(step.expected_input_kind("from"), Some(CliInputKind::String));
+	assert_eq!(
+		step.expected_input_kind("format"),
+		Some(CliInputKind::Choice)
+	);
 
 	let schema = step.step_inputs_schema();
 	let from = schema

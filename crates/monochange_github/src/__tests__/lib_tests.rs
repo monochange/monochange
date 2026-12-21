@@ -5417,7 +5417,7 @@ async fn cut_pull_request_helpers_discover_patch_supersede_and_delete_branch() {
 	});
 
 	temp_env::async_with_vars([("GITHUB_TOKEN", Some("test-token"))], async {
-		let active = find_active_cut_pull_request(&source, "monochange/release")
+		let active = find_active_cut_with_timeout(&source, "monochange/release")
 			.await
 			.unwrap_or_else(|error| panic!("find active: {error}"))
 			.unwrap_or_else(|| panic!("expected active cut PR"));
@@ -5425,7 +5425,7 @@ async fn cut_pull_request_helpers_discover_patch_supersede_and_delete_branch() {
 		assert_eq!(active.head_branch, "monochange/release/v1.0.0");
 		assert_eq!(active.base_branch, "release/v1.0.0");
 
-		let none_active = find_active_cut_pull_request(&source, "other/prefix")
+		let none_active = find_active_cut_with_timeout(&source, "other/prefix")
 			.await
 			.unwrap_or_else(|error| panic!("find non-matching active: {error}"));
 		assert!(none_active.is_none());
@@ -5522,6 +5522,18 @@ fn github_source_with_server(server: &MockServer) -> SourceConfiguration {
 	source
 }
 
+async fn find_active_cut_with_timeout(
+	source: &SourceConfiguration,
+	head_prefix: &str,
+) -> MonochangeResult<Option<ActiveCutPullRequest>> {
+	tokio::time::timeout(
+		Duration::from_secs(10),
+		find_active_cut_pull_request(source, head_prefix),
+	)
+	.await
+	.unwrap_or_else(|_| panic!("find_active_cut_pull_request timed out"))
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn find_active_cut_pull_request_matches_on_a_later_page() {
 	let server = MockServer::start();
@@ -5553,7 +5565,7 @@ async fn find_active_cut_pull_request_matches_on_a_later_page() {
 
 	let active = temp_env::async_with_vars(
 		[("GITHUB_TOKEN", Some("test-token"))],
-		find_active_cut_pull_request(&source, "monochange/release"),
+		find_active_cut_with_timeout(&source, "monochange/release"),
 	)
 	.await
 	.unwrap_or_else(|error| panic!("find active cut PR: {error}"))
@@ -5591,7 +5603,7 @@ async fn find_active_cut_pull_request_returns_none_after_all_pages() {
 
 	let active = temp_env::async_with_vars(
 		[("GITHUB_TOKEN", Some("test-token"))],
-		find_active_cut_pull_request(&source, "monochange/release"),
+		find_active_cut_with_timeout(&source, "monochange/release"),
 	)
 	.await
 	.unwrap_or_else(|error| panic!("find active cut PR: {error}"));
@@ -5627,7 +5639,7 @@ async fn find_active_cut_pull_request_stops_after_matching_on_first_page() {
 
 	let active = temp_env::async_with_vars(
 		[("GITHUB_TOKEN", Some("test-token"))],
-		find_active_cut_pull_request(&source, "monochange/release"),
+		find_active_cut_with_timeout(&source, "monochange/release"),
 	)
 	.await
 	.unwrap_or_else(|error| panic!("find active cut PR: {error}"))
@@ -5673,7 +5685,7 @@ async fn find_active_cut_pull_request_matches_exact_head_prefix() {
 
 	let active = temp_env::async_with_vars(
 		[("GITHUB_TOKEN", Some("test-token"))],
-		find_active_cut_pull_request(&source, "monochange/release/"),
+		find_active_cut_with_timeout(&source, "monochange/release/"),
 	)
 	.await
 	.unwrap_or_else(|error| panic!("find active cut PR: {error}"))
@@ -5704,7 +5716,7 @@ async fn find_active_cut_pull_request_surfaces_later_page_http_errors() {
 
 	let error = temp_env::async_with_vars(
 		[("GITHUB_TOKEN", Some("test-token"))],
-		find_active_cut_pull_request(&source, "monochange/release"),
+		find_active_cut_with_timeout(&source, "monochange/release"),
 	)
 	.await
 	.expect_err("later page failure should surface");

@@ -310,6 +310,60 @@ async fn deleted_cut_branch_retry_rejects_unresolvable_recorded_cut_base() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn explicit_publish_from_requires_matching_checkout() {
+	let repo = init_repo();
+	let release_commit = git_output(repo.path(), &["rev-parse", "HEAD"]);
+	run_git(repo.path(), &["tag", "v1.0.0"]);
+	write_and_commit(repo.path(), "next.txt", "next", "next commit");
+	let head_commit = git_output(repo.path(), &["rev-parse", "HEAD"]);
+	run_git(repo.path(), &["tag", "v2.0.0"]);
+
+	verify_explicit_publish_from_matches_checkout(repo.path(), "HEAD")
+		.await
+		.unwrap_or_else(|error| panic!("HEAD should match checkout: {error}"));
+	verify_explicit_publish_from_matches_checkout(repo.path(), &head_commit)
+		.await
+		.unwrap_or_else(|error| panic!("head commit should match checkout: {error}"));
+	verify_explicit_publish_from_matches_checkout(repo.path(), "v2.0.0")
+		.await
+		.unwrap_or_else(|error| panic!("tag at head should match checkout: {error}"));
+
+	let error = verify_explicit_publish_from_matches_checkout(repo.path(), "v1.0.0")
+		.await
+		.err()
+		.unwrap_or_else(|| panic!("historical tag must require matching checkout"))
+		.to_string();
+	assert!(error.contains("explicit `from = \"v1.0.0\"`"), "{error}");
+	assert!(
+		error.contains("selects the release record and does not check out source"),
+		"{error}"
+	);
+	assert!(
+		error.contains(&crate::short_commit_sha(&release_commit)),
+		"{error}"
+	);
+	assert!(
+		error.contains(&crate::short_commit_sha(&head_commit)),
+		"{error}"
+	);
+	assert!(
+		error.contains("Check out the selected revision first"),
+		"{error}"
+	);
+	assert!(error.contains("--dry-run"), "{error}");
+
+	let missing = verify_explicit_publish_from_matches_checkout(repo.path(), "missing-ref")
+		.await
+		.err()
+		.unwrap_or_else(|| panic!("missing ref must fail"))
+		.to_string();
+	assert!(
+		missing.contains("could not resolve ref `missing-ref` to a commit"),
+		"{missing}"
+	);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn invalid_release_branch_pattern_is_reported() {
 	let repo = init_repo();
 	let mut source = cut_source_configuration();

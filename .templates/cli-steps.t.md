@@ -559,7 +559,7 @@ help_text = "Publish package versions from monochange release state using built-
 [[cli.publish.inputs]]
 name = "from"
 type = "string"
-help_text = "Git ref whose release record should be published; defaults to HEAD"
+help_text = "Git ref whose release record should be published without checking out source; defaults to HEAD"
 
 [[cli.publish.inputs]]
 name = "format"

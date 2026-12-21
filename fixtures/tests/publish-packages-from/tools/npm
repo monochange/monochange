@@ -1,3 +1,6 @@
 #!/bin/sh
 # Stand-in for npm: `npm publish` succeeds without touching the npm registry.
+if [ -n "${MONOCHANGE_TEST_NPM_LOG:-}" ]; then
+	printf '%s\n' "$*" >> "$MONOCHANGE_TEST_NPM_LOG"
+fi
 echo "npm publish dry run"

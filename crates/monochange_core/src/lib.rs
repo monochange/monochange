@@ -4622,7 +4622,9 @@ pub enum CliStepDefinition {
 	/// Publish package versions from durable monochange release state.
 	///
 	/// Reads a prepared release artifact, or the release record at a git ref
-	/// (default `HEAD`) when no prepared release is available.
+	/// (default `HEAD`) when no prepared release is available. The ref selects
+	/// release metadata only and does not check out source; a real publish with
+	/// an explicit ref fails closed unless the current checkout matches it.
 	PublishPackages {
 		#[serde(default)]
 		name: Option<String>,

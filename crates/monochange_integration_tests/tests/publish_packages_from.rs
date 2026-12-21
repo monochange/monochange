@@ -70,13 +70,19 @@ fn unpublished_npm_registry() -> MockServer {
 	server
 }
 
-fn run_publish_packages(root: &Path, registry: &MockServer, extra_args: &[&str]) -> Output {
+fn run_publish_packages_command(
+	root: &Path,
+	registry: &MockServer,
+	extra_args: &[&str],
+	dry_run: bool,
+) -> Output {
 	let mut command = Command::new(get_cargo_bin("monochange"));
 	command
 		.current_dir(root)
 		.env("NO_COLOR", "1")
 		.env("MONOCHANGE_NO_PROGRESS", "1")
 		.env("MONOCHANGE_NPM_REGISTRY_URL", registry.url("/npm"))
+		.env("MONOCHANGE_TEST_NPM_LOG", root.join(".npm-stub.log"))
 		.env("PATH", path_with_tool_stubs())
 		.env_remove("RUST_LOG");
 
@@ -102,12 +108,18 @@ fn run_publish_packages(root: &Path, registry: &MockServer, extra_args: &[&str])
 		command.env_remove(name);
 	}
 
-	command
-		.args(["step", "publish-packages", "--dry-run", "--format", "json"])
-		.args(extra_args);
+	command.args(["step", "publish-packages", "--format", "json"]);
+	if dry_run {
+		command.arg("--dry-run");
+	}
+	command.args(extra_args);
 	command
 		.output()
 		.unwrap_or_else(|error| panic!("run publish packages: {error}"))
+}
+
+fn run_publish_packages(root: &Path, registry: &MockServer, extra_args: &[&str]) -> Output {
+	run_publish_packages_command(root, registry, extra_args, true)
 }
 
 fn assert_success(output: &Output, what: &str) {
@@ -149,6 +161,51 @@ fn publish_packages_without_from_reads_the_release_record_at_head() {
 	assert_success(&output, "publish packages without --from");
 
 	assert_json_snapshot!("default_head", package_publish_json(&output));
+}
+
+#[test]
+fn publish_packages_from_rejects_a_historical_ref_during_a_real_publish() {
+	let (tempdir, release_commit) = setup_release_history();
+	let registry = MockServer::start();
+	let lookup = registry.mock(|when, then| {
+		when.method(GET).path("/npm/app");
+		then.status(200)
+			.json_body(serde_json::json!({ "versions": {} }));
+	});
+
+	let output = run_publish_packages_command(
+		tempdir.path(),
+		&registry,
+		&["--from", release_commit.as_str()],
+		false,
+	);
+	assert!(
+		!output.status.success(),
+		"historical --from real publish should fail closed"
+	);
+	assert_eq!(
+		lookup.calls(),
+		0,
+		"mismatched --from must not contact the registry"
+	);
+	assert!(
+		!tempdir.path().join(".npm-stub.log").exists(),
+		"mismatched --from must not invoke npm publish"
+	);
+	let head_commit = git_output_trimmed(tempdir.path(), &["rev-parse", "HEAD"]);
+	let release_short = &release_commit[..7];
+	let head_short = &head_commit[..7];
+	let stderr = String::from_utf8_lossy(&output.stderr);
+	insta::with_settings!({
+		filters => vec![
+			(release_commit.as_str(), "[release-commit]"),
+			(head_commit.as_str(), "[head-commit]"),
+			(release_short, "[release-commit-short]"),
+			(head_short, "[head-commit-short]"),
+		],
+	}, {
+		assert_snapshot!("historical_ref_mismatch", stderr.trim_end());
+	});
 }
 
 #[test]

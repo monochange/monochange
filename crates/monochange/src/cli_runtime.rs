@@ -1840,6 +1840,7 @@ async fn execute_publish_packages_step(
 	context: &mut CliContext,
 	progress: &mut ProgressReporter,
 ) -> MonochangeResult<Option<String>> {
+	let explicit_from = string_step_input(state.step_inputs, "from");
 	let from = publish_packages_from_ref(state.step_inputs);
 	let selected_packages = selected_package_ids(state.step_inputs);
 	let publish_all = boolean_step_input(state.step_inputs, "all");
@@ -1849,6 +1850,16 @@ async fn execute_publish_packages_step(
 	let resume_path = optional_publish_resume_artifact_path(state.step_inputs)?;
 	let output_path = optional_publish_output_artifact_path(state.step_inputs)?;
 	let stream_output = boolean_step_input(state.step_inputs, "stream-output");
+
+	if !context.dry_run
+		&& let Some(explicit_from) = explicit_from.as_deref()
+	{
+		release_branch_policy::verify_explicit_publish_from_matches_checkout(
+			state.root,
+			explicit_from,
+		)
+		.await?;
+	}
 
 	if !context.dry_run {
 		let prerelease_policy =

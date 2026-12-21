@@ -79,6 +79,28 @@ pub(crate) async fn verify_release_ref_for_publish(
 	}
 }
 
+/// Require an explicit `PublishPackages` ref to select the current checkout
+/// before a real publish. `from` selects the release record only and never
+/// checks out source, so a historical ref on a newer checkout must fail closed
+/// instead of combining that record with the current working-tree manifests.
+pub(crate) async fn verify_explicit_publish_from_matches_checkout(
+	root: &Path,
+	from: &str,
+) -> MonochangeResult<()> {
+	let selected_commit = git_support::resolve_git_commit_ref(root, from).await?;
+	let head_commit = git_support::resolve_git_commit_ref(root, "HEAD").await?;
+
+	if selected_commit != head_commit {
+		return Err(MonochangeError::Config(format!(
+			"cannot run a real publish with explicit `from = \"{from}\"`: it selects commit {} while the current checkout is at {}; `from` selects the release record and does not check out source. Check out the selected revision first, omit `from` to publish from HEAD, or use `--dry-run` to preview the historical release.",
+			crate::short_commit_sha(&selected_commit),
+			crate::short_commit_sha(&head_commit),
+		)));
+	}
+
+	Ok(())
+}
+
 /// When a temporary cut branch (`release/vX.Y.Z`) has already been deleted
 /// after publishing (`retention = "delete"`), a manual publish retry against
 /// the release tag still passes only when the commit's own release metadata
