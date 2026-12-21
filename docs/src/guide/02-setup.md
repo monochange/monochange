@@ -292,4 +292,6 @@ inputs = ["format"]
 
 This configuration combines multi-ecosystem packages, a synchronized version group, manifest and changeset linting, GitHub source automation, and optional custom `[cli.*]` workflows.
 
+`[source.pull_requests]` applies to the whole repository rather than an independent pull request per package or group; `pull_requests` under `[package.<id>]` or `[group.<id>]` is rejected.
+
 <!-- {/projectSetupConfigNote} -->

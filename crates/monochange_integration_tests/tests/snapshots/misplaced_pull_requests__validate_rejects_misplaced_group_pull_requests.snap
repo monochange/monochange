@@ -1,0 +1,14 @@
+---
+source: crates/monochange_integration_tests/tests/misplaced_pull_requests.rs
+assertion_line: 44
+expression: stderr
+---
+error[config.invalid]: group `sdk` declares unsupported `pull_requests` settings directly under `[group.sdk]`
+  --> monochange.toml:8:12
+  |
+8 | [group.sdk.pull_requests]
+  |            ^^^^^^^^^^^^^ `[group.sdk].pull_requests` is not supported
+
+  = help: remove `pull_requests` from `[group.sdk]`; `[source.pull_requests]` applies to the whole repository and configures one release pull request, not an independent pull request per package or group. Move these settings to `[source.pull_requests]` only if they should apply repository-wide
+
+  command: monochange step validate

@@ -1,0 +1,9 @@
+[package.app]
+path = "crates/app"
+type = "cargo"
+
+[group.sdk]
+packages = ["app"]
+
+[group.sdk.pull_requests]
+strategy = "rolling"

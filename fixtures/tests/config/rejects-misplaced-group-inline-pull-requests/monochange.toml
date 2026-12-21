@@ -1,0 +1,7 @@
+[package.app]
+path = "crates/app"
+type = "cargo"
+
+[group."mobile apps"]
+packages = ["app"]
+pull_requests = { strategy = "cut", branch_prefix = "monochange/release-mobile" }

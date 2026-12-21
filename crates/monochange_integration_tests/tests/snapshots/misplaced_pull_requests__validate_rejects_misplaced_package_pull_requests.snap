@@ -1,0 +1,14 @@
+---
+source: crates/monochange_integration_tests/tests/misplaced_pull_requests.rs
+assertion_line: 38
+expression: stderr
+---
+error[config.invalid]: package `app` declares unsupported `pull_requests` settings directly under `[package.app]`
+  --> monochange.toml:5:14
+  |
+5 | [package.app.pull_requests]
+  |              ^^^^^^^^^^^^^ `[package.app].pull_requests` is not supported
+
+  = help: remove `pull_requests` from `[package.app]`; `[source.pull_requests]` applies to the whole repository and configures one release pull request, not an independent pull request per package or group. Move these settings to `[source.pull_requests]` only if they should apply repository-wide
+
+  command: monochange step validate

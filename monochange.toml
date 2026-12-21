@@ -879,6 +879,8 @@ source = "monochange"
 #
 # Controls the OpenReleaseRequest CLI step which creates or updates a release
 # PR with version bumps, changelog updates, and changeset cleanup.
+# These settings apply to the whole repository; `pull_requests` is rejected
+# directly under [package.<id>] or [group.<id>].
 #
 # Fields:
 #   enabled       — enable/disable release PR creation (default: true)
