@@ -1,0 +1,15 @@
+{
+	"group": {
+		"guwfz": {
+			"prerelease": true
+		}
+	},
+	"package": {
+		"voit": {
+			"prerelease": false
+		}
+	},
+	"prerelease": {
+		"start_number": 1
+	}
+}

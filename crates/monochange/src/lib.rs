@@ -180,6 +180,7 @@ use monochange_semver::CompatibilityProvider;
 use monochange_semver::collect_assessments;
 pub(crate) use release_artifacts::*;
 pub use release_record::discover_release_record;
+pub use release_record::discover_release_record_for_cohort;
 pub use release_record::execute_release_retarget;
 pub use release_record::plan_release_retarget;
 use release_record::render_release_record_discovery;

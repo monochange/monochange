@@ -1,0 +1,14 @@
+{
+	"package": {
+		"ebm": {
+			"prerelease": true
+		}
+	},
+	"prerelease": {
+		"branches": [
+			"next",
+			"prerelease/*"
+		],
+		"start_number": 0
+	}
+}

@@ -51,9 +51,10 @@ async fn collect_unsynced_releases_skips_merged_and_on_disk_synced_records() {
 	let consumed = unsynced_consumed_changeset_paths(root, &unsynced);
 	assert!(consumed.contains(&PathBuf::from(".changeset/feat-a.md")));
 
-	let versioning = latest_unsynced_release_versioning(root, &["v1.1.0".to_string()])
-		.await
-		.unwrap_or_else(|| panic!("expected unsynced release versioning"));
+	let versioning =
+		latest_unsynced_release_versioning(root, &["v1.1.0".to_string()], &CohortSelector::Default)
+			.await
+			.unwrap_or_else(|| panic!("expected unsynced release versioning"));
 	assert_eq!(versioning.1.as_deref(), Some("1.1.0"));
 	assert_eq!(versioning.2, "2026-06-01T00:00:00Z");
 
@@ -81,6 +82,85 @@ async fn collect_unsynced_releases_skips_merged_and_on_disk_synced_records() {
 	assert!(after_sync.is_empty());
 }
 
+#[tokio::test]
+async fn unsynced_release_versioning_filters_by_cohort() {
+	let repo = init_git_repo();
+	let root = repo.path();
+	let base_commit = git_rev(root, "HEAD");
+
+	// Unsynced default cohort release tag.
+	run_git(root, &["checkout", "-b", "release/v1.1.0"]);
+	let default_record = sample_release_record(
+		"1.1.0",
+		"v1.1.0",
+		"2026-06-01T00:00:00Z",
+		Some(&base_commit),
+		None,
+		vec![],
+		"## 1.1.0\n\n- default\n",
+	);
+	write_release_record_and_commit(root, &default_record, "chore(release): v1.1.0");
+	run_git(root, &["tag", "v1.1.0"]);
+
+	// Unsynced backend cohort release tag (newer than default).
+	run_git(root, &["checkout", "main"]);
+	run_git(root, &["checkout", "-b", "release/backend/v2.0.0"]);
+	let mut backend_record =
+		monochange_core::cohort::CohortReleaseRecord::from(sample_release_record(
+			"2.0.0",
+			"backend/v2.0.0",
+			"2026-06-02T00:00:00Z",
+			Some(&base_commit),
+			None,
+			vec![],
+			"## 2.0.0\n\n- backend\n",
+		));
+	backend_record.cohort = Some("backend".to_string());
+	let backend_paths = ReleasePaths::from_record(root, &backend_record.record);
+	std::fs::create_dir_all(
+		backend_paths
+			.absolute
+			.parent()
+			.unwrap_or_else(|| panic!("parent")),
+	)
+	.unwrap_or_else(|error| panic!("mkdir: {error}"));
+	let backend_json = serde_json::to_string_pretty(&backend_record)
+		.unwrap_or_else(|error| panic!("serialize backend record: {error}"));
+	std::fs::write(&backend_paths.absolute, format!("{backend_json}\n"))
+		.unwrap_or_else(|error| panic!("write backend record: {error}"));
+	run_git(root, &["add", "-A"]);
+	run_git(root, &["commit", "-m", "chore(release): backend v2.0.0"]);
+	run_git(root, &["tag", "backend/v2.0.0"]);
+
+	run_git(root, &["checkout", "main"]);
+	write_and_commit(root, "src/new.txt", "work", "feat: new work on main");
+
+	let tags = vec!["v1.1.0".to_string(), "backend/v2.0.0".to_string()];
+	let backend = CohortSelector::named("backend").unwrap();
+	let frontend = CohortSelector::named("frontend").unwrap();
+
+	let default_versioning =
+		latest_unsynced_release_versioning(root, &tags, &CohortSelector::Default)
+			.await
+			.expect("expected default unsynced versioning");
+	assert_eq!(default_versioning.0, None);
+	assert_eq!(default_versioning.1.as_deref(), Some("1.1.0"));
+	assert_eq!(default_versioning.2, "2026-06-01T00:00:00Z");
+
+	let backend_versioning = latest_unsynced_release_versioning(root, &tags, &backend)
+		.await
+		.expect("expected backend unsynced versioning");
+	assert_eq!(backend_versioning.0, None);
+	assert_eq!(backend_versioning.1.as_deref(), Some("2.0.0"));
+	assert_eq!(backend_versioning.2, "2026-06-02T00:00:00Z");
+
+	assert!(
+		latest_unsynced_release_versioning(root, &tags, &frontend)
+			.await
+			.is_none()
+	);
+}
+
 #[test]
 fn carry_forward_unsynced_changelogs_preserves_order_and_deduplicates_versions() {
 	let dir = tempdir().unwrap_or_else(|error| panic!("tempdir: {error}"));
@@ -104,6 +184,8 @@ fn carry_forward_unsynced_changelogs_preserves_order_and_deduplicates_versions()
 			Vec::new(),
 			"## 1.1.0\n\n- Unsynced release\n",
 		),
+		cohort: None,
+		handoff_changesets: Vec::new(),
 	}];
 	let new_section = "## 1.2.0\n\n- New release\n".to_string();
 	let changelog_path = root.join("CHANGELOG.md");
@@ -282,6 +364,8 @@ fn unsynced_consumed_changeset_paths_ignores_paths_outside_repository() {
 		commit: "abc123".to_string(),
 		record_path: PathBuf::from(".monochange/releases/a/release.json"),
 		record,
+		cohort: None,
+		handoff_changesets: Vec::new(),
 	}];
 
 	let consumed = unsynced_consumed_changeset_paths(root, &unsynced);
@@ -310,6 +394,8 @@ fn carry_forward_unsynced_changelogs_rejects_unsafe_record_paths() {
 		commit: "abc123".to_string(),
 		record_path: PathBuf::from(".monochange/releases/a/release.json"),
 		record,
+		cohort: None,
+		handoff_changesets: Vec::new(),
 	}];
 	let mut file_updates = Vec::new();
 
@@ -917,6 +1003,23 @@ async fn multi_release_sync_orders_records_carries_forward_untouched_changelogs_
 	.unwrap_or_else(|error| panic!("stage_all commit: {error}"));
 	assert!(!commit_sha.is_empty());
 
+	// Release-record discovery on the coalesced multi-release sync commit
+	// succeeds deterministically and selects the first git-path record.
+	let mut expected_paths = report.synced_record_paths.clone();
+	expected_paths.sort();
+	let first_record_json = std::fs::read_to_string(root.join(&expected_paths[0])).unwrap();
+	let first_record: ReleaseRecord = serde_json::from_str(&first_record_json).unwrap();
+	let discovered = crate::release_record::discover_release_record(root, "HEAD")
+		.await
+		.unwrap_or_else(|error| panic!("discover after multi-release sync: {error}"));
+	assert_eq!(discovered.record_commit, commit_sha);
+	assert_eq!(discovered.distance, 0);
+	assert_eq!(discovered.record.version, first_record.version);
+	assert_eq!(
+		discovered.record.synced_from_commit,
+		first_record.synced_from_commit
+	);
+
 	// Render text report for SyncMode::None with empty synced tags.
 	let skipped = execute_sync_release(root, &config, None, Some(SyncMode::None), false)
 		.await
@@ -1087,5 +1190,148 @@ fn run_git(root: &Path, args: &[&str]) {
 		output.status.success(),
 		"git {args:?} failed: {}",
 		String::from_utf8_lossy(&output.stderr)
+	);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn execute_sync_release_writes_v0_12_for_legacy_records_and_preserves_v0_13_for_handoff_records()
+ {
+	let repo = init_git_repo();
+	let root = repo.path();
+
+	write_and_commit(
+		root,
+		"monochange.toml",
+		sample_monochange_toml(false),
+		"chore: add monochange.toml",
+	);
+	write_and_commit(
+		root,
+		"Cargo.toml",
+		"[package]\nname = \"core\"\nversion = \"1.0.0\"\n",
+		"chore: add Cargo.toml",
+	);
+	let base_commit = git_rev(root, "HEAD");
+
+	// Legacy cut release commit (v0.12 shape, no cohort or handoff_changesets), discovered via tag.
+	run_git(root, &["checkout", "-b", "release/v1.1.0", &base_commit]);
+	let mut legacy_record = sample_release_record(
+		"1.1.0",
+		"v1.1.0",
+		"2026-06-01T00:00:00Z",
+		Some(&base_commit),
+		None,
+		Vec::new(),
+		"## 1.1.0\n\n- Legacy cut release\n",
+	);
+	legacy_record.schema_version =
+		crate::release_artifacts::LEGACY_COMPAT_RELEASE_RECORD_SCHEMA_VERSION.to_string();
+	write_release_record_and_commit(root, &legacy_record, "chore(release): prepare v1.1.0");
+	let legacy_commit = git_rev(root, "HEAD");
+	run_git(root, &["tag", "v1.1.0", &legacy_commit]);
+
+	// Cut release commit carrying v0.13 handoff_changesets on the default cohort, synced via explicit `from`.
+	run_git(root, &["checkout", "-b", "release/v1.2.0", &base_commit]);
+	let handoff_base = sample_release_record(
+		"1.2.0",
+		"v1.2.0",
+		"2026-06-02T00:00:00Z",
+		Some(&base_commit),
+		None,
+		Vec::new(),
+		"## 1.2.0\n\n- Cut release with handoff\n",
+	);
+	let handoff_record = monochange_core::cohort::CohortReleaseRecord {
+		record: handoff_base.clone(),
+		cohort: None,
+		handoff_changesets: vec![".changeset/handoff-mobile.md".to_string()],
+	};
+	let handoff_paths = ReleasePaths::from_record(root, &handoff_base);
+	std::fs::create_dir_all(
+		handoff_paths
+			.absolute
+			.parent()
+			.unwrap_or_else(|| panic!("parent")),
+	)
+	.unwrap_or_else(|error| panic!("mkdir: {error}"));
+	let handoff_json =
+		crate::release_artifacts::serialize_durable_cohort_release_record(&handoff_record)
+			.unwrap_or_else(|error| panic!("serialize handoff record: {error}"));
+	std::fs::write(&handoff_paths.absolute, format!("{handoff_json}\n"))
+		.unwrap_or_else(|error| panic!("write handoff record: {error}"));
+	run_git(root, &["add", "-A"]);
+	run_git(root, &["commit", "-m", "chore(release): prepare v1.2.0"]);
+	let handoff_commit = git_rev(root, "HEAD");
+
+	run_git(root, &["checkout", "main"]);
+	let configuration = monochange_config::load_workspace_configuration(root)
+		.unwrap_or_else(|error| panic!("load config: {error}"));
+
+	// Sync both the tagged legacy v1.1.0 commit (collected from tags) and the untagged
+	// v1.2.0 handoff commit (discovered via explicit `from`).
+	let report = execute_sync_release(
+		root,
+		&configuration,
+		Some(&handoff_commit),
+		Some(SyncMode::BookkeepingOnly),
+		false,
+	)
+	.await
+	.unwrap_or_else(|error| panic!("sync releases: {error}"));
+	assert_eq!(report.status, "completed");
+
+	// Legacy synced record keeps schema_version "0.12" and omits cohort/handoff fields.
+	let synced_legacy_path = ReleasePaths::from_record(root, &legacy_record).absolute;
+	let synced_legacy_json = std::fs::read_to_string(&synced_legacy_path)
+		.unwrap_or_else(|error| panic!("read synced legacy record: {error}"));
+	let synced_legacy_value: serde_json::Value = serde_json::from_str(&synced_legacy_json)
+		.unwrap_or_else(|error| panic!("parse synced legacy record: {error}"));
+	assert_eq!(
+		synced_legacy_value["schema_version"],
+		serde_json::json!(crate::release_artifacts::LEGACY_COMPAT_RELEASE_RECORD_SCHEMA_VERSION)
+	);
+	assert_eq!(
+		synced_legacy_value["synced_from_commit"],
+		serde_json::json!(legacy_commit)
+	);
+	assert!(synced_legacy_value.get("cohort").is_none());
+	assert!(synced_legacy_value.get("handoff_changesets").is_none());
+	let parsed_synced_legacy =
+		monochange_core::cohort::parse_cohort_release_record_json(&synced_legacy_json)
+			.unwrap_or_else(|error| panic!("parse migrated synced legacy record: {error}"));
+	assert_eq!(
+		parsed_synced_legacy.record.schema_version,
+		monochange_core::RELEASE_RECORD_SCHEMA_VERSION
+	);
+	assert_eq!(
+		parsed_synced_legacy.record.synced_from_commit.as_deref(),
+		Some(legacy_commit.as_str())
+	);
+
+	// Synced v1.2.0 record carrying handoff_changesets must remain v0.13 and keep its handoff metadata.
+	let synced_handoff_path = ReleasePaths::from_record(root, &handoff_base).absolute;
+	let synced_handoff_json = std::fs::read_to_string(&synced_handoff_path)
+		.unwrap_or_else(|error| panic!("read synced handoff record: {error}"));
+	let synced_handoff_value: serde_json::Value = serde_json::from_str(&synced_handoff_json)
+		.unwrap_or_else(|error| panic!("parse synced handoff record: {error}"));
+	assert_eq!(
+		synced_handoff_value["schema_version"],
+		serde_json::json!(monochange_core::RELEASE_RECORD_SCHEMA_VERSION)
+	);
+	assert_eq!(
+		synced_handoff_value["synced_from_commit"],
+		serde_json::json!(handoff_commit)
+	);
+	assert!(synced_handoff_value.get("cohort").is_none());
+	assert_eq!(
+		synced_handoff_value["handoff_changesets"],
+		serde_json::json!([".changeset/handoff-mobile.md"])
+	);
+	let parsed_synced_handoff =
+		monochange_core::cohort::parse_cohort_release_record_json(&synced_handoff_json)
+			.unwrap_or_else(|error| panic!("parse synced handoff record: {error}"));
+	assert_eq!(
+		parsed_synced_handoff.handoff_changesets,
+		vec![".changeset/handoff-mobile.md".to_string()]
 	);
 }

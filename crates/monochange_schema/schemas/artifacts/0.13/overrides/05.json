@@ -1,0 +1,16 @@
+{
+	"package": {
+		"uoskdznsc": {
+			"prerelease": {
+				"base": "fixed",
+				"base_version": "2.0.0",
+				"channel": "alpha",
+				"publish_packages": true,
+				"write_manifests": false
+			}
+		}
+	},
+	"prerelease": {
+		"start_number": 1
+	}
+}

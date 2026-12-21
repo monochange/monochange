@@ -313,3 +313,75 @@ fn prepare_release_persists_one_record_and_reuses_it_on_later_runs() {
 		"release_targets": first["release_targets"],
 	}));
 }
+
+#[test]
+fn release_record_default_cohort_lookup_selects_default_record_from_multi_record_commit() {
+	let tempdir = setup_release_fixture("release-record/multi-record-commit");
+	let root = tempdir.path();
+
+	let output = Command::new(get_cargo_bin("monochange"))
+		.current_dir(root)
+		.env("NO_COLOR", "1")
+		.env_remove("RUST_LOG")
+		.env("MONOCHANGE_NO_PROGRESS", "1")
+		.args([
+			"step",
+			"release-record",
+			"--from",
+			"HEAD",
+			"--format",
+			"json",
+		])
+		.output()
+		.unwrap_or_else(|error| panic!("run release-record: {error}"));
+	assert!(
+		output.status.success(),
+		"release-record failed\nstdout:\n{}\nstderr:\n{}",
+		String::from_utf8_lossy(&output.stdout),
+		String::from_utf8_lossy(&output.stderr)
+	);
+	let discovery: Value = serde_json::from_slice(&output.stdout)
+		.unwrap_or_else(|error| panic!("parse release-record json: {error}"));
+
+	assert_json_snapshot!(discovery, {
+		".resolved_commit" => "[commit]",
+		".record_commit" => "[commit]",
+		".record.schema_version" => "[schema_version]",
+	});
+}
+
+#[test]
+fn release_record_default_cohort_lookup_resolves_coalesced_sync_commit_deterministically() {
+	let tempdir = setup_release_fixture("release-record/coalesced-sync-commit");
+	let root = tempdir.path();
+
+	let output = Command::new(get_cargo_bin("monochange"))
+		.current_dir(root)
+		.env("NO_COLOR", "1")
+		.env_remove("RUST_LOG")
+		.env("MONOCHANGE_NO_PROGRESS", "1")
+		.args([
+			"step",
+			"release-record",
+			"--from",
+			"HEAD",
+			"--format",
+			"json",
+		])
+		.output()
+		.unwrap_or_else(|error| panic!("run release-record: {error}"));
+	assert!(
+		output.status.success(),
+		"release-record failed\nstdout:\n{}\nstderr:\n{}",
+		String::from_utf8_lossy(&output.stdout),
+		String::from_utf8_lossy(&output.stderr)
+	);
+	let discovery: Value = serde_json::from_slice(&output.stdout)
+		.unwrap_or_else(|error| panic!("parse release-record json: {error}"));
+
+	assert_json_snapshot!(discovery, {
+		".resolved_commit" => "[commit]",
+		".record_commit" => "[commit]",
+		".record.schema_version" => "[schema_version]",
+	});
+}

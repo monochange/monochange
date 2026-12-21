@@ -1,0 +1,17 @@
+{
+	"group": {
+		"ojo": {
+			"prerelease": "rc"
+		}
+	},
+	"package": {
+		"wpqkgbqsd": {
+			"prerelease": {
+				"base": "planned",
+				"channel": "rc",
+				"publish_packages": true,
+				"write_manifests": true
+			}
+		}
+	}
+}

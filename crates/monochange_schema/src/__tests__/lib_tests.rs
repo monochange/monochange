@@ -121,3 +121,27 @@ fn release_record_rust_migration_edges_reject_missing_paths() {
 			&& target_minor == minor + 1
 	));
 }
+
+#[test]
+fn release_record_v0_12_migrates_cleanly_to_current_without_altering_payload() {
+	let v0_12_json = release_record::populated_artifact_json("0.12");
+	let v0_12_value: Value = serde_json::from_str(&v0_12_json)
+		.unwrap_or_else(|error| panic!("parse v0.12 release record: {error}"));
+	let mut expected = v0_12_value.clone();
+	expected["schema_version"] = json!(CURRENT_SCHEMA_VERSION_TEXT);
+
+	let migrated = release_record::migrate_value(v0_12_value)
+		.unwrap_or_else(|error| panic!("migrate v0.12 release record: {error}"));
+
+	assert_eq!(migrated, expected);
+	assert!(migrated.get("cohort").is_none());
+	assert!(migrated.get("handoff_changesets").is_none());
+
+	let rendered = release_record::render_current_value(json!({
+		"kind": release_record::KIND,
+		"createdAt": "2026-12-21T00:00:00Z",
+	}))
+	.unwrap_or_else(|error| panic!("render current release record: {error}"));
+	assert_eq!(rendered["created_at"], "2026-12-21T00:00:00Z");
+	assert!(rendered.get("createdAt").is_none());
+}

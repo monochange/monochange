@@ -1093,8 +1093,18 @@ fn dedup_index_roundtrip() {
 	set.insert("abc123".to_string());
 	set.insert("def456".to_string());
 	save_dedup_index(root, &set).unwrap();
-	let content = fs::read_to_string(root.join(DEDUP_INDEX_PATH)).unwrap();
+	let content = fs::read_to_string(dedup_index_path(
+		root,
+		&monochange_core::cohort::CohortSelector::Default,
+	))
+	.unwrap();
 	assert_eq!(content, "{\"hash\":\"abc123\"}\n{\"hash\":\"def456\"}");
+
+	let backend = monochange_core::cohort::CohortSelector::named("backend").unwrap();
+	assert_eq!(
+		dedup_index_path(root, &backend),
+		root.join(".monochange/local/release-index.backend.jsonl")
+	);
 
 	let loaded = load_dedup_index(root);
 	assert_eq!(loaded.len(), 2);
@@ -3437,4 +3447,203 @@ fn cut_source_helpers_dispatch_github_and_fallback_for_other_providers() {
 	comment_mock.assert();
 	close_mock.assert();
 	delete_mock.assert();
+}
+
+fn load_frozen_release_record_schema(version: &str) -> serde_json::Value {
+	let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
+		"../../docs/src/schemas/release-record.v{version}.schema.json"
+	));
+	serde_json::from_str(
+		&fs::read_to_string(&path)
+			.unwrap_or_else(|error| panic!("read schema {}: {error}", path.display())),
+	)
+	.unwrap_or_else(|error| panic!("parse schema {}: {error}", path.display()))
+}
+
+fn assert_matches_release_record_schema_contract(value: &serde_json::Value, version: &str) {
+	let schema = load_frozen_release_record_schema(version);
+	let properties = schema["properties"]
+		.as_object()
+		.expect("schema properties object");
+	let required = schema["required"]
+		.as_array()
+		.expect("schema required array");
+	let object = value.as_object().expect("release record JSON object");
+
+	assert_eq!(
+		object
+			.get("schema_version")
+			.and_then(serde_json::Value::as_str),
+		Some(version),
+		"expected durable release record schema_version `{version}`"
+	);
+	for field in required {
+		let field_name = field.as_str().expect("required field name");
+		assert!(
+			object.contains_key(field_name),
+			"missing required field `{field_name}` for v{version} schema"
+		);
+	}
+	for key in object.keys() {
+		assert!(
+			properties.contains_key(key),
+			"unexpected property `{key}` not allowed by frozen v{version} schema (additionalProperties: false)"
+		);
+	}
+}
+
+#[test]
+fn durable_release_record_writes_v0_12_compatible_output_for_normal_and_cut_legacy_releases() {
+	let tmp = tempdir().unwrap();
+	let manifest = minimal_manifest_with_target("pkg-a", "1.0.0");
+
+	// Internal representation stays at current schema version (0.13).
+	let internal = build_release_record(None, &manifest);
+	assert_eq!(
+		internal.schema_version,
+		monochange_core::RELEASE_RECORD_SCHEMA_VERSION
+	);
+
+	// Normal legacy release writes v0.12-compatible durable JSON without cohort fields.
+	let normal_path = write_release_record_file(tmp.path(), None, &manifest).unwrap();
+	let normal_json = fs::read_to_string(&normal_path).unwrap();
+	let normal_value: serde_json::Value = serde_json::from_str(&normal_json).unwrap();
+	assert_matches_release_record_schema_contract(
+		&normal_value,
+		LEGACY_COMPAT_RELEASE_RECORD_SCHEMA_VERSION,
+	);
+	assert!(normal_value.get("cohort").is_none());
+	assert!(normal_value.get("handoff_changesets").is_none());
+	assert!(normal_value.get("cut_base_commit").is_none());
+	// Commit-time validation accepts the v0.12-compatible file without rewrite.
+	validate_release_record_file(tmp.path(), None, &manifest, false).unwrap();
+	// Current v0.13 readers migrate 0.12 -> 0.13 cleanly in memory.
+	let parsed_normal =
+		monochange_core::cohort::parse_cohort_release_record_json(&normal_json).unwrap();
+	assert_eq!(
+		parsed_normal.record.schema_version,
+		monochange_core::RELEASE_RECORD_SCHEMA_VERSION
+	);
+	assert_eq!(parsed_normal.cohort, None);
+	assert!(parsed_normal.handoff_changesets.is_empty());
+
+	// Cut legacy release writes v0.12-compatible durable JSON with cut_base_commit.
+	let cut_tmp = tempdir().unwrap();
+	let cut_path = write_release_record_file_with_cut_base(
+		cut_tmp.path(),
+		None,
+		&manifest,
+		Some("deadbeef1234567890"),
+	)
+	.unwrap();
+	let cut_json = fs::read_to_string(&cut_path).unwrap();
+	let cut_value: serde_json::Value = serde_json::from_str(&cut_json).unwrap();
+	assert_matches_release_record_schema_contract(
+		&cut_value,
+		LEGACY_COMPAT_RELEASE_RECORD_SCHEMA_VERSION,
+	);
+	assert_eq!(
+		cut_value
+			.get("cut_base_commit")
+			.and_then(serde_json::Value::as_str),
+		Some("deadbeef1234567890")
+	);
+	assert!(cut_value.get("cohort").is_none());
+	assert!(cut_value.get("handoff_changesets").is_none());
+	validate_release_record_file(cut_tmp.path(), None, &manifest, false).unwrap();
+	let parsed_cut = monochange_core::cohort::parse_cohort_release_record_json(&cut_json).unwrap();
+	assert_eq!(
+		parsed_cut.record.cut_base_commit.as_deref(),
+		Some("deadbeef1234567890")
+	);
+	assert_eq!(
+		parsed_cut.record.schema_version,
+		monochange_core::RELEASE_RECORD_SCHEMA_VERSION
+	);
+}
+
+#[test]
+fn durable_release_record_never_relabels_cohort_or_handoff_payloads_as_v0_12() {
+	let manifest = minimal_manifest_with_target("pkg-a", "1.0.0");
+	let base = build_release_record(None, &manifest);
+	let v0_12_schema =
+		load_frozen_release_record_schema(LEGACY_COMPAT_RELEASE_RECORD_SCHEMA_VERSION);
+	let v0_12_properties = v0_12_schema["properties"]
+		.as_object()
+		.expect("v0.12 schema properties");
+
+	// Legacy shape emits 0.12 even if internal schema_version is 0.13.
+	let legacy_json = serialize_durable_release_record(&base).unwrap();
+	let legacy_value: serde_json::Value = serde_json::from_str(&legacy_json).unwrap();
+	assert_matches_release_record_schema_contract(
+		&legacy_value,
+		LEGACY_COMPAT_RELEASE_RECORD_SCHEMA_VERSION,
+	);
+
+	// Cohort payload always emits 0.13 even if caller sets schema_version to 0.12.
+	let mut cohort_base = base.clone();
+	cohort_base.schema_version = LEGACY_COMPAT_RELEASE_RECORD_SCHEMA_VERSION.to_string();
+	let cohort_record = monochange_core::cohort::CohortReleaseRecord {
+		record: cohort_base,
+		cohort: Some("backend".to_string()),
+		handoff_changesets: Vec::new(),
+	};
+	let cohort_json = serialize_durable_cohort_release_record(&cohort_record).unwrap();
+	let cohort_value: serde_json::Value = serde_json::from_str(&cohort_json).unwrap();
+	assert_matches_release_record_schema_contract(
+		&cohort_value,
+		monochange_core::RELEASE_RECORD_SCHEMA_VERSION,
+	);
+	assert_eq!(
+		cohort_value
+			.get("cohort")
+			.and_then(serde_json::Value::as_str),
+		Some("backend")
+	);
+	assert!(cohort_value.get("handoff_changesets").is_none());
+	assert!(!v0_12_properties.contains_key("cohort"));
+	let parsed_cohort =
+		monochange_core::cohort::parse_cohort_release_record_json(&cohort_json).unwrap();
+	assert_eq!(parsed_cohort.cohort.as_deref(), Some("backend"));
+	assert!(parsed_cohort.handoff_changesets.is_empty());
+
+	// Handoff-only payload (default cohort) also emits 0.13 and is never relabeled 0.12.
+	let mut handoff_base = base;
+	handoff_base.schema_version = LEGACY_COMPAT_RELEASE_RECORD_SCHEMA_VERSION.to_string();
+	let handoff_record = monochange_core::cohort::CohortReleaseRecord {
+		record: handoff_base,
+		cohort: None,
+		handoff_changesets: vec![".changeset/handoff-mobile.md".to_string()],
+	};
+	let handoff_json = serialize_durable_cohort_release_record(&handoff_record).unwrap();
+	let handoff_value: serde_json::Value = serde_json::from_str(&handoff_json).unwrap();
+	assert_matches_release_record_schema_contract(
+		&handoff_value,
+		monochange_core::RELEASE_RECORD_SCHEMA_VERSION,
+	);
+	assert!(handoff_value.get("cohort").is_none());
+	assert_eq!(
+		handoff_value["handoff_changesets"],
+		serde_json::json!([".changeset/handoff-mobile.md"])
+	);
+	assert!(!v0_12_properties.contains_key("handoff_changesets"));
+	let parsed_handoff =
+		monochange_core::cohort::parse_cohort_release_record_json(&handoff_json).unwrap();
+	assert_eq!(parsed_handoff.cohort, None);
+	assert_eq!(
+		parsed_handoff.handoff_changesets,
+		vec![".changeset/handoff-mobile.md".to_string()]
+	);
+
+	// Future-version rejection stays strictly intact (0.14 is rejected).
+	let mut future_value = handoff_value;
+	future_value["schema_version"] = serde_json::json!("0.14");
+	let future_err = monochange_core::cohort::parse_cohort_release_record_json(
+		&serde_json::to_string(&future_value).unwrap(),
+	)
+	.expect_err("future schema_version 0.14 must still be rejected");
+	assert!(matches!(
+		future_err,
+		monochange_core::ReleaseRecordError::UnsupportedSchemaVersionValue(version) if version == "0.14"
+	));
 }

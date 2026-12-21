@@ -184,3 +184,21 @@ fn input_fingerprint_changes_when_overrides_toml_changes() {
 		prepared_release_input_fingerprint_for_specs(root, &specs).expect("fingerprint after edit");
 	assert_ne!(after_add, after_edit);
 }
+
+#[test]
+fn prepared_release_cache_path_keys_named_cohorts_and_keeps_default_path() {
+	let root = Path::new("/workspace");
+	assert_eq!(
+		default_prepared_release_cache_path(root),
+		root.join(".monochange/local/prepared-release-cache.json")
+	);
+	assert_eq!(
+		prepared_release_cache_path(root, &CohortSelector::Default),
+		root.join(".monochange/local/prepared-release-cache.json")
+	);
+	let backend = CohortSelector::named("backend").unwrap();
+	assert_eq!(
+		prepared_release_cache_path(root, &backend),
+		root.join(".monochange/local/prepared-release-cache.backend.json")
+	);
+}

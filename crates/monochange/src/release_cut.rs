@@ -21,6 +21,7 @@ use monochange_core::SourceChangeRequest;
 use monochange_core::SourceConfiguration;
 use monochange_core::SyncMode;
 use monochange_core::WorkspaceConfiguration;
+use monochange_core::cohort::CohortSelector;
 use monochange_core::relative_to_root;
 use monochange_hosting::cut::CutMetadata;
 use monochange_hosting::cut::CutStatusBanner;
@@ -42,7 +43,6 @@ use crate::git_support::git_stage_paths;
 use crate::release_artifacts::ReleasePaths;
 use crate::release_artifacts::build_manifest_updates_parallel;
 use crate::release_artifacts::load_sorted_tags;
-use crate::release_record::discover_release_record;
 use crate::versioned_files::build_versioned_file_updates_with_base_updates;
 use crate::versioning_state::ResolvedReleaseValues;
 use crate::workspace_ops::build_dependency_sync_updates;
@@ -56,6 +56,8 @@ pub(crate) struct PublishedReleaseRecord {
 	pub commit: String,
 	pub record_path: PathBuf,
 	pub record: ReleaseRecord,
+	pub cohort: Option<String>,
+	pub handoff_changesets: Vec<String>,
 }
 
 /// Structured output returned by `SyncRelease`.
@@ -100,6 +102,17 @@ pub(crate) async fn collect_unsynced_published_releases(
 	root: &Path,
 	sorted_tags: &[String],
 ) -> MonochangeResult<Vec<PublishedReleaseRecord>> {
+	collect_unsynced_published_releases_for_cohort(root, sorted_tags, &CohortSelector::Default)
+		.await
+}
+
+/// Collect published release tags matching `cohort` whose release commits have
+/// not yet been synced onto `HEAD`.
+pub(crate) async fn collect_unsynced_published_releases_for_cohort(
+	root: &Path,
+	sorted_tags: &[String],
+	cohort: &CohortSelector,
+) -> MonochangeResult<Vec<PublishedReleaseRecord>> {
 	if sorted_tags.is_empty() {
 		return Ok(Vec::new());
 	}
@@ -135,9 +148,13 @@ pub(crate) async fn collect_unsynced_published_releases(
 	let mut discoveries = Vec::with_capacity(candidates.len());
 	if candidates.len() <= 1 {
 		for (tag, commit_sha) in candidates {
-			if let Ok(Some(discovery)) =
-				crate::release_record::discover_release_record_at_commit(root, &tag, &commit_sha)
-					.await
+			if let Ok(Some(discovery)) = crate::release_record::discover_release_record_at_commit(
+				root,
+				&tag,
+				&commit_sha,
+				cohort,
+			)
+			.await
 			{
 				discoveries.push((tag, discovery));
 			}
@@ -149,11 +166,13 @@ pub(crate) async fn collect_unsynced_published_releases(
 
 		for (tag, commit_sha) in candidate_iter.by_ref().take(MAX_CONCURRENT_PROBES) {
 			let root_owned = root.to_path_buf();
+			let cohort_owned = cohort.clone();
 			join_set.spawn(async move {
 				let res = crate::release_record::discover_release_record_at_commit(
 					&root_owned,
 					&tag,
 					&commit_sha,
+					&cohort_owned,
 				)
 				.await;
 				(tag, res)
@@ -163,11 +182,13 @@ pub(crate) async fn collect_unsynced_published_releases(
 		while let Some(joined) = join_set.join_next().await {
 			if let Some((tag, commit_sha)) = candidate_iter.next() {
 				let root_owned = root.to_path_buf();
+				let cohort_owned = cohort.clone();
 				join_set.spawn(async move {
 					let res = crate::release_record::discover_release_record_at_commit(
 						&root_owned,
 						&tag,
 						&commit_sha,
+						&cohort_owned,
 					)
 					.await;
 					(tag, res)
@@ -181,13 +202,18 @@ pub(crate) async fn collect_unsynced_published_releases(
 
 	let mut unsynced = Vec::new();
 	for (tag, discovery) in discoveries {
-		if discovery.record.synced_from_commit.is_some()
+		let monochange_core::cohort::CohortReleaseRecord {
+			record,
+			cohort,
+			handoff_changesets,
+		} = discovery.record;
+		if record.synced_from_commit.is_some()
 			|| synced_commits_on_disk.contains(&discovery.record_commit)
 		{
 			continue;
 		}
 
-		let record_paths = ReleasePaths::from_record(root, &discovery.record);
+		let record_paths = ReleasePaths::from_record(root, &record);
 		let record_relative =
 			repository_relative_path(root, &record_paths.relative, "read a release record")?;
 
@@ -195,7 +221,9 @@ pub(crate) async fn collect_unsynced_published_releases(
 			tag_name: tag,
 			commit: discovery.record_commit,
 			record_path: record_relative,
-			record: discovery.record,
+			record,
+			cohort,
+			handoff_changesets,
 		});
 	}
 
@@ -349,16 +377,18 @@ pub(crate) fn carry_forward_unsynced_changelogs(
 	Ok(())
 }
 
-/// Inspect unsynced published tags for the most recent release record's versioning inputs.
+/// Inspect unsynced published tags for the most recent release record's
+/// versioning inputs matching `cohort`.
 pub(crate) async fn latest_unsynced_release_versioning(
 	root: &Path,
 	sorted_tags: &[String],
+	cohort: &CohortSelector,
 ) -> Option<(
 	Option<monochange_core::versioning::LabelInputs>,
 	Option<String>,
 	String,
 )> {
-	let unsynced = collect_unsynced_published_releases(root, sorted_tags)
+	let unsynced = collect_unsynced_published_releases_for_cohort(root, sorted_tags, cohort)
 		.await
 		.ok()?;
 	let latest = unsynced.into_iter().next_back()?;
@@ -446,7 +476,12 @@ pub(crate) async fn execute_sync_release(
 	let mut releases = collect_unsynced_published_releases(root, &sorted_tags).await?;
 
 	if let Some(from_ref) = from.map(str::trim).filter(|value| !value.is_empty()) {
-		let discovery = discover_release_record(root, from_ref).await?;
+		let discovery = crate::release_record::discover_release_record_for_cohort(
+			root,
+			from_ref,
+			&CohortSelector::Default,
+		)
+		.await?;
 
 		if discovery.distance != 0 {
 			return Err(MonochangeError::Config(format!(
@@ -457,7 +492,7 @@ pub(crate) async fn execute_sync_release(
 			)));
 		}
 
-		if discovery.record.synced_from_commit.is_some() {
+		if discovery.record.record.synced_from_commit.is_some() {
 			return Err(MonochangeError::Config(format!(
 				"ref `{from_ref}` is already a synced bookkeeping record commit"
 			)));
@@ -468,12 +503,19 @@ pub(crate) async fn execute_sync_release(
 			.any(|release| release.commit == discovery.record_commit);
 
 		if !already_present {
-			let record_paths = ReleasePaths::from_record(root, &discovery.record);
+			let monochange_core::cohort::CohortReleaseRecord {
+				record,
+				cohort,
+				handoff_changesets,
+			} = discovery.record;
+			let record_paths = ReleasePaths::from_record(root, &record);
 			releases.push(PublishedReleaseRecord {
 				tag_name: from_ref.to_string(),
 				commit: discovery.record_commit,
 				record_path: record_paths.relative,
-				record: discovery.record,
+				record,
+				cohort,
+				handoff_changesets,
 			});
 			releases.sort_by(|left, right| {
 				left.record
@@ -570,11 +612,13 @@ pub(crate) async fn execute_sync_release(
 		)?;
 		let mut synced_record = published.record.clone();
 		synced_record.synced_from_commit = Some(published.commit.clone());
-		let serialized = serde_json::to_string_pretty(&synced_record).map_err(|error| {
-			MonochangeError::Io(format!(
-				"failed to serialize synced release record: {error}"
-			))
-		})?;
+		let durable_record = monochange_core::cohort::CohortReleaseRecord {
+			record: synced_record,
+			cohort: published.cohort.clone(),
+			handoff_changesets: published.handoff_changesets.clone(),
+		};
+		let serialized =
+			crate::release_artifacts::serialize_durable_cohort_release_record(&durable_record)?;
 		synced_record_writes.push((relative, serialized));
 	}
 

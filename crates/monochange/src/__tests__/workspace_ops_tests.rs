@@ -1243,3 +1243,334 @@ fn ecosystem_discovery_settings_filter_discovered_packages() {
 		"valid settings never warn: {warnings:?}"
 	);
 }
+
+fn run_test_git(root: &Path, args: &[&str]) -> String {
+	let output = std::process::Command::new("git")
+		.current_dir(root)
+		.args(args)
+		.output()
+		.unwrap_or_else(|error| panic!("git {args:?}: {error}"));
+	assert!(
+		output.status.success(),
+		"git {args:?} failed: {}",
+		String::from_utf8_lossy(&output.stderr)
+	);
+	String::from_utf8_lossy(&output.stdout).trim().to_string()
+}
+
+fn init_versioning_test_repo(root: &Path) {
+	run_test_git(root, &["init", "--initial-branch", "main"]);
+}
+
+fn commit_synthetic_tree(root: &Path, message: &str) -> String {
+	run_test_git(root, &["add", "-A"]);
+	let tree = run_test_git(root, &["write-tree"]);
+	let parent = std::process::Command::new("git")
+		.current_dir(root)
+		.args(["rev-parse", "--verify", "HEAD"])
+		.output()
+		.ok()
+		.filter(|output| output.status.success())
+		.map(|output| String::from_utf8_lossy(&output.stdout).trim().to_string());
+
+	let mut cmd = std::process::Command::new("git");
+	cmd.current_dir(root)
+		.env("GIT_AUTHOR_NAME", "monochange-tests")
+		.env("GIT_AUTHOR_EMAIL", "monochange-tests@example.com")
+		.env("GIT_AUTHOR_DATE", "2026-12-21T00:00:00Z")
+		.env("GIT_COMMITTER_NAME", "monochange-tests")
+		.env("GIT_COMMITTER_EMAIL", "monochange-tests@example.com")
+		.env("GIT_COMMITTER_DATE", "2026-12-21T00:00:00Z")
+		.arg("commit-tree")
+		.arg(&tree);
+	if let Some(parent_sha) = parent {
+		cmd.arg("-p").arg(parent_sha);
+	}
+	let output = cmd
+		.args(["-m", message])
+		.output()
+		.unwrap_or_else(|error| panic!("git commit-tree: {error}"));
+	assert!(
+		output.status.success(),
+		"git commit-tree failed: {}",
+		String::from_utf8_lossy(&output.stderr)
+	);
+	let commit = String::from_utf8_lossy(&output.stdout).trim().to_string();
+	run_test_git(root, &["update-ref", "HEAD", &commit]);
+	commit
+}
+
+fn make_versioning_test_record(
+	id: &str,
+	version: &str,
+	created_at: &str,
+	cohort: Option<&str>,
+	label_inputs: monochange_core::versioning::LabelInputs,
+	cut_base_commit: Option<&str>,
+	synced_from_commit: Option<&str>,
+) -> monochange_core::cohort::CohortReleaseRecord {
+	let mut wrapped = monochange_core::cohort::CohortReleaseRecord::from(ReleaseRecord {
+		schema_version: if cohort.is_some() {
+			monochange_core::RELEASE_RECORD_SCHEMA_VERSION.to_string()
+		} else {
+			crate::release_artifacts::LEGACY_COMPAT_RELEASE_RECORD_SCHEMA_VERSION.to_string()
+		},
+		kind: monochange_core::RELEASE_RECORD_KIND.to_string(),
+		created_at: created_at.to_string(),
+		command: "release-pr".to_string(),
+		version: Some(version.to_string()),
+		versions: BTreeMap::from([(id.to_string(), version.to_string())]),
+		release_targets: vec![monochange_core::ReleaseRecordTarget {
+			id: id.to_string(),
+			kind: ReleaseOwnerKind::Package,
+			version: version.to_string(),
+			version_format: VersionFormat::Primary,
+			tag: true,
+			release: true,
+			tag_name: format!("v{version}"),
+			rendered_title: String::new(),
+			rendered_changelog_title: String::new(),
+			members: Vec::new(),
+			floating_tags: Vec::new(),
+		}],
+		released_packages: vec![id.to_string()],
+		changed_files: vec![PathBuf::from("Cargo.toml")],
+		package_publications: Vec::new(),
+		updated_changelogs: Vec::new(),
+		deleted_changesets: Vec::new(),
+		changesets: Vec::new(),
+		changelogs: Vec::new(),
+		values: BTreeMap::new(),
+		labels: BTreeMap::new(),
+		label_inputs,
+		cut_base_commit: cut_base_commit.map(ToString::to_string),
+		synced_from_commit: synced_from_commit.map(ToString::to_string),
+		provider: None,
+	});
+	wrapped.cohort = cohort.map(ToString::to_string);
+	wrapped
+}
+
+fn write_test_cohort_record(path: &Path, record: &monochange_core::cohort::CohortReleaseRecord) {
+	fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
+	fs::write(path, serde_json::to_string_pretty(record).unwrap()).expect("write");
+}
+
+#[tokio::test]
+async fn previous_release_versioning_scopes_records_by_cohort() {
+	let tempdir = tempfile::TempDir::new().expect("tempdir");
+	let root = tempdir.path();
+	init_versioning_test_repo(root);
+
+	// First commit on main: default cohort v1.0.0.
+	let default_record = make_versioning_test_record(
+		"cli",
+		"1.0.0",
+		"2026-12-01T00:00:00Z",
+		None,
+		monochange_core::versioning::LabelInputs::default(),
+		None,
+		None,
+	);
+	write_test_cohort_record(
+		&root.join(".monochange/releases/default-1/release.json"),
+		&default_record,
+	);
+	commit_synthetic_tree(root, "chore(release): default 1.0.0");
+
+	// Second commit on main: backend cohort v2.0.0.
+	let backend_record = make_versioning_test_record(
+		"api",
+		"2.0.0",
+		"2026-12-02T00:00:00Z",
+		Some("backend"),
+		monochange_core::versioning::LabelInputs::default(),
+		None,
+		None,
+	);
+	write_test_cohort_record(
+		&root.join(".monochange/releases/backend-2/release.json"),
+		&backend_record,
+	);
+	commit_synthetic_tree(root, "chore(release): backend 2.0.0");
+
+	let backend = CohortSelector::named("backend").unwrap();
+	let frontend = CohortSelector::named("frontend").unwrap();
+
+	let (default_inputs, default_version) =
+		previous_release_versioning(root, &CohortSelector::Default).await;
+	assert_eq!(default_inputs, None);
+	assert_eq!(default_version.as_deref(), Some("1.0.0"));
+
+	let (backend_inputs, backend_version) = previous_release_versioning(root, &backend).await;
+	assert_eq!(backend_inputs, None);
+	assert_eq!(backend_version.as_deref(), Some("2.0.0"));
+
+	let (frontend_inputs, frontend_version) = previous_release_versioning(root, &frontend).await;
+	assert_eq!(frontend_inputs, None);
+	assert_eq!(frontend_version, None);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn previous_release_versioning_preserves_nonempty_context_after_coalesced_sync_commits() {
+	let tempdir = tempfile::TempDir::new().unwrap_or_else(|error| panic!("tempdir: {error}"));
+	let root = tempdir.path();
+	init_versioning_test_repo(root);
+
+	fs::write(
+		root.join("monochange.toml"),
+		r#"[source]
+provider = "github"
+owner = "monochange"
+repo = "monochange"
+
+[source.pull_requests]
+strategy = "cut"
+base = "main"
+
+[package.core]
+path = "."
+type = "cargo"
+version_format = "primary"
+tag = true
+release = true
+"#,
+	)
+	.expect("write monochange.toml");
+	fs::write(
+		root.join("Cargo.toml"),
+		"[package]\nname = \"core\"\nversion = \"1.0.0\"\n",
+	)
+	.expect("write Cargo.toml");
+	let base_sha = commit_synthetic_tree(root, "initial");
+
+	let inputs_110 = monochange_core::versioning::LabelInputs {
+		date: "2026-12-01".to_string(),
+		time: "100000".to_string(),
+		of_month: 3,
+		of_quarter: 7,
+		of_year: 14,
+	};
+	let inputs_120 = monochange_core::versioning::LabelInputs {
+		date: "2026-12-02".to_string(),
+		time: "110000".to_string(),
+		of_month: 4,
+		of_quarter: 8,
+		of_year: 15,
+	};
+
+	// Two cut release branches on default cohort with non-empty label_inputs.
+	run_test_git(root, &["checkout", "-b", "release/v1.1.0", &base_sha]);
+	let rec_110 = make_versioning_test_record(
+		"core",
+		"1.1.0",
+		"2026-12-01T10:00:00Z",
+		None,
+		inputs_110.clone(),
+		Some(&base_sha),
+		None,
+	);
+	let path_110 = crate::release_artifacts::ReleasePaths::from_record(root, &rec_110.record);
+	write_test_cohort_record(&path_110.absolute, &rec_110);
+	let sha_110 = commit_synthetic_tree(root, "chore(release): prepare v1.1.0");
+	run_test_git(root, &["tag", "v1.1.0", &sha_110]);
+
+	run_test_git(root, &["checkout", "-b", "release/v1.2.0", &base_sha]);
+	let rec_120 = make_versioning_test_record(
+		"core",
+		"1.2.0",
+		"2026-12-02T11:00:00Z",
+		None,
+		inputs_120.clone(),
+		Some(&base_sha),
+		None,
+	);
+	let path_120 = crate::release_artifacts::ReleasePaths::from_record(root, &rec_120.record);
+	write_test_cohort_record(&path_120.absolute, &rec_120);
+	let sha_120 = commit_synthetic_tree(root, "chore(release): prepare v1.2.0");
+	run_test_git(root, &["tag", "v1.2.0", &sha_120]);
+
+	// Coalesce both published cuts onto `main` via actual `execute_sync_release`
+	// and commit the resulting synced tree without modifying git config.
+	run_test_git(root, &["checkout", "main"]);
+	let config = monochange_config::load_workspace_configuration(root).expect("load config");
+	let report = crate::release_cut::execute_sync_release(
+		root,
+		&config,
+		None,
+		Some(monochange_core::SyncMode::BookkeepingOnly),
+		false,
+	)
+	.await
+	.expect("sync multiple cut releases");
+	assert_eq!(report.synced_record_paths.len(), 2);
+	commit_synthetic_tree(root, "chore(release): sync multiple releases");
+
+	let (default_inputs, default_version) =
+		previous_release_versioning(root, &CohortSelector::Default).await;
+	assert!(
+		default_inputs.is_some(),
+		"coalesced sync commit must not collapse previous_release_versioning to None"
+	);
+	let expected_first_inputs = if path_110.relative < path_120.relative {
+		(&inputs_110, "1.1.0")
+	} else {
+		(&inputs_120, "1.2.0")
+	};
+	assert_eq!(default_inputs.as_ref(), Some(expected_first_inputs.0));
+	assert_eq!(default_version.as_deref(), Some(expected_first_inputs.1));
+
+	// Coalesced named-cohort sync commit also preserves non-empty `label_inputs` in cohort scope.
+	let backend_inputs = monochange_core::versioning::LabelInputs {
+		date: "2026-12-05".to_string(),
+		time: "150000".to_string(),
+		of_month: 9,
+		of_quarter: 12,
+		of_year: 21,
+	};
+	let backend_1 = make_versioning_test_record(
+		"api",
+		"2.1.0",
+		"2026-12-05T15:00:00Z",
+		Some("backend"),
+		backend_inputs.clone(),
+		Some(&base_sha),
+		Some("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"),
+	);
+	let backend_2 = make_versioning_test_record(
+		"api",
+		"2.2.0",
+		"2026-12-06T16:00:00Z",
+		Some("backend"),
+		inputs_120.clone(),
+		Some(&base_sha),
+		Some("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"),
+	);
+	write_test_cohort_record(
+		&root.join(".monochange/releases/aaa-backend-210/release.json"),
+		&backend_1,
+	);
+	write_test_cohort_record(
+		&root.join(".monochange/releases/bbb-backend-220/release.json"),
+		&backend_2,
+	);
+	commit_synthetic_tree(root, "chore(release): sync backend releases");
+
+	let backend = CohortSelector::named("backend").unwrap();
+	let (got_backend_inputs, got_backend_version) =
+		previous_release_versioning(root, &backend).await;
+	assert_eq!(got_backend_inputs.as_ref(), Some(&backend_inputs));
+	assert_eq!(got_backend_version.as_deref(), Some("2.1.0"));
+
+	// Default cohort lookup still walks past the backend-only sync commit and keeps its context.
+	let (walked_default_inputs, walked_default_version) =
+		previous_release_versioning(root, &CohortSelector::Default).await;
+	assert_eq!(
+		walked_default_inputs.as_ref(),
+		Some(expected_first_inputs.0)
+	);
+	assert_eq!(
+		walked_default_version.as_deref(),
+		Some(expected_first_inputs.1)
+	);
+}

@@ -12,7 +12,10 @@ use monochange_core::RetargetResult;
 use monochange_core::RetargetTagResult;
 use monochange_core::SourceConfiguration;
 use monochange_core::SourceProvider;
-use monochange_core::parse_release_record_json;
+use monochange_core::cohort::CohortReleaseRecord;
+use monochange_core::cohort::CohortReleaseRecordDiscovery;
+use monochange_core::cohort::CohortSelector;
+use monochange_core::cohort::parse_cohort_release_record_json;
 use monochange_core::release_record_release_tag_names;
 use monochange_core::release_record_tag_names;
 use serde::Serialize;
@@ -55,78 +58,106 @@ pub(crate) async fn render_release_record_discovery(
 }
 
 #[tracing::instrument(skip_all, fields(from))]
-/// Discover the durable release record associated with a tag or commit-ish.
+/// Discover the durable release record associated with a tag or commit-ish for
+/// the default cohort.
 ///
 /// The lookup resolves `from`, walks first-parent ancestry, and returns the
-/// first commit that contains `.monochange/releases/<hash>/release.json` files.
-/// It reads the first such file and returns it together with discovery
-/// metadata such as the resolved commit and ancestry distance.
+/// newest commit containing a `.monochange/releases/<id>/release.json` record
+/// for the default cohort (a record with no `cohort` field).
 pub async fn discover_release_record(
 	root: &Path,
 	from: &str,
 ) -> MonochangeResult<ReleaseRecordDiscovery> {
+	discover_release_record_for_cohort(root, from, &CohortSelector::Default)
+		.await
+		.map(CohortReleaseRecordDiscovery::into_legacy)
+}
+
+#[tracing::instrument(skip_all, fields(from, cohort = %cohort))]
+/// Discover the durable release record associated with a tag or commit-ish for
+/// `cohort`.
+///
+/// The lookup resolves `from`, walks first-parent ancestry, reads every
+/// `.monochange/releases/<id>/release.json` file in each candidate commit, and
+/// returns the first commit containing a record matching `cohort`, preserving
+/// its cohort metadata (`cohort`, `handoff_changesets`).
+///
+/// # Errors
+///
+/// Returns an error if `from` cannot be resolved, if a candidate commit holds
+/// more than one conflicting record matching `cohort` (coalesced sync commits
+/// whose matching records all carry distinct non-empty `synced_from_commit`
+/// SHAs resolve deterministically to the first git path in cohort scope), if a
+/// record uses an unsupported schema version, or if no matching record exists
+/// in first-parent ancestry.
+pub async fn discover_release_record_for_cohort(
+	root: &Path,
+	from: &str,
+	cohort: &CohortSelector,
+) -> MonochangeResult<CohortReleaseRecordDiscovery> {
 	let resolved_commit = resolve_git_commit_ref(root, from).await?;
 
 	// Fast path: ask git for only the newest matching commit so large histories
 	// stop scanning as soon as the latest release record is reached. Fall back
 	// to the full history scan only if that candidate does not contain a valid
-	// release record.
+	// matching release record.
 	let first_candidates =
 		find_first_parent_release_record_commits_limited(root, &resolved_commit, Some(1)).await?;
-	if let Some(discovery) =
-		try_resolve_release_record_candidates(root, from, &resolved_commit, first_candidates)
-			.await?
+	if let Some(discovery) = try_resolve_release_record_candidates(
+		root,
+		from,
+		&resolved_commit,
+		first_candidates,
+		cohort,
+	)
+	.await?
 	{
 		return Ok(discovery);
 	}
 
 	let candidates = find_first_parent_release_record_commits(root, &resolved_commit).await?;
 	if let Some(discovery) =
-		try_resolve_release_record_candidates(root, from, &resolved_commit, candidates).await?
+		try_resolve_release_record_candidates(root, from, &resolved_commit, candidates, cohort)
+			.await?
 	{
 		return Ok(discovery);
 	}
 
-	Err(MonochangeError::Discovery(format!(
-		"no monochange release record found in first-parent ancestry from `{from}`"
-	)))
+	let message = match cohort.as_named() {
+		None => {
+			format!("no monochange release record found in first-parent ancestry from `{from}`")
+		}
+		Some(id) => {
+			format!(
+				"no monochange release record for cohort `{id}` found in first-parent ancestry from `{from}`"
+			)
+		}
+	};
+
+	Err(MonochangeError::Discovery(message))
 }
 
-async fn try_resolve_release_record_candidates(
+async fn select_release_record_from_commit(
 	root: &Path,
-	from: &str,
-	resolved_commit: &str,
-	candidates: Vec<crate::git_support::ReleaseRecordCommitCandidate>,
-) -> MonochangeResult<Option<ReleaseRecordDiscovery>> {
-	for candidate in candidates {
-		tracing::trace!(
-			commit = crate::short_commit_sha(&candidate.commit),
-			"scanning candidate release record commit"
-		);
-		let Some(record_path) = candidate.files.into_iter().next() else {
-			continue;
-		};
-		let (json_res, distance_res) = tokio::join!(
-			read_git_file_at_commit(root, &candidate.commit, &record_path),
-			first_parent_commit_distance(root, &candidate.commit, resolved_commit),
-		);
-		let json_text = json_res?;
+	commit: &str,
+	files: &[String],
+	cohort: &CohortSelector,
+) -> MonochangeResult<Option<CohortReleaseRecord>> {
+	let mut matches: Vec<(&str, CohortReleaseRecord)> = Vec::new();
 
-		match parse_release_record_json(&json_text) {
+	for record_path in files {
+		let json_text = read_git_file_at_commit(root, commit, record_path).await?;
+
+		match parse_cohort_release_record_json(&json_text) {
 			Ok(record) => {
-				let distance = distance_res?;
-				return Ok(Some(ReleaseRecordDiscovery {
-					input_ref: from.to_string(),
-					resolved_commit: resolved_commit.to_string(),
-					record_commit: candidate.commit,
-					distance,
-					record,
-				}));
+				if cohort.matches_record(&record) {
+					matches.push((record_path.as_str(), record));
+				}
 			}
 			Err(monochange_core::ReleaseRecordError::UnsupportedSchemaVersionValue(version)) => {
 				return Err(MonochangeError::Discovery(format!(
 					"release record in commit {} uses unsupported schema_version {} (upgrade monochange to read this record)",
-					crate::short_commit_sha(&candidate.commit),
+					crate::short_commit_sha(commit),
 					version
 				)));
 			}
@@ -134,16 +165,74 @@ async fn try_resolve_release_record_candidates(
 		}
 	}
 
+	if matches.len() > 1 && !is_coalesced_synced_record_set(&matches) {
+		let mut matching_paths = matches.iter().map(|(path, _)| *path).collect::<Vec<_>>();
+		matching_paths.sort_unstable();
+		return Err(MonochangeError::Discovery(format!(
+			"commit {} contains multiple release records matching cohort `{}`: {}",
+			crate::short_commit_sha(commit),
+			cohort,
+			matching_paths.join(", ")
+		)));
+	}
+
+	Ok(matches.into_iter().next().map(|(_, record)| record))
+}
+
+fn is_coalesced_synced_record_set(matches: &[(&str, CohortReleaseRecord)]) -> bool {
+	let mut seen_synced_commits = std::collections::HashSet::with_capacity(matches.len());
+
+	matches.iter().all(|(_, record)| {
+		record
+			.record
+			.synced_from_commit
+			.as_deref()
+			.map(str::trim)
+			.filter(|sha| !sha.is_empty())
+			.is_some_and(|sha| seen_synced_commits.insert(sha))
+	})
+}
+
+async fn try_resolve_release_record_candidates(
+	root: &Path,
+	from: &str,
+	resolved_commit: &str,
+	candidates: Vec<crate::git_support::ReleaseRecordCommitCandidate>,
+	cohort: &CohortSelector,
+) -> MonochangeResult<Option<CohortReleaseRecordDiscovery>> {
+	for candidate in candidates {
+		tracing::trace!(
+			commit = crate::short_commit_sha(&candidate.commit),
+			"scanning candidate release record commit"
+		);
+		let Some(record) =
+			select_release_record_from_commit(root, &candidate.commit, &candidate.files, cohort)
+				.await?
+		else {
+			continue;
+		};
+		let distance =
+			first_parent_commit_distance(root, &candidate.commit, resolved_commit).await?;
+		return Ok(Some(CohortReleaseRecordDiscovery {
+			input_ref: from.to_string(),
+			resolved_commit: resolved_commit.to_string(),
+			record_commit: candidate.commit,
+			distance,
+			record,
+		}));
+	}
+
 	Ok(None)
 }
 
-/// Discover a durable release record located directly on `commit_sha` (`distance == 0`)
-/// without walking ancestor history.
+/// Discover a durable release record matching `cohort` located directly on
+/// `commit_sha` (`distance == 0`) without walking ancestor history.
 pub(crate) async fn discover_release_record_at_commit(
 	root: &Path,
 	input_ref: &str,
 	commit_sha: &str,
-) -> MonochangeResult<Option<ReleaseRecordDiscovery>> {
+	cohort: &CohortSelector,
+) -> MonochangeResult<Option<CohortReleaseRecordDiscovery>> {
 	let candidates =
 		find_first_parent_release_record_commits_limited(root, commit_sha, Some(1)).await?;
 	let Some(candidate) = candidates.into_iter().next() else {
@@ -153,29 +242,20 @@ pub(crate) async fn discover_release_record_at_commit(
 		return Ok(None);
 	}
 
-	let Some(record_path) = candidate.files.into_iter().next() else {
+	let Some(record) =
+		select_release_record_from_commit(root, &candidate.commit, &candidate.files, cohort)
+			.await?
+	else {
 		return Ok(None);
 	};
-	let json_text = read_git_file_at_commit(root, &candidate.commit, &record_path).await?;
-	match parse_release_record_json(&json_text) {
-		Ok(record) => {
-			Ok(Some(ReleaseRecordDiscovery {
-				input_ref: input_ref.to_string(),
-				resolved_commit: commit_sha.to_string(),
-				record_commit: candidate.commit,
-				distance: 0,
-				record,
-			}))
-		}
-		Err(monochange_core::ReleaseRecordError::UnsupportedSchemaVersionValue(version)) => {
-			Err(MonochangeError::Discovery(format!(
-				"release record in commit {} uses unsupported schema_version {} (upgrade monochange to read this record)",
-				crate::short_commit_sha(&candidate.commit),
-				version
-			)))
-		}
-		Err(_) => Ok(None),
-	}
+
+	Ok(Some(CohortReleaseRecordDiscovery {
+		input_ref: input_ref.to_string(),
+		resolved_commit: commit_sha.to_string(),
+		record_commit: candidate.commit,
+		distance: 0,
+		record,
+	}))
 }
 
 /// Build a retarget plan for a previously published release.

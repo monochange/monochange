@@ -9,6 +9,8 @@ use monochange_core::MonochangeError;
 use monochange_core::MonochangeResult;
 use monochange_core::PackageType;
 use monochange_core::WorkspaceConfiguration;
+use monochange_core::cohort::CohortSelector;
+use monochange_core::cohort::local_cache_path;
 use monochange_core::git::git_command_output;
 use monochange_core::git::git_error_detail;
 use monochange_core::git::git_head_commit;
@@ -31,7 +33,7 @@ use crate::resolve_config_path;
 /// still matches the workspace inputs; an explicitly supplied artifact keeps
 /// loading.
 const PREPARED_RELEASE_ARTIFACT_SCHEMA_VERSION: u32 = 1;
-const DEFAULT_PREPARED_RELEASE_CACHE_PATH: &str = ".monochange/local/prepared-release-cache.json";
+const PREPARED_RELEASE_CACHE_FILE_NAME: &str = "prepared-release-cache.json";
 const CONFIGURATION_SNAPSHOT_ERROR: &str =
 	"failed to serialize workspace configuration for prepared release caching";
 const INPUT_FINGERPRINT_DOMAIN: &[u8] = b"monochange.preparedRelease.inputs.v1";
@@ -148,8 +150,12 @@ struct PreparedFileDiffRef<'a> {
 	display_diff: &'a str,
 }
 
+pub(crate) fn prepared_release_cache_path(root: &Path, cohort: &CohortSelector) -> PathBuf {
+	local_cache_path(root, PREPARED_RELEASE_CACHE_FILE_NAME, cohort)
+}
+
 pub(crate) fn default_prepared_release_cache_path(root: &Path) -> PathBuf {
-	root.join(DEFAULT_PREPARED_RELEASE_CACHE_PATH)
+	prepared_release_cache_path(root, &CohortSelector::Default)
 }
 
 pub(crate) fn resolve_prepared_release_artifact_path(
