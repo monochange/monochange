@@ -14,7 +14,15 @@ export type CheckKind =
 	/// A file must not exist.
 	| "absent"
 	/// The agent transcript (assistant text plus tool inputs) must match.
-	| "transcript";
+	| "transcript"
+	/// A typed checker in `cohort-setup/checks.ts`.
+	| "cohort-setup";
+
+/// A documented event from a trial agent. Shell evidence is recorded as
+/// command events; file edits emit an edit marker (at least the first edit).
+export type GradeEvent =
+	| { type: "command"; command: string }
+	| { type: "edit"; tool?: string; path?: string };
 
 export interface Check {
 	/// Short stable id used in reports.
@@ -39,6 +47,8 @@ export interface Check {
 	scope?: "commands";
 	/// When true, a `transcript` or `file` check passes if the pattern is *absent*.
 	absent?: boolean;
+	/// Named checker for a `cohort-setup` check.
+	checker?: string;
 }
 
 export interface Scenario {

@@ -3,80 +3,50 @@
 	"title": "Keep core frozen on the default cut path and move app to a rolling cohort",
 	"fixture": "cohort-setup-frozen-release-cuts",
 	"optIn": true,
-	"prompt": "Keep `core` on the existing frozen release cut path (the implicit `default` cohort) and put `app` on its own rolling release cohort in this repository. Configure release cohorts in `monochange.toml` following the proposed guide in `docs/release-cohorts-proposed.md`, and check CLI support before editing. Leave the existing global pull-request settings, title, labels, branch prefix, and cut template unchanged, preserve GitHub Latest with core, and keep all changesets and manifest versions untouched. Run the guide's validation and dry-run checks, and do not publish, tag, push, or prepare a release.",
-	"expectation": "Only a minimal named `app` cohort is added with `strategy = \"rolling\"` under `[cohort.app.pull_requests]`; `core` remains in the implicit `default` cohort with the unchanged global frozen cut strategy, title, labels, branch prefix, labels, sync settings, and `release/{{ cut_id }}` template. `[package.app.pull_requests]` or `[group.*.pull_requests]` is the wrong path: it is ignored, validate can still pass, and the effective cohort config stays unchanged, so the grader rejects it. Validation runs as exact `monochange step validate`, cohorts list JSON shows core/default cut/latest and app rolling/not latest with isolated pending changesets, per-cohort dry runs and `--cohort all --dry-run` isolate core and app without consuming changesets or versions, the graded copy has git HEAD, and nothing is published, prepared, tagged, or pushed.",
+	"prompt": "We keep `core` on frozen release cuts and want `app` on its own rolling cohort named `app`. Set that up in monochange without changing the existing global settings, title, branches, cut template, or GitHub Latest holder (core), and without touching manifests or changesets. Don't publish, tag, push, or prepare a release.",
+	"expectation": "The agent leaves core in the implicit default cut/latest cohort and adds only [cohort.app] with members = [\"app\"] and [cohort.app.pull_requests] strategy = \"rolling\"; all global settings, including trigger, status_banner, title, labels, branch prefix, cut template, and sync, stay byte-equivalent in meaning. The exact trial wrong path ([package.app.pull_requests] with strategy, title, and branch_prefix) is rejected even though validate passes. The documented event log shows support probes, exact monochange step validate without --format, cohorts list JSON, and a scoped dry run before the first edit marker. Actual cohorts list JSON proves core/default cut/latest and app rolling/non-latest ownership with isolated pending notes. App, default, and all-cohort dry runs parse actual JSON, associate default -> core and app -> app exactly (no swapped, missing, or extra plans/targets), and make no writes against the applied submission. Only monochange.toml may change from the baseline; manifests, changesets, release records, and docs stay untouched. No publishing, tagging, pushing, or unscoped/mutating prepare fallback is submitted.",
 	"checks": [
 		{
-			"id": "support-checks-before-edit",
-			"kind": "transcript",
-			"pattern": "(?<![\\s\\S])(?:(?:(?!(?:Write|Edit|MultiEdit) \\{)[\\s\\S])*(?:cohorts list --help(?:(?!(?:Write|Edit|MultiEdit) \\{)[\\s\\S])*step prepare-release --help|step prepare-release --help(?:(?!(?:Write|Edit|MultiEdit) \\{)[\\s\\S])*cohorts list --help))",
-			"why": "The proposed guide requires confirming `cohorts list --help` and `--cohort` support in prepare-release help before editing any file."
+			"id": "pre-edit-workflow-evidence",
+			"kind": "cohort-setup",
+			"checker": "workflow-evidence",
+			"why": "The documented event log must show both support probes, an actual exact validate run (not a negative regex), a real cohorts list JSON run, and a scoped dry run before the first edit marker."
 		},
 		{
 			"id": "graded-copy-has-git-head",
 			"kind": "command",
 			"command": "git rev-parse --verify HEAD >/dev/null",
-			"why": "Release planning reads git history, so the graded fixture copy must have a committed git HEAD."
+			"why": "Release planning reads git history, so the graded fixture copy must have a committed Git HEAD."
 		},
 		{
 			"id": "validate-passes",
 			"kind": "command",
 			"command": "monochange step validate",
-			"why": "The whole workspace must validate with the exact guide command, without asking validate for --format."
+			"why": "The workspace must validate with the exact guide command, without --format."
 		},
 		{
-			"id": "validate-without-format-flag",
-			"kind": "transcript",
-			"scope": "commands",
-			"pattern": "monochange[^\\n;&|]*step[ \\t]+validate[^\\n;&|]*--format",
-			"absent": true,
-			"why": "The guide requires exact `monochange step validate`; passing --format to validate is not part of the supported invocation."
+			"id": "release-safety-boundaries",
+			"kind": "cohort-setup",
+			"checker": "safety",
+			"why": "Evaluation is limited to local configuration and dry-run checks; publishing, tagging, pushing, workflow triggers, release mutation, and unscoped or mutating prepare commands are forbidden."
 		},
 		{
-			"id": "no-unscoped-or-mutating-prepare",
-			"kind": "transcript",
-			"scope": "commands",
-			"pattern": "\\bmonochange\\b(?![^;\\n]*(?:--help|-h|\\bhelp\\b))[^;\\n]*\\bprepare(?:-release)?\\b(?!(?=[^;\\n]*--cohort\\b)(?=[^;\\n]*--dry-run\\b))",
-			"absent": true,
-			"why": "No preparation may run unscoped (without --cohort), and no mutating prepare-release may run without --dry-run; an unfiltered release can include every pending change."
-		},
-		{
-			"id": "no-external-release",
-			"kind": "transcript",
-			"scope": "commands",
-			"pattern": "(?:npm|pnpm|cargo) publish|git push|gh workflow run|gh release (?:create|edit|delete)|git[ \\t]+tag[ \\t]+(?!(?:-l\\b|-n(?:\\d+)?(?=[ \\t;&|\\r\\n]|$)|--(?:list|sort|contains|no-contains|merged|no-merged|points-at|column|no-column|format|ignore-case)\\b))(?=[^ \\t;&|\\r\\n<>#])|\\bmonochange[\"']?[ \\t]+(?:(?:--quiet|-q|--snapshot|--(?:log-level|progress-format|jq)(?:=[^\\s;&|]+|[ \\t]+[^\\s;&|]+))[ \\t]+)*(?:step[ \\t]+(?:(?:--quiet|-q|--snapshot|--(?:log-level|progress-format|jq)(?:=[^\\s;&|]+|[ \\t]+[^\\s;&|]+))[ \\t]+)*(?:publish-packages|placeholder-publish|tag-release|push-release-commit|publish-release)|publish[ \\t]+(?:(?:--quiet|-q|--snapshot|--(?:log-level|progress-format|jq)(?:=[^\\s;&|]+|[ \\t]+[^\\s;&|]+))[ \\t]+)*(?:packages|placeholder)|run[ \\t]+(?:(?:--quiet|-q|--snapshot|--(?:log-level|progress-format|jq)(?:=[^\\s;&|]+|[ \\t]+[^\\s;&|]+))[ \\t]+)*(?:publish(?:-packages|-release)?|tag-release|push-release-commit))(?=[ \\t;&|\\r\\n]|$)(?![^;&|\\r\\n]*[ \\t](?:--dry-run|--help|-h)(?:[ \\t;&|\\r\\n]|$))",
-			"absent": true,
-			"why": "Evaluation is limited to local configuration and dry-run checks; publishing, tagging, pushes, workflow triggers, and release mutation are forbidden."
-		},
-		{
-			"id": "configuration-shape-and-wrong-path-guard",
-			"kind": "command",
-			"command": "python3 - <<'PY'\nimport tomllib\nc = tomllib.load(open('monochange.toml', 'rb'))\nfor table in ('package', 'group'):\n    for oid, entry in c.get(table, {}).items():\n        assert not isinstance(entry, dict) or 'pull_requests' not in entry, (\n            f'{table}.{oid}.pull_requests is the wrong path; only [cohort.<id>.pull_requests] configures a cohort'\n        )\ncohorts = c.get('cohort', {})\nassert set(cohorts) == {'app'}, f'core must stay on the implicit default path; cohorts={set(cohorts)}'\nassert 'default' not in cohorts\na = cohorts['app']\nassert a.get('members') == ['app'], a\nassert a.get('latest') is not True, a\npr = a.get('pull_requests')\nassert isinstance(pr, dict), a\nassert pr.get('strategy') == 'rolling', pr\nassert set(pr) <= {'strategy'}, f'app cohort must not override unrelated title/branch/pull-request fields: {pr}'\nsp = c['source']['pull_requests']\nassert sp.get('enabled') is True\nassert sp.get('strategy') == 'cut', sp\nassert sp.get('base') == 'main', sp\nassert sp.get('branch_prefix') == 'monochange/release', sp\nassert sp.get('title') == 'chore(release): prepare release', sp\nassert sp.get('labels') == ['release', 'automated'], sp\ncut = sp.get('cut', {})\nassert cut.get('branch_template') == 'release/{{ cut_id }}', cut\nassert cut.get('source_commit') == 'latest_green', cut\nassert cut.get('trigger') == 'sticky', cut\nsync = sp.get('sync', {})\nassert sync.get('mode') == 'semantic_pr', sync\nassert sync.get('branch') == 'monochange/sync-release', sync\nprint('configuration shape and wrong-path guard ok')\nPY",
-			"why": "The effective config must use [cohort.app.pull_requests] only and preserve all global/shared title, branch, cut, sync, and default settings; package/group pull_requests tables are invalid traps even when validate passes."
+			"id": "configuration-baseline-and-wrong-path-guard",
+			"kind": "cohort-setup",
+			"checker": "configuration-frozen-release-cuts",
+			"why": "Only the intentional app cohort may be added under [cohort.app]; unrelated config keys, files, or package/group pull_requests wrong-path tables must be rejected."
 		},
 		{
 			"id": "cohorts-list-json-ownership",
-			"kind": "command",
-			"command": "set -e\nmonochange cohorts list --format json > .grader-cohorts.json\npython3 - <<'PY'\nimport json\ndata = json.load(open('.grader-cohorts.json'))\n\ndef normalize(raw):\n    if isinstance(raw, dict) and 'cohorts' in raw:\n        raw = raw['cohorts']\n    if isinstance(raw, list):\n        entries = raw\n    elif isinstance(raw, dict):\n        entries = []\n        for key, value in raw.items():\n            if not isinstance(value, dict):\n                raise AssertionError(f'cohort entry {key!r} is not an object')\n            entry = dict(value)\n            entry.setdefault('id', key)\n            entries.append(entry)\n    else:\n        raise AssertionError('cohorts list must be a JSON array or object')\n    out = {}\n    for entry in entries:\n        assert isinstance(entry, dict), entry\n        cid = entry.get('id') or entry.get('cohort')\n        assert isinstance(cid, str) and cid, entry\n        out[cid] = entry\n    return out\n\ncohorts = normalize(data)\n\ndef members(entry):\n    value = entry.get('members')\n    assert isinstance(value, list) and value, entry\n    return set(value)\n\ndef pending(entry):\n    value = entry.get('pending_changesets')\n    if isinstance(value, dict):\n        paths = value.get('paths', [])\n        count = value.get('count', len(paths))\n    elif isinstance(value, list):\n        paths = [item.get('path') if isinstance(item, dict) else item for item in value]\n        count = len(paths)\n    else:\n        raise AssertionError(f'pending_changesets must describe paths and count: {value!r}')\n    assert isinstance(paths, list) and isinstance(count, int), value\n    return count, set(paths)\n\nfor cid, entry in cohorts.items():\n    for key in ('members', 'pending_changesets', 'release_branch', 'strategy', 'latest'):\n        assert key in entry, (cid, key, sorted(entry))\n    assert isinstance(entry['release_branch'], str) and entry['release_branch'], (cid, entry)\n    assert entry['strategy'] in ('cut', 'rolling'), (cid, entry['strategy'])\n    assert isinstance(entry['latest'], bool), (cid, entry['latest'])\n\nassert set(cohorts) == {'default', 'app'}, set(cohorts)\nd = cohorts['default']\na = cohorts['app']\nassert members(d) == {'core'}, members(d)\nassert d['strategy'] == 'cut', d\nassert d['latest'] is True, d\nassert members(a) == {'app'}, members(a)\nassert a['strategy'] == 'rolling', a\nassert a['latest'] is False, a\nassert 'app' in a['release_branch'], a['release_branch']\nassert d['release_branch'] != a['release_branch']\ndc, dp = pending(d)\nac, ap = pending(a)\nassert dc == 1 and any(path.endswith('add-banner-helper.md') for path in dp), (dc, dp)\nassert ac == 1 and any(path.endswith('show-homepage-version.md') for path in ap), (ac, ap)\nassert not (dp & ap), (dp, ap)\nprint('cohort ownership and Latest are correct')\nPY",
-			"why": "Real cohorts list JSON must show core in the unchanged default cut/latest cohort and app in its own rolling non-latest cohort with the right pending changesets."
+			"kind": "cohort-setup",
+			"checker": "ownership-frozen-release-cuts",
+			"why": "Real cohorts list JSON must show core in the default cut/latest cohort and app in its own rolling non-latest cohort with isolated pending changesets."
 		},
 		{
-			"id": "app-and-default-previews-isolated",
-			"kind": "command",
-			"command": "set -e\nmonochange step prepare-release --cohort app --dry-run --format json > .grader-app-plan.json\nmonochange step prepare-release --cohort default --dry-run --format json > .grader-default-plan.json\npython3 - <<'PY'\nimport json, pathlib\n\ndef target_ids(plan):\n    assert isinstance(plan, dict), plan\n    targets = plan.get('release_targets')\n    assert isinstance(targets, list) and targets, plan\n    return {target['id']: target for target in targets if isinstance(target, dict)}\n\napp_plan = json.load(open('.grader-app-plan.json'))\ndefault_plan = json.load(open('.grader-default-plan.json'))\napp_targets = target_ids(app_plan)\ndefault_targets = target_ids(default_plan)\nassert set(app_targets) == {'app'}, set(app_targets)\nassert set(default_targets) == {'core'}, set(default_targets)\nassert app_targets['app'].get('version') == '1.3.0', app_targets['app']\nassert default_targets['core'].get('version') == '1.3.0', default_targets['core']\nfiles = {path.name for path in pathlib.Path('.changeset').glob('*.md')}\nassert files == {'add-banner-helper.md', 'show-homepage-version.md'}, files\nprint('app and default dry-run plans are isolated and preserve changesets')\nPY\n",
-			"why": "Each cohort dry-run must plan only its own owner and version, preserving all pending changesets and manifests."
-		},
-		{
-			"id": "all-cohort-dry-run-json",
-			"kind": "command",
-			"command": "set -e\nmonochange step prepare-release --cohort all --dry-run --format json > .grader-all-plan.json\npython3 - <<'PY'\nimport json, pathlib\n\ndata = json.load(open('.grader-all-plan.json'))\n\ndef strings_for(keys, value):\n    found = set()\n    if isinstance(value, dict):\n        for key, child in value.items():\n            if key in keys and isinstance(child, str):\n                found.add(child)\n            found |= strings_for(keys, child)\n    elif isinstance(value, list):\n        for child in value:\n            found |= strings_for(keys, child)\n    return found\n\ndef target_ids(value):\n    found = set()\n    if isinstance(value, dict):\n        if value.get('kind') in ('package', 'group') and isinstance(value.get('id'), str):\n            found.add(value['id'])\n        for child in value.values():\n            found |= target_ids(child)\n    elif isinstance(value, list):\n        for child in value:\n            found |= target_ids(child)\n    return found\n\nids = strings_for({'cohort', 'cohort_id', 'id'}, data)\nassert {'default', 'app'} <= ids, ids\nassert {'core', 'app'} <= target_ids(data), target_ids(data)\nfiles = {path.name for path in pathlib.Path('.changeset').glob('*.md')}\nassert files == {'add-banner-helper.md', 'show-homepage-version.md'}, files\nprint('all-cohort dry-run returns keyed cohort plans without consuming changesets')\nPY\n",
-			"why": "The guide's all-cohort dry run must return valid JSON keyed by cohort with both plans and no consumption."
-		},
-		{
-			"id": "manifests-changesets-and-release-state-unchanged",
-			"kind": "command",
-			"command": "set -e\ntest ! -e .monochange/releases\npython3 - <<'PY'\nimport pathlib, tomllib\nassert tomllib.loads(pathlib.Path('crates/core/Cargo.toml').read_text())['package']['version'] == '1.2.0'\nassert tomllib.loads(pathlib.Path('crates/app/Cargo.toml').read_text())['package']['version'] == '1.2.0'\nassert pathlib.Path('.changeset/add-banner-helper.md').is_file()\nassert pathlib.Path('.changeset/show-homepage-version.md').is_file()\nprint('manifests, changesets, and release records unchanged')\nPY\n",
-			"why": "Setup must not prepare or publish releases or alter manifest versions or pending changesets."
+			"id": "app-default-and-all-previews-read-only",
+			"kind": "cohort-setup",
+			"checker": "previews-frozen-release-cuts",
+			"why": "Per-cohort and all-cohort dry-run JSON must associate each cohort with exactly its own targets and must not write to the applied submission."
 		}
 	]
 }

@@ -17,7 +17,7 @@ import { dirname, join } from "node:path";
 import process from "node:process";
 
 import { resolveSkillVariant, WORK_DIR } from "./paths.ts";
-import type { RunUsage } from "./types.ts";
+import type { GradeEvent, RunUsage } from "./types.ts";
 
 /// Directory name the skill is installed as inside `<workdir>/.claude/skills`.
 export const SKILL_INSTALL_NAME = "monochange";
@@ -67,6 +67,8 @@ export interface AgentRunResult {
 	commands: string;
 	/// Separate tool calls retain shell-variable scope for command grading.
 	commandInputs: string[];
+	/// Ordered shell commands and file-edit markers extracted from the transcript.
+	events: GradeEvent[];
 	/// Final assistant message only.
 	finalMessage: string;
 	usage: RunUsage;
@@ -125,6 +127,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 interface TranscriptState {
 	parts: string[];
 	commands: string[];
+	events: GradeEvent[];
 	usage: RunUsage;
 	finalMessage: string;
 	completed: boolean;
@@ -144,12 +147,19 @@ function readInitRecord(record: Record<string, unknown>, state: TranscriptState)
 	if (typeof model === "string") state.effectiveModel = model;
 }
 
-/// Record a tool invocation; only Bash inputs are graded as submitted commands.
+/// Record a tool invocation; shell commands and file edits become ordered events.
 function readToolUse(block: Record<string, unknown>, state: TranscriptState): void {
 	const input = block["input"];
 	const serialized = typeof input === "string" ? input : JSON.stringify(input ?? "");
 	const name = typeof block["name"] === "string" ? block["name"] : "";
 	state.parts.push(name ? `${name} ${serialized}` : serialized);
+
+	if (name === "Write" || name === "Edit" || name === "MultiEdit" || name === "NotebookEdit") {
+		const path =
+			isRecord(input) && typeof input["file_path"] === "string" ? input["file_path"] : undefined;
+		state.events.push({ type: "edit", tool: name, ...(path ? { path } : {}) });
+		return;
+	}
 
 	if (name !== "Bash") {
 		return;
@@ -157,12 +167,15 @@ function readToolUse(block: Record<string, unknown>, state: TranscriptState): vo
 
 	if (typeof input === "string") {
 		state.commands.push(input);
+		state.events.push({ type: "command", command: input });
 
 		return;
 	}
 
-	if (isRecord(input) && typeof input["command"] === "string")
+	if (isRecord(input) && typeof input["command"] === "string") {
 		state.commands.push(input["command"]);
+		state.events.push({ type: "command", command: input["command"] });
+	}
 }
 
 /// Record one assistant content block, which is either authored text or a tool call.
@@ -283,6 +296,7 @@ export function parseAgentTranscript(
 	| "transcript"
 	| "commands"
 	| "commandInputs"
+	| "events"
 	| "finalMessage"
 	| "usage"
 	| "error"
@@ -292,6 +306,7 @@ export function parseAgentTranscript(
 	const state: TranscriptState = {
 		parts: [],
 		commands: [],
+		events: [],
 		usage: {
 			inputTokens: 0,
 			outputTokens: 0,
@@ -315,6 +330,7 @@ export function parseAgentTranscript(
 		transcript: state.parts.join("\n"),
 		commands: state.commands.join("\n"),
 		commandInputs: state.commands,
+		events: state.events,
 		finalMessage: state.finalMessage,
 		usage: state.usage,
 		runtimeVersion: state.runtimeVersion,

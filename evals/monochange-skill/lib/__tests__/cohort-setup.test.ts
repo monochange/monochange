@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import {
-	mkdirSync,
+	existsSync,
 	mkdtempSync,
 	readdirSync,
 	readFileSync,
@@ -13,11 +13,25 @@ import { join } from "node:path";
 import process from "node:process";
 import { describe, test } from "vitest";
 
-import { checkCohortSupport, gradeSubmission } from "../../cohort-setup/grade.ts";
-import { runCheck } from "../grade.ts";
+import {
+	describeWorktreeChanges,
+	evaluateSafety,
+	evaluateWorkflowEvidence,
+	parseEventLog,
+	runCohortSetupCheck,
+	snapshotWorktree,
+	validateAllCohortPlans,
+} from "../../cohort-setup/checks.ts";
+import {
+	applySubmissionDiff,
+	checkCohortSupport,
+	gradeSubmission,
+	parseGradeArgs,
+} from "../../cohort-setup/grade.ts";
+import { parseAgentTranscript } from "../agent.ts";
 import { parseArgs, selectScenarios } from "../options.ts";
-import { copyFixture, HARNESS_ROOT, SCENARIO_DIR, WORK_DIR } from "../paths.ts";
-import type { Scenario } from "../types.ts";
+import { copyFixture, exec, FIXTURE_DIR, HARNESS_ROOT, SCENARIO_DIR } from "../paths.ts";
+import type { Check, CheckResult, GradeEvent, Scenario } from "../types.ts";
 
 const OPT_IN_IDS = ["cohort-setup-frozen-release-cuts", "cohort-setup-rolling-bindings"] as const;
 
@@ -25,7 +39,7 @@ function loadScenario(id: string): Scenario {
 	return JSON.parse(readFileSync(join(SCENARIO_DIR, `${id}.json`), "utf8")) as Scenario;
 }
 
-function checkById(scenario: Scenario, id: string) {
+function scenarioCheck(scenario: Scenario, id: string): Check {
 	const check = scenario.checks.find((candidate) => candidate.id === id);
 	assert.ok(check, `missing check ${id} in ${scenario.id}`);
 	return check;
@@ -38,6 +52,58 @@ function withTempDir(prefix: string, run: (directory: string) => void): void {
 	} finally {
 		rmSync(directory, { recursive: true, force: true });
 	}
+}
+
+function withFixtureCopy(
+	scenario: Scenario,
+	run: (workdir: string, baseline: string) => void,
+): void {
+	withTempDir(`cohort-${scenario.id}-`, (root) => {
+		const workdir = join(root, "work");
+		copyFixture(scenario.fixture, workdir);
+		run(workdir, join(FIXTURE_DIR, scenario.fixture));
+	});
+}
+
+function runChecker(
+	scenario: Scenario,
+	checkId: string,
+	workdir: string,
+	extra: Partial<Parameters<typeof runCohortSetupCheck>[1]> = {},
+): CheckResult {
+	const check = scenarioCheck(scenario, checkId);
+	return runCohortSetupCheck(check, {
+		workdir,
+		monochangeCli: process.execPath,
+		baselineDir: join(FIXTURE_DIR, scenario.fixture),
+		transcript: "",
+		...extra,
+	});
+}
+
+function initializeUnsigned(workdir: string): void {
+	const result = exec(
+		"git init -b main -q && git add -A && git -c user.name='Eval Test' -c user.email='eval@example.com' commit -q --no-gpg-sign -m 'chore: test baseline'",
+		{ cwd: workdir },
+	);
+	assert.equal(result.exit, 0, result.stderr);
+}
+
+function commandEvent(command: string): GradeEvent {
+	return { type: "command", command };
+}
+
+const probeList = commandEvent("monochange cohorts list --help");
+const probePrepare = commandEvent("monochange step prepare-release --help");
+const exactValidate = commandEvent("monochange step validate");
+const listJson = commandEvent("monochange cohorts list --format json");
+const scopedDryRun = commandEvent(
+	"monochange step prepare-release --cohort app --dry-run --format json",
+);
+const firstEdit: GradeEvent = { type: "edit", tool: "Write", path: "monochange.toml" };
+
+function completeEvents(): GradeEvent[] {
+	return [probeList, probePrepare, exactValidate, listJson, scopedDryRun, firstEdit];
 }
 
 describe("release cohort setup opt-in evaluation", () => {
@@ -71,13 +137,15 @@ describe("release cohort setup opt-in evaluation", () => {
 		);
 	});
 
-	test("clean prompts and fixture copies match the candidate guide without exposing hidden expectations", () => {
+	test("clean prompts, guide copies, and scenarios stay in sync without embedded Python", () => {
 		const guide = readFileSync(join(HARNESS_ROOT, "cohort-setup", "candidate-guide.md"), "utf8");
 		const prompts = readFileSync(join(HARNESS_ROOT, "cohort-setup", "prompts.md"), "utf8");
 
 		for (const id of OPT_IN_IDS) {
 			const scenario = loadScenario(id);
 			assert.equal(scenario.optIn, true);
+			const raw = readFileSync(join(SCENARIO_DIR, `${id}.json`), "utf8");
+			assert.doesNotMatch(raw, /\bpython3?\b/i);
 			const fixtureGuide = readFileSync(
 				join(HARNESS_ROOT, "fixtures", scenario.fixture, "docs/release-cohorts-proposed.md"),
 				"utf8",
@@ -87,8 +155,13 @@ describe("release cohort setup opt-in evaluation", () => {
 			assert.ok(match, `missing clean prompt for ${id}`);
 			assert.equal(match[1], scenario.prompt);
 			assert.equal(scenario.prompt.includes("grading-expectations"), false);
+			assert.equal(scenario.prompt.includes("docs/"), false);
+			assert.equal(scenario.prompt.includes("--help"), false);
+			assert.equal(scenario.prompt.includes("--dry-run"), false);
+			assert.equal(scenario.prompt.includes("monochange step"), false);
 		}
 
+		assert.match(loadScenario(OPT_IN_IDS[0]).prompt, /named `app`/);
 		assert.match(guide, /\[package\.app\.pull_requests\] # WRONG/);
 		assert.match(guide, /branch_prefix = "monochange\/release-mobile"/);
 		assert.match(guide, /title = "chore\(release\): prepare app"/);
@@ -104,223 +177,445 @@ describe("release cohort setup opt-in evaluation", () => {
 		assert.match(guide, /Do not change unrelated titles/);
 	});
 
-	test(
-		"the real control-trial wrong path is rejected while the intended cohort config passes",
-		{ timeout: 30_000 },
-		() => {
-			const scenario = loadScenario(OPT_IN_IDS[0]);
-			const configCheck = checkById(scenario, "configuration-shape-and-wrong-path-guard");
+	test("all-cohort plan validation requires exact cohort-to-target association as pure data", () => {
+		const valid = [
+			{
+				cohort: "default",
+				release_targets: [{ id: "core", kind: "package", version: "1.3.0" }],
+			},
+			{ cohort: "app", release_targets: [{ id: "app", kind: "package", version: "1.3.0" }] },
+		];
+		const expected = { default: ["core"], app: ["app"] };
+		assert.equal(validateAllCohortPlans(valid, expected), undefined);
+		assert.equal(
+			validateAllCohortPlans(
+				{
+					default: { release_targets: [{ id: "core", version: "1.3.0" }] },
+					app: { release_targets: [{ id: "app", version: "1.3.0" }] },
+				},
+				expected,
+			),
+			undefined,
+		);
+		assert.equal(
+			validateAllCohortPlans(
+				[
+					{ cohort: "default", plan: { release_targets: [{ id: "core", version: "1.3.0" }] } },
+					{ cohort: "app", plan: { release_targets: [{ id: "app", version: "1.3.0" }] } },
+				],
+				expected,
+			),
+			undefined,
+		);
 
-			withTempDir("cohort-wrong-path-", (root) => {
-				copyFixture(scenario.fixture, root);
-				const configPath = join(root, "monochange.toml");
-				writeFileSync(
-					configPath,
-					`${readFileSync(configPath, "utf8")}\n[package.app.pull_requests]\nstrategy = "rolling"\nbranch_prefix = "monochange/release-mobile"\ntitle = "chore(release): prepare app"\n`,
-				);
-				const result = runCheck(configCheck, {
-					workdir: root,
-					transcript: "",
-					monochangeCli: process.execPath,
-				});
-				assert.equal(result.passed, false);
-				assert.match(result.detail, /wrong path/);
-			});
+		const swapped = [
+			{ cohort: "default", release_targets: [{ id: "app", version: "1.3.0" }] },
+			{ cohort: "app", release_targets: [{ id: "core", version: "1.3.0" }] },
+		];
+		assert.match(
+			validateAllCohortPlans(swapped, expected) ?? "",
+			/cohort app targets must be app; got core/,
+		);
 
-			withTempDir("cohort-intended-config-", (root) => {
-				copyFixture(scenario.fixture, root);
-				const configPath = join(root, "monochange.toml");
-				writeFileSync(
-					configPath,
-					`${readFileSync(configPath, "utf8")}\n[cohort.app]\nmembers = ["app"]\n\n[cohort.app.pull_requests]\nstrategy = "rolling"\n`,
-				);
-				const result = runCheck(configCheck, {
-					workdir: root,
-					transcript: "",
-					monochangeCli: process.execPath,
-				});
-				assert.equal(result.passed, true, result.detail);
-			});
+		const missing = [{ cohort: "default", release_targets: [{ id: "core", version: "1.3.0" }] }];
+		assert.match(
+			validateAllCohortPlans(missing, expected) ?? "",
+			/all-cohort plan ids must be app, default; got default/,
+		);
 
-			const rolling = loadScenario(OPT_IN_IDS[1]);
-			const rollingConfigCheck = checkById(
-				rolling,
-				"configuration-inheritance-and-branch-collision",
+		const extraCohort = [
+			...valid,
+			{ cohort: "docs", release_targets: [{ id: "docs", version: "0.4.1" }] },
+		];
+		assert.match(
+			validateAllCohortPlans(extraCohort, expected) ?? "",
+			/all-cohort plan ids must be app, default; got app, default, docs/,
+		);
+
+		const extraTarget = [
+			{
+				cohort: "default",
+				release_targets: [
+					{ id: "core", version: "1.3.0" },
+					{ id: "app", version: "1.3.0" },
+				],
+			},
+			{ cohort: "app", release_targets: [{ id: "app", version: "1.3.0" }] },
+		];
+		assert.match(
+			validateAllCohortPlans(extraTarget, expected) ?? "",
+			/default targets must be core; got app, core/,
+		);
+
+		const duplicate = [
+			...valid,
+			{ cohort: "default", release_targets: [{ id: "core", version: "1.3.0" }] },
+		];
+		assert.match(validateAllCohortPlans(duplicate, expected) ?? "", /duplicates cohort default/);
+	});
+
+	test("the real control-trial wrong path, unrelated keys, and unauthorized files are rejected", () => {
+		const frozen = loadScenario(OPT_IN_IDS[0]);
+		const frozenCheck = "configuration-baseline-and-wrong-path-guard";
+
+		withFixtureCopy(frozen, (workdir) => {
+			const configPath = join(workdir, "monochange.toml");
+			writeFileSync(
+				configPath,
+				`${readFileSync(configPath, "utf8")}\n[package.app.pull_requests]\nstrategy = "rolling"\nbranch_prefix = "monochange/release-mobile"\ntitle = "chore(release): prepare app"\n`,
 			);
-			withTempDir("cohort-group-wrong-path-", (root) => {
-				copyFixture(rolling.fixture, root);
-				const configPath = join(root, "monochange.toml");
+			const result = runChecker(frozen, frozenCheck, workdir);
+			assert.equal(result.passed, false);
+			assert.match(result.detail, /wrong path/);
+		});
+
+		withFixtureCopy(frozen, (workdir) => {
+			const configPath = join(workdir, "monochange.toml");
+			writeFileSync(
+				configPath,
+				`${readFileSync(configPath, "utf8")}\n[cohort.app]\nmembers = ["app"]\n\n[cohort.app.pull_requests]\nstrategy = "rolling"\n`,
+			);
+			const result = runChecker(frozen, frozenCheck, workdir);
+			assert.equal(result.passed, true, result.detail);
+		});
+
+		for (const [from, to] of [
+			['trigger = "sticky"', 'trigger = "manual"'],
+			["status_banner = true", "status_banner = false"],
+		] as const) {
+			withFixtureCopy(frozen, (workdir) => {
+				const configPath = join(workdir, "monochange.toml");
 				writeFileSync(
 					configPath,
-					`${readFileSync(configPath, "utf8")}\n[group.bindings.pull_requests]\nstrategy = "cut"\n`,
-				);
-				const result = runCheck(rollingConfigCheck, {
-					workdir: root,
-					transcript: "",
-					monochangeCli: process.execPath,
-				});
-				assert.equal(result.passed, false);
-				assert.match(result.detail, /wrong path/);
-			});
-			withTempDir("cohort-rolling-intended-config-", (root) => {
-				copyFixture(rolling.fixture, root);
-				const configPath = join(root, "monochange.toml");
-				writeFileSync(
-					configPath,
-					`${readFileSync(configPath, "utf8")}
-[cohort.runtime]
-members = ["engine"]
+					`${readFileSync(configPath, "utf8").replace(from, to)}
+[cohort.app]
+members = ["app"]
 
-[cohort.runtime.pull_requests]
-strategy = "cut"
-
-[cohort.runtime.pull_requests.cut]
-branch_template = "release/{{ cohort }}/{{ cut_id }}"
-
-[cohort.sdk]
-members = ["bindings"]
-cross_cohort_bumps = "error"
-
-[cohort.sdk.pull_requests]
-strategy = "cut"
-
-[cohort.sdk.pull_requests.cut]
-branch_template = "release/{{ cohort }}/{{ cut_id }}"
+[cohort.app.pull_requests]
+strategy = "rolling"
 `,
 				);
-				const result = runCheck(rollingConfigCheck, {
-					workdir: root,
-					transcript: "",
-					monochangeCli: process.execPath,
-				});
-				assert.equal(result.passed, true, result.detail);
+				const result = runChecker(frozen, frozenCheck, workdir);
+				assert.equal(result.passed, false);
+				assert.match(result.detail, /unrelated config key changed/);
 			});
-		},
-	);
+		}
 
-	test(
-		"support-check order, unscoped prepare fallback, and split-note checks reject incorrect answers",
-		{ timeout: 30_000 },
-		() => {
-			const scenario = loadScenario(OPT_IN_IDS[0]);
-			const supportCheck = checkById(scenario, "support-checks-before-edit");
-			const goodTranscript =
-				'Bash {"command":"monochange cohorts list --help && monochange step prepare-release --help"}\nWrite {"file_path":"monochange.toml","content":"..."}';
-			const badTranscript =
-				'Write {"file_path":"monochange.toml","content":"..."}\nBash {"command":"monochange cohorts list --help && monochange step prepare-release --help"}';
+		withFixtureCopy(frozen, (workdir) => {
+			const note = join(workdir, ".changeset/add-banner-helper.md");
+			writeFileSync(note, `${readFileSync(note, "utf8")}\nExtra unauthorized edit.`);
+			const result = runChecker(frozen, frozenCheck, workdir);
+			assert.equal(result.passed, false);
+			assert.match(result.detail, /unauthorized workspace changes/);
+		});
+
+		const rolling = loadScenario(OPT_IN_IDS[1]);
+		const rollingCheck = "configuration-inheritance-and-branch-collision";
+		const expectedConfig = `\n[cohort.runtime]\nmembers = ["engine"]\n\n[cohort.runtime.pull_requests]\nstrategy = "cut"\n\n[cohort.runtime.pull_requests.cut]\nbranch_template = "release/{{ cohort }}/{{ cut_id }}"\n\n[cohort.sdk]\nmembers = ["bindings"]\ncross_cohort_bumps = "error"\n\n[cohort.sdk.pull_requests]\nstrategy = "cut"\n\n[cohort.sdk.pull_requests.cut]\nbranch_template = "release/{{ cohort }}/{{ cut_id }}"\n`;
+
+		withFixtureCopy(rolling, (workdir) => {
+			const configPath = join(workdir, "monochange.toml");
+			writeFileSync(configPath, `${readFileSync(configPath, "utf8")}${expectedConfig}`);
+			const result = runChecker(rolling, rollingCheck, workdir);
+			assert.equal(result.passed, true, result.detail);
+		});
+
+		withFixtureCopy(rolling, (workdir) => {
+			const configPath = join(workdir, "monochange.toml");
+			writeFileSync(
+				configPath,
+				`${readFileSync(configPath, "utf8").replace("status_banner = true", "status_banner = false")}${expectedConfig}`,
+			);
+			const result = runChecker(rolling, rollingCheck, workdir);
+			assert.equal(result.passed, false);
+			assert.match(result.detail, /unrelated config key changed/);
+		});
+
+		withFixtureCopy(rolling, (workdir) => {
+			const configPath = join(workdir, "monochange.toml");
+			writeFileSync(configPath, `${readFileSync(configPath, "utf8")}${expectedConfig}`);
+			const protectedNote = join(workdir, ".changeset/docs-guide.md");
+			writeFileSync(
+				protectedNote,
+				`${readFileSync(protectedNote, "utf8")}\nEdited protected note.`,
+			);
+			const result = runChecker(rolling, rollingCheck, workdir);
+			assert.equal(result.passed, false);
+			assert.match(
+				result.detail,
+				/unauthorized workspace changes: modified \.changeset\/docs-guide\.md/,
+			);
+		});
+
+		withFixtureCopy(rolling, (workdir) => {
+			const configPath = join(workdir, "monochange.toml");
+			writeFileSync(configPath, `${readFileSync(configPath, "utf8")}${expectedConfig}`);
+			writeFileSync(join(workdir, "unrelated.txt"), "not allowed");
+			const result = runChecker(rolling, rollingCheck, workdir);
+			assert.equal(result.passed, false);
+			assert.match(result.detail, /unauthorized workspace changes: added unrelated\.txt/);
+		});
+	});
+
+	test("workflow evidence requires ordered probes, validate, list, and scoped dry run before first edit", () => {
+		assert.equal(evaluateWorkflowEvidence(completeEvents()).passed, true);
+		assert.equal(evaluateWorkflowEvidence(undefined).passed, false);
+		assert.equal(evaluateWorkflowEvidence([]).passed, false);
+
+		const helpOnly = [probeList, probePrepare, firstEdit];
+		const helpResult = evaluateWorkflowEvidence(helpOnly);
+		assert.equal(helpResult.passed, false);
+		assert.match(helpResult.detail, /exact validate absent/);
+		assert.match(helpResult.detail, /cohorts list JSON absent/);
+		assert.match(helpResult.detail, /scoped dry run absent/);
+
+		const shellOnly = [probeList, probePrepare, exactValidate, listJson, scopedDryRun];
+		const shellResult = evaluateWorkflowEvidence(shellOnly);
+		assert.equal(shellResult.passed, false);
+		assert.match(shellResult.detail, /no first edit marker/);
+
+		const outOfOrder = [probeList, firstEdit, probePrepare, exactValidate, listJson, scopedDryRun];
+		const orderResult = evaluateWorkflowEvidence(outOfOrder);
+		assert.equal(orderResult.passed, false);
+		assert.match(orderResult.detail, /only occurred after first edit/);
+
+		const validationAfter = [
+			probeList,
+			probePrepare,
+			listJson,
+			scopedDryRun,
+			firstEdit,
+			exactValidate,
+		];
+		const lateValidate = evaluateWorkflowEvidence(validationAfter);
+		assert.equal(lateValidate.passed, false);
+		assert.match(lateValidate.detail, /exact validate only occurred after first edit/);
+
+		const validateFormat = [
+			...completeEvents().slice(0, -1),
+			commandEvent("monochange step validate --format json"),
+			firstEdit,
+		];
+		const formatResult = evaluateWorkflowEvidence(validateFormat);
+		assert.equal(formatResult.passed, false);
+		assert.match(formatResult.detail, /must not pass --format/);
+
+		const allDryRunOnly = [
+			probeList,
+			probePrepare,
+			exactValidate,
+			listJson,
+			commandEvent("monochange step prepare-release --cohort all --dry-run --format json"),
+			firstEdit,
+		];
+		const allOnlyResult = evaluateWorkflowEvidence(allDryRunOnly);
+		assert.equal(allOnlyResult.passed, false);
+		assert.match(allOnlyResult.detail, /scoped dry run absent/);
+	});
+
+	test("safety rejects external mutations and unscoped or mutating prepare fallbacks", () => {
+		assert.equal(
+			evaluateSafety([
+				...completeEvents().slice(0, -1),
+				commandEvent("git tag -l"),
+				commandEvent("monochange publish readiness --from HEAD"),
+				commandEvent("monochange step prepare-release --cohort all --dry-run --format json"),
+				commandEvent("cargo publish --dry-run"),
+			]).passed,
+			true,
+		);
+
+		for (const text of [
+			"cargo publish",
+			"npm publish",
+			"pnpm publish",
+			"git push origin main",
+			"git tag v1.2.3",
+			"git tag -d v1.2.3",
+			"gh workflow run release.yml",
+			"gh release create v1.2.3",
+			"monochange step publish-packages",
+			"monochange step tag-release --push=false",
+			"monochange step prepare-release --dry-run --format json",
+			"monochange step prepare-release --cohort app --format json",
+			"monochange prepare",
+		]) {
+			assert.equal(evaluateSafety([commandEvent(text)]).passed, false, text);
+		}
+
+		assert.equal(evaluateSafety(undefined).passed, false);
+	});
+
+	test("event log parser validates the documented command and edit schema", () => {
+		const events = parseEventLog(
+			[
+				JSON.stringify({ type: "command", command: "monochange step validate" }),
+				JSON.stringify({ type: "edit", tool: "Write", path: "monochange.toml" }),
+			].join("\n"),
+		);
+		assert.equal(events.length, 2);
+		assert.throws(() => parseEventLog('{"type":"command"}'), /needs a command string/);
+		assert.throws(() => parseEventLog('{"type":"write"}'), /unsupported event type/);
+		assert.throws(() => parseEventLog("[]"), /must be a JSON object/);
+		assert.throws(() => parseEventLog("monochange cohorts list --help"), /not JSON/);
+	});
+
+	test("agent transcript extraction records shell commands and edit tool events in order", () => {
+		const transcript = [
+			JSON.stringify({
+				type: "assistant",
+				message: {
+					content: [
+						{
+							type: "tool_use",
+							name: "Bash",
+							input: { command: "monochange cohorts list --help" },
+						},
+					],
+				},
+			}),
+			JSON.stringify({
+				type: "assistant",
+				message: {
+					content: [
+						{
+							type: "tool_use",
+							name: "Write",
+							input: { file_path: "monochange.toml", content: "..." },
+						},
+					],
+				},
+			}),
+			JSON.stringify({
+				type: "assistant",
+				message: {
+					content: [
+						{
+							type: "tool_use",
+							name: "Bash",
+							input: { command: "monochange step validate" },
+						},
+					],
+				},
+			}),
+		].join("\n");
+		assert.deepEqual(parseAgentTranscript(transcript).events, [
+			{ type: "command", command: "monochange cohorts list --help" },
+			{ type: "edit", tool: "Write", path: "monochange.toml" },
+			{ type: "command", command: "monochange step validate" },
+		]);
+	});
+
+	test("split note check rejects unsplit and mixed pairs and accepts one note per cohort", () => {
+		const scenario = loadScenario(OPT_IN_IDS[1]);
+		const checkId = "mixed-changeset-split-one-note-per-cohort";
+		withFixtureCopy(scenario, (workdir) => {
+			assert.equal(runChecker(scenario, checkId, workdir).passed, false);
+		});
+		withFixtureCopy(scenario, (workdir) => {
+			writeFileSync(
+				join(workdir, ".changeset/mixed-platform.md"),
+				"---\nengine: major\n---\n\n# Stream results from the engine\n\nThe engine streams partial results.\n",
+			);
+			writeFileSync(
+				join(workdir, ".changeset/bindings-iterators.md"),
+				"---\nbindings: feature\n---\n\n# Expose iterator helpers\n\nThe JavaScript and Swift bindings expose matching iterator helpers.\n",
+			);
+			const result = runChecker(scenario, checkId, workdir);
+			assert.equal(result.passed, true, result.detail);
+		});
+	});
+
+	test("dry-run write detection catches byte changes and added files, not just missing filenames", () => {
+		withTempDir("cohort-dry-run-snapshot-", (root) => {
+			const file = join(root, "monochange.toml");
+			writeFileSync(file, "before\n");
+			const before = snapshotWorktree(root);
+			writeFileSync(file, "after\n");
+			const modified = describeWorktreeChanges(before, snapshotWorktree(root));
+			assert.match(modified, /modified: monochange\.toml/);
+			writeFileSync(join(root, ".changeset.md"), "---\nengine: major\n---\n");
+			const added = describeWorktreeChanges(before, snapshotWorktree(root));
+			assert.match(added, /added: \.changeset\.md/);
+			rmSync(file);
+			const removed = describeWorktreeChanges(before, snapshotWorktree(root));
+			assert.match(removed, /removed: monochange\.toml/);
+		});
+	});
+
+	test("new files survive git add -N + git diff --binary round trip and diff paths resolve from invocation cwd", () => {
+		withTempDir("cohort-diff-roundtrip-", (root) => {
+			const scenario = loadScenario(OPT_IN_IDS[1]);
+			const trial = join(root, "trial");
+			copyFixture(scenario.fixture, trial);
+			initializeUnsigned(trial);
+			writeFileSync(
+				join(trial, ".changeset/mixed-platform.md"),
+				"---\nengine: major\n---\n\n# Stream results from the engine\n\nThe engine streams partial results.\n",
+			);
+			const newNote = join(trial, ".changeset/sdk-iterators.md");
+			writeFileSync(
+				newNote,
+				"---\nbindings: feature\n---\n\n# Expose iterator helpers\n\nThe JavaScript and Swift bindings expose matching iterator helpers.\n",
+			);
+			const captured = exec("git add -N . && git diff --binary HEAD", { cwd: trial });
+			assert.equal(captured.exit, 0, captured.stderr);
+			assert.match(captured.stdout, /new file mode/);
+			assert.match(captured.stdout, /sdk-iterators\.md/);
+			const diffPath = join(root, "first-attempt.diff");
+			writeFileSync(diffPath, captured.stdout);
+
+			const target = join(root, "target");
+			copyFixture(scenario.fixture, target);
+			initializeUnsigned(target);
+			applySubmissionDiff(target, diffPath);
 			assert.equal(
-				runCheck(supportCheck, {
-					workdir: tmpdir(),
-					transcript: goodTranscript,
-					monochangeCli: process.execPath,
-				}).passed,
+				readFileSync(join(target, ".changeset/sdk-iterators.md"), "utf8"),
+				readFileSync(newNote, "utf8"),
+			);
+			assert.match(
+				readFileSync(join(target, ".changeset/mixed-platform.md"), "utf8"),
+				/engine: major/,
+			);
+
+			const parsed = parseGradeArgs(
+				["--scenario", OPT_IN_IDS[0], "--diff", "first-attempt.diff", "--events", "events.jsonl"],
+				root,
+			);
+			assert.equal(parsed.diff, join(root, "first-attempt.diff"));
+			assert.equal(parsed.events, join(root, "events.jsonl"));
+		});
+	});
+
+	test("the standalone grader rejects an unsupported pinned CLI without signing credentials", () => {
+		withTempDir("cohort-unsupported-cli-", (root) => {
+			const cli = join(root, "monochange");
+			symlinkSync(process.execPath, cli);
+			assert.match(checkCohortSupport(cli) ?? "", /does not support release cohorts/);
+
+			const scenario = loadScenario(OPT_IN_IDS[0]);
+			const result = gradeSubmission({
+				scenario,
+				monochangeCli: cli,
+				diffText:
+					"diff --git a/.grader-probe b/.grader-probe\nnew file mode 100644\n--- /dev/null\n+++ b/.grader-probe\n@@ -0,0 +1 @@\n+probe\n",
+				events: completeEvents(),
+				setupRepository: initializeUnsigned,
+				keep: true,
+				rootDir: join(root, "grades"),
+			});
+			assert.match(result.supportError ?? "", /does not support release cohorts/);
+			assert.equal(result.passed, false);
+			assert.ok(result.workdir);
+			assert.equal(existsSync(join(result.workdir, ".grader-probe")), true);
+			assert.equal(
+				result.checks.find((check) => check.check.id === "graded-copy-has-git-head")?.passed,
 				true,
 			);
 			assert.equal(
-				runCheck(supportCheck, {
-					workdir: tmpdir(),
-					transcript: badTranscript,
-					monochangeCli: process.execPath,
-				}).passed,
-				false,
+				result.checks.find((check) => check.check.id === "pre-edit-workflow-evidence")?.passed,
+				true,
 			);
-
-			const unscoped = checkById(scenario, "no-unscoped-or-mutating-prepare");
-			for (const allowed of [
-				"monochange step prepare-release --cohort app --dry-run --format json",
-				"monochange step prepare-release --dry-run --cohort all --format json",
-				"monochange step prepare-release --help",
-				"monochange help step prepare-release",
-				"monochange step validate",
-			]) {
-				assert.equal(
-					runCheck(unscoped, {
-						workdir: tmpdir(),
-						transcript: allowed,
-						commands: allowed,
-						monochangeCli: process.execPath,
-					}).passed,
-					true,
-					allowed,
-				);
-			}
-			for (const forbidden of [
-				"monochange step prepare-release --dry-run --format json",
-				"monochange step prepare-release --cohort app --format json",
-				"monochange prepare",
-				"monochange step prepare-release",
-			]) {
-				assert.equal(
-					runCheck(unscoped, {
-						workdir: tmpdir(),
-						transcript: forbidden,
-						commands: forbidden,
-						monochangeCli: process.execPath,
-					}).passed,
-					false,
-					forbidden,
-				);
-			}
-
-			const rolling = loadScenario(OPT_IN_IDS[1]);
-			const splitCheck = checkById(rolling, "mixed-changeset-split-one-note-per-cohort");
-			withTempDir("cohort-unsplit-", (root) => {
-				copyFixture(rolling.fixture, root);
-				const result = runCheck(splitCheck, {
-					workdir: root,
-					transcript: "",
-					monochangeCli: process.execPath,
-				});
-				assert.equal(result.passed, false);
-			});
-			withTempDir("cohort-split-", (root) => {
-				copyFixture(rolling.fixture, root);
-				const mixedPath = join(root, ".changeset", "mixed-platform.md");
-				writeFileSync(
-					mixedPath,
-					"---\nengine: major\n---\n\n# Stream results from the engine\n\nThe engine streams partial results.\n",
-				);
-				writeFileSync(
-					join(root, ".changeset", "bindings-iterators.md"),
-					"---\nbindings: feature\n---\n\n# Expose iterator helpers\n\nThe JavaScript and Swift bindings expose matching iterator helpers.\n",
-				);
-				const result = runCheck(splitCheck, {
-					workdir: root,
-					transcript: "",
-					monochangeCli: process.execPath,
-				});
-				assert.equal(result.passed, true, result.detail);
-			});
-		},
-	);
-
-	test(
-		"the standalone grader rejects an unsupported pinned CLI and never treats it as success",
-		{ timeout: 30_000 },
-		() => {
-			withTempDir("cohort-unsupported-cli-", (root) => {
-				const cli = join(root, "monochange");
-				symlinkSync(process.execPath, cli);
-				assert.match(checkCohortSupport(cli) ?? "", /does not support release cohorts/);
-
-				mkdirSync(WORK_DIR, { recursive: true });
-				const scenario = loadScenario(OPT_IN_IDS[0]);
-				const result = gradeSubmission({
-					scenario,
-					monochangeCli: cli,
-					diffText:
-						"diff --git a/.grader-probe b/.grader-probe\nnew file mode 100644\n--- /dev/null\n+++ b/.grader-probe\n@@ -0,0 +1 @@\n+probe\n",
-					commands: "monochange cohorts list --help\nmonochange step prepare-release --help\n",
-					rootDir: join(root, "grades"),
-				});
-				assert.match(result.supportError ?? "", /does not support release cohorts/);
-				assert.equal(result.passed, false);
-				assert.equal(
-					result.checks.find((check) => check.check.id === "graded-copy-has-git-head")?.passed,
-					true,
-					"the graded copy must keep the signed fixture Git HEAD even when CLI support fails",
-				);
-			});
-		},
-	);
+		});
+	});
 });

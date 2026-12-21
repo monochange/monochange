@@ -1,13 +1,13 @@
 // Standalone grader for opt-in release cohort setup submissions.
 //
 // Fresh DeepSeek V4.1 Flash trials must not run through the Claude-only agent
-// runner in `../run.ts`. Instead, each trial produces a first file diff and
-// command log; this script applies that diff to a fresh copy of the static
-// fixture and grades it with the same checks and pinned CLI resolution as the
-// main harness. It never falls back to a `monochange` found on PATH.
+// runner in `../run.ts`. Instead, each trial produces a first file diff and a
+// documented event log; this script applies the diff to a fresh copy of the
+// static fixture and grades it with the same checks and pinned CLI resolution
+// as the main harness. It never falls back to a `monochange` found on PATH.
 
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import process from "node:process";
 import { pathToFileURL } from "node:url";
 
@@ -17,6 +17,7 @@ import {
 	copyForGrading,
 	ensureParent,
 	exec,
+	FIXTURE_DIR,
 	HARNESS_ROOT,
 	quoteShellArgument,
 	resolveMonochangeCli,
@@ -24,12 +25,13 @@ import {
 	WORK_DIR,
 } from "../lib/paths.ts";
 import { initializeRepository } from "../lib/setup.ts";
-import type { CheckResult, Scenario } from "../lib/types.ts";
+import type { CheckResult, GradeEvent, Scenario } from "../lib/types.ts";
+import { parseEventLog } from "./checks.ts";
 
 interface GradeOptions {
 	scenario: string;
 	diff: string;
-	commands?: string;
+	events?: string;
 	keep: boolean;
 }
 
@@ -38,9 +40,11 @@ export interface GradeSubmissionOptions {
 	monochangeCli: string;
 	diffPath?: string;
 	diffText?: string;
-	commands?: string;
+	events?: readonly GradeEvent[];
 	keep?: boolean;
 	rootDir?: string;
+	/// Test seam; production grading always signs the baseline with the user's Git setup.
+	setupRepository?: (workdir: string, setupCommands: string[]) => void;
 }
 
 export interface GradeSubmissionResult {
@@ -53,10 +57,12 @@ export interface GradeSubmissionResult {
 	workdir?: string;
 }
 
-export function parseGradeArgs(argv: string[]): GradeOptions {
+/// Resolve submission paths against the invocation directory before grading
+/// moves into a temporary workspace.
+export function parseGradeArgs(argv: string[], cwd = process.cwd()): GradeOptions {
 	let scenario: string | undefined;
 	let diff: string | undefined;
-	let commands: string | undefined;
+	let events: string | undefined;
 	let keep = false;
 
 	for (let index = 0; index < argv.length; index += 1) {
@@ -67,7 +73,7 @@ export function parseGradeArgs(argv: string[]): GradeOptions {
 			continue;
 		}
 
-		if (flag !== "--scenario" && flag !== "--diff" && flag !== "--commands") {
+		if (flag !== "--scenario" && flag !== "--diff" && flag !== "--events") {
 			throw new Error(`Unknown option: ${flag}`);
 		}
 
@@ -78,14 +84,14 @@ export function parseGradeArgs(argv: string[]): GradeOptions {
 		}
 
 		if (flag === "--scenario") scenario = value;
-		else if (flag === "--diff") diff = value;
-		else commands = value;
+		else if (flag === "--diff") diff = resolve(cwd, value);
+		else events = resolve(cwd, value);
 	}
 
 	if (!scenario) throw new Error("Missing required --scenario <id>");
 	if (!diff) throw new Error("Missing required --diff <first-attempt.diff>");
 
-	return { scenario, diff, commands, keep };
+	return { scenario, diff, events, keep };
 }
 
 export function loadOptInScenario(id: string): Scenario {
@@ -138,7 +144,22 @@ export function checkCohortSupport(monochangeCli: string): string | undefined {
 	return undefined;
 }
 
-function prepareWorkdir(scenario: Scenario, workdir: string): void {
+export function applySubmissionDiff(workdir: string, diffPath: string): void {
+	const applied = exec(`git apply --whitespace=nowarn ${quoteShellArgument(diffPath)}`, {
+		cwd: workdir,
+		timeoutSeconds: 60,
+	});
+
+	if (applied.exit !== 0) {
+		throw new Error(`git apply failed (${applied.exit}): ${applied.stderr.trim()}`);
+	}
+}
+
+function prepareWorkdir(
+	scenario: Scenario,
+	workdir: string,
+	setupRepository: (workdir: string, setupCommands: string[]) => void,
+): void {
 	copyFixture(scenario.fixture, workdir);
 
 	for (const [path, contents] of Object.entries(scenario.setupFiles ?? {})) {
@@ -147,7 +168,7 @@ function prepareWorkdir(scenario: Scenario, workdir: string): void {
 		writeFileSync(target, contents);
 	}
 
-	initializeRepository(workdir, scenario.setupCommands ?? []);
+	setupRepository(workdir, [...(scenario.setupCommands ?? [])]);
 
 	for (const command of scenario.setupCommands ?? []) {
 		const result = exec(command, { cwd: workdir, timeoutSeconds: 300 });
@@ -165,6 +186,7 @@ export function gradeSubmission(options: GradeSubmissionOptions): GradeSubmissio
 	const runRoot = mkdtempSync(join(base, "grade-"));
 	const workdir = join(runRoot, "work");
 	const gradeDir = join(runRoot, "grade");
+	const resolvedDiffPath = options.diffPath ? resolve(options.diffPath) : undefined;
 	let supportError: string | undefined;
 	let diffError: string | undefined;
 
@@ -172,9 +194,9 @@ export function gradeSubmission(options: GradeSubmissionOptions): GradeSubmissio
 		// Run the support probe first so an unsupported binary is reported
 		// explicitly even if the submission also fails validation.
 		supportError = checkCohortSupport(options.monochangeCli);
-		prepareWorkdir(options.scenario, workdir);
+		prepareWorkdir(options.scenario, workdir, options.setupRepository ?? initializeRepository);
 
-		let diffPath = options.diffPath;
+		let diffPath = resolvedDiffPath;
 
 		if (options.diffText !== undefined) {
 			diffPath = join(runRoot, "submission.diff");
@@ -184,13 +206,10 @@ export function gradeSubmission(options: GradeSubmissionOptions): GradeSubmissio
 		if (!diffPath || !existsSync(diffPath)) {
 			diffError = `diff file not found: ${diffPath ?? "(missing)"}`;
 		} else {
-			const applied = exec(`git apply --whitespace=nowarn ${quoteShellArgument(diffPath)}`, {
-				cwd: workdir,
-				timeoutSeconds: 60,
-			});
-
-			if (applied.exit !== 0) {
-				diffError = `git apply failed (${applied.exit}): ${applied.stderr.trim()}`;
+			try {
+				applySubmissionDiff(workdir, diffPath);
+			} catch (error) {
+				diffError = error instanceof Error ? error.message : String(error);
 			}
 		}
 
@@ -212,8 +231,9 @@ export function gradeSubmission(options: GradeSubmissionOptions): GradeSubmissio
 
 		const checks = gradeAll(options.scenario.checks, {
 			workdir: gradeDir,
-			transcript: options.commands ?? "",
-			commands: options.commands,
+			transcript: "",
+			events: options.events,
+			baselineDir: join(FIXTURE_DIR, options.scenario.fixture),
 			monochangeCli: options.monochangeCli,
 		});
 
@@ -235,12 +255,12 @@ function main(): void {
 	const options = parseGradeArgs(process.argv.slice(2));
 	const monochangeCli = resolveMonochangeCli();
 	const scenario = loadOptInScenario(options.scenario);
-	const commands = options.commands ? readFileSync(options.commands, "utf8") : undefined;
+	const events = options.events ? parseEventLog(readFileSync(options.events, "utf8")) : undefined;
 	const result = gradeSubmission({
 		scenario,
 		monochangeCli,
 		diffPath: options.diff,
-		commands,
+		events,
 		keep: options.keep,
 	});
 

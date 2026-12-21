@@ -23,6 +23,7 @@ import {
 	copyForGrading,
 	ensureParent,
 	exec,
+	FIXTURE_DIR,
 	HARNESS_ROOT,
 	resolveMonochangeCli,
 	resolveSkillVariant,
@@ -211,6 +212,7 @@ async function main(): Promise<void> {
 									transcript: "",
 									commands: "",
 									commandInputs: [],
+									events: [],
 									usage: undefined,
 									durationMs: 0,
 									runtimeVersion: undefined,
@@ -252,6 +254,8 @@ async function main(): Promise<void> {
 						transcript: agent.transcript,
 						commands: agent.commands,
 						commandInputs: agent.commandInputs,
+						events: agent.events,
+						baselineDir: join(FIXTURE_DIR, scenario.fixture),
 						monochangeCli,
 					});
 					const gradeDurationMs = Date.now() - gradeStarted;
