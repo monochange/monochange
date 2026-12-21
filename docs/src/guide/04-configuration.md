@@ -1161,6 +1161,8 @@ ignored_paths = [
 skip_labels = ["release"]
 ```
 
+`[source.pull_requests]` applies to the whole repository: it configures monochange's single release pull request, not an independent pull request per package or group. Placing `pull_requests` under `[package.<id>]` or `[group.<id>]` fails validation, whether written inline or as a nested table; remove it there and keep only repository-wide pull request settings under `[source.pull_requests]`.
+
 <!-- {/configurationGitHubSnippet} -->
 
 ## Ecosystem settings

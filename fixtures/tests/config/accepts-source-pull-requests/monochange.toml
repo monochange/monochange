@@ -1,0 +1,21 @@
+[package.app]
+path = "crates/app"
+type = "cargo"
+unrelated_future_setting = "kept ignored"
+
+[group.sdk]
+packages = ["app"]
+unrelated_future_group_setting = "kept ignored"
+
+[source]
+provider = "github"
+owner = "acme"
+repo = "mobile"
+
+[source.pull_requests]
+enabled = true
+strategy = "rolling"
+base = "main"
+branch_prefix = "monochange/release-mobile"
+title = "chore(release): prepare mobile release"
+labels = ["release", "automated"]

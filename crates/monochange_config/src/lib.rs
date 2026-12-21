@@ -502,6 +502,11 @@ pub(crate) struct RawPackageDefinition {
 	cli: Option<RawPackageCliDefinition>,
 	#[serde(default)]
 	prerelease: Option<RawPrereleaseOverride>,
+	/// Captured only so validation rejects this misplaced repository-wide
+	/// setting with a targeted error instead of silently ignoring it.
+	#[serde(default)]
+	#[cfg_attr(feature = "schema", schemars(skip))]
+	pull_requests: Option<toml::Value>,
 }
 
 /// Raw prerelease override accepted on `[package.<id>]`, `[group.<id>]`, or in
@@ -696,6 +701,11 @@ pub(crate) struct RawGroupDefinition {
 	floating_tags: Vec<FloatingTagFormat>,
 	#[serde(default)]
 	prerelease: Option<RawPrereleaseOverride>,
+	/// Captured only so validation rejects this misplaced repository-wide
+	/// setting with a targeted error instead of silently ignoring it.
+	#[serde(default)]
+	#[cfg_attr(feature = "schema", schemars(skip))]
+	pull_requests: Option<toml::Value>,
 }
 
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -2209,6 +2219,57 @@ fn resolve_bump_propagation(
 	Ok(Some(BumpPropagation { mode, max }))
 }
 
+fn render_toml_config_key(id: &str) -> String {
+	let is_bare_key = !id.is_empty()
+		&& id
+			.bytes()
+			.all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'));
+
+	if is_bare_key {
+		id.to_string()
+	} else {
+		format!("\"{}\"", id.replace('\\', "\\\\").replace('"', "\\\""))
+	}
+}
+
+fn find_pull_requests_key_range(
+	config_contents: &str,
+	owner_kind: &str,
+	owner_id: &str,
+) -> Option<Range<usize>> {
+	let document = toml_edit::Document::parse(config_contents).ok()?;
+	let owners = document.get(owner_kind)?.as_table_like()?;
+	let owner = owners.get(owner_id)?.as_table_like()?;
+	owner
+		.get_key_value("pull_requests")
+		.and_then(|(key, _)| key.span())
+}
+
+fn unsupported_pull_requests_diagnostic(
+	config_contents: &str,
+	owner_kind: &str,
+	owner_id: &str,
+) -> MonochangeError {
+	let owner_path = format!("{owner_kind}.{}", render_toml_config_key(owner_id));
+	let label_span = find_pull_requests_key_range(config_contents, owner_kind, owner_id)
+		.or_else(|| find_section_header_range(config_contents, owner_kind, owner_id))
+		.unwrap_or(0..0);
+
+	config_diagnostic(
+		config_contents,
+		format!(
+			"{owner_kind} `{owner_id}` declares unsupported `pull_requests` settings directly under `[{owner_path}]`"
+		),
+		vec![LabeledSpan::new_with_span(
+			Some(format!("`[{owner_path}].pull_requests` is not supported")),
+			range_to_span(label_span),
+		)],
+		Some(format!(
+			"remove `pull_requests` from `[{owner_path}]`; `[source.pull_requests]` applies to the whole repository and configures one release pull request, not an independent pull request per package or group. Move these settings to `[source.pull_requests]` only if they should apply repository-wide"
+		)),
+	)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn build_package_definitions(
 	contents: &str,
@@ -2231,6 +2292,14 @@ fn build_package_definitions(
 	packages
 		.into_iter()
 		.map(|(id, package)| {
+			if package.pull_requests.is_some() {
+				return Err(unsupported_pull_requests_diagnostic(
+					contents,
+					"package",
+					&id,
+				));
+			}
+
 			let package_type = package.package_type.or(default_package_type).ok_or_else(|| {
 				config_diagnostic(
 					contents,
@@ -2464,6 +2533,14 @@ fn build_group_definitions(
 	groups
 		.into_iter()
 		.map(|(id, group)| {
+			if group.pull_requests.is_some() {
+				return Err(unsupported_pull_requests_diagnostic(
+					contents,
+					"group",
+					&id,
+				));
+			}
+
 			let (package_ids, package_max_bumps) = normalize_group_packages(group.packages);
 
 			let changelog = match group.changelog.as_ref() {

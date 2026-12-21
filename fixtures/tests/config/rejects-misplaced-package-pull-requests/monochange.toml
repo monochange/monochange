@@ -1,0 +1,8 @@
+[package.app]
+path = "crates/app"
+type = "cargo"
+
+[package.app.pull_requests]
+strategy = "rolling"
+branch_prefix = "monochange/release-mobile"
+title = "chore(release): prepare mobile release"

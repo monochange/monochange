@@ -1,0 +1,4 @@
+[package."mobile app"]
+path = "crates/app"
+type = "cargo"
+pull_requests = { strategy = "rolling", branch_prefix = "monochange/release-mobile" }

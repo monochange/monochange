@@ -32,6 +32,7 @@ use monochange_core::ProviderMergeRequestSettings;
 use monochange_core::PublishRegistry;
 use monochange_core::PublishState;
 use monochange_core::RegistryKind;
+use monochange_core::ReleasePullRequestStrategy;
 use monochange_core::ShellConfig;
 use monochange_core::SourceProvider;
 use monochange_core::VersionFormat;
@@ -42,6 +43,7 @@ use monochange_core::lint::ChangesetSummaryLintSettings;
 use monochange_core::lint::LintRuleConfig;
 use monochange_core::lint::LintSeverity;
 use monochange_test_helpers::snapshot_settings;
+use rstest::rstest;
 use semver::Version;
 use tempfile::tempdir;
 
@@ -467,6 +469,93 @@ fn load_workspace_configuration_rejects_regex_versioned_files_with_prefix() {
 	assert!(
 		rendered.contains("regex versioned_files cannot also set `prefix`, `fields`, or `name`")
 	);
+}
+
+#[rstest]
+#[case::package_nested(
+	"config/rejects-misplaced-package-pull-requests",
+	"package `app` declares unsupported `pull_requests` settings directly under `[package.app]`",
+	"`[package.app].pull_requests` is not supported",
+	"  --> monochange.toml:5:14"
+)]
+#[case::package_inline_quoted(
+	"config/rejects-misplaced-package-inline-pull-requests",
+	"package `mobile app` declares unsupported `pull_requests` settings directly under `[package.\"mobile app\"]`",
+	"`[package.\"mobile app\"].pull_requests` is not supported",
+	"  --> monochange.toml:4:1"
+)]
+#[case::group_nested(
+	"config/rejects-misplaced-group-pull-requests",
+	"group `sdk` declares unsupported `pull_requests` settings directly under `[group.sdk]`",
+	"`[group.sdk].pull_requests` is not supported",
+	"  --> monochange.toml:8:12"
+)]
+#[case::group_inline_quoted(
+	"config/rejects-misplaced-group-inline-pull-requests",
+	"group `mobile apps` declares unsupported `pull_requests` settings directly under `[group.\"mobile apps\"]`",
+	"`[group.\"mobile apps\"].pull_requests` is not supported",
+	"  --> monochange.toml:7:1"
+)]
+fn load_workspace_configuration_rejects_misplaced_pull_requests_settings(
+	#[case] fixture: &str,
+	#[case] expected_message: &str,
+	#[case] expected_label: &str,
+	#[case] expected_location: &str,
+) {
+	let root = fixture_path(fixture);
+	let error = load_workspace_configuration(&root)
+		.err()
+		.unwrap_or_else(|| panic!("expected configuration error"));
+	let rendered = error.render();
+
+	assert!(rendered.contains(expected_message), "{rendered}");
+	assert!(rendered.contains(expected_label), "{rendered}");
+	assert!(rendered.contains(expected_location), "{rendered}");
+	assert!(rendered.contains("`pull_requests`"), "{rendered}");
+	assert!(
+		rendered.contains(
+			"`[source.pull_requests]` applies to the whole repository and configures one release pull request, not an independent pull request per package or group"
+		),
+		"{rendered}"
+	);
+	assert!(
+		rendered.contains(
+			"Move these settings to `[source.pull_requests]` only if they should apply repository-wide"
+		),
+		"{rendered}"
+	);
+}
+
+#[test]
+fn load_workspace_configuration_accepts_source_pull_requests_settings_and_unrelated_keys() {
+	let root = fixture_path("config/accepts-source-pull-requests");
+	let configuration = load_workspace_configuration(&root)
+		.unwrap_or_else(|error| panic!("configuration: {error}"));
+	let source = configuration
+		.source
+		.as_ref()
+		.unwrap_or_else(|| panic!("expected source configuration"));
+
+	assert!(source.pull_requests.enabled);
+	assert_eq!(
+		source.pull_requests.strategy,
+		ReleasePullRequestStrategy::Rolling
+	);
+	assert_eq!(source.pull_requests.base, "main");
+	assert_eq!(
+		source.pull_requests.branch_prefix,
+		"monochange/release-mobile"
+	);
+	assert_eq!(
+		source.pull_requests.title,
+		"chore(release): prepare mobile release"
+	);
+	assert_eq!(
+		source.pull_requests.labels,
+		vec!["release".to_string(), "automated".to_string()]
+	);
+	assert!(configuration.package_by_id("app").is_some());
+	assert!(configuration.group_by_id("sdk").is_some());
 }
 
 #[test]
@@ -3884,7 +3973,7 @@ fn load_workspace_configuration_parses_cut_strategy_and_default_version_source()
 		.unwrap_or_else(|| panic!("expected source configuration"));
 	assert_eq!(
 		source.pull_requests.strategy,
-		monochange_core::ReleasePullRequestStrategy::Cut
+		ReleasePullRequestStrategy::Cut
 	);
 	assert_eq!(
 		source.pull_requests.cut.branch_template,
