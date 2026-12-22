@@ -99,9 +99,9 @@ Inspect `output`, `stream`, `owner_id`, and `path` in the dry-run artifacts. The
 
 ## Render the notes in your product
 
-The website's `get_website_releases` server function reads the JSON artifacts shipped in its application image. It validates version filenames and stream identity, sorts versions with SemVer, and converts Markdown details to sanitized HTML. Leptos renders summaries as escaped text. A missing history has an explicit first-release state; malformed files produce an error instead of silently removing updates.
+The `/changelog` page reads the JSON artifacts shipped in its application image. It validates version filenames and stream identity, sorts versions with SemVer, and converts Markdown details to sanitized HTML. Summaries are escaped text. A missing history has an explicit first-release state; malformed files produce an error instead of silently removing updates.
 
-The `/changelog` components and stylesheet own the visual layout. Change those files to customize the presentation without changing the release-note generator. The public JSON files at `/releases/<version>.json` can also feed another website, an in-app update view, or an update feed.
+`crates/monochange_app/src/site/changelog.rs` and the stylesheet own the visual layout. Change those files to customize the presentation without changing the release-note generator. The public JSON files at `/releases/<version>.json` can also feed another website, an in-app update view, or an update feed.
 
 ## Deploy after release approval
 
