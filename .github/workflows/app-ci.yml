@@ -278,6 +278,9 @@ jobs:
           test -n "$version"
           app/deploy/verify-image.sh monochange-app:smoke "$version"
 
+      - name: verify the image under leptoskit Cloud's conditions
+        run: app/deploy/verify-cloud-image.sh monochange-app:smoke
+
       - name: check website asset size
         run: |
           set -euo pipefail
@@ -291,7 +294,7 @@ jobs:
           }
           trap cleanup EXIT
           container_id="$(docker create monochange-app:smoke)"
-          docker cp "$container_id:/app/site/." "$site_dir/"
+          docker cp "$container_id:/app/dist/." "$site_dir/"
           node scripts/website-size.ts check --site-root "$site_dir"
 
       # Only after the smoke check passed, stamp the exact full-SHA tag so

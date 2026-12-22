@@ -32,8 +32,8 @@ WORKDIR /app
 # Resolve the leptoskit CLI pin from [workspace.metadata.bin] on its own. Root
 # `cargo metadata` parses every workspace member, so the crates and the docs
 # manifest must exist before it runs. The builder copies only the resolved
-# pin, so BuildKit reuses the cached CLI install below until the pin itself
-# changes instead of rebuilding the CLI whenever any workspace crate changes.
+# version, so BuildKit reuses the cached CLI install below until the pin itself
+# changes.
 FROM toolchain AS cli-pin
 
 COPY Cargo.toml Cargo.lock ./
@@ -41,35 +41,40 @@ COPY crates/ crates/
 COPY docs/Cargo.toml docs/Cargo.toml
 COPY docs/src/ docs/src/
 RUN cargo metadata --no-deps --format-version 1 \
-        | jq -ce '.metadata.bin.leptoskit_cli' >/leptoskit-cli-pin.json
+        | jq -re '.metadata.bin.leptoskit_cli.version' >/leptoskit-cli-version
 
 # ── Builder stage ──────────────────────────────────────────────────────────
 FROM toolchain AS builder
 
-COPY --from=cli-pin /leptoskit-cli-pin.json /leptoskit-cli-pin.json
+COPY --from=cli-pin /leptoskit-cli-version /leptoskit-cli-version
 
-# Build the provenance-verified leptoskit CLI from the SAME published release
-# the workspaces pin in [workspace.metadata.bin]. `leptoskit generate deploy`
-# cannot export this workspace (the root crates monochange_core,
-# monochange_github, and monochange_hosting are path dependencies outside the
-# app/ workspace, which the upstream exporter refuses to move or vendor), so
-# this hand-maintained recipe follows the upstream deployment and runtime
-# conventions with the real schemas instead: it is a reviewed deployment, not
-# generated output.
+# Install the leptoskit CLI from the SAME release the workspaces pin in
+# [workspace.metadata.bin]. Compiling it here takes as long as compiling the
+# website, and leptoskit Cloud stops a build after 60 minutes, so this takes
+# the binary that release published. The digests below belong to the pinned
+# version: after a leptoskit bump the build stops here until they are replaced
+# with those of the new release.
 #
-# After installing, cargo's own install manifest must name the pinned registry
-# source and own the `leptoskit` binary before anything built with it is
-# trusted — the same proof scripts/leptoskit-cli.sh enforces on the host.
-RUN --mount=type=cache,target=/usr/local/cargo/registry \
-    --mount=type=cache,target=/tmp/leptoskit-install \
-    set -eu \
-    && pin="$(cat /leptoskit-cli-pin.json)" \
-    && cli_version="$(printf '%s' "${pin}" | jq -r '.version')" \
-    && cli_bin="$(printf '%s' "${pin}" | jq -r '.bins[0]')" \
-    && printf 'leptoskit CLI pin: leptoskit_cli %s from crates.io\n' "${cli_version}" \
-    && cargo install --root /usr/local --version "=${cli_version}" --bin "${cli_bin}" --locked leptoskit_cli \
-    && jq -e --arg key "leptoskit_cli ${cli_version} (registry+https://github.com/rust-lang/crates.io-index)" --arg bin "${cli_bin}" '(.installs // {}) | to_entries | any(.key == $key and ((.value.bins // []) | index($bin) != null))' /usr/local/.crates2.json >/dev/null \
-    && leptoskit --version
+# `leptoskit generate deploy` cannot export this workspace (the root crates
+# monochange_core, monochange_github, and monochange_hosting are path
+# dependencies outside the app/ workspace, which the upstream exporter refuses
+# to move or vendor), so this hand-maintained recipe follows the upstream
+# deployment and runtime conventions with the real schemas instead: it is a
+# reviewed deployment, not generated output.
+RUN set -eu \
+    && version="$(cat /leptoskit-cli-version)" \
+    && arch="$(dpkg --print-architecture)" \
+    && case "$arch" in \
+        amd64) target=x86_64-unknown-linux-musl; sha=436c4c0e5c511fc51cf9bb742703c5672de77754ed1ab204b417b64f3664d36f ;; \
+        arm64) target=aarch64-unknown-linux-musl; sha=6bf9f0537f796bd54f4f9b3006ad03a8ab131cb359d68f3efe06936ca806f093 ;; \
+        *) echo "unsupported architecture: $arch" >&2; exit 1 ;; \
+    esac \
+    && curl -fsSL "https://github.com/leptoskit/leptoskit/releases/download/v${version}/leptoskit-${target}-v${version}.tar.gz" -o /tmp/leptoskit.tar.gz \
+    && { printf '%s  /tmp/leptoskit.tar.gz\n' "$sha" | sha256sum -c - \
+        || { echo "The Dockerfile has no digest for leptoskit ${version}: copy the sha256 of leptoskit-${target}-v${version}.tar.gz from its GitHub release" >&2; exit 1; }; } \
+    && tar -xzf /tmp/leptoskit.tar.gz -C /usr/local/bin --no-same-owner leptoskit \
+    && rm -f /tmp/leptoskit.tar.gz \
+    && test "$(leptoskit --version)" = "leptoskit ${version}"
 
 # Install Tailwind CSS v4 standalone binary (Linux glibc). The leptoskit
 # tooling plugin compiles the site CSS with it before precompression.
@@ -165,7 +170,9 @@ RUN apt-get update \
 RUN useradd -m -u 1000 app
 
 # Copy static assets and binary from builder
-COPY --from=builder /site /app/site
+# leptoskit Cloud reads the site's /pkg files out of the image at /app/dist to
+# serve them from its edge, so the site has to be there.
+COPY --from=builder /site /app/dist
 COPY --from=builder /monochange_app /app/monochange_app
 COPY app/monosecret.toml /app/monosecret.toml
 COPY --chmod=755 app/deploy/cloud-data.sh /usr/local/bin/cloud-data
@@ -187,7 +194,7 @@ WORKDIR /app
 ENV HOME=/home/app
 ENV MONOSECRET_PROFILE=cloud
 ENV DATABASE_URL=sqlite:///data/app.db
-ENV LEPTOSKIT_SITE_ROOT=/app/site
+ENV LEPTOSKIT_SITE_ROOT=/app/dist
 ENV RUST_LOG=info
 ENV PORT=3000
 
