@@ -256,16 +256,6 @@ fn snapshot_helpers_cover_error_paths_and_filtered_content() {
 	git(&root, &["commit", "-m", "add large file"]);
 
 	assert!(read_working_tree_text(&large_file).is_none());
-	assert!(
-		read_text_file_from_git_object(&root, "HEAD:missing.rs")
-			.unwrap_or_else(|error| panic!("read missing git object: {error}"))
-			.is_none()
-	);
-	assert!(
-		read_text_file_from_git_object(&root, "HEAD:crates/core/src/large.rs")
-			.unwrap_or_else(|error| panic!("read large git object: {error}"))
-			.is_none()
-	);
 	assert!(should_skip_directory(Path::new("target")));
 	assert!(!should_skip_directory(Path::new("src")));
 	let working_label = snapshot_label(&root, &SnapshotTarget::WorkingTree)
@@ -282,31 +272,11 @@ fn snapshot_helpers_cover_error_paths_and_filtered_content() {
 			.unwrap_or_else(|error| panic!("resolve expected tree: {error}"))
 	);
 
-	let outside_package = PackageRecord::new(
-		Ecosystem::Cargo,
-		"outside",
-		PathBuf::from("/outside/Cargo.toml"),
-		PathBuf::from("/outside"),
-		None,
-		monochange_core::PublishState::Public,
-	);
-	assert!(
-		snapshot_package(
-			&root,
-			&outside_package,
-			&SnapshotTarget::WorkingTree,
-			"label"
-		)
-		.is_err()
-	);
-
 	let not_a_repo = tempfile::tempdir().unwrap_or_else(|error| panic!("tempdir: {error}"));
 	let git_list_error = git_list_files(not_a_repo.path(), &["ls-files"])
 		.unwrap_err()
 		.render();
 	assert!(git_list_error.contains("git"));
-	let missing_repo = root.join("missing-repo");
-	assert!(read_text_file_from_git_object(&missing_repo, "HEAD:file.rs").is_err());
 	let index = not_a_repo.path().join("index");
 	let index_error = git_with_index(not_a_repo.path(), &index, &["write-tree"])
 		.expect_err("writing a tree outside a repository should fail")
@@ -379,43 +349,43 @@ fn snapshot_target_helpers_cover_branch_range_pr_and_index_paths() {
 			.iter()
 			.any(|file| file.path == Path::new("src/lib.rs"))
 	);
-	assert!(
-		read_text_file_from_target(
-			&root,
-			&SnapshotTarget::GitIndex,
-			Path::new("crates/core/src/lib.rs")
-		)
-		.unwrap_or_else(|error| panic!("read index target: {error}"))
-		.is_some()
+	let session = AnalysisSession::new(&root, AnalysisConfig::default())
+		.unwrap_or_else(|error| panic!("analysis session: {error}"));
+	let head_tree = git_output_trimmed(&root, &["rev-parse", "HEAD^{tree}"]);
+	let entries = session
+		.tree_entries(&head_tree)
+		.unwrap_or_else(|error| panic!("tree entries: {error}"));
+	let object_ids = entries.iter().map(|(_, id)| id.clone()).collect();
+	let git_files = GitSnapshots::read(
+		&root,
+		BTreeMap::from([(head_tree.clone(), entries)]),
+		object_ids,
+	)
+	.unwrap_or_else(|error| panic!("committed files: {error}"));
+	let read_lib = |target: &SnapshotTarget, label: &str| {
+		session
+			.read_text_files(
+				SnapshotSide { target, label },
+				&git_files,
+				&[
+					PathBuf::from("crates/core/src/lib.rs"),
+					PathBuf::from("crates/core/src/missing.rs"),
+				],
+			)
+			.unwrap_or_else(|error| panic!("read {target:?}: {error}"))
+			.into_values()
+			.collect::<Vec<_>>()
+	};
+	let committed_lib = read_lib(&SnapshotTarget::GitRevision("HEAD".to_string()), &head_tree);
+	assert_eq!(committed_lib.len(), 1);
+	assert_ne!(committed_lib, ["pub struct Changed;\n"]);
+	assert_eq!(
+		read_lib(&SnapshotTarget::GitIndex, "index"),
+		["pub struct Changed;\n"]
 	);
-	assert!(
-		read_text_file_from_target_with_limit(
-			&root,
-			&SnapshotTarget::GitIndex,
-			Path::new("crates/core/src/lib.rs"),
-			MAX_DISCOVERY_FILE_SIZE,
-		)
-		.unwrap_or_else(|error| panic!("read index target with discovery limit: {error}"))
-		.is_some()
-	);
-	assert!(
-		read_text_file_from_target(
-			&root,
-			&SnapshotTarget::GitRevision(git_output_trimmed(&root, &["rev-parse", "HEAD"])),
-			Path::new("crates/core/src/lib.rs"),
-		)
-		.unwrap_or_else(|error| panic!("read revision target: {error}"))
-		.is_some()
-	);
-	assert!(
-		read_text_file_from_target_with_limit(
-			&root,
-			&SnapshotTarget::GitRevision(git_output_trimmed(&root, &["rev-parse", "HEAD"])),
-			Path::new("crates/core/src/lib.rs"),
-			MAX_DISCOVERY_FILE_SIZE,
-		)
-		.unwrap_or_else(|error| panic!("read revision target with discovery limit: {error}"))
-		.is_some()
+	assert_eq!(
+		read_lib(&SnapshotTarget::WorkingTree, "working-tree"),
+		["pub struct Changed;\n"]
 	);
 
 	let built = build_git_object_snapshot_files_with_limit(
@@ -545,16 +515,26 @@ fn git_and_snapshot_helpers_cover_remaining_error_paths() {
 		read_working_tree_text(&medium_file),
 		Some("m".repeat(2_000))
 	);
-	assert_eq!(
-		read_text_file_from_git_object(&root, "HEAD:crates/core/src/medium.rs")
-			.unwrap_or_else(|error| panic!("read medium git object: {error}")),
-		Some("m".repeat(2_000))
-	);
-	assert_eq!(
-		read_text_file_from_git_object(&root, "HEAD:crates/core/src/exact.rs")
-			.unwrap_or_else(|error| panic!("read exact-size git object: {error}")),
-		Some("e".repeat(256 * 1024))
-	);
+	let head_tree = git_output_trimmed(&root, &["rev-parse", "HEAD^{tree}"]);
+	let entries = git_snapshots::read_tree_entries(&root, &head_tree)
+		.unwrap_or_else(|error| panic!("tree entries: {error}"));
+	let object_ids = entries.iter().map(|(_, id)| id.clone()).collect();
+	let committed_files = GitSnapshots::read(
+		&root,
+		BTreeMap::from([(head_tree.clone(), entries)]),
+		object_ids,
+	)
+	.unwrap_or_else(|error| panic!("revision snapshot: {error}"))
+	.files_under(&head_tree, package_root);
+	let committed_size = |path: &str| {
+		committed_files
+			.iter()
+			.find(|file| file.path == Path::new(path))
+			.map(|file| file.contents.len())
+	};
+	assert_eq!(committed_size("src/medium.rs"), Some(2_000));
+	assert_eq!(committed_size("src/exact.rs"), Some(256 * 1024));
+	assert_eq!(committed_size("src/large.rs"), None);
 
 	let merge_base_error = git_merge_base(&root, "main", "missing-branch")
 		.unwrap_err()
@@ -565,13 +545,24 @@ fn git_and_snapshot_helpers_cover_remaining_error_paths() {
 		.unwrap_or_else(|error| panic!("rewrite lib.rs: {error}"));
 	git(&root, &["add", "crates/core/src/lib.rs"]);
 
+	let session = AnalysisSession::new(&root, AnalysisConfig::default())
+		.unwrap_or_else(|error| panic!("analysis session: {error}"));
 	let package = discover_analysis_workspace(&root)
-		.unwrap_or_else(|error| panic!("discover analysis workspace: {error}"))
+		.unwrap_or_else(|error| panic!("workspace discovery: {error}"))
 		.packages
 		.into_iter()
 		.find(|package| package.name == "core")
-		.unwrap_or_else(|| panic!("missing core package"));
-	let index_snapshot = snapshot_package(&root, &package, &SnapshotTarget::GitIndex, "label")
+		.unwrap_or_else(|| panic!("expected the core package"));
+	let index_snapshot = session
+		.snapshot_package(
+			&package,
+			package_root,
+			SnapshotSide {
+				target: &SnapshotTarget::GitIndex,
+				label: "label",
+			},
+			&GitSnapshots::default(),
+		)
 		.unwrap_or_else(|error| panic!("index package snapshot: {error}"));
 	assert!(
 		index_snapshot

@@ -1106,6 +1106,26 @@ where
 	workspace_glob_paths_many_inner(root, Some(path_filter), &patterns, include_directories)
 }
 
+/// Narrow sorted manifest paths to the contiguous run under `workspace_root`.
+///
+/// Repositories can hold hundreds of nested workspaces. An adapter that checks
+/// the order of its manifest list once can pass each workspace only its own
+/// manifests, so [`match_workspace_manifests_in_scan`] does not re-check the
+/// whole list for every workspace.
+///
+/// `sorted_manifests` must be sorted; an unsorted slice can miss manifests.
+#[must_use]
+pub fn sorted_manifests_under<'a>(
+	sorted_manifests: &'a [PathBuf],
+	workspace_root: &Path,
+) -> &'a [PathBuf] {
+	let start = sorted_manifests.partition_point(|path| path.as_path() < workspace_root);
+	let manifests = sorted_manifests.get(start..).unwrap_or_default();
+	let end = manifests.partition_point(|path| path.starts_with(workspace_root));
+
+	manifests.get(..end).unwrap_or_default()
+}
+
 /// Expand workspace member and exclude patterns against an already-scanned list
 /// of manifest paths, avoiding per-workspace filesystem walks.
 ///
@@ -1127,12 +1147,8 @@ pub fn match_workspace_manifests_in_scan<'a>(
 ) -> (BTreeSet<PathBuf>, Vec<&'a str>) {
 	let match_options = workspace_glob_match_options();
 	let candidates: Vec<&PathBuf> = if all_manifests.is_sorted() {
-		let start = all_manifests.partition_point(|path| path.as_path() < workspace_root);
-		all_manifests
-			.get(start..)
-			.unwrap_or_default()
+		sorted_manifests_under(all_manifests, workspace_root)
 			.iter()
-			.take_while(|path| path.starts_with(workspace_root))
 			.filter(|path| {
 				path.file_name()
 					.and_then(|name| name.to_str())

@@ -1,5 +1,9 @@
 use std::fmt::Display;
 use std::fmt::Write as FmtWrite;
+use std::io::BufRead;
+use std::io::BufReader;
+use std::io::BufWriter;
+use std::io::Read;
 use std::io::Write as IoWrite;
 use std::path::Path;
 use std::path::PathBuf;
@@ -92,6 +96,177 @@ pub fn git_command(root: &Path) -> Command {
 	}
 
 	command
+}
+
+/// Copy the repository's index to `destination`, so a temporary index starts
+/// with the file times git already recorded.
+///
+/// Building an index from a tree alone makes the next `git add` read and hash
+/// every file in the repository. From a copy, git only reads the files whose
+/// size or time changed. The copy keeps the modification time of the original
+/// because git compares it with file times to notice edits made in the same
+/// instant as the last index write.
+///
+/// Returns `false`, and leaves no file at `destination`, when there is no
+/// usable index to copy. Git then starts from an empty one.
+#[must_use]
+pub fn copy_git_index(root: &Path, destination: &Path) -> bool {
+	let copied = copy_index_with_time(root, destination).is_some();
+
+	if !copied {
+		let _ = std::fs::remove_file(destination);
+	}
+
+	copied
+}
+
+fn copy_index_with_time(root: &Path, destination: &Path) -> Option<()> {
+	// `--git-path` resolves linked worktrees and honours `GIT_INDEX_FILE`.
+	let output = Command::new(git_binary())
+		.current_dir(root)
+		.args(["rev-parse", "--git-path", "index"])
+		.output()
+		.ok()
+		.filter(|output| output.status.success())?;
+	let index = root.join(String::from_utf8(output.stdout).ok()?.trim_end());
+	let modified = std::fs::metadata(&index).ok()?.modified().ok()?;
+
+	std::fs::copy(&index, destination).ok()?;
+	std::fs::File::options()
+		.write(true)
+		.open(destination)
+		.ok()?
+		.set_modified(modified)
+		.ok()
+}
+
+/// Read many git objects as text with a single `git cat-file --batch` process.
+///
+/// `objects` accepts anything `git cat-file` resolves: object ids,
+/// `<revision>:<path>`, or `:<path>` for the index. The result lines up with
+/// `objects`. An entry is `None` when the object is missing, is not valid
+/// UTF-8, or is larger than `max_bytes`; oversized objects are discarded while
+/// streaming, so large assets never sit in memory.
+///
+/// # Errors
+///
+/// Returns an error when git cannot be started or fails.
+pub fn read_git_texts(
+	root: &Path,
+	objects: &[String],
+	max_bytes: u64,
+) -> MonochangeResult<Vec<Option<String>>> {
+	if objects.is_empty() {
+		return Ok(Vec::new());
+	}
+
+	let mut child = Command::new(git_binary())
+		.current_dir(root)
+		.args(["cat-file", "--batch"])
+		.stdin(Stdio::piped())
+		.stdout(Stdio::piped())
+		.stderr(Stdio::piped())
+		.spawn()
+		.map_err(|error| MonochangeError::Io(format!("failed to run git cat-file: {error}")))?;
+	let (Some(stdin), Some(stdout), Some(mut stderr)) =
+		(child.stdin.take(), child.stdout.take(), child.stderr.take())
+	else {
+		// patch-coverage:ignore-start -- every handle is piped above, so a missing one requires a broken standard library.
+		return Err(MonochangeError::Io(
+			"failed to open git cat-file pipes".to_string(),
+		));
+		// patch-coverage:ignore-end
+	};
+
+	// Git answers while requests are still being written, so requests and
+	// errors need their own threads to keep every pipe moving.
+	let (written, texts, detail) = std::thread::scope(|scope| {
+		let writer = scope.spawn(move || write_batch_requests(stdin, objects));
+		let errors = scope.spawn(move || {
+			let mut detail = Vec::new();
+			let _ = stderr.read_to_end(&mut detail);
+			detail
+		});
+		let texts = read_batch_texts(BufReader::new(stdout), objects, max_bytes);
+
+		(writer.join(), texts, errors.join().unwrap_or_default())
+	});
+	let status = child.wait().map_err(|error| {
+		MonochangeError::Io(format!("failed to wait for git cat-file: {error}"))
+	})?;
+
+	if !status.success() {
+		return Err(MonochangeError::Discovery(format!(
+			"git cat-file failed: {}",
+			String::from_utf8_lossy(&detail).trim()
+		)));
+	}
+
+	let read_error =
+		|error| MonochangeError::Io(format!("failed to read objects from git cat-file: {error}"));
+	written
+		.unwrap_or_else(|_| Err(std::io::Error::other("request writer panicked")))
+		.map_err(read_error)?;
+	texts.map_err(read_error)
+}
+
+/// A newline would end the request early and shift every later answer.
+fn is_batch_request(object: &str) -> bool {
+	!object.contains('\n')
+}
+
+fn write_batch_requests(stdin: impl IoWrite, objects: &[String]) -> std::io::Result<()> {
+	let mut requests = BufWriter::new(stdin);
+
+	for object in objects.iter().filter(|object| is_batch_request(object)) {
+		writeln!(requests, "{object}")?;
+	}
+
+	requests.flush()
+}
+
+fn read_batch_texts(
+	mut answers: impl BufRead,
+	objects: &[String],
+	max_bytes: u64,
+) -> std::io::Result<Vec<Option<String>>> {
+	objects
+		.iter()
+		.map(|object| {
+			if is_batch_request(object) {
+				read_batch_text(&mut answers, max_bytes)
+			} else {
+				Ok(None)
+			}
+		})
+		.collect()
+}
+
+/// Read one answer: a `<id> <type> <size>` header, the contents, and a newline.
+fn read_batch_text(answers: &mut impl BufRead, max_bytes: u64) -> std::io::Result<Option<String>> {
+	let mut header = String::new();
+	answers.read_line(&mut header)?;
+	let header = header.trim_end();
+
+	if header.ends_with(" missing") {
+		return Ok(None);
+	}
+
+	let size = header
+		.rsplit_once(' ')
+		.and_then(|(_, size)| size.parse::<u64>().ok())
+		.ok_or_else(|| std::io::Error::other(format!("unexpected header `{header}`")))?;
+
+	if size > max_bytes {
+		std::io::copy(&mut answers.by_ref().take(size + 1), &mut std::io::sink())?;
+		return Ok(None);
+	}
+
+	let mut contents = Vec::new();
+	answers.by_ref().take(size).read_to_end(&mut contents)?;
+	answers.read_exact(&mut [0])?;
+
+	Ok(String::from_utf8(contents).ok())
 }
 
 /// Build a `git checkout -B` command for `branch`.

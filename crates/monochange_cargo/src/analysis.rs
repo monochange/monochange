@@ -1,6 +1,8 @@
+use std::borrow::Borrow;
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use monochange_core::AnalyzedFileChange;
 use monochange_core::ApiConfidence;
@@ -25,29 +27,31 @@ use monochange_core::SemanticChangeAssessment;
 use monochange_core::SemanticChangeCategory;
 use monochange_core::SemanticChangeKind;
 use quote::ToTokens;
+use rayon::prelude::*;
 use syn::parse::Parser as _;
 use syn::visit_mut::VisitMut as _;
 use toml::Value;
 
+use self::sources::SourceCache;
 use crate::CARGO_MANIFEST_FILE;
 use crate::semver_checks::CargoSemverAnalysis;
 use crate::semver_checks::CargoSemverChecksAnalyzer;
 
 mod declaration;
 mod imports;
+mod sources;
 mod visibility;
 
 /// Cargo analyzer that extracts public Rust API, dependency, and manifest metadata diffs.
 #[derive(Debug)]
 pub struct CargoSemanticAnalyzer {
 	semver_checks: CargoSemverChecksAnalyzer,
+	sources: SourceCache,
 }
 
 impl Default for CargoSemanticAnalyzer {
 	fn default() -> Self {
-		Self {
-			semver_checks: CargoSemverChecksAnalyzer::new(CargoSemverChecksSettings::default()),
-		}
+		semantic_analyzer_with_settings(CargoSemverChecksSettings::default())
 	}
 }
 
@@ -64,6 +68,7 @@ pub fn semantic_analyzer_with_settings(
 ) -> CargoSemanticAnalyzer {
 	CargoSemanticAnalyzer {
 		semver_checks: CargoSemverChecksAnalyzer::new(settings),
+		sources: SourceCache::default(),
 	}
 }
 
@@ -108,24 +113,31 @@ impl SemanticAnalyzer for CargoSemanticAnalyzer {
 					context.changed_files,
 					context.detection_level,
 					&unchanged_paths,
+					&self.sources,
 				);
 				let (after_sym, after_warn) = snapshot_public_symbols_skipping(
 					Some(after_snap),
 					context.changed_files,
 					context.detection_level,
 					&unchanged_paths,
+					&self.sources,
 				);
 				(before_sym, before_warn, after_sym, after_warn)
 			} else {
-				let (before_sym, before_warn) = snapshot_public_symbols(
+				let unchanged_paths = std::collections::HashSet::new();
+				let (before_sym, before_warn) = snapshot_public_symbols_skipping(
 					context.before_snapshot,
 					context.changed_files,
 					context.detection_level,
+					&unchanged_paths,
+					&self.sources,
 				);
-				let (after_sym, after_warn) = snapshot_public_symbols(
+				let (after_sym, after_warn) = snapshot_public_symbols_skipping(
 					context.after_snapshot,
 					context.changed_files,
 					context.detection_level,
+					&unchanged_paths,
+					&self.sources,
 				);
 				(before_sym, before_warn, after_sym, after_warn)
 			};
@@ -209,8 +221,12 @@ pub fn api_snapshot(context: &PackageAnalysisContext<'_>) -> ApiSnapshot {
 	let items = symbols
 		.into_values()
 		.map(|symbol| {
-			ApiItem::new(symbol.item_kind, symbol.item_path, Some(symbol.signature))
-				.with_source_path(symbol.file_path)
+			ApiItem::new(
+				symbol.item_kind.clone(),
+				symbol.item_path.clone(),
+				Some(symbol.signature.clone()),
+			)
+			.with_source_path(symbol.file_path.clone())
 		})
 		.collect();
 
@@ -329,13 +345,21 @@ impl SliceInitializer {
 	}
 }
 
+/// Public symbols of one snapshot, keyed by item kind and path.
+type PublicSymbols = BTreeMap<(String, String), Arc<PublicSymbol>>;
+
 fn snapshot_public_symbols(
 	snapshot: Option<&PackageSnapshot>,
 	changed_files: &[AnalyzedFileChange],
 	detection_level: DetectionLevel,
-) -> (BTreeMap<(String, String), PublicSymbol>, Vec<String>) {
-	let empty = std::collections::HashSet::new();
-	snapshot_public_symbols_skipping(snapshot, changed_files, detection_level, &empty)
+) -> (PublicSymbols, Vec<String>) {
+	snapshot_public_symbols_skipping(
+		snapshot,
+		changed_files,
+		detection_level,
+		&std::collections::HashSet::new(),
+		&SourceCache::default(),
+	)
 }
 
 fn snapshot_public_symbols_skipping(
@@ -343,56 +367,61 @@ fn snapshot_public_symbols_skipping(
 	changed_files: &[AnalyzedFileChange],
 	_detection_level: DetectionLevel,
 	skip_paths: &std::collections::HashSet<&Path>,
-) -> (BTreeMap<(String, String), PublicSymbol>, Vec<String>) {
-	let mut warnings = Vec::new();
+	sources: &SourceCache,
+) -> (PublicSymbols, Vec<String>) {
+	let Some(snapshot) = snapshot else {
+		let files = changed_files
+			.iter()
+			.filter_map(|change| {
+				let contents = change
+					.after_contents
+					.as_deref()
+					.or(change.before_contents.as_deref())?;
+
+				Some(PackageSnapshotFile {
+					path: change.package_path.clone(),
+					contents: contents.to_string(),
+				})
+			})
+			.filter(is_rust_source_file)
+			.collect::<Vec<_>>();
+
+		return collect_file_symbols(&files.iter().collect::<Vec<_>>(), sources);
+	};
+	let private_files = visibility::private_files(snapshot, skip_paths, sources);
+	let files = snapshot
+		.files
+		.iter()
+		.filter(|file| {
+			is_rust_source_file(file)
+				&& !skip_paths.contains(file.path.as_path())
+				&& !private_files.contains(file.path.as_path())
+		})
+		.collect::<Vec<_>>();
+
+	collect_file_symbols(&files, sources)
+}
+
+/// Parse files in parallel, then merge their symbols in file order so a later
+/// declaration of the same item still wins.
+fn collect_file_symbols(
+	files: &[&PackageSnapshotFile],
+	sources: &SourceCache,
+) -> (PublicSymbols, Vec<String>) {
+	let parsed = files
+		.par_iter()
+		.map(|file| sources.symbols(file))
+		.collect::<Vec<_>>();
 	let mut symbols = BTreeMap::new();
+	let mut warnings = Vec::new();
 
-	if let Some(snapshot) = snapshot {
-		let private_files = visibility::private_files(snapshot, skip_paths);
-		for file in &snapshot.files {
-			if !is_rust_source_file(file)
-				|| skip_paths.contains(file.path.as_path())
-				|| private_files.contains(file.path.as_path())
-			{
-				continue;
-			}
-
-			match collect_public_symbols(file) {
-				Ok(file_symbols) => {
-					for symbol in file_symbols {
-						symbols
-							.insert((symbol.item_kind.clone(), symbol.item_path.clone()), symbol);
-					}
-				}
-				Err(error) => warnings.push(error),
-			}
-		}
-
-		return (symbols, warnings);
-	}
-
-	for change in changed_files {
-		let contents = change
-			.after_contents
-			.as_deref()
-			.or(change.before_contents.as_deref());
-		let Some(contents) = contents else {
-			continue;
-		};
-		let file = PackageSnapshotFile {
-			path: change.package_path.clone(),
-			contents: contents.to_string(),
-		};
-
-		if !is_rust_source_file(&file) {
-			continue;
-		}
-
-		match collect_public_symbols(&file) {
+	for file_symbols in parsed {
+		match file_symbols {
 			Ok(file_symbols) => {
-				for symbol in file_symbols {
-					symbols.insert((symbol.item_kind.clone(), symbol.item_path.clone()), symbol);
-				}
+				symbols.extend(file_symbols.into_iter().map(|symbol| {
+					let key = (symbol.item_kind.clone(), symbol.item_path.clone());
+					(key, symbol)
+				}));
 			}
 			Err(error) => warnings.push(error),
 		}
@@ -1205,14 +1234,15 @@ fn module_prefix_for_file(path: &Path) -> Vec<String> {
 	components
 }
 
-fn diff_public_symbols(
-	before: &BTreeMap<(String, String), PublicSymbol>,
-	after: &BTreeMap<(String, String), PublicSymbol>,
+fn diff_public_symbols<Symbol: Borrow<PublicSymbol>>(
+	before: &BTreeMap<(String, String), Symbol>,
+	after: &BTreeMap<(String, String), Symbol>,
 ) -> Vec<SemanticChange> {
 	let mut changes = Vec::new();
 
 	for (key, after_symbol) in after {
-		match before.get(key) {
+		let after_symbol = after_symbol.borrow();
+		match before.get(key).map(Borrow::borrow) {
 			None => {
 				changes.push(build_symbol_change(
 					SemanticChangeKind::Added,
@@ -1243,6 +1273,7 @@ fn diff_public_symbols(
 			continue;
 		}
 
+		let before_symbol = before_symbol.borrow();
 		changes.push(build_symbol_change(
 			SemanticChangeKind::Removed,
 			before_symbol,

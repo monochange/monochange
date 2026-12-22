@@ -32,11 +32,9 @@
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 use std::fs;
-use std::io::Read as _;
 use std::path::Path;
 use std::path::PathBuf;
 use std::process::Command;
-use std::process::Stdio;
 use std::sync::Arc;
 use std::sync::Mutex;
 
@@ -70,13 +68,16 @@ use serde::Serialize;
 use walkdir::WalkDir;
 
 const MAX_DISCOVERY_FILE_SIZE: usize = 4 * 1024 * 1024;
-const MAX_SNAPSHOT_FILE_SIZE: usize = 256 * 1024;
 
 pub mod frame;
+mod git_snapshots;
 
 pub use frame::ChangeFrame;
 pub use frame::FrameError;
 pub use frame::PrEnvironment;
+use git_snapshots::GitSnapshots;
+use git_snapshots::MAX_SNAPSHOT_FILE_SIZE;
+use git_snapshots::TreeEntry;
 pub use monochange_core::AnalyzedFileChange;
 pub use monochange_core::DetectionLevel;
 pub use monochange_core::FileChangeKind;
@@ -248,6 +249,14 @@ enum SnapshotTarget {
 	GitIndex,
 }
 
+/// One side of a comparison and the immutable label its snapshots carry. For
+/// Git revisions the label is the tree id.
+#[derive(Debug, Clone, Copy)]
+struct SnapshotSide<'a> {
+	target: &'a SnapshotTarget,
+	label: &'a str,
+}
+
 #[derive(Debug, Clone)]
 struct AnalysisWorkspace {
 	cargo_semver_checks: CargoSemverChecksSettings,
@@ -408,61 +417,140 @@ impl AnalysisSession {
 		}
 	}
 
-	fn snapshot_package_cached(
-		&self,
-		package: &PackageRecord,
-		target: &SnapshotTarget,
-		label: &str,
-	) -> MonochangeResult<PackageSnapshot> {
-		let key = (label.to_string(), package.id.clone());
-		if let Ok(cache) = self.snapshot_cache.lock()
-			&& let Some(snapshot) = cache.get(&key)
+	/// Return the blobs of a tree, sorted by path.
+	fn tree_entries(&self, tree: &str) -> MonochangeResult<Vec<TreeEntry>> {
+		if let Ok(cache) = self.tree_entries_cache.lock()
+			&& let Some(entries) = cache.get(tree)
 		{
-			return Ok(snapshot.clone());
+			return Ok(entries.clone());
 		}
 
-		let snapshot = if matches!(target, SnapshotTarget::GitRevision(_))
-			&& let Some(package_root) = package_root_relative(&self.repo_root, package)
-			&& let Some(entries) = self.cached_tree_entries_under(label, &package_root)
-		{
-			let files = if entries.is_empty() {
-				Vec::new()
-			} else {
-				build_git_object_snapshot_files_by_oid_in_root(
-					&self.repo_root,
-					&package_root,
-					&entries,
-					MAX_SNAPSHOT_FILE_SIZE,
-				)?
-			};
-			PackageSnapshot {
-				label: label.to_string(),
-				files,
+		let entries = git_snapshots::read_tree_entries(&self.repo_root, tree)?;
+		if let Ok(mut cache) = self.tree_entries_cache.lock() {
+			cache.insert(tree.to_string(), entries.clone());
+		}
+		Ok(entries)
+	}
+
+	/// Load every blob the comparison needs up front, so packages analyzed in
+	/// parallel share one git process instead of starting two each. Packages
+	/// whose snapshot this session already has are left out.
+	fn read_git_snapshots(
+		&self,
+		packages: &[&PackageRecord],
+		changed_paths: &BTreeMap<String, Vec<(PathBuf, PathBuf)>>,
+		sides: [SnapshotSide<'_>; 2],
+	) -> MonochangeResult<GitSnapshots> {
+		let trees = sides
+			.iter()
+			.filter(|side| matches!(side.target, SnapshotTarget::GitRevision(_)))
+			.map(|side| side.label)
+			.collect::<BTreeSet<_>>()
+			.into_par_iter()
+			.map(|tree| Ok((tree.to_string(), self.tree_entries(tree)?)))
+			.collect::<MonochangeResult<BTreeMap<_, _>>>()?;
+		let mut object_ids = BTreeSet::new();
+
+		for (tree, entries) in &trees {
+			for package in packages {
+				if self.cached_snapshot(tree, package).is_none()
+					&& let Some(root) = package_root_relative(&self.repo_root, package)
+				{
+					object_ids.extend(git_snapshots::entries_under(entries, &root));
+				}
+
+				let changed_files = changed_paths.get(&package.id).into_iter().flatten();
+				object_ids.extend(
+					changed_files.filter_map(|(path, _)| git_snapshots::entry_at(entries, path)),
+				);
 			}
-		} else {
-			snapshot_package(&self.repo_root, package, target, label)?
+		}
+
+		let object_ids = object_ids
+			.into_iter()
+			.map(|(_, object_id)| object_id.clone())
+			.collect::<Vec<_>>();
+		GitSnapshots::read(&self.repo_root, trees, object_ids)
+	}
+
+	fn cached_snapshot(&self, label: &str, package: &PackageRecord) -> Option<PackageSnapshot> {
+		let key = (label.to_string(), package.id.clone());
+
+		self.snapshot_cache.lock().ok()?.get(&key).cloned()
+	}
+
+	fn snapshot_package(
+		&self,
+		package: &PackageRecord,
+		package_root: &Path,
+		side: SnapshotSide<'_>,
+		git_files: &GitSnapshots,
+	) -> MonochangeResult<PackageSnapshot> {
+		if let Some(snapshot) = self.cached_snapshot(side.label, package) {
+			return Ok(snapshot);
+		}
+
+		let files = match side.target {
+			SnapshotTarget::WorkingTree => {
+				snapshot_files_from_working_tree(&self.repo_root, package_root)?
+			}
+			SnapshotTarget::GitRevision(_) => git_files.files_under(side.label, package_root),
+			SnapshotTarget::GitIndex => snapshot_files_from_index(&self.repo_root, package_root)?,
 		};
+		let snapshot = PackageSnapshot {
+			label: side.label.to_string(),
+			files,
+		};
+
 		if let Ok(mut cache) = self.snapshot_cache.lock() {
-			cache.insert(key, snapshot.clone());
+			cache.insert(
+				(side.label.to_string(), package.id.clone()),
+				snapshot.clone(),
+			);
 		}
 		Ok(snapshot)
 	}
 
-	fn cached_tree_entries_under(
+	fn read_text_files(
 		&self,
-		tree: &str,
-		package_root: &Path,
-	) -> Option<Vec<(PathBuf, String)>> {
-		let cache = self.tree_entries_cache.lock().ok()?;
-		let all_entries = cache.get(tree)?;
-		let entries = all_entries
-			.iter()
-			.filter(|(path, _)| {
-				package_root.as_os_str().is_empty() || path.starts_with(package_root)
-			})
-			.cloned()
-			.collect();
-		Some(entries)
+		side: SnapshotSide<'_>,
+		git_files: &GitSnapshots,
+		paths: &[PathBuf],
+	) -> MonochangeResult<BTreeMap<PathBuf, String>> {
+		match side.target {
+			SnapshotTarget::WorkingTree => {
+				Ok(paths
+					.iter()
+					.filter_map(|path| {
+						let contents = read_working_tree_text(&self.repo_root.join(path))?;
+						Some((path.clone(), contents))
+					})
+					.collect())
+			}
+			SnapshotTarget::GitRevision(_) => Ok(git_files.files_at(side.label, paths)),
+			SnapshotTarget::GitIndex => {
+				let files = build_git_object_snapshot_files_with_limit(
+					&self.repo_root,
+					Path::new(""),
+					":",
+					paths,
+					MAX_SNAPSHOT_FILE_SIZE,
+				)?;
+
+				Ok(files
+					.into_iter()
+					.map(|file| (file.path, file.contents))
+					.collect())
+			}
+		}
+	}
+
+	/// Return the discovered packages of a revision this session already saw.
+	fn known_workspace(&self, revision: &str) -> Option<AnalysisWorkspace> {
+		let tree = self.git_tree_object_cached(revision).ok()?;
+		let fingerprint = self.tree_fingerprints.lock().ok()?.get(&tree).cloned()?;
+
+		self.workspace_cache.lock().ok()?.get(&fingerprint).cloned()
 	}
 
 	fn working_tree_workspace(&self) -> MonochangeResult<AnalysisWorkspace> {
@@ -481,19 +569,12 @@ impl AnalysisSession {
 			SnapshotTarget::WorkingTree => self.working_tree_workspace(),
 			SnapshotTarget::GitRevision(revision) => {
 				let tree = self.git_tree_object_cached(revision)?;
-				if let Ok(fps) = self.tree_fingerprints.lock()
-					&& let Some(fingerprint) = fps.get(&tree)
-					&& let Ok(cache) = self.workspace_cache.lock()
-					&& let Some(workspace) = cache.get(fingerprint)
-				{
-					return Ok(workspace.clone());
+				if let Some(workspace) = self.known_workspace(revision) {
+					return Ok(workspace);
 				}
 
-				let (fingerprint, discovery_entries, all_entries) =
-					git_discovery_manifest_fingerprint(&self.repo_root, &tree)?;
-				if let Ok(mut tree_entries) = self.tree_entries_cache.lock() {
-					tree_entries.insert(tree.clone(), all_entries);
-				}
+				let entries = self.tree_entries(&tree)?;
+				let (fingerprint, discovery_entries) = git_discovery_manifest_fingerprint(&entries);
 
 				{
 					let cache = self.workspace_cache.lock().map_err(|_| {
@@ -637,10 +718,17 @@ fn analyze_changes_in_session(
 	let targets = resolve_snapshot_targets(&session.repo_root, frame)?;
 	let (changed_paths, workspace) = match (&targets.before, &targets.after) {
 		(SnapshotTarget::GitRevision(before_rev), SnapshotTarget::GitRevision(after_rev)) => {
+			let _ = session.preload_git_trees(&[before_rev.as_str(), after_rev.as_str()]);
+			let known_before = session.known_workspace(before_rev);
+			let known_after = session.known_workspace(after_rev);
 			let (changed_paths_res, matches_working_tree) = std::thread::scope(|scope| {
 				let changed_handle = scope.spawn(|| frame.changed_files(&session.repo_root));
-				let matches_wt =
-					revision_matches_working_tree_discovery_files(&session.repo_root, before_rev);
+				let matches_wt = known_before.is_none()
+					&& known_after.is_none()
+					&& revision_matches_working_tree_discovery_files(
+						&session.repo_root,
+						before_rev,
+					);
 				let changed_paths = changed_handle.join().unwrap_or_else(|_| {
 					Err(FrameError::Git(
 						"changed_files discovery worker panicked".to_string(),
@@ -650,10 +738,13 @@ fn analyze_changes_in_session(
 			});
 			let changed_paths = changed_paths_res?;
 			let discovery_changed = changed_paths.iter().any(|path| is_discovery_file(path));
-			let before_workspace = if matches_working_tree {
+			// Without manifest changes both sides discover the same packages.
+			let reusable_after = known_after.filter(|_| !discovery_changed);
+			let before_workspace = if let Some(workspace) = known_before.or(reusable_after) {
+				workspace
+			} else if matches_working_tree {
 				session.working_tree_workspace()?
 			} else {
-				let _ = session.preload_git_trees(&[before_rev.as_str(), after_rev.as_str()]);
 				session.workspace_for_target(&targets.before)?
 			};
 			let workspace = if discovery_changed {
@@ -763,6 +854,19 @@ fn analyze_changes_in_session(
 	});
 	let before_label = before_label_res?;
 	let after_label = after_label_res?;
+	let before = SnapshotSide {
+		target: &targets.before,
+		label: &before_label,
+	};
+	let after = SnapshotSide {
+		target: &targets.after,
+		label: &after_label,
+	};
+	let git_files = session.read_git_snapshots(
+		&packages_to_analyze,
+		&package_changed_paths,
+		[before, after],
+	)?;
 
 	// Package analyses run in parallel: each one captures snapshots and may
 	// spawn a per-ecosystem analyzer subprocess, which is exactly the work
@@ -778,9 +882,8 @@ fn analyze_changes_in_session(
 				package_changed_paths
 					.get(&package.id)
 					.expect("filter guarantees the package has inputs"),
-				&targets,
-				&before_label,
-				&after_label,
+				(before, after),
+				&git_files,
 			)
 		})
 		.collect::<MonochangeResult<Vec<_>>>()?;
@@ -809,9 +912,8 @@ fn analyze_package_in_session(
 	workspace: &AnalysisWorkspace,
 	package: &PackageRecord,
 	matched_changed_paths: &[(PathBuf, PathBuf)],
-	targets: &SnapshotTargets,
-	before_label: &str,
-	after_label: &str,
+	(before, after): (SnapshotSide<'_>, SnapshotSide<'_>),
+	git_files: &GitSnapshots,
 ) -> MonochangeResult<PackageChangeAnalysis> {
 	let package_root = package_root_relative(&session.repo_root, package)
 		.expect("analyzed packages should have a repository-relative root");
@@ -820,26 +922,19 @@ fn analyze_package_in_session(
 		.workspace_path_matchers
 		.get(&package.id)
 		.unwrap_or(&workspace.workspace_path_matcher);
-	let (before_res, after_res) = std::thread::scope(|scope| {
-		let before_handle =
-			scope.spawn(|| session.snapshot_package_cached(package, &targets.before, before_label));
-		let after_snapshot = session.snapshot_package_cached(package, &targets.after, after_label);
-		let before_snapshot = before_handle.join().unwrap_or_else(|_| {
-			Err(MonochangeError::Discovery(
-				"before snapshot worker panicked".to_string(),
-			))
-		});
-		(before_snapshot, after_snapshot)
-	});
+	let (before_res, after_res) = rayon::join(
+		|| session.snapshot_package(package, &package_root, before, git_files),
+		|| session.snapshot_package(package, &package_root, after, git_files),
+	);
 	let mut before_snapshot = before_res?;
 	let mut after_snapshot = after_res?;
 	let changed_files = build_analyzed_file_changes_from_snapshots(
-		&session.repo_root,
+		session,
 		&package_root,
 		matched_changed_paths,
-		&before_snapshot,
-		&after_snapshot,
-		targets,
+		(before, &before_snapshot),
+		(after, &after_snapshot),
+		git_files,
 	)?;
 	let lifecycle_change = package_lifecycle_change(package, &before_snapshot, &after_snapshot);
 	filter_snapshot_files(
@@ -1229,48 +1324,15 @@ fn discover_analysis_workspace_with_configuration(
 	})
 }
 
-#[allow(clippy::type_complexity)]
-fn git_discovery_manifest_fingerprint(
-	repo_root: &Path,
-	tree: &str,
-) -> MonochangeResult<(String, Vec<(PathBuf, String)>, Vec<(PathBuf, String)>)> {
-	let output = Command::new(git::git_binary())
-		.current_dir(repo_root)
-		.args(["-c", "core.quotepath=false", "ls-tree", "-r", tree])
-		.output()
-		.map_err(|error| MonochangeError::Io(format!("failed to run git ls-tree: {error}")))?;
-
-	if !output.status.success() {
-		return Err(MonochangeError::Discovery(format!(
-			"git ls-tree failed: {}",
-			String::from_utf8_lossy(&output.stderr).trim()
-		)));
-	}
-
-	let stdout = String::from_utf8(output.stdout).map_err(|error| {
-		MonochangeError::Discovery(format!("git ls-tree output is not valid utf-8: {error}"))
-	})?;
-
-	let mut entries: Vec<(PathBuf, String)> = Vec::new();
-	let mut all_entries: Vec<(PathBuf, String)> = Vec::new();
-	for line in stdout.lines().filter(|line| !line.is_empty()) {
-		let Some((meta, path_str)) = line.split_once('\t') else {
-			continue;
-		};
-		let path = PathBuf::from(path_str);
-		let oid = meta
-			.split_whitespace()
-			.nth(2)
-			.unwrap_or_default()
-			.to_string();
-		if is_discovery_file(&path) {
-			entries.push((path.clone(), oid.clone()));
-		}
-		all_entries.push((path, oid));
-	}
-
-	entries.sort_by(|left, right| left.0.cmp(&right.0));
+/// Identify the manifests that decide package discovery in one tree.
+fn git_discovery_manifest_fingerprint(entries: &[TreeEntry]) -> (String, Vec<TreeEntry>) {
+	let entries = entries
+		.iter()
+		.filter(|(path, _)| is_discovery_file(path))
+		.cloned()
+		.collect::<Vec<_>>();
 	let mut fingerprint = String::with_capacity(entries.len() * 64);
+
 	for (path, oid) in &entries {
 		fingerprint.push_str(&path.to_string_lossy());
 		fingerprint.push('\0');
@@ -1278,7 +1340,7 @@ fn git_discovery_manifest_fingerprint(
 		fingerprint.push('\n');
 	}
 
-	Ok((fingerprint, entries, all_entries))
+	(fingerprint, entries)
 }
 
 fn discover_analysis_workspace_from_revision_entries(
@@ -1680,12 +1742,12 @@ fn match_package_changed_paths(
 }
 
 fn build_analyzed_file_changes_from_snapshots(
-	repo_root: &Path,
+	session: &AnalysisSession,
 	package_root: &Path,
 	matched_changed_paths: &[(PathBuf, PathBuf)],
-	before_snapshot: &PackageSnapshot,
-	after_snapshot: &PackageSnapshot,
-	targets: &SnapshotTargets,
+	(before, before_snapshot): (SnapshotSide<'_>, &PackageSnapshot),
+	(after, after_snapshot): (SnapshotSide<'_>, &PackageSnapshot),
+	git_files: &GitSnapshots,
 ) -> MonochangeResult<Vec<AnalyzedFileChange>> {
 	let mut outside_paths = BTreeSet::<PathBuf>::new();
 	for (changed_path, _) in matched_changed_paths {
@@ -1698,17 +1760,10 @@ fn build_analyzed_file_changes_from_snapshots(
 		(BTreeMap::new(), BTreeMap::new())
 	} else {
 		let paths_vec: Vec<PathBuf> = outside_paths.into_iter().collect();
-		let (before_res, after_res) = std::thread::scope(|scope| {
-			let before_handle =
-				scope.spawn(|| read_text_files_from_target(repo_root, &targets.before, &paths_vec));
-			let after_map = read_text_files_from_target(repo_root, &targets.after, &paths_vec);
-			let before_map = before_handle.join().unwrap_or_else(|_| {
-				Err(MonochangeError::Discovery(
-					"before changed-file reader worker panicked".to_string(),
-				))
-			});
-			(before_map, after_map)
-		});
+		let (before_res, after_res) = rayon::join(
+			|| session.read_text_files(before, git_files, &paths_vec),
+			|| session.read_text_files(after, git_files, &paths_vec),
+		);
 		(before_res?, after_res?)
 	};
 
@@ -1748,64 +1803,6 @@ fn build_analyzed_file_changes_from_snapshots(
 	Ok(changes)
 }
 
-fn read_text_files_from_target(
-	repo_root: &Path,
-	target: &SnapshotTarget,
-	paths: &[PathBuf],
-) -> MonochangeResult<BTreeMap<PathBuf, String>> {
-	if paths.is_empty() {
-		return Ok(BTreeMap::new());
-	}
-
-	if paths.len() == 1
-		&& let Some(only) = paths.first()
-	{
-		let mut map = BTreeMap::new();
-		if let Some(contents) = read_text_file_from_target(repo_root, target, only)? {
-			map.insert(only.clone(), contents);
-		}
-		return Ok(map);
-	}
-
-	match target {
-		SnapshotTarget::WorkingTree => {
-			let mut map = BTreeMap::new();
-			for path in paths {
-				if let Some(contents) = read_working_tree_text(&repo_root.join(path)) {
-					map.insert(path.clone(), contents);
-				}
-			}
-			Ok(map)
-		}
-		SnapshotTarget::GitRevision(revision) => {
-			let files = build_git_object_snapshot_files_with_limit(
-				repo_root,
-				Path::new(""),
-				&format!("{revision}:"),
-				paths,
-				MAX_SNAPSHOT_FILE_SIZE,
-			)?;
-			Ok(files
-				.into_iter()
-				.map(|file| (file.path, file.contents))
-				.collect())
-		}
-		SnapshotTarget::GitIndex => {
-			let files = build_git_object_snapshot_files_with_limit(
-				repo_root,
-				Path::new(""),
-				":",
-				paths,
-				MAX_SNAPSHOT_FILE_SIZE,
-			)?;
-			Ok(files
-				.into_iter()
-				.map(|file| (file.path, file.contents))
-				.collect())
-		}
-	}
-}
-
 fn packages_for_path<'a>(
 	repo_root: &Path,
 	packages: &'a [PackageRecord],
@@ -1816,15 +1813,16 @@ fn packages_for_path<'a>(
 	let configured_matches = packages
 		.iter()
 		.filter(|package| {
-			if workspace_path_matchers
-				.get(&package.id)
-				.is_some_and(|matcher| matcher.classify(changed_path) == PackagePathMatch::Ignored)
-			{
-				return false;
-			}
+			// Most packages do not own the path, and finding that out only takes
+			// a prefix check, so run the workspace-wide globs last.
 			path_matchers
 				.get(&package.id)
 				.is_some_and(|matcher| matcher.classify(changed_path) == PackagePathMatch::Touched)
+				&& !workspace_path_matchers
+					.get(&package.id)
+					.is_some_and(|matcher| {
+						matcher.classify(changed_path) == PackagePathMatch::Ignored
+					})
 		})
 		.collect::<Vec<_>>();
 
@@ -1936,33 +1934,6 @@ fn git_merge_base(repo_root: &Path, base: &str, head: &str) -> Result<String, Fr
 		.map(|value| value.trim().to_string())
 }
 
-fn snapshot_package(
-	repo_root: &Path,
-	package: &PackageRecord,
-	target: &SnapshotTarget,
-	label: &str,
-) -> MonochangeResult<PackageSnapshot> {
-	let package_root = package_root_relative(repo_root, package).ok_or_else(|| {
-		MonochangeError::Discovery(format!(
-			"failed to resolve package root for `{}`",
-			package.id
-		))
-	})?;
-
-	let files = match target {
-		SnapshotTarget::WorkingTree => snapshot_files_from_working_tree(repo_root, &package_root)?,
-		SnapshotTarget::GitRevision(revision) => {
-			snapshot_files_from_revision(repo_root, &package_root, revision)?
-		}
-		SnapshotTarget::GitIndex => snapshot_files_from_index(repo_root, &package_root)?,
-	};
-
-	Ok(PackageSnapshot {
-		label: label.to_string(),
-		files,
-	})
-}
-
 fn snapshot_label(repo_root: &Path, target: &SnapshotTarget) -> MonochangeResult<String> {
 	match target {
 		SnapshotTarget::GitRevision(revision) => git_tree_object(repo_root, revision),
@@ -1980,7 +1951,8 @@ fn working_tree_object(repo_root: &Path) -> MonochangeResult<String> {
 	})?;
 	// patch-coverage:ignore-end
 	let index = temporary.path().join("index");
-	git_with_index(repo_root, &index, &["read-tree", "HEAD"])?;
+	let _ = git::copy_git_index(repo_root, &index);
+	git_with_index(repo_root, &index, &["read-tree", "--reset", "HEAD"])?;
 	git_with_index(repo_root, &index, &["add", "--all", "--", "."])?;
 	git_with_index(repo_root, &index, &["write-tree"])
 }
@@ -2083,56 +2055,21 @@ fn read_working_tree_text(path: &Path) -> Option<String> {
 	fs::read_to_string(path).ok()
 }
 
-fn snapshot_files_from_revision(
-	repo_root: &Path,
-	package_root: &Path,
-	revision: &str,
-) -> MonochangeResult<Vec<PackageSnapshotFile>> {
-	let package_root_text = git_package_pathspec(package_root);
-	let args = [
-		"ls-tree",
-		"-r",
-		"--name-only",
-		revision,
-		"--",
-		package_root_text.as_str(),
-	];
-	let paths = git_list_files(repo_root, &args)?;
-	build_git_object_snapshot_files_with_limit(
-		repo_root,
-		package_root,
-		&format!("{revision}:"),
-		&paths,
-		MAX_SNAPSHOT_FILE_SIZE,
-	)
-}
-
 fn build_git_object_snapshot_files_by_oid(
 	repo_root: &Path,
 	entries: &[(PathBuf, String)],
 	max_file_size: usize,
 ) -> MonochangeResult<Vec<PackageSnapshotFile>> {
-	build_git_object_snapshot_files_by_oid_in_root(repo_root, Path::new(""), entries, max_file_size)
+	let (paths, objects): (Vec<_>, Vec<_>) = entries.iter().cloned().unzip();
+	let texts = git::read_git_texts(repo_root, &objects, max_file_size as u64)?;
+
+	Ok(snapshot_files_from_texts(Path::new(""), &paths, texts))
 }
 
-fn build_git_object_snapshot_files_by_oid_in_root(
-	repo_root: &Path,
-	package_root: &Path,
-	entries: &[(PathBuf, String)],
-	max_file_size: usize,
-) -> MonochangeResult<Vec<PackageSnapshotFile>> {
-	let paths: Vec<PathBuf> = entries.iter().map(|(path, _)| path.clone()).collect();
-	let output = run_git_cat_file_batch(repo_root, |writer| {
-		for (_, oid) in entries {
-			writeln!(writer, "{oid}").map_err(|error| {
-				MonochangeError::Io(format!("failed to write git cat-file input: {error}"))
-			})?;
-		}
-		Ok(())
-	})?;
-	parse_revision_snapshot_batch_with_limit(package_root, &paths, &output, max_file_size)
-}
-
+/// Read every path as one `git cat-file --batch` run.
+///
+/// `object_prefix` selects where each path is read from: `"{revision}:"` for a
+/// committed tree or `":"` for the index.
 fn build_git_object_snapshot_files_with_limit(
 	repo_root: &Path,
 	package_root: &Path,
@@ -2140,178 +2077,33 @@ fn build_git_object_snapshot_files_with_limit(
 	paths: &[PathBuf],
 	max_file_size: usize,
 ) -> MonochangeResult<Vec<PackageSnapshotFile>> {
-	let output = run_git_cat_file_batch(repo_root, |writer| {
-		write_snapshot_batch_requests(writer, object_prefix, paths)
-	})?;
+	let objects = paths
+		.iter()
+		.map(|path| format!("{object_prefix}{}", path.to_string_lossy()))
+		.collect::<Vec<_>>();
+	let texts = git::read_git_texts(repo_root, &objects, max_file_size as u64)?;
 
-	if max_file_size == MAX_SNAPSHOT_FILE_SIZE {
-		parse_revision_snapshot_batch(package_root, paths, &output)
-	} else {
-		parse_revision_snapshot_batch_with_limit(package_root, paths, &output, max_file_size)
-	}
+	Ok(snapshot_files_from_texts(package_root, paths, texts))
 }
 
-fn run_git_cat_file_batch(
-	repo_root: &Path,
-	write_requests: impl FnOnce(&mut dyn std::io::Write) -> MonochangeResult<()>,
-) -> MonochangeResult<Vec<u8>> {
-	let mut child = Command::new(git::git_binary())
-		.current_dir(repo_root)
-		.args(["cat-file", "--batch"])
-		.stdin(Stdio::piped())
-		.stdout(Stdio::piped())
-		.stderr(Stdio::piped())
-		.spawn()
-		.map_err(|error| MonochangeError::Io(format!("failed to run git cat-file: {error}")))?;
-	let mut stdout = child
-		.stdout
-		.take()
-		.ok_or_else(|| MonochangeError::Io("failed to open git cat-file stdout".to_string()))?;
-	let output_reader = std::thread::spawn(move || {
-		let mut output = Vec::new();
-		stdout.read_to_end(&mut output).map(|_| output)
-	});
-	let mut stderr = child
-		.stderr
-		.take()
-		.ok_or_else(|| MonochangeError::Io("failed to open git cat-file stderr".to_string()))?;
-	let error_reader = std::thread::spawn(move || {
-		let mut output = Vec::new();
-		stderr.read_to_end(&mut output).map(|_| output)
-	});
-	let mut stdin = child
-		.stdin
-		.take()
-		.ok_or_else(|| MonochangeError::Io("failed to open git cat-file stdin".to_string()))?;
-	let write_result = write_requests(&mut stdin);
-	drop(stdin);
-
-	// patch-coverage:ignore-start -- child wait and reader failures require invalidating handles owned exclusively by this function.
-	let status = child.wait().map_err(|error| {
-		MonochangeError::Io(format!("failed to wait for git cat-file: {error}"))
-	})?;
-	let output = output_reader
-		.join()
-		.map_err(|_| MonochangeError::Io("git cat-file output reader panicked".to_string()))?
-		.map_err(|error| {
-			MonochangeError::Io(format!("failed to read git cat-file output: {error}"))
-		})?;
-	let stderr = error_reader
-		.join()
-		.map_err(|_| MonochangeError::Io("git cat-file error reader panicked".to_string()))?
-		.map_err(|error| {
-			MonochangeError::Io(format!("failed to read git cat-file errors: {error}"))
-		})?;
-	// patch-coverage:ignore-end
-	if !status.success() {
-		return Err(MonochangeError::Discovery(format!(
-			"git cat-file failed: {}",
-			String::from_utf8_lossy(&stderr).trim()
-		)));
-	}
-
-	write_result?;
-	Ok(output)
-}
-
-/// Request every path as one `git cat-file --batch` run.
-///
-/// `object_prefix` selects where each path is read from: `"{revision}:"` for a
-/// committed tree or `":"` for the index, matching the `git show` object
-/// syntax this batching replaces.
-fn write_snapshot_batch_requests(
-	writer: &mut dyn std::io::Write,
-	object_prefix: &str,
-	paths: &[PathBuf],
-) -> MonochangeResult<()> {
-	for path in paths {
-		writeln!(writer, "{object_prefix}{}", path.to_string_lossy()).map_err(|error| {
-			MonochangeError::Io(format!("failed to write git cat-file input: {error}"))
-		})?;
-	}
-
-	Ok(())
-}
-
-fn parse_revision_snapshot_batch(
+fn snapshot_files_from_texts(
 	package_root: &Path,
 	paths: &[PathBuf],
-	output: &[u8],
-) -> MonochangeResult<Vec<PackageSnapshotFile>> {
-	parse_revision_snapshot_batch_with_limit(package_root, paths, output, MAX_SNAPSHOT_FILE_SIZE)
-}
-
-fn parse_revision_snapshot_batch_with_limit(
-	package_root: &Path,
-	paths: &[PathBuf],
-	output: &[u8],
-	max_file_size: usize,
-) -> MonochangeResult<Vec<PackageSnapshotFile>> {
-	let mut cursor = 0;
-	let mut files = Vec::new();
-
-	for path in paths {
-		// patch-coverage:ignore-start -- cursor advancement is bounded by slices below, so the outer slice and computed header slice cannot be absent.
-		let remaining = output.get(cursor..).ok_or_else(|| {
-			MonochangeError::Discovery("truncated git cat-file batch output".to_string())
-		})?;
-		// patch-coverage:ignore-end
-		let header_end = remaining
-			.iter()
-			.position(|byte| *byte == b'\n')
-			.map(|position| cursor + position)
-			.ok_or_else(|| {
-				MonochangeError::Discovery("truncated git cat-file batch header".to_string())
-			})?;
-		// patch-coverage:ignore-start -- header_end is derived from the same remaining output slice.
-		let header = String::from_utf8_lossy(output.get(cursor..header_end).ok_or_else(|| {
-			MonochangeError::Discovery("truncated git cat-file batch header".to_string())
-		})?);
-		// patch-coverage:ignore-end
-		cursor = header_end + 1;
-
-		if header.ends_with(" missing") {
-			continue;
-		}
-
-		let size = header
-			.rsplit_once(' ')
-			.and_then(|(_, size)| size.parse::<usize>().ok())
-			.ok_or_else(|| {
-				MonochangeError::Discovery(format!("invalid git cat-file batch header `{header}`"))
-			})?;
-		let content_end = cursor.checked_add(size).ok_or_else(|| {
-			MonochangeError::Discovery("git cat-file batch size overflow".to_string())
-		})?;
-
-		let contents = output.get(cursor..content_end).ok_or_else(|| {
-			MonochangeError::Discovery("truncated git cat-file batch content".to_string())
-		})?;
-		// patch-coverage:ignore-start -- content_end must index the output slice, so adding the protocol newline cannot overflow usize.
-		cursor = content_end.checked_add(1).ok_or_else(|| {
-			MonochangeError::Discovery("git cat-file batch cursor overflow".to_string())
-		})?;
-		// patch-coverage:ignore-end
-		let Some(relative_to_package) = path.strip_prefix(package_root).ok().map(Path::to_path_buf)
-		else {
-			continue;
-		};
-
-		if size > max_file_size {
-			continue;
-		}
-
-		let Ok(contents) = String::from_utf8(contents.to_vec()) else {
-			continue;
-		};
-		files.push(PackageSnapshotFile {
-			path: relative_to_package,
-			contents,
-		});
-	}
-
+	texts: Vec<Option<String>>,
+) -> Vec<PackageSnapshotFile> {
+	let mut files = paths
+		.iter()
+		.zip(texts)
+		.filter_map(|(path, contents)| {
+			Some(PackageSnapshotFile {
+				path: path.strip_prefix(package_root).ok()?.to_path_buf(),
+				contents: contents?,
+			})
+		})
+		.collect::<Vec<_>>();
 	files.sort_by(|left, right| left.path.cmp(&right.path));
-	Ok(files)
+
+	files
 }
 
 fn snapshot_files_from_index(
@@ -2363,72 +2155,6 @@ fn git_list_files(repo_root: &Path, args: &[&str]) -> MonochangeResult<Vec<PathB
 		.filter(|line| !line.is_empty())
 		.map(PathBuf::from)
 		.collect())
-}
-
-fn read_text_file_from_target(
-	repo_root: &Path,
-	target: &SnapshotTarget,
-	path: &Path,
-) -> MonochangeResult<Option<String>> {
-	read_text_file_from_target_with_limit(repo_root, target, path, MAX_SNAPSHOT_FILE_SIZE)
-}
-
-fn read_text_file_from_target_with_limit(
-	repo_root: &Path,
-	target: &SnapshotTarget,
-	path: &Path,
-	max_file_size: usize,
-) -> MonochangeResult<Option<String>> {
-	match target {
-		SnapshotTarget::WorkingTree => Ok(read_working_tree_text(&repo_root.join(path))),
-		SnapshotTarget::GitRevision(revision) => {
-			let object = format!("{revision}:{}", path.to_string_lossy());
-			if max_file_size == MAX_SNAPSHOT_FILE_SIZE {
-				read_text_file_from_git_object(repo_root, &object)
-			} else {
-				read_text_file_from_git_object_with_limit(repo_root, &object, max_file_size)
-			}
-		}
-		SnapshotTarget::GitIndex => {
-			let object = format!(":{}", path.to_string_lossy());
-			if max_file_size == MAX_SNAPSHOT_FILE_SIZE {
-				read_text_file_from_git_object(repo_root, &object)
-			} else {
-				read_text_file_from_git_object_with_limit(repo_root, &object, max_file_size)
-			}
-		}
-	}
-}
-
-fn read_text_file_from_git_object(
-	repo_root: &Path,
-	object: &str,
-) -> MonochangeResult<Option<String>> {
-	read_text_file_from_git_object_with_limit(repo_root, object, MAX_SNAPSHOT_FILE_SIZE)
-}
-
-fn read_text_file_from_git_object_with_limit(
-	repo_root: &Path,
-	object: &str,
-	max_file_size: usize,
-) -> MonochangeResult<Option<String>> {
-	let output = Command::new(git::git_binary())
-		.current_dir(repo_root)
-		.args(["show", object])
-		.output()
-		.map_err(|error| {
-			MonochangeError::Discovery(format!("failed to run git show {object}: {error}"))
-		})?;
-
-	if !output.status.success() {
-		return Ok(None);
-	}
-
-	if output.stdout.len() > max_file_size {
-		return Ok(None);
-	}
-
-	Ok(String::from_utf8(output.stdout).ok())
 }
 
 #[cfg(test)]

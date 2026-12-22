@@ -4,10 +4,10 @@ use std::collections::HashSet;
 use std::path::Path;
 
 use monochange_core::PackageSnapshot;
-use syn::visit_mut::VisitMut;
 
 use super::is_public;
 use super::is_rust_source_file;
+use super::sources::SourceCache;
 
 /// A foreign type can have inherent methods too, e.g. a wasm-bindgen handle.
 pub(super) fn local_types(items: &[syn::Item]) -> BTreeMap<syn::Ident, bool> {
@@ -60,6 +60,7 @@ pub(super) fn owner_visibility(
 pub(super) fn private_files<'a>(
 	snapshot: &'a PackageSnapshot,
 	skip: &HashSet<&Path>,
+	cache: &SourceCache,
 ) -> BTreeSet<&'a Path> {
 	let sources = || {
 		snapshot
@@ -81,73 +82,42 @@ pub(super) fn private_files<'a>(
 	if candidates.is_empty() {
 		return BTreeSet::new();
 	}
-	let Some(mut root) = sources()
+	let Some(root) = sources()
 		.find(|file| file.path == Path::new("src/lib.rs"))
-		.and_then(|file| syn::parse_file(&file.contents).ok())
+		.and_then(|file| cache.references(file))
 	else {
 		return BTreeSet::new();
 	};
-	let mut hidden = Unreferenced::default();
-	root.items.retain(|item| {
-		if let syn::Item::Mod(module) = item
-			&& module.content.is_none()
-			&& !is_public(&module.vis)
-			&& module
-				.attrs
-				.iter()
-				.all(|attr| attr.path().is_ident("cfg") || attr.path().is_ident("doc"))
-			&& let Some(path) = candidates.get(module.ident.to_string().as_str())
-		{
-			hidden.files.insert(module.ident.to_string(), path);
-			return false;
-		}
-		true
+	let mut hidden = root
+		.private_modules
+		.iter()
+		.filter_map(|module| {
+			candidates
+				.get(module.name.as_str())
+				.map(|path| (module.name.as_str(), *path))
+		})
+		.collect::<BTreeMap<_, _>>();
+	hidden.retain(|name, _| {
+		!root.mentions.contain(name)
+			&& !root.private_modules.iter().any(|module| {
+				!candidates.contains_key(module.name.as_str()) && module.mentions.contain(name)
+			})
 	});
-	hidden.visit_file_mut(&mut root);
 	for file in sources() {
-		if hidden.files.is_empty() {
+		if hidden.is_empty() {
 			break;
 		}
 		if file.path == Path::new("src/lib.rs")
 			|| !hidden
-				.files
 				.iter()
 				.any(|(name, path)| *path != file.path && file.contents.contains(name))
 		{
 			continue;
 		}
-		let Ok(mut sibling) = syn::parse_file(&file.contents) else {
+		let Some(sibling) = cache.references(file) else {
 			return BTreeSet::new();
 		};
-		hidden.visit_file_mut(&mut sibling);
+		hidden.retain(|name, _| !sibling.mention(name));
 	}
-	hidden.files.into_values().collect()
-}
-
-#[derive(Default)]
-struct Unreferenced<'a> {
-	files: BTreeMap<String, &'a Path>,
-}
-
-impl VisitMut for Unreferenced<'_> {
-	fn visit_ident_mut(&mut self, ident: &mut syn::Ident) {
-		self.files.remove(&ident.to_string());
-	}
-
-	fn visit_attribute_mut(&mut self, attr: &mut syn::Attribute) {
-		if attr.path().is_ident("path") || attr.path().is_ident("cfg_attr") {
-			let attribute = super::render_signature(attr);
-			self.files
-				.retain(|name, _| !attribute.contains(&format!("{name}.rs")));
-		}
-	}
-
-	// A call in a function body does not export the called module. An
-	// import, alias, return type, or other declaration can expose its items.
-	fn visit_block_mut(&mut self, _: &mut syn::Block) {}
-
-	fn visit_item_macro_mut(&mut self, _: &mut syn::ItemMacro) {
-		// Invocations in item position may synthesize re-exports.
-		self.files.clear();
-	}
+	hidden.into_values().collect()
 }

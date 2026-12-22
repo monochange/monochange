@@ -2968,38 +2968,92 @@ pub(crate) fn tracked_release_pull_request_paths(
 	tracked_paths
 }
 
-pub(crate) fn json_discovery_report(report: &DiscoveryReport) -> serde_json::Value {
-	json!({
-		"workspace_root": PathBuf::from("."),
-		"packages": report.packages.iter().map(|package| {
-			json!({
-				"id": package.id,
-				"name": package.name,
-				"ecosystem": package.ecosystem.as_str(),
-				"manifest_path": root_relative(&report.workspace_root, &package.manifest_path),
-				"workspace_root": PathBuf::from("."),
-				"version": package.current_version.as_ref().map(ToString::to_string),
-				"version_group": package.version_group_id,
-				"publish_state": format_publish_state(package.publish_state),
+/// The JSON shape of a discovery report.
+///
+/// Large monorepos list thousands of dependencies, so the report borrows from
+/// discovery and streams into the output instead of being copied into a
+/// `serde_json::Value` first. Fields are in alphabetical order, the order that
+/// earlier releases printed.
+#[derive(Serialize)]
+struct DiscoveryReportJson<'a> {
+	dependencies: Vec<DiscoveryDependencyJson<'a>>,
+	packages: Vec<DiscoveryPackageJson<'a>>,
+	version_groups: Vec<DiscoveryVersionGroupJson<'a>>,
+	warnings: &'a [String],
+	workspace_root: &'static str,
+}
+
+#[derive(Serialize)]
+struct DiscoveryDependencyJson<'a> {
+	direct: bool,
+	from: &'a str,
+	kind: String,
+	to: &'a str,
+}
+
+#[derive(Serialize)]
+struct DiscoveryPackageJson<'a> {
+	ecosystem: &'static str,
+	id: &'a str,
+	manifest_path: PathBuf,
+	name: &'a str,
+	publish_state: &'static str,
+	version: Option<String>,
+	version_group: Option<&'a str>,
+	workspace_root: &'static str,
+}
+
+#[derive(Serialize)]
+struct DiscoveryVersionGroupJson<'a> {
+	id: &'a str,
+	members: &'a [String],
+	mismatch_detected: bool,
+}
+
+fn json_discovery_report(report: &DiscoveryReport) -> DiscoveryReportJson<'_> {
+	DiscoveryReportJson {
+		dependencies: report
+			.dependencies
+			.iter()
+			.map(|edge| {
+				DiscoveryDependencyJson {
+					direct: edge.is_direct,
+					from: &edge.from_package_id,
+					kind: edge.dependency_kind.to_string(),
+					to: &edge.to_package_id,
+				}
 			})
-		}).collect::<Vec<_>>(),
-		"dependencies": report.dependencies.iter().map(|edge| {
-			json!({
-				"from": edge.from_package_id,
-				"to": edge.to_package_id,
-				"kind": edge.dependency_kind.to_string(),
-				"direct": edge.is_direct,
+			.collect(),
+		packages: report
+			.packages
+			.iter()
+			.map(|package| {
+				DiscoveryPackageJson {
+					ecosystem: package.ecosystem.as_str(),
+					id: &package.id,
+					manifest_path: root_relative(&report.workspace_root, &package.manifest_path),
+					name: &package.name,
+					publish_state: format_publish_state(package.publish_state),
+					version: package.current_version.as_ref().map(ToString::to_string),
+					version_group: package.version_group_id.as_deref(),
+					workspace_root: ".",
+				}
 			})
-		}).collect::<Vec<_>>(),
-		"version_groups": report.version_groups.iter().map(|group| {
-			json!({
-				"id": group.group_id,
-				"members": group.members,
-				"mismatch_detected": group.mismatch_detected,
+			.collect(),
+		version_groups: report
+			.version_groups
+			.iter()
+			.map(|group| {
+				DiscoveryVersionGroupJson {
+					id: &group.group_id,
+					members: &group.members,
+					mismatch_detected: group.mismatch_detected,
+				}
 			})
-		}).collect::<Vec<_>>(),
-		"warnings": report.warnings,
-	})
+			.collect(),
+		warnings: &report.warnings,
+		workspace_root: ".",
+	}
 }
 
 pub(crate) fn text_discovery_report(report: &DiscoveryReport) -> String {
