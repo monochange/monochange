@@ -151,3 +151,63 @@ fn handles_asi_newlines_jsx_and_unicode_identifiers() {
 	assert!(is_supported_ecmascript_path(Path::new("src/ui.tsx")));
 	assert!(!is_supported_ecmascript_path(Path::new("src/ui.unknown")));
 }
+
+fn typescript_symbols(source: &str) -> Vec<(String, String, String)> {
+	parse_exported_symbols(source, &[], Path::new("src/index.ts"))
+		.into_iter()
+		.map(|symbol| (symbol.item_kind, symbol.item_path, symbol.signature))
+		.collect()
+}
+
+#[test]
+fn class_without_constructor_has_the_same_signature_with_or_without_members() {
+	let class = |signature: &str| ("class".into(), "Runner".into(), signature.into());
+	let field = (
+		"class_field".into(),
+		"Runner::id".into(),
+		"id: string;".into(),
+	);
+	let method = (
+		"class_method".into(),
+		"Runner::run".into(),
+		"run(): void".into(),
+	);
+	let empty = class("export class Runner {}");
+
+	for source in [
+		"export class Runner {}",
+		"export class Runner { }",
+		"export class Runner {\n}",
+		"export class Runner {\n\tprivate cache = 1;\n}",
+	] {
+		assert_eq!(
+			typescript_symbols(source),
+			std::slice::from_ref(&empty),
+			"{source}"
+		);
+	}
+	assert_eq!(
+		typescript_symbols("export class Runner {\n\tid: string;\n\trun(): void {}\n}"),
+		[field, method, empty]
+	);
+}
+
+#[test]
+fn class_signature_keeps_an_explicit_constructor() {
+	for (source, expected) in [
+		(
+			"export class Runner { constructor() {} }",
+			"export class Runner { constructor() }",
+		),
+		(
+			"export class Runner {\n\tprivate constructor(id: string) {}\n}",
+			"export class Runner { private constructor(id: string) }",
+		),
+	] {
+		assert_eq!(
+			typescript_symbols(source),
+			[("class".into(), "Runner".into(), expected.into())],
+			"{source}"
+		);
+	}
+}
