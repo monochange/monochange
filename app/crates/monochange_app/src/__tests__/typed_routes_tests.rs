@@ -8,12 +8,11 @@ use crate::routes::Workspace;
 use crate::typed_routes::book;
 use crate::typed_routes::href;
 use crate::typed_routes::is_connect_return;
-use crate::typed_routes::is_deferred_public_path;
 use crate::typed_routes::parse;
 use crate::typed_routes::recognized_path;
 
-/// The website paths the Leptos route tree registers in `app.rs`.
-const LEPTOS_WEBSITE_PATHS: &[&str] = &[
+/// The website paths `site` and the Leptos route tree in `app.rs` register.
+const WEBSITE_PATHS: &[&str] = &[
 	"/",
 	"/dashboard",
 	"/install",
@@ -125,7 +124,7 @@ fn the_generated_map_covers_the_website_paths() {
 	generated.sort();
 	generated.dedup();
 
-	let mut leptos = LEPTOS_WEBSITE_PATHS
+	let mut leptos = WEBSITE_PATHS
 		.iter()
 		.copied()
 		.filter(|path| {
@@ -149,7 +148,7 @@ fn the_generated_map_covers_the_website_paths() {
 
 #[test]
 fn recognized_paths_require_the_canonical_spelling() {
-	for &path in LEPTOS_WEBSITE_PATHS {
+	for &path in WEBSITE_PATHS {
 		let path = path.trim_end_matches("/*chapter");
 		assert!(recognized_path(path).is_some(), "{path} must be recognized");
 	}
@@ -166,20 +165,6 @@ fn recognized_paths_require_the_canonical_spelling() {
 			"{alias} must stay outside the website route map"
 		);
 	}
-}
-
-#[test]
-fn deferred_hydration_follows_the_generated_public_routes() {
-	for path in ["/", "/install", "/pricing", "/changelog", "/login", "/book"] {
-		assert!(is_deferred_public_path(path), "{path}");
-	}
-	assert!(is_deferred_public_path("/book/guide/first"));
-	assert!(is_deferred_public_path("/book/"));
-
-	for path in ["/dashboard", "/connect", "/account", "/auth/callback"] {
-		assert!(!is_deferred_public_path(path), "{path}");
-	}
-	assert!(!is_deferred_public_path("/projects"));
 }
 
 #[test]

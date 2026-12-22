@@ -383,21 +383,13 @@ fn frontend_bundle_coordinates_match_the_build_layout() {
 }
 
 #[rstest::rstest]
-#[case("/", false, true)]
-#[case("/install", false, true)]
-#[case("/pricing", false, true)]
-#[case("/changelog", false, true)]
-#[case("/login", false, true)]
-#[case("/book", false, true)]
-#[case("/book/install", false, true)]
-#[case("/bookish", false, false)]
 #[case("/projects", true, true)]
 #[case("/projects", false, false)]
 #[case("/projects/acme", true, false)]
 #[case("/dashboard", false, false)]
 #[case("/connect", true, false)]
 #[case("/account", true, false)]
-fn only_public_links_and_buttons_defer(
+fn only_the_signed_out_projects_page_defers(
 	#[case] path: &str,
 	#[case] signed_out: bool,
 	#[case] expected: bool,
@@ -406,42 +398,18 @@ fn only_public_links_and_buttons_defer(
 }
 
 #[rstest::rstest]
-#[case("/", monochange_app_api::sessions::Principal::Anonymous, true, false)]
-#[case(
-	"/book/install",
-	monochange_app_api::sessions::Principal::Anonymous,
-	true,
-	false
-)]
-#[case(
-	"/projects",
-	monochange_app_api::sessions::Principal::Anonymous,
-	false,
-	true
-)]
-#[case(
-	"/projects",
-	monochange_app_api::sessions::Principal::Stale,
-	false,
-	true
-)]
-#[case(
-	"/projects",
-	monochange_app_api::sessions::Principal::Invalid,
-	false,
-	false
-)]
+#[case("/projects", monochange_app_api::sessions::Principal::Anonymous, true)]
+#[case("/projects", monochange_app_api::sessions::Principal::Stale, true)]
+#[case("/projects", monochange_app_api::sessions::Principal::Invalid, false)]
 #[case(
 	"/dashboard",
 	monochange_app_api::sessions::Principal::Anonymous,
-	false,
 	false
 )]
 #[tokio::test]
 async fn server_policy_controls_preloads(
 	#[case] path: &'static str,
 	#[case] principal: monochange_app_api::sessions::Principal,
-	#[case] public_ssr: bool,
 	#[case] deferred: bool,
 ) {
 	let options = LeptosOptions::builder()
@@ -456,19 +424,11 @@ async fn server_policy_controls_preloads(
 		view! { <FrontendScripts options=options.clone() frontend=Frontend::current() /> }
 	})
 	.await;
-	let eager = !public_ssr && !deferred;
+	let eager = !deferred;
 	assert_eq!(html.contains("rel=\"modulepreload\""), eager, "{html}");
 	assert_eq!(html.contains("type=\"application/wasm\""), eager, "{html}");
-	if public_ssr {
-		assert!(html.contains("data-public-ssr=\"true\""), "{html}");
-		assert!(!html.contains("data-deferred-hydration"), "{html}");
-		assert!(!html.contains("monochange_app.js"), "{html}");
-		assert!(!html.contains("monochange_app_bg.wasm"), "{html}");
-	} else {
-		assert!(!html.contains("data-public-ssr"), "{html}");
-		assert!(
-			html.contains(&format!("data-deferred-hydration=\"{deferred}\"")),
-			"{html}"
-		);
-	}
+	assert!(
+		html.contains(&format!("data-deferred-hydration=\"{deferred}\"")),
+		"{html}"
+	);
 }

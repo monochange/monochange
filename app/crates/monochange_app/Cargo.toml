@@ -37,6 +37,7 @@ leptoskit_config.workspace = true
 leptoskit_db.workspace = true
 leptoskit_mcp.workspace = true
 leptoskit_rpc = { workspace = true, default-features = false, features = ["client", "server", "sqlite"] }
+leptoskit_web = { workspace = true }
 monochange_app_feedback = { workspace = true, features = ["schema"] }
 monochange_shared = { workspace = true, features = ["schema", "client"] }
 schemars = { workspace = true }

@@ -27,6 +27,7 @@ web-sys = { workspace = true }
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 chrono = { workspace = true }
 leptoskit_rpc = { workspace = true, default-features = false, features = ["client"] }
+leptoskit_web = { workspace = true }
 monochange_app_feedback = { workspace = true, features = ["schema"] }
 monochange_shared = { workspace = true, features = ["schema", "client"] }
 schemars = { workspace = true }

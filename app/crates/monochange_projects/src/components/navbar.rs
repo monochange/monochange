@@ -20,24 +20,24 @@ use crate::server_fns::auth::SessionUser;
 use crate::server_fns::auth::get_session;
 use crate::server_fns::portal::navigation_sign_in_path;
 
-const SITE: &str = "mx-auto w-[min(80rem,calc(100%-6rem))] max-[1050px]:w-[calc(100%-4rem)] max-[760px]:w-[calc(100%-2.5rem)]";
-const BOOK_URL: &str = "/book";
-const BUTTON: &str = "inline-flex min-h-12 shrink-0 items-center justify-center whitespace-nowrap rounded-xl px-[1.35rem] py-[0.85rem] font-bold leading-snug no-underline transition-colors";
+pub(crate) const SITE: &str = "mx-auto w-[min(80rem,calc(100%-6rem))] max-[1050px]:w-[calc(100%-4rem)] max-[760px]:w-[calc(100%-2.5rem)]";
+pub(crate) const BOOK_URL: &str = "/book";
+pub(crate) const BUTTON: &str = "inline-flex min-h-12 shrink-0 items-center justify-center whitespace-nowrap rounded-xl px-[1.35rem] py-[0.85rem] font-bold leading-snug no-underline transition-colors";
 /// The header's one filled action: sign in, or open your projects.
-const BUTTON_BRAND: &str = "bg-brand-700 text-white hover:bg-brand-800";
+pub(crate) const BUTTON_BRAND: &str = "bg-brand-700 text-white hover:bg-brand-800";
 /// The projects action while the visitor is already in the workspace.
-const BUTTON_CURRENT: &str = "bg-brand-100 text-brand-800 hover:bg-brand-200 dark:bg-brand-400/15 dark:text-brand-100 dark:hover:bg-brand-400/25";
+pub(crate) const BUTTON_CURRENT: &str = "bg-brand-100 text-brand-800 hover:bg-brand-200 dark:bg-brand-400/15 dark:text-brand-100 dark:hover:bg-brand-400/25";
 /// One row in the account menu. Rows inherit the menu's text colour, so the
 /// same hover tint works in the dropdown and on the homepage's mobile panel.
-const MENU_ROW: &str = "flex min-h-11 w-full items-center rounded-[10px] px-3 text-left font-bold no-underline transition-colors hover:bg-current/10";
+pub(crate) const MENU_ROW: &str = "flex min-h-11 w-full items-center rounded-[10px] px-3 text-left font-bold no-underline transition-colors hover:bg-current/10";
 /// The account toggle: an avatar pill on wide screens, a full-width row naming
 /// the account in the mobile panel. Only the wide pill draws the outside-click layer.
-const ACCOUNT_TOGGLE: &str = "flex min-h-11 cursor-pointer list-none items-center gap-1.5 rounded-full border border-current/25 p-1 pr-2 transition-colors hover:border-brand-500 [&::-webkit-details-marker]:hidden min-[1024px]:group-open:before:fixed min-[1024px]:group-open:before:inset-0 min-[1024px]:group-open:before:cursor-default max-[1023px]:gap-3 max-[1023px]:rounded-[10px] max-[1023px]:border-0 max-[1023px]:px-3 max-[1023px]:py-1.5 max-[1023px]:font-bold max-[1023px]:hover:bg-current/10";
+pub(crate) const ACCOUNT_TOGGLE: &str = "flex min-h-11 cursor-pointer list-none items-center gap-1.5 rounded-full border border-current/25 p-1 pr-2 transition-colors hover:border-brand-500 [&::-webkit-details-marker]:hidden min-[1024px]:group-open:before:fixed min-[1024px]:group-open:before:inset-0 min-[1024px]:group-open:before:cursor-default max-[1023px]:gap-3 max-[1023px]:rounded-[10px] max-[1023px]:border-0 max-[1023px]:px-3 max-[1023px]:py-1.5 max-[1023px]:font-bold max-[1023px]:hover:bg-current/10";
 /// Buttons in the mobile panel span its width below the site sections.
-const MOBILE_BUTTON: &str = "max-[1023px]:mt-4 max-[1023px]:w-full";
+pub(crate) const MOBILE_BUTTON: &str = "max-[1023px]:mt-4 max-[1023px]:w-full";
 
 /// The site sections every page links to, in header order.
-const SECTIONS: [(&str, &str); 4] = [
+pub(crate) const SECTIONS: [(&str, &str); 4] = [
 	("/install", "Install"),
 	(BOOK_URL, "Docs"),
 	("/changelog", "Changelog"),
@@ -254,7 +254,7 @@ fn SectionLinks() -> impl IntoView {
 }
 
 /// Whether `pathname` is part of the signed-in workspace.
-fn in_workspace(pathname: &str) -> bool {
+pub(crate) fn in_workspace(pathname: &str) -> bool {
 	!pathname.starts_with("/p/")
 		&& (is_projects_path(pathname)
 			|| ["/account", "/dashboard", "/connect"]
@@ -263,7 +263,7 @@ fn in_workspace(pathname: &str) -> bool {
 }
 
 /// Whether `pathname` is inside the site section that `href` links to.
-fn section_is_current(pathname: &str, href: &str) -> bool {
+pub(crate) fn section_is_current(pathname: &str, href: &str) -> bool {
 	if href == BOOK_URL {
 		pathname.starts_with(BOOK_URL)
 	} else {
@@ -361,7 +361,7 @@ fn UserAvatar(user: SessionUser) -> impl IntoView {
 }
 
 /// Account pages that live on the website entry, in menu order.
-const ACCOUNT_LINKS: [(&str, &str); 2] = [
+pub(crate) const ACCOUNT_LINKS: [(&str, &str); 2] = [
 	("/dashboard", "Repositories and keys"),
 	("/account", "Account and devices"),
 ];

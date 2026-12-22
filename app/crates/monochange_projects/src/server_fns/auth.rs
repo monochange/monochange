@@ -189,6 +189,40 @@ pub async fn get_session() -> Result<Option<SessionUser>, server_fn::ServerFnErr
 	}
 }
 
+/// Start signing in with GitHub: the authorization URL to send the visitor to,
+/// and the `Set-Cookie` value that ties GitHub's answer to this browser.
+/// Sign-in returns to `next` afterwards when it is a path on this site, and to
+/// the dashboard otherwise.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn begin_sign_in(
+	state: &monochange_app_api::AppState,
+	next: Option<&str>,
+) -> Result<(String, String), Box<dyn std::error::Error + Send + Sync>> {
+	let pending = match next {
+		Some(next) => monochange_app_api::oauth::login_state_returning(&state.jwt_secret, next),
+		None => monochange_app_api::oauth::login_state(&state.jwt_secret),
+	}?;
+	let mut url = url::Url::parse(&format!(
+		"{}/login/oauth/authorize",
+		state.github_oauth_origin.trim_end_matches('/'),
+	))?;
+	{
+		let mut query = url.query_pairs_mut();
+		query
+			.append_pair("client_id", &state.github_client_id)
+			.append_pair("redirect_uri", &state.github_callback_url)
+			.append_pair("state", &pending.state);
+
+		if let Some(challenge) = pending.code_challenge {
+			query
+				.append_pair("code_challenge", &challenge)
+				.append_pair("code_challenge_method", "S256");
+		}
+	}
+
+	Ok((url.into(), pending.cookie.encoded().to_string()))
+}
+
 // Leptos server functions must be async.
 #[allow(clippy::unused_async)]
 /// The GitHub authorization URL. Sign-in returns to `next` afterwards when it
@@ -204,37 +238,16 @@ pub async fn get_login_url(next: Option<String>) -> Result<String, server_fn::Se
 	use leptos_axum::ResponseOptions;
 
 	let state: Arc<monochange_app_api::AppState> = expect_context();
-	let pending = match next.as_deref() {
-		Some(next) => monochange_app_api::oauth::login_state_returning(&state.jwt_secret, next),
-		None => monochange_app_api::oauth::login_state(&state.jwt_secret),
-	}
-	.map_err(|error| server_fn::ServerFnError::new(format!("OAuth state: {error}")))?;
+	let (url, cookie) = begin_sign_in(&state, next.as_deref())
+		.map_err(|error| server_fn::ServerFnError::new(format!("OAuth sign-in: {error}")))?;
 	let resp = expect_context::<ResponseOptions>();
 	resp.append_header(
 		axum::http::header::SET_COOKIE,
-		axum::http::HeaderValue::from_str(&pending.cookie.encoded().to_string())
+		axum::http::HeaderValue::from_str(&cookie)
 			.map_err(|error| server_fn::ServerFnError::new(format!("Cookie: {error}")))?,
 	);
 
-	let mut url = url::Url::parse(&format!(
-		"{}/login/oauth/authorize",
-		state.github_oauth_origin.trim_end_matches('/'),
-	))
-	.map_err(|error| server_fn::ServerFnError::new(format!("OAuth URL: {error}")))?;
-	{
-		let mut query = url.query_pairs_mut();
-		query
-			.append_pair("client_id", &state.github_client_id)
-			.append_pair("redirect_uri", &state.github_callback_url)
-			.append_pair("state", &pending.state);
-
-		if let Some(challenge) = pending.code_challenge {
-			query
-				.append_pair("code_challenge", &challenge)
-				.append_pair("code_challenge_method", "S256");
-		}
-	}
-	Ok(url.into())
+	Ok(url)
 }
 
 #[cfg_attr(

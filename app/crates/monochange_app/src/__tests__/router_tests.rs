@@ -47,11 +47,17 @@ async fn state() -> Arc<AppState> {
 }
 
 fn production_router(state: &Arc<AppState>) -> Router {
+	router_serving(state, "../../target/site")
+}
+
+/// The production router over the built site at `site_root`, which is relative
+/// to this crate.
+fn router_serving(state: &Arc<AppState>, site_root: &str) -> Router {
 	let options = leptos::config::LeptosOptions::builder()
 		.output_name(monochange_shared::routing::WEBSITE_OUTPUT_NAME)
 		.site_root(
 			std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-				.join("../../target/site")
+				.join(site_root)
 				.to_string_lossy()
 				.into_owned(),
 		)
@@ -75,13 +81,13 @@ async fn get(app: &Router, path: &str) -> (StatusCode, String) {
 }
 
 #[tokio::test]
-async fn website_pages_hydrate_through_the_website_entry() {
+async fn public_pages_load_the_website_styles_without_wasm() {
 	let app = production_router(&state().await);
 	let (status, landing) = get(&app, "/").await;
 	assert_eq!(status, StatusCode::OK);
 	assert!(
 		landing.contains("data-public-ssr=\"true\""),
-		"public landing must ship pure SSR with zero WASM: {landing}"
+		"public landing must be plain HTML: {landing}"
 	);
 	assert!(
 		!landing.contains("monochange_app_bg.wasm"),
@@ -116,6 +122,27 @@ async fn website_pages_hydrate_through_the_website_entry() {
 		!install.contains("https://monochange.dev/install?campaign"),
 		"{install}"
 	);
+}
+
+#[tokio::test]
+async fn website_pages_name_the_versioned_stylesheet_of_a_built_site() {
+	let site_root = "../../../fixtures/tests/app-frontend-scripts/site";
+	let version = crate::static_assets::StaticAssets::load(
+		&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(site_root),
+	)
+	.version()
+	.unwrap();
+	let app = router_serving(&state().await, site_root);
+	let expected = format!(
+		"rel=\"stylesheet\" href=\"{}/pkg/site/monochange_app.css\"",
+		version.root()
+	);
+
+	for path in ["/", "/login", "/dashboard"] {
+		let (_, page) = get(&app, path).await;
+		assert!(page.contains(&expected), "{path}: {page}");
+		assert!(!page.contains("\"/pkg/"), "{path}: {page}");
+	}
 }
 
 #[tokio::test]
@@ -277,20 +304,26 @@ async fn generated_file_routes_govern_website_registration() {
 		.collect::<Vec<_>>();
 	discovered_paths.sort();
 
-	let generated = crate::typed_routes::http_paths();
-	let mut generated_paths = generated.clone();
-	generated_paths.sort();
+	// `site` serves the public pages, so the renderer only knows the others.
+	let generated = ["/account", "/auth/callback", "/connect", "/dashboard"];
+	for path in generated {
+		assert!(
+			crate::typed_routes::http_paths()
+				.iter()
+				.any(|page| page == path),
+			"{path}"
+		);
+	}
 
-	assert_eq!(generated_paths, discovered_paths);
+	assert_eq!(discovered_paths, generated);
 
 	let registered = super::website_routes_from(&discovered);
-	assert_eq!(
-		registered
-			.iter()
-			.map(|listing| listing.path().to_owned())
-			.collect::<Vec<_>>(),
-		generated
-	);
+	let mut registered_paths = registered
+		.iter()
+		.map(|listing| listing.path().to_owned())
+		.collect::<Vec<_>>();
+	registered_paths.sort();
+	assert_eq!(registered_paths, generated);
 
 	for listing in &registered {
 		let source = discovered

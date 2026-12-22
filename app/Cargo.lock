@@ -3853,6 +3853,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "leptoskit_web"
+version = "0.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f87d066c23d1d55f1bf16a3dbe366f3bcf9f10c787d5875741e6172260d0c048"
+dependencies = [
+ "leptoskit_log",
+ "leptoskit_native",
+ "leptoskit_reactive",
+ "leptoskit_yoga",
+ "parking_lot",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "leptoskit_wire"
 version = "0.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4152,6 +4167,7 @@ dependencies = [
  "leptoskit_mcp",
  "leptoskit_router",
  "leptoskit_rpc",
+ "leptoskit_web",
  "log",
  "monochange_app_api",
  "monochange_app_automation",
@@ -4322,6 +4338,7 @@ dependencies = [
  "leptos_meta",
  "leptos_router",
  "leptoskit_rpc",
+ "leptoskit_web",
  "monochange_app_api",
  "monochange_app_db",
  "monochange_app_feedback",

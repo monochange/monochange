@@ -3,10 +3,13 @@
 @source "../src/error.rs";
 @source "../src/components/**/*.rs";
 @source "../src/pages/**/*.rs";
+@source "../src/public-chrome.js";
+@source "../src/site/**/*.rs";
 @source not "../src/**/__tests__/**";
 @source "../../monochange_projects/src/error.rs";
 @source "../../monochange_projects/src/components/**/*.rs";
 @source "../../monochange_projects/src/pages/**/*.rs";
+@source "../../monochange_projects/src/site/**/*.rs";
 @source not "../../monochange_projects/src/**/__tests__/**";
 @source "../../monochange_projects_web/src/app.rs";
 @source "../../monochange_projects_web/src/pages/**/*.rs";
@@ -730,11 +733,6 @@ button.button:disabled, .button[aria-disabled="true"] { opacity: .55; cursor: pr
 .book-layout { width: min(var(--mc-site-max), calc(100% - 6rem)); margin-inline: auto; display: grid; grid-template-columns: var(--book-sidebar) minmax(0, 1fr); column-gap: var(--book-gap); align-items: start; }
 @media (max-width: 1050px) { .book-layout { width: calc(100% - 4rem); } }
 @media (min-width: 1280px) { .book-layout:has(.book-toc) { grid-template-columns: var(--book-sidebar) minmax(0, 1fr) var(--book-toc); } }
-.book-message { padding-block: 5rem; }
-.book-progress { position: fixed; z-index: 41; top: var(--book-top); left: 0; width: 100%; height: 2px; background: var(--mc-accent); transform: scaleX(0); transform-origin: left; opacity: 0; pointer-events: none; }
-.book-shell.is-pending .book-progress { opacity: 1; animation: book-progress 1.6s cubic-bezier(.2, .8, .2, 1) forwards; }
-.book-shell.is-pending .book-article { opacity: .55; transition: opacity .2s ease .15s; }
-@keyframes book-progress { from { transform: scaleX(0); } to { transform: scaleX(.9); } }
 
 /* Sidebar: a full-height column with its own quiet scroll. */
 .book-sidebar { position: sticky; top: var(--book-top); height: calc(100dvh - var(--book-top)); overflow-y: auto; display: flex; flex-direction: column; padding: 0 1.25rem 1.5rem 0; border-right: 1px solid var(--mc-rule); scrollbar-width: thin; scrollbar-color: transparent transparent; }
@@ -889,12 +887,6 @@ button.button:disabled, .button[aria-disabled="true"] { opacity: .55; cursor: pr
 .book-toc a[data-level="3"] { padding-left: 1.6rem; }
 .book-toc a:hover { color: var(--mc-ink); }
 .book-toc a.is-active { border-left-color: var(--mc-accent); color: var(--mc-accent); font-weight: 700; }
-
-/* Loading placeholders. */
-.book-skeleton-line, .book-skeleton-title { width: 60%; height: .85rem; margin-block: .9rem; border-radius: 6px; background: color-mix(in srgb, var(--mc-rule) 70%, transparent); animation: book-pulse 1.4s ease-in-out infinite; }
-.book-skeleton-line.is-wide { width: 100%; }
-.book-skeleton-title { width: 55%; height: 2.5rem; margin-block: 1.5rem 2rem; }
-@keyframes book-pulse { 50% { opacity: .45; } }
 
 /* Narrow screens: a sticky chapter bar and a slide-in drawer. */
 .book-mobilebar, .book-backdrop { display: none; }
@@ -1110,7 +1102,6 @@ main { min-height: calc(100svh - 18rem); }
 .auth-spinner { width: 3rem; height: 3rem; border: 4px solid var(--mc-accent-soft); border-top-color: var(--mc-accent); border-radius: 50%; animation: auth-spin .8s linear infinite; }
 @keyframes auth-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .auth-spinner { animation-duration: 2.4s; } }
-.login-skeleton { width: 16rem; height: 3rem; margin-inline: auto; border-radius: var(--mc-radius-control); background: color-mix(in srgb, var(--mc-rule) 70%, transparent); }
 .login-error { padding: 1rem; border: 1px solid color-mix(in srgb, #b61537 35%, transparent); border-radius: var(--mc-radius-control); background: #ffe3e6; color: #900d2a; }
 :root.dark .login-error { background: #4a1020; color: #fca0a7; }
 

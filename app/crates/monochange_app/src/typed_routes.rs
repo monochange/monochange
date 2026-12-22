@@ -1,10 +1,10 @@
 //! Runtime use of the generated file routes.
 //!
 //! `src/routes.rs` is the single URL map: the pinned leptoskit router plugin
-//! writes it from the files in `src/routes/`. The website renders through
-//! Leptos, so this module is where the server uses that map — request-path
-//! recognition, the deferred-hydration policy, and the hrefs the book and
-//! documentation redirects publish. The browser entry does not link
+//! writes it from the files in `src/routes/`. This module is where the server
+//! uses that map: request-path recognition, the paths to register, and the
+//! hrefs the book and documentation redirects publish. `site` renders the
+//! public pages, and the Leptos route tree renders the others. The browser entry does not link
 //! `leptoskit_router`: its native renderer is not the website boundary, and
 //! shipping it would grow the eager wasm bundle. See
 //! [`crate::routes::_view`].
@@ -87,26 +87,6 @@ pub fn recognized_path(path: &str) -> Option<Route> {
 		|| (matches!(route, Route::BookChapter(_)) && canonical_path == path.trim_end_matches('/'));
 
 	same_path.then_some(route)
-}
-
-/// Whether a public document hydrates on interaction instead of eagerly.
-///
-/// These pages are links and buttons only; editable forms, the dashboard, and
-/// the sign-in callback keep eager hydration. `/projects` is decided by the
-/// caller because its signed-out landing page belongs to this policy.
-#[must_use]
-pub fn is_deferred_public_path(path: &str) -> bool {
-	matches!(
-		recognized_path(path),
-		Some(
-			Route::Index
-				| Route::Install
-				| Route::Pricing
-				| Route::Changelog
-				| Route::SignIn(_)
-				| Route::BookChapter(_)
-		)
-	)
 }
 
 /// Whether a consent return path is a well-formed typed `/connect` URL.

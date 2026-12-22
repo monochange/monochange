@@ -13,7 +13,7 @@ use crate::components::brand_icon::BrandIcon;
 pub const SOURCE_URL: &str = "https://github.com/monochange/monochange";
 
 /// Site destinations in footer order.
-const LINKS: [(&str, &str); 4] = [
+pub(crate) const LINKS: [(&str, &str); 4] = [
 	("/install", "Install"),
 	("/book", "Docs"),
 	("/changelog", "Changelog"),
