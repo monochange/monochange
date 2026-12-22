@@ -978,7 +978,10 @@ fn resolve_versioned_file_targets(
 		if let Some(matches) = glob_matches.get(pattern)
 			&& !matches.is_empty()
 		{
-			return matches.iter().map(|path| normalize_path(path)).collect();
+			return matches
+				.iter()
+				.map(|path| normalize_workspace_target_path(root, path))
+				.collect();
 		}
 
 		let normalized_pattern = normalize_relative_pattern(pattern);
@@ -1144,7 +1147,35 @@ fn normalize_workspace_target_path(root: &Path, path: &Path) -> PathBuf {
 		base.join(path)
 	};
 
-	clean_lexical_path(&full)
+	canonicalize_existing_ancestor(&full)
+}
+
+fn canonicalize_existing_ancestor(path: &Path) -> PathBuf {
+	if let Ok(canonical) = fs::canonicalize(path) {
+		return canonical;
+	}
+
+	let lexical = clean_lexical_path(path);
+	let mut suffix = Vec::new();
+	let mut current = lexical.as_path();
+
+	while let Some(parent) = current.parent() {
+		if let Some(name) = current.file_name() {
+			suffix.push(name.to_os_string());
+		}
+
+		if let Ok(mut canonical) = fs::canonicalize(parent) {
+			for component in suffix.into_iter().rev() {
+				canonical.push(component);
+			}
+
+			return canonical;
+		}
+
+		current = parent;
+	}
+
+	lexical
 }
 
 fn clean_lexical_path(path: &Path) -> PathBuf {

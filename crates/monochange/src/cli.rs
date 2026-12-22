@@ -586,8 +586,8 @@ fn build_format_subcommand() -> Command {
 		)
 		.after_help(
 			"Examples:\n  monochange format\n  monochange format --check\n\n\
-The formatter keeps comments, orders top-level sections, sorts package and group tables by id, \
-sorts group members, and places [cli.*] workflows last.",
+The formatter keeps comments, orders top-level sections, sorts package, group, and cohort tables \
+by id, sorts group and cohort members, and places [cli.*] workflows last.",
 		)
 }
 

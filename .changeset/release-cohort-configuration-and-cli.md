@@ -14,13 +14,16 @@ Adds opt-in `[cohort.<id>]` configuration parsing, structural validation, schema
 - **CLI inspection and interim guards (`monochange`, `@monochange/skill`):** Adds `monochange cohorts list [--format text|json|json-min]` printing each cohort's `id`, `members`, `pending_changesets`, `release_branch`, `strategy`, `cross_cohort_bumps`, and `latest`, and includes opt-in `config.cohorts` in `monochange config --format json` only when `[cohort.*]` is declared. Adds interim guards in `monochange step validate` and release planning so declared `[cohort.*]` tables and cohort-aware `strategy = "cut"` fail loudly until cohort-scoped planning and cut releases land, while keeping `monochange cohorts list` usable and preserving existing behavior for workspaces without `[cohort.*]`. Updates the bundled `configuration` and `commands` skill guides with cohort setup instructions.
 
 ```toml
-[cohort.runtime]
-members = ["runtime-group"]
-cross_cohort_bumps = "error"
+[cohort.platform]
+members = ["server"]
 
-[cohort.runtime.pull_requests]
+[cohort.platform.pull_requests]
 strategy = "cut"
 
-[cohort.runtime.pull_requests.cut]
+[cohort.platform.pull_requests.cut]
 branch_template = "release/{{ cohort }}/{{ cut_id }}"
+
+[cohort.clients]
+members = ["client-libs"]
+cross_cohort_bumps = "error"
 ```

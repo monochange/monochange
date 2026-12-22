@@ -247,18 +247,17 @@ Use a group only for packages that genuinely release as one unit. A group collap
 Release cohorts are opt-in `[cohort.<id>]` tables that partition release owners (packages and groups) into disjoint sets with optional `[cohort.<id>.pull_requests]` overrides:
 
 ```toml
-[cohort.runtime]
-members = ["engine"]
+[cohort.platform]
+members = ["server"]
 
-[cohort.runtime.pull_requests]
+[cohort.platform.pull_requests]
 strategy = "cut"
 
-[cohort.runtime.pull_requests.cut]
+[cohort.platform.pull_requests.cut]
 branch_template = "release/{{ cohort }}/{{ cut_id }}"
 
-[cohort.sdk]
-members = ["bindings"] # group id, listed once
-latest = false
+[cohort.clients]
+members = ["client-libs"] # group id, listed once
 cross_cohort_bumps = "error" # "handoff" (default) | "ignore" | "error"
 ```
 
@@ -274,7 +273,7 @@ Additional rules:
 - Unassigned owners belong to the implicit `default` cohort, configured through `[source.pull_requests]`.
 - `members` must be non-empty and disjoint across cohorts; list each `[group.<id>]` as a whole rather than individual group members.
 - Owners that inherit Cargo `[workspace.package].version`, share a `versioned_files` path (including glob matches), or write the same changelog path must stay in one cohort; append-mode `[changelog.outputs.*]` entries cannot span cohorts.
-- At most one cohort may set `latest = true`. By default, the cohort holding the `version_format = "primary"` owner (or `default` when none exists) is `latest`.
+- At most one cohort may set `latest = true`. By default, the cohort holding the `version_format = "primary"` owner (or `default` when none exists) is `latest`; set `latest = false` only to opt that cohort out.
 
 Inspect effective ownership, pending changesets, `cross_cohort_bumps`, strategy, `latest`, and release branches without mutating files:
 
@@ -282,6 +281,8 @@ Inspect effective ownership, pending changesets, `cross_cohort_bumps`, strategy,
 monochange cohorts list
 monochange cohorts list --format json
 ```
+
+Run `monochange format` to sort cohort tables and members, then `monochange format --check` to verify.
 
 <!-- {/configurationReleaseCohortsSnippet} -->
 

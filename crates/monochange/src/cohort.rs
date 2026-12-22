@@ -168,8 +168,7 @@ fn render_cohort_list_text(report: &CohortListReport) -> String {
 		],
 	);
 
-	let mut rows = Vec::with_capacity(report.cohorts.len() + 1);
-	rows.push(vec![
+	let mut rows = vec![vec![
 		TableCell::new("Cohort", Tone::Heading),
 		TableCell::new("Members", Tone::Heading),
 		TableCell::new("Pending", Tone::Heading),
@@ -177,7 +176,7 @@ fn render_cohort_list_text(report: &CohortListReport) -> String {
 		TableCell::new("Cross-cohort", Tone::Heading),
 		TableCell::new("Latest", Tone::Heading),
 		TableCell::new("Release branch", Tone::Heading),
-	]);
+	]];
 
 	for cohort in &report.cohorts {
 		let members = if cohort.members.is_empty() {

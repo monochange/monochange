@@ -219,3 +219,54 @@ fn render_config_step_includes_cohorts_only_when_declared() {
 	assert!(rolling_text.contains("Release cohorts: 2"));
 	assert!(rolling_text.contains("monochange cohorts list --format json"));
 }
+
+#[test]
+fn cohorts_cli_subcommand_config_help_and_validation_issues_cover_all_entry_points() {
+	let subcommand = crate::cli::build_cohorts_subcommand();
+	assert_eq!(subcommand.get_name(), "cohorts");
+	let matches = subcommand
+		.clone()
+		.try_get_matches_from(["cohorts", "list", "--format", "json"])
+		.unwrap_or_else(|error| panic!("parse cohorts list args: {error}"));
+
+	let rolling_root = cohort_fixture("valid-rolling-and-groups");
+	let rendered = run_cohorts_subcommand(&rolling_root, &matches)
+		.unwrap_or_else(|error| panic!("run_cohorts_subcommand: {error}"));
+	assert!(rendered.contains("\"backend\""));
+	assert!(rendered.contains("\"cross_cohort_bumps\": \"error\""));
+
+	let root_cmd =
+		crate::cli::build_command_with_cli("monochange", &monochange_core::default_cli_commands());
+	assert!(
+		root_cmd
+			.get_subcommands()
+			.any(|cmd| cmd.get_name() == "cohorts")
+	);
+
+	let config_cmd = monochange_core::CliCommandDefinition {
+		name: "config".to_string(),
+		help_text: None,
+		inputs: Vec::new(),
+		steps: Vec::new(),
+		dry_run: false,
+	};
+	let after_help = crate::cli::cli_command_after_help(&config_cmd)
+		.expect("config command should include cohort after_help");
+	assert!(after_help.contains("monochange cohorts list --format json"));
+
+	let legacy_root = cohort_fixture("valid-no-cohorts");
+	let legacy = load_workspace_configuration_with_cohorts(&legacy_root)
+		.unwrap_or_else(|error| panic!("load valid-no-cohorts: {error}"));
+	let (legacy_warnings, legacy_errors) =
+		crate::lint::collect_workspace_validation_issues(&legacy_root, &legacy.configuration);
+	assert!(legacy_warnings.is_empty());
+	assert!(legacy_errors.is_empty());
+
+	let rolling = load_workspace_configuration_with_cohorts(&rolling_root)
+		.unwrap_or_else(|error| panic!("load valid-rolling-and-groups: {error}"));
+	let (rolling_warnings, rolling_errors) =
+		crate::lint::collect_workspace_validation_issues(&rolling_root, &rolling.configuration);
+	assert!(rolling_warnings.is_empty());
+	assert_eq!(rolling_errors.len(), 1);
+	assert!(rolling_errors[0].contains("cohort-scoped release planning is not available yet"));
+}

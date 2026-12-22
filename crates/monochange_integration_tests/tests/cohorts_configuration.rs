@@ -257,8 +257,15 @@ fn config_command_exposes_declared_cohorts_opt_in_and_skill_documents_cohorts() 
 		stderr_str(&skill)
 	);
 	let skill_text = stdout_str(&skill);
-	assert!(skill_text.contains("[cohort.runtime]"));
+	assert!(skill_text.contains("[cohort.platform]"));
 	assert!(skill_text.contains("cross_cohort_bumps"));
 	assert!(skill_text.contains("release/{{ cohort }}/{{ cut_id }}"));
 	assert!(skill_text.contains("monochange cohorts list --format json"));
+	assert!(skill_text.contains("Run `monochange format` to sort cohort tables and members, then `monochange format --check` to verify."));
+
+	let format_help = run_monochange(cut_dir.path(), &["format", "--help"]);
+	assert!(format_help.status.success());
+	let format_help_text = stdout_str(&format_help);
+	assert!(format_help_text.contains("cohort tables by id"));
+	assert!(format_help_text.contains("cohort members"));
 }

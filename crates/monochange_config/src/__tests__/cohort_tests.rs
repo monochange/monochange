@@ -393,3 +393,286 @@ fn render_cohort_variable_handles_whitespace_and_preserves_other_placeholders() 
 		"release/{{ unclosed"
 	);
 }
+
+#[cfg(unix)]
+#[test]
+fn rejects_versioned_file_shared_through_symlinked_directory_and_glob() {
+	let tempdir = monochange_test_helpers::fs::setup_fixture_from(
+		env!("CARGO_MANIFEST_DIR"),
+		"cohorts/invalid-invariant-3-shared-versioned-files-glob",
+	);
+	std::os::unix::fs::symlink(tempdir.path().join("shared"), tempdir.path().join("alias"))
+		.unwrap_or_else(|error| panic!("create directory symlink: {error}"));
+
+	let config_path = tempdir.path().join("monochange.toml");
+	let updated = fs::read_to_string(&config_path)
+		.unwrap_or_else(|error| panic!("read monochange.toml: {error}"))
+		.replace("shared/meta.toml", "alias/meta.toml");
+	fs::write(&config_path, updated)
+		.unwrap_or_else(|error| panic!("write monochange.toml: {error}"));
+
+	let error = load_workspace_configuration_with_cohorts(tempdir.path())
+		.expect_err("symlinked directory alias must not bypass invariant 3");
+	let rendered = error.render();
+	assert!(
+		rendered.contains("versioned file `shared/meta.toml` is shared across multiple cohorts"),
+		"unexpected diagnostic:\n{rendered}"
+	);
+}
+
+#[cfg(unix)]
+#[test]
+fn rejects_versioned_file_shared_through_direct_file_symlink() {
+	let tempdir = monochange_test_helpers::fs::setup_fixture_from(
+		env!("CARGO_MANIFEST_DIR"),
+		"cohorts/invalid-invariant-3-shared-versioned-files-glob",
+	);
+	std::os::unix::fs::symlink(
+		tempdir.path().join("shared/meta.toml"),
+		tempdir.path().join("alias.toml"),
+	)
+	.unwrap_or_else(|error| panic!("create file symlink: {error}"));
+
+	let config_path = tempdir.path().join("monochange.toml");
+	let updated = fs::read_to_string(&config_path)
+		.unwrap_or_else(|error| panic!("read monochange.toml: {error}"))
+		.replace("shared/meta.toml", "alias.toml");
+	fs::write(&config_path, updated)
+		.unwrap_or_else(|error| panic!("write monochange.toml: {error}"));
+
+	let error = load_workspace_configuration_with_cohorts(tempdir.path())
+		.expect_err("direct file symlink must not bypass invariant 3");
+	let rendered = error.render();
+	assert!(
+		rendered.contains("versioned file `shared/meta.toml` is shared across multiple cohorts"),
+		"unexpected diagnostic:\n{rendered}"
+	);
+}
+
+#[cfg(unix)]
+#[test]
+fn rejects_future_changelog_shared_through_symlinked_directory() {
+	let tempdir = monochange_test_helpers::fs::setup_fixture_from(
+		env!("CARGO_MANIFEST_DIR"),
+		"cohorts/invalid-invariant-4-shared-changelog",
+	);
+	let shared_dir = tempdir.path().join("shared");
+	fs::create_dir_all(&shared_dir)
+		.unwrap_or_else(|error| panic!("create shared directory: {error}"));
+	std::os::unix::fs::symlink(&shared_dir, tempdir.path().join("alias"))
+		.unwrap_or_else(|error| panic!("create directory symlink: {error}"));
+
+	let config_path = tempdir.path().join("monochange.toml");
+	let updated = fs::read_to_string(&config_path)
+		.unwrap_or_else(|error| panic!("read monochange.toml: {error}"))
+		.replacen(
+			"changelog = \"CHANGELOG.md\"",
+			"changelog = \"shared/notes/CHANGELOG.md\"",
+			1,
+		)
+		.replacen(
+			"changelog = \"CHANGELOG.md\"",
+			"changelog = \"alias/notes/CHANGELOG.md\"",
+			1,
+		);
+	fs::write(&config_path, updated)
+		.unwrap_or_else(|error| panic!("write monochange.toml: {error}"));
+
+	let error = load_workspace_configuration_with_cohorts(tempdir.path())
+		.expect_err("nonexistent changelog under symlinked directory must not bypass invariant 4");
+	let rendered = error.render();
+	assert!(
+		rendered
+			.contains("changelog path `shared/notes/CHANGELOG.md` is written by multiple cohorts"),
+		"unexpected diagnostic:\n{rendered}"
+	);
+}
+
+#[test]
+fn load_declared_cohorts_handles_missing_and_unreadable_config() {
+	let empty = tempfile::tempdir().unwrap_or_else(|error| panic!("tempdir: {error}"));
+	let loaded = load_declared_cohorts(empty.path())
+		.unwrap_or_else(|error| panic!("missing config should return empty cohorts: {error}"));
+	assert!(loaded.is_empty());
+
+	let unreadable = tempfile::tempdir().unwrap_or_else(|error| panic!("tempdir: {error}"));
+	fs::create_dir_all(unreadable.path().join("monochange.toml"))
+		.unwrap_or_else(|error| panic!("create dir named monochange.toml: {error}"));
+	let error = load_declared_cohorts(unreadable.path())
+		.expect_err("directory at monochange.toml must return an IO error");
+	assert!(
+		matches!(error, MonochangeError::Io(_)),
+		"expected MonochangeError::Io, got: {error:?}"
+	);
+}
+
+#[test]
+fn unknown_cohort_key_help_distinguishes_nested_tables_by_key_span() {
+	let contents = r#"[cohort.api]
+members = ["api"]
+extra_cohort_key = true
+
+[cohort.api.pull_requests]
+strategy = "cut"
+
+[cohort.api.pull_requests.cut]
+branch_template = "release/{{ cohort }}/{{ cut_id }}"
+"#;
+	let start = contents
+		.find("extra_cohort_key")
+		.expect("extra_cohort_key should exist");
+	let span = start..(start + "extra_cohort_key".len());
+	let help = unknown_cohort_key_help(
+		contents,
+		&span,
+		"unknown field `extra_cohort_key`, expected one of `members`",
+	)
+	.expect("expected cohort key help");
+	assert!(
+		help.contains("supported keys under `[cohort.<id>]`"),
+		"unexpected help: {help}"
+	);
+
+	let pr_contents = r#"[cohort.api]
+members = ["api"]
+
+[cohort.api.pull_requests]
+strategy = "cut"
+base = "main"
+
+[cohort.api.pull_requests.cut]
+branch_template = "release/{{ cohort }}/{{ cut_id }}"
+"#;
+	let pr_start = pr_contents.find("base =").expect("base key should exist");
+	let pr_span = pr_start..(pr_start + "base".len());
+	let pr_help = unknown_cohort_key_help(
+		pr_contents,
+		&pr_span,
+		"unknown field `base`, expected one of `strategy`",
+	)
+	.expect("expected repo-wide key help");
+	assert!(
+		pr_help.contains("`base` is repository-wide"),
+		"unexpected help: {pr_help}"
+	);
+}
+
+#[test]
+fn find_cargo_workspace_manifest_and_path_helpers_cover_boundary_cases() {
+	let workspace_root = cohort_fixture("valid-rolling-and-groups");
+	let found = find_cargo_workspace_manifest(&workspace_root, &workspace_root.join("crates/api"))
+		.expect("expected Cargo workspace manifest");
+	assert_eq!(found, normalize_path(&workspace_root).join("Cargo.toml"));
+
+	let no_workspace = tempfile::tempdir().unwrap_or_else(|error| panic!("tempdir: {error}"));
+	let pkg_dir = no_workspace.path().join("crates/solo");
+	fs::create_dir_all(&pkg_dir).unwrap_or_else(|error| panic!("mkdir: {error}"));
+	fs::write(
+		pkg_dir.join("Cargo.toml"),
+		"[package]\nname = \"solo\"\nversion = \"0.1.0\"\n",
+	)
+	.unwrap_or_else(|error| panic!("write Cargo.toml: {error}"));
+	assert_eq!(
+		find_cargo_workspace_manifest(no_workspace.path(), &pkg_dir),
+		None
+	);
+
+	assert_eq!(
+		normalize_relative_pattern("./shared/*.toml"),
+		"shared/*.toml"
+	);
+	assert_eq!(normalize_relative_pattern("././a/b/*.json"), "a/b/*.json");
+	assert_eq!(normalize_relative_pattern("shared/*.toml"), "shared/*.toml");
+
+	assert_eq!(
+		clean_lexical_path(Path::new("a/b/../c")),
+		PathBuf::from("a/c")
+	);
+	assert_eq!(clean_lexical_path(Path::new("../c")), PathBuf::from("../c"));
+}
+
+#[test]
+fn valid_single_cohort_append_output_and_single_cut_branch_rules() {
+	let tempdir = monochange_test_helpers::fs::setup_fixture_from(
+		env!("CARGO_MANIFEST_DIR"),
+		"cohorts/valid-rolling-and-groups",
+	);
+	let config_path = tempdir.path().join("monochange.toml");
+	let mut contents = fs::read_to_string(&config_path)
+		.unwrap_or_else(|error| panic!("read monochange.toml: {error}"));
+	contents.push_str(
+		"\n[changelog.outputs.backend_notes]\npath = \"backend-notes.md\"\ntargets = [\"api\", \"worker\"]\nmode = \"append\"\n",
+	);
+	fs::write(&config_path, contents)
+		.unwrap_or_else(|error| panic!("write monochange.toml: {error}"));
+	let loaded = load_workspace_configuration_with_cohorts(tempdir.path())
+		.unwrap_or_else(|error| panic!("single-cohort append output should be valid: {error}"));
+	assert_eq!(loaded.resolved_cohorts.len(), 3);
+
+	let single_cut =
+		load_workspace_configuration_with_cohorts(&cohort_fixture("valid-single-cut-and-rolling"))
+			.unwrap_or_else(|error| panic!("load valid-single-cut-and-rolling: {error}"));
+	assert_eq!(single_cut.resolved_cohorts[0].id, "default");
+	assert_eq!(
+		single_cut.resolved_cohorts[0].release_branch,
+		"release/{{ cut_id }}"
+	);
+	assert_eq!(single_cut.resolved_cohorts[1].id, "app");
+	assert_eq!(
+		single_cut.resolved_cohorts[1].release_branch,
+		"monochange/release/app"
+	);
+
+	let rolling_default_dir = monochange_test_helpers::fs::setup_fixture_from(
+		env!("CARGO_MANIFEST_DIR"),
+		"cohorts/valid-rolling-and-groups",
+	);
+	let rolling_cfg_path = rolling_default_dir.path().join("monochange.toml");
+	let mut rolling_cfg = fs::read_to_string(&rolling_cfg_path)
+		.unwrap_or_else(|error| panic!("read monochange.toml: {error}"));
+	rolling_cfg.push_str(
+		"\n[source.pull_requests.cut]\nbranch_template = \"release/{{ cut_id }}\"\n\n[cohort.sdk.pull_requests]\nstrategy = \"cut\"\n",
+	);
+	fs::write(&rolling_cfg_path, rolling_cfg)
+		.unwrap_or_else(|error| panic!("write monochange.toml: {error}"));
+	let rolling_loaded = load_workspace_configuration_with_cohorts(rolling_default_dir.path())
+		.unwrap_or_else(|error| {
+			panic!("rolling default + single cutting named cohort should be valid: {error}")
+		});
+	assert_eq!(
+		rolling_loaded.resolved_cohorts[0].release_branch,
+		"monochange/release/release"
+	);
+	assert_eq!(
+		rolling_loaded.resolved_cohorts[2].release_branch,
+		"release/{{ cut_id }}"
+	);
+}
+
+#[test]
+fn cohort_diagnostic_span_helpers_locate_exact_member_pr_and_cut_ranges() {
+	let contents = r#"[cohort.backend]
+members = ["api", "worker"]
+
+[cohort.backend.pull_requests]
+title = "chore(release): backend"
+
+[cohort.backend.pull_requests.cut]
+branch_template = "release/{{ cohort }}/{{ cut_id }}"
+"#;
+
+	let member_range = find_cohort_member_range(contents, "backend", "worker")
+		.expect("expected exact member span");
+	assert_eq!(&contents[member_range], "\"worker\"");
+
+	let pr_range = find_cohort_pr_range(contents, "backend", Some("title"))
+		.expect("expected exact pull_requests field span");
+	assert_eq!(&contents[pr_range], "\"chore(release): backend\"");
+
+	let cut_range = find_cohort_pr_cut_range(contents, "backend", Some("branch_template"))
+		.expect("expected exact pull_requests.cut field span");
+	assert_eq!(
+		&contents[cut_range],
+		"\"release/{{ cohort }}/{{ cut_id }}\""
+	);
+}
