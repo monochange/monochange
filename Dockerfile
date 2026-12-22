@@ -126,7 +126,6 @@ RUN chmod +x scripts/leptoskit-plugin/leptoskit-plugin-monochange-web-assets \
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/app/app/target \
     set -eu \
-    && leptoskit doctor \
     && (cd app && leptoskit build --release --platform web --out /site) \
     && strip app/target/release/monochange_app \
     && cp app/target/release/monochange_app /monochange_app \
