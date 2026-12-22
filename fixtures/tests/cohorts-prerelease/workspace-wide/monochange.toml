@@ -1,0 +1,26 @@
+[defaults]
+package_type = "cargo"
+
+[package.api]
+path = "crates/api"
+
+[package.docs]
+path = "crates/docs"
+
+[package.web]
+path = "crates/web"
+
+[cohort.backend]
+members = ["api"]
+
+[cohort.web]
+members = ["web"]
+
+[source]
+provider = "github"
+owner = "acme"
+repo = "cohorts-prerelease"
+
+[prerelease]
+enabled = true
+channel = "alpha"

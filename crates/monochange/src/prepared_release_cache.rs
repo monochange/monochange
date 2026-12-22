@@ -11,6 +11,7 @@ use monochange_core::PackageType;
 use monochange_core::WorkspaceConfiguration;
 use monochange_core::cohort::CohortSelector;
 use monochange_core::cohort::local_cache_path;
+use monochange_core::cohort::prerelease_state_path;
 use monochange_core::git::git_command_output;
 use monochange_core::git::git_error_detail;
 use monochange_core::git::git_head_commit;
@@ -40,7 +41,6 @@ const INPUT_FINGERPRINT_DOMAIN: &[u8] = b"monochange.preparedRelease.inputs.v1";
 const CONFIG_FILE_NAME: &str = "monochange.toml";
 const CHANGESET_DIR_NAME: &str = ".changeset";
 const CHANGESET_EXTENSION: &str = "md";
-const PRERELEASE_STATE_PATH: &str = ".monochange/prerelease-state.json";
 const RELEASE_RECORDS_DIR_NAME: &str = ".monochange/releases";
 
 const RELEASE_RECORD_FILE_NAME: &str = "release.json";
@@ -636,7 +636,7 @@ fn prepared_release_input_fingerprint_for_specs(
 	let mut inputs = BTreeSet::new();
 	insert_existing_file(&mut inputs, root.join(CONFIG_FILE_NAME));
 	insert_existing_file(&mut inputs, monochange_config::overrides_config_path(root));
-	insert_existing_file(&mut inputs, root.join(PRERELEASE_STATE_PATH));
+	insert_existing_file(&mut inputs, prerelease_state_path(root, cohort));
 	insert_changeset_inputs(&mut inputs, root);
 
 	let mut visited_dirs: HashSet<(&'static str, PathBuf)> = HashSet::new();

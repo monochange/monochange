@@ -1,0 +1,135 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_prerelease.rs
+expression: "json!({\n    \"history\": history, \"graduated\": graduated, \"stable_again\": stable_again,\n})"
+---
+{
+  "graduated": {
+    "cohort": "web",
+    "committed_state_changes": [
+      "D .monochange/prerelease-state/web.json"
+    ],
+    "pending_changesets": [],
+    "state_versions": {
+      ".monochange/prerelease-state.json": {
+        "cargo:crates/docs/Cargo.toml": "1.0.0 -> 1.0.0-alpha.0"
+      },
+      ".monochange/prerelease-state/backend.json": {
+        "cargo:crates/api/Cargo.toml": "1.0.0 -> 1.0.0-alpha.2"
+      }
+    },
+    "versions": {
+      "web": "1.0.1"
+    }
+  },
+  "history": [
+    {
+      "cohort": "backend",
+      "committed_state_changes": [
+        "A .monochange/prerelease-state/backend.json"
+      ],
+      "pending_changesets": [],
+      "state_versions": {
+        ".monochange/prerelease-state/backend.json": {
+          "cargo:crates/api/Cargo.toml": "1.0.0 -> 1.0.0-alpha.0"
+        }
+      },
+      "versions": {
+        "api": "1.0.0-alpha.0"
+      }
+    },
+    {
+      "cohort": "default",
+      "committed_state_changes": [
+        "A .monochange/prerelease-state.json"
+      ],
+      "pending_changesets": [],
+      "state_versions": {
+        ".monochange/prerelease-state.json": {
+          "cargo:crates/docs/Cargo.toml": "1.0.0 -> 1.0.0-alpha.0"
+        },
+        ".monochange/prerelease-state/backend.json": {
+          "cargo:crates/api/Cargo.toml": "1.0.0 -> 1.0.0-alpha.0"
+        }
+      },
+      "versions": {
+        "docs": "1.0.0-alpha.0"
+      }
+    },
+    {
+      "cohort": "backend",
+      "committed_state_changes": [
+        "M .monochange/prerelease-state/backend.json"
+      ],
+      "pending_changesets": [],
+      "state_versions": {
+        ".monochange/prerelease-state.json": {
+          "cargo:crates/docs/Cargo.toml": "1.0.0 -> 1.0.0-alpha.0"
+        },
+        ".monochange/prerelease-state/backend.json": {
+          "cargo:crates/api/Cargo.toml": "1.0.0 -> 1.0.0-alpha.1"
+        }
+      },
+      "versions": {
+        "api": "1.0.0-alpha.1"
+      }
+    },
+    {
+      "cohort": "web",
+      "committed_state_changes": [
+        "A .monochange/prerelease-state/web.json"
+      ],
+      "pending_changesets": [],
+      "state_versions": {
+        ".monochange/prerelease-state.json": {
+          "cargo:crates/docs/Cargo.toml": "1.0.0 -> 1.0.0-alpha.0"
+        },
+        ".monochange/prerelease-state/backend.json": {
+          "cargo:crates/api/Cargo.toml": "1.0.0 -> 1.0.0-alpha.1"
+        },
+        ".monochange/prerelease-state/web.json": {
+          "cargo:crates/web/Cargo.toml": "1.0.0 -> 1.0.0-alpha.0"
+        }
+      },
+      "versions": {
+        "web": "1.0.0-alpha.0"
+      }
+    },
+    {
+      "cohort": "backend",
+      "committed_state_changes": [
+        "M .monochange/prerelease-state/backend.json"
+      ],
+      "pending_changesets": [],
+      "state_versions": {
+        ".monochange/prerelease-state.json": {
+          "cargo:crates/docs/Cargo.toml": "1.0.0 -> 1.0.0-alpha.0"
+        },
+        ".monochange/prerelease-state/backend.json": {
+          "cargo:crates/api/Cargo.toml": "1.0.0 -> 1.0.0-alpha.2"
+        },
+        ".monochange/prerelease-state/web.json": {
+          "cargo:crates/web/Cargo.toml": "1.0.0 -> 1.0.0-alpha.0"
+        }
+      },
+      "versions": {
+        "api": "1.0.0-alpha.2"
+      }
+    }
+  ],
+  "stable_again": {
+    "cohort": "web",
+    "committed_state_changes": [],
+    "pending_changesets": [],
+    "state_versions": {
+      ".monochange/prerelease-state.json": {
+        "cargo:crates/docs/Cargo.toml": "1.0.0 -> 1.0.0-alpha.0"
+      },
+      ".monochange/prerelease-state/backend.json": {
+        "cargo:crates/api/Cargo.toml": "1.0.0 -> 1.0.0-alpha.2"
+      }
+    },
+    "versions": {
+      "web": "1.0.2"
+    }
+  }
+}

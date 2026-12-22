@@ -1,0 +1,16 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_prerelease.rs
+expression: "run_err(root, &[\"step\", \"validate\"])"
+---
+error[config.invalid]: workspace validation failed
+
+    prerelease state is recorded in the wrong file, so planning would restart a prerelease series:
+    - `.monochange/prerelease-state.json` records group `sdk`, which belongs to cohort `sdk`; move it to `.monochange/prerelease-state/sdk.json`
+    - `.monochange/prerelease-state.json` records package `api`, which belongs to cohort `backend`; move it to `.monochange/prerelease-state/backend.json`
+    - `.monochange/prerelease-state.json` records package `js`, which belongs to cohort `sdk`; move it to `.monochange/prerelease-state/sdk.json`
+    - `.monochange/prerelease-state.json` records package `swift`, which belongs to cohort `sdk`; move it to `.monochange/prerelease-state/sdk.json`
+
+    To continue each series, move the entries without changing their versions: copy the source file when the destination does not exist yet, otherwise merge the entries and the `release_note_changesets` lists; then keep only each cohort's own `packages`, `groups`, and `settled_changeset_targets` in its file, and delete a file that has no entries left
+
+  command: monochange step validate
+  help:    Check `monochange.toml` and the command arguments, then rerun the command.

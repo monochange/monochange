@@ -47,6 +47,17 @@ pub const RESERVED_COHORT_IDS: &[&str] = &[DEFAULT_COHORT_ID, "release", "all"];
 /// Workspace-relative directory for gitignored local cache artifacts.
 pub const LOCAL_ARTIFACTS_DIR: &str = ".monochange/local";
 
+/// Workspace-relative prerelease state file of the `default` cohort, which is
+/// also the only state file of a workspace without `[cohort.*]`.
+pub const PRERELEASE_STATE_PATH: &str = ".monochange/prerelease-state.json";
+
+/// Workspace-relative directory holding one prerelease state file per named
+/// cohort.
+pub const COHORT_PRERELEASE_STATE_DIR: &str = ".monochange/prerelease-state";
+
+/// Schema version written to every prerelease state file.
+pub const PRERELEASE_STATE_SCHEMA_VERSION: u32 = 1;
+
 /// Validation error returned when a cohort identifier is empty, reserved, or
 /// violates the `^[a-z0-9]+(?:[-_][a-z0-9]+)*$` syntax rule.
 #[derive(Debug, Clone, Eq, PartialEq, Error)]
@@ -754,6 +765,26 @@ pub fn local_cache_relative_path(file_name: &str, cohort: &CohortSelector) -> Pa
 #[must_use]
 pub fn local_cache_path(root: &Path, file_name: &str, cohort: &CohortSelector) -> PathBuf {
 	root.join(local_cache_relative_path(file_name, cohort))
+}
+
+/// Build the workspace-relative path of the committed prerelease state file for
+/// `cohort`.
+///
+/// The default cohort keeps [`PRERELEASE_STATE_PATH`]. A named cohort uses
+/// `.monochange/prerelease-state/<cohort>.json`, so preparing one cohort never
+/// reads, rewrites, or deletes another cohort's prerelease series.
+#[must_use]
+pub fn prerelease_state_relative_path(cohort: &CohortSelector) -> PathBuf {
+	cohort.as_named().map_or_else(
+		|| PathBuf::from(PRERELEASE_STATE_PATH),
+		|id| Path::new(COHORT_PRERELEASE_STATE_DIR).join(format!("{id}.json")),
+	)
+}
+
+/// Resolve the full path of the prerelease state file for `cohort` under `root`.
+#[must_use]
+pub fn prerelease_state_path(root: &Path, cohort: &CohortSelector) -> PathBuf {
+	root.join(prerelease_state_relative_path(cohort))
 }
 
 #[cfg(test)]

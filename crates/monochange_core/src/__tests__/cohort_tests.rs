@@ -788,3 +788,28 @@ fn cohort_pull_request_settings_add_one_label_and_keep_repository_wide_values() 
 		base
 	);
 }
+
+#[test]
+fn prerelease_state_paths_keep_the_default_file_and_separate_named_cohorts() {
+	let root = Path::new("/workspace");
+	let backend = CohortSelector::named("backend").unwrap();
+	let sdk = CohortSelector::parse("sdk_v2").unwrap();
+
+	assert_eq!(
+		prerelease_state_relative_path(&CohortSelector::Default),
+		Path::new(".monochange/prerelease-state.json")
+	);
+	assert_eq!(
+		prerelease_state_path(root, &backend),
+		root.join(".monochange/prerelease-state/backend.json")
+	);
+	assert_eq!(
+		prerelease_state_path(root, &sdk),
+		root.join(".monochange/prerelease-state/sdk_v2.json")
+	);
+
+	// Only validated ids can select a file, so no id escapes the directory.
+	for invalid in ["../prerelease-state", "a/b", "Backend", "release", ""] {
+		assert!(CohortSelector::parse(invalid).is_err(), "{invalid}");
+	}
+}

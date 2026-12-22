@@ -1,0 +1,11 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_prerelease.rs
+expression: handoff
+---
+---
+web:
+  bump: patch
+  caused_by: ["api"]
+---
+
+# Updated `api` to 1.1.0

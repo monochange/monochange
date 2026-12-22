@@ -1,0 +1,56 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_prerelease.rs
+expression: "[first, second]"
+---
+[
+  {
+    "cohort": "default",
+    "committed_state_changes": [
+      "A .monochange/prerelease-state.json"
+    ],
+    "pending_changesets": [
+      ".changeset/api-1.md",
+      ".changeset/docs-1.md",
+      ".changeset/sdk-1.md"
+    ],
+    "state_versions": {
+      ".monochange/prerelease-state.json": {
+        "cargo:crates/api/Cargo.toml": "1.0.0 -> 1.1.0-alpha.0",
+        "cargo:crates/docs/Cargo.toml": "1.0.0 -> 1.1.0-rc.0",
+        "cargo:crates/js/Cargo.toml": "1.0.0 -> 1.1.0-beta.0",
+        "cargo:crates/swift/Cargo.toml": "1.0.0 -> 1.1.0-beta.0",
+        "sdk": "1.0.0 -> 1.1.0-beta.0"
+      }
+    },
+    "versions": {
+      "api": "1.1.0-alpha.0",
+      "docs": "1.1.0-rc.0",
+      "sdk": "1.1.0-beta.0",
+      "web": "1.0.1"
+    }
+  },
+  {
+    "cohort": "default",
+    "committed_state_changes": [
+      "M .monochange/prerelease-state.json"
+    ],
+    "pending_changesets": [
+      ".changeset/api-1.md",
+      ".changeset/api-2.md",
+      ".changeset/docs-1.md",
+      ".changeset/sdk-1.md"
+    ],
+    "state_versions": {
+      ".monochange/prerelease-state.json": {
+        "cargo:crates/api/Cargo.toml": "1.0.0 -> 1.1.0-alpha.1",
+        "cargo:crates/docs/Cargo.toml": "1.0.0 -> 1.1.0-rc.0",
+        "cargo:crates/js/Cargo.toml": "1.0.0 -> 1.1.0-beta.0",
+        "cargo:crates/swift/Cargo.toml": "1.0.0 -> 1.1.0-beta.0",
+        "sdk": "1.0.0 -> 1.1.0-beta.0"
+      }
+    },
+    "versions": {
+      "api": "1.1.0-alpha.1"
+    }
+  }
+]

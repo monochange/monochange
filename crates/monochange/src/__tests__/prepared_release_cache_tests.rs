@@ -250,3 +250,42 @@ async fn maybe_load_prepared_release_execution_for_cohort_rejects_mismatched_coh
 	assert!(err.to_string().contains("cohort `backend`"));
 	assert!(err.to_string().contains("cohort `sdk`"));
 }
+
+#[test]
+fn input_fingerprint_tracks_only_the_selected_cohort_prerelease_state() {
+	let tempdir = setup_prepared_release_repo();
+	let root = tempdir.path();
+	let backend = CohortSelector::named("backend").unwrap();
+	let selectors = [
+		CohortSelector::Default,
+		backend.clone(),
+		CohortSelector::named("sdk").unwrap(),
+	];
+	let fingerprints = || {
+		selectors.each_ref().map(|cohort| {
+			prepared_release_input_fingerprint_for_specs(root, &[], cohort).expect("fingerprint")
+		})
+	};
+	let write_state = |cohort: &CohortSelector, contents: &str| {
+		let path = prerelease_state_path(root, cohort);
+		fs::create_dir_all(path.parent().expect("parent")).expect("create state directory");
+		fs::write(path, contents).expect("write state");
+	};
+
+	let initial = fingerprints();
+	write_state(&backend, "{\"counter\": 0}");
+	let [default, named, other] = fingerprints();
+	assert_eq!([&default, &other], [&initial[0], &initial[2]]);
+	assert_ne!(named, initial[1]);
+
+	write_state(&backend, "{\"counter\": 1}");
+	assert_ne!(fingerprints()[1], named);
+
+	write_state(&CohortSelector::Default, "{}");
+	let changed = fingerprints();
+	assert_ne!(changed[0], default);
+	assert_eq!(changed[2], other);
+
+	fs::remove_file(prerelease_state_path(root, &backend)).expect("delete state");
+	assert_eq!(fingerprints()[1], initial[1]);
+}

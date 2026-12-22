@@ -212,6 +212,7 @@ mod ci;
 mod ci_migrate;
 mod cohort;
 mod format;
+mod prerelease_state;
 pub use ci::CI_MODEL_PROVIDERS;
 pub use ci::CI_PROVIDERS;
 pub use ci::CiDefault;
@@ -246,6 +247,7 @@ pub use cohort::cohort_interim_guard_errors;
 pub use cohort::load_declared_cohorts;
 pub use cohort::validate_cohort_interim_guards;
 pub use format::format_workspace_configuration;
+pub use prerelease_state::validate_prerelease_state_ownership;
 
 const CONFIG_FILE: &str = "monochange.toml";
 pub const RESERVED_CLI_COMMAND_NAMES: &[&str] = &[
@@ -8197,9 +8199,8 @@ pub fn validate_workspace_with_config(
 	root: &Path,
 	configuration: &WorkspaceConfiguration,
 ) -> MonochangeResult<()> {
-	// patch-coverage:ignore-start -- stale prerelease state rejection is covered by config and CLI integration tests; the closing branch marker is compiler-generated.
 	if !configuration.has_any_prerelease_enabled() {
-		let prerelease_state_path = root.join(".monochange/prerelease-state.json");
+		let prerelease_state_path = root.join(monochange_core::cohort::PRERELEASE_STATE_PATH);
 
 		if prerelease_state_path.exists() {
 			return Err(MonochangeError::Diagnostic(format!(
@@ -8207,9 +8208,20 @@ pub fn validate_workspace_with_config(
 				prerelease_state_path.display()
 			)));
 		}
+
+		prerelease_state::reject_stale_cohort_state(root)?;
 	}
 
-	// patch-coverage:ignore-end
+	let declared_cohorts = load_declared_cohorts(root)?;
+
+	if !declared_cohorts.is_empty()
+		|| root
+			.join(monochange_core::cohort::COHORT_PRERELEASE_STATE_DIR)
+			.exists()
+	{
+		prerelease_state::check_state_ownership(root, configuration, &declared_cohorts, None)?;
+	}
+
 	let changeset_dir = root.join(".changeset");
 
 	if !changeset_dir.exists() {
@@ -8231,7 +8243,6 @@ pub fn validate_workspace_with_config(
 
 	// Build the shared changeset load context once instead of rebuilding lookup
 	// tables and linearly scanning configured packages for every changeset file.
-	let declared_cohorts = load_declared_cohorts(root)?;
 	let load_context =
 		build_changeset_load_context_with_cohorts(configuration, &[], &declared_cohorts);
 

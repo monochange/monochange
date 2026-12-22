@@ -40,7 +40,7 @@
 ## Repository artifacts
 
 - Only `.monochange/local/` may be gitignored. Never add `.monochange/` as a whole to `.gitignore`, and never add a broader pattern that also matches `.monochange/releases/`.
-- The rest of `.monochange/` is committed release state. `.monochange/releases/<id>/release.json` release records and `.monochange/prerelease-state.json` are read from git history by `CommitRelease`, `publish-readiness`, `tag-release`, and provider release automation, so ignoring them makes releases unpublishable.
+- The rest of `.monochange/` is committed release state. `.monochange/releases/<id>/release.json` release records, `.monochange/prerelease-state.json`, and each cohort's `.monochange/prerelease-state/<cohort>.json` are read from git history by `CommitRelease`, `publish-readiness`, `tag-release`, and provider release automation, so ignoring them makes releases unpublishable.
 - `.monochange/local/` is the only home for local artifacts. monochange adds it to `.git/info/exclude` automatically; do not fix local noise by ignoring the parent directory.
 
 ## Agent authority limits

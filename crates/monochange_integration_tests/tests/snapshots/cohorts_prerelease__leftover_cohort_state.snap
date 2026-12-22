@@ -1,0 +1,10 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_prerelease.rs
+expression: "run_err(root, &[\"step\", \"validate\"])"
+---
+error[config.invalid]: workspace validation failed
+
+    prerelease state exists at .monochange/prerelease-state/backend.json but prerelease mode is disabled; prepare the next stable release of cohort `backend` to graduate it, or enable prerelease mode for its members
+
+  command: monochange step validate
+  help:    Check `monochange.toml` and the command arguments, then rerun the command.

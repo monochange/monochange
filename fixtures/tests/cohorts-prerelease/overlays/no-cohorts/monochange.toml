@@ -1,0 +1,29 @@
+[defaults]
+package_type = "cargo"
+
+[package.api]
+path = "crates/api"
+prerelease = "alpha"
+
+[package.docs]
+path = "crates/docs"
+prerelease = "rc"
+
+[package.js]
+path = "crates/js"
+
+[package.swift]
+path = "crates/swift"
+
+[package.web]
+path = "crates/web"
+
+[group.sdk]
+packages = ["js", "swift"]
+version_format = "primary"
+prerelease = "beta"
+
+[source]
+provider = "github"
+owner = "acme"
+repo = "cohorts-prerelease"
