@@ -17,7 +17,8 @@
 //! Each limited response carries the IETF `RateLimit-Policy` and `RateLimit`
 //! fields, and a rejection adds `Retry-After`. Server functions reject with an
 //! encoded `ServerFnError`, so the Leptos client shows the message instead of
-//! failing to decode the body; REST endpoints reject with the same JSON
+//! failing to decode the body; RPC operations reject with the JSON body their
+//! callers read other failures from, and REST endpoints with the same JSON
 //! `{"message": ...}` body as their other errors. OAuth pages return plain text.
 
 use std::collections::HashSet;
@@ -52,6 +53,8 @@ use governor::middleware::StateInformationMiddleware;
 use governor::state::keyed::DefaultKeyedStateStore;
 use monochange_app_api::release_api::ApiError;
 use server_fn::error::FromServerFnError;
+
+use crate::server_fns::operations::FailureBody;
 
 /// Sustained requests per minute for one anonymous client address.
 pub const ANONYMOUS_PER_MINUTE_ENV: &str = "MONOCHANGE_RATE_LIMIT_ANONYMOUS_PER_MINUTE";
@@ -183,8 +186,9 @@ enum Client {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Surface {
 	ServerFunction,
+	/// A leptoskit RPC operation, in the body its callers read.
+	Operation(FailureBody),
 	Rest,
-	CiDecide,
 	OAuth,
 }
 
@@ -240,11 +244,9 @@ impl Decision {
 					.into_response()
 			}
 			Surface::Rest => Json(ApiError { message }).into_response(),
-			Surface::CiDecide => {
-				Json(monochange_app_api::ci_decide::CiDecideError::rate_limited(
-					message,
-				))
-				.into_response()
+			Surface::Operation(body) => {
+				Json(body.json(StatusCode::TOO_MANY_REQUESTS, "rate_limited", &message))
+					.into_response()
 			}
 			Surface::OAuth => message.into_response(),
 		};
@@ -320,8 +322,8 @@ impl RateLimit {
 
 		if oauth_page {
 			Some(Surface::OAuth)
-		} else if crate::server_fns::hosted::is_ci_decide_path(path) {
-			Some(Surface::CiDecide)
+		} else if let Some(body) = FailureBody::of(path) {
+			Some(Surface::Operation(body))
 		} else if self.limits.server_fn_paths.contains(path) {
 			Some(Surface::ServerFunction)
 		} else if (path.starts_with("/api/") && path != WEBHOOK_PATH)
@@ -336,7 +338,10 @@ impl RateLimit {
 
 	fn check(&self, request: &Request, surface: Surface) -> Decision {
 		let limits = &self.limits;
-		let client = if matches!(surface, Surface::OAuth | Surface::CiDecide) {
+		let client = if matches!(
+			surface,
+			Surface::OAuth | Surface::Operation(FailureBody::CiDecide)
+		) {
 			Client::Address(client_address(request))
 		} else {
 			client(request, &limits.jwt_secret)

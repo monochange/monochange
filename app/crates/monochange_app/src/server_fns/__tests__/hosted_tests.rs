@@ -39,13 +39,15 @@ use jsonwebtoken::Algorithm;
 use jsonwebtoken::EncodingKey;
 use jsonwebtoken::Header;
 use jsonwebtoken::encode;
-use leptos::prelude::*;
-use leptos::reactive::computed::ScopedFuture;
+use leptoskit_rpc as rpc;
+use leptoskit_rpc::Operation;
 use leptoskit_rpc::spec::HttpInput;
 use leptoskit_rpc::spec::HttpOutput;
 use leptoskit_rpc::spec::SpecOptions;
 use monochange_app_api::AppSecrets;
 use monochange_app_api::AppState;
+use monochange_app_api::RELEASE_COMMIT_BODY_LIMIT;
+use monochange_app_api::RELEASE_REQUEST_BODY_LIMIT;
 use monochange_app_api::ci_decide;
 use monochange_app_api::ci_decide::CI_DECIDE_MAX_BODY_BYTES;
 use monochange_app_api::ci_decide::CI_DECIDE_PER_HOUR_LIMIT;
@@ -58,6 +60,7 @@ use monochange_app_api::oidc::GITHUB_ACTIONS_ISSUER;
 use monochange_app_api::oidc::OidcVerifier;
 use monochange_app_api::release_api::Caller;
 use monochange_app_api::token_vault::VaultPurpose;
+use monochange_app_api::workflow_api::WORKFLOW_DISPATCH_BODY_LIMIT;
 use monochange_app_db::model_keys::NewModelKey;
 use monochange_app_db::model_keys::create_user_key;
 use monochange_app_db::model_keys::find_key_by_id;
@@ -71,16 +74,14 @@ use rsa::rand_core::OsRng;
 use rsa::traits::PublicKeyParts;
 use serde_json::Value;
 use serde_json::json;
-use server_fn::error::FromServerFnError;
-use server_fn::error::ServerFnErrorErr;
 use tower::ServiceExt;
 use tracing::instrument::WithSubscriber;
 
-use super::HostedCiDecideError;
-use super::HostedRpcError;
-use super::hosted_ci_decide;
-use super::hosted_ci_decide_path;
-use super::hosted_release_commit;
+use super::HostedCiDecide;
+use super::HostedReleaseCommit;
+use super::HostedReleaseRequest;
+use super::HostedWorkflowDispatch;
+use super::is_ci_decide_path;
 use super::is_machine_path;
 
 const API_TOKEN: &str = "test-only-monochange-token";
@@ -379,24 +380,56 @@ async fn release_commits_accept_bodies_up_to_their_own_limit() {
 	assert_eq!(error["status"], 413);
 }
 
+/// Runs `operation` in process for a request that proved `caller`, and
+/// returns the status and code it was refused with.
+async fn refusal<O>(
+	state: &Arc<AppState>,
+	caller: leptoskit_db::Context,
+	operation: O,
+) -> (u16, String)
+where
+	O: Operation<Context = rpc::ActionCx>,
+{
+	let db = state.db.with_context(caller.with(Arc::clone(state)));
+	match rpc::call(&db, operation).await {
+		Err(rpc::Error::Refused { status, code, .. }) => (status, code),
+		Err(error) => panic!("expected a refusal, got {error:?}"),
+		Ok(_) => panic!("the operation ran without its caller"),
+	}
+}
+
 #[tokio::test]
-async fn an_operation_called_without_the_gate_is_unauthenticated() {
+async fn an_operation_called_without_a_verified_workflow_is_unauthenticated() {
 	let github = MockServer::start();
 	let state = state(&github).await;
-	let owner = Owner::new();
-	let (parts, ()) = Request::new(()).into_parts();
-	owner.with(|| {
-		provide_context(state);
-		provide_context(parts);
-	});
 	let request: monochange_core::HostedCommitRequest =
 		serde_json::from_value(commit_request("github", true)["request"].clone()).unwrap();
 
-	let error = owner
-		.with(|| ScopedFuture::new(hosted_release_commit(request)))
-		.await
-		.unwrap_err();
-	assert_eq!(error.status, 401);
+	let refused = refusal(
+		&state,
+		leptoskit_db::Context::new(),
+		HostedReleaseCommit { request },
+	)
+	.await;
+	assert_eq!(refused, (401, "unauthenticated".to_owned()));
+}
+
+#[test]
+fn operations_accept_bodies_as_large_as_their_rest_routes() {
+	let limit = |name| rpc::server::registration(name).unwrap().limits.max_body;
+	assert_eq!(
+		limit(HostedReleaseCommit::NAME),
+		Some(RELEASE_COMMIT_BODY_LIMIT)
+	);
+	assert_eq!(
+		limit(HostedReleaseRequest::NAME),
+		Some(RELEASE_REQUEST_BODY_LIMIT)
+	);
+	assert_eq!(
+		limit(HostedWorkflowDispatch::NAME),
+		Some(WORKFLOW_DISPATCH_BODY_LIMIT)
+	);
+	assert_eq!(limit(HostedCiDecide::NAME), Some(CI_DECIDE_MAX_BODY_BYTES));
 }
 
 #[test]
@@ -406,35 +439,11 @@ fn only_hosted_operations_are_machine_paths() {
 	assert!(is_machine_path("/api/hosted_release_request"));
 	assert!(is_machine_path("/api/hosted_workflow_dispatch"));
 	assert!(is_machine_path("/api/hosted_ci_decide"));
-	assert_eq!(hosted_ci_decide_path(), "/api/hosted_ci_decide");
+	assert!(is_ci_decide_path("/api/hosted_ci_decide"));
+	assert!(!is_ci_decide_path("/api/hosted_release_commit"));
 	assert!(!is_machine_path(&legacy_decide));
 	assert!(!is_machine_path("/api/release-commits"));
 	assert!(!is_machine_path("/api/get_session"));
-}
-
-#[test]
-fn framework_failures_map_to_statuses() {
-	let status = |error: ServerFnErrorErr| HostedRpcError::from_server_fn_error(error).status;
-	assert_eq!(status(ServerFnErrorErr::Args("bad".into())), 400);
-	assert_eq!(status(ServerFnErrorErr::MissingArg("request".into())), 400);
-	assert_eq!(
-		status(ServerFnErrorErr::Deserialization("bad json".into())),
-		400
-	);
-	assert_eq!(
-		status(ServerFnErrorErr::Deserialization(
-			"request body exceeds the size limit".into()
-		)),
-		413
-	);
-	assert_eq!(status(ServerFnErrorErr::ServerError("boom".into())), 500);
-
-	let unknown = HostedRpcError {
-		status: 1000,
-		message: "unknown".into(),
-	};
-	assert_eq!(unknown.status_code(), StatusCode::INTERNAL_SERVER_ERROR);
-	assert_eq!(unknown.to_string(), "HTTP 1000: unknown");
 }
 
 // ---------------------------------------------------------------------------
@@ -662,7 +671,8 @@ impl HttpBody for CountingBody {
 
 #[test]
 fn hosted_ci_decide_is_in_the_public_exported_rpc_spec() {
-	let options = SpecOptions::new("monochange", env!("CARGO_PKG_VERSION"));
+	let mut options = SpecOptions::new("monochange", env!("CARGO_PKG_VERSION"));
+	options.path = crate::server_fns::operations::RPC_PATH.to_owned();
 	let spec = leptoskit_rpc::spec::collect(&options).expect("RPC spec collection must succeed");
 	let public_spec = spec.public();
 
@@ -684,67 +694,6 @@ fn hosted_ci_decide_is_in_the_public_exported_rpc_spec() {
 	assert!(!function.docs.is_empty());
 	assert!(spec.schemas.contains_key("CiDecideRequest"));
 	assert!(spec.schemas.contains_key("CiDecideResponse"));
-}
-
-#[test]
-fn hosted_ci_decide_error_maps_framework_failures_without_echoing_input() {
-	let cases = [
-		(
-			ServerFnErrorErr::Deserialization(
-				"request body exceeds the size limit set by axum's `DefaultBodyLimit`".into(),
-			),
-			413,
-			"request_too_large",
-		),
-		// Untrusted serde text mentioning "size limit" must NOT trigger 413.
-		(
-			ServerFnErrorErr::Deserialization(
-				"unknown field `size limit`, expected `version`".into(),
-			),
-			422,
-			"invalid_request",
-		),
-		(
-			ServerFnErrorErr::Args("SECRET_ARG_VALUE".into()),
-			422,
-			"invalid_request",
-		),
-		(
-			ServerFnErrorErr::MissingArg("SECRET_MISSING".into()),
-			422,
-			"invalid_request",
-		),
-		(
-			ServerFnErrorErr::Request("SECRET_REQ".into()),
-			422,
-			"invalid_request",
-		),
-		(
-			ServerFnErrorErr::ServerError("SECRET_INTERNAL".into()),
-			502,
-			"provider_failed",
-		),
-	];
-
-	for (err, expected_status, expected_code) in cases {
-		let mapped = HostedCiDecideError::from_server_fn_error(err);
-		assert_eq!(mapped.status, expected_status);
-		assert_eq!(mapped.error, expected_code);
-		assert!(!mapped.message.contains("SECRET_"), "{mapped:?}");
-		assert!(!mapped.message.contains("unknown field"), "{mapped:?}");
-		assert!(!mapped.message.contains("DefaultBodyLimit"), "{mapped:?}");
-	}
-
-	let fallback = HostedCiDecideError {
-		status: 9999,
-		error: "provider_failed".into(),
-		message: "provider request failed".into(),
-	};
-	assert_eq!(fallback.status_code(), StatusCode::BAD_GATEWAY);
-	assert_eq!(
-		fallback.to_string(),
-		"HTTP 9999 provider_failed: provider request failed"
-	);
 }
 
 #[tokio::test]
@@ -895,48 +844,29 @@ async fn decide_audience_token_is_refused_by_release_operations_and_callers_cann
 		assert_eq!(error["status"], 401, "{path}");
 	}
 
-	// Direct invocation of hosted_ci_decide without CiDecideCaller (even with a
-	// hosted release `Caller` present in extensions) must return 401 invalid_token.
-	let owner = Owner::new();
-	let mut req = Request::new(());
-	req.extensions_mut().insert(Caller::ApiToken);
-	let (parts, ()) = req.into_parts();
-	owner.with(|| {
-		provide_context(Arc::clone(&state));
-		provide_context(parts);
-	});
-	let decide_req: CiDecideRequest =
+	// A hosted release caller can't run hosted_ci_decide.
+	let request: CiDecideRequest =
 		serde_json::from_value(decide_rpc_payload()["request"].clone()).unwrap();
-	let err = owner
-		.with(|| ScopedFuture::new(hosted_ci_decide(decide_req)))
-		.await
-		.unwrap_err();
-	assert_eq!(err.status, 401);
-	assert_eq!(err.error, "invalid_token");
+	let release_caller = leptoskit_db::Context::new().with(Caller::ApiToken);
+	let refused = refusal(&state, release_caller, HostedCiDecide { request }).await;
+	assert_eq!(refused, (401, "invalid_token".to_owned()));
 
-	// Direct invocation of hosted_release_commit with a CiDecideCaller (and no
-	// release `Caller`) must return 401.
+	// A CI decide caller can't run a hosted release operation.
 	let mut headers = HeaderMap::new();
 	headers.insert(
 		AUTHORIZATION,
 		HeaderValue::from_str(&format!("Bearer {}", decide_oidc_token(90001))).unwrap(),
 	);
-	let ci_caller = ci_decide::authenticate(&state, &headers).await.unwrap();
-	let owner2 = Owner::new();
-	let mut req2 = Request::new(());
-	req2.extensions_mut().insert(ci_caller);
-	let (parts2, ()) = req2.into_parts();
-	owner2.with(|| {
-		provide_context(Arc::clone(&state));
-		provide_context(parts2);
-	});
-	let release_req: monochange_core::HostedCommitRequest =
+	let decide_caller = ci_decide::authenticate(&state, &headers).await.unwrap();
+	let request: monochange_core::HostedCommitRequest =
 		serde_json::from_value(commit_request("github", true)["request"].clone()).unwrap();
-	let err2 = owner2
-		.with(|| ScopedFuture::new(hosted_release_commit(release_req)))
-		.await
-		.unwrap_err();
-	assert_eq!(err2.status, 401);
+	let refused = refusal(
+		&state,
+		leptoskit_db::Context::new().with(decide_caller),
+		HostedReleaseCommit { request },
+	)
+	.await;
+	assert_eq!(refused, (401, "unauthenticated".to_owned()));
 }
 
 #[tokio::test]
@@ -1041,7 +971,8 @@ async fn decide_unknown_fields_oversize_undecodable_and_stream_errors_never_echo
 		);
 	}
 
-	// Stream read error -> 422 invalid_request (not 413), no echo of stream error text.
+	// A body that breaks off is refused as one that can't be read whole, and
+	// the error text of its stream isn't echoed.
 	let (status, body) = post(
 		&app,
 		"/api/hosted_ci_decide",
@@ -1050,9 +981,8 @@ async fn decide_unknown_fields_oversize_undecodable_and_stream_errors_never_echo
 	)
 	.await;
 	let body_text = body.to_string();
-	assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
-	assert_eq!(body["status"], 422);
-	assert_eq!(body["error"], "invalid_request");
+	assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE, "{body}");
+	assert_eq!(body["error"], "request_too_large");
 	assert!(!body_text.contains("SECRET_STREAM_ERROR"), "{body_text}");
 
 	// Oversize body (> 256 KiB) -> 413 request_too_large, no echo of body content.

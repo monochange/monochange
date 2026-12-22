@@ -17,19 +17,20 @@ use axum::http::header::AUTHORIZATION;
 use axum::http::header::CACHE_CONTROL;
 use axum::http::header::CONTENT_TYPE;
 use axum::http::header::ORIGIN;
+use leptoskit_rpc::Operation;
+use leptoskit_rpc::server::registration;
 use monochange_app_api::AppSecrets;
 use monochange_app_api::AppState;
-use monochange_app_api::client_auth::HandoffError;
+use monochange_app_api::client_auth::HANDOFF_BODY_LIMIT;
 use monochange_app_db::client_sessions;
 use monochange_app_db::sql;
 use monochange_shared::code_challenge;
 use serde_json::Value;
 use serde_json::json;
-use server_fn::error::FromServerFnError;
-use server_fn::error::ServerFnErrorErr;
 use tower::ServiceExt;
 
-use super::HandoffRpcError;
+use super::ClientSessionRevoke;
+use super::ClientSessionToken;
 use super::is_handoff_path;
 use super::is_revoke_path;
 
@@ -237,20 +238,11 @@ fn only_sign_in_operations_are_gated() {
 }
 
 #[test]
-fn handoff_errors_map_to_rpc_errors() {
-	let error = HandoffRpcError::from(HandoffError::new(StatusCode::FORBIDDEN, "forbidden"));
-	assert_eq!(error.status_code(), StatusCode::FORBIDDEN);
-	assert_eq!(error.to_string(), "HTTP 403: forbidden");
-
-	let framework = HandoffRpcError::from_server_fn_error(ServerFnErrorErr::ServerError(
-		"context missing".into(),
-	));
-	assert_eq!(framework.status_code(), StatusCode::INTERNAL_SERVER_ERROR);
-	assert_eq!(framework.error, "handoff unavailable");
-
-	let unknown = HandoffRpcError {
-		status: 1000,
-		error: "?".into(),
-	};
-	assert_eq!(unknown.status_code(), StatusCode::INTERNAL_SERVER_ERROR);
+fn sign_in_bodies_stop_at_the_handoff_limit() {
+	for name in [ClientSessionToken::NAME, ClientSessionRevoke::NAME] {
+		assert_eq!(
+			registration(name).unwrap().limits.max_body,
+			Some(HANDOFF_BODY_LIMIT)
+		);
+	}
 }

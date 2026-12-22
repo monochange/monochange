@@ -22,11 +22,9 @@ use monochange_app_db::sql;
 use monochange_app_feedback::embedded::ClientSurface;
 use serde_json::Value;
 use serde_json::json;
-use server_fn::error::FromServerFnError;
-use server_fn::error::ServerFnErrorErr;
 use tower::ServiceExt;
 
-use super::FeedbackRpcError;
+use super::is_iframe_session_path;
 use super::is_sdk_path;
 use super::no_store;
 
@@ -439,6 +437,7 @@ fn only_cross_origin_sdk_operations_are_gated() {
 	assert!(is_sdk_path("/api/feedback_sdk_submit"));
 	assert!(is_sdk_path("/api/feedback_worker_result"));
 	assert!(!is_sdk_path("/api/feedback_iframe_session"));
+	assert!(is_iframe_session_path("/api/feedback_iframe_session"));
 	assert!(!is_sdk_path("/api/v1/feedback/1/items"));
 }
 
@@ -448,23 +447,4 @@ fn rate_limited_answers_say_when_to_retry() {
 	no_store(&mut headers, StatusCode::TOO_MANY_REQUESTS);
 	assert_eq!(headers["retry-after"], "60");
 	assert_eq!(headers["cache-control"], "no-store");
-}
-
-#[test]
-fn framework_failures_carry_codes() {
-	let failure = |error| FeedbackRpcError::from_server_fn_error(error);
-	let invalid = failure(ServerFnErrorErr::Args("bad".into()));
-	assert_eq!(
-		(invalid.status, invalid.code.as_str()),
-		(400, "invalid_input")
-	);
-	let broken = failure(ServerFnErrorErr::ServerError("boom".into()));
-	assert_eq!((broken.status, broken.code.as_str()), (500, "unavailable"));
-	let unknown = FeedbackRpcError {
-		status: 1000,
-		code: "odd".into(),
-		message: "unknown".into(),
-	};
-	assert_eq!(unknown.status_code(), StatusCode::INTERNAL_SERVER_ERROR);
-	assert_eq!(unknown.to_string(), "HTTP 1000 odd: unknown");
 }
