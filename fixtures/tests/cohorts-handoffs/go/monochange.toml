@@ -1,0 +1,15 @@
+[defaults]
+package_type = "go"
+parent_bump = "patch"
+
+# Go modules take their version from release tags.
+[package.core]
+path = "core"
+tag = true
+
+[package.service]
+path = "service"
+tag = true
+
+[cohort.backend]
+members = ["core"]

@@ -1,0 +1,30 @@
+[defaults]
+package_type = "cargo"
+parent_bump = "patch"
+
+[defaults.changelog]
+path = "{{ path }}/CHANGELOG.md"
+
+[package.api-types]
+path = "crates/api-types"
+
+[package.app]
+path = "crates/app"
+
+[package.client]
+path = "crates/client"
+
+[package.docs]
+path = "crates/docs"
+
+[package.js]
+path = "crates/js"
+
+[package.swift]
+path = "crates/swift"
+
+[group.sdk]
+packages = ["js", "swift"]
+
+[group.sdk.changelog]
+path = "crates/js/SDK_CHANGELOG.md"

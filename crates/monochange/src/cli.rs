@@ -2102,15 +2102,17 @@ pub(crate) fn build_cohorts_subcommand() -> Command {
 		.subcommand_required(true)
 		.arg_required_else_help(true)
 		.after_help(
-			"Examples:\n  monochange cohorts list\n  monochange cohorts list --format json\n\n\
+			"Examples:\n  monochange cohorts list\n  monochange cohorts list --format json\n  \
+monochange preview --cohort all\n\n\
 Configure opt-in release cohorts under `[cohort.<id>]` in `monochange.toml`. \
 Set `cross_cohort_bumps` on the consuming cohort that would receive a propagated bump \
 (`\"handoff\"` default, `\"ignore\"`, or `\"error\"`). Override only changed keys under \
 `[cohort.<id>.pull_requests]` (omitted keys inherit `[source.pull_requests]`; `enabled`, \
 `base`, `branch_prefix`, and `sync` stay global). For multiple cutting cohorts sharing a \
 global branch template, override only `[cohort.<id>.pull_requests.cut].branch_template = \
-\"release/{{ cohort }}/{{ cut_id }}\"`. Cohort-scoped release planning and cut-strategy \
-cohort releases are not enabled yet.",
+\"release/{{ cohort }}/{{ cut_id }}\"`. Preview one cohort's release with \
+`monochange preview --cohort <id>`, or every cohort with `--cohort all`. Only \
+`strategy = \"cut\"` is not available for cohorts yet.",
 		)
 		.subcommand(
 			Command::new("list")
@@ -2121,8 +2123,8 @@ Prints each cohort's `id`, `members` (owners), `pending_changesets` (count and p
 `release_branch`, `strategy`, `cross_cohort_bumps` (`handoff`, `ignore`, or `error` on \
 the consuming cohort), and `latest`. Omitted `[cohort.<id>.pull_requests]` fields inherit \
 `[source.pull_requests]` (`enabled`, `base`, `branch_prefix`, and `sync` stay global). \
-This read-only command remains usable to inspect valid `[cohort.*]` configuration while \
-interim validation and planning guards are active.",
+This command only reads the configuration, so it also works for cohorts with \
+`strategy = \"cut\"`, which cannot be released yet.",
 				)
 				.arg(format_arg(DATA_OUTPUT_FORMATS)),
 		)

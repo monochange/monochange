@@ -1010,26 +1010,8 @@ fn cohort_all_dry_run_emits_deterministic_json_array_with_zero_writes() {
 }
 
 #[test]
-fn cross_cohort_propagation_guard_and_cut_guard_fail_closed() {
-	// 1. Cross-cohort propagation guard fails closed naming the exact edge.
-	let cross_dir = setup_fixture_from(
-		env!("CARGO_MANIFEST_DIR"),
-		"cohorts-planning/cross-cohort-dep",
-	);
-	let cross_out = run_monochange(
-		cross_dir.path(),
-		&["preview", "--cohort", "backend", "--format", "json"],
-	);
-	assert!(!cross_out.status.success());
-	let cross_err = stderr_str(&cross_out);
-	assert!(cross_err.contains("cross-cohort dependency bump"));
-	assert!(cross_err.contains("api-types"));
-	assert!(cross_err.contains("backend"));
-	assert!(cross_err.contains("sdk"));
-
-	insta::assert_snapshot!("cross_cohort_propagation_guard_error", cross_err);
-
-	// 2. Same dependency edge with `parent_bump = "none"` does NOT propagate and succeeds.
+fn disabled_propagation_hands_off_nothing_and_cut_guard_fails_closed() {
+	// 1. A cross-cohort dependency with `parent_bump = "none"` neither bumps nor hands off.
 	let no_prop_dir = setup_fixture_from(
 		env!("CARGO_MANIFEST_DIR"),
 		"cohorts-planning/cross-cohort-dep-no-prop",
@@ -1051,8 +1033,9 @@ fn cross_cohort_propagation_guard_and_cut_guard_fail_closed() {
 		.map(|t| t["id"].as_str().unwrap())
 		.collect();
 	assert_eq!(targets, vec!["api-types"]);
+	assert_eq!(no_prop_json.get("handoff_changesets"), None);
 
-	// 3. Preserved cut guard blocks cut cohorts even with an explicit `--cohort`.
+	// 2. Preserved cut guard blocks cut cohorts even with an explicit `--cohort`.
 	let cut_dir = setup_fixture_from(env!("CARGO_MANIFEST_DIR"), "cohorts/valid-cut-overrides");
 	let cut_out = run_monochange(
 		cut_dir.path(),

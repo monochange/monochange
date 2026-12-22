@@ -1,0 +1,5 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_handoffs.rs
+expression: text(&output.stderr)
+---
+warning: `@acme/site` (cohort `default`) requires `@acme/api` `latest`, which monochange cannot compare with the new version 2.0.0; check the constraint by hand

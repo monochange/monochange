@@ -1,0 +1,41 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_handoffs.rs
+expression: summary(&prepared)
+---
+{
+  "changed_files": [
+    "crates/api-types/CHANGELOG.md",
+    "crates/api-types/Cargo.toml",
+    "crates/app/CHANGELOG.md",
+    "crates/app/Cargo.toml",
+    "crates/client/CHANGELOG.md",
+    "crates/client/Cargo.toml",
+    "crates/docs/CHANGELOG.md",
+    "crates/docs/Cargo.toml",
+    "crates/js/CHANGELOG.md",
+    "crates/js/Cargo.toml",
+    "crates/js/SDK_CHANGELOG.md",
+    "crates/swift/CHANGELOG.md",
+    "crates/swift/Cargo.toml"
+  ],
+  "deleted_changesets": [
+    ".changeset/api-types-rename.md",
+    ".changeset/js-retry.md"
+  ],
+  "handoff_changesets": null,
+  "release_targets": [
+    "api-types 2.0.0",
+    "app 1.0.1",
+    "client 1.0.1",
+    "docs 1.0.1",
+    "sdk 1.1.0"
+  ],
+  "released_packages": [
+    "api-types",
+    "app",
+    "client",
+    "docs",
+    "js",
+    "swift"
+  ]
+}

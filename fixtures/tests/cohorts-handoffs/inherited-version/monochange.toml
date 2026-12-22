@@ -1,0 +1,14 @@
+[defaults]
+package_type = "cargo"
+
+[package.api]
+path = "crates/api"
+
+[package.sdk]
+path = "crates/sdk"
+
+[cohort.backend]
+members = ["api"]
+
+[cohort.sdk]
+members = ["sdk"]

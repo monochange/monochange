@@ -1,7 +1,0 @@
----
-source: crates/monochange_integration_tests/tests/cohorts_planning.rs
-expression: cross_err
----
-error[config.invalid]: propagated bump would cross release cohorts along dependency edge `api-types` (cohort `backend`) -> `sdk` (cohort `sdk`); cross-cohort dependency bumps are not supported yet
-  command: monochange preview
-  help:    Check `monochange.toml` and the command arguments, then rerun the command.

@@ -1,0 +1,24 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_handoffs.rs
+expression: summary(&docs)
+---
+{
+  "changed_files": [
+    "Cargo.toml",
+    "crates/docs/CHANGELOG.md",
+    "crates/docs/Cargo.toml"
+  ],
+  "deleted_changesets": [
+    ".changeset/handoff-6016cae71ed43a70.md",
+    ".changeset/handoff-a558da31b31a6b17.md",
+    ".changeset/handoff-a55c3031b31d3310.md",
+    ".changeset/handoff-dc921eef60b15411.md"
+  ],
+  "handoff_changesets": null,
+  "release_targets": [
+    "docs 1.0.1"
+  ],
+  "released_packages": [
+    "docs"
+  ]
+}

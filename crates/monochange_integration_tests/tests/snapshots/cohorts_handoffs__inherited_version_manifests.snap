@@ -1,0 +1,29 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_handoffs.rs
+expression: "render(&durable_files(root), |path| path.ends_with(\"Cargo.toml\"))"
+---
+=== Cargo.toml ===
+[workspace]
+members = ["crates/*"]
+resolver = "2"
+
+[workspace.package]
+version = "1.0.0"
+
+[workspace.dependencies]
+api = { path = "crates/api", version = "2.0.0" }
+
+=== crates/api/Cargo.toml ===
+[package]
+name = "api"
+version = "2.0.0"
+edition = "2021"
+
+=== crates/sdk/Cargo.toml ===
+[package]
+name = "sdk"
+version = { workspace = true }
+edition = "2021"
+
+[dependencies]
+api = { version = "2.0.0", path = "../api" }

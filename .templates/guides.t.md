@@ -641,11 +641,39 @@ members = ["client-libs"] # group id, listed once
 cross_cohort_bumps = "error" # "handoff" (default) | "ignore" | "error"
 ```
 
-When a dependency changes, set `cross_cohort_bumps` on the cohort that **would receive** the extra bump. Use `"error"` to block the originating release, `"handoff"` (the default) to request a later bump, or `"ignore"` to skip it. Until cross-cohort handoff planning lands, any propagated cross-cohort dependency bump fails closed and names the exact dependency edge.
+Set `cross_cohort_bumps` on the cohort that **depends on** another cohort's packages. It decides what happens when a release would also bump a package in this cohort:
+
+| Policy                | When a dependency in another cohort is released                                                                                                                                                              |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `"handoff"` (default) | Adds a `.changeset/handoff-<hash>.md` patch changeset for the dependent packages, and updates their dependency constraints when those exclude the new version. The `default` cohort always uses this policy. |
+| `"ignore"`            | Leaves the cohort alone, and warns when one of its dependency constraints excludes the new version.                                                                                                          |
+| `"error"`             | Stops the other cohort's release before anything is written, and names each blocked dependency.                                                                                                              |
+
+A handoff never releases the dependent package itself: the package keeps its version, and its own pending changesets stay in place. For example, when `sdk` depends on `api-types`, releasing `api-types` 2.0.0 adds this file, which the `sdk` cohort's next release consumes like any other changeset:
+
+```markdown
+---
+sdk:
+  bump: patch
+  caused_by: ["api-types"]
+---
+
+# Updated `api-types` to 2.0.0
+```
+
+- Edit the generated changeset if the dependent package needs a larger bump or a better note. Describe the package's own changes in a separate changeset, so that they also reach its dependents when cohorts depend on each other.
+- Each released package normally adds one changeset per dependent cohort. Preparing the same release again produces the same file names.
+- Cohorts can depend on each other in a cycle, for example through development dependencies. `caused_by` then also lists the earlier releases, and a bump is never handed back to a package or group that caused it. A new change in any of the cohorts still goes around once. If separate causes led to one release, each cause gets its own changeset.
+- The release record lists the generated files under `handoff_changesets`.
+- Each constraint is checked on its own. If a package lists the same dependency for production and development, only the ranges that exclude the new version change.
+- A warning names every constraint that needs a manual check: tags, URLs, and other values that are not version ranges, and Go requirements on another major version, because the import path changes too. Local paths are left alone.
+- Prereleases add no handoff changesets and do not change other cohorts' constraints.
+- Dependencies that do not propagate, such as those with `parent_bump = "none"`, are not handed off.
+- Versions in the root `[workspace.dependencies]` table are updated under every policy when they exclude the new version, because the whole Cargo workspace shares them.
 
 For independent frozen cuts, set `strategy = "cut"` under each `[cohort.<id>.pull_requests]`. If multiple cohorts inherit a shared branch template, override only `branch_template = "release/{{ cohort }}/{{ cut_id }}"` under each `[cohort.<id>.pull_requests.cut]`. Omitted settings inherit the global `[source.pull_requests]` values; repository-wide keys (`enabled`, `base`, `branch_prefix`, and `sync`) stay under `[source.pull_requests]`. Keep each changeset within one cohort and preserve its bump and relevant detail when splitting it (`monochange create` automatically splits multi-cohort target selections into separate cohort-scoped files).
 
-> **Current scope:** Rolling cohorts support `monochange step validate`, cohort-scoped release planning (`--cohort <id>` and `--cohort all --dry-run`), one rolling release pull request per cohort through local or hosted `CommitRelease` and `OpenReleaseRequest`, cohort-keyed `.monochange/releases/<cohort>-<hash>/release.json` records (`schema_version = "0.13"`), cohort-keyed `.monochange/local/` caches, `{{ cohort }}` in `when` expressions and `Command` templates, auto-split `monochange create`, and cohort-aware `affected-packages`. Remaining interim guards keep `strategy = "cut"` and cross-cohort dependency propagation bumps failing closed until their respective layers land. Workspaces without `[cohort.*]` behave identically to today.
+> **Current scope:** Rolling cohorts support `monochange step validate`, cohort-scoped release planning (`--cohort <id>` and `--cohort all --dry-run`), one rolling release pull request per cohort through local or hosted `CommitRelease` and `OpenReleaseRequest`, cohort-keyed `.monochange/releases/<cohort>-<hash>/release.json` records (`schema_version = "0.13"`), cohort-keyed `.monochange/local/` caches, `{{ cohort }}` in `when` expressions and `Command` templates, auto-split `monochange create`, cohort-aware `affected-packages`, and `cross_cohort_bumps`. `strategy = "cut"` is not supported yet and fails validation. Workspaces without `[cohort.*]` behave identically to today.
 
 Additional rules:
 

@@ -1,0 +1,12 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_handoffs.rs
+expression: "render(&after, |path| path.starts_with(\".changeset/\"))"
+---
+=== .changeset/handoff-5f944a4542f2267a.md ===
+---
+service:
+  bump: patch
+  caused_by: ["core"]
+---
+
+# Updated `core` to 2.0.0

@@ -1,0 +1,5 @@
+---
+source: crates/monochange_graph/src/__tests__/lib_tests.rs
+expression: error.to_string()
+---
+config error: this release would bump packages in other cohorts that set `cross_cohort_bumps = "error"`: `api` (cohort `backend`) -> `sdk` (cohort `sdk`), `worker` (cohort `backend`) -> `sdk` (cohort `sdk`); put both packages of each edge in one cohort, or set `[cohort.sdk].cross_cohort_bumps` to `handoff` (release the dependent later) or `ignore` (no bump)

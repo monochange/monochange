@@ -1,7 +1,0 @@
-[package]
-name = "sdk"
-version = "1.0.0"
-edition = "2021"
-
-[dependencies]
-api-types = { version = "1.0.0", path = "../api-types" }

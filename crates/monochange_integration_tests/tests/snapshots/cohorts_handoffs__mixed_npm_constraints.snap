@@ -1,0 +1,40 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_handoffs.rs
+expression: "render(&durable_files(root), |path| path.ends_with(\"package.json\"))"
+---
+=== package.json ===
+{
+  "name": "root",
+  "private": true,
+  "workspaces": ["packages/*"]
+}
+
+=== packages/api/package.json ===
+{
+  "name": "@acme/api",
+  "version": "2.0.0"
+}
+
+=== packages/site/package.json ===
+{
+  "name": "@acme/site",
+  "version": "1.0.0",
+  "dependencies": {
+    "@acme/api": "latest"
+  }
+}
+
+=== packages/web/package.json ===
+{
+  "name": "@acme/web",
+  "version": "1.0.0",
+  "dependencies": {
+    "@acme/api": "^2.0.0"
+  },
+  "devDependencies": {
+    "@acme/api": "workspace:^2.0.0"
+  },
+  "peerDependencies": {
+    "@acme/api": ">=1.0.0 <4.0.0"
+  }
+}

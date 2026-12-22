@@ -53,6 +53,9 @@ use tokio::task::JoinHandle;
 use tokio::time::timeout;
 use typed_builder::TypedBuilder;
 
+use crate::cohort_handoff::build_external_constraint_updates;
+use crate::cohort_handoff::build_handoff_changesets;
+use crate::cohort_handoff::keep_inherited_workspace_versions;
 use crate::interactive;
 use crate::release_artifacts::resolve_release_datetime;
 use crate::release_record::discover_release_record_for_cohort;
@@ -170,7 +173,7 @@ fn prerelease_state_path(root: &Path) -> PathBuf {
 	root.join(PRERELEASE_STATE_PATH)
 }
 
-fn package_config_id(package: &PackageRecord) -> &str {
+pub(crate) fn package_config_id(package: &PackageRecord) -> &str {
 	package
 		.metadata
 		.get("config_id")
@@ -2828,6 +2831,7 @@ pub fn plan_release(root: &Path, changes_path: &Path) -> MonochangeResult<Releas
 	let change_signals =
 		monochange_config::load_changeset_file_with_context(changes_path, &context)?.signals;
 	build_release_plan_from_signals_for_cohort(&loaded, &discovery, &change_signals)
+		.map(|(plan, _)| plan)
 }
 
 #[tracing::instrument(skip_all)]
@@ -3297,35 +3301,40 @@ pub(crate) async fn prepare_release_execution_with_loaded_for_cohort(
 	}
 
 	// patch-coverage:ignore-end
-	let mut plan = measure_prepare_phase(&mut phase_timings, "build release plan", || {
-		if configuration.prerelease.enabled && change_signals.is_empty() {
-			let mut synthesized = synthesize_no_changeset_prerelease_plan_for_workspace(
-				&planning_discovery,
-				configuration,
-			);
-			if cohorts_configured {
-				let package_by_id = planning_discovery
-					.packages
-					.iter()
-					.map(|package| (package.id.as_str(), package))
-					.collect::<BTreeMap<_, _>>();
-				synthesized
-					.groups
-					.retain(|group| loaded.cohort_for_owner(&group.group_id) == selected_cohort_id);
-				synthesized.decisions.retain(|decision| {
-					package_by_id
-						.get(decision.package_id.as_str())
-						.is_some_and(|package| {
-							loaded.cohort_for_package(package_config_id(package))
-								== selected_cohort_id
-						})
-				});
+	let (mut plan, handoffs) =
+		measure_prepare_phase(&mut phase_timings, "build release plan", || {
+			if configuration.prerelease.enabled && change_signals.is_empty() {
+				let mut synthesized = synthesize_no_changeset_prerelease_plan_for_workspace(
+					&planning_discovery,
+					configuration,
+				);
+				if cohorts_configured {
+					let package_by_id = planning_discovery
+						.packages
+						.iter()
+						.map(|package| (package.id.as_str(), package))
+						.collect::<BTreeMap<_, _>>();
+					synthesized.groups.retain(|group| {
+						loaded.cohort_for_owner(&group.group_id) == selected_cohort_id
+					});
+					synthesized.decisions.retain(|decision| {
+						package_by_id
+							.get(decision.package_id.as_str())
+							.is_some_and(|package| {
+								loaded.cohort_for_package(package_config_id(package))
+									== selected_cohort_id
+							})
+					});
+				}
+				Ok((synthesized, Vec::new()))
+			} else {
+				build_release_plan_from_signals_for_cohort(
+					loaded,
+					&planning_discovery,
+					&change_signals,
+				)
 			}
-			Ok(synthesized)
-		} else {
-			build_release_plan_from_signals_for_cohort(loaded, &planning_discovery, &change_signals)
-		}
-	})?;
+		})?;
 
 	if any_prerelease_enabled {
 		prune_unchanged_selective_prereleases(
@@ -3390,6 +3399,7 @@ pub(crate) async fn prepare_release_execution_with_loaded_for_cohort(
 					dry_run,
 					versioning: ResolvedReleaseValues::default(),
 				},
+				handoff_changesets: Vec::new(),
 				file_diffs: Vec::new(),
 				phase_timings,
 				warnings: Vec::new(),
@@ -3451,6 +3461,22 @@ pub(crate) async fn prepare_release_execution_with_loaded_for_cohort(
 		.decisions
 		.iter()
 		.all(|decision| !decision.recommended_bump.is_release());
+	let in_selected_cohort = |package: &PackageRecord| {
+		!cohorts_configured
+			|| loaded.cohort_for_package(package_config_id(package)) == selected_cohort_id
+	};
+	// Manifests of other cohorts are only touched when a constraint must change;
+	// see `build_external_constraint_updates`.
+	let manifest_packages: std::borrow::Cow<'_, [PackageRecord]> = if cohorts_configured {
+		discovery
+			.packages
+			.iter()
+			.filter(|package| in_selected_cohort(package))
+			.cloned()
+			.collect()
+	} else {
+		std::borrow::Cow::Borrowed(&discovery.packages)
+	};
 
 	let ((changelog_targets_result, manifest_updates_result), lockfile_commands_result) =
 		rayon::join(
@@ -3466,7 +3492,7 @@ pub(crate) async fn prepare_release_execution_with_loaded_for_cohort(
 							if all_manifests_skipped {
 								Ok(Vec::new())
 							} else {
-								build_manifest_updates_parallel(&discovery.packages, &manifest_plan)
+								build_manifest_updates_parallel(&manifest_packages, &manifest_plan)
 							}
 						})
 					},
@@ -3500,7 +3526,7 @@ pub(crate) async fn prepare_release_execution_with_loaded_for_cohort(
 	.await?;
 	// Explicit versioned-file fields and prefixes must take precedence over
 	// automatic dependency synchronization before lockfile commands run.
-	let dependency_sync_updates = measure_prepare_phase(
+	let mut dependency_sync_updates = measure_prepare_phase(
 		&mut phase_timings,
 		"sync internal dependency constraints",
 		|| {
@@ -3517,7 +3543,47 @@ pub(crate) async fn prepare_release_execution_with_loaded_for_cohort(
 			}
 		},
 	)?;
-	let manifest_updates = merge_file_updates(manifest_updates, dependency_sync_updates);
+	if cohorts_configured {
+		let external_manifests = discovery
+			.packages
+			.iter()
+			.filter(|package| !in_selected_cohort(package))
+			.map(|package| root.join(&package.manifest_path))
+			.collect::<BTreeSet<_>>();
+		dependency_sync_updates
+			.retain(|update| !external_manifests.contains(&root.join(&update.path)));
+	}
+
+	let mut manifest_updates = merge_file_updates(manifest_updates, dependency_sync_updates);
+	let mut constraint_warnings = Vec::new();
+
+	if cohorts_configured {
+		keep_inherited_workspace_versions(
+			root,
+			discovery
+				.packages
+				.iter()
+				.filter(|package| !in_selected_cohort(package)),
+			&mut manifest_updates,
+		)?;
+		let external = measure_prepare_phase(
+			&mut phase_timings,
+			"update dependency constraints of other cohorts",
+			|| {
+				build_external_constraint_updates(
+					root,
+					loaded,
+					&discovery,
+					&manifest_plan,
+					cohort,
+					&manifest_updates,
+				)
+			},
+		)?;
+		manifest_updates = merge_file_updates(manifest_updates, external.updates);
+		constraint_warnings = external.warnings;
+	}
+
 	let versioned_file_updates = if all_manifests_skipped {
 		Vec::new()
 	} else {
@@ -3538,7 +3604,8 @@ pub(crate) async fn prepare_release_execution_with_loaded_for_cohort(
 		build_release_targets(configuration, &discovery.packages, &plan, &changeset_paths),
 	)
 	.await;
-	let (lockfile_commands, warnings) = lockfile_commands_result.0?;
+	let (lockfile_commands, mut warnings) = lockfile_commands_result.0?;
+	warnings.extend(constraint_warnings);
 	let mut package_publications =
 		build_package_publication_targets(configuration, &discovery.packages, &plan);
 	if any_prerelease_enabled {
@@ -3726,10 +3793,17 @@ pub(crate) async fn prepare_release_execution_with_loaded_for_cohort(
 		.as_ref()
 		.map(|prepared| vec![prepared.state_update.clone()])
 		.unwrap_or_default();
+	let handoff_updates =
+		build_handoff_changesets(root, loaded, &discovery.packages, &plan, &handoffs)?;
+	let handoff_changesets = handoff_updates
+		.iter()
+		.map(|update| fast_relative(&update.path))
+		.collect::<Vec<_>>();
 	let base_updates = [
 		versioned_file_updates.clone(),
 		changelog_file_updates.clone(),
 		prerelease_state_updates,
+		handoff_updates,
 	]
 	.concat();
 	tracing::debug!(
@@ -3907,6 +3981,7 @@ pub(crate) async fn prepare_release_execution_with_loaded_for_cohort(
 			dry_run,
 			versioning,
 		},
+		handoff_changesets,
 		file_diffs,
 		phase_timings,
 		warnings,
@@ -4138,6 +4213,7 @@ fn empty_prepared_release_execution(
 			dry_run,
 			versioning: ResolvedReleaseValues::default(),
 		},
+		handoff_changesets: Vec::new(),
 		file_diffs: Vec::new(),
 		phase_timings,
 		warnings: Vec::new(),

@@ -1,0 +1,7 @@
+[workspace]
+members = ["crates/*"]
+resolver = "2"
+
+[workspace.dependencies]
+api-types = { path = "crates/api-types", version = "1.0.0" }
+client = { path = "crates/client", version = "1.0.0" }

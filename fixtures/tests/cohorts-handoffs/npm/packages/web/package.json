@@ -1,0 +1,13 @@
+{
+  "name": "@acme/web",
+  "version": "1.0.0",
+  "dependencies": {
+    "@acme/api": "^1.0.0"
+  },
+  "devDependencies": {
+    "@acme/api": "workspace:^1.0.0"
+  },
+  "peerDependencies": {
+    "@acme/api": ">=1.0.0 <4.0.0"
+  }
+}

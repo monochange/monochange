@@ -472,7 +472,7 @@ fn push_change(
 	}
 }
 
-fn parse_python_dependency_name(spec: &str) -> Option<String> {
+pub(crate) fn parse_python_dependency_name(spec: &str) -> Option<String> {
 	let name = spec
 		.chars()
 		.take_while(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | '.'))

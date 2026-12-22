@@ -1,0 +1,6 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_handoffs.rs
+expression: text(&output.stderr)
+---
+error[config.invalid]: this release would bump packages in other cohorts that set `cross_cohort_bumps = "error"`: `api-types` (cohort `backend`) -> `app` (cohort `app`), `api-types` (cohort `backend`) -> `js` (cohort `sdk`), `api-types` (cohort `backend`) -> `swift` (cohort `sdk`), `client` (cohort `backend`) -> `js` (cohort `sdk`); put both packages of each edge in one cohort, or set `[cohort.app].cross_cohort_bumps` and `[cohort.sdk].cross_cohort_bumps` to `handoff` (release the dependent later) or `ignore` (no bump)
+  command: monochange step prepare-release

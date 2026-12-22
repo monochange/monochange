@@ -1,0 +1,358 @@
+//! Writes one cohort's release makes on behalf of other cohorts: hand-off
+//! changesets and dependency constraints that no longer admit a new version.
+//!
+//! Nothing here touches disk. Every function returns the updates to apply with
+//! the rest of the release, so previews stay read-only and a failure leaves the
+//! workspace unchanged.
+
+use std::collections::BTreeMap;
+use std::collections::BTreeSet;
+use std::path::Path;
+use std::path::PathBuf;
+
+use monochange_config::LoadedWorkspaceConfiguration;
+use monochange_core::BumpSeverity;
+use monochange_core::DiscoveryReport;
+use monochange_core::Ecosystem;
+use monochange_core::MonochangeError;
+use monochange_core::MonochangeResult;
+use monochange_core::PackageRecord;
+use monochange_core::ReleasePlan;
+use monochange_core::cohort::CohortSelector;
+use monochange_core::cohort::CrossCohortBumps;
+use monochange_graph::CohortHandoff;
+use monochange_graph::handoff_changeset_file_name;
+use semver::Version;
+
+use crate::FileUpdate;
+use crate::cohort_constraints::review_constraints;
+use crate::cohort_constraints::update_cargo_workspace_dependencies;
+use crate::prepared_release_cache::content_hash;
+use crate::sync;
+use crate::versioned_files::released_versions_by_record_id;
+use crate::workspace_ops::package_config_id;
+use crate::workspace_ops::push_change_target_markdown;
+
+/// Updates to manifests this release's cohort does not own.
+#[derive(Debug, Default)]
+pub(crate) struct ExternalConstraintUpdates {
+	pub(crate) updates: Vec<FileUpdate>,
+	pub(crate) warnings: Vec<String>,
+}
+
+/// Return the `cross_cohort_bumps` policy of the consuming cohort `cohort_id`.
+fn consumer_policy(loaded: &LoadedWorkspaceConfiguration, cohort_id: &str) -> CrossCohortBumps {
+	loaded
+		.cohorts
+		.iter()
+		.find(|cohort| cohort.id == cohort_id)
+		.map(|cohort| cohort.cross_cohort_bumps)
+		.unwrap_or_default()
+}
+
+/// Stable versions `plan` releases, keyed by package record id.
+///
+/// Prereleases never reach other cohorts: a stable package must not be moved
+/// to a prerelease dependency.
+fn stable_released_versions(plan: &ReleasePlan) -> BTreeMap<String, Version> {
+	released_versions_by_record_id(plan)
+		.into_iter()
+		.filter_map(|(package_id, version)| Some((package_id, Version::parse(&version).ok()?)))
+		.filter(|(_, version)| version.pre.is_empty())
+		.collect()
+}
+
+/// Render the hand-off changesets for the bumps that stopped at a cohort
+/// boundary, sorted by path.
+///
+/// Each released package gets one changeset per consuming cohort, so every file
+/// targets a single cohort. When cohorts depend on each other in a cycle,
+/// `caused_by` also lists the releases that led to this one, and causes with
+/// different histories get their own file. The file name is a hash of the
+/// contents: preparing the same release again produces the same files, and a
+/// later release never overwrites a note that is still pending.
+///
+/// # Errors
+///
+/// Returns [`MonochangeError`] if a changeset target cannot be rendered.
+pub(crate) fn build_handoff_changesets(
+	root: &Path,
+	loaded: &LoadedWorkspaceConfiguration,
+	packages: &[PackageRecord],
+	plan: &ReleasePlan,
+	handoffs: &[CohortHandoff],
+) -> MonochangeResult<Vec<FileUpdate>> {
+	let config_ids = packages
+		.iter()
+		.map(|package| (package.id.as_str(), package_config_id(package)))
+		.collect::<BTreeMap<_, _>>();
+	let released_versions = stable_released_versions(plan);
+	let mut targets = BTreeMap::<(Vec<&str>, &str), (&Version, BTreeSet<&str>)>::new();
+
+	for handoff in handoffs {
+		let (Some(version), Some(source), Some(dependent)) = (
+			released_versions.get(&handoff.source_package_id),
+			config_ids.get(handoff.source_package_id.as_str()),
+			config_ids.get(handoff.dependent_package_id.as_str()),
+		) else {
+			continue;
+		};
+
+		let ancestors = handoff
+			.ancestor_package_ids
+			.iter()
+			.filter_map(|package_id| config_ids.get(package_id.as_str()));
+		let caused_by = std::iter::once(source).chain(ancestors).copied().collect();
+
+		targets
+			.entry((caused_by, loaded.cohort_for_package(dependent)))
+			.or_insert_with(|| (version, BTreeSet::new()))
+			.1
+			.insert(dependent);
+	}
+
+	let mut updates = targets
+		.into_iter()
+		.map(|((caused_by, _), (version, dependents))| {
+			let source = caused_by.first().copied().unwrap_or_default();
+			let caused_by = caused_by
+				.iter()
+				.map(ToString::to_string)
+				.collect::<Vec<_>>();
+			let mut contents = String::from("---\n");
+
+			for dependent in dependents {
+				push_change_target_markdown(
+					&mut contents,
+					&loaded.configuration,
+					dependent,
+					BumpSeverity::Patch,
+					None,
+					None,
+					&caused_by,
+				)?;
+			}
+
+			let summary = format!("---\n\n# Updated `{source}` to {version}\n");
+			contents.push_str(&summary);
+			let file_name = handoff_changeset_file_name(content_hash(contents.as_bytes()));
+
+			Ok(FileUpdate {
+				path: root.join(".changeset").join(file_name),
+				content: contents.into_bytes(),
+			})
+		})
+		.collect::<MonochangeResult<Vec<_>>>()?;
+	updates.sort_by(|left, right| left.path.cmp(&right.path));
+
+	Ok(updates)
+}
+
+/// Restore `[workspace.package].version` where packages of another cohort
+/// inherit it.
+///
+/// The Cargo adapter moves that version along whenever every released package
+/// shares one version, which would release the inheriting packages by accident.
+/// Updates left without a change are dropped.
+///
+/// # Errors
+///
+/// Returns [`MonochangeError`] if an updated root manifest cannot be parsed.
+pub(crate) fn keep_inherited_workspace_versions<'a>(
+	root: &Path,
+	external_packages: impl Iterator<Item = &'a PackageRecord>,
+	updates: &mut Vec<FileUpdate>,
+) -> MonochangeResult<()> {
+	let inherited_versions = external_packages
+		.filter(|package| package.metadata.contains_key("uses_workspace_version"))
+		.filter_map(|package| {
+			let version = package.current_version.as_ref()?.to_string();
+
+			Some((
+				root.join(&package.workspace_root).join("Cargo.toml"),
+				version,
+			))
+		})
+		.collect::<BTreeMap<_, _>>();
+
+	for update in updates.iter_mut() {
+		let path = root.join(&update.path);
+		let Some(version) = inherited_versions.get(&path) else {
+			continue;
+		};
+		let restored = monochange_cargo::update_versioned_file_text(
+			&String::from_utf8_lossy(&update.content),
+			monochange_cargo::CargoVersionedFileKind::Manifest,
+			&[],
+			None,
+			Some(version),
+			&BTreeMap::new(),
+			&BTreeMap::new(),
+		)
+		.map_err(|error| {
+			MonochangeError::Config(format!("failed to parse {}: {error}", path.display()))
+		})?;
+
+		update.content = restored.into_bytes();
+	}
+
+	updates.retain(|update| {
+		let path = root.join(&update.path);
+
+		!inherited_versions.contains_key(&path)
+			|| std::fs::read(&path).map_or(true, |contents| contents != update.content)
+	});
+
+	Ok(())
+}
+
+/// Update dependency constraints outside the releasing cohort that no longer
+/// admit a released version.
+///
+/// Constraints that still admit the new version stay as they are, so a
+/// compatible release leaves the other cohorts' manifests untouched. Only
+/// cohorts with the `handoff` policy are written. A warning names every
+/// constraint left for a person: those of other policies, those that need more
+/// than a new range, and those that cannot be compared. Cargo's
+/// `[workspace.dependencies]` entry belongs to the released package, so it is
+/// kept valid whatever the consumers' policies.
+///
+/// `base_updates` are the pending updates to the releasing cohort's own files.
+///
+/// # Errors
+///
+/// Returns [`MonochangeError`] if a consuming manifest cannot be read, parsed,
+/// or updated.
+pub(crate) fn build_external_constraint_updates(
+	root: &Path,
+	loaded: &LoadedWorkspaceConfiguration,
+	discovery: &DiscoveryReport,
+	plan: &ReleasePlan,
+	cohort: &CohortSelector,
+	base_updates: &[FileUpdate],
+) -> MonochangeResult<ExternalConstraintUpdates> {
+	let released_versions = stable_released_versions(plan);
+	let package_by_id = discovery
+		.packages
+		.iter()
+		.map(|package| (package.id.as_str(), package))
+		.collect::<BTreeMap<_, _>>();
+	let mut contents_by_path = base_updates
+		.iter()
+		.filter_map(|update| {
+			let contents = String::from_utf8(update.content.clone()).ok()?;
+
+			Some((root.join(&update.path), contents))
+		})
+		.collect::<BTreeMap<_, _>>();
+	let mut updated_paths = BTreeSet::new();
+	let mut warnings = Vec::new();
+	let edges = discovery
+		.dependencies
+		.iter()
+		.map(|edge| (edge.from_package_id.as_str(), edge.to_package_id.as_str()))
+		.collect::<BTreeSet<_>>();
+
+	for (consumer_id, source_id) in edges {
+		let (Some(version), Some(&consumer), Some(&source)) = (
+			released_versions.get(source_id),
+			package_by_id.get(consumer_id),
+			package_by_id.get(source_id),
+		) else {
+			continue;
+		};
+		let consumer_cohort = loaded.cohort_for_package(package_config_id(consumer));
+
+		if consumer_cohort == cohort.id() {
+			continue;
+		}
+
+		let path = root.join(&consumer.manifest_path);
+		let contents = match contents_by_path.get(&path) {
+			Some(contents) => contents.clone(),
+			None => sync::read_manifest(&path)?,
+		};
+		let review = review_constraints(&contents, consumer, source, version).map_err(|error| {
+			sync::sync_context_error("update", consumer.ecosystem, &path, &error)
+		})?;
+		let consumer_label = format!(
+			"`{}` (cohort `{consumer_cohort}`) requires `{}`",
+			package_config_id(consumer),
+			package_config_id(source),
+		);
+
+		if !review.unknown.is_empty() {
+			warnings.push(format!(
+				"{consumer_label} {}, which monochange cannot compare with the new version {version}; check the constraint by hand",
+				quoted_list(&review.unknown),
+			));
+		}
+
+		if review.excluding.is_empty() {
+			continue;
+		}
+
+		let reason = if consumer_policy(loaded, consumer_cohort) != CrossCohortBumps::Handoff {
+			format!("because `[cohort.{consumer_cohort}].cross_cohort_bumps` is not `handoff`")
+		} else if let Some(updated) = review.updated {
+			contents_by_path.insert(path.clone(), updated);
+			updated_paths.insert(path);
+			continue;
+		} else {
+			"because a new major version also changes the import path".to_string()
+		};
+
+		warnings.push(format!(
+			"{consumer_label} {}, which excludes the new version {version}; update the constraint by hand, {reason}",
+			quoted_list(&review.excluding),
+		));
+	}
+
+	for (package_id, version) in &released_versions {
+		let Some(package) = package_by_id
+			.get(package_id.as_str())
+			.filter(|package| package.ecosystem == Ecosystem::Cargo)
+		else {
+			continue;
+		};
+		let path = package.workspace_root.join("Cargo.toml");
+		let contents = match contents_by_path.get(&path) {
+			Some(contents) => contents.clone(),
+			None if path.is_file() => sync::read_manifest(&path)?,
+			None => continue,
+		};
+
+		if let Some(updated) =
+			update_cargo_workspace_dependencies(&contents, &package.name, version).map_err(
+				|error| {
+					MonochangeError::Config(format!("failed to parse {}: {error}", path.display()))
+				},
+			)? {
+			contents_by_path.insert(path.clone(), updated);
+			updated_paths.insert(path);
+		}
+	}
+
+	let updates = updated_paths
+		.into_iter()
+		.filter_map(|path: PathBuf| {
+			let content = contents_by_path.remove(&path)?.into_bytes();
+
+			Some(FileUpdate { path, content })
+		})
+		.collect();
+
+	Ok(ExternalConstraintUpdates { updates, warnings })
+}
+
+fn quoted_list(values: &BTreeSet<String>) -> String {
+	values
+		.iter()
+		.map(|value| format!("`{value}`"))
+		.collect::<Vec<_>>()
+		.join(", ")
+}
+
+#[cfg(test)]
+#[path = "__tests__/cohort_handoff_tests.rs"]
+mod tests;

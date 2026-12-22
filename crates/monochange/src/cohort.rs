@@ -5,6 +5,7 @@
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 use std::path::Path;
+use std::path::PathBuf;
 
 use monochange_config::LoadedWorkspaceConfiguration;
 use monochange_config::cohort_interim_guard_errors;
@@ -77,6 +78,7 @@ pub(crate) struct AllCohortPlanJsonEntry {
 pub(crate) struct CohortDryRunPlan {
 	pub(crate) cohort: CohortSelector,
 	pub(crate) prepared_release: crate::PreparedRelease,
+	pub(crate) handoff_changesets: Vec<PathBuf>,
 	pub(crate) file_diffs: Vec<crate::PreparedFileDiff>,
 }
 
@@ -434,6 +436,17 @@ impl EmptyCohortReport {
 				format!("{repository} (no pull request): cohort `{cohort}` has nothing to release")
 			}
 		}
+	}
+}
+
+/// Add the hand-off changesets written for other cohorts to release JSON.
+///
+/// The key is omitted when there are none, so other output stays unchanged.
+pub(crate) fn insert_handoff_changesets(value: &mut serde_json::Value, paths: &[PathBuf]) {
+	if let Some(object) = value.as_object_mut()
+		&& !paths.is_empty()
+	{
+		object.insert("handoff_changesets".to_string(), serde_json::json!(paths));
 	}
 }
 

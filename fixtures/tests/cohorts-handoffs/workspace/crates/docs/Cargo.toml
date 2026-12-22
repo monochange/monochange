@@ -1,0 +1,8 @@
+[package]
+name = "docs"
+version = "1.0.0"
+edition = "2021"
+
+[dependencies]
+api-types = { workspace = true }
+client = { workspace = true }

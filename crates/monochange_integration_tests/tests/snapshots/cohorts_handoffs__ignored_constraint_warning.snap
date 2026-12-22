@@ -1,0 +1,5 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_handoffs.rs
+expression: text(&output.stderr)
+---
+warning: `app` (cohort `app`) requires `api-types` `1.0.0`, which excludes the new version 2.0.0; update the constraint by hand, because `[cohort.app].cross_cohort_bumps` is not `handoff`
