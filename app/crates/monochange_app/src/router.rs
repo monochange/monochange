@@ -134,6 +134,7 @@ pub fn build_router_with_assets(
 	static_assets: Arc<crate::static_assets::StaticAssets>,
 ) -> Router {
 	let ssr_cache = Arc::new(crate::ssr_cache::SsrCache::new());
+	let asset_version = static_assets.version();
 
 	let ssr_router = Router::<LeptosOptions>::new()
 		.leptos_routes_with_context(
@@ -142,9 +143,11 @@ pub fn build_router_with_assets(
 			{
 				let options = options.clone();
 				let state = state.clone();
+				let asset_version = asset_version.clone();
 				move || {
 					provide_context(options.clone());
 					provide_context(state.clone());
+					provide_context(asset_version.clone());
 				}
 			},
 			{
@@ -157,6 +160,7 @@ pub fn build_router_with_assets(
 			move |options: LeptosOptions| {
 				provide_context(options.clone());
 				provide_context(state.clone());
+				provide_context(asset_version.clone());
 				crate::app::shell(options)
 			}
 		}))

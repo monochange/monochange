@@ -7,7 +7,6 @@
 //! entry bundle from `pkg/projects/`.
 
 use leptos::prelude::*;
-use leptos_meta::Stylesheet;
 use leptos_meta::Title;
 use leptos_meta::provide_meta_context;
 use leptos_router::Lazy;
@@ -31,7 +30,6 @@ pub fn ProjectsApp() -> impl IntoView {
 	provide_meta_context();
 
 	view! {
-		<Stylesheet id="leptos" href=monochange_shared::routing::PROJECTS_STYLESHEET />
 		// Same default document title as the combined app before the split;
 		// individual pages override it through the meta context.
 		<Title text="monochange — Release planning for monorepos" />

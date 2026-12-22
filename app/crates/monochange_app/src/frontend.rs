@@ -22,6 +22,8 @@ use monochange_shared::routing::SPLIT_LOADER;
 use monochange_shared::routing::SPLIT_MANIFEST;
 use tracing::warn;
 
+use crate::static_assets::AssetVersion;
+
 /// One browser entry's bundle coordinates.
 ///
 /// The pkg namespace and output name must match what the frontend's
@@ -95,6 +97,32 @@ pub fn request_path() -> String {
 	use_context::<RequestUrl>()
 		.and_then(|request| request.parse().ok())
 		.map_or_else(String::new, |url| url.path().to_owned())
+}
+
+/// The URL root in front of every `/pkg/…` path this document references.
+///
+/// The router provides the bundle's content version, which makes the assets
+/// immutable for the browser. Without one (no built site) the plain paths
+/// serve with revalidation.
+fn asset_root() -> String {
+	use_context::<Option<AssetVersion>>()
+		.flatten()
+		.map_or_else(String::new, |version| version.root())
+}
+
+/// The shared stylesheet link, first among the document's requests.
+///
+/// The stylesheet blocks the first paint, and the server answers one
+/// connection's requests roughly in order. Behind several hundred kilobytes of
+/// WASM it holds the page blank on a slow connection, so [`crate::app::shell`]
+/// renders it before [`FrontendScripts`].
+#[component]
+pub(crate) fn FrontendStylesheet(
+	/// The frontend whose stylesheet this document loads.
+	frontend: Frontend,
+) -> impl IntoView {
+	let href = format!("{}{}", asset_root(), frontend.stylesheet());
+	view! { <link id="leptos" rel="stylesheet" href=href /> }
 }
 
 /// The small loader waits for input on deferred hydrated documents and replays WASM controls.
@@ -232,8 +260,9 @@ pub fn FrontendScripts(
 		.into_any();
 	}
 
-	let entry_js = frontend.entry_js();
-	let entry_wasm = frontend.entry_wasm();
+	let root = asset_root();
+	let entry_js = format!("{root}{}", frontend.entry_js());
+	let entry_wasm = format!("{root}{}", frontend.entry_wasm());
 	let signed_out = use_context::<axum::http::request::Parts>()
 		.and_then(|parts| {
 			parts
@@ -255,7 +284,11 @@ pub fn FrontendScripts(
 		.flatten()
 	{
 		provide_context(WasmSplitManifest(
-			leptos::reactive::owner::ArcStoredValue::new((pkg_url, preloads, split_loader)),
+			leptos::reactive::owner::ArcStoredValue::new((
+				format!("{root}{pkg_url}"),
+				preloads,
+				split_loader,
+			)),
 		));
 	}
 
@@ -263,7 +296,7 @@ pub fn FrontendScripts(
 	let loader = minified_hydration_loader();
 	let script = format!(
 		"{loader}({:?}, {:?}, {:?}, {:?}, {});",
-		"",
+		root,
 		frontend.pkg_url,
 		frontend.output_name,
 		format!("{}_bg", frontend.output_name),
@@ -276,7 +309,7 @@ pub fn FrontendScripts(
 		<link rel="preload" href="/fonts/hanken-700.woff2" r#as="font" r#type="font/woff2" crossorigin="anonymous" />
 		{(!defer).then(|| view! {
 			<link rel="modulepreload" href=entry_js />
-			<link rel="preload" href=entry_wasm r#as="fetch" r#type="application/wasm" crossorigin="anonymous" />
+			<link rel="preload" href=entry_wasm r#as="fetch" r#type="application/wasm" crossorigin="anonymous" fetchpriority="low" />
 		})}
 		<script r#type=(!defer).then_some("module") data-deferred-hydration=defer.to_string()>{script}</script>
 	}

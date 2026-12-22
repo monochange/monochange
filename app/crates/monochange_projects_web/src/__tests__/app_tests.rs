@@ -19,16 +19,6 @@ async fn the_product_root_renders_the_projects_home() {
 }
 
 #[tokio::test]
-async fn the_projects_stylesheet_is_shared_with_the_website() {
-	let html = render_app_at("/projects").await;
-	assert!(html.contains("/pkg/site/monochange_app.css"), "{html}");
-	assert!(
-		!html.contains("/pkg/projects/monochange_projects_web.css"),
-		"{html}"
-	);
-}
-
-#[tokio::test]
 async fn the_feedback_portal_renders_on_its_public_path() {
 	let html = render_app_at("/p/acme/web").await;
 	// The portal for an unknown project renders its unavailable state rather

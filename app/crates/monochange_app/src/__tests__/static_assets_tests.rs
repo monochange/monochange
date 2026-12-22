@@ -154,6 +154,92 @@ async fn serves_precompressed_brotli_gzip_and_304_revalidation() {
 	);
 }
 
+async fn asset(app: &Router, uri: &str) -> (StatusCode, Option<String>, Vec<u8>) {
+	let response = app
+		.clone()
+		.oneshot(Request::builder().uri(uri).body(Body::empty()).unwrap())
+		.await
+		.unwrap();
+	let status = response.status();
+	let cache_control = response
+		.headers()
+		.get(header::CACHE_CONTROL)
+		.map(|value| value.to_str().unwrap().to_owned());
+	let body = to_bytes(response.into_body(), 1024).await.unwrap().to_vec();
+	(status, cache_control, body)
+}
+
+#[tokio::test]
+async fn only_the_current_bundle_version_is_immutable() {
+	const REVALIDATE: &str = "public, max-age=0, must-revalidate";
+	let dir = tempfile::tempdir().unwrap();
+	let pkg = dir.path().join("pkg/site");
+	std::fs::create_dir_all(&pkg).unwrap();
+	std::fs::write(pkg.join("app.js"), b"first").unwrap();
+	std::fs::write(dir.path().join("robots.txt"), b"robots").unwrap();
+
+	let first = StaticAssets::load(dir.path());
+	let first_root = first.version().unwrap().root();
+	let first_app = test_router(first);
+
+	assert_eq!(
+		asset(&first_app, &format!("{first_root}/pkg/site/app.js")).await,
+		(
+			StatusCode::OK,
+			Some("public, max-age=31536000, immutable".to_owned()),
+			b"first".to_vec()
+		)
+	);
+	// Unversioned URLs keep revalidating.
+	assert_eq!(
+		asset(&first_app, "/pkg/site/app.js").await.1.as_deref(),
+		Some(REVALIDATE)
+	);
+
+	// A release with a different bundle gets a different version, and still
+	// answers a document rendered by the previous release.
+	std::fs::write(pkg.join("app.js"), b"second").unwrap();
+	let second = StaticAssets::load(dir.path());
+	assert_ne!(second.version().unwrap().root(), first_root);
+	assert_eq!(
+		asset(
+			&test_router(second),
+			&format!("{first_root}/pkg/site/app.js")
+		)
+		.await,
+		(
+			StatusCode::OK,
+			Some(REVALIDATE.to_owned()),
+			b"second".to_vec()
+		)
+	);
+
+	// Only bundle files have versioned URLs.
+	for path in [
+		format!("{first_root}/pkg/site/missing.js"),
+		format!("{first_root}/robots.txt"),
+		"/assets/".to_owned(),
+		"/assets/pkg".to_owned(),
+	] {
+		assert_eq!(
+			asset(&first_app, &path).await.0,
+			StatusCode::NOT_FOUND,
+			"{path}"
+		);
+	}
+}
+
+#[test]
+fn a_site_without_a_bundle_has_no_version() {
+	let dir = tempfile::tempdir().unwrap();
+	std::fs::write(dir.path().join("robots.txt"), b"robots").unwrap();
+	assert_eq!(StaticAssets::load(dir.path()).version(), None);
+	assert_eq!(
+		StaticAssets::load(&dir.path().join("missing")).version(),
+		None
+	);
+}
+
 #[test]
 fn accepts_encoding_respects_q_values() {
 	let mut headers = axum::http::HeaderMap::new();

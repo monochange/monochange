@@ -95,13 +95,28 @@ async fn caches_anonymous_public_html_with_gzip_and_304_while_bypassing_authenti
 	assert_eq!(not_mod.status(), StatusCode::NOT_MODIFIED);
 	assert_eq!(hits.load(Ordering::SeqCst), 1);
 
-	// Requests carrying cookies or query strings always bypass the cache.
+	// A pending sign-in or third-party cookie does not change a public page.
+	let other_cookies = app
+		.clone()
+		.oneshot(
+			Request::builder()
+				.uri("/pricing")
+				.header(header::COOKIE, "__Host-monochange_oauth=abc; theme=dark")
+				.body(Body::empty())
+				.unwrap(),
+		)
+		.await
+		.unwrap();
+	assert_eq!(other_cookies.status(), StatusCode::OK);
+	assert_eq!(hits.load(Ordering::SeqCst), 1);
+
+	// Requests carrying a session or a query string always bypass the cache.
 	let authed = app
 		.clone()
 		.oneshot(
 			Request::builder()
 				.uri("/pricing")
-				.header(header::COOKIE, "mc_session=abc")
+				.header(header::COOKIE, "theme=dark; __Host-monochange_session=abc")
 				.body(Body::empty())
 				.unwrap(),
 		)
