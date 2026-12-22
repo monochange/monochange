@@ -592,6 +592,31 @@ fn find_cargo_workspace_manifest_and_path_helpers_cover_boundary_cases() {
 }
 
 #[test]
+fn single_cut_default_keeps_the_implicit_branch_template_beside_a_rolling_cohort() {
+	let tempdir = monochange_test_helpers::fs::setup_fixture_from(
+		env!("CARGO_MANIFEST_DIR"),
+		"cohorts/valid-single-cut-and-rolling",
+	);
+	let config_path = tempdir.path().join("monochange.toml");
+	let contents = fs::read_to_string(&config_path)
+		.unwrap_or_else(|error| panic!("read monochange.toml: {error}"));
+	let explicit_template =
+		"[source.pull_requests.cut]\nbranch_template = \"release/{{ cut_id }}\"\n";
+	assert!(contents.contains(explicit_template));
+	fs::write(&config_path, contents.replace(explicit_template, ""))
+		.unwrap_or_else(|error| panic!("write monochange.toml: {error}"));
+
+	let loaded = load_workspace_configuration_with_cohorts(tempdir.path())
+		.unwrap_or_else(|error| panic!("implicit cut template should be valid: {error}"));
+
+	assert_eq!(loaded.resolved_cohorts[0].id, "default");
+	assert_eq!(
+		loaded.resolved_cohorts[0].release_branch,
+		"release/{{ cut_id }}"
+	);
+}
+
+#[test]
 fn valid_single_cohort_append_output_and_single_cut_branch_rules() {
 	let tempdir = monochange_test_helpers::fs::setup_fixture_from(
 		env!("CARGO_MANIFEST_DIR"),
