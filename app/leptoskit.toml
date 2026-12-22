@@ -88,6 +88,14 @@ max = 1
 sleep = "never"
 domains = ["monochange.dev"]
 
+# For trying a change on Cloud before it is released. It starts with an empty
+# database, keeps no backups, and stays within Cloud's free plan.
+[cloud.environments.staging]
+size = "xs"
+min = 0
+max = 1
+sleep = "when-idle"
+
 [mcp]
 name = "monochange"
 title = "monochange Cloud"

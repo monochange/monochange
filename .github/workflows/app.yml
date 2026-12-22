@@ -70,13 +70,22 @@ jobs:
     needs: select-website-release
     if: ${{ !cancelled() && github.repository == 'monochange/monochange' && github.ref == 'refs/heads/main' && needs.select-website-release.outputs.tag != '' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    # Two builds of the image, one here and one on Cloud, which allows an hour.
+    timeout-minutes: 180
     environment:
       name: website-production
       url: https://monochange.dev
     permissions:
       contents: write
     steps:
+      - name: check the leptoskit Cloud settings
+        env:
+          LEPTOSKIT_CLOUD_TOKEN: ${{ secrets.LEPTOSKIT_CLOUD_TOKEN }}
+          CLOUD_ORG: ${{ vars.LEPTOSKIT_CLOUD_ORG }}
+        run: |
+          : "${LEPTOSKIT_CLOUD_TOKEN:?set this secret on the website-production environment, see app/deploy/CLOUD.md}"
+          : "${CLOUD_ORG:?set the variable LEPTOSKIT_CLOUD_ORG on the website-production environment, see app/deploy/CLOUD.md}"
+
       - name: checkout approved release commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -191,7 +200,9 @@ jobs:
           RELEASE_COMMIT: ${{ github.sha }}
           RELEASE_TAG: ${{ needs.select-website-release.outputs.tag }}
           NOTES_VERSION: ${{ steps.website_identity.outputs.notes_version }}
-        run: app/deploy/verify-image.sh "monochange-app:$RELEASE_COMMIT" "${RELEASE_TAG#monochange_app/v}" "$NOTES_VERSION"
+        run: |
+          app/deploy/verify-image.sh "monochange-app:$RELEASE_COMMIT" "${RELEASE_TAG#monochange_app/v}" "$NOTES_VERSION"
+          app/deploy/verify-cloud-image.sh "monochange-app:$RELEASE_COMMIT"
 
       - name: resolve the pinned leptoskit CLI
         run: echo "LEPTOSKIT_BIN=$(scripts/leptoskit-cli.sh)" >> "$GITHUB_ENV"
@@ -203,8 +214,6 @@ jobs:
           CLOUD_ORG: ${{ vars.LEPTOSKIT_CLOUD_ORG }}
         run: |
           set -euo pipefail
-          : "${LEPTOSKIT_CLOUD_TOKEN:?configure a project deployment token}"
-          : "${CLOUD_ORG:?configure the production organization}"
           git diff --exit-code HEAD
           "$LEPTOSKIT_BIN" cloud deploy --org "$CLOUD_ORG" --environment production
 

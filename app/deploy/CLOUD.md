@@ -1,29 +1,70 @@
-# Move monochange.dev to leptoskit Cloud
+# Run monochange.dev on leptoskit Cloud
 
-This is a single-writer migration. The old and new processes must never accept writes at the same time. The only planned interruption is the final writer drain, snapshot, verified restore and traffic switch. Measure that window with a production-sized rehearsal before scheduling it. A fresh build, DNS propagation or a large restore can extend it. Do not promise zero downtime.
+A website release deploys itself to [leptoskit Cloud](https://github.com/leptoskit/leptoskit/blob/main/docs/src/guide/41-leptoskit-cloud.md). Before the first one can, someone has to [create the project](#create-the-project), [prepare production](#prepare-production) and [move the data and the domain](#move-production) from the DigitalOcean host. Until then a website release fails its deployment job in the first step and the old host keeps serving.
 
-## What moves
+Run the commands below in `app/`. `leptoskit` stands for the version this repository pins, which `scripts/leptoskit-cli.sh` installs and prints the path of.
 
-The website and projects pages share the leptoskit Axum process with GitHub callbacks, webhooks, hosted release APIs, feedback, MCP and the automation worker. The server renders every page as plain HTML. It uses leptoskit's database layer on the existing SQLite tables and carries over their migration history. No identity conversion or password reset is needed. The Android and iOS guests, browser extension and repository CLI continue using the same canonical origin and their existing protocols.
+## What runs there
 
-## Before accepting a release
+[`app/leptoskit.toml`](../leptoskit.toml) names the project, the Dockerfile and two environments:
 
-1. Create a production Cloud project named `monochange` and a separate rehearsal environment with its own volume and storage credentials. The repository root is the build context. The app's `leptoskit.toml` selects the root Dockerfile. Check that the builder supports BuildKit cache mounts and can compile both bundles. Rehearse using the release source, including a cold start and a restart.
-2. Set the protected GitHub environment `website-production` variable `LEPTOSKIT_CLOUD_ORG` and secret `LEPTOSKIT_CLOUD_TOKEN` for that project. The existing release job verifies the tag and image before submitting the source to Cloud. The Cloud builder rebuilds the image. Keep the first production deployment behind environment approval until the import is ready.
-3. Preserve the **exact** values of `JWT_SECRET`, `TOKEN_ENCRYPTION_KEY`, `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET` as Cloud secrets. Copy the installation ID configuration, GitHub App private key and webhook secret, release token, OIDC audience, model keys and any overrides from the existing secret item and operator environment. See [the secret names](../monosecret.toml). Use the Cloud secret store, never build arguments or source control. An incorrect encryption key can make a healthy database unreadable.
-4. Keep `https://monochange.dev/auth/callback`, the GitHub App registration, cookie host and HTTPS origin unchanged. Preserve the native and extension redirect allowlists. Register approved [assistant callbacks](MCP.md) separately. Prepare certificates and redirects for the apex, www and app hosts and a reversible traffic switch. Lower DNS TTL in advance if needed. Keep a maintenance response or a proxy to the **new** origin on the old host during DNS convergence.
-5. The deployment requests size `l` (1 GiB RAM, matching the source host) and Cloud allocates a separate 1 GiB SQLite volume. Check that the persistent volume is mounted at `/data`, writable by UID 1000, and contains enough space for the database, WAL and growth. The default `/tmp` limit is 128 MiB. Measure peak scratch usage for a complete SQLite snapshot plus restic cache and working space. Arrange a larger `LEPTOSKIT_CLOUD_WORKER_TMP_SIZE_LIMIT_MIB` with the operator before deploying if necessary. Cloud injects `DATABASE_URL=sqlite:///data/app.db`. The image refuses to start the cloud profile against a different path. Set a single replica, no sleep, and ensure the rollout drains the previous writer before mounting the volume. Test volume survival across replacements.
-6. Initialize a dedicated off-host restic repository once from a trusted operator machine. Supply `RESTIC_REPOSITORY` (for example `s3:https://storage.example.com/bucket/monochange`), `RESTIC_PASSWORD` and backend credentials to both the backup operator and the Cloud runtime. Escrow the password independently. Use immutable storage or an append-only restic service with separate retention credentials. Confirm the app can read and create snapshots. The image intentionally fails startup if its pre-migration backup fails.
-7. Run `app/deploy/test-cloud-data.sh` from the repository's devenv shell. Then rehearse the same operations against an isolated copy with outbound mail, callbacks, webhook delivery and workers disabled. Record restore time, byte size, table counts, migration result and rollback time. Set `MONOCHANGE_APP_AUTOMATION=off` during the rehearsal and the production import. Check that users can still authenticate, stored tokens decrypt and a previously issued mobile credential still reads the same projects. Treat test copies as production data.
+| Environment  | Size                | Data                                                           | Sign-in returns to           |
+| ------------ | ------------------- | -------------------------------------------------------------- | ---------------------------- |
+| `production` | `l`, always on      | Imported once, backed up before every start and hourly         | `https://monochange.dev`     |
+| `staging`    | `xs`, sleeps unused | Starts empty and is disposable; idle hibernation can remove it | The address Cloud assigns it |
 
-## Required Cloud runtime checks
+Cloud builds the repository's `Dockerfile` itself and stops a build after 60 minutes. It runs the image as UID 1000 on a read-only root, with 128 MiB at `/tmp`, one 1 GiB volume at `/data` and one replica, and it stops the old server before it starts the new one. It takes the files under `/app/dist/pkg` out of the image to serve them from its edge. [`verify-cloud-image.sh`](verify-cloud-image.sh) runs the image under those conditions on every pull request that changes the website, and imports a database the way production does.
 
-Before cutover, confirm the installed Cloud worker produces a `Recreate` deployment for the persistent volume, sets `fsGroup: 1000` on the pod and includes a startup probe for the live endpoint. These last two settings require the accompanying leptoskit runtime change. Test the storage driver with a new claim and a replacement pod. Disk writes must work with no root privileges and a read-only root filesystem. Test that restore, backup, migrations and credential verification finish comfortably inside the five-minute startup window. Earlier workers can restart the container after about 30 seconds. The single-volume strategy also means ordinary upgrades have an interruption while the process restarts.
+One server process holds everything: the pages, the leptoskit RPC operations, GitHub callbacks and webhooks, hosted releases, feedback, the [MCP server](MCP.md) and the automation worker. SQLite allows one writer, so `max` stays 1.
 
-## Cutover
+## Create the project
 
-1. Pre-build and warm the target environment with disposable data. Never use the rehearsal volume for production. Seed the encrypted repository with an online backup of the old database ahead of the maintenance window to reduce the final upload. The SQLite backup API includes committed WAL transactions.
-2. Drain requests at the old origin. Stop the app, background workers, cron writers, webhooks and external workers. Buffer or record pending deliveries for deduplicated replay. Ensure no writer remains. Keep the source volume intact and take a final snapshot from the old host with the release script, sqlite3 and restic available.
+Cloud is an [invite-only pilot](https://github.com/leptoskit/leptoskit/blob/main/docs/src/guide/cloud/billing.md#invite-only-clouds). Its free plan has room for `staging`. `production` needs a plan that allows custom domains, size `l` and servers that never sleep.
+
+```sh
+leptoskit cloud login
+leptoskit cloud project create monochange
+leptoskit cloud env create staging --kind staging
+```
+
+Add `--org <organization>` to each command when the project doesn't belong to your personal organization.
+
+## Try a change on staging
+
+Set the secrets once. The first two can be any long random strings, and must not be production's.
+
+```sh
+openssl rand -base64 48 | leptoskit cloud secret set JWT_SECRET -e staging
+openssl rand -base64 48 | leptoskit cloud secret set TOKEN_ENCRYPTION_KEY -e staging
+leptoskit cloud secret set GITHUB_CLIENT_ID -e staging
+leptoskit cloud secret set GITHUB_CLIENT_SECRET -e staging
+```
+
+The last two read their value from standard input. To sign in there, add `https://<staging address>/auth/callback` to the GitHub App's [callback URLs](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/about-the-user-authorization-callback-url), or use the credentials of a GitHub App made for testing. Then deploy the working tree:
+
+```sh
+leptoskit cloud deploy -e staging
+leptoskit cloud status -e staging
+leptoskit cloud logs -e staging --follow
+```
+
+## Prepare production
+
+1. **Secrets.** Copy the **exact** values of `JWT_SECRET`, `TOKEN_ENCRYPTION_KEY`, `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY`, `GITHUB_APP_WEBHOOK_SECRET`, `MONOCHANGE_OIDC_AUDIENCE`, `MONOCHANGE_TOKEN` and `OPENROUTER_API_KEY` from the [existing secret item](../DEPLOY.md#production-secret-layout) with `leptoskit cloud secret set <NAME>`. A different `TOKEN_ENCRYPTION_KEY` makes the stored GitHub tokens unreadable, and a different `JWT_SECRET` signs everyone out. Copy the settings in `/opt/monochange/app.env` with `leptoskit cloud var set`. Never put a secret in `leptoskit.toml`, a build argument or source control.
+2. **Backups.** Create a restic repository away from both hosts and initialize it once from a trusted machine. Set `RESTIC_REPOSITORY` (for example `s3:https://storage.example.com/bucket/monochange`), `RESTIC_PASSWORD` and the storage credentials as Cloud secrets. Keep a copy of the password somewhere else. Prefer immutable storage or an append-only restic server, with separate credentials for retention. The server refuses to start in production without a repository, or when the backup before its migrations fails.
+3. **The release job.** Create a token with `leptoskit cloud token create monochange-release --scope deploy --expires <days>`. Save it as the secret `LEPTOSKIT_CLOUD_TOKEN`, and the organization's slug as the variable `LEPTOSKIT_CLOUD_ORG`, on the GitHub environment `website-production`. Keep that environment behind an approval until the move is done.
+4. **The domains.** Run `leptoskit cloud domain add monochange.dev`, publish the `TXT` record it prints, then run `leptoskit cloud domain verify monochange.dev`. Do the same for `www.monochange.dev` and `app.monochange.dev`, which the server redirects to `monochange.dev`. Naming a domain in `leptoskit.toml` attaches nothing. Lower the TTL of the current records.
+5. **A rehearsal.** Back up the old host's database to a second restic repository, because a server with a repository also writes to it. Before the first start of `staging`, set the `RESTIC_*` secrets for that repository, `MONOCHANGE_RESTORE_ID`, `MONOCHANGE_RESTORE_SHA256` and production's `TOKEN_ENCRYPTION_KEY` there, and raise its size to `l` for the time being. Leave out the GitHub App's private key, the webhook secret and the model key, so that it can't act on anything. Note how long the import takes: Cloud allows a server five minutes to start. Check `/tmp` too, because a snapshot and restic's cache have to fit in its 128 MiB. The operator of the cluster can raise that with `LEPTOSKIT_CLOUD_WORKER_TMP_SIZE_LIMIT_MIB`. The copy is production data, so delete the environment afterwards.
+
+The cluster has to run a Cloud worker that sets `fsGroup: 1000` and a startup probe, which leptoskit has done since [#1490](https://github.com/leptoskit/leptoskit/pull/1490) and [#1528](https://github.com/leptoskit/leptoskit/pull/1528). An older one restarts a server that takes more than about 30 seconds to import.
+
+## Move production
+
+The old and the new server must never both accept writes. The site is down from step 2 until step 5, so measure that in the rehearsal and announce it.
+
+1. **Build ahead.** Merge the website release. Its job builds the image on Cloud, and the server then refuses to start with `initial import required`. That is expected: the build is cached, so the next deployment takes minutes. The job fails.
+2. **Stop the old host.** Stop the app, the workers, and the backup and deployment timers, and make sure that nothing writes to the database. GitHub keeps failed webhook deliveries, which can be [redelivered](https://docs.github.com/en/webhooks/testing-and-troubleshooting-webhooks/redelivering-webhooks) for three days.
+3. **Take the final snapshot** on the old host, with this repository's script, sqlite3 and restic. The last line it prints is the digest.
 
    ```sh
    db=/opt/monochange/data/monochange_app.sqlite3
@@ -31,7 +72,7 @@ Before cutover, confirm the installed Cloud worker produces a `Recreate` deploym
    restic snapshots --host monochange --tag cloud --json
    ```
 
-3. Record the **specific** final snapshot ID and the SHA-256 digest printed on the last line of the backup. Verify the ID and digest with a restore to an unused path. Compare the full logical database digest, schema and counts before migrating. The digest covers account IDs, encrypted OAuth credentials, session epochs, client sessions, installations, projects, submissions, votes, decisions, release records and queued work. Investigate any difference before proceeding.
+   Restore that snapshot to an unused path and compare the two. The hashes cover every account, sealed token, session, installation, project, submission, vote and release record.
 
    ```sh
    app/deploy/cloud-data.sh restore "$scratch/verified.db" "$snapshot" "$digest"
@@ -39,13 +80,17 @@ Before cutover, confirm the installed Cloud worker produces a `Recreate` deploym
    sqlite3 "$scratch/verified.db" '.sha3sum --schema'
    ```
 
-4. On the empty production volume only, set `MONOCHANGE_RESTORE_ID` and `MONOCHANGE_RESTORE_SHA256` to the verified values. Start the approved rollout. The entrypoint verifies the download, integrity and foreign keys before atomically linking a new database. It refuses to overwrite an existing file. While the restore ID is set, the server checks every stored GitHub access and refresh token and model key with the configured vault before starting the worker or listening for requests. A decryption failure stops startup. Remove both restore variables after successful verification to prevent accidental replay after volume loss. Subsequent restarts use the existing database.
-5. Keep public writes paused. Check `/healthz`, `/readyz`, the release version at `/health`, both web bundles, the OAuth discovery endpoints and unauthenticated `/mcp` rejection. Check migrated counts, GitHub login, a pre-cutover browser cookie, device login, project visibility and a test assistant grant. Verify a new encrypted backup exists. Only then direct traffic to Cloud, restore the original automation configuration, resume writers and replay deferred deliveries once. Monitor auth failures, database errors, queue age and duplicate deliveries.
+4. **Import it.** Set `MONOCHANGE_RESTORE_ID` to the snapshot and `MONOCHANGE_RESTORE_SHA256` to the digest with `leptoskit cloud var set`, check out the release's tag, and run `leptoskit cloud deploy`. The server verifies the download, never overwrites a database, and reads every stored GitHub token and model key with the configured key before it answers a request. If one can't be read, it doesn't start.
+5. **Switch the domain.** Check `/healthz`, `/readyz` and the version at `/health` on the address Cloud assigned, and that a new snapshot exists. Then point `monochange.dev`, `www` and `app` at the target that `leptoskit cloud domain list` prints. A bare domain can't hold a `CNAME`; Namecheap, which hosts this zone, has an [`ALIAS` record](https://www.namecheap.com/support/knowledgebase/article.aspx/10128/2237/how-to-create-an-alias-record/) for that. Leave the mail records alone. Browsers only open `.dev` over HTTPS, so the site isn't back until Cloud has the certificate.
+6. **Check people's access.** Use a browser that was signed in before the move, sign in again, use the native app and the browser extension, open a private project, and connect a test assistant. `/mcp` must reject a request without a token.
+7. **Finish.** Remove both `MONOCHANGE_RESTORE_*` variables, so that a lost volume stops the server instead of bringing back old data. Re-run the failed release job, which checks the public site and publishes the release notes. Redeliver the webhooks.
 
 ## Recovery and capacity
 
-Before the target accepts writes, stop it and route back to the untouched old application and volume if any gate fails. Install the [fallback Compose configuration](digitalocean/docker-compose.yml) before running the new image there. It reads the root-only secret and drops privileges. After **any** new writes, freeze Cloud first and take another verified snapshot. Rehearse the previous reader against that schema and copy the latest data to a fresh fallback volume. If incompatible, roll the application forward or reconcile data before reopening traffic. Never replace live data with the pre-cutover snapshot.
+**Before the new server accepts writes,** going back is safe: stop it, point the domain at the old host and start the old app on its untouched database.
 
-The container runs an encrypted backup before migrations and hourly thereafter. Failed periodic attempts log an error and retry every five minutes. Alert outside the application when the latest successful snapshot is older than 75 minutes, a backup fails, the loop exits, or disk space runs low. Hourly backups can lose writes since the last successful snapshot during a disaster. They do not replace the final write freeze. Schedule repository checks, independent restore drills and retention with operator credentials. Test a full restore after changing keys, database schema or storage providers.
+**After that,** the old database is out of date. Stop the Cloud server, take a verified snapshot, and restore it to a fresh file on the old host. [Install the fallback Compose file](digitalocean/docker-compose.yml) first and run an image that has already run against this schema. If none has, fix the release and roll forward. Never put the snapshot from before the move over live data.
 
-The SQLite deployment has one writer and one replica. Increase compute within those limits. Migrate before reaching the fixed volume capacity. Monitor request latency, lock time, backup duration, WAL size and queue depth. Horizontal scaling requires a shared database migration, distributed rate limits, worker coordination and a multi-replica test before raising the replica cap. Changing the dialect in configuration alone cannot migrate the SQLite queries or data.
+The server backs up before its migrations and then hourly, and retries a failed backup every five minutes. A disaster can lose the writes since the last one. Alert from outside when the newest snapshot is more than 75 minutes old. Run repository checks, retention and a full restore on a schedule with operator credentials, and again after changing a key, the schema or the storage.
+
+Every deployment interrupts the site while the server restarts, because the volume has one writer. Watch the volume's 1 GiB, latency and backup time. More than one replica needs another database: changing the dialect in `leptoskit.toml` converts neither the queries nor the data.

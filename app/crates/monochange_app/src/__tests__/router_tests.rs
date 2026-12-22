@@ -14,6 +14,7 @@ use axum::http::StatusCode;
 use monochange_app_api::AppSecrets;
 use monochange_app_api::AppState;
 use monochange_app_db::sql;
+use rstest::rstest;
 use tower::ServiceExt;
 
 async fn html(response: axum::response::Response) -> String {
@@ -191,6 +192,35 @@ async fn legacy_dashboard_product_paths_permanently_redirect_to_projects() {
 	assert_eq!(
 		response.headers().get("location").unwrap(),
 		"/projects/acme/projects/web/feedback"
+	);
+}
+
+#[rstest]
+#[case("www.monochange.dev", Some("https://monochange.dev/changelog?page=2"))]
+#[case("app.monochange.dev", Some("https://monochange.dev/changelog?page=2"))]
+#[case("monochange.dev", None)]
+#[case("www.example.com", None)]
+#[tokio::test]
+async fn other_names_of_the_site_redirect_to_its_own_host(
+	#[case] host: &str,
+	#[case] expected: Option<&str>,
+) {
+	let app = production_router(&state().await);
+	let request = Request::builder()
+		.uri("/changelog?page=2")
+		.header("host", host)
+		.body(Body::empty())
+		.unwrap();
+	let response = app.oneshot(request).await.unwrap();
+	let status = expected.map_or(StatusCode::OK, |_| StatusCode::PERMANENT_REDIRECT);
+
+	assert_eq!(response.status(), status);
+	assert_eq!(
+		response
+			.headers()
+			.get("location")
+			.map(|location| location.to_str().unwrap()),
+		expected
 	);
 }
 

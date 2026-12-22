@@ -27,18 +27,31 @@ if [ "${MONOSECRET_PROFILE:-}" = cloud ]; then
 	: "${TOKEN_ENCRYPTION_KEY:?preserve the existing encryption key}"
 	: "${GITHUB_CLIENT_ID:?set the GitHub client id}"
 	: "${GITHUB_CLIENT_SECRET:?set the GitHub client secret}"
-	case "${RESTIC_REPOSITORY:-}" in
-	s3:https://* | rest:https://* | b2:* | azure:* | gs:*) ;;
-	*)
-		echo 'Cloud requires an off-volume backup repository' >&2
-		exit 1
-		;;
-	esac
 
-	if [ ! -e /data/app.db ]; then
-		cloud-data restore /data/app.db "${MONOCHANGE_RESTORE_ID:?initial import required}" "${MONOCHANGE_RESTORE_SHA256:?snapshot digest required}"
+	# Cloud names the environment it runs. The others than production sign
+	# people in at their own address, and may hold nothing worth a backup.
+	environment="${LEPTOSKIT_ENVIRONMENT:-production}"
+
+	if [ "$environment" != production ] && [ -n "${LEPTOSKIT_PUBLIC_ORIGIN:-}" ]; then
+		export MONOCHANGE_GITHUB_CALLBACK_URL="${MONOCHANGE_GITHUB_CALLBACK_URL:-${LEPTOSKIT_PUBLIC_ORIGIN}/auth/callback}"
 	fi
-	cloud-data backup /data/app.db
-	cloud-data watch /data/app.db &
+
+	if [ "$environment" != production ] && [ -z "${RESTIC_REPOSITORY:-}" ]; then
+		echo "The $environment environment has no backup repository, so its data is disposable" >&2
+	else
+		case "${RESTIC_REPOSITORY:-}" in
+		s3:https://* | rest:https://* | b2:* | azure:* | gs:*) ;;
+		*)
+			echo 'Cloud requires an off-volume backup repository' >&2
+			exit 1
+			;;
+		esac
+
+		if [ ! -e /data/app.db ]; then
+			cloud-data restore /data/app.db "${MONOCHANGE_RESTORE_ID:?initial import required}" "${MONOCHANGE_RESTORE_SHA256:?snapshot digest required}"
+		fi
+		cloud-data backup /data/app.db
+		cloud-data watch /data/app.db &
+	fi
 fi
 exec "$@"

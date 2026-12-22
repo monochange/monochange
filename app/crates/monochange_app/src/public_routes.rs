@@ -1,7 +1,10 @@
 //! Public documentation redirects and assets embedded with the book.
 
+use std::sync::Arc;
+
 use axum::Router;
 use axum::extract::Path;
+use axum::extract::State;
 use axum::http::HeaderMap;
 use axum::http::HeaderValue;
 use axum::http::StatusCode;
@@ -108,5 +111,34 @@ pub async fn legacy_projects(
 		}
 		return axum::response::Redirect::permanent(&location).into_response();
 	}
+	next.run(request).await
+}
+
+/// Sends `www.` and `app.` in front of the site's own host to that host, for
+/// hosting without a proxy of its own that does. `origin` is the site's.
+pub async fn canonical_host(
+	State(origin): State<Arc<str>>,
+	request: axum::extract::Request,
+	next: axum::middleware::Next,
+) -> Response {
+	let own_host = origin.split_once("://").map(|(_, host)| host);
+	let alias_of = request
+		.headers()
+		.get(header::HOST)
+		.and_then(|host| host.to_str().ok())
+		.and_then(|host| {
+			host.strip_prefix("www.")
+				.or_else(|| host.strip_prefix("app."))
+		});
+
+	if alias_of.is_some() && alias_of == own_host {
+		let path = request
+			.uri()
+			.path_and_query()
+			.map_or("/", |path| path.as_str());
+
+		return Redirect::permanent(&format!("{origin}{path}")).into_response();
+	}
+
 	next.run(request).await
 }

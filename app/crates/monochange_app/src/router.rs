@@ -56,6 +56,7 @@ pub fn build_router(
 		.version()
 		.map(|version| AssetRoot::new(&version.root()))
 		.unwrap_or_default();
+	let origin: Arc<str> = state.site_origin().unwrap_or_default().into();
 
 	let dynamic_router = Router::<()>::new()
 		// Class B machine APIs (webhooks, hosted release OIDC, embed SDK, tasks).
@@ -93,6 +94,10 @@ pub fn build_router(
 			crate::ssr_cache::SsrCache::middleware,
 		))
 		.layer(from_fn_with_state(static_assets, StaticAssets::middleware))
+		.layer(from_fn_with_state(
+			origin,
+			crate::public_routes::canonical_host,
+		))
 }
 
 #[cfg(test)]
