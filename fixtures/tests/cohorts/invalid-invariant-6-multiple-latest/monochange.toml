@@ -1,0 +1,16 @@
+[defaults]
+package_type = "cargo"
+
+[package.api]
+path = "crates/api"
+
+[package.web]
+path = "crates/web"
+
+[cohort.backend]
+members = ["api"]
+latest = true
+
+[cohort.frontend]
+members = ["web"]
+latest = true

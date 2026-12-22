@@ -1,0 +1,4 @@
+[package]
+name = "web"
+version.workspace = true
+edition = "2021"

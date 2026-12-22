@@ -83,9 +83,11 @@ use clap::error::ErrorKind;
 pub use cli::build_command;
 use cli::build_command_with_cli;
 use cli::build_snapshot_command;
+use cli::build_workspace_command;
 use cli::cli_commands_for_root;
 use cli::cli_commands_from_config;
 use cli::current_dir_or_dot;
+use cli::workflow_owns_cohorts;
 pub(crate) use cli_runtime::collect_cli_command_inputs;
 use cli_runtime::execute_cli_command_with_progress;
 use cli_runtime::execute_matches_with_progress;
@@ -208,11 +210,20 @@ pub use workspace_ops::prepare_release;
 pub(crate) use workspace_ops::prepare_release_execution_with_configuration;
 pub(crate) use workspace_ops::push_change_target_markdown;
 
+#[derive(Serialize)]
+struct ConfigStepWithCohorts<'a> {
+	#[serde(flatten)]
+	configuration: &'a monochange_core::WorkspaceConfiguration,
+	cohorts: &'a [monochange_core::cohort::CohortDefinition],
+}
+
 pub(crate) fn render_config_step(
 	root: &Path,
 	configuration: &monochange_core::WorkspaceConfiguration,
 	format: OutputFormat,
 ) -> MonochangeResult<String> {
+	let declared_cohorts = monochange_config::load_declared_cohorts(root)?;
+
 	if matches!(format, OutputFormat::Text | OutputFormat::Markdown) {
 		let config_path = monochange_config::config_path(root);
 		let display_path = config_path.strip_prefix(root).unwrap_or(&config_path);
@@ -235,10 +246,21 @@ pub(crate) fn render_config_step(
 			format!("{} ({package_breakdown})", configuration.packages.len())
 		};
 
+		if declared_cohorts.is_empty() {
+			return Ok(format!(
+				"Workspace configuration\n\nPath: {}\nPackages: {packages}\nVersion groups: {}\nConfigured commands: {}\nChangelog streams: {}\n\nUse `--format json` to print the complete resolved configuration.",
+				display_path.display(),
+				configuration.groups.len(),
+				configuration.cli.len(),
+				configuration.changelog.streams.len(),
+			));
+		}
+
 		return Ok(format!(
-			"Workspace configuration\n\nPath: {}\nPackages: {packages}\nVersion groups: {}\nConfigured commands: {}\nChangelog streams: {}\n\nUse `--format json` to print the complete resolved configuration.",
+			"Workspace configuration\n\nPath: {}\nPackages: {packages}\nVersion groups: {}\nRelease cohorts: {}\nConfigured commands: {}\nChangelog streams: {}\n\nUse `--format json` to print the complete resolved configuration, or `monochange cohorts list --format json` to inspect effective cohort ownership and pending changesets.",
 			display_path.display(),
 			configuration.groups.len(),
+			declared_cohorts.len(),
 			configuration.cli.len(),
 			configuration.changelog.streams.len(),
 		));
@@ -250,11 +272,22 @@ pub(crate) fn render_config_step(
 		.display()
 		.to_string();
 	let config_path = monochange_config::config_path(root).display().to_string();
-	let output = serde_json::json!({
-		"project_root": project_root,
-		"config_path": config_path,
-		"config": configuration,
-	});
+	let output = if declared_cohorts.is_empty() {
+		serde_json::json!({
+			"project_root": project_root,
+			"config_path": config_path,
+			"config": configuration,
+		})
+	} else {
+		serde_json::json!({
+			"project_root": project_root,
+			"config_path": config_path,
+			"config": ConfigStepWithCohorts {
+				configuration,
+				cohorts: &declared_cohorts,
+			},
+		})
+	};
 
 	format.render_json_value(&output, "config step")
 }
@@ -288,8 +321,8 @@ mod changesets;
 pub mod ci;
 mod cli;
 mod cli_runtime;
-
 mod cli_theme;
+pub mod cohort;
 mod command_wizard;
 mod doctor;
 mod git_support;
@@ -1355,10 +1388,11 @@ fn clap_help_path_from_args(args: &[OsString]) -> Vec<String> {
 
 fn render_clap_long_help(
 	bin_name: &'static str,
+	root: &Path,
 	cli: &[CliCommandDefinition],
 	path: &[String],
 ) -> String {
-	let mut command = build_command_with_cli(bin_name, cli);
+	let mut command = build_workspace_command(bin_name, root, cli);
 	command.build();
 
 	let Some(target) = clap_command_at_path_mut(&mut command, path) else {
@@ -1417,10 +1451,11 @@ fn render_unknown_clap_help_path(
 fn render_help_command(
 	bin_name: &'static str,
 	args: &[OsString],
+	root: &Path,
 	cli: &[CliCommandDefinition],
 ) -> String {
 	let path = clap_help_path_from_args(args);
-	render_clap_long_help(bin_name, cli, &path)
+	render_clap_long_help(bin_name, root, cli, &path)
 }
 
 /// control both the argv payload and the workspace root used for config loading
@@ -1491,10 +1526,11 @@ async fn dispatch_cli_args(
 
 	let first_subcommand =
 		command_args_after_globals(&args).find(|argument| !argument.starts_with('-'));
-	let skips_workspace_configuration = matches!(
-		first_subcommand,
-		Some("format" | "init" | "skill" | "subagents" | "gh" | "lint")
-	);
+	let skips_workspace_configuration = match first_subcommand {
+		Some("format" | "init" | "skill" | "subagents" | "gh" | "lint") => true,
+		Some("cohorts") => !workflow_owns_cohorts(root, &cli_commands_for_root(root)),
+		_ => false,
+	};
 	let (configuration, cli) = if skips_workspace_configuration {
 		(None, monochange_core::default_cli_commands())
 	} else {
@@ -1504,14 +1540,15 @@ async fn dispatch_cli_args(
 	};
 	let quiet = extract_quiet_from_args(args.iter().cloned());
 
-	let matches = match build_command_with_cli(bin_name, &cli).try_get_matches_from(args.clone()) {
-		Ok(matches) => matches,
-		Err(error) => {
-			let configuration = configuration
-				.unwrap_or_else(|| load_configuration_with_progress(root, &args, progress));
-			return render_clap_parse_failure(&error, &args, &cli, configuration);
-		}
-	};
+	let matches =
+		match build_workspace_command(bin_name, root, &cli).try_get_matches_from(args.clone()) {
+			Ok(matches) => matches,
+			Err(error) => {
+				let configuration = configuration
+					.unwrap_or_else(|| load_configuration_with_progress(root, &args, progress));
+				return render_clap_parse_failure(&error, &args, &cli, configuration);
+			}
+		};
 
 	if let Some(warning) = missing_configuration_warning(matches.subcommand_name(), root) {
 		progress.warning(warning);
@@ -1544,13 +1581,14 @@ async fn dispatch_cli_args(
 /// repository's configuration defines so configured workflows complete too.
 fn render_shell_completions(
 	bin_name: &'static str,
+	root: &Path,
 	cli: &[CliCommandDefinition],
 	shell: &str,
 ) -> MonochangeResult<String> {
 	let shell = shell.parse::<clap_complete::Shell>().map_err(|error| {
 		MonochangeError::Config(format!("unknown shell `{shell}` for completions: {error}"))
 	})?;
-	let mut command = build_command_with_cli(bin_name, cli);
+	let mut command = build_workspace_command(bin_name, root, cli);
 	let mut buffer = Vec::new();
 	clap_complete::generate(shell, &mut command, bin_name, &mut buffer);
 
@@ -1571,19 +1609,19 @@ fn render_config_free_request(
 	if is_root_help_request(args) {
 		let cli = cli_commands_for_root(root);
 
-		return Ok(Some(render_clap_long_help(bin_name, &cli, &[])));
+		return Ok(Some(render_clap_long_help(bin_name, root, &cli, &[])));
 	}
 
 	if help_command_requested(args) {
 		let cli = cli_commands_for_root(root);
 
-		return Ok(Some(render_help_command(bin_name, args, &cli)));
+		return Ok(Some(render_help_command(bin_name, args, root, &cli)));
 	}
 
 	if let Some(snapshot_request) = parse_snapshot_request(args) {
 		let configuration = load_workspace_configuration(root);
 		let cli = cli_commands_from_config(&configuration);
-		let command = build_snapshot_command(bin_name, &cli, &snapshot_request.path);
+		let command = build_snapshot_command(bin_name, root, &cli, &snapshot_request.path);
 
 		return render_snapshot_request(&command, &snapshot_request).map(Some);
 	}
@@ -1650,7 +1688,7 @@ fn render_config_free_clap_output(
 		return Some(format_clap_error(error, output::color::stdout_color()));
 	}
 
-	build_command_with_cli(bin_name, &cli)
+	build_workspace_command(bin_name, root, &cli)
 		.try_get_matches_from(args.iter().cloned())
 		.err()
 		.filter(|help_error| matches!(help_error.kind(), ErrorKind::DisplayHelp))
@@ -1819,7 +1857,7 @@ async fn run_cli_subcommand(
 				.get_one::<String>("shell")
 				.map_or("bash", String::as_str);
 
-			render_shell_completions(context.bin_name, context.cli, shell)
+			render_shell_completions(context.bin_name, root, context.cli, shell)
 		}
 		Some(("doctor", doctor_matches)) => {
 			let configuration = resolve_configuration();
@@ -1875,6 +1913,11 @@ async fn run_cli_subcommand(
 		Some(("lint", lint_matches)) => lint::handle_lint_subcommand(root, lint_matches),
 		Some(("versions", versions_matches)) => {
 			run_versions_subcommand(root, &resolve_configuration()?, versions_matches)
+		}
+		// A `[cli.cohorts]` workflow that keeps this name has no subcommands,
+		// so it falls through to the configured commands below.
+		Some(("cohorts", cohorts_matches)) if cohorts_matches.subcommand_name().is_some() => {
+			cohort::run_cohorts_subcommand(root, cohorts_matches)
 		}
 		Some(("gh", gh_matches)) => {
 			let workflow_matches = gh_matches
@@ -2015,7 +2058,7 @@ fn run_snapshot_subcommand(
 	let path = command_values(matches);
 
 	render_snapshot_request(
-		&build_snapshot_command(context.bin_name, context.cli, &path),
+		&build_snapshot_command(context.bin_name, context.root, context.cli, &path),
 		&SnapshotRequest { path, view },
 	)
 }

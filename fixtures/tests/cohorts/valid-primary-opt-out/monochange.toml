@@ -1,0 +1,13 @@
+[defaults]
+package_type = "cargo"
+
+[package.api]
+path = "crates/api"
+version_format = "primary"
+
+[package.docs]
+path = "crates/docs"
+
+[cohort.backend]
+members = ["api"]
+latest = false

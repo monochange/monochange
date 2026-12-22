@@ -210,6 +210,7 @@ use serde_yaml_ng::Mapping;
 
 mod ci;
 mod ci_migrate;
+mod cohort;
 mod format;
 pub use ci::CI_MODEL_PROVIDERS;
 pub use ci::CI_PROVIDERS;
@@ -238,6 +239,12 @@ pub use ci::MAX_DECISION_THRESHOLD_BPS;
 pub use ci::load_ci_settings;
 pub use ci_migrate::CiConfigMigration;
 pub use ci_migrate::migrate_ci_configuration;
+pub use cohort::DEFAULT_NAMED_COHORT_CUT_BRANCH_TEMPLATE;
+pub use cohort::LoadedWorkspaceConfiguration;
+pub use cohort::ResolvedCohort;
+pub use cohort::cohort_interim_guard_errors;
+pub use cohort::load_declared_cohorts;
+pub use cohort::validate_cohort_interim_guards;
 pub use format::format_workspace_configuration;
 
 const CONFIG_FILE: &str = "monochange.toml";
@@ -307,6 +314,9 @@ pub(crate) struct RawWorkspaceConfiguration {
 	package: BTreeMap<String, RawPackageDefinition>,
 	#[serde(default)]
 	group: BTreeMap<String, RawGroupDefinition>,
+	/// Named release cohorts configured under `[cohort.<id>]`.
+	#[serde(default)]
+	cohort: BTreeMap<String, cohort::RawCohortDefinition>,
 	#[serde(default)]
 	cli: BTreeMap<String, RawCliCommandDefinition>,
 	#[serde(default)]
@@ -2777,6 +2787,16 @@ fn default_version_format(package_type: PackageType) -> VersionFormat {
 #[tracing::instrument(skip_all)]
 /// Load and fully validate `monochange.toml` for `root`.
 pub fn load_workspace_configuration(root: &Path) -> MonochangeResult<WorkspaceConfiguration> {
+	load_workspace_configuration_with_cohorts(root).map(|loaded| loaded.configuration)
+}
+
+#[must_use = "the configuration result must be checked"]
+#[tracing::instrument(skip_all)]
+/// Load and structurally validate `monochange.toml` for `root`, returning both
+/// the workspace configuration and its parsed, resolved release cohorts.
+pub fn load_workspace_configuration_with_cohorts(
+	root: &Path,
+) -> MonochangeResult<LoadedWorkspaceConfiguration> {
 	let (contents, raw) = load_raw_configuration(root)?;
 
 	let RawWorkspaceConfiguration {
@@ -2784,6 +2804,7 @@ pub fn load_workspace_configuration(root: &Path) -> MonochangeResult<WorkspaceCo
 		changelog,
 		package,
 		group,
+		cohort,
 		cli,
 		changesets,
 		prerelease,
@@ -2997,7 +3018,7 @@ pub fn load_workspace_configuration(root: &Path) -> MonochangeResult<WorkspaceCo
 		defaults.bump_propagation_max,
 	)?;
 
-	Ok(WorkspaceConfiguration {
+	let configuration = WorkspaceConfiguration {
 		root_path: root.to_path_buf(),
 		defaults: WorkspaceDefaults {
 			parent_bump: defaults.parent_bump,
@@ -3032,6 +3053,15 @@ pub fn load_workspace_configuration(root: &Path) -> MonochangeResult<WorkspaceCo
 		swift: swift_ecosystem,
 		cocoapods: cocoapods_ecosystem,
 		gradle: gradle_ecosystem,
+	};
+
+	let (cohorts, resolved_cohorts) =
+		cohort::build_and_validate_cohorts(root, &contents, cohort, &configuration)?;
+
+	Ok(LoadedWorkspaceConfiguration {
+		configuration,
+		cohorts,
+		resolved_cohorts,
 	})
 }
 
@@ -7326,6 +7356,7 @@ fn validate_floating_tag_templates(
 fn toml_syntax_diagnostic(path: &Path, contents: &str, error: &toml::de::Error) -> MonochangeError {
 	let span = error.span().unwrap_or(0..0);
 	let label = Some(error.message().to_string());
+	let help = cohort::unknown_cohort_key_help(contents, &span, error.message());
 
 	MonochangeError::Diagnostic(render_source_diagnostic(
 		&path.display().to_string(),
@@ -7336,7 +7367,7 @@ fn toml_syntax_diagnostic(path: &Path, contents: &str, error: &toml::de::Error) 
 			span.start,
 			span.end.saturating_sub(span.start),
 		)],
-		None,
+		help.as_deref(),
 	))
 }
 
@@ -8002,8 +8033,9 @@ fn ecosystem_matches_package_type(ecosystem: Ecosystem, package_type: PackageTyp
 /// Validate configured changesets and their targets for `root`.
 /// Validate workspace configuration, loading the configuration from disk.
 pub fn validate_workspace(root: &Path) -> MonochangeResult<()> {
-	let configuration = load_workspace_configuration(root)?;
-	validate_workspace_with_config(root, &configuration)
+	let loaded = load_workspace_configuration_with_cohorts(root)?;
+	validate_workspace_with_config(root, &loaded.configuration)?;
+	loaded.validate_interim_guards()
 }
 
 /// Validate workspace configuration using a pre-loaded configuration.

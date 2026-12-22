@@ -1,0 +1,19 @@
+[defaults]
+package_type = "cargo"
+
+[changelog.outputs.combined]
+targets = ["api", "web"]
+path = "notes/{{ id }}.md"
+mode = "append"
+
+[package.api]
+path = "crates/api"
+
+[package.web]
+path = "crates/web"
+
+[cohort.backend]
+members = ["api"]
+
+[cohort.frontend]
+members = ["web"]

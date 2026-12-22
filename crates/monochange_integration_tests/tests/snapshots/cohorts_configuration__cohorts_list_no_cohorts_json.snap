@@ -1,0 +1,25 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_configuration.rs
+expression: legacy_parsed
+---
+{
+  "cohorts": [
+    {
+      "cross_cohort_bumps": "handoff",
+      "id": "default",
+      "latest": true,
+      "members": [
+        "app",
+        "core"
+      ],
+      "pending_changesets": {
+        "count": 1,
+        "paths": [
+          ".changeset/core.md"
+        ]
+      },
+      "release_branch": "monochange/release/release",
+      "strategy": "rolling"
+    }
+  ]
+}

@@ -1,0 +1,13 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_configuration.rs
+expression: validate_stderr
+---
+error[config.invalid]: invalid cohort id `default`: `default` is reserved; leave packages unassigned instead of declaring `[cohort.default]` and configure it through `[source.pull_requests]`
+  --> monochange.toml:10:1
+   |
+10 | [cohort.default]
+   | ^^^^^^^^^^^^^^^^ invalid cohort id
+
+  = help: use lowercase ASCII letters and digits separated by single `-` or `_` characters, and do not declare reserved ids (`default`, `release`, `all`)
+
+  command: monochange step validate

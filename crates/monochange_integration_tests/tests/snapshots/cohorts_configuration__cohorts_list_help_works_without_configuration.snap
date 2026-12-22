@@ -1,0 +1,25 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_configuration.rs
+expression: stdout_str(&output)
+---
+List configured release cohorts and their pending changesets
+
+Usage: monochange cohorts list [OPTIONS]
+
+Options:
+      --format <FORMAT>  Output format for the command result [default: text] [possible values: text, json, json-min]
+  -h, --help             Print help
+
+Global Options:
+  -q, --quiet                     Suppress result, progress, and diagnostic output without changing execution
+  -v, --verbose                   Show full result lists and logs, every step timing, and progress notes
+      --color <WHEN>              Control when output uses color; `auto` honors NO_COLOR, CLICOLOR, and CLICOLOR_FORCE [possible values: auto, always, never]
+      --progress-format <FORMAT>  Control progress output on stderr [possible values: auto, unicode, ascii, json]
+      --jq <EXPRESSION>           Filter explicit JSON output; requires `--format json` or `--format json-min`
+      --snapshot                  Print a normalized JSON snapshot for this command subtree
+
+Examples:
+  monochange cohorts list
+  monochange cohorts list --format json
+
+Prints each cohort's `id`, `members` (owners), `pending_changesets` (count and paths), `release_branch`, `strategy`, `cross_cohort_bumps` (`handoff`, `ignore`, or `error` on the consuming cohort), and `latest`. Omitted `[cohort.<id>.pull_requests]` fields inherit `[source.pull_requests]` (`enabled`, `base`, `branch_prefix`, and `sync` stay global). This read-only command remains usable to inspect valid `[cohort.*]` configuration while interim validation and planning guards are active.

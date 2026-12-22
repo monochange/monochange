@@ -8,6 +8,7 @@ use clap::ArgAction;
 use clap::ColorChoice;
 use clap::Command;
 use monochange_config::load_cli_commands;
+use monochange_config::load_declared_cohorts;
 use monochange_core::CliCommandDefinition;
 use monochange_core::CliInputDefinition;
 use monochange_core::CliInputKind;
@@ -116,7 +117,7 @@ pub(crate) fn apply_runtime_prepare_release_output_formats(cli: &mut [CliCommand
 
 pub(crate) fn build_command_for_root(bin_name: &'static str, root: &Path) -> Command {
 	let cli = cli_commands_for_root(root);
-	build_command_with_cli(bin_name, &cli)
+	build_workspace_command(bin_name, root, &cli)
 }
 
 /// Color theme for monochange CLI help output.
@@ -227,7 +228,26 @@ pub(crate) fn build_command_with_cli(
 	bin_name: &'static str,
 	cli: &[CliCommandDefinition],
 ) -> Command {
-	build_command_with_workflows(bin_name, cli, true)
+	build_command_with_workflows(bin_name, cli, true, false)
+}
+
+/// Whether a `[cli.cohorts]` workflow keeps running as `monochange cohorts`.
+///
+/// Workspaces could define this workflow before the built-in command existed,
+/// so it keeps the name until the workspace opts into `[cohort.*]`. The
+/// configuration is only read when the workflow exists.
+pub(crate) fn workflow_owns_cohorts(root: &Path, cli: &[CliCommandDefinition]) -> bool {
+	cli.iter().any(|cli_command| cli_command.name == "cohorts")
+		&& load_declared_cohorts(root).is_ok_and(|cohorts| cohorts.is_empty())
+}
+
+/// Build the command for the workspace at `root`, whose workflows are `cli`.
+pub(crate) fn build_workspace_command(
+	bin_name: &'static str,
+	root: &Path,
+	cli: &[CliCommandDefinition],
+) -> Command {
+	build_command_with_workflows(bin_name, cli, true, workflow_owns_cohorts(root, cli))
 }
 
 /// Build the command a CLI surface snapshot describes.
@@ -237,13 +257,16 @@ pub(crate) fn build_command_with_cli(
 /// starts with one of them.
 pub(crate) fn build_snapshot_command(
 	bin_name: &'static str,
+	root: &Path,
 	cli: &[CliCommandDefinition],
 	path: &[String],
 ) -> Command {
 	let names_workflow = path
 		.first()
 		.is_some_and(|first| cli.iter().any(|cli_command| cli_command.name == *first));
-	build_command_with_workflows(bin_name, cli, names_workflow)
+	let cohorts_workflow = names_workflow && workflow_owns_cohorts(root, cli);
+
+	build_command_with_workflows(bin_name, cli, names_workflow, cohorts_workflow)
 }
 
 #[allow(clippy::redundant_closure_for_method_calls)]
@@ -251,6 +274,7 @@ fn build_command_with_workflows(
 	bin_name: &'static str,
 	cli: &[CliCommandDefinition],
 	top_level_workflows: bool,
+	cohorts_workflow: bool,
 ) -> Command {
 	let mut command = Command::new(bin_name)
 		.version(env!("CARGO_PKG_VERSION"))
@@ -401,6 +425,7 @@ The starter config does not generate [cli.*] command aliases.",
 		.subcommand(build_migrate_subcommand())
 		.subcommand(build_lint_subcommand())
 		.subcommand(build_versions_subcommand())
+		.subcommands((!cohorts_workflow).then(build_cohorts_subcommand))
 		.subcommand(build_publish_subcommand())
 		.subcommand(build_gh_subcommand())
 		.subcommands(build_top_level_step_alias_subcommands())
@@ -463,8 +488,8 @@ const HELP_COMMAND_GROUPS: &[(&str, &[&str])] = &[
 	(
 		"Workspace Commands",
 		&[
-			"init", "format", "discover", "config", "check", "versions", "lint", "migrate",
-			"doctor",
+			"init", "format", "discover", "config", "check", "versions", "cohorts", "lint",
+			"migrate", "doctor",
 		],
 	),
 	(
@@ -585,8 +610,8 @@ fn build_format_subcommand() -> Command {
 		)
 		.after_help(
 			"Examples:\n  monochange format\n  monochange format --check\n\n\
-The formatter keeps comments, orders top-level sections, sorts package and group tables by id, \
-sorts group members, and places [cli.*] workflows last.",
+The formatter keeps comments, orders top-level sections, sorts package, group, and cohort tables \
+by id, sorts group and cohort members, and places [cli.*] workflows last.",
 		)
 }
 
@@ -1710,6 +1735,18 @@ fn cli_command_examples(cli_command: &CliCommandDefinition, usage_prefix: &str) 
 
 pub(crate) fn cli_command_after_help(cli_command: &CliCommandDefinition) -> Option<&'static str> {
 	match cli_command.name.as_str() {
+		"config" | "step config" => {
+			Some(
+				r"Examples:
+  monochange config
+  monochange config --format json
+  monochange cohorts list --format json
+
+Notes:
+  - `monochange config --format json` includes declared `[cohort.*]` settings under `config.cohorts` when cohorts are configured.
+  - Use `monochange cohorts list --format json` to inspect effective cohort ownership, `cross_cohort_bumps`, pending changesets, strategies, `latest`, and release branches.",
+			)
+		}
 		"publish-release" => {
 			Some(
 				r"What this step does:
@@ -2002,6 +2039,38 @@ fn build_cli_command_input_arg(input: &CliInputDefinition) -> Arg {
 /// and the leaked strings are never freed. Do not use this in library code.
 fn leak_string(value: impl Into<String>) -> &'static str {
 	Box::leak(value.into().into_boxed_str())
+}
+
+pub(crate) fn build_cohorts_subcommand() -> Command {
+	Command::new("cohorts")
+		.about("Inspect configured release cohorts")
+		.subcommand_required(true)
+		.arg_required_else_help(true)
+		.after_help(
+			"Examples:\n  monochange cohorts list\n  monochange cohorts list --format json\n\n\
+Configure opt-in release cohorts under `[cohort.<id>]` in `monochange.toml`. \
+Set `cross_cohort_bumps` on the consuming cohort that would receive a propagated bump \
+(`\"handoff\"` default, `\"ignore\"`, or `\"error\"`). Override only changed keys under \
+`[cohort.<id>.pull_requests]` (omitted keys inherit `[source.pull_requests]`; `enabled`, \
+`base`, `branch_prefix`, and `sync` stay global). For multiple cutting cohorts sharing a \
+global branch template, override only `[cohort.<id>.pull_requests.cut].branch_template = \
+\"release/{{ cohort }}/{{ cut_id }}\"`. Cohort-scoped release planning and cut-strategy \
+cohort releases are not enabled yet.",
+		)
+		.subcommand(
+			Command::new("list")
+				.about("List configured release cohorts and their pending changesets")
+				.after_help(
+					"Examples:\n  monochange cohorts list\n  monochange cohorts list --format json\n\n\
+Prints each cohort's `id`, `members` (owners), `pending_changesets` (count and paths), \
+`release_branch`, `strategy`, `cross_cohort_bumps` (`handoff`, `ignore`, or `error` on \
+the consuming cohort), and `latest`. Omitted `[cohort.<id>.pull_requests]` fields inherit \
+`[source.pull_requests]` (`enabled`, `base`, `branch_prefix`, and `sync` stay global). \
+This read-only command remains usable to inspect valid `[cohort.*]` configuration while \
+interim validation and planning guards are active.",
+				)
+				.arg(format_arg(DATA_OUTPUT_FORMATS)),
+		)
 }
 
 pub(crate) fn build_versions_subcommand() -> Command {

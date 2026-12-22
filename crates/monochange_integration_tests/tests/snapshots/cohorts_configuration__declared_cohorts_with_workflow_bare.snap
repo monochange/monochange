@@ -1,0 +1,20 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_configuration.rs
+expression: "invocation_report(tempdir.path(), args)"
+---
+success: false
+----- stdout -----
+
+----- stderr -----
+error[cli.usage]: `monochange cohorts` needs a subcommand
+
+Inspect configured release cohorts
+
+Usage: monochange cohorts [OPTIONS] <COMMAND>
+
+Commands:
+  list  List configured release cohorts and their pending changesets
+
+For more information, try 'monochange cohorts --help'.
+
+  command: monochange cohorts

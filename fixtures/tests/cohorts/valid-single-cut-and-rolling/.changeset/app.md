@@ -1,0 +1,5 @@
+---
+app: minor
+---
+
+App feature.

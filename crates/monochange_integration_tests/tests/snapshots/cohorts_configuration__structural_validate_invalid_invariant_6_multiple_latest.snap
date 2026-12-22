@@ -1,0 +1,20 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_configuration.rs
+expression: validate_stderr
+---
+error[config.invalid]: at most one cohort may set `latest = true`, but found multiple: `backend`, `frontend`
+  --> monochange.toml:12:1
+   |
+12 | latest = true
+   | ^^^^^^^^ sets `latest = true`
+
+  ::: monochange.toml:16:1
+   |
+16 | latest = true
+   | ^^^^^^^^ sets `latest = true`
+
+  = help: keep `latest = true` on at most one cohort and set `latest = false` (or omit `latest`) on the others
+  = note: the first snippet marks the primary failure location
+  = note: additional snippets show related locations referenced by this error
+
+  command: monochange step validate

@@ -1,0 +1,40 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_configuration.rs
+expression: single_cut_parsed
+---
+{
+  "cohorts": [
+    {
+      "cross_cohort_bumps": "handoff",
+      "id": "default",
+      "latest": true,
+      "members": [
+        "core"
+      ],
+      "pending_changesets": {
+        "count": 1,
+        "paths": [
+          ".changeset/core.md"
+        ]
+      },
+      "release_branch": "release/{{ cut_id }}",
+      "strategy": "cut"
+    },
+    {
+      "cross_cohort_bumps": "handoff",
+      "id": "app",
+      "latest": false,
+      "members": [
+        "app"
+      ],
+      "pending_changesets": {
+        "count": 1,
+        "paths": [
+          ".changeset/app.md"
+        ]
+      },
+      "release_branch": "monochange/release/app",
+      "strategy": "rolling"
+    }
+  ]
+}

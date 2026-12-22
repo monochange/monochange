@@ -1470,6 +1470,154 @@
 				}
 			]
 		},
+		"CohortCutPullRequestOverrides": {
+			"additionalProperties": false,
+			"description": "Per-cohort overrides layered onto `[source.pull_requests.cut]`.\n\nEvery field is optional so omitted keys inherit from\n`[source.pull_requests.cut]` rather than resetting to built-in defaults,\nwhile explicit `Some(...)` values (including `Some(false)` or explicit\ndefault enum variants) override the inherited setting.",
+			"properties": {
+				"branch_template": {
+					"description": "Branch name template override for the frozen cut base branch.",
+					"type": [
+						"string",
+						"null"
+					]
+				},
+				"refresh_command": {
+					"description": "Pull request comment command override for refreshing an open cut PR.",
+					"type": [
+						"string",
+						"null"
+					]
+				},
+				"retention": {
+					"anyOf": [
+						{
+							"$ref": "#/$defs/CutBranchRetention"
+						},
+						{
+							"type": "null"
+						}
+					],
+					"description": "Cut branch retention policy override (`delete` or `keep`)."
+				},
+				"source_commit": {
+					"anyOf": [
+						{
+							"$ref": "#/$defs/CutSourceCommit"
+						},
+						{
+							"type": "null"
+						}
+					],
+					"description": "Cut source commit policy override (`latest_green` or `head`)."
+				},
+				"status_banner": {
+					"description": "Status banner flag override.",
+					"type": [
+						"boolean",
+						"null"
+					]
+				},
+				"trigger": {
+					"anyOf": [
+						{
+							"$ref": "#/$defs/CutTrigger"
+						},
+						{
+							"type": "null"
+						}
+					],
+					"description": "Cut trigger override (`sticky` or `manual`)."
+				}
+			},
+			"type": "object"
+		},
+		"CohortPullRequestOverrides": {
+			"additionalProperties": false,
+			"description": "Per-cohort overrides layered onto `[source.pull_requests]`.\n\nRepository-wide settings (`enabled`, `base`, `branch_prefix`, and `sync`)\nare intentionally excluded; omitted fields inherit from\n`[source.pull_requests]`.",
+			"properties": {
+				"auto_merge": {
+					"description": "Provider auto-merge flag override.",
+					"type": [
+						"boolean",
+						"null"
+					]
+				},
+				"body_style": {
+					"anyOf": [
+						{
+							"$ref": "#/$defs/ProviderPullRequestBodyStyle"
+						},
+						{
+							"type": "null"
+						}
+					],
+					"description": "Pull request body style override (`full` or `summary`)."
+				},
+				"commit_subject": {
+					"description": "Release commit subject template override.",
+					"type": [
+						"string",
+						"null"
+					]
+				},
+				"cut": {
+					"anyOf": [
+						{
+							"$ref": "#/$defs/CohortCutPullRequestOverrides"
+						},
+						{
+							"type": "null"
+						}
+					],
+					"description": "Frozen release cut settings overrides merged key-by-key onto\n`[source.pull_requests.cut]`."
+				},
+				"labels": {
+					"description": "Pull request label list override.",
+					"items": {
+						"type": "string"
+					},
+					"type": [
+						"array",
+						"null"
+					]
+				},
+				"max_body_chars": {
+					"description": "Maximum rendered pull request body length override in characters.",
+					"format": "uint",
+					"minimum": 1,
+					"type": [
+						"integer",
+						"null"
+					]
+				},
+				"strategy": {
+					"anyOf": [
+						{
+							"$ref": "#/$defs/ReleasePullRequestStrategy"
+						},
+						{
+							"type": "null"
+						}
+					],
+					"description": "Release pull request strategy override (`rolling` or `cut`)."
+				},
+				"title": {
+					"description": "Pull request title template override.",
+					"type": [
+						"string",
+						"null"
+					]
+				},
+				"verified_commits": {
+					"description": "Verified commits flag override.",
+					"type": [
+						"boolean",
+						"null"
+					]
+				}
+			},
+			"type": "object"
+		},
 		"CollapsedSectionStyle": {
 			"description": "How to render collapsed (low-priority) sections in changelogs.",
 			"oneOf": [
@@ -1494,6 +1642,26 @@
 				"changesets"
 			],
 			"type": "string"
+		},
+		"CrossCohortBumps": {
+			"description": "Policy controlling how dependency-graph bumps crossing from another cohort\ninto this cohort are handled during release planning.",
+			"oneOf": [
+				{
+					"const": "handoff",
+					"description": "Update out-of-range dependency constraints and write a hand-off\nchangeset so the consuming cohort releases independently on its next\ncycle.",
+					"type": "string"
+				},
+				{
+					"const": "ignore",
+					"description": "Do not propagate bumps across the cohort boundary.",
+					"type": "string"
+				},
+				{
+					"const": "error",
+					"description": "Fail planning whenever a bump would propagate across the cohort\nboundary.",
+					"type": "string"
+				}
+			]
 		},
 		"CutBranchRetention": {
 			"description": "Lifecycle of the frozen cut base branch after publishing finishes.",
@@ -3423,6 +3591,41 @@
 			],
 			"type": "object"
 		},
+		"cohort_definition": {
+			"additionalProperties": false,
+			"description": "Raw `[cohort.<id>]` table deserialized from `monochange.toml`.",
+			"properties": {
+				"cross_cohort_bumps": {
+					"$ref": "#/$defs/CrossCohortBumps",
+					"default": "handoff",
+					"description": "Policy controlling dependency-graph bumps crossing into this cohort."
+				},
+				"latest": {
+					"default": null,
+					"description": "Optional override controlling whether GitHub marks this cohort's\npublished release as `Latest`.",
+					"type": [
+						"boolean",
+						"null"
+					]
+				},
+				"members": {
+					"description": "Non-empty list of package or group ids belonging to this cohort.",
+					"items": {
+						"type": "string"
+					},
+					"type": "array"
+				},
+				"pull_requests": {
+					"$ref": "#/$defs/CohortPullRequestOverrides",
+					"default": {},
+					"description": "Per-cohort overrides layered onto `[source.pull_requests]`."
+				}
+			},
+			"required": [
+				"members"
+			],
+			"type": "object"
+		},
 		"defaults": {
 			"additionalProperties": false,
 			"properties": {
@@ -4386,6 +4589,13 @@
 			"additionalProperties": {
 				"$ref": "#/$defs/cli_command"
 			},
+			"type": "object"
+		},
+		"cohort": {
+			"additionalProperties": {
+				"$ref": "#/$defs/cohort_definition"
+			},
+			"description": "Named release cohorts configured under `[cohort.<id>]`.",
 			"type": "object"
 		},
 		"defaults": {

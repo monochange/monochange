@@ -22,6 +22,7 @@ Workspace Commands:
   config       Render resolved monochange configuration and workspace metadata
   check        Validate configuration, changesets, and run manifest lint rules
   versions     List package and group versions or sync internal dependency constraints
+  cohorts      Inspect configured release cohorts
   lint         Inspect and scaffold manifest lint rules
   migrate      Audit or migrate release metadata for monochange repositories
   doctor       Check the local environment monochange needs and report what is missing

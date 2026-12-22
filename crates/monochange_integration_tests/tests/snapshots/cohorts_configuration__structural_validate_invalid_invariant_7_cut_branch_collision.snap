@@ -1,0 +1,13 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_configuration.rs
+expression: validate_stderr
+---
+error[config.invalid]: multiple cohorts use `strategy = "cut"`, so cohort `backend` effective cut `branch_template` (`release/{{ cut_id }}`) must include `{{ cohort }}`
+  --> monochange.toml:13:1
+   |
+13 | [cohort.backend.pull_requests]
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ invalid cohort cut setting
+
+  = help: set `[cohort.<id>.pull_requests.cut].branch_template = "release/{{ cohort }}/{{ cut_id }}"` on each cutting cohort so cut branches cannot collide
+
+  command: monochange step validate

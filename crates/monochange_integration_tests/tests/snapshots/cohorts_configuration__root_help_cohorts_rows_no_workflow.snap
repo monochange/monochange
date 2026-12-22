@@ -1,0 +1,5 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_configuration.rs
+expression: "cohorts_rows"
+---
+  cohorts      Inspect configured release cohorts

@@ -1,0 +1,34 @@
+[defaults]
+package_type = "cargo"
+
+[package.api]
+path = "crates/api"
+
+[package.docs]
+path = "crates/docs"
+
+[package.web]
+path = "crates/web"
+
+[cohort.backend]
+members = ["api"]
+
+[cohort.backend.pull_requests]
+strategy = "cut"
+
+[cohort.frontend]
+members = ["web"]
+
+[cohort.frontend.pull_requests]
+strategy = "cut"
+
+[source]
+provider = "github"
+owner = "acme"
+repo = "cut-defaults"
+
+[source.pull_requests]
+enabled = true
+strategy = "cut"
+base = "main"
+branch_prefix = "monochange/release"

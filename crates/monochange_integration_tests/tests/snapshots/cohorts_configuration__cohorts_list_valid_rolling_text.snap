@@ -1,0 +1,16 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_configuration.rs
+expression: stdout_str(&text_output)
+---
+Cohorts (3)
+  Cohort   Members      Pending  Strategy  Cross-cohort  Latest  Release branch
+  default  docs         1        rolling   handoff       no      monochange/release/release
+  backend  api, worker  1        rolling   handoff       no      monochange/release/backend
+  sdk      sdk          1        rolling   error         yes     monochange/release/sdk
+
+Pending changesets (3)
+  default: .changeset/docs-change.md
+  backend: .changeset/api-change.md
+  sdk: .changeset/sdk-change.md
+
+• Release cohorts · 3 cohorts · 3 pending changesets
