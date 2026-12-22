@@ -22,44 +22,14 @@ use monochange_projects::components::footer::Footer;
 
 use crate::components::navbar::NavBar;
 use crate::error::ErrorTemplate;
-#[cfg(not(target_arch = "wasm32"))]
-use crate::links::BOOK_URL;
-#[cfg(not(target_arch = "wasm32"))]
-use crate::pages::book::BookRoute;
-#[cfg(not(target_arch = "wasm32"))]
-use crate::pages::changelog::ChangelogRoute;
 use crate::pages::dashboard::DashboardRoute;
-#[cfg(not(target_arch = "wasm32"))]
-use crate::pages::home::HomeRoute;
-#[cfg(not(target_arch = "wasm32"))]
-use crate::pages::install::InstallRoute;
-#[cfg(not(target_arch = "wasm32"))]
-use crate::pages::pricing::PricingRoute;
 use crate::server_fns::auth::SessionUser;
-
-/// The site-wide description; portal pages set their own.
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) const SITE_DESCRIPTION: &str = "Free, open-source release planning for monorepos. Coordinate projects, releases, and feedback for your organizations across Cargo, npm, Dart, Python, and Go.";
 
 /// The description a shared link to `path` shows. Public feedback portals
 /// (`/p/…`) describe their own project, so they get none here.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn page_description(path: &str) -> Option<&'static str> {
-	let section = path.trim_end_matches('/');
-	// Feedback portals and docs chapters describe themselves.
-	if section.starts_with("/p/") || section == "/book" || section.starts_with("/book/") {
-		return None;
-	}
-	Some(match section {
-		"/changelog" => {
-			"What's new on monochange.dev, version by version. The CLI has its own release notes."
-		}
-		"/install" => {
-			"Install the monochange CLI with npm, Cargo, or Nix, then preview your first release plan."
-		}
-		"/pricing" => "monochange is free and open source. No tiers, no seats, no checkout.",
-		_ => SITE_DESCRIPTION,
-	})
+	(!path.starts_with("/p/")).then_some(crate::site::SITE_DESCRIPTION)
 }
 
 // A fixed script can be allowed by its SHA-256 CSP hash; it runs before CSS
@@ -122,35 +92,10 @@ pub fn SurfaceApp() -> impl IntoView {
 	}
 }
 
-/// Website routes rendered on SSR (all 11 routes, including pure-SSR public pages).
-#[cfg(not(target_arch = "wasm32"))]
-#[component]
-fn WebsiteRoutes() -> impl IntoView {
-	view! {
-		<Routes fallback=|| {
-			view! { <ErrorTemplate status=404 message="Page not found" /> }
-		}>
-			<Route path=path!("/") view={Lazy::<HomeRoute>::new()} />
-			<Route path=path!("/dashboard") view={Lazy::<DashboardRoute>::new()} />
-			<Route path=path!("/install") view={Lazy::<InstallRoute>::new()} />
-			<Route path=path!("/connect") view={Lazy::<ConnectRoute>::new()} />
-			<Route path=path!("/account") view={Lazy::<AccountRoute>::new()} />
-			<Route path=path!("/login") view={Lazy::<LoginRoute>::new()} />
-			<Route path=path!("/pricing") view={Lazy::<PricingRoute>::new()} />
-			<Route path=path!("/changelog") view={Lazy::<ChangelogRoute>::new()} />
-			<Route path=path!("/book") view={Lazy::<BookRoute>::new()} />
-			<Route path=path!("/book/*chapter") view={Lazy::<BookRoute>::new()} />
-			<Route path=path!("/auth/callback") view={Lazy::<AuthCallbackRoute>::new()} />
-		</Routes>
-	}
-}
-
-/// Hydrated website routes compiled into `monochange_app.wasm`.
+/// The website routes that hydrate.
 ///
-/// Public pages (`/`, `/install`, `/pricing`, `/changelog`, `/book`, `/login`)
-/// render as pure SSR with `public-chrome.js`, so their route views and split
-/// chunks stay out of the browser WASM bundle completely.
-#[cfg(target_arch = "wasm32")]
+/// `site` serves the public pages (`/`, `/install`, `/pricing`, `/changelog`,
+/// `/book`, `/login`) as plain HTML, so they are no part of this tree.
 #[component]
 fn WebsiteRoutes() -> impl IntoView {
 	view! {
@@ -180,140 +125,6 @@ pub fn App() -> impl IntoView {
 			</main>
 			<Footer website_version=env!("CARGO_PKG_VERSION") />
 		</Router>
-	}
-}
-
-// ── Login Page ──
-#[cfg(not(target_arch = "wasm32"))]
-#[component]
-fn LoginPage() -> impl IntoView {
-	let query = leptos_router::hooks::use_query_map();
-	let login_url = Resource::new_blocking(
-		move || query.read().get("next"),
-		|next| {
-			async {
-				crate::server_fns::auth::get_login_url(next)
-					.await
-					.unwrap_or_default()
-			}
-		},
-	);
-
-	// Signing in from a feedback portal is about that project, not a workspace.
-	let for_portal = query
-		.read_untracked()
-		.get("next")
-		.is_some_and(|next| next.starts_with("/p/"));
-	let copy = if for_portal {
-		view! {
-			<div class="login-copy">
-				<h1>"Your voice," <br /> "counted once."</h1>
-				<p>
-					"Sign in to share feedback, vote, and follow it until it ships. Your GitHub name isn't shown on the project's page."
-				</p>
-			</div>
-		}
-		.into_any()
-	} else {
-		view! {
-			<div class="login-copy">
-				<h1>"Your workspace," <br /> "all together."</h1>
-				<p>
-					"Sign in to see your connected repositories and manage your monochange workspace."
-				</p>
-				<a href=BOOK_URL class="text-link">"Just looking for the CLI? Read the docs."</a>
-			</div>
-		}
-		.into_any()
-	};
-
-	view! {
-		<Title text="Sign in — monochange" />
-		<section class="login-section site-width">
-			{copy}
-			<div class="login-panel">
-				// Logo mark
-				<div class="login-mark">
-					<img src="/branding/mark.svg" alt="monochange" class="size-12" />
-				</div>
-
-				<h2>Sign in to monochange</h2>
-				<p class="login-description">Use your GitHub account to continue.</p>
-
-				<div class="mt-10">
-					<Suspense fallback=|| {
-						view! {
-							<div class="login-skeleton" aria-hidden="true" />
-						}
-					}>
-						{move || {
-							login_url.get().map(|url| {
-								if url.is_empty() {
-									view! {
-										<div class="login-error" role="alert">
-											<p>
-												GitHub sign-in is unavailable right now. Please try again later.
-											</p>
-										</div>
-									}
-									.into_any()
-								} else {
-									view! {
-										<a href=url class="button button-brand">
-											<svg
-												class="size-5"
-												fill="currentColor"
-												viewBox="0 0 16 16"
-												aria-hidden="true"
-											>
-												<path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z" />
-											</svg>
-											Continue with GitHub
-											<svg
-												class="size-4"
-												fill="none"
-												aria-hidden="true"
-												viewBox="0 0 24 24"
-												stroke-width="2"
-												stroke="currentColor"
-											>
-												<path
-													stroke-linecap="round"
-													stroke-linejoin="round"
-													d="M13.5 4.5L21 12m0 0l-7.5 7.5M21 12H3"
-												/>
-											</svg>
-										</a>
-									}
-									.into_any()
-								}
-							})
-						}}
-					</Suspense>
-				</div>
-
-				<p class="login-notice">
-					"GitHub will show the account access requested before you continue."
-				</p>
-			</div>
-		</section>
-	}
-}
-
-/// Pure-SSR sign-in page, kept out of the browser WASM bundle.
-#[cfg(not(target_arch = "wasm32"))]
-#[derive(Clone)]
-struct LoginRoute;
-
-#[cfg(not(target_arch = "wasm32"))]
-#[lazy_route]
-impl LazyRoute for LoginRoute {
-	fn data() -> Self {
-		Self
-	}
-
-	fn view(_: Self) -> AnyView {
-		view! { <LoginPage /> }.into_any()
 	}
 }
 

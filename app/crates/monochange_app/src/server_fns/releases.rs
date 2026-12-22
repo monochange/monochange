@@ -5,13 +5,10 @@ pub use monochange_shared::WebsiteEntry;
 pub use monochange_shared::WebsiteRelease;
 pub use monochange_shared::WebsiteSection;
 
-/// Load the release artifacts shipped with this application image.
-#[cfg_attr(
-	not(target_arch = "wasm32"),
-	monochange_rpc_macros::api(crate = "leptoskit_rpc", tag = "releases")
-)]
-#[server(endpoint = "get_website_releases")]
-pub async fn get_website_releases() -> Result<Vec<WebsiteRelease>, server_fn::ServerFnError> {
+/// Load the release artifacts shipped with this application image. The error is
+/// the message a visitor can see; the log says what went wrong.
+#[cfg(not(target_arch = "wasm32"))]
+pub async fn website_releases() -> Result<Vec<WebsiteRelease>, &'static str> {
 	let site = std::env::var_os("LEPTOS_SITE_ROOT").map_or_else(
 		|| std::path::PathBuf::from("target/site"),
 		std::path::PathBuf::from,
@@ -20,8 +17,20 @@ pub async fn get_website_releases() -> Result<Vec<WebsiteRelease>, server_fn::Se
 		.await
 		.map_err(|error| {
 			tracing::error!(%error, "website release notes could not be loaded");
-			server_fn::ServerFnError::new("Release notes are unavailable right now.")
+			"Release notes are unavailable right now."
 		})
+}
+
+/// The release artifacts shipped with this application image.
+#[cfg_attr(
+	not(target_arch = "wasm32"),
+	monochange_rpc_macros::api(crate = "leptoskit_rpc", tag = "releases")
+)]
+#[server(endpoint = "get_website_releases")]
+pub async fn get_website_releases() -> Result<Vec<WebsiteRelease>, server_fn::ServerFnError> {
+	website_releases()
+		.await
+		.map_err(server_fn::ServerFnError::new)
 }
 
 #[cfg(not(target_arch = "wasm32"))]

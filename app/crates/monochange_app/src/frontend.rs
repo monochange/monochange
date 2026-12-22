@@ -9,8 +9,8 @@
 //! manifest through process-global `OnceLock`s keyed to the first caller, so
 //! one process cannot serve two output names through it. [`FrontendScripts`]
 //! selects preloads and hydration timing per document. Editable pages keep
-//! eager entry and lazy-route preloads; public pages wait for interaction
-//! or idle and replay button clicks after their routes attach.
+//! eager entry and lazy-route preloads; the signed-out `/projects` page waits
+//! for interaction or idle and replays button clicks after its routes attach.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -128,7 +128,7 @@ pub(crate) fn FrontendStylesheet(
 /// The small loader waits for input on deferred hydrated documents and replays WASM controls.
 const HYDRATION_SCRIPT: &str = include_str!("hydration.js");
 
-/// Lightweight progressive enhancement for pure-SSR public routes (zero WASM).
+/// Lightweight progressive enhancement for the plain HTML pages in `site`.
 const PUBLIC_CHROME_SCRIPT: &str = include_str!("public-chrome.js");
 
 fn strip_inline_script(source: &str) -> String {
@@ -158,19 +158,11 @@ fn minified_hydration_loader() -> &'static str {
 	LOADER.as_str()
 }
 
-/// Pre-minified progressive enhancement script for pure-SSR public pages.
-fn minified_public_chrome() -> &'static str {
+/// [`PUBLIC_CHROME_SCRIPT`], minified once.
+pub(crate) fn minified_public_chrome() -> &'static str {
 	static SCRIPT: std::sync::LazyLock<String> =
 		std::sync::LazyLock::new(|| strip_inline_script(PUBLIC_CHROME_SCRIPT));
 	SCRIPT.as_str()
-}
-
-/// Whether `path` renders as a pure-SSR public document with zero WASM.
-///
-/// The public set comes from the generated file routes, so adding a page
-/// updates the policy with its route instead of with a second URL list.
-fn is_public_ssr(path: &str) -> bool {
-	crate::typed_routes::is_deferred_public_path(path)
 }
 
 /// Whether a hydrated document waits for user interaction before fetching WASM.
@@ -178,7 +170,7 @@ fn is_public_ssr(path: &str) -> bool {
 /// Signed-out `/projects` renders its public landing page and defers
 /// `monochange_projects_web` until interaction or idle.
 fn defer_hydration(path: &str, signed_out: bool) -> bool {
-	is_public_ssr(path) || (path == "/projects" && signed_out)
+	path == "/projects" && signed_out
 }
 
 /// Parsed split manifests per frontend: `(pkg url prefix, preloads, loader)`.
@@ -231,10 +223,6 @@ fn read_manifest(frontend: &Frontend, site_root: &str) -> Option<SplitManifest> 
 /// The hydration head for one frontend: entry preloads and the split-manifest
 /// context the SSR stream reads for lazy-chunk preloads.
 ///
-/// Public website routes (`/`, `/install`, `/pricing`, `/changelog`, `/login`,
-/// `/book`, `/book/*`) ship pure SSR plus [`PUBLIC_CHROME_SCRIPT`] with zero
-/// WASM preloads or hydration scripts.
-///
 /// Renders nothing on the client: hydration mounts the route tree over the
 /// server document, and these tags belong to the server-rendered head only.
 #[component]
@@ -248,17 +236,6 @@ pub fn FrontendScripts(
 	let path = use_context::<RequestUrl>()
 		.and_then(|request| request.parse().ok())
 		.map_or_else(String::new, |url| url.path().to_owned());
-
-	if is_public_ssr(&path) {
-		let chrome = minified_public_chrome();
-		return view! {
-			<link rel="preload" href="/fonts/bricolage-800.woff2" r#as="font" r#type="font/woff2" crossorigin="anonymous" />
-			<link rel="preload" href="/fonts/hanken-400.woff2" r#as="font" r#type="font/woff2" crossorigin="anonymous" />
-			<link rel="preload" href="/fonts/hanken-700.woff2" r#as="font" r#type="font/woff2" crossorigin="anonymous" />
-			<script data-public-ssr="true" inner_html=chrome></script>
-		}
-		.into_any();
-	}
 
 	let root = asset_root();
 	let entry_js = format!("{root}{}", frontend.entry_js());

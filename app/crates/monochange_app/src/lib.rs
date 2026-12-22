@@ -33,6 +33,8 @@ pub mod router;
 pub mod routes;
 pub mod server_fns;
 #[cfg(not(target_arch = "wasm32"))]
+pub mod site;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod ssr_cache;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod static_assets;

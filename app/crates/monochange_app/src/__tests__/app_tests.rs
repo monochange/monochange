@@ -362,7 +362,7 @@ fn oauth_limited_router(state: &Arc<AppState>) -> Router {
 #[case("/unused/../login")]
 #[case("/unused/%2e%2e/login")]
 #[tokio::test]
-async fn fallback_login_aliases_spend_the_bucket_before_generating_state(#[case] path: &str) {
+async fn fallback_login_aliases_never_start_a_sign_in(#[case] path: &str) {
 	let server = MockServer::start_async().await;
 	let app = oauth_limited_router(&state(&server).await);
 	let request = || {
@@ -378,10 +378,9 @@ async fn fallback_login_aliases_spend_the_bucket_before_generating_state(#[case]
 	};
 	let first = app.clone().oneshot(request()).await.unwrap();
 
-	// The fallback sets 404 after rendering, so status alone cannot prove no work ran.
 	assert_eq!(first.status(), StatusCode::NOT_FOUND);
-	assert!(first.headers().contains_key(SET_COOKIE));
-	let _ = html(first).await;
+	assert!(!first.headers().contains_key(SET_COOKIE));
+	assert!(!html(first).await.contains("/login/oauth/authorize"));
 	let second = app.oneshot(request()).await.unwrap();
 
 	assert_eq!(second.status(), StatusCode::TOO_MANY_REQUESTS);
@@ -2054,31 +2053,11 @@ async fn native_projects_fixture_server() {
 async fn shell_hydrates_without_the_externref_import_map() {
 	// Upstream leptoskit glue (0.4.0) inlines externref table handling, so
 	// neither browser entry imports `__wbindgen_externref_xform__` anymore and
-	// the helper shim is retired. Public pages ship pure SSR with zero WASM,
-	// while interactive website routes hydrate through their frontend scripts
-	// without any import map in the document.
+	// the helper shim is retired.
 	let options = LeptosOptions::builder()
 		.output_name("monochange_app")
 		.site_root("target/site")
 		.build();
-	let public_html = crate::tests::render({
-		let options = options.clone();
-		move || crate::app::shell(options.clone())
-	})
-	.await;
-	assert!(
-		!public_html.contains("type=\"importmap\""),
-		"the inert externref import map must stay retired: {public_html}"
-	);
-	assert!(
-		public_html.contains("<script data-public-ssr=\"true\">"),
-		"the public shell must ship pure SSR progressive chrome: {public_html}"
-	);
-	assert!(
-		!public_html.contains("rel=\"modulepreload\""),
-		"public pages must not preload WASM: {public_html}"
-	);
-	assert!(!public_html.contains("wbindgen-externref-xform"));
 
 	let server = MockServer::start();
 	let app_state = state(&server).await;
@@ -2100,28 +2079,11 @@ async fn shell_hydrates_without_the_externref_import_map() {
 }
 
 #[test]
-fn shared_links_describe_each_page() {
-	use crate::app::SITE_DESCRIPTION;
+fn shared_links_describe_the_site_unless_a_portal_describes_itself() {
 	use crate::app::page_description;
-	assert_eq!(page_description("/"), Some(SITE_DESCRIPTION));
+	use crate::site::SITE_DESCRIPTION;
+
 	assert_eq!(page_description("/dashboard"), Some(SITE_DESCRIPTION));
-	assert!(
-		page_description("/changelog/")
-			.unwrap()
-			.contains("version by version")
-	);
-	assert!(
-		page_description("/install")
-			.unwrap()
-			.contains("npm, Cargo, or Nix")
-	);
-	assert!(
-		page_description("/pricing")
-			.unwrap()
-			.contains("free and open source")
-	);
-	// Portals and docs chapters describe themselves.
+	assert_eq!(page_description("/projects"), Some(SITE_DESCRIPTION));
 	assert_eq!(page_description("/p/alice/pocketbook"), None);
-	assert_eq!(page_description("/book"), None);
-	assert_eq!(page_description("/book/guide/install"), None);
 }

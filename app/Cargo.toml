@@ -30,6 +30,7 @@ leptoskit_db = { version = "0.5.1", default-features = false, features = ["sqlit
 leptoskit_mcp = { version = "0.5.1", default-features = false, features = ["server"] }
 leptoskit_router = { version = "0.5.1", default-features = false }
 leptoskit_rpc = { version = "0.5.1", default-features = false }
+leptoskit_web = { version = "0.5.1", default-features = false }
 leptoskit_plugin_web_auth = { version = "0.5.1", default-features = false }
 schemars = { version = "1.2", features = ["semver1"] }
 

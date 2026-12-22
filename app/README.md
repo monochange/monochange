@@ -63,7 +63,11 @@ The release builds go through the pinned **leptoskit** CLI (`build:web` resolves
 
 Budgets live in `scripts/website-budgets.json`; the size baseline in `scripts/website-size-baseline.json`. `pnpm bench:website` needs Chrome or Chromium locally (`CHROME_PATH` is honoured). The app CI job fails on budget violations unless `MONOCHANGE_ALLOW_BENCHMARK_BUDGET_FAILURES=true` is set, mirroring the CLI benchmark escape hatch.
 
-Each browser entry is split into per-route WASM chunks (`#[lazy_route]` boundaries, `split = true` in `leptoskit.toml`): the landing and login views stay in the website's initial bundle while every other route loads its code on first navigation, and the projects entry hydrates the product routes from its own bundle. Documents reference both bundles under `/assets/<version>/pkg/…`, where the version is a hash of every built `/pkg` file. Browsers keep those files for a year without revalidating them, and a release that changes the bundle changes every URL. The same files at their plain `/pkg/…` paths, and under any other version, are served with revalidation. The deployment image precompresses them (gzip and brotli) alongside compression at the Caddy edge.
+The public pages (`/`, `/install`, `/pricing`, `/changelog`, `/book`, and `/login`) are plain HTML built with leptoskit's builders in `crates/monochange_app/src/site`, inside the document shell from `crates/monochange_projects/src/site`. They ship no WASM; `public-chrome.js` adds their menus, theme switch, and docs search.
+
+The other pages hydrate. Each browser entry is split into per-route WASM chunks (`#[lazy_route]` boundaries, `split = true` in `leptoskit.toml`), so a route loads its code on first navigation, and the projects entry hydrates the product routes from its own bundle.
+
+Every document references the bundles under `/assets/<version>/pkg/…`, where the version is a hash of every built `/pkg` file. Browsers keep those files for a year without revalidating them, and a release that changes the bundle changes every URL. The same files at their plain `/pkg/…` paths, and under any other version, are served with revalidation. The deployment image precompresses them (gzip and brotli) alongside compression at the Caddy edge.
 
 Links that cross between the website and projects entries render with `target="_self"`, so the click loads the other entry as a real document navigation instead of client-side routing into a bundle that does not own the route.
 

@@ -9,6 +9,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use axum::Extension;
 use axum::Router;
 use axum::http::HeaderValue;
 use axum::http::header;
@@ -24,6 +25,7 @@ use leptos_axum::LeptosRoutes;
 use leptos_axum::generate_route_list;
 use leptos_router::SsrMode;
 use monochange_app_api::AppState;
+use monochange_projects::site::AssetRoot;
 
 /// Pre-serialized health probe JSON so `/health` allocates nothing per request.
 const HEALTH_JSON: &[u8] = concat!(
@@ -45,7 +47,7 @@ fn discovered_website_routes() -> Vec<AxumRouteListing> {
 		.clone()
 }
 
-/// The website listings the generated file routes govern.
+/// The listings of the website pages that hydrate.
 ///
 /// The generated `axum_route_list()` owns which website paths register. For
 /// each one, reuse the metadata the Leptos tree discovered (`SsrMode`,
@@ -58,7 +60,13 @@ fn website_routes_from(discovered: &[AxumRouteListing]) -> Vec<AxumRouteListing>
 		.map(|listing| (listing.path(), listing))
 		.collect::<HashMap<_, _>>();
 
-	leptoskit_router::ssr::route_listings(crate::typed_routes::http_paths())
+	// `site` serves the public pages.
+	let paths = crate::typed_routes::http_paths()
+		.into_iter()
+		.filter(|path| !monochange_shared::routing::is_public_ssr_path(path))
+		.collect::<Vec<_>>();
+
+	leptoskit_router::ssr::route_listings(paths)
 		.into_iter()
 		.map(|listing| {
 			by_path
@@ -135,6 +143,10 @@ pub fn build_router_with_assets(
 ) -> Router {
 	let ssr_cache = Arc::new(crate::ssr_cache::SsrCache::new());
 	let asset_version = static_assets.version();
+	let asset_root = asset_version
+		.as_ref()
+		.map(|version| AssetRoot::new(&version.root()))
+		.unwrap_or_default();
 
 	let ssr_router = Router::<LeptosOptions>::new()
 		.leptos_routes_with_context(
@@ -174,6 +186,7 @@ pub fn build_router_with_assets(
 		.merge(crate::cloud::router(state))
 		// leptoskit RPC operations for CI, client sign-in, and feedback.
 		.merge(crate::server_fns::operations::router(state))
+		.merge(crate::site::router(state).layer(Extension(asset_root)))
 		.merge(ssr_router)
 		// Embedded feedback SDK and worker RPC operations: per-project CORS.
 		.layer(from_fn_with_state(

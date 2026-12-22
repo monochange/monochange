@@ -18,6 +18,8 @@ pub mod pages;
 pub mod projects;
 pub mod repository_filter;
 pub mod server_fns;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod site;
 
 #[cfg(test)]
 #[path = "__tests__/lib_tests.rs"]
