@@ -4148,6 +4148,7 @@ dependencies = [
  "leptos_router",
  "leptoskit_axum",
  "leptoskit_config",
+ "leptoskit_db",
  "leptoskit_mcp",
  "leptoskit_router",
  "leptoskit_rpc",

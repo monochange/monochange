@@ -86,9 +86,12 @@ clippy = true
 component_attribute = "deny"
 markup_style = "deny"
 
-# Product RPCs: annotate `#[server]` with leptoskit_rpc `#[api]` as the Leptos
-# 0.9 upgrade lands. Machine Class B routes stay on Axum via monochange_backend.
+# Operations are served at the address released CLIs, SDKs, and apps call.
+# Product RPCs for the website's own pages are still Leptos `#[server]`
+# functions, published with monochange_rpc_macros `#[api]`. Machine Class B
+# routes stay on Axum via monochange_backend.
 [rpc]
+path = "/api"
 title = "monochange"
 servers = ["https://monochange.dev"]
 exclude = []

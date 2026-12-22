@@ -24,7 +24,7 @@ use super::*;
 const SECRET: &str = "rate-limit-test-secret";
 const SERVER_FN: &str = "/api/get_session123";
 const TASKS: &str = "/api/projects/acme/web/tasks";
-const HOSTED_CI_DECIDE: &str = crate::server_fns::hosted::hosted_ci_decide_path();
+const HOSTED_CI_DECIDE: &str = "/api/hosted_ci_decide";
 
 fn tier(per_minute: u32, burst: u32) -> RateLimitTier {
 	RateLimitTier {
@@ -519,9 +519,9 @@ async fn embedded_address_rejections_expose_retry_headers_before_project_lookup(
 
 #[tokio::test]
 async fn ci_decide_is_ip_rate_limited_with_contract_error_body() {
-	// Include all registered server_fn paths (which include /api/hosted_ci_decide)
-	// to prove it still lands in the per-IP anonymous CiDecide bucket rather than
-	// the authenticated server-function bucket or Leptos ServerFnError encoding.
+	// Include all registered server_fn paths to prove the operation lands in the
+	// per-IP anonymous bucket rather than the authenticated server-function
+	// bucket or Leptos ServerFnError encoding.
 	let app = router(RateLimit::new(
 		config(tier(1, 1), tier(100, 100)),
 		SECRET,
@@ -562,4 +562,40 @@ async fn ci_decide_is_ip_rate_limited_with_contract_error_body() {
 			.is_some_and(|message| message.contains("Too many requests")),
 		"{payload}"
 	);
+}
+
+#[tokio::test]
+async fn operations_are_limited_in_the_body_their_callers_read() {
+	let app = router(RateLimit::new(
+		config(tier(1, 1), tier(100, 100)),
+		SECRET,
+		server_fn::axum::server_fn_paths().map(|(path, _)| path),
+	));
+	let message = "Too many requests. Try again in 60 seconds.";
+
+	for (index, (path, expected)) in [
+		(
+			"/api/hosted_release_commit",
+			serde_json::json!({ "status": 429, "message": message }),
+		),
+		(
+			"/api/feedback_sdk_submit",
+			serde_json::json!({ "status": 429, "code": "rate_limited", "message": message }),
+		),
+		(
+			"/api/client_session_token",
+			serde_json::json!({ "status": 429, "error": message }),
+		),
+	]
+	.into_iter()
+	.enumerate()
+	{
+		let peer = format!("198.51.100.{index}:54321");
+		send(&app, request("POST", path, Some(&peer), None)).await;
+		let limited = send(&app, request("POST", path, Some(&peer), None)).await;
+		assert_eq!(limited.status(), StatusCode::TOO_MANY_REQUESTS, "{path}");
+		assert_eq!(header_value(&limited, "retry-after"), Some("60"));
+		let payload: serde_json::Value = serde_json::from_str(&body(limited).await).unwrap();
+		assert_eq!(payload, expected, "{path}");
+	}
 }

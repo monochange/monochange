@@ -168,20 +168,16 @@ pub fn build_router_with_assets(
 			state.as_ref().clone(),
 		))
 		.merge(crate::cloud::router(state))
+		// leptoskit RPC operations for CI, client sign-in, and feedback.
+		.merge(crate::server_fns::operations::router(state))
 		.merge(ssr_router)
-		// Hosted release RPC operations authenticate their workflow before
-		// the body is read; the gate ignores every other path.
-		.layer(from_fn_with_state(
-			state.clone(),
-			crate::server_fns::hosted::machine_gate,
-		))
 		// Embedded feedback SDK and worker RPC operations: per-project CORS.
 		.layer(from_fn_with_state(
 			state.clone(),
 			crate::server_fns::feedback_sdk::sdk_gate,
 		))
-		// Client sign-in RPC operations: handoff body limit and no-store.
-		.layer(from_fn(crate::server_fns::client_handoff::handoff_gate))
+		// Client sign-in RPC operations: no answer may be stored.
+		.layer(from_fn(crate::server_fns::client_handoff::no_store))
 		.layer(from_fn(crate::public_routes::legacy_projects))
 		// The gate runs after the principal middleware, so a client token is
 		// already in request extensions when its path is checked.

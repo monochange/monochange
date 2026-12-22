@@ -201,7 +201,7 @@ pub async fn bearer_gate(
 
 	// Hosted release operations carry a workflow's OIDC token or
 	// MONOCHANGE_TOKEN, and SDK and worker operations a feedback credential,
-	// not a client session; their own gates and handlers verify them.
+	// not a client session; the RPC server and the operations verify them.
 	if crate::server_fns::hosted::is_machine_path(&path)
 		|| crate::server_fns::feedback_sdk::is_sdk_path(&path)
 	{
@@ -214,7 +214,11 @@ pub async fn bearer_gate(
 		|| path == client_auth::REVOKE_PATH
 		|| path == client_auth::APPROVE_PATH
 		|| crate::server_fns::client_handoff::is_handoff_path(&path);
-	let is_server_fn = !is_handoff && server_fn_paths().contains(path.as_str());
+	// The hosted feedback frame's operation takes the website session, so a
+	// client token may no more call it than a browser-only server function.
+	let is_server_fn = !is_handoff
+		&& (server_fn_paths().contains(path.as_str())
+			|| crate::server_fns::feedback_sdk::is_iframe_session_path(&path));
 
 	if !is_server_fn && !is_handoff {
 		return next.run(request).await;
