@@ -741,17 +741,30 @@ pub(crate) fn short_commit_sha(sha: &str) -> String {
 	sha.chars().take(7).collect()
 }
 
+/// Whether planning compares source code to find changes that need a larger
+/// bump.
+///
+/// The comparison may refresh git's index and store snapshots of uncommitted
+/// files in the git object database, so read-only commands skip it.
+#[derive(Debug, Clone, Copy, Eq, PartialEq)]
+pub(crate) enum SourceAnalysis {
+	Run,
+	Skip,
+}
+
 #[tracing::instrument(skip_all)]
 pub(crate) fn build_release_plan_from_signals_for_cohort(
 	loaded: &monochange_config::LoadedWorkspaceConfiguration,
 	discovery: &DiscoveryReport,
 	change_signals: &[ChangeSignal],
+	source_analysis: SourceAnalysis,
 ) -> MonochangeResult<(ReleasePlan, Vec<CohortHandoff>)> {
 	if !loaded.has_cohorts() {
 		return build_release_plan_from_signals_inner(
 			&loaded.configuration,
 			discovery,
 			change_signals,
+			source_analysis,
 			None,
 		);
 	}
@@ -783,6 +796,7 @@ pub(crate) fn build_release_plan_from_signals_for_cohort(
 		&loaded.configuration,
 		discovery,
 		change_signals,
+		source_analysis,
 		Some((&scope, &cross_cohort_bumps)),
 	)
 }
@@ -791,6 +805,7 @@ fn build_release_plan_from_signals_inner(
 	configuration: &monochange_core::WorkspaceConfiguration,
 	discovery: &DiscoveryReport,
 	change_signals: &[ChangeSignal],
+	source_analysis: SourceAnalysis,
 	cohort_rules: Option<(
 		&monochange_graph::CohortPropagationScope<'_>,
 		&BTreeMap<String, CrossCohortBumps>,
@@ -805,12 +820,17 @@ fn build_release_plan_from_signals_inner(
 	#[cfg(not(feature = "cargo"))]
 	let compatibility_evidence = Vec::new();
 
-	let (semantic_evidence, semantic_warnings) = semantic_compatibility_evidence(
-		&discovery.workspace_root,
-		configuration,
-		&discovery.packages,
-		change_signals,
-	);
+	let (semantic_evidence, semantic_warnings) = match source_analysis {
+		SourceAnalysis::Run => {
+			semantic_compatibility_evidence(
+				&discovery.workspace_root,
+				configuration,
+				&discovery.packages,
+				change_signals,
+			)
+		}
+		SourceAnalysis::Skip => (Vec::new(), Vec::new()),
+	};
 	let mut compatibility_evidence = compatibility_evidence;
 	compatibility_evidence.extend(semantic_evidence);
 

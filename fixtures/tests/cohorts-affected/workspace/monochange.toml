@@ -1,0 +1,48 @@
+[defaults]
+package_type = "cargo"
+parent_bump = "patch"
+
+[defaults.changelog]
+path = "{{ path }}/CHANGELOG.md"
+
+[package.api-types]
+path = "crates/api-types"
+
+[package.api]
+path = "crates/api"
+
+[package.docs]
+path = "crates/docs"
+
+[package.sdk-core]
+path = "crates/sdk-core"
+
+[package.sdk-js]
+path = "packages/sdk-js"
+type = "npm"
+
+[package.web]
+path = "packages/web"
+type = "npm"
+versioned_files = [{ path = "packages/web/build/*.json", type = "npm", fields = ["version"] }]
+
+[package.web.values.build]
+file = "packages/web/counter.json"
+field = "build"
+on_release = "none"
+
+[group.sdk]
+packages = ["sdk-core", "sdk-js"]
+
+[group.sdk.changelog]
+path = "packages/sdk-js/SDK_CHANGELOG.md"
+
+# `docs` stays in the implicit `default` cohort.
+[cohort.backend]
+members = ["api-types", "api"]
+
+[cohort.frontend]
+members = ["web"]
+
+[cohort.sdk]
+members = ["sdk"]

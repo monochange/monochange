@@ -1,0 +1,28 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_affected.rs
+expression: "selection(&affected_json(root, &base))"
+---
+{
+  "affected": [
+    "backend",
+    "frontend"
+  ],
+  "reasons": {
+    "backend": [
+      {
+        "kind": "release_files",
+        "paths": [
+          "crates/api/CHANGELOG.md"
+        ]
+      }
+    ],
+    "frontend": [
+      {
+        "kind": "changesets",
+        "paths": [
+          ".changeset/web-theme.md"
+        ]
+      }
+    ]
+  }
+}

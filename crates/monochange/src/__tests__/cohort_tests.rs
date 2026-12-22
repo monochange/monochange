@@ -701,8 +701,9 @@ fn render_config_step_includes_cohorts_only_when_declared() {
 	assert!(rolling_text.contains("monochange cohorts list --format json"));
 }
 
-#[test]
-fn cohorts_cli_subcommand_config_help_and_validation_issues_cover_all_entry_points() {
+#[allow(clippy::disallowed_methods)]
+#[tokio::test]
+async fn cohorts_cli_subcommand_config_help_and_validation_issues_cover_all_entry_points() {
 	let subcommand = crate::cli::build_cohorts_subcommand();
 	assert_eq!(subcommand.get_name(), "cohorts");
 	let matches = subcommand
@@ -712,6 +713,7 @@ fn cohorts_cli_subcommand_config_help_and_validation_issues_cover_all_entry_poin
 
 	let rolling_root = cohort_fixture("valid-rolling-and-groups");
 	let rendered = run_cohorts_subcommand(&rolling_root, &matches)
+		.await
 		.unwrap_or_else(|error| panic!("run_cohorts_subcommand: {error}"));
 	assert!(rendered.contains("\"backend\""));
 	assert!(rendered.contains("\"cross_cohort_bumps\": \"error\""));
@@ -797,6 +799,6 @@ fn cohorts_snapshot_describes_the_command_that_runs() {
 	assert!(cohorts_subcommands("valid-no-cohorts-cli-workflow").is_empty());
 	assert_eq!(
 		cohorts_subcommands("valid-cohorts-cli-workflow"),
-		vec!["list"]
+		vec!["list", "affected"]
 	);
 }

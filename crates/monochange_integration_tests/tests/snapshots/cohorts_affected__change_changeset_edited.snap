@@ -1,0 +1,19 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_affected.rs
+expression: "selection(&affected_json(root, &base))"
+---
+{
+  "affected": [
+    "backend"
+  ],
+  "reasons": {
+    "backend": [
+      {
+        "kind": "changesets",
+        "paths": [
+          ".changeset/api.md"
+        ]
+      }
+    ]
+  }
+}

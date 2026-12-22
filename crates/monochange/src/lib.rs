@@ -326,6 +326,7 @@ mod cli;
 mod cli_runtime;
 mod cli_theme;
 pub mod cohort;
+mod cohort_affected;
 mod cohort_constraints;
 mod cohort_dependencies;
 mod cohort_fence;
@@ -1935,7 +1936,7 @@ async fn run_cli_subcommand(
 		// A `[cli.cohorts]` workflow that keeps this name has no subcommands,
 		// so it falls through to the configured commands below.
 		Some(("cohorts", cohorts_matches)) if cohorts_matches.subcommand_name().is_some() => {
-			cohort::run_cohorts_subcommand(root, cohorts_matches)
+			Box::pin(cohort::run_cohorts_subcommand(root, cohorts_matches)).await
 		}
 		Some(("gh", gh_matches)) => {
 			let workflow_matches = gh_matches

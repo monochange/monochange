@@ -1,0 +1,13 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_affected.rs
+expression: "String::from_utf8_lossy(&missing.stderr)"
+---
+error[cli.usage]: the following required arguments were not provided:
+
+  --since <REF>
+
+Usage: monochange cohorts affected --since <REF>
+
+For more information, try '--help'.
+
+  command: monochange cohorts

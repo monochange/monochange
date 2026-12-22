@@ -1,0 +1,42 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_affected.rs
+expression: "selection(&affected_json(root, \"previous\"))"
+---
+{
+  "affected": [
+    "default",
+    "backend",
+    "frontend",
+    "sdk"
+  ],
+  "reasons": {
+    "backend": [
+      {
+        "kind": "history",
+        "message": "`previous` is not an ancestor of the checked-out commit",
+        "paths": []
+      }
+    ],
+    "default": [
+      {
+        "kind": "history",
+        "message": "`previous` is not an ancestor of the checked-out commit",
+        "paths": []
+      }
+    ],
+    "frontend": [
+      {
+        "kind": "history",
+        "message": "`previous` is not an ancestor of the checked-out commit",
+        "paths": []
+      }
+    ],
+    "sdk": [
+      {
+        "kind": "history",
+        "message": "`previous` is not an ancestor of the checked-out commit",
+        "paths": []
+      }
+    ]
+  }
+}

@@ -292,6 +292,6 @@ inputs = ["format"]
 
 This configuration combines multi-ecosystem packages, a synchronized version group, manifest and changeset linting, GitHub source automation, and optional custom `[cli.*]` workflows.
 
-`[source.pull_requests]` applies to the whole repository rather than an independent pull request per package or group; `pull_requests` under `[package.<id>]` or `[group.<id>]` is rejected. Opt-in `[cohort.<id>]` tables partition release owners for inspection (`monochange cohorts list [--format json]`), cohort-scoped rolling release planning (`--cohort <id>` or `--cohort all --dry-run`), and one rolling release pull request per cohort.
+`[source.pull_requests]` applies to the whole repository rather than an independent pull request per package or group; `pull_requests` under `[package.<id>]` or `[group.<id>]` is rejected. Opt-in `[cohort.<id>]` tables partition release owners for inspection (`monochange cohorts list [--format json]`), CI selection (`monochange cohorts affected --since <ref>`), cohort-scoped rolling release planning (`--cohort <id>` or `--cohort all --dry-run`), and one rolling release pull request per cohort.
 
 <!-- {/projectSetupConfigNote} -->

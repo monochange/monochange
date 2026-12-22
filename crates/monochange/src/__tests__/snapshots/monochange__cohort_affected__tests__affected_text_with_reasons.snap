@@ -1,0 +1,19 @@
+---
+source: crates/monochange/src/__tests__/cohort_affected_tests.rs
+expression: "render_affected_cohorts(&report, OutputFormat::Text).expect(\"render text\")"
+---
+Cohorts (2)
+  Cohort   Affected  Pending  Reasons
+  default  no        0
+  backend  yes       2        configuration, history, changesets, release state, release files, dependencies, planning
+
+Reasons
+  backend, configuration: a.md, b.md
+  backend, history: a.md, b.md
+  backend, changesets: explained, a.md, b.md
+  backend, release state: a.md, b.md
+  backend, release files: a.md, b.md
+  backend, dependencies: a.md, b.md
+  backend, planning: a.md, b.md
+
+• Affected release cohorts · 1 of 2 cohorts · since main

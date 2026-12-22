@@ -2104,6 +2104,7 @@ pub(crate) fn build_cohorts_subcommand() -> Command {
 		.arg_required_else_help(true)
 		.after_help(
 			"Examples:\n  monochange cohorts list\n  monochange cohorts list --format json\n  \
+monochange cohorts affected --since origin/main --format json\n  \
 monochange preview --cohort all\n\n\
 Configure opt-in release cohorts under `[cohort.<id>]` in `monochange.toml`. \
 Set `cross_cohort_bumps` on the consuming cohort that would receive a propagated bump \
@@ -2126,6 +2127,33 @@ the consuming cohort), and `latest`. Omitted `[cohort.<id>.pull_requests]` field
 `[source.pull_requests]` (`enabled`, `base`, `branch_prefix`, and `sync` stay global). \
 This command only reads the configuration, so it also works for cohorts with \
 `strategy = \"cut\"`, which cannot be released yet.",
+				)
+				.arg(format_arg(DATA_OUTPUT_FORMATS)),
+		)
+		.subcommand(
+			Command::new("affected")
+				.about("List the release cohorts whose release request needs a new run")
+				.after_help(
+					"Examples:\n  monochange cohorts affected --since origin/main\n  \
+monochange cohorts affected --since \"$BEFORE\" --format json-min --jq .affected\n\n\
+Compares a commit with the current workspace, including uncommitted files. A cohort is \
+affected when one of its changesets was added, edited, removed, or moved to another cohort, \
+or when a file its release writes changed: a manifest, changelog, versioned file, prerelease \
+state, or shared lockfile. A cohort that lost its last changeset is affected too, so that its \
+release request can close. Source changes without a changeset affect no cohort.\n\n\
+Every cohort is affected when the monochange configuration changed, or when the commit is not \
+an ancestor of the checked-out one. On a pull request branch, pass the merge base: \
+`--since \"$(git merge-base origin/main HEAD)\"`.\n\n\
+JSON output lists the affected ids in `affected`, and every cohort in `cohorts` with the \
+fields of `monochange cohorts list` plus `affected` and `reasons`. The command writes no \
+files and makes no network requests.",
+				)
+				.arg(
+					Arg::new("since")
+						.long("since")
+						.value_name("REF")
+						.required(true)
+						.help("Commit, branch, or tag to compare the workspace with"),
 				)
 				.arg(format_arg(DATA_OUTPUT_FORMATS)),
 		)

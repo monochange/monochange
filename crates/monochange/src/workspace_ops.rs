@@ -56,6 +56,7 @@ use tokio::task::JoinHandle;
 use tokio::time::timeout;
 use typed_builder::TypedBuilder;
 
+use crate::changesets::SourceAnalysis;
 use crate::cohort_handoff::build_external_constraint_updates;
 use crate::cohort_handoff::build_handoff_changesets;
 use crate::cohort_handoff::keep_inherited_workspace_versions;
@@ -2848,8 +2849,13 @@ pub fn plan_release(root: &Path, changes_path: &Path) -> MonochangeResult<Releas
 	);
 	let change_signals =
 		monochange_config::load_changeset_file_with_context(changes_path, &context)?.signals;
-	build_release_plan_from_signals_for_cohort(&loaded, &discovery, &change_signals)
-		.map(|(plan, _)| plan)
+	build_release_plan_from_signals_for_cohort(
+		&loaded,
+		&discovery,
+		&change_signals,
+		SourceAnalysis::Run,
+	)
+	.map(|(plan, _)| plan)
 }
 
 #[tracing::instrument(skip_all)]
@@ -3087,6 +3093,49 @@ pub(crate) async fn prepare_release_execution_with_loaded_for_cohort(
 	dry_run: bool,
 	build_file_diffs: bool,
 	allow_empty_changesets: bool,
+) -> MonochangeResult<PreparedReleaseExecution> {
+	Box::pin(prepare_cohort_release_execution(
+		root,
+		loaded,
+		cohort,
+		dry_run,
+		build_file_diffs,
+		allow_empty_changesets,
+		SourceAnalysis::Run,
+	))
+	.await
+}
+
+/// Preview the release of `cohort` without writing anything, including to
+/// git's own index and object database.
+///
+/// A cohort with nothing to release returns an execution without released
+/// packages.
+pub(crate) async fn preview_cohort_release_read_only(
+	root: &Path,
+	loaded: &monochange_config::LoadedWorkspaceConfiguration,
+	cohort: &CohortSelector,
+) -> MonochangeResult<PreparedReleaseExecution> {
+	Box::pin(prepare_cohort_release_execution(
+		root,
+		loaded,
+		cohort,
+		true,
+		false,
+		true,
+		SourceAnalysis::Skip,
+	))
+	.await
+}
+
+async fn prepare_cohort_release_execution(
+	root: &Path,
+	loaded: &monochange_config::LoadedWorkspaceConfiguration,
+	cohort: &CohortSelector,
+	dry_run: bool,
+	build_file_diffs: bool,
+	allow_empty_changesets: bool,
+	source_analysis: SourceAnalysis,
 ) -> MonochangeResult<PreparedReleaseExecution> {
 	let configuration = &loaded.configuration;
 	loaded.validate_interim_guards()?;
@@ -3355,6 +3404,7 @@ pub(crate) async fn prepare_release_execution_with_loaded_for_cohort(
 					loaded,
 					&planning_discovery,
 					&change_signals,
+					source_analysis,
 				)
 			}
 		})?;

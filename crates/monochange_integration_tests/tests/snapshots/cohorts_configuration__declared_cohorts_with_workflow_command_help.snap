@@ -9,7 +9,8 @@ Inspect configured release cohorts
 Usage: monochange cohorts [OPTIONS] <COMMAND>
 
 Commands:
-  list  List configured release cohorts and their pending changesets
+  list      List configured release cohorts and their pending changesets
+  affected  List the release cohorts whose release request needs a new run
 
 Options:
   -h, --help  Print help
@@ -25,6 +26,7 @@ Global Options:
 Examples:
   monochange cohorts list
   monochange cohorts list --format json
+  monochange cohorts affected --since origin/main --format json
   monochange preview --cohort all
 
 Configure opt-in release cohorts under `[cohort.<id>]` in `monochange.toml`. Set `cross_cohort_bumps` on the consuming cohort that would receive a propagated bump (`"handoff"` default, `"ignore"`, or `"error"`). Override only changed keys under `[cohort.<id>.pull_requests]` (omitted keys inherit `[source.pull_requests]`; `enabled`, `base`, `branch_prefix`, and `sync` stay global). For multiple cutting cohorts sharing a global branch template, override only `[cohort.<id>.pull_requests.cut].branch_template = "release/{{ cohort }}/{{ cut_id }}"`. Preview one cohort's release with `monochange preview --cohort <id>`, or every cohort with `--cohort all`. Only `strategy = "cut"` is not available for cohorts yet.
