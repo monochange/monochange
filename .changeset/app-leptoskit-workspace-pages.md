@@ -1,5 +1,6 @@
 ---
 monochange_app: breaking
+monochange_extension: refactor
 ---
 
 # Render the dashboard, account, connect, and sign-in pages with leptoskit's web runtime
@@ -26,4 +27,4 @@ revoke_client_session(&state, user_id, &id).await?;
 - `installation_link` replaces `repository_connection`, and returns `None` when the GitHub App isn't set up.
 - `connect_request` and `switch_connect_account` are gone. The routes of the connect page do their work.
 - `UserModelKeysSection`, `RepositoryModelLinkControl`, `ModelKeysChanged`, and `focus_after_render` are gone, because their forms are part of the pages.
-- `ConnectPreview`, `RepositoryConnectionStatus`, `Surface`, `surface_for_path`, and `is_public_ssr_path` are gone from `monochange_shared`. Every website page is plain HTML, so nothing has to tell them apart.
+- `ConnectPreview`, `RepositoryConnectionStatus`, `Surface`, `surface_for_path`, and `is_public_ssr_path` are gone from `monochange_shared`. Every website page is plain HTML, so nothing has to tell them apart. The browser extension builds against the smaller crate and needs no change.
