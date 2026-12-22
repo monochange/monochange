@@ -1,0 +1,52 @@
+{
+  "schema_version": "0.13",
+  "kind": "monochange.releaseRecord",
+  "created_at": "2026-09-10T10:00:00Z",
+  "command": "release-pr",
+  "versions": {
+    "js": "1.0.1",
+    "swift": "1.0.1"
+  },
+  "release_targets": [
+    {
+      "id": "js",
+      "kind": "package",
+      "version": "1.0.1",
+      "version_format": "primary",
+      "tag": true,
+      "release": true,
+      "tag_name": "v1.0.1",
+      "members": []
+    },
+    {
+      "id": "swift",
+      "kind": "package",
+      "version": "1.0.1",
+      "version_format": "namespaced",
+      "tag": true,
+      "release": true,
+      "tag_name": "swift/v1.0.1",
+      "members": []
+    }
+  ],
+  "released_packages": [
+    "js",
+    "swift"
+  ],
+  "changed_files": [
+    "crates/js/Cargo.toml",
+    "crates/swift/Cargo.toml"
+  ],
+  "package_publications": [],
+  "updated_changelogs": [],
+  "deleted_changesets": [],
+  "changesets": [],
+  "changelogs": [],
+  "cohort": "sdk",
+  "provider": {
+    "kind": "github",
+    "owner": "acme",
+    "repo": "cohorts",
+    "host": null
+  }
+}

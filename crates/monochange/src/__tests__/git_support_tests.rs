@@ -186,3 +186,25 @@ async fn git_checkout_branch_and_first_parent_commit_handle_start_points_and_roo
 fn tempdir_non_git() -> tempfile::TempDir {
 	tempdir().unwrap_or_else(|error| panic!("non-git tempdir: {error}"))
 }
+
+#[tokio::test]
+async fn checked_out_branch_separates_detached_heads_from_git_failures() {
+	let tempdir = tempdir().unwrap();
+	let root = tempdir.path();
+	init_git_repo(root);
+
+	let branch = git_checked_out_branch(root).await.unwrap();
+	assert_eq!(branch.as_deref(), Some("main"));
+
+	let tree = git_output(root, &["write-tree"]);
+	let commit = git_output(root, &["commit-tree", &tree, "-m", "initial"]);
+	git(root, &["update-ref", "--no-deref", "HEAD", &commit]);
+	assert_eq!(git_checked_out_branch(root).await.unwrap(), None);
+
+	fs::write(root.join(".git/HEAD"), "not a ref\n").unwrap();
+	let error = git_checked_out_branch(root).await.unwrap_err().to_string();
+	assert!(
+		error.contains("failed to read the checked-out branch"),
+		"{error}"
+	);
+}

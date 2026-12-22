@@ -1,0 +1,659 @@
+//! End-to-end tests for each release cohort's own release pull request.
+//!
+//! Every provider and hosted app request goes to a local mock server, and the
+//! hosted backend writes the commits, so no test commits or pushes.
+
+use std::io::Write;
+use std::path::Path;
+use std::path::PathBuf;
+use std::process::Command;
+use std::process::Output;
+use std::process::Stdio;
+use std::sync::Arc;
+use std::sync::Mutex;
+
+use httpmock::HttpMockRequest;
+use httpmock::HttpMockResponse;
+use httpmock::Method::GET;
+use httpmock::Method::PATCH;
+use httpmock::Method::POST;
+use httpmock::MockServer;
+use insta::assert_json_snapshot;
+use insta::assert_snapshot;
+use monochange_test_helpers::copy_directory;
+use monochange_test_helpers::get_cargo_bin;
+use monochange_test_helpers::git::git;
+use rstest::rstest;
+use serde_json::Value;
+use serde_json::json;
+use tempfile::TempDir;
+
+/// Request bodies a mock endpoint received.
+type Received = Arc<Mutex<Vec<Value>>>;
+
+fn fixture_path(relative: &str) -> PathBuf {
+	Path::new(env!("CARGO_MANIFEST_DIR"))
+		.join("../../fixtures/tests/cohorts-release-requests")
+		.join(relative)
+}
+
+/// Copy the workspace fixture with `overlays` on top into a fresh repository
+/// whose only commit is on `main`.
+fn workspace(overlays: &[&str]) -> TempDir {
+	let tempdir = TempDir::new().unwrap_or_else(|error| panic!("tempdir: {error}"));
+	let root = tempdir.path();
+	copy_directory(&fixture_path("workspace"), root);
+
+	for overlay in overlays {
+		copy_directory(&fixture_path(overlay), root);
+	}
+
+	let mut files = Vec::new();
+	collect_files(root, &mut files);
+	files.sort();
+	git(root, &["init", "--quiet", "-b", "main"]);
+	import_commit(root, &files);
+	git(root, &["read-tree", "HEAD"]);
+
+	tempdir
+}
+
+fn collect_files(directory: &Path, files: &mut Vec<PathBuf>) {
+	for entry in std::fs::read_dir(directory).unwrap_or_else(|error| panic!("read dir: {error}")) {
+		let path = entry
+			.unwrap_or_else(|error| panic!("read entry: {error}"))
+			.path();
+
+		if path.is_dir() {
+			collect_files(&path, files);
+		} else {
+			files.push(path);
+		}
+	}
+}
+
+/// Record `files` as one commit. `git fast-import` takes the author from its
+/// input, so the test needs no git identity or signing configuration.
+fn import_commit(root: &Path, files: &[PathBuf]) {
+	let mut stream = b"commit refs/heads/main\n\
+		committer monochange tests <tests@example.com> 1788998400 +0000\n\
+		data 7\nfixture\n"
+		.to_vec();
+
+	for file in files {
+		let relative = file
+			.strip_prefix(root)
+			.unwrap_or_else(|error| panic!("relative path: {error}"));
+		let contents = std::fs::read(file).unwrap_or_else(|error| panic!("read file: {error}"));
+		stream.extend(format!("M 100644 inline {}\n", relative.display()).bytes());
+		stream.extend(format!("data {}\n", contents.len()).bytes());
+		stream.extend(contents);
+		stream.push(b'\n');
+	}
+
+	let mut import = Command::new("git")
+		.current_dir(root)
+		.args(["fast-import", "--quiet"])
+		.stdin(Stdio::piped())
+		.spawn()
+		.unwrap_or_else(|error| panic!("spawn fast-import: {error}"));
+	import
+		.stdin
+		.take()
+		.unwrap_or_else(|| panic!("fast-import stdin"))
+		.write_all(&stream)
+		.unwrap_or_else(|error| panic!("write fast-import stream: {error}"));
+	let status = import
+		.wait()
+		.unwrap_or_else(|error| panic!("wait for fast-import: {error}"));
+	assert!(status.success(), "git fast-import failed");
+}
+
+/// GitHub and the hosted app, both served by one mock server.
+struct Host {
+	server: MockServer,
+	github_url: String,
+	commits: Received,
+	requests: Received,
+	pull_updates: Received,
+	releases: Received,
+}
+
+impl Host {
+	/// Serve `pulls` as the open pull requests of the repository. Like Gitea,
+	/// the mock ignores the branch filters, so the client must check them.
+	fn new(pulls: &Value) -> Self {
+		let server = MockServer::start();
+		let commits = record(
+			&server,
+			"/api/release-commits",
+			|_| json!({ "commit": "c0ffee", "verified": true, "status": "completed" }),
+		);
+		let requests = record(
+			&server,
+			"/api/release-requests",
+			|_| json!({ "number": 7, "operation": "created" }),
+		);
+		let releases = record(
+			&server,
+			"/repos/acme/cohorts/releases",
+			|_| json!({ "html_url": "https://github.com/acme/cohorts/releases/1" }),
+		);
+		let pull_updates = Received::default();
+		let received = Arc::clone(&pull_updates);
+		server.mock(|when, then| {
+			when.method(PATCH).path_prefix("/repos/acme/cohorts/pulls/");
+			then.respond_with(move |request| {
+				let mut body = parse_body(request);
+				body["path"] = request.uri().path().into();
+				push(&received, body);
+
+				json_response(&json!({}))
+			});
+		});
+		server.mock(|when, then| {
+			when.method(GET).path("/repos/acme/cohorts/pulls");
+			then.status(200).json_body(pulls.clone());
+		});
+		server.mock(|when, then| {
+			when.method(GET)
+				.path_prefix("/repos/acme/cohorts/git/commits/");
+			then.status(200).json_body(json!({
+				"sha": "base",
+				"message": "fixture",
+				"verification": { "verified": true, "reason": "valid" },
+				"tree": { "sha": "base-tree" },
+				"parents": [],
+			}));
+		});
+		server.mock(|when, then| {
+			when.method(POST).path("/graphql");
+			then.status(200)
+				.json_body(json!({ "data": { "repository": {} } }));
+		});
+		server.mock(|when, then| {
+			when.method(POST).path("/repos/acme/cohorts/git/trees");
+			then.status(201).json_body(json!({ "sha": "release-tree" }));
+		});
+
+		Self {
+			github_url: server.base_url(),
+			server,
+			commits,
+			requests,
+			pull_updates,
+			releases,
+		}
+	}
+
+	/// Send GitHub requests to `server` instead.
+	fn redirect_github(mut self, server: &MockServer) -> Self {
+		self.github_url = server.base_url();
+
+		self
+	}
+
+	fn run(&self, root: &Path, args: &[&str]) -> Output {
+		Command::new(get_cargo_bin("monochange"))
+			.current_dir(root)
+			.env("NO_COLOR", "1")
+			.env("MONOCHANGE_NO_PROGRESS", "1")
+			.env("MONOCHANGE_RELEASE_DATE", "2026-09-10")
+			.env("MONOCHANGE_HOSTED_URL", self.server.base_url())
+			.env("MONOCHANGE_TOKEN", "hosted-token")
+			.env("GITHUB_API_URL", &self.github_url)
+			.env("GITHUB_TOKEN", "workflow-token")
+			.env("GITHUB_REPOSITORY", "acme/cohorts")
+			.env("GITHUB_RUN_ID", "77")
+			.env("GITHUB_RUN_ATTEMPT", "1")
+			.env_remove("ACTIONS_ID_TOKEN_REQUEST_URL")
+			.env_remove("GH_TOKEN")
+			.env_remove("RUST_LOG")
+			.args(args)
+			.output()
+			.unwrap_or_else(|error| panic!("run monochange {args:?}: {error}"))
+	}
+
+	fn run_ok(&self, root: &Path, args: &[&str]) -> String {
+		let output = self.run(root, args);
+		let stderr = String::from_utf8_lossy(&output.stderr);
+		assert!(output.status.success(), "{args:?} failed:\n{stderr}");
+
+		String::from_utf8(output.stdout).unwrap_or_else(|error| panic!("stdout utf8: {error}"))
+	}
+
+	fn run_json(&self, root: &Path, args: &[&str]) -> Value {
+		let stdout = self.run_ok(root, args);
+
+		serde_json::from_str(&stdout).unwrap_or_else(|error| panic!("json: {error}\n{stdout}"))
+	}
+
+	fn run_err(&self, root: &Path, args: &[&str]) -> String {
+		let output = self.run(root, args);
+		assert!(!output.status.success(), "{args:?} unexpectedly succeeded");
+
+		String::from_utf8(output.stderr).unwrap_or_else(|error| panic!("stderr utf8: {error}"))
+	}
+
+	/// Assert that nothing was written to GitHub or the hosted app.
+	fn assert_no_writes(&self) {
+		for (name, received) in [
+			("release commits", &self.commits),
+			("release requests", &self.requests),
+			("pull request updates", &self.pull_updates),
+			("releases", &self.releases),
+		] {
+			assert_eq!(take(received), Vec::<Value>::new(), "unexpected {name}");
+		}
+	}
+}
+
+/// Answer `POST path` with `respond` and keep every request body.
+fn record(server: &MockServer, path: &str, respond: fn(&Value) -> Value) -> Received {
+	let received = Received::default();
+	let writer = Arc::clone(&received);
+	server.mock(|when, then| {
+		when.method(POST).path(path);
+		then.respond_with(move |request| {
+			let body = parse_body(request);
+			let response = json_response(&respond(&body));
+			push(&writer, body);
+
+			response
+		});
+	});
+
+	received
+}
+
+fn parse_body(request: &HttpMockRequest) -> Value {
+	serde_json::from_slice(request.body_ref()).unwrap_or_else(|error| panic!("body: {error}"))
+}
+
+fn json_response(body: &Value) -> HttpMockResponse {
+	HttpMockResponse::builder()
+		.status(200)
+		.header("content-type", "application/json")
+		.body(body.to_string())
+		.build()
+}
+
+fn push(received: &Received, body: Value) {
+	received
+		.lock()
+		.unwrap_or_else(|error| panic!("received: {error}"))
+		.push(body);
+}
+
+fn take(received: &Received) -> Vec<Value> {
+	std::mem::take(
+		&mut *received
+			.lock()
+			.unwrap_or_else(|error| panic!("received: {error}")),
+	)
+}
+
+/// One open pull request marked as managed by `cohort`.
+fn pull(number: u64, head: &str, base: &str, repo: &str, cohort: &str) -> Value {
+	json!({
+		"number": number,
+		"html_url": format!("https://github.com/acme/cohorts/pull/{number}"),
+		"node_id": format!("PR_{number}"),
+		"title": "chore(release): prepare release",
+		"body": format!("notes\n\n<!-- monochange:cohort-meta {{\"cohort\":\"{cohort}\"}} -->"),
+		"base": { "ref": base },
+		"head": { "ref": head, "sha": "abc", "repo": { "full_name": repo } },
+		"labels": [],
+	})
+}
+
+/// The open release pull request of every cohort, plus a fork's and one into
+/// another base that both use the empty `mobile` cohort's branch.
+fn every_cohort_pull() -> Value {
+	json!([
+		pull(
+			1,
+			"monochange/release/release-pr",
+			"main",
+			"acme/cohorts",
+			"default"
+		),
+		pull(
+			2,
+			"monochange/release/backend",
+			"main",
+			"acme/cohorts",
+			"backend"
+		),
+		pull(
+			3,
+			"monochange/release/mobile",
+			"main",
+			"fork/cohorts",
+			"mobile"
+		),
+		pull(
+			4,
+			"monochange/release/mobile",
+			"next",
+			"acme/cohorts",
+			"mobile"
+		),
+		pull(
+			5,
+			"monochange/release/mobile",
+			"main",
+			"acme/cohorts",
+			"mobile"
+		),
+		pull(6, "monochange/release/sdk", "main", "acme/cohorts", "sdk"),
+	])
+}
+
+fn redact_multiline(value: &mut Value) {
+	match value {
+		Value::String(text) if text.contains('\n') => *text = "[multiline text]".to_string(),
+		Value::Array(items) => items.iter_mut().for_each(redact_multiline),
+		Value::Object(fields) => fields.values_mut().for_each(redact_multiline),
+		_ => {}
+	}
+}
+
+/// Open a release request for one cohort from a fresh checkout, as one job of a
+/// workflow matrix does, and return the hosted commit and release request.
+fn open_release_request(host: &Host, overlays: &[&str], cohort: &[&str]) -> (Value, Value) {
+	let root = workspace(overlays);
+	let mut args = vec!["run", "release-pr"];
+	args.extend(cohort);
+	host.run_ok(root.path(), &args);
+	let mut commits = take(&host.commits);
+	let mut requests = take(&host.requests);
+	assert_eq!((commits.len(), requests.len()), (1, 1));
+
+	(commits.remove(0), requests[0]["request"].take())
+}
+
+#[rstest]
+#[case::explicit_overrides("backend")]
+#[case::inherited_settings("sdk")]
+#[case::default_cohort("default")]
+fn each_cohort_opens_its_own_release_request(#[case] cohort: &str) {
+	let host = Host::new(&every_cohort_pull());
+	let (mut commit, mut request) = open_release_request(&host, &[], &["--cohort", cohort]);
+
+	assert_eq!(commit["branch"], request["head_branch"]);
+	assert_eq!(commit["base_branch"], request["base_branch"]);
+	assert_eq!(commit["subject"], request["commit_message"]["subject"]);
+	assert_snapshot!(
+		format!("release_request_body_{cohort}"),
+		request["body"].as_str().unwrap_or_default()
+	);
+	commit["base_commit"] = "[commit]".into();
+	redact_multiline(&mut commit);
+	redact_multiline(&mut request);
+	assert_json_snapshot!(
+		format!("release_request_{cohort}"),
+		json!({ "commit": commit, "request": request })
+	);
+
+	assert!(take(&host.pull_updates).is_empty());
+}
+
+#[test]
+fn workspaces_without_cohorts_open_an_unchanged_release_request() {
+	let host = Host::new(&json!([]));
+	let (mut commit, mut request) = open_release_request(&host, &["no-cohorts"], &[]);
+
+	assert_snapshot!(
+		"release_request_body_no_cohorts",
+		request["body"].as_str().unwrap_or_default()
+	);
+	commit["base_commit"] = "[commit]".into();
+	redact_multiline(&mut commit);
+	redact_multiline(&mut request);
+	assert_json_snapshot!(
+		"release_request_no_cohorts",
+		json!({ "commit": commit, "request": request })
+	);
+}
+
+#[test]
+fn dry_run_previews_the_cohort_release_request_without_writes() {
+	let host = Host::new(&every_cohort_pull());
+	let root = workspace(&[]);
+	let report = host.run_json(
+		root.path(),
+		&[
+			"run",
+			"release-pr",
+			"--cohort",
+			"backend",
+			"--dry-run",
+			"--format",
+			"json",
+		],
+	);
+	let request = &report["release_request"];
+
+	assert_eq!(report["manifest"]["cohort"], "backend");
+	assert_eq!(request["head_branch"], "monochange/release/backend");
+	assert_eq!(request["title"], "release(backend): ship backend");
+	assert_eq!(
+		request["labels"],
+		json!(["backend-release", "release:backend"])
+	);
+	assert_eq!(
+		report["release_commit"]["subject"],
+		"release(backend): backend"
+	);
+	host.assert_no_writes();
+}
+
+#[test]
+fn empty_cohort_closes_only_its_own_managed_pull_request() {
+	let host = Host::new(&every_cohort_pull());
+	let root = workspace(&[]);
+	let report = host.run_json(
+		root.path(),
+		&[
+			"run",
+			"release-pr",
+			"--cohort",
+			"mobile",
+			"--format",
+			"json",
+		],
+	);
+
+	assert_json_snapshot!("empty_cohort_closed", report["empty_cohort"]);
+	assert_eq!(
+		take(&host.pull_updates),
+		vec![json!({ "state": "closed", "path": "/repos/acme/cohorts/pulls/5" })]
+	);
+	host.assert_no_writes();
+}
+
+#[test]
+fn empty_cohort_dry_run_previews_the_close() {
+	let host = Host::new(&every_cohort_pull());
+	let root = workspace(&[]);
+	let args = ["run", "release-pr", "--cohort", "mobile", "--dry-run"];
+	let text = host.run_ok(root.path(), &args);
+
+	assert!(
+		text.contains("dry-run acme/cohorts would close any open release request monochange/release/mobile -> main: cohort `mobile` has nothing to release"),
+		"{text}"
+	);
+	host.assert_no_writes();
+}
+
+#[rstest]
+#[case::no_pull_request(json!([]), "(no pull request)")]
+#[case::other_cohorts_and_forks(
+	json!([
+		pull(2, "monochange/release/backend", "main", "acme/cohorts", "backend"),
+		pull(3, "monochange/release/mobile", "main", "fork/cohorts", "mobile"),
+		pull(4, "monochange/release/mobile", "next", "acme/cohorts", "mobile"),
+	]),
+	"(no pull request)"
+)]
+#[case::unmanaged_branch(
+	json!([pull(5, "monochange/release/mobile", "main", "acme/cohorts", "backend")]),
+	"#5 (left open)"
+)]
+fn empty_cohort_leaves_every_other_pull_request_open(#[case] pulls: Value, #[case] expected: &str) {
+	let host = Host::new(&pulls);
+	let root = workspace(&[]);
+
+	for _ in 0..2 {
+		let text = host.run_ok(root.path(), &["run", "release-pr", "--cohort", "mobile"]);
+		assert!(text.contains(expected), "{text}");
+	}
+
+	host.assert_no_writes();
+}
+
+#[rstest]
+#[case::command_branch_collision("collision", &[], &["run", "backend", "--cohort", "default"])]
+#[case::disabled_pull_requests("disabled", &["disabled"], &["run", "release-pr", "--cohort", "backend"])]
+#[case::missing_cohort("missing_cohort", &[], &["run", "release-pr"])]
+#[case::body_limit("body_limit", &["small-body-limit"], &["run", "release-pr", "--cohort", "backend"])]
+fn unsafe_release_requests_fail_before_any_write(
+	#[case] name: &str,
+	#[case] overlays: &[&str],
+	#[case] args: &[&str],
+) {
+	let host = Host::new(&every_cohort_pull());
+	let root = workspace(overlays);
+	let error = host.run_err(root.path(), args);
+
+	assert_snapshot!(format!("unsafe_release_request_{name}"), error);
+	host.assert_no_writes();
+}
+
+#[rstest]
+#[case::named_cohort("monochange/release/sdk")]
+#[case::default_cohort_step_command("monochange/release/release")]
+#[case::default_cohort_workflow("monochange/release/release-pr")]
+fn release_requests_refuse_another_cohorts_release_branch(#[case] branch: &str) {
+	let host = Host::new(&every_cohort_pull());
+	let root = workspace(&[]);
+	let reference = format!("refs/heads/{branch}");
+	git(root.path(), &["symbolic-ref", "HEAD", &reference]);
+	git(root.path(), &["update-ref", &reference, "main"]);
+	let error = host.run_err(root.path(), &["run", "release-pr", "--cohort", "backend"]);
+
+	assert!(
+		error.contains(&format!("cannot release cohort `backend` from `{branch}`")),
+		"{error}"
+	);
+	host.assert_no_writes();
+}
+
+#[test]
+fn release_requests_open_from_a_detached_checkout() {
+	let host = Host::new(&every_cohort_pull());
+	let root = workspace(&[]);
+	git(root.path(), &["update-ref", "--no-deref", "HEAD", "main"]);
+	host.run_ok(root.path(), &["run", "release-pr", "--cohort", "backend"]);
+	let commits = take(&host.commits);
+	let requests = take(&host.requests);
+
+	assert_eq!((commits.len(), requests.len()), (1, 1));
+	assert_eq!(commits[0]["branch"], "monochange/release/backend");
+	assert_eq!(
+		requests[0]["request"]["head_branch"],
+		"monochange/release/backend"
+	);
+}
+
+#[test]
+fn a_failed_pull_request_lookup_fails_the_command() {
+	let failing = MockServer::start();
+	failing.mock(|when, then| {
+		when.method(GET).path("/repos/acme/cohorts/pulls");
+		then.status(403)
+			.json_body(json!({ "message": "forbidden" }));
+	});
+	let root = workspace(&[]);
+	let host = Host::new(&json!([])).redirect_github(&failing);
+	let error = host.run_err(root.path(), &["run", "release-pr", "--cohort", "mobile"]);
+
+	assert!(error.contains("status 403"), "{error}");
+	host.assert_no_writes();
+}
+
+#[rstest]
+#[case::latest_cohort("record-sdk")]
+#[case::other_cohort("record-backend")]
+#[case::default_cohort("record-default")]
+fn publish_release_sends_make_latest_from_the_record_cohort(#[case] record: &str) {
+	let host = Host::new(&json!([]));
+	let root = workspace(&[record]);
+	let preview = host.run_json(
+		root.path(),
+		&["step", "publish-release", "--dry-run", "--format", "json"],
+	);
+	host.assert_no_writes();
+	host.run_ok(root.path(), &["step", "publish-release"]);
+	let sent = take(&host.releases)
+		.iter()
+		.map(|release| json!([release["tag_name"], release["make_latest"]]))
+		.collect::<Vec<_>>();
+	let planned = preview["releases"]
+		.as_array()
+		.unwrap_or_else(|| panic!("releases: {preview}"))
+		.iter()
+		.map(|release| json!([release["tag_name"], release["make_latest"]]))
+		.collect::<Vec<_>>();
+
+	assert_json_snapshot!(
+		format!("publish_release_{}", record.replace('-', "_")),
+		json!({ "cohort": preview["cohort"], "planned": planned, "sent": sent })
+	);
+}
+
+#[test]
+fn publish_release_omits_make_latest_without_cohorts() {
+	let host = Host::new(&json!([]));
+	let root = workspace(&["no-cohorts", "record-default"]);
+	let preview = host.run_json(
+		root.path(),
+		&["step", "publish-release", "--dry-run", "--format", "json"],
+	);
+	host.run_ok(root.path(), &["step", "publish-release"]);
+	let sent = take(&host.releases);
+
+	assert_eq!(preview.get("cohort"), None);
+	assert_eq!(preview["releases"][0].get("make_latest"), None);
+	assert_eq!(sent.len(), 1);
+	assert_eq!(sent[0].get("make_latest"), None);
+}
+
+#[rstest]
+#[case::named("record-backend", Some("backend"))]
+#[case::default("record-default", None)]
+fn tag_and_publish_reports_name_the_record_cohort(
+	#[case] record: &str,
+	#[case] expected: Option<&str>,
+) {
+	let host = Host::new(&json!([]));
+	let root = workspace(&[record]);
+
+	for args in [
+		&["step", "tag-release", "--from", "HEAD"][..],
+		&["step", "publish-packages"][..],
+		&["step", "plan-publish-rate-limits"][..],
+	] {
+		let mut args = args.to_vec();
+		args.extend(["--dry-run", "--format", "json"]);
+		let report = host.run_json(root.path(), &args);
+		assert_eq!(
+			report.get("cohort").and_then(Value::as_str),
+			expected,
+			"{args:?}: {report}"
+		);
+	}
+
+	host.assert_no_writes();
+}

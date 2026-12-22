@@ -28,7 +28,6 @@
 //! - `reject_npm_token_environment(...)` and `enforce_release_attestation_prerequisites(...)` enforce publish safety policies
 //! - `manual_setup_url(request)` renders the registry trusted-publishing enrollment URL
 //! <!-- {/monochangePublishCrateDocs} -->
-
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 use std::env;
@@ -4704,11 +4703,38 @@ pub fn write_publish_report_artifact(
 	path: &Path,
 	report: &PackagePublishReport,
 ) -> MonochangeResult<()> {
+	write_publish_report_artifact_for_cohort(path, report, None)
+}
+
+/// Package publish report naming the release cohort it belongs to.
+#[derive(Serialize)]
+struct CohortPublishReport<'a> {
+	#[serde(flatten)]
+	report: &'a PackagePublishReport,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	cohort: Option<&'a str>,
+}
+
+/// Write a package publish report, adding a top-level `cohort` field for a
+/// named release cohort.
+///
+/// [`read_publish_report_artifact`] ignores the field, so the artifact can still
+/// resume a publish run.
+///
+/// # Errors
+///
+/// Returns an error when the report cannot be serialized or written.
+pub fn write_publish_report_artifact_for_cohort(
+	path: &Path,
+	report: &PackagePublishReport,
+	cohort: Option<&str>,
+) -> MonochangeResult<()> {
 	path.parent()
 		.filter(|parent| !parent.as_os_str().is_empty())
 		.map(create_publish_report_directory)
 		.transpose()?;
-	let body = serde_json::to_string_pretty(report).map_err(publish_report_json_error)?;
+	let body = serde_json::to_string_pretty(&CohortPublishReport { report, cohort })
+		.map_err(publish_report_json_error)?;
 	fs::write(path, format!("{body}\n")).map_err(|error| {
 		MonochangeError::Io(format!(
 			"failed to write package publish output {}: {error}",

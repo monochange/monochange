@@ -1,0 +1,7 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_release_requests.rs
+expression: error
+---
+error[config.invalid]: CLI command `release-pr` uses `OpenReleaseRequest` but `[source.pull_requests].enabled` is false
+  command: monochange run release-pr
+  help:    Check `monochange.toml` and the command arguments, then rerun the command.

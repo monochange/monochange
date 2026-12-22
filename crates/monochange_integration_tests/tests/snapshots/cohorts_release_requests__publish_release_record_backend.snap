@@ -1,0 +1,19 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_release_requests.rs
+expression: "json!({ \"cohort\": preview[\"cohort\"], \"planned\": planned, \"sent\": sent })"
+---
+{
+  "cohort": "backend",
+  "planned": [
+    [
+      "api/v1.1.0",
+      false
+    ]
+  ],
+  "sent": [
+    [
+      "api/v1.1.0",
+      "false"
+    ]
+  ]
+}

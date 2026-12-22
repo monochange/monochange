@@ -1,0 +1,38 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_release_requests.rs
+expression: "json!({ \"commit\": commit, \"request\": request })"
+---
+{
+  "commit": {
+    "base_branch": "main",
+    "base_commit": "[commit]",
+    "body": "[multiline text]",
+    "branch": "monochange/release/backend",
+    "dry_run": false,
+    "idempotency_key": "acme/cohorts:77:1:CommitRelease:backend",
+    "owner": "acme",
+    "provider": "github",
+    "repository": "cohorts",
+    "subject": "release(backend): backend",
+    "tree": "release-tree"
+  },
+  "request": {
+    "auto_merge": false,
+    "base_branch": "main",
+    "body": "[multiline text]",
+    "commit_message": {
+      "body": "[multiline text]",
+      "subject": "release(backend): backend"
+    },
+    "head_branch": "monochange/release/backend",
+    "labels": [
+      "backend-release",
+      "release:backend"
+    ],
+    "owner": "acme",
+    "provider": "github",
+    "repo": "cohorts",
+    "repository": "acme/cohorts",
+    "title": "release(backend): ship backend"
+  }
+}

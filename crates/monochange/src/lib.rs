@@ -736,9 +736,13 @@ struct CliContext {
 	prepared_file_diffs: Vec<PreparedFileDiff>,
 	release_manifest_path: Option<PathBuf>,
 	release_requests: Vec<SourceReleaseRequest>,
+	latest_policy: Option<monochange_hosting::cohort::LatestReleasePolicy>,
+	/// Named cohort of the release record or prepared release being published.
+	published_cohort: Option<String>,
 	release_results: Vec<String>,
 	release_request: Option<SourceChangeRequest>,
 	release_request_result: Option<String>,
+	empty_cohort: Option<cohort::EmptyCohortReport>,
 	release_commit_report: Option<CommitReleaseReport>,
 	package_publish_report: Option<package_publish::PackagePublishReport>,
 	rate_limit_report: Option<monochange_core::PublishRateLimitReport>,

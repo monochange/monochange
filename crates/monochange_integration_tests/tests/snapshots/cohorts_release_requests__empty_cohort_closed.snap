@@ -1,0 +1,16 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_release_requests.rs
+expression: "report[\"empty_cohort\"]"
+---
+{
+  "base_branch": "main",
+  "cohort": "mobile",
+  "dry_run": false,
+  "head_branch": "monochange/release/mobile",
+  "outcome": {
+    "number": 5,
+    "operation": "closed",
+    "url": "https://github.com/acme/cohorts/pull/5"
+  },
+  "repository": "acme/cohorts"
+}

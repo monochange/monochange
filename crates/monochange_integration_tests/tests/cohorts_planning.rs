@@ -1010,7 +1010,7 @@ fn cohort_all_dry_run_emits_deterministic_json_array_with_zero_writes() {
 }
 
 #[test]
-fn cross_cohort_propagation_guard_cut_guard_and_hosted_write_guard_fail_closed() {
+fn cross_cohort_propagation_guard_and_cut_guard_fail_closed() {
 	// 1. Cross-cohort propagation guard fails closed naming the exact edge.
 	let cross_dir = setup_fixture_from(
 		env!("CARGO_MANIFEST_DIR"),
@@ -1060,34 +1060,4 @@ fn cross_cohort_propagation_guard_cut_guard_and_hosted_write_guard_fail_closed()
 	);
 	assert!(!cut_out.status.success());
 	assert!(stderr_str(&cut_out).contains("strategy = \"cut\""));
-
-	// 4. L5 hosted-write guard blocks non-dry-run OpenReleaseRequest and hosted CommitRelease.
-	let rolling_dir = setup_fixture_from(
-		env!("CARGO_MANIFEST_DIR"),
-		"cohorts-planning/rolling-multi-cohort",
-	);
-	let open_pr = run_monochange(
-		rolling_dir.path(),
-		&["step", "open-release-request", "--cohort", "backend"],
-	);
-	assert!(!open_pr.status.success());
-	assert!(stderr_str(&open_pr).contains("shared release pull request"));
-	insta::assert_snapshot!(
-		"hosted_open_release_request_guard_error",
-		stderr_str(&open_pr)
-	);
-
-	let hosted_commit = run_monochange(
-		rolling_dir.path(),
-		&[
-			"step",
-			"commit-release",
-			"--cohort",
-			"backend",
-			"--commit-backend",
-			"hosted",
-		],
-	);
-	assert!(!hosted_commit.status.success());
-	assert!(stderr_str(&hosted_commit).contains("shared release pull request"));
 }

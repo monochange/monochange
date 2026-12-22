@@ -18,7 +18,6 @@ use serde::Serialize;
 
 use crate::OutputFormat;
 use crate::PreparedRelease;
-use crate::discover_release_record;
 use crate::output::text::Outcome;
 use crate::output::text::TableCell;
 use crate::output::text::TextReport;
@@ -26,6 +25,7 @@ use crate::output::text::TextTheme;
 use crate::output::text::Tone;
 use crate::output::text::plural;
 use crate::package_publish;
+use crate::release_record::discover_newest_release_record;
 use crate::trusted_publishing_readiness::TrustedPublishingReadiness;
 use crate::trusted_publishing_readiness::TrustedPublishingReadinessStatus;
 
@@ -168,7 +168,9 @@ async fn build_publish_readiness_report(
 	from: &str,
 	selected_packages: &BTreeSet<String>,
 ) -> MonochangeResult<PublishReadinessReport> {
-	let discovery = discover_release_record(root, from).await?;
+	let discovery = discover_newest_release_record(root, from)
+		.await?
+		.into_legacy();
 	let input_fingerprint = publish_readiness_input_fingerprint(root, configuration)?;
 	#[allow(clippy::let_and_return, unused_must_use)]
 	let publish_report = {

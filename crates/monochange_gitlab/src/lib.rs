@@ -52,7 +52,9 @@ use monochange_core::SourceReleaseOutcome;
 use monochange_core::SourceReleaseRequest;
 use monochange_core::git::git_head_commit;
 use monochange_hosting::build_http_client;
-use monochange_hosting::get_json;
+use monochange_hosting::cohort::CohortCloseOutcome;
+use monochange_hosting::cohort::CohortCloseRequest;
+use monochange_hosting::cohort::find_in_json_pages;
 use monochange_hosting::get_optional_json;
 use monochange_hosting::git_checkout_branch;
 use monochange_hosting::git_commit_paths;
@@ -327,8 +329,21 @@ struct GitLabExistingMergeRequest {
 	description: Option<String>,
 	target_branch: String,
 	#[serde(default)]
+	source_branch: Option<String>,
+	/// Project holding the source branch; differs from `target_project_id` for
+	/// merge requests opened from a fork.
+	#[serde(default)]
+	source_project_id: Option<u64>,
+	#[serde(default)]
+	target_project_id: Option<u64>,
+	#[serde(default)]
 	labels: Vec<String>,
 	sha: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+struct GitLabMergeRequestStatePayload<'a> {
+	state_event: &'a str,
 }
 
 fn gitlab_host(source: &SourceConfiguration) -> &str {
@@ -513,6 +528,71 @@ pub async fn publish_release_pull_request(
 	.await
 }
 
+/// Close the open release merge request of a cohort with nothing to release.
+///
+/// Only a merge request from the cohort's exact source branch in this project,
+/// targeting the release base and marked as managed by the cohort, is closed.
+///
+/// # Errors
+///
+/// Returns an error when no GitLab token is set or GitLab rejects a request.
+#[must_use = "the close result must be checked"]
+pub async fn close_cohort_merge_request(
+	source: &SourceConfiguration,
+	request: &CohortCloseRequest,
+) -> MonochangeResult<CohortCloseOutcome> {
+	let client = build_http_client("GitLab")?;
+	let token = gitlab_token()?;
+	let headers = auth_headers(&token)?;
+	let api_base = gitlab_api_base(source)?;
+	let list_url = open_merge_requests_url(
+		&api_base,
+		&request.owner,
+		&request.repo,
+		&request.head_branch,
+		&request.base_branch,
+	);
+	let Some(merge_request) = find_in_json_pages(
+		&client,
+		&headers,
+		&list_url,
+		"GitLab",
+		|merge_request: &GitLabExistingMergeRequest| {
+			let head = merge_request.source_branch.as_deref().unwrap_or_default();
+
+			request.matches_branches(head, &merge_request.target_branch)
+				&& merge_request.source_project_id.is_some()
+				&& merge_request.source_project_id == merge_request.target_project_id
+		},
+	)
+	.await?
+	else {
+		return Ok(CohortCloseOutcome::not_found());
+	};
+
+	if !request.manages(merge_request.description.as_deref().unwrap_or_default()) {
+		return Ok(CohortCloseOutcome::unmanaged(
+			merge_request.iid,
+			merge_request.web_url,
+		));
+	}
+
+	let project_id = encode(&format!("{}/{}", request.owner, request.repo)).into_owned();
+	let url = format!(
+		"{api_base}/projects/{project_id}/merge_requests/{}",
+		merge_request.iid
+	);
+	let payload = GitLabMergeRequestStatePayload {
+		state_event: "close",
+	};
+	let _: serde::de::IgnoredAny = put_json(&client, &headers, &url, &payload, "GitLab").await?;
+
+	Ok(CohortCloseOutcome::closed(
+		merge_request.iid,
+		merge_request.web_url,
+	))
+}
+
 async fn publish_release_request(
 	client: &Client,
 	headers: &HeaderMap,
@@ -677,17 +757,42 @@ async fn lookup_existing_merge_request(
 	api_base: &str,
 	request: &SourceChangeRequest,
 ) -> MonochangeResult<Option<GitLabExistingMergeRequest>> {
-	let project_id = encode(&format!("{}/{}", request.owner, request.repo)).into_owned();
-	let list_url = format!(
-		"{api_base}/projects/{project_id}/merge_requests?state=opened&source_branch={}&target_branch={}",
-		encode(&request.head_branch),
-		encode(&request.base_branch),
+	let list_url = open_merge_requests_url(
+		api_base,
+		&request.owner,
+		&request.repo,
+		&request.head_branch,
+		&request.base_branch,
 	);
-	Ok(
-		get_json::<Vec<GitLabExistingMergeRequest>>(client, headers, &list_url, "GitLab")
-			.await?
-			.into_iter()
-			.next(),
+
+	// A fork can open a merge request from a branch with the same name.
+	find_in_json_pages(
+		client,
+		headers,
+		&list_url,
+		"GitLab",
+		|merge_request: &GitLabExistingMergeRequest| {
+			merge_request.source_project_id == merge_request.target_project_id
+		},
+	)
+	.await
+}
+
+/// List open merge requests from `head_branch` into `base_branch`, including
+/// those opened from forks.
+fn open_merge_requests_url(
+	api_base: &str,
+	owner: &str,
+	repo: &str,
+	head_branch: &str,
+	base_branch: &str,
+) -> String {
+	let project_id = encode(&format!("{owner}/{repo}")).into_owned();
+
+	format!(
+		"{api_base}/projects/{project_id}/merge_requests?state=opened&source_branch={}&target_branch={}&per_page=100",
+		encode(head_branch),
+		encode(base_branch),
 	)
 }
 

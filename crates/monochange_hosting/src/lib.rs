@@ -30,6 +30,7 @@
 //! - `retry::warn_retry(notice)` announces a rate-limit or failure retry, with its wait, as a visible CLI warning
 //! <!-- {/monochangeHostingCrateDocs} -->
 pub mod body_limit;
+pub mod cohort;
 pub mod cut;
 pub mod retry;
 

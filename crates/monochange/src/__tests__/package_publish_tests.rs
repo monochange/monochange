@@ -1594,6 +1594,18 @@ fn publish_report_artifact_round_trips_and_reports_io_errors() {
 	let read_report = read_publish_report_artifact(&output)
 		.unwrap_or_else(|error| panic!("read report: {error}"));
 	assert_eq!(read_report, report);
+	let without_cohort = fs::read_to_string(&output).unwrap();
+	assert_eq!(
+		without_cohort,
+		format!("{}\n", serde_json::to_string_pretty(&report).unwrap())
+	);
+
+	monochange_publish::write_publish_report_artifact_for_cohort(&output, &report, Some("sdk"))
+		.unwrap_or_else(|error| panic!("write cohort report: {error}"));
+	let with_cohort: serde_json::Value =
+		serde_json::from_str(&fs::read_to_string(&output).unwrap()).unwrap();
+	assert_eq!(with_cohort["cohort"], "sdk");
+	assert_eq!(read_publish_report_artifact(&output).unwrap(), report);
 
 	let missing_error = read_publish_report_artifact(&tempdir.path().join("missing.json"))
 		.expect_err("missing artifact should fail");

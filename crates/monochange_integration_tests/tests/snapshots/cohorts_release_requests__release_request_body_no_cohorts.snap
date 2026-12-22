@@ -1,0 +1,42 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_release_requests.rs
+expression: "request[\"body\"].as_str().unwrap_or_default()"
+---
+## Prepared release
+
+- command: `release-pr`
+- package `api` -> `api/v1.1.0`
+- package `docs` -> `docs/v1.0.1`
+- package `js` -> `v1.0.1`
+
+## Release notes
+
+### api 1.1.0
+
+### Features
+
+- **Add streaming health endpoint.**
+  _Owner:_ monochange tests · _Introduced in:_ [b3ed1db](https://github.com/acme/cohorts/commit/b3ed1db59c2c6d20bc8ce9fdfcdc90021b059a4b)
+
+### docs 1.0.1
+
+### Fixes
+
+- **Clarify setup examples.**
+  _Owner:_ monochange tests · _Introduced in:_ [b3ed1db](https://github.com/acme/cohorts/commit/b3ed1db59c2c6d20bc8ce9fdfcdc90021b059a4b)
+
+### js 1.0.1
+
+### Fixes
+
+- **Fix retry jitter.**
+  _Owner:_ monochange tests · _Introduced in:_ [b3ed1db](https://github.com/acme/cohorts/commit/b3ed1db59c2c6d20bc8ce9fdfcdc90021b059a4b)
+
+## Changed files
+
+- crates/api/CHANGELOG.md
+- crates/api/Cargo.toml
+- crates/docs/CHANGELOG.md
+- crates/docs/Cargo.toml
+- crates/js/CHANGELOG.md
+- crates/js/Cargo.toml

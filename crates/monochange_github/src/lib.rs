@@ -154,6 +154,9 @@ use monochange_core::git::git_stage_paths_command;
 use monochange_core::git::run_command;
 use monochange_core::git::run_git_commit_message;
 use monochange_hosting::PROVIDER_HTTP_CONNECT_TIMEOUT;
+use monochange_hosting::cohort::CohortCloseOutcome;
+use monochange_hosting::cohort::CohortCloseRequest;
+use monochange_hosting::cohort::LatestReleasePolicy;
 use monochange_hosting::ensure_rustls_provider;
 use monochange_hosting::minimal_release_body;
 use monochange_hosting::release_pull_request_body_for_source;
@@ -335,6 +338,10 @@ struct GitHubReleasePayload<'a> {
 	draft: bool,
 	prerelease: bool,
 	generate_release_notes: bool,
+	/// GitHub expects the strings `"true"` and `"false"`; omitted keeps its
+	/// default of moving the `Latest` badge to every published release.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	make_latest: Option<&'static str>,
 }
 
 #[derive(Debug, Serialize)]
@@ -477,6 +484,14 @@ struct GitHubExistingPullRequestHead {
 	#[serde(rename = "ref", default)]
 	ref_name: String,
 	sha: Option<String>,
+	/// Repository holding the head branch; `null` once a fork is deleted.
+	#[serde(default)]
+	repo: Option<GitHubExistingPullRequestRepository>,
+}
+
+#[derive(Debug, Deserialize)]
+struct GitHubExistingPullRequestRepository {
+	full_name: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1556,6 +1571,82 @@ pub async fn publish_release_requests(
 	result
 }
 
+/// Publish or update one cohort's GitHub releases, setting `make_latest`
+/// explicitly on every release from `policy`.
+///
+/// # Errors
+///
+/// Returns an error when no GitHub token is available or GitHub rejects a
+/// request.
+#[tracing::instrument(skip_all)]
+#[must_use = "the publish result must be checked"]
+pub async fn publish_release_requests_with_latest_policy(
+	source: &SourceConfiguration,
+	requests: &[GitHubReleaseRequest],
+	policy: &LatestReleasePolicy,
+) -> MonochangeResult<Vec<GitHubReleaseOutcome>> {
+	let client = github_client_from_env(source).await?;
+	let mut outcomes = Vec::with_capacity(requests.len());
+
+	for request in requests {
+		let make_latest = policy.marks_latest(request);
+		outcomes
+			.push(publish_release_request_with_client(&client, request, Some(make_latest)).await?);
+	}
+
+	Ok(outcomes)
+}
+
+/// Close the open release pull request of a cohort with nothing to release.
+///
+/// Only a pull request from the cohort's exact head branch in this repository,
+/// targeting the release base and marked as managed by the cohort, is closed.
+///
+/// # Errors
+///
+/// Returns an error when no GitHub token is available or GitHub rejects a
+/// request.
+#[must_use = "the close result must be checked"]
+pub async fn close_cohort_pull_request(
+	source: &SourceConfiguration,
+	request: &CohortCloseRequest,
+) -> MonochangeResult<CohortCloseOutcome> {
+	let client = github_client_from_env(source).await?;
+	let path = open_pull_requests_path(
+		&request.owner,
+		&request.repo,
+		&request.head_branch,
+		&request.base_branch,
+	);
+	let pulls: Vec<GitHubExistingPullRequest> = get_json(&client, &path).await?;
+	let Some(pull) = pulls.into_iter().find(|pull| {
+		request.matches_branches(&pull.head.ref_name, &pull.base.ref_name)
+			&& pull
+				.head
+				.repo
+				.as_ref()
+				.is_some_and(|repo| request.is_repository(&repo.full_name))
+	}) else {
+		return Ok(CohortCloseOutcome::not_found());
+	};
+
+	if !request.manages(pull.body.as_deref().unwrap_or_default()) {
+		return Ok(CohortCloseOutcome::unmanaged(pull.number, pull.html_url));
+	}
+
+	let _: serde_json::Value = patch_json(
+		&client,
+		&format!(
+			"/repos/{}/{}/pulls/{}",
+			request.owner, request.repo, pull.number
+		),
+		&GitHubPullRequestStatePayload { state: "closed" },
+	)
+	.await?;
+
+	Ok(CohortCloseOutcome::closed(pull.number, pull.html_url))
+}
+
 /// Commit, push, and publish the release pull request against GitHub.
 #[tracing::instrument(skip_all)]
 #[must_use = "the pull request result must be checked"]
@@ -2513,7 +2604,7 @@ async fn publish_release_requests_with_client(
 	let mut outcomes = Vec::with_capacity(requests.len());
 
 	for request in requests {
-		outcomes.push(publish_release_request_with_client(client, request).await?);
+		outcomes.push(publish_release_request_with_client(client, request, None).await?);
 	}
 
 	Ok(outcomes)
@@ -2522,6 +2613,7 @@ async fn publish_release_requests_with_client(
 async fn publish_release_request_with_client(
 	client: &GitHubClient,
 	request: &GitHubReleaseRequest,
+	make_latest: Option<bool>,
 ) -> MonochangeResult<GitHubReleaseOutcome> {
 	tracing::info!(tag = %request.tag_name, repository = %request.repository, "publishing GitHub release");
 	let payload = GitHubReleasePayload {
@@ -2531,6 +2623,8 @@ async fn publish_release_request_with_client(
 		draft: request.draft,
 		prerelease: request.prerelease,
 		generate_release_notes: request.generate_release_notes,
+
+		make_latest: make_latest.map(|latest| if latest { "true" } else { "false" }),
 	};
 	let existing = lookup_existing_release_with_client(client, request).await?;
 
@@ -2782,16 +2876,38 @@ async fn lookup_existing_pull_request_with_client(
 	client: &GitHubClient,
 	request: &GitHubPullRequestRequest,
 ) -> MonochangeResult<Option<GitHubExistingPullRequest>> {
-	let path = format!(
-		"/repos/{}/{}/pulls?state=open&head={}:{}&base={}&per_page=1",
-		request.owner,
-		request.repo,
-		encode(&request.owner),
-		encode(&request.head_branch),
-		encode(&request.base_branch)
+	let path = open_pull_requests_path(
+		&request.owner,
+		&request.repo,
+		&request.head_branch,
+		&request.base_branch,
 	);
 	let pull_requests = get_json::<Vec<GitHubExistingPullRequest>>(client, &path).await?;
-	Ok(pull_requests.into_iter().next())
+	let repository = format!("{}/{}", request.owner, request.repo);
+	Ok(pull_requests.into_iter().find(|pull| {
+		pull.head
+			.repo
+			.as_ref()
+			.is_none_or(|repo| repo.full_name.eq_ignore_ascii_case(&repository))
+	}))
+}
+
+/// List open pull requests from `head_branch` into `base_branch`.
+///
+/// GitHub filters `head` by owner, not repository, so a fork under the same
+/// owner can still appear in the result.
+fn open_pull_requests_path(
+	owner: &str,
+	repo: &str,
+	head_branch: &str,
+	base_branch: &str,
+) -> String {
+	format!(
+		"/repos/{owner}/{repo}/pulls?state=open&head={}:{}&base={}&per_page=100",
+		encode(owner),
+		encode(head_branch),
+		encode(base_branch)
+	)
 }
 
 #[allow(clippy::let_and_return)]

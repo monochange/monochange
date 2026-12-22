@@ -64,6 +64,9 @@ fn cli_context() -> CliContext {
 		prepared_file_diffs: Vec::new(),
 		release_manifest_path: None,
 		release_requests: Vec::new(),
+		latest_policy: None,
+		published_cohort: None,
+		empty_cohort: None,
 		release_results: Vec::new(),
 		release_request: None,
 		release_request_result: None,
@@ -970,7 +973,7 @@ fn render_package_publish_reports_say_what_to_change_for_a_wrong_event() {
 	assert!(markdown.contains("instead of `on: release`"));
 
 	let rendered =
-		render_publish_command_json(OutputFormat::Json, Some(&report), None).expect("json");
+		render_publish_command_json(OutputFormat::Json, Some(&report), None, None).expect("json");
 	let value: serde_json::Value = serde_json::from_str(&rendered).expect("parse json");
 	assert_eq!(
 		value["package_publish"]["packages"][0]["deferred_to"]["reason"],
@@ -1064,8 +1067,10 @@ fn deferrals_no_run_picks_up_warn_until_the_workflow_is_fixed() {
 		!markdown_details.contains("Publish from tag:"),
 		"markdown details:\n{markdown_details}"
 	);
-	let rendered = render_publish_command_json(OutputFormat::Json, Some(&unknown_workflow), None)
-		.expect("json");
+	let rendered =
+		render_publish_command_json(OutputFormat::Json, Some(&unknown_workflow), None, None)
+			.expect("json");
+
 	let value: serde_json::Value = serde_json::from_str(&rendered).expect("parse json");
 	assert!(
 		value["package_publish"]["packages"][1]["deferred_to"]
@@ -1107,7 +1112,7 @@ fn render_package_publish_reports_list_deferred_packages_with_their_tag_runs() {
 fn render_publish_command_json_exposes_deferred_tag_runs() {
 	let report = tag_scoped_publish_report();
 	let rendered =
-		render_publish_command_json(OutputFormat::Json, Some(&report), None).expect("json");
+		render_publish_command_json(OutputFormat::Json, Some(&report), None, None).expect("json");
 	let value: serde_json::Value = serde_json::from_str(&rendered).expect("parse json");
 	let package_publish = &value["package_publish"];
 

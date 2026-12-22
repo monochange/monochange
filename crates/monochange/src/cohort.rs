@@ -1,5 +1,6 @@
-//! Release cohort inspection (`monochange cohorts list`), selector
-//! validation, all-cohort dry-run rendering, and interim guard helpers.
+//! Release cohort selection, inspection (`monochange cohorts list`),
+//! all-cohort dry-run rendering, and the effective release request settings of
+//! each cohort.
 
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
@@ -10,19 +11,27 @@ use monochange_config::cohort_interim_guard_errors;
 use monochange_config::load_declared_cohorts;
 use monochange_config::load_workspace_configuration_with_cohorts;
 use monochange_core::ChangesetTargetKind;
+use monochange_core::CliStepDefinition;
 use monochange_core::MonochangeError;
 use monochange_core::MonochangeResult;
 use monochange_core::ReleaseManifest;
 use monochange_core::ReleasePullRequestStrategy;
+use monochange_core::SourceConfiguration;
+use monochange_core::SourceReleaseRequest;
 use monochange_core::WorkspaceConfiguration;
 use monochange_core::cohort::CohortSelector;
 use monochange_core::cohort::CrossCohortBumps;
 use monochange_core::cohort::DEFAULT_COHORT_ID;
+use monochange_hosting::cohort::CohortCloseOperation;
+use monochange_hosting::cohort::CohortCloseOutcome;
+use monochange_hosting::cohort::LatestReleasePolicy;
+use monochange_hosting::cohort::cohort_release_branch;
 use serde::Serialize;
 
 use crate::OutputFormat;
 use crate::changesets::discover_changeset_paths;
 use crate::changesets::load_diagnostic_changesets_with_cohorts;
+use crate::hosted_sources;
 use crate::output::text::Outcome;
 use crate::output::text::TableCell;
 use crate::output::text::TextReport;
@@ -159,26 +168,273 @@ pub fn resolve_requested_cohort(
 	)))
 }
 
-/// Fail closed before L5 whenever a hosted write (hosted `CommitRelease` or
-/// non-dry-run `OpenReleaseRequest`) runs in a workspace with declared release
-/// cohorts, preventing cohort releases from targeting a shared release PR.
+/// Resolve the `[source]` settings one cohort's release request uses.
+///
+/// Without declared cohorts the configured source is returned unchanged.
+/// Otherwise the cohort's `[cohort.<id>.pull_requests]` overrides are applied
+/// and the title, commit subject, and labels name the cohort.
+#[must_use]
+pub(crate) fn effective_source(
+	loaded: &LoadedWorkspaceConfiguration,
+	cohort: &CohortSelector,
+) -> Option<SourceConfiguration> {
+	let mut source = loaded.configuration.source.clone()?;
+
+	if !loaded.has_cohorts() {
+		return Some(source);
+	}
+
+	if let Some(definition) = loaded
+		.cohorts
+		.iter()
+		.find(|definition| Some(definition.id.as_str()) == cohort.as_named())
+	{
+		source.pull_requests = definition.pull_requests.apply_to(&source.pull_requests);
+	}
+
+	source.pull_requests = cohort.resolve_pull_request_settings(&source.pull_requests);
+
+	Some(source)
+}
+
+/// Check that a cohort's release branch cannot touch another cohort's release
+/// request before anything is written.
 ///
 /// # Errors
 ///
-/// Returns [`MonochangeError::Config`] when cohorts are configured and
-/// `dry_run` is false.
-pub(crate) fn enforce_hosted_release_write_guard(
+/// Returns [`MonochangeError::Config`] when release pull requests are disabled,
+/// or when the command derives a default-cohort branch that a named cohort owns.
+pub(crate) fn verify_release_branch(
 	loaded: &LoadedWorkspaceConfiguration,
-	step_name: &str,
-	dry_run: bool,
+	source: &SourceConfiguration,
+	cohort: &CohortSelector,
+	command: &str,
 ) -> MonochangeResult<()> {
-	if !loaded.has_cohorts() || dry_run {
+	if !loaded.has_cohorts() {
 		return Ok(());
 	}
 
-	Err(MonochangeError::Config(format!(
-		"{step_name} cannot perform hosted release PR writes for release cohorts yet (planned for L5) so cohort releases do not target a shared release pull request; run with `--dry-run` or wait for L5"
-	)))
+	if !source.pull_requests.enabled {
+		return Err(MonochangeError::Config(
+			"release pull requests are disabled by `[source.pull_requests].enabled = false`"
+				.to_string(),
+		));
+	}
+
+	let prefix = &source.pull_requests.branch_prefix;
+	let branch = cohort_release_branch(prefix, command, cohort);
+
+	match named_branch_owner(loaded, prefix, &branch) {
+		Some(owner) if cohort.is_default() => {
+			Err(MonochangeError::Config(format!(
+				"command `{command}` would release the default cohort on `{branch}`, which belongs to cohort `{owner}`; rename the command or the cohort"
+			)))
+		}
+
+		_ => Ok(()),
+	}
+}
+
+/// Refuse to build one cohort's release on top of another cohort's release
+/// branch, which would carry both releases into one pull request.
+///
+/// A branch named after a cohort belongs to that cohort. The `default` cohort
+/// owns the remaining branches that a release command, including `command`,
+/// derives from its own name.
+///
+/// # Errors
+///
+/// Returns [`MonochangeError::Config`] naming the checked-out cohort branch.
+pub(crate) fn verify_release_checkout(
+	loaded: &LoadedWorkspaceConfiguration,
+	source: &SourceConfiguration,
+	cohort: &CohortSelector,
+	command: &str,
+	current_branch: &str,
+) -> MonochangeResult<()> {
+	if !loaded.has_cohorts() {
+		return Ok(());
+	}
+
+	let prefix = &source.pull_requests.branch_prefix;
+
+	let owner = named_branch_owner(loaded, prefix, current_branch).or_else(|| {
+		is_default_release_branch(loaded, prefix, command, current_branch)
+			.then_some(DEFAULT_COHORT_ID)
+	});
+
+	match owner {
+		Some(owner) if owner != cohort.id() => {
+			Err(MonochangeError::Config(format!(
+				"cannot release cohort `{cohort}` from `{current_branch}`, the release branch of cohort `{owner}`; check out `{}` first",
+				source.pull_requests.base
+			)))
+		}
+
+		_ => Ok(()),
+	}
+}
+
+/// Return the named cohort whose rolling release branch is `branch`.
+fn named_branch_owner<'a>(
+	loaded: &'a LoadedWorkspaceConfiguration,
+	branch_prefix: &str,
+	branch: &str,
+) -> Option<&'a str> {
+	let segment = branch
+		.strip_prefix(branch_prefix.trim_end_matches('/'))?
+		.strip_prefix('/')?;
+
+	loaded
+		.cohorts
+		.iter()
+		.map(|definition| definition.id.as_str())
+		.find(|id| *id == segment)
+}
+
+/// Return whether any release command opens the `default` cohort's release
+/// request from `branch`.
+fn is_default_release_branch(
+	loaded: &LoadedWorkspaceConfiguration,
+	branch_prefix: &str,
+	command: &str,
+	branch: &str,
+) -> bool {
+	let configured = loaded
+		.configuration
+		.cli
+		.iter()
+		.filter(|command| {
+			command.steps.iter().any(|step| {
+				matches!(
+					step,
+					CliStepDefinition::CommitRelease { .. }
+						| CliStepDefinition::OpenReleaseRequest { .. }
+				)
+			})
+		})
+		.map(|command| command.name.as_str());
+
+	// Built-in `monochange step` commands always use the `release` branch.
+	configured.chain(["release", command]).any(|command| {
+		cohort_release_branch(branch_prefix, command, &CohortSelector::Default) == branch
+	})
+}
+
+/// Resolve which provider releases of `cohort` take GitHub's `Latest` badge.
+///
+/// Returns `None` without declared cohorts, so the provider keeps its default.
+/// A record whose cohort is no longer declared never takes the badge.
+#[must_use]
+pub(crate) fn latest_release_policy(
+	loaded: &LoadedWorkspaceConfiguration,
+	cohort: &CohortSelector,
+) -> Option<LatestReleasePolicy> {
+	if !loaded.has_cohorts() {
+		return None;
+	}
+
+	let configuration = &loaded.configuration;
+	let groups = configuration
+		.groups
+		.iter()
+		.filter(|group| group.version_format.is_primary())
+		.map(|group| &group.id);
+	let packages = configuration
+		.packages
+		.iter()
+		.filter(|package| package.version_format.is_primary())
+		.map(|package| &package.id);
+
+	Some(LatestReleasePolicy {
+		cohort_is_latest: loaded
+			.resolved_cohorts
+			.iter()
+			.any(|resolved| resolved.id == cohort.id() && resolved.latest),
+		primary_owner: groups
+			.chain(packages)
+			.find(|owner| loaded.cohort_for_target(owner) == cohort.id())
+			.cloned(),
+	})
+}
+
+/// Serialize planned provider releases, adding `make_latest` when GitHub
+/// receives it explicitly.
+#[must_use]
+pub(crate) fn release_requests_json(
+	requests: &[SourceReleaseRequest],
+	policy: Option<&LatestReleasePolicy>,
+) -> serde_json::Value {
+	requests
+		.iter()
+		.map(|request| {
+			let mut value = serde_json::json!(request);
+
+			if let Some(policy) = policy
+				&& hosted_sources::supports_latest_release(request.provider)
+				&& let Some(object) = value.as_object_mut()
+			{
+				object.insert(
+					"make_latest".to_string(),
+					policy.marks_latest(request).into(),
+				);
+			}
+
+			value
+		})
+		.collect()
+}
+
+/// What `OpenReleaseRequest` did for a cohort with nothing to release.
+#[derive(Debug, Clone, Eq, PartialEq, Serialize)]
+pub(crate) struct EmptyCohortReport {
+	/// Cohort that has nothing to release.
+	pub(crate) cohort: String,
+	/// Repository the release pull request belongs to.
+	pub(crate) repository: String,
+	/// Head branch of the cohort's release pull request.
+	pub(crate) head_branch: String,
+	/// Base branch of the cohort's release pull request.
+	pub(crate) base_branch: String,
+	/// Whether this run only previewed the close.
+	pub(crate) dry_run: bool,
+	/// Provider outcome; omitted for a dry run, which makes no requests.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub(crate) outcome: Option<CohortCloseOutcome>,
+}
+
+impl EmptyCohortReport {
+	/// Describe the result in one line for text and markdown output.
+	#[must_use]
+	pub(crate) fn summary(&self) -> String {
+		let Self {
+			cohort,
+			repository,
+			head_branch,
+			base_branch,
+			..
+		} = self;
+		let Some(outcome) = &self.outcome else {
+			return format!(
+				"dry-run {repository} would close any open release request {head_branch} -> {base_branch}: cohort `{cohort}` has nothing to release"
+			);
+		};
+		let number = outcome.number.unwrap_or_default();
+
+		match outcome.operation {
+			CohortCloseOperation::Closed => {
+				format!("{repository} #{number} (closed): cohort `{cohort}` has nothing to release")
+			}
+			CohortCloseOperation::Unmanaged => {
+				format!(
+					"{repository} #{number} (left open): `{head_branch}` is not marked as managed by cohort `{cohort}`"
+				)
+			}
+			_ => {
+				format!("{repository} (no pull request): cohort `{cohort}` has nothing to release")
+			}
+		}
+	}
 }
 
 /// Render `--cohort all --dry-run` plans in text format.

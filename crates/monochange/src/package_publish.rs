@@ -63,10 +63,10 @@ use monochange_publish::try_execute_publish_requests_with_process_and_progress;
 use monochange_python::write_python_placeholder_manifest;
 
 use crate::PreparedRelease;
-use crate::discover_release_record;
 use crate::discover_release_workspace;
 use crate::output::ProgressFormat;
 use crate::output::ProgressReporter;
+use crate::release_record::discover_newest_release_record;
 
 pub(crate) async fn try_run_placeholder_publish_with_progress(
 	root: &Path,
@@ -642,7 +642,10 @@ pub(crate) async fn release_record_package_publications_from_prepared_or_ref(
 		});
 	}
 
-	let record = discover_release_record(root, from).await?.record;
+	let record = discover_newest_release_record(root, from)
+		.await?
+		.record
+		.into_record();
 
 	Ok(ReleasePublications {
 		release_tags: Some(release_tags_from_targets(
