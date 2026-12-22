@@ -18,48 +18,48 @@ path = "src/main.rs"
 ssr = []
 
 [dependencies]
-monochange_projects = { path = "../monochange_projects" }
-serde = { workspace = true }
-thiserror = { workspace = true }
+ammonia = { workspace = true }
+axum = { workspace = true }
+axum-extra = { workspace = true }
+bytes = "1"
 chrono = { workspace = true }
+flate2 = "1"
+governor = { workspace = true }
+hex = "0.4"
+httpdate = "1"
+jsonwebtoken = { workspace = true }
 leptoskit_axum.workspace = true
 leptoskit_config.workspace = true
 leptoskit_db.workspace = true
 leptoskit_mcp.workspace = true
+leptoskit_router = { workspace = true, default-features = false, features = ["ssr"] }
 leptoskit_rpc = { workspace = true, default-features = false, features = ["client", "server", "sqlite"] }
 leptoskit_web = { workspace = true }
+monochange_app_api = { workspace = true }
+monochange_app_automation = { workspace = true }
+monochange_app_db = { workspace = true }
 monochange_app_feedback = { workspace = true, features = ["schema"] }
+monochange_backend = { workspace = true }
+monochange_core = { workspace = true }
+monochange_projects = { path = "../monochange_projects" }
 monochange_shared = { workspace = true, features = ["schema", "client"] }
+pulldown-cmark = { workspace = true }
+reqwest = { workspace = true, features = ["json"] }
 schemars = { workspace = true }
-tracing = { workspace = true }
-url = { workspace = true }
-axum = { workspace = true }
-bytes = "1"
-flate2 = "1"
-hex = "0.4"
-httpdate = "1"
+semver = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
 sha2 = "0.10"
+thiserror = { workspace = true }
+time = { workspace = true }
 tokio = { workspace = true }
 tower = { workspace = true }
 tower-http = { workspace = true }
-governor = { workspace = true }
-serde_json = { workspace = true }
-ammonia = { workspace = true }
-pulldown-cmark = { workspace = true }
-semver = { workspace = true }
+tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
-jsonwebtoken = { workspace = true }
-axum-extra = { workspace = true }
-time = { workspace = true }
-reqwest = { workspace = true, features = ["json"] }
+url = { workspace = true }
 urlencoding = "2"
 uuid = { workspace = true }
-monochange_core = { workspace = true }
-monochange_app_db = { workspace = true }
-monochange_app_automation = { workspace = true }
-monochange_app_api = { workspace = true }
-monochange_backend = { workspace = true }
-leptoskit_router = { workspace = true, default-features = false, features = ["ssr"] }
 
 [build-dependencies]
 ammonia = { workspace = true }

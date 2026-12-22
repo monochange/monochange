@@ -3,7 +3,7 @@ monochange_app: breaking
 monochange_extension: refactor
 ---
 
-# Render the projects and feedback pages with leptoskit's web runtime, and drop the WASM bundles
+# Render projects and feedback with leptoskit and remove the WASM bundles
 
 `/projects`, the pages below it, and the public feedback portals at `/p/{organization}/{project}` are now HTML built with [`leptoskit_web`](https://docs.rs/leptoskit_web/0.5.1) in `monochange_app::site`. They were the last pages on Leptos. The app no longer depends on Leptos, `leptos_axum`, `leptos_meta`, `leptos_router`, or `server_fn`, and it ships no WASM. A feedback page used to load at least 560 KB of compressed modules before it could answer a click.
 
