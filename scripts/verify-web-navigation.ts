@@ -14,9 +14,9 @@
 //    preview tools, no personal browser profile). Each navigation phase
 //    tracks its own requests, so earlier phases cannot satisfy later
 //    checks: the correct entry module loads per document, cross-frontend
-//    links perform real document navigations with cookie identity, lazy
-//    navigation stays client-side with its own split chunk, and no console,
-//    hydration, MIME, or first-party failed-request errors occur.
+//    links perform real document navigations with cookie identity, website
+//    pages transfer no WASM, and no console, hydration, MIME, or first-party
+//    failed-request errors occur.
 //
 // Process ownership is explicit: every spawned process is registered
 // immediately, startup waits race process exit against the deadline (a
@@ -933,10 +933,6 @@ export class NetworkTrace {
 		return this.entries.some((entry) => entry.url.endsWith(suffix) && entry.status === status);
 	}
 
-	splitChunkRequests(): number {
-		return this.entries.filter((entry) => entry.url.includes("split___")).length;
-	}
-
 	navigations(): number {
 		return this.documentNavigations;
 	}
@@ -1383,7 +1379,7 @@ async function runBrowserJourney(options: {
 		"the projects entry closes its account disclosure and restores toggle focus after one Escape",
 	);
 
-	out("cross-frontend navigation (projects → website hydrated dashboard):");
+	out("cross-frontend navigation (projects → website dashboard, zero WASM):");
 	const projectsAccountForNavigation = await cdp.send("Runtime.evaluate", {
 		expression: `(() => { const details = ${desktopDetailsSelector}; details?.querySelector('summary')?.click(); return Boolean(details?.open); })()`,
 		returnByValue: true,
@@ -1392,27 +1388,27 @@ async function runBrowserJourney(options: {
 		(projectsAccountForNavigation.result as { value?: boolean }).value === true,
 		"the account menu is open before selecting Repositories and keys",
 	);
+	const dashboardLoaded = cdp.once("Page.loadEventFired");
 	await clickSelector(
 		cdp,
 		trace,
 		'nav[aria-label="Main navigation"] details[open] a[href="/dashboard"]',
 	);
-	await waitForEntry(trace, "/pkg/site/monochange_app.js", 10_000);
-	await waitForHydration(cdp);
+	await dashboardLoaded;
 	await sleep(settleMs);
 	const dashboard = await renderBody(cdp);
 
 	log.check(trace.navigations() >= 1, "clicking /dashboard performed a document navigation");
 	log.check(
-		trace.hasStatusEntry("/pkg/site/monochange_app.js", 200),
-		"the dashboard document loads the website entry module",
+		!trace.hasEntry("/pkg/site/monochange_app_bg.wasm"),
+		"the dashboard document transfers zero WASM",
 	);
 	log.check(
 		dashboard.includes(identity.login) || dashboard.includes(identity.repoName),
 		"the dashboard renders the connected account or its fixture repository",
 	);
 
-	out("lazy navigation and route-change menu collapse inside hydrated website entry:");
+	out("website account page from the mobile panel (zero WASM):");
 	await cdp.send("Emulation.setDeviceMetricsOverride", {
 		width: 900,
 		height: 800,
@@ -1424,58 +1420,33 @@ async function runBrowserJourney(options: {
 	});
 	log.check(
 		(await waitForMobileMenuState(cdp, "true")) === "true",
-		"the mobile panel is open before hydrated client-side navigation",
+		"the mobile panel opens on the dashboard",
 	);
-	const mobileAccountBeforeRoute = await cdp.send("Runtime.evaluate", {
+	const mobileAccount = await cdp.send("Runtime.evaluate", {
 		expression: `(() => { const details = document.querySelector('#mobile-navigation details'); details?.querySelector('summary')?.click(); return Boolean(details?.open); })()`,
 		returnByValue: true,
 	});
 	log.check(
-		(mobileAccountBeforeRoute.result as { value?: boolean }).value === true,
-		"the mobile account disclosure is open before client-side navigation",
+		(mobileAccount.result as { value?: boolean }).value === true,
+		"the mobile account disclosure opens on the dashboard",
 	);
+	const accountLoaded = cdp.once("Page.loadEventFired");
 	await clickSelector(cdp, trace, '#mobile-navigation a[href="/account"]');
-	const collapsed = await waitForMobileMenuState(cdp, "false");
+	await accountLoaded;
 	await sleep(settleMs);
 	const account = await renderBody(cdp);
-	const panelHidden = await cdp.send("Runtime.evaluate", {
-		expression: `document.getElementById("mobile-navigation")?.hasAttribute("hidden")`,
-		returnByValue: true,
-	});
-	const mobileAccountAfterRoute = await cdp.send("Runtime.evaluate", {
-		expression: `(() => { const details = document.querySelector('#mobile-navigation details'); const desktop = ${desktopDetailsSelector}; return { closed: Boolean(details && !details.open), desktopFocused: document.activeElement === desktop?.querySelector('summary') }; })()`,
-		returnByValue: true,
-	});
-	const routeAccountState = (
-		mobileAccountAfterRoute.result as { value?: { closed?: boolean; desktopFocused?: boolean } }
-	).value;
+	log.check(trace.navigations() >= 1, "clicking /account performed a document navigation");
+	log.check(account.includes("Account and devices"), "the /account page rendered");
 	log.check(
-		trace.navigations() === 0,
-		"the /account link stays client-side inside the hydrated website entry",
+		!trace.hasEntry("/pkg/site/monochange_app_bg.wasm"),
+		"the account document transfers zero WASM",
 	);
 	log.check(
-		account.includes("Account and devices"),
-		"the lazy /account route rendered without a document reload",
-	);
-	log.check(trace.splitChunkRequests() > 0, "the lazy route loaded its own split chunk");
-	log.check(
-		collapsed === "false",
-		`a client-side route change collapses the open mobile navigation (aria-expanded="${collapsed}")`,
-	);
-	log.check(
-		(panelHidden.result as { value?: boolean }).value === true,
-		"the collapsed mobile panel is removed from the accessibility tree",
-	);
-	log.check(
-		routeAccountState?.closed === true,
-		"client-side navigation closes the mobile account disclosure",
-	);
-	log.check(
-		routeAccountState?.desktopFocused === false,
-		"route-change dismissal does not move focus to the desktop account toggle",
+		(await waitForMobileMenuState(cdp, "false")) === "false",
+		"the account page opens with its mobile panel closed",
 	);
 
-	out("hydrated website → pure-SSR public page navigation:");
+	out("website account → public page navigation:");
 	await cdp.send("Emulation.setDeviceMetricsOverride", {
 		width: 1280,
 		height: 800,
@@ -1489,12 +1460,12 @@ async function runBrowserJourney(options: {
 	const install = await renderBody(cdp);
 	log.check(
 		trace.navigations() >= 1,
-		"clicking /install from hydrated /account performed a document navigation",
+		"clicking /install from /account performed a document navigation",
 	);
-	log.check(/[Ii]nstall/.test(install), "the pure-SSR /install route rendered");
+	log.check(/[Ii]nstall/.test(install), "the /install page rendered");
 	log.check(
 		!trace.hasEntry("/pkg/site/monochange_app_bg.wasm"),
-		"the pure-SSR /install document transfers zero WASM",
+		"the /install document transfers zero WASM",
 	);
 
 	out("signed-out projects hydration:");

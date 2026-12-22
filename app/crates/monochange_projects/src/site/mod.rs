@@ -24,8 +24,11 @@ use monochange_shared::SessionUser;
 use monochange_shared::routing::WEBSITE_STYLESHEET;
 
 pub mod footer;
+pub mod forms;
 pub mod header;
 pub mod icons;
+pub mod model_keys;
+pub mod repositories;
 pub mod status;
 
 /// The origin canonical links name.
@@ -44,6 +47,8 @@ pub struct Shell {
 	pub theme_script: &'static str,
 	/// Adds the page's behaviour once its markup is on screen.
 	pub page_script: &'static str,
+	/// Submits forms and filters lists in place, on pages that have them.
+	pub workspace_script: &'static str,
 	/// The website release the footer links to.
 	pub website_version: &'static str,
 }
@@ -76,6 +81,9 @@ impl AssetRoot {
 pub struct Visit {
 	pub uri: Uri,
 	pub account: Account,
+	/// The visitor's account id, when they signed in with this browser. Only a
+	/// browser session manages an account; a client's token can't.
+	pub user_id: Option<i32>,
 	pub asset_root: AssetRoot,
 }
 
@@ -109,7 +117,12 @@ impl<S: Sync> FromRequestParts<S> for Visit {
 	/// [`AssetRoot`] the router provides as an extension. A page served without
 	/// them has no session to show, and names its assets by their plain paths.
 	async fn from_request_parts(parts: &mut Parts, _: &S) -> Result<Self, Infallible> {
-		let account = match parts.extensions.get::<Principal>() {
+		let principal = parts.extensions.get::<Principal>();
+		let user_id = match principal {
+			Some(Principal::Browser(user)) => Some(user.user_id),
+			_ => None,
+		};
+		let account = match principal {
 			None | Some(Principal::Anonymous | Principal::Stale) => Account::SignedOut,
 			Some(Principal::Invalid) => Account::Unverified,
 			Some(principal) => {
@@ -122,6 +135,7 @@ impl<S: Sync> FromRequestParts<S> for Visit {
 		Ok(Self {
 			uri: parts.uri.clone(),
 			account,
+			user_id,
 			asset_root: parts.extensions.get().cloned().unwrap_or_default(),
 		})
 	}
@@ -134,6 +148,7 @@ pub struct Page {
 	description: Option<String>,
 	status: StatusCode,
 	content: HtmlNode,
+	workspace: bool,
 }
 
 impl Page {
@@ -145,7 +160,15 @@ impl Page {
 			description: None,
 			status: StatusCode::OK,
 			content: content.into(),
+			workspace: false,
 		}
+	}
+
+	/// A page whose forms and lists the workspace script improves.
+	#[must_use]
+	pub fn workspace(mut self) -> Self {
+		self.workspace = true;
+		self
 	}
 
 	/// The sentence a search result or a shared link shows.
@@ -184,7 +207,12 @@ impl Page {
 			.child(footer::footer(visit, shell.website_version));
 		let document = html::html()
 			.attr("lang", "en")
-			.child(head(shell, visit, &self.title, self.description.as_deref()))
+			.child(
+				head(shell, visit, &self.title, self.description.as_deref()).child_opt(
+					self.workspace
+						.then(|| inline_script(shell.workspace_script)),
+				),
+			)
 			.child(body);
 		let mut out = String::from("<!DOCTYPE html>");
 

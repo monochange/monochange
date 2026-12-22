@@ -9,6 +9,9 @@ pub use monochange_shared::RepoInfo;
 #[cfg(not(target_arch = "wasm32"))]
 use serde::Deserialize;
 
+#[cfg(not(target_arch = "wasm32"))]
+use super::Refusal;
+
 /// Maximum number of legacy installations reconciled with GitHub in one
 /// dashboard request.
 #[cfg(not(target_arch = "wasm32"))]
@@ -55,16 +58,14 @@ impl monochange_app_db::sql::FromRow for AccessibleRepository {
 /// # Errors
 /// Returns `Invalid session` for a forged, expired, or orphaned token.
 #[cfg(not(target_arch = "wasm32"))]
-pub async fn signed_in_user_id() -> Result<Option<i32>, server_fn::ServerFnError> {
+pub async fn signed_in_user_id() -> Result<Option<i32>, Refusal> {
 	let principal = super::principal().await?;
 
 	match principal {
 		monochange_app_api::sessions::Principal::Anonymous => Ok(None),
 		// Both a rejected credential and a stale one refuse to authorize.
 		monochange_app_api::sessions::Principal::Invalid
-		| monochange_app_api::sessions::Principal::Stale => {
-			Err(server_fn::ServerFnError::new("Invalid session"))
-		}
+		| monochange_app_api::sessions::Principal::Stale => Err(Refusal::new("Invalid session")),
 		_ => Ok(principal.user_id()),
 	}
 }
@@ -72,9 +73,9 @@ pub async fn signed_in_user_id() -> Result<Option<i32>, server_fn::ServerFnError
 /// Log a repository database failure internally and return a stable generic
 /// storage error to browser callers without exposing `SQLite` or schema details.
 #[cfg(not(target_arch = "wasm32"))]
-fn storage_err(error: impl std::error::Error) -> server_fn::ServerFnError {
+fn storage_err(error: impl std::error::Error) -> Refusal {
 	tracing::error!(error = %monochange_app_db::describe(&error), "repository database error");
-	server_fn::ServerFnError::new("Repository storage is temporarily unavailable.")
+	Refusal::new("Repository storage is temporarily unavailable.")
 }
 
 /// Every repository the user installed, minus organisation repositories they
@@ -83,7 +84,7 @@ fn storage_err(error: impl std::error::Error) -> server_fn::ServerFnError {
 pub async fn accessible_repositories(
 	state: &monochange_app_api::AppState,
 	user_id: i32,
-) -> Result<Vec<AccessibleRepository>, server_fn::ServerFnError> {
+) -> Result<Vec<AccessibleRepository>, Refusal> {
 	use std::collections::HashMap;
 
 	let mut candidates: Vec<AccessibleRepository> = monochange_app_db::sql::query(
@@ -159,9 +160,7 @@ pub async fn accessible_repositories(
 			}
 			while let Some(joined) = join_set.join_next().await {
 				let (identity, allowed) = joined.map_err(|error| {
-					server_fn::ServerFnError::new(format!(
-						"organization verification failed: {error}"
-					))
+					Refusal::new(format!("organization verification failed: {error}"))
 				})?;
 				organizations.insert(identity, allowed?);
 			}
@@ -197,7 +196,7 @@ pub async fn accessible_repositories(
 async fn link_legacy_installations(
 	state: &monochange_app_api::AppState,
 	repositories: &mut [AccessibleRepository],
-) -> Result<(), server_fn::ServerFnError> {
+) -> Result<(), Refusal> {
 	let Some(app) = state.github_app.as_ref() else {
 		return Ok(());
 	};
@@ -302,13 +301,13 @@ pub(crate) async fn organization_owner(
 	access_token: &str,
 	organization: &str,
 	expected_id: i64,
-) -> Result<bool, server_fn::ServerFnError> {
+) -> Result<bool, Refusal> {
 	use monochange_app_api::OrgOwnerKey;
 	use monochange_app_api::OrgOwnerLookupResult;
 	use monochange_app_api::OrgOwnerRegistration;
 
 	if access_token.trim().is_empty() {
-		return Err(server_fn::ServerFnError::new(
+		return Err(Refusal::new(
 			"please sign in again to verify organization access",
 		));
 	}
@@ -335,9 +334,7 @@ pub(crate) async fn organization_owner(
 				if let Some(result) = watch.borrow().clone() {
 					return match result {
 						OrgOwnerLookupResult::Allowed(allowed) => Ok(allowed),
-						OrgOwnerLookupResult::Error(message) => {
-							Err(server_fn::ServerFnError::new(message))
-						}
+						OrgOwnerLookupResult::Error(message) => Err(Refusal::new(message)),
 					};
 				}
 				if watch.changed().await.is_err() {
@@ -360,7 +357,7 @@ async fn fetch_organization_owner(
 	access_token: &str,
 	organization: &str,
 	expected_id: i64,
-) -> Result<bool, server_fn::ServerFnError> {
+) -> Result<bool, Refusal> {
 	#[derive(Deserialize)]
 	struct Membership {
 		state: String,
@@ -387,7 +384,7 @@ async fn fetch_organization_owner(
 		.await
 		.map_err(|error| {
 			tracing::warn!(%error, "organization membership request failed");
-			server_fn::ServerFnError::new("organization access could not be verified")
+			Refusal::new("organization access could not be verified")
 		})?;
 
 	if response.status() == reqwest::StatusCode::NOT_FOUND {
@@ -395,21 +392,19 @@ async fn fetch_organization_owner(
 	}
 
 	if response.status() == reqwest::StatusCode::UNAUTHORIZED {
-		return Err(server_fn::ServerFnError::new(
+		return Err(Refusal::new(
 			"please sign in again to verify organization access",
 		));
 	}
 
 	if !response.status().is_success() {
 		tracing::warn!(status = %response.status(), "organization membership request rejected");
-		return Err(server_fn::ServerFnError::new(
-			"organization access could not be verified",
-		));
+		return Err(Refusal::new("organization access could not be verified"));
 	}
 
 	let membership: Membership = response.json().await.map_err(|error| {
 		tracing::warn!(%error, "organization membership response was invalid");
-		server_fn::ServerFnError::new("organization access could not be verified")
+		Refusal::new("organization access could not be verified")
 	})?;
 
 	Ok(membership.state == "active"

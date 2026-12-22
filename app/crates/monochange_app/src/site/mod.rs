@@ -1,8 +1,9 @@
-//! The website's public pages: landing, install, pricing, changelog, docs, and
-//! sign-in.
+//! The website's own pages: landing, install, pricing, changelog, docs,
+//! sign-in, the repositories dashboard, and account settings.
 //!
 //! Each page is one finished HTML document with no WASM. A handler loads the
-//! page's data first, so a page never shows a loading state.
+//! page's data first, so a page never shows a loading state. Forms post to
+//! routes beside their page and work without a script.
 
 use std::sync::Arc;
 
@@ -26,8 +27,12 @@ use crate::links::BOOK_URL;
 use crate::server_fns::auth;
 use crate::server_fns::releases;
 
+pub mod account;
 pub mod book;
+pub mod callback;
 pub mod changelog;
+pub mod connect;
+pub mod dashboard;
 pub mod home;
 pub mod install;
 pub mod login;
@@ -41,11 +46,12 @@ fn shell() -> Shell {
 	Shell {
 		theme_script: crate::app::THEME_INIT,
 		page_script: crate::frontend::minified_public_chrome(),
+		workspace_script: crate::frontend::minified_workspace(),
 		website_version: env!("CARGO_PKG_VERSION"),
 	}
 }
 
-/// The public pages, at the addresses the generated file routes give them.
+/// The pages, at the addresses the generated file routes give them.
 /// Each also answers with a trailing slash, by redirecting to its address.
 pub fn router(state: &Arc<AppState>) -> Router {
 	let pages = Router::new()
@@ -73,16 +79,30 @@ pub fn router(state: &Arc<AppState>) -> Router {
 			}),
 		)
 		.route("/login", get(login))
+		.route("/auth/callback", get(callback::finish))
+		.merge(account::router(state))
+		.merge(connect::router(state))
+		.merge(dashboard::router(state))
 		.with_state(state.clone());
 
-	["/install", "/pricing", "/changelog", "/login", BOOK_URL]
-		.into_iter()
-		.fold(pages, |pages, path| {
-			pages.route(
-				&format!("{path}/"),
-				get(move |uri: Uri| async move { without_trailing_slash(path, &uri) }),
-			)
-		})
+	[
+		"/install",
+		"/pricing",
+		"/changelog",
+		"/login",
+		"/auth/callback",
+		"/account",
+		"/connect",
+		"/dashboard",
+		BOOK_URL,
+	]
+	.into_iter()
+	.fold(pages, |pages, path| {
+		pages.route(
+			&format!("{path}/"),
+			get(move |uri: Uri| async move { without_trailing_slash(path, &uri) }),
+		)
+	})
 }
 
 fn without_trailing_slash(path: &str, uri: &Uri) -> Redirect {
@@ -114,6 +134,30 @@ async fn login(State(state): State<Arc<AppState>>, visit: Visit) -> Response {
 	}
 
 	response.into_response()
+}
+
+/// The sign-in page, which continues at `next` afterwards.
+fn sign_in_path(next: &str) -> String {
+	format!(
+		"/login?next={}",
+		monochange_shared::routing::form_urlencoded_component(next)
+	)
+}
+
+/// The way back to the pages above `current`, each an address and a name.
+fn breadcrumbs(pages: &[(&str, &str)], current: &str) -> HtmlElement {
+	let above = pages.iter().flat_map(|(href, name)| {
+		[
+			html::a().attr("href", *href).text(*name),
+			html::span().attr("aria-hidden", "true").text("/"),
+		]
+	});
+
+	html::nav()
+		.class("breadcrumbs")
+		.attr("aria-label", "Breadcrumb")
+		.children(above)
+		.child(html::span().attr("aria-current", "page").text(current))
 }
 
 /// A link to `href` with the given classes, starting with `text`.

@@ -12,9 +12,6 @@ use leptos_router::path;
 use monochange_shared::ModelKeySummary;
 use monochange_shared::ModelKeyTestResult;
 use monochange_shared::ModelProvider;
-use monochange_shared::RepositoryModelKeyScope;
-use monochange_shared::RepositoryModelLinkStatus;
-use monochange_shared::UserModelKeyLink;
 
 use super::KeyMeta;
 use super::ModelKeyFormFields;
@@ -25,19 +22,11 @@ use super::OrganizationKeyFormCopy;
 use super::OrganizationModelKeyCard;
 use super::OrganizationModelKeyForm;
 use super::OrganizationModelKeySection;
-use super::RepositoryModelLinkControl;
 use super::SubmitButton;
-use super::UserModelKeyLinkList;
-use super::UserModelKeyLinkRow;
-use super::UserModelKeyList;
-use super::UserModelKeyRow;
-use super::UserModelKeysSection;
 use super::action_failure;
 use super::clear_form_on_success;
 use super::readable_timestamp;
 use super::test_failure;
-use crate::server_fns::model_keys::DeleteUserModelKey;
-use crate::server_fns::model_keys::RemoveUserModelKeyLink;
 use crate::server_fns::model_keys::SetOrganizationModelKey;
 
 fn sample_key() -> ModelKeySummary {
@@ -70,17 +59,6 @@ where
 		}
 		.to_html()
 	})
-}
-
-fn sample_link() -> UserModelKeyLink {
-	UserModelKeyLink {
-		repository_id: 101,
-		repository_full_name: "alice/app".to_owned(),
-		model_key_id: 7,
-		model_key_label: "CI OpenRouter".to_owned(),
-		model_key_hint: "9f8e".to_owned(),
-		inactive: false,
-	}
 }
 
 /// Hydration markers aside, what the page says.
@@ -172,173 +150,15 @@ fn model_key_form_fields_render_four_presets_password_input_and_placeholder() {
 }
 
 #[test]
-fn user_model_key_row_and_test_button_render_controls_without_secret() {
-	let html = render_in_router(|| {
-		let delete = ServerAction::<DeleteUserModelKey>::new();
-		view! {
-			<ul>
-				<UserModelKeyRow key=sample_key() delete=delete />
-			</ul>
-		}
-	});
-	assert!(html.contains("CI OpenRouter"), "{html}");
-	let html = text(&html);
-	assert!(html.contains("••••</span>9f8e"), "{html}");
-	// Every key's controls have their own names.
-	for label in ["Test", "Delete"] {
-		assert!(
-			html.contains(&format!(
-				"{label}<span class=\"sr-only\"> CI OpenRouter ending in 9f8e</span>"
-			)),
-			"{html}"
-		);
-	}
-	// Deleting takes a disclosure and a second button, with no script.
-	assert!(html.contains("<details class=\"danger-zone"), "{html}");
-	assert!(html.contains("Delete this key"), "{html}");
-	assert!(html.contains("until you revoke it there"), "{html}");
-
-	let test_btn = render_in_router(
+fn a_test_button_posts_its_key() {
+	let html = render_in_router(
 		|| view! { <ModelKeyTestButton key_id=7 subject="CI OpenRouter".to_owned() /> },
 	);
-	assert!(test_btn.contains("name=\"key_id\""), "{test_btn}");
-	assert!(test_btn.contains("Test"), "{test_btn}");
-}
 
-#[test]
-fn repository_model_link_control_renders_org_states_unknown_explanation_and_user_controls() {
-	let org_with_key = render_in_router(|| {
-		view! {
-			<RepositoryModelLinkControl
-				repository_id=10
-				repository_name="acme/core".to_owned()
-				keys=vec![sample_key()]
-				status=Some(RepositoryModelLinkStatus {
-					repository_id: 10,
-					scope: RepositoryModelKeyScope::Organization,
-					linked_model_key_id: None,
-					using_organization_key: true,
-				})
-			/>
-		}
-	});
+	assert!(html.contains("name=\"key_id\""), "{html}");
 	assert!(
-		org_with_key.contains("Using organization key"),
-		"{org_with_key}"
-	);
-	assert!(!org_with_key.contains("<select"), "{org_with_key}");
-
-	let org_without_key = render_in_router(|| {
-		view! {
-			<RepositoryModelLinkControl
-				repository_id=11
-				repository_name="acme/core".to_owned()
-				keys=vec![sample_key()]
-				status=Some(RepositoryModelLinkStatus {
-					repository_id: 11,
-					scope: RepositoryModelKeyScope::Organization,
-					linked_model_key_id: None,
-					using_organization_key: false,
-				})
-			/>
-		}
-	});
-	assert!(
-		org_without_key.contains("No organization key"),
-		"{org_without_key}"
-	);
-	assert!(!org_without_key.contains("<select"), "{org_without_key}");
-	assert!(
-		!org_without_key.contains("Add AI model key"),
-		"{org_without_key}"
-	);
-
-	let unknown_scope = render_in_router(|| {
-		view! {
-			<RepositoryModelLinkControl
-				repository_id=12
-				repository_name="mystery/repo".to_owned()
-				keys=vec![sample_key()]
-				status=Some(RepositoryModelLinkStatus {
-					repository_id: 12,
-					scope: RepositoryModelKeyScope::Unknown,
-					linked_model_key_id: None,
-					using_organization_key: false,
-				})
-			/>
-		}
-	});
-	assert!(
-		unknown_scope.contains("Account type unverified"),
-		"{unknown_scope}"
-	);
-	assert!(!unknown_scope.contains("<select"), "{unknown_scope}");
-
-	let missing_status = render_in_router(|| {
-		view! {
-			<RepositoryModelLinkControl
-				repository_id=13
-				repository_name="mystery/missing".to_owned()
-				keys=vec![sample_key()]
-				status=None
-			/>
-		}
-	});
-	assert!(
-		missing_status.contains("Account type unverified"),
-		"{missing_status}"
-	);
-	assert!(!missing_status.contains("<select"), "{missing_status}");
-
-	let linked_select = render_in_router(|| {
-		view! {
-			<RepositoryModelLinkControl
-				repository_id=10
-				repository_name="alice/app".to_owned()
-				keys=vec![sample_key()]
-				status=Some(RepositoryModelLinkStatus {
-					repository_id: 10,
-					scope: RepositoryModelKeyScope::User,
-					linked_model_key_id: Some(7),
-					using_organization_key: false,
-				})
-			/>
-		}
-	});
-	assert!(linked_select.contains("<select"), "{linked_select}");
-	assert!(
-		linked_select.contains("AI model key for alice/app"),
-		"{linked_select}"
-	);
-	assert!(
-		linked_select.contains("CI OpenRouter (ends 9f8e)"),
-		"{linked_select}"
-	);
-
-	let no_keys = render_in_router(|| {
-		view! {
-			<RepositoryModelLinkControl
-				repository_id=10
-				repository_name="alice/app".to_owned()
-				keys=Vec::new()
-				status=Some(RepositoryModelLinkStatus {
-					repository_id: 10,
-					scope: RepositoryModelKeyScope::User,
-					linked_model_key_id: None,
-					using_organization_key: false,
-				})
-			/>
-		}
-	});
-	// Without keys the row adds one in place and links it on save.
-	assert!(
-		no_keys.contains("action=\"/api/create_and_link_user_model_key\""),
-		"{no_keys}"
-	);
-	assert!(no_keys.contains("New key for alice/app"), "{no_keys}");
-	assert!(
-		no_keys.contains("<span class=\"sr-only\"> for alice/app</span>"),
-		"{no_keys}"
+		text(&html).contains("Test<span class=\"sr-only\"> CI OpenRouter</span>"),
+		"{html}"
 	);
 }
 
@@ -365,50 +185,6 @@ fn model_key_form_clears_on_success_and_preserves_inputs_on_error() {
 		assert!(form.model.get_untracked().is_empty());
 		assert!(form.api_key.get_untracked().is_empty());
 	});
-}
-
-#[test]
-fn user_model_key_link_row_renders_repo_name_inactive_state_and_accessible_remove_button() {
-	let html = render_in_router(|| {
-		let unlink = ServerAction::<RemoveUserModelKeyLink>::new();
-		view! {
-			<ul>
-				<UserModelKeyLinkRow link=sample_link() unlink=unlink />
-			</ul>
-		}
-	});
-	assert!(html.contains("alice/app"), "{html}");
-	let html = text(&html);
-	assert!(html.contains("CI OpenRouter · "), "{html}");
-	assert!(!html.contains("Inactive"), "{html}");
-	assert!(
-		html.contains("Remove<span class=\"sr-only\"> link for alice/app</span>"),
-		"{html}"
-	);
-	assert!(html.contains("Remove this link"), "{html}");
-	assert!(html.contains("The key stays saved."), "{html}");
-	assert!(html.contains("name=\"repository_id\""), "{html}");
-
-	let inactive_html = text(&render_in_router(|| {
-		let unlink = ServerAction::<RemoveUserModelKeyLink>::new();
-		let mut link = sample_link();
-		link.repository_full_name = "acme/service".to_owned();
-		link.inactive = true;
-		view! {
-			<ul>
-				<UserModelKeyLinkRow link=link unlink=unlink />
-			</ul>
-		}
-	}));
-	assert!(inactive_html.contains("acme/service"), "{inactive_html}");
-	assert!(
-		inactive_html.contains("Inactive (personal keys only apply to personal repositories)"),
-		"{inactive_html}"
-	);
-	assert!(
-		inactive_html.contains("Removes this inactive link for acme/service."),
-		"{inactive_html}"
-	);
 }
 
 fn failure<T>() -> Result<T, ServerFnError> {
@@ -471,37 +247,6 @@ fn pending_buttons_keep_focus_and_say_so() {
 	assert!(html.contains("aria-disabled=\"true\""), "{html}");
 	assert!(!html.contains(" disabled"), "{html}");
 	assert!(html.contains("Testing…"), "{html}");
-}
-
-#[test]
-fn key_and_link_lists_have_empty_filled_and_failed_states() {
-	let keys = |result: fn() -> Result<Vec<ModelKeySummary>, ServerFnError>| {
-		render_in_router(move || {
-			view! { <UserModelKeyList keys=Signal::stored(Some(result())) delete=ServerAction::new() /> }
-		})
-	};
-	let empty = keys(|| Ok(Vec::new()));
-	assert!(empty.contains("No keys saved yet."), "{empty}");
-	assert!(empty.contains(" hidden class=\"repository-list"), "{empty}");
-	let filled = keys(|| Ok(vec![sample_key()]));
-	assert!(filled.contains("Delete this key"), "{filled}");
-	assert!(
-		!filled.contains(" hidden class=\"repository-list"),
-		"{filled}"
-	);
-	let failed = keys(failure);
-	assert!(failed.contains("role=\"alert\""), "{failed}");
-
-	let links = |result: fn() -> Result<Vec<UserModelKeyLink>, ServerFnError>| {
-		render_in_router(move || {
-			view! { <UserModelKeyLinkList links=Signal::stored(Some(result())) unlink=ServerAction::new() /> }
-		})
-	};
-	assert!(links(|| Ok(Vec::new())).contains("No repositories use your keys yet."));
-	assert!(links(|| Ok(vec![sample_link()])).contains("alice/app"));
-	let failed = links(failure);
-	assert!(failed.contains("couldn't be loaded"), "{failed}");
-	assert!(!failed.contains("role=\"alert\""), "{failed}");
 }
 
 fn organization_key(
@@ -573,26 +318,13 @@ fn a_failed_save_comes_back_with_its_form_open() {
 }
 
 #[tokio::test]
-async fn sections_explain_the_keys_and_keep_the_secret_input_empty() {
-	let account = crate::tests::render_at("/account", || view! { <UserModelKeysSection /> }).await;
-	assert!(account.contains("AI model keys"), "{account}");
-	assert!(account.contains("decide which CI jobs to run"), "{account}");
-	assert!(account.contains("never shows it again"), "{account}");
-	assert!(account.contains("Add AI model key"), "{account}");
-	assert!(account.contains("href=\"/dashboard\""), "{account}");
-	assert!(account.contains("Linked repositories"), "{account}");
-
-	let organization = crate::tests::render_at("/projects/acme", || {
+async fn the_section_explains_the_key_and_keeps_the_secret_input_empty() {
+	let html = crate::tests::render_at("/projects/acme", || {
 		view! { <OrganizationModelKeySection organization="acme".to_owned() /> }
 	})
 	.await;
-	assert!(
-		organization.contains("every acme repository"),
-		"{organization}"
-	);
 
-	for html in [account, organization] {
-		assert!(html.contains("type=\"password\""), "{html}");
-		assert!(!html.contains("type=\"password\" value"), "{html}");
-	}
+	assert!(html.contains("every acme repository"), "{html}");
+	assert!(html.contains("type=\"password\""), "{html}");
+	assert!(!html.contains("type=\"password\" value"), "{html}");
 }

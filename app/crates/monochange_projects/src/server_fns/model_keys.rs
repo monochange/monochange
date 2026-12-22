@@ -1,8 +1,9 @@
 //! Server functions for user and organization AI model keys and repository links.
 //!
-//! All endpoints require a browser session cookie (native/extension client
-//! tokens are blocked both by `bearer_gate` and `require_browser`), and every
-//! mutation or probe requires a same-origin `Origin` header.
+//! The operations on a user's own keys take that user's id; the pages that call
+//! them verify the browser session and the form's origin. The endpoints for
+//! organization keys check both themselves (`bearer_gate` and `require_browser`
+//! block native/extension client tokens).
 //!
 //! Secret API keys are write-only: they are sealed immediately under
 //! `VaultPurpose::ModelKey` and never returned, logged, or echoed in errors.
@@ -25,6 +26,9 @@ pub use monochange_shared::RepositoryModelLinkStatus;
 pub use monochange_shared::UserModelKeyLink;
 
 #[cfg(not(target_arch = "wasm32"))]
+use super::Refusal;
+
+#[cfg(not(target_arch = "wasm32"))]
 const ORG_PERSONAL_KEY_ERROR: &str = "Personal model keys can't be used on organization repositories. Ask an organization owner to add an organization key.";
 #[cfg(not(target_arch = "wasm32"))]
 const UNKNOWN_OWNER_KEY_ERROR: &str = "This repository's GitHub account type couldn't be verified. Refresh Repositories and keys or reinstall the monochange GitHub App, then try again.";
@@ -39,19 +43,18 @@ const MIN_API_KEY_CHARS: usize = 12;
 const MAX_API_KEY_BYTES: usize = 4096;
 
 #[cfg(not(target_arch = "wasm32"))]
-fn server_err(message: impl Into<String>) -> server_fn::ServerFnError {
-	server_fn::ServerFnError::new(message.into())
+fn server_err(message: impl Into<String>) -> Refusal {
+	Refusal::new(message.into())
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn db_err(error: impl std::error::Error) -> server_fn::ServerFnError {
+fn db_err(error: impl std::error::Error) -> Refusal {
 	tracing::error!(error = %monochange_app_db::describe(&error), "model key database error");
 	server_err("Model key storage is temporarily unavailable.")
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-async fn require_browser()
--> Result<monochange_app_api::sessions::BrowserPrincipal, server_fn::ServerFnError> {
+async fn require_browser() -> Result<monochange_app_api::sessions::BrowserPrincipal, Refusal> {
 	match super::principal().await? {
 		monochange_app_api::sessions::Principal::Browser(user) => Ok(user),
 		_ => Err(server_err("Authentication required")),
@@ -60,12 +63,12 @@ async fn require_browser()
 
 /// State-changing browser calls must come from the site's own origin.
 #[cfg(not(target_arch = "wasm32"))]
-async fn require_same_origin(
-	state: &monochange_app_api::AppState,
-) -> Result<(), server_fn::ServerFnError> {
+async fn require_same_origin(state: &monochange_app_api::AppState) -> Result<(), Refusal> {
 	use leptos_axum::extract;
 
-	let headers: axum::http::HeaderMap = extract().await?;
+	let headers: axum::http::HeaderMap = extract()
+		.await
+		.map_err(|error| server_err(error.to_string()))?;
 	let expected = state.site_origin();
 	let same_origin = headers
 		.get(axum::http::header::ORIGIN)
@@ -78,6 +81,34 @@ async fn require_same_origin(
 	}
 
 	Ok(())
+}
+
+/// The fields of a model key form.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone, Default, serde::Deserialize)]
+pub struct ModelKeyInput {
+	pub label: String,
+	pub provider: String,
+	/// Only the OpenAI-compatible provider has one.
+	#[serde(default)]
+	pub base_url: String,
+	pub model: String,
+	/// Never shown, logged, or echoed.
+	pub api_key: String,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl ModelKeyInput {
+	/// The input without a base URL that its provider doesn't take. A form
+	/// still sends the one it no longer shows.
+	#[must_use]
+	pub fn for_provider(mut self) -> Self {
+		if !ModelProvider::parse(&self.provider).is_some_and(ModelProvider::requires_base_url) {
+			self.base_url.clear();
+		}
+
+		self
+	}
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -95,7 +126,7 @@ fn validate_bounded_text(
 	value: &str,
 	max_chars: usize,
 	field_label: &str,
-) -> Result<String, server_fn::ServerFnError> {
+) -> Result<String, Refusal> {
 	let trimmed = value.trim();
 
 	if trimmed.is_empty() || trimmed.chars().count() > max_chars {
@@ -111,7 +142,7 @@ fn validate_bounded_text(
 fn validate_base_url_for_provider(
 	provider: ModelProvider,
 	base_url: &str,
-) -> Result<Option<String>, server_fn::ServerFnError> {
+) -> Result<Option<String>, Refusal> {
 	let trimmed = base_url.trim();
 
 	if provider.requires_base_url() {
@@ -132,7 +163,7 @@ fn validate_base_url_for_provider(
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn validate_api_key(api_key: &str) -> Result<&str, server_fn::ServerFnError> {
+fn validate_api_key(api_key: &str) -> Result<&str, Refusal> {
 	if api_key.is_empty() {
 		return Err(server_err("API key must not be empty."));
 	}
@@ -166,21 +197,17 @@ fn validate_api_key(api_key: &str) -> Result<&str, server_fn::ServerFnError> {
 #[cfg(not(target_arch = "wasm32"))]
 fn validate_and_seal_input(
 	vault: &monochange_app_api::token_vault::TokenVault,
-	label: &str,
-	provider: &str,
-	base_url: &str,
-	model: &str,
-	api_key: &str,
-) -> Result<ValidatedKeyInput, server_fn::ServerFnError> {
-	let label = validate_bounded_text(label, MAX_LABEL_CHARS, "Label")?;
-	let provider = ModelProvider::parse(provider).ok_or_else(|| {
+	input: &ModelKeyInput,
+) -> Result<ValidatedKeyInput, Refusal> {
+	let label = validate_bounded_text(&input.label, MAX_LABEL_CHARS, "Label")?;
+	let provider = ModelProvider::parse(&input.provider).ok_or_else(|| {
 		server_err(
 			"Unsupported provider. Choose openrouter, opencode-go, ollama, or openai-compatible.",
 		)
 	})?;
-	let model = validate_bounded_text(model, MAX_MODEL_CHARS, "Model identifier")?;
-	let normalized_base_url = validate_base_url_for_provider(provider, base_url)?;
-	let validated_key = validate_api_key(api_key)?;
+	let model = validate_bounded_text(&input.model, MAX_MODEL_CHARS, "Model identifier")?;
+	let normalized_base_url = validate_base_url_for_provider(provider, &input.base_url)?;
+	let validated_key = validate_api_key(&input.api_key)?;
 
 	let key_hint = monochange_app_api::model_proxy::key_hint(validated_key);
 	let sealed_api_key = vault.seal_with_purpose(
@@ -201,7 +228,7 @@ fn validate_and_seal_input(
 #[cfg(not(target_arch = "wasm32"))]
 fn to_summary(
 	record: monochange_app_db::model_keys::ModelKeyRecord,
-) -> Result<ModelKeySummary, server_fn::ServerFnError> {
+) -> Result<ModelKeySummary, Refusal> {
 	let provider = ModelProvider::parse(&record.provider)
 		.ok_or_else(|| server_err("Stored model key has an unsupported provider."))?;
 	Ok(ModelKeySummary {
@@ -228,7 +255,7 @@ async fn verify_organization_admin_by_id(
 	state: &monochange_app_api::AppState,
 	user_id: i32,
 	organization_id: i32,
-) -> Result<bool, server_fn::ServerFnError> {
+) -> Result<bool, Refusal> {
 	let Some(org) = monochange_app_db::projects::find_organization_by_id(
 		&state.db,
 		monochange_app_db::projects::GITHUB,
@@ -255,7 +282,7 @@ async fn require_organization_admin(
 	state: &monochange_app_api::AppState,
 	user_id: i32,
 	organization_login: &str,
-) -> Result<monochange_app_db::projects::OrganizationRecord, server_fn::ServerFnError> {
+) -> Result<monochange_app_db::projects::OrganizationRecord, Refusal> {
 	let forbidden =
 		|| server_err("Only organization owners or admins can manage organization AI model keys.");
 	let Some(org) = monochange_app_db::projects::find_organization(
@@ -297,7 +324,7 @@ async fn require_verified_repository_authority(
 	state: &monochange_app_api::AppState,
 	user_id: i32,
 	repository_id: i32,
-) -> Result<monochange_app_db::model_keys::RepositoryOwnership, server_fn::ServerFnError> {
+) -> Result<monochange_app_db::model_keys::RepositoryOwnership, Refusal> {
 	let forbidden = || server_err("You do not have permission to configure this repository.");
 	let Some(ownership) =
 		monochange_app_db::model_keys::find_repository_ownership(&state.db, repository_id)
@@ -336,7 +363,7 @@ async fn require_repository_link_scope(
 	state: &monochange_app_api::AppState,
 	user_id: i32,
 	repository_id: i32,
-) -> Result<monochange_app_db::model_keys::RepositoryOwnership, server_fn::ServerFnError> {
+) -> Result<monochange_app_db::model_keys::RepositoryOwnership, Refusal> {
 	let forbidden = || server_err("You do not have permission to configure this repository.");
 	let Some(ownership) =
 		monochange_app_db::model_keys::find_repository_ownership(&state.db, repository_id)
@@ -367,49 +394,29 @@ async fn require_repository_link_scope(
 	}
 }
 
-/// List all personal AI model keys owned by the signed-in browser user.
-#[cfg_attr(
-	not(target_arch = "wasm32"),
-	monochange_rpc_macros::api(crate = "leptoskit_rpc", tag = "model_keys")
-)]
-#[server(endpoint = "list_user_model_keys")]
-pub async fn list_user_model_keys() -> Result<Vec<ModelKeySummary>, server_fn::ServerFnError> {
-	let user = require_browser().await?;
-	let state = expect_context::<Arc<monochange_app_api::AppState>>();
-	let records = monochange_app_db::model_keys::list_user_keys(&state.db, user.user_id)
+/// Every personal AI model key `user_id` owns.
+#[cfg(not(target_arch = "wasm32"))]
+pub async fn list_user_model_keys(
+	state: &monochange_app_api::AppState,
+	user_id: i32,
+) -> Result<Vec<ModelKeySummary>, Refusal> {
+	let records = monochange_app_db::model_keys::list_user_keys(&state.db, user_id)
 		.await
 		.map_err(db_err)?;
 	records.into_iter().map(to_summary).collect()
 }
 
-/// Create a new personal AI model key for the signed-in browser user.
-#[cfg_attr(
-	not(target_arch = "wasm32"),
-	monochange_rpc_macros::api(crate = "leptoskit_rpc", tag = "model_keys")
-)]
-#[server(endpoint = "create_user_model_key")]
+/// Create a new personal AI model key for `user_id`.
+#[cfg(not(target_arch = "wasm32"))]
 pub async fn create_user_model_key(
-	label: String,
-	provider: String,
-	#[server(default)] base_url: String,
-	model: String,
-	api_key: String,
-) -> Result<ModelKeySummary, server_fn::ServerFnError> {
-	let user = require_browser().await?;
-	let state = expect_context::<Arc<monochange_app_api::AppState>>();
-	require_same_origin(&state).await?;
-
-	let validated = validate_and_seal_input(
-		&state.token_vault,
-		&label,
-		&provider,
-		&base_url,
-		&model,
-		&api_key,
-	)?;
+	state: &monochange_app_api::AppState,
+	user_id: i32,
+	input: &ModelKeyInput,
+) -> Result<ModelKeySummary, Refusal> {
+	let validated = validate_and_seal_input(&state.token_vault, input)?;
 	let record = monochange_app_db::model_keys::create_user_key(
 		&state.db,
-		user.user_id,
+		user_id,
 		&monochange_app_db::model_keys::NewModelKey {
 			label: &validated.label,
 			provider: validated.provider.as_str(),
@@ -425,37 +432,27 @@ pub async fn create_user_model_key(
 }
 
 /// Create a personal AI model key and use it for one personal repository, so
-/// a repository row can add its key in one step, with or without JavaScript.
-#[cfg_attr(
-	not(target_arch = "wasm32"),
-	monochange_rpc_macros::api(crate = "leptoskit_rpc", tag = "model_keys")
-)]
-#[server(endpoint = "create_and_link_user_model_key")]
+/// a repository row can add its key in one step.
+#[cfg(not(target_arch = "wasm32"))]
 pub async fn create_and_link_user_model_key(
+	state: &monochange_app_api::AppState,
+	user_id: i32,
 	repository_id: i32,
-	label: String,
-	provider: String,
-	#[server(default)] base_url: String,
-	model: String,
-	api_key: String,
-) -> Result<ModelKeySummary, server_fn::ServerFnError> {
-	let key = create_user_model_key(label, provider, base_url, model, api_key).await?;
-	set_repository_model_link(repository_id, key.id.to_string()).await?;
+	input: &ModelKeyInput,
+) -> Result<ModelKeySummary, Refusal> {
+	let key = create_user_model_key(state, user_id, input).await?;
+	set_repository_model_link(state, user_id, repository_id, &key.id.to_string()).await?;
 	Ok(key)
 }
 
-/// Delete one personal AI model key owned by the signed-in browser user.
-#[cfg_attr(
-	not(target_arch = "wasm32"),
-	monochange_rpc_macros::api(crate = "leptoskit_rpc", tag = "model_keys")
-)]
-#[server(endpoint = "delete_user_model_key")]
-pub async fn delete_user_model_key(key_id: i32) -> Result<(), server_fn::ServerFnError> {
-	let user = require_browser().await?;
-	let state = expect_context::<Arc<monochange_app_api::AppState>>();
-	require_same_origin(&state).await?;
-
-	let deleted = monochange_app_db::model_keys::delete_user_key(&state.db, user.user_id, key_id)
+/// Delete one personal AI model key `user_id` owns.
+#[cfg(not(target_arch = "wasm32"))]
+pub async fn delete_user_model_key(
+	state: &monochange_app_api::AppState,
+	user_id: i32,
+	key_id: i32,
+) -> Result<(), Refusal> {
+	let deleted = monochange_app_db::model_keys::delete_user_key(&state.db, user_id, key_id)
 		.await
 		.map_err(db_err)?;
 	if !deleted {
@@ -476,6 +473,17 @@ pub async fn test_model_key(key_id: i32) -> Result<ModelKeyTestResult, server_fn
 	let state = expect_context::<Arc<monochange_app_api::AppState>>();
 	require_same_origin(&state).await?;
 
+	Ok(probe_model_key(&state, user.user_id, key_id).await?)
+}
+
+/// Asks a key's provider for one tiny answer. `user_id` must own the key, or
+/// administer the organization that does.
+#[cfg(not(target_arch = "wasm32"))]
+pub async fn probe_model_key(
+	state: &monochange_app_api::AppState,
+	user_id: i32,
+	key_id: i32,
+) -> Result<ModelKeyTestResult, Refusal> {
 	let Some(record) = monochange_app_db::model_keys::find_key_by_id(&state.db, key_id)
 		.await
 		.map_err(db_err)?
@@ -484,10 +492,8 @@ pub async fn test_model_key(key_id: i32) -> Result<ModelKeyTestResult, server_fn
 	};
 
 	let authorized = match (record.user_id, record.organization_id) {
-		(Some(owner_id), None) => owner_id == user.user_id,
-		(None, Some(org_id)) => {
-			verify_organization_admin_by_id(&state, user.user_id, org_id).await?
-		}
+		(Some(owner_id), None) => owner_id == user_id,
+		(None, Some(org_id)) => verify_organization_admin_by_id(state, user_id, org_id).await?,
 		_ => false,
 	};
 	if !authorized {
@@ -514,33 +520,26 @@ pub async fn test_model_key(key_id: i32) -> Result<ModelKeyTestResult, server_fn
 	.await)
 }
 
-/// Load the user's personal keys and per-repository link status for the dashboard.
-#[cfg_attr(
-	not(target_arch = "wasm32"),
-	monochange_rpc_macros::api(crate = "leptoskit_rpc", tag = "model_keys")
-)]
-#[server(endpoint = "list_dashboard_model_config")]
-pub async fn list_dashboard_model_config() -> Result<DashboardModelConfig, server_fn::ServerFnError>
-{
-	let user = require_browser().await?;
-	let state = expect_context::<Arc<monochange_app_api::AppState>>();
-
-	let keys = monochange_app_db::model_keys::list_user_keys(&state.db, user.user_id)
-		.await
-		.map_err(db_err)?
-		.into_iter()
-		.map(to_summary)
-		.collect::<Result<Vec<_>, _>>()?;
-	let accessible = super::repos::accessible_repositories(&state, user.user_id).await?;
-	let links = monochange_app_db::model_keys::list_user_repository_links(&state.db, user.user_id)
+/// The user's personal keys, and which key each of `repositories` uses.
+#[cfg(not(target_arch = "wasm32"))]
+pub async fn dashboard_model_config(
+	state: &monochange_app_api::AppState,
+	user_id: i32,
+	repositories: &[super::repos::AccessibleRepository],
+) -> Result<DashboardModelConfig, Refusal> {
+	let keys = list_user_model_keys(state, user_id).await?;
+	let links = monochange_app_db::model_keys::list_user_repository_links(&state.db, user_id)
 		.await
 		.map_err(db_err)?;
-	let installation_ids: Vec<i32> = accessible.iter().map(|repo| repo.installation_id).collect();
+	let installation_ids: Vec<i32> = repositories
+		.iter()
+		.map(|repo| repo.installation_id)
+		.collect();
 	let installation_kinds =
 		monochange_app_db::model_keys::installation_owner_kinds(&state.db, &installation_ids)
 			.await
 			.map_err(db_err)?;
-	let org_ids: Vec<i32> = accessible
+	let org_ids: Vec<i32> = repositories
 		.iter()
 		.filter(|repo| {
 			installation_kinds.get(&repo.installation_id)
@@ -553,8 +552,8 @@ pub async fn list_dashboard_model_config() -> Result<DashboardModelConfig, serve
 			.await
 			.map_err(db_err)?;
 
-	let repositories = accessible
-		.into_iter()
+	let repositories = repositories
+		.iter()
 		.map(|repo| {
 			let owner_kind = installation_kinds
 				.get(&repo.installation_id)
@@ -594,7 +593,7 @@ pub async fn list_dashboard_model_config() -> Result<DashboardModelConfig, serve
 	Ok(DashboardModelConfig { keys, repositories })
 }
 
-/// Link or unlink one of the signed-in user's personal keys to a repository.
+/// Link or unlink one of `user_id`'s personal keys to a repository.
 ///
 /// Personal keys can only be linked to repositories owned by a verified
 /// personal (`User`) account. Pass an empty `model_key_id` string to remove an
@@ -602,30 +601,20 @@ pub async fn list_dashboard_model_config() -> Result<DashboardModelConfig, serve
 /// own link, while removing any other link requires verified repository
 /// authority (verified `User` installer or verified active `Organization`
 /// admin).
-#[cfg_attr(
-	not(target_arch = "wasm32"),
-	monochange_rpc_macros::api(crate = "leptoskit_rpc", tag = "model_keys")
-)]
-#[server(endpoint = "set_repository_model_link")]
+#[cfg(not(target_arch = "wasm32"))]
 pub async fn set_repository_model_link(
+	state: &monochange_app_api::AppState,
+	user_id: i32,
 	repository_id: i32,
-	#[server(default)] model_key_id: String,
-) -> Result<(), server_fn::ServerFnError> {
-	let user = require_browser().await?;
-	let state = expect_context::<Arc<monochange_app_api::AppState>>();
-	require_same_origin(&state).await?;
-
-	let parsed_key_id = resolve_owned_personal_key_id(&state, user.user_id, &model_key_id).await?;
+	model_key_id: &str,
+) -> Result<(), Refusal> {
+	let parsed_key_id = resolve_owned_personal_key_id(state, user_id, model_key_id).await?;
 	let Some(key_id) = parsed_key_id else {
 		// The key owner can always remove their own link regardless of current
 		// repository or installation state.
-		if monochange_app_db::model_keys::delete_user_key_link(
-			&state.db,
-			user.user_id,
-			repository_id,
-		)
-		.await
-		.map_err(db_err)?
+		if monochange_app_db::model_keys::delete_user_key_link(&state.db, user_id, repository_id)
+			.await
+			.map_err(db_err)?
 		{
 			return Ok(());
 		}
@@ -633,7 +622,7 @@ pub async fn set_repository_model_link(
 		// Any other removal requires verified repository authority (never an
 		// Unknown installer clearing someone else's link).
 		let ownership =
-			require_verified_repository_authority(&state, user.user_id, repository_id).await?;
+			require_verified_repository_authority(state, user_id, repository_id).await?;
 		let outcome = monochange_app_db::model_keys::set_repository_link(
 			&state.db,
 			repository_id,
@@ -650,7 +639,7 @@ pub async fn set_repository_model_link(
 		return Ok(());
 	};
 
-	let ownership = require_repository_link_scope(&state, user.user_id, repository_id).await?;
+	let ownership = require_repository_link_scope(state, user_id, repository_id).await?;
 	match ownership.owner_kind {
 		monochange_app_db::model_keys::RepositoryOwnerKind::Organization => {
 			return Err(server_err(ORG_PERSONAL_KEY_ERROR));
@@ -688,7 +677,7 @@ async fn resolve_owned_personal_key_id(
 	state: &monochange_app_api::AppState,
 	user_id: i32,
 	raw_key_id: &str,
-) -> Result<Option<i32>, server_fn::ServerFnError> {
+) -> Result<Option<i32>, Refusal> {
 	let trimmed = raw_key_id.trim();
 
 	if trimmed.is_empty() {
@@ -712,19 +701,15 @@ async fn resolve_owned_personal_key_id(
 	Ok(Some(key_id))
 }
 
-/// List every repository link currently pointing to any of the signed-in
-/// user's personal AI model keys, including repositories the user can no longer
-/// view on the dashboard (lost organization access or suspended installation).
-#[cfg_attr(
-	not(target_arch = "wasm32"),
-	monochange_rpc_macros::api(crate = "leptoskit_rpc", tag = "model_keys")
-)]
-#[server(endpoint = "list_user_model_key_links")]
-pub async fn list_user_model_key_links() -> Result<Vec<UserModelKeyLink>, server_fn::ServerFnError>
-{
-	let user = require_browser().await?;
-	let state = expect_context::<Arc<monochange_app_api::AppState>>();
-	let records = monochange_app_db::model_keys::list_user_key_links(&state.db, user.user_id)
+/// Every repository link currently pointing to any of `user_id`'s personal AI
+/// model keys, including repositories the user can no longer view on the
+/// dashboard (lost organization access or suspended installation).
+#[cfg(not(target_arch = "wasm32"))]
+pub async fn list_user_model_key_links(
+	state: &monochange_app_api::AppState,
+	user_id: i32,
+) -> Result<Vec<UserModelKeyLink>, Refusal> {
+	let records = monochange_app_db::model_keys::list_user_key_links(&state.db, user_id)
 		.await
 		.map_err(db_err)?;
 	Ok(records
@@ -742,23 +727,17 @@ pub async fn list_user_model_key_links() -> Result<Vec<UserModelKeyLink>, server
 		.collect())
 }
 
-/// Remove a repository link pointing to one of the signed-in user's personal
-/// AI model keys. Authorized solely by key ownership (no repository,
-/// installation, or organization check).
-#[cfg_attr(
-	not(target_arch = "wasm32"),
-	monochange_rpc_macros::api(crate = "leptoskit_rpc", tag = "model_keys")
-)]
-#[server(endpoint = "remove_user_model_key_link")]
+/// Remove a repository link pointing to one of `user_id`'s personal AI model
+/// keys. Authorized solely by key ownership (no repository, installation, or
+/// organization check).
+#[cfg(not(target_arch = "wasm32"))]
 pub async fn remove_user_model_key_link(
+	state: &monochange_app_api::AppState,
+	user_id: i32,
 	repository_id: i32,
-) -> Result<(), server_fn::ServerFnError> {
-	let user = require_browser().await?;
-	let state = expect_context::<Arc<monochange_app_api::AppState>>();
-	require_same_origin(&state).await?;
-
+) -> Result<(), Refusal> {
 	let deleted =
-		monochange_app_db::model_keys::delete_user_key_link(&state.db, user.user_id, repository_id)
+		monochange_app_db::model_keys::delete_user_key_link(&state.db, user_id, repository_id)
 			.await
 			.map_err(db_err)?;
 
@@ -782,11 +761,13 @@ pub async fn get_organization_model_key(
 	let state = expect_context::<Arc<monochange_app_api::AppState>>();
 	let org = require_organization_admin(&state, user.user_id, &organization).await?;
 
-	monochange_app_db::model_keys::get_organization_key(&state.db, org.id)
-		.await
-		.map_err(db_err)?
-		.map(to_summary)
-		.transpose()
+	Ok(
+		monochange_app_db::model_keys::get_organization_key(&state.db, org.id)
+			.await
+			.map_err(db_err)?
+			.map(to_summary)
+			.transpose()?,
+	)
 }
 
 /// Set or replace the single active AI model key for a GitHub organization.
@@ -810,11 +791,13 @@ pub async fn set_organization_model_key(
 
 	let validated = validate_and_seal_input(
 		&state.token_vault,
-		&label,
-		&provider,
-		&base_url,
-		&model,
-		&api_key,
+		&ModelKeyInput {
+			label,
+			provider,
+			base_url,
+			model,
+			api_key,
+		},
 	)?;
 	let record = monochange_app_db::model_keys::set_organization_key(
 		&state.db,
@@ -830,7 +813,7 @@ pub async fn set_organization_model_key(
 	)
 	.await
 	.map_err(db_err)?;
-	to_summary(record)
+	Ok(to_summary(record)?)
 }
 
 /// Remove the active AI model key for a GitHub organization.
@@ -852,7 +835,7 @@ pub async fn delete_organization_model_key(
 		.map_err(db_err)?;
 
 	if !deleted {
-		return Err(server_err("Organization has no active AI model key."));
+		return Err(server_err("Organization has no active AI model key.").into());
 	}
 
 	Ok(())

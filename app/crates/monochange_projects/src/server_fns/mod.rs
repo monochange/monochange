@@ -5,24 +5,41 @@ pub mod model_keys;
 pub mod organizations;
 pub mod portal;
 pub mod repos;
+
+/// Why an operation didn't happen, in words the person who asked can read.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[error("{0}")]
+pub struct Refusal(String);
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Refusal {
+	pub fn new(message: impl Into<String>) -> Self {
+		Self(message.into())
+	}
+}
+
 /// The request's resolved principal, from the auth middleware's request
 /// extension or, when a server function runs outside that middleware, the
 /// request's own credentials.
 #[cfg(not(target_arch = "wasm32"))]
-pub async fn principal() -> Result<monochange_app_api::sessions::Principal, server_fn::ServerFnError>
-{
+pub async fn principal() -> Result<monochange_app_api::sessions::Principal, Refusal> {
 	use std::sync::Arc;
 
 	use axum::http::header::AUTHORIZATION;
 	use leptos_axum::extract;
 
+	let unreadable = |error: server_fn::error::ServerFnErrorErr| Refusal::new(error.to_string());
+
 	if let Some(axum::Extension(principal)) =
-		extract::<Option<axum::Extension<monochange_app_api::sessions::Principal>>>().await?
+		extract::<Option<axum::Extension<monochange_app_api::sessions::Principal>>>()
+			.await
+			.map_err(unreadable)?
 	{
 		return Ok(principal);
 	}
 
-	let headers: axum::http::HeaderMap = extract().await?;
+	let headers: axum::http::HeaderMap = extract().await.map_err(unreadable)?;
 	let cookies = axum_extra::extract::cookie::CookieJar::from_headers(&headers);
 
 	// A request with no credentials is anonymous without touching the state;
@@ -41,6 +58,6 @@ pub async fn principal() -> Result<monochange_app_api::sessions::Principal, serv
 		.await
 		.map_err(|error| {
 			tracing::error!(error = %monochange_app_db::describe(&error), "session database error");
-			server_fn::ServerFnError::new("Session storage is temporarily unavailable.")
+			Refusal::new("Session storage is temporarily unavailable.")
 		})
 }

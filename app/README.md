@@ -65,6 +65,8 @@ Budgets live in `scripts/website-budgets.json`; the size baseline in `scripts/we
 
 The public pages (`/`, `/install`, `/pricing`, `/changelog`, `/book`, and `/login`) are plain HTML built with leptoskit's builders in `crates/monochange_app/src/site`, inside the document shell from `crates/monochange_projects/src/site`. They ship no WASM; `public-chrome.js` adds their menus, theme switch, and docs search.
 
+The signed-in website pages (`/dashboard`, `/account`, `/connect`, and `/auth/callback`) are built the same way. Every form on them posts to a route of its own and answers with a whole page, so they work without JavaScript. `workspace.js` improves them in place: it swaps in only the parts that a form names in `data-parts`, filters the repository lists, and loads slow notices after the page.
+
 The other pages hydrate. Each browser entry is split into per-route WASM chunks (`#[lazy_route]` boundaries, `split = true` in `leptoskit.toml`), so a route loads its code on first navigation, and the projects entry hydrates the product routes from its own bundle.
 
 Every document references the bundles under `/assets/<version>/pkg/…`, where the version is a hash of every built `/pkg` file. Browsers keep those files for a year without revalidating them, and a release that changes the bundle changes every URL. The same files at their plain `/pkg/…` paths, and under any other version, are served with revalidation. The deployment image precompresses them (gzip and brotli) alongside compression at the Caddy edge.

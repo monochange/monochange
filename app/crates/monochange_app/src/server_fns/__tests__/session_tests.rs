@@ -1,4 +1,4 @@
-//! Browser-only session management, the same-origin guard, and the device gate.
+//! The devices signed in to an account, and the device gate.
 
 #![cfg(not(target_arch = "wasm32"))]
 #![allow(clippy::disallowed_methods)]
@@ -12,8 +12,6 @@ use axum::http::HeaderMap;
 use axum::http::StatusCode;
 use axum::http::header;
 use axum::http::header::COOKIE;
-use axum::http::header::ORIGIN;
-use axum::http::header::SET_COOKIE;
 use axum_extra::extract::cookie::CookieJar;
 use leptos::prelude::*;
 use leptos::reactive::computed::ScopedFuture;
@@ -31,15 +29,10 @@ use monochange_shared::ClientKind;
 use tower::ServiceExt;
 
 use super::bearer_gate;
-use super::connect_request;
 use super::list_client_sessions;
 use super::revoke_client_session;
 use super::sign_out_everywhere;
 use crate::server_fns::auth::get_session;
-
-const NATIVE_REDIRECT: &str = "dev.monochange.app:/auth/native/return";
-const SITE_ORIGIN: &str = "https://monochange.example";
-const VERIFIER: &str = "known-verifier-known-verifier-known-verifier-known";
 
 async fn state() -> Arc<AppState> {
 	let db = monochange_app_db::create_pool("sqlite::memory:")
@@ -61,45 +54,12 @@ async fn state() -> Arc<AppState> {
 		"github_client_secret": "",
 	}))
 	.unwrap();
-	let mut app_state = AppState::new(db, secrets).unwrap();
-	app_state.github_callback_url = "https://monochange.example/auth/callback".into();
-	Arc::new(app_state)
+	Arc::new(AppState::new(db, secrets).unwrap())
 }
 
 fn cookie(state: &AppState, user_id: i32, github_id: i64) -> String {
 	let token = create_token(&state.jwt_secret, user_id, github_id, "alice", 0).unwrap();
 	format!("{}={token}", oauth::SESSION_COOKIE_NAME)
-}
-
-type Context = (Owner, ResponseOptions);
-
-fn context_with(state: &Arc<AppState>, build: impl FnOnce(&mut Request<()>)) -> Context {
-	let owner = Owner::new();
-	let response = ResponseOptions::default();
-	let mut request = Request::new(());
-	build(&mut request);
-	let (parts, ()) = request.into_parts();
-	owner.with(|| {
-		provide_context(state.clone());
-		provide_context(parts);
-		provide_context(response.clone());
-	});
-	(owner, response)
-}
-
-fn context(state: &Arc<AppState>, cookie: Option<String>, origin: Option<&'static str>) -> Context {
-	context_with(state, |request| {
-		if let Some(cookie) = cookie {
-			request
-				.headers_mut()
-				.insert(COOKIE, cookie.parse().unwrap());
-		}
-		if let Some(origin) = origin {
-			request
-				.headers_mut()
-				.insert(ORIGIN, origin.parse().unwrap());
-		}
-	})
 }
 
 async fn client_session(state: &AppState, user_id: i32, token: &str) -> String {
@@ -110,159 +70,13 @@ async fn client_session(state: &AppState, user_id: i32, token: &str) -> String {
 }
 
 #[tokio::test]
-async fn connect_request_previews_a_valid_handoff_for_the_browser_user() {
-	let state = state().await;
-	let (owner, _) = context(&state, Some(cookie(&state, 1, 100)), None);
-	let preview = owner
-		.with(|| {
-			ScopedFuture::new(connect_request(
-				"native".to_owned(),
-				NATIVE_REDIRECT.to_owned(),
-				monochange_shared::code_challenge(VERIFIER),
-				"state-1234567890".to_owned(),
-			))
-		})
-		.await
-		.unwrap()
-		.unwrap();
-	assert_eq!(
-		preview.denial_url,
-		format!("{NATIVE_REDIRECT}?error=access_denied&state=state-1234567890")
-	);
-	assert_eq!(preview.client, ClientKind::Native);
-	assert_eq!(preview.user.github_id, 100);
-	assert_eq!(preview.user.github_login, "alice");
-}
-
-#[tokio::test]
-async fn connect_request_returns_none_for_invalid_handoff_input() {
-	let state = state().await;
-	let (owner, _) = context(&state, Some(cookie(&state, 1, 100)), None);
-	let run =
-		|client: &'static str, redirect: &'static str, challenge: String, state_value: String| {
-			let owner = owner.clone();
-			async move {
-				owner
-					.with(|| {
-						ScopedFuture::new(connect_request(
-							client.to_owned(),
-							redirect.to_owned(),
-							challenge,
-							state_value,
-						))
-					})
-					.await
-			}
-		};
-
-	assert!(
-		run(
-			"native",
-			"https://attacker.example/cb",
-			monochange_shared::code_challenge(VERIFIER),
-			"state-1234567890".to_owned()
-		)
-		.await
-		.unwrap()
-		.is_none(),
-		"an unregistered redirect must not preview"
-	);
-	assert!(
-		run(
-			"native",
-			NATIVE_REDIRECT,
-			"a".repeat(42),
-			"state-1234567890".to_owned()
-		)
-		.await
-		.unwrap()
-		.is_none(),
-		"a malformed challenge must not preview"
-	);
-	assert!(
-		run(
-			"native",
-			NATIVE_REDIRECT,
-			monochange_shared::code_challenge(VERIFIER),
-			"short".to_owned()
-		)
-		.await
-		.unwrap()
-		.is_none(),
-		"a malformed state must not preview"
-	);
-	assert!(
-		run(
-			"web",
-			NATIVE_REDIRECT,
-			monochange_shared::code_challenge(VERIFIER),
-			"state-1234567890".to_owned()
-		)
-		.await
-		.unwrap_err()
-		.to_string()
-		.contains("Unsupported client"),
-	);
-}
-
-#[tokio::test]
-async fn connect_request_requires_a_browser_principal() {
-	let state = state().await;
-
-	let (owner, _) = context(&state, None, None);
-	assert!(
-		owner
-			.with(|| {
-				ScopedFuture::new(connect_request(
-					"native".to_owned(),
-					NATIVE_REDIRECT.to_owned(),
-					monochange_shared::code_challenge(VERIFIER),
-					"state-1234567890".to_owned(),
-				))
-			})
-			.await
-			.unwrap_err()
-			.to_string()
-			.contains("Authentication required"),
-	);
-
-	// A client token is not a browser principal, even with a valid session.
-	let token = client_session(&state, 1, "mcd_mobile").await;
-	let (owner, _) = context_with(&state, |request| {
-		request.headers_mut().insert(
-			header::AUTHORIZATION,
-			format!("Bearer {token}").parse().unwrap(),
-		);
-	});
-	assert!(
-		owner
-			.with(|| {
-				ScopedFuture::new(connect_request(
-					"native".to_owned(),
-					NATIVE_REDIRECT.to_owned(),
-					monochange_shared::code_challenge(VERIFIER),
-					"state-1234567890".to_owned(),
-				))
-			})
-			.await
-			.unwrap_err()
-			.to_string()
-			.contains("Authentication required"),
-	);
-}
-
-#[tokio::test]
-async fn list_and_revoke_manage_only_the_callers_own_sessions() {
+async fn list_and_revoke_manage_only_the_accounts_own_sessions() {
 	let state = state().await;
 	let first = client_session(&state, 1, "mcd_first").await;
 	let second = client_session(&state, 1, "mcd_second").await;
-	client_session(&state, 2, "mcd_other").await;
+	let other = client_session(&state, 2, "mcd_other").await;
+	let listed = list_client_sessions(&state, 1).await.unwrap();
 
-	let (owner, _) = context(&state, Some(cookie(&state, 1, 100)), Some(SITE_ORIGIN));
-	let listed = owner
-		.with(|| ScopedFuture::new(list_client_sessions()))
-		.await
-		.unwrap();
 	assert_eq!(
 		listed
 			.iter()
@@ -271,75 +85,25 @@ async fn list_and_revoke_manage_only_the_callers_own_sessions() {
 		vec![second.as_str(), first.as_str()]
 	);
 	assert_eq!(listed[0].client, ClientKind::Native);
-	assert_eq!(listed[1].client, ClientKind::Native);
 
-	owner
-		.with(|| ScopedFuture::new(revoke_client_session(first.clone())))
-		.await
-		.unwrap();
-	assert!(
-		client_sessions::resolve_session(&state.db, "mcd_first")
+	// Revoking another account's device answers alike, and changes nothing.
+	revoke_client_session(&state, 1, &first).await.unwrap();
+	revoke_client_session(&state, 1, &other).await.unwrap();
+
+	for (token, survives) in [
+		("mcd_first", false),
+		("mcd_second", true),
+		("mcd_other", true),
+	] {
+		let session = client_sessions::resolve_session(&state.db, token)
 			.await
-			.unwrap()
-			.is_none()
-	);
-	assert!(
-		client_sessions::resolve_session(&state.db, "mcd_second")
-			.await
-			.unwrap()
-			.is_some()
-	);
-
-	// Revoking an id the caller does not own is idempotent and leaks nothing.
-	owner
-		.with(|| ScopedFuture::new(revoke_client_session("mcs_not-yours".to_owned())))
-		.await
-		.unwrap();
-	assert!(
-		client_sessions::resolve_session(&state.db, "mcd_other")
-			.await
-			.unwrap()
-			.is_some(),
-		"another user's session must survive"
-	);
-}
-
-#[tokio::test]
-async fn state_changing_session_calls_require_the_site_origin() {
-	let state = state().await;
-
-	for origin in [None, Some("https://evil.example")] {
-		let (owner, _) = context(&state, Some(cookie(&state, 1, 100)), origin);
-		assert!(
-			owner
-				.with(|| ScopedFuture::new(revoke_client_session("mcs_any".to_owned())))
-				.await
-				.unwrap_err()
-				.to_string()
-				.contains("Cross-origin request rejected"),
-			"revocation must reject origin {origin:?}"
-		);
-		assert!(
-			owner
-				.with(|| ScopedFuture::new(sign_out_everywhere()))
-				.await
-				.unwrap_err()
-				.to_string()
-				.contains("Cross-origin request rejected"),
-			"sign-out must reject origin {origin:?}"
-		);
+			.unwrap();
+		assert_eq!(session.is_some(), survives, "{token}");
 	}
-
-	// The site's own origin passes.
-	let (owner, _) = context(&state, Some(cookie(&state, 1, 100)), Some(SITE_ORIGIN));
-	owner
-		.with(|| ScopedFuture::new(revoke_client_session("mcs_missing".to_owned())))
-		.await
-		.unwrap();
 }
 
 #[tokio::test]
-async fn sign_out_everywhere_revokes_every_credential_and_clears_the_cookie() {
+async fn sign_out_everywhere_revokes_every_credential() {
 	let state = state().await;
 	let browser = cookie(&state, 1, 100);
 	client_session(&state, 1, "mcd_doomed").await;
@@ -347,18 +111,14 @@ async fn sign_out_everywhere_revokes_every_credential_and_clears_the_cookie() {
 		&state.db,
 		1,
 		"native",
-		NATIVE_REDIRECT,
-		&monochange_shared::code_challenge(VERIFIER),
+		"dev.monochange.app:/auth/native/return",
+		&monochange_shared::code_challenge("known-verifier-known-verifier-known-verifier-known"),
 		0,
 	)
 	.await
 	.unwrap();
 
-	let (owner, response) = context(&state, Some(browser.clone()), Some(SITE_ORIGIN));
-	owner
-		.with(|| ScopedFuture::new(sign_out_everywhere()))
-		.await
-		.unwrap();
+	sign_out_everywhere(&state, 1).await.unwrap();
 
 	let epoch: i64 = sql::query("SELECT session_epoch FROM users WHERE id = 1")
 		.one(&state.db)
@@ -389,20 +149,32 @@ async fn sign_out_everywhere_revokes_every_credential_and_clears_the_cookie() {
 		None,
 		"the old cookie must not authorize"
 	);
-	let cookies: Vec<String> = response
-		.0
-		.read()
-		.unwrap()
-		.headers
-		.get_all(SET_COOKIE)
-		.iter()
-		.map(|value| value.to_str().unwrap().to_owned())
-		.collect();
-	assert!(
-		cookies.iter().any(|cookie| {
-			cookie.starts_with(oauth::SESSION_COOKIE_NAME) && cookie.contains("Max-Age=0")
-		}),
-		"the browser cookie must be cleared: {cookies:?}"
+}
+
+#[tokio::test]
+async fn a_storage_outage_is_reported_without_its_details() {
+	let state = state().await;
+	state
+		.db
+		.run_script(
+			"ALTER TABLE client_sessions RENAME TO client_sessions_unavailable;
+			 ALTER TABLE users RENAME TO users_unavailable;",
+		)
+		.await
+		.unwrap();
+	let refusals = [
+		list_client_sessions(&state, 1).await.unwrap_err(),
+		revoke_client_session(&state, 1, "any").await.unwrap_err(),
+		sign_out_everywhere(&state, 1).await.unwrap_err(),
+	];
+
+	assert_eq!(
+		refusals.map(|refusal| refusal.to_string()),
+		[
+			"Your devices couldn't be loaded.",
+			"The device couldn't be revoked. Try again.",
+			"Sign out failed. Please try again.",
+		]
 	);
 }
 
@@ -417,12 +189,17 @@ async fn the_middleware_principal_takes_precedence_over_request_credentials() {
 		plan_tier: "free".to_owned(),
 		epoch: 0,
 	});
-	let (owner, _) = context_with(&state, |request| {
-		// Alice's cookie is present, but the middleware already resolved Bob.
-		request
-			.headers_mut()
-			.insert(COOKIE, cookie(&state, 1, 100).parse().unwrap());
-		request.extensions_mut().insert(principal);
+	// Alice's cookie is present, but the middleware already resolved Bob.
+	let mut request = Request::new(());
+	request
+		.headers_mut()
+		.insert(COOKIE, cookie(&state, 1, 100).parse().unwrap());
+	request.extensions_mut().insert(principal);
+	let (parts, ()) = request.into_parts();
+	let owner = Owner::new();
+	owner.with(|| {
+		provide_context(state.clone());
+		provide_context(parts);
 	});
 
 	let user = owner
@@ -439,11 +216,8 @@ fn gate_router() -> Router {
 
 	Router::new()
 		.route("/api/get_session", post(|| async { "session" }))
-		.route(
-			"/api/sign_out_everywhere",
-			post(|| async { "browser-only" }),
-		)
-		.route("/api/list_repos", post(|| async { "read-only" }))
+		.route("/api/list_repos", post(|| async { "browser-only" }))
+		.route("/api/create_project", post(|| async { "browser-only" }))
 		.route("/api/client-sessions/token", post(|| async { "handoff" }))
 		.route(
 			"/api/client-sessions/revoke",
@@ -499,7 +273,7 @@ async fn send_method_to_gate(
 
 #[tokio::test]
 async fn client_tokens_cannot_reach_browser_only_endpoints() {
-	let response = send_to_gate("/api/sign_out_everywhere", Some(client_principal())).await;
+	let response = send_to_gate("/api/list_repos", Some(client_principal())).await;
 	assert_eq!(response.status(), StatusCode::FORBIDDEN);
 	let body = axum::body::to_bytes(response.into_body(), 4096)
 		.await
@@ -509,8 +283,8 @@ async fn client_tokens_cannot_reach_browser_only_endpoints() {
 		"the server fn error encoding must be sent"
 	);
 
-	// Project CRUD server functions stay browser-only for this unit.
-	let response = send_to_gate("/api/list_repos", Some(client_principal())).await;
+	// So do the server functions that change a project.
+	let response = send_to_gate("/api/create_project", Some(client_principal())).await;
 	assert_eq!(response.status(), StatusCode::FORBIDDEN);
 
 	let response = send_to_gate("/api/client-sessions/token", Some(client_principal())).await;
@@ -560,10 +334,7 @@ fn chain_router(state: Arc<AppState>) -> Router {
 	Router::new()
 		.route("/dashboard", get(dashboard_session))
 		.route("/api/get_session", post(|| async { "stub-session" }))
-		.route(
-			"/api/sign_out_everywhere",
-			post(|| async { "stub-browser-only" }),
-		)
+		.route("/api/list_repos", post(|| async { "stub-browser-only" }))
 		// The same layer order main.rs mounts: the resolver runs first and
 		// the gate sees the principal it inserted.
 		.layer(from_fn(bearer_gate))
@@ -681,7 +452,7 @@ async fn rejected_bearers_get_401_and_browser_only_paths_stay_403_on_real_routes
 	client_session(&state, 1, "mcd_live").await;
 	let request = Request::builder()
 		.method("POST")
-		.uri("/api/sign_out_everywhere")
+		.uri("/api/list_repos")
 		.header(header::AUTHORIZATION, "Bearer mcd_live")
 		.body(Body::empty())
 		.unwrap();
@@ -764,54 +535,14 @@ async fn browser_and_anonymous_principals_pass_the_gate() {
 		plan_tier: "free".to_owned(),
 		epoch: 0,
 	});
-	let response = send_to_gate("/api/sign_out_everywhere", Some(browser)).await;
+	let response = send_to_gate("/api/list_repos", Some(browser)).await;
 	assert_eq!(response.status(), StatusCode::OK);
-	let response = send_to_gate("/api/sign_out_everywhere", Some(Principal::Anonymous)).await;
+	let response = send_to_gate("/api/list_repos", Some(Principal::Anonymous)).await;
 	assert_eq!(response.status(), StatusCode::OK);
 
 	// A server fn path without any resolved principal is a wiring error.
-	let response = send_to_gate("/api/sign_out_everywhere", None).await;
+	let response = send_to_gate("/api/list_repos", None).await;
 	assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
 	let response = send_method_to_gate("GET", "/health", None).await;
 	assert_eq!(response.status(), StatusCode::OK);
-}
-
-#[tokio::test]
-async fn account_switch_keeps_only_a_same_origin_consent_return() {
-	let state = state().await;
-	let browser = cookie(&state, 1, 100);
-	for next in [
-		"https://other.example/connect",
-		"//other.example",
-		"/dashboard",
-		"/connect?x=bad\n",
-	] {
-		let (owner, _) = context(&state, Some(browser.clone()), Some(SITE_ORIGIN));
-		assert!(
-			owner
-				.with(|| ScopedFuture::new(super::switch_connect_account(next.into())))
-				.await
-				.is_err()
-		);
-	}
-	let next = "/connect?client=native&state=request-123456789";
-	let (owner, response) = context(&state, Some(browser), Some(SITE_ORIGIN));
-	owner
-		.with(|| ScopedFuture::new(super::switch_connect_account(next.into())))
-		.await
-		.unwrap();
-	assert_eq!(response.0.read().unwrap().headers[header::LOCATION], next);
-	assert!(
-		response.0.read().unwrap().headers[SET_COOKIE]
-			.to_str()
-			.unwrap()
-			.contains("Max-Age=0")
-	);
-	let (owner, _) = context(&state, None, Some(SITE_ORIGIN));
-	assert!(
-		owner
-			.with(|| ScopedFuture::new(super::switch_connect_account(next.into())))
-			.await
-			.is_err()
-	);
 }

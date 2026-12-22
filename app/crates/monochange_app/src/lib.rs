@@ -18,7 +18,6 @@ pub use monochange_projects::error;
 pub mod frontend;
 
 pub mod links;
-pub mod pages;
 pub use monochange_projects::repository_filter;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod public_routes;

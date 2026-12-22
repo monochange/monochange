@@ -1,69 +1,64 @@
-//! Repository connection capabilities for the signed-in dashboard.
+//! Repository setup for the dashboard: connecting repositories through the
+//! GitHub App, approving its permissions, and switching to frozen release cuts.
 
 #[cfg(test)]
 #[path = "__tests__/installation_tests.rs"]
 mod tests;
 
-use leptos::server;
+use axum_extra::extract::cookie::Cookie;
+use monochange_app_api::AppState;
+use monochange_app_api::github_app::GitHubAppError;
+use monochange_app_api::oauth;
+use monochange_app_api::release_cut_setup;
+use monochange_app_api::release_cut_setup::ReleaseCutCandidate;
+use monochange_projects::server_fns::Refusal;
 pub use monochange_shared::PermissionUpdate;
 pub use monochange_shared::ReleaseCutSetupResult;
 pub use monochange_shared::ReleaseCutSuggestion;
-pub use monochange_shared::RepositoryConnectionStatus;
 
-/// Resolve repository setup without exposing app credentials or installation tokens.
+use super::repos::accessible_repositories;
+
+/// Where a visitor connects repositories on GitHub.
+#[derive(Debug)]
+pub struct InstallationLink {
+	/// GitHub's page to choose an account and its repositories.
+	pub url: String,
+	/// Ties GitHub's answer to this browser. A page that shows `url` sets it.
+	pub cookie: Cookie<'static>,
+}
+
+/// The link that connects repositories, or `None` while this deployment has no
+/// GitHub App.
 ///
 /// # Errors
-/// Returns an error for an invalid session or a failed configured-app lookup.
-#[cfg_attr(
-	not(target_arch = "wasm32"),
-	monochange_rpc_macros::api(crate = "leptoskit_rpc", tag = "installation")
-)]
-#[server(endpoint = "repository_connection")]
-pub async fn repository_connection() -> Result<RepositoryConnectionStatus, server_fn::ServerFnError>
-{
-	use std::sync::Arc;
-
-	use leptos::prelude::expect_context;
-	use leptos_axum::ResponseOptions;
-
-	// A stale browser cookie reads as signed out for a status display, not an
-	// error page; a rejected credential still propagates as an error.
-	if super::auth::get_session().await?.is_none() {
-		return Ok(RepositoryConnectionStatus::SignedOut);
-	}
-
-	let state: Arc<monochange_app_api::AppState> = expect_context();
+/// Refuses when GitHub doesn't confirm the app.
+pub async fn installation_link(state: &AppState) -> Result<Option<InstallationLink>, Refusal> {
 	let Some(app) = state.github_app.as_ref() else {
-		return Ok(RepositoryConnectionStatus::Unavailable);
+		return Ok(None);
 	};
-
-	let installation_url = app.installation_url(&state.http).await.map_err(|error| {
-		let message = match error {
-			monochange_app_api::github_app::GitHubAppError::Status(_, status, _) => {
-				format!("GitHub repository setup failed with status {status}")
+	let address = app.installation_url(&state.http).await.map_err(|error| {
+		match error {
+			GitHubAppError::Status(_, status, _) => {
+				Refusal::new(format!(
+					"GitHub repository setup failed with status {status}"
+				))
 			}
-			_ => "GitHub repository setup could not be loaded".to_string(),
-		};
-
-		server_fn::ServerFnError::new(message)
+			_ => Refusal::new("GitHub repository setup could not be loaded"),
+		}
 	})?;
-	let pending = monochange_app_api::oauth::installation_state(&state.jwt_secret)
-		.map_err(|error| server_fn::ServerFnError::new(format!("OAuth state: {error}")))?;
-	let response = expect_context::<ResponseOptions>();
-	response.append_header(
-		axum::http::header::SET_COOKIE,
-		axum::http::HeaderValue::from_str(&pending.cookie.encoded().to_string())
-			.map_err(|error| server_fn::ServerFnError::new(format!("Cookie: {error}")))?,
-	);
-	let mut installation_url = url::Url::parse(&installation_url)
-		.map_err(|error| server_fn::ServerFnError::new(format!("Installation URL: {error}")))?;
-	installation_url
+	let pending = oauth::installation_state(&state.jwt_secret)
+		.map_err(|error| Refusal::new(format!("OAuth state: {error}")))?;
+	let mut address = url::Url::parse(&address)
+		.map_err(|error| Refusal::new(format!("Installation URL: {error}")))?;
+
+	address
 		.query_pairs_mut()
 		.append_pair("state", &pending.state);
 
-	Ok(RepositoryConnectionStatus::Available {
-		installation_url: installation_url.into(),
-	})
+	Ok(Some(InstallationLink {
+		url: address.into(),
+		cookie: pending.cookie,
+	}))
 }
 
 /// Connected accounts whose installation still runs on older permissions.
@@ -75,36 +70,25 @@ pub async fn repository_connection() -> Result<RepositoryConnectionStatus, serve
 /// the dashboard.
 ///
 /// # Errors
-/// Returns an error for an invalid session or an unverifiable organisation.
-#[cfg_attr(
-	not(target_arch = "wasm32"),
-	monochange_rpc_macros::api(crate = "leptoskit_rpc", tag = "installation")
-)]
-#[server(endpoint = "permission_updates")]
-pub async fn permission_updates() -> Result<Vec<PermissionUpdate>, server_fn::ServerFnError> {
-	use std::sync::Arc;
-
-	use leptos::prelude::expect_context;
-
-	let state: Arc<monochange_app_api::AppState> = expect_context();
+/// Refuses when an organisation can't be verified.
+pub async fn permission_updates(
+	state: &AppState,
+	user_id: i32,
+) -> Result<Vec<PermissionUpdate>, Refusal> {
 	let Some(app) = state.github_app.as_ref() else {
 		return Ok(vec![]);
 	};
-	let Some(user_id) = super::repos::signed_in_user_id().await? else {
-		return Ok(vec![]);
-	};
-	let mut installations: Vec<(i64, String, bool)> =
-		super::repos::accessible_repositories(&state, user_id)
-			.await?
-			.into_iter()
-			.map(|repository| {
-				(
-					repository.github_installation_id,
-					repository.info.installation_login,
-					repository.account_type == "User",
-				)
-			})
-			.collect();
+	let mut installations: Vec<(i64, String, bool)> = accessible_repositories(state, user_id)
+		.await?
+		.into_iter()
+		.map(|repository| {
+			(
+				repository.github_installation_id,
+				repository.info.installation_login,
+				repository.account_type == "User",
+			)
+		})
+		.collect();
 	installations.sort();
 	installations.dedup();
 
@@ -174,42 +158,29 @@ pub async fn permission_updates() -> Result<Vec<PermissionUpdate>, server_fn::Se
 /// last 24 hours) and have not yet enabled `strategy = "cut"`.
 ///
 /// # Errors
-/// Returns an error for an invalid session or an unverifiable organisation.
-#[cfg_attr(
-	not(target_arch = "wasm32"),
-	monochange_rpc_macros::api(crate = "leptoskit_rpc", tag = "installation")
-)]
-#[server(endpoint = "release_cut_suggestions")]
-pub async fn release_cut_suggestions() -> Result<Vec<ReleaseCutSuggestion>, server_fn::ServerFnError>
-{
-	use std::sync::Arc;
-
-	use leptos::prelude::expect_context;
-
-	let state: Arc<monochange_app_api::AppState> = expect_context();
-	let Some(user_id) = super::repos::signed_in_user_id().await? else {
-		return Ok(vec![]);
-	};
-	let repositories = super::repos::accessible_repositories(&state, user_id).await?;
-	let now_unix = chrono::Utc::now().timestamp();
-	let candidates: Vec<monochange_app_api::release_cut_setup::ReleaseCutCandidate> = repositories
+/// Refuses when an organisation can't be verified.
+pub async fn release_cut_suggestions(
+	state: &AppState,
+	user_id: i32,
+) -> Result<Vec<ReleaseCutSuggestion>, Refusal> {
+	let candidates: Vec<ReleaseCutCandidate> = accessible_repositories(state, user_id)
+		.await?
 		.into_iter()
 		.filter(|repository| !repository.info.installation_suspended)
 		.map(|repository| {
-			monochange_app_api::release_cut_setup::ReleaseCutCandidate {
+			ReleaseCutCandidate {
 				github_repo_id: repository.github_repo_id,
 				github_installation_id: repository.github_installation_id,
 				full_name: repository.info.github_full_name,
 			}
 		})
 		.collect();
-	let mut suggestions =
-		monochange_app_api::release_cut_setup::detect_repositories_release_cut_suggestions(
-			&state,
-			&candidates,
-			now_unix,
-		)
-		.await;
+	let mut suggestions = release_cut_setup::detect_repositories_release_cut_suggestions(
+		state,
+		&candidates,
+		chrono::Utc::now().timestamp(),
+	)
+	.await;
 
 	suggestions.sort_by(|left, right| {
 		right
@@ -221,61 +192,45 @@ pub async fn release_cut_suggestions() -> Result<Vec<ReleaseCutSuggestion>, serv
 	Ok(suggestions)
 }
 
-/// Open (or update) a pull request configuring frozen release cuts
-/// (`strategy = "cut"`) on a connected repository the signed-in user manages.
+/// Open, or update, a pull request that configures frozen release cuts
+/// (`strategy = "cut"`) on a connected repository that `user_id` manages.
 ///
 /// # Errors
-/// Returns an error if the session is invalid, the repository is not
-/// accessible to the signed-in user, or the GitHub App cannot open the PR.
-#[cfg_attr(
-	not(target_arch = "wasm32"),
-	monochange_rpc_macros::api(crate = "leptoskit_rpc", tag = "installation")
-)]
-#[server(endpoint = "open_release_cut_setup_pr")]
+/// Refuses when the repository isn't accessible to the user, or when the
+/// GitHub App can't open the pull request.
 pub async fn open_release_cut_setup_pr(
-	repository: String,
-) -> Result<ReleaseCutSetupResult, server_fn::ServerFnError> {
-	use std::sync::Arc;
-
-	use leptos::prelude::expect_context;
-
-	let state: Arc<monochange_app_api::AppState> = expect_context();
-	let Some(user_id) = super::repos::signed_in_user_id().await? else {
-		return Err(server_fn::ServerFnError::new(
-			"Please sign in to open a setup pull request.",
-		));
-	};
-	let target = super::repos::accessible_repositories(&state, user_id)
+	state: &AppState,
+	user_id: i32,
+	repository: &str,
+) -> Result<ReleaseCutSetupResult, Refusal> {
+	let target = accessible_repositories(state, user_id)
 		.await?
 		.into_iter()
 		.find(|candidate| {
 			candidate
 				.info
 				.github_full_name
-				.eq_ignore_ascii_case(&repository)
+				.eq_ignore_ascii_case(repository)
 		})
-		.ok_or_else(|| {
-			server_fn::ServerFnError::new(format!("Repository `{repository}` is not accessible."))
-		})?;
+		.ok_or_else(|| Refusal::new(format!("Repository `{repository}` is not accessible.")))?;
 
 	if target.info.installation_suspended {
-		return Err(server_fn::ServerFnError::new(
+		return Err(Refusal::new(
 			"The GitHub App installation for this repository is suspended.",
 		));
 	}
 
-	monochange_app_api::release_cut_setup::open_release_cut_setup_pull_request(
-		&state,
+	release_cut_setup::open_release_cut_setup_pull_request(
+		state,
 		target.github_installation_id,
 		&target.info.github_full_name,
 	)
 	.await
-	.map_err(|error| server_fn::ServerFnError::new(error.to_string()))
+	.map_err(|error| Refusal::new(error.to_string()))
 }
 
 /// The GitHub page where an account owner reviews an installation's
 /// permission request.
-#[cfg(not(target_arch = "wasm32"))]
 fn installation_settings_url(account: &str, personal: bool, installation_id: i64) -> String {
 	if personal {
 		format!("https://github.com/settings/installations/{installation_id}")
@@ -290,14 +245,12 @@ fn installation_settings_url(account: &str, personal: bool, installation_id: i64
 /// Organization permissions such as `members` only apply to installations on
 /// organizations; GitHub never grants them to a personal account, so a
 /// personal installation can't be behind on them.
-#[cfg(not(target_arch = "wasm32"))]
 fn is_organization_permission(name: &str) -> bool {
 	name == "members" || name.starts_with("organization_")
 }
 
 /// A short label such as `Pull requests: write (now read)`. Built on the
 /// server so the dashboard's browser code only renders text.
-#[cfg(not(target_arch = "wasm32"))]
 fn permission_label(permission: &monochange_app_api::github_app::PendingPermission) -> String {
 	let mut name = permission.name.replace('_', " ");
 	if let Some(first) = name.get_mut(..1) {

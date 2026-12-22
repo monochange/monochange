@@ -19,6 +19,9 @@ pub use monochange_shared::feedback_console_path;
 pub use monochange_shared::organization_path;
 pub use monochange_shared::project_path;
 
+#[cfg(not(target_arch = "wasm32"))]
+use super::Refusal;
+
 /// An organisation the user may manage, with its accessible repositories.
 #[cfg(not(target_arch = "wasm32"))]
 struct OrganizationAccess {
@@ -37,12 +40,12 @@ enum OrganizationIdentity {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-type ServerResult<T> = Result<T, server_fn::ServerFnError>;
+type ServerResult<T> = Result<T, Refusal>;
 
 #[cfg(not(target_arch = "wasm32"))]
-fn database_error(error: impl std::error::Error) -> server_fn::ServerFnError {
+fn database_error(error: impl std::error::Error) -> Refusal {
 	tracing::error!(error = %monochange_app_db::describe(&error), "organization database error");
-	server_fn::ServerFnError::new(format!("DB: {error}"))
+	Refusal::new(format!("DB: {error}"))
 }
 
 /// Every organisation the signed-in user can manage, grouped from their
@@ -56,6 +59,29 @@ async fn accessible_organizations(
 	};
 	let repositories = super::repos::accessible_repositories(state, user_id).await?;
 
+	Ok(Some((
+		user_id,
+		group_by_account(state, repositories).await?,
+	)))
+}
+
+/// The organisations `repositories` belong to, with their projects.
+///
+/// # Errors
+/// Refuses when the organisations or their projects can't be read.
+#[cfg(not(target_arch = "wasm32"))]
+pub async fn organization_summaries(
+	state: &monochange_app_api::AppState,
+	repositories: Vec<super::repos::AccessibleRepository>,
+) -> ServerResult<Vec<OrganizationSummary>> {
+	summarize_all(state, group_by_account(state, repositories).await?).await
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+async fn group_by_account(
+	state: &monochange_app_api::AppState,
+	repositories: Vec<super::repos::AccessibleRepository>,
+) -> ServerResult<Vec<OrganizationAccess>> {
 	let mut organization_ids: Vec<i32> = repositories
 		.iter()
 		.filter_map(|repository| repository.organization_id)
@@ -102,7 +128,7 @@ async fn accessible_organizations(
 	}
 
 	organizations.sort_by_key(|organization| organization.login.to_ascii_lowercase());
-	Ok(Some((user_id, organizations)))
+	Ok(organizations)
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -249,7 +275,7 @@ fn selected_repositories(
 					}
 				})
 				.ok_or_else(|| {
-					server_fn::ServerFnError::new(format!(
+					Refusal::new(format!(
 						"{full_name} isn't a repository you can add to this project."
 					))
 				})
@@ -258,10 +284,10 @@ fn selected_repositories(
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn store_error(error: monochange_app_db::projects::ProjectStoreError) -> server_fn::ServerFnError {
+fn store_error(error: monochange_app_db::projects::ProjectStoreError) -> Refusal {
 	match error {
 		monochange_app_db::projects::ProjectStoreError::SlugTaken(slug) => {
-			server_fn::ServerFnError::new(format!(
+			Refusal::new(format!(
 				"A project at /{slug} already exists. Choose a different name."
 			))
 		}
@@ -274,15 +300,15 @@ fn require_projects(
 	organization: &OrganizationAccess,
 ) -> ServerResult<&monochange_app_db::projects::OrganizationRecord> {
 	organization.record.as_ref().ok_or_else(|| {
-		server_fn::ServerFnError::new(
+		Refusal::new(
 			"monochange is still confirming this account with GitHub. Reload the page and try again.",
 		)
 	})
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn not_found() -> server_fn::ServerFnError {
-	server_fn::ServerFnError::new("That organization or project isn't available to you.")
+fn not_found() -> Refusal {
+	Refusal::new("That organization or project isn't available to you.")
 }
 
 /// A project the signed-in user maintains, resolved for feedback.
@@ -366,7 +392,7 @@ pub async fn list_organizations() -> Result<Vec<OrganizationSummary>, server_fn:
 		return Ok(Vec::new());
 	};
 
-	summarize_all(&state, organizations).await
+	Ok(summarize_all(&state, organizations).await?)
 }
 
 /// One organisation, or `None` when it isn't the user's to manage.

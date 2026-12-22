@@ -165,6 +165,16 @@ pub(crate) fn minified_public_chrome() -> &'static str {
 	SCRIPT.as_str()
 }
 
+/// Submits forms and filters lists in place on the workspace pages in `site`.
+const WORKSPACE_SCRIPT: &str = include_str!("workspace.js");
+
+/// [`WORKSPACE_SCRIPT`], minified once.
+pub(crate) fn minified_workspace() -> &'static str {
+	static SCRIPT: std::sync::LazyLock<String> =
+		std::sync::LazyLock::new(|| strip_inline_script(WORKSPACE_SCRIPT));
+	SCRIPT.as_str()
+}
+
 /// Whether a hydrated document waits for user interaction before fetching WASM.
 ///
 /// Signed-out `/projects` renders its public landing page and defers

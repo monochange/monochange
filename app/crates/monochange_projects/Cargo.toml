@@ -70,6 +70,7 @@ rsa = { version = "0.9", features = ["sha2"] }
 rstest = { workspace = true }
 tempfile = "3"
 tokio = { workspace = true, features = ["rt", "rt-multi-thread", "macros"] }
+tower = { workspace = true, features = ["util"] }
 
 [lints]
 workspace = true

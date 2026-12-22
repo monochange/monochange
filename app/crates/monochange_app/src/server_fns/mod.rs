@@ -25,6 +25,7 @@ pub use monochange_projects::server_fns::embedded;
 pub use monochange_projects::server_fns::feedback;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod feedback_sdk;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod installation;
 pub use monochange_projects::server_fns::model_keys;
 #[cfg(not(target_arch = "wasm32"))]
@@ -36,6 +37,7 @@ pub use monochange_projects::server_fns::portal;
 pub mod releases;
 
 pub use monochange_projects::server_fns::repos;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod session;
 
 #[cfg(not(target_arch = "wasm32"))]

@@ -108,13 +108,3 @@ pub struct ClientSessionInfo {
 	/// Unix seconds when the session stops resolving.
 	pub expires_at: i64,
 }
-
-/// The consent preview returned before the browser approves a connection.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub struct ConnectPreview {
-	/// Registered callback containing only `access_denied` and the validated state.
-	pub denial_url: String,
-	pub user: SessionUser,
-	pub client: ClientKind,
-}

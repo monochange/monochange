@@ -189,22 +189,29 @@ async fn feedback_portals_use_the_projects_entry_too() {
 		portal.contains("/pkg/projects/monochange_projects_web.js"),
 		"{portal}"
 	);
+	// The stylesheet blocks the first paint, so nothing larger may be
+	// requested ahead of it.
+	let stylesheet = portal.find("/pkg/site/monochange_app.css").unwrap();
+	let entry = portal
+		.find("/pkg/projects/monochange_projects_web_bg.wasm")
+		.unwrap();
+	assert!(stylesheet < entry, "{portal}");
 }
 
 #[tokio::test]
-async fn the_repositories_dashboard_stays_on_the_website_entry() {
+async fn the_repositories_dashboard_needs_no_client_bundle() {
 	let app = production_router(&state().await);
 	let (status, dashboard) = get(&app, "/dashboard").await;
 	assert_eq!(status, StatusCode::OK);
 	assert!(
-		dashboard.contains("/pkg/site/monochange_app.js"),
+		dashboard.contains("data-public-ssr=\"true\""),
 		"{dashboard}"
 	);
-	// The stylesheet blocks the first paint, so nothing larger may be
-	// requested ahead of it.
-	let stylesheet = dashboard.find("/pkg/site/monochange_app.css").unwrap();
-	let entry = dashboard.find("/pkg/site/monochange_app_bg.wasm").unwrap();
-	assert!(stylesheet < entry, "{dashboard}");
+	assert!(!dashboard.contains("/pkg/projects/"), "{dashboard}");
+	assert!(
+		!dashboard.contains("/pkg/site/monochange_app.js"),
+		"{dashboard}"
+	);
 	assert_eq!(
 		dashboard.matches("rel=\"stylesheet\"").count(),
 		1,
@@ -292,48 +299,16 @@ async fn unmatched_product_paths_render_the_projects_error_page() {
 }
 
 #[tokio::test]
-async fn generated_file_routes_govern_website_registration() {
+async fn leptos_renders_only_the_projects_pages() {
 	// Route discovery spawns through any_spawner, which needs the Tokio runtime
 	// the test macro provides; yield once so the executor exists before discovery.
 	tokio::task::yield_now().await;
 
-	let discovered = super::discovered_website_routes();
-	let mut discovered_paths = discovered
-		.iter()
-		.map(|listing| listing.path().to_owned())
-		.collect::<Vec<_>>();
-	discovered_paths.sort();
-
-	// `site` serves the public pages, so the renderer only knows the others.
-	let generated = ["/account", "/auth/callback", "/connect", "/dashboard"];
-	for path in generated {
+	let routes = super::routes();
+	assert!(!routes.is_empty());
+	for listing in routes {
 		assert!(
-			crate::typed_routes::http_paths()
-				.iter()
-				.any(|page| page == path),
-			"{path}"
-		);
-	}
-
-	assert_eq!(discovered_paths, generated);
-
-	let registered = super::website_routes_from(&discovered);
-	let mut registered_paths = registered
-		.iter()
-		.map(|listing| listing.path().to_owned())
-		.collect::<Vec<_>>();
-	registered_paths.sort();
-	assert_eq!(registered_paths, generated);
-
-	for listing in &registered {
-		let source = discovered
-			.iter()
-			.find(|candidate| candidate.path() == listing.path())
-			.unwrap_or_else(|| panic!("{} is not in renderer discovery", listing.path()));
-		assert_eq!(listing.mode(), source.mode(), "{}", listing.path());
-		assert_eq!(
-			listing.methods().collect::<Vec<_>>(),
-			source.methods().collect::<Vec<_>>(),
+			monochange_shared::routing::is_projects_path(listing.path()),
 			"{}",
 			listing.path()
 		);

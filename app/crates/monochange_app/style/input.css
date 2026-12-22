@@ -2,7 +2,6 @@
 @source "../src/app.rs";
 @source "../src/error.rs";
 @source "../src/components/**/*.rs";
-@source "../src/pages/**/*.rs";
 @source "../src/public-chrome.js";
 @source "../src/site/**/*.rs";
 @source not "../src/**/__tests__/**";
@@ -282,6 +281,8 @@ details[open] > .organization-summary .chevron { transform: rotate(180deg); }
 .filter-search input:focus, .filter-account select:focus { border-color: var(--accent); outline: none; }
 .filter-search input:focus-visible, .filter-account select:focus-visible { box-shadow: 0 0 0 3px color-mix(in srgb, var(--mc-accent) 35%, transparent); }
 .repository-page li:first-child { border-top: 0; }
+/* A filtered list hides rows, so its first row isn't always the first child. */
+.repository-page > li:nth-child(1 of :not([hidden])) { border-top: 0; }
 .repository-list li { align-items: center; }
 .repository-list h3 { min-width: 0; }
 .organization-card .repository-list li { padding-block: .85rem; }
@@ -292,9 +293,9 @@ details[open] > .organization-summary .chevron { transform: rotate(180deg); }
 .pager p, .pager span { color: var(--muted); font-size: .9rem; }
 .pager div { display: flex; align-items: center; gap: .5rem; }
 .pager span { padding-inline: .25rem; white-space: nowrap; }
-.pager-button { min-height: 44px; padding: .45rem 1rem; border: 1px solid var(--rule); border-radius: 10px; background: var(--page); color: var(--accent); font-weight: 700; transition: border-color .18s ease; }
-.pager-button:hover:not(:disabled) { border-color: var(--accent); }
-.pager-button:disabled { opacity: .45; cursor: default; }
+.pager-button { display: inline-flex; align-items: center; min-height: 44px; padding: .45rem 1rem; border: 1px solid var(--rule); border-radius: 10px; background: var(--page); color: var(--accent); font-weight: 700; transition: border-color .18s ease; }
+.pager-button:hover:not(:disabled, [aria-disabled]) { border-color: var(--accent); }
+.pager-button:is(:disabled, [aria-disabled]) { opacity: .45; cursor: default; }
 .picker-search input { background: var(--page); }
 @media (max-width: 760px) {
   .filter-account { flex: 1 1 100%; }
@@ -315,6 +316,9 @@ details[open] > .organization-summary .chevron { transform: rotate(180deg); }
 .model-keys .form-error, .repo-model-link .form-error { color: #900d2a; }
 .model-keys .form-error { max-width: 40rem; margin-top: .75rem; }
 .model-key-provider { position: relative; }
+/* Only some providers need an address of their own. A browser that can't tell
+   which one is chosen skips this rule and always shows the field. */
+.model-key-provider:not(:has(option[data-base-url]:checked)) ~ .model-key-base-url { display: none; }
 .model-key-provider svg { position: absolute; right: .85rem; bottom: .9rem; color: var(--muted); pointer-events: none; }
 :is(.model-keys, .repo-model-add) .model-key-provider select { appearance: none; padding-right: 2.6rem; background: var(--page); cursor: pointer; }
 .model-keys .model-key-list { margin-top: 1rem; border-bottom: 1px solid var(--rule); }

@@ -6,7 +6,7 @@
 use super::*;
 
 #[tokio::test]
-async fn the_website_footer_links_its_release_and_stays_client_side() {
+async fn the_website_footer_links_its_release() {
 	let html =
 		crate::tests::render_at("/install", || view! { <Footer website_version="1.2.3" /> }).await;
 
@@ -14,7 +14,6 @@ async fn the_website_footer_links_its_release_and_stays_client_side() {
 	assert!(html.contains("Website v1.2.3"), "{html}");
 	assert!(html.contains("Release planning for monorepos."), "{html}");
 	assert!(!html.contains("one floor"), "{html}");
-	assert!(!html.contains("target=\"_self\""), "{html}");
 	assert!(
 		html.contains("--brand-icon: url('/icons/github.svg')"),
 		"{html}"

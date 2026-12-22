@@ -1,29 +1,21 @@
-//! Shared document shell, the website browser entry, and GitHub sign-in pages.
+//! The document shell of the pages that Leptos renders.
 //!
-//! The website browser entry owns landing, auth, the repositories dashboard,
-//! and docs. Product paths belong to the projects entry
+//! Product paths belong to the projects entry
 //! (`monochange_projects_web::app::ProjectsApp`), which the server-side
 //! composition ([`SurfaceApp`]) renders for the paths
 //! `monochange_shared::routing::is_projects_path` classifies as product.
+//! `site` serves the website's own pages.
 
 use leptos::prelude::*;
 #[cfg(not(target_arch = "wasm32"))]
 use leptos_meta::MetaTags;
 use leptos_meta::Title;
 use leptos_meta::provide_meta_context;
-use leptos_router::Lazy;
-use leptos_router::LazyRoute;
-use leptos_router::components::Route;
 use leptos_router::components::Router;
-use leptos_router::components::Routes;
-use leptos_router::lazy_route;
-use leptos_router::path;
 use monochange_projects::components::footer::Footer;
 
 use crate::components::navbar::NavBar;
 use crate::error::ErrorTemplate;
-use crate::pages::dashboard::DashboardRoute;
-use crate::server_fns::auth::SessionUser;
 
 /// The description a shared link to `path` shows. Public feedback portals
 /// (`/p/…`) describe their own project, so they get none here.
@@ -92,25 +84,10 @@ pub fn SurfaceApp() -> impl IntoView {
 	}
 }
 
-/// The website routes that hydrate.
-///
-/// `site` serves the public pages (`/`, `/install`, `/pricing`, `/changelog`,
-/// `/book`, `/login`) as plain HTML, so they are no part of this tree.
-#[component]
-fn WebsiteRoutes() -> impl IntoView {
-	view! {
-		<Routes fallback=|| {
-			view! { <ErrorTemplate status=404 message="Page not found" /> }
-		}>
-			<Route path=path!("/dashboard") view={Lazy::<DashboardRoute>::new()} />
-			<Route path=path!("/connect") view={Lazy::<ConnectRoute>::new()} />
-			<Route path=path!("/account") view={Lazy::<AccountRoute>::new()} />
-			<Route path=path!("/auth/callback") view={Lazy::<AuthCallbackRoute>::new()} />
-		</Routes>
-	}
-}
-
 /// Root `<App/>` component: the website browser entry.
+///
+/// `site` serves every website page as plain HTML, so all that is left here
+/// is the answer for an address that no page has.
 #[component]
 pub fn App() -> impl IntoView {
 	provide_meta_context();
@@ -121,127 +98,10 @@ pub fn App() -> impl IntoView {
 			<monochange_projects::components::canonical::Canonical />
 			<NavBar />
 			<main id="main-content" class="min-h-screen">
-				<WebsiteRoutes />
+				<ErrorTemplate status=404 message="Page not found" />
 			</main>
 			<Footer website_version=env!("CARGO_PKG_VERSION") />
 		</Router>
-	}
-}
-
-#[derive(Clone)]
-struct ConnectRoute;
-
-#[lazy_route]
-impl LazyRoute for ConnectRoute {
-	fn data() -> Self {
-		Self
-	}
-
-	fn view(_: Self) -> AnyView {
-		view! { <crate::pages::connect::ConnectPage /> }.into_any()
-	}
-}
-
-#[derive(Clone)]
-struct AccountRoute;
-
-#[lazy_route]
-impl LazyRoute for AccountRoute {
-	fn data() -> Self {
-		Self
-	}
-
-	fn view(_: Self) -> AnyView {
-		view! { <crate::pages::account::AccountPage /> }.into_any()
-	}
-}
-
-#[derive(Clone)]
-struct AuthCallbackRoute {
-	result: Resource<Result<SessionUser, String>>,
-}
-
-#[lazy_route]
-impl LazyRoute for AuthCallbackRoute {
-	fn data() -> Self {
-		let params = leptos_router::hooks::use_query_map();
-
-		// Cookie headers must be complete before SSR starts sending the page.
-		let result = Resource::new_blocking(
-			move || params.get(),
-			|params| {
-				async move {
-					let code = params.get("code").unwrap_or_default();
-					let state = params.get("state").unwrap_or_default();
-					if code.is_empty() {
-						return Err("No authorization code received".to_string());
-					}
-
-					crate::server_fns::auth::exchange_code(code, state)
-						.await
-						.map_err(|e| e.to_string())
-				}
-			},
-		);
-		Self { result }
-	}
-
-	fn view(this: Self) -> AnyView {
-		let AuthCallbackRoute { result } = this;
-		let projects_target =
-			monochange_shared::routing::cross_surface_target("/auth/callback", "/projects");
-		let login_target =
-			monochange_shared::routing::cross_surface_target("/auth/callback", "/login");
-		view! {
-			<Title text="Signing in — monochange" />
-			<section class="site-width auth-result">
-				<Suspense fallback=|| {
-					view! {
-						<div class="auth-panel" role="status">
-							<div class="auth-spinner" aria-hidden="true" />
-							<p class="auth-detail">"Completing sign-in…"</p>
-						</div>
-					}
-				}>
-					{move || {
-						result.get().map(|r| {
-							match r {
-								Ok(user) => {
-									view! {
-										<div class="auth-panel" role="status">
-											<span class="auth-icon" data-tone="success" aria-hidden="true">
-												<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 12.75l6 6 9-13.5" /></svg>
-											</span>
-											<h1>"You're signed in."</h1>
-											<p class="auth-detail">{format!("Welcome, @{}.", user.github_login)}</p>
-											<a href="/projects" target=projects_target class="button button-brand">
-												"Open your projects"
-												<svg class="size-4" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M13.5 4.5L21 12m0 0l-7.5 7.5M21 12H3" /></svg>
-											</a>
-										</div>
-									}
-									.into_any()
-								}
-								Err(e) => {
-									view! {
-										<div class="auth-panel" role="alert">
-											<span class="auth-icon" data-tone="danger" aria-hidden="true">
-												<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18L18 6M6 6l12 12" /></svg>
-											</span>
-											<h1>"Sign-in didn't finish."</h1>
-											<p class="auth-detail">{e}</p>
-											<a href="/login" target=login_target class="button button-brand">"Try again"</a>
-										</div>
-									}
-									.into_any()
-								}
-							}
-						})
-					}}
-				</Suspense>
-			</section>
-		}
-				.into_any()
 	}
 }
 

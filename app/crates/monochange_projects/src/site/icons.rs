@@ -39,3 +39,19 @@ pub fn logo(size: u16, class: &str) -> HtmlElement {
 		.attr("alt", "")
 		.class(class)
 }
+
+/// The chevron that turns as a section opens, or that marks a menu.
+#[must_use]
+pub fn chevron() -> HtmlNode {
+	svg(
+		r#"<svg class="chevron" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg>"#,
+	)
+}
+
+/// The magnifier in a search field.
+#[must_use]
+pub fn search() -> HtmlNode {
+	svg(
+		r#"<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.5-3.5"></path></svg>"#,
+	)
+}

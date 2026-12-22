@@ -1,4 +1,4 @@
-//! UI components for managing AI model keys for CI.
+//! UI components for managing an organization's AI model key for CI.
 //!
 //! Plain, accessible forms and lists following the workspace's existing
 //! `.project-form`, `.field`, `.repository-list`, and `role="alert"` patterns.
@@ -10,23 +10,13 @@ use leptos::prelude::*;
 use monochange_shared::ModelKeySummary;
 use monochange_shared::ModelKeyTestResult;
 use monochange_shared::ModelProvider;
-use monochange_shared::RepositoryModelKeyScope;
-use monochange_shared::RepositoryModelLinkStatus;
-use monochange_shared::UserModelKeyLink;
 
 use crate::components::repository_list::ChevronIcon;
 use crate::error::action_error;
-use crate::server_fns::model_keys::CreateAndLinkUserModelKey;
-use crate::server_fns::model_keys::CreateUserModelKey;
 use crate::server_fns::model_keys::DeleteOrganizationModelKey;
-use crate::server_fns::model_keys::DeleteUserModelKey;
-use crate::server_fns::model_keys::RemoveUserModelKeyLink;
 use crate::server_fns::model_keys::SetOrganizationModelKey;
-use crate::server_fns::model_keys::SetRepositoryModelLink;
 use crate::server_fns::model_keys::TestModelKey;
 use crate::server_fns::model_keys::get_organization_model_key;
-use crate::server_fns::model_keys::list_user_model_key_links;
-use crate::server_fns::model_keys::list_user_model_keys;
 
 const MONTHS: [&str; 12] = [
 	"January",
@@ -45,7 +35,7 @@ const MONTHS: [&str; 12] = [
 
 /// A readable form of the UTC RFC 3339 timestamps the server sends, such as
 /// "1 June 2026, 12:00 UTC". Anything else is shown as it was sent.
-fn readable_timestamp(timestamp: &str) -> Option<String> {
+pub(crate) fn readable_timestamp(timestamp: &str) -> Option<String> {
 	let (date, time) = timestamp.strip_suffix('Z')?.split_once('T')?;
 	let mut parts = date.splitn(3, '-');
 	let (year, month, day) = (parts.next()?, parts.next()?, parts.next()?);
@@ -56,7 +46,8 @@ fn readable_timestamp(timestamp: &str) -> Option<String> {
 }
 
 /// Tells keys apart in control names: labels needn't be unique.
-fn key_subject(key: &ModelKeySummary) -> String {
+#[must_use]
+pub fn key_subject(key: &ModelKeySummary) -> String {
 	format!("{} ending in {}", key.label, key.key_hint)
 }
 
@@ -262,10 +253,10 @@ pub(crate) fn clear_form_on_success<T, E>(
 	false
 }
 
-/// Shared form fields for adding a user or organization model key.
+/// The form fields for a model key.
 #[component]
 pub fn ModelKeyFormFields(
-	/// Prefix for element ids so user and organization forms never collide.
+	/// Prefix for the ids of the fields.
 	#[prop(into)]
 	id_prefix: String,
 	/// Submit button label.
@@ -452,278 +443,6 @@ pub fn ModelKeyTestButton(
 					.map(|message| view! { <p role="alert" class="form-error">{message}</p> })
 			}}
 		</div>
-	}
-}
-
-/// The signed-in user's keys. Rows are keyed, so an open confirmation or a
-/// test's outcome never passes to another key's row.
-#[component]
-fn UserModelKeyList(
-	#[prop(into)] keys: Signal<Option<Result<Vec<ModelKeySummary>, ServerFnError>>>,
-	delete: ServerAction<DeleteUserModelKey>,
-) -> impl IntoView {
-	let rows = move || keys.get().and_then(Result::ok).unwrap_or_default();
-	let message = move || {
-		match keys.get()? {
-			Ok(keys) if keys.is_empty() => {
-				Some(
-					view! {
-						<p class="project-empty">
-							"No keys saved yet. Keys you add here appear as choices for each repository in "
-							<a class="text-link-inline" href="/dashboard">"Repositories and keys"</a> "."
-						</p>
-					}
-					.into_any(),
-				)
-			}
-			Ok(_) => None,
-			Err(_) => {
-				Some(
-					view! {
-						<p class="form-error" role="alert">
-							"Your AI model keys couldn't be loaded. Sign in or reload to try again."
-						</p>
-					}
-					.into_any(),
-				)
-			}
-		}
-	};
-
-	view! {
-		{message}
-		<ul
-			class="repository-list model-key-list"
-			aria-label="Saved AI model keys"
-			hidden=move || rows().is_empty()
-		>
-			<For
-				each=rows
-				key=|key| key.id
-				children=move |key| view! { <UserModelKeyRow key=key delete=delete /> }
-			/>
-		</ul>
-	}
-}
-
-/// The repositories linked to the signed-in user's keys, keyed like the keys.
-#[component]
-fn UserModelKeyLinkList(
-	#[prop(into)] links: Signal<Option<Result<Vec<UserModelKeyLink>, ServerFnError>>>,
-	unlink: ServerAction<RemoveUserModelKeyLink>,
-) -> impl IntoView {
-	let rows = move || links.get().and_then(Result::ok).unwrap_or_default();
-	let message = move || {
-		match links.get()? {
-			Ok(links) if links.is_empty() => {
-				Some(
-					view! {
-						<p class="project-empty">
-							"No repositories use your keys yet. Choose a key for a personal repository in "
-							<a class="text-link-inline" href="/dashboard">"Repositories and keys"</a> "."
-						</p>
-					}
-					.into_any(),
-				)
-			}
-			Ok(_) => None,
-			// Not an alert: the key list above already raises one.
-			Err(_) => {
-				Some(
-					view! {
-						<p class="project-empty">
-							"Your linked repositories couldn't be loaded. Sign in or reload to try again."
-						</p>
-					}
-					.into_any(),
-				)
-			}
-		}
-	};
-
-	view! {
-		{message}
-		<ul
-			class="repository-list model-key-list"
-			aria-label="Linked repositories"
-			hidden=move || rows().is_empty()
-		>
-			<For
-				each=rows
-				key=|link| (link.repository_id, link.model_key_id)
-				children=move |link| view! { <UserModelKeyLinkRow link=link unlink=unlink /> }
-			/>
-		</ul>
-	}
-}
-
-#[component]
-fn UserModelKeyLinkRow(
-	link: UserModelKeyLink,
-	unlink: ServerAction<RemoveUserModelKeyLink>,
-) -> impl IntoView {
-	let subject = format!("link for {}", link.repository_full_name);
-	let confirm_copy = if link.inactive {
-		format!(
-			"Removes this inactive link for {}. The key stays saved.",
-			link.repository_full_name,
-		)
-	} else {
-		format!(
-			"CI in {} stops using {}. The key stays saved.",
-			link.repository_full_name, link.model_key_label,
-		)
-	};
-
-	view! {
-		<li>
-			<div>
-				<h4>{link.repository_full_name.clone()}</h4>
-				<p>
-					{link.model_key_label.clone()} " · " <KeyHint hint=link.model_key_hint />
-					{link.inactive.then(|| view! {
-						" · "
-						<span class="model-key-inactive">
-							"Inactive (personal keys only apply to personal repositories)"
-						</span>
-					})}
-				</p>
-			</div>
-			<ConfirmAction label="Remove" subject=subject>
-				<leptos::form::ActionForm action=unlink attr:class="project-form">
-					<input type="hidden" name="repository_id" value=link.repository_id />
-					<p>{confirm_copy}</p>
-					<SubmitButton
-						class="button button-danger"
-						label="Remove this link"
-						pending_label="Removing…"
-						subject=format!("for {}", link.repository_full_name)
-						pending=unlink.pending()
-					/>
-				</leptos::form::ActionForm>
-			</ConfirmAction>
-		</li>
-	}
-}
-
-/// Account page section: "AI model keys".
-#[component]
-pub fn UserModelKeysSection() -> impl IntoView {
-	let create = ServerAction::<CreateUserModelKey>::new();
-	let delete = ServerAction::<DeleteUserModelKey>::new();
-	let unlink = ServerAction::<RemoveUserModelKeyLink>::new();
-	let form_state = ModelKeyFormState::new();
-	let keys_notice = RwSignal::new(None);
-	let links_notice = RwSignal::new(None);
-	let keys_title = NodeRef::<html::H3>::new();
-	let links_title = NodeRef::<html::H3>::new();
-	let add_panel = NodeRef::<html::Details>::new();
-	let add_failed = failed(&create.value());
-	// The control that had focus goes away with its row or panel, so each
-	// success hands focus to the heading above the list it changed.
-	// patch-coverage:ignore-start -- Leptos effects execute on client hydration.
-	Effect::new(move |_| {
-		let outcome = create.value().get();
-		if clear_form_on_success(form_state, outcome.as_ref()) {
-			keys_notice.set(
-				outcome
-					.and_then(Result::ok)
-					.map(|key| format!("Saved {}.", key.label)),
-			);
-			close_panel(add_panel);
-			focus_element(keys_title);
-		}
-	});
-	Effect::new(move |_| {
-		if matches!(delete.value().get(), Some(Ok(()))) {
-			keys_notice.set(Some("Key deleted.".to_owned()));
-			focus_element(keys_title);
-		}
-	});
-	Effect::new(move |_| {
-		if matches!(unlink.value().get(), Some(Ok(()))) {
-			links_notice.set(Some("Link removed.".to_owned()));
-			focus_element(links_title);
-		}
-	});
-	// patch-coverage:ignore-end
-	let keys = Resource::new_blocking(
-		move || (create.version().get(), delete.version().get()),
-		|_| list_user_model_keys(),
-	);
-	let links = Resource::new_blocking(
-		move || (delete.version().get(), unlink.version().get()),
-		|_| list_user_model_key_links(),
-	);
-
-	view! {
-		<section class="repository-section model-keys" id="ai-models" aria-labelledby="ai-models-title">
-			<div class="repository-heading">
-				<h2 id="ai-models-title">"AI model keys"</h2>
-				<p>
-					"GitHub Actions use these keys to decide which CI jobs to run. Personal keys apply to your personal repositories; organization repositories use their organization's key. monochange encrypts your key, sends it only to the provider you choose, and never shows it again."
-				</p>
-			</div>
-			<h3 id="saved-keys-title" tabindex="-1" node_ref=keys_title>"Saved keys"</h3>
-			<Notice message=keys_notice />
-			{action_failure(delete.value())}
-			<Transition fallback=|| view! { <p role="status" class="project-empty">"Loading AI model keys…"</p> }>
-				<UserModelKeyList keys=Signal::derive(move || keys.get()) delete=delete />
-			</Transition>
-			<details class="project-form-panel" open=add_failed node_ref=add_panel>
-				<summary class="button button-quiet button-compact">"Add AI model key"<ChevronIcon /></summary>
-				<leptos::form::ActionForm action=create attr:class="project-form">
-					<ModelKeyFormFields
-						id_prefix="user-model-key"
-						submit_label="Save key"
-						pending=create.pending()
-						form=form_state
-					/>
-					{action_failure(create.value())}
-				</leptos::form::ActionForm>
-			</details>
-			<h3 id="linked-repositories" tabindex="-1" node_ref=links_title>"Linked repositories"</h3>
-			<Notice message=links_notice />
-			{action_failure(unlink.value())}
-			<Transition fallback=|| view! { <p role="status" class="project-empty">"Loading linked repositories…"</p> }>
-				<UserModelKeyLinkList links=Signal::derive(move || links.get()) unlink=unlink />
-			</Transition>
-			<p class="model-key-manage-link"><a class="text-link" href="/dashboard">"Choose keys for your repositories in Repositories and keys"<span aria-hidden="true">" →"</span></a></p>
-		</section>
-	}
-}
-
-#[component]
-fn UserModelKeyRow(
-	key: ModelKeySummary,
-	delete: ServerAction<DeleteUserModelKey>,
-) -> impl IntoView {
-	let key_id = key.id;
-	let subject = key_subject(&key);
-
-	view! {
-		<li>
-			<div>
-				<h4>{key.label.clone()}</h4>
-				<KeyMeta key=key />
-			</div>
-			<ModelKeyTestButton key_id=key_id subject=subject.clone() />
-			<ConfirmAction label="Delete" subject=subject.clone()>
-				<leptos::form::ActionForm action=delete attr:class="project-form">
-					<input type="hidden" name="key_id" value=key_id />
-					<p>
-						"Deleting this key unlinks it from every repository that uses it, and it can't be restored. It stays valid with its provider until you revoke it there."
-					</p>
-					<SubmitButton
-						class="button button-danger"
-						label="Delete this key"
-						pending_label="Deleting…"
-						subject=subject
-						pending=delete.pending()
-					/>
-				</leptos::form::ActionForm>
-			</ConfirmAction>
-		</li>
 	}
 }
 
@@ -970,234 +689,6 @@ pub fn OrganizationModelKeySection(organization: String) -> impl IntoView {
 			</Transition>
 		</section>
 	}
-}
-
-fn format_key_option_label(key: &ModelKeySummary) -> String {
-	// The hint tells keys apart, so it comes before the provider, which is
-	// left out when the label already names it.
-	let provider = key.provider.display_name();
-	if key.label.to_lowercase().contains(&provider.to_lowercase()) {
-		format!("{} (ends {})", key.label, key.key_hint)
-	} else {
-		format!("{} ({provider}, ends {})", key.label, key.key_hint)
-	}
-}
-
-/// Lets a page that lists repository key choices reload them after a row
-/// adds a key, then announce the change and return focus to that row.
-#[derive(Clone, Copy)]
-pub struct ModelKeysChanged {
-	/// Bumped after each save; the page's key resource tracks it.
-	pub version: RwSignal<usize>,
-	/// What the page's status region announces.
-	pub message: RwSignal<Option<String>>,
-	/// The id of the control to focus once the rows render again.
-	pub focus: RwSignal<Option<String>>,
-	/// The repository whose row just got a new key, so it can say "Saved".
-	pub linked: RwSignal<Option<i32>>,
-}
-
-impl ModelKeysChanged {
-	pub fn new() -> Self {
-		Self {
-			version: RwSignal::new(0),
-			message: RwSignal::new(None),
-			focus: RwSignal::new(None),
-			linked: RwSignal::new(None),
-		}
-	}
-}
-
-impl Default for ModelKeysChanged {
-	fn default() -> Self {
-		Self::new()
-	}
-}
-
-/// Focuses the element with `id` once the next frame has rendered it.
-pub fn focus_after_render(id: String) {
-	// The element only exists in a hydrated browser.
-	#[cfg(target_arch = "wasm32")]
-	let _ = request_animation_frame(move || {
-		use leptos::wasm_bindgen::JsCast;
-
-		if let Some(element) = document().get_element_by_id(&id) {
-			let _ = element.unchecked_ref::<web_sys::HtmlElement>().focus();
-		}
-	});
-	#[cfg(not(target_arch = "wasm32"))]
-	drop(id);
-}
-
-/// Adds a personal key from a repository row and uses it for that
-/// repository, so choosing a key never needs a trip to `/account`.
-#[component]
-fn InlineModelKeyForm(
-	repository_id: i32,
-	repository_name: String,
-	/// The visible trigger text: "Add AI model key" or "Add another key".
-	summary: &'static str,
-) -> impl IntoView {
-	let create = ServerAction::<CreateAndLinkUserModelKey>::new();
-	let form_state = ModelKeyFormState::new();
-	let changed = use_context::<ModelKeysChanged>();
-	let id_prefix = format!("repo-{repository_id}-model-key");
-	let name = repository_name.clone();
-	// patch-coverage:ignore-start -- Leptos effects execute on client hydration.
-	Effect::new(move |_| {
-		if let (Some(Ok(key)), Some(changed)) = (create.value().get(), changed) {
-			changed.message.set(Some(format!(
-				"Saved {} and using it for {name}.",
-				key.label
-			)));
-			changed
-				.focus
-				.set(Some(format!("repo-model-key-{repository_id}")));
-			changed.linked.set(Some(repository_id));
-			changed.version.update(|count| *count += 1);
-		}
-	});
-	// patch-coverage:ignore-end
-
-	view! {
-		<details class="repo-model-add" open=failed(&create.value())>
-			<summary class="button button-quiet button-compact">{summary}<span class="sr-only">{format!(" for {repository_name}")}</span><ChevronIcon /></summary>
-			<leptos::form::ActionForm action=create attr:class="project-form">
-				<input type="hidden" name="repository_id" value=repository_id />
-				<p class="repo-model-add-caption">{format!("New key for {repository_name}")}</p>
-				<p class="form-note">"The key is saved to your account, so your other personal repositories can use it too."</p>
-				<ModelKeyFormFields
-					id_prefix=id_prefix
-					submit_label="Save and use key"
-					submit_subject=format!("for {repository_name}")
-					pending=create.pending()
-					form=form_state
-				/>
-				{action_failure(create.value())}
-			</leptos::form::ActionForm>
-		</details>
-	}
-}
-
-/// Dashboard repository row control:
-/// - Personal (`User`) repositories show the user's personal key selector (or
-///   a link to `/account#ai-models` when they have no saved keys).
-/// - Organization repositories show only the organization key state, with no
-///   personal selector.
-/// - Repositories with an unknown/unverified account type show a short
-///   explanation with no selector.
-#[component]
-pub fn RepositoryModelLinkControl(
-	repository_id: i32,
-	repository_name: String,
-	keys: Vec<ModelKeySummary>,
-	status: Option<RepositoryModelLinkStatus>,
-) -> impl IntoView {
-	let scope = status
-		.as_ref()
-		.map_or(RepositoryModelKeyScope::Unknown, |entry| entry.scope);
-	match scope {
-		RepositoryModelKeyScope::Organization => {
-			let using_organization_key = status
-				.as_ref()
-				.is_some_and(|entry| entry.using_organization_key);
-			let (class_name, label) = if using_organization_key {
-				("repo-model-link model-key-source", "Using organization key")
-			} else {
-				(
-					"repo-model-link model-key-source model-key-source-empty",
-					"No organization key",
-				)
-			};
-			return view! {
-				<p class=class_name>
-					<span class="sr-only">{format!("AI model key for {repository_name}: ")}</span>
-					{label}
-				</p>
-			}
-			.into_any();
-		}
-		RepositoryModelKeyScope::Unknown => {
-			return view! {
-				<p class="repo-model-link model-key-source model-key-source-empty">
-					<span class="sr-only">{format!("AI model key for {repository_name}: ")}</span>
-					"Account type unverified. Refresh Repositories and keys or reinstall the app."
-				</p>
-			}
-			.into_any();
-		}
-		RepositoryModelKeyScope::User => {}
-	}
-
-	if keys.is_empty() {
-		return view! { <InlineModelKeyForm repository_id=repository_id repository_name=repository_name summary="Add AI model key" /> }.into_any();
-	}
-
-	let link_action = ServerAction::<SetRepositoryModelLink>::new();
-	let pending = link_action.pending();
-	let value = link_action.value();
-	// patch-coverage:ignore-start -- browser change handlers run after WASM hydration.
-	let changed = use_context::<ModelKeysChanged>();
-	let just_linked = RwSignal::new(
-		changed.is_some_and(|changed| changed.linked.get_untracked() == Some(repository_id)),
-	);
-	let on_change = move |_| {
-		value.set(None);
-		just_linked.set(false);
-		if let Some(changed) = changed {
-			changed.message.set(None);
-		}
-	};
-	// patch-coverage:ignore-end
-	let saved = Signal::derive(move || {
-		value
-			.with(|outcome| {
-				match outcome {
-					Some(Ok(())) => true,
-					Some(Err(_)) => false,
-					None => just_linked.get(),
-				}
-			})
-			.then(|| "Saved".to_owned())
-	});
-	let initial_selected = status.and_then(|entry| entry.linked_model_key_id);
-	let select_id = format!("repo-model-key-{repository_id}");
-	let subject = format!("AI model key for {repository_name}");
-	let options = keys
-		.into_iter()
-		.map(|key| {
-			let selected = initial_selected == Some(key.id);
-			let label = format_key_option_label(&key);
-			view! { <option value=key.id.to_string() selected=selected>{label}</option> }
-		})
-		.collect::<Vec<_>>();
-
-	view! {
-		<div class="repo-model-link">
-			<leptos::form::ActionForm action=link_action attr:class="repo-model-link-form">
-				<input type="hidden" name="repository_id" value=repository_id />
-				<label for=select_id>
-					<span class="sr-only">{subject.clone()}</span>
-					<select id=select_id.clone() name="model_key_id" on:change=on_change>
-						<option value="" selected=initial_selected.is_none()>"No AI model key"</option>
-						{options}
-					</select>
-					<ChevronIcon />
-				</label>
-				<SubmitButton
-					class="button button-quiet button-compact"
-					label="Save"
-					pending_label="Saving…"
-					subject=subject
-					pending=pending
-				/>
-			</leptos::form::ActionForm>
-			<Notice message=saved />
-			{action_failure(value)}
-		</div>
-		<InlineModelKeyForm repository_id=repository_id repository_name=repository_name summary="Add another key" />
-	}
-	.into_any()
 }
 
 #[cfg(test)]

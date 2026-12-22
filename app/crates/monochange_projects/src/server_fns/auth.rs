@@ -11,6 +11,9 @@ pub use monochange_shared::SessionUser;
 use serde::Deserialize;
 
 #[cfg(not(target_arch = "wasm32"))]
+use super::Refusal;
+
+#[cfg(not(target_arch = "wasm32"))]
 #[derive(Debug, Default, Deserialize)]
 struct GitHubUserTokenResponse {
 	access_token: Option<String>,
@@ -46,9 +49,7 @@ where
 /// Read GitHub's token endpoint reply, keeping GitHub's own explanation when it
 /// carries no token.
 #[cfg(not(target_arch = "wasm32"))]
-async fn read_token_response(
-	response: reqwest::Response,
-) -> Result<GitHubUserToken, server_fn::ServerFnError> {
+async fn read_token_response(response: reqwest::Response) -> Result<GitHubUserToken, Refusal> {
 	let status = response.status().as_u16();
 	let content_type = response
 		.headers()
@@ -59,7 +60,7 @@ async fn read_token_response(
 	let body = response
 		.text()
 		.await
-		.map_err(|error| server_fn::ServerFnError::new(format!("Token response: {error}")))?;
+		.map_err(|error| Refusal::new(format!("Token response: {error}")))?;
 
 	parse_token_response(status, &content_type, &body)
 }
@@ -69,7 +70,7 @@ fn parse_token_response(
 	status: u16,
 	content_type: &str,
 	body: &str,
-) -> Result<GitHubUserToken, server_fn::ServerFnError> {
+) -> Result<GitHubUserToken, Refusal> {
 	let parsed = serde_json::from_str::<GitHubUserTokenResponse>(body).or_else(|error| {
 		if !content_type.contains("x-www-form-urlencoded") {
 			return Err(error);
@@ -92,7 +93,7 @@ fn parse_token_response(
 			content_type
 		};
 		tracing::warn!(status, content_type, body = %describe_body(body), "unreadable GitHub token response");
-		return Err(server_fn::ServerFnError::new(format!(
+		return Err(Refusal::new(format!(
 			"GitHub returned an unreadable token response (HTTP {status}, {content_type}): {}",
 			describe_body(body),
 		)));
@@ -136,7 +137,7 @@ type StoredGitHubUserToken = (String, Option<String>, Option<i64>, Option<i64>);
 
 #[cfg(not(target_arch = "wasm32"))]
 impl GitHubUserTokenResponse {
-	fn into_token(self) -> Result<GitHubUserToken, server_fn::ServerFnError> {
+	fn into_token(self) -> Result<GitHubUserToken, Refusal> {
 		let Some(access_token) = self.access_token.filter(|token| !token.is_empty()) else {
 			let message = match (self.error, self.error_description) {
 				(Some(error), Some(description)) => {
@@ -145,7 +146,7 @@ impl GitHubUserTokenResponse {
 				(Some(error), None) => format!("GitHub rejected the sign-in: {error}"),
 				(None, _) => "GitHub did not return an access token".to_owned(),
 			};
-			return Err(server_fn::ServerFnError::new(message));
+			return Err(Refusal::new(message));
 		};
 		let now = chrono::Utc::now().timestamp();
 		let access_token_expires_at = self.expires_in.map(|seconds| now + seconds);
@@ -155,7 +156,7 @@ impl GitHubUserTokenResponse {
 		if access_token_expires_at.is_some()
 			&& (refresh_token.is_none() || refresh_token_expires_at.is_none())
 		{
-			return Err(server_fn::ServerFnError::new(
+			return Err(Refusal::new(
 				"GitHub returned an expiring token without refresh credentials",
 			));
 		}
@@ -223,137 +224,169 @@ pub fn begin_sign_in(
 	Ok((url.into(), pending.cookie.encoded().to_string()))
 }
 
-// Leptos server functions must be async.
-#[allow(clippy::unused_async)]
-/// The GitHub authorization URL. Sign-in returns to `next` afterwards when it
-/// is a path on this site, and to the dashboard otherwise.
-#[cfg_attr(
-	not(target_arch = "wasm32"),
-	monochange_rpc_macros::api(crate = "leptoskit_rpc", tag = "auth")
-)]
-#[server(endpoint = "get_login_url")]
-pub async fn get_login_url(next: Option<String>) -> Result<String, server_fn::ServerFnError> {
-	use std::sync::Arc;
-
-	use leptos_axum::ResponseOptions;
-
-	let state: Arc<monochange_app_api::AppState> = expect_context();
-	let (url, cookie) = begin_sign_in(&state, next.as_deref())
-		.map_err(|error| server_fn::ServerFnError::new(format!("OAuth sign-in: {error}")))?;
-	let resp = expect_context::<ResponseOptions>();
-	resp.append_header(
-		axum::http::header::SET_COOKIE,
-		axum::http::HeaderValue::from_str(&cookie)
-			.map_err(|error| server_fn::ServerFnError::new(format!("Cookie: {error}")))?,
-	);
-
-	Ok(url)
+/// A sign-in GitHub sent back to the browser that started it. Claiming it
+/// spends its state, so it can be finished once.
+#[cfg(not(target_arch = "wasm32"))]
+pub struct ClaimedSignIn<'a> {
+	state: &'a monochange_app_api::AppState,
+	code_verifier: Option<String>,
+	return_to: String,
+	/// Bounds how many exchanges with GitHub run at once.
+	_slot: tokio::sync::SemaphorePermit<'a>,
 }
 
-#[cfg_attr(
-	not(target_arch = "wasm32"),
-	monochange_rpc_macros::api(crate = "leptoskit_rpc", tag = "auth")
-)]
-#[server(endpoint = "exchange_code")]
-pub async fn exchange_code(
-	code: String,
-	state_param: String,
-) -> Result<SessionUser, server_fn::ServerFnError> {
-	use std::sync::Arc;
+/// A finished sign-in.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Debug)]
+pub struct SignIn {
+	pub user: SessionUser,
+	/// The value of the browser's session cookie.
+	pub token: String,
+	/// The path on this site to continue at.
+	pub return_to: String,
+}
 
-	use axum_extra::extract::cookie::CookieJar;
-	use leptos_axum::ResponseOptions;
-	use leptos_axum::extract;
-
-	let state: Arc<monochange_app_api::AppState> = expect_context();
-	let jar: CookieJar = extract().await?;
+/// Claims the sign-in that `state_param` names for the browser holding `jar`.
+///
+/// # Errors
+/// Refuses a state this browser didn't start or that was used before. A busy
+/// or failing server refuses too, and leaves the state unspent.
+#[cfg(not(target_arch = "wasm32"))]
+pub async fn claim_sign_in<'a>(
+	state: &'a monochange_app_api::AppState,
+	jar: &axum_extra::extract::cookie::CookieJar,
+	state_param: &str,
+) -> Result<ClaimedSignIn<'a>, Refusal> {
 	let verified =
-		monochange_app_api::oauth::verify_login_state(&state.jwt_secret, &jar, &state_param)
-			.map_err(|_| server_fn::ServerFnError::new("Invalid or expired OAuth state"))?;
-	let _exchange_slot = state
+		monochange_app_api::oauth::verify_login_state(&state.jwt_secret, jar, state_param)
+			.map_err(|_| Refusal::new("Invalid or expired OAuth state"))?;
+	let slot = state
 		.oauth_exchange_slots
 		.try_acquire()
-		.map_err(|_| server_fn::ServerFnError::new("Sign-in is busy. Try again shortly."))?;
+		.map_err(|_| Refusal::new("Sign-in is busy. Try again shortly."))?;
 	let consumed =
-		monochange_app_db::oauth::consume_state(&state.db, &state_param, verified.expires_at)
+		monochange_app_db::oauth::consume_state(&state.db, state_param, verified.expires_at)
 			.await
 			.map_err(|error| {
 				tracing::error!(error = %monochange_app_db::describe(&error), "failed to consume OAuth state");
-				server_fn::ServerFnError::new(
-					"Sign-in is temporarily unavailable. Try again shortly.",
-				)
+				Refusal::new("Sign-in is temporarily unavailable. Try again shortly.")
 			})?;
 
 	if !consumed {
-		return Err(server_fn::ServerFnError::new(
-			"Invalid or expired OAuth state",
-		));
+		return Err(Refusal::new("Invalid or expired OAuth state"));
 	}
 
-	let return_to = verified
-		.return_to
-		.unwrap_or_else(|| "/dashboard".to_owned());
-	let resp = expect_context::<ResponseOptions>();
-	let cookie = monochange_app_api::oauth::clear_login_state();
-	resp.append_header(
-		axum::http::header::SET_COOKIE,
-		axum::http::HeaderValue::from_str(&cookie.encoded().to_string())
-			.map_err(|error| server_fn::ServerFnError::new(format!("Cookie: {error}")))?,
-	);
+	Ok(ClaimedSignIn {
+		state,
+		code_verifier: verified.code_verifier,
+		return_to: verified
+			.return_to
+			.unwrap_or_else(|| "/dashboard".to_owned()),
+		_slot: slot,
+	})
+}
 
-	let mut token_form = vec![
-		("client_id", state.github_client_id.clone()),
-		("client_secret", state.github_client_secret.clone()),
-		("code", code),
-		("redirect_uri", state.github_callback_url.clone()),
-	];
+#[cfg(not(target_arch = "wasm32"))]
+impl ClaimedSignIn<'_> {
+	/// Exchanges GitHub's `code` for the account it belongs to, and signs that
+	/// account in.
+	///
+	/// # Errors
+	/// Refuses when GitHub rejects the code or can't be read, and when the
+	/// account can't be saved.
+	pub async fn finish(self, code: &str) -> Result<SignIn, Refusal> {
+		let state = self.state;
+		let mut token_form = vec![
+			("client_id", state.github_client_id.as_str()),
+			("client_secret", state.github_client_secret.as_str()),
+			("code", code),
+			("redirect_uri", state.github_callback_url.as_str()),
+		];
 
-	if let Some(verifier) = verified.code_verifier {
-		token_form.push(("code_verifier", verifier));
+		if let Some(verifier) = &self.code_verifier {
+			token_form.push(("code_verifier", verifier));
+		}
+
+		let token_response = state
+			.http
+			.post(format!(
+				"{}/login/oauth/access_token",
+				state.github_oauth_origin.trim_end_matches('/'),
+			))
+			.header("Accept", "application/json")
+			.form(&token_form)
+			.timeout(std::time::Duration::from_secs(10))
+			.send()
+			.await
+			.map_err(|error| Refusal::new(format!("Token: {error}")))?;
+		let github_token = read_token_response(token_response).await?;
+		let account = github_account(state, &github_token.access_token).await?;
+		let (user_id, plan_tier, session_epoch) =
+			save_account(state, &account, &github_token).await?;
+		let token = monochange_app_api::create_token(
+			&state.jwt_secret,
+			user_id,
+			account.id,
+			&account.login,
+			session_epoch,
+		)
+		.map_err(|error| Refusal::new(format!("JWT: {error}")))?;
+
+		Ok(SignIn {
+			user: SessionUser {
+				github_id: account.id,
+				github_login: account.login,
+				github_avatar_url: account.avatar_url,
+				plan_tier,
+			},
+			token,
+			return_to: self.return_to,
+		})
 	}
+}
 
-	let token_response = state
-		.http
-		.post(format!(
-			"{}/login/oauth/access_token",
-			state.github_oauth_origin.trim_end_matches('/'),
-		))
-		.header("Accept", "application/json")
-		.form(&token_form)
-		.timeout(std::time::Duration::from_secs(10))
-		.send()
-		.await
-		.map_err(|e| server_fn::ServerFnError::new(format!("Token: {e}")))?;
-	let token_response = read_token_response(token_response).await?;
+/// The GitHub account an access token belongs to.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Deserialize)]
+struct GitHubAccount {
+	id: i64,
+	login: String,
+	avatar_url: Option<String>,
+}
 
-	let gh_user: serde_json::Value = state
+#[cfg(not(target_arch = "wasm32"))]
+async fn github_account(
+	state: &monochange_app_api::AppState,
+	access_token: &str,
+) -> Result<GitHubAccount, Refusal> {
+	let account: serde_json::Value = state
 		.http
 		.get(format!("{}/user", state.github_api_origin))
-		.header(
-			"Authorization",
-			format!("Bearer {}", token_response.access_token),
-		)
+		.header("Authorization", format!("Bearer {access_token}"))
 		.header("User-Agent", "monochange-app")
 		.send()
 		.await
-		.map_err(|e| server_fn::ServerFnError::new(format!("User: {e}")))?
+		.map_err(|error| Refusal::new(format!("User: {error}")))?
 		.json()
 		.await
-		.map_err(|e| server_fn::ServerFnError::new(format!("Parse: {e}")))?;
+		.map_err(|error| Refusal::new(format!("Parse: {error}")))?;
 
-	let github_id = gh_user["id"]
-		.as_i64()
-		.filter(|id| *id > 0)
-		.ok_or_else(|| server_fn::ServerFnError::new("Invalid GitHub user"))?;
-	let login = gh_user["login"]
-		.as_str()
-		.filter(|login| !login.is_empty())
-		.ok_or_else(|| server_fn::ServerFnError::new("Invalid GitHub user"))?
-		.to_string();
-	let avatar = gh_user["avatar_url"].as_str().map(String::from);
+	serde_json::from_value::<GitHubAccount>(account)
+		.ok()
+		.filter(|account| account.id > 0 && !account.login.is_empty())
+		.ok_or_else(|| Refusal::new("Invalid GitHub user"))
+}
 
+/// Saves the account and its sealed tokens, and returns its id, plan, and
+/// session epoch.
+#[cfg(not(target_arch = "wasm32"))]
+async fn save_account(
+	state: &monochange_app_api::AppState,
+	account: &GitHubAccount,
+	token: &GitHubUserToken,
+) -> Result<(i32, String, i64), Refusal> {
 	// OAuth and installation webhooks can arrive together for the same user.
-	let (user_id, plan_tier, session_epoch): (i32, String, i64) = monochange_app_db::sql::query(
+	monochange_app_db::sql::query(
 		"INSERT INTO users (
 			github_id, github_login, github_avatar_url, github_access_token,
 			github_refresh_token, github_access_token_expires_at,
@@ -366,62 +399,35 @@ pub async fn exchange_code(
 		 github_refresh_token_expires_at = excluded.github_refresh_token_expires_at,
 		 updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') RETURNING id, plan_tier, session_epoch",
 	)
-	.bind(github_id)
-	.bind(&login)
-	.bind(&avatar)
-	.bind(state.token_vault.seal(&token_response.access_token))
+	.bind(account.id)
+	.bind(&account.login)
+	.bind(&account.avatar_url)
+	.bind(state.token_vault.seal(&token.access_token))
 	.bind(
-		token_response
+		token
 			.refresh_token
 			.as_ref()
 			.map(|token| state.token_vault.seal(token)),
 	)
-	.bind(token_response.access_token_expires_at)
-	.bind(token_response.refresh_token_expires_at)
+	.bind(token.access_token_expires_at)
+	.bind(token.refresh_token_expires_at)
 	.one(&state.db)
 	.await
-	.map_err(|error| database_error("Save user", &error))?;
-
-	// JWT
-	let token = monochange_app_api::create_token(
-		&state.jwt_secret,
-		user_id,
-		github_id,
-		&login,
-		session_epoch,
-	)
-	.map_err(|e| server_fn::ServerFnError::new(format!("JWT: {e}")))?;
-
-	// Cookie
-	let cookie = monochange_app_api::oauth::session_cookie(token);
-
-	resp.append_header(
-		axum::http::header::SET_COOKIE,
-		axum::http::HeaderValue::from_str(&cookie.encoded().to_string())
-			.map_err(|error| server_fn::ServerFnError::new(format!("Cookie: {error}")))?,
-	);
-
-	leptos_axum::redirect(&return_to, false);
-	Ok(SessionUser {
-		github_id,
-		github_login: login,
-		github_avatar_url: avatar,
-		plan_tier,
-	})
+	.map_err(|error| database_error("Save user", &error))
 }
 
 /// Logs what the database reported, and tells the caller only which step failed.
 #[cfg(not(target_arch = "wasm32"))]
-fn database_error(step: &str, error: &monochange_app_db::DbError) -> server_fn::ServerFnError {
+fn database_error(step: &str, error: &monochange_app_db::DbError) -> Refusal {
 	tracing::error!(error = %monochange_app_db::describe(error), step, "sign-in database error");
-	server_fn::ServerFnError::new(format!("{step}: {error}"))
+	Refusal::new(format!("{step}: {error}"))
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 async fn read_stored_github_token(
 	state: &monochange_app_api::AppState,
 	user_id: i32,
-) -> Result<(String, Option<String>, Option<i64>, Option<i64>), server_fn::ServerFnError> {
+) -> Result<(String, Option<String>, Option<i64>, Option<i64>), Refusal> {
 	let stored: Option<StoredGitHubUserToken> = monochange_app_db::sql::query(
 		"SELECT github_access_token, github_refresh_token,
 		        github_access_token_expires_at, github_refresh_token_expires_at
@@ -434,7 +440,7 @@ async fn read_stored_github_token(
 	let Some((stored_access_token, stored_refresh_token, access_expires_at, refresh_expires_at)) =
 		stored
 	else {
-		return Err(server_fn::ServerFnError::new("Invalid session"));
+		return Err(Refusal::new("Invalid session"));
 	};
 
 	// Rows written before token sealing existed still hold plaintext values;
@@ -444,18 +450,18 @@ async fn read_stored_github_token(
 		.open(&stored_access_token)
 		.map_err(|error| {
 			tracing::warn!(%error, "stored GitHub access token could not be unsealed");
-			server_fn::ServerFnError::new("please sign in again to verify organization access")
+			Refusal::new("please sign in again to verify organization access")
 		})?;
 	let refresh_token = stored_refresh_token
 		.map(|token| state.token_vault.open(&token))
 		.transpose()
 		.map_err(|error| {
 			tracing::warn!(%error, "stored GitHub refresh token could not be unsealed");
-			server_fn::ServerFnError::new("please sign in again to verify organization access")
+			Refusal::new("please sign in again to verify organization access")
 		})?;
 
 	if access_token.trim().is_empty() {
-		return Err(server_fn::ServerFnError::new(
+		return Err(Refusal::new(
 			"please sign in again to verify organization access",
 		));
 	}
@@ -472,7 +478,7 @@ async fn read_stored_github_token(
 pub(crate) async fn github_user_access_token(
 	state: &monochange_app_api::AppState,
 	user_id: i32,
-) -> Result<String, server_fn::ServerFnError> {
+) -> Result<String, Refusal> {
 	// Fast path: check token freshness without serializing all users behind the
 	// global refresh mutex.
 	let (access_token, _, access_expires_at, _) = read_stored_github_token(state, user_id).await?;
@@ -494,9 +500,7 @@ pub(crate) async fn github_user_access_token(
 	let refresh_token = refresh_token
 		.filter(|token| !token.is_empty())
 		.filter(|_| refresh_expires_at.is_some_and(|expires_at| expires_at > now + 60))
-		.ok_or_else(|| {
-			server_fn::ServerFnError::new("please sign in again to verify organization access")
-		})?;
+		.ok_or_else(|| Refusal::new("please sign in again to verify organization access"))?;
 	let token_form = [
 		("client_id", state.github_client_id.clone()),
 		("client_secret", state.github_client_secret.clone()),
@@ -515,11 +519,11 @@ pub(crate) async fn github_user_access_token(
 		.await
 		.map_err(|error| {
 			tracing::warn!(%error, "GitHub user token refresh failed");
-			server_fn::ServerFnError::new("please sign in again to verify organization access")
+			Refusal::new("please sign in again to verify organization access")
 		})?;
 	let refreshed = read_token_response(refreshed).await.map_err(|error| {
 		tracing::warn!(%error, "GitHub user token refresh response was invalid");
-		server_fn::ServerFnError::new("please sign in again to verify organization access")
+		Refusal::new("please sign in again to verify organization access")
 	})?;
 
 	monochange_app_db::sql::query(

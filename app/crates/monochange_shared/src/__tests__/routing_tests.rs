@@ -1,12 +1,9 @@
-//! Path-to-surface classification shared by the website and projects entries.
+//! Which pages the projects entry renders, and which links leave it.
 
 use rstest::rstest;
 
-use super::Surface;
 use super::cross_surface_target;
 use super::is_projects_path;
-use super::is_public_ssr_path;
-use super::surface_for_path;
 
 #[rstest]
 #[case("/projects", true)]
@@ -31,64 +28,21 @@ fn paths_classify_by_owner(#[case] path: &str, #[case] projects: bool) {
 }
 
 #[rstest]
-#[case("/", true)]
-#[case("/install", true)]
-#[case("/install/", true)]
-#[case("/pricing", true)]
-#[case("/pricing#demo", true)]
-#[case("/changelog", true)]
-#[case("/login", true)]
-#[case("/login?next=%2Fprojects", true)]
-#[case("/book", true)]
-#[case("/book/", true)]
-#[case("/book/guide/02-setup", true)]
-#[case("/bookish", false)]
-#[case("/dashboard", false)]
-#[case("/account", false)]
-#[case("/connect", false)]
-#[case("/auth/callback", false)]
-#[case("/projects", false)]
-#[case("/p/acme/web", false)]
-#[case("", false)]
-fn paths_classify_public_ssr_routes(#[case] path: &str, #[case] expected: bool) {
-	assert_eq!(is_public_ssr_path(path), expected, "{path}");
-}
-
-#[rstest]
-#[case("/p/acme/web", Surface::Projects)]
-#[case("/projects/acme", Surface::Projects)]
-#[case("/", Surface::Website)]
-#[case("/changelog", Surface::Website)]
-fn surfaces_match_paths(#[case] path: &str, #[case] expected: Surface) {
-	assert_eq!(surface_for_path(path), expected);
-}
-
-#[rstest]
-// Navigating from the website into product routes reloads the document.
+// Only the projects pages have a client router, so every other link is a
+// document navigation.
 #[case("/", "/projects", Some("_self"))]
-#[case("/login", "/projects", Some("_self"))]
 #[case("/dashboard", "/projects/acme", Some("_self"))]
-#[case("/", "/login?next=%2Fprojects", None)]
-// Crossing between hydrated website routes and pure-SSR public routes reloads the document.
 #[case("/dashboard", "/install", Some("_self"))]
-#[case("/dashboard", "/book", Some("_self"))]
-#[case("/dashboard", "/", Some("_self"))]
-#[case("/account", "/pricing", Some("_self"))]
-#[case("/auth/callback", "/login", Some("_self"))]
-#[case("/", "/dashboard", Some("_self"))]
-#[case("/book", "/account", Some("_self"))]
-// Navigating from projects back to website surfaces reloads the document.
+#[case("/dashboard", "/account", Some("_self"))]
+#[case("/", "/pricing#demo", Some("_self"))]
 #[case("/projects", "/dashboard", Some("_self"))]
 #[case("/projects/acme", "/account", Some("_self"))]
 #[case("/p/acme/web", "/login?next=%2Fp%2Facme%2Fweb", Some("_self"))]
-// Links inside one entry stay client-side (or stay within pure-SSR documents).
+// Links between the projects pages stay client-side.
 #[case("/projects", "/projects/acme", None)]
-#[case("/projects/acme", "/projects", None)]
+#[case("/projects/acme", "/projects?q=web", None)]
 #[case("/p/acme/web", "/p/acme/other", None)]
-#[case("/dashboard", "/account", None)]
-#[case("/account", "/dashboard", None)]
-#[case("/", "/install", None)]
-#[case("/", "/pricing#demo", None)]
+#[case("/p/acme/web", "/projects/acme", None)]
 // External and non-path hrefs are never intercepted in the first place.
 #[case("/", "https://github.com/monochange/monochange", None)]
 #[case("/projects", "#share", None)]

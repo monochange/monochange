@@ -123,46 +123,29 @@ async fn the_account_menu_holds_every_account_action_behind_one_toggle() {
 }
 
 #[tokio::test]
-async fn the_account_menu_on_the_website_keeps_navigation_client_side() {
-	let hydrated = crate::tests::render_at("/dashboard", || {
-		view! { <AccountControls user=user(Some("https://avatars.example/octo.png")) sign_out=ServerAction::new() menu=AccountMenu::new() /> }
-	})
-	.await;
+async fn the_account_menu_leaves_the_website_by_document_navigation() {
+	for (path, projects_link) in [
+		("/dashboard", "bg-brand-100 text-brand-800"),
+		("/", "bg-brand-700 text-white"),
+	] {
+		let html = crate::tests::render_at(path, || {
+			view! { <AccountControls user=user(Some("https://avatars.example/octo.png")) sign_out=ServerAction::new() menu=AccountMenu::new() /> }
+		})
+		.await;
 
-	assert!(!hydrated.contains("aria-current"), "{hydrated}");
-	assert!(
-		hydrated.contains("bg-brand-100 text-brand-800"),
-		"{hydrated}"
-	);
-	assert!(
-		!hydrated.contains("href=\"/dashboard\" target"),
-		"{hydrated}"
-	);
-	assert!(!hydrated.contains("href=\"/account\" target"), "{hydrated}");
-	assert!(
-		hydrated.contains("href=\"/projects\" target=\"_self\""),
-		"{hydrated}"
-	);
-	assert!(
-		hydrated.contains("src=\"https://avatars.example/octo.png\""),
-		"{hydrated}"
-	);
-
-	// Pure-SSR public pages cross into the hydrated website entry with a
-	// document navigation so /dashboard and /account boot their WASM runtime.
-	let public = crate::tests::render_at("/", || {
-		view! { <AccountControls user=user(Some("https://avatars.example/octo.png")) sign_out=ServerAction::new() menu=AccountMenu::new() /> }
-	})
-	.await;
-	assert!(public.contains("bg-brand-700 text-white"), "{public}");
-	assert!(
-		public.contains("href=\"/dashboard\" target=\"_self\""),
-		"{public}"
-	);
-	assert!(
-		public.contains("href=\"/account\" target=\"_self\""),
-		"{public}"
-	);
+		assert!(!html.contains("aria-current"), "{html}");
+		assert!(html.contains(projects_link), "{html}");
+		for page in ["/projects", "/dashboard", "/account"] {
+			assert!(
+				html.contains(&format!("href=\"{page}\" target=\"_self\"")),
+				"{html}"
+			);
+		}
+		assert!(
+			html.contains("src=\"https://avatars.example/octo.png\""),
+			"{html}"
+		);
+	}
 }
 
 #[tokio::test]

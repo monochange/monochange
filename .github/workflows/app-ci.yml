@@ -25,8 +25,10 @@ on:
       - "scripts/npm/tests/digitalocean-rollout.test.ts"
       - "scripts/npm/tests/public-chrome.test.ts"
       - "scripts/npm/tests/resolve-app-release-notes.test.ts"
+      - "scripts/npm/tests/script-coverage.ts"
       - "scripts/npm/tests/theme-init.test.ts"
       - "scripts/npm/tests/website-size.test.ts"
+      - "scripts/npm/tests/workspace.test.ts"
       - "package.json"
       - "pnpm-lock.yaml"
   pull_request:
@@ -51,8 +53,10 @@ on:
       - "scripts/npm/tests/digitalocean-rollout.test.ts"
       - "scripts/npm/tests/public-chrome.test.ts"
       - "scripts/npm/tests/resolve-app-release-notes.test.ts"
+      - "scripts/npm/tests/script-coverage.ts"
       - "scripts/npm/tests/theme-init.test.ts"
       - "scripts/npm/tests/website-size.test.ts"
+      - "scripts/npm/tests/workspace.test.ts"
       - "package.json"
       - "pnpm-lock.yaml"
   merge_group:
@@ -100,6 +104,7 @@ jobs:
           scripts/npm/tests/deferred-hydration.test.ts
           scripts/npm/tests/theme-init.test.ts
           scripts/npm/tests/website-size.test.ts
+          scripts/npm/tests/workspace.test.ts
 
       - name: rehearse encrypted Cloud backup and restore
         run: |

@@ -1,5 +1,6 @@
 //! Per-client rate limits for Leptos server functions, REST endpoints under
-//! `/api`, and the OAuth pages that initiate provider work during SSR.
+//! `/api`, the sign-in pages, and the routes beside the workspace pages that
+//! change an account or look something up at GitHub.
 //!
 //! Every limit is a [`governor`] GCRA bucket: a client may spend a burst of
 //! requests at once, and the bucket refills one request at a time at the
@@ -8,7 +9,7 @@
 //! network address. Everyone else shares a smaller bucket per client address.
 //!
 //! `/login` and `/auth/callback` always spend the address bucket, including
-//! when the browser carries a session. Other pages, hydration assets,
+//! when the browser carries a session. The pages themselves, hydration assets,
 //! `/health`, and GitHub webhooks are not limited.
 //! GitHub never redelivers a dropped webhook on its own and every delivery is
 //! already authenticated by its signature, so limiting it would only lose
@@ -19,7 +20,8 @@
 //! encoded `ServerFnError`, so the Leptos client shows the message instead of
 //! failing to decode the body; RPC operations reject with the JSON body their
 //! callers read other failures from, and REST endpoints with the same JSON
-//! `{"message": ...}` body as their other errors. OAuth pages return plain text.
+//! `{"message": ...}` body as their other errors. Pages and forms return plain
+//! text, which the workspace script shows beside the form.
 
 use std::collections::HashSet;
 use std::hash::Hash;
@@ -190,6 +192,8 @@ enum Surface {
 	Operation(FailureBody),
 	Rest,
 	OAuth,
+	/// A form, or a notice that the dashboard loads.
+	Page,
 }
 
 /// The outcome of counting one request.
@@ -248,7 +252,7 @@ impl Decision {
 				Json(body.json(StatusCode::TOO_MANY_REQUESTS, "rate_limited", &message))
 					.into_response()
 			}
-			Surface::OAuth => message.into_response(),
+			Surface::OAuth | Surface::Page => message.into_response(),
 		};
 		*response.status_mut() = StatusCode::TOO_MANY_REQUESTS;
 		response.headers_mut().extend(self.headers());
@@ -305,23 +309,13 @@ impl RateLimit {
 	}
 
 	fn surface(&self, path: &str) -> Option<Surface> {
-		// The SSR fallback parses this absolute URL before matching its routes.
-		// Only allocate and normalize when the path contains a segment that could
-		// resolve to `/login` or `/auth/callback`.
-		let oauth_page = (path.contains("login") || path.contains("auth")) && {
-			let rendered_url = format!("http://leptos.dev{path}");
-			leptos_router::location::RequestUrl::new(&rendered_url)
-				.parse()
-				.is_ok_and(|url| {
-					matches!(
-						url.path().trim_end_matches('/'),
-						"/login" | "/auth/callback"
-					)
-				})
-		};
-
-		if oauth_page {
+		if matches!(path, "/login" | "/auth/callback") {
 			Some(Surface::OAuth)
+		} else if ["/account/", "/connect/", "/repositories/"]
+			.iter()
+			.any(|page| path.starts_with(page))
+		{
+			Some(Surface::Page)
 		} else if let Some(body) = FailureBody::of(path) {
 			Some(Surface::Operation(body))
 		} else if self.limits.server_fn_paths.contains(path) {

@@ -332,108 +332,23 @@ fn router(state: &Arc<AppState>) -> Router {
 	crate::router::build_router(state, options, rate_limit)
 }
 
-fn oauth_limited_router(state: &Arc<AppState>) -> Router {
-	use crate::rate_limit::RateLimit;
-	use crate::rate_limit::RateLimitConfig;
-	use crate::rate_limit::RateLimitTier;
-
-	let tier = RateLimitTier {
-		per_minute: std::num::NonZeroU32::new(1).unwrap(),
-		burst: std::num::NonZeroU32::new(1).unwrap(),
-	};
-	let limit = RateLimit::new(
-		RateLimitConfig {
-			anonymous: tier,
-			authenticated: tier,
-		},
-		state.jwt_secret.clone(),
-		std::iter::empty(),
-	);
-
-	router(state).layer(axum::middleware::from_fn_with_state(
-		limit,
-		crate::rate_limit::limit,
-	))
-}
-
 #[rstest::rstest]
 #[case("/./login")]
 #[case("/%2e/login")]
 #[case("/unused/../login")]
 #[case("/unused/%2e%2e/login")]
-#[tokio::test]
-async fn fallback_login_aliases_never_start_a_sign_in(#[case] path: &str) {
-	let server = MockServer::start_async().await;
-	let app = oauth_limited_router(&state(&server).await);
-	let request = || {
-		// Host makes leptos_axum build an absolute RequestUrl so url::Url collapses
-		// `.` / `..` the same way rate_limit::surface classifies these aliases.
-		let request = Request::builder()
-			.uri(path)
-			.header(HOST, "leptos.dev")
-			.body(Body::empty())
-			.unwrap();
-		assert_eq!(request.uri().path(), path);
-		request
-	};
-	let first = app.clone().oneshot(request()).await.unwrap();
-
-	assert_eq!(first.status(), StatusCode::NOT_FOUND);
-	assert!(!first.headers().contains_key(SET_COOKIE));
-	assert!(!html(first).await.contains("/login/oauth/authorize"));
-	let second = app.oneshot(request()).await.unwrap();
-
-	assert_eq!(second.status(), StatusCode::TOO_MANY_REQUESTS);
-	assert!(!second.headers().contains_key(SET_COOKIE));
-}
-
-#[rstest::rstest]
 #[case("/auth/./callback")]
 #[case("/%2e/auth/callback")]
 #[case("/auth/%2E/callback")]
 #[case("/unused/../auth/callback")]
 #[case("/unused/%2e%2e/auth/callback")]
-#[tokio::test]
-async fn fallback_callback_aliases_are_limited_before_provider_work(#[case] path: &str) {
-	let server = MockServer::start_async().await;
-	let exchange = server
-		.mock_async(|when, then| {
-			when.method(POST).path("/login/oauth/access_token");
-			then.json_body(serde_json::json!({"error": "bad_verification_code"}));
-		})
-		.await;
-	let state = state(&server).await;
-	let app = oauth_limited_router(&state);
-	let request = || {
-		let pending = oauth::login_state(&state.jwt_secret).unwrap();
-		let request = Request::builder()
-			.uri(format!("{path}?code=invalid&state={}", pending.state))
-			.header(HOST, "leptos.dev")
-			.header(COOKIE, pending.cookie.to_string())
-			.body(Body::empty())
-			.unwrap();
-		assert_eq!(request.uri().path(), path);
-		request
-	};
-	let first = app.clone().oneshot(request()).await.unwrap();
-	assert_eq!(first.status(), StatusCode::NOT_FOUND);
-	let _ = html(first).await;
-
-	exchange.assert_calls_async(1).await;
-	let second = app.oneshot(request()).await.unwrap();
-
-	assert_eq!(second.status(), StatusCode::TOO_MANY_REQUESTS);
-	exchange.assert_calls_async(1).await;
-}
-
-#[rstest::rstest]
 #[case("/%6cogin")]
 #[case("/auth/%63allback")]
 #[case("//login")]
 #[case("//auth/callback")]
 #[case("/auth//callback")]
 #[tokio::test]
-async fn unmatched_static_oauth_aliases_do_not_run_provider_work(#[case] path: &str) {
+async fn aliases_of_the_sign_in_pages_do_not_run_provider_work(#[case] path: &str) {
 	let server = MockServer::start_async().await;
 	let exchange = server
 		.mock_async(|when, then| {
@@ -443,8 +358,11 @@ async fn unmatched_static_oauth_aliases_do_not_run_provider_work(#[case] path: &
 		.await;
 	let state = state(&server).await;
 	let pending = oauth::login_state(&state.jwt_secret).unwrap();
+	// Host makes leptos_axum build an absolute RequestUrl, so its router sees
+	// `.` and `..` collapsed.
 	let request = Request::builder()
 		.uri(format!("{path}?code=invalid&state={}", pending.state))
+		.header(HOST, "leptos.dev")
 		.header(COOKIE, pending.cookie.to_string())
 		.body(Body::empty())
 		.unwrap();
@@ -453,7 +371,7 @@ async fn unmatched_static_oauth_aliases_do_not_run_provider_work(#[case] path: &
 	assert_eq!(response.status(), StatusCode::NOT_FOUND);
 
 	assert!(!response.headers().contains_key(SET_COOKIE));
-	let _ = html(response).await;
+	assert!(!html(response).await.contains("/login/oauth/authorize"));
 	exchange.assert_calls_async(0).await;
 }
 
@@ -611,7 +529,7 @@ async fn portal_sign_in_returns_to_the_portal_it_started_from() {
 		)
 		.await
 		.unwrap();
-	assert_eq!(response.status(), StatusCode::FOUND);
+	assert_eq!(response.status(), StatusCode::SEE_OTHER);
 	assert_eq!(response.headers()[LOCATION], "/p/alice/pocketbook#roadmap");
 }
 
@@ -682,25 +600,18 @@ async fn configured_dashboard_connects_to_verified_app_and_shows_suspended_repos
 	assert!(body.contains("Connect repositories on GitHub"));
 	assert!(body.contains("alice/private"));
 	assert!(body.contains("Installation suspended"));
-	assert!(!body.contains("Repository connection is unavailable"));
-	// The installation still lacks checks access, so the dashboard links to
-	// its GitHub settings page for approval.
-	assert!(body.contains("Checks: write (now none)"), "{body}");
-	assert!(body.contains("href=\"https://github.com/settings/installations/1001\""));
+	// The page asks GitHub once for the app and once to link the legacy row.
+	metadata.assert_calls_async(1).await;
+	installation.assert_calls_async(1).await;
 
-	// The installation link and requested permissions share `/app` metadata in AuthCache
-	// (1 call when installation_url populates the cache first, at most 2 if both race on cold start).
-	let metadata_calls = metadata.calls_async().await;
-	assert!(
-		(1..=2).contains(&metadata_calls),
-		"first visit made {metadata_calls} /app metadata requests"
-	);
-	// Concurrent organization, permission, and model-config resources may all see the legacy row.
-	let installation_calls = installation.calls_async().await;
-	assert!(
-		(2..=4).contains(&installation_calls),
-		"first visit made {installation_calls} installation requests"
-	);
+	// The installation still lacks checks access, so the notice links to its
+	// GitHub settings page for approval. The cached app metadata serves it.
+	let notice = page_html(&app, "/repositories/permissions", &cookie).await;
+	assert!(notice.contains("Checks: write (now none)"), "{notice}");
+	assert!(notice.contains("href=\"https://github.com/settings/installations/1001\""));
+	metadata.assert_calls_async(1).await;
+	installation.assert_calls_async(2).await;
+
 	let (provider, external_id, account_type, status): (String, i64, String, String) =
 		sql::query("SELECT o.provider, o.github_id, o.account_type, i.target_type FROM installations i JOIN organizations o ON o.id = i.organization_id WHERE i.id = 1")
 			.one(&state.db)
@@ -719,10 +630,8 @@ async fn configured_dashboard_connects_to_verified_app_and_shows_suspended_repos
 	let revisit = dashboard_html(&app, &cookie).await;
 	assert!(revisit.contains("alice/private"));
 	assert!(revisit.contains("Installation suspended"));
-	metadata.assert_calls_async(metadata_calls).await;
-	installation
-		.assert_calls_async(installation_calls + 1)
-		.await;
+	metadata.assert_calls_async(1).await;
+	installation.assert_calls_async(2).await;
 }
 
 #[tokio::test]
@@ -757,7 +666,7 @@ async fn failed_app_metadata_dashboard_shows_retry_without_unverified_install_li
 }
 
 #[tokio::test]
-async fn callback_delivers_session_cookie_before_showing_success_and_dashboard_uses_it() {
+async fn callback_delivers_the_session_cookie_that_the_dashboard_uses() {
 	let server = MockServer::start_async().await;
 	let token = server
 		.mock_async(|when, then| {
@@ -800,7 +709,7 @@ async fn callback_delivers_session_cookie_before_showing_success_and_dashboard_u
 		)
 		.await
 		.unwrap();
-	assert_eq!(response.status(), StatusCode::FOUND);
+	assert_eq!(response.status(), StatusCode::SEE_OTHER);
 
 	assert_eq!(response.headers()[LOCATION], "/dashboard");
 	let cookies: Vec<_> = response
@@ -813,11 +722,6 @@ async fn callback_delivers_session_cookie_before_showing_success_and_dashboard_u
 				.into_owned()
 		})
 		.collect();
-	let body = html(response).await;
-	assert!(
-		body.contains("You're signed in."),
-		"callback did not succeed"
-	);
 	token.assert_async().await;
 	user.assert_async().await;
 	let stored: (String, String, i64, i64) = sql::query(
@@ -934,8 +838,8 @@ async fn simultaneous_callbacks_share_one_identity_and_preserve_an_existing_work
 	let app = router(&state);
 
 	let (first, second) = tokio::join!(app.clone().oneshot(request()), app.oneshot(request()));
-	assert_eq!(first.unwrap().status(), StatusCode::FOUND);
-	assert_eq!(second.unwrap().status(), StatusCode::FOUND);
+	assert_eq!(first.unwrap().status(), StatusCode::SEE_OTHER);
+	assert_eq!(second.unwrap().status(), StatusCode::SEE_OTHER);
 	let identity: (i32, String, String) =
 		sql::query("SELECT id, plan_tier, github_access_token FROM users WHERE github_id = 101")
 			.one(&state.db)
