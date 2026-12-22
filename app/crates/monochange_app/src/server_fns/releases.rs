@@ -1,19 +1,13 @@
 //! Website-owned presentation of monochange's structured release notes.
 
-use leptos::server;
 pub use monochange_shared::WebsiteEntry;
 pub use monochange_shared::WebsiteRelease;
 pub use monochange_shared::WebsiteSection;
 
 /// Load the release artifacts shipped with this application image. The error is
 /// the message a visitor can see; the log says what went wrong.
-#[cfg(not(target_arch = "wasm32"))]
 pub async fn website_releases() -> Result<Vec<WebsiteRelease>, &'static str> {
-	let site = std::env::var_os("LEPTOS_SITE_ROOT").map_or_else(
-		|| std::path::PathBuf::from("target/site"),
-		std::path::PathBuf::from,
-	);
-	load_releases(&site.join("releases"))
+	load_releases(&crate::site_root().join("releases"))
 		.await
 		.map_err(|error| {
 			tracing::error!(%error, "website release notes could not be loaded");
@@ -21,22 +15,8 @@ pub async fn website_releases() -> Result<Vec<WebsiteRelease>, &'static str> {
 		})
 }
 
-/// The release artifacts shipped with this application image.
-#[cfg_attr(
-	not(target_arch = "wasm32"),
-	monochange_rpc_macros::api(crate = "leptoskit_rpc", tag = "releases")
-)]
-#[server(endpoint = "get_website_releases")]
-pub async fn get_website_releases() -> Result<Vec<WebsiteRelease>, server_fn::ServerFnError> {
-	website_releases()
-		.await
-		.map_err(server_fn::ServerFnError::new)
-}
-
-#[cfg(not(target_arch = "wasm32"))]
 type ReleaseFingerprint = Vec<(std::ffi::OsString, u64, Option<std::time::SystemTime>)>;
 
-#[cfg(not(target_arch = "wasm32"))]
 type ReleasesCache =
 	std::collections::HashMap<std::path::PathBuf, (ReleaseFingerprint, Vec<WebsiteRelease>)>;
 
@@ -44,7 +24,6 @@ type ReleasesCache =
 ///
 /// Results are cached in memory per directory and invalidated automatically
 /// whenever any `.json` file is added, removed, resized, or modified.
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) async fn load_releases(
 	directory: &std::path::Path,
 ) -> Result<Vec<WebsiteRelease>, Box<dyn std::error::Error + Send + Sync>> {
@@ -118,7 +97,6 @@ pub(crate) async fn load_releases(
 	Ok(result)
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 fn present_release(
 	notes: monochange_core::ReleaseNotesDocument<monochange_core::ReleaseNotesEntry>,
 ) -> WebsiteRelease {

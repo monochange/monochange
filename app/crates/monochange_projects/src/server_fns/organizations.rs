@@ -8,7 +8,6 @@
 #[path = "__tests__/organizations_tests.rs"]
 mod tests;
 
-use leptos::server;
 pub use monochange_shared::FeedbackStageCounts;
 pub use monochange_shared::OrganizationSummary;
 pub use monochange_shared::ProjectDetails;
@@ -19,8 +18,9 @@ pub use monochange_shared::feedback_console_path;
 pub use monochange_shared::organization_path;
 pub use monochange_shared::project_path;
 
+use super::Refusal;
+
 /// An organisation the user may manage, with its accessible repositories.
-#[cfg(not(target_arch = "wasm32"))]
 struct OrganizationAccess {
 	identity: OrganizationIdentity,
 	login: String,
@@ -29,33 +29,45 @@ struct OrganizationAccess {
 	repositories: Vec<super::repos::AccessibleRepository>,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum OrganizationIdentity {
 	Linked(i32),
 	LegacyInstallation(i32),
 }
 
-#[cfg(not(target_arch = "wasm32"))]
-type ServerResult<T> = Result<T, server_fn::ServerFnError>;
+type ServerResult<T> = Result<T, Refusal>;
 
-#[cfg(not(target_arch = "wasm32"))]
-fn database_error(error: impl std::error::Error) -> server_fn::ServerFnError {
+fn database_error(error: impl std::error::Error) -> Refusal {
 	tracing::error!(error = %monochange_app_db::describe(&error), "organization database error");
-	server_fn::ServerFnError::new(format!("DB: {error}"))
+	Refusal::new(format!("DB: {error}"))
 }
 
-/// Every organisation the signed-in user can manage, grouped from their
-/// accessible repositories. Empty when signed out.
-#[cfg(not(target_arch = "wasm32"))]
+/// Every organisation `user_id` can manage, grouped from the repositories
+/// they can reach.
 async fn accessible_organizations(
 	state: &monochange_app_api::AppState,
-) -> ServerResult<Option<(i32, Vec<OrganizationAccess>)>> {
-	let Some(user_id) = super::repos::signed_in_user_id().await? else {
-		return Ok(None);
-	};
+	user_id: i32,
+) -> ServerResult<Vec<OrganizationAccess>> {
 	let repositories = super::repos::accessible_repositories(state, user_id).await?;
 
+	group_by_account(state, repositories).await
+}
+
+/// The organisations `repositories` belong to, with their projects.
+///
+/// # Errors
+/// Refuses when the organisations or their projects can't be read.
+pub async fn organization_summaries(
+	state: &monochange_app_api::AppState,
+	repositories: Vec<super::repos::AccessibleRepository>,
+) -> ServerResult<Vec<OrganizationSummary>> {
+	summarize_all(state, group_by_account(state, repositories).await?).await
+}
+
+async fn group_by_account(
+	state: &monochange_app_api::AppState,
+	repositories: Vec<super::repos::AccessibleRepository>,
+) -> ServerResult<Vec<OrganizationAccess>> {
 	let mut organization_ids: Vec<i32> = repositories
 		.iter()
 		.filter_map(|repository| repository.organization_id)
@@ -102,10 +114,9 @@ async fn accessible_organizations(
 	}
 
 	organizations.sort_by_key(|organization| organization.login.to_ascii_lowercase());
-	Ok(Some((user_id, organizations)))
+	Ok(organizations)
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 fn feedback_counts_from_stored(
 	stored: monochange_app_db::feedback::StoredFeedbackStageCounts,
 ) -> FeedbackStageCounts {
@@ -117,7 +128,6 @@ fn feedback_counts_from_stored(
 	}
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 async fn summarize_all(
 	state: &monochange_app_api::AppState,
 	organizations: Vec<OrganizationAccess>,
@@ -178,7 +188,6 @@ async fn summarize_all(
 	Ok(summaries)
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 async fn summarize(
 	state: &monochange_app_api::AppState,
 	organization: OrganizationAccess,
@@ -187,7 +196,6 @@ async fn summarize(
 	summaries.pop().ok_or_else(not_found)
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 fn project_summary(
 	record: monochange_app_db::projects::ProjectRecord,
 	feedback_counts: Option<FeedbackStageCounts>,
@@ -201,16 +209,14 @@ fn project_summary(
 	}
 }
 
-/// The organisation called `login`, if the user can manage it.
-#[cfg(not(target_arch = "wasm32"))]
+/// The organisation called `login`, if `user_id` can manage it.
 async fn organization_access(
 	state: &monochange_app_api::AppState,
+	user_id: i32,
 	login: &str,
-) -> ServerResult<Option<(i32, OrganizationAccess)>> {
-	let Some((user_id, organizations)) = accessible_organizations(state).await? else {
-		return Ok(None);
-	};
-	let mut matching = organizations
+) -> ServerResult<Option<OrganizationAccess>> {
+	let mut matching = accessible_organizations(state, user_id)
+		.await?
 		.into_iter()
 		.filter(|organization| organization.login.eq_ignore_ascii_case(login));
 	let organization = matching.next();
@@ -219,12 +225,11 @@ async fn organization_access(
 		return Err(not_found());
 	}
 
-	Ok(organization.map(|organization| (user_id, organization)))
+	Ok(organization)
 }
 
 /// Turns validated full names into project repositories, refusing any the
 /// user cannot manage in this organisation.
-#[cfg(not(target_arch = "wasm32"))]
 fn selected_repositories(
 	organization: &OrganizationAccess,
 	full_names: &[String],
@@ -249,7 +254,7 @@ fn selected_repositories(
 					}
 				})
 				.ok_or_else(|| {
-					server_fn::ServerFnError::new(format!(
+					Refusal::new(format!(
 						"{full_name} isn't a repository you can add to this project."
 					))
 				})
@@ -257,11 +262,10 @@ fn selected_repositories(
 		.collect()
 }
 
-#[cfg(not(target_arch = "wasm32"))]
-fn store_error(error: monochange_app_db::projects::ProjectStoreError) -> server_fn::ServerFnError {
+fn store_error(error: monochange_app_db::projects::ProjectStoreError) -> Refusal {
 	match error {
 		monochange_app_db::projects::ProjectStoreError::SlugTaken(slug) => {
-			server_fn::ServerFnError::new(format!(
+			Refusal::new(format!(
 				"A project at /{slug} already exists. Choose a different name."
 			))
 		}
@@ -269,24 +273,30 @@ fn store_error(error: monochange_app_db::projects::ProjectStoreError) -> server_
 	}
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 fn require_projects(
 	organization: &OrganizationAccess,
 ) -> ServerResult<&monochange_app_db::projects::OrganizationRecord> {
 	organization.record.as_ref().ok_or_else(|| {
-		server_fn::ServerFnError::new(
+		Refusal::new(
 			"monochange is still confirming this account with GitHub. Reload the page and try again.",
 		)
 	})
 }
 
-#[cfg(not(target_arch = "wasm32"))]
-fn not_found() -> server_fn::ServerFnError {
-	server_fn::ServerFnError::new("That organization or project isn't available to you.")
+fn not_found() -> Refusal {
+	Refusal::new("That organization or project isn't available to you.")
 }
 
-/// A project the signed-in user maintains, resolved for feedback.
-#[cfg(not(target_arch = "wasm32"))]
+/// The project `project` of the account `organization`, as the user `user_id`
+/// asks for it.
+#[derive(Debug, Clone, Copy)]
+pub struct ProjectRef<'a> {
+	pub user_id: i32,
+	pub organization: &'a str,
+	pub project: &'a str,
+}
+
+/// A project and the user who maintains it, resolved for feedback.
 pub(crate) struct MaintainedProject {
 	pub organization: String,
 	pub project: ProjectSummary,
@@ -294,22 +304,20 @@ pub(crate) struct MaintainedProject {
 	pub scope: monochange_app_api::feedback::ProjectScope,
 }
 
-/// Resolves `organization/project` for its maintainer, or `None` when it
-/// isn't theirs. Only connected repositories join the scope: feedback can't
-/// act on a repository monochange can no longer reach.
-#[cfg(not(target_arch = "wasm32"))]
+/// Resolves the project at `at` for its maintainer, or `None` when it isn't
+/// theirs. Only connected repositories join the scope: feedback can't act on a
+/// repository monochange can no longer reach.
 pub(crate) async fn maintained_project(
 	state: &monochange_app_api::AppState,
-	organization: &str,
-	project: &str,
+	at: ProjectRef<'_>,
 ) -> ServerResult<Option<MaintainedProject>> {
-	let Some((user_id, access)) = organization_access(state, organization).await? else {
+	let Some(access) = organization_access(state, at.user_id, at.organization).await? else {
 		return Ok(None);
 	};
 	let Some(record) = access.record.as_ref() else {
 		return Ok(None);
 	};
-	let Some(found) = monochange_app_db::projects::find_project(&state.db, record.id, project)
+	let Some(found) = monochange_app_db::projects::find_project(&state.db, record.id, at.project)
 		.await
 		.map_err(database_error)?
 	else {
@@ -336,7 +344,7 @@ pub(crate) async fn maintained_project(
 		.collect();
 	let maintainer: String =
 		monochange_app_db::sql::query("SELECT github_login FROM users WHERE id = ?1")
-			.bind(user_id)
+			.bind(at.user_id)
 			.one(&state.db)
 			.await
 			.map_err(database_error)?;
@@ -352,97 +360,126 @@ pub(crate) async fn maintained_project(
 	}))
 }
 
-/// The signed-in user's organisations with their repositories and projects.
-#[cfg_attr(
-	not(target_arch = "wasm32"),
-	monochange_rpc_macros::api(crate = "leptoskit_rpc", tag = "organizations")
-)]
-#[server(endpoint = "list_organizations")]
-pub async fn list_organizations() -> Result<Vec<OrganizationSummary>, server_fn::ServerFnError> {
-	use std::sync::Arc;
-
-	let state: Arc<monochange_app_api::AppState> = leptos::prelude::expect_context();
-	let Some((_, organizations)) = accessible_organizations(&state).await? else {
-		return Ok(Vec::new());
-	};
-
-	summarize_all(&state, organizations).await
+/// The organisations `user_id` can manage, with their repositories and
+/// projects.
+///
+/// # Errors
+/// Refuses when the repositories or projects can't be read.
+pub async fn list_organizations(
+	state: &monochange_app_api::AppState,
+	user_id: i32,
+) -> ServerResult<Vec<OrganizationSummary>> {
+	summarize_all(state, accessible_organizations(state, user_id).await?).await
 }
 
-/// One organisation, or `None` when it isn't the user's to manage.
-#[cfg_attr(
-	not(target_arch = "wasm32"),
-	monochange_rpc_macros::api(crate = "leptoskit_rpc", tag = "organizations")
-)]
-#[server(endpoint = "organization_overview")]
+/// One organisation, or `None` when it isn't `user_id`'s to manage.
+///
+/// # Errors
+/// Refuses when the organisation can't be read.
 pub async fn organization_overview(
-	organization: String,
-) -> Result<Option<OrganizationSummary>, server_fn::ServerFnError> {
-	use std::sync::Arc;
-
-	let state: Arc<monochange_app_api::AppState> = leptos::prelude::expect_context();
-
-	match organization_access(&state, &organization).await? {
-		Some((_, access)) => Ok(Some(summarize(&state, access).await?)),
+	state: &monochange_app_api::AppState,
+	user_id: i32,
+	organization: &str,
+) -> ServerResult<Option<OrganizationSummary>> {
+	match organization_access(state, user_id, organization).await? {
+		Some(access) => summarize(state, access).await.map(Some),
 		None => Ok(None),
 	}
 }
 
-/// Creates a project from some of an organisation's repositories, then
-/// opens it.
-#[cfg_attr(
-	not(target_arch = "wasm32"),
-	monochange_rpc_macros::api(crate = "leptoskit_rpc", tag = "organizations")
-)]
-#[server(endpoint = "create_project")]
-pub async fn create_project(
-	organization: String,
-	name: String,
-	description: String,
-	#[server(default)] repositories: Vec<String>,
-) -> Result<(), server_fn::ServerFnError> {
-	use std::sync::Arc;
+/// What someone entered to create or change a project.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ProjectForm {
+	pub name: String,
+	pub description: String,
+	/// The full names of the repositories it brings together.
+	pub repositories: Vec<String>,
+}
 
-	let state: Arc<monochange_app_api::AppState> = leptos::prelude::expect_context();
-	let input = crate::projects::validate_project(&name, &description, repositories)
-		.map_err(|error| server_fn::ServerFnError::new(error.to_string()))?;
-	let (user_id, access) = organization_access(&state, &organization)
-		.await?
-		.ok_or_else(not_found)?;
-	let record = require_projects(&access)?;
-	let draft = monochange_app_db::projects::ProjectDraft {
-		repositories: selected_repositories(&access, &input.repositories)?,
+/// Turns `input` into a project of `organization`, refusing repositories that
+/// don't belong to it.
+fn project_draft(
+	organization: &OrganizationAccess,
+	input: crate::projects::ProjectInput,
+) -> ServerResult<monochange_app_db::projects::ProjectDraft> {
+	Ok(monochange_app_db::projects::ProjectDraft {
+		repositories: selected_repositories(organization, &input.repositories)?,
 		slug: input.slug,
 		name: input.name,
 		description: input.description,
-	};
+	})
+}
+
+fn validated(form: &ProjectForm) -> ServerResult<crate::projects::ProjectInput> {
+	crate::projects::validate_project(&form.name, &form.description, form.repositories.clone())
+		.map_err(|error| Refusal::new(error.to_string()))
+}
+
+/// The organisation `login` and its project `slug`, which `user_id` manages.
+async fn managed_project(
+	state: &monochange_app_api::AppState,
+	user_id: i32,
+	login: &str,
+	slug: &str,
+) -> ServerResult<(
+	OrganizationAccess,
+	monochange_app_db::projects::ProjectRecord,
+)> {
+	let access = organization_access(state, user_id, login)
+		.await?
+		.ok_or_else(not_found)?;
+	let record = require_projects(&access)?;
+	let project = monochange_app_db::projects::find_project(&state.db, record.id, slug)
+		.await
+		.map_err(database_error)?
+		.ok_or_else(not_found)?;
+
+	Ok((access, project))
+}
+
+/// Creates a project from some of an organisation's repositories. Returns the
+/// address of its page.
+///
+/// # Errors
+/// Refuses invalid input, repositories `user_id` can't manage, and a name that
+/// another project of the organisation uses.
+pub async fn create_project(
+	state: &monochange_app_api::AppState,
+	user_id: i32,
+	organization: &str,
+	form: &ProjectForm,
+) -> ServerResult<String> {
+	let input = validated(form)?;
+	let access = organization_access(state, user_id, organization)
+		.await?
+		.ok_or_else(not_found)?;
+	let record = require_projects(&access)?;
+	let draft = project_draft(&access, input)?;
+
 	monochange_app_db::projects::create_project(&state.db, record.id, user_id, &draft)
 		.await
 		.map_err(store_error)?;
-	leptos_axum::redirect(&project_path(&access.login, &draft.slug), false);
-	Ok(())
+
+	Ok(project_path(&access.login, &draft.slug))
 }
 
-/// A project with its repositories, or `None` when it isn't the user's.
-#[cfg_attr(
-	not(target_arch = "wasm32"),
-	monochange_rpc_macros::api(crate = "leptoskit_rpc", tag = "organizations")
-)]
-#[server(endpoint = "project_overview")]
+/// A project with its repositories, or `None` when it isn't `user_id`'s.
+///
+/// # Errors
+/// Refuses when the project can't be read.
 pub async fn project_overview(
-	organization: String,
-	project: String,
-) -> Result<Option<ProjectDetails>, server_fn::ServerFnError> {
-	use std::sync::Arc;
-
-	let state: Arc<monochange_app_api::AppState> = leptos::prelude::expect_context();
-	let Some((_, access)) = organization_access(&state, &organization).await? else {
+	state: &monochange_app_api::AppState,
+	user_id: i32,
+	organization: &str,
+	project: &str,
+) -> ServerResult<Option<ProjectDetails>> {
+	let Some(access) = organization_access(state, user_id, organization).await? else {
 		return Ok(None);
 	};
 	let Some(record) = access.record.as_ref() else {
 		return Ok(None);
 	};
-	let Some(found) = monochange_app_db::projects::find_project(&state.db, record.id, &project)
+	let Some(found) = monochange_app_db::projects::find_project(&state.db, record.id, project)
 		.await
 		.map_err(database_error)?
 	else {
@@ -457,6 +494,7 @@ pub async fn project_overview(
 				.repositories
 				.iter()
 				.find(|accessible| accessible.github_repo_id == repository.external_id);
+
 			ProjectRepositoryView {
 				full_name: connected.map_or(repository.full_name, |accessible| {
 					accessible.info.github_full_name.clone()
@@ -471,6 +509,7 @@ pub async fn project_overview(
 			.map_err(database_error)?
 			.remove(&found.id)
 			.unwrap_or_default();
+
 	Ok(Some(ProjectDetails {
 		organization: access.login.clone(),
 		personal: access.personal,
@@ -484,69 +523,46 @@ pub async fn project_overview(
 	}))
 }
 
-/// Renames a project or changes its repositories.
-#[cfg_attr(
-	not(target_arch = "wasm32"),
-	monochange_rpc_macros::api(crate = "leptoskit_rpc", tag = "organizations")
-)]
-#[server(endpoint = "update_project")]
+/// Renames a project or changes its repositories. Returns the address of its
+/// page, which follows its name.
+///
+/// # Errors
+/// Refuses invalid input, a project or repositories that `user_id` can't
+/// manage, and a name that another project of the organisation uses.
 pub async fn update_project(
-	organization: String,
-	project: String,
-	name: String,
-	description: String,
-	#[server(default)] repositories: Vec<String>,
-) -> Result<(), server_fn::ServerFnError> {
-	use std::sync::Arc;
+	state: &monochange_app_api::AppState,
+	user_id: i32,
+	organization: &str,
+	project: &str,
+	form: &ProjectForm,
+) -> ServerResult<String> {
+	let input = validated(form)?;
+	let (access, existing) = managed_project(state, user_id, organization, project).await?;
+	let draft = project_draft(&access, input)?;
 
-	let state: Arc<monochange_app_api::AppState> = leptos::prelude::expect_context();
-	let input = crate::projects::validate_project(&name, &description, repositories)
-		.map_err(|error| server_fn::ServerFnError::new(error.to_string()))?;
-	let (_, access) = organization_access(&state, &organization)
-		.await?
-		.ok_or_else(not_found)?;
-	let record = require_projects(&access)?;
-	let existing = monochange_app_db::projects::find_project(&state.db, record.id, &project)
-		.await
-		.map_err(database_error)?
-		.ok_or_else(not_found)?;
-	let draft = monochange_app_db::projects::ProjectDraft {
-		repositories: selected_repositories(&access, &input.repositories)?,
-		slug: input.slug,
-		name: input.name,
-		description: input.description,
-	};
 	monochange_app_db::projects::update_project(&state.db, existing.id, &draft)
 		.await
 		.map_err(store_error)?;
-	leptos_axum::redirect(&project_path(&access.login, &draft.slug), false);
-	Ok(())
+
+	Ok(project_path(&access.login, &draft.slug))
 }
 
-/// Deletes a project. Its repositories stay connected to monochange.
-#[cfg_attr(
-	not(target_arch = "wasm32"),
-	monochange_rpc_macros::api(crate = "leptoskit_rpc", tag = "organizations")
-)]
-#[server(endpoint = "delete_project")]
+/// Deletes a project. Its repositories stay connected to monochange. Returns
+/// the address of its organisation's page.
+///
+/// # Errors
+/// Refuses a project that `user_id` can't manage.
 pub async fn delete_project(
-	organization: String,
-	project: String,
-) -> Result<(), server_fn::ServerFnError> {
-	use std::sync::Arc;
+	state: &monochange_app_api::AppState,
+	user_id: i32,
+	organization: &str,
+	project: &str,
+) -> ServerResult<String> {
+	let (access, existing) = managed_project(state, user_id, organization, project).await?;
 
-	let state: Arc<monochange_app_api::AppState> = leptos::prelude::expect_context();
-	let (_, access) = organization_access(&state, &organization)
-		.await?
-		.ok_or_else(not_found)?;
-	let record = require_projects(&access)?;
-	let existing = monochange_app_db::projects::find_project(&state.db, record.id, &project)
-		.await
-		.map_err(database_error)?
-		.ok_or_else(not_found)?;
 	monochange_app_db::projects::delete_project(&state.db, existing.id)
 		.await
 		.map_err(database_error)?;
-	leptos_axum::redirect(&organization_path(&access.login), false);
-	Ok(())
+
+	Ok(organization_path(&access.login))
 }

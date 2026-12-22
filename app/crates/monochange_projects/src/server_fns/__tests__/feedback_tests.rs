@@ -1,6 +1,5 @@
 //! The maintainer console acts only for a project's maintainers.
 
-#![cfg(not(target_arch = "wasm32"))]
 #![allow(clippy::disallowed_methods)]
 
 use std::sync::Arc;
@@ -9,8 +8,6 @@ use std::sync::OnceLock;
 use httpmock::Method::GET;
 use httpmock::Method::POST;
 use httpmock::MockServer;
-use leptos::prelude::*;
-use leptos::reactive::computed::ScopedFuture;
 use monochange_app_api::AppState;
 use monochange_app_api::feedback::FeedbackError;
 use monochange_app_api::github_app::GitHubAppAuth;
@@ -31,6 +28,8 @@ use rsa::pkcs1::LineEnding;
 use rsa::rand_core::OsRng;
 
 use super::ConsoleAction;
+use super::Decision;
+use super::TaskForm;
 use super::console_actions;
 use super::feedback_action;
 use super::feedback_console;
@@ -39,7 +38,8 @@ use super::maintainer_reply;
 use super::set_shared_compute;
 use super::share_task;
 use super::withdraw_task;
-use crate::tests::feedback::context;
+use crate::server_fns::organizations::ProjectRef;
+use crate::tests::feedback::project;
 use crate::tests::feedback::state;
 use crate::tests::feedback::submit;
 
@@ -70,96 +70,59 @@ async fn stage(state: &Arc<AppState>, id: &str) -> Stage {
 		.stage
 }
 
-struct Act<'a> {
-	item: &'a str,
-	action: &'a str,
-	rationale: Option<&'a str>,
-	override_rationale: Option<&'a str>,
-	duplicate_of: Option<&'a str>,
-	summary: Option<&'a str>,
-	repository: Option<&'a str>,
-}
-
-impl<'a> Act<'a> {
-	fn new(item: &'a str, action: &'a str) -> Self {
-		Self {
-			item,
-			action,
-			rationale: None,
-			override_rationale: None,
-			duplicate_of: None,
-			summary: None,
-			repository: None,
-		}
-	}
-}
-
-async fn act(owner: &Owner, act: Act<'_>) -> Result<(), String> {
-	owner
-		.with(|| {
-			ScopedFuture::new(feedback_action(
-				"alice".to_owned(),
-				"pocketbook".to_owned(),
-				act.item.to_owned(),
-				act.action.to_owned(),
-				act.rationale.map(str::to_owned),
-				act.override_rationale.map(str::to_owned),
-				act.duplicate_of.map(str::to_owned),
-				act.summary.map(str::to_owned),
-				act.repository.map(str::to_owned),
-			))
-		})
+/// What Alice does to the item `item`.
+async fn act(
+	state: &AppState,
+	item: &str,
+	action: ConsoleAction,
+	decision: Decision,
+) -> Result<(), String> {
+	feedback_action(state, project(ALICE), item, action, &decision)
 		.await
-		.map_err(|error| crate::error::action_error(&error))
+		.map_err(|refusal| refusal.to_string())
 }
+
+const ALICE: i32 = 1;
+const BOB: i32 = 2;
 
 #[tokio::test]
 async fn only_maintainers_see_the_console() {
 	let state = state().await;
+	let unavailable = Err("That project isn't available to you.".to_owned());
 
-	for user in [None, Some(2)] {
-		let (owner, _) = context(&state, user);
-		assert!(
-			owner
-				.with(|| {
-					ScopedFuture::new(feedback_console(
-						"alice".to_owned(),
-						"pocketbook".to_owned(),
-					))
-				})
-				.await
-				.unwrap()
-				.is_none()
-		);
-		assert_eq!(
-			act(&owner, Act::new("fb-1", "accept")).await,
-			Err("That project isn't available to you.".to_owned())
-		);
-		assert_eq!(
-			owner
-				.with(|| {
-					ScopedFuture::new(maintainer_reply(
-						"alice".to_owned(),
-						"pocketbook".to_owned(),
-						"fb-1".to_owned(),
-						"Hi".to_owned(),
-					))
-				})
-				.await
-				.map_err(|error| crate::error::action_error(&error)),
-			Err("That project isn't available to you.".to_owned())
-		);
-	}
-
-	// Bob's installation isn't linked to an organisation yet, so it has no
-	// projects to collect feedback for.
-	let (bob, _) = context(&state, Some(2));
 	assert!(
-		bob.with(|| ScopedFuture::new(feedback_console("bob".to_owned(), "app".to_owned())))
+		feedback_console(&state, project(BOB))
 			.await
 			.unwrap()
 			.is_none()
 	);
+	assert_eq!(
+		feedback_action(
+			&state,
+			project(BOB),
+			"fb-1",
+			ConsoleAction::Accept,
+			&Decision::default(),
+		)
+		.await
+		.map_err(|refusal| refusal.to_string()),
+		unavailable
+	);
+	assert_eq!(
+		maintainer_reply(&state, project(BOB), "fb-1", "Hi")
+			.await
+			.map_err(|refusal| refusal.to_string()),
+		unavailable
+	);
+
+	// Bob's installation isn't linked to an organisation yet, so it has no
+	// projects to collect feedback for.
+	let own = ProjectRef {
+		user_id: BOB,
+		organization: "bob",
+		project: "app",
+	};
+	assert!(feedback_console(&state, own).await.unwrap().is_none());
 }
 
 #[test]
@@ -266,14 +229,7 @@ async fn the_console_shows_items_newest_first_through_the_gate() {
 		"Dark mode for invoices please",
 	)
 	.await;
-	let (owner, _) = context(&state, Some(1));
-	let view = owner
-		.with(|| {
-			ScopedFuture::new(feedback_console(
-				"alice".to_owned(),
-				"pocketbook".to_owned(),
-			))
-		})
+	let view = feedback_console(&state, project(ALICE))
 		.await
 		.unwrap()
 		.unwrap();
@@ -333,23 +289,31 @@ async fn maintainers_decide_through_every_action() {
 		"Make it purple",
 	)
 	.await;
-	let (owner, _) = context(&state, Some(1));
 
-	act(&owner, Act::new(&first, "open_voting")).await.unwrap();
+	act(
+		&state,
+		&first,
+		ConsoleAction::OpenVoting,
+		Decision::default(),
+	)
+	.await
+	.unwrap();
 	assert_eq!(stage(&state, &first).await, Stage::Voting);
 	assert_eq!(
-		act(&owner, Act::new(&first, "accept")).await,
+		act(&state, &first, ConsoleAction::Accept, Decision::default()).await,
 		Err(
 			"Vote threshold not reached; provide an override rationale to accept anyway."
 				.to_owned()
 		)
 	);
 	act(
-		&owner,
-		Act {
-			rationale: Some("Most wanted"),
-			override_rationale: Some("Launch blocker"),
-			..Act::new(&first, "accept")
+		&state,
+		&first,
+		ConsoleAction::Accept,
+		Decision {
+			rationale: Some("Most wanted".to_owned()),
+			override_rationale: Some("Launch blocker".to_owned()),
+			..Decision::default()
 		},
 	)
 	.await
@@ -357,50 +321,78 @@ async fn maintainers_decide_through_every_action() {
 	assert_eq!(stage(&state, &first).await, Stage::Accepted);
 
 	assert_eq!(
-		act(&owner, Act::new(&second, "duplicate")).await,
+		act(
+			&state,
+			&second,
+			ConsoleAction::Duplicate,
+			Decision::default()
+		)
+		.await,
 		Err("Choose the request this one duplicates.".to_owned())
 	);
 	act(
-		&owner,
-		Act {
-			duplicate_of: Some(first.as_str()),
-			..Act::new(&second, "duplicate")
+		&state,
+		&second,
+		ConsoleAction::Duplicate,
+		Decision {
+			duplicate_of: Some(first.clone()),
+			..Decision::default()
 		},
 	)
 	.await
 	.unwrap();
 	assert_eq!(stage(&state, &second).await, Stage::Closed);
 
-	act(&owner, Act::new(&quarantined, "resume")).await.unwrap();
+	act(
+		&state,
+		&quarantined,
+		ConsoleAction::Resume,
+		Decision::default(),
+	)
+	.await
+	.unwrap();
 	assert_eq!(stage(&state, &quarantined).await, Stage::Discussing);
 	assert_eq!(
 		act(
-			&owner,
-			Act {
-				summary: Some("  "),
-				..Act::new(&quarantined, "edit_summary")
+			&state,
+			&quarantined,
+			ConsoleAction::EditSummary,
+			Decision {
+				summary: Some("  ".to_owned()),
+				..Decision::default()
 			}
 		)
 		.await,
 		Err("Write the title users should see.".to_owned())
 	);
 	act(
-		&owner,
-		Act {
-			summary: Some("Faster shipping"),
-			..Act::new(&quarantined, "edit_summary")
+		&state,
+		&quarantined,
+		ConsoleAction::EditSummary,
+		Decision {
+			summary: Some("Faster shipping".to_owned()),
+			..Decision::default()
 		},
 	)
 	.await
 	.unwrap();
-	act(&owner, Act::new(&quarantined, "close")).await.unwrap();
+	act(
+		&state,
+		&quarantined,
+		ConsoleAction::Close,
+		Decision::default(),
+	)
+	.await
+	.unwrap();
 	assert_eq!(stage(&state, &quarantined).await, Stage::Closed);
 
 	act(
-		&owner,
-		Act {
-			rationale: Some("Not our style"),
-			..Act::new(&declined, "decline")
+		&state,
+		&declined,
+		ConsoleAction::Decline,
+		Decision {
+			rationale: Some("Not our style".to_owned()),
+			..Decision::default()
 		},
 	)
 	.await
@@ -408,11 +400,7 @@ async fn maintainers_decide_through_every_action() {
 	assert_eq!(stage(&state, &declined).await, Stage::Declined);
 
 	assert_eq!(
-		act(&owner, Act::new(&first, "launch")).await,
-		Err("Unknown action launch.".to_owned())
-	);
-	assert_eq!(
-		act(&owner, Act::new("fb-404", "close")).await,
+		act(&state, "fb-404", ConsoleAction::Close, Decision::default()).await,
 		Err("Feedback item fb-404 does not exist.".to_owned())
 	);
 }
@@ -457,29 +445,27 @@ async fn accepted_items_become_github_issues() {
 		.await;
 	let state = state().await;
 	let id = submit(&state, "v-1", FeedbackKind::BugReport, "Totals are wrong").await;
-	let (owner, _) = context(&state, Some(1));
 	act(
-		&owner,
-		Act {
-			override_rationale: Some("Money bug"),
-			..Act::new(&id, "accept")
+		&state,
+		&id,
+		ConsoleAction::Accept,
+		Decision {
+			override_rationale: Some("Money bug".to_owned()),
+			..Decision::default()
 		},
 	)
 	.await
 	.unwrap();
 
 	assert_eq!(
-		act(&owner, Act::new(&id, "create_issue")).await,
+		act(&state, &id, ConsoleAction::CreateIssue, Decision::default()).await,
 		Err("Choose the repository the issue belongs in.".to_owned())
 	);
 	assert_eq!(
-		act(
-			&owner,
-			Act {
-				repository: Some("alice/web"),
-				..Act::new(&id, "create_issue")
-			}
-		)
+		act(&state, &id, ConsoleAction::CreateIssue, Decision {
+repository: Some("alice/web".to_owned()),
+..Decision::default()
+})
 		.await,
 		Err(
 			"The monochange GitHub App isn't available yet, so monochange can't open issues on GitHub. The CLI works now."
@@ -489,14 +475,15 @@ async fn accepted_items_become_github_issues() {
 
 	let mut configured = (*state).clone();
 	configured.github_app = Some(test_app(&server));
-	let configured = Arc::new(configured);
-	let (owner, _) = context(&configured, Some(1));
+	let state = Arc::new(configured);
 	assert_eq!(
 		act(
-			&owner,
-			Act {
-				repository: Some("bob/app"),
-				..Act::new(&id, "create_issue")
+			&state,
+			&id,
+			ConsoleAction::CreateIssue,
+			Decision {
+				repository: Some("bob/app".to_owned()),
+				..Decision::default()
 			}
 		)
 		.await,
@@ -504,10 +491,12 @@ async fn accepted_items_become_github_issues() {
 	);
 	assert!(
 		act(
-			&owner,
-			Act {
-				repository: Some("alice/api"),
-				..Act::new(&id, "create_issue")
+			&state,
+			&id,
+			ConsoleAction::CreateIssue,
+			Decision {
+				repository: Some("alice/api".to_owned()),
+				..Decision::default()
 			}
 		)
 		.await
@@ -515,21 +504,17 @@ async fn accepted_items_become_github_issues() {
 		.starts_with("GitHub didn't accept the request.")
 	);
 	act(
-		&owner,
-		Act {
-			repository: Some("alice/web"),
-			..Act::new(&id, "create_issue")
+		&state,
+		&id,
+		ConsoleAction::CreateIssue,
+		Decision {
+			repository: Some("alice/web".to_owned()),
+			..Decision::default()
 		},
 	)
 	.await
 	.unwrap();
-	let view = owner
-		.with(|| {
-			ScopedFuture::new(feedback_console(
-				"alice".to_owned(),
-				"pocketbook".to_owned(),
-			))
-		})
+	let view = feedback_console(&state, project(ALICE))
 		.await
 		.unwrap()
 		.unwrap();
@@ -576,28 +561,31 @@ async fn accepted_issues_are_built_by_the_repository_agent() {
 	configured.github_app = Some(test_app(&server));
 	let state = Arc::new(configured);
 	let id = submit(&state, "v-1", FeedbackKind::BugReport, "Totals are wrong").await;
-	let (owner, _) = context(&state, Some(1));
 	act(
-		&owner,
-		Act {
-			override_rationale: Some("Money bug"),
-			..Act::new(&id, "accept")
+		&state,
+		&id,
+		ConsoleAction::Accept,
+		Decision {
+			override_rationale: Some("Money bug".to_owned()),
+			..Decision::default()
 		},
 	)
 	.await
 	.unwrap();
 	act(
-		&owner,
-		Act {
-			repository: Some("alice/web"),
-			..Act::new(&id, "create_issue")
+		&state,
+		&id,
+		ConsoleAction::CreateIssue,
+		Decision {
+			repository: Some("alice/web".to_owned()),
+			..Decision::default()
 		},
 	)
 	.await
 	.unwrap();
 
 	assert_eq!(
-		act(&owner, Act::new(&id, "build_with_agent")).await,
+		act(&state, &id, ConsoleAction::BuildWithAgent, Decision::default()).await,
 		Err(
 			"alice/web has no agent workflow yet. Add .github/workflows/monochange-feedback-build.yml there, then try again."
 				.to_owned()
@@ -629,65 +617,47 @@ async fn accepted_issues_are_built_by_the_repository_agent() {
 			then.status(204);
 		})
 		.await;
-	act(&owner, Act::new(&id, "build_with_agent"))
-		.await
-		.unwrap();
+	act(
+		&state,
+		&id,
+		ConsoleAction::BuildWithAgent,
+		Decision::default(),
+	)
+	.await
+	.unwrap();
 
 	dispatch.assert_async().await;
 	assert_eq!(stage(&state, &id).await, Stage::Building);
 }
 
-async fn opt_in(owner: &Owner, enabled: bool) -> Result<(), String> {
-	owner
-		.with(|| {
-			ScopedFuture::new(set_shared_compute(
-				"alice".to_owned(),
-				"pocketbook".to_owned(),
-				enabled,
-			))
-		})
+async fn opt_in(state: &AppState, user: i32, enabled: bool) -> Result<(), String> {
+	set_shared_compute(state, project(user), enabled)
 		.await
-		.map_err(|error| crate::error::action_error(&error))
+		.map_err(|refusal| refusal.to_string())
 }
 
-async fn share(owner: &Owner, item: &str, check: &str) -> Result<(), String> {
-	owner
-		.with(|| {
-			ScopedFuture::new(share_task(
-				"alice".to_owned(),
-				"pocketbook".to_owned(),
-				item.to_owned(),
-				"Round quarterly totals to cents".to_owned(),
-				"Totals match their invoices\n\nA test covers fractional cents\n".to_owned(),
-				"src/totals/**".to_owned(),
-				check.to_owned(),
-			))
-		})
+async fn share(state: &AppState, user: i32, item: &str, check: &str) -> Result<(), String> {
+	let form = TaskForm {
+		title: "Round quarterly totals to cents".to_owned(),
+		acceptance: "Totals match their invoices\n\nA test covers fractional cents\n".to_owned(),
+		paths: "src/totals/**".to_owned(),
+		check: check.to_owned(),
+	};
+
+	share_task(state, project(user), item, &form)
 		.await
-		.map_err(|error| crate::error::action_error(&error))
+		.map_err(|refusal| refusal.to_string())
 }
 
-async fn withdraw(owner: &Owner, task: &str) -> Result<(), String> {
-	owner
-		.with(|| {
-			ScopedFuture::new(withdraw_task(
-				"alice".to_owned(),
-				"pocketbook".to_owned(),
-				task.to_owned(),
-			))
-		})
+async fn withdraw(state: &AppState, user: i32, task: &str) -> Result<(), String> {
+	withdraw_task(state, project(user), task)
 		.await
-		.map_err(|error| crate::error::action_error(&error))
+		.map_err(|refusal| refusal.to_string())
 }
 
-async fn console(owner: &Owner) -> super::ConsoleView {
-	owner
-		.with(|| {
-			ScopedFuture::new(feedback_console(
-				"alice".to_owned(),
-				"pocketbook".to_owned(),
-			))
-		})
+/// The console as Alice sees it.
+async fn console(state: &AppState) -> super::ConsoleView {
+	feedback_console(state, project(ALICE))
 		.await
 		.unwrap()
 		.unwrap()
@@ -696,14 +666,11 @@ async fn console(owner: &Owner) -> super::ConsoleView {
 #[tokio::test]
 async fn only_maintainers_manage_shared_tasks() {
 	let state = state().await;
+	let unavailable = Err("That project isn't available to you.".to_owned());
 
-	for user in [None, Some(2)] {
-		let (owner, _) = context(&state, user);
-		let unavailable = Err("That project isn't available to you.".to_owned());
-		assert_eq!(opt_in(&owner, true).await, unavailable);
-		assert_eq!(share(&owner, "fb-1", "cargo test").await, unavailable);
-		assert_eq!(withdraw(&owner, "task-1").await, unavailable);
-	}
+	assert_eq!(opt_in(&state, BOB, true).await, unavailable);
+	assert_eq!(share(&state, BOB, "fb-1", "cargo test").await, unavailable);
+	assert_eq!(withdraw(&state, BOB, "task-1").await, unavailable);
 }
 
 #[tokio::test]
@@ -744,43 +711,48 @@ async fn public_projects_share_accepted_items_as_tasks() {
 	configured.github_app = Some(test_app(&server));
 	let state = Arc::new(configured);
 	let id = submit(&state, "v-1", FeedbackKind::BugReport, "Totals are wrong").await;
-	let (owner, _) = context(&state, Some(1));
 	act(
-		&owner,
-		Act {
-			override_rationale: Some("Money bug"),
-			..Act::new(&id, "accept")
+		&state,
+		&id,
+		ConsoleAction::Accept,
+		Decision {
+			override_rationale: Some("Money bug".to_owned()),
+			..Decision::default()
 		},
 	)
 	.await
 	.unwrap();
 	act(
-		&owner,
-		Act {
-			repository: Some("alice/web"),
-			..Act::new(&id, "create_issue")
+		&state,
+		&id,
+		ConsoleAction::CreateIssue,
+		Decision {
+			repository: Some("alice/web".to_owned()),
+			..Decision::default()
 		},
 	)
 	.await
 	.unwrap();
 
 	// alice/api is private, so the whole project is.
-	opt_in(&owner, true).await.unwrap();
+	opt_in(&state, ALICE, true).await.unwrap();
 	assert_eq!(
-		share(&owner, &id, "cargo test totals").await,
+		share(&state, ALICE, &id, "cargo test totals").await,
 		Err("Only projects whose repositories are all public can share tasks.".to_owned())
 	);
-	assert!(!console(&owner).await.items[0].shareable);
+	assert!(!console(&state).await.items[0].shareable);
 
 	sql::query("DELETE FROM project_repositories WHERE repository_external_id = 12")
 		.execute(&state.db)
 		.await
 		.unwrap();
-	let view = console(&owner).await;
+	let view = console(&state).await;
 	assert!(view.shared_compute);
 	assert!(view.items[0].shareable);
-	share(&owner, &id, "cargo test totals").await.unwrap();
-	share(&owner, &id, "printenv").await.unwrap();
+	share(&state, ALICE, &id, "cargo test totals")
+		.await
+		.unwrap();
+	share(&state, ALICE, &id, "printenv").await.unwrap();
 
 	let stored = stored_tasks(&state).await;
 	assert_eq!(
@@ -797,7 +769,7 @@ async fn public_projects_share_accepted_items_as_tasks() {
 		.format("%-d %B %Y")
 		.to_string();
 
-	let view = console(&owner).await;
+	let view = console(&state).await;
 	let tasks = &view.items[0].tasks;
 	assert_eq!(
 		tasks
@@ -819,19 +791,21 @@ async fn public_projects_share_accepted_items_as_tasks() {
 		]
 	);
 
-	withdraw(&owner, "task-1").await.unwrap();
+	withdraw(&state, ALICE, "task-1").await.unwrap();
 	assert_eq!(
-		withdraw(&owner, "task-1").await,
+		withdraw(&state, ALICE, "task-1").await,
 		Err("Task task-1 was already withdrawn.".to_owned())
 	);
-	let view = console(&owner).await;
+	let view = console(&state).await;
 	assert_eq!(view.items[0].tasks[1].state, "Withdrawn");
 	assert!(!view.items[0].tasks[1].withdrawable);
 
 	// Opting out stops a listed task from listing without withdrawing it.
-	share(&owner, &id, "cargo test totals").await.unwrap();
-	opt_in(&owner, false).await.unwrap();
-	let view = console(&owner).await;
+	share(&state, ALICE, &id, "cargo test totals")
+		.await
+		.unwrap();
+	opt_in(&state, ALICE, false).await.unwrap();
+	let view = console(&state).await;
 	assert!(!view.shared_compute);
 	assert!(!view.items[0].shareable);
 	assert_eq!(view.items[0].tasks[0].state, "No longer listed");
@@ -848,25 +822,10 @@ async fn maintainers_reply_in_the_discussion() {
 		"Dark mode for invoices",
 	)
 	.await;
-	let (owner, _) = context(&state, Some(1));
-	owner
-		.with(|| {
-			ScopedFuture::new(maintainer_reply(
-				"alice".to_owned(),
-				"pocketbook".to_owned(),
-				id.clone(),
-				"Thanks, looking at it".to_owned(),
-			))
-		})
+	maintainer_reply(&state, project(ALICE), &id, "Thanks, looking at it")
 		.await
 		.unwrap();
-	let view = owner
-		.with(|| {
-			ScopedFuture::new(feedback_console(
-				"alice".to_owned(),
-				"pocketbook".to_owned(),
-			))
-		})
+	let view = feedback_console(&state, project(ALICE))
 		.await
 		.unwrap()
 		.unwrap();
@@ -889,7 +848,7 @@ fn every_action_round_trips_through_its_name() {
 
 #[test]
 fn errors_become_sentences_and_hide_internals() {
-	let message = |error: FeedbackError| crate::error::action_error(&feedback_error(error));
+	let message = |error: FeedbackError| feedback_error(error).to_string();
 	assert_eq!(
 		message(FeedbackError::Store(DbError::Connection(
 			"the disk is gone".into()

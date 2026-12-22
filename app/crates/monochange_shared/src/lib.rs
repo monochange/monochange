@@ -1,12 +1,12 @@
 //! Shared wire types for monochange product surfaces.
 //!
-//! The website WASM client, and future browser-extension / native guests, should
-//! depend on this crate for session and dashboard DTOs. Keep Axum, `SQLite`, OAuth
-//! cookie builders, and GitHub App signing out of this crate.
+//! The website, the browser extension, and the native guests depend on this
+//! crate for session and dashboard DTOs. Keep Axum, `SQLite`, OAuth cookie
+//! builders, and GitHub App signing out of this crate.
 //!
-//! Product RPCs live as Leptos `#[server]` functions (migrating to
-//! `leptoskit_rpc`). Machine webhooks, hosted release OIDC, and the embed SDK
-//! stay on thin Axum adapters — see `monochange_backend`.
+//! Product RPCs are leptoskit RPC operations in `monochange_app`. Machine
+//! webhooks and the embed SDK stay on thin Axum adapters — see
+//! `monochange_backend`.
 
 pub mod auth;
 pub mod book;
@@ -51,11 +51,9 @@ pub use client_types::ClientKind;
 pub use client_types::ClientSession;
 pub use client_types::ClientSessionInfo;
 pub use client_types::ClientTokenRequest;
-pub use client_types::ConnectPreview;
 pub use installation::PermissionUpdate;
 pub use installation::ReleaseCutSetupResult;
 pub use installation::ReleaseCutSuggestion;
-pub use installation::RepositoryConnectionStatus;
 pub use model_keys::DashboardModelConfig;
 pub use model_keys::ModelKeySummary;
 pub use model_keys::ModelKeyTestResult;

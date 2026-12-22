@@ -17,7 +17,8 @@ use monochange_app_db::DbError;
 use monochange_app_db::sql;
 use monochange_shared::ClientKind;
 use monochange_shared::SessionUser;
-use server_fn::error::FromServerFnError;
+use monochange_shared::api::READ_PATHS;
+use monochange_shared::api::read_failure;
 
 use crate::AppState;
 use crate::oauth::SESSION_COOKIE_NAME;
@@ -216,7 +217,7 @@ pub async fn resolve_browser(state: &AppState, token: &str) -> Result<Principal,
 
 /// Static public assets never depend on a signed-in user identity, so skipping
 /// session cookie verification avoids a JWT decode and `SQLite` user lookup on
-/// every stylesheet, font, image, and WASM chunk request.
+/// every stylesheet, font, and image request.
 fn is_static_public_asset(path: &str) -> bool {
 	path.starts_with("/pkg/")
 		|| path.starts_with("/fonts/")
@@ -228,9 +229,8 @@ fn is_static_public_asset(path: &str) -> bool {
 }
 
 /// Axum middleware that resolves the request once and stores the principal
-/// in request extensions for the server functions — SSR pages, API calls,
-/// and the handoff alike, so the same credential renders the same identity
-/// everywhere. Requests without credentials stay anonymous without touching
+/// in request extensions — for pages, API calls, and the handoff alike, so the
+/// same credential has the same identity everywhere. Requests without credentials stay anonymous without touching
 /// the database. A resolver failure answers 503 itself: an outage must not
 /// masquerade as an anonymous or invalid session downstream.
 pub async fn principal_middleware(
@@ -265,24 +265,16 @@ pub async fn principal_middleware(
 	}
 }
 
-/// The 503 a resolution outage answers with. Server-function paths carry
-/// the Leptos error encoding so clients decode the failure; everything
-/// else answers plain JSON.
+/// The 503 a resolution outage answers with, in the body that the callers of
+/// `path` read failures from.
 fn unavailable(path: &str) -> Response {
 	use axum::http::StatusCode;
 	use axum::response::IntoResponse;
 
 	const MESSAGE: &str = "Session resolution is temporarily unavailable";
 
-	if server_fn::axum::server_fn_paths().any(|(server_fn_path, _)| server_fn_path == path) {
-		let parts = server_fn::ServerFnError::new(MESSAGE).ser();
-		let mut response = (
-			[(axum::http::header::CONTENT_TYPE, parts.content_type)],
-			axum::body::Body::from(parts.body),
-		)
-			.into_response();
-		*response.status_mut() = StatusCode::SERVICE_UNAVAILABLE;
-		response
+	if READ_PATHS.contains(&path) {
+		(StatusCode::SERVICE_UNAVAILABLE, read_failure(MESSAGE)).into_response()
 	} else {
 		(
 			StatusCode::SERVICE_UNAVAILABLE,

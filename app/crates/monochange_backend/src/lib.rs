@@ -2,9 +2,10 @@
 //!
 //! ## Product RPC (Class A)
 //!
-//! The shared leptoskit Axum runtime serves Leptos SSR and server functions.
-//! The API attributes publish the leptoskit RPC inventory. Cloud assistants
-//! use the separate, explicitly scoped tools in `monochange_app::cloud`.
+//! The native apps and the browser extension call leptoskit RPC operations
+//! (`monochange_app::server_fns`). Website pages call the same functions
+//! directly. Cloud assistants use the separate, explicitly scoped tools in
+//! `monochange_app::cloud`.
 //! Wire DTOs live in `monochange_shared`.
 //!
 //! ## Hosted workflow RPC
@@ -40,8 +41,8 @@ pub use monochange_app_api::api_router;
 
 /// Mount Class B machine HTTP routes (webhooks, hosted release, tasks, embed).
 ///
-/// Merge the returned router beside Leptos SSR / server-fn routes in the
-/// website binary. Rate limits and body limits belong on the outer app
+/// Merge the returned router beside the page and RPC routes in the website
+/// binary. Rate limits and body limits belong on the outer app
 /// router, as they do today.
 pub fn machine_api_router(state: AppState) -> Router<()> {
 	api_router(state)

@@ -6,35 +6,18 @@ edition.workspace = true
 license.workspace = true
 publish = false
 repository.workspace = true
-description = "monochange projects shared product UI and server functions"
+description = "monochange projects product operations and page parts"
 
 [dependencies]
-# Leptos (available on both native and WASM)
-leptos = { workspace = true, features = ["nightly"] }
-leptos_meta = { workspace = true }
-leptos_router = { workspace = true }
-# leptoskit_rpc publishes the product RPCs.
-monochange_app_feedback = { workspace = true }
-monochange_rpc_macros = { workspace = true }
-monochange_shared = { workspace = true }
 serde = { workspace = true }
-server_fn = { workspace = true }
 thiserror = { workspace = true }
-
-[target.'cfg(target_arch = "wasm32")'.dependencies]
-web-sys = { workspace = true }
-
-[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 chrono = { workspace = true }
-leptoskit_rpc = { workspace = true, default-features = false, features = ["client"] }
 leptoskit_web = { workspace = true }
 monochange_app_feedback = { workspace = true, features = ["schema"] }
 monochange_shared = { workspace = true, features = ["schema", "client"] }
 schemars = { workspace = true }
 tracing = { workspace = true }
 url = { workspace = true }
-leptos_axum = { workspace = true }
-server_fn = { workspace = true, features = ["axum"] }
 axum = { workspace = true }
 tokio = { workspace = true }
 serde_json = { workspace = true }
@@ -48,20 +31,6 @@ urlencoding = "2"
 monochange_app_db = { workspace = true }
 monochange_app_api = { workspace = true }
 
-[features]
-default = []
-# Server: SSR render + Axum + leptoskit_rpc #[api] registration.
-ssr = [
-	"leptos/ssr",
-	"leptos_meta/ssr",
-	"leptos_router/ssr",
-	"leptoskit_rpc/ssr",
-]
-# Browser: hydrate the shared components this library contributes to the
-# website client's bundle (the projects entry enables it through
-# monochange_projects_web/hydrate).
-hydrate = ["leptos/hydrate", "leptos/lazy"]
-
 [dev-dependencies]
 hmac = "0.12"
 httpmock = { workspace = true }
@@ -70,6 +39,7 @@ rsa = { version = "0.9", features = ["sha2"] }
 rstest = { workspace = true }
 tempfile = "3"
 tokio = { workspace = true, features = ["rt", "rt-multi-thread", "macros"] }
+tower = { workspace = true, features = ["util"] }
 
 [lints]
 workspace = true

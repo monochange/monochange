@@ -15,9 +15,9 @@
 
 import { spawn, spawnSync } from "node:child_process";
 import { createWriteStream, existsSync } from "node:fs";
-import { readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { readdirSync, readFileSync, realpathSync } from "node:fs";
 import net from "node:net";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import process from "node:process";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { gzipSync } from "node:zlib";
@@ -69,84 +69,43 @@ export function listSiteFiles(siteRoot) {
 	const pkgDir = join(siteRoot, "pkg");
 	let entries;
 	try {
-		entries = readdirSync(pkgDir, { withFileTypes: true });
+		entries = readdirSync(pkgDir, { recursive: true, withFileTypes: true });
 	} catch {
-		die(`missing ${pkgDir}; build both frontends first (build:web --release)`);
+		die(`missing ${pkgDir}; build the website first (build:web --release)`);
 	}
-	const files = [];
-	for (const entry of entries) {
-		const path = join(pkgDir, entry.name);
-		if (entry.isDirectory()) {
-			// Both frontends assemble under their own namespace.
-			for (const nested of readdirSync(path)) {
-				const nestedPath = join(path, nested);
-				if (!statSync(nestedPath).isFile()) continue;
-				// Precompressed `.br`/`.gz` twins are alternate encodings of a
-				// counted asset, not additional payload: counting them would
-				// double every compressible file in the raw budgets.
-				if (/\.(?:br|gz)$/u.test(nested)) continue;
-				const raw = readFileSync(nestedPath);
-				files.push({
-					name: `${entry.name}/${nested}`,
-					bytes: raw.byteLength,
-					gzipBytes: gzipSync(raw).byteLength,
-				});
-			}
-		} else if (entry.isFile()) {
-			if (/\.(?:br|gz)$/u.test(entry.name)) continue;
+	return entries
+		.filter((entry) => entry.isFile() && !/\.(?:br|gz)$/u.test(entry.name))
+		.map((entry) => {
+			// Precompressed `.br`/`.gz` twins are other encodings of a counted
+			// asset, not additional payload.
+			const path = join(entry.parentPath, entry.name);
 			const raw = readFileSync(path);
-			files.push({ name: entry.name, bytes: raw.byteLength, gzipBytes: gzipSync(raw).byteLength });
-		}
-	}
-	return files.toSorted((left, right) => right.bytes - left.bytes);
+
+			return {
+				name: relative(pkgDir, path),
+				bytes: raw.byteLength,
+				gzipBytes: gzipSync(raw).byteLength,
+			};
+		})
+		.toSorted((left, right) => right.bytes - left.bytes);
 }
 
-// The main wasm modules browsers download eagerly, one per frontend entry
-// (a document loads its own entry's wasm, never both). Kept in sync with
-// `WEBSITE_ENTRY_WASM` and `PROJECTS_ENTRY_WASM` in
-// app/crates/monochange_shared/src/routing.rs.
-export const EAGER_WASM_ENTRIES = [
-	"site/monochange_app_bg.wasm",
-	"projects/monochange_projects_web_bg.wasm",
-];
-
-/** Checks the assembled pkg tree against the raw asset budgets. */
+/** Checks the built package tree against the raw asset budgets. */
 export function checkAssetBudgets(budgets, files, violations) {
-	const totals = files.reduce(
-		(acc, file) => {
-			acc.totalBytes += file.bytes;
-			if (file.name.endsWith(".wasm")) acc.wasmBytes += file.bytes;
-			if (file.name.endsWith(".js")) acc.jsBytes += file.bytes;
-			if (file.name.endsWith(".css")) acc.cssBytes += file.bytes;
-			return acc;
-		},
-		{ totalBytes: 0, wasmBytes: 0, jsBytes: 0, cssBytes: 0 },
-	);
-	// Every frontend's eager entry must fit the eager budget on its own; the
-	// all-wasm sum has its own (looser) pkgWasmBytes budget above.
-	const eagerEntries = files.filter((file) => EAGER_WASM_ENTRIES.includes(file.name));
-	const missingEntries = EAGER_WASM_ENTRIES.filter(
-		(name) => !eagerEntries.some((file) => file.name === name),
-	);
-	if (missingEntries.length > 0) {
-		violations.push(`missing eager wasm entry bundle(s): ${missingEntries.join(", ")}`);
-	}
+	const bytesOf = (extension: string) =>
+		files
+			.filter((file) => file.name.endsWith(extension))
+			.reduce((sum, file) => sum + file.bytes, 0);
+	const totals = { totalBytes: bytesOf(""), jsBytes: bytesOf(".js"), cssBytes: bytesOf(".css") };
 	const limits = [
 		["pkgTotalBytes", totals.totalBytes],
-		["pkgWasmBytes", totals.wasmBytes],
 		["pkgJsBytes", totals.jsBytes],
 		["pkgCssBytes", totals.cssBytes],
-	];
+	] as const;
 	for (const [key, actual] of limits) {
 		const budget = budgets.assets?.[key];
 		if (budget !== undefined && actual > budget) {
 			violations.push(`${key} ${actual} exceeds budget ${budget}`);
-		}
-	}
-	for (const file of eagerEntries) {
-		const budget = budgets.assets?.pkgEagerWasmBytes;
-		if (budget !== undefined && file.bytes > budget) {
-			violations.push(`pkgEagerWasmBytes ${file.name} ${file.bytes} exceeds budget ${budget}`);
 		}
 	}
 	return totals;
@@ -199,9 +158,7 @@ function startServer(options, port, databaseUrl) {
 			TOKEN_ENCRYPTION_KEY: "website-benchmark-token-encryption-key",
 			GITHUB_CLIENT_ID: "benchmark-client-id",
 			GITHUB_CLIENT_SECRET: "benchmark-client-secret",
-			LEPTOS_ENV: "PROD",
-			LEPTOS_SITE_ROOT: resolve(repoRoot, options.site_root ?? "app/target/site"),
-			LEPTOS_SITE_PKG_DIR: "pkg",
+			LEPTOSKIT_SITE_ROOT: resolve(repoRoot, options.site_root ?? "app/target/site"),
 			RUST_LOG: "warn",
 		},
 		stdio: ["ignore", "pipe", "pipe"],
@@ -346,7 +303,7 @@ async function run(options) {
 		consoleErrors: Record<string, string[]>;
 		assets: {
 			files: { name: string; bytes: number; gzipBytes: number }[];
-			totals: { totalBytes: number; wasmBytes: number; jsBytes: number; cssBytes: number };
+			totals: { totalBytes: number; jsBytes: number; cssBytes: number };
 		};
 	} = { preset, routes: {}, consoleErrors: {}, assets: { files, totals } };
 	for (const [route] of routes) {
@@ -359,9 +316,7 @@ async function run(options) {
 		const errors = consoleErrors(lhr);
 		if (errors.length > 0) {
 			results.consoleErrors[route] = errors;
-			violations.push(
-				`${route}: browser console errors (likely broken hydration): ${errors.join(" | ")}`,
-			);
+			violations.push(`${route}: browser console errors: ${errors.join(" | ")}`);
 		}
 	}
 
@@ -386,9 +341,7 @@ async function run(options) {
 	for (const file of files.slice(0, 15)) {
 		lines.push(`| \`${file.name}\` | ${file.bytes} | ${file.gzipBytes} |`);
 	}
-	lines.push(
-		`Total: ${totals.totalBytes} bytes (wasm ${totals.wasmBytes}, js ${totals.jsBytes}, css ${totals.cssBytes})`,
-	);
+	lines.push(`Total: ${totals.totalBytes} bytes (js ${totals.jsBytes}, css ${totals.cssBytes})`);
 
 	if (options.results) {
 		createWriteStream(options.results).write(`${JSON.stringify(results, null, "\t")}\n`);

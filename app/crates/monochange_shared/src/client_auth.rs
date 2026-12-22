@@ -15,7 +15,6 @@ pub use crate::client_types::ClientKind;
 pub use crate::client_types::ClientSession;
 pub use crate::client_types::ClientSessionInfo;
 pub use crate::client_types::ClientTokenRequest;
-pub use crate::client_types::ConnectPreview;
 
 /// Generate an RFC 7636 PKCE verifier and its S256 challenge from 32 bytes of
 /// randomness. The caller keeps the verifier in memory and sends only the

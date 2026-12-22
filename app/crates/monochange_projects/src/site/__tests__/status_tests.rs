@@ -7,6 +7,7 @@ fn document(status: StatusCode, message: Option<&str>) -> String {
 	let shell = Shell {
 		theme_script: "",
 		page_script: "",
+		workspace_script: "",
 		website_version: "1.2.3",
 	};
 

@@ -1,5 +1,5 @@
 //! Pure wire DTOs for client session handoff, available without the crypto/URL
-//! dependencies of the `client` feature so browser WASM entries stay lean.
+//! dependencies of the `client` feature so clients that don't sign in stay lean.
 
 use std::fmt;
 
@@ -107,14 +107,4 @@ pub struct ClientSessionInfo {
 	pub last_used_at: Option<i64>,
 	/// Unix seconds when the session stops resolving.
 	pub expires_at: i64,
-}
-
-/// The consent preview returned before the browser approves a connection.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub struct ConnectPreview {
-	/// Registered callback containing only `access_denied` and the validated state.
-	pub denial_url: String,
-	pub user: SessionUser,
-	pub client: ClientKind,
 }

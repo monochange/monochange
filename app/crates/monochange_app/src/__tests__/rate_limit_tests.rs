@@ -16,13 +16,12 @@ use axum::response::Response;
 use axum::routing::get;
 use axum::routing::post;
 use rstest::rstest;
-use server_fn::error::FromServerFnError;
 use tower::ServiceExt;
 
 use super::*;
 
 const SECRET: &str = "rate-limit-test-secret";
-const SERVER_FN: &str = "/api/get_session123";
+const READ: &str = "/api/get_session";
 const TASKS: &str = "/api/projects/acme/web/tasks";
 const HOSTED_CI_DECIDE: &str = "/api/hosted_ci_decide";
 
@@ -42,7 +41,7 @@ fn config(anonymous: RateLimitTier, authenticated: RateLimitTier) -> RateLimitCo
 
 fn router(rate_limit: RateLimit) -> Router {
 	Router::new()
-		.route(SERVER_FN, post(|| async { "session" }))
+		.route(READ, post(|| async { "session" }))
 		.route(TASKS, get(|| async { "tasks" }))
 		.route(WEBHOOK_PATH, post(|| async { "delivered" }))
 		.route(HOSTED_CI_DECIDE, post(|| async { "decided" }))
@@ -156,21 +155,9 @@ fn invalid_variables_name_the_variable(#[case] value: &str) {
 	);
 }
 
-#[test]
-fn the_app_registers_server_functions_under_api() {
-	assert!(
-		server_fn::axum::server_fn_paths().any(|(path, _)| path.starts_with("/api/get_session")),
-		"server function paths moved; the rate limit relies on them"
-	);
-}
-
 #[tokio::test]
 async fn anonymous_clients_spend_a_burst_then_get_429_with_retry_after() {
-	let router = router(RateLimit::new(
-		config(tier(1, 2), tier(600, 100)),
-		SECRET,
-		[SERVER_FN],
-	));
+	let router = router(RateLimit::new(config(tier(1, 2), tier(600, 100)), SECRET));
 	let peer = Some("203.0.113.7:4000");
 
 	let first = send(&router, request("GET", TASKS, peer, None)).await;
@@ -218,36 +205,23 @@ async fn anonymous_clients_spend_a_burst_then_get_429_with_retry_after() {
 }
 
 #[tokio::test]
-async fn server_functions_reject_with_an_error_the_leptos_client_decodes() {
-	let router = router(RateLimit::new(
-		config(tier(60, 1), tier(600, 100)),
-		SECRET,
-		[SERVER_FN],
-	));
+async fn reads_are_limited_in_the_text_released_clients_show() {
+	let router = router(RateLimit::new(config(tier(60, 1), tier(600, 100)), SECRET));
 	let peer = Some("203.0.113.7:4000");
 
 	assert_eq!(
-		send(&router, request("POST", SERVER_FN, peer, None))
+		send(&router, request("POST", READ, peer, None))
 			.await
 			.status(),
 		StatusCode::OK
 	);
-	let rejected = send(&router, request("POST", SERVER_FN, peer, None)).await;
+	let rejected = send(&router, request("POST", READ, peer, None)).await;
 
 	assert_eq!(rejected.status(), StatusCode::TOO_MANY_REQUESTS);
 	assert_eq!(header_value(&rejected, "retry-after"), Some("1"));
-	assert_eq!(header_value(&rejected, "content-type"), Some("text/plain"));
-	let body = body(rejected).await;
 	assert_eq!(
-		body,
+		body(rejected).await,
 		"ServerError|Too many requests. Try again in 1 second."
-	);
-	let decoded: server_fn::ServerFnError = server_fn::ServerFnError::de(body.into());
-	assert_eq!(
-		decoded,
-		server_fn::ServerFnError::ServerError(
-			"Too many requests. Try again in 1 second.".to_owned()
-		)
 	);
 }
 
@@ -256,11 +230,7 @@ async fn server_functions_reject_with_an_error_the_leptos_client_decodes() {
 #[case("/auth/callback?code=invalid&state=valid")]
 #[tokio::test]
 async fn oauth_pages_spend_the_address_bucket_before_rendering(#[case] path: &str) {
-	let router = router(RateLimit::new(
-		config(tier(1, 1), tier(600, 100)),
-		SECRET,
-		[SERVER_FN],
-	));
+	let router = router(RateLimit::new(config(tier(1, 1), tier(600, 100)), SECRET));
 	let session = token(7);
 	let peer = Some("203.0.113.7:4000");
 	let first = send(&router, request("GET", path, peer, Some(&session))).await;
@@ -279,16 +249,12 @@ async fn oauth_pages_spend_the_address_bucket_before_rendering(#[case] path: &st
 
 #[tokio::test]
 async fn signed_in_users_get_their_own_larger_bucket_on_any_address() {
-	let router = router(RateLimit::new(
-		config(tier(1, 1), tier(1, 2)),
-		SECRET,
-		[SERVER_FN],
-	));
+	let router = router(RateLimit::new(config(tier(1, 1), tier(1, 2)), SECRET));
 	let session = token(7);
 
 	let first = send(
 		&router,
-		request("POST", SERVER_FN, Some("203.0.113.7:4000"), Some(&session)),
+		request("POST", READ, Some("203.0.113.7:4000"), Some(&session)),
 	)
 	.await;
 	assert_eq!(first.status(), StatusCode::OK);
@@ -341,11 +307,7 @@ async fn signed_in_users_get_their_own_larger_bucket_on_any_address() {
 #[case::wrong_secret(monochange_app_api::create_token("other-secret", 7, 70, "octocat", 0).unwrap())]
 #[tokio::test]
 async fn invalid_sessions_count_against_the_address(#[case] session: String) {
-	let router = router(RateLimit::new(
-		config(tier(1, 1), tier(600, 100)),
-		SECRET,
-		[SERVER_FN],
-	));
+	let router = router(RateLimit::new(config(tier(1, 1), tier(600, 100)), SECRET));
 	let peer = Some("203.0.113.7:4000");
 
 	let first = send(&router, request("GET", TASKS, peer, Some(&session))).await;
@@ -359,11 +321,7 @@ async fn invalid_sessions_count_against_the_address(#[case] session: String) {
 #[case::pages("GET", "/dashboard")]
 #[tokio::test]
 async fn webhooks_and_pages_are_never_limited(#[case] method: &str, #[case] path: &str) {
-	let router = router(RateLimit::new(
-		config(tier(1, 1), tier(1, 1)),
-		SECRET,
-		[SERVER_FN],
-	));
+	let router = router(RateLimit::new(config(tier(1, 1), tier(1, 1)), SECRET));
 
 	for _ in 0..3 {
 		let response = send(
@@ -378,11 +336,7 @@ async fn webhooks_and_pages_are_never_limited(#[case] method: &str, #[case] path
 
 #[tokio::test]
 async fn requests_without_a_peer_address_share_one_bucket() {
-	let router = router(RateLimit::new(
-		config(tier(1, 1), tier(600, 100)),
-		SECRET,
-		[SERVER_FN],
-	));
+	let router = router(RateLimit::new(config(tier(1, 1), tier(600, 100)), SECRET));
 
 	assert_eq!(
 		send(&router, request("GET", TASKS, None, None))
@@ -396,6 +350,45 @@ async fn requests_without_a_peer_address_share_one_bucket() {
 			.status(),
 		StatusCode::TOO_MANY_REQUESTS
 	);
+}
+
+#[rstest]
+#[case::sign_out("POST", LOGOUT_PATH, true)]
+#[case::account_key("POST", "/account/keys/7", true)]
+#[case::connection_state("GET", "/connect/status", true)]
+#[case::repository_setup("GET", "/repositories/7/setup", true)]
+#[case::create_project("POST", "/projects/acme", true)]
+#[case::vote("POST", "/p/acme/web/vote", true)]
+#[case::read_projects("GET", "/projects/acme", false)]
+#[case::read_portal("GET", "/p/acme/web", false)]
+#[case::pricing("POST", "/pricing", false)]
+#[tokio::test]
+async fn pages_are_limited_where_they_change_or_look_up_something(
+	#[case] method: &str,
+	#[case] path: &str,
+	#[case] limited: bool,
+) {
+	let app = Router::new().fallback(|| async { "answered" }).layer(
+		axum::middleware::from_fn_with_state(
+			RateLimit::new(config(tier(1, 1), tier(1, 1)), SECRET),
+			limit,
+		),
+	);
+	let peer = Some("203.0.113.7:4000");
+
+	let first = send(&app, request(method, path, peer, None)).await;
+	assert_eq!(first.status(), StatusCode::OK);
+	assert_eq!(header_value(&first, "ratelimit").is_some(), limited);
+
+	let second = send(&app, request(method, path, peer, None)).await;
+	assert_eq!(second.status() == StatusCode::TOO_MANY_REQUESTS, limited);
+
+	if limited {
+		assert_eq!(
+			body(second).await,
+			"Too many requests. Try again in 60 seconds."
+		);
+	}
 }
 
 fn address_of(peer: &str, forwarded: &[&str]) -> IpAddr {
@@ -458,11 +451,7 @@ fn waits_round_up_to_whole_seconds(#[case] wait: Duration, #[case] expected: u64
 
 #[tokio::test]
 async fn cleanup_drops_idle_buckets() {
-	let rate_limit = RateLimit::new(
-		config(tier(60_000, 1), tier(60_000, 1)),
-		SECRET,
-		[SERVER_FN],
-	);
+	let rate_limit = RateLimit::new(config(tier(60_000, 1), tier(60_000, 1)), SECRET);
 	let router = router(rate_limit.clone());
 	send(
 		&router,
@@ -483,11 +472,7 @@ async fn cleanup_drops_idle_buckets() {
 
 #[tokio::test]
 async fn embedded_address_rejections_expose_retry_headers_before_project_lookup() {
-	let app = router(RateLimit::new(
-		config(tier(1, 1), tier(2, 2)),
-		SECRET,
-		[SERVER_FN],
-	));
+	let app = router(RateLimit::new(config(tier(1, 1), tier(2, 2)), SECRET));
 	let path = "/api/v1/feedback/1/items/fb-1";
 	let mut input = request("GET", path, None, None);
 	input
@@ -519,14 +504,7 @@ async fn embedded_address_rejections_expose_retry_headers_before_project_lookup(
 
 #[tokio::test]
 async fn ci_decide_is_ip_rate_limited_with_contract_error_body() {
-	// Include all registered server_fn paths to prove the operation lands in the
-	// per-IP anonymous bucket rather than the authenticated server-function
-	// bucket or Leptos ServerFnError encoding.
-	let app = router(RateLimit::new(
-		config(tier(1, 1), tier(100, 100)),
-		SECRET,
-		server_fn::axum::server_fn_paths().map(|(path, _)| path),
-	));
+	let app = router(RateLimit::new(config(tier(1, 1), tier(100, 100)), SECRET));
 	let peer = Some("198.51.100.42:54321");
 
 	// First request passes even when carrying a valid browser cookie; the
@@ -566,11 +544,7 @@ async fn ci_decide_is_ip_rate_limited_with_contract_error_body() {
 
 #[tokio::test]
 async fn operations_are_limited_in_the_body_their_callers_read() {
-	let app = router(RateLimit::new(
-		config(tier(1, 1), tier(100, 100)),
-		SECRET,
-		server_fn::axum::server_fn_paths().map(|(path, _)| path),
-	));
+	let app = router(RateLimit::new(config(tier(1, 1), tier(100, 100)), SECRET));
 	let message = "Too many requests. Try again in 60 seconds.";
 
 	for (index, (path, expected)) in [

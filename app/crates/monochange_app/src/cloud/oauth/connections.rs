@@ -1,23 +1,25 @@
-//! Server-rendered connection management. The one-time token stays out of
-//! hydration data, browser URLs and the Account WebAssembly bundle.
+//! Connection management. A one-time token appears once in an answer, and
+//! never in an address.
 use axum::Extension;
 use axum::Form;
 use axum::extract::State;
 use axum::http::HeaderMap;
-use axum::response::Html;
 use axum::response::IntoResponse;
 use axum::response::Redirect;
 use axum::response::Response;
-use leptos::prelude::*;
 use leptoskit_mcp::AccessLevels;
+use leptoskit_web::HtmlElement;
+use leptoskit_web::html;
 use monochange_app_api::sessions::Principal;
 use monochange_app_db::client_sessions;
+use monochange_projects::site::forms;
 use serde::Deserialize;
 
 use super::Access;
 use super::Authority;
 use super::Failure;
 use super::consent_user;
+use super::document;
 use super::issue;
 use crate::cloud::connection;
 
@@ -43,39 +45,65 @@ pub(super) async fn connections(
 					access.title(),
 					expires.format("%d %b %Y %H:%M UTC")
 				);
-				view! {
-					<li>
-						<p>{label}</p>
-						<form action="/oauth/connections" method="post">
-							<input type="hidden" name="id" value=session.id/>
-							<button class="button button-quiet" name="action" value="revoke">"Revoke connection"</button>
-						</form>
-					</li>
-				}
+				html::li().child(html::p().text(label)).child(
+					html::form()
+						.attr("action", "/oauth/connections")
+						.attr("method", "post")
+						.child(forms::hidden("id", session.id))
+						.child(action("revoke", "button button-quiet", "Revoke connection")),
+				)
 			})
 		})
 		.collect::<Vec<_>>();
-	let empty = grants.is_empty();
-	Ok(page(view! {
-		<p>"Signed in as " {user.github_login} "."</p>
-		<p>"Add " <code>{auth.resource()}</code> " to your assistant and approve access in your browser. "
-			<a class="text-link" href="/monochange-mcp.zip">"Download assistant plugins"</a>
-		</p>
-		<h2>"Active connections"</h2>
-		{empty.then(|| view! { <p>"No active AI connections."</p> })}
-		<ul class="repository-list">{grants}</ul>
-		<h2>"Personal token"</h2>
-		<p>"Create a token for clients that require a bearer header. Read access covers all your projects, votes and plans. Management also allows project deletion, public replies, decisions, issue creation and starting implementation. Connections expire after 30 days."</p>
-		<form method="post" action="/oauth/connections">
-			<label>"Access "
-				<select name="scope">
-					<option value="cloud:read">"Read only"</option>
-					<option value="cloud:manage">"Manage projects and improvements"</option>
-				</select>
-			</label>
-			<button class="button button-brand" name="action" value="create">"Create token"</button>
-		</form>
-	}))
+	let none = grants
+		.is_empty()
+		.then(|| html::p().text("No active AI connections."));
+	let option =
+		|access: Access, text: &str| html::option().attr("value", access.as_str()).text(text);
+	let create = html::form()
+		.attr("method", "post")
+		.attr("action", "/oauth/connections")
+		.child(
+			html::label().text("Access ").child(
+				html::select()
+					.attr("name", "scope")
+					.child(option(Access::Read, "Read only"))
+					.child(option(Access::Manage, "Manage projects and improvements")),
+			),
+		)
+		.child(action("create", "button button-brand", "Create token"));
+
+	Ok(page([
+		html::p().text(format!("Signed in as {}.", user.github_login)),
+		html::p()
+			.text("Add ")
+			.child(html::code().text(auth.resource()))
+			.text(" to your assistant and approve access in your browser. ")
+			.child(
+				html::a()
+					.class("text-link")
+					.attr("href", "/monochange-mcp.zip")
+					.text("Download assistant plugins"),
+			),
+		html::h2().text("Active connections"),
+	]
+	.into_iter()
+	.chain(none)
+	.chain([
+		html::ul().class("repository-list").children(grants),
+		html::h2().text("Personal token"),
+		html::p().text("Create a token for clients that require a bearer header. Read access covers all your projects, votes and plans. Management also allows project deletion, public replies, decisions, issue creation and starting implementation. Connections expire after 30 days."),
+		create,
+	])))
+}
+
+/// A button that posts its form as the change `name`.
+fn action(name: &str, class: &str, text: &str) -> HtmlElement {
+	html::button()
+		.class(class)
+		.attr("name", "action")
+		.attr("value", name)
+		.text(text)
 }
 
 #[derive(Deserialize)]
@@ -98,11 +126,15 @@ pub(super) async fn change_connection(
 			let token = issue(&auth.app, user.user_id, user.epoch, access, None)
 				.await
 				.map_err(|_| Failure("temporarily_unavailable"))?;
-			Ok(page(view! {
-				<p>"Copy this token to your client's secret store. You won't see it again."</p>
-				<p><code>{token}</code></p>
-				<a class="button button-quiet" href="/oauth/connections">"Hide token and return to connections"</a>
-			}))
+			Ok(page([
+				html::p()
+					.text("Copy this token to your client's secret store. You won't see it again."),
+				html::p().child(html::code().text(token)),
+				html::a()
+					.class("button button-quiet")
+					.attr("href", "/oauth/connections")
+					.text("Hide token and return to connections"),
+			]))
 		}
 		Change::Revoke { id } => {
 			client_sessions::revoke_session_by_id(&auth.app.db, user.user_id, &id)
@@ -113,20 +145,17 @@ pub(super) async fn change_connection(
 	}
 }
 
-fn page(content: impl IntoView) -> Response {
-	let html = view! {
-		<html lang="en">
-			<head><title>"AI connections — monochange"</title>
-				<meta name="viewport" content="width=device-width, initial-scale=1"/>
-				<link rel="stylesheet" href="/pkg/site/monochange_app.css"/>
-			</head>
-			<body><main class="site-width dashboard-section">
-				<a class="text-link" href="/account">"Account and devices"</a>
-				<h1>"AI connections"</h1>
-				{content}
-			</main></body>
-		</html>
-	}
-	.to_html();
-	Html(format!("<!DOCTYPE html>{html}")).into_response()
+fn page(content: impl IntoIterator<Item = HtmlElement>) -> Response {
+	let main = html::main()
+		.class("site-width dashboard-section")
+		.child(
+			html::a()
+				.class("text-link")
+				.attr("href", "/account")
+				.text("Account and devices"),
+		)
+		.child(html::h1().text("AI connections"))
+		.children(content);
+
+	document("AI connections — monochange", main)
 }

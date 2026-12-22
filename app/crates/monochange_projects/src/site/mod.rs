@@ -24,8 +24,11 @@ use monochange_shared::SessionUser;
 use monochange_shared::routing::WEBSITE_STYLESHEET;
 
 pub mod footer;
+pub mod forms;
 pub mod header;
 pub mod icons;
+pub mod model_keys;
+pub mod repositories;
 pub mod status;
 
 /// The origin canonical links name.
@@ -44,6 +47,8 @@ pub struct Shell {
 	pub theme_script: &'static str,
 	/// Adds the page's behaviour once its markup is on screen.
 	pub page_script: &'static str,
+	/// Submits forms and filters lists in place, on pages that have them.
+	pub workspace_script: &'static str,
 	/// The website release the footer links to.
 	pub website_version: &'static str,
 }
@@ -76,6 +81,9 @@ impl AssetRoot {
 pub struct Visit {
 	pub uri: Uri,
 	pub account: Account,
+	/// The visitor's account id, when they signed in with this browser. Only a
+	/// browser session manages an account; a client's token can't.
+	pub user_id: Option<i32>,
 	pub asset_root: AssetRoot,
 }
 
@@ -109,7 +117,12 @@ impl<S: Sync> FromRequestParts<S> for Visit {
 	/// [`AssetRoot`] the router provides as an extension. A page served without
 	/// them has no session to show, and names its assets by their plain paths.
 	async fn from_request_parts(parts: &mut Parts, _: &S) -> Result<Self, Infallible> {
-		let account = match parts.extensions.get::<Principal>() {
+		let principal = parts.extensions.get::<Principal>();
+		let user_id = match principal {
+			Some(Principal::Browser(user)) => Some(user.user_id),
+			_ => None,
+		};
+		let account = match principal {
 			None | Some(Principal::Anonymous | Principal::Stale) => Account::SignedOut,
 			Some(Principal::Invalid) => Account::Unverified,
 			Some(principal) => {
@@ -122,6 +135,7 @@ impl<S: Sync> FromRequestParts<S> for Visit {
 		Ok(Self {
 			uri: parts.uri.clone(),
 			account,
+			user_id,
 			asset_root: parts.extensions.get().cloned().unwrap_or_default(),
 		})
 	}
@@ -134,6 +148,8 @@ pub struct Page {
 	description: Option<String>,
 	status: StatusCode,
 	content: HtmlNode,
+	workspace: bool,
+	script: Option<&'static str>,
 }
 
 impl Page {
@@ -145,7 +161,23 @@ impl Page {
 			description: None,
 			status: StatusCode::OK,
 			content: content.into(),
+			workspace: false,
+			script: None,
 		}
+	}
+
+	/// A page whose forms and lists the workspace script improves.
+	#[must_use]
+	pub fn workspace(mut self) -> Self {
+		self.workspace = true;
+		self
+	}
+
+	/// A page with a script of its own.
+	#[must_use]
+	pub fn script(mut self, source: &'static str) -> Self {
+		self.script = Some(source);
+		self
 	}
 
 	/// The sentence a search result or a shared link shows.
@@ -184,7 +216,14 @@ impl Page {
 			.child(footer::footer(visit, shell.website_version));
 		let document = html::html()
 			.attr("lang", "en")
-			.child(head(shell, visit, &self.title, self.description.as_deref()))
+			.child(
+				head(shell, visit, &self.title, self.description.as_deref())
+					.child_opt(
+						self.workspace
+							.then(|| inline_script(shell.workspace_script)),
+					)
+					.child_opt(self.script.map(inline_script)),
+			)
 			.child(body);
 		let mut out = String::from("<!DOCTYPE html>");
 
@@ -230,6 +269,16 @@ fn head(shell: &Shell, visit: &Visit, title: &str, description: Option<&str>) ->
 		.child_opt(description.map(|text| open_graph("og:description", text)))
 		.child(named_meta("twitter:card", "summary_large_image"))
 		.child(inline_script(shell.page_script).attr("data-public-ssr", "true"))
+}
+
+/// The letter that stands in for an account without a picture.
+#[must_use]
+pub fn initial(login: &str) -> String {
+	login
+		.chars()
+		.next()
+		.map_or('?', |letter| letter.to_ascii_uppercase())
+		.to_string()
 }
 
 fn named_meta(name: &str, content: &str) -> HtmlElement {

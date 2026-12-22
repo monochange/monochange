@@ -3,12 +3,15 @@
 
 use axum::body::to_bytes;
 use axum::http::Request;
+use monochange_app_api::sessions::BrowserPrincipal;
+use monochange_app_api::sessions::ClientPrincipal;
 
 use super::*;
 
 const SHELL: Shell = Shell {
 	theme_script: "theme()",
 	page_script: "behave()",
+	workspace_script: "improve()",
 	website_version: "1.2.3",
 };
 
@@ -25,6 +28,7 @@ pub(crate) fn visit(uri: &str, account: Account) -> Visit {
 	Visit {
 		uri: uri.parse().unwrap(),
 		account,
+		user_id: None,
 		asset_root: AssetRoot::default(),
 	}
 }
@@ -59,6 +63,32 @@ async fn a_visit_reads_the_resolved_session() {
 		visit_from(Some(Principal::Invalid)).await.account,
 		Account::Unverified
 	);
+}
+
+#[tokio::test]
+async fn only_a_browser_session_manages_an_account() {
+	let browser = Principal::Browser(BrowserPrincipal {
+		user_id: 7,
+		github_id: 101,
+		github_login: "octo-cat".to_owned(),
+		github_avatar_url: None,
+		plan_tier: "free".to_owned(),
+		epoch: 0,
+	});
+	let client = Principal::Client(ClientPrincipal {
+		session_id: "mcs_device".to_owned(),
+		user_id: 7,
+		github_id: 101,
+		github_login: "octo-cat".to_owned(),
+		github_avatar_url: None,
+		plan_tier: "free".to_owned(),
+		client: monochange_shared::ClientKind::Native,
+		epoch: 0,
+	});
+
+	assert_eq!(visit_from(Some(browser)).await.user_id, Some(7));
+	assert_eq!(visit_from(Some(client)).await.user_id, None);
+	assert_eq!(visit_from(Some(Principal::Stale)).await.user_id, None);
 }
 
 #[tokio::test]
@@ -118,6 +148,18 @@ async fn a_document_names_its_assets_below_the_root_of_the_router() {
 
 	assert!(document(&plain).contains("href=\"/pkg/site/monochange_app.css\""));
 	assert!(document(&versioned).contains("href=\"/assets/0f1e/pkg/site/monochange_app.css\""));
+}
+
+#[test]
+fn only_a_workspace_page_carries_the_workspace_script() {
+	let visit = visit("/dashboard", Account::SignedOut);
+	let plain = Page::new("Plain", html::p()).document(&SHELL, &visit);
+	let workspace = Page::new("Workspace", html::p())
+		.workspace()
+		.document(&SHELL, &visit);
+
+	assert!(!plain.contains("improve()"), "{plain}");
+	assert!(workspace.contains(">improve()</script>"), "{workspace}");
 }
 
 #[test]

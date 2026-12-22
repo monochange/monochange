@@ -21,12 +21,16 @@ use axum::response::Redirect;
 use axum::response::Response;
 use axum::routing::get;
 use axum::routing::post;
-use leptos::prelude::*;
 use leptoskit_mcp::AccessLevels;
+use leptoskit_web::HtmlElement;
+use leptoskit_web::HtmlNode;
+use leptoskit_web::html;
 use monochange_app_api::AppState;
 use monochange_app_api::sessions::BrowserPrincipal;
 use monochange_app_api::sessions::Principal;
 use monochange_app_db::client_sessions;
+use monochange_projects::site::forms;
+use monochange_shared::routing::WEBSITE_STYLESHEET;
 use serde::Deserialize;
 use serde_json::Value;
 use serde_json::json;
@@ -223,37 +227,85 @@ async fn authorize(
 		))
 		.into_response());
 	};
-	let html = view! {
-		<html lang="en">
-			<head><title>"Connect monochange Cloud"</title>
-				<meta name="viewport" content="width=device-width, initial-scale=1"/>
-				<link rel="stylesheet" href="/pkg/site/monochange_app.css"/>
-			</head>
-			<body><main class="site-width dashboard-section">
-				<h1>"Connect monochange Cloud"</h1>
-				<p>"Signed in as " {user.github_login} ". Only approve a connection you started."</p>
-				<p>"Return address " <code>{request.redirect_uri.clone()}</code></p>
-				<p>"Read access includes all your accessible projects, votes and plans for 30 days. Revoke access in Account and devices."</p>
-				<form method="post" action="/oauth/authorize">
-					<input type="hidden" name="client_id" value=request.client_id/>
-					<input type="hidden" name="response_type" value="code"/>
-					<input type="hidden" name="redirect_uri" value=request.redirect_uri/>
-					<input type="hidden" name="resource" value=request.resource/>
-					<input type="hidden" name="state" value=request.state/>
-					<input type="hidden" name="scope" value=request.scope/>
-					<input type="hidden" name="code_challenge_method" value="S256"/>
-					<input type="hidden" name="code_challenge" value=request.code_challenge/>
-					<button class="button button-quiet" name="decision" value="deny">"Deny"</button>
-					<button class="button button-brand" name="decision" value="cloud:read">"Allow read only"</button>
-					{(level == Access::Manage).then(|| view! {
-						<p>"Management also allows project deletion, feedback decisions, public replies, issue creation and starting implementation."</p>
-						<button class="button button-quiet" name="decision" value="cloud:manage">"Allow management"</button>
-					})}
-				</form>
-			</main></body>
-		</html>
-	}.to_html();
-	Ok(Html(format!("<!DOCTYPE html>{html}")).into_response())
+	Ok(document(
+		"Connect monochange Cloud",
+		consent(&request, level, &user.github_login),
+	))
+}
+
+/// The form that approves or denies `request`, up to the access it asks for.
+fn consent(request: &Authorization, level: Access, login: &str) -> HtmlElement {
+	let choice = |scope: &str, class: &str, text: &str| {
+		html::button()
+			.class(class)
+			.attr("name", "decision")
+			.attr("value", scope)
+			.text(text)
+	};
+	let manage = (level == Access::Manage).then(|| {
+		HtmlNode::fragment([
+			html::p().text("Management also allows project deletion, feedback decisions, public replies, issue creation and starting implementation.").into(),
+			choice(Access::Manage.as_str(), "button button-quiet", "Allow management").into(),
+		])
+	});
+
+	html::main()
+		.class("site-width dashboard-section")
+		.child(html::h1().text("Connect monochange Cloud"))
+		.child(html::p().text(format!(
+			"Signed in as {login}. Only approve a connection you started."
+		)))
+		.child(
+			html::p()
+				.text("Return address ")
+				.child(html::code().text(&*request.redirect_uri)),
+		)
+		.child(html::p().text("Read access includes all your accessible projects, votes and plans for 30 days. Revoke access in Account and devices."))
+		.child(
+			html::form()
+				.attr("method", "post")
+				.attr("action", "/oauth/authorize")
+				.child(forms::hidden("client_id", &*request.client_id))
+				.child(forms::hidden("response_type", "code"))
+				.child(forms::hidden("redirect_uri", &*request.redirect_uri))
+				.child(forms::hidden("resource", &*request.resource))
+				.child(forms::hidden("state", &*request.state))
+				.child(forms::hidden("scope", &*request.scope))
+				.child(forms::hidden("code_challenge_method", "S256"))
+				.child(forms::hidden("code_challenge", &*request.code_challenge))
+				.child(choice("deny", "button button-quiet", "Deny"))
+				.child(choice(
+					Access::Read.as_str(),
+					"button button-brand",
+					"Allow read only",
+				))
+				.child_opt(manage),
+		)
+}
+
+/// A document without the website's header and scripts: these pages approve
+/// access and show tokens, so [`private_response`] lets them load nothing but
+/// the stylesheet.
+fn document(title: &str, main: HtmlElement) -> Response {
+	let head = html::head()
+		.child(html::title().text(title))
+		.child(
+			html::meta()
+				.attr("name", "viewport")
+				.attr("content", "width=device-width, initial-scale=1"),
+		)
+		.child(
+			html::link()
+				.attr("rel", "stylesheet")
+				.attr("href", WEBSITE_STYLESHEET),
+		);
+	let html = html::html()
+		.attr("lang", "en")
+		.child(head)
+		.child(html::body().child(main))
+		.to_html_string();
+
+	Html(format!("<!DOCTYPE html>{html}")).into_response()
 }
 
 fn consent_user(

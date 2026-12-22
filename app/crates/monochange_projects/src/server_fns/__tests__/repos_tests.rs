@@ -1,24 +1,19 @@
-//! Repository access uses the same authenticated session as the dashboard.
+//! An account manages the repositories it installed, and an organization's
+//! only while it still owns that organization.
 
-#![cfg(not(target_arch = "wasm32"))]
 #![allow(clippy::disallowed_methods)]
 
 use std::sync::Arc;
 
-use axum::http::Request;
-use axum::http::header::COOKIE;
 use httpmock::Method::GET;
 use httpmock::MockServer;
-use leptos::prelude::*;
-use leptos::reactive::computed::ScopedFuture;
 use monochange_app_api::AppSecrets;
 use monochange_app_api::AppState;
-use monochange_app_api::create_token;
-use monochange_app_api::oauth;
 use monochange_app_db::sql;
 
-use super::get_repo;
-use super::list_repos;
+use super::Refusal;
+use super::RepoInfo;
+use super::accessible_repositories;
 
 async fn state() -> Arc<AppState> {
 	let db = monochange_app_db::create_pool("sqlite::memory:")
@@ -39,38 +34,22 @@ async fn state() -> Arc<AppState> {
 	Arc::new(AppState::new(db, secrets).unwrap())
 }
 
-fn context(state: Arc<AppState>, cookie: Option<String>) -> Owner {
-	let owner = Owner::new();
-	let mut request = Request::new(());
+const ALICE: i32 = 1;
 
-	if let Some(cookie) = cookie {
-		request
-			.headers_mut()
-			.insert(COOKIE, cookie.parse().unwrap());
-	}
+/// The repositories Alice can manage.
+async fn list(state: &AppState) -> Result<Vec<RepoInfo>, Refusal> {
+	let repositories = accessible_repositories(state, ALICE).await?;
 
-	let (parts, ()) = request.into_parts();
-	owner.with(|| {
-		provide_context(state);
-		provide_context(parts);
-	});
-	owner
-}
-
-fn session(state: &AppState, user_id: i32) -> String {
-	let token = create_token(&state.jwt_secret, user_id, 101, "alice", 0).unwrap();
-	format!("{}={token}", oauth::SESSION_COOKIE_NAME)
+	Ok(repositories
+		.into_iter()
+		.map(|repository| repository.info)
+		.collect())
 }
 
 #[tokio::test]
 async fn signed_in_user_sees_own_public_and_private_repositories() {
 	let state = state().await;
-	let cookie = session(&state, 1);
-	let owner = context(state, Some(cookie));
-	let mut repos = owner
-		.with(|| ScopedFuture::new(list_repos()))
-		.await
-		.unwrap();
+	let mut repos = list(&state).await.unwrap();
 	repos.sort_by(|a, b| a.github_full_name.cmp(&b.github_full_name));
 	assert_eq!(repos.len(), 2);
 	assert_eq!(repos[0].github_full_name, "alice/private");
@@ -81,75 +60,13 @@ async fn signed_in_user_sees_own_public_and_private_repositories() {
 }
 
 #[tokio::test]
-async fn repository_lookup_cannot_reveal_another_users_repository() {
-	let state = state().await;
-	let cookie = session(&state, 1);
-	let owner = context(state, Some(cookie));
-	let own = owner
-		.with(|| ScopedFuture::new(get_repo("alice/private".to_string())))
-		.await
-		.unwrap();
-	assert_eq!(own.unwrap().github_full_name, "alice/private");
-	assert!(
-		owner
-			.with(|| ScopedFuture::new(get_repo("bob/private".to_string())))
-			.await
-			.unwrap()
-			.is_none()
-	);
-}
-
-#[tokio::test]
-async fn signed_out_user_cannot_list_connected_repositories() {
-	let owner = context(state().await, None);
-	assert!(
-		owner
-			.with(|| ScopedFuture::new(list_repos()))
-			.await
-			.unwrap()
-			.is_empty()
-	);
-}
-
-#[tokio::test]
-async fn invalid_session_is_an_error_and_legacy_cookie_does_not_authorize_access() {
-	let state = state().await;
-	let owner = context(
-		state.clone(),
-		Some(format!("{}=invalid-token", oauth::SESSION_COOKIE_NAME)),
-	);
-	assert!(
-		owner
-			.with(|| ScopedFuture::new(list_repos()))
-			.await
-			.unwrap_err()
-			.to_string()
-			.contains("Invalid session")
-	);
-	let token = create_token(&state.jwt_secret, 1, 101, "alice", 0).unwrap();
-	let owner = context(state, Some(format!("monochange_session={token}")));
-	assert!(
-		owner
-			.with(|| ScopedFuture::new(list_repos()))
-			.await
-			.unwrap()
-			.is_empty()
-	);
-}
-
-#[tokio::test]
 async fn suspended_installation_is_visible_as_suspended() {
 	let state = state().await;
 	sql::query("UPDATE installations SET target_type = 'suspended' WHERE id = 1")
 		.execute(&state.db)
 		.await
 		.unwrap();
-	let cookie = session(&state, 1);
-	let owner = context(state, Some(cookie));
-	let repos = owner
-		.with(|| ScopedFuture::new(list_repos()))
-		.await
-		.unwrap();
+	let repos = list(&state).await.unwrap();
 	assert_eq!(repos.len(), 2);
 	assert!(repos.iter().all(|repo| repo.installation_suspended));
 }
@@ -182,12 +99,7 @@ async fn organization_repositories_require_current_active_owner_membership() {
 		})
 		.await;
 	let state = organization_state(&server).await;
-	let cookie = session(&state, 1);
-	let owner = context(state, Some(cookie));
-	let repositories = owner
-		.with(|| ScopedFuture::new(list_repos()))
-		.await
-		.unwrap();
+	let repositories = list(&state).await.unwrap();
 	assert_eq!(repositories.len(), 4);
 	assert_eq!(
 		repositories
@@ -212,12 +124,7 @@ async fn organization_membership_cannot_authorize_a_different_stable_account() {
 		})
 		.await;
 	let state = organization_state(&server).await;
-	let cookie = session(&state, 1);
-	let owner = context(state, Some(cookie));
-	let repositories = owner
-		.with(|| ScopedFuture::new(list_repos()))
-		.await
-		.unwrap();
+	let repositories = list(&state).await.unwrap();
 	assert_eq!(repositories.len(), 2);
 	assert!(
 		repositories
@@ -237,14 +144,7 @@ async fn organization_membership_must_include_the_stable_account_id() {
 		})
 		.await;
 	let state = organization_state(&server).await;
-	let cookie = session(&state, 1);
-	let owner = context(state, Some(cookie));
-	assert!(
-		owner
-			.with(|| ScopedFuture::new(list_repos()))
-			.await
-			.is_err()
-	);
+	assert!(list(&state).await.is_err());
 	membership.assert_calls_async(1).await;
 }
 
@@ -263,12 +163,7 @@ async fn one_membership_response_cannot_authorize_two_accounts_with_the_same_log
 	sql::query("INSERT INTO organizations (id, provider, github_id, github_login, account_type) VALUES (4, 'github', 9001, 'team', 'Organization')").execute(&state.db).await.unwrap();
 	sql::query("INSERT INTO installations (id, user_id, github_installation_id, github_account_login, github_account_type, organization_id) VALUES (4, 1, 1004, 'team', 'Organization', 4)").execute(&state.db).await.unwrap();
 	sql::query("INSERT INTO repositories (installation_id, github_repo_id, github_full_name) VALUES (4, 41, 'team/stale')").execute(&state.db).await.unwrap();
-	let cookie = session(&state, 1);
-	let owner = context(state, Some(cookie));
-	let repositories = owner
-		.with(|| ScopedFuture::new(list_repos()))
-		.await
-		.unwrap();
+	let repositories = list(&state).await.unwrap();
 	assert_eq!(repositories.len(), 4);
 	assert!(
 		!repositories
@@ -294,16 +189,7 @@ async fn organization_repositories_wait_for_a_stable_provider_identity() {
 		.execute(&state.db)
 		.await
 		.unwrap();
-	let cookie = session(&state, 1);
-	let owner = context(state, Some(cookie));
-	assert_eq!(
-		owner
-			.with(|| ScopedFuture::new(list_repos()))
-			.await
-			.unwrap()
-			.len(),
-		2
-	);
+	assert_eq!(list(&state).await.unwrap().len(), 2);
 	membership.assert_calls_async(0).await;
 }
 
@@ -323,16 +209,7 @@ async fn organization_identity_must_belong_to_the_github_provider() {
 		.execute(&state.db)
 		.await
 		.unwrap();
-	let cookie = session(&state, 1);
-	let owner = context(state, Some(cookie));
-	assert_eq!(
-		owner
-			.with(|| ScopedFuture::new(list_repos()))
-			.await
-			.unwrap()
-			.len(),
-		2
-	);
+	assert_eq!(list(&state).await.unwrap().len(), 2);
 	membership.assert_calls_async(0).await;
 }
 
@@ -343,27 +220,12 @@ async fn other_providers_cannot_grant_github_repository_access() {
 		.execute(&state.db)
 		.await
 		.unwrap();
-	let cookie = session(&state, 1);
-	let owner = context(state.clone(), Some(cookie));
-	assert_eq!(
-		owner
-			.with(|| ScopedFuture::new(list_repos()))
-			.await
-			.unwrap()
-			.len(),
-		1
-	);
+	assert_eq!(list(&state).await.unwrap().len(), 1);
 	sql::query("UPDATE installations SET provider = 'other' WHERE id = 1")
 		.execute(&state.db)
 		.await
 		.unwrap();
-	assert!(
-		owner
-			.with(|| ScopedFuture::new(list_repos()))
-			.await
-			.unwrap()
-			.is_empty()
-	);
+	assert!(list(&state).await.unwrap().is_empty());
 }
 
 #[tokio::test]
@@ -407,13 +269,8 @@ async fn one_user_token_checks_repositories_from_multiple_organizations() {
 	.execute(&state.db)
 	.await
 	.unwrap();
-	let cookie = session(&state, 1);
-	let owner = context(state, Some(cookie));
 
-	let repositories = owner
-		.with(|| ScopedFuture::new(list_repos()))
-		.await
-		.unwrap();
+	let repositories = list(&state).await.unwrap();
 
 	assert_eq!(repositories.len(), 5);
 	assert!(
@@ -442,26 +299,14 @@ async fn ordinary_or_pending_members_cannot_read_organization_repositories() {
 			})
 			.await;
 		let state = organization_state(&server).await;
-		let cookie = session(&state, 1);
-		let owner = context(state, Some(cookie));
-		let repositories = owner
-			.with(|| ScopedFuture::new(list_repos()))
-			.await
-			.unwrap();
+		let repositories = list(&state).await.unwrap();
 		assert_eq!(repositories.len(), 2);
 		assert!(
 			repositories
 				.iter()
 				.all(|repository| repository.installation_login == "alice")
 		);
-		assert!(
-			owner
-				.with(|| ScopedFuture::new(get_repo("team/private".to_string())))
-				.await
-				.unwrap()
-				.is_none()
-		);
-		membership.assert_calls_async(2).await;
+		membership.assert_calls_async(1).await;
 	}
 }
 
@@ -475,12 +320,7 @@ async fn removed_organization_member_cannot_read_organization_repositories() {
 		})
 		.await;
 	let state = organization_state(&server).await;
-	let cookie = session(&state, 1);
-	let owner = context(state, Some(cookie));
-	let repositories = owner
-		.with(|| ScopedFuture::new(list_repos()))
-		.await
-		.unwrap();
+	let repositories = list(&state).await.unwrap();
 	assert_eq!(repositories.len(), 2);
 	assert!(
 		repositories
@@ -501,12 +341,7 @@ async fn expired_oauth_token_requires_sign_in_instead_of_exposing_organization_r
 		})
 		.await;
 	let state = organization_state(&server).await;
-	let cookie = session(&state, 1);
-	let owner = context(state, Some(cookie));
-	let error = owner
-		.with(|| ScopedFuture::new(list_repos()))
-		.await
-		.unwrap_err();
+	let error = list(&state).await.unwrap_err();
 	assert!(error.to_string().contains("sign in again"));
 	membership.assert_calls_async(1).await;
 }
@@ -522,12 +357,7 @@ async fn provider_failure_is_a_repository_error_instead_of_an_empty_workspace() 
 			})
 			.await;
 		let state = organization_state(&server).await;
-		let cookie = session(&state, 1);
-		let owner = context(state, Some(cookie));
-		let error = owner
-			.with(|| ScopedFuture::new(list_repos()))
-			.await
-			.unwrap_err();
+		let error = list(&state).await.unwrap_err();
 		assert!(
 			error
 				.to_string()
@@ -548,12 +378,7 @@ async fn malformed_membership_is_a_repository_error() {
 		})
 		.await;
 	let state = organization_state(&server).await;
-	let cookie = session(&state, 1);
-	let owner = context(state, Some(cookie));
-	let error = owner
-		.with(|| ScopedFuture::new(list_repos()))
-		.await
-		.unwrap_err();
+	let error = list(&state).await.unwrap_err();
 	assert!(
 		error
 			.to_string()
@@ -576,47 +401,10 @@ async fn missing_oauth_token_requires_sign_in_without_a_provider_request() {
 		.execute(&state.db)
 		.await
 		.unwrap();
-	let cookie = session(&state, 1);
-	let owner = context(state, Some(cookie));
-	let error = owner
-		.with(|| ScopedFuture::new(list_repos()))
-		.await
-		.unwrap_err();
+	let error = list(&state).await.unwrap_err();
 	assert!(error.to_string().contains("sign in again"));
 
 	outbound.assert_calls_async(0).await;
-}
-
-#[tokio::test]
-async fn deleted_user_and_mismatched_identity_cannot_use_an_old_session() {
-	let state = state().await;
-	let token = create_token(&state.jwt_secret, 1, 202, "bob", 0).unwrap();
-	let owner = context(
-		state.clone(),
-		Some(format!("{}={token}", oauth::SESSION_COOKIE_NAME)),
-	);
-	assert!(
-		owner
-			.with(|| ScopedFuture::new(list_repos()))
-			.await
-			.unwrap_err()
-			.to_string()
-			.contains("Invalid session")
-	);
-	let cookie = session(&state, 1);
-	sql::query("DELETE FROM users WHERE id = 1")
-		.execute(&state.db)
-		.await
-		.unwrap();
-	let owner = context(state, Some(cookie));
-	assert!(
-		owner
-			.with(|| ScopedFuture::new(list_repos()))
-			.await
-			.unwrap_err()
-			.to_string()
-			.contains("Invalid session")
-	);
 }
 
 #[tokio::test]
@@ -626,15 +414,7 @@ async fn unknown_installation_account_type_cannot_grant_repository_access() {
 		.execute(&state.db)
 		.await
 		.unwrap();
-	let cookie = session(&state, 1);
-	let owner = context(state, Some(cookie));
-	assert!(
-		owner
-			.with(|| ScopedFuture::new(list_repos()))
-			.await
-			.unwrap()
-			.is_empty()
-	);
+	assert!(list(&state).await.unwrap().is_empty());
 }
 
 #[tokio::test]
@@ -654,17 +434,8 @@ async fn personal_repositories_do_not_need_a_provider_membership_request() {
 	let mut state = (*state).clone();
 	state.github_api_origin = server.base_url();
 	let state = Arc::new(state);
-	let cookie = session(&state, 1);
 
-	let owner = context(state, Some(cookie));
-	assert_eq!(
-		owner
-			.with(|| ScopedFuture::new(list_repos()))
-			.await
-			.unwrap()
-			.len(),
-		2
-	);
+	assert_eq!(list(&state).await.unwrap().len(), 2);
 	outbound.assert_calls_async(0).await;
 }
 
@@ -675,11 +446,8 @@ async fn invalid_provider_origin_is_an_explicit_repository_error() {
 	let mut state = (*state).clone();
 	state.github_api_origin = "not a URL".to_string();
 	let state = Arc::new(state);
-	let cookie = session(&state, 1);
-	let owner = context(state, Some(cookie));
 	assert!(
-		owner
-			.with(|| ScopedFuture::new(list_repos()))
+		list(&state)
 			.await
 			.unwrap_err()
 			.to_string()
@@ -689,18 +457,12 @@ async fn invalid_provider_origin_is_an_explicit_repository_error() {
 
 #[tokio::test]
 async fn database_failure_cannot_be_reported_as_an_empty_workspace() {
-	let missing_table = state().await;
-	let cookie = session(&missing_table, 1);
+	let state = state().await;
 	sql::query("DROP TABLE repositories")
-		.execute(&missing_table.db)
+		.execute(&state.db)
 		.await
 		.unwrap();
-	let owner = context(missing_table, Some(cookie));
-	let missing_err = owner
-		.with(|| ScopedFuture::new(list_repos()))
-		.await
-		.unwrap_err()
-		.to_string();
+	let missing_err = list(&state).await.unwrap_err().to_string();
 	assert!(
 		missing_err.contains("Repository storage is temporarily unavailable."),
 		"unexpected missing-table error: {missing_err}"
@@ -708,29 +470,6 @@ async fn database_failure_cannot_be_reported_as_an_empty_workspace() {
 	assert!(
 		!missing_err.contains("DB:") && !missing_err.contains("no such table"),
 		"raw database error leaked: {missing_err}"
-	);
-
-	let without_users = state().await;
-	let cookie = session(&without_users, 1);
-	without_users
-		.db
-		.run_script("ALTER TABLE users RENAME TO users_unavailable")
-		.await
-		.unwrap();
-
-	let owner = context(without_users, Some(cookie));
-	let session_err = owner
-		.with(|| ScopedFuture::new(list_repos()))
-		.await
-		.unwrap_err()
-		.to_string();
-	assert!(
-		session_err.contains("storage is temporarily unavailable."),
-		"unexpected session error: {session_err}"
-	);
-	assert!(
-		!session_err.contains("DB:") && !session_err.contains("no such table"),
-		"raw database error leaked: {session_err}"
 	);
 }
 

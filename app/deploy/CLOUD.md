@@ -4,7 +4,7 @@ This is a single-writer migration. The old and new processes must never accept w
 
 ## What moves
 
-The website and projects bundles share the leptoskit Axum process with GitHub callbacks, webhooks, hosted release APIs, feedback, MCP and the automation worker. Both browser bundles still use Leptos SSR and hydration. The server uses leptoskit's database layer on the existing SQLite tables and carries over their migration history. No identity conversion or password reset is needed. The Android and iOS guests, browser extension and repository CLI continue using the same canonical origin and their existing protocols.
+The website and projects pages share the leptoskit Axum process with GitHub callbacks, webhooks, hosted release APIs, feedback, MCP and the automation worker. The server renders every page as plain HTML. It uses leptoskit's database layer on the existing SQLite tables and carries over their migration history. No identity conversion or password reset is needed. The Android and iOS guests, browser extension and repository CLI continue using the same canonical origin and their existing protocols.
 
 ## Before accepting a release
 

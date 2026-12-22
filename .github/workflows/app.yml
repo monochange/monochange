@@ -118,8 +118,8 @@ jobs:
             sleep 15
           done
 
-      # The release-notes resolver and verify-image.sh's WASM table check are
-      # dependency-free TypeScript scripts requiring Node's type stripping.
+      # The release-notes resolver is a dependency-free TypeScript script, which
+      # needs Node's type stripping.
       - name: setup node
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:

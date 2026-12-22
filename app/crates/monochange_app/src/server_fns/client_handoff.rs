@@ -4,8 +4,8 @@
 //! guest or extension exchanges the one-time code for its own opaque session
 //! with [`client_session_token`], and signs out with
 //! [`client_session_revoke`]. Both are leptoskit RPC actions at
-//! `/api/<name>` with JSON arguments and results, beside the product reads
-//! the shared `ApiClient` already calls as server functions.
+//! `/api/<name>` with JSON arguments and results, beside the product reads of
+//! the shared `ApiClient`.
 //!
 //! They keep the REST routes' guarantees: [`no_store`] marks every answer,
 //! and bodies stop at `HANDOFF_BODY_LIMIT`. Failures answer with the REST

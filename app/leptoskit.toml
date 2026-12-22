@@ -2,12 +2,9 @@
 
 schema_version = 0
 
-# monochange.dev website: Leptos SSR + hydrate, nested under app/.
-# This config names the ONE shared backend package (monochange_app owns the
-# server binary) while selecting the website browser package. The projects
-# frontend builds through app/projects/leptoskit.toml the same way; the two
-# bundles assemble into one site root under pkg/<namespace>/.
-# CI and Docker run these builds; `leptoskit dev` works locally from app/.
+# monochange.dev: the website, the projects pages, and the hosted API are one
+# server, monochange_app. Its pages are plain HTML, so no browser package is
+# built. CI and Docker run this build; `leptoskit dev` works locally from app/.
 #
 # Sibling surfaces (extension/, app/native/, …) copy the same `[lint]` /
 # `[lint.rules]` block into their own leptoskit.toml. See docs/agents/tooling.md.
@@ -25,48 +22,24 @@ port = 3000
 
 [build]
 backend = true
-# UI crate: screens, routes, hydrate entry (cdylib + lib).
-client_package = "monochange_app"
 features = []
 rustflags = []
 
-[bundle]
-# Enforce the SDK's initial-load Brotli budget before site publication.
-budget_kib = 270
-# Match the lazy routes (`#[lazy_route]`) of both browser entries.
-optimize = "smallest"
-split = true
-wasm_opt = true
-# The publisher (scripts/leptoskit-plugin/publish-web-site.ts) compresses
-# the staged site after both builds (gzip 9 / brotli 11, upstream's set and
-# qualities); both frontends share one deployment tree, which upstream's
-# per-build precompression cannot cover, so this build's own compression is
-# off and compression happens exactly once over the staged tree.
-precompress = false
-
-# The tooling plugin owns everything upstream does not build itself, and runs
-# inside `leptoskit build`: shared Tailwind CSS for both entries, guarded
-# wasm-split-loader minification, and — in release builds — the compressed
-# WASM optimization. It works strictly inside the build's own scratch output,
-# which stays intact for the SDK's bundle report and budget check. The plugin
-# resolves as `leptoskit-plugin-monochange-web-assets` on PATH; devenv, CI,
+# The tooling plugin compiles the Tailwind CSS and subsets the fonts, which
+# `leptoskit build` doesn't do itself, before the build precompresses the site.
+# It resolves as `leptoskit-plugin-monochange-web-assets` on PATH; devenv, CI,
 # and Docker all provide it from scripts/leptoskit-plugin/.
 [[plugins]]
 name = "monochange-web-assets"
 
 [plugins.options]
-# Shared design tokens: one Tailwind input compiles for both frontends (the
-# publisher verifies the two results are byte-identical before staging).
 tailwind_input = "crates/monochange_app/style/input.css"
 font_source = "public/fonts"
 
 # The website URL map is the file tree under `src/routes/`; the plugin writes
 # the committed `src/routes.rs` the server binary uses for typed recognition,
-# hrefs, and website HTTP route registration. The generated paths register the
-# pages through the toolkit's SSR listing helper, reusing the Leptos tree's
-# discovered render metadata; the Leptos route tree still renders the screens,
-# because the generated native renderer cannot carry SSR resources, named
-# forms, or per-route wasm chunks. See `crates/monochange_app/src/routes/_view.rs`.
+# hrefs, and HTTP route registration. `site::router` renders the pages.
+# See `crates/monochange_app/src/routes/_view.rs`.
 [[plugins]]
 name = "router"
 
@@ -75,21 +48,18 @@ dir = "crates/monochange_app/src/routes"
 output = "crates/monochange_app/src/routes.rs"
 
 [lint]
-# The website is a Leptos view! tree; accept either markup style.
-markup = "any"
+markup = "builder"
 # Workspace `lint:clippy` already denies warnings; lint:leptoskit passes
 # `--no-clippy` so this flag only matters for a bare `leptoskit lint` run.
 clippy = true
 
 [lint.rules]
-# Always #[component], PascalCase components; either markup style is allowed.
+# Always #[component], PascalCase components, and builders instead of view!.
 component_attribute = "deny"
 markup_style = "deny"
 
 # Operations are served at the address released CLIs, SDKs, and apps call.
-# Product RPCs for the website's own pages are still Leptos `#[server]`
-# functions, published with monochange_rpc_macros `#[api]`. Machine Class B
-# routes stay on Axum via monochange_backend.
+# Machine Class B routes stay on Axum via monochange_backend.
 [rpc]
 path = "/api"
 title = "monochange"

@@ -10,5 +10,5 @@ pub struct Workspace {
 }
 
 pub fn page() -> Element {
-	crate::routes::_view::deferred_to_leptos()
+	crate::routes::_view::rendered_by_site()
 }

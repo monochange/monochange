@@ -28,20 +28,23 @@ const helpersDir = join(fixturesRoot, "helpers");
 
 test("an earlier document's asset failures remain visible after navigation", () => {
 	const trace = new NetworkTrace("http://127.0.0.1:4000");
-	trace.observeRequest("entry", "http://127.0.0.1:4000/pkg/site/monochange_app.js");
-	trace.observeResponse("http://127.0.0.1:4000/pkg/site/monochange_app.js", 200, "text/html");
-	trace.observeFailure("entry", "failed to fetch");
-	trace.observeMimeError("entry module served as HTML");
+	const stylesheet = "http://127.0.0.1:4000/pkg/site/monochange_app.css?v=4f1c";
+	const wasm = "http://127.0.0.1:4000/pkg/site/monochange_app_bg.wasm?v=4f1c";
+	trace.observeRequest("stylesheet", stylesheet);
+	trace.observeResponse(stylesheet, 200, "text/css");
+	trace.observeRequest("wasm", wasm);
+	trace.observeFailure("wasm", "failed to fetch");
 	trace.observeFrameNavigated(undefined);
+
+	assert.equal(trace.loaded("/pkg/site/monochange_app.css"), true);
+	assert.equal(trace.navigations(), 1);
 
 	trace.reset();
 
-	assert.equal(trace.hasEntry("/pkg/site/monochange_app.js"), false);
+	assert.equal(trace.loaded("/pkg/site/monochange_app.css"), false);
 	assert.equal(trace.navigations(), 0);
-	assert.deepEqual(trace.failures(), [
-		"failed to fetch http://127.0.0.1:4000/pkg/site/monochange_app.js",
-	]);
-	assert.deepEqual(trace.mimeIssues(), ["entry module served as HTML"]);
+	assert.deepEqual(trace.failures(), [`failed to fetch ${wasm}`]);
+	assert.deepEqual(trace.wasmRequests(), [wasm]);
 });
 
 // The identities are baked into the committed fixture HTML; the tests assert
@@ -164,20 +167,20 @@ describe("raw SSR identity assertions", () => {
 
 	test("a generic Sign out marker without raw identity fails the website assertion", () => {
 		// The fixture carries a Sign out button; the identity only appears in
-		// a script that adds it after hydration.
+		// a script that adds it afterwards.
 		const failures = websiteSignedInFailures(
-			readHtml("website-hydrated-only.html"),
+			readHtml("website-script-only.html"),
 			fixtureIdentity.login,
 		);
 
 		assert.equal(failures.length, 1);
 		assert.match(failures[0] ?? "", /do not contain the signed-in fixture identity/);
-		assert.match(failures[0] ?? "", /post-hydration DOM is not accepted/);
+		assert.match(failures[0] ?? "", /Sign out marker is not accepted/);
 	});
 
 	test("a generic Sign out marker without raw identity fails the projects assertion", () => {
 		const failures = projectsSignedInFailures(
-			readHtml("projects-hydrated-only.html"),
+			readHtml("projects-script-only.html"),
 			fixtureIdentity.orgLogin,
 			fixtureIdentity.projectName,
 		);

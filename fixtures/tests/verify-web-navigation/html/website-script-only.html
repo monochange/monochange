@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<title>monochange — Release planning for monorepos</title>
+		<link rel="stylesheet" href="/pkg/site/monochange_app.css" />
+	</head>
+	<body>
+		<header>
+			<nav aria-label="Main navigation">
+				<a class="text-xl font-bold" href="/">monochange</a>
+				<!--
+					The raw response bytes carry no signed-in identity: the server
+					rendered an anonymous page, which only looks signed-in after the
+					script below patches it.
+				-->
+				<form action="/api/logout" method="post">
+					<button type="submit">Sign out</button>
+				</form>
+			</nav>
+		</header>
+		<main>
+			<h1>Release planning for monorepos</h1>
+			<p>One plan, every ecosystem.</p>
+		</main>
+		<script type="module">
+			// Identity that only a script adds must not satisfy the raw
+			// response assertion, so the bytes below never contain the login
+			// as one literal string.
+			window.addEventListener("load", () => {
+				const login = ["fixture-alice", "4b81c2"].join("-");
+				const marker = document.createElement("span");
+
+				marker.textContent = `Signed in as ${login}`;
+				document.querySelector("nav")?.append(marker);
+			});
+		</script>
+	</body>
+</html>

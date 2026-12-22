@@ -1,42 +1,37 @@
-//! Permission matrix, write-only secrecy, and validation tests for model key server functions.
+//! Permission matrix, write-only secrecy, and validation tests for model keys.
 
-#![cfg(not(target_arch = "wasm32"))]
 #![allow(clippy::disallowed_methods)]
 
 use std::sync::Arc;
 
-use axum::http::Request;
-use axum::http::header::COOKIE;
-use axum::http::header::ORIGIN;
 use httpmock::Method::GET;
 use httpmock::Method::POST;
 use httpmock::MockServer;
-use leptos::prelude::*;
-use leptos::reactive::computed::ScopedFuture;
 use monochange_app_api::AppSecrets;
 use monochange_app_api::AppState;
-use monochange_app_api::create_token;
 use monochange_app_api::model_proxy::ModelProxyOverrides;
-use monochange_app_api::oauth;
 use monochange_app_db::projects::AccountIdentity;
 use monochange_app_db::projects::GITHUB;
 use monochange_app_db::sql;
 
+use super::DashboardModelConfig;
+use super::ModelKeyInput;
 use super::ORG_PERSONAL_KEY_ERROR;
+use super::Refusal;
 use super::RepositoryModelKeyScope;
 use super::UNKNOWN_OWNER_KEY_ERROR;
 use super::create_and_link_user_model_key;
 use super::create_user_model_key;
+use super::dashboard_model_config;
 use super::delete_organization_model_key;
 use super::delete_user_model_key;
-use super::get_organization_model_key;
-use super::list_dashboard_model_config;
 use super::list_user_model_key_links;
 use super::list_user_model_keys;
+use super::organization_model_key;
+use super::probe_model_key;
 use super::remove_user_model_key_link;
 use super::set_organization_model_key;
 use super::set_repository_model_link;
-use super::test_model_key;
 
 const SITE_ORIGIN: &str = "https://monochange.dev";
 
@@ -118,35 +113,25 @@ async fn test_state(github: &MockServer, provider: &MockServer) -> Arc<AppState>
 	Arc::new(state)
 }
 
-fn user_context(state: &Arc<AppState>, user_id: Option<i32>, origin: Option<&str>) -> Owner {
-	let owner = Owner::new();
-	let mut request = Request::new(());
-	if let Some(id) = user_id {
-		let (gh_id, login) = match id {
-			1 => (101, "alice"),
-			2 => (202, "bob"),
-			3 => (303, "charlie"),
-			_ => (999, "other"),
-		};
-		let token = create_token(&state.jwt_secret, id, gh_id, login, 0).unwrap();
-		request.headers_mut().insert(
-			COOKIE,
-			format!("{}={token}", oauth::SESSION_COOKIE_NAME)
-				.parse()
-				.unwrap(),
-		);
+const ALICE: i32 = 1;
+const BOB: i32 = 2;
+const CHARLIE: i32 = 3;
+
+fn input(label: &str, provider: &str, base_url: &str, model: &str, api_key: &str) -> ModelKeyInput {
+	ModelKeyInput {
+		label: label.to_owned(),
+		provider: provider.to_owned(),
+		base_url: base_url.to_owned(),
+		model: model.to_owned(),
+		api_key: api_key.to_owned(),
 	}
-	if let Some(origin) = origin {
-		request
-			.headers_mut()
-			.insert(ORIGIN, origin.parse().unwrap());
-	}
-	let (parts, ()) = request.into_parts();
-	owner.with(|| {
-		provide_context(state.clone());
-		provide_context(parts);
-	});
-	owner
+}
+
+/// What the dashboard shows `user_id`, for the repositories they can manage.
+async fn dashboard_config(state: &AppState, user_id: i32) -> Result<DashboardModelConfig, Refusal> {
+	let repositories = crate::server_fns::repos::accessible_repositories(state, user_id).await?;
+
+	dashboard_model_config(state, user_id, &repositories).await
 }
 
 async fn mock_org_memberships(github: &MockServer) {
@@ -200,24 +185,23 @@ async fn key_never_appears_in_any_serialized_response_and_users_are_isolated() {
 		.await;
 
 	let state = test_state(&github, &provider).await;
-	let alice = user_context(&state, Some(1), Some(SITE_ORIGIN));
-	let bob = user_context(&state, Some(2), Some(SITE_ORIGIN));
 
 	let raw_secret = "sk-or-v1-super-sensitive-user-key-9876";
 
 	// Alice creates a key.
-	let created = alice
-		.with(|| {
-			ScopedFuture::new(create_user_model_key(
-				"Alice primary".to_owned(),
-				"openrouter".to_owned(),
-				String::new(),
-				"deepseek/deepseek-v4.1-flash".to_owned(),
-				raw_secret.to_owned(),
-			))
-		})
-		.await
-		.unwrap();
+	let created = create_user_model_key(
+		&state,
+		ALICE,
+		&input(
+			"Alice primary",
+			"openrouter",
+			"",
+			"deepseek/deepseek-v4.1-flash",
+			raw_secret,
+		),
+	)
+	.await
+	.unwrap();
 	assert_eq!(created.key_hint, "9876");
 	assert!(
 		!serde_json::to_string(&created)
@@ -226,10 +210,7 @@ async fn key_never_appears_in_any_serialized_response_and_users_are_isolated() {
 	);
 
 	// List never leaks the raw key; Bob sees empty list.
-	let alice_keys = alice
-		.with(|| ScopedFuture::new(list_user_model_keys()))
-		.await
-		.unwrap();
+	let alice_keys = list_user_model_keys(&state, ALICE).await.unwrap();
 	assert_eq!(alice_keys.len(), 1);
 	assert!(
 		!serde_json::to_string(&alice_keys)
@@ -237,55 +218,42 @@ async fn key_never_appears_in_any_serialized_response_and_users_are_isolated() {
 			.contains(raw_secret)
 	);
 
-	let bob_keys = bob
-		.with(|| ScopedFuture::new(list_user_model_keys()))
-		.await
-		.unwrap();
+	let bob_keys = list_user_model_keys(&state, BOB).await.unwrap();
 	assert!(bob_keys.is_empty());
 
 	// Alice can test her own key; Bob cannot.
-	let probe = alice
-		.with(|| ScopedFuture::new(test_model_key(created.id)))
-		.await
-		.unwrap();
+	let probe = probe_model_key(&state, ALICE, created.id).await.unwrap();
 	assert!(probe.ok);
 	assert!(!serde_json::to_string(&probe).unwrap().contains(raw_secret));
 
-	assert!(
-		bob.with(|| ScopedFuture::new(test_model_key(created.id)))
-			.await
-			.is_err()
-	);
+	assert!(probe_model_key(&state, BOB, created.id).await.is_err());
 
 	// Bob cannot delete Alice's key.
 	assert!(
-		bob.with(|| ScopedFuture::new(delete_user_model_key(created.id)))
+		delete_user_model_key(&state, BOB, created.id)
 			.await
 			.is_err()
 	);
 
 	// Bob cannot link Alice's key to Bob's repo.
 	assert!(
-		bob.with(|| { ScopedFuture::new(set_repository_model_link(201, created.id.to_string())) })
+		set_repository_model_link(&state, BOB, 201, &created.id.to_string())
 			.await
 			.is_err()
 	);
 
 	// Alice cannot link her key to Bob's personal repo.
 	assert!(
-		alice
-			.with(|| { ScopedFuture::new(set_repository_model_link(201, created.id.to_string())) })
+		set_repository_model_link(&state, ALICE, 201, &created.id.to_string())
 			.await
 			.is_err()
 	);
 
 	// Alice CAN link her key to her own personal repo, and CANNOT link it to acme/core (org repo).
-	alice
-		.with(|| ScopedFuture::new(set_repository_model_link(101, created.id.to_string())))
+	set_repository_model_link(&state, ALICE, 101, &created.id.to_string())
 		.await
 		.unwrap();
-	let org_link_err = alice
-		.with(|| ScopedFuture::new(set_repository_model_link(301, created.id.to_string())))
+	let org_link_err = set_repository_model_link(&state, ALICE, 301, &created.id.to_string())
 		.await
 		.unwrap_err()
 		.to_string();
@@ -294,10 +262,7 @@ async fn key_never_appears_in_any_serialized_response_and_users_are_isolated() {
 		"{org_link_err}"
 	);
 
-	let dashboard_cfg = alice
-		.with(|| ScopedFuture::new(list_dashboard_model_config()))
-		.await
-		.unwrap();
+	let dashboard_cfg = dashboard_config(&state, ALICE).await.unwrap();
 	assert!(
 		!serde_json::to_string(&dashboard_cfg)
 			.unwrap()
@@ -313,19 +278,16 @@ async fn key_never_appears_in_any_serialized_response_and_users_are_isolated() {
 	assert!(!org_status.using_organization_key);
 
 	// Unlinking works cleanly.
-	alice
-		.with(|| ScopedFuture::new(set_repository_model_link(101, String::new())))
+	set_repository_model_link(&state, ALICE, 101, "")
 		.await
 		.unwrap();
 
 	// Alice deletes her own key.
-	alice
-		.with(|| ScopedFuture::new(delete_user_model_key(created.id)))
+	delete_user_model_key(&state, ALICE, created.id)
 		.await
 		.unwrap();
 	assert!(
-		alice
-			.with(|| ScopedFuture::new(list_user_model_keys()))
+		list_user_model_keys(&state, ALICE)
 			.await
 			.unwrap()
 			.is_empty()
@@ -347,94 +309,89 @@ async fn organization_key_permissions_allow_org_admins_and_reject_members_and_pe
 		.await;
 
 	let state = test_state(&github, &provider).await;
-	let alice = user_context(&state, Some(1), Some(SITE_ORIGIN));
-	let bob = user_context(&state, Some(2), Some(SITE_ORIGIN));
-	let charlie = user_context(&state, Some(3), Some(SITE_ORIGIN));
 	let org_secret = "sk-org-super-secret-4321";
 
 	// Ordinary org member (Bob) cannot set, read, or delete the org key, nor link a key to acme/core.
 	assert!(
-		bob.with(|| {
-			ScopedFuture::new(set_organization_model_key(
-				"acme".to_owned(),
-				"Unauthorized".to_owned(),
-				"opencode-go".to_owned(),
-				String::new(),
-				"deepseek-v4.1-flash".to_owned(),
-				org_secret.to_owned(),
-			))
-		})
+		set_organization_model_key(
+			&state,
+			BOB,
+			"acme",
+			&input(
+				"Unauthorized",
+				"opencode-go",
+				"",
+				"deepseek-v4.1-flash",
+				org_secret
+			)
+		)
 		.await
 		.is_err()
 	);
+	assert!(organization_model_key(&state, BOB, "acme").await.is_err());
 	assert!(
-		bob.with(|| ScopedFuture::new(get_organization_model_key("acme".to_owned())))
-			.await
-			.is_err()
-	);
-	assert!(
-		bob.with(|| ScopedFuture::new(delete_organization_model_key("acme".to_owned())))
+		delete_organization_model_key(&state, BOB, "acme")
 			.await
 			.is_err()
 	);
 
-	let bob_key = bob
-		.with(|| {
-			ScopedFuture::new(create_user_model_key(
-				"Bob personal".to_owned(),
-				"openrouter".to_owned(),
-				String::new(),
-				"deepseek/deepseek-v4.1-flash".to_owned(),
-				"sk-bob-key-1234".to_owned(),
-			))
-		})
-		.await
-		.unwrap();
+	let bob_key = create_user_model_key(
+		&state,
+		BOB,
+		&input(
+			"Bob personal",
+			"openrouter",
+			"",
+			"deepseek/deepseek-v4.1-flash",
+			"sk-bob-key-1234",
+		),
+	)
+	.await
+	.unwrap();
 	assert!(
-		bob.with(|| { ScopedFuture::new(set_repository_model_link(301, bob_key.id.to_string())) })
+		set_repository_model_link(&state, BOB, 301, &bob_key.id.to_string())
 			.await
 			.is_err()
 	);
 
 	// Personal accounts cannot hold org keys.
 	assert!(
-		alice
-			.with(|| {
-				ScopedFuture::new(set_organization_model_key(
-					"alice".to_owned(),
-					"Personal".to_owned(),
-					"opencode-go".to_owned(),
-					String::new(),
-					"deepseek-v4.1-flash".to_owned(),
-					org_secret.to_owned(),
-				))
-			})
-			.await
-			.is_err()
+		set_organization_model_key(
+			&state,
+			ALICE,
+			"alice",
+			&input(
+				"Personal",
+				"opencode-go",
+				"",
+				"deepseek-v4.1-flash",
+				org_secret
+			)
+		)
+		.await
+		.is_err()
 	);
 
 	// Org admin (Alice) sets the org key.
-	let saved = alice
-		.with(|| {
-			ScopedFuture::new(set_organization_model_key(
-				"acme".to_owned(),
-				"Acme Org CI".to_owned(),
-				"opencode-go".to_owned(),
-				String::new(),
-				"deepseek-v4.1-flash".to_owned(),
-				org_secret.to_owned(),
-			))
-		})
-		.await
-		.unwrap();
+	let saved = set_organization_model_key(
+		&state,
+		ALICE,
+		"acme",
+		&input(
+			"Acme Org CI",
+			"opencode-go",
+			"",
+			"deepseek-v4.1-flash",
+			org_secret,
+		),
+	)
+	.await
+	.unwrap();
 	assert_eq!(saved.key_hint, "4321");
 	assert!(!serde_json::to_string(&saved).unwrap().contains(org_secret));
 
 	// Dashboard config reflects "using_organization_key = true" for acme/core.
-	let dashboard_cfg = alice
-		.with(|| ScopedFuture::new(list_dashboard_model_config()))
-		.await
-		.unwrap();
+	let dashboard_cfg = dashboard_config(&state, ALICE).await.unwrap();
 	assert!(
 		dashboard_cfg
 			.repository_status(301)
@@ -444,8 +401,7 @@ async fn organization_key_permissions_allow_org_admins_and_reject_members_and_pe
 
 	// Second active org admin (Charlie) can read, test, and remove the org key,
 	// while Bob (member) cannot test it.
-	let fetched = charlie
-		.with(|| ScopedFuture::new(get_organization_model_key("acme".to_owned())))
+	let fetched = organization_model_key(&state, CHARLIE, "acme")
 		.await
 		.unwrap()
 		.unwrap();
@@ -456,26 +412,14 @@ async fn organization_key_permissions_allow_org_admins_and_reject_members_and_pe
 			.contains(org_secret)
 	);
 
-	assert!(
-		charlie
-			.with(|| ScopedFuture::new(test_model_key(saved.id)))
-			.await
-			.unwrap()
-			.ok
-	);
-	assert!(
-		bob.with(|| ScopedFuture::new(test_model_key(saved.id)))
-			.await
-			.is_err()
-	);
+	assert!(probe_model_key(&state, CHARLIE, saved.id).await.unwrap().ok);
+	assert!(probe_model_key(&state, BOB, saved.id).await.is_err());
 
-	charlie
-		.with(|| ScopedFuture::new(delete_organization_model_key("acme".to_owned())))
+	delete_organization_model_key(&state, CHARLIE, "acme")
 		.await
 		.unwrap();
 	assert!(
-		alice
-			.with(|| ScopedFuture::new(get_organization_model_key("acme".to_owned())))
+		organization_model_key(&state, ALICE, "acme")
 			.await
 			.unwrap()
 			.is_none()
@@ -483,99 +427,70 @@ async fn organization_key_permissions_allow_org_admins_and_reject_members_and_pe
 }
 
 #[tokio::test]
-async fn rejects_unauthenticated_cross_origin_and_invalid_inputs() {
+async fn rejects_unsupported_providers_and_unsafe_base_urls() {
 	let github = MockServer::start_async().await;
 	let provider = MockServer::start_async().await;
 	let state = test_state(&github, &provider).await;
 
-	// Anonymous rejected.
-	let anon = user_context(&state, None, Some(SITE_ORIGIN));
-	assert!(
-		anon.with(|| ScopedFuture::new(list_user_model_keys()))
-			.await
-			.is_err()
-	);
-
-	// Cross-origin rejected on mutation.
-	let evil_origin = user_context(&state, Some(1), Some("https://evil.example"));
-	assert!(
-		evil_origin
-			.with(|| {
-				ScopedFuture::new(create_user_model_key(
-					"Key".to_owned(),
-					"openrouter".to_owned(),
-					String::new(),
-					"deepseek/deepseek-v4.1-flash".to_owned(),
-					"sk-123456789012".to_owned(),
-				))
-			})
-			.await
-			.is_err()
-	);
-
-	let alice = user_context(&state, Some(1), Some(SITE_ORIGIN));
-
 	// Unsupported provider ("claude") rejected.
 	assert!(
-		alice
-			.with(|| {
-				ScopedFuture::new(create_user_model_key(
-					"No Claude".to_owned(),
-					"claude".to_owned(),
-					String::new(),
-					"claude-opus".to_owned(),
-					"sk-123456789012".to_owned(),
-				))
-			})
-			.await
-			.is_err()
+		create_user_model_key(
+			&state,
+			ALICE,
+			&input("No Claude", "claude", "", "claude-opus", "sk-123456789012")
+		)
+		.await
+		.is_err()
 	);
 
 	// Base URL on openrouter rejected.
 	assert!(
-		alice
-			.with(|| {
-				ScopedFuture::new(create_user_model_key(
-					"Bad base".to_owned(),
-					"openrouter".to_owned(),
-					"https://api.example.com/v1".to_owned(),
-					"deepseek/deepseek-v4.1-flash".to_owned(),
-					"sk-123456789012".to_owned(),
-				))
-			})
-			.await
-			.is_err()
+		create_user_model_key(
+			&state,
+			ALICE,
+			&input(
+				"Bad base",
+				"openrouter",
+				"https://api.example.com/v1",
+				"deepseek/deepseek-v4.1-flash",
+				"sk-123456789012"
+			)
+		)
+		.await
+		.is_err()
 	);
 
 	// SSRF base URL on openai-compatible rejected at save time.
 	assert!(
-		alice
-			.with(|| {
-				ScopedFuture::new(create_user_model_key(
-					"SSRF".to_owned(),
-					"openai-compatible".to_owned(),
-					"https://169.254.169.254/latest".to_owned(),
-					"deepseek-v4.1-flash".to_owned(),
-					"sk-123456789012".to_owned(),
-				))
-			})
-			.await
-			.is_err()
+		create_user_model_key(
+			&state,
+			ALICE,
+			&input(
+				"SSRF",
+				"openai-compatible",
+				"https://169.254.169.254/latest",
+				"deepseek-v4.1-flash",
+				"sk-123456789012"
+			)
+		)
+		.await
+		.is_err()
 	);
 
 	// Valid public HTTPS openai-compatible base URL accepted and trailing slash trimmed.
-	let custom = alice
-		.with(|| {
-			ScopedFuture::new(create_user_model_key(
-				"Custom".to_owned(),
-				"openai-compatible".to_owned(),
-				"https://api.example.com/v1/".to_owned(),
-				"deepseek-v4.1-flash".to_owned(),
-				"sk-custom-5555".to_owned(),
-			))
-		})
-		.await
-		.unwrap();
+	let custom = create_user_model_key(
+		&state,
+		ALICE,
+		&input(
+			"Custom",
+			"openai-compatible",
+			"https://api.example.com/v1/",
+			"deepseek-v4.1-flash",
+			"sk-custom-5555",
+		),
+	)
+	.await
+	.unwrap();
 	assert_eq!(
 		custom.base_url.as_deref(),
 		Some("https://api.example.com/v1")
@@ -588,22 +503,22 @@ async fn rejects_short_whitespace_control_and_oversized_api_keys_without_echoing
 	let github = MockServer::start_async().await;
 	let provider = MockServer::start_async().await;
 	let state = test_state(&github, &provider).await;
-	let alice = user_context(&state, Some(1), Some(SITE_ORIGIN));
 
 	let short_key = "sk-short-1";
-	let err = alice
-		.with(|| {
-			ScopedFuture::new(create_user_model_key(
-				"Short".to_owned(),
-				"openrouter".to_owned(),
-				String::new(),
-				"deepseek/deepseek-v4.1-flash".to_owned(),
-				short_key.to_owned(),
-			))
-		})
-		.await
-		.unwrap_err()
-		.to_string();
+	let err = create_user_model_key(
+		&state,
+		ALICE,
+		&input(
+			"Short",
+			"openrouter",
+			"",
+			"deepseek/deepseek-v4.1-flash",
+			short_key,
+		),
+	)
+	.await
+	.unwrap_err()
+	.to_string();
 	assert!(err.contains("at least 12 characters"), "{err}");
 	assert!(!err.contains(short_key), "{err}");
 
@@ -613,37 +528,39 @@ async fn rejects_short_whitespace_control_and_oversized_api_keys_without_echoing
 		"sk-has-ctrl\u{0007}12345",
 		" sk-leading-space-1234",
 	] {
-		let err = alice
-			.with(|| {
-				ScopedFuture::new(create_user_model_key(
-					"Bad chars".to_owned(),
-					"openrouter".to_owned(),
-					String::new(),
-					"deepseek/deepseek-v4.1-flash".to_owned(),
-					bad_key.to_owned(),
-				))
-			})
-			.await
-			.unwrap_err()
-			.to_string();
+		let err = create_user_model_key(
+			&state,
+			ALICE,
+			&input(
+				"Bad chars",
+				"openrouter",
+				"",
+				"deepseek/deepseek-v4.1-flash",
+				bad_key,
+			),
+		)
+		.await
+		.unwrap_err()
+		.to_string();
 		assert!(err.contains("whitespace or control characters"), "{err}");
 		assert!(!err.contains(bad_key), "{err}");
 	}
 
 	let oversized = format!("sk-{}", "a".repeat(5000));
-	let err = alice
-		.with(|| {
-			ScopedFuture::new(create_user_model_key(
-				"Too long".to_owned(),
-				"openrouter".to_owned(),
-				String::new(),
-				"deepseek/deepseek-v4.1-flash".to_owned(),
-				oversized.clone(),
-			))
-		})
-		.await
-		.unwrap_err()
-		.to_string();
+	let err = create_user_model_key(
+		&state,
+		ALICE,
+		&input(
+			"Too long",
+			"openrouter",
+			"",
+			"deepseek/deepseek-v4.1-flash",
+			&oversized,
+		),
+	)
+	.await
+	.unwrap_err()
+	.to_string();
 	assert!(err.contains("at most 4096 bytes"), "{err}");
 	assert!(!err.contains("must not be empty"), "{err}");
 	assert!(!err.contains(&oversized), "{err}");
@@ -669,38 +586,36 @@ async fn suspended_installation_rejects_new_links_and_account_can_remove_orphane
 		})
 		.await;
 
-	let alice = user_context(&state, Some(1), Some(SITE_ORIGIN));
-	let bob = user_context(&state, Some(2), Some(SITE_ORIGIN));
+	let alice_key = create_user_model_key(
+		&state,
+		ALICE,
+		&input(
+			"Alice key",
+			"openrouter",
+			"",
+			"deepseek/deepseek-v4.1-flash",
+			"sk-alice-secret-1111",
+		),
+	)
+	.await
+	.unwrap();
 
-	let alice_key = alice
-		.with(|| {
-			ScopedFuture::new(create_user_model_key(
-				"Alice key".to_owned(),
-				"openrouter".to_owned(),
-				String::new(),
-				"deepseek/deepseek-v4.1-flash".to_owned(),
-				"sk-alice-secret-1111".to_owned(),
-			))
-		})
-		.await
-		.unwrap();
-
-	let bob_key = bob
-		.with(|| {
-			ScopedFuture::new(create_user_model_key(
-				"Bob key".to_owned(),
-				"openrouter".to_owned(),
-				String::new(),
-				"deepseek/deepseek-v4.1-flash".to_owned(),
-				"sk-bob-secret-2222".to_owned(),
-			))
-		})
-		.await
-		.unwrap();
+	let bob_key = create_user_model_key(
+		&state,
+		BOB,
+		&input(
+			"Bob key",
+			"openrouter",
+			"",
+			"deepseek/deepseek-v4.1-flash",
+			"sk-bob-secret-2222",
+		),
+	)
+	.await
+	.unwrap();
 
 	// Alice links her personal repo (101) while active, then the installation is suspended.
-	alice
-		.with(|| ScopedFuture::new(set_repository_model_link(101, alice_key.id.to_string())))
+	set_repository_model_link(&state, ALICE, 101, &alice_key.id.to_string())
 		.await
 		.unwrap();
 	sql::query("UPDATE installations SET target_type = 'suspended' WHERE id = 1")
@@ -709,8 +624,7 @@ async fn suspended_installation_rejects_new_links_and_account_can_remove_orphane
 		.unwrap();
 
 	// Creating a new link on a suspended installation is rejected.
-	let suspended_err = alice
-		.with(|| ScopedFuture::new(set_repository_model_link(101, alice_key.id.to_string())))
+	let suspended_err = set_repository_model_link(&state, ALICE, 101, &alice_key.id.to_string())
 		.await
 		.unwrap_err()
 		.to_string();
@@ -737,66 +651,45 @@ async fn suspended_installation_rejects_new_links_and_account_can_remove_orphane
 		.await;
 
 	// Bob still sees acme/core on /account (marked inactive) and Alice still sees her suspended repo.
-	let bob_links = bob
-		.with(|| ScopedFuture::new(list_user_model_key_links()))
-		.await
-		.unwrap();
+	let bob_links = list_user_model_key_links(&state, BOB).await.unwrap();
 	assert_eq!(bob_links.len(), 1);
 	assert_eq!(bob_links[0].repository_id, 301);
 	assert_eq!(bob_links[0].repository_full_name, "acme/core");
 	assert!(bob_links[0].inactive);
 
-	let alice_links = alice
-		.with(|| ScopedFuture::new(list_user_model_key_links()))
-		.await
-		.unwrap();
+	let alice_links = list_user_model_key_links(&state, ALICE).await.unwrap();
 	assert_eq!(alice_links.len(), 1);
 	assert_eq!(alice_links[0].repository_id, 101);
 	assert_eq!(alice_links[0].repository_full_name, "alice/app");
 	assert!(!alice_links[0].inactive);
 
 	// Cross-user removal and unknown id return the exact same "not found" error.
-	let other_user_err = alice
-		.with(|| ScopedFuture::new(remove_user_model_key_link(301)))
+	let other_user_err = remove_user_model_key_link(&state, ALICE, 301)
 		.await
 		.unwrap_err()
 		.to_string();
-	let unknown_id_err = alice
-		.with(|| ScopedFuture::new(remove_user_model_key_link(99999)))
+	let unknown_id_err = remove_user_model_key_link(&state, ALICE, 99999)
 		.await
 		.unwrap_err()
 		.to_string();
 	assert_eq!(other_user_err, unknown_id_err);
 	assert!(other_user_err.contains("not found"), "{other_user_err}");
 
-	// Cross-origin removal is rejected.
-	let evil_bob = user_context(&state, Some(2), Some("https://evil.example"));
-	assert!(
-		evil_bob
-			.with(|| ScopedFuture::new(remove_user_model_key_link(301)))
-			.await
-			.is_err()
-	);
-
 	// Bob removes his acme/core link after losing org access (no GitHub org check needed).
-	bob.with(|| ScopedFuture::new(remove_user_model_key_link(301)))
-		.await
-		.unwrap();
+	remove_user_model_key_link(&state, BOB, 301).await.unwrap();
 	assert!(
-		bob.with(|| ScopedFuture::new(list_user_model_key_links()))
+		list_user_model_key_links(&state, BOB)
 			.await
 			.unwrap()
 			.is_empty()
 	);
 
 	// Alice removes her suspended repo link on /account.
-	alice
-		.with(|| ScopedFuture::new(remove_user_model_key_link(101)))
+	remove_user_model_key_link(&state, ALICE, 101)
 		.await
 		.unwrap();
 	assert!(
-		alice
-			.with(|| ScopedFuture::new(list_user_model_key_links()))
+		list_user_model_key_links(&state, ALICE)
 			.await
 			.unwrap()
 			.is_empty()
@@ -819,7 +712,6 @@ async fn list_dashboard_model_config_hides_org_repos_from_stale_installer_and_sh
 	let github = MockServer::start_async().await;
 	let provider = MockServer::start_async().await;
 	let state = test_state(&github, &provider).await;
-	let alice = user_context(&state, Some(1), Some("https://monochange.dev"));
 
 	// Alice is initially an active admin of acme (installation 3 has user_id = 1).
 	let active_mock = github
@@ -836,26 +728,24 @@ async fn list_dashboard_model_config_hides_org_repos_from_stale_installer_and_sh
 		.await;
 
 	// Configure an active organization key for acme.
-	alice
-		.with(|| {
-			ScopedFuture::new(set_organization_model_key(
-				"acme".to_owned(),
-				"Acme Org CI".to_owned(),
-				"opencode-go".to_owned(),
-				String::new(),
-				"deepseek-v4.1-flash".to_owned(),
-				"sk-org-secret-dashboard-leak-1234".to_owned(),
-			))
-		})
-		.await
-		.unwrap();
+	set_organization_model_key(
+		&state,
+		ALICE,
+		"acme",
+		&input(
+			"Acme Org CI",
+			"opencode-go",
+			"",
+			"deepseek-v4.1-flash",
+			"sk-org-secret-dashboard-leak-1234",
+		),
+	)
+	.await
+	.unwrap();
 
 	// As an active org admin, Alice sees both her personal repo (101) and acme/core (301)
 	// with using_organization_key = true.
-	let active_cfg = alice
-		.with(|| ScopedFuture::new(list_dashboard_model_config()))
-		.await
-		.unwrap();
+	let active_cfg = dashboard_config(&state, ALICE).await.unwrap();
 	assert!(active_cfg.repository_status(101).is_some());
 	assert!(
 		active_cfg
@@ -876,10 +766,7 @@ async fn list_dashboard_model_config_hides_org_repos_from_stale_installer_and_sh
 		})
 		.await;
 
-	let stale_cfg = alice
-		.with(|| ScopedFuture::new(list_dashboard_model_config()))
-		.await
-		.unwrap();
+	let stale_cfg = dashboard_config(&state, ALICE).await.unwrap();
 	former_mock.assert_calls_async(1).await;
 
 	// Stale installer still sees her own personal repo (101), and gets NO acme rows.
@@ -933,10 +820,8 @@ async fn set_repository_model_link_rejects_in_flight_transfer_race() {
 
 	state_owned.github_api_origin = format!("http://{address}");
 	let state = Arc::new(state_owned);
-	let alice = user_context(&state, Some(1), Some(SITE_ORIGIN));
 
-	let err = alice
-		.with(|| ScopedFuture::new(set_repository_model_link(301, String::new())))
+	let err = set_repository_model_link(&state, ALICE, 301, "")
 		.await
 		.unwrap_err()
 		.to_string();
@@ -961,21 +846,21 @@ async fn former_org_admin_sees_snapshot_repository_name_after_rename_and_can_sti
 	let github = MockServer::start_async().await;
 	let provider = MockServer::start_async().await;
 	let state = test_state(&github, &provider).await;
-	let bob = user_context(&state, Some(2), Some(SITE_ORIGIN));
 
 	// Seed a legacy personal link from when Bob previously linked acme/core.
-	let bob_key = bob
-		.with(|| {
-			ScopedFuture::new(create_user_model_key(
-				"Bob personal".to_owned(),
-				"openrouter".to_owned(),
-				String::new(),
-				"deepseek/deepseek-v4.1-flash".to_owned(),
-				"sk-bob-rename-snapshot-key-9999".to_owned(),
-			))
-		})
-		.await
-		.unwrap();
+	let bob_key = create_user_model_key(
+		&state,
+		BOB,
+		&input(
+			"Bob personal",
+			"openrouter",
+			"",
+			"deepseek/deepseek-v4.1-flash",
+			"sk-bob-rename-snapshot-key-9999",
+		),
+	)
+	.await
+	.unwrap();
 	sql::query(
 		"INSERT INTO repository_model_links (
 			repository_id, installation_id, repository_full_name, model_key_id
@@ -1003,10 +888,7 @@ async fn former_org_admin_sees_snapshot_repository_name_after_rename_and_can_sti
 	// Account cleanup view shows the snapshot name from link-creation time
 	// (marked inactive), never disclosing the later private-repo rename, and
 	// makes 0 GitHub calls.
-	let links = bob
-		.with(|| ScopedFuture::new(list_user_model_key_links()))
-		.await
-		.unwrap();
+	let links = list_user_model_key_links(&state, BOB).await.unwrap();
 	assert_eq!(links.len(), 1);
 	assert_eq!(links[0].repository_id, 301);
 	assert_eq!(links[0].repository_full_name, "acme/core");
@@ -1014,11 +896,9 @@ async fn former_org_admin_sees_snapshot_repository_name_after_rename_and_can_sti
 	bob_revoked.assert_calls_async(0).await;
 
 	// Bob can still unlink his key by key ownership alone.
-	bob.with(|| ScopedFuture::new(remove_user_model_key_link(301)))
-		.await
-		.unwrap();
+	remove_user_model_key_link(&state, BOB, 301).await.unwrap();
 	assert!(
-		bob.with(|| ScopedFuture::new(list_user_model_key_links()))
+		list_user_model_key_links(&state, BOB)
 			.await
 			.unwrap()
 			.is_empty()
@@ -1030,7 +910,6 @@ async fn list_dashboard_model_config_hides_raw_database_errors_and_preserves_git
 	let github = MockServer::start_async().await;
 	let provider = MockServer::start_async().await;
 	let state = test_state(&github, &provider).await;
-	let alice = user_context(&state, Some(1), Some(SITE_ORIGIN));
 
 	// Actionable GitHub-auth error (401 on org membership) is preserved intact.
 	let expired_mock = github
@@ -1041,8 +920,7 @@ async fn list_dashboard_model_config_hides_raw_database_errors_and_preserves_git
 			then.status(401);
 		})
 		.await;
-	let auth_err = alice
-		.with(|| ScopedFuture::new(list_dashboard_model_config()))
+	let auth_err = dashboard_config(&state, ALICE)
 		.await
 		.unwrap_err()
 		.to_string();
@@ -1058,8 +936,7 @@ async fn list_dashboard_model_config_hides_raw_database_errors_and_preserves_git
 		.execute(&state.db)
 		.await
 		.unwrap();
-	let db_err = alice
-		.with(|| ScopedFuture::new(list_dashboard_model_config()))
+	let db_err = dashboard_config(&state, ALICE)
 		.await
 		.unwrap_err()
 		.to_string();
@@ -1079,25 +956,23 @@ async fn personal_key_link_rejects_organization_and_unknown_repos_and_allows_unl
 	let provider = MockServer::start_async().await;
 	mock_org_memberships(&github).await;
 	let state = test_state(&github, &provider).await;
-	let alice = user_context(&state, Some(1), Some(SITE_ORIGIN));
-	let bob = user_context(&state, Some(2), Some(SITE_ORIGIN));
 
-	let alice_key = alice
-		.with(|| {
-			ScopedFuture::new(create_user_model_key(
-				"Alice key".to_owned(),
-				"openrouter".to_owned(),
-				String::new(),
-				"deepseek/deepseek-v4.1-flash".to_owned(),
-				"sk-alice-scope-check-1234".to_owned(),
-			))
-		})
-		.await
-		.unwrap();
+	let alice_key = create_user_model_key(
+		&state,
+		ALICE,
+		&input(
+			"Alice key",
+			"openrouter",
+			"",
+			"deepseek/deepseek-v4.1-flash",
+			"sk-alice-scope-check-1234",
+		),
+	)
+	.await
+	.unwrap();
 
 	// 1. Organization repo (301): active org admin Alice is rejected before any write.
-	let org_err = alice
-		.with(|| ScopedFuture::new(set_repository_model_link(301, alice_key.id.to_string())))
+	let org_err = set_repository_model_link(&state, ALICE, 301, &alice_key.id.to_string())
 		.await
 		.unwrap_err()
 		.to_string();
@@ -1111,18 +986,19 @@ async fn personal_key_link_rejects_organization_and_unknown_repos_and_allows_unl
 
 	// Pre-existing legacy link on org repo 301 cannot be overwritten with a personal key,
 	// and unlinking (empty key) by an active org admin succeeds.
-	let bob_key = bob
-		.with(|| {
-			ScopedFuture::new(create_user_model_key(
-				"Bob key".to_owned(),
-				"openrouter".to_owned(),
-				String::new(),
-				"deepseek/deepseek-v4.1-flash".to_owned(),
-				"sk-bob-legacy-link-5678".to_owned(),
-			))
-		})
-		.await
-		.unwrap();
+	let bob_key = create_user_model_key(
+		&state,
+		BOB,
+		&input(
+			"Bob key",
+			"openrouter",
+			"",
+			"deepseek/deepseek-v4.1-flash",
+			"sk-bob-legacy-link-5678",
+		),
+	)
+	.await
+	.unwrap();
 	sql::query(
 		"INSERT INTO repository_model_links (
 			repository_id, installation_id, repository_full_name, model_key_id
@@ -1133,8 +1009,7 @@ async fn personal_key_link_rejects_organization_and_unknown_repos_and_allows_unl
 	.await
 	.unwrap();
 
-	let overwrite_err = alice
-		.with(|| ScopedFuture::new(set_repository_model_link(301, alice_key.id.to_string())))
+	let overwrite_err = set_repository_model_link(&state, ALICE, 301, &alice_key.id.to_string())
 		.await
 		.unwrap_err()
 		.to_string();
@@ -1150,8 +1025,7 @@ async fn personal_key_link_rejects_organization_and_unknown_repos_and_allows_unl
 	assert_eq!(linked_key_id, Some(bob_key.id));
 
 	// Unlinking the legacy personal link on the org repo succeeds.
-	alice
-		.with(|| ScopedFuture::new(set_repository_model_link(301, String::new())))
+	set_repository_model_link(&state, ALICE, 301, "")
 		.await
 		.unwrap();
 	let org_links_after: i64 =
@@ -1167,8 +1041,7 @@ async fn personal_key_link_rejects_organization_and_unknown_repos_and_allows_unl
 		.execute(&state.db)
 		.await
 		.unwrap();
-	let unlinked_err = alice
-		.with(|| ScopedFuture::new(set_repository_model_link(101, alice_key.id.to_string())))
+	let unlinked_err = set_repository_model_link(&state, ALICE, 101, &alice_key.id.to_string())
 		.await
 		.unwrap_err()
 		.to_string();
@@ -1184,8 +1057,7 @@ async fn personal_key_link_rejects_organization_and_unknown_repos_and_allows_unl
 	assert_eq!(unknown_links, 0);
 
 	// Non-installer receives the standard permission error rather than leaking repo status.
-	let bob_unknown_err = bob
-		.with(|| ScopedFuture::new(set_repository_model_link(101, bob_key.id.to_string())))
+	let bob_unknown_err = set_repository_model_link(&state, BOB, 101, &bob_key.id.to_string())
 		.await
 		.unwrap_err()
 		.to_string();
@@ -1195,10 +1067,7 @@ async fn personal_key_link_rejects_organization_and_unknown_repos_and_allows_unl
 	);
 
 	// Dashboard config classifies the unlinked repo as Unknown with no linked key.
-	let dashboard_cfg = alice
-		.with(|| ScopedFuture::new(list_dashboard_model_config()))
-		.await
-		.unwrap();
+	let dashboard_cfg = dashboard_config(&state, ALICE).await.unwrap();
 	let unknown_status = dashboard_cfg.repository_status(101).unwrap();
 	assert_eq!(unknown_status.scope, RepositoryModelKeyScope::Unknown);
 	assert_eq!(unknown_status.linked_model_key_id, None);
@@ -1216,8 +1085,7 @@ async fn personal_key_link_rejects_organization_and_unknown_repos_and_allows_unl
 	.execute(&state.db)
 	.await
 	.unwrap();
-	let unknown_installer_unlink_err = alice
-		.with(|| ScopedFuture::new(set_repository_model_link(101, String::new())))
+	let unknown_installer_unlink_err = set_repository_model_link(&state, ALICE, 101, "")
 		.await
 		.unwrap_err()
 		.to_string();
@@ -1234,7 +1102,7 @@ async fn personal_key_link_rejects_organization_and_unknown_repos_and_allows_unl
 	assert_eq!(bob_link_preserved, Some(bob_key.id));
 
 	// Key owner (Bob) removes his own link through set_repository_model_link("", ...).
-	bob.with(|| ScopedFuture::new(set_repository_model_link(101, String::new())))
+	set_repository_model_link(&state, BOB, 101, "")
 		.await
 		.unwrap();
 	let unknown_links_after_bob: i64 =
@@ -1254,8 +1122,7 @@ async fn personal_key_link_rejects_organization_and_unknown_repos_and_allows_unl
 	.execute(&state.db)
 	.await
 	.unwrap();
-	alice
-		.with(|| ScopedFuture::new(set_repository_model_link(101, String::new())))
+	set_repository_model_link(&state, ALICE, 101, "")
 		.await
 		.unwrap();
 	let unknown_links_after: i64 =
@@ -1278,8 +1145,7 @@ async fn personal_key_link_rejects_organization_and_unknown_repos_and_allows_unl
 	.execute(&state.db)
 	.await
 	.unwrap();
-	let null_owner_err = alice
-		.with(|| ScopedFuture::new(set_repository_model_link(101, alice_key.id.to_string())))
+	let null_owner_err = set_repository_model_link(&state, ALICE, 101, &alice_key.id.to_string())
 		.await
 		.unwrap_err()
 		.to_string();
@@ -1287,10 +1153,7 @@ async fn personal_key_link_rejects_organization_and_unknown_repos_and_allows_unl
 		null_owner_err.contains(UNKNOWN_OWNER_KEY_ERROR),
 		"{null_owner_err}"
 	);
-	let legacy_cfg = alice
-		.with(|| ScopedFuture::new(list_dashboard_model_config()))
-		.await
-		.unwrap();
+	let legacy_cfg = dashboard_config(&state, ALICE).await.unwrap();
 	assert_eq!(
 		legacy_cfg.repository_status(101).unwrap().scope,
 		RepositoryModelKeyScope::Unknown
@@ -1306,11 +1169,11 @@ async fn personal_key_link_rejects_organization_and_unknown_repos_and_allows_unl
 		.execute(&state.db)
 		.await
 		.unwrap();
-	let unexpected_type_err = alice
-		.with(|| ScopedFuture::new(set_repository_model_link(101, alice_key.id.to_string())))
-		.await
-		.unwrap_err()
-		.to_string();
+	let unexpected_type_err =
+		set_repository_model_link(&state, ALICE, 101, &alice_key.id.to_string())
+			.await
+			.unwrap_err()
+			.to_string();
 	assert!(
 		unexpected_type_err.contains(UNKNOWN_OWNER_KEY_ERROR),
 		"{unexpected_type_err}"
@@ -1358,11 +1221,7 @@ async fn dashboard_recovery_fills_null_owner_id_and_refreshes_account_type() {
 
 	// Before recovery (no GitHub App client), both legacy NULL installations are Unknown.
 	let unrecovered_state = Arc::new(state_owned.clone());
-	let alice_before = user_context(&unrecovered_state, Some(1), Some(SITE_ORIGIN));
-	let before_cfg = alice_before
-		.with(|| ScopedFuture::new(list_dashboard_model_config()))
-		.await
-		.unwrap();
+	let before_cfg = dashboard_config(&unrecovered_state, ALICE).await.unwrap();
 	assert_eq!(
 		before_cfg.repository_status(101).unwrap().scope,
 		RepositoryModelKeyScope::Unknown
@@ -1396,12 +1255,8 @@ async fn dashboard_recovery_fills_null_owner_id_and_refreshes_account_type() {
 		&github.base_url(),
 	));
 	let recovered_state = Arc::new(state_owned);
-	let alice_after = user_context(&recovered_state, Some(1), Some(SITE_ORIGIN));
 
-	let after_cfg = alice_after
-		.with(|| ScopedFuture::new(list_dashboard_model_config()))
-		.await
-		.unwrap();
+	let after_cfg = dashboard_config(&recovered_state, ALICE).await.unwrap();
 	alice_lookup.assert_calls_async(1).await;
 	acme_lookup.assert_calls_async(1).await;
 
@@ -1437,47 +1292,62 @@ async fn a_repository_row_creates_and_links_a_key_in_one_step() {
 	let github = MockServer::start_async().await;
 	let provider = MockServer::start_async().await;
 	let state = test_state(&github, &provider).await;
-	let alice = user_context(&state, Some(1), Some(SITE_ORIGIN));
 
-	let created = alice
-		.with(|| {
-			ScopedFuture::new(create_and_link_user_model_key(
-				101,
-				"Row key".to_owned(),
-				"openrouter".to_owned(),
-				String::new(),
-				"deepseek/deepseek-v4.1-flash".to_owned(),
-				"sk-row-secret-4321".to_owned(),
-			))
-		})
-		.await
-		.unwrap();
+	let created = create_and_link_user_model_key(
+		&state,
+		ALICE,
+		101,
+		&input(
+			"Row key",
+			"openrouter",
+			"",
+			"deepseek/deepseek-v4.1-flash",
+			"sk-row-secret-4321",
+		),
+	)
+	.await
+	.unwrap();
 	assert_eq!(created.key_hint, "4321");
 
-	let links = alice
-		.with(|| ScopedFuture::new(list_user_model_key_links()))
-		.await
-		.unwrap();
+	let links = list_user_model_key_links(&state, ALICE).await.unwrap();
 	assert_eq!(links.len(), 1);
 	assert_eq!(links[0].repository_id, 101);
 
 	// A key that can't be saved links nothing.
-	let error = alice
-		.with(|| {
-			ScopedFuture::new(create_and_link_user_model_key(
-				101,
-				String::new(),
-				"openrouter".to_owned(),
-				String::new(),
-				"deepseek/deepseek-v4.1-flash".to_owned(),
-				"sk-row-secret-8765".to_owned(),
-			))
-		})
-		.await;
+	let error = create_and_link_user_model_key(
+		&state,
+		ALICE,
+		101,
+		&input(
+			"",
+			"openrouter",
+			"",
+			"deepseek/deepseek-v4.1-flash",
+			"sk-row-secret-8765",
+		),
+	)
+	.await;
 	assert!(error.is_err());
-	let keys = alice
-		.with(|| ScopedFuture::new(list_user_model_keys()))
-		.await
-		.unwrap();
+	let keys = list_user_model_keys(&state, ALICE).await.unwrap();
 	assert_eq!(keys.len(), 1);
+}
+
+#[test]
+fn a_leftover_base_url_is_dropped_for_providers_without_one() {
+	let input = |provider| {
+		input(
+			"Key",
+			provider,
+			"https://api.example.com/v1",
+			"model",
+			"secret",
+		)
+	};
+
+	assert_eq!(input("openrouter").for_provider().base_url, "");
+	assert_eq!(input("unknown").for_provider().base_url, "");
+	assert_eq!(
+		input("openai-compatible").for_provider().base_url,
+		"https://api.example.com/v1"
+	);
 }

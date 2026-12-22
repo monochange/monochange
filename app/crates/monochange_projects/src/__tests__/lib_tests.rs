@@ -1,150 +1,22 @@
-//! Shared render helpers for the projects crate's page tests.
+//! Fixtures the tests of this crate share.
 
-#![cfg(not(target_arch = "wasm32"))]
 #![allow(clippy::disallowed_methods)]
 
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn routes() -> Vec<leptos_axum::AxumRouteListing> {
-	// Route discovery temporarily suppresses resource loads process-wide.
-	// Match production startup: discover once before any request can run.
-	static ROUTES: std::sync::OnceLock<Vec<leptos_axum::AxumRouteListing>> =
-		std::sync::OnceLock::new();
-	ROUTES
-		.get_or_init(|| leptos_axum::generate_route_list(|| ()))
-		.clone()
-}
-
-/// Server-renders `app` inside a minimal document, as a page would be.
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) async fn render<V: leptos::prelude::IntoView + 'static>(
-	app: impl Fn() -> V + Clone + Send + Sync + 'static,
-) -> String {
-	use leptos::prelude::*;
-
-	render_request(
-		axum::http::Request::new(axum::body::Body::empty()),
-		move || {
-			leptos_meta::provide_meta_context();
-			view! {
-				<!DOCTYPE html>
-				<html>
-					<head><leptos_meta::MetaTags /></head>
-					<body>{app()}</body>
-				</html>
-			}
-		},
-	)
-	.await
-}
-
-/// Server-renders `app` inside a router at `uri`, for components that read
-/// the URL.
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) async fn render_at<V: leptos::prelude::IntoView + 'static>(
-	uri: &'static str,
-	app: impl Fn() -> V + Clone + Send + Sync + 'static,
-) -> String {
-	use leptos::prelude::*;
-
-	let request = axum::http::Request::builder()
-		.uri(uri)
-		.body(axum::body::Body::empty())
-		.unwrap();
-	render_request(request, move || {
-		let app = app.clone();
-		leptos_meta::provide_meta_context();
-		view! {
-			<!DOCTYPE html>
-			<html>
-				<head><leptos_meta::MetaTags /></head>
-				<body><leptos_router::components::Router>{app()}</leptos_router::components::Router></body>
-			</html>
-		}
-	})
-	.await
-}
-
-/// Server-renders `app` for a request carrying `cookie`, with the website's
-/// state in context, as the backend renders a page for a session.
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) async fn render_with_cookie<V: leptos::prelude::IntoView + 'static>(
-	state: std::sync::Arc<monochange_app_api::AppState>,
-	cookie: &str,
-	app: impl Fn() -> V + Clone + Send + Sync + 'static,
-) -> String {
-	routes();
-	let request = axum::http::Request::builder()
-		.header(axum::http::header::COOKIE, cookie)
-		.body(axum::body::Body::empty())
-		.unwrap();
-	let render = leptos_axum::render_app_to_stream_in_order_with_context(
-		move || leptos::prelude::provide_context(state.clone()),
-		move || {
-			use leptos::prelude::*;
-			let app = app.clone();
-			leptos_meta::provide_meta_context();
-			view! {
-				<!DOCTYPE html>
-				<html>
-					<head><leptos_meta::MetaTags /></head>
-					<body>{app()}</body>
-				</html>
-			}
-		},
-	);
-
-	collect(render(request).await).await
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-async fn render_request<V: leptos::prelude::IntoView + 'static>(
-	request: axum::http::Request<axum::body::Body>,
-	app: impl Fn() -> V + Clone + Send + Sync + 'static,
-) -> String {
-	routes();
-	// Pages load their data through server functions, which read the
-	// website's state; an empty fixture keeps those loads harmless.
-	let state = feedback::state().await;
-	let render = leptos_axum::render_app_to_stream_in_order_with_context(
-		move || leptos::prelude::provide_context(state.clone()),
-		app,
-	);
-
-	collect(render(request).await).await
-}
-
-/// The rendered document's body.
-#[cfg(not(target_arch = "wasm32"))]
-async fn collect(response: axum::response::Response) -> String {
-	let body = tokio::time::timeout(
-		std::time::Duration::from_secs(10),
-		axum::body::to_bytes(response.into_body(), 262_144),
-	)
-	.await
-	.unwrap()
-	.unwrap();
-	String::from_utf8(body.to_vec()).unwrap()
-}
-
-/// Fixtures shared by the feedback console, portal, and page tests.
-#[cfg(not(target_arch = "wasm32"))]
+/// One project with feedback, as the console and portal tests use it.
 pub(crate) mod feedback {
 	use std::sync::Arc;
 
-	use axum::http::Request;
-	use axum::http::header::COOKIE;
-	use leptos::prelude::*;
-	use leptos_axum::ResponseOptions;
 	use monochange_app_api::AppSecrets;
 	use monochange_app_api::AppState;
-	use monochange_app_api::create_token;
-	use monochange_app_api::oauth;
 	use monochange_app_db::projects::AccountIdentity;
 	use monochange_app_db::projects::GITHUB;
 	use monochange_app_db::sql;
 	use monochange_app_feedback::FeedbackKind;
 	use monochange_app_feedback::FeedbackSubmission;
 	use monochange_app_feedback::SubmitterIdentity;
+	use monochange_shared::SessionUser;
+
+	use crate::server_fns::organizations::ProjectRef;
 
 	/// Alice maintains `alice/pocketbook` with a public and a private repository.
 	pub(crate) async fn state() -> Arc<AppState> {
@@ -188,42 +60,31 @@ pub(crate) mod feedback {
 		Arc::new(AppState::new(db, secrets).unwrap())
 	}
 
+	/// Alice's project, as `user` manages it: 1 is Alice, who maintains it, 2
+	/// is Bob, and 3 and 4 are Carol and Dave, who use it.
+	pub(crate) fn project(user: i32) -> ProjectRef<'static> {
+		ProjectRef {
+			user_id: user,
+			organization: "alice",
+			project: "pocketbook",
+		}
+	}
+
 	/// The GitHub account behind each fixture user.
-	pub(crate) fn account(user: i32) -> (i64, &'static str) {
-		match user {
+	pub(crate) fn account(user: i32) -> SessionUser {
+		let (github_id, login) = match user {
 			1 => (101, "alice"),
 			2 => (202, "bob"),
 			3 => (303, "carol"),
 			_ => (404, "dave"),
+		};
+
+		SessionUser {
+			github_id,
+			github_login: login.to_owned(),
+			github_avatar_url: None,
+			plan_tier: "free".to_owned(),
 		}
-	}
-
-	/// A request context, signed in as `user` when given: 1 is Alice, who
-	/// maintains the project, 2 is Bob, and 3 and 4 are Carol and Dave, who
-	/// use it.
-	pub(crate) fn context(state: &Arc<AppState>, user: Option<i32>) -> (Owner, ResponseOptions) {
-		let owner = Owner::new();
-		let response = ResponseOptions::default();
-		let mut request = Request::new(());
-
-		if let Some(user) = user {
-			let (github_id, login) = account(user);
-			let token = create_token(&state.jwt_secret, user, github_id, login, 0).unwrap();
-			request.headers_mut().insert(
-				COOKIE,
-				format!("{}={token}", oauth::SESSION_COOKIE_NAME)
-					.parse()
-					.unwrap(),
-			);
-		}
-
-		let (parts, ()) = request.into_parts();
-		owner.with(|| {
-			provide_context(state.clone());
-			provide_context(parts);
-			provide_context(response.clone());
-		});
-		(owner, response)
 	}
 
 	pub(crate) async fn submit(

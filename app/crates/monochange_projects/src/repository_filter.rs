@@ -4,8 +4,6 @@
 //! The filters live in the page's query string, so a filtered view survives
 //! a reload and can be shared. Pages stay local to each list.
 
-use leptos_router::location::Url;
-
 use crate::server_fns::repos::RepoInfo;
 
 /// How many repositories one page of a list shows.
@@ -78,12 +76,10 @@ impl RepositoryFilter {
 			return path.to_owned();
 		}
 
-		// The router's escape uses the browser's encoder in the client bundle.
-		let query: Vec<String> = pairs
-			.into_iter()
-			.map(|(key, value)| format!("{key}={}", Url::escape(value)))
-			.collect();
-		format!("{path}?{}", query.join("&"))
+		let query = url::form_urlencoded::Serializer::new(String::new())
+			.extend_pairs(pairs)
+			.finish();
+		format!("{path}?{query}")
 	}
 }
 
@@ -92,7 +88,7 @@ impl RepositoryFilter {
 /// A search without a `/` looks at the repository's own name, since the list
 /// is already grouped by account. With a `/` it matches `owner/name`, so
 /// `acme/` finds every repository of `acme`. GitHub names are ASCII, so
-/// ASCII case folding keeps Unicode tables out of the browser bundle.
+/// folding ASCII case is enough.
 pub fn matches_search(repository: &RepoInfo, search: &str) -> bool {
 	let search = search.trim().to_ascii_lowercase();
 

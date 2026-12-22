@@ -5,7 +5,7 @@
 //! both raw and precompressed gzip-9 `Bytes` buffers plus strong SHA-256 `ETag` values,
 //! serving hits in a single write with `Content-Length`, `Content-Encoding`,
 //! and `304 Not Modified` support while bypassing the downstream middleware and
-//! Leptos SSR pipeline.
+//! the page handlers.
 
 use std::collections::HashMap;
 use std::sync::Arc;

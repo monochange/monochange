@@ -1,19 +1,9 @@
 @import "tailwindcss" source(none);
-@source "../src/app.rs";
-@source "../src/error.rs";
-@source "../src/components/**/*.rs";
-@source "../src/pages/**/*.rs";
-@source "../src/public-chrome.js";
+@source "../src/*.js";
 @source "../src/site/**/*.rs";
 @source not "../src/**/__tests__/**";
-@source "../../monochange_projects/src/error.rs";
-@source "../../monochange_projects/src/components/**/*.rs";
-@source "../../monochange_projects/src/pages/**/*.rs";
 @source "../../monochange_projects/src/site/**/*.rs";
 @source not "../../monochange_projects/src/**/__tests__/**";
-@source "../../monochange_projects_web/src/app.rs";
-@source "../../monochange_projects_web/src/pages/**/*.rs";
-@source not "../../monochange_projects_web/src/**/__tests__/**";
 @custom-variant dark (&:where(.dark, .dark *));
 
 @font-face { font-family: "Bricolage Grotesque"; src: url("/fonts/bricolage-800.woff2") format("woff2"); font-weight: 800; font-display: swap; unicode-range: U+0020-007E, U+00A0, U+00A9, U+2013-2014, U+2018-2019, U+201C-201D, U+2022, U+2026, U+2190, U+2192; }
@@ -282,6 +272,8 @@ details[open] > .organization-summary .chevron { transform: rotate(180deg); }
 .filter-search input:focus, .filter-account select:focus { border-color: var(--accent); outline: none; }
 .filter-search input:focus-visible, .filter-account select:focus-visible { box-shadow: 0 0 0 3px color-mix(in srgb, var(--mc-accent) 35%, transparent); }
 .repository-page li:first-child { border-top: 0; }
+/* A filtered list hides rows, so its first row isn't always the first child. */
+.repository-page > li:nth-child(1 of :not([hidden])) { border-top: 0; }
 .repository-list li { align-items: center; }
 .repository-list h3 { min-width: 0; }
 .organization-card .repository-list li { padding-block: .85rem; }
@@ -291,11 +283,11 @@ details[open] > .organization-summary .chevron { transform: rotate(180deg); }
 .pager { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem 1rem; padding-block: .75rem; border-top: 1px solid var(--rule); }
 .pager p, .pager span { color: var(--muted); font-size: .9rem; }
 .pager div { display: flex; align-items: center; gap: .5rem; }
-.pager span { padding-inline: .25rem; white-space: nowrap; }
-.pager-button { min-height: 44px; padding: .45rem 1rem; border: 1px solid var(--rule); border-radius: 10px; background: var(--page); color: var(--accent); font-weight: 700; transition: border-color .18s ease; }
-.pager-button:hover:not(:disabled) { border-color: var(--accent); }
-.pager-button:disabled { opacity: .45; cursor: default; }
-.picker-search input { background: var(--page); }
+.pager span { white-space: nowrap; }
+.pager div > span { padding-inline: .25rem; }
+.pager-button { display: inline-flex; align-items: center; min-height: 44px; padding: .45rem 1rem; border: 1px solid var(--rule); border-radius: 10px; background: var(--page); color: var(--accent); font-weight: 700; transition: border-color .18s ease; }
+.pager-button:hover:not(:disabled, [aria-disabled]) { border-color: var(--accent); }
+.pager-button:is(:disabled, [aria-disabled]) { opacity: .45; cursor: default; }
 @media (max-width: 760px) {
   .filter-account { flex: 1 1 100%; }
   .organization-card { padding-inline: 1rem; }
@@ -312,9 +304,11 @@ details[open] > .organization-summary .chevron { transform: rotate(180deg); }
 .model-keys .project-form-panel { margin-top: 1.25rem; }
 :is(.model-keys, .repo-model-add) .project-form .field-hint { font-family: inherit; }
 :is(.model-keys, .repo-model-add) .project-form :is(input, select):focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
-.model-keys .form-error, .repo-model-link .form-error { color: #900d2a; }
 .model-keys .form-error { max-width: 40rem; margin-top: .75rem; }
 .model-key-provider { position: relative; }
+/* Only some providers need an address of their own. A browser that can't tell
+   which one is chosen skips this rule and always shows the field. */
+.model-key-provider:not(:has(option[data-base-url]:checked)) ~ .model-key-base-url { display: none; }
 .model-key-provider svg { position: absolute; right: .85rem; bottom: .9rem; color: var(--muted); pointer-events: none; }
 :is(.model-keys, .repo-model-add) .model-key-provider select { appearance: none; padding-right: 2.6rem; background: var(--page); cursor: pointer; }
 .model-keys .model-key-list { margin-top: 1rem; border-bottom: 1px solid var(--rule); }
@@ -325,7 +319,6 @@ details[open] > .organization-summary .chevron { transform: rotate(180deg); }
 .model-key-list form, .confirm-action > summary { margin-block: .25rem; }
 .model-key-hint { white-space: nowrap; }
 .model-key-used { display: inline-block; }
-.model-keys .model-key-notice, .repo-model-link .model-key-notice { color: var(--mc-mint-text); font-weight: 700; margin-top: .5rem; }
 .model-key-result { order: 1; flex: 0 0 100%; }
 .model-key-warning { padding: .8rem 1rem; border-radius: 12px; background: var(--mc-signal-soft); color: var(--mc-signal-text); font-weight: 700; }
 .confirm-action > summary { list-style: none; }
@@ -404,6 +397,7 @@ details[open] > .organization-summary .chevron { transform: rotate(180deg); }
 .field > span, .field > legend { font-weight: 700; }
 .field small { color: var(--muted); font-weight: 400; }
 .field input:not([type=checkbox]), .field textarea { width: 100%; min-height: 48px; padding: .7rem .9rem; border: 1.5px solid var(--rule); border-radius: 12px; background: var(--page); color: var(--ink); font: inherit; }
+.field .picker-search input { padding-left: 2.8rem; }
 .field input:focus, .field textarea:focus, .field select:focus { border-color: var(--accent); outline: none; }
 .field :is(input, textarea, select):focus-visible { box-shadow: 0 0 0 3px color-mix(in srgb, var(--mc-accent) 35%, transparent); }
 .field select { max-width: 100%; min-width: 0; }
@@ -412,7 +406,11 @@ details[open] > .organization-summary .chevron { transform: rotate(180deg); }
 .checkbox-list label { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: .75rem; min-height: 44px; padding: .35rem .6rem; border-radius: 10px; cursor: pointer; overflow-wrap: anywhere; }
 .checkbox-list label:hover { background: var(--page); }
 .checkbox-list input { width: 1.1rem; height: 1.1rem; accent-color: var(--accent); }
-.form-error { padding: .8rem 1rem; border-radius: 12px; background: #ffe3e6; color: #900d2a; font-weight: 700; }
+/* Controls that only a script can work, such as filters. */
+@media (scripting: none) { [data-needs-script] { display: none !important; } }
+/* What a form answers keeps its own color in sections that style their paragraphs. */
+.form-error { padding: .8rem 1rem; border-radius: 12px; background: #ffe3e6; color: #900d2a !important; font-weight: 700; }
+.model-key-notice { margin-top: .5rem; color: var(--mc-mint-text) !important; font-weight: 700; }
 .danger-zone p { color: var(--muted); }
 .danger-zone > summary.text-link, .danger-zone > summary.button { color: #b61537; }
 :root.dark .danger-zone > summary.text-link, :root.dark .danger-zone > summary.button { color: #fca0a7; }
@@ -441,10 +439,6 @@ button.button:disabled, .button[aria-disabled="true"] { opacity: .55; cursor: pr
 :root.dark .stage-badge[data-stage="shipped"] { background: #06402e; color: #a0eecd; }
 :root.dark .sensitivity { background: #4a1020; color: #fca0a7; }
 .portal-tracker.off li[data-state="done"]::before { background: var(--muted); }
-.stage-track { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(8, 1fr); gap: 4px; }
-.stage-track i { height: 4px; border-radius: 4px; background: var(--rule); }
-.stage-track i.done { background: linear-gradient(90deg, var(--mc-accent-deep), var(--mc-accent)); }
-.stage-track.off i.done { background: var(--muted); }
 .console-body { display: grid; gap: 1.25rem; padding: 0 1.2rem 1.2rem; }
 .console-viewer { font-family: var(--font-mono); text-transform: none; letter-spacing: 0; }
 .console-block :is(h4, h5) { margin-bottom: .4rem; color: var(--muted); font-size: .9rem; font-weight: 700; }
@@ -489,7 +483,6 @@ button.button:disabled, .button[aria-disabled="true"] { opacity: .55; cursor: pr
 .console-tool .console-card p { color: var(--muted); font-size: .95rem; }
 .console-form-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(14rem, 100%), 1fr)); gap: 1rem; }
 .console-form-row > * { min-width: 0; }
-.console-form-actions { display: flex; flex-wrap: wrap; gap: .75rem; }
 .field select { appearance: auto; }
 .project-id { display: inline-flex; align-items: center; gap: .5rem; padding: .25rem .65rem; border: 1px solid var(--rule); border-radius: var(--mc-radius-strategy); background: var(--page); font-family: var(--font-mono); font-size: .9rem; }
 .status-chip { display: inline-flex; align-items: center; padding: .05rem .55rem; border-radius: var(--mc-radius-pill); background: var(--mc-accent-soft); color: var(--mc-accent-deep); font-family: var(--font-sans); font-size: .8rem; font-weight: 700; letter-spacing: 0; vertical-align: .3em; }
@@ -1099,9 +1092,6 @@ main { min-height: calc(100svh - 18rem); }
 .auth-icon[data-tone="danger"] { background: #ffe3e6; color: #900d2a; }
 :root.dark .auth-icon[data-tone="success"] { background: #06402e; color: #a0eecd; }
 :root.dark .auth-icon[data-tone="danger"] { background: #4a1020; color: #fca0a7; }
-.auth-spinner { width: 3rem; height: 3rem; border: 4px solid var(--mc-accent-soft); border-top-color: var(--mc-accent); border-radius: 50%; animation: auth-spin .8s linear infinite; }
-@keyframes auth-spin { to { transform: rotate(360deg); } }
-@media (prefers-reduced-motion: reduce) { .auth-spinner { animation-duration: 2.4s; } }
 .login-error { padding: 1rem; border: 1px solid color-mix(in srgb, #b61537 35%, transparent); border-radius: var(--mc-radius-control); background: #ffe3e6; color: #900d2a; }
 :root.dark .login-error { background: #4a1020; color: #fca0a7; }
 
@@ -1343,7 +1333,7 @@ kbd { white-space: nowrap; }
 .model-keys > h3:first-of-type { margin-top: 1.5rem; }
 .model-keys .project-empty { margin-top: .5rem; }
 /* Running text: keycaps never split, centred ledes balance. */
-.release-entry code, .release-details code { white-space: nowrap; }
+.release-details code { white-space: nowrap; }
 .console-lede, .project-heading > p:first-of-type { text-wrap: pretty; }
 /* Planning hints attach to their controls. */
 .console-subsection .actions + .form-note, .console-subsection form + .form-note, .console-subsection .button + .form-note { margin-top: .6rem; }
@@ -1380,7 +1370,6 @@ kbd { white-space: nowrap; }
 .project-card .project-feedback-summary > span:first-child { color: var(--ink); font-weight: 700; }
 .project-card .project-feedback-summary { display: flex; flex-wrap: wrap; }
 :root.dark .status-chip[data-state="off"] { background: var(--mc-page); color: var(--mc-muted); box-shadow: inset 0 0 0 1px var(--mc-rule); }
-.console-subsection .console-form-actions + .form-note { margin-top: -.5rem; }
 .release-details pre code { white-space: inherit; overflow-wrap: anywhere; }
 .account-sign-out { border-top: 0; padding-top: 0; }
 /* Roadmap dots: the queue is a quiet violet, planned is solid, in progress is a ring; saffron stays for answers owed. */
@@ -1433,7 +1422,6 @@ kbd { white-space: nowrap; }
   .portal-card-body > .portal-thread:not([open]) .portal-thread-word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 }
 .repo-model-add { flex: none; }
-.repo-model-add .form-error { color: #900d2a; }
 .repository-list li:has(> .repo-model-add[open]) > div:first-child { order: -2; flex: 1; }
 .repository-list li:has(> .repo-model-add[open]) > .chip { order: -1; }
 .repo-model-add .project-form { max-width: 40rem; }

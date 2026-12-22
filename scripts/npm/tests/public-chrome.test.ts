@@ -1,24 +1,14 @@
 import { readFileSync } from "node:fs";
-import { Session } from "node:inspector";
 import { runInNewContext } from "node:vm";
 import { type HTMLElement, type HTMLInputElement, Window } from "happy-dom";
 import { afterAll, expect, test, vi } from "vitest";
-
-const coverage = new Session();
-coverage.connect();
-await new Promise<void>((resolve, reject) =>
-	coverage.post("Profiler.enable", (error) => (error ? reject(error) : resolve())),
-);
-await new Promise<void>((resolve, reject) =>
-	coverage.post("Profiler.startPreciseCoverage", { callCount: true, detailed: true }, (error) =>
-		error ? reject(error) : resolve(),
-	),
-);
+import { recordCoverage } from "./script-coverage.ts";
 
 const source = readFileSync(
 	new URL("../../../app/crates/monochange_app/src/public-chrome.js", import.meta.url),
 	"utf8",
 );
+const everythingRan = await recordCoverage(source, "monochange-public-chrome.js");
 
 type SetupOptions = {
 	html: string;
@@ -517,37 +507,4 @@ test("book page without TOC and stale search responses are ignored cleanly", asy
 		?.dispatchEvent(new noDialogApp.window.MouseEvent("mousemove", { bubbles: true }));
 });
 
-afterAll(async () => {
-	const result = await new Promise<import("node:inspector").Profiler.TakePreciseCoverageReturnType>(
-		(resolve, reject) =>
-			coverage.post("Profiler.takePreciseCoverage", (error, value) =>
-				error ? reject(error) : resolve(value),
-			),
-	);
-	coverage.disconnect();
-	const scripts = result.result.filter((script) =>
-		script.url.endsWith("monochange-public-chrome.js"),
-	);
-	const uncovered = new Set<number>();
-	for (const script of scripts)
-		for (const fn of script.functions)
-			for (const range of fn.ranges)
-				if (range.count === 0) {
-					for (let offset = range.startOffset; offset < range.endOffset; offset++)
-						uncovered.add(offset);
-				}
-	for (const offset of [...uncovered])
-		if (
-			scripts.some((script) => {
-				const ranges = script.functions
-					.flatMap((fn) => fn.ranges)
-					.filter((range) => range.startOffset <= offset && range.endOffset > offset)
-					.sort((a, b) => a.endOffset - a.startOffset - (b.endOffset - b.startOffset));
-				return ranges[0]?.count > 0;
-			})
-		)
-			uncovered.delete(offset);
-	expect(scripts.length).toBeGreaterThan(0);
-	expect([...uncovered].map((offset) => source.slice(offset, offset + 40))).toEqual([]);
-	console.log("public chrome V8 executable ranges: 100% covered");
-});
+afterAll(everythingRan);

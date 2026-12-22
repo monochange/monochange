@@ -4,10 +4,7 @@
 //! writes it from the files in `src/routes/`. This module is where the server
 //! uses that map: request-path recognition, the paths to register, and the
 //! hrefs the book and documentation redirects publish. `site` renders the
-//! public pages, and the Leptos route tree renders the others. The browser entry does not link
-//! `leptoskit_router`: its native renderer is not the website boundary, and
-//! shipping it would grow the eager wasm bundle. See
-//! [`crate::routes::_view`].
+//! pages. See [`crate::routes::_view`].
 //!
 //! [`Route::parse`] reads a URL the way a browser does, so it accepts escaped
 //! spellings the server deliberately answers as 404 (for example `/%6cogin`).
@@ -39,8 +36,8 @@ pub fn book_root() -> String {
 	book(&[])
 }
 
-/// The website HTTP paths registered with the SSR router, from the generated
-/// file routes.
+/// The HTTP paths of the website's pages, from the generated file routes.
+/// `site` serves each of them.
 ///
 /// The pinned `Pattern::axum_path` writes a trailing catch-all as `/{*name}`,
 /// dropping any static prefix. The book route's `[[...chapter]]` is the only
@@ -91,7 +88,7 @@ pub fn recognized_path(path: &str) -> Option<Route> {
 
 /// Whether a consent return path is a well-formed typed `/connect` URL.
 ///
-/// The query values keep their own validation in `session.rs`; this only
+/// The query values keep their own validation in `site::connect`; this only
 /// rejects a destination that is not the generated `/connect` route at all.
 #[must_use]
 pub fn is_connect_return(next: &str) -> bool {

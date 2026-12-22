@@ -116,62 +116,6 @@ function makeReleaseRecord(
 	return path;
 }
 
-/** Minimal valid wasm module exporting a growable externref table at index 1. */
-function makeValidExternrefWasm(): Uint8Array {
-	const uleb = (value: number): number[] => {
-		const out: number[] = [];
-		let remaining = value;
-
-		do {
-			let byte = remaining & 0x7f;
-			remaining = Math.floor(remaining / 128);
-			if (remaining !== 0) byte |= 0x80;
-			out.push(byte);
-		} while (remaining !== 0);
-
-		return out;
-	};
-	const encodeName = (text: string): number[] => {
-		const bytes = [...Buffer.from(text, "utf8")];
-
-		return [...uleb(bytes.length), ...bytes];
-	};
-	const vector = (items: number[][]): number[] => [...uleb(items.length), ...items.flat()];
-	const section = (id: number, payload: number[]): number[] => [
-		id,
-		...uleb(payload.length),
-		...payload,
-	];
-
-	const tableSection = section(
-		4,
-		vector([
-			[0x70, 0x01, ...uleb(10), ...uleb(10)],
-			[0x6f, 0x00, ...uleb(1024)],
-		]),
-	);
-	const exportSection = section(
-		7,
-		vector([
-			[...encodeName("__indirect_function_table"), 0x01, ...uleb(0)],
-			[...encodeName("__wbindgen_externrefs"), 0x01, ...uleb(1)],
-		]),
-	);
-
-	return new Uint8Array([
-		0x00,
-		0x61,
-		0x73,
-		0x6d,
-		0x01,
-		0x00,
-		0x00,
-		0x00,
-		...tableSection,
-		...exportSection,
-	]);
-}
-
 describe("resolveAppReleaseNotes", () => {
 	test("parses and compares strict stable SemVer", () => {
 		assert.deepEqual(parseStableSemver("0.5.3"), [0, 5, 3]);
@@ -451,8 +395,6 @@ describe("verify-image.sh end-to-end smoke check", () => {
 			releaseVersions: options.repoReleaseVersions,
 		});
 		const shimDir = makeTempDir("verify-image-shim-");
-		const wasmPath = join(shimDir, "valid.wasm");
-		writeFileSync(wasmPath, makeValidExternrefWasm());
 
 		const dockerShim = join(shimDir, "docker");
 		writeFileSync(
@@ -473,13 +415,8 @@ case "$cmd" in
     case "$expr" in
       *Uid*) echo "1000" ;;
       *NoNewPrivs*) echo "1" ;;
-      *__wasm_split_manifest.json*) echo '{"route":["chunk_0"]}' ;;
-      *grep*) exit 0 ;;
       *) exit 1 ;;
     esac
-    ;;
-  cp)
-    cp "${wasmPath}" "$2"
     ;;
   logs|rm)
     ;;
@@ -640,7 +577,7 @@ esac
 				'<article id="v0.5.2"><h2>v0.5.2</h2><a href="/releases/0.5.2.json">View JSON</a></article><footer>Website v0.5.3</footer>',
 		});
 		assert.equal(result.status, 22, result.stderr);
-		assert.match(result.stdout, /ok\s+.*site\.wasm/);
+		assert.match(result.stdout, /content-encoding: br/);
 		assert.match(result.stderr, /404/);
 	});
 
@@ -668,6 +605,6 @@ esac
 		});
 		assert.equal(result.status, 1, result.stderr);
 		assert.equal(result.stderr, "");
-		assert.match(result.stdout, /ok\s+.*site\.wasm/);
+		assert.match(result.stdout, /content-encoding: br/);
 	});
 });

@@ -29,11 +29,6 @@ struct RenderedChapter {
 	sections: Vec<(Option<String>, Option<String>, String)>,
 }
 
-const COMPILED_BOOK_STUB: &str = "\
-pub(crate) const PRECOMPILED_BOOK_DEFLATE: &[u8] = &[];
-pub(crate) const PRECOMPILED_BOOK_ASSETS_DEFLATE: &[u8] = &[];
-";
-
 const COMPILED_BOOK_INCLUDES: &str = "\
 pub(crate) const PRECOMPILED_BOOK_DEFLATE: &[u8] = include_bytes!(concat!(env!(\"OUT_DIR\"), \"/compiled_book.deflate\"));
 pub(crate) const PRECOMPILED_BOOK_ASSETS_DEFLATE: &[u8] = include_bytes!(concat!(env!(\"OUT_DIR\"), \"/compiled_book_assets.deflate\"));
@@ -78,13 +73,6 @@ fn main() {
 	let out_dir =
 		PathBuf::from(std::env::var_os("OUT_DIR").unwrap_or_else(|| panic!("OUT_DIR must be set")));
 	let out_file = out_dir.join("compiled_book.rs");
-
-	if std::env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("wasm32") {
-		if let Err(error) = fs::write(&out_file, COMPILED_BOOK_STUB) {
-			panic!("failed to write empty compiled_book.rs stub: {error}");
-		}
-		return;
-	}
 
 	let manifest_dir = PathBuf::from(
 		std::env::var_os("CARGO_MANIFEST_DIR")

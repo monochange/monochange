@@ -1,5 +1,6 @@
-//! Per-client rate limits for Leptos server functions, REST endpoints under
-//! `/api`, and the OAuth pages that initiate provider work during SSR.
+//! Per-client rate limits for the RPC operations and REST endpoints under
+//! `/api`, the sign-in pages, and the routes beside the workspace pages that
+//! change something or look something up at GitHub.
 //!
 //! Every limit is a [`governor`] GCRA bucket: a client may spend a burst of
 //! requests at once, and the bucket refills one request at a time at the
@@ -8,20 +9,18 @@
 //! network address. Everyone else shares a smaller bucket per client address.
 //!
 //! `/login` and `/auth/callback` always spend the address bucket, including
-//! when the browser carries a session. Other pages, hydration assets,
+//! when the browser carries a session. The pages themselves, their assets,
 //! `/health`, and GitHub webhooks are not limited.
 //! GitHub never redelivers a dropped webhook on its own and every delivery is
 //! already authenticated by its signature, so limiting it would only lose
 //! events.
 //!
 //! Each limited response carries the IETF `RateLimit-Policy` and `RateLimit`
-//! fields, and a rejection adds `Retry-After`. Server functions reject with an
-//! encoded `ServerFnError`, so the Leptos client shows the message instead of
-//! failing to decode the body; RPC operations reject with the JSON body their
-//! callers read other failures from, and REST endpoints with the same JSON
-//! `{"message": ...}` body as their other errors. OAuth pages return plain text.
+//! fields, and a rejection adds `Retry-After`. RPC operations reject with the
+//! body their callers read other failures from, and REST endpoints with the
+//! same JSON `{"message": ...}` body as their other errors. Pages and forms
+//! return plain text, which the workspace script shows beside the form.
 
-use std::collections::HashSet;
 use std::hash::Hash;
 use std::net::IpAddr;
 use std::net::Ipv4Addr;
@@ -32,13 +31,13 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::Json;
-use axum::body::Body;
 use axum::extract::ConnectInfo;
 use axum::extract::Request;
 use axum::extract::State;
 use axum::http::HeaderMap;
 use axum::http::HeaderName;
 use axum::http::HeaderValue;
+use axum::http::Method;
 use axum::http::StatusCode;
 use axum::http::header;
 use axum::middleware::Next;
@@ -52,9 +51,9 @@ use governor::clock::DefaultClock;
 use governor::middleware::StateInformationMiddleware;
 use governor::state::keyed::DefaultKeyedStateStore;
 use monochange_app_api::release_api::ApiError;
-use server_fn::error::FromServerFnError;
 
 use crate::server_fns::operations::FailureBody;
+use crate::site::LOGOUT_PATH;
 
 /// Sustained requests per minute for one anonymous client address.
 pub const ANONYMOUS_PER_MINUTE_ENV: &str = "MONOCHANGE_RATE_LIMIT_ANONYMOUS_PER_MINUTE";
@@ -110,9 +109,9 @@ pub struct RateLimitConfig {
 impl Default for RateLimitConfig {
 	/// One request a second with a burst of 30 for anonymous clients, and five
 	/// a second with a burst of 100 for signed-in users. A page load or a
-	/// client-side navigation makes a handful of server function calls, so
-	/// neither tier is felt by people using the site; a script polling the
-	/// public API settles at one request a second.
+	/// form counts as one request at most, so neither tier is felt by people
+	/// using the site; a script polling the public API settles at one request a
+	/// second.
 	fn default() -> Self {
 		Self {
 			anonymous: RateLimitTier::new(60, 30),
@@ -185,11 +184,44 @@ enum Client {
 /// How a limited route reports a rejection.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Surface {
-	ServerFunction,
 	/// A leptoskit RPC operation, in the body its callers read.
 	Operation(FailureBody),
 	Rest,
 	OAuth,
+	/// A form, or a notice that the dashboard loads.
+	Page,
+}
+
+impl Surface {
+	/// How `request` is limited, or `None` when it isn't.
+	fn of(request: &Request) -> Option<Self> {
+		let path = request.uri().path();
+
+		if matches!(path, "/login" | "/auth/callback") {
+			Some(Self::OAuth)
+		} else if is_page_route(request.method(), path) {
+			Some(Self::Page)
+		} else if let Some(body) = FailureBody::of(path) {
+			Some(Self::Operation(body))
+		} else if (path.starts_with("/api/") && path != WEBHOOK_PATH)
+			|| path.starts_with("/oauth/")
+			|| path == "/mcp"
+		{
+			Some(Self::Rest)
+		} else {
+			None
+		}
+	}
+}
+
+/// Whether `path` is a route beside a page: one that changes something, or
+/// that looks something up at GitHub.
+fn is_page_route(method: &Method, path: &str) -> bool {
+	let beside = |pages: &[&str]| pages.iter().any(|page| path.starts_with(page));
+
+	path == LOGOUT_PATH
+		|| beside(&["/account/", "/connect/", "/repositories/"])
+		|| (!method.is_safe() && beside(&["/projects", "/p/"]))
 }
 
 /// The outcome of counting one request.
@@ -234,21 +266,11 @@ impl Decision {
 		let message = format!("Too many requests. Try again in {seconds} {unit}.");
 
 		let mut response = match surface {
-			Surface::ServerFunction => {
-				// Leptos 0.9: `ser()` returns response parts (body + content type + status).
-				let parts = server_fn::ServerFnError::new(message).ser();
-				(
-					[(header::CONTENT_TYPE, parts.content_type)],
-					Body::from(parts.body),
-				)
-					.into_response()
-			}
 			Surface::Rest => Json(ApiError { message }).into_response(),
 			Surface::Operation(body) => {
-				Json(body.json(StatusCode::TOO_MANY_REQUESTS, "rate_limited", &message))
-					.into_response()
+				body.respond(StatusCode::TOO_MANY_REQUESTS, "rate_limited", &message)
 			}
-			Surface::OAuth => message.into_response(),
+			Surface::OAuth | Surface::Page => message.into_response(),
 		};
 		*response.status_mut() = StatusCode::TOO_MANY_REQUESTS;
 		response.headers_mut().extend(self.headers());
@@ -259,7 +281,6 @@ impl Decision {
 struct Limits {
 	config: RateLimitConfig,
 	jwt_secret: String,
-	server_fn_paths: HashSet<&'static str>,
 	anonymous: Limiter<IpAddr>,
 	authenticated: Limiter<i32>,
 }
@@ -271,19 +292,13 @@ pub struct RateLimit {
 }
 
 impl RateLimit {
-	/// Limits signed with the session `jwt_secret`. `server_fn_paths` are the
-	/// registered Leptos server function paths, which reject in the encoding
-	/// the Leptos client decodes.
-	pub fn new(
-		config: RateLimitConfig,
-		jwt_secret: impl Into<String>,
-		server_fn_paths: impl IntoIterator<Item = &'static str>,
-	) -> Self {
+	/// Limits that tell signed-in users apart by sessions signed with
+	/// `jwt_secret`.
+	pub fn new(config: RateLimitConfig, jwt_secret: impl Into<String>) -> Self {
 		Self {
 			limits: Arc::new(Limits {
 				config,
 				jwt_secret: jwt_secret.into(),
-				server_fn_paths: server_fn_paths.into_iter().collect(),
 				anonymous: RateLimiter::keyed(config.anonymous.quota())
 					.with_middleware::<StateInformationMiddleware>(),
 				authenticated: RateLimiter::keyed(config.authenticated.quota())
@@ -302,38 +317,6 @@ impl RateLimit {
 				limits.retain_recent();
 			}
 		})
-	}
-
-	fn surface(&self, path: &str) -> Option<Surface> {
-		// The SSR fallback parses this absolute URL before matching its routes.
-		// Only allocate and normalize when the path contains a segment that could
-		// resolve to `/login` or `/auth/callback`.
-		let oauth_page = (path.contains("login") || path.contains("auth")) && {
-			let rendered_url = format!("http://leptos.dev{path}");
-			leptos_router::location::RequestUrl::new(&rendered_url)
-				.parse()
-				.is_ok_and(|url| {
-					matches!(
-						url.path().trim_end_matches('/'),
-						"/login" | "/auth/callback"
-					)
-				})
-		};
-
-		if oauth_page {
-			Some(Surface::OAuth)
-		} else if let Some(body) = FailureBody::of(path) {
-			Some(Surface::Operation(body))
-		} else if self.limits.server_fn_paths.contains(path) {
-			Some(Surface::ServerFunction)
-		} else if (path.starts_with("/api/") && path != WEBHOOK_PATH)
-			|| path.starts_with("/oauth/")
-			|| path == "/mcp"
-		{
-			Some(Surface::Rest)
-		} else {
-			None
-		}
 	}
 
 	fn check(&self, request: &Request, surface: Surface) -> Decision {
@@ -410,10 +393,10 @@ fn whole_seconds(wait: Duration) -> u64 {
 	(wait.as_millis().div_ceil(1000) as u64).max(1)
 }
 
-/// Count API and OAuth page requests before server functions or SSR run,
+/// Count API, form, and sign-in requests before anything answers them,
 /// answering `429 Too Many Requests` once the caller's bucket is empty.
 pub async fn limit(State(rate_limit): State<RateLimit>, request: Request, next: Next) -> Response {
-	let Some(surface) = rate_limit.surface(request.uri().path()) else {
+	let Some(surface) = Surface::of(&request) else {
 		return next.run(request).await;
 	};
 	let decision = rate_limit.check(&request, surface);

@@ -39,3 +39,36 @@ pub fn logo(size: u16, class: &str) -> HtmlElement {
 		.attr("alt", "")
 		.class(class)
 }
+
+/// The chevron that turns as a section opens, or that marks a menu.
+#[must_use]
+pub fn chevron() -> HtmlNode {
+	svg(
+		r#"<svg class="chevron" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg>"#,
+	)
+}
+
+/// The magnifier in a search field.
+#[must_use]
+pub fn search() -> HtmlNode {
+	svg(
+		r#"<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.5-3.5"></path></svg>"#,
+	)
+}
+
+/// The plus on a control that creates something. The stylesheet turns it into
+/// a close mark while the control's form is open.
+#[must_use]
+pub fn plus() -> HtmlNode {
+	svg(
+		r#"<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg>"#,
+	)
+}
+
+/// The arrow on a repository's link to GitHub.
+#[must_use]
+pub fn external() -> HtmlNode {
+	svg(
+		r#"<svg class="repository-link-icon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17 17 7M8 7h9v9"></path></svg>"#,
+	)
+}

@@ -1,80 +1,36 @@
-//! `monochange_app` — WASM client entrypoint.
+//! monochange.dev: the website, its workspace, and the hosted API.
 //!
-//! This is compiled to WebAssembly and hydrates the Leptos app
-//! on the client side for interactivity after SSR.
+//! [`router`] composes everything one server answers. [`site`] renders the
+//! pages as plain HTML with leptoskit's builders, so browsers load no WASM.
+//! [`server_fns`] holds the operations behind the pages and the leptoskit RPC
+//! operations that CI, the native apps, and the feedback clients call.
 
-// Leptos' generated view types exceed Rust's default depth during release builds.
-#![recursion_limit = "256"]
-
-pub mod app;
-#[cfg(not(target_arch = "wasm32"))]
 pub mod book;
-#[cfg(not(target_arch = "wasm32"))]
 pub mod cloud;
-pub use monochange_projects::color_mode;
-pub mod components;
-pub use monochange_projects::error;
-#[cfg(not(target_arch = "wasm32"))]
-pub mod frontend;
-
 pub mod links;
-pub mod pages;
-pub use monochange_projects::repository_filter;
-#[cfg(not(target_arch = "wasm32"))]
 pub mod public_routes;
-#[cfg(not(target_arch = "wasm32"))]
 pub mod rate_limit;
-#[cfg(not(target_arch = "wasm32"))]
 pub mod router;
-// The typed file-route module and its runtime helpers stay in the server
-// binary: the browser entry hydrates the Leptos tree and must not link the
-// native renderer the generated module carries.
-#[cfg(not(target_arch = "wasm32"))]
 pub mod routes;
+mod scripts;
 pub mod server_fns;
-#[cfg(not(target_arch = "wasm32"))]
 pub mod site;
-#[cfg(not(target_arch = "wasm32"))]
 pub mod ssr_cache;
-#[cfg(not(target_arch = "wasm32"))]
 pub mod static_assets;
-#[cfg(not(target_arch = "wasm32"))]
 pub mod typed_routes;
 
-pub use app::App;
+pub use monochange_projects::repository_filter;
+
+/// The directory that holds the built site: its stylesheet, public files, and
+/// release notes. leptoskit names it when it starts a server, and the Docker
+/// image sets it.
+#[must_use]
+pub fn site_root() -> std::path::PathBuf {
+	std::env::var_os("LEPTOSKIT_SITE_ROOT")
+		.or_else(|| std::env::var_os("LEPTOS_SITE_ROOT"))
+		.map_or_else(|| "target/site".into(), std::path::PathBuf::from)
+}
 
 #[cfg(test)]
 #[path = "__tests__/lib_tests.rs"]
 mod tests;
-
-/// Hydrate the Leptos app on the client (WASM only).
-///
-/// The exported promise resolves after lazy routes attach, so the loader can
-/// replay captured clicks on their hydrated controls.
-///
-/// leptoskit SSR apps call this from `HydrationScripts`. Product RPCs share
-/// the page origin with Class B Axum routes via the leptoskit_rpc web client.
-///
-/// RPC calls use the browser's origin by default. Do not configure the live
-/// client until the server provides its live endpoint.
-#[cfg(target_arch = "wasm32")]
-#[wasm_bindgen::prelude::wasm_bindgen]
-pub async fn hydrate() {
-	#[cfg(debug_assertions)]
-	{
-		console_error_panic_hook::set_once();
-		_ = console_log::init_with_level(log::Level::Debug);
-	}
-	_ = any_spawner::Executor::init_wasm_bindgen();
-
-	// Lazy routes hydrate through their own chunk-loading mount; hydrate_body
-	// panics when it meets one. Box the root hydration future so the outer
-	// wasm-bindgen async wrapper frames do not carry the full view future on
-	// the 1 MiB wasm shadow stack in debug builds.
-	Box::pin(leptos::mount::hydrate_from_async(
-		leptos::prelude::document().body().expect("document body"),
-		app::App,
-	))
-	.await
-	.forget();
-}
