@@ -5,7 +5,6 @@
 //! leave out npm optional dependencies, Cargo target tables, renamed crates, and
 //! versions inherited from `[workspace.dependencies]`.
 
-use std::collections::BTreeSet;
 use std::path::Path;
 
 use monochange_core::Ecosystem;
@@ -15,6 +14,7 @@ use monochange_core::PACKAGE_DEPENDENCY_NAME_METADATA_KEY;
 use monochange_core::PackageRecord;
 use toml_edit::DocumentMut;
 use toml_edit::Item;
+use toml_edit::TableLike;
 
 use crate::cohort_constraints::parse_toml;
 use crate::cohort_constraints::published_python_constraints;
@@ -58,22 +58,30 @@ pub(crate) fn published_dependencies<'a>(
 		Ecosystem::Python => python_requirements(consumer)?,
 		_ => declared_requirements(consumer),
 	};
+	let mut dependencies = Vec::new();
 
-	Ok(requirements
-		.into_iter()
-		.flat_map(|requirement| {
-			packages
-				.iter()
-				.filter(|package| package.id != consumer.id && is_named(package, &requirement))
-				.map(|upstream| {
-					PublishedDependency {
-						upstream,
-						constraint: requirement.constraint.clone(),
-					}
-				})
-				.collect::<Vec<_>>()
-		})
-		.collect())
+	for requirement in requirements {
+		for upstream in packages {
+			if upstream.id != consumer.id && is_named(upstream, &requirement) {
+				dependencies.push(PublishedDependency {
+					upstream,
+					constraint: requirement.constraint.clone(),
+				});
+			}
+		}
+	}
+
+	Ok(dependencies)
+}
+
+/// Insert `item` in order, unless it is already there.
+///
+/// This equals collecting into a `BTreeSet`, which would compile a separate
+/// tree and merge sort for every item type and noticeably grow the binary.
+fn insert_sorted<T: Ord>(items: &mut Vec<T>, item: T) {
+	if let Err(position) = items.binary_search(&item) {
+		items.insert(position, item);
+	}
 }
 
 fn is_named(package: &PackageRecord, requirement: &Requirement) -> bool {
@@ -83,71 +91,82 @@ fn is_named(package: &PackageRecord, requirement: &Requirement) -> bool {
 				== Some(&requirement.name))
 }
 
-fn parse_error(path: &Path, error: impl std::fmt::Display) -> MonochangeError {
+fn parse_error(path: &Path, error: &dyn std::fmt::Display) -> MonochangeError {
 	MonochangeError::Config(format!("failed to parse {}: {error}", path.display()))
 }
 
 fn read_toml(path: &Path) -> MonochangeResult<DocumentMut> {
-	parse_toml(&read_manifest(path)?).map_err(|error| parse_error(path, error))
+	parse_toml(&read_manifest(path)?).map_err(|error| parse_error(path, &error))
 }
 
-fn declared_requirements(consumer: &PackageRecord) -> BTreeSet<Requirement> {
-	consumer
-		.declared_dependencies
-		.iter()
-		.filter(|dependency| {
-			dependency
-				.source_field
-				.as_deref()
-				.is_none_or(|section| !DEVELOPMENT_SECTIONS.contains(&section))
-		})
-		.map(|dependency| {
-			requirement(
-				consumer.ecosystem,
-				&dependency.name,
-				dependency.version_constraint.as_deref(),
-			)
-		})
-		.collect()
+fn declared_requirements(consumer: &PackageRecord) -> Vec<Requirement> {
+	let mut requirements = Vec::new();
+
+	for dependency in &consumer.declared_dependencies {
+		let section = dependency.source_field.as_deref().unwrap_or_default();
+
+		if !DEVELOPMENT_SECTIONS.contains(&section) {
+			let constraint = dependency.version_constraint.as_deref();
+			insert_sorted(
+				&mut requirements,
+				requirement(consumer.ecosystem, &dependency.name, constraint),
+			);
+		}
+	}
+
+	requirements
 }
 
-fn python_requirements(consumer: &PackageRecord) -> MonochangeResult<BTreeSet<Requirement>> {
+fn python_requirements(consumer: &PackageRecord) -> MonochangeResult<Vec<Requirement>> {
 	let path = &consumer.manifest_path;
 	let contents = read_manifest(path)?;
-	let mut requirements = BTreeSet::new();
+	let mut requirements = Vec::new();
 
 	for declared in declared_requirements(consumer) {
 		let constraints = published_python_constraints(&contents, &declared.name)
-			.map_err(|error| parse_error(path, error))?;
+			.map_err(|error| parse_error(path, &error))?;
 
 		if constraints.is_empty() {
-			requirements.insert(declared);
+			insert_sorted(&mut requirements, declared);
 			continue;
 		}
 
-		requirements.extend(constraints.into_iter().map(|constraint| {
-			Requirement {
+		for constraint in constraints {
+			let requirement = Requirement {
 				ecosystem: Ecosystem::Python,
 				name: declared.name.clone(),
 				constraint: Some(constraint),
-			}
-		}));
+			};
+			insert_sorted(&mut requirements, requirement);
+		}
 	}
 
 	Ok(requirements)
 }
 
-fn npm_requirements(consumer: &PackageRecord) -> MonochangeResult<BTreeSet<Requirement>> {
+fn npm_requirements(consumer: &PackageRecord) -> MonochangeResult<Vec<Requirement>> {
 	let path = &consumer.manifest_path;
 	let manifest = serde_json::from_str::<serde_json::Value>(&read_manifest(path)?)
-		.map_err(|error| parse_error(path, error))?;
+		.map_err(|error| parse_error(path, &error))?;
+	let mut requirements = Vec::new();
 
-	Ok(["dependencies", "optionalDependencies", "peerDependencies"]
-		.iter()
-		.filter_map(|section| manifest.get(section)?.as_object())
-		.flatten()
-		.map(|(name, constraint)| requirement(Ecosystem::Npm, name, constraint.as_str()))
-		.collect())
+	for section in ["dependencies", "optionalDependencies", "peerDependencies"] {
+		let Some(section) = manifest
+			.get(section)
+			.and_then(|section| section.as_object())
+		else {
+			continue;
+		};
+
+		for (name, constraint) in section {
+			insert_sorted(
+				&mut requirements,
+				requirement(Ecosystem::Npm, name, constraint.as_str()),
+			);
+		}
+	}
+
+	Ok(requirements)
 }
 
 /// Resolve a dependency entry whose value can name another package, such as
@@ -216,7 +235,7 @@ fn split_package_target(target: &str) -> (Option<&str>, Option<&str>) {
 	(Some(&target[..name_end]), None)
 }
 
-fn cargo_requirements(consumer: &PackageRecord) -> MonochangeResult<BTreeSet<Requirement>> {
+fn cargo_requirements(consumer: &PackageRecord) -> MonochangeResult<Vec<Requirement>> {
 	let manifest = read_toml(&consumer.manifest_path)?;
 	let root_path = consumer.workspace_root.join("Cargo.toml");
 	let root = if root_path.is_file() {
@@ -227,21 +246,33 @@ fn cargo_requirements(consumer: &PackageRecord) -> MonochangeResult<BTreeSet<Req
 	let inherited = root
 		.as_ref()
 		.and_then(|root| root.get("workspace")?.get("dependencies"));
-	let targets = manifest
-		.get("target")
-		.and_then(Item::as_table_like)
-		.into_iter()
-		.flat_map(|targets| targets.iter().map(|(_, target)| target));
+	let mut requirements = Vec::new();
 
-	Ok(std::iter::once(manifest.as_item())
-		.chain(targets)
-		.flat_map(|parent| {
-			["dependencies", "build-dependencies"]
-				.into_iter()
-				.filter_map(|section| parent.get(section)?.as_table_like())
-		})
-		.flat_map(|section| section.iter())
-		.map(|(key, entry)| {
+	add_cargo_requirements(&mut requirements, manifest.as_table(), inherited);
+
+	if let Some(targets) = manifest.get("target").and_then(Item::as_table_like) {
+		for (_, target) in targets.iter() {
+			if let Some(target) = target.as_table_like() {
+				add_cargo_requirements(&mut requirements, target, inherited);
+			}
+		}
+	}
+
+	Ok(requirements)
+}
+
+/// Add the published dependencies of a manifest or of one of its target tables.
+fn add_cargo_requirements(
+	requirements: &mut Vec<Requirement>,
+	parent: &dyn TableLike,
+	inherited: Option<&Item>,
+) {
+	for section in ["dependencies", "build-dependencies"] {
+		let Some(section) = parent.get(section).and_then(Item::as_table_like) else {
+			continue;
+		};
+
+		for (key, entry) in section.iter() {
 			let inherits = entry.get("workspace").and_then(Item::as_bool) == Some(true);
 			let source = inherited
 				.filter(|_| inherits)
@@ -250,8 +281,7 @@ fn cargo_requirements(consumer: &PackageRecord) -> MonochangeResult<BTreeSet<Req
 			let version = source
 				.as_str()
 				.or_else(|| source.get("version").and_then(Item::as_str));
-
-			Requirement {
+			let requirement = Requirement {
 				ecosystem: Ecosystem::Cargo,
 				// `alias = { package = "name" }` renames a dependency.
 				name: source
@@ -260,9 +290,11 @@ fn cargo_requirements(consumer: &PackageRecord) -> MonochangeResult<BTreeSet<Req
 					.unwrap_or(key)
 					.to_string(),
 				constraint: version.map(ToString::to_string),
-			}
-		})
-		.collect())
+			};
+
+			insert_sorted(requirements, requirement);
+		}
+	}
 }
 
 #[cfg(test)]
