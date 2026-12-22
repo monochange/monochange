@@ -1,0 +1,42 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_release_requests.rs
+expression: results
+---
+{
+  "planned": {
+    "cohort": "sdk",
+    "releases": [
+      [
+        "v1.0.1",
+        true
+      ],
+      [
+        "swift/v1.0.1",
+        false
+      ]
+    ]
+  },
+  "published": {
+    "cohort": "sdk",
+    "releases": [
+      [
+        "v1.0.1",
+        true
+      ],
+      [
+        "swift/v1.0.1",
+        false
+      ]
+    ]
+  },
+  "sent": [
+    [
+      "v1.0.1",
+      "true"
+    ],
+    [
+      "swift/v1.0.1",
+      "false"
+    ]
+  ]
+}

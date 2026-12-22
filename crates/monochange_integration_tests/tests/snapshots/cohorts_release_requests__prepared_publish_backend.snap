@@ -1,0 +1,30 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_release_requests.rs
+expression: results
+---
+{
+  "planned": {
+    "cohort": "backend",
+    "releases": [
+      [
+        "api/v1.1.0",
+        false
+      ]
+    ]
+  },
+  "published": {
+    "cohort": "backend",
+    "releases": [
+      [
+        "api/v1.1.0",
+        false
+      ]
+    ]
+  },
+  "sent": [
+    [
+      "api/v1.1.0",
+      "false"
+    ]
+  ]
+}
