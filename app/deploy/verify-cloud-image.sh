@@ -38,7 +38,7 @@ pod=(
 )
 backups=(
 	-v "$scratch/tls/public.crt:/tls/public.crt:ro"
-	-e RESTIC_CACERT=/tls/public.crt
+	-e SSL_CERT_FILE=/tls/public.crt
 	-e "RESTIC_REPOSITORY=rest:https://$name-backups:8000/monochange"
 	-e RESTIC_PASSWORD=disposable-test-repository -e RESTIC_CACHE_DIR=/tmp/restic-cache
 )
