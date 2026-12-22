@@ -601,6 +601,7 @@ fn render_all_cohort_plans_formats_targeted_empty_and_untargeted_cohorts() {
 		CohortDryRunPlan {
 			cohort: CohortSelector::named("sdk").unwrap(),
 			prepared_release: populated_release,
+			handoff_changesets: Vec::new(),
 			file_diffs: Vec::new(),
 		},
 		CohortDryRunPlan {

@@ -2831,7 +2831,7 @@ pub fn plan_release(root: &Path, changes_path: &Path) -> MonochangeResult<Releas
 	let change_signals =
 		monochange_config::load_changeset_file_with_context(changes_path, &context)?.signals;
 	build_release_plan_from_signals_for_cohort(&loaded, &discovery, &change_signals)
-		.map(|planned| planned.plan)
+		.map(|(plan, _)| plan)
 }
 
 #[tracing::instrument(skip_all)]
@@ -3301,7 +3301,7 @@ pub(crate) async fn prepare_release_execution_with_loaded_for_cohort(
 	}
 
 	// patch-coverage:ignore-end
-	let monochange_graph::CohortReleasePlan { mut plan, handoffs } =
+	let (mut plan, handoffs) =
 		measure_prepare_phase(&mut phase_timings, "build release plan", || {
 			if configuration.prerelease.enabled && change_signals.is_empty() {
 				let mut synthesized = synthesize_no_changeset_prerelease_plan_for_workspace(
@@ -3326,10 +3326,7 @@ pub(crate) async fn prepare_release_execution_with_loaded_for_cohort(
 							})
 					});
 				}
-				Ok(monochange_graph::CohortReleasePlan {
-					plan: synthesized,
-					handoffs: Vec::new(),
-				})
+				Ok((synthesized, Vec::new()))
 			} else {
 				build_release_plan_from_signals_for_cohort(
 					loaded,

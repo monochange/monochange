@@ -431,3 +431,121 @@ fn major_release_updates_the_shared_dependency_but_not_the_inherited_version() {
 		render(&durable_files(root), |path| path.ends_with("Cargo.toml"))
 	);
 }
+
+/// Release every cohort of the `cycle` fixture in dependency order.
+fn release_cycle(root: &Path) -> Vec<Value> {
+	["backend", "sdk", "default"]
+		.map(|cohort| summary(&release(root, cohort)))
+		.into()
+}
+
+/// Whether a fresh checkout has something to release for `cohort`.
+///
+/// The ignored cache would replay the release that was just committed.
+fn has_pending_changes(root: &Path, cohort: &str) -> bool {
+	let cache = root.join(".monochange/local");
+
+	if cache.exists() {
+		fs::remove_dir_all(&cache).unwrap_or_else(|error| panic!("clear the cache: {error}"));
+	}
+
+	let output = run(root, &["preview", "--cohort", cohort]);
+	let nothing_to_release = text(&output.stderr).contains("no releaseable packages were found");
+	assert_ne!(output.status.success(), nothing_to_release);
+
+	output.status.success()
+}
+
+/// In the `cycle` fixture `js` depends on `api-types`, `docs` depends on `js`,
+/// and `api-types` uses `docs` for its tests.
+#[test]
+fn cohort_cycle_ends_once_every_cohort_released_the_change() {
+	let tempdir = workspace(&["cycle"]);
+	let root = tempdir.path();
+	let backend = summary(&release(root, "backend"));
+	let sdk = summary(&release(root, "sdk"));
+	let pending = render(&durable_files(root), |path| path.starts_with(".changeset/"));
+	let docs = summary(&release(root, "default"));
+
+	assert_json_snapshot!("cycle_releases", [backend, sdk, docs]);
+	// `docs` remembers that `api-types` started the cycle, while `app` lies
+	// outside of it.
+	assert_snapshot!("cycle_changesets", pending);
+
+	for cohort in ["backend", "sdk", "default"] {
+		assert!(
+			!has_pending_changes(root, cohort),
+			"{cohort} releases again"
+		);
+	}
+
+	let app = release(root, "app");
+	assert_eq!(app["released_packages"], json!(["app"]));
+}
+
+#[test]
+fn cohort_cycle_still_carries_a_new_change_around() {
+	let tempdir = workspace(&["cycle", "cycle-docs-change"]);
+	let root = tempdir.path();
+	let first_round = release_cycle(root);
+	assert_eq!(first_round[2]["released_packages"], json!(["docs"]));
+
+	// The change in `docs` reaches the cohorts that released before it, once.
+	let second_round = ["backend", "sdk"].map(|cohort| summary(&release(root, cohort)));
+	assert_json_snapshot!("cycle_second_round", second_round);
+
+	for cohort in ["backend", "sdk", "default"] {
+		assert!(
+			!has_pending_changes(root, cohort),
+			"{cohort} releases again"
+		);
+	}
+}
+
+#[test]
+fn only_the_constraints_that_exclude_the_new_version_change() {
+	let tempdir = workspace(&["workspace", "mixed-constraints"]);
+	let root = tempdir.path();
+	prepare(root, "backend");
+
+	assert_snapshot!(
+		"mixed_cargo_constraints",
+		render(&durable_files(root), |path| path == "crates/js/Cargo.toml")
+	);
+}
+
+#[test]
+fn npm_constraints_change_one_section_at_a_time() {
+	let tempdir = workspace(&["npm"]);
+	let root = tempdir.path();
+	let output = run(root, &["step", "prepare-release", "--cohort", "backend"]);
+	assert!(output.status.success(), "{}", text(&output.stderr));
+
+	assert_snapshot!(
+		"mixed_npm_constraints",
+		render(&durable_files(root), |path| path.ends_with("package.json"))
+	);
+	// monochange cannot tell which version `latest` stands for.
+	assert_snapshot!("unreadable_constraint_warning", text(&output.stderr));
+}
+
+#[test]
+fn go_major_release_hands_off_and_leaves_the_import_path_to_a_person() {
+	let tempdir = workspace(&["go"]);
+	let root = tempdir.path();
+	git(root, &["tag", "core/v1.0.0"]);
+	let before = durable_files(root);
+	let output = run(root, &["step", "prepare-release", "--cohort", "backend"]);
+	assert!(output.status.success(), "{}", text(&output.stderr));
+
+	let after = durable_files(root);
+	assert_eq!(
+		after[Path::new("service/go.mod")],
+		before[Path::new("service/go.mod")]
+	);
+	assert_snapshot!(
+		"go_major_handoff",
+		render(&after, |path| path.starts_with(".changeset/"))
+	);
+	assert_snapshot!("go_major_warning", text(&output.stderr));
+}

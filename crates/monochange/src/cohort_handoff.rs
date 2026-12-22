@@ -18,15 +18,15 @@ use monochange_core::MonochangeError;
 use monochange_core::MonochangeResult;
 use monochange_core::PackageRecord;
 use monochange_core::ReleasePlan;
-use monochange_core::VersionStrategy;
 use monochange_core::cohort::CohortSelector;
 use monochange_core::cohort::CrossCohortBumps;
 use monochange_graph::CohortHandoff;
+use monochange_graph::handoff_changeset_file_name;
 use semver::Version;
-use semver::VersionReq;
-use toml_edit::DocumentMut;
 
 use crate::FileUpdate;
+use crate::cohort_constraints::review_constraints;
+use crate::cohort_constraints::update_cargo_workspace_dependencies;
 use crate::prepared_release_cache::content_hash;
 use crate::sync;
 use crate::versioned_files::released_versions_by_record_id;
@@ -66,9 +66,11 @@ fn stable_released_versions(plan: &ReleasePlan) -> BTreeMap<String, Version> {
 /// boundary, sorted by path.
 ///
 /// Each released package gets one changeset per consuming cohort, so every file
-/// targets a single cohort. The file name is a hash of the contents: preparing
-/// the same release again produces the same files, and a later release never
-/// overwrites a note that is still pending.
+/// targets a single cohort. When cohorts depend on each other in a cycle,
+/// `caused_by` also lists the releases that led to this one, and causes with
+/// different histories get their own file. The file name is a hash of the
+/// contents: preparing the same release again produces the same files, and a
+/// later release never overwrites a note that is still pending.
 ///
 /// # Errors
 ///
@@ -85,7 +87,7 @@ pub(crate) fn build_handoff_changesets(
 		.map(|package| (package.id.as_str(), package_config_id(package)))
 		.collect::<BTreeMap<_, _>>();
 	let released_versions = stable_released_versions(plan);
-	let mut targets = BTreeMap::<(&str, &str), (&Version, BTreeSet<&str>)>::new();
+	let mut targets = BTreeMap::<(Vec<&str>, &str), (&Version, BTreeSet<&str>)>::new();
 
 	for handoff in handoffs {
 		let (Some(version), Some(source), Some(dependent)) = (
@@ -96,8 +98,14 @@ pub(crate) fn build_handoff_changesets(
 			continue;
 		};
 
+		let ancestors = handoff
+			.ancestor_package_ids
+			.iter()
+			.filter_map(|package_id| config_ids.get(package_id.as_str()));
+		let caused_by = std::iter::once(source).chain(ancestors).copied().collect();
+
 		targets
-			.entry((source, loaded.cohort_for_package(dependent)))
+			.entry((caused_by, loaded.cohort_for_package(dependent)))
 			.or_insert_with(|| (version, BTreeSet::new()))
 			.1
 			.insert(dependent);
@@ -105,7 +113,12 @@ pub(crate) fn build_handoff_changesets(
 
 	let mut updates = targets
 		.into_iter()
-		.map(|((source, _), (version, dependents))| {
+		.map(|((caused_by, _), (version, dependents))| {
+			let source = caused_by.first().copied().unwrap_or_default();
+			let caused_by = caused_by
+				.iter()
+				.map(ToString::to_string)
+				.collect::<Vec<_>>();
 			let mut contents = String::from("---\n");
 
 			for dependent in dependents {
@@ -116,16 +129,16 @@ pub(crate) fn build_handoff_changesets(
 					BumpSeverity::Patch,
 					None,
 					None,
-					&[source.to_string()],
+					&caused_by,
 				)?;
 			}
 
 			let summary = format!("---\n\n# Updated `{source}` to {version}\n");
 			contents.push_str(&summary);
-			let hash = content_hash(contents.as_bytes());
+			let file_name = handoff_changeset_file_name(content_hash(contents.as_bytes()));
 
 			Ok(FileUpdate {
-				path: root.join(format!(".changeset/handoff-{hash:016x}.md")),
+				path: root.join(".changeset").join(file_name),
 				content: contents.into_bytes(),
 			})
 		})
@@ -198,9 +211,11 @@ pub(crate) fn keep_inherited_workspace_versions<'a>(
 ///
 /// Constraints that still admit the new version stay as they are, so a
 /// compatible release leaves the other cohorts' manifests untouched. Only
-/// cohorts with the `handoff` policy are written; for the others a warning
-/// names the constraint. Cargo's `[workspace.dependencies]` entry belongs to
-/// the released package, so it is kept valid whatever the consumers' policies.
+/// cohorts with the `handoff` policy are written. A warning names every
+/// constraint left for a person: those of other policies, those that need more
+/// than a new range, and those that cannot be compared. Cargo's
+/// `[workspace.dependencies]` entry belongs to the released package, so it is
+/// kept valid whatever the consumers' policies.
 ///
 /// `base_updates` are the pending updates to the releasing cohort's own files.
 ///
@@ -252,31 +267,45 @@ pub(crate) fn build_external_constraint_updates(
 			continue;
 		}
 
-		let Some(file) = outdated_constraints(root, consumer, source, version, &contents_by_path)?
-		else {
-			continue;
+		let path = root.join(&consumer.manifest_path);
+		let contents = match contents_by_path.get(&path) {
+			Some(contents) => contents.clone(),
+			None => sync::read_manifest(&path)?,
 		};
+		let review = review_constraints(&contents, consumer, source, version).map_err(|error| {
+			sync::sync_context_error("update", consumer.ecosystem, &path, &error)
+		})?;
+		let consumer_label = format!(
+			"`{}` (cohort `{consumer_cohort}`) requires `{}`",
+			package_config_id(consumer),
+			package_config_id(source),
+		);
 
-		if consumer_policy(loaded, consumer_cohort) != CrossCohortBumps::Handoff {
-			let constraints = file
-				.changes
-				.iter()
-				.map(|change| format!("`{}`", change.old_value))
-				.collect::<BTreeSet<_>>()
-				.into_iter()
-				.collect::<Vec<_>>()
-				.join(", ");
+		if !review.unknown.is_empty() {
 			warnings.push(format!(
-				"`{}` (cohort `{consumer_cohort}`) requires `{}` {constraints}, which excludes the new version {version}; update the constraint by hand, because `[cohort.{consumer_cohort}].cross_cohort_bumps` is not `handoff`",
-				package_config_id(consumer),
-				package_config_id(source),
+				"{consumer_label} {}, which monochange cannot compare with the new version {version}; check the constraint by hand",
+				quoted_list(&review.unknown),
 			));
+		}
+
+		if review.excluding.is_empty() {
 			continue;
 		}
 
-		let updated = sync::apply_sync_changes(&file.contents, &file.changes, file.ecosystem)?;
-		contents_by_path.insert(file.manifest_path.clone(), updated);
-		updated_paths.insert(file.manifest_path);
+		let reason = if consumer_policy(loaded, consumer_cohort) != CrossCohortBumps::Handoff {
+			format!("because `[cohort.{consumer_cohort}].cross_cohort_bumps` is not `handoff`")
+		} else if let Some(updated) = review.updated {
+			contents_by_path.insert(path.clone(), updated);
+			updated_paths.insert(path);
+			continue;
+		} else {
+			"because a new major version also changes the import path".to_string()
+		};
+
+		warnings.push(format!(
+			"{consumer_label} {}, which excludes the new version {version}; update the constraint by hand, {reason}",
+			quoted_list(&review.excluding),
+		));
 	}
 
 	for (package_id, version) in &released_versions {
@@ -293,10 +322,12 @@ pub(crate) fn build_external_constraint_updates(
 			None => continue,
 		};
 
-		if let Some(updated) = update_cargo_workspace_dependency(&contents, package, version)
-			.map_err(|error| {
-				MonochangeError::Config(format!("failed to parse {}: {error}", path.display()))
-			})? {
+		if let Some(updated) =
+			update_cargo_workspace_dependencies(&contents, &package.name, version).map_err(
+				|error| {
+					MonochangeError::Config(format!("failed to parse {}: {error}", path.display()))
+				},
+			)? {
 			contents_by_path.insert(path.clone(), updated);
 			updated_paths.insert(path);
 		}
@@ -314,145 +345,12 @@ pub(crate) fn build_external_constraint_updates(
 	Ok(ExternalConstraintUpdates { updates, warnings })
 }
 
-/// Plan the edits to `consumer`'s manifest for constraints on `source` that
-/// exclude `version`, or `None` when every constraint still admits it.
-fn outdated_constraints(
-	root: &Path,
-	consumer: &PackageRecord,
-	source: &PackageRecord,
-	version: &Version,
-	contents_by_path: &BTreeMap<PathBuf, String>,
-) -> MonochangeResult<Option<sync::VersionSyncPlanFile>> {
-	let discovery = DiscoveryReport {
-		workspace_root: root.to_path_buf(),
-		packages: vec![consumer.clone(), source.clone()],
-		dependencies: Vec::new(),
-		version_groups: Vec::new(),
-		warnings: Vec::new(),
-	};
-	let versions = BTreeMap::from([(source.name.clone(), version.to_string())]);
-	let plan = sync::plan_discovered_workspace_versions_with_overrides(
-		root,
-		VersionStrategy::Default,
-		&discovery,
-		&versions,
-		contents_by_path,
-	)?;
-	let manifest_path = root.join(&consumer.manifest_path);
-
-	Ok(plan
-		.files
-		.into_iter()
-		.find(|file| file.manifest_path == manifest_path)
-		.filter(|file| {
-			file.changes
-				.iter()
-				.any(|change| constraint_excludes(consumer.ecosystem, &change.old_value, version))
-		}))
-}
-
-/// Point the `[workspace.dependencies]` entry for `package` at `version` when
-/// it excludes that version.
-fn update_cargo_workspace_dependency(
-	contents: &str,
-	package: &PackageRecord,
-	version: &Version,
-) -> Result<Option<String>, toml_edit::TomlError> {
-	let document = contents.parse::<DocumentMut>()?;
-	let excludes_version = document
-		.get("workspace")
-		.and_then(|workspace| workspace.get("dependencies"))
-		.and_then(|dependencies| dependencies.get(&package.name))
-		.and_then(|entry| entry.as_str().or_else(|| entry.get("version")?.as_str()))
-		.is_some_and(|constraint| constraint_excludes(Ecosystem::Cargo, constraint, version));
-
-	if !excludes_version {
-		return Ok(None);
-	}
-
-	monochange_cargo::update_versioned_file_text(
-		contents,
-		monochange_cargo::CargoVersionedFileKind::Manifest,
-		&[],
-		None,
-		None,
-		&BTreeMap::from([(package.name.clone(), version.to_string())]),
-		&BTreeMap::new(),
-	)
-	.map(Some)
-}
-
-/// Return `true` when `constraint` is a version range that excludes `version`.
-///
-/// References without a readable range, such as paths, URLs, and tags, are never
-/// reported: rewriting one to a version could point the package somewhere else.
-fn constraint_excludes(ecosystem: Ecosystem, constraint: &str, version: &Version) -> bool {
-	let ranges = match ecosystem {
-		Ecosystem::Cargo => VersionReq::parse(constraint).map(|range| vec![range]).ok(),
-		// A `require` line is a minimum within one major version.
-		Ecosystem::Go => {
-			VersionReq::parse(constraint.trim_start_matches('v'))
-				.map(|range| vec![range])
-				.ok()
-		}
-		_ => {
-			constraint
-				.split("||")
-				.map(|range| parse_range(ecosystem, range))
-				.collect::<Option<Vec<_>>>()
-		}
-	};
-
-	ranges.is_some_and(|ranges| ranges.iter().all(|range| !range.matches(version)))
-}
-
-/// Parse one npm, Deno, Dart, or Python range, where whitespace or commas join
-/// comparators and a version without an operator is exact.
-fn parse_range(ecosystem: Ecosystem, range: &str) -> Option<VersionReq> {
-	let mut comparators = Vec::new();
-	let mut operator = String::new();
-
-	for token in range
-		.split(|character: char| character.is_whitespace() || character == ',')
-		.filter(|token| !token.is_empty())
-	{
-		operator.push_str(token);
-
-		// Allow `>= 1.0.0` as well as `>=1.0.0`.
-		if !token.contains(|character: char| character.is_ascii_alphanumeric() || character == '*')
-		{
-			continue;
-		}
-
-		comparators.push(parse_comparator(ecosystem, &std::mem::take(&mut operator))?);
-	}
-
-	operator.is_empty().then(|| {
-		VersionReq {
-			comparators: comparators.into_iter().flatten().collect(),
-		}
-	})
-}
-
-fn parse_comparator(ecosystem: Ecosystem, token: &str) -> Option<Vec<semver::Comparator>> {
-	let normalized = match token {
-		// Python's compatible release: `~=1.4.2` allows `1.4.*` and `~=1.4`
-		// allows `1.*`, also below 1.0.
-		_ if ecosystem == Ecosystem::Python && token.starts_with("~=") => {
-			let version = token.trim_start_matches("~=");
-
-			match version.split('.').collect::<Vec<_>>().as_slice() {
-				[major, _] => format!(">={version}, <{}", major.parse::<u64>().ok()? + 1),
-				_ => format!("~{version}"),
-			}
-		}
-		_ if token.starts_with("==") => format!("={}", token.trim_start_matches('=')),
-		_ if token.starts_with(|character: char| character.is_ascii_digit()) => format!("={token}"),
-		_ => token.to_string(),
-	};
-	let range = VersionReq::parse(&normalized).ok()?;
-
-	Some(range.comparators)
+fn quoted_list(values: &BTreeSet<String>) -> String {
+	values
+		.iter()
+		.map(|value| format!("`{value}`"))
+		.collect::<Vec<_>>()
+		.join(", ")
 }
 
 #[cfg(test)]

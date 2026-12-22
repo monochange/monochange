@@ -1,0 +1,21 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_handoffs.rs
+expression: pending
+---
+=== .changeset/handoff-155ab95cb919b040.md ===
+---
+docs:
+  bump: patch
+  caused_by: ["js", "api-types"]
+---
+
+# Updated `js` to 1.0.1
+
+=== .changeset/handoff-8b18e81896e8a328.md ===
+---
+app:
+  bump: patch
+  caused_by: ["js"]
+---
+
+# Updated `js` to 1.0.1

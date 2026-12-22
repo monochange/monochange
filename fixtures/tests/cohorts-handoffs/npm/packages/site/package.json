@@ -1,0 +1,7 @@
+{
+  "name": "@acme/site",
+  "version": "1.0.0",
+  "dependencies": {
+    "@acme/api": "latest"
+  }
+}

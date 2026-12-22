@@ -56,6 +56,12 @@ use monochange_semver::direct_release_severity;
 use monochange_semver::propagated_release_severity;
 use semver::Version;
 
+pub use crate::handoff::CohortHandoff;
+pub use crate::handoff::CohortReleasePlan;
+pub use crate::handoff::handoff_changeset_file_name;
+
+mod handoff;
+
 /// Reverse-dependency graph over discovered packages.
 ///
 /// `NormalizedGraph` borrows string slices from the input `PackageRecord` and
@@ -174,19 +180,15 @@ pub fn build_release_plan(
 	.map(|planned| planned.plan)
 }
 
-/// Cohort ownership and consumer policies that keep dependency propagation
-/// inside a single release cohort.
+/// Cohort ownership that keeps dependency propagation inside a single release
+/// cohort.
 #[derive(Debug, Clone)]
 pub struct CohortPropagationScope<'a> {
-	/// Map from discovered package record id to owning cohort id. Packages
-	/// without an entry belong to the `default` cohort.
+	/// Map from discovered package record id to owning cohort id.
 	pub package_cohorts: &'a BTreeMap<String, String>,
 	/// Optional human-readable label (such as configured package id) per
 	/// discovered package record id for actionable edge diagnostics.
 	pub package_labels: &'a BTreeMap<String, String>,
-	/// `cross_cohort_bumps` policy per consuming cohort id. Cohorts without an
-	/// entry, including `default`, use [`CrossCohortBumps::Handoff`].
-	pub cross_cohort_bumps: &'a BTreeMap<String, CrossCohortBumps>,
 }
 
 impl CohortPropagationScope<'_> {
@@ -206,45 +208,33 @@ impl CohortPropagationScope<'_> {
 		self.cohort(source_package_id) != self.cohort(dependent_package_id)
 	}
 
-	fn policy(&self, cohort_id: &str) -> CrossCohortBumps {
-		self.cross_cohort_bumps
-			.get(cohort_id)
-			.copied()
-			.unwrap_or_default()
+	fn describe_edge(&self, source_package_id: &str, dependent_package_id: &str) -> String {
+		format!(
+			"`{}` (cohort `{}`) -> `{}` (cohort `{}`)",
+			self.label(source_package_id),
+			self.cohort(source_package_id),
+			self.label(dependent_package_id),
+			self.cohort(dependent_package_id),
+		)
 	}
 }
 
-/// A propagated bump that stopped at a cohort boundary and is handed to the
-/// consuming cohort instead of releasing the dependent package now.
-#[derive(Debug, Clone, Eq, PartialEq, Ord, PartialOrd)]
-pub struct CohortHandoff {
-	/// Record id of the package releasing in the planned cohort.
-	pub source_package_id: String,
-	/// Record id of the package in another cohort that depends on it.
-	pub dependent_package_id: String,
-}
-
-/// Release plan of one cohort plus the bumps it hands to other cohorts.
-#[derive(Debug, Clone, Eq, PartialEq)]
-pub struct CohortReleasePlan {
-	/// Release plan that never bumps a package outside the source cohorts.
-	pub plan: ReleasePlan,
-	/// Sorted, duplicate-free hand-offs to consuming cohorts.
-	pub handoffs: Vec<CohortHandoff>,
+/// Cohort ownership and what to do with bumps that would cross cohorts.
+#[derive(Clone, Copy)]
+struct CohortRules<'a> {
+	scope: &'a CohortPropagationScope<'a>,
+	/// Policy per consuming cohort, or `None` to fail on any crossing bump.
+	policies: Option<&'a BTreeMap<String, CrossCohortBumps>>,
 }
 
 #[allow(clippy::too_many_arguments)]
 #[tracing::instrument(skip_all)]
-/// Compute a release plan that keeps propagated bumps inside each cohort.
+/// Compute a release plan while enforcing single-cohort propagation boundaries.
 ///
-/// A bump that would cross into another cohort follows the consuming cohort's
-/// `cross_cohort_bumps` policy: `handoff` reports it in
-/// [`CohortReleasePlan::handoffs`], `ignore` drops it, and `error` fails.
-///
-/// # Errors
-///
-/// Returns [`MonochangeError::Config`] naming every dependency edge into a
-/// cohort whose policy is `error`, or any error [`build_release_plan`] returns.
+/// Fails closed with the offending dependency edge (`<source> -> <dependent>`)
+/// whenever a propagated bump would cross from one cohort into another. Use
+/// [`build_release_plan_with_cohort_handoffs`] to apply each cohort's
+/// `cross_cohort_bumps` policy instead.
 #[must_use = "the release plan result must be checked"]
 pub fn build_release_plan_for_cohort(
 	workspace_root: &Path,
@@ -257,6 +247,58 @@ pub fn build_release_plan_for_cohort(
 	bump_propagations: &BTreeMap<String, BumpPropagation>,
 	strict_version_conflicts: bool,
 	cohort_scope: &CohortPropagationScope<'_>,
+) -> MonochangeResult<ReleasePlan> {
+	build_release_plan_inner(
+		workspace_root,
+		packages,
+		dependency_edges,
+		version_groups,
+		change_signals,
+		compatibility_evidence,
+		default_parent_bump,
+		bump_propagations,
+		strict_version_conflicts,
+		Some(CohortRules {
+			scope: cohort_scope,
+			policies: None,
+		}),
+	)
+	.map(|planned| planned.plan)
+}
+
+#[allow(clippy::too_many_arguments)]
+#[tracing::instrument(skip_all)]
+/// Compute a release plan that keeps propagated bumps inside each cohort and
+/// hands the rest to the cohorts that own the dependent packages.
+///
+/// A bump that would cross into another cohort follows the policy of that
+/// cohort in `cross_cohort_bumps`: `handoff` reports it in
+/// [`CohortReleasePlan::handoffs`], `ignore` drops it, and `error` fails.
+/// Cohorts without an entry, including `default`, use
+/// [`CrossCohortBumps::Handoff`].
+///
+/// A bump is not handed to a package that caused it. Bumps are traced through
+/// the `caused_by` of each change signal, so generated changesets must list
+/// [`CohortHandoff::ancestor_package_ids`] and be named by
+/// [`handoff_changeset_file_name`].
+///
+/// # Errors
+///
+/// Returns [`MonochangeError::Config`] naming every dependency edge into a
+/// cohort whose policy is `error`, or any error [`build_release_plan`] returns.
+#[must_use = "the release plan result must be checked"]
+pub fn build_release_plan_with_cohort_handoffs(
+	workspace_root: &Path,
+	packages: &[PackageRecord],
+	dependency_edges: &[DependencyEdge],
+	version_groups: &[VersionGroup],
+	change_signals: &[ChangeSignal],
+	compatibility_evidence: &[CompatibilityAssessment],
+	default_parent_bump: BumpSeverity,
+	bump_propagations: &BTreeMap<String, BumpPropagation>,
+	strict_version_conflicts: bool,
+	cohort_scope: &CohortPropagationScope<'_>,
+	cross_cohort_bumps: &BTreeMap<String, CrossCohortBumps>,
 ) -> MonochangeResult<CohortReleasePlan> {
 	build_release_plan_inner(
 		workspace_root,
@@ -268,7 +310,10 @@ pub fn build_release_plan_for_cohort(
 		default_parent_bump,
 		bump_propagations,
 		strict_version_conflicts,
-		Some(cohort_scope),
+		Some(CohortRules {
+			scope: cohort_scope,
+			policies: Some(cross_cohort_bumps),
+		}),
 	)
 }
 
@@ -283,7 +328,7 @@ fn build_release_plan_inner(
 	default_parent_bump: BumpSeverity,
 	bump_propagations: &BTreeMap<String, BumpPropagation>,
 	strict_version_conflicts: bool,
-	cohort_scope: Option<&CohortPropagationScope<'_>>,
+	cohort_rules: Option<CohortRules<'_>>,
 ) -> MonochangeResult<CohortReleasePlan> {
 	let graph = NormalizedGraph::new(packages, dependency_edges);
 	let package_by_id = packages
@@ -324,6 +369,9 @@ fn build_release_plan_inner(
 		.map(|package| (package.id.as_str(), DecisionState::default()))
 		.collect::<BTreeMap<&str, _>>();
 	let mut queue: VecDeque<&str> = VecDeque::new();
+	// What the cross-cohort policies need to trace each bump to its causes.
+	let mut direct_bumps = Vec::new();
+	let mut propagations = handoff::Propagations::new();
 
 	// Process all change signals to establish initial decisions.
 	for change_signal in change_signals {
@@ -337,6 +385,10 @@ fn build_release_plan_inner(
 			.unwrap_or("explicit change input");
 		let upstream_sources =
 			resolved_upstream_sources(change_signal, &package_by_id, &group_by_id);
+
+		if direct_severity.is_release() {
+			direct_bumps.push(change_signal);
+		}
 
 		apply_decision(
 			&mut states,
@@ -392,12 +444,6 @@ fn build_release_plan_inner(
 		if let Some(dependents) = dependents {
 			let mut reason: Option<String> = None;
 			for &dependent_id in dependents {
-				if cohort_scope
-					.is_some_and(|scope| scope.crosses_cohorts(source_package_id, dependent_id))
-				{
-					continue;
-				}
-
 				if propagation_is_suppressed(
 					dependent_id,
 					&upstream_sources,
@@ -406,6 +452,24 @@ fn build_release_plan_inner(
 					continue;
 				}
 
+				if let Some(rules) = cohort_rules
+					&& rules.scope.crosses_cohorts(source_package_id, dependent_id)
+				{
+					// Policies apply once every bump in the plan is known.
+					if rules.policies.is_some() {
+						continue;
+					}
+
+					return Err(MonochangeError::Config(format!(
+						"propagated bump would cross release cohorts along dependency edge {}; cross-cohort dependency bumps are not supported yet",
+						rules.scope.describe_edge(source_package_id, dependent_id)
+					)));
+				}
+
+				propagations
+					.entry(source_package_id)
+					.or_default()
+					.insert(dependent_id);
 				let reason =
 					reason.get_or_insert_with(|| format!("depends on `{source_package_id}`"));
 				apply_decision(
@@ -446,6 +510,10 @@ fn build_release_plan_inner(
 			let reason = format!("shares version group `{group_id}`");
 
 			for member_id in &group.members {
+				propagations
+					.entry(source_package_id)
+					.or_default()
+					.insert(member_id);
 				apply_decision(
 					&mut states,
 					&mut queue,
@@ -459,26 +527,37 @@ fn build_release_plan_inner(
 		}
 	}
 
-	let handoffs = match cohort_scope {
-		Some(scope) => {
-			resolve_cross_cohort_bumps(scope, &graph, change_signals, |source_package_id| {
-				let severity = states
-					.get(source_package_id)
-					.map_or(BumpSeverity::None, |state| state.severity);
+	let handoffs = match cohort_rules {
+		Some(CohortRules {
+			scope,
+			policies: Some(policies),
+		}) => {
+			handoff::resolve_cross_cohort_bumps(
+				scope,
+				policies,
+				&graph,
+				version_groups,
+				&direct_bumps,
+				&propagations,
+				|source_package_id| {
+					let severity = states
+						.get(source_package_id)
+						.map_or(BumpSeverity::None, |state| state.severity);
 
-				severity.is_release()
-					&& propagated_release_severity(
-						default_parent_bump,
-						bump_propagations.get(source_package_id),
-						severity,
-						strongest_assessment_by_package
-							.get(source_package_id)
-							.copied(),
-					)
-					.is_release()
-			})?
+					severity.is_release()
+						&& propagated_release_severity(
+							default_parent_bump,
+							bump_propagations.get(source_package_id),
+							severity,
+							strongest_assessment_by_package
+								.get(source_package_id)
+								.copied(),
+						)
+						.is_release()
+				},
+			)?
 		}
-		None => Vec::new(),
+		_ => Vec::new(),
 	};
 
 	let planned_groups = version_groups
@@ -538,104 +617,6 @@ fn build_release_plan_inner(
 		},
 		handoffs,
 	})
-}
-
-/// Apply each consuming cohort's policy to the bumps that stopped at its
-/// boundary.
-///
-/// Every `error` edge is reported at once, so one run shows everything that
-/// blocks the release.
-fn resolve_cross_cohort_bumps(
-	scope: &CohortPropagationScope<'_>,
-	graph: &NormalizedGraph<'_>,
-	change_signals: &[ChangeSignal],
-	propagates: impl Fn(&str) -> bool,
-) -> MonochangeResult<Vec<CohortHandoff>> {
-	let mut handoffs = Vec::new();
-	let mut blocked = BTreeMap::<&str, Vec<String>>::new();
-
-	for (&source, dependents) in &graph.reverse_edges {
-		if !propagates(source) {
-			continue;
-		}
-
-		for &dependent in dependents {
-			if !scope.crosses_cohorts(source, dependent) {
-				continue;
-			}
-
-			let consumer = scope.cohort(dependent);
-
-			match scope.policy(consumer) {
-				CrossCohortBumps::Handoff => {
-					if !only_follows(scope, change_signals, source, dependent) {
-						handoffs.push(CohortHandoff {
-							source_package_id: source.to_string(),
-							dependent_package_id: dependent.to_string(),
-						});
-					}
-				}
-
-				CrossCohortBumps::Ignore => {}
-
-				// A policy this version does not know must not release silently.
-				_ => {
-					blocked.entry(consumer).or_default().push(format!(
-						"`{}` (cohort `{}`) -> `{}` (cohort `{consumer}`)",
-						scope.label(source),
-						scope.cohort(source),
-						scope.label(dependent),
-					));
-				}
-			}
-		}
-	}
-
-	if blocked.is_empty() {
-		return Ok(handoffs);
-	}
-
-	let edges = blocked
-		.values()
-		.flatten()
-		.cloned()
-		.collect::<Vec<_>>()
-		.join(", ");
-	let settings = blocked
-		.keys()
-		.map(|cohort| format!("`[cohort.{cohort}].cross_cohort_bumps`"))
-		.collect::<Vec<_>>()
-		.join(" and ");
-
-	Err(MonochangeError::Config(format!(
-		"this release would bump packages in other cohorts that set `cross_cohort_bumps = \"error\"`: {edges}; put both packages of each edge in one cohort, or set {settings} to `handoff` (release the dependent later) or `ignore` (no bump)"
-	)))
-}
-
-/// Return `true` when `source` releases only because `dependent` did.
-///
-/// Packages in two cohorts can depend on each other, for example through a
-/// development dependency. Handing such a release back would make the two
-/// cohorts bump each other forever.
-fn only_follows(
-	scope: &CohortPropagationScope<'_>,
-	change_signals: &[ChangeSignal],
-	source: &str,
-	dependent: &str,
-) -> bool {
-	let mut signals = change_signals
-		.iter()
-		.filter(|signal| signal.package_id == source)
-		.peekable();
-
-	signals.peek().is_some()
-		&& signals.all(|signal| {
-			!signal.caused_by.is_empty()
-				&& signal
-					.caused_by
-					.iter()
-					.all(|cause| cause == dependent || cause == scope.label(dependent))
-		})
 }
 
 type ExplicitVersionResolution = (

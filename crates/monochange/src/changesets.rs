@@ -5,6 +5,8 @@ use monochange_analysis::AnalysisConfig;
 use monochange_analysis::ChangeFrame;
 use monochange_core::CompatibilityAssessment;
 use monochange_core::PackageRecord;
+use monochange_core::cohort::CrossCohortBumps;
+use monochange_graph::CohortHandoff;
 
 use super::*;
 use crate::changeset_policy::configuration_package_records;
@@ -744,7 +746,7 @@ pub(crate) fn build_release_plan_from_signals_for_cohort(
 	loaded: &monochange_config::LoadedWorkspaceConfiguration,
 	discovery: &DiscoveryReport,
 	change_signals: &[ChangeSignal],
-) -> MonochangeResult<monochange_graph::CohortReleasePlan> {
+) -> MonochangeResult<(ReleasePlan, Vec<CohortHandoff>)> {
 	if !loaded.has_cohorts() {
 		return build_release_plan_from_signals_inner(
 			&loaded.configuration,
@@ -775,14 +777,13 @@ pub(crate) fn build_release_plan_from_signals_for_cohort(
 	let scope = monochange_graph::CohortPropagationScope {
 		package_cohorts: &package_cohorts,
 		package_labels: &package_labels,
-		cross_cohort_bumps: &cross_cohort_bumps,
 	};
 
 	build_release_plan_from_signals_inner(
 		&loaded.configuration,
 		discovery,
 		change_signals,
-		Some(&scope),
+		Some((&scope, &cross_cohort_bumps)),
 	)
 }
 
@@ -790,8 +791,11 @@ fn build_release_plan_from_signals_inner(
 	configuration: &monochange_core::WorkspaceConfiguration,
 	discovery: &DiscoveryReport,
 	change_signals: &[ChangeSignal],
-	cohort_scope: Option<&monochange_graph::CohortPropagationScope<'_>>,
-) -> MonochangeResult<monochange_graph::CohortReleasePlan> {
+	cohort_rules: Option<(
+		&monochange_graph::CohortPropagationScope<'_>,
+		&BTreeMap<String, CrossCohortBumps>,
+	)>,
+) -> MonochangeResult<(ReleasePlan, Vec<CohortHandoff>)> {
 	#[cfg(feature = "cargo")]
 	let rust_provider = RustSemverProvider;
 	#[cfg(feature = "cargo")]
@@ -815,43 +819,42 @@ fn build_release_plan_from_signals_inner(
 	let bump_propagations =
 		monochange_config::package_bump_propagations(configuration, &discovery.packages);
 
-	let mut planned = match cohort_scope {
-		Some(scope) => {
-			monochange_graph::build_release_plan_for_cohort(
-				&discovery.workspace_root,
-				&discovery.packages,
-				&discovery.dependencies,
-				&discovery.version_groups,
-				change_signals,
-				&compatibility_evidence,
-				configuration.defaults.parent_bump,
-				&bump_propagations,
-				configuration.defaults.strict_version_conflicts,
-				scope,
-			)?
-		}
-		None => {
-			monochange_graph::CohortReleasePlan {
-				plan: build_release_plan(
-					&discovery.workspace_root,
-					&discovery.packages,
-					&discovery.dependencies,
-					&discovery.version_groups,
-					change_signals,
-					&compatibility_evidence,
-					configuration.defaults.parent_bump,
-					&bump_propagations,
-					configuration.defaults.strict_version_conflicts,
-				)?,
-				handoffs: Vec::new(),
-			}
-		}
+	let (mut plan, handoffs) = if let Some((scope, cross_cohort_bumps)) = cohort_rules {
+		let planned = monochange_graph::build_release_plan_with_cohort_handoffs(
+			&discovery.workspace_root,
+			&discovery.packages,
+			&discovery.dependencies,
+			&discovery.version_groups,
+			change_signals,
+			&compatibility_evidence,
+			configuration.defaults.parent_bump,
+			&bump_propagations,
+			configuration.defaults.strict_version_conflicts,
+			scope,
+			cross_cohort_bumps,
+		)?;
+
+		(planned.plan, planned.handoffs)
+	} else {
+		let plan = build_release_plan(
+			&discovery.workspace_root,
+			&discovery.packages,
+			&discovery.dependencies,
+			&discovery.version_groups,
+			change_signals,
+			&compatibility_evidence,
+			configuration.defaults.parent_bump,
+			&bump_propagations,
+			configuration.defaults.strict_version_conflicts,
+		)?;
+
+		(plan, Vec::new())
 	};
 
-	planned.plan.warnings.extend(semantic_warnings);
-	planned.plan.warnings.extend(advisory_warnings);
+	plan.warnings.extend(semantic_warnings);
+	plan.warnings.extend(advisory_warnings);
 
-	Ok(planned)
+	Ok((plan, handoffs))
 }
 
 /// Keep compatibility evidence out of release planning for packages whose

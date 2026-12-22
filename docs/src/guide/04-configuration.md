@@ -685,10 +685,12 @@ sdk:
 # Updated `api-types` to 2.0.0
 ```
 
-- Edit the generated changeset if the dependent package needs a larger bump or a better note.
-- Each released package adds one changeset per dependent cohort. Preparing the same release again produces the same file names.
+- Edit the generated changeset if the dependent package needs a larger bump or a better note. Describe the package's own changes in a separate changeset, so that they also reach its dependents when cohorts depend on each other.
+- Each released package normally adds one changeset per dependent cohort. Preparing the same release again produces the same file names.
+- Cohorts can depend on each other in a cycle, for example through development dependencies. `caused_by` then also lists the earlier releases, and a bump is never handed back to a package or group that caused it. A new change in any of the cohorts still goes around once. If separate causes led to one release, each cause gets its own changeset.
 - The release record lists the generated files under `handoff_changesets`.
-- Constraints that still accept the new version stay unchanged. Constraints that are not version ranges, such as paths, tags, and URLs, are never rewritten.
+- Each constraint is checked on its own. If a package lists the same dependency for production and development, only the ranges that exclude the new version change.
+- A warning names every constraint that needs a manual check: tags, URLs, and other values that are not version ranges, and Go requirements on another major version, because the import path changes too. Local paths are left alone.
 - Prereleases add no handoff changesets and do not change other cohorts' constraints.
 - Dependencies that do not propagate, such as those with `parent_bump = "none"`, are not handed off.
 - Versions in the root `[workspace.dependencies]` table are updated under every policy when they exclude the new version, because the whole Cargo workspace shares them.

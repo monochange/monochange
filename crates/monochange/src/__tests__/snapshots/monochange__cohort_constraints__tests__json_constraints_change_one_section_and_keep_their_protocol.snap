@@ -1,0 +1,10 @@
+---
+source: crates/monochange/src/__tests__/cohort_constraints_tests.rs
+expression: reviewed.updated.unwrap_or_default()
+---
+{
+  "dependencies": { "api": "^2.0.0" },
+  "devDependencies": { "api": "workspace:^2.0.0" },
+  "peerDependencies": { "api": ">=1.0.0 <4.0.0" },
+  "optionalDependencies": { "api": "next" }
+}

@@ -1,0 +1,15 @@
+[defaults]
+package_type = "npm"
+parent_bump = "patch"
+
+[package."@acme/api"]
+path = "packages/api"
+
+[package."@acme/site"]
+path = "packages/site"
+
+[package."@acme/web"]
+path = "packages/web"
+
+[cohort.backend]
+members = ["@acme/api"]

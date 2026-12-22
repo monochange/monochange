@@ -237,6 +237,129 @@ fn build_release_plan_suppresses_matching_dependency_propagation_when_caused_by_
 	);
 }
 
+#[test]
+fn build_release_plan_for_cohort_allows_intra_cohort_propagation_and_blocks_cross_cohort_bumps() {
+	let api = package("cargo:api", Version::new(1, 0, 0));
+	let worker = package("cargo:worker", Version::new(1, 0, 0));
+	let sdk = package("cargo:sdk", Version::new(1, 0, 0));
+	let packages = vec![api.clone(), worker.clone(), sdk.clone()];
+
+	// Intra-cohort propagation (`api` -> `worker`, both in `backend`) succeeds.
+	let cohorts = BTreeMap::from([
+		(api.id.clone(), "backend".to_string()),
+		(worker.id.clone(), "backend".to_string()),
+		(sdk.id.clone(), "sdk".to_string()),
+	]);
+	let labels = BTreeMap::from([
+		(api.id.clone(), "api".to_string()),
+		(worker.id.clone(), "worker".to_string()),
+		(sdk.id.clone(), "sdk".to_string()),
+	]);
+	let intra_plan = crate::build_release_plan_for_cohort(
+		PathBuf::from("fixtures/cargo").as_path(),
+		&packages,
+		&[edge(&worker.id, &api.id)],
+		&[],
+		&[ChangeSignal {
+			package_id: api.id.clone(),
+			requested_bump: Some(BumpSeverity::Minor),
+			explicit_version: None,
+			change_origin: "direct-change".to_string(),
+			evidence_refs: Vec::new(),
+			notes: Some("api change".to_string()),
+			details: None,
+			change_type: None,
+			caused_by: Vec::new(),
+			source_path: PathBuf::from(".changeset/api.md"),
+		}],
+		&[],
+		BumpSeverity::Patch,
+		&BTreeMap::new(),
+		false,
+		&crate::CohortPropagationScope {
+			package_cohorts: &cohorts,
+			package_labels: &labels,
+		},
+	)
+	.unwrap_or_else(|error| panic!("intra-cohort propagation should succeed: {error}"));
+	let bumped_intra: Vec<&str> = intra_plan
+		.decisions
+		.iter()
+		.filter(|decision| decision.recommended_bump.is_release())
+		.map(|decision| decision.package_id.as_str())
+		.collect();
+	assert_eq!(bumped_intra, vec![api.id.as_str(), worker.id.as_str()]);
+
+	// Cross-cohort propagation (`api` in `backend` -> `sdk` in `sdk`) fails closed with exact edge.
+	let cross_err = crate::build_release_plan_for_cohort(
+		PathBuf::from("fixtures/cargo").as_path(),
+		&packages,
+		&[edge(&sdk.id, &api.id)],
+		&[],
+		&[ChangeSignal {
+			package_id: api.id.clone(),
+			requested_bump: Some(BumpSeverity::Minor),
+			explicit_version: None,
+			change_origin: "direct-change".to_string(),
+			evidence_refs: Vec::new(),
+			notes: Some("api change".to_string()),
+			details: None,
+			change_type: None,
+			caused_by: Vec::new(),
+			source_path: PathBuf::from(".changeset/api.md"),
+		}],
+		&[],
+		BumpSeverity::Patch,
+		&BTreeMap::new(),
+		false,
+		&crate::CohortPropagationScope {
+			package_cohorts: &cohorts,
+			package_labels: &labels,
+		},
+	)
+	.expect_err("cross-cohort propagation must fail closed");
+	let rendered = cross_err.to_string();
+	assert!(rendered.contains("cross-cohort dependency bump"));
+	assert!(rendered.contains("`api` (cohort `backend`)"));
+	assert!(rendered.contains("`sdk` (cohort `sdk`)"));
+
+	// When propagation is disabled (`BumpSeverity::None`), cross-cohort edge does NOT fail.
+	let no_prop_plan = crate::build_release_plan_for_cohort(
+		PathBuf::from("fixtures/cargo").as_path(),
+		&packages,
+		&[edge(&sdk.id, &api.id)],
+		&[],
+		&[ChangeSignal {
+			package_id: api.id.clone(),
+			requested_bump: Some(BumpSeverity::Minor),
+			explicit_version: None,
+			change_origin: "direct-change".to_string(),
+			evidence_refs: Vec::new(),
+			notes: Some("api change".to_string()),
+			details: None,
+			change_type: None,
+			caused_by: Vec::new(),
+			source_path: PathBuf::from(".changeset/api.md"),
+		}],
+		&[],
+		BumpSeverity::None,
+		&BTreeMap::new(),
+		false,
+		&crate::CohortPropagationScope {
+			package_cohorts: &cohorts,
+			package_labels: &labels,
+		},
+	)
+	.unwrap_or_else(|error| panic!("non-propagating cross-cohort edge should pass: {error}"));
+	let bumped_no_prop: Vec<&str> = no_prop_plan
+		.decisions
+		.iter()
+		.filter(|decision| decision.recommended_bump.is_release())
+		.map(|decision| decision.package_id.as_str())
+		.collect();
+	assert_eq!(bumped_no_prop, vec![api.id.as_str()]);
+}
+
 fn signal(package_id: &str, bump: BumpSeverity, caused_by: &[&str]) -> ChangeSignal {
 	ChangeSignal {
 		package_id: package_id.to_string(),
@@ -249,6 +372,14 @@ fn signal(package_id: &str, bump: BumpSeverity, caused_by: &[&str]) -> ChangeSig
 		change_type: None,
 		caused_by: caused_by.iter().map(ToString::to_string).collect(),
 		source_path: PathBuf::from(".changeset/change.md"),
+	}
+}
+
+/// The change in a changeset that an earlier release generated.
+fn handed_off(package_id: &str, caused_by: &[&str]) -> ChangeSignal {
+	ChangeSignal {
+		source_path: PathBuf::from(".changeset").join(crate::handoff_changeset_file_name(7)),
+		..signal(package_id, BumpSeverity::Patch, caused_by)
 	}
 }
 
@@ -298,7 +429,7 @@ impl CohortWorkspace {
 			.map(|package| (package.id.clone(), package.id.replace("cargo:", "")))
 			.collect();
 
-		crate::build_release_plan_for_cohort(
+		crate::build_release_plan_with_cohort_handoffs(
 			PathBuf::from("fixtures/cargo").as_path(),
 			&packages,
 			&self.edges,
@@ -311,8 +442,8 @@ impl CohortWorkspace {
 			&crate::CohortPropagationScope {
 				package_cohorts: &package_cohorts,
 				package_labels: &package_labels,
-				cross_cohort_bumps: &self.policies,
 			},
+			&self.policies,
 		)
 	}
 }
@@ -476,4 +607,178 @@ fn cohort_plan_does_not_hand_a_release_back_to_its_only_cause(
 
 	assert_eq!(released(&planned), ["cargo:sdk"]);
 	assert_eq!(!planned.handoffs.is_empty(), hands_off);
+}
+
+fn handoffs_with_ancestors(planned: &CohortReleasePlan) -> Vec<(&str, &str, Vec<&str>)> {
+	planned
+		.handoffs
+		.iter()
+		.map(|handoff| {
+			(
+				handoff.source_package_id.as_str(),
+				handoff.dependent_package_id.as_str(),
+				handoff
+					.ancestor_package_ids
+					.iter()
+					.map(String::as_str)
+					.collect(),
+			)
+		})
+		.collect()
+}
+
+/// `api` -> `sdk` -> `docs` -> `api`: every cohort depends on the previous one.
+const COHORT_CYCLE: [(&str, &str); 3] = [
+	("cargo:sdk", "cargo:api"),
+	("cargo:docs", "cargo:sdk"),
+	("cargo:api", "cargo:docs"),
+];
+
+#[rstest]
+#[case::change_starts_the_cycle(
+	&[signal("cargo:api", BumpSeverity::Patch, &[])],
+	&[("cargo:api", "cargo:sdk", vec![])]
+)]
+#[case::second_cohort_remembers_the_first(
+	&[handed_off("cargo:sdk", &["api"])],
+	&[("cargo:sdk", "cargo:docs", vec!["cargo:api"])]
+)]
+#[case::last_cohort_ends_the_cycle(&[handed_off("cargo:docs", &["sdk", "api"])], &[])]
+#[case::own_change_continues(
+	&[
+		handed_off("cargo:docs", &["sdk", "api"]),
+		signal("cargo:docs", BumpSeverity::Patch, &[]),
+	],
+	&[("cargo:docs", "cargo:api", vec![])]
+)]
+#[case::independent_cause_continues(
+	&[handed_off("cargo:docs", &["sdk", "api"]), handed_off("cargo:docs", &["sdk"])],
+	&[("cargo:docs", "cargo:api", vec!["cargo:sdk"])]
+)]
+#[case::unknown_cause_counts_as_own_change(
+	&[handed_off("cargo:docs", &["removed-package"])],
+	&[("cargo:docs", "cargo:api", vec![])]
+)]
+fn cohort_cycle_ends_when_only_handed_off_bumps_drive_it(
+	#[case] signals: &[ChangeSignal],
+	#[case] expected: &[(&str, &str, Vec<&str>)],
+) {
+	let planned = CohortWorkspace::new(&COHORT_CYCLE)
+		.plan(signals)
+		.unwrap_or_else(|error| panic!("cohort plan: {error}"));
+
+	assert_eq!(handoffs_with_ancestors(&planned), expected);
+}
+
+#[test]
+fn cohort_cycle_keeps_independent_causes_apart() {
+	// `sdk` closes one cycle with `api` and another with `worker`.
+	let planned = CohortWorkspace::new(&[
+		("cargo:docs", "cargo:sdk"),
+		("cargo:api", "cargo:docs"),
+		("cargo:worker", "cargo:docs"),
+		("cargo:sdk", "cargo:api"),
+		("cargo:sdk", "cargo:worker"),
+	])
+	.plan(&[
+		handed_off("cargo:sdk", &["api"]),
+		handed_off("cargo:sdk", &["worker"]),
+	])
+	.unwrap_or_else(|error| panic!("cohort plan: {error}"));
+
+	assert_eq!(
+		handoffs_with_ancestors(&planned),
+		[
+			("cargo:sdk", "cargo:docs", vec!["cargo:api"]),
+			("cargo:sdk", "cargo:docs", vec!["cargo:worker"]),
+		]
+	);
+}
+
+#[test]
+fn cohort_plan_traces_causes_through_dependencies_inside_the_cohort() {
+	// `sdk` reaches `worker` only through `api`.
+	let workspace = CohortWorkspace::new(&[
+		("cargo:api", "cargo:sdk"),
+		("cargo:worker", "cargo:api"),
+		("cargo:sdk", "cargo:worker"),
+		("cargo:docs", "cargo:worker"),
+	]);
+	let generated = workspace
+		.plan(&[handed_off("cargo:api", &["sdk"])])
+		.unwrap_or_else(|error| panic!("cohort plan: {error}"));
+
+	assert_eq!(released(&generated), ["cargo:api", "cargo:worker"]);
+	// The bump still fans out to `docs`, which cannot lead back to `sdk`.
+	assert_eq!(
+		handoffs_with_ancestors(&generated),
+		[("cargo:worker", "cargo:docs", vec![])]
+	);
+
+	let own_change = workspace
+		.plan(&[
+			handed_off("cargo:api", &["sdk"]),
+			signal("cargo:worker", BumpSeverity::Patch, &[]),
+		])
+		.unwrap_or_else(|error| panic!("cohort plan: {error}"));
+
+	assert_eq!(
+		handoffs(&own_change),
+		[
+			("cargo:worker", "cargo:docs"),
+			("cargo:worker", "cargo:sdk"),
+		]
+	);
+}
+
+#[rstest]
+#[case::through_a_member(&[handed_off("cargo:api", &["sdk"])], &["cargo:api", "cargo:worker"])]
+#[case::back_to_another_member(&[handed_off("cargo:sdk", &["worker"])], &["cargo:sdk"])]
+#[case::back_to_the_group(&[handed_off("cargo:sdk", &["server"])], &["cargo:sdk"])]
+fn cohort_plan_treats_a_group_as_one_cause(
+	#[case] signals: &[ChangeSignal],
+	#[case] expected_releases: &[&str],
+) {
+	let mut workspace =
+		CohortWorkspace::new(&[("cargo:sdk", "cargo:worker"), ("cargo:api", "cargo:sdk")]);
+	workspace.groups = vec![VersionGroup {
+		group_id: "server".to_string(),
+		display_name: "server".to_string(),
+		members: vec!["cargo:api".to_string(), "cargo:worker".to_string()],
+		mismatch_detected: false,
+		member_max_bumps: BTreeMap::new(),
+	}];
+	let planned = workspace
+		.plan(signals)
+		.unwrap_or_else(|error| panic!("cohort plan: {error}"));
+
+	assert_eq!(released(&planned), expected_releases);
+	assert_eq!(handoffs(&planned), []);
+}
+
+#[test]
+fn cohort_plan_does_not_block_a_release_its_dependent_caused() {
+	let workspace = CohortWorkspace::new(&[("cargo:sdk", "cargo:api"), ("cargo:api", "cargo:sdk")])
+		.with_policy("sdk", CrossCohortBumps::Error);
+
+	workspace
+		.plan(&[handed_off("cargo:api", &["sdk"])])
+		.unwrap_or_else(|error| panic!("nothing is handed back to `sdk`: {error}"));
+	workspace
+		.plan(&[signal("cargo:api", BumpSeverity::Patch, &[])])
+		.expect_err("a change in `api` must still be blocked");
+}
+
+#[rstest]
+#[case::generated(".changeset/handoff-0123456789abcdef.md", true)]
+#[case::authored_name(".changeset/handoff-notes.md", false)]
+#[case::same_length_name(".changeset/handoff-sixteen-letters-.md", false)]
+#[case::longer_hash(".changeset/handoff-0123456789abcdef0.md", false)]
+#[case::other_extension(".changeset/handoff-0123456789abcdef.txt", false)]
+#[case::other_prefix(".changeset/0123456789abcdef.md", false)]
+fn generated_changesets_are_recognized_by_name(#[case] path: &str, #[case] generated: bool) {
+	assert_eq!(
+		crate::handoff::is_handoff_changeset(PathBuf::from(path).as_path()),
+		generated
+	);
 }
