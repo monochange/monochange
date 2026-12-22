@@ -928,10 +928,13 @@ fn package_identities(
 }
 
 fn package_set_fingerprint(packages: &[PublishReadinessPackage]) -> String {
-	let identities = packages
-		.iter()
-		.map(package_identity)
-		.collect::<BTreeSet<_>>();
+	let mut identities = BTreeSet::new();
+
+	// Collecting would compile a merge sort just for this set.
+	for package in packages {
+		identities.insert(package_identity(package));
+	}
+
 	let mut fingerprint = String::new();
 
 	for identity in identities {

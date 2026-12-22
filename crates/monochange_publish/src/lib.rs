@@ -5093,17 +5093,20 @@ pub fn render_publish_dependency_cycle(
 }
 
 pub fn packages_by_config_id(packages: &[PackageRecord]) -> BTreeMap<&str, &PackageRecord> {
-	packages
-		.iter()
-		.map(|package| {
-			let config_id = package
-				.metadata
-				.get("config_id")
-				.map_or(package.name.as_str(), String::as_str);
-			(config_id, package)
-		})
-		.collect()
+	let mut packages_by_id = BTreeMap::new();
+
+	// Collecting would compile a merge sort just for this map.
+	for package in packages {
+		let config_id = package
+			.metadata
+			.get("config_id")
+			.map_or(package.name.as_str(), String::as_str);
+		packages_by_id.insert(config_id, package);
+	}
+
+	packages_by_id
 }
+
 #[derive(Debug, Clone, Eq, PartialEq)]
 pub struct RegistryEndpoints {
 	pub npm_registry: String,
