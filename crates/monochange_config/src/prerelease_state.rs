@@ -11,7 +11,6 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::io::ErrorKind;
 use std::path::Path;
-use std::path::PathBuf;
 
 use monochange_core::Ecosystem;
 use monochange_core::MonochangeError;
@@ -19,6 +18,7 @@ use monochange_core::MonochangeResult;
 use monochange_core::PackageType;
 use monochange_core::WorkspaceConfiguration;
 use monochange_core::cohort::COHORT_PRERELEASE_STATE_DIR;
+use monochange_core::cohort::CohortDefinition;
 use monochange_core::cohort::CohortSelector;
 use monochange_core::cohort::DEFAULT_COHORT_ID;
 use monochange_core::cohort::PRERELEASE_STATE_PATH;
@@ -26,6 +26,8 @@ use monochange_core::cohort::PRERELEASE_STATE_SCHEMA_VERSION;
 use serde::Deserialize;
 
 use super::LoadedWorkspaceConfiguration;
+use super::cohort::cohort_for_owner;
+use super::cohort::cohort_for_package;
 use super::relative_directory_is;
 
 const MOVE_GUIDANCE: &str = "To continue each series, move the entries without changing their versions: copy the source file when the destination does not exist yet, otherwise merge the entries and the `release_note_changesets` lists; then keep only each cohort's own `packages`, `groups`, and `settled_changeset_targets` in its file, and delete a file that has no entries left";
@@ -52,12 +54,12 @@ struct PrereleaseStateFile {
 }
 
 impl PrereleaseStateFile {
-	fn is_declared(&self, loaded: &LoadedWorkspaceConfiguration) -> bool {
+	fn is_declared(&self, cohorts: &[CohortDefinition]) -> bool {
 		if self.cohort == DEFAULT_COHORT_ID {
 			return self.path == PRERELEASE_STATE_PATH;
 		}
 
-		loaded.cohorts.iter().any(|cohort| cohort.id == self.cohort)
+		cohorts.iter().any(|cohort| cohort.id == self.cohort)
 	}
 }
 
@@ -84,54 +86,123 @@ pub fn validate_prerelease_state_ownership(
 	loaded: &LoadedWorkspaceConfiguration,
 	selected: Option<&CohortSelector>,
 ) -> MonochangeResult<()> {
-	let cohort_files = cohort_state_files(root)?;
+	check_state_ownership(
+		root,
+		&loaded.configuration,
+		&loaded.cohorts,
+		selected.map(CohortSelector::id),
+	)
+}
 
-	if cohort_files.is_empty() && !loaded.has_cohorts() {
+/// [`validate_prerelease_state_ownership`] for callers that only borrow the
+/// configuration and its declared cohorts.
+pub(super) fn check_state_ownership(
+	root: &Path,
+	configuration: &WorkspaceConfiguration,
+	cohorts: &[CohortDefinition],
+	selected: Option<&str>,
+) -> MonochangeResult<()> {
+	let mut files = cohort_state_files(root)?;
+
+	if files.is_empty() && cohorts.is_empty() {
 		return Ok(());
 	}
 
-	let mut problems = StateProblems::default();
-
-	for file in default_state_file(root).into_iter().chain(cohort_files) {
-		collect_file_problems(root, loaded, selected, &file, &mut problems)?;
+	if root.join(PRERELEASE_STATE_PATH).exists() {
+		files.insert(
+			0,
+			PrereleaseStateFile {
+				cohort: DEFAULT_COHORT_ID.to_string(),
+				path: PRERELEASE_STATE_PATH.to_string(),
+			},
+		);
 	}
 
-	problems.into_result()
-}
+	// Entries recorded in a file that belongs to another cohort.
+	let mut misplaced = Vec::new();
+	// Files that belong to no declared cohort and protect no configured owner.
+	let mut orphaned = Vec::new();
 
-/// Problems found while attributing prerelease state files to cohorts.
-#[derive(Debug, Default)]
-struct StateProblems {
-	/// Entries recorded in a file that belongs to another cohort.
-	misplaced: Vec<String>,
-	/// Files that belong to no declared cohort and protect no configured owner.
-	orphaned: Vec<String>,
-}
+	for file in &files {
+		let owners = read_state_owners(root, &file.path)?;
+		let declared = file.is_declared(cohorts);
+		let mut reported = Vec::new();
+		let mut has_misplaced = false;
+		let mut check_owner = |kind: &str, id: &str, owner_cohort: &str| {
+			if declared && owner_cohort == file.cohort {
+				return;
+			}
 
-impl StateProblems {
-	fn into_result(self) -> MonochangeResult<()> {
-		let mut sections = Vec::new();
+			has_misplaced = true;
+			let concerns_selected = selected.is_none_or(|selected| {
+				selected == owner_cohort || (declared && selected == file.cohort)
+			});
 
-		if !self.misplaced.is_empty() {
-			sections.push(format!(
-				"prerelease state is recorded in the wrong file, so planning would restart a prerelease series:\n- {}\n\n{MOVE_GUIDANCE}",
-				self.misplaced.join("\n- ")
-			));
+			if concerns_selected {
+				reported.push(format!(
+					"`{}` records {kind} `{id}`, which belongs to cohort `{owner_cohort}`; move it to `{}`",
+					file.path,
+					state_path_for(owner_cohort)
+				));
+			}
+		};
+
+		// Owners that are no longer configured are skipped: planning already
+		// drops their entries, and they have no series left to protect.
+		let settled = owners.settled_changeset_targets.values().flatten();
+
+		for record_id in owners.packages.keys().chain(settled) {
+			if let Some(id) = configured_package_id(configuration, record_id) {
+				check_owner(
+					"package",
+					id,
+					cohort_for_package(configuration, cohorts, id),
+				);
+			}
 		}
 
-		if !self.orphaned.is_empty() {
-			sections.push(format!(
-				"prerelease state belongs to no declared cohort and records no configured package or group; delete it, or declare the cohort again:\n- {}",
-				self.orphaned.join("\n- ")
-			));
+		for id in owners.groups.keys() {
+			if configuration.group_by_id(id).is_some() {
+				check_owner("group", id, cohort_for_owner(cohorts, id));
+			}
 		}
 
-		if sections.is_empty() {
-			return Ok(());
+		if !declared && !has_misplaced && selected.is_none() {
+			orphaned.push(format!("`{}`", file.path));
 		}
 
-		Err(MonochangeError::Diagnostic(sections.join("\n\n")))
+		// A package can be recorded both as an entry and as a settled target.
+		reported.sort();
+		reported.dedup();
+		misplaced.append(&mut reported);
 	}
+
+	let mut problems = String::new();
+
+	if !misplaced.is_empty() {
+		problems = format!(
+			"prerelease state is recorded in the wrong file, so planning would restart a prerelease series:\n- {}\n\n{MOVE_GUIDANCE}",
+			misplaced.join("\n- ")
+		);
+	}
+
+	if !orphaned.is_empty() {
+		if !problems.is_empty() {
+			problems.push_str("\n\n");
+		}
+
+		let section = format!(
+			"prerelease state belongs to no declared cohort and records no configured package or group; delete it, or declare the cohort again:\n- {}",
+			orphaned.join("\n- ")
+		);
+		problems.push_str(&section);
+	}
+
+	if problems.is_empty() {
+		return Ok(());
+	}
+
+	Err(MonochangeError::Diagnostic(problems))
 }
 
 /// Fail when cohort prerelease state remains although prerelease mode is off
@@ -146,67 +217,6 @@ pub(super) fn reject_stale_cohort_state(root: &Path) -> MonochangeResult<()> {
 		root.join(&file.path).display(),
 		file.cohort
 	)))
-}
-
-fn collect_file_problems(
-	root: &Path,
-	loaded: &LoadedWorkspaceConfiguration,
-	selected: Option<&CohortSelector>,
-	file: &PrereleaseStateFile,
-	problems: &mut StateProblems,
-) -> MonochangeResult<()> {
-	let owners = read_state_owners(root, &file.path)?;
-	let declared = file.is_declared(loaded);
-	let mut misplaced = false;
-
-	for (label, owner_cohort) in recorded_owners(loaded, &owners) {
-		if declared && owner_cohort == file.cohort {
-			continue;
-		}
-
-		misplaced = true;
-		let concerns_selected = selected.is_none_or(|selected| {
-			selected.id() == owner_cohort || (declared && selected.id() == file.cohort)
-		});
-
-		if concerns_selected {
-			problems.misplaced.push(format!(
-				"`{}` records {label}, which belongs to cohort `{owner_cohort}`; move it to `{}`",
-				file.path,
-				state_path_for(owner_cohort)
-			));
-		}
-	}
-
-	if !declared && !misplaced && selected.is_none() {
-		problems.orphaned.push(format!("`{}`", file.path));
-	}
-
-	Ok(())
-}
-
-/// Resolve every recorded owner that is still configured to its cohort.
-///
-/// Owners that are no longer configured are skipped: planning already drops
-/// their entries, and they have no series left to protect.
-fn recorded_owners<'a>(
-	loaded: &'a LoadedWorkspaceConfiguration,
-	owners: &PrereleaseStateOwners,
-) -> BTreeMap<String, &'a str> {
-	let configuration = &loaded.configuration;
-	let packages = owners
-		.packages
-		.keys()
-		.chain(owners.settled_changeset_targets.values().flatten())
-		.filter_map(|record_id| configured_package_id(configuration, record_id))
-		.map(|id| (format!("package `{id}`"), loaded.cohort_for_package(id)));
-	let groups = owners
-		.groups
-		.keys()
-		.filter(|id| configuration.group_by_id(id).is_some())
-		.map(|id| (format!("group `{id}`"), loaded.cohort_for_owner(id)));
-
-	packages.chain(groups).collect()
 }
 
 /// Find the configured package behind a discovery record id such as
@@ -255,15 +265,6 @@ fn read_state_owners(root: &Path, relative: &str) -> MonochangeResult<Prerelease
 	Ok(owners)
 }
 
-fn default_state_file(root: &Path) -> Option<PrereleaseStateFile> {
-	root.join(PRERELEASE_STATE_PATH).exists().then(|| {
-		PrereleaseStateFile {
-			cohort: DEFAULT_COHORT_ID.to_string(),
-			path: PRERELEASE_STATE_PATH.to_string(),
-		}
-	})
-}
-
 /// List `.monochange/prerelease-state/*.json` in a stable order.
 fn cohort_state_files(root: &Path) -> MonochangeResult<Vec<PrereleaseStateFile>> {
 	let directory = root.join(COHORT_PRERELEASE_STATE_DIR);
@@ -275,22 +276,28 @@ fn cohort_state_files(root: &Path) -> MonochangeResult<Vec<PrereleaseStateFile>>
 		Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
 		Err(error) => return Err(read_error(error)),
 	};
-	let mut paths = entries
-		.map(|entry| entry.map(|entry| PathBuf::from(entry.file_name())))
-		.collect::<Result<Vec<_>, _>>()
-		.map_err(read_error)?;
-	paths.retain(|path| {
-		path.extension()
-			.is_some_and(|extension| extension == "json")
-	});
-	paths.sort();
+	let mut names = Vec::new();
 
-	Ok(paths
+	for entry in entries {
+		let name = entry.map_err(read_error)?.file_name();
+		let name = name.to_string_lossy().into_owned();
+
+		if Path::new(&name)
+			.extension()
+			.is_some_and(|extension| extension == "json")
+		{
+			names.push(name);
+		}
+	}
+
+	names.sort();
+
+	Ok(names
 		.into_iter()
-		.map(|path| {
+		.map(|name| {
 			PrereleaseStateFile {
-				cohort: path.with_extension("").to_string_lossy().into_owned(),
-				path: format!("{COHORT_PRERELEASE_STATE_DIR}/{}", path.display()),
+				cohort: name.strip_suffix(".json").unwrap_or(&name).to_string(),
+				path: format!("{COHORT_PRERELEASE_STATE_DIR}/{name}"),
 			}
 		})
 		.collect())

@@ -4034,22 +4034,22 @@ fn stable_dependency_version(
 ) -> Option<String> {
 	let released = released_versions
 		.get(&package.id)
-		.and_then(|version| Version::parse(version).ok())
-		.filter(|version| version.pre.is_empty());
+		.filter(|version| Version::parse(version).is_ok_and(|version| version.pre.is_empty()));
 
-	released
-		.or_else(|| {
-			state
-				.and_then(|state| state.packages.get(&package.id))
-				.map(|entry| entry.original_stable.clone())
-		})
+	if let Some(released) = released {
+		return Some(released.clone());
+	}
+
+	state
+		.and_then(|state| state.packages.get(&package.id))
+		.map(|entry| &entry.original_stable)
 		.or_else(|| {
 			package
 				.current_version
-				.clone()
+				.as_ref()
 				.filter(|version| version.pre.is_empty())
 		})
-		.map(|version| version.to_string())
+		.map(ToString::to_string)
 }
 
 fn build_dependency_sync_updates_for_configuration(
