@@ -630,6 +630,69 @@ fn publish_release_omits_make_latest_without_cohorts() {
 	assert_eq!(sent[0].get("make_latest"), None);
 }
 
+/// Prepare and publish `cohort` in one workflow run. The committed release
+/// record belongs to another cohort, so reading it instead of the prepared
+/// release changes the result.
+#[rstest]
+#[case::latest_cohort("sdk", &["prepared-publish", "record-backend"], &["--cohort", "sdk"])]
+#[case::other_cohort("backend", &["prepared-publish", "record-sdk"], &["--cohort", "backend"])]
+#[case::default_cohort("default", &["prepared-publish", "record-sdk"], &["--cohort", "default"])]
+#[case::implicitly_latest_default_cohort(
+	"default_latest",
+	&["prepared-publish-default-latest", "record-sdk"],
+	&["--cohort", "default"]
+)]
+#[case::no_cohorts("no_cohorts", &["prepared-publish-no-cohorts", "record-sdk"], &[])]
+fn publish_release_uses_the_cohort_prepared_in_the_same_workflow(
+	#[case] name: &str,
+	#[case] overlays: &[&str],
+	#[case] cohort: &[&str],
+) {
+	let host = Host::new(&json!([]));
+	let root = workspace(overlays);
+	let mut args = vec!["run", "prepare-and-publish", "--format", "json"];
+	args.extend(cohort);
+	let mut dry_run_args = args.clone();
+	dry_run_args.push("--dry-run");
+
+	let preview = host.run_json(root.path(), &dry_run_args);
+	host.assert_no_writes();
+	let published = host.run_json(root.path(), &args);
+	let sent = take(&host.releases);
+
+	let results = json!({
+		"planned": {
+			"cohort": preview["manifest"].get("cohort"),
+			"releases": make_latest_by_tag(&preview["releases"]),
+		},
+		"published": {
+			"cohort": published["manifest"].get("cohort"),
+			"releases": make_latest_by_tag(&published["releases"]),
+		},
+		"sent": make_latest_by_tag(&sent.into()),
+	});
+
+	assert_json_snapshot!(format!("prepared_publish_{name}"), results);
+	host.assert_no_writes();
+}
+
+/// Name each release with its `make_latest`, or `"[omitted]"` without one.
+fn make_latest_by_tag(releases: &Value) -> Value {
+	releases
+		.as_array()
+		.unwrap_or_else(|| panic!("releases: {releases}"))
+		.iter()
+		.map(|release| {
+			let make_latest = release.get("make_latest").cloned();
+
+			json!([
+				release["tag_name"],
+				make_latest.unwrap_or_else(|| "[omitted]".into())
+			])
+		})
+		.collect()
+}
+
 #[rstest]
 #[case::named("record-backend", Some("backend"))]
 #[case::default("record-default", None)]

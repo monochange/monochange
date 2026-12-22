@@ -1,0 +1,67 @@
+[defaults]
+package_type = "cargo"
+parent_bump = "patch"
+
+[package.api]
+path = "crates/api"
+changelog = "crates/api/CHANGELOG.md"
+tag = true
+release = true
+
+[package.worker]
+path = "crates/worker"
+changelog = "crates/worker/CHANGELOG.md"
+tag = true
+release = true
+
+[package.js]
+path = "crates/js"
+changelog = "crates/js/CHANGELOG.md"
+tag = true
+release = true
+version_format = "primary"
+
+[package.swift]
+path = "crates/swift"
+changelog = "crates/swift/CHANGELOG.md"
+tag = true
+release = true
+
+[package.mobile]
+path = "crates/mobile"
+changelog = "crates/mobile/CHANGELOG.md"
+tag = true
+release = true
+
+[package.docs]
+path = "crates/docs"
+changelog = "crates/docs/CHANGELOG.md"
+tag = true
+release = true
+
+[cohort.backend]
+members = ["api", "worker"]
+
+[cohort.mobile]
+members = ["mobile"]
+
+[cohort.sdk]
+members = ["js", "swift"]
+latest = true
+
+[source]
+provider = "github"
+owner = "acme"
+repo = "cohorts"
+
+# Prepares and publishes in one run, so the publish step must take the cohort
+# from the prepared release instead of a release record in git history.
+[cli.prepare-and-publish]
+help_text = "Prepare a release and publish its hosted releases in one workflow"
+inputs = [
+	{ name = "format", type = "choice", choices = ["text", "json", "md"], default = "text" },
+]
+steps = [
+	{ type = "PrepareRelease", name = "plan release" },
+	{ type = "PublishRelease", name = "publish release" },
+]

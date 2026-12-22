@@ -2815,3 +2815,74 @@ fn publish_packages_from_ref_defaults_to_head_and_uses_explicit_input() {
 	)]);
 	assert_eq!(publish_packages_from_ref(&inputs), "v1.2.3");
 }
+
+/// Every publish step must report the cohort prepared in the same workflow.
+/// Preparing nothing publishable keeps the steps away from every registry.
+#[rstest::rstest]
+#[case::latest_cohort("sdk", Some("sdk"), true)]
+#[case::other_cohort("backend", Some("backend"), false)]
+#[case::default_cohort("default", None, false)]
+#[tokio::test(flavor = "multi_thread")]
+async fn publish_steps_report_the_prepared_cohort(
+	#[case] cohort: &str,
+	#[case] published_cohort: Option<&str>,
+	#[case] cohort_is_latest: bool,
+) {
+	let root = monochange_test_helpers::fixture_path!("cohorts-release-requests/workspace");
+	let loaded_cohorts = monochange_config::load_workspace_configuration_with_cohorts(&root)
+		.unwrap_or_else(|error| panic!("workspace configuration: {error}"));
+	let step_inputs = BTreeMap::new();
+
+	for step_name in [
+		"publish-release",
+		"publish-packages",
+		"plan-publish-rate-limits",
+	] {
+		let cli_command = default_cli_command(step_name);
+		let state = StepExecutionState {
+			root: &root,
+			configuration: &loaded_cohorts.configuration,
+			loaded_cohorts: &loaded_cohorts,
+			cli_command: &cli_command,
+			dry_run: true,
+			prepared_release_path: None,
+			show_progress: false,
+			step_index: 0,
+			step: &cli_command.steps[0],
+			step_inputs: &step_inputs,
+		};
+		let mut progress = ProgressReporter::new(&cli_command, true, true, ProgressFormat::Auto);
+		let mut context = cli_context();
+		context.dry_run = true;
+		context.prepared_release = Some(sample_prepared_release());
+		context.prepared_cohort = Some(
+			monochange_core::cohort::CohortSelector::parse(cohort)
+				.unwrap_or_else(|error| panic!("cohort: {error}")),
+		);
+
+		match step_name {
+			"publish-release" => execute_publish_release_step(&state, &mut context).await,
+			"publish-packages" => {
+				execute_publish_packages_step(&state, &mut context, &mut progress).await
+			}
+			_ => execute_plan_publish_rate_limits_step(&state, &mut context).await,
+		}
+		.unwrap_or_else(|error| panic!("{step_name}: {error}"));
+
+		assert_eq!(
+			context.published_cohort.as_deref(),
+			published_cohort,
+			"{step_name}"
+		);
+
+		if step_name == "publish-release" {
+			assert_eq!(
+				context.latest_policy,
+				Some(monochange_hosting::cohort::LatestReleasePolicy {
+					cohort_is_latest,
+					primary_owner: (cohort == "sdk").then(|| "js".to_string()),
+				})
+			);
+		}
+	}
+}
