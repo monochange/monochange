@@ -9,6 +9,8 @@ use std::sync::atomic::Ordering;
 use httpmock::Method::GET;
 use httpmock::Method::POST;
 use httpmock::MockServer;
+use monochange_app_db::DbError;
+use monochange_app_db::sql;
 use monochange_app_feedback::FeedbackKind;
 use monochange_app_feedback::FeedbackSubmission;
 use monochange_app_feedback::IssueRef;
@@ -50,11 +52,11 @@ async fn state() -> AppState {
 		.await
 		.unwrap();
 	monochange_app_db::run_migrations(&db).await.unwrap();
-	sqlx::query("INSERT INTO organizations (id, github_id, github_login) VALUES (1, 5001, 'acme')")
+	sql::query("INSERT INTO organizations (id, github_id, github_login) VALUES (1, 5001, 'acme')")
 		.execute(&db)
 		.await
 		.unwrap();
-	sqlx::query(
+	sql::query(
 		"INSERT INTO projects (id, organization_id, slug, name) VALUES (1, 1, 'invoices', 'Invoices')",
 	)
 	.execute(&db)
@@ -253,7 +255,7 @@ async fn corrupt_documents_are_reported_not_replaced() {
 		load(&state, &scope(false)).await,
 		Err(FeedbackError::Corrupt(_))
 	));
-	sqlx::query("INSERT INTO feedback_notifications (project_id, recipient, item_id, notification_json) VALUES (1, 'anon-1', 'fb-1', 'nope')")
+	sql::query("INSERT INTO feedback_notifications (project_id, recipient, item_id, notification_json) VALUES (1, 'anon-1', 'fb-1', 'nope')")
 		.execute(&state.db)
 		.await
 		.unwrap();
@@ -266,7 +268,11 @@ async fn corrupt_documents_are_reported_not_replaced() {
 #[tokio::test]
 async fn storage_failures_surface() {
 	let state = state().await;
-	state.db.close().await;
+	state
+		.db
+		.run_script("ALTER TABLE project_feedback RENAME TO project_feedback_unavailable")
+		.await
+		.unwrap();
 	assert!(matches!(
 		load(&state, &scope(false)).await,
 		Err(FeedbackError::Store(_))
@@ -702,7 +708,7 @@ fn errors_explain_themselves() {
 			.starts_with("stored feedback is unreadable")
 	);
 	assert!(
-		FeedbackError::Store(sqlx::Error::PoolClosed)
+		FeedbackError::Store(DbError::Connection("the disk is gone".into()))
 			.to_string()
 			.starts_with("feedback storage failed")
 	);
@@ -739,19 +745,19 @@ async fn public_projects_resolve_without_a_session() {
 			.unwrap()
 			.is_none()
 	);
-	sqlx::query("INSERT INTO users (id, github_id, github_login, github_access_token) VALUES (1, 101, 'alice', '')")
+	sql::query("INSERT INTO users (id, github_id, github_login, github_access_token) VALUES (1, 101, 'alice', '')")
 		.execute(&state.db)
 		.await
 		.unwrap();
-	sqlx::query("INSERT INTO installations (id, user_id, github_installation_id, github_account_login, github_account_type, organization_id) VALUES (1, 1, 1001, 'acme', 'Organization', 1)")
+	sql::query("INSERT INTO installations (id, user_id, github_installation_id, github_account_login, github_account_type, organization_id) VALUES (1, 1, 1001, 'acme', 'Organization', 1)")
 		.execute(&state.db)
 		.await
 		.unwrap();
-	sqlx::query("INSERT INTO repositories (installation_id, github_repo_id, github_full_name, github_private) VALUES (1, 11, 'acme/api', 0)")
+	sql::query("INSERT INTO repositories (installation_id, github_repo_id, github_full_name, github_private) VALUES (1, 11, 'acme/api', 0)")
 		.execute(&state.db)
 		.await
 		.unwrap();
-	sqlx::query("INSERT INTO project_repositories (project_id, repository_external_id, full_name) VALUES (1, 11, 'acme/api'), (1, 12, 'acme/gone')")
+	sql::query("INSERT INTO project_repositories (project_id, repository_external_id, full_name) VALUES (1, 11, 'acme/api'), (1, 12, 'acme/gone')")
 		.execute(&state.db)
 		.await
 		.unwrap();

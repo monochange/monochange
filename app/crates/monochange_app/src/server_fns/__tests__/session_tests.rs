@@ -26,6 +26,7 @@ use monochange_app_api::sessions::BrowserPrincipal;
 use monochange_app_api::sessions::ClientPrincipal;
 use monochange_app_api::sessions::Principal;
 use monochange_app_db::client_sessions;
+use monochange_app_db::sql;
 use monochange_shared::ClientKind;
 use tower::ServiceExt;
 
@@ -45,7 +46,7 @@ async fn state() -> Arc<AppState> {
 		.await
 		.unwrap();
 	monochange_app_db::run_migrations(&db).await.unwrap();
-	sqlx::query(
+	sql::query(
 		"INSERT INTO users (id, github_id, github_login, github_access_token)
 		 VALUES (1, 100, 'alice', 'test-only-token'), (2, 200, 'bob', 'test-only-token')",
 	)
@@ -359,8 +360,8 @@ async fn sign_out_everywhere_revokes_every_credential_and_clears_the_cookie() {
 		.await
 		.unwrap();
 
-	let epoch: i64 = sqlx::query_scalar("SELECT session_epoch FROM users WHERE id = 1")
-		.fetch_one(&state.db)
+	let epoch: i64 = sql::query("SELECT session_epoch FROM users WHERE id = 1")
+		.one(&state.db)
 		.await
 		.unwrap();
 	assert_eq!(epoch, 1);
@@ -370,8 +371,8 @@ async fn sign_out_everywhere_revokes_every_credential_and_clears_the_cookie() {
 			.unwrap()
 			.is_none()
 	);
-	let grants: i64 = sqlx::query_scalar("SELECT count(*) FROM client_grants")
-		.fetch_one(&state.db)
+	let grants: i64 = sql::query("SELECT count(*) FROM client_grants")
+		.one(&state.db)
 		.await
 		.unwrap();
 	assert_eq!(grants, 0);
@@ -725,7 +726,11 @@ async fn a_resolution_outage_on_a_server_fn_path_answers_503_in_leptos_encoding(
 	let state = state().await;
 	let router = chain_router(state.clone());
 
-	state.db.close().await;
+	state
+		.db
+		.run_script("ALTER TABLE users RENAME TO users_unavailable")
+		.await
+		.unwrap();
 
 	let request = Request::builder()
 		.method("POST")

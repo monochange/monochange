@@ -113,13 +113,13 @@ async fn main() -> Result<(), MonochangeError> {
 		info!("Connecting to database...");
 		let pool = monochange_app_db::create_pool(&database_url)
 			.await
-			.map_err(|e| MonochangeError::Database(e.to_string()))?;
+			.map_err(|e| MonochangeError::Database(monochange_app_db::describe(&e)))?;
 
 		// Run database migrations (skip if already applied)
 		info!("Running migrations...");
 		monochange_app_db::run_migrations(&pool)
 			.await
-			.map_err(|e| MonochangeError::Database(e.to_string()))?;
+			.map_err(|e| MonochangeError::Database(monochange_app_db::describe(&e)))?;
 		info!("Database ready");
 		Ok::<_, MonochangeError>(pool)
 	};

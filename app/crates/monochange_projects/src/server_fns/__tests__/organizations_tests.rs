@@ -21,6 +21,7 @@ use monochange_app_api::github_app::GitHubAppAuth;
 use monochange_app_api::oauth;
 use monochange_app_db::projects::AccountIdentity;
 use monochange_app_db::projects::GITHUB;
+use monochange_app_db::sql;
 use rsa::RsaPrivateKey;
 use rsa::pkcs1::EncodeRsaPrivateKey;
 use rsa::pkcs1::LineEnding;
@@ -40,16 +41,16 @@ async fn state(server: &MockServer) -> Arc<AppState> {
 		.await
 		.unwrap();
 	monochange_app_db::run_migrations(&db).await.unwrap();
-	sqlx::query("INSERT INTO users (id, github_id, github_login, github_access_token) VALUES (1, 101, 'alice', 'test-only-token'), (2, 202, 'bob', 'test-only-token')").execute(&db).await.unwrap();
-	sqlx::query("INSERT INTO installations (id, user_id, github_installation_id, github_account_login, github_account_type) VALUES (1, 1, 1001, 'alice', 'User'), (2, 2, 1002, 'bob', 'User'), (3, 1, 1003, 'team', 'Organization')").execute(&db).await.unwrap();
-	sqlx::query("INSERT INTO repositories (installation_id, github_repo_id, github_full_name, github_private) VALUES (1, 11, 'alice/api', 0), (1, 12, 'alice/web', 1), (2, 21, 'bob/private', 1), (3, 31, 'team/app', 1)").execute(&db).await.unwrap();
-	let mut connection = db.acquire().await.unwrap();
+	sql::query("INSERT INTO users (id, github_id, github_login, github_access_token) VALUES (1, 101, 'alice', 'test-only-token'), (2, 202, 'bob', 'test-only-token')").execute(&db).await.unwrap();
+	sql::query("INSERT INTO installations (id, user_id, github_installation_id, github_account_login, github_account_type) VALUES (1, 1, 1001, 'alice', 'User'), (2, 2, 1002, 'bob', 'User'), (3, 1, 1003, 'team', 'Organization')").execute(&db).await.unwrap();
+	sql::query("INSERT INTO repositories (installation_id, github_repo_id, github_full_name, github_private) VALUES (1, 11, 'alice/api', 0), (1, 12, 'alice/web', 1), (2, 21, 'bob/private', 1), (3, 31, 'team/app', 1)").execute(&db).await.unwrap();
+	let connection = db.begin().await.unwrap();
 
 	for (installation, external_id, login, account_type) in
 		[(1, 101, "alice", "User"), (3, 5001, "team", "Organization")]
 	{
 		monochange_app_db::projects::link_installation_organization(
-			&mut connection,
+			&connection,
 			installation,
 			&AccountIdentity {
 				provider: GITHUB.to_owned(),
@@ -62,7 +63,7 @@ async fn state(server: &MockServer) -> Arc<AppState> {
 		.await
 		.unwrap();
 	}
-	drop(connection);
+	connection.commit().await.unwrap();
 	let secrets: AppSecrets = serde_json::from_value(serde_json::json!({
 		"database_url": "sqlite::memory:",
 		"jwt_secret": "organization-test-signing-key",
@@ -214,11 +215,11 @@ async fn reused_organization_logins_cannot_expose_or_mutate_the_previous_tenant(
 	owner_of_team(&server).await;
 	let state = state(&server).await;
 	// The previous owner renamed on GitHub before its stored login was refreshed.
-	sqlx::query("INSERT INTO organizations (id, provider, github_id, github_login, account_type) VALUES (0, 'github', 50, 'TEAM', 'Organization')")
+	sql::query("INSERT INTO organizations (id, provider, github_id, github_login, account_type) VALUES (0, 'github', 50, 'TEAM', 'Organization')")
 		.execute(&state.db)
 		.await
 		.unwrap();
-	sqlx::query("INSERT INTO projects (id, organization_id, slug, name, description) VALUES (10, 0, 'invoices', 'Victim invoices', 'Private billing')")
+	sql::query("INSERT INTO projects (id, organization_id, slug, name, description) VALUES (10, 0, 'invoices', 'Victim invoices', 'Private billing')")
 		.execute(&state.db)
 		.await
 		.unwrap();
@@ -266,15 +267,14 @@ async fn reused_organization_logins_cannot_expose_or_mutate_the_previous_tenant(
 		.await
 		.unwrap();
 	let projects: Vec<(i32, String)> =
-		sqlx::query_as("SELECT organization_id, name FROM projects ORDER BY id")
-			.fetch_all(&state.db)
+		sql::query("SELECT organization_id, name FROM projects ORDER BY id")
+			.all(&state.db)
 			.await
 			.unwrap();
-	let current_id: i32 =
-		sqlx::query_scalar("SELECT organization_id FROM installations WHERE id = 3")
-			.fetch_one(&state.db)
-			.await
-			.unwrap();
+	let current_id: i32 = sql::query("SELECT organization_id FROM installations WHERE id = 3")
+		.one(&state.db)
+		.await
+		.unwrap();
 	assert_eq!(
 		projects,
 		[
@@ -294,11 +294,11 @@ async fn organizations_with_colliding_logins_are_not_grouped_into_one_tenant() {
 	let server = MockServer::start_async().await;
 	owner_of_team(&server).await;
 	let state = state(&server).await;
-	sqlx::query("UPDATE installations SET github_account_login = 'team' WHERE id = 1")
+	sql::query("UPDATE installations SET github_account_login = 'team' WHERE id = 1")
 		.execute(&state.db)
 		.await
 		.unwrap();
-	sqlx::query("UPDATE organizations SET github_login = 'team' WHERE github_id = 101")
+	sql::query("UPDATE organizations SET github_login = 'team' WHERE github_id = 101")
 		.execute(&state.db)
 		.await
 		.unwrap();
@@ -352,7 +352,7 @@ async fn legacy_organization_identity_is_resolved_before_membership_authorizes_a
 	let mut configured = (*state(&server).await).clone();
 	configured.github_app = Some(test_app(&server));
 	let state = Arc::new(configured);
-	sqlx::query("UPDATE installations SET organization_id = NULL WHERE id = 3")
+	sql::query("UPDATE installations SET organization_id = NULL WHERE id = 3")
 		.execute(&state.db)
 		.await
 		.unwrap();
@@ -367,8 +367,8 @@ async fn legacy_organization_identity_is_resolved_before_membership_authorizes_a
 			.any(|organization| organization.login == "team"),
 		visible
 	);
-	let linked_id: i64 = sqlx::query_scalar("SELECT o.github_id FROM installations i JOIN organizations o ON o.id = i.organization_id WHERE i.id = 3")
-		.fetch_one(&state.db).await.unwrap();
+	let linked_id: i64 = sql::query("SELECT o.github_id FROM installations i JOIN organizations o ON o.id = i.organization_id WHERE i.id = 3")
+		.one(&state.db).await.unwrap();
 	assert_eq!(linked_id, 5001);
 	account.assert_calls_async(1).await;
 	membership.assert_calls_async(1).await;
@@ -577,7 +577,7 @@ async fn disconnected_repositories_keep_their_last_known_name() {
 	create(&owner, "alice", "Invoices", &["alice/api", "alice/web"])
 		.await
 		.unwrap();
-	sqlx::query("DELETE FROM repositories WHERE github_repo_id = 12")
+	sql::query("DELETE FROM repositories WHERE github_repo_id = 12")
 		.execute(&state.db)
 		.await
 		.unwrap();
@@ -668,10 +668,10 @@ async fn unlinked_installations_are_linked_through_the_github_app() {
 	lookup.assert_calls_async(1).await;
 
 	// Resync also backfills NULL github_account_id from the GitHub installation account.
-	let filled_account_id: Option<i64> = sqlx::query_scalar(
+	let filled_account_id: Option<i64> = sql::query(
 		"SELECT github_account_id FROM installations WHERE github_installation_id = 1002",
 	)
-	.fetch_one(&state.db)
+	.one(&state.db)
 	.await
 	.unwrap();
 	assert_eq!(filled_account_id, Some(202));
@@ -690,7 +690,7 @@ async fn legacy_resync_refuses_conflicting_github_account_id_without_linking_org
 		.await;
 	let mut configured = (*state(&server).await).clone();
 	// Seed a differing stored github_account_id on the still-unlinked installation.
-	sqlx::query(
+	sql::query(
 		"UPDATE installations SET github_account_id = 9999 WHERE github_installation_id = 1002",
 	)
 	.execute(&configured.db)
@@ -709,10 +709,10 @@ async fn legacy_resync_refuses_conflicting_github_account_id_without_linking_org
 	);
 	lookup.assert_calls_async(1).await;
 
-	let stored: (Option<i32>, Option<i64>) = sqlx::query_as(
+	let stored: (Option<i32>, Option<i64>) = sql::query(
 		"SELECT organization_id, github_account_id FROM installations WHERE github_installation_id = 1002",
 	)
-	.fetch_one(&state.db)
+	.one(&state.db)
 	.await
 	.unwrap();
 	assert_eq!(
@@ -870,12 +870,11 @@ async fn configure_team_resync_state(
 		ollama_url: None,
 	};
 
-	let team_org_id: i32 = sqlx::query_scalar(
-		"SELECT organization_id FROM installations WHERE github_installation_id = 1003",
-	)
-	.fetch_one(&configured.db)
-	.await
-	.unwrap();
+	let team_org_id: i32 =
+		sql::query("SELECT organization_id FROM installations WHERE github_installation_id = 1003")
+			.one(&configured.db)
+			.await
+			.unwrap();
 	monochange_app_db::model_keys::set_organization_key(
 		&configured.db,
 		team_org_id,
@@ -896,7 +895,7 @@ async fn configure_team_resync_state(
 
 	// Simulate an installation already linked to team (github_id = 5001) before #927
 	// whose github_account_id is still NULL.
-	sqlx::query(
+	sql::query(
 		"UPDATE installations SET github_account_id = NULL WHERE github_installation_id = 1003",
 	)
 	.execute(&configured.db)
@@ -945,10 +944,10 @@ async fn legacy_linked_installation_resync_200_fills_account_id_and_enables_ci_d
 	assert!(organizations.iter().any(|org| org.login == "team"));
 	lookup.assert_calls_async(1).await;
 
-	let stored_account_id: Option<i64> = sqlx::query_scalar(
+	let stored_account_id: Option<i64> = sql::query(
 		"SELECT github_account_id FROM installations WHERE github_installation_id = 1003",
 	)
-	.fetch_one(&state.db)
+	.one(&state.db)
 	.await
 	.unwrap();
 	assert_eq!(stored_account_id, Some(5001));
@@ -997,10 +996,10 @@ async fn legacy_linked_installation_resync_200_mismatch_writes_nothing_and_ci_de
 	lookup.assert_calls_async(1).await;
 
 	// Mismatched account.id writes nothing: organization_id and github_account_id stay unchanged.
-	let stored: (Option<i32>, Option<i64>) = sqlx::query_as(
+	let stored: (Option<i32>, Option<i64>) = sql::query(
 		"SELECT organization_id, github_account_id FROM installations WHERE github_installation_id = 1003",
 	)
-	.fetch_one(&state.db)
+	.one(&state.db)
 	.await
 	.unwrap();
 	assert_eq!(stored, (Some(team_org_id), None));
@@ -1052,10 +1051,10 @@ async fn legacy_resync_404_leaves_row_null_and_ci_decide_fails_closed() {
 	lookup.assert_calls_async(1).await;
 
 	// Row is untouched: still NULL, still linked, not deleted or suspended.
-	let stored: (Option<i32>, Option<i64>, String) = sqlx::query_as(
+	let stored: (Option<i32>, Option<i64>, String) = sql::query(
 		"SELECT organization_id, github_account_id, target_type FROM installations WHERE github_installation_id = 1003",
 	)
-	.fetch_one(&state.db)
+	.one(&state.db)
 	.await
 	.unwrap();
 	assert_eq!(stored, (Some(team_org_id), None, "selected".to_owned()));
@@ -1087,10 +1086,10 @@ async fn legacy_resync_500_leaves_row_null_and_dashboard_succeeds() {
 	assert!(!organizations.is_empty());
 	lookup.assert_calls_async(1).await;
 
-	let stored: (Option<i32>, Option<i64>, String) = sqlx::query_as(
+	let stored: (Option<i32>, Option<i64>, String) = sql::query(
 		"SELECT organization_id, github_account_id, target_type FROM installations WHERE github_installation_id = 1003",
 	)
-	.fetch_one(&state.db)
+	.one(&state.db)
 	.await
 	.unwrap();
 	assert_eq!(stored, (Some(team_org_id), None, "selected".to_owned()));
@@ -1114,19 +1113,19 @@ async fn legacy_resync_caps_github_calls_at_twenty_per_request() {
 		let inst_id = 100 + offset;
 		let gh_inst_id = 2000 + offset;
 		let gh_repo_id = 3000 + offset;
-		sqlx::query(
+		sql::query(
 			"INSERT INTO installations (
 				id, user_id, github_installation_id, github_account_login, github_account_type
-			 ) VALUES ($1, 2, $2, 'bob', 'User')",
+			 ) VALUES (?1, 2, ?2, 'bob', 'User')",
 		)
 		.bind(inst_id)
 		.bind(gh_inst_id)
 		.execute(&configured.db)
 		.await
 		.unwrap();
-		sqlx::query(
+		sql::query(
 			"INSERT INTO repositories (installation_id, github_repo_id, github_full_name, github_private)
-			 VALUES ($1, $2, $3, 0)",
+			 VALUES (?1, ?2, ?3, 0)",
 		)
 		.bind(inst_id)
 		.bind(gh_repo_id)
@@ -1149,16 +1148,16 @@ async fn legacy_resync_caps_github_calls_at_twenty_per_request() {
 		"legacy resync must cap outbound GitHub calls at 20 per request"
 	);
 
-	let filled_count: i64 = sqlx::query_scalar(
+	let filled_count: i64 = sql::query(
 		"SELECT COUNT(*) FROM installations WHERE user_id = 2 AND github_account_id IS NOT NULL",
 	)
-	.fetch_one(&state.db)
+	.one(&state.db)
 	.await
 	.unwrap();
-	let remaining_null_count: i64 = sqlx::query_scalar(
+	let remaining_null_count: i64 = sql::query(
 		"SELECT COUNT(*) FROM installations WHERE user_id = 2 AND github_account_id IS NULL",
 	)
-	.fetch_one(&state.db)
+	.one(&state.db)
 	.await
 	.unwrap();
 	assert_eq!(filled_count, 20);
@@ -1191,10 +1190,10 @@ async fn legacy_resync_non_positive_account_id_leaves_organization_id_unset() {
 	assert_eq!(repos[0].github_account_id, None);
 	lookup.assert_calls_async(1).await;
 
-	let stored: (Option<i32>, Option<i64>) = sqlx::query_as(
+	let stored: (Option<i32>, Option<i64>) = sql::query(
 		"SELECT organization_id, github_account_id FROM installations WHERE github_installation_id = 1002",
 	)
-	.fetch_one(&state.db)
+	.one(&state.db)
 	.await
 	.unwrap();
 	assert_eq!(stored, (None, None));
@@ -1228,7 +1227,7 @@ async fn database_failures_surface_as_errors() {
 	create(&owner, "alice", "Invoices", &["alice/api"])
 		.await
 		.unwrap();
-	sqlx::query("DROP TABLE project_repositories")
+	sql::query("DROP TABLE project_repositories")
 		.execute(&state.db)
 		.await
 		.unwrap();
@@ -1244,7 +1243,7 @@ async fn database_failures_surface_as_errors() {
 	] {
 		assert!(message(&result.unwrap_err()).starts_with("DB: "));
 	}
-	sqlx::query("DROP TABLE projects")
+	sql::query("DROP TABLE projects")
 		.execute(&state.db)
 		.await
 		.unwrap();
@@ -1277,8 +1276,8 @@ async fn list_organizations_and_project_overview_embed_batched_feedback_counts()
 		.await
 		.unwrap();
 
-	let invoices_id: i32 = sqlx::query_scalar("SELECT id FROM projects WHERE slug = 'invoices'")
-		.fetch_one(&state.db)
+	let invoices_id: i32 = sql::query("SELECT id FROM projects WHERE slug = 'invoices'")
+		.one(&state.db)
 		.await
 		.unwrap();
 	let feedback_doc = serde_json::json!({

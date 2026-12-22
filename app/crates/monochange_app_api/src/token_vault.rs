@@ -20,6 +20,9 @@ use aes_gcm::aead::KeyInit;
 use aes_gcm::aead::Payload;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
+use monochange_app_db::DbError;
+use monochange_app_db::DbPool;
+use monochange_app_db::sql;
 use sha2::Digest;
 use sha2::Sha256;
 use thiserror::Error;
@@ -196,7 +199,7 @@ impl TokenVault {
 #[derive(Debug, Error)]
 pub enum ImportError {
 	#[error("unable to read imported credentials")]
-	Database(#[from] sqlx::Error),
+	Database(#[from] DbError),
 	#[error(transparent)]
 	Vault(#[from] TokenVaultError),
 }
@@ -204,7 +207,7 @@ pub enum ImportError {
 impl TokenVault {
 	/// Verify every imported credential without contacting GitHub or a model
 	/// provider. Page by primary key to bound memory on large installations.
-	pub async fn verify_import(&self, pool: &sqlx::SqlitePool) -> Result<(), ImportError> {
+	pub async fn verify_import(&self, pool: &DbPool) -> Result<(), ImportError> {
 		for (query, purpose) in [
 			(
 				"SELECT id, github_access_token FROM users WHERE id > ? ORDER BY id LIMIT 256",
@@ -222,9 +225,9 @@ impl TokenVault {
 			let mut cursor = i64::MIN;
 
 			loop {
-				let records = sqlx::query_as::<_, (i64, String)>(query)
+				let records = sql::query(query)
 					.bind(cursor)
-					.fetch_all(pool)
+					.all::<(i64, String)>(pool)
 					.await?;
 
 				if records.is_empty() {

@@ -62,7 +62,6 @@ hydrate = ["leptos/hydrate", "leptos/lazy", "monochange_projects/hydrate"]
 
 [dev-dependencies]
 insta = { version = "1", features = ["json", "filters"] }
-sqlx = { workspace = true }
 tokio = { workspace = true, features = ["rt", "rt-multi-thread", "macros"] }
 tower = { workspace = true, features = ["util"] }
 

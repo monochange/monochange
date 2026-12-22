@@ -1,0 +1,13 @@
+# Applied in this order. An applied migration can't change: add a new one instead.
+001_create_users
+002_create_release_automation
+003_add_github_user_token_refresh
+004_add_organizations_and_projects
+005_create_project_feedback
+006_create_oauth_state_uses
+007_create_client_sessions
+008_create_repository_merged_prs
+009_create_model_keys
+010_add_installation_github_account_id
+011_clear_model_links_on_installation_owner_change
+012_add_lookup_indexes

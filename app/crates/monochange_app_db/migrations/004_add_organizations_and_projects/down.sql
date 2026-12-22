@@ -1,0 +1,10 @@
+DROP INDEX IF EXISTS idx_project_repositories_repository;
+DROP TABLE IF EXISTS project_repositories;
+DROP TABLE IF EXISTS projects;
+DROP INDEX IF EXISTS idx_installations_organization;
+DROP INDEX IF EXISTS idx_organizations_provider_account;
+ALTER TABLE repositories DROP COLUMN provider;
+ALTER TABLE installations DROP COLUMN provider;
+ALTER TABLE organizations DROP COLUMN account_type;
+ALTER TABLE organizations DROP COLUMN provider;
+ALTER TABLE users DROP COLUMN provider;

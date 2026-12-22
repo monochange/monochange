@@ -14,6 +14,7 @@ use leptos::prelude::*;
 use leptos::reactive::computed::ScopedFuture;
 use leptos_axum::ResponseOptions;
 use monochange_app_api::AppState;
+use monochange_app_db::sql;
 use monochange_app_feedback::FeedbackKind;
 use monochange_app_feedback::RepositoryVisibility;
 use monochange_app_feedback::Stage;
@@ -448,7 +449,7 @@ async fn previews_render_markdown_within_the_size_limit() {
 #[tokio::test]
 async fn storage_failures_are_reported_politely() {
 	let state = state().await;
-	sqlx::query("DROP TABLE project_feedback")
+	sql::query("DROP TABLE project_feedback")
 		.execute(&state.db)
 		.await
 		.unwrap();

@@ -15,6 +15,7 @@ use monochange_app_api::AppSecrets;
 use monochange_app_api::AppState;
 use monochange_app_api::create_token;
 use monochange_app_api::oauth;
+use monochange_app_db::sql;
 
 use super::get_repo;
 use super::list_repos;
@@ -24,9 +25,9 @@ async fn state() -> Arc<AppState> {
 		.await
 		.unwrap();
 	monochange_app_db::run_migrations(&db).await.unwrap();
-	sqlx::query("INSERT INTO users (id, github_id, github_login, github_access_token) VALUES (1, 101, 'alice', 'test-only-token'), (2, 202, 'bob', 'test-only-token')").execute(&db).await.unwrap();
-	sqlx::query("INSERT INTO installations (id, user_id, github_installation_id, github_account_login, github_account_type) VALUES (1, 1, 1001, 'alice', 'User'), (2, 2, 1002, 'bob', 'User')").execute(&db).await.unwrap();
-	sqlx::query("INSERT INTO repositories (installation_id, github_repo_id, github_full_name, github_private) VALUES (1, 11, 'alice/public', 0), (1, 12, 'alice/private', 1), (2, 21, 'bob/private', 1)").execute(&db).await.unwrap();
+	sql::query("INSERT INTO users (id, github_id, github_login, github_access_token) VALUES (1, 101, 'alice', 'test-only-token'), (2, 202, 'bob', 'test-only-token')").execute(&db).await.unwrap();
+	sql::query("INSERT INTO installations (id, user_id, github_installation_id, github_account_login, github_account_type) VALUES (1, 1, 1001, 'alice', 'User'), (2, 2, 1002, 'bob', 'User')").execute(&db).await.unwrap();
+	sql::query("INSERT INTO repositories (installation_id, github_repo_id, github_full_name, github_private) VALUES (1, 11, 'alice/public', 0), (1, 12, 'alice/private', 1), (2, 21, 'bob/private', 1)").execute(&db).await.unwrap();
 	let secrets: AppSecrets = serde_json::from_value(serde_json::json!({
 		"database_url": "sqlite::memory:",
 		"jwt_secret": "repository-test-signing-key",
@@ -139,7 +140,7 @@ async fn invalid_session_is_an_error_and_legacy_cookie_does_not_authorize_access
 #[tokio::test]
 async fn suspended_installation_is_visible_as_suspended() {
 	let state = state().await;
-	sqlx::query("UPDATE installations SET target_type = 'suspended' WHERE id = 1")
+	sql::query("UPDATE installations SET target_type = 'suspended' WHERE id = 1")
 		.execute(&state.db)
 		.await
 		.unwrap();
@@ -155,10 +156,10 @@ async fn suspended_installation_is_visible_as_suspended() {
 
 async fn organization_state(server: &MockServer) -> Arc<AppState> {
 	let state = state().await;
-	sqlx::query("INSERT INTO installations (id, user_id, github_installation_id, github_account_login, github_account_type) VALUES (3, 1, 1003, 'team', 'Organization')").execute(&state.db).await.unwrap();
-	sqlx::query("INSERT INTO repositories (installation_id, github_repo_id, github_full_name, github_private) VALUES (3, 31, 'team/private', 1), (3, 32, 'team/second', 1)").execute(&state.db).await.unwrap();
-	sqlx::query("INSERT INTO organizations (id, provider, github_id, github_login, account_type) VALUES (3, 'github', 5001, 'team', 'Organization')").execute(&state.db).await.unwrap();
-	sqlx::query("UPDATE installations SET organization_id = 3 WHERE id = 3")
+	sql::query("INSERT INTO installations (id, user_id, github_installation_id, github_account_login, github_account_type) VALUES (3, 1, 1003, 'team', 'Organization')").execute(&state.db).await.unwrap();
+	sql::query("INSERT INTO repositories (installation_id, github_repo_id, github_full_name, github_private) VALUES (3, 31, 'team/private', 1), (3, 32, 'team/second', 1)").execute(&state.db).await.unwrap();
+	sql::query("INSERT INTO organizations (id, provider, github_id, github_login, account_type) VALUES (3, 'github', 5001, 'team', 'Organization')").execute(&state.db).await.unwrap();
+	sql::query("UPDATE installations SET organization_id = 3 WHERE id = 3")
 		.execute(&state.db)
 		.await
 		.unwrap();
@@ -259,9 +260,9 @@ async fn one_membership_response_cannot_authorize_two_accounts_with_the_same_log
 		})
 		.await;
 	let state = organization_state(&server).await;
-	sqlx::query("INSERT INTO organizations (id, provider, github_id, github_login, account_type) VALUES (4, 'github', 9001, 'team', 'Organization')").execute(&state.db).await.unwrap();
-	sqlx::query("INSERT INTO installations (id, user_id, github_installation_id, github_account_login, github_account_type, organization_id) VALUES (4, 1, 1004, 'team', 'Organization', 4)").execute(&state.db).await.unwrap();
-	sqlx::query("INSERT INTO repositories (installation_id, github_repo_id, github_full_name) VALUES (4, 41, 'team/stale')").execute(&state.db).await.unwrap();
+	sql::query("INSERT INTO organizations (id, provider, github_id, github_login, account_type) VALUES (4, 'github', 9001, 'team', 'Organization')").execute(&state.db).await.unwrap();
+	sql::query("INSERT INTO installations (id, user_id, github_installation_id, github_account_login, github_account_type, organization_id) VALUES (4, 1, 1004, 'team', 'Organization', 4)").execute(&state.db).await.unwrap();
+	sql::query("INSERT INTO repositories (installation_id, github_repo_id, github_full_name) VALUES (4, 41, 'team/stale')").execute(&state.db).await.unwrap();
 	let cookie = session(&state, 1);
 	let owner = context(state, Some(cookie));
 	let repositories = owner
@@ -289,7 +290,7 @@ async fn organization_repositories_wait_for_a_stable_provider_identity() {
 		})
 		.await;
 	let state = organization_state(&server).await;
-	sqlx::query("UPDATE installations SET organization_id = NULL WHERE id = 3")
+	sql::query("UPDATE installations SET organization_id = NULL WHERE id = 3")
 		.execute(&state.db)
 		.await
 		.unwrap();
@@ -318,7 +319,7 @@ async fn organization_identity_must_belong_to_the_github_provider() {
 		})
 		.await;
 	let state = organization_state(&server).await;
-	sqlx::query("UPDATE organizations SET provider = 'other' WHERE id = 3")
+	sql::query("UPDATE organizations SET provider = 'other' WHERE id = 3")
 		.execute(&state.db)
 		.await
 		.unwrap();
@@ -338,7 +339,7 @@ async fn organization_identity_must_belong_to_the_github_provider() {
 #[tokio::test]
 async fn other_providers_cannot_grant_github_repository_access() {
 	let state = state().await;
-	sqlx::query("UPDATE repositories SET provider = 'other' WHERE github_repo_id = 11")
+	sql::query("UPDATE repositories SET provider = 'other' WHERE github_repo_id = 11")
 		.execute(&state.db)
 		.await
 		.unwrap();
@@ -352,7 +353,7 @@ async fn other_providers_cannot_grant_github_repository_access() {
 			.len(),
 		1
 	);
-	sqlx::query("UPDATE installations SET provider = 'other' WHERE id = 1")
+	sql::query("UPDATE installations SET provider = 'other' WHERE id = 1")
 		.execute(&state.db)
 		.await
 		.unwrap();
@@ -385,7 +386,7 @@ async fn one_user_token_checks_repositories_from_multiple_organizations() {
 		})
 		.await;
 	let state = organization_state(&server).await;
-	sqlx::query(
+	sql::query(
 		"INSERT INTO installations (
 			id, user_id, github_installation_id, github_account_login, github_account_type
 		 ) VALUES (4, 1, 1004, 'second-team', 'Organization')",
@@ -393,12 +394,12 @@ async fn one_user_token_checks_repositories_from_multiple_organizations() {
 	.execute(&state.db)
 	.await
 	.unwrap();
-	sqlx::query("INSERT INTO organizations (id, provider, github_id, github_login, account_type) VALUES (4, 'github', 5002, 'second-team', 'Organization')").execute(&state.db).await.unwrap();
-	sqlx::query("UPDATE installations SET organization_id = 4 WHERE id = 4")
+	sql::query("INSERT INTO organizations (id, provider, github_id, github_login, account_type) VALUES (4, 'github', 5002, 'second-team', 'Organization')").execute(&state.db).await.unwrap();
+	sql::query("UPDATE installations SET organization_id = 4 WHERE id = 4")
 		.execute(&state.db)
 		.await
 		.unwrap();
-	sqlx::query(
+	sql::query(
 		"INSERT INTO repositories (
 			installation_id, github_repo_id, github_full_name, github_private
 		 ) VALUES (4, 41, 'second-team/private', 1)",
@@ -571,7 +572,7 @@ async fn missing_oauth_token_requires_sign_in_without_a_provider_request() {
 		})
 		.await;
 	let state = organization_state(&server).await;
-	sqlx::query("UPDATE users SET github_access_token = '' WHERE id = 1")
+	sql::query("UPDATE users SET github_access_token = '' WHERE id = 1")
 		.execute(&state.db)
 		.await
 		.unwrap();
@@ -603,7 +604,7 @@ async fn deleted_user_and_mismatched_identity_cannot_use_an_old_session() {
 			.contains("Invalid session")
 	);
 	let cookie = session(&state, 1);
-	sqlx::query("DELETE FROM users WHERE id = 1")
+	sql::query("DELETE FROM users WHERE id = 1")
 		.execute(&state.db)
 		.await
 		.unwrap();
@@ -621,7 +622,7 @@ async fn deleted_user_and_mismatched_identity_cannot_use_an_old_session() {
 #[tokio::test]
 async fn unknown_installation_account_type_cannot_grant_repository_access() {
 	let state = state().await;
-	sqlx::query("UPDATE installations SET github_account_type = 'Unknown' WHERE id = 1")
+	sql::query("UPDATE installations SET github_account_type = 'Unknown' WHERE id = 1")
 		.execute(&state.db)
 		.await
 		.unwrap();
@@ -646,7 +647,7 @@ async fn personal_repositories_do_not_need_a_provider_membership_request() {
 		})
 		.await;
 	let state = state().await;
-	sqlx::query("UPDATE users SET github_access_token = '' WHERE id = 1")
+	sql::query("UPDATE users SET github_access_token = '' WHERE id = 1")
 		.execute(&state.db)
 		.await
 		.unwrap();
@@ -690,7 +691,7 @@ async fn invalid_provider_origin_is_an_explicit_repository_error() {
 async fn database_failure_cannot_be_reported_as_an_empty_workspace() {
 	let missing_table = state().await;
 	let cookie = session(&missing_table, 1);
-	sqlx::query("DROP TABLE repositories")
+	sql::query("DROP TABLE repositories")
 		.execute(&missing_table.db)
 		.await
 		.unwrap();
@@ -706,26 +707,30 @@ async fn database_failure_cannot_be_reported_as_an_empty_workspace() {
 	);
 	assert!(
 		!missing_err.contains("DB:") && !missing_err.contains("no such table"),
-		"raw SQLx error leaked: {missing_err}"
+		"raw database error leaked: {missing_err}"
 	);
 
-	let closed_pool = state().await;
-	let cookie = session(&closed_pool, 1);
-	closed_pool.db.close().await;
+	let without_users = state().await;
+	let cookie = session(&without_users, 1);
+	without_users
+		.db
+		.run_script("ALTER TABLE users RENAME TO users_unavailable")
+		.await
+		.unwrap();
 
-	let owner = context(closed_pool, Some(cookie));
-	let closed_err = owner
+	let owner = context(without_users, Some(cookie));
+	let session_err = owner
 		.with(|| ScopedFuture::new(list_repos()))
 		.await
 		.unwrap_err()
 		.to_string();
 	assert!(
-		closed_err.contains("storage is temporarily unavailable."),
-		"unexpected closed-pool error: {closed_err}"
+		session_err.contains("storage is temporarily unavailable."),
+		"unexpected session error: {session_err}"
 	);
 	assert!(
-		!closed_err.contains("DB:") && !closed_err.contains("closed pool"),
-		"raw SQLx error leaked: {closed_err}"
+		!session_err.contains("DB:") && !session_err.contains("no such table"),
+		"raw database error leaked: {session_err}"
 	);
 }
 

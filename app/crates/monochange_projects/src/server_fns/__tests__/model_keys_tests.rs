@@ -20,6 +20,7 @@ use monochange_app_api::model_proxy::ModelProxyOverrides;
 use monochange_app_api::oauth;
 use monochange_app_db::projects::AccountIdentity;
 use monochange_app_db::projects::GITHUB;
+use monochange_app_db::sql;
 
 use super::ORG_PERSONAL_KEY_ERROR;
 use super::RepositoryModelKeyScope;
@@ -44,7 +45,7 @@ async fn test_state(github: &MockServer, provider: &MockServer) -> Arc<AppState>
 		.await
 		.unwrap();
 	monochange_app_db::run_migrations(&db).await.unwrap();
-	sqlx::query(
+	sql::query(
 		"INSERT INTO users (id, github_id, github_login, github_access_token)
 		 VALUES
 		    (1, 101, 'alice', 'alice-gh-token'),
@@ -54,7 +55,7 @@ async fn test_state(github: &MockServer, provider: &MockServer) -> Arc<AppState>
 	.execute(&db)
 	.await
 	.unwrap();
-	sqlx::query(
+	sql::query(
 		"INSERT INTO installations (
 			id, user_id, github_installation_id, github_account_id, github_account_login, github_account_type
 		 ) VALUES
@@ -65,7 +66,7 @@ async fn test_state(github: &MockServer, provider: &MockServer) -> Arc<AppState>
 	.execute(&db)
 	.await
 	.unwrap();
-	sqlx::query(
+	sql::query(
 		"INSERT INTO repositories (id, installation_id, github_repo_id, github_full_name, github_private)
 		 VALUES
 		    (101, 1, 9101, 'alice/app', 0),
@@ -76,14 +77,14 @@ async fn test_state(github: &MockServer, provider: &MockServer) -> Arc<AppState>
 	.await
 	.unwrap();
 
-	let mut conn = db.acquire().await.unwrap();
+	let conn = db.begin().await.unwrap();
 	for (inst_id, ext_id, login, kind) in [
 		(1, 101, "alice", "User"),
 		(2, 202, "bob", "User"),
 		(3, 5001, "acme", "Organization"),
 	] {
 		monochange_app_db::projects::link_installation_organization(
-			&mut conn,
+			&conn,
 			inst_id,
 			&AccountIdentity {
 				provider: GITHUB.to_owned(),
@@ -96,7 +97,7 @@ async fn test_state(github: &MockServer, provider: &MockServer) -> Arc<AppState>
 		.await
 		.unwrap();
 	}
-	drop(conn);
+	conn.commit().await.unwrap();
 
 	let secrets: AppSecrets = serde_json::from_value(serde_json::json!({
 		"database_url": "sqlite::memory:",
@@ -702,7 +703,7 @@ async fn suspended_installation_rejects_new_links_and_account_can_remove_orphane
 		.with(|| ScopedFuture::new(set_repository_model_link(101, alice_key.id.to_string())))
 		.await
 		.unwrap();
-	sqlx::query("UPDATE installations SET target_type = 'suspended' WHERE id = 1")
+	sql::query("UPDATE installations SET target_type = 'suspended' WHERE id = 1")
 		.execute(&state.db)
 		.await
 		.unwrap();
@@ -716,10 +717,10 @@ async fn suspended_installation_rejects_new_links_and_account_can_remove_orphane
 	assert!(suspended_err.contains("suspended"), "{suspended_err}");
 
 	// Seed a legacy personal link for Bob on acme/core (repo 301), then revoke Bob's org access.
-	sqlx::query(
+	sql::query(
 		"INSERT INTO repository_model_links (
 			repository_id, installation_id, repository_full_name, model_key_id
-		 ) VALUES (301, 3, 'acme/core', $1)",
+		 ) VALUES (301, 3, 'acme/core', ?1)",
 	)
 	.bind(bob_key.id)
 	.execute(&state.db)
@@ -912,7 +913,7 @@ async fn set_repository_model_link_rejects_in_flight_transfer_race() {
 		axum::routing::get(move || {
 			let db = db_for_hook.clone();
 			async move {
-				sqlx::query("UPDATE repositories SET installation_id = 2 WHERE id = 301")
+				sql::query("UPDATE repositories SET installation_id = 2 WHERE id = 301")
 					.execute(&db)
 					.await
 					.unwrap();
@@ -948,8 +949,8 @@ async fn set_repository_model_link_rejects_in_flight_transfer_race() {
 
 	// No link row may exist on the transferred repository.
 	let link_count: i64 =
-		sqlx::query_scalar("SELECT COUNT(*) FROM repository_model_links WHERE repository_id = 301")
-			.fetch_one(&state.db)
+		sql::query("SELECT COUNT(*) FROM repository_model_links WHERE repository_id = 301")
+			.one(&state.db)
 			.await
 			.unwrap();
 	assert_eq!(link_count, 0);
@@ -975,10 +976,10 @@ async fn former_org_admin_sees_snapshot_repository_name_after_rename_and_can_sti
 		})
 		.await
 		.unwrap();
-	sqlx::query(
+	sql::query(
 		"INSERT INTO repository_model_links (
 			repository_id, installation_id, repository_full_name, model_key_id
-		 ) VALUES (301, 3, 'acme/core', $1)",
+		 ) VALUES (301, 3, 'acme/core', ?1)",
 	)
 	.bind(bob_key.id)
 	.execute(&state.db)
@@ -986,12 +987,10 @@ async fn former_org_admin_sees_snapshot_repository_name_after_rename_and_can_sti
 	.unwrap();
 
 	// The private org repository is renamed and Bob loses org membership (404).
-	sqlx::query(
-		"UPDATE repositories SET github_full_name = 'acme/secret-project-x' WHERE id = 301",
-	)
-	.execute(&state.db)
-	.await
-	.unwrap();
+	sql::query("UPDATE repositories SET github_full_name = 'acme/secret-project-x' WHERE id = 301")
+		.execute(&state.db)
+		.await
+		.unwrap();
 	let bob_revoked = github
 		.mock_async(|when, then| {
 			when.method(GET)
@@ -1027,7 +1026,7 @@ async fn former_org_admin_sees_snapshot_repository_name_after_rename_and_can_sti
 }
 
 #[tokio::test]
-async fn list_dashboard_model_config_hides_raw_sqlx_errors_and_preserves_github_auth_errors() {
+async fn list_dashboard_model_config_hides_raw_database_errors_and_preserves_github_auth_errors() {
 	let github = MockServer::start_async().await;
 	let provider = MockServer::start_async().await;
 	let state = test_state(&github, &provider).await;
@@ -1054,8 +1053,8 @@ async fn list_dashboard_model_config_hides_raw_sqlx_errors_and_preserves_github_
 	);
 
 	// Database failure inside accessible_repositories returns a stable generic
-	// storage error without leaking raw SQLx/SQLite details.
-	sqlx::query("DROP TABLE repositories")
+	// storage error without leaking raw SQLite details.
+	sql::query("DROP TABLE repositories")
 		.execute(&state.db)
 		.await
 		.unwrap();
@@ -1070,7 +1069,7 @@ async fn list_dashboard_model_config_hides_raw_sqlx_errors_and_preserves_github_
 	);
 	assert!(
 		!db_err.contains("DB:") && !db_err.contains("no such table"),
-		"raw SQLx error leaked: {db_err}"
+		"raw database error leaked: {db_err}"
 	);
 }
 
@@ -1104,8 +1103,8 @@ async fn personal_key_link_rejects_organization_and_unknown_repos_and_allows_unl
 		.to_string();
 	assert!(org_err.contains(ORG_PERSONAL_KEY_ERROR), "{org_err}");
 	let org_links: i64 =
-		sqlx::query_scalar("SELECT COUNT(*) FROM repository_model_links WHERE repository_id = 301")
-			.fetch_one(&state.db)
+		sql::query("SELECT COUNT(*) FROM repository_model_links WHERE repository_id = 301")
+			.one(&state.db)
 			.await
 			.unwrap();
 	assert_eq!(org_links, 0);
@@ -1124,10 +1123,10 @@ async fn personal_key_link_rejects_organization_and_unknown_repos_and_allows_unl
 		})
 		.await
 		.unwrap();
-	sqlx::query(
+	sql::query(
 		"INSERT INTO repository_model_links (
 			repository_id, installation_id, repository_full_name, model_key_id
-		 ) VALUES (301, 3, 'acme/core', $1)",
+		 ) VALUES (301, 3, 'acme/core', ?1)",
 	)
 	.bind(bob_key.id)
 	.execute(&state.db)
@@ -1143,12 +1142,11 @@ async fn personal_key_link_rejects_organization_and_unknown_repos_and_allows_unl
 		overwrite_err.contains(ORG_PERSONAL_KEY_ERROR),
 		"{overwrite_err}"
 	);
-	let linked_key_id: Option<i32> = sqlx::query_scalar(
-		"SELECT model_key_id FROM repository_model_links WHERE repository_id = 301",
-	)
-	.fetch_optional(&state.db)
-	.await
-	.unwrap();
+	let linked_key_id: Option<i32> =
+		sql::query("SELECT model_key_id FROM repository_model_links WHERE repository_id = 301")
+			.first(&state.db)
+			.await
+			.unwrap();
 	assert_eq!(linked_key_id, Some(bob_key.id));
 
 	// Unlinking the legacy personal link on the org repo succeeds.
@@ -1157,15 +1155,15 @@ async fn personal_key_link_rejects_organization_and_unknown_repos_and_allows_unl
 		.await
 		.unwrap();
 	let org_links_after: i64 =
-		sqlx::query_scalar("SELECT COUNT(*) FROM repository_model_links WHERE repository_id = 301")
-			.fetch_one(&state.db)
+		sql::query("SELECT COUNT(*) FROM repository_model_links WHERE repository_id = 301")
+			.one(&state.db)
 			.await
 			.unwrap();
 	assert_eq!(org_links_after, 0);
 
 	// 2. Unknown repo — unlinked installation (organization_id = NULL) and legacy
 	// inferred User row with github_account_id = NULL.
-	sqlx::query("UPDATE installations SET organization_id = NULL WHERE id = 1")
+	sql::query("UPDATE installations SET organization_id = NULL WHERE id = 1")
 		.execute(&state.db)
 		.await
 		.unwrap();
@@ -1179,8 +1177,8 @@ async fn personal_key_link_rejects_organization_and_unknown_repos_and_allows_unl
 		"{unlinked_err}"
 	);
 	let unknown_links: i64 =
-		sqlx::query_scalar("SELECT COUNT(*) FROM repository_model_links WHERE repository_id = 101")
-			.fetch_one(&state.db)
+		sql::query("SELECT COUNT(*) FROM repository_model_links WHERE repository_id = 101")
+			.one(&state.db)
 			.await
 			.unwrap();
 	assert_eq!(unknown_links, 0);
@@ -1209,10 +1207,10 @@ async fn personal_key_link_rejects_organization_and_unknown_repos_and_allows_unl
 	// Unlink authorisation on an Unknown repo:
 	// - Unknown installer (Alice) CANNOT unlink someone else's (Bob's) link.
 	// - The key owner (Bob) CAN unlink his own link through the RPC or /account.
-	sqlx::query(
+	sql::query(
 		"INSERT INTO repository_model_links (
 			repository_id, installation_id, repository_full_name, model_key_id
-		 ) VALUES (101, 1, 'alice/app', $1)",
+		 ) VALUES (101, 1, 'alice/app', ?1)",
 	)
 	.bind(bob_key.id)
 	.execute(&state.db)
@@ -1228,12 +1226,11 @@ async fn personal_key_link_rejects_organization_and_unknown_repos_and_allows_unl
 			.contains("You do not have permission to configure this repository."),
 		"{unknown_installer_unlink_err}"
 	);
-	let bob_link_preserved: Option<i32> = sqlx::query_scalar(
-		"SELECT model_key_id FROM repository_model_links WHERE repository_id = 101",
-	)
-	.fetch_optional(&state.db)
-	.await
-	.unwrap();
+	let bob_link_preserved: Option<i32> =
+		sql::query("SELECT model_key_id FROM repository_model_links WHERE repository_id = 101")
+			.first(&state.db)
+			.await
+			.unwrap();
 	assert_eq!(bob_link_preserved, Some(bob_key.id));
 
 	// Key owner (Bob) removes his own link through set_repository_model_link("", ...).
@@ -1241,17 +1238,17 @@ async fn personal_key_link_rejects_organization_and_unknown_repos_and_allows_unl
 		.await
 		.unwrap();
 	let unknown_links_after_bob: i64 =
-		sqlx::query_scalar("SELECT COUNT(*) FROM repository_model_links WHERE repository_id = 101")
-			.fetch_one(&state.db)
+		sql::query("SELECT COUNT(*) FROM repository_model_links WHERE repository_id = 101")
+			.one(&state.db)
 			.await
 			.unwrap();
 	assert_eq!(unknown_links_after_bob, 0);
 
 	// Alice (as key owner of her own link) can still remove her own link on the Unknown repo.
-	sqlx::query(
+	sql::query(
 		"INSERT INTO repository_model_links (
 			repository_id, installation_id, repository_full_name, model_key_id
-		 ) VALUES (101, 1, 'alice/app', $1)",
+		 ) VALUES (101, 1, 'alice/app', ?1)",
 	)
 	.bind(alice_key.id)
 	.execute(&state.db)
@@ -1262,20 +1259,20 @@ async fn personal_key_link_rejects_organization_and_unknown_repos_and_allows_unl
 		.await
 		.unwrap();
 	let unknown_links_after: i64 =
-		sqlx::query_scalar("SELECT COUNT(*) FROM repository_model_links WHERE repository_id = 101")
-			.fetch_one(&state.db)
+		sql::query("SELECT COUNT(*) FROM repository_model_links WHERE repository_id = 101")
+			.one(&state.db)
 			.await
 			.unwrap();
 	assert_eq!(unknown_links_after, 0);
 
 	// 3. Legacy inferred User row with github_account_id = NULL is still Unknown
 	// even when linked to an organizations row with account_type = 'User'.
-	let org_id: i32 = sqlx::query_scalar("SELECT id FROM organizations WHERE github_id = 101")
-		.fetch_one(&state.db)
+	let org_id: i32 = sql::query("SELECT id FROM organizations WHERE github_id = 101")
+		.one(&state.db)
 		.await
 		.unwrap();
-	sqlx::query(
-		"UPDATE installations SET organization_id = $1, github_account_id = NULL WHERE id = 1",
+	sql::query(
+		"UPDATE installations SET organization_id = ?1, github_account_id = NULL WHERE id = 1",
 	)
 	.bind(org_id)
 	.execute(&state.db)
@@ -1300,11 +1297,11 @@ async fn personal_key_link_rejects_organization_and_unknown_repos_and_allows_unl
 	);
 
 	// 4. Linked organization with an unexpected account_type string.
-	sqlx::query("UPDATE installations SET github_account_id = 101 WHERE id = 1")
+	sql::query("UPDATE installations SET github_account_id = 101 WHERE id = 1")
 		.execute(&state.db)
 		.await
 		.unwrap();
-	sqlx::query("UPDATE organizations SET account_type = 'Enterprise' WHERE id = $1")
+	sql::query("UPDATE organizations SET account_type = 'Enterprise' WHERE id = ?1")
 		.bind(org_id)
 		.execute(&state.db)
 		.await
@@ -1346,13 +1343,13 @@ async fn dashboard_recovery_fills_null_owner_id_and_refreshes_account_type() {
 
 	// Installation 1 (alice/app): legacy NULL github_account_id and NULL organization_id.
 	// Installation 3 (acme/core): legacy NULL github_account_id with stale github_account_type = 'User'.
-	sqlx::query(
+	sql::query(
 		"UPDATE installations SET github_account_id = NULL, organization_id = NULL WHERE id = 1",
 	)
 	.execute(&state_owned.db)
 	.await
 	.unwrap();
-	sqlx::query(
+	sql::query(
 		"UPDATE installations SET github_account_id = NULL, github_account_type = 'User' WHERE id = 3",
 	)
 	.execute(&state_owned.db)
@@ -1418,21 +1415,19 @@ async fn dashboard_recovery_fills_null_owner_id_and_refreshes_account_type() {
 	);
 
 	// Verify DB rows have both github_account_id filled and stale github_account_type refreshed.
-	let (inst1_account_id, inst1_type): (Option<i64>, String) = sqlx::query_as(
-		"SELECT github_account_id, github_account_type FROM installations WHERE id = 1",
-	)
-	.fetch_one(&recovered_state.db)
-	.await
-	.unwrap();
+	let (inst1_account_id, inst1_type): (Option<i64>, String) =
+		sql::query("SELECT github_account_id, github_account_type FROM installations WHERE id = 1")
+			.one(&recovered_state.db)
+			.await
+			.unwrap();
 	assert_eq!(inst1_account_id, Some(101));
 	assert_eq!(inst1_type, "User");
 
-	let (inst3_account_id, inst3_type): (Option<i64>, String) = sqlx::query_as(
-		"SELECT github_account_id, github_account_type FROM installations WHERE id = 3",
-	)
-	.fetch_one(&recovered_state.db)
-	.await
-	.unwrap();
+	let (inst3_account_id, inst3_type): (Option<i64>, String) =
+		sql::query("SELECT github_account_id, github_account_type FROM installations WHERE id = 3")
+			.one(&recovered_state.db)
+			.await
+			.unwrap();
 	assert_eq!(inst3_account_id, Some(5001));
 	assert_eq!(inst3_type, "Organization");
 }

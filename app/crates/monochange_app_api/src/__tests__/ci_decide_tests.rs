@@ -23,6 +23,7 @@ use monochange_app_db::model_keys::create_user_key;
 use monochange_app_db::model_keys::find_key_by_id;
 use monochange_app_db::model_keys::set_organization_key;
 use monochange_app_db::model_keys::set_repository_link;
+use monochange_app_db::sql;
 use rsa::RsaPrivateKey;
 use rsa::pkcs1::EncodeRsaPrivateKey;
 use rsa::rand_core::OsRng;
@@ -165,14 +166,14 @@ async fn test_state(jwks_server: &MockServer, provider_server: &MockServer) -> A
 		.await
 		.unwrap();
 	monochange_app_db::run_migrations(&db).await.unwrap();
-	sqlx::query(
+	sql::query(
 		"INSERT INTO users (id, github_id, github_login, github_access_token)
 		 VALUES (1, 101, 'alice', 'tok')",
 	)
 	.execute(&db)
 	.await
 	.unwrap();
-	sqlx::query(
+	sql::query(
 		"INSERT INTO organizations (id, provider, github_id, github_login, account_type)
 		 VALUES
 		    (1, 'github', 101, 'alice', 'User'),
@@ -181,7 +182,7 @@ async fn test_state(jwks_server: &MockServer, provider_server: &MockServer) -> A
 	.execute(&db)
 	.await
 	.unwrap();
-	sqlx::query(
+	sql::query(
 		"INSERT INTO installations (
 			id, user_id, github_installation_id, github_account_id, github_account_login,
 			github_account_type, organization_id
@@ -192,7 +193,7 @@ async fn test_state(jwks_server: &MockServer, provider_server: &MockServer) -> A
 	.execute(&db)
 	.await
 	.unwrap();
-	sqlx::query(
+	sql::query(
 		"INSERT INTO repositories (id, installation_id, github_repo_id, github_full_name)
 		 VALUES
 		    (100, 1, 90001, 'alice/app'),
@@ -505,7 +506,7 @@ async fn owner_id_mismatch_and_null_installation_account_id_fail_closed_with_zer
 	provider_mock.assert_calls_async(1).await;
 
 	// Legacy row with NULL github_account_id fails closed with 0 additional provider calls.
-	sqlx::query("UPDATE installations SET github_account_id = NULL WHERE id = 1")
+	sql::query("UPDATE installations SET github_account_id = NULL WHERE id = 1")
 		.execute(&state.db)
 		.await
 		.unwrap();
@@ -769,10 +770,10 @@ async fn org_repo_with_legacy_personal_link_and_unknown_owner_make_zero_provider
 	.unwrap();
 
 	// Seed a legacy personal link directly on the org repo (200 / 90002) with no org key.
-	sqlx::query(
+	sql::query(
 		"INSERT INTO repository_model_links (
 			repository_id, installation_id, repository_full_name, model_key_id
-		 ) VALUES (200, 2, 'acme/service', $1)",
+		 ) VALUES (200, 2, 'acme/service', ?1)",
 	)
 	.bind(personal_key.id)
 	.execute(&state.db)
@@ -797,14 +798,14 @@ async fn org_repo_with_legacy_personal_link_and_unknown_owner_make_zero_provider
 	personal_mock.assert_calls_async(0).await;
 
 	// Unknown owner (unlinked installation with NULL organization_id) -> 0 provider calls.
-	sqlx::query("UPDATE installations SET organization_id = NULL WHERE id = 1")
+	sql::query("UPDATE installations SET organization_id = NULL WHERE id = 1")
 		.execute(&state.db)
 		.await
 		.unwrap();
-	sqlx::query(
+	sql::query(
 		"INSERT INTO repository_model_links (
 			repository_id, installation_id, repository_full_name, model_key_id
-		 ) VALUES (100, 1, 'alice/app', $1)",
+		 ) VALUES (100, 1, 'alice/app', ?1)",
 	)
 	.bind(personal_key.id)
 	.execute(&state.db)
@@ -816,11 +817,11 @@ async fn org_repo_with_legacy_personal_link_and_unknown_owner_make_zero_provider
 	personal_mock.assert_calls_async(0).await;
 
 	// Unknown owner (unexpected account_type = 'Bot') -> 0 provider calls.
-	sqlx::query("UPDATE organizations SET account_type = 'Bot' WHERE id = 1")
+	sql::query("UPDATE organizations SET account_type = 'Bot' WHERE id = 1")
 		.execute(&state.db)
 		.await
 		.unwrap();
-	sqlx::query("UPDATE installations SET organization_id = 1 WHERE id = 1")
+	sql::query("UPDATE installations SET organization_id = 1 WHERE id = 1")
 		.execute(&state.db)
 		.await
 		.unwrap();
@@ -880,7 +881,7 @@ async fn provider_failure_never_echoes_body_or_key_and_rejects_wrong_aad_ciphert
 
 	// Ciphertext sealed under GitHubToken AAD cannot be unsealed as a model key.
 	let wrong_aad_sealed = state.token_vault.seal(secret);
-	sqlx::query("UPDATE model_keys SET sealed_api_key = $1 WHERE id = $2")
+	sql::query("UPDATE model_keys SET sealed_api_key = ?1 WHERE id = ?2")
 		.bind(&wrong_aad_sealed)
 		.bind(key.id)
 		.execute(&state.db)
@@ -922,7 +923,7 @@ async fn suspended_installation_returns_403_repository_not_installed() {
 	set_repository_link(&state.db, 100, 1, Some(key.id))
 		.await
 		.unwrap();
-	sqlx::query("UPDATE installations SET target_type = 'suspended' WHERE id = 1")
+	sql::query("UPDATE installations SET target_type = 'suspended' WHERE id = 1")
 		.execute(&state.db)
 		.await
 		.unwrap();
@@ -1373,16 +1374,16 @@ async fn legacy_null_installation_accepts_matching_owner_after_resync_and_reject
 	.unwrap();
 	// Simulate an unlinked pre-#927 installation with NULL github_account_id
 	// that already has a pre-existing personal model key link.
-	sqlx::query(
+	sql::query(
 		"UPDATE installations SET github_account_id = NULL, organization_id = NULL WHERE id = 1",
 	)
 	.execute(&state.db)
 	.await
 	.unwrap();
-	sqlx::query(
+	sql::query(
 		"INSERT INTO repository_model_links (
 			repository_id, installation_id, repository_full_name, model_key_id, created_at, updated_at
-		 ) VALUES (100, 1, 'alice/repo', $1, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+		 ) VALUES (100, 1, 'alice/repo', ?1, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
 	)
 	.bind(key.id)
 	.execute(&state.db)
@@ -1409,9 +1410,9 @@ async fn legacy_null_installation_accepts_matching_owner_after_resync_and_reject
 	provider_mock.assert_calls_async(0).await;
 
 	// Resync fills organization_id and github_account_id from the GitHub account identity.
-	let mut connection = state.db.acquire().await.unwrap();
+	let connection = state.db.begin().await.unwrap();
 	let outcome = monochange_app_db::projects::link_installation_organization(
-		&mut connection,
+		&connection,
 		1,
 		&monochange_app_db::projects::AccountIdentity {
 			provider: monochange_app_db::projects::GITHUB.to_owned(),
@@ -1427,7 +1428,7 @@ async fn legacy_null_installation_accepts_matching_owner_after_resync_and_reject
 		outcome,
 		monochange_app_db::projects::LinkInstallationOutcome::Linked(_)
 	));
-	drop(connection);
+	connection.commit().await.unwrap();
 
 	// Mismatched owner id is still rejected with 0 provider calls.
 	let (status, response) = post_decide(&state, Some(&mismatched), body.clone()).await;
@@ -1449,7 +1450,7 @@ async fn conflicting_installation_organization_link_fails_closed_for_both_owners
 	let state = test_state(&jwks, &provider).await;
 
 	// Account B (github_id = 6001) owns an active organization model key.
-	sqlx::query(
+	sql::query(
 		"INSERT INTO organizations (id, provider, github_id, github_login, account_type)
 		 VALUES (20, 'github', 6001, 'other-org', 'Organization')",
 	)
@@ -1475,7 +1476,7 @@ async fn conflicting_installation_organization_link_fails_closed_for_both_owners
 
 	// Installation 2 stores account A's github_account_id (5001), while its
 	// organization_id points at account B's organisation (20, github_id = 6001).
-	sqlx::query(
+	sql::query(
 		"UPDATE installations SET github_account_id = 5001, organization_id = 20 WHERE id = 2",
 	)
 	.execute(&state.db)
@@ -1532,7 +1533,7 @@ async fn legacy_linked_installation_with_null_github_account_id_stays_null_and_f
 	.unwrap();
 
 	// Installation 2 is linked to organization 10 (github_id = 5001) with NULL github_account_id.
-	sqlx::query("UPDATE installations SET github_account_id = NULL WHERE id = 2")
+	sql::query("UPDATE installations SET github_account_id = NULL WHERE id = 2")
 		.execute(&state.db)
 		.await
 		.unwrap();
@@ -1540,8 +1541,8 @@ async fn legacy_linked_installation_with_null_github_account_id_stays_null_and_f
 	// Running migrations must not backfill github_account_id from organizations.
 	monochange_app_db::run_migrations(&state.db).await.unwrap();
 	let stored_account_id: Option<i64> =
-		sqlx::query_scalar("SELECT github_account_id FROM installations WHERE id = 2")
-			.fetch_one(&state.db)
+		sql::query("SELECT github_account_id FROM installations WHERE id = 2")
+			.one(&state.db)
 			.await
 			.unwrap();
 	assert_eq!(stored_account_id, None);
@@ -1591,24 +1592,24 @@ async fn same_installation_relink_to_different_account_org_gives_no_key_and_zero
 
 	// Add another user account B (github_id = 202) in organizations and relink
 	// Alice's installation 1 (github_account_id = 101) to account B's org row.
-	sqlx::query(
+	sql::query(
 		"INSERT INTO organizations (id, provider, github_id, github_login, account_type)
 		 VALUES (2, 'github', 202, 'bob', 'User')",
 	)
 	.execute(&state.db)
 	.await
 	.unwrap();
-	sqlx::query("UPDATE installations SET organization_id = 2 WHERE id = 1")
+	sql::query("UPDATE installations SET organization_id = 2 WHERE id = 1")
 		.execute(&state.db)
 		.await
 		.unwrap();
 
 	// The owner-change trigger cleared Alice's link; also insert a link row directly
 	// to prove the resolver STILL fails closed with 0 provider calls even if a row exists.
-	sqlx::query(
+	sql::query(
 		"INSERT INTO repository_model_links (
 			repository_id, installation_id, repository_full_name, model_key_id
-		 ) VALUES (100, 1, 'alice/app', $1)",
+		 ) VALUES (100, 1, 'alice/app', ?1)",
 	)
 	.bind(alice_key.id)
 	.execute(&state.db)

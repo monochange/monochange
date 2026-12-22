@@ -141,6 +141,7 @@ pub(crate) mod feedback {
 	use monochange_app_api::oauth;
 	use monochange_app_db::projects::AccountIdentity;
 	use monochange_app_db::projects::GITHUB;
+	use monochange_app_db::sql;
 	use monochange_app_feedback::FeedbackKind;
 	use monochange_app_feedback::FeedbackSubmission;
 	use monochange_app_feedback::SubmitterIdentity;
@@ -151,13 +152,13 @@ pub(crate) mod feedback {
 			.await
 			.unwrap();
 		monochange_app_db::run_migrations(&db).await.unwrap();
-		sqlx::query("INSERT INTO users (id, github_id, github_login, github_access_token) VALUES (1, 101, 'alice', 'unused'), (2, 202, 'bob', 'unused'), (3, 303, 'carol', 'unused'), (4, 404, 'dave', 'unused')").execute(&db).await.unwrap();
-		sqlx::query("INSERT INTO installations (id, user_id, github_installation_id, github_account_login, github_account_type) VALUES (1, 1, 1001, 'alice', 'User'), (2, 2, 1002, 'bob', 'User')").execute(&db).await.unwrap();
-		sqlx::query("INSERT INTO repositories (installation_id, github_repo_id, github_full_name, github_private) VALUES (1, 11, 'alice/web', 0), (1, 12, 'alice/api', 1), (2, 21, 'bob/app', 0)").execute(&db).await.unwrap();
-		let mut connection = db.acquire().await.unwrap();
+		sql::query("INSERT INTO users (id, github_id, github_login, github_access_token) VALUES (1, 101, 'alice', 'unused'), (2, 202, 'bob', 'unused'), (3, 303, 'carol', 'unused'), (4, 404, 'dave', 'unused')").execute(&db).await.unwrap();
+		sql::query("INSERT INTO installations (id, user_id, github_installation_id, github_account_login, github_account_type) VALUES (1, 1, 1001, 'alice', 'User'), (2, 2, 1002, 'bob', 'User')").execute(&db).await.unwrap();
+		sql::query("INSERT INTO repositories (installation_id, github_repo_id, github_full_name, github_private) VALUES (1, 11, 'alice/web', 0), (1, 12, 'alice/api', 1), (2, 21, 'bob/app', 0)").execute(&db).await.unwrap();
+		let connection = db.begin().await.unwrap();
 		let monochange_app_db::projects::LinkInstallationOutcome::Linked(organization) =
 			monochange_app_db::projects::link_installation_organization(
-				&mut connection,
+				&connection,
 				1,
 				&AccountIdentity {
 					provider: GITHUB.to_owned(),
@@ -172,10 +173,10 @@ pub(crate) mod feedback {
 		else {
 			panic!("expected installation 1 to link");
 		};
-		drop(connection);
-		sqlx::query("INSERT INTO projects (id, organization_id, slug, name, description) VALUES (1, $1, 'pocketbook', 'Pocketbook', 'Invoicing')").bind(organization).execute(&db).await.unwrap();
+		connection.commit().await.unwrap();
+		sql::query("INSERT INTO projects (id, organization_id, slug, name, description) VALUES (1, ?1, 'pocketbook', 'Pocketbook', 'Invoicing')").bind(organization).execute(&db).await.unwrap();
 
-		sqlx::query("INSERT INTO project_repositories (project_id, repository_external_id, full_name) VALUES (1, 11, 'alice/web'), (1, 12, 'alice/api')").execute(&db).await.unwrap();
+		sql::query("INSERT INTO project_repositories (project_id, repository_external_id, full_name) VALUES (1, 11, 'alice/web'), (1, 12, 'alice/api')").execute(&db).await.unwrap();
 		let secrets: AppSecrets = serde_json::from_value(serde_json::json!({
 			"database_url": "sqlite::memory:",
 			"jwt_secret": "feedback-test-signing-key",

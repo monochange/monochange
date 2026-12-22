@@ -11,6 +11,7 @@ use axum::http::Request;
 use axum::http::StatusCode;
 use httpmock::Method;
 use httpmock::MockServer;
+use monochange_app_db::sql;
 use monochange_core::HostedWorkflowDispatchRequest;
 use rsa::RsaPrivateKey;
 use rsa::pkcs1::EncodeRsaPrivateKey;
@@ -78,7 +79,7 @@ async fn state_with_token(
 		"INSERT INTO repositories (id, installation_id, github_repo_id, github_full_name, github_private) VALUES (2, 1, 11, 'acme/actions', 0)",
 		"INSERT INTO repositories (id, installation_id, github_repo_id, github_full_name, github_private) VALUES (3, 2, 21, 'other/actions', 0)",
 	] {
-		sqlx::query(statement).execute(&db).await.unwrap();
+		sql::query(statement).execute(&db).await.unwrap();
 	}
 	let secrets: AppSecrets = serde_json::from_value(serde_json::json!({
 		"database_url": "sqlite::memory:",
@@ -313,11 +314,15 @@ async fn oidc_caller_without_an_installation_is_forbidden() {
 async fn repository_lookup_failures_are_internal_server_errors() {
 	let github = MockServer::start();
 	let state = state(&github).await;
-	state.db.close().await;
+	state
+		.db
+		.run_script("ALTER TABLE repositories RENAME TO repositories_unavailable")
+		.await
+		.unwrap();
 
 	let (status, body) = authorize_workflow_dispatch(&state, &Caller::ApiToken, "acme/actions")
 		.await
-		.expect_err("closed database must fail");
+		.expect_err("an unavailable table must fail");
 	assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
 	assert!(
 		body.0.message.contains("repository lookup failed"),

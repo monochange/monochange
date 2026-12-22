@@ -11,9 +11,9 @@ description = "Release automation primitives and worker for the monochange web a
 [dependencies]
 async-trait = { workspace = true }
 chrono = { workspace = true }
+monochange_app_db = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
-sqlx = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true }
 tracing = { workspace = true }

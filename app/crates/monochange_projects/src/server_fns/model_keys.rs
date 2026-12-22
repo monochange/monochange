@@ -44,8 +44,8 @@ fn server_err(message: impl Into<String>) -> server_fn::ServerFnError {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn db_err(error: impl std::fmt::Display) -> server_fn::ServerFnError {
-	tracing::error!(%error, "model key database error");
+fn db_err(error: impl std::error::Error) -> server_fn::ServerFnError {
+	tracing::error!(error = %monochange_app_db::describe(&error), "model key database error");
 	server_err("Model key storage is temporarily unavailable.")
 }
 

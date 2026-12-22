@@ -25,6 +25,7 @@ use leptos::prelude::*;
 use monochange_app_api::AppSecrets;
 use monochange_app_api::AppState;
 use monochange_app_api::oauth;
+use monochange_app_db::sql;
 use tower::ServiceExt;
 
 async fn html(response: axum::response::Response) -> String {
@@ -133,7 +134,7 @@ async fn repository_lifecycle_updates_the_dashboard_and_keeps_connection_availab
 		})
 		.await;
 	let state = configured_state(&server).await;
-	sqlx::query("INSERT INTO users (id, github_id, github_login, github_access_token) VALUES (1, 101, 'alice', 'test-only-alice-token'), (2, 202, 'bob', 'test-only-bob-token')").execute(&state.db).await.unwrap();
+	sql::query("INSERT INTO users (id, github_id, github_login, github_access_token) VALUES (1, 101, 'alice', 'test-only-alice-token'), (2, 202, 'bob', 'test-only-bob-token')").execute(&state.db).await.unwrap();
 	let alice_token =
 		monochange_app_api::create_token(&state.jwt_secret, 1, 101, "alice", 0).unwrap();
 	let alice_cookie = format!("{}={alice_token}", oauth::SESSION_COOKIE_NAME);
@@ -255,12 +256,12 @@ async fn dashboard_rechecks_organization_ownership_and_reports_expired_authoriza
 		})
 		.await;
 	let state = configured_state(&server).await;
-	sqlx::query("INSERT INTO users (id, github_id, github_login, github_access_token) VALUES (1, 101, 'alice', 'test-only-alice-token')").execute(&state.db).await.unwrap();
-	sqlx::query("INSERT INTO installations (id, user_id, github_installation_id, github_account_login, github_account_type) VALUES (1, 1, 1001, 'acme', 'Organization')").execute(&state.db).await.unwrap();
-	sqlx::query("INSERT INTO repositories (installation_id, github_repo_id, github_full_name, github_private) VALUES (1, 11, 'acme/private', 1)").execute(&state.db).await.unwrap();
-	sqlx::query("INSERT INTO organizations (id, provider, github_id, github_login, account_type) VALUES (1, 'github', 5001, 'acme', 'Organization')").execute(&state.db).await.unwrap();
+	sql::query("INSERT INTO users (id, github_id, github_login, github_access_token) VALUES (1, 101, 'alice', 'test-only-alice-token')").execute(&state.db).await.unwrap();
+	sql::query("INSERT INTO installations (id, user_id, github_installation_id, github_account_login, github_account_type) VALUES (1, 1, 1001, 'acme', 'Organization')").execute(&state.db).await.unwrap();
+	sql::query("INSERT INTO repositories (installation_id, github_repo_id, github_full_name, github_private) VALUES (1, 11, 'acme/private', 1)").execute(&state.db).await.unwrap();
+	sql::query("INSERT INTO organizations (id, provider, github_id, github_login, account_type) VALUES (1, 'github', 5001, 'acme', 'Organization')").execute(&state.db).await.unwrap();
 
-	sqlx::query("UPDATE installations SET organization_id = 1 WHERE id = 1")
+	sql::query("UPDATE installations SET organization_id = 1 WHERE id = 1")
 		.execute(&state.db)
 		.await
 		.unwrap();
@@ -658,9 +659,9 @@ async fn configured_dashboard_connects_to_verified_app_and_shows_suspended_repos
 		})
 		.await;
 	let state = configured_state(&server).await;
-	sqlx::query("INSERT INTO users (id, github_id, github_login, github_access_token) VALUES (1, 101, 'alice', 'test-only-token')").execute(&state.db).await.unwrap();
-	sqlx::query("INSERT INTO installations (id, user_id, github_installation_id, github_account_login, github_account_type, target_type) VALUES (1, 1, 1001, 'alice', 'User', 'suspended')").execute(&state.db).await.unwrap();
-	sqlx::query("INSERT INTO repositories (installation_id, github_repo_id, github_full_name, github_private) VALUES (1, 11, 'alice/private', 1)").execute(&state.db).await.unwrap();
+	sql::query("INSERT INTO users (id, github_id, github_login, github_access_token) VALUES (1, 101, 'alice', 'test-only-token')").execute(&state.db).await.unwrap();
+	sql::query("INSERT INTO installations (id, user_id, github_installation_id, github_account_login, github_account_type, target_type) VALUES (1, 1, 1001, 'alice', 'User', 'suspended')").execute(&state.db).await.unwrap();
+	sql::query("INSERT INTO repositories (installation_id, github_repo_id, github_full_name, github_private) VALUES (1, 11, 'alice/private', 1)").execute(&state.db).await.unwrap();
 	let token = monochange_app_api::create_token(&state.jwt_secret, 1, 101, "alice", 0).unwrap();
 
 	let cookie = format!("{}={token}", oauth::SESSION_COOKIE_NAME);
@@ -702,8 +703,8 @@ async fn configured_dashboard_connects_to_verified_app_and_shows_suspended_repos
 		"first visit made {installation_calls} installation requests"
 	);
 	let (provider, external_id, account_type, status): (String, i64, String, String) =
-		sqlx::query_as("SELECT o.provider, o.github_id, o.account_type, i.target_type FROM installations i JOIN organizations o ON o.id = i.organization_id WHERE i.id = 1")
-			.fetch_one(&state.db)
+		sql::query("SELECT o.provider, o.github_id, o.account_type, i.target_type FROM installations i JOIN organizations o ON o.id = i.organization_id WHERE i.id = 1")
+			.one(&state.db)
 			.await
 			.unwrap();
 	assert_eq!(
@@ -735,7 +736,7 @@ async fn failed_app_metadata_dashboard_shows_retry_without_unverified_install_li
 		})
 		.await;
 	let state = configured_state(&server).await;
-	sqlx::query("INSERT INTO users (id, github_id, github_login, github_access_token) VALUES (1, 101, 'alice', 'test-only-token')").execute(&state.db).await.unwrap();
+	sql::query("INSERT INTO users (id, github_id, github_login, github_access_token) VALUES (1, 101, 'alice', 'test-only-token')").execute(&state.db).await.unwrap();
 	let token = monochange_app_api::create_token(&state.jwt_secret, 1, 101, "alice", 0).unwrap();
 	let response = router(&state)
 		.oneshot(
@@ -820,12 +821,12 @@ async fn callback_delivers_session_cookie_before_showing_success_and_dashboard_u
 	);
 	token.assert_async().await;
 	user.assert_async().await;
-	let stored: (String, String, i64, i64) = sqlx::query_as(
+	let stored: (String, String, i64, i64) = sql::query(
 		"SELECT github_access_token, github_refresh_token,
 		        github_access_token_expires_at, github_refresh_token_expires_at
 		 FROM users WHERE github_id = 101",
 	)
-	.fetch_one(&state.db)
+	.one(&state.db)
 	.await
 	.unwrap();
 	assert!(monochange_app_api::token_vault::TokenVault::is_sealed(
@@ -874,7 +875,7 @@ async fn callback_delivers_session_cookie_before_showing_success_and_dashboard_u
 async fn signed_in_site_navigation_opens_projects_and_offers_sign_out() {
 	let server = MockServer::start_async().await;
 	let state = state(&server).await;
-	sqlx::query("INSERT INTO users (id, github_id, github_login, github_access_token) VALUES (1, 101, 'alice', 'test-only-token')").execute(&state.db).await.unwrap();
+	sql::query("INSERT INTO users (id, github_id, github_login, github_access_token) VALUES (1, 101, 'alice', 'test-only-token')").execute(&state.db).await.unwrap();
 	let token = monochange_app_api::create_token(&state.jwt_secret, 1, 101, "alice", 0).unwrap();
 	let response = router(&state)
 		.oneshot(
@@ -917,8 +918,8 @@ async fn simultaneous_callbacks_share_one_identity_and_preserve_an_existing_work
 		})
 		.await;
 	let state = state(&server).await;
-	sqlx::query("INSERT INTO users (id, github_id, github_login, github_access_token, plan_tier) VALUES (7, 101, 'old-alice', '', 'team')").execute(&state.db).await.unwrap();
-	sqlx::query("INSERT INTO installations (user_id, github_installation_id, github_account_login, github_account_type) VALUES (7, 1001, 'alice', 'User')").execute(&state.db).await.unwrap();
+	sql::query("INSERT INTO users (id, github_id, github_login, github_access_token, plan_tier) VALUES (7, 101, 'old-alice', '', 'team')").execute(&state.db).await.unwrap();
+	sql::query("INSERT INTO installations (user_id, github_installation_id, github_account_login, github_account_type) VALUES (7, 1001, 'alice', 'User')").execute(&state.db).await.unwrap();
 	let request = || {
 		let pending = oauth::login_state(&state.jwt_secret).unwrap();
 		Request::builder()
@@ -936,12 +937,11 @@ async fn simultaneous_callbacks_share_one_identity_and_preserve_an_existing_work
 	let (first, second) = tokio::join!(app.clone().oneshot(request()), app.oneshot(request()));
 	assert_eq!(first.unwrap().status(), StatusCode::FOUND);
 	assert_eq!(second.unwrap().status(), StatusCode::FOUND);
-	let identity: (i32, String, String) = sqlx::query_as(
-		"SELECT id, plan_tier, github_access_token FROM users WHERE github_id = 101",
-	)
-	.fetch_one(&state.db)
-	.await
-	.unwrap();
+	let identity: (i32, String, String) =
+		sql::query("SELECT id, plan_tier, github_access_token FROM users WHERE github_id = 101")
+			.one(&state.db)
+			.await
+			.unwrap();
 	assert_eq!(identity.0, 7);
 	assert_eq!(identity.1, "team");
 	assert!(monochange_app_api::token_vault::TokenVault::is_sealed(
@@ -953,12 +953,10 @@ async fn simultaneous_callbacks_share_one_identity_and_preserve_an_existing_work
 	);
 
 	assert_eq!(
-		sqlx::query_scalar::<_, i32>(
-			"SELECT user_id FROM installations WHERE github_installation_id = 1001"
-		)
-		.fetch_one(&state.db)
-		.await
-		.unwrap(),
+		sql::query("SELECT user_id FROM installations WHERE github_installation_id = 1001")
+			.one::<i32>(&state.db)
+			.await
+			.unwrap(),
 		7
 	);
 }
@@ -1012,8 +1010,8 @@ async fn callback_failure_does_not_create_a_session_and_consumes_the_pending_log
 		cookie.name() == oauth::OAUTH_COOKIE_NAME && cookie.max_age() == Some(time::Duration::ZERO)
 	}));
 	assert_eq!(
-		sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM users")
-			.fetch_one(&state.db)
+		sql::query("SELECT COUNT(*) FROM users")
+			.one::<i64>(&state.db)
 			.await
 			.unwrap(),
 		0
@@ -1134,9 +1132,9 @@ async fn browser_flow_fixture_server() {
 		})
 		.await;
 	let state = configured_state(&github).await;
-	sqlx::query("INSERT INTO users (id, github_id, github_login, github_access_token) VALUES (1, 101, 'alice', 'test-only-token')").execute(&state.db).await.unwrap();
-	sqlx::query("INSERT INTO installations (id, user_id, github_installation_id, github_account_login, github_account_type) VALUES (1, 1, 1001, 'alice', 'User')").execute(&state.db).await.unwrap();
-	sqlx::query("INSERT INTO repositories (installation_id, github_repo_id, github_full_name, github_private) VALUES (1, 11, 'alice/public', 0), (1, 12, 'alice/private', 1)").execute(&state.db).await.unwrap();
+	sql::query("INSERT INTO users (id, github_id, github_login, github_access_token) VALUES (1, 101, 'alice', 'test-only-token')").execute(&state.db).await.unwrap();
+	sql::query("INSERT INTO installations (id, user_id, github_installation_id, github_account_login, github_account_type) VALUES (1, 1, 1001, 'alice', 'User')").execute(&state.db).await.unwrap();
+	sql::query("INSERT INTO repositories (installation_id, github_repo_id, github_full_name, github_private) VALUES (1, 11, 'alice/public', 0), (1, 12, 'alice/private', 1)").execute(&state.db).await.unwrap();
 
 	let site = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/site");
 	let app = router(&state)
@@ -1201,7 +1199,7 @@ async fn organisations_lead_to_projects_that_work_without_javascript() {
 		})
 		.await;
 	let state = configured_state(&server).await;
-	sqlx::query("INSERT INTO users (id, github_id, github_login, github_access_token) VALUES (1, 101, 'alice', 'test-only-alice-token')").execute(&state.db).await.unwrap();
+	sql::query("INSERT INTO users (id, github_id, github_login, github_access_token) VALUES (1, 101, 'alice', 'test-only-alice-token')").execute(&state.db).await.unwrap();
 	let token = monochange_app_api::create_token(&state.jwt_secret, 1, 101, "alice", 0).unwrap();
 	let cookie = format!("{}={token}", oauth::SESSION_COOKIE_NAME);
 	// The production router already mounts the machine APIs.
@@ -1234,8 +1232,8 @@ async fn organisations_lead_to_projects_that_work_without_javascript() {
 	.await;
 	// An installation recorded before organisations existed, which GitHub
 	// cannot resolve right now.
-	sqlx::query("INSERT INTO installations (id, user_id, github_installation_id, github_account_login, github_account_type) VALUES (9, 1, 1009, 'legacy', 'User')").execute(&state.db).await.unwrap();
-	sqlx::query("INSERT INTO repositories (installation_id, github_repo_id, github_full_name) VALUES (9, 91, 'legacy/app')").execute(&state.db).await.unwrap();
+	sql::query("INSERT INTO installations (id, user_id, github_installation_id, github_account_login, github_account_type) VALUES (9, 1, 1009, 'legacy', 'User')").execute(&state.db).await.unwrap();
+	sql::query("INSERT INTO repositories (installation_id, github_repo_id, github_full_name) VALUES (9, 91, 'legacy/app')").execute(&state.db).await.unwrap();
 
 	let dashboard = dashboard_html(&app, &cookie).await;
 	assert!(
@@ -1344,12 +1342,12 @@ async fn seeded_feedback(state: &Arc<AppState>) {
 	use monochange_app_feedback::SubmitterIdentity;
 
 	let db = &state.db;
-	sqlx::query("INSERT INTO users (id, github_id, github_login, github_access_token) VALUES (1, 101, 'alice', 'unused')").execute(db).await.unwrap();
-	sqlx::query("INSERT INTO organizations (id, provider, github_id, github_login, account_type) VALUES (1, 'github', 101, 'alice', 'User')").execute(db).await.unwrap();
-	sqlx::query("INSERT INTO installations (id, user_id, github_installation_id, github_account_login, github_account_type, organization_id) VALUES (1, 1, 1001, 'alice', 'User', 1)").execute(db).await.unwrap();
-	sqlx::query("INSERT INTO repositories (installation_id, github_repo_id, github_full_name, github_private) VALUES (1, 11, 'alice/web', 0), (1, 12, 'alice/api', 1)").execute(db).await.unwrap();
-	sqlx::query("INSERT INTO projects (id, organization_id, slug, name, description) VALUES (1, 1, 'pocketbook', 'Pocketbook', 'Invoicing'), (2, 1, 'site', 'Site', '')").execute(db).await.unwrap();
-	sqlx::query("INSERT INTO project_repositories (project_id, repository_external_id, full_name) VALUES (1, 11, 'alice/web'), (1, 12, 'alice/api'), (2, 11, 'alice/web')").execute(db).await.unwrap();
+	sql::query("INSERT INTO users (id, github_id, github_login, github_access_token) VALUES (1, 101, 'alice', 'unused')").execute(db).await.unwrap();
+	sql::query("INSERT INTO organizations (id, provider, github_id, github_login, account_type) VALUES (1, 'github', 101, 'alice', 'User')").execute(db).await.unwrap();
+	sql::query("INSERT INTO installations (id, user_id, github_installation_id, github_account_login, github_account_type, organization_id) VALUES (1, 1, 1001, 'alice', 'User', 1)").execute(db).await.unwrap();
+	sql::query("INSERT INTO repositories (installation_id, github_repo_id, github_full_name, github_private) VALUES (1, 11, 'alice/web', 0), (1, 12, 'alice/api', 1)").execute(db).await.unwrap();
+	sql::query("INSERT INTO projects (id, organization_id, slug, name, description) VALUES (1, 1, 'pocketbook', 'Pocketbook', 'Invoicing'), (2, 1, 'site', 'Site', '')").execute(db).await.unwrap();
+	sql::query("INSERT INTO project_repositories (project_id, repository_external_id, full_name) VALUES (1, 11, 'alice/web'), (1, 12, 'alice/api'), (2, 11, 'alice/web')").execute(db).await.unwrap();
 
 	let submission =
 		|submitter: &str, kind: FeedbackKind, description: &str, page: Option<PageContext>| {
@@ -1543,7 +1541,7 @@ async fn feedback_journey() {
 	let server = MockServer::start_async().await;
 	let state = state(&server).await;
 	seeded_feedback(&state).await;
-	sqlx::query("INSERT INTO users (id, github_id, github_login, github_access_token) VALUES (5, 505, 'erin', 'unused')").execute(&state.db).await.unwrap();
+	sql::query("INSERT INTO users (id, github_id, github_login, github_access_token) VALUES (5, 505, 'erin', 'unused')").execute(&state.db).await.unwrap();
 	let token = monochange_app_api::create_token(&state.jwt_secret, 1, 101, "alice", 0).unwrap();
 	let session = format!("{}={token}", oauth::SESSION_COOKIE_NAME);
 	let app = router(&state);
@@ -1708,7 +1706,7 @@ async fn feedback_journey() {
 		.await
 		.contains("Feedback couldn't be loaded")
 	);
-	sqlx::query("DROP TABLE project_feedback")
+	sql::query("DROP TABLE project_feedback")
 		.execute(&state.db)
 		.await
 		.unwrap();
@@ -1967,7 +1965,11 @@ async fn an_unavailable_database_shows_a_projects_error_instead_of_an_empty_work
 	let state = configured_state(&server).await;
 	let token = monochange_app_api::create_token(&state.jwt_secret, 1, 101, "alice", 0).unwrap();
 	let cookie = format!("{}={token}", oauth::SESSION_COOKIE_NAME);
-	state.db.close().await;
+	state
+		.db
+		.run_script("ALTER TABLE users RENAME TO users_unavailable")
+		.await
+		.unwrap();
 	// The production stack's principal middleware answers a session-resolution
 	// outage with 503 before the page renders — never an empty workspace.
 	let response = router(&state)
@@ -2019,8 +2021,6 @@ async fn native_projects_fixture_server() {
 	let mut state = configured_state(&github).await;
 	Arc::get_mut(&mut state).unwrap().github_callback_url =
 		"http://127.0.0.1:3010/auth/callback".into();
-	// Keep the in-memory database alive across pauses during device checks.
-	let _database_lifetime = state.db.acquire().await.unwrap();
 
 	if let Ok(redirect) = std::env::var("MONOCHANGE_FIXTURE_EXTENSION_REDIRECT") {
 		Arc::get_mut(&mut state).unwrap().extension_redirect_uris = vec![redirect];

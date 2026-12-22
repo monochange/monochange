@@ -4,9 +4,13 @@ use async_trait::async_trait;
 use chrono::DateTime;
 use chrono::Duration;
 use chrono::Utc;
+use monochange_app_db::DbPool;
+use monochange_app_db::Tx;
+use monochange_app_db::sql;
+use monochange_app_db::sql::FromRow;
+use monochange_app_db::sql::Row;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
-use sqlx::SqlitePool;
 use uuid::Uuid;
 
 use crate::AutomationError;
@@ -20,13 +24,13 @@ use crate::ReleaseRepository;
 use crate::ReleaseSchedule;
 
 /// `SQLite` implementation of [`ReleaseJobStore`].
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct SqliteReleaseJobStore {
-	pool: SqlitePool,
+	pool: DbPool,
 }
 
 impl SqliteReleaseJobStore {
-	pub fn new(pool: SqlitePool) -> Self {
+	pub fn new(pool: DbPool) -> Self {
 		Self { pool }
 	}
 
@@ -38,22 +42,22 @@ impl SqliteReleaseJobStore {
 #[async_trait]
 impl ReleaseJobStore for SqliteReleaseJobStore {
 	async fn enqueue_due_schedules(&self, now: DateTime<Utc>) -> Result<usize, AutomationError> {
-		let mut tx = self.pool.begin().await.map_err(store_error)?;
-		let schedules = sqlx::query_as::<_, ScheduleRow>(&format!(
+		let tx = self.pool.begin().await.map_err(store_error)?;
+		let schedules = sql::query(format!(
 			"SELECT s.id, s.repository_id, s.enabled, s.cadence_json, s.next_run_at, \
 			 s.window_batch_index, s.last_enqueued_at, s.base_ref, s.requested_by_user_id, \
 			 r.github_repo_id, r.github_full_name, i.github_installation_id \
 			 FROM {} s \
 			 JOIN {} r ON r.id = s.repository_id \
 			 JOIN {} i ON i.id = r.installation_id \
-			 WHERE s.enabled = 1 AND s.next_run_at <= $1 \
+			 WHERE s.enabled = 1 AND s.next_run_at <= ?1 \
 			 ORDER BY s.next_run_at, s.id",
 			Self::table("release_schedules"),
 			Self::table("repositories"),
 			Self::table("installations"),
 		))
 		.bind(now)
-		.fetch_all(&mut *tx)
+		.all::<ScheduleRow>(&tx)
 		.await
 		.map_err(store_error)?;
 
@@ -62,17 +66,17 @@ impl ReleaseJobStore for SqliteReleaseJobStore {
 		for row in schedules {
 			let mut schedule = row.try_into_schedule()?;
 			let job = ReleaseJob::from_schedule(&schedule, Uuid::new_v4());
-			let inserted = insert_job(&mut tx, Self::table("release_jobs"), &job).await?;
+			let inserted = insert_job(&tx, Self::table("release_jobs"), &job).await?;
 
 			if inserted {
 				enqueued += 1;
 			}
 
 			schedule.advance_after_enqueue();
-			sqlx::query(&format!(
+			sql::query(format!(
 				"UPDATE {} \
-				 SET next_run_at = $1, window_batch_index = $2, last_enqueued_at = $3, updated_at = $4 \
-				 WHERE id = $5",
+				 SET next_run_at = ?1, window_batch_index = ?2, last_enqueued_at = ?3, updated_at = ?4 \
+				 WHERE id = ?5",
 				Self::table("release_schedules"),
 			))
 			.bind(schedule.next_run_at)
@@ -80,7 +84,7 @@ impl ReleaseJobStore for SqliteReleaseJobStore {
 			.bind(schedule.last_enqueued_at)
 			.bind(now)
 			.bind(schedule.id)
-			.execute(&mut *tx)
+			.execute(&tx)
 			.await
 			.map_err(store_error)?;
 		}
@@ -95,16 +99,16 @@ impl ReleaseJobStore for SqliteReleaseJobStore {
 		now: DateTime<Utc>,
 		lock_for: Duration,
 	) -> Result<Option<ReleaseJob>, AutomationError> {
-		let mut tx = self.pool.begin().await.map_err(store_error)?;
+		let tx = self.pool.begin().await.map_err(store_error)?;
 		let queued = enum_to_string(&JobStatus::Queued)?;
 		let retryable = enum_to_string(&JobStatus::Retryable)?;
 		let running = enum_to_string(&JobStatus::Running)?;
-		let Some(row) = sqlx::query_as::<_, JobRow>(&format!(
+		let Some(row) = sql::query(format!(
 			"SELECT id, schedule_id, kind, status, run_after, scheduled_for, attempts, max_attempts, \
-			 locked_by, locked_until, idempotency_key, payload_json, result_json, last_error \
+			 locked_by, locked_until, idempotency_key, payload_json, last_error \
 			 FROM {} \
-			 WHERE (((status = $1 OR status = $2) AND run_after <= $3) \
-			 OR (status = $4 AND locked_until IS NOT NULL AND locked_until <= $3)) \
+			 WHERE (((status = ?1 OR status = ?2) AND run_after <= ?3) \
+			 OR (status = ?4 AND locked_until IS NOT NULL AND locked_until <= ?3)) \
 			 ORDER BY run_after, id \
 			 LIMIT 1",
 			Self::table("release_jobs"),
@@ -113,7 +117,7 @@ impl ReleaseJobStore for SqliteReleaseJobStore {
 		.bind(retryable)
 		.bind(now)
 		.bind(running)
-		.fetch_optional(&mut *tx)
+		.first::<JobRow>(&tx)
 		.await
 		.map_err(store_error)?
 		else {
@@ -124,12 +128,12 @@ impl ReleaseJobStore for SqliteReleaseJobStore {
 
 		let locked_until = now + lock_for;
 		let running = enum_to_string(&JobStatus::Running)?;
-		let row = sqlx::query_as::<_, JobRow>(&format!(
+		let row = sql::query(format!(
 			"UPDATE {} \
-			 SET status = $1, locked_by = $2, locked_until = $3, attempts = attempts + 1, updated_at = $4 \
-			 WHERE id = $5 \
+			 SET status = ?1, locked_by = ?2, locked_until = ?3, attempts = attempts + 1, updated_at = ?4 \
+			 WHERE id = ?5 \
 			 RETURNING id, schedule_id, kind, status, run_after, scheduled_for, attempts, max_attempts, \
-			 locked_by, locked_until, idempotency_key, payload_json, result_json, last_error",
+			 locked_by, locked_until, idempotency_key, payload_json, last_error",
 			Self::table("release_jobs"),
 		))
 		.bind(running)
@@ -137,7 +141,7 @@ impl ReleaseJobStore for SqliteReleaseJobStore {
 		.bind(locked_until)
 		.bind(now)
 		.bind(row.id)
-		.fetch_one(&mut *tx)
+		.one::<JobRow>(&tx)
 		.await
 		.map_err(store_error)?;
 
@@ -148,11 +152,11 @@ impl ReleaseJobStore for SqliteReleaseJobStore {
 	async fn mark_succeeded(&self, job_id: Uuid, result: JobResult) -> Result<(), AutomationError> {
 		let status = enum_to_string(&JobStatus::Succeeded)?;
 		let result_json = to_json(&result)?;
-		sqlx::query(&format!(
+		sql::query(format!(
 			"UPDATE {} \
-			 SET status = $1, result_json = $2, locked_by = NULL, locked_until = NULL, \
-			 last_error = NULL, updated_at = $3 \
-			 WHERE id = $4",
+			 SET status = ?1, result_json = ?2, locked_by = NULL, locked_until = NULL, \
+			 last_error = NULL, updated_at = ?3 \
+			 WHERE id = ?4",
 			Self::table("release_jobs"),
 		))
 		.bind(status)
@@ -172,11 +176,11 @@ impl ReleaseJobStore for SqliteReleaseJobStore {
 		next_run_at: DateTime<Utc>,
 	) -> Result<(), AutomationError> {
 		let status = enum_to_string(&JobStatus::Retryable)?;
-		sqlx::query(&format!(
+		sql::query(format!(
 			"UPDATE {} \
-			 SET status = $1, run_after = $2, locked_by = NULL, locked_until = NULL, \
-			 last_error = $3, updated_at = $4 \
-			 WHERE id = $5",
+			 SET status = ?1, run_after = ?2, locked_by = NULL, locked_until = NULL, \
+			 last_error = ?3, updated_at = ?4 \
+			 WHERE id = ?5",
 			Self::table("release_jobs"),
 		))
 		.bind(status)
@@ -192,10 +196,10 @@ impl ReleaseJobStore for SqliteReleaseJobStore {
 
 	async fn mark_dead(&self, job_id: Uuid, error: String) -> Result<(), AutomationError> {
 		let status = enum_to_string(&JobStatus::Dead)?;
-		sqlx::query(&format!(
+		sql::query(format!(
 			"UPDATE {} \
-			 SET status = $1, locked_by = NULL, locked_until = NULL, last_error = $2, updated_at = $3 \
-			 WHERE id = $4",
+			 SET status = ?1, locked_by = NULL, locked_until = NULL, last_error = ?2, updated_at = ?3 \
+			 WHERE id = ?4",
 			Self::table("release_jobs"),
 		))
 		.bind(status)
@@ -209,19 +213,15 @@ impl ReleaseJobStore for SqliteReleaseJobStore {
 	}
 }
 
-async fn insert_job(
-	tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
-	table: &str,
-	job: &ReleaseJob,
-) -> Result<bool, AutomationError> {
+async fn insert_job(tx: &Tx, table: &str, job: &ReleaseJob) -> Result<bool, AutomationError> {
 	let kind = enum_to_string(&job.kind)?;
 	let status = enum_to_string(&job.status)?;
 	let payload_json = to_json(&job.payload)?;
-	let result = sqlx::query(&format!(
+	let result = sql::query(format!(
 		"INSERT INTO {table} \
 		 (id, schedule_id, repository_id, kind, status, run_after, scheduled_for, attempts, max_attempts, \
 		 locked_by, locked_until, idempotency_key, payload_json, created_at, updated_at) \
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $14) \
+		 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?14) \
 		 ON CONFLICT (idempotency_key) DO NOTHING",
 	))
 	.bind(job.id.to_string())
@@ -238,14 +238,13 @@ async fn insert_job(
 	.bind(&job.idempotency_key)
 	.bind(payload_json)
 	.bind(Utc::now())
-	.execute(&mut **tx)
+	.execute(tx)
 	.await
 	.map_err(store_error)?;
 
-	Ok(result.rows_affected() > 0)
+	Ok(result > 0)
 }
 
-#[derive(sqlx::FromRow)]
 struct ScheduleRow {
 	id: i32,
 	repository_id: i32,
@@ -259,6 +258,25 @@ struct ScheduleRow {
 	github_repo_id: i64,
 	github_full_name: String,
 	github_installation_id: i64,
+}
+
+impl FromRow for ScheduleRow {
+	fn from_row(row: &mut Row) -> Result<Self, monochange_app_db::DbError> {
+		Ok(Self {
+			id: row.take()?,
+			repository_id: row.take()?,
+			enabled: row.take()?,
+			cadence_json: row.take()?,
+			next_run_at: row.take()?,
+			window_batch_index: row.take()?,
+			last_enqueued_at: row.take()?,
+			base_ref: row.take()?,
+			requested_by_user_id: row.take()?,
+			github_repo_id: row.take()?,
+			github_full_name: row.take()?,
+			github_installation_id: row.take()?,
+		})
+	}
 }
 
 impl ScheduleRow {
@@ -284,7 +302,6 @@ impl ScheduleRow {
 	}
 }
 
-#[derive(sqlx::FromRow)]
 struct JobRow {
 	id: String,
 	schedule_id: i32,
@@ -298,9 +315,27 @@ struct JobRow {
 	locked_until: Option<DateTime<Utc>>,
 	idempotency_key: String,
 	payload_json: String,
-	#[allow(dead_code)]
-	result_json: Option<String>,
 	last_error: Option<String>,
+}
+
+impl FromRow for JobRow {
+	fn from_row(row: &mut Row) -> Result<Self, monochange_app_db::DbError> {
+		Ok(Self {
+			id: row.take()?,
+			schedule_id: row.take()?,
+			kind: row.take()?,
+			status: row.take()?,
+			run_after: row.take()?,
+			scheduled_for: row.take()?,
+			attempts: row.take()?,
+			max_attempts: row.take()?,
+			locked_by: row.take()?,
+			locked_until: row.take()?,
+			idempotency_key: row.take()?,
+			payload_json: row.take()?,
+			last_error: row.take()?,
+		})
+	}
 }
 
 impl JobRow {
@@ -356,6 +391,6 @@ where
 	serde_json::from_value(serde_json::Value::String(value.to_string())).map_err(store_error)
 }
 
-fn store_error(error: impl std::fmt::Display) -> AutomationError {
-	AutomationError::store(error.to_string())
+fn store_error(error: impl std::error::Error) -> AutomationError {
+	AutomationError::store(monochange_app_db::describe(&error))
 }

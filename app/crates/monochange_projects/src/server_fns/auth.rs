@@ -265,7 +265,7 @@ pub async fn exchange_code(
 		monochange_app_db::oauth::consume_state(&state.db, &state_param, verified.expires_at)
 			.await
 			.map_err(|error| {
-				tracing::error!(%error, "failed to consume OAuth state");
+				tracing::error!(error = %monochange_app_db::describe(&error), "failed to consume OAuth state");
 				server_fn::ServerFnError::new(
 					"Sign-in is temporarily unavailable. Try again shortly.",
 				)
@@ -340,12 +340,12 @@ pub async fn exchange_code(
 	let avatar = gh_user["avatar_url"].as_str().map(String::from);
 
 	// OAuth and installation webhooks can arrive together for the same user.
-	let (user_id, plan_tier, session_epoch): (i32, String, i64) = sqlx::query_as(
+	let (user_id, plan_tier, session_epoch): (i32, String, i64) = monochange_app_db::sql::query(
 		"INSERT INTO users (
 			github_id, github_login, github_avatar_url, github_access_token,
 			github_refresh_token, github_access_token_expires_at,
 			github_refresh_token_expires_at
-		 ) VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT(github_id) DO UPDATE SET
+		 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) ON CONFLICT(github_id) DO UPDATE SET
 		 github_login = excluded.github_login, github_avatar_url = excluded.github_avatar_url,
 		 github_access_token = excluded.github_access_token,
 		 github_refresh_token = excluded.github_refresh_token,
@@ -365,9 +365,9 @@ pub async fn exchange_code(
 	)
 	.bind(token_response.access_token_expires_at)
 	.bind(token_response.refresh_token_expires_at)
-	.fetch_one(&state.db)
+	.one(&state.db)
 	.await
-	.map_err(|error| server_fn::ServerFnError::new(format!("Save user: {error}")))?;
+	.map_err(|error| database_error("Save user", &error))?;
 
 	// JWT
 	let token = monochange_app_api::create_token(
@@ -397,20 +397,27 @@ pub async fn exchange_code(
 	})
 }
 
+/// Logs what the database reported, and tells the caller only which step failed.
+#[cfg(not(target_arch = "wasm32"))]
+fn database_error(step: &str, error: &monochange_app_db::DbError) -> server_fn::ServerFnError {
+	tracing::error!(error = %monochange_app_db::describe(error), step, "sign-in database error");
+	server_fn::ServerFnError::new(format!("{step}: {error}"))
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 async fn read_stored_github_token(
 	state: &monochange_app_api::AppState,
 	user_id: i32,
 ) -> Result<(String, Option<String>, Option<i64>, Option<i64>), server_fn::ServerFnError> {
-	let stored: Option<StoredGitHubUserToken> = sqlx::query_as(
+	let stored: Option<StoredGitHubUserToken> = monochange_app_db::sql::query(
 		"SELECT github_access_token, github_refresh_token,
 		        github_access_token_expires_at, github_refresh_token_expires_at
-		 FROM users WHERE id = $1",
+		 FROM users WHERE id = ?1",
 	)
 	.bind(user_id)
-	.fetch_optional(&state.db)
+	.first(&state.db)
 	.await
-	.map_err(|error| server_fn::ServerFnError::new(format!("DB: {error}")))?;
+	.map_err(|error| database_error("DB", &error))?;
 	let Some((stored_access_token, stored_refresh_token, access_expires_at, refresh_expires_at)) =
 		stored
 	else {
@@ -502,10 +509,10 @@ pub(crate) async fn github_user_access_token(
 		server_fn::ServerFnError::new("please sign in again to verify organization access")
 	})?;
 
-	sqlx::query(
-		"UPDATE users SET github_access_token = $1, github_refresh_token = $2,
-		 github_access_token_expires_at = $3, github_refresh_token_expires_at = $4,
-		 updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = $5",
+	monochange_app_db::sql::query(
+		"UPDATE users SET github_access_token = ?1, github_refresh_token = ?2,
+		 github_access_token_expires_at = ?3, github_refresh_token_expires_at = ?4,
+		 updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?5",
 	)
 	.bind(state.token_vault.seal(&refreshed.access_token))
 	.bind(
@@ -519,7 +526,7 @@ pub(crate) async fn github_user_access_token(
 	.bind(user_id)
 	.execute(&state.db)
 	.await
-	.map_err(|error| server_fn::ServerFnError::new(format!("Save user token: {error}")))?;
+	.map_err(|error| database_error("Save user token", &error))?;
 
 	Ok(refreshed.access_token)
 }

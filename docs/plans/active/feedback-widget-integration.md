@@ -20,7 +20,7 @@ Let a website or app install monochange feedback on any screen, supply its own u
 - `app/crates/monochange_app_api/src/feedback.rs`: project-scoped persistence, optimistic concurrency retries, issue creation, and GitHub agent dispatch. It currently loads `RuleBasedTriage`; similarity uses keyword overlap, and neither is an LLM conversation.
 - `app/crates/monochange_app/src/server_fns/portal.rs`: public suggestions and GitHub-authenticated submission, replies, and votes. Host-app identity needs a separate entrypoint so an embedded user does not need a monochange or GitHub account.
 - `app/crates/monochange_app/src/pages/feedback_console.rs`: maintainer decisions and **Build with an agent**. Today that action dispatches implementation directly, without a versioned plan approval step.
-- `app/crates/monochange_app_db/`: SQLite storage, feedback notifications, and programmatic Welds migrations in `src/lib.rs`.
+- `app/crates/monochange_app_db/`: SQLite storage, feedback notifications, and SQL migrations in `migrations/`, applied by leptoskit.
 
 ## Confirmed product decisions
 

@@ -12,6 +12,7 @@ use hmac::Hmac;
 use hmac::Mac;
 use httpmock::Method;
 use httpmock::MockServer;
+use monochange_app_db::sql;
 use monochange_core::HostedCommitFile;
 use monochange_core::HostedCommitRequest;
 use monochange_core::HostedCommitResponse;
@@ -297,7 +298,7 @@ async fn release_api_state(github: &MockServer, api_token: &str) -> AppState {
 		"INSERT INTO installations (id, user_id, github_installation_id, github_account_login, github_account_type) VALUES (1, 1, 1001, 'acme', 'Organization')",
 		"INSERT INTO repositories (id, installation_id, github_repo_id, github_full_name, github_private) VALUES (1, 1, 11, 'acme/actions', 0)",
 	] {
-		sqlx::query(statement).execute(&db).await.unwrap();
+		sql::query(statement).execute(&db).await.unwrap();
 	}
 	let secrets: AppSecrets = serde_json::from_value(serde_json::json!({
 		"database_url": "sqlite::memory:",

@@ -4,7 +4,9 @@
 //! as JSON text with a version number so concurrent writers cannot silently
 //! overwrite each other.
 
+use crate::DbError;
 use crate::DbPool;
+use crate::sql;
 
 /// A project's stored feedback document.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -37,11 +39,11 @@ fn now() -> String {
 pub async fn load_feedback(
 	pool: &DbPool,
 	project_id: i32,
-) -> Result<Option<StoredFeedback>, sqlx::Error> {
+) -> Result<Option<StoredFeedback>, DbError> {
 	let row: Option<(String, i64)> =
-		sqlx::query_as("SELECT state_json, version FROM project_feedback WHERE project_id = $1")
+		sql::query("SELECT state_json, version FROM project_feedback WHERE project_id = ?1")
 			.bind(project_id)
-			.fetch_optional(pool)
+			.first(pool)
 			.await?;
 	Ok(row.map(|(state_json, version)| {
 		StoredFeedback {
@@ -60,16 +62,14 @@ pub struct StoredFeedbackStageCounts {
 	pub planned_or_in_progress: usize,
 }
 
-/// Compute active feedback stage counts across many projects in batched `SQLite`
-/// queries using `json_each`, avoiding transferring or deserializing full
-/// `state_json` documents just to render summary lines.
+/// Compute active feedback stage counts across many projects in one query with
+/// `json_each`, avoiding transferring or deserializing full `state_json`
+/// documents just to render summary lines.
 pub async fn load_feedback_stage_counts(
 	pool: &DbPool,
 	project_ids: &[i32],
-) -> Result<std::collections::HashMap<i32, StoredFeedbackStageCounts>, sqlx::Error> {
+) -> Result<std::collections::HashMap<i32, StoredFeedbackStageCounts>, DbError> {
 	use std::collections::HashMap;
-
-	use sqlx::Row;
 
 	let mut counts_by_project: HashMap<i32, StoredFeedbackStageCounts> =
 		HashMap::with_capacity(project_ids.len());
@@ -77,43 +77,37 @@ pub async fn load_feedback_stage_counts(
 		return Ok(counts_by_project);
 	}
 
-	for chunk in project_ids.chunks(500) {
-		let mut builder = sqlx::QueryBuilder::new(
-			"SELECT pf.project_id AS project_id,
-			        json_extract(item.value, '$.stage') AS stage,
-			        COUNT(*) AS item_count
-			 FROM project_feedback pf,
-			      json_each(
-			          CASE
-			              WHEN json_valid(pf.state_json) AND json_type(pf.state_json, '$.items') = 'array'
-			              THEN pf.state_json
-			              ELSE '{\"items\":[]}'
-			          END,
-			          '$.items'
-			      ) AS item
-			 WHERE pf.project_id IN (",
-		);
-		let mut separated = builder.separated(", ");
-		for &project_id in chunk {
-			separated.push_bind(project_id);
-		}
-		separated.push_unseparated(") GROUP BY pf.project_id, stage");
+	let rows = sql::query(
+		"SELECT pf.project_id AS project_id,
+		        json_extract(item.value, '$.stage') AS stage,
+		        COUNT(*) AS item_count
+		 FROM project_feedback pf,
+		      json_each(
+		          CASE
+		              WHEN json_valid(pf.state_json) AND json_type(pf.state_json, '$.items') = 'array'
+		              THEN pf.state_json
+		              ELSE '{\"items\":[]}'
+		          END,
+		          '$.items'
+		      ) AS item
+		 WHERE pf.project_id IN (SELECT value FROM json_each(?1))
+		 GROUP BY pf.project_id, stage",
+	)
+	.bind_ids(project_ids)
+	.all::<(i32, Option<String>, i64)>(pool)
+	.await?;
 
-		let rows = builder.build().fetch_all(pool).await?;
-		for row in &rows {
-			let project_id: i32 = row.get("project_id");
-			let stage: Option<String> = row.get("stage");
-			let count = usize::try_from(row.get::<i64, _>("item_count")).unwrap_or(0);
-			let entry = counts_by_project.entry(project_id).or_default();
-			match stage.as_deref() {
-				Some("received" | "triaging" | "quarantined") => entry.needs_triage += count,
-				Some("discussing") => entry.waiting_on_reporter += count,
-				Some("voting") => entry.open_for_votes += count,
-				Some("accepted" | "building" | "in_review" | "merged") => {
-					entry.planned_or_in_progress += count;
-				}
-				_ => {}
+	for (project_id, stage, item_count) in rows {
+		let count = usize::try_from(item_count).unwrap_or(0);
+		let entry = counts_by_project.entry(project_id).or_default();
+		match stage.as_deref() {
+			Some("received" | "triaging" | "quarantined") => entry.needs_triage += count,
+			Some("discussing") => entry.waiting_on_reporter += count,
+			Some("voting") => entry.open_for_votes += count,
+			Some("accepted" | "building" | "in_review" | "merged") => {
+				entry.planned_or_in_progress += count;
 			}
+			_ => {}
 		}
 	}
 
@@ -128,33 +122,31 @@ pub async fn save_feedback(
 	state_json: &str,
 	expected_version: Option<i64>,
 	notifications: &[NotificationRecord],
-) -> Result<SaveOutcome, sqlx::Error> {
-	let mut transaction = pool.begin_with("BEGIN IMMEDIATE").await?;
+) -> Result<SaveOutcome, DbError> {
+	let transaction = pool.begin().await?;
 
 	let saved = match expected_version {
 		None => {
-			sqlx::query(
+			sql::query(
 				"INSERT INTO project_feedback (project_id, state_json, version, updated_at)
-				 VALUES ($1, $2, 1, $3) ON CONFLICT(project_id) DO NOTHING",
+				 VALUES (?1, ?2, 1, ?3) ON CONFLICT(project_id) DO NOTHING",
 			)
 			.bind(project_id)
 			.bind(state_json)
 			.bind(now())
-			.execute(&mut *transaction)
+			.execute(&transaction)
 			.await?
-			.rows_affected()
 		}
-		Some(version) => sqlx::query(
-			"UPDATE project_feedback SET state_json = $2, version = version + 1, updated_at = $3
-				 WHERE project_id = $1 AND version = $4",
+		Some(version) => sql::query(
+			"UPDATE project_feedback SET state_json = ?2, version = version + 1, updated_at = ?3
+				 WHERE project_id = ?1 AND version = ?4",
 		)
 		.bind(project_id)
 		.bind(state_json)
 		.bind(now())
 		.bind(version)
-		.execute(&mut *transaction)
-		.await?
-		.rows_affected(),
+		.execute(&transaction)
+		.await?,
 	};
 
 	if saved == 0 {
@@ -162,16 +154,16 @@ pub async fn save_feedback(
 	}
 
 	for notification in notifications {
-		sqlx::query(
+		sql::query(
 			"INSERT INTO feedback_notifications (project_id, recipient, item_id, notification_json, created_at)
-			 VALUES ($1, $2, $3, $4, $5)",
+			 VALUES (?1, ?2, ?3, ?4, ?5)",
 		)
 		.bind(project_id)
 		.bind(&notification.recipient)
 		.bind(&notification.item_id)
 		.bind(&notification.notification_json)
 		.bind(now())
-		.execute(&mut *transaction)
+		.execute(&transaction)
 		.await?;
 	}
 
@@ -187,15 +179,15 @@ pub async fn list_notifications(
 	project_id: i32,
 	recipient: &str,
 	limit: u32,
-) -> Result<Vec<String>, sqlx::Error> {
-	sqlx::query_scalar(
+) -> Result<Vec<String>, DbError> {
+	sql::query(
 		"SELECT notification_json FROM feedback_notifications
-		 WHERE project_id = $1 AND recipient = $2 ORDER BY id DESC LIMIT $3",
+		 WHERE project_id = ?1 AND recipient = ?2 ORDER BY id DESC LIMIT ?3",
 	)
 	.bind(project_id)
 	.bind(recipient)
 	.bind(limit)
-	.fetch_all(pool)
+	.all(pool)
 	.await
 }
 

@@ -3,6 +3,7 @@ use axum::body::Body;
 use axum::body::to_bytes;
 use axum::http::Request;
 use axum::http::StatusCode;
+use monochange_app_db::sql;
 use monochange_app_feedback::embedded::ClientSurface;
 use serde_json::Value;
 use serde_json::json;
@@ -18,20 +19,20 @@ async fn setup() -> (AppState, ProjectScope, admin::IssuedCredential) {
 		.await
 		.unwrap();
 	monochange_app_db::run_migrations(&db).await.unwrap();
-	sqlx::query("INSERT INTO organizations (id, github_id, github_login) VALUES (1, 1, 'acme')")
+	sql::query("INSERT INTO organizations (id, github_id, github_login) VALUES (1, 1, 'acme')")
 		.execute(&db)
 		.await
 		.unwrap();
-	sqlx::query(
+	sql::query(
 		"INSERT INTO projects (id, organization_id, slug, name) VALUES (1, 1, 'web', 'Web')",
 	)
 	.execute(&db)
 	.await
 	.unwrap();
-	sqlx::query("INSERT INTO users (id, github_id, github_login, github_access_token) VALUES (1, 101, 'owner', '')").execute(&db).await.unwrap();
-	sqlx::query("INSERT INTO installations (id, user_id, github_installation_id, github_account_login, github_account_type, organization_id) VALUES (1, 1, 1001, 'acme', 'Organization', 1)").execute(&db).await.unwrap();
-	sqlx::query("INSERT INTO repositories (installation_id, github_repo_id, github_full_name, github_private) VALUES (1, 11, 'acme/web', 0)").execute(&db).await.unwrap();
-	sqlx::query("INSERT INTO project_repositories (project_id, repository_external_id, full_name) VALUES (1, 11, 'acme/web')").execute(&db).await.unwrap();
+	sql::query("INSERT INTO users (id, github_id, github_login, github_access_token) VALUES (1, 101, 'owner', '')").execute(&db).await.unwrap();
+	sql::query("INSERT INTO installations (id, user_id, github_installation_id, github_account_login, github_account_type, organization_id) VALUES (1, 1, 1001, 'acme', 'Organization', 1)").execute(&db).await.unwrap();
+	sql::query("INSERT INTO repositories (installation_id, github_repo_id, github_full_name, github_private) VALUES (1, 11, 'acme/web', 0)").execute(&db).await.unwrap();
+	sql::query("INSERT INTO project_repositories (project_id, repository_external_id, full_name) VALUES (1, 11, 'acme/web')").execute(&db).await.unwrap();
 
 	let secrets: AppSecrets = serde_json::from_value(json!({"database_url":"sqlite::memory:","jwt_secret":"test-feedback-signing","token_encryption_key":"test-token-encryption-key","github_client_id":"","github_client_secret":""})).unwrap();
 	let state = AppState::new(db, secrets).unwrap();

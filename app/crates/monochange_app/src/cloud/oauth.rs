@@ -375,7 +375,7 @@ async fn issue(
 	epoch: i64,
 	access: Access,
 	host: Option<&str>,
-) -> Result<String, sqlx::Error> {
+) -> Result<String, monochange_app_db::DbError> {
 	let token = format!("mcp_{}", uuid::Uuid::new_v4().simple());
 	let client = host.map_or_else(
 		|| access.as_str().to_owned(),

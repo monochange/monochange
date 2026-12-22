@@ -7,6 +7,7 @@ use axum::http::Request;
 use axum::http::StatusCode;
 use hmac::Hmac;
 use hmac::Mac;
+use monochange_app_db::sql;
 use sha2::Sha256;
 use tower::ServiceExt;
 
@@ -64,8 +65,8 @@ async fn first_installation_is_saved_before_the_installer_has_a_website_account(
 		"a valid installation must not fail its users foreign key"
 	);
 	assert_eq!(
-		sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM repositories")
-			.fetch_one(&db)
+		sql::query("SELECT COUNT(*) FROM repositories")
+			.one::<i64>(&db)
 			.await
 			.unwrap(),
 		1
@@ -141,15 +142,15 @@ async fn unrelated_signed_events_cannot_delete_or_create_installations() {
 	);
 	assert_eq!(deliver_event(&state, "issues", serde_json::json!({"action":"created","installation":installation(1002,"bob",202),"repositories":[]})).await, StatusCode::OK);
 	assert_eq!(
-		sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM installations")
-			.fetch_one(&state.db)
+		sql::query("SELECT COUNT(*) FROM installations")
+			.one::<i64>(&state.db)
 			.await
 			.unwrap(),
 		1
 	);
 	assert_eq!(
-		sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM repositories")
-			.fetch_one(&state.db)
+		sql::query("SELECT COUNT(*) FROM repositories")
+			.one::<i64>(&state.db)
 			.await
 			.unwrap(),
 		1
@@ -157,16 +158,16 @@ async fn unrelated_signed_events_cannot_delete_or_create_installations() {
 }
 
 async fn installation_tables(state: &AppState) -> [String; 3] {
-	let users = sqlx::query_scalar("SELECT json_group_array(json_array(id, github_id, github_login, github_avatar_url, github_access_token, email, plan_tier, created_at, updated_at)) FROM (SELECT * FROM users ORDER BY id)")
-		.fetch_one(&state.db)
+	let users = sql::query("SELECT json_group_array(json_array(id, github_id, github_login, github_avatar_url, github_access_token, email, plan_tier, created_at, updated_at)) FROM (SELECT * FROM users ORDER BY id)")
+		.one(&state.db)
 		.await
 		.unwrap();
-	let installations = sqlx::query_scalar("SELECT json_group_array(json_array(id, user_id, github_installation_id, github_account_login, github_account_type, target_type, created_at, updated_at)) FROM (SELECT * FROM installations ORDER BY id)")
-		.fetch_one(&state.db)
+	let installations = sql::query("SELECT json_group_array(json_array(id, user_id, github_installation_id, github_account_login, github_account_type, target_type, created_at, updated_at)) FROM (SELECT * FROM installations ORDER BY id)")
+		.one(&state.db)
 		.await
 		.unwrap();
-	let repositories = sqlx::query_scalar("SELECT json_group_array(json_array(id, installation_id, github_repo_id, github_full_name, github_private, monochange_config_hash, settings_json, plan_tier, created_at, updated_at)) FROM (SELECT * FROM repositories ORDER BY id)")
-		.fetch_one(&state.db)
+	let repositories = sql::query("SELECT json_group_array(json_array(id, installation_id, github_repo_id, github_full_name, github_private, monochange_config_hash, settings_json, plan_tier, created_at, updated_at)) FROM (SELECT * FROM repositories ORDER BY id)")
+		.one(&state.db)
 		.await
 		.unwrap();
 	[users, installations, repositories]
@@ -194,15 +195,15 @@ async fn signed_repository_events_cannot_delete_the_parent_installation() {
 		StatusCode::OK
 	);
 	assert_eq!(
-		sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM installations")
-			.fetch_one(&state.db)
+		sql::query("SELECT COUNT(*) FROM installations")
+			.one::<i64>(&state.db)
 			.await
 			.unwrap(),
 		0
 	);
 	assert_eq!(
-		sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM repositories")
-			.fetch_one(&state.db)
+		sql::query("SELECT COUNT(*) FROM repositories")
+			.one::<i64>(&state.db)
 			.await
 			.unwrap(),
 		0
@@ -234,8 +235,8 @@ async fn signed_installation_events_cannot_add_repositories() {
 		StatusCode::OK
 	);
 	assert_eq!(
-		sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM repositories")
-			.fetch_one(&state.db)
+		sql::query("SELECT COUNT(*) FROM repositories")
+			.one::<i64>(&state.db)
 			.await
 			.unwrap(),
 		2
@@ -249,27 +250,27 @@ fn installation(id: i64, owner: &str, owner_id: i64) -> serde_json::Value {
 #[tokio::test]
 async fn existing_oauth_identity_keeps_its_token_and_receives_the_installation() {
 	let state = configured_state().await;
-	sqlx::query("INSERT INTO users (id, github_id, github_login, github_access_token) VALUES (7, 101, 'alice', 'existing-test-token')").execute(&state.db).await.unwrap();
+	sql::query("INSERT INTO users (id, github_id, github_login, github_access_token) VALUES (7, 101, 'alice', 'existing-test-token')").execute(&state.db).await.unwrap();
 	let event = serde_json::json!({"action":"created","installation":installation(1001,"alice",101),"repositories":[{"id":11,"full_name":"alice/private","private":true}]});
 	assert_eq!(deliver(&state, event.clone()).await, StatusCode::OK);
 	assert_eq!(deliver(&state, event).await, StatusCode::OK);
 	assert_eq!(
-		sqlx::query_scalar::<_, i32>("SELECT user_id FROM installations")
-			.fetch_one(&state.db)
+		sql::query("SELECT user_id FROM installations")
+			.one::<i32>(&state.db)
 			.await
 			.unwrap(),
 		7
 	);
 	assert_eq!(
-		sqlx::query_scalar::<_, String>("SELECT github_access_token FROM users WHERE id = 7")
-			.fetch_one(&state.db)
+		sql::query("SELECT github_access_token FROM users WHERE id = 7")
+			.one::<String>(&state.db)
 			.await
 			.unwrap(),
 		"existing-test-token"
 	);
 	assert_eq!(
-		sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM repositories")
-			.fetch_one(&state.db)
+		sql::query("SELECT COUNT(*) FROM repositories")
+			.one::<i64>(&state.db)
 			.await
 			.unwrap(),
 		1
@@ -282,12 +283,10 @@ async fn organization_installation_is_connected_to_the_verified_installer() {
 	let event = serde_json::json!({"action":"created","installation":{"id":1001,"account":{"id":900,"login":"team","type":"Organization"}},"sender":{"id":101,"login":"alice"},"repositories":[{"id":11,"full_name":"team/project","private":true}]});
 	assert_eq!(deliver(&state, event).await, StatusCode::OK);
 	assert_eq!(
-		sqlx::query_scalar::<_, i64>(
-			"SELECT u.github_id FROM users u JOIN installations i ON i.user_id = u.id"
-		)
-		.fetch_one(&state.db)
-		.await
-		.unwrap(),
+		sql::query("SELECT u.github_id FROM users u JOIN installations i ON i.user_id = u.id")
+			.one::<i64>(&state.db)
+			.await
+			.unwrap(),
 		101
 	);
 }
@@ -304,15 +303,15 @@ async fn missing_owner_is_rejected_without_partial_installation_state() {
 		StatusCode::BAD_REQUEST
 	);
 	assert_eq!(
-		sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM installations")
-			.fetch_one(&state.db)
+		sql::query("SELECT COUNT(*) FROM installations")
+			.one::<i64>(&state.db)
 			.await
 			.unwrap(),
 		0
 	);
 	assert_eq!(
-		sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM users")
-			.fetch_one(&state.db)
+		sql::query("SELECT COUNT(*) FROM users")
+			.one::<i64>(&state.db)
 			.await
 			.unwrap(),
 		0
@@ -349,8 +348,8 @@ async fn repository_lifecycle_is_scoped_to_its_installation() {
 		StatusCode::OK
 	);
 	assert_eq!(
-		sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM repositories WHERE github_repo_id = 21")
-			.fetch_one(&state.db)
+		sql::query("SELECT COUNT(*) FROM repositories WHERE github_repo_id = 21")
+			.one::<i64>(&state.db)
 			.await
 			.unwrap(),
 		1
@@ -366,12 +365,10 @@ async fn repository_lifecycle_is_scoped_to_its_installation() {
 		StatusCode::OK
 	);
 	assert_eq!(
-		sqlx::query_scalar::<_, String>(
-			"SELECT target_type FROM installations WHERE github_installation_id = 1001"
-		)
-		.fetch_one(&state.db)
-		.await
-		.unwrap(),
+		sql::query("SELECT target_type FROM installations WHERE github_installation_id = 1001")
+			.one::<String>(&state.db)
+			.await
+			.unwrap(),
 		"suspended"
 	);
 	assert_eq!(
@@ -383,12 +380,10 @@ async fn repository_lifecycle_is_scoped_to_its_installation() {
 		StatusCode::OK
 	);
 	assert_eq!(
-		sqlx::query_scalar::<_, String>(
-			"SELECT target_type FROM installations WHERE github_installation_id = 1001"
-		)
-		.fetch_one(&state.db)
-		.await
-		.unwrap(),
+		sql::query("SELECT target_type FROM installations WHERE github_installation_id = 1001")
+			.one::<String>(&state.db)
+			.await
+			.unwrap(),
 		"selected"
 	);
 	assert_eq!(
@@ -408,8 +403,8 @@ async fn repository_lifecycle_is_scoped_to_its_installation() {
 		StatusCode::OK
 	);
 	assert_eq!(
-		sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM repositories")
-			.fetch_one(&state.db)
+		sql::query("SELECT COUNT(*) FROM repositories")
+			.one::<i64>(&state.db)
 			.await
 			.unwrap(),
 		1
@@ -430,10 +425,10 @@ async fn installations_record_their_organisation_for_projects() {
 	)
 	.await;
 	assert_eq!(status, StatusCode::OK);
-	let (organization_id, login, account_type): (i32, String, String) = sqlx::query_as(
+	let (organization_id, login, account_type): (i32, String, String) = sql::query(
 		"SELECT o.id, o.github_login, o.account_type FROM organizations o JOIN installations i ON i.organization_id = o.id WHERE i.github_installation_id = 2001",
 	)
-	.fetch_one(&state.db)
+	.one(&state.db)
 	.await
 	.unwrap();
 	assert_eq!(login, "acme");
@@ -452,8 +447,8 @@ async fn installations_record_their_organisation_for_projects() {
 	.await;
 	assert_eq!(status, StatusCode::OK);
 	let renamed: (i32, String, Option<String>) =
-		sqlx::query_as("SELECT id, github_login, github_avatar_url FROM organizations")
-			.fetch_one(&state.db)
+		sql::query("SELECT id, github_login, github_avatar_url FROM organizations")
+			.one(&state.db)
 			.await
 			.unwrap();
 	assert_eq!(renamed.0, organization_id);
@@ -552,8 +547,8 @@ async fn sparse_new_installation_webhooks_return_400_log_missing_field_and_creat
 		);
 
 		for table in ["installations", "users", "organizations", "repositories"] {
-			let count: i64 = sqlx::query_scalar(&format!("SELECT COUNT(*) FROM {table}"))
-				.fetch_one(&state.db)
+			let count: i64 = sql::query(format!("SELECT COUNT(*) FROM {table}"))
+				.one(&state.db)
 				.await
 				.unwrap();
 			assert_eq!(
@@ -602,11 +597,11 @@ async fn accepted_feedback(state: &AppState) -> crate::feedback::ProjectScope {
 	)
 	.await;
 	assert_eq!(status, StatusCode::OK);
-	sqlx::query("INSERT INTO projects (id, organization_id, slug, name) SELECT 1, id, 'invoices', 'Invoices' FROM organizations")
+	sql::query("INSERT INTO projects (id, organization_id, slug, name) SELECT 1, id, 'invoices', 'Invoices' FROM organizations")
 		.execute(&state.db)
 		.await
 		.unwrap();
-	sqlx::query("INSERT INTO project_repositories (project_id, repository_external_id, full_name) VALUES (1, 31, 'acme/web'), (1, 32, 'acme/api')")
+	sql::query("INSERT INTO project_repositories (project_id, repository_external_id, full_name) VALUES (1, 31, 'acme/web'), (1, 32, 'acme/api')")
 		.execute(&state.db)
 		.await
 		.unwrap();
@@ -658,8 +653,8 @@ async fn feedback_stage(state: &AppState, scope: &crate::feedback::ProjectScope)
 }
 
 async fn feedback_version(state: &AppState) -> i64 {
-	sqlx::query_scalar("SELECT version FROM project_feedback WHERE project_id = 1")
-		.fetch_one(&state.db)
+	sql::query("SELECT version FROM project_feedback WHERE project_id = 1")
+		.one(&state.db)
 		.await
 		.unwrap()
 }
@@ -774,7 +769,7 @@ async fn delivery_payloads_must_be_well_formed_and_storage_failures_are_reported
 		.await,
 		StatusCode::BAD_REQUEST
 	);
-	sqlx::query("DROP TABLE project_feedback")
+	sql::query("DROP TABLE project_feedback")
 		.execute(&state.db)
 		.await
 		.unwrap();
@@ -922,13 +917,13 @@ async fn setup_transfer_state(
 		StatusCode::OK
 	);
 
-	let alice_user_id: i32 = sqlx::query_scalar("SELECT id FROM users WHERE github_id = 101")
-		.fetch_one(&state.db)
+	let alice_user_id: i32 = sql::query("SELECT id FROM users WHERE github_id = 101")
+		.one(&state.db)
 		.await
 		.unwrap();
 	let (repo_id, installation_id): (i32, i32) =
-		sqlx::query_as("SELECT id, installation_id FROM repositories WHERE github_repo_id = 90001")
-			.fetch_one(&state.db)
+		sql::query("SELECT id, installation_id FROM repositories WHERE github_repo_id = 90001")
+			.one(&state.db)
 			.await
 			.unwrap();
 	let alice_key = create_user_key(
@@ -1037,8 +1032,8 @@ async fn repository_transfer_added_then_removed_clears_previous_owners_model_key
 	);
 
 	// Link must be deleted from repository_model_links.
-	let link_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM repository_model_links")
-		.fetch_one(&state.db)
+	let link_count: i64 = sql::query("SELECT COUNT(*) FROM repository_model_links")
+		.one(&state.db)
 		.await
 		.unwrap();
 	assert_eq!(link_count, 0);
@@ -1097,8 +1092,8 @@ async fn repository_transfer_removed_then_added_clears_previous_owners_model_key
 		StatusCode::OK
 	);
 
-	let link_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM repository_model_links")
-		.fetch_one(&state.db)
+	let link_count: i64 = sql::query("SELECT COUNT(*) FROM repository_model_links")
+		.one(&state.db)
 		.await
 		.unwrap();
 	assert_eq!(link_count, 0);
@@ -1143,8 +1138,8 @@ async fn installation_created_for_new_owner_clears_previous_owners_model_key_lin
 		StatusCode::OK
 	);
 
-	let link_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM repository_model_links")
-		.fetch_one(&state.db)
+	let link_count: i64 = sql::query("SELECT COUNT(*) FROM repository_model_links")
+		.one(&state.db)
 		.await
 		.unwrap();
 	assert_eq!(link_count, 0);
@@ -1192,11 +1187,10 @@ async fn resyncing_repository_within_same_installation_keeps_model_key_link() {
 		StatusCode::OK
 	);
 
-	let linked_key_id: Option<i32> =
-		sqlx::query_scalar("SELECT model_key_id FROM repository_model_links")
-			.fetch_optional(&state.db)
-			.await
-			.unwrap();
+	let linked_key_id: Option<i32> = sql::query("SELECT model_key_id FROM repository_model_links")
+		.first(&state.db)
+		.await
+		.unwrap();
 	assert_eq!(linked_key_id, Some(alice_key_id));
 
 	// A different owner claiming repo 90001 before any transfer webhook arrives
@@ -1234,16 +1228,16 @@ async fn webhooks_populate_and_update_installation_github_account_id() {
 		.await,
 		StatusCode::OK
 	);
-	let stored: Option<i64> = sqlx::query_scalar(
+	let stored: Option<i64> = sql::query(
 		"SELECT github_account_id FROM installations WHERE github_installation_id = 4001",
 	)
-	.fetch_one(&state.db)
+	.one(&state.db)
 	.await
 	.unwrap();
 	assert_eq!(stored, Some(7001));
 
 	// Simulate an older installation row whose github_account_id was NULL before migration 010.
-	sqlx::query(
+	sql::query(
 		"UPDATE installations SET github_account_id = NULL WHERE github_installation_id = 4001",
 	)
 	.execute(&state.db)
@@ -1264,16 +1258,16 @@ async fn webhooks_populate_and_update_installation_github_account_id() {
 		.await,
 		StatusCode::OK
 	);
-	let backfilled: Option<i64> = sqlx::query_scalar(
+	let backfilled: Option<i64> = sql::query(
 		"SELECT github_account_id FROM installations WHERE github_installation_id = 4001",
 	)
-	.fetch_one(&state.db)
+	.one(&state.db)
 	.await
 	.unwrap();
 	assert_eq!(backfilled, Some(7001));
 
 	// Suspension/unsuspension webhooks also populate github_account_id when present.
-	sqlx::query(
+	sql::query(
 		"UPDATE installations SET github_account_id = NULL WHERE github_installation_id = 4001",
 	)
 	.execute(&state.db)
@@ -1290,10 +1284,10 @@ async fn webhooks_populate_and_update_installation_github_account_id() {
 		.await,
 		StatusCode::OK
 	);
-	let after_suspend: Option<i64> = sqlx::query_scalar(
+	let after_suspend: Option<i64> = sql::query(
 		"SELECT github_account_id FROM installations WHERE github_installation_id = 4001",
 	)
-	.fetch_one(&state.db)
+	.one(&state.db)
 	.await
 	.unwrap();
 	assert_eq!(after_suspend, Some(7001));
@@ -1340,12 +1334,12 @@ async fn sparse_existing_installation_and_suspend_webhooks_preserve_account_meta
 		);
 
 		let (account_id, login, account_type, org_id): (Option<i64>, String, String, Option<i32>) =
-			sqlx::query_as(
+			sql::query(
 				"SELECT github_account_id, github_account_login, github_account_type, organization_id
 				 FROM installations
 				 WHERE github_installation_id = 5001",
 			)
-			.fetch_one(&state.db)
+			.one(&state.db)
 			.await
 			.unwrap();
 		assert_eq!(account_id, Some(8001));
@@ -1356,7 +1350,7 @@ async fn sparse_existing_installation_and_suspend_webhooks_preserve_account_meta
 
 	// Sparse suspend/unsuspend with NULL github_account_id must update target_type
 	// without filling github_account_id from a partial account payload.
-	sqlx::query(
+	sql::query(
 		"UPDATE installations SET github_account_id = NULL WHERE github_installation_id = 5001",
 	)
 	.execute(&state.db)
@@ -1373,10 +1367,10 @@ async fn sparse_existing_installation_and_suspend_webhooks_preserve_account_meta
 		.await,
 		StatusCode::OK
 	);
-	let (target_type, account_id): (String, Option<i64>) = sqlx::query_as(
+	let (target_type, account_id): (String, Option<i64>) = sql::query(
 		"SELECT target_type, github_account_id FROM installations WHERE github_installation_id = 5001",
 	)
-	.fetch_one(&state.db)
+	.one(&state.db)
 	.await
 	.unwrap();
 	assert_eq!(target_type, "suspended");
@@ -1402,13 +1396,12 @@ async fn webhook_refused_link_rolls_back_and_leaves_github_account_id_unchanged(
 		.await,
 		StatusCode::OK
 	);
-	let orig_org_id: i32 = sqlx::query_scalar(
-		"SELECT organization_id FROM installations WHERE github_installation_id = 6001",
-	)
-	.fetch_one(&state.db)
-	.await
-	.unwrap();
-	sqlx::query(
+	let orig_org_id: i32 =
+		sql::query("SELECT organization_id FROM installations WHERE github_installation_id = 6001")
+			.one(&state.db)
+			.await
+			.unwrap();
+	sql::query(
 		"UPDATE installations SET github_account_id = NULL WHERE github_installation_id = 6001",
 	)
 	.execute(&state.db)
@@ -1432,12 +1425,12 @@ async fn webhook_refused_link_rolls_back_and_leaves_github_account_id_unchanged(
 		StatusCode::OK
 	);
 	let (account_id, login, account_type, org_id): (Option<i64>, String, String, Option<i32>) =
-		sqlx::query_as(
+		sql::query(
 			"SELECT github_account_id, github_account_login, github_account_type, organization_id
 			 FROM installations
 			 WHERE github_installation_id = 6001",
 		)
-		.fetch_one(&state.db)
+		.one(&state.db)
 		.await
 		.unwrap();
 	assert_eq!(account_id, None);
@@ -1445,16 +1438,15 @@ async fn webhook_refused_link_rolls_back_and_leaves_github_account_id_unchanged(
 	assert_eq!(account_type, "Organization");
 	assert_eq!(org_id, Some(orig_org_id));
 	let injected_repo: i64 =
-		sqlx::query_scalar("SELECT COUNT(*) FROM repositories WHERE github_repo_id = 96002")
-			.fetch_one(&state.db)
+		sql::query("SELECT COUNT(*) FROM repositories WHERE github_repo_id = 96002")
+			.one(&state.db)
 			.await
 			.unwrap();
 	assert_eq!(injected_repo, 0);
-	let org_b_count: i64 =
-		sqlx::query_scalar("SELECT COUNT(*) FROM organizations WHERE github_id = 9999")
-			.fetch_one(&state.db)
-			.await
-			.unwrap();
+	let org_b_count: i64 = sql::query("SELECT COUNT(*) FROM organizations WHERE github_id = 9999")
+		.one(&state.db)
+		.await
+		.unwrap();
 	assert_eq!(org_b_count, 0);
 
 	// 2. Conflicting `suspend` webhook still suspends the installation while rolling back
@@ -1470,19 +1462,18 @@ async fn webhook_refused_link_rolls_back_and_leaves_github_account_id_unchanged(
 		.await,
 		StatusCode::OK
 	);
-	let (target_type, account_id_after_suspend): (String, Option<i64>) = sqlx::query_as(
+	let (target_type, account_id_after_suspend): (String, Option<i64>) = sql::query(
 		"SELECT target_type, github_account_id FROM installations WHERE github_installation_id = 6001",
 	)
-	.fetch_one(&state.db)
+	.one(&state.db)
 	.await
 	.unwrap();
 	assert_eq!(target_type, "suspended");
 	assert_eq!(account_id_after_suspend, None);
-	let org_b_count: i64 =
-		sqlx::query_scalar("SELECT COUNT(*) FROM organizations WHERE github_id = 9999")
-			.fetch_one(&state.db)
-			.await
-			.unwrap();
+	let org_b_count: i64 = sql::query("SELECT COUNT(*) FROM organizations WHERE github_id = 9999")
+		.one(&state.db)
+		.await
+		.unwrap();
 	assert_eq!(org_b_count, 0);
 }
 
@@ -1537,11 +1528,11 @@ async fn sync_installation_begin_immediate_waits_for_concurrent_dashboard_writer
 		StatusCode::OK
 	);
 	let installation_row_id: i32 =
-		sqlx::query_scalar("SELECT id FROM installations WHERE github_installation_id = 7001")
-			.fetch_one(&db)
+		sql::query("SELECT id FROM installations WHERE github_installation_id = 7001")
+			.one(&db)
 			.await
 			.unwrap();
-	sqlx::query("UPDATE installations SET github_account_id = NULL WHERE id = $1")
+	sql::query("UPDATE installations SET github_account_id = NULL WHERE id = ?1")
 		.bind(installation_row_id)
 		.execute(&db)
 		.await
@@ -1551,7 +1542,7 @@ async fn sync_installation_begin_immediate_waits_for_concurrent_dashboard_writer
 	// while a webhook delivery runs concurrently. With a deferred transaction, the webhook
 	// would read first and fail with SQLITE_BUSY_SNAPSHOT when upgrading to a write lock;
 	// with BEGIN IMMEDIATE it waits on busy_timeout and commits cleanly after we release.
-	let mut dashboard_tx = db.begin_with("BEGIN IMMEDIATE").await.unwrap();
+	let dashboard_tx = db.begin().await.unwrap();
 	let webhook_state = state.clone();
 	let webhook_task = tokio::spawn(async move {
 		deliver(
@@ -1568,7 +1559,7 @@ async fn sync_installation_begin_immediate_waits_for_concurrent_dashboard_writer
 
 	tokio::time::sleep(std::time::Duration::from_millis(60)).await;
 	let outcome = monochange_app_db::projects::link_installation_organization(
-		&mut dashboard_tx,
+		&dashboard_tx,
 		installation_row_id,
 		&monochange_app_db::projects::AccountIdentity {
 			provider: monochange_app_db::projects::GITHUB.to_owned(),
@@ -1593,13 +1584,13 @@ async fn sync_installation_begin_immediate_waits_for_concurrent_dashboard_writer
 		"BEGIN IMMEDIATE webhook must wait for concurrent dashboard commit instead of failing with SQLITE_BUSY_SNAPSHOT"
 	);
 
-	let (repo_count, account_id): (i64, Option<i64>) = sqlx::query_as(
+	let (repo_count, account_id): (i64, Option<i64>) = sql::query(
 		"SELECT (SELECT COUNT(*) FROM repositories WHERE installation_id = i.id), i.github_account_id
 		 FROM installations i
-		 WHERE i.id = $1",
+		 WHERE i.id = ?1",
 	)
 	.bind(installation_row_id)
-	.fetch_one(&db)
+	.one(&db)
 	.await
 	.unwrap();
 	assert_eq!(repo_count, 2);

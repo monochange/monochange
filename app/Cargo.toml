@@ -26,6 +26,7 @@ server_fn = { version = "0.9.0-rc1", default-features = false }
 # every leptoskit lockfile in one deliberate change.
 leptoskit_axum = { version = "0.5.1", default-features = false }
 leptoskit_config = { version = "0.5.1", default-features = false }
+leptoskit_db = { version = "0.5.1", default-features = false, features = ["sqlite"] }
 leptoskit_mcp = { version = "0.5.1", default-features = false, features = ["server"] }
 leptoskit_router = { version = "0.5.1", default-features = false }
 leptoskit_rpc = { version = "0.5.1", default-features = false }
@@ -43,9 +44,6 @@ tower = "0.5"
 tower-http = { version = "0.6", features = ["fs", "cors", "trace"] }
 # Rate limiting (GCRA). Jitter is off: it pulls in `rand` and we have no use for it.
 governor = { version = "0.10", default-features = false, features = ["std", "dashmap", "quanta"] }
-
-# Database
-sqlx = { version = "0.8", features = ["runtime-tokio", "sqlite", "chrono", "uuid"] }
 
 # Secrets
 monosecret = { version = "0.5.5", default-features = false, features = ["runtime"] }

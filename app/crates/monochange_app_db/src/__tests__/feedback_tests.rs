@@ -9,15 +9,16 @@ use super::list_notifications;
 use super::load_feedback;
 use super::save_feedback;
 use crate::DbPool;
+use crate::sql;
 
 async fn pool() -> DbPool {
 	let pool = crate::create_pool("sqlite::memory:").await.unwrap();
 	crate::run_migrations(&pool).await.unwrap();
-	sqlx::query("INSERT INTO organizations (id, github_id, github_login) VALUES (1, 5001, 'acme')")
+	sql::query("INSERT INTO organizations (id, github_id, github_login) VALUES (1, 5001, 'acme')")
 		.execute(&pool)
 		.await
 		.unwrap();
-	sqlx::query(
+	sql::query(
 		"INSERT INTO projects (id, organization_id, slug, name) VALUES (1, 1, 'invoices', 'Invoices')",
 	)
 	.execute(&pool)
@@ -141,21 +142,15 @@ async fn notifications_are_listed_newest_first_per_recipient() {
 #[tokio::test]
 async fn database_failures_surface() {
 	let pool = pool().await;
-	pool.close().await;
+	pool.run_script(
+		"ALTER TABLE project_feedback RENAME TO project_feedback_unavailable;
+		 ALTER TABLE feedback_notifications RENAME TO feedback_notifications_unavailable;",
+	)
+	.await
+	.unwrap();
 	assert!(load_feedback(&pool, 1).await.is_err());
 	assert!(save_feedback(&pool, 1, "{}", None, &[]).await.is_err());
 	assert!(list_notifications(&pool, 1, "a", 1).await.is_err());
-}
-
-#[test]
-fn migration_creates_and_drops_feedback_tables() {
-	use crate::SqlMigration;
-	let writer = crate::CreateProjectFeedback;
-	let up = writer.up_sql().join("\n");
-	assert!(up.contains("CREATE TABLE IF NOT EXISTS project_feedback"));
-	assert!(up.contains("CREATE TABLE IF NOT EXISTS feedback_notifications"));
-	let down = writer.down_sql().join("\n");
-	assert!(down.contains("DROP TABLE IF EXISTS project_feedback;"));
 }
 
 #[tokio::test]
@@ -167,7 +162,7 @@ async fn load_feedback_stage_counts_batches_projects_and_ignores_malformed_json(
 			.unwrap()
 			.is_empty()
 	);
-	sqlx::query(
+	sql::query(
 		"INSERT INTO projects (id, organization_id, slug, name) VALUES (2, 1, 'corrupt', 'Corrupt'), (3, 1, 'empty', 'Empty')",
 	)
 	.execute(&pool)

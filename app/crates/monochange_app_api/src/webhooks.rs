@@ -14,6 +14,8 @@ use axum::Json;
 use axum::extract::State;
 use axum::http::HeaderMap;
 use axum::http::StatusCode;
+use monochange_app_db::DbError;
+use monochange_app_db::sql;
 use monochange_app_feedback::PullRequestRef;
 use monochange_app_feedback::ReleaseLink;
 use serde::Deserialize;
@@ -210,7 +212,7 @@ async fn record_merged_pr_for_velocity(state: &AppState, payload: &DeliveryPaylo
 	)
 	.await
 	{
-		tracing::warn!(%error, github_repo_id = payload.repository.id, "failed to record merged PR for velocity tracking");
+		tracing::warn!(error = %monochange_app_db::describe(&error), github_repo_id = payload.repository.id, "failed to record merged PR for velocity tracking");
 	} else {
 		crate::release_cut_setup::invalidate_release_cut_suggestion_cache(
 			state,
@@ -237,7 +239,7 @@ async fn delivery_event(
 	let advanced = crate::feedback::observe_delivery(state, github_repo_id, &delivery)
 		.await
 		.map_err(|error| {
-			tracing::error!(%error, "feedback delivery failed");
+			tracing::error!(error = %monochange_app_db::describe(&error), "feedback delivery failed");
 			(
 				StatusCode::INTERNAL_SERVER_ERROR,
 				Json(WebhookError {
@@ -486,18 +488,14 @@ async fn sync_installation(
 	// Use BEGIN IMMEDIATE so concurrent dashboard resync commits wait on
 	// SQLite's busy_timeout instead of failing a deferred read-then-write
 	// transaction with SQLITE_BUSY_SNAPSHOT.
-	let mut transaction = state
-		.db
-		.begin_with("BEGIN IMMEDIATE")
-		.await
-		.map_err(|error| db_error(&error))?;
+	let transaction = state.db.begin().await.map_err(|error| db_error(&error))?;
 	let account = installation.account.as_ref();
 	let complete_identity = InstallationAccount::complete_identity(account);
 
 	let existing_installation: Option<i32> =
-		sqlx::query_scalar("SELECT id FROM installations WHERE github_installation_id = $1")
+		sql::query("SELECT id FROM installations WHERE github_installation_id = ?1")
 			.bind(installation.id)
-			.fetch_optional(&mut *transaction)
+			.first(&transaction)
 			.await
 			.map_err(|error| db_error(&error))?;
 
@@ -507,7 +505,7 @@ async fn sync_installation(
 		match complete_identity {
 			Ok(identity) => {
 				match monochange_app_db::projects::link_installation_organization(
-					&mut transaction,
+					&transaction,
 					installation_id,
 					&identity,
 				)
@@ -582,29 +580,29 @@ async fn sync_installation(
 			));
 		};
 
-		let user_id: i32 = sqlx::query_scalar(
+		let user_id: i32 = sql::query(
 			"INSERT INTO users (github_id, github_login, github_access_token)
-			 VALUES ($1, $2, '') ON CONFLICT(github_id) DO UPDATE SET github_login = excluded.github_login RETURNING id",
+			 VALUES (?1, ?2, '') ON CONFLICT(github_id) DO UPDATE SET github_login = excluded.github_login RETURNING id",
 		)
 		.bind(github_id)
 		.bind(owner_login)
-		.fetch_one(&mut *transaction)
+		.one(&transaction)
 		.await
 		.map_err(|error| db_error(&error))?;
-		let id: i32 = sqlx::query_scalar(
+		let id: i32 = sql::query(
 			"INSERT INTO installations (user_id, github_installation_id, github_account_id, github_account_login, github_account_type, target_type)
-			 VALUES ($1, $2, NULL, $3, $4, 'selected') RETURNING id",
+			 VALUES (?1, ?2, NULL, ?3, ?4, 'selected') RETURNING id",
 		)
 		.bind(user_id)
 		.bind(installation.id)
 		.bind(&identity.login)
 		.bind(&identity.account_type)
-		.fetch_one(&mut *transaction)
+		.one(&transaction)
 		.await
 		.map_err(|error| db_error(&error))?;
 
 		match monochange_app_db::projects::link_installation_organization(
-			&mut transaction,
+			&transaction,
 			id,
 			&identity,
 		)
@@ -627,11 +625,11 @@ async fn sync_installation(
 
 	for repository in repositories {
 		if add {
-			let existing: Option<(i32, i32)> = sqlx::query_as(
-				"SELECT id, installation_id FROM repositories WHERE github_repo_id = $1",
+			let existing: Option<(i32, i32)> = sql::query(
+				"SELECT id, installation_id FROM repositories WHERE github_repo_id = ?1",
 			)
 			.bind(repository.id)
-			.fetch_optional(&mut *transaction)
+			.first(&transaction)
 			.await
 			.map_err(|error| db_error(&error))?;
 
@@ -639,44 +637,44 @@ async fn sync_installation(
 				if existing_installation_id != installation_id {
 					// A repository moving to a different installation must never
 					// inherit the previous owner's personal model key link.
-					sqlx::query("DELETE FROM repository_model_links WHERE repository_id = $1")
+					sql::query("DELETE FROM repository_model_links WHERE repository_id = ?1")
 						.bind(repo_id)
-						.execute(&mut *transaction)
+						.execute(&transaction)
 						.await
 						.map_err(|error| db_error(&error))?;
 				}
-				sqlx::query(
-					"UPDATE repositories SET installation_id = $2, github_full_name = $3, github_private = $4, updated_at = $5 WHERE github_repo_id = $1",
+				sql::query(
+					"UPDATE repositories SET installation_id = ?2, github_full_name = ?3, github_private = ?4, updated_at = ?5 WHERE github_repo_id = ?1",
 				)
 				.bind(repository.id)
 				.bind(installation_id)
 				.bind(&repository.full_name)
 				.bind(repository.private)
 				.bind(chrono::Utc::now().to_rfc3339())
-				.execute(&mut *transaction)
+				.execute(&transaction)
 				.await
 				.map_err(|error| db_error(&error))?;
 			} else {
-				sqlx::query(
+				sql::query(
 					"INSERT INTO repositories (installation_id, github_repo_id, github_full_name, github_private, created_at, updated_at)
-					 VALUES ($1, $2, $3, $4, $5, $5)",
+					 VALUES (?1, ?2, ?3, ?4, ?5, ?5)",
 				)
 				.bind(installation_id)
 				.bind(repository.id)
 				.bind(&repository.full_name)
 				.bind(repository.private)
 				.bind(chrono::Utc::now().to_rfc3339())
-					.execute(&mut *transaction)
+					.execute(&transaction)
 				.await
 				.map_err(|error| db_error(&error))?;
 			}
 		} else {
-			sqlx::query(
-				"DELETE FROM repositories WHERE github_repo_id = $1 AND installation_id = $2",
+			sql::query(
+				"DELETE FROM repositories WHERE github_repo_id = ?1 AND installation_id = ?2",
 			)
 			.bind(repository.id)
 			.bind(installation_id)
-			.execute(&mut *transaction)
+			.execute(&transaction)
 			.await
 			.map_err(|error| db_error(&error))?;
 		}
@@ -699,7 +697,7 @@ async fn delete_installation_repositories(
 	state: &AppState,
 	github_installation_id: i64,
 ) -> Result<StatusCode, (StatusCode, Json<WebhookError>)> {
-	sqlx::query("DELETE FROM installations WHERE github_installation_id = $1")
+	sql::query("DELETE FROM installations WHERE github_installation_id = ?1")
 		.bind(github_installation_id)
 		.execute(&state.db)
 		.await
@@ -718,22 +716,18 @@ async fn set_installation_suspended(
 	suspended: bool,
 ) -> Result<StatusCode, (StatusCode, Json<WebhookError>)> {
 	let target_type = if suspended { "suspended" } else { "selected" };
-	let mut transaction = state
-		.db
-		.begin_with("BEGIN IMMEDIATE")
-		.await
-		.map_err(|error| db_error(&error))?;
-	let installation_id: Option<i32> = sqlx::query_scalar(
+	let transaction = state.db.begin().await.map_err(|error| db_error(&error))?;
+	let installation_id: Option<i32> = sql::query(
 		"UPDATE installations
-		 SET target_type = $2,
-		     updated_at = $3
-		 WHERE github_installation_id = $1
+		 SET target_type = ?2,
+		     updated_at = ?3
+		 WHERE github_installation_id = ?1
 		 RETURNING id",
 	)
 	.bind(installation.id)
 	.bind(target_type)
 	.bind(chrono::Utc::now().to_rfc3339())
-	.fetch_optional(&mut *transaction)
+	.first(&transaction)
 	.await
 	.map_err(|error| db_error(&error))?;
 
@@ -743,7 +737,7 @@ async fn set_installation_suspended(
 				// Non-Linked outcomes roll back link_installation_organization's
 				// nested savepoint while preserving the target_type suspension update.
 				match monochange_app_db::projects::link_installation_organization(
-					&mut transaction,
+					&transaction,
 					installation_id,
 					&identity,
 				)
@@ -779,8 +773,8 @@ async fn set_installation_suspended(
 	Ok(StatusCode::OK)
 }
 
-fn db_error(error: &sqlx::Error) -> (StatusCode, Json<WebhookError>) {
-	tracing::error!(%error, "webhook database error");
+fn db_error(error: &DbError) -> (StatusCode, Json<WebhookError>) {
+	tracing::error!(error = %monochange_app_db::describe(error), "webhook database error");
 	(
 		StatusCode::INTERNAL_SERVER_ERROR,
 		Json(WebhookError {

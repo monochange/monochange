@@ -4,7 +4,7 @@ This is a single-writer migration. The old and new processes must never accept w
 
 ## What moves
 
-The website and projects bundles share the leptoskit Axum process with GitHub callbacks, webhooks, hosted release APIs, feedback, MCP and the automation worker. Both browser bundles still use Leptos SSR and hydration. The server retains SQLx and the existing SQLite migrations. No identity conversion or password reset is needed. The Android and iOS guests, browser extension and repository CLI continue using the same canonical origin and their existing protocols.
+The website and projects bundles share the leptoskit Axum process with GitHub callbacks, webhooks, hosted release APIs, feedback, MCP and the automation worker. Both browser bundles still use Leptos SSR and hydration. The server uses leptoskit's database layer on the existing SQLite tables and carries over their migration history. No identity conversion or password reset is needed. The Android and iOS guests, browser extension and repository CLI continue using the same canonical origin and their existing protocols.
 
 ## Before accepting a release
 
@@ -48,4 +48,4 @@ Before the target accepts writes, stop it and route back to the untouched old ap
 
 The container runs an encrypted backup before migrations and hourly thereafter. Failed periodic attempts log an error and retry every five minutes. Alert outside the application when the latest successful snapshot is older than 75 minutes, a backup fails, the loop exits, or disk space runs low. Hourly backups can lose writes since the last successful snapshot during a disaster. They do not replace the final write freeze. Schedule repository checks, independent restore drills and retention with operator credentials. Test a full restore after changing keys, database schema or storage providers.
 
-The SQLite deployment has one writer and one replica. Increase compute within those limits. Migrate before reaching the fixed volume capacity. Monitor request latency, lock time, backup duration, WAL size and queue depth. Horizontal scaling requires a shared database migration, distributed rate limits, worker coordination and a multi-replica test before raising the replica cap. Changing the dialect in configuration alone cannot migrate the SQLx queries or data.
+The SQLite deployment has one writer and one replica. Increase compute within those limits. Migrate before reaching the fixed volume capacity. Monitor request latency, lock time, backup duration, WAL size and queue depth. Horizontal scaling requires a shared database migration, distributed rate limits, worker coordination and a multi-replica test before raising the replica cap. Changing the dialect in configuration alone cannot migrate the SQLite queries or data.

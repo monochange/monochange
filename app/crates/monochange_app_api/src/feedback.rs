@@ -12,8 +12,10 @@
 //! Starting an agent build dispatches first and records the build after, for
 //! the same reason.
 
+use monochange_app_db::DbError;
 use monochange_app_db::feedback::NotificationRecord;
 use monochange_app_db::feedback::SaveOutcome;
+use monochange_app_db::sql;
 use monochange_app_feedback::BuildRequest;
 use monochange_app_feedback::CadenceSnapshot;
 use monochange_app_feedback::ContributorTask;
@@ -54,7 +56,7 @@ const UPDATE_ATTEMPTS: usize = 3;
 #[derive(Debug, Error)]
 pub enum FeedbackError {
 	#[error("feedback storage failed: {0}")]
-	Store(#[from] sqlx::Error),
+	Store(#[from] DbError),
 	#[error("stored feedback is unreadable: {0}")]
 	Corrupt(#[from] serde_json::Error),
 	#[error(transparent)]
@@ -412,29 +414,26 @@ pub(crate) async fn project_scope(
 	project_id: i32,
 	linked: i64,
 ) -> Result<ProjectScope, FeedbackError> {
-	use sqlx::Row;
-
-	let rows = sqlx::query(
+	let repositories: Vec<ProjectRepository> = sql::query(
 		"SELECT r.github_full_name, r.github_private, i.github_installation_id
 		 FROM project_repositories p
 		 JOIN repositories r ON r.github_repo_id = p.repository_external_id AND r.provider = p.provider
 		 JOIN installations i ON i.id = r.installation_id
-		 WHERE p.project_id = $1
+		 WHERE p.project_id = ?1
 		 ORDER BY r.github_full_name COLLATE NOCASE",
 	)
 	.bind(project_id)
-	.fetch_all(&state.db)
-	.await?;
-	let repositories: Vec<ProjectRepository> = rows
-		.iter()
-		.map(|row| {
-			ProjectRepository {
-				full_name: row.get("github_full_name"),
-				private: row.get("github_private"),
-				github_installation_id: row.get("github_installation_id"),
-			}
-		})
-		.collect();
+	.all::<(String, bool, i64)>(&state.db)
+	.await?
+	.into_iter()
+	.map(|(full_name, private, github_installation_id)| {
+		ProjectRepository {
+			full_name,
+			private,
+			github_installation_id,
+		}
+	})
+	.collect();
 	let disconnected = usize::try_from(linked)
 		.unwrap_or(usize::MAX)
 		.saturating_sub(repositories.len());
@@ -471,23 +470,21 @@ pub async fn observe_delivery(
 	github_repo_id: i64,
 	delivery: &Delivery,
 ) -> Result<Vec<(i32, Vec<String>)>, FeedbackError> {
-	use sqlx::Row;
-
-	let projects = sqlx::query(
+	let projects = sql::query(
 		"SELECT p.project_id,
 		        (SELECT COUNT(*) FROM project_repositories c WHERE c.project_id = p.project_id) AS linked
 		 FROM project_repositories p
-		 WHERE p.provider = $1 AND p.repository_external_id = $2
+		 WHERE p.provider = ?1 AND p.repository_external_id = ?2
 		 ORDER BY p.project_id",
 	)
 	.bind(monochange_app_db::projects::GITHUB)
 	.bind(github_repo_id)
-	.fetch_all(&state.db)
+	.all::<(i32, i64)>(&state.db)
 	.await?;
 	let mut advanced = Vec::new();
 
-	for row in projects {
-		let scope = project_scope(state, row.get("project_id"), row.get("linked")).await?;
+	for (project_id, linked) in projects {
+		let scope = project_scope(state, project_id, linked).await?;
 		let ids = update(state, &scope, |service| {
 			match delivery {
 				Delivery::PullRequestOpened { pull_request, body } => {

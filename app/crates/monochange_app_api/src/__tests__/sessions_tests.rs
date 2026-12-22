@@ -12,6 +12,7 @@ use jsonwebtoken::EncodingKey;
 use jsonwebtoken::Header as JwtHeader;
 use jsonwebtoken::encode;
 use monochange_app_db::client_sessions;
+use monochange_app_db::sql;
 use monochange_shared::ClientKind;
 use tower::ServiceExt;
 
@@ -38,7 +39,7 @@ async fn state() -> AppState {
 }
 
 async fn insert_user(state: &AppState, id: i32, github_id: i64) {
-	sqlx::query(
+	sql::query(
 		"INSERT INTO users (id, github_id, github_login, github_access_token, session_epoch)
 		 VALUES (?, ?, ?, '', 0)",
 	)
@@ -129,7 +130,7 @@ async fn forged_cookies_are_invalid_and_stale_ones_are_stale() {
 		None
 	);
 
-	sqlx::query("UPDATE users SET session_epoch = 1 WHERE id = 1")
+	sql::query("UPDATE users SET session_epoch = 1 WHERE id = 1")
 		.execute(&state.db)
 		.await
 		.unwrap();
@@ -223,7 +224,7 @@ async fn expired_revoked_and_deleted_clients_are_invalid() {
 	client_sessions::create_session(&state.db, 1, "native", 0, "mcd_deleted")
 		.await
 		.unwrap();
-	sqlx::query("UPDATE client_sessions SET expires_at = ? WHERE token_hash = ?")
+	sql::query("UPDATE client_sessions SET expires_at = ? WHERE token_hash = ?")
 		.bind(chrono::Utc::now().timestamp() - 1)
 		.bind(client_sessions::hash_secret("mcd_expired"))
 		.execute(&state.db)
@@ -232,7 +233,7 @@ async fn expired_revoked_and_deleted_clients_are_invalid() {
 	client_sessions::revoke_session(&state.db, "mcd_revoked")
 		.await
 		.unwrap();
-	sqlx::query("DELETE FROM users WHERE id = 1")
+	sql::query("DELETE FROM users WHERE id = 1")
 		.execute(&state.db)
 		.await
 		.unwrap();
@@ -420,7 +421,11 @@ async fn a_resolution_outage_answers_503_and_never_calls_downstream() {
 	insert_user(&state, 1, 101).await;
 
 	// Take the database away: every credential resolution now fails.
-	state.db.close().await;
+	state
+		.db
+		.run_script("ALTER TABLE users RENAME TO users_unavailable")
+		.await
+		.unwrap();
 
 	let reached = Arc::new(AtomicBool::new(false));
 	let marker = reached.clone();
@@ -486,8 +491,12 @@ async fn static_public_assets_skip_database_session_resolution() {
 	insert_user(&state, 1, 101).await;
 	let cookie_value = format!("{}={}", SESSION_COOKIE_NAME, browser_token(&state, 0));
 
-	// Close the database so any attempt to verify the session cookie against SQLite would fail 503.
-	state.db.close().await;
+	// Take the users away so any attempt to verify the session cookie against SQLite would fail 503.
+	state
+		.db
+		.run_script("ALTER TABLE users RENAME TO users_unavailable")
+		.await
+		.unwrap();
 
 	let router = axum::Router::new()
 		.route("/pkg/{*path}", axum::routing::get(middleware_echo))

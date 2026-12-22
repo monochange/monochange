@@ -8,9 +8,12 @@
 
 use chrono::Utc;
 use sha2::Digest;
-use sqlx::Row;
 
+use crate::DbError;
 use crate::DbPool;
+use crate::sql;
+use crate::sql::FromRow;
+use crate::sql::Row;
 
 /// How long a one-time approval code stays exchangeable.
 pub const CLIENT_GRANT_TTL_SECS: i64 = 120;
@@ -40,6 +43,19 @@ pub struct GrantRecord {
 	pub expires_at: i64,
 }
 
+impl FromRow for GrantRecord {
+	fn from_row(row: &mut Row) -> Result<Self, DbError> {
+		Ok(Self {
+			user_id: row.take()?,
+			client: row.take()?,
+			redirect_uri: row.take()?,
+			code_challenge: row.take()?,
+			session_epoch: row.take()?,
+			expires_at: row.take()?,
+		})
+	}
+}
+
 /// A stored client session, without its bearer token.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ClientSessionRow {
@@ -50,6 +66,20 @@ pub struct ClientSessionRow {
 	pub created_at: i64,
 	pub last_used_at: Option<i64>,
 	pub expires_at: i64,
+}
+
+impl FromRow for ClientSessionRow {
+	fn from_row(row: &mut Row) -> Result<Self, DbError> {
+		Ok(Self {
+			id: row.take()?,
+			user_id: row.take()?,
+			client: row.take()?,
+			session_epoch: row.take()?,
+			created_at: row.take()?,
+			last_used_at: row.take()?,
+			expires_at: row.take()?,
+		})
+	}
 }
 
 /// A client token that resolved to a user, with the epoch that authorized it.
@@ -66,6 +96,34 @@ pub struct ResolvedClientSession {
 	pub expires_at: i64,
 }
 
+/// A client session joined to its user, before its expiry and epoch are
+/// checked.
+struct SessionCandidate {
+	session: ResolvedClientSession,
+	last_used_at: Option<i64>,
+	user_epoch: i64,
+}
+
+impl FromRow for SessionCandidate {
+	fn from_row(row: &mut Row) -> Result<Self, DbError> {
+		Ok(Self {
+			session: ResolvedClientSession {
+				id: row.take()?,
+				user_id: row.take()?,
+				github_id: row.take()?,
+				github_login: row.take()?,
+				github_avatar_url: row.take()?,
+				plan_tier: row.take()?,
+				client: row.take()?,
+				session_epoch: row.take()?,
+				expires_at: row.take()?,
+			},
+			last_used_at: row.take()?,
+			user_epoch: row.take()?,
+		})
+	}
+}
+
 /// Store a new one-time approval code and return the opaque code to redirect.
 ///
 /// # Errors
@@ -78,14 +136,14 @@ pub async fn issue_grant(
 	redirect_uri: &str,
 	code_challenge: &str,
 	session_epoch: i64,
-) -> Result<String, sqlx::Error> {
+) -> Result<String, DbError> {
 	let code = format!("mcc_{}", uuid::Uuid::new_v4().simple());
 	let code_hash = hash_secret(&code);
 	let expires_at = Utc::now().timestamp() + CLIENT_GRANT_TTL_SECS;
 
 	prune_expired(pool).await?;
 
-	sqlx::query(
+	sql::query(
 		"INSERT INTO client_grants (
 			code_hash, user_id, client, redirect_uri, code_challenge, session_epoch, expires_at
 		 ) VALUES (?, ?, ?, ?, ?, ?, ?)",
@@ -110,28 +168,15 @@ pub async fn issue_grant(
 ///
 /// # Errors
 /// Returns database failures; a missing code yields `Ok(None)`.
-pub async fn consume_grant(pool: &DbPool, code: &str) -> Result<Option<GrantRecord>, sqlx::Error> {
+pub async fn consume_grant(pool: &DbPool, code: &str) -> Result<Option<GrantRecord>, DbError> {
 	let code_hash = hash_secret(code);
-	let row = sqlx::query(
+	sql::query(
 		"DELETE FROM client_grants WHERE code_hash = ?
 		 RETURNING user_id, client, redirect_uri, code_challenge, session_epoch, expires_at",
 	)
 	.bind(&code_hash)
-	.fetch_optional(pool)
-	.await?;
-
-	let Some(row) = row else {
-		return Ok(None);
-	};
-
-	Ok(Some(GrantRecord {
-		user_id: row.get("user_id"),
-		client: row.get("client"),
-		redirect_uri: row.get("redirect_uri"),
-		code_challenge: row.get("code_challenge"),
-		session_epoch: row.get("session_epoch"),
-		expires_at: row.get("expires_at"),
-	}))
+	.first(pool)
+	.await
 }
 
 /// Store a new opaque client session and return its public row.
@@ -145,13 +190,13 @@ pub async fn create_session(
 	client: &str,
 	session_epoch: i64,
 	access_token: &str,
-) -> Result<ClientSessionRow, sqlx::Error> {
+) -> Result<ClientSessionRow, DbError> {
 	let id = format!("mcs_{}", uuid::Uuid::new_v4().simple());
 	let token_hash = hash_secret(access_token);
 	let now = Utc::now().timestamp();
 	let expires_at = now + CLIENT_TOKEN_TTL_SECS;
 
-	sqlx::query(
+	sql::query(
 		"INSERT INTO client_sessions (
 			id, user_id, token_hash, client, session_epoch, created_at, last_used_at, expires_at
 		 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
@@ -188,53 +233,43 @@ pub async fn create_session(
 pub async fn resolve_session(
 	pool: &DbPool,
 	access_token: &str,
-) -> Result<Option<ResolvedClientSession>, sqlx::Error> {
+) -> Result<Option<ResolvedClientSession>, DbError> {
 	let token_hash = hash_secret(access_token);
-	let row = sqlx::query(
-		"SELECT s.id, s.user_id, s.client, s.session_epoch, s.expires_at, s.last_used_at,
-		        u.github_id, u.github_login, u.github_avatar_url, u.plan_tier,
-		        u.session_epoch AS user_epoch
+	let candidate = sql::query(
+		"SELECT s.id, s.user_id, u.github_id, u.github_login, u.github_avatar_url, u.plan_tier,
+		        s.client, s.session_epoch, s.expires_at, s.last_used_at, u.session_epoch
 		 FROM client_sessions s
 		 JOIN users u ON u.id = s.user_id
 		 WHERE s.token_hash = ?",
 	)
 	.bind(&token_hash)
-	.fetch_optional(pool)
+	.first(pool)
 	.await?;
 
-	let Some(row) = row else {
+	let Some(SessionCandidate {
+		session,
+		last_used_at,
+		user_epoch,
+	}) = candidate
+	else {
 		return Ok(None);
 	};
 
-	let session_epoch: i64 = row.get("session_epoch");
-	let user_epoch: i64 = row.get("user_epoch");
-	let expires_at: i64 = row.get("expires_at");
 	let now = Utc::now().timestamp();
 
-	if session_epoch != user_epoch || expires_at <= now {
+	if session.session_epoch != user_epoch || session.expires_at <= now {
 		return Ok(None);
 	}
 
-	let last_used_at: Option<i64> = row.get("last_used_at");
 	if last_used_at.is_none_or(|used| now - used >= CLIENT_SESSION_TOUCH_INTERVAL_SECS) {
-		sqlx::query("UPDATE client_sessions SET last_used_at = ? WHERE id = ?")
+		sql::query("UPDATE client_sessions SET last_used_at = ? WHERE id = ?")
 			.bind(now)
-			.bind(row.get::<String, _>("id"))
+			.bind(&session.id)
 			.execute(pool)
 			.await?;
 	}
 
-	Ok(Some(ResolvedClientSession {
-		id: row.get("id"),
-		user_id: row.get("user_id"),
-		github_id: row.get("github_id"),
-		github_login: row.get("github_login"),
-		github_avatar_url: row.get("github_avatar_url"),
-		plan_tier: row.get("plan_tier"),
-		client: row.get("client"),
-		session_epoch,
-		expires_at,
-	}))
+	Ok(Some(session))
 }
 
 /// Revoke the session named by an opaque token. Returns whether a row matched.
@@ -242,13 +277,13 @@ pub async fn resolve_session(
 /// # Errors
 /// Returns database failures so a caller cannot treat an outage as a revoked
 /// session.
-pub async fn revoke_session(pool: &DbPool, access_token: &str) -> Result<bool, sqlx::Error> {
+pub async fn revoke_session(pool: &DbPool, access_token: &str) -> Result<bool, DbError> {
 	let token_hash = hash_secret(access_token);
-	let deleted = sqlx::query("DELETE FROM client_sessions WHERE token_hash = ?")
+	let deleted = sql::query("DELETE FROM client_sessions WHERE token_hash = ?")
 		.bind(&token_hash)
 		.execute(pool)
 		.await?;
-	Ok(deleted.rows_affected() > 0)
+	Ok(deleted > 0)
 }
 
 /// Revoke one of a user's own sessions by id. Returns whether a row matched.
@@ -256,17 +291,13 @@ pub async fn revoke_session(pool: &DbPool, access_token: &str) -> Result<bool, s
 /// # Errors
 /// Returns database failures so a caller cannot treat an outage as a revoked
 /// session.
-pub async fn revoke_session_by_id(
-	pool: &DbPool,
-	user_id: i32,
-	id: &str,
-) -> Result<bool, sqlx::Error> {
-	let deleted = sqlx::query("DELETE FROM client_sessions WHERE id = ? AND user_id = ?")
+pub async fn revoke_session_by_id(pool: &DbPool, user_id: i32, id: &str) -> Result<bool, DbError> {
+	let deleted = sql::query("DELETE FROM client_sessions WHERE id = ? AND user_id = ?")
 		.bind(id)
 		.bind(user_id)
 		.execute(pool)
 		.await?;
-	Ok(deleted.rows_affected() > 0)
+	Ok(deleted > 0)
 }
 
 /// List a user's client sessions, newest first.
@@ -274,32 +305,14 @@ pub async fn revoke_session_by_id(
 /// # Errors
 /// Returns database failures so a caller cannot treat an outage as an empty
 /// list.
-pub async fn list_sessions(
-	pool: &DbPool,
-	user_id: i32,
-) -> Result<Vec<ClientSessionRow>, sqlx::Error> {
-	let rows = sqlx::query(
+pub async fn list_sessions(pool: &DbPool, user_id: i32) -> Result<Vec<ClientSessionRow>, DbError> {
+	sql::query(
 		"SELECT id, user_id, client, session_epoch, created_at, last_used_at, expires_at
 		 FROM client_sessions WHERE user_id = ? ORDER BY created_at DESC, rowid DESC",
 	)
 	.bind(user_id)
-	.fetch_all(pool)
-	.await?;
-
-	Ok(rows
-		.into_iter()
-		.map(|row| {
-			ClientSessionRow {
-				id: row.get("id"),
-				user_id: row.get("user_id"),
-				client: row.get("client"),
-				session_epoch: row.get("session_epoch"),
-				created_at: row.get("created_at"),
-				last_used_at: row.get("last_used_at"),
-				expires_at: row.get("expires_at"),
-			}
-		})
-		.collect())
+	.all(pool)
+	.await
 }
 
 /// Increment a user's epoch and delete every grant and client session they
@@ -309,27 +322,27 @@ pub async fn list_sessions(
 /// # Errors
 /// Returns database failures so a caller cannot treat an outage as a
 /// completed revocation.
-pub async fn revoke_all_for_user(pool: &DbPool, user_id: i32) -> Result<(), sqlx::Error> {
-	let mut transaction = pool.begin().await?;
+pub async fn revoke_all_for_user(pool: &DbPool, user_id: i32) -> Result<(), DbError> {
+	let transaction = pool.begin().await?;
 
-	sqlx::query(
+	sql::query(
 		"UPDATE users
 		 SET session_epoch = session_epoch + 1,
 		     updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
 		 WHERE id = ?",
 	)
 	.bind(user_id)
-	.execute(&mut *transaction)
+	.execute(&transaction)
 	.await?;
 
-	sqlx::query("DELETE FROM client_grants WHERE user_id = ?")
+	sql::query("DELETE FROM client_grants WHERE user_id = ?")
 		.bind(user_id)
-		.execute(&mut *transaction)
+		.execute(&transaction)
 		.await?;
 
-	sqlx::query("DELETE FROM client_sessions WHERE user_id = ?")
+	sql::query("DELETE FROM client_sessions WHERE user_id = ?")
 		.bind(user_id)
-		.execute(&mut *transaction)
+		.execute(&transaction)
 		.await?;
 
 	transaction.commit().await?;
@@ -341,15 +354,15 @@ pub async fn revoke_all_for_user(pool: &DbPool, user_id: i32) -> Result<(), sqlx
 /// # Errors
 /// Returns database failures so a caller cannot treat an outage as a
 /// completed cleanup.
-pub async fn prune_expired(pool: &DbPool) -> Result<(), sqlx::Error> {
+pub async fn prune_expired(pool: &DbPool) -> Result<(), DbError> {
 	let now = Utc::now().timestamp();
 
-	sqlx::query("DELETE FROM client_grants WHERE expires_at <= ?")
+	sql::query("DELETE FROM client_grants WHERE expires_at <= ?")
 		.bind(now)
 		.execute(pool)
 		.await?;
 
-	sqlx::query("DELETE FROM client_sessions WHERE expires_at <= ?")
+	sql::query("DELETE FROM client_sessions WHERE expires_at <= ?")
 		.bind(now)
 		.execute(pool)
 		.await?;
