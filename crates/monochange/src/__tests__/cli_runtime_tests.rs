@@ -59,6 +59,7 @@ fn cli_context() -> CliContext {
 		prepared_release: None,
 		active_cohort: None,
 		prepared_cohort: None,
+		handoff_changesets: Vec::new(),
 		all_cohort_plans: None,
 		originating_command: None,
 		prepared_file_diffs: Vec::new(),
@@ -1462,6 +1463,7 @@ async fn execute_cli_command_with_options_reuses_prepared_release_artifact_for_v
 		&configuration,
 		&sample_prepared_release_with_versions(),
 		&[],
+		&[],
 		Some(artifact_path.as_path()),
 		&monochange_core::cohort::CohortSelector::Default,
 		"release",
@@ -1535,12 +1537,14 @@ async fn legacy_preparation_requires_a_trusted_producer_before_follow_up(#[case]
 
 	let default_cohort = monochange_core::cohort::CohortSelector::Default;
 	let record_path =
-		write_release_record_file_for_cohort(root, None, &manifest, &default_cohort, None).unwrap();
+		write_release_record_file_for_cohort(root, None, &manifest, &default_cohort, &[], None)
+			.unwrap();
 	let record_before = fs::read_to_string(&record_path).unwrap();
 	save_prepared_release_execution_for_cohort(
 		root,
 		&configuration,
 		&prepared,
+		&[],
 		&[],
 		Some(&artifact_path),
 		&default_cohort,
@@ -1635,6 +1639,7 @@ async fn legacy_preparation_requires_a_trusted_producer_before_follow_up(#[case]
 		None,
 		&expected,
 		&default_cohort,
+		&[],
 		false,
 	)
 	.unwrap_err();
@@ -1650,6 +1655,7 @@ async fn legacy_preparation_requires_a_trusted_producer_before_follow_up(#[case]
 			None,
 			&expected,
 			&default_cohort,
+			&[],
 			true,
 		)
 		.unwrap(),
@@ -1661,6 +1667,7 @@ async fn legacy_preparation_requires_a_trusted_producer_before_follow_up(#[case]
 		None,
 		&expected,
 		&default_cohort,
+		&[],
 		false,
 	)
 	.unwrap();

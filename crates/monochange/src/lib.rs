@@ -326,6 +326,7 @@ mod cli;
 mod cli_runtime;
 mod cli_theme;
 pub mod cohort;
+mod cohort_handoff;
 mod command_wizard;
 mod doctor;
 mod git_support;
@@ -657,6 +658,8 @@ pub(crate) struct StepPhaseTiming {
 #[derive(Debug, Clone, Eq, PartialEq)]
 struct PreparedReleaseExecution {
 	prepared_release: PreparedRelease,
+	/// Workspace-relative changesets written for consuming cohorts.
+	handoff_changesets: Vec<PathBuf>,
 	file_diffs: Vec<PreparedFileDiff>,
 	phase_timings: Vec<StepPhaseTiming>,
 	warnings: Vec<String>,
@@ -733,6 +736,7 @@ struct CliContext {
 	active_cohort: Option<monochange_core::cohort::CohortSelector>,
 	prepared_cohort: Option<monochange_core::cohort::CohortSelector>,
 	all_cohort_plans: Option<Vec<cohort::CohortDryRunPlan>>,
+	handoff_changesets: Vec<PathBuf>,
 	prepared_file_diffs: Vec<PreparedFileDiff>,
 	release_manifest_path: Option<PathBuf>,
 	release_requests: Vec<SourceReleaseRequest>,

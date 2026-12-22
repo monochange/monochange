@@ -82,6 +82,8 @@ struct PreparedReleaseArtifact {
 	worktree_status: Vec<String>,
 	tracked_paths: Vec<PreparedReleaseTrackedPath>,
 	prepared_release: PreparedRelease,
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	handoff_changesets: Vec<PathBuf>,
 	#[serde(default)]
 	file_diffs: Vec<PersistedPreparedFileDiff>,
 }
@@ -101,6 +103,8 @@ struct PreparedReleaseArtifactRef<'a> {
 	worktree_status: Vec<String>,
 	tracked_paths: Vec<PreparedReleaseTrackedPath>,
 	prepared_release: &'a PreparedRelease,
+	#[serde(skip_serializing_if = "<[PathBuf]>::is_empty")]
+	handoff_changesets: &'a [PathBuf],
 	file_diffs: PreparedFileDiffsRef<'a>,
 }
 
@@ -216,6 +220,7 @@ pub(crate) async fn load_prepared_release_execution_for_cohort(
 
 	let execution = PreparedReleaseExecution {
 		prepared_release: artifact.prepared_release,
+		handoff_changesets: artifact.handoff_changesets,
 		file_diffs,
 		phase_timings: vec![StepPhaseTiming {
 			label: "load prepared release artifact".to_string(),
@@ -292,6 +297,7 @@ pub(crate) async fn save_prepared_release_execution_for_cohort(
 	root: &Path,
 	configuration: &WorkspaceConfiguration,
 	prepared_release: &PreparedRelease,
+	handoff_changesets: &[PathBuf],
 	file_diffs: &[PreparedFileDiff],
 	explicit_path: Option<&Path>,
 	cohort: &CohortSelector,
@@ -347,6 +353,7 @@ pub(crate) async fn save_prepared_release_execution_for_cohort(
 		worktree_status,
 		tracked_paths,
 		prepared_release,
+		handoff_changesets,
 		file_diffs: PreparedFileDiffsRef(file_diffs),
 	};
 	let bytes = serde_json::to_vec(&artifact)
@@ -660,7 +667,7 @@ fn prepared_release_input_fingerprint_for_specs(
 					path.display()
 				))
 			})?;
-			let file_hash = update_input_fingerprint_hash(FNV_OFFSET_BASIS, &contents);
+			let file_hash = content_hash(&contents);
 			Ok((relative, contents.len(), file_hash))
 		})
 		.collect::<MonochangeResult<Vec<_>>>()?;
@@ -774,6 +781,12 @@ fn package_manifest_names(package_type: PackageType) -> Vec<&'static str> {
 		PackageType::GitHubActions => vec!["action.yml", "action.yaml"],
 		_ => package_type.manifest_file_name().into_iter().collect(),
 	}
+}
+
+/// Hash `bytes` with 64-bit FNV-1a, which is stable across platforms and
+/// toolchains.
+pub(crate) fn content_hash(bytes: &[u8]) -> u64 {
+	update_input_fingerprint_hash(FNV_OFFSET_BASIS, bytes)
 }
 
 fn update_input_fingerprint_hash(mut hash: u64, bytes: &[u8]) -> u64 {

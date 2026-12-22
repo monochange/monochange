@@ -62,6 +62,7 @@ fn write_release_record_file(
 		source,
 		manifest,
 		&monochange_core::cohort::CohortSelector::Default,
+		&[],
 		None,
 	)
 }
@@ -77,6 +78,7 @@ fn write_release_record_file_with_cut_base(
 		source,
 		manifest,
 		&monochange_core::cohort::CohortSelector::Default,
+		&[],
 		cut_base_commit,
 	)
 }
@@ -92,6 +94,7 @@ fn validate_release_record_file(
 		source,
 		manifest,
 		&monochange_core::cohort::CohortSelector::Default,
+		&[],
 		update_release_json,
 	)
 }
@@ -3821,19 +3824,40 @@ fn cohort_release_records_and_deduplication_stay_isolated_per_cohort() {
 		backend_paths.relative
 	);
 
-	let backend_record_path =
-		write_release_record_file_for_cohort(root, None, &backend_manifest, &backend, None)
-			.unwrap();
+	let handoffs = [PathBuf::from(".changeset/handoff-1.md")];
+	let backend_record_path = write_release_record_file_for_cohort(
+		root,
+		None,
+		&backend_manifest,
+		&backend,
+		&handoffs,
+		None,
+	)
+	.unwrap();
 	let backend_record: serde_json::Value =
 		serde_json::from_str(&fs::read_to_string(&backend_record_path).unwrap()).unwrap();
 	assert_eq!(backend_record["schema_version"], "0.13");
 	assert_eq!(backend_record["cohort"], "backend");
-	validate_release_record_file_for_cohort(root, None, &backend_manifest, &backend, false)
-		.unwrap();
+	assert_eq!(
+		backend_record["handoff_changesets"],
+		serde_json::json!([".changeset/handoff-1.md"])
+	);
+	validate_release_record_file_for_cohort(root, None, &backend_manifest, &backend, &[], false)
+		.expect_err("the record lists a hand-off the prepared release did not write");
+	validate_release_record_file_for_cohort(
+		root,
+		None,
+		&backend_manifest,
+		&backend,
+		&handoffs,
+		false,
+	)
+	.unwrap();
 
 	// Same target id/version in `sdk` writes to `sdk-<hash>` and does NOT deduplicate `backend`'s record!
 	let sdk_record_path =
-		write_release_record_file_for_cohort(root, None, &backend_manifest, &sdk, None).unwrap();
+		write_release_record_file_for_cohort(root, None, &backend_manifest, &sdk, &[], None)
+			.unwrap();
 	assert_ne!(backend_record_path, sdk_record_path);
 	assert!(
 		backend_record_path.is_file(),
@@ -3842,9 +3866,15 @@ fn cohort_release_records_and_deduplication_stay_isolated_per_cohort() {
 	assert!(sdk_record_path.is_file());
 
 	// Default cohort uses unprefixed `<hash>` and schema `0.12` without `cohort`.
-	let default_record_path =
-		write_release_record_file_for_cohort(root, None, &backend_manifest, &default_cohort, None)
-			.unwrap();
+	let default_record_path = write_release_record_file_for_cohort(
+		root,
+		None,
+		&backend_manifest,
+		&default_cohort,
+		&[],
+		None,
+	)
+	.unwrap();
 	let default_record: serde_json::Value =
 		serde_json::from_str(&fs::read_to_string(&default_record_path).unwrap()).unwrap();
 	assert_eq!(default_record["schema_version"], "0.12");

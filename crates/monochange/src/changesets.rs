@@ -744,7 +744,7 @@ pub(crate) fn build_release_plan_from_signals_for_cohort(
 	loaded: &monochange_config::LoadedWorkspaceConfiguration,
 	discovery: &DiscoveryReport,
 	change_signals: &[ChangeSignal],
-) -> MonochangeResult<ReleasePlan> {
+) -> MonochangeResult<monochange_graph::CohortReleasePlan> {
 	if !loaded.has_cohorts() {
 		return build_release_plan_from_signals_inner(
 			&loaded.configuration,
@@ -767,9 +767,15 @@ pub(crate) fn build_release_plan_from_signals_for_cohort(
 		package_labels.insert(package.id.clone(), config_id.to_string());
 	}
 
+	let cross_cohort_bumps = loaded
+		.cohorts
+		.iter()
+		.map(|cohort| (cohort.id.clone(), cohort.cross_cohort_bumps))
+		.collect();
 	let scope = monochange_graph::CohortPropagationScope {
 		package_cohorts: &package_cohorts,
 		package_labels: &package_labels,
+		cross_cohort_bumps: &cross_cohort_bumps,
 	};
 
 	build_release_plan_from_signals_inner(
@@ -785,7 +791,7 @@ fn build_release_plan_from_signals_inner(
 	discovery: &DiscoveryReport,
 	change_signals: &[ChangeSignal],
 	cohort_scope: Option<&monochange_graph::CohortPropagationScope<'_>>,
-) -> MonochangeResult<ReleasePlan> {
+) -> MonochangeResult<monochange_graph::CohortReleasePlan> {
 	#[cfg(feature = "cargo")]
 	let rust_provider = RustSemverProvider;
 	#[cfg(feature = "cargo")]
@@ -809,7 +815,7 @@ fn build_release_plan_from_signals_inner(
 	let bump_propagations =
 		monochange_config::package_bump_propagations(configuration, &discovery.packages);
 
-	let mut plan = match cohort_scope {
+	let mut planned = match cohort_scope {
 		Some(scope) => {
 			monochange_graph::build_release_plan_for_cohort(
 				&discovery.workspace_root,
@@ -825,24 +831,27 @@ fn build_release_plan_from_signals_inner(
 			)?
 		}
 		None => {
-			build_release_plan(
-				&discovery.workspace_root,
-				&discovery.packages,
-				&discovery.dependencies,
-				&discovery.version_groups,
-				change_signals,
-				&compatibility_evidence,
-				configuration.defaults.parent_bump,
-				&bump_propagations,
-				configuration.defaults.strict_version_conflicts,
-			)?
+			monochange_graph::CohortReleasePlan {
+				plan: build_release_plan(
+					&discovery.workspace_root,
+					&discovery.packages,
+					&discovery.dependencies,
+					&discovery.version_groups,
+					change_signals,
+					&compatibility_evidence,
+					configuration.defaults.parent_bump,
+					&bump_propagations,
+					configuration.defaults.strict_version_conflicts,
+				)?,
+				handoffs: Vec::new(),
+			}
 		}
 	};
 
-	plan.warnings.extend(semantic_warnings);
-	plan.warnings.extend(advisory_warnings);
+	planned.plan.warnings.extend(semantic_warnings);
+	planned.plan.warnings.extend(advisory_warnings);
 
-	Ok(plan)
+	Ok(planned)
 }
 
 /// Keep compatibility evidence out of release planning for packages whose

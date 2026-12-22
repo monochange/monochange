@@ -1,0 +1,36 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_handoffs.rs
+expression: summary(&prepared)
+---
+{
+  "changed_files": [
+    ".changeset/handoff-26113aed6626dd42.md",
+    ".changeset/handoff-45e8ad5dd6b2cea0.md",
+    ".changeset/handoff-6016cae71ed43a70.md",
+    ".changeset/handoff-a55c3031b31d3310.md",
+    "Cargo.toml",
+    "crates/api-types/CHANGELOG.md",
+    "crates/api-types/Cargo.toml",
+    "crates/client/CHANGELOG.md",
+    "crates/client/Cargo.toml",
+    "crates/js/Cargo.toml",
+    "crates/swift/Cargo.toml"
+  ],
+  "deleted_changesets": [
+    ".changeset/api-types-rename.md"
+  ],
+  "handoff_changesets": [
+    ".changeset/handoff-26113aed6626dd42.md",
+    ".changeset/handoff-45e8ad5dd6b2cea0.md",
+    ".changeset/handoff-6016cae71ed43a70.md",
+    ".changeset/handoff-a55c3031b31d3310.md"
+  ],
+  "release_targets": [
+    "api-types 2.0.0",
+    "client 1.0.1"
+  ],
+  "released_packages": [
+    "api-types",
+    "client"
+  ]
+}

@@ -473,6 +473,7 @@ async fn ensure_prepared_release_for_consumer_step(
 		context.cut_context.cut_base_commit = loaded.cut_base_commit;
 	}
 	context.prepared_file_diffs = loaded.execution.file_diffs;
+	context.handoff_changesets = loaded.execution.handoff_changesets;
 	context.prepared_release = Some(loaded.execution.prepared_release);
 	Ok(())
 }
@@ -730,6 +731,7 @@ pub(crate) async fn execute_cli_command_with_options(
 		originating_command: None,
 		active_cohort: initial_active_cohort,
 		prepared_cohort: None,
+		handoff_changesets: Vec::new(),
 		all_cohort_plans: None,
 		prepared_file_diffs: Vec::new(),
 		release_manifest_path: None,
@@ -1417,6 +1419,7 @@ async fn execute_prepare_release_step(
 				plans.push(cohort::CohortDryRunPlan {
 					cohort: selector,
 					prepared_release: execution.prepared_release,
+					handoff_changesets: execution.handoff_changesets,
 					file_diffs: execution.file_diffs,
 				});
 			}
@@ -1541,6 +1544,7 @@ async fn execute_prepare_release_step(
 
 	step_phase_timings.clone_from(&prepared_execution.phase_timings);
 	context.prepared_file_diffs = prepared_execution.file_diffs;
+	context.handoff_changesets = prepared_execution.handoff_changesets;
 	context.prepared_release = Some(prepared_execution.prepared_release);
 	context.prepared_cohort = Some(selected_cohort.clone());
 	context.originating_command = Some(originating_command);
@@ -1570,6 +1574,7 @@ async fn execute_prepare_release_step(
 				state.configuration.source.as_ref(),
 				&manifest,
 				&selected_cohort,
+				&context.handoff_changesets,
 				context.cut_context.cut_base_commit.as_deref(),
 			)?;
 		}
@@ -7296,6 +7301,7 @@ async fn save_prepared_release_artifact(
 		root,
 		configuration,
 		prepared_release,
+		&context.handoff_changesets,
 		&context.prepared_file_diffs,
 		prepared_release_path,
 		cohort,
@@ -7333,7 +7339,7 @@ fn resolve_command_output(
 					.map(|entry| {
 						let manifest =
 							build_release_manifest(cli_command, &entry.prepared_release, None);
-						let plan = render_release_cli_command_json_value_for_cohort(
+						let mut plan = render_release_cli_command_json_value_for_cohort(
 							&manifest,
 							&entry.cohort,
 							&ReleaseCliJsonSections {
@@ -7352,6 +7358,7 @@ fn resolve_command_output(
 								commands: &[],
 							},
 						);
+						cohort::insert_handoff_changesets(&mut plan, &entry.handoff_changesets);
 						cohort::AllCohortPlanJsonEntry {
 							cohort: entry.cohort.id().to_string(),
 							plan,
@@ -7401,6 +7408,8 @@ fn resolve_command_output(
 						commands: &context.command_results,
 					},
 				);
+
+				cohort::insert_handoff_changesets(&mut value, &context.handoff_changesets);
 
 				if let Some(object) = value.as_object_mut() {
 					if !context.release_requests.is_empty() {

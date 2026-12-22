@@ -1,0 +1,96 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_handoffs.rs
+expression: "render(&released, |path|\n{\n    path.ends_with(\"CHANGELOG.md\") && !path.contains(\"api-types\") &&\n    !path.contains(\"client\")\n})"
+---
+=== crates/docs/CHANGELOG.md ===
+# Changelog
+
+All notable changes to this project will be documented in this file.
+
+This changelog is managed by [monochange](https://github.com/monochange/monochange).
+
+## docs 1.0.1 (2026-09-10)
+
+### Changed
+
+- **Updated `api-types` to 2.0.0.**
+  _Owner:_ Test User · _Introduced in:_ [commit]
+- **Updated `client` to 1.0.2.**
+  _Owner:_ Test User · _Introduced in:_ [commit]
+- **Updated `client` to 1.0.1.**
+  _Owner:_ Test User · _Introduced in:_ [commit]
+- **Updated `api-types` to 2.1.0.**
+  _Owner:_ Test User · _Introduced in:_ [commit]
+
+=== crates/js/CHANGELOG.md ===
+# Changelog
+
+All notable changes to this project will be documented in this file.
+
+This changelog is managed by [monochange](https://github.com/monochange/monochange).
+
+## sdk 1.1.0 (2026-09-10)
+
+### Features
+
+- **Retry failed requests.**
+  _Owner:_ Test User · _Introduced in:_ [commit]
+
+### Changed
+
+- **Updated `api-types` to 2.0.0.**
+  _Owner:_ Test User · _Introduced in:_ [commit]
+- **Updated `client` to 1.0.2.**
+  _Owner:_ Test User · _Introduced in:_ [commit]
+- **Updated `client` to 1.0.1.**
+  _Owner:_ Test User · _Introduced in:_ [commit]
+- **Updated `api-types` to 2.1.0.**
+  _Owner:_ Test User · _Introduced in:_ [commit]
+
+=== crates/js/SDK_CHANGELOG.md ===
+# Changelog
+
+All notable changes to this project will be documented in this file.
+
+This changelog is managed by [monochange](https://github.com/monochange/monochange).
+
+## sdk 1.1.0 (2026-09-10)
+
+Grouped release for `sdk`.
+
+### Features
+
+- **Retry failed requests.**
+  _Packages:_ 🟠 _js_
+  _Owner:_ Test User · _Introduced in:_ [commit]
+
+### Changed
+
+- **Updated `api-types` to 2.0.0.**
+  _Packages:_ 🟢 _js_, 🟢 _swift_
+  _Owner:_ Test User · _Introduced in:_ [commit]
+- **Updated `client` to 1.0.2.**
+  _Packages:_ 🟢 _js_
+  _Owner:_ Test User · _Introduced in:_ [commit]
+- **Updated `client` to 1.0.1.**
+  _Packages:_ 🟢 _js_
+  _Owner:_ Test User · _Introduced in:_ [commit]
+- **Updated `api-types` to 2.1.0.**
+  _Packages:_ 🟢 _js_, 🟢 _swift_
+  _Owner:_ Test User · _Introduced in:_ [commit]
+
+=== crates/swift/CHANGELOG.md ===
+# Changelog
+
+All notable changes to this project will be documented in this file.
+
+This changelog is managed by [monochange](https://github.com/monochange/monochange).
+
+## sdk 1.1.0 (2026-09-10)
+
+### Changed
+
+- **Updated `api-types` to 2.0.0.**
+  _Owner:_ Test User · _Introduced in:_ [commit]
+- **Updated `api-types` to 2.1.0.**
+  _Owner:_ Test User · _Introduced in:_ [commit]

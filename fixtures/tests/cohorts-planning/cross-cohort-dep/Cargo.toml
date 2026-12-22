@@ -1,3 +1,0 @@
-[workspace]
-members = ["crates/api-types", "crates/sdk"]
-resolver = "2"

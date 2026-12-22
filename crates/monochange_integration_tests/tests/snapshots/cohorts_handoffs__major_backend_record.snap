@@ -1,0 +1,17 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_handoffs.rs
+expression: "json!({\n    \"schema_version\": record[\"schema_version\"], \"cohort\": record[\"cohort\"],\n    \"deleted_changesets\": record[\"deleted_changesets\"], \"handoff_changesets\":\n    record[\"handoff_changesets\"],\n})"
+---
+{
+  "cohort": "backend",
+  "deleted_changesets": [
+    ".changeset/api-types-rename.md"
+  ],
+  "handoff_changesets": [
+    ".changeset/handoff-26113aed6626dd42.md",
+    ".changeset/handoff-45e8ad5dd6b2cea0.md",
+    ".changeset/handoff-6016cae71ed43a70.md",
+    ".changeset/handoff-a55c3031b31d3310.md"
+  ],
+  "schema_version": "0.13"
+}

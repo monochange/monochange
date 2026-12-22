@@ -1913,6 +1913,7 @@ pub(crate) fn write_release_record_file_for_cohort(
 	source: Option<&SourceConfiguration>,
 	manifest: &ReleaseManifest,
 	cohort: &monochange_core::cohort::CohortSelector,
+	handoff_changesets: &[PathBuf],
 	cut_base_commit: Option<&str>,
 ) -> MonochangeResult<PathBuf> {
 	let paths = ReleasePaths::from_manifest_for_cohort(root, manifest, cohort);
@@ -1936,7 +1937,10 @@ pub(crate) fn write_release_record_file_for_cohort(
 	let cohort_record = monochange_core::cohort::CohortReleaseRecord {
 		record,
 		cohort: cohort.as_named().map(str::to_string),
-		handoff_changesets: Vec::new(),
+		handoff_changesets: handoff_changesets
+			.iter()
+			.map(|path| path.to_string_lossy().replace('\\', "/"))
+			.collect(),
 	};
 	let json = serialize_durable_cohort_release_record(&cohort_record)?;
 	fs::create_dir_all(paths.absolute.parent().unwrap_or(root))
@@ -1976,6 +1980,7 @@ pub(crate) fn validate_release_record_file_for_cohort(
 	source: Option<&SourceConfiguration>,
 	manifest: &ReleaseManifest,
 	cohort: &monochange_core::cohort::CohortSelector,
+	handoff_changesets: &[PathBuf],
 	update_release_json: bool,
 ) -> MonochangeResult<PathBuf> {
 	let paths = ReleasePaths::from_manifest_for_cohort(root, manifest, cohort);
@@ -2007,7 +2012,10 @@ pub(crate) fn validate_release_record_file_for_cohort(
 	let cohort_record = monochange_core::cohort::CohortReleaseRecord {
 		record,
 		cohort: cohort.as_named().map(str::to_string),
-		handoff_changesets: Vec::new(),
+		handoff_changesets: handoff_changesets
+			.iter()
+			.map(|path| path.to_string_lossy().replace('\\', "/"))
+			.collect(),
 	};
 	let json = serialize_durable_cohort_release_record(&cohort_record)?;
 
@@ -2382,6 +2390,7 @@ fn prepare_release_commit_for_cohort(
 			source,
 			&expected,
 			cohort,
+			&context.handoff_changesets,
 			update_release_json,
 		)?
 	};

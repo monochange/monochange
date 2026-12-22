@@ -1,0 +1,27 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_handoffs.rs
+expression: handoffs
+---
+[
+  [
+    "default",
+    null
+  ],
+  [
+    "app",
+    null
+  ],
+  [
+    "backend",
+    [
+      ".changeset/handoff-26113aed6626dd42.md",
+      ".changeset/handoff-45e8ad5dd6b2cea0.md",
+      ".changeset/handoff-6016cae71ed43a70.md",
+      ".changeset/handoff-a55c3031b31d3310.md"
+    ]
+  ],
+  [
+    "sdk",
+    null
+  ]
+]
