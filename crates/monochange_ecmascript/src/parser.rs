@@ -858,9 +858,10 @@ fn parse_class_export(
 		&& let Some(open) = block.first()
 	{
 		let header = source.get(export_start..open.start).unwrap_or_default();
-		let constructor = members
-			.remove("constructor")
-			.map_or("", |(_, signature)| signature);
+		let body = members.remove("constructor").map_or_else(
+			|| "{}".to_string(),
+			|(_, signature)| format!("{{ {signature} }}"),
+		);
 		for (member, (kind, signature)) in members {
 			push_symbol(
 				output,
@@ -871,7 +872,7 @@ fn parse_class_export(
 				file_path,
 			);
 		}
-		normalize_signature(&format!("{header}{{ {constructor} }}"))
+		normalize_signature(&format!("{header}{body}"))
 	} else {
 		normalize_signature(source.get(export_start..stmt_end).unwrap_or_default())
 	};
