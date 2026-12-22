@@ -609,7 +609,8 @@ fn close_cohort_merge_request_closes_only_the_managed_merge_request() {
 		then.status(200).body("{}");
 	});
 
-	let outcome = close_backend_merge_request(&server).expect("close merge request");
+	let outcome = close_backend_merge_request(&server)
+		.unwrap_or_else(|error| panic!("close merge request: {error}"));
 
 	close.assert();
 	assert_eq!(
@@ -631,7 +632,8 @@ fn close_cohort_merge_request_leaves_unrelated_merge_requests_open() {
 		then.status(200).body("{}");
 	});
 
-	let outcome = close_backend_merge_request(&server).expect("look up merge request");
+	let outcome = close_backend_merge_request(&server)
+		.unwrap_or_else(|error| panic!("look up merge request: {error}"));
 
 	assert_eq!(outcome, CohortCloseOutcome::not_found());
 	update.assert_calls(0);
@@ -656,7 +658,8 @@ fn close_cohort_merge_request_reports_unmanaged_merge_requests() {
 			then.status(200).body("{}");
 		});
 
-		let outcome = close_backend_merge_request(&server).expect("look up merge request");
+		let outcome = close_backend_merge_request(&server)
+			.unwrap_or_else(|error| panic!("look up merge request: {error}"));
 
 		assert_eq!(
 			outcome,

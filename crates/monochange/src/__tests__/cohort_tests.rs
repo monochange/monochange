@@ -291,7 +291,7 @@ fn effective_source_applies_cohort_settings_only_when_cohorts_exist() {
 	let default = effective_source(&rolling, &CohortSelector::Default).unwrap();
 	assert_eq!(Some(default), rolling.configuration.source);
 
-	let id = rolling.cohorts[0].id.to_string();
+	let id = String::from(rolling.cohorts[0].id.as_str());
 	rolling.cohorts[0].pull_requests.title = Some("ship {{ cohort }}".to_string());
 	rolling.cohorts[0].pull_requests.commit_subject = Some("release".to_string());
 	rolling.cohorts[0].pull_requests.labels = Some(vec!["custom".to_string()]);
@@ -311,7 +311,7 @@ fn effective_source_applies_cohort_settings_only_when_cohorts_exist() {
 fn verify_release_branch_rejects_disabled_and_colliding_requests() {
 	let legacy = load("valid-no-cohorts");
 	let rolling = load("valid-rolling-and-groups");
-	let id = rolling.cohorts[0].id.to_string();
+	let id = String::from(rolling.cohorts[0].id.as_str());
 	let source = github_source();
 	let mut disabled = github_source();
 	disabled.pull_requests.enabled = false;
@@ -336,7 +336,7 @@ fn verify_release_branch_rejects_disabled_and_colliding_requests() {
 fn verify_release_checkout_rejects_only_other_cohorts_branches() {
 	let legacy = load("valid-no-cohorts");
 	let rolling = load("valid-rolling-and-groups");
-	let id = rolling.cohorts[0].id.to_string();
+	let id = String::from(rolling.cohorts[0].id.as_str());
 	let mut source = github_source();
 	source.pull_requests.branch_prefix = "releases/".to_string();
 	let branch = format!("releases/{id}");

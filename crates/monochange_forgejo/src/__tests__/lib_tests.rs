@@ -952,7 +952,8 @@ fn close_cohort_pull_request_closes_only_the_managed_pull_request() {
 			.body("{}");
 	});
 
-	let outcome = close_backend_pull_request(&server).expect("close pull request");
+	let outcome = close_backend_pull_request(&server)
+		.unwrap_or_else(|error| panic!("close pull request: {error}"));
 
 	close.assert();
 	assert_eq!(
@@ -974,7 +975,8 @@ fn close_cohort_pull_request_leaves_unrelated_pull_requests_open() {
 		then.status(200).body("{}");
 	});
 
-	let outcome = close_backend_pull_request(&server).expect("look up pull request");
+	let outcome = close_backend_pull_request(&server)
+		.unwrap_or_else(|error| panic!("look up pull request: {error}"));
 
 	assert_eq!(outcome, CohortCloseOutcome::not_found());
 	patch.assert_calls(0);
@@ -1000,7 +1002,8 @@ fn close_cohort_pull_request_reports_unmanaged_pull_requests() {
 			then.status(200).body("{}");
 		});
 
-		let outcome = close_backend_pull_request(&server).expect("look up pull request");
+		let outcome = close_backend_pull_request(&server)
+			.unwrap_or_else(|error| panic!("look up pull request: {error}"));
 
 		assert_eq!(
 			outcome,

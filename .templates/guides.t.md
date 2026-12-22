@@ -661,7 +661,7 @@ Each rolling cohort owns one release pull request:
 | Part                     | Named cohort                                                                                                  | `default` cohort                      |
 | ------------------------ | ------------------------------------------------------------------------------------------------------------- | ------------------------------------- |
 | Head branch              | `<branch_prefix>/<cohort>`, whatever the command is called                                                    | `<branch_prefix>/<command>`, as today |
-| Title and commit subject | The effective template with `{{ cohort }}` rendered; ` (<cohort>)` is appended when the template never uses it | The configured template               |
+| Title and commit subject | The effective template with `{{ cohort }}` rendered; `(<cohort>)` is appended when the template never uses it | The configured template               |
 | Labels                   | The effective `labels` plus `release:<cohort>`                                                                | The configured `labels`               |
 | Body                     | Names the cohort and ends with a hidden marker that identifies the managing cohort                            | The same                              |
 

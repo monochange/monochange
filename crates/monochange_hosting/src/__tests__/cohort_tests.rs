@@ -238,7 +238,12 @@ async fn json_pages_are_walked_until_a_match() {
 	let second = mock_page(&server, 2, "[3,4]");
 	let third = mock_page(&server, 3, "[5]");
 
-	assert_eq!(find_number(&server, 4).await.expect("pages"), Some(4));
+	assert_eq!(
+		find_number(&server, 4)
+			.await
+			.unwrap_or_else(|error| panic!("pages: {error}")),
+		Some(4)
+	);
 	first.assert();
 	second.assert();
 	third.assert_calls(0);
@@ -250,7 +255,12 @@ async fn json_pages_stop_on_an_empty_page() {
 	mock_page(&server, 1, "[1]");
 	let empty = mock_page(&server, 2, "[]");
 
-	assert_eq!(find_number(&server, 9).await.expect("pages"), None);
+	assert_eq!(
+		find_number(&server, 9)
+			.await
+			.unwrap_or_else(|error| panic!("pages: {error}")),
+		None
+	);
 	empty.assert();
 }
 
@@ -262,7 +272,12 @@ async fn json_pages_stop_when_the_server_ignores_the_page_number() {
 		then.status(200).body("[1,2]");
 	});
 
-	assert_eq!(find_number(&server, 9).await.expect("pages"), None);
+	assert_eq!(
+		find_number(&server, 9)
+			.await
+			.unwrap_or_else(|error| panic!("pages: {error}")),
+		None
+	);
 	list.assert_calls(2);
 }
 
