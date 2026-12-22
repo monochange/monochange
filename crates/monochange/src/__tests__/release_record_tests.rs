@@ -22,6 +22,7 @@ fn sample_tag_report(status: &str, operations: &[ReleaseTagOperation]) -> Releas
 		distance: 1,
 		push: status != "dry_run",
 		dry_run: status == "dry_run",
+		cohort: None,
 		tag_results: operations
 			.iter()
 			.enumerate()
@@ -345,6 +346,70 @@ async fn multi_record_commit_selects_matching_cohort_and_rejects_ambiguous_match
 	assert!(
 		dup_at_commit_err.contains(".monochange/releases/dup-a/release.json"),
 		"{dup_at_commit_err}"
+	);
+}
+
+#[tokio::test]
+async fn newest_release_record_follows_any_cohort_and_rejects_mixed_commits() {
+	let tempdir = init_test_repo();
+	let root = tempdir.path();
+	let write = |directory: &str, package: &str, cohort: Option<&str>| {
+		let record = sample_cohort_record(package, "1.0.0", cohort);
+		write_record_file(
+			root,
+			directory,
+			&serde_json::to_string_pretty(&record).unwrap(),
+		);
+	};
+
+	write("default", "cli", None);
+	let default_commit = commit_all(root, "chore(release): default");
+	let newest = discover_newest_release_record(root, "HEAD").await.unwrap();
+	assert_eq!(newest.record_commit, default_commit);
+	assert_eq!(newest.record.cohort, None);
+
+	write("backend", "api", Some("backend"));
+	let backend_commit = commit_all(root, "chore(release): backend");
+	let newest = discover_newest_release_record(root, "HEAD").await.unwrap();
+	assert_eq!(newest.record_commit, backend_commit);
+	assert_eq!(newest.record.cohort.as_deref(), Some("backend"));
+
+	let report =
+		render_release_tag_report_for_discovery(root, newest, OutputFormat::Json, false, true)
+			.await
+			.unwrap();
+	let report: serde_json::Value = serde_json::from_str(&report).unwrap();
+	assert_eq!(report["cohort"], "backend");
+	let rendered = render_release_record_discovery(root, "HEAD", OutputFormat::Json)
+		.await
+		.unwrap();
+	let rendered: serde_json::Value = serde_json::from_str(&rendered).unwrap();
+	assert_eq!(rendered["record"]["cohort"], "backend");
+
+	// Interleaved paths must not make one repeated cohort look like several.
+	write("mixed-a", "api", Some("backend"));
+	write("mixed-b", "web", Some("frontend"));
+	write("mixed-c", "worker", Some("backend"));
+	commit_all(root, "chore(release): mixed");
+	let mixed = discover_newest_release_record(root, "HEAD")
+		.await
+		.unwrap_err()
+		.to_string();
+	assert!(
+		mixed.contains("release records for more than one cohort"),
+		"{mixed}"
+	);
+
+	write("twice-a", "api", Some("backend"));
+	write("twice-b", "worker", Some("backend"));
+	commit_all(root, "chore(release): twice");
+	let twice = discover_newest_release_record(root, "HEAD")
+		.await
+		.unwrap_err()
+		.to_string();
+	assert!(
+		twice.contains("multiple release records matching cohort `backend`"),
+		"{twice}"
 	);
 }
 

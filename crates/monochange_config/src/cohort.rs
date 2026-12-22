@@ -23,6 +23,7 @@ use monochange_core::cohort::CohortDefinition;
 use monochange_core::cohort::CohortPullRequestOverrides;
 use monochange_core::cohort::CrossCohortBumps;
 use monochange_core::cohort::DEFAULT_COHORT_ID;
+use monochange_core::cohort::render_cohort_template;
 use monochange_core::cohort::validate_cohort_id;
 use monochange_core::normalize_path;
 use serde::Deserialize;
@@ -1419,7 +1420,7 @@ fn effective_release_branch(
 	pull_requests: &ProviderMergeRequestSettings,
 ) -> String {
 	if pull_requests.strategy.is_cut() {
-		return render_cohort_variable(&pull_requests.cut.branch_template, cohort_id);
+		return render_cohort_template(&pull_requests.cut.branch_template, cohort_id);
 	}
 
 	let prefix = pull_requests.branch_prefix.trim_end_matches('/');
@@ -1435,46 +1436,6 @@ fn template_contains_cohort(template: &str) -> bool {
 	change_template_variables(template)
 		.iter()
 		.any(|variable| variable == "cohort")
-}
-
-/// Replace any `{{ cohort }}` placeholder (allowing whitespace around `cohort`)
-/// while leaving other template variables such as `{{ cut_id }}` intact.
-fn render_cohort_variable(template: &str, cohort_id: &str) -> String {
-	let mut rendered = String::with_capacity(template.len() + cohort_id.len());
-	let mut remaining = template;
-
-	while let Some(open) = remaining.find("{{") {
-		let Some(prefix) = remaining.get(..open) else {
-			break;
-		};
-		rendered.push_str(prefix);
-
-		let Some(after_open) = remaining.get(open + 2..) else {
-			rendered.push_str("{{");
-
-			return rendered;
-		};
-		let Some(close) = after_open.find("}}") else {
-			rendered.push_str("{{");
-			rendered.push_str(after_open);
-
-			return rendered;
-		};
-		let inner = after_open.get(..close).unwrap_or_default();
-
-		if inner.trim() == "cohort" {
-			rendered.push_str(cohort_id);
-		} else {
-			rendered.push_str("{{");
-			rendered.push_str(inner);
-			rendered.push_str("}}");
-		}
-
-		remaining = after_open.get(close + 2..).unwrap_or_default();
-	}
-
-	rendered.push_str(remaining);
-	rendered
 }
 
 fn has_explicit_source_cut_branch_template(contents: &str) -> bool {

@@ -627,6 +627,54 @@ impl CohortSelector {
 		matches!(self, Self::Default)
 	}
 
+	/// Return the extra pull request label identifying a named cohort
+	/// (`release:<cohort>`), or `None` for the default cohort.
+	#[must_use]
+	pub fn release_label(&self) -> Option<String> {
+		self.as_named().map(|id| format!("release:{id}"))
+	}
+
+	/// Render a release pull request title or commit subject for this cohort.
+	///
+	/// `{{ cohort }}` renders as the cohort id. A named cohort whose template
+	/// lacks the placeholder gets ` (<cohort>)` appended so its pull request
+	/// stays distinguishable; the default cohort is never suffixed.
+	#[must_use]
+	pub fn render_release_subject(&self, template: &str) -> String {
+		let rendered = render_cohort_template(template, self.id());
+
+		match self.as_named() {
+			Some(id) if rendered == template => format!("{} ({id})", template.trim_end()),
+			_ => rendered,
+		}
+	}
+
+	/// Resolve cohort-specific title, commit subject, and labels on top of
+	/// already inherited `[source.pull_requests]` settings.
+	///
+	/// Call this only when the workspace declares release cohorts, after
+	/// [`CohortPullRequestOverrides::apply_to`].
+	#[must_use]
+	pub fn resolve_pull_request_settings(
+		&self,
+		settings: &ProviderMergeRequestSettings,
+	) -> ProviderMergeRequestSettings {
+		let mut resolved = settings.clone();
+		resolved.title = self.render_release_subject(&settings.title);
+		resolved.commit_subject = settings
+			.commit_subject
+			.as_deref()
+			.map(|subject| self.render_release_subject(subject));
+
+		if let Some(label) = self.release_label()
+			&& !resolved.labels.contains(&label)
+		{
+			resolved.labels.push(label);
+		}
+
+		resolved
+	}
+
 	/// Return `true` when a release record's `cohort` field matches this selector.
 	#[must_use]
 	pub fn matches_record_cohort(&self, record_cohort: Option<&str>) -> bool {
@@ -644,6 +692,38 @@ impl fmt::Display for CohortSelector {
 	fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
 		formatter.write_str(self.id())
 	}
+}
+
+/// Replace every `{{ cohort }}` placeholder (allowing any whitespace around
+/// `cohort`) with `cohort_id`, leaving other placeholders such as
+/// `{{ cut_id }}` and unclosed braces intact.
+#[must_use]
+pub fn render_cohort_template(template: &str, cohort_id: &str) -> String {
+	let mut rendered = String::with_capacity(template.len() + cohort_id.len());
+	let mut remaining = template;
+
+	while let Some((before, after_open)) = remaining.split_once("{{") {
+		rendered.push_str(before);
+
+		let Some((inner, after_close)) = after_open.split_once("}}") else {
+			rendered.push_str("{{");
+			remaining = after_open;
+			break;
+		};
+
+		if inner.trim() == "cohort" {
+			rendered.push_str(cohort_id);
+		} else {
+			rendered.push_str("{{");
+			rendered.push_str(inner);
+			rendered.push_str("}}");
+		}
+
+		remaining = after_close;
+	}
+
+	rendered.push_str(remaining);
+	rendered
 }
 
 /// Build the workspace-relative path for a local cache file under

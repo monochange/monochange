@@ -1769,6 +1769,9 @@ pub(crate) fn cli_context_for_tests() -> CliContext {
 		prepared_file_diffs: Vec::new(),
 		release_manifest_path: None,
 		release_requests: Vec::new(),
+		latest_policy: None,
+		published_cohort: None,
+		empty_cohort: None,
 		release_results: Vec::new(),
 		release_request: None,
 		release_request_result: None,
@@ -2100,6 +2103,9 @@ fn template_context_exposes_publish_namespace() {
 		prepared_file_diffs: Vec::new(),
 		release_manifest_path: None,
 		release_requests: Vec::new(),
+		latest_policy: None,
+		published_cohort: None,
+		empty_cohort: None,
 		release_results: Vec::new(),
 		release_request: None,
 		release_request_result: None,
@@ -2227,6 +2233,9 @@ fn template_context_exposes_manifest_affected_steps_and_custom_variables() {
 		prepared_file_diffs: Vec::new(),
 		release_manifest_path: Some(PathBuf::from("target/release-manifest.json")),
 		release_requests: Vec::new(),
+		latest_policy: None,
+		published_cohort: None,
+		empty_cohort: None,
 		release_results: Vec::new(),
 		release_request: None,
 		release_request_result: None,
@@ -5303,7 +5312,7 @@ async fn build_source_release_requests_and_change_request_cover_forgejo_dispatch
 		"https://codeberg.org/ifiokjr/monochange/compare/v1.2.2...v1.2.3"
 	);
 	let empty_publish = temp_env::async_with_vars([("FORGEJO_TOKEN", Some("token"))], async {
-		crate::publish_source_release_requests(&source, &[])
+		crate::publish_source_release_requests(&source, &[], None)
 			.await
 			.unwrap_or_else(|error| panic!("publish empty Forgejo releases: {error}"))
 	})

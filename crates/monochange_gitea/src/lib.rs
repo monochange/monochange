@@ -52,7 +52,9 @@ use monochange_core::SourceReleaseOutcome;
 use monochange_core::SourceReleaseRequest;
 use monochange_core::git::git_head_commit;
 use monochange_hosting::build_http_client;
-use monochange_hosting::get_json;
+use monochange_hosting::cohort::CohortCloseOutcome;
+use monochange_hosting::cohort::CohortCloseRequest;
+use monochange_hosting::cohort::find_in_json_pages;
 use monochange_hosting::get_optional_json;
 use monochange_hosting::git_checkout_branch;
 use monochange_hosting::git_commit_paths;
@@ -324,7 +326,22 @@ struct GiteaExistingPullRequestBase {
 
 #[derive(Debug, Deserialize)]
 struct GiteaExistingPullRequestHead {
+	#[serde(rename = "ref", default)]
+	ref_name: Option<String>,
 	sha: Option<String>,
+	/// Repository holding the head branch; `null` once a fork is deleted.
+	#[serde(default)]
+	repo: Option<GiteaExistingPullRequestRepository>,
+}
+
+#[derive(Debug, Deserialize)]
+struct GiteaExistingPullRequestRepository {
+	full_name: String,
+}
+
+#[derive(Debug, Serialize)]
+struct GiteaPullRequestStatePayload<'a> {
+	state: &'a str,
 }
 
 #[derive(Debug, Deserialize)]
@@ -524,6 +541,65 @@ pub async fn publish_release_pull_request(
 	.await
 }
 
+/// Close the open release pull request of a cohort with nothing to release.
+///
+/// Only a pull request from the cohort's exact head branch in this repository,
+/// targeting the release base and marked as managed by the cohort, is closed.
+///
+/// # Errors
+///
+/// Returns an error when `GITEA_TOKEN` is unset or Gitea rejects a request.
+#[must_use = "the close result must be checked"]
+pub async fn close_cohort_pull_request(
+	source: &SourceConfiguration,
+	request: &CohortCloseRequest,
+) -> MonochangeResult<CohortCloseOutcome> {
+	let client = build_http_client("Gitea")?;
+	let token = gitea_token()?;
+	let headers = auth_headers(&token)?;
+	let api_base = gitea_api_base(source)?;
+	let list_url = open_pull_requests_url(
+		&api_base,
+		&request.owner,
+		&request.repo,
+		&request.head_branch,
+		&request.base_branch,
+	);
+	let Some(pull) = find_in_json_pages(
+		&client,
+		&headers,
+		&list_url,
+		"Gitea",
+		|pull: &GiteaExistingPullRequest| {
+			let head = pull.head.ref_name.as_deref().unwrap_or_default();
+
+			request.matches_branches(head, &pull.base.ref_name)
+				&& pull
+					.head
+					.repo
+					.as_ref()
+					.is_some_and(|repo| request.is_repository(&repo.full_name))
+		},
+	)
+	.await?
+	else {
+		return Ok(CohortCloseOutcome::not_found());
+	};
+
+	if !request.manages(pull.body.as_deref().unwrap_or_default()) {
+		return Ok(CohortCloseOutcome::unmanaged(pull.number, pull.html_url));
+	}
+
+	let url = format!(
+		"{api_base}/repos/{}/{}/pulls/{}",
+		request.owner, request.repo, pull.number
+	);
+	let payload = GiteaPullRequestStatePayload { state: "closed" };
+	let _: serde::de::IgnoredAny = patch_json(&client, &headers, &url, &payload, "Gitea").await?;
+
+	Ok(CohortCloseOutcome::closed(pull.number, pull.html_url))
+}
+
 async fn publish_release_request(
 	client: &Client,
 	headers: &HeaderMap,
@@ -708,19 +784,54 @@ async fn lookup_existing_pull_request(
 	api_base: &str,
 	request: &SourceChangeRequest,
 ) -> MonochangeResult<Option<GiteaExistingPullRequest>> {
-	let list_url = format!(
-		"{api_base}/repos/{}/{}/pulls?state=open&head={}:{}&base={}",
-		request.owner,
-		request.repo,
-		encode(&request.owner),
-		encode(&request.head_branch),
-		encode(&request.base_branch),
+	let list_url = open_pull_requests_url(
+		api_base,
+		&request.owner,
+		&request.repo,
+		&request.head_branch,
+		&request.base_branch,
 	);
-	Ok(
-		get_json::<Vec<GiteaExistingPullRequest>>(client, headers, &list_url, "Gitea")
-			.await?
-			.into_iter()
-			.next(),
+	let repository = format!("{}/{}", request.owner, request.repo);
+
+	find_in_json_pages(
+		client,
+		headers,
+		&list_url,
+		"Gitea",
+		|pull: &GiteaExistingPullRequest| {
+			pull.base.ref_name == request.base_branch
+				&& pull
+					.head
+					.ref_name
+					.as_ref()
+					.is_none_or(|head| *head == request.head_branch)
+				&& pull
+					.head
+					.repo
+					.as_ref()
+					.is_none_or(|repo| repo.full_name.eq_ignore_ascii_case(&repository))
+		},
+	)
+	.await
+}
+
+/// List open pull requests, narrowed to `head_branch` into `base_branch` on
+/// servers that support those filters.
+///
+/// Gitea ignores query parameters it does not know, so callers must still check
+/// the branches of every result.
+fn open_pull_requests_url(
+	api_base: &str,
+	owner: &str,
+	repo: &str,
+	head_branch: &str,
+	base_branch: &str,
+) -> String {
+	format!(
+		"{api_base}/repos/{owner}/{repo}/pulls?state=open&head={}:{}&base={}&limit=50",
+		encode(owner),
+		encode(head_branch),
+		encode(base_branch),
 	)
 }
 

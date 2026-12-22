@@ -1,0 +1,8 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_release_requests.rs
+expression: error
+---
+error[config.invalid]: command `backend` would release the default cohort on `monochange/release/backend`, which belongs to cohort `backend`; rename the command or the cohort
+  command: monochange run backend
+  step:    [2/3] commit release (CommitRelease)
+  help:    Check `monochange.toml` and the command arguments, then rerun the command.

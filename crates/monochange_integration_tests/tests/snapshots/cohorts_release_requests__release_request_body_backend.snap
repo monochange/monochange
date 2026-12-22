@@ -1,0 +1,26 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_release_requests.rs
+expression: "request[\"body\"].as_str().unwrap_or_default()"
+---
+## Prepared release
+
+- cohort: `backend`
+- command: `release-pr`
+- package `api` -> `api/v1.1.0`
+
+## Release notes
+
+### api 1.1.0
+
+### Features
+
+- **Add streaming health endpoint.**
+  _Owner:_ monochange tests · _Introduced in:_ [c914a9d](https://github.com/acme/cohorts/commit/c914a9da8bef15fa120eb76ecabded3346c8ec03)
+
+## Changed files
+
+- Cargo.toml
+- crates/api/CHANGELOG.md
+- crates/api/Cargo.toml
+
+<!-- monochange:cohort-meta {"cohort":"backend"} -->

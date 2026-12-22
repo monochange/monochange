@@ -1,0 +1,39 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_release_requests.rs
+expression: "json!({ \"commit\": commit, \"request\": request })"
+---
+{
+  "commit": {
+    "base_branch": "main",
+    "base_commit": "[commit]",
+    "body": "[multiline text]",
+    "branch": "monochange/release/sdk",
+    "dry_run": false,
+    "idempotency_key": "acme/cohorts:77:1:CommitRelease:sdk",
+    "owner": "acme",
+    "provider": "github",
+    "repository": "cohorts",
+    "subject": "chore(release): prepare release (sdk)",
+    "tree": "release-tree"
+  },
+  "request": {
+    "auto_merge": false,
+    "base_branch": "main",
+    "body": "[multiline text]",
+    "commit_message": {
+      "body": "[multiline text]",
+      "subject": "chore(release): prepare release (sdk)"
+    },
+    "head_branch": "monochange/release/sdk",
+    "labels": [
+      "release",
+      "automated",
+      "release:sdk"
+    ],
+    "owner": "acme",
+    "provider": "github",
+    "repo": "cohorts",
+    "repository": "acme/cohorts",
+    "title": "chore(release): prepare release (sdk)"
+  }
+}

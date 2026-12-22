@@ -1519,10 +1519,75 @@ pub(crate) fn build_source_change_request_with_cut_base(
 	request
 }
 
+/// Build one cohort's release request on its own head branch, with the cohort
+/// named in the pull request body.
+///
+/// `source` must be the cohort's effective source from
+/// [`cohort::effective_source`], so title, labels, and the commit subject are
+/// already cohort-specific.
+pub(crate) fn build_cohort_source_change_request(
+	source: &SourceConfiguration,
+	manifest: &ReleaseManifest,
+	cohort: &monochange_core::cohort::CohortSelector,
+) -> SourceChangeRequest {
+	let mut request =
+		monochange_hosting::cohort::build_cohort_change_request(source, cohort, |bounded| {
+			build_source_change_request(bounded, manifest)
+		});
+	request.head_branch = monochange_hosting::cohort::cohort_release_branch(
+		&source.pull_requests.branch_prefix,
+		&manifest.command,
+		cohort,
+	);
+
+	request
+}
+
+/// Close the managed release request of a cohort that has nothing to release.
+pub(crate) async fn close_cohort_source_change_request(
+	source: &SourceConfiguration,
+	request: &monochange_hosting::cohort::CohortCloseRequest,
+) -> MonochangeResult<monochange_hosting::cohort::CohortCloseOutcome> {
+	match source.provider {
+		#[cfg(feature = "github")]
+		SourceProvider::GitHub => github_provider::close_cohort_pull_request(source, request).await,
+		#[cfg(feature = "gitlab")]
+		SourceProvider::GitLab => gitlab_provider::close_cohort_merge_request(source, request).await,
+		#[cfg(feature = "gitea")]
+		SourceProvider::Gitea => gitea_provider::close_cohort_pull_request(source, request).await,
+		#[cfg(feature = "forgejo")]
+		SourceProvider::Forgejo => forgejo_provider::close_cohort_pull_request(source, request).await,
+		#[cfg(not(all(
+			feature = "github",
+			feature = "gitlab",
+			feature = "gitea",
+			feature = "forgejo"
+		)))]
+		provider => {
+			Err(MonochangeError::Config(format!(
+				"the `{provider}` provider feature is not enabled"
+			)))
+		}
+	}
+}
+
+/// Publish provider releases, setting GitHub's `Latest` badge from `latest`
+/// when the workspace declares release cohorts.
 pub(crate) async fn publish_source_release_requests(
 	source: &SourceConfiguration,
 	requests: &[SourceReleaseRequest],
+	latest: Option<&monochange_hosting::cohort::LatestReleasePolicy>,
 ) -> MonochangeResult<Vec<SourceReleaseOutcome>> {
+	#[cfg(feature = "github")]
+	if let Some(policy) = latest
+		&& source.provider == SourceProvider::GitHub
+	{
+		return github_provider::publish_release_requests_with_latest_policy(
+			source, requests, policy,
+		)
+		.await;
+	}
+
 	match source.provider {
 		#[cfg(feature = "github")]
 		SourceProvider::GitHub => github_provider::publish_release_requests(source, requests).await,
@@ -1801,16 +1866,6 @@ pub(crate) fn render_release_cli_command_json_value_for_cohort(
 	}
 
 	value
-}
-
-pub(crate) fn render_release_cli_command_json_for_cohort(
-	format: OutputFormat,
-	manifest: &ReleaseManifest,
-	cohort: &monochange_core::cohort::CohortSelector,
-	sections: &ReleaseCliJsonSections,
-) -> MonochangeResult<String> {
-	let value = render_release_cli_command_json_value_for_cohort(manifest, cohort, sections);
-	format.render_json_value(&value, "release command output")
 }
 
 /// Durable `schema_version` written for on-disk `.monochange/releases/*/release.json`
@@ -2453,7 +2508,7 @@ pub(crate) async fn hosted_commit_release_for_cohort(
 	)?;
 	prepared.tracked_paths = hosted_commit_paths(root, &prepared.tracked_paths, stage_all).await?;
 	let body = prepared.message.body.clone().unwrap_or_default();
-	let mut branches = hosted_commit_branches(source, &manifest.command);
+	let mut branches = hosted_commit_branches(source, &manifest.command, cohort);
 	let mut cut_base_branch = None;
 	let mut allow_base_ancestor = false;
 
@@ -2468,6 +2523,9 @@ pub(crate) async fn hosted_commit_release_for_cohort(
 
 	let mut request =
 		build_hosted_commit_request(root, &prepared, context.dry_run, &branches).await?;
+
+	request.idempotency_key = cohort_idempotency_key(request.idempotency_key.take(), cohort);
+
 	if let Some(cut_commit) = context.cut_context.cut_base_commit.as_deref() {
 		request.base_commit = cut_commit.to_string();
 	}
@@ -2550,13 +2608,15 @@ pub(crate) struct HostedCommitBranches {
 pub(crate) fn hosted_commit_branches(
 	source: Option<&SourceConfiguration>,
 	command: &str,
+	cohort: &monochange_core::cohort::CohortSelector,
 ) -> HostedCommitBranches {
 	let defaults = monochange_core::ProviderMergeRequestSettings::default();
 	let pull_requests = source.map_or(&defaults, |source| &source.pull_requests);
 	HostedCommitBranches {
-		release: monochange_hosting::release_pull_request_branch(
+		release: monochange_hosting::cohort::cohort_release_branch(
 			&pull_requests.branch_prefix,
 			command,
+			cohort,
 		),
 		base: pull_requests.base.clone(),
 	}
@@ -2680,6 +2740,18 @@ fn hosted_commit_idempotency_key() -> Option<String> {
 	let attempt = std::env::var("GITHUB_RUN_ATTEMPT").ok()?;
 	Some(format!("{repository}:{run_id}:{attempt}:CommitRelease"))
 	// patch-coverage:ignore-end
+}
+
+/// Keep the release commits of different cohorts distinct when one workflow run
+/// prepares several of them.
+fn cohort_idempotency_key(
+	key: Option<String>,
+	cohort: &monochange_core::cohort::CohortSelector,
+) -> Option<String> {
+	match (key, cohort.as_named()) {
+		(Some(key), Some(id)) => Some(format!("{key}:{id}")),
+		(key, _) => key,
+	}
 }
 
 /// Read one release-managed file; missing content deletes the path, which is

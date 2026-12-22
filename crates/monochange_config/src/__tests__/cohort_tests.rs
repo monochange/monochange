@@ -371,30 +371,6 @@ fn rejects_invalid_cohort_configurations(#[case] fixture: &str, #[case] expected
 	);
 }
 
-#[test]
-fn render_cohort_variable_handles_whitespace_and_preserves_other_placeholders() {
-	assert_eq!(
-		render_cohort_variable("release/{{ cohort }}/{{ cut_id }}", "backend"),
-		"release/backend/{{ cut_id }}"
-	);
-	assert_eq!(
-		render_cohort_variable("release/{{cohort}}/{{ cut_id }}", "sdk"),
-		"release/sdk/{{ cut_id }}"
-	);
-	assert_eq!(
-		render_cohort_variable("release/{{  cohort  }}/v1", "app"),
-		"release/app/v1"
-	);
-	assert_eq!(
-		render_cohort_variable("release/{{ cut_id }}", "default"),
-		"release/{{ cut_id }}"
-	);
-	assert_eq!(
-		render_cohort_variable("release/{{ unclosed", "app"),
-		"release/{{ unclosed"
-	);
-}
-
 #[cfg(unix)]
 #[test]
 fn rejects_versioned_file_shared_through_symlinked_directory_and_glob() {

@@ -1929,6 +1929,7 @@ fn publish_release_pull_request_skips_matching_existing_pull_request() {
 		head: GitHubExistingPullRequestHead {
 			ref_name: request.head_branch.clone(),
 			sha: Some("head-sha".to_string()),
+			repo: None,
 		},
 		labels: request
 			.labels
@@ -1973,6 +1974,7 @@ fn publish_release_pull_request_updates_stale_existing_pull_request_body() {
 		head: GitHubExistingPullRequestHead {
 			ref_name: request.head_branch.clone(),
 			sha: Some("head-sha".to_string()),
+			repo: None,
 		},
 		labels: request
 			.labels
@@ -2052,6 +2054,7 @@ fn publish_release_pull_request_marks_matching_auto_merge_request_as_updated() {
 		head: GitHubExistingPullRequestHead {
 			ref_name: request.head_branch.clone(),
 			sha: Some("head-sha".to_string()),
+			repo: None,
 		},
 		labels: request
 			.labels
@@ -5805,4 +5808,271 @@ fn build_release_requests_marks_only_prerelease_targets_in_mixed_manifest() {
 		!requests[1].prerelease,
 		"1.0.1 must remain a stable release"
 	);
+}
+
+const COHORT_BRANCH: &str = "monochange/release/backend";
+
+fn cohort_pull_request(
+	number: u64,
+	head: &str,
+	base: &str,
+	repo: Option<&str>,
+	body: &str,
+) -> serde_json::Value {
+	serde_json::json!({
+		"number": number,
+		"html_url": format!("https://example.com/pr/{number}"),
+		"node_id": "PR_node",
+		"title": "chore(release): prepare release (backend)",
+		"body": body,
+		"base": { "ref": base },
+		"head": {
+			"ref": head,
+			"sha": "abc",
+			"repo": repo.map(|full_name| serde_json::json!({ "full_name": full_name })),
+		},
+		"labels": [],
+	})
+}
+
+fn cohort_selector(id: &str) -> monochange_core::cohort::CohortSelector {
+	monochange_core::cohort::CohortSelector::parse(id)
+		.unwrap_or_else(|error| panic!("cohort {id}: {error}"))
+}
+
+fn cohort_marker(id: &str) -> String {
+	monochange_hosting::cohort::render_cohort_metadata(&cohort_selector(id))
+}
+
+fn mock_backend_pull_requests<'a>(
+	server: &'a MockServer,
+	pulls: &[serde_json::Value],
+) -> httpmock::Mock<'a> {
+	server.mock(|when, then| {
+		when.method(GET)
+			.path("/repos/ifiokjr/monochange/pulls")
+			.query_param("state", "open")
+			.query_param("head", format!("ifiokjr:{COHORT_BRANCH}"))
+			.query_param("base", "main");
+		then.status(200).json_body(serde_json::json!(pulls));
+	})
+}
+
+/// Open pull requests that must never be touched for the `backend` cohort.
+fn unrelated_pull_requests() -> Vec<serde_json::Value> {
+	let marker = cohort_marker("backend");
+	let repo = Some("ifiokjr/monochange");
+
+	vec![
+		cohort_pull_request(1, "monochange/release/sdk", "main", repo, &marker),
+		cohort_pull_request(2, COHORT_BRANCH, "next", repo, &marker),
+		cohort_pull_request(3, COHORT_BRANCH, "main", Some("ifiokjr/fork"), &marker),
+		cohort_pull_request(4, COHORT_BRANCH, "main", None, &marker),
+	]
+}
+
+fn close_backend_pull_request(server: &MockServer) -> MonochangeResult<CohortCloseOutcome> {
+	let source = sample_source(Some(server.base_url()));
+	let request = CohortCloseRequest::new(&source, COHORT_BRANCH, &cohort_selector("backend"));
+
+	with_github_env(Some("token"), || {
+		github_runtime()
+			.unwrap_or_else(|error| panic!("runtime: {error}"))
+			.block_on(close_cohort_pull_request(&source, &request))
+	})
+}
+
+#[test]
+fn close_cohort_pull_request_closes_only_the_managed_pull_request() {
+	let server = MockServer::start();
+	let mut pulls = unrelated_pull_requests();
+	pulls.push(cohort_pull_request(
+		5,
+		COHORT_BRANCH,
+		"main",
+		Some("ifiokjr/monochange"),
+		&cohort_marker("backend"),
+	));
+	mock_backend_pull_requests(&server, &pulls);
+	let close = server.mock(|when, then| {
+		when.method(PATCH)
+			.path("/repos/ifiokjr/monochange/pulls/5")
+			.json_body(serde_json::json!({ "state": "closed" }));
+		then.status(200).body("{}");
+	});
+
+	let outcome = close_backend_pull_request(&server).expect("close pull request");
+
+	close.assert();
+	assert_eq!(
+		outcome,
+		CohortCloseOutcome::closed(5, Some("https://example.com/pr/5".to_string()))
+	);
+}
+
+#[test]
+fn close_cohort_pull_request_leaves_unrelated_pull_requests_open() {
+	let server = MockServer::start();
+	mock_backend_pull_requests(&server, &unrelated_pull_requests());
+	let patch = server.mock(|when, then| {
+		when.method(PATCH);
+		then.status(200).body("{}");
+	});
+
+	let outcome = close_backend_pull_request(&server).expect("look up pull request");
+
+	assert_eq!(outcome, CohortCloseOutcome::not_found());
+	patch.assert_calls(0);
+}
+
+#[test]
+fn close_cohort_pull_request_reports_unmanaged_pull_requests() {
+	for body in ["written by hand".to_string(), cohort_marker("sdk")] {
+		let server = MockServer::start();
+		mock_backend_pull_requests(
+			&server,
+			&[cohort_pull_request(
+				6,
+				COHORT_BRANCH,
+				"main",
+				Some("ifiokjr/monochange"),
+				&body,
+			)],
+		);
+		let patch = server.mock(|when, then| {
+			when.method(PATCH);
+			then.status(200).body("{}");
+		});
+
+		let outcome = close_backend_pull_request(&server).expect("look up pull request");
+
+		assert_eq!(
+			outcome,
+			CohortCloseOutcome::unmanaged(6, Some("https://example.com/pr/6".to_string()))
+		);
+		patch.assert_calls(0);
+	}
+}
+
+#[test]
+fn close_cohort_pull_request_reports_a_rejected_close() {
+	let server = MockServer::start();
+	mock_backend_pull_requests(
+		&server,
+		&[cohort_pull_request(
+			7,
+			COHORT_BRANCH,
+			"main",
+			Some("ifiokjr/monochange"),
+			&cohort_marker("backend"),
+		)],
+	);
+	server.mock(|when, then| {
+		when.method(PATCH);
+		then.status(403)
+			.json_body(serde_json::json!({ "message": "forbidden" }));
+	});
+
+	let error = close_backend_pull_request(&server).expect_err("close must fail");
+	assert!(error.to_string().contains("403"), "{error}");
+}
+
+#[test]
+fn existing_pull_request_lookup_skips_forks_with_the_same_owner() {
+	let server = MockServer::start();
+	mock_backend_pull_requests(
+		&server,
+		&[
+			cohort_pull_request(3, COHORT_BRANCH, "main", Some("ifiokjr/fork"), ""),
+			cohort_pull_request(5, COHORT_BRANCH, "main", Some("Ifiokjr/monochange"), ""),
+		],
+	);
+	let mut request = sample_pull_request_request();
+	request.head_branch = COHORT_BRANCH.to_string();
+
+	let found = github_runtime()
+		.unwrap_or_else(|error| panic!("runtime: {error}"))
+		.block_on(async {
+			let client = build_test_client(&server);
+			lookup_existing_pull_request_with_client(&client, &request).await
+		})
+		.unwrap_or_else(|error| panic!("lookup: {error}"));
+
+	assert_eq!(found.map(|pull| pull.number), Some(5));
+}
+
+#[test]
+fn latest_policy_sends_make_latest_on_every_release_write() {
+	let server = MockServer::start();
+	let write = |method: httpmock::Method, path: &str, tag: &str, make_latest: &str| {
+		server.mock(|when, then| {
+			when.method(method).path(path).json_body_includes(
+				serde_json::json!({ "tag_name": tag, "make_latest": make_latest }).to_string(),
+			);
+			then.status(200)
+				.json_body(serde_json::json!({ "html_url": "https://example.com/releases/1" }));
+		})
+	};
+	server.mock(|when, then| {
+		when.method(GET)
+			.path("/repos/ifiokjr/monochange/releases/tags/v1.2.0");
+		then.status(404)
+			.json_body(serde_json::json!({ "message": "Not Found" }));
+	});
+	server.mock(|when, then| {
+		when.method(GET)
+			.path("/repos/ifiokjr/monochange/releases/tags/worker-v2.0.0");
+		then.status(200).json_body(
+			serde_json::json!({ "id": 9, "html_url": "https://example.com/releases/9" }),
+		);
+	});
+	let create = write(POST, "/repos/ifiokjr/monochange/releases", "v1.2.0", "true");
+	let update = write(
+		PATCH,
+		"/repos/ifiokjr/monochange/releases/9",
+		"worker-v2.0.0",
+		"false",
+	);
+	let mut worker = sample_release_request();
+	worker.target_id = "worker".to_string();
+
+	worker.tag_name = "worker-v2.0.0".to_string();
+	let policy = LatestReleasePolicy {
+		cohort_is_latest: true,
+		primary_owner: Some("sdk".to_string()),
+	};
+	let source = sample_source(Some(server.base_url()));
+
+	let outcomes = with_github_env(Some("token"), || {
+		github_runtime()
+			.unwrap_or_else(|error| panic!("runtime: {error}"))
+			.block_on(publish_release_requests_with_latest_policy(
+				&source,
+				&[sample_release_request(), worker],
+				&policy,
+			))
+	})
+	.unwrap_or_else(|error| panic!("publish releases: {error}"));
+
+	create.assert();
+	update.assert();
+	assert_eq!(outcomes.len(), 2);
+}
+
+#[test]
+fn release_payload_omits_make_latest_without_a_policy() {
+	let payload = |make_latest| {
+		serde_json::json!(GitHubReleasePayload {
+			tag_name: "v1.2.0",
+			name: "sdk 1.2.0",
+			body: None,
+			draft: false,
+			prerelease: false,
+			generate_release_notes: false,
+			make_latest,
+		})
+	};
+
+	assert_eq!(payload(None).get("make_latest"), None);
+	assert_eq!(payload(Some("false"))["make_latest"], "false");
 }

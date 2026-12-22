@@ -65,6 +65,7 @@ use crate::prepared_release_cache::maybe_load_prepared_release_execution_for_coh
 use crate::prepared_release_cache::resolve_prepared_release_artifact_path_for_cohort;
 use crate::prepared_release_cache::save_prepared_release_execution_for_cohort;
 use crate::release_branch_policy;
+use crate::release_record::discover_newest_release_record;
 use crate::*;
 
 pub(crate) async fn execute_matches_with_progress(
@@ -527,12 +528,13 @@ async fn build_release_results_for_source(
 	dry_run: bool,
 	source: &SourceConfiguration,
 	requests: &[SourceReleaseRequest],
+	latest: Option<&monochange_hosting::cohort::LatestReleasePolicy>,
 ) -> MonochangeResult<Vec<String>> {
 	if dry_run {
 		return build_release_results(dry_run, requests, || Ok(Vec::new()));
 	}
 
-	let outcomes = publish_source_release_requests(source, requests).await?;
+	let outcomes = publish_source_release_requests(source, requests, latest).await?;
 	Ok(outcomes
 		.into_iter()
 		.map(|result| {
@@ -732,9 +734,12 @@ pub(crate) async fn execute_cli_command_with_options(
 		prepared_file_diffs: Vec::new(),
 		release_manifest_path: None,
 		release_requests: Vec::new(),
+		latest_policy: None,
+		published_cohort: None,
 		release_results: Vec::new(),
 		release_request: None,
 		release_request_result: None,
+		empty_cohort: None,
 		release_commit_report: None,
 		package_publish_report: None,
 		rate_limit_report: None,
@@ -1428,15 +1433,19 @@ async fn execute_prepare_release_step(
 	};
 
 	context.active_cohort = Some(selected_cohort.clone());
+	let has_open_release_request_step = state
+		.cli_command
+		.steps
+		.iter()
+		.any(|step| matches!(step, CliStepDefinition::OpenReleaseRequest { .. }));
+	// `OpenReleaseRequest` closes the pull request of a cohort with nothing to
+	// release, so preparing that cohort must not fail first.
+	let allow_empty_changesets = allow_empty_changesets
+		|| (state.loaded_cohorts.has_cohorts() && has_open_release_request_step);
 
 	if let Some(source) = state.configuration.source.as_ref()
 		&& source.pull_requests.strategy.is_cut()
 	{
-		let has_open_release_request_step = state
-			.cli_command
-			.steps
-			.iter()
-			.any(|step| matches!(step, CliStepDefinition::OpenReleaseRequest { .. }));
 		let should_check_active_cut_pr = has_open_release_request_step
 			|| (source.pull_requests.cut.trigger == monochange_core::CutTrigger::Sticky
 				&& !refresh && source.pull_requests.cut.source_commit
@@ -1844,6 +1853,40 @@ async fn execute_verify_release_branch_step(
 	)))
 }
 
+/// Named cohort of the release prepared earlier in this workflow.
+fn prepared_cohort_name(context: &CliContext) -> Option<String> {
+	context
+		.prepared_cohort
+		.as_ref()
+		.and_then(monochange_core::cohort::CohortSelector::as_named)
+		.map(ToString::to_string)
+}
+
+/// Named cohort whose packages a publish step considers.
+///
+/// Returns `None` for every configured package, which spans cohorts, and when
+/// no release record exists, which the publish step reports itself.
+async fn publication_cohort(
+	state: &StepExecutionState<'_>,
+	context: &CliContext,
+	from: &str,
+	publish_all: bool,
+) -> Option<String> {
+	if publish_all {
+		return None;
+	}
+
+	if context.prepared_release.is_some() {
+		return prepared_cohort_name(context);
+	}
+
+	discover_newest_release_record(state.root, from)
+		.await
+		.ok()?
+		.record
+		.cohort
+}
+
 async fn execute_publish_release_step(
 	state: &StepExecutionState<'_>,
 	context: &mut CliContext,
@@ -1853,17 +1896,37 @@ async fn execute_publish_release_step(
 		.get("from-ref")
 		.and_then(|v| v.first().cloned())
 		.unwrap_or_else(|| "HEAD".to_string());
-	let manifest = if let Some(prepared_release) = context.prepared_release.as_ref() {
-		build_release_manifest(state.cli_command, prepared_release, None)
-	} else {
-		let from_ref = state
-			.step_inputs
-			.get("from-ref")
-			.and_then(|v| v.first().cloned())
-			.unwrap_or_else(|| "HEAD".to_string());
-		let discovery = discover_release_record(state.root, &from_ref).await?;
-		build_release_manifest_from_record(&discovery.record)
-	};
+	let (manifest, published_cohort) =
+		if let Some(prepared_release) = context.prepared_release.as_ref() {
+			(
+				build_release_manifest(state.cli_command, prepared_release, None),
+				prepared_cohort_name(context),
+			)
+		} else {
+			let from_ref = state
+				.step_inputs
+				.get("from-ref")
+				.and_then(|v| v.first().cloned())
+				.unwrap_or_else(|| "HEAD".to_string());
+			let record = discover_newest_release_record(state.root, &from_ref)
+				.await?
+				.record;
+			(
+				build_release_manifest_from_record(&record.record),
+				record.cohort,
+			)
+		};
+
+	let released_cohort = published_cohort
+		.as_deref()
+		.map_or(
+			Ok(monochange_core::cohort::CohortSelector::Default),
+			monochange_core::cohort::CohortSelector::parse,
+		)
+		.map_err(|error| MonochangeError::Config(error.to_string()))?;
+	context.latest_policy = cohort::latest_release_policy(state.loaded_cohorts, &released_cohort);
+	context.published_cohort = published_cohort;
+
 	let source = publish_release_source_configuration(
 		state.configuration.source.as_ref(),
 		state.step_inputs,
@@ -1882,9 +1945,13 @@ async fn execute_publish_release_step(
 	}
 
 	context.release_requests = build_source_release_requests(&source, &manifest);
-	let results =
-		build_release_results_for_source(context.dry_run, &source, &context.release_requests)
-			.await?;
+	let results = build_release_results_for_source(
+		context.dry_run,
+		&source,
+		&context.release_requests,
+		context.latest_policy.as_ref(),
+	)
+	.await?;
 	context.release_results = results;
 
 	if !context.dry_run
@@ -2016,6 +2083,7 @@ async fn execute_publish_packages_step(
 		.await?;
 	}
 
+	context.published_cohort = publication_cohort(state, context, &from, publish_all).await;
 	let rate_limit_report = publish_rate_limits::plan_publish_rate_limits(
 		state.root,
 		state.configuration,
@@ -2067,7 +2135,11 @@ async fn execute_publish_packages_step(
 			if !context.dry_run
 				&& let Some(output_path) = output_path.as_deref()
 			{
-				monochange_publish::write_publish_report_artifact(output_path, &report)?;
+				monochange_publish::write_publish_report_artifact_for_cohort(
+					output_path,
+					&report,
+					context.published_cohort.as_deref(),
+				)?;
 			}
 
 			let error = monochange_publish::ensure_publish_report_succeeded(&report)
@@ -2083,7 +2155,11 @@ async fn execute_publish_packages_step(
 	if !context.dry_run
 		&& let Some(output_path) = output_path.as_deref()
 	{
-		monochange_publish::write_publish_report_artifact(output_path, &report)?;
+		monochange_publish::write_publish_report_artifact_for_cohort(
+			output_path,
+			&report,
+			context.published_cohort.as_deref(),
+		)?;
 	}
 
 	monochange_publish::ensure_publish_report_succeeded(&report)?;
@@ -2106,6 +2182,12 @@ async fn execute_plan_publish_rate_limits_step(
 		mode,
 	)
 	.await?;
+
+	if mode == publish_rate_limits::PublishRateLimitMode::Publish {
+		let publish_all = boolean_step_input(state.step_inputs, "all");
+		context.published_cohort = publication_cohort(state, context, "HEAD", publish_all).await;
+	}
+
 	let report = publish_rate_limits::plan_publish_rate_limits(
 		state.root,
 		state.configuration,
@@ -2135,12 +2217,12 @@ async fn execute_commit_release_step(
 	let commit_backend =
 		resolve_release_backend(state.step_inputs, "commit_backend", defaults.commit_backend)?;
 
-	if commit_backend == ReleaseBackend::Hosted {
-		cohort::enforce_hosted_release_write_guard(
-			state.loaded_cohorts,
-			"hosted `CommitRelease`",
-			state.dry_run,
-		)?;
+	let source = cohort::effective_source(state.loaded_cohorts, &selected_cohort);
+
+	if commit_backend == ReleaseBackend::Hosted
+		&& let Some(source) = source.as_ref()
+	{
+		verify_cohort_release_request(state, source, &selected_cohort).await?;
 	}
 
 	if context.cut_context.sticky_banner_body.is_some() {
@@ -2191,6 +2273,15 @@ async fn execute_commit_release_step(
 		"CommitRelease",
 	)
 	.await?;
+
+	if is_empty_cohort(state, context) {
+		context.command_logs.push(format!(
+			"skipped CommitRelease: cohort `{selected_cohort}` has nothing to release"
+		));
+
+		return Ok(None);
+	}
+
 	if let Some(source) = state.configuration.source.as_ref()
 		&& source.pull_requests.strategy.is_cut()
 		&& let Some(from_ref) =
@@ -2228,7 +2319,7 @@ async fn execute_commit_release_step(
 			commit_release_for_cohort(
 				state.root,
 				context,
-				state.configuration.source.as_ref(),
+				source.as_ref(),
 				&manifest,
 				&selected_cohort,
 				no_verify,
@@ -2249,7 +2340,7 @@ async fn execute_commit_release_step(
 			Box::pin(hosted_commit_release_for_cohort(
 				state.root,
 				context,
-				state.configuration.source.as_ref(),
+				source.as_ref(),
 				&manifest,
 				&selected_cohort,
 				update_release_json,
@@ -2265,6 +2356,75 @@ async fn execute_commit_release_step(
 	Ok(None)
 }
 
+/// Check that writing a cohort's release cannot touch another cohort's release
+/// request. The checkout only matters once something is written.
+async fn verify_cohort_release_request(
+	state: &StepExecutionState<'_>,
+	source: &SourceConfiguration,
+	cohort: &monochange_core::cohort::CohortSelector,
+) -> MonochangeResult<()> {
+	cohort::verify_release_branch(
+		state.loaded_cohorts,
+		source,
+		cohort,
+		&state.cli_command.name,
+	)?;
+
+	if state.dry_run {
+		return Ok(());
+	}
+
+	// A detached checkout has no branch and cannot be another cohort's.
+	let current_branch = monochange_core::git::git_current_branch(state.root)
+		.await
+		.unwrap_or_default();
+
+	cohort::verify_release_checkout(state.loaded_cohorts, source, cohort, &current_branch)
+}
+
+/// Return whether the prepared release belongs to a cohort with nothing to
+/// release. Workspaces without cohorts keep their existing empty-release paths.
+fn is_empty_cohort(state: &StepExecutionState<'_>, context: &CliContext) -> bool {
+	state.loaded_cohorts.has_cohorts()
+		&& context
+			.prepared_release
+			.as_ref()
+			.is_some_and(|prepared| prepared.released_packages.is_empty())
+}
+
+/// Close the selected cohort's open release request because the cohort has
+/// nothing to release.
+///
+/// Both backends close through the provider API: the hosted app has no close
+/// operation.
+async fn close_empty_cohort_request(
+	source: &SourceConfiguration,
+	command: &str,
+	cohort: &monochange_core::cohort::CohortSelector,
+	dry_run: bool,
+) -> MonochangeResult<cohort::EmptyCohortReport> {
+	let head_branch = monochange_hosting::cohort::cohort_release_branch(
+		&source.pull_requests.branch_prefix,
+		command,
+		cohort,
+	);
+	let request = monochange_hosting::cohort::CohortCloseRequest::new(source, &head_branch, cohort);
+	let outcome = if dry_run {
+		None
+	} else {
+		Some(close_cohort_source_change_request(source, &request).await?)
+	};
+
+	Ok(cohort::EmptyCohortReport {
+		cohort: cohort.id().to_string(),
+		repository: format!("{}/{}", source.owner, source.repo),
+		head_branch,
+		base_branch: request.base_branch,
+		dry_run,
+		outcome,
+	})
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn execute_open_release_request_step(
 	state: &StepExecutionState<'_>,
@@ -2278,17 +2438,14 @@ async fn execute_open_release_request_step(
 	state.loaded_cohorts.validate_interim_guards()?;
 	let selected_cohort = resolve_consumer_step_cohort(state, context)?;
 	context.active_cohort = Some(selected_cohort.clone());
-	let source = state.configuration.source.clone().ok_or_else(|| {
-		MonochangeError::Config(
-			"`OpenReleaseRequest` requires `[source]` configuration".to_string(),
-		)
-	})?;
+	let source =
+		cohort::effective_source(state.loaded_cohorts, &selected_cohort).ok_or_else(|| {
+			MonochangeError::Config(
+				"`OpenReleaseRequest` requires `[source]` configuration".to_string(),
+			)
+		})?;
 	let dry_run = context.dry_run;
-	cohort::enforce_hosted_release_write_guard(
-		state.loaded_cohorts,
-		"`OpenReleaseRequest`",
-		dry_run,
-	)?;
+	verify_cohort_release_request(state, &source, &selected_cohort).await?;
 	let no_verify =
 		parse_boolean_step_input(state.step_inputs, "no_verify")?.unwrap_or(no_verify_default);
 	let stage_all =
@@ -2417,6 +2574,17 @@ async fn execute_open_release_request_step(
 		"OpenReleaseRequest",
 	)
 	.await?;
+
+	if is_empty_cohort(state, context) {
+		let report =
+			close_empty_cohort_request(&source, &state.cli_command.name, &selected_cohort, dry_run)
+				.await?;
+		context.release_request_result = Some(report.summary());
+		context.empty_cohort = Some(report);
+
+		return Ok(None);
+	}
+
 	let prepared_release = context
 		.prepared_release
 		.as_ref()
@@ -2456,6 +2624,11 @@ async fn execute_open_release_request_step(
 		Some(cut_base) => {
 			build_source_change_request_with_cut_base(&source, &manifest, Some(cut_base))
 		}
+
+		None if state.loaded_cohorts.has_cohorts() => {
+			build_cohort_source_change_request(&source, &manifest, &selected_cohort)
+		}
+
 		None => build_source_change_request(&source, &manifest),
 	};
 	let tracked_paths = tracked_release_pull_request_paths(context, &manifest);
@@ -2591,8 +2764,10 @@ async fn execute_comment_released_issues_step(
 			.get("from-ref")
 			.and_then(|v| v.first().cloned())
 			.unwrap_or_else(|| "HEAD".to_string());
-		let discovery = discover_release_record(state.root, &from_ref).await?;
-		build_release_manifest_from_record(&discovery.record)
+		let record = discover_newest_release_record(state.root, &from_ref)
+			.await?
+			.record;
+		build_release_manifest_from_record(&record.record)
 	};
 	let auto_close_issues =
 		parse_boolean_step_input(state.step_inputs, "auto-close-issues")?.unwrap_or(false);
@@ -2637,7 +2812,7 @@ async fn execute_release_record_step(
 		.ok_or_else(|| MonochangeError::Config("missing release-record ref".to_string()))?;
 
 	if boolean_step_input(state.step_inputs, "sha") {
-		let discovery = discover_release_record(state.root, from).await?;
+		let discovery = discover_newest_release_record(state.root, from).await?;
 
 		Ok(Some(discovery.record_commit))
 	} else {
@@ -2692,10 +2867,11 @@ async fn execute_tag_release_step(
 		.get("push")
 		.and_then(|values| values.first())
 		.is_none_or(|value| value == "true");
-	let discovery = discover_release_record(state.root, from).await;
+	let discovery = discover_newest_release_record(state.root, from).await;
+
 	if let Ok(discovery) = discovery.as_ref()
 		&& discovery.distance == 0
-		&& let Some(source_commit) = discovery.record.synced_from_commit.as_deref()
+		&& let Some(source_commit) = discovery.record.record.synced_from_commit.as_deref()
 	{
 		return Err(MonochangeError::Config(format!(
 			"resolved ref `{}` points to synced bookkeeping commit {} (replayed from release commit {}); `tag-release` never tags a synced commit",
@@ -2718,7 +2894,7 @@ async fn execute_tag_release_step(
 	Ok(Some(
 		render_release_tag_report_for_discovery(
 			state.root,
-			&discovery,
+			discovery,
 			context.output_format,
 			push,
 			context.dry_run,
@@ -2782,7 +2958,9 @@ async fn execute_retarget_release_step(
 	}
 
 	let phase_started_at = Instant::now();
-	let discovery = discover_release_record(state.root, &from).await?;
+	let discovery = discover_newest_release_record(state.root, &from)
+		.await?
+		.into_legacy();
 	step_phase_timings.push(StepPhaseTiming {
 		label: "locate release record".to_string(),
 		duration: phase_started_at.elapsed(),
@@ -4389,21 +4567,32 @@ fn render_publish_command_json(
 	format: OutputFormat,
 	package_publish: Option<&package_publish::PackagePublishReport>,
 	rate_limit_report: Option<&monochange_core::PublishRateLimitReport>,
+	cohort: Option<&str>,
 ) -> MonochangeResult<String> {
-	format.render_json_value(
-		&serde_json::json!({
-			"package_publish": package_publish.map(|report| {
-				serde_json::json!({
-					"mode": report.mode,
-					"dry_run": report.dry_run,
-					"summary": report.summary(),
-					"packages": report.packages,
-				})
-			}),
-			"publish_rate_limits": rate_limit_report,
+	let mut value = serde_json::json!({
+		"package_publish": package_publish.map(|report| {
+			serde_json::json!({
+				"mode": report.mode,
+				"dry_run": report.dry_run,
+				"summary": report.summary(),
+				"packages": report.packages,
+			})
 		}),
-		"combined publish output",
-	)
+		"publish_rate_limits": rate_limit_report,
+	});
+
+	insert_cohort(&mut value, cohort);
+	format.render_json_value(&value, "combined publish output")
+}
+
+/// Name the released cohort in publication output. The default cohort is
+/// omitted, so output without release cohorts is unchanged.
+fn insert_cohort(value: &mut serde_json::Value, cohort: Option<&str>) {
+	if let Some(cohort) = cohort
+		&& let Some(object) = value.as_object_mut()
+	{
+		object.insert("cohort".to_string(), cohort.into());
+	}
 }
 
 fn requested_ci_renderer(inputs: &BTreeMap<String, Vec<String>>) -> MonochangeResult<Option<&str>> {
@@ -7191,8 +7380,7 @@ fn resolve_command_output(
 		return match format {
 			OutputFormat::Json | OutputFormat::JsonMin => {
 				let manifest = build_release_manifest(cli_command, prepared_release, None);
-				render_release_cli_command_json_for_cohort(
-					format,
+				let mut value = render_release_cli_command_json_value_for_cohort(
 					&manifest,
 					cohort_selector,
 					&ReleaseCliJsonSections {
@@ -7211,7 +7399,25 @@ fn resolve_command_output(
 
 						commands: &context.command_results,
 					},
-				)
+				);
+
+				if let Some(object) = value.as_object_mut() {
+					if !context.release_requests.is_empty() {
+						object.insert(
+							"releases".to_string(),
+							cohort::release_requests_json(
+								&context.release_requests,
+								context.latest_policy.as_ref(),
+							),
+						);
+					}
+
+					if let Some(report) = &context.empty_cohort {
+						object.insert("empty_cohort".to_string(), json!(report));
+					}
+				}
+
+				format.render_json_value(&value, "release command output")
 			}
 			OutputFormat::Markdown => Ok(render_cli_command_markdown_result(cli_command, context)),
 			OutputFormat::Text => Ok(render_cli_command_result(cli_command, context)),
@@ -7327,6 +7533,7 @@ fn resolve_command_output(
 					format,
 					Some(report),
 					context.rate_limit_report.as_ref(),
+					context.published_cohort.as_deref(),
 				)?
 			}
 			OutputFormat::Markdown => render_cli_command_markdown_result(cli_command, context),
@@ -7345,7 +7552,12 @@ fn resolve_command_output(
 
 		let rendered = match format {
 			OutputFormat::Json | OutputFormat::JsonMin => {
-				render_publish_command_json(format, None, Some(report))?
+				render_publish_command_json(
+					format,
+					None,
+					Some(report),
+					context.published_cohort.as_deref(),
+				)?
 			}
 			OutputFormat::Markdown | OutputFormat::Text => {
 				render_cli_command_result(cli_command, context)
@@ -7385,9 +7597,16 @@ fn resolve_command_output(
 		return match format {
 			OutputFormat::Json | OutputFormat::JsonMin => {
 				let mut value = serde_json::Map::new();
+				if let Some(cohort) = &context.published_cohort {
+					value.insert("cohort".to_string(), json!(cohort));
+				}
+
 				value.insert(
 					"releases".to_string(),
-					serde_json::json!(context.release_requests),
+					cohort::release_requests_json(
+						&context.release_requests,
+						context.latest_policy.as_ref(),
+					),
 				);
 				value.insert(
 					"issue_comments".to_string(),

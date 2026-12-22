@@ -37,12 +37,13 @@ fn render_release_cli_command_json(
 	manifest: &ReleaseManifest,
 	sections: &ReleaseCliJsonSections,
 ) -> MonochangeResult<String> {
-	render_release_cli_command_json_for_cohort(
-		format,
+	let value = render_release_cli_command_json_value_for_cohort(
 		manifest,
 		&monochange_core::cohort::CohortSelector::Default,
 		sections,
-	)
+	);
+
+	format.render_json_value(&value, "release command output")
 }
 
 fn serialize_durable_release_record(record: &ReleaseRecord) -> MonochangeResult<String> {
@@ -980,17 +981,17 @@ async fn release_manifest_and_source_helpers_cover_provider_specific_paths() {
 
 	let github = source_configuration(SourceProvider::GitHub);
 
-	match publish_source_release_requests(&github, &[]).await {
+	match publish_source_release_requests(&github, &[], None).await {
 		Ok(outcomes) => assert!(outcomes.is_empty()),
 		Err(error) => assert!(!error.to_string().is_empty()),
 	}
 
-	match publish_source_release_requests(&source, &[]).await {
+	match publish_source_release_requests(&source, &[], None).await {
 		Ok(outcomes) => assert!(outcomes.is_empty()),
 		Err(error) => assert!(!error.to_string().is_empty()),
 	}
 
-	match publish_source_release_requests(&gitea, &[]).await {
+	match publish_source_release_requests(&gitea, &[], None).await {
 		Ok(outcomes) => assert!(outcomes.is_empty()),
 		Err(error) => assert!(!error.to_string().is_empty()),
 	}
@@ -2514,7 +2515,11 @@ fn hosted_commit_branches_follow_the_release_request_branch(
 		source.pull_requests.base = base.to_string();
 		source
 	});
-	let branches = hosted_commit_branches(source.as_ref(), command);
+	let branches = hosted_commit_branches(
+		source.as_ref(),
+		command,
+		&monochange_core::cohort::CohortSelector::Default,
+	);
 	assert_eq!(branches.release, release);
 	assert_eq!(branches.base, base);
 	// The hosted commit must land on the branch the release request opens.
@@ -2526,6 +2531,35 @@ fn hosted_commit_branches_follow_the_release_request_branch(
 			branches.release
 		);
 	}
+}
+
+#[test]
+fn cohort_hosted_commits_use_their_own_branch_and_idempotency_key() {
+	let backend = monochange_core::cohort::CohortSelector::parse("backend").unwrap();
+	let default = monochange_core::cohort::CohortSelector::Default;
+	let mut source = source_configuration(SourceProvider::GitHub);
+	source.pull_requests.branch_prefix = "releases/".to_string();
+	let mut manifest = sample_manifest();
+	manifest.command = "release-pr".to_string();
+
+	for (cohort, expected) in [
+		(&backend, "releases/backend"),
+		(&default, "releases/release-pr"),
+	] {
+		let branches = hosted_commit_branches(Some(&source), &manifest.command, cohort);
+		let request = build_cohort_source_change_request(&source, &manifest, cohort);
+		assert_eq!(branches.release, expected);
+		assert_eq!(request.head_branch, expected);
+		assert!(request.body.contains(&format!("- cohort: `{cohort}`")));
+	}
+
+	let key = || Some("acme/app:1:1:CommitRelease".to_string());
+	assert_eq!(cohort_idempotency_key(key(), &default), key());
+	assert_eq!(
+		cohort_idempotency_key(key(), &backend),
+		Some("acme/app:1:1:CommitRelease:backend".to_string())
+	);
+	assert_eq!(cohort_idempotency_key(None, &backend), None);
 }
 
 #[test]
@@ -2697,7 +2731,11 @@ fn build_hosted_commit_request_requires_github_repository_environment() {
 				root.path(),
 				&prepared,
 				true,
-				&hosted_commit_branches(None, "release"),
+				&hosted_commit_branches(
+					None,
+					"release",
+					&monochange_core::cohort::CohortSelector::Default,
+				),
 			)
 			.await
 			.expect_err("missing GITHUB_REPOSITORY must fail");

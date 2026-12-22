@@ -15,6 +15,7 @@ use monochange_core::SourceProvider;
 use monochange_core::cohort::CohortReleaseRecord;
 use monochange_core::cohort::CohortReleaseRecordDiscovery;
 use monochange_core::cohort::CohortSelector;
+use monochange_core::cohort::DEFAULT_COHORT_ID;
 use monochange_core::cohort::parse_cohort_release_record_json;
 use monochange_core::release_record_release_tag_names;
 use monochange_core::release_record_tag_names;
@@ -45,14 +46,14 @@ pub(crate) async fn render_release_record_discovery(
 	from: &str,
 	format: OutputFormat,
 ) -> MonochangeResult<String> {
-	let discovery = discover_release_record(root, from).await?;
+	let discovery = discover_newest_release_record(root, from).await?;
 
 	match format {
 		OutputFormat::Json | OutputFormat::JsonMin => {
 			format.render_json_value(&discovery, "release record discovery")
 		}
 		OutputFormat::Markdown | OutputFormat::Text => {
-			Ok(text_release_record_discovery(&discovery))
+			Ok(text_release_record_discovery(&discovery.into_legacy()))
 		}
 	}
 }
@@ -95,6 +96,32 @@ pub async fn discover_release_record_for_cohort(
 	from: &str,
 	cohort: &CohortSelector,
 ) -> MonochangeResult<CohortReleaseRecordDiscovery> {
+	discover_release_record_in_scope(root, from, Some(cohort)).await
+}
+
+/// Discover the newest durable release record associated with a tag or
+/// commit-ish, whichever cohort produced it.
+///
+/// Tagging and publishing act on the release that was just merged, so the
+/// record itself names the cohort. Workspaces without release cohorts only hold
+/// default-cohort records and resolve exactly as [`discover_release_record`].
+///
+/// # Errors
+///
+/// Returns the same errors as [`discover_release_record_for_cohort`], and an
+/// error when one commit holds release records for several cohorts.
+pub(crate) async fn discover_newest_release_record(
+	root: &Path,
+	from: &str,
+) -> MonochangeResult<CohortReleaseRecordDiscovery> {
+	discover_release_record_in_scope(root, from, None).await
+}
+
+async fn discover_release_record_in_scope(
+	root: &Path,
+	from: &str,
+	cohort: Option<&CohortSelector>,
+) -> MonochangeResult<CohortReleaseRecordDiscovery> {
 	let resolved_commit = resolve_git_commit_ref(root, from).await?;
 
 	// Fast path: ask git for only the newest matching commit so large histories
@@ -123,7 +150,7 @@ pub async fn discover_release_record_for_cohort(
 		return Ok(discovery);
 	}
 
-	let message = match cohort.as_named() {
+	let message = match cohort.and_then(CohortSelector::as_named) {
 		None => {
 			format!("no monochange release record found in first-parent ancestry from `{from}`")
 		}
@@ -141,7 +168,7 @@ async fn select_release_record_from_commit(
 	root: &Path,
 	commit: &str,
 	files: &[String],
-	cohort: &CohortSelector,
+	cohort: Option<&CohortSelector>,
 ) -> MonochangeResult<Option<CohortReleaseRecord>> {
 	let mut matches: Vec<(&str, CohortReleaseRecord)> = Vec::new();
 
@@ -150,7 +177,7 @@ async fn select_release_record_from_commit(
 
 		match parse_cohort_release_record_json(&json_text) {
 			Ok(record) => {
-				if cohort.matches_record(&record) {
+				if cohort.is_none_or(|cohort| cohort.matches_record(&record)) {
 					matches.push((record_path.as_str(), record));
 				}
 			}
@@ -168,10 +195,21 @@ async fn select_release_record_from_commit(
 	if matches.len() > 1 && !is_coalesced_synced_record_set(&matches) {
 		let mut matching_paths = matches.iter().map(|(path, _)| *path).collect::<Vec<_>>();
 		matching_paths.sort_unstable();
+		let mut cohorts = matches
+			.iter()
+			.map(|(_, record)| record.cohort.as_deref().unwrap_or(DEFAULT_COHORT_ID))
+			.collect::<Vec<_>>();
+		cohorts.sort_unstable();
+		cohorts.dedup();
+		let conflict = if let [cohort] = cohorts.as_slice() {
+			format!("multiple release records matching cohort `{cohort}`")
+		} else {
+			"release records for more than one cohort".to_string()
+		};
+
 		return Err(MonochangeError::Discovery(format!(
-			"commit {} contains multiple release records matching cohort `{}`: {}",
+			"commit {} contains {conflict}: {}",
 			crate::short_commit_sha(commit),
-			cohort,
 			matching_paths.join(", ")
 		)));
 	}
@@ -198,7 +236,7 @@ async fn try_resolve_release_record_candidates(
 	from: &str,
 	resolved_commit: &str,
 	candidates: Vec<crate::git_support::ReleaseRecordCommitCandidate>,
-	cohort: &CohortSelector,
+	cohort: Option<&CohortSelector>,
 ) -> MonochangeResult<Option<CohortReleaseRecordDiscovery>> {
 	for candidate in candidates {
 		tracing::trace!(
@@ -243,7 +281,7 @@ pub(crate) async fn discover_release_record_at_commit(
 	}
 
 	let Some(record) =
-		select_release_record_from_commit(root, &candidate.commit, &candidate.files, cohort)
+		select_release_record_from_commit(root, &candidate.commit, &candidate.files, Some(cohort))
 			.await?
 	else {
 		return Ok(None);
@@ -531,16 +569,21 @@ pub(crate) struct ReleaseTagReport {
 	pub tag_results: Vec<ReleaseTagResult>,
 	pub tags: BTreeMap<String, String>,
 	pub status: String,
+	/// Named release cohort of the tagged record; omitted for the default cohort.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub cohort: Option<String>,
 }
 
 pub(crate) async fn render_release_tag_report_for_discovery(
 	root: &Path,
-	discovery: &ReleaseRecordDiscovery,
+	discovery: CohortReleaseRecordDiscovery,
 	format: OutputFormat,
 	push: bool,
 	dry_run: bool,
 ) -> MonochangeResult<String> {
-	let report = create_release_tags(root, discovery, push, dry_run).await?;
+	let cohort = discovery.record.cohort.clone();
+	let mut report = create_release_tags(root, &discovery.into_legacy(), push, dry_run).await?;
+	report.cohort = cohort;
 
 	match format {
 		OutputFormat::Json | OutputFormat::JsonMin => {
@@ -744,6 +787,7 @@ pub(crate) async fn create_release_tags(
 		tag_results,
 		tags,
 		status: status.to_string(),
+		cohort: None,
 	})
 }
 

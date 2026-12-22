@@ -24,6 +24,7 @@ use monochange_core::SourceConfiguration;
 use monochange_core::SourceProvider;
 use monochange_core::SourceReleaseOperation;
 use monochange_core::VersionFormat;
+use monochange_hosting::get_json;
 use monochange_test_helpers::git;
 use monochange_test_helpers::git_output;
 use tempfile::tempdir;
@@ -505,4 +506,217 @@ fn seed_git_repository() -> (tempfile::TempDir, PathBuf) {
 	std::fs::write(repo.join("release.txt"), "after\n")
 		.unwrap_or_else(|error| panic!("update release file: {error}"));
 	(tempdir, repo)
+}
+
+const COHORT_BRANCH: &str = "monochange/release/backend";
+const PROJECT: u64 = 40;
+const FORK: u64 = 41;
+
+fn cohort_merge_request(
+	iid: u64,
+	branches: (&str, &str),
+	source_project: Option<u64>,
+	description: &str,
+) -> serde_json::Value {
+	let (source_branch, target_branch) = branches;
+
+	serde_json::json!({
+		"iid": iid,
+		"web_url": format!("https://gitlab.com/group/monochange/-/merge_requests/{iid}"),
+		"title": "chore(release): prepare release (backend)",
+		"description": description,
+		"source_branch": source_branch,
+		"target_branch": target_branch,
+		"source_project_id": source_project,
+		"target_project_id": PROJECT,
+		"labels": [],
+		"sha": "abc",
+	})
+}
+
+fn cohort_selector(id: &str) -> monochange_core::cohort::CohortSelector {
+	monochange_core::cohort::CohortSelector::parse(id)
+		.unwrap_or_else(|error| panic!("cohort {id}: {error}"))
+}
+
+fn cohort_marker(id: &str) -> String {
+	monochange_hosting::cohort::render_cohort_metadata(&cohort_selector(id))
+}
+
+fn mock_merge_request_page<'a>(
+	server: &'a MockServer,
+	page: &str,
+	merge_requests: &[serde_json::Value],
+) -> httpmock::Mock<'a> {
+	server.mock(|when, then| {
+		when.method(GET)
+			.path("/api/v4/projects/group%2Fmonochange/merge_requests")
+			.query_param("state", "opened")
+			.query_param("source_branch", COHORT_BRANCH)
+			.query_param("target_branch", "main")
+			.query_param("page", page);
+		then.status(200)
+			.json_body(serde_json::json!(merge_requests));
+	})
+}
+
+/// Open merge requests that must never be touched for the `backend` cohort.
+fn unrelated_merge_requests() -> Vec<serde_json::Value> {
+	let marker = cohort_marker("backend");
+
+	vec![
+		cohort_merge_request(
+			1,
+			("monochange/release/sdk", "main"),
+			Some(PROJECT),
+			&marker,
+		),
+		cohort_merge_request(2, (COHORT_BRANCH, "next"), Some(PROJECT), &marker),
+		cohort_merge_request(3, (COHORT_BRANCH, "main"), Some(FORK), &marker),
+		cohort_merge_request(4, (COHORT_BRANCH, "main"), None, &marker),
+	]
+}
+
+fn close_backend_merge_request(server: &MockServer) -> MonochangeResult<CohortCloseOutcome> {
+	let source = sample_source(Some(format!("{}/api/v4", server.base_url())));
+	let request = CohortCloseRequest::new(&source, COHORT_BRANCH, &cohort_selector("backend"));
+
+	with_gitlab_env(Some("token"), || {
+		tokio::runtime::Runtime::new()
+			.unwrap()
+			.block_on(close_cohort_merge_request(&source, &request))
+	})
+}
+
+#[test]
+fn close_cohort_merge_request_closes_only_the_managed_merge_request() {
+	let server = MockServer::start();
+	mock_merge_request_page(&server, "1", &unrelated_merge_requests());
+	mock_merge_request_page(
+		&server,
+		"2",
+		&[cohort_merge_request(
+			5,
+			(COHORT_BRANCH, "main"),
+			Some(PROJECT),
+			&cohort_marker("backend"),
+		)],
+	);
+	let close = server.mock(|when, then| {
+		when.method(PUT)
+			.path("/api/v4/projects/group%2Fmonochange/merge_requests/5")
+			.json_body(serde_json::json!({ "state_event": "close" }));
+		then.status(200).body("{}");
+	});
+
+	let outcome = close_backend_merge_request(&server).expect("close merge request");
+
+	close.assert();
+	assert_eq!(
+		outcome,
+		CohortCloseOutcome::closed(
+			5,
+			Some("https://gitlab.com/group/monochange/-/merge_requests/5".to_string())
+		)
+	);
+}
+
+#[test]
+fn close_cohort_merge_request_leaves_unrelated_merge_requests_open() {
+	let server = MockServer::start();
+	mock_merge_request_page(&server, "1", &unrelated_merge_requests());
+	mock_merge_request_page(&server, "2", &[]);
+	let update = server.mock(|when, then| {
+		when.method(PUT);
+		then.status(200).body("{}");
+	});
+
+	let outcome = close_backend_merge_request(&server).expect("look up merge request");
+
+	assert_eq!(outcome, CohortCloseOutcome::not_found());
+	update.assert_calls(0);
+}
+
+#[test]
+fn close_cohort_merge_request_reports_unmanaged_merge_requests() {
+	for description in ["written by hand".to_string(), cohort_marker("sdk")] {
+		let server = MockServer::start();
+		mock_merge_request_page(
+			&server,
+			"1",
+			&[cohort_merge_request(
+				6,
+				(COHORT_BRANCH, "main"),
+				Some(PROJECT),
+				&description,
+			)],
+		);
+		let update = server.mock(|when, then| {
+			when.method(PUT);
+			then.status(200).body("{}");
+		});
+
+		let outcome = close_backend_merge_request(&server).expect("look up merge request");
+
+		assert_eq!(
+			outcome,
+			CohortCloseOutcome::unmanaged(
+				6,
+				Some("https://gitlab.com/group/monochange/-/merge_requests/6".to_string())
+			)
+		);
+		update.assert_calls(0);
+	}
+}
+
+#[test]
+fn close_cohort_merge_request_reports_a_rejected_close() {
+	let server = MockServer::start();
+	mock_merge_request_page(
+		&server,
+		"1",
+		&[cohort_merge_request(
+			7,
+			(COHORT_BRANCH, "main"),
+			Some(PROJECT),
+			&cohort_marker("backend"),
+		)],
+	);
+	server.mock(|when, then| {
+		when.method(PUT);
+		then.status(403).body("forbidden");
+	});
+
+	let error = close_backend_merge_request(&server).expect_err("close must fail");
+	assert!(error.to_string().contains("403"), "{error}");
+}
+
+#[test]
+fn existing_merge_request_lookup_skips_forks() {
+	let server = MockServer::start();
+	mock_merge_request_page(
+		&server,
+		"1",
+		&[
+			cohort_merge_request(3, (COHORT_BRANCH, "main"), Some(FORK), ""),
+			cohort_merge_request(5, (COHORT_BRANCH, "main"), Some(PROJECT), ""),
+		],
+	);
+	let api_base = format!("{}/api/v4", server.base_url());
+	let mut request = build_release_pull_request_request(
+		&sample_source(Some(api_base.clone())),
+		&sample_manifest(),
+	);
+	request.head_branch = COHORT_BRANCH.to_string();
+	let client = gitlab_client().unwrap_or_else(|error| panic!("client: {error}"));
+	let headers = auth_headers("token").unwrap_or_else(|error| panic!("headers: {error}"));
+
+	let found = tokio::runtime::Runtime::new()
+		.unwrap()
+		.block_on(lookup_existing_merge_request(
+			&client, &headers, &api_base, &request,
+		))
+		.unwrap_or_else(|error| panic!("lookup: {error}"));
+
+	assert_eq!(found.map(|merge_request| merge_request.iid), Some(5));
 }

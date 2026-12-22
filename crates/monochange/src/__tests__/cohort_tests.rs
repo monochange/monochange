@@ -266,19 +266,210 @@ fn resolve_requested_cohort_validates_selectors_defaults_and_all_mode() {
 	);
 }
 
-#[test]
-fn enforce_hosted_release_write_guard_blocks_non_dry_run_cohort_writes() {
-	let legacy_root = cohort_fixture("valid-no-cohorts");
-	let legacy = load_workspace_configuration_with_cohorts(&legacy_root).unwrap();
-	assert!(enforce_hosted_release_write_guard(&legacy, "OpenReleaseRequest", false).is_ok());
+fn load(name: &str) -> LoadedWorkspaceConfiguration {
+	load_workspace_configuration_with_cohorts(&cohort_fixture(name)).unwrap()
+}
 
-	let rolling_root = cohort_fixture("valid-rolling-and-groups");
-	let rolling = load_workspace_configuration_with_cohorts(&rolling_root).unwrap();
-	assert!(enforce_hosted_release_write_guard(&rolling, "OpenReleaseRequest", true).is_ok());
-	let err = enforce_hosted_release_write_guard(&rolling, "OpenReleaseRequest", false)
-		.expect_err("non-dry-run hosted write must fail closed before L5");
-	assert!(err.to_string().contains("L5"));
-	assert!(err.to_string().contains("shared release pull request"));
+fn named(id: &str) -> CohortSelector {
+	CohortSelector::parse(id).unwrap()
+}
+
+#[test]
+fn effective_source_applies_cohort_settings_only_when_cohorts_exist() {
+	let mut legacy = load("valid-no-cohorts");
+	legacy.configuration.source = Some(github_source());
+	assert_eq!(
+		effective_source(&legacy, &CohortSelector::Default),
+		legacy.configuration.source
+	);
+
+	let mut rolling = load("valid-rolling-and-groups");
+	rolling.configuration.source = None;
+	assert_eq!(effective_source(&rolling, &CohortSelector::Default), None);
+
+	rolling.configuration.source = Some(github_source());
+	let default = effective_source(&rolling, &CohortSelector::Default).unwrap();
+	assert_eq!(Some(default), rolling.configuration.source);
+
+	let id = rolling.cohorts[0].id.to_string();
+	rolling.cohorts[0].pull_requests.title = Some("ship {{ cohort }}".to_string());
+	rolling.cohorts[0].pull_requests.commit_subject = Some("release".to_string());
+	rolling.cohorts[0].pull_requests.labels = Some(vec!["custom".to_string()]);
+	let source = effective_source(&rolling, &named(&id)).unwrap();
+	assert_eq!(source.pull_requests.title, format!("ship {id}"));
+	assert_eq!(
+		source.pull_requests.commit_subject,
+		Some(format!("release ({id})"))
+	);
+	assert_eq!(
+		source.pull_requests.labels,
+		vec!["custom".to_string(), format!("release:{id}")]
+	);
+}
+
+#[test]
+fn verify_release_branch_rejects_disabled_and_colliding_requests() {
+	let legacy = load("valid-no-cohorts");
+	let rolling = load("valid-rolling-and-groups");
+	let id = rolling.cohorts[0].id.to_string();
+	let source = github_source();
+	let mut disabled = github_source();
+	disabled.pull_requests.enabled = false;
+	let default = CohortSelector::Default;
+
+	assert!(verify_release_branch(&legacy, &disabled, &default, &id).is_ok());
+	assert!(verify_release_branch(&rolling, &source, &default, "release").is_ok());
+	assert!(verify_release_branch(&rolling, &source, &named(&id), &id).is_ok());
+
+	let error = verify_release_branch(&rolling, &disabled, &default, "release").unwrap_err();
+	assert!(error.to_string().contains("disabled"), "{error}");
+	let error = verify_release_branch(&rolling, &source, &default, &id).unwrap_err();
+	assert!(
+		error
+			.to_string()
+			.contains(&format!("belongs to cohort `{id}`")),
+		"{error}"
+	);
+}
+
+#[test]
+fn verify_release_checkout_rejects_only_other_cohorts_branches() {
+	let legacy = load("valid-no-cohorts");
+	let rolling = load("valid-rolling-and-groups");
+	let id = rolling.cohorts[0].id.to_string();
+	let mut source = github_source();
+	source.pull_requests.branch_prefix = "releases/".to_string();
+	let branch = format!("releases/{id}");
+	let default = CohortSelector::Default;
+
+	assert!(verify_release_checkout(&legacy, &source, &default, &branch).is_ok());
+	assert!(verify_release_checkout(&rolling, &source, &named(&id), &branch).is_ok());
+
+	for safe in [
+		"main",
+		"",
+		"releases",
+		&format!("releases{id}"),
+		&format!("{branch}/x"),
+	] {
+		assert!(verify_release_checkout(&rolling, &source, &default, safe).is_ok());
+	}
+
+	let error = verify_release_checkout(&rolling, &source, &default, &branch).unwrap_err();
+	assert!(
+		error
+			.to_string()
+			.contains("cannot release cohort `default`"),
+		"{error}"
+	);
+}
+
+#[test]
+fn latest_release_policy_follows_the_cohort_and_its_primary_owner() {
+	let legacy = load("valid-no-cohorts");
+	assert_eq!(
+		latest_release_policy(&legacy, &CohortSelector::Default),
+		None
+	);
+
+	let rolling = load("valid-rolling-and-groups");
+	let policy = |id: &str| latest_release_policy(&rolling, &named(id));
+	assert_eq!(
+		policy("sdk"),
+		Some(LatestReleasePolicy {
+			cohort_is_latest: true,
+			primary_owner: Some("sdk".to_string()),
+		})
+	);
+	let not_latest = Some(LatestReleasePolicy {
+		cohort_is_latest: false,
+		primary_owner: None,
+	});
+	assert_eq!(policy("backend"), not_latest);
+	assert_eq!(policy("retired"), not_latest);
+	assert_eq!(
+		latest_release_policy(&rolling, &CohortSelector::Default),
+		not_latest
+	);
+}
+
+#[test]
+fn release_requests_json_adds_make_latest_for_github_only() {
+	let request = |provider| {
+		SourceReleaseRequest {
+			provider,
+			repository: "acme/app".to_string(),
+			owner: "acme".to_string(),
+			repo: "app".to_string(),
+			target_id: "sdk".to_string(),
+			target_kind: monochange_core::ReleaseOwnerKind::Group,
+			tag_name: "v1.0.0".to_string(),
+			name: "1.0.0".to_string(),
+			body: None,
+			draft: false,
+			prerelease: false,
+			generate_release_notes: false,
+		}
+	};
+	let policy = LatestReleasePolicy {
+		cohort_is_latest: true,
+		primary_owner: None,
+	};
+	let requests = [
+		request(SourceProvider::GitHub),
+		request(SourceProvider::GitLab),
+	];
+
+	assert_eq!(
+		release_requests_json(&requests, None),
+		serde_json::json!(requests)
+	);
+	let marked = release_requests_json(&requests, Some(&policy));
+	assert_eq!(marked[0]["make_latest"], true);
+	assert_eq!(marked[1].get("make_latest"), None);
+}
+
+#[test]
+fn empty_cohort_report_summarizes_every_outcome() {
+	let report = |outcome| {
+		EmptyCohortReport {
+			cohort: "mobile".to_string(),
+			repository: "acme/app".to_string(),
+			head_branch: "monochange/release/mobile".to_string(),
+			base_branch: "main".to_string(),
+			dry_run: false,
+			outcome,
+		}
+		.summary()
+	};
+
+	insta::assert_snapshot!(
+		[
+			report(None),
+			report(Some(CohortCloseOutcome::not_found())),
+			report(Some(CohortCloseOutcome::unmanaged(4, None))),
+			report(Some(CohortCloseOutcome::closed(5, None))),
+		]
+		.join("\n"),
+		@r"
+	dry-run acme/app would close any open release request monochange/release/mobile -> main: cohort `mobile` has nothing to release
+	acme/app (no pull request): cohort `mobile` has nothing to release
+	acme/app #4 (left open): `monochange/release/mobile` is not marked as managed by cohort `mobile`
+	acme/app #5 (closed): cohort `mobile` has nothing to release
+	"
+	);
+}
+
+fn github_source() -> SourceConfiguration {
+	SourceConfiguration {
+		provider: SourceProvider::GitHub,
+		owner: "acme".to_string(),
+		repo: "app".to_string(),
+		host: None,
+		api_url: None,
+		releases: monochange_core::ProviderReleaseSettings::default(),
+		pull_requests: monochange_core::ProviderMergeRequestSettings::default(),
+	}
 }
 
 #[test]

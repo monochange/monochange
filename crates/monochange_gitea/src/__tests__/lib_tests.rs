@@ -520,3 +520,215 @@ fn seed_git_repository() -> (tempfile::TempDir, PathBuf) {
 		.unwrap_or_else(|error| panic!("update release file: {error}"));
 	(tempdir, repo)
 }
+
+const COHORT_BRANCH: &str = "monochange/release/backend";
+
+fn cohort_pull_request(number: u64, head: &str, base: &str, repo: &str, body: &str) -> String {
+	serde_json::json!({
+		"number": number,
+		"html_url": format!("https://codeberg.org/org/monochange/pulls/{number}"),
+		"title": "chore(release): prepare release (backend)",
+		"body": body,
+		"base": { "ref": base },
+		"head": { "ref": head, "sha": "abc", "repo": { "full_name": repo } },
+		"labels": [],
+	})
+	.to_string()
+}
+
+fn cohort_marker(id: &str) -> String {
+	monochange_hosting::cohort::render_cohort_metadata(&cohort_selector(id))
+}
+
+fn cohort_selector(id: &str) -> monochange_core::cohort::CohortSelector {
+	monochange_core::cohort::CohortSelector::parse(id)
+		.unwrap_or_else(|error| panic!("cohort {id}: {error}"))
+}
+
+fn close_backend_pull_request(server: &MockServer) -> MonochangeResult<CohortCloseOutcome> {
+	let source = sample_source(
+		Some(format!("{}/api/v1", server.base_url())),
+		Some("https://codeberg.org".to_string()),
+	);
+	let request = CohortCloseRequest::new(&source, COHORT_BRANCH, &cohort_selector("backend"));
+
+	with_gitea_env(Some("token"), || {
+		tokio::runtime::Runtime::new()
+			.unwrap()
+			.block_on(close_cohort_pull_request(&source, &request))
+	})
+}
+
+fn mock_pull_request_page<'a>(
+	server: &'a MockServer,
+	page: &str,
+	pulls: &[String],
+) -> httpmock::Mock<'a> {
+	let body = format!("[{}]", pulls.join(","));
+	server.mock(|when, then| {
+		when.method(GET)
+			.path("/api/v1/repos/org/monochange/pulls")
+			.query_param("state", "open")
+			.query_param("page", page);
+		then.status(200)
+			.header("content-type", "application/json")
+			.body(body);
+	})
+}
+
+/// Open pull requests that must never be touched for the `backend` cohort.
+fn unrelated_pull_requests() -> Vec<String> {
+	let marker = cohort_marker("backend");
+
+	vec![
+		cohort_pull_request(
+			1,
+			"monochange/release/sdk",
+			"main",
+			"org/monochange",
+			&marker,
+		),
+		cohort_pull_request(2, COHORT_BRANCH, "next", "org/monochange", &marker),
+		cohort_pull_request(3, COHORT_BRANCH, "main", "fork/monochange", &marker),
+	]
+}
+
+#[test]
+fn close_cohort_pull_request_closes_only_the_managed_pull_request() {
+	let server = MockServer::start();
+	mock_pull_request_page(&server, "1", &unrelated_pull_requests());
+	mock_pull_request_page(
+		&server,
+		"2",
+		&[cohort_pull_request(
+			4,
+			COHORT_BRANCH,
+			"main",
+			"Org/monochange",
+			&cohort_marker("backend"),
+		)],
+	);
+	let close = server.mock(|when, then| {
+		when.method(PATCH)
+			.path("/api/v1/repos/org/monochange/pulls/4")
+			.json_body(serde_json::json!({ "state": "closed" }));
+		then.status(200)
+			.header("content-type", "application/json")
+			.body("{}");
+	});
+
+	let outcome = close_backend_pull_request(&server).expect("close pull request");
+
+	close.assert();
+	assert_eq!(
+		outcome,
+		CohortCloseOutcome::closed(
+			4,
+			Some("https://codeberg.org/org/monochange/pulls/4".to_string())
+		)
+	);
+}
+
+#[test]
+fn close_cohort_pull_request_leaves_unrelated_pull_requests_open() {
+	let server = MockServer::start();
+	mock_pull_request_page(&server, "1", &unrelated_pull_requests());
+	mock_pull_request_page(&server, "2", &[]);
+	let patch = server.mock(|when, then| {
+		when.method(PATCH);
+		then.status(200).body("{}");
+	});
+
+	let outcome = close_backend_pull_request(&server).expect("look up pull request");
+
+	assert_eq!(outcome, CohortCloseOutcome::not_found());
+	patch.assert_calls(0);
+}
+
+#[test]
+fn close_cohort_pull_request_reports_unmanaged_pull_requests() {
+	for body in ["written by hand".to_string(), cohort_marker("sdk")] {
+		let server = MockServer::start();
+		mock_pull_request_page(
+			&server,
+			"1",
+			&[cohort_pull_request(
+				5,
+				COHORT_BRANCH,
+				"main",
+				"org/monochange",
+				&body,
+			)],
+		);
+		let patch = server.mock(|when, then| {
+			when.method(PATCH);
+			then.status(200).body("{}");
+		});
+
+		let outcome = close_backend_pull_request(&server).expect("look up pull request");
+
+		assert_eq!(
+			outcome,
+			CohortCloseOutcome::unmanaged(
+				5,
+				Some("https://codeberg.org/org/monochange/pulls/5".to_string())
+			)
+		);
+		patch.assert_calls(0);
+	}
+}
+
+#[test]
+fn close_cohort_pull_request_reports_a_rejected_close() {
+	let server = MockServer::start();
+	mock_pull_request_page(
+		&server,
+		"1",
+		&[cohort_pull_request(
+			6,
+			COHORT_BRANCH,
+			"main",
+			"org/monochange",
+			&cohort_marker("backend"),
+		)],
+	);
+	server.mock(|when, then| {
+		when.method(PATCH);
+		then.status(403).body("forbidden");
+	});
+
+	let error = close_backend_pull_request(&server).expect_err("close must fail");
+	assert!(error.to_string().contains("403"), "{error}");
+}
+
+#[test]
+fn existing_pull_request_lookup_skips_other_branches_bases_and_forks() {
+	let server = MockServer::start();
+	let mut pulls = unrelated_pull_requests();
+	pulls.push(cohort_pull_request(
+		4,
+		COHORT_BRANCH,
+		"main",
+		"org/monochange",
+		"",
+	));
+	mock_pull_request_page(&server, "1", &pulls);
+	let api_base = format!("{}/api/v1", server.base_url());
+	let mut request = build_release_pull_request_request(
+		&sample_source(Some(api_base.clone()), None),
+		&sample_manifest(),
+	);
+	request.head_branch = COHORT_BRANCH.to_string();
+	let client = gitea_client().unwrap_or_else(|error| panic!("client: {error}"));
+
+	let headers = auth_headers("token").unwrap_or_else(|error| panic!("headers: {error}"));
+
+	let found = tokio::runtime::Runtime::new()
+		.unwrap()
+		.block_on(lookup_existing_pull_request(
+			&client, &headers, &api_base, &request,
+		))
+		.unwrap_or_else(|error| panic!("lookup: {error}"));
+
+	assert_eq!(found.map(|pull| pull.number), Some(4));
+}

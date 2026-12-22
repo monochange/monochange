@@ -706,3 +706,85 @@ fn release_record_schema_includes_flattened_base_and_cohort_properties() {
 	assert!(properties.contains_key("cohort"));
 	assert!(properties.contains_key("handoff_changesets"));
 }
+
+#[test]
+fn render_cohort_template_handles_whitespace_and_preserves_other_placeholders() {
+	for (template, cohort, expected) in [
+		(
+			"release/{{ cohort }}/{{ cut_id }}",
+			"backend",
+			"release/backend/{{ cut_id }}",
+		),
+		(
+			"release/{{cohort}}/{{ cut_id }}",
+			"sdk",
+			"release/sdk/{{ cut_id }}",
+		),
+		("{{  cohort  }}-{{ cohort }}/v1", "app", "app-app/v1"),
+		("release/{{ cut_id }}", "default", "release/{{ cut_id }}"),
+		("{{ cohort }}/{{ unclosed", "app", "app/{{ unclosed"),
+		("release", "app", "release"),
+	] {
+		assert_eq!(render_cohort_template(template, cohort), expected);
+	}
+}
+
+#[test]
+fn release_subjects_render_the_placeholder_or_append_the_named_cohort() {
+	let backend = CohortSelector::named("backend").unwrap();
+
+	assert_eq!(
+		backend.render_release_subject("chore(release): prepare release"),
+		"chore(release): prepare release (backend)"
+	);
+	assert_eq!(
+		backend.render_release_subject("chore(release): {{cohort}} release"),
+		"chore(release): backend release"
+	);
+	assert_eq!(
+		CohortSelector::Default.render_release_subject("chore(release): prepare release"),
+		"chore(release): prepare release"
+	);
+	assert_eq!(
+		CohortSelector::Default.render_release_subject("chore(release): {{ cohort }}"),
+		"chore(release): default"
+	);
+}
+
+#[test]
+fn cohort_pull_request_settings_add_one_label_and_keep_repository_wide_values() {
+	let backend = CohortSelector::named("backend").unwrap();
+	let mut base = non_default_pr_settings();
+	base.title = "chore(release): prepare release".to_string();
+	base.commit_subject = Some("chore: {{ cohort }}".to_string());
+	base.labels = vec!["release".to_string()];
+
+	let resolved = backend.resolve_pull_request_settings(&base);
+	let mut expected = base.clone();
+	expected.title = "chore(release): prepare release (backend)".to_string();
+	expected.commit_subject = Some("chore: backend".to_string());
+	expected.labels = vec!["release".to_string(), "release:backend".to_string()];
+	assert_eq!(resolved, expected);
+
+	// An explicitly configured cohort label is not duplicated.
+	base.labels = vec!["release:backend".to_string()];
+	assert_eq!(
+		backend.resolve_pull_request_settings(&base).labels,
+		["release:backend"]
+	);
+
+	// Without a commit subject the rendered title stays the fallback.
+	base.commit_subject = None;
+	assert_eq!(
+		backend
+			.resolve_pull_request_settings(&base)
+			.effective_commit_subject(),
+		"chore(release): prepare release (backend)"
+	);
+
+	assert_eq!(CohortSelector::Default.release_label(), None);
+	assert_eq!(
+		CohortSelector::Default.resolve_pull_request_settings(&base),
+		base
+	);
+}

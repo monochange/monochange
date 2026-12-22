@@ -1,0 +1,27 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_release_requests.rs
+expression: "json!({ \"cohort\": preview[\"cohort\"], \"planned\": planned, \"sent\": sent })"
+---
+{
+  "cohort": "sdk",
+  "planned": [
+    [
+      "v1.0.1",
+      true
+    ],
+    [
+      "swift/v1.0.1",
+      false
+    ]
+  ],
+  "sent": [
+    [
+      "v1.0.1",
+      "true"
+    ],
+    [
+      "swift/v1.0.1",
+      "false"
+    ]
+  ]
+}
