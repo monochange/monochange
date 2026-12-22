@@ -57,6 +57,9 @@ fn cli_context() -> CliContext {
 		inputs: BTreeMap::new(),
 		last_step_inputs: BTreeMap::new(),
 		prepared_release: None,
+		active_cohort: None,
+		prepared_cohort: None,
+		all_cohort_plans: None,
 		originating_command: None,
 		prepared_file_diffs: Vec::new(),
 		release_manifest_path: None,
@@ -70,6 +73,8 @@ fn cli_context() -> CliContext {
 		issue_comment_plans: Vec::new(),
 		issue_comment_results: Vec::new(),
 		changeset_policy_evaluation: None,
+		affected_cohorts: Vec::new(),
+		uncovered_cohorts: Vec::new(),
 		changeset_diagnostics: None,
 		retarget_report: None,
 		sync_report: None,
@@ -984,7 +989,6 @@ fn deferrals_no_run_picks_up_warn_until_the_workflow_is_fixed() {
 		),
 		"{line}"
 	);
-
 	let mut unknown_ref = wrong_event_publish_report();
 	let mut second = unknown_ref.packages[0].clone();
 	second.package = "tools_dart".to_string();
@@ -995,6 +999,7 @@ fn deferrals_no_run_picks_up_warn_until_the_workflow_is_fixed() {
 		}
 	}
 	let (outcome, line) = package_publish_outcome_line(&unknown_ref, unknown_ref.summary());
+
 	assert_eq!(outcome, Outcome::Warning);
 	assert!(
 		line.ends_with(
@@ -1026,7 +1031,6 @@ fn deferrals_no_run_picks_up_warn_until_the_workflow_is_fixed() {
 		package_publish_outcome_line(&non_deferred_status, non_deferred_status.summary());
 	assert_eq!(outcome, Outcome::Success);
 	assert!(!line.contains("left unpublished"), "{line}");
-
 	// When the workflow cannot be determined, `deferred_to.command` is omitted
 	// from text, markdown, and JSON, and the report explains why.
 	let mut unknown_workflow = tag_scoped_publish_report();
@@ -1044,6 +1048,7 @@ fn deferrals_no_run_picks_up_warn_until_the_workflow_is_fixed() {
 		"text:\n{text}"
 	);
 	let text_details = render_publish_text(&unknown_workflow, true);
+
 	assert!(
 		!text_details.contains("publish from tag:"),
 		"details:\n{text_details}"
@@ -1447,12 +1452,13 @@ async fn execute_cli_command_with_options_reuses_prepared_release_artifact_for_v
 	let configuration = sample_configuration(root);
 	let artifact_dir = tempdir().unwrap_or_else(|error| panic!("tempdir: {error}"));
 	let artifact_path = artifact_dir.path().join("prepared-release.json");
-	save_prepared_release_execution(
+	save_prepared_release_execution_for_cohort(
 		root,
 		&configuration,
 		&sample_prepared_release_with_versions(),
 		&[],
 		Some(artifact_path.as_path()),
+		&monochange_core::cohort::CohortSelector::Default,
 		"release",
 		None,
 	)
@@ -1521,14 +1527,18 @@ async fn legacy_preparation_requires_a_trusted_producer_before_follow_up(#[case]
 	let mut producer = release_cli_command();
 	producer.name = "nightly-publish".to_string();
 	let manifest = build_release_manifest(&producer, &prepared, None);
-	let record_path = write_release_record_file(root, None, &manifest).unwrap();
+
+	let default_cohort = monochange_core::cohort::CohortSelector::Default;
+	let record_path =
+		write_release_record_file_for_cohort(root, None, &manifest, &default_cohort, None).unwrap();
 	let record_before = fs::read_to_string(&record_path).unwrap();
-	save_prepared_release_execution(
+	save_prepared_release_execution_for_cohort(
 		root,
 		&configuration,
 		&prepared,
 		&[],
 		Some(&artifact_path),
+		&default_cohort,
 		&producer.name,
 		None,
 	)
@@ -1545,10 +1555,11 @@ async fn legacy_preparation_requires_a_trusted_producer_before_follow_up(#[case]
 		serde_json::to_string_pretty(&artifact).unwrap(),
 	)
 	.unwrap();
-	let loaded = crate::prepared_release_cache::load_prepared_release_execution(
+	let loaded = crate::prepared_release_cache::load_prepared_release_execution_for_cohort(
 		root,
 		&configuration,
 		Some(&artifact_path),
+		&default_cohort,
 		true,
 		false,
 	)
@@ -1563,6 +1574,7 @@ async fn legacy_preparation_requires_a_trusted_producer_before_follow_up(#[case]
 		&configuration,
 		&mut context,
 		Some(&artifact_path),
+		&monochange_core::cohort::CohortSelector::Default,
 		true,
 		false,
 		step_name,
@@ -1597,6 +1609,7 @@ async fn legacy_preparation_requires_a_trusted_producer_before_follow_up(#[case]
 		&configuration,
 		&mut context,
 		Some(&artifact_path),
+		&monochange_core::cohort::CohortSelector::Default,
 		true,
 		false,
 		step_name,
@@ -1612,9 +1625,14 @@ async fn legacy_preparation_requires_a_trusted_producer_before_follow_up(#[case]
 		expected.command,
 		default_cli_command("prepare-release").name
 	);
-	let error =
-		crate::release_artifacts::validate_release_record_file(root, None, &expected, false)
-			.unwrap_err();
+	let error = crate::release_artifacts::validate_release_record_file_for_cohort(
+		root,
+		None,
+		&expected,
+		&default_cohort,
+		false,
+	)
+	.unwrap_err();
 	assert!(
 		error
 			.to_string()
@@ -1622,11 +1640,25 @@ async fn legacy_preparation_requires_a_trusted_producer_before_follow_up(#[case]
 	);
 	assert_eq!(fs::read_to_string(&record_path).unwrap(), record_before);
 	assert_eq!(
-		crate::release_artifacts::validate_release_record_file(root, None, &expected, true)
-			.unwrap(),
+		crate::release_artifacts::validate_release_record_file_for_cohort(
+			root,
+			None,
+			&expected,
+			&default_cohort,
+			true,
+		)
+		.unwrap(),
 		record_path
 	);
-	crate::release_artifacts::validate_release_record_file(root, None, &expected, false).unwrap();
+
+	crate::release_artifacts::validate_release_record_file_for_cohort(
+		root,
+		None,
+		&expected,
+		&default_cohort,
+		false,
+	)
+	.unwrap();
 }
 
 #[test]
@@ -1969,7 +2001,6 @@ mode = "semantic_pr"
 branch = "monochange/sync-release"
 title = "chore(release): sync {{{{ cut_id }}}} to {{{{ base }}}}"
 auto_merge = false
-
 [package.core]
 path = "."
 type = "cargo"
@@ -2003,6 +2034,7 @@ changelog = "CHANGELOG.md"
 	)
 	.unwrap();
 	run_test_git(root, &["add", "."]);
+
 	run_test_git(root, &["commit", "-m", "feat: green commit M1"]);
 	let m1 = run_test_git(root, &["rev-parse", "HEAD"]);
 

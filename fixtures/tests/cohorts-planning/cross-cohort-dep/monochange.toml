@@ -1,0 +1,16 @@
+[defaults]
+package_type = "cargo"
+parent_bump = "patch"
+
+[package.api-types]
+path = "crates/api-types"
+
+[package.sdk]
+path = "crates/sdk"
+
+[cohort.backend]
+members = ["api-types"]
+
+[cohort.sdk]
+members = ["sdk"]
+cross_cohort_bumps = "handoff"

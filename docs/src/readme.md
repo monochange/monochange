@@ -88,7 +88,7 @@ monochange next
 monochange preview --diff
 ```
 
-Nothing is written or published during preview. When you are ready to update manifests, lockfiles, and changelogs and consume applied changesets locally, run `monochange prepare` (or `monochange run <workflow>` when your repository defines a custom release workflow).
+Durable workspace files (package manifests, lockfiles, changelogs, `.changeset/` files, and `.monochange/releases/*/release.json` unless `--release-json` is passed) are left untouched during preview, though single-cohort dry runs may write gitignored `.monochange/local/` caches (`--cohort all --dry-run` writes nothing at all). Nothing is published during preview. When you are ready to update manifests, lockfiles, and changelogs and consume applied changesets locally, run `monochange prepare` (or `monochange run <workflow>` when your repository defines a custom release workflow).
 
 <!-- {/projectCoreWorkflow} -->
 

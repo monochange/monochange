@@ -9,7 +9,7 @@ Usage: monochange [OPTIONS] <COMMAND>
 Release Commands:
   next         Show the next version for each release group and package without writing files
   create       Create a changeset file for one or more packages
-  preview      Preview planned version bumps, changelogs, and release artifacts without writing files
+  preview      Preview planned version bumps, changelogs, and release artifacts without modifying durable workspace files
   prepare      Prepare version bumps, changelogs, and release artifacts
   publish      Publish packages and inspect registry publishing state
   affected     Evaluate affected packages and changeset coverage

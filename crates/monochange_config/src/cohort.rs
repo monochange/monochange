@@ -136,18 +136,39 @@ impl LoadedWorkspaceConfiguration {
 		self.cohort_for_owner(owner_id)
 	}
 
-	/// Return any active L3 interim guard errors for this configuration.
+	/// Return the cohort id owning a configured package or group target id.
+	#[must_use]
+	pub fn cohort_for_target(&self, target_id: &str) -> &str {
+		if self.configuration.group_by_id(target_id).is_some() {
+			self.cohort_for_owner(target_id)
+		} else {
+			self.cohort_for_package(target_id)
+		}
+	}
+
+	/// Return the list of valid concrete cohort identifiers (`default` followed
+	/// by declared named cohort ids in sorted order).
+	#[must_use]
+	pub fn valid_concrete_cohort_ids(&self) -> Vec<&str> {
+		let mut ids = Vec::with_capacity(self.cohorts.len() + 1);
+		ids.push(DEFAULT_COHORT_ID);
+		ids.extend(self.cohorts.iter().map(|cohort| cohort.id.as_str()));
+		ids
+	}
+
+	/// Return any active interim guard errors for this configuration.
 	#[must_use]
 	pub fn interim_guard_errors(&self) -> Vec<String> {
 		cohort_interim_guard_errors(&self.configuration, &self.cohorts)
 	}
 
-	/// Fail if any active L3 interim guard blocks validation or release planning.
+	/// Fail if any active interim guard blocks validation or release planning.
 	///
 	/// # Errors
 	///
 	/// Returns [`MonochangeError::Config`] listing every applicable interim
-	/// guard error when cohorts are declared.
+	/// guard error when an unsupported cohort combination (such as
+	/// `strategy = "cut"` before L9) is configured.
 	#[must_use = "the guard result must be checked"]
 	pub fn validate_interim_guards(&self) -> MonochangeResult<()> {
 		validate_cohort_interim_guards(&self.configuration, &self.cohorts)
@@ -206,9 +227,11 @@ pub fn load_declared_cohorts(root: &Path) -> MonochangeResult<Vec<CohortDefiniti
 		.collect())
 }
 
-/// Return any active L3 interim guard errors for `configuration` and `cohorts`.
+/// Return any active interim guard errors for `configuration` and `cohorts`.
 ///
 /// Workspaces without declared `[cohort.*]` tables return an empty vector.
+/// Rolling cohorts are supported from L4 onward; `strategy = "cut"` remains
+/// guarded until L9 implements cohort-aware cuts.
 #[must_use]
 pub fn cohort_interim_guard_errors(
 	configuration: &WorkspaceConfiguration,
@@ -218,9 +241,7 @@ pub fn cohort_interim_guard_errors(
 		return Vec::new();
 	}
 
-	let mut errors = vec![
-		"release cohorts are declared under `[cohort.*]`, but cohort-scoped release planning is not available yet; inspect configured cohorts with `monochange cohorts list`".to_string(),
-	];
+	let mut errors = Vec::new();
 
 	let base_is_cut = configuration
 		.source

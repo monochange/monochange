@@ -95,23 +95,30 @@ async fn load_prepared_release_execution_returns_cached_release_with_message_and
 	)
 	.await
 	.unwrap_or_else(|error| panic!("prepare release execution: {error}"));
-	save_prepared_release_execution(
+	save_prepared_release_execution_for_cohort(
 		root,
 		&configuration,
 		&prepared.prepared_release,
 		&prepared.file_diffs,
 		Some(&artifact_path),
+		&CohortSelector::Default,
 		"release",
 		None,
 	)
 	.await
 	.unwrap_or_else(|error| panic!("save prepared release artifact: {error}"));
 
-	let loaded =
-		load_prepared_release_execution(root, &configuration, Some(&artifact_path), false, true)
-			.await
-			.unwrap_or_else(|error| panic!("load prepared release execution: {error}"))
-			.unwrap_or_else(|| panic!("expected cached prepared release"));
+	let loaded = load_prepared_release_execution_for_cohort(
+		root,
+		&configuration,
+		Some(&artifact_path),
+		&CohortSelector::Default,
+		false,
+		true,
+	)
+	.await
+	.unwrap_or_else(|error| panic!("load prepared release execution: {error}"))
+	.unwrap_or_else(|| panic!("expected cached prepared release"));
 
 	assert!(loaded.message.contains("reused prepared release artifact"));
 	assert_eq!(loaded.originating_command.as_deref(), Some("release"));
@@ -171,27 +178,26 @@ fn input_fingerprint_changes_when_overrides_toml_changes() {
 		.collect();
 
 	let before =
-		prepared_release_input_fingerprint_for_specs(root, &specs).expect("fingerprint before");
+		prepared_release_input_fingerprint_for_specs(root, &specs, &CohortSelector::Default)
+			.expect("fingerprint before");
 	let overrides_path = monochange_config::overrides_config_path(root);
 	fs::create_dir_all(overrides_path.parent().expect("parent")).expect("mkdir .monochange");
 	fs::write(&overrides_path, "[package.core]\nprerelease = \"rc\"\n").expect("write overrides");
 	let after_add =
-		prepared_release_input_fingerprint_for_specs(root, &specs).expect("fingerprint after add");
+		prepared_release_input_fingerprint_for_specs(root, &specs, &CohortSelector::Default)
+			.expect("fingerprint after add");
 	assert_ne!(before, after_add);
 
 	fs::write(&overrides_path, "[package.core]\nprerelease = \"beta\"\n").expect("edit overrides");
 	let after_edit =
-		prepared_release_input_fingerprint_for_specs(root, &specs).expect("fingerprint after edit");
+		prepared_release_input_fingerprint_for_specs(root, &specs, &CohortSelector::Default)
+			.expect("fingerprint after edit");
 	assert_ne!(after_add, after_edit);
 }
 
 #[test]
 fn prepared_release_cache_path_keys_named_cohorts_and_keeps_default_path() {
 	let root = Path::new("/workspace");
-	assert_eq!(
-		default_prepared_release_cache_path(root),
-		root.join(".monochange/local/prepared-release-cache.json")
-	);
 	assert_eq!(
 		prepared_release_cache_path(root, &CohortSelector::Default),
 		root.join(".monochange/local/prepared-release-cache.json")
@@ -201,4 +207,44 @@ fn prepared_release_cache_path_keys_named_cohorts_and_keeps_default_path() {
 		prepared_release_cache_path(root, &backend),
 		root.join(".monochange/local/prepared-release-cache.backend.json")
 	);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn maybe_load_prepared_release_execution_for_cohort_rejects_mismatched_cohort() {
+	let tempdir = setup_prepared_release_repo();
+	let root = tempdir.path();
+	let configuration = load_workspace_configuration(root).expect("load config");
+	let prepared = Box::pin(
+		crate::workspace_ops::prepare_release_execution_with_file_diffs(root, true, false, false),
+	)
+	.await
+	.expect("prepare release execution");
+	let backend = CohortSelector::named("backend").unwrap();
+	let sdk = CohortSelector::named("sdk").unwrap();
+	let artifact_path = prepared_release_cache_path(root, &backend);
+	save_prepared_release_execution_for_cohort(
+		root,
+		&configuration,
+		&prepared.prepared_release,
+		&prepared.file_diffs,
+		Some(&artifact_path),
+		&backend,
+		"prepare-release",
+		None,
+	)
+	.await
+	.expect("save backend cache");
+
+	let err = maybe_load_prepared_release_execution_for_cohort(
+		root,
+		&configuration,
+		Some(&artifact_path),
+		&sdk,
+		true,
+		false,
+	)
+	.await
+	.expect_err("explicit cross-cohort cache must fail");
+	assert!(err.to_string().contains("cohort `backend`"));
+	assert!(err.to_string().contains("cohort `sdk`"));
 }

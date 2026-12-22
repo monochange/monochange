@@ -44,6 +44,7 @@ pub struct InteractiveChangeResult {
 	pub details: Option<String>,
 }
 
+#[derive(Clone)]
 pub struct InteractiveTarget {
 	pub id: String,
 	pub bump: BumpSeverity,

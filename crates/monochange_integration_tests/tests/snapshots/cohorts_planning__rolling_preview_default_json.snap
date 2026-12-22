@@ -1,0 +1,167 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_planning.rs
+expression: default_json
+---
+{
+  "changed_files": [
+    "Cargo.toml",
+    "crates/docs/CHANGELOG.md",
+    "crates/docs/Cargo.toml"
+  ],
+  "changelogs": [
+    {
+      "format": "monochange",
+      "notes": {
+        "sections": [
+          {
+            "collapsed": false,
+            "entries": [
+              "- **Clarify setup examples.**"
+            ],
+            "title": "Fixes"
+          }
+        ],
+        "summary": [],
+        "title": "docs [1.0.1](https://github.com/acme/cohorts-planning/releases/tag/docs/v1.0.1) (2026-09-10)"
+      },
+      "output": "default",
+      "owner_id": "docs",
+      "owner_kind": "package",
+      "path": "crates/docs/CHANGELOG.md",
+      "rendered": "[multiline text]",
+      "stream": "default"
+    }
+  ],
+  "changesets": [
+    {
+      "context": {
+        "capabilities": {
+          "actor_profiles": true,
+          "commit_web_urls": true,
+          "issue_comments": true,
+          "related_issues": true,
+          "review_request_lookup": true
+        },
+        "host": "github.com",
+        "introduced": null,
+        "last_updated": null,
+        "provider": "github",
+        "related_issues": []
+      },
+      "details": null,
+      "path": ".changeset/docs-change.md",
+      "summary": "Clarify setup examples",
+      "targets": [
+        {
+          "bump": "patch",
+          "change_type": "patch",
+          "evidence_refs": [],
+          "id": "docs",
+          "kind": "package",
+          "origin": "direct-change"
+        }
+      ]
+    }
+  ],
+  "command": "preview",
+  "deleted_changesets": [],
+  "dry_run": true,
+  "group_version": null,
+  "package_publications": [
+    {
+      "ecosystem": "cargo",
+      "mode": "builtin",
+      "package": "docs",
+      "registry": "crates_io",
+      "trusted_publishing": {
+        "enabled": true,
+        "environment": null,
+        "mode": "required",
+        "repository": null,
+        "workflow": null
+      },
+      "version": "1.0.1"
+    }
+  ],
+  "plan": {
+    "compatibility_evidence": [],
+    "decisions": [
+      {
+        "bump": "none",
+        "package": "cargo:crates/api/Cargo.toml",
+        "planned_version": null,
+        "reasons": [],
+        "trigger": "none",
+        "upstream_sources": []
+      },
+      {
+        "bump": "patch",
+        "package": "cargo:crates/docs/Cargo.toml",
+        "planned_version": "1.0.1",
+        "reasons": [
+          "Clarify setup examples"
+        ],
+        "trigger": "direct-change",
+        "upstream_sources": [
+          "cargo:crates/docs/Cargo.toml"
+        ]
+      },
+      {
+        "bump": "none",
+        "package": "cargo:crates/js/Cargo.toml",
+        "planned_version": null,
+        "reasons": [],
+        "trigger": "none",
+        "upstream_sources": []
+      },
+      {
+        "bump": "none",
+        "package": "cargo:crates/mobile/Cargo.toml",
+        "planned_version": null,
+        "reasons": [],
+        "trigger": "none",
+        "upstream_sources": []
+      },
+      {
+        "bump": "none",
+        "package": "cargo:crates/swift/Cargo.toml",
+        "planned_version": null,
+        "reasons": [],
+        "trigger": "none",
+        "upstream_sources": []
+      },
+      {
+        "bump": "none",
+        "package": "cargo:crates/worker/Cargo.toml",
+        "planned_version": null,
+        "reasons": [],
+        "trigger": "none",
+        "upstream_sources": []
+      }
+    ],
+    "groups": [],
+    "unresolved_items": [],
+    "warnings": [],
+    "workspace_root": "."
+  },
+  "release_targets": [
+    {
+      "id": "docs",
+      "kind": "package",
+      "members": [
+        "docs"
+      ],
+      "release": false,
+      "rendered_changelog_title": "docs [1.0.1](https://github.com/acme/cohorts-planning/releases/tag/docs/v1.0.1) (2026-09-10)",
+      "rendered_title": "docs v1.0.1 (2026-09-10)",
+      "tag": false,
+      "tag_name": "docs/v1.0.1",
+      "version": "1.0.1",
+      "version_format": "namespaced"
+    }
+  ],
+  "released_packages": [
+    "docs"
+  ],
+  "version": "1.0.1"
+}

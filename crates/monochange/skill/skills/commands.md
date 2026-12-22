@@ -138,42 +138,42 @@ The inventory above is generated from the workspace and verified by `cargo xtask
 
 ## Built-in commands
 
-| Command                               | Purpose                                                                                          |
-| ------------------------------------- | ------------------------------------------------------------------------------------------------ |
-| `monochange init`                     | Generate `monochange.toml` from detected packages, groups, and optional provider settings.       |
-| `monochange format`                   | Sort sections, packages, groups, and CLI workflows in `monochange.toml`; `--check` verifies.     |
-| `monochange command`                  | Open an interactive dashboard for adding or editing `[cli.*]` workflow commands.                 |
-| `monochange skill`                    | List, read, or install the bundled `monochange` agent skill offline.                             |
-| `monochange subagents`                | Generate repo-local `monochange` agent/subagent guidance and optional MCP configs.               |
-| `monochange analyze`                  | Analyze semantic changes for a package across git refs.                                          |
-| `monochange create`                   | Create a `.changeset/*.md` file (short form of `monochange step create-change-file`).            |
-| `monochange discover`                 | Discover packages across supported ecosystems (short form of `monochange step discover`).        |
-| `monochange config`                   | Render resolved configuration and workspace metadata (short form of `monochange step config`).   |
-| `monochange preview`                  | Preview planned version bumps, changelogs, and diffs without writing files.                      |
-| `monochange prepare`                  | Prepare version bumps, changelogs, and release artifacts.                                        |
-| `monochange affected`                 | Evaluate affected packages and changeset coverage.                                               |
-| `monochange diagnose`                 | Inspect changeset provenance and review metadata.                                                |
-| `monochange next` / `next-versions`   | Report planned next versions for every group and package without writing files.                  |
-| `monochange publish packages`         | Publish package versions from durable release state.                                             |
-| `monochange publish readiness`        | Check registry publishing readiness without publishing.                                          |
-| `monochange publish placeholder`      | Publish first-time placeholder package versions.                                                 |
-| `monochange versions list`            | Print the current package and group version inventory without writing files.                     |
-| `monochange versions sync`            | Synchronize internal workspace dependency constraints (bare `monochange versions` is read-only). |
-| `monochange change classify`          | Compare a pull request and latest releases, proposing evidence-backed changeset bumps.           |
-| `monochange api diff`                 | Inspect lower-level semantic API and CLI surface diff evidence.                                  |
-| `monochange changeset validate --api` | Validate pending changesets against classified severity.                                         |
-| `monochange notes --output <id>`      | Render one configured release-note artifact without modifying release state.                     |
-| `monochange snapshot`                 | Render or save normalized CLI command-surface snapshots (`--package <id> --save`, `--list`).     |
-| `monochange ci`                       | Conditional CI gatekeeper (`decide`, `verify`, `check`, `analytics`, `history`, `auth`).         |
-| `monochange gh workflow run`          | Dispatch a GitHub Actions workflow in another repository via the hosted monochange GitHub App.   |
-| `monochange doctor`                   | Diagnose local environment, git state, and toolchain readiness.                                  |
-| `monochange completions`              | Generate shell completion scripts (`bash`, `zsh`, `fish`, `powershell`, `elvish`).               |
-| `monochange check`                    | Validate configuration, changesets, and manifest lint rules (`--fix` applies safe autofixes).    |
-| `monochange lint list\|explain\|new`  | List, explain, or scaffold lint rules and presets.                                               |
-| `monochange mcp`                      | Start the stdio MCP server (12 structured tools).                                                |
-| `monochange step <name>`              | Run any built-in workflow step directly (e.g. `validate`, `tag-release`, `open-sync-request`).   |
-| `monochange run <workflow>`           | Run a `[cli.<workflow>]` command declared in `monochange.toml`.                                  |
-| `monochange help`                     | Show detailed help for built-in and configured commands.                                         |
+| Command                               | Purpose                                                                                                                                                                                               |
+| ------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `monochange init`                     | Generate `monochange.toml` from detected packages, groups, and optional provider settings.                                                                                                            |
+| `monochange format`                   | Sort sections, packages, groups, and CLI workflows in `monochange.toml`; `--check` verifies.                                                                                                          |
+| `monochange command`                  | Open an interactive dashboard for adding or editing `[cli.*]` workflow commands.                                                                                                                      |
+| `monochange skill`                    | List, read, or install the bundled `monochange` agent skill offline.                                                                                                                                  |
+| `monochange subagents`                | Generate repo-local `monochange` agent/subagent guidance and optional MCP configs.                                                                                                                    |
+| `monochange analyze`                  | Analyze semantic changes for a package across git refs.                                                                                                                                               |
+| `monochange create`                   | Create a `.changeset/*.md` file (short form of `monochange step create-change-file`).                                                                                                                 |
+| `monochange discover`                 | Discover packages across supported ecosystems (short form of `monochange step discover`).                                                                                                             |
+| `monochange config`                   | Render resolved configuration and workspace metadata (short form of `monochange step config`).                                                                                                        |
+| `monochange preview`                  | Preview planned version bumps, changelogs, and diffs without modifying durable workspace files (single-cohort previews may write ignored `.monochange/local/` caches; `--cohort all` writes nothing). |
+| `monochange prepare`                  | Prepare version bumps, changelogs, and release artifacts.                                                                                                                                             |
+| `monochange affected`                 | Evaluate affected packages and changeset coverage.                                                                                                                                                    |
+| `monochange diagnose`                 | Inspect changeset provenance and review metadata.                                                                                                                                                     |
+| `monochange next` / `next-versions`   | Report planned next versions for every group and package without writing files.                                                                                                                       |
+| `monochange publish packages`         | Publish package versions from durable release state.                                                                                                                                                  |
+| `monochange publish readiness`        | Check registry publishing readiness without publishing.                                                                                                                                               |
+| `monochange publish placeholder`      | Publish first-time placeholder package versions.                                                                                                                                                      |
+| `monochange versions list`            | Print the current package and group version inventory without writing files.                                                                                                                          |
+| `monochange versions sync`            | Synchronize internal workspace dependency constraints (bare `monochange versions` is read-only).                                                                                                      |
+| `monochange change classify`          | Compare a pull request and latest releases, proposing evidence-backed changeset bumps.                                                                                                                |
+| `monochange api diff`                 | Inspect lower-level semantic API and CLI surface diff evidence.                                                                                                                                       |
+| `monochange changeset validate --api` | Validate pending changesets against classified severity.                                                                                                                                              |
+| `monochange notes --output <id>`      | Render one configured release-note artifact without modifying release state.                                                                                                                          |
+| `monochange snapshot`                 | Render or save normalized CLI command-surface snapshots (`--package <id> --save`, `--list`).                                                                                                          |
+| `monochange ci`                       | Conditional CI gatekeeper (`decide`, `verify`, `check`, `analytics`, `history`, `auth`).                                                                                                              |
+| `monochange gh workflow run`          | Dispatch a GitHub Actions workflow in another repository via the hosted monochange GitHub App.                                                                                                        |
+| `monochange doctor`                   | Diagnose local environment, git state, and toolchain readiness.                                                                                                                                       |
+| `monochange completions`              | Generate shell completion scripts (`bash`, `zsh`, `fish`, `powershell`, `elvish`).                                                                                                                    |
+| `monochange check`                    | Validate configuration, changesets, and manifest lint rules (`--fix` applies safe autofixes).                                                                                                         |
+| `monochange lint list\|explain\|new`  | List, explain, or scaffold lint rules and presets.                                                                                                                                                    |
+| `monochange mcp`                      | Start the stdio MCP server (12 structured tools).                                                                                                                                                     |
+| `monochange step <name>`              | Run any built-in workflow step directly (e.g. `validate`, `tag-release`, `open-sync-request`).                                                                                                        |
+| `monochange run <workflow>`           | Run a `[cli.<workflow>]` command declared in `monochange.toml`.                                                                                                                                       |
+| `monochange help`                     | Show detailed help for built-in and configured commands.                                                                                                                                              |
 
 Global flags include `--quiet`, `--verbose` (full lists and logs, every step timing, and progress notes), `--progress-format <auto|unicode|ascii|json>`, `--color <auto|always|never>` (`auto` styles terminals and honors `NO_COLOR`, `CLICOLOR`, and `CLICOLOR_FORCE`), and `--jq <expression>` for JSON output filtering. Usage errors exit with status `2`; other failures exit with `1`, and `--progress-format json` reports them as a `diagnostic` event.
 

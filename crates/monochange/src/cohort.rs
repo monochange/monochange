@@ -9,17 +9,20 @@ use monochange_config::LoadedWorkspaceConfiguration;
 use monochange_config::cohort_interim_guard_errors;
 use monochange_config::load_declared_cohorts;
 use monochange_config::load_workspace_configuration_with_cohorts;
-use monochange_config::validate_cohort_interim_guards;
 use monochange_core::ChangesetTargetKind;
+use monochange_core::MonochangeError;
 use monochange_core::MonochangeResult;
+use monochange_core::ReleaseManifest;
 use monochange_core::ReleasePullRequestStrategy;
 use monochange_core::WorkspaceConfiguration;
+use monochange_core::cohort::CohortSelector;
 use monochange_core::cohort::CrossCohortBumps;
+use monochange_core::cohort::DEFAULT_COHORT_ID;
 use serde::Serialize;
 
 use crate::OutputFormat;
 use crate::changesets::discover_changeset_paths;
-use crate::changesets::load_diagnostic_changesets;
+use crate::changesets::load_diagnostic_changesets_with_cohorts;
 use crate::output::text::Outcome;
 use crate::output::text::TableCell;
 use crate::output::text::TextReport;
@@ -28,6 +31,241 @@ use crate::output::text::Tone;
 use crate::output::text::plural;
 use crate::parse_output_format;
 use crate::root_relative;
+
+/// Resolved cohort selection requested by a CLI step or workflow invocation.
+#[derive(Debug, Clone, Eq, PartialEq)]
+pub enum RequestedCohort {
+	/// A single concrete cohort (`default` or a configured `[cohort.<id>]`).
+	Single(CohortSelector),
+	/// All resolved cohorts in deterministic order (read-only `--dry-run` only).
+	All,
+}
+
+/// Wrapper around [`ReleaseManifest`] that attaches `cohort` on the wire only
+/// for named cohorts so non-cohort / `default` output stays byte-for-byte
+/// unchanged.
+#[derive(Debug, Clone, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) struct CohortReleaseManifest<'a> {
+	#[serde(flatten)]
+	pub(crate) manifest: &'a ReleaseManifest,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub(crate) cohort: Option<&'a str>,
+}
+
+/// One element of the deterministic JSON array rendered by
+/// `--cohort all --dry-run --format json`.
+#[derive(Debug, Clone, Eq, PartialEq, Serialize)]
+pub(crate) struct AllCohortPlanJsonEntry {
+	/// Cohort identifier (`"default"` or a declared named cohort id).
+	pub(crate) cohort: String,
+	/// Full per-cohort release JSON payload (including `release_targets`).
+	pub(crate) plan: serde_json::Value,
+}
+
+/// One planned cohort result collected during `--cohort all --dry-run`.
+#[derive(Debug, Clone, Eq, PartialEq)]
+pub(crate) struct CohortDryRunPlan {
+	pub(crate) cohort: CohortSelector,
+	pub(crate) prepared_release: crate::PreparedRelease,
+	pub(crate) file_diffs: Vec<crate::PreparedFileDiff>,
+}
+
+/// Resolve and validate a `--cohort` / workflow `cohort` selector against the
+/// workspace's declared release cohorts.
+///
+/// Rules:
+/// - Without `[cohort.*]` configured: `cohort` is optional (defaults to
+///   `default`) and accepts only `"default"`.
+/// - With `[cohort.*]` configured: `cohort` is required; `"default"` is always
+///   accepted alongside declared named cohorts.
+/// - `"all"` is accepted only when `allow_all && dry_run` (read-only dry-run
+///   planning).
+///
+/// # Errors
+///
+/// Returns [`MonochangeError::Config`] with actionable valid alternatives when
+/// the selector is missing, unknown, or uses `all` outside read-only dry-run
+/// planning.
+#[must_use = "the cohort selector resolution result must be checked"]
+pub fn resolve_requested_cohort(
+	loaded: &LoadedWorkspaceConfiguration,
+	raw: Option<&str>,
+	dry_run: bool,
+	allow_all: bool,
+) -> MonochangeResult<RequestedCohort> {
+	let requested = raw.map(str::trim).filter(|value| !value.is_empty());
+
+	if !loaded.has_cohorts() {
+		return match requested {
+			None | Some(DEFAULT_COHORT_ID) => Ok(RequestedCohort::Single(CohortSelector::Default)),
+			Some(other) => {
+				Err(MonochangeError::Config(format!(
+					"unknown release cohort `{other}`: this workspace does not declare any release cohorts; omit `--cohort` or pass `--cohort default`"
+				)))
+			}
+		};
+	}
+
+	let valid_ids = loaded.valid_concrete_cohort_ids();
+	let valid_list = valid_ids.join(", ");
+
+	let Some(value) = requested else {
+		let suffix = if allow_all {
+			"; or `all` with `--dry-run`"
+		} else {
+			""
+		};
+		return Err(MonochangeError::Config(format!(
+			"this workspace defines release cohorts; pass --cohort <id> (one of: {valid_list}{suffix})"
+		)));
+	};
+
+	if value == "all" {
+		if !allow_all {
+			return Err(MonochangeError::Config(format!(
+				"`--cohort all` is only supported for read-only dry-run release planning; pass a concrete cohort id (one of: {valid_list})"
+			)));
+		}
+
+		if !dry_run {
+			return Err(MonochangeError::Config(format!(
+				"`--cohort all` requires `--dry-run`; pass `--dry-run` or select a concrete cohort id (one of: {valid_list})"
+			)));
+		}
+
+		return Ok(RequestedCohort::All);
+	}
+
+	if value == DEFAULT_COHORT_ID {
+		return Ok(RequestedCohort::Single(CohortSelector::Default));
+	}
+
+	if loaded.cohorts.iter().any(|cohort| cohort.id == value) {
+		return Ok(RequestedCohort::Single(
+			CohortSelector::named(value)
+				.map_err(|error| MonochangeError::Config(error.to_string()))?,
+		));
+	}
+
+	let suffix = if allow_all {
+		"; or `all` with `--dry-run`"
+	} else {
+		""
+	};
+
+	Err(MonochangeError::Config(format!(
+		"unknown release cohort `{value}`; pass one of: {valid_list}{suffix}"
+	)))
+}
+
+/// Fail closed before L5 whenever a hosted write (hosted `CommitRelease` or
+/// non-dry-run `OpenReleaseRequest`) runs in a workspace with declared release
+/// cohorts, preventing cohort releases from targeting a shared release PR.
+///
+/// # Errors
+///
+/// Returns [`MonochangeError::Config`] when cohorts are configured and
+/// `dry_run` is false.
+pub(crate) fn enforce_hosted_release_write_guard(
+	loaded: &LoadedWorkspaceConfiguration,
+	step_name: &str,
+	dry_run: bool,
+) -> MonochangeResult<()> {
+	if !loaded.has_cohorts() || dry_run {
+		return Ok(());
+	}
+
+	Err(MonochangeError::Config(format!(
+		"{step_name} cannot perform hosted release PR writes for release cohorts yet (planned for L5) so cohort releases do not target a shared release pull request; run with `--dry-run` or wait for L5"
+	)))
+}
+
+/// Render `--cohort all --dry-run` plans in text format.
+#[must_use]
+pub(crate) fn render_all_cohort_plans_text(plans: &[CohortDryRunPlan]) -> String {
+	let mut report = TextReport::new(TextTheme::for_stdout());
+	let releasing_cohorts = plans
+		.iter()
+		.filter(|entry| !entry.prepared_release.released_packages.is_empty())
+		.count();
+	let total_targets: usize = plans
+		.iter()
+		.map(|entry| entry.prepared_release.release_targets.len())
+		.sum();
+
+	for entry in plans {
+		report.section(
+			&format!("Cohort `{}`", entry.cohort),
+			Some(entry.prepared_release.release_targets.len()),
+		);
+
+		if entry.prepared_release.release_targets.is_empty()
+			&& entry.prepared_release.released_packages.is_empty()
+		{
+			report.indented("No release planned", Tone::Muted);
+			continue;
+		}
+
+		let rows = entry
+			.prepared_release
+			.release_targets
+			.iter()
+			.map(|target| {
+				vec![
+					TableCell::new(&target.id, Tone::Heading),
+					TableCell::new(&target.tag_name, Tone::Value),
+					TableCell::new(target.kind.to_string(), Tone::Muted),
+				]
+			})
+			.collect::<Vec<_>>();
+		report.table(&rows);
+	}
+
+	report.summary(
+		Outcome::Neutral,
+		"All-cohort release preview",
+		&[
+			plural(plans.len(), "cohort", "cohorts"),
+			format!("{releasing_cohorts} releasing"),
+			plural(total_targets, "release target", "release targets"),
+			"dry-run, no files were changed".to_string(),
+		],
+	);
+
+	report.render()
+}
+
+/// Render `--cohort all --dry-run` plans in markdown format.
+#[must_use]
+pub(crate) fn render_all_cohort_plans_markdown(
+	command_name: &str,
+	plans: &[CohortDryRunPlan],
+) -> String {
+	let mut lines = vec![format!("# `{command_name}` (all cohorts, dry-run)")];
+
+	for entry in plans {
+		lines.push(String::new());
+		lines.push(format!("## Cohort `{}`", entry.cohort));
+		lines.push(String::new());
+
+		if entry.prepared_release.release_targets.is_empty()
+			&& entry.prepared_release.released_packages.is_empty()
+		{
+			lines.push("- No release planned".to_string());
+			continue;
+		}
+
+		for target in &entry.prepared_release.release_targets {
+			lines.push(format!(
+				"- **{} `{}`** → `{}`",
+				target.kind, target.id, target.tag_name
+			));
+		}
+	}
+
+	lines.join("\n")
+}
 
 /// Pending `.changeset/*.md` files attributed to one release cohort.
 #[derive(Debug, Clone, Eq, PartialEq, Serialize)]
@@ -85,8 +323,12 @@ pub fn build_cohort_list_report(
 	let mut pending_by_cohort = BTreeMap::<String, BTreeSet<String>>::new();
 
 	if !changeset_paths.is_empty() {
-		let loaded_changesets =
-			load_diagnostic_changesets(root, &loaded.configuration, &changeset_paths)?;
+		let loaded_changesets = load_diagnostic_changesets_with_cohorts(
+			root,
+			&loaded.configuration,
+			&loaded.cohorts,
+			&changeset_paths,
+		)?;
 
 		for changeset in loaded_changesets {
 			let relative_path = root_relative(root, &changeset.path)
@@ -240,7 +482,7 @@ pub(crate) fn run_cohorts_subcommand(
 ) -> MonochangeResult<String> {
 	let loaded = load_workspace_configuration_with_cohorts(root)?;
 	let Some(list_matches) = matches.subcommand_matches("list") else {
-		return Err(monochange_core::MonochangeError::Config(
+		return Err(MonochangeError::Config(
 			"expected `monochange cohorts list` subcommand".to_string(),
 		));
 	};
@@ -262,15 +504,6 @@ pub(crate) fn collect_cohort_interim_guard_errors(
 		Ok(cohorts) => cohort_interim_guard_errors(configuration, &cohorts),
 		Err(error) => vec![error.render()],
 	}
-}
-
-/// Enforce L3 interim cohort guards before release planning begins.
-pub(crate) fn enforce_cohort_planning_guards(
-	root: &Path,
-	configuration: &WorkspaceConfiguration,
-) -> MonochangeResult<()> {
-	let cohorts = load_declared_cohorts(root)?;
-	validate_cohort_interim_guards(configuration, &cohorts)
 }
 
 #[cfg(test)]

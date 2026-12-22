@@ -5113,6 +5113,7 @@ impl CliStepDefinition {
 					"oidc_audience",
 					"from",
 					"refresh",
+					"cohort",
 				])
 			}
 			Self::VerifyReleaseBranch { .. } => Some(&["from"]),
@@ -5126,6 +5127,7 @@ impl CliStepDefinition {
 					"release_json",
 					"from",
 					"refresh",
+					"cohort",
 				])
 			}
 			Self::CommentReleasedIssues { .. } => {
@@ -5144,6 +5146,7 @@ impl CliStepDefinition {
 					"from",
 					"refresh",
 					"banner_only",
+					"cohort",
 				])
 			}
 			Self::PlaceholderPublish { .. } => Some(&["format", "package", "show-all", "otp"]),
@@ -5287,7 +5290,9 @@ impl CliStepDefinition {
 						Some(CliInputKind::Boolean)
 					}
 					"format" | "commit_backend" | "hosted_auth" => Some(CliInputKind::Choice),
-					"hosted_url" | "oidc_audience" | "from" => Some(CliInputKind::String),
+					"hosted_url" | "oidc_audience" | "from" | "cohort" => {
+						Some(CliInputKind::String)
+					}
 					_ => None,
 				}
 			}
@@ -5307,7 +5312,7 @@ impl CliStepDefinition {
 					"write_empty_release_record" | "release_json" | "refresh" => {
 						Some(CliInputKind::Boolean)
 					}
-					"from" => Some(CliInputKind::String),
+					"from" | "cohort" => Some(CliInputKind::String),
 					_ => None,
 				}
 			}
@@ -5333,7 +5338,9 @@ impl CliStepDefinition {
 					"no_verify" | "stage_all" | "refresh" | "banner_only" => {
 						Some(CliInputKind::Boolean)
 					}
-					"hosted_url" | "oidc_audience" | "from" => Some(CliInputKind::String),
+					"hosted_url" | "oidc_audience" | "from" | "cohort" => {
+						Some(CliInputKind::String)
+					}
 					_ => None,
 				}
 			}
@@ -5567,6 +5574,9 @@ fn step_input_help_text(name: &str) -> &'static str {
 		}
 		"banner_only" => {
 			"Update only the status banner on an already-open cut PR without mutating branches"
+		}
+		"cohort" => {
+			"Select the release cohort to plan or release (`default`, a configured cohort id, or `all` with `--dry-run`)"
 		}
 		_ => "Configure this built-in step input",
 	}
@@ -8729,7 +8739,6 @@ impl Default for PrereleaseConfiguration {
 		}
 	}
 }
-
 impl PrereleaseConfiguration {
 	/// Return `true` when two prerelease configurations belong to the same release lane.
 	///
@@ -8744,6 +8753,7 @@ impl PrereleaseConfiguration {
 		if self.enabled != other.enabled {
 			return false;
 		}
+
 		self.channel.eq_ignore_ascii_case(&other.channel)
 			&& self.numbering == other.numbering
 			&& self.start_number == other.start_number
@@ -8762,7 +8772,6 @@ impl PrereleaseConfiguration {
 pub fn is_prerelease_version(version: &str) -> bool {
 	Version::parse(version).is_ok_and(|parsed| !parsed.pre.is_empty())
 }
-
 /// Extract a registry dist-tag (such as `"rc"`, `"alpha"`, or `"beta"`) for a
 /// `SemVer` prerelease version, returning `None` for stable versions.
 ///
@@ -8781,6 +8790,7 @@ pub fn prerelease_dist_tag(version: &str) -> Option<String> {
 		.next()
 		.unwrap_or_default()
 		.trim();
+
 	if !candidate.is_empty() && candidate.chars().any(|ch| ch.is_ascii_alphabetic()) {
 		Some(candidate.to_ascii_lowercase())
 	} else {
@@ -8820,7 +8830,6 @@ pub struct PrereleaseOverride {
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub write_manifests: Option<bool>,
 }
-
 impl PrereleaseOverride {
 	/// Layer `higher_priority` onto `self`, preferring set fields from `higher_priority`.
 	#[must_use]
@@ -8836,6 +8845,7 @@ impl PrereleaseOverride {
 		} else {
 			self.base_version.clone()
 		};
+
 		Self {
 			enabled: higher_priority.enabled.or(self.enabled),
 			channel: higher_priority
@@ -8877,6 +8887,7 @@ impl PrereleaseOverride {
 		} else {
 			base.base_version.clone()
 		};
+
 		PrereleaseConfiguration {
 			enabled: self.enabled.unwrap_or(true),
 			channel: self.channel.clone().unwrap_or_else(|| base.channel.clone()),
@@ -8989,6 +9000,7 @@ impl WorkspaceConfiguration {
 			|| self.prerelease.clone(),
 			|group| self.effective_group_prerelease(&group.id),
 		);
+
 		match self
 			.package_by_id(package_id)
 			.and_then(|package| package.prerelease.as_ref())
@@ -9037,7 +9049,6 @@ impl WorkspaceConfiguration {
 				}
 			}
 		};
-
 		if self.prerelease.enabled {
 			push_unique(&self.prerelease.branches);
 		}
@@ -9047,8 +9058,10 @@ impl WorkspaceConfiguration {
 				push_unique(&cfg.branches);
 			}
 		}
+
 		for package in &self.packages {
 			let cfg = self.effective_package_prerelease(&package.id);
+
 			if cfg.enabled {
 				push_unique(&cfg.branches);
 			}
@@ -9347,7 +9360,6 @@ pub struct AdapterDiscovery {
 	pub packages: Vec<PackageRecord>,
 	pub warnings: Vec<String>,
 }
-
 const SCAN_CARGO: u16 = 1 << 0;
 const SCAN_NPM: u16 = 1 << 1;
 const SCAN_DENO: u16 = 1 << 2;
@@ -9356,6 +9368,7 @@ const SCAN_PYTHON: u16 = 1 << 4;
 const SCAN_GO: u16 = 1 << 5;
 const SCAN_SWIFT: u16 = 1 << 6;
 const SCAN_COCOAPODS: u16 = 1 << 7;
+
 const SCAN_GRADLE: u16 = 1 << 8;
 const SCAN_FILTERED: u16 = SCAN_CARGO | SCAN_NPM | SCAN_DENO | SCAN_DART;
 
@@ -9441,22 +9454,20 @@ impl WorkspaceDiscoveryScan {
 		let mut stack: Vec<(PathBuf, u16, bool)> = vec![(normalized_root, initial_mask, false)];
 		let mut dir_files: Vec<(PathBuf, std::ffi::OsString, bool)> = Vec::new();
 		let mut dir_subdirs: Vec<(PathBuf, std::ffi::OsString)> = Vec::new();
-
 		while let Some((dir, mut mask, is_child)) = stack.pop() {
 			let Ok(entries) = fs::read_dir(&dir) else {
 				continue;
 			};
-
 			dir_files.clear();
 			dir_subdirs.clear();
 			let mut has_nested_git = false;
-
 			for entry in entries.flatten() {
 				let file_name = entry.file_name();
 				if is_child && file_name == ".git" {
 					has_nested_git = true;
 					continue;
 				}
+
 				let Ok(file_type) = entry.file_type() else {
 					continue;
 				};
@@ -9469,6 +9480,7 @@ impl WorkspaceDiscoveryScan {
 
 			if has_nested_git {
 				mask &= !SCAN_FILTERED;
+
 				if mask == 0 {
 					continue;
 				}
@@ -9486,7 +9498,6 @@ impl WorkspaceDiscoveryScan {
 						raw_path
 					}
 				};
-
 				match name {
 					"Cargo.toml" if mask & SCAN_CARGO != 0 => {
 						if filter
@@ -9540,6 +9551,7 @@ impl WorkspaceDiscoveryScan {
 					"gradle.properties" if mask & SCAN_GRADLE != 0 => {
 						scan.gradle_manifests.push(resolve(path));
 					}
+
 					_ if mask & SCAN_COCOAPODS != 0
 						&& (name.ends_with(".podspec") || name.ends_with(".podspec.json")) =>
 					{
@@ -9576,7 +9588,6 @@ impl WorkspaceDiscoveryScan {
 				}
 
 				let mut child_mask = mask;
-
 				if child_mask & SCAN_FILTERED != 0 {
 					let ignored_name = is_ignored_discovery_dir_name_str(name.as_ref());
 					let ignored_git = !ignored_name
@@ -9589,6 +9600,7 @@ impl WorkspaceDiscoveryScan {
 										f.gitignore.matched(relative, true).is_ignore()
 									})
 						});
+
 					if ignored_name || ignored_git {
 						child_mask &= !SCAN_FILTERED;
 					}
@@ -9791,6 +9803,7 @@ impl EcosystemRegistry {
 			.collect();
 
 		let mut scan_mask = 0u16;
+
 		for adapter in &active_adapters {
 			if adapter.uses_workspace_scan() {
 				scan_mask |= WorkspaceDiscoveryScan::ecosystem_bit(adapter.ecosystem());

@@ -32,6 +32,77 @@ use monochange_core::WorkspaceDefaults;
 use semver::Version;
 use tempfile::tempdir;
 
+fn render_release_cli_command_json(
+	format: OutputFormat,
+	manifest: &ReleaseManifest,
+	sections: &ReleaseCliJsonSections,
+) -> MonochangeResult<String> {
+	render_release_cli_command_json_for_cohort(
+		format,
+		manifest,
+		&monochange_core::cohort::CohortSelector::Default,
+		sections,
+	)
+}
+
+fn serialize_durable_release_record(record: &ReleaseRecord) -> MonochangeResult<String> {
+	serialize_durable_cohort_release_record(&monochange_core::cohort::CohortReleaseRecord::from(
+		record.clone(),
+	))
+}
+
+fn write_release_record_file(
+	root: &Path,
+	source: Option<&SourceConfiguration>,
+	manifest: &ReleaseManifest,
+) -> MonochangeResult<PathBuf> {
+	write_release_record_file_for_cohort(
+		root,
+		source,
+		manifest,
+		&monochange_core::cohort::CohortSelector::Default,
+		None,
+	)
+}
+
+fn write_release_record_file_with_cut_base(
+	root: &Path,
+	source: Option<&SourceConfiguration>,
+	manifest: &ReleaseManifest,
+	cut_base_commit: Option<&str>,
+) -> MonochangeResult<PathBuf> {
+	write_release_record_file_for_cohort(
+		root,
+		source,
+		manifest,
+		&monochange_core::cohort::CohortSelector::Default,
+		cut_base_commit,
+	)
+}
+
+fn validate_release_record_file(
+	root: &Path,
+	source: Option<&SourceConfiguration>,
+	manifest: &ReleaseManifest,
+	update_release_json: bool,
+) -> MonochangeResult<PathBuf> {
+	validate_release_record_file_for_cohort(
+		root,
+		source,
+		manifest,
+		&monochange_core::cohort::CohortSelector::Default,
+		update_release_json,
+	)
+}
+
+fn release_paths_from_manifest(root: &Path, manifest: &ReleaseManifest) -> ReleasePaths {
+	ReleasePaths::from_manifest_for_cohort(
+		root,
+		manifest,
+		&monochange_core::cohort::CohortSelector::Default,
+	)
+}
+
 fn minimal_manifest_with_target(id: &str, version: &str) -> ReleaseManifest {
 	ReleaseManifest {
 		command: "prepare-release".to_string(),
@@ -1023,7 +1094,7 @@ fn release_paths_from_manifest_computes_hash_relative_and_absolute() {
 		labels: BTreeMap::new(),
 		values: BTreeMap::new(),
 	};
-	let paths = ReleasePaths::from_manifest(&root, &manifest);
+	let paths = release_paths_from_manifest(&root, &manifest);
 	assert!(!paths.hash.is_empty());
 	assert_eq!(
 		paths.relative,
@@ -1073,7 +1144,7 @@ fn release_paths_from_record_produces_same_hash_as_from_manifest() {
 		labels: BTreeMap::new(),
 		values: BTreeMap::new(),
 	};
-	let from_manifest = ReleasePaths::from_manifest(&root, &manifest);
+	let from_manifest = release_paths_from_manifest(&root, &manifest);
 	let record = build_release_record(None, &manifest);
 	let from_record = ReleasePaths::from_record(&root, &record);
 	assert_eq!(from_manifest.hash, from_record.hash);
@@ -1086,18 +1157,15 @@ fn dedup_index_roundtrip() {
 	let tmp = tempdir().unwrap();
 	let root = tmp.path();
 
-	let index = load_dedup_index(root);
+	let default_cohort = monochange_core::cohort::CohortSelector::Default;
+	let index = load_dedup_index_for_cohort(root, &default_cohort);
 	assert!(index.is_empty());
 
 	let mut set = std::collections::HashSet::new();
 	set.insert("abc123".to_string());
 	set.insert("def456".to_string());
-	save_dedup_index(root, &set).unwrap();
-	let content = fs::read_to_string(dedup_index_path(
-		root,
-		&monochange_core::cohort::CohortSelector::Default,
-	))
-	.unwrap();
+	save_dedup_index_for_cohort(root, &default_cohort, &set).unwrap();
+	let content = fs::read_to_string(dedup_index_path(root, &default_cohort)).unwrap();
 	assert_eq!(content, "{\"hash\":\"abc123\"}\n{\"hash\":\"def456\"}");
 
 	let backend = monochange_core::cohort::CohortSelector::named("backend").unwrap();
@@ -1106,7 +1174,7 @@ fn dedup_index_roundtrip() {
 		root.join(".monochange/local/release-index.backend.jsonl")
 	);
 
-	let loaded = load_dedup_index(root);
+	let loaded = load_dedup_index_for_cohort(root, &default_cohort);
 	assert_eq!(loaded.len(), 2);
 	assert!(loaded.contains("abc123"));
 	assert!(loaded.contains("def456"));
@@ -1117,13 +1185,14 @@ fn add_and_remove_from_dedup_index() {
 	let tmp = tempdir().unwrap();
 	let root = tmp.path();
 
-	add_to_dedup_index(root, "hash_a").unwrap();
-	add_to_dedup_index(root, "hash_b").unwrap();
-	let index = load_dedup_index(root);
+	let default_cohort = monochange_core::cohort::CohortSelector::Default;
+	add_to_dedup_index_for_cohort(root, &default_cohort, "hash_a").unwrap();
+	add_to_dedup_index_for_cohort(root, &default_cohort, "hash_b").unwrap();
+	let index = load_dedup_index_for_cohort(root, &default_cohort);
 	assert_eq!(index.len(), 2);
 
-	remove_from_dedup_index(root, "hash_a").unwrap();
-	let index = load_dedup_index(root);
+	remove_from_dedup_index_for_cohort(root, &default_cohort, "hash_a").unwrap();
+	let index = load_dedup_index_for_cohort(root, &default_cohort);
 	assert_eq!(index.len(), 1);
 	assert!(index.contains("hash_b"));
 }
@@ -1147,10 +1216,10 @@ fn deduplicate_uses_persistent_index_to_skip_scan() {
 	}"#;
 	fs::write(stale_dir.join("release.json"), stale_record).unwrap();
 
+	let default_cohort = monochange_core::cohort::CohortSelector::Default;
 	let manifest = minimal_manifest_with_target("pkg-b", "2.0.0");
-	let paths = ReleasePaths::from_manifest(root, &manifest);
-	add_to_dedup_index(root, &paths.hash).unwrap();
-
+	let paths = release_paths_from_manifest(root, &manifest);
+	add_to_dedup_index_for_cohort(root, &default_cohort, &paths.hash).unwrap();
 	let target = ReleaseRecordTarget {
 		id: "pkg-b".to_string(),
 		kind: ReleaseOwnerKind::Package,
@@ -1164,10 +1233,11 @@ fn deduplicate_uses_persistent_index_to_skip_scan() {
 		members: vec![],
 		floating_tags: Vec::new(),
 	};
-	let result = deduplicate_overlapping_release_records(
+	let result = deduplicate_overlapping_release_records_for_cohort(
 		root,
 		&[target],
 		root.join(".monochange/releases").as_path(),
+		&default_cohort,
 	);
 	assert!(result.is_ok());
 	assert!(stale_dir.is_dir());
@@ -1194,7 +1264,12 @@ fn deduplicate_skips_current_record_dir_during_overlap_scan() {
 		floating_tags: Vec::new(),
 	};
 
-	let result = deduplicate_overlapping_release_records(root, &[target], &current_record_dir);
+	let result = deduplicate_overlapping_release_records_for_cohort(
+		root,
+		&[target],
+		&current_record_dir,
+		&monochange_core::cohort::CohortSelector::Default,
+	);
 
 	assert!(result.is_ok());
 	assert!(current_record_dir.is_dir());
@@ -1216,7 +1291,6 @@ fn validate_release_record_file_preserves_unchanged_content() {
 	let second_content = fs::read_to_string(&path).unwrap();
 	assert_eq!(first_content, second_content);
 }
-
 #[rstest::rstest]
 #[case("/release_targets/0/tag_name")]
 #[case("/release_targets/0/tag")]
@@ -1241,26 +1315,22 @@ fn release_record_security_rejects_tampering_beyond_target_identity(#[case] poin
 	let mut record: serde_json::Value =
 		serde_json::from_str(&fs::read_to_string(fixture.join("release.json")).unwrap()).unwrap();
 	let replacement = mutations[pointer].clone();
-
 	if let Some(field) = record.pointer_mut(pointer) {
 		*field = replacement;
 	} else {
 		let (parent, field) = pointer.rsplit_once('/').unwrap();
 		record.pointer_mut(parent).unwrap()[field] = replacement;
 	}
-
 	let tmp = tempdir().unwrap();
 	let manifest = minimal_manifest_with_target("pkg-a", "1.0.0");
-	let path = ReleasePaths::from_manifest(tmp.path(), &manifest).absolute;
+	let path = release_paths_from_manifest(tmp.path(), &manifest).absolute;
 	fs::create_dir_all(path.parent().unwrap()).unwrap();
 	let tampered = serde_json::to_string(&record).unwrap();
 	fs::write(&path, &tampered).unwrap();
-
 	// Preparation preserves pre-existing records; commit must check every field.
 	write_release_record_file(tmp.path(), None, &manifest).unwrap();
 	assert!(validate_release_record_file(tmp.path(), None, &manifest, false).is_err());
 	assert_eq!(fs::read_to_string(&path).unwrap(), tampered);
-
 	validate_release_record_file(tmp.path(), None, &manifest, true).unwrap();
 	validate_release_record_file(tmp.path(), None, &manifest, false).unwrap();
 }
@@ -1269,7 +1339,7 @@ fn release_record_security_rejects_tampering_beyond_target_identity(#[case] poin
 fn validate_release_record_file_accepts_reordered_keys_and_preserves_preparation_time() {
 	let tmp = tempdir().unwrap();
 	let manifest = minimal_manifest_with_target("pkg-a", "1.0.0");
-	let path = ReleasePaths::from_manifest(tmp.path(), &manifest).absolute;
+	let path = release_paths_from_manifest(tmp.path(), &manifest).absolute;
 	fs::create_dir_all(path.parent().unwrap()).unwrap();
 	fs::copy(
 		monochange_test_helpers::fixture_path!("release-record-integrity/release.json"),
@@ -1277,7 +1347,6 @@ fn validate_release_record_file_accepts_reordered_keys_and_preserves_preparation
 	)
 	.unwrap();
 	let original = fs::read_to_string(&path).unwrap();
-
 	assert_eq!(
 		validate_release_record_file(tmp.path(), None, &manifest, false).unwrap(),
 		path
@@ -1301,18 +1370,27 @@ fn commit_preparation_validates_the_cached_producer_without_changing_runtime_ide
 	let mut consumer = original.clone();
 	consumer.command = "release-pr".to_string();
 	let mut context = crate::tests::cli_context_for_tests();
+
 	context.root = root.to_path_buf();
 	context.originating_command = Some(original.command.clone());
+
 	if tamper {
 		let mut record: serde_json::Value =
 			serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
 		record["command"] = serde_json::Value::String(consumer.command.clone());
 		fs::write(&path, serde_json::to_string_pretty(&record).unwrap()).unwrap();
 	}
+
 	let before = fs::read_to_string(&path).unwrap();
 
-	let result = prepare_release_commit(root, &context, None, &consumer, repair);
-
+	let result = prepare_release_commit_for_cohort(
+		root,
+		&context,
+		None,
+		&consumer,
+		&monochange_core::cohort::CohortSelector::Default,
+		repair,
+	);
 	if tamper && !repair {
 		let error = result
 			.err()
@@ -1330,6 +1408,7 @@ fn commit_preparation_validates_the_cached_producer_without_changing_runtime_ide
 			assert_eq!(fs::read_to_string(&path).unwrap(), before);
 		}
 	}
+
 	assert_eq!(consumer.command, "release-pr");
 }
 
@@ -1349,8 +1428,9 @@ fn release_record_security_rejects_unserializable_expected_content(#[case] updat
 	manifest
 		.changed_files
 		.push(std::ffi::OsString::from_vec(bytes).into());
-	let path = ReleasePaths::from_manifest(tmp.path(), &manifest).absolute;
+	let path = release_paths_from_manifest(tmp.path(), &manifest).absolute;
 	fs::create_dir_all(path.parent().unwrap()).unwrap();
+
 	fs::copy(fixture.join("release.json"), &path).unwrap();
 	let original = fs::read_to_string(&path).unwrap();
 
@@ -1371,12 +1451,12 @@ fn release_record_security_rejection_preserves_overlapping_records(#[case] curre
 	let tmp = tempdir().unwrap();
 	let root = tmp.path();
 	let manifest = minimal_manifest_with_target("pkg-a", "1.0.0");
-	let path = ReleasePaths::from_manifest(root, &manifest).absolute;
+	let path = release_paths_from_manifest(root, &manifest).absolute;
 	let mut overlapping_manifest = manifest.clone();
 	overlapping_manifest
 		.release_targets
 		.extend(minimal_manifest_with_target("pkg-b", "2.0.0").release_targets);
-	let overlapping_path = ReleasePaths::from_manifest(root, &overlapping_manifest).absolute;
+	let overlapping_path = release_paths_from_manifest(root, &overlapping_manifest).absolute;
 
 	// A reused preparation can arrive without the local deduplication index.
 	fs::create_dir_all(overlapping_path.parent().unwrap()).unwrap();
@@ -1389,6 +1469,7 @@ fn release_record_security_rejection_preserves_overlapping_records(#[case] curre
 		let mutations: serde_json::Value =
 			serde_json::from_str(&fs::read_to_string(fixture.join("mutations.json")).unwrap())
 				.unwrap();
+
 		record["release_targets"][0]["tag_name"] = mutations["/release_targets/0/tag_name"].clone();
 		let content = serde_json::to_string(&record).unwrap();
 		fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -1403,6 +1484,7 @@ fn release_record_security_rejection_preserves_overlapping_records(#[case] curre
 		fs::read_to_string(&overlapping_path).unwrap(),
 		overlapping_before
 	);
+
 	if let Some(content) = current_before {
 		assert_eq!(fs::read_to_string(&path).unwrap(), content);
 	} else {
@@ -1442,8 +1524,9 @@ fn write_release_record_file_updates_persistent_index() {
 	let path = write_release_record_file(root, None, &manifest).unwrap();
 	assert!(path.is_file());
 
-	let paths = ReleasePaths::from_manifest(root, &manifest);
-	let index = load_dedup_index(root);
+	let paths = release_paths_from_manifest(root, &manifest);
+	let index =
+		load_dedup_index_for_cohort(root, &monochange_core::cohort::CohortSelector::Default);
 	assert!(index.contains(&paths.hash));
 }
 
@@ -1459,7 +1542,8 @@ fn load_dedup_index_skips_empty_and_invalid_lines() {
 	)
 	.unwrap();
 
-	let index = load_dedup_index(root);
+	let index =
+		load_dedup_index_for_cohort(root, &monochange_core::cohort::CohortSelector::Default);
 	assert_eq!(index.len(), 1);
 	assert!(index.contains("valid"));
 }
@@ -1581,7 +1665,9 @@ fn save_dedup_index_reports_io_errors() {
 	let local_path = root.join(".monochange/local");
 	fs::create_dir_all(local_path.parent().unwrap()).unwrap();
 	fs::write(&local_path, "block").unwrap();
-	let result = save_dedup_index(root, &std::collections::HashSet::new());
+	let default_cohort = monochange_core::cohort::CohortSelector::Default;
+	let result =
+		save_dedup_index_for_cohort(root, &default_cohort, &std::collections::HashSet::new());
 	assert!(result.is_err());
 
 	// Restore directory and make it unwritable.
@@ -1591,7 +1677,8 @@ fn save_dedup_index_reports_io_errors() {
 	permissions.set_mode(0o000);
 	fs::set_permissions(&local_path, permissions.clone()).unwrap();
 
-	let result = save_dedup_index(root, &std::collections::HashSet::new());
+	let result =
+		save_dedup_index_for_cohort(root, &default_cohort, &std::collections::HashSet::new());
 	assert!(result.is_err());
 
 	// Cleanup: restore permissions so tempdir can be deleted.
@@ -1671,7 +1758,6 @@ fn validate_release_record_file_repairs_mismatched_target_count() {
 
 	let validated = validate_release_record_file(root, None, &manifest, true).unwrap();
 	assert_eq!(validated, path);
-
 	// Should have been rewritten because target counts don't match.
 	let content = fs::read_to_string(&path).unwrap();
 	assert!(!content.contains("pkg-b"));
@@ -2175,7 +2261,6 @@ fn hosted_step_configuration_applies_without_flags_or_environment() {
 		}
 	);
 }
-
 #[test]
 fn hosted_step_defaults_to_the_public_app() {
 	let configured = ConfiguredHostedSettings {
@@ -2223,7 +2308,6 @@ fn hosted_commit_file_reads_content_and_marks_deletions() {
 		.unwrap_or_else(|error| panic!("read present file: {error}"));
 	assert_eq!(present.path, "changelog.md");
 	assert_eq!(present.content.as_deref(), Some("notes"));
-
 	let deleted = hosted_commit_file(root.path(), std::path::Path::new(".changeset/old.md"))
 		.unwrap_or_else(|error| panic!("read missing file: {error}"));
 	assert_eq!(deleted.path, ".changeset/old.md");
@@ -2263,6 +2347,7 @@ fn build_hosted_commit_request_for_github_targets_the_release_branch() {
 	assert_eq!(request.subject, "chore(release): prepare release");
 	assert_eq!(request.body, "release body");
 	assert!(request.files.is_empty(), "contents are attached separately");
+
 	assert_eq!(request.tree, None);
 	assert_eq!(
 		request.base_commit,
@@ -2312,6 +2397,7 @@ fn hosted_commit_contents_use_a_tree_built_with_the_workflow_token() {
 		then.status(201)
 			.json_body(serde_json::json!({ "sha": "release_tree" }));
 	});
+
 	let _env_lock = TEST_ENV_LOCK
 		.lock()
 		.unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -3367,7 +3453,6 @@ fn cut_source_helpers_dispatch_github_and_fallback_for_other_providers() {
 		head_sha: Some("abc".to_string()),
 	};
 	let request = hosted_change_request_fixture();
-
 	crate::tests::block_on_in_context(async {
 		assert!(
 			publish_pushed_source_change_request(&gitlab, &request, "abc")
@@ -3404,7 +3489,6 @@ fn cut_source_helpers_dispatch_github_and_fallback_for_other_providers() {
 				.unwrap()
 		);
 	});
-
 	let server = MockServer::start();
 	let mut github = source_configuration(SourceProvider::GitHub);
 	github.api_url = Some(server.base_url());
@@ -3428,7 +3512,6 @@ fn cut_source_helpers_dispatch_github_and_fallback_for_other_providers() {
 		));
 		then.status(204);
 	});
-
 	with_test_env_lock(|| {
 		crate::tests::block_on_in_context(temp_env::async_with_vars(
 			[("GITHUB_TOKEN", Some("test-token"))],
@@ -3469,7 +3552,6 @@ fn assert_matches_release_record_schema_contract(value: &serde_json::Value, vers
 		.as_array()
 		.expect("schema required array");
 	let object = value.as_object().expect("release record JSON object");
-
 	assert_eq!(
 		object
 			.get("schema_version")
@@ -3477,6 +3559,7 @@ fn assert_matches_release_record_schema_contract(value: &serde_json::Value, vers
 		Some(version),
 		"expected durable release record schema_version `{version}`"
 	);
+
 	for field in required {
 		let field_name = field.as_str().expect("required field name");
 		assert!(
@@ -3484,6 +3567,7 @@ fn assert_matches_release_record_schema_contract(value: &serde_json::Value, vers
 			"missing required field `{field_name}` for v{version} schema"
 		);
 	}
+
 	for key in object.keys() {
 		assert!(
 			properties.contains_key(key),
@@ -3601,6 +3685,7 @@ fn durable_release_record_never_relabels_cohort_or_handoff_payloads_as_v0_12() {
 		Some("backend")
 	);
 	assert!(cohort_value.get("handoff_changesets").is_none());
+
 	assert!(!v0_12_properties.contains_key("cohort"));
 	let parsed_cohort =
 		monochange_core::cohort::parse_cohort_release_record_json(&cohort_json).unwrap();
@@ -3626,6 +3711,7 @@ fn durable_release_record_never_relabels_cohort_or_handoff_payloads_as_v0_12() {
 		handoff_value["handoff_changesets"],
 		serde_json::json!([".changeset/handoff-mobile.md"])
 	);
+
 	assert!(!v0_12_properties.contains_key("handoff_changesets"));
 	let parsed_handoff =
 		monochange_core::cohort::parse_cohort_release_record_json(&handoff_json).unwrap();
@@ -3646,4 +3732,73 @@ fn durable_release_record_never_relabels_cohort_or_handoff_payloads_as_v0_12() {
 		future_err,
 		monochange_core::ReleaseRecordError::UnsupportedSchemaVersionValue(version) if version == "0.14"
 	));
+}
+
+#[test]
+fn cohort_release_records_and_deduplication_stay_isolated_per_cohort() {
+	let tmp = tempdir().unwrap();
+	let root = tmp.path();
+	let backend = monochange_core::cohort::CohortSelector::named("backend").unwrap();
+	let sdk = monochange_core::cohort::CohortSelector::named("sdk").unwrap();
+	let default_cohort = monochange_core::cohort::CohortSelector::Default;
+
+	let backend_manifest = minimal_manifest_with_target("api", "1.1.0");
+	let backend_paths = ReleasePaths::from_manifest_for_cohort(root, &backend_manifest, &backend);
+	assert!(
+		backend_paths
+			.relative
+			.to_string_lossy()
+			.starts_with(".monochange/releases/backend-"),
+		"named cohort record path must be cohort-prefixed: {:?}",
+		backend_paths.relative
+	);
+
+	let backend_record_path =
+		write_release_record_file_for_cohort(root, None, &backend_manifest, &backend, None)
+			.unwrap();
+	let backend_record: serde_json::Value =
+		serde_json::from_str(&fs::read_to_string(&backend_record_path).unwrap()).unwrap();
+	assert_eq!(backend_record["schema_version"], "0.13");
+	assert_eq!(backend_record["cohort"], "backend");
+	validate_release_record_file_for_cohort(root, None, &backend_manifest, &backend, false)
+		.unwrap();
+
+	// Same target id/version in `sdk` writes to `sdk-<hash>` and does NOT deduplicate `backend`'s record!
+	let sdk_record_path =
+		write_release_record_file_for_cohort(root, None, &backend_manifest, &sdk, None).unwrap();
+	assert_ne!(backend_record_path, sdk_record_path);
+	assert!(
+		backend_record_path.is_file(),
+		"writing sdk record must not delete backend's record"
+	);
+	assert!(sdk_record_path.is_file());
+
+	// Default cohort uses unprefixed `<hash>` and schema `0.12` without `cohort`.
+	let default_record_path =
+		write_release_record_file_for_cohort(root, None, &backend_manifest, &default_cohort, None)
+			.unwrap();
+	let default_record: serde_json::Value =
+		serde_json::from_str(&fs::read_to_string(&default_record_path).unwrap()).unwrap();
+	assert_eq!(default_record["schema_version"], "0.12");
+	assert!(default_record.get("cohort").is_none());
+	assert!(backend_record_path.is_file());
+	assert!(sdk_record_path.is_file());
+
+	// Manifest JSON includes `cohort` only for named cohorts.
+	let named_json: serde_json::Value = serde_json::from_str(
+		&render_release_manifest_json_for_cohort(OutputFormat::Json, &backend_manifest, &backend)
+			.unwrap(),
+	)
+	.unwrap();
+	assert_eq!(named_json["cohort"], "backend");
+	let default_json: serde_json::Value = serde_json::from_str(
+		&render_release_manifest_json_for_cohort(
+			OutputFormat::Json,
+			&backend_manifest,
+			&default_cohort,
+		)
+		.unwrap(),
+	)
+	.unwrap();
+	assert!(default_json.get("cohort").is_none());
 }

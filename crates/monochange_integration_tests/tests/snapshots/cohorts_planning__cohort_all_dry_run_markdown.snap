@@ -1,0 +1,22 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_planning.rs
+expression: stdout_str(&md_out)
+---
+# `preview` (all cohorts, dry-run)
+
+## Cohort `default`
+
+- **package `docs`** → `docs/v1.0.1`
+
+## Cohort `backend`
+
+- **package `api`** → `api/v1.1.0`
+- **package `worker`** → `worker/v1.0.1`
+
+## Cohort `mobile`
+
+- No release planned
+
+## Cohort `sdk`
+
+- **group `sdk`** → `v1.0.1`

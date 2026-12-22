@@ -183,3 +183,52 @@ async fn affected_packages_uses_invalid_changeset_summary_when_only_changeset_in
 			.any(|error| error.contains("failed to parse"))
 	);
 }
+
+#[test]
+fn affected_cohorts_for_evaluation_reports_affected_and_uncovered_cohorts() {
+	let fixture = monochange_test_helpers::fs::fixture_path_from(
+		env!("CARGO_MANIFEST_DIR"),
+		"cohorts-planning/rolling-multi-cohort",
+	);
+	let loaded = monochange_config::load_workspace_configuration_with_cohorts(&fixture).unwrap();
+	let evaluation = monochange_core::ChangesetPolicyEvaluation {
+		status: monochange_core::ChangesetPolicyStatus::Failed,
+		required: true,
+		enforce: false,
+		summary: "missing changeset".to_string(),
+		comment: None,
+		labels: Vec::new(),
+		matched_skip_labels: Vec::new(),
+		changed_paths: vec![
+			"crates/api/src/lib.rs".to_string(),
+			"crates/js/src/lib.rs".to_string(),
+		],
+		matched_paths: vec![
+			"crates/api/src/lib.rs".to_string(),
+			"crates/js/src/lib.rs".to_string(),
+		],
+		ignored_paths: Vec::new(),
+		changeset_paths: Vec::new(),
+		affected_package_ids: vec!["api".to_string(), "js".to_string()],
+		covered_package_ids: vec!["api".to_string()],
+		uncovered_package_ids: vec!["js".to_string()],
+		warnings: Vec::new(),
+		errors: Vec::new(),
+	};
+
+	let (affected, uncovered) = affected_cohorts_for_evaluation(&loaded, &evaluation);
+	assert_eq!(affected, vec!["backend".to_string(), "sdk".to_string()]);
+	assert_eq!(uncovered, vec!["sdk".to_string()]);
+
+	// Without configured cohorts, cohort arrays stay empty.
+	let legacy_fixture = monochange_test_helpers::fs::fixture_path_from(
+		env!("CARGO_MANIFEST_DIR"),
+		"cohorts/valid-no-cohorts",
+	);
+	let legacy_loaded =
+		monochange_config::load_workspace_configuration_with_cohorts(&legacy_fixture).unwrap();
+	let (legacy_affected, legacy_uncovered) =
+		affected_cohorts_for_evaluation(&legacy_loaded, &evaluation);
+	assert!(legacy_affected.is_empty());
+	assert!(legacy_uncovered.is_empty());
+}

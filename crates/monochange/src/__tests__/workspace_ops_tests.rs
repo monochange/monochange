@@ -515,7 +515,7 @@ fn snapshot_and_change_file_helpers_cover_error_paths() {
 
 	let blocking_parent = fixture.path().join("blocked");
 	fs::write(&blocking_parent, "file").unwrap();
-	let write_error = add_interactive_change_file(
+	let write_error = add_interactive_change_files(
 		fixture.path(),
 		&interactive::InteractiveChangeResult {
 			targets: vec![interactive::InteractiveTarget {
@@ -571,7 +571,7 @@ fn snapshot_and_change_file_helpers_cover_error_paths() {
 			.contains("failed to create")
 	);
 
-	let interactive_write_error = add_interactive_change_file(
+	let interactive_write_error = add_interactive_change_files(
 		fixture.path(),
 		&interactive::InteractiveChangeResult {
 			targets: vec![interactive::InteractiveTarget {
@@ -587,14 +587,14 @@ fn snapshot_and_change_file_helpers_cover_error_paths() {
 		Some(blocking_output.as_path()),
 	)
 	.err()
-	.unwrap_or_else(|| panic!("expected add_interactive_change_file write error"));
+	.unwrap_or_else(|| panic!("expected add_interactive_change_files write error"));
 	assert!(
 		interactive_write_error
 			.to_string()
 			.contains("failed to write")
 	);
 
-	let interactive_default_output = add_interactive_change_file(
+	let interactive_default_output = add_interactive_change_files(
 		fixture.path(),
 		&interactive::InteractiveChangeResult {
 			targets: vec![interactive::InteractiveTarget {
@@ -610,8 +610,9 @@ fn snapshot_and_change_file_helpers_cover_error_paths() {
 		None,
 	)
 	.unwrap_or_else(|error| panic!("write interactive default changeset: {error}"));
-	assert!(interactive_default_output.starts_with(fixture.path().join(".changeset")));
-	assert!(interactive_default_output.exists());
+	assert_eq!(interactive_default_output.len(), 1);
+	assert!(interactive_default_output[0].starts_with(fixture.path().join(".changeset")));
+	assert!(interactive_default_output[0].exists());
 }
 
 #[test]
@@ -1142,7 +1143,7 @@ async fn resolve_release_values_for_prepare_reuses_a_frozen_record() {
 		rendered_changelog_title: String::new(),
 		floating_tags: Vec::new(),
 	}];
-	let paths = release_record_paths(root, &targets);
+	let paths = release_record_paths_for_cohort(root, &targets, &CohortSelector::Default);
 	std::fs::create_dir_all(
 		paths
 			.absolute
@@ -1154,9 +1155,15 @@ async fn resolve_release_values_for_prepare_reuses_a_frozen_record() {
 		.unwrap_or_else(|error| panic!("write record: {error}"));
 
 	let configuration = workspace_configuration_with_lockfile_commands();
-	let values = resolve_release_values_for_prepare(root, &configuration, &packages, &plan)
-		.await
-		.unwrap_or_else(|error| panic!("resolve values: {error}"));
+	let values = resolve_release_values_for_prepare(
+		root,
+		&configuration,
+		&packages,
+		&plan,
+		&CohortSelector::Default,
+	)
+	.await
+	.unwrap_or_else(|error| panic!("resolve values: {error}"));
 
 	assert_eq!(
 		values.values_for("app").get("build"),
@@ -1272,7 +1279,6 @@ fn commit_synthetic_tree(root: &Path, message: &str) -> String {
 		.ok()
 		.filter(|output| output.status.success())
 		.map(|output| String::from_utf8_lossy(&output.stdout).trim().to_string());
-
 	let mut cmd = std::process::Command::new("git");
 	cmd.current_dir(root)
 		.env("GIT_AUTHOR_NAME", "monochange-tests")
@@ -1297,6 +1303,7 @@ fn commit_synthetic_tree(root: &Path, message: &str) -> String {
 	);
 	let commit = String::from_utf8_lossy(&output.stdout).trim().to_string();
 	run_test_git(root, &["update-ref", "HEAD", &commit]);
+
 	commit
 }
 
@@ -1505,7 +1512,6 @@ release = true
 	.expect("sync multiple cut releases");
 	assert_eq!(report.synced_record_paths.len(), 2);
 	commit_synthetic_tree(root, "chore(release): sync multiple releases");
-
 	let (default_inputs, default_version) =
 		previous_release_versioning(root, &CohortSelector::Default).await;
 	assert!(
@@ -1518,6 +1524,7 @@ release = true
 		(&inputs_120, "1.2.0")
 	};
 	assert_eq!(default_inputs.as_ref(), Some(expected_first_inputs.0));
+
 	assert_eq!(default_version.as_deref(), Some(expected_first_inputs.1));
 
 	// Coalesced named-cohort sync commit also preserves non-empty `label_inputs` in cohort scope.

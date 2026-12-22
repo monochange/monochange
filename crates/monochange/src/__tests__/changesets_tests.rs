@@ -24,7 +24,6 @@ use semver::Version;
 
 use super::batch_git_log;
 use super::build_prepared_changesets;
-use super::build_release_plan_from_signals;
 use super::diagnose_changesets;
 use super::discover_changeset_paths;
 use super::enforce_classification_policy;
@@ -388,4 +387,43 @@ fn semantic_guardrail_pathspecs_scopes_configured_packages_and_falls_back_safely
 		crate::changesets::semantic_guardrail_pathspecs(&configuration),
 		None
 	);
+}
+
+#[test]
+fn cohort_change_paths_split_output_and_disambiguate_default_paths() {
+	assert_eq!(
+		crate::changesets::split_change_output_path(Path::new(".changeset/feature.md"), "backend"),
+		PathBuf::from(".changeset/feature-backend.md")
+	);
+	assert_eq!(
+		crate::changesets::split_change_output_path(Path::new(".changeset/feature"), "sdk"),
+		PathBuf::from(".changeset/feature-sdk")
+	);
+
+	let tempdir = tempfile::tempdir().unwrap();
+	let root = tempdir.path();
+	let first = crate::changesets::default_change_path_for_cohort(
+		root,
+		&["api".to_string()],
+		"backend",
+		&BTreeSet::new(),
+	);
+	assert!(first.starts_with(root.join(".changeset")));
+	assert!(
+		first
+			.file_name()
+			.unwrap()
+			.to_string_lossy()
+			.contains("backend")
+	);
+
+	let used = BTreeSet::from([first.clone()]);
+	let second = crate::changesets::default_change_path_for_cohort(
+		root,
+		&["api".to_string()],
+		"backend",
+		&used,
+	);
+	assert_ne!(first, second);
+	assert!(second.to_string_lossy().contains("-2.md"));
 }

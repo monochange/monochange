@@ -52,6 +52,7 @@ pub(crate) struct LoadedPreparedReleaseExecution {
 	pub(crate) execution: PreparedReleaseExecution,
 	pub(crate) originating_command: Option<String>,
 	pub(crate) cut_base_commit: Option<String>,
+	pub(crate) cohort: Option<String>,
 	pub(crate) message: String,
 }
 
@@ -65,6 +66,9 @@ struct PreparedReleaseArtifact {
 	/// Resolved cut base commit (`M*`) when prepared under `strategy = "cut"`.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	cut_base_commit: Option<String>,
+	/// Named cohort that produced this artifact (`None` for the `default` cohort).
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	cohort: Option<String>,
 	configuration_snapshot: String,
 	/// Content fingerprint over every input the plan was computed from.
 	///
@@ -89,6 +93,8 @@ struct PreparedReleaseArtifactRef<'a> {
 	originating_command: &'a str,
 	#[serde(skip_serializing_if = "Option::is_none")]
 	cut_base_commit: Option<&'a str>,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	cohort: Option<&'a str>,
 	configuration_snapshot: String,
 	input_fingerprint: String,
 	head_commit: String,
@@ -154,28 +160,27 @@ pub(crate) fn prepared_release_cache_path(root: &Path, cohort: &CohortSelector) 
 	local_cache_path(root, PREPARED_RELEASE_CACHE_FILE_NAME, cohort)
 }
 
-pub(crate) fn default_prepared_release_cache_path(root: &Path) -> PathBuf {
-	prepared_release_cache_path(root, &CohortSelector::Default)
-}
-
-pub(crate) fn resolve_prepared_release_artifact_path(
+pub(crate) fn resolve_prepared_release_artifact_path_for_cohort(
 	root: &Path,
 	explicit_path: Option<&Path>,
+	cohort: &CohortSelector,
 ) -> PathBuf {
 	explicit_path.map_or_else(
-		|| default_prepared_release_cache_path(root),
+		|| prepared_release_cache_path(root, cohort),
 		|path| resolve_config_path(root, path),
 	)
 }
 
-pub(crate) async fn load_prepared_release_execution(
+pub(crate) async fn load_prepared_release_execution_for_cohort(
 	root: &Path,
 	configuration: &WorkspaceConfiguration,
 	explicit_path: Option<&Path>,
+	cohort: &CohortSelector,
 	current_dry_run: bool,
 	build_file_diffs: bool,
 ) -> MonochangeResult<Option<LoadedPreparedReleaseExecution>> {
-	let artifact_path = resolve_prepared_release_artifact_path(root, explicit_path);
+	let artifact_path =
+		resolve_prepared_release_artifact_path_for_cohort(root, explicit_path, cohort);
 
 	if !artifact_path.exists() {
 		return Ok(None);
@@ -188,6 +193,7 @@ pub(crate) async fn load_prepared_release_execution(
 		configuration,
 		&artifact_path,
 		&artifact,
+		cohort,
 		current_dry_run,
 		build_file_diffs,
 		explicit_path,
@@ -226,6 +232,7 @@ pub(crate) async fn load_prepared_release_execution(
 		execution,
 		originating_command: artifact.originating_command,
 		cut_base_commit: artifact.cut_base_commit,
+		cohort: artifact.cohort,
 		message,
 	}))
 }
@@ -237,10 +244,30 @@ pub(crate) async fn maybe_load_prepared_release_execution(
 	current_dry_run: bool,
 	build_file_diffs: bool,
 ) -> MonochangeResult<Option<LoadedPreparedReleaseExecution>> {
-	match load_prepared_release_execution(
+	maybe_load_prepared_release_execution_for_cohort(
 		root,
 		configuration,
 		explicit_path,
+		&CohortSelector::Default,
+		current_dry_run,
+		build_file_diffs,
+	)
+	.await
+}
+
+pub(crate) async fn maybe_load_prepared_release_execution_for_cohort(
+	root: &Path,
+	configuration: &WorkspaceConfiguration,
+	explicit_path: Option<&Path>,
+	cohort: &CohortSelector,
+	current_dry_run: bool,
+	build_file_diffs: bool,
+) -> MonochangeResult<Option<LoadedPreparedReleaseExecution>> {
+	match load_prepared_release_execution_for_cohort(
+		root,
+		configuration,
+		explicit_path,
+		cohort,
 		current_dry_run,
 		build_file_diffs,
 	)
@@ -248,6 +275,8 @@ pub(crate) async fn maybe_load_prepared_release_execution(
 	{
 		Ok(Some(loaded)) => Ok(Some(loaded)),
 		Ok(None) => Ok(None),
+
+		Err(error) if is_cohort_mismatch_error(&error) => Err(error),
 
 		Err(error) if explicit_path.is_none() => {
 			tracing::debug!(%error, "ignoring stale prepared release artifact");
@@ -258,16 +287,19 @@ pub(crate) async fn maybe_load_prepared_release_execution(
 	}
 }
 
-pub(crate) async fn save_prepared_release_execution(
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn save_prepared_release_execution_for_cohort(
 	root: &Path,
 	configuration: &WorkspaceConfiguration,
 	prepared_release: &PreparedRelease,
 	file_diffs: &[PreparedFileDiff],
 	explicit_path: Option<&Path>,
+	cohort: &CohortSelector,
 	originating_command: &str,
 	cut_base_commit: Option<&str>,
 ) -> MonochangeResult<()> {
-	let artifact_path = resolve_prepared_release_artifact_path(root, explicit_path);
+	let artifact_path =
+		resolve_prepared_release_artifact_path_for_cohort(root, explicit_path, cohort);
 
 	if let Some(parent) = artifact_path.parent() {
 		fs::create_dir_all(parent).map_err(|error| {
@@ -285,8 +317,9 @@ pub(crate) async fn save_prepared_release_execution(
 		.map(|package| (package.package_type, package.path.clone()))
 		.collect();
 	let fp_root = root.to_path_buf();
+	let fp_cohort = cohort.clone();
 	let fp_handle = tokio::task::spawn_blocking(move || {
-		prepared_release_input_fingerprint_for_specs(&fp_root, &package_specs)
+		prepared_release_input_fingerprint_for_specs(&fp_root, &package_specs, &fp_cohort)
 	});
 
 	let (ignore_res, head_res, status_res, tracked_res) = tokio::join!(
@@ -307,6 +340,7 @@ pub(crate) async fn save_prepared_release_execution(
 		schema_version: PREPARED_RELEASE_ARTIFACT_SCHEMA_VERSION,
 		originating_command,
 		cut_base_commit,
+		cohort: cohort.as_named(),
 		configuration_snapshot,
 		input_fingerprint,
 		head_commit,
@@ -359,11 +393,19 @@ fn read_prepared_release_artifact(path: &Path) -> MonochangeResult<PreparedRelea
 	})
 }
 
+const COHORT_MISMATCH_PREFIX: &str = "prepared release artifact cohort mismatch:";
+
+fn is_cohort_mismatch_error(error: &MonochangeError) -> bool {
+	matches!(error, MonochangeError::Config(message) if message.starts_with(COHORT_MISMATCH_PREFIX))
+}
+
+#[allow(clippy::too_many_arguments)]
 async fn validate_prepared_release_artifact(
 	root: &Path,
 	configuration: &WorkspaceConfiguration,
 	artifact_path: &Path,
 	artifact: &PreparedReleaseArtifact,
+	expected_cohort: &CohortSelector,
 	current_dry_run: bool,
 	build_file_diffs: bool,
 	explicit_path: Option<&Path>,
@@ -376,6 +418,18 @@ async fn validate_prepared_release_artifact(
 				artifact.schema_version, PREPARED_RELEASE_ARTIFACT_SCHEMA_VERSION
 			),
 		));
+	}
+
+	if !expected_cohort.matches_record_cohort(artifact.cohort.as_deref()) {
+		let actual = artifact
+			.cohort
+			.as_deref()
+			.unwrap_or(monochange_core::cohort::DEFAULT_COHORT_ID);
+		return Err(MonochangeError::Config(format!(
+			"{COHORT_MISMATCH_PREFIX} `{}` belongs to cohort `{actual}`, which does not match requested cohort `{}`",
+			artifact_path.display(),
+			expected_cohort.id()
+		)));
 	}
 
 	if !current_dry_run && artifact.prepared_release.dry_run {
@@ -398,7 +452,6 @@ async fn validate_prepared_release_artifact(
 			"workspace configuration changed",
 		));
 	}
-
 	// Content-based invalidation: the plan depends on the bytes of the pending
 	// changesets, the changeset set, the relevant manifests, and the workspace
 	// configuration. Git status cannot see an edit to an untracked or already
@@ -418,9 +471,7 @@ async fn validate_prepared_release_artifact(
 	} else {
 		None
 	};
-
 	let current_head = git_head_commit(root).await?;
-
 	if current_head != artifact.head_commit {
 		return Err(stale_artifact_error(
 			artifact_path,
@@ -449,8 +500,9 @@ async fn validate_prepared_release_artifact(
 			.map(|package| (package.package_type, package.path.clone()))
 			.collect();
 		let fp_root = root.to_path_buf();
+		let fp_cohort = expected_cohort.clone();
 		let fp_handle = tokio::task::spawn_blocking(move || {
-			prepared_release_input_fingerprint_for_specs(&fp_root, &package_specs)
+			prepared_release_input_fingerprint_for_specs(&fp_root, &package_specs, &fp_cohort)
 		});
 		let (status_res, tracked_res, fp_res) = tokio::join!(
 			git_status_snapshot(root, Some(artifact_path)),
@@ -459,6 +511,7 @@ async fn validate_prepared_release_artifact(
 		);
 
 		let current_tracked_paths = tracked_res?;
+
 		if current_tracked_paths != artifact.tracked_paths {
 			return Err(stale_artifact_error(
 				artifact_path,
@@ -469,6 +522,7 @@ async fn validate_prepared_release_artifact(
 		let current = fp_res.map_err(|error| {
 			MonochangeError::Io(format!("prepared release fingerprint task failed: {error}"))
 		})??;
+
 		if saved != current {
 			return Err(stale_artifact_error(
 				artifact_path,
@@ -477,6 +531,7 @@ async fn validate_prepared_release_artifact(
 		}
 
 		let current_status = status_res?;
+
 		if current_status != artifact.worktree_status {
 			return Err(stale_artifact_error(
 				artifact_path,
@@ -522,7 +577,6 @@ fn tracked_paths_existence_matches(root: &Path, expected: &[PreparedReleaseTrack
 		}
 	})
 }
-
 fn stale_artifact_error(path: &Path, detail: impl AsRef<str>) -> MonochangeError {
 	MonochangeError::Config(format!(
 		"prepared release artifact `{}` is stale: {}",
@@ -567,6 +621,7 @@ fn fast_root_relative(root: &Path, path: &Path) -> PathBuf {
 fn prepared_release_input_fingerprint_for_specs(
 	root: &Path,
 	package_specs: &[(PackageType, PathBuf)],
+	cohort: &CohortSelector,
 ) -> MonochangeResult<String> {
 	use rayon::prelude::*;
 
@@ -577,6 +632,7 @@ fn prepared_release_input_fingerprint_for_specs(
 	insert_changeset_inputs(&mut inputs, root);
 
 	let mut visited_dirs: HashSet<(&'static str, PathBuf)> = HashSet::new();
+
 	for (package_type, package_path) in package_specs {
 		insert_package_manifest_inputs(
 			&mut inputs,
@@ -612,6 +668,14 @@ fn prepared_release_input_fingerprint_for_specs(
 	let mut hash = FNV_OFFSET_BASIS;
 	hash = update_input_fingerprint_hash(hash, INPUT_FINGERPRINT_DOMAIN);
 	hash = update_input_fingerprint_hash(hash, b"\0");
+
+	if let Some(cohort_id) = cohort.as_named() {
+		hash = update_input_fingerprint_hash(hash, b"cohort");
+		hash = update_input_fingerprint_hash(hash, b"\0");
+		hash = update_input_fingerprint_hash(hash, cohort_id.as_bytes());
+		hash = update_input_fingerprint_hash(hash, b"\0");
+	}
+
 	hash = update_input_fingerprint_hash(hash, b"change-frame");
 	hash = update_input_fingerprint_hash(hash, b"\0");
 	hash = update_input_fingerprint_hash(hash, frame.as_bytes());
@@ -768,7 +832,6 @@ fn status_line_path(line: &str) -> Option<&str> {
 	if line.len() < 4 {
 		return None;
 	}
-
 	Some(line[3..].trim())
 }
 
@@ -788,10 +851,8 @@ async fn tracked_path_snapshots(
 	let mut snapshots = Vec::with_capacity(tracked_paths.len());
 	let mut file_paths = Vec::with_capacity(tracked_paths.len());
 	let mut file_snapshot_indices = Vec::with_capacity(tracked_paths.len());
-
 	for path in tracked_paths {
 		let absolute_path = resolve_config_path(root, path);
-
 		if absolute_path.exists() {
 			let relative_path = fast_root_relative(root, &absolute_path);
 			let relative = relative_path.to_string_lossy().into_owned();
@@ -830,16 +891,15 @@ async fn hash_files_at_paths(root: &Path, paths: &[String]) -> MonochangeResult<
 	if can_hash_git_blobs_directly(root) {
 		let root = root.to_path_buf();
 		let paths = paths.to_vec();
+
 		return tokio::task::spawn_blocking(move || hash_files_git_blob_parallel(&root, &paths))
 			.await
 			.map_err(|error| MonochangeError::Io(format!("failed to hash files: {error}")))?;
 	}
-
 	let mut args = Vec::with_capacity(paths.len() + 2);
 	args.push("hash-object");
 	args.push("--");
 	args.extend(paths.iter().map(String::as_str));
-
 	let output = git_command_output(root, &args)
 		.await
 		.map_err(|error| MonochangeError::Io(format!("failed to hash files: {error}")))?;
@@ -858,7 +918,9 @@ fn can_hash_git_blobs_directly(root: &Path) -> bool {
 	if root.join(".gitattributes").exists() {
 		return false;
 	}
+
 	let git_info_attrs = root.join(".git/info/attributes");
+
 	if git_info_attrs.is_file()
 		&& fs::read_to_string(&git_info_attrs).is_ok_and(|content| {
 			content.lines().any(|line| {
@@ -885,7 +947,6 @@ fn hash_files_git_blob_parallel(root: &Path, paths: &[String]) -> MonochangeResu
 		})
 		.collect()
 }
-
 fn git_blob_sha1_hex(bytes: &[u8]) -> String {
 	use std::fmt::Write as _;
 
@@ -895,9 +956,11 @@ fn git_blob_sha1_hex(bytes: &[u8]) -> String {
 	ctx.update(bytes);
 	let digest = ctx.finish();
 	let mut hex = String::with_capacity(40);
+
 	for byte in digest.as_ref() {
 		let _ = write!(hex, "{byte:02x}");
 	}
+
 	hex
 }
 
@@ -946,6 +1009,7 @@ pub(crate) async fn ensure_monochange_artifact_ignored(
 		}
 
 		let raw_path = PathBuf::from(String::from_utf8_lossy(&output.stdout).trim());
+
 		if raw_path.is_absolute() {
 			raw_path
 		} else {

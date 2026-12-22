@@ -156,28 +156,200 @@ fn build_cohort_list_report_handles_empty_changesets_and_cut_cohorts() {
 }
 
 #[test]
-fn interim_guards_allow_no_cohorts_and_block_declared_cohorts() {
+fn interim_guards_allow_rolling_cohorts_and_block_cut_cohorts() {
 	let legacy_root = cohort_fixture("valid-no-cohorts");
 	let legacy = load_workspace_configuration_with_cohorts(&legacy_root)
 		.unwrap_or_else(|error| panic!("load valid-no-cohorts: {error}"));
 	assert!(collect_cohort_interim_guard_errors(&legacy_root, &legacy.configuration).is_empty());
-	assert!(enforce_cohort_planning_guards(&legacy_root, &legacy.configuration).is_ok());
+	assert!(legacy.validate_interim_guards().is_ok());
 
 	let rolling_root = cohort_fixture("valid-rolling-and-groups");
 	let rolling = load_workspace_configuration_with_cohorts(&rolling_root)
 		.unwrap_or_else(|error| panic!("load valid-rolling-and-groups: {error}"));
-	let rolling_errors = collect_cohort_interim_guard_errors(&rolling_root, &rolling.configuration);
-	assert_eq!(rolling_errors.len(), 1);
-	assert!(enforce_cohort_planning_guards(&rolling_root, &rolling.configuration).is_err());
+	assert!(
+		collect_cohort_interim_guard_errors(&rolling_root, &rolling.configuration).is_empty(),
+		"L4 enables rolling cohort planning"
+	);
+	assert!(rolling.validate_interim_guards().is_ok());
 
 	let cut_root = cohort_fixture("valid-cut-overrides");
 	let cut = load_workspace_configuration_with_cohorts(&cut_root)
 		.unwrap_or_else(|error| panic!("load valid-cut-overrides: {error}"));
 	let cut_errors = collect_cohort_interim_guard_errors(&cut_root, &cut.configuration);
-	assert_eq!(cut_errors.len(), 2);
-	let cut_err = enforce_cohort_planning_guards(&cut_root, &cut.configuration)
-		.expect_err("cut cohorts must be blocked during L3");
+	assert_eq!(cut_errors.len(), 1);
+	let cut_err = cut
+		.validate_interim_guards()
+		.expect_err("cut cohorts must remain blocked until L7");
 	assert!(cut_err.render().contains("strategy = \"cut\""));
+}
+
+#[test]
+fn resolve_requested_cohort_validates_selectors_defaults_and_all_mode() {
+	let legacy_root = cohort_fixture("valid-no-cohorts");
+	let legacy = load_workspace_configuration_with_cohorts(&legacy_root).unwrap();
+	assert_eq!(
+		resolve_requested_cohort(&legacy, None, false, true).unwrap(),
+		RequestedCohort::Single(CohortSelector::Default)
+	);
+	assert_eq!(
+		resolve_requested_cohort(&legacy, Some("default"), false, false).unwrap(),
+		RequestedCohort::Single(CohortSelector::Default)
+	);
+	assert_eq!(
+		resolve_requested_cohort(&legacy, Some("   "), true, true).unwrap(),
+		RequestedCohort::Single(CohortSelector::Default)
+	);
+	let legacy_err = resolve_requested_cohort(&legacy, Some("backend"), true, true)
+		.expect_err("unknown cohort without config must fail");
+	assert!(
+		legacy_err
+			.to_string()
+			.contains("does not declare any release cohorts")
+	);
+
+	let rolling_root = cohort_fixture("valid-rolling-and-groups");
+	let rolling = load_workspace_configuration_with_cohorts(&rolling_root).unwrap();
+	let missing = resolve_requested_cohort(&rolling, None, true, true)
+		.expect_err("missing --cohort when cohorts configured must fail");
+	assert!(missing.to_string().contains("default, backend, sdk"));
+	assert!(missing.to_string().contains("`all` with `--dry-run`"));
+
+	let missing_consumer = resolve_requested_cohort(&rolling, None, true, false)
+		.expect_err("missing --cohort on consumer step must fail without mentioning all");
+	assert!(
+		missing_consumer
+			.to_string()
+			.contains("default, backend, sdk")
+	);
+	assert!(!missing_consumer.to_string().contains("`all`"));
+
+	assert_eq!(
+		resolve_requested_cohort(&rolling, Some("default"), false, true).unwrap(),
+		RequestedCohort::Single(CohortSelector::Default)
+	);
+	assert_eq!(
+		resolve_requested_cohort(&rolling, Some("backend"), false, true).unwrap(),
+		RequestedCohort::Single(CohortSelector::named("backend").unwrap())
+	);
+	assert_eq!(
+		resolve_requested_cohort(&rolling, Some("all"), true, true).unwrap(),
+		RequestedCohort::All
+	);
+
+	let all_non_dry = resolve_requested_cohort(&rolling, Some("all"), false, true)
+		.expect_err("--cohort all without --dry-run must fail");
+	assert!(all_non_dry.to_string().contains("requires `--dry-run`"));
+
+	let all_disallowed = resolve_requested_cohort(&rolling, Some("all"), true, false)
+		.expect_err("--cohort all on consumer step must fail");
+	assert!(
+		all_disallowed
+			.to_string()
+			.contains("only supported for read-only dry-run")
+	);
+
+	let unknown = resolve_requested_cohort(&rolling, Some("nope"), true, true)
+		.expect_err("unknown cohort must fail with valid alternatives");
+	assert!(
+		unknown
+			.to_string()
+			.contains("unknown release cohort `nope`")
+	);
+	assert!(unknown.to_string().contains("default, backend, sdk"));
+
+	// Explicit `default` remains selectable even when all owners are assigned to named cohorts.
+	let all_assigned_root = cohort_fixture("valid-all-assigned");
+	let all_assigned = load_workspace_configuration_with_cohorts(&all_assigned_root).unwrap();
+	assert_eq!(
+		resolve_requested_cohort(&all_assigned, Some("default"), true, true).unwrap(),
+		RequestedCohort::Single(CohortSelector::Default)
+	);
+}
+
+#[test]
+fn enforce_hosted_release_write_guard_blocks_non_dry_run_cohort_writes() {
+	let legacy_root = cohort_fixture("valid-no-cohorts");
+	let legacy = load_workspace_configuration_with_cohorts(&legacy_root).unwrap();
+	assert!(enforce_hosted_release_write_guard(&legacy, "OpenReleaseRequest", false).is_ok());
+
+	let rolling_root = cohort_fixture("valid-rolling-and-groups");
+	let rolling = load_workspace_configuration_with_cohorts(&rolling_root).unwrap();
+	assert!(enforce_hosted_release_write_guard(&rolling, "OpenReleaseRequest", true).is_ok());
+	let err = enforce_hosted_release_write_guard(&rolling, "OpenReleaseRequest", false)
+		.expect_err("non-dry-run hosted write must fail closed before L5");
+	assert!(err.to_string().contains("L5"));
+	assert!(err.to_string().contains("shared release pull request"));
+}
+
+#[test]
+fn render_all_cohort_plans_formats_text_and_markdown_for_empty_and_non_empty_cohorts() {
+	let empty_release = crate::PreparedRelease {
+		plan: monochange_core::ReleasePlan {
+			workspace_root: PathBuf::from("."),
+			decisions: Vec::new(),
+			groups: Vec::new(),
+			warnings: Vec::new(),
+			unresolved_items: Vec::new(),
+			compatibility_evidence: Vec::new(),
+		},
+		changeset_paths: Vec::new(),
+		changesets: Vec::new(),
+		released_packages: Vec::new(),
+		package_publications: Vec::new(),
+		version: None,
+		group_version: None,
+		release_targets: Vec::new(),
+		changed_files: Vec::new(),
+		changelogs: Vec::new(),
+		updated_changelogs: Vec::new(),
+		deleted_changesets: Vec::new(),
+		dry_run: true,
+		versioning: crate::versioning_state::ResolvedReleaseValues::default(),
+	};
+	let mut populated_release = empty_release.clone();
+	populated_release.released_packages = vec!["api".to_string()];
+	populated_release.release_targets = vec![crate::ReleaseTarget {
+		id: "api".to_string(),
+		kind: monochange_core::ReleaseOwnerKind::Package,
+		version: "1.1.0".to_string(),
+		tag: true,
+		release: true,
+		version_format: monochange_core::VersionFormat::Primary,
+		tag_name: "api/v1.1.0".to_string(),
+		members: vec!["api".to_string()],
+		rendered_title: "api 1.1.0".to_string(),
+		rendered_changelog_title: "1.1.0".to_string(),
+		floating_tags: Vec::new(),
+	}];
+
+	let plans = vec![
+		CohortDryRunPlan {
+			cohort: CohortSelector::named("backend").unwrap(),
+			prepared_release: populated_release,
+			file_diffs: vec![crate::PreparedFileDiff {
+				path: PathBuf::from("crates/api/Cargo.toml"),
+				diff: "--- a\n+++ b\n".to_string(),
+				display_diff: "--- a\n+++ b\n".to_string(),
+			}],
+		},
+		CohortDryRunPlan {
+			cohort: CohortSelector::named("mobile").unwrap(),
+			prepared_release: empty_release,
+			file_diffs: Vec::new(),
+		},
+	];
+
+	let text = render_all_cohort_plans_text(&plans);
+	assert!(text.contains("Cohort `backend`"));
+	assert!(text.contains("api"));
+	assert!(text.contains("Cohort `mobile`"));
+	assert!(text.contains("No release planned"));
+
+	let markdown = render_all_cohort_plans_markdown("preview", &plans);
+	assert!(markdown.contains("## Cohort `backend`"));
+	assert!(markdown.contains("`api`** → `api/v1.1.0`"));
+	assert!(markdown.contains("## Cohort `mobile`"));
+	assert!(markdown.contains("- No release planned"));
 }
 
 #[test]
@@ -267,8 +439,19 @@ fn cohorts_cli_subcommand_config_help_and_validation_issues_cover_all_entry_poin
 	let (rolling_warnings, rolling_errors) =
 		crate::lint::collect_workspace_validation_issues(&rolling_root, &rolling.configuration);
 	assert!(rolling_warnings.is_empty());
-	assert_eq!(rolling_errors.len(), 1);
-	assert!(rolling_errors[0].contains("cohort-scoped release planning is not available yet"));
+	assert!(
+		rolling_errors.is_empty(),
+		"L4 enables rolling cohort planning: {rolling_errors:?}"
+	);
+
+	let cut_root = cohort_fixture("valid-cut-overrides");
+	let cut = load_workspace_configuration_with_cohorts(&cut_root)
+		.unwrap_or_else(|error| panic!("load valid-cut-overrides: {error}"));
+	let (cut_warnings, cut_errors) =
+		crate::lint::collect_workspace_validation_issues(&cut_root, &cut.configuration);
+	assert!(cut_warnings.is_empty());
+	assert_eq!(cut_errors.len(), 1);
+	assert!(cut_errors[0].contains("strategy = \"cut\""));
 }
 
 #[test]

@@ -215,15 +215,15 @@ fn no_cohorts_workspace_passes_validate_and_dry_run_prepare() {
 }
 
 #[test]
-fn interim_guards_block_validate_and_prepare_release_for_rolling_and_cut_cohorts() {
+fn interim_guards_allow_rolling_cohorts_and_block_cut_cohorts() {
 	let rolling_dir = setup_fixture_from(
 		env!("CARGO_MANIFEST_DIR"),
 		"cohorts/valid-rolling-and-groups",
 	);
 	let rolling_validate = run_monochange(rolling_dir.path(), &["step", "validate"]);
-	assert!(!rolling_validate.status.success());
-	insta::assert_snapshot!(
-		"validate_blocks_rolling_cohorts_interim_guard",
+	assert!(
+		rolling_validate.status.success(),
+		"rolling cohorts must pass validate in L4\nstderr:\n{}",
 		stderr_str(&rolling_validate)
 	);
 
@@ -233,7 +233,7 @@ fn interim_guards_block_validate_and_prepare_release_for_rolling_and_cut_cohorts
 	);
 	assert!(!rolling_prepare.status.success());
 	insta::assert_snapshot!(
-		"prepare_blocks_rolling_cohorts_interim_guard",
+		"prepare_rolling_cohorts_requires_selector",
 		stderr_str(&rolling_prepare)
 	);
 
@@ -241,7 +241,7 @@ fn interim_guards_block_validate_and_prepare_release_for_rolling_and_cut_cohorts
 	let cut_validate = run_monochange(cut_dir.path(), &["step", "validate"]);
 	assert!(!cut_validate.status.success());
 	insta::assert_snapshot!(
-		"validate_blocks_cut_cohorts_both_interim_guards",
+		"validate_blocks_cut_cohorts_interim_guard",
 		stderr_str(&cut_validate)
 	);
 
@@ -251,7 +251,7 @@ fn interim_guards_block_validate_and_prepare_release_for_rolling_and_cut_cohorts
 	);
 	assert!(!cut_prepare.status.success());
 	insta::assert_snapshot!(
-		"prepare_blocks_cut_cohorts_both_interim_guards",
+		"prepare_blocks_cut_cohorts_interim_guard",
 		stderr_str(&cut_prepare)
 	);
 }

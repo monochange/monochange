@@ -1,0 +1,77 @@
+[defaults]
+package_type = "cargo"
+parent_bump = "patch"
+
+[package.api]
+path = "crates/api"
+changelog = "crates/api/CHANGELOG.md"
+
+[package.worker]
+path = "crates/worker"
+changelog = "crates/worker/CHANGELOG.md"
+
+[package.docs]
+path = "crates/docs"
+changelog = "crates/docs/CHANGELOG.md"
+
+[package.js]
+path = "crates/js"
+
+[package.swift]
+path = "crates/swift"
+
+[package.mobile]
+path = "crates/mobile"
+changelog = "crates/mobile/CHANGELOG.md"
+
+[group.sdk]
+packages = ["js", "swift"]
+version_format = "primary"
+changelog = "crates/js/CHANGELOG.md"
+
+[cohort.backend]
+members = ["api", "worker"]
+
+[cohort.mobile]
+members = ["mobile"]
+
+[cohort.sdk]
+members = ["sdk"]
+
+[source]
+provider = "github"
+owner = "acme"
+repo = "cohorts-planning"
+
+[source.pull_requests]
+enabled = true
+strategy = "rolling"
+base = "main"
+branch_prefix = "monochange/release"
+title = "chore(release): prepare release"
+labels = ["release"]
+
+[changesets.affected]
+enabled = true
+required = true
+comment_on_failure = true
+
+[cli.release-cohort]
+help_text = "Prepare a cohort release and run cohort-gated commands"
+inputs = [
+	{ name = "format", type = "choice", choices = ["text", "json", "json-min", "md"], default = "text" },
+	{ name = "commit", type = "boolean", default = false },
+]
+steps = [
+	{ type = "PrepareRelease", name = "plan cohort", allow_empty_changesets = true, inputs = { format = "{{ inputs.format }}" } },
+	{ type = "Command", id = "cohort_echo", name = "echo cohort", when = "{{ cohort == 'backend' && number_of_changesets > 0 }}", shell = true, command = "printf 'ran-for-%s' '{{ cohort }}'", dry_run_command = "printf 'dry-for-%s' '{{ cohort }}'" },
+	{ type = "Command", id = "sdk_only", name = "sdk only", when = "{{ cohort == 'sdk' && number_of_changesets > 0 }}", shell = true, command = "printf 'sdk-for-%s' '{{ cohort }}'", dry_run_command = "printf 'sdk-dry-%s' '{{ cohort }}'" },
+	{ type = "CommitRelease", name = "commit cohort", when = "{{ number_of_changesets > 0 && inputs.commit }}", inputs = { no_verify = true } },
+]
+
+[cli.mismatch-workflow]
+help_text = "Workflow whose CommitRelease targets a different cohort than PrepareRelease"
+steps = [
+	{ type = "PrepareRelease", name = "plan backend", inputs = { cohort = "backend" } },
+	{ type = "CommitRelease", name = "commit sdk", inputs = { cohort = "sdk", no_verify = true } },
+]

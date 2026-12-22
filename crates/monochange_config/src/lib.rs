@@ -3080,25 +3080,44 @@ pub struct ChangesetLoadContext<'a> {
 	package_versions: HashMap<&'a str, &'a Version>,
 	default_change_types: ChangeTypeLookup<'a>,
 	change_types_by_target: HashMap<&'a str, ChangeTypeLookup<'a>>,
+	cohorts_configured: bool,
+	target_to_cohort: HashMap<&'a str, String>,
+}
+
+impl ChangesetLoadContext<'_> {
+	/// Return the cohort identifier owning `target_id` (a configured package or
+	/// group id). Defaults to [`monochange_core::cohort::DEFAULT_COHORT_ID`].
+	#[must_use]
+	pub fn cohort_for_target(&self, target_id: &str) -> &str {
+		self.target_to_cohort
+			.get(target_id)
+			.map_or(monochange_core::cohort::DEFAULT_COHORT_ID, String::as_str)
+	}
 }
 
 /// Build reusable lookup tables for loading many `.changeset/*.md` files.
 ///
-/// Performance note:
-/// release planning often parses dozens or hundreds of changesets in one run.
-/// The older path rebuilt package/group lookup maps for every file and resolved
-/// package references by rescanning the full discovered package list each time.
-/// On the monochange repo that repeated work dominated `monochange release --dry-run`
-/// once the obvious git/network costs were removed.
-///
-/// This context shifts that cost to a single up-front pass so each changeset can
-/// reuse the same reference indexes, version lookups, and configured change-type
-/// metadata. Keeping the optimization centralized here also makes it harder for a
-/// future call site to accidentally fall back to the slow per-file rebuild.
+/// Loads any declared `[cohort.*]` definitions from `configuration.root_path`
+/// so invariant 5 (one release cohort per changeset) is enforced consistently
+/// across all callers. When cohorts have already been loaded, prefer
+/// [`build_changeset_load_context_with_cohorts`] to avoid rereading
+/// `monochange.toml`.
 #[must_use]
 pub fn build_changeset_load_context<'a>(
 	configuration: &'a WorkspaceConfiguration,
 	packages: &'a [PackageRecord],
+) -> ChangesetLoadContext<'a> {
+	let cohorts = load_declared_cohorts(&configuration.root_path).unwrap_or_default();
+	build_changeset_load_context_with_cohorts(configuration, packages, &cohorts)
+}
+
+/// Build reusable lookup tables for loading many `.changeset/*.md` files using
+/// already-loaded cohort definitions.
+#[must_use]
+pub fn build_changeset_load_context_with_cohorts<'a>(
+	configuration: &'a WorkspaceConfiguration,
+	packages: &'a [PackageRecord],
+	cohorts: &[monochange_core::cohort::CohortDefinition],
 ) -> ChangesetLoadContext<'a> {
 	let package_ids = configuration
 		.packages
@@ -3171,6 +3190,43 @@ pub fn build_changeset_load_context<'a>(
 		}
 	}
 
+	let cohorts_configured = !cohorts.is_empty();
+	let mut target_to_cohort = HashMap::new();
+
+	if cohorts_configured {
+		let mut owner_to_cohort = HashMap::<&str, &str>::new();
+
+		for cohort in cohorts {
+			for member in &cohort.members {
+				owner_to_cohort.insert(member.as_str(), cohort.id.as_str());
+			}
+		}
+
+		for group in &configuration.groups {
+			let cohort_id = owner_to_cohort
+				.get(group.id.as_str())
+				.copied()
+				.unwrap_or(monochange_core::cohort::DEFAULT_COHORT_ID);
+			target_to_cohort.insert(group.id.as_str(), cohort_id.to_string());
+
+			for member_id in &group.packages {
+				target_to_cohort.insert(member_id.as_str(), cohort_id.to_string());
+			}
+		}
+
+		for package in &configuration.packages {
+			target_to_cohort
+				.entry(package.id.as_str())
+				.or_insert_with(|| {
+					owner_to_cohort
+						.get(package.id.as_str())
+						.copied()
+						.unwrap_or(monochange_core::cohort::DEFAULT_COHORT_ID)
+						.to_string()
+				});
+		}
+	}
+
 	ChangesetLoadContext {
 		configuration,
 		package_ids,
@@ -3179,6 +3235,8 @@ pub fn build_changeset_load_context<'a>(
 		package_versions,
 		default_change_types,
 		change_types_by_target,
+		cohorts_configured,
+		target_to_cohort,
 	}
 }
 
@@ -3546,6 +3604,9 @@ pub fn load_changeset_contents_with_context(
 		)));
 	}
 
+	let target_ids: Vec<&str> = targets.iter().map(|target| target.id.as_str()).collect();
+	validate_changeset_single_cohort(contents, changes_path, &target_ids, context)?;
+
 	Ok(LoadedChangesetFile {
 		path: changes_path.to_path_buf(),
 		summary,
@@ -3553,6 +3614,53 @@ pub fn load_changeset_contents_with_context(
 		targets,
 		signals,
 	})
+}
+
+fn validate_changeset_single_cohort(
+	contents: &str,
+	changes_path: &Path,
+	target_ids: &[&str],
+	context: &ChangesetLoadContext<'_>,
+) -> MonochangeResult<()> {
+	if !context.cohorts_configured {
+		return Ok(());
+	}
+	let mut cohorts = BTreeSet::<&str>::new();
+	let mut target_cohorts = Vec::with_capacity(target_ids.len());
+	for &target_id in target_ids {
+		let cohort_id = context.cohort_for_target(target_id);
+		cohorts.insert(cohort_id);
+		target_cohorts.push((target_id, cohort_id));
+	}
+
+	if cohorts.len() <= 1 {
+		return Ok(());
+	}
+
+	let cohort_list = cohorts.into_iter().collect::<Vec<_>>().join(", ");
+	let labels = target_cohorts
+		.into_iter()
+		.map(|(target_id, cohort_id)| {
+			let span = find_changeset_key_range(contents, target_id).unwrap_or(0..0);
+			LabeledSpan::new_with_span(
+				Some(format!("belongs to cohort `{cohort_id}`")),
+				range_to_span(span),
+			)
+		})
+		.collect();
+
+	Err(changeset_diagnostic(
+		contents,
+		changes_path,
+		format!(
+			"changeset targets resolve to multiple release cohorts: {cohort_list}; split the changes into one file per cohort"
+		),
+		labels,
+		Some(
+			"each changeset file must target a single release cohort; split targets into one file per cohort or run `monochange create` to auto-split"
+				.to_string(),
+		),
+	))
 }
 
 fn infer_package_bump_from_explicit_version_with_context(
@@ -3566,7 +3674,6 @@ fn infer_package_bump_from_explicit_version_with_context(
 		.get(package_id)
 		.map(|current_version| infer_bump_from_versions(current_version, explicit_version))
 }
-
 fn infer_group_bump_from_explicit_version_with_context(
 	group: &GroupDefinition,
 	context: &ChangesetLoadContext<'_>,
@@ -3576,10 +3683,8 @@ fn infer_group_bump_from_explicit_version_with_context(
 		return Ok(None);
 	};
 	let mut max_version: Option<&Version> = None;
-
 	for member_id in &group.packages {
 		let package_id = resolve_package_reference_with_context(member_id, context)?;
-
 		if let Some(current_version) = context.package_versions.get(package_id.as_str()) {
 			max_version = Some(match max_version {
 				Some(current_max) if *current_version > current_max => current_version,
@@ -3588,11 +3693,9 @@ fn infer_group_bump_from_explicit_version_with_context(
 			});
 		}
 	}
-
 	Ok(max_version
 		.map(|current_version| infer_bump_from_versions(current_version, explicit_version)))
 }
-
 #[must_use = "the resolution result must be checked"]
 fn resolve_package_reference_with_context(
 	reference: &str,
@@ -3618,7 +3721,6 @@ fn resolve_package_reference_with_context(
 		}
 	}
 }
-
 fn change_type_lookup_for_target<'a>(
 	context: &'a ChangesetLoadContext<'_>,
 	target: &str,
@@ -3631,7 +3733,6 @@ fn change_type_lookup_for_target<'a>(
 	}
 	None
 }
-
 fn configured_change_type_default_bump_with_context(
 	context: &ChangesetLoadContext<'_>,
 	target: &str,
@@ -3641,7 +3742,6 @@ fn configured_change_type_default_bump_with_context(
 		.and_then(|lookup| lookup.default_bumps.get(change_type))
 		.copied()
 }
-
 fn configured_change_types_with_context<'a>(
 	context: &'a ChangesetLoadContext<'_>,
 	target: &str,
@@ -3649,7 +3749,6 @@ fn configured_change_types_with_context<'a>(
 	change_type_lookup_for_target(context, target)
 		.map_or(&[], |lookup| lookup.valid_types.as_slice())
 }
-
 /// Normalize CRLF and bare-CR line endings to LF without copying LF-only text.
 ///
 /// Changeset files are tiny and parsed in bulk, so the common Unix case borrows
@@ -3672,14 +3771,18 @@ fn try_parse_simple_scalar_frontmatter(frontmatter: &str) -> Option<Vec<(&str, &
 
 	for raw_line in frontmatter.lines() {
 		let line = raw_line.trim_end_matches([' ', '\t']);
+
 		if line.is_empty() {
 			continue;
 		}
+
 		if line.starts_with([' ', '\t', '#', '-', '?', ':', '[', '{']) {
 			return None;
 		}
+
 		let (raw_key, raw_value) = line.split_once(':')?;
 		let key_trimmed = raw_key.trim_end_matches([' ', '\t']);
+
 		let key = if let Some(inner) = key_trimmed
 			.strip_prefix('"')
 			.and_then(|rest| rest.strip_suffix('"'))
@@ -3687,6 +3790,7 @@ fn try_parse_simple_scalar_frontmatter(frontmatter: &str) -> Option<Vec<(&str, &
 			if inner.is_empty() || inner.contains(['\\', '"']) {
 				return None;
 			}
+
 			inner
 		} else {
 			if key_trimmed.is_empty()
@@ -3706,20 +3810,22 @@ fn try_parse_simple_scalar_frontmatter(frontmatter: &str) -> Option<Vec<(&str, &
 		if entries.iter().any(|(existing, _)| *existing == key) {
 			return None;
 		}
+
 		entries.push((key, value));
 	}
 
 	(!entries.is_empty()).then_some(entries)
 }
-
 fn is_simple_yaml_key(text: &str) -> bool {
 	let bytes = text.as_bytes();
 	let Some(&first) = bytes.first() else {
 		return false;
 	};
+
 	if !(first.is_ascii_alphabetic() || first == b'_') {
 		return false;
 	}
+
 	bytes
 		.iter()
 		.all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'/'))
@@ -3730,9 +3836,11 @@ fn is_simple_yaml_scalar(text: &str) -> bool {
 	let Some(&first) = bytes.first() else {
 		return false;
 	};
+
 	if !(first.is_ascii_alphabetic() || first == b'_') {
 		return false;
 	}
+
 	bytes
 		.iter()
 		.all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
@@ -3804,6 +3912,7 @@ fn parse_markdown_change_file_with_context(
 	if let Some(simple_entries) = try_parse_simple_scalar_frontmatter(frontmatter) {
 		let (reason, details) = markdown_change_text(body);
 		let mut changes = Vec::with_capacity(simple_entries.len());
+
 		for (package, token) in simple_entries {
 			let (requested_bump, explicit_version, change_type, caused_by) =
 				resolve_scalar_change_type_with_context(token, changes_path, package, context)?;
@@ -3817,6 +3926,7 @@ fn parse_markdown_change_file_with_context(
 				caused_by,
 			});
 		}
+
 		return Ok(RawChangeFile { changes });
 	}
 
@@ -3951,7 +4061,6 @@ fn parse_markdown_change_target_with_context(
 	}
 	Ok((requested_bump, explicit_version, change_type, caused_by))
 }
-
 fn parse_caused_by_refs(
 	value: Option<&serde_yaml_ng::Value>,
 	changes_path: &Path,
@@ -4698,7 +4807,6 @@ fn validate_cli_input_default(
 			cli_command.name, input.name
 		)));
 	}
-
 	Ok(())
 }
 
@@ -4715,7 +4823,6 @@ fn validate_affected_packages_step_enabled(
 		cli_command.name
 	)))
 }
-
 fn validate_command_step_definition(
 	cli_command: &CliCommandDefinition,
 	command: &str,
@@ -4740,7 +4847,6 @@ fn validate_command_step_definition(
 			)));
 		}
 	}
-
 	if command.trim().is_empty() {
 		return Err(MonochangeError::Config(format!(
 			"CLI command `{}` command steps must provide a non-empty command",
@@ -4754,7 +4860,6 @@ fn validate_command_step_definition(
 			cli_command.name
 		)));
 	}
-
 	Ok(())
 }
 
@@ -4808,6 +4913,7 @@ impl VersionedFileValidationCache {
 		}
 
 		let search_root = monochange_core::workspace_glob_search_root(root, pattern_text);
+
 		if !search_root.exists() {
 			return Ok(None);
 		}
@@ -4828,6 +4934,7 @@ impl VersionedFileValidationCache {
 		search_root: &Path,
 	) -> MonochangeResult<&[PathBuf]> {
 		let key = search_root.to_path_buf();
+
 		if !self.workspace_files_by_root.contains_key(&key) {
 			let files = collect_workspace_files_in(root, search_root)?;
 			self.workspace_files_by_root.insert(key.clone(), files);
@@ -4845,6 +4952,7 @@ fn glob_only_matches_supported_ecosystem_files(
 	ecosystem_type: EcosystemType,
 ) -> bool {
 	let last_segment = pattern_text.rsplit('/').next().unwrap_or(pattern_text);
+
 	if last_segment.is_empty() {
 		return false;
 	}
@@ -4860,6 +4968,7 @@ fn glob_only_matches_supported_ecosystem_files(
 	let Some((_, ext)) = last_segment.rsplit_once('.') else {
 		return false;
 	};
+
 	if monochange_core::workspace_glob_has_magic(ext) {
 		return false;
 	}
@@ -5446,7 +5555,6 @@ fn validate_manifest_value_template(
 		if definition.renders_numeric() {
 			continue;
 		}
-
 		let label = config_section_label(
 			contents,
 			"package",
@@ -5465,13 +5573,11 @@ fn validate_manifest_value_template(
 			Some(help),
 		));
 	}
-
 	// patch-coverage:ignore-start -- explanatory comment carries no statements.
 	// The rendered result must parse. Unknown variables are substituted with a
 	// plausible value so the check reasons about shape rather than content.
 	// patch-coverage:ignore-end
 	let probe = probe_render_variables(template, &variables);
-
 	if Version::parse(&probe).is_ok() {
 		return Ok(());
 	}
@@ -5565,10 +5671,12 @@ fn build_changelog_settings(raw: RawChangelogSettings) -> ChangelogSettings {
 	} = raw;
 	let mut types = BTreeMap::new();
 	let mut type_streams = BTreeMap::new();
+
 	for (name, typ) in raw_types {
 		if typ.stream != monochange_core::DEFAULT_CHANGELOG_STREAM {
 			type_streams.insert(name.clone(), typ.stream);
 		}
+
 		types.insert(
 			name,
 			monochange_core::ChangelogType {
@@ -5578,6 +5686,7 @@ fn build_changelog_settings(raw: RawChangelogSettings) -> ChangelogSettings {
 			},
 		);
 	}
+
 	streams
 		.entry(monochange_core::DEFAULT_CHANGELOG_STREAM.to_string())
 		.or_default();
@@ -6266,7 +6375,6 @@ fn validate_changesets_configuration(
 			"[changesets.affected].skip_labels must not include empty values".to_string(),
 		));
 	}
-
 	if changesets
 		.classification
 		.skip_labels
@@ -6293,7 +6401,6 @@ fn validate_changesets_configuration(
 					"{field} must not include empty values"
 				)));
 			}
-
 			Pattern::new(pattern).map_err(|error| {
 				MonochangeError::Config(format!(
 					"{field} contains invalid glob pattern `{pattern}`: {error}"
@@ -6324,7 +6431,6 @@ fn validate_changesets_configuration(
 			}
 		}
 	}
-
 	Ok(())
 }
 
@@ -6376,6 +6482,7 @@ fn apply_workspace_overrides(
 				path.display()
 			)));
 		};
+
 		if let Some(prerelease_override) = group_override.prerelease {
 			let incoming = prerelease_override.into_override();
 			group.prerelease = Some(
@@ -6394,6 +6501,7 @@ fn apply_workspace_overrides(
 				path.display()
 			)));
 		};
+
 		if let Some(prerelease_override) = package_override.prerelease {
 			let incoming = prerelease_override.into_override();
 			package.prerelease = Some(
@@ -6428,6 +6536,7 @@ fn validate_all_prerelease_configurations(
 					&effective,
 				)?;
 			}
+
 			Ok::<_, MonochangeError>((group.id.as_str(), effective))
 		})
 		.collect::<MonochangeResult<BTreeMap<_, _>>>()?;
@@ -7639,14 +7748,12 @@ fn find_changeset_key_range(contents: &str, key: &str) -> Option<Range<usize>> {
 		.find(&needle)
 		.map(|offset| frontmatter.0.start + offset..frontmatter.0.start + offset + needle.len())
 }
-
 fn extract_frontmatter(contents: &str) -> Option<(Range<usize>, &str)> {
 	let without_opening = contents.strip_prefix("---")?;
 	let (frontmatter, _) = without_opening.split_once("\n---\n")?;
 	let start = 4;
 	Some((start..start + frontmatter.len(), frontmatter))
 }
-
 /// Resolve the effective bump propagation policy per discovered package.
 ///
 /// Precedence is most-specific-first: the package's own declaration
@@ -7660,7 +7767,6 @@ pub fn package_bump_propagations(
 	packages: &[PackageRecord],
 ) -> BTreeMap<String, BumpPropagation> {
 	let mut propagations: BTreeMap<String, BumpPropagation> = BTreeMap::new();
-
 	// Group layer: least specific declared layer applied first.
 	for group in &configuration.groups {
 		let Some(declared) = group.bump_propagation else {
@@ -7683,7 +7789,6 @@ pub fn package_bump_propagations(
 			}
 		}
 	}
-
 	// Package layer: most specific declaration overrides the group.
 	for definition in &configuration.packages {
 		let Some(declared) = definition.bump_propagation else {
@@ -7712,7 +7817,6 @@ pub fn package_bump_propagations(
 
 	propagations
 }
-
 pub fn apply_version_groups(
 	packages: &mut [PackageRecord],
 	configuration: &WorkspaceConfiguration,
@@ -7750,16 +7854,19 @@ pub fn apply_version_groups(
 					.or_default()
 					.push(index);
 			}
+
 			let rel_dir = rel_manifest.parent().unwrap_or_else(|| Path::new(""));
 			let normalized_dir = if rel_dir.as_os_str().is_empty() {
 				PathBuf::from(".")
 			} else {
 				rel_dir.to_path_buf()
 			};
+
 			indices_by_eco_dir
 				.entry((package.ecosystem, normalized_dir))
 				.or_default()
 				.push(index);
+
 			if let Some(dir_str) = rel_dir.to_str() {
 				indices_by_dir
 					.entry(dir_str.to_string())
@@ -7783,6 +7890,7 @@ pub fn apply_version_groups(
 
 	for package_definition in &configuration.packages {
 		let matching_indices = indices_for_definition(&indices_by_eco_dir, package_definition);
+
 		for package_index in matching_indices {
 			if let Some(package) = packages.get_mut(package_index) {
 				package
@@ -7820,6 +7928,7 @@ pub fn apply_version_groups(
 							matched.extend(indices.iter().copied());
 						}
 					}
+
 					matched.into_iter().collect()
 				};
 
@@ -8080,7 +8189,9 @@ pub fn validate_workspace_with_config(
 
 	// Build the shared changeset load context once instead of rebuilding lookup
 	// tables and linearly scanning configured packages for every changeset file.
-	let load_context = build_changeset_load_context(configuration, &[]);
+	let declared_cohorts = load_declared_cohorts(root)?;
+	let load_context =
+		build_changeset_load_context_with_cohorts(configuration, &[], &declared_cohorts);
 
 	for changeset_path in changeset_paths {
 		if let Err(error) = validate_changeset_targets(&changeset_path, &load_context) {
@@ -8380,6 +8491,12 @@ fn validate_changeset_targets(
 	}
 
 	if errors.is_empty() {
+		let target_ids: Vec<&str> = raw
+			.changes
+			.iter()
+			.map(|change| change.package.as_str())
+			.collect();
+		validate_changeset_single_cohort(&contents, changeset_path, &target_ids, load_context)?;
 		Ok(())
 	} else {
 		Err(MonochangeError::Diagnostic(errors.join("\n\n")))

@@ -1,0 +1,28 @@
+[defaults]
+package_type = "cargo"
+
+[package.api]
+path = "crates/api"
+
+[package.docs]
+path = "crates/docs"
+
+[package.js]
+path = "crates/js"
+
+[package.swift]
+path = "crates/swift"
+
+[group.sdk]
+packages = ["js", "swift"]
+
+[cohort.backend]
+members = ["api"]
+
+[cohort.sdk]
+members = ["sdk"]
+
+[changesets.affected]
+enabled = true
+required = true
+comment_on_failure = true

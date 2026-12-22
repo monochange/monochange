@@ -1052,8 +1052,8 @@ impl MonochangeMcpServer {
 			.output(output)
 			.build();
 
-		let path = match crate::add_change_file(&root, request) {
-			Ok(path) => path,
+		let paths = match crate::add_change_files(&root, request) {
+			Ok(paths) => paths,
 			Err(error) => {
 				return Ok(json_error_result(json!({
 					"ok": false,
@@ -1065,12 +1065,28 @@ impl MonochangeMcpServer {
 			}
 		};
 
+		if let [path] = paths.as_slice() {
+			return Ok(json_result(json!({
+				"ok": true,
+				"action": "change",
+				"root": root,
+				"path": path,
+				"summary": format!("Wrote change file {}", path.display())
+			})));
+		}
+
+		let summary_paths = paths
+			.iter()
+			.map(|path| path.display().to_string())
+			.collect::<Vec<_>>()
+			.join(", ");
 		Ok(json_result(json!({
 			"ok": true,
 			"action": "change",
 			"root": root,
-			"path": path,
-			"summary": format!("Wrote change file {}", path.display())
+			"path": paths.first(),
+			"paths": paths,
+			"summary": format!("Wrote {} change files (split by cohort): {summary_paths}", paths.len())
 		})))
 	}
 

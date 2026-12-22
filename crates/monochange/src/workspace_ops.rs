@@ -13,8 +13,6 @@ use chrono::Utc;
 #[cfg(feature = "cargo")]
 use monochange_cargo::CargoAdapter;
 use monochange_config::apply_version_groups;
-use monochange_config::build_changeset_load_context;
-use monochange_config::load_change_signals;
 use monochange_config::load_changeset_contents_with_context;
 use monochange_config::load_workspace_configuration;
 use monochange_core::BumpSeverity;
@@ -56,7 +54,6 @@ use tokio::time::timeout;
 use typed_builder::TypedBuilder;
 
 use crate::interactive;
-use crate::release_artifacts::release_record_paths;
 use crate::release_artifacts::resolve_release_datetime;
 use crate::release_record::discover_release_record_for_cohort;
 use crate::versioned_files::released_versions_by_record_id;
@@ -326,10 +323,10 @@ fn prepare_discovery_for_prerelease_planning(
 				suppressed_edges.push((from_config, edge.to_package_id.clone(), to_config));
 				return false;
 			}
+
 			true
 		});
 	}
-
 	(adjusted, suppressed_edges)
 }
 
@@ -484,10 +481,10 @@ fn prune_unchanged_selective_prereleases(
 	if configuration.prerelease.enabled {
 		return;
 	}
+
 	let Some(state) = previous else {
 		return;
 	};
-
 	let package_by_id = planning_discovery
 		.packages
 		.iter()
@@ -861,10 +858,10 @@ fn apply_workspace_prerelease_versions_to_plan(
 		};
 		let config_id = package_config_id(package);
 		let pkg_cfg = configuration.effective_package_prerelease(config_id);
+
 		if !pkg_cfg.enabled {
 			continue;
 		}
-
 		let base = resolve_package_prerelease_base(
 			&planned,
 			&pkg_cfg,
@@ -1417,7 +1414,6 @@ pub(crate) fn parse_remote_url(url: &str) -> Option<RemoteInfo> {
 	} else {
 		None
 	}?;
-
 	let owner_repo = owner_repo.strip_suffix(".git").unwrap_or(&owner_repo);
 	let (owner, repo) = owner_repo.split_once('/')?;
 
@@ -2348,16 +2344,18 @@ pub struct PlannedChangeFile {
 	pub content: String,
 }
 
-/// Plan a changeset markdown file for one or more package or group ids
-/// without writing anything to disk.
+/// Plan one or more changeset markdown files for one or more package or group
+/// ids without writing anything to disk.
 ///
-/// Runs the same validation and rendering as [`add_change_file`] so a planned
-/// file is guaranteed to be writable when the write is performed later.
-pub fn plan_change_file(
+/// When release cohorts are configured and the selected targets span multiple
+/// cohorts, this automatically splits the targets into one changeset file per
+/// cohort so invariant 5 (one cohort per changeset) is preserved.
+pub fn plan_change_files(
 	root: &Path,
 	request: AddChangeFileRequest<'_>,
-) -> MonochangeResult<PlannedChangeFile> {
-	let configuration = load_workspace_configuration(root)?;
+) -> MonochangeResult<Vec<PlannedChangeFile>> {
+	let loaded = monochange_config::load_workspace_configuration_with_cohorts(root)?;
+	let configuration = &loaded.configuration;
 	let all_configured = request.package_refs.iter().all(|package_ref| {
 		configuration
 			.groups
@@ -2371,18 +2369,14 @@ pub fn plan_change_file(
 	let discovered_packages = if all_configured {
 		Vec::new()
 	} else {
-		discover_workspace_with_configuration(root, &configuration)?.packages
+		discover_workspace_with_configuration(root, configuration)?.packages
 	};
 	let packages = canonical_change_packages(
 		root,
 		request.package_refs,
-		&configuration,
+		configuration,
 		&discovered_packages,
 	)?;
-
-	let output_path = request
-		.output
-		.map_or_else(|| default_change_path(root, &packages), Path::to_path_buf);
 
 	if let Some(version) = request.version {
 		Version::parse(version).map_err(|error| {
@@ -2392,21 +2386,131 @@ pub fn plan_change_file(
 		})?;
 	}
 
-	let content = render_changeset_markdown(
-		&configuration,
-		&packages,
-		request.bump,
-		request.version,
-		request.reason,
-		request.change_type,
-		request.caused_by,
-		request.details,
-	)?;
+	let grouped_by_cohort = if loaded.has_cohorts() {
+		let mut by_cohort = BTreeMap::<String, Vec<String>>::new();
 
-	Ok(PlannedChangeFile {
-		path: output_path,
-		content,
+		for package in &packages {
+			let cohort_id = loaded.cohort_for_target(package);
+			by_cohort
+				.entry(cohort_id.to_string())
+				.or_default()
+				.push(package.clone());
+		}
+
+		by_cohort
+	} else {
+		BTreeMap::from([(
+			monochange_core::cohort::DEFAULT_COHORT_ID.to_string(),
+			packages.clone(),
+		)])
+	};
+
+	if grouped_by_cohort.len() <= 1 {
+		let output_path = request
+			.output
+			.map_or_else(|| default_change_path(root, &packages), Path::to_path_buf);
+		let content = render_changeset_markdown(
+			configuration,
+			&packages,
+			request.bump,
+			request.version,
+			request.reason,
+			request.change_type,
+			request.caused_by,
+			request.details,
+		)?;
+
+		return Ok(vec![PlannedChangeFile {
+			path: output_path,
+			content,
+		}]);
+	}
+
+	let mut planned = Vec::with_capacity(grouped_by_cohort.len());
+	let mut used_paths = BTreeSet::new();
+
+	for (cohort_id, cohort_packages) in grouped_by_cohort {
+		let output_path = match request.output {
+			Some(base_output) => split_change_output_path(base_output, &cohort_id),
+			None => default_change_path_for_cohort(root, &cohort_packages, &cohort_id, &used_paths),
+		};
+
+		used_paths.insert(output_path.clone());
+		let content = render_changeset_markdown(
+			configuration,
+			&cohort_packages,
+			request.bump,
+			request.version,
+			request.reason,
+			request.change_type,
+			request.caused_by,
+			request.details,
+		)?;
+		planned.push(PlannedChangeFile {
+			path: output_path,
+			content,
+		});
+	}
+
+	Ok(planned)
+}
+
+/// Plan a changeset markdown file for one or more package or group ids
+/// without writing anything to disk.
+///
+/// Runs the same validation and rendering as [`add_change_file`] so a planned
+/// file is guaranteed to be writable when the write is performed later.
+pub fn plan_change_file(
+	root: &Path,
+	request: AddChangeFileRequest<'_>,
+) -> MonochangeResult<PlannedChangeFile> {
+	let mut planned = plan_change_files(root, request)?;
+
+	if planned.len() == 1 {
+		return Ok(planned.remove(0));
+	}
+
+	Err(MonochangeError::Config(format!(
+		"selected targets span {} release cohorts and require multiple changeset files; use `plan_change_files` or pass targets from a single cohort",
+		planned.len()
+	)))
+}
+
+fn write_planned_change_file(planned: &PlannedChangeFile) -> MonochangeResult<()> {
+	// patch-coverage:ignore-start -- the create and write failures are exercised by
+	// the change-file failure tests; llvm-cov attributes a zero-count region to the
+	// `if let` fall-through that no execution can reach.
+	if let Some(parent) = planned.path.parent() {
+		let created = fs::create_dir_all(parent).map_err(|error| {
+			MonochangeError::Io(format!("failed to create {}: {error}", parent.display()))
+		});
+		created?;
+	}
+
+	// patch-coverage:ignore-end
+	fs::write(&planned.path, &planned.content).map_err(|error| {
+		MonochangeError::Io(format!(
+			"failed to write {}: {error}",
+			planned.path.display()
+		))
 	})
+}
+
+/// Create one or more changeset markdown files, automatically splitting across
+/// release cohorts when targets belong to different cohorts.
+pub fn add_change_files(
+	root: &Path,
+	request: AddChangeFileRequest<'_>,
+) -> MonochangeResult<Vec<PathBuf>> {
+	let planned_files = plan_change_files(root, request)?;
+	let mut paths = Vec::with_capacity(planned_files.len());
+
+	for planned in planned_files {
+		write_planned_change_file(&planned)?;
+		paths.push(planned.path);
+	}
+
+	Ok(paths)
 }
 
 /// Create a changeset markdown file for one or more package or group ids.
@@ -2415,79 +2519,100 @@ pub fn add_change_file(
 	request: AddChangeFileRequest<'_>,
 ) -> MonochangeResult<PathBuf> {
 	let planned = plan_change_file(root, request)?;
-
-	// patch-coverage:ignore-start -- the create and write failures are exercised by
-	// the change-file failure tests; llvm-cov attributes a zero-count region to the
-	// `if let` fall-through that no execution can reach.
-	if let Some(parent) = planned.path.parent() {
-		let created = fs::create_dir_all(parent).map_err(|error| {
-			MonochangeError::Io(format!("failed to create {}: {error}", parent.display()))
-		});
-		created?;
-	}
-
-	// patch-coverage:ignore-end
-	fs::write(&planned.path, planned.content).map_err(|error| {
-		MonochangeError::Io(format!(
-			"failed to write {}: {error}",
-			planned.path.display()
-		))
-	})?;
-
+	write_planned_change_file(&planned)?;
 	Ok(planned.path)
 }
 
-/// Plan an interactive changeset markdown file without writing anything to disk.
-pub(crate) fn plan_interactive_change_file(
+/// Plan one or more interactive changeset markdown files without writing
+/// anything to disk, automatically splitting across release cohorts when
+/// targets span multiple cohorts.
+pub(crate) fn plan_interactive_change_files(
 	root: &Path,
 	result: &interactive::InteractiveChangeResult,
 	output: Option<&Path>,
-) -> MonochangeResult<PlannedChangeFile> {
-	let output_path = output.map_or_else(
-		|| {
-			default_change_path_for_ref(
-				root,
-				result.targets.first().map(|target| target.id.as_str()),
-			)
-		},
-		Path::to_path_buf,
-	);
+) -> MonochangeResult<Vec<PlannedChangeFile>> {
+	let loaded = monochange_config::load_workspace_configuration_with_cohorts(root)?;
+	let configuration = &loaded.configuration;
 
-	let configuration = load_workspace_configuration(root)?;
-	let content = render_interactive_changeset_markdown(&configuration, result)?;
+	let grouped_by_cohort = if loaded.has_cohorts() {
+		let mut by_cohort = BTreeMap::<String, Vec<interactive::InteractiveTarget>>::new();
 
-	Ok(PlannedChangeFile {
-		path: output_path,
-		content,
-	})
-}
+		for target in &result.targets {
+			let cohort_id = loaded.cohort_for_target(&target.id);
+			by_cohort
+				.entry(cohort_id.to_string())
+				.or_default()
+				.push(target.clone());
+		}
 
-pub(crate) fn add_interactive_change_file(
-	root: &Path,
-	result: &interactive::InteractiveChangeResult,
-	output: Option<&Path>,
-) -> MonochangeResult<PathBuf> {
-	let planned = plan_interactive_change_file(root, result, output)?;
+		by_cohort
+	} else {
+		BTreeMap::from([(
+			monochange_core::cohort::DEFAULT_COHORT_ID.to_string(),
+			result.targets.clone(),
+		)])
+	};
 
-	// patch-coverage:ignore-start -- the create and write failures are exercised by
-	// the change-file failure tests; llvm-cov attributes a zero-count region to the
-	// `if let` fall-through that no execution can reach.
-	if let Some(parent) = planned.path.parent() {
-		let created = fs::create_dir_all(parent).map_err(|error| {
-			MonochangeError::Io(format!("failed to create {}: {error}", parent.display()))
-		});
-		created?;
+	if grouped_by_cohort.len() <= 1 {
+		let output_path = output.map_or_else(
+			|| {
+				default_change_path_for_ref(
+					root,
+					result.targets.first().map(|target| target.id.as_str()),
+				)
+			},
+			Path::to_path_buf,
+		);
+		let content = render_interactive_changeset_markdown(configuration, result)?;
+
+		return Ok(vec![PlannedChangeFile {
+			path: output_path,
+			content,
+		}]);
 	}
 
-	// patch-coverage:ignore-end
-	fs::write(&planned.path, planned.content).map_err(|error| {
-		MonochangeError::Io(format!(
-			"failed to write {}: {error}",
-			planned.path.display()
-		))
-	})?;
+	let mut planned = Vec::with_capacity(grouped_by_cohort.len());
+	let mut used_paths = BTreeSet::new();
 
-	Ok(planned.path)
+	for (cohort_id, targets) in grouped_by_cohort {
+		let target_ids: Vec<String> = targets.iter().map(|target| target.id.clone()).collect();
+
+		let output_path = match output {
+			Some(base_output) => split_change_output_path(base_output, &cohort_id),
+			None => default_change_path_for_cohort(root, &target_ids, &cohort_id, &used_paths),
+		};
+
+		used_paths.insert(output_path.clone());
+		let cohort_result = interactive::InteractiveChangeResult {
+			targets,
+			reason: result.reason.clone(),
+			details: result.details.clone(),
+			caused_by: result.caused_by.clone(),
+		};
+		let content = render_interactive_changeset_markdown(configuration, &cohort_result)?;
+		planned.push(PlannedChangeFile {
+			path: output_path,
+			content,
+		});
+	}
+
+	Ok(planned)
+}
+
+pub(crate) fn add_interactive_change_files(
+	root: &Path,
+	result: &interactive::InteractiveChangeResult,
+	output: Option<&Path>,
+) -> MonochangeResult<Vec<PathBuf>> {
+	let planned_files = plan_interactive_change_files(root, result, output)?;
+	let mut paths = Vec::with_capacity(planned_files.len());
+
+	for planned in planned_files {
+		write_planned_change_file(&planned)?;
+		paths.push(planned.path);
+	}
+
+	Ok(paths)
 }
 
 pub(crate) fn change_type_default_bump(
@@ -2678,10 +2803,15 @@ pub(crate) fn render_interactive_changeset_markdown(
 pub fn plan_release(root: &Path, changes_path: &Path) -> MonochangeResult<ReleasePlan> {
 	let loaded = monochange_config::load_workspace_configuration_with_cohorts(root)?;
 	loaded.validate_interim_guards()?;
-	let configuration = loaded.configuration;
-	let discovery = discover_workspace_with_configuration(root, &configuration)?;
-	let change_signals = load_change_signals(changes_path, &configuration, &discovery.packages)?;
-	build_release_plan_from_signals(&configuration, &discovery, &change_signals)
+	let discovery = discover_workspace_with_configuration(root, &loaded.configuration)?;
+	let context = monochange_config::build_changeset_load_context_with_cohorts(
+		&loaded.configuration,
+		&discovery.packages,
+		&loaded.cohorts,
+	);
+	let change_signals =
+		monochange_config::load_changeset_file_with_context(changes_path, &context)?.signals;
+	build_release_plan_from_signals_for_cohort(&loaded, &discovery, &change_signals)
 }
 
 #[tracing::instrument(skip_all)]
@@ -2769,7 +2899,6 @@ fn snapshot_directory_files(
 
 	Ok(())
 }
-
 /// Run a lockfile command directly in the workspace (no temp copy).
 fn run_lockfile_command_in_place(
 	root: &Path,
@@ -2796,7 +2925,6 @@ fn run_lockfile_command_in_place(
 			.current_dir(&cwd)
 			.output()
 	};
-
 	let output = output.map_err(|error| {
 		MonochangeError::Io(format!(
 			"failed to run lockfile command `{}` in {}: {error}",
@@ -2804,7 +2932,6 @@ fn run_lockfile_command_in_place(
 			root_relative(root, &command.cwd).display(),
 		))
 	})?;
-
 	if output.status.success() {
 		return Ok(());
 	}
@@ -2828,6 +2955,22 @@ fn run_lockfile_command_in_place(
 	)))
 }
 
+/// Prepare a release for a specific release cohort, update versioned files,
+/// and return the structured result.
+#[must_use = "the prepared release result must be checked"]
+pub async fn prepare_release_for_cohort(
+	root: &Path,
+	cohort: &CohortSelector,
+	dry_run: bool,
+) -> MonochangeResult<PreparedRelease> {
+	let loaded = monochange_config::load_workspace_configuration_with_cohorts(root)?;
+	Box::pin(prepare_release_execution_with_loaded_for_cohort(
+		root, &loaded, cohort, dry_run, false, false,
+	))
+	.await
+	.map(|execution| execution.prepared_release)
+}
+
 /// Prepare a release, update versioned files, and return the structured result.
 #[must_use = "the prepared release result must be checked"]
 pub async fn prepare_release(root: &Path, dry_run: bool) -> MonochangeResult<PreparedRelease> {
@@ -2848,10 +2991,12 @@ pub(crate) async fn prepare_release_execution_with_file_diffs(
 	build_file_diffs: bool,
 	allow_empty_changesets: bool,
 ) -> MonochangeResult<PreparedReleaseExecution> {
-	let configuration = load_workspace_configuration(root)?;
-	prepare_release_execution_with_configuration(
+	let loaded = monochange_config::load_workspace_configuration_with_cohorts(root)?;
+
+	prepare_release_execution_with_loaded_for_cohort(
 		root,
-		&configuration,
+		&loaded,
+		&CohortSelector::Default,
 		dry_run,
 		build_file_diffs,
 		allow_empty_changesets,
@@ -2873,8 +3018,39 @@ pub(crate) async fn prepare_release_execution_with_configuration(
 	build_file_diffs: bool,
 	allow_empty_changesets: bool,
 ) -> MonochangeResult<PreparedReleaseExecution> {
-	cohort::enforce_cohort_planning_guards(root, configuration)?;
+	let cohorts = monochange_config::load_declared_cohorts(root)?;
+	let loaded = monochange_config::LoadedWorkspaceConfiguration {
+		configuration: configuration.clone(),
+		cohorts,
+		resolved_cohorts: Vec::new(),
+	};
 
+	let result = Box::pin(prepare_release_execution_with_loaded_for_cohort(
+		root,
+		&loaded,
+		&CohortSelector::Default,
+		dry_run,
+		build_file_diffs,
+		allow_empty_changesets,
+	))
+	.await;
+	drop(loaded);
+	result
+}
+
+#[tracing::instrument(skip_all, fields(dry_run, build_file_diffs, cohort = cohort.id()))]
+pub(crate) async fn prepare_release_execution_with_loaded_for_cohort(
+	root: &Path,
+	loaded: &monochange_config::LoadedWorkspaceConfiguration,
+	cohort: &CohortSelector,
+	dry_run: bool,
+	build_file_diffs: bool,
+	allow_empty_changesets: bool,
+) -> MonochangeResult<PreparedReleaseExecution> {
+	let configuration = &loaded.configuration;
+	loaded.validate_interim_guards()?;
+	let cohorts_configured = loaded.has_cohorts();
+	let selected_cohort_id = cohort.id();
 	let mut phase_timings = Vec::new();
 	record_prepare_phase_timing(
 		&mut phase_timings,
@@ -2914,6 +3090,7 @@ pub(crate) async fn prepare_release_execution_with_configuration(
 	} else {
 		Vec::new()
 	};
+
 	let unsynced_consumed =
 		release_cut::unsynced_consumed_changeset_paths(root, &unsynced_published_releases);
 	let prerelease_allows_empty_changesets = configuration.prerelease.enabled;
@@ -2921,10 +3098,10 @@ pub(crate) async fn prepare_release_execution_with_configuration(
 		measure_prepare_phase(&mut phase_timings, "discover changeset paths", || {
 			discover_changeset_paths(
 				root,
-				allow_empty_changesets || prerelease_allows_empty_changesets,
+				allow_empty_changesets || prerelease_allows_empty_changesets || cohorts_configured,
 			)
 		})?;
-	let (stale_released_changeset_paths, changeset_paths): (Vec<PathBuf>, Vec<PathBuf>) =
+	let (stale_released_changeset_paths, all_changeset_paths): (Vec<PathBuf>, Vec<PathBuf>) =
 		if unsynced_consumed.is_empty() {
 			(Vec::new(), discovered_changeset_paths)
 		} else {
@@ -2933,44 +3110,31 @@ pub(crate) async fn prepare_release_execution_with_configuration(
 				.partition(|path| unsynced_consumed.contains(&root_relative(root, path)))
 		};
 
-	if changeset_paths.is_empty() && !allow_empty_changesets && !prerelease_allows_empty_changesets
+	if all_changeset_paths.is_empty()
+		&& !allow_empty_changesets
+		&& !prerelease_allows_empty_changesets
 	{
+		if cohorts_configured {
+			return Err(MonochangeError::Config(format!(
+				"no releaseable packages were found for cohort `{selected_cohort_id}`"
+			)));
+		}
 		return Err(MonochangeError::Config(
 			"no changeset files were found in `.changeset`".to_string(),
 		));
 	}
+	tracing::debug!(count = all_changeset_paths.len(), "discovered changesets");
 
-	tracing::debug!(count = changeset_paths.len(), "discovered changesets");
-
-	if changeset_paths.is_empty() && allow_empty_changesets && !prerelease_allows_empty_changesets {
-		return Ok(PreparedReleaseExecution {
-			prepared_release: PreparedRelease {
-				plan: ReleasePlan {
-					workspace_root: root.to_path_buf(),
-					decisions: Vec::new(),
-					groups: Vec::new(),
-					warnings: Vec::new(),
-					unresolved_items: Vec::new(),
-					compatibility_evidence: Vec::new(),
-				},
-				changeset_paths,
-				changesets: Vec::new(),
-				released_packages: Vec::new(),
-				package_publications: Vec::new(),
-				version: None,
-				group_version: None,
-				release_targets: Vec::new(),
-				changed_files: Vec::new(),
-				changelogs: Vec::new(),
-				updated_changelogs: Vec::new(),
-				deleted_changesets: Vec::new(),
-				dry_run,
-				versioning: ResolvedReleaseValues::default(),
-			},
-			file_diffs: Vec::new(),
+	if all_changeset_paths.is_empty()
+		&& allow_empty_changesets
+		&& !prerelease_allows_empty_changesets
+	{
+		return Ok(empty_prepared_release_execution(
+			root,
+			Vec::new(),
+			dry_run,
 			phase_timings,
-			warnings: Vec::new(),
-		});
+		));
 	}
 
 	let normalized_root = monochange_core::normalize_path(root);
@@ -2979,39 +3143,29 @@ pub(crate) async fn prepare_release_execution_with_configuration(
 			.or_else(|_| path.strip_prefix(&normalized_root))
 			.map_or_else(|_| root_relative(root, path), Path::to_path_buf)
 	};
-	let changeset_relative_paths = changeset_paths
-		.iter()
-		.map(|path| fast_relative(path))
-		.collect::<Vec<_>>();
-	let mut bg_git_contexts = Some(spawn_changeset_contexts_load(
-		root,
-		changeset_relative_paths.clone(),
-	));
+	let mut bg_git_contexts = (!cohorts_configured).then(|| {
+		let initial_relative_paths = all_changeset_paths
+			.iter()
+			.map(|path| fast_relative(path))
+			.collect::<Vec<_>>();
+		spawn_changeset_contexts_load(root, initial_relative_paths)
+	});
 
-	// Build the shared changeset lookup context once.
-	//
-	// This command is extremely sensitive to repeated per-file setup work because
-	// it often parses every pending `.changeset/*.md` file in the repo. Reusing a
-	// single context keeps package/group lookup costs flat instead of multiplying
-	// them by the number of changesets.
-	let changeset_context = build_changeset_load_context(configuration, &discovery.packages);
-	// Split changeset loading into two phases:
-	// 1. read every tiny file in a simple sequential pass
-	// 2. parse the already-loaded text in parallel
-	//
-	// Real-world profiling showed that letting worker threads both open and parse
-	// dozens of tiny files inflated wall time because the workload became mostly
-	// filesystem contention. Reading eagerly keeps I/O predictable, while the
-	// second phase still benefits from parallel parsing once the bytes are in
-	// memory.
+	// Build the shared changeset lookup context once with declared cohorts so
+	// invariant 5 (one cohort per changeset) is validated for every file.
+	let changeset_context = monochange_config::build_changeset_load_context_with_cohorts(
+		configuration,
+		&discovery.packages,
+		&loaded.cohorts,
+	);
 	let changeset_sources =
 		measure_prepare_phase(&mut phase_timings, "read changeset files", || {
-			changeset_paths
+			all_changeset_paths
 				.iter()
 				.map(|path| Ok((path.clone(), read_changeset_source(path)?)))
 				.collect::<MonochangeResult<Vec<_>>>()
 		})?;
-	let loaded_changesets =
+	let all_loaded_changesets =
 		measure_prepare_phase(&mut phase_timings, "parse changeset files", || {
 			use rayon::prelude::*;
 			changeset_sources
@@ -3021,6 +3175,47 @@ pub(crate) async fn prepare_release_execution_with_configuration(
 				})
 				.collect::<MonochangeResult<Vec<_>>>()
 		})?;
+	let (changeset_paths, loaded_changesets): (
+		Vec<PathBuf>,
+		Vec<monochange_config::LoadedChangesetFile>,
+	) = if cohorts_configured {
+		let filtered: Vec<monochange_config::LoadedChangesetFile> = all_loaded_changesets
+			.into_iter()
+			.filter(|changeset| {
+				changeset.targets.first().is_some_and(|target| {
+					changeset_context.cohort_for_target(&target.id) == selected_cohort_id
+				})
+			})
+			.collect();
+		let paths = filtered.iter().map(|cs| cs.path.clone()).collect();
+		(paths, filtered)
+	} else {
+		(all_changeset_paths, all_loaded_changesets)
+	};
+	if cohorts_configured && loaded_changesets.is_empty() && !prerelease_allows_empty_changesets {
+		if allow_empty_changesets {
+			return Ok(empty_prepared_release_execution(
+				root,
+				Vec::new(),
+				dry_run,
+				phase_timings,
+			));
+		}
+		return Err(MonochangeError::Config(format!(
+			"no releaseable packages were found for cohort `{selected_cohort_id}`"
+		)));
+	}
+	let changeset_relative_paths = changeset_paths
+		.iter()
+		.map(|path| fast_relative(path))
+		.collect::<Vec<_>>();
+	if cohorts_configured {
+		bg_git_contexts = Some(spawn_changeset_contexts_load(
+			root,
+			changeset_relative_paths.clone(),
+		));
+	}
+
 	let changeset_target_packages = loaded_changesets
 		.iter()
 		.map(|changeset| {
@@ -3057,6 +3252,7 @@ pub(crate) async fn prepare_release_execution_with_configuration(
 	} else {
 		None
 	};
+
 	let background_changeset_context =
 		configuration
 			.source
@@ -3086,15 +3282,33 @@ pub(crate) async fn prepare_release_execution_with_configuration(
 	// patch-coverage:ignore-end
 	let mut plan = measure_prepare_phase(&mut phase_timings, "build release plan", || {
 		if configuration.prerelease.enabled && change_signals.is_empty() {
-			Ok(synthesize_no_changeset_prerelease_plan_for_workspace(
+			let mut synthesized = synthesize_no_changeset_prerelease_plan_for_workspace(
 				&planning_discovery,
 				configuration,
-			))
+			);
+			if cohorts_configured {
+				let package_by_id = planning_discovery
+					.packages
+					.iter()
+					.map(|package| (package.id.as_str(), package))
+					.collect::<BTreeMap<_, _>>();
+				synthesized
+					.groups
+					.retain(|group| loaded.cohort_for_owner(&group.group_id) == selected_cohort_id);
+				synthesized.decisions.retain(|decision| {
+					package_by_id
+						.get(decision.package_id.as_str())
+						.is_some_and(|package| {
+							loaded.cohort_for_package(package_config_id(package))
+								== selected_cohort_id
+						})
+				});
+			}
+			Ok(synthesized)
 		} else {
-			build_release_plan_from_signals(configuration, &planning_discovery, &change_signals)
+			build_release_plan_from_signals_for_cohort(loaded, &planning_discovery, &change_signals)
 		}
 	})?;
-
 	if any_prerelease_enabled {
 		prune_unchanged_selective_prereleases(
 			root,
@@ -3114,7 +3328,6 @@ pub(crate) async fn prepare_release_execution_with_configuration(
 			)
 		})?;
 	}
-
 	// Record warnings when a releasing prerelease package has stable dependents
 	// whose dependency bump and version sync were intentionally withheld.
 	let releasing_record_ids = plan
@@ -3123,6 +3336,7 @@ pub(crate) async fn prepare_release_execution_with_configuration(
 		.filter(|decision| decision.recommended_bump.is_release())
 		.map(|decision| decision.package_id.as_str())
 		.collect::<BTreeSet<_>>();
+
 	for (stable_dependent, prerelease_record_id, prerelease_config_id) in
 		&suppressed_stable_on_prerelease_edges
 	{
@@ -3163,11 +3377,16 @@ pub(crate) async fn prepare_release_execution_with_configuration(
 				warnings: Vec::new(),
 			});
 		}
+
+		if cohorts_configured {
+			return Err(MonochangeError::Config(format!(
+				"no releaseable packages were found for cohort `{selected_cohort_id}`"
+			)));
+		}
 		return Err(MonochangeError::Config(
 			"no releaseable packages were found in discovered changesets".to_string(),
 		));
 	}
-
 	let package_by_record_id = discovery
 		.packages
 		.iter()
@@ -3213,7 +3432,6 @@ pub(crate) async fn prepare_release_execution_with_configuration(
 		.decisions
 		.iter()
 		.all(|decision| !decision.recommended_bump.is_release());
-
 	let ((changelog_targets_result, manifest_updates_result), lockfile_commands_result) =
 		rayon::join(
 			|| {
@@ -3257,7 +3475,7 @@ pub(crate) async fn prepare_release_execution_with_configuration(
 	let versioning = measure_async_prepare_phase(
 		&mut phase_timings,
 		"resolve release values",
-		resolve_release_values_for_prepare(root, configuration, &discovery.packages, &plan),
+		resolve_release_values_for_prepare(root, configuration, &discovery.packages, &plan, cohort),
 	)
 	.await?;
 	// Explicit versioned-file fields and prefixes must take precedence over
@@ -3309,6 +3527,7 @@ pub(crate) async fn prepare_release_execution_with_configuration(
 			!cfg.enabled || cfg.publish_packages
 		});
 	}
+
 	if let Some(handle) = background_changeset_context {
 		changesets = Some(join_source_changeset_context_task(&mut phase_timings, handle).await?);
 	}
@@ -3389,6 +3608,7 @@ pub(crate) async fn prepare_release_execution_with_configuration(
 		} else {
 			change_signals.clone()
 		};
+
 		let changesets_ref = changesets.as_deref().unwrap_or(&[]);
 		measure_prepare_phase(&mut phase_timings, "build changelog updates", || {
 			build_changelog_updates(
@@ -3407,12 +3627,14 @@ pub(crate) async fn prepare_release_execution_with_configuration(
 	} else {
 		Vec::new()
 	};
+
 	if any_prerelease_enabled {
 		changelog_updates.retain(|update| {
 			let cfg = owner_prerelease_cfg(&update.owner_id, update.owner_kind);
 			!cfg.enabled || cfg.release_notes || cfg.changelog
 		});
 	}
+
 	// Prerelease mode publishes hosted release notes without rewriting changelog
 	// files unless `changelog = true`, so the rendered artifacts and the files
 	// written to disk are tracked separately per release owner.
@@ -3422,6 +3644,7 @@ pub(crate) async fn prepare_release_execution_with_configuration(
 			if !any_prerelease_enabled {
 				return true;
 			}
+
 			let cfg = owner_prerelease_cfg(&update.owner_id, update.owner_kind);
 			!cfg.enabled || cfg.changelog
 		})
@@ -3434,6 +3657,7 @@ pub(crate) async fn prepare_release_execution_with_configuration(
 		.collect::<Vec<_>>();
 
 	let any_writes_changelog_files = !changelog_file_updates.is_empty() || !any_prerelease_enabled;
+
 	if any_writes_changelog_files && !unsynced_published_releases.is_empty() {
 		release_cut::carry_forward_unsynced_changelogs(
 			root,
@@ -3450,6 +3674,7 @@ pub(crate) async fn prepare_release_execution_with_configuration(
 	// - Delete changesets whose targets are all stable or consumed prereleases.
 	let mut kept_changeset_paths = BTreeSet::<String>::new();
 	let mut deletable_changeset_paths = Vec::<PathBuf>::new();
+
 	for (path, target_package_ids) in &changeset_target_packages {
 		let should_keep = target_package_ids.iter().any(|package_id| {
 			package_by_record_id
@@ -3461,6 +3686,7 @@ pub(crate) async fn prepare_release_execution_with_configuration(
 							|| !releasing_record_ids.contains(package_id.as_str()))
 				})
 		});
+
 		if should_keep {
 			kept_changeset_paths.insert(root_relative(root, path).display().to_string());
 		} else {
@@ -3514,7 +3740,6 @@ pub(crate) async fn prepare_release_execution_with_configuration(
 			&lockfile_commands,
 		)?
 	};
-
 	let mut changed_files = file_updates
 		.iter()
 		.map(|update| fast_relative(&update.path))
@@ -3530,7 +3755,6 @@ pub(crate) async fn prepare_release_execution_with_configuration(
 			}
 		}
 	}
-
 	changed_files.sort();
 	changed_files.dedup();
 	let changelogs = changelog_updates
@@ -3565,7 +3789,6 @@ pub(crate) async fn prepare_release_execution_with_configuration(
 	} else {
 		Vec::new()
 	};
-
 	let version = shared_release_version(&plan);
 	let group_version = shared_group_version(&plan);
 	let mut deleted_changesets = Vec::new();
@@ -3736,6 +3959,7 @@ fn build_dependency_sync_updates_for_configuration(
 					.cloned()
 					.or_else(|| package.current_version.as_ref().map(ToString::to_string))
 			};
+
 			version.map(|v| (package.name.clone(), v))
 		})
 		.collect::<BTreeMap<_, _>>();
@@ -3767,6 +3991,7 @@ fn build_dependency_sync_updates_for_configuration(
 	)?;
 
 	let mut updates = Vec::new();
+
 	for file in stable_sync
 		.files
 		.iter()
@@ -3779,6 +4004,7 @@ fn build_dependency_sync_updates_for_configuration(
 			content: updated_contents.into_bytes(),
 		});
 	}
+
 	for file in prerelease_sync
 		.files
 		.iter()
@@ -3870,6 +4096,42 @@ fn measure_prepare_phase<T>(
 	result
 }
 
+fn empty_prepared_release_execution(
+	root: &Path,
+	changeset_paths: Vec<PathBuf>,
+	dry_run: bool,
+	phase_timings: Vec<StepPhaseTiming>,
+) -> PreparedReleaseExecution {
+	PreparedReleaseExecution {
+		prepared_release: PreparedRelease {
+			plan: ReleasePlan {
+				workspace_root: root.to_path_buf(),
+				decisions: Vec::new(),
+				groups: Vec::new(),
+				warnings: Vec::new(),
+				unresolved_items: Vec::new(),
+				compatibility_evidence: Vec::new(),
+			},
+			changeset_paths,
+			changesets: Vec::new(),
+			released_packages: Vec::new(),
+			package_publications: Vec::new(),
+			version: None,
+			group_version: None,
+			release_targets: Vec::new(),
+			changed_files: Vec::new(),
+			changelogs: Vec::new(),
+			updated_changelogs: Vec::new(),
+			deleted_changesets: Vec::new(),
+			dry_run,
+			versioning: ResolvedReleaseValues::default(),
+		},
+		file_diffs: Vec::new(),
+		phase_timings,
+		warnings: Vec::new(),
+	}
+}
+
 /// Resolve declared release values and display labels for the releasing packages.
 ///
 /// Ordinals chain from the previous release record, and train-scoped counters
@@ -3880,6 +4142,7 @@ async fn resolve_release_values_for_prepare(
 	configuration: &monochange_core::WorkspaceConfiguration,
 	packages: &[monochange_core::PackageRecord],
 	plan: &ReleasePlan,
+	cohort: &CohortSelector,
 ) -> MonochangeResult<ResolvedReleaseValues> {
 	// Declared values are configured per package *config* id, so the released
 	// versions must be keyed the same way.
@@ -3891,8 +4154,9 @@ async fn resolve_release_values_for_prepare(
 
 	// Re-preparing a release that already has a record must not advance
 	// counters again. The record path is a deterministic function of the
-	// release targets, so this is a direct lookup before touching git history.
-	if let Some(frozen) = existing_release_values(root, plan)? {
+	// release targets and cohort, so this is a direct lookup before touching
+	// git history.
+	if let Some(frozen) = existing_release_values(root, plan, cohort)? {
 		return Ok(frozen);
 	}
 
@@ -3916,8 +4180,7 @@ async fn resolve_release_values_for_prepare(
 	}
 
 	let timestamp = release_timestamp_from_datetime(resolve_release_datetime());
-	let (previous_inputs, previous_version) =
-		previous_release_versioning(root, &CohortSelector::Default).await;
+	let (previous_inputs, previous_version) = previous_release_versioning(root, cohort).await;
 
 	let context = ResolveContext {
 		root,
@@ -3963,6 +4226,7 @@ fn released_versions_by_config_id(
 fn existing_release_values(
 	root: &Path,
 	plan: &ReleasePlan,
+	cohort: &CohortSelector,
 ) -> MonochangeResult<Option<ResolvedReleaseValues>> {
 	let targets = plan
 		.groups
@@ -4007,7 +4271,7 @@ fn existing_release_values(
 		return Ok(None);
 	}
 
-	let paths = release_record_paths(root, &targets);
+	let paths = release_record_paths_for_cohort(root, &targets, cohort);
 
 	if !paths.absolute.exists() {
 		return Ok(None);
@@ -4019,12 +4283,14 @@ fn existing_release_values(
 			source: error,
 		}
 	})?;
-	let record = monochange_core::parse_release_record_json(&contents).map_err(|error| {
-		MonochangeError::Config(format!(
-			"could not read the existing release record at {}: {error}",
-			paths.relative.display()
-		))
-	})?;
+	let cohort_record = monochange_core::cohort::parse_cohort_release_record_json(&contents)
+		.map_err(|error| {
+			MonochangeError::Config(format!(
+				"could not read the existing release record at {}: {error}",
+				paths.relative.display()
+			))
+		})?;
+	let record = cohort_record.into_record();
 
 	if record.values.is_empty() && record.labels.is_empty() {
 		return Ok(None);

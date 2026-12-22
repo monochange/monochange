@@ -89,7 +89,6 @@ use cli::cli_commands_from_config;
 use cli::current_dir_or_dot;
 use cli::workflow_owns_cohorts;
 pub(crate) use cli_runtime::collect_cli_command_inputs;
-use cli_runtime::execute_cli_command_with_progress;
 use cli_runtime::execute_matches_with_progress;
 pub(crate) use cli_runtime::parse_output_format;
 use command_wizard::run_command_wizard;
@@ -200,14 +199,18 @@ pub(crate) use versioned_files::*;
 pub use workspace_ops::AddChangeFileRequest;
 pub use workspace_ops::PlannedChangeFile;
 pub use workspace_ops::add_change_file;
-pub(crate) use workspace_ops::add_interactive_change_file;
+pub use workspace_ops::add_change_files;
+pub(crate) use workspace_ops::add_interactive_change_files;
 pub(crate) use workspace_ops::discover_release_workspace;
 pub use workspace_ops::discover_workspace;
 use workspace_ops::init_workspace;
 pub use workspace_ops::plan_change_file;
+pub use workspace_ops::plan_change_files;
 pub use workspace_ops::plan_release;
 pub use workspace_ops::prepare_release;
 pub(crate) use workspace_ops::prepare_release_execution_with_configuration;
+pub(crate) use workspace_ops::prepare_release_execution_with_loaded_for_cohort;
+pub use workspace_ops::prepare_release_for_cohort;
 pub(crate) use workspace_ops::push_change_target_markdown;
 
 #[derive(Serialize)]
@@ -358,7 +361,6 @@ mod workspace_ops;
 
 pub(crate) use prepared_release_cache::ensure_monochange_artifact_ignored;
 pub(crate) use prepared_release_cache::maybe_load_prepared_release_execution;
-pub(crate) use prepared_release_cache::save_prepared_release_execution;
 
 /// Output renderer used by CLI commands and preview helpers.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, ValueEnum)]
@@ -728,6 +730,9 @@ struct CliContext {
 	last_step_inputs: BTreeMap<String, Vec<String>>,
 	prepared_release: Option<PreparedRelease>,
 	originating_command: Option<String>,
+	active_cohort: Option<monochange_core::cohort::CohortSelector>,
+	prepared_cohort: Option<monochange_core::cohort::CohortSelector>,
+	all_cohort_plans: Option<Vec<cohort::CohortDryRunPlan>>,
 	prepared_file_diffs: Vec<PreparedFileDiff>,
 	release_manifest_path: Option<PathBuf>,
 	release_requests: Vec<SourceReleaseRequest>,
@@ -740,6 +745,8 @@ struct CliContext {
 	issue_comment_plans: Vec<HostedIssueCommentPlan>,
 	issue_comment_results: Vec<String>,
 	changeset_policy_evaluation: Option<ChangesetPolicyEvaluation>,
+	affected_cohorts: Vec<String>,
+	uncovered_cohorts: Vec<String>,
 	changeset_diagnostics: Option<ChangesetDiagnosticsReport>,
 	retarget_report: Option<RetargetReleaseReport>,
 	sync_report: Option<release_cut::SyncReleaseReport>,
@@ -795,7 +802,6 @@ pub async fn run_from_env(bin_name: &'static str) -> MonochangeResult<()> {
 
 	Ok(())
 }
-
 /// Run a CLI binary synchronously from process arguments, skipping Tokio
 /// runtime initialization for `--version`/`-V` and pure-sync commands.
 #[coverage(off)]
@@ -812,7 +818,6 @@ pub fn run_cli_binary_from_env_sync(bin_name: &'static str) -> ExitCode {
 		println!("{bin_name} {}", env!("CARGO_PKG_VERSION"));
 		return ExitCode::SUCCESS;
 	}
-
 	if is_pure_sync_cli_invocation(&arguments) {
 		let mut future = Box::pin(run_cli_binary_with_args(bin_name, arguments));
 		let waker = std::task::Waker::noop();
@@ -820,10 +825,12 @@ pub fn run_cli_binary_from_env_sync(bin_name: &'static str) -> ExitCode {
 		if let std::task::Poll::Ready(code) = future.as_mut().poll(&mut context) {
 			return code;
 		}
+
 		let runtime = tokio::runtime::Builder::new_current_thread()
 			.enable_all()
 			.build()
 			.expect("failed building Tokio runtime");
+
 		return runtime.block_on(future);
 	}
 
@@ -1523,7 +1530,6 @@ async fn dispatch_cli_args(
 	if let Some(rendered) = render_config_free_request(bin_name, &args, root)? {
 		return Ok(rendered);
 	}
-
 	let first_subcommand =
 		command_args_after_globals(&args).find(|argument| !argument.starts_with('-'));
 	let skips_workspace_configuration = match first_subcommand {
@@ -1538,6 +1544,7 @@ async fn dispatch_cli_args(
 		let cli = cli_commands_from_config(&loaded);
 		(Some(loaded), cli)
 	};
+
 	let quiet = extract_quiet_from_args(args.iter().cloned());
 
 	let matches =
@@ -1638,11 +1645,11 @@ fn render_config_free_request(
 	{
 		return Ok(Some(format!("{bin_name} {}\n", env!("CARGO_PKG_VERSION"))));
 	}
-
 	let may_request_help_or_version = args.iter().skip(1).any(|arg| {
 		arg.to_str()
 			.is_some_and(|flag| matches!(flag, "-h" | "--help" | "-V" | "--version" | "help"))
 	});
+
 	if !may_request_help_or_version {
 		return Ok(None);
 	}
@@ -1678,12 +1685,12 @@ fn render_config_free_clap_output(
 	let needs_configuration =
 		help_command.is_some_and(command_help_requires_workspace_configuration);
 	let help_requested = matches!(error.kind(), ErrorKind::DisplayHelp) || help_command.is_some();
-
 	if needs_configuration || !help_requested {
 		return None;
 	}
 
 	let cli = cli_commands_for_root(root);
+
 	if cli == default_cli && matches!(error.kind(), ErrorKind::DisplayHelp) {
 		return Some(format_clap_error(error, output::color::stdout_color()));
 	}
@@ -2238,16 +2245,27 @@ async fn run_synthetic_command(
 ) -> MonochangeResult<String> {
 	let inputs = collect_cli_command_inputs(synthetic, command_matches);
 	let dry_run = force_dry_run || command_matches.get_flag("dry-run");
+	let show_diff =
+		cli::command_supports_release_diff_preview(synthetic) && command_matches.get_flag("diff");
+	let prepared_release_path = cli::command_supports_prepared_release_artifact(synthetic)
+		.then(|| command_matches.get_one::<String>("prepared-release"))
+		.flatten()
+		.map(PathBuf::from);
 
-	execute_cli_command_with_progress(
+	Box::pin(cli_runtime::execute_cli_command_with_options(
 		context.root,
 		configuration,
 		synthetic,
-		dry_run,
-		context.quiet,
-		inputs,
-		progress,
-	)
+		cli_runtime::ExecuteCliCommandOptions {
+			dry_run,
+			quiet: context.quiet,
+			show_diff,
+			inputs,
+			prepared_release_path,
+			progress_format: output::ProgressFormat::Auto,
+			progress: Some(progress),
+		},
+	))
 	.await
 }
 

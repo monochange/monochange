@@ -1,0 +1,24 @@
+[defaults]
+package_type = "cargo"
+
+[version_scheme.calver]
+template = "{{ year }}.{{ month_padded }}.{{ release_of_month }}"
+
+[package.api]
+path = "crates/api"
+display_version = "calver"
+
+[package.sdk]
+path = "crates/sdk"
+display_version = "calver"
+
+[cohort.backend]
+members = ["api"]
+
+[cohort.sdk]
+members = ["sdk"]
+
+[source]
+provider = "github"
+owner = "acme"
+repo = "sequential-values"

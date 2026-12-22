@@ -1,0 +1,24 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_planning.rs
+expression: validate_err
+---
+error[config.invalid]: workspace validation failed
+
+    changeset target validation failed:
+    error: changeset targets resolve to multiple release cohorts: backend, sdk; split the changes into one file per cohort
+      --> .changeset/mixed.md:2:2
+
+      |
+    2 | api: minor
+      |  ^^^^ belongs to cohort `backend`
+
+      ::: .changeset/mixed.md:3:2
+      |
+    3 | js: patch
+      |  ^^^ belongs to cohort `sdk`
+
+      = help: each changeset file must target a single release cohort; split targets into one file per cohort or run `monochange create` to auto-split
+      = note: the first snippet marks the primary failure location
+      = note: additional snippets show related locations referenced by this error
+
+  command: monochange step validate

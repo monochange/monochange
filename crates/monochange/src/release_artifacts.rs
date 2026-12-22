@@ -26,7 +26,7 @@ thread_local! {
 }
 
 thread_local! {
-	pub(crate) static DEDUPLICATED_CACHE: std::cell::RefCell<std::collections::HashSet<(PathBuf, String)>> =
+	pub(crate) static DEDUPLICATED_CACHE: std::cell::RefCell<std::collections::HashSet<(PathBuf, String, String)>> =
 		std::cell::RefCell::new(std::collections::HashSet::new());
 }
 
@@ -37,13 +37,17 @@ fn dedup_index_path(root: &Path, cohort: &monochange_core::cohort::CohortSelecto
 	monochange_core::cohort::local_cache_path(root, DEDUP_INDEX_FILE_NAME, cohort)
 }
 
-/// Load the persistent deduplication index as a set of hashes.
+/// Load the persistent deduplication index as a set of hashes for `cohort`.
 ///
 /// The index is stored as a JSONL file under `.monochange/local/` (by default
-/// `.monochange/local/release-index.jsonl`). Each line is a JSON object with a
-/// `hash` field. Missing or unreadable files are treated as empty indices.
-fn load_dedup_index(root: &Path) -> std::collections::HashSet<String> {
-	let path = dedup_index_path(root, &monochange_core::cohort::CohortSelector::Default);
+/// `.monochange/local/release-index.jsonl`, or `.monochange/local/release-index.<cohort>.jsonl`
+/// for named cohorts). Each line is a JSON object with a `hash` field. Missing
+/// or unreadable files are treated as empty indices.
+fn load_dedup_index_for_cohort(
+	root: &Path,
+	cohort: &monochange_core::cohort::CohortSelector,
+) -> std::collections::HashSet<String> {
+	let path = dedup_index_path(root, cohort);
 	let Ok(file) = fs::File::open(&path) else {
 		return std::collections::HashSet::new();
 	};
@@ -84,15 +88,16 @@ fn parse_dedup_index_hash(line: &str) -> Option<&str> {
 		.map(|entry| entry.hash)
 }
 
-/// Save the persistent deduplication index atomically.
+/// Save the persistent deduplication index atomically for `cohort`.
 ///
 /// Writes to a temporary file next to the target and renames it into place.
 /// This avoids corrupting the index if the process is interrupted mid-write.
-fn save_dedup_index(
+fn save_dedup_index_for_cohort(
 	root: &Path,
+	cohort: &monochange_core::cohort::CohortSelector,
 	index: &std::collections::HashSet<String>,
 ) -> MonochangeResult<()> {
-	let path = dedup_index_path(root, &monochange_core::cohort::CohortSelector::Default);
+	let path = dedup_index_path(root, cohort);
 	let parent = path.parent().unwrap_or(root);
 	fs::create_dir_all(parent)
 		.map_err(|error| MonochangeError::Io(format!("create dedup index dir: {error}")))?;
@@ -120,18 +125,26 @@ fn save_dedup_index(
 	Ok(())
 }
 
-/// Add a hash to the persistent deduplication index.
-fn add_to_dedup_index(root: &Path, hash: &str) -> MonochangeResult<()> {
-	let mut index = load_dedup_index(root);
+/// Add a hash to the persistent deduplication index for `cohort`.
+fn add_to_dedup_index_for_cohort(
+	root: &Path,
+	cohort: &monochange_core::cohort::CohortSelector,
+	hash: &str,
+) -> MonochangeResult<()> {
+	let mut index = load_dedup_index_for_cohort(root, cohort);
 	index.insert(hash.to_string());
-	save_dedup_index(root, &index)
+	save_dedup_index_for_cohort(root, cohort, &index)
 }
 
-/// Remove a hash from the persistent deduplication index.
-fn remove_from_dedup_index(root: &Path, hash: &str) -> MonochangeResult<()> {
-	let mut index = load_dedup_index(root);
+/// Remove a hash from the persistent deduplication index for `cohort`.
+fn remove_from_dedup_index_for_cohort(
+	root: &Path,
+	cohort: &monochange_core::cohort::CohortSelector,
+	hash: &str,
+) -> MonochangeResult<()> {
+	let mut index = load_dedup_index_for_cohort(root, cohort);
 	index.remove(hash);
-	save_dedup_index(root, &index)
+	save_dedup_index_for_cohort(root, cohort, &index)
 }
 
 pub(crate) async fn build_release_targets(
@@ -264,7 +277,6 @@ pub(crate) async fn build_release_targets(
 		else {
 			continue;
 		};
-
 		let (
 			owner_id,
 			owner_kind,
@@ -448,7 +460,6 @@ pub(crate) fn build_manifest_updates_parallel(
 		);
 		Ok([cargo_updates?, npm_updates?, deno_updates?, dart_updates?].concat())
 	}
-
 	#[cfg(not(all(feature = "cargo", feature = "npm", feature = "deno", feature = "dart")))]
 	{
 		let mut updates = Vec::new();
@@ -480,7 +491,6 @@ pub(crate) fn render_tag_name(
 pub(crate) fn tag_url_for_provider(source: &SourceConfiguration, tag_name: &str) -> String {
 	hosted_sources::hosted_source_adapter(source.provider).tag_url(source, tag_name)
 }
-
 /// Dispatch compare URL generation to the configured hosted source adapter.
 pub(crate) fn compare_url_for_provider(
 	source: &SourceConfiguration,
@@ -493,7 +503,6 @@ pub(crate) fn compare_url_for_provider(
 		current_tag,
 	)
 }
-
 /// Fast check for repositories with an on-disk `.git` directory and zero tags.
 ///
 /// Worktrees and submodules have a `.git` file rather than a directory, so
@@ -512,8 +521,10 @@ pub(crate) fn has_no_git_tags_fast(root: &Path) -> bool {
 	if has_loose_tags {
 		return false;
 	}
+
 	let packed_has_tags = fs::read_to_string(git_dir.join("packed-refs"))
 		.is_ok_and(|contents| contents.contains("refs/tags/"));
+
 	!packed_has_tags
 }
 
@@ -801,7 +812,6 @@ pub(crate) fn build_deno_manifest_updates(
 			.collect()
 	})
 }
-
 #[cfg(feature = "dart")]
 pub(crate) fn build_dart_manifest_updates(
 	packages: &[PackageRecord],
@@ -833,6 +843,7 @@ pub(crate) fn apply_file_updates(updates: &[FileUpdate]) -> MonochangeResult<()>
 		for update in updates {
 			atomic_write(&update.path, &update.content)?;
 		}
+
 		return Ok(());
 	}
 
@@ -841,7 +852,6 @@ pub(crate) fn apply_file_updates(updates: &[FileUpdate]) -> MonochangeResult<()>
 		.par_iter()
 		.try_for_each(|update| atomic_write(&update.path, &update.content))
 }
-
 /// Write file content atomically: write to a temporary file in the same
 /// directory, then rename into place. On Unix the rename is atomic within the
 /// same filesystem, so the file is either fully written or untouched.
@@ -868,6 +878,7 @@ fn atomic_write(path: &Path, content: &[u8]) -> MonochangeResult<()> {
 				))
 			})?;
 	}
+
 	persist_temp_file(temp, path)?;
 
 	Ok(())
@@ -893,20 +904,19 @@ fn temp_file_write_error(path: &Path, error: &std::io::Error) -> MonochangeError
 		path.display()
 	))
 }
-
 fn temp_file_persist_error(path: &Path, error: &tempfile::PersistError) -> MonochangeError {
 	MonochangeError::Io(format!(
 		"failed to rename temp file to {}: {error}",
 		path.display()
 	))
 }
-
 #[tracing::instrument(skip_all)]
 pub(crate) fn build_file_diff_previews(
 	root: &Path,
 	updates: &[FileUpdate],
 ) -> MonochangeResult<Vec<PreparedFileDiff>> {
 	let colorize_diffs = stdout_color();
+
 	if FORCE_BUILD_FILE_DIFF_PREVIEWS_ERROR.with(Cell::get) {
 		return Err(MonochangeError::Io(
 			"forced build_file_diff_previews test error".to_string(),
@@ -915,6 +925,7 @@ pub(crate) fn build_file_diff_previews(
 
 	let compute_preview = |update: &FileUpdate| -> Option<MonochangeResult<PreparedFileDiff>> {
 		let path = root_relative(root, &update.path);
+
 		let before = match fs::read(&update.path) {
 			Ok(content) => content,
 			Err(error)
@@ -942,7 +953,6 @@ pub(crate) fn build_file_diff_previews(
 			})
 		})
 	};
-
 	let mut previews = if updates.len() >= 4 {
 		use rayon::prelude::*;
 
@@ -956,6 +966,7 @@ pub(crate) fn build_file_diff_previews(
 			.filter_map(compute_preview)
 			.collect::<MonochangeResult<Vec<_>>>()?
 	};
+
 	previews.sort_by(|left, right| left.path.cmp(&right.path));
 	Ok(previews)
 }
@@ -993,7 +1004,6 @@ pub(crate) fn colorize_diff_output(diff: &str) -> String {
 
 		push_colorized_diff_line(&mut output, line);
 	}
-
 	output
 }
 
@@ -1424,12 +1434,16 @@ pub(crate) fn render_release_commit_body(
 	lines.join("\n")
 }
 
-#[must_use = "the manifest render result must be checked"]
-pub(crate) fn render_release_manifest_json(
+pub(crate) fn render_release_manifest_json_for_cohort(
 	format: OutputFormat,
 	manifest: &ReleaseManifest,
+	cohort: &monochange_core::cohort::CohortSelector,
 ) -> MonochangeResult<String> {
-	format.render_json_value(manifest, "release manifest")
+	let wrapped = cohort::CohortReleaseManifest {
+		manifest,
+		cohort: cohort.as_named(),
+	};
+	format.render_json_value(&wrapped, "release manifest")
 }
 
 pub(crate) fn build_source_release_requests(
@@ -1727,11 +1741,15 @@ pub(crate) struct ReleaseCliJsonSections<'a> {
 	pub commands: &'a [CommandStepResult],
 }
 
-pub(crate) fn render_release_cli_command_json(
-	format: OutputFormat,
+pub(crate) fn render_release_cli_command_json_value_for_cohort(
 	manifest: &ReleaseManifest,
+	cohort: &monochange_core::cohort::CohortSelector,
 	sections: &ReleaseCliJsonSections,
-) -> MonochangeResult<String> {
+) -> serde_json::Value {
+	let wrapped_manifest = cohort::CohortReleaseManifest {
+		manifest,
+		cohort: cohort.as_named(),
+	};
 	if sections.releases.is_empty()
 		&& sections.release_request.is_none()
 		&& sections.issue_comments.is_empty()
@@ -1740,22 +1758,20 @@ pub(crate) fn render_release_cli_command_json(
 		&& sections.publish_rate_limits.is_none()
 		&& sections.file_diffs.is_empty()
 	{
-		if sections.commands.is_empty() {
-			return render_release_manifest_json(format, manifest);
+		let mut value = json!(wrapped_manifest);
+
+		if !sections.commands.is_empty() {
+			value
+				.as_object_mut()
+				.unwrap_or_else(|| panic!("release manifest json must stay object"))
+				.insert("commands".to_string(), json!(sections.commands));
 		}
 
-		// Keep the manifest shape and add `commands` beside its fields, so
-		// consumers reading manifest fields at the top level keep working.
-		let mut value = json!(manifest);
-		value
-			.as_object_mut()
-			.unwrap_or_else(|| panic!("release manifest json must stay object"))
-			.insert("commands".to_string(), json!(sections.commands));
-
-		return format.render_json_value(&value, "release manifest");
+		return value;
 	}
+
 	let mut value = json!({
-		"manifest": manifest,
+		"manifest": wrapped_manifest,
 		"release_commit": sections.release_commit,
 		"releases": sections.releases,
 		"release_request": sections.release_request,
@@ -1781,9 +1797,18 @@ pub(crate) fn render_release_cli_command_json(
 			.insert("commands".to_string(), json!(sections.commands));
 	}
 
-	format.render_json_value(&value, "release command output")
+	value
 }
 
+pub(crate) fn render_release_cli_command_json_for_cohort(
+	format: OutputFormat,
+	manifest: &ReleaseManifest,
+	cohort: &monochange_core::cohort::CohortSelector,
+	sections: &ReleaseCliJsonSections,
+) -> MonochangeResult<String> {
+	let value = render_release_cli_command_json_value_for_cohort(manifest, cohort, sections);
+	format.render_json_value(&value, "release command output")
+}
 /// Durable `schema_version` written for on-disk `.monochange/releases/*/release.json`
 /// records whose payload uses only the unchanged `v0.12` wire shape (no `cohort`
 /// or `handoff_changesets` metadata).
@@ -1815,55 +1840,47 @@ pub(crate) fn serialize_durable_cohort_release_record(
 	} else {
 		LEGACY_COMPAT_RELEASE_RECORD_SCHEMA_VERSION.to_string()
 	};
+
 	serde_json::to_string_pretty(&wire_record)
 		.map_err(|error| MonochangeError::Io(format!("serialize release record: {error}")))
 }
 
-/// Serialize a legacy [`ReleaseRecord`] through
-/// [`serialize_durable_cohort_release_record`].
-pub(crate) fn serialize_durable_release_record(record: &ReleaseRecord) -> MonochangeResult<String> {
-	serialize_durable_cohort_release_record(&monochange_core::cohort::CohortReleaseRecord::from(
-		record.clone(),
-	))
-}
-
-pub(crate) fn write_release_record_file(
+pub(crate) fn write_release_record_file_for_cohort(
 	root: &Path,
 	source: Option<&SourceConfiguration>,
 	manifest: &ReleaseManifest,
-) -> MonochangeResult<PathBuf> {
-	write_release_record_file_with_cut_base(root, source, manifest, None)
-}
-
-pub(crate) fn write_release_record_file_with_cut_base(
-	root: &Path,
-	source: Option<&SourceConfiguration>,
-	manifest: &ReleaseManifest,
+	cohort: &monochange_core::cohort::CohortSelector,
 	cut_base_commit: Option<&str>,
 ) -> MonochangeResult<PathBuf> {
-	let paths = ReleasePaths::from_manifest(root, manifest);
+	let paths = ReleasePaths::from_manifest_for_cohort(root, manifest, cohort);
 
 	// If the record already exists, return it without overwriting so that
 	// subsequent PrepareRelease steps (for example during `monochange release-pr`)
 	// do not produce a dirty working tree.
 	if paths.absolute.is_file() {
-		add_to_dedup_index(root, &paths.hash).ok();
+		add_to_dedup_index_for_cohort(root, cohort, &paths.hash).ok();
 
 		return Ok(paths.absolute);
 	}
 
 	let record = build_release_record_with_cut_base(source, manifest, cut_base_commit);
-	deduplicate_overlapping_release_records(
+	deduplicate_overlapping_release_records_for_cohort(
 		root,
 		&record.release_targets,
 		paths.absolute.parent().unwrap_or(root),
+		cohort,
 	)?;
-	let json = serialize_durable_release_record(&record)?;
+	let cohort_record = monochange_core::cohort::CohortReleaseRecord {
+		record,
+		cohort: cohort.as_named().map(str::to_string),
+		handoff_changesets: Vec::new(),
+	};
+	let json = serialize_durable_cohort_release_record(&cohort_record)?;
 	fs::create_dir_all(paths.absolute.parent().unwrap_or(root))
 		.map_err(|error| MonochangeError::Io(format!("create release record dir: {error}")))?;
 	fs::write(&paths.absolute, json)
 		.map_err(|error| MonochangeError::Io(format!("write release record: {error}")))?;
-	add_to_dedup_index(root, &paths.hash)?;
+	add_to_dedup_index_for_cohort(root, cohort, &paths.hash)?;
 	Ok(paths.absolute)
 }
 
@@ -1883,21 +1900,21 @@ fn compare_json_strings(json1: &str, json2: &str) -> bool {
 		_ => false,
 	}
 }
-
 /// Validate the expected release record before deduplicating overlapping records.
-/// Called by `commit_release` to guard against stale or missing records between
+/// Called by `commit_release_for_cohort` to guard against stale or missing records between
 /// `prepare_release` and `commit_release`.
 ///
 /// Every field is compared with the prepared manifest. The record's valid
 /// creation timestamp is preserved because the manifest does not store it;
 /// preparing and committing at different times must not invalidate the record.
-pub(crate) fn validate_release_record_file(
+pub(crate) fn validate_release_record_file_for_cohort(
 	root: &Path,
 	source: Option<&SourceConfiguration>,
 	manifest: &ReleaseManifest,
+	cohort: &monochange_core::cohort::CohortSelector,
 	update_release_json: bool,
 ) -> MonochangeResult<PathBuf> {
-	let paths = ReleasePaths::from_manifest(root, manifest);
+	let paths = ReleasePaths::from_manifest_for_cohort(root, manifest, cohort);
 	let existing = if paths.absolute.is_file() {
 		Some(
 			fs::read_to_string(&paths.absolute)
@@ -1906,20 +1923,30 @@ pub(crate) fn validate_release_record_file(
 	} else {
 		None
 	};
+
 	let mut record = build_release_record(source, manifest);
 
 	if let Some(existing_record) = existing
 		.as_deref()
-		.and_then(|json| serde_json::from_str::<ReleaseRecord>(json).ok())
+		.and_then(|json| {
+			serde_json::from_str::<monochange_core::cohort::CohortReleaseRecord>(json).ok()
+		})
+		.filter(|existing_record| cohort.matches_record(existing_record))
 	{
-		if chrono::DateTime::parse_from_rfc3339(&existing_record.created_at).is_ok() {
-			record.created_at = existing_record.created_at;
+		if chrono::DateTime::parse_from_rfc3339(&existing_record.record.created_at).is_ok() {
+			record.created_at = existing_record.record.created_at;
 		}
-		if existing_record.cut_base_commit.is_some() {
-			record.cut_base_commit = existing_record.cut_base_commit;
+
+		if existing_record.record.cut_base_commit.is_some() {
+			record.cut_base_commit = existing_record.record.cut_base_commit;
 		}
 	}
-	let json = serialize_durable_release_record(&record)?;
+	let cohort_record = monochange_core::cohort::CohortReleaseRecord {
+		record,
+		cohort: cohort.as_named().map(str::to_string),
+		handoff_changesets: Vec::new(),
+	};
+	let json = serialize_durable_cohort_release_record(&cohort_record)?;
 
 	if let Some(existing) = existing {
 		if !compare_json_strings(&existing, &json) {
@@ -1947,10 +1974,11 @@ pub(crate) fn validate_release_record_file(
 		)));
 	}
 
-	deduplicate_overlapping_release_records(
+	deduplicate_overlapping_release_records_for_cohort(
 		root,
-		&record.release_targets,
+		&cohort_record.record.release_targets,
 		paths.absolute.parent().unwrap_or(root),
+		cohort,
 	)?;
 	Ok(paths.absolute)
 }
@@ -1958,24 +1986,25 @@ pub(crate) fn validate_release_record_file(
 /// Derived filesystem paths for a release record.
 ///
 /// The record path is a deterministic function of the manifest's
-/// `release_targets`. It is computed on demand rather than stored in the
-/// manifest so that the manifest remains portable and the path format can
-/// evolve without invalidating cached manifests.
+/// `release_targets` and cohort selector. Named cohorts use
+/// `.monochange/releases/<cohort>-<hash>/release.json` while the default cohort
+/// keeps `.monochange/releases/<hash>/release.json`.
 pub(crate) struct ReleasePaths {
 	/// Hexadecimal hash derived from the release targets.
 	pub hash: String,
-	/// Path relative to the workspace root (`.monochange/releases/<hash>/release.json`).
+	/// Path relative to the workspace root.
 	pub relative: PathBuf,
 	/// Absolute path resolved against the workspace root.
 	pub absolute: PathBuf,
 }
 
-/// Compute the record paths for a set of release targets.
-///
-/// Callers that only have targets (not a full manifest or record) use this to
-/// check whether a release record already exists.
-pub(crate) fn release_record_paths(root: &Path, targets: &[ReleaseManifestTarget]) -> ReleasePaths {
-	ReleasePaths::from_manifest_targets(root, targets)
+/// Compute the record paths for a set of release targets in `cohort`.
+pub(crate) fn release_record_paths_for_cohort(
+	root: &Path,
+	targets: &[ReleaseManifestTarget],
+	cohort: &monochange_core::cohort::CohortSelector,
+) -> ReleasePaths {
+	ReleasePaths::from_manifest_targets_for_cohort(root, targets, cohort)
 }
 
 impl ReleasePaths {
@@ -1983,36 +2012,45 @@ impl ReleasePaths {
 	///
 	/// Use this when you have the record in hand to avoid rebuilding it.
 	pub fn from_record(root: &Path, record: &ReleaseRecord) -> Self {
-		let hash = release_targets_hash(&record.release_targets);
-		let relative = PathBuf::from(".monochange/releases")
-			.join(&hash)
-			.join("release.json");
-		let absolute = root.join(&relative);
-		Self {
-			hash,
-			relative,
-			absolute,
-		}
+		Self::from_targets_and_cohort(
+			root,
+			&record.release_targets,
+			&monochange_core::cohort::CohortSelector::Default,
+		)
 	}
 
-	/// Compute paths directly from a `ReleaseManifest`.
-	///
-	/// This builds the intermediate `ReleaseRecord` internally, so prefer
-	/// `from_record` when the record is already available.
-	/// Compute paths directly from a `ReleaseManifest`.
-	///
-	/// Unlike `from_record`, this does **not** build the intermediate
-	/// `ReleaseRecord`. The hash is derived from `manifest.release_targets`
-	/// directly so callers can check file existence before doing expensive work.
-	pub fn from_manifest(root: &Path, manifest: &ReleaseManifest) -> Self {
-		Self::from_manifest_targets(root, &manifest.release_targets)
+	/// Compute paths directly from a `ReleaseManifest` for `cohort`.
+	pub fn from_manifest_for_cohort(
+		root: &Path,
+		manifest: &ReleaseManifest,
+		cohort: &monochange_core::cohort::CohortSelector,
+	) -> Self {
+		Self::from_manifest_targets_for_cohort(root, &manifest.release_targets, cohort)
 	}
 
-	/// Compute paths from release targets alone.
-	pub fn from_manifest_targets(root: &Path, release_targets: &[ReleaseManifestTarget]) -> Self {
+	/// Compute paths from release targets alone for `cohort`.
+	pub fn from_manifest_targets_for_cohort(
+		root: &Path,
+		release_targets: &[ReleaseManifestTarget],
+		cohort: &monochange_core::cohort::CohortSelector,
+	) -> Self {
+		Self::from_targets_and_cohort(root, release_targets, cohort)
+	}
+
+	fn from_targets_and_cohort<T: ReleaseTargetIdentity>(
+		root: &Path,
+		release_targets: &[T],
+		cohort: &monochange_core::cohort::CohortSelector,
+	) -> Self {
 		let hash = release_targets_hash(release_targets);
+
+		let dir_name = match cohort.as_named() {
+			Some(cohort_id) => format!("{cohort_id}-{hash}"),
+			None => hash.clone(),
+		};
+
 		let relative = PathBuf::from(".monochange/releases")
-			.join(&hash)
+			.join(dir_name)
 			.join("release.json");
 		let absolute = root.join(&relative);
 		Self {
@@ -2088,26 +2126,25 @@ impl ReleaseTargetIdentity for ReleaseRecordTarget {
 	}
 }
 
-fn deduplicate_overlapping_release_records(
+fn deduplicate_overlapping_release_records_for_cohort(
 	root: &Path,
 	release_targets: &[ReleaseRecordTarget],
 	current_record_dir: &Path,
+	cohort: &monochange_core::cohort::CohortSelector,
 ) -> MonochangeResult<()> {
 	let hash = release_targets_hash(release_targets);
-	let already_deduped = DEDUPLICATED_CACHE
-		.with(|cache| cache.borrow().contains(&(root.to_path_buf(), hash.clone())));
+	let cache_key = (root.to_path_buf(), cohort.id().to_string(), hash.clone());
+	let already_deduped = DEDUPLICATED_CACHE.with(|cache| cache.borrow().contains(&cache_key));
 
 	if already_deduped {
 		return Ok(());
 	}
 
-	let persistent_index = load_dedup_index(root);
+	let persistent_index = load_dedup_index_for_cohort(root, cohort);
 
 	if persistent_index.contains(&hash) {
 		DEDUPLICATED_CACHE.with(|cache| {
-			cache
-				.borrow_mut()
-				.insert((root.to_path_buf(), hash.clone()));
+			cache.borrow_mut().insert(cache_key.clone());
 		});
 
 		return Ok(());
@@ -2148,43 +2185,57 @@ fn deduplicate_overlapping_release_records(
 		let Ok(content) = fs::read_to_string(&record_file) else {
 			continue;
 		};
-		let Ok(existing) = serde_json::from_str::<ReleaseRecord>(&content) else {
+		let Ok(existing) =
+			serde_json::from_str::<monochange_core::cohort::CohortReleaseRecord>(&content)
+		else {
 			continue;
 		};
+		if !cohort.matches_record(&existing) {
+			continue;
+		}
+
 		let has_overlap = existing
+			.record
 			.release_targets
 			.iter()
 			.any(|t| new_tags.contains(&(t.id.as_str(), t.version.as_str())));
 
 		if has_overlap {
-			let hash_to_remove = release_targets_hash(&existing.release_targets);
+			let hash_to_remove = release_targets_hash(&existing.record.release_targets);
 			fs::remove_dir_all(&path).map_err(|error| {
 				MonochangeError::Io(format!("remove stale release record dir: {error}"))
 			})?;
-			remove_from_dedup_index(root, &hash_to_remove).ok();
+			remove_from_dedup_index_for_cohort(root, cohort, &hash_to_remove).ok();
 		}
 	}
 
 	DEDUPLICATED_CACHE.with(|cache| {
-		cache
-			.borrow_mut()
-			.insert((root.to_path_buf(), hash.clone()));
+		cache.borrow_mut().insert(cache_key);
 	});
-	add_to_dedup_index(root, &hash)?;
+	add_to_dedup_index_for_cohort(root, cohort, &hash)?;
 
 	Ok(())
 }
 
-pub(crate) async fn commit_release(
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn commit_release_for_cohort(
 	root: &Path,
 	context: &CliContext,
 	source: Option<&SourceConfiguration>,
 	manifest: &ReleaseManifest,
+	cohort: &monochange_core::cohort::CohortSelector,
 	no_verify: bool,
 	update_release_json: bool,
 	stage_all: bool,
 ) -> MonochangeResult<CommitReleaseReport> {
-	let prepared = prepare_release_commit(root, context, source, manifest, update_release_json)?;
+	let prepared = prepare_release_commit_for_cohort(
+		root,
+		context,
+		source,
+		manifest,
+		cohort,
+		update_release_json,
+	)?;
 
 	if !context.dry_run {
 		if let Some(source) = source
@@ -2194,6 +2245,7 @@ pub(crate) async fn commit_release(
 				Some(commit) => commit.to_string(),
 				None => git_head_commit(root).await?,
 			};
+
 			let cut = monochange_hosting::cut::resolve_cut_branches(source, manifest);
 			git_support::git_create_or_update_branch(root, &cut.cut_base_branch, &cut_base_commit)
 				.await?;
@@ -2205,7 +2257,6 @@ pub(crate) async fn commit_release(
 		} else {
 			git_stage_paths(root, &prepared.tracked_paths).await?;
 		}
-
 		// patch-coverage:ignore-end
 		git_commit_paths(root, &prepared.message, no_verify).await?;
 	}
@@ -2238,11 +2289,12 @@ struct PreparedReleaseCommit {
 
 /// Validate the release record and collect the commit message and tracked
 /// paths shared by the local and hosted commit backends.
-fn prepare_release_commit(
+fn prepare_release_commit_for_cohort(
 	root: &Path,
 	context: &CliContext,
 	source: Option<&SourceConfiguration>,
 	manifest: &ReleaseManifest,
+	cohort: &monochange_core::cohort::CohortSelector,
 	update_release_json: bool,
 ) -> MonochangeResult<PreparedReleaseCommit> {
 	let tracked_paths = tracked_release_pull_request_paths(context, manifest);
@@ -2253,15 +2305,23 @@ fn prepare_release_commit(
 	// Report the expected record path instead; the real run still validates
 	// (or writes) the record.
 	let release_record_path = if context.dry_run {
-		release_record_paths(root, &manifest.release_targets).absolute
+		release_record_paths_for_cohort(root, &manifest.release_targets, cohort).absolute
 	} else {
 		// Runtime commands still select their own release branch. Only the
 		// prepared record retains the command that originally produced it.
 		let mut expected = manifest.clone();
+
 		if let Some(command) = &context.originating_command {
 			expected.command.clone_from(command);
 		}
-		validate_release_record_file(root, source, &expected, update_release_json)?
+
+		validate_release_record_file_for_cohort(
+			root,
+			source,
+			&expected,
+			cohort,
+			update_release_json,
+		)?
 	};
 
 	let mut tracked_paths = tracked_paths;
@@ -2333,7 +2393,6 @@ pub(crate) fn hosted_commit_options_from_step(
 		oidc_audience.as_deref(),
 	))
 }
-
 /// Build hosted commit options from resolved values, falling back to the
 /// public app and an audience derived from its host.
 #[must_use]
@@ -2354,7 +2413,6 @@ pub(crate) fn resolve_hosted_commit_options(
 		oidc_audience,
 	}
 }
-
 /// Derive the default OIDC audience from the hosted app URL host.
 #[must_use]
 fn hosted_oidc_audience(url: &str) -> String {
@@ -2370,23 +2428,30 @@ fn hosted_oidc_audience(url: &str) -> String {
 /// The release is still computed locally; only the commit is delegated so
 /// the resulting commit is created by the monochange bot identity, is
 /// verified by GitHub, and triggers the repository's normal workflows.
-pub(crate) async fn hosted_commit_release(
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn hosted_commit_release_for_cohort(
 	root: &Path,
 	context: &CliContext,
 	source: Option<&SourceConfiguration>,
 	manifest: &ReleaseManifest,
+	cohort: &monochange_core::cohort::CohortSelector,
 	update_release_json: bool,
 	stage_all: bool,
 	options: &HostedCommitOptions,
 ) -> MonochangeResult<CommitReleaseReport> {
-	let mut prepared =
-		prepare_release_commit(root, context, source, manifest, update_release_json)?;
+	let mut prepared = prepare_release_commit_for_cohort(
+		root,
+		context,
+		source,
+		manifest,
+		cohort,
+		update_release_json,
+	)?;
 	prepared.tracked_paths = hosted_commit_paths(root, &prepared.tracked_paths, stage_all).await?;
 	let body = prepared.message.body.clone().unwrap_or_default();
 	let mut branches = hosted_commit_branches(source, &manifest.command);
 	let mut cut_base_branch = None;
 	let mut allow_base_ancestor = false;
-
 	if let Some(source) = source
 		&& source.pull_requests.strategy.is_cut()
 	{
@@ -2398,9 +2463,11 @@ pub(crate) async fn hosted_commit_release(
 
 	let mut request =
 		build_hosted_commit_request(root, &prepared, context.dry_run, &branches).await?;
+
 	if let Some(cut_commit) = context.cut_context.cut_base_commit.as_deref() {
 		request.base_commit = cut_commit.to_string();
 	}
+
 	request.cut_base_branch = cut_base_branch;
 	request.allow_base_ancestor = allow_base_ancestor;
 	let response = if context.dry_run {
@@ -2454,6 +2521,7 @@ async fn hosted_commit_paths(
 				.map_or(path.clone(), Path::to_path_buf)
 		})
 		.collect::<BTreeSet<_>>();
+
 	if stage_all {
 		paths.extend(git_changed_paths(root).await?);
 	}
@@ -2790,7 +2858,6 @@ pub(crate) async fn hosted_release_request_result_with_options(
 		_ => format!("{repository} (no pull request) via monochange app"),
 	})
 }
-
 /// Resolve the bearer token for a monochange app request.
 ///
 /// `operation` names the hosted operation in error messages so a workflow
@@ -2813,13 +2880,11 @@ pub(crate) async fn hosted_app_bearer_token(
 		}
 	}
 }
-
 /// Resolve the bearer token for the hosted release commit and release request
 /// operations.
 async fn hosted_commit_bearer_token(options: &HostedCommitOptions) -> MonochangeResult<String> {
 	hosted_app_bearer_token(options, "CommitRelease").await
 }
-
 fn hosted_monochange_token(operation: &str) -> MonochangeResult<String> {
 	std::env::var("MONOCHANGE_TOKEN").map_err(|_| {
 		MonochangeError::Config(format!(
@@ -2827,12 +2892,10 @@ fn hosted_monochange_token(operation: &str) -> MonochangeResult<String> {
 		))
 	})
 }
-
 #[derive(serde::Deserialize)]
 struct GithubActionsOidcResponse {
 	value: String,
 }
-
 /// Waits between attempts at GitHub's OIDC endpoint. It answers with a short
 /// burst of 5xx statuses during incidents, so the token request retries like
 /// `getIDToken` in `@actions/core` before the release fails.
@@ -2841,7 +2904,6 @@ const HOSTED_OIDC_RETRY_DELAYS: [Duration; 3] = [
 	Duration::from_secs(5),
 	Duration::from_secs(10),
 ];
-
 /// Request a GitHub Actions OIDC token for the configured audience.
 async fn hosted_github_actions_oidc_token(
 	options: &HostedCommitOptions,
@@ -2867,7 +2929,6 @@ async fn hosted_github_actions_oidc_token(
 	)
 	.await
 }
-
 /// Fetch the OIDC token, retrying connection failures and 5xx statuses after
 /// each of `retry_delays`.
 async fn request_github_actions_oidc_token(
@@ -2887,12 +2948,15 @@ async fn request_github_actions_oidc_token(
 			Ok(response) if response.status() == reqwest::StatusCode::TOO_MANY_REQUESTS => {
 				Some(RetryReason::RateLimited)
 			}
+
 			Ok(response) if response.status().is_server_error() => {
 				status_detail = format!("HTTP {}", response.status().as_u16());
 				Some(RetryReason::Failed(&status_detail))
 			}
+
 			Ok(_) => None,
 		};
+
 		match (delays.next(), reason) {
 			(Some(delay), Some(reason)) => {
 				let operation = format!("the {operation} OIDC token request");
@@ -2909,6 +2973,7 @@ async fn request_github_actions_oidc_token(
 			_ => break result,
 		}
 	};
+
 	let response = response.map_err(|error| {
 		MonochangeError::Config(format!(
 			"hosted {operation} OIDC token request failed after {attempts} attempts: {error}. \
@@ -2917,6 +2982,7 @@ async fn request_github_actions_oidc_token(
 	})?;
 
 	let status = response.status();
+
 	if status.is_server_error() {
 		return Err(MonochangeError::Config(format!(
 			"hosted {operation} OIDC token request failed with status {status} after \
@@ -2924,6 +2990,7 @@ async fn request_github_actions_oidc_token(
 			 is a GitHub outage rather than a problem with this workspace; rerun the job."
 		)));
 	}
+
 	if status == reqwest::StatusCode::TOO_MANY_REQUESTS {
 		return Err(MonochangeError::Config(format!(
 			"hosted {operation} OIDC token request was still rate limited after {attempts} \
@@ -2931,6 +2998,7 @@ async fn request_github_actions_oidc_token(
 			 a few minutes."
 		)));
 	}
+
 	if !status.is_success() {
 		return Err(MonochangeError::Config(format!(
 			"hosted {operation} OIDC token request failed with status {status}. Check that \
