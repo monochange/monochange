@@ -116,7 +116,8 @@ fn cohorts_list_json_inspects_valid_cut_cohorts_and_no_cohorts_baseline() {
 	insta::assert_json_snapshot!("cohorts_list_no_cohorts_json", legacy_parsed);
 }
 
-/// Render one invocation as a snapshot-friendly block of status and streams.
+/// Render one invocation as a snapshot-friendly block of status and streams,
+/// without the trailing whitespace clap adds to long help.
 fn invocation_report(root: &Path, args: &[&str]) -> String {
 	let output = run_monochange(root, args);
 
@@ -127,6 +128,10 @@ fn invocation_report(root: &Path, args: &[&str]) -> String {
 		stderr_str(&output)
 	)
 	.replace(&root.display().to_string(), "<WORKSPACE>")
+	.lines()
+	.map(str::trim_end)
+	.collect::<Vec<_>>()
+	.join("\n")
 }
 
 #[rstest]
