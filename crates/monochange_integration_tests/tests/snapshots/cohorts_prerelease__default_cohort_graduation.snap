@@ -1,0 +1,23 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_prerelease.rs
+expression: graduated
+---
+{
+  "cohort": "default",
+  "committed_state_changes": [
+    "D .monochange/prerelease-state.json"
+  ],
+  "pending_changesets": [
+    ".changeset/api-1.md",
+    ".changeset/sdk-1.md",
+    ".changeset/web-1.md"
+  ],
+  "state_versions": {
+    ".monochange/prerelease-state/backend.json": {
+      "cargo:crates/api/Cargo.toml": "1.0.0 -> 1.1.0-alpha.0"
+    }
+  },
+  "versions": {
+    "docs": "1.1.0"
+  }
+}

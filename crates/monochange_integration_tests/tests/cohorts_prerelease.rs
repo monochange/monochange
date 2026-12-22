@@ -299,6 +299,26 @@ fn interleaved_cohort_releases_only_touch_their_own_prerelease_state() {
 }
 
 #[test]
+fn default_cohort_graduation_commits_only_its_own_state_deletion() {
+	let tempdir = setup("workspace", &[]);
+	let root = tempdir.path();
+	release(root, "backend");
+	release(root, "default");
+	let backend_state = state_files(root)[BACKEND_STATE].clone();
+
+	// `release` fails when the release commit leaves the tree dirty.
+	apply_overlay(root, "default-stable");
+	let graduated = release(root, "default");
+
+	assert_eq!(
+		state_files(root),
+		BTreeMap::from([(BACKEND_STATE.to_string(), backend_state)])
+	);
+	run_ok(root, &["step", "validate"]);
+	assert_json_snapshot!("default_cohort_graduation", graduated);
+}
+
+#[test]
 fn stable_consumers_are_handed_the_graduated_version_only() {
 	let tempdir = setup("workspace", &["web-depends-on-api"]);
 	let root = tempdir.path();

@@ -736,7 +736,7 @@ Prerelease state is committed per cohort, so preparing one cohort never changes 
 | `default`, and workspaces without `[cohort]` | `.monochange/prerelease-state.json`          |
 | `[cohort.<id>]`                              | `.monochange/prerelease-state/<cohort>.json` |
 
-When every member of a named cohort graduates to stable, `PrepareRelease` deletes that cohort's file and lists it in `changed_files`, so the release commit carries the deletion. Commit both locations; only `.monochange/local/` is ignored.
+When every member of a cohort, including `default`, graduates to stable, `PrepareRelease` deletes that cohort's file and lists it in `changed_files`, so the release commit carries the deletion. Commit both locations; only `.monochange/local/` is ignored.
 
 Adding, renaming, or removing a cohort changes which file its members use. monochange never moves the entries itself: `prepare-release` stops for the affected cohorts, and `monochange step validate` lists every entry that is in the wrong file. For a workspace that already has prerelease state, move it in the same change that adds `[cohort.<id>]`:
 

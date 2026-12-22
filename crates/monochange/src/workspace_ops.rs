@@ -3875,7 +3875,7 @@ pub(crate) async fn prepare_release_execution_with_loaded_for_cohort(
 
 	// A graduated cohort's release commit must carry the state deletion: state
 	// that survives in git would become the next release's planning baseline.
-	if should_delete_prerelease_state && !cohort.is_default() {
+	if should_delete_prerelease_state && cohorts_configured {
 		changed_files.push(prerelease_state_relative_path(cohort));
 	}
 
