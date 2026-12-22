@@ -2,7 +2,7 @@
 
 use std::time::Duration as StdDuration;
 
-use sqlx::SqlitePool;
+use monochange_app_db::DbPool;
 use tokio::task::JoinHandle;
 use tracing::error;
 use tracing::info;
@@ -87,7 +87,7 @@ impl Default for AutomationRuntimeConfig {
 /// dry-run so local app startup can exercise durable scheduling without GitHub
 /// credentials or repository writes.
 pub fn spawn_sqlite_automation_worker(
-	pool: SqlitePool,
+	pool: DbPool,
 	config: AutomationRuntimeConfig,
 ) -> Option<JoinHandle<()>> {
 	if !config.enabled {
@@ -101,7 +101,7 @@ pub fn spawn_sqlite_automation_worker(
 	})
 }
 
-fn spawn_dry_run_worker(pool: SqlitePool, config: AutomationRuntimeConfig) -> JoinHandle<()> {
+fn spawn_dry_run_worker(pool: DbPool, config: AutomationRuntimeConfig) -> JoinHandle<()> {
 	tokio::spawn(async move {
 		info!(
 			worker_id = %config.worker_id,

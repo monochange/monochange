@@ -3,6 +3,7 @@
 #![allow(clippy::disallowed_methods)]
 
 use super::consume_state;
+use crate::sql;
 
 async fn pool() -> crate::DbPool {
 	let pool = crate::create_pool("sqlite::memory:").await.unwrap();
@@ -42,15 +43,12 @@ async fn concurrent_claims_have_one_winner() {
 
 #[tokio::test]
 async fn a_queued_replay_cannot_reclaim_a_pruned_expired_nonce() {
-	let pool = sqlx::sqlite::SqlitePoolOptions::new()
-		.max_connections(1)
-		.connect("sqlite::memory:")
-		.await
-		.unwrap();
-	crate::run_migrations(&pool).await.unwrap();
+	// An in-memory database has one connection, so an open transaction makes
+	// every other request wait for it.
+	let pool = pool().await;
 	let expiry = chrono::Utc::now().timestamp() + 2;
 	assert!(consume_state(&pool, "queued-replay", expiry).await.unwrap());
-	let mut connection = pool.acquire().await.unwrap();
+	let connection = pool.begin().await.unwrap();
 	let replay = consume_state(&pool, "queued-replay", expiry);
 	tokio::pin!(replay);
 
@@ -62,20 +60,20 @@ async fn a_queued_replay_cannot_reclaim_a_pruned_expired_nonce() {
 	);
 	assert!(chrono::Utc::now().timestamp() < expiry);
 	tokio::time::sleep(std::time::Duration::from_secs(2)).await;
-	let expired: bool = sqlx::query_scalar("SELECT unixepoch() >= $1")
+	let expired: bool = sql::query("SELECT unixepoch() >= ?1")
 		.bind(expiry)
-		.fetch_one(&mut *connection)
+		.one(&connection)
 		.await
 		.unwrap();
 	assert!(expired);
 
 	// A different callback prunes the used nonce before the queued replay resumes.
-	let pruned = sqlx::query("DELETE FROM oauth_state_uses WHERE expires_at <= unixepoch()")
-		.execute(&mut *connection)
+	let pruned = sql::query("DELETE FROM oauth_state_uses WHERE expires_at <= unixepoch()")
+		.execute(&connection)
 		.await
 		.unwrap();
-	assert_eq!(pruned.rows_affected(), 1);
-	drop(connection);
+	assert_eq!(pruned, 1);
+	connection.commit().await.unwrap();
 
 	assert!(!replay.await.unwrap());
 }
@@ -84,15 +82,15 @@ async fn a_queued_replay_cannot_reclaim_a_pruned_expired_nonce() {
 async fn expired_states_are_refused_and_old_rows_are_pruned() {
 	let pool = pool().await;
 	let now = chrono::Utc::now().timestamp();
-	sqlx::query("INSERT INTO oauth_state_uses (nonce, expires_at) VALUES ('old', $1)")
+	sql::query("INSERT INTO oauth_state_uses (nonce, expires_at) VALUES ('old', ?1)")
 		.bind(now - 1)
 		.execute(&pool)
 		.await
 		.unwrap();
 
 	assert!(!consume_state(&pool, "expired", now - 1).await.unwrap());
-	let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM oauth_state_uses")
-		.fetch_one(&pool)
+	let count: i64 = sql::query("SELECT COUNT(*) FROM oauth_state_uses")
+		.one(&pool)
 		.await
 		.unwrap();
 	assert_eq!(count, 0);
@@ -101,7 +99,9 @@ async fn expired_states_are_refused_and_old_rows_are_pruned() {
 #[tokio::test]
 async fn storage_failure_cannot_claim_a_state() {
 	let pool = pool().await;
-	pool.close().await;
+	pool.run_script("ALTER TABLE oauth_state_uses RENAME TO oauth_state_uses_unavailable")
+		.await
+		.unwrap();
 
 	assert!(
 		consume_state(&pool, "unused", chrono::Utc::now().timestamp() + 600)
@@ -112,25 +112,22 @@ async fn storage_failure_cannot_claim_a_state() {
 
 #[tokio::test]
 async fn migration_can_be_rolled_back_and_reapplied() {
-	use crate::SqlMigration;
-
 	let pool = pool().await;
-	let writer = crate::CreateOAuthStateUses;
+	let migration = crate::MIGRATIONS
+		.iter()
+		.find(|migration| migration.name == "006_create_oauth_state_uses")
+		.unwrap();
 
-	for statement in writer.down_sql() {
-		sqlx::query(&statement).execute(&pool).await.unwrap();
-	}
-
+	pool.run_script(migration.down.as_deref().unwrap())
+		.await
+		.unwrap();
 	assert!(
 		consume_state(&pool, "unused", chrono::Utc::now().timestamp() + 600)
 			.await
 			.is_err()
 	);
 
-	for statement in writer.up_sql() {
-		sqlx::query(&statement).execute(&pool).await.unwrap();
-	}
-
+	pool.run_script(&migration.sql).await.unwrap();
 	assert!(
 		consume_state(&pool, "unused", chrono::Utc::now().timestamp() + 600)
 			.await

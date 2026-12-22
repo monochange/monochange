@@ -28,6 +28,28 @@ pub struct AccessibleRepository {
 	pub organization_id: Option<i32>,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+impl monochange_app_db::sql::FromRow for AccessibleRepository {
+	fn from_row(row: &mut monochange_app_db::sql::Row) -> Result<Self, monochange_app_db::DbError> {
+		Ok(Self {
+			info: RepoInfo {
+				id: row.take()?,
+				github_full_name: row.take()?,
+				github_private: row.take()?,
+				plan_tier: row.take()?,
+				installation_login: row.take()?,
+				installation_suspended: row.take()?,
+			},
+			github_repo_id: row.take()?,
+			installation_id: row.take()?,
+			github_installation_id: row.take()?,
+			github_account_id: row.take()?,
+			account_type: row.take()?,
+			organization_id: row.take()?,
+		})
+	}
+}
+
 /// The signed-in user's id, or `None` without a session cookie.
 ///
 /// # Errors
@@ -48,10 +70,10 @@ pub async fn signed_in_user_id() -> Result<Option<i32>, server_fn::ServerFnError
 }
 
 /// Log a repository database failure internally and return a stable generic
-/// storage error to browser callers without exposing `SQLx` or schema details.
+/// storage error to browser callers without exposing `SQLite` or schema details.
 #[cfg(not(target_arch = "wasm32"))]
-fn storage_err(error: impl std::fmt::Display) -> server_fn::ServerFnError {
-	tracing::error!(%error, "repository database error");
+fn storage_err(error: impl std::error::Error) -> server_fn::ServerFnError {
+	tracing::error!(error = %monochange_app_db::describe(&error), "repository database error");
 	server_fn::ServerFnError::new("Repository storage is temporarily unavailable.")
 }
 
@@ -64,44 +86,21 @@ pub async fn accessible_repositories(
 ) -> Result<Vec<AccessibleRepository>, server_fn::ServerFnError> {
 	use std::collections::HashMap;
 
-	use sqlx::Row;
-
-	let rows = sqlx::query(
-		"SELECT r.id, r.github_repo_id, r.github_full_name, r.github_private, r.plan_tier,
-		        i.id AS installation_id, i.github_installation_id, i.github_account_id,
-		        i.github_account_login, i.github_account_type, i.target_type, i.organization_id
+	let mut candidates: Vec<AccessibleRepository> = monochange_app_db::sql::query(
+		"SELECT r.id, r.github_full_name, r.github_private, r.plan_tier,
+		        i.github_account_login, i.target_type = 'suspended' AS suspended,
+		        r.github_repo_id, i.id AS installation_id, i.github_installation_id,
+		        i.github_account_id, i.github_account_type, i.organization_id
 		 FROM repositories r
 		 JOIN installations i ON r.installation_id = i.id
-		 WHERE i.user_id = $1 AND i.provider = $2 AND r.provider = $2
+		 WHERE i.user_id = ?1 AND i.provider = ?2 AND r.provider = ?2
 		 ORDER BY r.github_full_name COLLATE NOCASE",
 	)
 	.bind(user_id)
 	.bind(monochange_app_db::projects::GITHUB)
-	.fetch_all(&state.db)
+	.all(&state.db)
 	.await
 	.map_err(storage_err)?;
-
-	let mut candidates: Vec<_> = rows
-		.into_iter()
-		.map(|row| {
-			AccessibleRepository {
-				info: RepoInfo {
-					id: row.get("id"),
-					github_full_name: row.get("github_full_name"),
-					github_private: row.get("github_private"),
-					plan_tier: row.get("plan_tier"),
-					installation_login: row.get("github_account_login"),
-					installation_suspended: row.get::<String, _>("target_type") == "suspended",
-				},
-				github_repo_id: row.get("github_repo_id"),
-				installation_id: row.get("installation_id"),
-				github_installation_id: row.get("github_installation_id"),
-				github_account_id: row.get("github_account_id"),
-				account_type: row.get("github_account_type"),
-				organization_id: row.get("organization_id"),
-			}
-		})
-		.collect();
 	link_legacy_installations(state, &mut candidates).await?;
 	// Collect unique organization identities that need GitHub ownership verification.
 	let mut org_ids: Vec<i32> = candidates
@@ -229,13 +228,9 @@ async fn link_legacy_installations(
 			);
 			continue;
 		};
-		let mut transaction = state
-			.db
-			.begin_with("BEGIN IMMEDIATE")
-			.await
-			.map_err(storage_err)?;
+		let transaction = state.db.begin().await.map_err(storage_err)?;
 		let outcome = monochange_app_db::projects::link_installation_organization(
-			&mut transaction,
+			&transaction,
 			installation_id,
 			&account,
 		)

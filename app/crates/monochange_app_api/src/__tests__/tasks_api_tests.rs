@@ -6,6 +6,7 @@
 use axum::body::Body;
 use axum::http::Request;
 use axum::http::StatusCode;
+use monochange_app_db::sql;
 use monochange_app_feedback::FeedbackKind;
 use monochange_app_feedback::FeedbackSubmission;
 use monochange_app_feedback::IssueRef;
@@ -29,11 +30,11 @@ async fn state() -> AppState {
 		.await
 		.unwrap();
 	monochange_app_db::run_migrations(&db).await.unwrap();
-	sqlx::query("INSERT INTO organizations (id, github_id, github_login) VALUES (1, 5001, 'acme')")
+	sql::query("INSERT INTO organizations (id, github_id, github_login) VALUES (1, 5001, 'acme')")
 		.execute(&db)
 		.await
 		.unwrap();
-	sqlx::query(
+	sql::query(
 		"INSERT INTO projects (id, organization_id, slug, name) VALUES (1, 1, 'invoices', 'Invoices')",
 	)
 	.execute(&db)

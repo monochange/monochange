@@ -20,6 +20,7 @@ use leptos_axum::ResponseOptions;
 use monochange_app_api::AppSecrets;
 use monochange_app_api::AppState;
 use monochange_app_api::oauth;
+use monochange_app_db::sql;
 
 use super::GitHubUserTokenResponse;
 use super::exchange_code;
@@ -72,11 +73,11 @@ async fn state_with_server(server: &MockServer) -> Arc<AppState> {
 
 async fn insert_expired_refreshable_user(state: &AppState) {
 	let now = chrono::Utc::now().timestamp();
-	sqlx::query(
+	sql::query(
 		"INSERT INTO users (
 			id, github_id, github_login, github_access_token, github_refresh_token,
 			github_access_token_expires_at, github_refresh_token_expires_at
-		 ) VALUES (1, 101, 'alice', 'old-access', 'old-refresh', $1, $2)",
+		 ) VALUES (1, 101, 'alice', 'old-access', 'old-refresh', ?1, ?2)",
 	)
 	.bind(now - 1)
 	.bind(now + 3600)
@@ -359,7 +360,11 @@ async fn replay_storage_failure_prevents_provider_exchange() {
 		.await;
 	let state = state_with_server(&server).await;
 	let pending = oauth::login_state(&state.jwt_secret).unwrap();
-	state.db.close().await;
+	state
+		.db
+		.run_script("ALTER TABLE oauth_state_uses RENAME TO oauth_state_uses_unavailable")
+		.await
+		.unwrap();
 	let (owner, _) = context(state.clone(), Some(pending.cookie.to_string()));
 	let result = owner
 		.with(|| ScopedFuture::new(exchange_code("unused-code".to_owned(), pending.state)))
@@ -681,12 +686,12 @@ async fn installation_authorization_exchanges_without_pkce_and_creates_a_session
 			.iter()
 			.any(|cookie| cookie.starts_with(oauth::SESSION_COOKIE_NAME))
 	);
-	let stored: (String, String, i64, i64) = sqlx::query_as(
+	let stored: (String, String, i64, i64) = sql::query(
 		"SELECT github_access_token, github_refresh_token,
 		        github_access_token_expires_at, github_refresh_token_expires_at
 		 FROM users WHERE github_id = 101",
 	)
-	.fetch_one(&state.db)
+	.one(&state.db)
 	.await
 	.unwrap();
 
@@ -767,11 +772,11 @@ async fn expired_github_app_token_is_refreshed_once_for_concurrent_requests() {
 	});
 	let state = state_with_server(&server).await;
 	let now = chrono::Utc::now().timestamp();
-	sqlx::query(
+	sql::query(
 		"INSERT INTO users (
 			id, github_id, github_login, github_access_token, github_refresh_token,
 			github_access_token_expires_at, github_refresh_token_expires_at
-		 ) VALUES (1, 101, 'alice', 'old-access', 'old-refresh', $1, $2)",
+		 ) VALUES (1, 101, 'alice', 'old-access', 'old-refresh', ?1, ?2)",
 	)
 	.bind(now - 1)
 	.bind(now + 3600)
@@ -786,12 +791,12 @@ async fn expired_github_app_token_is_refreshed_once_for_concurrent_requests() {
 	assert_eq!(first.unwrap(), "new-access");
 	assert_eq!(second.unwrap(), "new-access");
 	refresh.assert_calls(1);
-	let stored: (String, String, i64, i64) = sqlx::query_as(
+	let stored: (String, String, i64, i64) = sql::query(
 		"SELECT github_access_token, github_refresh_token,
 		        github_access_token_expires_at, github_refresh_token_expires_at
 		 FROM users WHERE id = 1",
 	)
-	.fetch_one(&state.db)
+	.one(&state.db)
 	.await
 	.unwrap();
 	assert!(monochange_app_api::token_vault::TokenVault::is_sealed(
@@ -882,11 +887,11 @@ async fn expired_refresh_credentials_require_a_new_sign_in_without_contacting_gi
 	});
 	let state = state_with_server(&server).await;
 	let now = chrono::Utc::now().timestamp();
-	sqlx::query(
+	sql::query(
 		"INSERT INTO users (
 			id, github_id, github_login, github_access_token, github_refresh_token,
 			github_access_token_expires_at, github_refresh_token_expires_at
-		 ) VALUES (1, 101, 'alice', 'old-access', 'old-refresh', $1, $2)",
+		 ) VALUES (1, 101, 'alice', 'old-access', 'old-refresh', ?1, ?2)",
 	)
 	.bind(now - 1)
 	.bind(now - 1)
@@ -962,8 +967,8 @@ async fn signing_in_after_a_global_revocation_mints_the_current_epoch() {
 	assert_eq!(epoch, 0);
 
 	// Sign out everywhere bumps the epoch and the old cookie stops resolving.
-	let user_id: i32 = sqlx::query_scalar("SELECT id FROM users WHERE github_id = 101")
-		.fetch_one(&state.db)
+	let user_id: i32 = sql::query("SELECT id FROM users WHERE github_id = 101")
+		.one(&state.db)
 		.await
 		.unwrap();
 	monochange_app_db::client_sessions::revoke_all_for_user(&state.db, user_id)
@@ -998,7 +1003,7 @@ async fn signing_in_after_a_global_revocation_mints_the_current_epoch() {
 #[tokio::test]
 async fn a_client_token_reads_the_session_of_its_own_account() {
 	let state = state().await;
-	sqlx::query("INSERT INTO users (id, github_id, github_login, github_access_token) VALUES (1, 101, 'alice', 'test-only-token')")
+	sql::query("INSERT INTO users (id, github_id, github_login, github_access_token) VALUES (1, 101, 'alice', 'test-only-token')")
 		.execute(&state.db)
 		.await
 		.unwrap();

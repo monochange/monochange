@@ -21,6 +21,7 @@ use monochange_app_api::AppSecrets;
 use monochange_app_api::AppState;
 use monochange_app_api::client_auth::HandoffError;
 use monochange_app_db::client_sessions;
+use monochange_app_db::sql;
 use monochange_shared::code_challenge;
 use serde_json::Value;
 use serde_json::json;
@@ -42,7 +43,7 @@ async fn state() -> Arc<AppState> {
 		.await
 		.unwrap();
 	monochange_app_db::run_migrations(&db).await.unwrap();
-	sqlx::query(
+	sql::query(
 		"INSERT INTO users (id, github_id, github_login, github_access_token)
 		 VALUES (1, 100, 'user-1', '')",
 	)

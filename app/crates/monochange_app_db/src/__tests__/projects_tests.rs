@@ -18,15 +18,16 @@ use super::list_projects;
 use super::project_repositories;
 use super::update_project;
 use crate::DbPool;
+use crate::sql;
 
 async fn pool() -> DbPool {
 	let pool = crate::create_pool("sqlite::memory:").await.unwrap();
 	crate::run_migrations(&pool).await.unwrap();
-	sqlx::query("INSERT INTO users (id, github_id, github_login, github_access_token) VALUES (1, 101, 'alice', '')")
+	sql::query("INSERT INTO users (id, github_id, github_login, github_access_token) VALUES (1, 101, 'alice', '')")
 		.execute(&pool)
 		.await
 		.unwrap();
-	sqlx::query("INSERT INTO installations (id, user_id, github_installation_id, github_account_login, github_account_type) VALUES (1, 1, 1001, 'acme', 'Organization'), (2, 1, 1002, 'acme', 'Organization')")
+	sql::query("INSERT INTO installations (id, user_id, github_installation_id, github_account_login, github_account_type) VALUES (1, 1, 1001, 'acme', 'Organization'), (2, 1, 1002, 'acme', 'Organization')")
 		.execute(&pool)
 		.await
 		.unwrap();
@@ -44,14 +45,15 @@ fn acme(login: &str, avatar: Option<&str>) -> AccountIdentity {
 }
 
 async fn link(pool: &DbPool, installation_id: i32, account: &AccountIdentity) -> i32 {
-	let mut connection = pool.acquire().await.unwrap();
+	let connection = pool.begin().await.unwrap();
 	let LinkInstallationOutcome::Linked(organization_id) =
-		link_installation_organization(&mut connection, installation_id, account)
+		link_installation_organization(&connection, installation_id, account)
 			.await
 			.unwrap()
 	else {
 		panic!("expected installation {installation_id} to link");
 	};
+	connection.commit().await.unwrap();
 	organization_id
 }
 
@@ -101,8 +103,8 @@ async fn installations_share_one_organisation_that_follows_renames() {
 	);
 
 	let linked: Vec<Option<i32>> =
-		sqlx::query_scalar("SELECT organization_id FROM installations ORDER BY id")
-			.fetch_all(&pool)
+		sql::query("SELECT organization_id FROM installations ORDER BY id")
+			.all(&pool)
 			.await
 			.unwrap();
 	assert_eq!(linked, [Some(first), Some(first)]);
@@ -167,8 +169,8 @@ async fn projects_are_created_listed_updated_and_deleted() {
 
 	delete_project(&pool, id).await.unwrap();
 	assert!(list_projects(&pool, organization).await.unwrap().is_empty());
-	let orphaned: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM project_repositories")
-		.fetch_one(&pool)
+	let orphaned: i64 = sql::query("SELECT COUNT(*) FROM project_repositories")
+		.one(&pool)
 		.await
 		.unwrap();
 	assert_eq!(orphaned, 0);
@@ -212,7 +214,7 @@ async fn projects_outlive_a_reinstall() {
 	)
 	.await
 	.unwrap();
-	sqlx::query("DELETE FROM installations")
+	sql::query("DELETE FROM installations")
 		.execute(&pool)
 		.await
 		.unwrap();
@@ -228,7 +230,9 @@ async fn database_failures_are_not_mistaken_for_slug_clashes() {
 		.await
 		.unwrap_err();
 	assert!(matches!(error, ProjectStoreError::Database(_)));
-	pool.close().await;
+	pool.run_script("ALTER TABLE projects RENAME TO projects_unavailable")
+		.await
+		.unwrap();
 	assert!(matches!(
 		update_project(&pool, 1, &draft("x", vec![])).await,
 		Err(ProjectStoreError::Database(_))
@@ -288,8 +292,8 @@ async fn link_installation_organization_fills_null_and_refuses_conflicting_accou
 
 	// Installation 1 starts with NULL github_account_id; linking fills it.
 	let initial: Option<i64> =
-		sqlx::query_scalar("SELECT github_account_id FROM installations WHERE id = 1")
-			.fetch_one(&pool)
+		sql::query("SELECT github_account_id FROM installations WHERE id = 1")
+			.one(&pool)
 			.await
 			.unwrap();
 	assert_eq!(initial, None);
@@ -302,8 +306,8 @@ async fn link_installation_organization_fills_null_and_refuses_conflicting_accou
 		.with_subscriber(subscriber)
 		.await;
 	let filled: (Option<i32>, Option<i64>) =
-		sqlx::query_as("SELECT organization_id, github_account_id FROM installations WHERE id = 1")
-			.fetch_one(&pool)
+		sql::query("SELECT organization_id, github_account_id FROM installations WHERE id = 1")
+			.one(&pool)
 			.await
 			.unwrap();
 	assert_eq!(filled, (Some(org_id), Some(5001)));
@@ -320,8 +324,8 @@ async fn link_installation_organization_fills_null_and_refuses_conflicting_accou
 		.with_subscriber(subscriber)
 		.await;
 	let unchanged: Option<i64> =
-		sqlx::query_scalar("SELECT github_account_id FROM installations WHERE id = 1")
-			.fetch_one(&pool)
+		sql::query("SELECT github_account_id FROM installations WHERE id = 1")
+			.one(&pool)
 			.await
 			.unwrap();
 	assert_eq!(unchanged, Some(5001));
@@ -329,7 +333,7 @@ async fn link_installation_organization_fills_null_and_refuses_conflicting_accou
 
 	// 1. Stored github_account_id conflict: installation 2 stores 7777 and is unlinked;
 	// attempting to link with account 8888 is refused and writes nothing.
-	sqlx::query("UPDATE installations SET github_account_id = 7777 WHERE id = 2")
+	sql::query("UPDATE installations SET github_account_id = 7777 WHERE id = 2")
 		.execute(&pool)
 		.await
 		.unwrap();
@@ -339,17 +343,17 @@ async fn link_installation_organization_fills_null_and_refuses_conflicting_accou
 	};
 	let mut different_account = acme("secret-login-must-not-appear", None);
 	different_account.external_id = 8888;
-	let mut connection = pool.acquire().await.unwrap();
-	let outcome = link_installation_organization(&mut connection, 2, &different_account)
+	let connection = pool.begin().await.unwrap();
+	let outcome = link_installation_organization(&connection, 2, &different_account)
 		.with_subscriber(subscriber)
 		.await
 		.unwrap();
-	drop(connection);
+	connection.commit().await.unwrap();
 	assert_eq!(outcome, LinkInstallationOutcome::AccountConflict);
 
 	let preserved: (Option<i32>, Option<i64>) =
-		sqlx::query_as("SELECT organization_id, github_account_id FROM installations WHERE id = 2")
-			.fetch_one(&pool)
+		sql::query("SELECT organization_id, github_account_id FROM installations WHERE id = 2")
+			.one(&pool)
 			.await
 			.unwrap();
 	assert_eq!(preserved, (None, Some(7777)));
@@ -387,8 +391,8 @@ async fn link_installation_organization_fills_null_and_refuses_conflicting_accou
 	// points at org 1 (github_id = 5001); linking with account 9999 is refused and
 	// leaves both organization_id and github_account_id unchanged.
 	events.lock().unwrap().clear();
-	sqlx::query(
-		"UPDATE installations SET organization_id = $1, github_account_id = NULL WHERE id = 2",
+	sql::query(
+		"UPDATE installations SET organization_id = ?1, github_account_id = NULL WHERE id = 2",
 	)
 	.bind(org_id)
 	.execute(&pool)
@@ -399,17 +403,17 @@ async fn link_installation_organization_fills_null_and_refuses_conflicting_accou
 	};
 	let mut mismatched_org_account = acme("other-org-secret-login", None);
 	mismatched_org_account.external_id = 9999;
-	let mut connection = pool.acquire().await.unwrap();
-	let outcome = link_installation_organization(&mut connection, 2, &mismatched_org_account)
+	let connection = pool.begin().await.unwrap();
+	let outcome = link_installation_organization(&connection, 2, &mismatched_org_account)
 		.with_subscriber(subscriber)
 		.await
 		.unwrap();
-	drop(connection);
+	connection.commit().await.unwrap();
 	assert_eq!(outcome, LinkInstallationOutcome::AccountConflict);
 
 	let preserved_linked: (Option<i32>, Option<i64>) =
-		sqlx::query_as("SELECT organization_id, github_account_id FROM installations WHERE id = 2")
-			.fetch_one(&pool)
+		sql::query("SELECT organization_id, github_account_id FROM installations WHERE id = 2")
+			.one(&pool)
 			.await
 			.unwrap();
 	assert_eq!(preserved_linked, (Some(org_id), None));
@@ -447,8 +451,8 @@ async fn link_installation_organization_returns_unavailable_and_rolls_back_for_m
 	// InstallationUnavailable and leave the organizations table untouched.
 	let mut ghost = acme("ghost-org", Some("https://avatars/ghost.png"));
 	ghost.external_id = 6001;
-	let mut connection = pool.acquire().await.unwrap();
-	let outcome = link_installation_organization(&mut connection, 999, &ghost)
+	let connection = pool.begin().await.unwrap();
+	let outcome = link_installation_organization(&connection, 999, &ghost)
 		.await
 		.unwrap();
 	assert_eq!(outcome, LinkInstallationOutcome::InstallationUnavailable);
@@ -456,17 +460,17 @@ async fn link_installation_organization_returns_unavailable_and_rolls_back_for_m
 	// Non-existent installation referencing an existing organisation must also
 	// roll back any login/avatar update on that organisation row.
 	let outcome = link_installation_organization(
-		&mut connection,
+		&connection,
 		999,
 		&acme("acme-must-not-update", Some("https://avatars/new.png")),
 	)
 	.await
 	.unwrap();
-	drop(connection);
+	connection.commit().await.unwrap();
 	assert_eq!(outcome, LinkInstallationOutcome::InstallationUnavailable);
 
-	let org_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM organizations")
-		.fetch_one(&pool)
+	let org_count: i64 = sql::query("SELECT COUNT(*) FROM organizations")
+		.one(&pool)
 		.await
 		.unwrap();
 	assert_eq!(org_count, 1);
@@ -494,38 +498,38 @@ async fn link_installation_organization_rolls_back_savepoint_inside_outer_transa
 	let pool = pool().await;
 	let org_id = link(&pool, 1, &acme("acme", Some("https://avatars/acme.png"))).await;
 
-	let mut outer = pool.begin().await.unwrap();
+	let outer = pool.begin().await.unwrap();
 	// An earlier write in the outer transaction must still commit after the
 	// inner savepoint rolls back.
-	sqlx::query("UPDATE users SET github_login = 'alice-outer' WHERE id = 1")
-		.execute(&mut *outer)
+	sql::query("UPDATE users SET github_login = 'alice-outer' WHERE id = 1")
+		.execute(&outer)
 		.await
 		.unwrap();
 
 	let mut ghost = acme("ghost-in-tx", None);
 	ghost.external_id = 6002;
 	assert_eq!(
-		link_installation_organization(&mut outer, 999, &ghost)
+		link_installation_organization(&outer, 999, &ghost)
 			.await
 			.unwrap(),
 		LinkInstallationOutcome::InstallationUnavailable
 	);
 	assert_eq!(
-		link_installation_organization(&mut outer, 999, &acme("acme-mutated-in-tx", None))
+		link_installation_organization(&outer, 999, &acme("acme-mutated-in-tx", None))
 			.await
 			.unwrap(),
 		LinkInstallationOutcome::InstallationUnavailable
 	);
 	outer.commit().await.unwrap();
 
-	let user_login: String = sqlx::query_scalar("SELECT github_login FROM users WHERE id = 1")
-		.fetch_one(&pool)
+	let user_login: String = sql::query("SELECT github_login FROM users WHERE id = 1")
+		.one(&pool)
 		.await
 		.unwrap();
 	assert_eq!(user_login, "alice-outer");
 
-	let org_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM organizations")
-		.fetch_one(&pool)
+	let org_count: i64 = sql::query("SELECT COUNT(*) FROM organizations")
+		.one(&pool)
 		.await
 		.unwrap();
 	assert_eq!(org_count, 1);
@@ -551,43 +555,41 @@ async fn link_installation_organization_rejects_non_positive_github_account_id()
 	for bad_id in [0_i64, -1_i64] {
 		let mut invalid = acme("invalid-github-id", None);
 		invalid.external_id = bad_id;
-		let mut connection = pool.acquire().await.unwrap();
+		let connection = pool.begin().await.unwrap();
 
 		// Linked installation 1 keeps its existing org link and github_account_id.
 		assert_eq!(
-			link_installation_organization(&mut connection, 1, &invalid)
+			link_installation_organization(&connection, 1, &invalid)
 				.await
 				.unwrap(),
 			LinkInstallationOutcome::InvalidAccount
 		);
 		// Unlinked installation 2 stays unlinked with NULL github_account_id.
 		assert_eq!(
-			link_installation_organization(&mut connection, 2, &invalid)
+			link_installation_organization(&connection, 2, &invalid)
 				.await
 				.unwrap(),
 			LinkInstallationOutcome::InvalidAccount
 		);
-		drop(connection);
+		connection.commit().await.unwrap();
 
-		let inst_one: (Option<i32>, Option<i64>) = sqlx::query_as(
-			"SELECT organization_id, github_account_id FROM installations WHERE id = 1",
-		)
-		.fetch_one(&pool)
-		.await
-		.unwrap();
+		let inst_one: (Option<i32>, Option<i64>) =
+			sql::query("SELECT organization_id, github_account_id FROM installations WHERE id = 1")
+				.one(&pool)
+				.await
+				.unwrap();
 		assert_eq!(inst_one, (Some(org_id), Some(5001)));
 
-		let inst_two: (Option<i32>, Option<i64>) = sqlx::query_as(
-			"SELECT organization_id, github_account_id FROM installations WHERE id = 2",
-		)
-		.fetch_one(&pool)
-		.await
-		.unwrap();
+		let inst_two: (Option<i32>, Option<i64>) =
+			sql::query("SELECT organization_id, github_account_id FROM installations WHERE id = 2")
+				.one(&pool)
+				.await
+				.unwrap();
 		assert_eq!(inst_two, (None, None));
 	}
 
-	let org_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM organizations")
-		.fetch_one(&pool)
+	let org_count: i64 = sql::query("SELECT COUNT(*) FROM organizations")
+		.one(&pool)
 		.await
 		.unwrap();
 	assert_eq!(org_count, 1);

@@ -14,6 +14,7 @@ use axum::http::Request;
 use axum::http::StatusCode;
 use monochange_app_api::AppSecrets;
 use monochange_app_api::AppState;
+use monochange_app_db::sql;
 use tower::ServiceExt;
 
 async fn html(response: axum::response::Response) -> String {
@@ -408,7 +409,7 @@ async fn cloud_mcp_scopes_projects_and_revocation() {
 		"INSERT INTO installations (id, user_id, github_installation_id, github_account_login, github_account_type, organization_id) VALUES (1, 1, 1001, 'alice', 'User', 1)",
 		"INSERT INTO repositories (installation_id, github_repo_id, github_full_name, github_private) VALUES (1, 11, 'alice/api', 0)",
 	] {
-		sqlx::query(sql).execute(&state.db).await.unwrap();
+		sql::query(sql).execute(&state.db).await.unwrap();
 	}
 	for (token, user, kind) in [
 		("mcp_read", 1, "cloud:read"),
@@ -665,7 +666,7 @@ async fn check_cloud_workflow(app: &Router, state: &AppState) {
 #[tokio::test]
 async fn existing_browser_login_can_inspect_grants_but_cannot_act_as_an_agent() {
 	let state = state().await;
-	sqlx::query("INSERT INTO users (id, github_id, github_login, github_access_token) VALUES (1, 101, 'alice', '')")
+	sql::query("INSERT INTO users (id, github_id, github_login, github_access_token) VALUES (1, 101, 'alice', '')")
 		.execute(&state.db).await.unwrap();
 	let login = monochange_app_api::create_token(&state.jwt_secret, 1, 101, "alice", 0).unwrap();
 	let cookie = format!("{}={login}", monochange_app_api::oauth::SESSION_COOKIE_NAME);

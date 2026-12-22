@@ -11,6 +11,7 @@ use axum::http::header;
 use axum::response::Response;
 use axum_extra::extract::cookie::CookieJar;
 use monochange_app_db::client_sessions;
+use monochange_app_db::sql;
 use monochange_shared::ClientKind;
 use monochange_shared::ClientSession;
 use monochange_shared::ClientTokenRequest;
@@ -46,7 +47,7 @@ async fn state() -> AppState {
 }
 
 async fn insert_user(state: &AppState, id: i32) {
-	sqlx::query(
+	sql::query(
 		"INSERT INTO users (id, github_id, github_login, github_access_token)
 		 VALUES (?, ?, ?, '')",
 	)
@@ -153,8 +154,8 @@ fn session_cookie(state: &AppState, user_id: i32) -> String {
 }
 
 async fn grant_count(state: &AppState) -> i64 {
-	sqlx::query_scalar("SELECT count(*) FROM client_grants")
-		.fetch_one(&state.db)
+	sql::query("SELECT count(*) FROM client_grants")
+		.one(&state.db)
 		.await
 		.unwrap()
 }
@@ -287,7 +288,7 @@ async fn expired_and_replayed_grants_are_rejected() {
 	insert_user(&state, 1).await;
 
 	let expired = issue_native_grant(&state, VERIFIER).await;
-	sqlx::query("UPDATE client_grants SET expires_at = ?")
+	sql::query("UPDATE client_grants SET expires_at = ?")
 		.bind(chrono::Utc::now().timestamp() - 1)
 		.execute(&state.db)
 		.await
@@ -625,7 +626,7 @@ async fn an_epoch_drift_after_the_grant_was_issued_fails() {
 
 	// The user's epoch moved without deleting the grants (as a migration or
 	// a partial write could); the mismatch must reject the exchange.
-	sqlx::query("UPDATE users SET session_epoch = 1 WHERE id = 1")
+	sql::query("UPDATE users SET session_epoch = 1 WHERE id = 1")
 		.execute(&state.db)
 		.await
 		.unwrap();

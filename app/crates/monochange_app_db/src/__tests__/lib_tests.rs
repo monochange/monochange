@@ -4,99 +4,14 @@
 // internally; the app code below never calls `Result::expect` directly.
 #![allow(clippy::disallowed_methods)]
 
-use rstest::rstest;
-
-use crate::SqlMigration;
+use crate::DbError;
+use crate::DbPool;
+use crate::MIGRATIONS;
+use crate::Migration;
+use crate::MigrationError;
+use crate::sql;
 
 // ── Migration tests ──
-#[rstest]
-fn test_migration_writer_up_sql() {
-	let writer = crate::CreateUsersTable;
-	let sql = writer.up_sql();
-	assert!(!sql.is_empty());
-	let combined = sql.join("\n");
-	assert!(combined.contains("CREATE TABLE IF NOT EXISTS users"));
-	assert!(combined.contains("CREATE TABLE IF NOT EXISTS installations"));
-	assert!(combined.contains("CREATE TABLE IF NOT EXISTS repositories"));
-	assert!(combined.contains("organization_members"));
-
-	assert!(combined.contains("organizations"));
-}
-
-#[rstest]
-fn test_migration_writer_down_sql() {
-	let writer = crate::CreateUsersTable;
-	let sql = writer.down_sql();
-	let combined = sql.join("\n");
-	assert!(combined.contains("DROP TABLE IF EXISTS users"));
-	assert!(combined.contains("DROP TABLE IF EXISTS installations"));
-	assert!(combined.contains("DROP TABLE IF EXISTS repositories"));
-}
-
-#[rstest]
-fn test_release_automation_migration_writer_up_sql() {
-	let writer = crate::CreateReleaseAutomationTables;
-	let sql = writer.up_sql();
-	let combined = sql.join("\n");
-	assert!(combined.contains("CREATE TABLE IF NOT EXISTS release_schedules"));
-	assert!(combined.contains("CREATE TABLE IF NOT EXISTS release_jobs"));
-	assert!(combined.contains("idempotency_key TEXT NOT NULL UNIQUE"));
-}
-
-#[rstest]
-fn test_release_automation_migration_writer_down_sql() {
-	let writer = crate::CreateReleaseAutomationTables;
-	let sql = writer.down_sql();
-	let combined = sql.join("\n");
-	assert!(combined.contains("DROP TABLE IF EXISTS release_jobs"));
-	assert!(combined.contains("DROP TABLE IF EXISTS release_schedules"));
-}
-
-#[rstest]
-fn test_github_user_token_refresh_migration_writer() {
-	let writer = crate::AddGitHubUserTokenRefresh;
-	let up = writer.up_sql().join("\n");
-	assert!(up.contains("github_refresh_token TEXT"));
-	assert!(up.contains("github_access_token_expires_at INTEGER"));
-	assert!(up.contains("github_refresh_token_expires_at INTEGER"));
-	let down = writer.down_sql().join("\n");
-	assert!(down.contains("DROP COLUMN github_refresh_token"));
-}
-
-#[rstest]
-fn test_migration_writers_emit_one_statement_per_entry() {
-	let statements = [
-		crate::CreateUsersTable.up_sql(),
-		crate::CreateUsersTable.down_sql(),
-		crate::CreateReleaseAutomationTables.up_sql(),
-		crate::CreateReleaseAutomationTables.down_sql(),
-		crate::AddGitHubUserTokenRefresh.up_sql(),
-		crate::AddGitHubUserTokenRefresh.down_sql(),
-		crate::AddInstallationGitHubAccountId.up_sql(),
-		crate::AddInstallationGitHubAccountId.down_sql(),
-		crate::ClearModelLinksOnInstallationOwnerChange.down_sql(),
-	]
-	.concat();
-
-	assert!(!statements.is_empty());
-
-	for statement in statements {
-		assert!(
-			statement.trim_end().ends_with(';'),
-			"statement should keep its terminator: {statement}",
-		);
-		assert_eq!(
-			statement.matches(';').count(),
-			1,
-			"statement should be safe for prepared execution: {statement}",
-		);
-	}
-
-	let owner_trigger_up = crate::ClearModelLinksOnInstallationOwnerChange.up_sql();
-	assert_eq!(owner_trigger_up.len(), 1);
-	assert!(owner_trigger_up[0].contains("trg_installations_clear_model_link_on_owner_change"));
-}
-
 #[tokio::test]
 async fn sqlite_migrations_add_expiring_github_user_token_columns() {
 	let pool = crate::create_pool("sqlite::memory:")
@@ -105,8 +20,8 @@ async fn sqlite_migrations_add_expiring_github_user_token_columns() {
 	crate::run_migrations(&pool)
 		.await
 		.unwrap_or_else(|error| panic!("run sqlite migrations: {error}"));
-	let columns: Vec<String> = sqlx::query_scalar("SELECT name FROM pragma_table_info('users')")
-		.fetch_all(&pool)
+	let columns: Vec<String> = sql::query("SELECT name FROM pragma_table_info('users')")
+		.all(&pool)
 		.await
 		.unwrap_or_else(|error| panic!("load users columns: {error}"));
 	for column in [
@@ -117,25 +32,14 @@ async fn sqlite_migrations_add_expiring_github_user_token_columns() {
 		assert!(columns.contains(&column.to_string()), "missing {column}");
 	}
 	let installation_columns: Vec<String> =
-		sqlx::query_scalar("SELECT name FROM pragma_table_info('installations')")
-			.fetch_all(&pool)
+		sql::query("SELECT name FROM pragma_table_info('installations')")
+			.all(&pool)
 			.await
 			.unwrap_or_else(|error| panic!("load installations columns: {error}"));
 	assert!(
 		installation_columns.contains(&"github_account_id".to_string()),
 		"missing installations.github_account_id"
 	);
-}
-
-#[rstest]
-fn test_up_sql_includes_indexes() {
-	let user_writer = crate::CreateUsersTable;
-	let automation_writer = crate::CreateReleaseAutomationTables;
-	let combined = [user_writer.up_sql(), automation_writer.up_sql()]
-		.concat()
-		.join("\n");
-	assert!(combined.contains("CREATE INDEX IF NOT EXISTS"));
-	assert!(combined.contains("idx_release_jobs_due"));
 }
 
 // ── SQLite integration tests ──
@@ -158,8 +62,8 @@ async fn sqlite_migrations_create_expected_timestamp_columns() {
 		"release_jobs",
 	] {
 		let columns: Vec<String> =
-			sqlx::query_scalar(&format!("SELECT name FROM pragma_table_info('{table}')"))
-				.fetch_all(&pool)
+			sql::query(format!("SELECT name FROM pragma_table_info('{table}')"))
+				.all(&pool)
 				.await
 				.unwrap_or_else(|error| panic!("load columns for {table}: {error}"));
 		assert!(
@@ -173,46 +77,121 @@ async fn sqlite_migrations_create_expected_timestamp_columns() {
 	}
 }
 
-// ── Error type tests ──
-#[rstest]
-fn test_db_error_connection_display() {
-	let err = crate::DbError::Connection("timeout".into());
-	assert_eq!(err.to_string(), "Connection failed: timeout");
+// ── Opening and migrating ──
+
+#[tokio::test]
+async fn a_url_with_options_is_refused_instead_of_opening_a_file_named_after_them() {
+	let error = crate::create_pool("sqlite:app.sqlite3?mode=rwc")
+		.await
+		.map_or_else(|error| error, |_| panic!("options must be refused"));
+
+	assert!(matches!(error, DbError::Connection(_)), "{error:?}");
+	assert!(
+		crate::describe(&error).contains("can't carry options"),
+		"{}",
+		crate::describe(&error)
+	);
 }
 
-#[rstest]
-fn test_db_error_migration_display() {
-	let err = crate::DbError::Migration("invalid sql".into());
-	assert_eq!(err.to_string(), "Migration failed: invalid sql");
+#[tokio::test]
+async fn a_database_a_newer_release_migrated_still_starts() {
+	let pool = migrated_pool().await;
+	sql::query(
+		"INSERT INTO _leptoskit_migrations (name, checksum, applied_at) VALUES (?1, ?2, ?3)",
+	)
+	.bind("999_from_a_newer_release")
+	.bind("a checksum this build can't know")
+	.bind("2027-01-01T00:00:00.000Z")
+	.execute(&pool)
+	.await
+	.unwrap_or_else(|error| panic!("record a newer migration: {error}"));
+
+	crate::run_migrations(&pool)
+		.await
+		.unwrap_or_else(|error| panic!("start after an image rollback: {error}"));
+
+	assert_eq!(
+		applied_names(&pool).await.last().map(String::as_str),
+		Some("999_from_a_newer_release"),
+		"the newer release finds its own migration still applied"
+	);
 }
 
-#[rstest]
-fn test_db_error_debug() {
-	let err = crate::DbError::Connection("test".into());
-	let debug = format!("{err:?}");
-	assert!(debug.contains("Connection"));
+#[tokio::test]
+async fn an_applied_migration_whose_sql_changed_stops_startup() {
+	let pool = migrated_pool().await;
+	sql::query("UPDATE _leptoskit_migrations SET checksum = 'edited' WHERE name = ?1")
+		.bind("001_create_users")
+		.execute(&pool)
+		.await
+		.unwrap_or_else(|error| panic!("edit a checksum: {error}"));
+
+	let error = crate::run_migrations(&pool).await.map_or_else(
+		|error| error,
+		|()| panic!("a changed migration must stop startup"),
+	);
+
+	assert!(matches!(error, MigrationError::Changed { .. }), "{error:?}");
 }
 
-#[rstest]
-fn organizations_and_projects_migration_is_reversible_where_sqlite_allows() {
-	let writer = crate::AddOrganizationsAndProjects;
-	let up = writer.up_sql().join("\n");
-	assert!(up.contains("CREATE TABLE IF NOT EXISTS projects"));
-	assert!(up.contains("CREATE TABLE IF NOT EXISTS project_repositories"));
-	assert!(up.contains("ALTER TABLE installations ADD COLUMN organization_id"));
-	let down = writer.down_sql().join("\n");
-	assert!(down.contains("DROP TABLE IF EXISTS projects;"));
-	assert!(down.contains("ALTER TABLE users DROP COLUMN provider;"));
+#[tokio::test]
+async fn descriptions_carry_what_the_driver_reported() {
+	let pool = migrated_pool().await;
 
-	// SQLite cannot drop a foreign-key column, so rollback leaves it inert.
-	assert!(!down.contains("DROP COLUMN organization_id"));
+	let error = sql::query("SELECT missing_column FROM users")
+		.first::<i64>(&pool)
+		.await
+		.map_or_else(|error| error, |row| panic!("read {row:?}"));
+
+	assert!(!error.to_string().contains("missing_column"));
+	assert!(crate::describe(&error).contains("missing_column"));
+}
+
+#[tokio::test]
+async fn every_migration_rolls_back_to_an_empty_database_and_applies_again() {
+	let pool = migrated_pool().await;
+
+	pool.rollback(MIGRATIONS, MIGRATIONS.len())
+		.await
+		.unwrap_or_else(|error| panic!("roll every migration back: {error}"));
+	let left: Vec<String> = sql::query(
+		"SELECT name FROM sqlite_schema
+		 WHERE name NOT LIKE '_leptoskit_%' AND name NOT LIKE 'sqlite_%'",
+	)
+	.all(&pool)
+	.await
+	.unwrap_or_else(|error| panic!("list what is left: {error}"));
+	assert!(left.is_empty(), "left behind: {left:?}");
+
+	crate::run_migrations(&pool)
+		.await
+		.unwrap_or_else(|error| panic!("apply again: {error}"));
+	assert_eq!(applied_names(&pool).await.len(), MIGRATIONS.len());
+}
+
+async fn migrated_pool() -> DbPool {
+	let pool = crate::create_pool("sqlite::memory:")
+		.await
+		.unwrap_or_else(|error| panic!("create sqlite pool: {error}"));
+	crate::run_migrations(&pool)
+		.await
+		.unwrap_or_else(|error| panic!("run migrations: {error}"));
+	pool
+}
+
+/// The names of the applied migrations, in order.
+async fn applied_names(pool: &DbPool) -> Vec<String> {
+	sql::query("SELECT name FROM _leptoskit_migrations ORDER BY name")
+		.all(pool)
+		.await
+		.unwrap_or_else(|error| panic!("read applied migrations: {error}"))
 }
 
 // ── Release-upgrade rehearsal (v0.3.3 → candidate) ──
 //
-// Proves the deployed upgrade path on a real file database: an authentic
-// v0.3.3 database (the real first-five migration implementation, seeded from
-// checked-in text fixtures), upgraded through the current runner, snapshotted
+// Proves the deployed upgrade path: an authentic v0.3.3 database (its real
+// first five migrations and their history table, seeded from checked-in text
+// fixtures), upgraded through the current runner. The same upgrade is snapshotted
 // and restored through the deployed `sqlite3 .backup` mechanism (rehearsed by
 // scripts/sqlite-backup-rehearsal.ts against the same schema fixtures).
 
@@ -227,29 +206,48 @@ fn release_upgrade_fixture_content(name: &str) -> String {
 		.unwrap_or_else(|error| panic!("read fixture {name}: {error}"))
 }
 
-/// Exactly the migration list v0.3.3's `run_migrations` passed to welds: the
-/// tag's implementation of these five writers is byte-identical to this
-/// crate's (verified against `monochange_app/v0.3.3`), so running them here
-/// builds an authentic legacy database.
-fn legacy_v033_migrations() -> &'static [crate::MigrationStep] {
-	&crate::MIGRATIONS[..5]
+/// The migrations v0.3.3 applied.
+fn legacy_v033_migrations() -> &'static [Migration] {
+	&MIGRATIONS[..5]
 }
 
-async fn legacy_pool() -> sqlx::SqlitePool {
+/// A database that a release before leptoskit's database layer migrated: the
+/// same SQL, recorded in that release's own `_welds_migrations` table.
+async fn pool_from_an_earlier_release(migrations: &[Migration]) -> DbPool {
 	let pool = crate::create_pool("sqlite::memory:")
 		.await
 		.unwrap_or_else(|error| panic!("create sqlite pool: {error}"));
-	crate::run_migration_steps(&pool, legacy_v033_migrations())
+	pool.run_script(&release_upgrade_fixture_content("welds-migrations.sql"))
 		.await
-		.unwrap_or_else(|error| panic!("run v0.3.3 migrations: {error}"));
-	sqlx::raw_sql(&release_upgrade_fixture_content("seed.sql"))
+		.unwrap_or_else(|error| panic!("create the earlier history table: {error}"));
+
+	for (migration, when_applied) in migrations.iter().zip(1_780_000_000_i64..) {
+		pool.run_script(&migration.sql)
+			.await
+			.unwrap_or_else(|error| panic!("run {}: {error}", migration.name));
+		sql::query(
+			"INSERT INTO _welds_migrations (name, when_applied, rollback_sql) VALUES (?1, ?2, ?3)",
+		)
+		.bind(migration.name.as_ref())
+		.bind(when_applied)
+		.bind(migration.down.as_deref().unwrap_or_default())
 		.execute(&pool)
+		.await
+		.unwrap_or_else(|error| panic!("record {}: {error}", migration.name));
+	}
+
+	pool
+}
+
+async fn legacy_pool() -> DbPool {
+	let pool = pool_from_an_earlier_release(legacy_v033_migrations()).await;
+	pool.run_script(&release_upgrade_fixture_content("seed.sql"))
 		.await
 		.unwrap_or_else(|error| panic!("seed legacy database: {error}"));
 	pool
 }
 
-async fn upgraded_pool() -> sqlx::SqlitePool {
+async fn upgraded_pool() -> DbPool {
 	let pool = legacy_pool().await;
 	crate::run_migrations(&pool)
 		.await
@@ -259,9 +257,7 @@ async fn upgraded_pool() -> sqlx::SqlitePool {
 
 /// Column lists of every legacy table, captured from the live schema so the
 /// digest compares like with like across schema changes.
-async fn legacy_table_columns(pool: &sqlx::SqlitePool) -> Vec<(String, Vec<String>)> {
-	use sqlx::Row;
-
+async fn legacy_table_columns(pool: &DbPool) -> Vec<(String, Vec<String>)> {
 	let tables = [
 		"feedback_notifications",
 		"installations",
@@ -278,16 +274,10 @@ async fn legacy_table_columns(pool: &sqlx::SqlitePool) -> Vec<(String, Vec<Strin
 	let mut captured = Vec::with_capacity(tables.len());
 	for table in tables {
 		let columns: Vec<String> =
-			sqlx::query(&format!("SELECT name FROM pragma_table_info('{table}')"))
-				.fetch_all(pool)
+			sql::query(format!("SELECT name FROM pragma_table_info('{table}')"))
+				.all(pool)
 				.await
-				.unwrap_or_else(|error| panic!("read columns of {table}: {error}"))
-				.iter()
-				.map(|row| {
-					row.try_get::<String, _>(0)
-						.unwrap_or_else(|error| panic!("column name: {error}"))
-				})
-				.collect();
+				.unwrap_or_else(|error| panic!("read columns of {table}: {error}"));
 		captured.push(((*table).to_string(), columns));
 	}
 	captured
@@ -296,9 +286,8 @@ async fn legacy_table_columns(pool: &sqlx::SqlitePool) -> Vec<(String, Vec<Strin
 /// Every legacy table's complete content as a SHA-256 digest. Cells are
 /// hex-encoded in SQL, so opaque token bytes participate without any UTF-8
 /// assumption; the column lists come from the pre-upgrade snapshot.
-async fn legacy_state_digest(pool: &sqlx::SqlitePool, tables: &[(String, Vec<String>)]) -> String {
+async fn legacy_state_digest(pool: &DbPool, tables: &[(String, Vec<String>)]) -> String {
 	use sha2::Digest;
-	use sqlx::Row;
 
 	let mut material = String::new();
 	for (table, columns) in tables {
@@ -306,23 +295,17 @@ async fn legacy_state_digest(pool: &sqlx::SqlitePool, tables: &[(String, Vec<Str
 			.iter()
 			.map(|column| format!("hex(\"{column}\")"))
 			.collect();
-		let rows = sqlx::query(&format!(
+		let rows: Vec<String> = sql::query(format!(
 			"SELECT {} FROM \"{table}\" ORDER BY rowid",
-			projection.join(", ")
+			projection.join(" || ',' || ")
 		))
-		.fetch_all(pool)
+		.all(pool)
 		.await
 		.unwrap_or_else(|error| panic!("read rows of {table}: {error}"));
 		material.push_str(table);
 		material.push('\n');
 		for row in rows {
-			for index in 0..columns.len() {
-				let cell: String = row
-					.try_get(index)
-					.unwrap_or_else(|error| panic!("hex cell {table}[{index}]: {error}"));
-				material.push_str(&cell);
-				material.push(',');
-			}
+			material.push_str(&row);
 			material.push('\n');
 		}
 	}
@@ -330,28 +313,24 @@ async fn legacy_state_digest(pool: &sqlx::SqlitePool, tables: &[(String, Vec<Str
 	hex::encode(digest)
 }
 
-/// Migration log rows as (name, `when_applied`), in application order.
-async fn migration_log(pool: &sqlx::SqlitePool) -> Vec<(String, i64)> {
-	use sqlx::Row;
-	sqlx::query("SELECT name, when_applied FROM _welds_migrations ORDER BY id")
-		.fetch_all(pool)
+/// What an earlier release recorded, as (name, `when_applied`) in order.
+async fn earlier_release_log(pool: &DbPool) -> Vec<(String, i64)> {
+	sql::query("SELECT name, when_applied FROM _welds_migrations ORDER BY id")
+		.all(pool)
+		.await
+		.unwrap_or_else(|error| panic!("read the earlier migration log: {error}"))
+}
+
+/// What leptoskit recorded, as (name, `applied_at`) in order.
+async fn migration_log(pool: &DbPool) -> Vec<(String, String)> {
+	sql::query("SELECT name, applied_at FROM _leptoskit_migrations ORDER BY name")
+		.all(pool)
 		.await
 		.unwrap_or_else(|error| panic!("read migration log: {error}"))
-		.iter()
-		.map(|row| {
-			let name = row
-				.try_get::<String, _>(0)
-				.unwrap_or_else(|error| panic!("name: {error}"));
-			let when = row
-				.try_get::<i64, _>(1)
-				.unwrap_or_else(|error| panic!("when_applied: {error}"));
-			(name, when)
-		})
-		.collect()
 }
 
 /// The rehearsal's record of every legacy table's expected row counts.
-async fn assert_legacy_row_counts(pool: &sqlx::SqlitePool) {
+async fn assert_legacy_row_counts(pool: &DbPool) {
 	for (table, expected) in [
 		("users", 3),
 		("organizations", 2),
@@ -365,8 +344,8 @@ async fn assert_legacy_row_counts(pool: &sqlx::SqlitePool) {
 		("project_feedback", 1),
 		("feedback_notifications", 2),
 	] {
-		let count: i64 = sqlx::query_scalar(&format!("SELECT count(*) FROM {table}"))
-			.fetch_one(pool)
+		let count: i64 = sql::query(format!("SELECT count(*) FROM {table}"))
+			.one(pool)
 			.await
 			.unwrap_or_else(|error| panic!("count {table}: {error}"));
 		assert_eq!(count, expected, "{table} row count");
@@ -375,121 +354,64 @@ async fn assert_legacy_row_counts(pool: &sqlx::SqlitePool) {
 
 /// Representative legacy values, including the opaque token bytes, that must
 /// survive the upgrade byte for byte.
-async fn assert_representative_legacy_values(pool: &sqlx::SqlitePool) {
-	use sqlx::Row;
-
-	let user = sqlx::query(
+async fn assert_representative_legacy_values(pool: &DbPool) {
+	let user: (String, String, String, String, i64, String, i64) = sql::query(
 		"SELECT github_login, plan_tier, hex(github_access_token), hex(github_refresh_token),
 		 github_access_token_expires_at, provider, session_epoch
 		 FROM users WHERE id = 2",
 	)
-	.fetch_one(pool)
+	.one(pool)
 	.await
 	.unwrap_or_else(|error| panic!("read user 2: {error}"));
 	assert_eq!(
-		user.try_get::<String, _>(0)
-			.unwrap_or_else(|error| panic!("login: {error}")),
-		"fixture-release-lead"
-	);
-	assert_eq!(
-		user.try_get::<String, _>(1)
-			.unwrap_or_else(|error| panic!("plan: {error}")),
-		"pro"
-	);
-	assert_eq!(
-		user.try_get::<String, _>(2)
-			.unwrap_or_else(|error| panic!("token: {error}")),
-		"3D84F6E21B09AC57D0C83E661F224B558890",
-		"opaque access-token bytes must survive unchanged",
-	);
-	assert_eq!(
-		user.try_get::<String, _>(3)
-			.unwrap_or_else(|error| panic!("refresh: {error}")),
-		"7A55C9E301D46B289FC0E7312A6D4599",
-	);
-	assert_eq!(
-		user.try_get::<i64, _>(4)
-			.unwrap_or_else(|error| panic!("expires: {error}")),
-		1_791_000_000
-	);
-	assert_eq!(
-		user.try_get::<String, _>(5)
-			.unwrap_or_else(|error| panic!("provider: {error}")),
-		"github"
+		user,
+		(
+			"fixture-release-lead".into(),
+			"pro".into(),
+			"3D84F6E21B09AC57D0C83E661F224B558890".into(),
+			"7A55C9E301D46B289FC0E7312A6D4599".into(),
+			1_791_000_000,
+			"github".into(),
+			0,
+		),
+		"opaque token bytes must survive unchanged",
 	);
 
-	let repo = sqlx::query(
+	let repo: (String, String, String, bool) = sql::query(
 		"SELECT monochange_config_hash, settings_json, plan_tier, github_private
 		 FROM repositories WHERE id = 1",
 	)
-	.fetch_one(pool)
+	.one(pool)
 	.await
 	.unwrap_or_else(|error| panic!("read repository 1: {error}"));
-	assert_eq!(
-		repo.try_get::<String, _>(0)
-			.unwrap_or_else(|error| panic!("hash: {error}")),
-		"fixture-config-hash-4f1e2d"
-	);
-	assert_eq!(
-		repo.try_get::<String, _>(1)
-			.unwrap_or_else(|error| panic!("settings: {error}")),
-		"{\"releaseBranch\":\"trunk\"}",
-	);
-	assert_eq!(
-		repo.try_get::<i64, _>(3)
-			.unwrap_or_else(|error| panic!("private: {error}")),
-		1
-	);
+	assert_eq!(repo.0, "fixture-config-hash-4f1e2d");
+	assert_eq!(repo.1, "{\"releaseBranch\":\"trunk\"}");
+	assert!(repo.3, "the repository stays private");
 
-	let schedule = sqlx::query(
+	let schedule: (String, i64, String, i64) = sql::query(
 		"SELECT cadence_json, window_batch_index, base_ref, requested_by_user_id
 		 FROM release_schedules WHERE id = 1",
 	)
-	.fetch_one(pool)
+	.one(pool)
 	.await
 	.unwrap_or_else(|error| panic!("read schedule 1: {error}"));
 	assert_eq!(
-		schedule
-			.try_get::<String, _>(0)
-			.unwrap_or_else(|error| panic!("cadence: {error}")),
-		"{\"kind\":\"weekly\",\"day\":\"tuesday\"}",
-	);
-	assert_eq!(
-		schedule
-			.try_get::<i64, _>(1)
-			.unwrap_or_else(|error| panic!("batch: {error}")),
-		2
-	);
-	assert_eq!(
-		schedule
-			.try_get::<String, _>(2)
-			.unwrap_or_else(|error| panic!("base: {error}")),
-		"trunk"
-	);
-	assert_eq!(
-		schedule
-			.try_get::<i64, _>(3)
-			.unwrap_or_else(|error| panic!("requester: {error}")),
-		1
+		schedule,
+		(
+			"{\"kind\":\"weekly\",\"day\":\"tuesday\"}".into(),
+			2,
+			"trunk".into(),
+			1
+		)
 	);
 
-	let feedback =
-		sqlx::query("SELECT state_json, version FROM project_feedback WHERE project_id = 1")
-			.fetch_one(pool)
+	let (state, version): (String, i64) =
+		sql::query("SELECT state_json, version FROM project_feedback WHERE project_id = 1")
+			.one(pool)
 			.await
 			.unwrap_or_else(|error| panic!("read feedback 1: {error}"));
-	assert_eq!(
-		feedback
-			.try_get::<i64, _>(1)
-			.unwrap_or_else(|error| panic!("version: {error}")),
-		3
-	);
-	assert!(
-		feedback
-			.try_get::<String, _>(0)
-			.unwrap_or_else(|error| panic!("state: {error}"))
-			.contains("fixture-item-1")
-	);
+	assert_eq!(version, 3);
+	assert!(state.contains("fixture-item-1"));
 
 	// The upgraded schema must still serve every column a v0.3.3 reader names
 	// (equivalent reader SQL from the tag's model definitions, in a fixture).
@@ -499,65 +421,48 @@ async fn assert_representative_legacy_values(pool: &sqlx::SqlitePool) {
 		.filter(|statement| !statement.is_empty())
 		.enumerate()
 	{
-		let rows = sqlx::query(statement)
-			.fetch_all(pool)
-			.await
-			.unwrap_or_else(|error| panic!("legacy reader query {index}: {error}"));
-		assert!(
-			!rows.is_empty(),
-			"legacy reader query {index} returned no rows"
-		);
+		let rows: i64 = sql::query(format!(
+			"SELECT count(*) FROM (\n{}\n)",
+			statement.trim_end_matches(';')
+		))
+		.one(pool)
+		.await
+		.unwrap_or_else(|error| panic!("legacy reader query {index}: {error}"));
+		assert!(rows > 0, "legacy reader query {index} returned no rows");
 	}
 }
 
-async fn assert_database_integrity(pool: &sqlx::SqlitePool) {
-	let quick_check: String = sqlx::query_scalar("PRAGMA quick_check")
-		.fetch_one(pool)
+async fn assert_database_integrity(pool: &DbPool) {
+	let quick_check: String = sql::query("PRAGMA quick_check")
+		.one(pool)
 		.await
 		.unwrap_or_else(|error| panic!("quick_check: {error}"));
 	assert_eq!(quick_check, "ok");
-	let foreign_key_violations = sqlx::query("PRAGMA foreign_key_check")
-		.fetch_all(pool)
+	let foreign_key_violations: i64 = sql::query("SELECT count(*) FROM pragma_foreign_key_check")
+		.one(pool)
 		.await
 		.unwrap_or_else(|error| panic!("foreign_key_check: {error}"));
-	assert!(
-		foreign_key_violations.is_empty(),
-		"foreign_key_check must be clean"
-	);
+	assert_eq!(foreign_key_violations, 0, "foreign_key_check must be clean");
 }
 
-#[rstest]
-fn release_upgrade_schema_fixtures_match_the_real_migration_writers() {
-	let legacy_writers: Vec<&dyn SqlMigration> = vec![
-		&crate::CreateUsersTable,
-		&crate::CreateReleaseAutomationTables,
-		&crate::AddGitHubUserTokenRefresh,
-		&crate::AddOrganizationsAndProjects,
-		&crate::CreateProjectFeedback,
-	];
-	let legacy = legacy_writers
-		.iter()
-		.flat_map(|writer| writer.up_sql())
-		.collect::<Vec<_>>()
-		.join("\n");
-	assert_eq!(
-		release_upgrade_fixture_content("legacy-schema.sql").trim_end_matches('\n'),
-		legacy,
-		"legacy-schema.sql must stay byte-equal to the real first-five migration SQL",
-	);
+#[test]
+fn release_upgrade_schema_fixtures_match_the_migrations() {
+	let words = |sql: &str| sql.split_whitespace().collect::<Vec<_>>().join(" ");
 
-	let candidate_writers: Vec<&dyn SqlMigration> =
-		vec![&crate::CreateOAuthStateUses, &crate::CreateClientSessions];
-	let candidate = candidate_writers
-		.iter()
-		.flat_map(|writer| writer.up_sql())
-		.collect::<Vec<_>>()
-		.join("\n");
-	assert_eq!(
-		release_upgrade_fixture_content("candidate-schema.sql").trim_end_matches('\n'),
-		candidate,
-		"candidate-schema.sql must stay byte-equal to the real 006/007 migration SQL",
-	);
+	for (fixture, migrations) in [
+		("legacy-schema.sql", &MIGRATIONS[..5]),
+		("candidate-schema.sql", &MIGRATIONS[5..7]),
+	] {
+		let sql: Vec<_> = migrations
+			.iter()
+			.map(|migration| migration.sql.as_ref())
+			.collect();
+		assert_eq!(
+			words(&release_upgrade_fixture_content(fixture)),
+			words(&sql.join("\n")),
+			"{fixture} must stay the SQL of the migrations it stands for",
+		);
+	}
 }
 
 #[tokio::test]
@@ -565,12 +470,7 @@ async fn release_upgrade_preserves_v033_data_and_records_the_candidate_migration
 	let pool = legacy_pool().await;
 	let legacy_columns = legacy_table_columns(&pool).await;
 	let digest_before = legacy_state_digest(&pool, &legacy_columns).await;
-	let legacy_log = migration_log(&pool).await;
-	assert_eq!(
-		legacy_log.len(),
-		5,
-		"v0.3.3 records exactly its five migrations"
-	);
+	let legacy_log = earlier_release_log(&pool).await;
 	assert_eq!(
 		legacy_log
 			.iter()
@@ -621,46 +521,27 @@ async fn release_upgrade_preserves_v033_data_and_records_the_candidate_migration
 	assert_representative_legacy_values(&pool).await;
 	assert_database_integrity(&pool).await;
 
-	// The upgrade appends exactly the candidate migrations; applied legacy
-	// rows keep their original ids and timestamps.
+	// The history an earlier release reads after an image rollback is untouched,
+	// and leptoskit's history carries it over with its original times.
+	assert_eq!(earlier_release_log(&pool).await, legacy_log);
 	let upgraded_log = migration_log(&pool).await;
-	assert_eq!(upgraded_log.len(), 11);
-	assert_eq!(legacy_log, upgraded_log[..5]);
 	assert_eq!(
-		upgraded_log[5..]
+		upgraded_log
 			.iter()
 			.map(|(name, _)| name.as_str())
 			.collect::<Vec<_>>(),
-		[
-			"006_create_oauth_state_uses",
-			"007_create_client_sessions",
-			"008_create_repository_merged_prs",
-			"009_create_model_keys",
-			"010_add_installation_github_account_id",
-			"011_clear_model_links_on_installation_owner_change",
-		],
+		MIGRATIONS
+			.iter()
+			.map(|migration| migration.name.as_ref())
+			.collect::<Vec<_>>(),
 	);
-	for name in [
-		"006_create_oauth_state_uses",
-		"007_create_client_sessions",
-		"008_create_repository_merged_prs",
-		"009_create_model_keys",
-		"010_add_installation_github_account_id",
-		"011_clear_model_links_on_installation_owner_change",
-	] {
-		let rollback: String =
-			sqlx::query_scalar("SELECT rollback_sql FROM _welds_migrations WHERE name = ?")
-				.bind(name)
-				.fetch_one(&pool)
-				.await
-				.unwrap_or_else(|error| panic!("rollback sql for {name}: {error}"));
-		assert!(!rollback.is_empty(), "{name} recorded its rollback SQL");
-	}
+	assert_eq!(upgraded_log[0].1, "2026-05-28T20:26:40.000Z");
+	assert_eq!(upgraded_log[4].1, "2026-05-28T20:26:44.000Z");
 
 	// New auth, velocity, and model-key schemas exist, and every existing user reads the epoch default.
 	let tables: Vec<String> =
-		sqlx::query_scalar("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
-			.fetch_all(&pool)
+		sql::query("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
+			.all(&pool)
 			.await
 			.unwrap_or_else(|error| panic!("list tables: {error}"));
 	for table in [
@@ -676,10 +557,10 @@ async fn release_upgrade_preserves_v033_data_and_records_the_candidate_migration
 			"missing new table {table}"
 		);
 	}
-	let indexes: Vec<String> = sqlx::query_scalar(
+	let indexes: Vec<String> = sql::query(
 		"SELECT name FROM sqlite_master WHERE type = 'index' AND name IS NOT NULL ORDER BY name",
 	)
-	.fetch_all(&pool)
+	.all(&pool)
 	.await
 	.unwrap_or_else(|error| panic!("list indexes: {error}"));
 	for index in [
@@ -699,8 +580,8 @@ async fn release_upgrade_preserves_v033_data_and_records_the_candidate_migration
 			"missing new index {index}"
 		);
 	}
-	let epochs: Vec<i64> = sqlx::query_scalar("SELECT session_epoch FROM users ORDER BY id")
-		.fetch_all(&pool)
+	let epochs: Vec<i64> = sql::query("SELECT session_epoch FROM users ORDER BY id")
+		.all(&pool)
 		.await
 		.unwrap_or_else(|error| panic!("read epochs: {error}"));
 	assert_eq!(
@@ -709,8 +590,8 @@ async fn release_upgrade_preserves_v033_data_and_records_the_candidate_migration
 		"existing users must read the session_epoch default"
 	);
 	let installation_account_ids: Vec<Option<i64>> =
-		sqlx::query_scalar("SELECT github_account_id FROM installations ORDER BY id")
-			.fetch_all(&pool)
+		sql::query("SELECT github_account_id FROM installations ORDER BY id")
+			.all(&pool)
 			.await
 			.unwrap_or_else(|error| panic!("read installation github_account_id: {error}"));
 	assert!(
@@ -729,8 +610,7 @@ async fn second_upgrade_pass_is_idempotent_and_preserves_post_upgrade_writes() {
 
 	// First writes the upgraded app performs: a new user (epoch default
 	// applies), an oauth state nonce, and a hashed client session.
-	sqlx::raw_sql(&release_upgrade_fixture_content("post-upgrade-writes.sql"))
-		.execute(&pool)
+	pool.run_script(&release_upgrade_fixture_content("post-upgrade-writes.sql"))
 		.await
 		.unwrap_or_else(|error| panic!("post-upgrade writes: {error}"));
 
@@ -755,33 +635,32 @@ async fn second_upgrade_pass_is_idempotent_and_preserves_post_upgrade_writes() {
 
 	// The post-upgrade writes survive the second pass: nothing in the
 	// migration path rolls back or overwrites newer data.
-	let session: (i64, String) = sqlx::query_as(
-		"SELECT session_epoch, hex(token_hash) FROM client_sessions WHERE user_id = 4",
-	)
-	.fetch_one(&pool)
-	.await
-	.unwrap_or_else(|error| panic!("read post-upgrade session: {error}"));
+	let session: (i64, String) =
+		sql::query("SELECT session_epoch, hex(token_hash) FROM client_sessions WHERE user_id = 4")
+			.one(&pool)
+			.await
+			.unwrap_or_else(|error| panic!("read post-upgrade session: {error}"));
 	assert_eq!(session.0, 0);
 	assert_eq!(session.1, "AABBCCDD0011EE2233445566");
-	let nonce: i64 = sqlx::query_scalar(
+	let nonce: i64 = sql::query(
 		"SELECT expires_at FROM oauth_state_uses WHERE nonce = X'6E6F6E636531323334353637383930'",
 	)
-	.fetch_one(&pool)
+	.one(&pool)
 	.await
 	.unwrap_or_else(|error| panic!("read post-upgrade nonce: {error}"));
 	assert_eq!(nonce, 1_792_000_000);
-	let new_user_login: String = sqlx::query_scalar("SELECT github_login FROM users WHERE id = 4")
-		.fetch_one(&pool)
+	let new_user_login: String = sql::query("SELECT github_login FROM users WHERE id = 4")
+		.one(&pool)
 		.await
 		.unwrap_or_else(|error| panic!("read post-upgrade user: {error}"));
 	assert_eq!(new_user_login, "fixture-post-upgrade");
 
 	// Plain INSERT without the new column still receives the epoch default.
-	let inserted_epoch: i64 = sqlx::query_scalar(
+	let inserted_epoch: i64 = sql::query(
 		"INSERT INTO users (id, github_id, github_login, github_access_token)
 		 VALUES (5, 77005, 'fixture-default-epoch', '') RETURNING session_epoch",
 	)
-	.fetch_one(&pool)
+	.one(&pool)
 	.await
 	.unwrap_or_else(|error| panic!("insert default-epoch user: {error}"));
 	assert_eq!(
@@ -790,29 +669,39 @@ async fn second_upgrade_pass_is_idempotent_and_preserves_post_upgrade_writes() {
 	);
 }
 
-/// Limits of image rollback, established against the upgraded schema: the
-/// v0.3.3 runner's migration list is a subset of the applied log, and welds
-/// no-ops every already-applied name. This proves runner semantics and an
-/// additive schema — NOT that the v0.3.3 binary itself was re-run.
+/// The release running just before this one had every migration but the last.
 #[tokio::test]
-async fn legacy_v033_runner_no_ops_against_the_upgraded_schema() {
-	let pool = upgraded_pool().await;
-	let upgraded_columns = legacy_table_columns(&pool).await;
-	let digest_before = legacy_state_digest(&pool, &upgraded_columns).await;
-	let log_before = migration_log(&pool).await;
+async fn an_up_to_date_earlier_database_only_gains_the_new_migrations() {
+	let pool = pool_from_an_earlier_release(&MIGRATIONS[..11]).await;
 
-	crate::run_migration_steps(&pool, legacy_v033_migrations())
+	crate::run_migrations(&pool)
 		.await
-		.unwrap_or_else(|error| panic!("v0.3.3 migration list over the upgraded schema: {error}"));
+		.unwrap_or_else(|error| panic!("upgrade: {error}"));
 
-	assert_eq!(
-		migration_log(&pool).await,
-		log_before,
-		"the legacy runner must not touch the log"
-	);
-	assert_eq!(
-		legacy_state_digest(&pool, &upgraded_columns).await,
-		digest_before
-	);
+	let applied = applied_names(&pool).await;
+	assert_eq!(applied.len(), MIGRATIONS.len());
+	assert_eq!(earlier_release_log(&pool).await.len(), 11);
 	assert_database_integrity(&pool).await;
+}
+
+/// Limits of image rollback: a v0.3.3 image skips every migration it finds in
+/// `_welds_migrations`, so it starts as long as its own five are still listed
+/// there. This proves the history and an additive schema, NOT that the v0.3.3
+/// binary itself was re-run.
+#[tokio::test]
+async fn a_rolled_back_v033_image_finds_all_its_migrations_applied() {
+	let pool = upgraded_pool().await;
+	let applied: Vec<String> = earlier_release_log(&pool)
+		.await
+		.into_iter()
+		.map(|(name, _)| name)
+		.collect();
+
+	for migration in legacy_v033_migrations() {
+		assert!(
+			applied.iter().any(|name| *name == migration.name),
+			"v0.3.3 would run {} again",
+			migration.name
+		);
+	}
 }

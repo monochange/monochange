@@ -62,7 +62,6 @@ jsonwebtoken = { workspace = true }
 axum-extra = { workspace = true }
 time = { workspace = true }
 reqwest = { workspace = true, features = ["json"] }
-sqlx = { workspace = true }
 urlencoding = "2"
 uuid = { workspace = true }
 monochange_core = { workspace = true }

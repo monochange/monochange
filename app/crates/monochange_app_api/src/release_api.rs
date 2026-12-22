@@ -13,12 +13,12 @@ use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::http::header::AUTHORIZATION;
+use monochange_app_db::sql;
 use monochange_core::HostedCommitRequest;
 use monochange_core::HostedCommitResponse;
 use monochange_core::HostedReleaseRequest;
 use monochange_core::HostedReleaseResponse;
 use serde::Serialize;
-use sqlx::Row;
 
 use crate::AppState;
 use crate::RELEASE_COMMIT_BODY_LIMIT;
@@ -37,20 +37,25 @@ pub(crate) async fn find_connected_repository(
 	state: &AppState,
 	full_name: &str,
 ) -> Result<Option<ConnectedRepository>, String> {
-	let row = sqlx::query(
+	let ids = sql::query(
 		"SELECT r.github_repo_id, i.github_installation_id
 		 FROM repositories r
 		 JOIN installations i ON r.installation_id = i.id
-		 WHERE r.github_full_name = $1",
+		 WHERE r.github_full_name = ?1",
 	)
 	.bind(full_name)
-	.fetch_optional(&state.db)
+	.first::<(i64, i64)>(&state.db)
 	.await
-	.map_err(|error| format!("repository lookup failed: {error}"))?;
-	Ok(row.map(|row| {
+	.map_err(|error| {
+		format!(
+			"repository lookup failed: {}",
+			monochange_app_db::describe(&error)
+		)
+	})?;
+	Ok(ids.map(|(github_repo_id, installation_github_id)| {
 		ConnectedRepository {
-			github_repo_id: row.get("github_repo_id"),
-			installation_github_id: row.get("github_installation_id"),
+			github_repo_id,
+			installation_github_id,
 		}
 	}))
 }

@@ -341,7 +341,7 @@ pub async fn authenticate(
 	)
 	.await
 	.map_err(|error| {
-		tracing::error!(%error, github_repo_id, "repository model key lookup failed");
+		tracing::error!(error = %monochange_app_db::describe(&error), github_repo_id, "repository model key lookup failed");
 		CiDecideError::new(
 			StatusCode::BAD_GATEWAY,
 			"provider_failed",
@@ -482,7 +482,7 @@ pub async fn decide(
 	{
 		tracing::warn!(
 			key_id = key_record.id,
-			%error,
+			error = %monochange_app_db::describe(&error),
 			"failed to update model key last_used_at"
 		);
 	}

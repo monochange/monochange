@@ -12,9 +12,11 @@
 use std::collections::HashMap;
 use std::collections::HashSet;
 
-use sqlx::Row;
-
+use crate::DbError;
 use crate::DbPool;
+use crate::sql;
+use crate::sql::FromRow;
+use crate::sql::Row;
 
 /// Full database row for one stored model key.
 ///
@@ -116,6 +118,15 @@ impl RepositoryOwnerKind {
 	}
 }
 
+/// Takes a verified `organizations.account_type`, `NULL` when no verified owner
+/// joined.
+fn take_owner_kind(row: &mut Row) -> Result<RepositoryOwnerKind, DbError> {
+	let account_type: Option<String> = row.take()?;
+	Ok(RepositoryOwnerKind::from_account_type(
+		account_type.as_deref(),
+	))
+}
+
 /// Minimal record describing one repository linked to a user's personal key.
 ///
 /// Used on `/account` so key owners can always review and remove links even
@@ -132,6 +143,19 @@ pub struct UserModelKeyLinkRecord {
 	pub inactive: bool,
 }
 
+impl FromRow for UserModelKeyLinkRecord {
+	fn from_row(row: &mut Row) -> Result<Self, DbError> {
+		Ok(Self {
+			repository_id: row.take()?,
+			repository_full_name: row.take()?,
+			model_key_id: row.take()?,
+			model_key_label: row.take()?,
+			model_key_hint: row.take()?,
+			inactive: take_owner_kind(row)? != RepositoryOwnerKind::User,
+		})
+	}
+}
+
 /// Repository metadata used when authorizing repository-level model links.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RepositoryOwnership {
@@ -142,6 +166,20 @@ pub struct RepositoryOwnership {
 	pub owner_kind: RepositoryOwnerKind,
 	pub organization_id: Option<i32>,
 	pub suspended: bool,
+}
+
+impl FromRow for RepositoryOwnership {
+	fn from_row(row: &mut Row) -> Result<Self, DbError> {
+		Ok(Self {
+			repository_id: row.take()?,
+			installation_id: row.take()?,
+			github_installation_id: row.take()?,
+			installer_user_id: row.take()?,
+			owner_kind: take_owner_kind(row)?,
+			organization_id: row.take()?,
+			suspended: row.take()?,
+		})
+	}
 }
 
 fn now_rfc3339() -> String {
@@ -168,70 +206,72 @@ const VERIFIED_OWNER_PREDICATE: &str = "i.provider = 'github' \
 
 const MODEL_KEY_COLUMNS: &str = "id, user_id, organization_id, label, provider, base_url, model, sealed_api_key, key_hint, created_at, updated_at, last_used_at";
 
-fn record_from_row(row: &sqlx::sqlite::SqliteRow) -> ModelKeyRecord {
-	ModelKeyRecord {
-		id: row.get("id"),
-		user_id: row.get("user_id"),
-		organization_id: row.get("organization_id"),
-		label: row.get("label"),
-		provider: row.get("provider"),
-		base_url: row.get("base_url"),
-		model: row.get("model"),
-		sealed_api_key: row.get("sealed_api_key"),
-		key_hint: row.get("key_hint"),
-		created_at: row.get("created_at"),
-		updated_at: row.get("updated_at"),
-		last_used_at: row.get("last_used_at"),
+/// Reads [`MODEL_KEY_COLUMNS`].
+impl FromRow for ModelKeyRecord {
+	fn from_row(row: &mut Row) -> Result<Self, DbError> {
+		let id = row.take()?;
+		Self::with_id(id, row)
+	}
+}
+
+impl ModelKeyRecord {
+	/// Takes the [`MODEL_KEY_COLUMNS`] after `id`.
+	fn with_id(id: i32, row: &mut Row) -> Result<Self, DbError> {
+		Ok(Self {
+			id,
+			user_id: row.take()?,
+			organization_id: row.take()?,
+			label: row.take()?,
+			provider: row.take()?,
+			base_url: row.take()?,
+			model: row.take()?,
+			sealed_api_key: row.take()?,
+			key_hint: row.take()?,
+			created_at: row.take()?,
+			updated_at: row.take()?,
+			last_used_at: row.take()?,
+		})
 	}
 }
 
 /// List every model key owned by `user_id`, newest first.
-pub async fn list_user_keys(
-	pool: &DbPool,
-	user_id: i32,
-) -> Result<Vec<ModelKeyRecord>, sqlx::Error> {
-	let rows = sqlx::query(&format!(
+pub async fn list_user_keys(pool: &DbPool, user_id: i32) -> Result<Vec<ModelKeyRecord>, DbError> {
+	sql::query(format!(
 		"SELECT {MODEL_KEY_COLUMNS}
 		 FROM model_keys
-		 WHERE user_id = $1 AND organization_id IS NULL
+		 WHERE user_id = ?1 AND organization_id IS NULL
 		 ORDER BY id DESC"
 	))
 	.bind(user_id)
-	.fetch_all(pool)
-	.await?;
-	Ok(rows.iter().map(record_from_row).collect())
+	.all(pool)
+	.await
 }
 
 /// Fetch the single active model key for `organization_id`, if any.
 pub async fn get_organization_key(
 	pool: &DbPool,
 	organization_id: i32,
-) -> Result<Option<ModelKeyRecord>, sqlx::Error> {
-	let row = sqlx::query(&format!(
+) -> Result<Option<ModelKeyRecord>, DbError> {
+	sql::query(format!(
 		"SELECT {MODEL_KEY_COLUMNS}
 		 FROM model_keys
-		 WHERE organization_id = $1 AND user_id IS NULL"
+		 WHERE organization_id = ?1 AND user_id IS NULL"
 	))
 	.bind(organization_id)
-	.fetch_optional(pool)
-	.await?;
-	Ok(row.as_ref().map(record_from_row))
+	.first(pool)
+	.await
 }
 
 /// Fetch one model key by id.
-pub async fn find_key_by_id(
-	pool: &DbPool,
-	key_id: i32,
-) -> Result<Option<ModelKeyRecord>, sqlx::Error> {
-	let row = sqlx::query(&format!(
+pub async fn find_key_by_id(pool: &DbPool, key_id: i32) -> Result<Option<ModelKeyRecord>, DbError> {
+	sql::query(format!(
 		"SELECT {MODEL_KEY_COLUMNS}
 		 FROM model_keys
-		 WHERE id = $1"
+		 WHERE id = ?1"
 	))
 	.bind(key_id)
-	.fetch_optional(pool)
-	.await?;
-	Ok(row.as_ref().map(record_from_row))
+	.first(pool)
+	.await
 }
 
 /// Create a new personal model key owned by `user_id`.
@@ -239,13 +279,13 @@ pub async fn create_user_key(
 	pool: &DbPool,
 	user_id: i32,
 	new_key: &NewModelKey<'_>,
-) -> Result<ModelKeyRecord, sqlx::Error> {
+) -> Result<ModelKeyRecord, DbError> {
 	let now = now_rfc3339();
-	let row = sqlx::query(&format!(
+	sql::query(format!(
 		"INSERT INTO model_keys (
 			user_id, organization_id, label, provider, base_url, model,
 			sealed_api_key, key_hint, created_at, updated_at
-		 ) VALUES ($1, NULL, $2, $3, $4, $5, $6, $7, $8, $8)
+		 ) VALUES (?1, NULL, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8)
 		 RETURNING {MODEL_KEY_COLUMNS}"
 	))
 	.bind(user_id)
@@ -256,9 +296,8 @@ pub async fn create_user_key(
 	.bind(new_key.sealed_api_key)
 	.bind(new_key.key_hint)
 	.bind(&now)
-	.fetch_one(pool)
-	.await?;
-	Ok(record_from_row(&row))
+	.one(pool)
+	.await
 }
 
 /// Set or replace the single active model key for `organization_id`.
@@ -269,18 +308,18 @@ pub async fn set_organization_key(
 	pool: &DbPool,
 	organization_id: i32,
 	new_key: &NewModelKey<'_>,
-) -> Result<ModelKeyRecord, sqlx::Error> {
+) -> Result<ModelKeyRecord, DbError> {
 	let now = now_rfc3339();
-	let mut transaction = pool.begin().await?;
-	sqlx::query("DELETE FROM model_keys WHERE organization_id = $1")
+	let transaction = pool.begin().await?;
+	sql::query("DELETE FROM model_keys WHERE organization_id = ?1")
 		.bind(organization_id)
-		.execute(&mut *transaction)
+		.execute(&transaction)
 		.await?;
-	let row = sqlx::query(&format!(
+	let record = sql::query(format!(
 		"INSERT INTO model_keys (
 			user_id, organization_id, label, provider, base_url, model,
 			sealed_api_key, key_hint, created_at, updated_at
-		 ) VALUES (NULL, $1, $2, $3, $4, $5, $6, $7, $8, $8)
+		 ) VALUES (NULL, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8)
 		 RETURNING {MODEL_KEY_COLUMNS}"
 	))
 	.bind(organization_id)
@@ -291,41 +330,34 @@ pub async fn set_organization_key(
 	.bind(new_key.sealed_api_key)
 	.bind(new_key.key_hint)
 	.bind(&now)
-	.fetch_one(&mut *transaction)
+	.one(&transaction)
 	.await?;
 	transaction.commit().await?;
-	Ok(record_from_row(&row))
+	Ok(record)
 }
 
 /// Delete a personal model key owned by `user_id`. Returns `true` if a row was
 /// deleted, or `false` if the key does not exist or belongs to someone else.
-pub async fn delete_user_key(
-	pool: &DbPool,
-	user_id: i32,
-	key_id: i32,
-) -> Result<bool, sqlx::Error> {
-	let result = sqlx::query(
-		"DELETE FROM model_keys WHERE id = $1 AND user_id = $2 AND organization_id IS NULL",
+pub async fn delete_user_key(pool: &DbPool, user_id: i32, key_id: i32) -> Result<bool, DbError> {
+	let result = sql::query(
+		"DELETE FROM model_keys WHERE id = ?1 AND user_id = ?2 AND organization_id IS NULL",
 	)
 	.bind(key_id)
 	.bind(user_id)
 	.execute(pool)
 	.await?;
-	Ok(result.rows_affected() > 0)
+	Ok(result > 0)
 }
 
 /// Delete the active model key for `organization_id`. Returns `true` if one
 /// existed and was deleted.
-pub async fn delete_organization_key(
-	pool: &DbPool,
-	organization_id: i32,
-) -> Result<bool, sqlx::Error> {
+pub async fn delete_organization_key(pool: &DbPool, organization_id: i32) -> Result<bool, DbError> {
 	let result =
-		sqlx::query("DELETE FROM model_keys WHERE organization_id = $1 AND user_id IS NULL")
+		sql::query("DELETE FROM model_keys WHERE organization_id = ?1 AND user_id IS NULL")
 			.bind(organization_id)
 			.execute(pool)
 			.await?;
-	Ok(result.rows_affected() > 0)
+	Ok(result > 0)
 }
 
 /// Result of writing or clearing a repository's linked model key while
@@ -347,30 +379,30 @@ pub async fn set_repository_link(
 	repository_id: i32,
 	expected_installation_id: i32,
 	model_key_id: Option<i32>,
-) -> Result<SetRepositoryLinkOutcome, sqlx::Error> {
+) -> Result<SetRepositoryLinkOutcome, DbError> {
 	let Some(model_key_id) = model_key_id else {
-		let mut transaction = pool.begin().await?;
-		let deleted = sqlx::query(
+		let transaction = pool.begin().await?;
+		let deleted = sql::query(
 			"DELETE FROM repository_model_links
-			 WHERE repository_id = $1
+			 WHERE repository_id = ?1
 			   AND EXISTS (
 			       SELECT 1 FROM repositories
-			       WHERE id = $1 AND installation_id = $2
+			       WHERE id = ?1 AND installation_id = ?2
 			   )",
 		)
 		.bind(repository_id)
 		.bind(expected_installation_id)
-		.execute(&mut *transaction)
+		.execute(&transaction)
 		.await?;
-		if deleted.rows_affected() > 0 {
+		if deleted > 0 {
 			transaction.commit().await?;
 			return Ok(SetRepositoryLinkOutcome::Updated);
 		}
 		let still_owned: Option<i32> =
-			sqlx::query_scalar("SELECT 1 FROM repositories WHERE id = $1 AND installation_id = $2")
+			sql::query("SELECT 1 FROM repositories WHERE id = ?1 AND installation_id = ?2")
 				.bind(repository_id)
 				.bind(expected_installation_id)
-				.fetch_optional(&mut *transaction)
+				.first(&transaction)
 				.await?;
 		transaction.commit().await?;
 		return Ok(if still_owned.is_some() {
@@ -381,16 +413,16 @@ pub async fn set_repository_link(
 	};
 
 	let now = now_rfc3339();
-	let result = sqlx::query(&format!(
+	let result = sql::query(format!(
 		"INSERT INTO repository_model_links (
 			repository_id, installation_id, repository_full_name, model_key_id, created_at, updated_at
 		 )
-		 SELECT r.id, r.installation_id, r.github_full_name, $3, $4, $4
+		 SELECT r.id, r.installation_id, r.github_full_name, ?3, ?4, ?4
 		 FROM repositories r
 		 JOIN installations i ON i.id = r.installation_id
 		 JOIN organizations o ON {VERIFIED_OWNER_PREDICATE}
-		 WHERE r.id = $1
-		   AND r.installation_id = $2
+		 WHERE r.id = ?1
+		   AND r.installation_id = ?2
 		   AND r.provider = 'github'
 		   AND o.account_type = 'User'
 		 ON CONFLICT(repository_id) DO UPDATE SET
@@ -405,7 +437,7 @@ pub async fn set_repository_link(
 	.bind(&now)
 	.execute(pool)
 	.await?;
-	Ok(if result.rows_affected() > 0 {
+	Ok(if result > 0 {
 		SetRepositoryLinkOutcome::Updated
 	} else {
 		SetRepositoryLinkOutcome::InstallationChanged
@@ -417,20 +449,18 @@ pub async fn set_repository_link(
 pub async fn list_user_repository_links(
 	pool: &DbPool,
 	user_id: i32,
-) -> Result<HashMap<i32, i32>, sqlx::Error> {
-	let rows = sqlx::query(
+) -> Result<HashMap<i32, i32>, DbError> {
+	Ok(sql::query(
 		"SELECT l.repository_id, l.model_key_id
 		 FROM repository_model_links l
 		 JOIN model_keys k ON k.id = l.model_key_id
-		 WHERE k.user_id = $1 AND k.organization_id IS NULL",
+		 WHERE k.user_id = ?1 AND k.organization_id IS NULL",
 	)
 	.bind(user_id)
-	.fetch_all(pool)
-	.await?;
-	Ok(rows
-		.into_iter()
-		.map(|row| (row.get("repository_id"), row.get("model_key_id")))
-		.collect())
+	.all::<(i32, i32)>(pool)
+	.await?
+	.into_iter()
+	.collect())
 }
 
 /// List every repository link currently pointing to any personal key owned by
@@ -442,8 +472,8 @@ pub async fn list_user_repository_links(
 pub async fn list_user_key_links(
 	pool: &DbPool,
 	user_id: i32,
-) -> Result<Vec<UserModelKeyLinkRecord>, sqlx::Error> {
-	let rows = sqlx::query(&format!(
+) -> Result<Vec<UserModelKeyLinkRecord>, DbError> {
+	sql::query(format!(
 		"SELECT l.repository_id, l.repository_full_name,
 		        k.id AS model_key_id, k.label AS model_key_label, k.key_hint AS model_key_hint,
 		        o.account_type AS verified_account_type
@@ -455,28 +485,12 @@ pub async fn list_user_key_links(
 		  AND i.id = l.installation_id
 		  AND i.provider = 'github'
 		 LEFT JOIN organizations o ON {VERIFIED_OWNER_PREDICATE}
-		 WHERE k.user_id = $1 AND k.organization_id IS NULL
+		 WHERE k.user_id = ?1 AND k.organization_id IS NULL
 		 ORDER BY l.repository_full_name ASC, l.repository_id ASC"
 	))
 	.bind(user_id)
-	.fetch_all(pool)
-	.await?;
-	Ok(rows
-		.into_iter()
-		.map(|row| {
-			let verified_account_type: Option<String> = row.get("verified_account_type");
-			let owner_kind =
-				RepositoryOwnerKind::from_account_type(verified_account_type.as_deref());
-			UserModelKeyLinkRecord {
-				repository_id: row.get("repository_id"),
-				repository_full_name: row.get("repository_full_name"),
-				model_key_id: row.get("model_key_id"),
-				model_key_label: row.get("model_key_label"),
-				model_key_hint: row.get("model_key_hint"),
-				inactive: owner_kind != RepositoryOwnerKind::User,
-			}
-		})
-		.collect())
+	.all(pool)
+	.await
 }
 
 /// Delete a repository link authorized solely by ownership of the linked
@@ -486,20 +500,20 @@ pub async fn delete_user_key_link(
 	pool: &DbPool,
 	user_id: i32,
 	repository_id: i32,
-) -> Result<bool, sqlx::Error> {
-	let result = sqlx::query(
+) -> Result<bool, DbError> {
+	let result = sql::query(
 		"DELETE FROM repository_model_links
-		 WHERE repository_id = $1
+		 WHERE repository_id = ?1
 		   AND model_key_id IN (
 		       SELECT id FROM model_keys
-		       WHERE user_id = $2 AND organization_id IS NULL
+		       WHERE user_id = ?2 AND organization_id IS NULL
 		   )",
 	)
 	.bind(repository_id)
 	.bind(user_id)
 	.execute(pool)
 	.await?;
-	Ok(result.rows_affected() > 0)
+	Ok(result > 0)
 }
 
 /// Return the subset of `organization_ids` that currently have an active
@@ -507,25 +521,22 @@ pub async fn delete_user_key_link(
 pub async fn organizations_with_active_keys(
 	pool: &DbPool,
 	organization_ids: &[i32],
-) -> Result<HashSet<i32>, sqlx::Error> {
+) -> Result<HashSet<i32>, DbError> {
 	if organization_ids.is_empty() {
 		return Ok(HashSet::new());
 	}
 
-	let ids_json = serde_json::to_string(organization_ids).unwrap_or_else(|_| "[]".to_owned());
-	let rows = sqlx::query(
+	Ok(sql::query(
 		"SELECT DISTINCT k.organization_id
-		 FROM json_each($1) AS req
+		 FROM json_each(?1) AS req
 		 JOIN model_keys k ON k.organization_id = CAST(req.value AS INTEGER)
 		 WHERE k.user_id IS NULL",
 	)
-	.bind(ids_json)
-	.fetch_all(pool)
-	.await?;
-	Ok(rows
-		.into_iter()
-		.filter_map(|row| row.get::<Option<i32>, _>("organization_id"))
-		.collect())
+	.bind_ids(organization_ids)
+	.all::<i32>(pool)
+	.await?
+	.into_iter()
+	.collect())
 }
 
 /// Classify the verified owner kind for each installation in `installation_ids`,
@@ -534,29 +545,26 @@ pub async fn organizations_with_active_keys(
 pub async fn installation_owner_kinds(
 	pool: &DbPool,
 	installation_ids: &[i32],
-) -> Result<HashMap<i32, RepositoryOwnerKind>, sqlx::Error> {
+) -> Result<HashMap<i32, RepositoryOwnerKind>, DbError> {
 	if installation_ids.is_empty() {
 		return Ok(HashMap::new());
 	}
 
-	let ids_json = serde_json::to_string(installation_ids).unwrap_or_else(|_| "[]".to_owned());
-	let rows = sqlx::query(&format!(
+	let rows = sql::query(format!(
 		"SELECT DISTINCT i.id AS installation_id, o.account_type AS verified_account_type
-		 FROM json_each($1) AS req
+		 FROM json_each(?1) AS req
 		 JOIN installations i ON i.id = CAST(req.value AS INTEGER)
 		 LEFT JOIN organizations o ON {VERIFIED_OWNER_PREDICATE}"
 	))
-	.bind(ids_json)
-	.fetch_all(pool)
+	.bind_ids(installation_ids)
+	.all::<(i32, Option<String>)>(pool)
 	.await?;
 	Ok(rows
 		.into_iter()
-		.map(|row| {
-			let id: i32 = row.get("installation_id");
-			let verified_account_type: Option<String> = row.get("verified_account_type");
+		.map(|(id, account_type)| {
 			(
 				id,
-				RepositoryOwnerKind::from_account_type(verified_account_type.as_deref()),
+				RepositoryOwnerKind::from_account_type(account_type.as_deref()),
 			)
 		})
 		.collect())
@@ -566,50 +574,56 @@ pub async fn installation_owner_kinds(
 pub async fn find_repository_ownership(
 	pool: &DbPool,
 	repository_id: i32,
-) -> Result<Option<RepositoryOwnership>, sqlx::Error> {
-	let row = sqlx::query(&format!(
+) -> Result<Option<RepositoryOwnership>, DbError> {
+	sql::query(format!(
 		"SELECT r.id AS repository_id, i.id AS installation_id, i.github_installation_id,
-		        i.user_id AS installer_user_id, i.organization_id,
+		        i.user_id AS installer_user_id,
 		        o.account_type AS verified_account_type,
-		        i.target_type
+		        i.organization_id, i.target_type = 'suspended' AS suspended
 		 FROM repositories r
 		 JOIN installations i ON i.id = r.installation_id
 		 LEFT JOIN organizations o ON {VERIFIED_OWNER_PREDICATE}
-		 WHERE r.id = $1 AND r.provider = 'github' AND i.provider = 'github'"
+		 WHERE r.id = ?1 AND r.provider = 'github' AND i.provider = 'github'"
 	))
 	.bind(repository_id)
-	.fetch_optional(pool)
-	.await?;
-	Ok(row.map(|row| {
-		let verified_account_type: Option<String> = row.get("verified_account_type");
-		RepositoryOwnership {
-			repository_id: row.get("repository_id"),
-			installation_id: row.get("installation_id"),
-			github_installation_id: row.get("github_installation_id"),
-			installer_user_id: row.get("installer_user_id"),
-			owner_kind: RepositoryOwnerKind::from_account_type(verified_account_type.as_deref()),
-			organization_id: row.get("organization_id"),
-			suspended: row.get::<String, _>("target_type") == "suspended",
-		}
-	}))
+	.first(pool)
+	.await
 }
 
-fn resolved_record_from_row(row: &sqlx::sqlite::SqliteRow) -> Option<ModelKeyRecord> {
-	let id: i32 = row.get::<Option<i32>, _>("key_id")?;
-	Some(ModelKeyRecord {
-		id,
-		user_id: row.get("key_user_id"),
-		organization_id: row.get("key_organization_id"),
-		label: row.get("key_label"),
-		provider: row.get("key_provider"),
-		base_url: row.get("key_base_url"),
-		model: row.get("key_model"),
-		sealed_api_key: row.get("key_sealed_api_key"),
-		key_hint: row.get("key_hint"),
-		created_at: row.get("key_created_at"),
-		updated_at: row.get("key_updated_at"),
-		last_used_at: row.get("key_last_used_at"),
-	})
+/// A repository, the owner its installation verified, and that owner's key.
+struct ResolvedRepository {
+	repository_id: i32,
+	installation_id: i32,
+	stored_account_id: Option<i64>,
+	organization_id: Option<i32>,
+	verified_org_id: Option<i32>,
+	owner_kind: RepositoryOwnerKind,
+	key: Option<Box<ModelKeyRecord>>,
+}
+
+impl FromRow for ResolvedRepository {
+	fn from_row(row: &mut Row) -> Result<Self, DbError> {
+		Ok(Self {
+			repository_id: row.take()?,
+			installation_id: row.take()?,
+			stored_account_id: row.take()?,
+			organization_id: row.take()?,
+			verified_org_id: row.take()?,
+			owner_kind: take_owner_kind(row)?,
+			key: take_joined_key(row)?.map(Box::new),
+		})
+	}
+}
+
+/// Takes the same columns as [`ModelKeyRecord`] from an outer join, the last in
+/// their row: all `NULL` when no key matched.
+fn take_joined_key(row: &mut Row) -> Result<Option<ModelKeyRecord>, DbError> {
+	let Some(id) = row.take()? else {
+		row.skip_rest();
+		return Ok(None);
+	};
+
+	ModelKeyRecord::with_id(id, row).map(Some)
 }
 
 /// Resolve the effective CI model key for a GitHub repository by its numeric
@@ -632,8 +646,8 @@ pub async fn resolve_key_for_github_repository(
 	pool: &DbPool,
 	github_repo_id: i64,
 	expected_owner_id: i64,
-) -> Result<RepositoryModelLookup, sqlx::Error> {
-	let repo_row = sqlx::query(&format!(
+) -> Result<RepositoryModelLookup, DbError> {
+	let resolved = sql::query(format!(
 		"SELECT r.id AS repository_id,
 		        i.id AS installation_id,
 		        i.github_account_id,
@@ -715,22 +729,28 @@ pub async fn resolve_key_for_github_repository(
 		   ON user_k.id = l.model_key_id
 		  AND user_k.user_id IS NOT NULL
 		  AND user_k.organization_id IS NULL
-		 WHERE r.github_repo_id = $1
+		 WHERE r.github_repo_id = ?1
 		   AND r.provider = 'github'
 		   AND i.provider = 'github'
 		   AND i.target_type <> 'suspended'"
 	))
 	.bind(github_repo_id)
-	.fetch_optional(pool)
+	.first(pool)
 	.await?;
 
-	let Some(repo_row) = repo_row else {
+	let Some(ResolvedRepository {
+		repository_id,
+		installation_id,
+		stored_account_id,
+		organization_id,
+		verified_org_id,
+		owner_kind,
+		key,
+	}) = resolved
+	else {
 		return Ok(RepositoryModelLookup::NotInstalled);
 	};
 
-	let repository_id: i32 = repo_row.get("repository_id");
-	let installation_id: i32 = repo_row.get("installation_id");
-	let stored_account_id: Option<i64> = repo_row.get("github_account_id");
 	if stored_account_id != Some(expected_owner_id) {
 		return Ok(RepositoryModelLookup::OwnerMismatch {
 			repository_id,
@@ -739,8 +759,6 @@ pub async fn resolve_key_for_github_repository(
 		});
 	}
 
-	let organization_id: Option<i32> = repo_row.get("organization_id");
-	let verified_org_id: Option<i32> = repo_row.get("verified_org_id");
 	if organization_id.is_some() && verified_org_id.is_none() {
 		return Ok(RepositoryModelLookup::OwnerMismatch {
 			repository_id,
@@ -749,20 +767,14 @@ pub async fn resolve_key_for_github_repository(
 		});
 	}
 
-	let verified_account_type: Option<String> = repo_row.get("verified_account_type");
-	let key = match RepositoryOwnerKind::from_account_type(verified_account_type.as_deref()) {
-		RepositoryOwnerKind::Organization | RepositoryOwnerKind::User => {
-			resolved_record_from_row(&repo_row).map(Box::new)
-		}
-		RepositoryOwnerKind::Unknown => None,
-	};
+	let key = key.filter(|_| owner_kind != RepositoryOwnerKind::Unknown);
 	Ok(RepositoryModelLookup::Installed { repository_id, key })
 }
 
 /// Record that `key_id` was successfully used by `hosted_ci_decide`.
-pub async fn touch_last_used(pool: &DbPool, key_id: i32) -> Result<(), sqlx::Error> {
+pub async fn touch_last_used(pool: &DbPool, key_id: i32) -> Result<(), DbError> {
 	let now = now_rfc3339();
-	sqlx::query("UPDATE model_keys SET last_used_at = $2 WHERE id = $1")
+	sql::query("UPDATE model_keys SET last_used_at = ?2 WHERE id = ?1")
 		.bind(key_id)
 		.bind(&now)
 		.execute(pool)

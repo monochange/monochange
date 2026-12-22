@@ -63,6 +63,7 @@ use monochange_app_db::model_keys::create_user_key;
 use monochange_app_db::model_keys::find_key_by_id;
 use monochange_app_db::model_keys::set_organization_key;
 use monochange_app_db::model_keys::set_repository_link;
+use monochange_app_db::sql;
 use rsa::RsaPrivateKey;
 use rsa::pkcs1::EncodeRsaPrivateKey;
 use rsa::pkcs1::LineEnding;
@@ -107,7 +108,7 @@ async fn state(github: &MockServer) -> Arc<AppState> {
 		"INSERT INTO installations (id, user_id, github_installation_id, github_account_login, github_account_type) VALUES (1, 1, 1001, 'acme', 'Organization')",
 		"INSERT INTO repositories (id, installation_id, github_repo_id, github_full_name, github_private) VALUES (1, 1, 11, 'acme/actions', 0)",
 	] {
-		sqlx::query(statement).execute(&db).await.unwrap();
+		sql::query(statement).execute(&db).await.unwrap();
 	}
 	let secrets: AppSecrets = serde_json::from_value(json!({
 		"database_url": "sqlite::memory:",
@@ -579,7 +580,7 @@ async fn decide_state(jwks: &MockServer, provider: &MockServer) -> Arc<AppState>
 		    (100, 1, 90001, 'alice/app'),
 		    (200, 2, 90002, 'acme/actions')",
 	] {
-		sqlx::query(statement).execute(&db).await.unwrap();
+		sql::query(statement).execute(&db).await.unwrap();
 	}
 
 	let secrets: AppSecrets = serde_json::from_value(json!({
@@ -839,7 +840,7 @@ async fn decide_gate_refuses_bad_auth_uninstalled_and_rate_limited_before_readin
 	assert_eq!(polls.load(Ordering::SeqCst), 0);
 
 	// Suspended installation -> 403 repository_not_installed with zero body polls.
-	sqlx::query("UPDATE installations SET target_type = 'suspended' WHERE id = 2")
+	sql::query("UPDATE installations SET target_type = 'suspended' WHERE id = 2")
 		.execute(&state.db)
 		.await
 		.unwrap();
@@ -1123,10 +1124,10 @@ async fn decide_end_to_end_happy_path_resolution_order_and_rate_limits_through_r
 		.await
 		.unwrap();
 	// Seed a legacy personal link on org repo 200 to prove it is never used.
-	sqlx::query(
+	sql::query(
 		"INSERT INTO repository_model_links (
 			repository_id, installation_id, repository_full_name, model_key_id
-		 ) VALUES (200, 2, 'acme/actions', $1)",
+		 ) VALUES (200, 2, 'acme/actions', ?1)",
 	)
 	.bind(user_key.id)
 	.execute(&state.db)

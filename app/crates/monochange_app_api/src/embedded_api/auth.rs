@@ -43,8 +43,8 @@ pub(super) fn bearer(
 }
 
 pub(super) async fn scope(state: &AppState, project: i32) -> Result<ProjectScope, ApiFailure> {
-	let linked: Option<i64> = sqlx::query_scalar("SELECT (SELECT COUNT(*) FROM project_repositories r WHERE r.project_id = p.id) FROM projects p WHERE p.id = $1")
-		.bind(project).fetch_optional(&state.db).await.map_err(|_| ApiFailure::new(StatusCode::SERVICE_UNAVAILABLE, "unavailable", "feedback is temporarily unavailable"))?;
+	let linked: Option<i64> = monochange_app_db::sql::query("SELECT (SELECT COUNT(*) FROM project_repositories r WHERE r.project_id = p.id) FROM projects p WHERE p.id = ?1")
+		.bind(project).first(&state.db).await.map_err(|_| ApiFailure::new(StatusCode::SERVICE_UNAVAILABLE, "unavailable", "feedback is temporarily unavailable"))?;
 	feedback::project_scope(state, project, linked.ok_or(EmbeddedError::Unauthorized)?)
 		.await
 		.map_err(Into::into)

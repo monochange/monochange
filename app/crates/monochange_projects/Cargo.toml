@@ -43,7 +43,6 @@ jsonwebtoken = { workspace = true }
 axum-extra = { workspace = true }
 time = { workspace = true }
 reqwest = { workspace = true, features = ["json"] }
-sqlx = { workspace = true }
 urlencoding = "2"
 monochange_app_db = { workspace = true }
 monochange_app_api = { workspace = true }

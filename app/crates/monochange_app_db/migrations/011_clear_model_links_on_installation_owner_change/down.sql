@@ -1,0 +1,1 @@
+DROP TRIGGER IF EXISTS trg_installations_clear_model_link_on_owner_change;

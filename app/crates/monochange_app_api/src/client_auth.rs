@@ -30,6 +30,7 @@ use axum_extra::extract::cookie::CookieJar;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use monochange_app_db::client_sessions;
+use monochange_app_db::sql;
 use monochange_shared::ClientKind;
 use monochange_shared::ClientSession;
 use monochange_shared::ClientTokenRequest;
@@ -243,12 +244,12 @@ pub async fn exchange_code(
 		String,
 		Option<String>,
 		String,
-	) = sqlx::query_as(
+	) = sql::query(
 		"SELECT session_epoch, github_id, github_login, github_avatar_url, plan_tier
 		 FROM users WHERE id = ?",
 	)
 	.bind(grant.user_id)
-	.fetch_one(&state.db)
+	.one(&state.db)
 	.await
 	.map_err(|_| HandoffError::invalid())?;
 

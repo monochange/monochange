@@ -181,7 +181,7 @@ pub(crate) fn feedback_error(
 
 	match error {
 		FeedbackError::Store(_) | FeedbackError::Corrupt(_) | FeedbackError::GitHub(_) => {
-			tracing::warn!(%error, "feedback operation failed");
+			tracing::warn!(error = %monochange_app_db::describe(&error), "feedback operation failed");
 			server_fn::ServerFnError::new(match error {
 				FeedbackError::GitHub(_) => {
 					"GitHub didn't accept the request. Check that the GitHub App can write issues and contents in that repository, then try again."

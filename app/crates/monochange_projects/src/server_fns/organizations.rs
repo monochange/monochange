@@ -40,7 +40,8 @@ enum OrganizationIdentity {
 type ServerResult<T> = Result<T, server_fn::ServerFnError>;
 
 #[cfg(not(target_arch = "wasm32"))]
-fn database_error(error: impl std::fmt::Display) -> server_fn::ServerFnError {
+fn database_error(error: impl std::error::Error) -> server_fn::ServerFnError {
+	tracing::error!(error = %monochange_app_db::describe(&error), "organization database error");
 	server_fn::ServerFnError::new(format!("DB: {error}"))
 }
 
@@ -333,11 +334,12 @@ pub(crate) async fn maintained_project(
 			}
 		})
 		.collect();
-	let maintainer: String = sqlx::query_scalar("SELECT github_login FROM users WHERE id = $1")
-		.bind(user_id)
-		.fetch_one(&state.db)
-		.await
-		.map_err(database_error)?;
+	let maintainer: String =
+		monochange_app_db::sql::query("SELECT github_login FROM users WHERE id = ?1")
+			.bind(user_id)
+			.one(&state.db)
+			.await
+			.map_err(database_error)?;
 	Ok(Some(MaintainedProject {
 		organization: access.login.clone(),
 		scope: monochange_app_api::feedback::ProjectScope {

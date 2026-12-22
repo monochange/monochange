@@ -14,6 +14,8 @@ use leptos::reactive::computed::ScopedFuture;
 use monochange_app_api::AppState;
 use monochange_app_api::feedback::FeedbackError;
 use monochange_app_api::github_app::GitHubAppAuth;
+use monochange_app_db::DbError;
+use monochange_app_db::sql;
 use monochange_app_feedback::ContributorTask;
 use monochange_app_feedback::FeedbackItem;
 use monochange_app_feedback::FeedbackKind;
@@ -770,7 +772,7 @@ async fn public_projects_share_accepted_items_as_tasks() {
 	);
 	assert!(!console(&owner).await.items[0].shareable);
 
-	sqlx::query("DELETE FROM project_repositories WHERE repository_external_id = 12")
+	sql::query("DELETE FROM project_repositories WHERE repository_external_id = 12")
 		.execute(&state.db)
 		.await
 		.unwrap();
@@ -889,7 +891,9 @@ fn every_action_round_trips_through_its_name() {
 fn errors_become_sentences_and_hide_internals() {
 	let message = |error: FeedbackError| crate::error::action_error(&feedback_error(error));
 	assert_eq!(
-		message(FeedbackError::Store(sqlx::Error::PoolClosed)),
+		message(FeedbackError::Store(DbError::Connection(
+			"the disk is gone".into()
+		))),
 		"Feedback couldn't be saved. Please try again."
 	);
 	assert_eq!(

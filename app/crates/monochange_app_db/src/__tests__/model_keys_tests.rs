@@ -23,18 +23,19 @@ use super::resolve_key_for_github_repository;
 use super::set_organization_key;
 use super::set_repository_link;
 use super::touch_last_used;
+use crate::sql;
 
 async fn setup_db() -> crate::DbPool {
 	let pool = crate::create_pool("sqlite::memory:").await.unwrap();
 	crate::run_migrations(&pool).await.unwrap();
-	sqlx::query(
+	sql::query(
 		"INSERT INTO users (id, github_id, github_login, github_access_token)
 		 VALUES (1, 101, 'alice', 'tok'), (2, 202, 'bob', 'tok')",
 	)
 	.execute(&pool)
 	.await
 	.unwrap();
-	sqlx::query(
+	sql::query(
 		"INSERT INTO organizations (id, provider, github_id, github_login, account_type)
 		 VALUES
 		    (1, 'github', 101, 'alice', 'User'),
@@ -44,7 +45,7 @@ async fn setup_db() -> crate::DbPool {
 	.execute(&pool)
 	.await
 	.unwrap();
-	sqlx::query(
+	sql::query(
 		"INSERT INTO installations (
 			id, user_id, github_installation_id, github_account_id, github_account_login,
 			github_account_type, organization_id
@@ -56,7 +57,7 @@ async fn setup_db() -> crate::DbPool {
 	.execute(&pool)
 	.await
 	.unwrap();
-	sqlx::query(
+	sql::query(
 		"INSERT INTO repositories (id, installation_id, github_repo_id, github_full_name)
 		 VALUES
 		    (100, 1, 90001, 'alice/app'),
@@ -77,10 +78,10 @@ async fn insert_legacy_link(
 	repository_full_name: &str,
 	model_key_id: i32,
 ) {
-	sqlx::query(
+	sql::query(
 		"INSERT INTO repository_model_links (
 			repository_id, installation_id, repository_full_name, model_key_id
-		 ) VALUES ($1, $2, $3, $4)",
+		 ) VALUES (?1, ?2, ?3, ?4)",
 	)
 	.bind(repository_id)
 	.bind(installation_id)
@@ -97,7 +98,7 @@ async fn check_constraints_enforce_xor_owner_valid_provider_and_base_url() {
 
 	// Neither user_id nor organization_id -> rejected.
 	assert!(
-		sqlx::query(
+		sql::query(
 			"INSERT INTO model_keys (user_id, organization_id, label, provider, base_url, model, sealed_api_key, key_hint)
 			 VALUES (NULL, NULL, 'bad', 'openrouter', NULL, 'm', 'v1:x', '1234')"
 		)
@@ -108,7 +109,7 @@ async fn check_constraints_enforce_xor_owner_valid_provider_and_base_url() {
 
 	// Both user_id and organization_id -> rejected.
 	assert!(
-		sqlx::query(
+		sql::query(
 			"INSERT INTO model_keys (user_id, organization_id, label, provider, base_url, model, sealed_api_key, key_hint)
 			 VALUES (1, 10, 'bad', 'openrouter', NULL, 'm', 'v1:x', '1234')"
 		)
@@ -119,7 +120,7 @@ async fn check_constraints_enforce_xor_owner_valid_provider_and_base_url() {
 
 	// Unknown provider -> rejected.
 	assert!(
-		sqlx::query(
+		sql::query(
 			"INSERT INTO model_keys (user_id, organization_id, label, provider, base_url, model, sealed_api_key, key_hint)
 			 VALUES (1, NULL, 'bad', 'claude', NULL, 'm', 'v1:x', '1234')"
 		)
@@ -130,7 +131,7 @@ async fn check_constraints_enforce_xor_owner_valid_provider_and_base_url() {
 
 	// base_url set for non-openai-compatible provider -> rejected.
 	assert!(
-		sqlx::query(
+		sql::query(
 			"INSERT INTO model_keys (user_id, organization_id, label, provider, base_url, model, sealed_api_key, key_hint)
 			 VALUES (1, NULL, 'bad', 'openrouter', 'https://example.com', 'm', 'v1:x', '1234')"
 		)
@@ -141,7 +142,7 @@ async fn check_constraints_enforce_xor_owner_valid_provider_and_base_url() {
 
 	// base_url missing for openai-compatible provider -> rejected.
 	assert!(
-		sqlx::query(
+		sql::query(
 			"INSERT INTO model_keys (user_id, organization_id, label, provider, base_url, model, sealed_api_key, key_hint)
 			 VALUES (1, NULL, 'bad', 'openai-compatible', NULL, 'm', 'v1:x', '1234')"
 		)
@@ -151,7 +152,7 @@ async fn check_constraints_enforce_xor_owner_valid_provider_and_base_url() {
 	);
 
 	// Duplicate active org key -> rejected by unique index.
-	sqlx::query(
+	sql::query(
 		"INSERT INTO model_keys (user_id, organization_id, label, provider, base_url, model, sealed_api_key, key_hint)
 		 VALUES (NULL, 10, 'first', 'openrouter', NULL, 'm', 'v1:x', '1234')",
 	)
@@ -159,7 +160,7 @@ async fn check_constraints_enforce_xor_owner_valid_provider_and_base_url() {
 	.await
 	.unwrap();
 	assert!(
-		sqlx::query(
+		sql::query(
 			"INSERT INTO model_keys (user_id, organization_id, label, provider, base_url, model, sealed_api_key, key_hint)
 			 VALUES (NULL, 10, 'second', 'ollama', NULL, 'm', 'v1:y', '5678')"
 		)
@@ -487,7 +488,7 @@ async fn suspended_installation_resolves_as_not_installed_and_allows_key_owner_l
 	insert_legacy_link(&pool, 200, 2, "acme/service", alice_key.id).await;
 
 	// Suspend Alice's personal installation (id = 1, repo 100 / github_repo_id 90001).
-	sqlx::query("UPDATE installations SET target_type = 'suspended' WHERE id = 1")
+	sql::query("UPDATE installations SET target_type = 'suspended' WHERE id = 1")
 		.execute(&pool)
 		.await
 		.unwrap();
@@ -562,7 +563,7 @@ async fn repository_installation_transfer_trigger_clears_link_only_when_installa
 	);
 
 	// Updating metadata on the same installation keeps the link intact.
-	sqlx::query(
+	sql::query(
 		"UPDATE repositories
 		 SET installation_id = 1, github_full_name = 'alice/app-renamed'
 		 WHERE id = 100",
@@ -580,7 +581,7 @@ async fn repository_installation_transfer_trigger_clears_link_only_when_installa
 
 	// Moving the repository to installation 2 fires the defence-in-depth trigger
 	// and removes the previous owner's link.
-	sqlx::query("UPDATE repositories SET installation_id = 2 WHERE id = 100")
+	sql::query("UPDATE repositories SET installation_id = 2 WHERE id = 100")
 		.execute(&pool)
 		.await
 		.unwrap();
@@ -664,7 +665,7 @@ async fn resolve_key_rejects_mismatched_or_null_installation_account_id() {
 	);
 
 	// Legacy row with NULL github_account_id fails closed even when owner matches user/org.
-	sqlx::query("UPDATE installations SET github_account_id = NULL WHERE id IN (1, 2)")
+	sql::query("UPDATE installations SET github_account_id = NULL WHERE id IN (1, 2)")
 		.execute(&pool)
 		.await
 		.unwrap();
@@ -732,7 +733,7 @@ async fn set_repository_link_rejects_stale_installation_and_resolution_ignores_m
 		.unwrap();
 	assert_eq!(ownership.installation_id, 1);
 
-	sqlx::query("UPDATE repositories SET installation_id = 3 WHERE id = 100")
+	sql::query("UPDATE repositories SET installation_id = 3 WHERE id = 100")
 		.execute(&pool)
 		.await
 		.unwrap();
@@ -744,8 +745,8 @@ async fn set_repository_link_rejects_stale_installation_and_resolution_ignores_m
 		SetRepositoryLinkOutcome::InstallationChanged
 	);
 	let count: i64 =
-		sqlx::query_scalar("SELECT COUNT(*) FROM repository_model_links WHERE repository_id = 100")
-			.fetch_one(&pool)
+		sql::query("SELECT COUNT(*) FROM repository_model_links WHERE repository_id = 100")
+			.one(&pool)
 			.await
 			.unwrap();
 	assert_eq!(count, 0);
@@ -782,13 +783,13 @@ async fn set_repository_link_rejects_stale_installation_and_resolution_ignores_m
 	// 3. Defence in depth: even if a stale link row exists whose installation_id
 	// does not match repositories.installation_id (repo 100 is on installation 3,
 	// stale link records installation 1), resolution ignores it.
-	sqlx::query("DELETE FROM repository_model_links WHERE repository_id = 100")
+	sql::query("DELETE FROM repository_model_links WHERE repository_id = 100")
 		.execute(&pool)
 		.await
 		.unwrap();
-	sqlx::query(
+	sql::query(
 		"INSERT INTO repository_model_links (repository_id, installation_id, repository_full_name, model_key_id)
-		 VALUES (100, 1, 'alice/app', $1)",
+		 VALUES (100, 1, 'alice/app', ?1)",
 	)
 	.bind(alice_key.id)
 	.execute(&pool)
@@ -825,7 +826,7 @@ async fn list_user_key_links_returns_snapshot_name_after_repository_rename() {
 	insert_legacy_link(&pool, 200, 2, "acme/service", alice_key.id).await;
 
 	// Rename the private org repository after the link was created.
-	sqlx::query(
+	sql::query(
 		"UPDATE repositories SET github_full_name = 'acme/confidential-rename' WHERE id = 200",
 	)
 	.execute(&pool)
@@ -848,7 +849,7 @@ async fn resolve_key_rejects_mismatched_or_non_github_linked_organization() {
 	let pool = setup_db().await;
 
 	// Create a second organisation (account B, github_id = 6001) with an active org key.
-	sqlx::query(
+	sql::query(
 		"INSERT INTO organizations (id, provider, github_id, github_login, account_type)
 		 VALUES (20, 'github', 6001, 'other-org', 'Organization')",
 	)
@@ -871,7 +872,7 @@ async fn resolve_key_rejects_mismatched_or_non_github_linked_organization() {
 	.unwrap();
 
 	// Point installation 2 (github_account_id = 5001) at org 20 (github_id = 6001).
-	sqlx::query("UPDATE installations SET organization_id = 20 WHERE id = 2")
+	sql::query("UPDATE installations SET organization_id = 20 WHERE id = 2")
 		.execute(&pool)
 		.await
 		.unwrap();
@@ -899,11 +900,11 @@ async fn resolve_key_rejects_mismatched_or_non_github_linked_organization() {
 	);
 
 	// Even when github_id matches 5001, a non-github organization provider fails closed.
-	sqlx::query("UPDATE installations SET organization_id = 10 WHERE id = 2")
+	sql::query("UPDATE installations SET organization_id = 10 WHERE id = 2")
 		.execute(&pool)
 		.await
 		.unwrap();
-	sqlx::query("UPDATE organizations SET provider = 'gitlab' WHERE id = 10")
+	sql::query("UPDATE organizations SET provider = 'gitlab' WHERE id = 10")
 		.execute(&pool)
 		.await
 		.unwrap();
@@ -939,7 +940,7 @@ async fn unknown_owner_kind_fails_closed_for_missing_org_link_and_unexpected_typ
 
 	// 1. Unlinked installation (organization_id = NULL), even if stale
 	// installations.github_account_type says 'User'.
-	sqlx::query("UPDATE installations SET organization_id = NULL WHERE id = 1")
+	sql::query("UPDATE installations SET organization_id = NULL WHERE id = 1")
 		.execute(&pool)
 		.await
 		.unwrap();
@@ -971,12 +972,12 @@ async fn unknown_owner_kind_fails_closed_for_missing_org_link_and_unexpected_typ
 
 	// 2. Linked organization with unexpected account_type values (only exact
 	// "User" and "Organization" are recognized).
-	sqlx::query("UPDATE installations SET organization_id = 1 WHERE id = 1")
+	sql::query("UPDATE installations SET organization_id = 1 WHERE id = 1")
 		.execute(&pool)
 		.await
 		.unwrap();
 	for unexpected in ["Bot", "Unknown", "user", "organization", " User ", ""] {
-		sqlx::query("UPDATE organizations SET account_type = $1 WHERE id = 1")
+		sql::query("UPDATE organizations SET account_type = ?1 WHERE id = 1")
 			.bind(unexpected)
 			.execute(&pool)
 			.await
@@ -1022,12 +1023,12 @@ async fn installation_owner_change_trigger_clears_personal_links_without_clearin
 	.unwrap();
 
 	// 1. Backfilling NULL github_account_id -> 101 keeps Alice's legacy link intact.
-	sqlx::query("UPDATE installations SET github_account_id = NULL WHERE id = 1")
+	sql::query("UPDATE installations SET github_account_id = NULL WHERE id = 1")
 		.execute(&pool)
 		.await
 		.unwrap();
 	insert_legacy_link(&pool, 100, 1, "alice/app", alice_key.id).await;
-	sqlx::query("UPDATE installations SET github_account_id = 101 WHERE id = 1")
+	sql::query("UPDATE installations SET github_account_id = 101 WHERE id = 1")
 		.execute(&pool)
 		.await
 		.unwrap();
@@ -1040,7 +1041,7 @@ async fn installation_owner_change_trigger_clears_personal_links_without_clearin
 	);
 
 	// 2. Changing github_account_id from 101 to 202 clears personal links on installation 1.
-	sqlx::query("UPDATE installations SET github_account_id = 202 WHERE id = 1")
+	sql::query("UPDATE installations SET github_account_id = 202 WHERE id = 1")
 		.execute(&pool)
 		.await
 		.unwrap();
@@ -1052,14 +1053,14 @@ async fn installation_owner_change_trigger_clears_personal_links_without_clearin
 	);
 
 	// Restore installation 1 to Alice, re-link, then change organization_id from 1 to 2 -> cleared.
-	sqlx::query("UPDATE installations SET github_account_id = 101 WHERE id = 1")
+	sql::query("UPDATE installations SET github_account_id = 101 WHERE id = 1")
 		.execute(&pool)
 		.await
 		.unwrap();
 	set_repository_link(&pool, 100, 1, Some(alice_key.id))
 		.await
 		.unwrap();
-	sqlx::query("UPDATE installations SET organization_id = 2 WHERE id = 1")
+	sql::query("UPDATE installations SET organization_id = 2 WHERE id = 1")
 		.execute(&pool)
 		.await
 		.unwrap();
@@ -1071,14 +1072,14 @@ async fn installation_owner_change_trigger_clears_personal_links_without_clearin
 	);
 
 	// Restore installation 1, re-link, then change user_id from 1 to 2 -> cleared.
-	sqlx::query("UPDATE installations SET organization_id = 1 WHERE id = 1")
+	sql::query("UPDATE installations SET organization_id = 1 WHERE id = 1")
 		.execute(&pool)
 		.await
 		.unwrap();
 	set_repository_link(&pool, 100, 1, Some(alice_key.id))
 		.await
 		.unwrap();
-	sqlx::query("UPDATE installations SET user_id = 2 WHERE id = 1")
+	sql::query("UPDATE installations SET user_id = 2 WHERE id = 1")
 		.execute(&pool)
 		.await
 		.unwrap();
@@ -1163,7 +1164,7 @@ async fn verified_owner_rule_is_enforced_across_every_key_and_classification_pat
 		)
 		.await
 		.unwrap();
-		sqlx::query(
+		sql::query(
 			"INSERT INTO organizations (id, provider, github_id, github_login, account_type)
 			 VALUES (20, 'github', 6001, 'other-org', 'Organization')",
 		)
@@ -1188,36 +1189,36 @@ async fn verified_owner_rule_is_enforced_across_every_key_and_classification_pat
 		match mode {
 			VerifiedOwnerFailureMode::NullAccountId => {
 				// Legacy inferred User + Org rows with github_account_id = NULL.
-				sqlx::query("UPDATE installations SET github_account_id = NULL WHERE id IN (1, 2)")
+				sql::query("UPDATE installations SET github_account_id = NULL WHERE id IN (1, 2)")
 					.execute(&pool)
 					.await
 					.unwrap();
 			}
 			VerifiedOwnerFailureMode::NullOrganizationLink => {
-				sqlx::query("UPDATE installations SET organization_id = NULL WHERE id IN (1, 2)")
+				sql::query("UPDATE installations SET organization_id = NULL WHERE id IN (1, 2)")
 					.execute(&pool)
 					.await
 					.unwrap();
 			}
 			VerifiedOwnerFailureMode::NonGithubOrgProvider => {
-				sqlx::query("UPDATE organizations SET provider = 'gitlab' WHERE id IN (1, 10)")
+				sql::query("UPDATE organizations SET provider = 'gitlab' WHERE id IN (1, 10)")
 					.execute(&pool)
 					.await
 					.unwrap();
 			}
 			VerifiedOwnerFailureMode::MismatchedOrgGithubId => {
 				// Same-installation relink to a different account's org row.
-				sqlx::query("UPDATE installations SET organization_id = 2 WHERE id = 1")
+				sql::query("UPDATE installations SET organization_id = 2 WHERE id = 1")
 					.execute(&pool)
 					.await
 					.unwrap();
-				sqlx::query("UPDATE installations SET organization_id = 20 WHERE id = 2")
+				sql::query("UPDATE installations SET organization_id = 20 WHERE id = 2")
 					.execute(&pool)
 					.await
 					.unwrap();
 			}
 			VerifiedOwnerFailureMode::UnexpectedAccountType => {
-				sqlx::query("UPDATE organizations SET account_type = 'Bot' WHERE id IN (1, 10)")
+				sql::query("UPDATE organizations SET account_type = 'Bot' WHERE id IN (1, 10)")
 					.execute(&pool)
 					.await
 					.unwrap();

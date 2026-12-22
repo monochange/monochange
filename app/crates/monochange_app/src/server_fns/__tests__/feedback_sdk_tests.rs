@@ -18,6 +18,7 @@ use monochange_app_api::AppSecrets;
 use monochange_app_api::AppState;
 use monochange_app_api::embedded_api::admin;
 use monochange_app_api::feedback::ProjectScope;
+use monochange_app_db::sql;
 use monochange_app_feedback::embedded::ClientSurface;
 use serde_json::Value;
 use serde_json::json;
@@ -44,7 +45,7 @@ async fn setup() -> (Arc<AppState>, ProjectScope, admin::IssuedCredential) {
 		"INSERT INTO repositories (installation_id, github_repo_id, github_full_name, github_private) VALUES (1, 11, 'acme/web', 0)",
 		"INSERT INTO project_repositories (project_id, repository_external_id, full_name) VALUES (1, 11, 'acme/web')",
 	] {
-		sqlx::query(statement).execute(&db).await.unwrap();
+		sql::query(statement).execute(&db).await.unwrap();
 	}
 	let secrets: AppSecrets = serde_json::from_value(json!({
 		"database_url": "sqlite::memory:",

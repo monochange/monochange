@@ -19,6 +19,7 @@ use monochange_app_api::AppState;
 use monochange_app_api::create_token;
 use monochange_app_api::github_app::GitHubAppAuth;
 use monochange_app_api::oauth;
+use monochange_app_db::sql;
 use rsa::RsaPrivateKey;
 use rsa::pkcs1::EncodeRsaPrivateKey;
 use rsa::pkcs1::LineEnding;
@@ -34,7 +35,7 @@ async fn state(server: Option<&MockServer>) -> Arc<AppState> {
 		.await
 		.unwrap();
 	monochange_app_db::run_migrations(&db).await.unwrap();
-	sqlx::query("INSERT INTO users (id, github_id, github_login, github_access_token) VALUES (1, 101, 'alice', 'test-only-token')")
+	sql::query("INSERT INTO users (id, github_id, github_login, github_access_token) VALUES (1, 101, 'alice', 'test-only-token')")
 		.execute(&db)
 		.await
 		.unwrap();
@@ -271,20 +272,20 @@ async fn invalid_app_metadata_is_an_error_for_the_dashboard() {
 // ── Permission updates ──
 
 async fn connect(state: &AppState, installation_id: i64, login: &str, account_type: &str) {
-	let installation: i32 = sqlx::query_scalar(
+	let installation: i32 = sql::query(
 		"INSERT INTO installations (user_id, github_installation_id, github_account_login, github_account_type, target_type)
-		 VALUES (1, $1, $2, $3, 'selected') RETURNING id",
+		 VALUES (1, ?1, ?2, ?3, 'selected') RETURNING id",
 	)
 	.bind(installation_id)
 	.bind(login)
 	.bind(account_type)
-	.fetch_one(&state.db)
+	.one(&state.db)
 	.await
 	.unwrap();
 
-	let mut connection = state.db.acquire().await.unwrap();
+	let connection = state.db.begin().await.unwrap();
 	monochange_app_db::projects::link_installation_organization(
-		&mut connection,
+		&connection,
 		installation,
 		&monochange_app_db::projects::AccountIdentity {
 			provider: monochange_app_db::projects::GITHUB.to_owned(),
@@ -296,12 +297,12 @@ async fn connect(state: &AppState, installation_id: i64, login: &str, account_ty
 	)
 	.await
 	.unwrap();
-	drop(connection);
+	connection.commit().await.unwrap();
 
 	for repository in ["one", "two"] {
-		sqlx::query(
+		sql::query(
 			"INSERT INTO repositories (installation_id, github_repo_id, github_full_name, github_private, created_at, updated_at)
-			 VALUES ($1, $2, $3, 0, '2026-10-20T00:00:00Z', '2026-10-20T00:00:00Z')",
+			 VALUES (?1, ?2, ?3, 0, '2026-10-20T00:00:00Z', '2026-10-20T00:00:00Z')",
 		)
 		.bind(installation)
 		.bind(installation_id * 10 + i64::from(repository == "two"))
@@ -507,12 +508,11 @@ async fn release_cut_suggestions_surfaces_high_velocity_repos_and_blocks_unautho
 	connect(&unconfigured, 11, "alice", "User").await;
 	let now = chrono::Utc::now().timestamp();
 	// Record 8 merged PRs in 40 minutes for alice/one (inserted by `connect`).
-	let repo_id: i64 = sqlx::query_scalar(
-		"SELECT github_repo_id FROM repositories WHERE github_full_name = 'alice/one'",
-	)
-	.fetch_one(&unconfigured.db)
-	.await
-	.unwrap();
+	let repo_id: i64 =
+		sql::query("SELECT github_repo_id FROM repositories WHERE github_full_name = 'alice/one'")
+			.one(&unconfigured.db)
+			.await
+			.unwrap();
 	for index in 0..8 {
 		monochange_app_db::velocity::record_merged_pull_request(
 			&unconfigured.db,

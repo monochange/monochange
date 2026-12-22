@@ -3,6 +3,7 @@ use axum::body::Body;
 use axum::body::to_bytes;
 use axum::http::Request;
 use monochange_app_api::sessions::BrowserPrincipal;
+use monochange_app_db::sql;
 use tower::ServiceExt;
 
 use super::*;
@@ -16,7 +17,7 @@ async fn authority() -> Authority {
 		.await
 		.unwrap();
 	monochange_app_db::run_migrations(&db).await.unwrap();
-	sqlx::query("INSERT INTO users (id, github_id, github_login, github_access_token) VALUES (1, 101, 'alice', '')").execute(&db).await.unwrap();
+	sql::query("INSERT INTO users (id, github_id, github_login, github_access_token) VALUES (1, 101, 'alice', '')").execute(&db).await.unwrap();
 	let secrets = serde_json::from_value(json!({
 		"database_url":"sqlite::memory:", "jwt_secret":"test-only",
 		"token_encryption_key":"test-only", "github_client_id":"", "github_client_secret":""

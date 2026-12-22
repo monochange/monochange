@@ -13,10 +13,11 @@ use axum::http::header::AUTHORIZATION;
 use axum::middleware::Next;
 use axum::response::Response;
 use axum_extra::extract::cookie::CookieJar;
+use monochange_app_db::DbError;
+use monochange_app_db::sql;
 use monochange_shared::ClientKind;
 use monochange_shared::SessionUser;
 use server_fn::error::FromServerFnError;
-use sqlx::Row;
 
 use crate::AppState;
 use crate::oauth::SESSION_COOKIE_NAME;
@@ -128,7 +129,7 @@ pub async fn resolve_parts(
 	state: &AppState,
 	headers: &HeaderMap,
 	cookies: &CookieJar,
-) -> Result<Principal, sqlx::Error> {
+) -> Result<Principal, DbError> {
 	if let Some(auth) = headers.get(AUTHORIZATION) {
 		return resolve_client_header(state, auth).await;
 	}
@@ -143,7 +144,7 @@ pub async fn resolve_parts(
 async fn resolve_client_header(
 	state: &AppState,
 	auth: &axum::http::HeaderValue,
-) -> Result<Principal, sqlx::Error> {
+) -> Result<Principal, DbError> {
 	let Ok(value) = auth.to_str() else {
 		return Ok(Principal::Invalid);
 	};
@@ -182,25 +183,23 @@ async fn resolve_client_header(
 /// # Errors
 /// Returns database failures so a caller cannot treat an outage as an
 /// anonymous request.
-pub async fn resolve_browser(state: &AppState, token: &str) -> Result<Principal, sqlx::Error> {
+pub async fn resolve_browser(state: &AppState, token: &str) -> Result<Principal, DbError> {
 	let Ok(claims) = verify_token(&state.jwt_secret, token) else {
 		return Ok(Principal::Invalid);
 	};
 
-	let row = sqlx::query(
+	let user = sql::query(
 		"SELECT github_id, github_login, github_avatar_url, plan_tier, session_epoch
 		 FROM users WHERE id = ?",
 	)
 	.bind(claims.sub)
-	.fetch_optional(&state.db)
+	.first::<(i64, String, Option<String>, String, i64)>(&state.db)
 	.await?;
 
-	let Some(row) = row else {
+	let Some((github_id, github_login, github_avatar_url, plan_tier, session_epoch)) = user else {
 		return Ok(Principal::Stale);
 	};
 
-	let github_id: i64 = row.get("github_id");
-	let session_epoch: i64 = row.get("session_epoch");
 	if github_id != claims.github_id || claims.epoch != session_epoch {
 		return Ok(Principal::Stale);
 	}
@@ -208,9 +207,9 @@ pub async fn resolve_browser(state: &AppState, token: &str) -> Result<Principal,
 	Ok(Principal::Browser(BrowserPrincipal {
 		user_id: claims.sub,
 		github_id,
-		github_login: row.get("github_login"),
-		github_avatar_url: row.get("github_avatar_url"),
-		plan_tier: row.get("plan_tier"),
+		github_login,
+		github_avatar_url,
+		plan_tier,
 		epoch: session_epoch,
 	}))
 }
@@ -260,7 +259,7 @@ pub async fn principal_middleware(
 		}
 		Err(error) => {
 			let path = request.uri().path();
-			tracing::error!(error = %error, path, "session resolution unavailable");
+			tracing::error!(error = %monochange_app_db::describe(&error), path, "session resolution unavailable");
 			unavailable(path)
 		}
 	}

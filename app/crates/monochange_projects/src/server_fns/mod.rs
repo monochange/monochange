@@ -40,7 +40,7 @@ pub async fn principal() -> Result<monochange_app_api::sessions::Principal, serv
 	monochange_app_api::sessions::resolve_parts(&state, &headers, &cookies)
 		.await
 		.map_err(|error| {
-			tracing::error!(%error, "session database error");
+			tracing::error!(error = %monochange_app_db::describe(&error), "session database error");
 			server_fn::ServerFnError::new("Session storage is temporarily unavailable.")
 		})
 }
