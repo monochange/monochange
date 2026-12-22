@@ -383,8 +383,8 @@ fn handed_off(package_id: &str, caused_by: &[&str]) -> ChangeSignal {
 	}
 }
 
-/// Four Cargo packages: `api` and `worker` release in `backend`, `sdk` in
-/// `sdk`, and `docs` has no entry, so it belongs to `default`.
+/// Five Cargo packages: `api`, `cli`, and `worker` release in `backend`, `sdk`
+/// in `sdk`, and `docs` has no entry, so it belongs to `default`.
 struct CohortWorkspace {
 	edges: Vec<DependencyEdge>,
 	groups: Vec<VersionGroup>,
@@ -408,7 +408,14 @@ impl CohortWorkspace {
 	}
 
 	fn plan(&self, signals: &[ChangeSignal]) -> MonochangeResult<CohortReleasePlan> {
-		let packages = ["cargo:api", "cargo:docs", "cargo:sdk", "cargo:worker"].map(|id| {
+		let packages = [
+			"cargo:api",
+			"cargo:cli",
+			"cargo:docs",
+			"cargo:sdk",
+			"cargo:worker",
+		]
+		.map(|id| {
 			let mut package = package(id, Version::new(1, 0, 0));
 			package.version_group_id = self
 				.groups
@@ -419,6 +426,7 @@ impl CohortWorkspace {
 		});
 		let package_cohorts = [
 			("cargo:api", "backend"),
+			("cargo:cli", "backend"),
 			("cargo:worker", "backend"),
 			("cargo:sdk", "sdk"),
 		]
@@ -728,6 +736,36 @@ fn cohort_plan_traces_causes_through_dependencies_inside_the_cohort() {
 			("cargo:worker", "cargo:docs"),
 			("cargo:worker", "cargo:sdk"),
 		]
+	);
+}
+
+#[test]
+fn cohort_plan_traces_causes_across_several_dependencies() {
+	// `api` -> `worker` -> `cli` inside the cohort, then out to `sdk` and `docs`.
+	let workspace = CohortWorkspace::new(&[
+		("cargo:worker", "cargo:api"),
+		("cargo:cli", "cargo:worker"),
+		("cargo:sdk", "cargo:cli"),
+		("cargo:docs", "cargo:cli"),
+		("cargo:api", "cargo:sdk"),
+	]);
+	let planned = workspace
+		.plan(&[handed_off("cargo:api", &["sdk"])])
+		.unwrap_or_else(|error| panic!("cohort plan: {error}"));
+
+	assert_eq!(
+		released(&planned),
+		["cargo:api", "cargo:cli", "cargo:worker"]
+	);
+	assert_eq!(handoffs(&planned), [("cargo:cli", "cargo:docs")]);
+
+	let own_change = workspace
+		.plan(&[signal("cargo:api", BumpSeverity::Patch, &[])])
+		.unwrap_or_else(|error| panic!("cohort plan: {error}"));
+
+	assert_eq!(
+		handoffs(&own_change),
+		[("cargo:cli", "cargo:docs"), ("cargo:cli", "cargo:sdk")]
 	);
 }
 
