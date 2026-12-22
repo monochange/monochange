@@ -24,4 +24,4 @@ members = ["sdk"]
 cross_cohort_bumps = "error"
 ```
 
-In `monochange_graph`, `CohortPropagationScope` gains the `cross_cohort_bumps` field, and `build_release_plan_for_cohort` returns a `CohortReleasePlan` with the `plan` and its `handoffs`. `build_release_plan` is unchanged.
+In `monochange_graph`, `CohortPropagationScope` gains the `cross_cohort_bumps` field, and `build_release_plan_for_cohort` returns a `CohortReleasePlan` with the `plan` and its `handoffs`. Both were added after 0.27.0, so no released API changes. `build_release_plan` is unchanged.
