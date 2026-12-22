@@ -29,7 +29,7 @@ Rerun classification after each push and before merging. Stop for confirmed brea
 - Register package CLIs under `[package.<id>].cli = { name, snapshot }` so change classification diffs the command surface against `.monochange/cli-snapshots/<name>.json`. Refresh baselines with `monochange snapshot --package <id> --save`.
 - Gate CI on a dry-run publish check (`monochange publish packages --dry-run`), ideally also against a local simulated release commit, so unpublishable changes never merge.
 - Never publish with local credentials on behalf of a user unless they explicitly own that operation and project rules allow it.
-- Gitignore only `.monochange/local/`. Never ignore `.monochange/` as a whole — `.monochange/releases/<id>/release.json`, `.monochange/prerelease-state.json`, `.monochange/overrides.toml`, `.monochange/cli-snapshots/`, and `.monochange/ci-memory.json` are committed repository state.
+- Gitignore only `.monochange/local/`. Never ignore `.monochange/` as a whole — `.monochange/releases/<id>/release.json`, `.monochange/prerelease-state.json`, `.monochange/prerelease-state/`, `.monochange/overrides.toml`, `.monochange/cli-snapshots/`, and `.monochange/ci-memory.json` are committed repository state.
 
 ## Fast workflow
 

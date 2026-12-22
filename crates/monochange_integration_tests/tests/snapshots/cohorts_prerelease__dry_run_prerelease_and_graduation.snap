@@ -1,0 +1,26 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_prerelease.rs
+expression: "json!({\n    \"next_prerelease\":\n    { \"versions\": versions(&next), \"changed_files\": next[\"changed_files\"], },\n    \"graduation\":\n    {\n        \"versions\": versions(&graduation), \"changed_files\":\n        graduation[\"changed_files\"],\n    },\n})"
+---
+{
+  "graduation": {
+    "changed_files": [
+      ".monochange/prerelease-state/backend.json",
+      "Cargo.toml",
+      "crates/api/Cargo.toml"
+    ],
+    "versions": {
+      "api": "1.1.0"
+    }
+  },
+  "next_prerelease": {
+    "changed_files": [
+      ".monochange/prerelease-state/backend.json",
+      "Cargo.toml",
+      "crates/api/Cargo.toml"
+    ],
+    "versions": {
+      "api": "1.1.0-alpha.4"
+    }
+  }
+}

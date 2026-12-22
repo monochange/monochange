@@ -35,7 +35,7 @@ Review the generated `monochange.toml` carefully:
 - **Python**: add a typed `versioned_files` entry with `fields = ["version"]` for each `pyproject.toml` whose own version should be updated.
 - **Go / Swift / GitHub Actions**: versions live in git tags. Inspect existing tags with `git tag --list`, preserve the tag prefix via `version_format` (`primary`, `namespaced`, or custom template), and set `initial_version` only as a fallback when no tag exists yet.
 - **CLI packages**: register `[package.<id>].cli = { name, snapshot }` and commit the initial baseline with `monochange snapshot --package <id> --save` so change classification tracks CLI surface changes.
-- **Gitignore boundary**: ignore only `.monochange/local/`. Keep `.monochange/releases/`, `.monochange/prerelease-state.json`, `.monochange/overrides.toml`, `.monochange/cli-snapshots/`, and `.monochange/ci-memory.json` tracked in git.
+- **Gitignore boundary**: ignore only `.monochange/local/`. Keep `.monochange/releases/`, `.monochange/prerelease-state.json`, `.monochange/prerelease-state/`, `.monochange/overrides.toml`, `.monochange/cli-snapshots/`, and `.monochange/ci-memory.json` tracked in git.
 
 ## 4. Verify before merging setup
 

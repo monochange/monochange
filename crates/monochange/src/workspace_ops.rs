@@ -37,6 +37,9 @@ use monochange_core::ReleaseRecord;
 use monochange_core::SourceConfiguration;
 use monochange_core::VersionStrategy;
 use monochange_core::cohort::CohortSelector;
+use monochange_core::cohort::PRERELEASE_STATE_SCHEMA_VERSION;
+use monochange_core::cohort::prerelease_state_path;
+use monochange_core::cohort::prerelease_state_relative_path;
 #[cfg(feature = "dart")]
 use monochange_dart::DartAdapter;
 use monochange_deno::DenoAdapter;
@@ -104,9 +107,6 @@ impl InitWorkspaceResult {
 	}
 }
 
-const PRERELEASE_STATE_PATH: &str = ".monochange/prerelease-state.json";
-const PRERELEASE_STATE_SCHEMA_VERSION: u32 = 1;
-
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 struct PrereleaseState {
 	schema_version: u32,
@@ -169,10 +169,6 @@ struct PrereleasePreparedState {
 	state_update: FileUpdate,
 }
 
-fn prerelease_state_path(root: &Path) -> PathBuf {
-	root.join(PRERELEASE_STATE_PATH)
-}
-
 pub(crate) fn package_config_id(package: &PackageRecord) -> &str {
 	package
 		.metadata
@@ -180,8 +176,11 @@ pub(crate) fn package_config_id(package: &PackageRecord) -> &str {
 		.map_or(package.name.as_str(), String::as_str)
 }
 
-fn load_prerelease_state(root: &Path) -> MonochangeResult<Option<PrereleaseState>> {
-	let path = prerelease_state_path(root);
+fn load_prerelease_state(
+	root: &Path,
+	cohort: &CohortSelector,
+) -> MonochangeResult<Option<PrereleaseState>> {
+	let path = prerelease_state_path(root, cohort);
 
 	if !path.exists() {
 		return Ok(None);
@@ -203,6 +202,20 @@ fn load_prerelease_state(root: &Path) -> MonochangeResult<Option<PrereleaseState
 	}
 
 	Ok(Some(state))
+}
+
+/// Return `true` when any package of `cohort_id` is in prerelease mode.
+fn cohort_has_prerelease_owner(
+	loaded: &monochange_config::LoadedWorkspaceConfiguration,
+	cohort_id: &str,
+) -> bool {
+	loaded.configuration.packages.iter().any(|package| {
+		loaded.cohort_for_package(&package.id) == cohort_id
+			&& loaded
+				.configuration
+				.effective_package_prerelease(&package.id)
+				.enabled
+	})
 }
 
 fn stable_version(version: &Version) -> Version {
@@ -976,6 +989,7 @@ fn synthesize_no_changeset_prerelease_plan(discovery: &DiscoveryReport) -> Relea
 
 fn build_prerelease_state_update(
 	root: &Path,
+	cohort: &CohortSelector,
 	plan: &ReleasePlan,
 	discovery: &DiscoveryReport,
 	previous: Option<&PrereleaseState>,
@@ -1060,20 +1074,23 @@ fn build_prerelease_state_update(
 	// patch-coverage:ignore-end
 	Ok(PrereleasePreparedState {
 		state_update: FileUpdate {
-			path: prerelease_state_path(root),
+			path: prerelease_state_path(root, cohort),
 			content,
 		},
 	})
 }
 
-/// Build the updated `.monochange/prerelease-state.json` for a workspace that may
+/// Build the updated prerelease state file of `cohort` for a workspace that may
 /// mix normal stable packages and per-package/per-group prerelease packages.
 ///
-/// Returns `Ok(None)` when no prerelease entries remain and workspace prerelease
-/// mode is disabled (in which case any existing state file should be deleted).
+/// Returns `Ok(None)` when no prerelease entries remain and
+/// `prerelease_mode_applies` is `false` (in which case any existing state file
+/// should be deleted).
 #[allow(clippy::too_many_arguments)]
 fn build_workspace_prerelease_state_update(
 	root: &Path,
+	cohort: &CohortSelector,
+	prerelease_mode_applies: bool,
 	plan: &ReleasePlan,
 	planning_discovery: &DiscoveryReport,
 	previous: Option<&PrereleaseState>,
@@ -1102,6 +1119,7 @@ fn build_workspace_prerelease_state_update(
 	if configuration.prerelease.enabled && !has_any_target_override {
 		return build_prerelease_state_update(
 			root,
+			cohort,
 			plan,
 			planning_discovery,
 			previous,
@@ -1304,7 +1322,7 @@ fn build_workspace_prerelease_state_update(
 	if state.packages.is_empty()
 		&& state.groups.is_empty()
 		&& state.settled_changeset_targets.is_empty()
-		&& !configuration.prerelease.enabled
+		&& !prerelease_mode_applies
 	{
 		return Ok(None);
 	}
@@ -1316,7 +1334,7 @@ fn build_workspace_prerelease_state_update(
 	// patch-coverage:ignore-end
 	Ok(Some(PrereleasePreparedState {
 		state_update: FileUpdate {
-			path: prerelease_state_path(root),
+			path: prerelease_state_path(root, cohort),
 			content,
 		},
 	}))
@@ -3087,9 +3105,14 @@ pub(crate) async fn prepare_release_execution_with_loaded_for_cohort(
 	seed_versions_from_release_tags(root, configuration, &mut discovery).await;
 	let previous_prerelease_state =
 		measure_prepare_phase(&mut phase_timings, "load prerelease state", || {
-			load_prerelease_state(root)
+			monochange_config::validate_prerelease_state_ownership(root, loaded, Some(cohort))?;
+			load_prerelease_state(root, cohort)
 		})?;
 	let any_prerelease_enabled = configuration.has_any_prerelease_enabled();
+	// Workspace-wide prerelease mode keeps a state file even without entries. A
+	// cohort whose members all opted out is stable, so its file must go away.
+	let prerelease_mode_applies = configuration.prerelease.enabled
+		&& (!cohorts_configured || cohort_has_prerelease_owner(loaded, selected_cohort_id));
 	let (planning_discovery, suppressed_stable_on_prerelease_edges): (
 		std::borrow::Cow<'_, DiscoveryReport>,
 		Vec<(String, String, String)>,
@@ -3539,6 +3562,8 @@ pub(crate) async fn prepare_release_execution_with_loaded_for_cohort(
 					&discovery,
 					&manifest_plan,
 					&manifest_updates,
+					cohorts_configured,
+					previous_prerelease_state.as_ref(),
 				)
 			}
 		},
@@ -3777,6 +3802,8 @@ pub(crate) async fn prepare_release_execution_with_loaded_for_cohort(
 	{
 		build_workspace_prerelease_state_update(
 			root,
+			cohort,
+			prerelease_mode_applies,
 			&plan,
 			&planning_discovery,
 			previous_prerelease_state.as_ref(),
@@ -3843,6 +3870,15 @@ pub(crate) async fn prepare_release_execution_with_loaded_for_cohort(
 		}
 	}
 
+	let should_delete_prerelease_state =
+		prerelease_prepared_state.is_none() && previous_prerelease_state.is_some();
+
+	// A graduated cohort's release commit must carry the state deletion: state
+	// that survives in git would become the next release's planning baseline.
+	if should_delete_prerelease_state && !cohort.is_default() {
+		changed_files.push(prerelease_state_relative_path(cohort));
+	}
+
 	changed_files.sort();
 	changed_files.dedup();
 	let changelogs = changelog_updates
@@ -3881,8 +3917,6 @@ pub(crate) async fn prepare_release_execution_with_loaded_for_cohort(
 	let version = shared_release_version(&plan);
 	let group_version = shared_group_version(&plan);
 	let mut deleted_changesets = Vec::new();
-	let should_delete_prerelease_state =
-		prerelease_prepared_state.is_none() && previous_prerelease_state.is_some();
 
 	if !dry_run {
 		measure_prepare_phase(&mut phase_timings, "apply release changes", || {
@@ -3926,7 +3960,7 @@ pub(crate) async fn prepare_release_execution_with_loaded_for_cohort(
 				);
 			}
 			if should_delete_prerelease_state {
-				let path = prerelease_state_path(root);
+				let path = prerelease_state_path(root, cohort);
 				// patch-coverage:ignore-start -- deleting the stable-release cleanup target is covered on the success path; OS-level removal races are not deterministic.
 				if path.exists() {
 					fs::remove_file(&path).map_err(|error| {
@@ -3988,12 +4022,44 @@ pub(crate) async fn prepare_release_execution_with_loaded_for_cohort(
 	})
 }
 
+/// Return the newest stable version of `package` that a stable manifest may
+/// require, or `None` when only a prerelease is known.
+///
+/// `state` is the releasing cohort's own state. Another cohort's prerelease has
+/// no entry there, so constraints on it stay as they are.
+fn stable_dependency_version(
+	package: &PackageRecord,
+	released_versions: &BTreeMap<String, String>,
+	state: Option<&PrereleaseState>,
+) -> Option<String> {
+	let released = released_versions
+		.get(&package.id)
+		.and_then(|version| Version::parse(version).ok())
+		.filter(|version| version.pre.is_empty());
+
+	released
+		.or_else(|| {
+			state
+				.and_then(|state| state.packages.get(&package.id))
+				.map(|entry| entry.original_stable.clone())
+		})
+		.or_else(|| {
+			package
+				.current_version
+				.clone()
+				.filter(|version| version.pre.is_empty())
+		})
+		.map(|version| version.to_string())
+}
+
 fn build_dependency_sync_updates_for_configuration(
 	root: &Path,
 	configuration: &monochange_core::WorkspaceConfiguration,
 	discovery: &DiscoveryReport,
 	plan: &ReleasePlan,
 	base_updates: &[FileUpdate],
+	cohorts_configured: bool,
+	state: Option<&PrereleaseState>,
 ) -> MonochangeResult<Vec<FileUpdate>> {
 	let released_versions = released_versions_by_record_id(plan);
 	let prerelease_record_ids = discovery
@@ -4013,8 +4079,17 @@ fn build_dependency_sync_updates_for_configuration(
 		.packages
 		.iter()
 		.any(|package| !prerelease_record_ids.contains(package.id.as_str()));
+	// Cohorts release separately, so a stable package can release while its
+	// dependency is still at a prerelease version from an earlier release.
+	let has_pending_prerelease = cohorts_configured
+		&& discovery.packages.iter().any(|package| {
+			package
+				.current_version
+				.as_ref()
+				.is_some_and(|version| !version.pre.is_empty())
+		});
 
-	if !has_releasing_prerelease || !has_stable_package {
+	if !(has_releasing_prerelease || has_pending_prerelease) || !has_stable_package {
 		return build_dependency_sync_updates(root, discovery, plan, base_updates);
 	}
 
@@ -4038,7 +4113,9 @@ fn build_dependency_sync_updates_for_configuration(
 		.packages
 		.iter()
 		.filter_map(|package| {
-			let version = if prerelease_record_ids.contains(package.id.as_str()) {
+			let version = if cohorts_configured {
+				stable_dependency_version(package, &released_versions, state)
+			} else if prerelease_record_ids.contains(package.id.as_str()) {
 				package
 					.current_version
 					.as_ref()

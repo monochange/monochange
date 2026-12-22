@@ -907,8 +907,16 @@ fn grouped_no_changeset_prerelease_plan_updates_group_and_state() {
 		plan.groups[0].planned_version
 	);
 
-	let prepared =
-		build_prerelease_state_update(&root, &plan, &discovery, None, &config, &[]).unwrap();
+	let prepared = build_prerelease_state_update(
+		&root,
+		&CohortSelector::Default,
+		&plan,
+		&discovery,
+		None,
+		&config,
+		&[],
+	)
+	.unwrap();
 	let state: serde_json::Value = serde_json::from_slice(&prepared.state_update.content).unwrap();
 	assert_eq!(
 		state["groups"]["suite"]["latest_prerelease_version"],
@@ -1580,4 +1588,47 @@ release = true
 		walked_default_version.as_deref(),
 		Some(expected_first_inputs.1)
 	);
+}
+
+#[test]
+fn stable_manifests_only_require_stable_dependency_versions() {
+	let root = Path::new(".");
+	let released = |version: &str| BTreeMap::from([("api".to_string(), version.to_string())]);
+	let state = PrereleaseState {
+		packages: BTreeMap::from([(
+			"api".to_string(),
+			PrereleaseStateEntry {
+				original_stable: Version::new(1, 0, 0),
+				planned_stable: Version::new(1, 1, 0),
+				latest_prerelease: Version::parse("1.1.0-alpha.0").unwrap(),
+				channel: None,
+				release_note_changesets: BTreeSet::new(),
+			},
+		)]),
+		..PrereleaseState::default()
+	};
+	let required = |current: &str, released: &BTreeMap<String, String>, state| {
+		let mut package = test_package(root, "api", current);
+		package.id = "api".to_string();
+		stable_dependency_version(&package, released, state)
+	};
+	let none = BTreeMap::new();
+
+	// A stable release wins, also when it graduates a series.
+	assert_eq!(
+		required("1.1.0-alpha.0", &released("1.1.0"), Some(&state)).as_deref(),
+		Some("1.1.0")
+	);
+	// First and repeated prereleases keep the version that is still stable.
+	assert_eq!(
+		required("1.0.0", &released("1.1.0-alpha.0"), None).as_deref(),
+		Some("1.0.0")
+	);
+	assert_eq!(
+		required("1.1.0-alpha.0", &released("1.1.0-alpha.1"), Some(&state)).as_deref(),
+		Some("1.0.0")
+	);
+	// Another cohort's prerelease has no known stable version.
+	assert_eq!(required("1.1.0-alpha.0", &none, None), None);
+	assert_eq!(required("1.0.0", &none, None).as_deref(), Some("1.0.0"));
 }

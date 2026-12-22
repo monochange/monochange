@@ -1,0 +1,11 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_prerelease.rs
+expression: "run_err(settled.path(), &[\"step\", \"prepare-release\", \"--cohort\", \"web\"])"
+---
+error[cli.diagnostic]: prerelease state is recorded in the wrong file, so planning would restart a prerelease series:
+
+- `.monochange/prerelease-state.json` records package `web`, which belongs to cohort `web`; move it to `.monochange/prerelease-state/web.json`
+
+To continue each series, move the entries without changing their versions: copy the source file when the destination does not exist yet, otherwise merge the entries and the `release_note_changesets` lists; then keep only each cohort's own `packages`, `groups`, and `settled_changeset_targets` in its file, and delete a file that has no entries left
+
+  command: monochange step prepare-release

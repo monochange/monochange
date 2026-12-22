@@ -318,7 +318,7 @@ Base strategies:
 - `current-stable`: use the current/original stable manifest version as the prerelease base.
 - `fixed`: use `base_version`, which is useful for binary/nightly workflows such as `0.0.0-alpha.0`.
 
-When no changesets exist, workspace-wide prerelease mode still synthesizes release decisions from discovered packages and version groups. Repeated prerelease runs persist state in `.monochange/prerelease-state.json` so a series advances from `alpha.0` to `alpha.1` (or `rc.1` to `rc.2` when `start_number = 1`) without repeatedly reapplying the same stable bump. Set `branches` when prerelease tag/publish workflow steps should be allowed from a different branch set than stable releases. Disable prerelease mode for the final stable release; successful stable preparation removes the state file (or removes only the graduated target's entry when other targets stay in prerelease mode). If prerelease mode is disabled for every target and `.monochange/prerelease-state.json` is still present, validation/check fails so stale prerelease state is not ignored.
+When no changesets exist, workspace-wide prerelease mode still synthesizes release decisions from discovered packages and version groups. Repeated prerelease runs persist state in `.monochange/prerelease-state.json` so a series advances from `alpha.0` to `alpha.1` (or `rc.1` to `rc.2` when `start_number = 1`) without repeatedly reapplying the same stable bump. Set `branches` when prerelease tag/publish workflow steps should be allowed from a different branch set than stable releases. Disable prerelease mode for the final stable release; successful stable preparation removes the state file (or removes only the graduated target's entry when other targets stay in prerelease mode). If prerelease mode is disabled for every target and `.monochange/prerelease-state.json` is still present, validation/check fails so stale prerelease state is not ignored. With [release cohorts](#release-cohorts), each named cohort keeps its own state file.
 
 ### Per-package, per-group, and branch-level overrides (`.monochange/overrides.toml`)
 
@@ -379,7 +379,7 @@ Because `keep_changesets = true` leaves earlier changeset files in place, each p
 Two situations restart the series and present every pending change again:
 
 - Changing `channel`, so the first `beta` prerelease does not look like an empty delta after a series of `alpha` prereleases.
-- Removing `.monochange/prerelease-state.json`, which makes the next prerelease the first of a new series.
+- Removing `.monochange/prerelease-state.json` (or a cohort's `.monochange/prerelease-state/<cohort>.json`), which makes the next prerelease the first of a new series.
 
 `keep_changesets = false` consumes the changesets instead, so the delta is naturally empty after the first prerelease and `release_notes` has nothing left to report.
 
@@ -697,7 +697,7 @@ sdk:
 
 For independent frozen cuts, set `strategy = "cut"` under each `[cohort.<id>.pull_requests]`. If multiple cohorts inherit a shared branch template, override only `branch_template = "release/{{ cohort }}/{{ cut_id }}"` under each `[cohort.<id>.pull_requests.cut]`. Omitted settings inherit the global `[source.pull_requests]` values; repository-wide keys (`enabled`, `base`, `branch_prefix`, and `sync`) stay under `[source.pull_requests]`. Keep each changeset within one cohort and preserve its bump and relevant detail when splitting it (`monochange create` automatically splits multi-cohort target selections into separate cohort-scoped files).
 
-> **Current scope:** Rolling cohorts support `monochange step validate`, cohort-scoped release planning (`--cohort <id>` and `--cohort all --dry-run`), one rolling release pull request per cohort through local or hosted `CommitRelease` and `OpenReleaseRequest`, cohort-keyed `.monochange/releases/<cohort>-<hash>/release.json` records (`schema_version = "0.13"`), cohort-keyed `.monochange/local/` caches, `{{ cohort }}` in `when` expressions and `Command` templates, auto-split `monochange create`, cohort-aware `affected-packages`, and `cross_cohort_bumps`. `strategy = "cut"` is not supported yet and fails validation. Workspaces without `[cohort.*]` behave identically to today.
+> **Current scope:** Rolling cohorts support `monochange step validate`, cohort-scoped release planning (`--cohort <id>` and `--cohort all --dry-run`), one rolling release pull request per cohort through local or hosted `CommitRelease` and `OpenReleaseRequest`, cohort-keyed `.monochange/releases/<cohort>-<hash>/release.json` records (`schema_version = "0.13"`), cohort-keyed `.monochange/local/` caches, one prerelease state file per cohort, `{{ cohort }}` in `when` expressions and `Command` templates, auto-split `monochange create`, cohort-aware `affected-packages`, and `cross_cohort_bumps`. `strategy = "cut"` is not supported yet and fails validation. Workspaces without `[cohort.*]` behave identically to today.
 
 Additional rules:
 
@@ -728,6 +728,23 @@ When the selected cohort has nothing to release, `OpenReleaseRequest` closes tha
 monochange refuses to write a release request when a command name would put the `default` cohort on a named cohort's branch, when another cohort's release branch is checked out (including the `default` cohort's `<branch_prefix>/<command>` branch), or when `max_body_chars` is too small for the cohort line and marker in the pull request body.
 
 `tag-release`, `publish-release`, `publish-packages`, and `plan-publish-rate-limits` need no `--cohort`: the release record names its cohort, and their JSON output includes `cohort` for a named one. On GitHub, `PublishRelease` sends `make_latest` for every release. Only the cohort marked `latest` takes the `Latest` badge, on its `version_format = "primary"` owner when it has one; drafts and prereleases never do. Without `[cohort.*]`, `make_latest` is not sent.
+
+Prerelease state is committed per cohort, so preparing one cohort never changes another cohort's counters, stable baselines, or reported changesets:
+
+| Cohort                                       | Prerelease state file                        |
+| -------------------------------------------- | -------------------------------------------- |
+| `default`, and workspaces without `[cohort]` | `.monochange/prerelease-state.json`          |
+| `[cohort.<id>]`                              | `.monochange/prerelease-state/<cohort>.json` |
+
+When every member of a named cohort graduates to stable, `PrepareRelease` deletes that cohort's file and lists it in `changed_files`, so the release commit carries the deletion. Commit both locations; only `.monochange/local/` is ignored.
+
+Adding, renaming, or removing a cohort changes which file its members use. monochange never moves the entries itself: `prepare-release` stops for the affected cohorts, and `monochange step validate` lists every entry that is in the wrong file. For a workspace that already has prerelease state, move it in the same change that adds `[cohort.<id>]`:
+
+1. Copy `.monochange/prerelease-state.json` to `.monochange/prerelease-state/<cohort>.json` for each cohort named in the error.
+2. In every file, keep only that cohort's own `packages`, `groups`, and `settled_changeset_targets`. Leave the versions and `release_note_changesets` as they are.
+3. Delete a file that has no entries left, then run `monochange step validate`.
+
+A state file that is malformed or has an unsupported `schema_version` stops every cohort, because it could hold any member's series. Restore it from git history rather than deleting it.
 
 Inspect effective ownership, pending changesets, `cross_cohort_bumps`, strategy, `latest`, and release branches, or preview cohort-scoped release plans:
 

@@ -1,0 +1,21 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_prerelease.rs
+expression: "[&first, &second, &web_between, &graduated,\n&web_after].map(|step| &step[\"versions\"])"
+---
+[
+  {
+    "api": "1.1.0-alpha.0"
+  },
+  {
+    "api": "1.1.0-alpha.1"
+  },
+  {
+    "web": "1.0.1"
+  },
+  {
+    "api": "1.1.0"
+  },
+  {
+    "web": "1.0.2"
+  }
+]

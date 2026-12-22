@@ -1,0 +1,11 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_prerelease.rs
+expression: "run_err(orphaned.path(), &[\"step\", \"validate\"])"
+---
+error[config.invalid]: workspace validation failed
+
+    prerelease state belongs to no declared cohort and records no configured package or group; delete it, or declare the cohort again:
+    - `.monochange/prerelease-state/retired.json`
+
+  command: monochange step validate
+  help:    Check `monochange.toml` and the command arguments, then rerun the command.
