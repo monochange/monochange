@@ -411,6 +411,10 @@ fn release_keeps_the_version_another_cohort_inherits() {
 
 	assert_eq!(prepared["released_packages"], json!(["api"]));
 	assert_eq!(
+		prepared["changed_files"],
+		json!([prepared["handoff_changesets"][0], "crates/api/Cargo.toml",])
+	);
+	assert_eq!(
 		durable_files(root)[Path::new("Cargo.toml")],
 		before[Path::new("Cargo.toml")]
 	);
