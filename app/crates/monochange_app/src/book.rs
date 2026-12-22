@@ -3,10 +3,10 @@
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
-pub use crate::server_fns::book::BookChapter;
-pub use crate::server_fns::book::BookHeading;
-pub use crate::server_fns::book::BookSearchHit;
-pub use crate::server_fns::book::ChapterLink;
+pub use monochange_shared::BookChapter;
+pub use monochange_shared::BookHeading;
+pub use monochange_shared::BookSearchHit;
+pub use monochange_shared::ChapterLink;
 
 /// Most search results returned for one query.
 pub const SEARCH_LIMIT: usize = 20;

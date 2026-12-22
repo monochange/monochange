@@ -4,7 +4,6 @@
 #[path = "__tests__/feedback_tests.rs"]
 mod tests;
 
-use leptos::server;
 use monochange_app_feedback::FeedbackItem;
 use monochange_app_feedback::RepositoryVisibility;
 use monochange_app_feedback::SimilarItem;
@@ -12,9 +11,12 @@ use monochange_app_feedback::Stage;
 use serde::Deserialize;
 use serde::Serialize;
 
+use super::Refusal;
+use super::organizations::MaintainedProject;
+use super::organizations::ProjectRef;
+
 /// What a maintainer can do to an item right now.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ConsoleAction {
 	Resume,
@@ -120,8 +122,7 @@ pub fn console_actions(item: &FeedbackItem) -> Vec<ConsoleAction> {
 	}
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, PartialEq)]
 pub struct ConsoleItem {
 	pub item: FeedbackItem,
 	/// The title users see, or `None` while the item isn't listed.
@@ -139,10 +140,8 @@ pub struct ConsoleItem {
 	pub shareable: bool,
 }
 
-/// A shared task as its maintainer sees it, already worded on the server so
-/// the console's eager bundle carries no task model or screening messages.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
+/// A shared task as its maintainer sees it.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConsoleTask {
 	pub id: String,
 	pub title: String,
@@ -154,8 +153,7 @@ pub struct ConsoleTask {
 	pub withdrawable: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, PartialEq)]
 pub struct ConsoleView {
 	pub organization: String,
 	pub project_name: String,
@@ -173,16 +171,13 @@ pub struct ConsoleView {
 /// Turns a feedback failure into a message for the person who caused it.
 /// Storage and `GitHub` failures are logged and summarised; the rest are
 /// already user-facing.
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn feedback_error(
-	error: monochange_app_api::feedback::FeedbackError,
-) -> server_fn::ServerFnError {
+pub(crate) fn feedback_error(error: monochange_app_api::feedback::FeedbackError) -> Refusal {
 	use monochange_app_api::feedback::FeedbackError;
 
 	match error {
 		FeedbackError::Store(_) | FeedbackError::Corrupt(_) | FeedbackError::GitHub(_) => {
 			tracing::warn!(error = %monochange_app_db::describe(&error), "feedback operation failed");
-			server_fn::ServerFnError::new(match error {
+			Refusal::new(match error {
 				FeedbackError::GitHub(_) => {
 					"GitHub didn't accept the request. Check that the GitHub App can write issues and contents in that repository, then try again."
 				}
@@ -190,32 +185,27 @@ pub(crate) fn feedback_error(
 			})
 		}
 		FeedbackError::Busy => {
-			server_fn::ServerFnError::new(
-				"Feedback is changing quickly right now. Please try again.",
-			)
+			Refusal::new("Feedback is changing quickly right now. Please try again.")
 		}
 		FeedbackError::GitHubAppMissing => {
-			server_fn::ServerFnError::new(
+			Refusal::new(
 				"The monochange GitHub App isn't available yet, so monochange can't open issues on GitHub. The CLI works now.",
 			)
 		}
 		FeedbackError::UnknownRepository(repository) => {
-			server_fn::ServerFnError::new(format!("{repository} isn't connected to this project."))
+			Refusal::new(format!("{repository} isn't connected to this project."))
 		}
 		FeedbackError::AgentWorkflowMissing(repository) => {
-			server_fn::ServerFnError::new(format!(
+			Refusal::new(format!(
 				"{repository} has no agent workflow yet. Add {} there, then try again.",
 				monochange_app_api::feedback::AGENT_WORKFLOW
 			))
 		}
-		FeedbackError::Service(error) => {
-			server_fn::ServerFnError::new(sentence(&error.to_string()))
-		}
+		FeedbackError::Service(error) => Refusal::new(sentence(&error.to_string())),
 	}
 }
 
 /// Capitalizes a library error message so it reads as a sentence.
-#[cfg(not(target_arch = "wasm32"))]
 fn sentence(message: &str) -> String {
 	let mut characters = message.chars();
 
@@ -231,20 +221,17 @@ fn sentence(message: &str) -> String {
 	}
 }
 
-#[cfg(not(target_arch = "wasm32"))]
-fn not_found() -> server_fn::ServerFnError {
-	server_fn::ServerFnError::new("That project isn't available to you.")
+fn not_found() -> Refusal {
+	Refusal::new("That project isn't available to you.")
 }
 
-#[cfg(not(target_arch = "wasm32"))]
-fn optional(value: Option<String>) -> Option<String> {
+fn optional(value: Option<&str>) -> Option<String> {
 	value
 		.map(|value| value.trim().to_owned())
 		.filter(|value| !value.is_empty())
 }
 
 /// What a shared task's maintainer needs to know about it at a glance.
-#[cfg(not(target_arch = "wasm32"))]
 fn console_task(task: &monochange_app_feedback::ContributorTask, open: bool) -> ConsoleTask {
 	use monochange_app_feedback::TaskStatus;
 
@@ -273,9 +260,8 @@ fn console_task(task: &monochange_app_feedback::ContributorTask, open: bool) -> 
 	}
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 fn console_view(
-	maintained: &super::organizations::MaintainedProject,
+	maintained: &MaintainedProject,
 	service: &monochange_app_feedback::FeedbackService<monochange_app_feedback::RuleBasedTriage>,
 ) -> ConsoleView {
 	use std::collections::HashMap;
@@ -365,163 +351,161 @@ fn console_view(
 }
 
 /// The project's feedback for its maintainer, or `None` when it isn't theirs.
-#[cfg_attr(
-	not(target_arch = "wasm32"),
-	monochange_rpc_macros::api(crate = "leptoskit_rpc", tag = "feedback")
-)]
-#[server(endpoint = "feedback_console")]
+///
+/// # Errors
+/// Refuses when the project or its feedback can't be read.
 pub async fn feedback_console(
-	organization: String,
-	project: String,
-) -> Result<Option<ConsoleView>, server_fn::ServerFnError> {
-	use std::sync::Arc;
-
-	let state: Arc<monochange_app_api::AppState> = leptos::prelude::expect_context();
-	let Some(maintained) =
-		super::organizations::maintained_project(&state, &organization, &project).await?
-	else {
+	state: &monochange_app_api::AppState,
+	at: ProjectRef<'_>,
+) -> Result<Option<ConsoleView>, Refusal> {
+	let Some(maintained) = super::organizations::maintained_project(state, at).await? else {
 		return Ok(None);
 	};
-	let feedback = monochange_app_api::feedback::load(&state, &maintained.scope)
+	let feedback = monochange_app_api::feedback::load(state, &maintained.scope)
 		.await
 		.map_err(feedback_error)?;
+
 	Ok(Some(console_view(&maintained, &feedback.service)))
 }
 
-/// One maintainer decision on an item. Fields not used by `action` are
-/// ignored; empty fields count as missing.
-#[cfg_attr(
-	not(target_arch = "wasm32"),
-	monochange_rpc_macros::api(crate = "leptoskit_rpc", tag = "feedback")
-)]
-#[server(endpoint = "feedback_action")]
-#[allow(clippy::too_many_arguments)]
-pub async fn feedback_action(
-	organization: String,
-	project: String,
-	item: String,
-	action: String,
-	#[server(default)] rationale: Option<String>,
-	#[server(default)] override_rationale: Option<String>,
-	#[server(default)] duplicate_of: Option<String>,
-	#[server(default)] summary: Option<String>,
-	#[server(default)] repository: Option<String>,
-) -> Result<(), server_fn::ServerFnError> {
-	use std::sync::Arc;
+/// The project at `at`, which must be its maintainer's.
+async fn require_maintained(
+	state: &monochange_app_api::AppState,
+	at: ProjectRef<'_>,
+) -> Result<MaintainedProject, Refusal> {
+	super::organizations::maintained_project(state, at)
+		.await?
+		.ok_or_else(not_found)
+}
 
+/// What a maintainer entered with a [`ConsoleAction`]. An action ignores the
+/// fields it doesn't use; a blank field counts as missing.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct Decision {
+	pub rationale: Option<String>,
+	/// Why the item is accepted with fewer votes than it needs.
+	pub override_rationale: Option<String>,
+	pub duplicate_of: Option<String>,
+	pub summary: Option<String>,
+	pub repository: Option<String>,
+}
+
+/// Takes one maintainer decision on an item.
+///
+/// # Errors
+/// Refuses a decision that lacks what it needs, or that the item's stage
+/// doesn't allow, and anyone but the project's maintainer.
+pub async fn feedback_action(
+	state: &monochange_app_api::AppState,
+	at: ProjectRef<'_>,
+	item: &str,
+	action: ConsoleAction,
+	input: &Decision,
+) -> Result<(), Refusal> {
 	use monochange_app_feedback::MaintainerDecision;
 
-	let state: Arc<monochange_app_api::AppState> = leptos::prelude::expect_context();
-	let project_access = super::organizations::maintained_project(&state, &organization, &project)
-		.await?
-		.ok_or_else(not_found)?;
-	let maintainer = project_access.maintainer.clone();
+	let project = require_maintained(state, at).await?;
+	let maintainer = &*project.maintainer;
+	let scope = &project.scope;
 	let decision = MaintainerDecision {
-		maintainer: maintainer.clone(),
-		rationale: optional(rationale).unwrap_or_else(|| "Decided by a maintainer".to_owned()),
-		override_vote_threshold: optional(override_rationale),
+		maintainer: maintainer.to_owned(),
+		rationale: optional(input.rationale.as_deref())
+			.unwrap_or_else(|| "Decided by a maintainer".to_owned()),
+		override_vote_threshold: optional(input.override_rationale.as_deref()),
 	};
-	let scope = &project_access.scope;
-	let action = ConsoleAction::parse(&action)
-		.ok_or_else(|| server_fn::ServerFnError::new(format!("Unknown action {action}.")))?;
-	let required = |value: Option<String>, message: &str| {
-		optional(value).ok_or_else(|| server_fn::ServerFnError::new(message.to_owned()))
+	let required = |value: &Option<String>, message: &str| {
+		optional(value.as_deref()).ok_or_else(|| Refusal::new(message))
 	};
 
-	let result = match action {
+	match action {
 		ConsoleAction::CreateIssue => {
-			let repository = required(repository, "Choose the repository the issue belongs in.")?;
-			monochange_app_api::feedback::create_issue(&state, scope, &item, &repository)
+			let repository = required(
+				&input.repository,
+				"Choose the repository the issue belongs in.",
+			)?;
+
+			monochange_app_api::feedback::create_issue(state, scope, item, &repository)
 				.await
 				.map(|_| ())
 		}
 		ConsoleAction::BuildWithAgent => {
-			monochange_app_api::feedback::start_agent_build(&state, scope, &item)
+			monochange_app_api::feedback::start_agent_build(state, scope, item)
 				.await
 				.map(|_| ())
 		}
 		ConsoleAction::Duplicate => {
-			let canonical = required(duplicate_of, "Choose the request this one duplicates.")?;
-			monochange_app_api::feedback::update(&state, scope, |service| {
+			let canonical = required(
+				&input.duplicate_of,
+				"Choose the request this one duplicates.",
+			)?;
+
+			monochange_app_api::feedback::update(state, scope, |service| {
 				service
-					.mark_duplicate(&item, &canonical, &maintainer)
+					.mark_duplicate(item, &canonical, maintainer)
 					.map(|_| ())
 			})
 			.await
 		}
 		ConsoleAction::EditSummary => {
-			let summary = required(summary, "Write the title users should see.")?;
-			monochange_app_api::feedback::update(&state, scope, |service| {
-				service
-					.edit_summary(&item, &maintainer, &summary)
-					.map(|_| ())
+			let summary = required(&input.summary, "Write the title users should see.")?;
+
+			monochange_app_api::feedback::update(state, scope, |service| {
+				service.edit_summary(item, maintainer, &summary).map(|_| ())
 			})
 			.await
 		}
 		decision_action => {
-			monochange_app_api::feedback::update(&state, scope, |service| {
+			monochange_app_api::feedback::update(state, scope, |service| {
 				match decision_action {
-					ConsoleAction::Resume => service.resume_triage(&item, &maintainer),
-					ConsoleAction::OpenVoting => service.open_voting(&item, &maintainer),
-					ConsoleAction::Accept => service.accept(&item, decision.clone()),
-					ConsoleAction::Decline => service.decline(&item, decision.clone()),
-					_ => service.close(&item, &maintainer),
+					ConsoleAction::Resume => service.resume_triage(item, maintainer),
+					ConsoleAction::OpenVoting => service.open_voting(item, maintainer),
+					ConsoleAction::Accept => service.accept(item, decision.clone()),
+					ConsoleAction::Decline => service.decline(item, decision.clone()),
+					_ => service.close(item, maintainer),
 				}
 				.map(|_| ())
 			})
 			.await
 		}
-	};
-
-	result.map_err(feedback_error)
+	}
+	.map_err(feedback_error)
 }
 
 /// Posts a maintainer reply to an item's discussion.
-#[cfg_attr(
-	not(target_arch = "wasm32"),
-	monochange_rpc_macros::api(crate = "leptoskit_rpc", tag = "feedback")
-)]
-#[server(endpoint = "maintainer_reply")]
+///
+/// # Errors
+/// Refuses an empty reply, and anyone but the project's maintainer.
 pub async fn maintainer_reply(
-	organization: String,
-	project: String,
-	item: String,
-	body: String,
-) -> Result<(), server_fn::ServerFnError> {
-	use std::sync::Arc;
-
+	state: &monochange_app_api::AppState,
+	at: ProjectRef<'_>,
+	item: &str,
+	body: &str,
+) -> Result<(), Refusal> {
 	use monochange_app_feedback::Actor;
 
-	let state: Arc<monochange_app_api::AppState> = leptos::prelude::expect_context();
-	let maintained = super::organizations::maintained_project(&state, &organization, &project)
-		.await?
-		.ok_or_else(not_found)?;
-	let author = Actor::Maintainer(maintained.maintainer.clone());
-	monochange_app_api::feedback::update(&state, &maintained.scope, |service| {
-		service.reply(&item, &author, &body, Vec::new()).map(|_| ())
+	let maintained = require_maintained(state, at).await?;
+	let author = Actor::Maintainer(maintained.maintainer);
+
+	monochange_app_api::feedback::update(state, &maintained.scope, |service| {
+		service.reply(item, &author, body, Vec::new()).map(|_| ())
 	})
 	.await
 	.map_err(feedback_error)
 }
 
 /// Opts the project into, or out of, the shared compute experiment.
-#[cfg_attr(
-	not(target_arch = "wasm32"),
-	monochange_rpc_macros::api(crate = "leptoskit_rpc", tag = "feedback")
-)]
-#[server(endpoint = "set_shared_compute")]
+///
+/// # Errors
+/// Refuses anyone but the project's maintainer.
 pub async fn set_shared_compute(
-	organization: String,
-	project: String,
+	state: &monochange_app_api::AppState,
+	at: ProjectRef<'_>,
 	enabled: bool,
-) -> Result<(), server_fn::ServerFnError> {
-	use std::sync::Arc;
+) -> Result<(), Refusal> {
+	let maintained = require_maintained(state, at).await?;
 
-	let state: Arc<monochange_app_api::AppState> = leptos::prelude::expect_context();
-	let maintained = super::organizations::maintained_project(&state, &organization, &project)
-		.await?
-		.ok_or_else(not_found)?;
-	monochange_app_api::feedback::update(&state, &maintained.scope, |service| {
+	monochange_app_api::feedback::update(state, &maintained.scope, |service| {
 		service.set_shared_compute(enabled);
 		Ok(())
 	})
@@ -529,47 +513,48 @@ pub async fn set_shared_compute(
 	.map_err(feedback_error)
 }
 
+/// What a maintainer entered to share a task. The lists have one entry a line.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct TaskForm {
+	pub title: String,
+	pub acceptance: String,
+	pub paths: String,
+	pub check: String,
+}
+
 /// Splits a textarea into lines. Blank ones drop out when the draft is
 /// normalized.
-#[cfg(not(target_arch = "wasm32"))]
 fn lines(text: &str) -> Vec<String> {
 	text.lines().map(str::to_owned).collect()
 }
 
 /// Shares an accepted item with contributors as a task. A task that fails
 /// screening is kept, with its reasons, and never lists.
-#[cfg_attr(
-	not(target_arch = "wasm32"),
-	monochange_rpc_macros::api(crate = "leptoskit_rpc", tag = "feedback")
-)]
-#[server(endpoint = "share_task")]
+///
+/// # Errors
+/// Refuses an incomplete task, an item that can't be shared, and anyone but
+/// the project's maintainer.
 pub async fn share_task(
-	organization: String,
-	project: String,
-	item: String,
-	title: String,
-	acceptance: String,
-	paths: String,
-	check: String,
-) -> Result<(), server_fn::ServerFnError> {
-	use std::sync::Arc;
-
+	state: &monochange_app_api::AppState,
+	at: ProjectRef<'_>,
+	item: &str,
+	form: &TaskForm,
+) -> Result<(), Refusal> {
 	use monochange_app_feedback::TaskDraft;
 
-	let state: Arc<monochange_app_api::AppState> = leptos::prelude::expect_context();
-	let maintained = super::organizations::maintained_project(&state, &organization, &project)
-		.await?
-		.ok_or_else(not_found)?;
+	let maintained = require_maintained(state, at).await?;
 	let draft = TaskDraft {
-		title,
-		acceptance: lines(&acceptance),
-		paths: lines(&paths),
-		check,
+		title: form.title.clone(),
+		acceptance: lines(&form.acceptance),
+		paths: lines(&form.paths),
+		check: form.check.clone(),
 	};
+
 	monochange_app_api::feedback::share_task(
-		&state,
+		state,
 		&maintained.scope,
-		&item,
+		item,
 		&draft,
 		&maintained.maintainer,
 	)
@@ -579,24 +564,18 @@ pub async fn share_task(
 }
 
 /// Takes a shared task down.
-#[cfg_attr(
-	not(target_arch = "wasm32"),
-	monochange_rpc_macros::api(crate = "leptoskit_rpc", tag = "feedback")
-)]
-#[server(endpoint = "withdraw_task")]
+///
+/// # Errors
+/// Refuses an unknown task, and anyone but the project's maintainer.
 pub async fn withdraw_task(
-	organization: String,
-	project: String,
-	task: String,
-) -> Result<(), server_fn::ServerFnError> {
-	use std::sync::Arc;
+	state: &monochange_app_api::AppState,
+	at: ProjectRef<'_>,
+	task: &str,
+) -> Result<(), Refusal> {
+	let maintained = require_maintained(state, at).await?;
 
-	let state: Arc<monochange_app_api::AppState> = leptos::prelude::expect_context();
-	let maintained = super::organizations::maintained_project(&state, &organization, &project)
-		.await?
-		.ok_or_else(not_found)?;
-	monochange_app_api::feedback::update(&state, &maintained.scope, |service| {
-		service.withdraw_task(&task)
+	monochange_app_api::feedback::update(state, &maintained.scope, |service| {
+		service.withdraw_task(task)
 	})
 	.await
 	.map_err(feedback_error)

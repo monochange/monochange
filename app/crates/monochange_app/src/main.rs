@@ -1,8 +1,7 @@
 //! `monochange_app` server binary.
 //!
-//! Starts an axum HTTP server with Leptos SSR integration for both browser
-//! frontends (the website entry and the projects entry), a `SQLite`
-//! connection pool, and JWT session management.
+//! Starts an axum HTTP server for the website and its APIs, with a `SQLite`
+//! connection pool and JWT session management.
 //!
 //! ## Secret management
 //!
@@ -28,12 +27,12 @@
 //! MONOSECRET_PROFILE=ci ./monochange_app
 //! ```
 
-// The server also computes layouts for Leptos' generated view types.
-#![recursion_limit = "256"]
-
+use std::net::Ipv4Addr;
+use std::net::SocketAddr;
 use std::sync::Arc;
 
-use leptos::prelude::get_configuration;
+use monochange_app::site_root;
+use monochange_app::static_assets::StaticAssets;
 use monochange_app_api::AppState;
 use tracing::info;
 use tracing_subscriber::EnvFilter;
@@ -92,22 +91,11 @@ async fn main() -> Result<(), MonochangeError> {
 	let secrets = resolved_secrets.secrets;
 	let database_url = secrets.database_url.clone();
 	// patch-coverage:ignore-end
-	// Leptos configuration: the site root and pkg layout the leptoskit build
-	// assembled, shared by both browser frontends.
-	let conf = get_configuration(None).map_err(|e| MonochangeError::Server(e.to_string()))?;
-	let leptos_options = conf.leptos_options.clone();
-	let site_root = std::path::PathBuf::from(leptos_options.site_root.as_ref());
 
-	// Overlap CPU/filesystem startup (route discovery + static asset preload)
-	// with SQLite connection setup and migrations so cold boot is bounded by
-	// whichever branch finishes last instead of their sum.
-	let assets_task = tokio::task::spawn_blocking(move || {
-		let routes = monochange_app::router::routes();
-		let static_assets = Arc::new(monochange_app::static_assets::StaticAssets::load(
-			&site_root,
-		));
-		(routes, static_assets)
-	});
+	// Overlap reading the site from disk with SQLite connection setup and
+	// migrations, so cold boot is bounded by whichever finishes last instead
+	// of their sum.
+	let assets_task = tokio::task::spawn_blocking(|| StaticAssets::load(&site_root()));
 
 	let db_task = async {
 		info!("Connecting to database...");
@@ -126,7 +114,7 @@ async fn main() -> Result<(), MonochangeError> {
 
 	let (pool_result, assets_result) = tokio::join!(db_task, assets_task);
 	let pool = pool_result?;
-	let (routes, static_assets) = assets_result
+	let static_assets = assets_result
 		.map_err(|e| MonochangeError::Server(format!("startup preload failed: {e}")))?;
 
 	// Create application state
@@ -151,12 +139,11 @@ async fn main() -> Result<(), MonochangeError> {
 		);
 
 	// Limit the API per client: signed-in users by user id, everyone else by
-	// address. Server function paths reject in the Leptos error encoding.
+	// address.
 	let rate_limit = monochange_app::rate_limit::RateLimit::new(
 		monochange_app::rate_limit::RateLimitConfig::from_env()
 			.map_err(|error| MonochangeError::Server(error.to_string()))?,
 		app_state.jwt_secret.clone(),
-		server_fn::axum::server_fn_paths().map(|(path, _)| path),
 	);
 	let _rate_limit_cleanup =
 		rate_limit.spawn_cleanup(monochange_app::rate_limit::CLEANUP_INTERVAL);
@@ -164,21 +151,9 @@ async fn main() -> Result<(), MonochangeError> {
 		.ci_decide_rate_limiter
 		.spawn_cleanup(monochange_app::rate_limit::CLEANUP_INTERVAL);
 
-	// One router composes both browser frontends behind the same backend:
-	// the website entry and the projects entry. Listings merge before
-	// registration, so the server-function `/api` routes register once.
-	let app = monochange_app::router::build_router_with_assets(
-		&app_state,
-		leptos_options.clone(),
-		rate_limit,
-		routes,
-		static_assets,
-	);
+	let app = monochange_app::router::build_router(&app_state, rate_limit, Arc::new(static_assets));
 
-	let addr = std::env::var("PORT")
-		.ok()
-		.and_then(|p| format!("0.0.0.0:{p}").parse().ok())
-		.unwrap_or(leptos_options.site_addr);
+	let addr = address(|key| std::env::var(key).ok());
 	info!("monochange_app starting on http://{addr}");
 
 	let listener = tokio::net::TcpListener::bind(&addr)
@@ -192,3 +167,22 @@ async fn main() -> Result<(), MonochangeError> {
 		.map_err(|error| MonochangeError::Server(error.to_string()))?;
 	Ok(())
 }
+
+/// Where to listen: every interface when the platform names a `PORT`, the
+/// address leptoskit names when it starts the server, or a local default.
+fn address(env: impl Fn(&str) -> Option<String>) -> SocketAddr {
+	let port = env("PORT").and_then(|port| port.parse().ok());
+
+	if let Some(port) = port {
+		return (Ipv4Addr::UNSPECIFIED, port).into();
+	}
+
+	["LEPTOSKIT_SITE_ADDR", "LEPTOS_SITE_ADDR"]
+		.into_iter()
+		.find_map(|key| env(key)?.parse().ok())
+		.unwrap_or_else(|| (Ipv4Addr::LOCALHOST, 3000).into())
+}
+
+#[cfg(test)]
+#[path = "__tests__/main_tests.rs"]
+mod tests;

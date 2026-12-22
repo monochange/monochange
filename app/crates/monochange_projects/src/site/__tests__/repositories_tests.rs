@@ -27,6 +27,7 @@ fn list(repositories: &[RepoInfo], uri: &str) -> String {
 	RepositoryList {
 		path: "/dashboard",
 		login: "acme",
+		alone: false,
 		repositories,
 		selection: &selection(uri),
 	}

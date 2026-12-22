@@ -1,22 +1,15 @@
 //! Signing in with GitHub, and the session cookie.
 
-#![cfg(not(target_arch = "wasm32"))]
 // The tokio test macro constructs its runtime with `expect`.
 #![allow(clippy::disallowed_methods)]
 
 use std::sync::Arc;
 
-use axum::http::Request;
-use axum::http::header::COOKIE;
-use axum::http::header::SET_COOKIE;
 use axum_extra::extract::cookie::Cookie;
 use axum_extra::extract::cookie::CookieJar;
 use httpmock::Method::GET;
 use httpmock::Method::POST;
 use httpmock::MockServer;
-use leptos::prelude::*;
-use leptos::reactive::computed::ScopedFuture;
-use leptos_axum::ResponseOptions;
 use monochange_app_api::AppSecrets;
 use monochange_app_api::AppState;
 use monochange_app_api::oauth;
@@ -27,9 +20,7 @@ use super::Refusal;
 use super::SignIn;
 use super::begin_sign_in;
 use super::claim_sign_in;
-use super::get_session;
 use super::github_user_access_token;
-use super::logout;
 use super::parse_token_response;
 
 async fn state() -> Arc<AppState> {
@@ -88,26 +79,6 @@ async fn insert_expired_refreshable_user(state: &AppState) {
 	.unwrap();
 }
 
-fn context(state: Arc<AppState>, cookie_header: Option<String>) -> (Owner, ResponseOptions) {
-	let owner = Owner::new();
-	let response = ResponseOptions::default();
-	let mut request = Request::new(());
-
-	if let Some(cookie) = cookie_header {
-		request
-			.headers_mut()
-			.insert(COOKIE, cookie.parse().unwrap());
-	}
-
-	let (parts, ()) = request.into_parts();
-	owner.with(|| {
-		provide_context(state);
-		provide_context(response.clone());
-		provide_context(parts);
-	});
-	(owner, response)
-}
-
 /// Finishes the sign-in `pending` in a browser that holds `cookie`.
 async fn finish(
 	state: &AppState,
@@ -121,14 +92,6 @@ async fn finish(
 		.await?
 		.finish(code)
 		.await
-}
-
-fn response_cookie(response: &ResponseOptions) -> Cookie<'static> {
-	let value = response.0.read().unwrap().headers[SET_COOKIE]
-		.to_str()
-		.unwrap()
-		.to_string();
-	Cookie::parse_encoded(value).unwrap().into_owned()
 }
 
 #[test]
@@ -658,48 +621,6 @@ async fn installation_authorization_exchanges_without_pkce_and_creates_a_session
 }
 
 #[tokio::test]
-async fn logout_expires_the_host_only_session_cookie() {
-	let (owner, response) = context(state().await, None);
-	owner.with(|| ScopedFuture::new(logout())).await.unwrap();
-	let cookie = response_cookie(&response);
-	assert_eq!(cookie.name(), oauth::SESSION_COOKIE_NAME);
-	assert_eq!(cookie.max_age(), Some(time::Duration::ZERO));
-	assert_eq!(cookie.secure(), Some(true));
-	assert_eq!(cookie.http_only(), Some(true));
-	assert_eq!(cookie.path(), Some("/"));
-
-	assert_eq!(cookie.domain(), None);
-}
-
-#[tokio::test]
-async fn session_reads_the_host_only_cookie_and_ignores_the_old_name() {
-	let state = state().await;
-	let (owner, _) = context(
-		state.clone(),
-		Some("monochange_session=old-cookie".to_string()),
-	);
-	assert!(
-		owner
-			.with(|| ScopedFuture::new(get_session()))
-			.await
-			.unwrap()
-			.is_none()
-	);
-	let (owner, _) = context(
-		state,
-		Some(format!("{}=invalid-token", oauth::SESSION_COOKIE_NAME)),
-	);
-	assert!(
-		owner
-			.with(|| ScopedFuture::new(get_session()))
-			.await
-			.unwrap_err()
-			.to_string()
-			.contains("Invalid session")
-	);
-}
-
-#[tokio::test]
 async fn expired_github_app_token_is_refreshed_once_for_concurrent_requests() {
 	let server = MockServer::start();
 	let refresh = server.mock(|when, then| {
@@ -923,36 +844,4 @@ async fn signing_in_after_a_global_revocation_mints_the_current_epoch() {
 	assert_ne!(first, second);
 	exchange.assert_calls(2);
 	user.assert_calls(2);
-}
-
-#[tokio::test]
-async fn a_client_token_reads_the_session_of_its_own_account() {
-	let state = state().await;
-	sql::query("INSERT INTO users (id, github_id, github_login, github_access_token) VALUES (1, 101, 'alice', 'test-only-token')")
-		.execute(&state.db)
-		.await
-		.unwrap();
-	monochange_app_db::client_sessions::create_session(&state.db, 1, "native", 0, "mcd_reader")
-		.await
-		.unwrap();
-
-	let owner = Owner::new();
-	let mut request = Request::new(());
-	request.headers_mut().insert(
-		axum::http::header::AUTHORIZATION,
-		"Bearer mcd_reader".parse().unwrap(),
-	);
-	let (parts, ()) = request.into_parts();
-	owner.with(|| {
-		provide_context(state.clone());
-		provide_context(parts);
-	});
-
-	let user = owner
-		.with(|| ScopedFuture::new(get_session()))
-		.await
-		.unwrap()
-		.unwrap();
-	assert_eq!(user.github_id, 101);
-	assert_eq!(user.github_login, "alice");
 }

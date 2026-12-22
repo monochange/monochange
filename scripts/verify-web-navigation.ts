@@ -1,21 +1,19 @@
 #!/usr/bin/env node
-// End-to-end verification that the two browser frontends behave as one site
-// with one session, split into two separately proven transports.
+// End-to-end verification that the website and the projects pages behave as one
+// site with one session, split into two separately proven transports.
 //
 // 1. Raw SSR identity: the harness mints a session cookie and sends direct
 //    HTTP requests to the production backend, asserting that the initial
-//    response bytes for BOTH the website and the projects frontend contain
-//    the unique seeded fixture identity. No browser JavaScript, no
-//    post-hydration DOM, and no generic signed-in marker can satisfy these
-//    assertions; anonymous and invalid-cookie controls must not carry the
-//    identity either.
+//    response bytes for BOTH the website and the projects pages contain the
+//    unique seeded fixture identity. No browser JavaScript and no generic
+//    signed-in marker can satisfy these assertions; anonymous and
+//    invalid-cookie controls must not carry the identity either.
 // 2. Browser navigation: a throwaway headless Chrome with its own
 //    user-data-dir talks CDP over WebSocket (Node built-ins only, no
 //    preview tools, no personal browser profile). Each navigation phase
 //    tracks its own requests, so earlier phases cannot satisfy later
-//    checks: the correct entry module loads per document, cross-frontend
-//    links perform real document navigations with cookie identity, website
-//    pages transfer no WASM, and no console, hydration, MIME, or first-party
+//    checks: links perform real document navigations with cookie identity,
+//    the menus work, no page asks for WASM, and no console or first-party
 //    failed-request errors occur.
 //
 // Process ownership is explicit: every spawned process is registered
@@ -466,16 +464,14 @@ export function mintSessionToken(secret: string, identity: FixtureIdentity): str
  * seeded installation row, so their presence in the raw response bytes proves
  * the backend read the session during SSR. A generic marker such as a
  * rendered "Sign out" button appears for session states that carry no
- * identity at all and is deliberately never consulted here; identity a
- * browser would add after hydration is absent from these bytes by
- * construction.
+ * identity at all and is deliberately never consulted here.
  */
 export function websiteSignedInFailures(html: string, login: string): string[] {
 	const failures: string[] = [];
 
 	if (!html.includes(login)) {
 		failures.push(
-			`the website SSR response bytes do not contain the signed-in fixture identity (${login}); a generic Sign out marker or post-hydration DOM is not accepted as SSR proof`,
+			`the website SSR response bytes do not contain the signed-in fixture identity (${login}); a generic Sign out marker is not accepted as proof`,
 		);
 	}
 
@@ -491,7 +487,7 @@ export function projectsSignedInFailures(
 
 	if (!html.includes(orgLogin)) {
 		failures.push(
-			`the projects SSR response bytes do not contain the seeded organization identity (${orgLogin}); a generic Sign out marker or post-hydration DOM is not accepted as SSR proof`,
+			`the projects SSR response bytes do not contain the seeded organization identity (${orgLogin}); a generic Sign out marker is not accepted as proof`,
 		);
 	}
 
@@ -571,7 +567,7 @@ async function runRawSsrPhase(options: {
 	const { baseUrl, token, identity, log, out } = options;
 
 	out("");
-	out("raw SSR identity (direct HTTP request with the minted cookie; no browser, no hydration):");
+	out("raw SSR identity (direct HTTP request with the minted cookie; no browser):");
 	const website = await captureSsr(baseUrl, "/", token);
 	const projects = await captureSsr(baseUrl, "/projects", token);
 
@@ -828,26 +824,10 @@ async function renderBody(cdp: Cdp): Promise<string> {
 	return String(value.value ?? "");
 }
 
-/** Wait for the entry's promise, including its lazy route attachment. */
-async function waitForHydration(cdp: Cdp): Promise<void> {
-	const deadline = Date.now() + 20_000;
-	while (Date.now() < deadline) {
-		// eslint-disable-next-line eslint/no-await-in-loop -- hydration readiness is polled one CDP evaluation at a time; each check depends on the previous document state.
-		const result = await cdp.send("Runtime.evaluate", {
-			expression: 'document.documentElement.dataset.hydrated === "true"',
-			returnByValue: true,
-		});
-		if ((result.result as { value?: boolean }).value === true) return;
-		// eslint-disable-next-line eslint/no-await-in-loop -- the poll interval is deliberately sequential; parallel evaluations would measure nothing.
-		await sleep(25);
-	}
-	throw new Error("hydration did not complete");
-}
-
 /**
- * Waits until the mobile navigation toggle reports `expected`, so a reactive
- * route-change collapse is observed without guessing a fixed sleep. The
- * toggle's `aria-expanded` is the component's own state contract.
+ * Waits until the mobile navigation toggle reports `expected`, so a collapse is
+ * observed without guessing a fixed sleep. The toggle's `aria-expanded` is its
+ * own state contract.
  */
 async function waitForMobileMenuState(cdp: Cdp, expected: string): Promise<string> {
 	const deadline = Date.now() + 10_000;
@@ -873,14 +853,13 @@ async function waitForMobileMenuState(cdp: Cdp, expected: string): Promise<strin
 /**
  * Per-navigation request tracking: every phase resets the trace, so requests
  * observed in an earlier document can never satisfy a later phase's checks.
- * Console errors are run-wide, because hydration damage can surface after the
- * navigation that caused it.
+ * Console errors and requested addresses are run-wide, because damage can
+ * surface after the navigation that caused it.
  */
 export class NetworkTrace {
 	readonly entries: Array<{ url: string; status: number; mimeType: string }> = [];
 	readonly consoleErrors: string[] = [];
 	private readonly failed: string[] = [];
-	private readonly mimeErrors: string[] = [];
 	private readonly requestUrls = new Map<string, string>();
 	private documentNavigations = 0;
 
@@ -915,22 +894,22 @@ export class NetworkTrace {
 		this.consoleErrors.push(text);
 	}
 
-	observeMimeError(text: string): void {
-		this.mimeErrors.push(text);
-	}
-
 	observeFrameNavigated(parentId: string | undefined): void {
 		if (parentId === undefined) {
 			this.documentNavigations += 1;
 		}
 	}
 
-	hasEntry(suffix: string): boolean {
-		return this.entries.some((entry) => entry.url.endsWith(suffix));
+	/** Whether this document loaded the asset at `path`, whatever version its address names. */
+	loaded(path: string): boolean {
+		return this.entries.some(
+			(entry) => entry.url.split("?")[0].endsWith(path) && entry.status === 200,
+		);
 	}
 
-	hasStatusEntry(suffix: string, status: number): boolean {
-		return this.entries.some((entry) => entry.url.endsWith(suffix) && entry.status === status);
+	/** Every WASM module that any document of the run asked for. */
+	wasmRequests(): string[] {
+		return [...this.requestUrls.values()].filter((url) => url.split("?")[0].endsWith(".wasm"));
 	}
 
 	navigations(): number {
@@ -940,27 +919,6 @@ export class NetworkTrace {
 	failures(): string[] {
 		return [...this.failed];
 	}
-
-	mimeIssues(): string[] {
-		return [...this.mimeErrors];
-	}
-}
-
-async function waitForEntry(
-	trace: NetworkTrace,
-	suffix: string,
-	timeoutMs: number,
-): Promise<boolean> {
-	const deadline = Date.now() + timeoutMs;
-
-	while (Date.now() < deadline) {
-		if (trace.hasEntry(suffix)) return true;
-
-		// eslint-disable-next-line eslint/no-await-in-loop -- trace polling is sequential by contract: each observation window follows the previous one.
-		await sleep(100);
-	}
-
-	return trace.hasEntry(suffix);
 }
 
 async function navigateToDocument(cdp: Cdp, trace: NetworkTrace, url: string): Promise<void> {
@@ -1033,14 +991,6 @@ async function runBrowserJourney(options: {
 		if ((response.status ?? 0) >= 400 && url.startsWith(baseUrl)) {
 			trace.observeFailure(String(params.requestId ?? ""), `${response.status}`);
 		}
-		if (
-			url.includes("/pkg/") &&
-			url.endsWith(".js") &&
-			(response.mimeType ?? "").includes("javascript") === false &&
-			response.status === 200
-		) {
-			trace.observeMimeError(`wrong MIME type ${response.mimeType} for ${url}`);
-		}
 	});
 	cdp.on("Page.frameNavigated", (params) => {
 		const frame = (params.frame ?? {}) as { parentId?: string };
@@ -1066,11 +1016,10 @@ async function runBrowserJourney(options: {
 	out("");
 	out("browser navigation (session cookie transported by Chrome itself via CDP):");
 
-	out("website entry (pure-SSR public landing, zero WASM):");
+	out("landing page:");
 	await navigateToDocument(cdp, trace, `${baseUrl}/`);
 	const publicLanding = await cdp.send("Runtime.evaluate", {
 		expression: `(() => {
-			const publicSsr = document.querySelector('[data-public-ssr="true"]') !== null;
 			const wasDark = document.documentElement.classList.contains('dark');
 			const packageButton = [...document.querySelectorAll('[aria-label="Changed package"] button')].find(b => b.textContent === '@acme/sdk');
 			const major = [...document.querySelectorAll('[aria-label="Bump"] button')].find(b => b.textContent === 'major');
@@ -1078,7 +1027,6 @@ async function runBrowserJourney(options: {
 			document.querySelector('button[aria-label$="theme"]').click();
 			document.querySelector('button[aria-controls="mobile-navigation"]').click();
 			return {
-				publicSsr,
 				wasDark,
 				plan: [...document.querySelectorAll('[aria-pressed="true"]')].map(b => b.textContent).join('|') + '|' + document.querySelector('main pre').textContent.includes('@acme/sdk: major'),
 				dark: document.documentElement.classList.contains('dark'),
@@ -1090,7 +1038,6 @@ async function runBrowserJourney(options: {
 	const landingState = (
 		publicLanding.result as {
 			value?: {
-				publicSsr?: boolean;
 				wasDark?: boolean;
 				plan?: string;
 				dark?: boolean;
@@ -1099,50 +1046,28 @@ async function runBrowserJourney(options: {
 		}
 	).value;
 	log.check(
-		landingState?.publicSsr === true,
-		"the landing document serves pure-SSR progressive chrome",
-	);
-	log.check(
 		landingState?.plan === "@acme/sdk|major|true",
-		"plan console sdk then major clicks update immediately without WASM",
+		"plan console sdk then major clicks update immediately",
 	);
 	log.check(
 		landingState?.dark === !landingState?.wasDark,
-		"theme click toggles the pre-paint color mode immediately without WASM",
+		"theme click toggles the pre-paint color mode immediately",
 	);
-	log.check(
-		landingState?.menu === "true",
-		"homepage menu click opens navigation immediately without WASM",
-	);
+	log.check(landingState?.menu === "true", "homepage menu click opens navigation immediately");
 	await sleep(settleMs);
 	const landing = await renderBody(cdp);
 
 	log.check(
-		trace.hasStatusEntry("/pkg/site/monochange_app.css", 200),
+		trace.loaded("/pkg/site/monochange_app.css"),
 		"the landing document loads the website stylesheet",
-	);
-	log.check(
-		!trace.hasEntry("/pkg/site/monochange_app.js"),
-		"the landing document transfers zero website entry JS",
-	);
-	log.check(
-		!trace.hasEntry("/pkg/site/monochange_app_bg.wasm"),
-		"the landing document transfers zero website WASM",
-	);
-	log.check(
-		!trace.entries.some((entry) => entry.url.includes("/pkg/projects/")),
-		"the landing document loads no projects bundle",
 	);
 	log.check(
 		landing.includes(identity.login),
 		`the session cookie carries the fixture identity into the website document (${identity.login})`,
 	);
-	log.check(
-		landing.includes('href="/projects"') && landing.includes('target="_self"'),
-		"the signed-in website nav links to /projects as a document navigation",
-	);
+	log.check(landing.includes('href="/projects"'), "the signed-in website nav links to /projects");
 
-	out("account menu (desktop disclosure, wide viewport, zero WASM):");
+	out("account menu (desktop disclosure, wide viewport):");
 	await cdp.send("Emulation.setDeviceMetricsOverride", {
 		width: 1280,
 		height: 800,
@@ -1254,7 +1179,7 @@ async function runBrowserJourney(options: {
 		mobile: false,
 	});
 
-	out("mobile navigation Escape dismissal (zero WASM):");
+	out("mobile navigation Escape dismissal:");
 	await cdp.send("Runtime.evaluate", {
 		expression: `document.querySelector('button[aria-controls="mobile-navigation"]')?.click()`,
 	});
@@ -1314,37 +1239,21 @@ async function runBrowserJourney(options: {
 		mobile: false,
 	});
 
-	out("cross-frontend navigation (website → projects):");
+	out("navigation (website → projects):");
+	const projectsLoaded = cdp.once("Page.loadEventFired");
 	await clickSelector(cdp, trace, 'a[href="/projects"]');
-	await waitForEntry(trace, "/pkg/projects/monochange_projects_web.js", 10_000);
-	await waitForHydration(cdp);
-	const eager = await cdp.send("Runtime.evaluate", {
-		expression: 'document.querySelector("[data-deferred-hydration]")?.dataset.deferredHydration',
-		returnByValue: true,
-	});
-	log.check(
-		(eager.result as { value?: string }).value === "false",
-		"signed-in projects hydrate eagerly",
-	);
+	await projectsLoaded;
 	await sleep(settleMs);
 	const projects = await renderBody(cdp);
 
 	log.check(trace.navigations() >= 1, "clicking /projects performed a document navigation");
 	log.check(
-		trace.hasStatusEntry("/pkg/projects/monochange_projects_web.js", 200),
-		"the projects document loads the projects entry module",
-	);
-	log.check(
-		trace.hasStatusEntry("/pkg/site/monochange_app.css", 200),
+		trace.loaded("/pkg/site/monochange_app.css"),
 		"the projects document loads the shared stylesheet",
 	);
 	log.check(
-		!trace.entries.some((entry) => entry.url.endsWith("/pkg/site/monochange_app.js")),
-		"the projects document loads no website entry module",
-	);
-	log.check(
 		projects.includes('aria-label="Main navigation"'),
-		"the projects entry renders the shared navigation",
+		"the projects page renders the shared navigation",
 	);
 	log.check(
 		projects.includes(identity.orgLogin),
@@ -1356,7 +1265,7 @@ async function runBrowserJourney(options: {
 	});
 	log.check(
 		(projectsAccountBeforeEscape.result as { value?: boolean }).value === true,
-		"the projects entry opens its account disclosure and focuses an account action",
+		"the projects page opens its account disclosure and focuses an account action",
 	);
 	await cdp.send("Input.dispatchKeyEvent", {
 		type: "keyDown",
@@ -1376,10 +1285,10 @@ async function runBrowserJourney(options: {
 	});
 	log.check(
 		(projectsAccountAfterEscape.result as { value?: boolean }).value === true,
-		"the projects entry closes its account disclosure and restores toggle focus after one Escape",
+		"the projects page closes its account disclosure and restores toggle focus after one Escape",
 	);
 
-	out("cross-frontend navigation (projects → website dashboard, zero WASM):");
+	out("navigation (projects → website dashboard):");
 	const projectsAccountForNavigation = await cdp.send("Runtime.evaluate", {
 		expression: `(() => { const details = ${desktopDetailsSelector}; details?.querySelector('summary')?.click(); return Boolean(details?.open); })()`,
 		returnByValue: true,
@@ -1400,15 +1309,11 @@ async function runBrowserJourney(options: {
 
 	log.check(trace.navigations() >= 1, "clicking /dashboard performed a document navigation");
 	log.check(
-		!trace.hasEntry("/pkg/site/monochange_app_bg.wasm"),
-		"the dashboard document transfers zero WASM",
-	);
-	log.check(
 		dashboard.includes(identity.login) || dashboard.includes(identity.repoName),
 		"the dashboard renders the connected account or its fixture repository",
 	);
 
-	out("website account page from the mobile panel (zero WASM):");
+	out("website account page from the mobile panel:");
 	await cdp.send("Emulation.setDeviceMetricsOverride", {
 		width: 900,
 		height: 800,
@@ -1438,10 +1343,6 @@ async function runBrowserJourney(options: {
 	log.check(trace.navigations() >= 1, "clicking /account performed a document navigation");
 	log.check(account.includes("Account and devices"), "the /account page rendered");
 	log.check(
-		!trace.hasEntry("/pkg/site/monochange_app_bg.wasm"),
-		"the account document transfers zero WASM",
-	);
-	log.check(
 		(await waitForMobileMenuState(cdp, "false")) === "false",
 		"the account page opens with its mobile panel closed",
 	);
@@ -1463,41 +1364,20 @@ async function runBrowserJourney(options: {
 		"clicking /install from /account performed a document navigation",
 	);
 	log.check(/[Ii]nstall/.test(install), "the /install page rendered");
-	log.check(
-		!trace.hasEntry("/pkg/site/monochange_app_bg.wasm"),
-		"the /install document transfers zero WASM",
-	);
 
-	out("signed-out projects hydration:");
+	out("signed-out projects page:");
 	await cdp.send("Emulation.clearDeviceMetricsOverride", {});
 	await cdp.send("Network.deleteCookies", { name: SESSION_COOKIE, url: baseUrl });
 	await navigateToDocument(cdp, trace, `${baseUrl}/projects`);
-	const deferred = await cdp.send("Runtime.evaluate", {
-		expression: 'document.querySelector("[data-deferred-hydration]")?.dataset.deferredHydration',
-		returnByValue: true,
-	});
-	log.check(
-		(deferred.result as { value?: string }).value === "true",
-		"signed-out projects defer hydration",
-	);
-	log.check(
-		!trace.hasEntry("/pkg/projects/monochange_projects_web_bg.wasm"),
-		"signed-out projects have no eager wasm transfer",
-	);
 	await cdp.send("Runtime.evaluate", {
 		expression: `document.querySelector('[aria-label="Toggle navigation menu"]').click()`,
 	});
-	await waitForHydration(cdp);
-	const menu = await cdp.send("Runtime.evaluate", {
-		expression: `document.querySelector('[aria-label="Toggle navigation menu"]').getAttribute("aria-expanded")`,
-		returnByValue: true,
-	});
 	log.check(
-		(menu.result as { value?: string }).value === "true",
-		"signed-out projects replay the menu click after lazy hydration",
+		(await waitForMobileMenuState(cdp, "true")) === "true",
+		"the menu opens on the signed-out projects page",
 	);
 
-	out("pure-SSR book drawer and search (zero WASM):");
+	out("book drawer and search:");
 	await navigateToDocument(cdp, trace, `${baseUrl}/book`);
 	await cdp.send("Runtime.evaluate", {
 		expression: 'document.querySelector(".book-menu-button").click()',
@@ -1508,7 +1388,7 @@ async function runBrowserJourney(options: {
 	});
 	log.check(
 		(chapters.result as { value?: string }).value === "true",
-		"book chapter drawer opens immediately without WASM",
+		"book chapter drawer opens immediately",
 	);
 	await cdp.send("Runtime.evaluate", {
 		expression: `(() => {
@@ -1532,24 +1412,20 @@ async function runBrowserJourney(options: {
 		// eslint-disable-next-line eslint/no-await-in-loop -- sequential polling for debounced search results.
 		await sleep(50);
 	}
-	log.check(searchHitsFound, "book search returns live hits without WASM");
-	log.check(
-		!trace.hasEntry("/pkg/site/monochange_app_bg.wasm"),
-		"the pure-SSR /book document transfers zero WASM",
-	);
+	log.check(searchHitsFound, "book search returns live hits");
 
 	out("asset and console hygiene (whole run):");
 	log.check(
 		trace.consoleErrors.length === 0,
-		`no console or hydration errors (${trace.consoleErrors.join(" | ") || "none"})`,
+		`no console errors (${trace.consoleErrors.join(" | ") || "none"})`,
 	);
 	log.check(
 		trace.failures().length === 0,
 		`no failed first-party requests (${trace.failures().join(" | ") || "none"})`,
 	);
 	log.check(
-		trace.mimeIssues().length === 0,
-		`no wrong-MIME bundle responses (${trace.mimeIssues().join(" | ") || "none"})`,
+		trace.wasmRequests().length === 0,
+		`no page asks for WASM (${trace.wasmRequests().join(" | ") || "none"})`,
 	);
 }
 
@@ -1822,14 +1698,12 @@ async function main(): Promise<number> {
 
 	if (!existsSync(serverBin)) {
 		throw new Error(
-			`missing server binary ${serverBin}; build both frontends first (build:web --release)`,
+			`missing server binary ${serverBin}; build the website first (build:web --release)`,
 		);
 	}
 
 	if (!existsSync(siteRoot)) {
-		throw new Error(
-			`missing site root ${siteRoot}; build both frontends first (build:web --release)`,
-		);
+		throw new Error(`missing site root ${siteRoot}; build the website first (build:web --release)`);
 	}
 
 	const chrome = findChrome();
@@ -1853,9 +1727,7 @@ async function main(): Promise<number> {
 				TOKEN_ENCRYPTION_KEY: "verify-web-navigation-token-encryption-key",
 				GITHUB_CLIENT_ID: "verify-navigation-client-id",
 				GITHUB_CLIENT_SECRET: "verify-navigation-client-secret",
-				LEPTOS_ENV: "PROD",
-				LEPTOS_SITE_ROOT: siteRoot,
-				LEPTOS_SITE_PKG_DIR: "pkg",
+				LEPTOSKIT_SITE_ROOT: siteRoot,
 				RUST_LOG: "error",
 			},
 		},

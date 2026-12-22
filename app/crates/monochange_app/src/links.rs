@@ -7,4 +7,4 @@ pub const BOOK_URL: &str = "/book";
 pub const FIRST_PLAN_URL: &str = "/book/guide/02-setup";
 
 /// Source repository and contribution guide, shared with the footer.
-pub use monochange_projects::components::footer::SOURCE_URL;
+pub use monochange_projects::site::footer::SOURCE_URL;

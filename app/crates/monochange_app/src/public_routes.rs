@@ -72,10 +72,9 @@ fn book_asset(headers: &HeaderMap, asset: &str) -> Response {
 		.into_response()
 }
 
-/// Serves `/pkg` hydration assets with revalidation caching: the static file
-/// handler answers `If-Modified-Since` with cheap 304s, so browsers reuse the
-/// cached WASM chunks while a deployment can never pair fresh HTML with stale
-/// client code. The image ships precompressed `.gz`/`.br` siblings that the
+/// Serves `/pkg` assets with revalidation caching: the static file handler
+/// answers `If-Modified-Since` with cheap 304s, so browsers reuse the cached
+/// stylesheet while a deployment can never pair fresh HTML with a stale one. The image ships precompressed `.gz`/`.br` siblings that the
 /// file handler serves to clients that accept them.
 pub async fn pkg_cache_control(
 	request: axum::extract::Request,

@@ -1,17 +1,17 @@
 //! Maintainer controls for embedded clients, connected workers, and plan review.
 
-use leptos::server;
 use monochange_app_feedback::planning::PlanningJob;
 use monochange_app_feedback::planning::PlanningPolicy;
 use serde::Deserialize;
-use serde::Serialize;
+
+use super::Refusal;
+use super::organizations::ProjectRef;
 
 #[cfg(test)]
 #[path = "__tests__/embedded_tests.rs"]
 mod tests;
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
+#[derive(Debug, Clone)]
 pub struct IntegrationView {
 	pub id: String,
 	pub name: String,
@@ -20,8 +20,7 @@ pub struct IntegrationView {
 	pub revoked: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
+#[derive(Debug, Clone)]
 pub struct WorkerView {
 	pub id: String,
 	pub name: String,
@@ -30,8 +29,7 @@ pub struct WorkerView {
 	pub revoked: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
+#[derive(Debug, Clone)]
 pub struct EmbeddedView {
 	pub project_id: i32,
 	pub integrations: Vec<IntegrationView>,
@@ -43,35 +41,37 @@ pub struct EmbeddedView {
 	pub assistant_enabled: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
+#[derive(Debug, Clone)]
 pub struct EmbeddedReceipt {
 	pub message: String,
 	pub credential: Option<String>,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
-fn required(value: Option<&str>) -> Result<&str, server_fn::ServerFnError> {
+fn required(value: Option<&str>) -> Result<&str, Refusal> {
 	value
 		.filter(|value| !value.trim().is_empty())
-		.ok_or_else(|| server_fn::ServerFnError::new("Complete the required fields."))
+		.ok_or_else(|| Refusal::new("Complete the required fields."))
 }
 
-#[cfg_attr(
-	not(target_arch = "wasm32"),
-	monochange_rpc_macros::api(crate = "leptoskit_rpc", tag = "embedded")
-)]
-#[server(endpoint = "embedded_console")]
-pub async fn embedded_console(
-	organization: String,
-	project: String,
-) -> Result<EmbeddedView, server_fn::ServerFnError> {
-	use std::sync::Arc;
-	let state: Arc<monochange_app_api::AppState> = leptos::prelude::expect_context();
-	let access = super::organizations::maintained_project(&state, &organization, &project)
+async fn require_maintained(
+	state: &monochange_app_api::AppState,
+	at: ProjectRef<'_>,
+) -> Result<super::organizations::MaintainedProject, Refusal> {
+	super::organizations::maintained_project(state, at)
 		.await?
-		.ok_or_else(|| server_fn::ServerFnError::new("That project is not available to you."))?;
-	let loaded = monochange_app_api::feedback::load(&state, &access.scope)
+		.ok_or_else(|| Refusal::new("That project is not available to you."))
+}
+
+/// The project's embedded clients, workers, and plans, for its maintainer.
+///
+/// # Errors
+/// Refuses anyone but the project's maintainer.
+pub async fn embedded_console(
+	state: &monochange_app_api::AppState,
+	at: ProjectRef<'_>,
+) -> Result<EmbeddedView, Refusal> {
+	let access = require_maintained(state, at).await?;
+	let loaded = monochange_app_api::feedback::load(state, &access.scope)
 		.await
 		.map_err(super::feedback::feedback_error)?;
 	let embedded = loaded.service.embedded();
@@ -144,62 +144,68 @@ pub async fn embedded_console(
 	})
 }
 
-// Leptos maps individual named form fields to server arguments.
-#[allow(clippy::too_many_arguments)]
-#[cfg_attr(
-	not(target_arch = "wasm32"),
-	monochange_rpc_macros::api(crate = "leptoskit_rpc", tag = "embedded")
-)]
-#[server(endpoint = "embedded_action")]
-pub async fn embedded_action(
-	organization: String,
-	project: String,
-	action: String,
-	#[server(default)] id: Option<String>,
-	#[server(default)] name: Option<String>,
-	#[server(default)] namespace: Option<String>,
-	#[server(default)] origins: Option<String>,
-	#[server(default)] surfaces: Option<String>,
-	#[server(default)] repository: Option<String>,
-	#[server(default)] rationale: Option<String>,
-	#[server(default)] automatic: bool,
-	#[server(default)] daily_limit: Option<usize>,
-) -> Result<EmbeddedReceipt, server_fn::ServerFnError> {
-	use std::sync::Arc;
+/// One change to the embedded clients, workers, or plans. `action` names it; it
+/// ignores the fields it doesn't use, and a blank field counts as missing.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct EmbeddedInput {
+	pub action: String,
+	pub id: Option<String>,
+	pub name: Option<String>,
+	pub namespace: Option<String>,
+	/// One origin a line.
+	pub origins: Option<String>,
+	pub surfaces: Option<String>,
+	pub repository: Option<String>,
+	pub rationale: Option<String>,
+	pub automatic: bool,
+	pub daily_limit: Option<usize>,
+}
 
+/// Makes the change `input` describes.
+///
+/// # Errors
+/// Refuses incomplete input, a change that the current state doesn't allow, and
+/// anyone but the project's maintainer.
+pub async fn embedded_action(
+	state: &monochange_app_api::AppState,
+	at: ProjectRef<'_>,
+	input: &EmbeddedInput,
+) -> Result<EmbeddedReceipt, Refusal> {
 	use monochange_app_api::embedded_api::admin;
 	use monochange_app_feedback::embedded::ClientSurface;
 	use monochange_app_feedback::planning::ReviewDecision;
-	let state: Arc<monochange_app_api::AppState> = leptos::prelude::expect_context();
-	let access = super::organizations::maintained_project(&state, &organization, &project)
-		.await?
-		.ok_or_else(|| server_fn::ServerFnError::new("That project is not available to you."))?;
+
+	let access = require_maintained(state, at).await?;
+	let action = &*input.action;
+	let id = input.id.as_deref();
+	let name = input.name.as_deref();
+	let repository = input.repository.as_deref();
+	let rationale = input.rationale.as_deref();
 	let scope = &access.scope;
-	let error = |error: monochange_app_api::embedded_api::ApiFailure| {
-		server_fn::ServerFnError::new(error.message)
-	};
+	let error = |error: monochange_app_api::embedded_api::ApiFailure| Refusal::new(error.message);
 	let mut credential = None;
 
-	match action.as_str() {
+	match action {
 		"register" => {
-			let surfaces = match surfaces.as_deref().unwrap_or("both") {
+			let surfaces = match input.surfaces.as_deref().unwrap_or("both") {
 				"web" => vec![ClientSurface::Web],
 				"mobile" => vec![ClientSurface::Mobile],
 				"both" => vec![ClientSurface::Web, ClientSurface::Mobile],
 				_ => {
-					return Err(server_fn::ServerFnError::new(
-						"Choose web, mobile, or both.",
-					));
+					return Err(Refusal::new("Choose web, mobile, or both."));
 				}
 			};
 
 			let issued = admin::register(
-				&state,
+				state,
 				scope,
 				admin::IntegrationInput {
-					name: required(name.as_deref())?.into(),
-					namespace: required(namespace.as_deref())?.into(),
-					origins: origins
+					name: required(name)?.into(),
+					namespace: required(input.namespace.as_deref())?.into(),
+					origins: input
+						.origins
+						.as_deref()
 						.unwrap_or_default()
 						.lines()
 						.map(str::trim)
@@ -215,24 +221,19 @@ pub async fn embedded_action(
 		}
 		"rotate" | "revoke_integration" => {
 			credential = Some(
-				admin::rotate(
-					&state,
-					scope,
-					required(id.as_deref())?,
-					action == "revoke_integration",
-				)
-				.await
-				.map_err(error)?
-				.token,
+				admin::rotate(state, scope, required(id)?, action == "revoke_integration")
+					.await
+					.map_err(error)?
+					.token,
 			);
 		}
 		"pair_worker" => {
 			credential = Some(
 				admin::pairing(
-					&state,
+					state,
 					scope,
-					required(name.as_deref())?,
-					&[required(repository.as_deref())?.into()],
+					required(name)?,
+					&[required(repository)?.into()],
 				)
 				.await
 				.map_err(error)?
@@ -240,23 +241,23 @@ pub async fn embedded_action(
 			);
 		}
 		"revoke_worker" => {
-			admin::revoke_worker(&state, scope, required(id.as_deref())?)
+			admin::revoke_worker(state, scope, required(id)?)
 				.await
 				.map_err(error)?;
 		}
 		"policy" => {
-			let limit = daily_limit.unwrap_or(10);
+			let limit = input.daily_limit.unwrap_or(10);
 			if !(1..=100).contains(&limit) {
-				return Err(server_fn::ServerFnError::new(
+				return Err(Refusal::new(
 					"Choose a daily planning limit between 1 and 100.",
 				));
 			}
 
 			admin::set_policy(
-				&state,
+				state,
 				scope,
-				automatic,
-				repository.as_deref().unwrap_or_default(),
+				input.automatic,
+				repository.unwrap_or_default(),
 				limit,
 				&access.maintainer,
 			)
@@ -264,51 +265,44 @@ pub async fn embedded_action(
 			.map_err(error)?;
 		}
 		"plan" => {
-			admin::queue_plan(
-				&state,
-				scope,
-				required(id.as_deref())?,
-				required(repository.as_deref())?,
-			)
-			.await
-			.map_err(error)?;
+			admin::queue_plan(state, scope, required(id)?, required(repository)?)
+				.await
+				.map_err(error)?;
 		}
 		"approve" => {
-			admin::approve(&state, scope, required(id.as_deref())?, &access.maintainer)
+			admin::approve(state, scope, required(id)?, &access.maintainer)
 				.await
 				.map_err(error)?;
 		}
 		"reject" | "changes" => {
 			admin::review(
-				&state,
+				state,
 				scope,
-				required(id.as_deref())?,
+				required(id)?,
 				if action == "reject" {
 					ReviewDecision::Reject
 				} else {
 					ReviewDecision::RequestChanges
 				},
 				&access.maintainer,
-				required(rationale.as_deref())?,
+				required(rationale)?,
 			)
 			.await
 			.map_err(error)?;
 		}
 		"cancel" => {
-			monochange_app_api::feedback::update(&state, scope, |service| {
-				service
-					.planning_mut()
-					.cancel(required(id.as_deref()).map_err(|_| {
-						monochange_app_feedback::embedded::EmbeddedError::Invalid("job id")
-					})?)?;
+			monochange_app_api::feedback::update(state, scope, |service| {
+				service.planning_mut().cancel(required(id).map_err(|_| {
+					monochange_app_feedback::embedded::EmbeddedError::Invalid("job id")
+				})?)?;
 				Ok(())
 			})
 			.await
 			.map_err(super::feedback::feedback_error)?;
 		}
 		"retry" => {
-			let job_id = required(id.as_deref())?;
-			monochange_app_api::feedback::update(&state, scope, |service| {
+			let job_id = required(id)?;
+			monochange_app_api::feedback::update(state, scope, |service| {
 				let previous = service.planning().job(job_id)?.clone();
 				if admin::brief_version(
 					service,
@@ -330,9 +324,9 @@ pub async fn embedded_action(
 			.map_err(super::feedback::feedback_error)?;
 		}
 		"confirm_stopped" => {
-			let job_id = required(id.as_deref())?;
-			let reason = required(rationale.as_deref())?;
-			monochange_app_api::feedback::update(&state, scope, |service| {
+			let job_id = required(id)?;
+			let reason = required(rationale)?;
+			monochange_app_api::feedback::update(state, scope, |service| {
 				service.planning_mut().confirm_stopped(
 					job_id,
 					&access.maintainer,
@@ -346,9 +340,7 @@ pub async fn embedded_action(
 		}
 
 		_ => {
-			return Err(server_fn::ServerFnError::new(
-				"Unknown feedback integration action.",
-			));
+			return Err(Refusal::new("Unknown feedback integration action."));
 		}
 	}
 

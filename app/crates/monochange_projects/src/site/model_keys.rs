@@ -10,9 +10,40 @@ use super::forms;
 use super::forms::Outcome;
 use super::forms::Submit;
 use super::icons;
-use crate::components::model_keys::key_subject;
-use crate::components::model_keys::readable_timestamp;
 use crate::server_fns::model_keys::ModelKeyInput;
+
+const MONTHS: [&str; 12] = [
+	"January",
+	"February",
+	"March",
+	"April",
+	"May",
+	"June",
+	"July",
+	"August",
+	"September",
+	"October",
+	"November",
+	"December",
+];
+
+/// A readable form of the UTC RFC 3339 timestamps the server sends, such as
+/// "1 June 2026, 12:00 UTC". Anything else is shown as it was sent.
+fn readable_timestamp(timestamp: &str) -> Option<String> {
+	let (date, time) = timestamp.strip_suffix('Z')?.split_once('T')?;
+	let mut parts = date.splitn(3, '-');
+	let (year, month, day) = (parts.next()?, parts.next()?, parts.next()?);
+	let month = MONTHS.get(month.parse::<usize>().ok()?.checked_sub(1)?)?;
+	let day = day.parse::<u8>().ok()?;
+	let minutes = time.get(..5)?;
+	Some(format!("{day} {month} {year}, {minutes} UTC"))
+}
+
+/// Tells keys apart in control names: labels needn't be unique.
+#[must_use]
+pub fn key_subject(key: &ModelKeySummary) -> String {
+	format!("{} ending in {}", key.label, key.key_hint)
+}
 
 /// The stored key's last characters, all that is left of it on screen.
 #[must_use]

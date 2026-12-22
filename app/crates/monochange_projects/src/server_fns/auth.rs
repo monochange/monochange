@@ -1,19 +1,14 @@
-//! Authentication server functions with database integration.
+//! Signing in with GitHub, and the GitHub tokens of signed-in accounts.
 
 #[cfg(test)]
 #[path = "__tests__/auth_tests.rs"]
 mod tests;
 
-use leptos::prelude::*;
-use leptos::server;
 pub use monochange_shared::SessionUser;
-#[cfg(not(target_arch = "wasm32"))]
 use serde::Deserialize;
 
-#[cfg(not(target_arch = "wasm32"))]
 use super::Refusal;
 
-#[cfg(not(target_arch = "wasm32"))]
 #[derive(Debug, Default, Deserialize)]
 struct GitHubUserTokenResponse {
 	access_token: Option<String>,
@@ -27,7 +22,6 @@ struct GitHubUserTokenResponse {
 }
 
 /// Accept lifetimes as JSON numbers or as the strings a form-encoded reply carries.
-#[cfg(not(target_arch = "wasm32"))]
 fn lenient_seconds<'de, D>(deserializer: D) -> Result<Option<i64>, D::Error>
 where
 	D: serde::Deserializer<'de>,
@@ -48,7 +42,6 @@ where
 
 /// Read GitHub's token endpoint reply, keeping GitHub's own explanation when it
 /// carries no token.
-#[cfg(not(target_arch = "wasm32"))]
 async fn read_token_response(response: reqwest::Response) -> Result<GitHubUserToken, Refusal> {
 	let status = response.status().as_u16();
 	let content_type = response
@@ -65,7 +58,6 @@ async fn read_token_response(response: reqwest::Response) -> Result<GitHubUserTo
 	parse_token_response(status, &content_type, &body)
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 fn parse_token_response(
 	status: u16,
 	content_type: &str,
@@ -103,7 +95,6 @@ fn parse_token_response(
 }
 
 /// A short, single-line summary of an unexpected response body.
-#[cfg(not(target_arch = "wasm32"))]
 fn describe_body(body: &str) -> String {
 	const LIMIT: usize = 200;
 
@@ -123,7 +114,6 @@ fn describe_body(body: &str) -> String {
 	}
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 #[derive(Debug)]
 struct GitHubUserToken {
 	access_token: String,
@@ -132,10 +122,8 @@ struct GitHubUserToken {
 	refresh_token_expires_at: Option<i64>,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 type StoredGitHubUserToken = (String, Option<String>, Option<i64>, Option<i64>);
 
-#[cfg(not(target_arch = "wasm32"))]
 impl GitHubUserTokenResponse {
 	fn into_token(self) -> Result<GitHubUserToken, Refusal> {
 		let Some(access_token) = self.access_token.filter(|token| !token.is_empty()) else {
@@ -170,31 +158,10 @@ impl GitHubUserTokenResponse {
 	}
 }
 
-#[cfg_attr(
-	not(target_arch = "wasm32"),
-	monochange_rpc_macros::api(crate = "leptoskit_rpc", tag = "auth")
-)]
-#[server(endpoint = "get_session")]
-pub async fn get_session() -> Result<Option<SessionUser>, server_fn::ServerFnError> {
-	let principal = super::principal().await?;
-
-	match principal {
-		// A forged or expired cookie is an error; no credentials and a stale
-		// session read the same: not signed in, never an error page.
-		monochange_app_api::sessions::Principal::Anonymous
-		| monochange_app_api::sessions::Principal::Stale => Ok(None),
-		monochange_app_api::sessions::Principal::Invalid => {
-			Err(server_fn::ServerFnError::new("Invalid session"))
-		}
-		_ => Ok(principal.session_user()),
-	}
-}
-
 /// Start signing in with GitHub: the authorization URL to send the visitor to,
 /// and the `Set-Cookie` value that ties GitHub's answer to this browser.
 /// Sign-in returns to `next` afterwards when it is a path on this site, and to
 /// the dashboard otherwise.
-#[cfg(not(target_arch = "wasm32"))]
 pub fn begin_sign_in(
 	state: &monochange_app_api::AppState,
 	next: Option<&str>,
@@ -226,7 +193,6 @@ pub fn begin_sign_in(
 
 /// A sign-in GitHub sent back to the browser that started it. Claiming it
 /// spends its state, so it can be finished once.
-#[cfg(not(target_arch = "wasm32"))]
 pub struct ClaimedSignIn<'a> {
 	state: &'a monochange_app_api::AppState,
 	code_verifier: Option<String>,
@@ -236,7 +202,6 @@ pub struct ClaimedSignIn<'a> {
 }
 
 /// A finished sign-in.
-#[cfg(not(target_arch = "wasm32"))]
 #[derive(Debug)]
 pub struct SignIn {
 	pub user: SessionUser,
@@ -251,7 +216,6 @@ pub struct SignIn {
 /// # Errors
 /// Refuses a state this browser didn't start or that was used before. A busy
 /// or failing server refuses too, and leaves the state unspent.
-#[cfg(not(target_arch = "wasm32"))]
 pub async fn claim_sign_in<'a>(
 	state: &'a monochange_app_api::AppState,
 	jar: &axum_extra::extract::cookie::CookieJar,
@@ -286,7 +250,6 @@ pub async fn claim_sign_in<'a>(
 	})
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 impl ClaimedSignIn<'_> {
 	/// Exchanges GitHub's `code` for the account it belongs to, and signs that
 	/// account in.
@@ -346,7 +309,6 @@ impl ClaimedSignIn<'_> {
 }
 
 /// The GitHub account an access token belongs to.
-#[cfg(not(target_arch = "wasm32"))]
 #[derive(Deserialize)]
 struct GitHubAccount {
 	id: i64,
@@ -354,7 +316,6 @@ struct GitHubAccount {
 	avatar_url: Option<String>,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 async fn github_account(
 	state: &monochange_app_api::AppState,
 	access_token: &str,
@@ -379,7 +340,6 @@ async fn github_account(
 
 /// Saves the account and its sealed tokens, and returns its id, plan, and
 /// session epoch.
-#[cfg(not(target_arch = "wasm32"))]
 async fn save_account(
 	state: &monochange_app_api::AppState,
 	account: &GitHubAccount,
@@ -417,13 +377,11 @@ async fn save_account(
 }
 
 /// Logs what the database reported, and tells the caller only which step failed.
-#[cfg(not(target_arch = "wasm32"))]
 fn database_error(step: &str, error: &monochange_app_db::DbError) -> Refusal {
 	tracing::error!(error = %monochange_app_db::describe(error), step, "sign-in database error");
 	Refusal::new(format!("{step}: {error}"))
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 async fn read_stored_github_token(
 	state: &monochange_app_api::AppState,
 	user_id: i32,
@@ -474,7 +432,6 @@ async fn read_stored_github_token(
 	))
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) async fn github_user_access_token(
 	state: &monochange_app_api::AppState,
 	user_id: i32,
@@ -546,27 +503,4 @@ pub(crate) async fn github_user_access_token(
 	.map_err(|error| database_error("Save user token", &error))?;
 
 	Ok(refreshed.access_token)
-}
-
-// Leptos server functions must be async.
-#[allow(clippy::unused_async)]
-#[cfg_attr(
-	not(target_arch = "wasm32"),
-	monochange_rpc_macros::api(crate = "leptoskit_rpc", tag = "auth")
-)]
-#[server(endpoint = "logout")]
-pub async fn logout() -> Result<(), server_fn::ServerFnError> {
-	use leptos_axum::ResponseOptions;
-
-	let resp = expect_context::<ResponseOptions>();
-	let cookie = monochange_app_api::oauth::session_cookie(String::new());
-
-	resp.append_header(
-		axum::http::header::SET_COOKIE,
-		axum::http::HeaderValue::from_str(&cookie.encoded().to_string())
-			.map_err(|error| server_fn::ServerFnError::new(format!("Cookie: {error}")))?,
-	);
-
-	leptos_axum::redirect("/", false);
-	Ok(())
 }

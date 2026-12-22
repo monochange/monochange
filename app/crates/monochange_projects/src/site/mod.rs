@@ -149,6 +149,7 @@ pub struct Page {
 	status: StatusCode,
 	content: HtmlNode,
 	workspace: bool,
+	script: Option<&'static str>,
 }
 
 impl Page {
@@ -161,6 +162,7 @@ impl Page {
 			status: StatusCode::OK,
 			content: content.into(),
 			workspace: false,
+			script: None,
 		}
 	}
 
@@ -168,6 +170,13 @@ impl Page {
 	#[must_use]
 	pub fn workspace(mut self) -> Self {
 		self.workspace = true;
+		self
+	}
+
+	/// A page with a script of its own.
+	#[must_use]
+	pub fn script(mut self, source: &'static str) -> Self {
+		self.script = Some(source);
 		self
 	}
 
@@ -208,10 +217,12 @@ impl Page {
 		let document = html::html()
 			.attr("lang", "en")
 			.child(
-				head(shell, visit, &self.title, self.description.as_deref()).child_opt(
-					self.workspace
-						.then(|| inline_script(shell.workspace_script)),
-				),
+				head(shell, visit, &self.title, self.description.as_deref())
+					.child_opt(
+						self.workspace
+							.then(|| inline_script(shell.workspace_script)),
+					)
+					.child_opt(self.script.map(inline_script)),
 			)
 			.child(body);
 		let mut out = String::from("<!DOCTYPE html>");
@@ -258,6 +269,16 @@ fn head(shell: &Shell, visit: &Visit, title: &str, description: Option<&str>) ->
 		.child_opt(description.map(|text| open_graph("og:description", text)))
 		.child(named_meta("twitter:card", "summary_large_image"))
 		.child(inline_script(shell.page_script).attr("data-public-ssr", "true"))
+}
+
+/// The letter that stands in for an account without a picture.
+#[must_use]
+pub fn initial(login: &str) -> String {
+	login
+		.chars()
+		.next()
+		.map_or('?', |letter| letter.to_ascii_uppercase())
+		.to_string()
 }
 
 fn named_meta(name: &str, content: &str) -> HtmlElement {

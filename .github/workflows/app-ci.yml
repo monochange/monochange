@@ -14,15 +14,13 @@ on:
       - "leptoskit.workspace.toml"
       - "fixtures/tests/digitalocean-rollout/**"
       - "scripts/leptoskit-plugin/**"
-      - "scripts/check-wasm-externref-table.ts"
-      - "scripts/minify-split-loader.ts"
       - "scripts/resolve-app-release-notes.ts"
       - "scripts/website-size.ts"
       - "scripts/website-size-baseline.json"
       - "scripts/website-budgets.json"
-      - "scripts/npm/tests/check-wasm-externref-table.test.ts"
-      - "scripts/npm/tests/deferred-hydration.test.ts"
       - "scripts/npm/tests/digitalocean-rollout.test.ts"
+      - "scripts/npm/tests/editor.test.ts"
+      - "scripts/npm/tests/leptoskit-plugin-web-assets.test.ts"
       - "scripts/npm/tests/public-chrome.test.ts"
       - "scripts/npm/tests/resolve-app-release-notes.test.ts"
       - "scripts/npm/tests/script-coverage.ts"
@@ -42,15 +40,13 @@ on:
       - "leptoskit.workspace.toml"
       - "fixtures/tests/digitalocean-rollout/**"
       - "scripts/leptoskit-plugin/**"
-      - "scripts/check-wasm-externref-table.ts"
-      - "scripts/minify-split-loader.ts"
       - "scripts/resolve-app-release-notes.ts"
       - "scripts/website-size.ts"
       - "scripts/website-size-baseline.json"
       - "scripts/website-budgets.json"
-      - "scripts/npm/tests/check-wasm-externref-table.test.ts"
-      - "scripts/npm/tests/deferred-hydration.test.ts"
       - "scripts/npm/tests/digitalocean-rollout.test.ts"
+      - "scripts/npm/tests/editor.test.ts"
+      - "scripts/npm/tests/leptoskit-plugin-web-assets.test.ts"
       - "scripts/npm/tests/public-chrome.test.ts"
       - "scripts/npm/tests/resolve-app-release-notes.test.ts"
       - "scripts/npm/tests/script-coverage.ts"
@@ -99,9 +95,9 @@ jobs:
         run: >-
           pnpm vitest run
           scripts/npm/tests/resolve-app-release-notes.test.ts
-          scripts/npm/tests/check-wasm-externref-table.test.ts
+          scripts/npm/tests/editor.test.ts
+          scripts/npm/tests/leptoskit-plugin-web-assets.test.ts
           scripts/npm/tests/public-chrome.test.ts
-          scripts/npm/tests/deferred-hydration.test.ts
           scripts/npm/tests/theme-init.test.ts
           scripts/npm/tests/website-size.test.ts
           scripts/npm/tests/workspace.test.ts
@@ -141,9 +137,6 @@ jobs:
         with:
           workspaces: app
           shared-key: monochange-app-rust
-
-      - name: add wasm target
-        run: rustup target add wasm32-unknown-unknown
 
       - name: cargo fmt
         run: cargo fmt --all -- --check
@@ -266,8 +259,8 @@ jobs:
           cache-from: type=gha,scope=app-image
           cache-to: type=gha,scope=app-image,mode=max
 
-      # verify-image.sh checks the shipped WASM modules with a dependency-free
-      # TypeScript script, which needs Node's type stripping.
+      # The scripts of the next two steps are dependency-free TypeScript, which
+      # needs Node's type stripping.
       - name: setup node
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -285,7 +278,7 @@ jobs:
           test -n "$version"
           app/deploy/verify-image.sh monochange-app:smoke "$version"
 
-      - name: check website bundle size
+      - name: check website asset size
         run: |
           set -euo pipefail
           site_dir="$(mktemp -d)"

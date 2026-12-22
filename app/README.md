@@ -6,23 +6,12 @@ The leptoskit server hosts monochange.dev, the projects dashboard, mobile and ex
 
 The app uses SQLite by default, so no database service is required. It loads its secrets through [Monosecret](https://monosecret.dev) from `app/monosecret.toml`. The `development` profile reads the ignored `app/.env` first, then the process environment, then local defaults. It never contacts 1Password.
 
-The two web frontends build through their own `leptoskit.toml` configs: `app/leptoskit.toml` (website entry) and `app/projects/leptoskit.toml` (projects entry). Both name the shared `monochange_app` backend. The `build:web` devenv task resolves the provenance-verified CLI, builds both frontends into fresh per-invocation scratch directories under the ignored `.monochange/local/web-build/<run>/`, and only after both builds passed their own bundle reports and budgets runs `scripts/leptoskit-plugin/publish-web-site.ts`, which stages one complete deployment tree, validates it, and promotes it to `app/target/site` — keeping the last good site on any failure. One publication at a time owns the site through its lease, `app/target/.site.publish-lease`; while it is held, every other publication of that site fails without changing anything. The tooling plugin (shared site CSS, split-loader minification, release WASM optimization) runs inside each build's scratch output.
+`app/leptoskit.toml` configures the website build. The `build:web` devenv task resolves the provenance-verified CLI and builds into a fresh directory below the ignored `.monochange/local/web-build/`, so no file of an earlier build stays in the site. When the whole build passed, the result becomes `app/target/site`. Every page is plain HTML from the server, so there is no browser bundle: the build compiles the server, and the tooling plugin (`scripts/leptoskit-plugin/web-assets-plugin.ts`) compiles the Tailwind CSS and subsets the fonts.
 
 ```bash
-# Build both frontends (add --release for the size/benchmark gates)
+# Build the server and its site (add --release for the size/benchmark gates)
 devenv shell build:web
-# Serve the assembled site statically through the managed CLI
-# (SSR development runs the server binary with LEPTOS_SITE_ROOT instead)
-cd app && ../scripts/leptoskit-cli.sh serve --dir target/site
 ```
-
-An interrupted publication (Ctrl-C, a killed container) leaves its lease behind, and later publications of the site fail closed. The error names the lease, its owner (token, pid, host, start time), the trees it retains, and the recovery command. The publisher never guesses that an owner is dead. Confirm that publisher is not running anywhere, then run the command the error names:
-
-```bash
-node scripts/leptoskit-plugin/publish-web-site.ts --site-root app/target/site --recover-abandoned-lease <token>
-```
-
-Recovery restores the retained last-good tree when the site root is absent. Otherwise it moves the retained tree aside to `app/target/.site.publish-retained-<token>` for you to inspect and remove. The publisher never removes anything beside the site root by name pattern. Remove these by hand once no publisher is running: a `.site.publish-retired-<token>` directory reported after a cleanup failure, and the older format's `.site-staging-*` and `.site-previous-*` leftovers.
 
 Default database:
 
@@ -33,7 +22,7 @@ sqlite://./monochange_app.sqlite3
 Override any value, such as `DATABASE_URL` or the GitHub App client credentials, in `app/.env` or the environment:
 
 ```bash
-DATABASE_URL=sqlite://.devenv/state/monochange_app.sqlite3 LEPTOS_SITE_ROOT=target/site \
+DATABASE_URL=sqlite://.devenv/state/monochange_app.sqlite3 LEPTOSKIT_SITE_ROOT=target/site \
   MONOSECRET_PROFILE=development devenv shell -- bash -c 'cd app && cargo run'
 ```
 
@@ -46,32 +35,27 @@ devenv shell cargo check --manifest-path app/Cargo.toml -p monochange_app
 
 Release automation uses the same SQLite database and remains disabled unless `MONOCHANGE_APP_AUTOMATION` is explicitly enabled.
 
-## performance benchmarks and bundle size
+## performance benchmarks and asset size
 
-Every app pull request runs a Lighthouse suite over the core flows (`/`, `/install`, `/pricing`, `/changelog`, `/book`, a book chapter, `/login`, and the signed-out `/dashboard`) plus a gzip bundle-size check against the committed baseline. Locally, after a release build:
+Every app pull request runs a Lighthouse suite over the core flows (`/`, `/install`, `/pricing`, `/changelog`, `/book`, a book chapter, `/login`, and the signed-out `/dashboard`) plus a gzip size check of the stylesheet and fonts against the committed baseline. Locally, after a release build:
 
 ```bash
-# from the repository root; build:web builds both frontends into fresh
-# scratch outputs and publishes one validated site to app/target/site
+# from the repository root
 devenv shell build:web --release
 pnpm bench:website          # Lighthouse against a throwaway local server
-pnpm size:website           # compare app/target/site/pkg against the baseline
+pnpm size:website           # compare app/target/site against the baseline
 pnpm size:website:update    # accept a deliberate size change in the same PR
 ```
 
-The release builds go through the pinned **leptoskit** CLI (`build:web` resolves it from `[workspace.metadata.bin]` and verifies the Git provenance), never cargo-leptos. The tooling plugin (`scripts/leptoskit-plugin/web-assets-plugin.ts`) prepares each build's own scratch bundle inside `leptoskit build`: the Tailwind site CSS, the guarded `__wasm_split.*.js` loader minification (scripts/minify-split-loader.ts), the WOFF2 font subsets, and — in release builds — the guarded WASM re-optimization. It never moves or publishes anything: the SDK's bundle report and `bundle.budget_kib` check read that scratch bundle after the hook, so a build its own budget rejects can never have touched the deployment. Publication is `scripts/leptoskit-plugin/publish-web-site.ts`, which runs only after BOTH builds succeeded: it stages `pkg/site/` + `pkg/projects/`, the public assets, and the fonts from the scratch outputs alone (so removed files and stale chunks cannot survive), verifies both builds compiled byte-identical CSS, precompresses the staged tree (gzip 9 / brotli 11), validates completeness, and promotes it over `app/target/site` with a two-rename swap that keeps the last good site on any failure. The whole publication holds one exclusive lease per destination. The lease directory contains the staging tree and the superseded tree, so concurrent publications of one site fail cleanly instead of interleaving, and sibling destinations stay independent. The window between the two renames is documented in the publisher's header: a reader that opens the site root at that instant sees a missing directory. Every in-repo consumer reads the tree only after `build:web` exits, and production copies the finished tree into the image before anything serves it.
+The builds go through the pinned **leptoskit** CLI: `build:web` resolves it from `[workspace.metadata.bin]` and verifies where it came from. Release builds also write gzip and Brotli copies of every compressible file, which the server sends as they are.
 
 Budgets live in `scripts/website-budgets.json`; the size baseline in `scripts/website-size-baseline.json`. `pnpm bench:website` needs Chrome or Chromium locally (`CHROME_PATH` is honoured). The app CI job fails on budget violations unless `MONOCHANGE_ALLOW_BENCHMARK_BUDGET_FAILURES=true` is set, mirroring the CLI benchmark escape hatch.
 
-The public pages (`/`, `/install`, `/pricing`, `/changelog`, `/book`, and `/login`) are plain HTML built with leptoskit's builders in `crates/monochange_app/src/site`, inside the document shell from `crates/monochange_projects/src/site`. They ship no WASM; `public-chrome.js` adds their menus, theme switch, and docs search.
+Every page is plain HTML built with leptoskit's builders in `crates/monochange_app/src/site`, inside the document shell from `crates/monochange_projects/src/site`. No page loads WASM. `public-chrome.js` adds the menus, the theme switch, and the docs search.
 
-The signed-in website pages (`/dashboard`, `/account`, `/connect`, and `/auth/callback`) are built the same way. Every form on them posts to a route of its own and answers with a whole page, so they work without JavaScript. `workspace.js` improves them in place: it swaps in only the parts that a form names in `data-parts`, filters the repository lists, and loads slow notices after the page.
+Every form posts to a route of its own and answers with a whole page or a redirect, so the pages work without JavaScript. `workspace.js` improves the forms in place: it swaps in only the parts that a form names in `data-parts`, filters the repository lists, and loads slow notices after the page. `editor.js` adds the toolbar and the preview to the feedback editors.
 
-The other pages hydrate. Each browser entry is split into per-route WASM chunks (`#[lazy_route]` boundaries, `split = true` in `leptoskit.toml`), so a route loads its code on first navigation, and the projects entry hydrates the product routes from its own bundle.
-
-Every document references the bundles under `/assets/<version>/pkg/…`, where the version is a hash of every built `/pkg` file. Browsers keep those files for a year without revalidating them, and a release that changes the bundle changes every URL. The same files at their plain `/pkg/…` paths, and under any other version, are served with revalidation. The deployment image precompresses them (gzip and brotli) alongside compression at the Caddy edge.
-
-Links that cross between the website and projects entries render with `target="_self"`, so the click loads the other entry as a real document navigation instead of client-side routing into a bundle that does not own the route.
+Every document references the stylesheet under `/assets/<version>/pkg/…`, where the version is a hash of every built `/pkg` file. Browsers keep those files for a year without revalidating them, and a release that changes one changes every URL. The same files at their plain `/pkg/…` paths, and under any other version, are served with revalidation. The deployment image precompresses them (gzip and Brotli) alongside compression at the Caddy edge.
 
 Shared wire DTOs for the website, projects, extension, and native guests live in `crates/monochange_shared`. Class B machine APIs (webhooks, hosted release OIDC, embed SDK) mount through `crates/monochange_backend`.
 
@@ -312,9 +296,9 @@ Inspect `output`, `stream`, `owner_id`, and `path` in the dry-run artifacts. The
 
 ## Render the notes in your product
 
-The website's `get_website_releases` server function reads the JSON artifacts shipped in its application image. It validates version filenames and stream identity, sorts versions with SemVer, and converts Markdown details to sanitized HTML. Leptos renders summaries as escaped text. A missing history has an explicit first-release state; malformed files produce an error instead of silently removing updates.
+The `/changelog` page reads the JSON artifacts shipped in its application image. It validates version filenames and stream identity, sorts versions with SemVer, and converts Markdown details to sanitized HTML. Summaries are escaped text. A missing history has an explicit first-release state; malformed files produce an error instead of silently removing updates.
 
-The `/changelog` components and stylesheet own the visual layout. Change those files to customize the presentation without changing the release-note generator. The public JSON files at `/releases/<version>.json` can also feed another website, an in-app update view, or an update feed.
+`crates/monochange_app/src/site/changelog.rs` and the stylesheet own the visual layout. Change those files to customize the presentation without changing the release-note generator. The public JSON files at `/releases/<version>.json` can also feed another website, an in-app update view, or an update feed.
 
 ## Deploy after release approval
 

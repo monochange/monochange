@@ -1,4 +1,4 @@
-//! The renderer boundary between generated file routes and the Leptos site.
+//! The renderer boundary between generated file routes and the website.
 //!
 //! The pinned generator writes one `Route` enum over the files in this
 //! directory and also an `impl Render` that calls each file's `page` and
@@ -20,6 +20,6 @@
 use leptoskit_router::__private::Element;
 
 /// An empty native page for a route whose real screen the website renders.
-pub fn deferred_to_leptos() -> Element {
+pub fn rendered_by_site() -> Element {
 	Element::text("")
 }

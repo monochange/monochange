@@ -22,7 +22,7 @@ Inferred from the existing toolkit and documentation: developers maintaining sev
 - Docs must lead to the published monochange book at https://monochange.github.io/monochange/.
 - Explain GitHub App installation in the book. The current public GitHub App URL returns 404; do not present it as an available installation until setup is complete.
 - Preserve working GitHub authentication, repository management, light/dark themes, and browser icons.
-- Use the existing Rust/Leptos application and DigitalOcean deployment. Do not publish packages or manually trigger docs/release workflows.
+- Use the existing Rust application and DigitalOcean deployment. Do not publish packages or manually trigger docs/release workflows.
 
 ## Voice
 

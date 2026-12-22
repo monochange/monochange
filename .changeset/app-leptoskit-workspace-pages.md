@@ -5,7 +5,7 @@ monochange_extension: refactor
 
 # Render the dashboard, account, connect, and sign-in pages with leptoskit's web runtime
 
-`/dashboard`, `/account`, `/connect`, and `/auth/callback` are now HTML built with [`leptoskit_web`](https://docs.rs/leptoskit_web/0.5.1) in `monochange_app::site`, instead of Leptos components. With the public pages already converted, only the workspace pages below `/projects` still render through Leptos.
+`/dashboard`, `/account`, `/connect`, and `/auth/callback` are now HTML built with [`leptoskit_web`](https://docs.rs/leptoskit_web/0.5.1) in `monochange_app::site`, instead of Leptos components.
 
 - **Forms have routes:** connecting a device, revoking one, signing out everywhere, and saving, testing, linking, or removing a model key each post to a route of their own. The answer is a whole page or a `303` redirect.
 - **Page functions instead of `/api` endpoints:** the server functions that only these pages called are now plain functions that take the state and the user ID, and return `monochange_projects::server_fns::Refusal`. Their generated `/api/…` addresses are gone. Every RPC operation that the CLI, the extension, and the native apps call stays where it was.

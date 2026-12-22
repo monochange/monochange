@@ -12,6 +12,8 @@ use monochange_projects::site::model_keys;
 use monochange_projects::site::repositories::RepositoryList;
 use monochange_projects::site::repositories::Selection;
 use monochange_projects::site::repositories::filters;
+use monochange_projects::site::repositories::matching;
+use monochange_projects::site::repositories::unfiltered;
 use monochange_shared::DashboardModelConfig;
 use monochange_shared::ModelKeySummary;
 use monochange_shared::OrganizationSummary;
@@ -24,6 +26,7 @@ use super::NEW_KEY;
 use super::PATH;
 use super::Workspace;
 use crate::server_fns::model_keys::ModelKeyInput;
+use crate::site::avatar;
 use crate::site::link;
 
 /// The id of the part that a new key changes, since every row offers it.
@@ -114,24 +117,6 @@ pub(super) fn section(
 		.child(new_key_template(selection))
 }
 
-/// What a heading says about a list that nothing narrows.
-fn unfiltered(text: String, filtered: bool) -> HtmlElement {
-	html::span()
-		.attr("data-when", "all")
-		.bool_attr("hidden", filtered)
-		.text(text)
-}
-
-/// What a heading says while a filter narrows its list. The workspace script
-/// finds the number by the attribute `count`.
-fn matching(count: &str, matches: usize, total: usize, filtered: bool) -> HtmlElement {
-	html::span()
-		.attr("data-when", "filtered")
-		.bool_attr("hidden", !filtered)
-		.child(html::span().attr(count, "").text(matches.to_string()))
-		.text(format!(" of {} match", repository_count(total)))
-}
-
 /// Says which key was just added, and for which repository.
 fn added(workspace: &Workspace, answer: &Answer) -> Option<String> {
 	let Answer::Added(id) = answer else {
@@ -173,6 +158,7 @@ impl Card<'_> {
 		let list = RepositoryList {
 			path: PATH,
 			login,
+			alone: false,
 			repositories,
 			selection: self.selection,
 		};
@@ -443,27 +429,4 @@ fn new_key_template(selection: &Selection) -> HtmlElement {
 			&ModelKeyInput::default(),
 			None,
 		))
-}
-
-/// The account's avatar, or its initial when GitHub hasn't sent one.
-fn avatar(login: &str, url: Option<&str>) -> HtmlElement {
-	if let Some(url) = url {
-		return html::img()
-			.class("organization-avatar")
-			.attr("src", url)
-			.attr("alt", "")
-			.attr("width", "48")
-			.attr("height", "48");
-	}
-
-	let initial = login
-		.chars()
-		.next()
-		.map_or('?', |character| character.to_ascii_uppercase());
-
-	html::span()
-		.class("organization-avatar")
-		.attr("title", login)
-		.attr("aria-hidden", "true")
-		.text(initial.to_string())
 }

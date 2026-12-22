@@ -1,6 +1,5 @@
-//! The devices signed in to an account, and the device gate.
+//! The devices signed in to an account, and what their tokens may call.
 
-#![cfg(not(target_arch = "wasm32"))]
 #![allow(clippy::disallowed_methods)]
 
 use std::sync::Arc;
@@ -13,9 +12,6 @@ use axum::http::StatusCode;
 use axum::http::header;
 use axum::http::header::COOKIE;
 use axum_extra::extract::cookie::CookieJar;
-use leptos::prelude::*;
-use leptos::reactive::computed::ScopedFuture;
-use leptos_axum::ResponseOptions;
 use monochange_app_api::AppSecrets;
 use monochange_app_api::AppState;
 use monochange_app_api::create_token;
@@ -32,7 +28,6 @@ use super::bearer_gate;
 use super::list_client_sessions;
 use super::revoke_client_session;
 use super::sign_out_everywhere;
-use crate::server_fns::auth::get_session;
 
 async fn state() -> Arc<AppState> {
 	let db = monochange_app_db::create_pool("sqlite::memory:")
@@ -178,46 +173,16 @@ async fn a_storage_outage_is_reported_without_its_details() {
 	);
 }
 
-#[tokio::test]
-async fn the_middleware_principal_takes_precedence_over_request_credentials() {
-	let state = state().await;
-	let principal = Principal::Browser(BrowserPrincipal {
-		user_id: 2,
-		github_id: 200,
-		github_login: "bob".to_owned(),
-		github_avatar_url: None,
-		plan_tier: "free".to_owned(),
-		epoch: 0,
-	});
-	// Alice's cookie is present, but the middleware already resolved Bob.
-	let mut request = Request::new(());
-	request
-		.headers_mut()
-		.insert(COOKIE, cookie(&state, 1, 100).parse().unwrap());
-	request.extensions_mut().insert(principal);
-	let (parts, ()) = request.into_parts();
-	let owner = Owner::new();
-	owner.with(|| {
-		provide_context(state.clone());
-		provide_context(parts);
-	});
-
-	let user = owner
-		.with(|| ScopedFuture::new(get_session()))
-		.await
-		.unwrap()
-		.unwrap();
-	assert_eq!(user.github_login, "bob", "the resolved extension wins");
-}
-
 fn gate_router() -> Router {
 	use axum::routing::get;
 	use axum::routing::post;
 
 	Router::new()
 		.route("/api/get_session", post(|| async { "session" }))
-		.route("/api/list_repos", post(|| async { "browser-only" }))
-		.route("/api/create_project", post(|| async { "browser-only" }))
+		.route(
+			"/api/feedback_iframe_session",
+			post(|| async { "browser-only" }),
+		)
 		.route("/api/client-sessions/token", post(|| async { "handoff" }))
 		.route(
 			"/api/client-sessions/revoke",
@@ -273,18 +238,7 @@ async fn send_method_to_gate(
 
 #[tokio::test]
 async fn client_tokens_cannot_reach_browser_only_endpoints() {
-	let response = send_to_gate("/api/list_repos", Some(client_principal())).await;
-	assert_eq!(response.status(), StatusCode::FORBIDDEN);
-	let body = axum::body::to_bytes(response.into_body(), 4096)
-		.await
-		.unwrap();
-	assert!(
-		!body.is_empty(),
-		"the server fn error encoding must be sent"
-	);
-
-	// So do the server functions that change a project.
-	let response = send_to_gate("/api/create_project", Some(client_principal())).await;
+	let response = send_to_gate("/api/feedback_iframe_session", Some(client_principal())).await;
 	assert_eq!(response.status(), StatusCode::FORBIDDEN);
 
 	let response = send_to_gate("/api/client-sessions/token", Some(client_principal())).await;
@@ -298,7 +252,7 @@ async fn client_tokens_keep_the_read_only_surface_and_self_revocation() {
 	let response = send_to_gate("/api/client-sessions/revoke", Some(client_principal())).await;
 	assert_eq!(response.status(), StatusCode::NO_CONTENT);
 
-	// Non-server-fn paths never gate, and an invalid principal passes through
+	// Other paths never gate, and an invalid principal passes through
 	// so the endpoint itself reports the credential problem.
 	let response = send_method_to_gate("GET", "/health", Some(client_principal())).await;
 	assert_eq!(response.status(), StatusCode::OK);
@@ -306,25 +260,7 @@ async fn client_tokens_keep_the_read_only_surface_and_self_revocation() {
 	assert_eq!(response.status(), StatusCode::OK);
 }
 
-/// The SSR chain at `GET /dashboard`: the real principal middleware and
-/// bearer gate resolve the request, then the page's server functions run
-/// against those request parts exactly as `leptos_axum` provides them.
-async fn dashboard_session(request: axum::extract::Request) -> String {
-	let owner = Owner::new();
-	let response_options = ResponseOptions::default();
-	let (parts, _body) = request.into_parts();
-	owner.with(|| {
-		provide_context(parts);
-		provide_context(response_options);
-	});
-	let session = owner.with(|| ScopedFuture::new(get_session())).await;
-	match session {
-		Ok(Some(user)) => format!("user:{}", user.github_login),
-		Ok(None) => "anonymous".to_owned(),
-		Err(error) => format!("error:{error}"),
-	}
-}
-
+/// The resolver and the gate in the order `router` mounts them.
 fn chain_router(state: Arc<AppState>) -> Router {
 	use axum::middleware::from_fn;
 	use axum::middleware::from_fn_with_state;
@@ -332,11 +268,12 @@ fn chain_router(state: Arc<AppState>) -> Router {
 	use axum::routing::post;
 
 	Router::new()
-		.route("/dashboard", get(dashboard_session))
-		.route("/api/get_session", post(|| async { "stub-session" }))
-		.route("/api/list_repos", post(|| async { "stub-browser-only" }))
-		// The same layer order main.rs mounts: the resolver runs first and
-		// the gate sees the principal it inserted.
+		.route("/dashboard", get(|| async { "page" }))
+		.route("/api/get_session", post(|| async { "session" }))
+		.route(
+			"/api/feedback_iframe_session",
+			post(|| async { "browser-only" }),
+		)
 		.layer(from_fn(bearer_gate))
 		.layer(from_fn_with_state(
 			state,
@@ -344,185 +281,112 @@ fn chain_router(state: Arc<AppState>) -> Router {
 		))
 }
 
-#[tokio::test]
-async fn the_ssr_chain_resolves_the_signed_in_browser_user() {
-	let state = state().await;
-	let router = chain_router(state.clone());
+async fn send_through_chain(
+	router: &Router,
+	method: &str,
+	path: &str,
+	credentials: &[(header::HeaderName, String)],
+) -> (StatusCode, String) {
+	let mut request = Request::builder().method(method).uri(path);
 
-	let request = Request::builder()
-		.method("GET")
-		.uri("/dashboard")
-		.header(COOKIE, cookie(&state, 1, 100))
-		.body(Body::empty())
-		.unwrap();
-	let response = router.clone().oneshot(request).await.unwrap();
-	let body = axum::body::to_bytes(response.into_body(), 128)
+	for (name, value) in credentials {
+		request = request.header(name, value);
+	}
+
+	let response = router
+		.clone()
+		.oneshot(request.body(Body::empty()).unwrap())
 		.await
 		.unwrap();
-	assert_eq!(&body[..], b"user:alice");
-
-	// No credentials render anonymous, not an error.
-	let request = Request::builder()
-		.method("GET")
-		.uri("/dashboard")
-		.body(Body::empty())
-		.unwrap();
-	let response = router.clone().oneshot(request).await.unwrap();
-	let body = axum::body::to_bytes(response.into_body(), 128)
+	let status = response.status();
+	let body = axum::body::to_bytes(response.into_body(), 4096)
 		.await
 		.unwrap();
-	assert_eq!(&body[..], b"anonymous");
+	(status, String::from_utf8(body.to_vec()).unwrap())
 }
 
 #[tokio::test]
-async fn the_ssr_chain_reports_forged_credentials_and_never_falls_back() {
+async fn a_rejected_bearer_is_refused_and_never_falls_back_to_a_cookie() {
 	let state = state().await;
 	let router = chain_router(state.clone());
-
-	// A forged cookie is the pinned browser signed-out UX: an error, never
-	// an anonymous dashboard.
-	let forged = format!("{}=forged", oauth::SESSION_COOKIE_NAME);
-	let request = Request::builder()
-		.method("GET")
-		.uri("/dashboard")
-		.header(COOKIE, forged)
-		.body(Body::empty())
-		.unwrap();
-	let response = router.clone().oneshot(request).await.unwrap();
-	let body = axum::body::to_bytes(response.into_body(), 256)
-		.await
-		.unwrap();
-	let text = String::from_utf8(body.to_vec()).unwrap();
-	assert!(
-		text.starts_with("error:") && text.contains("Invalid session"),
-		"got {text}"
-	);
-
-	// A malformed bearer never falls back to the valid cookie behind it.
-	let request = Request::builder()
-		.method("GET")
-		.uri("/dashboard")
-		.header(COOKIE, cookie(&state, 1, 100))
-		.header(header::AUTHORIZATION, "Bearer mcd_wrong")
-		.body(Body::empty())
-		.unwrap();
-	let response = router.oneshot(request).await.unwrap();
-	let body = axum::body::to_bytes(response.into_body(), 256)
-		.await
-		.unwrap();
-	let text = String::from_utf8(body.to_vec()).unwrap();
-	assert!(
-		text.starts_with("error:") && text.contains("Invalid session"),
-		"got {text}"
-	);
-}
-
-#[tokio::test]
-async fn rejected_bearers_get_401_and_browser_only_paths_stay_403_on_real_routes() {
-	let state = state().await;
-	let router = chain_router(state.clone());
-
-	// An expired client credential answers 401 on the read-only surface
-	// instead of a generic server-fn error body.
 	client_session(&state, 1, "mcd_expired").await;
 	client_sessions::revoke_session(&state.db, "mcd_expired")
 		.await
 		.unwrap();
-	let request = Request::builder()
-		.method("POST")
-		.uri("/api/get_session")
-		.header(header::AUTHORIZATION, "Bearer mcd_expired")
-		.body(Body::empty())
-		.unwrap();
-	let response = router.clone().oneshot(request).await.unwrap();
-	assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
 
-	// A malformed bearer never falls back to the valid cookie behind it.
-	let request = Request::builder()
-		.method("POST")
-		.uri("/api/get_session")
-		.header(COOKIE, cookie(&state, 1, 100))
-		.header(header::AUTHORIZATION, "Basic nonsense")
-		.body(Body::empty())
-		.unwrap();
-	let response = router.clone().oneshot(request).await.unwrap();
-	assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+	for authorization in ["Bearer mcd_expired", "Bearer mcd_wrong", "Basic nonsense"] {
+		let (status, body) = send_through_chain(
+			&router,
+			"POST",
+			"/api/get_session",
+			&[
+				(COOKIE, cookie(&state, 1, 100)),
+				(header::AUTHORIZATION, authorization.to_owned()),
+			],
+		)
+		.await;
+		assert_eq!(status, StatusCode::UNAUTHORIZED, "{authorization}");
+		assert_eq!(body, "ServerError|invalid or expired credentials");
+	}
 
-	// A valid device credential stays off browser-only endpoints: 403.
-	client_session(&state, 1, "mcd_live").await;
-	let request = Request::builder()
-		.method("POST")
-		.uri("/api/list_repos")
-		.header(header::AUTHORIZATION, "Bearer mcd_live")
-		.body(Body::empty())
-		.unwrap();
-	let response = router.clone().oneshot(request).await.unwrap();
-	assert_eq!(response.status(), StatusCode::FORBIDDEN);
+	// The gate leaves pages alone, and an operation reports a forged cookie
+	// itself.
+	let forged = format!("{}=forged", oauth::SESSION_COOKIE_NAME);
 
-	// A rejected bearer on an SSR path keeps the pinned browser UX: the
-	// gate only rewrites server-function requests.
-	let request = Request::builder()
-		.method("GET")
-		.uri("/dashboard")
-		.header(COOKIE, cookie(&state, 1, 100))
-		.header(header::AUTHORIZATION, "Bearer mcd_wrong")
-		.body(Body::empty())
-		.unwrap();
-	let response = router.clone().oneshot(request).await.unwrap();
-	let body = axum::body::to_bytes(response.into_body(), 256)
-		.await
-		.unwrap();
-	let text = String::from_utf8(body.to_vec()).unwrap();
-	assert!(
-		text.starts_with("error:") && text.contains("Invalid session"),
-		"got {text}"
-	);
-
-	// A forged cookie (no Authorization header) still reaches the server
-	// functions on the API surface.
-	let request = Request::builder()
-		.method("POST")
-		.uri("/api/get_session")
-		.header(COOKIE, format!("{}=forged", oauth::SESSION_COOKIE_NAME))
-		.body(Body::empty())
-		.unwrap();
-	let response = router.oneshot(request).await.unwrap();
-	assert_eq!(response.status(), StatusCode::OK);
+	for (method, path, credentials) in [
+		(
+			"GET",
+			"/dashboard",
+			(header::AUTHORIZATION, "Bearer mcd_wrong".to_owned()),
+		),
+		("POST", "/api/get_session", (COOKIE, forged)),
+	] {
+		let (status, _) = send_through_chain(&router, method, path, &[credentials]).await;
+		assert_eq!(status, StatusCode::OK, "{path}");
+	}
 }
 
 #[tokio::test]
-async fn a_resolution_outage_on_a_server_fn_path_answers_503_in_leptos_encoding() {
-	use server_fn::error::FromServerFnError;
-
+async fn a_device_token_reads_but_cannot_call_browser_only_operations() {
 	let state = state().await;
 	let router = chain_router(state.clone());
+	client_session(&state, 1, "mcd_live").await;
 
+	for (path, expected) in [
+		("/api/get_session", StatusCode::OK),
+		("/api/feedback_iframe_session", StatusCode::FORBIDDEN),
+	] {
+		let (status, body) = send_through_chain(
+			&router,
+			"POST",
+			path,
+			&[(header::AUTHORIZATION, "Bearer mcd_live".to_owned())],
+		)
+		.await;
+		assert_eq!(status, expected, "{path}: {body}");
+	}
+}
+
+#[tokio::test]
+async fn an_outage_while_resolving_a_read_answers_503_as_text() {
+	let state = state().await;
+	let router = chain_router(state.clone());
 	state
 		.db
 		.run_script("ALTER TABLE users RENAME TO users_unavailable")
 		.await
 		.unwrap();
 
-	let request = Request::builder()
-		.method("POST")
-		.uri("/api/get_session")
-		.header(COOKIE, cookie(&state, 1, 100))
-		.body(Body::empty())
-		.unwrap();
-	let response = router.oneshot(request).await.unwrap();
-	assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
-
-	// The body uses the Leptos server-function error encoding, so the wasm
-	// client decodes the outage instead of reporting a transport failure.
-	let parts = server_fn::ServerFnError::new("encoding probe").ser();
-	assert_eq!(
-		response.headers().get(header::CONTENT_TYPE).unwrap(),
-		parts.content_type
-	);
-	let body = axum::body::to_bytes(response.into_body(), 4096)
-		.await
-		.unwrap();
-	assert!(!body.is_empty());
+	let (status, body) = send_through_chain(
+		&router,
+		"POST",
+		"/api/get_session",
+		&[(COOKIE, cookie(&state, 1, 100))],
+	)
+	.await;
+	assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+	assert!(body.starts_with("ServerError|"), "{body}");
+	assert!(!body.contains("no such table"), "{body}");
 }
 
 #[tokio::test]
@@ -535,13 +399,13 @@ async fn browser_and_anonymous_principals_pass_the_gate() {
 		plan_tier: "free".to_owned(),
 		epoch: 0,
 	});
-	let response = send_to_gate("/api/list_repos", Some(browser)).await;
+	let response = send_to_gate("/api/feedback_iframe_session", Some(browser)).await;
 	assert_eq!(response.status(), StatusCode::OK);
-	let response = send_to_gate("/api/list_repos", Some(Principal::Anonymous)).await;
+	let response = send_to_gate("/api/feedback_iframe_session", Some(Principal::Anonymous)).await;
 	assert_eq!(response.status(), StatusCode::OK);
 
-	// A server fn path without any resolved principal is a wiring error.
-	let response = send_to_gate("/api/list_repos", None).await;
+	// An operation without any resolved principal is a wiring error.
+	let response = send_to_gate("/api/feedback_iframe_session", None).await;
 	assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
 	let response = send_method_to_gate("GET", "/health", None).await;
 	assert_eq!(response.status(), StatusCode::OK);

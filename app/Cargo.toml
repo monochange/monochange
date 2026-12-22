@@ -10,15 +10,6 @@ license = "Unlicense"
 repository = "https://github.com/monochange/monochange"
 
 [workspace.dependencies]
-# Leptos 0.9 matches upstream leptoskit / leptoskit_rpc.
-leptos = { version = "0.9.0-rc1", default-features = false }
-leptos_axum = "0.9.0-rc1"
-leptos_meta = "0.9.0-rc1"
-leptos_router = { version = "0.9.0-rc1", default-features = false }
-
-# Server functions (aligned with leptos 0.9)
-server_fn = { version = "0.9.0-rc1", default-features = false }
-
 # leptoskit RPC and file routes from the published release. Cargo.lock
 # resolves the same registry version, so lockfile regeneration cannot advance
 # the source. To upgrade, change these versions and the root
@@ -78,56 +69,16 @@ jsonwebtoken = { version = "10", features = ["rust_crypto"] }
 axum-extra = { version = "0.10", features = ["cookie"] }
 time = "0.3"
 
-# WASM
-any_spawner = { version = "0.3", default-features = false, features = ["wasm-bindgen"] }
-console_error_panic_hook = "0.1"
-console_log = "1"
-log = "0.4"
-wasm-bindgen = "=0.2.129"
-wasm-bindgen-futures = "0.4"
-web-sys = { version = "0.3", features = ["Window", "Document", "Element", "HtmlElement", "Storage", "MediaQueryList", "Clipboard", "DomRect", "DomTokenList", "HtmlInputElement", "KeyboardEvent", "Navigator", "ScrollIntoViewOptions", "ScrollLogicalPosition"] }
-
 # monochange app crates
 monochange_app_api = { path = "crates/monochange_app_api" }
 monochange_app_automation = { path = "crates/monochange_app_automation" }
 monochange_app_db = { path = "crates/monochange_app_db" }
 monochange_app_feedback = { path = "crates/monochange_app_feedback" }
-monochange_rpc_macros = { path = "crates/monochange_rpc_macros" }
 monochange_backend = { path = "crates/monochange_backend" }
 monochange_shared = { path = "crates/monochange_shared" }
 
 # monochange crates (path deps from parent workspace)
 monochange_core = { path = "../crates/monochange_core", version = "0.27.0", features = ["schema"] }
-
-# cargo-leptos loads [[workspace.metadata.leptos]] arrays only. This object
-# form is intentionally ignored; live config is [package.metadata.leptos] in
-# crates/monochange_app/Cargo.toml (site-root = "target/site"). Do not convert
-# this table to an array with site-root under crates/ — cargo-leptos erases
-# site-root on every build.
-[workspace.metadata.leptos]
-name = "monochange_app"
-bin-name = "monochange_app"
-bin-package = "monochange_app"
-lib-name = "monochange_app"
-lib-package = "monochange_app"
-bin-repository = "https://github.com/monochange/monochange"
-site-root = "target/site"
-site-pkg-dir = "pkg"
-assets-dir = "public"
-style-file = "style/output.css"
-site-addr = "0.0.0.0:3000"
-reload-port = 3001
-env = "DEV"
-# Tailwind CSS integration
-tailwind = true
-tailwind-input-file = "style/input.css"
-# Enable WASM code splitting on #[lazy_route] boundaries
-split = true
-# Compile the WASM client for size; the server binary keeps the runtime-first
-# `release` profile below.
-lib-profile-release = "wasm-release"
-# Minify the wasm-bindgen JS glue during release builds.
-js-minify = true
 
 [workspace.lints.rust]
 unsafe_code = "deny"
@@ -166,15 +117,3 @@ strip = "none"
 [profile.release.build-override]
 opt-level = 0
 strip = "none"
-
-# Download-size-first profile for the hydrating WASM client.
-[profile.wasm-release]
-inherits = "release"
-opt-level = "z"
-lto = true
-codegen-units = 1
-panic = "abort"
-strip = "none"
-
-[profile.wasm-release.build-override]
-opt-level = 0

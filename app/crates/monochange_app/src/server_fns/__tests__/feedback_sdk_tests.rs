@@ -2,7 +2,6 @@
 //! protocol's handlers behind per-project CORS, through the production
 //! router.
 
-#![cfg(not(target_arch = "wasm32"))]
 // The tokio test macro constructs its runtime with `expect`.
 #![allow(clippy::disallowed_methods)]
 
@@ -75,15 +74,11 @@ async fn setup() -> (Arc<AppState>, ProjectScope, admin::IssuedCredential) {
 }
 
 fn production_router(state: &Arc<AppState>) -> Router {
-	let options = leptos::config::LeptosOptions::builder()
-		.output_name(monochange_shared::routing::WEBSITE_OUTPUT_NAME)
-		.build();
 	let rate_limit = crate::rate_limit::RateLimit::new(
 		crate::rate_limit::RateLimitConfig::default(),
 		state.jwt_secret.clone(),
-		server_fn::axum::server_fn_paths().map(|(path, _)| path),
 	);
-	crate::router::build_router(state, options, rate_limit)
+	crate::router::build_router(state, rate_limit, Arc::default())
 }
 
 struct Answer {

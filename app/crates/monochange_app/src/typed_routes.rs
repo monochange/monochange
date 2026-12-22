@@ -4,8 +4,7 @@
 //! writes it from the files in `src/routes/`. This module is where the server
 //! uses that map: request-path recognition, the paths to register, and the
 //! hrefs the book and documentation redirects publish. `site` renders the
-//! pages. The browser entry does not link `leptoskit_router`: its native
-//! renderer is not the website boundary. See [`crate::routes::_view`].
+//! pages. See [`crate::routes::_view`].
 //!
 //! [`Route::parse`] reads a URL the way a browser does, so it accepts escaped
 //! spellings the server deliberately answers as 404 (for example `/%6cogin`).

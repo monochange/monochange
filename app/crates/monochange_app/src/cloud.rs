@@ -1,14 +1,11 @@
 //! Authenticated Cloud tools. Only the explicit MCP inventory is exposed.
-//! Product calls run in an isolated Leptos request owner with an agent
-//! principal, so they use the same repository and project checks as the UI.
+//! Product calls run for the account the token belongs to, so they use the same
+//! repository and project checks as the website.
 
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 
-use leptos::prelude::Owner;
-use leptos::prelude::provide_context;
-use leptos::reactive::computed::ScopedFuture;
 use leptoskit_mcp::AccessLevels;
 use leptoskit_mcp::BearerVerifier;
 use leptoskit_mcp::CallToolResult;
@@ -20,13 +17,20 @@ use leptoskit_mcp::ToolCx;
 use monochange_app_api::AppState;
 use monochange_app_api::sessions::Principal;
 use monochange_app_db::client_sessions;
+use monochange_projects::server_fns::Refusal;
+use monochange_shared::SessionUser;
 use serde_json::Value;
 use serde_json::json;
 
 use crate::server_fns::embedded;
+use crate::server_fns::embedded::EmbeddedInput;
 use crate::server_fns::feedback;
+use crate::server_fns::feedback::Decision;
 use crate::server_fns::organizations;
+use crate::server_fns::organizations::ProjectForm;
+use crate::server_fns::organizations::ProjectRef;
 use crate::server_fns::portal;
+use crate::server_fns::portal::Member;
 
 mod oauth;
 
@@ -72,7 +76,7 @@ impl BearerVerifier for Verifier {
 				.with_extension(state.clone())
 				.with_extension(Principal::Agent {
 					user_id: session.user_id,
-					account: monochange_shared::SessionUser {
+					account: SessionUser {
 						github_id: session.github_id,
 						github_login: session.github_login,
 						github_avatar_url: session.github_avatar_url,
@@ -122,65 +126,84 @@ pub(crate) fn router(state: &Arc<AppState>) -> axum::Router {
 }
 
 type ToolResult = leptoskit_mcp::Result<CallToolResult>;
-type ProductResult<T> = Result<T, server_fn::ServerFnError>;
 
-async fn product<T>(
-	cx: &ToolCx,
-	operation: impl Future<Output = ProductResult<T>>,
-	render: impl FnOnce(T) -> Value,
-) -> ToolResult {
-	let caller = cx.caller();
-	let invalid = || McpError::Unauthorized("Cloud account required".into());
-	let state = caller
-		.extension::<Arc<AppState>>()
-		.ok_or_else(invalid)?
-		.clone();
-	let principal = caller.extension::<Principal>().ok_or_else(invalid)?.clone();
-	let (mut parts, ()) = axum::http::Request::new(()).into_parts();
-	parts.extensions.insert(principal);
-	let owner = Owner::new();
-	let result = owner
-		.with(|| {
-			provide_context(state);
-			provide_context(parts);
-			provide_context(leptos_axum::ResponseOptions::default());
-			ScopedFuture::new(operation)
-		})
-		.await;
-	Ok(match result {
+/// The account a tool runs for.
+struct Connection<'a> {
+	state: &'a AppState,
+	user_id: i32,
+	account: &'a SessionUser,
+}
+
+impl<'a> Connection<'a> {
+	fn of(cx: &'a ToolCx) -> leptoskit_mcp::Result<Self> {
+		let caller = cx.caller();
+		let state = caller.extension::<Arc<AppState>>();
+		let principal = caller.extension::<Principal>();
+
+		match (state, principal) {
+			(Some(state), Some(Principal::Agent { user_id, account })) => {
+				Ok(Self {
+					state: state.as_ref(),
+					user_id: *user_id,
+					account,
+				})
+			}
+			_ => Err(McpError::Unauthorized("Cloud account required".into())),
+		}
+	}
+
+	fn project<'p>(&self, organization: &'p str, project: &'p str) -> ProjectRef<'p> {
+		ProjectRef {
+			user_id: self.user_id,
+			organization,
+			project,
+		}
+	}
+}
+
+/// A product operation's result as a tool answers it. A refusal can name a
+/// project that the token's owner can't see, so the answer doesn't repeat it.
+fn answer<T>(result: Result<T, Refusal>, render: impl FnOnce(T) -> Value) -> CallToolResult {
+	match result {
 		Ok(value) => CallToolResult::structured(render(value)),
 		Err(_) => {
 			CallToolResult::error(
 				"Cloud could not complete this operation. Check project access, required fields, vote threshold and current state before retrying.",
 			)
 		}
-	})
+	}
 }
 
-fn saved(_: ()) -> Value {
+fn saved<T>(_: T) -> Value {
 	json!({"saved": true})
 }
 
 /// List accessible organizations, repositories, projects and feedback counts.
 #[leptoskit_mcp::tool(read_only = true, scope = Access::Read)]
 async fn list_projects(cx: &ToolCx) -> ToolResult {
-	product(
-		cx,
-		organizations::list_organizations(),
+	let connection = Connection::of(cx)?;
+	let organizations =
+		organizations::list_organizations(connection.state, connection.user_id).await;
+
+	Ok(answer(
+		organizations,
 		|organizations| json!({"organizations": organizations}),
-	)
-	.await
+	))
 }
 
 /// Get a project by organization login and project slug, including repository connections.
 #[leptoskit_mcp::tool(read_only = true, scope = Access::Read)]
 async fn get_project(cx: &ToolCx, organization: String, project: String) -> ToolResult {
-	product(
-		cx,
-		organizations::project_overview(organization, project),
-		|project| json!({"project": project}),
+	let connection = Connection::of(cx)?;
+	let project = organizations::project_overview(
+		connection.state,
+		connection.user_id,
+		&organization,
+		&project,
 	)
-	.await
+	.await;
+
+	Ok(answer(project, |project| json!({"project": project})))
 }
 
 /// Create a project from accessible repositories named owner/repository.
@@ -192,12 +215,17 @@ async fn create_project(
 	description: String,
 	repositories: Vec<String>,
 ) -> ToolResult {
-	product(
-		cx,
-		organizations::create_project(organization, name, description, repositories),
-		saved,
-	)
-	.await
+	let connection = Connection::of(cx)?;
+	let form = ProjectForm {
+		name,
+		description,
+		repositories,
+	};
+	let created =
+		organizations::create_project(connection.state, connection.user_id, &organization, &form)
+			.await;
+
+	Ok(answer(created, saved))
 }
 
 /// Replace a project's name, description and complete list of owner/repository connections.
@@ -210,12 +238,22 @@ async fn update_project(
 	description: String,
 	repositories: Vec<String>,
 ) -> ToolResult {
-	product(
-		cx,
-		organizations::update_project(organization, project, name, description, repositories),
-		saved,
+	let connection = Connection::of(cx)?;
+	let form = ProjectForm {
+		name,
+		description,
+		repositories,
+	};
+	let updated = organizations::update_project(
+		connection.state,
+		connection.user_id,
+		&organization,
+		&project,
+		&form,
 	)
-	.await
+	.await;
+
+	Ok(answer(updated, saved))
 }
 
 /// Delete a project and its feedback. This cannot be undone.
@@ -232,37 +270,40 @@ async fn delete_project(
 		));
 	}
 
-	product(
-		cx,
-		organizations::delete_project(organization, project),
-		saved,
+	let connection = Connection::of(cx)?;
+	let deleted = organizations::delete_project(
+		connection.state,
+		connection.user_id,
+		&organization,
+		&project,
 	)
-	.await
+	.await;
+
+	Ok(answer(deleted, saved))
 }
 
 /// List improvements with public titles, vote totals, decision thresholds and available actions. Voter identities and raw submissions are withheld.
 #[leptoskit_mcp::tool(read_only = true, scope = Access::Read)]
 async fn list_improvements(cx: &ToolCx, organization: String, project: String) -> ToolResult {
-	product(
-		cx,
-		feedback::feedback_console(organization, project),
-		|view| {
-			let items = view.map(|view| {
-				view.items
-					.into_iter()
-					.map(|entry| {
-						json!({
-							"id":entry.item.id, "title":entry.portal_title, "stage":entry.item.stage,
-							"votes":entry.item.votes.total(), "threshold":entry.item.rules.acceptance_threshold,
-							"actions":entry.actions, "issue":entry.item.issue,
-						})
+	let connection = Connection::of(cx)?;
+	let at = connection.project(&organization, &project);
+	let view = feedback::feedback_console(connection.state, at).await;
+
+	Ok(answer(view, |view| {
+		let items = view.map(|view| {
+			view.items
+				.into_iter()
+				.map(|entry| {
+					json!({
+						"id":entry.item.id, "title":entry.portal_title, "stage":entry.item.stage,
+						"votes":entry.item.votes.total(), "threshold":entry.item.rules.acceptance_threshold,
+						"actions":entry.actions, "issue":entry.item.issue,
 					})
-					.collect::<Vec<_>>()
-			});
-			json!({"improvements":items})
-		},
-	)
-	.await
+				})
+				.collect::<Vec<_>>()
+		});
+		json!({"improvements":items})
+	}))
 }
 
 /// Submit a feature request for triage as the connected account. This does not cast a vote.
@@ -273,16 +314,36 @@ async fn create_improvement(
 	project: String,
 	description: String,
 ) -> ToolResult {
-	product(
-		cx,
-		async {
-			organizations::project_overview(organization.clone(), project.clone())
-				.await?
-				.ok_or_else(|| server_fn::ServerFnError::new("Project unavailable"))?;
-			portal::share_feedback(organization, project, "feature_request".into(), description)
-				.await
-		},
-		saved,
+	let connection = Connection::of(cx)?;
+	let shared = share_improvement(&connection, &organization, &project, &description).await;
+
+	Ok(answer(shared, saved))
+}
+
+/// Shares feedback on a project the account maintains. The public portal takes
+/// feedback on any project, but this tool stays within the account's own.
+async fn share_improvement(
+	connection: &Connection<'_>,
+	organization: &str,
+	project: &str,
+	description: &str,
+) -> Result<String, Refusal> {
+	let Connection {
+		state,
+		user_id,
+		account,
+	} = *connection;
+
+	organizations::project_overview(state, user_id, organization, project)
+		.await?
+		.ok_or_else(|| Refusal::new("Project unavailable"))?;
+	portal::share_feedback(
+		state,
+		Member { user_id, account },
+		organization,
+		project,
+		"feature_request",
+		description,
 	)
 	.await
 }
@@ -305,22 +366,18 @@ async fn manage_improvement(
 		return Ok(CallToolResult::error("Provide a decision rationale."));
 	}
 
-	product(
-		cx,
-		feedback::feedback_action(
-			organization,
-			project,
-			item,
-			action.as_str().into(),
-			Some(rationale),
-			None,
-			duplicate_of,
-			summary,
-			repository,
-		),
-		saved,
-	)
-	.await
+	let connection = Connection::of(cx)?;
+	let at = connection.project(&organization, &project);
+	let decision = Decision {
+		rationale: Some(rationale),
+		override_rationale: None,
+		duplicate_of,
+		summary,
+		repository,
+	};
+	let decided = feedback::feedback_action(connection.state, at, &item, action, &decision).await;
+
+	Ok(answer(decided, saved))
 }
 
 /// Reply to a user's improvement discussion as the signed-in maintainer.
@@ -332,36 +389,34 @@ async fn reply_to_improvement(
 	item: String,
 	body: String,
 ) -> ToolResult {
-	product(
-		cx,
-		feedback::maintainer_reply(organization, project, item, body),
-		saved,
-	)
-	.await
+	let connection = Connection::of(cx)?;
+	let at = connection.project(&organization, &project);
+	let replied = feedback::maintainer_reply(connection.state, at, &item, &body).await;
+
+	Ok(answer(replied, saved))
 }
 
 /// Inspect automatic planning settings, eligible improvements, connected repositories and plans awaiting review.
 #[leptoskit_mcp::tool(read_only = true, scope = Access::Read)]
 async fn get_automation(cx: &ToolCx, organization: String, project: String) -> ToolResult {
-	product(
-		cx,
-		embedded::embedded_console(organization, project),
-		|view| {
-			let jobs = view
-				.jobs
-				.into_iter()
-				.map(|job| {
-					json!({
-						"id":job.id, "kind":job.kind, "item":job.brief.item, "repository":job.brief.repository,
-						"commit":job.brief.commit, "automatic":job.automatic, "status":job.status, "plan":job.plan,
-						"pull_request":job.pull_request,
-					})
+	let connection = Connection::of(cx)?;
+	let at = connection.project(&organization, &project);
+	let view = embedded::embedded_console(connection.state, at).await;
+
+	Ok(answer(view, |view| {
+		let jobs = view
+			.jobs
+			.into_iter()
+			.map(|job| {
+				json!({
+					"id":job.id, "kind":job.kind, "item":job.brief.item, "repository":job.brief.repository,
+					"commit":job.brief.commit, "automatic":job.automatic, "status":job.status, "plan":job.plan,
+					"pull_request":job.pull_request,
 				})
-				.collect::<Vec<_>>();
-			json!({"policy":view.policy, "repositories":view.repositories, "jobs":jobs})
-		},
-	)
-	.await
+			})
+			.collect::<Vec<_>>();
+		json!({"policy":view.policy, "repositories":view.repositories, "jobs":jobs})
+	}))
 }
 
 /// Enable or disable automatic plan drafts for new feature requests in voting or accepted. Supply a connected repository and a daily limit from 1 to 100.
@@ -374,25 +429,18 @@ async fn set_automation(
 	repository: String,
 	daily_limit: usize,
 ) -> ToolResult {
-	product(
-		cx,
-		embedded::embedded_action(
-			organization,
-			project,
-			"policy".into(),
-			None,
-			None,
-			None,
-			None,
-			None,
-			Some(repository),
-			None,
-			enabled,
-			Some(daily_limit),
-		),
-		|_| saved(()),
-	)
-	.await
+	let connection = Connection::of(cx)?;
+	let at = connection.project(&organization, &project);
+	let policy = EmbeddedInput {
+		action: "policy".into(),
+		repository: Some(repository),
+		automatic: enabled,
+		daily_limit: Some(daily_limit),
+		..EmbeddedInput::default()
+	};
+	let changed = embedded::embedded_action(connection.state, at, &policy).await;
+
+	Ok(answer(changed, saved))
 }
 
 #[derive(serde::Deserialize, schemars::JsonSchema)]
@@ -426,23 +474,16 @@ async fn manage_plan(
 		PlanAction::Retry => "retry",
 	};
 
-	product(
-		cx,
-		embedded::embedded_action(
-			organization,
-			project,
-			action.into(),
-			Some(id),
-			None,
-			None,
-			None,
-			None,
-			repository,
-			rationale,
-			false,
-			None,
-		),
-		|_| saved(()),
-	)
-	.await
+	let connection = Connection::of(cx)?;
+	let at = connection.project(&organization, &project);
+	let request = EmbeddedInput {
+		action: action.into(),
+		id: Some(id),
+		repository,
+		rationale,
+		..EmbeddedInput::default()
+	};
+	let changed = embedded::embedded_action(connection.state, at, &request).await;
+
+	Ok(answer(changed, saved))
 }

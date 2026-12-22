@@ -1,5 +1,5 @@
 //! The website's own pages: landing, install, pricing, changelog, docs,
-//! sign-in, the repositories dashboard, and account settings.
+//! sign-in, the repositories dashboard, account settings, and projects.
 //!
 //! Each page is one finished HTML document with no WASM. A handler loads the
 //! page's data first, so a page never shows a loading state. Forms post to
@@ -11,17 +11,23 @@ use axum::Router;
 use axum::extract::Path;
 use axum::extract::State;
 use axum::http::HeaderValue;
+use axum::http::StatusCode;
 use axum::http::Uri;
 use axum::http::header::SET_COOKIE;
 use axum::response::IntoResponse;
 use axum::response::Redirect;
 use axum::response::Response;
 use axum::routing::get;
+use axum::routing::post;
+use axum_extra::extract::cookie::CookieJar;
 use leptoskit_web::HtmlElement;
 use leptoskit_web::html;
 use monochange_app_api::AppState;
+use monochange_app_api::oauth::session_cookie;
 use monochange_projects::site::Shell;
 use monochange_projects::site::Visit;
+use monochange_projects::site::initial;
+use monochange_projects::site::status::status_page;
 
 use crate::links::BOOK_URL;
 use crate::server_fns::auth;
@@ -36,17 +42,22 @@ pub mod dashboard;
 pub mod home;
 pub mod install;
 pub mod login;
+pub mod portal;
 pub mod pricing;
+pub mod projects;
 
 /// The description of the pages that speak for the whole site.
 pub(crate) const SITE_DESCRIPTION: &str = "Free, open-source release planning for monorepos. Coordinate projects, releases, and feedback for your organizations across Cargo, npm, Dart, Python, and Go.";
 
+/// Where the header's sign-out button posts.
+pub(crate) const LOGOUT_PATH: &str = "/api/logout";
+
 /// What this deployment's documents share.
 fn shell() -> Shell {
 	Shell {
-		theme_script: crate::app::THEME_INIT,
-		page_script: crate::frontend::minified_public_chrome(),
-		workspace_script: crate::frontend::minified_workspace(),
+		theme_script: crate::scripts::THEME_INIT,
+		page_script: crate::scripts::minified_public_chrome(),
+		workspace_script: crate::scripts::minified_workspace(),
 		website_version: env!("CARGO_PKG_VERSION"),
 	}
 }
@@ -80,9 +91,12 @@ pub fn router(state: &Arc<AppState>) -> Router {
 		)
 		.route("/login", get(login))
 		.route("/auth/callback", get(callback::finish))
+		.route(LOGOUT_PATH, post(logout))
 		.merge(account::router(state))
 		.merge(connect::router(state))
 		.merge(dashboard::router(state))
+		.merge(portal::router(state))
+		.merge(projects::router(state))
 		.with_state(state.clone());
 
 	[
@@ -94,18 +108,28 @@ pub fn router(state: &Arc<AppState>) -> Router {
 		"/account",
 		"/connect",
 		"/dashboard",
+		"/projects",
+		"/projects/{organization}",
+		"/projects/{organization}/projects/{project}",
+		"/projects/{organization}/projects/{project}/feedback",
+		"/p/{organization}/{project}",
 		BOOK_URL,
 	]
 	.into_iter()
 	.fold(pages, |pages, path| {
-		pages.route(
-			&format!("{path}/"),
-			get(move |uri: Uri| async move { without_trailing_slash(path, &uri) }),
-		)
+		pages.route(&format!("{path}/"), get(without_trailing_slash))
 	})
+	.fallback(not_found)
 }
 
-fn without_trailing_slash(path: &str, uri: &Uri) -> Redirect {
+/// The answer for an address that no page has.
+async fn not_found(visit: Visit) -> Response {
+	status_page(StatusCode::NOT_FOUND, None).respond(&shell(), &visit)
+}
+
+async fn without_trailing_slash(uri: Uri) -> Redirect {
+	let path = uri.path().trim_end_matches('/');
+
 	match uri.query() {
 		Some(query) => Redirect::permanent(&format!("{path}?{query}")),
 		None => Redirect::permanent(path),
@@ -116,6 +140,15 @@ async fn changelog(visit: Visit) -> Response {
 	let releases = releases::website_releases().await;
 
 	changelog::page(releases.as_deref().map_err(|message| *message)).respond(&shell(), &visit)
+}
+
+/// Signs this browser out and returns to the homepage.
+async fn logout() -> Response {
+	(
+		CookieJar::new().add(session_cookie(String::new())),
+		Redirect::to("/"),
+	)
+		.into_response()
 }
 
 /// The sign-in page, with the cookie that ties GitHub's answer to this browser.
@@ -158,6 +191,24 @@ fn breadcrumbs(pages: &[(&str, &str)], current: &str) -> HtmlElement {
 		.attr("aria-label", "Breadcrumb")
 		.children(above)
 		.child(html::span().attr("aria-current", "page").text(current))
+}
+
+/// An organization's picture, or its initial when GitHub hasn't sent one.
+fn avatar(login: &str, url: Option<&str>) -> HtmlElement {
+	if let Some(url) = url {
+		html::img()
+			.class("organization-avatar")
+			.attr("src", url)
+			.attr("alt", "")
+			.attr("width", "48")
+			.attr("height", "48")
+	} else {
+		html::span()
+			.class("organization-avatar")
+			.attr("title", login)
+			.attr("aria-hidden", "true")
+			.text(initial(login))
+	}
 }
 
 /// A link to `href` with the given classes, starting with `text`.

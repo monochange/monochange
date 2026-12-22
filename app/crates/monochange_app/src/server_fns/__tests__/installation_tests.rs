@@ -1,6 +1,5 @@
 //! Repository setup requires a verified GitHub App identity.
 
-#![cfg(not(target_arch = "wasm32"))]
 // The tokio test macro constructs its runtime with `expect`.
 #![allow(clippy::disallowed_methods)]
 

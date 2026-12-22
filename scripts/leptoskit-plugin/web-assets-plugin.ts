@@ -1,41 +1,27 @@
 #!/usr/bin/env node
-// leptoskit tooling plugin for the monochange web frontends.
+// leptoskit tooling plugin for the monochange website.
 //
-// The upstream leptoskit build compiles the server, the wasm client,
-// wasm-bindgen, and the split chunks. What it does not build is the site CSS
-// or a minified split loader; this plugin owns both inside `leptoskit build`
-// (and `leptoskit dev`), on the documented `[[plugins]]` process protocol
-// (protocol 1, see crates/leptoskit_plugin/src/process.rs upstream): one JSON
-// envelope on stdin, one JSON reply on stdout, one process per hook.
+// `leptoskit build` compiles the server, copies the public files, and
+// precompresses the finished site. What it does not build is the site CSS and
+// the subsets of the fonts. This plugin owns both inside `leptoskit build` (and
+// `leptoskit dev`), on the documented `[[plugins]]` process protocol (protocol
+// 1, see crates/leptoskit_plugin/src/process.rs upstream): one JSON envelope on
+// stdin, one JSON reply on stdout, one process per hook.
 //
-// `after_build` — which upstream runs BEFORE its bundle report and budget
-// check (crates/leptoskit_cli/src/build.rs at the pinned revision) — works
-// strictly inside the build's own scratch output directory:
+// `after_build`, which leptoskit runs before it precompresses the output,
+// writes into the output directory:
 //
-// 1. minifies the wasm-split loader and the entry glue with the guarded
-//    shared implementation (scripts/minify-split-loader.ts);
-// 2. compiles the shared Tailwind input to `pkg/monochange_app.css`;
-// 3. subsets the source fonts to WOFF2 into `.font-subsets/`;
-// 4. release builds re-optimize the WASM modules, preserving linking
-//    contracts and rejecting increases in gzip or deployed brotli transfer.
-//
-// The plugin never moves or publishes anything: the SDK's bundle report and
-// `bundle.budget_kib` check read the scratch output after this hook, and a
-// build its own budget rejects must never have reached the deployed tree.
-// Publication is a separate step (scripts/leptoskit-plugin/publish-web-site.ts)
-// that runs only after BOTH web builds succeed; see build:web in devenv.nix.
+// 1. `pkg/site/monochange_app.css`, compiled from the Tailwind input;
+// 2. `fonts/<name>.woff2` and `fonts/<name>-ext.woff2`, subset from the font
+//    sources. They replace the TTF sources that came with the public files.
 //
 // `tailwind_input` and `font_source` (relative to the project root, which is
 // the CLI's working directory for every documented invocation) come from the
-// `[[plugins]]` options in `app/leptoskit.toml` and `app/projects/leptoskit.toml`.
-// Both frontends compile the same canonical input, so their CSS must come out
-// byte-identical — the publisher verifies that before staging. Missing tools
-// or assets fail the hook loudly rather than producing an unstyled or
-// oversized deployment.
+// `[[plugins]]` options in `app/leptoskit.toml`. Missing tools or assets fail
+// the hook loudly instead of producing an unstyled deployment.
 //
-// The plugin resolves as `leptoskit-plugin-monochange-web-assets` on PATH
-// (devenv, CI, and Docker provide it from this directory), so the same
-// declaration works from every project root.
+// The plugin resolves as `leptoskit-plugin-monochange-web-assets` on PATH;
+// devenv, CI, and Docker provide it from this directory.
 //
 // Logs go to stderr only; stdout carries the JSON reply and nothing else.
 import { spawn } from "node:child_process";
@@ -44,11 +30,10 @@ import { dirname, join, resolve } from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 
-import { minifyEntryGlue, minifySplitLoaders } from "../minify-split-loader.ts";
-import { optimizeWebWasm } from "./optimize-web-wasm.ts";
-
 const PROTOCOL = 1;
 const PLUGIN_NAME = "monochange-web-assets";
+/** Where the pages load the stylesheet from, below the site root. */
+const STYLESHEET = "pkg/site/monochange_app.css";
 const FONT_NAMES = ["bricolage-800", "hanken-400", "hanken-700"];
 // Primary subset covers ASCII, typography punctuation, and UI arrows so every
 // page renders without waiting on extended Latin glyphs (-54% critical-path bytes).
@@ -73,9 +58,7 @@ type Envelope = {
 type PluginContext = {
 	root?: string;
 	platform?: string;
-	release?: boolean;
 	output_dir?: string;
-	wasm_bundle?: string | null;
 	options?: Record<string, unknown>;
 };
 
@@ -168,8 +151,6 @@ function resolveTailwind(root: string): string {
 	// The app workspace owns the styles; its devDependency provides the CLI.
 	const candidates = [
 		resolve(root, "node_modules/.bin/tailwindcss"),
-		// The leptoskit project root can sit below the repository (the
-		// projects config lives in app/projects/); fall back to the repo.
 		join(repoRoot, "app/node_modules/.bin/tailwindcss"),
 	];
 
@@ -184,6 +165,8 @@ async function compileTailwind(input: string, output: string, tailwindBin: strin
 	if (!existsSync(input)) {
 		fail(`the Tailwind input file does not exist: ${input}`);
 	}
+
+	mkdirSync(dirname(output), { recursive: true });
 
 	const result = await spawnAsync(tailwindBin, [
 		"-i",
@@ -217,12 +200,13 @@ async function compileTailwind(input: string, output: string, tailwindBin: strin
 }
 
 async function subsetFonts(root: string, fontSource: string, outputDir: string): Promise<void> {
-	const fontDir = join(resolve(outputDir), ".font-subsets");
+	const fontDir = join(outputDir, "fonts");
 	mkdirSync(fontDir, { recursive: true });
 	const subsetBin = process.env.MONOCHANGE_FONT_SUBSET_BIN ?? "pyftsubset";
 	const jobs: { source: string; output: string; unicodes: string }[] = [];
 	for (const name of FONT_NAMES) {
 		const source = resolve(root, fontSource, `${name}.ttf`);
+		rmSync(join(fontDir, `${name}.ttf`), { force: true });
 		for (const [suffix, unicodes] of [
 			["", FONT_UNICODES_PRIMARY],
 			["-ext", FONT_UNICODES_EXT],
@@ -259,11 +243,9 @@ async function afterBuild(context: PluginContext): Promise<void> {
 		return;
 	}
 
-	const outputDir =
-		context.output_dir ?? fail("the after_build envelope is missing the output directory");
-	const wasmBundle =
-		context.wasm_bundle ?? fail("the after_build envelope is missing the wasm bundle");
-
+	const outputDir = resolve(
+		context.output_dir ?? fail("the after_build envelope is missing the output directory"),
+	);
 	const options = context.options ?? {};
 
 	// The after_build envelope carries no project root (upstream provides it
@@ -282,53 +264,18 @@ async function afterBuild(context: PluginContext): Promise<void> {
 		fail("plugin options must declare a `font_source` relative to the project root");
 	}
 
-	// The wasm-bindgen output names the entry: `{output_name}.js` and
-	// `{output_name}_bg.wasm`, plus the split loader and manifest beside them.
-	const wasmName = wasmBundle.split("/").at(-1) ?? "";
-	if (!wasmName.endsWith("_bg.wasm")) {
-		fail(`unexpected wasm bundle name ${wasmName}; expected {output_name}_bg.wasm`);
-	}
-
-	const outputName = wasmName.slice(0, -"_bg.wasm".length);
-
-	const pkgDir = join(resolve(outputDir), "pkg");
-	if (!existsSync(pkgDir)) {
-		fail(`the build produced no ${pkgDir}; the web build must run before this hook`);
-	}
-	if (!existsSync(wasmBundle)) {
-		fail(`the built wasm module is missing: ${wasmBundle}`);
-	}
-
-	// 1. Minify the split loader and the entry glue with the shared guarded
-	// implementation (cargo-leptos' js-minify did both; the leptoskit build
-	// emits them unminified). The scratch bundle stays the build's own
-	// output: the SDK's bundle report and budget check read it after this
-	// hook, so it must remain complete and truthful here.
-	const summary = minifySplitLoaders(pkgDir);
-	log(`minified ${summary.loaders.length} split loader(s) with ${summary.esbuildBin}`);
-	minifyEntryGlue(pkgDir, outputName, summary.esbuildBin);
-
-	// 2 & 3. Compile the shared Tailwind stylesheet and subset all 6 font files
-	// concurrently. Both frontends compile the same canonical stylesheet; the
-	// publisher verifies the two results agree byte for byte before staging.
-	const cssPath = join(pkgDir, "monochange_app.css");
-	const tailwindBin = resolveTailwind(root);
-	const [tailwindOutcome, fontsOutcome] = await Promise.allSettled([
-		compileTailwind(resolve(root, tailwindInput), cssPath, tailwindBin),
+	const [stylesheet, fonts] = await Promise.allSettled([
+		compileTailwind(
+			resolve(root, tailwindInput),
+			join(outputDir, STYLESHEET),
+			resolveTailwind(root),
+		),
 		subsetFonts(root, fontSource, outputDir),
 	]);
-	if (tailwindOutcome.status === "rejected") throw tailwindOutcome.reason;
-	if (fontsOutcome.status === "rejected") throw fontsOutcome.reason;
+	if (stylesheet.status === "rejected") throw stylesheet.reason;
+	if (fonts.status === "rejected") throw fonts.reason;
 
-	// 4. Release builds re-optimize the scratch WASM modules in place across all
-	// available cores, so the SDK's own report and budget check measure the
-	// deployed bytes.
-	if (context.release) {
-		const optimized = await optimizeWebWasm(pkgDir);
-		log(`optimized ${optimized.files} WASM module(s), saving ${optimized.gzipSaved} gzip bytes`);
-	}
-
-	log(`finished the ${outputName} build in ${resolve(outputDir)}`);
+	log(`finished the site assets in ${outputDir}`);
 }
 
 function reply(payload: Record<string, unknown>): never {

@@ -18,10 +18,19 @@ use crate::repository_filter::RepositoryFilter;
 use crate::repository_filter::SEARCH_KEY;
 use crate::repository_filter::count_matches;
 use crate::repository_filter::matches_search;
+use crate::repository_filter::repository_count;
 use crate::repository_filter::repository_page;
 
 /// The query-string key for the page of the account that is filtered on.
 pub const PAGE_KEY: &str = "page";
+
+/// A form's choices with more repositories than this get a filter field.
+const PICKER_FILTER_THRESHOLD: usize = 8;
+
+/// A form id that no element uses. The picker's filter field names it, so the
+/// field belongs to no form: Enter in it can't submit the project form, and
+/// its text is never sent.
+const PICKER_FILTER_FORM: &str = "repository-picker-filter";
 
 /// What the visitor chose to see of a page's repositories.
 #[derive(Clone, Debug, Default)]
@@ -139,11 +148,33 @@ pub fn filters(path: &str, filter: &RepositoryFilter, accounts: &[&str]) -> Html
 		)
 }
 
+/// What a heading says about a list that nothing narrows.
+#[must_use]
+pub fn unfiltered(text: String, filtered: bool) -> HtmlElement {
+	html::span()
+		.attr("data-when", "all")
+		.bool_attr("hidden", filtered)
+		.text(text)
+}
+
+/// What a heading says while a filter narrows its list. The workspace script
+/// finds the number by the attribute `count`.
+#[must_use]
+pub fn matching(count: &str, matches: usize, total: usize, filtered: bool) -> HtmlElement {
+	html::span()
+		.attr("data-when", "filtered")
+		.bool_attr("hidden", !filtered)
+		.child(html::span().attr(count, "").text(matches.to_string()))
+		.text(format!(" of {} match", repository_count(total)))
+}
+
 /// The repositories of the account `login` on the page `path`.
 #[derive(Clone, Copy, Debug)]
 pub struct RepositoryList<'a> {
 	pub path: &'a str,
 	pub login: &'a str,
+	/// The page is about this account and lists no other.
+	pub alone: bool,
 	pub repositories: &'a [RepoInfo],
 	pub selection: &'a Selection,
 }
@@ -163,7 +194,7 @@ impl RepositoryList<'_> {
 				(page.first..=page.last).contains(&position)
 			};
 
-			repository_row(repository)
+			repository_row(repository, self.alone)
 				.bool_attr("hidden", !shown)
 				.child(row(repository))
 		});
@@ -230,23 +261,94 @@ impl RepositoryList<'_> {
 			)
 	}
 
-	/// A page number belongs to one account, so the link filters on it.
+	/// A page number belongs to one account, so the link filters on it among
+	/// several.
 	fn page_href(&self, page: usize) -> String {
-		let filter = self
-			.selection
-			.filter
-			.with_organization(self.login.to_owned());
+		let filter = &self.selection.filter;
+		let filter = if self.alone {
+			filter.clone()
+		} else {
+			filter.with_organization(self.login.to_owned())
+		};
 
 		Selection { filter, page }.href(self.path, &[])
 	}
 }
 
-/// One repository: its name and its visibility.
-fn repository_row(repository: &RepoInfo) -> HtmlElement {
+/// Checkboxes named `repositories` for a project's form. `selected` holds the
+/// full names that start checked. A long list has a filter, which only hides
+/// choices: they stay checked, and the form still sends them.
+#[must_use]
+pub fn picker(repositories: &[RepoInfo], selected: &[String]) -> HtmlElement {
+	let filter = html::label()
+		.class("filter-search picker-search")
+		.attr("data-picker-filter", "")
+		.attr("data-needs-script", "")
+		.child(
+			html::span()
+				.class("sr-only")
+				.text("Filter repositories by name"),
+		)
+		.child(icons::search())
+		.child(
+			html::input()
+				.attr("type", "search")
+				.attr("form", PICKER_FILTER_FORM)
+				.attr("placeholder", "Filter repositories")
+				.attr("autocomplete", "off")
+				.attr("spellcheck", "false"),
+		);
+	let choices = repositories.iter().map(|repository| {
+		let full_name = &*repository.github_full_name;
+		let checked = selected
+			.iter()
+			.any(|selected| selected.eq_ignore_ascii_case(full_name));
+
+		html::label()
+			.attr("data-name", full_name)
+			.child(
+				html::input()
+					.attr("type", "checkbox")
+					.attr("name", "repositories")
+					.attr("value", full_name)
+					.bool_attr("checked", checked),
+			)
+			.child(html::span().text(full_name))
+			.child(html::small().text(visibility(repository)))
+	});
+	let none = html::p()
+		.class("repository-none")
+		.bool_attr("hidden", true)
+		.text("No repositories match.");
+
+	html::fieldset()
+		.class("field")
+		.child(html::legend().text("Repositories"))
+		.child_opt((repositories.len() > PICKER_FILTER_THRESHOLD).then_some(filter))
+		.child(
+			html::div()
+				.class("checkbox-list")
+				.children(choices)
+				.child(none),
+		)
+}
+
+fn visibility(repository: &RepoInfo) -> &'static str {
+	if repository.github_private {
+		"Private"
+	} else {
+		"Public"
+	}
+}
+
+/// One repository: its name and its visibility. The lists of several accounts
+/// are each below a heading of their own.
+fn repository_row(repository: &RepoInfo, alone: bool) -> HtmlElement {
 	let full_name = &*repository.github_full_name;
 	let name = full_name
 		.rsplit_once('/')
 		.map_or(full_name, |(_, name)| name);
+	let heading = if alone { html::h3() } else { html::h4() };
 	let suspended = repository
 		.installation_suspended
 		.then(|| html::p().text("Installation suspended"));
@@ -256,18 +358,10 @@ fn repository_row(repository: &RepoInfo) -> HtmlElement {
 		.attr("data-name", full_name)
 		.child(
 			html::div()
-				.child(html::h4().attr("title", full_name).text(name))
+				.child(heading.attr("title", full_name).text(name))
 				.child_opt(suspended),
 		)
-		.child(
-			html::span()
-				.class("chip")
-				.text(if repository.github_private {
-					"Private"
-				} else {
-					"Public"
-				}),
-		)
+		.child(html::span().class("chip").text(visibility(repository)))
 }
 
 #[cfg(test)]

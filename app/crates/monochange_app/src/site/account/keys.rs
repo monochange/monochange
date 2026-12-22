@@ -128,7 +128,7 @@ fn key_list(keys: &Loaded<ModelKeySummary>, answer: &Answer) -> HtmlElement {
 fn key_row(key: &ModelKeySummary, answer: &Answer) -> HtmlElement {
 	let part = format!("model-key-{}", key.id);
 	let action = |name: &str| format!("/account/keys/{}/{name}", key.id);
-	let subject = monochange_projects::components::model_keys::key_subject(key);
+	let subject = monochange_projects::site::model_keys::key_subject(key);
 	let delete = forms::post(action("delete"), SECTION)
 		.class("project-form")
 		.child(html::p().text("Deleting this key unlinks it from every repository that uses it, and it can't be restored. It stays valid with its provider until you revoke it there."))

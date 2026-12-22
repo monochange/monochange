@@ -1,9 +1,9 @@
 //! Platform-neutral client for the monochange product HTTP surface.
 //!
-//! The website's Leptos server functions use `POST` with a form-encoded body
-//! and a JSON reply; the sign-in RPC operations take named JSON arguments.
-//! This client hides both shapes behind one transport so native guests and
-//! the extension do not duplicate wire knowledge. Against a site that
+//! Every call is a `POST` with a JSON reply. The reads send their arguments as
+//! a form, which sites of every version accept; the sign-in operations take
+//! named JSON arguments. This client hides both shapes behind one transport so
+//! native guests and the extension do not duplicate wire knowledge. Against a site that
 //! predates the sign-in operations it falls back to the REST handoff routes.
 //!
 //! The client owns no credential state: a restored bearer is supplied at
@@ -21,14 +21,24 @@ use crate::organizations::OrganizationSummary;
 use crate::organizations::ProjectDetails;
 use crate::releases::WebsiteRelease;
 
-/// Server function endpoint for the signed-in session.
+/// RPC operation that reads the signed-in session.
 pub const SESSION_PATH: &str = "/api/get_session";
-/// Server function endpoint for the user's organizations.
+/// RPC operation that reads the user's organizations.
 pub const ORGANIZATIONS_PATH: &str = "/api/list_organizations";
-/// Server function endpoint for one project.
+/// RPC operation that reads one organization.
+pub const ORGANIZATION_PATH: &str = "/api/organization_overview";
+/// RPC operation that reads one project.
 pub const PROJECT_PATH: &str = "/api/project_overview";
-/// Server function endpoint for the website release notes.
+/// RPC operation that reads the website release notes.
 pub const WEBSITE_RELEASES_PATH: &str = "/api/get_website_releases";
+/// The product reads, which a client session may call.
+pub const READ_PATHS: [&str; 5] = [
+	SESSION_PATH,
+	ORGANIZATIONS_PATH,
+	ORGANIZATION_PATH,
+	PROJECT_PATH,
+	WEBSITE_RELEASES_PATH,
+];
 /// RPC operation that exchanges a one-time code for a client session.
 pub const TOKEN_RPC_PATH: &str = "/api/client_session_token";
 /// RPC operation that revokes the caller's client session.
@@ -45,6 +55,13 @@ pub const CONNECT_PATH: &str = "/connect";
 
 const FORM_CONTENT_TYPE: &str = "application/x-www-form-urlencoded";
 const JSON_CONTENT_TYPE: &str = "application/json";
+
+/// The plain-text body that a failed product read answers with. Released
+/// clients show it as it is.
+#[must_use]
+pub fn read_failure(message: &str) -> String {
+	format!("ServerError|{message}")
+}
 
 /// A failure talking to the monochange HTTP surface.
 #[derive(Debug, Error)]

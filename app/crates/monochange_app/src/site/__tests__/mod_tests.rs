@@ -11,18 +11,29 @@ use axum::http::StatusCode;
 use axum::http::header::CONTENT_TYPE;
 use axum::http::header::LOCATION;
 use axum::http::header::ORIGIN;
+use httpmock::MockServer;
 use monochange_app_api::AppSecrets;
+use monochange_app_api::feedback;
 use monochange_app_api::sessions::Principal;
+use monochange_app_feedback::FeedbackKind;
+use monochange_app_feedback::FeedbackService;
+use monochange_app_feedback::FeedbackSubmission;
+use monochange_app_feedback::RuleBasedTriage;
+use monochange_app_feedback::ServiceError;
+use monochange_app_feedback::SubmitterIdentity;
 use monochange_projects::site::Account;
 use monochange_projects::site::Page;
 use rstest::rstest;
 use tower::ServiceExt;
 
 use super::*;
+use crate::server_fns::organizations;
+use crate::server_fns::organizations::ProjectForm;
 pub(crate) use crate::tests::SITE;
 pub(crate) use crate::tests::break_table;
 pub(crate) use crate::tests::browser;
 pub(crate) use crate::tests::connect;
+pub(crate) use crate::tests::owns;
 pub(crate) use crate::tests::workspace_state;
 
 /// `page` as the document a signed-out visitor receives at `path`.
@@ -36,6 +47,57 @@ pub(crate) fn document(page: Page, path: &str) -> String {
 			asset_root: monochange_projects::site::AssetRoot::default(),
 		},
 	)
+}
+
+/// A deployment where alice maintains the project `pocketbook`, which brings
+/// both of her repositories together.
+pub(crate) async fn project_state(github: Option<&MockServer>) -> Arc<AppState> {
+	let state = workspace_state(github).await;
+	connect(&state, 11, "alice", "User").await;
+	let form = ProjectForm {
+		name: "Pocketbook".to_owned(),
+		description: "Invoicing".to_owned(),
+		repositories: vec!["alice/one".to_owned(), "alice/two".to_owned()],
+	};
+	organizations::create_project(&state, 1, "alice", &form)
+		.await
+		.unwrap();
+
+	state
+}
+
+/// Files feedback on alice's project from outside the site, and returns its id.
+pub(crate) async fn receive(state: &AppState, kind: FeedbackKind, description: &str) -> String {
+	change_feedback(state, |service| {
+		service.receive(FeedbackSubmission {
+			kind,
+			description: description.to_owned(),
+			page: None,
+			attachments: Vec::new(),
+			submitter: SubmitterIdentity {
+				anonymous_id: "v-1".to_owned(),
+				email: None,
+			},
+			app_slug: feedback::PORTAL_APP.to_owned(),
+		})
+	})
+	.await
+	.id
+}
+
+/// Changes the feedback of alice's project directly.
+pub(crate) async fn change_feedback<R>(
+	state: &AppState,
+	change: impl FnMut(&mut FeedbackService<RuleBasedTriage>) -> Result<R, ServiceError>,
+) -> R {
+	let public = feedback::public_project(state, "alice", "pocketbook")
+		.await
+		.unwrap()
+		.unwrap();
+
+	feedback::update(state, &public.scope, change)
+		.await
+		.unwrap()
 }
 
 /// Saves a key of alice's and returns its id.

@@ -5,8 +5,17 @@ use leptoskit_web::html;
 
 use super::Visit;
 use super::icons;
-use crate::components::footer::LINKS;
-use crate::components::footer::SOURCE_URL;
+
+/// Source repository and contribution guide.
+pub const SOURCE_URL: &str = "https://github.com/monochange/monochange";
+
+/// Site destinations in footer order.
+const LINKS: [(&str, &str); 4] = [
+	("/install", "Install"),
+	("/book", "Docs"),
+	("/changelog", "Changelog"),
+	("/pricing", "Pricing"),
+];
 
 const LINK: &str = "hover:text-brand-600 dark:hover:text-brand-400";
 const INLINE_LINK: &str = "footer-link underline";

@@ -8,9 +8,12 @@
  * - [data-load]             replaced by the element with its id on that page
  * - form[data-filters]      narrows the lists in [data-account]
  * - [data-repositories]     one list, and how many of its rows a page shows
+ * - [data-picker-filter]    narrows the choices of its fieldset
  * - details[data-new-key]   holds a copy of #new-key-form while it is open
  * - button[data-copy-from]  copies the text of the element with this id
  */
+// oxlint-disable unicorn/consistent-function-scoping -- The function around a
+// classic script keeps its helpers out of the global scope.
 (() => {
 	const all = (selector, root = document) => [...root.querySelectorAll(selector)];
 	const parse = (html) => new DOMParser().parseFromString(html, "text/html");
@@ -69,14 +72,15 @@
 	};
 
 	const send = async (form) => {
-		const button = form.querySelector("button[data-pending]");
-		const label = button.firstElementChild.firstChild;
-		const text = label.data;
+		const button = form.querySelector("[type=submit]");
+		const { pending } = button.dataset;
+		const label = pending && button.firstElementChild.firstChild;
+		const text = label && label.data;
 		const action = form.getAttribute("action");
 		for (const failure of all("[data-failure]", form)) failure.remove();
 		form.dataset.busy = "";
 		button.setAttribute("aria-disabled", "true");
-		label.data = button.dataset.pending;
+		if (label) label.data = pending;
 		try {
 			const response = await fetch(form.action, {
 				method: "POST",
@@ -98,7 +102,7 @@
 			const find = (selector) =>
 				renewed.map((part) => part.querySelector(selector)).find((element) => element);
 			const next =
-				find("[autofocus]") || find(`form[action="${CSS.escape(action)}"] button[data-pending]`);
+				find("[autofocus]") || find(`form[action="${CSS.escape(action)}"] [type=submit]`);
 			if (next) next.focus();
 			announce(
 				renewed
@@ -112,7 +116,7 @@
 		} finally {
 			delete form.dataset.busy;
 			button.removeAttribute("aria-disabled");
-			label.data = text;
+			if (label) label.data = text;
 		}
 	};
 
@@ -170,21 +174,31 @@
 		const { search, account } = filters();
 		const filtered = search !== "" || account !== "";
 		let total = 0;
-		for (const card of all("[data-account]")) {
-			const list = card.querySelector("[data-repositories]");
+		for (const list of all("[data-repositories]")) {
+			const card = list.closest("[data-account]");
 			const page = reset ? 1 : currentPage(list);
 			const included = account === "" || card.dataset.account === account;
 			const count = included ? layOut(list, search, page) : 0;
+			total += count;
+			// A page about one account shows its list without a card.
+			if (!card) continue;
 			card.hidden = count === 0;
 			setNumber(card, "count", count);
 			if (reset && filtered) card.querySelector("details").open = true;
-			total += count;
 		}
 		setNumber(document, "total", total);
 		for (const text of all("[data-when]")) {
 			text.hidden = (text.dataset.when === "filtered") !== filtered;
 		}
 		for (const none of all("[data-no-matches]")) none.hidden = total !== 0;
+	};
+
+	// Choices that don't match stay checked, and the form still sends them.
+	const narrowChoices = (input) => {
+		const choices = input.closest("fieldset");
+		const rows = all("[data-name]", choices);
+		for (const row of rows) row.hidden = !matches(row.dataset.name, input.value.trim());
+		choices.querySelector(".repository-none").hidden = rows.some((row) => !row.hidden);
 	};
 
 	const narrow = () => {
@@ -206,7 +220,7 @@
 				.replaceAll("{id}", details.dataset.newKey)
 				.replaceAll("{name}", () => details.dataset.repository);
 		for (const element of all("*", form)) {
-			for (const attribute of [...element.attributes]) attribute.value = fill(attribute.value);
+			for (const attribute of element.attributes) attribute.value = fill(attribute.value);
 			for (const node of element.childNodes) {
 				if (node.nodeType === 3) node.data = fill(node.data);
 			}
@@ -268,6 +282,7 @@
 
 	document.addEventListener("input", (event) => {
 		if (event.target.closest("[data-filters]")) narrow();
+		if (event.target.closest("[data-picker-filter]")) narrowChoices(event.target);
 	});
 
 	document.addEventListener("change", (event) => {

@@ -87,8 +87,8 @@ pub const RELEASE_REQUEST_BODY_LIMIT: usize = 2 * 1024 * 1024;
 
 /// The machine-to-machine API routes served by the app.
 ///
-/// The router owns its state so it can be merged into the Leptos router
-/// without coupling the bot endpoints to the SSR state type.
+/// The router owns its state so it can be merged into the website router
+/// without coupling the bot endpoints to the pages.
 pub fn api_router(state: AppState) -> Router<()> {
 	Router::new()
 		.merge(embedded_api::iframe_router())

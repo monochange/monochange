@@ -198,11 +198,9 @@ async fn test_key(
 	let Some(user_id) = visit.user_id else {
 		return signed_out();
 	};
-	let outcome = match model_keys::probe_model_key(&state, user_id, key).await {
-		Ok(result) if result.ok => Ok("This key works. The provider answered.".to_owned()),
-		Ok(result) => Err(result.message),
-		Err(error) => Err(error.to_string()),
-	};
+	let outcome = model_keys::test_model_key(&state, user_id, key)
+		.await
+		.map_err(|error| error.to_string());
 	let answer = Answer::new(Place::Key(key), outcome);
 
 	render(&state, &visit, &answer, StatusCode::OK).await

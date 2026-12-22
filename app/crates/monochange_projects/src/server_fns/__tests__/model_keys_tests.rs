@@ -1,23 +1,15 @@
-//! Permission matrix, write-only secrecy, and validation tests for model key server functions.
+//! Permission matrix, write-only secrecy, and validation tests for model keys.
 
-#![cfg(not(target_arch = "wasm32"))]
 #![allow(clippy::disallowed_methods)]
 
 use std::sync::Arc;
 
-use axum::http::Request;
-use axum::http::header::COOKIE;
-use axum::http::header::ORIGIN;
 use httpmock::Method::GET;
 use httpmock::Method::POST;
 use httpmock::MockServer;
-use leptos::prelude::*;
-use leptos::reactive::computed::ScopedFuture;
 use monochange_app_api::AppSecrets;
 use monochange_app_api::AppState;
-use monochange_app_api::create_token;
 use monochange_app_api::model_proxy::ModelProxyOverrides;
-use monochange_app_api::oauth;
 use monochange_app_db::projects::AccountIdentity;
 use monochange_app_db::projects::GITHUB;
 use monochange_app_db::sql;
@@ -33,13 +25,13 @@ use super::create_user_model_key;
 use super::dashboard_model_config;
 use super::delete_organization_model_key;
 use super::delete_user_model_key;
-use super::get_organization_model_key;
 use super::list_user_model_key_links;
 use super::list_user_model_keys;
+use super::organization_model_key;
+use super::probe_model_key;
 use super::remove_user_model_key_link;
 use super::set_organization_model_key;
 use super::set_repository_model_link;
-use super::test_model_key;
 
 const SITE_ORIGIN: &str = "https://monochange.dev";
 
@@ -123,6 +115,7 @@ async fn test_state(github: &MockServer, provider: &MockServer) -> Arc<AppState>
 
 const ALICE: i32 = 1;
 const BOB: i32 = 2;
+const CHARLIE: i32 = 3;
 
 fn input(label: &str, provider: &str, base_url: &str, model: &str, api_key: &str) -> ModelKeyInput {
 	ModelKeyInput {
@@ -139,37 +132,6 @@ async fn dashboard_config(state: &AppState, user_id: i32) -> Result<DashboardMod
 	let repositories = crate::server_fns::repos::accessible_repositories(state, user_id).await?;
 
 	dashboard_model_config(state, user_id, &repositories).await
-}
-
-fn user_context(state: &Arc<AppState>, user_id: Option<i32>, origin: Option<&str>) -> Owner {
-	let owner = Owner::new();
-	let mut request = Request::new(());
-	if let Some(id) = user_id {
-		let (gh_id, login) = match id {
-			1 => (101, "alice"),
-			2 => (202, "bob"),
-			3 => (303, "charlie"),
-			_ => (999, "other"),
-		};
-		let token = create_token(&state.jwt_secret, id, gh_id, login, 0).unwrap();
-		request.headers_mut().insert(
-			COOKIE,
-			format!("{}={token}", oauth::SESSION_COOKIE_NAME)
-				.parse()
-				.unwrap(),
-		);
-	}
-	if let Some(origin) = origin {
-		request
-			.headers_mut()
-			.insert(ORIGIN, origin.parse().unwrap());
-	}
-	let (parts, ()) = request.into_parts();
-	owner.with(|| {
-		provide_context(state.clone());
-		provide_context(parts);
-	});
-	owner
 }
 
 async fn mock_org_memberships(github: &MockServer) {
@@ -223,8 +185,6 @@ async fn key_never_appears_in_any_serialized_response_and_users_are_isolated() {
 		.await;
 
 	let state = test_state(&github, &provider).await;
-	let alice = user_context(&state, Some(1), Some(SITE_ORIGIN));
-	let bob = user_context(&state, Some(2), Some(SITE_ORIGIN));
 
 	let raw_secret = "sk-or-v1-super-sensitive-user-key-9876";
 
@@ -262,18 +222,11 @@ async fn key_never_appears_in_any_serialized_response_and_users_are_isolated() {
 	assert!(bob_keys.is_empty());
 
 	// Alice can test her own key; Bob cannot.
-	let probe = alice
-		.with(|| ScopedFuture::new(test_model_key(created.id)))
-		.await
-		.unwrap();
+	let probe = probe_model_key(&state, ALICE, created.id).await.unwrap();
 	assert!(probe.ok);
 	assert!(!serde_json::to_string(&probe).unwrap().contains(raw_secret));
 
-	assert!(
-		bob.with(|| ScopedFuture::new(test_model_key(created.id)))
-			.await
-			.is_err()
-	);
+	assert!(probe_model_key(&state, BOB, created.id).await.is_err());
 
 	// Bob cannot delete Alice's key.
 	assert!(
@@ -356,33 +309,28 @@ async fn organization_key_permissions_allow_org_admins_and_reject_members_and_pe
 		.await;
 
 	let state = test_state(&github, &provider).await;
-	let alice = user_context(&state, Some(1), Some(SITE_ORIGIN));
-	let bob = user_context(&state, Some(2), Some(SITE_ORIGIN));
-	let charlie = user_context(&state, Some(3), Some(SITE_ORIGIN));
 	let org_secret = "sk-org-super-secret-4321";
 
 	// Ordinary org member (Bob) cannot set, read, or delete the org key, nor link a key to acme/core.
 	assert!(
-		bob.with(|| {
-			ScopedFuture::new(set_organization_model_key(
-				"acme".to_owned(),
-				"Unauthorized".to_owned(),
-				"opencode-go".to_owned(),
-				String::new(),
-				"deepseek-v4.1-flash".to_owned(),
-				org_secret.to_owned(),
-			))
-		})
+		set_organization_model_key(
+			&state,
+			BOB,
+			"acme",
+			&input(
+				"Unauthorized",
+				"opencode-go",
+				"",
+				"deepseek-v4.1-flash",
+				org_secret
+			)
+		)
 		.await
 		.is_err()
 	);
+	assert!(organization_model_key(&state, BOB, "acme").await.is_err());
 	assert!(
-		bob.with(|| ScopedFuture::new(get_organization_model_key("acme".to_owned())))
-			.await
-			.is_err()
-	);
-	assert!(
-		bob.with(|| ScopedFuture::new(delete_organization_model_key("acme".to_owned())))
+		delete_organization_model_key(&state, BOB, "acme")
 			.await
 			.is_err()
 	);
@@ -408,35 +356,37 @@ async fn organization_key_permissions_allow_org_admins_and_reject_members_and_pe
 
 	// Personal accounts cannot hold org keys.
 	assert!(
-		alice
-			.with(|| {
-				ScopedFuture::new(set_organization_model_key(
-					"alice".to_owned(),
-					"Personal".to_owned(),
-					"opencode-go".to_owned(),
-					String::new(),
-					"deepseek-v4.1-flash".to_owned(),
-					org_secret.to_owned(),
-				))
-			})
-			.await
-			.is_err()
+		set_organization_model_key(
+			&state,
+			ALICE,
+			"alice",
+			&input(
+				"Personal",
+				"opencode-go",
+				"",
+				"deepseek-v4.1-flash",
+				org_secret
+			)
+		)
+		.await
+		.is_err()
 	);
 
 	// Org admin (Alice) sets the org key.
-	let saved = alice
-		.with(|| {
-			ScopedFuture::new(set_organization_model_key(
-				"acme".to_owned(),
-				"Acme Org CI".to_owned(),
-				"opencode-go".to_owned(),
-				String::new(),
-				"deepseek-v4.1-flash".to_owned(),
-				org_secret.to_owned(),
-			))
-		})
-		.await
-		.unwrap();
+	let saved = set_organization_model_key(
+		&state,
+		ALICE,
+		"acme",
+		&input(
+			"Acme Org CI",
+			"opencode-go",
+			"",
+			"deepseek-v4.1-flash",
+			org_secret,
+		),
+	)
+	.await
+	.unwrap();
 	assert_eq!(saved.key_hint, "4321");
 	assert!(!serde_json::to_string(&saved).unwrap().contains(org_secret));
 
@@ -451,8 +401,7 @@ async fn organization_key_permissions_allow_org_admins_and_reject_members_and_pe
 
 	// Second active org admin (Charlie) can read, test, and remove the org key,
 	// while Bob (member) cannot test it.
-	let fetched = charlie
-		.with(|| ScopedFuture::new(get_organization_model_key("acme".to_owned())))
+	let fetched = organization_model_key(&state, CHARLIE, "acme")
 		.await
 		.unwrap()
 		.unwrap();
@@ -463,26 +412,14 @@ async fn organization_key_permissions_allow_org_admins_and_reject_members_and_pe
 			.contains(org_secret)
 	);
 
-	assert!(
-		charlie
-			.with(|| ScopedFuture::new(test_model_key(saved.id)))
-			.await
-			.unwrap()
-			.ok
-	);
-	assert!(
-		bob.with(|| ScopedFuture::new(test_model_key(saved.id)))
-			.await
-			.is_err()
-	);
+	assert!(probe_model_key(&state, CHARLIE, saved.id).await.unwrap().ok);
+	assert!(probe_model_key(&state, BOB, saved.id).await.is_err());
 
-	charlie
-		.with(|| ScopedFuture::new(delete_organization_model_key("acme".to_owned())))
+	delete_organization_model_key(&state, CHARLIE, "acme")
 		.await
 		.unwrap();
 	assert!(
-		alice
-			.with(|| ScopedFuture::new(get_organization_model_key("acme".to_owned())))
+		organization_model_key(&state, ALICE, "acme")
 			.await
 			.unwrap()
 			.is_none()
@@ -490,36 +427,10 @@ async fn organization_key_permissions_allow_org_admins_and_reject_members_and_pe
 }
 
 #[tokio::test]
-async fn rejects_unauthenticated_cross_origin_and_invalid_inputs() {
+async fn rejects_unsupported_providers_and_unsafe_base_urls() {
 	let github = MockServer::start_async().await;
 	let provider = MockServer::start_async().await;
 	let state = test_state(&github, &provider).await;
-
-	// The endpoints for organization keys check the session and the origin.
-	let anon = user_context(&state, None, Some(SITE_ORIGIN));
-	let error = anon
-		.with(|| ScopedFuture::new(test_model_key(1)))
-		.await
-		.unwrap_err()
-		.to_string();
-	assert!(error.contains("Authentication required"), "{error}");
-
-	let evil_origin = user_context(&state, Some(ALICE), Some("https://evil.example"));
-	let error = evil_origin
-		.with(|| {
-			ScopedFuture::new(set_organization_model_key(
-				"acme".to_owned(),
-				"Key".to_owned(),
-				"openrouter".to_owned(),
-				String::new(),
-				"deepseek/deepseek-v4.1-flash".to_owned(),
-				"sk-123456789012".to_owned(),
-			))
-		})
-		.await
-		.unwrap_err()
-		.to_string();
-	assert!(error.contains("Cross-origin request rejected"), "{error}");
 
 	// Unsupported provider ("claude") rejected.
 	assert!(
@@ -801,7 +712,6 @@ async fn list_dashboard_model_config_hides_org_repos_from_stale_installer_and_sh
 	let github = MockServer::start_async().await;
 	let provider = MockServer::start_async().await;
 	let state = test_state(&github, &provider).await;
-	let alice = user_context(&state, Some(1), Some("https://monochange.dev"));
 
 	// Alice is initially an active admin of acme (installation 3 has user_id = 1).
 	let active_mock = github
@@ -818,19 +728,20 @@ async fn list_dashboard_model_config_hides_org_repos_from_stale_installer_and_sh
 		.await;
 
 	// Configure an active organization key for acme.
-	alice
-		.with(|| {
-			ScopedFuture::new(set_organization_model_key(
-				"acme".to_owned(),
-				"Acme Org CI".to_owned(),
-				"opencode-go".to_owned(),
-				String::new(),
-				"deepseek-v4.1-flash".to_owned(),
-				"sk-org-secret-dashboard-leak-1234".to_owned(),
-			))
-		})
-		.await
-		.unwrap();
+	set_organization_model_key(
+		&state,
+		ALICE,
+		"acme",
+		&input(
+			"Acme Org CI",
+			"opencode-go",
+			"",
+			"deepseek-v4.1-flash",
+			"sk-org-secret-dashboard-leak-1234",
+		),
+	)
+	.await
+	.unwrap();
 
 	// As an active org admin, Alice sees both her personal repo (101) and acme/core (301)
 	// with using_organization_key = true.

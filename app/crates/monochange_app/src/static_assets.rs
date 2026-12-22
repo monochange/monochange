@@ -53,11 +53,10 @@ const IMMUTABLE: HeaderValue = HeaderValue::from_static("public, max-age=3153600
 
 /// The content version of everything under `/pkg/`.
 ///
-/// Documents reference the bundle through [`AssetVersion::root`], so a repeat
-/// visit loads the stylesheet, JavaScript, and WASM from the browser cache
-/// without a revalidation round trip. The version sits in the path rather than
-/// a query string because the split loader resolves its chunks and the entry
-/// module relative to its own URL: one versioned entry URL versions them all.
+/// Documents reference the stylesheet through [`AssetVersion::root`], so a
+/// repeat visit loads it from the browser cache without a revalidation round
+/// trip. The version sits in the path rather than a query string, so an address
+/// that a file refers to relative to itself has the same version.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct AssetVersion(Arc<str>);
 

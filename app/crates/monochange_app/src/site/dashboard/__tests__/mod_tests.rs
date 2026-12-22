@@ -2,7 +2,6 @@
 
 #![allow(clippy::disallowed_methods)]
 
-use httpmock::Method::GET;
 use httpmock::MockServer;
 use monochange_app_api::sessions::Principal;
 use monochange_app_db::model_keys as stored_keys;
@@ -13,22 +12,10 @@ use crate::site::tests::break_table;
 use crate::site::tests::browser;
 use crate::site::tests::connect;
 use crate::site::tests::open;
+use crate::site::tests::owns;
 use crate::site::tests::save_key;
 use crate::site::tests::submit;
 use crate::site::tests::workspace_state;
-
-/// Makes alice an owner of the organization `login` on GitHub.
-fn owns(github: &MockServer, login: &str, id: i64) {
-	github.mock(|when, then| {
-		when.method(GET)
-			.path(format!("/user/memberships/orgs/{login}"));
-		then.json_body(serde_json::json!({
-			"state": "active",
-			"role": "admin",
-			"organization": {"id": id},
-		}));
-	});
-}
 
 /// Alice's own account and the organization acme, with two repositories each.
 async fn two_accounts(github: &MockServer) -> (Arc<AppState>, [i32; 2], [i32; 2]) {

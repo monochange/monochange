@@ -1,148 +1,98 @@
 #![allow(clippy::disallowed_methods)]
-#![cfg(not(target_arch = "wasm32"))]
-
-use leptos::reactive::computed::ScopedFuture;
 
 use super::*;
-use crate::tests::feedback::context;
+use crate::tests::feedback::project;
 use crate::tests::feedback::state;
 
 #[tokio::test]
 async fn only_project_maintainers_can_manage_clients_workers_and_plans() {
 	let state = state().await;
 
-	for user in [None, Some(2), Some(3)] {
-		let (owner, _) = context(&state, user);
+	for user in [2, 3] {
+		assert!(embedded_console(&state, project(user)).await.is_err());
+
+		let policy = EmbeddedInput {
+			action: "policy".into(),
+			..EmbeddedInput::default()
+		};
 		assert!(
-			owner
-				.with(|| ScopedFuture::new(embedded_console("alice".into(), "pocketbook".into())))
-				.await
-				.is_err()
-		);
-		assert!(
-			owner
-				.with(|| {
-					ScopedFuture::new(embedded_action(
-						"alice".into(),
-						"pocketbook".into(),
-						"policy".into(),
-						None,
-						None,
-						None,
-						None,
-						None,
-						None,
-						None,
-						false,
-						None,
-					))
-				})
+			embedded_action(&state, project(user), &policy)
 				.await
 				.is_err()
 		);
 	}
 
-	let (owner, _) = context(&state, Some(1));
-	let registered = owner
-		.with(|| {
-			ScopedFuture::new(embedded_action(
-				"alice".into(),
-				"pocketbook".into(),
-				"register".into(),
-				None,
-				Some("Web".into()),
-				Some("accounts".into()),
-				Some("https://example.com".into()),
-				Some("both".into()),
-				None,
-				None,
-				false,
-				None,
-			))
-		})
-		.await
-		.unwrap();
+	let registered = embedded_action(
+		&state,
+		project(1),
+		&EmbeddedInput {
+			action: "register".into(),
+			name: Some("Web".into()),
+			namespace: Some("accounts".into()),
+			origins: Some("https://example.com".into()),
+			surfaces: Some("both".into()),
+			..EmbeddedInput::default()
+		},
+	)
+	.await
+	.unwrap();
 	let plaintext = registered.credential.unwrap();
 
-	let view = owner
-		.with(|| ScopedFuture::new(embedded_console("alice".into(), "pocketbook".into())))
-		.await
-		.unwrap();
+	let view = embedded_console(&state, project(1)).await.unwrap();
 	assert_eq!(view.integrations.len(), 1);
-	assert!(!serde_json::to_string(&view).unwrap().contains(&plaintext));
-	owner
-		.with(|| {
-			ScopedFuture::new(embedded_action(
-				"alice".into(),
-				"pocketbook".into(),
-				"policy".into(),
-				None,
-				None,
-				None,
-				None,
-				None,
-				Some("alice/web".into()),
-				None,
-				true,
-				Some(4),
-			))
-		})
-		.await
-		.unwrap();
-	let view = owner
-		.with(|| ScopedFuture::new(embedded_console("alice".into(), "pocketbook".into())))
-		.await
-		.unwrap();
+	assert!(!format!("{view:?}").contains(&plaintext));
+	embedded_action(
+		&state,
+		project(1),
+		&EmbeddedInput {
+			action: "policy".into(),
+			repository: Some("alice/web".into()),
+			automatic: true,
+			daily_limit: Some(4),
+			..EmbeddedInput::default()
+		},
+	)
+	.await
+	.unwrap();
+	let view = embedded_console(&state, project(1)).await.unwrap();
 	assert!(view.policy.automatic_features);
 	assert_eq!(view.policy.daily_limit, 4);
-	let paired = owner
-		.with(|| {
-			ScopedFuture::new(embedded_action(
-				"alice".into(),
-				"pocketbook".into(),
-				"pair_worker".into(),
-				None,
-				Some("Local".into()),
-				None,
-				None,
-				None,
-				Some("alice/web".into()),
-				None,
-				false,
-				None,
-			))
-		})
-		.await
-		.unwrap();
+	let paired = embedded_action(
+		&state,
+		project(1),
+		&EmbeddedInput {
+			action: "pair_worker".into(),
+			name: Some("Local".into()),
+			repository: Some("alice/web".into()),
+			..EmbeddedInput::default()
+		},
+	)
+	.await
+	.unwrap();
 
 	assert!(paired.credential.unwrap().starts_with("mcfp.1."));
 }
 
 async fn action(
-	state: &std::sync::Arc<monochange_app_api::AppState>,
+	state: &monochange_app_api::AppState,
 	command: &str,
 	id: Option<&str>,
 	surface: Option<&str>,
-) -> Result<EmbeddedReceipt, server_fn::ServerFnError> {
-	let (owner, _) = context(state, Some(1));
-	owner
-		.with(|| {
-			ScopedFuture::new(embedded_action(
-				"alice".into(),
-				"pocketbook".into(),
-				command.into(),
-				id.map(str::to_owned),
-				Some("App".into()),
-				Some("accounts".into()),
-				Some("https://example.com".into()),
-				surface.map(str::to_owned),
-				Some("alice/web".into()),
-				Some("Maintainer verified the worker stopped".into()),
-				false,
-				Some(4),
-			))
-		})
-		.await
+) -> Result<EmbeddedReceipt, Refusal> {
+	let input = EmbeddedInput {
+		action: command.into(),
+		id: id.map(str::to_owned),
+		name: Some("App".into()),
+		namespace: Some("accounts".into()),
+		origins: Some("https://example.com".into()),
+		surfaces: surface.map(str::to_owned),
+		repository: Some("alice/web".into()),
+		rationale: Some("Maintainer verified the worker stopped".into()),
+		automatic: false,
+		daily_limit: Some(4),
+	};
+
+	embedded_action(state, project(1), &input).await
 }
 
 #[tokio::test]
@@ -167,12 +117,8 @@ async fn integration_actions_enforce_form_choices_and_revoke_credentials() {
 			.is_err()
 	);
 	assert!(action(&state, "unknown", None, None).await.is_err());
-	let (owner, _) = context(&state, Some(1));
 
-	let data = owner
-		.with(|| ScopedFuture::new(embedded_console("alice".into(), "pocketbook".into())))
-		.await
-		.unwrap();
+	let data = embedded_console(&state, project(1)).await.unwrap();
 	let id = &data.integrations[0].id;
 	assert!(
 		action(&state, "rotate", Some(id), None)
@@ -348,14 +294,10 @@ async fn worker_console_omits_credentials_and_lease_secrets() {
 	})
 	.await
 	.unwrap();
-	let (owner, _) = context(&state, Some(1));
-	let data = owner
-		.with(|| ScopedFuture::new(embedded_console("alice".into(), "pocketbook".into())))
-		.await
-		.unwrap();
-	let json = serde_json::to_string(&data).unwrap();
-	assert!(!json.contains("private-worker-digest"));
-	assert!(!json.contains("private-lease-digest"));
+	let data = embedded_console(&state, project(1)).await.unwrap();
+	let shown = format!("{data:?}");
+	assert!(!shown.contains("private-worker-digest"));
+	assert!(!shown.contains("private-lease-digest"));
 
 	assert_eq!(data.workers[0].last_seen, "");
 	action(&state, "revoke_worker", Some("worker"), None)
@@ -370,27 +312,18 @@ async fn worker_console_omits_credentials_and_lease_secrets() {
 #[tokio::test]
 async fn invalid_budgets_and_stale_recovery_commands_are_rejected() {
 	let state = state().await;
-	let (owner, _) = context(&state, Some(1));
 	assert!(
-		owner
-			.with(|| {
-				ScopedFuture::new(embedded_action(
-					"alice".into(),
-					"pocketbook".into(),
-					"policy".into(),
-					None,
-					None,
-					None,
-					None,
-					None,
-					None,
-					None,
-					false,
-					Some(0),
-				))
-			})
-			.await
-			.is_err()
+		embedded_action(
+			&state,
+			project(1),
+			&EmbeddedInput {
+				action: "policy".into(),
+				daily_limit: Some(0),
+				..EmbeddedInput::default()
+			}
+		)
+		.await
+		.is_err()
 	);
 	let item = crate::tests::feedback::submit(
 		&state,

@@ -1,5 +1,5 @@
 //! Pure wire DTOs for client session handoff, available without the crypto/URL
-//! dependencies of the `client` feature so browser WASM entries stay lean.
+//! dependencies of the `client` feature so clients that don't sign in stay lean.
 
 use std::fmt;
 

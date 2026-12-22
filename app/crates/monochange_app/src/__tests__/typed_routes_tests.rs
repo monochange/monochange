@@ -11,7 +11,7 @@ use crate::typed_routes::is_connect_return;
 use crate::typed_routes::parse;
 use crate::typed_routes::recognized_path;
 
-/// The website paths `site` and the Leptos route tree in `app.rs` register.
+/// The website paths that `site` registers.
 const WEBSITE_PATHS: &[&str] = &[
 	"/",
 	"/dashboard",
@@ -124,7 +124,7 @@ fn the_generated_map_covers_the_website_paths() {
 	generated.sort();
 	generated.dedup();
 
-	let mut leptos = WEBSITE_PATHS
+	let mut registered = WEBSITE_PATHS
 		.iter()
 		.copied()
 		.filter(|path| {
@@ -140,10 +140,10 @@ fn the_generated_map_covers_the_website_paths() {
 			}
 		})
 		.collect::<Vec<_>>();
-	leptos.sort();
-	leptos.dedup();
+	registered.sort();
+	registered.dedup();
 
-	assert_eq!(generated, leptos);
+	assert_eq!(generated, registered);
 }
 
 #[test]
@@ -209,9 +209,8 @@ fn generated_http_paths_expand_only_the_book_catch_all() {
 #[test]
 fn the_pinned_generator_catch_all_still_drops_its_prefix() {
 	// `Pattern::axum_path` writes a trailing catch-all as `/{*name}`, which
-	// would swallow `/pkg` and bypass the per-path middleware. Keep the
-	// generated list out of the SSR router and register the Leptos tree
-	// instead; this test makes the deliberate divergence explicit.
+	// would swallow `/pkg` and bypass the per-path middleware. `http_paths`
+	// corrects that entry; this test makes the deliberate divergence explicit.
 	let generated = crate::routes::axum_route_list();
 	assert!(
 		generated.contains(&"/{*chapter}".to_owned()),

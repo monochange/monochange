@@ -1,25 +1,20 @@
-//! Repository management server functions.
+//! The repositories an account can manage.
 
 #[cfg(test)]
 #[path = "__tests__/repos_tests.rs"]
 mod tests;
 
-use leptos::server;
 pub use monochange_shared::RepoInfo;
-#[cfg(not(target_arch = "wasm32"))]
 use serde::Deserialize;
 
-#[cfg(not(target_arch = "wasm32"))]
 use super::Refusal;
 
 /// Maximum number of legacy installations reconciled with GitHub in one
 /// dashboard request.
-#[cfg(not(target_arch = "wasm32"))]
 const MAX_LEGACY_INSTALLATIONS_PER_RESYNC: usize = 20;
 
 /// A repository the signed-in user may manage, with the identities projects
 /// and organisations are keyed by.
-#[cfg(not(target_arch = "wasm32"))]
 #[derive(Debug, Clone)]
 pub struct AccessibleRepository {
 	pub info: RepoInfo,
@@ -31,7 +26,6 @@ pub struct AccessibleRepository {
 	pub organization_id: Option<i32>,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 impl monochange_app_db::sql::FromRow for AccessibleRepository {
 	fn from_row(row: &mut monochange_app_db::sql::Row) -> Result<Self, monochange_app_db::DbError> {
 		Ok(Self {
@@ -53,26 +47,8 @@ impl monochange_app_db::sql::FromRow for AccessibleRepository {
 	}
 }
 
-/// The signed-in user's id, or `None` without a session cookie.
-///
-/// # Errors
-/// Returns `Invalid session` for a forged, expired, or orphaned token.
-#[cfg(not(target_arch = "wasm32"))]
-pub async fn signed_in_user_id() -> Result<Option<i32>, Refusal> {
-	let principal = super::principal().await?;
-
-	match principal {
-		monochange_app_api::sessions::Principal::Anonymous => Ok(None),
-		// Both a rejected credential and a stale one refuse to authorize.
-		monochange_app_api::sessions::Principal::Invalid
-		| monochange_app_api::sessions::Principal::Stale => Err(Refusal::new("Invalid session")),
-		_ => Ok(principal.user_id()),
-	}
-}
-
 /// Log a repository database failure internally and return a stable generic
 /// storage error to browser callers without exposing `SQLite` or schema details.
-#[cfg(not(target_arch = "wasm32"))]
 fn storage_err(error: impl std::error::Error) -> Refusal {
 	tracing::error!(error = %monochange_app_db::describe(&error), "repository database error");
 	Refusal::new("Repository storage is temporarily unavailable.")
@@ -80,7 +56,6 @@ fn storage_err(error: impl std::error::Error) -> Refusal {
 
 /// Every repository the user installed, minus organisation repositories they
 /// no longer own.
-#[cfg(not(target_arch = "wasm32"))]
 pub async fn accessible_repositories(
 	state: &monochange_app_api::AppState,
 	user_id: i32,
@@ -192,7 +167,6 @@ pub async fn accessible_repositories(
 /// `github_account_id` before their provider identity authorizes access.
 /// Failed lookups or conflicting accounts leave the row unchanged so access
 /// fails closed.
-#[cfg(not(target_arch = "wasm32"))]
 async fn link_legacy_installations(
 	state: &monochange_app_api::AppState,
 	repositories: &mut [AccessibleRepository],
@@ -270,32 +244,12 @@ async fn link_legacy_installations(
 	Ok(())
 }
 
-#[cfg_attr(
-	not(target_arch = "wasm32"),
-	monochange_rpc_macros::api(crate = "leptoskit_rpc", tag = "repos")
-)]
-#[server(endpoint = "list_repos")]
-pub async fn list_repos() -> Result<Vec<RepoInfo>, server_fn::ServerFnError> {
-	use std::sync::Arc;
-
-	let state: Arc<monochange_app_api::AppState> = leptos::prelude::expect_context();
-	let Some(user_id) = signed_in_user_id().await? else {
-		return Ok(vec![]);
-	};
-	Ok(accessible_repositories(&state, user_id)
-		.await?
-		.into_iter()
-		.map(|repository| repository.info)
-		.collect())
-}
-
 // An installer can leave an organization while its app remains installed.
 // Verify their current owner role rather than treating that old link as access.
 // Bind the returned account ID too, because GitHub logins can be reused.
 // Concurrent requests for the exact same `(organization, expected_id, token)`
 // coalesce onto one live GitHub check and remove the entry as soon as it
 // completes, keeping zero cross-request staleness.
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) async fn organization_owner(
 	state: &monochange_app_api::AppState,
 	access_token: &str,
@@ -351,7 +305,6 @@ pub(crate) async fn organization_owner(
 	}
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 async fn fetch_organization_owner(
 	state: &monochange_app_api::AppState,
 	access_token: &str,
@@ -410,16 +363,4 @@ async fn fetch_organization_owner(
 	Ok(membership.state == "active"
 		&& membership.role == "admin"
 		&& membership.organization.id == expected_id)
-}
-
-#[cfg_attr(
-	not(target_arch = "wasm32"),
-	monochange_rpc_macros::api(crate = "leptoskit_rpc", tag = "repos")
-)]
-#[server(endpoint = "get_repo")]
-pub async fn get_repo(full_name: String) -> Result<Option<RepoInfo>, server_fn::ServerFnError> {
-	Ok(list_repos()
-		.await?
-		.into_iter()
-		.find(|repository| repository.github_full_name == full_name))
 }

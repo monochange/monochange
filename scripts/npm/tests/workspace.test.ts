@@ -99,7 +99,7 @@ const keys = (list: string, extra = "") => `
 		<p>${list}</p>
 		<form id="save" data-parts="keys" action="/account/keys">
 			<input name="label" value="Fresh key">
-			<button data-pending="Saving…"><span>Save<span> key</span></span></button>
+			<button type="submit" data-pending="Saving…"><span>Save<span> key</span></span></button>
 		</form>
 	</div>
 	<p id="untouched">Before</p>`;
@@ -135,10 +135,23 @@ test("a form renews only its parts and keeps everything else", async () => {
 	expect(app.text("#save button")).toBe("Save key");
 });
 
+test("a button without another label keeps its own while its form is sent", async () => {
+	const form = (state: string) =>
+		`<form id="vote" data-parts="vote" action="/vote"><button type="submit">${state}</button></form>`;
+	const app = setup(form("Vote"), { answers: [page(form("Voted"))] });
+	app.fire("#vote", "submit");
+	expect(app.text("#vote button")).toBe("Vote");
+	expect(app.find("#vote button").getAttribute("aria-disabled")).toBe("true");
+	await settle();
+
+	expect(app.text("#vote button")).toBe("Voted");
+	expect(app.document.activeElement).toBe(app.find("#vote button"));
+});
+
 test("a part can be the status itself, and an answer can choose the focus", async () => {
 	const status = (text: string) => `<p id="note" role="status">${text}</p>
 		<div id="rows">
-			<form data-parts="note rows gone" action="/rows"><button data-pending="…"><span>Go</span></button></form>
+			<form data-parts="note rows gone" action="/rows"><button type="submit" data-pending="…"><span>Go</span></button></form>
 			<select ${text && "autofocus"}></select>
 		</div>`;
 	const app = setup(status(""), { answers: [page(status("Added."))] });
@@ -222,7 +235,7 @@ const lists = `
 		<ul>${card("acme", ["api", "web", "web-admin", "docs", "cli"])}${card("zeta", ["web"])}</ul>
 		<div data-no-matches hidden>Nothing</div>
 	</div>
-	<form id="save" data-parts="results" action="/save"><button data-pending="…"><span>Save</span></button></form>`;
+	<form id="save" data-parts="results" action="/save"><button type="submit" data-pending="…"><span>Save</span></button></form>`;
 
 const shown = (app: ReturnType<typeof setup>, account: string) =>
 	[...app.document.querySelectorAll(`[data-account=${account}] [data-name]`)]
@@ -284,6 +297,44 @@ test("a list turns its pages and stays on one when it's renewed", async () => {
 	app.fire("#save", "submit");
 	await settle();
 	expect(shown(app, "acme")).toEqual(["acme/cli"]);
+});
+
+test("a page about one account narrows its list without a card", () => {
+	const app = setup(`
+		<form data-filters><input name="q" value="web"></form>
+		<div data-repositories="2">
+			<ul>${row("acme/api")}${row("acme/web")}</ul>
+			<p class="repository-none" hidden>No match for <span data-search></span></p>
+			<nav class="pager"><span data-page>1</span></nav>
+		</div>
+		<p><span data-total></span></p>`);
+	app.fire("[name=q]", "input");
+
+	expect(app.find("[data-name='acme/api']").hidden).toBe(true);
+	expect(app.find("[data-name='acme/web']").hidden).toBe(false);
+	expect(app.text("[data-total]")).toBe("1");
+});
+
+test("a filter hides choices without changing them", () => {
+	const choice = (name: string) =>
+		`<label data-name="${name}"><input type="checkbox" name="repositories" value="${name}" checked>${name}</label>`;
+	const app = setup(`
+		<fieldset>
+			<label data-picker-filter><input type="search"></label>
+			${choice("acme/api")}${choice("acme/web")}
+			<p class="repository-none" hidden>No match</p>
+		</fieldset>`);
+	const search = app.find<HTMLInputElement>("[type=search]");
+	search.value = " API ";
+	app.fire("[type=search]", "input");
+	expect(app.find("[data-name='acme/api']").hidden).toBe(false);
+	expect(app.find("[data-name='acme/web']").hidden).toBe(true);
+	expect(app.find<HTMLInputElement>("[value='acme/web']").checked).toBe(true);
+	expect(app.find(".repository-none").hidden).toBe(true);
+
+	search.value = "nothing";
+	app.fire("[type=search]", "input");
+	expect(app.find(".repository-none").hidden).toBe(false);
 });
 
 const PROVIDERS = `

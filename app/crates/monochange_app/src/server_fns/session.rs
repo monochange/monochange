@@ -16,6 +16,9 @@ use monochange_app_db::client_sessions;
 use monochange_projects::server_fns::Refusal;
 use monochange_shared::ClientKind;
 use monochange_shared::ClientSessionInfo;
+use monochange_shared::api::read_failure;
+
+use super::reads::is_read_path;
 
 /// The devices signed in to the account `user_id`, without their tokens.
 ///
@@ -76,16 +79,6 @@ fn unavailable(error: &monochange_app_db::DbError, message: &str) -> Refusal {
 	Refusal::new(message)
 }
 
-/// Server function paths a client token may call. Everything else is
-/// browser-only.
-const CLIENT_ALLOWED_PATHS: &[&str] = &[
-	<crate::server_fns::auth::GetSession as server_fn::ServerFn>::PATH,
-	<crate::server_fns::organizations::ListOrganizations as server_fn::ServerFn>::PATH,
-	<crate::server_fns::organizations::OrganizationOverview as server_fn::ServerFn>::PATH,
-	<crate::server_fns::organizations::ProjectOverview as server_fn::ServerFn>::PATH,
-	<crate::server_fns::releases::GetWebsiteReleases as server_fn::ServerFn>::PATH,
-];
-
 /// Reject a client token that targets a browser-only path. Mounted after the
 /// principal middleware, which stores the resolved principal in the request.
 pub async fn bearer_gate(
@@ -106,18 +99,17 @@ pub async fn bearer_gate(
 	}
 
 	// The sign-in RPC operations answer like the REST handoff routes: a
-	// revoked bearer may still revoke, so they skip the server-function 401.
+	// revoked bearer may still revoke, so they skip the 401 below.
 	let is_handoff = path == client_auth::TOKEN_PATH
 		|| path == client_auth::REVOKE_PATH
 		|| path == client_auth::APPROVE_PATH
 		|| crate::server_fns::client_handoff::is_handoff_path(&path);
 	// The hosted feedback frame's operation takes the website session, so a
-	// client token may no more call it than a browser-only server function.
-	let is_server_fn = !is_handoff
-		&& (server_fn_paths().contains(path.as_str())
-			|| crate::server_fns::feedback_sdk::is_iframe_session_path(&path));
+	// client token may not call it.
+	let is_read = is_read_path(&path);
+	let is_frame = crate::server_fns::feedback_sdk::is_iframe_session_path(&path);
 
-	if !is_server_fn && !is_handoff {
+	if !is_read && !is_frame && !is_handoff {
 		return next.run(request).await;
 	}
 
@@ -125,17 +117,15 @@ pub async fn bearer_gate(
 		return gate_rejection(
 			StatusCode::INTERNAL_SERVER_ERROR,
 			"authorization unavailable",
-			is_server_fn,
+			is_read,
 		);
 	};
 
 	// A presented bearer that failed resolution is a rejected credential,
 	// not an anonymous request: the read-only surface answers 401 instead
-	// of each server function reporting a generic error. The resolver
-	// already guaranteed the bearer never fell back to a cookie. A forged
-	// cookie (no Authorization header) keeps reaching the server functions
-	// so the pinned browser signed-out UX is unchanged.
-	if is_server_fn
+	// of each operation reporting a generic error. The resolver already
+	// guaranteed the bearer never fell back to a cookie.
+	if !is_handoff
 		&& matches!(principal, Principal::Invalid)
 		&& request
 			.headers()
@@ -144,7 +134,7 @@ pub async fn bearer_gate(
 		return gate_rejection(
 			StatusCode::UNAUTHORIZED,
 			"invalid or expired credentials",
-			is_server_fn,
+			is_read,
 		);
 	}
 
@@ -152,7 +142,7 @@ pub async fn bearer_gate(
 		return next.run(request).await;
 	}
 
-	let allowed = CLIENT_ALLOWED_PATHS.contains(&path.as_str())
+	let allowed = is_read
 		|| path == client_auth::REVOKE_PATH
 		|| crate::server_fns::client_handoff::is_revoke_path(&path);
 	if allowed {
@@ -162,37 +152,20 @@ pub async fn bearer_gate(
 	gate_rejection(
 		StatusCode::FORBIDDEN,
 		"client credentials cannot use this endpoint",
-		is_server_fn,
+		is_read,
 	)
 }
 
-fn server_fn_paths() -> &'static std::collections::HashSet<&'static str> {
-	static PATHS: std::sync::LazyLock<std::collections::HashSet<&'static str>> =
-		std::sync::LazyLock::new(|| {
-			server_fn::axum::server_fn_paths()
-				.map(|(path, _)| path)
-				.collect()
-		});
-	&PATHS
-}
-
+/// Refuses a request in the body that the callers of its path read.
 fn gate_rejection(
 	status: axum::http::StatusCode,
 	message: &str,
-	is_server_fn: bool,
+	is_read: bool,
 ) -> axum::response::Response {
 	use axum::response::IntoResponse;
-	use server_fn::error::FromServerFnError;
 
-	if is_server_fn {
-		let parts = server_fn::ServerFnError::new(message.to_string()).ser();
-		let mut response = (
-			[(axum::http::header::CONTENT_TYPE, parts.content_type)],
-			axum::body::Body::from(parts.body),
-		)
-			.into_response();
-		*response.status_mut() = status;
-		response
+	if is_read {
+		(status, read_failure(message)).into_response()
 	} else {
 		(status, axum::Json(serde_json::json!({ "error": message }))).into_response()
 	}

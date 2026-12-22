@@ -1,6 +1,6 @@
 # deploy monochange.dev
 
-The website release job deploys the shared server, both browser bundles and the [assistant plugins](deploy/MCP.md) to leptoskit Cloud. Follow the [Cloud runbook](deploy/CLOUD.md) to migrate the existing logins, verify backups, switch traffic and recover from a failed rollout. The DigitalOcean host remains the source for the initial import and a manual fallback.
+The website release job deploys the server, its site and the [assistant plugins](deploy/MCP.md) to leptoskit Cloud. Follow the [Cloud runbook](deploy/CLOUD.md) to migrate the existing logins, verify backups, switch traffic and recover from a failed rollout. The DigitalOcean host remains the source for the initial import and a manual fallback.
 
 - [Release-day checklist](#release-day-checklist): what to do before merging a release PR that bumps `monochange_app`.
 - [How a release reaches production](#how-a-release-reaches-production): the automated path, step by step.
@@ -188,7 +188,7 @@ Use one `NAME=value` per line, for example `MONOCHANGE_TOKEN_REPOSITORIES=monoch
 | `MONOCHANGE_APP_AUTOMATION`           | off                                             | Background release-automation worker, tuned by `MONOCHANGE_APP_AUTOMATION_MODE` (`dry-run`), `MONOCHANGE_APP_AUTOMATION_TICK_SECONDS` (`30`), and `MONOCHANGE_APP_AUTOMATION_WORKER_ID`. Only dry-run mode exists, so leave it off in production. An invalid value stops startup. |
 | `RUST_LOG`                            | `info` (image default)                          | Log filter, for example `info,monochange_app=debug` while debugging.                                                                                                                                                                                                              |
 
-Compose sets `MONOSECRET_PROFILE=production`, `DATABASE_URL`, and `OP_SERVICE_ACCOUNT_TOKEN_FILE` itself; the image sets `LEPTOS_*` and `PORT`. Do not override them in `app.env`.
+Compose sets `MONOSECRET_PROFILE=production`, `DATABASE_URL`, and `OP_SERVICE_ACCOUNT_TOKEN_FILE` itself; the image sets `LEPTOSKIT_SITE_ROOT` and `PORT`. Do not override them in `app.env`.
 
 ### how secrets reach the app
 
@@ -205,7 +205,7 @@ If the logs warn that the GitHub App credentials are not configured, the dashboa
 
 ### API rate limits
 
-The app limits Leptos server functions, REST endpoints under `/api`, and the `/login` and `/auth/callback` pages before server rendering. OAuth pages always use the address bucket, including for signed-in visitors. Other pages, `/pkg` assets, `/health`, and `/api/github/webhooks` are never limited: GitHub doesn't redeliver a dropped webhook on its own, and each delivery is already authenticated by its signature.
+The app limits the RPC operations and REST endpoints under `/api`, the `/login` and `/auth/callback` pages, and the page routes that change something or look something up at GitHub. OAuth pages always use the address bucket, including for signed-in visitors. Other pages, `/pkg` assets, `/health`, and `/api/github/webhooks` are never limited: GitHub doesn't redeliver a dropped webhook on its own, and each delivery is already authenticated by its signature.
 
 | Client                    | Counted by                       | Sustained      | Burst |
 | ------------------------- | -------------------------------- | -------------- | ----- |

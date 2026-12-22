@@ -6,7 +6,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, test } from "vitest";
 
-import { EAGER_WASM_ENTRIES, checkAssetBudgets, listSiteFiles } from "../../benchmark-website.ts";
+import { checkAssetBudgets, listSiteFiles } from "../../benchmark-website.ts";
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "../../..");
 
@@ -39,89 +39,47 @@ describe("benchmark-website asset accounting", () => {
 		return root;
 	}
 
-	test("excludes precompressed twins from every raw total", () => {
+	test("counts nested files once, whatever encodings they ship in", () => {
 		const root = site("twins", {
-			"site/monochange_app_bg.wasm": 1_000,
-			"site/monochange_app_bg.wasm.br": 500,
-			"site/monochange_app_bg.wasm.gz": 400,
-			"site/monochange_app.js": 600,
-			"site/monochange_app.js.br": 300,
+			"site/monochange_app.css": 1_000,
+			"site/monochange_app.css.br": 500,
+			"site/monochange_app.css.gz": 400,
+			"loader.js": 600,
+			"loader.js.br": 300,
 		});
 		const files = listSiteFiles(root);
 		const violations: string[] = [];
 		const totals = checkAssetBudgets(
-			budgets({ pkgTotalBytes: 2_000, pkgWasmBytes: 1_500, pkgJsBytes: 1_000 }),
+			budgets({ pkgTotalBytes: 1_600, pkgCssBytes: 1_000, pkgJsBytes: 600 }),
 			files,
 			violations,
 		);
 
-		assert.deepEqual(files.map((file) => file.name).toSorted(), [
-			"site/monochange_app.js",
-			"site/monochange_app_bg.wasm",
-		]);
-		assert.equal(totals.totalBytes, 1_600);
-		assert.equal(totals.wasmBytes, 1_000);
-		assert.equal(totals.jsBytes, 600);
-		assert.deepEqual(violations, [
-			"missing eager wasm entry bundle(s): projects/monochange_projects_web_bg.wasm",
-		]);
-	});
-
-	test("counts nested namespaces in the raw totals", () => {
-		const root = site("nested", {
-			"site/monochange_app_bg.wasm": 1_000,
-			"projects/monochange_projects_web_bg.wasm": 800,
-			"projects/chunk_5.wasm": 200,
-		});
-		const files = listSiteFiles(root);
-		const violations: string[] = [];
-		const totals = checkAssetBudgets(budgets({}), files, violations);
-
-		assert.equal(totals.wasmBytes, 2_000);
-		assert.equal(totals.totalBytes, 2_000);
-		// No asset budgets are set beyond the eager entries, which both fit.
+		assert.deepEqual(
+			files.map((file) => file.name),
+			["site/monochange_app.css", "loader.js"],
+		);
+		assert.deepEqual(totals, { totalBytes: 1_600, jsBytes: 600, cssBytes: 1_000 });
 		assert.deepEqual(violations, []);
 	});
 
 	test("fails when any raw total exceeds its budget", () => {
 		const root = site("over-budget", {
-			"site/monochange_app_bg.wasm": 2_000,
-			"site/monochange_app.js": 2_000,
-			"projects/monochange_projects_web_bg.wasm": 500,
+			"site/monochange_app.css": 2_000,
+			"site/client.js": 2_000,
+			"site/client_bg.wasm": 500,
 		});
 		const violations: string[] = [];
 		checkAssetBudgets(
-			budgets({ pkgTotalBytes: 4_000, pkgWasmBytes: 2_000, pkgJsBytes: 1_000 }),
+			budgets({ pkgTotalBytes: 4_000, pkgCssBytes: 1_500, pkgJsBytes: 1_000 }),
 			listSiteFiles(root),
 			violations,
 		);
 
 		assert.deepEqual(violations, [
 			"pkgTotalBytes 4500 exceeds budget 4000",
-			"pkgWasmBytes 2500 exceeds budget 2000",
 			"pkgJsBytes 2000 exceeds budget 1000",
-		]);
-	});
-
-	test("checks every real eager wasm entry against the eager budget", () => {
-		const root = site("eager", {
-			"site/monochange_app_bg.wasm": 2_100_000,
-			"projects/monochange_projects_web_bg.wasm": 2_300_000,
-		});
-		const violations: string[] = [];
-		checkAssetBudgets(budgets({ pkgEagerWasmBytes: 2_200_000 }), listSiteFiles(root), violations);
-
-		// Each entry must fit on its own: the projects entry busts the limit
-		// even though the website entry fits.
-		assert.deepEqual(violations, [
-			"pkgEagerWasmBytes projects/monochange_projects_web_bg.wasm 2300000 exceeds budget 2200000",
-		]);
-	});
-
-	test("the eager entry names match both frontend namespaces", () => {
-		assert.deepEqual(EAGER_WASM_ENTRIES, [
-			"site/monochange_app_bg.wasm",
-			"projects/monochange_projects_web_bg.wasm",
+			"pkgCssBytes 2000 exceeds budget 1500",
 		]);
 	});
 
@@ -135,6 +93,6 @@ describe("benchmark-website asset accounting", () => {
 		);
 
 		assert.notEqual(result.status, 0);
-		assert.match(result.stderr, /missing .*pkg; build both frontends first/);
+		assert.match(result.stderr, /missing .*pkg; build the website first/);
 	});
 });
