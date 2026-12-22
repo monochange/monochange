@@ -1,5 +1,5 @@
-//! Read-only release cohort inspection (`monochange cohorts list`) and L3
-//! interim guard enforcement helpers.
+//! Release cohort inspection (`monochange cohorts list`), selector
+//! validation, all-cohort dry-run rendering, and interim guard helpers.
 
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
@@ -200,26 +200,37 @@ pub(crate) fn render_all_cohort_plans_text(plans: &[CohortDryRunPlan]) -> String
 			Some(entry.prepared_release.release_targets.len()),
 		);
 
-		if entry.prepared_release.release_targets.is_empty()
-			&& entry.prepared_release.released_packages.is_empty()
-		{
-			report.indented("No release planned", Tone::Muted);
-			continue;
-		}
+		let release = &entry.prepared_release;
 
-		let rows = entry
-			.prepared_release
-			.release_targets
-			.iter()
-			.map(|target| {
-				vec![
-					TableCell::new(&target.id, Tone::Heading),
-					TableCell::new(&target.tag_name, Tone::Value),
-					TableCell::new(target.kind.to_string(), Tone::Muted),
-				]
-			})
-			.collect::<Vec<_>>();
-		report.table(&rows);
+		// A package can release without a target, for example when it has no
+		// planned version, so missing targets alone do not mean an empty plan.
+		match (
+			release.release_targets.as_slice(),
+			release.released_packages.as_slice(),
+		) {
+			([], []) => report.indented("No release planned", Tone::Muted),
+
+			([], packages) => {
+				report.indented(
+					&format!("Packages without a release target: {}", packages.join(", ")),
+					Tone::Plain,
+				);
+			}
+
+			(targets, _) => {
+				let rows = targets
+					.iter()
+					.map(|target| {
+						vec![
+							TableCell::new(&target.id, Tone::Heading),
+							TableCell::new(&target.tag_name, Tone::Value),
+							TableCell::new(target.kind.to_string(), Tone::Muted),
+						]
+					})
+					.collect::<Vec<_>>();
+				report.table(&rows);
+			}
+		}
 	}
 
 	report.summary(
@@ -249,18 +260,29 @@ pub(crate) fn render_all_cohort_plans_markdown(
 		lines.push(format!("## Cohort `{}`", entry.cohort));
 		lines.push(String::new());
 
-		if entry.prepared_release.release_targets.is_empty()
-			&& entry.prepared_release.released_packages.is_empty()
-		{
-			lines.push("- No release planned".to_string());
-			continue;
-		}
+		let release = &entry.prepared_release;
 
-		for target in &entry.prepared_release.release_targets {
-			lines.push(format!(
-				"- **{} `{}`** → `{}`",
-				target.kind, target.id, target.tag_name
-			));
+		match (
+			release.release_targets.as_slice(),
+			release.released_packages.as_slice(),
+		) {
+			([], []) => lines.push("- No release planned".to_string()),
+
+			([], packages) => {
+				lines.push(format!(
+					"- Packages without a release target: `{}`",
+					packages.join("`, `")
+				));
+			}
+
+			(targets, _) => {
+				lines.extend(targets.iter().map(|target| {
+					format!(
+						"- **{} `{}`** → `{}`",
+						target.kind, target.id, target.tag_name
+					)
+				}));
+			}
 		}
 	}
 

@@ -179,7 +179,7 @@ fn interim_guards_allow_rolling_cohorts_and_block_cut_cohorts() {
 	assert_eq!(cut_errors.len(), 1);
 	let cut_err = cut
 		.validate_interim_guards()
-		.expect_err("cut cohorts must remain blocked until L7");
+		.expect_err("cut cohorts must remain blocked until L9");
 	assert!(cut_err.render().contains("strategy = \"cut\""));
 }
 
@@ -282,7 +282,7 @@ fn enforce_hosted_release_write_guard_blocks_non_dry_run_cohort_writes() {
 }
 
 #[test]
-fn render_all_cohort_plans_formats_text_and_markdown_for_empty_and_non_empty_cohorts() {
+fn render_all_cohort_plans_formats_targeted_empty_and_untargeted_cohorts() {
 	let empty_release = crate::PreparedRelease {
 		plan: monochange_core::ReleasePlan {
 			workspace_root: PathBuf::from("."),
@@ -306,6 +306,8 @@ fn render_all_cohort_plans_formats_text_and_markdown_for_empty_and_non_empty_coh
 		dry_run: true,
 		versioning: crate::versioning_state::ResolvedReleaseValues::default(),
 	};
+	let mut untargeted_release = empty_release.clone();
+	untargeted_release.released_packages = vec!["cli".to_string(), "worker".to_string()];
 	let mut populated_release = empty_release.clone();
 	populated_release.released_packages = vec!["api".to_string()];
 	populated_release.release_targets = vec![crate::ReleaseTarget {
@@ -342,22 +344,54 @@ fn render_all_cohort_plans_formats_text_and_markdown_for_empty_and_non_empty_coh
 			prepared_release: empty_release,
 			file_diffs: Vec::new(),
 		},
+		CohortDryRunPlan {
+			cohort: CohortSelector::named("tools").unwrap(),
+			prepared_release: untargeted_release,
+			file_diffs: Vec::new(),
+		},
 	];
 
 	let text = render_all_cohort_plans_text(&plans);
-	assert!(text.contains("Cohort `backend`"));
-	assert!(text.contains("Cohort `sdk`"));
-	assert!(text.contains("api"));
-	assert!(text.contains("Cohort `mobile`"));
-	assert!(text.contains("No release planned"));
-	assert!(text.contains("3 cohorts"));
-	assert!(text.contains("2 releasing"));
+	let expected_text = [
+		"Cohort `backend` (1)",
+		"  api  api/v1.1.0  package",
+		"",
+		"Cohort `sdk` (1)",
+		"  api  api/v1.1.0  package",
+		"",
+		"Cohort `mobile` (0)",
+		"  No release planned",
+		"",
+		"Cohort `tools` (0)",
+		"  Packages without a release target: cli, worker",
+		"",
+		"• All-cohort release preview · 4 cohorts · 3 releasing · 2 release targets · dry-run, no files were changed",
+	]
+	.join("\n");
+	assert_eq!(text.trim_end(), expected_text);
 
 	let markdown = render_all_cohort_plans_markdown("preview", &plans);
-	assert!(markdown.contains("## Cohort `backend`"));
-	assert!(markdown.contains("`api`** → `api/v1.1.0`"));
-	assert!(markdown.contains("## Cohort `mobile`"));
-	assert!(markdown.contains("- No release planned"));
+	let expected_markdown = [
+		"# `preview` (all cohorts, dry-run)",
+		"",
+		"## Cohort `backend`",
+		"",
+		"- **package `api`** → `api/v1.1.0`",
+		"",
+		"## Cohort `sdk`",
+		"",
+		"- **package `api`** → `api/v1.1.0`",
+		"",
+		"## Cohort `mobile`",
+		"",
+		"- No release planned",
+		"",
+		"## Cohort `tools`",
+		"",
+		"- Packages without a release target: `cli`, `worker`",
+	]
+	.join("\n");
+	assert_eq!(markdown, expected_markdown);
 }
 
 #[test]

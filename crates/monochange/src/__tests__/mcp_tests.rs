@@ -865,3 +865,61 @@ async fn stdio_json_rpc_reports_protocol_and_parameter_errors() {
 	let display = super::McpError::internal_error("boom").to_string();
 	assert!(display.contains("boom") && display.contains("-32603"));
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn mcp_change_auto_splits_multi_cohort_targets_into_multiple_files() {
+	let tempdir = monochange_test_helpers::fs::setup_fixture_from(
+		env!("CARGO_MANIFEST_DIR"),
+		"cohorts-planning/rolling-multi-cohort",
+	);
+	let server = MonochangeMcpServer::new();
+	let request = serde_json::json!({
+		"jsonrpc": "2.0",
+		"id": 1,
+		"method": "tools/call",
+		"params": {
+			"name": "monochange_change",
+			"arguments": {
+				"path": tempdir.path(),
+				"package": ["api", "js"],
+				"bump": "minor",
+				"reason": "mcp multi-cohort feature",
+				"output": tempdir.path().join(".changeset/mcp-feature.md"),
+			},
+		},
+	})
+	.to_string();
+
+	let response = server
+		.handle_json_rpc_line(&request)
+		.await
+		.unwrap_or_else(|| panic!("expected json-rpc response"));
+	assert_eq!(response["result"]["isError"], false, "{response}");
+
+	let content = &response["result"]["structuredContent"];
+	assert_eq!(content["ok"], true);
+	assert_eq!(content["action"], "change");
+	assert!(
+		content["summary"]
+			.as_str()
+			.is_some_and(|summary| summary.contains("Wrote 2 change files (split by cohort)"))
+	);
+
+	let paths = content["paths"]
+		.as_array()
+		.unwrap_or_else(|| panic!("expected split `paths` array, got {content}"));
+	assert_eq!(paths.len(), 2);
+	assert_eq!(content["path"], paths[0]);
+
+	let read_changeset = |name: &str| {
+		fs::read_to_string(tempdir.path().join(".changeset").join(name))
+			.unwrap_or_else(|error| panic!("read {name}: {error}"))
+	};
+	let backend = read_changeset("mcp-feature-backend.md");
+	assert!(backend.contains("api: minor"), "{backend}");
+	assert!(!backend.contains("js: minor"), "{backend}");
+
+	let sdk = read_changeset("mcp-feature-sdk.md");
+	assert!(sdk.contains("js: minor"), "{sdk}");
+	assert!(!sdk.contains("api: minor"), "{sdk}");
+}
