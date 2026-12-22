@@ -175,14 +175,16 @@ fn summary(report: &Value, registry: &MockServer) -> Value {
 
 /// Package ids in the publish plan that readiness artifact `ARTIFACT` allows.
 fn planned_packages(root: &Path, registry: &MockServer, extra: &[&str]) -> Vec<String> {
-	let mut args = vec![
-		"step",
-		"plan-publish-rate-limits",
-		"--readiness",
-		ARTIFACT,
-		"--format",
-		"json",
-	];
+	plan(
+		root,
+		registry,
+		&[&["--readiness", ARTIFACT], extra].concat(),
+	)
+}
+
+/// Package ids in the publish plan for `extra`.
+fn plan(root: &Path, registry: &MockServer, extra: &[&str]) -> Vec<String> {
+	let mut args = vec!["step", "plan-publish-rate-limits", "--format", "json"];
 	args.extend(extra);
 	let stdout = run_ok(root, registry, &args);
 	let plan = serde_json::from_str::<Value>(&stdout)
@@ -426,6 +428,127 @@ fn warning_artifacts_plan_every_package_without_more_lookups() {
 		["cli", "icons", "web"]
 	);
 	assert_eq!(api.calls(), 1);
+}
+
+/// npm rejects trusted publishing for a package it has never served, so the
+/// `trusted` release blocks every package that `registry` does not know.
+fn registry_with_previous_versions_of(packages: &[&str]) -> MockServer {
+	let registry = MockServer::start();
+	for package in packages {
+		serve(&registry, package, &["1.0.0"]);
+	}
+
+	registry
+}
+
+#[rstest]
+#[case::release(&[])]
+#[case::all(&["--all"])]
+#[case::package(&["--package", "web"])]
+#[case::all_package(&["--all", "--package", "web"])]
+fn warning_artifacts_never_plan_an_entirely_blocked_selection(#[case] selection: &[&str]) {
+	let root = release_commit(&["trusted"]);
+	let registry = registry_with_previous_versions_of(&[]);
+	let report = readiness(root.path(), &registry, &["--output", ARTIFACT]);
+	assert_eq!(report["status"], "blocked");
+
+	let mut args = vec!["step", "plan-publish-rate-limits", "--readiness", ARTIFACT];
+	args.extend(selection);
+	assert_snapshot!(
+		"warning_artifact_all_blocked",
+		run_err(root.path(), &registry, &args)
+	);
+}
+
+#[rstest]
+#[case::release(&[])]
+#[case::all(&["--all"])]
+fn packages_need_approval_from_the_artifact_and_the_current_check(#[case] selection: &[&str]) {
+	let root = release_commit(&["trusted"]);
+	let before = registry_with_previous_versions_of(&["acme-icons"]);
+	readiness(root.path(), &before, &["--output", ARTIFACT]);
+
+	// The artifact approves only `icons`, and the current check only `web`.
+	let now = registry_with_previous_versions_of(&["acme-web"]);
+	let mut args = vec!["step", "plan-publish-rate-limits", "--readiness", ARTIFACT];
+	args.extend(selection);
+	assert_snapshot!(
+		"warning_artifact_all_blocked",
+		run_err(root.path(), &now, &args)
+	);
+}
+
+#[rstest]
+#[case::release(&[], &["icons", "web"])]
+#[case::all(&["--all"], &["icons", "web"])]
+#[case::approved(&["--package", "web"], &["web"])]
+#[case::partly_approved(&["--package", "cli", "--package", "icons"], &["icons"])]
+#[case::all_partly_approved(&["--all", "--package", "cli", "--package", "icons"], &["icons"])]
+fn warning_artifacts_plan_the_approved_part_of_a_selection(
+	#[case] selection: &[&str],
+	#[case] expected: &[&str],
+) {
+	let root = release_commit(&["trusted"]);
+	let registry = registry_with_previous_versions_of(&["acme-icons", "acme-web"]);
+	readiness(root.path(), &registry, &["--output", ARTIFACT]);
+
+	assert_eq!(
+		planned_packages(root.path(), &registry, selection),
+		expected
+	);
+}
+
+/// `api` belongs to another cohort, so the `sdk` release does not publish it.
+#[rstest]
+#[case::no_publications("no-publications", &[])]
+#[case::no_publications_all("no-publications", &["--all"])]
+#[case::unreleased_package("workspace", &["--package", "api"])]
+#[case::unreleased_package_all("workspace", &["--all", "--package", "api"])]
+fn artifacts_keep_a_plan_without_publications_empty(
+	#[case] overlay: &str,
+	#[case] selection: &[&str],
+	#[values("warn", "block")] check: &str,
+) {
+	let root = release_commit(&[overlay]);
+	let registry = registry();
+	serve(&registry, "acme-api", &["1.5.0"]);
+	readiness(
+		root.path(),
+		&registry,
+		&["--cross-cohort-dependencies", check, "--output", ARTIFACT],
+	);
+
+	assert_eq!(
+		planned_packages(root.path(), &registry, selection),
+		Vec::<String>::new()
+	);
+}
+
+#[rstest]
+#[case::release(&[])]
+#[case::all(&["--all"])]
+fn warning_artifacts_keep_a_plan_of_external_packages_empty(#[case] selection: &[&str]) {
+	let root = release_commit(&["external"]);
+	let registry = registry();
+	readiness(root.path(), &registry, &["--output", ARTIFACT]);
+
+	assert_eq!(
+		planned_packages(root.path(), &registry, selection),
+		Vec::<String>::new()
+	);
+}
+
+#[test]
+fn plans_without_an_artifact_keep_every_package_by_default() {
+	let root = release_commit(&["trusted"]);
+	let registry = registry_with_previous_versions_of(&[]);
+
+	assert_eq!(plan(root.path(), &registry, &[]), ["cli", "icons", "web"]);
+	assert_eq!(
+		plan(root.path(), &registry, &["--all"]),
+		["api", "cli", "icons", "theme", "tooling", "types", "web"]
+	);
+	assert_eq!(plan(root.path(), &registry, &["--package", "web"]), ["web"]);
 }
 
 #[test]

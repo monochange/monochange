@@ -62,7 +62,7 @@ name = "plan publish rate limits"
 type = "PlanPublishRateLimits"
 ```
 
-A readiness-backed plan validates the artifact header, release record commit, selected package coverage, package-set fingerprint, and publish input fingerprint before planning. The artifact may contain non-ready packages, but those package ids are excluded from the plan. Rerun `monochange publish readiness` if workspace config, package manifests, lockfiles, or registry/tooling files changed after the artifact was written. Placeholder plans reject `readiness`; use `mode = "placeholder"` without an artifact for first-time bootstrap planning.
+A readiness-backed plan validates the artifact header, release record commit, selected package coverage, package-set fingerprint, and publish input fingerprint before planning. The artifact may contain non-ready packages, but those package ids are excluded from the plan. If every selected package is blocked, the step fails instead of planning other packages. If the release publishes none of the selected packages, the plan is empty. Rerun `monochange publish readiness` if workspace config, package manifests, lockfiles, or registry/tooling files changed after the artifact was written. Placeholder plans reject `readiness`; use `mode = "placeholder"` without an artifact for first-time bootstrap planning.
 
 ### Plan placeholder bootstrap publishing
 

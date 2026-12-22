@@ -20,6 +20,13 @@ The report includes:
 
 `monochange step plan-publish-rate-limits` only counts package versions that are still missing from their registries. If you rerun a release after some packages were already published, the remaining batches shrink automatically. When you pass `--readiness <path>`, the plan first validates that the readiness artifact covers the current release record, selected package set, and publish input fingerprint, then excludes package ids that are not ready in both the artifact and the fresh local readiness check.
 
+If the artifact leaves no package to plan, the result depends on why:
+
+- Every selected package is blocked in the artifact or in the fresh check: the command fails. Run `monochange publish readiness` again and resolve its findings.
+- The release publishes none of the selected packages, or all of them use `mode = "external"`: the plan is empty and the command succeeds. For external packages, this applies only to artifacts written without `--cross-cohort-dependencies block`.
+
+An artifact never widens the plan to other packages, with or without `--all`.
+
 ## Built-in coverage
 
 - `crates.io`: source-backed publish window metadata

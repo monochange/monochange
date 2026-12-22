@@ -81,6 +81,14 @@ pub(crate) async fn plan_publish_rate_limits(
 	))
 }
 
+/// Plan no packages, which an empty package selection cannot express.
+pub(crate) fn empty_publish_rate_limit_plan(
+	mode: PublishRateLimitMode,
+	dry_run: bool,
+) -> PublishRateLimitReport {
+	plan_publish_rate_limits_for_requests(&[], mode.operation(), dry_run)
+}
+
 async fn build_placeholder_plan_requests(
 	root: &Path,
 	configuration: &WorkspaceConfiguration,
