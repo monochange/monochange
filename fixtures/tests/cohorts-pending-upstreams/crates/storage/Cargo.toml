@@ -1,0 +1,7 @@
+[package]
+name = "storage"
+version = "1.0.0"
+edition = "2021"
+
+[dependencies]
+tooling-notes = { path = "../tooling-notes", version = "1.0.0" }

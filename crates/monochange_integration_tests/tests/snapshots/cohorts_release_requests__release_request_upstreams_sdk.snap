@@ -1,0 +1,30 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_release_requests.rs
+expression: "request[\"body\"].as_str().unwrap_or_default()"
+---
+## Prepared release
+
+- cohort: `sdk`
+- unreleased changes in upstream cohorts (release them first if this release needs their changes):
+  - `backend`: `core`
+  - `default`: `docs`
+  - `mobile`: `mobile`
+- command: `release-pr`
+- package `js` -> `v1.0.1`
+
+## Release notes
+
+### js 1.0.1
+
+### Fixes
+
+- **Fix retry jitter.**
+  _Owner:_ monochange tests · _Introduced in:_ [87726ee](https://github.com/acme/cohorts/commit/87726eefbd39b8d0089a6d354a98995324e0b05f)
+
+## Changed files
+
+- Cargo.toml
+- crates/js/CHANGELOG.md
+- crates/js/Cargo.toml
+
+<!-- monochange:cohort-meta {"cohort":"sdk"} -->

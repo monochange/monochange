@@ -12,6 +12,8 @@ Treat publishing as a separate phase from release preparation. Release preparati
 4. Run `monochange step plan-publish-rate-limits --readiness .monochange/local/readiness.json --format json` and `monochange publish packages --output .monochange/local/publish-result.json` (or the repository's configured publish workflow).
 5. Retain output artifacts under `.monochange/local/` (or CI job artifacts) so failed publishes can be resumed with `--resume`.
 
+In a workspace with `[cohort.*]`, readiness also checks that every version a released package requires from another cohort is on its registry. It warns by default. Pass `--cross-cohort-dependencies block` (step input `cross_cohort_dependencies = "block"`) to block those packages, then check that the JSON `status` is `ready` before publishing: the command exits successfully either way. A failed registry lookup blocks as well; rerun readiness instead of switching back to `warn`.
+
 Readiness and publish artifacts are part of the safety model. They make a publish job auditable, let later steps confirm they are operating on the same release record, and help distinguish already-published packages from packages that still need work.
 
 ## Dry-run publish checks

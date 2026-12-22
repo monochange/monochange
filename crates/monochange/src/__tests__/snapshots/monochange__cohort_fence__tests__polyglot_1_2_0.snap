@@ -1,0 +1,7 @@
+---
+source: crates/monochange/src/__tests__/cohort_fence_tests.rs
+expression: "render(&findings, &server)"
+---
+Some(UpstreamVersionMissing) blocking=false `cargo-app` (cohort `apps`) requires `cargo-private` `1.2.0` from cohort `default`, but `cargo-private` is private and never published; publish it or remove the dependency
+Some(UpstreamRequirementUnverified) blocking=false `npm-app` (cohort `apps`) requires `npm-filed` `file:../filed` from cohort `default`, which monochange cannot compare with the versions on npm; use a version range or check it by hand
+Some(UpstreamRequirementUnverified) blocking=false `npm-app` (cohort `apps`) requires `npm-tagged` `latest` from cohort `default`, which monochange cannot compare with the versions on npm; use a version range or check it by hand

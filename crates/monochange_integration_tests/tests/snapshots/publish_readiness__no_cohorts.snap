@@ -1,0 +1,57 @@
+---
+source: crates/monochange_integration_tests/tests/publish_readiness.rs
+expression: default
+---
+{
+  "from": "HEAD",
+  "input_fingerprint": "[fingerprint]",
+  "kind": "monochange.publishReadiness",
+  "package_set_fingerprint": "[multiline text]",
+  "packages": [
+    {
+      "ecosystem": "npm",
+      "message": "would publish acme-icons 1.1.0 to npm",
+      "package": "icons",
+      "registry": "npm",
+      "status": "ready",
+      "trusted_publishing": {
+        "message": "trusted publishing is disabled; publishing will use registry tokens",
+        "status": "disabled"
+      },
+      "version": "1.1.0"
+    },
+    {
+      "ecosystem": "npm",
+      "message": "would publish acme-web 1.1.0 to npm",
+      "package": "web",
+      "registry": "npm",
+      "status": "ready",
+      "trusted_publishing": {
+        "message": "trusted publishing is disabled; publishing will use registry tokens",
+        "status": "disabled"
+      },
+      "version": "1.1.0"
+    },
+    {
+      "ecosystem": "npm",
+      "message": "would publish acme-cli 1.1.0 to npm",
+      "package": "cli",
+      "registry": "npm",
+      "status": "ready",
+      "trusted_publishing": {
+        "message": "trusted publishing is disabled; publishing will use registry tokens",
+        "status": "disabled"
+      },
+      "version": "1.1.0"
+    }
+  ],
+  "publish_order": [
+    "icons",
+    "web",
+    "cli"
+  ],
+  "record_commit": "[commit]",
+  "resolved_commit": "[commit]",
+  "schema_version": 3,
+  "status": "ready"
+}

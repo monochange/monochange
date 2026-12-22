@@ -384,3 +384,80 @@ async fn find_number(server: &MockServer, expected: u64) -> MonochangeResult<Opt
 	})
 	.await
 }
+
+fn upstreams() -> PendingUpstreamCohorts {
+	PendingUpstreamCohorts::from([
+		("sdk".to_string(), BTreeSet::from(["js".to_string()])),
+		(
+			"backend".to_string(),
+			BTreeSet::from(["worker".to_string(), "core".to_string()]),
+		),
+	])
+}
+
+#[test]
+fn cohort_change_request_lists_pending_upstream_cohorts() {
+	let request = build_cohort_change_request_with_upstreams(
+		&source(SourceProvider::GitHub, None),
+		&cohort("web"),
+		&upstreams(),
+		|_| change_request("## Prepared release\n\n- command: `release`"),
+	)
+	.unwrap();
+
+	assert_eq!(
+		request.body,
+		"## Prepared release\n\n\
+		 - cohort: `web`\n\
+		 - unreleased changes in upstream cohorts (release them first if this release needs their changes):\n  \
+		 - `backend`: `core`, `worker`\n  \
+		 - `sdk`: `js`\n\
+		 - command: `release`\n\n\
+		 <!-- monochange:cohort-meta {\"cohort\":\"web\"} -->"
+	);
+}
+
+#[test]
+fn pending_upstream_cohorts_shrink_to_fit_every_usable_limit() {
+	let web = cohort("web");
+	let smallest = reserved_body_chars(&web);
+	let mut renderings = Vec::new();
+
+	for limit in smallest..smallest + 400 {
+		let request = build_cohort_change_request_with_upstreams(
+			&source(SourceProvider::Gitea, Some(limit)),
+			&web,
+			&upstreams(),
+			|bounded| {
+				let inner = bounded.pull_requests.max_body_chars.unwrap_or(usize::MAX);
+				change_request(&"é".repeat(inner))
+			},
+		)
+		.unwrap();
+
+		// The inner body fills whatever the cohort text leaves over.
+		assert_eq!(request.body.chars().count(), limit);
+		assert_eq!(
+			parse_cohort_metadata(&request.body),
+			Some(CohortMetadata {
+				cohort: "web".to_string()
+			})
+		);
+
+		let header = request.body.split("\n\n").next().unwrap_or_default();
+
+		if renderings.last().is_none_or(|last| last != header) {
+			renderings.push(header.to_string());
+		}
+	}
+
+	assert_eq!(
+		renderings,
+		[
+			"- cohort: `web`",
+			"- cohort: `web`\n- unreleased changes in upstream cohorts: 2",
+			"- cohort: `web`\n- unreleased changes in upstream cohorts: `backend`, `sdk`",
+			"- cohort: `web`\n- unreleased changes in upstream cohorts (release them first if this release needs their changes):\n  - `backend`: `core`, `worker`\n  - `sdk`: `js`",
+		]
+	);
+}

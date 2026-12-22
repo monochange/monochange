@@ -1,0 +1,8 @@
+---
+source: crates/monochange/src/__tests__/cohort_fence_tests.rs
+expression: "render(&findings, &server)"
+---
+Some(UpstreamVersionMissing) blocking=true `web` (cohort `sdk`) requires `api` `^1.5.0` from cohort `backend`, but npm has no matching public version; release and publish cohort `backend` first, then rerun `monochange publish readiness`
+Some(UpstreamRequirementUnverified) blocking=true `web` (cohort `sdk`) requires `theme` `^2.0.0` from cohort `default`, which monochange cannot verify: config error: built-in package publishing does not support custom registry `acme-internal`; check it by hand
+Some(UpstreamVersionMissing) blocking=true `web` (cohort `sdk`) requires `types` `^1.2.0` from cohort `backend`, but npm has no matching public version; release and publish cohort `backend` first, then rerun `monochange publish readiness`
+Some(DependencyBlocked) blocking=true `cli` requires `web`, which is blocked by a dependency on another cohort; resolve that finding first

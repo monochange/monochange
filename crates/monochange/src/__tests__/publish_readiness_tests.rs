@@ -98,6 +98,7 @@ fn sample_readiness_report(packages: Vec<PublishReadinessPackage>) -> PublishRea
 		packages,
 		publish_order: Vec::new(),
 		order_findings: Vec::new(),
+		cross_cohort_dependencies: None,
 	}
 }
 
@@ -111,6 +112,7 @@ fn sample_report_context(root: &Path) -> ReportBuildContext<'_> {
 		workspace_packages: Vec::new(),
 		env_map: BTreeMap::new(),
 		registry_transport: None,
+		cross_cohort: None,
 	}
 }
 
@@ -294,6 +296,7 @@ fn render_report_supports_json_text_and_markdown() {
 		package: None,
 		message: "release record publication order differs".to_string(),
 		blocking: false,
+		kind: None,
 	});
 	report.packages[0].trusted_publishing = Some(TrustedPublishingReadiness {
 		status: TrustedPublishingReadinessStatus::ManualVerificationRequired,
@@ -717,6 +720,7 @@ fn blocked_readiness_reports_end_with_the_blocked_count() {
 		package: Some("core".to_string()),
 		message: "core must publish before app".to_string(),
 		blocking: true,
+		kind: None,
 	});
 
 	let text = render_report(&report, OutputFormat::Text)

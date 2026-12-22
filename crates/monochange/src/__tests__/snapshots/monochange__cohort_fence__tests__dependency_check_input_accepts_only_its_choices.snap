@@ -1,0 +1,5 @@
+---
+source: crates/monochange/src/__tests__/cohort_fence_tests.rs
+expression: "CrossCohortDependencyCheck::parse(Some(\"error\")).unwrap_err().to_string()"
+---
+config error: unsupported `cross_cohort_dependencies` value `error`; expected `warn` or `block`

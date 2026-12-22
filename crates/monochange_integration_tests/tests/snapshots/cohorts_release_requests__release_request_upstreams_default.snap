@@ -1,0 +1,27 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_release_requests.rs
+expression: "request[\"body\"].as_str().unwrap_or_default()"
+---
+## Prepared release
+
+- cohort: `default`
+- command: `release-pr`
+- package `docs` -> `docs/v1.0.1`
+
+## Release notes
+
+### docs 1.0.1
+
+### Fixes
+
+- **Clarify setup examples.**
+  _Owner:_ monochange tests · _Introduced in:_ [87726ee](https://github.com/acme/cohorts/commit/87726eefbd39b8d0089a6d354a98995324e0b05f)
+
+## Changed files
+
+- .changeset/handoff-692413755ec67600.md
+- Cargo.toml
+- crates/docs/CHANGELOG.md
+- crates/docs/Cargo.toml
+
+<!-- monochange:cohort-meta {"cohort":"default"} -->

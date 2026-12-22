@@ -1,0 +1,7 @@
+[workspace]
+members = ["cargo/*"]
+resolver = "2"
+
+[workspace.dependencies]
+cargo-inherited = { path = "cargo/inherited", version = "1.2.0" }
+short = { package = "cargo-renamed", path = "cargo/renamed", version = "=1.2.0" }

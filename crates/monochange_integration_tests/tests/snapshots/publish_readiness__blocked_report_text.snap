@@ -1,0 +1,25 @@
+---
+source: crates/monochange_integration_tests/tests/publish_readiness.rs
+expression: output
+---
+Ref            HEAD
+Record commit  [commit]
+
+Publish order
+  icons → web → cli
+
+Trusted publishing (3)
+  icons  disabled  trusted publishing is disabled; publishing will use registry tokens
+  web    disabled  trusted publishing is disabled; publishing will use registry tokens
+  cli    disabled  trusted publishing is disabled; publishing will use registry tokens
+
+Packages (3)
+  icons  1.1.0  npm  ready    would publish acme-icons 1.1.0 to npm
+  web    1.1.0  npm  blocked  `web` (cohort `sdk`) requires `api` `^1.5.0` from cohort `backend`, but npm has no matching public version; release and publish cohort `backend` first, then rerun `monochange publish readiness`
+  cli    1.1.0  npm  blocked  `cli` requires `web`, which is blocked by a dependency on another cohort; resolve that finding first
+
+Order findings (2)
+  ✖ `web` (cohort `sdk`) requires `api` `^1.5.0` from cohort `backend`, but npm has no matching public version; release and publish cohort `backend` first, then rerun `monochange publish readiness`
+  ✖ `cli` requires `web`, which is blocked by a dependency on another cohort; resolve that finding first
+
+✖ Publishing is blocked · 2 of 3 packages blocked

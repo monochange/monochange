@@ -5523,27 +5523,13 @@ pub async fn registry_version_exists(
 	}
 
 	if request.registry == RegistryKind::GoProxy {
-		let url = format!(
-			"{}/{}/@v/{}.info",
-			endpoints.go_proxy.trim_end_matches('/'),
-			go_proxy_module_path(go_module_path(request)),
-			go_proxy_version(&request.version)
-		);
-		let response = client
-			.get(url)
-			.send()
-			.await
-			.map_err(http_error("Go proxy version lookup"))?;
-
-		if response.status() == StatusCode::NOT_FOUND || response.status() == StatusCode::GONE {
-			return Ok(false);
-		}
-
-		response
-			.error_for_status()
-			.map_err(http_error("Go proxy version lookup"))?;
-
-		return Ok(true);
+		return go_proxy_version_exists(
+			client,
+			endpoints,
+			go_module_path(request),
+			&request.version,
+		)
+		.await;
 	}
 
 	let url = format!(
@@ -5576,6 +5562,179 @@ pub async fn registry_version_exists(
 		});
 	Ok(exists)
 }
+
+/// Return whether the Go module proxy serves `version` of `module_path`.
+///
+/// `version` may omit the leading `v`. Pseudo-versions are supported.
+///
+/// # Errors
+///
+/// Returns [`MonochangeError`] when the proxy cannot answer, which does not
+/// mean that the version is missing.
+pub async fn go_proxy_version_exists(
+	client: &Client,
+	endpoints: &RegistryEndpoints,
+	module_path: &str,
+	version: &str,
+) -> MonochangeResult<bool> {
+	let url = format!(
+		"{}/{}/@v/{}.info",
+		endpoints.go_proxy.trim_end_matches('/'),
+		go_proxy_module_path(module_path),
+		go_proxy_version(version)
+	);
+	let response = client
+		.get(url)
+		.send()
+		.await
+		.map_err(http_error("Go proxy version lookup"))?;
+
+	if response.status() == StatusCode::NOT_FOUND || response.status() == StatusCode::GONE {
+		return Ok(false);
+	}
+
+	response
+		.error_for_status()
+		.map_err(http_error("Go proxy version lookup"))?;
+
+	Ok(true)
+}
+
+/// List the versions of `package_name` that a new install can resolve.
+///
+/// Yanked and retracted versions are left out. A package without any published
+/// version returns an empty set. Returns `Ok(None)` for registries that do not
+/// offer such a list to monochange; use [`go_proxy_version_exists`] for Go
+/// modules, which always require one exact version.
+///
+/// Requests carry no credentials, so a package that needs them looks
+/// unpublished.
+///
+/// # Errors
+///
+/// Returns [`MonochangeError`] when the registry cannot be reached or its
+/// answer has no version list. Neither means that the package is missing.
+pub async fn registry_installable_versions(
+	client: &Client,
+	endpoints: &RegistryEndpoints,
+	registry: RegistryKind,
+	package_name: &str,
+) -> MonochangeResult<Option<BTreeSet<String>>> {
+	let (base, path, context) = match registry {
+		RegistryKind::Npm => {
+			(
+				&endpoints.npm_registry,
+				encode(package_name).into_owned(),
+				"npm registry lookup",
+			)
+		}
+		RegistryKind::CratesIo => {
+			(
+				&endpoints.crates_io_index,
+				crates_io_index_entry_path(package_name),
+				"crates.io index lookup",
+			)
+		}
+		RegistryKind::PubDev => {
+			(
+				&endpoints.pub_dev_api,
+				format!("packages/{}", encode(package_name)),
+				"pub.dev lookup",
+			)
+		}
+		RegistryKind::Pypi => {
+			(
+				&endpoints.pypi_api,
+				format!("{}/json", encode(package_name)),
+				"PyPI lookup",
+			)
+		}
+		RegistryKind::Jsr => {
+			(
+				&endpoints.jsr_base,
+				format!("{package_name}/meta.json"),
+				"jsr lookup",
+			)
+		}
+		_ => return Ok(None),
+	};
+	let url = format!("{}/{path}", base.trim_end_matches('/'));
+	let response = client.get(url).send().await.map_err(http_error(context))?;
+
+	if response.status() == StatusCode::NOT_FOUND {
+		return Ok(Some(BTreeSet::new()));
+	}
+
+	let body = response
+		.error_for_status()
+		.map_err(http_error(context))?
+		.text()
+		.await
+		.map_err(http_error(context))?;
+
+	parse_installable_versions(registry, &body)
+		.map(Some)
+		.ok_or_else(|| {
+			MonochangeError::Discovery(format!(
+				"{context} failed: the response for `{package_name}` has no readable version list"
+			))
+		})
+}
+
+/// Read the versions that are neither yanked nor retracted from a registry
+/// response, or return `None` when the response has another shape.
+fn parse_installable_versions(registry: RegistryKind, body: &str) -> Option<BTreeSet<String>> {
+	let is_set = |value: &JsonValue, flag: &str| value.get(flag) == Some(&JsonValue::Bool(true));
+
+	if registry == RegistryKind::CratesIo {
+		let mut versions = BTreeSet::new();
+
+		for line in body.lines().filter(|line| !line.trim().is_empty()) {
+			let entry = serde_json::from_str::<JsonValue>(line).ok()?;
+			let version = entry.get("vers")?.as_str()?;
+
+			if !is_set(&entry, "yanked") {
+				versions.insert(version.to_string());
+			}
+		}
+
+		return Some(versions);
+	}
+
+	let document = serde_json::from_str::<JsonValue>(body).ok()?;
+
+	if registry == RegistryKind::PubDev {
+		return document
+			.get("versions")?
+			.as_array()?
+			.iter()
+			.filter(|entry| !is_set(entry, "retracted"))
+			.map(|entry| Some(entry.get("version")?.as_str()?.to_string()))
+			.collect();
+	}
+
+	let field = if registry == RegistryKind::Pypi {
+		"releases"
+	} else {
+		"versions"
+	};
+	let versions = document
+		.get(field)?
+		.as_object()?
+		.iter()
+		.filter(|(_, release)| {
+			// PyPI lists the files of each release and yanks them one by one.
+			release.as_array().map_or_else(
+				|| !is_set(release, "yanked"),
+				|files| files.iter().any(|file| !is_set(file, "yanked")),
+			)
+		})
+		.map(|(version, _)| version.clone())
+		.collect();
+
+	Some(versions)
+}
+
 pub async fn crates_io_version_exists(
 	client: &Client,
 	endpoints: &RegistryEndpoints,

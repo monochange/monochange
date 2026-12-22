@@ -697,7 +697,7 @@ sdk:
 
 For independent frozen cuts, set `strategy = "cut"` under each `[cohort.<id>.pull_requests]`. If multiple cohorts inherit a shared branch template, override only `branch_template = "release/{{ cohort }}/{{ cut_id }}"` under each `[cohort.<id>.pull_requests.cut]`. Omitted settings inherit the global `[source.pull_requests]` values; repository-wide keys (`enabled`, `base`, `branch_prefix`, and `sync`) stay under `[source.pull_requests]`. Keep each changeset within one cohort and preserve its bump and relevant detail when splitting it (`monochange create` automatically splits multi-cohort target selections into separate cohort-scoped files).
 
-> **Current scope:** Rolling cohorts support `monochange step validate`, cohort-scoped release planning (`--cohort <id>` and `--cohort all --dry-run`), one rolling release pull request per cohort through local or hosted `CommitRelease` and `OpenReleaseRequest`, cohort-keyed `.monochange/releases/<cohort>-<hash>/release.json` records (`schema_version = "0.13"`), cohort-keyed `.monochange/local/` caches, one prerelease state file per cohort, `{{ cohort }}` in `when` expressions and `Command` templates, auto-split `monochange create`, cohort-aware `affected-packages`, and `cross_cohort_bumps`. `strategy = "cut"` is not supported yet and fails validation. Workspaces without `[cohort.*]` behave identically to today.
+> **Current scope:** Rolling cohorts support `monochange step validate`, cohort-scoped release planning (`--cohort <id>` and `--cohort all --dry-run`), one rolling release pull request per cohort through local or hosted `CommitRelease` and `OpenReleaseRequest`, cohort-keyed `.monochange/releases/<cohort>-<hash>/release.json` records (`schema_version = "0.13"`), cohort-keyed `.monochange/local/` caches, one prerelease state file per cohort, `{{ cohort }}` in `when` expressions and `Command` templates, auto-split `monochange create`, cohort-aware `affected-packages`, `cross_cohort_bumps`, upstream cohorts in pull request bodies, and the cross-cohort check in `monochange publish readiness`. `strategy = "cut"` is not supported yet and fails validation. Workspaces without `[cohort.*]` behave identically to today.
 
 Additional rules:
 
@@ -715,7 +715,7 @@ Each rolling cohort owns one release pull request:
 | Head branch              | `<branch_prefix>/<cohort>`, whatever the command is called                                                    | `<branch_prefix>/<command>`, as today |
 | Title and commit subject | The effective template with `{{ cohort }}` rendered; `(<cohort>)` is appended when the template never uses it | The configured template               |
 | Labels                   | The effective `labels` plus `release:<cohort>`                                                                | The configured `labels`               |
-| Body                     | Names the cohort and ends with a hidden marker that identifies the managing cohort                            | The same                              |
+| Body                     | Names the cohort, lists pending upstream cohorts, and ends with a hidden marker naming the managing cohort    | The same                              |
 
 Release one cohort per job, for example from a matrix over `monochange cohorts list --format json`:
 
@@ -726,6 +726,25 @@ monochange run release-pr --cohort backend
 When the selected cohort has nothing to release, `OpenReleaseRequest` closes that cohort's open release pull request instead of failing, so do not gate the step on `number_of_changesets`. It only closes a pull request that uses the cohort's exact head branch and base in the same repository and carries the cohort's marker. A pull request without the marker, such as one opened by hand or before cohorts were adopted, is reported and left open. Closing uses the provider API with the workflow's own token, even with `backend = "hosted"`, so grant the job `pull-requests: write` on GitHub.
 
 monochange refuses to write a release request when a command name would put the `default` cohort on a named cohort's branch, when another cohort's release branch is checked out (including the `default` cohort's `<branch_prefix>/<command>` branch), or when `max_body_chars` is too small for the cohort line and marker in the pull request body.
+
+The pull request body lists every other cohort that has pending changesets for a package or group this release depends on, directly or through other packages:
+
+```markdown
+- cohort: `backend`
+- unreleased changes in upstream cohorts (release them first if this release needs their changes):
+  - `sdk`: `core`
+```
+
+Development dependencies, changesets that only use the `none` bump, and the handoff changesets this release writes are not listed. The list is information only. It is rebuilt on every update, so it goes away once the upstream cohorts are released. If `max_body_chars` leaves too little room, the body names only the cohorts, then only their number, and finally omits the list.
+
+Before publishing, `monochange publish readiness` checks the registries for every version that a released package requires from another cohort. It warns by default. To stop a release from publishing before its upstream cohorts, block instead and publish only what the resulting artifact calls ready:
+
+```bash
+monochange publish readiness --from HEAD --cross-cohort-dependencies block --output .monochange/local/readiness.json
+monochange step plan-publish-rate-limits --readiness .monochange/local/readiness.json --format json
+```
+
+See [`PublishReadiness`](https://monochange.dev/book/reference/cli-steps/20-publish-readiness#dependencies-on-other-cohorts) for the findings and their limits.
 
 `tag-release`, `publish-release`, `publish-packages`, and `plan-publish-rate-limits` need no `--cohort`: the release record names its cohort, and their JSON output includes `cohort` for a named one. On GitHub, `PublishRelease` sends `make_latest` for every release. Only the cohort marked `latest` takes the `Latest` badge, on its `version_format = "primary"` owner when it has one; drafts and prereleases never do. Without `[cohort.*]`, `make_latest` is not sent.
 

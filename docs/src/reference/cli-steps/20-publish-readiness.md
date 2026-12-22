@@ -25,6 +25,7 @@ It is especially useful for:
 - `format`: `text`, `markdown`, or `json`, defaulting to `text`
 - `package`: optional repeated package ids used to restrict the report
 - `output`: optional path for a JSON readiness artifact
+- `cross_cohort_dependencies`: `warn` (default) or `block`; what to do when a version required from another release cohort is not confirmed on its registry. It has no effect without `[cohort.*]`. See [Dependencies on other cohorts](#dependencies-on-other-cohorts)
 
 ## Prerequisites
 
@@ -56,10 +57,48 @@ Readiness checks every package in the release, whichever ref the run is on. A tr
 
 The step validates the planned publish order against the workspace dependency graph, including dev-dependencies, and records it as `publish_order` in the artifact. A package scheduled before one of its workspace dependencies is a blocking order finding. A release record whose recorded publication order differs from the corrected plan is a non-blocking note, because package publishing follows the dependency-corrected order.
 
+## Dependencies on other cohorts
+
+In a workspace with [release cohorts](../../guide/04-configuration.md), a package can be released before the package it needs from another cohort. For every package in the release that is not published yet, the step reads the published dependencies in its manifest and asks the registry of each upstream package whether it serves a version in the required range. Available versions produce no finding. Everything else becomes an order finding with a `kind`:
+
+| `kind`                            | Meaning                                                                                                  | What to do                                                              |
+| --------------------------------- | -------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| `upstream_version_missing`        | The registry answered and has no matching version, or the upstream package is private                    | Release and publish the upstream cohort first, then run readiness again |
+| `upstream_lookup_failed`          | The registry did not give a usable answer, so the version may or may not be published                    | Run readiness again when the registry responds                          |
+| `upstream_requirement_unverified` | The requirement is not a version range, such as a tag or URL, or the package uses a custom registry      | Use a version range, or check the version by hand and run with `warn`   |
+| `dependency_blocked`              | With `block` only: the package depends on a package in its own cohort that has one of the findings above | Resolve the finding on that package                                     |
+
+With `warn`, findings are notes and the status does not change. With `block`, each of them blocks its package, and the report status is `blocked`. A failed lookup blocks too, so an outage never passes for a published version.
+
+```toml
+[cli.publish-check]
+steps = [
+	{ type = "PublishReadiness", inputs = { from = "HEAD", cross_cohort_dependencies = "block", output = ".monochange/local/readiness.json" } },
+]
+```
+
+`monochange publish readiness` exits successfully when the status is `blocked`, so CI must read it:
+
+```bash
+monochange publish readiness --from HEAD --cross-cohort-dependencies block --format json | jq --exit-status '.status == "ready"'
+```
+
+The artifact records the setting as `cross_cohort_dependencies`. `PlanPublishRateLimits` repeats the check for an artifact written with `block`, plans only packages that are ready in both reports, and fails when none is left. An artifact written with `warn` is not checked again. `monochange publish packages` does not read the artifact, so run it only after the status check, or publish the batches of the plan.
+
+What the check covers:
+
+- Version requirements use the rules of the package's ecosystem: caret and tilde ranges, npm `workspace:` protocols, PEP 440 specifiers, and exact Go module versions. Versions yanked from crates.io, PyPI, or JSR and versions retracted on pub.dev do not count.
+- Development dependencies are not checked.
+- Requests carry no credentials. A package that needs a login looks unpublished.
+- Each upstream package is requested once per run.
+- Versions of an upstream package that is part of the same release record still have to be on the registry.
+- Swift, CocoaPods, and Gradle dependencies, and bare Deno workspace imports that name no version, are not read from manifests and produce no finding.
+
 ## Example
 
 ```bash
 monochange publish readiness --from HEAD
+monochange publish readiness --from HEAD --cross-cohort-dependencies block
 monochange publish readiness --from HEAD --output .monochange/local/readiness.json
 monochange publish readiness --from v1.2.3 --package core --format json
 ```

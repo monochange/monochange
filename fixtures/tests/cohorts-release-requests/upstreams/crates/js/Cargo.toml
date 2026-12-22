@@ -1,0 +1,11 @@
+[package]
+name = "js"
+version = "1.0.0"
+edition = "2021"
+
+[dependencies]
+docs = { path = "../docs", version = "1.0.0" }
+worker = { path = "../worker", version = "1.0.0" }
+
+[dev-dependencies]
+mobile = { path = "../mobile", version = "1.0.0" }

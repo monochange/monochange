@@ -1,0 +1,13 @@
+[tool.poetry]
+name = "python-poetry-app"
+version = "1.0.0"
+
+[tool.poetry.dependencies]
+python = "^3.10"
+python-poetry = [
+	{ version = "^1.0", python = "<3.12" },
+	{ version = "^1.2", python = ">=3.12" },
+]
+
+[tool.poetry.group.dev.dependencies]
+python-dev = "^1.2"

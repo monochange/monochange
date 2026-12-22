@@ -2932,3 +2932,152 @@ fn npm_release_publish_command_adds_dist_tag_for_prerelease_versions() {
 		vec!["publish", "--access", "public", "--tag", "next"]
 	);
 }
+
+/// Registry endpoints that all point at `server`.
+fn mock_registry_endpoints(server: &httpmock::MockServer) -> RegistryEndpoints {
+	RegistryEndpoints {
+		npm_registry: server.url("/npm/"),
+		crates_io_api: server.url("/unused"),
+		crates_io_index: server.url("/index/"),
+		pub_dev_api: server.url("/pub"),
+		jsr_base: server.url("/jsr"),
+		pypi_api: server.url("/pypi"),
+		go_proxy: server.url("/go/"),
+		cocoapods_trunk_api: server.url("/unused"),
+		maven_central: server.url("/unused"),
+	}
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn installable_versions_leave_out_yanked_ones() {
+	let client = registry_client().unwrap();
+
+	for (registry, path, body) in [
+		(
+			RegistryKind::Npm,
+			"/npm/core",
+			r#"{"versions":{"1.0.0":{},"1.1.0":{}}}"#,
+		),
+		(
+			RegistryKind::CratesIo,
+			"/index/co/re/core",
+			"{\"vers\":\"1.0.0\",\"yanked\":false}\n\n{\"vers\":\"1.1.0\"}\n{\"vers\":\"1.2.0\",\"yanked\":true}\n",
+		),
+		(
+			RegistryKind::PubDev,
+			"/pub/packages/core",
+			r#"{"versions":[{"version":"1.0.0"},{"version":"1.1.0"},{"version":"1.2.0","retracted":true}]}"#,
+		),
+		(
+			RegistryKind::Pypi,
+			"/pypi/core/json",
+			r#"{"releases":{"1.0.0":[{"yanked":false}],"1.1.0":[{"yanked":true},{}],"1.2.0":[{"yanked":true}],"1.3.0":[]}}"#,
+		),
+		(
+			RegistryKind::Jsr,
+			"/jsr/core/meta.json",
+			r#"{"versions":{"1.0.0":{},"1.1.0":{"yanked":false},"1.2.0":{"yanked":true}}}"#,
+		),
+	] {
+		let server = httpmock::MockServer::start();
+		server.mock(|when, then| {
+			when.method(httpmock::Method::GET).path(path);
+			then.status(200).body(body);
+		});
+		let endpoints = mock_registry_endpoints(&server);
+		let core = registry_installable_versions(&client, &endpoints, registry, "core").await;
+		// The mock answers other paths with 404.
+		let other = registry_installable_versions(&client, &endpoints, registry, "other").await;
+
+		assert_eq!(
+			core.unwrap(),
+			Some(BTreeSet::from(["1.0.0".to_string(), "1.1.0".to_string()])),
+			"{registry}"
+		);
+		assert_eq!(other.unwrap(), Some(BTreeSet::new()), "{registry}");
+	}
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn unusable_registry_answers_are_errors_instead_of_missing_versions() {
+	let client = registry_client().unwrap();
+
+	for (registry, status, body) in [
+		(RegistryKind::Npm, 503, ""),
+		(RegistryKind::Npm, 401, ""),
+		(RegistryKind::Npm, 200, "<html>"),
+		(RegistryKind::Jsr, 200, "{}"),
+		(RegistryKind::Pypi, 200, r#"{"releases":[]}"#),
+		(RegistryKind::PubDev, 200, r#"{"versions":[{}]}"#),
+		(
+			RegistryKind::CratesIo,
+			200,
+			"{\"vers\":\"1.0.0\"}\nnot json",
+		),
+		(RegistryKind::CratesIo, 200, r#"{"yanked":false}"#),
+	] {
+		let server = httpmock::MockServer::start();
+		server.mock(|when, then| {
+			when.method(httpmock::Method::GET);
+			then.status(status).body(body);
+		});
+		let endpoints = mock_registry_endpoints(&server);
+		let error = registry_installable_versions(&client, &endpoints, registry, "core")
+			.await
+			.unwrap_err()
+			.to_string();
+
+		assert!(
+			error.contains("lookup failed"),
+			"{registry} {status}: {error}"
+		);
+	}
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn registries_without_a_version_list_are_not_queried() {
+	let server = httpmock::MockServer::start();
+	let any = server.mock(|when, then| {
+		when.method(httpmock::Method::GET);
+		then.status(200);
+	});
+	let endpoints = mock_registry_endpoints(&server);
+	let client = registry_client().unwrap();
+
+	for registry in [
+		RegistryKind::GoProxy,
+		RegistryKind::CocoaPodsTrunk,
+		RegistryKind::MavenCentral,
+	] {
+		let versions = registry_installable_versions(&client, &endpoints, registry, "core").await;
+		assert_eq!(versions.unwrap(), None);
+	}
+
+	assert_eq!(any.calls(), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn go_versions_are_looked_up_one_by_one() {
+	let server = httpmock::MockServer::start();
+	for (path, status) in [
+		("/go/github.com/!acme/core/@v/v1.0.0.info", 200),
+		("/go/github.com/!acme/core/@v/v1.1.0.info", 410),
+		("/go/github.com/!acme/core/@v/v1.2.0.info", 500),
+	] {
+		server.mock(|when, then| {
+			when.method(httpmock::Method::GET).path(path);
+			then.status(status);
+		});
+	}
+	let endpoints = mock_registry_endpoints(&server);
+	let client = registry_client().unwrap();
+	let exists = |version: &'static str| {
+		go_proxy_version_exists(&client, &endpoints, "github.com/Acme/core", version)
+	};
+
+	assert!(exists("1.0.0").await.unwrap());
+	assert!(exists("v1.0.0").await.unwrap());
+	assert!(!exists("1.1.0").await.unwrap());
+	assert!(exists("1.2.0").await.is_err());
+	assert!(!exists("9.9.9").await.unwrap());
+}

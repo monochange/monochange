@@ -5201,7 +5201,15 @@ impl CliStepDefinition {
 			}
 			Self::DiagnoseChangesets { .. } => Some(&["format", "changeset"]),
 			Self::ReleaseRecord { .. } => Some(&["from", "format", "sha"]),
-			Self::PublishReadiness { .. } => Some(&["from", "format", "package", "output"]),
+			Self::PublishReadiness { .. } => {
+				Some(&[
+					"from",
+					"format",
+					"package",
+					"output",
+					"cross_cohort_dependencies",
+				])
+			}
 			Self::TagRelease { .. } => Some(&["from", "format", "push"]),
 			Self::RetargetRelease { .. } => Some(&["from", "target", "force", "sync_provider"]),
 			Self::SyncRelease { .. } => Some(&["format", "from", "mode"]),
@@ -5235,12 +5243,18 @@ impl CliStepDefinition {
 			| Self::AffectedPackages { .. }
 			| Self::DiagnoseChangesets { .. }
 			| Self::ReleaseRecord { .. }
-			| Self::PublishReadiness { .. }
 			| Self::TagRelease { .. }
 			| Self::PlaceholderPublish { .. }
 			| Self::PublishPackages { .. } => {
 				match name {
 					"format" => Some(&["text", "json", "json-min", "md"]),
+					_ => None,
+				}
+			}
+			Self::PublishReadiness { .. } => {
+				match name {
+					"format" => Some(&["text", "json", "json-min", "md"]),
+					"cross_cohort_dependencies" => Some(&["warn", "block"]),
 					_ => None,
 				}
 			}
@@ -5441,7 +5455,7 @@ impl CliStepDefinition {
 			}
 			Self::PublishReadiness { .. } => {
 				match name {
-					"format" => Some(CliInputKind::Choice),
+					"format" | "cross_cohort_dependencies" => Some(CliInputKind::Choice),
 					"from" => Some(CliInputKind::String),
 					"package" => Some(CliInputKind::StringList),
 					"output" => Some(CliInputKind::Path),
@@ -5561,6 +5575,9 @@ fn step_input_help_text(name: &str) -> &'static str {
 		"show-all" => "Include unchanged and skipped package details",
 		"otp" => "One-time password for registries that require two-factor authentication",
 		"output" => "Write the complete result to this path",
+		"cross_cohort_dependencies" => {
+			"Whether to warn about (default) or block packages that need a version another release cohort has not published"
+		}
 		"group" => "Limit the operation to one or more version-group ids",
 		"ecosystem" => "Limit the operation to one or more package ecosystems",
 		"resume" => "Resume publishing from a saved publish report",

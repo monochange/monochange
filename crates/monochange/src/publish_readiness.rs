@@ -5,6 +5,7 @@ use std::fs;
 use std::path::Path;
 use std::path::PathBuf;
 
+use monochange_config::LoadedWorkspaceConfiguration;
 use monochange_core::Ecosystem;
 use monochange_core::MonochangeError;
 use monochange_core::MonochangeResult;
@@ -18,6 +19,8 @@ use serde::Serialize;
 
 use crate::OutputFormat;
 use crate::PreparedRelease;
+use crate::cohort_fence::CrossCohortDependencyCheck;
+use crate::cohort_fence::check_upstream_versions;
 use crate::output::text::Outcome;
 use crate::output::text::TableCell;
 use crate::output::text::TextReport;
@@ -40,6 +43,7 @@ pub(crate) struct PublishReadinessOptions {
 	pub selected_packages: BTreeSet<String>,
 	pub format: OutputFormat,
 	pub output: Option<PathBuf>,
+	pub cross_cohort_dependencies: CrossCohortDependencyCheck,
 }
 
 #[derive(Debug, Clone, Copy, Eq, PartialEq, Serialize, Deserialize)]
@@ -79,6 +83,24 @@ pub(crate) struct PublishOrderFinding {
 	pub package: Option<String>,
 	pub message: String,
 	pub blocking: bool,
+	/// Why a dependency on another cohort is not confirmed; `None` for findings
+	/// about the publish order.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub kind: Option<PublishFindingKind>,
+}
+
+/// Why readiness could not confirm a version required from another cohort.
+#[derive(Debug, Clone, Copy, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum PublishFindingKind {
+	/// The registry answered and serves no matching version.
+	UpstreamVersionMissing,
+	/// The registry did not answer, so the version may be published.
+	UpstreamLookupFailed,
+	/// The requirement cannot be compared with published versions.
+	UpstreamRequirementUnverified,
+	/// A dependency in the same cohort is blocked by one of the above.
+	DependencyBlocked,
 }
 
 #[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize)]
@@ -100,6 +122,10 @@ pub(crate) struct PublishReadinessReport {
 	pub publish_order: Vec<String>,
 	#[serde(default, skip_serializing_if = "Vec::is_empty")]
 	pub order_findings: Vec<PublishOrderFinding>,
+	/// How dependencies on other cohorts were checked; `None` when the
+	/// workspace declares no cohorts.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub cross_cohort_dependencies: Option<CrossCohortDependencyCheck>,
 }
 
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
@@ -119,14 +145,15 @@ struct PackageIdentity<'a> {
 
 pub(crate) async fn run_publish_readiness(
 	root: &Path,
-	configuration: &WorkspaceConfiguration,
+	loaded: &LoadedWorkspaceConfiguration,
 	options: &PublishReadinessOptions,
 ) -> MonochangeResult<String> {
 	let report = build_publish_readiness_report(
 		root,
-		configuration,
+		loaded,
 		&options.from,
 		&options.selected_packages,
+		Some(options.cross_cohort_dependencies),
 	)
 	.await?;
 	options
@@ -137,37 +164,63 @@ pub(crate) async fn run_publish_readiness(
 	render_report(&report, options.format)
 }
 
+/// Return the packages that both `artifact_path` and a fresh check call ready.
+///
+/// An artifact written with `block` is checked against the registries again, so
+/// it cannot vouch for a version that has since been yanked.
+///
+/// # Errors
+///
+/// Returns [`MonochangeError`] if the artifact does not match the workspace, or
+/// if it was written with `block` and no package is ready. Callers read an
+/// empty set as "every package", which would publish what readiness blocked.
 pub(crate) async fn publish_plan_package_filter_from_readiness_artifact(
 	root: &Path,
-	configuration: &WorkspaceConfiguration,
+	loaded: &LoadedWorkspaceConfiguration,
 	prepared_release: Option<&PreparedRelease>,
 	selected_packages: &BTreeSet<String>,
 	artifact_path: &Path,
 ) -> MonochangeResult<BTreeSet<String>> {
 	let artifact = read_report_artifact(artifact_path)?;
+	let enforced = artifact
+		.cross_cohort_dependencies
+		.filter(|check| *check == CrossCohortDependencyCheck::Block);
 	let current_report = build_publish_readiness_report_for_publish(
 		root,
-		configuration,
+		loaded,
 		prepared_release,
 		selected_packages,
+		enforced,
 	)
 	.await?;
 	validate_publish_readiness_plan_artifact(&artifact, &current_report)?;
 
 	let artifact_ready_packages = publish_plan_ready_package_ids(&artifact);
 	let current_ready_packages = publish_plan_ready_package_ids(&current_report);
-	Ok(current_ready_packages
+	let ready_packages = current_ready_packages
 		.intersection(&artifact_ready_packages)
 		.cloned()
-		.collect())
+		.collect::<BTreeSet<_>>();
+
+	if enforced.is_some() && ready_packages.is_empty() && !current_report.packages.is_empty() {
+		return Err(MonochangeError::Config(
+			"no selected package is ready to publish; run `monochange publish readiness --from HEAD --cross-cohort-dependencies block` and resolve its findings first".to_string(),
+		));
+	}
+
+	Ok(ready_packages)
 }
 
+/// Build the report for a release record. `dependency_check` is `None` when
+/// nobody reads the findings about other cohorts, which saves their lookups.
 async fn build_publish_readiness_report(
 	root: &Path,
-	configuration: &WorkspaceConfiguration,
+	loaded: &LoadedWorkspaceConfiguration,
 	from: &str,
 	selected_packages: &BTreeSet<String>,
+	dependency_check: Option<CrossCohortDependencyCheck>,
 ) -> MonochangeResult<PublishReadinessReport> {
+	let configuration = &loaded.configuration;
 	let discovery = discover_newest_release_record(root, from)
 		.await?
 		.into_legacy();
@@ -204,6 +257,7 @@ async fn build_publish_readiness_report(
 			workspace_packages,
 			env_map: monochange_publish::current_env_map(),
 			registry_transport: None,
+			cross_cohort: dependency_check.map(|check| (loaded, check)),
 		},
 		source_from_discovery(&discovery),
 		&publish_report,
@@ -214,10 +268,13 @@ async fn build_publish_readiness_report(
 
 async fn build_publish_readiness_report_for_publish(
 	root: &Path,
-	configuration: &WorkspaceConfiguration,
+	loaded: &LoadedWorkspaceConfiguration,
 	prepared_release: Option<&PreparedRelease>,
 	selected_packages: &BTreeSet<String>,
+	dependency_check: Option<CrossCohortDependencyCheck>,
 ) -> MonochangeResult<PublishReadinessReport> {
+	let configuration = &loaded.configuration;
+
 	if let Some(prepared_release) = prepared_release {
 		let input_fingerprint = publish_readiness_input_fingerprint(root, configuration)?;
 		let publication_targets =
@@ -254,6 +311,7 @@ async fn build_publish_readiness_report_for_publish(
 				workspace_packages,
 				env_map: monochange_publish::current_env_map(),
 				registry_transport: None,
+				cross_cohort: dependency_check.map(|check| (loaded, check)),
 			},
 			source,
 			&publish_report,
@@ -262,7 +320,7 @@ async fn build_publish_readiness_report_for_publish(
 		.await;
 	}
 
-	build_publish_readiness_report(root, configuration, "HEAD", selected_packages).await
+	build_publish_readiness_report(root, loaded, "HEAD", selected_packages, dependency_check).await
 }
 
 /// Rebuild the dependency-corrected publish requests the dry-run used so
@@ -328,6 +386,9 @@ struct ReportBuildContext<'a> {
 		&'a monochange_publish::Client,
 		&'a monochange_publish::RegistryEndpoints,
 	)>,
+	/// Cohort ownership and what to do about versions that other cohorts have
+	/// not published; `None` skips the check.
+	cross_cohort: Option<(&'a LoadedWorkspaceConfiguration, CrossCohortDependencyCheck)>,
 }
 
 async fn build_report_from_publish_report(
@@ -399,7 +460,40 @@ async fn build_report_from_publish_report(
 		.iter()
 		.map(|package| package.package.clone())
 		.collect::<Vec<_>>();
-	let order_findings = publication_order_findings(&context, &publish_order);
+	let mut order_findings = publication_order_findings(&context, &publish_order);
+	let cross_cohort = context
+		.cross_cohort
+		.filter(|(loaded, _)| loaded.has_cohorts());
+
+	if let Some((loaded, check)) = cross_cohort {
+		// A published package cannot change any more, so nothing depends on
+		// this check for it and an interrupted run can resume.
+		let consumers = packages
+			.iter()
+			.filter(|package| package.status != PublishReadinessPackageStatus::AlreadyPublished)
+			.map(|package| package.package.as_str())
+			.collect();
+		let findings = check_upstream_versions(
+			loaded,
+			&context.workspace_packages,
+			&consumers,
+			check,
+			|| {
+				match context.registry_transport {
+					Some((client, endpoints)) => Ok((client.clone(), endpoints.clone())),
+					None => {
+						Ok((
+							monochange_publish::registry_client()?,
+							monochange_publish::RegistryEndpoints::from_env(),
+						))
+					}
+				}
+			},
+		)
+		.await?;
+		order_findings.extend(findings);
+	}
+
 	apply_order_findings(&mut packages, &order_findings);
 
 	let status = if packages.iter().any(|package| {
@@ -426,6 +520,7 @@ async fn build_report_from_publish_report(
 		packages,
 		publish_order,
 		order_findings,
+		cross_cohort_dependencies: cross_cohort.map(|(_, check)| check),
 	})
 }
 
@@ -474,6 +569,7 @@ fn publication_order_findings(
 				edge.source_field.as_deref().unwrap_or("unknown field")
 			),
 			blocking: true,
+			kind: None,
 		});
 	}
 
@@ -493,6 +589,7 @@ fn publication_order_findings(
 					publish_order.join(", ")
 				),
 				blocking: false,
+				kind: None,
 			});
 		}
 	}

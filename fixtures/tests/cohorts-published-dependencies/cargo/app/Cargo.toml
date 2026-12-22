@@ -1,0 +1,26 @@
+[package]
+name = "cargo-app"
+version = "1.0.0"
+edition = "2021"
+
+[dependencies]
+cargo-inherited = { workspace = true }
+cargo-private = { path = "../private", version = "1.2.0" }
+cargo-runtime = { path = "../runtime", version = "1.2.0" }
+cargo-versionless = { path = "../versionless" }
+short = { workspace = true, optional = true }
+# Another crate that happens to use a workspace package's name.
+cargo-dev = { package = "unrelated", version = "9.0.0" }
+
+[build-dependencies]
+cargo-build = "1.2.0"
+cargo-runtime = ">=1.1, <2"
+
+[dev-dependencies]
+cargo-dev = { path = "../dev", version = "1.2.0" }
+
+[target.'cfg(unix)'.dependencies]
+cargo-target = { path = "../target", version = "~1.2" }
+
+[target.'cfg(unix)'.dev-dependencies]
+cargo-dev = { path = "../dev", version = "1.2.0" }

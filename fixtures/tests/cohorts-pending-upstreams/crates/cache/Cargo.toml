@@ -1,0 +1,7 @@
+[package]
+name = "cache"
+version = "1.0.0"
+edition = "2021"
+
+[dependencies]
+storage = { path = "../storage", version = "1.0.0" }

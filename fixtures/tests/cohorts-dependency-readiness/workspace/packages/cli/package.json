@@ -1,0 +1,5 @@
+{
+	"name": "acme-cli",
+	"version": "1.1.0",
+	"dependencies": { "acme-web": "^1.1.0" }
+}

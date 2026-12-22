@@ -1,0 +1,7 @@
+---
+source: crates/monochange_integration_tests/tests/publish_readiness.rs
+expression: "default[\"package_set_fingerprint\"].as_str().unwrap()"
+---
+cli Npm npm 1.1.0
+icons Npm npm 1.1.0
+web Npm npm 1.1.0

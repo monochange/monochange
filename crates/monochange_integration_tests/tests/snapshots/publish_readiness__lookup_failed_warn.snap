@@ -1,0 +1,30 @@
+---
+source: crates/monochange_integration_tests/tests/publish_readiness.rs
+expression: "summary(&report, &registry)"
+---
+{
+  "check": "warn",
+  "findings": [
+    {
+      "blocking": false,
+      "kind": "upstream_lookup_failed",
+      "message": "`web` (cohort `sdk`) requires `api` `^1.5.0` from cohort `backend`, but the lookup on npm failed, so the version may or may not be published: discovery error: npm registry lookup failed: HTTP status server error (503 Service Unavailable) for url ([registry]/npm/acme-api); rerun `monochange publish readiness` when the registry responds",
+      "package": "web"
+    }
+  ],
+  "packages": [
+    [
+      "icons",
+      "ready"
+    ],
+    [
+      "web",
+      "ready"
+    ],
+    [
+      "cli",
+      "ready"
+    ]
+  ],
+  "status": "ready"
+}

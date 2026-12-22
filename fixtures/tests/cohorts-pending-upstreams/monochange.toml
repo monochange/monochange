@@ -1,0 +1,47 @@
+[defaults]
+package_type = "cargo"
+
+[package.api]
+path = "crates/api"
+
+[package.types]
+path = "crates/types"
+
+[package.tooling]
+path = "crates/tooling"
+
+[package.cache]
+path = "crates/cache"
+
+[package.storage]
+path = "crates/storage"
+
+[package.tooling-notes]
+path = "crates/tooling-notes"
+
+[package.theme]
+path = "crates/theme"
+
+[package.web]
+path = "crates/web"
+
+[package.icons]
+path = "crates/icons"
+
+[package.cli]
+path = "crates/cli"
+
+[group.core]
+packages = ["api", "types"]
+
+[group.ui]
+packages = ["icons", "web"]
+
+[cohort.backend]
+members = ["core", "tooling"]
+
+[cohort.docs]
+members = ["tooling-notes"]
+
+[cohort.sdk]
+members = ["cli", "ui"]
