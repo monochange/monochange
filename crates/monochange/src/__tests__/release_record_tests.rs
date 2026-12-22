@@ -400,6 +400,13 @@ async fn newest_release_record_follows_any_cohort_and_rejects_mixed_commits() {
 		"{mixed}"
 	);
 
+	write("shared-a", "api", Some("backend"));
+	write("shared-b", "cli", None);
+	let shared_commit = commit_all(root, "chore(release): shared");
+	let shared = discover_newest_release_record(root, "HEAD").await.unwrap();
+	assert_eq!(shared.record_commit, shared_commit);
+	assert_eq!(shared.record.cohort, None);
+
 	write("twice-a", "api", Some("backend"));
 	write("twice-b", "worker", Some("backend"));
 	commit_all(root, "chore(release): twice");

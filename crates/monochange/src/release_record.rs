@@ -104,12 +104,15 @@ pub async fn discover_release_record_for_cohort(
 ///
 /// Tagging and publishing act on the release that was just merged, so the
 /// record itself names the cohort. Workspaces without release cohorts only hold
-/// default-cohort records and resolve exactly as [`discover_release_record`].
+/// default-cohort records and resolve exactly as [`discover_release_record`]. A
+/// commit that also holds named-cohort records resolves to its default-cohort
+/// record.
 ///
 /// # Errors
 ///
 /// Returns the same errors as [`discover_release_record_for_cohort`], and an
-/// error when one commit holds release records for several cohorts.
+/// error when one commit holds release records for several named cohorts and
+/// none for the default cohort.
 pub(crate) async fn discover_newest_release_record(
 	root: &Path,
 	from: &str,
@@ -190,6 +193,16 @@ async fn select_release_record_from_commit(
 			}
 			Err(_) => {}
 		}
+	}
+
+	// Without a requested cohort, a default-cohort record in the commit wins, as
+	// it did before release cohorts could be discovered.
+	if cohort.is_none()
+		&& matches
+			.iter()
+			.any(|(_, record)| CohortSelector::Default.matches_record(record))
+	{
+		matches.retain(|(_, record)| CohortSelector::Default.matches_record(record));
 	}
 
 	if matches.len() > 1 && !is_coalesced_synced_record_set(&matches) {
