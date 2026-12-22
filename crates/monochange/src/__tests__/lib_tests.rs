@@ -42,7 +42,6 @@ use crate::OutputFormat;
 use crate::PreparedFileDiff;
 use crate::SnapshotRequest;
 use crate::add_change_file;
-use crate::add_interactive_change_file;
 use crate::affected_packages;
 use crate::cli::apply_runtime_change_type_choices;
 use crate::cli::apply_runtime_prepare_release_output_formats;
@@ -75,8 +74,8 @@ use crate::missing_configuration_warning;
 use crate::parse_snapshot_request;
 use crate::plan_release;
 use crate::push_change_target_markdown;
-use crate::release_artifacts::validate_release_record_file;
-use crate::release_artifacts::write_release_record_file;
+use crate::release_artifacts::validate_release_record_file_for_cohort;
+use crate::release_artifacts::write_release_record_file_for_cohort;
 use crate::render_cli_snapshot_classification;
 use crate::render_snapshot_request;
 use crate::run_with_args;
@@ -1763,6 +1762,9 @@ pub(crate) fn cli_context_for_tests() -> CliContext {
 		inputs: BTreeMap::new(),
 		last_step_inputs: BTreeMap::new(),
 		prepared_release: None,
+		active_cohort: None,
+		prepared_cohort: None,
+		all_cohort_plans: None,
 		originating_command: None,
 		prepared_file_diffs: Vec::new(),
 		release_manifest_path: None,
@@ -1776,6 +1778,8 @@ pub(crate) fn cli_context_for_tests() -> CliContext {
 		issue_comment_plans: Vec::new(),
 		issue_comment_results: Vec::new(),
 		changeset_policy_evaluation: None,
+		affected_cohorts: Vec::new(),
+		uncovered_cohorts: Vec::new(),
 		changeset_diagnostics: None,
 		retarget_report: None,
 		sync_report: None,
@@ -2089,6 +2093,9 @@ fn template_context_exposes_publish_namespace() {
 		inputs: BTreeMap::new(),
 		last_step_inputs: BTreeMap::new(),
 		prepared_release: None,
+		active_cohort: None,
+		prepared_cohort: None,
+		all_cohort_plans: None,
 		originating_command: None,
 		prepared_file_diffs: Vec::new(),
 		release_manifest_path: None,
@@ -2152,6 +2159,8 @@ fn template_context_exposes_publish_namespace() {
 		issue_comment_plans: Vec::new(),
 		issue_comment_results: Vec::new(),
 		changeset_policy_evaluation: None,
+		affected_cohorts: Vec::new(),
+		uncovered_cohorts: Vec::new(),
 		changeset_diagnostics: None,
 		retarget_report: None,
 		sync_report: None,
@@ -2211,6 +2220,9 @@ fn template_context_exposes_manifest_affected_steps_and_custom_variables() {
 		inputs: BTreeMap::new(),
 		last_step_inputs: BTreeMap::new(),
 		prepared_release: Some(sample_prepared_release_for_cli_render()),
+		active_cohort: None,
+		prepared_cohort: None,
+		all_cohort_plans: None,
 		originating_command: None,
 		prepared_file_diffs: Vec::new(),
 		release_manifest_path: Some(PathBuf::from("target/release-manifest.json")),
@@ -2241,6 +2253,8 @@ fn template_context_exposes_manifest_affected_steps_and_custom_variables() {
 			warnings: Vec::new(),
 			errors: Vec::new(),
 		}),
+		affected_cohorts: Vec::new(),
+		uncovered_cohorts: Vec::new(),
 		changeset_diagnostics: None,
 		retarget_report: None,
 		sync_report: None,
@@ -2958,10 +2972,11 @@ async fn execute_cli_command_allows_package_publish_steps_without_readiness_or_m
 async fn release_follow_up_helpers_render_real_operation_outputs() {
 	let tempdir = tempdir().unwrap_or_else(|error| panic!("tempdir: {error}"));
 	let manifest = sample_release_manifest_for_commit_message(true, true);
-	let written_path = crate::cli_runtime::write_release_manifest_file(
+	let written_path = crate::cli_runtime::write_release_manifest_file_for_cohort(
 		tempdir.path(),
 		Path::new("target/release-manifest.json"),
 		&manifest,
+		&monochange_core::cohort::CohortSelector::Default,
 	)
 	.await
 	.unwrap_or_else(|error| panic!("write manifest: {error}"));

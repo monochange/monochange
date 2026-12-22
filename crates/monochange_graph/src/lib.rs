@@ -157,6 +157,77 @@ pub fn build_release_plan(
 	bump_propagations: &BTreeMap<String, BumpPropagation>,
 	strict_version_conflicts: bool,
 ) -> MonochangeResult<ReleasePlan> {
+	build_release_plan_inner(
+		workspace_root,
+		packages,
+		dependency_edges,
+		version_groups,
+		change_signals,
+		compatibility_evidence,
+		default_parent_bump,
+		bump_propagations,
+		strict_version_conflicts,
+		None,
+	)
+}
+/// Cohort-ownership metadata used during L4 release planning to keep
+/// dependency-graph bump propagation inside a single cohort and fail closed on
+/// cross-cohort dependency edges until L6 implements cross-cohort policies.
+#[derive(Debug, Clone)]
+pub struct CohortPropagationScope<'a> {
+	/// Map from discovered package record id to owning cohort id.
+	pub package_cohorts: &'a BTreeMap<String, String>,
+	/// Optional human-readable label (such as configured package id) per
+	/// discovered package record id for actionable edge diagnostics.
+	pub package_labels: &'a BTreeMap<String, String>,
+}
+
+#[allow(clippy::too_many_arguments)]
+#[tracing::instrument(skip_all)]
+/// Compute a release plan while enforcing single-cohort propagation boundaries.
+///
+/// Fails closed with the offending dependency edge (`<source> -> <dependent>`)
+/// whenever a propagated bump would cross from one cohort into another.
+#[must_use = "the release plan result must be checked"]
+pub fn build_release_plan_for_cohort(
+	workspace_root: &Path,
+	packages: &[PackageRecord],
+	dependency_edges: &[DependencyEdge],
+	version_groups: &[VersionGroup],
+	change_signals: &[ChangeSignal],
+	compatibility_evidence: &[CompatibilityAssessment],
+	default_parent_bump: BumpSeverity,
+	bump_propagations: &BTreeMap<String, BumpPropagation>,
+	strict_version_conflicts: bool,
+	cohort_scope: &CohortPropagationScope<'_>,
+) -> MonochangeResult<ReleasePlan> {
+	build_release_plan_inner(
+		workspace_root,
+		packages,
+		dependency_edges,
+		version_groups,
+		change_signals,
+		compatibility_evidence,
+		default_parent_bump,
+		bump_propagations,
+		strict_version_conflicts,
+		Some(cohort_scope),
+	)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_release_plan_inner(
+	workspace_root: &Path,
+	packages: &[PackageRecord],
+	dependency_edges: &[DependencyEdge],
+	version_groups: &[VersionGroup],
+	change_signals: &[ChangeSignal],
+	compatibility_evidence: &[CompatibilityAssessment],
+	default_parent_bump: BumpSeverity,
+	bump_propagations: &BTreeMap<String, BumpPropagation>,
+	strict_version_conflicts: bool,
+	cohort_scope: Option<&CohortPropagationScope<'_>>,
+) -> MonochangeResult<ReleasePlan> {
 	let graph = NormalizedGraph::new(packages, dependency_edges);
 	let package_by_id = packages
 		.iter()
@@ -271,6 +342,32 @@ pub fn build_release_plan(
 				) {
 					continue;
 				}
+
+				if let Some(scope) = cohort_scope {
+					let source_cohort = scope
+						.package_cohorts
+						.get(source_package_id)
+						.map_or(monochange_core::cohort::DEFAULT_COHORT_ID, String::as_str);
+					let dependent_cohort = scope
+						.package_cohorts
+						.get(dependent_id)
+						.map_or(monochange_core::cohort::DEFAULT_COHORT_ID, String::as_str);
+
+					if source_cohort != dependent_cohort {
+						let source_label = scope
+							.package_labels
+							.get(source_package_id)
+							.map_or(source_package_id, String::as_str);
+						let dependent_label = scope
+							.package_labels
+							.get(dependent_id)
+							.map_or(dependent_id, String::as_str);
+						return Err(MonochangeError::Config(format!(
+							"propagated bump would cross release cohorts along dependency edge `{source_label}` (cohort `{source_cohort}`) -> `{dependent_label}` (cohort `{dependent_cohort}`); cross-cohort dependency bumps are not supported yet"
+						)));
+					}
+				}
+
 				let reason =
 					reason.get_or_insert_with(|| format!("depends on `{source_package_id}`"));
 				apply_decision(

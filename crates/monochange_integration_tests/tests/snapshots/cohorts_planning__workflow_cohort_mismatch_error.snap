@@ -1,0 +1,8 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_planning.rs
+expression: mismatch_err
+---
+error[config.invalid]: `CommitRelease` requested cohort `sdk`, but the prepared release in this workflow belongs to cohort `backend`
+  command: monochange run mismatch-workflow
+  step:    [2/2] commit sdk (CommitRelease)
+  help:    Check `monochange.toml` and the command arguments, then rerun the command.

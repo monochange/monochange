@@ -1,0 +1,18 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_planning.rs
+expression: stdout_str(&text_out)
+---
+Cohort `default` (1)
+  docs  docs/v1.0.1  package
+
+Cohort `backend` (2)
+  api     api/v1.1.0     package
+  worker  worker/v1.0.1  package
+
+Cohort `mobile` (0)
+  No release planned
+
+Cohort `sdk` (1)
+  sdk  v1.0.1  group
+
+• All-cohort release preview · 4 cohorts · 3 releasing · 4 release targets · dry-run, no files were changed

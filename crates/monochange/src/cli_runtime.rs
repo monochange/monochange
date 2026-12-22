@@ -44,7 +44,10 @@ use serde::Serialize;
 use serde::ser::SerializeMap;
 use serde::ser::SerializeStruct;
 
+use crate::changeset_policy::affected_cohorts_for_evaluation;
 use crate::changeset_policy::check_changeset_bump_alignment;
+use crate::cli::command_supports_cohort_selection;
+use crate::cli::command_supports_prepared_release_artifact;
 use crate::cli::command_supports_release_diff_preview;
 use crate::maybe_load_prepared_release_execution;
 use crate::output::CommandStream;
@@ -58,8 +61,10 @@ use crate::output::text::Tone;
 use crate::output::text::display_width;
 use crate::output::text::plural;
 use crate::output::text::summarize_log;
+use crate::prepared_release_cache::maybe_load_prepared_release_execution_for_cohort;
+use crate::prepared_release_cache::resolve_prepared_release_artifact_path_for_cohort;
+use crate::prepared_release_cache::save_prepared_release_execution_for_cohort;
 use crate::release_branch_policy;
-use crate::save_prepared_release_execution;
 use crate::*;
 
 pub(crate) async fn execute_matches_with_progress(
@@ -98,11 +103,11 @@ pub(crate) async fn execute_matches_with_progress(
 			},
 			|value| parse_progress_format(value),
 		)?;
-	let prepared_release_path = command_supports_release_diff_preview(&cli_command)
+	let prepared_release_path = command_supports_prepared_release_artifact(&cli_command)
 		.then(|| cli_command_matches.get_one::<String>("prepared-release"))
 		.flatten()
 		.map(PathBuf::from);
-	execute_cli_command_with_options(
+	Box::pin(execute_cli_command_with_options(
 		root,
 		configuration,
 		&cli_command,
@@ -115,7 +120,7 @@ pub(crate) async fn execute_matches_with_progress(
 			progress_format,
 			progress,
 		},
-	)
+	))
 	.await
 }
 
@@ -181,6 +186,14 @@ pub(crate) fn collect_cli_command_inputs(
 		};
 
 		inputs.insert(input.name.clone(), values);
+	}
+
+	if command_supports_cohort_selection(cli_command) && !inputs.contains_key("cohort") {
+		let values = matches
+			.get_one::<String>("cohort")
+			.map(|value| vec![value.clone()])
+			.unwrap_or_default();
+		inputs.insert("cohort".to_string(), values);
 	}
 
 	inputs
@@ -353,15 +366,15 @@ fn default_release_manifest_relative_path(
 ) -> PathBuf {
 	monochange_core::cohort::local_cache_relative_path(RELEASE_MANIFEST_FILE_NAME, cohort)
 }
-
-pub(crate) async fn write_release_manifest_file(
+pub(crate) async fn write_release_manifest_file_for_cohort(
 	root: &Path,
 	path: &Path,
 	manifest: &ReleaseManifest,
+	cohort: &monochange_core::cohort::CohortSelector,
 ) -> MonochangeResult<PathBuf> {
 	let resolved_path = resolve_config_path(root, path);
 	ensure_monochange_artifact_ignored(root, &resolved_path).await?;
-	let rendered = render_release_manifest_json(OutputFormat::Json, manifest)?;
+	let rendered = render_release_manifest_json_for_cohort(OutputFormat::Json, manifest, cohort)?;
 	let content = rendered.into_bytes();
 	if fs::read(&resolved_path).is_ok_and(|existing| existing == content) {
 		return Ok(root_relative(root, &resolved_path));
@@ -374,13 +387,32 @@ pub(crate) async fn write_release_manifest_file(
 	Ok(root_relative(root, &resolved_path))
 }
 
-async fn write_default_release_manifest_file(
+async fn write_default_release_manifest_file_for_cohort(
 	root: &Path,
 	manifest: &ReleaseManifest,
+	cohort: &monochange_core::cohort::CohortSelector,
 ) -> MonochangeResult<PathBuf> {
-	let path =
-		default_release_manifest_relative_path(&monochange_core::cohort::CohortSelector::Default);
-	write_release_manifest_file(root, &path, manifest).await
+	let path = default_release_manifest_relative_path(cohort);
+	write_release_manifest_file_for_cohort(root, &path, manifest, cohort).await
+}
+
+fn load_workspace_cohorts_for_runtime(
+	root: &Path,
+	configuration: &monochange_core::WorkspaceConfiguration,
+) -> MonochangeResult<monochange_config::LoadedWorkspaceConfiguration> {
+	if !monochange_config::config_path(root).is_file() {
+		return Ok(monochange_config::LoadedWorkspaceConfiguration {
+			configuration: configuration.clone(),
+			cohorts: Vec::new(),
+			resolved_cohorts: Vec::new(),
+		});
+	}
+
+	let mut loaded = monochange_config::load_workspace_configuration_with_cohorts(root)?;
+	// Preserve caller-supplied configuration overrides (such as mock source
+	// URLs in tests) while using the validated cohort tables from disk.
+	loaded.configuration = configuration.clone();
+	Ok(loaded)
 }
 
 fn should_write_release_record_for_prepared_release(
@@ -389,24 +421,34 @@ fn should_write_release_record_for_prepared_release(
 ) -> bool {
 	write_empty_release_record || !prepared_release.released_packages.is_empty()
 }
-
+#[allow(clippy::too_many_arguments)]
 async fn ensure_prepared_release_for_consumer_step(
 	root: &Path,
 	configuration: &monochange_core::WorkspaceConfiguration,
 	context: &mut CliContext,
 	prepared_release_path: Option<&Path>,
+	cohort: &monochange_core::cohort::CohortSelector,
 	dry_run: bool,
 	build_file_diffs: bool,
 	step_name: &str,
 ) -> MonochangeResult<()> {
 	if context.prepared_release.is_some() {
+		if let Some(prepared_cohort) = context.prepared_cohort.as_ref()
+			&& prepared_cohort != cohort
+		{
+			return Err(MonochangeError::Config(format!(
+				"`{step_name}` requested cohort `{cohort}`, but the prepared release in this workflow belongs to cohort `{prepared_cohort}`"
+			)));
+		}
+
 		return Ok(());
 	}
 
-	let loaded = maybe_load_prepared_release_execution(
+	let loaded = maybe_load_prepared_release_execution_for_cohort(
 		root,
 		configuration,
 		prepared_release_path,
+		cohort,
 		dry_run,
 		build_file_diffs,
 	)
@@ -423,6 +465,9 @@ async fn ensure_prepared_release_for_consumer_step(
 	})?;
 	context.command_logs.push(loaded.message);
 	context.originating_command = Some(originating_command);
+	context.prepared_cohort = Some(cohort.clone());
+	context.active_cohort = Some(cohort.clone());
+
 	if context.cut_context.cut_base_commit.is_none() {
 		context.cut_context.cut_base_commit = loaded.cut_base_commit;
 	}
@@ -624,32 +669,6 @@ async fn build_issue_comment_results_for_source(
 }
 
 // patch-coverage:ignore-end
-pub(crate) async fn execute_cli_command_with_progress(
-	root: &Path,
-	configuration: &monochange_core::WorkspaceConfiguration,
-	cli_command: &CliCommandDefinition,
-	dry_run: bool,
-	quiet: bool,
-	inputs: BTreeMap<String, Vec<String>>,
-	progress: &mut ProgressReporter,
-) -> MonochangeResult<String> {
-	execute_cli_command_with_options(
-		root,
-		configuration,
-		cli_command,
-		ExecuteCliCommandOptions {
-			dry_run,
-			quiet,
-			show_diff: false,
-			inputs,
-			prepared_release_path: None,
-			progress_format: ProgressFormat::Auto,
-			progress: Some(progress),
-		},
-	)
-	.await
-}
-
 pub(crate) struct ExecuteCliCommandOptions<'a> {
 	pub(crate) dry_run: bool,
 	pub(crate) quiet: bool,
@@ -677,6 +696,25 @@ pub(crate) async fn execute_cli_command_with_options(
 		progress_format,
 		progress,
 	} = options;
+	let loaded_cohorts = load_workspace_cohorts_for_runtime(root, configuration)?;
+	let initial_active_cohort = inputs
+		.get("cohort")
+		.and_then(|values| values.first())
+		.map(String::as_str)
+		.and_then(|raw| {
+			cohort::resolve_requested_cohort(&loaded_cohorts, Some(raw), dry_run, false)
+				.ok()
+				.and_then(|resolved| {
+					match resolved {
+						cohort::RequestedCohort::Single(selector) => Some(selector),
+						cohort::RequestedCohort::All => None,
+					}
+				})
+		})
+		.or_else(|| {
+			(!loaded_cohorts.has_cohorts())
+				.then_some(monochange_core::cohort::CohortSelector::Default)
+		});
 	let output_format = cli_command_output_format(&inputs)?;
 	let mut context = CliContext {
 		root: root.to_path_buf(),
@@ -688,6 +726,9 @@ pub(crate) async fn execute_cli_command_with_options(
 		inputs,
 		prepared_release: None,
 		originating_command: None,
+		active_cohort: initial_active_cohort,
+		prepared_cohort: None,
+		all_cohort_plans: None,
 		prepared_file_diffs: Vec::new(),
 		release_manifest_path: None,
 		release_requests: Vec::new(),
@@ -700,6 +741,8 @@ pub(crate) async fn execute_cli_command_with_options(
 		issue_comment_plans: Vec::new(),
 		issue_comment_results: Vec::new(),
 		changeset_policy_evaluation: None,
+		affected_cohorts: Vec::new(),
+		uncovered_cohorts: Vec::new(),
 		changeset_diagnostics: None,
 		retarget_report: None,
 		sync_report: None,
@@ -823,6 +866,7 @@ pub(crate) async fn execute_cli_command_with_options(
 		let state = StepExecutionState {
 			root,
 			configuration,
+			loaded_cohorts: &loaded_cohorts,
 			cli_command,
 			dry_run,
 			prepared_release_path: prepared_release_path.as_deref(),
@@ -1090,16 +1134,28 @@ pub(crate) async fn execute_cli_command_with_options(
 	}
 
 	let artifact_path = prepared_release_path.as_deref();
-	let skip_resave = reused_prepared_release_path.as_deref()
-		== Some(
-			prepared_release_cache::resolve_prepared_release_artifact_path(root, artifact_path)
-				.as_path(),
-		);
+	let save_cohort = context
+		.prepared_cohort
+		.as_ref()
+		.unwrap_or(&monochange_core::cohort::CohortSelector::Default);
+	let skip_resave = context.all_cohort_plans.is_some()
+		|| reused_prepared_release_path.as_deref()
+			== Some(
+				resolve_prepared_release_artifact_path_for_cohort(root, artifact_path, save_cohort)
+					.as_path(),
+			);
 	let save_result = if skip_resave {
 		Ok(())
 	} else {
-		save_prepared_release_artifact(root, configuration, &context, artifact_path, cli_command)
-			.await
+		save_prepared_release_artifact(
+			root,
+			configuration,
+			&context,
+			artifact_path,
+			save_cohort,
+			cli_command,
+		)
+		.await
 	};
 	let result =
 		save_result.and_then(|()| resolve_command_output(cli_command, &context, dry_run, output));
@@ -1123,6 +1179,7 @@ pub(crate) async fn execute_cli_command_with_options(
 struct StepExecutionState<'a> {
 	root: &'a Path,
 	configuration: &'a monochange_core::WorkspaceConfiguration,
+	loaded_cohorts: &'a monochange_config::LoadedWorkspaceConfiguration,
 	cli_command: &'a CliCommandDefinition,
 	dry_run: bool,
 	prepared_release_path: Option<&'a Path>,
@@ -1258,6 +1315,43 @@ async fn execute_display_versions_step(
 	Ok(Some(rendered_output))
 }
 
+fn resolve_step_cohort_raw<'a>(
+	step_inputs: &'a BTreeMap<String, Vec<String>>,
+	command_inputs: &'a BTreeMap<String, Vec<String>>,
+) -> Option<&'a str> {
+	step_inputs
+		.get("cohort")
+		.and_then(|values| values.first())
+		.map(String::as_str)
+		.filter(|value| !value.trim().is_empty())
+		.or_else(|| {
+			command_inputs
+				.get("cohort")
+				.and_then(|values| values.first())
+				.map(String::as_str)
+				.filter(|value| !value.trim().is_empty())
+		})
+}
+
+fn resolve_consumer_step_cohort(
+	state: &StepExecutionState<'_>,
+	context: &CliContext,
+) -> MonochangeResult<monochange_core::cohort::CohortSelector> {
+	let raw = resolve_step_cohort_raw(state.step_inputs, &context.inputs);
+
+	if raw.is_none()
+		&& let Some(prepared_cohort) = context.prepared_cohort.as_ref()
+	{
+		return Ok(prepared_cohort.clone());
+	}
+
+	match cohort::resolve_requested_cohort(state.loaded_cohorts, raw, state.dry_run, false)? {
+		cohort::RequestedCohort::Single(selector) => Ok(selector),
+		cohort::RequestedCohort::All => {
+			unreachable!("allow_all = false rejects `--cohort all`")
+		}
+	}
+}
 async fn execute_prepare_release_step(
 	state: &StepExecutionState<'_>,
 	context: &mut CliContext,
@@ -1266,7 +1360,11 @@ async fn execute_prepare_release_step(
 	reused_prepared_release_path: &mut Option<PathBuf>,
 	allow_empty_changesets: bool,
 ) -> MonochangeResult<Option<String>> {
-	cohort::enforce_cohort_planning_guards(state.root, state.configuration)?;
+	state.loaded_cohorts.validate_interim_guards()?;
+
+	let raw_cohort = resolve_step_cohort_raw(state.step_inputs, &context.inputs);
+	let requested_cohort =
+		cohort::resolve_requested_cohort(state.loaded_cohorts, raw_cohort, state.dry_run, true)?;
 
 	let write_empty_release_record =
 		parse_boolean_step_input(state.step_inputs, "write_empty_release_record")?.unwrap_or(false);
@@ -1275,6 +1373,61 @@ async fn execute_prepare_release_step(
 	let refresh = parse_boolean_step_input(state.step_inputs, "refresh")?.unwrap_or(false);
 	let explicit_from =
 		string_step_input(state.step_inputs, "from").filter(|value| !value.trim().is_empty());
+
+	let build_file_diffs = context.show_diff
+		|| state
+			.cli_command
+			.steps
+			.get(state.step_index + 1..)
+			.is_some_and(steps_reference_release_file_diffs);
+
+	let selected_cohort = match requested_cohort {
+		cohort::RequestedCohort::All => {
+			if write_release_json {
+				return Err(MonochangeError::Config(
+					"`--cohort all` is read-only and cannot be combined with `--release-json`"
+						.to_string(),
+				));
+			}
+
+			let mut plans = Vec::with_capacity(state.loaded_cohorts.resolved_cohorts.len());
+			for resolved in &state.loaded_cohorts.resolved_cohorts {
+				let selector = monochange_core::cohort::CohortSelector::parse(&resolved.id)
+					.map_err(|error| MonochangeError::Config(error.to_string()))?;
+				let execution = Box::pin(prepare_release_execution_with_loaded_for_cohort(
+					state.root,
+					state.loaded_cohorts,
+					&selector,
+					true,
+					build_file_diffs,
+					true,
+				))
+				.await?;
+
+				for warning in &execution.warnings {
+					progress.warning(warning);
+				}
+
+				step_phase_timings.extend(execution.phase_timings);
+				plans.push(cohort::CohortDryRunPlan {
+					cohort: selector,
+					prepared_release: execution.prepared_release,
+					file_diffs: execution.file_diffs,
+				});
+			}
+
+			context.all_cohort_plans = Some(plans);
+			context.prepared_release = None;
+			context.prepared_cohort = None;
+			context.release_manifest_path = None;
+			*reused_prepared_release_path = None;
+
+			return Ok(None);
+		}
+		cohort::RequestedCohort::Single(selector) => selector,
+	};
+
+	context.active_cohort = Some(selected_cohort.clone());
 
 	if let Some(source) = state.configuration.source.as_ref()
 		&& source.pull_requests.strategy.is_cut()
@@ -1313,13 +1466,6 @@ async fn execute_prepare_release_step(
 			resolve_cut_base_commit(state.root, source, explicit_from.as_deref(), state.dry_run)
 				.await?;
 	}
-
-	let build_file_diffs = context.show_diff
-		|| state
-			.cli_command
-			.steps
-			.get(state.step_index + 1..)
-			.is_some_and(steps_reference_release_file_diffs);
 	let mut can_skip_resave = false;
 	let cut_base_differs_from_head =
 		if let Some(cut_sha) = context.cut_context.cut_base_commit.as_deref() {
@@ -1346,10 +1492,11 @@ async fn execute_prepare_release_step(
 			.await?,
 			state.cli_command.name.clone(),
 		)
-	} else if let Some(loaded) = maybe_load_prepared_release_execution(
+	} else if let Some(loaded) = maybe_load_prepared_release_execution_for_cohort(
 		state.root,
 		state.configuration,
 		state.prepared_release_path,
+		&selected_cohort,
 		state.dry_run,
 		build_file_diffs,
 	)
@@ -1366,13 +1513,14 @@ async fn execute_prepare_release_step(
 		)
 	} else {
 		(
-			prepare_release_execution_with_configuration(
+			Box::pin(prepare_release_execution_with_loaded_for_cohort(
 				state.root,
-				state.configuration,
+				state.loaded_cohorts,
+				&selected_cohort,
 				state.dry_run,
 				build_file_diffs,
 				allow_empty_changesets,
-			)
+			))
 			.await?,
 			state.cli_command.name.clone(),
 		)
@@ -1385,6 +1533,7 @@ async fn execute_prepare_release_step(
 	step_phase_timings.clone_from(&prepared_execution.phase_timings);
 	context.prepared_file_diffs = prepared_execution.file_diffs;
 	context.prepared_release = Some(prepared_execution.prepared_release);
+	context.prepared_cohort = Some(selected_cohort.clone());
 	context.originating_command = Some(originating_command);
 	let prepared_release = context
 		.prepared_release
@@ -1407,27 +1556,18 @@ async fn execute_prepare_release_step(
 			);
 		} else {
 			can_skip_resave = false;
-			let _record_path = match context.cut_context.cut_base_commit.as_deref() {
-				Some(cut_base) => {
-					write_release_record_file_with_cut_base(
-						state.root,
-						state.configuration.source.as_ref(),
-						&manifest,
-						Some(cut_base),
-					)?
-				}
-				None => {
-					write_release_record_file(
-						state.root,
-						state.configuration.source.as_ref(),
-						&manifest,
-					)?
-				}
-			};
+			let _record_path = write_release_record_file_for_cohort(
+				state.root,
+				state.configuration.source.as_ref(),
+				&manifest,
+				&selected_cohort,
+				context.cut_context.cut_base_commit.as_deref(),
+			)?;
 		}
-
-		context.release_manifest_path =
-			Some(write_default_release_manifest_file(state.root, &manifest).await?);
+		context.release_manifest_path = Some(
+			write_default_release_manifest_file_for_cohort(state.root, &manifest, &selected_cohort)
+				.await?,
+		);
 	} else {
 		context
 			.command_logs
@@ -1436,9 +1576,10 @@ async fn execute_prepare_release_step(
 	}
 
 	*reused_prepared_release_path = can_skip_resave.then(|| {
-		prepared_release_cache::resolve_prepared_release_artifact_path(
+		resolve_prepared_release_artifact_path_for_cohort(
 			state.root,
 			state.prepared_release_path,
+			&selected_cohort,
 		)
 	});
 
@@ -1986,9 +2127,21 @@ async fn execute_commit_release_step(
 	context: &mut CliContext,
 	defaults: &CommitReleaseStepDefaults<'_>,
 ) -> MonochangeResult<Option<String>> {
+	state.loaded_cohorts.validate_interim_guards()?;
+	let selected_cohort = resolve_consumer_step_cohort(state, context)?;
+	context.active_cohort = Some(selected_cohort.clone());
+
 	let refresh = parse_boolean_step_input(state.step_inputs, "refresh")?.unwrap_or(false);
 	let commit_backend =
 		resolve_release_backend(state.step_inputs, "commit_backend", defaults.commit_backend)?;
+
+	if commit_backend == ReleaseBackend::Hosted {
+		cohort::enforce_hosted_release_write_guard(
+			state.loaded_cohorts,
+			"hosted `CommitRelease`",
+			state.dry_run,
+		)?;
+	}
 
 	if context.cut_context.sticky_banner_body.is_some() {
 		context.command_logs.push(
@@ -2032,6 +2185,7 @@ async fn execute_commit_release_step(
 		state.configuration,
 		context,
 		state.prepared_release_path,
+		&selected_cohort,
 		state.dry_run,
 		false,
 		"CommitRelease",
@@ -2071,11 +2225,12 @@ async fn execute_commit_release_step(
 
 	let release_commit_report = match commit_backend {
 		ReleaseBackend::Local => {
-			commit_release(
+			commit_release_for_cohort(
 				state.root,
 				context,
 				state.configuration.source.as_ref(),
 				&manifest,
+				&selected_cohort,
 				no_verify,
 				update_release_json,
 				stage_all,
@@ -2091,11 +2246,12 @@ async fn execute_commit_release_step(
 					oidc_audience: defaults.oidc_audience,
 				},
 			)?;
-			Box::pin(hosted_commit_release(
+			Box::pin(hosted_commit_release_for_cohort(
 				state.root,
 				context,
 				state.configuration.source.as_ref(),
 				&manifest,
+				&selected_cohort,
 				update_release_json,
 				stage_all,
 				&options,
@@ -2119,12 +2275,20 @@ async fn execute_open_release_request_step(
 	hosted_auth_default: monochange_core::HostedCommitAuth,
 	hosted_url: Option<&str>,
 ) -> MonochangeResult<Option<String>> {
+	state.loaded_cohorts.validate_interim_guards()?;
+	let selected_cohort = resolve_consumer_step_cohort(state, context)?;
+	context.active_cohort = Some(selected_cohort.clone());
 	let source = state.configuration.source.clone().ok_or_else(|| {
 		MonochangeError::Config(
 			"`OpenReleaseRequest` requires `[source]` configuration".to_string(),
 		)
 	})?;
 	let dry_run = context.dry_run;
+	cohort::enforce_hosted_release_write_guard(
+		state.loaded_cohorts,
+		"`OpenReleaseRequest`",
+		dry_run,
+	)?;
 	let no_verify =
 		parse_boolean_step_input(state.step_inputs, "no_verify")?.unwrap_or(no_verify_default);
 	let stage_all =
@@ -2247,6 +2411,7 @@ async fn execute_open_release_request_step(
 		state.configuration,
 		context,
 		state.prepared_release_path,
+		&selected_cohort,
 		state.dry_run,
 		build_file_diffs,
 		"OpenReleaseRequest",
@@ -2575,6 +2740,10 @@ async fn execute_affected_packages_reporting_step(
 	)
 	.await?;
 
+	let (affected_cohorts, uncovered_cohorts) =
+		affected_cohorts_for_evaluation(state.loaded_cohorts, &evaluation);
+	context.affected_cohorts = affected_cohorts;
+	context.uncovered_cohorts = uncovered_cohorts;
 	context.changeset_policy_evaluation = Some(evaluation);
 
 	Ok(None)
@@ -3888,6 +4057,22 @@ pub(crate) fn build_cli_template_context_inner(
 			context,
 			CommandVariable::Changesets,
 		)),
+	);
+	let effective_cohort = context
+		.active_cohort
+		.as_ref()
+		.map(|cohort| cohort.id().to_string())
+		.or_else(|| {
+			inputs
+				.get("cohort")
+				.and_then(|values| values.first())
+				.map(|value| value.trim().to_string())
+				.filter(|value| !value.is_empty())
+		})
+		.unwrap_or_else(|| monochange_core::cohort::DEFAULT_COHORT_ID.to_string());
+	template_context.insert(
+		"cohort".to_string(),
+		serde_json::Value::String(effective_cohort),
 	);
 
 	if let Some(prepared) = &context.prepared_release {
@@ -5647,7 +5832,12 @@ pub(crate) fn render_cli_command_result(
 	}
 
 	if let Some(evaluation) = &context.changeset_policy_evaluation {
-		render_changeset_policy_sections(&mut report, evaluation);
+		render_changeset_policy_sections(
+			&mut report,
+			evaluation,
+			&context.affected_cohorts,
+			&context.uncovered_cohorts,
+		);
 	}
 
 	if report.is_empty() {
@@ -5972,7 +6162,19 @@ fn render_rate_limit_warnings(
 fn render_changeset_policy_sections(
 	report: &mut TextReport,
 	evaluation: &ChangesetPolicyEvaluation,
+	affected_cohorts: &[String],
+	uncovered_cohorts: &[String],
 ) {
+	if !affected_cohorts.is_empty() {
+		let mut fields = vec![("Affected cohorts", affected_cohorts.join(", "))];
+
+		if !uncovered_cohorts.is_empty() {
+			fields.push(("Uncovered cohorts", uncovered_cohorts.join(", ")));
+		}
+
+		report.fields(&fields);
+	}
+
 	if !evaluation.matched_paths.is_empty() {
 		report.section("Matched paths", Some(evaluation.matched_paths.len()));
 		report.list(evaluation.matched_paths.iter().cloned(), CHANGED_FILE_LIMIT);
@@ -6628,18 +6830,41 @@ fn execute_create_change_file_step(
 	step: &CliStepDefinition,
 	dry_run: bool,
 ) -> MonochangeResult<String> {
-	// Dry runs show the changeset that would be written.
-	let render_preview = |planned: PlannedChangeFile| {
+	// Dry runs show the changeset(s) that would be written.
+	let render_preview = |planned_files: Vec<PlannedChangeFile>| {
 		let mut text = TextReport::new(TextTheme::for_stdout());
+
+		if let [planned] = planned_files.as_slice() {
+			text.summary(
+				Outcome::Neutral,
+				&format!(
+					"Would create changeset {}",
+					root_relative(root, &planned.path).display()
+				),
+				&["dry-run, nothing was written".to_string()],
+			);
+			text.raw_block(&planned.content);
+
+			return text.render();
+		}
+
 		text.summary(
 			Outcome::Neutral,
 			&format!(
-				"Would create changeset {}",
-				root_relative(root, &planned.path).display()
+				"Would create {} (auto-split across cohorts)",
+				plural(planned_files.len(), "changeset", "changesets")
 			),
 			&["dry-run, nothing was written".to_string()],
 		);
-		text.raw_block(&planned.content);
+
+		for planned in &planned_files {
+			text.section(
+				&root_relative(root, &planned.path).display().to_string(),
+				None,
+			);
+			text.raw_block(&planned.content);
+		}
+
 		text.render()
 	};
 	let is_interactive = step_input_is_true(step_inputs, "interactive");
@@ -6677,12 +6902,15 @@ fn execute_create_change_file_step(
 			.map(PathBuf::from);
 
 		if dry_run {
-			let planned =
-				workspace_ops::plan_interactive_change_file(root, &result, output_path.as_deref())?;
+			let planned = workspace_ops::plan_interactive_change_files(
+				root,
+				&result,
+				output_path.as_deref(),
+			)?;
 			Ok(render_preview(planned))
 		} else {
-			let path = add_interactive_change_file(root, &result, output_path.as_deref())?;
-			Ok(render_created_changeset(root, &path))
+			let paths = add_interactive_change_files(root, &result, output_path.as_deref())?;
+			Ok(render_created_changesets(root, &paths))
 		}
 	} else {
 		let package_refs = step_inputs.get("package").cloned().unwrap_or_default();
@@ -6741,21 +6969,43 @@ fn execute_create_change_file_step(
 			.build();
 
 		if dry_run {
-			let planned = plan_change_file(root, request)?;
+			let planned = plan_change_files(root, request)?;
 			Ok(render_preview(planned))
 		} else {
-			let path = add_change_file(root, request)?;
-			Ok(render_created_changeset(root, &path))
+			let paths = add_change_files(root, request)?;
+			Ok(render_created_changesets(root, &paths))
 		}
 	}
 }
-
-fn render_created_changeset(root: &Path, path: &Path) -> String {
+fn render_created_changesets(root: &Path, paths: &[PathBuf]) -> String {
 	let mut text = TextReport::new(TextTheme::for_stdout());
+
+	if let [single] = paths {
+		text.summary(
+			Outcome::Success,
+			&format!(
+				"Created changeset {}",
+				root_relative(root, single).display()
+			),
+			&[],
+		);
+
+		return text.render();
+	}
+
 	text.summary(
 		Outcome::Success,
-		&format!("Created changeset {}", root_relative(root, path).display()),
+		&format!(
+			"Created {} (auto-split across cohorts)",
+			plural(paths.len(), "changeset", "changesets")
+		),
 		&[],
+	);
+	text.list(
+		paths
+			.iter()
+			.map(|path| root_relative(root, path).display().to_string()),
+		usize::MAX,
 	);
 	text.render()
 }
@@ -6845,18 +7095,20 @@ async fn save_prepared_release_artifact(
 	configuration: &monochange_core::WorkspaceConfiguration,
 	context: &CliContext,
 	prepared_release_path: Option<&Path>,
+	cohort: &monochange_core::cohort::CohortSelector,
 	cli_command: &CliCommandDefinition,
 ) -> MonochangeResult<()> {
 	let Some(prepared_release) = &context.prepared_release else {
 		return Ok(());
 	};
 
-	let save_result = save_prepared_release_execution(
+	let save_result = save_prepared_release_execution_for_cohort(
 		root,
 		configuration,
 		prepared_release,
 		&context.prepared_file_diffs,
 		prepared_release_path,
+		cohort,
 		context
 			.originating_command
 			.as_deref()
@@ -6881,15 +7133,68 @@ fn resolve_command_output(
 	dry_run: bool,
 	output: Option<String>,
 ) -> MonochangeResult<String> {
-	if let Some(prepared_release) = &context.prepared_release {
+	if let Some(all_plans) = &context.all_cohort_plans {
 		let format = context.output_format;
 
 		return match format {
 			OutputFormat::Json | OutputFormat::JsonMin => {
+				let entries: Vec<cohort::AllCohortPlanJsonEntry> = all_plans
+					.iter()
+					.map(|entry| {
+						let manifest =
+							build_release_manifest(cli_command, &entry.prepared_release, None);
+						let plan = render_release_cli_command_json_value_for_cohort(
+							&manifest,
+							&entry.cohort,
+							&ReleaseCliJsonSections {
+								releases: &[],
+								release_request: None,
+								issue_comments: &[],
+								release_commit: None,
+								package_publish: None,
+								publish_rate_limits: None,
+								file_diffs: if context.show_diff {
+									&entry.file_diffs
+								} else {
+									&[]
+								},
+
+								commands: &[],
+							},
+						);
+						cohort::AllCohortPlanJsonEntry {
+							cohort: entry.cohort.id().to_string(),
+							plan,
+						}
+					})
+					.collect();
+
+				format.render_json_value(&entries, "all-cohort release plan")
+			}
+			OutputFormat::Markdown => {
+				Ok(cohort::render_all_cohort_plans_markdown(
+					&cli_command.name,
+					all_plans,
+				))
+			}
+			OutputFormat::Text => Ok(cohort::render_all_cohort_plans_text(all_plans)),
+		};
+	}
+
+	if let Some(prepared_release) = &context.prepared_release {
+		let format = context.output_format;
+		let cohort_selector = context
+			.prepared_cohort
+			.as_ref()
+			.unwrap_or(&monochange_core::cohort::CohortSelector::Default);
+
+		return match format {
+			OutputFormat::Json | OutputFormat::JsonMin => {
 				let manifest = build_release_manifest(cli_command, prepared_release, None);
-				render_release_cli_command_json(
+				render_release_cli_command_json_for_cohort(
 					format,
 					&manifest,
+					cohort_selector,
 					&ReleaseCliJsonSections {
 						releases: &context.release_requests,
 						release_request: context.release_request.as_ref(),
@@ -6918,7 +7223,28 @@ fn resolve_command_output(
 
 		let rendered = match format {
 			OutputFormat::Json | OutputFormat::JsonMin => {
-				format.render_json_value(evaluation, "changeset policy evaluation")?
+				if context.affected_cohorts.is_empty() && context.uncovered_cohorts.is_empty() {
+					format.render_json_value(evaluation, "changeset policy evaluation")?
+				} else {
+					let mut value = serde_json::to_value(evaluation).map_err(|error| {
+						MonochangeError::Config(format!(
+							"failed to serialize changeset policy evaluation: {error}"
+						))
+					})?;
+
+					if let Some(object) = value.as_object_mut() {
+						object.insert(
+							"affected_cohorts".to_string(),
+							serde_json::to_value(&context.affected_cohorts).unwrap_or_default(),
+						);
+						object.insert(
+							"uncovered_cohorts".to_string(),
+							serde_json::to_value(&context.uncovered_cohorts).unwrap_or_default(),
+						);
+					}
+
+					format.render_json_value(&value, "changeset policy evaluation")?
+				}
 			}
 			OutputFormat::Markdown | OutputFormat::Text => {
 				render_cli_command_result(cli_command, context)

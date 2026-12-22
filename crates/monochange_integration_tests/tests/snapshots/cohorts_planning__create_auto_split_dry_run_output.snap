@@ -1,0 +1,21 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_planning.rs
+expression: "normalize_workspace_paths(&stdout_str(&dry_split), mixed_dir.path())"
+---
+.changeset/feature-backend.md
+
+---
+api: minor
+---
+
+# Cross-cohort feature
+
+.changeset/feature-sdk.md
+
+---
+js: minor
+---
+
+# Cross-cohort feature
+
+• Would create 2 changesets (auto-split across cohorts) · dry-run, nothing was written

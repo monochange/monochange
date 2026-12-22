@@ -641,28 +641,33 @@ members = ["client-libs"] # group id, listed once
 cross_cohort_bumps = "error" # "handoff" (default) | "ignore" | "error"
 ```
 
-When a dependency changes, set `cross_cohort_bumps` on the cohort that **would receive** the extra bump. Use `"error"` to block the originating release, `"handoff"` (the default) to request a later bump, or `"ignore"` to skip it. These policies take effect when scoped planning is available.
+When a dependency changes, set `cross_cohort_bumps` on the cohort that **would receive** the extra bump. Use `"error"` to block the originating release, `"handoff"` (the default) to request a later bump, or `"ignore"` to skip it. Until cross-cohort handoff planning lands, any propagated cross-cohort dependency bump fails closed and names the exact dependency edge.
 
-For independent frozen cuts, set `strategy = "cut"` under each `[cohort.<id>.pull_requests]`. If multiple cohorts inherit a shared branch template, override only `branch_template = "release/{{ cohort }}/{{ cut_id }}"` under each `[cohort.<id>.pull_requests.cut]`. Omitted settings inherit the global `[source.pull_requests]` values; repository-wide keys (`enabled`, `base`, `branch_prefix`, and `sync`) stay under `[source.pull_requests]`. Keep each changeset within one cohort and preserve its bump and relevant detail when splitting it.
+For independent frozen cuts, set `strategy = "cut"` under each `[cohort.<id>.pull_requests]`. If multiple cohorts inherit a shared branch template, override only `branch_template = "release/{{ cohort }}/{{ cut_id }}"` under each `[cohort.<id>.pull_requests.cut]`. Omitted settings inherit the global `[source.pull_requests]` values; repository-wide keys (`enabled`, `base`, `branch_prefix`, and `sync`) stay under `[source.pull_requests]`. Keep each changeset within one cohort and preserve its bump and relevant detail when splitting it (`monochange create` automatically splits multi-cohort target selections into separate cohort-scoped files).
 
-> **Interim guard:** `monochange` currently parses, validates, formats, and inspects `[cohort.*]` configuration with `monochange cohorts list [--format json]`, but cohort-scoped release planning and cut-strategy cohort releases are not enabled yet. Declaring `[cohort.*]` fails `monochange step validate` and release planning until the scoped planning and cut layers land. Workspaces without `[cohort.*]` behave identically to today.
+> **Current scope:** Rolling cohorts support `monochange step validate`, cohort-scoped release planning (`--cohort <id>` and `--cohort all --dry-run`), local `CommitRelease`, cohort-keyed `.monochange/releases/<cohort>-<hash>/release.json` records (`schema_version = "0.13"`), cohort-keyed `.monochange/local/` caches, `{{ cohort }}` in `when` expressions and `Command` templates, auto-split `monochange create`, and cohort-aware `affected-packages`. Remaining interim guards keep `strategy = "cut"`, cross-cohort dependency propagation bumps, and hosted PR writes (hosted `CommitRelease` and non-dry-run `OpenReleaseRequest`) failing closed until their respective layers land. Workspaces without `[cohort.*]` behave identically to today.
 
 Additional rules:
 
 - Cohort ids must match `^[a-z0-9]+(?:[-_][a-z0-9]+)*$`. `default`, `release`, and `all` are reserved.
-- Unassigned owners belong to the implicit `default` cohort, configured through `[source.pull_requests]`.
+- Unassigned owners belong to the implicit `default` cohort, configured through `[source.pull_requests]`. Explicit `--cohort default` remains selectable even when every package and group belongs to a named cohort.
 - `members` must be non-empty and disjoint across cohorts; list each `[group.<id>]` as a whole rather than individual group members.
 - Owners that inherit Cargo `[workspace.package].version`, share a `versioned_files` path (including glob matches), or write the same changelog path must stay in one cohort; append-mode `[changelog.outputs.*]` entries cannot span cohorts.
+- Each `.changeset/*.md` file must target packages/groups in a single cohort after group expansion.
 - At most one cohort may set `latest = true`. By default, the cohort holding the `version_format = "primary"` owner (or `default` when none exists) is `latest`; set `latest = false` only to opt that cohort out.
 
-Inspect effective ownership, pending changesets, `cross_cohort_bumps`, strategy, `latest`, and release branches without mutating files:
+Inspect effective ownership, pending changesets, `cross_cohort_bumps`, strategy, `latest`, and release branches, or preview cohort-scoped release plans:
 
 ```bash
 monochange cohorts list
 monochange cohorts list --format json
+monochange preview --cohort backend --format json
+monochange preview --cohort all --format json
 ```
 
 A workspace that already defines a `[cli.cohorts]` workflow keeps running it as `monochange cohorts` until it declares its first `[cohort.<id>]`. From then on `monochange cohorts` is the built-in command, and the workflow stays available as `monochange run cohorts`.
+
+During dry-run previews (`monochange preview` or `prepare-release --dry-run`), durable workspace files (package manifests, changelogs, `.changeset/` files, and `.monochange/releases/*/release.json` unless `--release-json` is passed) are left untouched. Single-cohort previews may still write gitignored `.monochange/local/` caches (`release-manifest.<cohort>.json` and `prepared-release-cache.<cohort>.json`). `--cohort all --dry-run` (or `monochange preview --cohort all`) writes nothing at all—neither durable files nor `.monochange/local/` caches—and emits a deterministic JSON array of `{cohort, plan}` entries.
 
 Run `monochange format` to sort cohort tables and members, then `monochange format --check` to verify.
 {% endraw %}

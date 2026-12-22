@@ -257,6 +257,72 @@ fn publish_packages_step_exposes_optional_from_input() {
 }
 
 #[test]
+fn release_planning_and_consumer_steps_expose_optional_cohort_input() {
+	let steps: Vec<_> = crate::all_step_variants()
+		.into_iter()
+		.filter(|step| {
+			matches!(
+				step,
+				CliStepDefinition::PrepareRelease { .. }
+					| CliStepDefinition::CommitRelease { .. }
+					| CliStepDefinition::OpenReleaseRequest { .. }
+			)
+		})
+		.collect();
+	assert_eq!(steps.len(), 3);
+
+	for step in steps {
+		assert!(
+			step.valid_input_names()
+				.unwrap_or_default()
+				.contains(&"cohort"),
+			"{} should expose `cohort` input",
+			step.kind_name()
+		);
+		assert_eq!(
+			step.expected_input_kind("cohort"),
+			Some(CliInputKind::String)
+		);
+		let schema = step.step_inputs_schema();
+		let cohort = schema
+			.iter()
+			.find(|input| input.name == "cohort")
+			.unwrap_or_else(|| panic!("expected {} schema to include `cohort`", step.kind_name()));
+		assert_eq!(cohort.kind, CliInputKind::String);
+		assert!(!cohort.required);
+		assert!(
+			cohort
+				.help_text
+				.as_deref()
+				.is_some_and(|help| help.contains("release cohort")),
+			"expected dedicated cohort help text, got {:?}",
+			cohort.help_text
+		);
+		match &step {
+			CliStepDefinition::PrepareRelease { .. } => {
+				assert_eq!(
+					step.expected_input_kind("release_json"),
+					Some(CliInputKind::Boolean)
+				);
+			}
+			CliStepDefinition::CommitRelease { .. } => {
+				assert_eq!(
+					step.expected_input_kind("format"),
+					Some(CliInputKind::Choice)
+				);
+			}
+			CliStepDefinition::OpenReleaseRequest { .. } => {
+				assert_eq!(
+					step.expected_input_kind("banner_only"),
+					Some(CliInputKind::Boolean)
+				);
+			}
+			_ => {}
+		}
+	}
+}
+
+#[test]
 fn always_run_accessor_returns_value_for_all_variants() {
 	let validate = CliStepDefinition::Validate {
 		name: None,

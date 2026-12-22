@@ -1239,6 +1239,23 @@ pub(crate) fn command_supports_release_diff_preview(cli_command: &CliCommandDefi
 		.any(|step| matches!(step, CliStepDefinition::PrepareRelease { .. }))
 }
 
+pub(crate) fn command_supports_prepared_release_artifact(
+	cli_command: &CliCommandDefinition,
+) -> bool {
+	cli_command.steps.iter().any(|step| {
+		matches!(
+			step,
+			CliStepDefinition::PrepareRelease { .. }
+				| CliStepDefinition::CommitRelease { .. }
+				| CliStepDefinition::OpenReleaseRequest { .. }
+		)
+	})
+}
+
+pub(crate) fn command_supports_cohort_selection(cli_command: &CliCommandDefinition) -> bool {
+	command_supports_prepared_release_artifact(cli_command)
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct TopLevelStepAlias {
 	pub(crate) command: &'static str,
@@ -1274,7 +1291,7 @@ pub(crate) const TOP_LEVEL_STEP_ALIASES: &[TopLevelStepAlias] = &[
 	TopLevelStepAlias {
 		command: "preview",
 		step: "prepare-release",
-		help_text: "Preview planned version bumps, changelogs, and release artifacts without writing files",
+		help_text: "Preview planned version bumps, changelogs, and release artifacts without modifying durable workspace files",
 		force_dry_run: true,
 		hidden: false,
 	},
@@ -1659,23 +1676,39 @@ pub(crate) fn build_cli_command_subcommand_with_prefix(
 	);
 
 	if command_supports_release_diff_preview(cli_command) {
-		command = command
-			.arg(
-				Arg::new("diff")
-					.long("diff")
-					.help_heading(RELEASE_OPTIONS_HELP_HEADING)
-					.help("Show unified file diffs for prepared release changes")
-					.action(ArgAction::SetTrue),
-			)
-			.arg(
-				Arg::new("prepared-release")
-					.long("prepared-release")
-					.help_heading(RELEASE_OPTIONS_HELP_HEADING)
-					.help("Read or write the prepared release artifact at a specific path")
-					.value_name("PATH"),
-			);
+		command = command.arg(
+			Arg::new("diff")
+				.long("diff")
+				.help_heading(RELEASE_OPTIONS_HELP_HEADING)
+				.help("Show unified file diffs for prepared release changes")
+				.action(ArgAction::SetTrue),
+		);
 	}
 
+	if command_supports_prepared_release_artifact(cli_command) {
+		command = command.arg(
+			Arg::new("prepared-release")
+				.long("prepared-release")
+				.help_heading(RELEASE_OPTIONS_HELP_HEADING)
+				.help("Read or write the prepared release artifact at a specific path")
+				.value_name("PATH"),
+		);
+	}
+
+	if command_supports_cohort_selection(cli_command)
+		&& !cli_command
+			.inputs
+			.iter()
+			.any(|input| input.name == "cohort")
+	{
+		command = command.arg(
+			Arg::new("cohort")
+				.long("cohort")
+				.help_heading(RELEASE_OPTIONS_HELP_HEADING)
+				.help("Select the release cohort to plan or release (`default`, a configured cohort id, or `all` with `--dry-run`)")
+				.value_name("COHORT"),
+		);
+	}
 	if let Some(after_help) = cli_command_after_help(cli_command)
 		.map(ToString::to_string)
 		.or_else(|| cli_command_examples(cli_command, usage_prefix))
@@ -1773,10 +1806,15 @@ Related:
   monochange next
   monochange preview --diff
   monochange preview --format json
+  monochange preview --cohort backend --format json
+  monochange preview --cohort all --format json
   monochange prepare
 
 Planning reminders:
-  - Reads `.changeset/*.md`, computes versions and changelogs, and refreshes `.monochange/local/release-manifest.json`.
+  - Dry-run previews (`monochange preview` or `prepare-release --dry-run`) leave durable workspace files untouched (package manifests, changelogs, `.changeset/` files, and `.monochange/releases/*/release.json` unless `--release-json` is passed).
+  - For a concrete cohort (`default` or a declared cohort id), preview may still write gitignored `.monochange/local/` caches (`release-manifest*.json` and `prepared-release-cache*.json`) so follow-up steps can inspect or reuse the planned state.
+  - For `--cohort all` with `--dry-run` (or `monochange preview --cohort all`), monochange writes nothing at all—neither durable workspace files nor `.monochange/local/` caches—and emits a deterministic JSON array of `{cohort, plan}` entries in JSON mode.
+  - When `[cohort.*]` tables are configured, pass `--cohort <id>` (`default`, which stays selectable even when all owners are assigned, or a declared cohort id), or `--cohort all` with `--dry-run`.
   - Direct package changes propagate to dependents using defaults.parent_bump or the target's bump_propagation override (including inherit with an optional bump_propagation_max clamp).
   - Group synchronization happens before final output is rendered.
   - Explicit versions on grouped members propagate to the whole group.
@@ -1829,11 +1867,13 @@ Summary notes:
 			Some(
 				r"Examples:
   monochange step commit-release --dry-run --format json
+  monochange step commit-release --cohort backend --dry-run --format json
   monochange step commit-release --commit-backend hosted
 
 Commit notes:
   - Reuses the standard monochange release commit subject/body contract.
-  - Embeds a durable release record block in the commit body and `.monochange/releases/<id>/release.json`.
+  - Embeds a durable release record block in the commit body and `.monochange/releases/<id>/release.json` (or `.monochange/releases/<cohort>-<id>/release.json` for named cohorts).
+  - When `[cohort.*]` tables are configured, pass `--cohort <id>` matching the prepared cohort.
   - Set `MONOCHANGE_RELEASE_BACKEND=hosted` on GitHub Actions to commit through the monochange GitHub App.
   - Can run before OpenReleaseRequest in the same workflow.",
 			)
@@ -1842,9 +1882,11 @@ Commit notes:
 			Some(
 				r#"Examples:
   monochange step open-release-request --dry-run --format json
+  monochange step open-release-request --cohort backend --dry-run --format json
 
 Notes:
   - Supports rolling release PRs (default) and frozen release cuts (`[source.pull_requests].strategy = "cut"`).
+  - When `[cohort.*]` tables are configured, pass `--cohort <id>` matching the prepared cohort.
   - Set `MONOCHANGE_RELEASE_BACKEND=hosted` on GitHub Actions for verified bot commits via the monochange GitHub App.
   - Run `monochange skill read release-workflows` for the complete guide."#,
 			)
@@ -1938,7 +1980,20 @@ pub(crate) fn cli_command_usage_with_prefix(
 	usage.push_str(" [--dry-run]");
 
 	if command_supports_release_diff_preview(cli_command) {
-		usage.push_str(" [--diff] [--prepared-release <PATH>]");
+		usage.push_str(" [--diff]");
+	}
+
+	if command_supports_prepared_release_artifact(cli_command) {
+		usage.push_str(" [--prepared-release <PATH>]");
+	}
+
+	if command_supports_cohort_selection(cli_command)
+		&& !cli_command
+			.inputs
+			.iter()
+			.any(|input| input.name == "cohort")
+	{
+		usage.push_str(" [--cohort <COHORT>]");
 	}
 
 	for input in &cli_command.inputs {

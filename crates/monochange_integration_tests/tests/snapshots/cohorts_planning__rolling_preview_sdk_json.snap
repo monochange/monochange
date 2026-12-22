@@ -1,0 +1,205 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_planning.rs
+expression: sdk_json
+---
+{
+  "changed_files": [
+    "Cargo.toml",
+    "crates/js/CHANGELOG.md",
+    "crates/js/Cargo.toml",
+    "crates/swift/Cargo.toml"
+  ],
+  "changelogs": [
+    {
+      "format": "monochange",
+      "notes": {
+        "sections": [
+          {
+            "collapsed": false,
+            "entries": [
+              "- **Fix retry jitter across SDK bindings.**"
+            ],
+            "title": "Fixes"
+          }
+        ],
+        "summary": [
+          "Grouped release for `sdk`."
+        ],
+        "title": "[1.0.1](https://github.com/acme/cohorts-planning/releases/tag/v1.0.1) (2026-09-10)"
+      },
+      "output": "default",
+      "owner_id": "sdk",
+      "owner_kind": "group",
+      "path": "crates/js/CHANGELOG.md",
+      "rendered": "[multiline text]",
+      "stream": "default"
+    }
+  ],
+  "changesets": [
+    {
+      "context": {
+        "capabilities": {
+          "actor_profiles": true,
+          "commit_web_urls": true,
+          "issue_comments": true,
+          "related_issues": true,
+          "review_request_lookup": true
+        },
+        "host": "github.com",
+        "introduced": null,
+        "last_updated": null,
+        "provider": "github",
+        "related_issues": []
+      },
+      "details": null,
+      "path": ".changeset/sdk-change.md",
+      "summary": "Fix retry jitter across SDK bindings",
+      "targets": [
+        {
+          "bump": "patch",
+          "change_type": "patch",
+          "evidence_refs": [],
+          "id": "sdk",
+          "kind": "group",
+          "origin": "direct-change"
+        }
+      ]
+    }
+  ],
+  "cohort": "sdk",
+  "command": "preview",
+  "deleted_changesets": [],
+  "dry_run": true,
+  "group_version": "1.0.1",
+  "package_publications": [
+    {
+      "ecosystem": "cargo",
+      "mode": "builtin",
+      "package": "js",
+      "registry": "crates_io",
+      "trusted_publishing": {
+        "enabled": true,
+        "environment": null,
+        "mode": "required",
+        "repository": null,
+        "workflow": null
+      },
+      "version": "1.0.1"
+    },
+    {
+      "ecosystem": "cargo",
+      "mode": "builtin",
+      "package": "swift",
+      "registry": "crates_io",
+      "trusted_publishing": {
+        "enabled": true,
+        "environment": null,
+        "mode": "required",
+        "repository": null,
+        "workflow": null
+      },
+      "version": "1.0.1"
+    }
+  ],
+  "plan": {
+    "compatibility_evidence": [],
+    "decisions": [
+      {
+        "bump": "none",
+        "package": "cargo:crates/api/Cargo.toml",
+        "planned_version": null,
+        "reasons": [],
+        "trigger": "none",
+        "upstream_sources": []
+      },
+      {
+        "bump": "none",
+        "package": "cargo:crates/docs/Cargo.toml",
+        "planned_version": null,
+        "reasons": [],
+        "trigger": "none",
+        "upstream_sources": []
+      },
+      {
+        "bump": "patch",
+        "package": "cargo:crates/js/Cargo.toml",
+        "planned_version": "1.0.1",
+        "reasons": [
+          "Fix retry jitter across SDK bindings",
+          "shares version group `sdk`"
+        ],
+        "trigger": "direct-change",
+        "upstream_sources": [
+          "cargo:crates/js/Cargo.toml",
+          "cargo:crates/swift/Cargo.toml"
+        ]
+      },
+      {
+        "bump": "none",
+        "package": "cargo:crates/mobile/Cargo.toml",
+        "planned_version": null,
+        "reasons": [],
+        "trigger": "none",
+        "upstream_sources": []
+      },
+      {
+        "bump": "patch",
+        "package": "cargo:crates/swift/Cargo.toml",
+        "planned_version": "1.0.1",
+        "reasons": [
+          "Fix retry jitter across SDK bindings",
+          "shares version group `sdk`"
+        ],
+        "trigger": "direct-change",
+        "upstream_sources": [
+          "cargo:crates/js/Cargo.toml",
+          "cargo:crates/swift/Cargo.toml"
+        ]
+      },
+      {
+        "bump": "none",
+        "package": "cargo:crates/worker/Cargo.toml",
+        "planned_version": null,
+        "reasons": [],
+        "trigger": "none",
+        "upstream_sources": []
+      }
+    ],
+    "groups": [
+      {
+        "bump": "patch",
+        "id": "sdk",
+        "members": [
+          "cargo:crates/js/Cargo.toml",
+          "cargo:crates/swift/Cargo.toml"
+        ],
+        "planned_version": "1.0.1"
+      }
+    ],
+    "unresolved_items": [],
+    "warnings": [],
+    "workspace_root": "."
+  },
+  "release_targets": [
+    {
+      "id": "sdk",
+      "kind": "group",
+      "members": [
+        "js",
+        "swift"
+      ],
+      "release": false,
+      "rendered_changelog_title": "[1.0.1](https://github.com/acme/cohorts-planning/releases/tag/v1.0.1) (2026-09-10)",
+      "rendered_title": "v1.0.1 (2026-09-10)",
+      "tag": false,
+      "tag_name": "v1.0.1",
+      "version": "1.0.1",
+      "version_format": "primary"
+    }
+  ],
+  "released_packages": [
+    "js",
+    "swift"
+  ],
+  "version": "1.0.1"
+}

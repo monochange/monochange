@@ -5129,6 +5129,7 @@ impl CliStepDefinition {
 					"oidc_audience",
 					"from",
 					"refresh",
+					"cohort",
 				])
 			}
 			Self::VerifyReleaseBranch { .. } => Some(&["from"]),
@@ -5142,6 +5143,7 @@ impl CliStepDefinition {
 					"release_json",
 					"from",
 					"refresh",
+					"cohort",
 				])
 			}
 			Self::CommentReleasedIssues { .. } => {
@@ -5160,6 +5162,7 @@ impl CliStepDefinition {
 					"from",
 					"refresh",
 					"banner_only",
+					"cohort",
 				])
 			}
 			Self::PlaceholderPublish { .. } => Some(&["format", "package", "show-all", "otp"]),
@@ -5303,7 +5306,9 @@ impl CliStepDefinition {
 						Some(CliInputKind::Boolean)
 					}
 					"format" | "commit_backend" | "hosted_auth" => Some(CliInputKind::Choice),
-					"hosted_url" | "oidc_audience" | "from" => Some(CliInputKind::String),
+					"hosted_url" | "oidc_audience" | "from" | "cohort" => {
+						Some(CliInputKind::String)
+					}
 					_ => None,
 				}
 			}
@@ -5323,7 +5328,7 @@ impl CliStepDefinition {
 					"write_empty_release_record" | "release_json" | "refresh" => {
 						Some(CliInputKind::Boolean)
 					}
-					"from" => Some(CliInputKind::String),
+					"from" | "cohort" => Some(CliInputKind::String),
 					_ => None,
 				}
 			}
@@ -5349,7 +5354,9 @@ impl CliStepDefinition {
 					"no_verify" | "stage_all" | "refresh" | "banner_only" => {
 						Some(CliInputKind::Boolean)
 					}
-					"hosted_url" | "oidc_audience" | "from" => Some(CliInputKind::String),
+					"hosted_url" | "oidc_audience" | "from" | "cohort" => {
+						Some(CliInputKind::String)
+					}
 					_ => None,
 				}
 			}
@@ -5583,6 +5590,9 @@ fn step_input_help_text(name: &str) -> &'static str {
 		}
 		"banner_only" => {
 			"Update only the status banner on an already-open cut PR without mutating branches"
+		}
+		"cohort" => {
+			"Select the release cohort to plan or release (`default`, a configured cohort id, or `all` with `--dry-run`)"
 		}
 		_ => "Configure this built-in step input",
 	}

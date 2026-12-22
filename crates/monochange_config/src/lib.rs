@@ -3071,6 +3071,32 @@ struct ChangeTypeLookup<'a> {
 	default_bumps: HashMap<&'a str, BumpSeverity>,
 }
 
+/// Why declared cohorts could not be loaded for a [`ChangesetLoadContext`].
+///
+/// Holds rendered messages so one failure can be reported for every changeset
+/// that uses the context without rereading `monochange.toml`.
+#[derive(Debug)]
+enum CohortLoadFailure {
+	Io(String),
+	Diagnostic(String),
+}
+
+impl CohortLoadFailure {
+	fn new(error: MonochangeError) -> Self {
+		match error {
+			MonochangeError::Io(message) => Self::Io(message),
+			error => Self::Diagnostic(error.render()),
+		}
+	}
+
+	fn to_error(&self) -> MonochangeError {
+		match self {
+			Self::Io(message) => MonochangeError::Io(message.clone()),
+			Self::Diagnostic(message) => MonochangeError::Diagnostic(message.clone()),
+		}
+	}
+}
+
 #[derive(Debug)]
 pub struct ChangesetLoadContext<'a> {
 	configuration: &'a WorkspaceConfiguration,
@@ -3080,25 +3106,56 @@ pub struct ChangesetLoadContext<'a> {
 	package_versions: HashMap<&'a str, &'a Version>,
 	default_change_types: ChangeTypeLookup<'a>,
 	change_types_by_target: HashMap<&'a str, ChangeTypeLookup<'a>>,
+	cohorts_configured: bool,
+	target_to_cohort: HashMap<&'a str, String>,
+	cohort_load_failure: Option<CohortLoadFailure>,
+}
+
+impl ChangesetLoadContext<'_> {
+	/// Return the cohort identifier owning `target_id` (a configured package or
+	/// group id). Defaults to [`monochange_core::cohort::DEFAULT_COHORT_ID`].
+	#[must_use]
+	pub fn cohort_for_target(&self, target_id: &str) -> &str {
+		self.target_to_cohort
+			.get(target_id)
+			.map_or(monochange_core::cohort::DEFAULT_COHORT_ID, String::as_str)
+	}
 }
 
 /// Build reusable lookup tables for loading many `.changeset/*.md` files.
 ///
-/// Performance note:
-/// release planning often parses dozens or hundreds of changesets in one run.
-/// The older path rebuilt package/group lookup maps for every file and resolved
-/// package references by rescanning the full discovered package list each time.
-/// On the monochange repo that repeated work dominated `monochange release --dry-run`
-/// once the obvious git/network costs were removed.
+/// Loads any declared `[cohort.*]` definitions from `configuration.root_path`
+/// so invariant 5 (one release cohort per changeset) is enforced consistently
+/// across all callers. When cohorts have already been loaded, prefer
+/// [`build_changeset_load_context_with_cohorts`] to avoid rereading
+/// `monochange.toml`.
 ///
-/// This context shifts that cost to a single up-front pass so each changeset can
-/// reuse the same reference indexes, version lookups, and configured change-type
-/// metadata. Keeping the optimization centralized here also makes it harder for a
-/// future call site to accidentally fall back to the slow per-file rebuild.
+/// A missing `monochange.toml` declares no cohorts. If the file exists but
+/// cannot be read or parsed, every changeset loaded with the returned context
+/// fails with that error instead of skipping invariant 5.
 #[must_use]
 pub fn build_changeset_load_context<'a>(
 	configuration: &'a WorkspaceConfiguration,
 	packages: &'a [PackageRecord],
+) -> ChangesetLoadContext<'a> {
+	let (cohorts, cohort_load_failure) = match load_declared_cohorts(&configuration.root_path) {
+		Ok(cohorts) => (cohorts, None),
+		Err(error) => (Vec::new(), Some(CohortLoadFailure::new(error))),
+	};
+
+	ChangesetLoadContext {
+		cohort_load_failure,
+		..build_changeset_load_context_with_cohorts(configuration, packages, &cohorts)
+	}
+}
+
+/// Build reusable lookup tables for loading many `.changeset/*.md` files using
+/// already-loaded cohort definitions.
+#[must_use]
+pub fn build_changeset_load_context_with_cohorts<'a>(
+	configuration: &'a WorkspaceConfiguration,
+	packages: &'a [PackageRecord],
+	cohorts: &[monochange_core::cohort::CohortDefinition],
 ) -> ChangesetLoadContext<'a> {
 	let package_ids = configuration
 		.packages
@@ -3171,6 +3228,43 @@ pub fn build_changeset_load_context<'a>(
 		}
 	}
 
+	let cohorts_configured = !cohorts.is_empty();
+	let mut target_to_cohort = HashMap::new();
+
+	if cohorts_configured {
+		let mut owner_to_cohort = HashMap::<&str, &str>::new();
+
+		for cohort in cohorts {
+			for member in &cohort.members {
+				owner_to_cohort.insert(member.as_str(), cohort.id.as_str());
+			}
+		}
+
+		for group in &configuration.groups {
+			let cohort_id = owner_to_cohort
+				.get(group.id.as_str())
+				.copied()
+				.unwrap_or(monochange_core::cohort::DEFAULT_COHORT_ID);
+			target_to_cohort.insert(group.id.as_str(), cohort_id.to_string());
+
+			for member_id in &group.packages {
+				target_to_cohort.insert(member_id.as_str(), cohort_id.to_string());
+			}
+		}
+
+		for package in &configuration.packages {
+			target_to_cohort
+				.entry(package.id.as_str())
+				.or_insert_with(|| {
+					owner_to_cohort
+						.get(package.id.as_str())
+						.copied()
+						.unwrap_or(monochange_core::cohort::DEFAULT_COHORT_ID)
+						.to_string()
+				});
+		}
+	}
+
 	ChangesetLoadContext {
 		configuration,
 		package_ids,
@@ -3179,6 +3273,9 @@ pub fn build_changeset_load_context<'a>(
 		package_versions,
 		default_change_types,
 		change_types_by_target,
+		cohorts_configured,
+		target_to_cohort,
+		cohort_load_failure: None,
 	}
 }
 
@@ -3321,6 +3418,10 @@ pub fn load_changeset_contents_with_context(
 	contents: &str,
 	context: &ChangesetLoadContext<'_>,
 ) -> MonochangeResult<LoadedChangesetFile> {
+	if let Some(failure) = &context.cohort_load_failure {
+		return Err(failure.to_error());
+	}
+
 	let raw = if changes_path.extension().and_then(|value| value.to_str()) == Some("md") {
 		parse_markdown_change_file_with_context(contents, changes_path, context)?
 	} else {
@@ -3546,6 +3647,9 @@ pub fn load_changeset_contents_with_context(
 		)));
 	}
 
+	let target_ids: Vec<&str> = targets.iter().map(|target| target.id.as_str()).collect();
+	validate_changeset_single_cohort(contents, changes_path, &target_ids, context)?;
+
 	Ok(LoadedChangesetFile {
 		path: changes_path.to_path_buf(),
 		summary,
@@ -3553,6 +3657,53 @@ pub fn load_changeset_contents_with_context(
 		targets,
 		signals,
 	})
+}
+
+fn validate_changeset_single_cohort(
+	contents: &str,
+	changes_path: &Path,
+	target_ids: &[&str],
+	context: &ChangesetLoadContext<'_>,
+) -> MonochangeResult<()> {
+	if !context.cohorts_configured {
+		return Ok(());
+	}
+	let mut cohorts = BTreeSet::<&str>::new();
+	let mut target_cohorts = Vec::with_capacity(target_ids.len());
+	for &target_id in target_ids {
+		let cohort_id = context.cohort_for_target(target_id);
+		cohorts.insert(cohort_id);
+		target_cohorts.push((target_id, cohort_id));
+	}
+
+	if cohorts.len() <= 1 {
+		return Ok(());
+	}
+
+	let cohort_list = cohorts.into_iter().collect::<Vec<_>>().join(", ");
+	let labels = target_cohorts
+		.into_iter()
+		.map(|(target_id, cohort_id)| {
+			let span = find_changeset_key_range(contents, target_id).unwrap_or(0..0);
+			LabeledSpan::new_with_span(
+				Some(format!("belongs to cohort `{cohort_id}`")),
+				range_to_span(span),
+			)
+		})
+		.collect();
+
+	Err(changeset_diagnostic(
+		contents,
+		changes_path,
+		format!(
+			"changeset targets resolve to multiple release cohorts: {cohort_list}; split the changes into one file per cohort"
+		),
+		labels,
+		Some(
+			"each changeset file must target a single release cohort; split targets into one file per cohort or run `monochange create` to auto-split"
+				.to_string(),
+		),
+	))
 }
 
 fn infer_package_bump_from_explicit_version_with_context(
@@ -8080,7 +8231,9 @@ pub fn validate_workspace_with_config(
 
 	// Build the shared changeset load context once instead of rebuilding lookup
 	// tables and linearly scanning configured packages for every changeset file.
-	let load_context = build_changeset_load_context(configuration, &[]);
+	let declared_cohorts = load_declared_cohorts(root)?;
+	let load_context =
+		build_changeset_load_context_with_cohorts(configuration, &[], &declared_cohorts);
 
 	for changeset_path in changeset_paths {
 		if let Err(error) = validate_changeset_targets(&changeset_path, &load_context) {
@@ -8380,6 +8533,12 @@ fn validate_changeset_targets(
 	}
 
 	if errors.is_empty() {
+		let target_ids: Vec<&str> = raw
+			.changes
+			.iter()
+			.map(|change| change.package.as_str())
+			.collect();
+		validate_changeset_single_cohort(&contents, changeset_path, &target_ids, load_context)?;
 		Ok(())
 	} else {
 		Err(MonochangeError::Diagnostic(errors.join("\n\n")))

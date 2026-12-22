@@ -1,0 +1,224 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_planning.rs
+expression: backend_json
+---
+{
+  "changed_files": [
+    "crates/api/CHANGELOG.md",
+    "crates/api/Cargo.toml",
+    "crates/worker/CHANGELOG.md",
+    "crates/worker/Cargo.toml"
+  ],
+  "changelogs": [
+    {
+      "format": "monochange",
+      "notes": {
+        "sections": [
+          {
+            "collapsed": false,
+            "entries": [
+              "- **Add streaming health endpoint.**"
+            ],
+            "title": "Features"
+          }
+        ],
+        "summary": [],
+        "title": "api [1.1.0](https://github.com/acme/cohorts-planning/releases/tag/api/v1.1.0) (2026-09-10)"
+      },
+      "output": "default",
+      "owner_id": "api",
+      "owner_kind": "package",
+      "path": "crates/api/CHANGELOG.md",
+      "rendered": "[multiline text]",
+      "stream": "default"
+    },
+    {
+      "format": "monochange",
+      "notes": {
+        "sections": [
+          {
+            "collapsed": false,
+            "entries": [
+              "- **No package-specific changes were recorded; `worker` was updated to 1.0.1.**"
+            ],
+            "title": "Changed"
+          }
+        ],
+        "summary": [],
+        "title": "worker [1.0.1](https://github.com/acme/cohorts-planning/releases/tag/worker/v1.0.1) (2026-09-10)"
+      },
+      "output": "default",
+      "owner_id": "worker",
+      "owner_kind": "package",
+      "path": "crates/worker/CHANGELOG.md",
+      "rendered": "[multiline text]",
+      "stream": "default"
+    }
+  ],
+  "changesets": [
+    {
+      "context": {
+        "capabilities": {
+          "actor_profiles": true,
+          "commit_web_urls": true,
+          "issue_comments": true,
+          "related_issues": true,
+          "review_request_lookup": true
+        },
+        "host": "github.com",
+        "introduced": null,
+        "last_updated": null,
+        "provider": "github",
+        "related_issues": []
+      },
+      "details": null,
+      "path": ".changeset/api-change.md",
+      "summary": "Add streaming health endpoint",
+      "targets": [
+        {
+          "bump": "minor",
+          "change_type": "minor",
+          "evidence_refs": [],
+          "id": "api",
+          "kind": "package",
+          "origin": "direct-change"
+        }
+      ]
+    }
+  ],
+  "cohort": "backend",
+  "command": "preview",
+  "deleted_changesets": [],
+  "dry_run": true,
+  "group_version": null,
+  "package_publications": [
+    {
+      "ecosystem": "cargo",
+      "mode": "builtin",
+      "package": "api",
+      "registry": "crates_io",
+      "trusted_publishing": {
+        "enabled": true,
+        "environment": null,
+        "mode": "required",
+        "repository": null,
+        "workflow": null
+      },
+      "version": "1.1.0"
+    },
+    {
+      "ecosystem": "cargo",
+      "mode": "builtin",
+      "package": "worker",
+      "registry": "crates_io",
+      "trusted_publishing": {
+        "enabled": true,
+        "environment": null,
+        "mode": "required",
+        "repository": null,
+        "workflow": null
+      },
+      "version": "1.0.1"
+    }
+  ],
+  "plan": {
+    "compatibility_evidence": [],
+    "decisions": [
+      {
+        "bump": "minor",
+        "package": "cargo:crates/api/Cargo.toml",
+        "planned_version": "1.1.0",
+        "reasons": [
+          "Add streaming health endpoint"
+        ],
+        "trigger": "direct-change",
+        "upstream_sources": [
+          "cargo:crates/api/Cargo.toml"
+        ]
+      },
+      {
+        "bump": "none",
+        "package": "cargo:crates/docs/Cargo.toml",
+        "planned_version": null,
+        "reasons": [],
+        "trigger": "none",
+        "upstream_sources": []
+      },
+      {
+        "bump": "none",
+        "package": "cargo:crates/js/Cargo.toml",
+        "planned_version": null,
+        "reasons": [],
+        "trigger": "none",
+        "upstream_sources": []
+      },
+      {
+        "bump": "none",
+        "package": "cargo:crates/mobile/Cargo.toml",
+        "planned_version": null,
+        "reasons": [],
+        "trigger": "none",
+        "upstream_sources": []
+      },
+      {
+        "bump": "none",
+        "package": "cargo:crates/swift/Cargo.toml",
+        "planned_version": null,
+        "reasons": [],
+        "trigger": "none",
+        "upstream_sources": []
+      },
+      {
+        "bump": "patch",
+        "package": "cargo:crates/worker/Cargo.toml",
+        "planned_version": "1.0.1",
+        "reasons": [
+          "depends on `cargo:crates/api/Cargo.toml`"
+        ],
+        "trigger": "transitive-dependency",
+        "upstream_sources": [
+          "cargo:crates/api/Cargo.toml"
+        ]
+      }
+    ],
+    "groups": [],
+    "unresolved_items": [],
+    "warnings": [],
+    "workspace_root": "."
+  },
+  "release_targets": [
+    {
+      "id": "api",
+      "kind": "package",
+      "members": [
+        "api"
+      ],
+      "release": false,
+      "rendered_changelog_title": "api [1.1.0](https://github.com/acme/cohorts-planning/releases/tag/api/v1.1.0) (2026-09-10)",
+      "rendered_title": "api v1.1.0 (2026-09-10)",
+      "tag": false,
+      "tag_name": "api/v1.1.0",
+      "version": "1.1.0",
+      "version_format": "namespaced"
+    },
+    {
+      "id": "worker",
+      "kind": "package",
+      "members": [
+        "worker"
+      ],
+      "release": false,
+      "rendered_changelog_title": "worker [1.0.1](https://github.com/acme/cohorts-planning/releases/tag/worker/v1.0.1) (2026-09-10)",
+      "rendered_title": "worker v1.0.1 (2026-09-10)",
+      "tag": false,
+      "tag_name": "worker/v1.0.1",
+      "version": "1.0.1",
+      "version_format": "namespaced"
+    }
+  ],
+  "released_packages": [
+    "api",
+    "worker"
+  ],
+  "version": null
+}

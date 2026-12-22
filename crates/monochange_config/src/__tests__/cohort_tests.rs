@@ -71,23 +71,25 @@ fn loads_valid_rolling_cohorts_with_groups_and_pr_overrides() {
 	assert!(sdk.latest, "primary group owner should make sdk latest");
 	assert_eq!(sdk.cross_cohort_bumps, CrossCohortBumps::Error);
 
-	// Interim guard 1 fires (cohorts declared), guard 2 does not (all rolling).
-	let guard_errors = loaded.interim_guard_errors();
-	assert_eq!(guard_errors.len(), 1);
-	assert!(guard_errors[0].contains("cohort-scoped release planning is not available yet"));
-	assert!(loaded.validate_interim_guards().is_err());
-
-	let validate_err = validate_workspace(&cohort_fixture("valid-rolling-and-groups"))
-		.expect_err("validate_workspace must block declared cohorts during L3");
-	assert!(
-		validate_err
-			.render()
-			.contains("cohort-scoped release planning is not available yet")
+	// L4 removes the rolling planning guard; rolling cohorts pass validation.
+	assert!(loaded.interim_guard_errors().is_empty());
+	assert!(loaded.validate_interim_guards().is_ok());
+	assert_eq!(loaded.cohort_for_target("sdk"), "sdk");
+	assert_eq!(loaded.cohort_for_target("js"), "sdk");
+	assert_eq!(loaded.cohort_for_target("api"), "backend");
+	assert_eq!(loaded.cohort_for_target("docs"), "default");
+	assert_eq!(
+		loaded.valid_concrete_cohort_ids(),
+		vec!["default", "backend", "sdk"]
 	);
+
+	validate_workspace(&cohort_fixture("valid-rolling-and-groups")).unwrap_or_else(|error| {
+		panic!("validate_workspace must succeed for valid rolling cohorts in L4: {error}")
+	});
 }
 
 #[test]
-fn loads_valid_cut_overrides_and_reports_both_interim_guards() {
+fn loads_valid_cut_overrides_and_reports_cut_interim_guard() {
 	let loaded = load_workspace_configuration_with_cohorts(&cohort_fixture("valid-cut-overrides"))
 		.unwrap_or_else(|error| panic!("load valid-cut-overrides: {error}"));
 
@@ -129,11 +131,10 @@ fn loads_valid_cut_overrides_and_reports_both_interim_guards() {
 	assert!(loaded.resolved_cohorts[2].latest);
 
 	let guard_errors = loaded.interim_guard_errors();
-	assert_eq!(guard_errors.len(), 2);
-	assert!(guard_errors[0].contains("cohort-scoped release planning is not available yet"));
-	assert!(guard_errors[1].contains("do not support `strategy = \"cut\"` yet"));
-	assert!(guard_errors[1].contains("[cohort.runtime.pull_requests]"));
-	assert!(guard_errors[1].contains("[cohort.sdk.pull_requests]"));
+	assert_eq!(guard_errors.len(), 1);
+	assert!(guard_errors[0].contains("do not support `strategy = \"cut\"` yet"));
+	assert!(guard_errors[0].contains("[cohort.runtime.pull_requests]"));
+	assert!(guard_errors[0].contains("[cohort.sdk.pull_requests]"));
 }
 
 #[test]
@@ -161,8 +162,8 @@ fn cut_cohorts_without_explicit_source_template_default_to_cohort_placeholder() 
 	);
 
 	let guard_errors = loaded.interim_guard_errors();
-	assert_eq!(guard_errors.len(), 2);
-	assert!(guard_errors[1].contains("[source.pull_requests]"));
+	assert_eq!(guard_errors.len(), 1);
+	assert!(guard_errors[0].contains("[source.pull_requests]"));
 }
 
 #[test]
@@ -197,9 +198,9 @@ fn single_cut_default_and_rolling_named_cohort_preserves_default_cut_branch() {
 	assert!(!loaded.resolved_cohorts[1].latest);
 
 	let guard_errors = loaded.interim_guard_errors();
-	assert_eq!(guard_errors.len(), 2);
-	assert!(guard_errors[1].contains("[source.pull_requests]"));
-	assert!(!guard_errors[1].contains("[cohort.app.pull_requests]"));
+	assert_eq!(guard_errors.len(), 1);
+	assert!(guard_errors[0].contains("[source.pull_requests]"));
+	assert!(!guard_errors[0].contains("[cohort.app.pull_requests]"));
 }
 
 #[test]
@@ -700,4 +701,199 @@ branch_template = "release/{{ cohort }}/{{ cut_id }}"
 		&contents[cut_range],
 		"\"release/{{ cohort }}/{{ cut_id }}\""
 	);
+}
+
+#[test]
+fn invariant_5_rejects_mixed_cohort_changeset_on_validate_and_load() {
+	let mixed_root = fixture_path_from(
+		env!("CARGO_MANIFEST_DIR"),
+		"cohorts-planning/mixed-changeset",
+	);
+	let validate_err = validate_workspace(&mixed_root)
+		.expect_err("mixed-cohort changeset must fail validate_workspace");
+	let rendered = validate_err.render();
+	assert!(
+		rendered.contains("multiple release cohorts"),
+		"expected invariant 5 diagnostic, got:\n{rendered}"
+	);
+	assert!(
+		rendered.contains("backend"),
+		"missing backend cohort:\n{rendered}"
+	);
+	assert!(rendered.contains("sdk"), "missing sdk cohort:\n{rendered}");
+
+	let loaded = load_workspace_configuration_with_cohorts(&mixed_root)
+		.unwrap_or_else(|error| panic!("load mixed-changeset config: {error}"));
+	let packages = synthetic_packages_for_config(&loaded.configuration);
+	let context = crate::build_changeset_load_context_with_cohorts(
+		&loaded.configuration,
+		&packages,
+		&loaded.cohorts,
+	);
+	let changeset_path = mixed_root.join(".changeset/mixed.md");
+	let contents = fs::read_to_string(&changeset_path).unwrap();
+	let load_err =
+		crate::load_changeset_contents_with_context(&changeset_path, &contents, &context)
+			.expect_err("mixed-cohort changeset must fail load_changeset_contents_with_context");
+	assert!(load_err.render().contains("multiple release cohorts"));
+}
+
+fn synthetic_packages_for_config(
+	configuration: &WorkspaceConfiguration,
+) -> Vec<monochange_core::PackageRecord> {
+	configuration
+		.packages
+		.iter()
+		.map(|definition| {
+			let mut record = monochange_core::PackageRecord::new(
+				monochange_core::Ecosystem::Cargo,
+				definition.id.clone(),
+				configuration
+					.root_path
+					.join(&definition.path)
+					.join("Cargo.toml"),
+				configuration.root_path.clone(),
+				Some(semver::Version::new(1, 0, 0)),
+				monochange_core::PublishState::Public,
+			);
+			record
+				.metadata
+				.insert("config_id".to_string(), definition.id.clone());
+			record
+		})
+		.collect()
+}
+
+#[test]
+fn invariant_5_allows_group_and_member_in_same_cohort_and_rejects_group_plus_other_cohort() {
+	let rolling_root = fixture_path_from(
+		env!("CARGO_MANIFEST_DIR"),
+		"cohorts-planning/rolling-multi-cohort",
+	);
+	let loaded = load_workspace_configuration_with_cohorts(&rolling_root)
+		.unwrap_or_else(|error| panic!("load rolling-multi-cohort: {error}"));
+	let packages = synthetic_packages_for_config(&loaded.configuration);
+	let context = crate::build_changeset_load_context_with_cohorts(
+		&loaded.configuration,
+		&packages,
+		&loaded.cohorts,
+	);
+
+	let same_cohort_path = rolling_root.join(".changeset/same.md");
+	let same_cohort = "---\napi: minor\nworker: patch\n---\n\n#### Same cohort\n";
+	crate::load_changeset_contents_with_context(&same_cohort_path, same_cohort, &context)
+		.unwrap_or_else(|error| panic!("same-cohort changeset should succeed: {error}"));
+
+	let cross_group_path = rolling_root.join(".changeset/cross-group.md");
+	let cross_group = "---\nsdk: minor\ndocs: patch\n---\n\n#### Cross group and default\n";
+	let cross_err =
+		crate::load_changeset_contents_with_context(&cross_group_path, cross_group, &context)
+			.expect_err("group in sdk + package in default must fail Invariant 5");
+	let rendered = cross_err.render();
+	assert!(rendered.contains("multiple release cohorts"));
+	assert!(rendered.contains("sdk"));
+	assert!(rendered.contains("default"));
+}
+
+fn write_invalid_toml(config_path: &Path) {
+	fs::write(config_path, "[cohort.backend\nmembers = [\"api\"]\n")
+		.unwrap_or_else(|error| panic!("write invalid monochange.toml: {error}"));
+}
+
+fn replace_with_directory(config_path: &Path) {
+	fs::remove_file(config_path).unwrap_or_else(|error| panic!("remove monochange.toml: {error}"));
+	fs::create_dir(config_path)
+		.unwrap_or_else(|error| panic!("create directory at monochange.toml: {error}"));
+}
+
+#[rstest]
+#[case::invalid_toml(write_invalid_toml, false)]
+#[case::directory(replace_with_directory, true)]
+fn changeset_loaders_surface_cohort_config_that_breaks_after_the_initial_load(
+	#[case] break_config: fn(&Path),
+	#[case] is_io_error: bool,
+) {
+	let tempdir = monochange_test_helpers::fs::setup_fixture_from(
+		env!("CARGO_MANIFEST_DIR"),
+		"cohorts-planning/mixed-changeset",
+	);
+	let loaded = load_workspace_configuration_with_cohorts(tempdir.path())
+		.unwrap_or_else(|error| panic!("load mixed-changeset config: {error}"));
+	let configuration = &loaded.configuration;
+	let packages = synthetic_packages_for_config(configuration);
+	let changeset_path = tempdir.path().join(".changeset/mixed.md");
+	let config_path = tempdir.path().join("monochange.toml");
+	let valid_contents =
+		fs::read(&config_path).unwrap_or_else(|error| panic!("read monochange.toml: {error}"));
+	let preloaded_context = crate::build_changeset_load_context(configuration, &packages);
+
+	break_config(&config_path);
+
+	let broken_context = crate::build_changeset_load_context(configuration, &packages);
+	let assert_config_error = |error: MonochangeError| {
+		let rendered = error.render();
+		assert_eq!(
+			matches!(error, MonochangeError::Io(_)),
+			is_io_error,
+			"{error:?}"
+		);
+		assert!(rendered.contains("monochange.toml"), "{rendered}");
+		assert!(!rendered.contains("multiple release cohorts"), "{rendered}");
+	};
+
+	assert_config_error(
+		crate::load_change_signals(&changeset_path, configuration, &packages)
+			.expect_err("load_change_signals must surface the config error"),
+	);
+	assert_config_error(
+		crate::load_changeset_file(&changeset_path, configuration, &packages)
+			.expect_err("load_changeset_file must surface the config error"),
+	);
+
+	// The preloaded context never rereads the now-broken file.
+	let preloaded_error =
+		crate::load_changeset_file_with_context(&changeset_path, &preloaded_context)
+			.expect_err("preloaded cohorts must still reject the mixed changeset");
+	assert!(
+		preloaded_error
+			.render()
+			.contains("multiple release cohorts")
+	);
+
+	// A failed load is kept for every changeset, even once the file is valid again.
+	if config_path.is_dir() {
+		fs::remove_dir(&config_path)
+			.unwrap_or_else(|error| panic!("remove config directory: {error}"));
+	}
+	fs::write(&config_path, valid_contents)
+		.unwrap_or_else(|error| panic!("restore monochange.toml: {error}"));
+
+	for _ in 0..2 {
+		assert_config_error(
+			crate::load_changeset_file_with_context(&changeset_path, &broken_context)
+				.expect_err("a broken context must fail for every changeset"),
+		);
+	}
+}
+
+#[test]
+fn changeset_loaders_treat_a_missing_config_as_no_declared_cohorts() {
+	let tempdir = monochange_test_helpers::fs::setup_fixture_from(
+		env!("CARGO_MANIFEST_DIR"),
+		"cohorts-planning/mixed-changeset",
+	);
+	let loaded = load_workspace_configuration_with_cohorts(tempdir.path())
+		.unwrap_or_else(|error| panic!("load mixed-changeset config: {error}"));
+	let packages = synthetic_packages_for_config(&loaded.configuration);
+	fs::remove_file(tempdir.path().join("monochange.toml"))
+		.unwrap_or_else(|error| panic!("remove monochange.toml: {error}"));
+
+	let changeset = crate::load_changeset_file(
+		&tempdir.path().join(".changeset/mixed.md"),
+		&loaded.configuration,
+		&packages,
+	)
+	.unwrap_or_else(|error| panic!("missing config declares no cohorts: {error}"));
+
+	assert!(changeset.targets.len() > 1);
 }

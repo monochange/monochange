@@ -24,11 +24,11 @@ use semver::Version;
 
 use super::batch_git_log;
 use super::build_prepared_changesets;
-use super::build_release_plan_from_signals;
 use super::diagnose_changesets;
 use super::discover_changeset_paths;
 use super::enforce_classification_policy;
 use super::has_semantic_guardrail_candidate;
+use super::load_diagnostic_changesets;
 use super::parse_batch_git_log_bytes;
 use super::parse_batch_git_log_output;
 use super::render_changeset_diagnostics;
@@ -388,4 +388,82 @@ fn semantic_guardrail_pathspecs_scopes_configured_packages_and_falls_back_safely
 		crate::changesets::semantic_guardrail_pathspecs(&configuration),
 		None
 	);
+}
+
+#[test]
+fn cohort_change_paths_split_output_and_disambiguate_default_paths() {
+	assert_eq!(
+		crate::changesets::split_change_output_path(Path::new(".changeset/feature.md"), "backend"),
+		PathBuf::from(".changeset/feature-backend.md")
+	);
+	assert_eq!(
+		crate::changesets::split_change_output_path(Path::new(".changeset/feature"), "sdk"),
+		PathBuf::from(".changeset/feature-sdk")
+	);
+
+	let tempdir = tempfile::tempdir().unwrap();
+	let root = tempdir.path();
+	let first = crate::changesets::default_change_path_for_cohort(
+		root,
+		&["api".to_string()],
+		"backend",
+		&BTreeSet::new(),
+	);
+	assert!(first.starts_with(root.join(".changeset")));
+	assert!(
+		first
+			.file_name()
+			.unwrap()
+			.to_string_lossy()
+			.contains("backend")
+	);
+
+	let used = BTreeSet::from([first.clone()]);
+	let second = crate::changesets::default_change_path_for_cohort(
+		root,
+		&["api".to_string()],
+		"backend",
+		&used,
+	);
+	assert_ne!(first, second);
+	assert!(second.to_string_lossy().contains("-2.md"));
+}
+
+#[test]
+fn diagnostic_changesets_surface_cohort_config_that_breaks_after_the_initial_load() {
+	let tempdir = setup_fixture("cohorts-planning/mixed-changeset");
+	let root = tempdir.path();
+	let config_path = root.join("monochange.toml");
+	let changeset_paths = [root.join(".changeset/mixed.md")];
+	let configuration = monochange_config::load_workspace_configuration(root)
+		.unwrap_or_else(|error| panic!("load mixed-changeset config: {error}"));
+	let diagnostic_error = || {
+		load_diagnostic_changesets(root, &configuration, &changeset_paths)
+			.expect_err("mixed changeset must never load")
+	};
+
+	assert!(
+		diagnostic_error()
+			.render()
+			.contains("multiple release cohorts")
+	);
+
+	fs::write(&config_path, "[cohort.backend\nmembers = [\"api\"]\n")
+		.unwrap_or_else(|error| panic!("write invalid monochange.toml: {error}"));
+	let syntax_error = diagnostic_error().render();
+	assert!(syntax_error.contains("monochange.toml"), "{syntax_error}");
+	assert!(
+		!syntax_error.contains("multiple release cohorts"),
+		"{syntax_error}"
+	);
+
+	fs::remove_file(&config_path).unwrap_or_else(|error| panic!("remove monochange.toml: {error}"));
+	fs::create_dir(&config_path)
+		.unwrap_or_else(|error| panic!("create directory at monochange.toml: {error}"));
+	let read_error = diagnostic_error();
+	assert!(
+		matches!(read_error, monochange_core::MonochangeError::Io(_)),
+		"{read_error:?}"
+	);
+	assert!(read_error.render().contains("monochange.toml"));
 }

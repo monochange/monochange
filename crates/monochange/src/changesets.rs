@@ -65,8 +65,19 @@ pub(crate) fn load_diagnostic_changesets(
 	configuration: &monochange_core::WorkspaceConfiguration,
 	changeset_paths: &[PathBuf],
 ) -> MonochangeResult<Vec<monochange_config::LoadedChangesetFile>> {
+	let cohorts = monochange_config::load_declared_cohorts(root)?;
+	load_diagnostic_changesets_with_cohorts(root, configuration, &cohorts, changeset_paths)
+}
+
+pub(crate) fn load_diagnostic_changesets_with_cohorts(
+	root: &Path,
+	configuration: &monochange_core::WorkspaceConfiguration,
+	cohorts: &[monochange_core::cohort::CohortDefinition],
+	changeset_paths: &[PathBuf],
+) -> MonochangeResult<Vec<monochange_config::LoadedChangesetFile>> {
 	match load_diagnostic_changesets_with_packages(
 		configuration,
+		cohorts,
 		changeset_paths,
 		&configuration_package_records(configuration),
 	) {
@@ -79,6 +90,7 @@ pub(crate) fn load_diagnostic_changesets(
 			let discovery = discover_workspace(root)?;
 			load_diagnostic_changesets_with_packages(
 				configuration,
+				cohorts,
 				changeset_paths,
 				&discovery.packages,
 			)
@@ -88,11 +100,15 @@ pub(crate) fn load_diagnostic_changesets(
 
 fn load_diagnostic_changesets_with_packages(
 	configuration: &monochange_core::WorkspaceConfiguration,
+	cohorts: &[monochange_core::cohort::CohortDefinition],
 	changeset_paths: &[PathBuf],
 	packages: &[PackageRecord],
 ) -> MonochangeResult<Vec<monochange_config::LoadedChangesetFile>> {
-	let changeset_load_context =
-		monochange_config::build_changeset_load_context(configuration, packages);
+	let changeset_load_context = monochange_config::build_changeset_load_context_with_cohorts(
+		configuration,
+		packages,
+		cohorts,
+	);
 	changeset_paths
 		.iter()
 		.map(|path| {
@@ -724,10 +740,51 @@ pub(crate) fn short_commit_sha(sha: &str) -> String {
 }
 
 #[tracing::instrument(skip_all)]
-pub(crate) fn build_release_plan_from_signals(
+pub(crate) fn build_release_plan_from_signals_for_cohort(
+	loaded: &monochange_config::LoadedWorkspaceConfiguration,
+	discovery: &DiscoveryReport,
+	change_signals: &[ChangeSignal],
+) -> MonochangeResult<ReleasePlan> {
+	if !loaded.has_cohorts() {
+		return build_release_plan_from_signals_inner(
+			&loaded.configuration,
+			discovery,
+			change_signals,
+			None,
+		);
+	}
+
+	let mut package_cohorts = BTreeMap::new();
+	let mut package_labels = BTreeMap::new();
+
+	for package in &discovery.packages {
+		let config_id = package
+			.metadata
+			.get("config_id")
+			.map_or(package.name.as_str(), String::as_str);
+		let cohort_id = loaded.cohort_for_package(config_id);
+		package_cohorts.insert(package.id.clone(), cohort_id.to_string());
+		package_labels.insert(package.id.clone(), config_id.to_string());
+	}
+
+	let scope = monochange_graph::CohortPropagationScope {
+		package_cohorts: &package_cohorts,
+		package_labels: &package_labels,
+	};
+
+	build_release_plan_from_signals_inner(
+		&loaded.configuration,
+		discovery,
+		change_signals,
+		Some(&scope),
+	)
+}
+
+fn build_release_plan_from_signals_inner(
 	configuration: &monochange_core::WorkspaceConfiguration,
 	discovery: &DiscoveryReport,
 	change_signals: &[ChangeSignal],
+	cohort_scope: Option<&monochange_graph::CohortPropagationScope<'_>>,
 ) -> MonochangeResult<ReleasePlan> {
 	#[cfg(feature = "cargo")]
 	let rust_provider = RustSemverProvider;
@@ -751,17 +808,37 @@ pub(crate) fn build_release_plan_from_signals(
 		enforce_classification_policy(configuration, change_signals, compatibility_evidence);
 	let bump_propagations =
 		monochange_config::package_bump_propagations(configuration, &discovery.packages);
-	let mut plan = build_release_plan(
-		&discovery.workspace_root,
-		&discovery.packages,
-		&discovery.dependencies,
-		&discovery.version_groups,
-		change_signals,
-		&compatibility_evidence,
-		configuration.defaults.parent_bump,
-		&bump_propagations,
-		configuration.defaults.strict_version_conflicts,
-	)?;
+
+	let mut plan = match cohort_scope {
+		Some(scope) => {
+			monochange_graph::build_release_plan_for_cohort(
+				&discovery.workspace_root,
+				&discovery.packages,
+				&discovery.dependencies,
+				&discovery.version_groups,
+				change_signals,
+				&compatibility_evidence,
+				configuration.defaults.parent_bump,
+				&bump_propagations,
+				configuration.defaults.strict_version_conflicts,
+				scope,
+			)?
+		}
+		None => {
+			build_release_plan(
+				&discovery.workspace_root,
+				&discovery.packages,
+				&discovery.dependencies,
+				&discovery.version_groups,
+				change_signals,
+				&compatibility_evidence,
+				configuration.defaults.parent_bump,
+				&bump_propagations,
+				configuration.defaults.strict_version_conflicts,
+			)?
+		}
+	};
+
 	plan.warnings.extend(semantic_warnings);
 	plan.warnings.extend(advisory_warnings);
 
@@ -1154,6 +1231,56 @@ pub(crate) fn resolve_config_path(root: &Path, path: &Path) -> PathBuf {
 	} else {
 		root.join(path)
 	}
+}
+
+pub(crate) fn default_change_path_for_cohort(
+	root: &Path,
+	package_refs: &[String],
+	cohort_id: &str,
+	used_paths: &BTreeSet<PathBuf>,
+) -> PathBuf {
+	let timestamp = SystemTime::now()
+		.duration_since(UNIX_EPOCH)
+		.map_or(0, |duration| duration.as_secs());
+	let slug_source = package_refs.first().map_or("change", String::as_str);
+	let mut slug = String::with_capacity(slug_source.len());
+
+	for character in slug_source.chars() {
+		if character.is_ascii_alphanumeric() {
+			slug.push(character.to_ascii_lowercase());
+		} else {
+			slug.push('-');
+		}
+	}
+
+	let slug = slug.trim_matches('-');
+	let slug = if slug.is_empty() { "change" } else { slug };
+	let directory = root.join(CHANGESET_DIR);
+	let mut path = directory.join(format!("{timestamp}-{slug}-{cohort_id}.md"));
+	let mut counter = 1;
+
+	while (path.exists() || used_paths.contains(&path)) && counter < 100 {
+		counter += 1;
+		path = directory.join(format!("{timestamp}-{slug}-{cohort_id}-{counter}.md"));
+	}
+
+	path
+}
+
+pub(crate) fn split_change_output_path(base_output: &Path, cohort_id: &str) -> PathBuf {
+	let Some(file_name) = base_output.file_name().and_then(|name| name.to_str()) else {
+		return base_output.to_path_buf();
+	};
+
+	let suffixed = match file_name.rsplit_once('.') {
+		Some((stem, extension)) if !stem.is_empty() && !extension.is_empty() => {
+			format!("{stem}-{cohort_id}.{extension}")
+		}
+
+		_ => format!("{file_name}-{cohort_id}"),
+	};
+
+	base_output.with_file_name(suffixed)
 }
 
 pub(crate) fn default_change_path(root: &Path, package_refs: &[String]) -> PathBuf {

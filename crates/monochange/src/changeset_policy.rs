@@ -6,7 +6,8 @@ use std::process::Command as ProcessCommand;
 use glob::Pattern;
 use monochange_analysis::AnalysisConfig;
 use monochange_analysis::ChangeFrame;
-use monochange_config::load_workspace_configuration;
+use monochange_config::LoadedWorkspaceConfiguration;
+use monochange_config::load_workspace_configuration_with_cohorts;
 use monochange_core::BumpSeverity;
 use monochange_core::ChangeSignal;
 use monochange_core::ChangesetAffectedSettings;
@@ -33,8 +34,9 @@ pub async fn affected_packages(
 	changed_paths: &[String],
 	labels: &[String],
 ) -> MonochangeResult<ChangesetPolicyEvaluation> {
-	// Load and validate configuration
-	let configuration = load_workspace_configuration(root)?;
+	// Load and validate configuration (including declared release cohorts)
+	let loaded = load_workspace_configuration_with_cohorts(root)?;
+	let configuration = &loaded.configuration;
 	let verify = &configuration.changesets.affected;
 
 	if !verify.enabled {
@@ -158,10 +160,11 @@ pub async fn affected_packages(
 	let mut errors = Vec::new();
 
 	if !changeset_paths.is_empty() {
-		let config_packages = configuration_package_records(&configuration);
+		let config_packages = configuration_package_records(configuration);
 		let coverage = covered_package_ids_from_changesets(
 			root,
-			&configuration,
+			configuration,
+			&loaded.cohorts,
 			&changeset_paths,
 			&config_packages,
 		);
@@ -249,7 +252,11 @@ pub async fn affected_packages(
 	};
 
 	if evaluation.status == ChangesetPolicyStatus::Failed && verify.comment_on_failure {
-		evaluation.comment = Some(render_changeset_verification_comment(verify, &evaluation));
+		evaluation.comment = Some(render_changeset_verification_comment(
+			verify,
+			&loaded,
+			&evaluation,
+		));
 	}
 
 	Ok(evaluation)
@@ -402,11 +409,15 @@ struct ChangesetCoverage {
 fn covered_package_ids_from_changesets(
 	root: &Path,
 	configuration: &WorkspaceConfiguration,
+	cohorts: &[monochange_core::cohort::CohortDefinition],
 	changeset_paths: &[String],
 	packages: &[PackageRecord],
 ) -> ChangesetCoverage {
-	let changeset_load_context =
-		monochange_config::build_changeset_load_context(configuration, packages);
+	let changeset_load_context = monochange_config::build_changeset_load_context_with_cohorts(
+		configuration,
+		packages,
+		cohorts,
+	);
 	let mut covered_package_ids = BTreeSet::new();
 	let mut signals = Vec::new();
 	let mut warnings = Vec::new();
@@ -455,11 +466,13 @@ pub(crate) fn check_changeset_bump_alignment(
 		return Ok(());
 	}
 
-	let configuration = load_workspace_configuration(root)?;
-	let packages = configuration_package_records(&configuration);
+	let loaded = load_workspace_configuration_with_cohorts(root)?;
+	let configuration = &loaded.configuration;
+	let packages = configuration_package_records(configuration);
 	let coverage = covered_package_ids_from_changesets(
 		root,
-		&configuration,
+		configuration,
+		&loaded.cohorts,
 		&evaluation.changeset_paths,
 		&packages,
 	);
@@ -623,8 +636,38 @@ fn clear_git_env(command: &mut ProcessCommand) {
 	}
 }
 
+/// Resolve the sorted distinct release cohorts owning the affected and
+/// uncovered packages in `evaluation`. Returns empty vectors when the
+/// workspace declares no `[cohort.*]` tables.
+pub(crate) fn affected_cohorts_for_evaluation(
+	loaded: &LoadedWorkspaceConfiguration,
+	evaluation: &ChangesetPolicyEvaluation,
+) -> (Vec<String>, Vec<String>) {
+	if !loaded.has_cohorts() {
+		return (Vec::new(), Vec::new());
+	}
+
+	let affected = evaluation
+		.affected_package_ids
+		.iter()
+		.map(|package_id| loaded.cohort_for_package(package_id).to_string())
+		.collect::<BTreeSet<_>>()
+		.into_iter()
+		.collect();
+	let uncovered = evaluation
+		.uncovered_package_ids
+		.iter()
+		.map(|package_id| loaded.cohort_for_package(package_id).to_string())
+		.collect::<BTreeSet<_>>()
+		.into_iter()
+		.collect();
+
+	(affected, uncovered)
+}
+
 fn render_changeset_verification_comment(
 	verify: &ChangesetAffectedSettings,
+	loaded: &LoadedWorkspaceConfiguration,
 	evaluation: &ChangesetPolicyEvaluation,
 ) -> String {
 	let mut lines = vec![
@@ -681,6 +724,15 @@ fn render_changeset_verification_comment(
 	lines.push(String::new());
 	lines.push("How to fix:".to_string());
 	lines.push("- add or update a `.changeset/*.md` file so it references every changed package or owning group".to_string());
+	let (affected_cohorts, _) = affected_cohorts_for_evaluation(loaded, evaluation);
+
+	if affected_cohorts.len() > 1 {
+		lines.push(format!(
+			"- changed packages span multiple release cohorts ({}); keep one cohort per changeset file (`monochange create` splits across cohorts automatically)",
+			affected_cohorts.join(", ")
+		));
+	}
+
 	lines.push(
 		"- for example: `monochange change --package <id> --bump patch --reason \"describe the change\"`"
 			.to_string(),

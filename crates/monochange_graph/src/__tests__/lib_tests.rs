@@ -232,3 +232,126 @@ fn build_release_plan_suppresses_matching_dependency_propagation_when_caused_by_
 		vec!["cargo:core".to_string(), "cargo:util".to_string()]
 	);
 }
+
+#[test]
+fn build_release_plan_for_cohort_allows_intra_cohort_propagation_and_blocks_cross_cohort_bumps() {
+	let api = package("cargo:api", Version::new(1, 0, 0));
+	let worker = package("cargo:worker", Version::new(1, 0, 0));
+	let sdk = package("cargo:sdk", Version::new(1, 0, 0));
+	let packages = vec![api.clone(), worker.clone(), sdk.clone()];
+
+	// Intra-cohort propagation (`api` -> `worker`, both in `backend`) succeeds.
+	let cohorts = BTreeMap::from([
+		(api.id.clone(), "backend".to_string()),
+		(worker.id.clone(), "backend".to_string()),
+		(sdk.id.clone(), "sdk".to_string()),
+	]);
+	let labels = BTreeMap::from([
+		(api.id.clone(), "api".to_string()),
+		(worker.id.clone(), "worker".to_string()),
+		(sdk.id.clone(), "sdk".to_string()),
+	]);
+	let intra_plan = crate::build_release_plan_for_cohort(
+		PathBuf::from("fixtures/cargo").as_path(),
+		&packages,
+		&[edge(&worker.id, &api.id)],
+		&[],
+		&[ChangeSignal {
+			package_id: api.id.clone(),
+			requested_bump: Some(BumpSeverity::Minor),
+			explicit_version: None,
+			change_origin: "direct-change".to_string(),
+			evidence_refs: Vec::new(),
+			notes: Some("api change".to_string()),
+			details: None,
+			change_type: None,
+			caused_by: Vec::new(),
+			source_path: PathBuf::from(".changeset/api.md"),
+		}],
+		&[],
+		BumpSeverity::Patch,
+		&BTreeMap::new(),
+		false,
+		&crate::CohortPropagationScope {
+			package_cohorts: &cohorts,
+			package_labels: &labels,
+		},
+	)
+	.unwrap_or_else(|error| panic!("intra-cohort propagation should succeed: {error}"));
+	let bumped_intra: Vec<&str> = intra_plan
+		.decisions
+		.iter()
+		.filter(|decision| decision.recommended_bump.is_release())
+		.map(|decision| decision.package_id.as_str())
+		.collect();
+	assert_eq!(bumped_intra, vec![api.id.as_str(), worker.id.as_str()]);
+
+	// Cross-cohort propagation (`api` in `backend` -> `sdk` in `sdk`) fails closed with exact edge.
+	let cross_err = crate::build_release_plan_for_cohort(
+		PathBuf::from("fixtures/cargo").as_path(),
+		&packages,
+		&[edge(&sdk.id, &api.id)],
+		&[],
+		&[ChangeSignal {
+			package_id: api.id.clone(),
+			requested_bump: Some(BumpSeverity::Minor),
+			explicit_version: None,
+			change_origin: "direct-change".to_string(),
+			evidence_refs: Vec::new(),
+			notes: Some("api change".to_string()),
+			details: None,
+			change_type: None,
+			caused_by: Vec::new(),
+			source_path: PathBuf::from(".changeset/api.md"),
+		}],
+		&[],
+		BumpSeverity::Patch,
+		&BTreeMap::new(),
+		false,
+		&crate::CohortPropagationScope {
+			package_cohorts: &cohorts,
+			package_labels: &labels,
+		},
+	)
+	.expect_err("cross-cohort propagation must fail closed before L6");
+	let rendered = cross_err.to_string();
+	assert!(rendered.contains("cross-cohort dependency bump"));
+	assert!(rendered.contains("`api` (cohort `backend`)"));
+	assert!(rendered.contains("`sdk` (cohort `sdk`)"));
+
+	// When propagation is disabled (`BumpSeverity::None`), cross-cohort edge does NOT fail.
+	let no_prop_plan = crate::build_release_plan_for_cohort(
+		PathBuf::from("fixtures/cargo").as_path(),
+		&packages,
+		&[edge(&sdk.id, &api.id)],
+		&[],
+		&[ChangeSignal {
+			package_id: api.id.clone(),
+			requested_bump: Some(BumpSeverity::Minor),
+			explicit_version: None,
+			change_origin: "direct-change".to_string(),
+			evidence_refs: Vec::new(),
+			notes: Some("api change".to_string()),
+			details: None,
+			change_type: None,
+			caused_by: Vec::new(),
+			source_path: PathBuf::from(".changeset/api.md"),
+		}],
+		&[],
+		BumpSeverity::None,
+		&BTreeMap::new(),
+		false,
+		&crate::CohortPropagationScope {
+			package_cohorts: &cohorts,
+			package_labels: &labels,
+		},
+	)
+	.unwrap_or_else(|error| panic!("non-propagating cross-cohort edge should pass: {error}"));
+	let bumped_no_prop: Vec<&str> = no_prop_plan
+		.decisions
+		.iter()
+		.filter(|decision| decision.recommended_bump.is_release())
+		.map(|decision| decision.package_id.as_str())
+		.collect();
+	assert_eq!(bumped_no_prop, vec![api.id.as_str()]);
+}
