@@ -277,6 +277,7 @@ pub(crate) async fn build_release_targets(
 		else {
 			continue;
 		};
+
 		let (
 			owner_id,
 			owner_kind,
@@ -460,6 +461,7 @@ pub(crate) fn build_manifest_updates_parallel(
 		);
 		Ok([cargo_updates?, npm_updates?, deno_updates?, dart_updates?].concat())
 	}
+
 	#[cfg(not(all(feature = "cargo", feature = "npm", feature = "deno", feature = "dart")))]
 	{
 		let mut updates = Vec::new();
@@ -491,6 +493,7 @@ pub(crate) fn render_tag_name(
 pub(crate) fn tag_url_for_provider(source: &SourceConfiguration, tag_name: &str) -> String {
 	hosted_sources::hosted_source_adapter(source.provider).tag_url(source, tag_name)
 }
+
 /// Dispatch compare URL generation to the configured hosted source adapter.
 pub(crate) fn compare_url_for_provider(
 	source: &SourceConfiguration,
@@ -503,6 +506,7 @@ pub(crate) fn compare_url_for_provider(
 		current_tag,
 	)
 }
+
 /// Fast check for repositories with an on-disk `.git` directory and zero tags.
 ///
 /// Worktrees and submodules have a `.git` file rather than a directory, so
@@ -521,10 +525,8 @@ pub(crate) fn has_no_git_tags_fast(root: &Path) -> bool {
 	if has_loose_tags {
 		return false;
 	}
-
 	let packed_has_tags = fs::read_to_string(git_dir.join("packed-refs"))
 		.is_ok_and(|contents| contents.contains("refs/tags/"));
-
 	!packed_has_tags
 }
 
@@ -812,6 +814,7 @@ pub(crate) fn build_deno_manifest_updates(
 			.collect()
 	})
 }
+
 #[cfg(feature = "dart")]
 pub(crate) fn build_dart_manifest_updates(
 	packages: &[PackageRecord],
@@ -843,7 +846,6 @@ pub(crate) fn apply_file_updates(updates: &[FileUpdate]) -> MonochangeResult<()>
 		for update in updates {
 			atomic_write(&update.path, &update.content)?;
 		}
-
 		return Ok(());
 	}
 
@@ -852,6 +854,7 @@ pub(crate) fn apply_file_updates(updates: &[FileUpdate]) -> MonochangeResult<()>
 		.par_iter()
 		.try_for_each(|update| atomic_write(&update.path, &update.content))
 }
+
 /// Write file content atomically: write to a temporary file in the same
 /// directory, then rename into place. On Unix the rename is atomic within the
 /// same filesystem, so the file is either fully written or untouched.
@@ -878,7 +881,6 @@ fn atomic_write(path: &Path, content: &[u8]) -> MonochangeResult<()> {
 				))
 			})?;
 	}
-
 	persist_temp_file(temp, path)?;
 
 	Ok(())
@@ -904,19 +906,20 @@ fn temp_file_write_error(path: &Path, error: &std::io::Error) -> MonochangeError
 		path.display()
 	))
 }
+
 fn temp_file_persist_error(path: &Path, error: &tempfile::PersistError) -> MonochangeError {
 	MonochangeError::Io(format!(
 		"failed to rename temp file to {}: {error}",
 		path.display()
 	))
 }
+
 #[tracing::instrument(skip_all)]
 pub(crate) fn build_file_diff_previews(
 	root: &Path,
 	updates: &[FileUpdate],
 ) -> MonochangeResult<Vec<PreparedFileDiff>> {
 	let colorize_diffs = stdout_color();
-
 	if FORCE_BUILD_FILE_DIFF_PREVIEWS_ERROR.with(Cell::get) {
 		return Err(MonochangeError::Io(
 			"forced build_file_diff_previews test error".to_string(),
@@ -925,7 +928,6 @@ pub(crate) fn build_file_diff_previews(
 
 	let compute_preview = |update: &FileUpdate| -> Option<MonochangeResult<PreparedFileDiff>> {
 		let path = root_relative(root, &update.path);
-
 		let before = match fs::read(&update.path) {
 			Ok(content) => content,
 			Err(error)
@@ -953,6 +955,7 @@ pub(crate) fn build_file_diff_previews(
 			})
 		})
 	};
+
 	let mut previews = if updates.len() >= 4 {
 		use rayon::prelude::*;
 
@@ -966,7 +969,6 @@ pub(crate) fn build_file_diff_previews(
 			.filter_map(compute_preview)
 			.collect::<MonochangeResult<Vec<_>>>()?
 	};
-
 	previews.sort_by(|left, right| left.path.cmp(&right.path));
 	Ok(previews)
 }
@@ -1004,6 +1006,7 @@ pub(crate) fn colorize_diff_output(diff: &str) -> String {
 
 		push_colorized_diff_line(&mut output, line);
 	}
+
 	output
 }
 
@@ -1809,6 +1812,7 @@ pub(crate) fn render_release_cli_command_json_for_cohort(
 	let value = render_release_cli_command_json_value_for_cohort(manifest, cohort, sections);
 	format.render_json_value(&value, "release command output")
 }
+
 /// Durable `schema_version` written for on-disk `.monochange/releases/*/release.json`
 /// records whose payload uses only the unchanged `v0.12` wire shape (no `cohort`
 /// or `handoff_changesets` metadata).
@@ -1840,7 +1844,6 @@ pub(crate) fn serialize_durable_cohort_release_record(
 	} else {
 		LEGACY_COMPAT_RELEASE_RECORD_SCHEMA_VERSION.to_string()
 	};
-
 	serde_json::to_string_pretty(&wire_record)
 		.map_err(|error| MonochangeError::Io(format!("serialize release record: {error}")))
 }
@@ -1900,6 +1903,7 @@ fn compare_json_strings(json1: &str, json2: &str) -> bool {
 		_ => false,
 	}
 }
+
 /// Validate the expected release record before deduplicating overlapping records.
 /// Called by `commit_release_for_cohort` to guard against stale or missing records between
 /// `prepare_release` and `commit_release`.
@@ -1923,7 +1927,6 @@ pub(crate) fn validate_release_record_file_for_cohort(
 	} else {
 		None
 	};
-
 	let mut record = build_release_record(source, manifest);
 
 	if let Some(existing_record) = existing
@@ -2245,7 +2248,6 @@ pub(crate) async fn commit_release_for_cohort(
 				Some(commit) => commit.to_string(),
 				None => git_head_commit(root).await?,
 			};
-
 			let cut = monochange_hosting::cut::resolve_cut_branches(source, manifest);
 			git_support::git_create_or_update_branch(root, &cut.cut_base_branch, &cut_base_commit)
 				.await?;
@@ -2257,6 +2259,7 @@ pub(crate) async fn commit_release_for_cohort(
 		} else {
 			git_stage_paths(root, &prepared.tracked_paths).await?;
 		}
+
 		// patch-coverage:ignore-end
 		git_commit_paths(root, &prepared.message, no_verify).await?;
 	}
@@ -2310,7 +2313,6 @@ fn prepare_release_commit_for_cohort(
 		// Runtime commands still select their own release branch. Only the
 		// prepared record retains the command that originally produced it.
 		let mut expected = manifest.clone();
-
 		if let Some(command) = &context.originating_command {
 			expected.command.clone_from(command);
 		}
@@ -2393,6 +2395,7 @@ pub(crate) fn hosted_commit_options_from_step(
 		oidc_audience.as_deref(),
 	))
 }
+
 /// Build hosted commit options from resolved values, falling back to the
 /// public app and an audience derived from its host.
 #[must_use]
@@ -2413,6 +2416,7 @@ pub(crate) fn resolve_hosted_commit_options(
 		oidc_audience,
 	}
 }
+
 /// Derive the default OIDC audience from the hosted app URL host.
 #[must_use]
 fn hosted_oidc_audience(url: &str) -> String {
@@ -2452,6 +2456,7 @@ pub(crate) async fn hosted_commit_release_for_cohort(
 	let mut branches = hosted_commit_branches(source, &manifest.command);
 	let mut cut_base_branch = None;
 	let mut allow_base_ancestor = false;
+
 	if let Some(source) = source
 		&& source.pull_requests.strategy.is_cut()
 	{
@@ -2463,11 +2468,9 @@ pub(crate) async fn hosted_commit_release_for_cohort(
 
 	let mut request =
 		build_hosted_commit_request(root, &prepared, context.dry_run, &branches).await?;
-
 	if let Some(cut_commit) = context.cut_context.cut_base_commit.as_deref() {
 		request.base_commit = cut_commit.to_string();
 	}
-
 	request.cut_base_branch = cut_base_branch;
 	request.allow_base_ancestor = allow_base_ancestor;
 	let response = if context.dry_run {
@@ -2521,7 +2524,6 @@ async fn hosted_commit_paths(
 				.map_or(path.clone(), Path::to_path_buf)
 		})
 		.collect::<BTreeSet<_>>();
-
 	if stage_all {
 		paths.extend(git_changed_paths(root).await?);
 	}
@@ -2858,6 +2860,7 @@ pub(crate) async fn hosted_release_request_result_with_options(
 		_ => format!("{repository} (no pull request) via monochange app"),
 	})
 }
+
 /// Resolve the bearer token for a monochange app request.
 ///
 /// `operation` names the hosted operation in error messages so a workflow
@@ -2880,11 +2883,13 @@ pub(crate) async fn hosted_app_bearer_token(
 		}
 	}
 }
+
 /// Resolve the bearer token for the hosted release commit and release request
 /// operations.
 async fn hosted_commit_bearer_token(options: &HostedCommitOptions) -> MonochangeResult<String> {
 	hosted_app_bearer_token(options, "CommitRelease").await
 }
+
 fn hosted_monochange_token(operation: &str) -> MonochangeResult<String> {
 	std::env::var("MONOCHANGE_TOKEN").map_err(|_| {
 		MonochangeError::Config(format!(
@@ -2892,10 +2897,12 @@ fn hosted_monochange_token(operation: &str) -> MonochangeResult<String> {
 		))
 	})
 }
+
 #[derive(serde::Deserialize)]
 struct GithubActionsOidcResponse {
 	value: String,
 }
+
 /// Waits between attempts at GitHub's OIDC endpoint. It answers with a short
 /// burst of 5xx statuses during incidents, so the token request retries like
 /// `getIDToken` in `@actions/core` before the release fails.
@@ -2904,6 +2911,7 @@ const HOSTED_OIDC_RETRY_DELAYS: [Duration; 3] = [
 	Duration::from_secs(5),
 	Duration::from_secs(10),
 ];
+
 /// Request a GitHub Actions OIDC token for the configured audience.
 async fn hosted_github_actions_oidc_token(
 	options: &HostedCommitOptions,
@@ -2929,6 +2937,7 @@ async fn hosted_github_actions_oidc_token(
 	)
 	.await
 }
+
 /// Fetch the OIDC token, retrying connection failures and 5xx statuses after
 /// each of `retry_delays`.
 async fn request_github_actions_oidc_token(
@@ -2948,15 +2957,12 @@ async fn request_github_actions_oidc_token(
 			Ok(response) if response.status() == reqwest::StatusCode::TOO_MANY_REQUESTS => {
 				Some(RetryReason::RateLimited)
 			}
-
 			Ok(response) if response.status().is_server_error() => {
 				status_detail = format!("HTTP {}", response.status().as_u16());
 				Some(RetryReason::Failed(&status_detail))
 			}
-
 			Ok(_) => None,
 		};
-
 		match (delays.next(), reason) {
 			(Some(delay), Some(reason)) => {
 				let operation = format!("the {operation} OIDC token request");
@@ -2973,7 +2979,6 @@ async fn request_github_actions_oidc_token(
 			_ => break result,
 		}
 	};
-
 	let response = response.map_err(|error| {
 		MonochangeError::Config(format!(
 			"hosted {operation} OIDC token request failed after {attempts} attempts: {error}. \
@@ -2982,7 +2987,6 @@ async fn request_github_actions_oidc_token(
 	})?;
 
 	let status = response.status();
-
 	if status.is_server_error() {
 		return Err(MonochangeError::Config(format!(
 			"hosted {operation} OIDC token request failed with status {status} after \
@@ -2990,7 +2994,6 @@ async fn request_github_actions_oidc_token(
 			 is a GitHub outage rather than a problem with this workspace; rerun the job."
 		)));
 	}
-
 	if status == reqwest::StatusCode::TOO_MANY_REQUESTS {
 		return Err(MonochangeError::Config(format!(
 			"hosted {operation} OIDC token request was still rate limited after {attempts} \
@@ -2998,7 +3001,6 @@ async fn request_github_actions_oidc_token(
 			 a few minutes."
 		)));
 	}
-
 	if !status.is_success() {
 		return Err(MonochangeError::Config(format!(
 			"hosted {operation} OIDC token request failed with status {status}. Check that \

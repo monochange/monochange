@@ -989,6 +989,7 @@ fn deferrals_no_run_picks_up_warn_until_the_workflow_is_fixed() {
 		),
 		"{line}"
 	);
+
 	let mut unknown_ref = wrong_event_publish_report();
 	let mut second = unknown_ref.packages[0].clone();
 	second.package = "tools_dart".to_string();
@@ -999,7 +1000,6 @@ fn deferrals_no_run_picks_up_warn_until_the_workflow_is_fixed() {
 		}
 	}
 	let (outcome, line) = package_publish_outcome_line(&unknown_ref, unknown_ref.summary());
-
 	assert_eq!(outcome, Outcome::Warning);
 	assert!(
 		line.ends_with(
@@ -1031,6 +1031,7 @@ fn deferrals_no_run_picks_up_warn_until_the_workflow_is_fixed() {
 		package_publish_outcome_line(&non_deferred_status, non_deferred_status.summary());
 	assert_eq!(outcome, Outcome::Success);
 	assert!(!line.contains("left unpublished"), "{line}");
+
 	// When the workflow cannot be determined, `deferred_to.command` is omitted
 	// from text, markdown, and JSON, and the report explains why.
 	let mut unknown_workflow = tag_scoped_publish_report();
@@ -1048,7 +1049,6 @@ fn deferrals_no_run_picks_up_warn_until_the_workflow_is_fixed() {
 		"text:\n{text}"
 	);
 	let text_details = render_publish_text(&unknown_workflow, true);
-
 	assert!(
 		!text_details.contains("publish from tag:"),
 		"details:\n{text_details}"
@@ -2001,6 +2001,7 @@ mode = "semantic_pr"
 branch = "monochange/sync-release"
 title = "chore(release): sync {{{{ cut_id }}}} to {{{{ base }}}}"
 auto_merge = false
+
 [package.core]
 path = "."
 type = "cargo"
@@ -2034,7 +2035,6 @@ changelog = "CHANGELOG.md"
 	)
 	.unwrap();
 	run_test_git(root, &["add", "."]);
-
 	run_test_git(root, &["commit", "-m", "feat: green commit M1"]);
 	let m1 = run_test_git(root, &["rev-parse", "HEAD"]);
 

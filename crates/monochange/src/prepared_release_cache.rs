@@ -452,6 +452,7 @@ async fn validate_prepared_release_artifact(
 			"workspace configuration changed",
 		));
 	}
+
 	// Content-based invalidation: the plan depends on the bytes of the pending
 	// changesets, the changeset set, the relevant manifests, and the workspace
 	// configuration. Git status cannot see an edit to an untracked or already
@@ -471,7 +472,9 @@ async fn validate_prepared_release_artifact(
 	} else {
 		None
 	};
+
 	let current_head = git_head_commit(root).await?;
+
 	if current_head != artifact.head_commit {
 		return Err(stale_artifact_error(
 			artifact_path,
@@ -511,7 +514,6 @@ async fn validate_prepared_release_artifact(
 		);
 
 		let current_tracked_paths = tracked_res?;
-
 		if current_tracked_paths != artifact.tracked_paths {
 			return Err(stale_artifact_error(
 				artifact_path,
@@ -522,7 +524,6 @@ async fn validate_prepared_release_artifact(
 		let current = fp_res.map_err(|error| {
 			MonochangeError::Io(format!("prepared release fingerprint task failed: {error}"))
 		})??;
-
 		if saved != current {
 			return Err(stale_artifact_error(
 				artifact_path,
@@ -531,7 +532,6 @@ async fn validate_prepared_release_artifact(
 		}
 
 		let current_status = status_res?;
-
 		if current_status != artifact.worktree_status {
 			return Err(stale_artifact_error(
 				artifact_path,
@@ -577,6 +577,7 @@ fn tracked_paths_existence_matches(root: &Path, expected: &[PreparedReleaseTrack
 		}
 	})
 }
+
 fn stale_artifact_error(path: &Path, detail: impl AsRef<str>) -> MonochangeError {
 	MonochangeError::Config(format!(
 		"prepared release artifact `{}` is stale: {}",
@@ -632,7 +633,6 @@ fn prepared_release_input_fingerprint_for_specs(
 	insert_changeset_inputs(&mut inputs, root);
 
 	let mut visited_dirs: HashSet<(&'static str, PathBuf)> = HashSet::new();
-
 	for (package_type, package_path) in package_specs {
 		insert_package_manifest_inputs(
 			&mut inputs,
@@ -832,6 +832,7 @@ fn status_line_path(line: &str) -> Option<&str> {
 	if line.len() < 4 {
 		return None;
 	}
+
 	Some(line[3..].trim())
 }
 
@@ -851,8 +852,10 @@ async fn tracked_path_snapshots(
 	let mut snapshots = Vec::with_capacity(tracked_paths.len());
 	let mut file_paths = Vec::with_capacity(tracked_paths.len());
 	let mut file_snapshot_indices = Vec::with_capacity(tracked_paths.len());
+
 	for path in tracked_paths {
 		let absolute_path = resolve_config_path(root, path);
+
 		if absolute_path.exists() {
 			let relative_path = fast_root_relative(root, &absolute_path);
 			let relative = relative_path.to_string_lossy().into_owned();
@@ -891,15 +894,16 @@ async fn hash_files_at_paths(root: &Path, paths: &[String]) -> MonochangeResult<
 	if can_hash_git_blobs_directly(root) {
 		let root = root.to_path_buf();
 		let paths = paths.to_vec();
-
 		return tokio::task::spawn_blocking(move || hash_files_git_blob_parallel(&root, &paths))
 			.await
 			.map_err(|error| MonochangeError::Io(format!("failed to hash files: {error}")))?;
 	}
+
 	let mut args = Vec::with_capacity(paths.len() + 2);
 	args.push("hash-object");
 	args.push("--");
 	args.extend(paths.iter().map(String::as_str));
+
 	let output = git_command_output(root, &args)
 		.await
 		.map_err(|error| MonochangeError::Io(format!("failed to hash files: {error}")))?;
@@ -918,9 +922,7 @@ fn can_hash_git_blobs_directly(root: &Path) -> bool {
 	if root.join(".gitattributes").exists() {
 		return false;
 	}
-
 	let git_info_attrs = root.join(".git/info/attributes");
-
 	if git_info_attrs.is_file()
 		&& fs::read_to_string(&git_info_attrs).is_ok_and(|content| {
 			content.lines().any(|line| {
@@ -947,6 +949,7 @@ fn hash_files_git_blob_parallel(root: &Path, paths: &[String]) -> MonochangeResu
 		})
 		.collect()
 }
+
 fn git_blob_sha1_hex(bytes: &[u8]) -> String {
 	use std::fmt::Write as _;
 
@@ -956,11 +959,9 @@ fn git_blob_sha1_hex(bytes: &[u8]) -> String {
 	ctx.update(bytes);
 	let digest = ctx.finish();
 	let mut hex = String::with_capacity(40);
-
 	for byte in digest.as_ref() {
 		let _ = write!(hex, "{byte:02x}");
 	}
-
 	hex
 }
 
@@ -1009,7 +1010,6 @@ pub(crate) async fn ensure_monochange_artifact_ignored(
 		}
 
 		let raw_path = PathBuf::from(String::from_utf8_lossy(&output.stdout).trim());
-
 		if raw_path.is_absolute() {
 			raw_path
 		} else {

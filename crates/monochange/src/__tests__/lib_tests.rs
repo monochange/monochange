@@ -3311,6 +3311,7 @@ async fn retarget_release_succeeds_end_to_end_without_provider_sync() {
 			remote.to_str().unwrap_or("remote.git"),
 		],
 	);
+
 	fs::write(repo.join("release.txt"), "initial\n")
 		.unwrap_or_else(|error| panic!("write release file: {error}"));
 	git_in_temp_repo(&repo, &["add", "release.txt"]);
@@ -3329,7 +3330,6 @@ async fn retarget_release_succeeds_end_to_end_without_provider_sync() {
 	fs::write(repo.join("release.txt"), "second\n")
 		.unwrap_or_else(|error| panic!("write second release file: {error}"));
 	git_in_temp_repo(&repo, &["add", "release.txt"]);
-
 	git_in_temp_repo(&repo, &["commit", "-m", "second"]);
 	let target_commit = git_output_in_temp_repo(&repo, &["rev-parse", "HEAD"]);
 	let discovery = monochange_core::ReleaseRecordDiscovery {
@@ -3600,6 +3600,7 @@ fn build_manifest_updates_report_parse_and_io_errors() {
 		monochange_core::PublishState::Public,
 	);
 	let cargo_workspace_dir = tempdir.path().join("cargo-workspace-dir");
+
 	fs::create_dir_all(cargo_workspace_dir.join("crates/core"))
 		.unwrap_or_else(|error| panic!("create cargo workspace package dir: {error}"));
 	fs::write(
@@ -3627,7 +3628,6 @@ fn build_manifest_updates_report_parse_and_io_errors() {
 	.unwrap_or_else(|error| panic!("write valid package manifest: {error}"));
 	fs::write(cargo_workspace_invalid.join("Cargo.toml"), "{")
 		.unwrap_or_else(|error| panic!("write invalid workspace manifest: {error}"));
-
 	let cargo_workspace_parse = monochange_core::PackageRecord::new(
 		Ecosystem::Cargo,
 		"cargo-workspace-parse",

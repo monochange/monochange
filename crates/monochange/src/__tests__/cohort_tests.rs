@@ -325,12 +325,17 @@ fn render_all_cohort_plans_formats_text_and_markdown_for_empty_and_non_empty_coh
 	let plans = vec![
 		CohortDryRunPlan {
 			cohort: CohortSelector::named("backend").unwrap(),
-			prepared_release: populated_release,
+			prepared_release: populated_release.clone(),
 			file_diffs: vec![crate::PreparedFileDiff {
 				path: PathBuf::from("crates/api/Cargo.toml"),
 				diff: "--- a\n+++ b\n".to_string(),
 				display_diff: "--- a\n+++ b\n".to_string(),
 			}],
+		},
+		CohortDryRunPlan {
+			cohort: CohortSelector::named("sdk").unwrap(),
+			prepared_release: populated_release,
+			file_diffs: Vec::new(),
 		},
 		CohortDryRunPlan {
 			cohort: CohortSelector::named("mobile").unwrap(),
@@ -341,9 +346,12 @@ fn render_all_cohort_plans_formats_text_and_markdown_for_empty_and_non_empty_coh
 
 	let text = render_all_cohort_plans_text(&plans);
 	assert!(text.contains("Cohort `backend`"));
+	assert!(text.contains("Cohort `sdk`"));
 	assert!(text.contains("api"));
 	assert!(text.contains("Cohort `mobile`"));
 	assert!(text.contains("No release planned"));
+	assert!(text.contains("3 cohorts"));
+	assert!(text.contains("2 releasing"));
 
 	let markdown = render_all_cohort_plans_markdown("preview", &plans);
 	assert!(markdown.contains("## Cohort `backend`"));

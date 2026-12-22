@@ -14,33 +14,46 @@ use monochange_test_helpers::fs::setup_fixture_from;
 use monochange_test_helpers::get_cargo_bin;
 use serde_json::Value;
 
-fn run_monochange(root: &Path, args: &[&str]) -> Output {
-	Command::new(get_cargo_bin("monochange"))
-		.current_dir(root)
-		.env("NO_COLOR", "1")
-		.env("MONOCHANGE_RELEASE_DATE", "2026-09-10")
-		.env_remove("RUST_LOG")
-		.env("MONOCHANGE_NO_PROGRESS", "1")
+const GIT_REPO_ENV_VARS: [&str; 6] = [
+	"GIT_DIR",
+	"GIT_WORK_TREE",
+	"GIT_COMMON_DIR",
+	"GIT_INDEX_FILE",
+	"GIT_OBJECT_DIRECTORY",
+	"GIT_ALTERNATE_OBJECT_DIRECTORIES",
+];
+
+fn apply_isolated_git_env(command: &mut Command) -> &mut Command {
+	for variable in GIT_REPO_ENV_VARS {
+		command.env_remove(variable);
+	}
+	command
 		.env("GIT_CONFIG_GLOBAL", "/dev/null")
 		.env("GIT_CONFIG_NOSYSTEM", "1")
 		.env("GIT_AUTHOR_NAME", "Test User")
 		.env("GIT_AUTHOR_EMAIL", "test@example.com")
 		.env("GIT_COMMITTER_NAME", "Test User")
 		.env("GIT_COMMITTER_EMAIL", "test@example.com")
+}
+
+fn run_monochange(root: &Path, args: &[&str]) -> Output {
+	let mut command = Command::new(get_cargo_bin("monochange"));
+	command
+		.current_dir(root)
+		.env("NO_COLOR", "1")
+		.env("MONOCHANGE_RELEASE_DATE", "2026-09-10")
+		.env_remove("RUST_LOG")
+		.env("MONOCHANGE_NO_PROGRESS", "1");
+	apply_isolated_git_env(&mut command)
 		.args(args)
 		.output()
 		.unwrap_or_else(|error| panic!("run monochange {args:?}: {error}"))
 }
 
 fn run_git(root: &Path, args: &[&str]) -> Output {
-	let output = Command::new("git")
-		.current_dir(root)
-		.env("GIT_CONFIG_GLOBAL", "/dev/null")
-		.env("GIT_CONFIG_NOSYSTEM", "1")
-		.env("GIT_AUTHOR_NAME", "Test User")
-		.env("GIT_AUTHOR_EMAIL", "test@example.com")
-		.env("GIT_COMMITTER_NAME", "Test User")
-		.env("GIT_COMMITTER_EMAIL", "test@example.com")
+	let mut command = Command::new("git");
+	command.current_dir(root);
+	let output = apply_isolated_git_env(&mut command)
 		.args(args)
 		.output()
 		.unwrap_or_else(|error| panic!("run git {args:?}: {error}"));

@@ -1291,6 +1291,7 @@ fn validate_release_record_file_preserves_unchanged_content() {
 	let second_content = fs::read_to_string(&path).unwrap();
 	assert_eq!(first_content, second_content);
 }
+
 #[rstest::rstest]
 #[case("/release_targets/0/tag_name")]
 #[case("/release_targets/0/tag")]
@@ -1315,22 +1316,26 @@ fn release_record_security_rejects_tampering_beyond_target_identity(#[case] poin
 	let mut record: serde_json::Value =
 		serde_json::from_str(&fs::read_to_string(fixture.join("release.json")).unwrap()).unwrap();
 	let replacement = mutations[pointer].clone();
+
 	if let Some(field) = record.pointer_mut(pointer) {
 		*field = replacement;
 	} else {
 		let (parent, field) = pointer.rsplit_once('/').unwrap();
 		record.pointer_mut(parent).unwrap()[field] = replacement;
 	}
+
 	let tmp = tempdir().unwrap();
 	let manifest = minimal_manifest_with_target("pkg-a", "1.0.0");
 	let path = release_paths_from_manifest(tmp.path(), &manifest).absolute;
 	fs::create_dir_all(path.parent().unwrap()).unwrap();
 	let tampered = serde_json::to_string(&record).unwrap();
 	fs::write(&path, &tampered).unwrap();
+
 	// Preparation preserves pre-existing records; commit must check every field.
 	write_release_record_file(tmp.path(), None, &manifest).unwrap();
 	assert!(validate_release_record_file(tmp.path(), None, &manifest, false).is_err());
 	assert_eq!(fs::read_to_string(&path).unwrap(), tampered);
+
 	validate_release_record_file(tmp.path(), None, &manifest, true).unwrap();
 	validate_release_record_file(tmp.path(), None, &manifest, false).unwrap();
 }
@@ -1347,6 +1352,7 @@ fn validate_release_record_file_accepts_reordered_keys_and_preserves_preparation
 	)
 	.unwrap();
 	let original = fs::read_to_string(&path).unwrap();
+
 	assert_eq!(
 		validate_release_record_file(tmp.path(), None, &manifest, false).unwrap(),
 		path
@@ -1370,17 +1376,14 @@ fn commit_preparation_validates_the_cached_producer_without_changing_runtime_ide
 	let mut consumer = original.clone();
 	consumer.command = "release-pr".to_string();
 	let mut context = crate::tests::cli_context_for_tests();
-
 	context.root = root.to_path_buf();
 	context.originating_command = Some(original.command.clone());
-
 	if tamper {
 		let mut record: serde_json::Value =
 			serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
 		record["command"] = serde_json::Value::String(consumer.command.clone());
 		fs::write(&path, serde_json::to_string_pretty(&record).unwrap()).unwrap();
 	}
-
 	let before = fs::read_to_string(&path).unwrap();
 
 	let result = prepare_release_commit_for_cohort(
@@ -1408,7 +1411,6 @@ fn commit_preparation_validates_the_cached_producer_without_changing_runtime_ide
 			assert_eq!(fs::read_to_string(&path).unwrap(), before);
 		}
 	}
-
 	assert_eq!(consumer.command, "release-pr");
 }
 
@@ -1430,7 +1432,6 @@ fn release_record_security_rejects_unserializable_expected_content(#[case] updat
 		.push(std::ffi::OsString::from_vec(bytes).into());
 	let path = release_paths_from_manifest(tmp.path(), &manifest).absolute;
 	fs::create_dir_all(path.parent().unwrap()).unwrap();
-
 	fs::copy(fixture.join("release.json"), &path).unwrap();
 	let original = fs::read_to_string(&path).unwrap();
 
@@ -1469,7 +1470,6 @@ fn release_record_security_rejection_preserves_overlapping_records(#[case] curre
 		let mutations: serde_json::Value =
 			serde_json::from_str(&fs::read_to_string(fixture.join("mutations.json")).unwrap())
 				.unwrap();
-
 		record["release_targets"][0]["tag_name"] = mutations["/release_targets/0/tag_name"].clone();
 		let content = serde_json::to_string(&record).unwrap();
 		fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -1484,7 +1484,6 @@ fn release_record_security_rejection_preserves_overlapping_records(#[case] curre
 		fs::read_to_string(&overlapping_path).unwrap(),
 		overlapping_before
 	);
-
 	if let Some(content) = current_before {
 		assert_eq!(fs::read_to_string(&path).unwrap(), content);
 	} else {
@@ -1758,6 +1757,7 @@ fn validate_release_record_file_repairs_mismatched_target_count() {
 
 	let validated = validate_release_record_file(root, None, &manifest, true).unwrap();
 	assert_eq!(validated, path);
+
 	// Should have been rewritten because target counts don't match.
 	let content = fs::read_to_string(&path).unwrap();
 	assert!(!content.contains("pkg-b"));
@@ -2261,6 +2261,7 @@ fn hosted_step_configuration_applies_without_flags_or_environment() {
 		}
 	);
 }
+
 #[test]
 fn hosted_step_defaults_to_the_public_app() {
 	let configured = ConfiguredHostedSettings {
@@ -2308,6 +2309,7 @@ fn hosted_commit_file_reads_content_and_marks_deletions() {
 		.unwrap_or_else(|error| panic!("read present file: {error}"));
 	assert_eq!(present.path, "changelog.md");
 	assert_eq!(present.content.as_deref(), Some("notes"));
+
 	let deleted = hosted_commit_file(root.path(), std::path::Path::new(".changeset/old.md"))
 		.unwrap_or_else(|error| panic!("read missing file: {error}"));
 	assert_eq!(deleted.path, ".changeset/old.md");
@@ -2347,7 +2349,6 @@ fn build_hosted_commit_request_for_github_targets_the_release_branch() {
 	assert_eq!(request.subject, "chore(release): prepare release");
 	assert_eq!(request.body, "release body");
 	assert!(request.files.is_empty(), "contents are attached separately");
-
 	assert_eq!(request.tree, None);
 	assert_eq!(
 		request.base_commit,
@@ -2397,7 +2398,6 @@ fn hosted_commit_contents_use_a_tree_built_with_the_workflow_token() {
 		then.status(201)
 			.json_body(serde_json::json!({ "sha": "release_tree" }));
 	});
-
 	let _env_lock = TEST_ENV_LOCK
 		.lock()
 		.unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -3453,6 +3453,7 @@ fn cut_source_helpers_dispatch_github_and_fallback_for_other_providers() {
 		head_sha: Some("abc".to_string()),
 	};
 	let request = hosted_change_request_fixture();
+
 	crate::tests::block_on_in_context(async {
 		assert!(
 			publish_pushed_source_change_request(&gitlab, &request, "abc")
@@ -3489,6 +3490,7 @@ fn cut_source_helpers_dispatch_github_and_fallback_for_other_providers() {
 				.unwrap()
 		);
 	});
+
 	let server = MockServer::start();
 	let mut github = source_configuration(SourceProvider::GitHub);
 	github.api_url = Some(server.base_url());
@@ -3512,6 +3514,7 @@ fn cut_source_helpers_dispatch_github_and_fallback_for_other_providers() {
 		));
 		then.status(204);
 	});
+
 	with_test_env_lock(|| {
 		crate::tests::block_on_in_context(temp_env::async_with_vars(
 			[("GITHUB_TOKEN", Some("test-token"))],
@@ -3552,6 +3555,7 @@ fn assert_matches_release_record_schema_contract(value: &serde_json::Value, vers
 		.as_array()
 		.expect("schema required array");
 	let object = value.as_object().expect("release record JSON object");
+
 	assert_eq!(
 		object
 			.get("schema_version")
@@ -3559,7 +3563,6 @@ fn assert_matches_release_record_schema_contract(value: &serde_json::Value, vers
 		Some(version),
 		"expected durable release record schema_version `{version}`"
 	);
-
 	for field in required {
 		let field_name = field.as_str().expect("required field name");
 		assert!(
@@ -3567,7 +3570,6 @@ fn assert_matches_release_record_schema_contract(value: &serde_json::Value, vers
 			"missing required field `{field_name}` for v{version} schema"
 		);
 	}
-
 	for key in object.keys() {
 		assert!(
 			properties.contains_key(key),
@@ -3685,7 +3687,6 @@ fn durable_release_record_never_relabels_cohort_or_handoff_payloads_as_v0_12() {
 		Some("backend")
 	);
 	assert!(cohort_value.get("handoff_changesets").is_none());
-
 	assert!(!v0_12_properties.contains_key("cohort"));
 	let parsed_cohort =
 		monochange_core::cohort::parse_cohort_release_record_json(&cohort_json).unwrap();
@@ -3711,7 +3712,6 @@ fn durable_release_record_never_relabels_cohort_or_handoff_payloads_as_v0_12() {
 		handoff_value["handoff_changesets"],
 		serde_json::json!([".changeset/handoff-mobile.md"])
 	);
-
 	assert!(!v0_12_properties.contains_key("handoff_changesets"));
 	let parsed_handoff =
 		monochange_core::cohort::parse_cohort_release_record_json(&handoff_json).unwrap();

@@ -323,10 +323,10 @@ fn prepare_discovery_for_prerelease_planning(
 				suppressed_edges.push((from_config, edge.to_package_id.clone(), to_config));
 				return false;
 			}
-
 			true
 		});
 	}
+
 	(adjusted, suppressed_edges)
 }
 
@@ -481,10 +481,10 @@ fn prune_unchanged_selective_prereleases(
 	if configuration.prerelease.enabled {
 		return;
 	}
-
 	let Some(state) = previous else {
 		return;
 	};
+
 	let package_by_id = planning_discovery
 		.packages
 		.iter()
@@ -858,10 +858,10 @@ fn apply_workspace_prerelease_versions_to_plan(
 		};
 		let config_id = package_config_id(package);
 		let pkg_cfg = configuration.effective_package_prerelease(config_id);
-
 		if !pkg_cfg.enabled {
 			continue;
 		}
+
 		let base = resolve_package_prerelease_base(
 			&planned,
 			&pkg_cfg,
@@ -1414,6 +1414,7 @@ pub(crate) fn parse_remote_url(url: &str) -> Option<RemoteInfo> {
 	} else {
 		None
 	}?;
+
 	let owner_repo = owner_repo.strip_suffix(".git").unwrap_or(&owner_repo);
 	let (owner, repo) = owner_repo.split_once('/')?;
 
@@ -2523,6 +2524,17 @@ pub fn add_change_file(
 	Ok(planned.path)
 }
 
+fn clone_interactive_target(
+	target: &interactive::InteractiveTarget,
+) -> interactive::InteractiveTarget {
+	interactive::InteractiveTarget {
+		id: target.id.clone(),
+		bump: target.bump,
+		version: target.version.clone(),
+		change_type: target.change_type.clone(),
+	}
+}
+
 /// Plan one or more interactive changeset markdown files without writing
 /// anything to disk, automatically splitting across release cohorts when
 /// targets span multiple cohorts.
@@ -2542,14 +2554,18 @@ pub(crate) fn plan_interactive_change_files(
 			by_cohort
 				.entry(cohort_id.to_string())
 				.or_default()
-				.push(target.clone());
+				.push(clone_interactive_target(target));
 		}
 
 		by_cohort
 	} else {
 		BTreeMap::from([(
 			monochange_core::cohort::DEFAULT_COHORT_ID.to_string(),
-			result.targets.clone(),
+			result
+				.targets
+				.iter()
+				.map(clone_interactive_target)
+				.collect(),
 		)])
 	};
 
@@ -2899,6 +2915,7 @@ fn snapshot_directory_files(
 
 	Ok(())
 }
+
 /// Run a lockfile command directly in the workspace (no temp copy).
 fn run_lockfile_command_in_place(
 	root: &Path,
@@ -2925,6 +2942,7 @@ fn run_lockfile_command_in_place(
 			.current_dir(&cwd)
 			.output()
 	};
+
 	let output = output.map_err(|error| {
 		MonochangeError::Io(format!(
 			"failed to run lockfile command `{}` in {}: {error}",
@@ -2932,6 +2950,7 @@ fn run_lockfile_command_in_place(
 			root_relative(root, &command.cwd).display(),
 		))
 	})?;
+
 	if output.status.success() {
 		return Ok(());
 	}
@@ -3090,7 +3109,6 @@ pub(crate) async fn prepare_release_execution_with_loaded_for_cohort(
 	} else {
 		Vec::new()
 	};
-
 	let unsynced_consumed =
 		release_cut::unsynced_consumed_changeset_paths(root, &unsynced_published_releases);
 	let prerelease_allows_empty_changesets = configuration.prerelease.enabled;
@@ -3252,7 +3270,6 @@ pub(crate) async fn prepare_release_execution_with_loaded_for_cohort(
 	} else {
 		None
 	};
-
 	let background_changeset_context =
 		configuration
 			.source
@@ -3309,6 +3326,7 @@ pub(crate) async fn prepare_release_execution_with_loaded_for_cohort(
 			build_release_plan_from_signals_for_cohort(loaded, &planning_discovery, &change_signals)
 		}
 	})?;
+
 	if any_prerelease_enabled {
 		prune_unchanged_selective_prereleases(
 			root,
@@ -3328,6 +3346,7 @@ pub(crate) async fn prepare_release_execution_with_loaded_for_cohort(
 			)
 		})?;
 	}
+
 	// Record warnings when a releasing prerelease package has stable dependents
 	// whose dependency bump and version sync were intentionally withheld.
 	let releasing_record_ids = plan
@@ -3336,7 +3355,6 @@ pub(crate) async fn prepare_release_execution_with_loaded_for_cohort(
 		.filter(|decision| decision.recommended_bump.is_release())
 		.map(|decision| decision.package_id.as_str())
 		.collect::<BTreeSet<_>>();
-
 	for (stable_dependent, prerelease_record_id, prerelease_config_id) in
 		&suppressed_stable_on_prerelease_edges
 	{
@@ -3387,6 +3405,7 @@ pub(crate) async fn prepare_release_execution_with_loaded_for_cohort(
 			"no releaseable packages were found in discovered changesets".to_string(),
 		));
 	}
+
 	let package_by_record_id = discovery
 		.packages
 		.iter()
@@ -3432,6 +3451,7 @@ pub(crate) async fn prepare_release_execution_with_loaded_for_cohort(
 		.decisions
 		.iter()
 		.all(|decision| !decision.recommended_bump.is_release());
+
 	let ((changelog_targets_result, manifest_updates_result), lockfile_commands_result) =
 		rayon::join(
 			|| {
@@ -3527,7 +3547,6 @@ pub(crate) async fn prepare_release_execution_with_loaded_for_cohort(
 			!cfg.enabled || cfg.publish_packages
 		});
 	}
-
 	if let Some(handle) = background_changeset_context {
 		changesets = Some(join_source_changeset_context_task(&mut phase_timings, handle).await?);
 	}
@@ -3608,7 +3627,6 @@ pub(crate) async fn prepare_release_execution_with_loaded_for_cohort(
 		} else {
 			change_signals.clone()
 		};
-
 		let changesets_ref = changesets.as_deref().unwrap_or(&[]);
 		measure_prepare_phase(&mut phase_timings, "build changelog updates", || {
 			build_changelog_updates(
@@ -3627,14 +3645,12 @@ pub(crate) async fn prepare_release_execution_with_loaded_for_cohort(
 	} else {
 		Vec::new()
 	};
-
 	if any_prerelease_enabled {
 		changelog_updates.retain(|update| {
 			let cfg = owner_prerelease_cfg(&update.owner_id, update.owner_kind);
 			!cfg.enabled || cfg.release_notes || cfg.changelog
 		});
 	}
-
 	// Prerelease mode publishes hosted release notes without rewriting changelog
 	// files unless `changelog = true`, so the rendered artifacts and the files
 	// written to disk are tracked separately per release owner.
@@ -3644,7 +3660,6 @@ pub(crate) async fn prepare_release_execution_with_loaded_for_cohort(
 			if !any_prerelease_enabled {
 				return true;
 			}
-
 			let cfg = owner_prerelease_cfg(&update.owner_id, update.owner_kind);
 			!cfg.enabled || cfg.changelog
 		})
@@ -3657,7 +3672,6 @@ pub(crate) async fn prepare_release_execution_with_loaded_for_cohort(
 		.collect::<Vec<_>>();
 
 	let any_writes_changelog_files = !changelog_file_updates.is_empty() || !any_prerelease_enabled;
-
 	if any_writes_changelog_files && !unsynced_published_releases.is_empty() {
 		release_cut::carry_forward_unsynced_changelogs(
 			root,
@@ -3674,7 +3688,6 @@ pub(crate) async fn prepare_release_execution_with_loaded_for_cohort(
 	// - Delete changesets whose targets are all stable or consumed prereleases.
 	let mut kept_changeset_paths = BTreeSet::<String>::new();
 	let mut deletable_changeset_paths = Vec::<PathBuf>::new();
-
 	for (path, target_package_ids) in &changeset_target_packages {
 		let should_keep = target_package_ids.iter().any(|package_id| {
 			package_by_record_id
@@ -3686,7 +3699,6 @@ pub(crate) async fn prepare_release_execution_with_loaded_for_cohort(
 							|| !releasing_record_ids.contains(package_id.as_str()))
 				})
 		});
-
 		if should_keep {
 			kept_changeset_paths.insert(root_relative(root, path).display().to_string());
 		} else {
@@ -3740,6 +3752,7 @@ pub(crate) async fn prepare_release_execution_with_loaded_for_cohort(
 			&lockfile_commands,
 		)?
 	};
+
 	let mut changed_files = file_updates
 		.iter()
 		.map(|update| fast_relative(&update.path))
@@ -3755,6 +3768,7 @@ pub(crate) async fn prepare_release_execution_with_loaded_for_cohort(
 			}
 		}
 	}
+
 	changed_files.sort();
 	changed_files.dedup();
 	let changelogs = changelog_updates
@@ -3789,6 +3803,7 @@ pub(crate) async fn prepare_release_execution_with_loaded_for_cohort(
 	} else {
 		Vec::new()
 	};
+
 	let version = shared_release_version(&plan);
 	let group_version = shared_group_version(&plan);
 	let mut deleted_changesets = Vec::new();
@@ -3959,7 +3974,6 @@ fn build_dependency_sync_updates_for_configuration(
 					.cloned()
 					.or_else(|| package.current_version.as_ref().map(ToString::to_string))
 			};
-
 			version.map(|v| (package.name.clone(), v))
 		})
 		.collect::<BTreeMap<_, _>>();
@@ -3991,7 +4005,6 @@ fn build_dependency_sync_updates_for_configuration(
 	)?;
 
 	let mut updates = Vec::new();
-
 	for file in stable_sync
 		.files
 		.iter()
@@ -4004,7 +4017,6 @@ fn build_dependency_sync_updates_for_configuration(
 			content: updated_contents.into_bytes(),
 		});
 	}
-
 	for file in prerelease_sync
 		.files
 		.iter()

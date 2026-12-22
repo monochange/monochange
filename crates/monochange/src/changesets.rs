@@ -483,6 +483,7 @@ fn batch_load_changeset_contexts(root: &Path, relative_paths: &[PathBuf]) -> Vec
 		})
 		.collect()
 }
+
 fn run_changeset_git_log(
 	root: &Path,
 	rev_range: Option<&str>,
@@ -516,9 +517,11 @@ fn run_changeset_git_log(
 			command.arg(".changeset/");
 		}
 	}
+
 	let output = command.output().ok()?;
 	output.status.success().then_some(output.stdout)
 }
+
 fn linear_history_split_commit(root: &Path) -> Option<String> {
 	let output = ProcessCommand::new(monochange_core::git::git_binary())
 		.current_dir(root)
@@ -538,20 +541,18 @@ fn linear_history_split_commit(root: &Path) -> Option<String> {
 			// History contains merge commits; keep single-pass ordering.
 			return None;
 		}
-
 		commits.push(sha);
 	}
-
 	if commits.len() < 120 {
 		return None;
 	}
-
 	// Recent commits carry larger `.changeset/` trees, so splitting at ~30%
 	// from HEAD balances diff work across both halves.
 	commits
 		.get(commits.len() * 3 / 10)
 		.map(|sha| (*sha).to_string())
 }
+
 /// Run a single `git log` pass (or a 2-way disjoint partition on deep linear
 /// histories) covering `.changeset/` and return both the introduced and
 /// last-updated revision maps.
@@ -564,13 +565,13 @@ fn batch_git_log(
 	std::collections::HashMap<String, ChangesetRevision>,
 ) {
 	use std::collections::HashMap;
+
 	if paths.is_empty() {
 		return (HashMap::new(), HashMap::new());
 	}
 
 	let parallel_ok = paths.len() >= 64
 		&& std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get) >= 2;
-
 	if parallel_ok && let Some(mid) = linear_history_split_commit(root) {
 		let top_range = format!("{mid}..HEAD");
 		let (top, bottom) = std::thread::scope(|scope| {
@@ -579,7 +580,6 @@ fn batch_git_log(
 			let top_out = top_handle.join().ok().flatten();
 			(top_out, bottom_out)
 		});
-
 		if let (Some(top_bytes), Some(bottom_bytes)) = (top, bottom)
 			&& let (Ok(top_str), Ok(bottom_str)) = (
 				std::str::from_utf8(&top_bytes),
@@ -676,6 +676,7 @@ fn parse_batch_git_log_chunks(
 				};
 				continue;
 			}
+
 			let Some([sha, author_name, author_email, authored_at, committed_at]) = current_fields
 			else {
 				continue;
@@ -691,7 +692,6 @@ fn parse_batch_git_log_chunks(
 
 			let needs_last_updated = !last_updated.contains_key(file_path);
 			let is_added = status == "A";
-
 			if !needs_last_updated && !is_added {
 				continue;
 			}
@@ -872,6 +872,7 @@ fn enforce_classification_policy(
 		.collect::<BTreeMap<_, _>>();
 	let mut kept = Vec::new();
 	let mut advisory_severity_by_package = BTreeMap::<String, BumpSeverity>::new();
+
 	for assessment in evidence {
 		// Packages without a configured identity keep the default enforced
 		// policy, matching `unwrap_or(true)` in the identity resolver.
@@ -883,6 +884,7 @@ fn enforce_classification_policy(
 			kept.push(assessment);
 			continue;
 		}
+
 		let severity = advisory_severity_by_package
 			.entry(assessment.package_id.clone())
 			.or_insert(BumpSeverity::None);
@@ -941,6 +943,7 @@ fn semantic_compatibility_evidence(
 	if !has_semantic_guardrail_candidate(&changed_files) {
 		return (Vec::new(), Vec::new());
 	}
+
 	let session = monochange_analysis::AnalysisSession::new_with_configuration(
 		root,
 		configuration.clone(),
@@ -991,8 +994,10 @@ fn semantic_compatibility_evidence(
 			)
 		})
 		.collect();
+
 	(evidence, warnings)
 }
+
 pub(crate) fn has_semantic_guardrail_candidate(changed_files: &[PathBuf]) -> bool {
 	changed_files.iter().any(|path| {
 		let Some(extension) = path.extension().and_then(|extension| extension.to_str()) else {
@@ -1010,16 +1015,17 @@ pub(crate) fn has_semantic_guardrail_candidate(changed_files: &[PathBuf]) -> boo
 		)
 	})
 }
+
 pub(crate) fn semantic_guardrail_pathspecs(
 	configuration: &monochange_core::WorkspaceConfiguration,
 ) -> Option<Vec<PathBuf>> {
 	if configuration.packages.is_empty() {
 		return None;
 	}
+
 	let mut pathspecs = BTreeSet::new();
 	for package in &configuration.packages {
 		pathspecs.insert(normalized_git_pathspec(&package.path)?);
-
 		for additional in &package.additional_paths {
 			pathspecs.insert(literal_glob_pathspec_prefix(additional)?);
 		}
@@ -1030,7 +1036,6 @@ pub(crate) fn semantic_guardrail_pathspecs(
 
 fn normalized_git_pathspec(path: &Path) -> Option<PathBuf> {
 	let mut normalized = PathBuf::new();
-
 	for component in path.components() {
 		match component {
 			std::path::Component::CurDir => {}
@@ -1050,26 +1055,21 @@ fn normalized_git_pathspec(path: &Path) -> Option<PathBuf> {
 
 fn literal_glob_pathspec_prefix(pattern: &str) -> Option<PathBuf> {
 	let trimmed = pattern.trim();
-
 	if trimmed.is_empty() || trimmed.starts_with('!') {
 		return None;
 	}
 
 	let mut prefix = PathBuf::new();
-
 	for segment in trimmed.split('/') {
 		if segment.is_empty() || segment == "." {
 			continue;
 		}
-
 		if segment == ".." {
 			return None;
 		}
-
 		if segment.contains(['*', '?', '[', '{']) {
 			break;
 		}
-
 		prefix.push(segment);
 	}
 
@@ -1097,6 +1097,7 @@ fn semantic_package_targets(
 
 	targets
 }
+
 pub(crate) fn canonical_change_packages(
 	root: &Path,
 	package_refs: &[String],
@@ -1104,6 +1105,7 @@ pub(crate) fn canonical_change_packages(
 	packages: &[PackageRecord],
 ) -> MonochangeResult<Vec<String>> {
 	let mut canonical_packages = Vec::new();
+
 	for package_ref in package_refs {
 		let canonical_key = if configuration
 			.groups
@@ -1129,6 +1131,7 @@ pub(crate) fn canonical_change_packages(
 				.cloned()
 				.unwrap_or_else(|| package.name.clone())
 		};
+
 		if !canonical_packages.contains(&canonical_key) {
 			canonical_packages.push(canonical_key);
 		}
@@ -1173,7 +1176,6 @@ pub(crate) fn resolve_changelog_targets(
 	for package_definition in &configuration.packages {
 		let package_id =
 			resolve_package_reference(&package_definition.id, &configuration.root_path, packages)?;
-
 		if let Some(changelog_path) = &package_definition.changelog {
 			package_targets.insert(
 				package_id,
@@ -1185,13 +1187,11 @@ pub(crate) fn resolve_changelog_targets(
 			);
 			continue;
 		}
-
 		if let Some(group) = configuration.group_for_package(&package_definition.id)
 			&& let Some(group_changelog) = &group.changelog
 			&& configuration.is_package_prerelease_detached(&package_definition.id, &group.id)
 		{
 			let pkg_cfg = configuration.effective_package_prerelease(&package_definition.id);
-
 			if pkg_cfg.enabled && pkg_cfg.release_notes && !pkg_cfg.changelog {
 				package_targets.insert(
 					package_id,

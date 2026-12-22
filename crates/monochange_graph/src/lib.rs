@@ -242,7 +242,6 @@ fn build_release_plan_inner(
 		&str,
 		&CompatibilityAssessment,
 	> = std::collections::HashMap::new();
-
 	for assessment in compatibility_evidence {
 		strongest_assessment_by_package
 			.entry(assessment.package_id.as_str())
@@ -262,6 +261,7 @@ fn build_release_plan_inner(
 	)?;
 	let propagation_suppression =
 		build_propagation_suppression(change_signals, &package_by_id, &group_by_id);
+
 	let mut states = packages
 		.iter()
 		.map(|package| (package.id.as_str(), DecisionState::default()))
@@ -334,7 +334,6 @@ fn build_release_plan_inner(
 
 		if let Some(dependents) = dependents {
 			let mut reason: Option<String> = None;
-
 			for &dependent_id in dependents {
 				if propagation_is_suppressed(
 					dependent_id,
@@ -640,6 +639,7 @@ fn build_propagation_suppression(
 	group_by_id: &BTreeMap<&str, &VersionGroup>,
 ) -> PropagationSuppression {
 	let mut suppression = BTreeMap::<String, BTreeSet<String>>::new();
+
 	for signal in change_signals
 		.iter()
 		.filter(|signal| !signal.caused_by.is_empty())
@@ -737,7 +737,6 @@ fn apply_decision<'a>(
 	if !state.reasons.contains(reason) {
 		state.reasons.insert(reason.to_string());
 	}
-
 	for source in upstream_sources {
 		if !state.upstream_sources.contains(source.as_str()) {
 			state.upstream_sources.insert(source.clone());

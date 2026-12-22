@@ -1279,6 +1279,7 @@ fn commit_synthetic_tree(root: &Path, message: &str) -> String {
 		.ok()
 		.filter(|output| output.status.success())
 		.map(|output| String::from_utf8_lossy(&output.stdout).trim().to_string());
+
 	let mut cmd = std::process::Command::new("git");
 	cmd.current_dir(root)
 		.env("GIT_AUTHOR_NAME", "monochange-tests")
@@ -1303,7 +1304,6 @@ fn commit_synthetic_tree(root: &Path, message: &str) -> String {
 	);
 	let commit = String::from_utf8_lossy(&output.stdout).trim().to_string();
 	run_test_git(root, &["update-ref", "HEAD", &commit]);
-
 	commit
 }
 
@@ -1512,6 +1512,7 @@ release = true
 	.expect("sync multiple cut releases");
 	assert_eq!(report.synced_record_paths.len(), 2);
 	commit_synthetic_tree(root, "chore(release): sync multiple releases");
+
 	let (default_inputs, default_version) =
 		previous_release_versioning(root, &CohortSelector::Default).await;
 	assert!(
@@ -1524,7 +1525,6 @@ release = true
 		(&inputs_120, "1.2.0")
 	};
 	assert_eq!(default_inputs.as_ref(), Some(expected_first_inputs.0));
-
 	assert_eq!(default_version.as_deref(), Some(expected_first_inputs.1));
 
 	// Coalesced named-cohort sync commit also preserves non-empty `label_inputs` in cohort scope.

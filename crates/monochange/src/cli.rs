@@ -1408,12 +1408,14 @@ fn step_command_summary(kebab: &str) -> String {
 	}
 	.to_string()
 }
+
 pub(crate) fn build_step_subcommand() -> Command {
 	let mut command = Command::new("step")
 		.about("Run built-in release workflow steps")
 		.subcommand_required(true)
 		.arg_required_else_help(true)
 		.subcommand_help_heading("Step Commands");
+
 	for step in monochange_core::all_step_variants() {
 		let step = step.with_inherited_step_inputs();
 		let kebab = step.step_kebab_name();
@@ -1426,7 +1428,6 @@ pub(crate) fn build_step_subcommand() -> Command {
 		};
 		let mut subcommand =
 			build_cli_command_subcommand_with_prefix(&synthetic, "monochange step");
-
 		if let Some(publish) = PUBLISH_STEP_SUBCOMMANDS
 			.iter()
 			.find(|publish| publish.step == synthetic.name)
@@ -1717,6 +1718,7 @@ pub(crate) fn build_cli_command_subcommand_with_prefix(
 
 	command
 }
+
 /// Step kinds that only read the workspace, so `--dry-run` changes nothing.
 const READ_ONLY_STEP_KINDS: &[&str] = &[
 	"Config",
@@ -1729,6 +1731,7 @@ const READ_ONLY_STEP_KINDS: &[&str] = &[
 	"PublishReadiness",
 	"PlanPublishRateLimits",
 ];
+
 /// Whether any step of `cli_command` can write files or contact a service.
 fn cli_command_can_write(cli_command: &CliCommandDefinition) -> bool {
 	!cli_command.dry_run
@@ -1737,12 +1740,12 @@ fn cli_command_can_write(cli_command: &CliCommandDefinition) -> bool {
 			.iter()
 			.any(|step| !READ_ONLY_STEP_KINDS.contains(&step.kind_name()))
 }
+
 /// Examples for built-in step commands that have no dedicated help notes.
 fn cli_command_examples(cli_command: &CliCommandDefinition, usage_prefix: &str) -> Option<String> {
 	let [step] = cli_command.steps.as_slice() else {
 		return None;
 	};
-
 	let arguments: &[&str] = match step.kind_name() {
 		"Config" | "Discover" | "DiagnoseChangesets" => &["", " --format json"],
 		"DisplayVersions" => &["", " --format json --jq '.groups'"],
@@ -1755,14 +1758,11 @@ fn cli_command_examples(cli_command: &CliCommandDefinition, usage_prefix: &str) 
 		}
 		_ => return None,
 	};
-
 	let command = format!("{usage_prefix} {}", cli_command.name);
 	let mut examples = String::from("Examples:");
-
 	for argument in arguments {
 		let _ = write!(examples, "\n  {command}{argument}");
 	}
-
 	Some(examples)
 }
 

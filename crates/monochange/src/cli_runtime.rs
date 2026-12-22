@@ -266,6 +266,7 @@ fn resolve_step_input_template(
 	if !command_contains_template(template) {
 		return Ok(vec![template.to_string()]);
 	}
+
 	if let Some(input_name) = parse_direct_input_template_reference(template) {
 		return Ok(context.inputs.get(input_name).cloned().unwrap_or_default());
 	}
@@ -280,7 +281,6 @@ fn resolve_step_input_template(
 			needs_config,
 		)
 	});
-
 	if needs_config {
 		ensure_template_context_config(template_context, context, configuration);
 	}
@@ -360,6 +360,7 @@ pub(crate) fn template_value_to_input_values(value: &serde_json::Value) -> Vec<S
 }
 
 const RELEASE_MANIFEST_FILE_NAME: &str = "release-manifest.json";
+
 fn default_release_manifest_relative_path(
 	cohort: &monochange_core::cohort::CohortSelector,
 ) -> PathBuf {
@@ -375,11 +376,9 @@ pub(crate) async fn write_release_manifest_file_for_cohort(
 	ensure_monochange_artifact_ignored(root, &resolved_path).await?;
 	let rendered = render_release_manifest_json_for_cohort(OutputFormat::Json, manifest, cohort)?;
 	let content = rendered.into_bytes();
-
 	if fs::read(&resolved_path).is_ok_and(|existing| existing == content) {
 		return Ok(root_relative(root, &resolved_path));
 	}
-
 	let update = FileUpdate {
 		path: resolved_path.clone(),
 		content,
@@ -472,7 +471,6 @@ async fn ensure_prepared_release_for_consumer_step(
 	if context.cut_context.cut_base_commit.is_none() {
 		context.cut_context.cut_base_commit = loaded.cut_base_commit;
 	}
-
 	context.prepared_file_diffs = loaded.execution.file_diffs;
 	context.prepared_release = Some(loaded.execution.prepared_release);
 	Ok(())
@@ -817,6 +815,7 @@ pub(crate) async fn execute_cli_command_with_options(
 				continue;
 			}
 		};
+
 		let should_execute = match should_execute_cli_step_with_configuration(
 			step,
 			&context,
@@ -839,6 +838,7 @@ pub(crate) async fn execute_cli_command_with_options(
 				continue;
 			}
 		};
+
 		if !should_execute {
 			record_skipped_cli_step(&mut context, step, step_index, progress, show_progress);
 			telemetry.capture_step(
@@ -860,11 +860,9 @@ pub(crate) async fn execute_cli_command_with_options(
 		// A `Command` step never replaces the command-level output, so the
 		// dispatcher must know the arm that ran without rendering anything.
 		let mut command_step_ran = false;
-
 		if !matches!(step, CliStepDefinition::PrepareRelease { .. }) {
 			reused_prepared_release_path = None;
 		}
-
 		let state = StepExecutionState {
 			root,
 			configuration,
@@ -1104,6 +1102,7 @@ pub(crate) async fn execute_cli_command_with_options(
 			command_error.get_or_insert(error);
 			continue;
 		}
+
 		let elapsed = step_started_at.elapsed();
 
 		if show_progress && skipped_for_dry_run {
@@ -1158,7 +1157,6 @@ pub(crate) async fn execute_cli_command_with_options(
 		)
 		.await
 	};
-
 	let result =
 		save_result.and_then(|()| resolve_command_output(cli_command, &context, dry_run, output));
 
@@ -1301,6 +1299,7 @@ async fn execute_display_versions_step(
 			.await?
 		}
 	};
+
 	for warning in &prepared_execution.warnings {
 		progress.warning(warning);
 	}
@@ -1459,6 +1458,7 @@ async fn execute_prepare_release_step(
 				));
 				return Ok(None);
 			}
+
 			context.cut_context.active_cut_pr = active_cut_pr;
 		}
 
@@ -1504,7 +1504,6 @@ async fn execute_prepare_release_step(
 	.filter(|loaded| loaded.cut_base_commit == context.cut_context.cut_base_commit)
 	{
 		can_skip_resave = loaded.originating_command.is_some();
-
 		context.command_logs.push(loaded.message);
 		(
 			loaded.execution,
@@ -1526,9 +1525,11 @@ async fn execute_prepare_release_step(
 			state.cli_command.name.clone(),
 		)
 	};
+
 	for warning in &prepared_execution.warnings {
 		progress.warning(warning);
 	}
+
 	step_phase_timings.clone_from(&prepared_execution.phase_timings);
 	context.prepared_file_diffs = prepared_execution.file_diffs;
 	context.prepared_release = Some(prepared_execution.prepared_release);
@@ -1543,6 +1544,7 @@ async fn execute_prepare_release_step(
 		prepared_release,
 		context.originating_command.as_deref(),
 	);
+
 	if should_write_release_record_for_prepared_release(
 		prepared_release,
 		write_empty_release_record,
@@ -1572,6 +1574,7 @@ async fn execute_prepare_release_step(
 			.push("skipped release record: no packages were released".to_string());
 		context.release_manifest_path = None;
 	}
+
 	*reused_prepared_release_path = can_skip_resave.then(|| {
 		resolve_prepared_release_artifact_path_for_cohort(
 			state.root,
@@ -1579,10 +1582,13 @@ async fn execute_prepare_release_step(
 			&selected_cohort,
 		)
 	});
+
 	let updated_prepared_release = context.prepared_release.take().unwrap();
 	context.prepared_release = Some(updated_prepared_release);
+
 	Ok(None)
 }
+
 async fn lookup_active_cut_pull_request(
 	source: &SourceConfiguration,
 	dry_run: bool,
@@ -1593,7 +1599,6 @@ async fn lookup_active_cut_pull_request(
 			tracing::debug!(%error, "ignoring active cut PR lookup error during dry-run");
 			Ok(None)
 		}
-
 		Err(error) => Err(error),
 	}
 }
@@ -1614,7 +1619,6 @@ async fn resolve_cut_base_commit(
 		match lookup_latest_green_commit_for_source(source, &source.pull_requests.base).await {
 			Ok(Some(sha)) => return Ok(Some(sha)),
 			Ok(None) => {}
-
 			Err(error) if dry_run => {
 				tracing::debug!(%error, "ignoring latest_green lookup error during dry-run");
 			}
@@ -1636,6 +1640,7 @@ impl Drop for TempCutWorktreeGuard {
 		git_support::git_worktree_remove_force_sync(&self.repo_root, &self.worktree_path);
 	}
 }
+
 fn load_cut_workspace_configuration(
 	snapshot_root: &Path,
 	fallback: &monochange_core::WorkspaceConfiguration,
@@ -1647,6 +1652,7 @@ fn load_cut_workspace_configuration(
 		cloned.root_path = snapshot_root.to_path_buf();
 		cloned
 	};
+
 	if let Some(fallback_api_url) = fallback
 		.source
 		.as_ref()
@@ -1672,31 +1678,24 @@ fn normalize_cut_prepared_execution_paths(
 	to_root: &Path,
 ) {
 	execution.prepared_release.plan.workspace_root = to_root.to_path_buf();
-
 	for path in &mut execution.prepared_release.changeset_paths {
 		rebase_cut_path(path, from_root, to_root);
 	}
-
 	for changeset in &mut execution.prepared_release.changesets {
 		rebase_cut_path(&mut changeset.path, from_root, to_root);
 	}
-
 	for path in &mut execution.prepared_release.changed_files {
 		rebase_cut_path(path, from_root, to_root);
 	}
-
 	for changelog in &mut execution.prepared_release.changelogs {
 		rebase_cut_path(&mut changelog.path, from_root, to_root);
 	}
-
 	for path in &mut execution.prepared_release.updated_changelogs {
 		rebase_cut_path(path, from_root, to_root);
 	}
-
 	for path in &mut execution.prepared_release.deleted_changesets {
 		rebase_cut_path(path, from_root, to_root);
 	}
-
 	for diff in &mut execution.file_diffs {
 		rebase_cut_path(&mut diff.path, from_root, to_root);
 	}
@@ -1755,6 +1754,7 @@ async fn prepare_release_from_cut_base_commit(
 	)
 	.await
 }
+
 async fn resolve_cut_banner_base_ref(root: &Path, base_branch: &str) -> String {
 	for candidate in [
 		format!("refs/heads/{base_branch}"),
@@ -1776,14 +1776,12 @@ async fn verify_cut_workspace_alignment(
 	cut_base_commit: &str,
 ) -> MonochangeResult<()> {
 	let head = git_head_commit(root).await?;
-
 	if head == cut_base_commit {
 		return Ok(());
 	}
 
 	let dirty = git_support::git_has_uncommitted_changes(root).await?;
 	let first_parent = git_support::git_first_parent_commit(root, "HEAD").await?;
-
 	if !dirty && first_parent.as_deref() == Some(cut_base_commit) {
 		return Ok(());
 	}
@@ -1866,7 +1864,6 @@ async fn execute_publish_release_step(
 		let discovery = discover_release_record(state.root, &from_ref).await?;
 		build_release_manifest_from_record(&discovery.record)
 	};
-
 	let source = publish_release_source_configuration(
 		state.configuration.source.as_ref(),
 		state.step_inputs,
@@ -1895,7 +1892,6 @@ async fn execute_publish_release_step(
 		&& source.pull_requests.cut.retention == monochange_core::CutBranchRetention::Delete
 	{
 		let cut = monochange_hosting::cut::resolve_cut_branches(&source, &manifest);
-
 		match delete_cut_branch_for_source(&source, &cut.cut_base_branch).await {
 			Ok(true) => {
 				context.command_logs.push(format!(
@@ -1997,6 +1993,7 @@ async fn execute_publish_packages_step(
 	let resume_path = optional_publish_resume_artifact_path(state.step_inputs)?;
 	let output_path = optional_publish_output_artifact_path(state.step_inputs)?;
 	let stream_output = boolean_step_input(state.step_inputs, "stream-output");
+
 	if !context.dry_run
 		&& let Some(explicit_from) = explicit_from.as_deref()
 	{
@@ -2006,6 +2003,7 @@ async fn execute_publish_packages_step(
 		)
 		.await?;
 	}
+
 	if !context.dry_run {
 		let prerelease_policy =
 			release_branch_policy::effective_prerelease_for_branch_policy(state.configuration);
@@ -2017,6 +2015,7 @@ async fn execute_publish_packages_step(
 		)
 		.await?;
 	}
+
 	let rate_limit_report = publish_rate_limits::plan_publish_rate_limits(
 		state.root,
 		state.configuration,
@@ -2028,6 +2027,7 @@ async fn execute_publish_packages_step(
 		context.dry_run,
 	)
 	.await?;
+
 	if !context.dry_run {
 		publish_rate_limits::enforce_publish_rate_limits(
 			state.configuration,
@@ -2035,6 +2035,7 @@ async fn execute_publish_packages_step(
 			publish_rate_limits::PublishRateLimitMode::Publish,
 		)?;
 	}
+
 	progress.set_publish_plan(&rate_limit_report);
 	let report = match package_publish::try_run_publish_packages_with_resume_and_progress(
 		state.root,
@@ -2062,11 +2063,13 @@ async fn execute_publish_packages_step(
 		Ok(report) => report,
 		Err(error) => {
 			let (primary_error, report) = error.into_parts();
+
 			if !context.dry_run
 				&& let Some(output_path) = output_path.as_deref()
 			{
 				monochange_publish::write_publish_report_artifact(output_path, &report)?;
 			}
+
 			let error = monochange_publish::ensure_publish_report_succeeded(&report)
 				.err()
 				.unwrap_or(primary_error);
@@ -2145,9 +2148,9 @@ async fn execute_commit_release_step(
 			"skipped CommitRelease: sticky cut PR is already open (updating status banner only)"
 				.to_string(),
 		);
-
 		return Ok(None);
 	}
+
 	if let Some(source) = state.configuration.source.as_ref()
 		&& source.pull_requests.strategy.is_cut()
 		&& source.pull_requests.cut.trigger == monochange_core::CutTrigger::Sticky
@@ -2170,6 +2173,7 @@ async fn execute_commit_release_step(
 			return Ok(None);
 		}
 	}
+
 	release_branch_policy::verify_release_ref_for_commit(
 		state.root,
 		state.configuration.source.as_ref(),
@@ -2193,7 +2197,6 @@ async fn execute_commit_release_step(
 			string_step_input(state.step_inputs, "from").filter(|value| !value.trim().is_empty())
 	{
 		let requested_commit = git_support::git_rev_parse_commit(state.root, &from_ref).await?;
-
 		if let Some(prepared_commit) = context.cut_context.cut_base_commit.as_deref()
 			&& prepared_commit != requested_commit
 		{
@@ -2203,11 +2206,9 @@ async fn execute_commit_release_step(
 				short_commit_sha(&requested_commit),
 			)));
 		}
-
 		if !state.dry_run {
 			verify_cut_workspace_alignment(state.root, &requested_commit).await?;
 		}
-
 		context.cut_context.cut_base_commit = Some(requested_commit);
 	}
 	let prepared_release = context
@@ -2221,6 +2222,7 @@ async fn execute_commit_release_step(
 		.unwrap_or(defaults.update_release_json);
 	let stage_all =
 		parse_boolean_step_input(state.step_inputs, "stage_all")?.unwrap_or(defaults.stage_all);
+
 	let release_commit_report = match commit_backend {
 		ReleaseBackend::Local => {
 			commit_release_for_cohort(
@@ -2257,10 +2259,12 @@ async fn execute_commit_release_step(
 			.await?
 		}
 	};
+
 	context.release_commit_report = Some(release_commit_report);
 
 	Ok(None)
 }
+
 #[allow(clippy::too_many_arguments)]
 async fn execute_open_release_request_step(
 	state: &StepExecutionState<'_>,
@@ -2294,15 +2298,18 @@ async fn execute_open_release_request_step(
 	let explicit_from =
 		string_step_input(state.step_inputs, "from").filter(|value| !value.trim().is_empty());
 	let backend = resolve_release_backend(state.step_inputs, "backend", backend_default)?;
+
 	if source.pull_requests.strategy.is_cut() && !context.cut_context.active_cut_pr_checked {
 		context.cut_context.active_cut_pr =
 			lookup_active_cut_pull_request(&source, dry_run).await?;
 		context.cut_context.active_cut_pr_checked = true;
 	}
+
 	let sticky_pr_open = source.pull_requests.strategy.is_cut()
 		&& source.pull_requests.cut.trigger == monochange_core::CutTrigger::Sticky
 		&& !refresh
 		&& context.cut_context.active_cut_pr.is_some();
+
 	// Sticky banner-only path: update only the status banner on the open cut PR
 	// without mutating branches or triggering CI.
 	if context.cut_context.sticky_banner_body.is_some() || banner_only || sticky_pr_open {
@@ -2321,17 +2328,14 @@ async fn execute_open_release_request_step(
 			body
 		} else {
 			let body = build_sticky_banner_body(state.root, &source, &active_pr).await?;
-
 			if sticky_pr_open && !banner_only {
 				context.command_logs.push(format!(
 					"sticky cut PR #{} (`{}` -> `{}`) is already open; skipping re-cut and updating status banner only",
 					active_pr.number, active_pr.head_branch, active_pr.base_branch
 				));
 			}
-
 			body
 		};
-
 		let banner_request = SourceChangeRequest {
 			provider: source.provider,
 			repository: format!("{}/{}", source.owner, source.repo),
@@ -2349,6 +2353,7 @@ async fn execute_open_release_request_step(
 			},
 			body_truncation: None,
 		};
+
 		let result = if dry_run {
 			format!(
 				"dry-run banner update {} #{} ({} -> {})",
@@ -2397,7 +2402,6 @@ async fn execute_open_release_request_step(
 		};
 		context.release_request_result = Some(result);
 		context.release_request = Some(banner_request);
-
 		return Ok(None);
 	}
 
@@ -2440,25 +2444,20 @@ async fn execute_open_release_request_step(
 				resolve_cut_base_commit(state.root, &source, explicit, dry_run).await?
 			}
 		};
-
 		if !dry_run && let Some(cut_sha) = resolved.as_deref() {
 			verify_cut_workspace_alignment(state.root, cut_sha).await?;
 		}
-
 		context.cut_context.cut_base_commit.clone_from(&resolved);
-
 		resolved
 	} else {
 		None
 	};
-
 	let request = match cut_base_commit.as_deref() {
 		Some(cut_base) => {
 			build_source_change_request_with_cut_base(&source, &manifest, Some(cut_base))
 		}
 		None => build_source_change_request(&source, &manifest),
 	};
-
 	let tracked_paths = tracked_release_pull_request_paths(context, &manifest);
 	let supersede_pr_number = if source.pull_requests.strategy.is_cut()
 		&& refresh
@@ -2525,6 +2524,7 @@ async fn execute_open_release_request_step(
 
 	Ok(None)
 }
+
 #[allow(clippy::too_many_arguments)]
 async fn publish_local_cut_release_request(
 	root: &Path,
@@ -2540,7 +2540,6 @@ async fn publish_local_cut_release_request(
 		Some(commit) => commit.to_string(),
 		None => git_head_commit(root).await?,
 	};
-
 	verify_cut_workspace_alignment(root, &base_commit).await?;
 	git_support::git_create_or_update_branch(root, &request.base_branch, &base_commit).await?;
 	git_support::git_push_branch_force(root, &request.base_branch, no_verify).await?;
@@ -2552,7 +2551,6 @@ async fn publish_local_cut_release_request(
 		} else {
 			git_stage_paths(root, tracked_paths).await?;
 		}
-
 		git_commit_paths(root, &request.commit_message, no_verify).await?;
 	}
 
@@ -2596,7 +2594,6 @@ async fn execute_comment_released_issues_step(
 		let discovery = discover_release_record(state.root, &from_ref).await?;
 		build_release_manifest_from_record(&discovery.record)
 	};
-
 	let auto_close_issues =
 		parse_boolean_step_input(state.step_inputs, "auto-close-issues")?.unwrap_or(false);
 	let source = state.configuration.source.clone().ok_or_else(|| {
@@ -2696,7 +2693,6 @@ async fn execute_tag_release_step(
 		.and_then(|values| values.first())
 		.is_none_or(|value| value == "true");
 	let discovery = discover_release_record(state.root, from).await;
-
 	if let Ok(discovery) = discovery.as_ref()
 		&& discovery.distance == 0
 		&& let Some(source_commit) = discovery.record.synced_from_commit.as_deref()
@@ -2718,6 +2714,7 @@ async fn execute_tag_release_step(
 	)
 	.await?;
 	let discovery = discovery?;
+
 	Ok(Some(
 		render_release_tag_report_for_discovery(
 			state.root,
@@ -2729,6 +2726,7 @@ async fn execute_tag_release_step(
 		.await?,
 	))
 }
+
 async fn execute_affected_packages_reporting_step(
 	state: &StepExecutionState<'_>,
 	context: &mut CliContext,
@@ -2747,8 +2745,10 @@ async fn execute_affected_packages_reporting_step(
 	context.affected_cohorts = affected_cohorts;
 	context.uncovered_cohorts = uncovered_cohorts;
 	context.changeset_policy_evaluation = Some(evaluation);
+
 	Ok(None)
 }
+
 async fn execute_retarget_release_step(
 	state: &StepExecutionState<'_>,
 	context: &mut CliContext,
@@ -2772,6 +2772,7 @@ async fn execute_retarget_release_step(
 	let force = parse_boolean_step_input(state.step_inputs, "force")?.unwrap_or(false);
 	let sync_provider =
 		parse_boolean_step_input(state.step_inputs, "sync_provider")?.unwrap_or(true);
+
 	if state.show_progress {
 		progress.step_status(
 			state.step_index,
@@ -2779,12 +2780,14 @@ async fn execute_retarget_release_step(
 			&format!("locating release record for {from}"),
 		);
 	}
+
 	let phase_started_at = Instant::now();
 	let discovery = discover_release_record(state.root, &from).await?;
 	step_phase_timings.push(StepPhaseTiming {
 		label: "locate release record".to_string(),
 		duration: phase_started_at.elapsed(),
 	});
+
 	if state.show_progress {
 		progress.step_status(
 			state.step_index,
@@ -2795,6 +2798,7 @@ async fn execute_retarget_release_step(
 			),
 		);
 	}
+
 	let phase_started_at = Instant::now();
 	let source = inferred_retarget_source_configuration(
 		state.configuration.source.as_ref(),
@@ -2805,6 +2809,7 @@ async fn execute_retarget_release_step(
 		label: "resolve source provider".to_string(),
 		duration: phase_started_at.elapsed(),
 	});
+
 	if state.show_progress {
 		progress.step_status(
 			state.step_index,
@@ -2812,6 +2817,7 @@ async fn execute_retarget_release_step(
 			&format!("planning retarget to {target}"),
 		);
 	}
+
 	let phase_started_at = Instant::now();
 	let plan = plan_release_retarget(
 		state.root,
@@ -2827,6 +2833,7 @@ async fn execute_retarget_release_step(
 		label: "plan retarget".to_string(),
 		duration: phase_started_at.elapsed(),
 	});
+
 	if state.show_progress {
 		progress.step_status(
 			state.step_index,
@@ -2834,6 +2841,7 @@ async fn execute_retarget_release_step(
 			"applying git ref and provider updates",
 		);
 	}
+
 	let phase_started_at = Instant::now();
 	let retarget_future = execute_release_retarget(state.root, source.as_ref(), &plan);
 	let result = retarget_future.await?;
@@ -2870,6 +2878,7 @@ struct PersistedSyncReleaseReport {
 	mode: monochange_core::SyncMode,
 	report: release_cut::SyncReleaseReport,
 }
+
 async fn save_sync_release_report(
 	root: &Path,
 	from: Option<&str>,
@@ -2880,7 +2889,6 @@ async fn save_sync_release_report(
 	let Ok(head_commit) = git_head_commit(root).await else {
 		return Ok(());
 	};
-
 	if let Some(parent) = path.parent() {
 		fs::create_dir_all(parent).map_err(|error| {
 			MonochangeError::Io(format!(
@@ -2889,7 +2897,6 @@ async fn save_sync_release_report(
 			))
 		})?;
 	}
-
 	let payload = PersistedSyncReleaseReport {
 		head_commit,
 		from: from.map(ToString::to_string),
@@ -2916,17 +2923,14 @@ async fn maybe_load_sync_release_report(
 	let contents = fs::read_to_string(&path).ok()?;
 	let persisted: PersistedSyncReleaseReport = serde_json::from_str(&contents).ok()?;
 	let current_head = git_head_commit(root).await.ok()?;
-
 	if persisted.head_commit != current_head || persisted.report.status != "completed" {
 		return None;
 	}
-
 	if let Some(requested_mode) = mode_override
 		&& persisted.mode != requested_mode
 	{
 		return None;
 	}
-
 	if let Some(requested_from) = from {
 		let matches_from = persisted.from.as_deref() == Some(requested_from)
 			|| persisted
@@ -2943,7 +2947,6 @@ async fn maybe_load_sync_release_report(
 			return None;
 		}
 	}
-
 	if persisted.report.synced_record_paths.is_empty()
 		|| !persisted
 			.report
@@ -2958,7 +2961,6 @@ async fn maybe_load_sync_release_report(
 
 fn clear_sync_release_report(root: &Path) {
 	let path = sync_release_cache_path(root, &monochange_core::cohort::CohortSelector::Default);
-
 	if path.is_file() {
 		let _ = fs::remove_file(path);
 	}
@@ -2970,7 +2972,6 @@ async fn execute_sync_release_step(
 ) -> MonochangeResult<Option<String>> {
 	let from =
 		string_step_input(state.step_inputs, "from").filter(|value| !value.trim().is_empty());
-
 	let mode_override = match string_step_input(state.step_inputs, "mode")
 		.filter(|value| !value.trim().is_empty())
 	{
@@ -2985,11 +2986,9 @@ async fn execute_sync_release_step(
 		state.dry_run,
 	)
 	.await?;
-
 	if !state.dry_run && report.status == "completed" {
 		save_sync_release_report(state.root, from.as_deref(), &report).await?;
 	}
-
 	context.sync_report = Some(report);
 	Ok(None)
 }
@@ -3009,7 +3008,6 @@ async fn execute_open_sync_request_step(
 	})?;
 	let from =
 		string_step_input(state.step_inputs, "from").filter(|value| !value.trim().is_empty());
-
 	let mode_override = match string_step_input(state.step_inputs, "mode")
 		.filter(|value| !value.trim().is_empty())
 	{
@@ -3047,7 +3045,6 @@ async fn execute_open_sync_request_step(
 			"skipped OpenSyncRequest: sync status is `{}`",
 			report.status
 		));
-
 		return Ok(None);
 	}
 
@@ -3113,7 +3110,6 @@ async fn execute_open_sync_request_step(
 	if !dry_run {
 		clear_sync_release_report(state.root);
 	}
-
 	context.release_request_result = Some(result);
 	context.release_request = Some(request);
 
@@ -3213,6 +3209,7 @@ fn step_references_release_file_diffs(step: &CliStepDefinition) -> bool {
 	if step.when().is_some_and(mentions_file_diffs) || inputs_mention_file_diffs {
 		return true;
 	}
+
 	match step {
 		CliStepDefinition::Command {
 			command,
@@ -3801,6 +3798,7 @@ fn take_process_stream<T>(
 		))
 	})
 }
+
 fn drain_stream_events(
 	receiver: &mpsc::Receiver<StreamEvent>,
 	progress: &mut ProgressReporter,
@@ -3980,7 +3978,6 @@ fn ensure_template_context_config(
 	if template_context.contains_key("config") {
 		return;
 	}
-
 	if let Some(configuration) = configuration {
 		template_context.insert(
 			"config".to_string(),
@@ -4532,6 +4529,7 @@ fn selected_package_ids(inputs: &BTreeMap<String, Vec<String>>) -> BTreeSet<Stri
 		.map(ToString::to_string)
 		.collect()
 }
+
 fn selected_group_ids(inputs: &BTreeMap<String, Vec<String>>) -> BTreeSet<String> {
 	inputs
 		.get("group")
@@ -4726,7 +4724,6 @@ pub(crate) fn select_release_backend(
 				MonochangeError::Config(format!("MONOCHANGE_RELEASE_BACKEND: {error}"))
 			})
 		}
-
 		_ => Ok(default),
 	}
 }
@@ -4746,6 +4743,7 @@ pub(crate) fn inferred_retarget_source_configuration(
 	if let Some(source) = configured_source {
 		return Some(source.clone());
 	}
+
 	if !sync_provider {
 		return None;
 	}
@@ -4802,6 +4800,7 @@ fn render_package_publish_report(
 	show_all_packages: bool,
 ) {
 	let summary = report.summary();
+
 	if show_all_packages && summary.total() > 0 {
 		text.section("Details", Some(report.packages.len()));
 		text.list(
@@ -4926,6 +4925,7 @@ fn render_publish_status_section(
 	if packages.is_empty() {
 		return;
 	}
+
 	// Problems and out-of-scope packages need their message: it says what
 	// went wrong, or which run publishes the package.
 	let message_tone = match status {
@@ -4953,6 +4953,7 @@ fn render_publish_status_section(
 		.collect::<Vec<_>>();
 	text.table(&rows);
 }
+
 /// Packages left for a run on their own release tag, with the tag each one
 /// publishes from and the command that starts that run.
 fn render_deferred_publish_section(
@@ -4988,7 +4989,6 @@ fn render_deferred_publish_section(
 		} else {
 			Tone::Plain
 		};
-
 		text.paragraph(&package.message, tone);
 	}
 
@@ -5117,7 +5117,6 @@ fn package_publish_run_outcome_line(
 		} else {
 			"No packages matched publishing criteria"
 		};
-
 		return (Outcome::Neutral, line.to_string());
 	}
 
@@ -5127,7 +5126,6 @@ fn package_publish_run_outcome_line(
 		} else {
 			"No packages need publishing"
 		};
-
 		return (Outcome::Neutral, line.to_string());
 	}
 
@@ -5141,7 +5139,6 @@ fn package_publish_run_outcome_line(
 		} else {
 			format!("Publishing failed for {}", count(summary.failed))
 		};
-
 		return (Outcome::Failure, line);
 	}
 
@@ -5339,6 +5336,7 @@ fn render_package_publish_report_markdown(
 			package.package, package.version, package.registry
 		));
 	}
+
 	append_publish_problem_rows_markdown(
 		&mut lines,
 		report,
@@ -5590,6 +5588,7 @@ pub(crate) fn render_retarget_release_report(report: &RetargetReleaseReport) -> 
 		),
 		("Provider", provider),
 	]);
+
 	if !report.git_tag_results.is_empty() {
 		text.section("Tags", Some(report.git_tag_results.len()));
 		let rows = report
@@ -5616,6 +5615,7 @@ pub(crate) fn render_retarget_release_report(report: &RetargetReleaseReport) -> 
 			.collect::<Vec<_>>();
 		text.table(&rows);
 	}
+
 	text.render()
 }
 
@@ -5765,6 +5765,7 @@ fn cli_command_variable_value(context: &CliContext, variable: CommandVariable) -
 		}
 	}
 }
+
 pub(crate) fn render_cli_command_result(
 	cli_command: &CliCommandDefinition,
 	context: &CliContext,
@@ -5776,12 +5777,10 @@ pub(crate) fn render_cli_command_result(
 	if let Some(report) = &context.sync_report {
 		let mut rendered =
 			release_cut::render_sync_release_report(report, OutputFormat::Text).unwrap_or_default();
-
 		if let Some(request_result) = &context.release_request_result {
 			rendered.push_str("\n- sync request: ");
 			rendered.push_str(request_result);
 		}
-
 		return rendered;
 	}
 
@@ -5844,6 +5843,7 @@ pub(crate) fn render_cli_command_result(
 	if report.is_empty() {
 		render_completed_summary(&mut report, cli_command, context.dry_run);
 	}
+
 	report.render()
 }
 
@@ -5851,6 +5851,7 @@ pub(crate) fn render_cli_command_result(
 /// carries the complete list.
 const CHANGED_FILE_LIMIT: usize = 20;
 const COMMAND_LOG_LIMIT: usize = 20;
+
 fn render_completed_summary(
 	report: &mut TextReport,
 	cli_command: &CliCommandDefinition,
@@ -5927,6 +5928,7 @@ fn render_prepared_release_summary(
 	render_release_automation_sections(report, context);
 
 	let mut details = Vec::new();
+
 	if !prepared_release.released_packages.is_empty() {
 		details.push(plural(
 			prepared_release.released_packages.len(),
@@ -6035,7 +6037,6 @@ fn render_release_commit_section(
 	if commit_report.status != "completed" {
 		details.push(commit_report.status.replace('_', "-"));
 	}
-
 	if let Some(verified) = commit_report.verified {
 		details.push(if verified {
 			"verified".to_string()
@@ -6043,7 +6044,6 @@ fn render_release_commit_section(
 			"not verified".to_string()
 		});
 	}
-
 	report.indented(&details.join(" · "), Tone::Muted);
 	let outside_changed_files = commit_report
 		.tracked_paths
@@ -6124,7 +6124,6 @@ fn render_rate_limit_sections(
 			"No publish operations matched the current plan",
 			&[],
 		);
-
 		return;
 	}
 
@@ -6138,7 +6137,6 @@ fn render_rate_limit_sections(
 	} else {
 		Outcome::Warning
 	};
-
 	report.summary(
 		outcome,
 		&format!(
@@ -6566,6 +6564,7 @@ fn render_display_versions_output(
 		}
 	}
 }
+
 pub(crate) fn render_cli_command_markdown_result(
 	cli_command: &CliCommandDefinition,
 	context: &CliContext,
@@ -6576,6 +6575,7 @@ pub(crate) fn render_cli_command_markdown_result(
 	{
 		return render_cli_command_result(cli_command, context);
 	}
+
 	let dry_run = if context.dry_run { " (dry-run)" } else { "" };
 	let mut sections = vec![format!("# `{}`{dry_run}", cli_command.name)];
 
@@ -6700,6 +6700,7 @@ pub(crate) fn render_cli_command_markdown_result(
 				lines.push("```".to_string());
 				lines.push(String::new());
 			}
+
 			while lines.last().is_some_and(String::is_empty) {
 				lines.pop();
 			}
@@ -6770,11 +6771,9 @@ fn render_release_commit_report_markdown(report: &CommitReleaseReport) -> Vec<St
 				.map(|path| format!("  - `{}`", path.display())),
 		);
 	}
-
 	if let Some(verified) = report.verified {
 		lines.push(format!("- **Verified:** {}", yes_no(verified)));
 	}
-
 	lines.push(format!("- **Status:** {}", report.status.replace('_', "-")));
 	lines
 }
@@ -7024,6 +7023,7 @@ async fn execute_affected_packages_step(
 		.get("changed_paths")
 		.cloned()
 		.unwrap_or_default();
+
 	let changed_paths = match &from_ref {
 		Some(rev) => {
 			if !quiet
@@ -7311,7 +7311,6 @@ fn resolve_command_output(
 					text.push_str("\n- sync request: ");
 					text.push_str(request_result);
 				}
-
 				text
 			}
 		};
@@ -7361,7 +7360,6 @@ fn resolve_command_output(
 		|| context.cut_context.sticky_banner_body.is_some()
 	{
 		let format = context.output_format;
-
 		return match format {
 			OutputFormat::Json | OutputFormat::JsonMin => {
 				format.render_json_value(

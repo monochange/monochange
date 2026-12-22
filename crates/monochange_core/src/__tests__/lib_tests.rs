@@ -290,7 +290,35 @@ fn release_planning_and_consumer_steps_expose_optional_cohort_input() {
 			.unwrap_or_else(|| panic!("expected {} schema to include `cohort`", step.kind_name()));
 		assert_eq!(cohort.kind, CliInputKind::String);
 		assert!(!cohort.required);
-		assert!(cohort.help_text.is_some());
+		assert!(
+			cohort
+				.help_text
+				.as_deref()
+				.is_some_and(|help| help.contains("release cohort")),
+			"expected dedicated cohort help text, got {:?}",
+			cohort.help_text
+		);
+		match &step {
+			CliStepDefinition::PrepareRelease { .. } => {
+				assert_eq!(
+					step.expected_input_kind("release_json"),
+					Some(CliInputKind::Boolean)
+				);
+			}
+			CliStepDefinition::CommitRelease { .. } => {
+				assert_eq!(
+					step.expected_input_kind("format"),
+					Some(CliInputKind::Choice)
+				);
+			}
+			CliStepDefinition::OpenReleaseRequest { .. } => {
+				assert_eq!(
+					step.expected_input_kind("banner_only"),
+					Some(CliInputKind::Boolean)
+				);
+			}
+			_ => {}
+		}
 	}
 }
 
@@ -978,6 +1006,7 @@ fn json_helper_functions_cover_error_paths() {
 	.err()
 	.unwrap_or_else(|| panic!("expected range error"));
 	assert!(range_error.to_string().contains("out of bounds"));
+
 	let root_error = crate::json_root_object_start("[]")
 		.err()
 		.unwrap_or_else(|| panic!("expected root error"));
@@ -1052,7 +1081,6 @@ fn json_helper_functions_cover_error_paths() {
 		error.to_string().contains("invalid unicode escape"),
 		"got: {error}"
 	);
-
 	// Invalid hex digit in unicode escape.
 	let error = crate::parse_json_string_span("\"\\u00ZZ\"", 0)
 		.err()
@@ -1189,6 +1217,7 @@ fn version_format_rejects_malformed_template_syntax() {
 		);
 	}
 }
+
 #[allow(deprecated)]
 #[test]
 fn native_ecosystem_conversions_and_defaults() {
@@ -1236,7 +1265,6 @@ fn native_ecosystem_conversions_and_defaults() {
 	assert_eq!(EcosystemType::Swift.default_fields(), &[] as &[&str]);
 	assert_eq!(EcosystemType::CocoaPods.default_fields(), &[] as &[&str]);
 	assert_eq!(EcosystemType::Gradle.default_fields(), &[] as &[&str]);
-
 	assert_eq!(EcosystemType::Swift.default_prefix(), "");
 	assert_eq!(
 		default_publish_order_dependency_fields(Ecosystem::Swift),
