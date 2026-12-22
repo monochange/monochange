@@ -514,49 +514,57 @@ fn empty_cohort_leaves_every_other_pull_request_open(#[case] pulls: Value, #[cas
 }
 
 #[rstest]
-#[case::command_branch_collision(&[], &["run", "backend", "--cohort", "default"])]
-#[case::disabled_pull_requests(&["disabled"], &["run", "release-pr", "--cohort", "backend"])]
-#[case::missing_cohort(&[], &["run", "release-pr"])]
-fn unsafe_release_requests_fail_before_any_write(#[case] overlays: &[&str], #[case] args: &[&str]) {
+#[case::command_branch_collision("collision", &[], &["run", "backend", "--cohort", "default"])]
+#[case::disabled_pull_requests("disabled", &["disabled"], &["run", "release-pr", "--cohort", "backend"])]
+#[case::missing_cohort("missing_cohort", &[], &["run", "release-pr"])]
+#[case::body_limit("body_limit", &["small-body-limit"], &["run", "release-pr", "--cohort", "backend"])]
+fn unsafe_release_requests_fail_before_any_write(
+	#[case] name: &str,
+	#[case] overlays: &[&str],
+	#[case] args: &[&str],
+) {
 	let host = Host::new(&every_cohort_pull());
 	let root = workspace(overlays);
 	let error = host.run_err(root.path(), args);
 
-	assert_snapshot!(
-		format!(
-			"unsafe_release_request_{}",
-			if args.contains(&"backend") && args.contains(&"default") {
-				"collision"
-			} else if overlays.is_empty() {
-				"missing_cohort"
-			} else {
-				"disabled"
-			}
-		),
-		error
+	assert_snapshot!(format!("unsafe_release_request_{name}"), error);
+	host.assert_no_writes();
+}
+
+#[rstest]
+#[case::named_cohort("monochange/release/sdk")]
+#[case::default_cohort_step_command("monochange/release/release")]
+#[case::default_cohort_workflow("monochange/release/release-pr")]
+fn release_requests_refuse_another_cohorts_release_branch(#[case] branch: &str) {
+	let host = Host::new(&every_cohort_pull());
+	let root = workspace(&[]);
+	let reference = format!("refs/heads/{branch}");
+	git(root.path(), &["symbolic-ref", "HEAD", &reference]);
+	git(root.path(), &["update-ref", &reference, "main"]);
+	let error = host.run_err(root.path(), &["run", "release-pr", "--cohort", "backend"]);
+
+	assert!(
+		error.contains(&format!("cannot release cohort `backend` from `{branch}`")),
+		"{error}"
 	);
 	host.assert_no_writes();
 }
 
 #[test]
-fn release_requests_refuse_another_cohorts_release_branch() {
+fn release_requests_open_from_a_detached_checkout() {
 	let host = Host::new(&every_cohort_pull());
 	let root = workspace(&[]);
-	git(
-		root.path(),
-		&["symbolic-ref", "HEAD", "refs/heads/monochange/release/sdk"],
-	);
-	git(
-		root.path(),
-		&["update-ref", "refs/heads/monochange/release/sdk", "main"],
-	);
-	let error = host.run_err(root.path(), &["run", "release-pr", "--cohort", "backend"]);
+	git(root.path(), &["update-ref", "--no-deref", "HEAD", "main"]);
+	host.run_ok(root.path(), &["run", "release-pr", "--cohort", "backend"]);
+	let commits = take(&host.commits);
+	let requests = take(&host.requests);
 
-	assert!(
-		error.contains("cannot release cohort `backend` from `monochange/release/sdk`"),
-		"{error}"
+	assert_eq!((commits.len(), requests.len()), (1, 1));
+	assert_eq!(commits[0]["branch"], "monochange/release/backend");
+	assert_eq!(
+		requests[0]["request"]["head_branch"],
+		"monochange/release/backend"
 	);
-	host.assert_no_writes();
 }
 
 #[test]

@@ -74,24 +74,82 @@ pub fn parse_cohort_metadata(body: &str) -> Option<CohortMetadata> {
 	serde_json::from_str(json.trim()).ok()
 }
 
+/// Line naming `cohort` at the top of its release pull request body.
+fn cohort_body_header(cohort: &CohortSelector) -> String {
+	format!("- cohort: `{cohort}`\n")
+}
+
+/// Trailing block that identifies `cohort` as the body's manager.
+fn cohort_body_marker(cohort: &CohortSelector) -> String {
+	format!("\n\n{}", render_cohort_metadata(cohort))
+}
+
+/// Characters the cohort header and marker need in any body layout.
+///
+/// Bodies without the standard heading separate the header with one more
+/// newline, so that layout decides the size.
+fn reserved_body_chars(cohort: &CohortSelector) -> usize {
+	let header = cohort_body_header(cohort);
+	let marker = cohort_body_marker(cohort);
+
+	header.chars().count() + 1 + marker.chars().count()
+}
+
+/// Check that the body limit leaves room for `cohort`'s header and marker.
+///
+/// Without an intact marker monochange could no longer recognize the pull
+/// request as its own, so call this before writing anything.
+///
+/// # Errors
+///
+/// Returns [`MonochangeError::Config`] naming the smallest usable limit.
+pub fn verify_cohort_body_limit(
+	source: &SourceConfiguration,
+	cohort: &CohortSelector,
+) -> MonochangeResult<()> {
+	let reserved = reserved_body_chars(cohort);
+
+	match body_limit(source) {
+		Some(limit) if limit < reserved => {
+			let scope = cohort.as_named().map_or_else(
+				|| "`[source.pull_requests]`".to_string(),
+				|id| format!("`[cohort.{id}.pull_requests]` or `[source.pull_requests]`"),
+			);
+
+			Err(MonochangeError::Config(format!(
+				"`max_body_chars = {limit}` cannot hold the release request header and marker of cohort `{cohort}`, which need {reserved} characters; raise `max_body_chars` under {scope}"
+			)))
+		}
+
+		_ => Ok(()),
+	}
+}
+
 /// Build a release pull request whose body names `cohort` and carries its
 /// marker, without exceeding the provider's body limit.
 ///
-/// `build` renders the request for the source it receives. That source has a
-/// body limit reduced by the space the cohort header needs.
+/// `build` renders the request for the source it receives and must respect that
+/// source's body limit, which is reduced by the space the cohort text needs.
+///
+/// # Errors
+///
+/// Returns the same error as [`verify_cohort_body_limit`], before calling
+/// `build`.
 pub fn build_cohort_change_request(
 	source: &SourceConfiguration,
 	cohort: &CohortSelector,
 	build: impl FnOnce(&SourceConfiguration) -> SourceChangeRequest,
-) -> SourceChangeRequest {
-	let header = format!("- cohort: `{cohort}`\n");
-	let marker = format!("\n\n{}", render_cohort_metadata(cohort));
-	let reserved = header.chars().count() + marker.chars().count();
+) -> MonochangeResult<SourceChangeRequest> {
+	verify_cohort_body_limit(source, cohort)?;
+
+	let reserved = reserved_body_chars(cohort);
 	let mut bounded = source.clone();
 	bounded.pull_requests.max_body_chars =
-		body_limit(source).map(|limit| limit.saturating_sub(reserved).max(1));
+		body_limit(source).map(|limit| limit.saturating_sub(reserved));
 
 	let mut request = build(&bounded);
+	let header = cohort_body_header(cohort);
+	let marker = cohort_body_marker(cohort);
 
 	request.body = match request.body.strip_prefix(PREPARED_RELEASE_HEADING) {
 		Some(rest) => format!("{PREPARED_RELEASE_HEADING}{header}{rest}{marker}"),
@@ -103,7 +161,7 @@ pub fn build_cohort_change_request(
 		truncation.original_chars += reserved;
 	}
 
-	request
+	Ok(request)
 }
 
 /// GitHub rejects longer bodies whatever the configuration says; other

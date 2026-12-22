@@ -2363,23 +2363,24 @@ async fn verify_cohort_release_request(
 	source: &SourceConfiguration,
 	cohort: &monochange_core::cohort::CohortSelector,
 ) -> MonochangeResult<()> {
-	cohort::verify_release_branch(
-		state.loaded_cohorts,
-		source,
-		cohort,
-		&state.cli_command.name,
-	)?;
+	if !state.loaded_cohorts.has_cohorts() {
+		return Ok(());
+	}
+
+	let command = &state.cli_command.name;
+	cohort::verify_release_branch(state.loaded_cohorts, source, cohort, command)?;
+	monochange_hosting::cohort::verify_cohort_body_limit(source, cohort)?;
 
 	if state.dry_run {
 		return Ok(());
 	}
 
 	// A detached checkout has no branch and cannot be another cohort's.
-	let current_branch = monochange_core::git::git_current_branch(state.root)
-		.await
-		.unwrap_or_default();
+	let Some(branch) = git_support::git_checked_out_branch(state.root).await? else {
+		return Ok(());
+	};
 
-	cohort::verify_release_checkout(state.loaded_cohorts, source, cohort, &current_branch)
+	cohort::verify_release_checkout(state.loaded_cohorts, source, cohort, command, &branch)
 }
 
 /// Return whether the prepared release belongs to a cohort with nothing to
@@ -2626,7 +2627,7 @@ async fn execute_open_release_request_step(
 		}
 
 		None if state.loaded_cohorts.has_cohorts() => {
-			build_cohort_source_change_request(&source, &manifest, &selected_cohort)
+			build_cohort_source_change_request(&source, &manifest, &selected_cohort)?
 		}
 
 		None => build_source_change_request(&source, &manifest),

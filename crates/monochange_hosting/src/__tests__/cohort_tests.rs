@@ -119,7 +119,8 @@ fn cohort_change_request_names_the_cohort_and_reserves_its_space() {
 	let backend = cohort("backend");
 	let header = "- cohort: `backend`\n";
 	let marker = "\n\n<!-- monochange:cohort-meta {\"cohort\":\"backend\"} -->";
-	let reserved = header.len() + marker.len();
+	// Bodies without the standard heading need one more newline.
+	let reserved = header.len() + 1 + marker.len();
 	let request =
 		build_cohort_change_request(&source(SourceProvider::GitHub, Some(500)), &backend, |s| {
 			assert_eq!(s.pull_requests.max_body_chars, Some(500 - reserved));
@@ -132,7 +133,8 @@ fn cohort_change_request_names_the_cohort_and_reserves_its_space() {
 				}),
 				..change_request("## Prepared release\n\n- command: `release`")
 			}
-		});
+		})
+		.unwrap();
 
 	assert_eq!(
 		request.body,
@@ -149,13 +151,84 @@ fn cohort_change_request_marks_bodies_without_the_standard_heading() {
 		&source(SourceProvider::GitHub, None),
 		&CohortSelector::Default,
 		|_| change_request("custom"),
-	);
+	)
+	.unwrap();
 
 	assert_eq!(
 		request.body,
 		"- cohort: `default`\n\ncustom\n\n<!-- monochange:cohort-meta {\"cohort\":\"default\"} -->"
 	);
 	assert_eq!(request.body_truncation, None);
+}
+
+#[test]
+fn cohort_change_request_keeps_the_marker_within_every_usable_limit() {
+	let layouts = [
+		format!("{PREPARED_RELEASE_HEADING}{}", "é🚀 notes\n".repeat(40)),
+		"é🚀 custom ".repeat(40),
+		String::new(),
+	];
+
+	for (selector, scope) in [
+		(
+			cohort("backend"),
+			"raise `max_body_chars` under `[cohort.backend.pull_requests]` or `[source.pull_requests]`",
+		),
+		(
+			CohortSelector::Default,
+			"raise `max_body_chars` under `[source.pull_requests]`",
+		),
+	] {
+		let smallest = format!(
+			"- cohort: `{selector}`\n\n\n\n{}",
+			render_cohort_metadata(&selector)
+		)
+		.chars()
+		.count();
+
+		for limit in [1, smallest - 1] {
+			let source = source(SourceProvider::Gitea, Some(limit));
+			let error = build_cohort_change_request(&source, &selector, |_| {
+				panic!("an impossible limit must fail before rendering")
+			})
+			.unwrap_err()
+			.to_string();
+			assert!(
+				error.contains(&format!("need {smallest} characters")),
+				"{error}"
+			);
+			assert!(error.ends_with(scope), "{error}");
+		}
+
+		for layout in &layouts {
+			for limit in smallest..smallest + 120 {
+				let source = source(SourceProvider::Gitea, Some(limit));
+				let request = build_cohort_change_request(&source, &selector, |bounded| {
+					let inner = bounded.pull_requests.max_body_chars.unwrap_or(usize::MAX);
+					change_request(&layout.chars().take(inner).collect::<String>())
+				})
+				.unwrap();
+				let length = request.body.chars().count();
+
+				assert!(length <= limit, "{length} > {limit}: {}", request.body);
+				assert_eq!(
+					parse_cohort_metadata(&request.body),
+					Some(CohortMetadata {
+						cohort: selector.id().to_string()
+					})
+				);
+			}
+		}
+
+		// Truncated custom bodies fill the limit exactly.
+		let source = source(SourceProvider::Gitea, Some(smallest + 7));
+		let request = build_cohort_change_request(&source, &selector, |bounded| {
+			assert_eq!(bounded.pull_requests.max_body_chars, Some(7));
+			change_request("é🚀é🚀é🚀é")
+		})
+		.unwrap();
+		assert_eq!(request.body.chars().count(), smallest + 7);
+	}
 }
 
 #[test]

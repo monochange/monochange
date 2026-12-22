@@ -2547,7 +2547,7 @@ fn cohort_hosted_commits_use_their_own_branch_and_idempotency_key() {
 		(&default, "releases/release-pr"),
 	] {
 		let branches = hosted_commit_branches(Some(&source), &manifest.command, cohort);
-		let request = build_cohort_source_change_request(&source, &manifest, cohort);
+		let request = build_cohort_source_change_request(&source, &manifest, cohort).unwrap();
 		assert_eq!(branches.release, expected);
 		assert_eq!(request.head_branch, expected);
 		assert!(request.body.contains(&format!("- cohort: `{cohort}`")));
@@ -2560,6 +2560,36 @@ fn cohort_hosted_commits_use_their_own_branch_and_idempotency_key() {
 		Some("acme/app:1:1:CommitRelease:backend".to_string())
 	);
 	assert_eq!(cohort_idempotency_key(None, &backend), None);
+}
+
+#[test]
+fn cohort_release_request_bodies_obey_every_usable_limit() {
+	let backend = monochange_core::cohort::CohortSelector::parse("backend").unwrap();
+	let default = monochange_core::cohort::CohortSelector::Default;
+	let manifest = sample_manifest();
+	let mut source = source_configuration(SourceProvider::GitHub);
+
+	for cohort in [&backend, &default] {
+		let mut rejected = 0;
+
+		for limit in 1..1_000 {
+			source.pull_requests.max_body_chars = Some(limit);
+			let Ok(request) = build_cohort_source_change_request(&source, &manifest, cohort) else {
+				rejected += 1;
+				assert_eq!(limit, rejected, "only the smallest limits are rejected");
+				continue;
+			};
+			let body = request.body;
+			let metadata = monochange_hosting::cohort::parse_cohort_metadata(&body);
+			assert!(body.chars().count() <= limit, "limit {limit}: {body}");
+			assert_eq!(
+				metadata.map(|metadata| metadata.cohort),
+				Some(cohort.id().to_string())
+			);
+		}
+
+		assert!((1..200).contains(&rejected), "rejected {rejected} limits");
+	}
 }
 
 #[test]

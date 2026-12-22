@@ -1525,22 +1525,27 @@ pub(crate) fn build_source_change_request_with_cut_base(
 /// `source` must be the cohort's effective source from
 /// [`cohort::effective_source`], so title, labels, and the commit subject are
 /// already cohort-specific.
+///
+/// # Errors
+///
+/// Returns an error when the body limit cannot hold the cohort's header and
+/// marker.
 pub(crate) fn build_cohort_source_change_request(
 	source: &SourceConfiguration,
 	manifest: &ReleaseManifest,
 	cohort: &monochange_core::cohort::CohortSelector,
-) -> SourceChangeRequest {
+) -> MonochangeResult<SourceChangeRequest> {
 	let mut request =
 		monochange_hosting::cohort::build_cohort_change_request(source, cohort, |bounded| {
 			build_source_change_request(bounded, manifest)
-		});
+		})?;
 	request.head_branch = monochange_hosting::cohort::cohort_release_branch(
 		&source.pull_requests.branch_prefix,
 		&manifest.command,
 		cohort,
 	);
 
-	request
+	Ok(request)
 }
 
 /// Close the managed release request of a cohort that has nothing to release.

@@ -343,8 +343,12 @@ fn verify_release_checkout_rejects_only_other_cohorts_branches() {
 	let branch = format!("releases/{id}");
 	let default = CohortSelector::Default;
 
-	assert!(verify_release_checkout(&legacy, &source, &default, &branch).is_ok());
-	assert!(verify_release_checkout(&rolling, &source, &named(&id), &branch).is_ok());
+	let verify = |loaded: &LoadedWorkspaceConfiguration, cohort: &CohortSelector, branch: &str| {
+		verify_release_checkout(loaded, &source, cohort, "ship it", branch)
+	};
+
+	assert!(verify(&legacy, &default, &branch).is_ok());
+	assert!(verify(&rolling, &named(&id), &branch).is_ok());
 
 	for safe in [
 		"main",
@@ -353,15 +357,82 @@ fn verify_release_checkout_rejects_only_other_cohorts_branches() {
 		&format!("releases{id}"),
 		&format!("{branch}/x"),
 	] {
-		assert!(verify_release_checkout(&rolling, &source, &default, safe).is_ok());
+		assert!(verify(&rolling, &default, safe).is_ok());
+		assert!(verify(&rolling, &named("sdk"), safe).is_ok());
 	}
 
-	let error = verify_release_checkout(&rolling, &source, &default, &branch).unwrap_err();
+	let error = verify(&rolling, &default, &branch).unwrap_err();
 	assert!(
 		error
 			.to_string()
 			.contains("cannot release cohort `default`"),
 		"{error}"
+	);
+}
+
+#[test]
+fn verify_release_checkout_rejects_the_default_cohorts_release_branches() {
+	let legacy = load("valid-no-cohorts");
+	let mut rolling = load("valid-rolling-and-groups");
+	let source = github_source();
+	let prefix = source.pull_requests.branch_prefix.clone();
+	let command = |step: CliStepDefinition, name: &str| {
+		monochange_core::CliCommandDefinition {
+			name: name.to_string(),
+			help_text: None,
+			inputs: Vec::new(),
+			steps: vec![step],
+			dry_run: false,
+		}
+	};
+	let step = |name: &str| {
+		monochange_core::all_step_variants()
+			.into_iter()
+			.find(|step| step.kind_name() == name)
+			.unwrap()
+	};
+	rolling.configuration.cli = vec![
+		command(step("OpenReleaseRequest"), "Open PR"),
+		command(step("CommitRelease"), "commit"),
+		command(step("Validate"), "checks"),
+	];
+	let verify = |loaded: &LoadedWorkspaceConfiguration, cohort: &CohortSelector, name: &str| {
+		verify_release_checkout(
+			loaded,
+			&source,
+			cohort,
+			"ship it",
+			&format!("{prefix}/{name}"),
+		)
+	};
+
+	for name in ["release", "ship-it", "open-pr", "commit"] {
+		let error = verify(&rolling, &named("backend"), name)
+			.unwrap_err()
+			.to_string();
+		assert!(
+			error.contains(&format!(
+				"cannot release cohort `backend` from `{prefix}/{name}`, the release branch of cohort `default`"
+			)),
+			"{error}"
+		);
+		assert!(verify(&rolling, &CohortSelector::Default, name).is_ok());
+		assert!(verify(&legacy, &named("backend"), name).is_ok());
+	}
+
+	// Commands without a release step never open a release request.
+	assert!(verify(&rolling, &named("backend"), "checks").is_ok());
+
+	// A cohort named like a command keeps its own branch.
+	assert!(
+		verify_release_checkout(
+			&rolling,
+			&source,
+			&named("backend"),
+			"backend",
+			&format!("{prefix}/backend"),
+		)
+		.is_ok()
 	);
 }
 

@@ -849,6 +849,33 @@ pub(crate) async fn git_create_bridge_commit(
 	Ok(commit)
 }
 
+/// Return the checked-out branch, or `None` when `HEAD` is detached.
+///
+/// # Errors
+///
+/// Returns an error when git cannot read `HEAD`, so callers never mistake a
+/// broken repository for a detached checkout.
+pub(crate) async fn git_checked_out_branch(root: &Path) -> MonochangeResult<Option<String>> {
+	let output = git_command_output(root, &["symbolic-ref", "--quiet", "--short", "HEAD"])
+		.await
+		.map_err(|error| {
+			MonochangeError::Io(format!("failed to read the checked-out branch: {error}"))
+		})?;
+
+	// With `--quiet`, exit status 1 is reserved for a detached `HEAD`.
+	match output.status.code() {
+		Some(0) => Ok(Some(git_stdout_trimmed(&output))),
+		Some(1) => Ok(None),
+
+		_ => {
+			Err(MonochangeError::Discovery(format!(
+				"failed to read the checked-out branch: {}",
+				git_error_detail(&output)
+			)))
+		}
+	}
+}
+
 /// Detach `HEAD` at `commit` so subsequent release preparation runs on that exact snapshot.
 #[must_use = "the detached checkout result must be checked"]
 pub(crate) async fn git_checkout_detached(root: &Path, commit: &str) -> MonochangeResult<()> {

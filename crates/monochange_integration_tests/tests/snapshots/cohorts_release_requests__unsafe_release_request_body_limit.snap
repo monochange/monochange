@@ -1,0 +1,8 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_release_requests.rs
+expression: error
+---
+error[config.invalid]: `max_body_chars = 40` cannot hold the release request header and marker of cohort `backend`, which need 75 characters; raise `max_body_chars` under `[cohort.backend.pull_requests]` or `[source.pull_requests]`
+  command: monochange run release-pr
+  step:    [2/3] commit release (CommitRelease)
+  help:    Check `monochange.toml` and the command arguments, then rerun the command.

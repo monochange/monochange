@@ -11,6 +11,7 @@ use monochange_config::cohort_interim_guard_errors;
 use monochange_config::load_declared_cohorts;
 use monochange_config::load_workspace_configuration_with_cohorts;
 use monochange_core::ChangesetTargetKind;
+use monochange_core::CliStepDefinition;
 use monochange_core::MonochangeError;
 use monochange_core::MonochangeResult;
 use monochange_core::ReleaseManifest;
@@ -223,7 +224,7 @@ pub(crate) fn verify_release_branch(
 	let prefix = &source.pull_requests.branch_prefix;
 	let branch = cohort_release_branch(prefix, command, cohort);
 
-	match branch_owner(loaded, prefix, &branch) {
+	match named_branch_owner(loaded, prefix, &branch) {
 		Some(owner) if cohort.is_default() => {
 			Err(MonochangeError::Config(format!(
 				"command `{command}` would release the default cohort on `{branch}`, which belongs to cohort `{owner}`; rename the command or the cohort"
@@ -237,6 +238,10 @@ pub(crate) fn verify_release_branch(
 /// Refuse to build one cohort's release on top of another cohort's release
 /// branch, which would carry both releases into one pull request.
 ///
+/// A branch named after a cohort belongs to that cohort. The `default` cohort
+/// owns the remaining branches that a release command, including `command`,
+/// derives from its own name.
+///
 /// # Errors
 ///
 /// Returns [`MonochangeError::Config`] naming the checked-out cohort branch.
@@ -244,6 +249,7 @@ pub(crate) fn verify_release_checkout(
 	loaded: &LoadedWorkspaceConfiguration,
 	source: &SourceConfiguration,
 	cohort: &CohortSelector,
+	command: &str,
 	current_branch: &str,
 ) -> MonochangeResult<()> {
 	if !loaded.has_cohorts() {
@@ -252,7 +258,12 @@ pub(crate) fn verify_release_checkout(
 
 	let prefix = &source.pull_requests.branch_prefix;
 
-	match branch_owner(loaded, prefix, current_branch) {
+	let owner = named_branch_owner(loaded, prefix, current_branch).or_else(|| {
+		is_default_release_branch(loaded, prefix, command, current_branch)
+			.then_some(DEFAULT_COHORT_ID)
+	});
+
+	match owner {
 		Some(owner) if owner != cohort.id() => {
 			Err(MonochangeError::Config(format!(
 				"cannot release cohort `{cohort}` from `{current_branch}`, the release branch of cohort `{owner}`; check out `{}` first",
@@ -265,7 +276,7 @@ pub(crate) fn verify_release_checkout(
 }
 
 /// Return the named cohort whose rolling release branch is `branch`.
-fn branch_owner<'a>(
+fn named_branch_owner<'a>(
 	loaded: &'a LoadedWorkspaceConfiguration,
 	branch_prefix: &str,
 	branch: &str,
@@ -279,6 +290,35 @@ fn branch_owner<'a>(
 		.iter()
 		.map(|definition| definition.id.as_str())
 		.find(|id| *id == segment)
+}
+
+/// Return whether any release command opens the `default` cohort's release
+/// request from `branch`.
+fn is_default_release_branch(
+	loaded: &LoadedWorkspaceConfiguration,
+	branch_prefix: &str,
+	command: &str,
+	branch: &str,
+) -> bool {
+	let configured = loaded
+		.configuration
+		.cli
+		.iter()
+		.filter(|command| {
+			command.steps.iter().any(|step| {
+				matches!(
+					step,
+					CliStepDefinition::CommitRelease { .. }
+						| CliStepDefinition::OpenReleaseRequest { .. }
+				)
+			})
+		})
+		.map(|command| command.name.as_str());
+
+	// Built-in `monochange step` commands always use the `release` branch.
+	configured.chain(["release", command]).any(|command| {
+		cohort_release_branch(branch_prefix, command, &CohortSelector::Default) == branch
+	})
 }
 
 /// Resolve which provider releases of `cohort` take GitHub's `Latest` badge.
