@@ -794,3 +794,106 @@ fn invariant_5_allows_group_and_member_in_same_cohort_and_rejects_group_plus_oth
 	assert!(rendered.contains("sdk"));
 	assert!(rendered.contains("default"));
 }
+
+fn write_invalid_toml(config_path: &Path) {
+	fs::write(config_path, "[cohort.backend\nmembers = [\"api\"]\n")
+		.unwrap_or_else(|error| panic!("write invalid monochange.toml: {error}"));
+}
+
+fn replace_with_directory(config_path: &Path) {
+	fs::remove_file(config_path).unwrap_or_else(|error| panic!("remove monochange.toml: {error}"));
+	fs::create_dir(config_path)
+		.unwrap_or_else(|error| panic!("create directory at monochange.toml: {error}"));
+}
+
+#[rstest]
+#[case::invalid_toml(write_invalid_toml, false)]
+#[case::directory(replace_with_directory, true)]
+fn changeset_loaders_surface_cohort_config_that_breaks_after_the_initial_load(
+	#[case] break_config: fn(&Path),
+	#[case] is_io_error: bool,
+) {
+	let tempdir = monochange_test_helpers::fs::setup_fixture_from(
+		env!("CARGO_MANIFEST_DIR"),
+		"cohorts-planning/mixed-changeset",
+	);
+	let loaded = load_workspace_configuration_with_cohorts(tempdir.path())
+		.unwrap_or_else(|error| panic!("load mixed-changeset config: {error}"));
+	let configuration = &loaded.configuration;
+	let packages = synthetic_packages_for_config(configuration);
+	let changeset_path = tempdir.path().join(".changeset/mixed.md");
+	let config_path = tempdir.path().join("monochange.toml");
+	let valid_contents =
+		fs::read(&config_path).unwrap_or_else(|error| panic!("read monochange.toml: {error}"));
+	let preloaded_context = crate::build_changeset_load_context(configuration, &packages);
+
+	break_config(&config_path);
+
+	let broken_context = crate::build_changeset_load_context(configuration, &packages);
+	let assert_config_error = |error: MonochangeError| {
+		let rendered = error.render();
+		assert_eq!(
+			matches!(error, MonochangeError::Io(_)),
+			is_io_error,
+			"{error:?}"
+		);
+		assert!(rendered.contains("monochange.toml"), "{rendered}");
+		assert!(!rendered.contains("multiple release cohorts"), "{rendered}");
+	};
+
+	assert_config_error(
+		crate::load_change_signals(&changeset_path, configuration, &packages)
+			.expect_err("load_change_signals must surface the config error"),
+	);
+	assert_config_error(
+		crate::load_changeset_file(&changeset_path, configuration, &packages)
+			.expect_err("load_changeset_file must surface the config error"),
+	);
+
+	// The preloaded context never rereads the now-broken file.
+	let preloaded_error =
+		crate::load_changeset_file_with_context(&changeset_path, &preloaded_context)
+			.expect_err("preloaded cohorts must still reject the mixed changeset");
+	assert!(
+		preloaded_error
+			.render()
+			.contains("multiple release cohorts")
+	);
+
+	// A failed load is kept for every changeset, even once the file is valid again.
+	if config_path.is_dir() {
+		fs::remove_dir(&config_path)
+			.unwrap_or_else(|error| panic!("remove config directory: {error}"));
+	}
+	fs::write(&config_path, valid_contents)
+		.unwrap_or_else(|error| panic!("restore monochange.toml: {error}"));
+
+	for _ in 0..2 {
+		assert_config_error(
+			crate::load_changeset_file_with_context(&changeset_path, &broken_context)
+				.expect_err("a broken context must fail for every changeset"),
+		);
+	}
+}
+
+#[test]
+fn changeset_loaders_treat_a_missing_config_as_no_declared_cohorts() {
+	let tempdir = monochange_test_helpers::fs::setup_fixture_from(
+		env!("CARGO_MANIFEST_DIR"),
+		"cohorts-planning/mixed-changeset",
+	);
+	let loaded = load_workspace_configuration_with_cohorts(tempdir.path())
+		.unwrap_or_else(|error| panic!("load mixed-changeset config: {error}"));
+	let packages = synthetic_packages_for_config(&loaded.configuration);
+	fs::remove_file(tempdir.path().join("monochange.toml"))
+		.unwrap_or_else(|error| panic!("remove monochange.toml: {error}"));
+
+	let changeset = crate::load_changeset_file(
+		&tempdir.path().join(".changeset/mixed.md"),
+		&loaded.configuration,
+		&packages,
+	)
+	.unwrap_or_else(|error| panic!("missing config declares no cohorts: {error}"));
+
+	assert!(changeset.targets.len() > 1);
+}

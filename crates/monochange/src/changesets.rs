@@ -65,7 +65,7 @@ pub(crate) fn load_diagnostic_changesets(
 	configuration: &monochange_core::WorkspaceConfiguration,
 	changeset_paths: &[PathBuf],
 ) -> MonochangeResult<Vec<monochange_config::LoadedChangesetFile>> {
-	let cohorts = monochange_config::load_declared_cohorts(root).unwrap_or_default();
+	let cohorts = monochange_config::load_declared_cohorts(root)?;
 	load_diagnostic_changesets_with_cohorts(root, configuration, &cohorts, changeset_paths)
 }
 

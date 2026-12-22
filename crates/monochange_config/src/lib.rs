@@ -3071,6 +3071,32 @@ struct ChangeTypeLookup<'a> {
 	default_bumps: HashMap<&'a str, BumpSeverity>,
 }
 
+/// Why declared cohorts could not be loaded for a [`ChangesetLoadContext`].
+///
+/// Holds rendered messages so one failure can be reported for every changeset
+/// that uses the context without rereading `monochange.toml`.
+#[derive(Debug)]
+enum CohortLoadFailure {
+	Io(String),
+	Diagnostic(String),
+}
+
+impl CohortLoadFailure {
+	fn new(error: MonochangeError) -> Self {
+		match error {
+			MonochangeError::Io(message) => Self::Io(message),
+			error => Self::Diagnostic(error.render()),
+		}
+	}
+
+	fn to_error(&self) -> MonochangeError {
+		match self {
+			Self::Io(message) => MonochangeError::Io(message.clone()),
+			Self::Diagnostic(message) => MonochangeError::Diagnostic(message.clone()),
+		}
+	}
+}
+
 #[derive(Debug)]
 pub struct ChangesetLoadContext<'a> {
 	configuration: &'a WorkspaceConfiguration,
@@ -3082,6 +3108,7 @@ pub struct ChangesetLoadContext<'a> {
 	change_types_by_target: HashMap<&'a str, ChangeTypeLookup<'a>>,
 	cohorts_configured: bool,
 	target_to_cohort: HashMap<&'a str, String>,
+	cohort_load_failure: Option<CohortLoadFailure>,
 }
 
 impl ChangesetLoadContext<'_> {
@@ -3102,13 +3129,24 @@ impl ChangesetLoadContext<'_> {
 /// across all callers. When cohorts have already been loaded, prefer
 /// [`build_changeset_load_context_with_cohorts`] to avoid rereading
 /// `monochange.toml`.
+///
+/// A missing `monochange.toml` declares no cohorts. If the file exists but
+/// cannot be read or parsed, every changeset loaded with the returned context
+/// fails with that error instead of skipping invariant 5.
 #[must_use]
 pub fn build_changeset_load_context<'a>(
 	configuration: &'a WorkspaceConfiguration,
 	packages: &'a [PackageRecord],
 ) -> ChangesetLoadContext<'a> {
-	let cohorts = load_declared_cohorts(&configuration.root_path).unwrap_or_default();
-	build_changeset_load_context_with_cohorts(configuration, packages, &cohorts)
+	let (cohorts, cohort_load_failure) = match load_declared_cohorts(&configuration.root_path) {
+		Ok(cohorts) => (cohorts, None),
+		Err(error) => (Vec::new(), Some(CohortLoadFailure::new(error))),
+	};
+
+	ChangesetLoadContext {
+		cohort_load_failure,
+		..build_changeset_load_context_with_cohorts(configuration, packages, &cohorts)
+	}
 }
 
 /// Build reusable lookup tables for loading many `.changeset/*.md` files using
@@ -3237,6 +3275,7 @@ pub fn build_changeset_load_context_with_cohorts<'a>(
 		change_types_by_target,
 		cohorts_configured,
 		target_to_cohort,
+		cohort_load_failure: None,
 	}
 }
 
@@ -3379,6 +3418,10 @@ pub fn load_changeset_contents_with_context(
 	contents: &str,
 	context: &ChangesetLoadContext<'_>,
 ) -> MonochangeResult<LoadedChangesetFile> {
+	if let Some(failure) = &context.cohort_load_failure {
+		return Err(failure.to_error());
+	}
+
 	let raw = if changes_path.extension().and_then(|value| value.to_str()) == Some("md") {
 		parse_markdown_change_file_with_context(contents, changes_path, context)?
 	} else {
