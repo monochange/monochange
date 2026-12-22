@@ -16,7 +16,6 @@ use monochange_core::MonochangeResult;
 use monochange_core::ReleaseManifest;
 use monochange_core::ReleasePullRequestStrategy;
 use monochange_core::SourceConfiguration;
-use monochange_core::SourceProvider;
 use monochange_core::SourceReleaseRequest;
 use monochange_core::WorkspaceConfiguration;
 use monochange_core::cohort::CohortSelector;
@@ -31,6 +30,7 @@ use serde::Serialize;
 use crate::OutputFormat;
 use crate::changesets::discover_changeset_paths;
 use crate::changesets::load_diagnostic_changesets_with_cohorts;
+use crate::hosted_sources;
 use crate::output::text::Outcome;
 use crate::output::text::TableCell;
 use crate::output::text::TextReport;
@@ -331,7 +331,7 @@ pub(crate) fn release_requests_json(
 			let mut value = serde_json::json!(request);
 
 			if let Some(policy) = policy
-				&& request.provider == SourceProvider::GitHub
+				&& hosted_sources::supports_latest_release(request.provider)
 				&& let Some(object) = value.as_object_mut()
 			{
 				object.insert(

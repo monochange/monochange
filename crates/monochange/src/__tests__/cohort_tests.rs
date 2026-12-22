@@ -2,6 +2,7 @@ use std::path::PathBuf;
 
 use monochange_config::load_workspace_configuration_with_cohorts;
 use monochange_core::ReleasePullRequestStrategy;
+use monochange_core::SourceProvider;
 use monochange_core::cohort::CrossCohortBumps;
 use monochange_test_helpers::fs::fixture_path_from;
 

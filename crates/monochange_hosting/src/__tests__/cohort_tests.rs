@@ -1,3 +1,5 @@
+#![allow(clippy::disallowed_methods)]
+
 use httpmock::Method::GET;
 use httpmock::MockServer;
 use monochange_core::CommitMessage;

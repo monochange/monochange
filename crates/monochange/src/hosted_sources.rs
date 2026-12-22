@@ -41,3 +41,9 @@ pub(crate) fn configured_hosted_source_adapter(
 ) -> &'static dyn HostedSourceAdapter {
 	hosted_source_adapter(source.provider)
 }
+
+/// Return whether the provider can mark one release as the repository's latest.
+#[must_use]
+pub(crate) fn supports_latest_release(provider: SourceProvider) -> bool {
+	matches!(provider, SourceProvider::GitHub)
+}
