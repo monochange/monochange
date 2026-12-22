@@ -1,7 +1,7 @@
 //! In-memory SSR HTML cache for deterministic anonymous public routes.
 //!
 //! Caches rendered HTML responses for public GET pages when the request carries
-//! no `Cookie`, no `Authorization`, and no query string. Cached entries store
+//! no session cookie, no `Authorization`, and no query string. Cached entries store
 //! both raw and precompressed gzip-9 `Bytes` buffers plus strong SHA-256 `ETag` values,
 //! serving hits in a single write with `Content-Length`, `Content-Encoding`,
 //! and `304 Not Modified` support while bypassing the downstream middleware and
@@ -22,7 +22,9 @@ use axum::http::StatusCode;
 use axum::http::header;
 use axum::middleware::Next;
 use axum::response::Response;
+use axum_extra::extract::cookie::CookieJar;
 use bytes::Bytes;
+use monochange_app_api::oauth::SESSION_COOKIE_NAME;
 
 use crate::static_assets::accepts_encoding;
 use crate::static_assets::etag_matches;
@@ -74,9 +76,7 @@ impl SsrCache {
 		}
 
 		let req_headers = request.headers();
-		if req_headers.contains_key(header::COOKIE)
-			|| req_headers.contains_key(header::AUTHORIZATION)
-		{
+		if has_session_cookie(req_headers) || req_headers.contains_key(header::AUTHORIZATION) {
 			return next.run(request).await;
 		}
 
@@ -159,6 +159,18 @@ impl SsrCache {
 		}
 		build_cached_response(&page, &method, &synthetic_headers)
 	}
+}
+
+/// Whether the request carries the one cookie public pages render from.
+///
+/// Opening `/login` sets a pending sign-in cookie, and analytics or browser
+/// extensions add their own. None of them changes a public page, so those
+/// visitors share the anonymous render.
+fn has_session_cookie(headers: &HeaderMap) -> bool {
+	headers.contains_key(header::COOKIE)
+		&& CookieJar::from_headers(headers)
+			.get(SESSION_COOKIE_NAME)
+			.is_some()
 }
 
 /// Deterministic public HTML routes whose anonymous response depends only on

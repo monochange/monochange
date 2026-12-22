@@ -44,10 +44,36 @@ struct StaticAsset {
 	modified_secs: Option<u64>,
 }
 
+/// URL prefix of versioned bundle assets: `/assets/<version>/pkg/…`.
+const VERSIONED_PREFIX: &str = "/assets/";
+
+/// A file whose URL names its content never changes, so browsers keep it for
+/// a year without asking again.
+const IMMUTABLE: HeaderValue = HeaderValue::from_static("public, max-age=31536000, immutable");
+
+/// The content version of everything under `/pkg/`.
+///
+/// Documents reference the bundle through [`AssetVersion::root`], so a repeat
+/// visit loads the stylesheet, JavaScript, and WASM from the browser cache
+/// without a revalidation round trip. The version sits in the path rather than
+/// a query string because the split loader resolves its chunks and the entry
+/// module relative to its own URL: one versioned entry URL versions them all.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct AssetVersion(Arc<str>);
+
+impl AssetVersion {
+	/// The URL root to put in front of a `/pkg/…` path.
+	#[must_use]
+	pub(crate) fn root(&self) -> String {
+		format!("{VERSIONED_PREFIX}{}", self.0)
+	}
+}
+
 /// Immutable in-memory snapshot of `site_root` static files for one router.
 #[derive(Default)]
 pub struct StaticAssets {
 	assets: HashMap<String, StaticAsset>,
+	version: Option<AssetVersion>,
 }
 
 impl StaticAssets {
@@ -56,9 +82,7 @@ impl StaticAssets {
 	#[must_use]
 	pub fn load(site_root: &Path) -> Self {
 		if !site_root.is_dir() {
-			return Self {
-				assets: HashMap::new(),
-			};
+			return Self::default();
 		}
 
 		let mut candidates = Vec::new();
@@ -96,7 +120,45 @@ impl StaticAssets {
 		for (url_path, asset) in loaded {
 			assets.insert(url_path, asset);
 		}
-		Self { assets }
+		let version = bundle_version(&assets);
+		Self { assets, version }
+	}
+
+	/// The content version of the bundle, or `None` when the site root holds no
+	/// `/pkg/` files.
+	#[must_use]
+	pub(crate) fn version(&self) -> Option<AssetVersion> {
+		self.version.clone()
+	}
+
+	/// The asset `path` names and the `Cache-Control` it is served with.
+	///
+	/// A versioned URL from another release still answers with this release's
+	/// file, but only the current version may be cached without revalidation.
+	fn resolve(&self, path: &str) -> Option<(&StaticAsset, HeaderValue)> {
+		if let Some(versioned) = path.strip_prefix(VERSIONED_PREFIX) {
+			let (version, _) = versioned.split_once('/')?;
+			let file = &versioned[version.len()..];
+			let asset = self
+				.assets
+				.get(file)
+				.filter(|_| file.starts_with("/pkg/"))?;
+			let is_current = self
+				.version
+				.as_ref()
+				.is_some_and(|current| *current.0 == *version);
+			let cache_control = if is_current {
+				IMMUTABLE
+			} else {
+				asset.cache_control.clone()
+			};
+
+			return Some((asset, cache_control));
+		}
+
+		self.assets
+			.get(path)
+			.map(|asset| (asset, asset.cache_control.clone()))
 	}
 
 	/// Number of preloaded public files.
@@ -123,7 +185,7 @@ impl StaticAssets {
 			return next.run(request).await;
 		}
 
-		let Some(asset) = assets.assets.get(request.uri().path()) else {
+		let Some((asset, cache_control)) = assets.resolve(request.uri().path()) else {
 			return next.run(request).await;
 		};
 
@@ -151,7 +213,7 @@ impl StaticAssets {
 			*response.status_mut() = StatusCode::NOT_MODIFIED;
 			let resp_headers = response.headers_mut();
 			resp_headers.insert(header::ETAG, etag.clone());
-			resp_headers.insert(header::CACHE_CONTROL, asset.cache_control.clone());
+			resp_headers.insert(header::CACHE_CONTROL, cache_control);
 			if let Some(last_modified) = &asset.last_modified {
 				resp_headers.insert(header::LAST_MODIFIED, last_modified.clone());
 			}
@@ -171,7 +233,7 @@ impl StaticAssets {
 		resp_headers.insert(header::CONTENT_TYPE, asset.content_type.clone());
 		resp_headers.insert(header::CONTENT_LENGTH, HeaderValue::from(payload.len()));
 		resp_headers.insert(header::ETAG, etag.clone());
-		resp_headers.insert(header::CACHE_CONTROL, asset.cache_control.clone());
+		resp_headers.insert(header::CACHE_CONTROL, cache_control);
 		if let Some(last_modified) = &asset.last_modified {
 			resp_headers.insert(header::LAST_MODIFIED, last_modified.clone());
 		}
@@ -183,6 +245,29 @@ impl StaticAssets {
 		}
 		response
 	}
+}
+
+/// Hash every `/pkg/` path with its content hash, in path order.
+fn bundle_version(assets: &HashMap<String, StaticAsset>) -> Option<AssetVersion> {
+	let mut bundle: Vec<_> = assets
+		.iter()
+		.filter(|(path, _)| path.starts_with("/pkg/"))
+		.collect();
+
+	if bundle.is_empty() {
+		return None;
+	}
+
+	bundle.sort_unstable_by_key(|(path, _)| *path);
+
+	let mut hasher = Sha256::new();
+	for (path, asset) in bundle {
+		hasher.update(path.as_bytes());
+		hasher.update(asset.etag_raw.as_bytes());
+	}
+
+	let digest = hasher.finalize();
+	Some(AssetVersion(hex::encode(&digest[..8]).into()))
 }
 
 struct AssetCandidate {

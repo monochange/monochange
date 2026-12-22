@@ -173,6 +173,16 @@ async fn the_repositories_dashboard_stays_on_the_website_entry() {
 		dashboard.contains("/pkg/site/monochange_app.js"),
 		"{dashboard}"
 	);
+	// The stylesheet blocks the first paint, so nothing larger may be
+	// requested ahead of it.
+	let stylesheet = dashboard.find("/pkg/site/monochange_app.css").unwrap();
+	let entry = dashboard.find("/pkg/site/monochange_app_bg.wasm").unwrap();
+	assert!(stylesheet < entry, "{dashboard}");
+	assert_eq!(
+		dashboard.matches("rel=\"stylesheet\"").count(),
+		1,
+		"{dashboard}"
+	);
 }
 
 #[tokio::test]

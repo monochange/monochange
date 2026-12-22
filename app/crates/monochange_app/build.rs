@@ -634,6 +634,9 @@ fn render_markdown(
 			"role",
 		])
 		.add_tag_attributes("td", &["data-label"])
+		// Browsers download an eager image even inside a hidden element, and
+		// the introduction hides both theme logos.
+		.set_tag_attribute_value("img", "loading", "lazy")
 		.url_relative(ammonia::UrlRelative::Custom(Box::new(BookLinks {
 			base: url::Url::parse(&format!(
 				"https://github.com/monochange/monochange/blob/main/docs/src/{source}"

@@ -10,6 +10,7 @@ use leptos::prelude::*;
 
 use crate::frontend::Frontend;
 use crate::frontend::FrontendScripts;
+use crate::frontend::FrontendStylesheet;
 use crate::tests::render;
 
 fn fixture_site_root() -> String {
@@ -48,6 +49,44 @@ fn ManifestProbe() -> impl IntoView {
 		},
 	);
 	view! { <span id="manifest-probe">{text}</span> }
+}
+
+#[tokio::test]
+async fn a_built_site_versions_every_bundle_url() {
+	let version =
+		crate::static_assets::StaticAssets::load(std::path::Path::new(&fixture_site_root()))
+			.version();
+	let root = version.as_ref().expect("the fixture has a bundle").root();
+	let options = leptos::config::LeptosOptions::builder()
+		.output_name(monochange_shared::routing::WEBSITE_OUTPUT_NAME)
+		.site_root(fixture_site_root())
+		.build();
+	let html = render(move || {
+		provide_context(leptos_router::location::RequestUrl::new("/account"));
+		provide_context(version.clone());
+		let options = options.clone();
+		view! {
+			<FrontendStylesheet frontend=Frontend::WEBSITE />
+			<FrontendScripts options=options frontend=Frontend::WEBSITE />
+			<ManifestProbe />
+		}
+	})
+	.await;
+
+	for expected in [
+		format!("rel=\"stylesheet\" href=\"{root}/pkg/site/monochange_app.css\""),
+		format!("modulepreload\" href=\"{root}/pkg/site/monochange_app.js\""),
+		format!("href=\"{root}/pkg/site/monochange_app_bg.wasm\""),
+		// The loader imports the entry module, which resolves the split loader
+		// and every chunk next to itself.
+		format!("(\"{root}\", \"pkg/site\", \"monochange_app\", \"monochange_app_bg\", false);"),
+		// Leptos preloads lazy chunks from the manifest's prefix. It has to
+		// match the loader's URLs, or the browser downloads each chunk twice.
+		format!("{root}/pkg/site|"),
+	] {
+		assert!(html.contains(&expected), "missing {expected}: {html}");
+	}
+	assert!(!html.contains("\"/pkg/"), "{html}");
 }
 
 async fn probe_html(frontend: Frontend) -> String {
