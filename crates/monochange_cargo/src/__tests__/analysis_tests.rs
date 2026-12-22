@@ -1322,6 +1322,7 @@ fn module_changes(root: &str, sibling: &str, before: &str, after: &str) -> Vec<S
 			&[],
 			DetectionLevel::Signature,
 			&[Path::new("src/lib.rs"), Path::new("src/other.rs")].into(),
+			&SourceCache::default(),
 		);
 		assert!(warnings.is_empty(), "{warnings:?}");
 		symbols

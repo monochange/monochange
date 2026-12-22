@@ -1305,6 +1305,35 @@ fn prerelease_override_merge_apply_lane_and_dist_tag_helpers() {
 }
 
 #[test]
+fn sorted_manifests_under_returns_the_run_inside_one_workspace() {
+	let manifests = [
+		"/repo/Cargo.toml",
+		"/repo/app-extra/Cargo.toml",
+		"/repo/app/Cargo.toml",
+		"/repo/app/crates/core/Cargo.toml",
+		"/repo/zoo/Cargo.toml",
+	]
+	.map(PathBuf::from)
+	.to_vec();
+	let mut sorted = manifests.clone();
+	sorted.sort();
+	let under = |root: &str| {
+		crate::sorted_manifests_under(&sorted, Path::new(root))
+			.iter()
+			.map(|path| path.display().to_string())
+			.collect::<Vec<_>>()
+	};
+
+	assert_eq!(
+		under("/repo/app"),
+		["/repo/app/Cargo.toml", "/repo/app/crates/core/Cargo.toml"]
+	);
+	assert_eq!(under("/repo").len(), 5);
+	assert!(under("/repo/missing").is_empty());
+	assert!(under("/zzz").is_empty());
+}
+
+#[test]
 fn match_workspace_manifests_in_scan_covers_sorted_unsorted_excludes_and_fallbacks() {
 	let tempdir = tempfile::tempdir().unwrap_or_else(|error| panic!("tempdir: {error}"));
 	let root = crate::normalize_path(tempdir.path());

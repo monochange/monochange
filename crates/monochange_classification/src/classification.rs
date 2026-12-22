@@ -769,7 +769,19 @@ pub fn build_change_classification_report(
 	let pull_request = analyze_range(&analysis_session, &default_branch, &candidate.reference)?;
 	let source_base = resolve_merge_base(root, &default_branch, &candidate.source_reference)
 		.unwrap_or_else(|| default_branch.clone());
-	let source_delta = analyze_range(&analysis_session, &source_base, &candidate.source_reference)?;
+	let source_delta = if source_base == base_commit {
+		// Merging a branch into its own ancestor changes nothing, so the pull
+		// request and its source commits compare the same two trees.
+		ChangeAnalysis {
+			frame: ChangeFrame::CustomRange {
+				base: source_base.clone(),
+				head: candidate.source_reference.clone(),
+			},
+			..pull_request.clone()
+		}
+	} else {
+		analyze_range(&analysis_session, &source_base, &candidate.source_reference)?
+	};
 	let working_tree = working_tree_analysis(root, &options.head, &analysis_session)?;
 	let packages = pull_request.packages.clone();
 	let mut warnings = pull_request
@@ -818,6 +830,8 @@ pub fn build_change_classification_report(
 		selected_ids.extend(existing_changesets.keys().cloned());
 	}
 
+	// Packages released together have different tags on the same commit.
+	let mut release_commits = BTreeMap::<String, String>::new();
 	let mut release_analyses = BTreeMap::<String, (ChangeAnalysis, ChangeAnalysis)>::new();
 	let mut merged_tags: Option<Vec<String>> = None;
 	let mut package_reports = Vec::new();
@@ -908,17 +922,23 @@ pub fn build_change_classification_report(
 		}
 
 		if let Some(release) = &latest_release {
-			if !release_analyses.contains_key(release) {
+			let release_commit = release_commits.entry(release.clone()).or_insert_with(|| {
+				resolve_commit(root, release).unwrap_or_else(|_| release.clone())
+			});
+
+			if !release_analyses.contains_key(release_commit) {
 				let release_to_candidate =
 					analyze_range(&analysis_session, release, &candidate.reference)?;
 				let release_to_default =
 					analyze_range(&analysis_session, release, &default_branch)?;
-				release_analyses
-					.insert(release.clone(), (release_to_candidate, release_to_default));
+				release_analyses.insert(
+					release_commit.clone(),
+					(release_to_candidate, release_to_default),
+				);
 			}
 
 			let (release_to_candidate, release_to_default) = release_analyses
-				.get(release)
+				.get(release_commit)
 				.expect("release analysis was inserted before lookup");
 			comparisons.extend([
 				ResolvedComparison {
@@ -1372,7 +1392,8 @@ fn materialize_working_tree_commit(root: &Path, head: &str) -> MonochangeResult<
 	})?;
 	// patch-coverage:ignore-end
 	let index_path = temporary.path().join("index");
-	run_git_with_index(root, &index_path, &["read-tree", head])?;
+	let _ = monochange_core::git::copy_git_index(root, &index_path);
+	run_git_with_index(root, &index_path, &["read-tree", "--reset", head])?;
 	run_git_with_index(root, &index_path, &["add", "--all", "--", "."])?;
 	let tree = run_git_with_index(root, &index_path, &["write-tree"])?;
 	let tree = tree.trim();
@@ -1574,13 +1595,22 @@ fn existing_changesets_by_package(
 	let mut changesets = BTreeMap::<String, Vec<ExistingChangeset>>::new();
 	let mut warnings = Vec::new();
 
-	for path in paths
+	let paths = paths
 		.split_terminator('\0')
 		.map(PathBuf::from)
 		.filter(|path| is_changeset_path(path))
-	{
-		let object = format!("{candidate}:{}", path.display());
-		let loaded = run_git(root, &["cat-file", "blob", &object]).and_then(|contents| {
+		.collect::<Vec<_>>();
+	let objects = paths
+		.iter()
+		.map(|path| format!("{candidate}:{}", path.display()))
+		.collect::<Vec<_>>();
+	let texts = monochange_core::git::read_git_texts(root, &objects, u64::MAX)?;
+
+	for ((path, object), text) in paths.into_iter().zip(&objects).zip(texts) {
+		// The batch only says that an object is unreadable. Reading it alone
+		// gives the reason.
+		let contents = text.map_or_else(|| run_git(root, &["cat-file", "blob", object]), Ok);
+		let loaded = contents.and_then(|contents| {
 			monochange_config::load_changeset_contents_with_context(&path, &contents, &context)
 		});
 		match loaded {

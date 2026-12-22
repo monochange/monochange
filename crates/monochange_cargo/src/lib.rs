@@ -846,11 +846,19 @@ fn discover_cargo_packages_from_manifests_inner(
 	let mut packages = Vec::new();
 	let mut warnings = Vec::new();
 
+	let manifests_are_sorted = !workspace_manifests.is_empty() && all_manifests.is_sorted();
+
 	for (workspace_manifest, parsed) in workspace_manifests {
+		let workspace_root = workspace_manifest.parent().unwrap_or(root);
+		let candidate_manifests = if manifests_are_sorted {
+			monochange_core::sorted_manifests_under(all_manifests, workspace_root)
+		} else {
+			all_manifests
+		};
 		let (workspace_packages, workspace_warnings) = discover_workspace_packages_from_value(
 			workspace_manifest,
 			parsed,
-			all_manifests,
+			candidate_manifests,
 			&parsed_by_path,
 			root_filter
 				.as_ref()
