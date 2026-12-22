@@ -116,6 +116,77 @@ fn cohorts_list_json_inspects_valid_cut_cohorts_and_no_cohorts_baseline() {
 	insta::assert_json_snapshot!("cohorts_list_no_cohorts_json", legacy_parsed);
 }
 
+/// Render one invocation as a snapshot-friendly block of status and streams.
+fn invocation_report(root: &Path, args: &[&str]) -> String {
+	let output = run_monochange(root, args);
+
+	format!(
+		"success: {}\n----- stdout -----\n{}\n----- stderr -----\n{}",
+		output.status.success(),
+		stdout_str(&output),
+		stderr_str(&output)
+	)
+	.replace(&root.display().to_string(), "<WORKSPACE>")
+}
+
+#[rstest]
+#[case::run_default("run_default", &["cohorts"])]
+#[case::run_with_input("run_with_input", &["cohorts", "--team", "platform"])]
+#[case::run_alias("run_alias", &["run", "cohorts"])]
+#[case::command_help("command_help", &["cohorts", "--help"])]
+#[case::help_command("help_command", &["help", "cohorts"])]
+#[case::list_is_not_an_input("list_is_not_an_input", &["cohorts", "list"])]
+fn existing_cohorts_workflow_keeps_its_command_without_declared_cohorts(
+	#[case] name: &str,
+	#[case] args: &[&str],
+) {
+	let tempdir = setup_fixture_from(
+		env!("CARGO_MANIFEST_DIR"),
+		"cohorts/valid-no-cohorts-cli-workflow",
+	);
+
+	insta::assert_snapshot!(
+		format!("existing_cohorts_workflow_{name}"),
+		invocation_report(tempdir.path(), args)
+	);
+}
+
+#[rstest]
+#[case::list("list", &["cohorts", "list"])]
+#[case::bare("bare", &["cohorts"])]
+#[case::command_help("command_help", &["cohorts", "--help"])]
+#[case::run_alias("run_alias", &["run", "cohorts"])]
+fn declared_cohorts_keep_the_builtin_command_over_a_cohorts_workflow(
+	#[case] name: &str,
+	#[case] args: &[&str],
+) {
+	let tempdir = setup_fixture_from(
+		env!("CARGO_MANIFEST_DIR"),
+		"cohorts/valid-cohorts-cli-workflow",
+	);
+
+	insta::assert_snapshot!(
+		format!("declared_cohorts_with_workflow_{name}"),
+		invocation_report(tempdir.path(), args)
+	);
+}
+
+#[rstest]
+#[case::legacy_workflow("legacy_workflow", "cohorts/valid-no-cohorts-cli-workflow")]
+#[case::declared_cohorts("declared_cohorts", "cohorts/valid-cohorts-cli-workflow")]
+#[case::no_workflow("no_workflow", "cohorts/valid-no-cohorts")]
+fn root_help_lists_the_cohorts_command_that_runs(#[case] name: &str, #[case] fixture: &str) {
+	let tempdir = setup_fixture_from(env!("CARGO_MANIFEST_DIR"), fixture);
+	let help = run_monochange(tempdir.path(), &["--help"]);
+	let cohorts_rows = stdout_str(&help)
+		.lines()
+		.filter(|line| line.trim_start().starts_with("cohorts "))
+		.collect::<Vec<_>>()
+		.join("\n");
+
+	insta::assert_snapshot!(format!("root_help_cohorts_rows_{name}"), cohorts_rows);
+}
+
 #[test]
 fn no_cohorts_workspace_passes_validate_and_dry_run_prepare() {
 	let tempdir = setup_fixture_from(env!("CARGO_MANIFEST_DIR"), "cohorts/valid-no-cohorts");

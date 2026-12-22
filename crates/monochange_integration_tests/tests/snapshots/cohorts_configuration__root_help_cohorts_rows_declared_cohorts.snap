@@ -1,0 +1,6 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_configuration.rs
+expression: "cohorts_rows"
+---
+  cohorts      Inspect configured release cohorts
+  cohorts      inspect delivery teams (run it with `monochange run cohorts`)

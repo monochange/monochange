@@ -270,3 +270,41 @@ fn cohorts_cli_subcommand_config_help_and_validation_issues_cover_all_entry_poin
 	assert_eq!(rolling_errors.len(), 1);
 	assert!(rolling_errors[0].contains("cohort-scoped release planning is not available yet"));
 }
+
+#[test]
+fn cohorts_workflow_owns_the_command_only_without_declared_cohorts() {
+	let owns_cohorts = |fixture: &str| {
+		let root = cohort_fixture(fixture);
+		let cli = crate::cli::cli_commands_for_root(&root);
+
+		crate::cli::workflow_owns_cohorts(&root, &cli)
+	};
+
+	assert!(owns_cohorts("valid-no-cohorts-cli-workflow"));
+	assert!(!owns_cohorts("valid-cohorts-cli-workflow"));
+	assert!(!owns_cohorts("valid-no-cohorts"));
+	assert!(!owns_cohorts("valid-rolling-and-groups"));
+}
+
+#[test]
+fn cohorts_snapshot_describes_the_command_that_runs() {
+	let cohorts_subcommands = |fixture: &str| {
+		let root = cohort_fixture(fixture);
+		let cli = crate::cli::cli_commands_for_root(&root);
+		let command =
+			crate::cli::build_snapshot_command("monochange", &root, &cli, &["cohorts".to_string()]);
+
+		command
+			.find_subcommand("cohorts")
+			.expect("cohorts command should exist")
+			.get_subcommands()
+			.map(|subcommand| subcommand.get_name().to_string())
+			.collect::<Vec<_>>()
+	};
+
+	assert!(cohorts_subcommands("valid-no-cohorts-cli-workflow").is_empty());
+	assert_eq!(
+		cohorts_subcommands("valid-cohorts-cli-workflow"),
+		vec!["list"]
+	);
+}

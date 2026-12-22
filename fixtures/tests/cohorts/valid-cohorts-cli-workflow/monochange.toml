@@ -1,0 +1,32 @@
+[defaults]
+package_type = "cargo"
+
+[package.app]
+path = "crates/app"
+
+[package.core]
+path = "crates/core"
+version_format = "primary"
+
+[source]
+provider = "github"
+owner = "acme"
+repo = "legacy"
+
+[source.pull_requests]
+enabled = true
+strategy = "rolling"
+base = "main"
+branch_prefix = "monochange/release"
+
+[cohort.apps]
+members = ["app"]
+
+[cli.cohorts]
+help_text = "inspect delivery teams"
+inputs = [
+	{ name = "team", type = "string", default = "all", help_text = "Team to inspect" },
+]
+steps = [
+	{ type = "Command", name = "teams", shell = true, inputs = { team = "{{ inputs.team }}" }, command = "printf 'existing-workflow team={{ inputs.team }}'" },
+]

@@ -8,6 +8,7 @@ use clap::ArgAction;
 use clap::ColorChoice;
 use clap::Command;
 use monochange_config::load_cli_commands;
+use monochange_config::load_declared_cohorts;
 use monochange_core::CliCommandDefinition;
 use monochange_core::CliInputDefinition;
 use monochange_core::CliInputKind;
@@ -116,7 +117,7 @@ pub(crate) fn apply_runtime_prepare_release_output_formats(cli: &mut [CliCommand
 
 pub(crate) fn build_command_for_root(bin_name: &'static str, root: &Path) -> Command {
 	let cli = cli_commands_for_root(root);
-	build_command_with_cli(bin_name, &cli)
+	build_workspace_command(bin_name, root, &cli)
 }
 
 /// Color theme for monochange CLI help output.
@@ -227,7 +228,26 @@ pub(crate) fn build_command_with_cli(
 	bin_name: &'static str,
 	cli: &[CliCommandDefinition],
 ) -> Command {
-	build_command_with_workflows(bin_name, cli, true)
+	build_command_with_workflows(bin_name, cli, true, false)
+}
+
+/// Whether a `[cli.cohorts]` workflow keeps running as `monochange cohorts`.
+///
+/// Workspaces could define this workflow before the built-in command existed,
+/// so it keeps the name until the workspace opts into `[cohort.*]`. The
+/// configuration is only read when the workflow exists.
+pub(crate) fn workflow_owns_cohorts(root: &Path, cli: &[CliCommandDefinition]) -> bool {
+	cli.iter().any(|cli_command| cli_command.name == "cohorts")
+		&& load_declared_cohorts(root).is_ok_and(|cohorts| cohorts.is_empty())
+}
+
+/// Build the command for the workspace at `root`, whose workflows are `cli`.
+pub(crate) fn build_workspace_command(
+	bin_name: &'static str,
+	root: &Path,
+	cli: &[CliCommandDefinition],
+) -> Command {
+	build_command_with_workflows(bin_name, cli, true, workflow_owns_cohorts(root, cli))
 }
 
 /// Build the command a CLI surface snapshot describes.
@@ -237,13 +257,16 @@ pub(crate) fn build_command_with_cli(
 /// starts with one of them.
 pub(crate) fn build_snapshot_command(
 	bin_name: &'static str,
+	root: &Path,
 	cli: &[CliCommandDefinition],
 	path: &[String],
 ) -> Command {
 	let names_workflow = path
 		.first()
 		.is_some_and(|first| cli.iter().any(|cli_command| cli_command.name == *first));
-	build_command_with_workflows(bin_name, cli, names_workflow)
+	let cohorts_workflow = names_workflow && workflow_owns_cohorts(root, cli);
+
+	build_command_with_workflows(bin_name, cli, names_workflow, cohorts_workflow)
 }
 
 #[allow(clippy::redundant_closure_for_method_calls)]
@@ -251,6 +274,7 @@ fn build_command_with_workflows(
 	bin_name: &'static str,
 	cli: &[CliCommandDefinition],
 	top_level_workflows: bool,
+	cohorts_workflow: bool,
 ) -> Command {
 	let mut command = Command::new(bin_name)
 		.version(env!("CARGO_PKG_VERSION"))
@@ -401,7 +425,7 @@ The starter config does not generate [cli.*] command aliases.",
 		.subcommand(build_migrate_subcommand())
 		.subcommand(build_lint_subcommand())
 		.subcommand(build_versions_subcommand())
-		.subcommand(build_cohorts_subcommand())
+		.subcommands((!cohorts_workflow).then(build_cohorts_subcommand))
 		.subcommand(build_publish_subcommand())
 		.subcommand(build_gh_subcommand())
 		.subcommands(build_top_level_step_alias_subcommands())

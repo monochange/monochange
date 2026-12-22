@@ -1,0 +1,5 @@
+---
+core: patch
+---
+
+Legacy patch.

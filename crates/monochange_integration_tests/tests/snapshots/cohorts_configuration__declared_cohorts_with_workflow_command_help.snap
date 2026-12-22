@@ -1,0 +1,32 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_configuration.rs
+expression: "invocation_report(tempdir.path(), args)"
+---
+success: true
+----- stdout -----
+Inspect configured release cohorts
+
+Usage: monochange cohorts [OPTIONS] <COMMAND>
+
+Commands:
+  list  List configured release cohorts and their pending changesets
+
+Options:
+  -h, --help  Print help
+
+Global Options:
+  -q, --quiet                     Suppress result, progress, and diagnostic output without changing execution
+  -v, --verbose                   Show full result lists and logs, every step timing, and progress notes
+      --color <WHEN>              Control when output uses color; `auto` honors NO_COLOR, CLICOLOR, and CLICOLOR_FORCE [possible values: auto, always, never]
+      --progress-format <FORMAT>  Control progress output on stderr [possible values: auto, unicode, ascii, json]
+      --jq <EXPRESSION>           Filter explicit JSON output; requires `--format json` or `--format json-min`
+      --snapshot                  Print a normalized JSON snapshot for this command subtree
+
+Examples:
+  monochange cohorts list
+  monochange cohorts list --format json
+
+Configure opt-in release cohorts under `[cohort.<id>]` in `monochange.toml`. Set `cross_cohort_bumps` on the consuming cohort that would receive a propagated bump (`"handoff"` default, `"ignore"`, or `"error"`). Override only changed keys under `[cohort.<id>.pull_requests]` (omitted keys inherit `[source.pull_requests]`; `enabled`, `base`, `branch_prefix`, and `sync` stay global). For multiple cutting cohorts sharing a global branch template, override only `[cohort.<id>.pull_requests.cut].branch_template = "release/{{ cohort }}/{{ cut_id }}"`. Cohort-scoped release planning and cut-strategy cohort releases are not enabled yet.
+
+
+----- stderr -----

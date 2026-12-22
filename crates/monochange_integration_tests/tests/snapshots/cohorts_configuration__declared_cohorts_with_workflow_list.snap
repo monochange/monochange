@@ -1,0 +1,17 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_configuration.rs
+expression: "invocation_report(tempdir.path(), args)"
+---
+success: true
+----- stdout -----
+Cohorts (2)
+  Cohort   Members  Pending  Strategy  Cross-cohort  Latest  Release branch
+  default  core     1        rolling   handoff       yes     monochange/release/release
+  apps     app      0        rolling   handoff       no      monochange/release/apps
+
+Pending changesets (1)
+  default: .changeset/core.md
+
+• Release cohorts · 2 cohorts · 1 pending changeset
+
+----- stderr -----

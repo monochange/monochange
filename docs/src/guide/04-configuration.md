@@ -686,6 +686,8 @@ monochange cohorts list
 monochange cohorts list --format json
 ```
 
+A workspace that already defines a `[cli.cohorts]` workflow keeps running it as `monochange cohorts` until it declares its first `[cohort.<id>]`. From then on `monochange cohorts` is the built-in command, and the workflow stays available as `monochange run cohorts`.
+
 Run `monochange format` to sort cohort tables and members, then `monochange format --check` to verify.
 
 <!-- {/configurationReleaseCohortsSnippet} -->

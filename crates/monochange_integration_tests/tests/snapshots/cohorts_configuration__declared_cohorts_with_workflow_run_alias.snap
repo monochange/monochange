@@ -1,0 +1,10 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_configuration.rs
+expression: "invocation_report(tempdir.path(), args)"
+---
+success: true
+----- stdout -----
+Log
+  existing-workflow team=all
+
+----- stderr -----
