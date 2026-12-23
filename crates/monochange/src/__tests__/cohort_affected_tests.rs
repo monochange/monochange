@@ -1038,3 +1038,20 @@ async fn a_workspace_without_commits_has_no_missing_changesets() {
 
 	assert_eq!(missing_changesets(root, "backend").await, None);
 }
+
+/// An unreadable commit says nothing about its changesets, so it must not look
+/// like a branch without commits.
+#[rstest]
+#[case::invalid_branch(".git/refs/heads/main", "invalid")]
+#[case::empty_branch(".git/refs/heads/main", "")]
+#[case::missing_commit(".git/refs/heads/main", BLOB)]
+#[case::invalid_head(".git/HEAD", "invalid")]
+#[tokio::test]
+async fn an_unreadable_commit_stops_the_cohort(#[case] file: &str, #[case] contents: &str) {
+	let tempdir = workspace();
+	let root = tempdir.path();
+	write(root, file, contents);
+	let error = missing_changesets(root, "backend").await.expect("error");
+
+	assert!(error.contains("failed to"), "{error}");
+}

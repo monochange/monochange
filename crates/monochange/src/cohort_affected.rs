@@ -51,7 +51,7 @@ use crate::cohort::load_pending_changesets;
 use crate::cohort_fence::owner_id;
 use crate::cohort_fence::releasing_owners;
 use crate::cohort_fence::required_owners;
-use crate::git_support::git_head_commit;
+use crate::git_support::git_checked_out_branch;
 use crate::git_support::git_is_ancestor;
 use crate::output::text::Outcome;
 use crate::output::text::TableCell;
@@ -192,7 +192,7 @@ impl WorkspaceChanges {
 				commit,
 				"HEAD",
 			],
-			"failed to compare the workspace with the `--since` commit",
+			"failed to compare the workspace with an earlier commit",
 		)
 		.await?;
 		let prefix = read_only_git_stdout(
@@ -561,8 +561,11 @@ pub(crate) async fn ensure_committed_changesets_exist(
 	loaded: &LoadedWorkspaceConfiguration,
 	cohort: &CohortSelector,
 ) -> MonochangeResult<()> {
-	// Without a commit, there are no committed changesets.
-	if git_head_commit(root).await.is_err() {
+	// Git reports a broken branch like one without commits, except when it reads
+	// which branch is checked out.
+	let head = read_only_git(root, &["rev-parse", "--verify", "--quiet", "HEAD"]).await?;
+
+	if head.status.code() == Some(1) && git_checked_out_branch(root).await?.is_some() {
 		return Ok(());
 	}
 
