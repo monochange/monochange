@@ -540,6 +540,361 @@ async fn compute_cut_status_banner_counts_commits_and_filters_consumed_changeset
 	assert!(banner.contains("`/refresh`"));
 }
 
+const COHORT_BANNER_CONFIG: &str = r#"[defaults]
+package_type = "cargo"
+
+[source]
+provider = "github"
+owner = "monochange"
+repo = "monochange"
+
+[package.api]
+path = "crates/api"
+additional_paths = ["deploy/api/**"]
+ignored_paths = ["notes/**"]
+
+[package.sdk-core]
+path = "crates/sdk-core"
+
+[package.sdk-web]
+path = "crates/sdk-web"
+
+[package.tool]
+path = "crates/tool"
+
+[group.sdk]
+packages = ["sdk-core", "sdk-web"]
+
+[cohort.backend]
+members = ["api"]
+
+[cohort.sdk-release]
+members = ["sdk"]
+"#;
+
+/// Create a workspace with the cohorts `backend` (`api`), `sdk-release` (the
+/// `sdk` group), and `default` (`tool`). Returns it with the cut base commit.
+fn init_cohort_repo() -> (tempfile::TempDir, String) {
+	let repo = init_git_repo();
+	let root = repo.path();
+
+	for package in ["api", "sdk-core", "sdk-web", "tool"] {
+		let directory = root.join("crates").join(package);
+		std::fs::create_dir_all(&directory).unwrap();
+		std::fs::write(
+			directory.join("Cargo.toml"),
+			format!("[package]\nname = \"{package}\"\nversion = \"1.0.0\"\n"),
+		)
+		.unwrap();
+	}
+
+	std::fs::write(root.join("monochange.toml"), COHORT_BANNER_CONFIG).unwrap();
+	run_git(root, &["add", "-A"]);
+	run_git(root, &["commit", "-m", "chore: add workspace"]);
+	let cut_base = git_rev(root, "HEAD");
+
+	(repo, cut_base)
+}
+
+fn commit_files(root: &Path, files: &[(&str, &str)]) {
+	for (path, contents) in files {
+		let path = root.join(path);
+		std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+		std::fs::write(path, contents).unwrap();
+	}
+
+	run_git(root, &["add", "-A"]);
+	run_git(root, &["commit", "-m", "change files"]);
+}
+
+fn changeset(target: &str) -> String {
+	format!("---\n{target}: minor\n---\n\n# Change {target}\n")
+}
+
+fn cut_metadata(cut_base_commit: &str) -> CutMetadata {
+	CutMetadata {
+		cut_id: "v1.1.0".to_string(),
+		cut_base_branch: "release/v1.1.0".to_string(),
+		cut_base_commit: cut_base_commit.to_string(),
+		head_branch: "monochange/release/v1.1.0".to_string(),
+		base_branch: "main".to_string(),
+		release_commit: None,
+		targets: vec!["core@1.1.0".to_string()],
+	}
+}
+
+async fn try_cohort_banner(root: &Path, cut_base: &str, cohort: &str) -> MonochangeResult<String> {
+	let loaded = monochange_config::load_workspace_configuration_with_cohorts(root).unwrap();
+	let cohort = CohortSelector::parse(cohort).unwrap();
+
+	compute_cohort_cut_status_banner(
+		root,
+		&loaded,
+		&cohort,
+		&cut_metadata(cut_base),
+		"refs/heads/main",
+		"/refresh",
+	)
+	.await
+}
+
+/// Assert how many commits the banner of `cohort` counts, and its changesets.
+async fn assert_cohort_banner(
+	root: &Path,
+	cut_base: &str,
+	cohort: &str,
+	commits: usize,
+	changesets: &[&str],
+) {
+	let banner = try_cohort_banner(root, cut_base, cohort).await.unwrap();
+	let counts = match commits {
+		0 => "up to date with `main`".to_string(),
+		1 => "**1 newer commit** (".to_string(),
+		count => format!("**{count} newer commits** ("),
+	};
+	let listed = banner
+		.lines()
+		.filter_map(|line| line.strip_prefix("> - `")?.strip_suffix('`'))
+		.collect::<Vec<_>>();
+
+	assert!(banner.contains(&counts), "{cohort}: {banner}");
+	assert_eq!(listed, changesets, "{cohort}: {banner}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cohort_banner_ignores_commits_of_other_cohorts() {
+	let (repo, cut_base) = init_cohort_repo();
+	let root = repo.path();
+	let sdk = changeset("sdk");
+
+	commit_files(
+		root,
+		&[
+			("crates/sdk-core/src/lib.rs", "one"),
+			(".changeset/sdk.md", sdk.as_str()),
+		],
+	);
+	commit_files(root, &[("crates/sdk-web/src/lib.rs", "two")]);
+	commit_files(root, &[("README.md", "no package owns this")]);
+
+	assert_cohort_banner(root, &cut_base, "backend", 0, &[]).await;
+	assert_cohort_banner(root, &cut_base, "default", 0, &[]).await;
+	assert_cohort_banner(root, &cut_base, "sdk-release", 2, &[".changeset/sdk.md"]).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cohort_banner_counts_a_shared_commit_once_for_each_cohort() {
+	let (repo, cut_base) = init_cohort_repo();
+	let root = repo.path();
+	let api = changeset("api");
+	let tool = changeset("tool");
+
+	commit_files(
+		root,
+		&[
+			("crates/api/src/a.rs", "a"),
+			("crates/api/src/b.rs", "b"),
+			("crates/tool/src/lib.rs", "tool"),
+			(".changeset/api.md", api.as_str()),
+			(".changeset/tool.md", tool.as_str()),
+		],
+	);
+
+	assert_cohort_banner(root, &cut_base, "backend", 1, &[".changeset/api.md"]).await;
+	assert_cohort_banner(root, &cut_base, "default", 1, &[".changeset/tool.md"]).await;
+	assert_cohort_banner(root, &cut_base, "sdk-release", 0, &[]).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cohort_banner_uses_configured_paths_groups_and_default_ownership() {
+	let (repo, cut_base) = init_cohort_repo();
+	let root = repo.path();
+	let member = changeset("sdk-web");
+	let tool = changeset("tool");
+
+	// `additional_paths` belong to the package, `ignored_paths` do not.
+	commit_files(root, &[("deploy/api/service.yaml", "a")]);
+	commit_files(root, &[("crates/api/notes/todo.md", "b")]);
+	// A changeset alone counts for the cohort of its target. Files that planning
+	// does not read are not changesets.
+	commit_files(root, &[(".changeset/member.md", member.as_str())]);
+	commit_files(root, &[(".changeset/tool \u{e9}.md", tool.as_str())]);
+	commit_files(
+		root,
+		&[
+			(".changeset/config.json", "{}"),
+			(".changeset/archive/old.md", "not a changeset"),
+		],
+	);
+
+	assert_cohort_banner(root, &cut_base, "backend", 1, &[]).await;
+	assert_cohort_banner(root, &cut_base, "sdk-release", 1, &[".changeset/member.md"]).await;
+	assert_cohort_banner(
+		root,
+		&cut_base,
+		"default",
+		1,
+		&[".changeset/tool \u{e9}.md"],
+	)
+	.await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cohort_banner_counts_merged_commits_without_the_merge_itself() {
+	let (repo, cut_base) = init_cohort_repo();
+	let root = repo.path();
+
+	run_git(root, &["checkout", "-b", "feature"]);
+	commit_files(root, &[("crates/api/src/lib.rs", "feature")]);
+	run_git(root, &["checkout", "main"]);
+	commit_files(root, &[("crates/tool/src/lib.rs", "tool")]);
+	run_git(root, &["merge", "--no-ff", "--no-edit", "feature"]);
+	run_git(root, &["commit", "--allow-empty", "-m", "empty"]);
+
+	assert_cohort_banner(root, &cut_base, "backend", 1, &[]).await;
+	assert_cohort_banner(root, &cut_base, "default", 1, &[]).await;
+
+	// A merge that changes a file on its own does count.
+	run_git(root, &["checkout", "-b", "docs", "main"]);
+	commit_files(root, &[("README.md", "docs")]);
+	run_git(root, &["checkout", "main"]);
+	run_git(root, &["merge", "--no-ff", "--no-commit", "docs"]);
+	commit_files(root, &[("crates/api/src/lib.rs", "changed while merging")]);
+
+	assert_cohort_banner(root, &cut_base, "backend", 2, &[]).await;
+	assert_cohort_banner(root, &cut_base, "default", 1, &[]).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cohort_banner_lists_modified_changesets_but_not_consumed_or_deleted_ones() {
+	let (repo, _) = init_cohort_repo();
+	let root = repo.path();
+	let api = changeset("api");
+	let edited = format!("{api}\nMore detail.\n");
+
+	commit_files(
+		root,
+		&[
+			(".changeset/deleted.md", api.as_str()),
+			(".changeset/edited.md", api.as_str()),
+			(".changeset/unchanged.md", api.as_str()),
+		],
+	);
+	let cut_base = git_rev(root, "HEAD");
+
+	std::fs::remove_file(root.join(".changeset/deleted.md")).unwrap();
+	commit_files(
+		root,
+		&[
+			(".changeset/edited.md", edited.as_str()),
+			(".changeset/own-consumed.md", api.as_str()),
+			(".changeset/legacy-consumed.md", api.as_str()),
+		],
+	);
+	commit_files(root, &[(".changeset/own-consumed.md", edited.as_str())]);
+
+	// One release belongs to the cohort, the other predates its cohorts.
+	for (cohort, version, consumed) in [
+		(Some("backend"), "1.2.0", ".changeset/own-consumed.md"),
+		(None, "1.1.0", ".changeset/legacy-consumed.md"),
+	] {
+		run_git(root, &["checkout", "--detach", "main"]);
+		let tag = format!("api/v{version}");
+		let mut record = monochange_core::cohort::CohortReleaseRecord::from(sample_release_record(
+			version,
+			&tag,
+			"2026-06-01T00:00:00Z",
+			Some(&cut_base),
+			None,
+			vec![PathBuf::from(consumed)],
+			"## Release\n",
+		));
+		record.cohort = cohort.map(ToString::to_string);
+		let paths = ReleasePaths::from_record(root, &record.record);
+		let json = serde_json::to_string_pretty(&record).unwrap();
+		std::fs::create_dir_all(paths.absolute.parent().unwrap()).unwrap();
+		std::fs::write(&paths.absolute, json).unwrap();
+		run_git(root, &["add", "-A"]);
+		run_git(root, &["commit", "-m", "chore(release): api"]);
+		run_git(root, &["tag", &tag]);
+	}
+	run_git(root, &["checkout", "main"]);
+
+	assert_cohort_banner(root, &cut_base, "backend", 1, &[".changeset/edited.md"]).await;
+	assert_cohort_banner(root, &cut_base, "default", 0, &[]).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cohort_banner_reads_changesets_from_the_base_ref() {
+	let (repo, cut_base) = init_cohort_repo();
+	let root = repo.path();
+	let api = changeset("api");
+	let tool = changeset("tool");
+
+	commit_files(
+		root,
+		&[
+			(".changeset/removed.md", api.as_str()),
+			(".changeset/retargeted.md", api.as_str()),
+		],
+	);
+	// Neither another branch nor uncommitted edits change what `main` holds.
+	run_git(root, &["checkout", "-b", "other"]);
+	commit_files(root, &[(".changeset/other-branch.md", api.as_str())]);
+	std::fs::remove_file(root.join(".changeset/removed.md")).unwrap();
+	std::fs::write(root.join(".changeset/retargeted.md"), tool).unwrap();
+	std::fs::write(root.join(".changeset/untracked.md"), api).unwrap();
+
+	assert_cohort_banner(
+		root,
+		&cut_base,
+		"backend",
+		1,
+		&[".changeset/removed.md", ".changeset/retargeted.md"],
+	)
+	.await;
+	assert_cohort_banner(root, &cut_base, "default", 0, &[]).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cohort_banner_rejects_changesets_without_a_known_cohort() {
+	let (repo, cut_base) = init_cohort_repo();
+	let root = repo.path();
+
+	commit_files(root, &[(".changeset/broken.md", "no frontmatter")]);
+	let error = try_cohort_banner(root, &cut_base, "backend")
+		.await
+		.unwrap_err();
+	assert!(error.to_string().contains("broken.md"), "{error}");
+
+	std::fs::write(root.join(".changeset/broken.md"), [0xff, 0xfe]).unwrap();
+	run_git(root, &["commit", "-am", "binary changeset"]);
+	let error = try_cohort_banner(root, &cut_base, "backend")
+		.await
+		.unwrap_err();
+	assert!(error.to_string().contains("as text"), "{error}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cohort_banner_without_cohorts_matches_the_workspace_banner() {
+	let (repo, cut_base) = init_cohort_repo();
+	let root = repo.path();
+	let (without_cohorts, _) = COHORT_BANNER_CONFIG.split_once("[cohort.backend]").unwrap();
+	let sdk = changeset("sdk");
+
+	commit_files(root, &[("monochange.toml", without_cohorts)]);
+	commit_files(root, &[(".changeset/sdk.md", sdk.as_str())]);
+
+	let metadata = cut_metadata(&cut_base);
+	let expected = compute_cut_status_banner(root, &metadata, "refs/heads/main", "/refresh", None)
+		.await
+		.unwrap();
+	let actual = try_cohort_banner(root, &cut_base, "default").await.unwrap();
+
+	assert_eq!(actual, expected);
+	assert!(actual.contains("**2 newer commits** (1 changeset)"));
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn execute_sync_release_supports_none_bookkeeping_semantic_and_merge_pr_bridge() {
 	let repo = init_git_repo();

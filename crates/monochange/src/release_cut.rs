@@ -10,10 +10,15 @@ use std::path::PathBuf;
 
 use monochange_changelog::changelog_contains_version;
 use monochange_changelog::insert_changelog_section;
+use monochange_config::LoadedWorkspaceConfiguration;
+use monochange_config::build_changeset_load_context_with_cohorts;
+use monochange_config::load_changeset_contents_with_context;
 use monochange_core::BumpSeverity;
 use monochange_core::CommitMessage;
 use monochange_core::MonochangeError;
 use monochange_core::MonochangeResult;
+use monochange_core::PackagePathMatch;
+use monochange_core::PackagePathMatcher;
 use monochange_core::ReleaseDecision;
 use monochange_core::ReleasePlan;
 use monochange_core::ReleaseRecord;
@@ -22,6 +27,7 @@ use monochange_core::SourceConfiguration;
 use monochange_core::SyncMode;
 use monochange_core::WorkspaceConfiguration;
 use monochange_core::cohort::CohortSelector;
+use monochange_core::git::read_git_texts;
 use monochange_core::relative_to_root;
 use monochange_hosting::cut::CutMetadata;
 use monochange_hosting::cut::CutStatusBanner;
@@ -32,9 +38,14 @@ use serde::Serialize;
 
 use crate::FileUpdate;
 use crate::OutputFormat;
+use crate::changeset_policy::configuration_package_records;
+use crate::changeset_policy::is_changeset_markdown_path;
+use crate::cohort::changeset_cohorts;
 use crate::git_support::git_added_changesets_between;
+use crate::git_support::git_changeset_blobs_between;
 use crate::git_support::git_commit_count_between;
 use crate::git_support::git_commit_paths;
+use crate::git_support::git_count_commits_touching;
 use crate::git_support::git_create_bridge_commit;
 use crate::git_support::git_head_commit;
 use crate::git_support::git_merged_tags;
@@ -431,14 +442,152 @@ pub(crate) async fn compute_cut_status_banner(
 			.collect()
 	};
 
-	Ok(render_cut_status_banner(&CutStatusBanner {
+	Ok(render_status_banner(
+		metadata,
+		commits_behind,
+		pending_changesets,
+		refresh_command,
+	))
+}
+
+/// Compute and render the sticky status banner for `cohort`'s open cut PR
+/// relative to `base_ref`.
+///
+/// The banner lists the cohort's pending changesets. It counts the commits that
+/// touch one of them or a path owned by one of the cohort's packages. Changesets
+/// are read from `base_ref`, so uncommitted edits do not matter. Without declared
+/// cohorts this is [`compute_cut_status_banner`].
+///
+/// # Errors
+///
+/// Returns an error if git cannot compare the cut with `base_ref`, or if a
+/// pending changeset cannot be read or parsed and its cohort is unknown.
+pub(crate) async fn compute_cohort_cut_status_banner(
+	root: &Path,
+	loaded: &LoadedWorkspaceConfiguration,
+	cohort: &CohortSelector,
+	metadata: &CutMetadata,
+	base_ref: &str,
+	refresh_command: &str,
+) -> MonochangeResult<String> {
+	if !loaded.has_cohorts() {
+		return compute_cut_status_banner(root, metadata, base_ref, refresh_command, None).await;
+	}
+
+	let cut_base_commit = &metadata.cut_base_commit;
+	let pending_changesets =
+		pending_cohort_changesets(root, loaded, cohort, cut_base_commit, base_ref).await?;
+	let package_matchers = loaded
+		.configuration
+		.packages
+		.iter()
+		.filter(|package| loaded.cohort_for_package(&package.id) == cohort.id())
+		.map(|package| {
+			PackagePathMatcher::new(
+				&package.id,
+				&package.path,
+				&package.additional_paths,
+				&package.ignored_paths,
+			)
+		})
+		.collect::<Vec<_>>();
+
+	// A package at the repository root also matches `.changeset`, but a changeset
+	// belongs to the cohort of its targets.
+	let commits_behind = git_count_commits_touching(root, cut_base_commit, base_ref, |path| {
+		if is_changeset_markdown_path(path) {
+			return pending_changesets.iter().any(|pending| pending == path);
+		}
+
+		package_matchers
+			.iter()
+			.any(|matcher| matcher.classify(Path::new(path)) == PackagePathMatch::Touched)
+	})
+	.await?;
+
+	Ok(render_status_banner(
+		metadata,
+		commits_behind,
+		pending_changesets,
+		refresh_command,
+	))
+}
+
+/// List `cohort`'s changesets that `base_ref` adds or modifies since the cut and
+/// that no unsynced published release consumed.
+async fn pending_cohort_changesets(
+	root: &Path,
+	loaded: &LoadedWorkspaceConfiguration,
+	cohort: &CohortSelector,
+	cut_base_commit: &str,
+	base_ref: &str,
+) -> MonochangeResult<Vec<String>> {
+	let mut changesets = git_changeset_blobs_between(root, cut_base_commit, base_ref).await?;
+
+	if changesets.is_empty() {
+		return Ok(Vec::new());
+	}
+
+	let sorted_tags = load_sorted_tags(root).await;
+	let mut unsynced =
+		collect_unsynced_published_releases_for_cohort(root, &sorted_tags, cohort).await?;
+
+	// Releases from before the workspace declared cohorts belong to `default`,
+	// and may have consumed changesets that this cohort owns now.
+	if !cohort.is_default() {
+		unsynced.extend(collect_unsynced_published_releases(root, &sorted_tags).await?);
+	}
+
+	let consumed = unsynced_consumed_changeset_paths(root, &unsynced);
+	changesets.retain(|(path, _)| !consumed.contains(Path::new(path)));
+
+	let (paths, blobs): (Vec<_>, Vec<_>) = changesets.into_iter().unzip();
+	let git_root = root.to_path_buf();
+	let texts = tokio::task::spawn_blocking(move || read_git_texts(&git_root, &blobs, u64::MAX))
+		.await
+		.map_err(|error| {
+			MonochangeError::Io(format!("failed to join git cat-file task: {error}"))
+		})??;
+
+	let packages = configuration_package_records(&loaded.configuration);
+	let context = build_changeset_load_context_with_cohorts(
+		&loaded.configuration,
+		&packages,
+		&loaded.cohorts,
+	);
+	let mut pending = Vec::new();
+
+	for (path, text) in paths.into_iter().zip(texts) {
+		let contents = text.ok_or_else(|| {
+			MonochangeError::Discovery(format!(
+				"failed to read changeset `{path}` at `{base_ref}` as text"
+			))
+		})?;
+		let changeset =
+			load_changeset_contents_with_context(&root.join(&path), &contents, &context)?;
+
+		if changeset_cohorts(loaded, &changeset).contains(cohort.id()) {
+			pending.push(path);
+		}
+	}
+
+	Ok(pending)
+}
+
+fn render_status_banner(
+	metadata: &CutMetadata,
+	commits_behind: usize,
+	pending_changesets: Vec<String>,
+	refresh_command: &str,
+) -> String {
+	render_cut_status_banner(&CutStatusBanner {
 		cut_id: metadata.cut_id.clone(),
 		cut_base_commit: metadata.cut_base_commit.clone(),
 		base_branch: metadata.base_branch.clone(),
 		commits_behind,
 		pending_changesets,
 		refresh_command: refresh_command.to_string(),
-	}))
+	})
 }
 
 /// Execute `SyncRelease`: replay published cut release bookkeeping onto the current branch.

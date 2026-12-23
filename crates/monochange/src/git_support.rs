@@ -725,6 +725,106 @@ pub(crate) async fn git_added_changesets_between(
 	Ok(paths)
 }
 
+/// Count the commits in `from..to` that change at least one path accepted by
+/// `touches`. Paths are relative to `root`.
+///
+/// A merge commit only counts for paths that differ from all of its parents,
+/// because the merged commits already account for everything else.
+#[must_use = "the commit count result must be checked"]
+pub(crate) async fn git_count_commits_touching(
+	root: &Path,
+	from: &str,
+	to: &str,
+	touches: impl Fn(&str) -> bool,
+) -> MonochangeResult<usize> {
+	let range = format!("{from}..{to}");
+	let output = run_git_capture(
+		root,
+		&[
+			"log",
+			"-z",
+			"--raw",
+			"-c",
+			"--no-renames",
+			"--relative",
+			"--no-show-signature",
+			"--format=%H",
+			"--end-of-options",
+			&range,
+			"--",
+		],
+		"failed to list commits between refs",
+	)
+	.await?;
+	let mut fields = output.split('\0');
+	let mut count = 0;
+	let mut is_counted = false;
+
+	// Each commit id is followed by `:<modes> <blobs> <status>` and path pairs.
+	while let Some(field) = fields.next() {
+		let field = field.trim_start_matches('\n');
+
+		if field.starts_with(':') {
+			if fields.next().is_some_and(&touches) && !is_counted {
+				is_counted = true;
+				count += 1;
+			}
+		} else if !field.is_empty() {
+			is_counted = false;
+		}
+	}
+
+	Ok(count)
+}
+
+/// List the changesets that `to` adds or modifies compared with `from`, each
+/// with the id of its blob at `to`. Paths are relative to `root`.
+///
+/// Like planning, this only considers markdown files directly in `.changeset`.
+#[must_use = "the changeset list must be checked"]
+pub(crate) async fn git_changeset_blobs_between(
+	root: &Path,
+	from: &str,
+	to: &str,
+) -> MonochangeResult<Vec<(String, String)>> {
+	let output = run_git_capture(
+		root,
+		&[
+			"diff-tree",
+			"-r",
+			"-z",
+			"--raw",
+			"--no-renames",
+			"--no-abbrev",
+			"--relative",
+			"--diff-filter=AM",
+			"--end-of-options",
+			from,
+			to,
+			"--",
+			".changeset",
+		],
+		"failed to list changesets added between refs",
+	)
+	.await?;
+	let mut fields = output.split_terminator('\0');
+	let mut changesets = Vec::new();
+
+	while let (Some(header), Some(path)) = (fields.next(), fields.next()) {
+		let is_changeset = Path::new(path).parent() == Some(Path::new(".changeset"))
+			&& Path::new(path)
+				.extension()
+				.is_some_and(|extension| extension == "md");
+
+		// `:<old mode> <new mode> <old blob> <new blob> <status>`
+		if is_changeset && let Some(blob) = header.split(' ').nth(3) {
+			changesets.push((path.to_string(), blob.to_string()));
+		}
+	}
+
+	Ok(changesets)
+}
+
 /// Create or force-point a local git branch at `commit`.
 #[must_use = "the branch update result must be checked"]
 pub(crate) async fn git_create_or_update_branch(
