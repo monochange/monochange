@@ -216,3 +216,356 @@ fn render_cut_or_sync_title_expands_placeholders() {
 		"chore(release): sync v0.22.0 to main"
 	);
 }
+
+const PREFIX: &str = "monochange/release";
+const COHORT_TEMPLATE: &str = "release/{{ cohort }}/{{ cut_id }}";
+
+fn cohort(id: &str) -> CohortSelector {
+	CohortSelector::parse(id).unwrap_or_else(|error| panic!("cohort {id}: {error}"))
+}
+
+fn tagged_manifest(tag: &str) -> ReleaseManifest {
+	sample_manifest(
+		vec![target("main", "1.4.0", VersionFormat::Primary, tag)],
+		Some("1.4.0"),
+	)
+}
+
+/// Metadata of the cut that `cohort` opens from the cohort template.
+fn cohort_cut_metadata(id: &str) -> CohortCutMetadata {
+	let cohort = cohort(id);
+	let branches = resolve_cohort_cut_branches(
+		&cut_source(COHORT_TEMPLATE),
+		&tagged_manifest("v1.4.0"),
+		&cohort,
+	)
+	.unwrap();
+
+	CohortCutMetadata {
+		cut: CutMetadata {
+			cut_id: branches.cut_id,
+			base_branch: branches.source_base_branch,
+			cut_base_branch: branches.cut_base_branch,
+			head_branch: branches.head_branch,
+			cut_base_commit: "1111111".to_string(),
+			release_commit: None,
+			targets: vec!["main".to_string()],
+		},
+		cohort: cohort.as_named().map(|id| CohortId::new(id).unwrap()),
+	}
+}
+
+fn cut_comment(json: &str) -> String {
+	format!("{CUT_META_START} {json} {CUT_META_END}")
+}
+
+/// Parse `body` for an owner in `cohorts` and return the rejection message.
+fn metadata_error(body: &str, cohorts: &[CohortSelector]) -> String {
+	parse_cohort_cut_metadata_comment(body, PREFIX, cohorts)
+		.expect_err(body)
+		.to_string()
+}
+
+#[test]
+fn cohort_cut_branches_isolate_cohorts_with_the_same_cut_id() {
+	let manifest = tagged_manifest("v1.4.0");
+	let source = cut_source(COHORT_TEMPLATE);
+	let resolve = |id| resolve_cohort_cut_branches(&source, &manifest, &cohort(id)).unwrap();
+
+	for (id, base, head) in [
+		(
+			"backend",
+			"release/backend/v1.4.0",
+			"monochange/release/backend/v1.4.0",
+		),
+		(
+			"backend-api",
+			"release/backend-api/v1.4.0",
+			"monochange/release/backend-api/v1.4.0",
+		),
+		(
+			"default",
+			"release/default/v1.4.0",
+			"monochange/release/v1.4.0",
+		),
+	] {
+		assert_eq!(
+			resolve(id),
+			ResolvedCutBranches {
+				cut_id: "v1.4.0".to_string(),
+				source_base_branch: "main".to_string(),
+				cut_base_branch: base.to_string(),
+				head_branch: head.to_string(),
+			}
+		);
+	}
+}
+
+#[test]
+fn named_cohort_cut_branches_respect_custom_templates_without_double_suffixes() {
+	let manifest = tagged_manifest("v1.4.0");
+
+	for (template, base) in [
+		("release/{{cohort}}/{{cut_id}}", "release/backend/v1.4.0"),
+		("cuts/{{ cohort }}-{{ version }}", "cuts/backend-1.4.0"),
+		(
+			"lines/{{  cohort  }}/{{ major }}.{{ minor }}",
+			"lines/backend/1.4",
+		),
+		("release/{{ cohort }}", "release/backend"),
+		("release/backend", "release/backend"),
+		("release/{{ cut_id }}", "release/v1.4.0"),
+	] {
+		let mut source = cut_source(template);
+		source.pull_requests.branch_prefix = format!("{PREFIX}/");
+		let branches = resolve_cohort_cut_branches(&source, &manifest, &cohort("backend")).unwrap();
+
+		assert_eq!(branches.cut_base_branch, base, "template: {template}");
+		assert_eq!(
+			branches.head_branch, "monochange/release/backend/v1.4.0",
+			"template: {template}"
+		);
+	}
+}
+
+#[test]
+fn default_cohort_cut_branches_match_the_unscoped_ones() {
+	let manifest = tagged_manifest("v1.4.0");
+
+	// The last template keeps its literal placeholder text, as before cohorts.
+	for template in [
+		"release/{{ cut_id }}",
+		"release/v{{ major }}.{{ minor }}",
+		"release/next",
+		"release/{{ unknown }}",
+	] {
+		let source = cut_source(template);
+
+		assert_eq!(
+			resolve_cohort_cut_branches(&source, &manifest, &CohortSelector::Default).unwrap(),
+			resolve_cut_branches(&source, &manifest),
+			"template: {template}"
+		);
+	}
+}
+
+#[test]
+fn cohort_cut_branches_reject_unusable_templates_prefixes_and_tags() {
+	let resolve = |template: &str, prefix: &str, tag: &str| {
+		let mut source = cut_source(template);
+		source.pull_requests.branch_prefix = prefix.to_string();
+
+		resolve_cohort_cut_branches(&source, &tagged_manifest(tag), &cohort("backend"))
+			.expect_err(template)
+			.to_string()
+	};
+
+	for template in [
+		"release/{{ cohort }}/{{ unknown }}",
+		"release/{{ cohort }}/{{  cut_id  }}",
+		"release/{{ cohort }}/{{ cut_id",
+		"release/{ cohort }/{{ cut_id }}",
+	] {
+		let error = resolve(template, PREFIX, "v1.4.0");
+		assert!(error.contains("unsupported placeholder"), "{error}");
+		assert!(error.contains(template), "{error}");
+	}
+
+	for (template, prefix, tag) in [
+		("", PREFIX, "v1.4.0"),
+		(COHORT_TEMPLATE, "", "v1.4.0"),
+		(COHORT_TEMPLATE, "release prs", "v1.4.0"),
+		(COHORT_TEMPLATE, PREFIX, "///"),
+		(COHORT_TEMPLATE, PREFIX, "v1..4"),
+		(COHORT_TEMPLATE, PREFIX, "v1.lock"),
+	] {
+		let error = resolve(template, prefix, tag);
+		assert!(error.contains("not a valid Git branch name"), "{error}");
+	}
+
+	for template in [
+		"main",
+		"main/{{ cohort }}",
+		"monochange/release/{{ cohort }}/{{ cut_id }}",
+		"monochange/release/{{ cohort }}",
+	] {
+		let error = resolve(template, PREFIX, "v1.4.0");
+		assert!(error.contains("cannot both exist"), "{error}");
+	}
+}
+
+#[test]
+fn cohort_cut_metadata_names_only_named_owners() {
+	let backend = cohort_cut_metadata("backend");
+	let sdk = cohort_cut_metadata("sdk");
+	let default = cohort_cut_metadata("default");
+	let marker = render_cohort_cut_metadata_comment(&backend);
+
+	assert_eq!(
+		marker,
+		r#"<!-- monochange:cut-meta:start {"cut_id":"v1.4.0","base_branch":"main","cut_base_branch":"release/backend/v1.4.0","head_branch":"monochange/release/backend/v1.4.0","cut_base_commit":"1111111","targets":["main"],"cohort":"backend"} monochange:cut-meta:end -->"#
+	);
+	assert_eq!(
+		render_cohort_cut_metadata_comment(&default),
+		render_cut_metadata_comment(&default.cut)
+	);
+	// Readers from before cohorts still get every field they know.
+	assert_eq!(
+		parse_cut_metadata_comment(&marker),
+		Some(backend.cut.clone())
+	);
+
+	let cohorts = [cohort("default"), cohort("backend"), cohort("sdk")];
+
+	for metadata in [backend, sdk, default] {
+		let marker = render_cohort_cut_metadata_comment(&metadata);
+		let owner = metadata.cohort.as_ref().map_or("default", CohortId::as_str);
+		let release_marker = crate::cohort::render_cohort_metadata(&cohort(owner));
+
+		for body in [
+			marker.clone(),
+			format!("# Notes\n\n{marker}\n\n{release_marker}"),
+		] {
+			assert_eq!(
+				parse_cohort_cut_metadata_comment(&body, PREFIX, &cohorts).unwrap(),
+				Some(metadata.clone())
+			);
+		}
+	}
+}
+
+#[test]
+fn cohort_cut_metadata_reads_legacy_blocks_as_the_default_cohort() {
+	let default = [CohortSelector::Default];
+
+	for head in ["monochange/release/v0.22.0", "monochange/release/next"] {
+		let body = cut_comment(&format!(
+			r#"{{"cut_id":"v0.22.0","base_branch":"main","cut_base_branch":"release/v0.22.0","head_branch":"{head}","cut_base_commit":"1111111"}}"#
+		));
+		let metadata = parse_cohort_cut_metadata_comment(&body, "monochange/release/", &default)
+			.unwrap()
+			.expect("legacy block");
+
+		assert_eq!(metadata.cohort, None);
+		assert_eq!(Some(metadata.cut), parse_cut_metadata_comment(&body));
+
+		// Every owner can belong to a named cohort, which leaves no default one.
+		let error = metadata_error(&body, &[cohort("backend")]);
+		assert!(error.contains("cohort `default` is not an expected owner"));
+	}
+
+	for body in ["", "# Notes", "<!-- monochange:cohort-meta {} -->"] {
+		assert_eq!(
+			parse_cohort_cut_metadata_comment(body, PREFIX, &default).unwrap(),
+			None
+		);
+	}
+}
+
+#[test]
+fn cohort_cut_metadata_rejects_duplicate_and_incomplete_blocks() {
+	let backend = render_cohort_cut_metadata_comment(&cohort_cut_metadata("backend"));
+	let sdk = render_cohort_cut_metadata_comment(&cohort_cut_metadata("sdk"));
+	let cohorts = [cohort("backend"), cohort("sdk")];
+
+	for body in [
+		format!("{backend}\n\n{backend}"),
+		format!("{backend}\n\n{sdk}"),
+		format!("{backend}\n\n{CUT_META_START}"),
+		format!("{CUT_META_START}\n\n{backend}"),
+		format!("{CUT_META_END}\n\n{backend}"),
+		format!("{backend}\n\n{CUT_META_END}"),
+		CUT_META_START.to_string(),
+		CUT_META_END.to_string(),
+	] {
+		let error = metadata_error(&body, &cohorts);
+		assert!(error.contains("exactly one complete block"), "{error}");
+	}
+}
+
+#[test]
+fn cohort_cut_metadata_rejects_invalid_owners_instead_of_using_the_default() {
+	let json = |cohort: &str| {
+		format!(
+			r#"{{"cut_id":"v1.4.0","base_branch":"main","cut_base_branch":"release/v1.4.0","head_branch":"monochange/release/v1.4.0","cut_base_commit":"1111111",{cohort}}}"#
+		)
+	};
+	let cohorts = [CohortSelector::Default, cohort("backend")];
+
+	for (owner, reason) in [
+		(r#""cohort":null"#, "null"),
+		(r#""cohort":7"#, "integer"),
+		(r#""cohort":"""#, "must not be empty"),
+		(r#""cohort":"default""#, "reserved"),
+		(r#""cohort":"release""#, "reserved"),
+		(r#""cohort":"Backend""#, "must match"),
+		(r#""cohort":"../backend""#, "must match"),
+		(
+			r#""cohort":"backend","cohort":"backend""#,
+			"duplicate field `cohort`",
+		),
+		(r#""cut_id":"v1.4.0""#, "duplicate field `cut_id`"),
+		(r#""cohort":"sdk""#, "cohort `sdk` is not an expected owner"),
+	] {
+		let error = metadata_error(&cut_comment(&json(owner)), &cohorts);
+		assert!(error.contains(reason), "{owner}: {error}");
+	}
+
+	for body in ["{}", "not json", r#"{"cohort":"backend"}"#] {
+		let error = metadata_error(&cut_comment(body), &cohorts);
+		assert!(
+			error.contains("invalid release cut metadata"),
+			"{body}: {error}"
+		);
+	}
+}
+
+#[test]
+fn cohort_cut_metadata_rejects_heads_and_markers_of_other_cohorts() {
+	let cohorts = [CohortSelector::Default, cohort("backend"), cohort("sdk")];
+
+	for (owner, head, cut_id) in [
+		("backend", "monochange/release/sdk/v1.4.0", "v1.4.0"),
+		("backend", "monochange/release/backend-api/v1.4.0", "v1.4.0"),
+		("backend", "monochange/release/backend/v1.5.0", "v1.4.0"),
+		("backend", "monochange/release/v1.4.0", "v1.4.0"),
+		("backend", "monochange/release/backend", "v1.4.0"),
+		("backend", "other/release/backend/v1.4.0", "v1.4.0"),
+		("backend", "monochange/release/backend/a/b", "a/b"),
+		("backend", "monochange/release/backend/", ""),
+		("default", "monochange/release/backend/v1.4.0", "v1.4.0"),
+		("default", "monochange/release-next/v1.4.0", "v1.4.0"),
+		("default", "monochange/release/", ""),
+		("default", "monochange/release", "v1.4.0"),
+		("default", "v1.4.0", "v1.4.0"),
+	] {
+		let mut metadata = cohort_cut_metadata(owner);
+		metadata.cut.head_branch = head.to_string();
+		metadata.cut.cut_id = cut_id.to_string();
+
+		let error = metadata_error(&render_cohort_cut_metadata_comment(&metadata), &cohorts);
+		assert!(
+			error.contains(&format!("head branch `{head}` does not belong")),
+			"{error}"
+		);
+	}
+
+	for (owner, other) in [
+		("backend", "sdk"),
+		("backend", "default"),
+		("default", "sdk"),
+	] {
+		let body = format!(
+			"{}\n\n{}",
+			render_cohort_cut_metadata_comment(&cohort_cut_metadata(owner)),
+			crate::cohort::render_cohort_metadata(&cohort(other))
+		);
+		let error = metadata_error(&body, &cohorts);
+		assert!(
+			error.contains(&format!(
+				"belongs to cohort `{owner}`, but the release cohort marker names `{other}`"
+			)),
+			"{error}"
+		);
+	}
+}
