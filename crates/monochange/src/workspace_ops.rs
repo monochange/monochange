@@ -3097,7 +3097,8 @@ pub(crate) async fn prepare_release_execution_with_loaded_for_cohort(
 /// git's own index and object database.
 ///
 /// A cohort with nothing to release returns an execution without released
-/// packages.
+/// packages. The execution never has a cohort fingerprint, because no release
+/// request is rendered from it.
 pub(crate) async fn preview_cohort_release_read_only(
 	root: &Path,
 	loaded: &monochange_config::LoadedWorkspaceConfiguration,
@@ -3869,8 +3870,10 @@ async fn prepare_cohort_release_execution(
 		"built manifest and lockfile updates"
 	);
 	// Lockfile commands already write to the workspace, so this is the last
-	// point where every input is still unchanged.
-	let captured_inputs = if cohorts_configured {
+	// point where every input is still unchanged. A read-only preview, the only
+	// caller that skips source analysis, renders no release request, so reading
+	// the inputs for one would be wasted.
+	let captured_inputs = if cohorts_configured && source_analysis == SourceAnalysis::Run {
 		CapturedInputs::capture(&ReleaseInputs {
 			root,
 			loaded,

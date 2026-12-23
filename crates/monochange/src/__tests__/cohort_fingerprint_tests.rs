@@ -9,19 +9,35 @@ use monochange_core::ShellConfig;
 use monochange_test_helpers::fs::copy_directory;
 use monochange_test_helpers::fs::fixture_path_from;
 use monochange_test_helpers::fs::setup_fixture_from;
+use monochange_test_helpers::git::git;
 use rstest::rstest;
 use semver::Version;
 use tempfile::TempDir;
 
 use super::*;
+use crate::PreparedReleaseExecution;
 use crate::cohort_fence::pending_upstream_cohorts;
 use crate::workspace_ops::discover_release_workspace;
+use crate::workspace_ops::prepare_release_execution_with_loaded_for_cohort;
 use crate::workspace_ops::preview_cohort_release_read_only;
 
 const COHORTS: [&str; 4] = ["default", "backend", "frontend", "sdk"];
 
+/// The fixture as a committed repository, so that source analysis can run.
 fn workspace() -> TempDir {
-	setup_fixture_from(env!("CARGO_MANIFEST_DIR"), "cohorts-affected/workspace")
+	let tempdir = setup_fixture_from(env!("CARGO_MANIFEST_DIR"), "cohorts-affected/workspace");
+
+	for args in [
+		&["init", "--quiet", "-b", "main"][..],
+		&["config", "user.name", "Test User"],
+		&["config", "user.email", "test@example.com"],
+		&["add", "--all"],
+		&["commit", "--quiet", "-m", "initial"],
+	] {
+		git(tempdir.path(), args);
+	}
+
+	tempdir
 }
 
 fn apply(root: &Path, overlay: &str) {
@@ -41,6 +57,17 @@ fn load(root: &Path) -> LoadedWorkspaceConfiguration {
 		.unwrap_or_else(|error| panic!("load configuration: {error}"))
 }
 
+/// Prepare a release like a dry run of the release request does.
+async fn dry_run(
+	root: &Path,
+	loaded: &LoadedWorkspaceConfiguration,
+	cohort: &CohortSelector,
+) -> PreparedReleaseExecution {
+	prepare_release_execution_with_loaded_for_cohort(root, loaded, cohort, true, false, true)
+		.await
+		.unwrap_or_else(|error| panic!("prepare {}: {error}", cohort.id()))
+}
+
 /// Fingerprint of each cohort's release request, or `None` without a release.
 async fn fingerprints(root: &Path) -> BTreeMap<&'static str, Option<CohortFingerprint>> {
 	let loaded = load(root);
@@ -50,9 +77,7 @@ async fn fingerprints(root: &Path) -> BTreeMap<&'static str, Option<CohortFinger
 
 	for cohort in COHORTS {
 		let selector = selector(cohort);
-		let execution = preview_cohort_release_read_only(root, &loaded, &selector)
-			.await
-			.unwrap_or_else(|error| panic!("prepare {cohort}: {error}"));
+		let execution = dry_run(root, &loaded, &selector).await;
 		let released = execution
 			.prepared_release
 			.plan
@@ -110,7 +135,6 @@ fn differences(
 /// must differ at least for the cohorts that command selects.
 #[rstest]
 #[case::nothing(&[], &[], &[])]
-#[case::unrelated_source(&["unrelated-source"], &[], &[])]
 #[case::changeset_added(&["changeset-added"], &[], &["frontend: changesets, writes"])]
 #[case::changeset_edited(&["changeset-edited"], &[], &["backend: changesets"])]
 #[case::changeset_renamed(&["changeset-renamed"], &[".changeset/api.md"], &["backend: changesets"])]
@@ -149,6 +173,49 @@ async fn fingerprints_follow_the_inputs_of_their_own_cohort(
 	assert_eq!(differences(&before, &fingerprints(root).await), expected);
 }
 
+/// Source files are not inputs themselves, but comparing them can raise a bump.
+#[tokio::test]
+async fn source_changes_matter_only_when_they_raise_a_bump() {
+	async fn web_bump(root: &Path) -> BumpSeverity {
+		dry_run(root, &load(root), &selector("frontend"))
+			.await
+			.prepared_release
+			.plan
+			.decisions
+			.iter()
+			.find(|decision| decision.package_id.contains("web"))
+			.unwrap_or_else(|| panic!("`web` should be planned"))
+			.recommended_bump
+	}
+
+	let tempdir = workspace();
+	let root = tempdir.path();
+	let before = fingerprints(root).await;
+
+	for path in ["crates/api/src/lib.rs", "packages/web/src/index.js"] {
+		let source = fs::read_to_string(root.join(path))
+			.unwrap_or_else(|error| panic!("read {path}: {error}"));
+		fs::write(root.join(path), format!("{source}\n// A comment.\n"))
+			.unwrap_or_else(|error| panic!("write {path}: {error}"));
+	}
+
+	assert_eq!(web_bump(root).await, BumpSeverity::Patch);
+	assert!(before.values().all(Option::is_some));
+	assert_eq!(
+		differences(&before, &fingerprints(root).await),
+		[""; 0],
+		"no bump changed"
+	);
+
+	apply(root, "changes/unrelated-source");
+
+	assert!(web_bump(root).await > BumpSeverity::Patch);
+	assert_eq!(
+		differences(&before, &fingerprints(root).await),
+		["frontend: writes"]
+	);
+}
+
 #[tokio::test]
 async fn equal_workspaces_have_equal_fingerprints_in_any_directory() {
 	let first = workspace();
@@ -158,6 +225,29 @@ async fn equal_workspaces_have_equal_fingerprints_in_any_directory() {
 		fingerprints(first.path()).await,
 		fingerprints(second.path()).await
 	);
+}
+
+/// `cohorts affected` plans every pending cohort and renders no request.
+#[tokio::test]
+async fn read_only_previews_plan_the_release_without_a_fingerprint() {
+	let tempdir = workspace();
+	let root = tempdir.path();
+	let loaded = load(root);
+
+	for cohort in COHORTS {
+		let selector = selector(cohort);
+		let preview = preview_cohort_release_read_only(root, &loaded, &selector)
+			.await
+			.unwrap_or_else(|error| panic!("preview {cohort}: {error}"));
+		let dry_run = dry_run(root, &loaded, &selector).await;
+
+		assert!(preview.cohort_fingerprint.is_none(), "{cohort}");
+		assert!(dry_run.cohort_fingerprint.is_some(), "{cohort}");
+		assert_eq!(
+			preview.prepared_release.changed_files, dry_run.prepared_release.changed_files,
+			"{cohort}"
+		);
+	}
 }
 
 /// The inputs of a release of `web`, whose plan writes nothing.
@@ -175,11 +265,7 @@ impl Release {
 		let root = tempdir.path();
 		let loaded = load(root);
 		let cohort = selector("frontend");
-		let plan = preview_cohort_release_read_only(root, &loaded, &cohort)
-			.await
-			.unwrap_or_else(|error| panic!("plan the release: {error}"))
-			.prepared_release
-			.plan;
+		let plan = dry_run(root, &loaded, &cohort).await.prepared_release.plan;
 		let discovery = discover_release_workspace(root, &loaded.configuration)
 			.unwrap_or_else(|error| panic!("discover packages: {error}"));
 
