@@ -338,6 +338,40 @@ On GitHub, set `BEFORE` to `${{ github.event.before }}` in the step's `env`, and
 
 Read the output into the matrix with `fromJSON`, and skip the matrix job when the list is `[]`. Rerun failed or cancelled jobs, because the next push only compares its own changes. A scheduled or manual run has no `BEFORE`, so it lists every cohort and also catches up.
 
+The release job needs a token as well as permissions: GitHub does not pass its token to `run` steps, so set `GITHUB_TOKEN` on the step that runs monochange. In this job, `cohorts` is the job that runs the script above and has a `cohorts` output:
+
+```yaml
+jobs:
+  release-pr:
+    needs: cohorts
+    if: needs.cohorts.outputs.cohorts != '[]'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        cohort: ${{ fromJSON(needs.cohorts.outputs.cohorts) }}
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - run: npm install --global @monochange/cli
+      - name: set the git identity for release commits
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
+      - run: monochange run release-pr --cohort "$COHORT"
+        env:
+          COHORT: ${{ matrix.cohort }}
+          GITHUB_TOKEN: ${{ github.token }}
+```
+
+- **Both backends** need `GITHUB_TOKEN` and `pull-requests: write`, because monochange closes an empty cohort's pull request with that token, even with `backend = "hosted"`. Without a token, the job of an empty cohort fails.
+- **Local backend:** monochange commits and pushes with git, so it needs `contents: write`, the credentials that `actions/checkout` saves, a git identity, and `fetch-depth: 0` to update an existing release branch. Allow GitHub Actions to create pull requests in the repository's Actions settings. Create each `release:<cohort>` label and any other configured label first, or also grant `issues: write`.
+- **Hosted backend:** also grant `id-token: write` and set `MONOCHANGE_RELEASE_BACKEND: hosted` in the release step's `env`. Remove the git identity step and set `persist-credentials: false` on the checkout. Keep `contents: write`, which lets the token upload the release files. See [GitHub App installation](https://monochange.dev/book/guide/github-app).
+
 | Change since the ref                                                                                                                       | Affected cohorts                                                            |
 | ------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------- |
 | A changeset was added, edited, renamed, removed, or moved to another cohort                                                                | Its current and previous cohorts, including one that has no changesets left |
@@ -355,7 +389,7 @@ Read the output into the matrix with `fromJSON`, and skip the matrix job when th
 - Tags, dates, and environment variables are not part of the comparison.
 - The command does not analyze source code, but preparing a release does, so a source-only change can raise the bump of a pending release without its cohort being listed. If you rely on that analysis instead of changesets, build the matrix from `monochange cohorts list` on every push.
 
-When the selected cohort has nothing to release, `OpenReleaseRequest` closes that cohort's open release pull request instead of failing, so do not gate the step on `number_of_changesets`. It only closes a pull request that uses the cohort's exact head branch and base in the same repository and carries the cohort's marker. A pull request without the marker, such as one opened by hand or before cohorts were adopted, is reported and left open. Closing uses the provider API with the workflow's own token, even with `backend = "hosted"`, so grant the job `pull-requests: write` on GitHub.
+When the selected cohort has nothing to release, `OpenReleaseRequest` closes that cohort's open release pull request instead of failing, so do not gate the step on `number_of_changesets`. It only closes a pull request that uses the cohort's exact head branch and base in the same repository and carries the cohort's marker. A pull request without the marker, such as one opened by hand or before cohorts were adopted, is reported and left open. Closing uses the provider API with the workflow's own token, even with `backend = "hosted"`, so on GitHub grant the job `pull-requests: write` and set `GITHUB_TOKEN` on the release step, as in the job above.
 
 monochange refuses to write a release request when a command name would put the `default` cohort on a named cohort's branch, when another cohort's release branch is checked out (including the `default` cohort's `<branch_prefix>/<command>` branch), or when `max_body_chars` is too small for the cohort line and marker in the pull request body.
 
