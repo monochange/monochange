@@ -1528,6 +1528,18 @@ async fn execute_prepare_release_step(
 				.unwrap_or_else(|| state.cli_command.name.clone()),
 		)
 	} else {
+		if !state.dry_run
+			&& state.loaded_cohorts.has_cohorts()
+			&& state.configuration.source.is_some()
+		{
+			cohort_affected::ensure_committed_changesets_exist(
+				state.root,
+				state.loaded_cohorts,
+				&selected_cohort,
+			)
+			.await?;
+		}
+
 		(
 			Box::pin(prepare_release_execution_with_loaded_for_cohort(
 				state.root,
@@ -2548,10 +2560,13 @@ async fn find_current_cohort_request(
 		return Ok(None);
 	};
 
+	// No other provider can tell whether a request is current.
+	if source.provider != SourceProvider::GitHub {
+		return Ok(None);
+	}
+
 	if state.dry_run
 		|| !state.loaded_cohorts.has_cohorts()
-		|| source.provider != SourceProvider::GitHub
-		|| source.pull_requests.strategy.is_cut()
 		// An artifact of another command can hold what its other steps changed.
 		|| context.originating_command.as_ref() != Some(&state.cli_command.name)
 		|| requests_update(&context.inputs)

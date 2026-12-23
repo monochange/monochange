@@ -179,6 +179,17 @@ steps = [
 	{ type = "OpenReleaseRequest", name = "open release request", backend = "hosted", when = "{{ inputs.open }}" },
 ]
 
+[cli.other-cohort]
+help_text = "Open the release request of another cohort than the commit"
+inputs = [
+	{ name = "format", type = "choice", choices = ["text", "json", "md"], default = "text" },
+]
+steps = [
+	{ type = "PrepareRelease", name = "plan release" },
+	{ type = "CommitRelease", name = "commit release", commit_backend = "hosted" },
+	{ type = "OpenReleaseRequest", name = "open release request", backend = "hosted", inputs = { cohort = "sdk" } },
+]
+
 [cli.invalid-request]
 help_text = "Configure the release request with an unknown value"
 inputs = [

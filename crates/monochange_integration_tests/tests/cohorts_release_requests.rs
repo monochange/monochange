@@ -1157,32 +1157,134 @@ fn current_release_requests_are_left_alone(#[case] command: &str) {
 	host.assert_no_writes();
 }
 
-/// The files that a skipped release leaves behind only work for the same commit.
-/// After `main` moved, the release is prepared again without the changesets that
-/// the first run deleted, so the cohort has nothing to release.
-#[test]
-fn a_moved_checkout_with_prepared_files_closes_the_release_request() {
+/// The prepared files of a skipped release only work for the same inputs. After
+/// those changed, planning again would miss the changesets that the first run
+/// deleted, and close the release request or replace it with a partial one.
+#[rstest]
+#[case::moved_base_hosted("hosted", "unrelated-source", true)]
+#[case::moved_base_local("local", "unrelated-source", true)]
+#[case::new_changeset("hosted", "backend-change-added", false)]
+#[case::committed_new_changeset("local-direct", "backend-change-added", true)]
+fn stale_prepared_files_never_change_the_release_request(
+	#[case] command: &str,
+	#[case] overlay: &str,
+	#[case] is_committed: bool,
+) {
 	let host = Host::new(&every_cohort_pull());
 	let root = workspace(&["current-request"]);
 	let root = root.path();
-	serve_published_pull(&host, root, "hosted");
-	let args = ["run", "hosted", "--cohort", "backend", "--format", "json"];
+	let remote = add_remote(root);
+	let published = Host::new(&json!([]));
+	host.answer_current_lookups(serve_published_pull(&published, root, command));
+	let args = ["run", command, "--cohort", "backend"];
 
 	for _ in 0..2 {
-		let report = host.run_json(root, &args);
-		assert_eq!(report["current_release_request"]["number"], 7);
-		host.assert_no_writes();
+		let text = host.run_ok(root, &args);
+		assert!(text.contains("#7 (skipped)"), "{text}");
 	}
 
-	commit_overlay(root, "unrelated-source");
-	let report = host.run_json(root, &args);
+	if is_committed {
+		commit_overlay(root, overlay);
+	} else {
+		copy_directory(&fixture_path(overlay), root);
+	}
 
-	assert_eq!(report.get("current_release_request"), None);
-	assert_eq!(report["empty_cohort"]["outcome"]["operation"], "closed");
+	let refs = git_output(root, &["show-ref", "--head"]);
+	let files = git_output(root, &["status", "--porcelain", "--untracked-files=all"]);
+	let error = host.run_err(root, &args);
+	assert_snapshot!(
+		"stale_prepared_files",
+		error.lines().next().unwrap_or_default()
+	);
+	assert_eq!(host.run_err(root, &args), error);
+
+	// A split workflow would open the same incomplete release request.
+	host.run_err(root, &["step", "prepare-release", "--cohort", "backend"]);
+	host.run_err(
+		root,
+		&["step", "open-release-request", "--cohort", "backend"],
+	);
+
+	// A preview replaces the saved release, which must not lift the guard.
+	host.run_ok(root, &[&args[..], &["--dry-run"]].concat());
+	assert_eq!(host.run_err(root, &args), error);
+
+	host.assert_no_writes();
+	assert_eq!(git_output(root, &["show-ref", "--head"]), refs);
+	assert_eq!(git_output(remote.path(), &["for-each-ref"]), "");
+	assert_eq!(
+		git_output(root, &["status", "--porcelain", "--untracked-files=all"]),
+		files
+	);
+}
+
+/// The suggested ways out: another cohort is not affected, a restored checkout
+/// releases everything, and a committed deletion empties the cohort.
+#[test]
+fn stale_prepared_files_only_stop_their_cohort_until_they_are_gone() {
+	let host = Host::new(&every_cohort_pull());
+	let root = workspace(&["current-request"]);
+	let root = root.path();
+	host.answer_current_lookups(serve_published_pull(&Host::new(&json!([])), root, "hosted"));
+	let args = ["run", "hosted", "--cohort", "backend"];
+	host.run_ok(root, &args);
+	commit_overlay(root, "backend-change-added");
+	host.run_err(root, &args);
+	host.assert_no_writes();
+
+	host.run_ok(root, &["run", "hosted", "--cohort", "sdk"]);
+	assert_eq!(take(&host.commits)[0]["branch"], "monochange/release/sdk");
+	assert_eq!(take(&host.requests).len(), 1);
+
+	git(root, &["restore", "."]);
+	git(root, &["clean", "--quiet", "-d", "--force"]);
+	host.run_ok(root, &args);
+	assert_eq!(take(&host.commits).len(), 1);
+	let request = take(&host.requests)[0]["request"].take();
+	let body = request["body"].as_str().unwrap_or_default();
+	assert!(body.contains("Add streaming health endpoint"), "{body}");
+	assert!(body.contains("Retry failed jobs"), "{body}");
+	host.assert_no_writes();
+}
+
+#[test]
+fn workspaces_without_cohorts_ignore_deleted_changesets() {
+	let host = Host::new(&json!([]));
+	let root = workspace(&["no-cohorts"]);
+	std::fs::remove_file(root.path().join(".changeset/api-change.md"))
+		.unwrap_or_else(|error| panic!("remove changeset: {error}"));
+	host.run_ok(root.path(), &["run", "release-pr"]);
+
+	assert_eq!(take(&host.commits).len(), 1);
+	assert_eq!(take(&host.requests).len(), 1);
+}
+
+#[test]
+fn only_a_committed_changeset_deletion_closes_the_release_request() {
+	let host = Host::new(&every_cohort_pull());
+	let root = workspace(&["current-request"]);
+	let root = root.path();
+	let changeset = ".changeset/api-change.md";
+	let args = ["run", "hosted", "--cohort", "backend"];
+	std::fs::remove_file(root.join(changeset))
+		.unwrap_or_else(|error| panic!("remove changeset: {error}"));
+	let error = host.run_err(root, &args);
+	assert!(error.contains(changeset), "{error}");
+	host.assert_no_writes();
+
+	import_commit(
+		root,
+		&format!("from refs/heads/main^0\nD {changeset}\n"),
+		&[],
+	);
+	git(root, &["read-tree", "HEAD"]);
+	host.run_ok(root, &args);
+
 	assert_eq!(
 		take(&host.pull_updates),
 		vec![json!({ "state": "closed", "path": "/repos/acme/cohorts/pulls/2" })]
 	);
+	host.assert_no_writes();
 }
 
 /// The hosted app's own commit and release request must match what a later run
@@ -1275,6 +1377,7 @@ fn outdated_release_requests_are_committed_and_pushed_locally() {
 #[case::command_between("command-between", &[], 1)]
 #[case::command_after("command-after", &[], 1)]
 #[case::commit_only("commit-only", &[], 0)]
+#[case::request_of_another_cohort("other-cohort", &[], 0)]
 #[case::invalid_request("invalid-request", &[], 0)]
 fn other_workflows_publish_a_current_release_request(
 	#[case] command: &str,

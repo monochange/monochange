@@ -974,3 +974,67 @@ fn text_lists_every_reason_and_leaves_the_section_out_without_one() {
 			.unwrap_or_else(|error| panic!("render text: {error}"))
 	);
 }
+
+async fn missing_changesets(root: &Path, cohort: &str) -> Option<String> {
+	let cohort = CohortSelector::parse(cohort).expect("parse cohort");
+
+	ensure_committed_changesets_exist(root, &load(root), &cohort)
+		.await
+		.err()
+		.map(|error| error.to_string())
+}
+
+#[tokio::test]
+async fn only_uncommitted_deletions_of_its_changesets_stop_a_cohort() {
+	let tempdir = workspace();
+	let root = tempdir.path();
+	replace(root, ".changeset/web.md", "Fix", "Correct");
+	write(root, ".changeset/new.md", "---\nsdk: patch\n---\n\n# New\n");
+	assert_eq!(missing_changesets(root, "frontend").await, None);
+	assert_eq!(missing_changesets(root, "sdk").await, None);
+
+	fs::remove_file(root.join(".changeset/api.md")).expect("remove changeset");
+	git(root, &["rm", "--quiet", ".changeset/docs.md"]);
+	let backend = missing_changesets(root, "backend").await.expect("error");
+	let default = missing_changesets(root, "default").await.expect("error");
+
+	assert!(
+		backend.contains("cannot prepare cohort `backend`")
+			&& backend.contains("deleted them: `.changeset/api.md`. "),
+		"{backend}"
+	);
+	assert!(
+		default.contains("cannot prepare cohort `default`")
+			&& default.contains("deleted them: `.changeset/docs.md`. "),
+		"{default}"
+	);
+	assert_eq!(missing_changesets(root, "frontend").await, None);
+	assert_eq!(missing_changesets(root, "sdk").await, None);
+
+	commit_all(root, "drop the changesets");
+	assert_eq!(missing_changesets(root, "backend").await, None);
+	assert_eq!(missing_changesets(root, "default").await, None);
+}
+
+#[tokio::test]
+async fn a_missing_changeset_of_an_unknown_cohort_stops_every_cohort() {
+	let tempdir = workspace();
+	let root = tempdir.path();
+	write(root, ".changeset/theme.md", "---\nunknown: minor\n---\n");
+	commit_all(root, "add a broken changeset");
+	fs::remove_file(root.join(".changeset/theme.md")).expect("remove changeset");
+
+	for cohort in ["default", "backend", "frontend", "sdk"] {
+		let error = missing_changesets(root, cohort).await.expect("error");
+		assert!(error.contains("`.changeset/theme.md`"), "{error}");
+	}
+}
+
+#[tokio::test]
+async fn a_workspace_without_commits_has_no_missing_changesets() {
+	let tempdir = setup_fixture_from(env!("CARGO_MANIFEST_DIR"), "cohorts-affected/workspace");
+	let root = tempdir.path();
+	git(root, &["init", "--quiet", "-b", "main"]);
+
+	assert_eq!(missing_changesets(root, "backend").await, None);
+}

@@ -30,16 +30,19 @@ The check needs no configuration. It runs when all of these hold, for the local 
 
 Everything else publishes as before, including a pull request without a fingerprint and any state that GitHub does not confirm. If the lookup fails, for example because `GITHUB_TOKEN` is missing with the hosted backend, the command prints a warning and publishes.
 
-To update a pull request that is already current, declare a `refresh` input and run the workflow with `--refresh`:
+To update a pull request that is already current, add a `refresh` input to the command's existing `inputs`, and run the workflow with `--refresh`. The steps do not need to forward it:
 
 ```toml
 [cli.release-pr]
-inputs = [{ name = "refresh", type = "boolean", default = false }]
+inputs = [
+	# keep the command's other inputs
+	{ name = "refresh", type = "boolean", default = false },
+]
 ```
 
 A dry run does not look for the pull request, and a cohort with nothing to release still closes it.
 
-- `PrepareRelease` has already updated versions and changelogs and deleted changesets when the check runs. These files stay uncommitted in the working tree. Running the same command again reuses the prepared release while the commit, configuration, and files stay the same. Once any of them changes, the release is prepared again without the deleted changesets, and the pull request is closed if the cohort has no others. Restore the files before then, or use a fresh checkout for each run, as CI jobs do.
+- `PrepareRelease` still writes locally before the check: versions, changelogs, and deleted changesets stay uncommitted in the checkout. Running the same command again reuses that prepared release as long as the commit, configuration, and files stay the same. Once any of them changes, `PrepareRelease` stops with an error if one of the cohort's committed changesets is deleted in the checkout, because releasing without it could close or overwrite the pull request. Use a fresh checkout for each run, as CI jobs do, or restore every file the earlier run changed, not only the changesets. To drop a changeset from the release, commit its deletion. Dry runs and other cohorts are not stopped.
 - File contents in the pull request are not compared, so a release commit that was amended by hand but kept its message is left as it is. Use `--refresh` to replace it.
 
 The release cohorts section of the configuration guide describes these conditions.
