@@ -2487,6 +2487,22 @@ async fn read_unsynced_handoff_blob_reads_exact_bytes_and_rejects_unsafe_entries
 		.expect("read exact handoff blob");
 	assert_eq!(read, exact_contents);
 
+	// A path that resolves to the same workspace file but differs from the
+	// normalized Git entry path must be refused as a mismatched regular blob.
+	let dot_path_err = read_unsynced_handoff_blob(
+		root,
+		&valid_commit,
+		Path::new("./.changeset/handoff-0123456789abcdef.md"),
+	)
+	.await
+	.expect_err("dot-prefixed Git path mismatch must be refused")
+	.to_string();
+	assert!(
+		dot_path_err.contains("expected a regular file blob")
+			&& dot_path_err.contains("found `100644 blob`"),
+		"{dot_path_err}"
+	);
+
 	run_git(
 		root,
 		&[
