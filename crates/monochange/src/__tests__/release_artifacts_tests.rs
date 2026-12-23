@@ -2550,9 +2550,15 @@ fn cohort_hosted_commits_use_their_own_branch_and_idempotency_key() {
 		(&default, "releases/release-pr"),
 	] {
 		let branches = hosted_commit_branches(Some(&source), &manifest.command, cohort);
-		let request =
-			build_cohort_source_change_request(&source, &manifest, cohort, &BTreeMap::new(), None)
-				.unwrap();
+		let request = build_cohort_source_change_request(
+			&source,
+			&manifest,
+			cohort,
+			&BTreeMap::new(),
+			None,
+			None,
+		)
+		.unwrap();
 		assert_eq!(branches.release, expected);
 		assert_eq!(request.head_branch, expected);
 		assert!(request.body.contains(&format!("- cohort: `{cohort}`")));
@@ -2587,9 +2593,9 @@ fn cohort_release_request_bodies_obey_every_usable_limit() {
 
 		for limit in 1..1_000 {
 			source.pull_requests.max_body_chars = Some(limit);
-			let Ok(request) =
-				build_cohort_source_change_request(&source, &manifest, cohort, upstreams, None)
-			else {
+			let Ok(request) = build_cohort_source_change_request(
+				&source, &manifest, cohort, upstreams, None, None,
+			) else {
 				rejected += 1;
 				assert_eq!(limit, rejected, "only the smallest limits are rejected");
 				continue;
@@ -2605,6 +2611,347 @@ fn cohort_release_request_bodies_obey_every_usable_limit() {
 
 		assert!((1..200).contains(&rejected), "rejected {rejected} limits");
 	}
+}
+
+const CUT_BASE: &str = "0123456789abcdef0123456789abcdef01234567";
+
+fn cohort_selector(id: &str) -> monochange_core::cohort::CohortSelector {
+	monochange_core::cohort::CohortSelector::parse(id).unwrap()
+}
+
+fn cut_source() -> SourceConfiguration {
+	let mut source = source_configuration(SourceProvider::GitHub);
+	source.pull_requests.strategy = monochange_core::ReleasePullRequestStrategy::Cut;
+	source.pull_requests.cut.branch_template = "release/{{ cohort }}/{{ cut_id }}".to_string();
+	source
+}
+
+/// A release every cohort could make: its tag does not name an owner.
+fn shared_version_manifest() -> ReleaseManifest {
+	let mut manifest = sample_manifest();
+	manifest.version = Some("2.0.0".to_string());
+	manifest.release_targets[0].version_format = VersionFormat::Primary;
+	manifest.release_targets[0].tag_name = "v2.0.0".to_string();
+	manifest
+}
+
+fn cohort_cut_request(
+	source: &SourceConfiguration,
+	manifest: &ReleaseManifest,
+	cohort: &str,
+) -> MonochangeResult<SourceChangeRequest> {
+	build_cohort_source_change_request(
+		source,
+		manifest,
+		&cohort_selector(cohort),
+		&BTreeMap::new(),
+		None,
+		Some(CUT_BASE),
+	)
+}
+
+/// Read the cut back the way a provider does, which rejects duplicate markers.
+fn parse_cohort_cut(
+	source: &SourceConfiguration,
+	request: &SourceChangeRequest,
+	cohort: &str,
+) -> monochange_hosting::cut::CohortCutMetadata {
+	monochange_hosting::cut::parse_cohort_cut_metadata_comment(
+		&request.body,
+		&source.pull_requests.branch_prefix,
+		&[cohort_selector(cohort)],
+	)
+	.unwrap_or_else(|error| panic!("{error}: {}", request.body))
+	.expect("the body must have cut metadata")
+}
+
+#[test]
+fn cohorts_cutting_the_same_version_get_their_own_requests() {
+	let root = monochange_test_helpers::fs::fixture_path_from(
+		env!("CARGO_MANIFEST_DIR"),
+		"cohorts/valid-cut-default-templates",
+	);
+	let loaded = monochange_config::load_workspace_configuration_with_cohorts(&root).unwrap();
+	let manifest = shared_version_manifest();
+
+	for (id, head_branch, suffix) in [
+		("default", "monochange/release/v2.0.0", ""),
+		("backend", "monochange/release/backend/v2.0.0", " (backend)"),
+		(
+			"frontend",
+			"monochange/release/frontend/v2.0.0",
+			" (frontend)",
+		),
+	] {
+		let source = cohort::effective_source(&loaded, &cohort_selector(id)).unwrap();
+		let request = cohort_cut_request(&source, &manifest, id).unwrap();
+		let metadata = parse_cohort_cut(&source, &request, id);
+
+		assert_eq!(request.base_branch, format!("release/{id}/v2.0.0"));
+		assert_eq!(request.head_branch, head_branch);
+		assert_eq!(
+			request.title,
+			format!("chore(release): prepare release{suffix}")
+		);
+		assert_eq!(request.commit_message.subject, request.title);
+		assert_eq!(
+			request.labels.contains(&format!("release:{id}")),
+			id != "default"
+		);
+		assert!(request.body.contains(&format!("- cohort: `{id}`\n")));
+
+		assert_eq!(
+			metadata.cohort.as_ref().map(ToString::to_string),
+			(id != "default").then(|| id.to_string())
+		);
+		assert_eq!(
+			metadata.cut,
+			monochange_hosting::cut::CutMetadata {
+				cut_id: "v2.0.0".to_string(),
+				base_branch: "main".to_string(),
+				cut_base_branch: request.base_branch.clone(),
+				head_branch: request.head_branch.clone(),
+				cut_base_commit: CUT_BASE.to_string(),
+				release_commit: None,
+				targets: vec!["sdk@2.0.0".to_string()],
+			}
+		);
+	}
+}
+
+#[test]
+fn cohort_cuts_render_custom_templates_and_upstreams() {
+	let mut source = cut_source();
+	source.pull_requests.cut.branch_template =
+		"trains/{{ major }}.{{ minor }}/{{ cohort }}".to_string();
+	source.pull_requests.title = "ship {{ cut_id }} from {{ base }}".to_string();
+	source.pull_requests.commit_subject = Some("release {{ version }}".to_string());
+	let upstreams = BTreeMap::from([(
+		"platform".to_string(),
+		BTreeSet::from(["types".to_string()]),
+	)]);
+	let fingerprint = CohortFingerprint::new(&[1; 32], &[2; 32]);
+	let backend = cohort_selector("backend");
+
+	let request = build_cohort_source_change_request(
+		&source,
+		&shared_version_manifest(),
+		&backend,
+		&upstreams,
+		Some(&fingerprint),
+		Some(CUT_BASE),
+	)
+	.unwrap();
+
+	assert_eq!(request.base_branch, "trains/2.0/backend");
+	assert_eq!(request.head_branch, "monochange/release/backend/v2.0.0");
+	assert_eq!(request.title, "ship v2.0.0 from main");
+	assert_eq!(request.commit_message.subject, "release 2.0.0");
+	assert!(request.body.contains("  - `platform`: `types`\n"));
+	assert_eq!(
+		monochange_hosting::cohort::parse_cohort_fingerprint(&request.body, &backend),
+		Some(fingerprint)
+	);
+	assert_eq!(
+		parse_cohort_cut(&source, &request, "backend")
+			.cut
+			.cut_base_branch,
+		"trains/2.0/backend"
+	);
+
+	source.pull_requests.cut.branch_template = "release/{{ unknown }}".to_string();
+	let error = cohort_cut_request(&source, &shared_version_manifest(), "backend").unwrap_err();
+	assert!(error.to_string().contains("unsupported placeholder"));
+}
+
+#[test]
+fn cohort_cuts_need_the_full_id_of_their_base_commit() {
+	let source = cut_source();
+	let manifest = shared_version_manifest();
+	let build = |commit: Option<&str>| {
+		build_cohort_source_change_request(
+			&source,
+			&manifest,
+			&cohort_selector("backend"),
+			&BTreeMap::new(),
+			None,
+			commit,
+		)
+	};
+
+	let error = build(None).unwrap_err().to_string();
+	assert!(error.contains("cohort `backend` has no base commit"));
+
+	for commit in [
+		"",
+		"HEAD",
+		"main",
+		"0123456",
+		"--upload-pack=0123456789abcdef0123456789",
+		&"g".repeat(40),
+		&"0".repeat(40),
+		&"0".repeat(64),
+		&format!("{CUT_BASE}\n"),
+	] {
+		let error = build(Some(commit)).unwrap_err().to_string();
+		assert!(
+			error.contains(&format!("invalid base commit `{commit}`")),
+			"{error}"
+		);
+	}
+
+	for commit in [CUT_BASE.to_string(), "a".repeat(64)] {
+		let request = build(Some(&commit)).unwrap();
+		let metadata = parse_cohort_cut(&source, &request, "backend");
+		assert_eq!(metadata.cut.cut_base_commit, commit);
+	}
+}
+
+#[rstest::rstest]
+fn cohort_cut_bodies_obey_every_usable_limit(
+	#[values("backend", "default")] cohort: &str,
+	#[values(true, false)] status_banner: bool,
+) {
+	let manifest = shared_version_manifest();
+	let mut source = cut_source();
+	source.pull_requests.cut.status_banner = status_banner;
+	let mut rejected = 0;
+	let mut truncated = 0;
+
+	for limit in 1..1_500 {
+		source.pull_requests.max_body_chars = Some(limit);
+		let request = match cohort_cut_request(&source, &manifest, cohort) {
+			Ok(request) => request,
+			Err(error) => {
+				rejected += 1;
+				assert_eq!(limit, rejected, "only the smallest limits are rejected");
+				assert!(
+					error
+						.to_string()
+						.contains(&format!("`max_body_chars = {limit}` cannot hold"))
+				);
+				continue;
+			}
+		};
+		let body = &request.body;
+
+		assert!(body.chars().count() <= limit, "limit {limit}: {body}");
+		assert_eq!(
+			parse_cohort_cut(&source, &request, cohort)
+				.cut
+				.cut_base_commit,
+			CUT_BASE
+		);
+		assert_eq!(
+			monochange_hosting::cohort::parse_cohort_metadata(body)
+				.map(|metadata| metadata.cohort)
+				.as_deref(),
+			Some(cohort)
+		);
+
+		for marker in [
+			monochange_hosting::cut::CUT_STATUS_START,
+			monochange_hosting::cut::CUT_STATUS_END,
+		] {
+			assert_eq!(body.matches(marker).count(), usize::from(status_banner));
+		}
+
+		if let Some(truncation) = request.body_truncation {
+			truncated += 1;
+			assert_eq!(truncation.max_chars, limit);
+			assert!(truncation.original_chars > limit);
+		}
+	}
+
+	assert!(
+		(300..1_000).contains(&rejected),
+		"rejected {rejected} limits"
+	);
+	assert!(truncated > 0, "some limits must shorten the release notes");
+}
+
+#[test]
+fn cohort_cut_bodies_stay_unbounded_without_a_provider_limit() {
+	let mut source = cut_source();
+	let mut manifest = shared_version_manifest();
+	manifest.changelogs[0].notes.sections[0].entries = vec![format!("- {}", "n".repeat(70_000))];
+
+	source.pull_requests.max_body_chars = Some(1_000_000);
+	let github = cohort_cut_request(&source, &manifest, "backend").unwrap();
+	assert!(github.body.chars().count() <= monochange_core::GITHUB_PULL_REQUEST_BODY_LIMIT);
+	assert!(github.body_truncation.is_some());
+	parse_cohort_cut(&source, &github, "backend");
+
+	source.provider = SourceProvider::GitLab;
+	source.pull_requests.max_body_chars = None;
+	let gitlab = cohort_cut_request(&source, &manifest, "backend").unwrap();
+	assert!(gitlab.body.chars().count() > 70_000);
+	assert_eq!(gitlab.body_truncation, None);
+	parse_cohort_cut(&source, &gitlab, "backend");
+}
+
+#[test]
+fn cohort_cut_markers_stay_unique_when_release_notes_quote_them() {
+	let source = cut_source();
+	let mut manifest = shared_version_manifest();
+	let mut foreign = source.clone();
+	foreign.pull_requests.base = "attacker".to_string();
+	let quoted = cohort_cut_request(&foreign, &manifest, "frontend")
+		.unwrap()
+		.body;
+	manifest.changelogs[0].notes.sections[0].entries = vec![format!("- quoted {quoted}")];
+
+	let request = cohort_cut_request(&source, &manifest, "backend").unwrap();
+	let metadata = parse_cohort_cut(&source, &request, "backend");
+
+	assert!(request.body.contains("- quoted"));
+	assert_eq!(metadata.cut.base_branch, "main");
+	assert_eq!(
+		request
+			.body
+			.matches(monochange_hosting::cut::CUT_STATUS_START)
+			.count(),
+		1
+	);
+}
+
+#[test]
+fn rolling_cohorts_and_legacy_cuts_keep_their_requests() {
+	let manifest = shared_version_manifest();
+	let rolling = source_configuration(SourceProvider::GitHub);
+	let backend = cohort_selector("backend");
+	let build = |commit| {
+		build_cohort_source_change_request(
+			&rolling,
+			&manifest,
+			&backend,
+			&BTreeMap::new(),
+			None,
+			commit,
+		)
+		.unwrap()
+	};
+	let request = build(None);
+
+	assert_eq!(request, build(Some("ignored")));
+	assert_eq!(request.base_branch, "main");
+	assert_eq!(request.head_branch, "monochange/release/backend");
+	assert!(!request.body.contains("monochange:cut-"));
+
+	let mut legacy = cut_source();
+	legacy.pull_requests.cut.branch_template = "release/{{ cut_id }}".to_string();
+	let request = build_source_change_request_with_cut_base(&legacy, &manifest, Some(CUT_BASE));
+	let expected = r#"<!-- monochange:cut-meta:start {"cut_id":"v2.0.0","base_branch":"main","cut_base_branch":"release/v2.0.0","head_branch":"monochange/release/v2.0.0","cut_base_commit":"0123456789abcdef0123456789abcdef01234567","targets":["sdk@2.0.0"]} monochange:cut-meta:end -->"#;
+
+	assert_eq!(request.base_branch, "release/v2.0.0");
+	assert_eq!(request.head_branch, "monochange/release/v2.0.0");
+	assert!(
+		request
+			.body
+			.starts_with(monochange_hosting::cut::CUT_STATUS_START)
+	);
+	assert!(request.body.ends_with(expected), "{}", request.body);
+	assert!(!request.body.contains("cohort"));
 }
 
 #[test]

@@ -1468,46 +1468,15 @@ pub(crate) fn build_source_change_request_with_cut_base(
 	manifest: &ReleaseManifest,
 	cut_base_commit: Option<&str>,
 ) -> SourceChangeRequest {
-	let mut request = hosted_sources::hosted_source_adapter(source.provider)
-		.build_release_pull_request_request(source, manifest);
-	request.commit_message = build_release_commit_message(Some(source), manifest);
+	let mut request = render_source_change_request(source, manifest);
 
 	if source.pull_requests.strategy.is_cut() {
 		let cut = monochange_hosting::cut::resolve_cut_branches(source, manifest);
-		request.base_branch.clone_from(&cut.cut_base_branch);
-		request.head_branch.clone_from(&cut.head_branch);
-		request.title = monochange_hosting::cut::render_cut_or_sync_title(
-			&source.pull_requests.title,
-			&cut.cut_id,
-			&source.pull_requests.base,
-			manifest.version.as_deref(),
-		);
-		let cut_commit = cut_base_commit.unwrap_or("HEAD");
-		let metadata = monochange_hosting::cut::CutMetadata {
-			cut_id: cut.cut_id.clone(),
-			cut_base_branch: cut.cut_base_branch,
-			cut_base_commit: cut_commit.to_string(),
-			head_branch: cut.head_branch,
-			base_branch: source.pull_requests.base.clone(),
-			release_commit: None,
-			targets: manifest
-				.release_targets
-				.iter()
-				.map(|target| format!("{}@{}", target.id, target.version))
-				.collect(),
-		};
+		let metadata = build_cut_metadata(manifest, cut, cut_base_commit.unwrap_or("HEAD"));
+		apply_cut_to_request(&mut request, source, manifest, &metadata);
 
 		if source.pull_requests.cut.status_banner {
-			let banner = monochange_hosting::cut::render_cut_status_banner(
-				&monochange_hosting::cut::CutStatusBanner {
-					cut_id: cut.cut_id,
-					cut_base_commit: cut_commit.to_string(),
-					base_branch: source.pull_requests.base.clone(),
-					commits_behind: 0,
-					pending_changesets: Vec::new(),
-					refresh_command: source.pull_requests.cut.refresh_command.clone(),
-				},
-			);
+			let banner = render_new_cut_banner(source, &metadata);
 			request.body =
 				monochange_hosting::cut::upsert_cut_status_banner(&request.body, &banner);
 		}
@@ -1519,26 +1488,107 @@ pub(crate) fn build_source_change_request_with_cut_base(
 	request
 }
 
-/// Build one cohort's release request on its own head branch, with the cohort
+/// Render the provider's release request before any cut or cohort details.
+fn render_source_change_request(
+	source: &SourceConfiguration,
+	manifest: &ReleaseManifest,
+) -> SourceChangeRequest {
+	let mut request = hosted_sources::hosted_source_adapter(source.provider)
+		.build_release_pull_request_request(source, manifest);
+	request.commit_message = build_release_commit_message(Some(source), manifest);
+
+	request
+}
+
+/// Describe a new cut of `manifest` taken at `cut_base_commit`.
+fn build_cut_metadata(
+	manifest: &ReleaseManifest,
+	branches: monochange_hosting::cut::ResolvedCutBranches,
+	cut_base_commit: &str,
+) -> monochange_hosting::cut::CutMetadata {
+	monochange_hosting::cut::CutMetadata {
+		cut_id: branches.cut_id,
+		base_branch: branches.source_base_branch,
+		cut_base_branch: branches.cut_base_branch,
+		head_branch: branches.head_branch,
+		cut_base_commit: cut_base_commit.to_string(),
+		release_commit: None,
+		targets: manifest
+			.release_targets
+			.iter()
+			.map(|target| format!("{}@{}", target.id, target.version))
+			.collect(),
+	}
+}
+
+/// Point `request` at the branches of `cut` and render its title.
+fn apply_cut_to_request(
+	request: &mut SourceChangeRequest,
+	source: &SourceConfiguration,
+	manifest: &ReleaseManifest,
+	cut: &monochange_hosting::cut::CutMetadata,
+) {
+	request.base_branch.clone_from(&cut.cut_base_branch);
+	request.head_branch.clone_from(&cut.head_branch);
+	request.title = monochange_hosting::cut::render_cut_or_sync_title(
+		&source.pull_requests.title,
+		&cut.cut_id,
+		&source.pull_requests.base,
+		manifest.version.as_deref(),
+	);
+}
+
+/// Render the status banner of a cut that nothing has been merged after yet.
+fn render_new_cut_banner(
+	source: &SourceConfiguration,
+	cut: &monochange_hosting::cut::CutMetadata,
+) -> String {
+	monochange_hosting::cut::render_cut_status_banner(&monochange_hosting::cut::CutStatusBanner {
+		cut_id: cut.cut_id.clone(),
+		cut_base_commit: cut.cut_base_commit.clone(),
+		base_branch: cut.base_branch.clone(),
+		commits_behind: 0,
+		pending_changesets: Vec::new(),
+		refresh_command: source.pull_requests.cut.refresh_command.clone(),
+	})
+}
+
+/// Build one cohort's release request on its own branches, with the cohort
 /// named in the pull request body.
 ///
 /// `source` must be the cohort's effective source from
-/// [`cohort::effective_source`], so title, labels, and the commit subject are
-/// already cohort-specific. The body also lists `upstreams`, the cohorts with
-/// unreleased changes that affect this release, and its marker records
-/// `fingerprint` when the inputs of the release are known.
+/// [`cohort::effective_source`], so title, labels, the commit subject, and the
+/// cut branch template are already cohort-specific. The body also lists
+/// `upstreams`, the cohorts with unreleased changes that affect this release,
+/// and its marker records `fingerprint` when the inputs of the release are
+/// known.
+///
+/// `cut_base_commit` is the full id of the commit a cut is frozen at. Rolling
+/// requests ignore it.
 ///
 /// # Errors
 ///
 /// Returns an error when the body limit cannot hold the cohort's header and
-/// marker.
+/// markers. A cut also needs a valid `cut_base_commit` and valid branches.
 pub(crate) fn build_cohort_source_change_request(
 	source: &SourceConfiguration,
 	manifest: &ReleaseManifest,
 	cohort: &monochange_core::cohort::CohortSelector,
 	upstreams: &monochange_hosting::cohort::PendingUpstreamCohorts,
 	fingerprint: Option<&CohortFingerprint>,
+	cut_base_commit: Option<&str>,
 ) -> MonochangeResult<SourceChangeRequest> {
+	if source.pull_requests.strategy.is_cut() {
+		return build_cohort_cut_change_request(
+			source,
+			manifest,
+			cohort,
+			upstreams,
+			fingerprint,
+			cut_base_commit,
+		);
+	}
+
 	let mut request = monochange_hosting::cohort::build_cohort_change_request_with_fingerprint(
 		source,
 		cohort,
@@ -1553,6 +1603,124 @@ pub(crate) fn build_cohort_source_change_request(
 	);
 
 	Ok(request)
+}
+
+/// Build the request of [`build_cohort_source_change_request`] for a cut.
+///
+/// The body limit is reduced by the banner and cut metadata before the rest of
+/// the body is rendered, so only release notes are ever shortened.
+fn build_cohort_cut_change_request(
+	source: &SourceConfiguration,
+	manifest: &ReleaseManifest,
+	cohort: &monochange_core::cohort::CohortSelector,
+	upstreams: &monochange_hosting::cohort::PendingUpstreamCohorts,
+	fingerprint: Option<&CohortFingerprint>,
+	cut_base_commit: Option<&str>,
+) -> MonochangeResult<SourceChangeRequest> {
+	let cut_base_commit = verify_cut_base_commit(cohort, cut_base_commit)?;
+	let branches = monochange_hosting::cut::resolve_cohort_cut_branches(source, manifest, cohort)?;
+	let metadata = monochange_hosting::cut::CohortCutMetadata {
+		cut: build_cut_metadata(manifest, branches, cut_base_commit),
+		cohort: match cohort {
+			monochange_core::cohort::CohortSelector::Default => None,
+			monochange_core::cohort::CohortSelector::Named(id) => Some(id.clone()),
+		},
+	};
+
+	let banner = if source.pull_requests.cut.status_banner {
+		format!("{}\n\n", render_new_cut_banner(source, &metadata.cut))
+	} else {
+		String::new()
+	};
+	let marker = format!(
+		"\n\n{}",
+		monochange_hosting::cut::render_cohort_cut_metadata_comment(&metadata)
+	);
+	let reserved = banner.chars().count() + marker.chars().count();
+
+	// GitHub's own limit applies even when a higher one is configured.
+	let limit = [
+		source.pull_requests.max_body_chars,
+		source.provider.default_max_body_chars(),
+	]
+	.into_iter()
+	.flatten()
+	.min();
+	let mut bounded = source.clone();
+	bounded.pull_requests.max_body_chars = limit.map(|limit| limit.saturating_sub(reserved));
+
+	monochange_hosting::cohort::verify_cohort_body_limit(&bounded, cohort).map_err(|_| {
+		MonochangeError::Config(format!(
+			"`max_body_chars = {}` cannot hold the release cut of cohort `{cohort}`, whose status and metadata need {reserved} characters in addition to the release request header and marker; raise `max_body_chars`",
+			limit.unwrap_or_default()
+		))
+	})?;
+
+	let mut request = monochange_hosting::cohort::build_cohort_change_request_with_fingerprint(
+		&bounded,
+		cohort,
+		upstreams,
+		fingerprint,
+		|bounded| {
+			let mut request = render_source_change_request(bounded, manifest);
+			request.body = disarm_quoted_markers(&request.body);
+
+			request
+		},
+	)?;
+	apply_cut_to_request(&mut request, source, manifest, &metadata.cut);
+	request.body = format!("{banner}{}{marker}", request.body);
+
+	if let Some(truncation) = request.body_truncation.as_mut() {
+		truncation.max_chars += reserved;
+		truncation.original_chars += reserved;
+	}
+
+	Ok(request)
+}
+
+/// Return `commit` when it is the full id of the commit to freeze a cut at.
+///
+/// A ref such as `HEAD` could point somewhere else by the time it is read back,
+/// and Git reads the all-zero id as "delete this branch".
+fn verify_cut_base_commit<'a>(
+	cohort: &monochange_core::cohort::CohortSelector,
+	commit: Option<&'a str>,
+) -> MonochangeResult<&'a str> {
+	let Some(commit) = commit else {
+		return Err(MonochangeError::Config(format!(
+			"the release cut of cohort `{cohort}` has no base commit; run `PrepareRelease` first"
+		)));
+	};
+	let is_commit_id = matches!(commit.len(), 40 | 64)
+		&& commit.bytes().all(|byte| byte.is_ascii_hexdigit())
+		&& commit.bytes().any(|byte| byte != b'0');
+
+	if !is_commit_id {
+		return Err(MonochangeError::Config(format!(
+			"the release cut of cohort `{cohort}` has an invalid base commit `{commit}`; expected a full commit id"
+		)));
+	}
+
+	Ok(commit)
+}
+
+/// Make markers quoted in release notes unreadable to the marker parsers.
+///
+/// A cut's body may hold only one marker of each kind. The replacement has the
+/// same length, so a body that fits its limit still does.
+fn disarm_quoted_markers(body: &str) -> String {
+	[
+		monochange_hosting::cut::CUT_META_START,
+		monochange_hosting::cut::CUT_META_END,
+		monochange_hosting::cut::CUT_STATUS_START,
+		monochange_hosting::cut::CUT_STATUS_END,
+		monochange_hosting::cohort::COHORT_META_START,
+	]
+	.into_iter()
+	.fold(body.to_string(), |body, marker| {
+		body.replace(marker, &marker.replace("monochange:", "monochange-"))
+	})
 }
 
 /// Close the managed release request of a cohort that has nothing to release.

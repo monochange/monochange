@@ -2459,7 +2459,7 @@ async fn close_empty_cohort_request(
 	})
 }
 
-/// Render the release request that publishing a rolling cohort sends.
+/// Render the release request that publishing a cohort sends.
 fn build_cohort_request(
 	state: &StepExecutionState<'_>,
 	context: &CliContext,
@@ -2488,7 +2488,14 @@ fn build_cohort_request(
 		.clone()
 		.map(|fingerprint| cohort_fingerprint::with_upstreams(fingerprint, &upstreams));
 
-	build_cohort_source_change_request(source, manifest, cohort, &upstreams, fingerprint.as_ref())
+	build_cohort_source_change_request(
+		source,
+		manifest,
+		cohort,
+		&upstreams,
+		fingerprint.as_ref(),
+		context.cut_context.cut_base_commit.as_deref(),
+	)
 }
 
 /// Return whether the cohort's open release request can stay as it is, and
@@ -2862,16 +2869,10 @@ async fn execute_open_release_request_step(
 	} else {
 		None
 	};
-	let request = match cut_base_commit.as_deref() {
-		Some(cut_base) => {
-			build_source_change_request_with_cut_base(&source, &manifest, Some(cut_base))
-		}
-
-		None if state.loaded_cohorts.has_cohorts() => {
-			build_cohort_request(state, context, &source, &selected_cohort, &manifest)?
-		}
-
-		None => build_source_change_request(&source, &manifest),
+	let request = if state.loaded_cohorts.has_cohorts() {
+		build_cohort_request(state, context, &source, &selected_cohort, &manifest)?
+	} else {
+		build_source_change_request_with_cut_base(&source, &manifest, cut_base_commit.as_deref())
 	};
 	let tracked_paths = tracked_release_pull_request_paths(context, &manifest);
 	let supersede_pr_number = if source.pull_requests.strategy.is_cut()

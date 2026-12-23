@@ -177,7 +177,9 @@ pub fn resolve_requested_cohort(
 ///
 /// Without declared cohorts the configured source is returned unchanged.
 /// Otherwise the cohort's `[cohort.<id>.pull_requests]` overrides are applied
-/// and the title, commit subject, and labels name the cohort.
+/// and the title, commit subject, and labels name the cohort. A cut uses the
+/// branch template that `monochange cohorts list` reports, whose default depends
+/// on how many cohorts cut releases.
 #[must_use]
 pub(crate) fn effective_source(
 	loaded: &LoadedWorkspaceConfiguration,
@@ -195,6 +197,19 @@ pub(crate) fn effective_source(
 		.find(|definition| Some(definition.id.as_str()) == cohort.as_named())
 	{
 		source.pull_requests = definition.pull_requests.apply_to(&source.pull_requests);
+	}
+
+	if source.pull_requests.strategy.is_cut()
+		&& let Some(resolved) = loaded
+			.resolved_cohorts
+			.iter()
+			.find(|resolved| resolved.id == cohort.id())
+	{
+		source
+			.pull_requests
+			.cut
+			.branch_template
+			.clone_from(&resolved.pull_requests.cut.branch_template);
 	}
 
 	source.pull_requests = cohort.resolve_pull_request_settings(&source.pull_requests);
