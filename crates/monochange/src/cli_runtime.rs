@@ -1565,7 +1565,7 @@ async fn resolve_numbered_cut_refresh(
 		));
 	}
 
-	if base_source.provider != SourceProvider::GitHub {
+	if !hosted_sources::supports_numbered_cut_refresh(base_source.provider) {
 		return Err(MonochangeError::Config(format!(
 			"`--pull-request {pr_number}` requires the GitHub provider, but `[source]` uses `{}`",
 			base_source.provider

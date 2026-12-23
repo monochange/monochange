@@ -47,3 +47,9 @@ pub(crate) fn configured_hosted_source_adapter(
 pub(crate) fn supports_latest_release(provider: SourceProvider) -> bool {
 	matches!(provider, SourceProvider::GitHub)
 }
+
+/// Return whether the provider supports explicitly numbered frozen cut refreshes.
+#[must_use]
+pub(crate) fn supports_numbered_cut_refresh(provider: SourceProvider) -> bool {
+	matches!(provider, SourceProvider::GitHub)
+}
