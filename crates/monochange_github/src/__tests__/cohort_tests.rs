@@ -334,6 +334,10 @@ fn cohort_pull_request_must_have_the_requested_details() {
 	assert_declines("/body", json!(body("backend", 9, 2)));
 	assert_declines("/body", json!(body("backend", 1, 9)));
 	assert_declines("/labels/nodes", json!([{ "name": "release" }]));
+	assert_declines(
+		"/labels/nodes",
+		json!([{ "name": "release" }, { "name": "triage" }]),
+	);
 }
 
 #[test]
