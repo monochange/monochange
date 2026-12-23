@@ -3246,3 +3246,1162 @@ changelog = "CHANGELOG.md"
 		"legacy cut must skip already-consumed changeset: {changelog_text}"
 	);
 }
+
+fn init_unsynced_handoff_repo(root: &Path, config: &str) -> String {
+	init_versioning_test_repo(root);
+	write_unsynced_test_file(root, "monochange.toml", config);
+	write_unsynced_test_file(
+		root,
+		"Cargo.toml",
+		"[workspace]\nmembers = [\"crates/*\"]\nresolver = \"2\"\n",
+	);
+	for (name, extra_deps) in [
+		("api", ""),
+		("sdk", "api = { version = \"^1.0.0\", path = \"../api\" }\n"),
+		("web", "api = { version = \"^1.0.0\", path = \"../api\" }\n"),
+		("cli", "api = { version = \"^1.0.0\", path = \"../api\" }\n"),
+	] {
+		write_unsynced_test_file(
+			root,
+			&format!("crates/{name}/Cargo.toml"),
+			&format!(
+				"[package]\nname = \"{name}\"\nversion = \"1.0.0\"\nedition = \"2021\"\n\n[dependencies]\n{extra_deps}"
+			),
+		);
+		write_unsynced_test_file(root, &format!("crates/{name}/src/lib.rs"), "");
+		write_unsynced_test_file(
+			root,
+			&format!("crates/{name}/CHANGELOG.md"),
+			"# Changelog\n\n## 1.0.0\n\n- Initial\n",
+		);
+	}
+	commit_synthetic_tree(root, "chore: initial cohort handoff workspace")
+}
+
+fn unsynced_handoff_config(
+	source_strategy: &str,
+	backend_strategy: &str,
+	sdk_strategy: &str,
+	frontend_strategy: &str,
+	frontend_prerelease: bool,
+) -> String {
+	let prerelease_block = if frontend_prerelease {
+		"\n[package.web.prerelease]\nenabled = true\nchannel = \"alpha\"\nkeep_changesets = true\n"
+	} else {
+		""
+	};
+
+	format!(
+		r#"[source]
+provider = "github"
+owner = "monochange"
+repo = "monochange"
+
+[source.pull_requests]
+strategy = "{source_strategy}"
+base = "main"
+
+[package.api]
+path = "crates/api"
+type = "cargo"
+changelog = "crates/api/CHANGELOG.md"
+
+[package.sdk]
+path = "crates/sdk"
+type = "cargo"
+changelog = "crates/sdk/CHANGELOG.md"
+
+[package.web]
+path = "crates/web"
+type = "cargo"
+changelog = "crates/web/CHANGELOG.md"
+{prerelease_block}
+[package.cli]
+path = "crates/cli"
+type = "cargo"
+changelog = "crates/cli/CHANGELOG.md"
+
+[cohort.backend]
+members = ["api"]
+cross_cohort_bumps = "handoff"
+
+[cohort.backend.pull_requests]
+strategy = "{backend_strategy}"
+
+[cohort.sdk]
+members = ["sdk"]
+cross_cohort_bumps = "handoff"
+
+[cohort.sdk.pull_requests]
+strategy = "{sdk_strategy}"
+
+[cohort.frontend]
+members = ["web"]
+cross_cohort_bumps = "handoff"
+
+[cohort.frontend.pull_requests]
+strategy = "{frontend_strategy}"
+"#
+	)
+}
+
+fn render_test_handoff(
+	loaded: &monochange_config::LoadedWorkspaceConfiguration,
+	dependents: &[&str],
+	caused_by: &[&str],
+	source: &str,
+	version: &str,
+) -> (String, String) {
+	let dependents_set = dependents.iter().copied().collect::<BTreeSet<_>>();
+	let caused_by_vec = caused_by
+		.iter()
+		.map(ToString::to_string)
+		.collect::<Vec<_>>();
+	let (file_name, contents) = crate::cohort_handoff::render_handoff_changeset_markdown(
+		&loaded.configuration,
+		&dependents_set,
+		&caused_by_vec,
+		source,
+		&Version::parse(version).expect("semver"),
+	)
+	.expect("render canonical handoff");
+	(format!(".changeset/{file_name}"), contents)
+}
+
+fn commit_unsynced_tag_with_handoffs(
+	root: &Path,
+	base_sha: &str,
+	branch: &str,
+	published: &release_cut::PublishedReleaseRecord,
+	blobs: &[(&str, &str)],
+) -> String {
+	run_test_git(root, &["checkout", "-b", branch, base_sha]);
+	for (path, contents) in blobs {
+		write_unsynced_test_file(root, path, contents);
+	}
+	let mut wrapped = monochange_core::cohort::CohortReleaseRecord::from(published.record.clone());
+	wrapped.cohort = published.cohort.clone();
+	wrapped.handoff_changesets = published.handoff_changesets.clone();
+	write_test_cohort_record(&root.join(&published.record_path), &wrapped);
+	let commit = commit_synthetic_tree(root, &format!("chore(release): {}", published.tag_name));
+	run_test_git(root, &["tag", &published.tag_name, &commit]);
+	commit
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn unsynced_handoffs_plan_named_and_default_cohorts_with_sibling_isolation_fingerprints_and_real_commit()
+ {
+	let tempdir = tempfile::TempDir::new().expect("tempdir");
+	let root = tempdir.path();
+	let base_sha = init_unsynced_handoff_repo(
+		root,
+		&unsynced_handoff_config("rolling", "cut", "cut", "rolling", false),
+	);
+	let loaded = monochange_config::load_workspace_configuration_with_cohorts(root).expect("load");
+
+	// Public interim guards remain enforced on cut+cohort workspaces.
+	let frontend = CohortSelector::named("frontend").unwrap();
+	assert!(
+		prepare_release_execution_with_loaded_for_cohort(
+			root, &loaded, &frontend, true, false, false
+		)
+		.await
+		.is_err()
+	);
+	assert!(
+		preview_cohort_release_read_only(root, &loaded, &frontend)
+			.await
+			.is_err()
+	);
+
+	// Publish unsynced frozen `backend/v1.1.0` emitting handoffs for `web` (frontend),
+	// `sdk` (sdk), and `cli` (implicit default). `main` has NO `.changeset/` directory.
+	let (web_handoff_path, web_handoff_contents) =
+		render_test_handoff(&loaded, &["web"], &["api"], "api", "1.1.0");
+	let (sdk_handoff_path, sdk_handoff_contents) =
+		render_test_handoff(&loaded, &["sdk"], &["api"], "api", "1.1.0");
+	let (cli_handoff_path, cli_handoff_contents) =
+		render_test_handoff(&loaded, &["cli"], &["api"], "api", "1.1.0");
+
+	let backend_pub = make_unsynced_published_record(
+		root,
+		"backend/v1.1.0",
+		"2026-06-01T00:00:00Z",
+		Some("backend"),
+		vec![PathBuf::from(".changeset/api-v1.md")],
+		vec![
+			web_handoff_path.clone(),
+			sdk_handoff_path.clone(),
+			cli_handoff_path.clone(),
+		],
+		vec![sample_manifest_changelog(
+			"api",
+			ReleaseOwnerKind::Package,
+			monochange_core::DEFAULT_CHANGELOG_OUTPUT,
+			"crates/api/CHANGELOG.md",
+			"1.1.0",
+			"API feature",
+		)],
+	);
+	commit_unsynced_tag_with_handoffs(
+		root,
+		&base_sha,
+		"release/backend/v1.1.0",
+		&backend_pub,
+		&[
+			(&web_handoff_path, &web_handoff_contents),
+			(&sdk_handoff_path, &sdk_handoff_contents),
+			(&cli_handoff_path, &cli_handoff_contents),
+		],
+	);
+	run_test_git(root, &["checkout", "main"]);
+	assert!(!root.join(".changeset").exists());
+
+	// 1. Dry-run rolling named consumer `frontend` with ZERO disk changesets.
+	let dry_exec = prepare_cohort_release_execution(
+		root,
+		&loaded,
+		&frontend,
+		true,
+		false,
+		false,
+		SourceAnalysis::Run,
+	)
+	.await
+	.expect("dry-run rolling frontend from virtual handoff");
+	assert_eq!(dry_exec.prepared_release.released_packages, vec!["web"]);
+	assert_eq!(dry_exec.prepared_release.version.as_deref(), Some("1.0.1"));
+	assert_eq!(
+		dry_exec.prepared_release.changeset_paths,
+		vec![root.join(&web_handoff_path)]
+	);
+	assert!(dry_exec.prepared_release.deleted_changesets.is_empty());
+	assert!(dry_exec.prepared_release.changelogs.iter().any(|entry| {
+		entry.owner_id == "web" && entry.rendered.contains("Updated `api` to 1.1.0")
+	}));
+	let dry_fp = dry_exec
+		.cohort_fingerprint
+		.clone()
+		.expect("virtual handoff must produce a cohort fingerprint");
+	// Dry-run must not create any files on disk.
+	assert!(!root.join(".changeset").exists());
+	assert!(
+		run_test_git(root, &["status", "--porcelain"]).is_empty(),
+		"dry-run must leave working tree clean"
+	);
+
+	// 2. Dry-run implicit `default` cohort (`cli`) with ZERO disk changesets and sibling isolation.
+	let default_dry = prepare_cohort_release_execution(
+		root,
+		&loaded,
+		&CohortSelector::Default,
+		true,
+		false,
+		false,
+		SourceAnalysis::Run,
+	)
+	.await
+	.expect("dry-run implicit default cohort from virtual handoff");
+	assert_eq!(default_dry.prepared_release.released_packages, vec!["cli"]);
+	assert_eq!(
+		default_dry.prepared_release.changeset_paths,
+		vec![root.join(&cli_handoff_path)]
+	);
+	assert!(default_dry.cohort_fingerprint.is_some());
+	assert!(!root.join(".changeset").exists());
+
+	// 3. Real local preparation for rolling `frontend` (no live providers).
+	let real_exec = prepare_cohort_release_execution(
+		root,
+		&loaded,
+		&frontend,
+		false,
+		false,
+		false,
+		SourceAnalysis::Run,
+	)
+	.await
+	.expect("real local preparation for rolling frontend");
+	assert_eq!(real_exec.prepared_release.released_packages, vec!["web"]);
+	assert_eq!(
+		real_exec.prepared_release.deleted_changesets,
+		vec![PathBuf::from(&web_handoff_path)]
+	);
+	assert_eq!(
+		real_exec.cohort_fingerprint,
+		Some(dry_fp.clone()),
+		"real preparation fingerprint must match dry-run fingerprint"
+	);
+	assert!(
+		!root.join(&web_handoff_path).exists(),
+		"real preparation must never create virtual handoff file on disk"
+	);
+	assert!(
+		fs::read_to_string(root.join("crates/web/CHANGELOG.md"))
+			.expect("read web changelog")
+			.contains("Updated `api` to 1.1.0")
+	);
+	assert!(
+		!fs::read_to_string(root.join("crates/sdk/CHANGELOG.md"))
+			.expect("read sdk changelog")
+			.contains("Updated `api`"),
+		"sibling cohort sdk changelog must stay untouched"
+	);
+
+	// 4. Real commit path (no live providers) writes durable record and never stages virtual file.
+	let cli_command = monochange_core::CliCommandDefinition {
+		name: "release".to_string(),
+		help_text: None,
+		dry_run: false,
+		inputs: Vec::new(),
+		steps: Vec::new(),
+	};
+	let manifest = crate::release_artifacts::build_release_manifest(
+		&cli_command,
+		&real_exec.prepared_release,
+		Some("release"),
+	);
+	let record_path = crate::release_artifacts::write_release_record_file_for_cohort(
+		root,
+		loaded.configuration.source.as_ref(),
+		&manifest,
+		&frontend,
+		&real_exec.handoff_changesets,
+		None,
+	)
+	.expect("write durable release record");
+	let record_text = fs::read_to_string(&record_path).expect("read record");
+	assert!(
+		record_text.contains(&web_handoff_path),
+		"durable release record must record consumed virtual handoff: {record_text}"
+	);
+
+	let mut cli_ctx = crate::tests::cli_context_for_tests();
+	cli_ctx.root = root.to_path_buf();
+	cli_ctx.handoff_changesets = real_exec.handoff_changesets.clone();
+	let frontend_source = crate::cohort::effective_source(&loaded, &frontend)
+		.expect("resolve effective frontend source");
+	let commit_plan = crate::release_artifacts::preflight_release_commit(
+		root,
+		&cli_ctx,
+		Some(&frontend_source),
+		&manifest,
+		crate::release_artifacts::ReleaseCommitScope::Cohort(&frontend),
+	)
+	.await
+	.expect("preflight rolling frontend release commit");
+	let commit_report = crate::release_artifacts::commit_release_for_cohort(
+		root,
+		&cli_ctx,
+		Some(&frontend_source),
+		&manifest,
+		&commit_plan,
+		true,
+		false,
+		false,
+	)
+	.await
+	.expect("commit rolling frontend release");
+	assert!(commit_report.commit.is_some());
+	assert!(
+		!commit_report
+			.tracked_paths
+			.contains(&PathBuf::from(&web_handoff_path)),
+		"virtual handoff must not appear in CommitReleaseReport.tracked_paths: {:?}",
+		commit_report.tracked_paths
+	);
+	let committed_files = run_test_git(root, &["show", "--name-status", "--format=", "HEAD"]);
+	assert!(
+		!committed_files.contains(&web_handoff_path),
+		"git commit must never stage or delete virtual handoff: {committed_files}"
+	);
+	assert!(
+		committed_files.contains("crates/web/Cargo.toml")
+			&& committed_files.contains("crates/web/CHANGELOG.md")
+			&& committed_files.contains(".monochange/releases/frontend-"),
+		"expected real release outputs in commit: {committed_files}"
+	);
+
+	// 5. Re-running planning after durable commit on `main` (while `backend/v1.1.0`
+	//    is still unsynced!) excludes the already-consumed handoff so it cannot
+	//    be planned twice.
+	let second_run = prepare_cohort_release_execution(
+		root,
+		&loaded,
+		&frontend,
+		true,
+		false,
+		true,
+		SourceAnalysis::Run,
+	)
+	.await
+	.expect("re-plan frontend after durable consume");
+	assert!(
+		second_run.prepared_release.released_packages.is_empty(),
+		"consumed virtual handoff must not be planned twice"
+	);
+
+	// 6. Sibling cohort `sdk` STILL sees its own unconsumed virtual handoff.
+	let sdk = CohortSelector::named("sdk").unwrap();
+	let sdk_dry = prepare_cohort_release_execution(
+		root,
+		&loaded,
+		&sdk,
+		true,
+		false,
+		false,
+		SourceAnalysis::Run,
+	)
+	.await
+	.expect("sdk still sees its own virtual handoff");
+	assert_eq!(sdk_dry.prepared_release.released_packages, vec!["sdk"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn implicit_default_cut_handoff_and_mixed_disk_plus_virtual_commit_stage_only_real_deletions()
+{
+	let tempdir = tempfile::TempDir::new().expect("tempdir");
+	let root = tempdir.path();
+	// Implicit `default` cohort uses `strategy = "cut"`, named `frontend` is rolling.
+	let base_sha = init_unsynced_handoff_repo(
+		root,
+		&unsynced_handoff_config("cut", "rolling", "rolling", "rolling", false),
+	);
+	let loaded = monochange_config::load_workspace_configuration_with_cohorts(root).expect("load");
+	let frontend = CohortSelector::named("frontend").unwrap();
+
+	let (web_handoff_path, web_handoff_contents) =
+		render_test_handoff(&loaded, &["web"], &["cli"], "cli", "1.1.0");
+	let default_pub = make_unsynced_published_record(
+		root,
+		"v1.1.0",
+		"2026-06-01T00:00:00Z",
+		None,
+		vec![PathBuf::from(".changeset/cli-v1.md")],
+		vec![web_handoff_path.clone()],
+		vec![sample_manifest_changelog(
+			"cli",
+			ReleaseOwnerKind::Package,
+			monochange_core::DEFAULT_CHANGELOG_OUTPUT,
+			"crates/cli/CHANGELOG.md",
+			"1.1.0",
+			"CLI feature",
+		)],
+	);
+	commit_unsynced_tag_with_handoffs(
+		root,
+		&base_sha,
+		"release/v1.1.0",
+		&default_pub,
+		&[(&web_handoff_path, &web_handoff_contents)],
+	);
+	run_test_git(root, &["checkout", "main"]);
+
+	// Commit a real disk changeset for `web` on `main`.
+	write_unsynced_test_file(
+		root,
+		".changeset/web-extra.md",
+		"---\nweb: minor\n---\n\n# Frontend minor feature\n",
+	);
+	commit_synthetic_tree(root, "chore: add web disk changeset");
+
+	// Capture fingerprint with virtual handoff, then verify matching fingerprint if
+	// identical handoff were on disk.
+	let virtual_dry = prepare_cohort_release_execution(
+		root,
+		&loaded,
+		&frontend,
+		true,
+		false,
+		false,
+		SourceAnalysis::Run,
+	)
+	.await
+	.expect("dry-run mixed disk + virtual");
+	let virtual_fp = virtual_dry
+		.cohort_fingerprint
+		.clone()
+		.expect("fingerprint expected");
+
+	write_unsynced_test_file(root, &web_handoff_path, &web_handoff_contents);
+	let disk_dry = prepare_cohort_release_execution(
+		root,
+		&loaded,
+		&frontend,
+		true,
+		false,
+		false,
+		SourceAnalysis::Run,
+	)
+	.await
+	.expect("dry-run deduplicated disk copy");
+	assert_eq!(
+		disk_dry
+			.cohort_fingerprint
+			.as_ref()
+			.map(monochange_hosting::cohort::CohortFingerprint::changesets),
+		Some(virtual_fp.changesets()),
+		"pre-sync virtual handoff and identical post-sync disk handoff must share changesets digest"
+	);
+	fs::remove_file(root.join(&web_handoff_path)).expect("remove temp disk copy");
+
+	// Real local preparation + real commit path.
+	let exec = prepare_cohort_release_execution(
+		root,
+		&loaded,
+		&frontend,
+		false,
+		false,
+		false,
+		SourceAnalysis::Run,
+	)
+	.await
+	.expect("prepare mixed disk + virtual");
+	assert_eq!(exec.prepared_release.version.as_deref(), Some("1.1.0"));
+	assert!(!root.join(".changeset/web-extra.md").exists());
+	assert!(!root.join(&web_handoff_path).exists());
+	assert_eq!(
+		exec.prepared_release
+			.deleted_changesets
+			.iter()
+			.cloned()
+			.collect::<BTreeSet<_>>(),
+		BTreeSet::from([
+			PathBuf::from(".changeset/web-extra.md"),
+			PathBuf::from(&web_handoff_path),
+		])
+	);
+
+	let cli_command = monochange_core::CliCommandDefinition {
+		name: "release".to_string(),
+		help_text: None,
+		dry_run: false,
+		inputs: Vec::new(),
+		steps: Vec::new(),
+	};
+	let manifest = crate::release_artifacts::build_release_manifest(
+		&cli_command,
+		&exec.prepared_release,
+		Some("release"),
+	);
+	crate::release_artifacts::write_release_record_file_for_cohort(
+		root,
+		loaded.configuration.source.as_ref(),
+		&manifest,
+		&frontend,
+		&exec.handoff_changesets,
+		None,
+	)
+	.expect("write durable release record");
+	let mut cli_ctx = crate::tests::cli_context_for_tests();
+	cli_ctx.root = root.to_path_buf();
+	cli_ctx.handoff_changesets = exec.handoff_changesets.clone();
+	let frontend_source = crate::cohort::effective_source(&loaded, &frontend)
+		.expect("resolve effective frontend source");
+	let commit_plan = crate::release_artifacts::preflight_release_commit(
+		root,
+		&cli_ctx,
+		Some(&frontend_source),
+		&manifest,
+		crate::release_artifacts::ReleaseCommitScope::Cohort(&frontend),
+	)
+	.await
+	.expect("preflight mixed release commit");
+	let report = crate::release_artifacts::commit_release_for_cohort(
+		root,
+		&cli_ctx,
+		Some(&frontend_source),
+		&manifest,
+		&commit_plan,
+		true,
+		false,
+		false,
+	)
+	.await
+	.expect("commit mixed release");
+	assert!(
+		report
+			.tracked_paths
+			.contains(&PathBuf::from(".changeset/web-extra.md")),
+		"real deleted disk changeset must stay in tracked_paths"
+	);
+	assert!(
+		!report
+			.tracked_paths
+			.contains(&PathBuf::from(&web_handoff_path)),
+		"virtual handoff must stay out of tracked_paths"
+	);
+	let committed_files = run_test_git(root, &["show", "--name-status", "--format=", "HEAD"]);
+	assert!(
+		committed_files.contains("D\t.changeset/web-extra.md"),
+		"real deleted disk changeset must be staged and committed as deleted: {committed_files}"
+	);
+	assert!(
+		!committed_files.contains(&web_handoff_path),
+		"virtual handoff must not appear in git commit tree changes: {committed_files}"
+	);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn unsynced_handoffs_deduplicate_detect_conflicts_and_exclude_consumed_and_stale_handoffs() {
+	let tempdir = tempfile::TempDir::new().expect("tempdir");
+	let root = tempdir.path();
+	let base_sha = init_unsynced_handoff_repo(
+		root,
+		&unsynced_handoff_config("rolling", "cut", "cut", "rolling", false),
+	);
+	let loaded = monochange_config::load_workspace_configuration_with_cohorts(root).expect("load");
+	let frontend = CohortSelector::named("frontend").unwrap();
+
+	let (web_handoff_path, web_handoff_contents) =
+		render_test_handoff(&loaded, &["web"], &["api"], "api", "1.1.0");
+	let backend_v1 = make_unsynced_published_record(
+		root,
+		"backend/v1.1.0",
+		"2026-06-01T00:00:00Z",
+		Some("backend"),
+		Vec::new(),
+		vec![web_handoff_path.clone()],
+		vec![sample_manifest_changelog(
+			"api",
+			ReleaseOwnerKind::Package,
+			monochange_core::DEFAULT_CHANGELOG_OUTPUT,
+			"crates/api/CHANGELOG.md",
+			"1.1.0",
+			"Backend 1.1.0",
+		)],
+	);
+	let backend_v1_commit = commit_unsynced_tag_with_handoffs(
+		root,
+		&base_sha,
+		"release/backend/v1.1.0",
+		&backend_v1,
+		&[(&web_handoff_path, &web_handoff_contents)],
+	);
+	// Second unsynced record referencing the exact same handoff blob -> deduplicates cleanly.
+	let backend_v1_dup = make_unsynced_published_record(
+		root,
+		"backend/v1.1.1",
+		"2026-06-02T00:00:00Z",
+		Some("backend"),
+		Vec::new(),
+		vec![web_handoff_path.clone()],
+		vec![sample_manifest_changelog(
+			"api",
+			ReleaseOwnerKind::Package,
+			monochange_core::DEFAULT_CHANGELOG_OUTPUT,
+			"crates/api/CHANGELOG.md",
+			"1.1.1",
+			"Backend 1.1.1",
+		)],
+	);
+	let backend_v1_dup_commit = commit_unsynced_tag_with_handoffs(
+		root,
+		&base_sha,
+		"release/backend/v1.1.1",
+		&backend_v1_dup,
+		&[(&web_handoff_path, &web_handoff_contents)],
+	);
+	run_test_git(root, &["checkout", "main"]);
+
+	// 1. Duplicate identical handoff across two unsynced records deduplicates to one.
+	let dup_exec = prepare_cohort_release_execution(
+		root,
+		&loaded,
+		&frontend,
+		true,
+		false,
+		false,
+		SourceAnalysis::Run,
+	)
+	.await
+	.expect("duplicate identical unsynced handoffs should deduplicate");
+	assert_eq!(dup_exec.prepared_release.changeset_paths.len(), 1);
+
+	// 2. Identical disk copy + recorded unsynced copy deduplicates to the single disk copy.
+	write_unsynced_test_file(root, &web_handoff_path, &web_handoff_contents);
+	let disk_dup = prepare_cohort_release_execution(
+		root,
+		&loaded,
+		&frontend,
+		true,
+		false,
+		false,
+		SourceAnalysis::Run,
+	)
+	.await
+	.expect("identical disk and recorded handoff should deduplicate");
+	assert_eq!(disk_dup.prepared_release.changeset_paths.len(), 1);
+
+	// 3. Conflicting disk copy vs recorded unsynced handoff fails clearly.
+	write_unsynced_test_file(
+		root,
+		&web_handoff_path,
+		"---\nweb:\n  bump: minor\n  caused_by:\n    - api\n---\n\n# Conflicting edit\n",
+	);
+	let conflict_err = prepare_cohort_release_execution(
+		root,
+		&loaded,
+		&frontend,
+		true,
+		false,
+		false,
+		SourceAnalysis::Run,
+	)
+	.await
+	.expect_err("conflicting disk copy must fail")
+	.to_string();
+	assert!(
+		conflict_err.contains("conflicting handoff changeset"),
+		"{conflict_err}"
+	);
+	fs::remove_file(root.join(&web_handoff_path)).expect("cleanup conflicting file");
+
+	// 4. Handoff already consumed by another unsynced release record is excluded.
+	let frontend_unsynced_consumer = make_unsynced_published_record(
+		root,
+		"frontend/v1.0.1",
+		"2026-06-03T00:00:00Z",
+		Some("frontend"),
+		vec![PathBuf::from(&web_handoff_path)],
+		Vec::new(),
+		Vec::new(),
+	);
+	commit_unsynced_tag_with_handoffs(
+		root,
+		&base_sha,
+		"release/frontend/v1.0.1",
+		&frontend_unsynced_consumer,
+		&[],
+	);
+	run_test_git(root, &["checkout", "main"]);
+	let consumed_by_unsynced = prepare_cohort_release_execution(
+		root,
+		&loaded,
+		&frontend,
+		true,
+		false,
+		true,
+		SourceAnalysis::Run,
+	)
+	.await
+	.expect("consumed handoff should be excluded");
+	assert!(
+		consumed_by_unsynced
+			.prepared_release
+			.released_packages
+			.is_empty()
+	);
+
+	// Remove the unsynced consumer tag and instead mark both upstream records synced
+	// on disk (stale handoff from already-synced releases) + test stale disk copy
+	// consumed by a durable release on main.
+	run_test_git(root, &["tag", "-d", "frontend/v1.0.1"]);
+	for (pub_record, commit_sha) in [
+		(&backend_v1, &backend_v1_commit),
+		(&backend_v1_dup, &backend_v1_dup_commit),
+	] {
+		let mut synced =
+			monochange_core::cohort::CohortReleaseRecord::from(pub_record.record.clone());
+		synced.record.synced_from_commit = Some(commit_sha.clone());
+		synced.cohort = pub_record.cohort.clone();
+		synced.handoff_changesets = pub_record.handoff_changesets.clone();
+		write_test_cohort_record(&root.join(&pub_record.record_path), &synced);
+	}
+	let after_sync = prepare_cohort_release_execution(
+		root,
+		&loaded,
+		&frontend,
+		true,
+		false,
+		true,
+		SourceAnalysis::Run,
+	)
+	.await
+	.expect("synced upstream releases should emit no virtual handoffs");
+	assert!(after_sync.prepared_release.released_packages.is_empty());
+
+	// Even if a stale handoff file appears on disk after a durable release on main
+	// already consumed it, it is not planned again.
+	write_unsynced_test_file(root, &web_handoff_path, &web_handoff_contents);
+	let durable_frontend = make_unsynced_published_record(
+		root,
+		"frontend/v1.0.1",
+		"2026-06-04T00:00:00Z",
+		Some("frontend"),
+		vec![PathBuf::from(&web_handoff_path)],
+		Vec::new(),
+		Vec::new(),
+	);
+	let mut durable_wrapped =
+		monochange_core::cohort::CohortReleaseRecord::from(durable_frontend.record.clone());
+	durable_wrapped.cohort = Some("frontend".to_string());
+	write_test_cohort_record(&root.join(&durable_frontend.record_path), &durable_wrapped);
+	let stale_disk = prepare_cohort_release_execution(
+		root,
+		&loaded,
+		&frontend,
+		true,
+		false,
+		true,
+		SourceAnalysis::Run,
+	)
+	.await
+	.expect("stale disk handoff already consumed durably should be excluded");
+	assert!(stale_disk.prepared_release.released_packages.is_empty());
+
+	// Corrupt durable `release.json` fails clearly when a candidate handoff exists,
+	// rather than silently replaying a potentially consumed handoff.
+	write_unsynced_test_file(
+		root,
+		".monochange/releases/corrupt-1234/release.json",
+		"{bad",
+	);
+	let corrupt_err = prepare_cohort_release_execution(
+		root,
+		&loaded,
+		&frontend,
+		true,
+		false,
+		true,
+		SourceAnalysis::Run,
+	)
+	.await
+	.expect_err("corrupt durable release record must fail when candidate handoffs exist")
+	.to_string();
+	assert!(
+		corrupt_err.contains("failed to parse durable release record"),
+		"{corrupt_err}"
+	);
+
+	// Without any candidate handoffs (no canonical disk handoffs and no unsynced
+	// handoff records), the durable consumption scan is skipped so unrelated
+	// workspaces stay unchanged.
+	fs::remove_file(root.join(&web_handoff_path)).expect("remove disk handoff");
+	write_unsynced_test_file(
+		root,
+		".changeset/web-ordinary.md",
+		"---\nweb: patch\n---\n\n# Ordinary note\n",
+	);
+	let ordinary_exec = prepare_cohort_release_execution(
+		root,
+		&loaded,
+		&frontend,
+		true,
+		false,
+		false,
+		SourceAnalysis::Run,
+	)
+	.await
+	.expect("unrelated workspace with no candidate handoffs must skip durable handoff scan");
+	assert_eq!(
+		ordinary_exec.prepared_release.released_packages,
+		vec!["web"]
+	);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn unsynced_handoffs_reject_invalid_paths_missing_blobs_and_non_canonical_contents() {
+	let cases = [
+		(
+			"traversal path",
+			"../outside.md".to_string(),
+			None,
+			"invalid handoff changeset path",
+		),
+		(
+			"arbitrary non-handoff file",
+			".changeset/feature.md".to_string(),
+			Some(("---\nweb: patch\n---\n\n# Feature\n").to_string()),
+			"invalid handoff changeset path",
+		),
+		(
+			"missing blob at release commit",
+			".changeset/handoff-0123456789abcdef.md".to_string(),
+			None,
+			"was not found at release commit",
+		),
+		(
+			"hash mismatch",
+			".changeset/handoff-0123456789abcdef.md".to_string(),
+			Some(
+				"---\nweb:\n  bump: patch\n  caused_by:\n    - api\n---\n\n# Updated `api` to 1.1.0\n"
+					.to_string(),
+			),
+			"content hash does not match",
+		),
+	];
+
+	for (label, handoff_path, blob_contents, expected_err) in cases {
+		let tempdir = tempfile::TempDir::new().expect("tempdir");
+		let root = tempdir.path();
+		let base_sha = init_unsynced_handoff_repo(
+			root,
+			&unsynced_handoff_config("rolling", "cut", "rolling", "rolling", false),
+		);
+		let loaded =
+			monochange_config::load_workspace_configuration_with_cohorts(root).expect("load");
+		let frontend = CohortSelector::named("frontend").unwrap();
+
+		let backend_pub = make_unsynced_published_record(
+			root,
+			"backend/v1.1.0",
+			"2026-06-01T00:00:00Z",
+			Some("backend"),
+			Vec::new(),
+			vec![handoff_path.clone()],
+			Vec::new(),
+		);
+		let blobs = blob_contents
+			.as_deref()
+			.map(|content| vec![(handoff_path.as_str(), content)])
+			.unwrap_or_default();
+		commit_unsynced_tag_with_handoffs(
+			root,
+			&base_sha,
+			"release/backend/v1.1.0",
+			&backend_pub,
+			&blobs,
+		);
+		run_test_git(root, &["checkout", "main"]);
+
+		let err = prepare_cohort_release_execution(
+			root,
+			&loaded,
+			&frontend,
+			true,
+			false,
+			false,
+			SourceAnalysis::Run,
+		)
+		.await
+		.expect_err(&format!("case `{label}` must fail"))
+		.to_string();
+		assert!(
+			err.contains(expected_err),
+			"case `{label}` expected `{expected_err}`, got `{err}`"
+		);
+	}
+
+	// Forged major bump whose filename matches its hash must still be rejected.
+	let tempdir = tempfile::TempDir::new().expect("tempdir");
+	let root = tempdir.path();
+	let base_sha = init_unsynced_handoff_repo(
+		root,
+		&unsynced_handoff_config("rolling", "cut", "rolling", "rolling", false),
+	);
+	let loaded = monochange_config::load_workspace_configuration_with_cohorts(root).expect("load");
+	let frontend = CohortSelector::named("frontend").unwrap();
+	let forged =
+		"---\nweb:\n  bump: major\n  caused_by:\n    - api\n---\n\n# Updated `api` to 1.1.0\n";
+	let forged_path = format!(
+		".changeset/{}",
+		monochange_graph::handoff_changeset_file_name(crate::prepared_release_cache::content_hash(
+			forged.as_bytes()
+		))
+	);
+	let backend_pub = make_unsynced_published_record(
+		root,
+		"backend/v1.1.0",
+		"2026-06-01T00:00:00Z",
+		Some("backend"),
+		Vec::new(),
+		vec![forged_path.clone()],
+		Vec::new(),
+	);
+	commit_unsynced_tag_with_handoffs(
+		root,
+		&base_sha,
+		"release/backend/v1.1.0",
+		&backend_pub,
+		&[(&forged_path, forged)],
+	);
+	run_test_git(root, &["checkout", "main"]);
+	let forged_err = prepare_cohort_release_execution(
+		root,
+		&loaded,
+		&frontend,
+		true,
+		false,
+		false,
+		SourceAnalysis::Run,
+	)
+	.await
+	.expect_err("forged major bump handoff must fail")
+	.to_string();
+	assert!(
+		forged_err.contains("non-canonical target metadata"),
+		"{forged_err}"
+	);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn unsynced_handoffs_preserve_prerelease_retention_and_no_cohort_behavior() {
+	// 1. Prerelease retention on consuming cohort (`keep_changesets = true`).
+	let tempdir = tempfile::TempDir::new().expect("tempdir");
+	let root = tempdir.path();
+	let base_sha = init_unsynced_handoff_repo(
+		root,
+		&unsynced_handoff_config("rolling", "cut", "rolling", "rolling", true),
+	);
+	let loaded = monochange_config::load_workspace_configuration_with_cohorts(root).expect("load");
+	let frontend = CohortSelector::named("frontend").unwrap();
+	let (web_handoff_path, web_handoff_contents) =
+		render_test_handoff(&loaded, &["web"], &["api"], "api", "1.1.0");
+	let backend_pub = make_unsynced_published_record(
+		root,
+		"backend/v1.1.0",
+		"2026-06-01T00:00:00Z",
+		Some("backend"),
+		Vec::new(),
+		vec![web_handoff_path.clone()],
+		Vec::new(),
+	);
+	commit_unsynced_tag_with_handoffs(
+		root,
+		&base_sha,
+		"release/backend/v1.1.0",
+		&backend_pub,
+		&[(&web_handoff_path, &web_handoff_contents)],
+	);
+	run_test_git(root, &["checkout", "main"]);
+
+	// First prerelease includes the virtual handoff, records it in prerelease state,
+	// does NOT mark it deleted, and does NOT create `.changeset/` on disk.
+	let pre1 = prepare_cohort_release_execution(
+		root,
+		&loaded,
+		&frontend,
+		false,
+		false,
+		false,
+		SourceAnalysis::Run,
+	)
+	.await
+	.expect("first prerelease from virtual handoff");
+	assert_eq!(pre1.prepared_release.released_packages, vec!["web"]);
+	assert_eq!(
+		pre1.prepared_release.version.as_deref(),
+		Some("1.0.1-alpha.0")
+	);
+	assert!(
+		pre1.prepared_release.deleted_changesets.is_empty(),
+		"prerelease with keep_changesets=true must retain virtual handoff"
+	);
+	assert!(!root.join(&web_handoff_path).exists());
+	let state_text = fs::read_to_string(root.join(".monochange/prerelease-state/frontend.json"))
+		.expect("read prerelease state");
+	assert!(
+		state_text.contains(&web_handoff_path),
+		"prerelease state must record retained virtual handoff: {state_text}"
+	);
+
+	// Second prerelease run on same channel prunes unchanged prerelease.
+	let pre2 = prepare_cohort_release_execution(
+		root,
+		&loaded,
+		&frontend,
+		true,
+		false,
+		true,
+		SourceAnalysis::Run,
+	)
+	.await
+	.expect("second prerelease run");
+	assert!(
+		pre2.prepared_release.released_packages.is_empty(),
+		"already-covered virtual handoff must not trigger a duplicate prerelease"
+	);
+
+	// Graduating `web` to stable consumes the virtual handoff into `deleted_changesets`
+	// without attempting to delete a nonexistent file from disk.
+	write_unsynced_test_file(
+		root,
+		"monochange.toml",
+		&unsynced_handoff_config("rolling", "cut", "rolling", "rolling", false),
+	);
+	let stable_loaded =
+		monochange_config::load_workspace_configuration_with_cohorts(root).expect("reload stable");
+	let graduated = prepare_cohort_release_execution(
+		root,
+		&stable_loaded,
+		&frontend,
+		false,
+		false,
+		false,
+		SourceAnalysis::Run,
+	)
+	.await
+	.expect("graduate to stable consuming virtual handoff");
+	assert_eq!(graduated.prepared_release.version.as_deref(), Some("1.0.1"));
+	assert_eq!(
+		graduated.prepared_release.deleted_changesets,
+		vec![PathBuf::from(&web_handoff_path)]
+	);
+	assert!(!root.join(&web_handoff_path).exists());
+
+	// 2. No-cohort legacy cut workspace ignores `handoff_changesets` on unsynced records.
+	let legacy_dir = tempfile::TempDir::new().expect("legacy tempdir");
+	let legacy_root = legacy_dir.path();
+	init_versioning_test_repo(legacy_root);
+	write_unsynced_test_file(
+		legacy_root,
+		"monochange.toml",
+		r#"[source]
+provider = "github"
+owner = "monochange"
+repo = "monochange"
+
+[source.pull_requests]
+strategy = "cut"
+base = "main"
+
+[package.core]
+path = "."
+type = "cargo"
+changelog = "CHANGELOG.md"
+"#,
+	);
+	write_unsynced_test_file(
+		legacy_root,
+		"Cargo.toml",
+		"[package]\nname = \"core\"\nversion = \"1.0.0\"\nedition = \"2021\"\n",
+	);
+	write_unsynced_test_file(legacy_root, "src/lib.rs", "");
+	write_unsynced_test_file(
+		legacy_root,
+		"CHANGELOG.md",
+		"# Changelog\n\n## 1.0.0\n\n- Initial\n",
+	);
+	let legacy_base = commit_synthetic_tree(legacy_root, "chore: initial legacy");
+	let legacy_pub = make_unsynced_published_record(
+		legacy_root,
+		"v1.1.0",
+		"2026-06-01T00:00:00Z",
+		None,
+		Vec::new(),
+		vec!["../ignored-without-cohorts.md".to_string()],
+		Vec::new(),
+	);
+	commit_unsynced_tag_with_handoffs(
+		legacy_root,
+		&legacy_base,
+		"release/v1.1.0",
+		&legacy_pub,
+		&[],
+	);
+	run_test_git(legacy_root, &["checkout", "main"]);
+	let legacy_loaded =
+		monochange_config::load_workspace_configuration_with_cohorts(legacy_root).expect("load");
+	let legacy_exec = prepare_release_execution_with_loaded_for_cohort(
+		legacy_root,
+		&legacy_loaded,
+		&CohortSelector::Default,
+		true,
+		false,
+		true,
+	)
+	.await
+	.expect("no-cohort legacy cut must ignore handoff_changesets");
+	assert!(legacy_exec.prepared_release.released_packages.is_empty());
+}

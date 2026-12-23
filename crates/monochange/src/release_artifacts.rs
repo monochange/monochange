@@ -3457,7 +3457,10 @@ pub(crate) fn tracked_release_pull_request_paths(
 	manifest: &ReleaseManifest,
 ) -> Vec<PathBuf> {
 	let mut tracked_paths = manifest.changed_files.clone();
-	tracked_paths.extend(manifest.deleted_changesets.clone());
+	tracked_paths.extend(stageable_deleted_changeset_paths(
+		&context.root,
+		&manifest.deleted_changesets,
+	));
 
 	if let Some(path) = &context.release_manifest_path {
 		tracked_paths.push(path.clone());
@@ -3466,6 +3469,97 @@ pub(crate) fn tracked_release_pull_request_paths(
 	tracked_paths.sort();
 	tracked_paths.dedup();
 	tracked_paths
+}
+
+/// Filter `deleted_changesets` so absent, canonical generated handoff paths
+/// (`.changeset/handoff-<16 hex>.md`) that were never tracked by git are not
+/// staged or sent as nonexistent file deletions.
+///
+/// Ordinary changeset paths and existing files are always kept unconditionally.
+/// Absent canonical handoff paths are inspected with a single `git status`
+/// query (handling both staged and unstaged deletions) and are preserved on any
+/// git uncertainty so real deletions are never silently dropped.
+fn stageable_deleted_changeset_paths(root: &Path, deleted_changesets: &[PathBuf]) -> Vec<PathBuf> {
+	let absent_handoff_keys = deleted_changesets
+		.iter()
+		.filter(|path| !root.join(path).exists())
+		.map(|path| git_relative_key(root, path))
+		.filter(|key| cohort_handoff::is_canonical_handoff_relative_path(Path::new(key)))
+		.collect::<Vec<_>>();
+
+	if absent_handoff_keys.is_empty() {
+		return deleted_changesets.to_vec();
+	}
+
+	let Some(tracked_deletions) = git_tracked_handoff_deletions(root, &absent_handoff_keys) else {
+		return deleted_changesets.to_vec();
+	};
+
+	deleted_changesets
+		.iter()
+		.filter(|path| {
+			if root.join(path).exists() {
+				return true;
+			}
+			let key = git_relative_key(root, path);
+			!cohort_handoff::is_canonical_handoff_relative_path(Path::new(&key))
+				|| tracked_deletions.contains(&key)
+		})
+		.cloned()
+		.collect()
+}
+
+fn git_relative_key(root: &Path, path: &Path) -> String {
+	let relative = path.strip_prefix(root).unwrap_or(path);
+	let mut cleaned = PathBuf::new();
+
+	for component in relative.components() {
+		if component != std::path::Component::CurDir {
+			cleaned.push(component.as_os_str());
+		}
+	}
+
+	cleaned.to_string_lossy().replace('\\', "/")
+}
+
+fn git_tracked_handoff_deletions(
+	root: &Path,
+	keys: &[String],
+) -> Option<std::collections::HashSet<String>> {
+	if !root.join(".git").exists() {
+		return None;
+	}
+
+	let mut args = vec![
+		"-c",
+		"core.quotepath=false",
+		"status",
+		"--porcelain=v1",
+		"-z",
+		"--no-renames",
+		"--untracked-files=no",
+		"--",
+	];
+	args.extend(keys.iter().map(String::as_str));
+	let output = std::process::Command::new(monochange_core::git::git_binary())
+		.current_dir(root)
+		.args(&args)
+		.output()
+		.ok()?;
+
+	if !output.status.success() {
+		return None;
+	}
+
+	let tracked = String::from_utf8(output.stdout)
+		.ok()?
+		.split('\0')
+		.filter_map(|entry| entry.get(3..))
+		.filter(|path| !path.is_empty())
+		.map(str::to_string)
+		.collect();
+
+	Some(tracked)
 }
 
 /// The JSON shape of a discovery report.

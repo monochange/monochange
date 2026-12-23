@@ -27,6 +27,8 @@ use monochange_core::SourceConfiguration;
 use monochange_core::SyncMode;
 use monochange_core::WorkspaceConfiguration;
 use monochange_core::cohort::CohortSelector;
+use monochange_core::git::git_command_output;
+use monochange_core::git::git_error_detail;
 use monochange_core::git::read_git_texts;
 use monochange_core::relative_to_root;
 use monochange_hosting::cut::CutMetadata;
@@ -366,6 +368,12 @@ struct SyncedFromCommitProjection {
 	synced_from_commit: Option<String>,
 }
 
+#[derive(Deserialize)]
+struct DeletedChangesetsProjection {
+	#[serde(default)]
+	deleted_changesets: Vec<PathBuf>,
+}
+
 fn load_synced_from_commits_on_disk(root: &Path) -> std::collections::HashSet<String> {
 	let releases_dir = root.join(".monochange/releases");
 	let Ok(entries) = fs::read_dir(&releases_dir) else {
@@ -384,6 +392,175 @@ fn load_synced_from_commits_on_disk(root: &Path) -> std::collections::HashSet<St
 		}
 	}
 	synced
+}
+
+/// Collect root-relative changeset paths recorded in `deleted_changesets` of
+/// durable `.monochange/releases/*/release.json` files already on disk (`main`).
+///
+/// Consuming cohorts (such as a rolling cohort whose release PR already merged
+/// to `main`) record consumed handoff paths in their durable release record,
+/// even while the upstream frozen cut that emitted the handoff has not synced
+/// yet. Reading those paths prevents a consumed handoff from being planned a
+/// second time.
+///
+/// Missing `.monochange/releases` directories, entries without a `release.json`,
+/// and older records omitting `deleted_changesets` are allowed. Present
+/// `release.json` files that cannot be read or parsed return an actionable error
+/// rather than silently treating them as unconsumed.
+pub(crate) fn durable_consumed_changeset_paths_on_disk(
+	root: &Path,
+) -> MonochangeResult<BTreeSet<PathBuf>> {
+	let releases_dir = root.join(".monochange/releases");
+	let entries = match fs::read_dir(&releases_dir) {
+		Ok(entries) => entries,
+		Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(BTreeSet::new()),
+		Err(error) => {
+			return Err(MonochangeError::Io(format!(
+				"failed to read durable release records directory {}: {error}",
+				releases_dir.display(),
+			)));
+		}
+	};
+	let mut consumed = BTreeSet::new();
+	for entry in entries {
+		let entry = entry.map_err(|error| {
+			MonochangeError::Io(format!(
+				"failed to inspect durable release records directory {}: {error}",
+				releases_dir.display(),
+			))
+		})?;
+		let record_path = entry.path().join("release.json");
+		let text = match fs::read_to_string(&record_path) {
+			Ok(text) => text,
+			Err(error)
+				if matches!(
+					error.kind(),
+					std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+				) =>
+			{
+				continue;
+			}
+			Err(error) => {
+				return Err(MonochangeError::Io(format!(
+					"failed to read durable release record {}: {error}",
+					record_path.display(),
+				)));
+			}
+		};
+		let parsed =
+			serde_json::from_str::<DeletedChangesetsProjection>(&text).map_err(|error| {
+				MonochangeError::Config(format!(
+					"failed to parse durable release record {}: {error}",
+					record_path.display(),
+				))
+			})?;
+		for path in parsed.deleted_changesets {
+			if let Ok(relative) = repository_relative_path(
+				root,
+				&path,
+				"consume a changeset from a durable release record",
+			) {
+				consumed.insert(relative);
+			}
+		}
+	}
+	Ok(consumed)
+}
+
+/// Read the exact raw UTF-8 blob for `relative_path` at `commit` without
+/// trimming trailing newlines, verifying that the tree entry is a regular file
+/// blob (never a symlink or tree) and that `relative_path` stays inside `root`.
+pub(crate) async fn read_unsynced_handoff_blob(
+	root: &Path,
+	commit: &str,
+	relative_path: &Path,
+) -> MonochangeResult<String> {
+	let safe_relative =
+		repository_relative_path(root, relative_path, "read an unsynced handoff changeset")?;
+	let git_path = safe_relative.to_string_lossy().replace('\\', "/");
+
+	let ls_tree = git_command_output(root, &["ls-tree", "-z", commit, "--", &git_path])
+		.await
+		.map_err(|error| {
+			MonochangeError::Discovery(format!(
+				"failed to inspect handoff changeset `{git_path}` at commit {}: {error}",
+				crate::short_commit_sha(commit),
+			))
+		})?;
+
+	if !ls_tree.status.success() {
+		return Err(MonochangeError::Discovery(format!(
+			"failed to inspect handoff changeset `{git_path}` at commit {}: {}",
+			crate::short_commit_sha(commit),
+			git_error_detail(&ls_tree),
+		)));
+	}
+
+	let stdout = String::from_utf8(ls_tree.stdout).map_err(|error| {
+		MonochangeError::Discovery(format!(
+			"invalid git ls-tree output for `{git_path}` at commit {}: {error}",
+			crate::short_commit_sha(commit),
+		))
+	})?;
+	let entries = stdout
+		.split('\0')
+		.filter(|entry| !entry.is_empty())
+		.collect::<Vec<_>>();
+	let [entry] = entries.as_slice() else {
+		return Err(MonochangeError::Discovery(format!(
+			"unsynced handoff changeset `{git_path}` was not found at release commit {}",
+			crate::short_commit_sha(commit),
+		)));
+	};
+	let Some((header, entry_path)) = entry.split_once('\t') else {
+		return Err(MonochangeError::Discovery(format!(
+			"unexpected git ls-tree entry for `{git_path}` at commit {}",
+			crate::short_commit_sha(commit),
+		)));
+	};
+	let mut header_parts = header.split_whitespace();
+	let (Some(mode), Some(object_type), Some(oid), None) = (
+		header_parts.next(),
+		header_parts.next(),
+		header_parts.next(),
+		header_parts.next(),
+	) else {
+		return Err(MonochangeError::Discovery(format!(
+			"unexpected git ls-tree header `{header}` for `{git_path}` at commit {}",
+			crate::short_commit_sha(commit),
+		)));
+	};
+
+	if entry_path != git_path || object_type != "blob" || !matches!(mode, "100644" | "100755") {
+		return Err(MonochangeError::Config(format!(
+			"refusing to read unsynced handoff changeset `{git_path}` at commit {}: expected a regular file blob, found `{mode} {object_type}`",
+			crate::short_commit_sha(commit),
+		)));
+	}
+
+	let cat_file = git_command_output(root, &["cat-file", "blob", oid])
+		.await
+		.map_err(|error| {
+			MonochangeError::Discovery(format!(
+				"failed to read handoff changeset blob `{git_path}` at commit {}: {error}",
+				crate::short_commit_sha(commit),
+			))
+		})?;
+
+	if !cat_file.status.success() {
+		return Err(MonochangeError::Discovery(format!(
+			"failed to read handoff changeset blob `{git_path}` at commit {}: {}",
+			crate::short_commit_sha(commit),
+			git_error_detail(&cat_file),
+		)));
+	}
+
+	String::from_utf8(cat_file.stdout).map_err(|error| {
+		MonochangeError::Config(format!(
+			"unsynced handoff changeset `{git_path}` at commit {} is not valid UTF-8: {error}",
+			crate::short_commit_sha(commit),
+		))
+	})
 }
 
 /// Collect root-relative paths of changesets already consumed by unsynced published releases.
