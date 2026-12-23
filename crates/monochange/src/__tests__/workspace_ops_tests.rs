@@ -1010,6 +1010,359 @@ fn seed_versions_from_tag_list_warns_when_no_tag_matches() {
 	);
 }
 
+fn discover_seed_fixture(
+	fixture: &str,
+) -> (
+	PathBuf,
+	monochange_config::LoadedWorkspaceConfiguration,
+	DiscoveryReport,
+) {
+	let root = monochange_test_helpers::fixture_path!(fixture);
+	let mut loaded = monochange_config::load_workspace_configuration_with_cohorts(&root)
+		.unwrap_or_else(|error| panic!("load fixture {fixture}: {error}"));
+	for package in &mut loaded.configuration.packages {
+		package.tag = true;
+	}
+	for group in &mut loaded.configuration.groups {
+		group.tag = true;
+	}
+	let discovery = discover_release_workspace(&root, &loaded.configuration)
+		.unwrap_or_else(|error| panic!("discover fixture {fixture}: {error}"));
+	(root, loaded, discovery)
+}
+
+fn discovered_version(discovery: &DiscoveryReport, config_id: &str) -> Option<semver::Version> {
+	discovery
+		.packages
+		.iter()
+		.find(|package| {
+			package
+				.metadata
+				.get("config_id")
+				.is_some_and(|id| id == config_id)
+		})
+		.unwrap_or_else(|| panic!("missing discovered package `{config_id}`"))
+		.current_version
+		.clone()
+}
+
+fn package_definition_mut<'a>(
+	loaded: &'a mut monochange_config::LoadedWorkspaceConfiguration,
+	config_id: &str,
+) -> &'a mut PackageDefinition {
+	loaded
+		.configuration
+		.packages
+		.iter_mut()
+		.find(|package| package.id == config_id)
+		.unwrap_or_else(|| panic!("missing configured package `{config_id}`"))
+}
+
+fn tag_list(tags: &[&str]) -> Vec<String> {
+	tags.iter().map(|tag| (*tag).to_string()).collect()
+}
+
+fn seed_versions_with_loaded(
+	loaded: &monochange_config::LoadedWorkspaceConfiguration,
+	discovery: &mut DiscoveryReport,
+	sorted_tags: &[String],
+) {
+	seed_versions_from_tag_list_with_owner_strategy(
+		&loaded.configuration,
+		discovery,
+		sorted_tags,
+		|owner_id| owner_uses_cut_strategy(loaded, owner_id),
+	);
+}
+
+#[test]
+fn seed_versions_with_loaded_seeds_cut_cohort_owners_when_global_strategy_is_rolling() {
+	let (_root, loaded, mut discovery) = discover_seed_fixture("cohorts/valid-cut-overrides");
+	assert!(workspace_needs_tag_seeding_with_loaded(&loaded, &discovery));
+
+	seed_versions_with_loaded(
+		&loaded,
+		&mut discovery,
+		&tag_list(&[
+			"docs/v9.0.0",
+			"unrelated/v9.0.0",
+			"engine/v2.0.0",
+			"bindings/v9.0.0",
+			"v4.0.0",
+		]),
+	);
+
+	assert_eq!(
+		discovered_version(&discovery, "docs"),
+		Some(semver::Version::new(0, 4, 0))
+	);
+	assert_eq!(
+		discovered_version(&discovery, "engine"),
+		Some(semver::Version::new(2, 0, 0))
+	);
+	assert_eq!(
+		discovered_version(&discovery, "js"),
+		Some(semver::Version::new(4, 0, 0))
+	);
+	assert_eq!(
+		discovered_version(&discovery, "swift"),
+		Some(semver::Version::new(4, 0, 0))
+	);
+	assert!(discovery.warnings.is_empty());
+}
+
+#[test]
+fn seed_versions_with_loaded_respects_rolling_override_under_global_cut() {
+	let (_root, loaded, mut discovery) =
+		discover_seed_fixture("cohorts/valid-single-cut-and-rolling");
+	assert!(workspace_needs_tag_seeding_with_loaded(&loaded, &discovery));
+
+	seed_versions_with_loaded(
+		&loaded,
+		&mut discovery,
+		&tag_list(&["app/v9.0.0", "core/v9.0.0", "v2.0.0"]),
+	);
+
+	assert_eq!(
+		discovered_version(&discovery, "app"),
+		Some(semver::Version::new(1, 2, 0))
+	);
+	assert_eq!(
+		discovered_version(&discovery, "core"),
+		Some(semver::Version::new(2, 0, 0))
+	);
+	assert!(discovery.warnings.is_empty());
+}
+
+#[test]
+fn seed_versions_with_loaded_uses_cohort_definitions_without_resolved_settings() {
+	let (_root, mut loaded, mut discovery) = discover_seed_fixture("cohorts/valid-cut-overrides");
+	loaded.resolved_cohorts.clear();
+	assert!(workspace_needs_tag_seeding_with_loaded(&loaded, &discovery));
+
+	seed_versions_with_loaded(
+		&loaded,
+		&mut discovery,
+		&tag_list(&["docs/v9.0.0", "engine/v2.0.0", "v4.0.0"]),
+	);
+
+	assert_eq!(
+		discovered_version(&discovery, "docs"),
+		Some(semver::Version::new(0, 4, 0))
+	);
+	assert_eq!(
+		discovered_version(&discovery, "engine"),
+		Some(semver::Version::new(2, 0, 0))
+	);
+	assert_eq!(
+		discovered_version(&discovery, "js"),
+		Some(semver::Version::new(4, 0, 0))
+	);
+
+	let (_root, mut loaded, mut discovery) =
+		discover_seed_fixture("cohorts/valid-single-cut-and-rolling");
+	loaded.resolved_cohorts.clear();
+
+	seed_versions_with_loaded(
+		&loaded,
+		&mut discovery,
+		&tag_list(&["app/v9.0.0", "v2.0.0"]),
+	);
+
+	assert_eq!(
+		discovered_version(&discovery, "app"),
+		Some(semver::Version::new(1, 2, 0))
+	);
+	assert_eq!(
+		discovered_version(&discovery, "core"),
+		Some(semver::Version::new(2, 0, 0))
+	);
+}
+
+#[test]
+fn seed_versions_with_loaded_preserves_all_rolling_owners() {
+	let (_root, loaded, mut discovery) = discover_seed_fixture("cohorts/valid-rolling-and-groups");
+	discovery.packages.push(monochange_core::PackageRecord::new(
+		monochange_core::Ecosystem::Cargo,
+		"ghost",
+		PathBuf::from("ghost/Cargo.toml"),
+		PathBuf::from("."),
+		None,
+		monochange_core::PublishState::Public,
+	));
+	assert!(!workspace_needs_tag_seeding_with_loaded(
+		&loaded, &discovery
+	));
+
+	seed_versions_with_loaded(
+		&loaded,
+		&mut discovery,
+		&tag_list(&["api/v9.0.0", "docs/v9.0.0", "sdk/v9.0.0", "v9.0.0"]),
+	);
+
+	assert_eq!(
+		discovered_version(&discovery, "api"),
+		Some(semver::Version::new(1, 0, 0))
+	);
+	assert_eq!(
+		discovered_version(&discovery, "docs"),
+		Some(semver::Version::new(0, 1, 0))
+	);
+	assert_eq!(
+		discovered_version(&discovery, "js"),
+		Some(semver::Version::new(2, 0, 0))
+	);
+	assert_eq!(
+		discovered_version(&discovery, "swift"),
+		Some(semver::Version::new(2, 0, 0))
+	);
+	assert_eq!(
+		discovered_version(&discovery, "worker"),
+		Some(semver::Version::new(1, 0, 0))
+	);
+	assert!(discovery.warnings.is_empty());
+}
+
+#[test]
+fn seed_versions_with_loaded_seeds_tag_sourced_owners_in_rolling_cohorts() {
+	let (root, mut loaded, _discovery) = discover_seed_fixture("cohorts/valid-rolling-and-groups");
+	package_definition_mut(&mut loaded, "docs").version_source = VersionSource::Tag;
+	let mut discovery = discover_release_workspace(&root, &loaded.configuration)
+		.unwrap_or_else(|error| panic!("discover tag-sourced fixture: {error}"));
+	assert!(workspace_needs_tag_seeding_with_loaded(&loaded, &discovery));
+
+	seed_versions_with_loaded(&loaded, &mut discovery, &tag_list(&["docs/v5.0.0"]));
+
+	assert_eq!(
+		discovered_version(&discovery, "docs"),
+		Some(semver::Version::new(5, 0, 0))
+	);
+	assert!(discovery.warnings.is_empty());
+}
+
+#[test]
+fn seed_versions_with_loaded_uses_tag_source_initial_versions_when_no_tag_exists() {
+	let (root, mut loaded, _discovery) = discover_seed_fixture("cohorts/valid-rolling-and-groups");
+	let docs = package_definition_mut(&mut loaded, "docs");
+	docs.version_source = VersionSource::Tag;
+	docs.initial_version = Some(semver::Version::new(0, 9, 0));
+	let mut discovery = discover_release_workspace(&root, &loaded.configuration)
+		.unwrap_or_else(|error| panic!("discover initial-version fixture: {error}"));
+
+	seed_versions_with_loaded(&loaded, &mut discovery, &[]);
+
+	assert_eq!(
+		discovered_version(&discovery, "docs"),
+		Some(semver::Version::new(0, 9, 0))
+	);
+	assert!(discovery.warnings.is_empty());
+}
+
+#[test]
+fn seed_versions_with_loaded_preserves_no_downgrade_and_tag_disabled_owners() {
+	let (_root, loaded, mut discovery) = discover_seed_fixture("cohorts/valid-cut-overrides");
+
+	seed_versions_with_loaded(
+		&loaded,
+		&mut discovery,
+		&tag_list(&["engine/v0.5.0", "v2.0.0"]),
+	);
+
+	assert_eq!(
+		discovered_version(&discovery, "engine"),
+		Some(semver::Version::new(1, 0, 0))
+	);
+	assert_eq!(
+		discovered_version(&discovery, "js"),
+		Some(semver::Version::new(3, 0, 0))
+	);
+	assert_eq!(
+		discovered_version(&discovery, "swift"),
+		Some(semver::Version::new(3, 0, 0))
+	);
+
+	let (root, mut loaded, _discovery) =
+		discover_seed_fixture("cohorts/valid-single-cut-and-rolling");
+	package_definition_mut(&mut loaded, "core").tag = false;
+	let mut discovery = discover_release_workspace(&root, &loaded.configuration)
+		.unwrap_or_else(|error| panic!("discover tag-disabled fixture: {error}"));
+	assert!(!workspace_needs_tag_seeding_with_loaded(
+		&loaded, &discovery
+	));
+
+	seed_versions_with_loaded(&loaded, &mut discovery, &tag_list(&["v2.0.0"]));
+
+	assert_eq!(
+		discovered_version(&discovery, "core"),
+		Some(semver::Version::new(1, 2, 0))
+	);
+	assert!(discovery.warnings.is_empty());
+}
+
+#[test]
+fn seed_versions_with_loaded_preserves_no_cohort_legacy_behavior() {
+	let (root, mut loaded, mut discovery) = discover_seed_fixture("cohorts/valid-no-cohorts");
+	assert!(!loaded.has_cohorts());
+	assert!(!workspace_needs_tag_seeding_with_loaded(
+		&loaded, &discovery
+	));
+
+	seed_versions_with_loaded(
+		&loaded,
+		&mut discovery,
+		&tag_list(&["app/v3.0.0", "v2.0.0"]),
+	);
+
+	assert_eq!(
+		discovered_version(&discovery, "app"),
+		Some(semver::Version::new(1, 0, 0))
+	);
+	assert_eq!(
+		discovered_version(&discovery, "core"),
+		Some(semver::Version::new(1, 0, 0))
+	);
+
+	loaded
+		.configuration
+		.source
+		.as_mut()
+		.unwrap_or_else(|| panic!("fixture source"))
+		.pull_requests
+		.strategy = monochange_core::ReleasePullRequestStrategy::Cut;
+	loaded.resolved_cohorts.clear();
+	let tags = tag_list(&["app/v3.0.0", "v2.0.0"]);
+	let mut discovery = discover_release_workspace(&root, &loaded.configuration)
+		.unwrap_or_else(|error| panic!("discover legacy cut fixture: {error}"));
+	assert!(workspace_needs_tag_seeding_with_loaded(&loaded, &discovery));
+
+	seed_versions_with_loaded(&loaded, &mut discovery, &tags);
+
+	assert_eq!(
+		discovered_version(&discovery, "app"),
+		Some(semver::Version::new(3, 0, 0))
+	);
+	assert_eq!(
+		discovered_version(&discovery, "core"),
+		Some(semver::Version::new(2, 0, 0))
+	);
+
+	let mut configuration_only_discovery = discover_release_workspace(&root, &loaded.configuration)
+		.unwrap_or_else(|error| panic!("discover configuration-only fixture: {error}"));
+	seed_versions_from_tag_list(
+		&loaded.configuration,
+		&mut configuration_only_discovery,
+		&tags,
+	);
+	assert_eq!(
+		discovered_version(&configuration_only_discovery, "app"),
+		Some(semver::Version::new(3, 0, 0))
+	);
+	assert_eq!(
+		discovered_version(&configuration_only_discovery, "core"),
+		Some(semver::Version::new(2, 0, 0))
+	);
+}
+
 fn github_actions_definition(id: &str, path: &str) -> monochange_core::PackageDefinition {
 	monochange_core::PackageDefinition {
 		id: id.to_string(),
