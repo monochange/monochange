@@ -34,6 +34,7 @@ use crate::output::text::Tone;
 use crate::output::text::plural;
 use crate::workspace_ops::discover_workspace_with_configuration;
 use crate::workspace_ops::load_sorted_tags_sync;
+use crate::workspace_ops::map_from_entries;
 use crate::workspace_ops::seed_versions_from_tag_list;
 
 /// Flat package and group version inventory for a workspace.
@@ -348,16 +349,12 @@ pub fn apply_version_sync_plan(
 }
 
 fn package_version_map(discovery: &DiscoveryReport) -> BTreeMap<String, String> {
-	discovery
-		.packages
-		.iter()
-		.filter_map(|package| {
-			package
-				.current_version
-				.as_ref()
-				.map(|version| (package.name.clone(), version.to_string()))
-		})
-		.collect()
+	map_from_entries(discovery.packages.iter().filter_map(|package| {
+		package
+			.current_version
+			.as_ref()
+			.map(|version| (package.name.clone(), version.to_string()))
+	}))
 }
 
 fn workspace_package_names(discovery: &DiscoveryReport) -> BTreeSet<String> {
@@ -375,7 +372,7 @@ fn workspace_package_names(discovery: &DiscoveryReport) -> BTreeSet<String> {
 /// alone would rewrite an unrelated module that happens to end in the same
 /// segment, so `detect_go_changes` resolves against these paths.
 fn workspace_go_module_paths(discovery: &DiscoveryReport) -> BTreeMap<String, String> {
-	discovery
+	let module_paths = discovery
 		.packages
 		.iter()
 		.filter(|package| package.ecosystem == Ecosystem::Go)
@@ -387,8 +384,9 @@ fn workspace_go_module_paths(discovery: &DiscoveryReport) -> BTreeMap<String, St
 					.map(|rest| rest.trim().trim_matches('"').to_string())
 			})?;
 			Some((package.name.clone(), module_path))
-		})
-		.collect()
+		});
+
+	map_from_entries(module_paths)
 }
 
 pub(crate) fn sync_context_error(
@@ -865,10 +863,11 @@ fn apply_npm_changes(contents: &str, changes: &[DependencySyncChange]) -> Monoch
 }
 
 fn versioned_deps_from_changes(changes: &[DependencySyncChange]) -> BTreeMap<String, String> {
-	changes
-		.iter()
-		.map(|change| (change.dependency_name.clone(), change.new_value.clone()))
-		.collect()
+	map_from_entries(
+		changes
+			.iter()
+			.map(|change| (change.dependency_name.clone(), change.new_value.clone())),
+	)
 }
 
 pub(crate) fn read_manifest(path: &Path) -> MonochangeResult<String> {
@@ -1036,21 +1035,16 @@ pub(crate) fn list_workspace_versions_with_configuration(
 }
 
 pub(crate) fn version_inventory(discovery: &DiscoveryReport) -> VersionInventory {
-	let package_versions_by_id = discovery
-		.packages
-		.iter()
-		.filter_map(|package| {
+	let package_versions_by_id =
+		map_from_entries(discovery.packages.iter().filter_map(|package| {
 			package
 				.current_version
 				.as_ref()
 				.map(|version| (package.id.clone(), version.clone()))
-		})
-		.collect::<BTreeMap<_, _>>();
+		}));
 
-	let mut inventory = discovery
-		.packages
-		.iter()
-		.filter_map(|package| {
+	let mut inventory: VersionInventory =
+		map_from_entries(discovery.packages.iter().filter_map(|package| {
 			package.current_version.as_ref().map(|version| {
 				let key = package
 					.metadata
@@ -1059,8 +1053,7 @@ pub(crate) fn version_inventory(discovery: &DiscoveryReport) -> VersionInventory
 					.unwrap_or_else(|| package.id.clone());
 				(key, version.to_string())
 			})
-		})
-		.collect::<VersionInventory>();
+		}));
 
 	for group in &discovery.version_groups {
 		if let Some(version) = group_current_version(group.members.iter(), &package_versions_by_id)

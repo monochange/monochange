@@ -59,6 +59,7 @@ use semver::Version;
 pub use crate::handoff::CohortHandoff;
 pub use crate::handoff::CohortReleasePlan;
 pub use crate::handoff::handoff_changeset_file_name;
+use crate::handoff::map_from_entries;
 
 mod handoff;
 
@@ -331,14 +332,16 @@ fn build_release_plan_inner(
 	cohort_rules: Option<CohortRules<'_>>,
 ) -> MonochangeResult<CohortReleasePlan> {
 	let graph = NormalizedGraph::new(packages, dependency_edges);
-	let package_by_id = packages
-		.iter()
-		.map(|package| (package.id.as_str(), package))
-		.collect::<BTreeMap<_, _>>();
-	let group_by_id = version_groups
-		.iter()
-		.map(|group| (group.group_id.as_str(), group))
-		.collect::<BTreeMap<_, _>>();
+	let package_by_id = map_from_entries(
+		packages
+			.iter()
+			.map(|package| (package.id.as_str(), package)),
+	);
+	let group_by_id = map_from_entries(
+		version_groups
+			.iter()
+			.map(|group| (group.group_id.as_str(), group)),
+	);
 
 	let mut strongest_assessment_by_package: std::collections::HashMap<
 		&str,
@@ -364,10 +367,11 @@ fn build_release_plan_inner(
 	let propagation_suppression =
 		build_propagation_suppression(change_signals, &package_by_id, &group_by_id);
 
-	let mut states = packages
-		.iter()
-		.map(|package| (package.id.as_str(), DecisionState::default()))
-		.collect::<BTreeMap<&str, _>>();
+	let mut states = map_from_entries(
+		packages
+			.iter()
+			.map(|package| (package.id.as_str(), DecisionState::default())),
+	);
 	let mut queue: VecDeque<&str> = VecDeque::new();
 	// What the cross-cohort policies need to trace each bump to its causes.
 	let mut direct_bumps = Vec::new();

@@ -4,6 +4,7 @@ use regex::Regex;
 
 use super::*;
 use crate::versioning_state::ResolvedReleaseValues;
+use crate::workspace_ops::map_from_entries;
 
 /// Context needed when applying version updates to versioned files.
 ///
@@ -241,66 +242,51 @@ pub(crate) fn build_versioned_file_updates_with_base_updates(
 
 	let released_versions_by_record_id = released_versions_by_record_id(plan);
 
-	let package_by_config_id = packages
-		.iter()
-		.filter_map(|package| {
-			package
-				.metadata
-				.get("config_id")
-				.map(|config_id| (config_id.as_str(), package))
+	let package_by_config_id = map_from_entries(packages.iter().filter_map(|package| {
+		package
+			.metadata
+			.get("config_id")
+			.map(|config_id| (config_id.as_str(), package))
+	}));
+
+	let package_by_native_name = map_from_entries(
+		packages
+			.iter()
+			.map(|package| (package.name.as_str(), package)),
+	);
+
+	let current_versions_by_native_name = map_from_entries(packages.iter().filter_map(|package| {
+		package
+			.current_version
+			.as_ref()
+			.map(|version| (package.name.clone(), version.to_string()))
+	}));
+
+	let released_versions_by_config_id = map_from_entries(packages.iter().filter_map(|package| {
+		package.metadata.get("config_id").and_then(|config_id| {
+			released_versions_by_record_id
+				.get(&package.id)
+				.map(|version| (config_id.as_str(), version.as_str()))
 		})
-		.collect::<BTreeMap<_, _>>();
+	}));
 
-	let package_by_native_name = packages
-		.iter()
-		.map(|package| (package.name.as_str(), package))
-		.collect::<BTreeMap<_, _>>();
-
-	let current_versions_by_native_name = packages
-		.iter()
-		.filter_map(|package| {
-			package
-				.current_version
-				.as_ref()
-				.map(|version| (package.name.clone(), version.to_string()))
-		})
-		.collect::<BTreeMap<_, _>>();
-
-	let released_versions_by_config_id = packages
-		.iter()
-		.filter_map(|package| {
-			package.metadata.get("config_id").and_then(|config_id| {
-				released_versions_by_record_id
-					.get(&package.id)
-					.map(|version| (config_id.as_str(), version.as_str()))
-			})
-		})
-		.collect::<BTreeMap<_, _>>();
-
-	let released_versions_by_native_name = packages
-		.iter()
-		.filter_map(|package| {
+	let released_versions_by_native_name =
+		map_from_entries(packages.iter().filter_map(|package| {
 			released_versions_by_record_id
 				.get(&package.id)
 				.map(|version| (package.name.clone(), version.clone()))
-		})
-		.collect::<BTreeMap<_, _>>();
+		}));
 
 	let shared_release_version = shared_release_version(plan);
 
-	let context = VersionedFileUpdateContext {
-		package_by_config_id,
-		package_by_native_name,
-		current_versions_by_native_name,
-		released_versions_by_native_name,
-		configuration,
-		release_values: versioning
+	let release_values = map_from_entries(
+		versioning
 			.packages
 			.iter()
-			.map(|(package_id, values)| (package_id.clone(), values.values.clone()))
-			.collect(),
-		label_inputs: versioning.label_inputs.clone(),
-		labels: versioning
+			.map(|(package_id, values)| (package_id.clone(), values.values.clone())),
+	);
+	let labels = map_from_entries(
+		versioning
 			.packages
 			.iter()
 			.filter_map(|(package_id, values)| {
@@ -308,8 +294,18 @@ pub(crate) fn build_versioned_file_updates_with_base_updates(
 					.label
 					.clone()
 					.map(|label| (package_id.clone(), label))
-			})
-			.collect(),
+			}),
+	);
+
+	let context = VersionedFileUpdateContext {
+		package_by_config_id,
+		package_by_native_name,
+		current_versions_by_native_name,
+		released_versions_by_native_name,
+		configuration,
+		release_values,
+		label_inputs: versioning.label_inputs.clone(),
+		labels,
 	};
 
 	let mut updates = BTreeMap::<PathBuf, CachedDocument>::new();
@@ -387,16 +383,12 @@ pub(crate) fn build_versioned_file_updates_with_base_updates(
 		}
 	}
 
-	let planned_group_versions = plan
-		.groups
-		.iter()
-		.filter_map(|group| {
-			group
-				.planned_version
-				.as_ref()
-				.map(|version| (group.group_id.as_str(), version))
-		})
-		.collect::<BTreeMap<_, _>>();
+	let planned_group_versions = map_from_entries(plan.groups.iter().filter_map(|group| {
+		group
+			.planned_version
+			.as_ref()
+			.map(|version| (group.group_id.as_str(), version))
+	}));
 	path_cache.prewarm(
 		root,
 		configuration
@@ -1760,24 +1752,18 @@ fn apply_versioned_file_definition_to_paths_inner(
 		None
 	};
 
-	let versioned_deps: BTreeMap<String, String> = dep_names
-		.iter()
-		.filter_map(|&name| {
-			context
-				.released_versions_by_native_name
-				.get(name)
-				.map(|version| (name.to_string(), format!("{prefix}{version}")))
-		})
-		.collect();
-	let raw_versions: BTreeMap<String, String> = dep_names
-		.iter()
-		.filter_map(|&name| {
-			context
-				.released_versions_by_native_name
-				.get(name)
-				.map(|version| (name.to_string(), version.clone()))
-		})
-		.collect();
+	let versioned_deps = map_from_entries(dep_names.iter().filter_map(|&name| {
+		context
+			.released_versions_by_native_name
+			.get(name)
+			.map(|version| (name.to_string(), format!("{prefix}{version}")))
+	}));
+	let raw_versions = map_from_entries(dep_names.iter().filter_map(|&name| {
+		context
+			.released_versions_by_native_name
+			.get(name)
+			.map(|version| (name.to_string(), version.clone()))
+	}));
 
 	if versioned_deps.is_empty() && raw_versions.is_empty() {
 		return Ok(());
@@ -1909,9 +1895,8 @@ fn apply_versioned_file_definition_to_paths_inner(
 				CachedDocument::Json(value),
 				VersionedFileKind::Npm(monochange_npm::NpmVersionedFileKind::PackageLock),
 			) => {
-				let package_paths_by_name = dep_names
-					.iter()
-					.filter_map(|&name| {
+				let package_paths_by_name =
+					map_from_entries(dep_names.iter().filter_map(|&name| {
 						context.package_by_native_name.get(name).map(|package| {
 							(
 								name.to_string(),
@@ -1931,8 +1916,7 @@ fn apply_versioned_file_definition_to_paths_inner(
 								}),
 							)
 						})
-					})
-					.collect::<BTreeMap<_, _>>();
+					}));
 				monochange_npm::update_package_lock(value, &package_paths_by_name, &raw_versions);
 			}
 			#[cfg(feature = "npm")]
@@ -1940,15 +1924,12 @@ fn apply_versioned_file_definition_to_paths_inner(
 				CachedDocument::Bytes(contents),
 				VersionedFileKind::Npm(monochange_npm::NpmVersionedFileKind::BunLockBinary),
 			) => {
-				let old_versions = dep_names
-					.iter()
-					.filter_map(|&name| {
-						context
-							.current_versions_by_native_name
-							.get(name)
-							.map(|version| (name.to_string(), version.clone()))
-					})
-					.collect::<BTreeMap<_, _>>();
+				let old_versions = map_from_entries(dep_names.iter().filter_map(|&name| {
+					context
+						.current_versions_by_native_name
+						.get(name)
+						.map(|version| (name.to_string(), version.clone()))
+				}));
 				*contents =
 					monochange_npm::update_bun_lock_binary(contents, &old_versions, &raw_versions);
 			}
@@ -2080,17 +2061,17 @@ fn apply_versioned_file_definition_to_paths_inner(
 }
 
 pub(crate) fn released_versions_by_record_id(plan: &ReleasePlan) -> BTreeMap<String, String> {
-	let mut released_versions = plan
-		.decisions
-		.iter()
-		.filter(|decision| decision.recommended_bump.is_release())
-		.filter_map(|decision| {
-			decision
-				.planned_version
-				.as_ref()
-				.map(|version| (decision.package_id.clone(), version.to_string()))
-		})
-		.collect::<BTreeMap<_, _>>();
+	let mut released_versions = map_from_entries(
+		plan.decisions
+			.iter()
+			.filter(|decision| decision.recommended_bump.is_release())
+			.filter_map(|decision| {
+				decision
+					.planned_version
+					.as_ref()
+					.map(|version| (decision.package_id.clone(), version.to_string()))
+			}),
+	);
 
 	for group in &plan.groups {
 		let Some(version) = group.planned_version.as_ref() else {

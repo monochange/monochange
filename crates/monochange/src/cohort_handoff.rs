@@ -30,9 +30,12 @@ use crate::cohort_constraints::update_cargo_workspace_dependencies;
 use crate::prepared_release_cache::content_hash;
 use crate::sync;
 use crate::versioned_files::released_versions_by_record_id;
+use crate::workspace_ops::map_from_entries;
 use crate::workspace_ops::merge_file_updates;
 use crate::workspace_ops::package_config_id;
+use crate::workspace_ops::packages_by_id;
 use crate::workspace_ops::push_change_target_markdown;
+use crate::workspace_ops::text_contents_by_path;
 
 /// Updates to manifests this release's cohort does not own.
 #[derive(Debug, Default)]
@@ -62,17 +65,6 @@ fn stable_released_versions(plan: &ReleasePlan) -> BTreeMap<String, Version> {
 		.filter(|(_, version)| version.pre.is_empty());
 
 	map_from_entries(versions)
-}
-
-/// Build a map one entry at a time; a later entry replaces an earlier one.
-///
-/// This equals `collect`, which would compile its own merge sort for every
-/// call site and noticeably grow the binary.
-fn map_from_entries<K: Ord, V>(entries: impl Iterator<Item = (K, V)>) -> BTreeMap<K, V> {
-	let mut map = BTreeMap::new();
-	map.extend(entries);
-
-	map
 }
 
 /// Render the hand-off changesets for the bumps that stopped at a cohort
@@ -247,17 +239,8 @@ pub(crate) fn build_external_constraint_updates(
 	base_updates: &[FileUpdate],
 ) -> MonochangeResult<ExternalConstraintUpdates> {
 	let released_versions = stable_released_versions(plan);
-	let package_by_id = map_from_entries(
-		discovery
-			.packages
-			.iter()
-			.map(|package| (package.id.as_str(), package)),
-	);
-	let mut contents_by_path = map_from_entries(base_updates.iter().filter_map(|update| {
-		let contents = String::from_utf8(update.content.clone()).ok()?;
-
-		Some((root.join(&update.path), contents))
-	}));
+	let package_by_id = packages_by_id(&discovery.packages);
+	let mut contents_by_path = text_contents_by_path(root, base_updates);
 	let mut updated_paths = BTreeSet::new();
 	let mut warnings = Vec::new();
 	let edges = discovery
