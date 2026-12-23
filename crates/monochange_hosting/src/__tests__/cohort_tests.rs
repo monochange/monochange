@@ -119,7 +119,8 @@ fn cohort_change_request_names_the_cohort_and_reserves_its_space() {
 	let backend = cohort("backend");
 	let header = "- cohort: `backend`\n";
 	let marker = "\n\n<!-- monochange:cohort-meta {\"cohort\":\"backend\"} -->";
-	// Bodies without the standard heading need one more newline.
+	// Custom bodies reserve the worst-case layout even when they reveal the
+	// standard heading; the visible heading then adds one character fewer.
 	let reserved = header.len() + 1 + marker.len();
 	let request =
 		build_cohort_change_request(&source(SourceProvider::GitHub, Some(500)), &backend, |s| {
@@ -142,7 +143,156 @@ fn cohort_change_request_names_the_cohort_and_reserves_its_space() {
 	);
 	let truncation = request.body_truncation.expect("truncation is kept");
 	assert_eq!(truncation.max_chars, 500);
-	assert_eq!(truncation.original_chars, 900 + reserved);
+	assert_eq!(truncation.original_chars, 900 + reserved - 1);
+}
+
+#[test]
+fn prepared_cohort_change_request_keeps_an_exact_fit_body_untruncated() {
+	let backend = cohort("backend");
+	let header = "- cohort: `backend`\n";
+	let marker = "\n\n<!-- monochange:cohort-meta {\"cohort\":\"backend\"} -->";
+	let reserved = header.len() + marker.len();
+	let body = format!("{PREPARED_RELEASE_HEADING}{}", "é🚀 notes\n".repeat(4));
+	let rest = body.strip_prefix(PREPARED_RELEASE_HEADING).unwrap();
+	let limit = body.chars().count() + reserved;
+	let source = source(SourceProvider::Gitea, Some(limit));
+	let request = build_prepared_cohort_change_request_with_fingerprint(
+		&source,
+		&backend,
+		&PendingUpstreamCohorts::new(),
+		None,
+		|bounded| {
+			assert_eq!(
+				bounded.pull_requests.max_body_chars,
+				Some(body.chars().count())
+			);
+			change_request(&body)
+		},
+	)
+	.unwrap();
+
+	assert_eq!(request.body_truncation, None);
+	assert_eq!(request.body.chars().count(), limit);
+	assert_eq!(
+		request.body,
+		format!("{PREPARED_RELEASE_HEADING}{header}{rest}{marker}")
+	);
+	assert_eq!(
+		parse_cohort_metadata(&request.body),
+		Some(CohortMetadata {
+			cohort: "backend".to_string()
+		})
+	);
+}
+
+#[test]
+fn cohort_change_request_reserves_the_extra_newline_for_nonstandard_bodies() {
+	let backend = cohort("backend");
+	let header = "- cohort: `backend`\n";
+	let marker = "\n\n<!-- monochange:cohort-meta {\"cohort\":\"backend\"} -->";
+	let standard_reserved = header.len() + marker.len();
+	let nonstandard_reserved = standard_reserved + 1;
+	let body = "é🚀 custom";
+	let body_chars = body.chars().count();
+	let limit = nonstandard_reserved + body_chars;
+	let source = source(SourceProvider::Gitea, Some(limit));
+	let request = build_cohort_change_request(&source, &backend, |bounded| {
+		assert_eq!(bounded.pull_requests.max_body_chars, Some(body_chars));
+		SourceChangeRequest {
+			body_truncation: Some(SourceChangeRequestBodyTruncation {
+				max_chars: body_chars,
+				original_chars: 900,
+				dropped_entries: 1,
+			}),
+			..change_request(body)
+		}
+	})
+	.unwrap();
+
+	assert_eq!(request.body, format!("{header}\n{body}{marker}"));
+	assert_eq!(request.body.chars().count(), limit);
+	let truncation = request.body_truncation.expect("truncation is kept");
+	assert_eq!(truncation.max_chars, limit);
+	assert_eq!(truncation.original_chars, 900 + nonstandard_reserved);
+}
+
+#[test]
+fn prepared_cohort_change_request_preserves_original_chars_when_heading_is_lost() {
+	let backend = cohort("backend");
+	let header = "- cohort: `backend`\n";
+	let marker = "\n\n<!-- monochange:cohort-meta {\"cohort\":\"backend\"} -->";
+	let standard_reserved = header.len() + marker.len();
+	let original_chars = 500;
+	let first_source = source(SourceProvider::Gitea, Some(standard_reserved + 5));
+	let request = build_prepared_cohort_change_request_with_fingerprint(
+		&first_source,
+		&backend,
+		&PendingUpstreamCohorts::new(),
+		None,
+		|bounded| {
+			let stripped = bounded.pull_requests.max_body_chars.unwrap();
+			assert_eq!(stripped, 5);
+			SourceChangeRequest {
+				body_truncation: Some(SourceChangeRequestBodyTruncation {
+					max_chars: stripped,
+					original_chars,
+					dropped_entries: 1,
+				}),
+				..change_request(
+					&PREPARED_RELEASE_HEADING
+						.chars()
+						.take(stripped)
+						.collect::<String>(),
+				)
+			}
+		},
+	)
+	.unwrap();
+
+	assert_eq!(request.body, format!("{header}{}{marker}", "## Pr"));
+	assert_eq!(request.body.chars().count(), standard_reserved + 5);
+	let truncation = request.body_truncation.expect("truncation is kept");
+	assert_eq!(truncation.max_chars, standard_reserved + 5);
+	assert_eq!(
+		truncation.original_chars,
+		original_chars + standard_reserved
+	);
+	assert_eq!(
+		parse_cohort_metadata(&request.body),
+		Some(CohortMetadata {
+			cohort: "backend".to_string()
+		})
+	);
+
+	let small_source = source(SourceProvider::Gitea, Some(standard_reserved));
+	let request = build_prepared_cohort_change_request_with_fingerprint(
+		&small_source,
+		&backend,
+		&PendingUpstreamCohorts::new(),
+		None,
+		|bounded| {
+			let stripped = bounded.pull_requests.max_body_chars.unwrap();
+			assert_eq!(stripped, 0);
+			SourceChangeRequest {
+				body_truncation: Some(SourceChangeRequestBodyTruncation {
+					max_chars: stripped,
+					original_chars,
+					dropped_entries: 1,
+				}),
+				..change_request("")
+			}
+		},
+	)
+	.unwrap();
+
+	assert_eq!(request.body, format!("{header}{marker}"));
+	assert_eq!(request.body.chars().count(), standard_reserved);
+	let truncation = request.body_truncation.expect("truncation is kept");
+	assert_eq!(truncation.max_chars, standard_reserved);
+	assert_eq!(
+		truncation.original_chars,
+		original_chars + standard_reserved
+	);
 }
 
 #[test]
