@@ -1,5 +1,7 @@
 ---
+"@monochange/skill": patch
 monochange: minor
+monochange_app: patch
 ---
 
 # Leave a cohort's release pull request alone while it is current
@@ -39,3 +41,5 @@ A dry run does not look for the pull request, and a cohort with nothing to relea
 
 - `PrepareRelease` has already updated versions and changelogs and deleted changesets when the check runs. The files stay uncommitted in the working tree. Restore them before you prepare another release from the same checkout: without its changesets, the cohort looks like it has nothing to release, and its pull request is closed. Jobs with a fresh checkout are not affected.
 - File contents in the pull request are not compared, so a release commit that was amended by hand but kept its message is left as it is. Use `--refresh` to replace it.
+
+The release cohorts section of the configuration guide describes these conditions.

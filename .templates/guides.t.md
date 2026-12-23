@@ -771,6 +771,24 @@ jobs:
 
 When the selected cohort has nothing to release, `OpenReleaseRequest` closes that cohort's open release pull request instead of failing, so do not gate the step on `number_of_changesets`. It only closes a pull request that uses the cohort's exact head branch and base in the same repository and carries the cohort's marker. A pull request without the marker, such as one opened by hand or before cohorts were adopted, is reported and left open. Closing uses the provider API with the workflow's own token, even with `backend = "hosted"`, so on GitHub grant the job `pull-requests: write` and set `GITHUB_TOKEN` on the release step, as in the job above.
 
+On GitHub, a release command also leaves a cohort's open pull request alone when publishing it again would change nothing, so its branch and running checks survive unrelated pushes. There is no release commit, push, or hosted app call. The output says `(skipped)`, and JSON has the cohort and pull request number in `current_release_request`. This needs no configuration, but all of these must hold:
+
+- The workflow ends with `PrepareRelease`, an optional `CommitRelease`, and `OpenReleaseRequest`. A `Command` or any other step between or after them always updates the pull request. Steps before `PrepareRelease` are fine.
+- The same command prepared the release, and the workspace has no other changed files.
+- The checkout is at the tip of the base branch, and GitHub confirms that the pull request matches, has no conflicts, and does not have to be up to date with its base.
+
+If any of this is false or unknown, the pull request is updated as usual. A failed lookup, for example without `GITHUB_TOKEN`, prints a warning and also updates it. Dry runs do not look.
+
+To update a current pull request anyway, declare the input below and add `--refresh` to the command:
+
+```toml
+[cli.release-pr]
+inputs = [{ name = "refresh", type = "boolean", default = false }]
+```
+
+- File contents are not compared. A release commit that was amended by hand but kept its message counts as current until you use `--refresh`.
+- `PrepareRelease` still writes locally before the check: versions, changelogs, and deleted changesets stay uncommitted in the checkout. Use a fresh checkout for each run, as CI jobs do, or restore those files first. Otherwise a later run can find no changesets and close the pull request.
+
 monochange refuses to write a release request when a command name would put the `default` cohort on a named cohort's branch, when another cohort's release branch is checked out (including the `default` cohort's `<branch_prefix>/<command>` branch), or when `max_body_chars` is too small for the cohort line and marker in the pull request body.
 
 The pull request body lists every other cohort that has pending changesets for a package or group this release depends on, directly or through other packages:
