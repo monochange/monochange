@@ -1,0 +1,46 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_affected.rs
+expression: "selection(&affected_json(root, &base))"
+---
+{
+  "affected": [
+    "default",
+    "backend",
+    "frontend",
+    "sdk"
+  ],
+  "reasons": {
+    "backend": [
+      {
+        "kind": "configuration",
+        "paths": [
+          "monochange.toml"
+        ]
+      }
+    ],
+    "default": [
+      {
+        "kind": "configuration",
+        "paths": [
+          "monochange.toml"
+        ]
+      }
+    ],
+    "frontend": [
+      {
+        "kind": "configuration",
+        "paths": [
+          "monochange.toml"
+        ]
+      }
+    ],
+    "sdk": [
+      {
+        "kind": "configuration",
+        "paths": [
+          "monochange.toml"
+        ]
+      }
+    ]
+  }
+}

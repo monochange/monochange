@@ -1,0 +1,11 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_affected.rs
+expression: "invocation_report(tempdir.path(), since)"
+---
+success: false
+----- stdout -----
+
+----- stderr -----
+error[config.invalid]: invalid `--since` value ``; pass a commit, branch, or tag, such as `--since origin/main`
+  command: monochange cohorts
+  help:    Check `monochange.toml` and the command arguments, then rerun the command.

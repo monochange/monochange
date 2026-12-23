@@ -699,6 +699,41 @@ Release one cohort per job, for example from a matrix over `monochange cohorts l
 monochange run release-pr --cohort backend
 ```
 
+To skip the cohorts whose release pull request is still current, build the matrix from the cohorts that changed since the last push instead:
+
+```bash
+set -euo pipefail
+
+if [[ "${BEFORE:-}" =~ ^0*$ ]]; then
+  # No previous commit: a new branch, or a scheduled or manual run.
+  cohorts="$(monochange cohorts list --format json-min | jq -c '[.cohorts[].id]')"
+else
+  cohorts="$(monochange cohorts affected --since "$BEFORE" --format json-min --jq .affected)"
+fi
+
+echo "cohorts=$cohorts" >> "$GITHUB_OUTPUT" # cohorts=["backend","sdk"]
+```
+
+On GitHub, set `BEFORE` to `${{ github.event.before }}` in the step's `env`, and check out the full history with `fetch-depth: 0`. On a branch's first push it is all zeros, which is not a commit, so the script lists every cohort. That list needs the separate `jq` program, because the built-in `--jq` selects values but cannot build an array.
+
+Read the output into the matrix with `fromJSON`, and skip the matrix job when the list is `[]`. Rerun failed or cancelled jobs, because the next push only compares its own changes. A scheduled or manual run has no `BEFORE`, so it lists every cohort and also catches up.
+
+| Change since the ref                                                                                                                       | Affected cohorts                                                            |
+| ------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------- |
+| A changeset was added, edited, renamed, removed, or moved to another cohort                                                                | Its current and previous cohorts, including one that has no changesets left |
+| A cohort's prerelease state or release record                                                                                              | That cohort                                                                 |
+| A file that a pending release writes: manifest, changelog, versioned file, shared lockfile, or a dependency constraint in another cohort   | Every cohort whose release writes it                                        |
+| Another cohort's manifest: the version of a package this cohort depends on, or its dependency on a package this cohort is about to release | The cohort that reads it                                                    |
+| The pending upstream packages or groups that a cohort's release pull request lists                                                         | That cohort, if it has a pending release                                    |
+| `monochange.toml` or `.monochange/overrides.toml`, a ref that is not an ancestor of `HEAD`, or an earlier changeset that cannot be parsed  | Every cohort                                                                |
+| Source files without a changeset                                                                                                           | None                                                                        |
+
+- A cohort whose release cannot be planned is also affected, so that its own job reports the error.
+- Uncommitted and untracked files count as changes. The command writes no files and makes no network requests.
+- After a force push, or on a branch that is behind its base, the ref is not an ancestor. Pass the merge base to compare a branch with its base: `--since "$(git merge-base origin/main HEAD)"`.
+- JSON output has the ids in `affected`, the resolved commit in `since`, and every cohort in `cohorts` with its `reasons`. Each reason has a `kind` (`configuration`, `history`, `changesets`, `release_state`, `release_files`, `upstream_changesets`, `dependencies`, or `planning`) and the changed `paths`. When a cohort's changesets or release state changed, its other reasons are not listed.
+- Tags, dates, and environment variables are not part of the comparison.
+
 When the selected cohort has nothing to release, `OpenReleaseRequest` closes that cohort's open release pull request instead of failing, so do not gate the step on `number_of_changesets`. It only closes a pull request that uses the cohort's exact head branch and base in the same repository and carries the cohort's marker. A pull request without the marker, such as one opened by hand or before cohorts were adopted, is reported and left open. Closing uses the provider API with the workflow's own token, even with `backend = "hosted"`, so grant the job `pull-requests: write` on GitHub.
 
 monochange refuses to write a release request when a command name would put the `default` cohort on a named cohort's branch, when another cohort's release branch is checked out (including the `default` cohort's `<branch_prefix>/<command>` branch), or when `max_body_chars` is too small for the cohort line and marker in the pull request body.
@@ -746,6 +781,7 @@ Inspect effective ownership, pending changesets, `cross_cohort_bumps`, strategy,
 ```bash
 monochange cohorts list
 monochange cohorts list --format json
+monochange cohorts affected --since origin/main
 monochange preview --cohort backend --format json
 monochange preview --cohort all --format json
 ```

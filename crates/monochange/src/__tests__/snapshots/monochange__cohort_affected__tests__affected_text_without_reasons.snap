@@ -1,0 +1,9 @@
+---
+source: crates/monochange/src/__tests__/cohort_affected_tests.rs
+expression: "render_affected_cohorts(&report, OutputFormat::Text).expect(\"render text\")"
+---
+Cohorts (1)
+  Cohort   Affected  Pending  Reasons
+  default  no        0
+
+• Affected release cohorts · 0 of 1 cohort · since main

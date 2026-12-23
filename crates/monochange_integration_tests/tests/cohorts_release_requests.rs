@@ -416,6 +416,55 @@ fn release_requests_list_pending_upstream_cohorts(#[case] cohort: &str) {
 	);
 }
 
+/// `cohorts affected` must select exactly the cohorts whose release request
+/// would now be different.
+#[rstest]
+#[case::grouped_upstream("api-change", &["backend", "sdk"])]
+#[case::default_upstream("docs-change", &["default", "sdk"])]
+#[case::transitive_upstream("mobile-change", &["backend", "mobile", "sdk"])]
+#[case::no_downstream("js-change", &["sdk"])]
+fn affected_cohorts_are_those_whose_release_request_changes(
+	#[case] changeset: &str,
+	#[case] expected: &[&str],
+) {
+	let host = Host::new(&every_cohort_pull());
+	let root = workspace(&["upstreams"]);
+	let root = root.path();
+	let bodies = || {
+		["default", "backend", "mobile", "sdk"].map(|cohort| {
+			let args = [
+				"run",
+				"release-pr",
+				"--dry-run",
+				"--format",
+				"json",
+				"--cohort",
+				cohort,
+			];
+			let body = host.run_json(root, &args)["release_request"]["body"].take();
+
+			(cohort, body)
+		})
+	};
+	let before = bodies();
+	std::fs::remove_file(root.join(format!(".changeset/{changeset}.md")))
+		.unwrap_or_else(|error| panic!("remove changeset: {error}"));
+	let changed = before
+		.into_iter()
+		.zip(bodies())
+		.filter(|(before, after)| before != after)
+		.map(|((cohort, _), _)| cohort)
+		.collect::<Vec<_>>();
+	let report = host.run_json(
+		root,
+		&["cohorts", "affected", "--since", "HEAD", "--format", "json"],
+	);
+
+	assert_eq!(changed, expected);
+	assert_eq!(report["affected"], json!(expected));
+	host.assert_no_writes();
+}
+
 #[test]
 fn workspaces_without_cohorts_open_an_unchanged_release_request() {
 	let host = Host::new(&json!([]));

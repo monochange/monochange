@@ -1,0 +1,19 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_affected.rs
+expression: "selection(&affected_json(root, &base))"
+---
+{
+  "affected": [
+    "backend"
+  ],
+  "reasons": {
+    "backend": [
+      {
+        "kind": "release_state",
+        "paths": [
+          ".monochange/releases/backend-0123456789abcdef/release.json"
+        ]
+      }
+    ]
+  }
+}

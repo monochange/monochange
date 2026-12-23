@@ -1,0 +1,14 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_affected.rs
+expression: "invocation_report(tempdir.path(), \"HEAD\")"
+---
+success: true
+----- stdout -----
+Cohorts (2)
+  Cohort   Affected  Pending  Reasons
+  default  no        1
+  apps     no        0
+
+• Affected release cohorts · 0 of 2 cohorts · since HEAD
+
+----- stderr -----

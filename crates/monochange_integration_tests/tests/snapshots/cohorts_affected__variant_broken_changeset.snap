@@ -1,0 +1,50 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_affected.rs
+expression: "selection(&affected_json(root, \"HEAD~1\"))"
+---
+{
+  "affected": [
+    "default",
+    "backend",
+    "frontend",
+    "sdk"
+  ],
+  "reasons": {
+    "backend": [
+      {
+        "kind": "changesets",
+        "message": "the previous version could not be read, so its cohort is unknown",
+        "paths": [
+          ".changeset/broken.md"
+        ]
+      }
+    ],
+    "default": [
+      {
+        "kind": "changesets",
+        "message": "the previous version could not be read, so its cohort is unknown",
+        "paths": [
+          ".changeset/broken.md"
+        ]
+      }
+    ],
+    "frontend": [
+      {
+        "kind": "changesets",
+        "message": "the previous version could not be read, so its cohort is unknown",
+        "paths": [
+          ".changeset/broken.md"
+        ]
+      }
+    ],
+    "sdk": [
+      {
+        "kind": "changesets",
+        "message": "the previous version could not be read, so its cohort is unknown",
+        "paths": [
+          ".changeset/broken.md"
+        ]
+      }
+    ]
+  }
+}

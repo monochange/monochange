@@ -1,0 +1,12 @@
+lockfileVersion: '9.0'
+
+importers:
+
+  packages/web:
+    dependencies:
+      left-pad:
+        specifier: ^1.0.0
+        version: 1.0.0
+      sdk-js:
+        specifier: ^1.0.0
+        version: link:../sdk-js

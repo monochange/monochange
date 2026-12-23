@@ -7,6 +7,7 @@ use std::collections::BTreeSet;
 use std::path::Path;
 use std::path::PathBuf;
 
+use monochange_config::LoadedChangesetFile;
 use monochange_config::LoadedWorkspaceConfiguration;
 use monochange_config::cohort_interim_guard_errors;
 use monochange_config::load_declared_cohorts;
@@ -32,6 +33,8 @@ use serde::Serialize;
 use crate::OutputFormat;
 use crate::changesets::discover_changeset_paths;
 use crate::changesets::load_diagnostic_changesets_with_cohorts;
+use crate::cohort_affected::build_affected_cohorts_report;
+use crate::cohort_affected::render_affected_cohorts;
 use crate::hosted_sources;
 use crate::output::text::Outcome;
 use crate::output::text::TableCell;
@@ -610,33 +613,43 @@ pub fn build_cohort_list_report(
 	root: &Path,
 	loaded: &LoadedWorkspaceConfiguration,
 ) -> MonochangeResult<CohortListReport> {
-	let changeset_paths = discover_changeset_paths(root, true)?;
+	let changesets = load_pending_changesets(root, loaded)?;
+
+	Ok(cohort_list_report(root, loaded, &changesets))
+}
+
+/// Load every pending changeset of the workspace.
+pub(crate) fn load_pending_changesets(
+	root: &Path,
+	loaded: &LoadedWorkspaceConfiguration,
+) -> MonochangeResult<Vec<LoadedChangesetFile>> {
+	let paths = discover_changeset_paths(root, true)?;
+
+	if paths.is_empty() {
+		return Ok(Vec::new());
+	}
+
+	load_diagnostic_changesets_with_cohorts(root, &loaded.configuration, &loaded.cohorts, &paths)
+}
+
+/// Build the report of [`build_cohort_list_report`] from loaded `changesets`.
+pub(crate) fn cohort_list_report(
+	root: &Path,
+	loaded: &LoadedWorkspaceConfiguration,
+	changesets: &[LoadedChangesetFile],
+) -> CohortListReport {
 	let mut pending_by_cohort = BTreeMap::<String, BTreeSet<String>>::new();
 
-	if !changeset_paths.is_empty() {
-		let loaded_changesets = load_diagnostic_changesets_with_cohorts(
-			root,
-			&loaded.configuration,
-			&loaded.cohorts,
-			&changeset_paths,
-		)?;
+	for changeset in changesets {
+		let relative_path = root_relative(root, &changeset.path)
+			.to_string_lossy()
+			.replace('\\', "/");
 
-		for changeset in loaded_changesets {
-			let relative_path = root_relative(root, &changeset.path)
-				.to_string_lossy()
-				.replace('\\', "/");
-
-			for target in &changeset.targets {
-				let cohort_id = match target.kind {
-					ChangesetTargetKind::Group => loaded.cohort_for_owner(&target.id),
-					ChangesetTargetKind::Package => loaded.cohort_for_package(&target.id),
-				};
-
-				pending_by_cohort
-					.entry(cohort_id.to_string())
-					.or_default()
-					.insert(relative_path.clone());
-			}
+		for cohort_id in changeset_cohorts(loaded, changeset) {
+			pending_by_cohort
+				.entry(cohort_id)
+				.or_default()
+				.insert(relative_path.clone());
 		}
 	}
 
@@ -663,7 +676,25 @@ pub fn build_cohort_list_report(
 		})
 		.collect();
 
-	Ok(CohortListReport { cohorts })
+	CohortListReport { cohorts }
+}
+
+/// Return the cohorts that own the targets of `changeset`.
+pub(crate) fn changeset_cohorts(
+	loaded: &LoadedWorkspaceConfiguration,
+	changeset: &LoadedChangesetFile,
+) -> BTreeSet<String> {
+	changeset
+		.targets
+		.iter()
+		.map(|target| {
+			match target.kind {
+				ChangesetTargetKind::Group => loaded.cohort_for_owner(&target.id),
+				ChangesetTargetKind::Package => loaded.cohort_for_package(&target.id),
+			}
+			.to_string()
+		})
+		.collect()
 }
 
 /// Render a [`CohortListReport`] in the requested CLI output format.
@@ -767,22 +798,42 @@ fn render_cohort_list_text(report: &CohortListReport) -> String {
 }
 
 /// Dispatch `monochange cohorts <subcommand>`.
-pub(crate) fn run_cohorts_subcommand(
+pub(crate) async fn run_cohorts_subcommand(
 	root: &Path,
 	matches: &clap::ArgMatches,
 ) -> MonochangeResult<String> {
 	let loaded = load_workspace_configuration_with_cohorts(root)?;
-	let Some(list_matches) = matches.subcommand_matches("list") else {
-		return Err(MonochangeError::Config(
-			"expected `monochange cohorts list` subcommand".to_string(),
-		));
+	let output_format = |matches: &clap::ArgMatches| {
+		matches
+			.get_one::<String>("format")
+			.map_or(Ok(OutputFormat::Text), |value| parse_output_format(value))
 	};
-	let format = list_matches
-		.get_one::<String>("format")
-		.map_or(Ok(OutputFormat::Text), |value| parse_output_format(value))?;
-	let report = build_cohort_list_report(root, &loaded)?;
 
-	render_cohort_list(&report, format)
+	match matches.subcommand() {
+		Some(("list", list_matches)) => {
+			let format = output_format(list_matches)?;
+			let report = build_cohort_list_report(root, &loaded)?;
+
+			render_cohort_list(&report, format)
+		}
+
+		Some(("affected", affected_matches)) => {
+			let format = output_format(affected_matches)?;
+			let since = affected_matches
+				.get_one::<String>("since")
+				.map_or("", String::as_str);
+			let report = build_affected_cohorts_report(root, &loaded, since).await?;
+
+			render_affected_cohorts(&report, format)
+		}
+
+		_ => {
+			Err(MonochangeError::Config(
+				"expected a `monochange cohorts list` or `monochange cohorts affected` subcommand"
+					.to_string(),
+			))
+		}
+	}
 }
 
 /// Collect L3 interim cohort guard errors for workspace validation without

@@ -8,6 +8,7 @@ use std::collections::BTreeSet;
 use std::path::Path;
 use std::path::PathBuf;
 
+use monochange_config::LoadedChangesetFile;
 use monochange_config::LoadedWorkspaceConfiguration;
 use monochange_core::ChangesetTargetKind;
 use monochange_core::MonochangeError;
@@ -92,6 +93,32 @@ pub(crate) fn pending_upstream_cohorts(
 		return Ok(upstreams);
 	}
 
+	let required_owners = required_owners(loaded, packages, released_packages)?;
+
+	for owner in pending_owners {
+		if required_owners.contains(owner.as_str()) {
+			upstreams
+				.entry(loaded.cohort_for_owner(&owner).to_string())
+				.or_default()
+				.insert(owner);
+		}
+	}
+
+	Ok(upstreams)
+}
+
+/// Return the groups and ungrouped packages that a release of
+/// `released_packages` needs, directly or through other packages, including the
+/// released ones.
+///
+/// # Errors
+///
+/// Returns [`MonochangeError`] if a manifest cannot be read.
+pub(crate) fn required_owners<'a>(
+	loaded: &'a LoadedWorkspaceConfiguration,
+	packages: &'a [PackageRecord],
+	released_packages: &BTreeSet<&str>,
+) -> MonochangeResult<BTreeSet<&'a str>> {
 	let mut queue = Vec::new();
 	let mut visited = BTreeSet::new();
 
@@ -104,13 +131,6 @@ pub(crate) fn pending_upstream_cohorts(
 	}
 
 	while let Some(owner) = queue.pop() {
-		if pending_owners.contains(owner) {
-			upstreams
-				.entry(loaded.cohort_for_owner(owner).to_string())
-				.or_default()
-				.insert(owner.to_string());
-		}
-
 		for package in packages {
 			if owner_id(loaded, package) != owner {
 				continue;
@@ -126,11 +146,14 @@ pub(crate) fn pending_upstream_cohorts(
 		}
 	}
 
-	Ok(upstreams)
+	Ok(visited)
 }
 
 /// Return the group that releases `package`, or the package itself.
-fn owner_id<'a>(loaded: &'a LoadedWorkspaceConfiguration, package: &'a PackageRecord) -> &'a str {
+pub(crate) fn owner_id<'a>(
+	loaded: &'a LoadedWorkspaceConfiguration,
+	package: &'a PackageRecord,
+) -> &'a str {
 	config_owner_id(loaded, package_config_id(package))
 }
 
@@ -157,24 +180,37 @@ fn pending_owners(
 		&loaded.cohorts,
 		&paths,
 	)?;
-	let mut owners = BTreeSet::new();
-
-	for target in changesets.iter().flat_map(|changeset| &changeset.targets) {
-		let releases = target.explicit_version.is_some()
-			|| target
-				.bump
-				.is_none_or(monochange_core::BumpSeverity::is_release);
-		let owner = match target.kind {
-			ChangesetTargetKind::Group => target.id.as_str(),
-			ChangesetTargetKind::Package => config_owner_id(loaded, &target.id),
-		};
-
-		if releases && loaded.cohort_for_owner(owner) != cohort.id() {
-			owners.insert(owner.to_string());
-		}
-	}
+	let mut owners = changesets
+		.iter()
+		.flat_map(|changeset| releasing_owners(loaded, changeset))
+		.collect::<BTreeSet<_>>();
+	owners.retain(|owner| loaded.cohort_for_owner(owner) != cohort.id());
 
 	Ok(owners)
+}
+
+/// Return the packages and groups that `changeset` releases.
+pub(crate) fn releasing_owners(
+	loaded: &LoadedWorkspaceConfiguration,
+	changeset: &LoadedChangesetFile,
+) -> Vec<String> {
+	changeset
+		.targets
+		.iter()
+		.filter(|target| {
+			target.explicit_version.is_some()
+				|| target
+					.bump
+					.is_none_or(monochange_core::BumpSeverity::is_release)
+		})
+		.map(|target| {
+			match target.kind {
+				ChangesetTargetKind::Group => target.id.as_str(),
+				ChangesetTargetKind::Package => config_owner_id(loaded, &target.id),
+			}
+			.to_string()
+		})
+		.collect()
 }
 
 /// One distinct version requirement that crosses cohorts.

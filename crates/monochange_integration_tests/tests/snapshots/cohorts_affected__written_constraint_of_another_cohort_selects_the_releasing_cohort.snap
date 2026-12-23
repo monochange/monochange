@@ -1,0 +1,28 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_affected.rs
+expression: "selection(&affected_json(root, \"HEAD~1\"))"
+---
+{
+  "affected": [
+    "backend",
+    "sdk"
+  ],
+  "reasons": {
+    "backend": [
+      {
+        "kind": "release_files",
+        "paths": [
+          "crates/sdk-core/Cargo.toml"
+        ]
+      }
+    ],
+    "sdk": [
+      {
+        "kind": "release_files",
+        "paths": [
+          "crates/sdk-core/Cargo.toml"
+        ]
+      }
+    ]
+  }
+}

@@ -13,7 +13,8 @@ Inspect configured release cohorts
 Usage: monochange cohorts [OPTIONS] <COMMAND>
 
 Commands:
-  list  List configured release cohorts and their pending changesets
+  list      List configured release cohorts and their pending changesets
+  affected  List the release cohorts whose release request needs a new run
 
 For more information, try 'monochange cohorts --help'.
 

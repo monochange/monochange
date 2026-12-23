@@ -1,0 +1,28 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_affected.rs
+expression: "selection(&affected_json(root, \"HEAD~1\"))"
+---
+{
+  "affected": [
+    "frontend",
+    "sdk"
+  ],
+  "reasons": {
+    "frontend": [
+      {
+        "kind": "release_files",
+        "paths": [
+          "pnpm-lock.yaml"
+        ]
+      }
+    ],
+    "sdk": [
+      {
+        "kind": "release_files",
+        "paths": [
+          "pnpm-lock.yaml"
+        ]
+      }
+    ]
+  }
+}

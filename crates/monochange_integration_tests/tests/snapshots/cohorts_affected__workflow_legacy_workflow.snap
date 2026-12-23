@@ -1,0 +1,27 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_affected.rs
+expression: "invocation_report(tempdir.path(), \"HEAD\")"
+---
+success: false
+----- stdout -----
+
+----- stderr -----
+error[cli.diagnostic]: ✖ Unexpected command input
+
+  Argument affected is not declared for custom command monochange run cohorts.
+
+Usage:
+  monochange cohorts [--dry-run] [--team <TEAM>]
+
+How to fix:
+  This command comes from [cli.cohorts] in monochange.toml.
+  Add a matching input there to make this option valid, for example:
+
+    [cli.cohorts]
+    inputs = [
+      { name = "affected", type = "boolean" },
+    ]
+
+  Then run `monochange help cohorts` to confirm the option is listed.
+
+  command: monochange cohorts

@@ -1,0 +1,10 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_affected.rs
+expression: "invocation_report(tempdir.path(), since)"
+---
+success: false
+----- stdout -----
+
+----- stderr -----
+error[config.invalid]: `--since` is an all-zero commit, which CI providers send when a branch has no previous commit; use `monochange cohorts list --format json` to select every cohort instead
+  command: monochange cohorts

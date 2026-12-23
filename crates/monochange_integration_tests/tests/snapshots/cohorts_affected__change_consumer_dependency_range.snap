@@ -1,0 +1,28 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_affected.rs
+expression: "selection(&affected_json(root, &base))"
+---
+{
+  "affected": [
+    "frontend",
+    "sdk"
+  ],
+  "reasons": {
+    "frontend": [
+      {
+        "kind": "release_files",
+        "paths": [
+          "packages/web/package.json"
+        ]
+      }
+    ],
+    "sdk": [
+      {
+        "kind": "dependencies",
+        "paths": [
+          "packages/web/package.json"
+        ]
+      }
+    ]
+  }
+}

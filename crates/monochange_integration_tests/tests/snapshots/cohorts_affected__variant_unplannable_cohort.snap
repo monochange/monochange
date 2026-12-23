@@ -1,0 +1,18 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_affected.rs
+expression: "selection(&affected_json(root, \"HEAD~1\"))"
+---
+{
+  "affected": [
+    "backend"
+  ],
+  "reasons": {
+    "backend": [
+      {
+        "kind": "planning",
+        "message": "config error: this release would bump packages in other cohorts that set `cross_cohort_bumps = \"error\"`: `api-types` (cohort `backend`) -> `sdk-core` (cohort `sdk`); put both packages of each edge in one cohort, or set `[cohort.sdk].cross_cohort_bumps` to `handoff` (release the dependent later) or `ignore` (no bump)",
+        "paths": []
+      }
+    ]
+  }
+}

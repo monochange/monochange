@@ -17,6 +17,8 @@ use crate::output::text::TextTheme;
 use crate::output::text::Tone;
 use crate::output::text::first_line_preview;
 use crate::output::text::plural;
+use crate::workspace_ops::map_from_entries;
+use crate::workspace_ops::packages_by_id;
 
 pub(crate) async fn diagnose_changesets(
 	root: &Path,
@@ -741,17 +743,30 @@ pub(crate) fn short_commit_sha(sha: &str) -> String {
 	sha.chars().take(7).collect()
 }
 
+/// Whether planning compares source code to find changes that need a larger
+/// bump.
+///
+/// The comparison may refresh git's index and store snapshots of uncommitted
+/// files in the git object database, so read-only commands skip it.
+#[derive(Debug, Clone, Copy, Eq, PartialEq)]
+pub(crate) enum SourceAnalysis {
+	Run,
+	Skip,
+}
+
 #[tracing::instrument(skip_all)]
 pub(crate) fn build_release_plan_from_signals_for_cohort(
 	loaded: &monochange_config::LoadedWorkspaceConfiguration,
 	discovery: &DiscoveryReport,
 	change_signals: &[ChangeSignal],
+	source_analysis: SourceAnalysis,
 ) -> MonochangeResult<(ReleasePlan, Vec<CohortHandoff>)> {
 	if !loaded.has_cohorts() {
 		return build_release_plan_from_signals_inner(
 			&loaded.configuration,
 			discovery,
 			change_signals,
+			source_analysis,
 			None,
 		);
 	}
@@ -783,6 +798,7 @@ pub(crate) fn build_release_plan_from_signals_for_cohort(
 		&loaded.configuration,
 		discovery,
 		change_signals,
+		source_analysis,
 		Some((&scope, &cross_cohort_bumps)),
 	)
 }
@@ -791,6 +807,7 @@ fn build_release_plan_from_signals_inner(
 	configuration: &monochange_core::WorkspaceConfiguration,
 	discovery: &DiscoveryReport,
 	change_signals: &[ChangeSignal],
+	source_analysis: SourceAnalysis,
 	cohort_rules: Option<(
 		&monochange_graph::CohortPropagationScope<'_>,
 		&BTreeMap<String, CrossCohortBumps>,
@@ -805,12 +822,17 @@ fn build_release_plan_from_signals_inner(
 	#[cfg(not(feature = "cargo"))]
 	let compatibility_evidence = Vec::new();
 
-	let (semantic_evidence, semantic_warnings) = semantic_compatibility_evidence(
-		&discovery.workspace_root,
-		configuration,
-		&discovery.packages,
-		change_signals,
-	);
+	let (semantic_evidence, semantic_warnings) = match source_analysis {
+		SourceAnalysis::Run => {
+			semantic_compatibility_evidence(
+				&discovery.workspace_root,
+				configuration,
+				&discovery.packages,
+				change_signals,
+			)
+		}
+		SourceAnalysis::Skip => (Vec::new(), Vec::new()),
+	};
 	let mut compatibility_evidence = compatibility_evidence;
 	compatibility_evidence.extend(semantic_evidence);
 
@@ -874,14 +896,11 @@ fn enforce_classification_policy(
 	change_signals: &[ChangeSignal],
 	evidence: Vec<CompatibilityAssessment>,
 ) -> (Vec<CompatibilityAssessment>, Vec<String>) {
-	let requested_by_package = change_signals
-		.iter()
-		.filter_map(|signal| {
-			signal
-				.requested_bump
-				.map(|bump| (signal.package_id.as_str(), bump))
-		})
-		.collect::<BTreeMap<_, _>>();
+	let requested_by_package = map_from_entries(change_signals.iter().filter_map(|signal| {
+		signal
+			.requested_bump
+			.map(|bump| (signal.package_id.as_str(), bump))
+	}));
 	let mut kept = Vec::new();
 	let mut advisory_severity_by_package = BTreeMap::<String, BumpSeverity>::new();
 
@@ -1156,10 +1175,7 @@ pub(crate) fn released_package_names(
 	packages: &[PackageRecord],
 	plan: &ReleasePlan,
 ) -> Vec<String> {
-	let package_by_id = packages
-		.iter()
-		.map(|package| (package.id.as_str(), package))
-		.collect::<BTreeMap<_, _>>();
+	let package_by_id = packages_by_id(packages);
 	let mut released_packages = plan
 		.decisions
 		.iter()

@@ -1,0 +1,30 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_affected.rs
+expression: "String::from_utf8_lossy(&help.stdout)"
+---
+List the release cohorts whose release request needs a new run
+
+Usage: monochange cohorts affected [OPTIONS] --since <REF>
+
+Options:
+      --since <REF>      Commit, branch, or tag to compare the workspace with
+      --format <FORMAT>  Output format for the command result [default: text] [possible values: text, json, json-min]
+  -h, --help             Print help
+
+Global Options:
+  -q, --quiet                     Suppress result, progress, and diagnostic output without changing execution
+  -v, --verbose                   Show full result lists and logs, every step timing, and progress notes
+      --color <WHEN>              Control when output uses color; `auto` honors NO_COLOR, CLICOLOR, and CLICOLOR_FORCE [possible values: auto, always, never]
+      --progress-format <FORMAT>  Control progress output on stderr [possible values: auto, unicode, ascii, json]
+      --jq <EXPRESSION>           Filter explicit JSON output; requires `--format json` or `--format json-min`
+      --snapshot                  Print a normalized JSON snapshot for this command subtree
+
+Examples:
+  monochange cohorts affected --since origin/main
+  monochange cohorts affected --since "$BEFORE" --format json-min --jq .affected
+
+Compares a commit with the current workspace, including uncommitted files. A cohort is affected when one of its changesets was added, edited, removed, or moved to another cohort, or when a file its release writes changed: a manifest, changelog, versioned file, prerelease state, or shared lockfile. A cohort that lost its last changeset is affected too, so that its release request can close. A cohort with a pending release is also affected when the pending upstream packages or groups that its release request lists change. Source changes without a changeset affect no cohort.
+
+Every cohort is affected when the monochange configuration changed, or when the commit is not an ancestor of the checked-out one. On a pull request branch, pass the merge base: `--since "$(git merge-base origin/main HEAD)"`.
+
+JSON output lists the affected ids in `affected`, and every cohort in `cohorts` with the fields of `monochange cohorts list` plus `affected` and `reasons`. The command writes no files and makes no network requests.

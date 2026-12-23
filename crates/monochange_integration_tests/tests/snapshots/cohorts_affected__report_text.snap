@@ -1,0 +1,17 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_affected.rs
+expression: "String::from_utf8_lossy(&text.stdout)"
+---
+Cohorts (4)
+  Cohort    Affected  Pending  Reasons
+  default   yes       0        changesets
+  backend   yes       0        changesets
+  frontend  no        1
+  sdk       yes       2        changesets
+
+Reasons
+  default, changesets: .changeset/docs.md
+  backend, changesets: .changeset/api.md
+  sdk, changesets: .changeset/api.md
+
+• Affected release cohorts · 3 of 4 cohorts · since base

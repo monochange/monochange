@@ -1,0 +1,58 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_affected.rs
+expression: selection(&report)
+---
+{
+  "affected": [
+    "default",
+    "backend",
+    "frontend",
+    "sdk"
+  ],
+  "reasons": {
+    "backend": [
+      {
+        "kind": "changesets",
+        "paths": [
+          ".changeset/api.md"
+        ]
+      },
+      {
+        "kind": "release_state",
+        "paths": [
+          ".monochange/releases/backend-0ed1987b8b34ad54/release.json"
+        ]
+      }
+    ],
+    "default": [
+      {
+        "kind": "release_files",
+        "paths": [
+          "Cargo.lock"
+        ]
+      }
+    ],
+    "frontend": [
+      {
+        "kind": "upstream_changesets",
+        "paths": [
+          ".changeset/api.md"
+        ]
+      },
+      {
+        "kind": "dependencies",
+        "paths": [
+          "crates/sdk-core/Cargo.toml"
+        ]
+      }
+    ],
+    "sdk": [
+      {
+        "kind": "changesets",
+        "paths": [
+          ".changeset/handoff-[hash].md"
+        ]
+      }
+    ]
+  }
+}

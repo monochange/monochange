@@ -56,6 +56,7 @@ use tokio::task::JoinHandle;
 use tokio::time::timeout;
 use typed_builder::TypedBuilder;
 
+use crate::changesets::SourceAnalysis;
 use crate::cohort_handoff::build_external_constraint_updates;
 use crate::cohort_handoff::build_handoff_changesets;
 use crate::cohort_handoff::keep_inherited_workspace_versions;
@@ -174,6 +175,26 @@ pub(crate) fn package_config_id(package: &PackageRecord) -> &str {
 		.metadata
 		.get("config_id")
 		.map_or(package.name.as_str(), String::as_str)
+}
+
+/// Build a map one entry at a time; a later entry replaces an earlier one.
+///
+/// This equals `collect`, which would compile its own merge sort for every
+/// call site and noticeably grow the binary.
+pub(crate) fn map_from_entries<K: Ord, V>(entries: impl Iterator<Item = (K, V)>) -> BTreeMap<K, V> {
+	let mut map = BTreeMap::new();
+	map.extend(entries);
+
+	map
+}
+
+/// Index packages by their discovery record id.
+pub(crate) fn packages_by_id(packages: &[PackageRecord]) -> BTreeMap<&str, &PackageRecord> {
+	map_from_entries(
+		packages
+			.iter()
+			.map(|package| (package.id.as_str(), package)),
+	)
 }
 
 fn load_prerelease_state(
@@ -297,11 +318,12 @@ fn prepare_discovery_for_prerelease_planning(
 	}
 
 	if !detached_record_ids.is_empty() {
-		let versions_by_id = adjusted
-			.packages
-			.iter()
-			.map(|package| (package.id.as_str(), package.current_version.clone()))
-			.collect::<BTreeMap<_, _>>();
+		let versions_by_id = map_from_entries(
+			adjusted
+				.packages
+				.iter()
+				.map(|package| (package.id.as_str(), package.current_version.clone())),
+		);
 		adjusted.version_groups.retain_mut(|group| {
 			group
 				.members
@@ -430,11 +452,7 @@ fn release_note_signals_for_workspace(
 	configuration: &monochange_core::WorkspaceConfiguration,
 	previous: Option<&PrereleaseState>,
 ) -> Vec<ChangeSignal> {
-	let package_by_id = discovery
-		.packages
-		.iter()
-		.map(|package| (package.id.as_str(), package))
-		.collect::<BTreeMap<_, _>>();
+	let package_by_id = packages_by_id(&discovery.packages);
 
 	signals
 		.into_iter()
@@ -501,11 +519,7 @@ fn prune_unchanged_selective_prereleases(
 		return;
 	};
 
-	let package_by_id = planning_discovery
-		.packages
-		.iter()
-		.map(|package| (package.id.as_str(), package))
-		.collect::<BTreeMap<_, _>>();
+	let package_by_id = packages_by_id(&planning_discovery.packages);
 
 	// Map each package_id to the workspace-relative changeset paths directly signaling it.
 	let mut direct_paths_by_package = BTreeMap::<String, BTreeSet<String>>::new();
@@ -707,11 +721,7 @@ fn apply_prerelease_versions_to_plan(
 	state: Option<&PrereleaseState>,
 	config: &PrereleaseConfiguration,
 ) -> MonochangeResult<()> {
-	let package_by_id = discovery
-		.packages
-		.iter()
-		.map(|package| (package.id.as_str(), package))
-		.collect::<BTreeMap<_, _>>();
+	let package_by_id = packages_by_id(&discovery.packages);
 	let mut planned_group_versions = BTreeMap::new();
 
 	for group in &mut plan.groups {
@@ -813,16 +823,8 @@ fn apply_workspace_prerelease_versions_to_plan(
 			&configuration.prerelease,
 		);
 	}
-	let package_by_id = planning_discovery
-		.packages
-		.iter()
-		.map(|package| (package.id.as_str(), package))
-		.collect::<BTreeMap<_, _>>();
-	let raw_package_by_id = raw_discovery
-		.packages
-		.iter()
-		.map(|package| (package.id.as_str(), package))
-		.collect::<BTreeMap<_, _>>();
+	let package_by_id = packages_by_id(&planning_discovery.packages);
+	let raw_package_by_id = packages_by_id(&raw_discovery.packages);
 	let mut planned_group_versions = BTreeMap::new();
 
 	for group in &mut plan.groups {
@@ -902,11 +904,7 @@ fn synthesize_no_changeset_prerelease_plan_for_workspace(
 	configuration: &monochange_core::WorkspaceConfiguration,
 ) -> ReleasePlan {
 	let mut plan = synthesize_no_changeset_prerelease_plan(discovery);
-	let package_by_id = discovery
-		.packages
-		.iter()
-		.map(|package| (package.id.as_str(), package))
-		.collect::<BTreeMap<_, _>>();
+	let package_by_id = packages_by_id(&discovery.packages);
 	plan.groups.retain(|group| {
 		configuration
 			.effective_group_prerelease(&group.group_id)
@@ -925,17 +923,13 @@ fn synthesize_no_changeset_prerelease_plan_for_workspace(
 }
 
 fn synthesize_no_changeset_prerelease_plan(discovery: &DiscoveryReport) -> ReleasePlan {
-	let group_by_package = discovery
-		.version_groups
-		.iter()
-		.flat_map(|group| {
-			group
-				.members
-				.iter()
-				.cloned()
-				.map(move |member| (member, group.group_id.clone()))
-		})
-		.collect::<BTreeMap<_, _>>();
+	let group_by_package = map_from_entries(discovery.version_groups.iter().flat_map(|group| {
+		group
+			.members
+			.iter()
+			.cloned()
+			.map(move |member| (member, group.group_id.clone()))
+	}));
 	let groups = discovery
 		.version_groups
 		.iter()
@@ -1020,11 +1014,7 @@ fn build_prerelease_state_update(
 			.iter()
 			.map(|path| root_relative(root, path).display().to_string()),
 	);
-	let package_by_id = discovery
-		.packages
-		.iter()
-		.map(|package| (package.id.as_str(), package))
-		.collect::<BTreeMap<_, _>>();
+	let package_by_id = packages_by_id(&discovery.packages);
 
 	for decision in &plan.decisions {
 		let Some(latest) = decision.planned_version.clone() else {
@@ -1099,11 +1089,7 @@ fn build_workspace_prerelease_state_update(
 	kept_changeset_paths: &BTreeSet<String>,
 	change_signals: &[ChangeSignal],
 ) -> MonochangeResult<Option<PrereleasePreparedState>> {
-	let package_by_id = planning_discovery
-		.packages
-		.iter()
-		.map(|package| (package.id.as_str(), package))
-		.collect::<BTreeMap<_, _>>();
+	let package_by_id = packages_by_id(&planning_discovery.packages);
 
 	// Fast path: pure workspace-wide prerelease mode with no per-package/per-group
 	// overrides delegates to `build_prerelease_state_update` so JSON output stays
@@ -2848,8 +2834,13 @@ pub fn plan_release(root: &Path, changes_path: &Path) -> MonochangeResult<Releas
 	);
 	let change_signals =
 		monochange_config::load_changeset_file_with_context(changes_path, &context)?.signals;
-	build_release_plan_from_signals_for_cohort(&loaded, &discovery, &change_signals)
-		.map(|(plan, _)| plan)
+	build_release_plan_from_signals_for_cohort(
+		&loaded,
+		&discovery,
+		&change_signals,
+		SourceAnalysis::Run,
+	)
+	.map(|(plan, _)| plan)
 }
 
 #[tracing::instrument(skip_all)]
@@ -3087,6 +3078,49 @@ pub(crate) async fn prepare_release_execution_with_loaded_for_cohort(
 	dry_run: bool,
 	build_file_diffs: bool,
 	allow_empty_changesets: bool,
+) -> MonochangeResult<PreparedReleaseExecution> {
+	Box::pin(prepare_cohort_release_execution(
+		root,
+		loaded,
+		cohort,
+		dry_run,
+		build_file_diffs,
+		allow_empty_changesets,
+		SourceAnalysis::Run,
+	))
+	.await
+}
+
+/// Preview the release of `cohort` without writing anything, including to
+/// git's own index and object database.
+///
+/// A cohort with nothing to release returns an execution without released
+/// packages.
+pub(crate) async fn preview_cohort_release_read_only(
+	root: &Path,
+	loaded: &monochange_config::LoadedWorkspaceConfiguration,
+	cohort: &CohortSelector,
+) -> MonochangeResult<PreparedReleaseExecution> {
+	Box::pin(prepare_cohort_release_execution(
+		root,
+		loaded,
+		cohort,
+		true,
+		false,
+		true,
+		SourceAnalysis::Skip,
+	))
+	.await
+}
+
+async fn prepare_cohort_release_execution(
+	root: &Path,
+	loaded: &monochange_config::LoadedWorkspaceConfiguration,
+	cohort: &CohortSelector,
+	dry_run: bool,
+	build_file_diffs: bool,
+	allow_empty_changesets: bool,
+	source_analysis: SourceAnalysis,
 ) -> MonochangeResult<PreparedReleaseExecution> {
 	let configuration = &loaded.configuration;
 	loaded.validate_interim_guards()?;
@@ -3332,11 +3366,7 @@ pub(crate) async fn prepare_release_execution_with_loaded_for_cohort(
 					configuration,
 				);
 				if cohorts_configured {
-					let package_by_id = planning_discovery
-						.packages
-						.iter()
-						.map(|package| (package.id.as_str(), package))
-						.collect::<BTreeMap<_, _>>();
+					let package_by_id = packages_by_id(&planning_discovery.packages);
 					synthesized.groups.retain(|group| {
 						loaded.cohort_for_owner(&group.group_id) == selected_cohort_id
 					});
@@ -3355,6 +3385,7 @@ pub(crate) async fn prepare_release_execution_with_loaded_for_cohort(
 					loaded,
 					&planning_discovery,
 					&change_signals,
+					source_analysis,
 				)
 			}
 		})?;
@@ -3439,11 +3470,7 @@ pub(crate) async fn prepare_release_execution_with_loaded_for_cohort(
 		));
 	}
 
-	let package_by_record_id = discovery
-		.packages
-		.iter()
-		.map(|package| (package.id.as_str(), package))
-		.collect::<BTreeMap<_, _>>();
+	let package_by_record_id = packages_by_id(&discovery.packages);
 	let skip_manifest_record_ids = if any_prerelease_enabled {
 		plan.decisions
 			.iter()
@@ -4099,47 +4126,26 @@ fn build_dependency_sync_updates_for_configuration(
 		.filter(|package| prerelease_record_ids.contains(package.id.as_str()))
 		.map(|package| package.manifest_path.clone())
 		.collect::<BTreeSet<_>>();
-	let manifest_contents = base_updates
-		.iter()
-		.filter_map(|update| {
-			String::from_utf8(update.content.clone())
-				.ok()
-				.map(|contents| (root.join(&update.path), contents))
-		})
-		.collect::<BTreeMap<_, _>>();
+	let manifest_contents = text_contents_by_path(root, base_updates);
 
 	// Stable manifests never sync dependency constraints to a prerelease version.
-	let stable_version_map = discovery
-		.packages
-		.iter()
-		.filter_map(|package| {
-			let version = if cohorts_configured {
-				stable_dependency_version(package, &released_versions, state)
-			} else if prerelease_record_ids.contains(package.id.as_str()) {
-				package
-					.current_version
-					.as_ref()
-					.map(|v| stable_version(v).to_string())
-			} else {
-				released_versions
-					.get(&package.id)
-					.cloned()
-					.or_else(|| package.current_version.as_ref().map(ToString::to_string))
-			};
-			version.map(|v| (package.name.clone(), v))
-		})
-		.collect::<BTreeMap<_, _>>();
-	let full_version_map = discovery
-		.packages
-		.iter()
-		.filter_map(|package| {
+	let stable_version_map = map_from_entries(discovery.packages.iter().filter_map(|package| {
+		let version = if cohorts_configured {
+			stable_dependency_version(package, &released_versions, state)
+		} else if prerelease_record_ids.contains(package.id.as_str()) {
+			package
+				.current_version
+				.as_ref()
+				.map(|v| stable_version(v).to_string())
+		} else {
 			released_versions
 				.get(&package.id)
 				.cloned()
 				.or_else(|| package.current_version.as_ref().map(ToString::to_string))
-				.map(|version| (package.name.clone(), version))
-		})
-		.collect::<BTreeMap<_, _>>();
+		};
+		version.map(|v| (package.name.clone(), v))
+	}));
+	let full_version_map = planned_version_map(discovery, &released_versions);
 
 	let stable_sync = sync::plan_discovered_workspace_versions_with_overrides(
 		root,
@@ -4184,6 +4190,32 @@ fn build_dependency_sync_updates_for_configuration(
 	Ok(updates)
 }
 
+/// Version of each package after the release, keyed by native package name.
+fn planned_version_map(
+	discovery: &DiscoveryReport,
+	released_versions: &BTreeMap<String, String>,
+) -> BTreeMap<String, String> {
+	map_from_entries(discovery.packages.iter().filter_map(|package| {
+		released_versions
+			.get(&package.id)
+			.cloned()
+			.or_else(|| package.current_version.as_ref().map(ToString::to_string))
+			.map(|version| (package.name.clone(), version))
+	}))
+}
+
+/// Contents of every UTF-8 update, keyed by its path joined to `root`.
+pub(crate) fn text_contents_by_path(
+	root: &Path,
+	updates: &[FileUpdate],
+) -> BTreeMap<PathBuf, String> {
+	map_from_entries(updates.iter().filter_map(|update| {
+		let contents = String::from_utf8(update.content.clone()).ok()?;
+
+		Some((root.join(&update.path), contents))
+	}))
+}
+
 pub(crate) fn build_dependency_sync_updates(
 	root: &Path,
 	discovery: &DiscoveryReport,
@@ -4191,25 +4223,8 @@ pub(crate) fn build_dependency_sync_updates(
 	base_updates: &[FileUpdate],
 ) -> MonochangeResult<Vec<FileUpdate>> {
 	let released_versions = released_versions_by_record_id(plan);
-	let version_map = discovery
-		.packages
-		.iter()
-		.filter_map(|package| {
-			released_versions
-				.get(&package.id)
-				.cloned()
-				.or_else(|| package.current_version.as_ref().map(ToString::to_string))
-				.map(|version| (package.name.clone(), version))
-		})
-		.collect::<BTreeMap<_, _>>();
-	let manifest_contents = base_updates
-		.iter()
-		.filter_map(|update| {
-			String::from_utf8(update.content.clone())
-				.ok()
-				.map(|contents| (root.join(&update.path), contents))
-		})
-		.collect::<BTreeMap<_, _>>();
+	let version_map = planned_version_map(discovery, &released_versions);
+	let manifest_contents = text_contents_by_path(root, base_updates);
 	let sync_plan = sync::plan_discovered_workspace_versions_with_overrides(
 		root,
 		VersionStrategy::Default,
@@ -4236,10 +4251,11 @@ pub(crate) fn merge_file_updates(
 	base_updates: Vec<FileUpdate>,
 	additional_updates: Vec<FileUpdate>,
 ) -> Vec<FileUpdate> {
-	let mut updates = base_updates
-		.into_iter()
-		.map(|update| (update.path.clone(), update))
-		.collect::<BTreeMap<_, _>>();
+	let mut updates = map_from_entries(
+		base_updates
+			.into_iter()
+			.map(|update| (update.path.clone(), update)),
+	);
 
 	for update in additional_updates {
 		updates.insert(update.path.clone(), update);
@@ -4373,14 +4389,11 @@ fn released_versions_by_config_id(
 	packages: &[monochange_core::PackageRecord],
 ) -> BTreeMap<String, String> {
 	let released = released_versions_by_record_id(plan);
-	packages
-		.iter()
-		.filter_map(|package| {
-			let config_id = package.metadata.get("config_id")?;
-			let version = released.get(&package.id)?;
-			Some((config_id.clone(), version.clone()))
-		})
-		.collect()
+	map_from_entries(packages.iter().filter_map(|package| {
+		let config_id = package.metadata.get("config_id")?;
+		let version = released.get(&package.id)?;
+		Some((config_id.clone(), version.clone()))
+	}))
 }
 
 /// Load the values frozen in an existing release record for this plan.

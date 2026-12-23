@@ -1,0 +1,19 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_affected.rs
+expression: "selection(&affected_json(root, &base))"
+---
+{
+  "affected": [
+    "default"
+  ],
+  "reasons": {
+    "default": [
+      {
+        "kind": "changesets",
+        "paths": [
+          ".changeset/docs.md"
+        ]
+      }
+    ]
+  }
+}

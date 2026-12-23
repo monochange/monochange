@@ -1,0 +1,19 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_affected.rs
+expression: "selection(&affected_json(root, \"HEAD~1\"))"
+---
+{
+  "affected": [
+    "sdk"
+  ],
+  "reasons": {
+    "sdk": [
+      {
+        "kind": "changesets",
+        "paths": [
+          ".changeset/sdk.md"
+        ]
+      }
+    ]
+  }
+}
