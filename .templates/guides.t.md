@@ -749,7 +749,7 @@ jobs:
 ```
 
 - **Both backends** need `GITHUB_TOKEN` and `pull-requests: write`, because monochange closes an empty cohort's pull request with that token, even with `backend = "hosted"`. Without a token, the job of an empty cohort fails.
-- **Local backend:** monochange commits and pushes with git, so it needs `contents: write`, the credentials that `actions/checkout` saves, a git identity, and `fetch-depth: 0` to update an existing release branch. Allow GitHub Actions to create pull requests in the repository's Actions settings. Create each `release:<cohort>` label and any other configured label first, or also grant `issues: write`.
+- **Local backend:** monochange commits and pushes with git, so it needs `contents: write`, the credentials that `actions/checkout` saves, a git identity, and `fetch-depth: 0` to update an existing release branch. Allow GitHub Actions to create pull requests in the repository's Actions settings. Make sure the repository has each `release:<cohort>` label and any other label you configure.
 - **Hosted backend:** also grant `id-token: write` and set `MONOCHANGE_RELEASE_BACKEND: hosted` in the release step's `env`. Remove the git identity step and set `persist-credentials: false` on the checkout. Keep `contents: write`, which lets the token upload the release files. See [GitHub App installation](https://monochange.dev/book/guide/github-app).
 
 | Change since the ref                                                                                                                       | Affected cohorts                                                            |
