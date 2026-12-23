@@ -48,7 +48,12 @@ fn untouched_response() -> Value {
 			"headRefOid": HEAD_SHA,
 			"headRepository": { "nameWithOwner": "ifiokjr/monochange" },
 			"baseRefName": "main",
-			"baseRef": { "target": { "oid": BASE_SHA } },
+			"baseRef": {
+				"target": { "oid": BASE_SHA },
+				"branchProtectionRule": null,
+				"refUpdateRule": null,
+				"rules": { "pageInfo": { "hasNextPage": false }, "nodes": [] },
+			},
 			"mergeable": "MERGEABLE",
 			"mergeStateStatus": "CLEAN",
 			"autoMergeRequest": null,
@@ -192,7 +197,6 @@ fn cohort_pull_request_must_have_the_requested_auto_merge() {
 fn cohort_pull_request_must_be_mergeable_as_it_is() {
 	for state in [
 		"BEHIND",
-		"BLOCKED",
 		"DIRTY",
 		"DRAFT",
 		"HAS_HOOKS",
@@ -204,6 +208,105 @@ fn cohort_pull_request_must_be_mergeable_as_it_is() {
 
 	for mergeable in ["CONFLICTING", "UNKNOWN"] {
 		assert_declines("/mergeable", json!(mergeable));
+	}
+}
+
+/// The untouched pull request in merge state `state`, with `rules` replacing the
+/// matching fields of its base branch.
+fn response_with_rules(state: &str, rules: &Value) -> Value {
+	let mut response = untouched_response();
+	let pull = pull(&mut response);
+	pull["mergeStateStatus"] = json!(state);
+
+	for (field, value) in rules.as_object().into_iter().flatten() {
+		pull["baseRef"][field] = value.clone();
+	}
+
+	response
+}
+
+fn ruleset(rules: &Value) -> Value {
+	json!({ "rules": { "pageInfo": { "hasNextPage": false }, "nodes": rules } })
+}
+
+fn status_checks(strict: bool) -> Value {
+	json!({
+		"type": "REQUIRED_STATUS_CHECKS",
+		"parameters": { "strictRequiredStatusChecksPolicy": strict },
+	})
+}
+
+#[test]
+fn cohort_pull_request_stays_current_while_required_checks_run() {
+	let request = cohort_request();
+	let pull_request_rule = json!({ "type": "PULL_REQUEST", "parameters": {} });
+	let deletion_rule = json!({ "type": "DELETION", "parameters": null });
+
+	for rules in [
+		json!({}),
+		json!({
+			"branchProtectionRule": { "requiresStrictStatusChecks": false },
+			"refUpdateRule": { "pattern": "main" },
+		}),
+		ruleset(&json!([
+			deletion_rule,
+			status_checks(false),
+			pull_request_rule
+		])),
+	] {
+		let response = response_with_rules("BLOCKED", &rules);
+
+		assert_eq!(
+			find_in(&response, &request, Some(BASE_SHA)),
+			Some(42),
+			"{rules}"
+		);
+		assert_eq!(find_in(&response, &request, Some(HEAD_SHA)), None);
+	}
+}
+
+#[test]
+fn cohort_pull_request_is_not_current_if_it_may_have_to_be_up_to_date() {
+	let request = cohort_request();
+	let strict = |strict: Value| json!({ "requiresStrictStatusChecks": strict });
+	let truncated = json!({ "rules": { "pageInfo": { "hasNextPage": true }, "nodes": [] } });
+
+	for rules in [
+		json!({ "branchProtectionRule": strict(json!(true)) }),
+		json!({ "branchProtectionRule": strict(Value::Null) }),
+		json!({ "branchProtectionRule": {} }),
+		// A rule exists, but this token cannot read its details.
+		json!({ "refUpdateRule": { "pattern": "main" } }),
+		ruleset(&json!([status_checks(true)])),
+		ruleset(&json!([status_checks(false), status_checks(true)])),
+		ruleset(&json!([{ "type": "REQUIRED_STATUS_CHECKS", "parameters": null }])),
+		ruleset(&json!([{ "type": "REQUIRED_STATUS_CHECKS", "parameters": {} }])),
+		ruleset(&json!([{ "type": "UNKNOWN", "parameters": null }])),
+		ruleset(&json!([{}])),
+		ruleset(&json!([null])),
+		ruleset(&Value::Null),
+		truncated,
+		json!({ "rules": { "nodes": [] } }),
+		json!({ "rules": null }),
+	] {
+		for state in ["BLOCKED", "CLEAN", "UNSTABLE"] {
+			let response = response_with_rules(state, &rules);
+
+			assert_eq!(
+				find_in(&response, &request, Some(BASE_SHA)),
+				None,
+				"{state} {rules}"
+			);
+		}
+	}
+
+	for field in ["branchProtectionRule", "refUpdateRule", "rules"] {
+		let mut response = response_with_rules("BLOCKED", &json!({}));
+		pull(&mut response)["baseRef"]
+			.as_object_mut()
+			.and_then(|base| base.remove(field));
+
+		assert_eq!(find_in(&response, &request, None), None, "{field}");
 	}
 }
 
@@ -353,7 +456,8 @@ fn cohort_request_that_cannot_be_compared_is_not_looked_up() {
 #[test]
 fn cohort_lookup_reports_failed_queries() {
 	let request = cohort_request();
-	let mut partial = untouched_response();
+	// The data alone would qualify.
+	let mut partial = response_with_rules("BLOCKED", &json!({}));
 	partial["errors"] = json!([{ "message": "Resource not accessible by integration" }]);
 
 	for (status, response, expected) in [

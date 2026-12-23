@@ -23,7 +23,17 @@ const COHORT_PULL_REQUEST_QUERY: &str = "query($owner: String!, $repo: String!, 
 			nodes { \
 				number state isDraft isCrossRepository title body \
 				headRefName headRefOid headRepository { nameWithOwner } \
-				baseRefName baseRef { target { oid } } \
+				baseRefName baseRef { \
+					target { oid } \
+					branchProtectionRule { requiresStrictStatusChecks } \
+					refUpdateRule { pattern } \
+					rules(first: 100) { \
+						pageInfo { hasNextPage } \
+						nodes { type parameters { \
+							... on RequiredStatusChecksParameters { strictRequiredStatusChecksPolicy } \
+						} } \
+					} \
+				} \
 				mergeable mergeStateStatus \
 				autoMergeRequest { mergeMethod } \
 				labels(first: 100) { nodes { name } } \
@@ -48,9 +58,11 @@ const COHORT_PULL_REQUEST_QUERY: &str = "query($owner: String!, $repo: String!, 
 /// - Its title and body, including the fingerprint, equal the request's. It has
 ///   the requested labels, and auto-merge is on exactly when requested.
 /// - Its head is a single commit with the requested message.
-/// - GitHub reports it as mergeable and its merge state as `CLEAN` or
-///   `UNSTABLE`. Pull requests that are behind, conflicting, blocked, or not
-///   evaluated yet do not qualify.
+/// - GitHub reports it as mergeable and its merge state as `CLEAN`, `UNSTABLE`,
+///   or `BLOCKED`, for example by a required check that is still running. Pull
+///   requests that are behind, conflicting, or not evaluated yet do not qualify.
+/// - No branch protection rule or ruleset requires the pull request to be up to
+///   date with its base branch, and the token can see enough to tell.
 ///
 /// Returns `None` when any of this is false or missing from the response. The
 /// pull request must then be updated as usual.
@@ -126,6 +138,7 @@ fn current_pull_request(
 		return None;
 	};
 	let labels = nodes(pull, "/labels/nodes")?;
+	let base = pull.get("baseRef")?;
 	let text = |path: &str| pull.pointer(path)?.as_str();
 	let is_repository = |name: Option<&Value>| {
 		name.and_then(Value::as_str)
@@ -163,10 +176,11 @@ fn current_pull_request(
 	let has_expected_commit = commit.pointer("/commit/oid")?.as_str()? == text("/headRefOid")?
 		&& commit.pointer("/commit/message")?.as_str()?.trim_end() == message.trim_end();
 
-	// `mergeable` only rules out conflicts. The merge state also covers branch
-	// rules, such as requiring an up-to-date branch.
+	// `mergeable` only rules out conflicts. `BLOCKED` can also hide that the pull
+	// request is behind, so the rules of the base branch have to rule that out.
 	let is_mergeable = text("/mergeable")? == "MERGEABLE"
-		&& matches!(text("/mergeStateStatus")?, "CLEAN" | "UNSTABLE");
+		&& matches!(text("/mergeStateStatus")?, "CLEAN" | "UNSTABLE" | "BLOCKED")
+		&& allows_outdated_heads(base)?;
 
 	if is_expected_pull_request
 		&& has_expected_details
@@ -178,6 +192,39 @@ fn current_pull_request(
 	}
 
 	None
+}
+
+/// Check that no rule of the `base` branch requires pull requests to be up to
+/// date with it.
+///
+/// Returns `None` when part of the answer is missing, and `false` when a rule
+/// cannot be read.
+fn allows_outdated_heads(base: &Value) -> Option<bool> {
+	let protection = base.get("branchProtectionRule")?;
+	let enforced = base.get("refUpdateRule")?;
+
+	// GitHub documents `refUpdateRule` as the part of branch protection that
+	// non-admins can see. If only that is present, there is a rule whose details
+	// this token cannot read.
+	let protection_allows = if protection.is_null() {
+		enforced.is_null()
+	} else {
+		protection.get("requiresStrictStatusChecks")? == false
+	};
+
+	let has_every_rule = base.pointer("/rules/pageInfo/hasNextPage")? == false;
+	let rulesets_allow = nodes(base, "/rules/nodes")?.iter().all(|rule| {
+		match rule.get("type").and_then(Value::as_str) {
+			Some("REQUIRED_STATUS_CHECKS") => {
+				rule.pointer("/parameters/strictRequiredStatusChecksPolicy")
+					.is_some_and(|strict| strict == false)
+			}
+			Some("UNKNOWN") | None => false,
+			Some(_) => true,
+		}
+	});
+
+	Some(protection_allows && has_every_rule && rulesets_allow)
 }
 
 fn nodes<'a>(value: &'a Value, path: &str) -> Option<&'a [Value]> {
