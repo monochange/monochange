@@ -702,11 +702,21 @@ monochange run release-pr --cohort backend
 To skip the cohorts whose release pull request is still current, build the matrix from the cohorts that changed since the last push instead:
 
 ```bash
-monochange cohorts affected --since "$BEFORE" --format json-min --jq .affected
-# ["backend","sdk"]
+set -euo pipefail
+
+if [[ "${BEFORE:-}" =~ ^0*$ ]]; then
+  # No previous commit: a new branch, or a scheduled or manual run.
+  cohorts="$(monochange cohorts list --format json-min | jq -c '[.cohorts[].id]')"
+else
+  cohorts="$(monochange cohorts affected --since "$BEFORE" --format json-min --jq .affected)"
+fi
+
+echo "cohorts=$cohorts" >> "$GITHUB_OUTPUT" # cohorts=["backend","sdk"]
 ```
 
-On GitHub, `BEFORE` is `${{ github.event.before }}`. Check out the full history with `fetch-depth: 0`, and skip the matrix job when the list is `[]`. If an earlier run failed or was cancelled, rerun it, because the next push only compares its own changes. A scheduled or manual run over `monochange cohorts list` also catches up.
+On GitHub, set `BEFORE` to `${{ github.event.before }}` in the step's `env`, and check out the full history with `fetch-depth: 0`. On a branch's first push it is all zeros, which is not a commit, so the script lists every cohort. That list needs the separate `jq` program, because the built-in `--jq` selects values but cannot build an array.
+
+Read the output into the matrix with `fromJSON`, and skip the matrix job when the list is `[]`. Rerun failed or cancelled jobs, because the next push only compares its own changes. A scheduled or manual run has no `BEFORE`, so it lists every cohort and also catches up.
 
 | Change since the ref                                                                                                                       | Affected cohorts                                                            |
 | ------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------- |
@@ -714,13 +724,13 @@ On GitHub, `BEFORE` is `${{ github.event.before }}`. Check out the full history 
 | A cohort's prerelease state or release record                                                                                              | That cohort                                                                 |
 | A file that a pending release writes: manifest, changelog, versioned file, shared lockfile, or a dependency constraint in another cohort   | Every cohort whose release writes it                                        |
 | Another cohort's manifest: the version of a package this cohort depends on, or its dependency on a package this cohort is about to release | The cohort that reads it                                                    |
+| The pending upstream packages or groups that a cohort's release pull request lists                                                         | That cohort, if it has a pending release                                    |
 | `monochange.toml` or `.monochange/overrides.toml`, a ref that is not an ancestor of `HEAD`, or an earlier changeset that cannot be parsed  | Every cohort                                                                |
 | Source files without a changeset                                                                                                           | None                                                                        |
 
 - A cohort whose release cannot be planned is also affected, so that its own job reports the error.
 - Uncommitted and untracked files count as changes. The command writes no files and makes no network requests.
 - After a force push, or on a branch that is behind its base, the ref is not an ancestor. Pass the merge base to compare a branch with its base: `--since "$(git merge-base origin/main HEAD)"`.
-- A branch's first push has an all-zero `before` commit, which is rejected. Use `monochange cohorts list` for that run.
 - JSON output has the ids in `affected`, the resolved commit in `since`, and every cohort in `cohorts` with its `reasons`. Each reason has a `kind` (`configuration`, `history`, `changesets`, `release_state`, `release_files`, `dependencies`, or `planning`) and the changed `paths`. When a cohort's changesets or release state changed, its other reasons are not listed.
 - Tags, dates, and environment variables are not part of the comparison.
 
