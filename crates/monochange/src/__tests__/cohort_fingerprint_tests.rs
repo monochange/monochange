@@ -250,7 +250,7 @@ async fn read_only_previews_plan_the_release_without_a_fingerprint() {
 	}
 }
 
-/// The inputs of a release of `web`, whose plan writes nothing.
+/// The inputs of a cohort's release, whose plan writes nothing.
 struct Release {
 	tempdir: TempDir,
 	loaded: LoadedWorkspaceConfiguration,
@@ -260,11 +260,16 @@ struct Release {
 }
 
 impl Release {
+	/// The release of `web`, the only member of its cohort.
 	async fn new() -> Self {
+		Self::of("frontend").await
+	}
+
+	async fn of(cohort: &str) -> Self {
 		let tempdir = workspace();
 		let root = tempdir.path();
 		let loaded = load(root);
-		let cohort = selector("frontend");
+		let cohort = selector(cohort);
 		let plan = dry_run(root, &loaded, &cohort).await.prepared_release.plan;
 		let discovery = discover_release_workspace(root, &loaded.configuration)
 			.unwrap_or_else(|error| panic!("discover packages: {error}"));
@@ -444,8 +449,9 @@ mod unix {
 			.unwrap_or_else(|error| panic!("link {}: {error}", link.display()));
 	}
 
-	/// Capture while nobody may access `path`, unless the user is root.
-	fn capture_without_access(release: &Release, path: &str) -> Option<CapturedInputs> {
+	/// Capture while the mode of `path` allows nobody to access it, and return
+	/// whether the user could still read it, as root can.
+	fn capture_without_access(release: &Release, path: &str) -> (Option<CapturedInputs>, bool) {
 		let path = release.tempdir.path().join(path);
 		let set_mode = |mode| {
 			fs::set_permissions(&path, fs::Permissions::from_mode(mode))
@@ -458,11 +464,16 @@ mod unix {
 
 		set_mode(0o000);
 
+		let is_readable = if path.is_dir() {
+			fs::read_dir(&path).is_ok()
+		} else {
+			fs::File::open(&path).is_ok()
+		};
 		let captured = release.capture(&[], &["planned/file.txt"]);
 
 		set_mode(mode);
 
-		captured
+		(captured, is_readable)
 	}
 
 	#[rstest]
@@ -478,8 +489,13 @@ mod unix {
 		release.write(RECORD, "{}");
 		release.write("planned/file.txt", "");
 
-		assert!(release.capture(&[], &["planned/file.txt"]).is_some());
-		assert!(capture_without_access(&release, path).is_none());
+		let accessible = release.fingerprint(&[], &["planned/file.txt"]);
+		let (captured, is_readable) = capture_without_access(&release, path);
+
+		assert_eq!(
+			captured.map(|captured| captured.fingerprint),
+			is_readable.then_some(accessible)
+		);
 	}
 
 	/// Each link leads to a readable file, except for the broken ones.
@@ -611,6 +627,29 @@ async fn lockfile_commands_add_every_lockfile_they_may_refresh() {
 
 	assert!(!covers(&release, "packages/sdk-js/pnpm-lock.yaml"));
 	assert!(!covers(&release, "Cargo.lock"));
+}
+
+/// Lockfile commands only run for the packages that are released.
+#[tokio::test]
+async fn members_that_are_not_released_add_no_lockfiles() {
+	let mut release = Release::of("backend").await;
+	release.loaded.configuration.cargo.lockfile_commands = vec![LockfileCommandDefinition {
+		command: "cargo update".to_string(),
+		cwd: None,
+		shell: ShellConfig::None,
+	}];
+	let paths = release
+		.capture(&[], &[])
+		.unwrap_or_else(|| panic!("inputs should be readable"))
+		.paths;
+
+	// Both packages are members, so both manifests are inputs.
+	assert!(paths.contains("crates/api/Cargo.toml"));
+	assert!(paths.contains("crates/api-types/Cargo.toml"));
+
+	// Only `api` has a changeset.
+	assert!(paths.contains("crates/api/Cargo.lock"));
+	assert!(!paths.contains("crates/api-types/Cargo.lock"));
 }
 
 /// Neither value is in a file of the release when versions come from tags or
