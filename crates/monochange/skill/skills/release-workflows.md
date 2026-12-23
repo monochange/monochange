@@ -13,6 +13,8 @@ Every release commit embeds a structured `ReleaseRecord` in the commit body and 
 
 On each push to the base branch, `PrepareRelease` + `CommitRelease` + `OpenReleaseRequest` rebuilds a single rolling release branch (`<branch_prefix>/release`) and refreshes the open release pull request.
 
+For separate rolling release pull requests per app, service, or SDK, see [Release cohorts](./configuration.md#release-cohorts).
+
 When the release PR merges:
 
 1. `monochange step tag-release --from HEAD --format json` creates and pushes every declared tag and moves any configured `floating_tags`. Use the flat top-level `.tags.<id>` map (not `tagResults[0]`) to drive downstream jobs.
@@ -22,7 +24,7 @@ When the release PR merges:
 
 ## Model 2: Frozen release cuts (`strategy = "cut"`)
 
-High-velocity repositories where PRs merge faster than CI finishes can livelock rolling release PRs. Frozen release cuts decouple shipping from merging on `main`:
+High-velocity repositories where PRs merge faster than CI finishes can livelock rolling release PRs. Frozen release cuts decouple shipping from merging on `main`, but cannot be combined with `[cohort.*]` tables yet:
 
 ```toml
 [source.pull_requests]

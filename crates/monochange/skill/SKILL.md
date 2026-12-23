@@ -1,6 +1,6 @@
 ---
 name: monochange
-description: Use the monochange CLI and MCP tooling to configure monorepo package versioning, create changesets, preview releases, lint manifests, classify API and CLI diffs, gate conditional CI jobs, publish packages, and integrate feedback SDKs. Use when working with monochange.toml, .monochange/overrides.toml, .changeset/*.md, [cli.*] workflows, [ci] gatekeeper rules, manifest linting, release records, or the monochange MCP server.
+description: Use the monochange CLI and MCP tooling to configure monorepo package versioning, set up independent release tracks with separate release PRs per app, service, or SDK (cohorts), create changesets, preview releases, lint manifests, classify API and CLI diffs, gate conditional CI jobs, publish packages, and integrate feedback SDKs. Use when working with monochange.toml, .monochange/overrides.toml, .changeset/*.md, [cli.*] workflows, [ci] gatekeeper rules, manifest linting, release records, or the monochange MCP server.
 ---
 
 # monochange
@@ -37,7 +37,7 @@ Rerun classification after each push and before merging. Stop for confirmed brea
 2. Run `monochange change classify --base "$PR_BASE_SHA" --head "$PR_HEAD_SHA" --detection-level semantic --format json --dependency-propagation public` with the PR's commit SHAs. Use `monochange_classify_changes` as a fallback when the CLI is unavailable. MCP skips external CLI snapshot emitters.
 3. Inspect packages, groups, and dependency edges with `monochange discover --format json` (or `monochange_discover`).
 4. Read existing `.changeset/*.md` files first so you update, merge, or remove related intent instead of duplicating it. Check `[changelog.streams]`, `[changelog.types]`, and `[changelog.outputs]` to pick the right audience stream, then author with `monochange create` (or `monochange_change`, or manual `.changeset/*.md`). Follow [skills/changesets.md](skills/changesets.md).
-5. Preview versions, changelogs, and diffs safely without writing files: `monochange next --format json` and `monochange preview --diff` (or `monochange run release --dry-run --diff` if configured). Preview is what rejects mixed-stream changeset files.
+5. Preview versions, changelogs, and diffs safely without writing files: `monochange next --format json` and `monochange preview --diff` (or `monochange run release --dry-run --diff` if configured). When `[cohort.*]` tables exist, use `monochange preview --cohort all` or `--cohort <id>` instead. Preview is what rejects mixed-stream changeset files.
 6. Extract a named release-note output for review or delivery with `monochange notes --output <id> [--target <id>] [--file <path>]`.
 7. Validate configuration, lints, and API evidence: `monochange step validate`, `monochange check`, and `monochange changeset validate --api`.
 8. When local preparation is explicitly requested, run `monochange prepare` (or the repository's configured release workflow) and review the diff. Keep commit, tag, hosted release, and registry publishing within explicit authorization.
@@ -50,6 +50,7 @@ Read any topic offline with `monochange skill read <topic>`, or open the file di
 | ------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
 | Full index of focused skill modules                                                   | `readme` — [skills/readme.md](skills/readme.md)                                                       |
 | Built-in commands, step commands, `[cli.*]` composition, `versions`                   | `commands` — [skills/commands.md](skills/commands.md)                                                 |
+| Independent release tracks: separate release PRs per app, service, or SDK (cohorts)   | `configuration` — [Release cohorts](skills/configuration.md#release-cohorts)                          |
 | `monochange.toml`, `.monochange/overrides.toml`, groups, streams, versioned files     | `configuration` — [skills/configuration.md](skills/configuration.md)                                  |
 | Cargo, npm/pnpm/Yarn/Bun, Dart/Flutter, Python, Go, Swift, CocoaPods, Gradle, Actions | `ecosystems` — [skills/ecosystems.md](skills/ecosystems.md)                                           |
 | Changeset syntax, audience streams, `caused_by`, lifecycle                            | `changesets` — [skills/changesets.md](skills/changesets.md)                                           |
