@@ -1690,3 +1690,735 @@ async fn execute_sync_release_writes_v0_12_for_legacy_records_and_preserves_v0_1
 		vec![".changeset/handoff-mobile.md".to_string()]
 	);
 }
+
+fn cohort_record_relative_path(
+	root: &Path,
+	record: &monochange_core::cohort::CohortReleaseRecord,
+) -> PathBuf {
+	let selector = match record.cohort.as_deref() {
+		Some(cohort_id) => CohortSelector::named(cohort_id).unwrap(),
+		None => CohortSelector::Default,
+	};
+	ReleasePaths::from_record_for_cohort(root, &record.record, &selector).relative
+}
+
+fn write_cohort_release_record_and_commit(
+	root: &Path,
+	record: &monochange_core::cohort::CohortReleaseRecord,
+	message: &str,
+) -> String {
+	let relative = cohort_record_relative_path(root, record);
+	let absolute = root.join(&relative);
+	std::fs::create_dir_all(absolute.parent().expect("parent")).unwrap();
+	let json = serde_json::to_string_pretty(record).unwrap();
+	std::fs::write(&absolute, format!("{json}\n")).unwrap();
+	run_git(root, &["add", "-A"]);
+	run_git(root, &["commit", "-m", message]);
+	git_rev(root, "HEAD")
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn collect_unsynced_all_cohorts_handles_mixed_records_aliases_exclusions_and_handoffs() {
+	let repo = init_git_repo();
+	let root = repo.path();
+
+	// Merged release tag on main must be excluded.
+	let merged_record = monochange_core::cohort::CohortReleaseRecord::from(sample_release_record(
+		"1.0.0",
+		"v1.0.0",
+		"2026-05-01T00:00:00Z",
+		None,
+		None,
+		vec![PathBuf::from(".changeset/merged.md")],
+		"## 1.0.0\n",
+	));
+	write_cohort_release_record_and_commit(root, &merged_record, "chore(release): v1.0.0");
+	run_git(root, &["tag", "v1.0.0"]);
+	let base_commit = git_rev(root, "HEAD");
+
+	// Non-release tag on main.
+	run_git(root, &["tag", "non-release"]);
+
+	// 1. Legacy/default unsynced release with an alias tag and a stale follow-up tag.
+	run_git(root, &["checkout", "-b", "release/v1.1.0", &base_commit]);
+	let legacy_record = monochange_core::cohort::CohortReleaseRecord::from(sample_release_record(
+		"1.1.0",
+		"v1.1.0",
+		"2026-06-01T00:00:00Z",
+		Some(&base_commit),
+		None,
+		vec![
+			PathBuf::from(".changeset/legacy.md"),
+			PathBuf::from(".changeset/shared.md"),
+		],
+		"## 1.1.0\n",
+	));
+	let legacy_commit =
+		write_cohort_release_record_and_commit(root, &legacy_record, "chore(release): v1.1.0");
+	run_git(root, &["tag", "v1.1.0"]);
+	run_git(root, &["tag", "-a", "v1.1.0-alias", "-m", "alias"]);
+	write_and_commit(root, "docs/followup.txt", "extra\n", "docs: follow-up");
+	run_git(root, &["tag", "v1.1.0-followup"]);
+
+	// 2. Named `sdk-release` unsynced release (chronologically between legacy and backend).
+	run_git(
+		root,
+		&["checkout", "-b", "release/sdk-release/v1.0.0", &base_commit],
+	);
+	let mut sdk_record = monochange_core::cohort::CohortReleaseRecord::from(sample_release_record(
+		"1.0.0",
+		"sdk-release/v1.0.0",
+		"2026-06-01T12:00:00Z",
+		Some(&base_commit),
+		None,
+		vec![
+			PathBuf::from(".changeset/sdk.md"),
+			PathBuf::from(".changeset/shared.md"),
+		],
+		"## 1.0.0\n",
+	));
+	sdk_record.cohort = Some("sdk-release".to_string());
+	let sdk_commit = write_cohort_release_record_and_commit(
+		root,
+		&sdk_record,
+		"chore(release): sdk-release v1.0.0",
+	);
+	run_git(root, &["tag", "sdk-release/v1.0.0"]);
+
+	// 3. Named `backend` unsynced release carrying `handoff_changesets` and a floating alias.
+	run_git(
+		root,
+		&["checkout", "-b", "release/backend/v2.0.0", &base_commit],
+	);
+	let mut backend_record =
+		monochange_core::cohort::CohortReleaseRecord::from(sample_release_record(
+			"2.0.0",
+			"backend/v2.0.0",
+			"2026-06-02T00:00:00Z",
+			Some(&base_commit),
+			None,
+			vec![PathBuf::from(".changeset/backend.md")],
+			"## 2.0.0\n",
+		));
+	backend_record.cohort = Some("backend".to_string());
+	backend_record.handoff_changesets = vec![".changeset/handoff-sdk.md".to_string()];
+	let backend_commit = write_cohort_release_record_and_commit(
+		root,
+		&backend_record,
+		"chore(release): backend v2.0.0",
+	);
+	run_git(root, &["tag", "backend/v2.0.0"]);
+	run_git(root, &["tag", "backend/v2"]);
+
+	// 4. On-disk-synced named cohort release must be excluded.
+	run_git(
+		root,
+		&["checkout", "-b", "release/backend/v1.9.0", &base_commit],
+	);
+	let mut on_disk_synced_record =
+		monochange_core::cohort::CohortReleaseRecord::from(sample_release_record(
+			"1.9.0",
+			"backend/v1.9.0",
+			"2026-05-15T00:00:00Z",
+			Some(&base_commit),
+			None,
+			vec![PathBuf::from(".changeset/already-synced.md")],
+			"## 1.9.0\n",
+		));
+	on_disk_synced_record.cohort = Some("backend".to_string());
+	let on_disk_synced_commit = write_cohort_release_record_and_commit(
+		root,
+		&on_disk_synced_record,
+		"chore(release): backend v1.9.0",
+	);
+	run_git(root, &["tag", "backend/v1.9.0"]);
+
+	// 5. Tag pointing directly at a coalesced multi-cohort sync commit must be excluded.
+	run_git(root, &["checkout", "-b", "sync/coalesced", &base_commit]);
+	let mut synced_a = sample_release_record(
+		"0.9.0",
+		"v0.9.0",
+		"2026-04-01T00:00:00Z",
+		Some(&base_commit),
+		Some("1111111111111111111111111111111111111111"),
+		Vec::new(),
+		"## 0.9.0\n",
+	);
+	synced_a.synced_from_commit = Some("1111111111111111111111111111111111111111".to_string());
+	let mut synced_b = monochange_core::cohort::CohortReleaseRecord::from(sample_release_record(
+		"0.8.0",
+		"backend/v0.8.0",
+		"2026-04-02T00:00:00Z",
+		Some(&base_commit),
+		Some("2222222222222222222222222222222222222222"),
+		Vec::new(),
+		"## 0.8.0\n",
+	));
+	synced_b.cohort = Some("backend".to_string());
+	let synced_a_path = ReleasePaths::from_record(root, &synced_a).absolute;
+	let synced_b_path = root.join(cohort_record_relative_path(root, &synced_b));
+	std::fs::create_dir_all(synced_a_path.parent().unwrap()).unwrap();
+	std::fs::create_dir_all(synced_b_path.parent().unwrap()).unwrap();
+	std::fs::write(
+		&synced_a_path,
+		serde_json::to_string_pretty(&synced_a).unwrap(),
+	)
+	.unwrap();
+	std::fs::write(
+		&synced_b_path,
+		serde_json::to_string_pretty(&synced_b).unwrap(),
+	)
+	.unwrap();
+	run_git(root, &["add", "-A"]);
+	run_git(root, &["commit", "-m", "chore(release): coalesced sync"]);
+	run_git(root, &["tag", "sync/v0.9.0"]);
+
+	// Return to main and write the on-disk synced marker for backend/v1.9.0.
+	run_git(root, &["checkout", "main"]);
+	write_and_commit(root, "src/work.txt", "main\n", "feat: advance main");
+	let mut disk_marker = on_disk_synced_record.clone();
+	disk_marker.record.synced_from_commit = Some(on_disk_synced_commit);
+	let disk_marker_path = root.join(cohort_record_relative_path(root, &disk_marker));
+	std::fs::create_dir_all(disk_marker_path.parent().unwrap()).unwrap();
+	std::fs::write(
+		&disk_marker_path,
+		serde_json::to_string_pretty(&disk_marker).unwrap(),
+	)
+	.unwrap();
+
+	let tags = vec![
+		"backend/v2.0.0".to_string(),
+		"backend/v2".to_string(),
+		"v1.1.0".to_string(),
+		"v1.1.0-alias".to_string(),
+		"v1.1.0-followup".to_string(),
+		"sdk-release/v1.0.0".to_string(),
+		"backend/v1.9.0".to_string(),
+		"sync/v0.9.0".to_string(),
+		"v1.0.0".to_string(),
+		"non-release".to_string(),
+		"missing-tag".to_string(),
+	];
+
+	let all_unsynced = collect_unsynced_published_releases_all_cohorts(root, &tags)
+		.await
+		.unwrap();
+	assert_eq!(
+		all_unsynced
+			.iter()
+			.map(|item| {
+				(
+					item.tag_name.as_str(),
+					item.commit.as_str(),
+					item.cohort.as_deref(),
+					item.handoff_changesets.as_slice(),
+				)
+			})
+			.collect::<Vec<_>>(),
+		vec![
+			("v1.1.0", legacy_commit.as_str(), None, &[][..]),
+			(
+				"sdk-release/v1.0.0",
+				sdk_commit.as_str(),
+				Some("sdk-release"),
+				&[][..],
+			),
+			(
+				"backend/v2.0.0",
+				backend_commit.as_str(),
+				Some("backend"),
+				&[".changeset/handoff-sdk.md".to_string()][..],
+			),
+		]
+	);
+	assert_eq!(
+		all_unsynced[0].record_path,
+		cohort_record_relative_path(root, &legacy_record)
+	);
+	assert_eq!(
+		all_unsynced[1].record_path,
+		cohort_record_relative_path(root, &sdk_record)
+	);
+	assert_eq!(
+		all_unsynced[2].record_path,
+		cohort_record_relative_path(root, &backend_record)
+	);
+
+	// Consumed changesets include deduplicated deleted_changesets across all
+	// cohorts, but never handoff_changesets created by a release.
+	let consumed = unsynced_consumed_changeset_paths(root, &all_unsynced);
+	assert_eq!(
+		consumed,
+		BTreeSet::from([
+			PathBuf::from(".changeset/backend.md"),
+			PathBuf::from(".changeset/legacy.md"),
+			PathBuf::from(".changeset/sdk.md"),
+			PathBuf::from(".changeset/shared.md"),
+		])
+	);
+	assert!(!consumed.contains(&PathBuf::from(".changeset/handoff-sdk.md")));
+
+	// Legacy default-only and explicit per-cohort callers keep their exact semantics.
+	let default_only = collect_unsynced_published_releases(root, &tags)
+		.await
+		.unwrap();
+	assert_eq!(
+		default_only
+			.iter()
+			.map(|item| item.tag_name.as_str())
+			.collect::<Vec<_>>(),
+		vec!["v1.1.0"]
+	);
+
+	let backend_selector = CohortSelector::named("backend").unwrap();
+	let backend_only =
+		collect_unsynced_published_releases_for_cohort(root, &tags, &backend_selector)
+			.await
+			.unwrap();
+	assert_eq!(
+		backend_only
+			.iter()
+			.map(|item| item.tag_name.as_str())
+			.collect::<Vec<_>>(),
+		vec!["backend/v2.0.0"]
+	);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn collect_unsynced_all_cohorts_rejects_ambiguous_multi_cohort_and_invalid_cohort_records() {
+	let repo = init_git_repo();
+	let root = repo.path();
+	let base_commit = git_rev(root, "HEAD");
+
+	// Commit containing both a default record and a backend record.
+	run_git(root, &["checkout", "-b", "release/ambiguous", &base_commit]);
+	let default_record = monochange_core::cohort::CohortReleaseRecord::from(sample_release_record(
+		"1.1.0",
+		"v1.1.0",
+		"2026-06-01T00:00:00Z",
+		Some(&base_commit),
+		None,
+		Vec::new(),
+		"## 1.1.0\n",
+	));
+	let mut backend_record =
+		monochange_core::cohort::CohortReleaseRecord::from(sample_release_record(
+			"2.0.0",
+			"backend/v2.0.0",
+			"2026-06-01T00:00:00Z",
+			Some(&base_commit),
+			None,
+			Vec::new(),
+			"## 2.0.0\n",
+		));
+	backend_record.cohort = Some("backend".to_string());
+	let default_path = root.join(cohort_record_relative_path(root, &default_record));
+	let backend_path = root.join(cohort_record_relative_path(root, &backend_record));
+	std::fs::create_dir_all(default_path.parent().unwrap()).unwrap();
+	std::fs::create_dir_all(backend_path.parent().unwrap()).unwrap();
+	std::fs::write(
+		&default_path,
+		serde_json::to_string_pretty(&default_record).unwrap(),
+	)
+	.unwrap();
+	std::fs::write(
+		&backend_path,
+		serde_json::to_string_pretty(&backend_record).unwrap(),
+	)
+	.unwrap();
+	run_git(root, &["add", "-A"]);
+	run_git(root, &["commit", "-m", "chore(release): ambiguous"]);
+	run_git(root, &["tag", "ambiguous/v1.0.0"]);
+
+	// A second valid release tag to exercise the parallel JoinSet path too.
+	run_git(root, &["checkout", "-b", "release/clean", &base_commit]);
+	let mut clean_record =
+		monochange_core::cohort::CohortReleaseRecord::from(sample_release_record(
+			"1.0.0",
+			"sdk/v1.0.0",
+			"2026-06-02T00:00:00Z",
+			Some(&base_commit),
+			None,
+			Vec::new(),
+			"## 1.0.0\n",
+		));
+	clean_record.cohort = Some("sdk".to_string());
+	write_cohort_release_record_and_commit(root, &clean_record, "chore(release): sdk v1.0.0");
+	run_git(root, &["tag", "sdk/v1.0.0"]);
+
+	// A commit with an invalid cohort identifier fails path construction cleanly.
+	run_git(
+		root,
+		&["checkout", "-b", "release/invalid-cohort", &base_commit],
+	);
+	let mut invalid_cohort_record =
+		monochange_core::cohort::CohortReleaseRecord::from(sample_release_record(
+			"3.0.0",
+			"bad/v3.0.0",
+			"2026-06-03T00:00:00Z",
+			Some(&base_commit),
+			None,
+			Vec::new(),
+			"## 3.0.0\n",
+		));
+	invalid_cohort_record.cohort = Some("../escape".to_string());
+	let invalid_path = root.join(".monochange/releases/invalid-cohort/release.json");
+	std::fs::create_dir_all(invalid_path.parent().unwrap()).unwrap();
+	std::fs::write(
+		&invalid_path,
+		serde_json::to_string_pretty(&invalid_cohort_record).unwrap(),
+	)
+	.unwrap();
+	run_git(root, &["add", "-A"]);
+	run_git(root, &["commit", "-m", "chore(release): invalid cohort"]);
+	run_git(root, &["tag", "bad/v3.0.0"]);
+
+	run_git(root, &["checkout", "main"]);
+	write_and_commit(root, "src/main.txt", "advance\n", "feat: advance main");
+
+	// Single-candidate path rejects ambiguous release commit.
+	let single_err =
+		collect_unsynced_published_releases_all_cohorts(root, &["ambiguous/v1.0.0".to_string()])
+			.await
+			.unwrap_err()
+			.to_string();
+	assert!(
+		single_err.contains("release records for more than one cohort"),
+		"{single_err}"
+	);
+
+	// Multi-candidate JoinSet path also rejects ambiguous release commit.
+	let multi_err = collect_unsynced_published_releases_all_cohorts(
+		root,
+		&["sdk/v1.0.0".to_string(), "ambiguous/v1.0.0".to_string()],
+	)
+	.await
+	.unwrap_err()
+	.to_string();
+	assert!(
+		multi_err.contains("release records for more than one cohort"),
+		"{multi_err}"
+	);
+
+	// Explicit default and named cohort lookups still resolve their own record.
+	let default_hits = collect_unsynced_published_releases(root, &["ambiguous/v1.0.0".to_string()])
+		.await
+		.unwrap();
+	assert_eq!(default_hits.len(), 1);
+	assert_eq!(default_hits[0].cohort, None);
+
+	let backend = CohortSelector::named("backend").unwrap();
+	let backend_hits = collect_unsynced_published_releases_for_cohort(
+		root,
+		&["ambiguous/v1.0.0".to_string()],
+		&backend,
+	)
+	.await
+	.unwrap();
+	assert_eq!(backend_hits.len(), 1);
+	assert_eq!(backend_hits[0].cohort.as_deref(), Some("backend"));
+
+	// Invalid cohort id in a record is rejected cleanly.
+	let invalid_err =
+		collect_unsynced_published_releases_all_cohorts(root, &["bad/v3.0.0".to_string()])
+			.await
+			.unwrap_err()
+			.to_string();
+	assert!(invalid_err.contains("invalid cohort id"), "{invalid_err}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn collect_unsynced_all_cohorts_bounds_concurrency_and_orders_many_candidates_deterministically()
+ {
+	let repo = init_git_repo();
+	let root = repo.path();
+	let base_commit = git_rev(root, "HEAD");
+
+	let mut tags = Vec::new();
+	for index in (0..10).rev() {
+		let cohort = match index % 3 {
+			0 => None,
+			1 => Some("backend"),
+			_ => Some("sdk-release"),
+		};
+		let version = format!("1.{index}.0");
+		let tag = match cohort {
+			Some(name) => format!("{name}/v{version}"),
+			None => format!("v{version}"),
+		};
+		// Share timestamps between pairs to exercise tag_name tie-breaking too.
+		let day = 1 + (index / 2);
+		let created_at = format!("2026-06-{day:02}T00:00:00Z");
+
+		run_git(
+			root,
+			&[
+				"checkout",
+				"-b",
+				&format!("release/batch-{index}"),
+				&base_commit,
+			],
+		);
+		let mut record = monochange_core::cohort::CohortReleaseRecord::from(sample_release_record(
+			&version,
+			&tag,
+			&created_at,
+			Some(&base_commit),
+			None,
+			vec![PathBuf::from(format!(".changeset/item-{index}.md"))],
+			&format!("## {version}\n"),
+		));
+		record.cohort = cohort.map(ToString::to_string);
+		write_cohort_release_record_and_commit(root, &record, &format!("chore(release): {tag}"));
+		run_git(root, &["tag", &tag]);
+		let alias = format!("{tag}-alias");
+		run_git(root, &["tag", &alias]);
+
+		tags.push(tag);
+		tags.push(alias);
+	}
+
+	run_git(root, &["checkout", "main"]);
+	write_and_commit(root, "src/work.txt", "main\n", "feat: advance main");
+
+	let unsynced = collect_unsynced_published_releases_all_cohorts(root, &tags)
+		.await
+		.unwrap();
+	assert_eq!(unsynced.len(), 10);
+	assert_eq!(
+		unsynced
+			.iter()
+			.map(|item| item.tag_name.as_str())
+			.collect::<Vec<_>>(),
+		vec![
+			"backend/v1.1.0",
+			"v1.0.0",
+			"sdk-release/v1.2.0",
+			"v1.3.0",
+			"backend/v1.4.0",
+			"sdk-release/v1.5.0",
+			"backend/v1.7.0",
+			"v1.6.0",
+			"sdk-release/v1.8.0",
+			"v1.9.0",
+		]
+	);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cohort_banner_filters_moved_ownership_consumed_notes_and_keeps_handoffs_and_skips_stale_tags()
+ {
+	let (repo, _) = init_cohort_repo();
+	let root = repo.path();
+	let api = changeset("api");
+	let tool = changeset("tool");
+	let cut_base = git_rev(root, "HEAD");
+
+	// All four changesets target `api` (currently owned by `backend`), plus one
+	// for `tool` (owned by `default`) that will be fully consumed.
+	commit_files(
+		root,
+		&[
+			(".changeset/moved-from-sdk.md", api.as_str()),
+			(".changeset/moved-from-legacy.md", api.as_str()),
+			(".changeset/handoff-for-api.md", api.as_str()),
+			(".changeset/pending-api.md", api.as_str()),
+			(".changeset/tool-consumed.md", tool.as_str()),
+		],
+	);
+
+	// 1. An unsynced `sdk-release` release consumed `.changeset/moved-from-sdk.md`
+	// (when `api` previously belonged to `sdk-release`), generated
+	// `.changeset/handoff-for-api.md` as a handoff (NOT a deleted changeset),
+	// has an alias tag, and has a stale follow-up tag on a later commit.
+	run_git(root, &["checkout", "--detach", "main"]);
+	let mut sdk_record = monochange_core::cohort::CohortReleaseRecord::from(sample_release_record(
+		"1.2.0",
+		"sdk-release/v1.2.0",
+		"2026-06-01T00:00:00Z",
+		Some(&cut_base),
+		None,
+		vec![PathBuf::from(".changeset/moved-from-sdk.md")],
+		"## 1.2.0\n",
+	));
+	sdk_record.cohort = Some("sdk-release".to_string());
+	sdk_record.handoff_changesets = vec![".changeset/handoff-for-api.md".to_string()];
+	write_cohort_release_record_and_commit(root, &sdk_record, "chore(release): sdk-release 1.2.0");
+	run_git(root, &["tag", "sdk-release/v1.2.0"]);
+	run_git(root, &["tag", "sdk-release/v1"]);
+	write_and_commit(root, "docs/sdk-followup.txt", "stale\n", "docs: follow-up");
+	run_git(root, &["tag", "sdk-release/v1.2.0-followup"]);
+
+	// 2. An unsynced legacy (`default`) release consumed `.changeset/moved-from-legacy.md`
+	// and `.changeset/tool-consumed.md`.
+	run_git(root, &["checkout", "--detach", "main"]);
+	let legacy_record = monochange_core::cohort::CohortReleaseRecord::from(sample_release_record(
+		"1.1.0",
+		"v1.1.0",
+		"2026-06-02T00:00:00Z",
+		Some(&cut_base),
+		None,
+		vec![
+			PathBuf::from(".changeset/moved-from-legacy.md"),
+			PathBuf::from(".changeset/tool-consumed.md"),
+		],
+		"## 1.1.0\n",
+	));
+	write_cohort_release_record_and_commit(root, &legacy_record, "chore(release): v1.1.0");
+	run_git(root, &["tag", "v1.1.0"]);
+
+	run_git(root, &["checkout", "main"]);
+
+	// `backend` skips notes consumed by `sdk-release` (moved ownership) and by
+	// legacy `default`, while keeping both the pending note and the handoff note.
+	assert_cohort_banner(
+		root,
+		&cut_base,
+		"backend",
+		1,
+		&[".changeset/handoff-for-api.md", ".changeset/pending-api.md"],
+	)
+	.await;
+	// `default`'s only changeset was consumed, leaving 0 commits and 0 pending notes.
+	assert_cohort_banner(root, &cut_base, "default", 0, &[]).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn unsupported_tagged_record_fails_all_cohort_banner_while_scoped_and_default_skip_it() {
+	let (repo, cut_base) = init_cohort_repo();
+	let root = repo.path();
+	let api = changeset("api");
+	let backend = CohortSelector::named("backend").unwrap();
+
+	commit_files(root, &[(".changeset/pending-api.md", api.as_str())]);
+
+	// Single unsupported tagged release record (exercises the single-candidate path).
+	run_git(root, &["checkout", "--detach", "main"]);
+	let mut unsupported_value = serde_json::to_value(sample_release_record(
+		"9.0.0",
+		"unsupported/v9.0.0",
+		"2026-06-03T00:00:00Z",
+		Some(&cut_base),
+		None,
+		Vec::new(),
+		"## 9.0.0\n",
+	))
+	.unwrap();
+	unsupported_value["schema_version"] = serde_json::json!("99.0");
+	let unsupported_path = root.join(".monochange/releases/unsupported/release.json");
+	std::fs::create_dir_all(unsupported_path.parent().unwrap()).unwrap();
+	std::fs::write(
+		&unsupported_path,
+		serde_json::to_string_pretty(&unsupported_value).unwrap(),
+	)
+	.unwrap();
+	run_git(root, &["add", "-A"]);
+	run_git(root, &["commit", "-m", "chore(release): unsupported"]);
+	run_git(root, &["tag", "unsupported/v9.0.0"]);
+	run_git(root, &["checkout", "main"]);
+
+	let single_tags = vec!["unsupported/v9.0.0".to_string()];
+	let single_all_err = collect_unsynced_published_releases_all_cohorts(root, &single_tags)
+		.await
+		.unwrap_err()
+		.to_string();
+	assert!(
+		single_all_err.contains("unsupported schema_version 99.0"),
+		"{single_all_err}"
+	);
+	let single_banner_err = try_cohort_banner(root, &cut_base, "backend")
+		.await
+		.unwrap_err()
+		.to_string();
+	assert!(
+		single_banner_err.contains("unsupported schema_version 99.0"),
+		"{single_banner_err}"
+	);
+	assert!(
+		collect_unsynced_published_releases(root, &single_tags)
+			.await
+			.unwrap()
+			.is_empty()
+	);
+	assert!(
+		collect_unsynced_published_releases_for_cohort(root, &single_tags, &backend)
+			.await
+			.unwrap()
+			.is_empty()
+	);
+
+	// Add valid default and backend releases alongside the unsupported tag
+	// (exercises the concurrent JoinSet path).
+	run_git(root, &["checkout", "--detach", "main"]);
+	let default_record = monochange_core::cohort::CohortReleaseRecord::from(sample_release_record(
+		"1.1.0",
+		"v1.1.0",
+		"2026-06-01T00:00:00Z",
+		Some(&cut_base),
+		None,
+		Vec::new(),
+		"## 1.1.0\n",
+	));
+	write_cohort_release_record_and_commit(root, &default_record, "chore(release): v1.1.0");
+	run_git(root, &["tag", "v1.1.0"]);
+
+	run_git(root, &["checkout", "--detach", "main"]);
+	let mut backend_record =
+		monochange_core::cohort::CohortReleaseRecord::from(sample_release_record(
+			"2.0.0",
+			"backend/v2.0.0",
+			"2026-06-02T00:00:00Z",
+			Some(&cut_base),
+			None,
+			Vec::new(),
+			"## 2.0.0\n",
+		));
+	backend_record.cohort = Some("backend".to_string());
+	write_cohort_release_record_and_commit(root, &backend_record, "chore(release): backend 2.0.0");
+	run_git(root, &["tag", "backend/v2.0.0"]);
+	run_git(root, &["checkout", "main"]);
+
+	let mixed_tags = vec![
+		"unsupported/v9.0.0".to_string(),
+		"v1.1.0".to_string(),
+		"backend/v2.0.0".to_string(),
+	];
+	let mixed_all_err = collect_unsynced_published_releases_all_cohorts(root, &mixed_tags)
+		.await
+		.unwrap_err()
+		.to_string();
+	assert!(
+		mixed_all_err.contains("unsupported schema_version 99.0"),
+		"{mixed_all_err}"
+	);
+	let mixed_banner_err = try_cohort_banner(root, &cut_base, "backend")
+		.await
+		.unwrap_err()
+		.to_string();
+	assert!(
+		mixed_banner_err.contains("unsupported schema_version 99.0"),
+		"{mixed_banner_err}"
+	);
+
+	let default_valid = collect_unsynced_published_releases(root, &mixed_tags)
+		.await
+		.unwrap();
+	assert_eq!(
+		default_valid
+			.iter()
+			.map(|item| item.tag_name.as_str())
+			.collect::<Vec<_>>(),
+		vec!["v1.1.0"]
+	);
+
+	let backend_valid = collect_unsynced_published_releases_for_cohort(root, &mixed_tags, &backend)
+		.await
+		.unwrap();
+	assert_eq!(
+		backend_valid
+			.iter()
+			.map(|item| item.tag_name.as_str())
+			.collect::<Vec<_>>(),
+		vec!["backend/v2.0.0"]
+	);
+}

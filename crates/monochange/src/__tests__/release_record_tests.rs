@@ -719,3 +719,199 @@ async fn coalesced_synced_multi_record_commit_resolves_deterministically_and_rej
 		"{future_err}"
 	);
 }
+
+#[tokio::test]
+async fn direct_commit_any_cohort_preserves_metadata_skips_ancestors_and_rejects_ambiguous_commits()
+{
+	let tempdir = init_test_repo();
+	let root = tempdir.path();
+
+	// Commit with no release record returns Ok(None).
+	fs::write(root.join("README.md"), "hello\n").unwrap();
+	let plain_commit = commit_all(root, "chore: initial");
+	assert!(
+		discover_release_record_at_commit_any_cohort(root, "plain", &plain_commit)
+			.await
+			.unwrap()
+			.is_none()
+	);
+
+	// Legacy default release commit.
+	let default_record = sample_cohort_record("cli", "1.0.0", None);
+	write_record_file(
+		root,
+		"default-100",
+		&serde_json::to_string_pretty(&default_record).unwrap(),
+	);
+	let default_commit = commit_all(root, "chore(release): default 1.0.0");
+	let discovered_default =
+		discover_release_record_at_commit_any_cohort(root, "v1.0.0", &default_commit)
+			.await
+			.unwrap()
+			.expect("expected default record at commit");
+	assert_eq!(discovered_default.record_commit, default_commit);
+	assert_eq!(discovered_default.distance, 0);
+	assert_eq!(discovered_default.record.cohort, None);
+	assert!(discovered_default.record.handoff_changesets.is_empty());
+
+	// Named cohort release commit with handoff_changesets.
+	let mut backend_record = sample_cohort_record("api", "2.0.0", Some("backend"));
+	backend_record.handoff_changesets = vec![".changeset/handoff-sdk.md".to_string()];
+	write_record_file(
+		root,
+		"backend-200",
+		&serde_json::to_string_pretty(&backend_record).unwrap(),
+	);
+	let backend_commit = commit_all(root, "chore(release): backend 2.0.0");
+	let discovered_backend =
+		discover_release_record_at_commit_any_cohort(root, "backend/v2.0.0", &backend_commit)
+			.await
+			.unwrap()
+			.expect("expected backend record at commit");
+	assert_eq!(discovered_backend.record_commit, backend_commit);
+	assert_eq!(discovered_backend.distance, 0);
+	assert_eq!(discovered_backend.record.cohort.as_deref(), Some("backend"));
+	assert_eq!(
+		discovered_backend.record.handoff_changesets,
+		vec![".changeset/handoff-sdk.md".to_string()]
+	);
+
+	// Follow-up commit without its own release record must not fall back to the ancestor.
+	fs::write(root.join("README.md"), "follow-up\n").unwrap();
+	let followup_commit = commit_all(root, "docs: follow-up");
+	assert!(
+		discover_release_record_at_commit_any_cohort(root, "followup", &followup_commit)
+			.await
+			.unwrap()
+			.is_none()
+	);
+
+	// Malformed JSON alone returns Ok(None).
+	write_record_file(root, "broken-only", "{ not valid json");
+	let broken_commit = commit_all(root, "chore: broken record");
+	assert!(
+		discover_release_record_at_commit_any_cohort(root, "broken", &broken_commit)
+			.await
+			.unwrap()
+			.is_none()
+	);
+
+	// Ambiguous commit with both default and named non-sync records must error
+	// instead of silently choosing default over backend, while per-cohort and
+	// newest-record lookups preserve their existing semantics.
+	let mixed_default = sample_cohort_record("cli", "1.1.0", None);
+	let mixed_backend = sample_cohort_record("api", "2.1.0", Some("backend"));
+	write_record_file(
+		root,
+		"mixed-default",
+		&serde_json::to_string_pretty(&mixed_default).unwrap(),
+	);
+	write_record_file(
+		root,
+		"mixed-backend",
+		&serde_json::to_string_pretty(&mixed_backend).unwrap(),
+	);
+	let mixed_commit = commit_all(root, "chore(release): default and backend");
+	let mixed_err = discover_release_record_at_commit_any_cohort(root, "mixed", &mixed_commit)
+		.await
+		.unwrap_err()
+		.to_string();
+	assert!(
+		mixed_err.contains("release records for more than one cohort"),
+		"{mixed_err}"
+	);
+	assert!(
+		mixed_err.contains(".monochange/releases/mixed-backend/release.json")
+			&& mixed_err.contains(".monochange/releases/mixed-default/release.json"),
+		"{mixed_err}"
+	);
+
+	let backend = CohortSelector::named("backend").unwrap();
+	assert_eq!(
+		discover_release_record_at_commit(root, "mixed", &mixed_commit, &CohortSelector::Default)
+			.await
+			.unwrap()
+			.expect("explicit default lookup")
+			.record
+			.record
+			.version
+			.as_deref(),
+		Some("1.1.0")
+	);
+	assert_eq!(
+		discover_release_record_at_commit(root, "mixed", &mixed_commit, &backend)
+			.await
+			.unwrap()
+			.expect("explicit backend lookup")
+			.record
+			.record
+			.version
+			.as_deref(),
+		Some("2.1.0")
+	);
+
+	// Duplicate non-sync records for the same cohort fail clearly.
+	let dup_a = sample_cohort_record("api", "2.2.0", Some("backend"));
+	let dup_b = sample_cohort_record("worker", "2.3.0", Some("backend"));
+	write_record_file(
+		root,
+		"dup-a",
+		&serde_json::to_string_pretty(&dup_a).unwrap(),
+	);
+	write_record_file(
+		root,
+		"dup-b",
+		&serde_json::to_string_pretty(&dup_b).unwrap(),
+	);
+	let dup_commit = commit_all(root, "chore(release): duplicate backend");
+	let dup_err = discover_release_record_at_commit_any_cohort(root, "dup", &dup_commit)
+		.await
+		.unwrap_err()
+		.to_string();
+	assert!(
+		dup_err.contains("multiple release records matching cohort `backend`"),
+		"{dup_err}"
+	);
+
+	// Coalesced synced commit spanning default and named cohorts resolves cleanly
+	// so unsynced discovery can skip it as a sync commit.
+	let mut sync_default = sample_cohort_record("cli", "1.2.0", None);
+	sync_default.record.synced_from_commit = Some(default_commit.clone());
+	let mut sync_backend = sample_cohort_record("api", "2.4.0", Some("backend"));
+	sync_backend.record.synced_from_commit = Some(backend_commit.clone());
+	write_record_file(
+		root,
+		"sync-default",
+		&serde_json::to_string_pretty(&sync_default).unwrap(),
+	);
+	write_record_file(
+		root,
+		"sync-backend",
+		&serde_json::to_string_pretty(&sync_backend).unwrap(),
+	);
+	let coalesced_sync_commit = commit_all(root, "chore(release): coalesced sync");
+	let discovered_sync =
+		discover_release_record_at_commit_any_cohort(root, "sync", &coalesced_sync_commit)
+			.await
+			.unwrap()
+			.expect("expected coalesced sync record");
+	assert!(discovered_sync.record.record.synced_from_commit.is_some());
+
+	// Future schema version errors immediately.
+	let mut future_value = serde_json::to_value(&default_record).unwrap();
+	future_value["schema_version"] = serde_json::json!("99.0");
+	write_record_file(
+		root,
+		"future-any",
+		&serde_json::to_string_pretty(&future_value).unwrap(),
+	);
+	let future_commit = commit_all(root, "chore(release): future");
+	let future_err = discover_release_record_at_commit_any_cohort(root, "future", &future_commit)
+		.await
+		.unwrap_err()
+		.to_string();
+	assert!(
+		future_err.contains("unsupported schema_version 99.0"),
+		"{future_err}"
+	);
+}

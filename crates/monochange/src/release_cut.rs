@@ -145,10 +145,64 @@ pub(crate) async fn collect_unsynced_published_releases_for_cohort(
 	sorted_tags: &[String],
 	cohort: &CohortSelector,
 ) -> MonochangeResult<Vec<PublishedReleaseRecord>> {
+	collect_unsynced_published_releases_with_scope(root, sorted_tags, Some(cohort)).await
+}
+
+/// Collect published release tags across every cohort (named and `default`)
+/// whose release commits have not yet been synced onto `HEAD`.
+///
+/// Performs a single scan over `sorted_tags`, deduplicates alias tags pointing
+/// to the same release commit, skips merged/on-disk-synced/sync commits without
+/// falling back to ancestor release commits, and preserves each record's cohort
+/// identity and `handoff_changesets`.
+pub(crate) async fn collect_unsynced_published_releases_all_cohorts(
+	root: &Path,
+	sorted_tags: &[String],
+) -> MonochangeResult<Vec<PublishedReleaseRecord>> {
+	collect_unsynced_published_releases_with_scope(root, sorted_tags, None).await
+}
+
+async fn probe_unsynced_release_commit(
+	root: &Path,
+	tag: &str,
+	commit_sha: &str,
+	cohort: Option<&CohortSelector>,
+) -> MonochangeResult<Option<monochange_core::cohort::CohortReleaseRecordDiscovery>> {
+	match cohort {
+		Some(cohort) => {
+			crate::release_record::discover_release_record_at_commit(root, tag, commit_sha, cohort)
+				.await
+		}
+		None => {
+			crate::release_record::discover_release_record_at_commit_any_cohort(
+				root, tag, commit_sha,
+			)
+			.await
+		}
+	}
+}
+
+fn resolve_unsynced_probe_result(
+	result: MonochangeResult<Option<monochange_core::cohort::CohortReleaseRecordDiscovery>>,
+	strict_errors: bool,
+) -> MonochangeResult<Option<monochange_core::cohort::CohortReleaseRecordDiscovery>> {
+	match result {
+		Ok(discovery) => Ok(discovery),
+		Err(error) if strict_errors => Err(error),
+		Err(_) => Ok(None),
+	}
+}
+
+async fn collect_unsynced_published_releases_with_scope(
+	root: &Path,
+	sorted_tags: &[String],
+	cohort: Option<&CohortSelector>,
+) -> MonochangeResult<Vec<PublishedReleaseRecord>> {
 	if sorted_tags.is_empty() {
 		return Ok(Vec::new());
 	}
 
+	let strict_errors = cohort.is_none();
 	let (merged_tags, tag_commits) = tokio::try_join!(
 		git_merged_tags(root, "HEAD"),
 		crate::git_support::load_tag_commit_map(root),
@@ -180,53 +234,62 @@ pub(crate) async fn collect_unsynced_published_releases_for_cohort(
 	let mut discoveries = Vec::with_capacity(candidates.len());
 	if candidates.len() <= 1 {
 		for (tag, commit_sha) in candidates {
-			if let Ok(Some(discovery)) = crate::release_record::discover_release_record_at_commit(
-				root,
-				&tag,
-				&commit_sha,
-				cohort,
-			)
-			.await
-			{
+			let res = probe_unsynced_release_commit(root, &tag, &commit_sha, cohort).await;
+			if let Some(discovery) = resolve_unsynced_probe_result(res, strict_errors)? {
 				discoveries.push((tag, discovery));
 			}
 		}
 	} else {
 		let mut join_set = tokio::task::JoinSet::new();
-		let mut candidate_iter = candidates.into_iter();
+		let mut candidate_iter = candidates.into_iter().enumerate();
 		const MAX_CONCURRENT_PROBES: usize = 8;
 
-		for (tag, commit_sha) in candidate_iter.by_ref().take(MAX_CONCURRENT_PROBES) {
+		for (index, (tag, commit_sha)) in candidate_iter.by_ref().take(MAX_CONCURRENT_PROBES) {
 			let root_owned = root.to_path_buf();
-			let cohort_owned = cohort.clone();
+			let cohort_owned = cohort.cloned();
 			join_set.spawn(async move {
-				let res = crate::release_record::discover_release_record_at_commit(
+				let res = probe_unsynced_release_commit(
 					&root_owned,
 					&tag,
 					&commit_sha,
-					&cohort_owned,
+					cohort_owned.as_ref(),
 				)
 				.await;
-				(tag, res)
+				(index, tag, res)
 			});
 		}
 
+		let mut probe_results = Vec::new();
 		while let Some(joined) = join_set.join_next().await {
-			if let Some((tag, commit_sha)) = candidate_iter.next() {
+			if let Some((index, (tag, commit_sha))) = candidate_iter.next() {
 				let root_owned = root.to_path_buf();
-				let cohort_owned = cohort.clone();
+				let cohort_owned = cohort.cloned();
 				join_set.spawn(async move {
-					let res = crate::release_record::discover_release_record_at_commit(
+					let res = probe_unsynced_release_commit(
 						&root_owned,
 						&tag,
 						&commit_sha,
-						&cohort_owned,
+						cohort_owned.as_ref(),
 					)
 					.await;
-					(tag, res)
+					(index, tag, res)
 				});
 			}
-			if let Ok((tag, Ok(Some(discovery)))) = joined {
+
+			match joined {
+				Ok((index, tag, res)) => probe_results.push((index, tag, res)),
+				Err(error) if strict_errors => {
+					return Err(MonochangeError::Io(format!(
+						"failed to join release record probe task: {error}"
+					)));
+				}
+				Err(_) => {}
+			}
+		}
+
+		probe_results.sort_by_key(|(index, ..)| *index);
+		for (_, tag, res) in probe_results {
+			if let Some(discovery) = resolve_unsynced_probe_result(res, strict_errors)? {
 				discoveries.push((tag, discovery));
 			}
 		}
@@ -245,7 +308,18 @@ pub(crate) async fn collect_unsynced_published_releases_for_cohort(
 			continue;
 		}
 
-		let record_paths = ReleasePaths::from_record(root, &record);
+		let record_cohort = match cohort.as_deref() {
+			Some(cohort_id) => {
+				CohortSelector::named(cohort_id).map_err(|error| {
+					MonochangeError::Discovery(format!(
+						"release record in commit {} has invalid cohort id: {error}",
+						crate::short_commit_sha(&discovery.record_commit)
+					))
+				})?
+			}
+			None => CohortSelector::Default,
+		};
+		let record_paths = ReleasePaths::from_record_for_cohort(root, &record, &record_cohort);
 		let record_relative =
 			repository_relative_path(root, &record_paths.relative, "read a release record")?;
 
@@ -264,6 +338,7 @@ pub(crate) async fn collect_unsynced_published_releases_for_cohort(
 			.created_at
 			.cmp(&right.record.created_at)
 			.then_with(|| left.tag_name.cmp(&right.tag_name))
+			.then_with(|| left.commit.cmp(&right.commit))
 	});
 
 	Ok(unsynced)
@@ -296,6 +371,10 @@ fn load_synced_from_commits_on_disk(root: &Path) -> std::collections::HashSet<St
 }
 
 /// Collect root-relative paths of changesets already consumed by unsynced published releases.
+///
+/// Only `deleted_changesets` are consumed; `handoff_changesets` were created by
+/// an upstream release for a downstream cohort to consume later and are not
+/// treated as deleted changesets.
 #[must_use]
 pub(crate) fn unsynced_consumed_changeset_paths(
 	root: &Path,
@@ -550,17 +629,13 @@ async fn pending_cohort_changesets(
 	}
 
 	let sorted_tags = load_sorted_tags(root).await;
-	let mut unsynced =
-		collect_unsynced_published_releases_for_cohort(root, &sorted_tags, cohort).await?;
-
-	// Releases from before the workspace declared cohorts belong to `default`,
-	// and may have consumed changesets that this cohort owns now.
-	if !cohort.is_default() {
-		unsynced.extend(collect_unsynced_published_releases(root, &sorted_tags).await?);
-	}
-
+	let unsynced = collect_unsynced_published_releases_all_cohorts(root, &sorted_tags).await?;
 	let consumed = unsynced_consumed_changeset_paths(root, &unsynced);
 	changesets.retain(|(path, _)| !consumed.contains(Path::new(path)));
+
+	if changesets.is_empty() {
+		return Ok(Vec::new());
+	}
 
 	let (paths, blobs): (Vec<_>, Vec<_>) = changesets.into_iter().unzip();
 	let git_root = root.to_path_buf();
