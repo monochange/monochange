@@ -1,0 +1,35 @@
+[defaults]
+package_type = "cargo"
+
+[package.docs]
+path = "crates/docs"
+
+[package.sdk-js]
+path = "crates/sdk-js"
+
+[package.sdk-react]
+path = "crates/sdk-react"
+
+[package.server]
+path = "crates/server"
+
+[package.web]
+path = "crates/web"
+
+[group.sdk]
+packages = ["sdk-js", "sdk-react"]
+version_format = "primary"
+
+[cohort.backend]
+members = ["server"]
+
+[cohort.frontend]
+members = ["web"]
+
+[cohort.sdk]
+members = ["sdk"] # the group id, not its packages
+
+[source]
+provider = "github"
+owner = "acme"
+repo = "monorepo"

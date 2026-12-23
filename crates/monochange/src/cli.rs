@@ -2103,18 +2103,26 @@ pub(crate) fn build_cohorts_subcommand() -> Command {
 		.subcommand_required(true)
 		.arg_required_else_help(true)
 		.after_help(
-			"Examples:\n  monochange cohorts list\n  monochange cohorts list --format json\n  \
-monochange cohorts affected --since origin/main --format json\n  \
-monochange preview --cohort all\n\n\
-Configure opt-in release cohorts under `[cohort.<id>]` in `monochange.toml`. \
-Set `cross_cohort_bumps` on the consuming cohort that would receive a propagated bump \
-(`\"handoff\"` default, `\"ignore\"`, or `\"error\"`). Override only changed keys under \
-`[cohort.<id>.pull_requests]` (omitted keys inherit `[source.pull_requests]`; `enabled`, \
-`base`, `branch_prefix`, and `sync` stay global). For multiple cutting cohorts sharing a \
-global branch template, override only `[cohort.<id>.pull_requests.cut].branch_template = \
-\"release/{{ cohort }}/{{ cut_id }}\"`. Preview one cohort's release with \
-`monochange preview --cohort <id>`, or every cohort with `--cohort all`. Only \
-`strategy = \"cut\"` is not available for cohorts yet.",
+			"Examples:\n  monochange step validate\n  monochange cohorts list --format json\n  \
+monochange preview --cohort all --format json\n  \
+monochange cohorts affected --since origin/main --format json\n\n\
+Set up rolling cohorts:\n\n\
+Give each part of the repository its own release pull request by listing its packages and \
+groups in `monochange.toml`:\n\n  \
+[cohort.backend]\n  members = [\"server\"]\n\n  \
+[cohort.frontend]\n  members = [\"web\"]\n\n\
+`members` takes package ids, and group ids for whole groups. Everything you do not list stays \
+in the built-in `default` cohort, so do not declare `[cohort.default]`. Cohorts are rolling by \
+default and inherit `[source.pull_requests]`. Override only the keys that differ under \
+`[cohort.<id>.pull_requests]`; `enabled`, `base`, `branch_prefix`, and `sync` stay global.\n\n\
+Check the setup after your last edit, before you prepare a release. Run \
+`monochange step validate` first; it has no `--format` option. Then check the owners with \
+`monochange cohorts list`, and preview every release with `monochange preview --cohort all`, \
+which writes no files. Use `--cohort <id>` to preview one cohort.\n\n\
+Set `cross_cohort_bumps` on the consuming cohort, the one that would receive a propagated \
+bump: `\"handoff\"` (default), `\"ignore\"`, or `\"error\"`.\n\n\
+Cohorts do not support `strategy = \"cut\"` yet. With any `[cohort.<id>]` table, validation \
+rejects it on a cohort and in `[source.pull_requests]`.",
 		)
 		.subcommand(
 			Command::new("list")
