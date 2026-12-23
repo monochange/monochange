@@ -2140,7 +2140,9 @@ Compares a commit with the current workspace, including uncommitted files. A coh
 affected when one of its changesets was added, edited, removed, or moved to another cohort, \
 or when a file its release writes changed: a manifest, changelog, versioned file, prerelease \
 state, or shared lockfile. A cohort that lost its last changeset is affected too, so that its \
-release request can close. Source changes without a changeset affect no cohort.\n\n\
+release request can close. A cohort with a pending release is also affected when the pending \
+upstream packages or groups that its release request lists change. Source changes without a \
+changeset affect no cohort.\n\n\
 Every cohort is affected when the monochange configuration changed, or when the commit is not \
 an ancestor of the checked-out one. On a pull request branch, pass the merge base: \
 `--since \"$(git merge-base origin/main HEAD)\"`.\n\n\
