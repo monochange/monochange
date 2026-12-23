@@ -108,6 +108,7 @@ use std::time::Duration;
 
 use base64::Engine as _;
 pub use cohort::find_current_cohort_pull_request;
+pub use cohort::find_current_hosted_cohort_pull_request;
 use monochange_core::ActiveCutPullRequest;
 use monochange_core::CommitMessage;
 use monochange_core::DiscoveryPathFilter;

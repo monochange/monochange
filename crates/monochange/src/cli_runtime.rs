@@ -2548,12 +2548,12 @@ async fn find_current_cohort_request(
 	let (
 		[
 			CliStepDefinition::PrepareRelease { .. },
-			request_step @ CliStepDefinition::OpenReleaseRequest { .. },
+			request_step @ CliStepDefinition::OpenReleaseRequest { backend, .. },
 		]
 		| [
 			CliStepDefinition::PrepareRelease { .. },
 			CliStepDefinition::CommitRelease { .. },
-			request_step @ CliStepDefinition::OpenReleaseRequest { .. },
+			request_step @ CliStepDefinition::OpenReleaseRequest { backend, .. },
 		],
 		Some(prepared_release),
 		Some(_),
@@ -2575,6 +2575,8 @@ async fn find_current_cohort_request(
 		return Ok(None);
 	}
 
+	let mut request_backend = *backend;
+
 	for step in steps {
 		// A setting that needs the commit cannot be read before there is one.
 		let Ok(inputs) = resolve_step_inputs(context, Some(state.configuration), step) else {
@@ -2591,17 +2593,22 @@ async fn find_current_cohort_request(
 			return Ok(None);
 		}
 
-		if std::ptr::eq(step, request_step)
-			&& !should_execute_cli_step_with_configuration(
-				step,
-				context,
-				Some(state.configuration),
-				&inputs,
-			)
-			.unwrap_or_default()
+		if !std::ptr::eq(step, request_step) {
+			continue;
+		}
+
+		if !should_execute_cli_step_with_configuration(
+			step,
+			context,
+			Some(state.configuration),
+			&inputs,
+		)
+		.unwrap_or_default()
 		{
 			return Ok(None);
 		}
+
+		request_backend = resolve_release_backend(&inputs, "backend", *backend)?;
 	}
 
 	let manifest = build_release_manifest(state.cli_command, prepared_release, None);
@@ -2612,8 +2619,14 @@ async fn find_current_cohort_request(
 
 	let request = build_cohort_request(state, context, source, cohort, &manifest)?;
 	let base_commit = git_head_commit(state.root).await?;
-	let number =
-		find_current_cohort_request_for_source(source, &request, cohort, &base_commit).await?;
+	let number = find_current_cohort_request_for_source(
+		source,
+		&request,
+		cohort,
+		&base_commit,
+		request_backend,
+	)
+	.await?;
 
 	Ok(number.map(|number| (request, number)))
 }

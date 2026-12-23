@@ -43,6 +43,9 @@ const COHORT_PULL_REQUEST_QUERY: &str = "query($owner: String!, $repo: String!, 
 	} \
 }";
 
+/// Start of the line that the hosted monochange app adds after a body.
+const HOSTED_APP_FOOTER_PREFIX: &str = "\n\n<!-- monochange-release-pr:v1:";
+
 /// Find the open release pull request that publishing `request` would leave as
 /// it is, so a rolling cohort can skip the update.
 ///
@@ -70,6 +73,9 @@ const COHORT_PULL_REQUEST_QUERY: &str = "query($owner: String!, $repo: String!, 
 /// The files in the head commit are not compared. A commit that was amended by
 /// hand but kept its message is not detected.
 ///
+/// The hosted monochange app adds a line to the body, so use
+/// [`find_current_hosted_cohort_pull_request`] for the requests it publishes.
+///
 /// This sends at most one GraphQL query, apart from retries, and never writes.
 ///
 /// # Errors
@@ -83,6 +89,42 @@ pub async fn find_current_cohort_pull_request(
 	request: &SourceChangeRequest,
 	cohort: &CohortSelector,
 	base_sha: Option<&str>,
+) -> MonochangeResult<Option<u64>> {
+	find_pull_request(source, request, cohort, base_sha, is_same_body).await
+}
+
+/// Like [`find_current_cohort_pull_request`], for a `request` that the hosted
+/// monochange app publishes.
+///
+/// The app ends each body with one line that has its signature. The open pull
+/// request's body may be the request's, or the request's followed by exactly one
+/// such line. Every other condition is the same.
+///
+/// The signature is not verified, because only the app has the key. A match
+/// therefore does not prove that the app opened the pull request. The app checks
+/// that itself before it updates one.
+///
+/// # Errors
+///
+/// Returns the same errors as [`find_current_cohort_pull_request`].
+#[must_use = "the pull request must be updated unless a number is returned"]
+pub async fn find_current_hosted_cohort_pull_request(
+	source: &SourceConfiguration,
+	request: &SourceChangeRequest,
+	cohort: &CohortSelector,
+	base_sha: Option<&str>,
+) -> MonochangeResult<Option<u64>> {
+	find_pull_request(source, request, cohort, base_sha, is_same_hosted_body).await
+}
+
+/// Look up the pull request of `request`, comparing the open and the requested
+/// body with `is_expected_body`.
+async fn find_pull_request(
+	source: &SourceConfiguration,
+	request: &SourceChangeRequest,
+	cohort: &CohortSelector,
+	base_sha: Option<&str>,
+	is_expected_body: fn(&str, &str) -> bool,
 ) -> MonochangeResult<Option<u64>> {
 	if !is_comparable(source, request, cohort) {
 		return Ok(None);
@@ -104,7 +146,35 @@ pub async fn find_current_cohort_pull_request(
 			MonochangeError::Config(format_github_api_error("POST", "/graphql", &error))
 		})?;
 
-	Ok(current_pull_request(&data, request, base_sha))
+	Ok(current_pull_request(
+		&data,
+		request,
+		base_sha,
+		is_expected_body,
+	))
+}
+
+fn is_same_body(open: &str, requested: &str) -> bool {
+	open == requested
+}
+
+/// Compare bodies, ignoring one line that the hosted app added to `open`.
+fn is_same_hosted_body(open: &str, requested: &str) -> bool {
+	open.strip_prefix(requested)
+		.is_some_and(|rest| rest.is_empty() || is_hosted_app_footer(rest))
+}
+
+/// Check that `text` is exactly what the hosted app adds after a body. This only
+/// checks the format, not the signature.
+fn is_hosted_app_footer(text: &str) -> bool {
+	text.strip_prefix(HOSTED_APP_FOOTER_PREFIX)
+		.and_then(|text| text.strip_suffix(" -->"))
+		.is_some_and(|signature| {
+			signature.len() == 64
+				&& signature
+					.bytes()
+					.all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+		})
 }
 
 /// Check that `request` is a complete rolling request of `cohort` in the
@@ -130,6 +200,7 @@ fn current_pull_request(
 	data: &Value,
 	request: &SourceChangeRequest,
 	base_sha: Option<&str>,
+	is_expected_body: fn(&str, &str) -> bool,
 ) -> Option<u64> {
 	let [pull] = nodes(data, "/repository/pullRequests/nodes")? else {
 		return None;
@@ -154,10 +225,10 @@ fn current_pull_request(
 		&& text("/baseRefName")? == request.base_branch
 		&& base_sha.is_none_or(|sha| text("/baseRef/target/oid") == Some(sha));
 
-	// The request's body has the cohort's fingerprint, so an equal body has the
-	// same one.
+	// The request's body has the cohort's fingerprint, so an expected body has
+	// the same one.
 	let has_expected_details = text("/title")? == request.title
-		&& text("/body")? == request.body
+		&& is_expected_body(text("/body")?, &request.body)
 		&& request.labels.iter().all(|label| {
 			labels
 				.iter()
