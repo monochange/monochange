@@ -57,6 +57,8 @@ use tokio::time::timeout;
 use typed_builder::TypedBuilder;
 
 use crate::changesets::SourceAnalysis;
+use crate::cohort_fingerprint::CapturedInputs;
+use crate::cohort_fingerprint::ReleaseInputs;
 use crate::cohort_handoff::build_external_constraint_updates;
 use crate::cohort_handoff::build_handoff_changesets;
 use crate::cohort_handoff::keep_inherited_workspace_versions;
@@ -3095,7 +3097,8 @@ pub(crate) async fn prepare_release_execution_with_loaded_for_cohort(
 /// git's own index and object database.
 ///
 /// A cohort with nothing to release returns an execution without released
-/// packages.
+/// packages. The execution never has a cohort fingerprint, because no release
+/// request is rendered from it.
 pub(crate) async fn preview_cohort_release_read_only(
 	root: &Path,
 	loaded: &monochange_config::LoadedWorkspaceConfiguration,
@@ -3454,6 +3457,7 @@ async fn prepare_cohort_release_execution(
 					versioning: ResolvedReleaseValues::default(),
 				},
 				handoff_changesets: Vec::new(),
+				cohort_fingerprint: None,
 				file_diffs: Vec::new(),
 				phase_timings,
 				warnings: Vec::new(),
@@ -3865,6 +3869,30 @@ async fn prepare_cohort_release_execution(
 		lockfile_commands = lockfile_commands.len(),
 		"built manifest and lockfile updates"
 	);
+	// Lockfile commands already write to the workspace, so this is the last
+	// point where every input is still unchanged. A read-only preview, the only
+	// caller that skips source analysis, renders no release request, so reading
+	// the inputs for one would be wasted.
+	let captured_inputs = if cohorts_configured && source_analysis == SourceAnalysis::Run {
+		CapturedInputs::capture(&ReleaseInputs {
+			root,
+			loaded,
+			cohort,
+			discovery: &discovery,
+			plan: &plan,
+			changesets: changeset_sources
+				.iter()
+				.filter(|(path, _)| changeset_paths.contains(path))
+				.map(|(path, contents)| (path.as_path(), contents.as_str()))
+				.collect(),
+			planned_paths: base_updates
+				.iter()
+				.map(|update| update.path.clone())
+				.collect(),
+		})
+	} else {
+		None
+	};
 	let file_updates = if lockfile_commands.is_empty() || dry_run {
 		// During dry-run, skip the expensive workspace copy and lockfile
 		// command execution. The base updates already contain all version
@@ -3908,6 +3936,8 @@ async fn prepare_cohort_release_execution(
 
 	changed_files.sort();
 	changed_files.dedup();
+	let cohort_fingerprint =
+		captured_inputs.and_then(|inputs| inputs.covering(root, &changed_files));
 	let changelogs = changelog_updates
 		.iter()
 		.map(|update| {
@@ -4043,6 +4073,7 @@ async fn prepare_cohort_release_execution(
 			versioning,
 		},
 		handoff_changesets,
+		cohort_fingerprint,
 		file_diffs,
 		phase_timings,
 		warnings,
@@ -4307,6 +4338,7 @@ fn empty_prepared_release_execution(
 			versioning: ResolvedReleaseValues::default(),
 		},
 		handoff_changesets: Vec::new(),
+		cohort_fingerprint: None,
 		file_diffs: Vec::new(),
 		phase_timings,
 		warnings: Vec::new(),

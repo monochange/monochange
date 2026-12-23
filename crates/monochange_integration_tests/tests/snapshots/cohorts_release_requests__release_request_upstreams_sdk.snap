@@ -27,4 +27,4 @@ expression: "request[\"body\"].as_str().unwrap_or_default()"
 - crates/js/CHANGELOG.md
 - crates/js/Cargo.toml
 
-<!-- monochange:cohort-meta {"cohort":"sdk"} -->
+<!-- monochange:cohort-meta {"cohort":"sdk","changesets":"[digest]","writes":"[digest]"} -->

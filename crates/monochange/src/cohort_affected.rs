@@ -30,6 +30,7 @@ use monochange_core::Ecosystem;
 use monochange_core::MonochangeError;
 use monochange_core::MonochangeResult;
 use monochange_core::PackageRecord;
+use monochange_core::WorkspaceConfiguration;
 use monochange_core::cohort::CohortSelector;
 use monochange_core::cohort::DEFAULT_COHORT_ID;
 use monochange_core::cohort::prerelease_state_relative_path;
@@ -62,9 +63,9 @@ use crate::workspace_ops::package_config_id;
 use crate::workspace_ops::preview_cohort_release_read_only;
 
 const CARGO_MANIFEST: &str = "Cargo.toml";
-const CONFIG_PATH: &str = "monochange.toml";
+pub(crate) const CONFIG_PATH: &str = "monochange.toml";
 const CHANGESET_DIR: &str = ".changeset";
-const RELEASE_RECORD_DIR: &str = ".monochange/releases/";
+pub(crate) const RELEASE_RECORD_DIR: &str = ".monochange/releases/";
 
 /// Structured output of `monochange cohorts affected`.
 #[derive(Debug, Clone, Eq, PartialEq, Serialize)]
@@ -676,7 +677,7 @@ async fn release_reasons(
 /// Return whether `path` is a release record of `cohort`.
 ///
 /// Records live in `<hash>/`, or in `<cohort>-<hash>/` for a named cohort.
-fn is_release_record_of(path: &str, cohort: &CohortSelector) -> bool {
+pub(crate) fn is_release_record_of(path: &str, cohort: &CohortSelector) -> bool {
 	let Some((directory, _)) = path
 		.strip_prefix(RELEASE_RECORD_DIR)
 		.and_then(|record| record.split_once('/'))
@@ -814,41 +815,13 @@ impl<'a> PlannedRelease<'a> {
 			.copied()
 			.filter(|package| released_ids.contains(package.id.as_str()))
 			.collect::<Vec<_>>();
-		let mut written_paths = execution
-			.prepared_release
-			.changed_files
-			.iter()
-			.map(|path| path_key(root, path))
-			.collect::<BTreeSet<_>>();
-
-		// A member that stopped depending on another one leaves the release, so
-		// its manifest matters although this plan no longer writes it.
-		written_paths.extend(
-			members
-				.iter()
-				.map(|package| path_key(root, &package.manifest_path)),
+		let written_paths = release_input_paths(
+			root,
+			configuration,
+			&members,
+			&releasing,
+			&execution.prepared_release.changed_files,
 		);
-
-		for package in &releasing {
-			// The root manifest may hold the version or the constraints that
-			// this release updates.
-			if package.ecosystem == Ecosystem::Cargo {
-				written_paths.insert(path_key(root, &package.workspace_root.join(CARGO_MANIFEST)));
-			}
-
-			let values = configuration
-				.package_by_id(package_config_id(package))
-				.into_iter()
-				.flat_map(|definition| definition.values.values());
-
-			for path in values
-				.flat_map(|value| [&value.file, &value.hash])
-				.flatten()
-			{
-				written_paths.insert(path_key(root, path));
-			}
-		}
-
 		let member_files = configuration
 			.packages
 			.iter()
@@ -1014,8 +987,56 @@ impl<'a> PlannedRelease<'a> {
 	}
 }
 
+/// List the files whose contents decide what a release writes: the ones it
+/// plans to write, and the manifests and value files behind them.
+///
+/// `members` are the packages the cohort owns, and `releasing` those among them
+/// that get a new version.
+pub(crate) fn release_input_paths(
+	root: &Path,
+	configuration: &WorkspaceConfiguration,
+	members: &[&PackageRecord],
+	releasing: &[&PackageRecord],
+	planned_paths: &[PathBuf],
+) -> BTreeSet<String> {
+	let mut paths = planned_paths
+		.iter()
+		.map(|path| path_key(root, path))
+		.collect::<BTreeSet<_>>();
+
+	// A member that stopped depending on another one leaves the release, so
+	// its manifest matters although this plan no longer writes it.
+	paths.extend(
+		members
+			.iter()
+			.map(|package| path_key(root, &package.manifest_path)),
+	);
+
+	for package in releasing {
+		// The root manifest may hold the version or the constraints that
+		// this release updates.
+		if package.ecosystem == Ecosystem::Cargo {
+			paths.insert(path_key(root, &package.workspace_root.join(CARGO_MANIFEST)));
+		}
+
+		let values = configuration
+			.package_by_id(package_config_id(package))
+			.into_iter()
+			.flat_map(|definition| definition.values.values());
+
+		for path in values
+			.flat_map(|value| [&value.file, &value.hash])
+			.flatten()
+		{
+			paths.insert(path_key(root, path));
+		}
+	}
+
+	paths
+}
+
 /// Lockfiles that a release of each ecosystem can refresh.
-fn lockfile_names(ecosystem: Ecosystem) -> &'static [&'static str] {
+pub(crate) fn lockfile_names(ecosystem: Ecosystem) -> &'static [&'static str] {
 	match ecosystem {
 		Ecosystem::Cargo => &["Cargo.lock"],
 		Ecosystem::Npm => {
@@ -1196,7 +1217,7 @@ fn parse_manifest(path: &str, contents: &str) -> Option<Value> {
 }
 
 /// Workspace-relative path with git's separators.
-fn path_key(root: &Path, path: &Path) -> String {
+pub(crate) fn path_key(root: &Path, path: &Path) -> String {
 	root_relative(root, &root.join(path))
 		.to_string_lossy()
 		.replace('\\', "/")

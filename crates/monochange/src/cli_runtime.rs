@@ -475,6 +475,7 @@ async fn ensure_prepared_release_for_consumer_step(
 	}
 	context.prepared_file_diffs = loaded.execution.file_diffs;
 	context.handoff_changesets = loaded.execution.handoff_changesets;
+	context.cohort_fingerprint = loaded.execution.cohort_fingerprint;
 	context.prepared_release = Some(loaded.execution.prepared_release);
 	Ok(())
 }
@@ -733,6 +734,7 @@ pub(crate) async fn execute_cli_command_with_options(
 		active_cohort: initial_active_cohort,
 		prepared_cohort: None,
 		handoff_changesets: Vec::new(),
+		cohort_fingerprint: None,
 		all_cohort_plans: None,
 		prepared_file_diffs: Vec::new(),
 		release_manifest_path: None,
@@ -1546,6 +1548,7 @@ async fn execute_prepare_release_step(
 	step_phase_timings.clone_from(&prepared_execution.phase_timings);
 	context.prepared_file_diffs = prepared_execution.file_diffs;
 	context.handoff_changesets = prepared_execution.handoff_changesets;
+	context.cohort_fingerprint = prepared_execution.cohort_fingerprint;
 	context.prepared_release = Some(prepared_execution.prepared_release);
 	context.prepared_cohort = Some(selected_cohort.clone());
 	context.originating_command = Some(originating_command);
@@ -2654,7 +2657,17 @@ async fn execute_open_release_request_step(
 				&selected_cohort,
 				&context.handoff_changesets,
 			)?;
-			build_cohort_source_change_request(&source, &manifest, &selected_cohort, &upstreams)?
+			let fingerprint = context
+				.cohort_fingerprint
+				.clone()
+				.map(|fingerprint| cohort_fingerprint::with_upstreams(fingerprint, &upstreams));
+			build_cohort_source_change_request(
+				&source,
+				&manifest,
+				&selected_cohort,
+				&upstreams,
+				fingerprint.as_ref(),
+			)?
 		}
 
 		None => build_source_change_request(&source, &manifest),
@@ -7329,6 +7342,7 @@ async fn save_prepared_release_artifact(
 		configuration,
 		prepared_release,
 		&context.handoff_changesets,
+		context.cohort_fingerprint.as_ref(),
 		&context.prepared_file_diffs,
 		prepared_release_path,
 		cohort,

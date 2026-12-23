@@ -2551,7 +2551,7 @@ fn cohort_hosted_commits_use_their_own_branch_and_idempotency_key() {
 	] {
 		let branches = hosted_commit_branches(Some(&source), &manifest.command, cohort);
 		let request =
-			build_cohort_source_change_request(&source, &manifest, cohort, &BTreeMap::new())
+			build_cohort_source_change_request(&source, &manifest, cohort, &BTreeMap::new(), None)
 				.unwrap();
 		assert_eq!(branches.release, expected);
 		assert_eq!(request.head_branch, expected);
@@ -2588,7 +2588,7 @@ fn cohort_release_request_bodies_obey_every_usable_limit() {
 		for limit in 1..1_000 {
 			source.pull_requests.max_body_chars = Some(limit);
 			let Ok(request) =
-				build_cohort_source_change_request(&source, &manifest, cohort, upstreams)
+				build_cohort_source_change_request(&source, &manifest, cohort, upstreams, None)
 			else {
 				rejected += 1;
 				assert_eq!(limit, rejected, "only the smallest limits are rejected");

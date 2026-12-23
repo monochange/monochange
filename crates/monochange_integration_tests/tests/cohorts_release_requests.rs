@@ -359,6 +359,36 @@ fn redact_multiline(value: &mut Value) {
 	}
 }
 
+/// Compare a release request body with a snapshot that hides the digests, which
+/// change with every edit of the fixtures.
+fn assert_body_snapshot(name: &str, body: &Value) {
+	insta::with_settings!({ filters => [("v1:[0-9a-f]{64}", "[digest]")] }, {
+		assert_snapshot!(name, body.as_str().unwrap_or_default());
+	});
+}
+
+/// Parse the cohort marker that ends a release request body.
+fn cohort_marker(body: &Value) -> Value {
+	let body = body.as_str().unwrap_or_default();
+	let (_, marker) = body
+		.rsplit_once("<!-- monochange:cohort-meta ")
+		.unwrap_or_else(|| panic!("no cohort marker: {body}"));
+	let json = marker
+		.strip_suffix(" -->")
+		.unwrap_or_else(|| panic!("the marker does not end the body: {body}"));
+
+	serde_json::from_str(json).unwrap_or_else(|error| panic!("marker: {error}\n{json}"))
+}
+
+/// Preview the release request of `cohort` and return its marker.
+fn previewed_marker(host: &Host, root: &Path, cohort: &str, options: &[&str]) -> Value {
+	let mut args = vec!["run", "release-pr", "--dry-run", "--format", "json"];
+	args.extend(["--cohort", cohort]);
+	args.extend(options);
+
+	cohort_marker(&host.run_json(root, &args)["release_request"]["body"])
+}
+
 /// Open a release request for one cohort from a fresh checkout, as one job of a
 /// workflow matrix does, and return the hosted commit and release request.
 fn open_release_request(host: &Host, overlays: &[&str], cohort: &[&str]) -> (Value, Value) {
@@ -384,10 +414,7 @@ fn each_cohort_opens_its_own_release_request(#[case] cohort: &str) {
 	assert_eq!(commit["branch"], request["head_branch"]);
 	assert_eq!(commit["base_branch"], request["base_branch"]);
 	assert_eq!(commit["subject"], request["commit_message"]["subject"]);
-	assert_snapshot!(
-		format!("release_request_body_{cohort}"),
-		request["body"].as_str().unwrap_or_default()
-	);
+	assert_body_snapshot(&format!("release_request_body_{cohort}"), &request["body"]);
 	commit["base_commit"] = "[commit]".into();
 	redact_multiline(&mut commit);
 	redact_multiline(&mut request);
@@ -410,10 +437,104 @@ fn release_requests_list_pending_upstream_cohorts(#[case] cohort: &str) {
 	let host = Host::new(&json!([]));
 	let (_, request) = open_release_request(&host, &["upstreams"], &["--cohort", cohort]);
 
-	assert_snapshot!(
-		format!("release_request_upstreams_{cohort}"),
-		request["body"].as_str().unwrap_or_default()
+	assert_body_snapshot(
+		&format!("release_request_upstreams_{cohort}"),
+		&request["body"],
 	);
+}
+
+/// A later run compares a preview on the current base with the open release
+/// request, which came from another checkout and another commit.
+#[rstest]
+#[case::default_cohort("default", false)]
+#[case::named_cohort("backend", false)]
+#[case::cohort_of_the_changeset("sdk", true)]
+fn previews_reproduce_the_fingerprint_of_an_opened_release_request(
+	#[case] cohort: &str,
+	#[case] owns_the_edited_changeset: bool,
+) {
+	let host = Host::new(&json!([]));
+	let (_, request) = open_release_request(&host, &["upstreams"], &["--cohort", cohort]);
+	let opened = cohort_marker(&request["body"]);
+	let later = workspace(&["upstreams", "unrelated-source"]);
+	let edited = workspace(&["upstreams", "js-change-edited"]);
+	let edited = previewed_marker(&host, edited.path(), cohort, &[]);
+
+	assert_eq!(opened["cohort"], cohort);
+	assert_eq!(previewed_marker(&host, later.path(), cohort, &[]), opened);
+	assert_eq!(
+		edited["changesets"] != opened["changesets"],
+		owns_the_edited_changeset
+	);
+	assert_eq!(edited["writes"], opened["writes"]);
+	host.assert_no_writes();
+}
+
+/// A preview cannot run lockfile commands, so it must predict what they write.
+/// A release that wrote anything else has no fingerprint to compare.
+#[rstest]
+#[case::announced_lockfile(&["lockfile-command"], true)]
+#[case::unannounced_file(&["lockfile-command", "lockfile-command-extra-file"], false)]
+fn lockfile_commands_keep_only_reproducible_fingerprints(
+	#[case] overlays: &[&str],
+	#[case] is_reproducible: bool,
+) {
+	let host = Host::new(&json!([]));
+	let root = workspace(overlays);
+	let previewed = previewed_marker(&host, root.path(), "sdk", &[]);
+	let (_, request) = open_release_request(&host, overlays, &["--cohort", "sdk"]);
+	let opened = cohort_marker(&request["body"]);
+
+	assert!(previewed["writes"].is_string(), "{previewed}");
+
+	if is_reproducible {
+		assert_eq!(opened, previewed);
+	} else {
+		assert_eq!(opened, json!({ "cohort": "sdk" }));
+	}
+}
+
+/// Artifacts of other monochange versions still open a release request, whose
+/// marker then only names the cohort.
+#[test]
+fn prepared_artifacts_only_pass_on_a_fingerprint_they_have() {
+	let host = Host::new(&json!([]));
+	let root = workspace(&[]);
+	let artifact = root.path().join(".monochange/local/prepared.json");
+	let options = ["--prepared-release", ".monochange/local/prepared.json"];
+	let marker = || previewed_marker(&host, root.path(), "sdk", &options);
+	let prepared = marker();
+	let saved =
+		std::fs::read_to_string(&artifact).unwrap_or_else(|error| panic!("read artifact: {error}"));
+	let saved = serde_json::from_str::<Value>(&saved)
+		.unwrap_or_else(|error| panic!("parse artifact: {error}"));
+
+	assert!(prepared["changesets"].is_string(), "{prepared}");
+	assert_eq!(marker(), prepared);
+
+	for fingerprint in [
+		Value::Null,
+		json!({ "changesets": "v2:00", "writes": "v2:00" }),
+		json!("--> injected"),
+	] {
+		let mut older = saved.clone();
+		older["cohort_fingerprint"] = fingerprint;
+		std::fs::write(&artifact, older.to_string())
+			.unwrap_or_else(|error| panic!("write artifact: {error}"));
+
+		assert_eq!(marker(), json!({ "cohort": "sdk" }));
+	}
+
+	let mut older = saved;
+	older
+		.as_object_mut()
+		.unwrap_or_else(|| panic!("the artifact is an object"))
+		.remove("cohort_fingerprint");
+	std::fs::write(&artifact, older.to_string())
+		.unwrap_or_else(|error| panic!("write artifact: {error}"));
+
+	assert_eq!(marker(), json!({ "cohort": "sdk" }));
+	host.assert_no_writes();
 }
 
 /// `cohorts affected` must select exactly the cohorts whose release request

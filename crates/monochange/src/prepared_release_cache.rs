@@ -16,6 +16,7 @@ use monochange_core::git::git_command_output;
 use monochange_core::git::git_error_detail;
 use monochange_core::git::git_head_commit;
 use monochange_core::root_relative;
+use monochange_hosting::cohort::CohortFingerprint;
 use serde::Deserialize;
 use serde::Serialize;
 use serde::ser::SerializeSeq;
@@ -84,6 +85,10 @@ struct PreparedReleaseArtifact {
 	prepared_release: PreparedRelease,
 	#[serde(default, skip_serializing_if = "Vec::is_empty")]
 	handoff_changesets: Vec<PathBuf>,
+	/// Raw JSON, so an artifact with a fingerprint of another version still
+	/// loads. The release request then gets a marker without one.
+	#[serde(default)]
+	cohort_fingerprint: Option<serde_json::Value>,
 	#[serde(default)]
 	file_diffs: Vec<PersistedPreparedFileDiff>,
 }
@@ -105,6 +110,8 @@ struct PreparedReleaseArtifactRef<'a> {
 	prepared_release: &'a PreparedRelease,
 	#[serde(skip_serializing_if = "<[PathBuf]>::is_empty")]
 	handoff_changesets: &'a [PathBuf],
+	#[serde(skip_serializing_if = "Option::is_none")]
+	cohort_fingerprint: Option<&'a CohortFingerprint>,
 	file_diffs: PreparedFileDiffsRef<'a>,
 }
 
@@ -221,6 +228,9 @@ pub(crate) async fn load_prepared_release_execution_for_cohort(
 	let execution = PreparedReleaseExecution {
 		prepared_release: artifact.prepared_release,
 		handoff_changesets: artifact.handoff_changesets,
+		cohort_fingerprint: artifact
+			.cohort_fingerprint
+			.and_then(|fingerprint| serde_json::from_value(fingerprint).ok()),
 		file_diffs,
 		phase_timings: vec![StepPhaseTiming {
 			label: "load prepared release artifact".to_string(),
@@ -298,6 +308,7 @@ pub(crate) async fn save_prepared_release_execution_for_cohort(
 	configuration: &WorkspaceConfiguration,
 	prepared_release: &PreparedRelease,
 	handoff_changesets: &[PathBuf],
+	cohort_fingerprint: Option<&CohortFingerprint>,
 	file_diffs: &[PreparedFileDiff],
 	explicit_path: Option<&Path>,
 	cohort: &CohortSelector,
@@ -354,6 +365,7 @@ pub(crate) async fn save_prepared_release_execution_for_cohort(
 		tracked_paths,
 		prepared_release,
 		handoff_changesets,
+		cohort_fingerprint,
 		file_diffs: PreparedFileDiffsRef(file_diffs),
 	};
 	let bytes = serde_json::to_vec(&artifact)

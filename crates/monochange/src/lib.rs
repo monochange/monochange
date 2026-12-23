@@ -177,6 +177,7 @@ use monochange_github as github_provider;
 #[cfg(feature = "gitlab")]
 use monochange_gitlab as gitlab_provider;
 use monochange_graph::build_release_plan;
+use monochange_hosting::cohort::CohortFingerprint;
 use monochange_semver::CompatibilityProvider;
 use monochange_semver::collect_assessments;
 pub(crate) use release_artifacts::*;
@@ -330,6 +331,7 @@ mod cohort_affected;
 mod cohort_constraints;
 mod cohort_dependencies;
 mod cohort_fence;
+mod cohort_fingerprint;
 mod cohort_handoff;
 mod command_wizard;
 mod doctor;
@@ -664,6 +666,8 @@ struct PreparedReleaseExecution {
 	prepared_release: PreparedRelease,
 	/// Workspace-relative changesets written for consuming cohorts.
 	handoff_changesets: Vec<PathBuf>,
+	/// Inputs of a cohort's release, captured before it wrote anything.
+	cohort_fingerprint: Option<CohortFingerprint>,
 	file_diffs: Vec<PreparedFileDiff>,
 	phase_timings: Vec<StepPhaseTiming>,
 	warnings: Vec<String>,
@@ -741,6 +745,7 @@ struct CliContext {
 	prepared_cohort: Option<monochange_core::cohort::CohortSelector>,
 	all_cohort_plans: Option<Vec<cohort::CohortDryRunPlan>>,
 	handoff_changesets: Vec<PathBuf>,
+	cohort_fingerprint: Option<CohortFingerprint>,
 	prepared_file_diffs: Vec<PreparedFileDiff>,
 	release_manifest_path: Option<PathBuf>,
 	release_requests: Vec<SourceReleaseRequest>,
