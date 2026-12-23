@@ -3163,16 +3163,8 @@ async fn prepare_cohort_release_execution(
 	} else {
 		(std::borrow::Cow::Borrowed(&discovery), Vec::new())
 	};
-	let is_cut_strategy = configuration
-		.source
-		.as_ref()
-		.is_some_and(|source| source.pull_requests.strategy.is_cut());
-	let unsynced_published_releases = if is_cut_strategy {
-		let sorted_tags = load_sorted_tags(root).await;
-		release_cut::collect_unsynced_published_releases(root, &sorted_tags).await?
-	} else {
-		Vec::new()
-	};
+	let unsynced_published_releases =
+		collect_unsynced_published_releases_for_plan(root, loaded).await?;
 	let unsynced_consumed =
 		release_cut::unsynced_consumed_changeset_paths(root, &unsynced_published_releases);
 	let prerelease_allows_empty_changesets = configuration.prerelease.enabled;
@@ -3183,14 +3175,8 @@ async fn prepare_cohort_release_execution(
 				allow_empty_changesets || prerelease_allows_empty_changesets || cohorts_configured,
 			)
 		})?;
-	let (stale_released_changeset_paths, all_changeset_paths): (Vec<PathBuf>, Vec<PathBuf>) =
-		if unsynced_consumed.is_empty() {
-			(Vec::new(), discovered_changeset_paths)
-		} else {
-			discovered_changeset_paths
-				.into_iter()
-				.partition(|path| unsynced_consumed.contains(&root_relative(root, path)))
-		};
+	let (stale_released_changeset_paths, all_changeset_paths) =
+		partition_unsynced_changeset_paths(root, discovered_changeset_paths, &unsynced_consumed);
 
 	if all_changeset_paths.is_empty()
 		&& !allow_empty_changesets
@@ -3796,8 +3782,10 @@ async fn prepare_cohort_release_execution(
 
 	let any_writes_changelog_files = !changelog_file_updates.is_empty() || !any_prerelease_enabled;
 	if any_writes_changelog_files && !unsynced_published_releases.is_empty() {
-		release_cut::carry_forward_unsynced_changelogs(
+		apply_unsynced_changelog_carry_forward(
 			root,
+			loaded,
+			cohort,
 			&unsynced_published_releases,
 			&changelog_updates,
 			&mut changelog_file_updates,
@@ -3976,12 +3964,20 @@ async fn prepare_cohort_release_execution(
 	let mut deleted_changesets = Vec::new();
 
 	if !dry_run {
+		let deletable_stale_changeset_paths = select_deletable_stale_changeset_paths(
+			root,
+			loaded,
+			cohort,
+			&unsynced_published_releases,
+			&stale_released_changeset_paths,
+			&changeset_context,
+		);
 		measure_prepare_phase(&mut phase_timings, "apply release changes", || {
 			use rayon::prelude::*;
 
 			let should_apply_files = lockfile_commands.is_empty();
-			let should_delete_any_changesets =
-				!deletable_changeset_paths.is_empty() || !stale_released_changeset_paths.is_empty();
+			let should_delete_any_changesets = !deletable_changeset_paths.is_empty()
+				|| !deletable_stale_changeset_paths.is_empty();
 
 			let (apply_res, delete_res) = rayon::join(
 				|| {
@@ -3995,7 +3991,7 @@ async fn prepare_cohort_release_execution(
 					if should_delete_any_changesets {
 						deletable_changeset_paths
 							.par_iter()
-							.chain(stale_released_changeset_paths.par_iter())
+							.chain(deletable_stale_changeset_paths.par_iter())
 							.try_for_each(|path| delete_changeset_file(path))
 					} else {
 						Ok(())
@@ -4011,7 +4007,7 @@ async fn prepare_cohort_release_execution(
 						.map(|path| fast_relative(path)),
 				);
 				deleted_changesets.extend(
-					stale_released_changeset_paths
+					deletable_stale_changeset_paths
 						.iter()
 						.map(|path| root_relative(root, path)),
 				);
@@ -4078,6 +4074,364 @@ async fn prepare_cohort_release_execution(
 		phase_timings,
 		warnings,
 	})
+}
+
+/// Return `true` when any cohort in the workspace (including the implicit
+/// `default` cohort configured via `[source.pull_requests]`) effectively uses
+/// `strategy = "cut"`.
+fn workspace_has_effective_cut_cohort(
+	loaded: &monochange_config::LoadedWorkspaceConfiguration,
+) -> bool {
+	let base_is_cut = loaded
+		.configuration
+		.source
+		.as_ref()
+		.is_some_and(|source| source.pull_requests.strategy.is_cut());
+
+	if !loaded.has_cohorts() {
+		return base_is_cut;
+	}
+
+	base_is_cut
+		|| loaded.cohorts.iter().any(|cohort| {
+			cohort
+				.pull_requests
+				.strategy
+				.as_ref()
+				.is_some_and(monochange_core::ReleasePullRequestStrategy::is_cut)
+		})
+}
+
+/// Collect unsynced published release records once per release plan.
+///
+/// Unconfigured workspaces keep the legacy default-only scan gated on
+/// `[source.pull_requests].strategy = "cut"`. Configured cohort workspaces
+/// with any effective cut cohort (including implicit `default`) collect across
+/// all cohorts in one scan so rolling cohorts also skip already-consumed
+/// changesets. All-rolling cohort workspaces skip tag scanning.
+async fn collect_unsynced_published_releases_for_plan(
+	root: &Path,
+	loaded: &monochange_config::LoadedWorkspaceConfiguration,
+) -> MonochangeResult<Vec<release_cut::PublishedReleaseRecord>> {
+	if !workspace_has_effective_cut_cohort(loaded) {
+		return Ok(Vec::new());
+	}
+
+	let sorted_tags = load_sorted_tags(root).await;
+
+	if loaded.has_cohorts() {
+		release_cut::collect_unsynced_published_releases_all_cohorts(root, &sorted_tags).await
+	} else {
+		release_cut::collect_unsynced_published_releases(root, &sorted_tags).await
+	}
+}
+
+/// Normalize a path relative to `root` without leading or interior `./` segments.
+fn normalize_workspace_relative_path(root: &Path, path: &Path) -> PathBuf {
+	let joined = if path.is_absolute() {
+		path.to_path_buf()
+	} else {
+		root.join(path)
+	};
+	let relative = relative_to_root(root, &joined)
+		.or_else(|| joined.strip_prefix(root).ok().map(Path::to_path_buf))
+		.unwrap_or_else(|| path.to_path_buf());
+	let mut cleaned = PathBuf::new();
+
+	for component in relative.components() {
+		if component != std::path::Component::CurDir {
+			cleaned.push(component.as_os_str());
+		}
+	}
+
+	cleaned
+}
+
+/// Partition discovered changeset paths into `(stale_released, pending)` using
+/// the root-relative paths already consumed by unsynced published releases.
+fn partition_unsynced_changeset_paths(
+	root: &Path,
+	discovered_changeset_paths: Vec<PathBuf>,
+	unsynced_consumed: &BTreeSet<PathBuf>,
+) -> (Vec<PathBuf>, Vec<PathBuf>) {
+	if unsynced_consumed.is_empty() {
+		return (Vec::new(), discovered_changeset_paths);
+	}
+
+	let normalized_consumed = unsynced_consumed
+		.iter()
+		.map(|path| normalize_workspace_relative_path(root, path))
+		.collect::<BTreeSet<_>>();
+
+	discovered_changeset_paths.into_iter().partition(|path| {
+		normalized_consumed.contains(&normalize_workspace_relative_path(root, path))
+	})
+}
+
+/// Resolve the release version recorded for `(owner_id, owner_kind)` in `record`.
+fn record_release_version_for_owner<'a>(
+	record: &'a ReleaseRecord,
+	owner_id: &str,
+	owner_kind: ReleaseOwnerKind,
+) -> Option<&'a str> {
+	record
+		.release_targets
+		.iter()
+		.find(|target| target.kind == owner_kind && target.id == owner_id)
+		.or_else(|| {
+			record.release_targets.iter().find(|target| {
+				owner_kind == ReleaseOwnerKind::Package
+					&& target.kind == ReleaseOwnerKind::Group
+					&& target.members.iter().any(|member| member == owner_id)
+			})
+		})
+		.map(|target| target.version.as_str())
+		.or_else(|| record.versions.get(owner_id).map(String::as_str))
+		.or(record.version.as_deref())
+}
+
+/// Resolve the currently configured changelog output path for `entry` when its
+/// owner still belongs to `selected_cohort_id` and its output is still enabled.
+///
+/// Returns `None` when the owner moved to another cohort or was removed, when
+/// its default or named changelog output was disabled/removed, when the owner
+/// is no longer targeted by the named output, or when a versioned path
+/// template cannot be rendered from `record`.
+fn configured_cohort_changelog_path_for_entry(
+	root: &Path,
+	loaded: &monochange_config::LoadedWorkspaceConfiguration,
+	selected_cohort_id: &str,
+	record: &ReleaseRecord,
+	entry: &ReleaseManifestChangelog,
+) -> Option<PathBuf> {
+	let configuration = &loaded.configuration;
+	let (default_changelog, owner_path) = match entry.owner_kind {
+		ReleaseOwnerKind::Package => {
+			let package = configuration.package_by_id(&entry.owner_id)?;
+			if loaded.cohort_for_package(&package.id) != selected_cohort_id {
+				return None;
+			}
+			(package.changelog.as_ref(), package.path.as_path())
+		}
+		ReleaseOwnerKind::Group => {
+			let group = configuration.group_by_id(&entry.owner_id)?;
+			if loaded.cohort_for_owner(&group.id) != selected_cohort_id {
+				return None;
+			}
+			(group.changelog.as_ref(), Path::new("."))
+		}
+	};
+
+	if entry.output == DEFAULT_CHANGELOG_OUTPUT {
+		if entry.stream != DEFAULT_CHANGELOG_STREAM {
+			return None;
+		}
+		let changelog = default_changelog?;
+		return Some(resolve_config_path(root, &changelog.path));
+	}
+
+	let output = configuration.changelog.outputs.get(&entry.output)?;
+	if output.stream != entry.stream
+		|| !output
+			.targets
+			.iter()
+			.any(|target| target == &entry.owner_id)
+	{
+		return None;
+	}
+
+	let owner_path_str = owner_path.to_string_lossy();
+	let mut rendered = output
+		.path
+		.replace("{{ path }}", &owner_path_str)
+		.replace("{{path}}", &owner_path_str)
+		.replace("{{ id }}", &entry.owner_id)
+		.replace("{{id}}", &entry.owner_id);
+
+	if rendered.contains("{{ version }}") || rendered.contains("{{version}}") {
+		let version = record_release_version_for_owner(record, &entry.owner_id, entry.owner_kind)?;
+		rendered = rendered
+			.replace("{{ version }}", version)
+			.replace("{{version}}", version);
+	}
+
+	if rendered.contains("{{") || rendered.contains("}}") {
+		return None;
+	}
+
+	Some(resolve_config_path(root, Path::new(&rendered)))
+}
+
+/// Filter unsynced published releases and their changelog entries so changelog
+/// carry-forward only touches files positively owned by `cohort`.
+///
+/// Unconfigured workspaces keep every unsynced record unchanged. Configured
+/// cohort workspaces carry forward only records from `cohort` whose changelog
+/// owner still belongs to `cohort` and whose currently configured output path
+/// matches `entry.path`.
+fn scope_unsynced_releases_for_changelog_carry_forward<'a>(
+	root: &Path,
+	loaded: &monochange_config::LoadedWorkspaceConfiguration,
+	cohort: &CohortSelector,
+	unsynced: &'a [release_cut::PublishedReleaseRecord],
+) -> std::borrow::Cow<'a, [release_cut::PublishedReleaseRecord]> {
+	if !loaded.has_cohorts() || unsynced.is_empty() {
+		return std::borrow::Cow::Borrowed(unsynced);
+	}
+
+	let selected_cohort_id = cohort.id();
+	let mut scoped = Vec::new();
+
+	for published in unsynced {
+		if !cohort.matches_record_cohort(published.cohort.as_deref()) {
+			continue;
+		}
+
+		let changelogs = published
+			.record
+			.changelogs
+			.iter()
+			.filter(|entry| {
+				configured_cohort_changelog_path_for_entry(
+					root,
+					loaded,
+					selected_cohort_id,
+					&published.record,
+					entry,
+				)
+				.is_some_and(|configured_path| {
+					normalize_workspace_relative_path(root, &configured_path)
+						== normalize_workspace_relative_path(root, &entry.path)
+				})
+			})
+			.cloned()
+			.collect::<Vec<_>>();
+
+		if changelogs.is_empty() {
+			continue;
+		}
+
+		let mut filtered_published = published.clone();
+		filtered_published.record.changelogs = changelogs;
+		scoped.push(filtered_published);
+	}
+
+	std::borrow::Cow::Owned(scoped)
+}
+
+/// Apply changelog carry-forward for `cohort` using only unsynced releases and
+/// entries scoped to `cohort`.
+fn apply_unsynced_changelog_carry_forward(
+	root: &Path,
+	loaded: &monochange_config::LoadedWorkspaceConfiguration,
+	cohort: &CohortSelector,
+	unsynced_published_releases: &[release_cut::PublishedReleaseRecord],
+	changelog_updates: &[monochange_changelog::ChangelogUpdate],
+	changelog_file_updates: &mut Vec<FileUpdate>,
+) -> MonochangeResult<()> {
+	let carried_unsynced_releases = scope_unsynced_releases_for_changelog_carry_forward(
+		root,
+		loaded,
+		cohort,
+		unsynced_published_releases,
+	);
+
+	if carried_unsynced_releases.is_empty() {
+		return Ok(());
+	}
+
+	release_cut::carry_forward_unsynced_changelogs(
+		root,
+		&carried_unsynced_releases,
+		changelog_updates,
+		changelog_file_updates,
+	)
+}
+
+/// Select the subset of stale already-consumed changeset files that `cohort`
+/// may safely delete during release preparation.
+///
+/// Unconfigured workspaces keep the existing behavior of deleting every stale
+/// consumed changeset. Configured cohort workspaces only delete a stale file
+/// when:
+/// 1. Every unsynced release record that consumed the file belongs to `cohort`,
+///    and
+/// 2. The file on disk still parses cleanly under the current configuration
+///    with non-empty targets that all belong to `cohort`.
+///
+/// Sibling cohort notes, files whose ownership moved to another cohort, and
+/// files that cannot be safely attributed are left on disk for `sync-release`.
+fn select_deletable_stale_changeset_paths(
+	root: &Path,
+	loaded: &monochange_config::LoadedWorkspaceConfiguration,
+	cohort: &CohortSelector,
+	unsynced_published_releases: &[release_cut::PublishedReleaseRecord],
+	stale_released_changeset_paths: &[PathBuf],
+	changeset_context: &monochange_config::ChangesetLoadContext<'_>,
+) -> Vec<PathBuf> {
+	if stale_released_changeset_paths.is_empty() {
+		return Vec::new();
+	}
+
+	if !loaded.has_cohorts() {
+		return stale_released_changeset_paths.to_vec();
+	}
+
+	let selected_cohort_id = cohort.id();
+	let mut consuming_cohorts_by_path = BTreeMap::<PathBuf, BTreeSet<Option<&str>>>::new();
+
+	for published in unsynced_published_releases {
+		let consumed =
+			release_cut::unsynced_consumed_changeset_paths(root, std::slice::from_ref(published));
+		for relative in consumed {
+			consuming_cohorts_by_path
+				.entry(normalize_workspace_relative_path(root, &relative))
+				.or_default()
+				.insert(published.cohort.as_deref());
+		}
+	}
+
+	let mut deletable = Vec::new();
+
+	for path in stale_released_changeset_paths {
+		let relative = normalize_workspace_relative_path(root, path);
+		let Some(consumers) = consuming_cohorts_by_path.get(&relative) else {
+			continue;
+		};
+
+		if consumers.is_empty()
+			|| !consumers
+				.iter()
+				.all(|record_cohort| cohort.matches_record_cohort(*record_cohort))
+		{
+			continue;
+		}
+
+		let full_path = if path.is_absolute() {
+			path.clone()
+		} else {
+			root.join(path)
+		};
+		let Ok(contents) = read_changeset_source(&full_path) else {
+			continue;
+		};
+		let Ok(loaded_changeset) =
+			load_changeset_contents_with_context(&full_path, &contents, changeset_context)
+		else {
+			continue;
+		};
+
+		if !loaded_changeset.targets.is_empty()
+			&& loaded_changeset
+				.targets
+				.iter()
+				.all(|target| changeset_context.cohort_for_target(&target.id) == selected_cohort_id)
+		{
+			deletable.push(path.clone());
+		}
+	}
+
+	deletable
 }
 
 /// Return the newest stable version of `package` that a stable manifest may
