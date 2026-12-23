@@ -18,6 +18,7 @@ A cohort is affected when:
 - its prerelease state or release record changed.
 - a file its pending release writes changed: a manifest, changelog, versioned file, shared lockfile, or a dependency constraint in another cohort.
 - another cohort's manifest changed the version or dependency that this cohort's release reads.
+- the unreleased upstream changes that its release request lists changed, because a package or group it depends on in another cohort gained its first pending changeset or lost its last one.
 
 Every cohort is affected when `monochange.toml` or `.monochange/overrides.toml` changed, when `<ref>` is not an ancestor of `HEAD`, or when the earlier version of a changeset cannot be parsed. Source changes without a changeset affect no cohort.
 

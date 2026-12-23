@@ -187,6 +187,57 @@ fn change_selects_cohorts(#[case] name: &str, #[case] changes: &[&str], #[case] 
 	);
 }
 
+/// `web` depends on `sdk-js`, which releases in group `sdk` with `sdk-core`,
+/// which depends on `api-types`. So `frontend` lists pending changes of `sdk`
+/// and `api-types`, but not of `api`, in its release request.
+#[rstest]
+#[case::last_removed("last_removed", &[], &[], &[], &[".changeset/sdk.md"])]
+#[case::first_added("first_added", &[], &[], &["upstream-first"], &[])]
+#[case::last_stops_releasing("last_stops_releasing", &[], &[], &["upstream-none"], &[])]
+#[case::replaced_in_group("replaced_in_group", &[], &[], &["upstream-still-pending"], &[".changeset/sdk.md"])]
+#[case::still_pending("still_pending", &["changes/upstream-still-pending"], &[], &[], &[".changeset/sdk.md"])]
+#[case::edited("edited", &[], &[], &["upstream-edited"], &[])]
+#[case::unrelated("unrelated", &[], &[], &[], &[".changeset/api.md"])]
+#[case::development_dependency("development_dependency", &["variants/development-upstream"], &[], &[], &[".changeset/sdk.md"])]
+#[case::no_downstream_release("no_downstream_release", &[], &[".changeset/web.md"], &[], &[".changeset/sdk.md"])]
+#[case::dependency_removed("dependency_removed", &["changes/upstream-first"], &[], &["upstream-dependency-removed"], &[])]
+fn upstream_change_selects_the_releases_that_list_it(
+	#[case] name: &str,
+	#[case] added_before: &[&str],
+	#[case] removed_before: &[&str],
+	#[case] changes: &[&str],
+	#[case] removed: &[&str],
+) {
+	let tempdir = workspace(&[]);
+	let root = tempdir.path();
+	let remove = |paths: &[&str]| {
+		for path in paths {
+			fs::remove_file(root.join(path))
+				.unwrap_or_else(|error| panic!("remove {path}: {error}"));
+		}
+	};
+
+	for fixture in added_before {
+		apply_fixture(root, &format!("cohorts-affected/{fixture}"));
+	}
+
+	remove(removed_before);
+	git(root, &["add", "--all"]);
+	git(root, &["commit", "--quiet", "--allow-empty", "-m", "base"]);
+
+	for change in changes {
+		apply_change(root, change);
+	}
+
+	remove(removed);
+	commit_all(root, "change");
+
+	insta::assert_json_snapshot!(
+		format!("upstream_{name}"),
+		selection(&affected_json(root, "HEAD~1"))
+	);
+}
+
 /// A major release writes the constraint in the consumer's manifest, so any
 /// change to that manifest makes the release request out of date.
 #[test]
@@ -225,7 +276,8 @@ fn variant_selects_cohorts(#[case] name: &str, #[case] variant: &str, #[case] ch
 }
 
 /// Releasing one cohort empties it, so its release request can close, and
-/// hands work to the cohort that consumes the released package.
+/// hands work to the cohort that consumes the released package. The release
+/// request of `frontend` no longer lists it as an unreleased upstream.
 #[test]
 fn merged_release_selects_the_released_and_the_consuming_cohort() {
 	let tempdir = workspace(&["major-api-types"]);

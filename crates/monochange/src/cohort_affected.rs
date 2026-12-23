@@ -2,11 +2,13 @@
 //! (`monochange cohorts affected`).
 //!
 //! A rolling release request only needs a new run when its pending changesets
-//! change, when a file its release writes changes, or when planning would read
-//! something else from another cohort's manifest. The files come from the same
-//! dry-run planner that prepares the release. A change that cannot be traced
-//! to a cohort selects every cohort it could concern: an extra run costs time,
-//! while a missed one leaves a stale release request open.
+//! change, when a file its release writes changes, when planning would read
+//! something else from another cohort's manifest, or when it would list other
+//! unreleased upstream cohorts. The files come from the same dry-run planner
+//! that prepares the release, and the upstream cohorts from `cohort_fence`. A
+//! change that cannot be traced to a cohort selects every cohort it could
+//! concern: an extra run costs time, while a missed one leaves a stale release
+//! request open.
 //!
 //! Nothing here writes files, refreshes git's index, or uses the network.
 
@@ -14,9 +16,11 @@ use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
+use std::path::PathBuf;
 use std::process::Output;
 
 use glob::Pattern;
+use monochange_config::LoadedChangesetFile;
 use monochange_config::LoadedWorkspaceConfiguration;
 use monochange_config::OVERRIDES_CONFIG_PATH;
 use monochange_config::build_changeset_load_context_with_cohorts;
@@ -39,9 +43,14 @@ use serde_json::Value;
 use crate::OutputFormat;
 use crate::PreparedReleaseExecution;
 use crate::changeset_policy::configuration_package_records;
+use crate::changesets::discover_changeset_paths;
+use crate::changesets::load_diagnostic_changesets_with_cohorts;
 use crate::cohort::CohortListEntry;
 use crate::cohort::build_cohort_list_report;
 use crate::cohort::changeset_cohorts;
+use crate::cohort_fence::owner_id;
+use crate::cohort_fence::releasing_owners;
+use crate::cohort_fence::required_owners;
 use crate::git_support::git_is_ancestor;
 use crate::output::text::Outcome;
 use crate::output::text::TableCell;
@@ -109,6 +118,9 @@ pub(crate) enum AffectedReasonKind {
 	ReleaseState,
 	/// A file the cohort's release writes changed.
 	ReleaseFiles,
+	/// The unreleased changes of the upstream cohorts that the release request
+	/// lists changed.
+	UpstreamChangesets,
 	/// Another cohort's manifest changed in a way this release reads.
 	Dependencies,
 	/// The cohort's release could not be planned.
@@ -123,6 +135,7 @@ impl AffectedReasonKind {
 			Self::Changesets => "changesets",
 			Self::ReleaseState => "release state",
 			Self::ReleaseFiles => "release files",
+			Self::UpstreamChangesets => "upstream changesets",
 			Self::Dependencies => "dependencies",
 			Self::Planning => "planning",
 		}
@@ -130,6 +143,18 @@ impl AffectedReasonKind {
 }
 
 impl AffectedReason {
+	/// Explain that the release could not be planned.
+	///
+	/// The release job repeats `error` where the cohort's owners see it, so a
+	/// broken cohort does not hide the others.
+	fn planning(error: &MonochangeError) -> Self {
+		Self {
+			kind: AffectedReasonKind::Planning,
+			paths: Vec::new(),
+			message: Some(error.to_string()),
+		}
+	}
+
 	/// Build a reason from the paths behind it, or `None` without any.
 	fn from_paths<'a>(
 		kind: AffectedReasonKind,
@@ -379,7 +404,7 @@ pub(crate) async fn build_affected_cohorts_report(
 	let since = resolve_since(root, reference).await?;
 	let list = build_cohort_list_report(root, loaded)?;
 	let changes = WorkspaceChanges::since(root, &since.commit).await?;
-	let changesets = ChangedChangesets::load(root, loaded, &changes, &list.cohorts).await;
+	let changesets = ChangedChangesets::load(root, loaded, &changes).await?;
 	let mut shared_reasons = Vec::new();
 
 	shared_reasons.extend(AffectedReason::from_paths(
@@ -454,6 +479,11 @@ struct ChangedChangesets {
 	by_cohort: BTreeMap<String, BTreeSet<String>>,
 	/// Changesets whose previous cohort is unknown.
 	unattributed: BTreeSet<String>,
+	/// Every changeset path at the compared commit with a package or group that
+	/// it released.
+	previous_owners: Vec<(String, String)>,
+	/// Like `previous_owners`, for the working tree.
+	current_owners: Vec<(String, String)>,
 }
 
 impl ChangedChangesets {
@@ -461,45 +491,68 @@ impl ChangedChangesets {
 		root: &Path,
 		loaded: &LoadedWorkspaceConfiguration,
 		changes: &WorkspaceChanges,
-		pending: &[CohortListEntry],
-	) -> Self {
+	) -> MonochangeResult<Self> {
 		let mut changesets = Self::default();
+		let current = load_diagnostic_changesets_with_cohorts(
+			root,
+			&loaded.configuration,
+			&loaded.cohorts,
+			&discover_changeset_paths(root, true)?,
+		)?;
 
-		for cohort in pending {
-			for path in &cohort.pending_changesets.paths {
-				if changes.contains(path) {
-					changesets.insert(cohort.id.clone(), path);
-				}
+		for changeset in &current {
+			let path = path_key(root, &changeset.path);
+			let owners = releasing_owners(loaded, changeset)
+				.into_iter()
+				.map(|owner| (path.clone(), owner));
+			changesets.current_owners.extend(owners);
+
+			if changes.contains(&path) {
+				changesets.insert(loaded, changeset, &path);
 			}
 		}
 
+		changesets.previous_owners = changesets.current_owners.clone();
+		changesets
+			.previous_owners
+			.retain(|(path, _)| !changes.contains(path));
+
 		for path in changes.paths().filter(|path| is_changeset_path(path)) {
-			let previous_cohorts = match changes.previous_contents(root, path).await {
+			let previous = match changes.previous_contents(root, path).await {
 				PreviousContents::Absent => continue,
 				PreviousContents::Text(contents) => {
-					previous_changeset_cohorts(root, loaded, path, &contents)
+					previous_changeset(root, loaded, path, &contents)
 				}
 				PreviousContents::Unreadable => None,
 			};
 
-			let Some(previous_cohorts) = previous_cohorts else {
+			let Some(previous) = previous else {
 				changesets.unattributed.insert(path.clone());
 				continue;
 			};
 
-			for cohort in previous_cohorts {
-				changesets.insert(cohort, path);
-			}
+			let owners = releasing_owners(loaded, &previous)
+				.into_iter()
+				.map(|owner| (path.clone(), owner));
+			changesets.previous_owners.extend(owners);
+			changesets.insert(loaded, &previous, path);
 		}
 
-		changesets
+		Ok(changesets)
 	}
 
-	fn insert(&mut self, cohort: String, path: &str) {
-		self.by_cohort
-			.entry(cohort)
-			.or_default()
-			.insert(path.to_string());
+	fn insert(
+		&mut self,
+		loaded: &LoadedWorkspaceConfiguration,
+		changeset: &LoadedChangesetFile,
+		path: &str,
+	) {
+		for cohort in changeset_cohorts(loaded, changeset) {
+			self.by_cohort
+				.entry(cohort)
+				.or_default()
+				.insert(path.to_string());
+		}
 	}
 }
 
@@ -511,27 +564,25 @@ fn is_changeset_path(path: &str) -> bool {
 		&& path.extension().is_some_and(|extension| extension == "md")
 }
 
-/// Return the cohorts an earlier version of a changeset belonged to, or `None`
-/// when it cannot be parsed.
+/// Read an earlier version of a changeset, or return `None` when it cannot be
+/// parsed.
 ///
 /// The current configuration applies, because any configuration change already
 /// selects every cohort.
-fn previous_changeset_cohorts(
+fn previous_changeset(
 	root: &Path,
 	loaded: &LoadedWorkspaceConfiguration,
 	path: &str,
 	contents: &str,
-) -> Option<BTreeSet<String>> {
+) -> Option<LoadedChangesetFile> {
 	let packages = configuration_package_records(&loaded.configuration);
 	let context = build_changeset_load_context_with_cohorts(
 		&loaded.configuration,
 		&packages,
 		&loaded.cohorts,
 	);
-	let changeset =
-		load_changeset_contents_with_context(&root.join(path), contents, &context).ok()?;
 
-	Some(changeset_cohorts(loaded, &changeset))
+	load_changeset_contents_with_context(&root.join(path), contents, &context).ok()
 }
 
 /// Explain why the release request of `cohort_id` is out of date.
@@ -581,15 +632,7 @@ async fn cohort_reasons(
 	.await;
 	let (execution, discovery) = match planned {
 		Ok(planned) => planned,
-		Err(error) => {
-			// The release job repeats this error where the cohort's owners see
-			// it, so a broken cohort does not hide the others.
-			return Ok(vec![AffectedReason {
-				kind: AffectedReasonKind::Planning,
-				paths: Vec::new(),
-				message: Some(error.to_string()),
-			}]);
-		}
+		Err(error) => return Ok(vec![AffectedReason::planning(&error)]),
 	};
 	let release = PlannedRelease::new(root, loaded, cohort_id, &execution, &discovery);
 
@@ -598,9 +641,21 @@ async fn cohort_reasons(
 		return Ok(Vec::new());
 	}
 
+	let pending = PendingUpstreams::new(
+		root,
+		loaded,
+		cohort_id,
+		changesets,
+		&execution.handoff_changesets,
+	);
+	let required_owners = match pending.required_owners(&release) {
+		Ok(owners) => owners,
+		Err(error) => return Ok(vec![AffectedReason::planning(&error)]),
+	};
+	let upstream_changesets = pending.changed_paths(&required_owners);
 	let mut linked_manifests = BTreeSet::new();
 
-	for (path, consumed, provided) in release.linked_manifests() {
+	for (path, consumed, provided) in release.linked_manifests(&required_owners) {
 		if changes.contains(&path)
 			&& reads_changed_manifest(root, changes, &path, consumed, &provided).await
 		{
@@ -613,6 +668,7 @@ async fn cohort_reasons(
 			AffectedReasonKind::ReleaseFiles,
 			changes.paths().filter(|path| release.writes(path)),
 		),
+		AffectedReason::from_paths(AffectedReasonKind::UpstreamChangesets, upstream_changesets),
 		AffectedReason::from_paths(AffectedReasonKind::Dependencies, &linked_manifests),
 	]
 	.into_iter()
@@ -640,6 +696,84 @@ fn is_release_record_of(path: &str, cohort: &CohortSelector) -> bool {
 	};
 
 	hash.is_some_and(|hash| hash.bytes().all(|byte| byte.is_ascii_hexdigit()))
+}
+
+/// Packages and groups of other cohorts with a pending changeset, each with the
+/// changeset's path, at the compared commit and now.
+///
+/// The release request lists the ones its release needs, so it only changes
+/// when one of them starts or stops being pending.
+struct PendingUpstreams<'a> {
+	previous: Vec<&'a (String, String)>,
+	current: Vec<&'a (String, String)>,
+}
+
+impl<'a> PendingUpstreams<'a> {
+	/// `own_changesets` are the hand-offs the release writes, which its release
+	/// request does not list.
+	fn new(
+		root: &Path,
+		loaded: &LoadedWorkspaceConfiguration,
+		cohort_id: &str,
+		changesets: &'a ChangedChangesets,
+		own_changesets: &[PathBuf],
+	) -> Self {
+		let own_paths = own_changesets
+			.iter()
+			.map(|path| path_key(root, path))
+			.collect::<Vec<_>>();
+		let upstreams = |owners: &'a [(String, String)]| {
+			owners
+				.iter()
+				.filter(|(path, owner)| {
+					loaded.cohort_for_owner(owner) != cohort_id && !own_paths.contains(path)
+				})
+				.collect()
+		};
+
+		Self {
+			previous: upstreams(&changesets.previous_owners),
+			current: upstreams(&changesets.current_owners),
+		}
+	}
+
+	/// Return the owners that `release` needs, or none when nothing is pending
+	/// that its release request could list.
+	fn required_owners<'b>(
+		&self,
+		release: &PlannedRelease<'b>,
+	) -> MonochangeResult<BTreeSet<&'b str>> {
+		if self.previous.is_empty() && self.current.is_empty() {
+			return Ok(BTreeSet::new());
+		}
+
+		let released = release
+			.releasing
+			.iter()
+			.map(|package| package.id.as_str())
+			.collect();
+
+		required_owners(release.loaded, &release.discovery.packages, &released)
+	}
+
+	/// Return the changesets that made one of `required_owners` start or stop
+	/// being pending.
+	fn changed_paths(&self, required_owners: &BTreeSet<&str>) -> BTreeSet<&'a String> {
+		let only_in = |owners: &[&'a (String, String)], others: &[&'a (String, String)]| {
+			owners
+				.iter()
+				.filter(|(_, owner)| {
+					required_owners.contains(owner.as_str())
+						&& !others.iter().any(|(_, other)| other == owner)
+				})
+				.map(|(path, _)| path)
+				.collect::<Vec<_>>()
+		};
+		let mut paths = only_in(&self.previous, &self.current);
+		paths.extend(only_in(&self.current, &self.previous));
+
+		paths.into_iter().collect()
+	}
 }
 
 /// The release one cohort would make now, and the files it depends on.
@@ -796,8 +930,16 @@ impl<'a> PlannedRelease<'a> {
 	}
 
 	/// List the manifests of other cohorts' packages with whether a member
-	/// depends on the package, and the names of the releasing packages.
-	fn linked_manifests(&self) -> Vec<(String, bool, Vec<&'a str>)> {
+	/// depends on the package, and the names of the packages whose entries in
+	/// the manifest matter.
+	///
+	/// Those are the releasing packages. For a package in `required_owners`
+	/// every dependency matters, because it can lead to another upstream cohort
+	/// that the release request lists.
+	fn linked_manifests(
+		&self,
+		required_owners: &BTreeSet<&str>,
+	) -> Vec<(String, bool, Vec<&'a str>)> {
 		let member_ids = self
 			.members
 			.iter()
@@ -815,16 +957,29 @@ impl<'a> PlannedRelease<'a> {
 			.iter()
 			.map(|package| package.name.as_str())
 			.collect::<Vec<_>>();
+		let package_names = self
+			.discovery
+			.packages
+			.iter()
+			.map(|package| package.name.as_str())
+			.collect::<Vec<_>>();
 
 		self.discovery
 			.packages
 			.iter()
 			.filter(|package| !member_ids.contains(package.id.as_str()))
 			.map(|package| {
+				let required = required_owners.contains(owner_id(self.loaded, package));
+				let names = if required {
+					&package_names
+				} else {
+					&releasing_names
+				};
+
 				(
 					path_key(self.root, &package.manifest_path),
 					consumed_ids.contains(package.id.as_str()),
-					releasing_names.clone(),
+					names.clone(),
 				)
 			})
 			.collect()

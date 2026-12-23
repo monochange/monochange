@@ -6,6 +6,7 @@ expression: selection(&report)
   "affected": [
     "default",
     "backend",
+    "frontend",
     "sdk"
   ],
   "reasons": {
@@ -28,6 +29,20 @@ expression: selection(&report)
         "kind": "release_files",
         "paths": [
           "Cargo.lock"
+        ]
+      }
+    ],
+    "frontend": [
+      {
+        "kind": "upstream_changesets",
+        "paths": [
+          ".changeset/api.md"
+        ]
+      },
+      {
+        "kind": "dependencies",
+        "paths": [
+          "crates/sdk-core/Cargo.toml"
         ]
       }
     ],
