@@ -309,6 +309,68 @@ fn effective_source_applies_cohort_settings_only_when_cohorts_exist() {
 }
 
 #[test]
+fn effective_source_cuts_on_the_branches_that_cohorts_list_reports() {
+	let templates = |fixture: &str| {
+		let loaded = load(fixture);
+
+		loaded
+			.resolved_cohorts
+			.iter()
+			.filter(|resolved| resolved.pull_requests.strategy.is_cut())
+			.map(|resolved| {
+				let source = effective_source(&loaded, &named(&resolved.id)).unwrap();
+				let template = source.pull_requests.cut.branch_template;
+
+				assert_eq!(
+					monochange_core::cohort::render_cohort_template(&template, &resolved.id),
+					resolved.release_branch
+				);
+				(resolved.id.clone(), template)
+			})
+			.collect::<Vec<_>>()
+	};
+	let entry = |id: &str, template: &str| (id.to_string(), template.to_string());
+	let scoped = "release/{{ cohort }}/{{ cut_id }}";
+
+	assert_eq!(
+		templates("valid-cut-default-templates"),
+		["default", "backend", "frontend"].map(|id| entry(id, scoped))
+	);
+	assert_eq!(
+		templates("valid-cut-overrides"),
+		["runtime", "sdk"].map(|id| entry(id, scoped))
+	);
+	assert_eq!(
+		templates("valid-single-cut-and-rolling"),
+		[entry("default", "release/{{ cut_id }}")]
+	);
+}
+
+#[test]
+fn effective_source_leaves_rolling_and_legacy_cut_templates_alone() {
+	let rolling = load("valid-single-cut-and-rolling");
+	let source = effective_source(&rolling, &named("app")).unwrap();
+	assert_eq!(
+		source.pull_requests.strategy,
+		ReleasePullRequestStrategy::Rolling
+	);
+	assert_eq!(
+		source.pull_requests.cut,
+		rolling.configuration.source.unwrap().pull_requests.cut
+	);
+
+	let mut legacy = load("valid-no-cohorts");
+	let mut source = github_source();
+	source.pull_requests.strategy = ReleasePullRequestStrategy::Cut;
+	source.pull_requests.cut.branch_template = "legacy/{{ cut_id }}".to_string();
+	legacy.configuration.source = Some(source.clone());
+	assert_eq!(
+		effective_source(&legacy, &CohortSelector::Default),
+		Some(source)
+	);
+}
+
+#[test]
 fn verify_release_branch_rejects_disabled_and_colliding_requests() {
 	let legacy = load("valid-no-cohorts");
 	let rolling = load("valid-rolling-and-groups");
