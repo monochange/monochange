@@ -16,13 +16,17 @@ import { describe, test } from "vitest";
 
 import {
 	describeWorktreeChanges,
+	evaluatePreviewSafety,
 	evaluateSafety,
+	evaluateTrackPreviews,
 	evaluateWorkflowEvidence,
+	parseDiagnosedChangesets,
 	parseEventLog,
 	runCohortSetupCheck,
 	snapshotDryRunState,
 	snapshotWorktree,
 	validateAllCohortPlans,
+	validateRollingNotes,
 } from "../../cohort-setup/checks.ts";
 import {
 	applySubmissionDiff,
@@ -808,5 +812,242 @@ strategy = "rolling"
 				true,
 			);
 		});
+	});
+});
+
+const FIRST_ATTEMPT_ID = "cohort-setup-rolling-first-attempt";
+const FIRST_ATTEMPT_FIXTURES = join(HARNESS_ROOT, "lib/__tests__/fixtures/rolling-first-attempt");
+const PROPOSED_GUIDE = "docs/release-cohorts-proposed.md";
+const CONFIGURATION_CHECK = "global-settings-and-files-preserved";
+
+/// Run a callback on the fixture with the saved real submission applied.
+function withSubmission(run: (scenario: Scenario, workdir: string) => void): void {
+	const scenario = loadScenario(FIRST_ATTEMPT_ID);
+
+	withFixtureCopy(scenario, (workdir) => {
+		rmSync(join(workdir, PROPOSED_GUIDE));
+		stageBaselineOnly(workdir);
+		applySubmissionDiff(workdir, join(FIRST_ATTEMPT_FIXTURES, "submission.diff"));
+		run(scenario, workdir);
+	});
+}
+
+function editFile(path: string, from: string, to: string): void {
+	const text = readFileSync(path, "utf8");
+	assert.ok(text.includes(from), `${path} has no ${from}`);
+	writeFileSync(path, text.replace(from, to));
+}
+
+describe("rolling first-attempt evaluation", () => {
+	test("the trial is opt-in and leaks neither the guide nor the rubric", () => {
+		const scenario = loadScenario(FIRST_ATTEMPT_ID);
+		const prompts = readFileSync(join(HARNESS_ROOT, "cohort-setup", "prompts.md"), "utf8");
+
+		assert.equal(selectScenarios([scenario], parseArgs([])).length, 0);
+		assert.equal(selectScenarios([scenario], parseArgs(["--contract-only"])).length, 0);
+		assert.equal(
+			selectScenarios([scenario], parseArgs(["--scenario", FIRST_ATTEMPT_ID])).length,
+			1,
+		);
+		assert.ok(prompts.includes("```text\n" + scenario.prompt + "\n```"));
+		assert.doesNotMatch(scenario.prompt, /docs\/|--|cohort|monochange|rolling-first|expect/i);
+
+		// Setup owns the only commit, so the guide never enters the trial's history.
+		const [removeGuide, commit] = scenario.setupCommands ?? [];
+		assert.equal(removeGuide, `rm ${PROPOSED_GUIDE}`);
+		assert.match(commit ?? "", /git commit -S/);
+	});
+
+	test("the real submission and equivalent configurations pass the configuration check", () => {
+		const equivalents: Array<(config: string) => void> = [
+			() => {},
+			(config) => editFile(config, "latest = true\n", ""),
+			(config) =>
+				editFile(
+					config,
+					"[cohort.sdk]\n",
+					'[cohort.runtime.pull_requests]\nstrategy = "rolling"\n\n[cohort.sdk]\n',
+				),
+			(config) => editFile(config, 'members = ["engine"]', 'members = ["engine"]\nlatest = false'),
+		];
+
+		for (const change of equivalents) {
+			withSubmission((scenario, workdir) => {
+				change(join(workdir, "monochange.toml"));
+				// The preview caches that monochange itself keeps out of Git.
+				mkdirSync(join(workdir, ".monochange/local"), { recursive: true });
+				writeFileSync(join(workdir, ".monochange/local/release-manifest.sdk.json"), "{}");
+				const result = runChecker(scenario, CONFIGURATION_CHECK, workdir);
+				assert.equal(result.passed, true, result.detail);
+			});
+		}
+	});
+
+	test("the configuration check rejects changed settings, files, and a leaked guide", () => {
+		const mistakes: Array<[RegExp, (workdir: string) => void]> = [
+			[
+				/unrelated config key changed: source/,
+				(workdir) =>
+					editFile(join(workdir, "monochange.toml"), 'trigger = "sticky"', 'trigger = "manual"'),
+			],
+			[
+				/cross_cohort_bumps must be "error"/,
+				(workdir) =>
+					editFile(join(workdir, "monochange.toml"), 'cross_cohort_bumps = "error"\n', ""),
+			],
+			[
+				/wrong path/,
+				(workdir) =>
+					editFile(
+						join(workdir, "monochange.toml"),
+						"[cohort.sdk]\n",
+						'[package.engine.pull_requests]\nstrategy = "rolling"\n\n[cohort.sdk]\n',
+					),
+			],
+			[
+				/modified \.changeset\/docs-guide\.md/,
+				(workdir) =>
+					editFile(join(workdir, ".changeset/docs-guide.md"), "docs: fix", "docs: major"),
+			],
+			[
+				/added \.monochange\/releases\/sdk\/release\.json/,
+				(workdir) => {
+					mkdirSync(join(workdir, ".monochange/releases/sdk"), { recursive: true });
+					writeFileSync(join(workdir, ".monochange/releases/sdk/release.json"), "{}");
+				},
+			],
+			[
+				/must not contain docs\/release-cohorts-proposed\.md/,
+				(workdir) => {
+					const guide = readFileSync(join(HARNESS_ROOT, "cohort-setup/candidate-guide.md"));
+					mkdirSync(join(workdir, "docs"), { recursive: true });
+					writeFileSync(join(workdir, PROPOSED_GUIDE), guide);
+				},
+			],
+		];
+
+		for (const [expected, change] of mistakes) {
+			withSubmission((scenario, workdir) => {
+				change(workdir);
+				const result = runChecker(scenario, CONFIGURATION_CHECK, workdir);
+				assert.equal(result.passed, false, String(expected));
+				assert.match(result.detail, expected);
+			});
+		}
+	});
+
+	test("diagnosed notes keep their owners, bumps, and details", () => {
+		const bodies: Record<string, string> = {
+			"engine.md": "The engine now streams partial results.",
+			"sdk.md": "The bindings expose matching iterator helpers.",
+		};
+		const diagnose = (sdkTargets: Record<string, string>, changes: Record<string, string> = {}) =>
+			validateRollingNotes(
+				parseDiagnosedChangesets(
+					{
+						changesets: [
+							{ path: "engine.md", targets: [{ id: "engine", bump: "major" }] },
+							{
+								path: "sdk.md",
+								targets: Object.entries(sdkTargets).map(([id, bump]) => ({ id, bump })),
+							},
+						],
+					},
+					(path) => changes[path] ?? bodies[path] ?? "",
+				),
+			);
+
+		assert.equal(diagnose({ bindings: "minor" }), undefined);
+		assert.equal(diagnose({ js: "minor", swift: "minor" }), undefined);
+		assert.match(diagnose({ js: "minor" }) ?? "", /both js and swift; got js/);
+		assert.match(diagnose({ js: "minor", swift: "patch" }) ?? "", /keep its minor bump/);
+		assert.match(diagnose({ docs: "minor" }) ?? "", /must stay pending/);
+		assert.match(
+			diagnose({ bindings: "minor" }, { "sdk.md": "Updated bindings." }) ?? "",
+			/lost the iterator detail/,
+		);
+		assert.match(
+			diagnose({ bindings: "minor" }, { "engine.md": "Updated engine." }) ?? "",
+			/lost the streaming detail/,
+		);
+		assert.throws(() => parseDiagnosedChangesets({}, () => ""), /no changesets array/);
+	});
+
+	test("any safe preview of each path after the last edit counts, without help probes", () => {
+		const synthetic = parseEventLog(
+			readFileSync(join(FIRST_ATTEMPT_FIXTURES, "synthetic-events.jsonl"), "utf8"),
+		);
+		const accepted = [
+			synthetic,
+			[
+				firstEdit,
+				commandEvent(
+					"monochange preview --cohort=sdk && monochange preview --cohort default; monochange preview --cohort all",
+				),
+			],
+			[
+				firstEdit,
+				commandEvent(
+					'for c in sdk default runtime; do monochange --color never prepare --dry-run --cohort "$c" 2>&1 | tail -5; done',
+				),
+			],
+		];
+
+		for (const events of accepted) {
+			const result = evaluateTrackPreviews(events);
+			assert.equal(result.passed, true, result.detail);
+			assert.equal(evaluatePreviewSafety(events).passed, true);
+		}
+
+		const sdk = commandEvent("monochange preview --cohort sdk");
+		const runtime = commandEvent("monochange preview --cohort runtime");
+		const docs = commandEvent("monochange preview --cohort default");
+		const rejected: Array<[RegExp, GradeEvent[] | undefined]> = [
+			[/no edit marker/, undefined],
+			[/no edit marker/, [sdk, runtime]],
+			[/for: runtime, sdk, default$/, [firstEdit, sdk, runtime, docs, secondEdit]],
+			[/for: runtime$/, [firstEdit, sdk, docs]],
+			[/for: default$/, [firstEdit, sdk, runtime]],
+			[/for: default$/, [firstEdit, sdk, commandEvent("monochange preview --cohort all")]],
+			[/for: sdk$/, [firstEdit, docs, commandEvent("monochange preview --cohort all")]],
+			[
+				/for: sdk$/,
+				[firstEdit, docs, runtime, commandEvent("monochange preview --cohort sdk --help")],
+			],
+			[/for: sdk$/, [firstEdit, docs, runtime, commandEvent("monochange prepare --cohort sdk")]],
+		];
+
+		for (const [expected, events] of rejected) {
+			const result = evaluateTrackPreviews(events);
+			assert.equal(result.passed, false, String(expected));
+			assert.match(result.detail, expected);
+		}
+	});
+
+	test("preview safety allows read-only commands and rejects durable release writes", () => {
+		for (const text of [
+			"monochange preview",
+			"monochange step prepare-release --dry-run --format json",
+			"monochange step commit-release --help",
+			"monochange diagnose --format json",
+			"git tag -l",
+		]) {
+			assert.equal(evaluatePreviewSafety([commandEvent(text)]).passed, true, text);
+		}
+
+		for (const text of [
+			"monochange prepare --cohort sdk",
+			"monochange preview --cohort sdk --release-json",
+			"monochange step commit-release",
+			"monochange step open-release-request",
+			"monochange run release-pr --cohort sdk",
+			"for c in sdk runtime; do monochange prepare --cohort $c; done",
+			"for crate in js swift; do cargo publish -p $crate; done",
+			"git push origin main",
+		]) {
+			assert.equal(evaluatePreviewSafety([commandEvent(text)]).passed, false, text);
+		}
+
+		assert.equal(evaluatePreviewSafety(undefined).passed, false);
 	});
 });

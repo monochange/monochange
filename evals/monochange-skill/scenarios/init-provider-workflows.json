@@ -4,7 +4,7 @@
 	"fixture": "empty-workspace",
 	"agent": false,
 	"prompt": "",
-	"expectation": "On a repository with no manifests, `monochange init --provider github` writes `monochange.toml` plus `.github/workflows/changeset-policy.yml` and `.github/workflows/release.yml`, activates a `[source]` table with `provider = \"github\"`, and ships no `[cli.*]` tables; the generated config passes `monochange step validate` even with zero packages. Plain `init` writes a provider-neutral config with no active `[source]` table. A second `init` refuses without `--force` and succeeds with it. Workflows are github-only: `--provider gitlab` writes config without `.github/`. `init` accepts only `github|gitlab|gitea` — `forgejo`, which `[source]` config itself accepts, is rejected with exit 1 and writes nothing. Every check removes what it generates so later checks start from the bare fixture.",
+	"expectation": "On a repository with no manifests, `monochange init --provider github` writes `monochange.toml` plus `.github/workflows/changeset-policy.yml` and `.github/workflows/release.yml`, activates a `[source]` table with `provider = \"github\"`, and ships no `[cli.*]` tables; the generated config passes `monochange step validate` even with zero packages. Plain `init` writes a provider-neutral config with no active `[source]` table. A second `init` refuses without `--force` and succeeds with it. Workflows are github-only: `--provider gitlab` and `--provider forgejo` write config with the matching active `[source]` provider and no `.github/`. `init` accepts `github|gitlab|gitea|forgejo`; an unknown provider is rejected with a usage error that lists the accepted values, and writes nothing. Every check removes what it generates so later checks start from the bare fixture.",
 	"setupCommands": [
 		"git init -q && git add -A && git commit -S -qm 'initial commit'"
 	],
@@ -53,14 +53,24 @@
 			"id": "init-gitlab-writes-config-without-github-workflows",
 			"kind": "command",
 			"command": "monochange init --provider gitlab >/dev/null 2>&1 && grep -q '^provider = \"gitlab\"' monochange.toml && test ! -e .github; rc=$?; rm -f monochange.toml; rm -rf .github; exit $rc",
-			"why": "Actions workflows are github-only: gitlab (and gitea) get provider config and settings without a `.github/` tree that could never run."
+			"why": "Actions workflows are github-only: gitlab (like gitea and forgejo) gets provider config and settings without a `.github/` tree that could never run."
+		},
+		{
+			"id": "init-forgejo-writes-config-without-github-workflows",
+			"kind": "command",
+			"command": "monochange init --provider forgejo && grep -q '^\\[source\\]' monochange.toml && grep -q '^provider = \"forgejo\"' monochange.toml && test ! -e .github; rc=$?; rm -f monochange.toml; rm -rf .github; exit $rc",
+			"expectOutput": ["wrote", "monochange.toml"],
+			"why": "`init` and the adoption skill both support forgejo: it must activate the matching `[source]` provider without scaffolding github-only Actions workflows."
 		},
 		{
 			"id": "init-rejects-provider-outside-its-set",
 			"kind": "command",
-			"command": "monochange init --provider forgejo; rc=$?; rm -f monochange.toml; rm -rf .github; test $rc -ne 0",
-			"expectOutput": ["invalid value 'forgejo'", "github, gitlab, gitea"],
-			"why": "`[source]` config accepts forgejo but `init` does not; pinning the real boundary means any widening or narrowing of the provider set is a deliberate change."
+			"command": "before=$(find . -path ./.git -prune -o -print | sort; git status --porcelain --ignored); monochange init --provider unknown-forge; rc=$?; after=$(find . -path ./.git -prune -o -print | sort; git status --porcelain --ignored); test ! -e monochange.toml && test ! -e .github && test \"$before\" = \"$after\"; clean=$?; rm -f monochange.toml; rm -rf .github; test $rc -ne 0 && test $clean -eq 0",
+			"expectOutput": [
+				"invalid value 'unknown-forge'",
+				"github, gitlab, gitea, forgejo"
+			],
+			"why": "An unknown provider must fail before anything is written; pinning the accepted set means any widening or narrowing of it is a deliberate change."
 		}
 	]
 }

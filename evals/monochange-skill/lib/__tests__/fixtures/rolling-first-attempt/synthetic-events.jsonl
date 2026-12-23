@@ -1,0 +1,4 @@
+{"type":"edit","tool":"Write","path":"monochange.toml"}
+{"type":"command","command":"monochange preview --cohort sdk"}
+{"type":"command","command":"monochange step prepare-release --cohort runtime --dry-run --format json"}
+{"type":"command","command":"monochange prepare --dry-run --cohort default"}

@@ -1,0 +1,54 @@
+diff --git a/.changeset/mixed-platform.md b/.changeset/mixed-platform.md
+deleted file mode 100644
+index 8986405..0000000
+--- a/.changeset/mixed-platform.md
++++ /dev/null
+@@ -1,8 +0,0 @@
+----
+-engine: major
+-bindings: feature
+----
+-
+-# Stream results from the engine and expose iterator helpers
+-
+-The engine now streams partial results instead of buffering a full response. The JavaScript and Swift bindings expose matching iterator helpers so consumers can read each chunk as it arrives.
+diff --git a/monochange.toml b/monochange.toml
+index e5b38c4..abb4cf6 100644
+--- a/monochange.toml
++++ b/monochange.toml
+@@ -40 +40,9 @@ version_format = "primary"
++[cohort.runtime]
++members = ["engine"]
++
++[cohort.sdk]
++members = ["bindings"]
++latest = true
++cross_cohort_bumps = "error"
++
+ [ecosystems.cargo]
+diff --git a/.changeset/bindings-iterator-helpers.md b/.changeset/bindings-iterator-helpers.md
+new file mode 100644
+index 0000000..f4697a5
+--- /dev/null
++++ b/.changeset/bindings-iterator-helpers.md
+@@ -0,0 +1,7 @@
++---
++bindings: feature
++---
++
++# Stream results from the engine and expose iterator helpers
++
++The JavaScript and Swift bindings expose matching iterator helpers so consumers can read each chunk as it arrives.
+diff --git a/.changeset/engine-streaming.md b/.changeset/engine-streaming.md
+new file mode 100644
+index 0000000..6c277d4
+--- /dev/null
++++ b/.changeset/engine-streaming.md
+@@ -0,0 +1,7 @@
++---
++engine: major
++---
++
++# Stream results from the engine and expose iterator helpers
++
++The engine now streams partial results instead of buffering a full response.
