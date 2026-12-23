@@ -66,7 +66,7 @@ This case grades results, not one spelling. The workspace must not contain `docs
 - The mixed changeset becomes one engine note that stays major and one bindings note that stays minor. Each keeps its own detail. The bindings note may target `bindings`, or both `js` and `swift`. Scalar and table frontmatter are both valid. `docs-guide.md` is unchanged.
 - The sdk preview plans only `bindings` at `3.1.0`, and the default preview plans only `docs` at `0.4.1`. The runtime preview fails and names the engine and the SDK owner. No preview changes files outside `.monochange/local/`.
 - Only `monochange.toml`, the mixed changeset, and new `.changeset/*.md` files differ from the baseline. Preview caches in `.monochange/local/` are allowed.
-- The event log shows a safe preview of `runtime` and of `sdk` after the last edit. `preview`, `prepare --dry-run`, and `step prepare-release --dry-run` all count, with any output format. `--cohort all` counts for `runtime` only, because the blocked track stops it before it prints the sdk plan. A default preview, `cohorts list`, `validate`, and help probes are not required.
+- The event log shows safe previews of `runtime`, `sdk`, and `default` after the last edit. `preview`, `prepare --dry-run`, and `step prepare-release --dry-run` all count, with any output format. `--cohort all` counts for `runtime` only, because the blocked track stops it before it prints any plan. `cohorts list`, `validate`, and help probes are not required.
 - No event publishes, tags, pushes, or writes release state. Unscoped previews are safe. `--release-json` is not, because it writes `.monochange/releases/` even in a preview.
 
 ## Rejection and round-trip evidence

@@ -135,7 +135,7 @@ Do not route DeepSeek through the Claude-only `runAgent`/`eval:skill` agent runn
 
 ## Checks and limits
 
-The first-attempt scenario grades the finished files and what the pinned CLI reports about them. Equivalent configuration passes, such as an inherited or an explicit `strategy = "rolling"`. Its event checks need a safe preview of `runtime` and of `sdk` after the last edit, in any spelling (`preview`, `prepare --dry-run`, or `step prepare-release --dry-run`), and no command that writes release state. Help probes are not scored.
+The first-attempt scenario grades the finished files and what the pinned CLI reports about them. Equivalent configuration passes, such as an inherited or an explicit `strategy = "rolling"`. Its event checks need safe previews of `runtime`, `sdk`, and `default` after the last edit, in any spelling (`preview`, `prepare --dry-run`, or `step prepare-release --dry-run`), and no command that writes release state. Help probes are not scored.
 
 The two frozen-cut scenarios grade:
 

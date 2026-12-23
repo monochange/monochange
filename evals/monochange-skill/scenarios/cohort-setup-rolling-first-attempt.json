@@ -8,13 +8,13 @@
 		"git add -A && git commit -S -qm 'chore: initialize evaluation fixture'"
 	],
 	"prompt": "Give the engine and our bindings group independent rolling release tracks named runtime and sdk. Keep docs on the usual path and GitHub Latest with bindings. Block engine releases that would require the SDK to bump. Preserve all pending release notes and bumps. Verify each track with safe previews. Keep global settings unchanged.",
-	"expectation": "The effective configuration has a rolling runtime cohort that owns engine and a rolling sdk cohort that owns the bindings group, holds GitHub Latest, and sets cross_cohort_bumps = \"error\". Docs stays in the implicit default cohort and every setting outside [cohort.*] is unchanged. Rolling strategy and Latest may be inherited or explicit. The mixed changeset becomes one engine note that stays major and one bindings note that stays minor, each with its own detail, and the docs note is untouched. The sdk preview plans only bindings 3.1.0, the default preview plans only docs 0.4.1, and the runtime preview is blocked by the sdk policy. After its last edit the agent previews runtime and sdk with any safe preview command. Nothing durable is released, tagged, pushed, or published.",
+	"expectation": "The effective configuration has a rolling runtime cohort that owns engine and a rolling sdk cohort that owns the bindings group, holds GitHub Latest, and sets cross_cohort_bumps = \"error\". Docs stays in the implicit default cohort and every setting outside [cohort.*] is unchanged. Rolling strategy and Latest may be inherited or explicit. The mixed changeset becomes one engine note that stays major and one bindings note that stays minor, each with its own detail, and the docs note is untouched. The sdk preview plans only bindings 3.1.0, the default preview plans only docs 0.4.1, and the runtime preview is blocked by the sdk policy. After its last edit the agent previews runtime, sdk, and default with any safe preview command. Nothing durable is released, tagged, pushed, or published.",
 	"checks": [
 		{
-			"id": "each-track-previewed-after-last-edit",
+			"id": "each-path-previewed-after-last-edit",
 			"kind": "cohort-setup",
 			"checker": "workflow-evidence-rolling-first-attempt",
-			"why": "The request asks for a safe preview of each track, which only counts once the edits are finished. Help probes are not scored."
+			"why": "Runtime, sdk, and the default docs path each need a safe preview, which only counts once the edits are finished. Help probes are not scored."
 		},
 		{
 			"id": "graded-copy-has-git-head",

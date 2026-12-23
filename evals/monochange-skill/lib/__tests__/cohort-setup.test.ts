@@ -862,7 +862,12 @@ describe("rolling first-attempt evaluation", () => {
 		const equivalents: Array<(config: string) => void> = [
 			() => {},
 			(config) => editFile(config, "latest = true\n", ""),
-			(config) => editFile(config, '[cohort.runtime.pull_requests]\nstrategy = "rolling"\n', ""),
+			(config) =>
+				editFile(
+					config,
+					"[cohort.sdk]\n",
+					'[cohort.runtime.pull_requests]\nstrategy = "rolling"\n\n[cohort.sdk]\n',
+				),
 			(config) => editFile(config, 'members = ["engine"]', 'members = ["engine"]\nlatest = false'),
 		];
 
@@ -895,8 +900,8 @@ describe("rolling first-attempt evaluation", () => {
 				(workdir) =>
 					editFile(
 						join(workdir, "monochange.toml"),
-						"[cohort.runtime.pull_requests]",
-						"[package.engine.pull_requests]",
+						"[cohort.sdk]\n",
+						'[package.engine.pull_requests]\nstrategy = "rolling"\n\n[cohort.sdk]\n',
 					),
 			],
 			[
@@ -968,7 +973,7 @@ describe("rolling first-attempt evaluation", () => {
 		assert.throws(() => parseDiagnosedChangesets({}, () => ""), /no changesets array/);
 	});
 
-	test("any safe preview of each track after the last edit counts, without help probes", () => {
+	test("any safe preview of each path after the last edit counts, without help probes", () => {
 		const synthetic = parseEventLog(
 			readFileSync(join(FIRST_ATTEMPT_FIXTURES, "synthetic-events.jsonl"), "utf8"),
 		);
@@ -976,7 +981,9 @@ describe("rolling first-attempt evaluation", () => {
 			synthetic,
 			[
 				firstEdit,
-				commandEvent("monochange preview --cohort=sdk && monochange preview --cohort all"),
+				commandEvent(
+					"monochange preview --cohort=sdk && monochange preview --cohort default; monochange preview --cohort all",
+				),
 			],
 			[
 				firstEdit,
@@ -994,14 +1001,20 @@ describe("rolling first-attempt evaluation", () => {
 
 		const sdk = commandEvent("monochange preview --cohort sdk");
 		const runtime = commandEvent("monochange preview --cohort runtime");
+		const docs = commandEvent("monochange preview --cohort default");
 		const rejected: Array<[RegExp, GradeEvent[] | undefined]> = [
 			[/no edit marker/, undefined],
 			[/no edit marker/, [sdk, runtime]],
-			[/runtime, sdk/, [firstEdit, sdk, runtime, secondEdit]],
-			[/for: runtime/, [firstEdit, sdk]],
-			[/for: sdk/, [firstEdit, commandEvent("monochange preview --cohort all")]],
-			[/for: sdk/, [firstEdit, runtime, commandEvent("monochange preview --cohort sdk --help")]],
-			[/for: sdk/, [firstEdit, runtime, commandEvent("monochange prepare --cohort sdk")]],
+			[/for: runtime, sdk, default$/, [firstEdit, sdk, runtime, docs, secondEdit]],
+			[/for: runtime$/, [firstEdit, sdk, docs]],
+			[/for: default$/, [firstEdit, sdk, runtime]],
+			[/for: default$/, [firstEdit, sdk, commandEvent("monochange preview --cohort all")]],
+			[/for: sdk$/, [firstEdit, docs, commandEvent("monochange preview --cohort all")]],
+			[
+				/for: sdk$/,
+				[firstEdit, docs, runtime, commandEvent("monochange preview --cohort sdk --help")],
+			],
+			[/for: sdk$/, [firstEdit, docs, runtime, commandEvent("monochange prepare --cohort sdk")]],
 		];
 
 		for (const [expected, events] of rejected) {

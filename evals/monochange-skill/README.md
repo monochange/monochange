@@ -82,16 +82,17 @@ Fixture and grading copies provide Git and artifact isolation, not filesystem co
 
 ## Scenario inventory
 
-63 default scenarios: 38 agent tasks and 25 agent-free contracts. `devenv shell eval:skill --list` prints the current set, including two opt-in release cohort setup scenarios.
+63 default scenarios: 38 agent tasks and 25 agent-free contracts. `devenv shell eval:skill --list` prints the current set, including three opt-in release cohort setup scenarios.
 
 ### Opt-in release cohort setup evaluation
 
-Two additional opt-in scenarios prepare first-attempt release cohort setup against static fixtures:
+Three additional opt-in scenarios test first-attempt release cohort setup against static fixtures:
 
+- [`cohort-setup-rolling-first-attempt`](cohort-setup/README.md#run-the-rolling-trial-with-deepseek-v41-flash) — give `engine` and the `bindings` group independent rolling `runtime` and `sdk` tracks, using only the bundled skill. This one can pass with the current CLI.
 - [`cohort-setup-frozen-release-cuts`](cohort-setup/README.md) — keep `core` frozen on the default cut path while moving `app` to a rolling cohort in the `examples/frozen-release-cuts` workspace.
 - [`cohort-setup-rolling-bindings`](cohort-setup/README.md) — carve `runtime` (engine) and `sdk` (primary `bindings` group of js/swift) cut cohorts from a rolling workspace while `docs` stays default, block cross-cohort SDK bumps, preserve Latest, split a mixed note, and resolve cut branch collision against the existing global `release/{{ cut_id }}` template.
 
-They require proposed CLI cohort support and are excluded from the default suite. See [cohort-setup/README.md](cohort-setup/README.md) for the proposed candidate guide, clean prompts for fresh DeepSeek V4.1 Flash first-attempt trials, hidden grading expectations, the shared strict-TypeScript checks (`cohort-setup/checks.ts`), and the standalone pinned-CLI diff/event-log grader (`cohort-setup/grade.ts`). The guide and rubric cover the `[package.<id>.pull_requests]` wrong-path trap and state that `[source.pull_requests]` is repository-global. Evidence requires both support probes before the first edit marker, then exact validation, list JSON, and scenario-valid scoped read-only dry runs after the last edit marker; unauthorized baseline edits and dry-run writes fail. Unsupported CLI support checks fail closed; no publishing, default-suite change, or unscoped release fallback is allowed.
+All three are excluded from the default suite. The last two cannot pass yet, because release cohorts do not support `strategy = "cut"`. See [cohort-setup/README.md](cohort-setup/README.md) for the trial steps, the proposed candidate guide for the frozen-cut scenarios, clean prompts for fresh DeepSeek V4.1 Flash first-attempt trials, hidden grading expectations, the shared strict-TypeScript checks (`cohort-setup/checks.ts`), and the standalone pinned-CLI diff/event-log grader (`cohort-setup/grade.ts`). The guide and rubric cover the `[package.<id>.pull_requests]` wrong-path trap and state that `[source.pull_requests]` is repository-global. The rolling scenario needs safe `runtime`, `sdk`, and `default` previews after the last edit marker, in any spelling, and does not score help probes. The frozen-cut scenarios require both support probes before the first edit marker, then exact validation, list JSON, and scenario-valid scoped read-only dry runs after the last edit marker; unauthorized baseline edits and dry-run writes fail. Unsupported CLI support checks fail closed; no publishing, default-suite change, or unscoped release fallback is allowed.
 
 `COVERAGE.md` maps every CLI decision surface to the scenario that pins it and records what is deliberately not tested. Run that file before adding a scenario, both to avoid duplicating a check and to find the gaps it lists.
 

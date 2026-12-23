@@ -1363,7 +1363,7 @@ function expandShellLoops(command: string): string {
 	);
 }
 
-/// Require a safe preview of each named track after the last edit. Any preview
+/// Require a safe preview of every release path after the last edit. Any preview
 /// spelling counts, and help probes are neither required nor scored.
 export function evaluateTrackPreviews(events: readonly GradeEvent[] | undefined): WorkflowEvidence {
 	const lastEdit = events?.findLastIndex((event) => event.type === "edit") ?? -1;
@@ -1384,16 +1384,19 @@ export function evaluateTrackPreviews(events: readonly GradeEvent[] | undefined)
 			const cohort = flagValue(args, "--cohort");
 
 			// The blocked runtime track stops an all-cohort preview before it
-			// prints the sdk plan, so `all` only shows the runtime result.
+			// prints any plan, so `all` only shows the runtime result.
 			if (cohort !== undefined) previewed.add(cohort === "all" ? "runtime" : cohort);
 		}
 	}
 
-	const missing = ["runtime", "sdk"].filter((track) => !previewed.has(track));
+	const missing = ["runtime", "sdk", "default"].filter((path) => !previewed.has(path));
 
 	return missing.length > 0
 		? { passed: false, detail: `no safe preview after the last edit for: ${missing.join(", ")}` }
-		: { passed: true, detail: "event log shows a safe preview of each track after the last edit" };
+		: {
+				passed: true,
+				detail: "event log shows safe runtime, sdk, and default previews after the last edit",
+			};
 }
 
 function isTagListing(args: readonly string[]): boolean {
