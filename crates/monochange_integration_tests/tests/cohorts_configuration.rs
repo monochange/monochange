@@ -292,6 +292,57 @@ fn structural_config_errors_are_not_hidden_by_guards_and_block_list(#[case] fixt
 	);
 }
 
+/// The guide's setup example must stay copyable: the fixture holds the same
+/// tables, and the commands the guide lists accept them.
+#[test]
+fn documented_rolling_cohort_setup_passes_the_documented_checks() {
+	let tempdir = setup_fixture_from(
+		env!("CARGO_MANIFEST_DIR"),
+		"cohorts/valid-documented-rolling-setup",
+	);
+	let skill = run_monochange(tempdir.path(), &["skill", "read", "configuration"]);
+	let skill_text = stdout_str(&skill);
+	let documented_setup = skill_text
+		.split_once("### Set up independent release pull requests")
+		.and_then(|(_, section)| section.split_once("```toml\n"))
+		.and_then(|(_, example)| example.split_once("```"))
+		.map(|(example, _)| example)
+		.expect("the configuration skill should show a cohort setup example");
+	let fixture_config = std::fs::read_to_string(tempdir.path().join("monochange.toml"))
+		.unwrap_or_else(|error| panic!("read fixture config: {error}"));
+	assert!(
+		fixture_config.contains(documented_setup),
+		"copy the documented cohort setup into the fixture:\n{documented_setup}"
+	);
+
+	let validate = run_monochange(tempdir.path(), &["step", "validate"]);
+	assert!(
+		validate.status.success(),
+		"the documented setup must pass validate\nstderr:\n{}",
+		stderr_str(&validate)
+	);
+
+	let list = run_monochange(tempdir.path(), &["cohorts", "list", "--format", "json"]);
+	assert!(
+		list.status.success(),
+		"cohorts list must accept the documented setup\nstderr:\n{}",
+		stderr_str(&list)
+	);
+	let cohorts: serde_json::Value = serde_json::from_str(&stdout_str(&list))
+		.unwrap_or_else(|error| panic!("parse cohorts list JSON: {error}"));
+	insta::assert_json_snapshot!("cohorts_list_documented_rolling_setup_json", cohorts);
+
+	let preview = run_monochange(
+		tempdir.path(),
+		&["preview", "--cohort", "all", "--format", "json"],
+	);
+	assert!(
+		preview.status.success(),
+		"preview --cohort all must accept the documented setup\nstderr:\n{}",
+		stderr_str(&preview)
+	);
+}
+
 #[test]
 fn config_command_exposes_declared_cohorts_opt_in_and_skill_documents_cohorts() {
 	let legacy_dir = setup_fixture_from(env!("CARGO_MANIFEST_DIR"), "cohorts/valid-no-cohorts");
@@ -333,9 +384,7 @@ fn config_command_exposes_declared_cohorts_opt_in_and_skill_documents_cohorts() 
 		stderr_str(&skill)
 	);
 	let skill_text = stdout_str(&skill);
-	assert!(skill_text.contains("[cohort.platform]"));
 	assert!(skill_text.contains("cross_cohort_bumps"));
-	assert!(skill_text.contains("release/{{ cohort }}/{{ cut_id }}"));
 	assert!(skill_text.contains("monochange cohorts list --format json"));
 	assert!(skill_text.contains("Run `monochange format` to sort cohort tables and members, then `monochange format --check` to verify."));
 

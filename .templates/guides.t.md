@@ -657,22 +657,27 @@ These tables are the whole setup:
 
 ### Check ownership and preview each cohort
 
+Formatting is optional and rewrites the whole `monochange.toml`. If your task allows that, do it before the checks. Run `monochange format` to sort cohort tables and members, then `monochange format --check` to verify.
+
+After your last edit, run the checks in this order:
+
 ```bash
 monochange step validate
 monochange cohorts list
 monochange preview --cohort all --format json
 ```
 
-Run `validate` first, because `cohorts list` also prints setups that validation rejects, such as a cut cohort with a `release/{{ cohort }}/{{ cut_id }}` branch. The list shows the members, pending changesets, release branch, policy, and `latest` of each cohort. The preview prints one `{cohort, plan}` entry per cohort.
+If you edit anything after that, even with `monochange format`, the results are out of date: run `validate`, `cohorts list`, and every preview again. Start with `validate`, because `cohorts list` also prints setups that validation rejects, such as a cohort with `strategy = "cut"`. `monochange step validate` has no `--format` option; the other two accept `--format json`. The list shows the members, pending changesets, release branch, policy, and `latest` of each cohort. The preview prints one `{cohort, plan}` entry per cohort.
 
-If a dependency blocks one cohort, `--cohort all` fails without printing any plan. The error names the blocked cohort and the dependency. Preview the cohorts one at a time to see the others:
+If a dependency blocks one cohort, `--cohort all` fails without printing any plan. The error names the blocked cohort and the dependency. Preview each cohort that `monochange cohorts list` shows as pending, including `default`. Skip the others, because a single-cohort preview fails when nothing is pending:
 
 ```bash
 monochange preview --cohort backend --format json
 monochange preview --cohort sdk --format json
+monochange preview --cohort default --format json
 ```
 
-Previews never change manifests, changelogs, changesets, or release records (unless you pass `--release-json`). `--cohort all` writes nothing. A single-cohort preview can write caches to `.monochange/local/`, which is ignored. Always pass `--cohort`: `monochange preview` stops without it, and `monochange next` shows only the `default` cohort.
+Previews never change manifests, changelogs, changesets, or release records (unless you pass `--release-json`). `--cohort all` writes nothing. A single-cohort preview can write caches to `.monochange/local/`, which is ignored, so leave them there. Never delete `.monochange/` to clean up, because it can hold committed release records and prerelease state. Always pass `--cohort`: `monochange preview` stops without it, and `monochange next` shows only the `default` cohort.
 
 | Question                                          | Command                                      |
 | ------------------------------------------------- | -------------------------------------------- |
@@ -691,7 +696,7 @@ members = ["sdk"]
 cross_cohort_bumps = "error"
 ```
 
-While a backend change is pending, the `backend` preview then fails by design, and `sdk` can still release. To release both together, put them in one cohort instead, such as `[cohort.platform]` with `members = ["server", "sdk"]`. Omit the key to use `"handoff"`:
+While a backend change is pending, the `backend` preview then fails by design, and `sdk` can still release. To release both together, put them in one cohort instead. Omit the key to use `"handoff"`:
 
 | Policy                | When a dependency in another cohort is released                                                                                                                                                              |
 | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -889,8 +894,6 @@ Adding, renaming, or removing a cohort changes which file its members use. monoc
 A state file that is malformed or has an unsupported `schema_version` stops every cohort, because it could hold any member's series. Restore it from git history rather than deleting it.
 
 A workspace that already defines a `[cli.cohorts]` workflow keeps running it as `monochange cohorts` until it declares its first `[cohort.<id>]`. From then on `monochange cohorts` is the built-in command, and the workflow stays available as `monochange run cohorts`.
-
-Run `monochange format` to sort cohort tables and members, then `monochange format --check` to verify.
 {% endraw %}
 <!-- {/configurationReleaseCohortsSnippet} -->
 

@@ -1,0 +1,68 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_configuration.rs
+expression: cohorts
+---
+{
+  "cohorts": [
+    {
+      "cross_cohort_bumps": "handoff",
+      "id": "default",
+      "latest": false,
+      "members": [
+        "docs"
+      ],
+      "pending_changesets": {
+        "count": 1,
+        "paths": [
+          ".changeset/docs-change.md"
+        ]
+      },
+      "release_branch": "monochange/release/release",
+      "strategy": "rolling"
+    },
+    {
+      "cross_cohort_bumps": "handoff",
+      "id": "backend",
+      "latest": false,
+      "members": [
+        "server"
+      ],
+      "pending_changesets": {
+        "count": 1,
+        "paths": [
+          ".changeset/server-change.md"
+        ]
+      },
+      "release_branch": "monochange/release/backend",
+      "strategy": "rolling"
+    },
+    {
+      "cross_cohort_bumps": "handoff",
+      "id": "frontend",
+      "latest": false,
+      "members": [
+        "web"
+      ],
+      "pending_changesets": {
+        "count": 0,
+        "paths": []
+      },
+      "release_branch": "monochange/release/frontend",
+      "strategy": "rolling"
+    },
+    {
+      "cross_cohort_bumps": "handoff",
+      "id": "sdk",
+      "latest": true,
+      "members": [
+        "sdk"
+      ],
+      "pending_changesets": {
+        "count": 0,
+        "paths": []
+      },
+      "release_branch": "monochange/release/sdk",
+      "strategy": "rolling"
+    }
+  ]
+}
