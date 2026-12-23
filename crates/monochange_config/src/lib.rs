@@ -8219,12 +8219,7 @@ pub fn validate_workspace_with_config(
 			.join(monochange_core::cohort::COHORT_PRERELEASE_STATE_DIR)
 			.exists()
 	{
-		let loaded = LoadedWorkspaceConfiguration {
-			configuration: configuration.clone(),
-			cohorts: declared_cohorts.clone(),
-			resolved_cohorts: Vec::new(),
-		};
-		validate_prerelease_state_ownership(root, &loaded, None)?;
+		prerelease_state::check_state_ownership(root, configuration, &declared_cohorts, None)?;
 	}
 
 	let changeset_dir = root.join(".changeset");

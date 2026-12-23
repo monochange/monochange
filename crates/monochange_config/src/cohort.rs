@@ -119,22 +119,14 @@ impl LoadedWorkspaceConfiguration {
 	/// Return the cohort id owning release owner `owner_id` (package or group id).
 	#[must_use]
 	pub fn cohort_for_owner(&self, owner_id: &str) -> &str {
-		self.cohorts
-			.iter()
-			.find(|cohort| cohort.members.iter().any(|member| member == owner_id))
-			.map_or(DEFAULT_COHORT_ID, |cohort| cohort.id.as_str())
+		cohort_for_owner(&self.cohorts, owner_id)
 	}
 
 	/// Return the cohort id owning `package_id`, resolving through its group if
 	/// the package belongs to a configured `[group.<id>]`.
 	#[must_use]
 	pub fn cohort_for_package(&self, package_id: &str) -> &str {
-		let owner_id = self
-			.configuration
-			.group_for_package(package_id)
-			.map_or(package_id, |group| group.id.as_str());
-
-		self.cohort_for_owner(owner_id)
+		cohort_for_package(&self.configuration, &self.cohorts, package_id)
 	}
 
 	/// Return the cohort id owning a configured package or group target id.
@@ -174,6 +166,25 @@ impl LoadedWorkspaceConfiguration {
 	pub fn validate_interim_guards(&self) -> MonochangeResult<()> {
 		validate_cohort_interim_guards(&self.configuration, &self.cohorts)
 	}
+}
+
+pub(crate) fn cohort_for_owner<'a>(cohorts: &'a [CohortDefinition], owner_id: &str) -> &'a str {
+	cohorts
+		.iter()
+		.find(|cohort| cohort.members.iter().any(|member| member == owner_id))
+		.map_or(DEFAULT_COHORT_ID, |cohort| cohort.id.as_str())
+}
+
+pub(crate) fn cohort_for_package<'a>(
+	configuration: &WorkspaceConfiguration,
+	cohorts: &'a [CohortDefinition],
+	package_id: &str,
+) -> &'a str {
+	let owner_id = configuration
+		.group_for_package(package_id)
+		.map_or(package_id, |group| group.id.as_str());
+
+	cohort_for_owner(cohorts, owner_id)
 }
 
 /// Raw `[cohort.*]` wrapper used to load declared cohorts cheaply when

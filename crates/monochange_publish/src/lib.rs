@@ -5093,17 +5093,20 @@ pub fn render_publish_dependency_cycle(
 }
 
 pub fn packages_by_config_id(packages: &[PackageRecord]) -> BTreeMap<&str, &PackageRecord> {
-	packages
-		.iter()
-		.map(|package| {
-			let config_id = package
-				.metadata
-				.get("config_id")
-				.map_or(package.name.as_str(), String::as_str);
-			(config_id, package)
-		})
-		.collect()
+	let mut packages_by_id = BTreeMap::new();
+
+	// Collecting would compile a merge sort just for this map.
+	for package in packages {
+		let config_id = package
+			.metadata
+			.get("config_id")
+			.map_or(package.name.as_str(), String::as_str);
+		packages_by_id.insert(config_id, package);
+	}
+
+	packages_by_id
 }
+
 #[derive(Debug, Clone, Eq, PartialEq)]
 pub struct RegistryEndpoints {
 	pub npm_registry: String,
@@ -5244,323 +5247,250 @@ pub async fn registry_package_exists_with_transport(
 	client: &Client,
 	endpoints: &RegistryEndpoints,
 ) -> MonochangeResult<Option<bool>> {
-	if request.registry == RegistryKind::Npm {
-		let url = format!(
-			"{}/{}",
-			endpoints.npm_registry.trim_end_matches('/'),
-			encode(&request.package_name)
-		);
-		let response = client
-			.get(url)
-			.send()
-			.await
-			.map_err(http_error("npm registry lookup"))?;
-
-		if response.status() == StatusCode::NOT_FOUND {
-			return Ok(Some(false));
-		}
-
-		let response = response
-			.error_for_status()
-			.map_err(http_error("npm registry lookup"))?;
-		let json = response
-			.json::<JsonValue>()
-			.await
-			.map_err(http_error("npm registry decode"))?;
-		let exists = json
-			.get("versions")
-			.and_then(JsonValue::as_object)
-			.is_some_and(|versions| !versions.is_empty());
-
-		return Ok(Some(exists));
+	if !matches!(
+		request.registry,
+		RegistryKind::Npm | RegistryKind::CratesIo | RegistryKind::PubDev
+	) {
+		return Ok(None);
 	}
 
-	if request.registry == RegistryKind::CratesIo {
-		let url = format!(
-			"{}/crates/{}",
-			endpoints.crates_io_api.trim_end_matches('/'),
-			encode(&request.package_name)
-		);
-		let response = client
-			.get(url)
-			.send()
-			.await
-			.map_err(http_error("crates.io lookup"))?;
+	let lookup = json_lookup(endpoints, request.registry, &request.package_name);
+	let Some(json) = registry_json(client, lookup).await? else {
+		return Ok(Some(false));
+	};
+	let exists = match request.registry {
+		RegistryKind::CratesIo => json.get("crate").is_some(),
+		registry => lists_version(registry, &json, "", true),
+	};
 
-		if response.status() == StatusCode::NOT_FOUND {
-			return Ok(Some(false));
-		}
-
-		let response = response
-			.error_for_status()
-			.map_err(http_error("crates.io lookup"))?;
-		let json = response
-			.json::<JsonValue>()
-			.await
-			.map_err(http_error("crates.io decode"))?;
-		let exists = json.get("crate").is_some();
-
-		return Ok(Some(exists));
-	}
-
-	if request.registry == RegistryKind::PubDev {
-		let url = format!(
-			"{}/packages/{}",
-			endpoints.pub_dev_api.trim_end_matches('/'),
-			encode(&request.package_name)
-		);
-		let response = client
-			.get(url)
-			.send()
-			.await
-			.map_err(http_error("pub.dev lookup"))?;
-
-		if response.status() == StatusCode::NOT_FOUND {
-			return Ok(Some(false));
-		}
-
-		let response = response
-			.error_for_status()
-			.map_err(http_error("pub.dev lookup"))?;
-		let json = response
-			.json::<JsonValue>()
-			.await
-			.map_err(http_error("pub.dev decode"))?;
-		let exists = json
-			.get("versions")
-			.and_then(JsonValue::as_array)
-			.is_some_and(|versions| !versions.is_empty());
-
-		return Ok(Some(exists));
-	}
-
-	Ok(None)
+	Ok(Some(exists))
 }
+
 pub async fn registry_version_exists(
 	client: &Client,
 	endpoints: &RegistryEndpoints,
 	request: &PublishRequest,
 ) -> MonochangeResult<bool> {
-	if request.registry == RegistryKind::Npm {
-		let url = format!(
-			"{}/{}",
-			endpoints.npm_registry.trim_end_matches('/'),
-			encode(&request.package_name)
-		);
-		let response = client
-			.get(url)
-			.send()
-			.await
-			.map_err(http_error("npm registry lookup"))?;
+	match request.registry {
+		RegistryKind::CratesIo => crates_io_version_exists(client, endpoints, request).await,
+		RegistryKind::MavenCentral => maven_version_exists(client, endpoints, request).await,
 
-		if response.status() == StatusCode::NOT_FOUND {
-			return Ok(false);
+		RegistryKind::GoProxy => {
+			let module_path = go_module_path(request);
+
+			go_proxy_version_exists(client, endpoints, module_path, &request.version).await
 		}
 
-		let response = response
-			.error_for_status()
-			.map_err(http_error("npm registry lookup"))?;
-		let json = response
-			.json::<JsonValue>()
-			.await
-			.map_err(http_error("npm registry decode"))?;
-		let exists = json
-			.get("versions")
-			.and_then(JsonValue::as_object)
-			.is_some_and(|versions| {
-				request.placeholder && !versions.is_empty()
-					|| versions.contains_key(&request.version)
-			});
+		registry => {
+			let lookup = json_lookup(endpoints, registry, &request.package_name);
+			let json = registry_json(client, lookup).await?;
 
-		return Ok(exists);
-	}
-
-	if request.registry == RegistryKind::CratesIo {
-		return crates_io_version_exists(client, endpoints, request).await;
-	}
-
-	if request.registry == RegistryKind::PubDev {
-		let url = format!(
-			"{}/packages/{}",
-			endpoints.pub_dev_api.trim_end_matches('/'),
-			encode(&request.package_name)
-		);
-		let response = client
-			.get(url)
-			.send()
-			.await
-			.map_err(http_error("pub.dev lookup"))?;
-
-		if response.status() == StatusCode::NOT_FOUND {
-			return Ok(false);
+			Ok(json.is_some_and(|json| {
+				lists_version(registry, &json, &request.version, request.placeholder)
+			}))
 		}
-
-		let response = response
-			.error_for_status()
-			.map_err(http_error("pub.dev lookup"))?;
-		let json = response
-			.json::<JsonValue>()
-			.await
-			.map_err(http_error("pub.dev decode"))?;
-		let exists = json
-			.get("versions")
-			.and_then(JsonValue::as_array)
-			.is_some_and(|versions| {
-				request.placeholder && !versions.is_empty()
-					|| versions.iter().any(|version| {
-						version.get("version").and_then(JsonValue::as_str)
-							== Some(request.version.as_str())
-					})
-			});
-
-		return Ok(exists);
 	}
+}
 
-	if request.registry == RegistryKind::Pypi {
-		let url = format!(
-			"{}/{}/json",
-			endpoints.pypi_api.trim_end_matches('/'),
-			encode(&request.package_name)
-		);
-		let response = client
-			.get(url)
-			.send()
-			.await
-			.map_err(http_error("PyPI lookup"))?;
-
-		if response.status() == StatusCode::NOT_FOUND {
-			return Ok(false);
-		}
-
-		let response = response
-			.error_for_status()
-			.map_err(http_error("PyPI lookup"))?;
-		let json = response
-			.json::<JsonValue>()
-			.await
-			.map_err(http_error("PyPI decode"))?;
-		let exists = json
-			.get("releases")
-			.and_then(JsonValue::as_object)
-			.is_some_and(|releases| {
-				request.placeholder && !releases.is_empty()
-					|| releases.contains_key(&request.version)
-			});
-
-		return Ok(exists);
-	}
-
-	if request.registry == RegistryKind::CocoaPodsTrunk {
-		let url = format!(
-			"{}/pods/{}",
-			endpoints.cocoapods_trunk_api.trim_end_matches('/'),
-			encode(&request.package_name)
-		);
-		let response = client
-			.get(url)
-			.send()
-			.await
-			.map_err(http_error("cocoapods trunk lookup"))?;
-
-		if response.status() == StatusCode::NOT_FOUND {
-			return Ok(false);
-		}
-
-		let response = response
-			.error_for_status()
-			.map_err(http_error("cocoapods trunk lookup"))?;
-		let json = response
-			.json::<JsonValue>()
-			.await
-			.map_err(http_error("cocoapods trunk decode"))?;
-		let exists = json
-			.get("versions")
-			.and_then(JsonValue::as_array)
-			.is_some_and(|versions| {
-				request.placeholder && !versions.is_empty()
-					|| versions.iter().any(|version| {
-						version.get("name").and_then(JsonValue::as_str)
-							== Some(request.version.as_str())
-					})
-			});
-
-		return Ok(exists);
-	}
-
-	if request.registry == RegistryKind::MavenCentral {
-		let Some((group, artifact)) = maven_central_coordinate(request) else {
-			return Err(MonochangeError::Config(format!(
-				"gradle package `{}` has no Maven coordinate; set `GROUP` (or `POM_GROUP_ID`) and `POM_ARTIFACT_ID` in gradle.properties",
-				request.package_name
-			)));
-		};
-		let url = format!(
+async fn maven_version_exists(
+	client: &Client,
+	endpoints: &RegistryEndpoints,
+	request: &PublishRequest,
+) -> MonochangeResult<bool> {
+	let Some((group, artifact)) = maven_central_coordinate(request) else {
+		return Err(MonochangeError::Config(format!(
+			"gradle package `{}` has no Maven coordinate; set `GROUP` (or `POM_GROUP_ID`) and `POM_ARTIFACT_ID` in gradle.properties",
+			request.package_name
+		)));
+	};
+	let lookup = RegistryLookup {
+		url: format!(
 			"{}/{}/maven-metadata.xml",
 			endpoints.maven_central.trim_end_matches('/'),
 			maven_central_metadata_path(&group, &artifact)
-		);
-		let response = client
-			.get(url)
-			.send()
-			.await
-			.map_err(http_error("maven central lookup"))?;
-
-		if response.status() == StatusCode::NOT_FOUND {
-			return Ok(false);
-		}
-
-		let response = response
-			.error_for_status()
-			.map_err(http_error("maven central lookup"))?;
-		let body = response
-			.text()
-			.await
-			.map_err(http_error("maven central decode"))?;
-		let needle = format!("<version>{}</version>", request.version);
-		let exists = request.placeholder && body.contains("<version>") || body.contains(&needle);
-
-		return Ok(exists);
-	}
-
-	if request.registry == RegistryKind::GoProxy {
-		return go_proxy_version_exists(
-			client,
-			endpoints,
-			go_module_path(request),
-			&request.version,
-		)
-		.await;
-	}
-
-	let url = format!(
-		"{}/{}/meta.json",
-		endpoints.jsr_base.trim_end_matches('/'),
-		request.package_name
-	);
-	let response = client
-		.get(url)
-		.send()
-		.await
-		.map_err(http_error("jsr lookup"))?;
-
-	if response.status() == StatusCode::NOT_FOUND {
+		),
+		context: "maven central lookup",
+		decode_context: "maven central decode",
+	};
+	let Some(body) = registry_text(client, lookup).await? else {
 		return Ok(false);
+	};
+	let needle = format!("<version>{}</version>", request.version);
+
+	Ok(request.placeholder && body.contains("<version>") || body.contains(&needle))
+}
+
+/// A registry URL and how its errors describe the lookup.
+struct RegistryLookup {
+	url: String,
+	context: &'static str,
+	decode_context: &'static str,
+}
+
+/// Locate the JSON document that lists the versions of a package. Registries
+/// that serve another format have their own lookup.
+fn json_lookup(
+	endpoints: &RegistryEndpoints,
+	registry: RegistryKind,
+	package_name: &str,
+) -> RegistryLookup {
+	let name = encode(package_name);
+	let (base, path, context, decode_context) = match registry {
+		RegistryKind::Npm => {
+			(
+				&endpoints.npm_registry,
+				name.into_owned(),
+				"npm registry lookup",
+				"npm registry decode",
+			)
+		}
+		RegistryKind::CratesIo => {
+			(
+				&endpoints.crates_io_api,
+				format!("crates/{name}"),
+				"crates.io lookup",
+				"crates.io decode",
+			)
+		}
+		RegistryKind::PubDev => {
+			(
+				&endpoints.pub_dev_api,
+				format!("packages/{name}"),
+				"pub.dev lookup",
+				"pub.dev decode",
+			)
+		}
+		RegistryKind::Pypi => {
+			(
+				&endpoints.pypi_api,
+				format!("{name}/json"),
+				"PyPI lookup",
+				"PyPI decode",
+			)
+		}
+		RegistryKind::CocoaPodsTrunk => {
+			(
+				&endpoints.cocoapods_trunk_api,
+				format!("pods/{name}"),
+				"cocoapods trunk lookup",
+				"cocoapods trunk decode",
+			)
+		}
+		_ => {
+			(
+				&endpoints.jsr_base,
+				format!("{package_name}/meta.json"),
+				"jsr lookup",
+				"jsr decode",
+			)
+		}
+	};
+
+	RegistryLookup {
+		url: format!("{}/{path}", base.trim_end_matches('/')),
+		context,
+		decode_context,
+	}
+}
+
+fn crates_io_index_lookup(endpoints: &RegistryEndpoints, package_name: &str) -> RegistryLookup {
+	RegistryLookup {
+		url: format!(
+			"{}/{}",
+			endpoints.crates_io_index.trim_end_matches('/'),
+			crates_io_index_entry_path(package_name)
+		),
+		context: "crates.io index lookup",
+		decode_context: "crates.io index decode",
+	}
+}
+
+/// Return whether a document from [`json_lookup`] lists `version`, or any
+/// version at all when `any` is set.
+fn lists_version(registry: RegistryKind, json: &JsonValue, version: &str, any: bool) -> bool {
+	let (field, version_key) = match registry {
+		RegistryKind::CratesIo => ("versions", Some("num")),
+		RegistryKind::PubDev => ("versions", Some("version")),
+		RegistryKind::CocoaPodsTrunk => ("versions", Some("name")),
+		RegistryKind::Pypi => ("releases", None),
+		_ => ("versions", None),
+	};
+
+	match (json.get(field), version_key) {
+		(Some(JsonValue::Array(versions)), Some(key)) => {
+			any && !versions.is_empty()
+				|| versions
+					.iter()
+					.any(|entry| entry.get(key).and_then(JsonValue::as_str) == Some(version))
+		}
+		(Some(JsonValue::Object(versions)), None) => {
+			any && !versions.is_empty() || versions.contains_key(version)
+		}
+		_ => false,
+	}
+}
+
+/// Send a registry request without judging the status of its response.
+///
+/// All lookups share this function and [`decode_json`]. Every `await` compiles
+/// its own request state machine, so separate copies noticeably grow the binary.
+async fn registry_response(
+	client: &Client,
+	url: String,
+	context: &'static str,
+) -> MonochangeResult<reqwest::Response> {
+	client.get(url).send().await.map_err(http_error(context))
+}
+
+/// Return `None` for a document that does not exist, and an error for any other
+/// unsuccessful response.
+fn found_document(
+	response: reqwest::Response,
+	context: &'static str,
+) -> MonochangeResult<Option<reqwest::Response>> {
+	if response.status() == StatusCode::NOT_FOUND {
+		return Ok(None);
 	}
 
-	let response = response
+	response
 		.error_for_status()
-		.map_err(http_error("jsr lookup"))?;
-	let json = response
-		.json::<JsonValue>()
+		.map(Some)
+		.map_err(http_error(context))
+}
+
+async fn decode_json(
+	response: reqwest::Response,
+	context: &'static str,
+) -> MonochangeResult<JsonValue> {
+	response.json().await.map_err(http_error(context))
+}
+
+async fn registry_json(
+	client: &Client,
+	lookup: RegistryLookup,
+) -> MonochangeResult<Option<JsonValue>> {
+	let response = registry_response(client, lookup.url, lookup.context).await?;
+	let Some(response) = found_document(response, lookup.context)? else {
+		return Ok(None);
+	};
+
+	decode_json(response, lookup.decode_context).await.map(Some)
+}
+
+async fn registry_text(
+	client: &Client,
+	lookup: RegistryLookup,
+) -> MonochangeResult<Option<String>> {
+	let response = registry_response(client, lookup.url, lookup.context).await?;
+	let Some(response) = found_document(response, lookup.context)? else {
+		return Ok(None);
+	};
+
+	response
+		.text()
 		.await
-		.map_err(http_error("jsr decode"))?;
-	let exists = json
-		.get("versions")
-		.and_then(JsonValue::as_object)
-		.is_some_and(|versions| {
-			request.placeholder && !versions.is_empty() || versions.contains_key(&request.version)
-		});
-	Ok(exists)
+		.map(Some)
+		.map_err(http_error(lookup.decode_context))
 }
 
 /// Return whether the Go module proxy serves `version` of `module_path`.
@@ -5583,21 +5513,14 @@ pub async fn go_proxy_version_exists(
 		go_proxy_module_path(module_path),
 		go_proxy_version(version)
 	);
-	let response = client
-		.get(url)
-		.send()
-		.await
-		.map_err(http_error("Go proxy version lookup"))?;
+	let context = "Go proxy version lookup";
+	let response = registry_response(client, url, context).await?;
 
-	if response.status() == StatusCode::NOT_FOUND || response.status() == StatusCode::GONE {
+	if response.status() == StatusCode::GONE {
 		return Ok(false);
 	}
 
-	response
-		.error_for_status()
-		.map_err(http_error("Go proxy version lookup"))?;
-
-	Ok(true)
+	found_document(response, context).map(|document| document.is_some())
 }
 
 /// List the versions of `package_name` that a new install can resolve.
@@ -5620,57 +5543,19 @@ pub async fn registry_installable_versions(
 	registry: RegistryKind,
 	package_name: &str,
 ) -> MonochangeResult<Option<BTreeSet<String>>> {
-	let (base, path, context) = match registry {
-		RegistryKind::Npm => {
-			(
-				&endpoints.npm_registry,
-				encode(package_name).into_owned(),
-				"npm registry lookup",
-			)
+	let mut lookup = match registry {
+		RegistryKind::CocoaPodsTrunk | RegistryKind::GoProxy | RegistryKind::MavenCentral => {
+			return Ok(None);
 		}
-		RegistryKind::CratesIo => {
-			(
-				&endpoints.crates_io_index,
-				crates_io_index_entry_path(package_name),
-				"crates.io index lookup",
-			)
-		}
-		RegistryKind::PubDev => {
-			(
-				&endpoints.pub_dev_api,
-				format!("packages/{}", encode(package_name)),
-				"pub.dev lookup",
-			)
-		}
-		RegistryKind::Pypi => {
-			(
-				&endpoints.pypi_api,
-				format!("{}/json", encode(package_name)),
-				"PyPI lookup",
-			)
-		}
-		RegistryKind::Jsr => {
-			(
-				&endpoints.jsr_base,
-				format!("{package_name}/meta.json"),
-				"jsr lookup",
-			)
-		}
-		_ => return Ok(None),
+		// Cargo resolves dependencies against the index.
+		RegistryKind::CratesIo => crates_io_index_lookup(endpoints, package_name),
+		_ => json_lookup(endpoints, registry, package_name),
 	};
-	let url = format!("{}/{path}", base.trim_end_matches('/'));
-	let response = client.get(url).send().await.map_err(http_error(context))?;
-
-	if response.status() == StatusCode::NOT_FOUND {
+	let context = lookup.context;
+	lookup.decode_context = context;
+	let Some(body) = registry_text(client, lookup).await? else {
 		return Ok(Some(BTreeSet::new()));
-	}
-
-	let body = response
-		.error_for_status()
-		.map_err(http_error(context))?
-		.text()
-		.await
-		.map_err(http_error(context))?;
+	};
 
 	parse_installable_versions(registry, &body)
 		.map(Some)
@@ -5703,14 +5588,16 @@ fn parse_installable_versions(registry: RegistryKind, body: &str) -> Option<BTre
 
 	let document = serde_json::from_str::<JsonValue>(body).ok()?;
 
+	let mut versions = BTreeSet::new();
+
 	if registry == RegistryKind::PubDev {
-		return document
-			.get("versions")?
-			.as_array()?
-			.iter()
-			.filter(|entry| !is_set(entry, "retracted"))
-			.map(|entry| Some(entry.get("version")?.as_str()?.to_string()))
-			.collect();
+		for entry in document.get("versions")?.as_array()? {
+			if !is_set(entry, "retracted") {
+				versions.insert(entry.get("version")?.as_str()?.to_string());
+			}
+		}
+
+		return Some(versions);
 	}
 
 	let field = if registry == RegistryKind::Pypi {
@@ -5718,19 +5605,18 @@ fn parse_installable_versions(registry: RegistryKind, body: &str) -> Option<BTre
 	} else {
 		"versions"
 	};
-	let versions = document
-		.get(field)?
-		.as_object()?
-		.iter()
-		.filter(|(_, release)| {
-			// PyPI lists the files of each release and yanks them one by one.
-			release.as_array().map_or_else(
-				|| !is_set(release, "yanked"),
-				|files| files.iter().any(|file| !is_set(file, "yanked")),
-			)
-		})
-		.map(|(version, _)| version.clone())
-		.collect();
+
+	for (version, release) in document.get(field)?.as_object()? {
+		// PyPI lists the files of each release and yanks them one by one.
+		let installable = release.as_array().map_or_else(
+			|| !is_set(release, "yanked"),
+			|files| files.iter().any(|file| !is_set(file, "yanked")),
+		);
+
+		if installable {
+			versions.insert(version.clone());
+		}
+	}
 
 	Some(versions)
 }
@@ -5740,16 +5626,8 @@ pub async fn crates_io_version_exists(
 	endpoints: &RegistryEndpoints,
 	request: &PublishRequest,
 ) -> MonochangeResult<bool> {
-	let url = format!(
-		"{}/crates/{}",
-		endpoints.crates_io_api.trim_end_matches('/'),
-		encode(&request.package_name)
-	);
-	let response = client
-		.get(url)
-		.send()
-		.await
-		.map_err(http_error("crates.io lookup"))?;
+	let lookup = json_lookup(endpoints, RegistryKind::CratesIo, &request.package_name);
+	let response = registry_response(client, lookup.url, lookup.context).await?;
 	let status = response.status();
 
 	if status == StatusCode::NOT_FOUND {
@@ -5757,22 +5635,14 @@ pub async fn crates_io_version_exists(
 	}
 
 	if status.is_success() {
-		let json = response
-			.json::<JsonValue>()
-			.await
-			.map_err(http_error("crates.io decode"))?;
-		let exists = json
-			.get("versions")
-			.and_then(JsonValue::as_array)
-			.is_some_and(|versions| {
-				request.placeholder && !versions.is_empty()
-					|| versions.iter().any(|version| {
-						version.get("num").and_then(JsonValue::as_str)
-							== Some(request.version.as_str())
-					})
-			});
+		let json = decode_json(response, lookup.decode_context).await?;
 
-		return Ok(exists);
+		return Ok(lists_version(
+			RegistryKind::CratesIo,
+			&json,
+			&request.version,
+			request.placeholder,
+		));
 	}
 
 	crates_io_index_version_exists(client, endpoints, request)
@@ -5788,28 +5658,10 @@ pub async fn crates_io_index_version_exists(
 	endpoints: &RegistryEndpoints,
 	request: &PublishRequest,
 ) -> MonochangeResult<bool> {
-	let url = format!(
-		"{}/{}",
-		endpoints.crates_io_index.trim_end_matches('/'),
-		crates_io_index_entry_path(&request.package_name)
-	);
-	let response = client
-		.get(url)
-		.send()
-		.await
-		.map_err(http_error("crates.io index lookup"))?;
-
-	if response.status() == StatusCode::NOT_FOUND {
+	let lookup = crates_io_index_lookup(endpoints, &request.package_name);
+	let Some(body) = registry_text(client, lookup).await? else {
 		return Ok(false);
-	}
-
-	let response = response
-		.error_for_status()
-		.map_err(http_error("crates.io index lookup"))?;
-	let body = response
-		.text()
-		.await
-		.map_err(http_error("crates.io index decode"))?;
+	};
 
 	for line in body.lines().filter(|line| !line.trim().is_empty()) {
 		let entry = serde_json::from_str::<JsonValue>(line).map_err(|error| {

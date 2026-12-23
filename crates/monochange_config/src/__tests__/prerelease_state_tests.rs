@@ -1,3 +1,5 @@
+use std::path::PathBuf;
+
 use monochange_core::PackageDefinition;
 use monochange_test_helpers::copy_directory;
 use monochange_test_helpers::fs::fixture_path_from;

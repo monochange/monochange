@@ -4,7 +4,6 @@
 //! publish readiness checks that every version required from another cohort is on
 //! its registry. Only the readiness check uses the network.
 
-use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 use std::path::Path;
 use std::path::PathBuf;
@@ -93,44 +92,34 @@ pub(crate) fn pending_upstream_cohorts(
 		return Ok(upstreams);
 	}
 
-	let owner_id = |package: &PackageRecord| {
-		let package_id = package_config_id(package);
-
-		loaded
-			.configuration
-			.group_for_package(package_id)
-			.map_or(package_id, |group| group.id.as_str())
-			.to_string()
-	};
-	let mut packages_by_owner = BTreeMap::<String, Vec<&PackageRecord>>::new();
+	let mut queue = Vec::new();
+	let mut visited = BTreeSet::new();
 
 	for package in packages {
-		packages_by_owner
-			.entry(owner_id(package))
-			.or_default()
-			.push(package);
+		let owner = owner_id(loaded, package);
+
+		if released_packages.contains(package.id.as_str()) && visited.insert(owner) {
+			queue.push(owner);
+		}
 	}
 
-	let mut queue = packages
-		.iter()
-		.filter(|package| released_packages.contains(package.id.as_str()))
-		.map(owner_id)
-		.collect::<Vec<_>>();
-	let mut visited = queue.iter().cloned().collect::<BTreeSet<_>>();
-
 	while let Some(owner) = queue.pop() {
-		if pending_owners.contains(&owner) {
+		if pending_owners.contains(owner) {
 			upstreams
-				.entry(loaded.cohort_for_owner(&owner).to_string())
+				.entry(loaded.cohort_for_owner(owner).to_string())
 				.or_default()
-				.insert(owner.clone());
+				.insert(owner.to_string());
 		}
 
-		for package in packages_by_owner.get(&owner).into_iter().flatten() {
-			for dependency in published_dependencies(package, packages)? {
-				let upstream = owner_id(dependency.upstream);
+		for package in packages {
+			if owner_id(loaded, package) != owner {
+				continue;
+			}
 
-				if visited.insert(upstream.clone()) {
+			for dependency in published_dependencies(package, packages)? {
+				let upstream = owner_id(loaded, dependency.upstream);
+
+				if visited.insert(upstream) {
 					queue.push(upstream);
 				}
 			}
@@ -138,6 +127,18 @@ pub(crate) fn pending_upstream_cohorts(
 	}
 
 	Ok(upstreams)
+}
+
+/// Return the group that releases `package`, or the package itself.
+fn owner_id<'a>(loaded: &'a LoadedWorkspaceConfiguration, package: &'a PackageRecord) -> &'a str {
+	config_owner_id(loaded, package_config_id(package))
+}
+
+fn config_owner_id<'a>(loaded: &'a LoadedWorkspaceConfiguration, package_id: &'a str) -> &'a str {
+	loaded
+		.configuration
+		.group_for_package(package_id)
+		.map_or(package_id, |group| group.id.as_str())
 }
 
 /// Return the packages and groups outside `cohort` that have a pending
@@ -148,44 +149,32 @@ fn pending_owners(
 	cohort: &CohortSelector,
 	own_changesets: &[PathBuf],
 ) -> MonochangeResult<BTreeSet<String>> {
-	let paths = discover_changeset_paths(root, true)?
-		.into_iter()
-		.filter(|path| {
-			let relative = root_relative(root, path);
-
-			!own_changesets.contains(&relative)
-		})
-		.collect::<Vec<_>>();
+	let mut paths = discover_changeset_paths(root, true)?;
+	paths.retain(|path| !own_changesets.contains(&root_relative(root, path)));
 	let changesets = load_diagnostic_changesets_with_cohorts(
 		root,
 		&loaded.configuration,
 		&loaded.cohorts,
 		&paths,
 	)?;
+	let mut owners = BTreeSet::new();
 
-	Ok(changesets
-		.iter()
-		.flat_map(|changeset| &changeset.targets)
-		.filter(|target| {
-			target.explicit_version.is_some()
-				|| target
-					.bump
-					.is_none_or(monochange_core::BumpSeverity::is_release)
-		})
-		.map(|target| {
-			match target.kind {
-				ChangesetTargetKind::Group => target.id.as_str(),
-				ChangesetTargetKind::Package => {
-					loaded
-						.configuration
-						.group_for_package(&target.id)
-						.map_or(target.id.as_str(), |group| group.id.as_str())
-				}
-			}
-		})
-		.filter(|owner| loaded.cohort_for_owner(owner) != cohort.id())
-		.map(ToString::to_string)
-		.collect())
+	for target in changesets.iter().flat_map(|changeset| &changeset.targets) {
+		let releases = target.explicit_version.is_some()
+			|| target
+				.bump
+				.is_none_or(monochange_core::BumpSeverity::is_release);
+		let owner = match target.kind {
+			ChangesetTargetKind::Group => target.id.as_str(),
+			ChangesetTargetKind::Package => config_owner_id(loaded, &target.id),
+		};
+
+		if releases && loaded.cohort_for_owner(owner) != cohort.id() {
+			owners.insert(owner.to_string());
+		}
+	}
+
+	Ok(owners)
 }
 
 /// One distinct version requirement that crosses cohorts.
@@ -196,15 +185,15 @@ struct UpstreamRequirement {
 	constraint: Option<String>,
 }
 
-/// Outcome of a registry lookup, kept so each package is requested once.
-type Lookup<T> = Result<T, String>;
+/// The versions a registry serves, or why it did not answer. `None` means that
+/// monochange cannot list them.
+type PublishedVersions = Result<Option<BTreeSet<String>>, String>;
 
-/// Registry answers for this run.
+/// Registry answers for this run, kept so each package is requested once.
 struct Registry<'a> {
 	client: &'a Client,
 	endpoints: &'a RegistryEndpoints,
-	versions: BTreeMap<(RegistryKind, String), Lookup<Option<BTreeSet<String>>>>,
-	go_versions: BTreeMap<(String, String), Lookup<bool>>,
+	answers: Vec<(RegistryKind, String, PublishedVersions)>,
 }
 
 impl Registry<'_> {
@@ -214,68 +203,55 @@ impl Registry<'_> {
 		registry: RegistryKind,
 		upstream: &PackageRecord,
 		range: &str,
-	) -> Lookup<Availability> {
-		if registry == RegistryKind::GoProxy {
-			return self.go_availability(upstream, range).await;
-		}
-
-		let key = (registry, upstream.name.clone());
-
-		let versions = if let Some(versions) = self.versions.get(&key) {
-			versions.clone()
-		} else {
-			let versions = registry_installable_versions(
-				self.client,
-				self.endpoints,
-				registry,
-				&upstream.name,
-			)
-			.await
-			.map_err(|error| error.to_string());
-			self.versions.insert(key, versions.clone());
-
-			versions
-		};
-
-		versions.map(|versions| {
-			versions.map_or(Availability::Unknown, |versions| {
-				range_availability(upstream.ecosystem, range, &versions)
-			})
-		})
-	}
-
-	/// Go resolves the exact version in a `require` line, even when a newer one
-	/// is selected in the end.
-	async fn go_availability(
-		&mut self,
-		upstream: &PackageRecord,
-		version: &str,
-	) -> Lookup<Availability> {
+	) -> Result<Availability, String> {
+		// Go resolves the exact version in a `require` line, even when a newer
+		// one is selected in the end, so each version is its own lookup.
+		let is_go = registry == RegistryKind::GoProxy;
 		let module = upstream
 			.metadata
 			.get("module_path")
-			.unwrap_or(&upstream.name)
-			.clone();
-		let key = (module, version.to_string());
-
-		let exists = if let Some(exists) = self.go_versions.get(&key) {
-			exists.clone()
+			.unwrap_or(&upstream.name);
+		let subject = if is_go {
+			format!("{module}@{range}")
 		} else {
-			let exists = go_proxy_version_exists(self.client, self.endpoints, &key.0, version)
-				.await
-				.map_err(|error| error.to_string());
-			self.go_versions.insert(key, exists.clone());
+			upstream.name.clone()
+		};
+		let known = self
+			.answers
+			.iter()
+			.position(|(kind, known, _)| *kind == registry && *known == subject);
+		let index = if let Some(index) = known {
+			index
+		} else {
+			let versions = if is_go {
+				go_proxy_version_exists(self.client, self.endpoints, module, range)
+					.await
+					.map(|exists| {
+						let mut versions = BTreeSet::new();
 
-			exists
+						if exists {
+							versions.insert(range.to_string());
+						}
+
+						Some(versions)
+					})
+			} else {
+				registry_installable_versions(self.client, self.endpoints, registry, &subject).await
+			};
+			self.answers.push((
+				registry,
+				subject,
+				versions.map_err(|error| error.to_string()),
+			));
+
+			self.answers.len() - 1
 		};
 
-		exists.map(|exists| {
-			if exists {
-				Availability::Available
-			} else {
-				Availability::Missing
-			}
-		})
+		match self.answers.get(index).map(|(_, _, versions)| versions) {
+			Some(Ok(Some(versions))) => Ok(range_availability(upstream.ecosystem, range, versions)),
+			Some(Err(error)) => Err(error.clone()),
+			_ => Ok(Availability::Unknown),
+		}
 	}
 }
 
@@ -299,8 +275,8 @@ pub(crate) async fn check_upstream_versions(
 	connect: impl FnOnce() -> MonochangeResult<(Client, RegistryEndpoints)>,
 ) -> MonochangeResult<Vec<PublishOrderFinding>> {
 	let packages_by_id = monochange_publish::packages_by_config_id(packages);
-	let mut requirements = BTreeMap::new();
-	let mut dependents = BTreeMap::<String, BTreeSet<String>>::new();
+	let mut requirements = Vec::new();
+	let mut dependents = Vec::new();
 
 	for consumer in consumers {
 		let Some(package) = packages_by_id.get(consumer) else {
@@ -311,21 +287,21 @@ pub(crate) async fn check_upstream_versions(
 			let upstream = package_config_id(dependency.upstream);
 
 			if loaded.cohort_for_package(upstream) == loaded.cohort_for_package(consumer) {
-				dependents
-					.entry(upstream.to_string())
-					.or_default()
-					.insert((*consumer).to_string());
+				dependents.push((upstream, *consumer));
 				continue;
 			}
 
-			requirements.insert(
-				UpstreamRequirement {
-					consumer: (*consumer).to_string(),
-					upstream: upstream.to_string(),
-					constraint: dependency.constraint,
-				},
-				dependency.upstream,
-			);
+			let requirement = UpstreamRequirement {
+				consumer: (*consumer).to_string(),
+				upstream: upstream.to_string(),
+				constraint: dependency.constraint,
+			};
+			let position = requirements
+				.binary_search_by(|(known, _): &(UpstreamRequirement, _)| known.cmp(&requirement));
+
+			if let Err(position) = position {
+				requirements.insert(position, (requirement, dependency.upstream));
+			}
 		}
 	}
 
@@ -337,8 +313,7 @@ pub(crate) async fn check_upstream_versions(
 	let mut registry = Registry {
 		client: &client,
 		endpoints: &endpoints,
-		versions: BTreeMap::new(),
-		go_versions: BTreeMap::new(),
+		answers: Vec::new(),
 	};
 	let mut findings = Vec::new();
 
@@ -366,28 +341,34 @@ pub(crate) async fn check_upstream_versions(
 
 /// Block the packages that depend on a package in `blocked`, directly or not.
 ///
-/// They publish in the same run, so without this a run would skip the blocked
+/// `dependents` pairs each dependency with a package that needs it. They
+/// publish in the same run, so without this a run would skip the blocked
 /// package and still publish the ones that need it.
 fn blocked_dependent_findings(
 	blocked: &[PublishOrderFinding],
-	dependents: &BTreeMap<String, BTreeSet<String>>,
+	dependents: &[(&str, &str)],
 ) -> Vec<PublishOrderFinding> {
-	let mut queue = blocked
-		.iter()
-		.filter_map(|finding| finding.package.clone())
-		.collect::<Vec<_>>();
-	let mut visited = queue.iter().cloned().collect::<BTreeSet<_>>();
+	let mut queue = Vec::new();
+	let mut visited = BTreeSet::new();
 	let mut findings = Vec::new();
 
-	while let Some(dependency) = queue.pop() {
-		for dependent in dependents.get(&dependency).into_iter().flatten() {
-			if !visited.insert(dependent.clone()) {
+	for package in blocked
+		.iter()
+		.filter_map(|finding| finding.package.as_deref())
+	{
+		visited.insert(package);
+		queue.push(package);
+	}
+
+	while let Some(blocked) = queue.pop() {
+		for (dependency, dependent) in dependents {
+			if *dependency != blocked || !visited.insert(*dependent) {
 				continue;
 			}
 
-			queue.push(dependent.clone());
+			queue.push(*dependent);
 			findings.push(PublishOrderFinding {
-				package: Some(dependent.clone()),
+				package: Some((*dependent).to_string()),
 				message: format!(
 					"`{dependent}` requires `{dependency}`, which is blocked by a dependency on another cohort; resolve that finding first"
 				),

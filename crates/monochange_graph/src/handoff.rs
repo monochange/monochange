@@ -77,6 +77,17 @@ pub(crate) fn is_handoff_changeset(path: &Path) -> bool {
 /// together. The value names the member that was involved.
 type Cause<'a> = BTreeMap<&'a str, &'a str>;
 
+/// Build a map one entry at a time; a later entry replaces an earlier one.
+///
+/// This equals `collect`, which would compile its own merge sort for every
+/// call site and noticeably grow the binary.
+fn map_from_entries<K: Ord, V>(entries: impl Iterator<Item = (K, V)>) -> BTreeMap<K, V> {
+	let mut map = BTreeMap::new();
+	map.extend(entries);
+
+	map
+}
+
 /// Add `cause` unless a known cause already covers it.
 ///
 /// A cause with fewer releases is handed to at least the same packages, so only
@@ -114,10 +125,11 @@ impl<'a> BumpCauses<'a> {
 		propagations: &Propagations<'a>,
 	) -> Self {
 		let mut traced = Self {
-			group_by_package: version_groups
-				.iter()
-				.flat_map(|group| group.members.iter().map(move |id| (id.as_str(), group)))
-				.collect(),
+			group_by_package: map_from_entries(
+				version_groups
+					.iter()
+					.flat_map(|group| group.members.iter().map(move |id| (id.as_str(), group))),
+			),
 			causes: BTreeMap::new(),
 		};
 		let mut packages_by_reference = BTreeMap::<&str, BTreeSet<&str>>::new();
@@ -169,10 +181,11 @@ impl<'a> BumpCauses<'a> {
 			.iter()
 			.filter_map(|reference| packages_by_reference.get(reference.as_str()))
 			.map(|packages| {
-				packages
-					.iter()
-					.map(|package_id| (self.unit(package_id), *package_id))
-					.collect::<Cause<'_>>()
+				map_from_entries(
+					packages
+						.iter()
+						.map(|package_id| (self.unit(package_id), *package_id)),
+				)
 			})
 			.collect::<Vec<_>>();
 
@@ -181,7 +194,7 @@ impl<'a> BumpCauses<'a> {
 		}
 
 		if is_handoff_changeset(&signal.source_path) {
-			return vec![references.into_iter().flatten().collect()];
+			return vec![map_from_entries(references.into_iter().flatten())];
 		}
 
 		references
@@ -246,9 +259,8 @@ impl<'a> BumpCauses<'a> {
 			let relevant = cause
 				.iter()
 				.filter(|&(unit, _)| *unit != source_unit && reachable_units.contains(unit))
-				.map(|(unit, package_id)| (*unit, *package_id))
-				.collect();
-			insert_cause(&mut unseen, relevant);
+				.map(|(unit, package_id)| (*unit, *package_id));
+			insert_cause(&mut unseen, map_from_entries(relevant));
 		}
 
 		unseen

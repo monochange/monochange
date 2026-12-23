@@ -30,6 +30,7 @@ use crate::cohort_constraints::update_cargo_workspace_dependencies;
 use crate::prepared_release_cache::content_hash;
 use crate::sync;
 use crate::versioned_files::released_versions_by_record_id;
+use crate::workspace_ops::merge_file_updates;
 use crate::workspace_ops::package_config_id;
 use crate::workspace_ops::push_change_target_markdown;
 
@@ -55,11 +56,23 @@ fn consumer_policy(loaded: &LoadedWorkspaceConfiguration, cohort_id: &str) -> Cr
 /// Prereleases never reach other cohorts: a stable package must not be moved
 /// to a prerelease dependency.
 fn stable_released_versions(plan: &ReleasePlan) -> BTreeMap<String, Version> {
-	released_versions_by_record_id(plan)
+	let versions = released_versions_by_record_id(plan)
 		.into_iter()
 		.filter_map(|(package_id, version)| Some((package_id, Version::parse(&version).ok()?)))
-		.filter(|(_, version)| version.pre.is_empty())
-		.collect()
+		.filter(|(_, version)| version.pre.is_empty());
+
+	map_from_entries(versions)
+}
+
+/// Build a map one entry at a time; a later entry replaces an earlier one.
+///
+/// This equals `collect`, which would compile its own merge sort for every
+/// call site and noticeably grow the binary.
+fn map_from_entries<K: Ord, V>(entries: impl Iterator<Item = (K, V)>) -> BTreeMap<K, V> {
+	let mut map = BTreeMap::new();
+	map.extend(entries);
+
+	map
 }
 
 /// Render the hand-off changesets for the bumps that stopped at a cohort
@@ -82,10 +95,11 @@ pub(crate) fn build_handoff_changesets(
 	plan: &ReleasePlan,
 	handoffs: &[CohortHandoff],
 ) -> MonochangeResult<Vec<FileUpdate>> {
-	let config_ids = packages
-		.iter()
-		.map(|package| (package.id.as_str(), package_config_id(package)))
-		.collect::<BTreeMap<_, _>>();
+	let config_ids = map_from_entries(
+		packages
+			.iter()
+			.map(|package| (package.id.as_str(), package_config_id(package))),
+	);
 	let released_versions = stable_released_versions(plan);
 	let mut targets = BTreeMap::<(Vec<&str>, &str), (&Version, BTreeSet<&str>)>::new();
 
@@ -111,7 +125,7 @@ pub(crate) fn build_handoff_changesets(
 			.insert(dependent);
 	}
 
-	let mut updates = targets
+	let updates = targets
 		.into_iter()
 		.map(|((caused_by, _), (version, dependents))| {
 			let source = caused_by.first().copied().unwrap_or_default();
@@ -143,9 +157,9 @@ pub(crate) fn build_handoff_changesets(
 			})
 		})
 		.collect::<MonochangeResult<Vec<_>>>()?;
-	updates.sort_by(|left, right| left.path.cmp(&right.path));
 
-	Ok(updates)
+	// Merging orders the updates by path.
+	Ok(merge_file_updates(updates, Vec::new()))
 }
 
 /// Restore `[workspace.package].version` where packages of another cohort
@@ -163,17 +177,18 @@ pub(crate) fn keep_inherited_workspace_versions<'a>(
 	external_packages: impl Iterator<Item = &'a PackageRecord>,
 	updates: &mut Vec<FileUpdate>,
 ) -> MonochangeResult<()> {
-	let inherited_versions = external_packages
-		.filter(|package| package.metadata.contains_key("uses_workspace_version"))
-		.filter_map(|package| {
-			let version = package.current_version.as_ref()?.to_string();
+	let inherited_versions = map_from_entries(
+		external_packages
+			.filter(|package| package.metadata.contains_key("uses_workspace_version"))
+			.filter_map(|package| {
+				let version = package.current_version.as_ref()?.to_string();
 
-			Some((
-				root.join(&package.workspace_root).join("Cargo.toml"),
-				version,
-			))
-		})
-		.collect::<BTreeMap<_, _>>();
+				Some((
+					root.join(&package.workspace_root).join("Cargo.toml"),
+					version,
+				))
+			}),
+	);
 
 	for update in updates.iter_mut() {
 		let path = root.join(&update.path);
@@ -232,19 +247,17 @@ pub(crate) fn build_external_constraint_updates(
 	base_updates: &[FileUpdate],
 ) -> MonochangeResult<ExternalConstraintUpdates> {
 	let released_versions = stable_released_versions(plan);
-	let package_by_id = discovery
-		.packages
-		.iter()
-		.map(|package| (package.id.as_str(), package))
-		.collect::<BTreeMap<_, _>>();
-	let mut contents_by_path = base_updates
-		.iter()
-		.filter_map(|update| {
-			let contents = String::from_utf8(update.content.clone()).ok()?;
+	let package_by_id = map_from_entries(
+		discovery
+			.packages
+			.iter()
+			.map(|package| (package.id.as_str(), package)),
+	);
+	let mut contents_by_path = map_from_entries(base_updates.iter().filter_map(|update| {
+		let contents = String::from_utf8(update.content.clone()).ok()?;
 
-			Some((root.join(&update.path), contents))
-		})
-		.collect::<BTreeMap<_, _>>();
+		Some((root.join(&update.path), contents))
+	}));
 	let mut updated_paths = BTreeSet::new();
 	let mut warnings = Vec::new();
 	let edges = discovery
