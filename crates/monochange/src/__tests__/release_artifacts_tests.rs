@@ -4259,3 +4259,136 @@ fn cohort_release_records_and_deduplication_stay_isolated_per_cohort() {
 	.unwrap();
 	assert!(default_json.get("cohort").is_none());
 }
+
+#[test]
+fn find_active_cohort_cut_pull_request_for_source_routes_github_and_skips_other_providers() {
+	let backend = monochange_core::cohort::CohortSelector::named("backend").unwrap();
+	let sdk = monochange_core::cohort::CohortSelector::named("sdk").unwrap();
+	let default = monochange_core::cohort::CohortSelector::Default;
+
+	let gitlab = source_configuration(SourceProvider::GitLab);
+	crate::tests::block_on_in_context(async {
+		assert_eq!(
+			find_active_cohort_cut_pull_request_for_source(&gitlab, &backend)
+				.await
+				.unwrap(),
+			None
+		);
+	});
+
+	let server = MockServer::start();
+	let mut github = source_configuration(SourceProvider::GitHub);
+	github.api_url = Some(server.base_url());
+	github.pull_requests.strategy = monochange_core::ReleasePullRequestStrategy::Cut;
+	github.pull_requests.cut.branch_template = "release/{{ cohort }}/{{ cut_id }}".to_string();
+
+	let commit_sha = "1111111111111111111111111111111111111111";
+	let repo = format!("{}/{}", github.owner, github.repo);
+	let default_meta = monochange_hosting::cut::render_cohort_cut_metadata_comment(
+		&monochange_hosting::cut::CohortCutMetadata {
+			cut: monochange_hosting::cut::CutMetadata {
+				cut_id: "v1.0.1".to_string(),
+				base_branch: "main".to_string(),
+				cut_base_branch: "release/default/v1.0.1".to_string(),
+				head_branch: "monochange/release/v1.0.1".to_string(),
+				cut_base_commit: commit_sha.to_string(),
+				release_commit: None,
+				targets: vec!["cli@1.0.1".to_string()],
+			},
+			cohort: None,
+		},
+	);
+	let backend_meta = monochange_hosting::cut::render_cohort_cut_metadata_comment(
+		&monochange_hosting::cut::CohortCutMetadata {
+			cut: monochange_hosting::cut::CutMetadata {
+				cut_id: "v1.0.1".to_string(),
+				base_branch: "main".to_string(),
+				cut_base_branch: "release/backend/v1.0.1".to_string(),
+				head_branch: "monochange/release/backend/v1.0.1".to_string(),
+				cut_base_commit: commit_sha.to_string(),
+				release_commit: None,
+				targets: vec!["api@1.0.1".to_string()],
+			},
+			cohort: Some(monochange_core::cohort::CohortId::new("backend").unwrap()),
+		},
+	);
+
+	let pulls_mock = server.mock(|when, then| {
+		when.method(httpmock::Method::GET)
+			.path(format!("/repos/{}/{}/pulls", github.owner, github.repo))
+			.query_param("state", "open")
+			.query_param("sort", "created")
+			.query_param("direction", "asc");
+		then.status(200).json_body(serde_json::json!([
+			{
+				"number": 10,
+				"state": "open",
+				"title": "chore(release): prepare release v1.0.1",
+				"body": format!("## Default cut\n\n{default_meta}"),
+				"html_url": format!("https://github.com/{repo}/pull/10"),
+				"head": {
+					"ref": "monochange/release/v1.0.1",
+					"sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+					"repo": { "full_name": repo }
+				},
+				"base": {
+					"ref": "release/default/v1.0.1",
+					"sha": commit_sha,
+					"repo": { "full_name": repo }
+				}
+			},
+			{
+				"number": 20,
+				"state": "open",
+				"title": "chore(release): prepare release v1.0.1 (backend)",
+				"body": format!("## Backend cut\n\n{backend_meta}"),
+				"html_url": format!("https://github.com/{repo}/pull/20"),
+				"head": {
+					"ref": "monochange/release/backend/v1.0.1",
+					"sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+					"repo": { "full_name": repo }
+				},
+				"base": {
+					"ref": "release/backend/v1.0.1",
+					"sha": commit_sha,
+					"repo": { "full_name": repo }
+				}
+			}
+		]));
+	});
+
+	with_test_env_lock(|| {
+		crate::tests::block_on_in_context(temp_env::async_with_vars(
+			[("GITHUB_TOKEN", Some("test-token"))],
+			async {
+				let found_backend =
+					find_active_cohort_cut_pull_request_for_source(&github, &backend)
+						.await
+						.unwrap()
+						.expect("backend cut PR");
+				assert_eq!(found_backend.number, 20);
+				assert_eq!(
+					found_backend.head_branch,
+					"monochange/release/backend/v1.0.1"
+				);
+
+				let found_default =
+					find_active_cohort_cut_pull_request_for_source(&github, &default)
+						.await
+						.unwrap()
+						.expect("default cut PR");
+				assert_eq!(found_default.number, 10);
+				assert_eq!(found_default.head_branch, "monochange/release/v1.0.1");
+
+				assert_eq!(
+					find_active_cohort_cut_pull_request_for_source(&github, &sdk)
+						.await
+						.unwrap(),
+					None
+				);
+			},
+		));
+	});
+
+	pulls_mock.assert_calls(3);
+}

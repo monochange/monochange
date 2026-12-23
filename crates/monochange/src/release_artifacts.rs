@@ -1904,6 +1904,25 @@ pub(crate) async fn find_active_cut_pull_request_for_source(
 	}
 }
 
+/// Find the active open frozen cut pull request for `cohort` using `source`
+/// (which must carry `cohort`'s effective pull-request settings).
+pub(crate) async fn find_active_cohort_cut_pull_request_for_source(
+	source: &SourceConfiguration,
+	cohort: &monochange_core::cohort::CohortSelector,
+) -> MonochangeResult<Option<monochange_core::ActiveCutPullRequest>> {
+	match (source.provider, cohort) {
+		#[cfg(feature = "github")]
+		(SourceProvider::GitHub, cohort) => {
+			Ok(
+				github_provider::find_active_cohort_cut_pull_request(source, cohort)
+					.await?
+					.map(|active| active.pull_request),
+			)
+		}
+		_ => Ok(None),
+	}
+}
+
 /// Find the open release request of `cohort` that publishing `request` would
 /// leave as it is. Providers that cannot tell never return one.
 ///
