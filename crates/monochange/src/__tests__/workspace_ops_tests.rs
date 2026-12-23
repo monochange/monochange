@@ -4405,3 +4405,238 @@ changelog = "CHANGELOG.md"
 	.expect("no-cohort legacy cut must ignore handoff_changesets");
 	assert!(legacy_exec.prepared_release.released_packages.is_empty());
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn durable_consumed_handoff_keeps_distinct_pending_on_disk_handoff() {
+	let tempdir = tempfile::TempDir::new().expect("tempdir");
+	let root = tempdir.path();
+	init_unsynced_handoff_repo(
+		root,
+		&unsynced_handoff_config("rolling", "cut", "cut", "rolling", false),
+	);
+	let loaded = monochange_config::load_workspace_configuration_with_cohorts(root).expect("load");
+	let frontend = CohortSelector::named("frontend").unwrap();
+
+	let (consumed_handoff_path, consumed_handoff_contents) =
+		render_test_handoff(&loaded, &["web"], &["api"], "api", "1.1.0");
+	let (pending_handoff_path, pending_handoff_contents) =
+		render_test_handoff(&loaded, &["web"], &["api"], "api", "1.2.0");
+	assert_ne!(
+		consumed_handoff_path, pending_handoff_path,
+		"test requires two distinct canonical handoff paths"
+	);
+
+	let durable_frontend = make_unsynced_published_record(
+		root,
+		"frontend/v1.0.1",
+		"2026-06-04T00:00:00Z",
+		Some("frontend"),
+		vec![PathBuf::from(&consumed_handoff_path)],
+		Vec::new(),
+		Vec::new(),
+	);
+	let mut durable_wrapped =
+		monochange_core::cohort::CohortReleaseRecord::from(durable_frontend.record.clone());
+	durable_wrapped.cohort = Some("frontend".to_string());
+	write_test_cohort_record(&root.join(&durable_frontend.record_path), &durable_wrapped);
+
+	write_unsynced_test_file(root, &consumed_handoff_path, &consumed_handoff_contents);
+	write_unsynced_test_file(root, &pending_handoff_path, &pending_handoff_contents);
+
+	let exec = prepare_cohort_release_execution(
+		root,
+		&loaded,
+		&frontend,
+		true,
+		false,
+		true,
+		SourceAnalysis::Run,
+	)
+	.await
+	.expect("pending distinct on-disk handoff must remain planable");
+
+	assert_eq!(
+		exec.prepared_release.changeset_paths,
+		vec![root.join(&pending_handoff_path)],
+		"durable consumed handoff must be omitted while pending distinct handoff remains"
+	);
+	assert!(
+		!exec
+			.prepared_release
+			.changeset_paths
+			.contains(&root.join(&consumed_handoff_path)),
+		"durable consumed handoff must not be planned"
+	);
+	assert_eq!(
+		exec.prepared_release
+			.changesets
+			.iter()
+			.map(|changeset| changeset.path.clone())
+			.collect::<Vec<_>>(),
+		vec![PathBuf::from(&pending_handoff_path)],
+		"only the pending handoff may load into the release plan"
+	);
+	assert_eq!(exec.prepared_release.released_packages, vec!["web"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cohort_handoff_fingerprint_tracks_selected_changesets_and_ignores_sibling_edits() {
+	let tempdir = tempfile::TempDir::new().expect("tempdir");
+	let root = tempdir.path();
+	let base_sha = init_unsynced_handoff_repo(
+		root,
+		&unsynced_handoff_config("rolling", "cut", "cut", "rolling", false),
+	);
+	let loaded = monochange_config::load_workspace_configuration_with_cohorts(root).expect("load");
+	let frontend = CohortSelector::named("frontend").unwrap();
+
+	let own_path = ".changeset/web-own.md";
+	let sibling_path = ".changeset/sdk-sibling.md";
+	write_unsynced_test_file(root, own_path, "---\nweb: patch\n---\n\n# Own web change\n");
+	write_unsynced_test_file(
+		root,
+		sibling_path,
+		"---\nsdk: patch\n---\n\n# Sibling sdk change\n",
+	);
+	commit_synthetic_tree(root, "chore: add cohort disk changesets");
+
+	let disk_only = prepare_cohort_release_execution(
+		root,
+		&loaded,
+		&frontend,
+		true,
+		false,
+		false,
+		SourceAnalysis::Run,
+	)
+	.await
+	.expect("disk-only frontend preparation");
+	assert_eq!(
+		disk_only.prepared_release.changeset_paths,
+		vec![root.join(own_path)],
+		"sibling-only disk changeset must stay out of the selected cohort"
+	);
+	let disk_digest = disk_only
+		.cohort_fingerprint
+		.clone()
+		.expect("disk-only fingerprint")
+		.changesets()
+		.to_string();
+
+	let (web_handoff_path, web_handoff_contents) =
+		render_test_handoff(&loaded, &["web"], &["api"], "api", "1.1.0");
+	let backend_pub = make_unsynced_published_record(
+		root,
+		"backend/v1.1.0",
+		"2026-06-01T00:00:00Z",
+		Some("backend"),
+		vec![PathBuf::from(".changeset/api-v1.md")],
+		vec![web_handoff_path.clone()],
+		vec![sample_manifest_changelog(
+			"api",
+			ReleaseOwnerKind::Package,
+			monochange_core::DEFAULT_CHANGELOG_OUTPUT,
+			"crates/api/CHANGELOG.md",
+			"1.1.0",
+			"API feature",
+		)],
+	);
+	commit_unsynced_tag_with_handoffs(
+		root,
+		&base_sha,
+		"release/backend/v1.1.0",
+		&backend_pub,
+		&[(&web_handoff_path, &web_handoff_contents)],
+	);
+	run_test_git(root, &["checkout", "main"]);
+
+	let with_virtual = prepare_cohort_release_execution(
+		root,
+		&loaded,
+		&frontend,
+		true,
+		false,
+		false,
+		SourceAnalysis::Run,
+	)
+	.await
+	.expect("frontend preparation with virtual handoff");
+	let mut expected_paths = vec![root.join(own_path), root.join(&web_handoff_path)];
+	expected_paths.sort();
+	assert_eq!(
+		with_virtual.prepared_release.changeset_paths, expected_paths,
+		"selected cohort must include its own disk changeset and virtual handoff"
+	);
+	let base_digest = with_virtual
+		.cohort_fingerprint
+		.clone()
+		.expect("virtual handoff fingerprint")
+		.changesets()
+		.to_string();
+	assert_ne!(
+		base_digest, disk_digest,
+		"virtual handoff must contribute to the selected cohort changesets digest"
+	);
+
+	write_unsynced_test_file(
+		root,
+		sibling_path,
+		"---\nsdk: patch\n---\n\n# Sibling sdk change edited\n",
+	);
+	let sibling_edited = prepare_cohort_release_execution(
+		root,
+		&loaded,
+		&frontend,
+		true,
+		false,
+		false,
+		SourceAnalysis::Run,
+	)
+	.await
+	.expect("frontend preparation after sibling edit");
+	assert_eq!(
+		sibling_edited.prepared_release.changeset_paths, expected_paths,
+		"sibling edit must not change the selected cohort's changeset paths"
+	);
+	let sibling_digest = sibling_edited
+		.cohort_fingerprint
+		.clone()
+		.expect("sibling edit fingerprint")
+		.changesets()
+		.to_string();
+	assert_eq!(
+		sibling_digest, base_digest,
+		"sibling-only edits must keep the selected cohort changesets digest stable"
+	);
+
+	write_unsynced_test_file(
+		root,
+		own_path,
+		"---\nweb: patch\n---\n\n# Own web change edited\n",
+	);
+	let own_edited = prepare_cohort_release_execution(
+		root,
+		&loaded,
+		&frontend,
+		true,
+		false,
+		false,
+		SourceAnalysis::Run,
+	)
+	.await
+	.expect("frontend preparation after own edit");
+	assert_eq!(
+		own_edited.prepared_release.changeset_paths, expected_paths,
+		"own edit must keep the selected cohort's changeset paths"
+	);
+	let own_digest = own_edited
+		.cohort_fingerprint
+		.clone()
+		.expect("own edit fingerprint")
+		.changesets()
+		.to_string();
+	assert_ne!(
+		own_digest, sibling_digest,
+		"editing the selected cohort's own changeset contents must change its changesets digest"
+	);
+}
