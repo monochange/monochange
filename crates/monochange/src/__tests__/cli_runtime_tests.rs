@@ -5422,3 +5422,1398 @@ strategy = "rolling"
 		);
 	});
 }
+
+fn cohort_publish_record_json(
+	cohort: Option<&str>,
+	cut_base_commit: Option<&str>,
+	synced_from_commit: Option<&str>,
+	target_id: &str,
+	version_format: &str,
+	tag_name: &str,
+	version: &str,
+) -> serde_json::Value {
+	let mut record = serde_json::json!({
+		"schema_version": monochange_core::RELEASE_RECORD_SCHEMA_VERSION,
+		"kind": monochange_core::RELEASE_RECORD_KIND,
+		"created_at": "2026-06-15T00:00:00Z",
+		"command": "monochange release",
+		"version": version,
+		"release_targets": [{
+			"id": target_id,
+			"kind": "package",
+			"version": version,
+			"version_format": version_format,
+			"tag": true,
+			"release": true,
+			"tag_name": tag_name,
+			"members": [target_id],
+		}],
+		"released_packages": [target_id],
+		"changed_files": [],
+	});
+
+	if let Some(cohort) = cohort {
+		record["cohort"] = serde_json::json!(cohort);
+	}
+	if let Some(cut_base_commit) = cut_base_commit {
+		record["cut_base_commit"] = serde_json::json!(cut_base_commit);
+	}
+	if let Some(synced_from_commit) = synced_from_commit {
+		record["synced_from_commit"] = serde_json::json!(synced_from_commit);
+	}
+
+	record
+}
+
+fn commit_cohort_release_record(
+	root: &Path,
+	branch: &str,
+	record: &serde_json::Value,
+	record_dir: &str,
+	tag_name: Option<&str>,
+	delete_branch: bool,
+) -> String {
+	run_test_git(root, &["checkout", "main"]);
+	run_test_git(root, &["checkout", "-B", branch]);
+	let rel_path = format!(".monochange/releases/{record_dir}/release.json");
+	let full_path = root.join(&rel_path);
+	fs::create_dir_all(full_path.parent().unwrap()).unwrap();
+	fs::write(&full_path, serde_json::to_string_pretty(record).unwrap()).unwrap();
+	run_test_git(root, &["add", &rel_path]);
+	run_test_git(root, &["commit", "-m", "chore(release): record"]);
+	let sha = run_test_git(root, &["rev-parse", "HEAD"]);
+	if let Some(tag_name) = tag_name {
+		run_test_git(root, &["tag", "-f", tag_name]);
+	}
+	if delete_branch {
+		run_test_git(root, &["checkout", "main"]);
+		run_test_git(root, &["branch", "-D", branch]);
+	}
+	sha
+}
+
+async fn mock_github_publish_release_endpoints<'a>(
+	server: &'a httpmock::MockServer,
+	tag_name: &str,
+	expected_draft: bool,
+	expected_make_latest: Option<&str>,
+) -> httpmock::Mock<'a> {
+	let encoded_tag = tag_name.replace('/', "%2F");
+	let lookup_path = format!("/repos/acme/widgets/releases/tags/{encoded_tag}");
+	server
+		.mock_async(move |when, then| {
+			when.method(httpmock::Method::GET).path(&lookup_path);
+			then.status(404)
+				.json_body(serde_json::json!({ "message": "Not Found" }));
+		})
+		.await;
+
+	let tag_owned = tag_name.to_string();
+	let latest_owned = expected_make_latest.map(ToString::to_string);
+	server
+		.mock_async(move |when, then| {
+			let when = when
+				.method(httpmock::Method::POST)
+				.path("/repos/acme/widgets/releases")
+				.body_includes(format!("\"tag_name\":\"{tag_owned}\""))
+				.body_includes(format!("\"draft\":{expected_draft}"));
+			if let Some(ref latest) = latest_owned {
+				let _ = when.body_includes(format!("\"make_latest\":\"{latest}\""));
+			} else {
+				let _ = when.body_excludes("\"make_latest\"");
+			}
+			then.status(201).json_body(serde_json::json!({
+				"id": 42,
+				"html_url": format!("https://github.com/acme/widgets/releases/tag/{tag_owned}")
+			}));
+		})
+		.await
+}
+
+async fn mock_github_delete_ref<'a>(
+	server: &'a httpmock::MockServer,
+	branch: &str,
+) -> httpmock::Mock<'a> {
+	let path = format!("/repos/acme/widgets/git/refs/heads/{branch}");
+	server
+		.mock_async(move |when, then| {
+			when.method(httpmock::Method::DELETE).path(&path);
+			then.status(204);
+		})
+		.await
+}
+
+async fn run_publish_release_step(
+	root: &Path,
+	loaded: &monochange_config::LoadedWorkspaceConfiguration,
+	inputs: &[(&str, &str)],
+	dry_run: bool,
+	context: &mut CliContext,
+) -> MonochangeResult<()> {
+	let cmd = synthetic_step_command_definition("publish-release").unwrap();
+	let step_in = step_inputs(inputs);
+	let state = step_state(root, loaded, &cmd, &step_in, dry_run);
+	context.dry_run = dry_run;
+	execute_publish_release_step(&state, context).await?;
+	Ok(())
+}
+
+async fn run_publish_packages_step(
+	root: &Path,
+	loaded: &monochange_config::LoadedWorkspaceConfiguration,
+	inputs: &[(&str, &str)],
+	dry_run: bool,
+	context: &mut CliContext,
+) -> MonochangeResult<()> {
+	let cmd = synthetic_step_command_definition("publish-packages").unwrap();
+	let step_in = step_inputs(inputs);
+	let state = step_state(root, loaded, &cmd, &step_in, dry_run);
+	let mut progress = ProgressReporter::new(&cmd, dry_run, true, ProgressFormat::Auto);
+	context.dry_run = dry_run;
+	execute_publish_packages_step(&state, context, &mut progress).await?;
+	Ok(())
+}
+
+fn cohort_publish_mixed_global_cut_toml() -> &'static str {
+	r#"[source]
+provider = "github"
+owner = "acme"
+repo = "widgets"
+
+[source.releases]
+branches = ["release/*", "cuts/*"]
+enforce_for_publish = true
+
+[source.pull_requests]
+enabled = true
+strategy = "cut"
+base = "main"
+branch_prefix = "monochange/release"
+
+[source.pull_requests.cut]
+retention = "delete"
+
+[package.cli]
+path = "crates/cli"
+type = "cargo"
+version_format = "primary"
+publish = { enabled = false }
+
+[package.api]
+path = "crates/api"
+type = "cargo"
+publish = { enabled = false }
+
+[package.web]
+path = "crates/web"
+type = "cargo"
+publish = { enabled = false }
+
+[package.sdk]
+path = "crates/sdk"
+type = "cargo"
+publish = { enabled = false }
+
+[cohort.backend]
+members = ["api"]
+
+[cohort.backend.pull_requests.cut]
+branch_template = "cuts/{{ cohort }}-{{ cut_id }}"
+
+[cohort.sdk]
+members = ["sdk"]
+
+[cohort.sdk.pull_requests.cut]
+retention = "keep"
+
+[cohort.frontend]
+members = ["web"]
+
+[cohort.frontend.pull_requests]
+strategy = "rolling"
+"#
+}
+
+#[test]
+fn publish_release_scopes_cut_cleanup_to_actual_cohort_overrides_implicit_default_and_legacy() {
+	let _guard = TEST_ENV_LOCK
+		.lock()
+		.unwrap_or_else(std::sync::PoisonError::into_inner);
+	crate::tests::block_on_in_context(async {
+		let server = httpmock::MockServer::start_async().await;
+		let (_origin_dir, repo_dir, m1, _m2) =
+			init_cohort_cut_repo(cohort_publish_mixed_global_cut_toml());
+		let root = repo_dir.path();
+		let loaded = load_cohort_cut_test_config(root, &server.base_url());
+
+		// Commit live cut branches for implicit `default`, `backend`, `sdk` (`keep`),
+		// and a rolling branch for `frontend`.
+		let default_commit = commit_cohort_release_record(
+			root,
+			"release/default/v1.1.0",
+			&cohort_publish_record_json(None, Some(&m1), None, "cli", "primary", "v1.1.0", "1.1.0"),
+			"default-v1.1.0",
+			Some("v1.1.0"),
+			false,
+		);
+		let backend_commit = commit_cohort_release_record(
+			root,
+			"cuts/backend-api-v1.1.0",
+			&cohort_publish_record_json(
+				Some("backend"),
+				Some(&m1),
+				None,
+				"api",
+				"namespaced",
+				"api/v1.1.0",
+				"1.1.0",
+			),
+			"backend-api-v1.1.0",
+			Some("api/v1.1.0"),
+			false,
+		);
+		let sdk_commit = commit_cohort_release_record(
+			root,
+			"release/sdk/sdk-v1.1.0",
+			&cohort_publish_record_json(
+				Some("sdk"),
+				Some(&m1),
+				None,
+				"sdk",
+				"namespaced",
+				"sdk/v1.1.0",
+				"1.1.0",
+			),
+			"sdk-v1.1.0",
+			Some("sdk/v1.1.0"),
+			false,
+		);
+		let frontend_commit = commit_cohort_release_record(
+			root,
+			"release/frontend-rolling",
+			&cohort_publish_record_json(
+				Some("frontend"),
+				Some(&m1),
+				None,
+				"web",
+				"namespaced",
+				"web/v1.1.0",
+				"1.1.0",
+			),
+			"frontend-web-v1.1.0",
+			Some("web/v1.1.0"),
+			false,
+		);
+		// Synced bookkeeping commit for `backend` must not trigger cut branch cleanup.
+		let synced_backend_commit = commit_cohort_release_record(
+			root,
+			"release/synced-bookkeeping",
+			&cohort_publish_record_json(
+				Some("backend"),
+				Some(&m1),
+				Some(&backend_commit),
+				"api",
+				"namespaced",
+				"api/v1.1.0",
+				"1.1.0",
+			),
+			"synced-backend-api-v1.1.0",
+			None,
+			false,
+		);
+
+		let post_default =
+			mock_github_publish_release_endpoints(&server, "v1.1.0", false, Some("true")).await;
+		let post_backend_draft =
+			mock_github_publish_release_endpoints(&server, "api/v1.1.0", true, Some("false")).await;
+		let post_backend_live =
+			mock_github_publish_release_endpoints(&server, "api/v1.1.0", false, Some("false"))
+				.await;
+		let post_sdk =
+			mock_github_publish_release_endpoints(&server, "sdk/v1.1.0", false, Some("false"))
+				.await;
+		let post_frontend =
+			mock_github_publish_release_endpoints(&server, "web/v1.1.0", false, Some("false"))
+				.await;
+
+		let delete_default = mock_github_delete_ref(&server, "release/default/v1.1.0").await;
+		let delete_legacy_default = mock_github_delete_ref(&server, "release/v1.1.0").await;
+		let delete_backend = mock_github_delete_ref(&server, "cuts/backend-api-v1.1.0").await;
+		let delete_sdk = mock_github_delete_ref(&server, "release/sdk/sdk-v1.1.0").await;
+		let delete_frontend = mock_github_delete_ref(&server, "release/frontend/web-v1.1.0").await;
+
+		with_github_test_env(async {
+			// Public interim guard remains active on cohort+cut release planning steps.
+			let prepare_cmd = synthetic_step_command_definition("prepare-release").unwrap();
+			let guard_err = execute_cli_command_with_options(
+				root,
+				&loaded.configuration,
+				&prepare_cmd,
+				ExecuteCliCommandOptions {
+					dry_run: true,
+					quiet: true,
+					show_diff: false,
+					inputs: step_inputs(&[("cohort", "backend"), ("format", "json")]),
+					prepared_release_path: None,
+					progress_format: ProgressFormat::Auto,
+					progress: None,
+				},
+			)
+			.await
+			.expect_err("public interim guard must remain in place");
+			assert!(
+				guard_err
+					.to_string()
+					.contains("do not support `strategy = \"cut\"` yet"),
+				"{guard_err}"
+			);
+
+			// 1. Implicit `default` (multi-cut without explicit global template) deletes
+			// `release/default/v1.1.0` (never `release/v1.1.0`) and preserves `make_latest = true`.
+			let mut default_ctx = cli_context();
+			run_publish_release_step(
+				root,
+				&loaded,
+				&[("from-ref", &default_commit)],
+				false,
+				&mut default_ctx,
+			)
+			.await
+			.unwrap();
+			assert_eq!(default_ctx.published_cohort, None);
+			assert!(default_ctx.command_logs.iter().any(|log| {
+				log.contains("deleted published cut branch `release/default/v1.1.0`")
+			}));
+
+			// 2. Named `backend` with custom template and `draft = true` deletes `cuts/backend-api-v1.1.0`
+			// and preserves `draft = true` and `make_latest = false`.
+			let mut backend_ctx = cli_context();
+			run_publish_release_step(
+				root,
+				&loaded,
+				&[("from-ref", &backend_commit), ("draft", "true")],
+				false,
+				&mut backend_ctx,
+			)
+			.await
+			.unwrap();
+			assert_eq!(backend_ctx.published_cohort.as_deref(), Some("backend"));
+			assert!(backend_ctx.release_requests[0].draft);
+			assert!(backend_ctx.command_logs.iter().any(|log| {
+				log.contains("deleted published cut branch `cuts/backend-api-v1.1.0`")
+			}));
+
+			// 3. `sdk` (`retention = "keep"` override) and `frontend` (`strategy = "rolling"` override)
+			// publish releases but NEVER delete any cut branch.
+			let mut sdk_ctx = cli_context();
+			run_publish_release_step(
+				root,
+				&loaded,
+				&[("from-ref", &sdk_commit)],
+				false,
+				&mut sdk_ctx,
+			)
+			.await
+			.unwrap();
+			assert_eq!(sdk_ctx.published_cohort.as_deref(), Some("sdk"));
+			assert!(sdk_ctx.command_logs.is_empty());
+
+			let mut frontend_ctx = cli_context();
+			run_publish_release_step(
+				root,
+				&loaded,
+				&[("from-ref", &frontend_commit)],
+				false,
+				&mut frontend_ctx,
+			)
+			.await
+			.unwrap();
+			assert_eq!(frontend_ctx.published_cohort.as_deref(), Some("frontend"));
+			assert!(frontend_ctx.command_logs.is_empty());
+
+			// 4. Synced bookkeeping commit never deletes a cut branch.
+			let mut synced_ctx = cli_context();
+			run_publish_release_step(
+				root,
+				&loaded,
+				&[("from-ref", &synced_backend_commit)],
+				false,
+				&mut synced_ctx,
+			)
+			.await
+			.unwrap();
+			assert!(synced_ctx.command_logs.is_empty());
+
+			// 5. Prepared release in the same workflow deletes only the prepared cohort's cut branch
+			// (dry-run makes zero provider calls).
+			let backend_selector =
+				monochange_core::cohort::CohortSelector::named("backend").unwrap();
+			let mut prepared_dry_ctx = cli_context();
+			prepared_dry_ctx.prepared_cohort = Some(backend_selector.clone());
+			prepared_dry_ctx.prepared_release = Some(cohort_prepared_release_for("api", "1.1.0"));
+			run_publish_release_step(
+				root,
+				&loaded,
+				&[("from-ref", &backend_commit)],
+				true,
+				&mut prepared_dry_ctx,
+			)
+			.await
+			.unwrap();
+			assert!(prepared_dry_ctx.command_logs.is_empty());
+
+			let mut prepared_live_ctx = cli_context();
+			prepared_live_ctx.prepared_cohort = Some(backend_selector);
+			prepared_live_ctx.prepared_release = Some(cohort_prepared_release_for("api", "1.1.0"));
+			run_publish_release_step(
+				root,
+				&loaded,
+				&[("from-ref", &backend_commit)],
+				false,
+				&mut prepared_live_ctx,
+			)
+			.await
+			.unwrap();
+			assert!(prepared_live_ctx.command_logs.iter().any(|log| {
+				log.contains("deleted published cut branch `cuts/backend-api-v1.1.0`")
+			}));
+		})
+		.await;
+
+		post_default.assert_calls_async(1).await;
+		post_backend_draft.assert_calls_async(1).await;
+		post_backend_live.assert_calls_async(2).await;
+		post_sdk.assert_calls_async(1).await;
+		post_frontend.assert_calls_async(1).await;
+		delete_default.assert_calls_async(1).await;
+		delete_legacy_default.assert_calls_async(0).await;
+		delete_backend.assert_calls_async(2).await;
+		delete_sdk.assert_calls_async(0).await;
+		delete_frontend.assert_calls_async(0).await;
+
+		// 6. Global `rolling` with named cohort `backend` overriding `strategy = "cut"` + `retention = "delete"`,
+		// plus same-version sibling `sdk` (`1.1.0`) also overriding `cut` + `delete`:
+		// each deletes only its own cut branch, while rolling `default` deletes nothing.
+		let rolling_base_toml = r#"[source]
+provider = "github"
+owner = "acme"
+repo = "widgets"
+
+[source.releases]
+branches = ["release/*", "main"]
+enforce_for_publish = true
+
+[source.pull_requests]
+enabled = true
+strategy = "rolling"
+base = "main"
+branch_prefix = "monochange/release"
+
+[source.pull_requests.cut]
+retention = "keep"
+
+[package.cli]
+path = "crates/cli"
+type = "cargo"
+version_format = "primary"
+publish = { enabled = false }
+
+[package.api]
+path = "crates/api"
+type = "cargo"
+publish = { enabled = false }
+
+[package.web]
+path = "crates/web"
+type = "cargo"
+publish = { enabled = false }
+
+[package.sdk]
+path = "crates/sdk"
+type = "cargo"
+publish = { enabled = false }
+
+[cohort.backend]
+members = ["api"]
+
+[cohort.backend.pull_requests]
+strategy = "cut"
+
+[cohort.backend.pull_requests.cut]
+retention = "delete"
+
+[cohort.sdk]
+members = ["sdk"]
+
+[cohort.sdk.pull_requests]
+strategy = "cut"
+
+[cohort.sdk.pull_requests.cut]
+retention = "delete"
+"#;
+		let rolling_server = httpmock::MockServer::start_async().await;
+		let (_origin2, repo2, m1_2, _m2_2) = init_cohort_cut_repo(rolling_base_toml);
+		let root2 = repo2.path();
+		let loaded2 = load_cohort_cut_test_config(root2, &rolling_server.base_url());
+
+		let b_commit = commit_cohort_release_record(
+			root2,
+			"release/backend/api-v1.1.0",
+			&cohort_publish_record_json(
+				Some("backend"),
+				Some(&m1_2),
+				None,
+				"api",
+				"namespaced",
+				"api/v1.1.0",
+				"1.1.0",
+			),
+			"backend-api-v1.1.0",
+			Some("api/v1.1.0"),
+			false,
+		);
+		let s_commit = commit_cohort_release_record(
+			root2,
+			"release/sdk/sdk-v1.1.0",
+			&cohort_publish_record_json(
+				Some("sdk"),
+				Some(&m1_2),
+				None,
+				"sdk",
+				"namespaced",
+				"sdk/v1.1.0",
+				"1.1.0",
+			),
+			"sdk-v1.1.0",
+			Some("sdk/v1.1.0"),
+			false,
+		);
+		let d_commit = commit_cohort_release_record(
+			root2,
+			"main",
+			&cohort_publish_record_json(None, None, None, "cli", "primary", "v1.1.0", "1.1.0"),
+			"default-v1.1.0",
+			Some("v1.1.0"),
+			false,
+		);
+
+		let post_b = mock_github_publish_release_endpoints(
+			&rolling_server,
+			"api/v1.1.0",
+			false,
+			Some("false"),
+		)
+		.await;
+		let post_s = mock_github_publish_release_endpoints(
+			&rolling_server,
+			"sdk/v1.1.0",
+			false,
+			Some("false"),
+		)
+		.await;
+		let post_d =
+			mock_github_publish_release_endpoints(&rolling_server, "v1.1.0", false, Some("true"))
+				.await;
+		let del_b = mock_github_delete_ref(&rolling_server, "release/backend/api-v1.1.0").await;
+		let del_s = mock_github_delete_ref(&rolling_server, "release/sdk/sdk-v1.1.0").await;
+		let del_d = mock_github_delete_ref(&rolling_server, "release/v1.1.0").await;
+
+		with_github_test_env(async {
+			let mut ctx = cli_context();
+			run_publish_release_step(root2, &loaded2, &[("from-ref", &b_commit)], false, &mut ctx)
+				.await
+				.unwrap();
+			del_b.assert_calls_async(1).await;
+			del_s.assert_calls_async(0).await;
+
+			let mut ctx = cli_context();
+			run_publish_release_step(root2, &loaded2, &[("from-ref", &s_commit)], false, &mut ctx)
+				.await
+				.unwrap();
+			del_b.assert_calls_async(1).await;
+			del_s.assert_calls_async(1).await;
+
+			let mut ctx = cli_context();
+			run_publish_release_step(root2, &loaded2, &[("from-ref", &d_commit)], false, &mut ctx)
+				.await
+				.unwrap();
+		})
+		.await;
+		post_b.assert_calls_async(1).await;
+		post_s.assert_calls_async(1).await;
+		post_d.assert_calls_async(1).await;
+		del_d.assert_calls_async(0).await;
+
+		// 7. Legacy no-cohort workspace preserves unscoped `release/v1.1.0` cleanup and omits `make_latest`.
+		let legacy_toml = r#"[source]
+provider = "github"
+owner = "acme"
+repo = "widgets"
+
+[source.releases]
+branches = ["release/*"]
+enforce_for_publish = true
+
+[source.pull_requests]
+enabled = true
+strategy = "cut"
+base = "main"
+branch_prefix = "monochange/release"
+
+[source.pull_requests.cut]
+retention = "delete"
+
+[package.cli]
+path = "crates/cli"
+type = "cargo"
+version_format = "primary"
+publish = { enabled = false }
+"#;
+		let legacy_server = httpmock::MockServer::start_async().await;
+		let (_origin3, repo3, m1_3, _m2_3) = init_cohort_cut_repo(legacy_toml);
+		let root3 = repo3.path();
+		let legacy_loaded = load_cohort_cut_test_config(root3, &legacy_server.base_url());
+		let legacy_commit = commit_cohort_release_record(
+			root3,
+			"release/v1.1.0",
+			&cohort_publish_record_json(
+				None,
+				Some(&m1_3),
+				None,
+				"cli",
+				"primary",
+				"v1.1.0",
+				"1.1.0",
+			),
+			"legacy-v1.1.0",
+			Some("v1.1.0"),
+			false,
+		);
+		let post_legacy =
+			mock_github_publish_release_endpoints(&legacy_server, "v1.1.0", false, None).await;
+		let del_legacy = mock_github_delete_ref(&legacy_server, "release/v1.1.0").await;
+
+		with_github_test_env(async {
+			let mut ctx = cli_context();
+			run_publish_release_step(
+				root3,
+				&legacy_loaded,
+				&[("from-ref", &legacy_commit)],
+				false,
+				&mut ctx,
+			)
+			.await
+			.unwrap();
+			assert!(
+				ctx.command_logs
+					.iter()
+					.any(|log| { log.contains("deleted published cut branch `release/v1.1.0`") })
+			);
+		})
+		.await;
+		post_legacy.assert_calls_async(1).await;
+		del_legacy.assert_calls_async(1).await;
+	});
+}
+
+#[test]
+fn publish_release_fails_before_provider_writes_on_invalid_identity_template_or_mismatched_ref() {
+	let _guard = TEST_ENV_LOCK
+		.lock()
+		.unwrap_or_else(std::sync::PoisonError::into_inner);
+	crate::tests::block_on_in_context(async {
+		let server = httpmock::MockServer::start_async().await;
+		let (_origin_dir, repo_dir, m1, _m2) =
+			init_cohort_cut_repo(cohort_publish_mixed_global_cut_toml());
+		let root = repo_dir.path();
+		let loaded = load_cohort_cut_test_config(root, &server.base_url());
+
+		// Any HTTP write attempt MUST fail the assertions at the end.
+		let any_post = server
+			.mock_async(|when, then| {
+				when.method(httpmock::Method::POST);
+				then.status(201).json_body(serde_json::json!({
+					"id": 999,
+					"html_url": "https://github.com/acme/widgets/releases/tag/unexpected"
+				}));
+			})
+			.await;
+		let any_delete = server
+			.mock_async(|when, then| {
+				when.method(httpmock::Method::DELETE);
+				then.status(204);
+			})
+			.await;
+
+		let unknown_record_commit = commit_cohort_release_record(
+			root,
+			"release/ghost/v1.1.0",
+			&cohort_publish_record_json(
+				Some("ghost"),
+				Some(&m1),
+				None,
+				"api",
+				"namespaced",
+				"ghost/v1.1.0",
+				"1.1.0",
+			),
+			"ghost-v1.1.0",
+			Some("ghost/v1.1.0"),
+			false,
+		);
+		let reserved_default_commit = commit_cohort_release_record(
+			root,
+			"release/bad-default/v1.1.0",
+			&cohort_publish_record_json(
+				Some("default"),
+				Some(&m1),
+				None,
+				"cli",
+				"primary",
+				"v1.1.0",
+				"1.1.0",
+			),
+			"bad-default-v1.1.0",
+			None,
+			false,
+		);
+		let invalid_id_commit = commit_cohort_release_record(
+			root,
+			"release/bad-id/v1.1.0",
+			&cohort_publish_record_json(
+				Some("Bad_Id"),
+				Some(&m1),
+				None,
+				"api",
+				"namespaced",
+				"bad/v1.1.0",
+				"1.1.0",
+			),
+			"bad-id-v1.1.0",
+			None,
+			false,
+		);
+		let backend_commit = commit_cohort_release_record(
+			root,
+			"cuts/backend-api-v1.1.0",
+			&cohort_publish_record_json(
+				Some("backend"),
+				Some(&m1),
+				None,
+				"api",
+				"namespaced",
+				"api/v1.1.0",
+				"1.1.0",
+			),
+			"backend-api-v1.1.0",
+			Some("api/v1.1.0"),
+			false,
+		);
+		let sdk_commit = commit_cohort_release_record(
+			root,
+			"release/sdk/sdk-v1.1.0",
+			&cohort_publish_record_json(
+				Some("sdk"),
+				Some(&m1),
+				None,
+				"sdk",
+				"namespaced",
+				"sdk/v1.1.0",
+				"1.1.0",
+			),
+			"sdk-v1.1.0",
+			Some("sdk/v1.1.0"),
+			false,
+		);
+		let frontend_deleted_commit = commit_cohort_release_record(
+			root,
+			"release/frontend/web-v1.1.0",
+			&cohort_publish_record_json(
+				Some("frontend"),
+				Some(&m1),
+				None,
+				"web",
+				"namespaced",
+				"web/v1.1.0",
+				"1.1.0",
+			),
+			"frontend-web-v1.1.0",
+			Some("web/v1.1.0"),
+			true,
+		);
+
+		with_github_test_env(async {
+			// 1. Unknown record cohort fails before provider writes.
+			let mut ctx = cli_context();
+			let err = run_publish_release_step(
+				root,
+				&loaded,
+				&[("from-ref", &unknown_record_commit)],
+				false,
+				&mut ctx,
+			)
+			.await
+			.expect_err("unknown record cohort must fail")
+			.to_string();
+			assert!(err.contains("unknown release cohort `ghost`"), "{err}");
+
+			// 2. Reserved `"default"` and malformed record cohort ids fail before provider writes.
+			for (label, commit) in [
+				("reserved default", &reserved_default_commit),
+				("invalid format", &invalid_id_commit),
+			] {
+				let mut ctx = cli_context();
+				let err = run_publish_release_step(
+					root,
+					&loaded,
+					&[("from-ref", commit)],
+					false,
+					&mut ctx,
+				)
+				.await
+				.expect_err(label)
+				.to_string();
+				assert!(
+					err.contains("invalid release record cohort"),
+					"{label}: {err}"
+				);
+			}
+
+			// 3. Prepared release with missing or unknown `prepared_cohort` fails before writes.
+			let mut missing_cohort_ctx = cli_context();
+			missing_cohort_ctx.prepared_release = Some(cohort_prepared_release_for("api", "1.1.0"));
+			let missing_err = run_publish_release_step(
+				root,
+				&loaded,
+				&[("from-ref", &backend_commit)],
+				false,
+				&mut missing_cohort_ctx,
+			)
+			.await
+			.expect_err("missing prepared cohort must fail")
+			.to_string();
+			assert!(
+				missing_err.contains("missing cohort identity"),
+				"{missing_err}"
+			);
+
+			let mut unknown_prepared_ctx = cli_context();
+			unknown_prepared_ctx.prepared_cohort =
+				Some(monochange_core::cohort::CohortSelector::named("ghost").unwrap());
+			unknown_prepared_ctx.prepared_release =
+				Some(cohort_prepared_release_for("api", "1.1.0"));
+			let unknown_prepared_err = run_publish_release_step(
+				root,
+				&loaded,
+				&[("from-ref", &backend_commit)],
+				false,
+				&mut unknown_prepared_ctx,
+			)
+			.await
+			.expect_err("unknown prepared cohort must fail")
+			.to_string();
+			assert!(
+				unknown_prepared_err.contains("unknown release cohort `ghost`"),
+				"{unknown_prepared_err}"
+			);
+
+			// 4. Invalid branch template fails in preflight `resolve_cohort_cut_branches` before writes.
+			let mut bad_template_loaded = loaded.clone();
+			bad_template_loaded
+				.resolved_cohorts
+				.iter_mut()
+				.find(|cohort| cohort.id == "backend")
+				.unwrap()
+				.pull_requests
+				.cut
+				.branch_template = "release/{{ unsupported }}/{{ cut_id }}".to_string();
+			let mut bad_tpl_ctx = cli_context();
+			let bad_tpl_err = run_publish_release_step(
+				root,
+				&bad_template_loaded,
+				&[("from-ref", &backend_commit)],
+				false,
+				&mut bad_tpl_ctx,
+			)
+			.await
+			.expect_err("invalid cut branch template must fail before writes")
+			.to_string();
+			assert!(
+				bad_tpl_err.contains("unsupported placeholder"),
+				"{bad_tpl_err}"
+			);
+
+			// 5. Mismatched explicit `from-ref` on a prepared release fails before writes
+			// (same-version sibling `sdk` commit supplied for prepared `backend` release).
+			let mut mismatched_ref_ctx = cli_context();
+			mismatched_ref_ctx.prepared_cohort =
+				Some(monochange_core::cohort::CohortSelector::named("backend").unwrap());
+			mismatched_ref_ctx.prepared_release = Some(cohort_prepared_release_for("api", "1.1.0"));
+			let mismatched_err = run_publish_release_step(
+				root,
+				&loaded,
+				&[("from-ref", &sdk_commit)],
+				false,
+				&mut mismatched_ref_ctx,
+			)
+			.await
+			.expect_err("mismatched sibling ref must fail before writes")
+			.to_string();
+			assert!(
+				mismatched_err.contains(
+					"belongs to cohort `sdk`, which does not match prepared cohort `backend`"
+				),
+				"{mismatched_err}"
+			);
+
+			// 6. Rolling override (`frontend`) under global cut fails branch verification on deleted branch before writes.
+			let mut rolling_deleted_ctx = cli_context();
+			let rolling_err = run_publish_release_step(
+				root,
+				&loaded,
+				&[("from-ref", &frontend_deleted_commit)],
+				false,
+				&mut rolling_deleted_ctx,
+			)
+			.await
+			.expect_err("rolling override on deleted branch must fail before writes")
+			.to_string();
+			assert!(
+				rolling_err.contains("is not reachable from any configured release branch pattern"),
+				"{rolling_err}"
+			);
+
+			// 7. Named cohort record in legacy no-cohort workspace fails before writes.
+			let legacy_loaded = monochange_config::LoadedWorkspaceConfiguration {
+				configuration: loaded.configuration.clone(),
+				cohorts: Vec::new(),
+				resolved_cohorts: Vec::new(),
+			};
+			let mut legacy_named_ctx = cli_context();
+			let legacy_named_err = run_publish_release_step(
+				root,
+				&legacy_loaded,
+				&[("from-ref", &backend_commit)],
+				false,
+				&mut legacy_named_ctx,
+			)
+			.await
+			.expect_err("named cohort record in legacy workspace must fail before writes")
+			.to_string();
+			assert!(
+				legacy_named_err.contains("does not declare any release cohorts"),
+				"{legacy_named_err}"
+			);
+		})
+		.await;
+
+		any_post.assert_calls_async(0).await;
+		any_delete.assert_calls_async(0).await;
+	});
+}
+
+#[test]
+fn publish_packages_and_publish_release_verify_deleted_cut_retries_consistently() {
+	let _guard = TEST_ENV_LOCK
+		.lock()
+		.unwrap_or_else(std::sync::PoisonError::into_inner);
+	crate::tests::block_on_in_context(async {
+		let server = httpmock::MockServer::start_async().await;
+		let (_origin_dir, repo_dir, m1, _m2) =
+			init_cohort_cut_repo(cohort_publish_mixed_global_cut_toml());
+		let root = repo_dir.path();
+		let loaded = load_cohort_cut_test_config(root, &server.base_url());
+
+		// Create and delete cut branches for implicit `default`, `backend`, `sdk` (`keep`), and `frontend` (`rolling`).
+		let default_commit = commit_cohort_release_record(
+			root,
+			"release/default/v1.1.0",
+			&cohort_publish_record_json(None, Some(&m1), None, "cli", "primary", "v1.1.0", "1.1.0"),
+			"default-v1.1.0",
+			Some("v1.1.0"),
+			true,
+		);
+		let backend_commit = commit_cohort_release_record(
+			root,
+			"cuts/backend-api-v1.1.0",
+			&cohort_publish_record_json(
+				Some("backend"),
+				Some(&m1),
+				None,
+				"api",
+				"namespaced",
+				"api/v1.1.0",
+				"1.1.0",
+			),
+			"backend-api-v1.1.0",
+			Some("api/v1.1.0"),
+			true,
+		);
+		let sdk_commit = commit_cohort_release_record(
+			root,
+			"release/sdk/sdk-v1.1.0",
+			&cohort_publish_record_json(
+				Some("sdk"),
+				Some(&m1),
+				None,
+				"sdk",
+				"namespaced",
+				"sdk/v1.1.0",
+				"1.1.0",
+			),
+			"sdk-v1.1.0",
+			Some("sdk/v1.1.0"),
+			true,
+		);
+		let frontend_commit = commit_cohort_release_record(
+			root,
+			"release/frontend/web-v1.1.0",
+			&cohort_publish_record_json(
+				Some("frontend"),
+				Some(&m1),
+				None,
+				"web",
+				"namespaced",
+				"web/v1.1.0",
+				"1.1.0",
+			),
+			"frontend-web-v1.1.0",
+			Some("web/v1.1.0"),
+			true,
+		);
+
+		let post_default =
+			mock_github_publish_release_endpoints(&server, "v1.1.0", false, Some("true")).await;
+		let post_backend =
+			mock_github_publish_release_endpoints(&server, "api/v1.1.0", false, Some("false"))
+				.await;
+		// Deleted cut branches return 404 on retry cleanup (`Ok(false)`).
+		for branch in ["release/default/v1.1.0", "cuts/backend-api-v1.1.0"] {
+			let path = format!("/repos/acme/widgets/git/refs/heads/{branch}");
+			server
+				.mock_async(move |when, then| {
+					when.method(httpmock::Method::DELETE).path(&path);
+					then.status(404);
+				})
+				.await;
+		}
+
+		with_github_test_env(async {
+			// Positive retries: implicit `default` and named `backend` pass BOTH steps.
+			for (tag, commit, expected_cohort) in [
+				("v1.1.0", &default_commit, None),
+				("api/v1.1.0", &backend_commit, Some("backend")),
+			] {
+				run_test_git(root, &["checkout", "--detach", commit]);
+
+				let mut rel_ctx = cli_context();
+				run_publish_release_step(root, &loaded, &[("from-ref", tag)], false, &mut rel_ctx)
+					.await
+					.unwrap_or_else(|err| panic!("PublishRelease retry failed for {tag}: {err}"));
+				assert_eq!(rel_ctx.published_cohort.as_deref(), expected_cohort);
+
+				let mut pkg_ctx = cli_context();
+				run_publish_packages_step(root, &loaded, &[("from", tag)], false, &mut pkg_ctx)
+					.await
+					.unwrap_or_else(|err| panic!("PublishPackages retry failed for {tag}: {err}"));
+				assert_eq!(pkg_ctx.published_cohort.as_deref(), expected_cohort);
+			}
+
+			// Negative retries: `sdk` (`keep`) and `frontend` (`rolling`) fail BOTH steps.
+			for (label, tag, commit) in [
+				("sdk keep", "sdk/v1.1.0", &sdk_commit),
+				("frontend rolling", "web/v1.1.0", &frontend_commit),
+			] {
+				run_test_git(root, &["checkout", "--detach", commit]);
+
+				let mut rel_ctx = cli_context();
+				assert!(
+					run_publish_release_step(
+						root,
+						&loaded,
+						&[("from-ref", tag)],
+						false,
+						&mut rel_ctx,
+					)
+					.await
+					.is_err(),
+					"PublishRelease must reject {label}"
+				);
+
+				let mut pkg_ctx = cli_context();
+				assert!(
+					run_publish_packages_step(root, &loaded, &[("from", tag)], false, &mut pkg_ctx)
+						.await
+						.is_err(),
+					"PublishPackages must reject {label}"
+				);
+			}
+
+			// Same-version sibling mismatch on prepared `PublishPackages` (checked out at `backend`
+			// deleted cut, but prepared release belongs to `sdk`) fails closed.
+			run_test_git(root, &["checkout", "--detach", &backend_commit]);
+			let mut sibling_pkg_ctx = cli_context();
+			sibling_pkg_ctx.prepared_cohort =
+				Some(monochange_core::cohort::CohortSelector::named("sdk").unwrap());
+			sibling_pkg_ctx.prepared_release = Some(cohort_prepared_release_for("sdk", "1.1.0"));
+			let sibling_err = run_publish_packages_step(
+				root,
+				&loaded,
+				&[("from", "api/v1.1.0")],
+				false,
+				&mut sibling_pkg_ctx,
+			)
+			.await
+			.expect_err("prepared PublishPackages must reject sibling deleted cut")
+			.to_string();
+			assert!(
+				sibling_err.contains("is not reachable from any configured release branch pattern"),
+				"{sibling_err}"
+			);
+
+			// Existing explicit `from` checkout safety check stays intact for `PublishPackages`.
+			run_test_git(root, &["checkout", "main"]);
+			let mut checkout_mismatch_ctx = cli_context();
+			let checkout_err = run_publish_packages_step(
+				root,
+				&loaded,
+				&[("from", "api/v1.1.0")],
+				false,
+				&mut checkout_mismatch_ctx,
+			)
+			.await
+			.expect_err("explicit `from` must still require matching checkout")
+			.to_string();
+			assert!(
+				checkout_err.contains("selects the release record and does not check out source"),
+				"{checkout_err}"
+			);
+		})
+		.await;
+
+		post_default.assert_calls_async(1).await;
+		post_backend.assert_calls_async(1).await;
+	});
+}
+
+#[test]
+fn publish_release_never_deletes_cut_from_ancestor_ambiguous_synced_or_mismatching_records() {
+	let _guard = TEST_ENV_LOCK
+		.lock()
+		.unwrap_or_else(std::sync::PoisonError::into_inner);
+	crate::tests::block_on_in_context(async {
+		let server = httpmock::MockServer::start_async().await;
+		let (_origin_dir, repo_dir, m1, _m2) =
+			init_cohort_cut_repo(cohort_publish_mixed_global_cut_toml());
+		let root = repo_dir.path();
+		let loaded_enforced = load_cohort_cut_test_config(root, &server.base_url());
+		let mut loaded_disabled = loaded_enforced.clone();
+		loaded_disabled
+			.configuration
+			.source
+			.as_mut()
+			.unwrap()
+			.releases
+			.enforce_for_publish = false;
+
+		// 1. Ancestor record: old `backend` cut behind a newer unrelated commit on an allowed branch.
+		let backend_cut_commit = commit_cohort_release_record(
+			root,
+			"cuts/backend-api-v1.1.0",
+			&cohort_publish_record_json(
+				Some("backend"),
+				Some(&m1),
+				None,
+				"api",
+				"namespaced",
+				"api/v1.1.0",
+				"1.1.0",
+			),
+			"backend-api-v1.1.0",
+			Some("api/v1.1.0"),
+			false,
+		);
+		fs::write(root.join("unrelated.txt"), "after cut\n").unwrap();
+		run_test_git(root, &["add", "unrelated.txt"]);
+		run_test_git(root, &["commit", "-m", "chore: unrelated commit after cut"]);
+		let ancestor_ref_commit = run_test_git(root, &["rev-parse", "HEAD"]);
+
+		// 2. Ambiguous commit: both `default` and `backend` records on the same commit on an allowed branch.
+		run_test_git(root, &["checkout", "main"]);
+		run_test_git(root, &["checkout", "-B", "release/ambiguous-cut"]);
+		let default_rec =
+			cohort_publish_record_json(None, Some(&m1), None, "cli", "primary", "v1.1.0", "1.1.0");
+		let backend_rec = cohort_publish_record_json(
+			Some("backend"),
+			Some(&m1),
+			None,
+			"api",
+			"namespaced",
+			"api/v1.1.0",
+			"1.1.0",
+		);
+		fs::create_dir_all(root.join(".monochange/releases/default-ambig")).unwrap();
+		fs::write(
+			root.join(".monochange/releases/default-ambig/release.json"),
+			serde_json::to_string_pretty(&default_rec).unwrap(),
+		)
+		.unwrap();
+		fs::create_dir_all(root.join(".monochange/releases/backend-ambig")).unwrap();
+		fs::write(
+			root.join(".monochange/releases/backend-ambig/release.json"),
+			serde_json::to_string_pretty(&backend_rec).unwrap(),
+		)
+		.unwrap();
+		run_test_git(root, &["add", ".monochange/releases"]);
+		run_test_git(root, &["commit", "-m", "chore(release): ambiguous"]);
+		let ambiguous_commit = run_test_git(root, &["rev-parse", "HEAD"]);
+
+		// 3. Synced bookkeeping commit on an allowed branch.
+		let synced_commit = commit_cohort_release_record(
+			root,
+			"release/synced-backend",
+			&cohort_publish_record_json(
+				Some("backend"),
+				Some(&m1),
+				Some(&backend_cut_commit),
+				"api",
+				"namespaced",
+				"api/v1.1.0",
+				"1.1.0",
+			),
+			"synced-backend",
+			None,
+			false,
+		);
+
+		// 4. Cut record without `cut_base_commit` on an allowed branch.
+		let no_cut_base_commit = commit_cohort_release_record(
+			root,
+			"cuts/backend-no-base",
+			&cohort_publish_record_json(
+				Some("backend"),
+				None,
+				None,
+				"api",
+				"namespaced",
+				"api/v1.1.0",
+				"1.1.0",
+			),
+			"backend-no-base",
+			None,
+			false,
+		);
+
+		// 5. Exact `sdk` cut commit (for prepared-release cohort mismatch with `enforce_for_publish = { enabled = false }`).
+		let sdk_commit = commit_cohort_release_record(
+			root,
+			"release/sdk/sdk-v1.1.0",
+			&cohort_publish_record_json(
+				Some("sdk"),
+				Some(&m1),
+				None,
+				"sdk",
+				"namespaced",
+				"sdk/v1.1.0",
+				"1.1.0",
+			),
+			"sdk-v1.1.0",
+			Some("sdk/v1.1.0"),
+			false,
+		);
+
+		let post_api_110 =
+			mock_github_publish_release_endpoints(&server, "api/v1.1.0", false, Some("false"))
+				.await;
+		let post_api_120 =
+			mock_github_publish_release_endpoints(&server, "api/v1.2.0", false, Some("false"))
+				.await;
+		let post_default =
+			mock_github_publish_release_endpoints(&server, "v1.1.0", false, Some("true")).await;
+		let any_delete = server
+			.mock_async(|when, then| {
+				when.method(httpmock::Method::DELETE);
+				then.status(204);
+			})
+			.await;
+
+		let backend_selector = monochange_core::cohort::CohortSelector::named("backend").unwrap();
+
+		with_github_test_env(async {
+			// Both with normal branch verification passing AND with `enforce_for_publish = { enabled = false }`,
+			// ancestor, ambiguous, synced, and missing-cut-base records MUST NOT delete any cut branch.
+			for loaded in [&loaded_enforced, &loaded_disabled] {
+				for commit in [
+					&ancestor_ref_commit,
+					&ambiguous_commit,
+					&synced_commit,
+					&no_cut_base_commit,
+				] {
+					let mut ctx = cli_context();
+					run_publish_release_step(
+						root,
+						loaded,
+						&[("from-ref", commit)],
+						false,
+						&mut ctx,
+					)
+					.await
+					.unwrap();
+					assert!(
+						ctx.command_logs.is_empty(),
+						"must not delete cut branch for {commit}: {:?}",
+						ctx.command_logs
+					);
+				}
+			}
+
+			// Mismatching prepared release (`backend` 1.2.0) checked out at `backend` 1.1.0 cut commit:
+			// `from-ref` matches cohort `backend`, but record's cut branch is `cuts/backend-api-v1.1.0`
+			// != `cuts/backend-api-v1.2.0`, so NO branch deletion may happen.
+			run_test_git(root, &["checkout", &backend_cut_commit]);
+			let mut version_mismatch_ctx = cli_context();
+			version_mismatch_ctx.prepared_cohort = Some(backend_selector.clone());
+			version_mismatch_ctx.prepared_release =
+				Some(cohort_prepared_release_for("api", "1.2.0"));
+			run_publish_release_step(
+				root,
+				&loaded_enforced,
+				&[("from-ref", &backend_cut_commit)],
+				false,
+				&mut version_mismatch_ctx,
+			)
+			.await
+			.unwrap();
+			assert!(version_mismatch_ctx.command_logs.is_empty());
+
+			// Mismatching prepared release (`backend` 1.1.0) on `sdk` commit without explicit `from-ref`
+			// when `enforce_for_publish = { enabled = false }`: publishes prepared release, NEVER deletes any branch.
+			run_test_git(root, &["checkout", &sdk_commit]);
+			let mut cohort_mismatch_ctx = cli_context();
+			cohort_mismatch_ctx.prepared_cohort = Some(backend_selector.clone());
+			cohort_mismatch_ctx.prepared_release =
+				Some(cohort_prepared_release_for("api", "1.1.0"));
+			run_publish_release_step(root, &loaded_disabled, &[], false, &mut cohort_mismatch_ctx)
+				.await
+				.unwrap();
+			assert!(cohort_mismatch_ctx.command_logs.is_empty());
+
+			// Intentional dry-run preview from `main` (no cut record at HEAD) continues to work.
+			run_test_git(root, &["checkout", "main"]);
+			let mut preview_ctx = cli_context();
+			preview_ctx.prepared_cohort = Some(backend_selector);
+			preview_ctx.prepared_release = Some(cohort_prepared_release_for("api", "1.2.0"));
+			run_publish_release_step(root, &loaded_enforced, &[], true, &mut preview_ctx)
+				.await
+				.unwrap();
+			assert_eq!(preview_ctx.release_requests.len(), 1);
+			assert!(preview_ctx.command_logs.is_empty());
+		})
+		.await;
+
+		post_api_110.assert_calls_async(7).await;
+		post_api_120.assert_calls_async(1).await;
+		post_default.assert_calls_async(2).await;
+		any_delete.assert_calls_async(0).await;
+	});
+}

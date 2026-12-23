@@ -2,19 +2,23 @@ use std::fmt::Write as _;
 use std::path::Path;
 
 use glob::Pattern;
+use monochange_config::LoadedWorkspaceConfiguration;
 use monochange_core::MonochangeError;
 use monochange_core::MonochangeResult;
 use monochange_core::PrereleaseConfiguration;
 use monochange_core::ProviderReleaseSettings;
 use monochange_core::ReleaseRecord;
 use monochange_core::SourceConfiguration;
+use monochange_core::cohort::CohortSelector;
 use monochange_core::release_record_tag_names;
+use monochange_hosting::cut::resolve_cohort_cut_branches;
 use monochange_hosting::cut::resolve_cut_branches;
 use serde::Serialize;
 
+use crate::cohort;
 use crate::git_support;
 use crate::release_artifacts::build_release_manifest_from_record;
-use crate::release_record::discover_release_record;
+use crate::release_record::discover_release_record_at_commit_any_cohort;
 
 #[derive(Debug, Clone, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -43,13 +47,74 @@ pub(crate) async fn verify_release_ref_for_tags(
 	verify_release_ref(root, &policy, ref_name).await.map(Some)
 }
 
+pub(crate) fn is_configured_cohort(
+	loaded_cohorts: &LoadedWorkspaceConfiguration,
+	cohort: &CohortSelector,
+) -> bool {
+	if !loaded_cohorts.has_cohorts() {
+		return cohort.is_default();
+	}
+
+	match cohort.as_named() {
+		None => true,
+		Some(id) => {
+			loaded_cohorts
+				.cohorts
+				.iter()
+				.any(|definition| definition.id == id)
+		}
+	}
+}
+
+pub(crate) fn validate_configured_cohort(
+	loaded_cohorts: &LoadedWorkspaceConfiguration,
+	cohort: &CohortSelector,
+) -> MonochangeResult<()> {
+	if is_configured_cohort(loaded_cohorts, cohort) {
+		return Ok(());
+	}
+
+	if !loaded_cohorts.has_cohorts() {
+		return Err(MonochangeError::Config(format!(
+			"unknown release cohort `{cohort}`: this workspace does not declare any release cohorts"
+		)));
+	}
+
+	let valid_list = loaded_cohorts.valid_concrete_cohort_ids().join(", ");
+	Err(MonochangeError::Config(format!(
+		"unknown release cohort `{cohort}`; configured cohorts are: {valid_list}"
+	)))
+}
+
+pub(crate) fn parse_configured_record_cohort(
+	loaded_cohorts: &LoadedWorkspaceConfiguration,
+	raw_cohort: Option<&str>,
+) -> MonochangeResult<CohortSelector> {
+	let cohort = match raw_cohort {
+		None => CohortSelector::Default,
+		Some(raw) => {
+			CohortSelector::named(raw).map_err(|error| {
+				MonochangeError::Config(format!("invalid release record cohort: {error}"))
+			})?
+		}
+	};
+
+	validate_configured_cohort(loaded_cohorts, &cohort)?;
+	Ok(cohort)
+}
+
 pub(crate) async fn verify_release_ref_for_publish(
 	root: &Path,
-	source: Option<&SourceConfiguration>,
+	loaded_cohorts: &LoadedWorkspaceConfiguration,
+	expected_cohort: Option<&CohortSelector>,
 	prerelease: &PrereleaseConfiguration,
 	ref_name: &str,
 ) -> MonochangeResult<Option<ReleaseBranchVerificationReport>> {
-	let Some(source) = source else {
+	if let Some(cohort) = expected_cohort {
+		validate_configured_cohort(loaded_cohorts, cohort)?;
+	}
+
+	let Some(source) = loaded_cohorts.configuration.source.as_ref() else {
 		return Ok(None);
 	};
 
@@ -61,14 +126,22 @@ pub(crate) async fn verify_release_ref_for_publish(
 	match verify_release_ref(root, &policy, ref_name).await {
 		Ok(report) => Ok(Some(report)),
 		Err(primary_error)
-			if source.pull_requests.strategy.is_cut()
-				&& matches!(
-					source.pull_requests.cut.retention,
-					monochange_core::CutBranchRetention::Delete
-				) =>
+			if loaded_cohorts.has_cohorts()
+				|| (source.pull_requests.strategy.is_cut()
+					&& matches!(
+						source.pull_requests.cut.retention,
+						monochange_core::CutBranchRetention::Delete
+					)) =>
 		{
-			if let Some(report) =
-				verify_deleted_cut_branch_parent(root, source, &policy, ref_name).await?
+			if let Some(report) = verify_deleted_cut_branch_parent(
+				root,
+				loaded_cohorts,
+				source,
+				expected_cohort,
+				&policy,
+				ref_name,
+			)
+			.await?
 			{
 				return Ok(Some(report));
 			}
@@ -101,55 +174,176 @@ pub(crate) async fn verify_explicit_publish_from_matches_checkout(
 	Ok(())
 }
 
-/// When a temporary cut branch (`release/vX.Y.Z`) has already been deleted
-/// after publishing (`retention = "delete"`), a manual publish retry against
-/// the release tag still passes only when the commit's own release metadata
-/// proves it was the published cut:
+fn resolve_deleted_cut_target(
+	loaded_cohorts: &LoadedWorkspaceConfiguration,
+	source: &SourceConfiguration,
+	expected_cohort: Option<&CohortSelector>,
+	raw_record_cohort: Option<&str>,
+) -> Option<(CohortSelector, SourceConfiguration, bool)> {
+	if loaded_cohorts.has_cohorts() {
+		let record_cohort =
+			parse_configured_record_cohort(loaded_cohorts, raw_record_cohort).ok()?;
+		if let Some(expected) = expected_cohort
+			&& expected != &record_cohort
+		{
+			return None;
+		}
+		let effective_source = cohort::effective_source(loaded_cohorts, &record_cohort)?;
+		return Some((record_cohort, effective_source, true));
+	}
+
+	if raw_record_cohort.is_some() || expected_cohort.is_some_and(|cohort| !cohort.is_default()) {
+		return None;
+	}
+
+	Some((CohortSelector::Default, source.clone(), false))
+}
+
+async fn verify_cut_base_commit_ancestry(
+	root: &Path,
+	record: &ReleaseRecord,
+	commit: &str,
+	base_branch: &String,
+) -> MonochangeResult<bool> {
+	let Some(recorded_cut_base) = record.cut_base_commit.as_deref() else {
+		return Ok(false);
+	};
+	let Ok(cut_base_commit) = git_support::resolve_git_commit_ref(root, recorded_cut_base).await
+	else {
+		return Ok(false);
+	};
+	if cut_base_commit == commit
+		|| !git_support::git_is_ancestor(root, &cut_base_commit, commit).await?
+	{
+		return Ok(false);
+	}
+
+	let base_refs = candidate_release_branch_refs(root, std::slice::from_ref(base_branch)).await?;
+	for branch_ref in &base_refs {
+		if git_support::git_is_ancestor(root, &cut_base_commit, &branch_ref.ref_name).await? {
+			return Ok(true);
+		}
+	}
+
+	Ok(false)
+}
+
+/// Verify that `ref_name` directly carries an unambiguous, non-sync cut
+/// release record attributable to `cohort` and `expected_cut_base_branch`
+/// before a real configured-cohort `PublishRelease` deletes a cut branch.
+pub(crate) async fn verify_cut_cleanup_evidence_for_cohort(
+	root: &Path,
+	loaded_cohorts: &LoadedWorkspaceConfiguration,
+	source: &SourceConfiguration,
+	cohort: &CohortSelector,
+	expected_cut_base_branch: &str,
+	ref_name: &str,
+) -> MonochangeResult<bool> {
+	let Ok(commit) = git_support::resolve_git_commit_ref(root, ref_name).await else {
+		return Ok(false);
+	};
+	let Ok(Some(discovery)) =
+		discover_release_record_at_commit_any_cohort(root, ref_name, &commit).await
+	else {
+		return Ok(false);
+	};
+
+	let record = &discovery.record.record;
+	if record.synced_from_commit.is_some() {
+		return Ok(false);
+	}
+
+	let Ok(record_cohort) =
+		parse_configured_record_cohort(loaded_cohorts, discovery.record.cohort.as_deref())
+	else {
+		return Ok(false);
+	};
+	if &record_cohort != cohort {
+		return Ok(false);
+	}
+
+	if !verify_cut_base_commit_ancestry(root, record, &commit, &source.pull_requests.base).await? {
+		return Ok(false);
+	}
+
+	let record_manifest = build_release_manifest_from_record(record);
+	let Ok(cut) = resolve_cohort_cut_branches(source, &record_manifest, cohort) else {
+		return Ok(false);
+	};
+
+	Ok(cut.cut_base_branch == expected_cut_base_branch)
+}
+
+/// When a temporary cut branch (`release/vX.Y.Z` or `release/<cohort>/...`)
+/// has already been deleted after publishing (`retention = "delete"`), a manual
+/// publish retry against the release tag still passes only when the commit's
+/// own release metadata proves it was the published cut:
 ///
-/// - a release record exists at exactly this commit and declares a release tag
-///   that points at this same commit;
+/// - a single non-sync release record exists at exactly this commit for a
+///   configured cohort (matching `expected_cohort` when supplied) whose
+///   effective pull request strategy is `cut` with `retention = "delete"`, and
+///   declares a release tag that points at this same commit;
 /// - the recorded `cut_base_commit` is a strict ancestor of the release commit
 ///   and is reachable from `[source.pull_requests].base`;
-/// - the cut branch derived from the configured `cut.branch_template` matches
-///   one of the configured `[source.releases].branches` patterns.
+/// - the cut branch derived from the cohort's effective `cut.branch_template`
+///   matches one of the configured `[source.releases].branches` patterns.
 ///
 /// Anything else fails closed so the primary branch-policy rejection stands.
 async fn verify_deleted_cut_branch_parent(
 	root: &Path,
+	loaded_cohorts: &LoadedWorkspaceConfiguration,
 	source: &SourceConfiguration,
+	expected_cohort: Option<&CohortSelector>,
 	policy: &ProviderReleaseSettings,
 	ref_name: &str,
 ) -> MonochangeResult<Option<ReleaseBranchVerificationReport>> {
+	let patterns = compile_release_branch_patterns(&policy.branches)?;
 	let commit = git_support::resolve_git_commit_ref(root, ref_name).await?;
-	let Ok(discovery) = discover_release_record(root, &commit).await else {
-		return Ok(None);
-	};
-
-	if discovery.distance != 0 || discovery.record.synced_from_commit.is_some() {
-		return Ok(None);
-	}
-
-	if !release_record_is_published_at(root, &discovery.record, &commit).await? {
-		return Ok(None);
-	}
-
-	let Some(recorded_cut_base) = discovery.record.cut_base_commit.as_deref() else {
-		return Ok(None);
-	};
-	let Ok(cut_base_commit) = git_support::resolve_git_commit_ref(root, recorded_cut_base).await
+	let Ok(Some(discovery)) =
+		discover_release_record_at_commit_any_cohort(root, ref_name, &commit).await
 	else {
 		return Ok(None);
 	};
 
-	if cut_base_commit == commit
-		|| !git_support::git_is_ancestor(root, &cut_base_commit, &commit).await?
+	let record = &discovery.record.record;
+	if record.synced_from_commit.is_some() {
+		return Ok(None);
+	}
+
+	let Some((record_cohort, effective_source, use_cohort_cut_branches)) =
+		resolve_deleted_cut_target(
+			loaded_cohorts,
+			source,
+			expected_cohort,
+			discovery.record.cohort.as_deref(),
+		)
+	else {
+		return Ok(None);
+	};
+
+	if !effective_source.pull_requests.strategy.is_cut()
+		|| effective_source.pull_requests.cut.retention
+			!= monochange_core::CutBranchRetention::Delete
 	{
 		return Ok(None);
 	}
 
-	let cut_manifest = build_release_manifest_from_record(&discovery.record);
-	let cut = resolve_cut_branches(source, &cut_manifest);
-	let patterns = compile_release_branch_patterns(&policy.branches)?;
+	if !release_record_is_published_at(root, record, &commit).await? {
+		return Ok(None);
+	}
+
+	if !verify_cut_base_commit_ancestry(root, record, &commit, &effective_source.pull_requests.base)
+		.await?
+	{
+		return Ok(None);
+	}
+
+	let cut_manifest = build_release_manifest_from_record(record);
+	let cut = if use_cohort_cut_branches {
+		resolve_cohort_cut_branches(&effective_source, &cut_manifest, &record_cohort)?
+	} else {
+		resolve_cut_branches(&effective_source, &cut_manifest)
+	};
 
 	if cut.cut_base_branch.is_empty()
 		|| !branch_matches(&patterns, &cut.cut_base_branch, &cut.cut_base_branch)
@@ -157,22 +351,12 @@ async fn verify_deleted_cut_branch_parent(
 		return Ok(None);
 	}
 
-	let base_refs =
-		candidate_release_branch_refs(root, std::slice::from_ref(&source.pull_requests.base))
-			.await?;
-
-	for branch_ref in &base_refs {
-		if git_support::git_is_ancestor(root, &cut_base_commit, &branch_ref.ref_name).await? {
-			return Ok(Some(ReleaseBranchVerificationReport {
-				ref_name: ref_name.to_string(),
-				commit,
-				allowed_branches: policy.branches.clone(),
-				matched_branch: format!("{} (deleted cut branch)", cut.cut_base_branch),
-			}));
-		}
-	}
-
-	Ok(None)
+	Ok(Some(ReleaseBranchVerificationReport {
+		ref_name: ref_name.to_string(),
+		commit,
+		allowed_branches: policy.branches.clone(),
+		matched_branch: format!("{} (deleted cut branch)", cut.cut_base_branch),
+	}))
 }
 
 /// Whether a release tag declared by `record` resolves to exactly `commit`.
