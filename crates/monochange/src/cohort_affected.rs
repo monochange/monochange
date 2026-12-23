@@ -51,6 +51,7 @@ use crate::cohort::load_pending_changesets;
 use crate::cohort_fence::owner_id;
 use crate::cohort_fence::releasing_owners;
 use crate::cohort_fence::required_owners;
+use crate::git_support::git_checked_out_branch;
 use crate::git_support::git_is_ancestor;
 use crate::output::text::Outcome;
 use crate::output::text::TableCell;
@@ -191,7 +192,7 @@ impl WorkspaceChanges {
 				commit,
 				"HEAD",
 			],
-			"failed to compare the workspace with the `--since` commit",
+			"failed to compare the workspace with an earlier commit",
 		)
 		.await?;
 		let prefix = read_only_git_stdout(
@@ -541,6 +542,53 @@ impl ChangedChangesets {
 				.insert(path.to_string());
 		}
 	}
+}
+
+/// Refuse to prepare `cohort` while the working tree lacks some of its committed
+/// changesets.
+///
+/// An earlier run in the same checkout deletes the changesets it releases. When
+/// its prepared release no longer applies, planning again would find none or only
+/// newer ones, and close or replace the release request that needs the others.
+/// A changeset whose cohort cannot be read stops every cohort.
+///
+/// # Errors
+///
+/// Returns an error if a changeset is missing, or if git cannot compare the
+/// working tree with `HEAD`.
+pub(crate) async fn ensure_committed_changesets_exist(
+	root: &Path,
+	loaded: &LoadedWorkspaceConfiguration,
+	cohort: &CohortSelector,
+) -> MonochangeResult<()> {
+	// Git reports a broken branch like one without commits, except when it reads
+	// which branch is checked out.
+	let head = read_only_git(root, &["rev-parse", "--verify", "--quiet", "HEAD"]).await?;
+
+	if head.status.code() == Some(1) && git_checked_out_branch(root).await?.is_some() {
+		return Ok(());
+	}
+
+	let changes = WorkspaceChanges::since(root, "HEAD").await?;
+	let changesets = ChangedChangesets::load(root, loaded, &changes, &[]).await;
+	let missing = changesets
+		.by_cohort
+		.get(cohort.id())
+		.into_iter()
+		.flatten()
+		.chain(&changesets.unattributed)
+		.filter(|path| !root.join(path).exists())
+		.map(|path| format!("`{path}`"))
+		.collect::<Vec<_>>();
+
+	if missing.is_empty() {
+		return Ok(());
+	}
+
+	Err(MonochangeError::Config(format!(
+		"cannot prepare cohort `{cohort}`: this checkout lacks committed changesets, probably because an earlier release run deleted them: {}. Releasing without them could close or overwrite a release request that needs them. Use a fresh checkout, or restore every file that the earlier run changed (see `git status`), not only the changesets. To drop a changeset from the release, commit its deletion first",
+		missing.join(", ")
+	)))
 }
 
 /// Changesets are the markdown files directly inside `.changeset`.

@@ -20,8 +20,6 @@ A dry run and a real run of the same release record the same digests, whatever t
 monochange run release-pr --cohort backend --dry-run --format json --jq .release_request.body
 ```
 
-`OpenReleaseRequest` still updates every pull request it is run for. It does not skip unchanged ones yet.
-
 The marker only names the cohort, as before, when the digests could not cover every input or do not fit:
 
 - an input cannot be read, is reached through a symbolic link, is not a regular file, or is outside the workspace. An input that does not exist is recorded as missing.

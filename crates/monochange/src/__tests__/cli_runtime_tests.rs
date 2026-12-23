@@ -69,6 +69,7 @@ fn cli_context() -> CliContext {
 		latest_policy: None,
 		published_cohort: None,
 		empty_cohort: None,
+		current_release_request: None,
 		release_results: Vec::new(),
 		release_request: None,
 		release_request_result: None,

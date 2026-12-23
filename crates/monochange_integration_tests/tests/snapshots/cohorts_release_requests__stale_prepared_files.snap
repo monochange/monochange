@@ -1,0 +1,5 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_release_requests.rs
+expression: error.lines().next().unwrap_or_default()
+---
+error[config.invalid]: cannot prepare cohort `backend`: this checkout lacks committed changesets, probably because an earlier release run deleted them: `.changeset/api-change.md`. Releasing without them could close or overwrite a release request that needs them. Use a fresh checkout, or restore every file that the earlier run changed (see `git status`), not only the changesets. To drop a changeset from the release, commit its deletion first

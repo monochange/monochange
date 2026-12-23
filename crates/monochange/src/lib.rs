@@ -756,6 +756,8 @@ struct CliContext {
 	release_request: Option<SourceChangeRequest>,
 	release_request_result: Option<String>,
 	empty_cohort: Option<cohort::EmptyCohortReport>,
+	/// Number of the open release request that needs no update.
+	current_release_request: Option<u64>,
 	release_commit_report: Option<CommitReleaseReport>,
 	package_publish_report: Option<package_publish::PackagePublishReport>,
 	rate_limit_report: Option<monochange_core::PublishRateLimitReport>,
