@@ -279,8 +279,19 @@ fn release_planning_and_consumer_steps_expose_optional_cohort_input() {
 			"{} should expose `cohort` input",
 			step.kind_name()
 		);
+		assert!(
+			step.valid_input_names()
+				.unwrap_or_default()
+				.contains(&"pull_request"),
+			"{} should expose `pull_request` input",
+			step.kind_name()
+		);
 		assert_eq!(
 			step.expected_input_kind("cohort"),
+			Some(CliInputKind::String)
+		);
+		assert_eq!(
+			step.expected_input_kind("pull_request"),
 			Some(CliInputKind::String)
 		);
 		let schema = step.step_inputs_schema();
@@ -297,6 +308,26 @@ fn release_planning_and_consumer_steps_expose_optional_cohort_input() {
 				.is_some_and(|help| help.contains("release cohort")),
 			"expected dedicated cohort help text, got {:?}",
 			cohort.help_text
+		);
+		let pull_request = schema
+			.iter()
+			.find(|input| input.name == "pull_request")
+			.unwrap_or_else(|| {
+				panic!(
+					"expected {} schema to include `pull_request`",
+					step.kind_name()
+				)
+			});
+		assert_eq!(pull_request.kind, CliInputKind::String);
+		assert!(!pull_request.required);
+		assert_eq!(pull_request.default, None);
+		assert!(
+			pull_request
+				.help_text
+				.as_deref()
+				.is_some_and(|help| help.contains("pull request") && help.contains("--refresh")),
+			"expected dedicated pull_request help text, got {:?}",
+			pull_request.help_text
 		);
 		match &step {
 			CliStepDefinition::PrepareRelease { .. } => {

@@ -5129,6 +5129,7 @@ impl CliStepDefinition {
 					"oidc_audience",
 					"from",
 					"refresh",
+					"pull_request",
 					"cohort",
 				])
 			}
@@ -5143,6 +5144,7 @@ impl CliStepDefinition {
 					"release_json",
 					"from",
 					"refresh",
+					"pull_request",
 					"cohort",
 				])
 			}
@@ -5161,6 +5163,7 @@ impl CliStepDefinition {
 					"oidc_audience",
 					"from",
 					"refresh",
+					"pull_request",
 					"banner_only",
 					"cohort",
 				])
@@ -5320,7 +5323,7 @@ impl CliStepDefinition {
 						Some(CliInputKind::Boolean)
 					}
 					"format" | "commit_backend" | "hosted_auth" => Some(CliInputKind::Choice),
-					"hosted_url" | "oidc_audience" | "from" | "cohort" => {
+					"hosted_url" | "oidc_audience" | "from" | "pull_request" | "cohort" => {
 						Some(CliInputKind::String)
 					}
 					_ => None,
@@ -5342,7 +5345,7 @@ impl CliStepDefinition {
 					"write_empty_release_record" | "release_json" | "refresh" => {
 						Some(CliInputKind::Boolean)
 					}
-					"from" | "cohort" => Some(CliInputKind::String),
+					"from" | "pull_request" | "cohort" => Some(CliInputKind::String),
 					_ => None,
 				}
 			}
@@ -5368,7 +5371,7 @@ impl CliStepDefinition {
 					"no_verify" | "stage_all" | "refresh" | "banner_only" => {
 						Some(CliInputKind::Boolean)
 					}
-					"hosted_url" | "oidc_audience" | "from" | "cohort" => {
+					"hosted_url" | "oidc_audience" | "from" | "pull_request" | "cohort" => {
 						Some(CliInputKind::String)
 					}
 					_ => None,
@@ -5604,6 +5607,9 @@ fn step_input_help_text(name: &str) -> &'static str {
 		"sync_provider" => "Update hosted-provider releases as well as local Git state",
 		"refresh" => {
 			"Explicitly re-cut an already-open frozen release cut from the latest base commit"
+		}
+		"pull_request" => {
+			"GitHub pull request number of an open frozen release cut to refresh (requires `--refresh`)"
 		}
 		"banner_only" => {
 			"Update only the status banner on an already-open cut PR without mutating branches"

@@ -88,6 +88,18 @@ pub(crate) struct SyncReleaseReport {
 	pub changed_files: Vec<PathBuf>,
 }
 
+/// Verified identity of an explicitly numbered open cut pull request
+/// (`--refresh --pull-request <number>`), used to recheck live GitHub state
+/// before later writing steps mutate branches or pull requests.
+#[derive(Debug, Clone, Eq, PartialEq)]
+pub(crate) struct VerifiedNumberedCutTarget {
+	pub number: u64,
+	pub head_branch: String,
+	pub base_branch: String,
+	pub head_sha: Option<String>,
+	pub metadata: monochange_hosting::cut::CohortCutMetadata,
+}
+
 /// Ephemeral cut execution state threaded across `PrepareRelease`,
 /// `CommitRelease`, and `OpenReleaseRequest` within one CLI command run.
 #[derive(Debug, Clone, Default, Eq, PartialEq)]
@@ -100,6 +112,10 @@ pub(crate) struct CutExecutionContext {
 	pub active_cut_pr_checked: bool,
 	/// Active open cut PR discovered before preparing, if any.
 	pub active_cut_pr: Option<monochange_core::ActiveCutPullRequest>,
+	/// Explicitly numbered open cut PR verified for a `--refresh --pull-request`
+	/// run, so later steps can reuse cohort scope and recheck the live PR before
+	/// writing.
+	pub numbered_refresh_target: Option<VerifiedNumberedCutTarget>,
 	/// When sticky mode skips re-cutting, holds the precomputed body update for
 	/// `OpenReleaseRequest` to patch onto `active_cut_pr`.
 	pub sticky_banner_body: Option<String>,

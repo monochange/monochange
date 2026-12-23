@@ -1709,6 +1709,40 @@ pub(crate) fn build_cli_command_subcommand_with_prefix(
 				.value_name("COHORT"),
 		);
 	}
+
+	if command_supports_prepared_release_artifact(cli_command) {
+		if !cli_command
+			.inputs
+			.iter()
+			.any(|input| input.name == "refresh")
+		{
+			command = command.arg(
+				Arg::new("refresh")
+					.long("refresh")
+					.help_heading(RELEASE_OPTIONS_HELP_HEADING)
+					.help(
+						"Explicitly re-cut an already-open frozen release cut from the latest base commit",
+					)
+					.action(ArgAction::SetTrue),
+			);
+		}
+
+		if !cli_command
+			.inputs
+			.iter()
+			.any(|input| input.name == "pull_request")
+		{
+			command = command.arg(
+				Arg::new("pull_request")
+					.long("pull-request")
+					.help_heading(RELEASE_OPTIONS_HELP_HEADING)
+					.help(
+						"GitHub pull request number of an open frozen release cut to refresh (requires `--refresh`)",
+					)
+					.value_name("PULL_REQUEST"),
+			);
+		}
+	}
 	if let Some(after_help) = cli_command_after_help(cli_command)
 		.map(ToString::to_string)
 		.or_else(|| cli_command_examples(cli_command, usage_prefix))
@@ -1995,6 +2029,24 @@ pub(crate) fn cli_command_usage_with_prefix(
 			.any(|input| input.name == "cohort")
 	{
 		usage.push_str(" [--cohort <COHORT>]");
+	}
+
+	if command_supports_prepared_release_artifact(cli_command) {
+		if !cli_command
+			.inputs
+			.iter()
+			.any(|input| input.name == "refresh")
+		{
+			usage.push_str(" [--refresh]");
+		}
+
+		if !cli_command
+			.inputs
+			.iter()
+			.any(|input| input.name == "pull_request")
+		{
+			usage.push_str(" [--pull-request <PULL_REQUEST>]");
+		}
 	}
 
 	for input in &cli_command.inputs {

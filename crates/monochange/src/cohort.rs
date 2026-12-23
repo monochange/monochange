@@ -217,6 +217,34 @@ pub(crate) fn effective_source(
 	Some(source)
 }
 
+/// Resolve the effective `[source]` settings for every concrete release cohort
+/// (`default` followed by declared named cohorts in sorted order).
+///
+/// Returns an empty vector when `[source]` is not configured.
+#[must_use]
+pub(crate) fn effective_sources(
+	loaded: &LoadedWorkspaceConfiguration,
+) -> Vec<(CohortSelector, SourceConfiguration)> {
+	if loaded.configuration.source.is_none() {
+		return Vec::new();
+	}
+
+	let mut candidates = Vec::with_capacity(loaded.cohorts.len() + 1);
+	if let Some(default_source) = effective_source(loaded, &CohortSelector::Default) {
+		candidates.push((CohortSelector::Default, default_source));
+	}
+
+	for cohort in &loaded.cohorts {
+		if let Ok(selector) = CohortSelector::named(&cohort.id)
+			&& let Some(source) = effective_source(loaded, &selector)
+		{
+			candidates.push((selector, source));
+		}
+	}
+
+	candidates
+}
+
 /// Check that a cohort's release branch cannot touch another cohort's release
 /// request before anything is written.
 ///
