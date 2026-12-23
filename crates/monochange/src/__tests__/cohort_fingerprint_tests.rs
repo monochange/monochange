@@ -587,8 +587,11 @@ mod unix {
 			.unwrap_or_else(|error| panic!("mkfifo: {error}"));
 
 		assert!(status.success());
-		assert!(release.capture(&[], &["pipe"]).is_none());
+
+		// Changesets are checked but not read. If pipes were accepted, this would
+		// fail at once, while the planned file below would block on reading one.
 		assert!(release.capture(&[("pipe", "")], &[]).is_none());
+		assert!(release.capture(&[], &["pipe"]).is_none());
 	}
 
 	#[tokio::test]
