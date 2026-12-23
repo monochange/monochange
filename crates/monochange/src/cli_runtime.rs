@@ -1465,7 +1465,14 @@ async fn execute_prepare_release_step(
 			if source.pull_requests.cut.trigger == monochange_core::CutTrigger::Sticky
 				&& !refresh && let Some(active_pr) = active_cut_pr
 			{
-				let updated_body = build_sticky_banner_body(state.root, source, &active_pr).await?;
+				let updated_body = build_sticky_banner_body(
+					state.root,
+					state.loaded_cohorts,
+					&selected_cohort,
+					source,
+					&active_pr,
+				)
+				.await?;
 				context.cut_context.active_cut_pr = Some(active_pr.clone());
 				context.cut_context.sticky_banner_body = Some(updated_body);
 				context.command_logs.push(format!(
@@ -1827,6 +1834,8 @@ async fn verify_cut_workspace_alignment(
 
 async fn build_sticky_banner_body(
 	root: &Path,
+	loaded_cohorts: &monochange_config::LoadedWorkspaceConfiguration,
+	cohort: &monochange_core::cohort::CohortSelector,
 	source: &SourceConfiguration,
 	active_pr: &monochange_core::ActiveCutPullRequest,
 ) -> MonochangeResult<String> {
@@ -1839,12 +1848,13 @@ async fn build_sticky_banner_body(
 		return Ok(active_pr.body.clone());
 	};
 	let base_ref = resolve_cut_banner_base_ref(root, &source.pull_requests.base).await;
-	let banner = release_cut::compute_cut_status_banner(
+	let banner = release_cut::compute_cohort_cut_status_banner(
 		root,
+		loaded_cohorts,
+		cohort,
 		&metadata,
 		&base_ref,
 		&source.pull_requests.cut.refresh_command,
-		None,
 	)
 	.await?;
 	Ok(monochange_hosting::cut::upsert_cut_status_banner(
@@ -2272,7 +2282,14 @@ async fn execute_commit_release_step(
 		let active_cut_pr = lookup_active_cut_pull_request(source, state.dry_run).await?;
 		context.cut_context.active_cut_pr_checked = true;
 		if let Some(active_pr) = active_cut_pr {
-			let updated_body = build_sticky_banner_body(state.root, source, &active_pr).await?;
+			let updated_body = build_sticky_banner_body(
+				state.root,
+				state.loaded_cohorts,
+				&selected_cohort,
+				source,
+				&active_pr,
+			)
+			.await?;
 			context.cut_context.active_cut_pr = Some(active_pr.clone());
 			context.cut_context.sticky_banner_body = Some(updated_body);
 			context.command_logs.push(format!(
@@ -2727,7 +2744,14 @@ async fn execute_open_release_request_step(
 		let updated_body = if let Some(body) = context.cut_context.sticky_banner_body.clone() {
 			body
 		} else {
-			let body = build_sticky_banner_body(state.root, &source, &active_pr).await?;
+			let body = build_sticky_banner_body(
+				state.root,
+				state.loaded_cohorts,
+				&selected_cohort,
+				&source,
+				&active_pr,
+			)
+			.await?;
 			if sticky_pr_open && !banner_only {
 				context.command_logs.push(format!(
 					"sticky cut PR #{} (`{}` -> `{}`) is already open; skipping re-cut and updating status banner only",

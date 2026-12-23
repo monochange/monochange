@@ -2581,6 +2581,65 @@ fn standalone_open_release_request_updates_sticky_banner_without_prepared_artifa
 }
 
 #[test]
+fn sticky_banner_body_counts_for_the_selected_cohort_unless_disabled() {
+	crate::tests::block_on_in_context(async {
+		let (_origin_dir, repo_dir, m1, _m2) = init_cut_repo_with_origin("head");
+		let root = repo_dir.path();
+		let configuration = load_workspace_configuration(root).unwrap();
+		let mut source = configuration.source.clone().unwrap();
+		// Frozen cuts are still rejected together with cohorts, so declare the
+		// cohort here instead of in `monochange.toml`.
+		let loaded = monochange_config::LoadedWorkspaceConfiguration {
+			configuration,
+			cohorts: vec![
+				serde_json::from_value(serde_json::json!({ "id": "backend", "members": ["core"] }))
+					.unwrap(),
+			],
+			resolved_cohorts: Vec::new(),
+		};
+		let metadata = monochange_hosting::cut::render_cut_metadata_comment(
+			&monochange_hosting::cut::CutMetadata {
+				cut_id: "v1.0.1".to_string(),
+				base_branch: "main".to_string(),
+				cut_base_branch: "release/v1.0.1".to_string(),
+				head_branch: "monochange/release/v1.0.1".to_string(),
+				cut_base_commit: m1,
+				release_commit: None,
+				targets: Vec::new(),
+			},
+		);
+		let active_pr = monochange_core::ActiveCutPullRequest {
+			number: 7,
+			head_branch: "monochange/release/v1.0.1".to_string(),
+			base_branch: "release/v1.0.1".to_string(),
+			title: "chore(release): prepare release v1.0.1".to_string(),
+			body: metadata.clone(),
+			url: "https://github.com/acme/widgets/pull/7".to_string(),
+			head_sha: None,
+		};
+		let backend = monochange_core::cohort::CohortSelector::named("backend").unwrap();
+		let default = monochange_core::cohort::CohortSelector::Default;
+
+		let body = build_sticky_banner_body(root, &loaded, &backend, &source, &active_pr)
+			.await
+			.unwrap();
+		assert!(body.contains("**1 newer commit** (1 changeset)"), "{body}");
+		assert!(body.contains(".changeset/breaking-b.md"), "{body}");
+
+		let body = build_sticky_banner_body(root, &loaded, &default, &source, &active_pr)
+			.await
+			.unwrap();
+		assert!(body.contains("up to date with `main`"), "{body}");
+
+		source.pull_requests.cut.status_banner = false;
+		let body = build_sticky_banner_body(root, &loaded, &backend, &source, &active_pr)
+			.await
+			.unwrap();
+		assert_eq!(body, metadata);
+	});
+}
+
+#[test]
 fn open_sync_request_works_both_single_invocation_and_after_separate_sync_release() {
 	let _guard = TEST_ENV_LOCK
 		.lock()
