@@ -112,6 +112,7 @@ pub use cohort::find_current_cohort_pull_request;
 pub use cohort::find_current_hosted_cohort_pull_request;
 pub use cut::ActiveCohortCutPullRequest;
 pub use cut::find_active_cohort_cut_pull_request;
+pub use cut::find_active_cohort_cut_pull_request_by_number;
 use monochange_core::ActiveCutPullRequest;
 use monochange_core::CommitMessage;
 use monochange_core::DiscoveryPathFilter;

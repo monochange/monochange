@@ -4,6 +4,7 @@ use monochange_core::ActiveCutPullRequest;
 use monochange_core::MonochangeError;
 use monochange_core::MonochangeResult;
 use monochange_core::SourceConfiguration;
+use monochange_core::SourceProvider;
 use monochange_core::cohort::CohortSelector;
 use monochange_core::cohort::render_cohort_template;
 use monochange_hosting::cohort::COHORT_META_START;
@@ -17,6 +18,7 @@ use serde::Deserialize;
 
 use crate::GitHubExistingPullRequestRepository;
 use crate::get_json;
+use crate::get_optional_json;
 use crate::github_client_from_env;
 
 const PAGE_SIZE: usize = 100;
@@ -28,8 +30,9 @@ pub struct ActiveCohortCutPullRequest {
 	pub pull_request: ActiveCutPullRequest,
 	/// Metadata from the pull request body.
 	///
-	/// See [`find_active_cohort_cut_pull_request`] for the fields that were
-	/// checked against GitHub and the configuration.
+	/// See [`find_active_cohort_cut_pull_request`] and
+	/// [`find_active_cohort_cut_pull_request_by_number`] for the fields that
+	/// were checked against GitHub and the configuration.
 	pub metadata: CohortCutMetadata,
 }
 
@@ -138,7 +141,7 @@ pub async fn find_active_cohort_cut_pull_request(
 
 		for pull in pulls {
 			let number = pull.number;
-			let Some(cut) = read_cohort_cut(source, cohort, pull).map_err(|reason| {
+			let Some(cut) = read_cohort_cut(source, cohort, &pull).map_err(|reason| {
 				MonochangeError::Diagnostic(format!(
 					"cannot use pull request #{number} as the release cut of cohort `{cohort}`: {reason}"
 				))
@@ -168,18 +171,194 @@ pub async fn find_active_cohort_cut_pull_request(
 	}
 }
 
+/// Read one explicitly numbered open pull request as a configured release
+/// cohort's frozen cut.
+///
+/// `source` identifies the repository and GitHub client. `candidates` pairs
+/// each release cohort with its effective settings; every candidate must use
+/// the same provider and repository as `source`, and only candidates whose
+/// effective `strategy = "cut"` are considered. The pull request's metadata and
+/// branches are checked with [`read_cohort_cut`] against each cut candidate,
+/// and exactly one match is required.
+///
+/// This sends one `GET /repos/{owner}/{repo}/pulls/{number}` request, apart
+/// from retries, and never writes. It accepts only an open pull request whose
+/// head and base are in the configured repository.
+///
+/// # Errors
+///
+/// Returns [`MonochangeError::Config`] when `number` is zero, no candidate is
+/// supplied, a candidate refers to another provider or repository, or GitHub
+/// rejects the request. Returns [`MonochangeError::Diagnostic`] when the pull
+/// request is missing, closed, from a fork, reports another number, has
+/// malformed or conflicting metadata, does not match exactly one configured
+/// cut, or the configured cut metadata is invalid. Errors never include the
+/// pull request body.
+pub async fn find_active_cohort_cut_pull_request_by_number(
+	source: &SourceConfiguration,
+	number: u64,
+	candidates: &[(CohortSelector, SourceConfiguration)],
+) -> MonochangeResult<ActiveCohortCutPullRequest> {
+	validate_numbered_cut_request(source, number, candidates)?;
+
+	let client = github_client_from_env(source).await?;
+	let path = format!("/repos/{}/{}/pulls/{number}", source.owner, source.repo);
+	let Some(pull) = get_optional_json::<OpenPullRequest>(&client, &path).await? else {
+		return Err(MonochangeError::Diagnostic(format!(
+			"pull request #{number} was not found in repository `{}`",
+			repository_name(source)
+		)));
+	};
+
+	validate_numbered_cut_pull_request(source, number, &pull)?;
+
+	let mut matched = None;
+	let mut cut_candidate_error = None;
+	let mut has_cut_candidate = false;
+
+	for (cohort, candidate_source) in candidates {
+		if !candidate_source.pull_requests.strategy.is_cut() {
+			continue;
+		}
+
+		has_cut_candidate = true;
+		match read_cohort_cut(candidate_source, cohort, &pull) {
+			Ok(Some(cut)) => {
+				if matched.is_some() {
+					return Err(MonochangeError::Diagnostic(format!(
+						"pull request #{number} matches more than one configured frozen release cut; supplied cohort settings are ambiguous"
+					)));
+				}
+				matched = Some(cut);
+			}
+			Ok(None) => {}
+			Err(reason) => {
+				if cut_candidate_error.is_none() {
+					cut_candidate_error = Some((cohort.id().to_string(), reason));
+				}
+			}
+		}
+	}
+
+	if let Some(cut) = matched {
+		return Ok(cut);
+	}
+
+	if let Some((cohort, reason)) = cut_candidate_error {
+		return Err(MonochangeError::Diagnostic(format!(
+			"cannot use pull request #{number} as the release cut of cohort `{cohort}`: {reason}"
+		)));
+	}
+
+	if !has_cut_candidate {
+		return Err(MonochangeError::Config(format!(
+			"pull request #{number} cannot be resolved to a release cut because no configured release cohort uses `strategy = \"cut\"`"
+		)));
+	}
+
+	Err(MonochangeError::Diagnostic(format!(
+		"pull request #{number} is not an open frozen release cut of any configured release cohort; check that it is an open cut pull request whose metadata and branches match one cohort"
+	)))
+}
+
+fn validate_numbered_cut_request(
+	source: &SourceConfiguration,
+	number: u64,
+	candidates: &[(CohortSelector, SourceConfiguration)],
+) -> MonochangeResult<()> {
+	if number == 0 {
+		return Err(MonochangeError::Config(
+			"GitHub pull request number must be greater than 0".to_string(),
+		));
+	}
+
+	if source.provider != SourceProvider::GitHub {
+		return Err(MonochangeError::Config(format!(
+			"numbered release cut lookup requires the GitHub provider, but the source uses `{}`",
+			source.provider
+		)));
+	}
+
+	if candidates.is_empty() {
+		return Err(MonochangeError::Config(format!(
+			"cannot look up pull request #{number} as a release cut: no release cohort candidates were supplied"
+		)));
+	}
+
+	for (cohort, candidate_source) in candidates {
+		if candidate_source.provider != source.provider {
+			return Err(MonochangeError::Config(format!(
+				"release cohort `{cohort}` candidate uses provider `{}`, but the request targets `{}`",
+				candidate_source.provider, source.provider
+			)));
+		}
+
+		if !candidate_source.owner.eq_ignore_ascii_case(&source.owner)
+			|| !candidate_source.repo.eq_ignore_ascii_case(&source.repo)
+		{
+			return Err(MonochangeError::Config(format!(
+				"release cohort `{cohort}` candidate targets `{}/{}`, but the request targets `{}`",
+				candidate_source.owner,
+				candidate_source.repo,
+				repository_name(source)
+			)));
+		}
+	}
+
+	Ok(())
+}
+
+fn validate_numbered_cut_pull_request(
+	source: &SourceConfiguration,
+	number: u64,
+	pull: &OpenPullRequest,
+) -> MonochangeResult<()> {
+	if pull.number != number {
+		return Err(MonochangeError::Diagnostic(format!(
+			"GitHub returned pull request #{} for requested pull request #{number}",
+			pull.number
+		)));
+	}
+
+	if pull.state != "open" {
+		return Err(MonochangeError::Diagnostic(format!(
+			"pull request #{number} is not open (state `{}`), so it is not an active release cut",
+			pull.state
+		)));
+	}
+
+	let repository = repository_name(source);
+	if !pull.base.is_in(&repository) {
+		return Err(MonochangeError::Diagnostic(format!(
+			"pull request #{number} does not target the configured repository `{repository}`"
+		)));
+	}
+
+	if !pull.head.is_in(&repository) {
+		return Err(MonochangeError::Diagnostic(format!(
+			"pull request #{number} head is not in the configured repository `{repository}`; forks are not release cuts"
+		)));
+	}
+
+	Ok(())
+}
+
+fn repository_name(source: &SourceConfiguration) -> String {
+	format!("{}/{}", source.owner, source.repo)
+}
+
 /// Return the checked cut in `pull`, or `None` when it is not a cut of `cohort`.
 ///
 /// The error is the reason why the cohort's own cut cannot be used.
 fn read_cohort_cut(
 	source: &SourceConfiguration,
 	cohort: &CohortSelector,
-	pull: OpenPullRequest,
+	pull: &OpenPullRequest,
 ) -> Result<Option<ActiveCohortCutPullRequest>, String> {
 	let settings = &source.pull_requests;
 	let head = pull.head.name.as_str();
 	let base = pull.base.name.as_str();
-	let body = pull.body.unwrap_or_default();
+	let body = pull.body.clone().unwrap_or_default();
 
 	let is_same_repository = pull
 		.base
@@ -252,12 +431,12 @@ fn read_cohort_cut(
 	Ok(Some(ActiveCohortCutPullRequest {
 		pull_request: ActiveCutPullRequest {
 			number: pull.number,
-			head_branch: pull.head.name,
-			base_branch: pull.base.name,
-			title: pull.title,
+			head_branch: pull.head.name.clone(),
+			base_branch: pull.base.name.clone(),
+			title: pull.title.clone(),
 			body,
-			url: pull.html_url,
-			head_sha: Some(pull.head.sha),
+			url: pull.html_url.clone(),
+			head_sha: Some(pull.head.sha.clone()),
 		},
 		metadata,
 	}))
