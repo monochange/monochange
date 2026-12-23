@@ -66,6 +66,7 @@ use crate::prepared_release_cache::resolve_prepared_release_artifact_path_for_co
 use crate::prepared_release_cache::save_prepared_release_execution_for_cohort;
 use crate::release_branch_policy;
 use crate::release_record::discover_newest_release_record;
+use crate::workspace_ops::map_from_entries;
 use crate::*;
 
 pub(crate) async fn execute_matches_with_progress(
@@ -6693,22 +6694,20 @@ fn configured_package_labels(
 	configuration: &monochange_core::WorkspaceConfiguration,
 	package_ids: impl IntoIterator<Item = String>,
 ) -> BTreeMap<String, String> {
-	let configured_by_path = configuration
-		.packages
-		.iter()
-		.map(|package| (normalized_package_dir(&package.path), package.id.clone()))
-		.collect::<BTreeMap<_, _>>();
-	package_ids
-		.into_iter()
-		.filter_map(|package_id| {
-			let manifest = package_id
-				.split_once(':')
-				.map(|(_, path)| Path::new(path))?;
-			let directory = normalized_package_dir(manifest.parent().unwrap_or(Path::new("")));
-			let configured_id = configured_by_path.get(&directory)?.clone();
-			Some((package_id, configured_id))
-		})
-		.collect()
+	let configured_by_path = map_from_entries(
+		configuration
+			.packages
+			.iter()
+			.map(|package| (normalized_package_dir(&package.path), package.id.clone())),
+	);
+	map_from_entries(package_ids.into_iter().filter_map(|package_id| {
+		let manifest = package_id
+			.split_once(':')
+			.map(|(_, path)| Path::new(path))?;
+		let directory = normalized_package_dir(manifest.parent().unwrap_or(Path::new("")));
+		let configured_id = configured_by_path.get(&directory)?.clone();
+		Some((package_id, configured_id))
+	}))
 }
 
 fn normalized_package_dir(path: &Path) -> String {

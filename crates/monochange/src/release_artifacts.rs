@@ -20,6 +20,8 @@ use crate::output::text::TextReport;
 use crate::output::text::TextTheme;
 use crate::output::text::Tone;
 use crate::output::text::plural;
+use crate::workspace_ops::map_from_entries;
+use crate::workspace_ops::packages_by_id;
 
 thread_local! {
 	pub(crate) static FORCE_BUILD_FILE_DIFF_PREVIEWS_ERROR: Cell<bool> = const { Cell::new(false) };
@@ -154,10 +156,7 @@ pub(crate) async fn build_release_targets(
 	changeset_paths: &[PathBuf],
 ) -> Vec<ReleaseTarget> {
 	let changes_count = changeset_paths.len();
-	let package_by_id = packages
-		.iter()
-		.map(|package| (package.id.as_str(), package))
-		.collect::<BTreeMap<_, _>>();
+	let package_by_id = packages_by_id(packages);
 	let source = configuration.source.as_ref();
 	let defaults_release_title = configuration.defaults.release_title.as_deref();
 	let defaults_changelog_title = configuration.defaults.changelog_version_title.as_deref();
@@ -1284,10 +1283,11 @@ fn record_release_title(record: &ReleaseRecord, target: &ReleaseRecordTarget) ->
 }
 
 fn release_record_versions(release_targets: &[ReleaseManifestTarget]) -> BTreeMap<String, String> {
-	release_targets
-		.iter()
-		.map(|target| (target.id.clone(), target.version.clone()))
-		.collect()
+	map_from_entries(
+		release_targets
+			.iter()
+			.map(|target| (target.id.clone(), target.version.clone())),
+	)
 }
 
 pub(crate) fn build_release_record(

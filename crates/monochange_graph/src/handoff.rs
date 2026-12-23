@@ -81,7 +81,7 @@ type Cause<'a> = BTreeMap<&'a str, &'a str>;
 ///
 /// This equals `collect`, which would compile its own merge sort for every
 /// call site and noticeably grow the binary.
-fn map_from_entries<K: Ord, V>(entries: impl Iterator<Item = (K, V)>) -> BTreeMap<K, V> {
+pub(crate) fn map_from_entries<K: Ord, V>(entries: impl Iterator<Item = (K, V)>) -> BTreeMap<K, V> {
 	let mut map = BTreeMap::new();
 	map.extend(entries);
 

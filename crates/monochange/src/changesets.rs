@@ -17,6 +17,8 @@ use crate::output::text::TextTheme;
 use crate::output::text::Tone;
 use crate::output::text::first_line_preview;
 use crate::output::text::plural;
+use crate::workspace_ops::map_from_entries;
+use crate::workspace_ops::packages_by_id;
 
 pub(crate) async fn diagnose_changesets(
 	root: &Path,
@@ -894,14 +896,11 @@ fn enforce_classification_policy(
 	change_signals: &[ChangeSignal],
 	evidence: Vec<CompatibilityAssessment>,
 ) -> (Vec<CompatibilityAssessment>, Vec<String>) {
-	let requested_by_package = change_signals
-		.iter()
-		.filter_map(|signal| {
-			signal
-				.requested_bump
-				.map(|bump| (signal.package_id.as_str(), bump))
-		})
-		.collect::<BTreeMap<_, _>>();
+	let requested_by_package = map_from_entries(change_signals.iter().filter_map(|signal| {
+		signal
+			.requested_bump
+			.map(|bump| (signal.package_id.as_str(), bump))
+	}));
 	let mut kept = Vec::new();
 	let mut advisory_severity_by_package = BTreeMap::<String, BumpSeverity>::new();
 
@@ -1176,10 +1175,7 @@ pub(crate) fn released_package_names(
 	packages: &[PackageRecord],
 	plan: &ReleasePlan,
 ) -> Vec<String> {
-	let package_by_id = packages
-		.iter()
-		.map(|package| (package.id.as_str(), package))
-		.collect::<BTreeMap<_, _>>();
+	let package_by_id = packages_by_id(packages);
 	let mut released_packages = plan
 		.decisions
 		.iter()
