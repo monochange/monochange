@@ -211,6 +211,14 @@ impl Release {
 		})
 	}
 
+	fn write(&self, path: &str, contents: &str) {
+		let path = self.tempdir.path().join(path);
+
+		fs::create_dir_all(path.parent().unwrap_or(&path))
+			.and_then(|()| fs::write(&path, contents))
+			.unwrap_or_else(|error| panic!("write {}: {error}", path.display()));
+	}
+
 	fn fingerprint(&self, changesets: &[(&str, &str)], planned: &[&str]) -> CohortFingerprint {
 		self.capture(changesets, planned)
 			.unwrap_or_else(|| panic!("inputs should be readable"))
@@ -221,6 +229,11 @@ impl Release {
 #[tokio::test]
 async fn changesets_are_sorted_by_path_and_keep_their_boundaries() {
 	let release = Release::new().await;
+
+	for path in ["a.md", "b.md", "c.md", ".md"] {
+		release.write(path, "");
+	}
+
 	let digest = |changesets: &[(&str, &str)]| {
 		release
 			.fingerprint(changesets, &[])
@@ -267,6 +280,204 @@ async fn inputs_that_cannot_be_covered_have_no_fingerprint() {
 		release.capture(&[], &["crates"]).is_none(),
 		"a directory cannot be read as a file"
 	);
+	assert!(
+		release
+			.capture(&[], &["package.json/planned.txt"])
+			.is_none(),
+		"a file cannot be read as a directory"
+	);
+	assert!(
+		release.capture(&[], &["crates/../planned.txt"]).is_none(),
+		"the parent of a linked directory is elsewhere"
+	);
+	assert!(
+		release.capture(&[], &[""]).is_none(),
+		"the workspace itself is not a file"
+	);
+}
+
+#[tokio::test]
+async fn changesets_must_be_files_of_the_workspace() {
+	let release = Release::new().await;
+
+	assert!(release.capture(&[(".changeset/web.md", "")], &[]).is_some());
+
+	for path in [".changeset/gone.md", ".changeset", "package.json/web.md"] {
+		assert!(release.capture(&[(path, "")], &[]).is_none(), "{path}");
+	}
+}
+
+const RECORDS: &str = ".monochange/releases";
+
+#[tokio::test]
+async fn missing_release_records_are_not_mistaken_for_unlisted_ones() {
+	let release = Release::new().await;
+	let records = release.tempdir.path().join(RECORDS);
+	let missing = release.fingerprint(&[], &[]);
+
+	fs::create_dir_all(&records).unwrap_or_else(|error| panic!("create records: {error}"));
+
+	assert_eq!(release.fingerprint(&[], &[]), missing);
+
+	// The records of other cohorts are not read.
+	release.write(".monochange/releases/sdk-ab12/release.json", "{}");
+	release.write(".monochange/releases/README.md", "");
+
+	assert_eq!(release.fingerprint(&[], &[]), missing);
+
+	release.write(".monochange/releases/frontend-ab12/release.json", "{}");
+
+	assert_ne!(release.fingerprint(&[], &[]), missing);
+
+	release.write(".monochange/releases/frontend-cd34", "not a directory");
+
+	assert!(release.capture(&[], &[]).is_none());
+
+	fs::remove_dir_all(&records).unwrap_or_else(|error| panic!("remove records: {error}"));
+	release.write(RECORDS, "not a directory");
+
+	assert!(release.capture(&[], &[]).is_none());
+}
+
+/// Inputs that only Unix file systems have, or that need its permissions.
+#[cfg(unix)]
+mod unix {
+	use std::ffi::OsStr;
+	use std::os::unix::ffi::OsStrExt;
+	use std::os::unix::fs::PermissionsExt;
+	use std::os::unix::fs::symlink;
+	use std::process::Command;
+
+	use super::*;
+
+	const RECORD: &str = ".monochange/releases/frontend-ab12/release.json";
+
+	fn link(target: &Path, link: &Path) {
+		fs::create_dir_all(link.parent().unwrap_or(link))
+			.and_then(|()| symlink(target, link))
+			.unwrap_or_else(|error| panic!("link {}: {error}", link.display()));
+	}
+
+	/// Capture while nobody may access `path`, unless the user is root.
+	fn capture_without_access(release: &Release, path: &str) -> Option<CapturedInputs> {
+		let path = release.tempdir.path().join(path);
+		let set_mode = |mode| {
+			fs::set_permissions(&path, fs::Permissions::from_mode(mode))
+				.unwrap_or_else(|error| panic!("chmod {}: {error}", path.display()));
+		};
+		let mode = fs::metadata(&path)
+			.unwrap_or_else(|error| panic!("inspect {}: {error}", path.display()))
+			.permissions()
+			.mode();
+
+		set_mode(0o000);
+
+		let captured = release.capture(&[], &["planned/file.txt"]);
+
+		set_mode(mode);
+
+		captured
+	}
+
+	#[rstest]
+	#[case::record_root(RECORDS)]
+	#[case::record_directory(".monochange/releases/frontend-ab12")]
+	#[case::record(RECORD)]
+	#[case::parent_of_records(".monochange")]
+	#[case::planned_file("planned/file.txt")]
+	#[case::planned_directory("planned")]
+	#[tokio::test]
+	async fn inaccessible_inputs_have_no_fingerprint(#[case] path: &str) {
+		let release = Release::new().await;
+		release.write(RECORD, "{}");
+		release.write("planned/file.txt", "");
+
+		assert!(release.capture(&[], &["planned/file.txt"]).is_some());
+		assert!(capture_without_access(&release, path).is_none());
+	}
+
+	/// Each link leads to a readable file, except for the broken ones.
+	#[rstest]
+	#[case::record(RECORD, "release.json")]
+	#[case::record_directory(".monochange/releases/frontend-ab12", "")]
+	#[case::record_root(RECORDS, "")]
+	#[case::parent_of_records(".monochange", "")]
+	#[case::planned_file("planned/file.txt", "release.json")]
+	#[case::planned_directory("planned", "")]
+	#[case::broken_record(RECORD, "gone")]
+	#[case::broken_record_root(RECORDS, "gone")]
+	#[case::broken_planned_file("planned/file.txt", "gone")]
+	#[case::broken_planned_directory("planned", "gone")]
+	#[tokio::test]
+	async fn linked_inputs_have_no_fingerprint(#[case] path: &str, #[case] target: &str) {
+		let release = Release::new().await;
+		let outside = TempDir::new().unwrap_or_else(|error| panic!("tempdir: {error}"));
+		fs::write(outside.path().join("release.json"), "{}")
+			.unwrap_or_else(|error| panic!("write outside file: {error}"));
+
+		assert!(release.capture(&[], &["planned/file.txt"]).is_some());
+
+		link(
+			&outside.path().join(target),
+			&release.tempdir.path().join(path),
+		);
+
+		assert!(release.capture(&[], &["planned/file.txt"]).is_none());
+	}
+
+	#[tokio::test]
+	async fn linked_changesets_have_no_fingerprint() {
+		let release = Release::new().await;
+		let root = release.tempdir.path();
+		link(&root.join("package.json"), &root.join(".changeset/link.md"));
+		link(&root.join(".changeset"), &root.join("linked"));
+
+		for path in [".changeset/link.md", "linked/web.md"] {
+			assert!(release.capture(&[(path, "")], &[]).is_none(), "{path}");
+		}
+	}
+
+	/// The workspace can be opened through a link, such as `/tmp` on macOS.
+	#[tokio::test]
+	async fn links_above_the_workspace_do_not_matter() {
+		let release = Release::new().await;
+		let outside = TempDir::new().unwrap_or_else(|error| panic!("tempdir: {error}"));
+		let root = outside.path().join("workspace");
+		link(release.tempdir.path(), &root);
+
+		assert_eq!(
+			fingerprints(&root).await,
+			fingerprints(release.tempdir.path()).await
+		);
+	}
+
+	#[tokio::test]
+	async fn named_pipes_are_rejected_without_opening_them() {
+		let release = Release::new().await;
+		let status = Command::new("mkfifo")
+			.arg(release.tempdir.path().join("pipe"))
+			.status()
+			.unwrap_or_else(|error| panic!("mkfifo: {error}"));
+
+		assert!(status.success());
+		assert!(release.capture(&[], &["pipe"]).is_none());
+		assert!(release.capture(&[("pipe", "")], &[]).is_none());
+	}
+
+	#[tokio::test]
+	async fn paths_that_share_a_key_with_another_file_have_no_fingerprint() {
+		let release = Release::new().await;
+
+		assert!(release.capture(&[], &["crates\\file"]).is_none());
+
+		let not_utf8 = Path::new(OsStr::from_bytes(b"file-\xff"));
+
+		assert!(workspace_key(release.tempdir.path(), not_utf8).is_err());
+
+		release.write(".monochange/releases/frontend-ab\\12/release.json", "{}");
+
+		assert!(release.capture(&[], &[]).is_none());
+	}
 }
 
 #[tokio::test]
