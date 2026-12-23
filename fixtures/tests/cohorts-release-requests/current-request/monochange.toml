@@ -1,0 +1,191 @@
+[defaults]
+package_type = "cargo"
+parent_bump = "patch"
+
+[package.api]
+path = "crates/api"
+changelog = "crates/api/CHANGELOG.md"
+tag = true
+release = true
+
+[package.worker]
+path = "crates/worker"
+changelog = "crates/worker/CHANGELOG.md"
+tag = true
+release = true
+
+[package.js]
+path = "crates/js"
+changelog = "crates/js/CHANGELOG.md"
+tag = true
+release = true
+version_format = "primary"
+
+[package.swift]
+path = "crates/swift"
+changelog = "crates/swift/CHANGELOG.md"
+tag = true
+release = true
+
+[package.mobile]
+path = "crates/mobile"
+changelog = "crates/mobile/CHANGELOG.md"
+tag = true
+release = true
+
+[package.docs]
+path = "crates/docs"
+changelog = "crates/docs/CHANGELOG.md"
+tag = true
+release = true
+
+[cohort.backend]
+members = ["api", "worker"]
+
+[cohort.backend.pull_requests]
+title = "release({{ cohort }}): ship backend"
+commit_subject = "release({{ cohort }}): backend"
+labels = ["backend-release"]
+
+[cohort.mobile]
+members = ["mobile"]
+
+[cohort.sdk]
+members = ["js", "swift"]
+latest = true
+
+[source]
+provider = "github"
+owner = "acme"
+repo = "cohorts"
+
+[source.pull_requests]
+enabled = true
+base = "main"
+branch_prefix = "monochange/release"
+title = "chore(release): prepare release"
+labels = ["release", "automated"]
+
+[cli.hosted]
+help_text = "Commit and open a release request through the hosted app"
+inputs = [
+	{ name = "format", type = "choice", choices = ["text", "json", "md"], default = "text" },
+]
+steps = [
+	{ type = "PrepareRelease", name = "plan release" },
+	{ type = "CommitRelease", name = "commit release", commit_backend = "hosted" },
+	{ type = "OpenReleaseRequest", name = "open release request", backend = "hosted" },
+]
+
+[cli.hosted-direct]
+help_text = "Open a release request without a commit step"
+inputs = [
+	{ name = "format", type = "choice", choices = ["text", "json", "md"], default = "text" },
+]
+steps = [
+	{ type = "PrepareRelease", name = "plan release" },
+	{ type = "OpenReleaseRequest", name = "open release request", backend = "hosted" },
+]
+
+[cli.hosted-stage-all]
+help_text = "Commit every change of the workspace"
+inputs = [
+	{ name = "format", type = "choice", choices = ["text", "json", "md"], default = "text" },
+]
+steps = [
+	{ type = "Command", name = "before the release", command = "echo before" },
+	{ type = "PrepareRelease", name = "plan release" },
+	{ type = "CommitRelease", name = "commit release", commit_backend = "hosted", stage_all = true },
+	{ type = "OpenReleaseRequest", name = "open release request", backend = "hosted" },
+]
+
+[cli.local]
+help_text = "Commit and push a release request from this checkout"
+inputs = [
+	{ name = "format", type = "choice", choices = ["text", "json", "md"], default = "text" },
+]
+steps = [
+	{ type = "PrepareRelease", name = "plan release" },
+	{ type = "CommitRelease", name = "commit release" },
+	{ type = "OpenReleaseRequest", name = "open release request" },
+]
+
+[cli.local-direct]
+help_text = "Push a release request without a commit step"
+inputs = [
+	{ name = "format", type = "choice", choices = ["text", "json", "md"], default = "text" },
+]
+steps = [
+	{ type = "PrepareRelease", name = "plan release" },
+	{ type = "OpenReleaseRequest", name = "open release request" },
+]
+
+[cli.refresh]
+help_text = "Update the release request even if it is current when asked to"
+inputs = [
+	{ name = "format", type = "choice", choices = ["text", "json", "md"], default = "text" },
+	{ name = "refresh", type = "boolean", default = false },
+]
+steps = [
+	{ type = "PrepareRelease", name = "plan release" },
+	{ type = "CommitRelease", name = "commit release", commit_backend = "hosted" },
+	{ type = "OpenReleaseRequest", name = "open release request", backend = "hosted" },
+]
+
+[cli.refresh-step]
+help_text = "Always update the release request"
+inputs = [
+	{ name = "format", type = "choice", choices = ["text", "json", "md"], default = "text" },
+]
+steps = [
+	{ type = "PrepareRelease", name = "plan release" },
+	{ type = "CommitRelease", name = "commit release", commit_backend = "hosted" },
+	{ type = "OpenReleaseRequest", name = "open release request", backend = "hosted", inputs = { refresh = true } },
+]
+
+[cli.command-between]
+help_text = "Change the prepared release before it is committed"
+inputs = [
+	{ name = "format", type = "choice", choices = ["text", "json", "md"], default = "text" },
+]
+steps = [
+	{ type = "PrepareRelease", name = "plan release" },
+	{ type = "Command", name = "other step", command = "echo other step" },
+	{ type = "CommitRelease", name = "commit release", commit_backend = "hosted" },
+	{ type = "OpenReleaseRequest", name = "open release request", backend = "hosted" },
+]
+
+[cli.command-after]
+help_text = "Use the published release request"
+inputs = [
+	{ name = "format", type = "choice", choices = ["text", "json", "md"], default = "text" },
+]
+steps = [
+	{ type = "PrepareRelease", name = "plan release" },
+	{ type = "CommitRelease", name = "commit release", commit_backend = "hosted" },
+	{ type = "OpenReleaseRequest", name = "open release request", backend = "hosted" },
+	{ type = "Command", name = "other step", command = "echo other step" },
+]
+
+[cli.commit-only]
+help_text = "Commit without opening a release request"
+inputs = [
+	{ name = "format", type = "choice", choices = ["text", "json", "md"], default = "text" },
+	{ name = "open", type = "boolean", default = false },
+]
+steps = [
+	{ type = "PrepareRelease", name = "plan release" },
+	{ type = "CommitRelease", name = "commit release", commit_backend = "hosted" },
+	{ type = "OpenReleaseRequest", name = "open release request", backend = "hosted", when = "{{ inputs.open }}" },
+]
+
+[cli.invalid-request]
+help_text = "Configure the release request with an unknown value"
+inputs = [
+	{ name = "format", type = "choice", choices = ["text", "json", "md"], default = "text" },
+]
+steps = [
+	{ type = "PrepareRelease", name = "plan release" },
+	{ type = "CommitRelease", name = "commit release", commit_backend = "hosted" },
+	{ type = "OpenReleaseRequest", name = "open release request", backend = "hosted", inputs = { stage_all = "{{ missing.value | upper }}" } },
+]

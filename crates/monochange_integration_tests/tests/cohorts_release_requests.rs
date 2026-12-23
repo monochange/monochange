@@ -1,7 +1,8 @@
 //! End-to-end tests for each release cohort's own release pull request.
 //!
 //! Every provider and hosted app request goes to a local mock server, and the
-//! hosted backend writes the commits, so no test commits or pushes.
+//! hosted backend writes the commits. Tests of the local backend push to a bare
+//! repository in a temporary directory.
 
 use std::io::Write;
 use std::path::Path;
@@ -23,6 +24,8 @@ use insta::assert_snapshot;
 use monochange_test_helpers::copy_directory;
 use monochange_test_helpers::get_cargo_bin;
 use monochange_test_helpers::git::git;
+use monochange_test_helpers::git::git_output;
+use monochange_test_helpers::git::git_output_trimmed;
 use rstest::rstest;
 use serde_json::Value;
 use serde_json::json;
@@ -52,7 +55,30 @@ fn workspace(overlays: &[&str]) -> TempDir {
 	collect_files(root, &mut files);
 	files.sort();
 	git(root, &["init", "--quiet", "-b", "main"]);
-	import_commit(root, &files);
+	import_commit(root, "", &files);
+	git(root, &["read-tree", "HEAD"]);
+
+	tempdir
+}
+
+/// Push another commit with the files of `overlay` to `main` of a [`workspace`].
+fn later_workspace(overlays: &[&str], overlay: &str) -> TempDir {
+	let tempdir = workspace(overlays);
+	let root = tempdir.path();
+	let overlay = fixture_path(overlay);
+	copy_directory(&overlay, root);
+	let mut files = Vec::new();
+	collect_files(&overlay, &mut files);
+	files.sort();
+
+	for file in &mut files {
+		let relative = file
+			.strip_prefix(&overlay)
+			.unwrap_or_else(|error| panic!("relative path: {error}"));
+		*file = root.join(relative);
+	}
+
+	import_commit(root, "from refs/heads/main^0\n", &files);
 	git(root, &["read-tree", "HEAD"]);
 
 	tempdir
@@ -72,13 +98,15 @@ fn collect_files(directory: &Path, files: &mut Vec<PathBuf>) {
 	}
 }
 
-/// Record `files` as one commit. `git fast-import` takes the author from its
-/// input, so the test needs no git identity or signing configuration.
-fn import_commit(root: &Path, files: &[PathBuf]) {
+/// Record `files` as one commit on `main`, after `parent` if it is not empty.
+/// `git fast-import` takes the author from its input, so the test needs no git
+/// identity or signing configuration.
+fn import_commit(root: &Path, parent: &str, files: &[PathBuf]) {
 	let mut stream = b"commit refs/heads/main\n\
 		committer monochange tests <tests@example.com> 1788998400 +0000\n\
 		data 7\nfixture\n"
 		.to_vec();
+	stream.extend(parent.bytes());
 
 	for file in files {
 		let relative = file
@@ -117,6 +145,12 @@ struct Host {
 	requests: Received,
 	pull_updates: Received,
 	releases: Received,
+	/// Pull requests opened through the GitHub API instead of the hosted app.
+	opened_pulls: Received,
+	/// Lookups for a release request that is already current.
+	current_lookups: Received,
+	/// What GitHub answers to those lookups.
+	current_response: Arc<Mutex<Value>>,
 }
 
 impl Host {
@@ -166,10 +200,38 @@ impl Host {
 				"parents": [],
 			}));
 		});
+		let opened_pulls = record(
+			&server,
+			"/repos/acme/cohorts/pulls",
+			|_| json!({ "number": 7, "node_id": "PR_7" }),
+		);
+		record(
+			&server,
+			"/repos/acme/cohorts/issues/7/labels",
+			|_| json!([]),
+		);
+		let current_lookups = Received::default();
+		let current_response = Arc::new(Mutex::new(json!({ "data": { "repository": {} } })));
+		let lookups = Arc::clone(&current_lookups);
+		let response = Arc::clone(&current_response);
 		server.mock(|when, then| {
 			when.method(POST).path("/graphql");
-			then.status(200)
-				.json_body(json!({ "data": { "repository": {} } }));
+			then.respond_with(move |request| {
+				let body = parse_body(request);
+
+				if body["query"]
+					.as_str()
+					.is_some_and(|query| query.contains("mergeStateStatus"))
+				{
+					push(&lookups, body["variables"].clone());
+				}
+
+				json_response(
+					&response
+						.lock()
+						.unwrap_or_else(|error| panic!("response: {error}")),
+				)
+			});
 		});
 		server.mock(|when, then| {
 			when.method(POST).path("/repos/acme/cohorts/git/trees");
@@ -183,7 +245,18 @@ impl Host {
 			requests,
 			pull_updates,
 			releases,
+			opened_pulls,
+			current_lookups,
+			current_response,
 		}
+	}
+
+	/// Answer lookups for a current release request with `response`.
+	fn answer_current_lookups(&self, response: Value) {
+		*self
+			.current_response
+			.lock()
+			.unwrap_or_else(|error| panic!("response: {error}")) = response;
 	}
 
 	/// Send GitHub requests to `server` instead.
@@ -242,6 +315,7 @@ impl Host {
 			("release requests", &self.requests),
 			("pull request updates", &self.pull_updates),
 			("releases", &self.releases),
+			("pull requests", &self.opened_pulls),
 		] {
 			assert_eq!(take(received), Vec::<Value>::new(), "unexpected {name}");
 		}
@@ -906,4 +980,345 @@ fn tag_and_publish_reports_name_the_record_cohort(
 	}
 
 	host.assert_no_writes();
+}
+
+fn commit_message(commit: &Value) -> String {
+	format!(
+		"{}\n\n{}",
+		commit["subject"].as_str().unwrap_or_default(),
+		commit["body"].as_str().unwrap_or_default()
+	)
+}
+
+/// GitHub's description of an open release request that has the given details
+/// and whose checks are still running, for a base branch that is at `base`.
+fn open_pull(request: &Value, message: &str, base: &str) -> Value {
+	let labels = request["labels"]
+		.as_array()
+		.unwrap_or_else(|| panic!("labels: {request}"))
+		.iter()
+		.map(|label| json!({ "name": label }))
+		.collect::<Vec<_>>();
+
+	json!({ "data": { "repository": {
+		"nameWithOwner": "acme/cohorts",
+		"pullRequests": { "nodes": [{
+			"number": 7,
+			"state": "OPEN",
+			"isDraft": false,
+			"isCrossRepository": false,
+			"title": request["title"],
+			"body": request["body"],
+			"headRefName": request["head_branch"],
+			"headRefOid": "c0ffee",
+			"headRepository": { "nameWithOwner": "acme/cohorts" },
+			"baseRefName": request["base_branch"],
+			"baseRef": {
+				"target": { "oid": base },
+				"branchProtectionRule": null,
+				"refUpdateRule": null,
+				"rules": { "pageInfo": { "hasNextPage": false }, "nodes": [] },
+			},
+			"mergeable": "MERGEABLE",
+			"mergeStateStatus": "BLOCKED",
+			"autoMergeRequest": null,
+			"labels": { "nodes": labels },
+			"commits": { "nodes": [{ "commit": { "oid": "c0ffee", "message": message } }] },
+		}] },
+	} } })
+}
+
+/// Publish the `backend` release request with `command` from an earlier state of
+/// `main`, and serve it as an open pull request while `main` is at the commit of
+/// `root`.
+fn serve_published_pull(host: &Host, root: &Path, command: &str) -> Value {
+	let earlier = workspace(&["current-request"]);
+	let remote = add_remote(earlier.path());
+	let args = ["run", command, "--cohort", "backend", "--format", "json"];
+	let report = host.run_json(earlier.path(), &args);
+	let request = &report["release_request"];
+	let pushed = git_output(
+		remote.path(),
+		&["for-each-ref", "--format=%(contents)", "refs/heads"],
+	);
+	let message = if pushed.is_empty() {
+		commit_message(&request["commit_message"])
+	} else {
+		pushed.trim_end().to_string()
+	};
+
+	for received in [
+		&host.commits,
+		&host.requests,
+		&host.opened_pulls,
+		&host.current_lookups,
+	] {
+		take(received);
+	}
+
+	let base = git_output_trimmed(root, &["rev-parse", "main"]);
+	let response = open_pull(request, &message, &base);
+	host.answer_current_lookups(response.clone());
+
+	response
+}
+
+/// Let the local backend commit and push from `root`, and return its remote.
+fn add_remote(root: &Path) -> TempDir {
+	let remote = TempDir::new().unwrap_or_else(|error| panic!("remote: {error}"));
+	let path = remote
+		.path()
+		.to_str()
+		.unwrap_or_else(|| panic!("remote path"));
+	git(remote.path(), &["init", "--quiet", "--bare"]);
+	git(root, &["remote", "add", "origin", path]);
+	git(root, &["config", "user.name", "monochange-tests"]);
+	git(root, &["config", "user.email", "tests@example.com"]);
+	git(root, &["config", "commit.gpgsign", "false"]);
+
+	remote
+}
+
+/// `main` moved, but nothing that the release request depends on did.
+#[rstest]
+#[case::hosted("hosted")]
+#[case::hosted_without_commit_step("hosted-direct")]
+#[case::hosted_with_every_change("hosted-stage-all")]
+#[case::local("local")]
+#[case::local_without_commit_step("local-direct")]
+fn current_release_requests_are_left_alone(#[case] command: &str) {
+	let host = Host::new(&json!([]));
+	let root = later_workspace(&["current-request"], "unrelated-source");
+	let root = root.path();
+	let remote = add_remote(root);
+	serve_published_pull(&host, root, command);
+	let base = git_output(root, &["show-ref", "--head"]);
+	let args = ["run", command, "--cohort", "backend", "--format", "json"];
+	let report = host.run_json(root, &args);
+
+	assert_eq!(
+		report["current_release_request"],
+		json!({ "cohort": "backend", "number": 7 })
+	);
+	assert_eq!(
+		report["release_request"]["head_branch"],
+		"monochange/release/backend"
+	);
+	assert_eq!(report["manifest"]["cohort"], "backend");
+	assert_eq!(report["release_commit"], Value::Null);
+	assert_eq!(take(&host.current_lookups).len(), 1);
+	host.assert_no_writes();
+
+	// No commit, branch, or push, but the prepared files are still there.
+	assert_eq!(git_output(root, &["show-ref", "--head"]), base);
+	assert_eq!(git_output(remote.path(), &["for-each-ref"]), "");
+	assert_eq!(git_output(root, &["diff", "--cached", "--name-only"]), "");
+	assert_snapshot!(
+		"current_release_request_prepared_files",
+		git_output(root, &["status", "--porcelain", "--untracked-files=all"])
+	);
+
+	// Running it again reuses the prepared release and still finds it current.
+	let text = host.run_ok(root, &["run", command, "--cohort", "backend"]);
+	assert!(
+		text.contains("acme/cohorts #7 (skipped) via github: cohort `backend` is already current"),
+		"{text}"
+	);
+	host.assert_no_writes();
+}
+
+/// The hosted app's own commit and release request must match what a later run
+/// compares them with.
+#[rstest]
+#[case::overridden_settings("backend")]
+#[case::pending_upstreams("sdk")]
+#[case::default_cohort("default")]
+fn published_release_requests_are_current_until_their_cohort_changes(#[case] cohort: &str) {
+	let host = Host::new(&json!([]));
+	let args = ["run", "release-pr", "--cohort", cohort];
+	let (commit, request) = open_release_request(&host, &["upstreams"], &args[2..]);
+	let message = commit_message(&commit);
+	take(&host.current_lookups);
+
+	let later = later_workspace(&["upstreams"], "unrelated-source");
+	let base = git_output_trimmed(later.path(), &["rev-parse", "HEAD"]);
+	host.answer_current_lookups(open_pull(&request, &message, &base));
+	host.run_ok(later.path(), &args);
+	assert_eq!(
+		take(&host.current_lookups),
+		vec![json!({
+			"owner": "acme",
+			"repo": "cohorts",
+			"head": request["head_branch"],
+			"base": "main",
+		})]
+	);
+	host.assert_no_writes();
+
+	let changed = later_workspace(&["upstreams"], "js-change-edited");
+	let base = git_output_trimmed(changed.path(), &["rev-parse", "HEAD"]);
+	host.answer_current_lookups(open_pull(&request, &message, &base));
+	host.run_ok(changed.path(), &args);
+	let expected = usize::from(cohort == "sdk");
+	assert_eq!(take(&host.commits).len(), expected);
+	assert_eq!(take(&host.requests).len(), expected);
+}
+
+/// Anything that GitHub does not clearly confirm is published.
+#[rstest]
+#[case::moved_base("/baseRef/target/oid", json!("0ther"))]
+#[case::edited_title("/title", json!("edited"))]
+#[case::edited_commit("/commits/nodes/0/commit/message", json!("edited"))]
+#[case::missing_label("/labels/nodes", json!([]))]
+#[case::conflict("/mergeable", json!("CONFLICTING"))]
+#[case::behind("/mergeStateStatus", json!("BEHIND"))]
+#[case::unknown_state("/mergeStateStatus", json!("UNKNOWN"))]
+fn uncertain_release_requests_are_published(#[case] path: &str, #[case] value: Value) {
+	let host = Host::new(&json!([]));
+	let root = workspace(&["current-request"]);
+	let mut response = serve_published_pull(&host, root.path(), "hosted");
+	*response
+		.pointer_mut(&format!("/data/repository/pullRequests/nodes/0{path}"))
+		.unwrap_or_else(|| panic!("no {path}")) = value;
+	host.answer_current_lookups(response);
+	let args = ["run", "hosted", "--cohort", "backend", "--format", "json"];
+	let report = host.run_json(root.path(), &args);
+
+	assert_eq!(report.get("current_release_request"), None);
+	assert_eq!(report["release_commit"]["commit"], "c0ffee");
+	assert_eq!(take(&host.commits).len(), 1);
+	assert_eq!(take(&host.requests).len(), 1);
+	assert_eq!(take(&host.current_lookups).len(), 1);
+}
+
+#[test]
+fn outdated_release_requests_are_committed_and_pushed_locally() {
+	let host = Host::new(&json!([]));
+	let root = workspace(&["current-request"]);
+	let remote = add_remote(root.path());
+	host.run_ok(root.path(), &["run", "local", "--cohort", "backend"]);
+
+	assert_eq!(take(&host.current_lookups).len(), 1);
+	assert_eq!(take(&host.opened_pulls).len(), 1);
+	assert_eq!(
+		git_output_trimmed(
+			remote.path(),
+			&["log", "--format=%s", "-1", "monochange/release/backend"]
+		),
+		"release(backend): backend"
+	);
+}
+
+/// These workflows publish more than the prepared release, or were asked to, so
+/// they must not even ask whether the release request is current.
+#[rstest]
+#[case::refresh_flag("refresh", &["--refresh"], 1)]
+#[case::refresh_step("refresh-step", &[], 1)]
+#[case::command_between("command-between", &[], 1)]
+#[case::command_after("command-after", &[], 1)]
+#[case::commit_only("commit-only", &[], 0)]
+#[case::invalid_request("invalid-request", &[], 0)]
+fn other_workflows_publish_a_current_release_request(
+	#[case] command: &str,
+	#[case] options: &[&str],
+	#[case] requests: usize,
+) {
+	let host = Host::new(&json!([]));
+	let root = workspace(&["current-request"]);
+
+	if requests > 0 {
+		serve_published_pull(&host, root.path(), command);
+	}
+
+	let mut args = vec!["run", command, "--cohort", "backend"];
+	args.extend(options);
+	host.run(root.path(), &args);
+
+	assert_eq!(take(&host.commits).len(), 1);
+	assert_eq!(take(&host.requests).len(), requests);
+	assert_eq!(take(&host.current_lookups), Vec::<Value>::new());
+}
+
+/// A file that `stage_all` adds is not part of the fingerprint. Neither is what
+/// other steps of the command that prepared the release changed.
+#[rstest]
+#[case::other_changes("hosted-stage-all", None)]
+#[case::artifact_of_another_command("hosted", Some("command-between"))]
+fn unknown_changes_are_published(#[case] command: &str, #[case] prepared_by: Option<&str>) {
+	let host = Host::new(&json!([]));
+	let root = workspace(&["current-request"]);
+	let root = root.path();
+	serve_published_pull(&host, root, command);
+
+	if let Some(other) = prepared_by {
+		host.run_ok(root, &["run", other, "--cohort", "backend"]);
+		take(&host.commits);
+		take(&host.requests);
+	} else {
+		copy_directory(&fixture_path("unrelated-source"), root);
+	}
+
+	host.run_ok(root, &["run", command, "--cohort", "backend"]);
+
+	assert_eq!(take(&host.commits).len(), 1);
+	assert_eq!(take(&host.requests).len(), 1);
+	assert_eq!(take(&host.current_lookups), Vec::<Value>::new());
+}
+
+#[rstest]
+#[case::dry_run(&["current-request"], &["run", "hosted", "--cohort", "backend", "--dry-run"], 0)]
+#[case::empty_cohort(&["current-request"], &["run", "hosted", "--cohort", "mobile"], 0)]
+#[case::no_cohorts(&["no-cohorts"], &["run", "release-pr"], 1)]
+#[case::no_fingerprint(
+	&["lockfile-command", "lockfile-command-extra-file"],
+	&["run", "release-pr", "--cohort", "sdk"],
+	1
+)]
+fn other_releases_do_not_look_for_a_current_release_request(
+	#[case] overlays: &[&str],
+	#[case] args: &[&str],
+	#[case] published: usize,
+) {
+	let host = Host::new(&json!([]));
+	let root = workspace(overlays);
+	host.run_ok(root.path(), args);
+
+	assert_eq!(take(&host.commits).len(), published);
+	assert_eq!(take(&host.requests).len(), published);
+	assert_eq!(take(&host.current_lookups), Vec::<Value>::new());
+}
+
+#[test]
+fn a_failed_current_lookup_warns_and_publishes() {
+	let failing = MockServer::start();
+	failing.mock(|when, then| {
+		when.method(POST).path("/graphql");
+		then.status(403)
+			.json_body(json!({ "message": "forbidden" }));
+	});
+	failing.mock(|when, then| {
+		when.path_prefix("/repos/acme/cohorts/git/");
+		then.status(200).json_body(json!({
+			"sha": "base",
+			"message": "fixture",
+			"verification": { "verified": true, "reason": "valid" },
+			"tree": { "sha": "base-tree" },
+			"parents": [],
+		}));
+	});
+	let root = workspace(&["current-request"]);
+	let host = Host::new(&json!([])).redirect_github(&failing);
+	let output = host.run(root.path(), &["run", "hosted", "--cohort", "backend"]);
+	let stderr = String::from_utf8_lossy(&output.stderr);
+
+	assert!(output.status.success(), "{stderr}");
+	assert!(
+		stderr
+			.contains("could not check whether the release request of cohort `backend` is current"),
+		"{stderr}"
+	);
+	assert!(stderr.contains("status 403"), "{stderr}");
+	assert!(!stderr.contains("workflow-token"), "{stderr}");
+	assert_eq!(take(&host.commits).len(), 1);
+	assert_eq!(take(&host.requests).len(), 1);
 }

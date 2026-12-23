@@ -745,6 +745,7 @@ pub(crate) async fn execute_cli_command_with_options(
 		release_request: None,
 		release_request_result: None,
 		empty_cohort: None,
+		current_release_request: None,
 		release_commit_report: None,
 		package_publish_report: None,
 		rate_limit_report: None,
@@ -2316,11 +2317,6 @@ async fn execute_commit_release_step(
 		}
 		context.cut_context.cut_base_commit = Some(requested_commit);
 	}
-	let prepared_release = context
-		.prepared_release
-		.as_ref()
-		.expect("prepared release must be available before committing release");
-	let manifest = build_release_manifest(state.cli_command, prepared_release, None);
 	let no_verify =
 		parse_boolean_step_input(state.step_inputs, "no_verify")?.unwrap_or(defaults.no_verify);
 	let update_release_json = parse_boolean_step_input(state.step_inputs, "update_release_json")?
@@ -2328,6 +2324,17 @@ async fn execute_commit_release_step(
 	let stage_all =
 		parse_boolean_step_input(state.step_inputs, "stage_all")?.unwrap_or(defaults.stage_all);
 
+	if let Some(source) = source.as_ref()
+		&& keep_current_cohort_request(state, context, source, &selected_cohort).await
+	{
+		return Ok(None);
+	}
+
+	let prepared_release = context
+		.prepared_release
+		.as_ref()
+		.expect("prepared release must be available before committing release");
+	let manifest = build_release_manifest(state.cli_command, prepared_release, None);
 	let release_commit_report = match commit_backend {
 		ReleaseBackend::Local => {
 			commit_release_for_cohort(
@@ -2438,6 +2445,191 @@ async fn close_empty_cohort_request(
 		dry_run,
 		outcome,
 	})
+}
+
+/// Render the release request that publishing a rolling cohort sends.
+fn build_cohort_request(
+	state: &StepExecutionState<'_>,
+	context: &CliContext,
+	source: &SourceConfiguration,
+	cohort: &monochange_core::cohort::CohortSelector,
+	manifest: &ReleaseManifest,
+) -> MonochangeResult<SourceChangeRequest> {
+	let discovery = discover_release_workspace(state.root, state.configuration)?;
+	let released_packages = context
+		.prepared_release
+		.iter()
+		.flat_map(|prepared| &prepared.plan.decisions)
+		.filter(|decision| decision.recommended_bump.is_release())
+		.map(|decision| decision.package_id.as_str())
+		.collect();
+	let upstreams = cohort_fence::pending_upstream_cohorts(
+		state.root,
+		state.loaded_cohorts,
+		&discovery.packages,
+		&released_packages,
+		cohort,
+		&context.handoff_changesets,
+	)?;
+	let fingerprint = context
+		.cohort_fingerprint
+		.clone()
+		.map(|fingerprint| cohort_fingerprint::with_upstreams(fingerprint, &upstreams));
+
+	build_cohort_source_change_request(source, manifest, cohort, &upstreams, fingerprint.as_ref())
+}
+
+/// Return whether the cohort's open release request can stay as it is, and
+/// record it as the result of the workflow.
+///
+/// A failed lookup says nothing about the request, so it is published as usual.
+async fn keep_current_cohort_request(
+	state: &StepExecutionState<'_>,
+	context: &mut CliContext,
+	source: &SourceConfiguration,
+	cohort: &monochange_core::cohort::CohortSelector,
+) -> bool {
+	let (request, number) = match find_current_cohort_request(state, context, source, cohort).await
+	{
+		Ok(Some(current)) => current,
+		Ok(None) => return false,
+		Err(error) => {
+			tracing::warn!(reason = %error, "could not check whether the release request of cohort `{cohort}` is current; publishing it");
+			return false;
+		}
+	};
+
+	context.command_logs.push(format!(
+		"release request #{number} of cohort `{cohort}` is already current; nothing was committed or pushed. Restore the prepared files before you prepare another release in this checkout"
+	));
+	context.release_request_result = Some(format!(
+		"{} #{number} ({}) via {}: cohort `{cohort}` is already current",
+		request.repository,
+		format_change_request_operation(&SourceChangeRequestOperation::Skipped),
+		request.provider
+	));
+	context.release_request = Some(request);
+	context.current_release_request = Some(number);
+
+	true
+}
+
+/// Look up the cohort's open release request if this workflow would publish
+/// nothing but the prepared release.
+///
+/// Only a workflow that ends with `PrepareRelease`, an optional `CommitRelease`,
+/// and `OpenReleaseRequest` qualifies, and only before its first write. Other
+/// steps can change the release or depend on its commit in ways that the
+/// fingerprint does not cover.
+async fn find_current_cohort_request(
+	state: &StepExecutionState<'_>,
+	context: &CliContext,
+	source: &SourceConfiguration,
+	cohort: &monochange_core::cohort::CohortSelector,
+) -> MonochangeResult<Option<(SourceChangeRequest, u64)>> {
+	let steps = state
+		.step_index
+		.checked_sub(1)
+		.and_then(|previous| state.cli_command.steps.get(previous..))
+		.unwrap_or_default();
+	let (
+		[
+			CliStepDefinition::PrepareRelease { .. },
+			request_step @ CliStepDefinition::OpenReleaseRequest { .. },
+		]
+		| [
+			CliStepDefinition::PrepareRelease { .. },
+			CliStepDefinition::CommitRelease { .. },
+			request_step @ CliStepDefinition::OpenReleaseRequest { .. },
+		],
+		Some(prepared_release),
+	) = (steps, &context.prepared_release)
+	else {
+		return Ok(None);
+	};
+
+	if state.dry_run
+		|| !state.loaded_cohorts.has_cohorts()
+		|| source.provider != SourceProvider::GitHub
+		|| source.pull_requests.strategy.is_cut()
+		// An artifact of another command can hold what its other steps changed.
+		|| context.originating_command.as_ref() != Some(&state.cli_command.name)
+		|| requests_update(&context.inputs)
+	{
+		return Ok(None);
+	}
+
+	for step in steps {
+		// A setting that needs the commit cannot be read before there is one.
+		let Ok(inputs) = resolve_step_inputs(context, Some(state.configuration), step) else {
+			return Ok(None);
+		};
+		let request_state = StepExecutionState {
+			step_inputs: &inputs,
+			..*state
+		};
+
+		if requests_update(&inputs)
+			|| resolve_consumer_step_cohort(&request_state, context)? != *cohort
+		{
+			return Ok(None);
+		}
+
+		if std::ptr::eq(step, request_step)
+			&& !should_execute_cli_step_with_configuration(
+				step,
+				context,
+				Some(state.configuration),
+				&inputs,
+			)
+			.unwrap_or_default()
+		{
+			return Ok(None);
+		}
+	}
+
+	let manifest = build_release_manifest(state.cli_command, prepared_release, None);
+
+	if has_other_changes(state.root, context, &manifest, cohort).await? {
+		return Ok(None);
+	}
+
+	let request = build_cohort_request(state, context, source, cohort, &manifest)?;
+	let base_commit = git_head_commit(state.root).await?;
+	let number =
+		find_current_cohort_request_for_source(source, &request, cohort, &base_commit).await?;
+
+	Ok(number.map(|number| (request, number)))
+}
+
+/// Return whether `inputs` ask for more than an unchanged release request.
+fn requests_update(inputs: &BTreeMap<String, Vec<String>>) -> bool {
+	["refresh", "banner_only"]
+		.iter()
+		.filter_map(|name| inputs.get(*name)?.first())
+		.any(|value| value != "false")
+}
+
+/// Return whether the workspace has changes besides the prepared release, which
+/// `stage_all` or an earlier `git add` would put into the release commit.
+async fn has_other_changes(
+	root: &Path,
+	context: &CliContext,
+	manifest: &ReleaseManifest,
+	cohort: &monochange_core::cohort::CohortSelector,
+) -> MonochangeResult<bool> {
+	let mut release_paths = tracked_release_pull_request_paths(context, manifest);
+	release_paths
+		.push(release_record_paths_for_cohort(root, &manifest.release_targets, cohort).absolute);
+
+	Ok(git_support::git_changed_paths(root)
+		.await?
+		.iter()
+		.any(|path| {
+			!release_paths
+				.iter()
+				.any(|release_path| root.join(release_path) == root.join(path))
+		}))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2600,6 +2792,12 @@ async fn execute_open_release_request_step(
 		return Ok(None);
 	}
 
+	if context.current_release_request.is_some()
+		|| keep_current_cohort_request(state, context, &source, &selected_cohort).await
+	{
+		return Ok(None);
+	}
+
 	let prepared_release = context
 		.prepared_release
 		.as_ref()
@@ -2641,33 +2839,7 @@ async fn execute_open_release_request_step(
 		}
 
 		None if state.loaded_cohorts.has_cohorts() => {
-			let discovery = discover_release_workspace(state.root, state.configuration)?;
-			let released_packages = prepared_release
-				.plan
-				.decisions
-				.iter()
-				.filter(|decision| decision.recommended_bump.is_release())
-				.map(|decision| decision.package_id.as_str())
-				.collect();
-			let upstreams = cohort_fence::pending_upstream_cohorts(
-				state.root,
-				state.loaded_cohorts,
-				&discovery.packages,
-				&released_packages,
-				&selected_cohort,
-				&context.handoff_changesets,
-			)?;
-			let fingerprint = context
-				.cohort_fingerprint
-				.clone()
-				.map(|fingerprint| cohort_fingerprint::with_upstreams(fingerprint, &upstreams));
-			build_cohort_source_change_request(
-				&source,
-				&manifest,
-				&selected_cohort,
-				&upstreams,
-				fingerprint.as_ref(),
-			)?
+			build_cohort_request(state, context, &source, &selected_cohort, &manifest)?
 		}
 
 		None => build_source_change_request(&source, &manifest),
@@ -7465,6 +7637,13 @@ fn resolve_command_output(
 
 					if let Some(report) = &context.empty_cohort {
 						object.insert("empty_cohort".to_string(), json!(report));
+					}
+
+					if let Some(number) = context.current_release_request {
+						object.insert(
+							"current_release_request".to_string(),
+							json!({ "cohort": cohort_selector.id(), "number": number }),
+						);
 					}
 				}
 
