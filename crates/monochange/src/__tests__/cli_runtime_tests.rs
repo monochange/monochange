@@ -3543,9 +3543,10 @@ fn cohort_sticky_cut_routing_isolates_named_default_same_version_and_rolling_acr
 				assert!(ctx.release_commit_report.is_none());
 			}
 
-			for (cohort_id, selector, pkg) in [("sdk", &sdk, "sdk"), ("frontend", &frontend, "web")]
-			{
-				let mut ctx = cli_context();
+			for (cohort_id, selector, pkg, mut ctx) in [
+				("sdk", &sdk, "sdk", sdk_ctx),
+				("frontend", &frontend, "web", frontend_ctx),
+			] {
 				ctx.prepared_cohort = Some(selector.clone());
 				ctx.prepared_release = Some(cohort_prepared_release_for(pkg, "1.0.1"));
 				run_commit_step(
@@ -4276,5 +4277,439 @@ fn legacy_no_cohorts_cut_lookup_preserves_unscoped_and_dry_run_behavior() {
 		})
 		.await;
 		patch_legacy.assert_calls_async(1).await;
+	});
+}
+
+#[test]
+fn execute_commit_release_step_routes_cohort_cut_branches_and_preflights_before_side_effects() {
+	let _guard = TEST_ENV_LOCK
+		.lock()
+		.unwrap_or_else(std::sync::PoisonError::into_inner);
+	crate::tests::block_on_in_context(async {
+		let github_server = httpmock::MockServer::start_async().await;
+		let hosted_server = httpmock::MockServer::start_async().await;
+		let config_toml = r#"
+[defaults]
+package_type = "cargo"
+
+[source]
+provider = "github"
+owner = "acme"
+repo = "widgets"
+
+[source.pull_requests]
+strategy = "cut"
+branch_prefix = "monochange/release"
+base = "main"
+
+[source.pull_requests.cut]
+trigger = "manual"
+source_commit = "head"
+branch_template = "release/{{ cohort }}/{{ cut_id }}"
+
+[package.cli]
+path = "crates/cli"
+type = "cargo"
+
+[package.api]
+path = "crates/api"
+type = "cargo"
+
+[package.web]
+path = "crates/web"
+type = "cargo"
+
+[package.sdk]
+path = "crates/sdk"
+type = "cargo"
+
+[cohort.backend]
+members = ["api"]
+
+[cohort.frontend]
+members = ["web"]
+
+[cohort.frontend.pull_requests]
+commit_subject = "ship {{ cohort }} {{ cut_id }}"
+
+[cohort.frontend.pull_requests.cut]
+branch_template = "trains/{{ cohort }}/{{ cut_id }}"
+
+[cohort.sdk]
+members = ["sdk"]
+
+[cohort.sdk.pull_requests]
+strategy = "rolling"
+"#;
+		let (_origin_dir, repo_dir, m1, m2) = init_cohort_cut_repo(config_toml);
+		let root = repo_dir.path();
+		let loaded = load_cohort_cut_test_config(root, &github_server.base_url());
+		let backend = monochange_core::cohort::CohortSelector::named("backend").unwrap();
+		let frontend = monochange_core::cohort::CohortSelector::named("frontend").unwrap();
+		let default_cohort = monochange_core::cohort::CohortSelector::Default;
+
+		let same_version_prepared = |pkg: &str| {
+			let mut prepared = cohort_prepared_release_for(pkg, "2.0.0");
+			prepared.release_targets[0].version_format = VersionFormat::Primary;
+			prepared.release_targets[0].tag_name = "v2.0.0".to_string();
+			prepared.changed_files = vec![PathBuf::from("crates/api/Cargo.toml")];
+			prepared.changelogs.clear();
+			prepared.deleted_changesets.clear();
+			prepared
+		};
+
+		// 1. Dry-run with legitimate historical base M1 while HEAD is M2 keeps HEAD at M2.
+		let github_unexpected = github_server
+			.mock_async(|when, then| {
+				when.any_request();
+				then.status(500);
+			})
+			.await;
+		let hosted_unexpected = hosted_server
+			.mock_async(|when, then| {
+				when.any_request();
+				then.status(500);
+			})
+			.await;
+		temp_env::async_with_vars(
+			[
+				("GITHUB_REPOSITORY", Some("acme/widgets")),
+				("GITHUB_TOKEN", None::<&str>),
+				("GH_TOKEN", None::<&str>),
+				("MONOCHANGE_TOKEN", Some("hosted-token")),
+			],
+			async {
+				let mut dry_ctx = cli_context();
+				dry_ctx.prepared_cohort = Some(backend.clone());
+				dry_ctx.prepared_release = Some(same_version_prepared("api"));
+				dry_ctx.cut_context.cohort = Some(backend.clone());
+				dry_ctx.cut_context.cut_base_commit = Some(m1.clone());
+				run_commit_step(
+					root,
+					&loaded,
+					&[("cohort", "backend")],
+					ReleaseBackend::Local,
+					true,
+					&mut dry_ctx,
+				)
+				.await
+				.unwrap();
+				assert!(dry_ctx.release_commit_report.as_ref().unwrap().dry_run);
+				assert_eq!(run_test_git(root, &["rev-parse", "HEAD"]), m2);
+
+				// 2. Misaligned real checkout with workflow `[PrepareRelease, CommitRelease, OpenReleaseRequest]`
+				// and a cohort fingerprint fails in preflight BEFORE `keep_current_cohort_request`
+				// can query GitHub or write a release record.
+				let workflow_cmd = CliCommandDefinition {
+					name: "release".to_string(),
+					help_text: None,
+					inputs: Vec::new(),
+					steps: vec![
+						CliStepDefinition::PrepareRelease {
+							name: None,
+							when: None,
+							always_run: false,
+							inputs: BTreeMap::new(),
+							allow_empty_changesets: false,
+						},
+						CliStepDefinition::CommitRelease {
+							name: None,
+							when: None,
+							always_run: false,
+							inputs: BTreeMap::new(),
+							no_verify: true,
+							update_release_json: true,
+							stage_all: false,
+							commit_backend: ReleaseBackend::Hosted,
+							hosted_auth: monochange_core::HostedCommitAuth::Token,
+							hosted_url: Some(hosted_server.base_url()),
+							oidc_audience: None,
+						},
+						CliStepDefinition::OpenReleaseRequest {
+							name: None,
+							when: None,
+							always_run: false,
+							inputs: BTreeMap::new(),
+							no_verify: true,
+							stage_all: false,
+							backend: ReleaseBackend::Hosted,
+							hosted_auth: monochange_core::HostedCommitAuth::Token,
+							hosted_url: Some(hosted_server.base_url()),
+						},
+					],
+					dry_run: false,
+				};
+				let mut misaligned_ctx = cli_context();
+				misaligned_ctx.originating_command = Some("release".to_string());
+				misaligned_ctx.prepared_cohort = Some(backend.clone());
+				misaligned_ctx.prepared_release = Some(same_version_prepared("api"));
+				misaligned_ctx.cohort_fingerprint = Some(
+					monochange_hosting::cohort::CohortFingerprint::new(&[1; 32], &[2; 32]),
+				);
+				misaligned_ctx.cut_context.cohort = Some(backend.clone());
+				misaligned_ctx.cut_context.cut_base_commit = Some(m1.clone());
+				let step_in =
+					step_inputs(&[("cohort", "backend"), ("update_release_json", "true")]);
+				let state = StepExecutionState {
+					root,
+					configuration: &loaded.configuration,
+					loaded_cohorts: &loaded,
+					cli_command: &workflow_cmd,
+					dry_run: false,
+					prepared_release_path: None,
+					show_progress: false,
+					step_index: 1,
+					step: &workflow_cmd.steps[1],
+					step_inputs: &step_in,
+				};
+				let defaults = CommitReleaseStepDefaults {
+					no_verify: true,
+					update_release_json: true,
+					stage_all: false,
+					commit_backend: ReleaseBackend::Hosted,
+					hosted_auth: monochange_core::HostedCommitAuth::Token,
+					hosted_url: Some(&hosted_server.base_url()),
+					oidc_audience: None,
+				};
+				let misaligned_err =
+					execute_commit_release_step(&state, &mut misaligned_ctx, &defaults)
+						.await
+						.expect_err(
+							"misaligned checkout must fail before network or record writes",
+						);
+				assert!(
+					misaligned_err
+						.to_string()
+						.contains("cannot open cut release request"),
+					"{misaligned_err}"
+				);
+				assert!(!root.join(".monochange/releases").exists());
+
+				// 2b. Missing prepared cut_base_commit with a valid `--from` matching HEAD
+				// must still be rejected for configured cohorts (both hosted and local),
+				// with no release record writes, staging, branch updates, uploads, or network.
+				for (backend_kind, label) in [
+					(ReleaseBackend::Hosted, "hosted"),
+					(ReleaseBackend::Local, "local"),
+				] {
+					let mut missing_base_ctx = cli_context();
+					missing_base_ctx.originating_command = Some("release".to_string());
+					missing_base_ctx.prepared_cohort = Some(backend.clone());
+					missing_base_ctx.prepared_release = Some(same_version_prepared("api"));
+					missing_base_ctx.cohort_fingerprint = Some(
+						monochange_hosting::cohort::CohortFingerprint::new(&[1; 32], &[2; 32]),
+					);
+					missing_base_ctx.cut_context.cohort = Some(backend.clone());
+					missing_base_ctx.cut_context.cut_base_commit = None;
+					let from_inputs = step_inputs(&[
+						("cohort", "backend"),
+						("from", &m2),
+						("update_release_json", "true"),
+						("no_verify", "true"),
+					]);
+					let from_state = StepExecutionState {
+						root,
+						configuration: &loaded.configuration,
+						loaded_cohorts: &loaded,
+						cli_command: &workflow_cmd,
+						dry_run: false,
+						prepared_release_path: None,
+						show_progress: false,
+						step_index: 1,
+						step: &workflow_cmd.steps[1],
+						step_inputs: &from_inputs,
+					};
+					let from_defaults = CommitReleaseStepDefaults {
+						no_verify: true,
+						update_release_json: true,
+						stage_all: false,
+						commit_backend: backend_kind,
+						hosted_auth: monochange_core::HostedCommitAuth::Token,
+						hosted_url: Some(&hosted_server.base_url()),
+						oidc_audience: None,
+					};
+					let missing_base_err = execute_commit_release_step(
+						&from_state,
+						&mut missing_base_ctx,
+						&from_defaults,
+					)
+					.await
+					.expect_err(&format!(
+						"{label}: missing prepared base with valid --from must fail"
+					));
+					assert!(
+						missing_base_err.to_string().contains("has no base commit"),
+						"{label}: {missing_base_err}"
+					);
+					assert_eq!(missing_base_ctx.cut_context.cut_base_commit, None);
+				}
+				assert!(!root.join(".monochange/releases").exists());
+				assert_eq!(run_test_git(root, &["diff", "--cached", "--name-only"]), "");
+				assert_eq!(run_test_git(root, &["branch", "--list", "release/*"]), "");
+				assert_eq!(run_test_git(root, &["rev-parse", "HEAD"]), m2);
+				hosted_unexpected.assert_calls_async(0).await;
+				hosted_unexpected.delete_async().await;
+
+				// 3. Aligned real checkout at M1: local backend separates backend and default
+				// (and confirms matching `--from`), while hosted backend honors frontend's
+				// overridden cut template and branch prefix.
+				let hosted_frontend_mock = hosted_server
+					.mock_async(|when, then| {
+						when.method(httpmock::Method::POST)
+							.path("/api/release-commits")
+							.json_body_includes(
+								serde_json::json!({
+									"branch": "monochange/release/frontend/v2.0.0",
+									"base_branch": "main",
+									"cut_base_branch": "trains/frontend/v2.0.0",
+									"base_commit": m1,
+									"allow_base_ancestor": true,
+									"subject": "ship frontend v2.0.0",
+								})
+								.to_string(),
+							);
+						then.status(200).json_body(serde_json::json!({
+							"commit": "frontend-hosted-sha",
+							"verified": true,
+							"status": "completed",
+						}));
+					})
+					.await;
+
+				run_test_git(root, &["checkout", "--detach", &m1]);
+				let mut hosted_ctx = cli_context();
+				hosted_ctx.prepared_cohort = Some(frontend.clone());
+				hosted_ctx.prepared_release = Some(same_version_prepared("web"));
+				hosted_ctx.cut_context.cohort = Some(frontend.clone());
+				hosted_ctx.cut_context.cut_base_commit = Some(m1.clone());
+				let cmd = synthetic_step_command_definition("commit-release").unwrap();
+				let hosted_in = step_inputs(&[
+					("cohort", "frontend"),
+					("update_release_json", "true"),
+					("hosted_auth", "token"),
+					("hosted_url", &hosted_server.base_url()),
+				]);
+				let hosted_state = step_state(root, &loaded, &cmd, &hosted_in, false);
+				let hosted_defaults = CommitReleaseStepDefaults {
+					no_verify: true,
+					update_release_json: true,
+					stage_all: false,
+					commit_backend: ReleaseBackend::Hosted,
+					hosted_auth: monochange_core::HostedCommitAuth::Token,
+					hosted_url: Some(&hosted_server.base_url()),
+					oidc_audience: None,
+				};
+				execute_commit_release_step(&hosted_state, &mut hosted_ctx, &hosted_defaults)
+					.await
+					.unwrap();
+				hosted_frontend_mock.assert_calls_async(1).await;
+				assert_eq!(
+					hosted_ctx
+						.release_commit_report
+						.as_ref()
+						.and_then(|report| report.commit.as_deref()),
+					Some("frontend-hosted-sha")
+				);
+
+				for (id, selector, pkg, expected_branch) in [
+					("backend", &backend, "api", "release/backend/v2.0.0"),
+					("default", &default_cohort, "cli", "release/default/v2.0.0"),
+				] {
+					run_test_git(root, &["checkout", "--detach", &m1]);
+					let mut local_ctx = cli_context();
+					local_ctx.prepared_cohort = Some(selector.clone());
+					local_ctx.prepared_release = Some(same_version_prepared(pkg));
+					local_ctx.cut_context.cohort = Some(selector.clone());
+					local_ctx.cut_context.cut_base_commit = Some(m1.clone());
+					run_commit_step(
+						root,
+						&loaded,
+						&[
+							("cohort", id),
+							("from", &m1),
+							("no_verify", "true"),
+							("update_release_json", "true"),
+						],
+						ReleaseBackend::Local,
+						false,
+						&mut local_ctx,
+					)
+					.await
+					.unwrap();
+					assert_eq!(
+						run_test_git(
+							root,
+							&["rev-parse", &format!("refs/heads/{expected_branch}")]
+						),
+						m1
+					);
+				}
+
+				// Confirming with a mismatched `--from` still fails for configured cohorts.
+				run_test_git(root, &["checkout", "--detach", &m1]);
+				let mut mismatch_ctx = cli_context();
+				mismatch_ctx.prepared_cohort = Some(backend.clone());
+				mismatch_ctx.prepared_release = Some(same_version_prepared("api"));
+				mismatch_ctx.cut_context.cohort = Some(backend.clone());
+				mismatch_ctx.cut_context.cut_base_commit = Some(m1.clone());
+				let mismatch_err = run_commit_step(
+					root,
+					&loaded,
+					&[("cohort", "backend"), ("from", &m2)],
+					ReleaseBackend::Local,
+					false,
+					&mut mismatch_ctx,
+				)
+				.await
+				.expect_err("mismatched --from must fail");
+				assert!(
+					mismatch_err.to_string().contains("does not match `--from"),
+					"{mismatch_err}"
+				);
+			},
+		)
+		.await;
+		github_unexpected.assert_calls_async(0).await;
+
+		// 4. Legacy no-cohort `CommitRelease` with `strategy = "cut"` and absent
+		// prepared `cut_base_commit` still allows `--from` to populate it.
+		let (_legacy_origin, legacy_repo, legacy_m1, _legacy_m2) =
+			init_cut_repo_with_origin("head");
+		let legacy_root = legacy_repo.path();
+		run_test_git(legacy_root, &["checkout", "--detach", &legacy_m1]);
+		let legacy_loaded =
+			monochange_config::load_workspace_configuration_with_cohorts(legacy_root).unwrap();
+		assert!(!legacy_loaded.has_cohorts());
+		let mut legacy_ctx = cli_context();
+		let mut legacy_prepared = cohort_prepared_release_for("core", "1.1.0");
+		legacy_prepared.release_targets[0].version_format = VersionFormat::Primary;
+		legacy_prepared.release_targets[0].tag_name = "v1.1.0".to_string();
+		legacy_prepared.changed_files = vec![PathBuf::from("Cargo.toml")];
+		legacy_prepared.changelogs.clear();
+		legacy_prepared.deleted_changesets.clear();
+		legacy_ctx.prepared_release = Some(legacy_prepared);
+		legacy_ctx.cut_context.cut_base_commit = None;
+		run_commit_step(
+			legacy_root,
+			&legacy_loaded,
+			&[
+				("from", &legacy_m1),
+				("no_verify", "true"),
+				("update_release_json", "true"),
+			],
+			ReleaseBackend::Local,
+			false,
+			&mut legacy_ctx,
+		)
+		.await
+		.unwrap();
+		assert_eq!(
+			legacy_ctx.cut_context.cut_base_commit.as_deref(),
+			Some(legacy_m1.as_str())
+		);
+		assert_eq!(
+			run_test_git(legacy_root, &["rev-parse", "refs/heads/release/v1.1.0"]),
+			legacy_m1
+		);
 	});
 }
