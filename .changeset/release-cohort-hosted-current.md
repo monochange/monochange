@@ -1,6 +1,6 @@
 ---
 monochange: patch
-monochange_github: patch
+monochange_github: minor
 ---
 
 # Recognize a current cohort pull request that the hosted app published
