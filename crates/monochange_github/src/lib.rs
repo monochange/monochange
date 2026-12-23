@@ -96,6 +96,7 @@
 //! <!-- {/monochangeGithubCrateDocs} -->
 mod body;
 mod cohort;
+mod cut;
 
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
@@ -109,6 +110,8 @@ use std::time::Duration;
 use base64::Engine as _;
 pub use cohort::find_current_cohort_pull_request;
 pub use cohort::find_current_hosted_cohort_pull_request;
+pub use cut::ActiveCohortCutPullRequest;
+pub use cut::find_active_cohort_cut_pull_request;
 use monochange_core::ActiveCutPullRequest;
 use monochange_core::CommitMessage;
 use monochange_core::DiscoveryPathFilter;
@@ -1812,6 +1815,9 @@ pub async fn lookup_latest_green_commit(
 ///
 /// Walks pages of open pull requests until a match is found or a short page
 /// shows there are no more results.
+///
+/// This does not tell release cohorts apart. Use
+/// [`find_active_cohort_cut_pull_request`] when the workspace can have them.
 pub async fn find_active_cut_pull_request(
 	source: &SourceConfiguration,
 	head_prefix: &str,
