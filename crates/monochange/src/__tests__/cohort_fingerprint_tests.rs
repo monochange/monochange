@@ -387,6 +387,31 @@ async fn inputs_that_cannot_be_covered_have_no_fingerprint() {
 	);
 }
 
+/// A crate can name its workspace with a path such as `../..`, which leads
+/// elsewhere when a directory on the way is a link.
+#[tokio::test]
+async fn cargo_workspaces_reached_through_a_parent_have_no_fingerprint() {
+	let mut release = Release::of("backend").await;
+	let root = release.tempdir.path().to_path_buf();
+
+	assert!(release.capture(&[], &[]).is_some());
+
+	let api = release
+		.discovery
+		.packages
+		.iter_mut()
+		.find(|package| package.name == "api")
+		.unwrap_or_else(|| panic!("`api` should be discovered"));
+	api.workspace_root = root.join("crates/api/../..");
+
+	assert!(api.workspace_root.join("Cargo.toml").is_file());
+	assert_eq!(
+		path_key(&root, &api.workspace_root.join("Cargo.toml")),
+		"Cargo.toml"
+	);
+	assert!(release.capture(&[], &[]).is_none());
+}
+
 #[tokio::test]
 async fn changesets_must_be_files_of_the_workspace() {
 	let release = Release::new().await;
