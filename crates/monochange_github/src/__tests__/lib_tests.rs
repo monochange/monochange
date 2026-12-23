@@ -47,7 +47,7 @@ use tempfile::tempdir;
 
 use super::*;
 
-fn github_runtime() -> MonochangeResult<tokio::runtime::Runtime> {
+pub(super) fn github_runtime() -> MonochangeResult<tokio::runtime::Runtime> {
 	tokio::runtime::Builder::new_current_thread()
 		.enable_all()
 		.build()
@@ -3630,7 +3630,7 @@ async fn publish_release_pull_request_surfaces_the_body_limit_hint() {
 	rejected.assert();
 }
 
-fn sample_pull_request_request() -> GitHubPullRequestRequest {
+pub(super) fn sample_pull_request_request() -> GitHubPullRequestRequest {
 	GitHubPullRequestRequest {
 		provider: SourceProvider::GitHub,
 		repository: "ifiokjr/monochange".to_string(),
@@ -4137,7 +4137,7 @@ pub(super) fn sample_manifest() -> ReleaseManifest {
 	}
 }
 
-fn with_github_env<R>(token: Option<&str>, action: impl FnOnce() -> R) -> R {
+pub(super) fn with_github_env<R>(token: Option<&str>, action: impl FnOnce() -> R) -> R {
 	temp_env::with_var("GITHUB_TOKEN", token, action)
 }
 
@@ -5835,7 +5835,7 @@ fn cohort_pull_request(
 	})
 }
 
-fn cohort_selector(id: &str) -> monochange_core::cohort::CohortSelector {
+pub(super) fn cohort_selector(id: &str) -> monochange_core::cohort::CohortSelector {
 	monochange_core::cohort::CohortSelector::parse(id)
 		.unwrap_or_else(|error| panic!("cohort {id}: {error}"))
 }

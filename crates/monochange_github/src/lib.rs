@@ -95,6 +95,7 @@
 //! ```
 //! <!-- {/monochangeGithubCrateDocs} -->
 mod body;
+mod cohort;
 
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
@@ -106,6 +107,7 @@ use std::sync::OnceLock;
 use std::time::Duration;
 
 use base64::Engine as _;
+pub use cohort::find_current_cohort_pull_request;
 use monochange_core::ActiveCutPullRequest;
 use monochange_core::CommitMessage;
 use monochange_core::DiscoveryPathFilter;
