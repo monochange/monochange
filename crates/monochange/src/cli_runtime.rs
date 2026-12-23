@@ -918,6 +918,7 @@ pub(crate) async fn execute_cli_command_with_options(
 					allow_empty_changesets,
 					..
 				} => {
+					state.loaded_cohorts.validate_interim_guards()?;
 					Box::pin(execute_prepare_release_step(
 						&state,
 						&mut context,
@@ -953,6 +954,7 @@ pub(crate) async fn execute_cli_command_with_options(
 					oidc_audience,
 					..
 				} => {
+					state.loaded_cohorts.validate_interim_guards()?;
 					Box::pin(execute_commit_release_step(
 						&state,
 						&mut context,
@@ -976,6 +978,7 @@ pub(crate) async fn execute_cli_command_with_options(
 					hosted_url,
 					..
 				} => {
+					state.loaded_cohorts.validate_interim_guards()?;
 					Box::pin(execute_open_release_request_step(
 						&state,
 						&mut context,
@@ -1048,7 +1051,9 @@ pub(crate) async fn execute_cli_command_with_options(
 					variables,
 					..
 				} => {
-					if context.cut_context.sticky_banner_body.is_some() && !step.always_run() {
+					if command_step_blocked_by_sticky_cut(&loaded_cohorts, &context, &step_inputs)
+						&& !step.always_run()
+					{
 						context.command_logs.push(format!(
 							"skipped command `{command}`: sticky cut PR is already open"
 						));
@@ -1344,16 +1349,55 @@ fn resolve_step_cohort_raw<'a>(
 		})
 }
 
+fn command_step_blocked_by_sticky_cut(
+	loaded_cohorts: &monochange_config::LoadedWorkspaceConfiguration,
+	context: &CliContext,
+	step_inputs: &BTreeMap<String, Vec<String>>,
+) -> bool {
+	if context.cut_context.sticky_banner_body.is_none() {
+		return false;
+	}
+
+	let Some(sticky_cohort) = context.cut_context.cohort.as_ref() else {
+		return true;
+	};
+
+	if let Some(raw) = resolve_step_cohort_raw(step_inputs, &context.inputs)
+		&& let Ok(cohort::RequestedCohort::Single(requested)) =
+			cohort::resolve_requested_cohort(loaded_cohorts, Some(raw), context.dry_run, false)
+	{
+		return &requested == sticky_cohort;
+	}
+
+	context
+		.active_cohort
+		.as_ref()
+		.is_none_or(|active| active == sticky_cohort)
+}
+
 fn resolve_consumer_step_cohort(
 	state: &StepExecutionState<'_>,
 	context: &CliContext,
 ) -> MonochangeResult<monochange_core::cohort::CohortSelector> {
 	let raw = resolve_step_cohort_raw(state.step_inputs, &context.inputs);
 
-	if raw.is_none()
-		&& let Some(prepared_cohort) = context.prepared_cohort.as_ref()
-	{
-		return Ok(prepared_cohort.clone());
+	if raw.is_none() {
+		let sticky_cohort = context
+			.cut_context
+			.sticky_banner_body
+			.as_ref()
+			.and(context.cut_context.cohort.as_ref());
+
+		match (context.prepared_cohort.as_ref(), sticky_cohort) {
+			(Some(prepared), Some(sticky)) if prepared != sticky => {
+				return Err(MonochangeError::Config(format!(
+					"ambiguous implicit cohort selection: prepared release belongs to cohort `{prepared}`, while sticky cut state belongs to cohort `{sticky}`; pass an explicit `cohort` input"
+				)));
+			}
+			(Some(prepared), _) => return Ok(prepared.clone()),
+			(None, Some(sticky)) => return Ok(sticky.clone()),
+			(None, None) => {}
+		}
 	}
 
 	match cohort::resolve_requested_cohort(state.loaded_cohorts, raw, state.dry_run, false)? {
@@ -1371,8 +1415,6 @@ async fn execute_prepare_release_step(
 	reused_prepared_release_path: &mut Option<PathBuf>,
 	allow_empty_changesets: bool,
 ) -> MonochangeResult<Option<String>> {
-	state.loaded_cohorts.validate_interim_guards()?;
-
 	let raw_cohort = resolve_step_cohort_raw(state.step_inputs, &context.inputs);
 	let requested_cohort =
 		cohort::resolve_requested_cohort(state.loaded_cohorts, raw_cohort, state.dry_run, true)?;
@@ -1432,6 +1474,7 @@ async fn execute_prepare_release_step(
 			context.prepared_release = None;
 			context.prepared_cohort = None;
 			context.release_manifest_path = None;
+			context.cut_context = release_cut::CutExecutionContext::default();
 			*reused_prepared_release_path = None;
 
 			return Ok(None);
@@ -1450,44 +1493,17 @@ async fn execute_prepare_release_step(
 	let allow_empty_changesets = allow_empty_changesets
 		|| (state.loaded_cohorts.has_cohorts() && has_open_release_request_step);
 
-	if let Some(source) = state.configuration.source.as_ref()
-		&& source.pull_requests.strategy.is_cut()
+	if prepare_release_cut_preflight(
+		state,
+		context,
+		&selected_cohort,
+		has_open_release_request_step,
+		refresh,
+		explicit_from.as_deref(),
+	)
+	.await?
 	{
-		let should_check_active_cut_pr = has_open_release_request_step
-			|| (source.pull_requests.cut.trigger == monochange_core::CutTrigger::Sticky
-				&& !refresh && source.pull_requests.cut.source_commit
-				== monochange_core::CutSourceCommit::LatestGreen);
-
-		if should_check_active_cut_pr {
-			let active_cut_pr = lookup_active_cut_pull_request(source, state.dry_run).await?;
-			context.cut_context.active_cut_pr_checked = true;
-
-			if source.pull_requests.cut.trigger == monochange_core::CutTrigger::Sticky
-				&& !refresh && let Some(active_pr) = active_cut_pr
-			{
-				let updated_body = build_sticky_banner_body(
-					state.root,
-					state.loaded_cohorts,
-					&selected_cohort,
-					source,
-					&active_pr,
-				)
-				.await?;
-				context.cut_context.active_cut_pr = Some(active_pr.clone());
-				context.cut_context.sticky_banner_body = Some(updated_body);
-				context.command_logs.push(format!(
-					"sticky cut PR #{} (`{}` -> `{}`) is already open; skipping re-cut and updating status banner only",
-					active_pr.number, active_pr.head_branch, active_pr.base_branch
-				));
-				return Ok(None);
-			}
-
-			context.cut_context.active_cut_pr = active_cut_pr;
-		}
-
-		context.cut_context.cut_base_commit =
-			resolve_cut_base_commit(state.root, source, explicit_from.as_deref(), state.dry_run)
-				.await?;
+		return Ok(None);
 	}
 	let mut can_skip_resave = false;
 	let cut_base_differs_from_head =
@@ -1627,12 +1643,89 @@ async fn execute_prepare_release_step(
 	Ok(None)
 }
 
+/// Resolve cut lookup, sticky skip state, and cut base commit for one
+/// `PrepareRelease` cohort selection. Returns `true` when an open sticky cut PR
+/// short-circuits preparation into a status-banner-only update.
+async fn prepare_release_cut_preflight(
+	state: &StepExecutionState<'_>,
+	context: &mut CliContext,
+	selected_cohort: &monochange_core::cohort::CohortSelector,
+	has_open_release_request_step: bool,
+	refresh: bool,
+	explicit_from: Option<&str>,
+) -> MonochangeResult<bool> {
+	context.cut_context.reset_for_cohort(selected_cohort);
+
+	let Some(source) = cohort::effective_source(state.loaded_cohorts, selected_cohort) else {
+		return Ok(false);
+	};
+
+	if !source.pull_requests.strategy.is_cut() {
+		return Ok(false);
+	}
+
+	let should_check_active_cut_pr = has_open_release_request_step
+		|| (source.pull_requests.cut.trigger == monochange_core::CutTrigger::Sticky
+			&& !refresh
+			&& source.pull_requests.cut.source_commit
+				== monochange_core::CutSourceCommit::LatestGreen);
+
+	if should_check_active_cut_pr {
+		let active_cut_pr = lookup_active_cut_pull_request(
+			state.loaded_cohorts,
+			selected_cohort,
+			&source,
+			state.dry_run,
+		)
+		.await?;
+		context.cut_context.active_cut_pr_checked = true;
+
+		if source.pull_requests.cut.trigger == monochange_core::CutTrigger::Sticky
+			&& !refresh
+			&& let Some(active_pr) = active_cut_pr
+		{
+			let updated_body = build_sticky_banner_body(
+				state.root,
+				state.loaded_cohorts,
+				selected_cohort,
+				&source,
+				&active_pr,
+			)
+			.await?;
+			context.prepared_release = None;
+			context.prepared_cohort = None;
+			context.cut_context.active_cut_pr = Some(active_pr.clone());
+			context.cut_context.sticky_banner_body = Some(updated_body);
+			context.command_logs.push(format!(
+				"sticky cut PR #{} (`{}` -> `{}`) is already open; skipping re-cut and updating status banner only",
+				active_pr.number, active_pr.head_branch, active_pr.base_branch
+			));
+			return Ok(true);
+		}
+
+		context.cut_context.active_cut_pr = active_cut_pr;
+	}
+
+	context.cut_context.cut_base_commit =
+		resolve_cut_base_commit(state.root, &source, explicit_from, state.dry_run).await?;
+	Ok(false)
+}
+
 async fn lookup_active_cut_pull_request(
+	loaded_cohorts: &monochange_config::LoadedWorkspaceConfiguration,
+	cohort: &monochange_core::cohort::CohortSelector,
 	source: &SourceConfiguration,
 	dry_run: bool,
 ) -> MonochangeResult<Option<monochange_core::ActiveCutPullRequest>> {
-	match find_active_cut_pull_request_for_source(source).await {
+	let result = if loaded_cohorts.has_cohorts() {
+		find_active_cohort_cut_pull_request_for_source(source, cohort).await
+	} else {
+		find_active_cut_pull_request_for_source(source).await
+	};
+
+	match result {
 		Ok(active_pr) => Ok(active_pr),
+		Err(error @ MonochangeError::Diagnostic(_)) if loaded_cohorts.has_cohorts() => Err(error),
 		Err(error) if dry_run => {
 			tracing::debug!(%error, "ignoring active cut PR lookup error during dry-run");
 			Ok(None)
@@ -2246,9 +2339,9 @@ async fn execute_commit_release_step(
 	context: &mut CliContext,
 	defaults: &CommitReleaseStepDefaults<'_>,
 ) -> MonochangeResult<Option<String>> {
-	state.loaded_cohorts.validate_interim_guards()?;
 	let selected_cohort = resolve_consumer_step_cohort(state, context)?;
 	context.active_cohort = Some(selected_cohort.clone());
+	context.cut_context.scope_to_cohort(&selected_cohort);
 
 	let refresh = parse_boolean_step_input(state.step_inputs, "refresh")?.unwrap_or(false);
 	let commit_backend =
@@ -2270,7 +2363,7 @@ async fn execute_commit_release_step(
 		return Ok(None);
 	}
 
-	if let Some(source) = state.configuration.source.as_ref()
+	if let Some(source) = source.as_ref()
 		&& source.pull_requests.strategy.is_cut()
 		&& source.pull_requests.cut.trigger == monochange_core::CutTrigger::Sticky
 		&& !refresh
@@ -2279,7 +2372,13 @@ async fn execute_commit_release_step(
 			|| source.pull_requests.cut.source_commit
 				== monochange_core::CutSourceCommit::LatestGreen)
 	{
-		let active_cut_pr = lookup_active_cut_pull_request(source, state.dry_run).await?;
+		let active_cut_pr = lookup_active_cut_pull_request(
+			state.loaded_cohorts,
+			&selected_cohort,
+			source,
+			state.dry_run,
+		)
+		.await?;
 		context.cut_context.active_cut_pr_checked = true;
 		if let Some(active_pr) = active_cut_pr {
 			let updated_body = build_sticky_banner_body(
@@ -2326,7 +2425,7 @@ async fn execute_commit_release_step(
 		return Ok(None);
 	}
 
-	if let Some(source) = state.configuration.source.as_ref()
+	if let Some(source) = source.as_ref()
 		&& source.pull_requests.strategy.is_cut()
 		&& let Some(from_ref) =
 			string_step_input(state.step_inputs, "from").filter(|value| !value.trim().is_empty())
@@ -2695,9 +2794,9 @@ async fn execute_open_release_request_step(
 	hosted_auth_default: monochange_core::HostedCommitAuth,
 	hosted_url: Option<&str>,
 ) -> MonochangeResult<Option<String>> {
-	state.loaded_cohorts.validate_interim_guards()?;
 	let selected_cohort = resolve_consumer_step_cohort(state, context)?;
 	context.active_cohort = Some(selected_cohort.clone());
+	context.cut_context.scope_to_cohort(&selected_cohort);
 	let source =
 		cohort::effective_source(state.loaded_cohorts, &selected_cohort).ok_or_else(|| {
 			MonochangeError::Config(
@@ -2716,9 +2815,22 @@ async fn execute_open_release_request_step(
 		string_step_input(state.step_inputs, "from").filter(|value| !value.trim().is_empty());
 	let backend = resolve_release_backend(state.step_inputs, "backend", backend_default)?;
 
+	if banner_only && state.loaded_cohorts.has_cohorts() && !source.pull_requests.strategy.is_cut()
+	{
+		context.command_logs.push(format!(
+			"skipped banner update: cohort `{selected_cohort}` does not use `strategy = \"cut\"`"
+		));
+		return Ok(None);
+	}
+
 	if source.pull_requests.strategy.is_cut() && !context.cut_context.active_cut_pr_checked {
-		context.cut_context.active_cut_pr =
-			lookup_active_cut_pull_request(&source, dry_run).await?;
+		context.cut_context.active_cut_pr = lookup_active_cut_pull_request(
+			state.loaded_cohorts,
+			&selected_cohort,
+			&source,
+			dry_run,
+		)
+		.await?;
 		context.cut_context.active_cut_pr_checked = true;
 	}
 
@@ -2732,8 +2844,22 @@ async fn execute_open_release_request_step(
 	if context.cut_context.sticky_banner_body.is_some() || banner_only || sticky_pr_open {
 		let active_pr = if let Some(pr) = context.cut_context.active_cut_pr.clone() {
 			pr
+		} else if context.cut_context.active_cut_pr_checked {
+			context
+				.command_logs
+				.push("skipped banner update: no open cut pull request was found".to_string());
+			return Ok(None);
 		} else {
-			let Some(pr) = lookup_active_cut_pull_request(&source, dry_run).await? else {
+			let pr = lookup_active_cut_pull_request(
+				state.loaded_cohorts,
+				&selected_cohort,
+				&source,
+				dry_run,
+			)
+			.await?;
+			context.cut_context.active_cut_pr_checked = true;
+			context.cut_context.active_cut_pr.clone_from(&pr);
+			let Some(pr) = pr else {
 				context
 					.command_logs
 					.push("skipped banner update: no open cut pull request was found".to_string());

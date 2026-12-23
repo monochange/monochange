@@ -92,6 +92,8 @@ pub(crate) struct SyncReleaseReport {
 /// `CommitRelease`, and `OpenReleaseRequest` within one CLI command run.
 #[derive(Debug, Clone, Default, Eq, PartialEq)]
 pub(crate) struct CutExecutionContext {
+	/// Cohort that owns the cached cut lookup and sticky banner state.
+	pub cohort: Option<CohortSelector>,
 	/// Resolved base commit (`M*`) on `[source.pull_requests].base` for this cut.
 	pub cut_base_commit: Option<String>,
 	/// Whether an active open cut PR lookup has already been attempted in this run.
@@ -101,6 +103,25 @@ pub(crate) struct CutExecutionContext {
 	/// When sticky mode skips re-cutting, holds the precomputed body update for
 	/// `OpenReleaseRequest` to patch onto `active_cut_pr`.
 	pub sticky_banner_body: Option<String>,
+}
+
+impl CutExecutionContext {
+	/// Retain cached cut state only when it belongs to `cohort`, clearing any
+	/// lookup or sticky banner state from a different cohort selection.
+	pub(crate) fn scope_to_cohort(&mut self, cohort: &CohortSelector) {
+		if self.cohort.as_ref() != Some(cohort) {
+			self.reset_for_cohort(cohort);
+		}
+	}
+
+	/// Reset all cached cut lookup and sticky state for a fresh step targeting
+	/// `cohort`.
+	pub(crate) fn reset_for_cohort(&mut self, cohort: &CohortSelector) {
+		*self = Self {
+			cohort: Some(cohort.clone()),
+			..Self::default()
+		};
+	}
 }
 
 /// Collect published release tags whose release commits have not yet been synced onto `HEAD`.

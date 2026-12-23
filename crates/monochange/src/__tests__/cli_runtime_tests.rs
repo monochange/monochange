@@ -2979,3 +2979,1302 @@ async fn publish_steps_report_the_prepared_cohort(
 		}
 	}
 }
+
+fn step_inputs(entries: &[(&str, &str)]) -> BTreeMap<String, Vec<String>> {
+	entries
+		.iter()
+		.map(|(key, value)| ((*key).to_string(), vec![(*value).to_string()]))
+		.collect()
+}
+
+fn step_state<'a>(
+	root: &'a Path,
+	loaded: &'a monochange_config::LoadedWorkspaceConfiguration,
+	cli_command: &'a CliCommandDefinition,
+	inputs: &'a BTreeMap<String, Vec<String>>,
+	dry_run: bool,
+) -> StepExecutionState<'a> {
+	StepExecutionState {
+		root,
+		configuration: &loaded.configuration,
+		loaded_cohorts: loaded,
+		cli_command,
+		dry_run,
+		prepared_release_path: None,
+		show_progress: false,
+		step_index: 0,
+		step: &cli_command.steps[0],
+		step_inputs: inputs,
+	}
+}
+
+fn commit_defaults(commit_backend: ReleaseBackend) -> CommitReleaseStepDefaults<'static> {
+	CommitReleaseStepDefaults {
+		no_verify: false,
+		update_release_json: false,
+		stage_all: false,
+		commit_backend,
+		hosted_auth: monochange_core::HostedCommitAuth::default(),
+		hosted_url: None,
+		oidc_audience: None,
+	}
+}
+
+async fn run_prepare_cut_preflight(
+	root: &Path,
+	loaded: &monochange_config::LoadedWorkspaceConfiguration,
+	cohort: &monochange_core::cohort::CohortSelector,
+	dry_run: bool,
+	context: &mut CliContext,
+) -> MonochangeResult<bool> {
+	let cmd = synthetic_step_command_definition("prepare-release").unwrap();
+	let empty = BTreeMap::new();
+	let state = step_state(root, loaded, &cmd, &empty, dry_run);
+	prepare_release_cut_preflight(&state, context, cohort, true, false, None).await
+}
+
+async fn run_commit_step(
+	root: &Path,
+	loaded: &monochange_config::LoadedWorkspaceConfiguration,
+	inputs: &[(&str, &str)],
+	commit_backend: ReleaseBackend,
+	dry_run: bool,
+	context: &mut CliContext,
+) -> MonochangeResult<()> {
+	let cmd = synthetic_step_command_definition("commit-release").unwrap();
+	let step_in = step_inputs(inputs);
+	let state = step_state(root, loaded, &cmd, &step_in, dry_run);
+	context.dry_run = dry_run;
+	let defaults = commit_defaults(commit_backend);
+	execute_commit_release_step(&state, context, &defaults).await?;
+	Ok(())
+}
+
+async fn run_open_step(
+	root: &Path,
+	loaded: &monochange_config::LoadedWorkspaceConfiguration,
+	inputs: &[(&str, &str)],
+	dry_run: bool,
+	context: &mut CliContext,
+) -> MonochangeResult<()> {
+	let cmd = synthetic_step_command_definition("open-release-request").unwrap();
+	let step_in = step_inputs(inputs);
+	let state = step_state(root, loaded, &cmd, &step_in, dry_run);
+	context.dry_run = dry_run;
+	execute_open_release_request_step(
+		&state,
+		context,
+		false,
+		false,
+		ReleaseBackend::Local,
+		monochange_core::HostedCommitAuth::default(),
+		None,
+	)
+	.await?;
+	Ok(())
+}
+
+async fn with_github_test_env<T>(future: impl std::future::Future<Output = T>) -> T {
+	temp_env::async_with_vars(
+		[
+			("GITHUB_TOKEN", Some("test-token")),
+			("GITHUB_REPOSITORY", Some("acme/widgets")),
+		],
+		future,
+	)
+	.await
+}
+
+async fn mock_cohort_pulls(
+	server: &httpmock::MockServer,
+	pulls: serde_json::Value,
+) -> httpmock::Mock<'_> {
+	server
+		.mock_async(|when, then| {
+			when.method(httpmock::Method::GET)
+				.path("/repos/acme/widgets/pulls")
+				.query_param("state", "open")
+				.query_param("sort", "created")
+				.query_param("direction", "asc");
+			then.status(200).json_body(pulls);
+		})
+		.await
+}
+
+async fn mock_patch_pr<'a>(
+	server: &'a httpmock::MockServer,
+	number: u64,
+	required_body_snippets: &[&str],
+) -> httpmock::Mock<'a> {
+	let path = format!("/repos/acme/widgets/pulls/{number}");
+	let snippets: Vec<String> = required_body_snippets
+		.iter()
+		.map(|snippet| (*snippet).to_string())
+		.collect();
+	server
+		.mock_async(move |when, then| {
+			let mut when = when.method(httpmock::Method::PATCH).path(&path);
+			for snippet in &snippets {
+				when = when.body_includes(snippet);
+			}
+			then.status(200).json_body(serde_json::json!({
+				"number": number,
+				"node_id": format!("PR_test_{number}"),
+				"html_url": format!("https://github.com/acme/widgets/pull/{number}")
+			}));
+		})
+		.await
+}
+
+fn init_cohort_cut_repo(config_toml: &str) -> (TempDir, TempDir, String, String) {
+	let origin_dir = tempdir().unwrap_or_else(|error| panic!("origin tempdir: {error}"));
+	run_test_git(origin_dir.path(), &["init", "--bare"]);
+
+	let repo_dir = tempdir().unwrap_or_else(|error| panic!("repo tempdir: {error}"));
+	let root = repo_dir.path();
+	run_test_git(root, &["init", "-b", "main"]);
+	run_test_git(root, &["config", "user.name", "monochange tests"]);
+	run_test_git(root, &["config", "user.email", "monochange@example.com"]);
+	run_test_git(root, &["config", "commit.gpgsign", "false"]);
+	run_test_git(
+		root,
+		&[
+			"remote",
+			"add",
+			"origin",
+			&origin_dir.path().to_string_lossy(),
+		],
+	);
+
+	fs::write(root.join("monochange.toml"), config_toml).unwrap();
+	for (dir, name) in [
+		("crates/cli", "cli"),
+		("crates/api", "api"),
+		("crates/web", "web"),
+		("crates/sdk", "sdk"),
+	] {
+		let pkg_dir = root.join(dir);
+		fs::create_dir_all(pkg_dir.join("src")).unwrap();
+		fs::write(
+			pkg_dir.join("Cargo.toml"),
+			format!("[package]\nname = \"{name}\"\nversion = \"1.0.0\"\nedition = \"2021\"\n"),
+		)
+		.unwrap();
+		fs::write(
+			pkg_dir.join("src/lib.rs"),
+			format!("pub fn {name}() -> &'static str {{ \"v1\" }}\n"),
+		)
+		.unwrap();
+	}
+	fs::create_dir_all(root.join(".changeset")).unwrap();
+	fs::write(
+		root.join(".changeset/base-api.md"),
+		"---\napi: patch\n---\n\nInitial backend change.\n",
+	)
+	.unwrap();
+	run_test_git(root, &["add", "."]);
+	run_test_git(root, &["commit", "-m", "feat: base cut commit M1"]);
+	let m1 = run_test_git(root, &["rev-parse", "HEAD"]);
+
+	for (pkg, file, bump, msg) in [
+		(
+			"api",
+			"next-api.md",
+			"minor",
+			"feat(api): backend follow-up",
+		),
+		(
+			"cli",
+			"next-cli.md",
+			"patch",
+			"feat(cli): default follow-up",
+		),
+		("sdk", "next-sdk.md", "patch", "feat(sdk): sdk follow-up"),
+	] {
+		fs::write(
+			root.join(".changeset").join(file),
+			format!("---\n{pkg}: {bump}\n---\n\nFollow-up {pkg} change.\n"),
+		)
+		.unwrap();
+		fs::write(
+			root.join(format!("crates/{pkg}/src/lib.rs")),
+			format!("pub fn {pkg}() -> &'static str {{ \"v2\" }}\n"),
+		)
+		.unwrap();
+		run_test_git(root, &["add", "."]);
+		run_test_git(root, &["commit", "-m", msg]);
+	}
+
+	let m2 = run_test_git(root, &["rev-parse", "HEAD"]);
+	run_test_git(root, &["push", "-u", "origin", "main"]);
+	(origin_dir, repo_dir, m1, m2)
+}
+
+fn load_cohort_cut_test_config(
+	root: &Path,
+	api_url: &str,
+) -> monochange_config::LoadedWorkspaceConfiguration {
+	let mut loaded = monochange_config::load_workspace_configuration_with_cohorts(root).unwrap();
+	loaded.configuration.source.as_mut().unwrap().api_url = Some(api_url.to_string());
+	loaded
+}
+
+fn cohort_cut_pr_json(
+	number: u64,
+	cohort: Option<&str>,
+	cut_id: &str,
+	cut_base_branch: &str,
+	head_branch: &str,
+	cut_base_commit: &str,
+	target: &str,
+) -> serde_json::Value {
+	let metadata = monochange_hosting::cut::render_cohort_cut_metadata_comment(
+		&monochange_hosting::cut::CohortCutMetadata {
+			cut: monochange_hosting::cut::CutMetadata {
+				cut_id: cut_id.to_string(),
+				base_branch: "main".to_string(),
+				cut_base_branch: cut_base_branch.to_string(),
+				head_branch: head_branch.to_string(),
+				cut_base_commit: cut_base_commit.to_string(),
+				release_commit: None,
+				targets: vec![target.to_string()],
+			},
+			cohort: cohort.map(|id| monochange_core::cohort::CohortId::new(id).unwrap()),
+		},
+	);
+	let title = match cohort {
+		Some(id) => format!("chore(release): prepare release {cut_id} ({id})"),
+		None => format!("chore(release): prepare release {cut_id}"),
+	};
+	serde_json::json!({
+		"number": number,
+		"state": "open",
+		"title": title,
+		"body": format!("## Prepared release\n\n{metadata}"),
+		"html_url": format!("https://github.com/acme/widgets/pull/{number}"),
+		"head": {
+			"ref": head_branch,
+			"sha": format!("{number:040x}"),
+			"repo": { "full_name": "acme/widgets" }
+		},
+		"base": {
+			"ref": cut_base_branch,
+			"sha": cut_base_commit,
+			"repo": { "full_name": "acme/widgets" }
+		}
+	})
+}
+
+fn rolling_cohort_pr_json(number: u64, cohort: &str, head_branch: &str) -> serde_json::Value {
+	serde_json::json!({
+		"number": number,
+		"state": "open",
+		"title": format!("chore(release): prepare release ({cohort})"),
+		"body": format!("## Release\n\n<!-- monochange:cohort-meta {{\"cohort\":\"{cohort}\"}} -->"),
+		"html_url": format!("https://github.com/acme/widgets/pull/{number}"),
+		"head": {
+			"ref": head_branch,
+			"sha": format!("{number:040x}"),
+			"repo": { "full_name": "acme/widgets" }
+		},
+		"base": {
+			"ref": "main",
+			"sha": "0123456789abcdef0123456789abcdef01234567",
+			"repo": { "full_name": "acme/widgets" }
+		}
+	})
+}
+
+fn cohort_prepared_release_for(package_id: &str, version: &str) -> PreparedRelease {
+	let mut prepared = sample_prepared_release();
+	prepared.version = Some(version.to_string());
+	prepared.released_packages = vec![package_id.to_string()];
+	prepared.release_targets = vec![ReleaseTarget {
+		id: package_id.to_string(),
+		kind: ReleaseOwnerKind::Package,
+		version: version.to_string(),
+		tag: true,
+		release: true,
+		version_format: VersionFormat::Namespaced,
+		tag_name: format!("{package_id}/v{version}"),
+		members: vec![package_id.to_string()],
+		rendered_title: format!("{package_id} v{version}"),
+		rendered_changelog_title: format!("{package_id} {version}"),
+		floating_tags: Vec::new(),
+	}];
+	prepared
+}
+
+fn cohort_cut_mixed_workspace_toml() -> &'static str {
+	r#"[source]
+provider = "github"
+owner = "acme"
+repo = "widgets"
+
+[source.pull_requests]
+enabled = true
+strategy = "cut"
+base = "main"
+branch_prefix = "monochange/release"
+title = "chore(release): prepare release {{ cut_id }}"
+
+[source.pull_requests.cut]
+branch_template = "release/{{ cohort }}/{{ cut_id }}"
+trigger = "sticky"
+source_commit = "head"
+refresh_command = "/refresh"
+status_banner = true
+
+[package.cli]
+path = "crates/cli"
+type = "cargo"
+version_format = "primary"
+
+[package.api]
+path = "crates/api"
+type = "cargo"
+
+[package.web]
+path = "crates/web"
+type = "cargo"
+
+[package.sdk]
+path = "crates/sdk"
+type = "cargo"
+
+[cohort.backend]
+members = ["api"]
+
+[cohort.backend.pull_requests]
+strategy = "cut"
+
+[cohort.backend.pull_requests.cut]
+refresh_command = "/refresh-backend"
+
+[cohort.sdk]
+members = ["sdk"]
+
+[cohort.sdk.pull_requests]
+strategy = "cut"
+
+[cohort.frontend]
+members = ["web"]
+
+[cohort.frontend.pull_requests]
+strategy = "rolling"
+"#
+}
+
+#[test]
+fn cohort_sticky_cut_routing_isolates_named_default_same_version_and_rolling_across_steps() {
+	let _guard = TEST_ENV_LOCK
+		.lock()
+		.unwrap_or_else(std::sync::PoisonError::into_inner);
+	crate::tests::block_on_in_context(async {
+		let server = httpmock::MockServer::start_async().await;
+		let (_origin_dir, repo_dir, m1, m2) =
+			init_cohort_cut_repo(cohort_cut_mixed_workspace_toml());
+		let root = repo_dir.path();
+		let loaded = load_cohort_cut_test_config(root, &server.base_url());
+
+		let pulls_mock = mock_cohort_pulls(
+			&server,
+			serde_json::json!([
+				cohort_cut_pr_json(
+					10,
+					None,
+					"v1.0.1",
+					"release/default/v1.0.1",
+					"monochange/release/v1.0.1",
+					&m1,
+					"cli@1.0.1",
+				),
+				cohort_cut_pr_json(
+					20,
+					Some("backend"),
+					"v1.0.1",
+					"release/backend/v1.0.1",
+					"monochange/release/backend/v1.0.1",
+					&m1,
+					"api@1.0.1",
+				),
+				rolling_cohort_pr_json(30, "frontend", "monochange/release/frontend"),
+			]),
+		)
+		.await;
+		let patch_default = mock_patch_pr(
+			&server,
+			10,
+			&[
+				"**1 newer commit** (1 changeset)",
+				".changeset/next-cli.md",
+				"`/refresh`",
+			],
+		)
+		.await;
+		let patch_backend = mock_patch_pr(
+			&server,
+			20,
+			&[
+				"**1 newer commit** (1 changeset)",
+				".changeset/next-api.md",
+				"`/refresh-backend`",
+			],
+		)
+		.await;
+
+		let backend = monochange_core::cohort::CohortSelector::named("backend").unwrap();
+		let sdk = monochange_core::cohort::CohortSelector::named("sdk").unwrap();
+		let frontend = monochange_core::cohort::CohortSelector::named("frontend").unwrap();
+		let default = monochange_core::cohort::CohortSelector::Default;
+
+		with_github_test_env(async {
+			// Interim guard stays enforced at step dispatch.
+			for cmd_name in ["prepare-release", "commit-release", "open-release-request"] {
+				let cmd = synthetic_step_command_definition(cmd_name).unwrap();
+				let mut inputs = format_input("json");
+				inputs.insert("cohort".to_string(), vec!["backend".to_string()]);
+				let err = execute_cli_command_with_options(
+					root,
+					&loaded.configuration,
+					&cmd,
+					ExecuteCliCommandOptions {
+						dry_run: true,
+						quiet: true,
+						show_diff: false,
+						inputs,
+						prepared_release_path: None,
+						progress_format: ProgressFormat::Auto,
+						progress: None,
+					},
+				)
+				.await
+				.expect_err("interim guard must stay active");
+				assert!(
+					err.to_string()
+						.contains("do not support `strategy = \"cut\"` yet"),
+					"{cmd_name}: {err}"
+				);
+			}
+
+			// 1. PrepareRelease preflight routes per cohort.
+			for (selector, expected_pr, include_cs, exclude_cs, expected_cmd) in [
+				(
+					&backend,
+					20_u64,
+					".changeset/next-api.md",
+					".changeset/next-cli.md",
+					"`/refresh-backend`",
+				),
+				(
+					&default,
+					10_u64,
+					".changeset/next-cli.md",
+					".changeset/next-api.md",
+					"`/refresh`",
+				),
+			] {
+				let mut ctx = cli_context();
+				assert!(
+					run_prepare_cut_preflight(root, &loaded, selector, false, &mut ctx)
+						.await
+						.unwrap()
+				);
+				assert_eq!(ctx.cut_context.cohort.as_ref(), Some(selector));
+				assert_eq!(
+					ctx.cut_context.active_cut_pr.as_ref().map(|pr| pr.number),
+					Some(expected_pr)
+				);
+				let body = ctx.cut_context.sticky_banner_body.as_deref().unwrap();
+				assert!(body.contains(include_cs), "{body}");
+				assert!(!body.contains(exclude_cs), "{body}");
+				assert!(body.contains(expected_cmd), "{body}");
+			}
+
+			let mut sdk_ctx = cli_context();
+			assert!(
+				!run_prepare_cut_preflight(root, &loaded, &sdk, false, &mut sdk_ctx)
+					.await
+					.unwrap()
+			);
+			assert!(sdk_ctx.cut_context.active_cut_pr_checked);
+			assert_eq!(sdk_ctx.cut_context.active_cut_pr, None);
+			assert_eq!(
+				sdk_ctx.cut_context.cut_base_commit.as_deref(),
+				Some(m2.as_str())
+			);
+
+			let calls_before_rolling = pulls_mock.calls_async().await;
+			let mut frontend_ctx = cli_context();
+			assert!(
+				!run_prepare_cut_preflight(root, &loaded, &frontend, false, &mut frontend_ctx)
+					.await
+					.unwrap()
+			);
+			assert!(!frontend_ctx.cut_context.active_cut_pr_checked);
+			assert_eq!(pulls_mock.calls_async().await, calls_before_rolling);
+
+			// 2. CommitRelease routes per cohort without suppressing rolling or cut-without-PR.
+			for (cohort_id, expected_pr, expected_cmd) in [
+				("backend", 20_u64, "`/refresh-backend`"),
+				("default", 10_u64, "`/refresh`"),
+			] {
+				let mut ctx = cli_context();
+				run_commit_step(
+					root,
+					&loaded,
+					&[("cohort", cohort_id)],
+					ReleaseBackend::Hosted,
+					false,
+					&mut ctx,
+				)
+				.await
+				.unwrap();
+				assert_eq!(
+					ctx.cut_context.active_cut_pr.as_ref().map(|pr| pr.number),
+					Some(expected_pr)
+				);
+				assert!(
+					ctx.cut_context
+						.sticky_banner_body
+						.as_deref()
+						.is_some_and(|body| body.contains(expected_cmd))
+				);
+				assert!(ctx.release_commit_report.is_none());
+			}
+
+			for (cohort_id, selector, pkg) in [("sdk", &sdk, "sdk"), ("frontend", &frontend, "web")]
+			{
+				let mut ctx = cli_context();
+				ctx.prepared_cohort = Some(selector.clone());
+				ctx.prepared_release = Some(cohort_prepared_release_for(pkg, "1.0.1"));
+				run_commit_step(
+					root,
+					&loaded,
+					&[("cohort", cohort_id), ("commit_backend", "local")],
+					ReleaseBackend::Hosted,
+					true,
+					&mut ctx,
+				)
+				.await
+				.unwrap();
+				assert!(ctx.release_commit_report.is_some(), "{cohort_id}");
+				assert!(ctx.cut_context.sticky_banner_body.is_none());
+			}
+
+			// 3. OpenReleaseRequest (live sticky, banner_only, and rolling).
+			for (cohort_id, expected_pr) in [("backend", 20_u64), ("default", 10_u64)] {
+				let mut ctx = cli_context();
+				run_open_step(root, &loaded, &[("cohort", cohort_id)], false, &mut ctx)
+					.await
+					.unwrap();
+				assert!(
+					ctx.release_request_result.as_deref().is_some_and(|result| {
+						result.contains(&format!("#{expected_pr}")) && result.contains("banner")
+					}),
+					"{cohort_id}: {:?}",
+					ctx.release_request_result
+				);
+			}
+
+			// `banner_only = true` for `sdk` (no active cut) skips without patching siblings.
+			let mut sdk_banner_ctx = cli_context();
+			run_open_step(
+				root,
+				&loaded,
+				&[("cohort", "sdk"), ("banner_only", "true")],
+				false,
+				&mut sdk_banner_ctx,
+			)
+			.await
+			.unwrap();
+			assert!(sdk_banner_ctx.release_request_result.is_none());
+			assert!(
+				sdk_banner_ctx
+					.command_logs
+					.iter()
+					.any(|log| log.contains("no open cut pull request was found"))
+			);
+
+			// `banner_only = true` for `frontend` (rolling) skips with zero API calls.
+			let calls_before_frontend_banner = pulls_mock.calls_async().await;
+			let mut frontend_banner_ctx = cli_context();
+			run_open_step(
+				root,
+				&loaded,
+				&[("cohort", "frontend"), ("banner_only", "true")],
+				false,
+				&mut frontend_banner_ctx,
+			)
+			.await
+			.unwrap();
+			assert!(frontend_banner_ctx.release_request_result.is_none());
+			assert!(
+				frontend_banner_ctx
+					.command_logs
+					.iter()
+					.any(|log| log.contains("does not use `strategy = \"cut\"`"))
+			);
+			assert_eq!(pulls_mock.calls_async().await, calls_before_frontend_banner);
+
+			// Rolling `frontend` opens its own rolling request (dry-run) without suppression.
+			let mut frontend_open_ctx = cli_context();
+			frontend_open_ctx.prepared_cohort = Some(frontend.clone());
+			frontend_open_ctx.prepared_release = Some(cohort_prepared_release_for("web", "1.0.1"));
+			run_open_step(
+				root,
+				&loaded,
+				&[("cohort", "frontend")],
+				true,
+				&mut frontend_open_ctx,
+			)
+			.await
+			.unwrap();
+			assert_eq!(
+				frontend_open_ctx
+					.release_request
+					.as_ref()
+					.map(|req| req.head_branch.as_str()),
+				Some("monochange/release/frontend")
+			);
+		})
+		.await;
+
+		patch_default.assert_calls_async(1).await;
+		patch_backend.assert_calls_async(1).await;
+	});
+}
+
+#[test]
+fn cohort_sticky_overrides_respect_effective_source_strategy_trigger_banner_and_refresh_command() {
+	let _guard = TEST_ENV_LOCK
+		.lock()
+		.unwrap_or_else(std::sync::PoisonError::into_inner);
+	crate::tests::block_on_in_context(async {
+		let config_toml = r#"[source]
+provider = "github"
+owner = "acme"
+repo = "widgets"
+
+[source.pull_requests]
+enabled = true
+strategy = "rolling"
+base = "main"
+branch_prefix = "monochange/release"
+title = "chore(release): prepare release {{ cut_id }}"
+
+[source.pull_requests.cut]
+branch_template = "release/{{ cohort }}/{{ cut_id }}"
+trigger = "sticky"
+source_commit = "head"
+refresh_command = "/refresh"
+status_banner = true
+
+[package.cli]
+path = "crates/cli"
+type = "cargo"
+version_format = "primary"
+
+[package.api]
+path = "crates/api"
+type = "cargo"
+
+[package.web]
+path = "crates/web"
+type = "cargo"
+
+[package.sdk]
+path = "crates/sdk"
+type = "cargo"
+
+[cohort.backend]
+members = ["api"]
+
+[cohort.backend.pull_requests]
+strategy = "cut"
+
+[cohort.backend.pull_requests.cut]
+status_banner = false
+refresh_command = "/refresh-backend"
+
+[cohort.sdk]
+members = ["sdk"]
+
+[cohort.sdk.pull_requests]
+strategy = "cut"
+
+[cohort.sdk.pull_requests.cut]
+trigger = "manual"
+refresh_command = "/refresh-sdk"
+"#;
+		let server = httpmock::MockServer::start_async().await;
+		let (_origin_dir, repo_dir, m1, _m2) = init_cohort_cut_repo(config_toml);
+		let root = repo_dir.path();
+		let loaded = load_cohort_cut_test_config(root, &server.base_url());
+
+		let backend_pr = cohort_cut_pr_json(
+			20,
+			Some("backend"),
+			"v1.0.1",
+			"release/backend/v1.0.1",
+			"monochange/release/backend/v1.0.1",
+			&m1,
+			"api@1.0.1",
+		);
+		let original_backend_body = backend_pr["body"].as_str().unwrap().to_string();
+		let sdk_pr = cohort_cut_pr_json(
+			40,
+			Some("sdk"),
+			"v1.0.1",
+			"release/sdk/v1.0.1",
+			"monochange/release/sdk/v1.0.1",
+			&m1,
+			"sdk@1.0.1",
+		);
+
+		let pulls_mock = mock_cohort_pulls(&server, serde_json::json!([backend_pr, sdk_pr])).await;
+		let patch_sdk = mock_patch_pr(&server, 40, &["`/refresh-sdk`"]).await;
+
+		let backend = monochange_core::cohort::CohortSelector::named("backend").unwrap();
+		let sdk = monochange_core::cohort::CohortSelector::named("sdk").unwrap();
+		let default = monochange_core::cohort::CohortSelector::Default;
+
+		with_github_test_env(async {
+			// Rolling `default` makes no cut lookup even when named cohorts override to `cut`.
+			let mut default_ctx = cli_context();
+			assert!(
+				!run_prepare_cut_preflight(root, &loaded, &default, false, &mut default_ctx)
+					.await
+					.unwrap()
+			);
+			assert_eq!(pulls_mock.calls_async().await, 0);
+
+			// `backend` overrides `strategy = "cut"` and `status_banner = false`.
+			let mut backend_ctx = cli_context();
+			assert!(
+				run_prepare_cut_preflight(root, &loaded, &backend, false, &mut backend_ctx)
+					.await
+					.unwrap()
+			);
+			assert_eq!(
+				backend_ctx.cut_context.sticky_banner_body.as_deref(),
+				Some(original_backend_body.as_str())
+			);
+			assert!(
+				!backend_ctx
+					.cut_context
+					.sticky_banner_body
+					.as_deref()
+					.unwrap()
+					.contains(monochange_hosting::cut::CUT_STATUS_START)
+			);
+
+			// `sdk` overrides `trigger = "manual"`: finds PR #40 but does not sticky-skip.
+			let mut sdk_ctx = cli_context();
+			assert!(
+				!run_prepare_cut_preflight(root, &loaded, &sdk, false, &mut sdk_ctx)
+					.await
+					.unwrap()
+			);
+			assert_eq!(
+				sdk_ctx
+					.cut_context
+					.active_cut_pr
+					.as_ref()
+					.map(|pr| pr.number),
+				Some(40)
+			);
+			assert!(sdk_ctx.cut_context.sticky_banner_body.is_none());
+
+			// Without `banner_only`, `sdk` builds its cohort cut request instead of sticky-skipping.
+			sdk_ctx.prepared_cohort = Some(sdk.clone());
+			sdk_ctx.prepared_release = Some(cohort_prepared_release_for("sdk", "1.0.1"));
+			run_open_step(root, &loaded, &[("cohort", "sdk")], true, &mut sdk_ctx)
+				.await
+				.unwrap();
+			assert_eq!(
+				sdk_ctx
+					.release_request
+					.as_ref()
+					.map(|req| req.head_branch.as_str()),
+				Some("monochange/release/sdk/sdk-v1.0.1")
+			);
+
+			// Explicit `banner_only = true` updates PR #40 with `/refresh-sdk`.
+			let mut sdk_banner_ctx = cli_context();
+			run_open_step(
+				root,
+				&loaded,
+				&[("cohort", "sdk"), ("banner_only", "true")],
+				false,
+				&mut sdk_banner_ctx,
+			)
+			.await
+			.unwrap();
+			assert!(
+				sdk_banner_ctx
+					.release_request_result
+					.as_deref()
+					.is_some_and(|result| result.contains("#40") && result.contains("banner"))
+			);
+		})
+		.await;
+
+		patch_sdk.assert_calls_async(1).await;
+	});
+}
+
+#[test]
+fn cohort_sticky_lookup_rejects_malformed_mismatched_and_duplicate_metadata_without_fallback() {
+	let _guard = TEST_ENV_LOCK
+		.lock()
+		.unwrap_or_else(std::sync::PoisonError::into_inner);
+	crate::tests::block_on_in_context(async {
+		let (_origin_dir, repo_dir, m1, _m2) =
+			init_cohort_cut_repo(cohort_cut_mixed_workspace_toml());
+		let root = repo_dir.path();
+		let backend = monochange_core::cohort::CohortSelector::named("backend").unwrap();
+
+		let cases: Vec<(&str, serde_json::Value)> = vec![
+			(
+				"malformed JSON",
+				serde_json::json!([{
+					"number": 20,
+					"state": "open",
+					"title": "chore(release): prepare release v1.0.1 (backend)",
+					"body": "<!-- monochange:cut-meta:start {not-json monochange:cut-meta:end -->",
+					"html_url": "https://github.com/acme/widgets/pull/20",
+					"head": {
+						"ref": "monochange/release/backend/v1.0.1",
+						"sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+						"repo": { "full_name": "acme/widgets" }
+					},
+					"base": {
+						"ref": "release/backend/v1.0.1",
+						"sha": m1,
+						"repo": { "full_name": "acme/widgets" }
+					}
+				}]),
+			),
+			(
+				"mismatched cohort owner",
+				serde_json::json!([cohort_cut_pr_json(
+					20,
+					Some("sdk"),
+					"v1.0.1",
+					"release/backend/v1.0.1",
+					"monochange/release/backend/v1.0.1",
+					&m1,
+					"api@1.0.1",
+				)]),
+			),
+			(
+				"duplicate open cuts",
+				serde_json::json!([
+					cohort_cut_pr_json(
+						20,
+						Some("backend"),
+						"v1.0.1",
+						"release/backend/v1.0.1",
+						"monochange/release/backend/v1.0.1",
+						&m1,
+						"api@1.0.1",
+					),
+					cohort_cut_pr_json(
+						21,
+						Some("backend"),
+						"v1.0.2",
+						"release/backend/v1.0.2",
+						"monochange/release/backend/v1.0.2",
+						&m1,
+						"api@1.0.2",
+					),
+				]),
+			),
+		];
+
+		with_github_test_env(async {
+			for (label, pulls_payload) in cases {
+				let server = httpmock::MockServer::start_async().await;
+				let loaded = load_cohort_cut_test_config(root, &server.base_url());
+				mock_cohort_pulls(&server, pulls_payload).await;
+
+				for dry_run in [false, true] {
+					let mut prepare_ctx = cli_context();
+					prepare_ctx.dry_run = dry_run;
+					let prepare_err = run_prepare_cut_preflight(
+						root,
+						&loaded,
+						&backend,
+						dry_run,
+						&mut prepare_ctx,
+					)
+					.await
+					.expect_err("PrepareRelease must reject invalid/duplicate cohort cut");
+					assert!(
+						matches!(prepare_err, MonochangeError::Diagnostic(_)),
+						"{label} (dry_run={dry_run}) prepare: {prepare_err}"
+					);
+
+					let mut commit_ctx = cli_context();
+					let commit_err = run_commit_step(
+						root,
+						&loaded,
+						&[("cohort", "backend")],
+						ReleaseBackend::Hosted,
+						dry_run,
+						&mut commit_ctx,
+					)
+					.await
+					.expect_err("CommitRelease must reject invalid/duplicate cohort cut");
+					assert!(
+						matches!(commit_err, MonochangeError::Diagnostic(_)),
+						"{label} (dry_run={dry_run}) commit: {commit_err}"
+					);
+
+					let mut open_ctx = cli_context();
+					let open_err = run_open_step(
+						root,
+						&loaded,
+						&[("cohort", "backend"), ("banner_only", "true")],
+						dry_run,
+						&mut open_ctx,
+					)
+					.await
+					.expect_err("OpenReleaseRequest must reject invalid/duplicate cohort cut");
+					assert!(
+						matches!(open_err, MonochangeError::Diagnostic(_)),
+						"{label} (dry_run={dry_run}) open: {open_err}"
+					);
+				}
+			}
+		})
+		.await;
+	});
+}
+
+#[test]
+fn cohort_sticky_state_does_not_bleed_across_cohort_selections() {
+	let _guard = TEST_ENV_LOCK
+		.lock()
+		.unwrap_or_else(std::sync::PoisonError::into_inner);
+	crate::tests::block_on_in_context(async {
+		let server = httpmock::MockServer::start_async().await;
+		let (_origin_dir, repo_dir, m1, _m2) =
+			init_cohort_cut_repo(cohort_cut_mixed_workspace_toml());
+		let root = repo_dir.path();
+		let loaded = load_cohort_cut_test_config(root, &server.base_url());
+
+		mock_cohort_pulls(
+			&server,
+			serde_json::json!([cohort_cut_pr_json(
+				20,
+				Some("backend"),
+				"v1.0.1",
+				"release/backend/v1.0.1",
+				"monochange/release/backend/v1.0.1",
+				&m1,
+				"api@1.0.1",
+			)]),
+		)
+		.await;
+		let patch_backend = mock_patch_pr(&server, 20, &["`/refresh-backend`"]).await;
+
+		let backend = monochange_core::cohort::CohortSelector::named("backend").unwrap();
+		let frontend = monochange_core::cohort::CohortSelector::named("frontend").unwrap();
+		let sdk = monochange_core::cohort::CohortSelector::named("sdk").unwrap();
+
+		with_github_test_env(async {
+			let mut sticky_backend_ctx = cli_context();
+			sticky_backend_ctx.active_cohort = Some(backend.clone());
+			assert!(
+				run_prepare_cut_preflight(root, &loaded, &backend, false, &mut sticky_backend_ctx)
+					.await
+					.unwrap()
+			);
+			assert_eq!(sticky_backend_ctx.cut_context.cohort, Some(backend.clone()));
+			assert!(sticky_backend_ctx.cut_context.sticky_banner_body.is_some());
+
+			// `Command` step blocking applies only to the cohort that owns sticky state.
+			assert!(command_step_blocked_by_sticky_cut(
+				&loaded,
+				&sticky_backend_ctx,
+				&BTreeMap::new(),
+			));
+			assert!(command_step_blocked_by_sticky_cut(
+				&loaded,
+				&sticky_backend_ctx,
+				&step_inputs(&[("cohort", "backend")]),
+			));
+			assert!(!command_step_blocked_by_sticky_cut(
+				&loaded,
+				&sticky_backend_ctx,
+				&step_inputs(&[("cohort", "frontend")]),
+			));
+
+			// Implicit consumer step inherits sticky cohort when no different cohort was prepared.
+			let commit_cmd = synthetic_step_command_definition("commit-release").unwrap();
+			let empty = BTreeMap::new();
+			let inherited_state = step_state(root, &loaded, &commit_cmd, &empty, true);
+			assert_eq!(
+				resolve_consumer_step_cohort(&inherited_state, &sticky_backend_ctx).unwrap(),
+				backend
+			);
+
+			// Prepare A (`frontend`), then CommitRelease with sticky B (`backend`) returns early
+			// while `prepared_cohort` is still `frontend`: the next implicit OpenReleaseRequest
+			// must reject the ambiguity rather than resolving to A or mutating an unrelated cut.
+			let mut prepared_a_then_sticky_b = cli_context();
+			prepared_a_then_sticky_b.prepared_cohort = Some(frontend.clone());
+			prepared_a_then_sticky_b.prepared_release =
+				Some(cohort_prepared_release_for("web", "1.0.1"));
+			run_commit_step(
+				root,
+				&loaded,
+				&[("cohort", "backend")],
+				ReleaseBackend::Hosted,
+				false,
+				&mut prepared_a_then_sticky_b,
+			)
+			.await
+			.unwrap();
+			assert_eq!(
+				prepared_a_then_sticky_b.prepared_cohort.as_ref(),
+				Some(&frontend)
+			);
+			assert_eq!(
+				prepared_a_then_sticky_b.cut_context.cohort.as_ref(),
+				Some(&backend)
+			);
+			assert!(
+				prepared_a_then_sticky_b
+					.cut_context
+					.sticky_banner_body
+					.is_some()
+			);
+
+			let mut implicit_open_ctx = prepared_a_then_sticky_b.clone();
+			let ambiguous_err = run_open_step(root, &loaded, &[], false, &mut implicit_open_ctx)
+				.await
+				.expect_err("implicit OpenReleaseRequest must reject prepared/sticky mismatch");
+			assert!(
+				ambiguous_err
+					.to_string()
+					.contains("ambiguous implicit cohort selection"),
+				"{ambiguous_err}"
+			);
+			assert!(implicit_open_ctx.release_request_result.is_none());
+
+			// Explicit `cohort = "frontend"` resolves cleanly to A without touching B's PR #20.
+			let mut explicit_a_ctx = prepared_a_then_sticky_b.clone();
+			run_open_step(
+				root,
+				&loaded,
+				&[("cohort", "frontend")],
+				true,
+				&mut explicit_a_ctx,
+			)
+			.await
+			.unwrap();
+			assert_eq!(explicit_a_ctx.cut_context.cohort, Some(frontend.clone()));
+			assert!(explicit_a_ctx.cut_context.active_cut_pr.is_none());
+			assert_eq!(
+				explicit_a_ctx
+					.release_request
+					.as_ref()
+					.map(|req| req.head_branch.as_str()),
+				Some("monochange/release/frontend")
+			);
+
+			// Explicit `cohort = "backend"` resolves cleanly to B and patches PR #20.
+			let mut explicit_b_ctx = prepared_a_then_sticky_b;
+			run_open_step(
+				root,
+				&loaded,
+				&[("cohort", "backend")],
+				false,
+				&mut explicit_b_ctx,
+			)
+			.await
+			.unwrap();
+			assert!(
+				explicit_b_ctx
+					.release_request_result
+					.as_deref()
+					.is_some_and(|result| result.contains("#20") && result.contains("banner"))
+			);
+
+			// Switching CommitRelease, OpenReleaseRequest (`banner_only`), or PrepareRelease
+			// from sticky `backend` to another cohort clears backend's sticky state.
+			let mut commit_frontend_ctx = sticky_backend_ctx.clone();
+			commit_frontend_ctx.prepared_cohort = Some(frontend.clone());
+			commit_frontend_ctx.prepared_release =
+				Some(cohort_prepared_release_for("web", "1.0.1"));
+			run_commit_step(
+				root,
+				&loaded,
+				&[("cohort", "frontend"), ("commit_backend", "local")],
+				ReleaseBackend::Local,
+				true,
+				&mut commit_frontend_ctx,
+			)
+			.await
+			.unwrap();
+			assert_eq!(
+				commit_frontend_ctx.cut_context.cohort,
+				Some(frontend.clone())
+			);
+			assert!(commit_frontend_ctx.cut_context.sticky_banner_body.is_none());
+			assert!(commit_frontend_ctx.release_commit_report.is_some());
+
+			let mut open_sdk_ctx = sticky_backend_ctx.clone();
+			run_open_step(
+				root,
+				&loaded,
+				&[("cohort", "sdk"), ("banner_only", "true")],
+				false,
+				&mut open_sdk_ctx,
+			)
+			.await
+			.unwrap();
+			assert_eq!(open_sdk_ctx.cut_context.cohort, Some(sdk));
+			assert!(open_sdk_ctx.cut_context.active_cut_pr.is_none());
+			assert!(open_sdk_ctx.release_request_result.is_none());
+
+			let mut prepare_frontend_ctx = sticky_backend_ctx;
+			assert!(
+				!run_prepare_cut_preflight(
+					root,
+					&loaded,
+					&frontend,
+					false,
+					&mut prepare_frontend_ctx,
+				)
+				.await
+				.unwrap()
+			);
+			assert_eq!(prepare_frontend_ctx.cut_context.cohort, Some(frontend));
+			assert!(
+				prepare_frontend_ctx
+					.cut_context
+					.sticky_banner_body
+					.is_none()
+			);
+			assert!(prepare_frontend_ctx.cut_context.active_cut_pr.is_none());
+		})
+		.await;
+
+		patch_backend.assert_calls_async(1).await;
+	});
+}
+
+#[test]
+fn legacy_no_cohorts_cut_lookup_preserves_unscoped_and_dry_run_behavior() {
+	let _guard = TEST_ENV_LOCK
+		.lock()
+		.unwrap_or_else(std::sync::PoisonError::into_inner);
+	crate::tests::block_on_in_context(async {
+		let server = httpmock::MockServer::start_async().await;
+		let (_origin_dir, repo_dir, m1, _m2) = init_cut_repo_with_origin("latest_green");
+		let root = repo_dir.path();
+		let configuration = load_cut_test_config(root, &server.base_url());
+
+		// 1. Legacy dry-run ignores lookup HTTP errors.
+		let err_mock = server
+			.mock_async(|when, then| {
+				when.method(httpmock::Method::GET)
+					.path("/repos/acme/widgets/pulls")
+					.query_param("state", "open");
+				then.status(403)
+					.json_body(serde_json::json!({ "message": "forbidden" }));
+			})
+			.await;
+
+		with_github_test_env(async {
+			let prepare_cmd = synthetic_step_command_definition("prepare-release").unwrap();
+			let dry_out = execute_cli_command_with_options(
+				root,
+				&configuration,
+				&prepare_cmd,
+				ExecuteCliCommandOptions {
+					dry_run: true,
+					quiet: true,
+					show_diff: false,
+					inputs: format_input("json"),
+					prepared_release_path: None,
+					progress_format: ProgressFormat::Auto,
+					progress: None,
+				},
+			)
+			.await
+			.unwrap();
+			let dry_json: serde_json::Value = serde_json::from_str(&dry_out).unwrap();
+			assert_eq!(dry_json["version"], serde_json::json!("2.0.0"));
+		})
+		.await;
+		err_mock.assert_async().await;
+
+		// 2. Live legacy `banner_only` uses unscoped lookup (no `repo` object on head/base).
+		let live_server = httpmock::MockServer::start_async().await;
+		let live_config = load_cut_test_config(root, &live_server.base_url());
+		let legacy_meta = monochange_hosting::cut::render_cut_metadata_comment(
+			&monochange_hosting::cut::CutMetadata {
+				cut_id: "v1.0.1".to_string(),
+				base_branch: "main".to_string(),
+				cut_base_branch: "release/v1.0.1".to_string(),
+				head_branch: "monochange/release/v1.0.1".to_string(),
+				cut_base_commit: m1,
+				release_commit: None,
+				targets: vec!["core@1.0.1".to_string()],
+			},
+		);
+		live_server
+			.mock_async(|when, then| {
+				when.method(httpmock::Method::GET)
+					.path("/repos/acme/widgets/pulls")
+					.query_param("state", "open");
+				then.status(200).json_body(serde_json::json!([{
+					"number": 77,
+					"node_id": "PR_legacy_77",
+					"title": "chore(release): prepare release v1.0.1",
+					"body": format!("## Legacy cut\n\n{legacy_meta}"),
+					"html_url": "https://github.com/acme/widgets/pull/77",
+					"head": { "ref": "monochange/release/v1.0.1", "sha": "deadbeef" },
+					"base": { "ref": "release/v1.0.1" }
+				}]));
+			})
+			.await;
+		let patch_legacy = mock_patch_pr(&live_server, 77, &["1 newer commit"]).await;
+
+		with_github_test_env(async {
+			let open_cmd = synthetic_step_command_definition("open-release-request").unwrap();
+			let mut inputs = format_input("json");
+			inputs.insert("banner_only".to_string(), vec!["true".to_string()]);
+			let output = execute_cli_command_with_options(
+				root,
+				&live_config,
+				&open_cmd,
+				ExecuteCliCommandOptions {
+					dry_run: false,
+					quiet: true,
+					show_diff: false,
+					inputs,
+					prepared_release_path: None,
+					progress_format: ProgressFormat::Auto,
+					progress: None,
+				},
+			)
+			.await
+			.unwrap();
+			let json: serde_json::Value = serde_json::from_str(&output).unwrap();
+			assert!(
+				json["release_request_result"]
+					.as_str()
+					.is_some_and(|result| result.contains("#77") && result.contains("banner")),
+				"unexpected output: {output}"
+			);
+		})
+		.await;
+		patch_legacy.assert_calls_async(1).await;
+	});
+}
