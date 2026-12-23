@@ -353,6 +353,73 @@ fn default_cohort_cut_branches_match_the_unscoped_ones() {
 }
 
 #[test]
+fn cohort_cut_branches_render_the_primary_tag_apart_from_the_cut_id() {
+	let api = || target("api", "1.4.0", VersionFormat::Namespaced, "api/v1.4.0");
+	let web = || target("web", "2.0.0", VersionFormat::Namespaced, "web/v2.0.0");
+	let untagged = || target("core", "3.0.0", VersionFormat::Namespaced, "");
+	let platform = || {
+		target(
+			"platform",
+			"3.0.0",
+			VersionFormat::Primary,
+			"platform/v3.0.0",
+		)
+	};
+
+	for (case, targets, cut_id, default_base, backend_base) in [
+		(
+			"the first of several namespaced tags without a primary",
+			vec![api(), web()],
+			"v3.0.0",
+			"release/api/v1.4.0",
+			"release/backend/api/v1.4.0",
+		),
+		(
+			"the cut id when the first tag is empty",
+			vec![untagged(), web()],
+			"v3.0.0",
+			"release/v3.0.0",
+			"release/backend/v3.0.0",
+		),
+		(
+			"a later primary tag before the first tag",
+			vec![api(), platform()],
+			"platform-v3.0.0",
+			"release/platform/v3.0.0",
+			"release/backend/platform/v3.0.0",
+		),
+	] {
+		let manifest = sample_manifest(targets, Some("3.0.0"));
+
+		for (id, template, base, head) in [
+			(
+				"default",
+				"release/{{ tag }}",
+				default_base,
+				format!("monochange/release/{cut_id}"),
+			),
+			(
+				"backend",
+				"release/{{ cohort }}/{{ tag }}",
+				backend_base,
+				format!("monochange/release/backend/{cut_id}"),
+			),
+		] {
+			assert_eq!(
+				resolve_cohort_cut_branches(&cut_source(template), &manifest, &cohort(id)).unwrap(),
+				ResolvedCutBranches {
+					cut_id: cut_id.to_string(),
+					source_base_branch: "main".to_string(),
+					cut_base_branch: base.to_string(),
+					head_branch: head,
+				},
+				"cohort {id} uses {case}"
+			);
+		}
+	}
+}
+
+#[test]
 fn cohort_cut_branches_reject_unusable_templates_prefixes_and_tags() {
 	let resolve = |id: &str, template: &str, prefix: &str, tag: &str| {
 		let mut source = cut_source(template);
