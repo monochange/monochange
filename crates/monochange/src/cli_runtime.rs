@@ -2181,7 +2181,7 @@ async fn execute_plan_publish_rate_limits_step(
 	let mode = publish_rate_limit_mode_from_inputs(state.step_inputs)?;
 	let selected_packages = publish_rate_limit_selected_package_ids(
 		state.root,
-		state.configuration,
+		state.loaded_cohorts,
 		context.prepared_release.as_ref(),
 		state.step_inputs,
 		mode,
@@ -2632,7 +2632,23 @@ async fn execute_open_release_request_step(
 		}
 
 		None if state.loaded_cohorts.has_cohorts() => {
-			build_cohort_source_change_request(&source, &manifest, &selected_cohort)?
+			let discovery = discover_release_workspace(state.root, state.configuration)?;
+			let released_packages = prepared_release
+				.plan
+				.decisions
+				.iter()
+				.filter(|decision| decision.recommended_bump.is_release())
+				.map(|decision| decision.package_id.as_str())
+				.collect();
+			let upstreams = cohort_fence::pending_upstream_cohorts(
+				state.root,
+				state.loaded_cohorts,
+				&discovery.packages,
+				&released_packages,
+				&selected_cohort,
+				&context.handoff_changesets,
+			)?;
+			build_cohort_source_change_request(&source, &manifest, &selected_cohort, &upstreams)?
 		}
 
 		None => build_source_change_request(&source, &manifest),
@@ -2846,15 +2862,20 @@ async fn execute_publish_readiness_step(
 		})?;
 	let selected_packages = selected_package_ids(state.step_inputs);
 	let output_path = optional_path_input(state.step_inputs, "output", "PublishReadiness")?;
+	let dependency_check = string_step_input(state.step_inputs, "cross_cohort_dependencies");
 	let options = publish_readiness::PublishReadinessOptions {
 		from,
 		selected_packages,
 		format: context.output_format,
 		output: output_path,
+		cross_cohort_dependencies: cohort_fence::CrossCohortDependencyCheck::parse(
+			dependency_check.as_deref(),
+		)?,
 	};
 
 	Ok(Some(
-		publish_readiness::run_publish_readiness(state.root, state.configuration, &options).await?,
+		publish_readiness::run_publish_readiness(state.root, state.loaded_cohorts, &options)
+			.await?,
 	))
 }
 
@@ -4819,7 +4840,7 @@ fn optional_path_input(
 
 async fn publish_rate_limit_selected_package_ids(
 	root: &Path,
-	configuration: &monochange_core::WorkspaceConfiguration,
+	loaded: &monochange_config::LoadedWorkspaceConfiguration,
 	prepared_release: Option<&PreparedRelease>,
 	inputs: &BTreeMap<String, Vec<String>>,
 	mode: publish_rate_limits::PublishRateLimitMode,
@@ -4837,7 +4858,7 @@ async fn publish_rate_limit_selected_package_ids(
 
 	publish_readiness::publish_plan_package_filter_from_readiness_artifact(
 		root,
-		configuration,
+		loaded,
 		prepared_release,
 		&selected_packages,
 		&readiness_path,

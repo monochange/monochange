@@ -1,0 +1,29 @@
+---
+source: crates/monochange/src/__tests__/cohort_dependencies_tests.rs
+expression: "lines.join(\"\\n\")"
+---
+cargo-app -> cargo-build 1.2.0
+cargo-app -> cargo-inherited 1.2.0
+cargo-app -> cargo-private 1.2.0
+cargo-app -> cargo-renamed =1.2.0
+cargo-app -> cargo-runtime 1.2.0
+cargo-app -> cargo-runtime >=1.1, <2
+cargo-app -> cargo-target ~1.2
+cargo-app -> cargo-versionless (no version)
+dart-app -> dart-runtime ^1.2.0
+deno-app -> deno-runtime ^1.1.0
+deno-app -> deno-runtime ^1.2.0
+deno-app -> npm-runtime ^1.2.0
+go-app -> go-core 1.2.0
+go-app -> go-indirect 1.2.0
+npm-app -> npm-aliased ^1.2.0
+npm-app -> npm-exact workspace:*
+npm-app -> npm-filed file:../filed
+npm-app -> npm-optional ^1.2.0
+npm-app -> npm-peer ^1.0.0 || ^2.0.0
+npm-app -> npm-runtime workspace:^
+npm-app -> npm-tagged latest
+python-app -> python-extra ~=1.2
+python-app -> python-runtime >=1.2
+python-poetry-app -> python-poetry ^1.0
+python-poetry-app -> python-poetry ^1.2

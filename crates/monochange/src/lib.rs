@@ -327,6 +327,8 @@ mod cli_runtime;
 mod cli_theme;
 pub mod cohort;
 mod cohort_constraints;
+mod cohort_dependencies;
+mod cohort_fence;
 mod cohort_handoff;
 mod command_wizard;
 mod doctor;

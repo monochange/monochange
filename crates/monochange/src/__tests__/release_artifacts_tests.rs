@@ -2550,7 +2550,9 @@ fn cohort_hosted_commits_use_their_own_branch_and_idempotency_key() {
 		(&default, "releases/release-pr"),
 	] {
 		let branches = hosted_commit_branches(Some(&source), &manifest.command, cohort);
-		let request = build_cohort_source_change_request(&source, &manifest, cohort).unwrap();
+		let request =
+			build_cohort_source_change_request(&source, &manifest, cohort, &BTreeMap::new())
+				.unwrap();
 		assert_eq!(branches.release, expected);
 		assert_eq!(request.head_branch, expected);
 		assert!(request.body.contains(&format!("- cohort: `{cohort}`")));
@@ -2571,13 +2573,23 @@ fn cohort_release_request_bodies_obey_every_usable_limit() {
 	let default = monochange_core::cohort::CohortSelector::Default;
 	let manifest = sample_manifest();
 	let mut source = source_configuration(SourceProvider::GitHub);
+	let upstreams = BTreeMap::from([(
+		"platform".to_string(),
+		BTreeSet::from(["api".to_string(), "types".to_string()]),
+	)]);
 
-	for cohort in [&backend, &default] {
+	for (cohort, upstreams) in [
+		(&backend, &BTreeMap::new()),
+		(&backend, &upstreams),
+		(&default, &upstreams),
+	] {
 		let mut rejected = 0;
 
 		for limit in 1..1_000 {
 			source.pull_requests.max_body_chars = Some(limit);
-			let Ok(request) = build_cohort_source_change_request(&source, &manifest, cohort) else {
+			let Ok(request) =
+				build_cohort_source_change_request(&source, &manifest, cohort, upstreams)
+			else {
 				rejected += 1;
 				assert_eq!(limit, rejected, "only the smallest limits are rejected");
 				continue;

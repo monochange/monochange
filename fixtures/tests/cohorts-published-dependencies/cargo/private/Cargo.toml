@@ -1,0 +1,5 @@
+[package]
+name = "cargo-private"
+version = "1.2.0"
+edition = "2021"
+publish = false

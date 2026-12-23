@@ -314,3 +314,66 @@ fn malformed_manifest_is_an_error() {
 
 	assert!(matches!(error, Err(MonochangeError::Config(_))));
 }
+
+#[rstest]
+#[case::caret(Some("workspace:^"), Some("^1.5.0"))]
+#[case::tilde(Some("workspace:~"), Some("~1.5.0"))]
+#[case::exact(Some("workspace:*"), Some("=1.5.0"))]
+#[case::bare(Some("workspace:"), Some("=1.5.0"))]
+#[case::explicit(Some("workspace:^1.2.0"), Some("^1.2.0"))]
+#[case::range(Some(" ^1.2.0 "), Some("^1.2.0"))]
+#[case::any(Some("any"), Some("*"))]
+#[case::empty(Some(""), Some("*"))]
+#[case::none(None, Some("*"))]
+fn published_ranges_replace_the_workspace_protocol(
+	#[case] constraint: Option<&str>,
+	#[case] expected: Option<&str>,
+) {
+	let version = parse_version("1.5.0");
+
+	assert_eq!(
+		published_range(constraint, Some(&version)).as_deref(),
+		expected
+	);
+}
+
+#[test]
+fn workspace_ranges_need_a_workspace_version() {
+	for constraint in ["workspace:*", "workspace:^", "workspace:~"] {
+		assert_eq!(published_range(Some(constraint), None), None);
+	}
+	assert_eq!(
+		published_range(Some("workspace:^1.0.0"), None).as_deref(),
+		Some("^1.0.0")
+	);
+}
+
+#[rstest]
+#[case::cargo_compatible(Ecosystem::Cargo, "1.2.0", &["1.0.0", "1.4.1"], Availability::Available)]
+#[case::cargo_too_old(Ecosystem::Cargo, "1.5.0", &["1.0.0", "1.4.1"], Availability::Missing)]
+#[case::cargo_next_major(Ecosystem::Cargo, "1.5.0", &["2.0.0"], Availability::Missing)]
+#[case::npm_exact(Ecosystem::Npm, "=1.5.0", &["1.5.0"], Availability::Available)]
+#[case::npm_exact_other(Ecosystem::Npm, "1.5.0", &["1.5.1"], Availability::Missing)]
+#[case::npm_alternatives(Ecosystem::Npm, "^1.0.0 || ^3.0.0", &["2.0.0", "3.1.0"], Availability::Available)]
+#[case::npm_prerelease_only(Ecosystem::Npm, "^1.5.0", &["1.5.0-rc.1"], Availability::Missing)]
+#[case::npm_prerelease_range(Ecosystem::Npm, "^1.5.0-rc.1", &["1.5.0-rc.2"], Availability::Available)]
+#[case::any(Ecosystem::Npm, "*", &["0.1.0"], Availability::Available)]
+#[case::nothing_published(Ecosystem::Npm, "*", &[], Availability::Missing)]
+#[case::python_short_version(Ecosystem::Python, ">=1.4", &["1.4"], Availability::Available)]
+#[case::python_major_only(Ecosystem::Python, ">=1.4", &["2"], Availability::Available)]
+#[case::python_same_prerelease(Ecosystem::Python, "==1.4.0rc1", &["1.4.0rc1"], Availability::Available)]
+// `1.5.0.post1` satisfies the range, which semver cannot tell.
+#[case::python_post_release(Ecosystem::Python, ">=1.5", &["1.4.0", "1.5.0.post1"], Availability::Unknown)]
+#[case::npm_tag(Ecosystem::Npm, "latest", &["1.0.0"], Availability::Unknown)]
+#[case::npm_catalog(Ecosystem::Npm, "catalog:", &["1.0.0"], Availability::Unknown)]
+#[case::npm_file(Ecosystem::Npm, "file:../api", &["1.0.0"], Availability::Unknown)]
+fn ranges_are_compared_with_every_published_version(
+	#[case] ecosystem: Ecosystem,
+	#[case] range: &str,
+	#[case] published: &[&str],
+	#[case] expected: Availability,
+) {
+	let published = published.iter().map(ToString::to_string).collect();
+
+	assert_eq!(range_availability(ecosystem, range, &published), expected);
+}

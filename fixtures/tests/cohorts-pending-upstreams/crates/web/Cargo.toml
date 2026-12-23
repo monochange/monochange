@@ -1,0 +1,11 @@
+[package]
+name = "web"
+version = "1.0.0"
+edition = "2021"
+
+[dependencies]
+cache = { path = "../cache", version = "1.0.0" }
+types = { path = "../types", version = "1.0.0" }
+
+[dev-dependencies]
+tooling = { path = "../tooling", version = "1.0.0" }

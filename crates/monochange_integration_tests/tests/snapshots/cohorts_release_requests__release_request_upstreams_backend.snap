@@ -1,0 +1,33 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_release_requests.rs
+expression: "request[\"body\"].as_str().unwrap_or_default()"
+---
+## Prepared release
+
+- cohort: `backend`
+- unreleased changes in upstream cohorts (release them first if this release needs their changes):
+  - `mobile`: `mobile`
+- command: `release-pr`
+- group `core` -> `core/v1.1.0`
+
+## Release notes
+
+### core 1.1.0
+
+Release target `core`
+
+Members: api, worker
+
+- prepare release
+
+## Changed files
+
+- .changeset/handoff-033b4be5c8399082.md
+- .changeset/handoff-e70724126745dd06.md
+- Cargo.toml
+- crates/api/CHANGELOG.md
+- crates/api/Cargo.toml
+- crates/worker/CHANGELOG.md
+- crates/worker/Cargo.toml
+
+<!-- monochange:cohort-meta {"cohort":"backend"} -->

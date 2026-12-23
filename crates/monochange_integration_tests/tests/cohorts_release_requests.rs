@@ -399,6 +399,23 @@ fn each_cohort_opens_its_own_release_request(#[case] cohort: &str) {
 	assert!(take(&host.pull_updates).is_empty());
 }
 
+/// `js` and `swift` need the backend group and the default cohort, which both
+/// have pending changes. Pending changes that a release does not need, such as
+/// those of its development dependencies, are not listed.
+#[rstest]
+#[case::grouped_and_default_upstreams("sdk")]
+#[case::build_dependency("backend")]
+#[case::no_upstreams("default")]
+fn release_requests_list_pending_upstream_cohorts(#[case] cohort: &str) {
+	let host = Host::new(&json!([]));
+	let (_, request) = open_release_request(&host, &["upstreams"], &["--cohort", cohort]);
+
+	assert_snapshot!(
+		format!("release_request_upstreams_{cohort}"),
+		request["body"].as_str().unwrap_or_default()
+	);
+}
+
 #[test]
 fn workspaces_without_cohorts_open_an_unchanged_release_request() {
 	let host = Host::new(&json!([]));

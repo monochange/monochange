@@ -76,6 +76,90 @@ impl ConstraintReview {
 	}
 }
 
+/// Whether the published versions of a package satisfy a requirement on it.
+#[derive(Debug, Clone, Copy, Eq, PartialEq)]
+pub(crate) enum Availability {
+	Available,
+	Missing,
+	/// The requirement or the published versions cannot be compared.
+	Unknown,
+}
+
+/// Return the range that consumers see once `constraint` is published, or
+/// `None` when it needs a workspace version that is not known.
+///
+/// Package managers replace `workspace:` ranges with the version the dependency
+/// has in the workspace when they publish.
+pub(crate) fn published_range(
+	constraint: Option<&str>,
+	workspace_version: Option<&Version>,
+) -> Option<String> {
+	let constraint = constraint.unwrap_or_default().trim();
+
+	let Some(range) = constraint.strip_prefix("workspace:") else {
+		let range = if matches!(constraint, "" | "any") {
+			"*"
+		} else {
+			constraint
+		};
+
+		return Some(range.to_string());
+	};
+
+	match range {
+		"" | "*" => Some(format!("={}", workspace_version?)),
+		"^" | "~" => Some(format!("{range}{}", workspace_version?)),
+		range => Some(range.to_string()),
+	}
+}
+
+/// Compare a range from [`published_range`] with the versions a registry serves.
+///
+/// Only a comparison that covers every published version reports
+/// [`Availability::Missing`].
+pub(crate) fn range_availability(
+	ecosystem: Ecosystem,
+	range: &str,
+	published: &BTreeSet<String>,
+) -> Availability {
+	if published.is_empty() {
+		return Availability::Missing;
+	}
+
+	let exact = range.trim_start_matches('=').trim();
+	let mut comparable = true;
+
+	for text in published {
+		let fit = parse_published_version(text).map_or(Fit::Unknown, |version| {
+			range_fit(ecosystem, range, &version)
+		});
+
+		if fit == Fit::Accepts || text == exact {
+			return Availability::Available;
+		}
+
+		comparable &= fit == Fit::Excludes;
+	}
+
+	if comparable {
+		Availability::Missing
+	} else {
+		Availability::Unknown
+	}
+}
+
+/// Parse a published version, filling in the components that Python allows to
+/// be left out, as in `1.4`.
+fn parse_published_version(text: &str) -> Option<Version> {
+	let padding = match text.matches('.').count() {
+		0 => ".0.0",
+		1 => ".0",
+		_ => "",
+	};
+
+	Version::parse(&format!("{text}{padding}")).ok()
+}
+
 /// Review the constraints on `dependency` in `consumer`'s manifest.
 ///
 /// # Errors
@@ -172,7 +256,7 @@ pub(crate) fn update_cargo_workspace_dependencies(
 	Ok((!review.excluding.is_empty()).then(|| document.to_string()))
 }
 
-fn parse_toml(contents: &str) -> MonochangeResult<DocumentMut> {
+pub(crate) fn parse_toml(contents: &str) -> MonochangeResult<DocumentMut> {
 	contents
 		.parse()
 		.map_err(|error: toml_edit::TomlError| MonochangeError::Config(error.to_string()))
@@ -233,6 +317,36 @@ fn replace_python_constraints(
 	name: &str,
 	replace: &mut dyn FnMut(&str) -> Option<String>,
 ) {
+	replace_published_python_constraints(document, name, replace);
+
+	let name = normalize_python_package_name(name);
+	let Some(groups) = poetry_table_mut(document)
+		.and_then(|poetry| poetry.get_mut("group"))
+		.and_then(Item::as_table_like_mut)
+	else {
+		return;
+	};
+
+	for (_, group) in groups.iter_mut() {
+		if let Some(dependencies) = table_mut(group, "dependencies") {
+			replace_in_poetry_table(dependencies, &name, replace);
+		}
+	}
+}
+
+fn poetry_table_mut(document: &mut DocumentMut) -> Option<&mut dyn TableLike> {
+	let tool = document.as_table_mut().get_mut("tool")?;
+
+	table_mut(tool, "poetry")
+}
+
+/// Visit the constraints that end up in a published Python package: its
+/// dependencies and extras, but not its development groups.
+fn replace_published_python_constraints(
+	document: &mut DocumentMut,
+	name: &str,
+	replace: &mut dyn FnMut(&str) -> Option<String>,
+) {
 	let name = normalize_python_package_name(name);
 	let root = document.as_item_mut();
 
@@ -251,30 +365,32 @@ fn replace_python_constraints(
 		}
 	}
 
-	let Some(poetry) = root
-		.as_table_like_mut()
-		.and_then(|root| root.get_mut("tool"))
-		.and_then(|tool| table_mut(tool, "poetry"))
-	else {
-		return;
-	};
-
-	if let Some(dependencies) = poetry
-		.get_mut("dependencies")
+	if let Some(dependencies) = poetry_table_mut(document)
+		.and_then(|poetry| poetry.get_mut("dependencies"))
 		.and_then(Item::as_table_like_mut)
 	{
 		replace_in_poetry_table(dependencies, &name, replace);
 	}
+}
 
-	let Some(groups) = poetry.get_mut("group").and_then(Item::as_table_like_mut) else {
-		return;
-	};
+/// Collect the constraints a published Python package puts on `name`.
+///
+/// # Errors
+///
+/// Returns [`MonochangeError`] if `contents` cannot be parsed.
+pub(crate) fn published_python_constraints(
+	contents: &str,
+	name: &str,
+) -> MonochangeResult<BTreeSet<String>> {
+	let mut document = parse_toml(contents)?;
+	let mut constraints = BTreeSet::new();
 
-	for (_, group) in groups.iter_mut() {
-		if let Some(dependencies) = table_mut(group, "dependencies") {
-			replace_in_poetry_table(dependencies, &name, replace);
-		}
-	}
+	replace_published_python_constraints(&mut document, name, &mut |constraint| {
+		constraints.insert(constraint.to_string());
+		None
+	});
+
+	Ok(constraints)
 }
 
 /// Update PEP 508 requirements, keeping extras and environment markers.

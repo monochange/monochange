@@ -1,0 +1,23 @@
+---
+source: crates/monochange_integration_tests/tests/publish_readiness.rs
+expression: "summary(&report, &registry)"
+---
+{
+  "check": "block",
+  "findings": null,
+  "packages": [
+    [
+      "icons",
+      "ready"
+    ],
+    [
+      "web",
+      "ready"
+    ],
+    [
+      "cli",
+      "ready"
+    ]
+  ],
+  "status": "ready"
+}

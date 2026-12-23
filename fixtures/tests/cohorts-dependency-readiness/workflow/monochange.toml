@@ -1,0 +1,50 @@
+[defaults]
+package_type = "npm"
+
+[defaults.publish]
+trusted_publishing = false
+
+[package.api]
+path = "packages/api"
+
+[package.types]
+path = "packages/types"
+
+[package.tooling]
+path = "packages/tooling"
+
+[package.theme]
+path = "packages/theme"
+
+[package.web]
+path = "packages/web"
+
+[package.cli]
+path = "packages/cli"
+
+[package.icons]
+path = "packages/icons"
+
+[group.core]
+packages = ["api", "types"]
+
+[cohort.backend]
+members = ["core", "tooling"]
+
+[cohort.sdk]
+members = ["cli", "icons", "web"]
+
+[cli.preflight]
+help_text = "Stop when another cohort has not published a required version"
+inputs = [
+	{ name = "format", type = "choice", choices = ["text", "json"], default = "json" },
+]
+steps = [
+	{ type = "PublishReadiness", inputs = { from = "HEAD", cross_cohort_dependencies = "block" } },
+]
+
+[cli.preflight-typo]
+help_text = "Use a value that does not exist"
+steps = [
+	{ type = "PublishReadiness", inputs = { from = "HEAD", cross_cohort_dependencies = "blocked" } },
+]

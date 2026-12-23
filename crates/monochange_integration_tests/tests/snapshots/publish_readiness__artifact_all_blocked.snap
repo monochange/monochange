@@ -1,0 +1,6 @@
+---
+source: crates/monochange_integration_tests/tests/publish_readiness.rs
+expression: "run_err(root.path(), &registry,\n&[\"step\", \"plan-publish-rate-limits\", \"--readiness\", ARTIFACT, \"--package\",\n\"web\",],)"
+---
+error[config.invalid]: no selected package is ready to publish; run `monochange publish readiness --from HEAD --cross-cohort-dependencies block` and resolve its findings first
+  command: monochange step plan-publish-rate-limits

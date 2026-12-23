@@ -1,9 +1,14 @@
 //! Release cohort behavior shared by every hosted source provider.
 //!
 //! Each cohort owns one rolling release pull request. The helpers here name its
-//! head branch, mark its body, decide whether an open pull request may be closed
+//! head branch, mark its body, list the unreleased upstream cohorts it depends
+//! on, decide whether an open pull request may be closed
 //! for an empty cohort, and choose which provider release carries the `Latest`
 //! badge, so provider adapters only translate the result into API calls.
+
+use std::collections::BTreeMap;
+use std::collections::BTreeSet;
+use std::fmt::Write as _;
 
 use monochange_core::MonochangeError;
 use monochange_core::MonochangeResult;
@@ -125,11 +130,51 @@ pub fn verify_cohort_body_limit(
 	}
 }
 
+/// Other cohorts whose unreleased changes affect a release, with the packages
+/// and groups that have them.
+pub type PendingUpstreamCohorts = BTreeMap<String, BTreeSet<String>>;
+
+/// Render the unreleased upstream cohorts in at most `available` characters.
+///
+/// Names are dropped before the warning itself: first the owners, then the
+/// cohorts. Only a limit too small for any wording leaves it out.
+fn render_pending_upstreams(upstreams: &PendingUpstreamCohorts, available: usize) -> String {
+	const HEADING: &str = "- unreleased changes in upstream cohorts";
+	const ADVICE: &str = "release them first if this release needs their changes";
+
+	if upstreams.is_empty() {
+		return String::new();
+	}
+
+	let mut detailed = format!("{HEADING} ({ADVICE}):\n");
+	let mut cohorts = Vec::with_capacity(upstreams.len());
+
+	for (cohort, owners) in upstreams {
+		let owners = owners
+			.iter()
+			.map(|owner| format!("`{owner}`"))
+			.collect::<Vec<_>>();
+		let _ = writeln!(detailed, "  - `{cohort}`: {}", owners.join(", "));
+		cohorts.push(format!("`{cohort}`"));
+	}
+
+	[
+		detailed,
+		format!("{HEADING}: {}\n", cohorts.join(", ")),
+		format!("{HEADING}: {}\n", cohorts.len()),
+	]
+	.into_iter()
+	.find(|text| text.chars().count() <= available)
+	.unwrap_or_default()
+}
+
 /// Build a release pull request whose body names `cohort` and carries its
 /// marker, without exceeding the provider's body limit.
 ///
 /// `build` renders the request for the source it receives and must respect that
 /// source's body limit, which is reduced by the space the cohort text needs.
+/// Use [`build_cohort_change_request_with_upstreams`] to also list the upstream
+/// cohorts that still have unreleased changes.
 ///
 /// # Errors
 ///
@@ -140,15 +185,45 @@ pub fn build_cohort_change_request(
 	cohort: &CohortSelector,
 	build: impl FnOnce(&SourceConfiguration) -> SourceChangeRequest,
 ) -> MonochangeResult<SourceChangeRequest> {
+	build_cohort_change_request_with_upstreams(
+		source,
+		cohort,
+		&PendingUpstreamCohorts::new(),
+		build,
+	)
+}
+
+/// Build a cohort's release pull request like [`build_cohort_change_request`],
+/// and list `upstreams` below the cohort's name.
+///
+/// The list is shortened when the body limit cannot hold it, so it never
+/// displaces the marker. An empty map adds nothing.
+///
+/// `build` renders the request for the source it receives and must respect that
+/// source's body limit, which is reduced by the space the cohort text needs.
+///
+/// # Errors
+///
+/// Returns the same error as [`verify_cohort_body_limit`], before calling
+/// `build`.
+pub fn build_cohort_change_request_with_upstreams(
+	source: &SourceConfiguration,
+	cohort: &CohortSelector,
+	upstreams: &PendingUpstreamCohorts,
+	build: impl FnOnce(&SourceConfiguration) -> SourceChangeRequest,
+) -> MonochangeResult<SourceChangeRequest> {
 	verify_cohort_body_limit(source, cohort)?;
 
-	let reserved = reserved_body_chars(cohort);
+	let mut reserved = reserved_body_chars(cohort);
+	let available = body_limit(source).map_or(usize::MAX, |limit| limit - reserved);
+	let pending = render_pending_upstreams(upstreams, available);
+	reserved += pending.chars().count();
 	let mut bounded = source.clone();
 	bounded.pull_requests.max_body_chars =
 		body_limit(source).map(|limit| limit.saturating_sub(reserved));
 
 	let mut request = build(&bounded);
-	let header = cohort_body_header(cohort);
+	let header = format!("{}{pending}", cohort_body_header(cohort));
 	let marker = cohort_body_marker(cohort);
 
 	request.body = match request.body.strip_prefix(PREPARED_RELEASE_HEADING) {

@@ -1,0 +1,143 @@
+# Each ecosystem has one consumer in the `apps` cohort. Every other package is
+# an upstream in the `default` cohort, named after how the consumer uses it.
+[defaults.publish]
+trusted_publishing = false
+
+[package.cargo-runtime]
+path = "cargo/runtime"
+type = "cargo"
+
+[package.cargo-build]
+path = "cargo/build"
+type = "cargo"
+
+[package.cargo-dev]
+path = "cargo/dev"
+type = "cargo"
+
+[package.cargo-inherited]
+path = "cargo/inherited"
+type = "cargo"
+
+[package.cargo-renamed]
+path = "cargo/renamed"
+type = "cargo"
+
+[package.cargo-target]
+path = "cargo/target"
+type = "cargo"
+
+[package.cargo-versionless]
+path = "cargo/versionless"
+type = "cargo"
+
+[package.cargo-private]
+path = "cargo/private"
+type = "cargo"
+
+[package.cargo-app]
+path = "cargo/app"
+type = "cargo"
+
+[package.npm-runtime]
+path = "npm/runtime"
+type = "npm"
+
+[package.npm-optional]
+path = "npm/optional"
+type = "npm"
+
+[package.npm-peer]
+path = "npm/peer"
+type = "npm"
+
+[package.npm-dev]
+path = "npm/dev"
+type = "npm"
+
+[package.npm-aliased]
+path = "npm/aliased"
+type = "npm"
+
+[package.npm-tagged]
+path = "npm/tagged"
+type = "npm"
+
+[package.npm-filed]
+path = "npm/filed"
+type = "npm"
+
+[package.npm-exact]
+path = "npm/exact"
+type = "npm"
+
+[package.npm-app]
+path = "npm/app"
+type = "npm"
+
+[package.deno-runtime]
+path = "deno/runtime"
+type = "deno"
+
+[package.deno-app]
+path = "deno/app"
+type = "deno"
+
+[package.dart-runtime]
+path = "dart/runtime"
+type = "dart"
+
+[package.dart-dev]
+path = "dart/dev"
+type = "dart"
+
+[package.dart-app]
+path = "dart/app"
+type = "dart"
+
+[package.python-runtime]
+path = "python/runtime"
+type = "python"
+
+[package.python-extra]
+path = "python/extra"
+type = "python"
+
+[package.python-poetry]
+path = "python/poetry"
+type = "python"
+
+[package.python-dev]
+path = "python/dev"
+type = "python"
+
+[package.python-app]
+path = "python/app"
+type = "python"
+
+[package.python-poetry-app]
+path = "python/poetry-app"
+type = "python"
+
+[package.go-core]
+path = "go/core"
+type = "go"
+
+[package.go-indirect]
+path = "go/indirect"
+type = "go"
+
+[package.go-app]
+path = "go/app"
+type = "go"
+
+[cohort.apps]
+members = [
+	"cargo-app",
+	"dart-app",
+	"deno-app",
+	"go-app",
+	"npm-app",
+	"python-app",
+	"python-poetry-app",
+]

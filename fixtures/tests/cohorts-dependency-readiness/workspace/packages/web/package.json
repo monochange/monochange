@@ -1,0 +1,11 @@
+{
+	"name": "acme-web",
+	"version": "1.1.0",
+	"dependencies": {
+		"acme-api": "workspace:^",
+		"acme-theme": "^2.0.0"
+	},
+	"devDependencies": { "acme-tooling": "workspace:*" },
+	"optionalDependencies": { "acme-types": "^1.2.0" },
+	"peerDependencies": { "acme-theme": "^2.0.0" }
+}

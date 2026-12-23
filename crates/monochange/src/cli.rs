@@ -1950,6 +1950,7 @@ Frozen-cut sync notes:
 			Some(
 				r"Examples:
   monochange publish readiness --from HEAD --output .monochange/local/readiness.json
+  monochange publish readiness --from HEAD --cross-cohort-dependencies block
   monochange publish placeholder
   monochange step plan-publish-rate-limits --readiness .monochange/local/readiness.json --format json
   monochange publish packages --dry-run

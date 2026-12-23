@@ -1,0 +1,30 @@
+---
+source: crates/monochange_integration_tests/tests/publish_readiness.rs
+expression: "summary(&report, &registry)"
+---
+{
+  "check": "warn",
+  "findings": [
+    {
+      "blocking": false,
+      "kind": "upstream_version_missing",
+      "message": "`web` (cohort `sdk`) requires `api` `^1.5.0` from cohort `backend`, but npm has no matching public version; release and publish cohort `backend` first, then rerun `monochange publish readiness`",
+      "package": "web"
+    }
+  ],
+  "packages": [
+    [
+      "icons",
+      "ready"
+    ],
+    [
+      "web",
+      "ready"
+    ],
+    [
+      "cli",
+      "ready"
+    ]
+  ],
+  "status": "ready"
+}

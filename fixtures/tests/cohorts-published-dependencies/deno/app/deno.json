@@ -1,0 +1,10 @@
+{
+	"name": "@acme/app",
+	"version": "1.0.0",
+	"exports": "./mod.ts",
+	"imports": {
+		"@acme/runtime": "jsr:@acme/runtime@^1.2.0",
+		"runtime/client": "jsr:/@acme/runtime@^1.1.0/client",
+		"npm-runtime": "npm:npm-runtime@^1.2.0"
+	}
+}

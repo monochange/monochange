@@ -1,0 +1,35 @@
+[defaults]
+package_type = "npm"
+
+[defaults.publish]
+trusted_publishing = false
+
+[package.api]
+path = "packages/api"
+
+[package.types]
+path = "packages/types"
+
+[package.tooling]
+path = "packages/tooling"
+
+[package.theme]
+path = "packages/theme"
+
+[package.web]
+path = "packages/web"
+
+[package.cli]
+path = "packages/cli"
+
+[package.icons]
+path = "packages/icons"
+
+[group.core]
+packages = ["api", "types"]
+
+[cohort.backend]
+members = ["core", "tooling"]
+
+[cohort.sdk]
+members = ["cli", "icons", "web"]

@@ -1,0 +1,19 @@
+---
+source: crates/monochange_integration_tests/tests/publish_readiness.rs
+expression: output
+---
+## Publish readiness
+
+- Status: `blocked`
+- Release ref: `HEAD`
+- Release record: `[commit]`
+
+| Package | Version | Registry | Status | Trusted publishing | Message |
+| --- | --- | --- | --- | --- | --- |
+| `icons` | `1.1.0` | `npm` | `ready` | `disabled` | would publish acme-icons 1.1.0 to npm |
+| `web` | `1.1.0` | `npm` | `blocked` | `disabled` | `web` (cohort `sdk`) requires `api` `^1.5.0` from cohort `backend`, but npm has no matching public version; release and publish cohort `backend` first, then rerun `monochange publish readiness` |
+| `cli` | `1.1.0` | `npm` | `blocked` | `disabled` | `cli` requires `web`, which is blocked by a dependency on another cohort; resolve that finding first |
+
+- Publish order: `icons, web, cli`
+- Order finding (blocking): `web` (cohort `sdk`) requires `api` `^1.5.0` from cohort `backend`, but npm has no matching public version; release and publish cohort `backend` first, then rerun `monochange publish readiness`
+- Order finding (blocking): `cli` requires `web`, which is blocked by a dependency on another cohort; resolve that finding first

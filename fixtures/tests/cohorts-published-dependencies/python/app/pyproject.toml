@@ -1,0 +1,7 @@
+[project]
+name = "python-app"
+version = "1.0.0"
+dependencies = ["Python_Runtime[fast]>=1.2 ; python_version >= '3.10'"]
+
+[project.optional-dependencies]
+extra = ["python-extra~=1.2"]

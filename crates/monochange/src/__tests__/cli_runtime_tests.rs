@@ -1731,7 +1731,11 @@ fn step_references_release_file_diffs_detects_all_supported_locations() {
 #[tokio::test(flavor = "multi_thread")]
 async fn publish_rate_limit_selected_package_ids_uses_readiness_artifact_for_publish_plans() {
 	let tempdir = tempdir().unwrap_or_else(|error| panic!("tempdir: {error}"));
-	let configuration = sample_configuration(tempdir.path());
+	let loaded = monochange_config::LoadedWorkspaceConfiguration {
+		configuration: sample_configuration(tempdir.path()),
+		cohorts: Vec::new(),
+		resolved_cohorts: Vec::new(),
+	};
 	let artifact_path = tempdir.path().join("readiness.json");
 	let report = publish_readiness::PublishReadinessReport {
 		schema_version: 3,
@@ -1745,6 +1749,7 @@ async fn publish_rate_limit_selected_package_ids_uses_readiness_artifact_for_pub
 		packages: Vec::new(),
 		publish_order: Vec::new(),
 		order_findings: Vec::new(),
+		cross_cohort_dependencies: None,
 	};
 	let inputs = BTreeMap::from([(
 		"readiness".to_string(),
@@ -1759,7 +1764,7 @@ async fn publish_rate_limit_selected_package_ids_uses_readiness_artifact_for_pub
 
 	let selected = publish_rate_limit_selected_package_ids(
 		tempdir.path(),
-		&configuration,
+		&loaded,
 		Some(&sample_prepared_release()),
 		&inputs,
 		publish_rate_limits::PublishRateLimitMode::Publish,

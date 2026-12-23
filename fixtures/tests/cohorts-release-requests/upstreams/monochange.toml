@@ -1,0 +1,94 @@
+[defaults]
+package_type = "cargo"
+parent_bump = "patch"
+
+[package.api]
+path = "crates/api"
+changelog = "crates/api/CHANGELOG.md"
+tag = true
+release = true
+
+[package.worker]
+path = "crates/worker"
+changelog = "crates/worker/CHANGELOG.md"
+tag = true
+release = true
+
+[package.js]
+path = "crates/js"
+changelog = "crates/js/CHANGELOG.md"
+tag = true
+release = true
+version_format = "primary"
+
+[package.swift]
+path = "crates/swift"
+changelog = "crates/swift/CHANGELOG.md"
+tag = true
+release = true
+
+[package.mobile]
+path = "crates/mobile"
+changelog = "crates/mobile/CHANGELOG.md"
+tag = true
+release = true
+
+[package.docs]
+path = "crates/docs"
+changelog = "crates/docs/CHANGELOG.md"
+tag = true
+release = true
+
+[group.core]
+packages = ["api", "worker"]
+tag = true
+release = true
+
+[cohort.backend]
+members = ["core"]
+
+[cohort.backend.pull_requests]
+title = "release({{ cohort }}): ship backend"
+commit_subject = "release({{ cohort }}): backend"
+labels = ["backend-release"]
+
+[cohort.mobile]
+members = ["mobile"]
+
+[cohort.sdk]
+members = ["js", "swift"]
+latest = true
+
+[source]
+provider = "github"
+owner = "acme"
+repo = "cohorts"
+
+[source.pull_requests]
+enabled = true
+base = "main"
+branch_prefix = "monochange/release"
+title = "chore(release): prepare release"
+labels = ["release", "automated"]
+
+[cli.release-pr]
+help_text = "Commit a release and open its pull request through the hosted app"
+inputs = [
+	{ name = "format", type = "choice", choices = ["text", "json", "md"], default = "text" },
+]
+steps = [
+	{ type = "PrepareRelease", name = "plan release" },
+	{ type = "CommitRelease", name = "commit release", commit_backend = "hosted" },
+	{ type = "OpenReleaseRequest", name = "open release request", backend = "hosted" },
+]
+
+[cli.backend]
+help_text = "Command whose derived branch belongs to the backend cohort"
+inputs = [
+	{ name = "format", type = "choice", choices = ["text", "json", "md"], default = "text" },
+]
+steps = [
+	{ type = "PrepareRelease", name = "plan release" },
+	{ type = "CommitRelease", name = "commit release", commit_backend = "hosted" },
+	{ type = "OpenReleaseRequest", name = "open release request", backend = "hosted" },
+]

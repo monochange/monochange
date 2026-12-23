@@ -1,0 +1,6 @@
+name: dart_app
+version: 1.0.0
+dependencies:
+  dart_runtime: ^1.2.0
+dev_dependencies:
+  dart_dev: ^1.2.0
