@@ -187,6 +187,43 @@ fn change_selects_cohorts(#[case] name: &str, #[case] changes: &[&str], #[case] 
 	);
 }
 
+/// The workspace manifest a Cargo release had matters even when discovery no
+/// longer finds it. Only the nearest one above the package counts, and
+/// `frontend` releases no Cargo package.
+#[rstest]
+#[case::removed("removed", &[], &[], &["Cargo.toml"])]
+#[case::invalid("invalid", &[], &["cargo-root-invalid"], &[])]
+#[case::without_workspace("without_workspace", &[], &["cargo-root-without-workspace"], &[])]
+#[case::moved("moved", &[], &["cargo-root-moved"], &["Cargo.toml"])]
+#[case::nested_removed("nested_removed", &["cargo-nested-roots"], &[], &["crates/Cargo.toml"])]
+#[case::outer_removed("outer_removed", &["cargo-nested-roots"], &[], &["Cargo.toml"])]
+#[case::unrelated_removed("unrelated_removed", &["cargo-nested-roots"], &[], &["tools/Cargo.toml"])]
+#[case::inherited_version_removed("inherited_version_removed", &["cargo-inherited-version"], &[], &["Cargo.toml"])]
+fn former_cargo_root_selects_the_cargo_releases_below_it(
+	#[case] name: &str,
+	#[case] variants: &[&str],
+	#[case] changes: &[&str],
+	#[case] removed: &[&str],
+) {
+	let tempdir = workspace(variants);
+	let root = tempdir.path();
+
+	for change in changes {
+		apply_change(root, change);
+	}
+
+	for path in removed {
+		fs::remove_file(root.join(path)).unwrap_or_else(|error| panic!("remove {path}: {error}"));
+	}
+
+	commit_all(root, "change");
+
+	insta::assert_json_snapshot!(
+		format!("cargo_root_{name}"),
+		selection(&affected_json(root, "HEAD~1"))
+	);
+}
+
 /// `web` depends on `sdk-js`, which releases in group `sdk` with `sdk-core`,
 /// which depends on `api-types`. So `frontend` lists pending changes of `sdk`
 /// and `api-types`, but not of `api`, in its release request.
