@@ -2481,11 +2481,26 @@ async fn read_unsynced_handoff_blob_reads_exact_bytes_and_rejects_unsafe_entries
 	);
 	let valid_commit = git_rev(root, "HEAD");
 
-	// Exact bytes including trailing newline are preserved.
+	// Exact bytes including trailing newline are preserved for both 100644 and 100755 blobs.
 	let read = read_unsynced_handoff_blob(root, &valid_commit, &handoff_rel)
 		.await
 		.expect("read exact handoff blob");
 	assert_eq!(read, exact_contents);
+
+	run_git(
+		root,
+		&[
+			"update-index",
+			"--chmod=+x",
+			".changeset/handoff-0123456789abcdef.md",
+		],
+	);
+	run_git(root, &["commit", "-m", "mark handoff executable"]);
+	let exec_commit = git_rev(root, "HEAD");
+	let read_exec = read_unsynced_handoff_blob(root, &exec_commit, &handoff_rel)
+		.await
+		.expect("read 100755 executable handoff blob");
+	assert_eq!(read_exec, exact_contents);
 
 	// Invalid commit SHA exercises the `git ls-tree` failure path.
 	let invalid_commit_err = read_unsynced_handoff_blob(
@@ -2643,5 +2658,21 @@ fn durable_consumed_changeset_paths_on_disk_reads_records_and_errors_on_corrupt_
 		io_err.contains("failed to read durable release record")
 			&& io_err.contains("unreadable/release.json"),
 		"{io_err}"
+	);
+
+	// `.monochange/releases` being a regular file instead of a directory returns
+	// an actionable IO error rather than silently treating it as empty.
+	let file_dir = tempdir().expect("file_dir tempdir");
+	let file_root = file_dir.path();
+	std::fs::create_dir_all(file_root.join(".monochange")).expect("mkdir .monochange");
+	std::fs::write(file_root.join(".monochange/releases"), "not a directory")
+		.expect("write regular file at .monochange/releases");
+	let dir_err = durable_consumed_changeset_paths_on_disk(file_root)
+		.expect_err(".monochange/releases file must error")
+		.to_string();
+	assert!(
+		dir_err.contains("failed to read durable release records directory")
+			&& dir_err.contains(".monochange/releases"),
+		"{dir_err}"
 	);
 }

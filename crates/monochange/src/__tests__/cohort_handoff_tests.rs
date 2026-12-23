@@ -63,6 +63,7 @@ fn validate_canonical_handoff_path_accepts_only_canonical_generated_names() {
 
 	for invalid in [
 		"",
+		".changeset/",
 		"Cargo.toml",
 		".changeset/feature.md",
 		".changeset/handoff-1234.md",
@@ -192,64 +193,97 @@ cross_cohort_bumps = "handoff"
 		"{hash_err}"
 	);
 
-	// 3. Forged contents whose filename hash matches the forged bytes still fail.
+	// 3. Forged or non-canonical contents whose filename hash matches the bytes
+	//    still fail with precise diagnostics.
 	let forged_cases = [
 		(
 			"major bump instead of patch",
 			"---\nweb:\n  bump: major\n  caused_by:\n    - api\n---\n\n# Updated `api` to 1.1.0\n",
+			"contains non-canonical target metadata for `web`",
+		),
+		(
+			"explicit version on target",
+			"---\nweb:\n  bump: patch\n  version: 1.0.1\n  caused_by:\n    - api\n---\n\n# Updated `api` to 1.1.0\n",
+			"contains non-canonical target metadata for `web`",
 		),
 		(
 			"extra body details",
 			"---\nweb:\n  bump: patch\n  caused_by:\n    - api\n---\n\n# Updated `api` to 1.1.0\n\nExtra details.\n",
+			"does not match canonical generated handoff format",
 		),
 		(
 			"missing caused_by",
 			"---\nweb: patch\n---\n\n# Updated `api` to 1.1.0\n",
+			"is missing `caused_by` metadata",
 		),
 		(
 			"mismatched caused_by across targets",
 			"---\nadmin:\n  bump: patch\n  caused_by:\n    - sdk\nweb:\n  bump: patch\n  caused_by:\n    - api\n---\n\n# Updated `api` to 1.1.0\n",
+			"contains non-canonical target metadata for `web`",
 		),
 		(
 			"wrong summary",
 			"---\nweb:\n  bump: patch\n  caused_by:\n    - api\n---\n\n# Arbitrary heading\n",
+			"does not match canonical summary `# Updated `api` to <version>`",
 		),
 		(
 			"prerelease version",
 			"---\nweb:\n  bump: patch\n  caused_by:\n    - api\n---\n\n# Updated `api` to 1.1.0-alpha.1\n",
+			"must not reference prerelease version `1.1.0-alpha.1`",
 		),
 		(
 			"non-semver version",
 			"---\nweb:\n  bump: patch\n  caused_by:\n    - api\n---\n\n# Updated `api` to not-a-version\n",
+			"has invalid release version `not-a-version`",
 		),
 		(
 			"group target instead of package",
 			"---\nfrontend_group:\n  bump: patch\n  caused_by:\n    - api\n---\n\n# Updated `api` to 1.1.0\n",
+			"contains non-canonical target metadata for `frontend_group`",
 		),
 		(
 			"unknown package target",
 			"---\nghost:\n  bump: patch\n  caused_by:\n    - api\n---\n\n# Updated `api` to 1.1.0\n",
+			"references unknown package or group `ghost`",
 		),
 		(
 			"cross-cohort mixed targets",
 			"---\nsdk:\n  bump: patch\n  caused_by:\n    - api\nweb:\n  bump: patch\n  caused_by:\n    - api\n---\n\n# Updated `api` to 1.1.0\n",
+			"multiple release cohorts",
+		),
+		(
+			"re-render mismatch from extra blank line",
+			"---\nweb:\n  bump: patch\n  caused_by:\n    - api\n---\n\n\n# Updated `api` to 1.1.0\n",
+			"does not match canonical generated handoff contents",
+		),
+		(
+			"re-render mismatch from missing trailing newline",
+			"---\nweb:\n  bump: patch\n  caused_by:\n    - api\n---\n\n# Updated `api` to 1.1.0",
+			"does not match canonical generated handoff contents",
+		),
+		(
+			"re-render mismatch from unsorted targets",
+			"---\nweb:\n  bump: patch\n  caused_by:\n    - api\nadmin:\n  bump: patch\n  caused_by:\n    - api\n---\n\n# Updated `api` to 1.1.0\n",
+			"does not match canonical generated handoff contents",
 		),
 	];
 
-	for (label, forged_contents) in forged_cases {
+	for (label, forged_contents, expected_diagnostic) in forged_cases {
 		let forged_name = handoff_changeset_file_name(content_hash(forged_contents.as_bytes()));
 		let forged_rel = PathBuf::from(".changeset").join(&forged_name);
+		let err = validate_generated_handoff_changeset(
+			root,
+			&loaded.configuration,
+			&forged_rel,
+			&forged_name,
+			forged_contents,
+			&context,
+		)
+		.expect_err(&format!("expected forged case `{label}` to be rejected"))
+		.to_string();
 		assert!(
-			validate_generated_handoff_changeset(
-				root,
-				&loaded.configuration,
-				&forged_rel,
-				&forged_name,
-				forged_contents,
-				&context,
-			)
-			.is_err(),
-			"expected forged case `{label}` to be rejected"
+			err.contains(expected_diagnostic),
+			"forged case `{label}` expected diagnostic `{expected_diagnostic}`, got `{err}`"
 		);
 	}
 }
