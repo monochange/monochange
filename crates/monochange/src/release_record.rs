@@ -120,12 +120,27 @@ pub(crate) async fn discover_newest_release_record(
 	discover_release_record_in_scope(root, from, None).await
 }
 
+#[derive(Debug, Clone, Copy)]
+enum CommitRecordSelection<'a> {
+	/// Match only records belonging to a specific cohort.
+	Cohort(&'a CohortSelector),
+	/// Match any cohort, keeping default-cohort records when both default and
+	/// named cohort records appear in the same commit.
+	AnyPreferDefault,
+	/// Match any cohort without silently preferring one cohort over another.
+	AnyStrict,
+}
+
 async fn discover_release_record_in_scope(
 	root: &Path,
 	from: &str,
 	cohort: Option<&CohortSelector>,
 ) -> MonochangeResult<CohortReleaseRecordDiscovery> {
 	let resolved_commit = resolve_git_commit_ref(root, from).await?;
+	let selection = match cohort {
+		Some(cohort) => CommitRecordSelection::Cohort(cohort),
+		None => CommitRecordSelection::AnyPreferDefault,
+	};
 
 	// Fast path: ask git for only the newest matching commit so large histories
 	// stop scanning as soon as the latest release record is reached. Fall back
@@ -138,7 +153,7 @@ async fn discover_release_record_in_scope(
 		from,
 		&resolved_commit,
 		first_candidates,
-		cohort,
+		selection,
 	)
 	.await?
 	{
@@ -147,7 +162,7 @@ async fn discover_release_record_in_scope(
 
 	let candidates = find_first_parent_release_record_commits(root, &resolved_commit).await?;
 	if let Some(discovery) =
-		try_resolve_release_record_candidates(root, from, &resolved_commit, candidates, cohort)
+		try_resolve_release_record_candidates(root, from, &resolved_commit, candidates, selection)
 			.await?
 	{
 		return Ok(discovery);
@@ -171,7 +186,7 @@ async fn select_release_record_from_commit(
 	root: &Path,
 	commit: &str,
 	files: &[String],
-	cohort: Option<&CohortSelector>,
+	selection: CommitRecordSelection<'_>,
 ) -> MonochangeResult<Option<CohortReleaseRecord>> {
 	let mut matches: Vec<(&str, CohortReleaseRecord)> = Vec::new();
 
@@ -180,7 +195,13 @@ async fn select_release_record_from_commit(
 
 		match parse_cohort_release_record_json(&json_text) {
 			Ok(record) => {
-				if cohort.is_none_or(|cohort| cohort.matches_record(&record)) {
+				let matches_scope = match selection {
+					CommitRecordSelection::Cohort(cohort) => cohort.matches_record(&record),
+					CommitRecordSelection::AnyPreferDefault | CommitRecordSelection::AnyStrict => {
+						true
+					}
+				};
+				if matches_scope {
 					matches.push((record_path.as_str(), record));
 				}
 			}
@@ -195,9 +216,11 @@ async fn select_release_record_from_commit(
 		}
 	}
 
-	// Without a requested cohort, a default-cohort record in the commit wins, as
-	// it did before release cohorts could be discovered.
-	if cohort.is_none()
+	// Without a requested cohort, `discover_newest_release_record` keeps a
+	// default-cohort record in the commit when present, as it did before
+	// release cohorts could be discovered. Strict all-cohort lookups never
+	// silently prefer one cohort over another.
+	if matches!(selection, CommitRecordSelection::AnyPreferDefault)
 		&& matches
 			.iter()
 			.any(|(_, record)| CohortSelector::Default.matches_record(record))
@@ -249,7 +272,7 @@ async fn try_resolve_release_record_candidates(
 	from: &str,
 	resolved_commit: &str,
 	candidates: Vec<crate::git_support::ReleaseRecordCommitCandidate>,
-	cohort: Option<&CohortSelector>,
+	selection: CommitRecordSelection<'_>,
 ) -> MonochangeResult<Option<CohortReleaseRecordDiscovery>> {
 	for candidate in candidates {
 		tracing::trace!(
@@ -257,7 +280,7 @@ async fn try_resolve_release_record_candidates(
 			"scanning candidate release record commit"
 		);
 		let Some(record) =
-			select_release_record_from_commit(root, &candidate.commit, &candidate.files, cohort)
+			select_release_record_from_commit(root, &candidate.commit, &candidate.files, selection)
 				.await?
 		else {
 			continue;
@@ -284,6 +307,41 @@ pub(crate) async fn discover_release_record_at_commit(
 	commit_sha: &str,
 	cohort: &CohortSelector,
 ) -> MonochangeResult<Option<CohortReleaseRecordDiscovery>> {
+	discover_release_record_at_commit_with_selection(
+		root,
+		input_ref,
+		commit_sha,
+		CommitRecordSelection::Cohort(cohort),
+	)
+	.await
+}
+
+/// Discover a durable release record for any cohort located directly on
+/// `commit_sha` (`distance == 0`) without walking ancestor history.
+///
+/// Unlike [`discover_newest_release_record`], ambiguous commits containing
+/// non-sync release records for more than one cohort return an error instead of
+/// silently preferring the `default` cohort.
+pub(crate) async fn discover_release_record_at_commit_any_cohort(
+	root: &Path,
+	input_ref: &str,
+	commit_sha: &str,
+) -> MonochangeResult<Option<CohortReleaseRecordDiscovery>> {
+	discover_release_record_at_commit_with_selection(
+		root,
+		input_ref,
+		commit_sha,
+		CommitRecordSelection::AnyStrict,
+	)
+	.await
+}
+
+async fn discover_release_record_at_commit_with_selection(
+	root: &Path,
+	input_ref: &str,
+	commit_sha: &str,
+	selection: CommitRecordSelection<'_>,
+) -> MonochangeResult<Option<CohortReleaseRecordDiscovery>> {
 	let candidates =
 		find_first_parent_release_record_commits_limited(root, commit_sha, Some(1)).await?;
 	let Some(candidate) = candidates.into_iter().next() else {
@@ -294,7 +352,7 @@ pub(crate) async fn discover_release_record_at_commit(
 	}
 
 	let Some(record) =
-		select_release_record_from_commit(root, &candidate.commit, &candidate.files, Some(cohort))
+		select_release_record_from_commit(root, &candidate.commit, &candidate.files, selection)
 			.await?
 	else {
 		return Ok(None);
