@@ -1985,3 +1985,1264 @@ fn stable_manifests_only_require_stable_dependency_versions() {
 	assert_eq!(required("1.1.0-alpha.0", &none, None), None);
 	assert_eq!(required("1.0.0", &none, None).as_deref(), Some("1.0.0"));
 }
+
+// -- Cohort-scoped unsynced planning helpers --
+
+fn write_unsynced_test_file(root: &Path, relative: &str, contents: &str) {
+	let path = root.join(relative);
+	if let Some(parent) = path.parent() {
+		fs::create_dir_all(parent)
+			.unwrap_or_else(|error| panic!("mkdir {}: {error}", parent.display()));
+	}
+	fs::write(&path, contents).unwrap_or_else(|error| panic!("write {}: {error}", path.display()));
+}
+
+fn init_unsynced_cohort_workspace(root: &Path, monochange_toml: &str) {
+	init_versioning_test_repo(root);
+	write_unsynced_test_file(root, "monochange.toml", monochange_toml);
+	write_unsynced_test_file(
+		root,
+		"Cargo.toml",
+		"[workspace]\nmembers = [\"crates/api\", \"crates/worker\", \"crates/moved\", \"crates/sdk\", \"crates/web\", \"crates/cli\"]\nresolver = \"2\"\n",
+	);
+	for (dir, name) in [
+		("crates/api", "api"),
+		("crates/worker", "worker"),
+		("crates/moved", "moved"),
+		("crates/sdk", "sdk"),
+		("crates/web", "web"),
+		("crates/cli", "cli"),
+	] {
+		write_unsynced_test_file(
+			root,
+			&format!("{dir}/Cargo.toml"),
+			&format!("[package]\nname = \"{name}\"\nversion = \"1.0.0\"\nedition = \"2021\"\n"),
+		);
+		write_unsynced_test_file(root, &format!("{dir}/src/lib.rs"), "");
+		write_unsynced_test_file(
+			root,
+			&format!("{dir}/CHANGELOG.md"),
+			"# Changelog\n\n## 1.0.0\n\n- Initial\n",
+		);
+	}
+	write_unsynced_test_file(
+		root,
+		"docs/BACKEND_GROUP_CHANGELOG.md",
+		"# Backend Group\n\n## 1.0.0\n\n- Initial\n",
+	);
+	write_unsynced_test_file(
+		root,
+		"docs/SDK_GROUP_CHANGELOG.md",
+		"# SDK Group\n\n## 1.0.0\n\n- Initial\n",
+	);
+	write_unsynced_test_file(
+		root,
+		"docs/BACKEND_USER_NOTES.md",
+		"# Backend Notes\n\n## 1.0.0\n\n- Initial\n",
+	);
+	write_unsynced_test_file(
+		root,
+		"docs/WEB_USER_NOTES.md",
+		"# Web Notes\n\n## 1.0.0\n\n- Initial\n",
+	);
+	commit_synthetic_tree(root, "chore: initial cohort workspace");
+}
+
+fn cohort_unsynced_config(
+	source_strategy: &str,
+	backend_strategy: Option<&str>,
+	sdk_strategy: Option<&str>,
+	frontend_strategy: Option<&str>,
+) -> String {
+	let strategy_block = |cohort_id: &str, strategy: Option<&str>| {
+		strategy.map_or_else(String::new, |strategy| {
+			format!("\n[cohort.{cohort_id}.pull_requests]\nstrategy = \"{strategy}\"\n")
+		})
+	};
+
+	format!(
+		r#"[source]
+provider = "github"
+owner = "monochange"
+repo = "monochange"
+
+[source.pull_requests]
+strategy = "{source_strategy}"
+base = "main"
+
+[changelog.streams.user]
+
+[changelog.outputs.backend_user]
+stream = "user"
+targets = ["api"]
+path = "docs/BACKEND_USER_NOTES.md"
+
+[changelog.outputs.backend_versioned]
+stream = "user"
+mode = "release"
+targets = ["api"]
+path = "{{{{ path }}}}/releases/{{{{ id }}}}-v{{{{ version }}}}.md"
+
+[changelog.outputs.group_versioned]
+stream = "user"
+mode = "release"
+targets = ["backend_group"]
+path = "docs/releases/{{{{ id }}}}-{{{{ version }}}}.md"
+
+[changelog.outputs.web_user]
+stream = "user"
+targets = ["web"]
+path = "docs/WEB_USER_NOTES.md"
+
+[package.api]
+path = "crates/api"
+type = "cargo"
+changelog = "crates/api/CHANGELOG.md"
+
+[package.worker]
+path = "crates/worker"
+type = "cargo"
+changelog = false
+
+[package.moved]
+path = "crates/moved"
+type = "cargo"
+changelog = "crates/moved/CHANGELOG.md"
+
+[package.sdk]
+path = "crates/sdk"
+type = "cargo"
+changelog = "crates/sdk/CHANGELOG.md"
+
+[package.web]
+path = "crates/web"
+type = "cargo"
+changelog = "crates/web/CHANGELOG.md"
+
+[package.cli]
+path = "crates/cli"
+type = "cargo"
+changelog = "crates/cli/CHANGELOG.md"
+
+[group.backend_group]
+packages = ["worker"]
+changelog = "docs/BACKEND_GROUP_CHANGELOG.md"
+
+[group.sdk_group]
+packages = ["sdk", "moved"]
+changelog = "docs/SDK_GROUP_CHANGELOG.md"
+
+[cohort.backend]
+members = ["api", "backend_group"]
+{backend_block}
+[cohort.sdk]
+members = ["sdk_group"]
+{sdk_block}
+[cohort.frontend]
+members = ["web"]
+{frontend_block}
+"#,
+		backend_block = strategy_block("backend", backend_strategy),
+		sdk_block = strategy_block("sdk", sdk_strategy),
+		frontend_block = strategy_block("frontend", frontend_strategy),
+	)
+}
+
+fn make_unsynced_published_record(
+	root: &Path,
+	tag_name: &str,
+	created_at: &str,
+	cohort: Option<&str>,
+	deleted_changesets: Vec<PathBuf>,
+	handoff_changesets: Vec<String>,
+	changelogs: Vec<monochange_core::ReleaseManifestChangelog>,
+) -> release_cut::PublishedReleaseRecord {
+	let versions = changelogs
+		.iter()
+		.map(|entry| (entry.owner_id.clone(), entry.notes.title.clone()))
+		.collect::<BTreeMap<_, _>>();
+	let release_targets = changelogs
+		.iter()
+		.map(|entry| {
+			monochange_core::ReleaseRecordTarget {
+				id: entry.owner_id.clone(),
+				kind: entry.owner_kind,
+				version: entry.notes.title.clone(),
+				version_format: VersionFormat::Namespaced,
+				tag: true,
+				release: true,
+				tag_name: tag_name.to_string(),
+				rendered_title: entry.notes.title.clone(),
+				rendered_changelog_title: entry.notes.title.clone(),
+				members: Vec::new(),
+				floating_tags: Vec::new(),
+			}
+		})
+		.collect::<Vec<_>>();
+	let record = ReleaseRecord {
+		schema_version: if cohort.is_some() {
+			monochange_core::RELEASE_RECORD_SCHEMA_VERSION.to_string()
+		} else {
+			crate::release_artifacts::LEGACY_COMPAT_RELEASE_RECORD_SCHEMA_VERSION.to_string()
+		},
+		kind: monochange_core::RELEASE_RECORD_KIND.to_string(),
+		created_at: created_at.to_string(),
+		command: "release".to_string(),
+		version: release_targets.first().map(|target| target.version.clone()),
+		versions,
+		release_targets,
+		released_packages: changelogs
+			.iter()
+			.map(|entry| entry.owner_id.clone())
+			.collect(),
+		changed_files: Vec::new(),
+		package_publications: Vec::new(),
+		updated_changelogs: changelogs.iter().map(|entry| entry.path.clone()).collect(),
+		deleted_changesets,
+		changesets: Vec::new(),
+		changelogs,
+		values: BTreeMap::new(),
+		labels: BTreeMap::new(),
+		label_inputs: monochange_core::versioning::LabelInputs::default(),
+		cut_base_commit: None,
+		synced_from_commit: None,
+		provider: None,
+	};
+	let selector = match cohort {
+		Some(id) => CohortSelector::named(id).expect("valid cohort id"),
+		None => CohortSelector::Default,
+	};
+	let record_path =
+		crate::release_artifacts::ReleasePaths::from_record_for_cohort(root, &record, &selector)
+			.relative;
+	release_cut::PublishedReleaseRecord {
+		tag_name: tag_name.to_string(),
+		commit: format!("commit-{tag_name}"),
+		record_path,
+		record,
+		cohort: cohort.map(ToString::to_string),
+		handoff_changesets,
+	}
+}
+
+fn sample_manifest_changelog(
+	owner_id: &str,
+	owner_kind: ReleaseOwnerKind,
+	output: &str,
+	path: &str,
+	version: &str,
+	summary: &str,
+) -> monochange_core::ReleaseManifestChangelog {
+	monochange_core::ReleaseManifestChangelog {
+		owner_id: owner_id.to_string(),
+		owner_kind,
+		output: output.to_string(),
+		stream: if output == monochange_core::DEFAULT_CHANGELOG_OUTPUT {
+			monochange_core::DEFAULT_CHANGELOG_STREAM.to_string()
+		} else {
+			"user".to_string()
+		},
+		path: PathBuf::from(path),
+		format: monochange_core::ChangelogFormat::Monochange,
+		notes: monochange_core::ReleaseNotesDocument {
+			title: version.to_string(),
+			summary: Vec::new(),
+			sections: Vec::new(),
+		},
+		rendered: format!("## {version}\n\n- {summary}\n"),
+	}
+}
+
+fn commit_unsynced_tag_record(
+	root: &Path,
+	base_sha: &str,
+	branch: &str,
+	published: &release_cut::PublishedReleaseRecord,
+) -> String {
+	run_test_git(root, &["checkout", "-b", branch, base_sha]);
+	let mut wrapped = monochange_core::cohort::CohortReleaseRecord::from(published.record.clone());
+	wrapped.cohort = published.cohort.clone();
+	wrapped.handoff_changesets = published.handoff_changesets.clone();
+	write_test_cohort_record(&root.join(&published.record_path), &wrapped);
+	let commit = commit_synthetic_tree(root, &format!("chore(release): {}", published.tag_name));
+	run_test_git(root, &["tag", &published.tag_name, &commit]);
+	commit
+}
+
+#[test]
+fn workspace_has_effective_cut_cohort_covers_named_implicit_default_rolling_and_legacy() {
+	let tempdir = tempfile::TempDir::new().expect("tempdir");
+	let root = tempdir.path();
+	init_unsynced_cohort_workspace(root, &cohort_unsynced_config("rolling", None, None, None));
+
+	// All-rolling cohort workspace -> false.
+	let all_rolling =
+		monochange_config::load_workspace_configuration_with_cohorts(root).expect("load");
+	assert!(!workspace_has_effective_cut_cohort(&all_rolling));
+
+	// Named cohort cut, default rolling -> true.
+	write_unsynced_test_file(
+		root,
+		"monochange.toml",
+		&cohort_unsynced_config("rolling", Some("cut"), None, None),
+	);
+	let named_cut =
+		monochange_config::load_workspace_configuration_with_cohorts(root).expect("load");
+	assert!(workspace_has_effective_cut_cohort(&named_cut));
+	assert!(
+		named_cut.validate_interim_guards().is_err(),
+		"interim cut guard must remain intact"
+	);
+
+	// Implicit default cut (`[source.pull_requests].strategy = "cut"`), all named rolling -> true.
+	write_unsynced_test_file(
+		root,
+		"monochange.toml",
+		&cohort_unsynced_config("cut", Some("rolling"), Some("rolling"), Some("rolling")),
+	);
+	let default_cut =
+		monochange_config::load_workspace_configuration_with_cohorts(root).expect("load");
+	assert!(workspace_has_effective_cut_cohort(&default_cut));
+	assert!(default_cut.validate_interim_guards().is_err());
+
+	// Legacy unconfigured workspaces (no source, rolling, cut).
+	let mut legacy_no_source = all_rolling.clone();
+	legacy_no_source.cohorts.clear();
+	legacy_no_source.resolved_cohorts.clear();
+	legacy_no_source.configuration.source = None;
+	assert!(!workspace_has_effective_cut_cohort(&legacy_no_source));
+
+	let mut legacy_rolling = all_rolling;
+	legacy_rolling.cohorts.clear();
+	legacy_rolling.resolved_cohorts.clear();
+	assert!(!workspace_has_effective_cut_cohort(&legacy_rolling));
+
+	let mut legacy_cut = default_cut;
+	legacy_cut.cohorts.clear();
+	legacy_cut.resolved_cohorts.clear();
+	assert!(workspace_has_effective_cut_cohort(&legacy_cut));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn collect_unsynced_for_plan_reads_all_cohorts_when_any_cut_cohort_exists_and_keeps_legacy_and_all_rolling()
+ {
+	let tempdir = tempfile::TempDir::new().expect("tempdir");
+	let root = tempdir.path();
+	init_unsynced_cohort_workspace(
+		root,
+		&cohort_unsynced_config("rolling", Some("cut"), Some("rolling"), Some("rolling")),
+	);
+	let base_sha = run_test_git(root, &["rev-parse", "HEAD"]);
+
+	let default_pub = make_unsynced_published_record(
+		root,
+		"v1.1.0",
+		"2026-06-01T00:00:00Z",
+		None,
+		vec![PathBuf::from(".changeset/cli-v1.md")],
+		Vec::new(),
+		vec![sample_manifest_changelog(
+			"cli",
+			ReleaseOwnerKind::Package,
+			monochange_core::DEFAULT_CHANGELOG_OUTPUT,
+			"crates/cli/CHANGELOG.md",
+			"1.1.0",
+			"CLI update",
+		)],
+	);
+	let backend_pub = make_unsynced_published_record(
+		root,
+		"backend/v1.1.0",
+		"2026-06-02T00:00:00Z",
+		Some("backend"),
+		vec![
+			PathBuf::from(".changeset/api-v1.md"),
+			PathBuf::from(".changeset/moved-v1.md"),
+		],
+		vec![".changeset/handoff-frontend.md".to_string()],
+		vec![sample_manifest_changelog(
+			"api",
+			ReleaseOwnerKind::Package,
+			monochange_core::DEFAULT_CHANGELOG_OUTPUT,
+			"crates/api/CHANGELOG.md",
+			"1.1.0",
+			"API update",
+		)],
+	);
+	let sdk_pub = make_unsynced_published_record(
+		root,
+		"sdk/v1.1.0",
+		"2026-06-03T00:00:00Z",
+		Some("sdk"),
+		vec![PathBuf::from(".changeset/sdk-v1.md")],
+		Vec::new(),
+		vec![sample_manifest_changelog(
+			"sdk",
+			ReleaseOwnerKind::Package,
+			monochange_core::DEFAULT_CHANGELOG_OUTPUT,
+			"crates/sdk/CHANGELOG.md",
+			"1.1.0",
+			"SDK update",
+		)],
+	);
+
+	commit_unsynced_tag_record(root, &base_sha, "release/v1.1.0", &default_pub);
+	commit_unsynced_tag_record(root, &base_sha, "release/backend/v1.1.0", &backend_pub);
+	commit_unsynced_tag_record(root, &base_sha, "release/sdk/v1.1.0", &sdk_pub);
+	run_test_git(root, &["checkout", "main"]);
+	write_unsynced_test_file(root, "README.md", "advance main\n");
+	commit_synthetic_tree(root, "docs: advance main");
+
+	// 1. Named cohort cut + rolling siblings -> single scan collects all cohorts.
+	let mixed_named_cut =
+		monochange_config::load_workspace_configuration_with_cohorts(root).expect("load");
+	let discovered = collect_unsynced_published_releases_for_plan(root, &mixed_named_cut)
+		.await
+		.expect("collect mixed named cut");
+	assert_eq!(
+		discovered
+			.iter()
+			.map(|item| (item.tag_name.as_str(), item.cohort.as_deref()))
+			.collect::<Vec<_>>(),
+		vec![
+			("v1.1.0", None),
+			("backend/v1.1.0", Some("backend")),
+			("sdk/v1.1.0", Some("sdk")),
+		]
+	);
+
+	// Even a rolling cohort skips consumed changesets across all unsynced releases
+	// while keeping handoffs created by a release pending (not consumed).
+	let consumed = release_cut::unsynced_consumed_changeset_paths(root, &discovered);
+	assert!(consumed.contains(&PathBuf::from(".changeset/cli-v1.md")));
+	assert!(consumed.contains(&PathBuf::from(".changeset/api-v1.md")));
+	assert!(consumed.contains(&PathBuf::from(".changeset/moved-v1.md")));
+	assert!(consumed.contains(&PathBuf::from(".changeset/sdk-v1.md")));
+	assert!(
+		!consumed.contains(&PathBuf::from(".changeset/handoff-frontend.md")),
+		"handoff changesets created by an upstream release must never be treated as consumed"
+	);
+
+	let (stale, pending) = partition_unsynced_changeset_paths(
+		root,
+		vec![
+			root.join(".changeset/api-v1.md"),
+			root.join(".changeset/moved-v1.md"),
+			root.join(".changeset/handoff-frontend.md"),
+			root.join(".changeset/web-v1.md"),
+		],
+		&consumed,
+	);
+	assert_eq!(
+		stale,
+		vec![
+			root.join(".changeset/api-v1.md"),
+			root.join(".changeset/moved-v1.md"),
+		]
+	);
+	assert_eq!(
+		pending,
+		vec![
+			root.join(".changeset/handoff-frontend.md"),
+			root.join(".changeset/web-v1.md"),
+		]
+	);
+
+	// Empty consumed set keeps all discovered paths as pending.
+	let (empty_stale, all_pending) = partition_unsynced_changeset_paths(
+		root,
+		vec![root.join(".changeset/web-v1.md")],
+		&BTreeSet::new(),
+	);
+	assert!(empty_stale.is_empty());
+	assert_eq!(all_pending, vec![root.join(".changeset/web-v1.md")]);
+
+	// 2. Implicit default cut + all named rolling -> still collects all cohorts.
+	write_unsynced_test_file(
+		root,
+		"monochange.toml",
+		&cohort_unsynced_config("cut", Some("rolling"), Some("rolling"), Some("rolling")),
+	);
+	let implicit_default_cut =
+		monochange_config::load_workspace_configuration_with_cohorts(root).expect("load");
+	let discovered_default_cut =
+		collect_unsynced_published_releases_for_plan(root, &implicit_default_cut)
+			.await
+			.expect("collect implicit default cut");
+	assert_eq!(discovered_default_cut.len(), 3);
+
+	// 3. All-rolling cohort workspace -> skips tag scanning altogether.
+	write_unsynced_test_file(
+		root,
+		"monochange.toml",
+		&cohort_unsynced_config("rolling", None, None, None),
+	);
+	let all_rolling =
+		monochange_config::load_workspace_configuration_with_cohorts(root).expect("load");
+	let discovered_rolling = collect_unsynced_published_releases_for_plan(root, &all_rolling)
+		.await
+		.expect("collect all rolling");
+	assert!(discovered_rolling.is_empty());
+
+	// 4. Legacy unconfigured cut workspace -> keeps default-only collection.
+	let mut legacy_cut = implicit_default_cut;
+	legacy_cut.cohorts.clear();
+	legacy_cut.resolved_cohorts.clear();
+	let discovered_legacy = collect_unsynced_published_releases_for_plan(root, &legacy_cut)
+		.await
+		.expect("collect legacy cut");
+	assert_eq!(
+		discovered_legacy
+			.iter()
+			.map(|item| item.tag_name.as_str())
+			.collect::<Vec<_>>(),
+		vec!["v1.1.0"]
+	);
+}
+
+#[test]
+fn scoped_changelog_carry_forward_prevents_sibling_and_moved_ownership_writes() {
+	let tempdir = tempfile::TempDir::new().expect("tempdir");
+	let root = tempdir.path();
+	init_unsynced_cohort_workspace(
+		root,
+		&cohort_unsynced_config("rolling", Some("cut"), Some("rolling"), Some("rolling")),
+	);
+	let loaded = monochange_config::load_workspace_configuration_with_cohorts(root).expect("load");
+
+	// `backend` unsynced release includes:
+	// - `api` (still in `backend`, current path) -> carry forward
+	// - `backend_group` (still in `backend`, current path) -> carry forward
+	// - `api` named output `backend_user` (still in `backend`, current path) -> carry forward
+	// - `api` versioned output `backend_versioned` (renders with record version `1.1.0`) -> carry forward
+	// - `backend_group` versioned output `group_versioned` (renders with record version `1.1.0`) -> carry forward
+	// - `api` obsolete moved default changelog path (`crates/api/OLD_CHANGELOG.md`) -> skip
+	// - `worker` disabled default changelog (`changelog = false` now) -> skip
+	// - `api` obsolete moved named output path (`docs/OLD_BACKEND_USER_NOTES.md`) -> skip
+	// - `api` versioned output with wrong version (`crates/api/releases/api-v0.9.0.md`) -> skip
+	// - `api` default output with non-default stream -> skip
+	// - `moved` (ownership moved from `backend` to `sdk`!) -> skip
+	// - `sdk_group` (ownership moved from `backend` to `sdk`!) -> skip
+	// - `api` pointing at `docs/WEB_USER_NOTES.md` (reassigned to `frontend`!) -> skip
+	// - `api` pointing at removed/disabled named output `retired_output` -> skip
+	// - `api` pointing at `crates/web/CHANGELOG.md` (owned by sibling `frontend`!) -> skip
+	// - `removed_pkg` (removed from config) -> skip
+	let mut wrong_stream_default = sample_manifest_changelog(
+		"api",
+		ReleaseOwnerKind::Package,
+		monochange_core::DEFAULT_CHANGELOG_OUTPUT,
+		"crates/api/CHANGELOG.md",
+		"1.1.0",
+		"Wrong stream on default output",
+	);
+	wrong_stream_default.stream = "user".to_string();
+	let backend_unsynced = make_unsynced_published_record(
+		root,
+		"backend/v1.1.0",
+		"2026-06-01T00:00:00Z",
+		Some("backend"),
+		Vec::new(),
+		Vec::new(),
+		vec![
+			sample_manifest_changelog(
+				"api",
+				ReleaseOwnerKind::Package,
+				monochange_core::DEFAULT_CHANGELOG_OUTPUT,
+				"crates/api/CHANGELOG.md",
+				"1.1.0",
+				"Backend API change",
+			),
+			sample_manifest_changelog(
+				"backend_group",
+				ReleaseOwnerKind::Group,
+				monochange_core::DEFAULT_CHANGELOG_OUTPUT,
+				"docs/BACKEND_GROUP_CHANGELOG.md",
+				"1.1.0",
+				"Backend group change",
+			),
+			sample_manifest_changelog(
+				"api",
+				ReleaseOwnerKind::Package,
+				"backend_user",
+				"docs/BACKEND_USER_NOTES.md",
+				"1.1.0",
+				"Backend user note",
+			),
+			sample_manifest_changelog(
+				"api",
+				ReleaseOwnerKind::Package,
+				"backend_versioned",
+				"crates/api/releases/api-v1.1.0.md",
+				"1.1.0",
+				"Backend versioned release note",
+			),
+			sample_manifest_changelog(
+				"backend_group",
+				ReleaseOwnerKind::Group,
+				"group_versioned",
+				"docs/releases/backend_group-1.1.0.md",
+				"1.1.0",
+				"Backend group versioned release note",
+			),
+			sample_manifest_changelog(
+				"api",
+				ReleaseOwnerKind::Package,
+				monochange_core::DEFAULT_CHANGELOG_OUTPUT,
+				"crates/api/OLD_CHANGELOG.md",
+				"1.1.0",
+				"Obsolete moved default changelog",
+			),
+			sample_manifest_changelog(
+				"worker",
+				ReleaseOwnerKind::Package,
+				monochange_core::DEFAULT_CHANGELOG_OUTPUT,
+				"crates/worker/CHANGELOG.md",
+				"1.1.0",
+				"Disabled package changelog",
+			),
+			sample_manifest_changelog(
+				"api",
+				ReleaseOwnerKind::Package,
+				"backend_user",
+				"docs/OLD_BACKEND_USER_NOTES.md",
+				"1.1.0",
+				"Obsolete moved named output",
+			),
+			sample_manifest_changelog(
+				"api",
+				ReleaseOwnerKind::Package,
+				"backend_versioned",
+				"crates/api/releases/api-v0.9.0.md",
+				"1.1.0",
+				"Mismatched versioned output path",
+			),
+			wrong_stream_default,
+			sample_manifest_changelog(
+				"moved",
+				ReleaseOwnerKind::Package,
+				monochange_core::DEFAULT_CHANGELOG_OUTPUT,
+				"crates/moved/CHANGELOG.md",
+				"1.1.0",
+				"Moved package change",
+			),
+			sample_manifest_changelog(
+				"sdk_group",
+				ReleaseOwnerKind::Group,
+				monochange_core::DEFAULT_CHANGELOG_OUTPUT,
+				"docs/SDK_GROUP_CHANGELOG.md",
+				"1.1.0",
+				"Moved group change",
+			),
+			sample_manifest_changelog(
+				"api",
+				ReleaseOwnerKind::Package,
+				"web_user",
+				"docs/WEB_USER_NOTES.md",
+				"1.1.0",
+				"Reassigned named output",
+			),
+			sample_manifest_changelog(
+				"api",
+				ReleaseOwnerKind::Package,
+				"retired_output",
+				"docs/RETIRED_NOTES.md",
+				"1.1.0",
+				"Removed named output",
+			),
+			sample_manifest_changelog(
+				"api",
+				ReleaseOwnerKind::Package,
+				monochange_core::DEFAULT_CHANGELOG_OUTPUT,
+				"crates/web/CHANGELOG.md",
+				"1.1.0",
+				"Reassigned sibling path",
+			),
+			sample_manifest_changelog(
+				"removed_pkg",
+				ReleaseOwnerKind::Package,
+				monochange_core::DEFAULT_CHANGELOG_OUTPUT,
+				"crates/removed/CHANGELOG.md",
+				"1.1.0",
+				"Removed package",
+			),
+		],
+	);
+
+	// `default` unsynced release includes `cli` (still default), `moved` (moved to sdk),
+	// and `deleted_default_pkg` (removed from config — must not fall back to default!).
+	let default_unsynced = make_unsynced_published_record(
+		root,
+		"v1.1.0",
+		"2026-06-02T00:00:00Z",
+		None,
+		Vec::new(),
+		Vec::new(),
+		vec![
+			sample_manifest_changelog(
+				"cli",
+				ReleaseOwnerKind::Package,
+				monochange_core::DEFAULT_CHANGELOG_OUTPUT,
+				"crates/cli/CHANGELOG.md",
+				"1.1.0",
+				"CLI change",
+			),
+			sample_manifest_changelog(
+				"moved",
+				ReleaseOwnerKind::Package,
+				monochange_core::DEFAULT_CHANGELOG_OUTPUT,
+				"crates/moved/CHANGELOG.md",
+				"1.1.0",
+				"Moved from default",
+			),
+			sample_manifest_changelog(
+				"deleted_default_pkg",
+				ReleaseOwnerKind::Package,
+				monochange_core::DEFAULT_CHANGELOG_OUTPUT,
+				"crates/deleted/CHANGELOG.md",
+				"1.1.0",
+				"Removed default package",
+			),
+		],
+	);
+
+	// `sdk` unsynced release only has `sdk` (sibling of `backend`).
+	let sdk_unsynced = make_unsynced_published_record(
+		root,
+		"sdk/v1.1.0",
+		"2026-06-03T00:00:00Z",
+		Some("sdk"),
+		Vec::new(),
+		Vec::new(),
+		vec![sample_manifest_changelog(
+			"sdk",
+			ReleaseOwnerKind::Package,
+			monochange_core::DEFAULT_CHANGELOG_OUTPUT,
+			"crates/sdk/CHANGELOG.md",
+			"1.1.0",
+			"SDK change",
+		)],
+	);
+
+	let all_unsynced = vec![backend_unsynced, default_unsynced, sdk_unsynced];
+	let backend = CohortSelector::named("backend").unwrap();
+	let sdk = CohortSelector::named("sdk").unwrap();
+	let frontend = CohortSelector::named("frontend").unwrap();
+
+	// 1. Preparing `backend` carries only `backend`'s own still-owned changelogs.
+	let mut backend_file_updates = Vec::new();
+	apply_unsynced_changelog_carry_forward(
+		root,
+		&loaded,
+		&backend,
+		&all_unsynced,
+		&[],
+		&mut backend_file_updates,
+	)
+	.expect("carry forward backend");
+	let backend_paths = backend_file_updates
+		.iter()
+		.map(|update| root_relative(root, &update.path))
+		.collect::<BTreeSet<_>>();
+	assert_eq!(
+		backend_paths,
+		BTreeSet::from([
+			PathBuf::from("crates/api/CHANGELOG.md"),
+			PathBuf::from("crates/api/releases/api-v1.1.0.md"),
+			PathBuf::from("docs/BACKEND_GROUP_CHANGELOG.md"),
+			PathBuf::from("docs/BACKEND_USER_NOTES.md"),
+			PathBuf::from("docs/releases/backend_group-1.1.0.md"),
+		])
+	);
+	let versioned_update = backend_file_updates
+		.iter()
+		.find(|update| {
+			root_relative(root, &update.path) == Path::new("crates/api/releases/api-v1.1.0.md")
+		})
+		.expect("versioned output update");
+	let versioned_text = String::from_utf8(versioned_update.content.clone()).expect("utf8");
+	assert!(
+		versioned_text.contains("## 1.1.0")
+			&& versioned_text.contains("Backend versioned release note"),
+		"unexpected versioned output text: {versioned_text}"
+	);
+
+	// 2. Preparing `sdk` carries only `sdk`'s own record (never `backend`'s record for `moved`).
+	let mut sdk_file_updates = Vec::new();
+	apply_unsynced_changelog_carry_forward(
+		root,
+		&loaded,
+		&sdk,
+		&all_unsynced,
+		&[],
+		&mut sdk_file_updates,
+	)
+	.expect("carry forward sdk");
+	let sdk_paths = sdk_file_updates
+		.iter()
+		.map(|update| root_relative(root, &update.path))
+		.collect::<BTreeSet<_>>();
+	assert_eq!(
+		sdk_paths,
+		BTreeSet::from([PathBuf::from("crates/sdk/CHANGELOG.md")])
+	);
+
+	// 3. Preparing `default` carries only `cli`, skipping moved and removed owners.
+	let mut default_file_updates = Vec::new();
+	apply_unsynced_changelog_carry_forward(
+		root,
+		&loaded,
+		&CohortSelector::Default,
+		&all_unsynced,
+		&[],
+		&mut default_file_updates,
+	)
+	.expect("carry forward default");
+	let default_paths = default_file_updates
+		.iter()
+		.map(|update| root_relative(root, &update.path))
+		.collect::<BTreeSet<_>>();
+	assert_eq!(
+		default_paths,
+		BTreeSet::from([PathBuf::from("crates/cli/CHANGELOG.md")])
+	);
+
+	// 4. Preparing rolling `frontend` (no unsynced `frontend` records) writes nothing.
+	let mut frontend_file_updates = Vec::new();
+	apply_unsynced_changelog_carry_forward(
+		root,
+		&loaded,
+		&frontend,
+		&all_unsynced,
+		&[],
+		&mut frontend_file_updates,
+	)
+	.expect("carry forward frontend");
+	assert!(frontend_file_updates.is_empty());
+
+	// 5. Legacy unconfigured workspace carries every record unchanged.
+	let mut legacy_loaded = loaded;
+	legacy_loaded.cohorts.clear();
+	legacy_loaded.resolved_cohorts.clear();
+	let scoped_legacy = scope_unsynced_releases_for_changelog_carry_forward(
+		root,
+		&legacy_loaded,
+		&CohortSelector::Default,
+		&all_unsynced,
+	);
+	assert!(matches!(scoped_legacy, std::borrow::Cow::Borrowed(_)));
+	assert_eq!(scoped_legacy.len(), all_unsynced.len());
+}
+
+#[test]
+fn select_deletable_stale_changesets_enforces_same_owner_history_current_ownership_and_safe_attribution()
+ {
+	let tempdir = tempfile::TempDir::new().expect("tempdir");
+	let root = tempdir.path();
+	init_unsynced_cohort_workspace(
+		root,
+		&cohort_unsynced_config("rolling", Some("cut"), Some("rolling"), Some("rolling")),
+	);
+	let loaded = monochange_config::load_workspace_configuration_with_cohorts(root).expect("load");
+	let discovery =
+		discover_release_workspace(root, &loaded.configuration).expect("discover workspace");
+	let changeset_context = monochange_config::build_changeset_load_context_with_cohorts(
+		&loaded.configuration,
+		&discovery.packages,
+		&loaded.cohorts,
+	);
+
+	// Write stale changesets covering every attribution case.
+	write_unsynced_test_file(
+		root,
+		".changeset/backend-same-owner.md",
+		"---\napi: patch\n---\n\nBackend patch.\n",
+	);
+	write_unsynced_test_file(
+		root,
+		".changeset/backend-group-same-owner.md",
+		"---\nbackend_group: minor\n---\n\nBackend group minor.\n",
+	);
+	write_unsynced_test_file(
+		root,
+		".changeset/default-same-owner.md",
+		"---\ncli: patch\n---\n\nCLI patch.\n",
+	);
+	write_unsynced_test_file(
+		root,
+		".changeset/moved-away-to-sdk.md",
+		"---\nmoved: patch\n---\n\nMoved package patch.\n",
+	);
+	write_unsynced_test_file(
+		root,
+		".changeset/split-across-cohorts.md",
+		"---\napi: patch\nmoved: patch\n---\n\nPreviously same cohort, now split.\n",
+	);
+	write_unsynced_test_file(
+		root,
+		".changeset/unknown-target.md",
+		"---\nghost_pkg: patch\n---\n\nRemoved package.\n",
+	);
+	write_unsynced_test_file(
+		root,
+		".changeset/shared-history.md",
+		"---\napi: patch\n---\n\nListed in two cohorts' records.\n",
+	);
+	write_unsynced_test_file(
+		root,
+		".changeset/sdk-sibling.md",
+		"---\nsdk: patch\n---\n\nSibling sdk patch.\n",
+	);
+
+	let backend_unsynced = make_unsynced_published_record(
+		root,
+		"backend/v1.1.0",
+		"2026-06-01T00:00:00Z",
+		Some("backend"),
+		vec![
+			PathBuf::from("./.changeset/backend-same-owner.md"),
+			PathBuf::from(".changeset/backend-group-same-owner.md"),
+			PathBuf::from(".changeset/moved-away-to-sdk.md"),
+			PathBuf::from(".changeset/split-across-cohorts.md"),
+			PathBuf::from(".changeset/unknown-target.md"),
+			PathBuf::from(".changeset/shared-history.md"),
+			PathBuf::from(".changeset/missing-on-disk.md"),
+		],
+		vec![".changeset/handoff-sdk.md".to_string()],
+		Vec::new(),
+	);
+	let default_unsynced = make_unsynced_published_record(
+		root,
+		"v1.1.0",
+		"2026-06-02T00:00:00Z",
+		None,
+		vec![
+			PathBuf::from(".changeset/default-same-owner.md"),
+			PathBuf::from(".changeset/shared-history.md"),
+		],
+		Vec::new(),
+		Vec::new(),
+	);
+	let sdk_unsynced = make_unsynced_published_record(
+		root,
+		"sdk/v1.1.0",
+		"2026-06-03T00:00:00Z",
+		Some("sdk"),
+		vec![PathBuf::from(".changeset/sdk-sibling.md")],
+		Vec::new(),
+		Vec::new(),
+	);
+
+	let unsynced = vec![backend_unsynced, default_unsynced, sdk_unsynced];
+	let all_stale = vec![
+		root.join(".changeset/backend-same-owner.md"),
+		PathBuf::from(".changeset/backend-group-same-owner.md"),
+		root.join(".changeset/default-same-owner.md"),
+		root.join(".changeset/moved-away-to-sdk.md"),
+		root.join(".changeset/split-across-cohorts.md"),
+		root.join(".changeset/unknown-target.md"),
+		root.join(".changeset/shared-history.md"),
+		root.join(".changeset/sdk-sibling.md"),
+		root.join(".changeset/missing-on-disk.md"),
+		root.join(".changeset/unattributed.md"),
+	];
+
+	let backend = CohortSelector::named("backend").unwrap();
+	let sdk = CohortSelector::named("sdk").unwrap();
+	let frontend = CohortSelector::named("frontend").unwrap();
+
+	// Empty input -> empty output.
+	assert!(
+		select_deletable_stale_changeset_paths(
+			root,
+			&loaded,
+			&backend,
+			&unsynced,
+			&[],
+			&changeset_context,
+		)
+		.is_empty()
+	);
+
+	// `backend` deletes ONLY same-owner, currently-backend files; leaves sibling,
+	// moved-away, multi-cohort, split, unknown, missing, and unattributed files.
+	let backend_deletable = select_deletable_stale_changeset_paths(
+		root,
+		&loaded,
+		&backend,
+		&unsynced,
+		&all_stale,
+		&changeset_context,
+	);
+	assert_eq!(
+		backend_deletable,
+		vec![
+			root.join(".changeset/backend-same-owner.md"),
+			PathBuf::from(".changeset/backend-group-same-owner.md"),
+		]
+	);
+
+	// `sdk` deletes ONLY `.changeset/sdk-sibling.md` — it does NOT delete
+	// `.changeset/moved-away-to-sdk.md` even though `moved` now belongs to `sdk`,
+	// because `backend` consumed it historically.
+	let sdk_deletable = select_deletable_stale_changeset_paths(
+		root,
+		&loaded,
+		&sdk,
+		&unsynced,
+		&all_stale,
+		&changeset_context,
+	);
+	assert_eq!(sdk_deletable, vec![root.join(".changeset/sdk-sibling.md")]);
+
+	// `default` deletes ONLY `.changeset/default-same-owner.md`.
+	let default_deletable = select_deletable_stale_changeset_paths(
+		root,
+		&loaded,
+		&CohortSelector::Default,
+		&unsynced,
+		&all_stale,
+		&changeset_context,
+	);
+	assert_eq!(
+		default_deletable,
+		vec![root.join(".changeset/default-same-owner.md")]
+	);
+
+	// Rolling `frontend` has no same-owner unsynced history -> deletes nothing.
+	let frontend_deletable = select_deletable_stale_changeset_paths(
+		root,
+		&loaded,
+		&frontend,
+		&unsynced,
+		&all_stale,
+		&changeset_context,
+	);
+	assert!(frontend_deletable.is_empty());
+
+	// Legacy unconfigured workspace retains existing behavior (returns all stale paths).
+	let mut legacy_loaded = loaded.clone();
+	legacy_loaded.cohorts.clear();
+	legacy_loaded.resolved_cohorts.clear();
+	let legacy_deletable = select_deletable_stale_changeset_paths(
+		root,
+		&legacy_loaded,
+		&CohortSelector::Default,
+		&unsynced,
+		&all_stale,
+		&changeset_context,
+	);
+	assert_eq!(legacy_deletable, all_stale);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn prepare_cohort_release_execution_keeps_interim_guard_all_rolling_and_legacy_cut_paths() {
+	// 1. Configured workspace with a cut cohort is still blocked by the interim guard.
+	let cut_cohort_dir = tempfile::TempDir::new().expect("tempdir");
+	let cut_root = cut_cohort_dir.path();
+	init_unsynced_cohort_workspace(
+		cut_root,
+		&cohort_unsynced_config("rolling", Some("cut"), None, None),
+	);
+	write_unsynced_test_file(
+		cut_root,
+		".changeset/web.md",
+		"---\nweb: patch\n---\n\nFrontend change.\n",
+	);
+	let cut_loaded =
+		monochange_config::load_workspace_configuration_with_cohorts(cut_root).expect("load");
+	let frontend = CohortSelector::named("frontend").unwrap();
+	let guard_err = prepare_release_execution_with_loaded_for_cohort(
+		cut_root,
+		&cut_loaded,
+		&frontend,
+		true,
+		false,
+		false,
+	)
+	.await
+	.expect_err("interim cut guard must remain enforced")
+	.to_string();
+	assert!(
+		guard_err.contains("do not support `strategy = \"cut\"` yet"),
+		"unexpected guard error: {guard_err}"
+	);
+
+	// 2. All-rolling cohort workspace ignores unmerged tags and never touches sibling files.
+	let rolling_dir = tempfile::TempDir::new().expect("tempdir");
+	let rolling_root = rolling_dir.path();
+	init_unsynced_cohort_workspace(
+		rolling_root,
+		&cohort_unsynced_config("rolling", None, None, None),
+	);
+	let rolling_base = run_test_git(rolling_root, &["rev-parse", "HEAD"]);
+	let stray_unsynced = make_unsynced_published_record(
+		rolling_root,
+		"backend/v1.1.0",
+		"2026-06-01T00:00:00Z",
+		Some("backend"),
+		vec![PathBuf::from(".changeset/web.md")],
+		Vec::new(),
+		vec![sample_manifest_changelog(
+			"api",
+			ReleaseOwnerKind::Package,
+			monochange_core::DEFAULT_CHANGELOG_OUTPUT,
+			"crates/api/CHANGELOG.md",
+			"1.1.0",
+			"Stray backend tag",
+		)],
+	);
+	commit_unsynced_tag_record(
+		rolling_root,
+		&rolling_base,
+		"release/backend/v1.1.0",
+		&stray_unsynced,
+	);
+	run_test_git(rolling_root, &["checkout", "main"]);
+	write_unsynced_test_file(
+		rolling_root,
+		".changeset/web.md",
+		"---\nweb: patch\n---\n\nFrontend change.\n",
+	);
+	write_unsynced_test_file(
+		rolling_root,
+		".changeset/api.md",
+		"---\napi: patch\n---\n\nBackend change.\n",
+	);
+	let rolling_loaded =
+		monochange_config::load_workspace_configuration_with_cohorts(rolling_root).expect("load");
+	let rolling_exec = prepare_release_execution_with_loaded_for_cohort(
+		rolling_root,
+		&rolling_loaded,
+		&frontend,
+		false,
+		false,
+		false,
+	)
+	.await
+	.expect("prepare rolling cohort");
+	assert_eq!(rolling_exec.prepared_release.released_packages, vec!["web"]);
+	assert_eq!(
+		rolling_exec.prepared_release.deleted_changesets,
+		vec![PathBuf::from(".changeset/web.md")]
+	);
+	assert!(
+		rolling_root.join(".changeset/api.md").is_file(),
+		"sibling cohort changeset must remain untouched"
+	);
+	assert!(
+		!fs::read_to_string(rolling_root.join("crates/api/CHANGELOG.md"))
+			.expect("read api changelog")
+			.contains("Stray backend tag"),
+		"all-rolling cohort must not carry forward changelogs from stray tags"
+	);
+
+	// 3. Legacy unconfigured cut workspace skips consumed notes, carries forward changelogs,
+	//    and deletes stale consumed notes on `!dry_run`.
+	let legacy_dir = tempfile::TempDir::new().expect("tempdir");
+	let legacy_root = legacy_dir.path();
+	init_versioning_test_repo(legacy_root);
+	write_unsynced_test_file(
+		legacy_root,
+		"monochange.toml",
+		r#"[source]
+provider = "github"
+owner = "monochange"
+repo = "monochange"
+
+[source.pull_requests]
+strategy = "cut"
+base = "main"
+
+[package.core]
+path = "."
+type = "cargo"
+changelog = "CHANGELOG.md"
+"#,
+	);
+	write_unsynced_test_file(
+		legacy_root,
+		"Cargo.toml",
+		"[package]\nname = \"core\"\nversion = \"1.0.0\"\nedition = \"2021\"\n",
+	);
+	write_unsynced_test_file(legacy_root, "src/lib.rs", "");
+	write_unsynced_test_file(
+		legacy_root,
+		"CHANGELOG.md",
+		"# Changelog\n\n## 1.0.0\n\n- Initial\n",
+	);
+	let legacy_base = commit_synthetic_tree(legacy_root, "chore: initial legacy workspace");
+	let legacy_unsynced = make_unsynced_published_record(
+		legacy_root,
+		"v1.1.0",
+		"2026-06-01T00:00:00Z",
+		None,
+		vec![PathBuf::from(".changeset/stale.md")],
+		Vec::new(),
+		vec![sample_manifest_changelog(
+			"core",
+			ReleaseOwnerKind::Package,
+			monochange_core::DEFAULT_CHANGELOG_OUTPUT,
+			"CHANGELOG.md",
+			"1.1.0",
+			"Previous cut release",
+		)],
+	);
+	commit_unsynced_tag_record(
+		legacy_root,
+		&legacy_base,
+		"release/v1.1.0",
+		&legacy_unsynced,
+	);
+	run_test_git(legacy_root, &["checkout", "main"]);
+	write_unsynced_test_file(
+		legacy_root,
+		".changeset/stale.md",
+		"---\ncore: minor\n---\n\nAlready shipped in v1.1.0.\n",
+	);
+	write_unsynced_test_file(
+		legacy_root,
+		".changeset/fresh.md",
+		"---\ncore: patch\n---\n\nFresh patch.\n",
+	);
+	let legacy_loaded =
+		monochange_config::load_workspace_configuration_with_cohorts(legacy_root).expect("load");
+	let legacy_exec = prepare_release_execution_with_loaded_for_cohort(
+		legacy_root,
+		&legacy_loaded,
+		&CohortSelector::Default,
+		false,
+		false,
+		false,
+	)
+	.await
+	.expect("prepare legacy cut");
+	assert!(!legacy_root.join(".changeset/stale.md").exists());
+	assert!(!legacy_root.join(".changeset/fresh.md").exists());
+	let deleted = legacy_exec
+		.prepared_release
+		.deleted_changesets
+		.iter()
+		.cloned()
+		.collect::<BTreeSet<_>>();
+	assert_eq!(
+		deleted,
+		BTreeSet::from([
+			PathBuf::from(".changeset/fresh.md"),
+			PathBuf::from(".changeset/stale.md"),
+		])
+	);
+	let changelog_text =
+		fs::read_to_string(legacy_root.join("CHANGELOG.md")).expect("read changelog");
+	assert!(
+		changelog_text.contains("## 1.1.0") && changelog_text.contains("Previous cut release"),
+		"legacy cut must carry forward unsynced changelog: {changelog_text}"
+	);
+	assert!(
+		changelog_text.contains("Fresh patch"),
+		"legacy cut must include new release note: {changelog_text}"
+	);
+	assert!(
+		!changelog_text.contains("Already shipped in v1.1.0"),
+		"legacy cut must skip already-consumed changeset: {changelog_text}"
+	);
+}
