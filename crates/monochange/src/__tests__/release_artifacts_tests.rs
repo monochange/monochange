@@ -2826,10 +2826,7 @@ fn cohort_cut_bodies_obey_every_usable_limit(
 		untruncated.body.len() > untruncated_chars,
 		"non-ASCII release notes must make the byte length differ from the character count"
 	);
-	// The cohort header reservation always includes the extra newline needed
-	// outside the standard release heading, so `original_chars` is one above
-	// the untruncated request body rendered with that heading.
-	let expected_original_chars = untruncated_chars + 1;
+	let expected_original_chars = untruncated_chars;
 	let mut rejected = 0;
 	let mut truncated = 0;
 

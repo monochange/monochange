@@ -1589,13 +1589,14 @@ pub(crate) fn build_cohort_source_change_request(
 		);
 	}
 
-	let mut request = monochange_hosting::cohort::build_cohort_change_request_with_fingerprint(
-		source,
-		cohort,
-		upstreams,
-		fingerprint,
-		|bounded| build_source_change_request(bounded, manifest),
-	)?;
+	let mut request =
+		monochange_hosting::cohort::build_prepared_cohort_change_request_with_fingerprint(
+			source,
+			cohort,
+			upstreams,
+			fingerprint,
+			|bounded| build_source_change_request(bounded, manifest),
+		)?;
 	request.head_branch = monochange_hosting::cohort::cohort_release_branch(
 		&source.pull_requests.branch_prefix,
 		&manifest.command,
@@ -1649,25 +1650,25 @@ fn build_cohort_cut_change_request(
 	let mut bounded = source.clone();
 	bounded.pull_requests.max_body_chars = limit.map(|limit| limit.saturating_sub(reserved));
 
-	monochange_hosting::cohort::verify_cohort_body_limit(&bounded, cohort).map_err(|_| {
-		MonochangeError::Config(format!(
-			"`max_body_chars = {}` cannot hold the release cut of cohort `{cohort}`, whose status and metadata need {reserved} characters in addition to the release request header and marker; raise `max_body_chars`",
-			limit.unwrap_or_default()
-		))
-	})?;
+	let mut request =
+		monochange_hosting::cohort::build_prepared_cohort_change_request_with_fingerprint(
+			&bounded,
+			cohort,
+			upstreams,
+			fingerprint,
+			|bounded| {
+				let mut request = render_source_change_request(bounded, manifest);
+				request.body = disarm_quoted_markers(&request.body);
 
-	let mut request = monochange_hosting::cohort::build_cohort_change_request_with_fingerprint(
-		&bounded,
-		cohort,
-		upstreams,
-		fingerprint,
-		|bounded| {
-			let mut request = render_source_change_request(bounded, manifest);
-			request.body = disarm_quoted_markers(&request.body);
-
-			request
-		},
-	)?;
+				request
+			},
+		)
+		.map_err(|_| {
+			MonochangeError::Config(format!(
+				"`max_body_chars = {}` cannot hold the release cut of cohort `{cohort}`, whose status and metadata need {reserved} characters in addition to the release request header and marker; raise `max_body_chars`",
+				limit.unwrap_or_default()
+			))
+		})?;
 	apply_cut_to_request(&mut request, source, manifest, &metadata.cut);
 	request.body = format!("{banner}{}{marker}", request.body);
 

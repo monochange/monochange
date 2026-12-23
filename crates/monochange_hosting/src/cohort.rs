@@ -217,16 +217,38 @@ fn cohort_body_header(cohort: &CohortSelector) -> String {
 	format!("- cohort: `{cohort}`\n")
 }
 
-/// Characters the cohort header and marker need in any body layout.
+/// Whether `build` returns a custom body or a standard prepared-release body.
+///
+/// Custom builders keep the worst-case reservation because their body may need
+/// the extra newline of the nonstandard layout. Prepared-release builders know
+/// the provider rendered the standard heading, so they reserve only that
+/// layout and never add the nonstandard newline, even when truncation removes
+/// the heading.
+#[derive(Debug, Clone, Copy, Eq, PartialEq)]
+enum CohortBodyKind {
+	Custom,
+	Prepared,
+}
+
+/// Characters the cohort header and marker need in the nonstandard layout.
 ///
 /// Bodies without the standard heading separate the header with one more
-/// newline, so that layout decides the size.
+/// newline, so that layout decides the size. A standard prepared-release
+/// heading needs one character fewer.
 fn reserved_body_chars(cohort: &CohortSelector) -> usize {
+	reserved_body_chars_for(CohortBodyKind::Custom, cohort)
+}
+
+fn reserved_body_chars_for(kind: CohortBodyKind, cohort: &CohortSelector) -> usize {
 	let header = cohort_body_header(cohort);
 	let marker = render_cohort_metadata(cohort);
+	let extra_newlines = match kind {
+		CohortBodyKind::Custom => 3,
+		CohortBodyKind::Prepared => 2,
+	};
 
-	// The header's extra newline, and the blank line before the marker.
-	header.chars().count() + 3 + marker.chars().count()
+	// The extra newline before the body, and the blank line before the marker.
+	header.chars().count() + extra_newlines + marker.chars().count()
 }
 
 /// Check that the body limit leaves room for `cohort`'s header and marker.
@@ -241,8 +263,14 @@ pub fn verify_cohort_body_limit(
 	source: &SourceConfiguration,
 	cohort: &CohortSelector,
 ) -> MonochangeResult<()> {
-	let reserved = reserved_body_chars(cohort);
+	verify_cohort_body_limit_with_reserved(source, cohort, reserved_body_chars(cohort))
+}
 
+fn verify_cohort_body_limit_with_reserved(
+	source: &SourceConfiguration,
+	cohort: &CohortSelector,
+	reserved: usize,
+) -> MonochangeResult<()> {
 	match body_limit(source) {
 		Some(limit) if limit < reserved => {
 			let scope = cohort.as_named().map_or_else(
@@ -365,11 +393,70 @@ pub fn build_cohort_change_request_with_fingerprint(
 	fingerprint: Option<&CohortFingerprint>,
 	build: impl FnOnce(&SourceConfiguration) -> SourceChangeRequest,
 ) -> MonochangeResult<SourceChangeRequest> {
-	verify_cohort_body_limit(source, cohort)?;
+	build_cohort_change_request_for_kind(
+		CohortBodyKind::Custom,
+		source,
+		cohort,
+		upstreams,
+		fingerprint,
+		build,
+	)
+}
 
-	let limit = body_limit(source).unwrap_or(usize::MAX);
-	let mut reserved = reserved_body_chars(cohort);
-	let pending = render_pending_upstreams(upstreams, limit - reserved);
+/// Build a cohort's release pull request from a standard prepared release body.
+///
+/// `build` must return a body rendered by the standard provider release
+/// renderer, such as [`crate::release_pull_request_body_for_source`], which
+/// starts with the `## Prepared release` heading before any limit truncates it.
+/// The body limit then reserves only the standard header layout, so an
+/// exact-fit prepared request stays untruncated and a body whose heading is
+/// lost still uses the same overhead. Custom body builders should keep using
+/// [`build_cohort_change_request_with_fingerprint`], which reserves room for
+/// the nonstandard layout instead.
+///
+/// The marker only names the cohort without a fingerprint, or when the body
+/// limit cannot hold one next to the cohort's name and upstream cohorts.
+///
+/// `source` must be the cohort's effective source, and `build` must respect the
+/// body limit on the source it receives, which is reduced by the space the
+/// cohort text needs.
+///
+/// # Errors
+///
+/// Returns [`MonochangeError::Config`] before calling `build` when the body
+/// limit cannot hold the cohort's release request header and marker.
+pub fn build_prepared_cohort_change_request_with_fingerprint(
+	source: &SourceConfiguration,
+	cohort: &CohortSelector,
+	upstreams: &PendingUpstreamCohorts,
+	fingerprint: Option<&CohortFingerprint>,
+	build: impl FnOnce(&SourceConfiguration) -> SourceChangeRequest,
+) -> MonochangeResult<SourceChangeRequest> {
+	build_cohort_change_request_for_kind(
+		CohortBodyKind::Prepared,
+		source,
+		cohort,
+		upstreams,
+		fingerprint,
+		build,
+	)
+}
+
+fn build_cohort_change_request_for_kind(
+	kind: CohortBodyKind,
+	source: &SourceConfiguration,
+	cohort: &CohortSelector,
+	upstreams: &PendingUpstreamCohorts,
+	fingerprint: Option<&CohortFingerprint>,
+	build: impl FnOnce(&SourceConfiguration) -> SourceChangeRequest,
+) -> MonochangeResult<SourceChangeRequest> {
+	let base_reserved = reserved_body_chars_for(kind, cohort);
+	verify_cohort_body_limit_with_reserved(source, cohort, base_reserved)?;
+
+	let limit = body_limit(source);
+	let limit_chars = limit.unwrap_or(usize::MAX);
+	let mut reserved = base_reserved;
+	let pending = render_pending_upstreams(upstreams, limit_chars - reserved);
 	reserved += pending.chars().count();
 	let mut marker = render_cohort_metadata(cohort);
 
@@ -377,27 +464,35 @@ pub fn build_cohort_change_request_with_fingerprint(
 		let detailed = render_cohort_metadata_with_fingerprint(cohort, fingerprint);
 		let with_fingerprint = reserved - marker.chars().count() + detailed.chars().count();
 
-		if with_fingerprint <= limit {
+		if with_fingerprint <= limit_chars {
 			reserved = with_fingerprint;
 			marker = detailed;
 		}
 	}
 
+	let header = format!("{}{pending}", cohort_body_header(cohort));
 	let mut bounded = source.clone();
-	bounded.pull_requests.max_body_chars =
-		body_limit(source).map(|limit| limit.saturating_sub(reserved));
+	bounded.pull_requests.max_body_chars = limit.map(|limit| limit.saturating_sub(reserved));
 
 	let mut request = build(&bounded);
-	let header = format!("{}{pending}", cohort_body_header(cohort));
+	let returned_standard = request
+		.body
+		.strip_prefix(PREPARED_RELEASE_HEADING)
+		.is_some();
+	let actual_reserved = match (kind, returned_standard) {
+		(CohortBodyKind::Custom, true) => reserved - 1,
+		_ => reserved,
+	};
 
 	request.body = match request.body.strip_prefix(PREPARED_RELEASE_HEADING) {
 		Some(rest) => format!("{PREPARED_RELEASE_HEADING}{header}{rest}\n\n{marker}"),
+		None if kind == CohortBodyKind::Prepared => format!("{header}{}\n\n{marker}", request.body),
 		None => format!("{header}\n{}\n\n{marker}", request.body),
 	};
 
 	if let Some(truncation) = request.body_truncation.as_mut() {
 		truncation.max_chars += reserved;
-		truncation.original_chars += reserved;
+		truncation.original_chars += actual_reserved;
 	}
 
 	Ok(request)
