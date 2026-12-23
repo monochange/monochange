@@ -39,7 +39,7 @@ inputs = [{ name = "refresh", type = "boolean", default = false }]
 
 A dry run does not look for the pull request, and a cohort with nothing to release still closes it.
 
-- `PrepareRelease` has already updated versions and changelogs and deleted changesets when the check runs. The files stay uncommitted in the working tree. Restore them before you prepare another release from the same checkout: without its changesets, the cohort looks like it has nothing to release, and its pull request is closed. Jobs with a fresh checkout are not affected.
+- `PrepareRelease` has already updated versions and changelogs and deleted changesets when the check runs. These files stay uncommitted in the working tree. Running the same command again reuses the prepared release while the commit, configuration, and files stay the same. Once any of them changes, the release is prepared again without the deleted changesets, and the pull request is closed if the cohort has no others. Restore the files before then, or use a fresh checkout for each run, as CI jobs do.
 - File contents in the pull request are not compared, so a release commit that was amended by hand but kept its message is left as it is. Use `--refresh` to replace it.
 
 The release cohorts section of the configuration guide describes these conditions.

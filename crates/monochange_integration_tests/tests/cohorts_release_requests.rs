@@ -4,6 +4,7 @@
 //! hosted backend writes the commits. Tests of the local backend push to a bare
 //! repository in a temporary directory.
 
+use std::ffi::OsStr;
 use std::io::Write;
 use std::path::Path;
 use std::path::PathBuf;
@@ -40,6 +41,35 @@ fn fixture_path(relative: &str) -> PathBuf {
 		.join(relative)
 }
 
+/// Run `program` in `root` without the developer's git settings or identity, and
+/// without variables that point git at another repository.
+fn isolated_command(program: impl AsRef<OsStr>, root: &Path) -> Command {
+	let mut command = Command::new(program);
+
+	for variable in [
+		"GIT_DIR",
+		"GIT_WORK_TREE",
+		"GIT_COMMON_DIR",
+		"GIT_INDEX_FILE",
+		"GIT_OBJECT_DIRECTORY",
+		"GIT_ALTERNATE_OBJECT_DIRECTORIES",
+	] {
+		command.env_remove(variable);
+	}
+
+	let no_config = if cfg!(windows) { "NUL" } else { "/dev/null" };
+	command
+		.current_dir(root)
+		.env("GIT_CONFIG_GLOBAL", no_config)
+		.env("GIT_CONFIG_NOSYSTEM", "1")
+		.env("GIT_AUTHOR_NAME", "Test User")
+		.env("GIT_AUTHOR_EMAIL", "test@example.com")
+		.env("GIT_COMMITTER_NAME", "Test User")
+		.env("GIT_COMMITTER_EMAIL", "test@example.com");
+
+	command
+}
+
 /// Copy the workspace fixture with `overlays` on top into a fresh repository
 /// whose only commit is on `main`.
 fn workspace(overlays: &[&str]) -> TempDir {
@@ -61,10 +91,17 @@ fn workspace(overlays: &[&str]) -> TempDir {
 	tempdir
 }
 
-/// Push another commit with the files of `overlay` to `main` of a [`workspace`].
+/// Like [`workspace`], with a later commit on `main` that has the files of
+/// `overlay`.
 fn later_workspace(overlays: &[&str], overlay: &str) -> TempDir {
 	let tempdir = workspace(overlays);
-	let root = tempdir.path();
+	commit_overlay(tempdir.path(), overlay);
+
+	tempdir
+}
+
+/// Commit the files of `overlay`, and nothing else, to `main`.
+fn commit_overlay(root: &Path, overlay: &str) {
 	let overlay = fixture_path(overlay);
 	copy_directory(&overlay, root);
 	let mut files = Vec::new();
@@ -80,8 +117,6 @@ fn later_workspace(overlays: &[&str], overlay: &str) -> TempDir {
 
 	import_commit(root, "from refs/heads/main^0\n", &files);
 	git(root, &["read-tree", "HEAD"]);
-
-	tempdir
 }
 
 fn collect_files(directory: &Path, files: &mut Vec<PathBuf>) {
@@ -119,8 +154,7 @@ fn import_commit(root: &Path, parent: &str, files: &[PathBuf]) {
 		stream.push(b'\n');
 	}
 
-	let mut import = Command::new("git")
-		.current_dir(root)
+	let mut import = isolated_command("git", root)
 		.args(["fast-import", "--quiet"])
 		.stdin(Stdio::piped())
 		.spawn()
@@ -267,8 +301,7 @@ impl Host {
 	}
 
 	fn run(&self, root: &Path, args: &[&str]) -> Output {
-		Command::new(get_cargo_bin("monochange"))
-			.current_dir(root)
+		isolated_command(get_cargo_bin("monochange"), root)
 			.env("NO_COLOR", "1")
 			.env("MONOCHANGE_NO_PROGRESS", "1")
 			.env("MONOCHANGE_RELEASE_DATE", "2026-09-10")
@@ -1072,9 +1105,6 @@ fn add_remote(root: &Path) -> TempDir {
 		.unwrap_or_else(|| panic!("remote path"));
 	git(remote.path(), &["init", "--quiet", "--bare"]);
 	git(root, &["remote", "add", "origin", path]);
-	git(root, &["config", "user.name", "monochange-tests"]);
-	git(root, &["config", "user.email", "tests@example.com"]);
-	git(root, &["config", "commit.gpgsign", "false"]);
 
 	remote
 }
@@ -1125,6 +1155,34 @@ fn current_release_requests_are_left_alone(#[case] command: &str) {
 		"{text}"
 	);
 	host.assert_no_writes();
+}
+
+/// The files that a skipped release leaves behind only work for the same commit.
+/// After `main` moved, the release is prepared again without the changesets that
+/// the first run deleted, so the cohort has nothing to release.
+#[test]
+fn a_moved_checkout_with_prepared_files_closes_the_release_request() {
+	let host = Host::new(&every_cohort_pull());
+	let root = workspace(&["current-request"]);
+	let root = root.path();
+	serve_published_pull(&host, root, "hosted");
+	let args = ["run", "hosted", "--cohort", "backend", "--format", "json"];
+
+	for _ in 0..2 {
+		let report = host.run_json(root, &args);
+		assert_eq!(report["current_release_request"]["number"], 7);
+		host.assert_no_writes();
+	}
+
+	commit_overlay(root, "unrelated-source");
+	let report = host.run_json(root, &args);
+
+	assert_eq!(report.get("current_release_request"), None);
+	assert_eq!(report["empty_cohort"]["outcome"]["operation"], "closed");
+	assert_eq!(
+		take(&host.pull_updates),
+		vec![json!({ "state": "closed", "path": "/repos/acme/cohorts/pulls/2" })]
+	);
 }
 
 /// The hosted app's own commit and release request must match what a later run

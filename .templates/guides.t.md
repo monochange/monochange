@@ -787,7 +787,7 @@ inputs = [{ name = "refresh", type = "boolean", default = false }]
 ```
 
 - File contents are not compared. A release commit that was amended by hand but kept its message counts as current until you use `--refresh`.
-- `PrepareRelease` still writes locally before the check: versions, changelogs, and deleted changesets stay uncommitted in the checkout. Use a fresh checkout for each run, as CI jobs do, or restore those files first. Otherwise a later run can find no changesets and close the pull request.
+- `PrepareRelease` still writes locally before the check: versions, changelogs, and deleted changesets stay uncommitted in the checkout. Running the same command again reuses that prepared release as long as the commit, configuration, and files stay the same. Once any of them changes, it prepares again without the deleted changesets, and closes the pull request if the cohort has no others. Use a fresh checkout for each run, as CI jobs do, or restore those files first.
 
 monochange refuses to write a release request when a command name would put the `default` cohort on a named cohort's branch, when another cohort's release branch is checked out (including the `default` cohort's `<branch_prefix>/<command>` branch), or when `max_body_chars` is too small for the cohort line and marker in the pull request body.
 
