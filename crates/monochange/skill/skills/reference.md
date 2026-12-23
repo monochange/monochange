@@ -67,6 +67,32 @@ Prefer `monochange publish readiness`, `monochange publish placeholder`, and `mo
 
 Use `mode = "external"` for private registries or custom CI publication pipelines.
 
+### Require the whole release to be ready
+
+<!-- {=publishWholeReleaseGate} -->
+
+Run this gate in CI after the release commit and before any publish step. It does not publish anything.
+
+```bash
+set -euo pipefail
+
+mkdir -p .monochange/local
+readiness=.monochange/local/readiness.json
+plan=.monochange/local/publish-plan.json
+
+monochange publish readiness --from HEAD --cross-cohort-dependencies block --format json --output "$readiness"
+jq -e '.status == "ready"' "$readiness" >/dev/null
+monochange step plan-publish-rate-limits --mode publish --readiness "$readiness" --format json > "$plan"
+```
+
+Omit `--package` from both commands to cover every package in the recorded release. The saved report tells the planner which packages are approved, so do not keep a second package list.
+
+Always check the top-level `status`, because `monochange publish readiness` can succeed when the status is `blocked`. Upstream versions missing from their registry, failed registry lookups, and packages with `mode = "external"` all block the release. A check for one kind of finding lets the others through.
+
+This gate is stricter than the planner on purpose. The planner checks readiness again and keeps only packages that are ready in both the saved and the fresh report, so on its own it can plan the ready part of a blocked release. Without `--cross-cohort-dependencies block`, unconfirmed versions from other cohorts are only warnings.
+
+<!-- {/publishWholeReleaseGate} -->
+
 ## Frozen release cuts, CI gatekeeper, and feedback
 
 - **Frozen release cuts (`strategy = "cut"`)**: isolate shipping from continuous merges on `main`, then sync bookkeeping back with `monochange step sync-release` / `monochange step open-sync-request`. See [release-workflows.md](./release-workflows.md).
