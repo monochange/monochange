@@ -1744,9 +1744,9 @@ pub(crate) async fn find_current_cohort_request_for_source(
 	cohort: &monochange_core::cohort::CohortSelector,
 	base_commit: &str,
 ) -> MonochangeResult<Option<u64>> {
-	match source.provider {
+	match (source.provider, request, cohort, base_commit) {
 		#[cfg(feature = "github")]
-		SourceProvider::GitHub => {
+		(SourceProvider::GitHub, request, cohort, base_commit) => {
 			github_provider::find_current_cohort_pull_request(
 				source,
 				request,
