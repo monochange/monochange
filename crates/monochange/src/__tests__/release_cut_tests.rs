@@ -1695,15 +1695,11 @@ fn cohort_record_relative_path(
 	root: &Path,
 	record: &monochange_core::cohort::CohortReleaseRecord,
 ) -> PathBuf {
-	let base_paths = ReleasePaths::from_record(root, &record.record);
-	match record.cohort.as_deref() {
-		Some(cohort_id) => {
-			PathBuf::from(".monochange/releases")
-				.join(format!("{cohort_id}-{}", base_paths.hash))
-				.join("release.json")
-		}
-		None => base_paths.relative,
-	}
+	let selector = match record.cohort.as_deref() {
+		Some(cohort_id) => CohortSelector::named(cohort_id).unwrap(),
+		None => CohortSelector::Default,
+	};
+	ReleasePaths::from_record_for_cohort(root, &record.record, &selector).relative
 }
 
 fn write_cohort_release_record_and_commit(
@@ -2285,4 +2281,144 @@ async fn cohort_banner_filters_moved_ownership_consumed_notes_and_keeps_handoffs
 	.await;
 	// `default`'s only changeset was consumed, leaving 0 commits and 0 pending notes.
 	assert_cohort_banner(root, &cut_base, "default", 0, &[]).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn unsupported_tagged_record_fails_all_cohort_banner_while_scoped_and_default_skip_it() {
+	let (repo, cut_base) = init_cohort_repo();
+	let root = repo.path();
+	let api = changeset("api");
+	let backend = CohortSelector::named("backend").unwrap();
+
+	commit_files(root, &[(".changeset/pending-api.md", api.as_str())]);
+
+	// Single unsupported tagged release record (exercises the single-candidate path).
+	run_git(root, &["checkout", "--detach", "main"]);
+	let mut unsupported_value = serde_json::to_value(sample_release_record(
+		"9.0.0",
+		"unsupported/v9.0.0",
+		"2026-06-03T00:00:00Z",
+		Some(&cut_base),
+		None,
+		Vec::new(),
+		"## 9.0.0\n",
+	))
+	.unwrap();
+	unsupported_value["schema_version"] = serde_json::json!("99.0");
+	let unsupported_path = root.join(".monochange/releases/unsupported/release.json");
+	std::fs::create_dir_all(unsupported_path.parent().unwrap()).unwrap();
+	std::fs::write(
+		&unsupported_path,
+		serde_json::to_string_pretty(&unsupported_value).unwrap(),
+	)
+	.unwrap();
+	run_git(root, &["add", "-A"]);
+	run_git(root, &["commit", "-m", "chore(release): unsupported"]);
+	run_git(root, &["tag", "unsupported/v9.0.0"]);
+	run_git(root, &["checkout", "main"]);
+
+	let single_tags = vec!["unsupported/v9.0.0".to_string()];
+	let single_all_err = collect_unsynced_published_releases_all_cohorts(root, &single_tags)
+		.await
+		.unwrap_err()
+		.to_string();
+	assert!(
+		single_all_err.contains("unsupported schema_version 99.0"),
+		"{single_all_err}"
+	);
+	let single_banner_err = try_cohort_banner(root, &cut_base, "backend")
+		.await
+		.unwrap_err()
+		.to_string();
+	assert!(
+		single_banner_err.contains("unsupported schema_version 99.0"),
+		"{single_banner_err}"
+	);
+	assert!(
+		collect_unsynced_published_releases(root, &single_tags)
+			.await
+			.unwrap()
+			.is_empty()
+	);
+	assert!(
+		collect_unsynced_published_releases_for_cohort(root, &single_tags, &backend)
+			.await
+			.unwrap()
+			.is_empty()
+	);
+
+	// Add valid default and backend releases alongside the unsupported tag
+	// (exercises the concurrent JoinSet path).
+	run_git(root, &["checkout", "--detach", "main"]);
+	let default_record = monochange_core::cohort::CohortReleaseRecord::from(sample_release_record(
+		"1.1.0",
+		"v1.1.0",
+		"2026-06-01T00:00:00Z",
+		Some(&cut_base),
+		None,
+		Vec::new(),
+		"## 1.1.0\n",
+	));
+	write_cohort_release_record_and_commit(root, &default_record, "chore(release): v1.1.0");
+	run_git(root, &["tag", "v1.1.0"]);
+
+	run_git(root, &["checkout", "--detach", "main"]);
+	let mut backend_record =
+		monochange_core::cohort::CohortReleaseRecord::from(sample_release_record(
+			"2.0.0",
+			"backend/v2.0.0",
+			"2026-06-02T00:00:00Z",
+			Some(&cut_base),
+			None,
+			Vec::new(),
+			"## 2.0.0\n",
+		));
+	backend_record.cohort = Some("backend".to_string());
+	write_cohort_release_record_and_commit(root, &backend_record, "chore(release): backend 2.0.0");
+	run_git(root, &["tag", "backend/v2.0.0"]);
+	run_git(root, &["checkout", "main"]);
+
+	let mixed_tags = vec![
+		"unsupported/v9.0.0".to_string(),
+		"v1.1.0".to_string(),
+		"backend/v2.0.0".to_string(),
+	];
+	let mixed_all_err = collect_unsynced_published_releases_all_cohorts(root, &mixed_tags)
+		.await
+		.unwrap_err()
+		.to_string();
+	assert!(
+		mixed_all_err.contains("unsupported schema_version 99.0"),
+		"{mixed_all_err}"
+	);
+	let mixed_banner_err = try_cohort_banner(root, &cut_base, "backend")
+		.await
+		.unwrap_err()
+		.to_string();
+	assert!(
+		mixed_banner_err.contains("unsupported schema_version 99.0"),
+		"{mixed_banner_err}"
+	);
+
+	let default_valid = collect_unsynced_published_releases(root, &mixed_tags)
+		.await
+		.unwrap();
+	assert_eq!(
+		default_valid
+			.iter()
+			.map(|item| item.tag_name.as_str())
+			.collect::<Vec<_>>(),
+		vec!["v1.1.0"]
+	);
+
+	let backend_valid = collect_unsynced_published_releases_for_cohort(root, &mixed_tags, &backend)
+		.await
+		.unwrap();
+	assert_eq!(
+		backend_valid
+			.iter()
+			.map(|item| item.tag_name.as_str())
+			.collect::<Vec<_>>(),
+		vec!["backend/v2.0.0"]
+	);
 }

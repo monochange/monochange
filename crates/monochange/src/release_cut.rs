@@ -161,6 +161,17 @@ async fn probe_unsynced_release_commit(
 	}
 }
 
+fn resolve_unsynced_probe_result(
+	result: MonochangeResult<Option<monochange_core::cohort::CohortReleaseRecordDiscovery>>,
+	strict_errors: bool,
+) -> MonochangeResult<Option<monochange_core::cohort::CohortReleaseRecordDiscovery>> {
+	match result {
+		Ok(discovery) => Ok(discovery),
+		Err(error) if strict_errors => Err(error),
+		Err(_) => Ok(None),
+	}
+}
+
 async fn collect_unsynced_published_releases_with_scope(
 	root: &Path,
 	sorted_tags: &[String],
@@ -170,6 +181,7 @@ async fn collect_unsynced_published_releases_with_scope(
 		return Ok(Vec::new());
 	}
 
+	let strict_errors = cohort.is_none();
 	let (merged_tags, tag_commits) = tokio::try_join!(
 		git_merged_tags(root, "HEAD"),
 		crate::git_support::load_tag_commit_map(root),
@@ -201,9 +213,8 @@ async fn collect_unsynced_published_releases_with_scope(
 	let mut discoveries = Vec::with_capacity(candidates.len());
 	if candidates.len() <= 1 {
 		for (tag, commit_sha) in candidates {
-			if let Some(discovery) =
-				probe_unsynced_release_commit(root, &tag, &commit_sha, cohort).await?
-			{
+			let res = probe_unsynced_release_commit(root, &tag, &commit_sha, cohort).await;
+			if let Some(discovery) = resolve_unsynced_probe_result(res, strict_errors)? {
 				discoveries.push((tag, discovery));
 			}
 		}
@@ -244,15 +255,20 @@ async fn collect_unsynced_published_releases_with_scope(
 				});
 			}
 
-			let (index, tag, res) = joined.map_err(|error| {
-				MonochangeError::Io(format!("failed to join release record probe task: {error}"))
-			})?;
-			probe_results.push((index, tag, res));
+			match joined {
+				Ok((index, tag, res)) => probe_results.push((index, tag, res)),
+				Err(error) if strict_errors => {
+					return Err(MonochangeError::Io(format!(
+						"failed to join release record probe task: {error}"
+					)));
+				}
+				Err(_) => {}
+			}
 		}
 
 		probe_results.sort_by_key(|(index, ..)| *index);
 		for (_, tag, res) in probe_results {
-			if let Some(discovery) = res? {
+			if let Some(discovery) = resolve_unsynced_probe_result(res, strict_errors)? {
 				discoveries.push((tag, discovery));
 			}
 		}
@@ -271,23 +287,20 @@ async fn collect_unsynced_published_releases_with_scope(
 			continue;
 		}
 
-		let record_paths = ReleasePaths::from_record(root, &record);
-		let expected_record_path = match cohort.as_deref() {
+		let record_cohort = match cohort.as_deref() {
 			Some(cohort_id) => {
-				monochange_core::cohort::validate_cohort_id(cohort_id).map_err(|error| {
+				CohortSelector::named(cohort_id).map_err(|error| {
 					MonochangeError::Discovery(format!(
 						"release record in commit {} has invalid cohort id: {error}",
 						crate::short_commit_sha(&discovery.record_commit)
 					))
-				})?;
-				PathBuf::from(".monochange/releases")
-					.join(format!("{cohort_id}-{}", record_paths.hash))
-					.join("release.json")
+				})?
 			}
-			None => record_paths.relative,
+			None => CohortSelector::Default,
 		};
+		let record_paths = ReleasePaths::from_record_for_cohort(root, &record, &record_cohort);
 		let record_relative =
-			repository_relative_path(root, &expected_record_path, "read a release record")?;
+			repository_relative_path(root, &record_paths.relative, "read a release record")?;
 
 		unsynced.push(PublishedReleaseRecord {
 			tag_name: tag,

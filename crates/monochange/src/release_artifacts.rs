@@ -2294,11 +2294,20 @@ impl ReleasePaths {
 	///
 	/// Use this when you have the record in hand to avoid rebuilding it.
 	pub fn from_record(root: &Path, record: &ReleaseRecord) -> Self {
-		Self::from_targets_and_cohort(
+		Self::from_record_for_cohort(
 			root,
-			&record.release_targets,
+			record,
 			&monochange_core::cohort::CohortSelector::Default,
 		)
+	}
+
+	/// Compute paths from an already-built `ReleaseRecord` for `cohort`.
+	pub fn from_record_for_cohort(
+		root: &Path,
+		record: &ReleaseRecord,
+		cohort: &monochange_core::cohort::CohortSelector,
+	) -> Self {
+		Self::from_targets_and_cohort(root, &record.release_targets, cohort)
 	}
 
 	/// Compute paths directly from a `ReleaseManifest` for `cohort`.
