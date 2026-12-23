@@ -207,6 +207,16 @@ cross_cohort_bumps = "handoff"
 			"contains non-canonical target metadata for `web`",
 		),
 		(
+			"change type with patch bump",
+			"---\nweb:\n  bump: patch\n  type: fix\n  caused_by:\n    - api\n---\n\n# Updated `api` to 1.1.0\n",
+			"contains non-canonical target metadata for `web`",
+		),
+		(
+			"change type inferring patch bump",
+			"---\nweb:\n  type: fix\n  caused_by:\n    - api\n---\n\n# Updated `api` to 1.1.0\n",
+			"contains non-canonical target metadata for `web`",
+		),
+		(
 			"extra body details",
 			"---\nweb:\n  bump: patch\n  caused_by:\n    - api\n---\n\n# Updated `api` to 1.1.0\n\nExtra details.\n",
 			"does not match canonical generated handoff format",
