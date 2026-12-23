@@ -755,6 +755,52 @@ async fn deleted_release_files_select_the_cohorts_that_wrote_them() {
 }
 
 #[tokio::test]
+async fn former_cargo_workspaces_are_read_from_the_compared_commit() {
+	let tempdir = workspace();
+	let root = tempdir.path();
+	let changes = WorkspaceChanges {
+		previous_blobs: BTreeMap::from([
+			("Cargo.toml".to_string(), Some(BLOB.to_string())),
+			("crates/Cargo.toml".to_string(), None),
+		]),
+	};
+	let unchanged = WorkspaceChanges::default();
+
+	// Git has no such blob, so the earlier manifest may have been a workspace.
+	assert!(was_cargo_workspace(root, &changes, "Cargo.toml").await);
+	assert!(!was_cargo_workspace(root, &changes, "crates/Cargo.toml").await);
+	assert!(was_cargo_workspace(root, &unchanged, "Cargo.toml").await);
+	assert!(!was_cargo_workspace(root, &unchanged, "crates/api/Cargo.toml").await);
+	assert!(!was_cargo_workspace(root, &unchanged, "missing/Cargo.toml").await);
+}
+
+#[tokio::test]
+async fn a_lost_cargo_root_selects_the_releases_below_it() {
+	let tempdir = workspace();
+	let root = tempdir.path();
+	let expected = vec![
+		("default", vec![AffectedReasonKind::ReleaseFiles]),
+		("backend", vec![AffectedReasonKind::ReleaseFiles]),
+		("sdk", vec![AffectedReasonKind::ReleaseFiles]),
+	];
+	write(root, "Cargo.toml", "[workspace");
+
+	assert_eq!(selected(&report(root, "HEAD").await), expected);
+
+	fs::remove_file(root.join("Cargo.toml")).expect("remove the workspace manifest");
+	let lost = report(root, "HEAD").await;
+
+	assert_eq!(selected(&lost), expected);
+	assert_eq!(lost.cohorts[0].reasons[0].paths, vec!["Cargo.toml"]);
+
+	// It was no workspace at the compared commit any more.
+	commit_all(root, "remove the workspace manifest");
+	write(root, "Cargo.toml", "[profile.release]\nlto = true\n");
+
+	assert_eq!(selected(&report(root, "HEAD").await), vec![]);
+}
+
+#[tokio::test]
 async fn unreadable_earlier_changesets_select_every_cohort_and_say_why() {
 	let tempdir = workspace();
 	let root = tempdir.path();

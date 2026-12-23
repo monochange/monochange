@@ -61,6 +61,7 @@ use crate::workspace_ops::discover_release_workspace;
 use crate::workspace_ops::package_config_id;
 use crate::workspace_ops::preview_cohort_release_read_only;
 
+const CARGO_MANIFEST: &str = "Cargo.toml";
 const CONFIG_PATH: &str = "monochange.toml";
 const CHANGESET_DIR: &str = ".changeset";
 const RELEASE_RECORD_DIR: &str = ".monochange/releases/";
@@ -638,12 +639,15 @@ async fn release_reasons(
 	let cohort_id = cohort.id();
 	let execution = preview_cohort_release_read_only(root, loaded, cohort).await?;
 	let discovery = discover_release_workspace(root, &loaded.configuration)?;
-	let release = PlannedRelease::new(root, loaded, cohort_id, &execution, &discovery);
+	let mut release = PlannedRelease::new(root, loaded, cohort_id, &execution, &discovery);
 
 	// Without a release there is no release request to keep current.
 	if release.releasing.is_empty() {
 		return Ok(Vec::new());
 	}
+
+	let former_cargo_roots = release.former_cargo_roots(changes).await;
+	release.written_paths.extend(former_cargo_roots);
 
 	let pending = PendingUpstreams::new(
 		root,
@@ -829,7 +833,7 @@ impl<'a> PlannedRelease<'a> {
 			// The root manifest may hold the version or the constraints that
 			// this release updates.
 			if package.ecosystem == Ecosystem::Cargo {
-				written_paths.insert(path_key(root, &package.workspace_root.join("Cargo.toml")));
+				written_paths.insert(path_key(root, &package.workspace_root.join(CARGO_MANIFEST)));
 			}
 
 			let values = configuration
@@ -869,6 +873,50 @@ impl<'a> PlannedRelease<'a> {
 			written_paths,
 			versioned_patterns,
 		}
+	}
+
+	/// List the changed manifests that were the workspace root of a releasing
+	/// Cargo package at the compared commit.
+	///
+	/// Discovery only finds the current root. When the manifest was deleted, is
+	/// invalid, or lost its `[workspace]` table, discovery falls back to an outer
+	/// workspace or to the package itself.
+	async fn former_cargo_roots(&self, changes: &WorkspaceChanges) -> BTreeSet<String> {
+		let mut roots = BTreeSet::new();
+		let mut checked = BTreeSet::new();
+		let may_have_lost_root = changes.paths().any(|path| {
+			Path::new(path).ends_with(CARGO_MANIFEST) && !self.written_paths.contains(path)
+		});
+
+		if !may_have_lost_root {
+			return roots;
+		}
+
+		for package in &self.releasing {
+			if package.ecosystem != Ecosystem::Cargo {
+				continue;
+			}
+
+			let manifest = path_key(self.root, &package.manifest_path);
+
+			// Like discovery, stop at the nearest workspace.
+			for directory in Path::new(&manifest).ancestors().skip(1) {
+				let path = path_key(self.root, &directory.join(CARGO_MANIFEST));
+
+				if checked.insert(path.clone())
+					&& was_cargo_workspace(self.root, changes, &path).await
+				{
+					roots.insert(path.clone());
+				}
+
+				if roots.contains(&path) {
+					break;
+				}
+			}
+		}
+
+		roots.retain(|path| changes.contains(path));
+		roots
 	}
 
 	/// Return whether the release writes `path`, or did before it was deleted.
@@ -1020,6 +1068,25 @@ async fn reads_changed_manifest(
 		package_references(before_manifest.as_ref(), &before, name)
 			!= package_references(after_manifest.as_ref(), &after, name)
 	})
+}
+
+/// Return whether the manifest at `path` declared a Cargo workspace at the
+/// compared commit. A version that git cannot provide counts as one.
+async fn was_cargo_workspace(root: &Path, changes: &WorkspaceChanges, path: &str) -> bool {
+	let contents = if changes.contains(path) {
+		changes.previous_contents(root, path).await
+	} else {
+		fs::read_to_string(root.join(path)).map_or(PreviousContents::Absent, PreviousContents::Text)
+	};
+
+	match contents {
+		PreviousContents::Absent => false,
+		PreviousContents::Text(contents) => {
+			parse_manifest(path, &contents)
+				.is_some_and(|manifest| manifest.get("workspace").is_some())
+		}
+		PreviousContents::Unreadable => true,
+	}
 }
 
 /// Return whether a manifest's own version changed. A format without a known
