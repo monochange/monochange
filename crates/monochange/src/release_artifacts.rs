@@ -1738,22 +1738,35 @@ pub(crate) async fn find_active_cut_pull_request_for_source(
 
 /// Find the open release request of `cohort` that publishing `request` would
 /// leave as it is. Providers that cannot tell never return one.
+///
+/// `backend` is the one that publishes the release request, which can differ from
+/// the one that commits the release.
 pub(crate) async fn find_current_cohort_request_for_source(
 	source: &SourceConfiguration,
 	request: &SourceChangeRequest,
 	cohort: &monochange_core::cohort::CohortSelector,
 	base_commit: &str,
+	backend: ReleaseBackend,
 ) -> MonochangeResult<Option<u64>> {
-	match (source.provider, request, cohort, base_commit) {
+	match (source.provider, request, cohort, base_commit, backend) {
 		#[cfg(feature = "github")]
-		(SourceProvider::GitHub, request, cohort, base_commit) => {
-			github_provider::find_current_cohort_pull_request(
-				source,
-				request,
-				cohort,
-				Some(base_commit),
-			)
-			.await
+		(SourceProvider::GitHub, request, cohort, base_commit, backend) => {
+			let base_sha = Some(base_commit);
+
+			match backend {
+				ReleaseBackend::Local => {
+					github_provider::find_current_cohort_pull_request(
+						source, request, cohort, base_sha,
+					)
+					.await
+				}
+				ReleaseBackend::Hosted => {
+					github_provider::find_current_hosted_cohort_pull_request(
+						source, request, cohort, base_sha,
+					)
+					.await
+				}
+			}
 		}
 		_ => Ok(None),
 	}

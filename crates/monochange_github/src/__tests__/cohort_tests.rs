@@ -115,9 +115,48 @@ fn find(
 	})
 }
 
+fn find_hosted(
+	source: &SourceConfiguration,
+	request: &SourceChangeRequest,
+	base_sha: Option<&str>,
+) -> MonochangeResult<Option<u64>> {
+	with_github_env(Some("token"), || {
+		github_runtime()
+			.unwrap_or_else(|error| panic!("runtime: {error}"))
+			.block_on(find_current_hosted_cohort_pull_request(
+				source,
+				request,
+				&cohort_selector("backend"),
+				base_sha,
+			))
+	})
+}
+
 /// Look up `request` in `response`, and check that the read-only query was the
 /// only call to GitHub.
 fn find_in(response: &Value, request: &SourceChangeRequest, base_sha: Option<&str>) -> Option<u64> {
+	find_in_with(find, response, request, base_sha)
+}
+
+/// Like [`find_in`], for a request that the hosted app publishes.
+fn find_hosted_in(
+	response: &Value,
+	request: &SourceChangeRequest,
+	base_sha: Option<&str>,
+) -> Option<u64> {
+	find_in_with(find_hosted, response, request, base_sha)
+}
+
+fn find_in_with(
+	find: fn(
+		&SourceConfiguration,
+		&SourceChangeRequest,
+		Option<&str>,
+	) -> MonochangeResult<Option<u64>>,
+	response: &Value,
+	request: &SourceChangeRequest,
+	base_sha: Option<&str>,
+) -> Option<u64> {
 	let server = MockServer::start();
 	let query = mock_query(&server, request, 200, &response.to_string());
 	let other = server.mock(|when, then| {
@@ -338,6 +377,117 @@ fn cohort_pull_request_must_have_the_requested_details() {
 		"/labels/nodes",
 		json!([{ "name": "release" }, { "name": "triage" }]),
 	);
+}
+
+/// The line that the hosted app adds after a body, as in its `signed_body`.
+fn app_footer(signature: &str) -> String {
+	format!("\n\n<!-- monochange-release-pr:v1:{signature} -->")
+}
+
+#[test]
+fn hosted_cohort_pull_request_may_end_with_the_app_footer() {
+	let request = cohort_request();
+	let mut response = untouched_response();
+
+	assert_eq!(
+		find_hosted_in(&response, &request, Some(BASE_SHA)),
+		Some(42)
+	);
+
+	for signature in ["0123456789abcdef".repeat(4), "f".repeat(64)] {
+		let signed = format!("{}{}", request.body, app_footer(&signature));
+		pull(&mut response)["body"] = json!(signed);
+
+		assert_eq!(
+			find_hosted_in(&response, &request, Some(BASE_SHA)),
+			Some(42)
+		);
+		// Only the hosted app adds the footer.
+		assert_eq!(find_in(&response, &request, Some(BASE_SHA)), None);
+	}
+}
+
+#[test]
+fn hosted_cohort_pull_request_must_have_only_the_canonical_footer() {
+	let request = cohort_request();
+	let body = &request.body;
+	let signature = "0123456789abcdef".repeat(4);
+	let footer = app_footer(&signature);
+	let line = footer.trim_start();
+
+	for changed in [
+		// Malformed.
+		format!("{body}{}", app_footer("")),
+		format!("{body}{}", app_footer(&signature[1..])),
+		format!("{body}{}", app_footer(&format!("{signature}0"))),
+		format!("{body}{}", app_footer(&signature.to_uppercase())),
+		format!("{body}{}", app_footer(&signature.replace('f', "g"))),
+		format!("{body}{}", footer.replace(":v1:", ":v2:")),
+		format!("{body}{}", footer.replace(" -->", "-->")),
+		format!("{body}{}", footer.trim_end_matches(" -->")),
+		format!("{body}{line}"),
+		format!("{body}\n{line}"),
+		format!("{body}\n{footer}"),
+		format!("{body}\r\n\r\n{line}"),
+		// Duplicate.
+		format!("{body}{footer}{footer}"),
+		format!("{body}{footer}\n{line}"),
+		// Not at the end.
+		format!("{body}{footer}\n"),
+		format!("{body}{footer} "),
+		format!("{body}{footer}\n\nedited"),
+		format!("{line}\n\n{body}"),
+		// Edited, truncated, or for other changes.
+		format!("{body}\nedited"),
+		format!("{body}\nedited{footer}"),
+		format!("edited\n{body}{footer}"),
+		format!("{}{footer}", body.replace("Prepared", "Edited")),
+		format!("{}{footer}", self::body("backend", 9, 2)),
+		format!("{}{footer}", self::body("sdk", 1, 2)),
+		footer.clone(),
+		line.to_string(),
+		String::new(),
+	] {
+		let mut response = untouched_response();
+		pull(&mut response)["body"] = json!(changed);
+
+		assert_eq!(
+			find_hosted_in(&response, &request, Some(BASE_SHA)),
+			None,
+			"{changed:?}"
+		);
+	}
+}
+
+#[test]
+fn hosted_cohort_pull_request_must_meet_every_other_condition() {
+	let request = cohort_request();
+	let signed = format!("{}{}", request.body, app_footer(&"a".repeat(64)));
+
+	for (path, value) in [
+		("/title", json!("chore(release): edited")),
+		("/isDraft", json!(true)),
+		("/isCrossRepository", json!(true)),
+		("/labels/nodes", json!([])),
+		("/headRefOid", json!(BASE_SHA)),
+		("/mergeStateStatus", json!("BEHIND")),
+		("/baseRef/target/oid", json!(HEAD_SHA)),
+		("/baseRef/refUpdateRule", json!({ "pattern": "main" })),
+		("/autoMergeRequest", json!({ "mergeMethod": "SQUASH" })),
+	] {
+		let mut response = untouched_response();
+		let pull = pull(&mut response);
+		pull["body"] = json!(signed);
+		*pull
+			.pointer_mut(path)
+			.unwrap_or_else(|| panic!("{path} in the pull request")) = value;
+
+		assert_eq!(
+			find_hosted_in(&response, &request, Some(BASE_SHA)),
+			None,
+			"{path}"
+		);
+	}
 }
 
 #[test]

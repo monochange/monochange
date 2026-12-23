@@ -185,6 +185,8 @@ struct Host {
 	current_lookups: Received,
 	/// What GitHub answers to those lookups.
 	current_response: Arc<Mutex<Value>>,
+	/// The workflow's `MONOCHANGE_RELEASE_BACKEND`.
+	release_backend: Option<&'static str>,
 }
 
 impl Host {
@@ -282,6 +284,7 @@ impl Host {
 			opened_pulls,
 			current_lookups,
 			current_response,
+			release_backend: None,
 		}
 	}
 
@@ -315,6 +318,11 @@ impl Host {
 			.env_remove("ACTIONS_ID_TOKEN_REQUEST_URL")
 			.env_remove("GH_TOKEN")
 			.env_remove("RUST_LOG")
+			.env_remove("MONOCHANGE_RELEASE_BACKEND")
+			.envs(
+				self.release_backend
+					.map(|backend| ("MONOCHANGE_RELEASE_BACKEND", backend)),
+			)
 			.args(args)
 			.output()
 			.unwrap_or_else(|error| panic!("run monochange {args:?}: {error}"))
@@ -1023,6 +1031,22 @@ fn commit_message(commit: &Value) -> String {
 	)
 }
 
+/// The line that the hosted app adds after the body of its pull requests.
+fn app_footer() -> String {
+	format!(
+		"\n\n<!-- monochange-release-pr:v1:{} -->",
+		"0123456789abcdef".repeat(4)
+	)
+}
+
+/// Add `text` to the body of `request`.
+fn append_to_body(request: &mut Value, text: &str) {
+	let body = request["body"]
+		.as_str()
+		.unwrap_or_else(|| panic!("body: {request}"));
+	request["body"] = format!("{body}{text}").into();
+}
+
 /// GitHub's description of an open release request that has the given details
 /// and whose checks are still running, for a base branch that is at `base`.
 fn open_pull(request: &Value, message: &str, base: &str) -> Value {
@@ -1063,13 +1087,13 @@ fn open_pull(request: &Value, message: &str, base: &str) -> Value {
 
 /// Publish the `backend` release request with `command` from an earlier state of
 /// `main`, and serve it as an open pull request while `main` is at the commit of
-/// `root`.
+/// `root`. The body has the hosted app's footer if the app published it.
 fn serve_published_pull(host: &Host, root: &Path, command: &str) -> Value {
 	let earlier = workspace(&["current-request"]);
 	let remote = add_remote(earlier.path());
 	let args = ["run", command, "--cohort", "backend", "--format", "json"];
-	let report = host.run_json(earlier.path(), &args);
-	let request = &report["release_request"];
+	let mut report = host.run_json(earlier.path(), &args);
+	let request = &mut report["release_request"];
 	let pushed = git_output(
 		remote.path(),
 		&["for-each-ref", "--format=%(contents)", "refs/heads"],
@@ -1080,12 +1104,11 @@ fn serve_published_pull(host: &Host, root: &Path, command: &str) -> Value {
 		pushed.trim_end().to_string()
 	};
 
-	for received in [
-		&host.commits,
-		&host.requests,
-		&host.opened_pulls,
-		&host.current_lookups,
-	] {
+	if !take(&host.requests).is_empty() {
+		append_to_body(request, &app_footer());
+	}
+
+	for received in [&host.commits, &host.opened_pulls, &host.current_lookups] {
 		take(received);
 	}
 
@@ -1296,7 +1319,8 @@ fn only_a_committed_changeset_deletion_closes_the_release_request() {
 fn published_release_requests_are_current_until_their_cohort_changes(#[case] cohort: &str) {
 	let host = Host::new(&json!([]));
 	let args = ["run", "release-pr", "--cohort", cohort];
-	let (commit, request) = open_release_request(&host, &["upstreams"], &args[2..]);
+	let (commit, mut request) = open_release_request(&host, &["upstreams"], &args[2..]);
+	append_to_body(&mut request, &app_footer());
 	let message = commit_message(&commit);
 	take(&host.current_lookups);
 
@@ -1349,6 +1373,81 @@ fn uncertain_release_requests_are_published(#[case] path: &str, #[case] value: V
 	assert_eq!(take(&host.commits).len(), 1);
 	assert_eq!(take(&host.requests).len(), 1);
 	assert_eq!(take(&host.current_lookups).len(), 1);
+}
+
+/// Only the body that the hosted app left behind is the requested one.
+#[rstest]
+#[case::malformed_footer(|body: &str| body.replace(":0123", ":XYZ"))]
+#[case::duplicate_footer(|body: &str| format!("{body}{}", app_footer()))]
+#[case::text_after_the_footer(|body: &str| format!("{body}\n\nedited"))]
+#[case::text_before_the_footer(|body: &str| body.replace(&app_footer(), &format!("\nedited{}", app_footer())))]
+#[case::edited_notes(|body: &str| body.replace("backend", "edited"))]
+fn edited_hosted_release_requests_are_published(#[case] edit: fn(&str) -> String) {
+	let host = Host::new(&json!([]));
+	let root = workspace(&["current-request"]);
+	let mut response = serve_published_pull(&host, root.path(), "hosted");
+	let body = &mut response["data"]["repository"]["pullRequests"]["nodes"][0]["body"];
+	let published = body.as_str().unwrap_or_default().to_string();
+	let edited = edit(&published);
+	assert!(published.ends_with(&app_footer()), "{published}");
+	assert_ne!(edited, published);
+	*body = edited.into();
+	host.answer_current_lookups(response);
+	host.run_ok(root.path(), &["run", "hosted", "--cohort", "backend"]);
+
+	assert_eq!(take(&host.commits).len(), 1);
+	assert_eq!(take(&host.requests).len(), 1);
+	assert_eq!(take(&host.current_lookups).len(), 1);
+}
+
+/// The backend that opens the release request decides whether its body may have
+/// the hosted app's footer. The one that commits the release does not. Without the
+/// footer, the same release request is current for every backend.
+#[rstest]
+#[case::hosted_step("hosted", None, true)]
+#[case::hosted_step_input("hosted-request", None, true)]
+#[case::hosted_environment("local", Some("hosted"), true)]
+#[case::hosted_environment_without_commit_step("local-direct", Some("hosted"), true)]
+#[case::local("local", None, false)]
+#[case::local_without_commit_step("local-direct", None, false)]
+#[case::only_the_commit_is_hosted("hosted-commit", None, false)]
+#[case::local_environment("hosted-direct", Some("local"), false)]
+fn only_hosted_release_requests_may_have_the_app_footer(
+	#[case] command: &str,
+	#[case] release_backend: Option<&'static str>,
+	#[case] is_current: bool,
+) {
+	let mut host = Host::new(&json!([]));
+	host.release_backend = release_backend;
+	let root = workspace(&["current-request"]);
+	let root = root.path();
+	let _remote = add_remote(root);
+	let mut unsigned = serve_published_pull(&host, root, command);
+	let pull = &mut unsigned["data"]["repository"]["pullRequests"]["nodes"][0];
+	let body = pull["body"].as_str().unwrap_or_default();
+	pull["body"] = body.trim_end_matches(&app_footer()).into();
+	let mut signed = unsigned.clone();
+	append_to_body(
+		&mut signed["data"]["repository"]["pullRequests"]["nodes"][0],
+		&app_footer(),
+	);
+	let args = ["run", command, "--cohort", "backend", "--format", "json"];
+
+	host.answer_current_lookups(unsigned);
+	let report = host.run_json(root, &args);
+	assert_eq!(report["current_release_request"]["number"], 7);
+	host.assert_no_writes();
+
+	host.answer_current_lookups(signed);
+	let report = host.run_json(root, &args);
+	assert_eq!(report.get("current_release_request").is_some(), is_current);
+	assert_eq!(take(&host.current_lookups).len(), 2);
+
+	if is_current {
+		host.assert_no_writes();
+	} else {
+		assert_eq!(take(&host.opened_pulls).len(), 1);
+	}
 }
 
 #[test]

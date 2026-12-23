@@ -120,6 +120,28 @@ steps = [
 	{ type = "OpenReleaseRequest", name = "open release request" },
 ]
 
+[cli.hosted-commit]
+help_text = "Commit through the hosted app and open the release request from here"
+inputs = [
+	{ name = "format", type = "choice", choices = ["text", "json", "md"], default = "text" },
+]
+steps = [
+	{ type = "PrepareRelease", name = "plan release" },
+	{ type = "CommitRelease", name = "commit release", commit_backend = "hosted" },
+	{ type = "OpenReleaseRequest", name = "open release request" },
+]
+
+[cli.hosted-request]
+help_text = "Commit locally and open the release request through the hosted app"
+inputs = [
+	{ name = "format", type = "choice", choices = ["text", "json", "md"], default = "text" },
+]
+steps = [
+	{ type = "PrepareRelease", name = "plan release" },
+	{ type = "CommitRelease", name = "commit release" },
+	{ type = "OpenReleaseRequest", name = "open release request", inputs = { backend = "hosted" } },
+]
+
 [cli.refresh]
 help_text = "Update the release request even if it is current when asked to"
 inputs = [
