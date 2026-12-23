@@ -687,7 +687,7 @@ monochange cohorts list
 monochange preview --cohort all --format json
 ```
 
-Run `validate` first, because `cohorts list` also prints setups that validation rejects, such as a cut cohort with a `release/{{ cohort }}/{{ cut_id }}` branch. The list shows the members, pending changesets, release branch, policy, and `latest` of each cohort. The preview prints one `{cohort, plan}` entry per cohort.
+Run these after your last edit, starting with `validate`, because `cohorts list` also prints setups that validation rejects, such as a cohort with `strategy = "cut"`. `monochange step validate` has no `--format` option; the other two accept `--format json`. The list shows the members, pending changesets, release branch, policy, and `latest` of each cohort. The preview prints one `{cohort, plan}` entry per cohort.
 
 If a dependency blocks one cohort, `--cohort all` fails without printing any plan. The error names the blocked cohort and the dependency. Preview the cohorts one at a time to see the others:
 
@@ -715,7 +715,7 @@ members = ["sdk"]
 cross_cohort_bumps = "error"
 ```
 
-While a backend change is pending, the `backend` preview then fails by design, and `sdk` can still release. To release both together, put them in one cohort instead, such as `[cohort.platform]` with `members = ["server", "sdk"]`. Omit the key to use `"handoff"`:
+While a backend change is pending, the `backend` preview then fails by design, and `sdk` can still release. To release both together, put them in one cohort instead. Omit the key to use `"handoff"`:
 
 | Policy                | When a dependency in another cohort is released                                                                                                                                                              |
 | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
