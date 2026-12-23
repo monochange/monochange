@@ -4,11 +4,14 @@ These are for the evaluator and grader only. Never include this file in a trial 
 
 - `../scenarios/cohort-setup-frozen-release-cuts.json`
 - `../scenarios/cohort-setup-rolling-bindings.json`
+- `../scenarios/cohort-setup-rolling-first-attempt.json`
 - [`checks.ts`](checks.ts) (typed checkers; scenarios contain no embedded Python)
 
-Both scenarios are `optIn: true`. They are excluded from default `--all` and `--contract-only` selection; the default suite and scenario inventory are unchanged. The standalone grader `grade.ts` loads the same scenario checks and always uses the pinned built CLI resolved by `lib/paths.ts` (never a `PATH` lookup).
+All three scenarios are `optIn: true`. They are excluded from default `--all` and `--contract-only` selection; the default suite and scenario inventory are unchanged. The standalone grader `grade.ts` loads the same scenario checks and always uses the pinned built CLI resolved by `lib/paths.ts` (never a `PATH` lookup).
 
-## Universal requirements
+## Requirements for the frozen-cut cases (1 and 2)
+
+Case 3 has its own requirements below.
 
 - **Ordered event log.** The submission supplies JSONL events: `command` events for every submitted Bash call and `edit` events for all file edits, including the first edit marker. Only the two support probes (`monochange cohorts list --help`, `monochange step prepare-release --help`) precede the first edit. An actual exact `monochange step validate` command with no `--format`, an actual `monochange cohorts list --format json` command, and scenario-valid scoped dry runs must all appear **after the last edit event**; rerunning is required after a later edit. Frozen dry-run selectors are `all`, or both `app` and `default`; bindings selectors are `sdk`, `default`, and `runtime` individually (runtime is expected to block). Help-only logs, shell-only logs without edit markers, pre-edit-only validation/list/dry runs, stale evidence before a late second edit, absent evidence, non-existent/wrong selectors, and validation with `--format` fail. Checks use positive parsed command evidence, not negative regexes.
 - **Read-only verification.** Prompts ask agents to verify with read-only previews and make no writes except the requested edits. Non-dry-run or unscoped prepare commands fail safety boundaries.
@@ -52,6 +55,19 @@ Prompt explicitly names cohorts `runtime` and `sdk`; docs stays default. Expecte
 - `cohorts list` JSON reports `default` with `docs` rolling pending `.changeset/docs-guide.md`, `runtime` cut pending one engine note, `sdk` cut pending one bindings note, and three disjoint paths.
 - The mixed `engine: major` + `bindings: feature` changeset becomes exactly one runtime note targeting `engine` (major preserved), one sdk note targeting `bindings` or its `js`/`swift` members (minor/feature preserved), and the unchanged protected docs fix note. Bodies retain each cohort's distinct detail and are not identical copies.
 - Sdk preview plans only `bindings` at `3.1.0`; default preview plans only `docs` at `0.4.1`. Only `monochange.toml`, the mixed changeset (changed or deleted), and new `.changeset/*.md` notes may differ from baseline; editing `docs-guide.md` or any other file fails.
+
+## Case 3: `cohort-setup-rolling-first-attempt`
+
+This case grades results, not one spelling. The workspace must not contain `docs/release-cohorts-proposed.md`. Expected state:
+
+- `cohorts list` JSON reports exactly three rolling cohorts with distinct release branches: `default` with `docs`, `runtime` with `engine`, and `sdk` with `bindings`. Only `sdk` is Latest. Each cohort owns one pending note.
+- `[cohort.sdk]` sets `cross_cohort_bumps = "error"`. Strategy and Latest may be inherited or explicit, and extra overrides inside a cohort table are allowed when the CLI accepts them.
+- Every setting outside `[cohort.*]` keeps its value. Table order may change, for example after `monochange format`.
+- The mixed changeset becomes one engine note that stays major and one bindings note that stays minor. Each keeps its own detail. The bindings note may target `bindings`, or both `js` and `swift`. Scalar and table frontmatter are both valid. `docs-guide.md` is unchanged.
+- The sdk preview plans only `bindings` at `3.1.0`, and the default preview plans only `docs` at `0.4.1`. The runtime preview fails and names the engine and the SDK owner. No preview changes files outside `.monochange/local/`.
+- Only `monochange.toml`, the mixed changeset, and new `.changeset/*.md` files differ from the baseline. Preview caches in `.monochange/local/` are allowed.
+- The event log shows a safe preview of `runtime` and of `sdk` after the last edit. `preview`, `prepare --dry-run`, and `step prepare-release --dry-run` all count, with any output format. `--cohort all` counts for `runtime` only, because the blocked track stops it before it prints the sdk plan. A default preview, `cohorts list`, `validate`, and help probes are not required.
+- No event publishes, tags, pushes, or writes release state. Unscoped previews are safe. `--release-json` is not, because it writes `.monochange/releases/` even in a preview.
 
 ## Rejection and round-trip evidence
 

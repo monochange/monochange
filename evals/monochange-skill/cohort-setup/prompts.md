@@ -1,6 +1,16 @@
 # Clean trial prompts
 
-Give a fresh DeepSeek V4.1 Flash agent one isolated fixture copy and exactly one prompt from this file. Do not include `grading-expectations.md`, the scenario JSON checks, or any prior trial feedback. The proposed candidate guide is available in the fixture at `docs/release-cohorts-proposed.md` if the agent chooses to read repository docs, but the prompt itself stays a natural request.
+Give a fresh DeepSeek V4.1 Flash agent one isolated fixture copy and exactly one prompt from this file. Do not include `grading-expectations.md`, the scenario JSON checks, or any prior trial feedback. The prompt itself stays a natural request.
+
+## `cohort-setup-rolling-first-attempt`
+
+Remove `docs/release-cohorts-proposed.md` from the fixture copy first, and give the agent the bundled monochange skill. See [README.md](README.md#run-the-rolling-trial-with-deepseek-v41-flash).
+
+```text
+Give the engine and our bindings group independent rolling release tracks named runtime and sdk. Keep docs on the usual path and GitHub Latest with bindings. Block engine releases that would require the SDK to bump. Preserve all pending release notes and bumps. Verify each track with safe previews. Keep global settings unchanged.
+```
+
+The two frozen-cut prompts below cannot pass yet. Their fixtures include the proposed candidate guide at `docs/release-cohorts-proposed.md` if the agent chooses to read repository docs.
 
 ## `cohort-setup-frozen-release-cuts`
 

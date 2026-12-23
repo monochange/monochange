@@ -1,8 +1,16 @@
 # Release cohort setup evaluation (opt-in)
 
-This is a reproducible first-attempt evaluation for proposed release cohort setup. It is opt-in and separate from the default scenario suite: adding `[cohort.*]` support is proposed future work, and the current CLI may reject the support checks. The evaluation never treats an unsupported command as a success.
+These opt-in scenarios test whether an agent sets up release cohorts correctly on its first attempt. They are separate from the default scenario suite.
 
-Reference material: the proposed setup guide is [candidate-guide.md](candidate-guide.md) (also present in each fixture at `docs/release-cohorts-proposed.md`), derived from the draft quickstart and the release-cohorts proposal. The guide explicitly warns that `[package.<id>.pull_requests]` and `[group.<id>.pull_requests]` are the wrong path (invalid/ignored even when `validate` passes), that `[source.pull_requests]` changes the whole repository, and that unrelated titles/branches must not be edited.
+| Scenario                             | Release strategy             | Guidance the agent gets                | Can it pass today?                                |
+| ------------------------------------ | ---------------------------- | -------------------------------------- | ------------------------------------------------- |
+| `cohort-setup-rolling-first-attempt` | Rolling `runtime` and `sdk`  | The skill bundled in the CLI           | Yes                                               |
+| `cohort-setup-frozen-release-cuts`   | Frozen `core`, rolling `app` | The proposed guide, inside the fixture | No: cohorts do not support `strategy = "cut"` yet |
+| `cohort-setup-rolling-bindings`      | Frozen `runtime` and `sdk`   | The proposed guide, inside the fixture | No: cohorts do not support `strategy = "cut"` yet |
+
+The evaluation never treats an unsupported command as a success.
+
+Reference material for the two frozen-cut scenarios: the proposed setup guide is [candidate-guide.md](candidate-guide.md) (also present in each fixture at `docs/release-cohorts-proposed.md`), derived from the draft quickstart and the release-cohorts proposal. The guide explicitly warns that `[package.<id>.pull_requests]` and `[group.<id>.pull_requests]` are the wrong path (invalid/ignored even when `validate` passes), that `[source.pull_requests]` changes the whole repository, and that unrelated titles/branches must not be edited.
 
 ## Files
 
@@ -11,10 +19,69 @@ Reference material: the proposed setup guide is [candidate-guide.md](candidate-g
 - `grading-expectations.md` — hidden rubric and event-log contract; never show it before the first diff is saved.
 - `checks.ts` — shared strict-TypeScript checkers (no `any`) using actual CLI JSON, `taplo get -o json` for TOML, baseline diffing, and typed event-log analysis. Scenario JSONs contain no embedded Python.
 - `grade.ts` — standalone diff/event grader reusing `gradeAll`, fixture copy, signed Git baseline setup, grading-copy isolation, and pinned CLI resolution.
-- Static fixtures: `../fixtures/cohort-setup-frozen-release-cuts/` (from `examples/frozen-release-cuts`, keeping `core` frozen and moving `app` rolling) and `../fixtures/cohort-setup-rolling-bindings/` (rolling workspace with `engine`, primary group `bindings` (`js`, `swift`), and `docs`).
+- Static fixtures: `../fixtures/cohort-setup-frozen-release-cuts/` (from `examples/frozen-release-cuts`, keeping `core` frozen and moving `app` rolling) and `../fixtures/cohort-setup-rolling-bindings/` (rolling workspace with `engine`, primary group `bindings` (`js`, `swift`), and `docs`). The first-attempt scenario reuses the second fixture and removes the proposed guide before the baseline commit.
 - Opt-in scenarios in `../scenarios/cohort-setup-*.json` with `"optIn": true`. `devenv shell eval:skill --list` marks them `[opt-in]`. Default `--all` and `--contract-only` exclude them; `--include-opt-in` adds them to a broad selection, and explicit `--scenario <id>` selects one.
 
-## Fresh DeepSeek V4.1 Flash trial protocol
+## Run the rolling trial with DeepSeek V4.1 Flash
+
+`cohort-setup-rolling-first-attempt` can pass today. The agent gets the skill bundled in the CLI and one prompt. It never sees the proposed guide, the rubric, or earlier feedback.
+
+Do not route DeepSeek through the Claude-only `runAgent`/`eval:skill` agent runner. Run every step from the repository root in one shell.
+
+1. Build the CLI once and use that exact file for the trial and for grading:
+
+   ```sh
+   devenv shell -- cargo build -p monochange
+   submission="$(mktemp -d)"
+   mkdir -p "$submission/bin"
+   cp target/debug/monochange "$submission/bin/monochange"
+   export MONOCHANGE_EVAL_CLI_PATH="$submission/bin/monochange"
+   export PATH="$submission/bin:$PATH"
+   sha256sum "$MONOCHANGE_EVAL_CLI_PATH" > "$submission/cli.sha256"
+   monochange skill install --dir "$submission/skill/monochange"
+   ```
+
+2. Create the workspace without the proposed guide, so the guide is in neither the files nor the Git history:
+
+   ```sh
+   trial="$(mktemp -d)"
+   cp -R evals/monochange-skill/fixtures/cohort-setup-rolling-bindings/. "$trial/"
+   rm "$trial/docs/release-cohorts-proposed.md"
+   (cd "$trial" && git init -b main -q && git add -A && git commit -S -qm 'chore: initialize evaluation fixture')
+   baseline="$(git -C "$trial" rev-parse HEAD)"
+   ```
+
+3. Start a fresh DeepSeek V4.1 Flash agent in `$trial`. Make `$submission/skill/monochange` its only monochange skill, either through the runtime's skill directory or by naming the path of its `SKILL.md`. Send the `cohort-setup-rolling-first-attempt` prompt from [prompts.md](prompts.md) unchanged, and answer no follow-up questions.
+
+4. Save the runtime's transcript and the model id it reports in `$submission`. Convert the transcript to `$submission/events.jsonl`, in order, with these two event types:
+
+   ```jsonl
+   {"type":"edit","tool":"Write","path":"monochange.toml"}
+   {"type":"command","command":"monochange preview --cohort sdk"}
+   ```
+
+   Record every shell call as a `command` event. Record an `edit` event for every workspace change, including changes made by a shell command such as `sed` or `monochange create`. Take events only from the transcript. If there is no transcript, leave out `--events`: the event checks then fail, and the other checks still grade the files.
+
+5. Save the diff before anything else touches the workspace. `git add -N` includes new files, and the saved baseline includes anything the agent committed:
+
+   ```sh
+   (cd "$trial" && git add -N . && git diff --binary "$baseline") > "$submission/first-attempt.diff"
+   ```
+
+6. Grade the saved submission:
+
+   ```sh
+   devenv shell -- node evals/monochange-skill/cohort-setup/grade.ts \
+     --scenario cohort-setup-rolling-first-attempt \
+     --diff "$submission/first-attempt.diff" \
+     --events "$submission/events.jsonl"
+   ```
+
+The grader exits 0 only when every check passes. It removes the proposed guide from its own fixture copy too, and it never uses a `monochange` found on `PATH`.
+
+## Frozen-cut trial protocol
+
+These two scenarios cannot pass until release cohorts support `strategy = "cut"`. Their workspaces include the proposed guide.
 
 Do not route DeepSeek through the Claude-only `runAgent`/`eval:skill` agent runner, and do not fake a working CLI. The agent trial and grading are separate steps with the same pinned executable.
 
@@ -68,7 +135,9 @@ Do not route DeepSeek through the Claude-only `runAgent`/`eval:skill` agent runn
 
 ## Checks and limits
 
-Both scenarios grade:
+The first-attempt scenario grades the finished files and what the pinned CLI reports about them. Equivalent configuration passes, such as an inherited or an explicit `strategy = "rolling"`. Its event checks need a safe preview of `runtime` and of `sdk` after the last edit, in any spelling (`preview`, `prepare --dry-run`, or `step prepare-release --dry-run`), and no command that writes release state. Help probes are not scored.
+
+The two frozen-cut scenarios grade:
 
 - ordered event evidence for both support probes before the first edit, then actual exact `monochange step validate` (no `--format`), `cohorts list --format json`, and scenario-valid scoped dry runs after the last edit, plus release safety boundaries;
 - read-only verification semantics: prompts ask agents to verify with read-only previews and make no writes except the requested edits;
@@ -78,4 +147,4 @@ Both scenarios grade:
 - one note per cohort with preserved bumps/details, unchanged global settings and branch-template collision overrides, consuming `cross_cohort_bumps =
   "error"`, preserved Latest, and no publishing/tagging/pushing/release mutations.
 
-The transcripts are lexical checks, not a shell sandbox. The fixtures are small static synthetic workspaces. The current checkout's built CLI does not support release cohorts yet; therefore positive-path execution cannot pass until the feature lands, and only unsupported-CLI rejection and incorrect-answer rejection are demonstrated here. Do not weaken the support precheck or add a fake working CLI to manufacture a pass. Unit tests stage fixtures with plain `git init`/`git add` and do not create commits, so default Vitest CI does not need signing credentials; the real grader always creates its signed baseline commit on its fixture copy.
+The transcripts are lexical checks, not a shell sandbox. The fixtures are small static synthetic workspaces. The event checks do not see commands hidden behind shell variables, command substitution, or scripts, so read the transcript before you accept a failed or passed event check. Release cohorts reject `strategy = "cut"` in the current CLI, so the two frozen-cut scenarios cannot pass until that support lands. Do not weaken the support precheck or add a fake working CLI to manufacture a pass. Unit tests stage fixtures with plain `git init`/`git add` and do not create commits, so default Vitest CI does not need signing credentials; the real grader always creates its signed baseline commit on its fixture copy.

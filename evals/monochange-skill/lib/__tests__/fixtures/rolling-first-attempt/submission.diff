@@ -1,0 +1,88 @@
+diff --git a/.changeset/bindings-iterators.md b/.changeset/bindings-iterators.md
+new file mode 100644
+index 0000000..8356225
+--- /dev/null
++++ b/.changeset/bindings-iterators.md
+@@ -0,0 +1,7 @@
++---
++bindings: feature
++---
++
++# Expose iterator helpers in the bindings
++
++The JavaScript and Swift bindings expose matching iterator helpers so consumers can read each chunk as it arrives.
+diff --git a/.changeset/engine-streaming.md b/.changeset/engine-streaming.md
+new file mode 100644
+index 0000000..8213def
+--- /dev/null
++++ b/.changeset/engine-streaming.md
+@@ -0,0 +1,7 @@
++---
++engine: major
++---
++
++# Stream results from the engine
++
++The engine now streams partial results instead of buffering a full response.
+diff --git a/.changeset/mixed-platform.md b/.changeset/mixed-platform.md
+deleted file mode 100644
+index 8986405..0000000
+--- a/.changeset/mixed-platform.md
++++ /dev/null
+@@ -1,8 +0,0 @@
+----
+-engine: major
+-bindings: feature
+----
+-
+-# Stream results from the engine and expose iterator helpers
+-
+-The engine now streams partial results instead of buffering a full response. The JavaScript and Swift bindings expose matching iterator helpers so consumers can read each chunk as it arrives.
+diff --git a/monochange.toml b/monochange.toml
+index e5b38c4..7ecbd36 100644
+--- a/monochange.toml
++++ b/monochange.toml
+@@ -16,6 +16,11 @@ fixes = { heading = "Fixes", priority = 30 }
+ feature = { bump = "minor", section = "features_added", description = "New functionality or capabilities added to the package" }
+ fix = { bump = "patch", section = "fixes", description = "Bug fixes and error corrections" }
+ 
++[package.docs]
++path = "crates/docs"
++version_format = "namespaced"
++publish = { enabled = false }
++
+ [package.engine]
+ path = "crates/engine"
+ version_format = "namespaced"
+@@ -26,17 +31,26 @@ path = "crates/js"
+ [package.swift]
+ path = "crates/swift"
+ 
+-[package.docs]
+-path = "crates/docs"
+-version_format = "namespaced"
+-publish = { enabled = false }
+-
+ [group.bindings]
+ packages = ["js", "swift"]
+ tag = true
+ release = true
+ version_format = "primary"
+ 
++[cohort.runtime]
++members = ["engine"]
++
++[cohort.runtime.pull_requests]
++strategy = "rolling"
++
++[cohort.sdk]
++members = ["bindings"]
++cross_cohort_bumps = "error"
++latest = true
++
++[cohort.sdk.pull_requests]
++strategy = "rolling"
++
+ [ecosystems.cargo]
+ enabled = true
+ 
