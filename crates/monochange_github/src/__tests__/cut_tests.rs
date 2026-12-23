@@ -307,6 +307,82 @@ fn cut_lookup_only_ignores_rolling_pull_requests_of_the_named_cohort() {
 	}
 }
 
+/// A marker only identifies a rolling pull request if it holds one valid cohort
+/// id, and never in the lookup of a named cohort.
+#[test]
+fn cut_lookup_rejects_cuts_with_a_rolling_marker_for_their_head() {
+	let raw_marker = |cohort: &str| {
+		render_cohort_metadata(&cohort_selector("sdk"))
+			.replace("\"sdk\"", &json!(cohort).to_string())
+	};
+
+	for (cohort, cut_id, marker) in [
+		("backend", "v1", "backend/v1"),
+		("backend", "v1", "v1"),
+		("backend", "v1", "sdk"),
+		("default", "v1.4.0", "v1.4.0"),
+		("default", "release", "release"),
+	] {
+		let mut metadata = metadata(cohort, cut_id);
+		metadata.cut.cut_base_branch = "main".to_string();
+		let mut pull = cut_pull(7, &metadata);
+		let body = pull["body"].as_str().unwrap_or_default();
+		pull["body"] = json!(format!("{body}\n\n{}", raw_marker(marker)));
+
+		let found = find_in(&default_source(cohort), cohort, &[pull]);
+
+		assert!(found.is_err(), "{cohort} {marker}");
+	}
+}
+
+#[test]
+fn cut_lookup_rejects_rolling_pull_requests_with_two_markers() {
+	let quoted = render_cohort_cut_metadata_comment(&metadata("default", "v1.4.0"));
+	let marker = |cohort: &str| render_cohort_metadata(&cohort_selector(cohort));
+	let body = |first: &str| format!("{quoted}\n\n{}\n\n{}", marker(first), marker("sdk"));
+
+	for first in ["sdk", "backend"] {
+		let pull = pull(7, "monochange/release/sdk", "main", &body(first));
+
+		assert!(
+			find_in(&default_source("default"), "default", &[pull]).is_err(),
+			"{first}"
+		);
+	}
+}
+
+#[test]
+fn cut_lookup_rejects_unsupported_templates_without_asking_github() {
+	for template in [
+		"release/{{ patch }}",
+		"release/{{ cohort }}/{{ cut_id",
+		"release/{{  cut_id  }}",
+		"release/{{ cut_id}}",
+		"release/{{}}",
+		"release/{{{ cut_id }}}",
+		"release/{next}",
+		"release/next}}",
+	] {
+		for cohort in ["default", "backend"] {
+			let error = find_in_pages(&source_with_template(template), cohort, &[])
+				.expect_err("unsupported template");
+
+			assert_eq!(
+				error.to_string(),
+				format!(
+					"config error: cut `branch_template` `{template}` of cohort `{cohort}` has an unsupported placeholder"
+				)
+			);
+			assert!(!fits_base_template(
+				template,
+				&cohort_selector(cohort),
+				"v1.4.0",
+				"release/v1.4.0"
+			));
+		}
+	}
+}
+
 #[test]
 fn cut_lookup_rejects_cut_branches_without_metadata() {
 	let reason = "its body has no release cut metadata";
@@ -574,6 +650,7 @@ fn cut_lookup_accepts_the_branches_that_monochange_creates() {
 		"release/{{ cohort }}/{{ cut_id }}",
 		"release/{{ cohort }}-{{version}}",
 		"-release-/v{{ version }}-",
+		" my release //--/@-{{cut_id}}-{{ tag }}-",
 		"release/{{ major }}.{{ minor }}",
 		"cuts/{{cohort}}/{{ tag }}/{{ cut_id }}",
 		"release/next",
@@ -639,4 +716,66 @@ fn base_template_checks_what_the_metadata_can_prove() {
 	assert!(fits(tag, "release/backend/api/v1.4.0"));
 	assert!(!fits(tag, "release/sdk/v1.4.0"));
 	assert!(!fits(tag, "release/backend/"));
+}
+
+/// Text is never a wildcard, whatever it looks like.
+#[test]
+fn base_template_matches_text_exactly() {
+	let texts = [
+		"monochangeAnyTag",
+		"90071992547",
+		"40991776622",
+		"90071992547.40991776622.0",
+		"tag",
+		"1.4.0",
+	];
+
+	for text in texts {
+		let fits = |template: &str, base: &str| {
+			let template = template.replace("TEXT", text);
+			let base = base.replace("TEXT", text);
+
+			fits_base_template(&template, &cohort_selector("backend"), text, &base)
+		};
+
+		// Alone, as template text and as the cut id.
+		for template in ["cuts/TEXT", "cuts/{{ cut_id }}"] {
+			assert!(fits(template, "cuts/TEXT"), "{template} {text}");
+
+			for base in [
+				"cuts/7",
+				"cuts/v7",
+				"cuts/7.8.9",
+				"cuts/sdk/v1",
+				"cuts/TEXT0",
+			] {
+				assert!(!fits(template, base), "{template} {text} {base}");
+			}
+		}
+
+		// Next to values that are unknown.
+		for (template, value) in [
+			("cuts/TEXT/{{ cut_id }}-{{ tag }}", "api/v7"),
+			("cuts/TEXT/{{ cut_id }}-{{ version }}", "7.8.9"),
+			("cuts/TEXT/{{ cut_id }}-{{ major }}", "7"),
+			("cuts/TEXT/{{ cut_id }}-{{ minor }}", "8"),
+		] {
+			assert!(
+				fits(template, &format!("cuts/TEXT/TEXT-{value}")),
+				"{template} {text}"
+			);
+
+			for base in [
+				"cuts/7/TEXT-",
+				"cuts/TEXT/7-",
+				"cuts/sdk/TEXT-",
+				"cuts/sdk/v1/TEXT-",
+			] {
+				assert!(
+					!fits(template, &format!("{base}{value}")),
+					"{template} {text} {base}"
+				);
+			}
+		}
+	}
 }

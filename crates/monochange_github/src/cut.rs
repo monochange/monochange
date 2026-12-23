@@ -6,12 +6,12 @@ use monochange_core::MonochangeResult;
 use monochange_core::SourceConfiguration;
 use monochange_core::cohort::CohortSelector;
 use monochange_core::cohort::render_cohort_template;
+use monochange_hosting::cohort::COHORT_META_START;
 use monochange_hosting::cohort::parse_cohort_metadata;
 use monochange_hosting::cut::CUT_META_END;
 use monochange_hosting::cut::CUT_META_START;
 use monochange_hosting::cut::CohortCutMetadata;
 use monochange_hosting::cut::parse_cohort_cut_metadata_comment;
-use monochange_hosting::cut::render_cut_branch_name;
 use regex::Regex;
 use serde::Deserialize;
 
@@ -20,14 +20,6 @@ use crate::get_json;
 use crate::github_client_from_env;
 
 const PAGE_SIZE: usize = 100;
-
-/// Stand-ins for the template values that cut metadata does not record.
-///
-/// They survive branch name normalization unchanged, and are odd enough not to
-/// appear in a real template.
-const ANY_MAJOR: &str = "90071992547";
-const ANY_MINOR: &str = "40991776622";
-const ANY_TAG: &str = "monochangeAnyTag";
 
 /// The open pull request of a cohort's frozen cut, with its checked metadata.
 #[derive(Debug, Clone, Eq, PartialEq)]
@@ -112,13 +104,24 @@ impl PullRequestBranch {
 /// Returns [`MonochangeError::Diagnostic`] when the cohort has more than one open
 /// cut, or when one of its cuts has missing, malformed, or contradicting
 /// metadata. This includes a cut that was opened before `branch_template` or the
-/// source branch changed. Returns [`MonochangeError::Config`] when no GitHub
-/// token is available or a page cannot be read. An error never means that there
-/// is no open cut, so do not open one.
+/// source branch changed. Returns [`MonochangeError::Config`] when
+/// `branch_template` has an unsupported placeholder, no GitHub token is
+/// available, or a page cannot be read. An error never means that there is no
+/// open cut, so do not open one.
 pub async fn find_active_cohort_cut_pull_request(
 	source: &SourceConfiguration,
 	cohort: &CohortSelector,
 ) -> MonochangeResult<Option<ActiveCohortCutPullRequest>> {
+	let template = &source.pull_requests.cut.branch_template;
+
+	// Such a template fits no branch, so a cut without metadata would look like an
+	// unrelated pull request.
+	if base_template_pattern(template, cohort, "").is_none() {
+		return Err(MonochangeError::Config(format!(
+			"cut `branch_template` `{template}` of cohort `{cohort}` has an unsupported placeholder"
+		)));
+	}
+
 	let client = github_client_from_env(source).await?;
 	let mut active: Option<ActiveCohortCutPullRequest> = None;
 	let mut page = 1_u32;
@@ -193,7 +196,7 @@ fn read_cohort_cut(
 
 	let has_metadata = body.contains(CUT_META_START) || body.contains(CUT_META_END);
 	let is_unrelated = if has_metadata {
-		is_other_rolling_pull_request(source, cohort, head, base, &body)
+		is_named_rolling_pull_request(source, cohort, head_name, base, &body)
 	} else {
 		cohort.is_default() && !is_cut_branch_pair(source, cohort, head_name, head_name, base)
 	};
@@ -278,23 +281,28 @@ fn cut_head_name<'a>(
 	(!name.is_empty() && !name.contains('/')).then_some(name)
 }
 
-/// Whether this is the rolling release pull request of another named cohort.
+/// Whether this is the rolling release pull request of a named cohort, seen from
+/// the `default` cohort.
 ///
 /// Its head `{branch_prefix}/{cohort}` looks like a cut of the `default` cohort,
-/// and its release notes can quote cut metadata.
-fn is_other_rolling_pull_request(
+/// and its release notes can quote cut metadata. Heads below a named cohort's
+/// branch are never rolling, so a named lookup has no such exception.
+fn is_named_rolling_pull_request(
 	source: &SourceConfiguration,
 	cohort: &CohortSelector,
-	head: &str,
+	head_name: &str,
 	base: &str,
 	body: &str,
 ) -> bool {
-	let prefix = source.pull_requests.branch_prefix.trim_end_matches('/');
+	// With more than one marker, it is unclear which cohort owns the pull request.
+	let has_one_marker = body.matches(COHORT_META_START).count() == 1;
 
-	base == source.pull_requests.base
-		&& parse_cohort_metadata(body).is_some_and(|marker| {
-			marker.cohort != cohort.id() && head == format!("{prefix}/{}", marker.cohort)
-		})
+	cohort.is_default()
+		&& base == source.pull_requests.base
+		&& has_one_marker
+		&& parse_cohort_metadata(body)
+			.and_then(|marker| CohortSelector::named(marker.cohort).ok())
+			.is_some_and(|owner| owner.id() == head_name)
 }
 
 /// Whether monochange could have named the branches of cut `cut_id` like this.
@@ -321,29 +329,123 @@ fn is_cut_branch_pair(
 }
 
 /// Whether `base` can be `template` rendered for cut `cut_id` of `cohort`.
-///
-/// The values of `{{ tag }}`, `{{ version }}`, `{{ major }}`, and `{{ minor }}`
-/// are unknown. Rendering stand-ins for them keeps the normalization the same as
-/// for real branches, and a pattern then replaces each stand-in.
 fn fits_base_template(template: &str, cohort: &CohortSelector, cut_id: &str, base: &str) -> bool {
-	let any_version = format!("{ANY_MAJOR}.{ANY_MINOR}.0");
-	let rendered = render_cut_branch_name(
-		&render_cohort_template(template, cohort.id()),
-		cut_id,
-		Some(&any_version),
-		Some(ANY_TAG),
-	);
+	base_template_pattern(template, cohort, cut_id)
+		.and_then(|pattern| Regex::new(&format!(r"\A{pattern}\z")).ok())
+		.is_some_and(|pattern| pattern.is_match(base))
+}
 
-	// Without a release version, `{{ version }}` renders from the cut id.
-	let fallback_version = regex::escape(cut_id.strip_prefix('v').unwrap_or(cut_id));
-	let version_pattern = format!("(?:[0-9][A-Za-z0-9._-]*|{fallback_version})");
-	let pattern = regex::escape(&rendered)
-		.replace(&regex::escape(&any_version), &version_pattern)
-		.replace(ANY_MAJOR, "[0-9]+")
-		.replace(ANY_MINOR, "[0-9]+")
-		.replace(ANY_TAG, "[A-Za-z0-9._/-]+");
+/// One part of a branch name segment.
+enum SegmentPart {
+	/// Text that must match exactly.
+	Text(String),
+	/// Pattern for a value that cut metadata does not record.
+	Unknown(String),
+}
 
-	Regex::new(&format!(r"\A{pattern}\z")).is_ok_and(|pattern| pattern.is_match(base))
+/// Build the pattern of the branches that `template` can render for `cut_id`.
+///
+/// Placeholders are read from the template before any value is filled in, so
+/// text in the template or the cut id never becomes a wildcard. Returns `None`
+/// when the template has a placeholder that cut branches do not support, or a
+/// brace that is not part of one.
+fn base_template_pattern(template: &str, cohort: &CohortSelector, cut_id: &str) -> Option<String> {
+	let template = render_cohort_template(template, cohort.id());
+	let mut segments = Vec::new();
+
+	for segment in template.split('/') {
+		let mut parts = parse_segment(segment, cut_id)?;
+
+		// Branch names are normalized after the values are filled in. That drops
+		// dashes around a segment, and then empty segments.
+		if let Some(SegmentPart::Text(text)) = parts.first_mut() {
+			*text = text.trim_start_matches('-').to_string();
+		}
+
+		if let Some(SegmentPart::Text(text)) = parts.last_mut() {
+			*text = text.trim_end_matches('-').to_string();
+		}
+
+		let pattern = parts
+			.into_iter()
+			.map(|part| {
+				match part {
+					SegmentPart::Text(text) => regex::escape(&text),
+					SegmentPart::Unknown(pattern) => pattern,
+				}
+			})
+			.collect::<String>();
+
+		if !pattern.is_empty() {
+			segments.push(pattern);
+		}
+	}
+
+	Some(segments.join("/"))
+}
+
+/// Split one template segment at its placeholders, and fill in `cut_id`.
+///
+/// Consecutive text is merged, so only the first and last part touch the ends of
+/// the segment.
+fn parse_segment(segment: &str, cut_id: &str) -> Option<Vec<SegmentPart>> {
+	let mut parts = Vec::new();
+	let mut text = String::new();
+	let mut remaining = segment;
+
+	while let Some((literal, rest)) = remaining.split_once("{{") {
+		let (placeholder, after) = rest.split_once("}}")?;
+		text.push_str(&normalize_literal(literal)?);
+		remaining = after;
+
+		// Cut branches support one optional space on both sides.
+		let name = placeholder
+			.strip_prefix(' ')
+			.and_then(|name| name.strip_suffix(' '))
+			.unwrap_or(placeholder);
+		let pattern = match name {
+			"cut_id" => {
+				text.push_str(cut_id);
+				continue;
+			}
+			"tag" => "[A-Za-z0-9._/-]+".to_string(),
+			// Without a release version, this renders from the cut id.
+			"version" => {
+				let fallback = regex::escape(cut_id.strip_prefix('v').unwrap_or(cut_id));
+				format!("(?:[0-9][A-Za-z0-9._-]*|{fallback})")
+			}
+			"major" | "minor" => "[0-9]+".to_string(),
+			_ => return None,
+		};
+
+		parts.push(SegmentPart::Text(std::mem::take(&mut text)));
+		parts.push(SegmentPart::Unknown(pattern));
+	}
+
+	text.push_str(&normalize_literal(remaining)?);
+	parts.push(SegmentPart::Text(text));
+
+	Some(parts)
+}
+
+/// Replace the characters that monochange does not use in branch names.
+fn normalize_literal(literal: &str) -> Option<String> {
+	if literal.contains(['{', '}']) {
+		return None;
+	}
+
+	let normalized = literal
+		.chars()
+		.map(|character| {
+			if character.is_ascii_alphanumeric() || "._-".contains(character) {
+				character
+			} else {
+				'-'
+			}
+		})
+		.collect();
+
+	Some(normalized)
 }
 
 #[cfg(test)]
