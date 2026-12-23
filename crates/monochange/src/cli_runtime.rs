@@ -2532,7 +2532,8 @@ async fn keep_current_cohort_request(
 /// Only a workflow that ends with `PrepareRelease`, an optional `CommitRelease`,
 /// and `OpenReleaseRequest` qualifies, and only before its first write. Other
 /// steps can change the release or depend on its commit in ways that the
-/// fingerprint does not cover.
+/// fingerprint does not cover. A release without a fingerprint has nothing to
+/// compare.
 async fn find_current_cohort_request(
 	state: &StepExecutionState<'_>,
 	context: &CliContext,
@@ -2555,15 +2556,15 @@ async fn find_current_cohort_request(
 			request_step @ CliStepDefinition::OpenReleaseRequest { .. },
 		],
 		Some(prepared_release),
-	) = (steps, &context.prepared_release)
+		Some(_),
+	) = (
+		steps,
+		&context.prepared_release,
+		&context.cohort_fingerprint,
+	)
 	else {
 		return Ok(None);
 	};
-
-	// No other provider can tell whether a request is current.
-	if source.provider != SourceProvider::GitHub {
-		return Ok(None);
-	}
 
 	if state.dry_run
 		|| !state.loaded_cohorts.has_cohorts()
