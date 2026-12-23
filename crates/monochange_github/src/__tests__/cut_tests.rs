@@ -1,5 +1,10 @@
+use httpmock::Method::DELETE;
 use httpmock::Method::GET;
+use httpmock::Method::PATCH;
+use httpmock::Method::POST;
 use httpmock::MockServer;
+use monochange_core::ReleasePullRequestStrategy;
+use monochange_core::SourceProvider;
 use monochange_core::cohort::CohortId;
 use monochange_hosting::cohort::render_cohort_metadata;
 use monochange_hosting::cut::CutMetadata;
@@ -777,5 +782,459 @@ fn base_template_matches_text_exactly() {
 				);
 			}
 		}
+	}
+}
+
+fn cut_source(cohort: &str) -> SourceConfiguration {
+	let mut source = default_source(cohort);
+	source.pull_requests.strategy = ReleasePullRequestStrategy::Cut;
+	source
+}
+
+fn numbered_candidates(cohorts: &[&str]) -> Vec<(CohortSelector, SourceConfiguration)> {
+	cohorts
+		.iter()
+		.map(|cohort| (cohort_selector(cohort), cut_source(cohort)))
+		.collect()
+}
+
+fn numbered_request_source(server: &MockServer) -> SourceConfiguration {
+	let mut source = sample_source(None);
+	source.api_url = Some(server.base_url());
+	source
+}
+
+fn mock_numbered_request(server: &MockServer, number: u64, response: Value) -> httpmock::Mock<'_> {
+	server.mock(|when, then| {
+		when.method(GET)
+			.path(format!("/repos/{REPOSITORY}/pulls/{number}"));
+		then.status(200).json_body(response);
+	})
+}
+
+fn mock_no_writes(server: &MockServer, number: u64) -> Vec<httpmock::Mock<'_>> {
+	let mut mocks = vec![server.mock(|when, then| {
+		when.method(GET).path(format!("/repos/{REPOSITORY}/pulls"));
+		then.status(200).json_body(json!([]));
+	})];
+
+	for method in [PATCH, POST, DELETE] {
+		mocks.push(server.mock(|when, then| {
+			when.method(method)
+				.path(format!("/repos/{REPOSITORY}/pulls/{number}"));
+			then.status(200).json_body(json!({}));
+		}));
+	}
+
+	mocks
+}
+
+/// Look up the numbered cut response `pull` and check that only its one GET is
+/// sent, no list request is made, and nothing is written.
+fn find_numbered_pull(
+	number: u64,
+	candidates: &[(CohortSelector, SourceConfiguration)],
+	pull: &Value,
+) -> MonochangeResult<ActiveCohortCutPullRequest> {
+	let server = MockServer::start();
+	let request = mock_numbered_request(&server, number, pull.clone());
+	let no_writes = mock_no_writes(&server, number);
+	let source = numbered_request_source(&server);
+
+	let result = with_github_env(Some("token"), || {
+		github_runtime()
+			.unwrap_or_else(|error| panic!("runtime: {error}"))
+			.block_on(find_active_cohort_cut_pull_request_by_number(
+				&source, number, candidates,
+			))
+	});
+
+	request.assert_calls(1);
+	for mock in &no_writes {
+		mock.assert_calls(0);
+	}
+
+	result
+}
+
+fn expect_numbered_diagnostic(
+	number: u64,
+	candidates: &[(CohortSelector, SourceConfiguration)],
+	pull: &Value,
+	reason: &str,
+) -> MonochangeError {
+	let error = find_numbered_pull(number, candidates, pull).expect_err(reason);
+	assert!(matches!(error, MonochangeError::Diagnostic(_)), "{error}");
+	error
+}
+
+#[test]
+fn numbered_cut_lookup_reads_a_named_cohort_cut_once_without_writing() {
+	let mut expected = metadata("backend", "v1.4.0");
+	expected.cut.release_commit = Some("4ead".to_string());
+	let pull = cut_pull(7, &expected);
+	let candidates = numbered_candidates(&["default", "backend"]);
+
+	let found = find_numbered_pull(7, &candidates, &pull)
+		.unwrap_or_else(|error| panic!("find numbered cut: {error}"));
+
+	assert_eq!(found.pull_request.number, 7);
+	assert_eq!(found.pull_request.head_branch, expected.cut.head_branch);
+	assert_eq!(found.pull_request.base_branch, expected.cut.cut_base_branch);
+	assert_eq!(found.pull_request.title, "release 7");
+	assert_eq!(
+		found.pull_request.url,
+		format!("https://github.com/{REPOSITORY}/pull/7")
+	);
+	assert_eq!(found.pull_request.head_sha.as_deref(), Some("4ead"));
+	assert_eq!(found.metadata, expected);
+}
+
+#[test]
+fn numbered_cut_lookup_reads_the_implicit_default_cohort_cut() {
+	let expected = metadata("default", "v1.4.0");
+	let pull = cut_pull(7, &expected);
+	let candidates = numbered_candidates(&["default", "backend"]);
+
+	let found = find_numbered_pull(7, &candidates, &pull)
+		.unwrap_or_else(|error| panic!("find numbered cut: {error}"));
+
+	assert_eq!(found.metadata, expected);
+	assert_eq!(found.metadata.cohort, None);
+	assert_eq!(found.pull_request.head_branch, "monochange/release/v1.4.0");
+	assert_eq!(found.pull_request.base_branch, "release/v1.4.0");
+}
+
+#[test]
+fn numbered_cut_lookup_uses_each_candidates_effective_prefix_and_template() {
+	let mut default = cut_source("default");
+	default.pull_requests.branch_prefix = "team/default".to_string();
+	default.pull_requests.cut.branch_template = "frozen-default/{{ cut_id }}".to_string();
+	let mut backend = cut_source("backend");
+	backend.pull_requests.branch_prefix = "team/release".to_string();
+	backend.pull_requests.cut.branch_template = "frozen/{{ cohort }}/{{ cut_id }}".to_string();
+	let candidates = vec![
+		(cohort_selector("default"), default),
+		(cohort_selector("backend"), backend),
+	];
+
+	let mut named = metadata("backend", "v1.4.0");
+	named.cut.head_branch = "team/release/backend/v1.4.0".to_string();
+	named.cut.cut_base_branch = "frozen/backend/v1.4.0".to_string();
+	let pull = cut_pull(7, &named);
+	let found = find_numbered_pull(7, &candidates, &pull)
+		.unwrap_or_else(|error| panic!("find named override: {error}"));
+	assert_eq!(found.metadata, named);
+	assert_eq!(
+		found.pull_request.head_branch,
+		"team/release/backend/v1.4.0"
+	);
+	assert_eq!(found.pull_request.base_branch, "frozen/backend/v1.4.0");
+
+	let mut default_metadata = metadata("default", "v1.5.0");
+	default_metadata.cut.head_branch = "team/default/v1.5.0".to_string();
+	default_metadata.cut.cut_base_branch = "frozen-default/v1.5.0".to_string();
+	let pull = cut_pull(8, &default_metadata);
+	let found = find_numbered_pull(8, &candidates, &pull)
+		.unwrap_or_else(|error| panic!("find default override: {error}"));
+	assert_eq!(found.metadata, default_metadata);
+	assert_eq!(found.pull_request.head_branch, "team/default/v1.5.0");
+	assert_eq!(found.pull_request.base_branch, "frozen-default/v1.5.0");
+}
+
+#[test]
+fn numbered_cut_lookup_rejects_invalid_arguments_before_http() {
+	let server = MockServer::start();
+	let request = mock_numbered_request(&server, 7, cut_pull(7, &metadata("backend", "v1.4.0")));
+	let source = numbered_request_source(&server);
+	let candidates = numbered_candidates(&["backend"]);
+	let runtime = github_runtime().unwrap_or_else(|error| panic!("runtime: {error}"));
+	let run = |source: &SourceConfiguration,
+	           number: u64,
+	           candidates: &[(CohortSelector, SourceConfiguration)]| {
+		with_github_env(None, || {
+			runtime.block_on(find_active_cohort_cut_pull_request_by_number(
+				source, number, candidates,
+			))
+		})
+	};
+
+	let error = run(&source, 0, &candidates).expect_err("zero number");
+	assert!(matches!(error, MonochangeError::Config(_)));
+	assert!(error.to_string().contains("greater than 0"), "{error}");
+
+	let error = run(&source, 7, &[]).expect_err("no candidates");
+	assert!(matches!(error, MonochangeError::Config(_)));
+	assert!(
+		error.to_string().contains("no release cohort candidates"),
+		"{error}"
+	);
+
+	let mut gitlab = source.clone();
+	gitlab.provider = SourceProvider::GitLab;
+	let error = run(&gitlab, 7, &candidates).expect_err("non-GitHub provider");
+	assert!(matches!(error, MonochangeError::Config(_)));
+	assert!(
+		error.to_string().contains("requires the GitHub provider"),
+		"{error}"
+	);
+
+	let mut wrong_provider = candidates.clone();
+	wrong_provider[0].1.provider = SourceProvider::GitLab;
+	let error = run(&source, 7, &wrong_provider).expect_err("candidate provider");
+	assert!(matches!(error, MonochangeError::Config(_)));
+	assert!(
+		error.to_string().contains("candidate uses provider"),
+		"{error}"
+	);
+
+	let mut wrong_repository = candidates;
+	wrong_repository[0].1.repo = "other".to_string();
+	let error = run(&source, 7, &wrong_repository).expect_err("candidate repository");
+	assert!(matches!(error, MonochangeError::Config(_)));
+	assert!(error.to_string().contains("candidate targets"), "{error}");
+
+	request.assert_calls(0);
+}
+
+#[test]
+fn numbered_cut_lookup_rejects_missing_pull_request() {
+	let server = MockServer::start();
+	let request = server.mock(|when, then| {
+		when.method(GET)
+			.path(format!("/repos/{REPOSITORY}/pulls/7"));
+		then.status(404)
+			.json_body(json!({ "message": "Not Found" }));
+	});
+	let no_writes = mock_no_writes(&server, 7);
+	let source = numbered_request_source(&server);
+
+	let error = with_github_env(Some("token"), || {
+		github_runtime()
+			.unwrap_or_else(|error| panic!("runtime: {error}"))
+			.block_on(find_active_cohort_cut_pull_request_by_number(
+				&source,
+				7,
+				&numbered_candidates(&["backend"]),
+			))
+	})
+	.expect_err("missing pull request");
+
+	assert!(matches!(error, MonochangeError::Diagnostic(_)));
+	assert!(error.to_string().contains("was not found"), "{error}");
+	request.assert_calls(1);
+	for mock in &no_writes {
+		mock.assert_calls(0);
+	}
+}
+
+#[test]
+fn numbered_cut_lookup_rejects_closed_and_forked_pull_requests() {
+	let candidates = numbered_candidates(&["backend"]);
+
+	let mut closed = cut_pull(7, &metadata("backend", "v1.4.0"));
+	closed["state"] = json!("closed");
+	let error = expect_numbered_diagnostic(7, &candidates, &closed, "closed");
+	assert!(error.to_string().contains("not open"), "{error}");
+	assert!(error.to_string().contains("closed"), "{error}");
+
+	let mut fork = cut_pull(7, &metadata("backend", "v1.4.0"));
+	fork["head"]["repo"]["full_name"] = json!("ifiokjr/fork");
+	let error = expect_numbered_diagnostic(7, &candidates, &fork, "fork");
+	assert!(error.to_string().contains("fork"), "{error}");
+
+	let mut deleted_fork = cut_pull(7, &metadata("backend", "v1.4.0"));
+	deleted_fork["head"]["repo"] = Value::Null;
+	let error = expect_numbered_diagnostic(7, &candidates, &deleted_fork, "deleted fork");
+	assert!(error.to_string().contains("fork"), "{error}");
+}
+
+#[test]
+fn numbered_cut_lookup_rejects_a_wrong_number_response() {
+	let mut wrong = cut_pull(7, &metadata("backend", "v1.4.0"));
+	wrong["number"] = json!(8);
+	let error = expect_numbered_diagnostic(
+		7,
+		&numbered_candidates(&["backend"]),
+		&wrong,
+		"wrong number",
+	);
+
+	assert!(error.to_string().contains("pull request #8"), "{error}");
+	assert!(
+		error.to_string().contains("requested pull request #7"),
+		"{error}"
+	);
+}
+
+#[test]
+fn numbered_cut_lookup_rejects_malformed_and_inconsistent_metadata_without_body() {
+	let candidates = numbered_candidates(&["backend"]);
+	let mut malformed = cut_pull(7, &metadata("backend", "v1.4.0"));
+	malformed["body"] = json!(format!(
+		"SECRET-BODY\n{CUT_META_START} {{not-json}} {CUT_META_END}"
+	));
+	let error = expect_numbered_diagnostic(7, &candidates, &malformed, "malformed");
+	assert!(
+		error.to_string().contains("invalid release cut metadata"),
+		"{error}"
+	);
+	assert!(!error.to_string().contains("SECRET-BODY"), "{error}");
+
+	let mut inconsistent_metadata = metadata("backend", "v1.4.0");
+	inconsistent_metadata.cut.base_branch = "next".to_string();
+	let pull = cut_pull(7, &inconsistent_metadata);
+	let error = expect_numbered_diagnostic(7, &candidates, &pull, "inconsistent");
+	assert!(error.to_string().contains("source branch"), "{error}");
+	assert!(error.to_string().contains("next"), "{error}");
+}
+
+#[test]
+fn numbered_cut_lookup_rejects_unknown_and_rolling_cohorts() {
+	let unknown = metadata("sdk", "v1.4.0");
+	let body = format!(
+		"SECRET-BODY\n{}",
+		render_cohort_cut_metadata_comment(&unknown)
+	);
+	let unknown_pull = pull(
+		7,
+		&unknown.cut.head_branch,
+		&unknown.cut.cut_base_branch,
+		&body,
+	);
+	let error = expect_numbered_diagnostic(
+		7,
+		&numbered_candidates(&["default", "backend"]),
+		&unknown_pull,
+		"unknown cohort",
+	);
+	assert!(
+		error.to_string().contains("not an open frozen release cut"),
+		"{error}"
+	);
+	assert!(!error.to_string().contains("SECRET-BODY"), "{error}");
+
+	let rolling_candidates = vec![
+		(cohort_selector("backend"), cut_source("backend")),
+		(cohort_selector("sdk"), default_source("sdk")),
+	];
+	let rolling_cut_pull = cut_pull(7, &metadata("sdk", "v1.4.0"));
+	let error =
+		expect_numbered_diagnostic(7, &rolling_candidates, &rolling_cut_pull, "rolling cohort");
+	assert!(
+		error.to_string().contains("not an open frozen release cut"),
+		"{error}"
+	);
+
+	let rolling_body = render_cohort_metadata(&cohort_selector("sdk"));
+	let rolling_branch_pull = pull(7, "monochange/release/sdk", "main", &rolling_body);
+	let error = expect_numbered_diagnostic(
+		7,
+		&rolling_candidates,
+		&rolling_branch_pull,
+		"rolling branch",
+	);
+	assert!(
+		error.to_string().contains("not an open frozen release cut"),
+		"{error}"
+	);
+}
+
+#[test]
+fn numbered_cut_lookup_rejects_contradictory_branches_and_repository() {
+	let mut wrong_head = cut_pull(7, &metadata("backend", "v1.4.0"));
+	wrong_head["head"]["ref"] = json!("monochange/release/backend/v1.5.0");
+	let error = expect_numbered_diagnostic(
+		7,
+		&numbered_candidates(&["backend"]),
+		&wrong_head,
+		"head branch mismatch",
+	);
+	assert!(error.to_string().contains("head branch"), "{error}");
+
+	let mut backend = cut_source("backend");
+	backend.pull_requests.cut.branch_template = "cuts/{{ cohort }}/{{ cut_id }}".to_string();
+	let candidates = vec![(cohort_selector("backend"), backend)];
+	let old_metadata = cut_pull(7, &metadata("backend", "v1.4.0"));
+	let error = expect_numbered_diagnostic(7, &candidates, &old_metadata, "template mismatch");
+	assert!(error.to_string().contains("branch_template"), "{error}");
+
+	let mut wrong_namespace = cut_pull(7, &metadata("backend", "v1.4.0"));
+	wrong_namespace["head"]["ref"] = json!("feature/unrelated");
+	let error = expect_numbered_diagnostic(
+		7,
+		&numbered_candidates(&["backend"]),
+		&wrong_namespace,
+		"branch outside cut namespace",
+	);
+	assert!(
+		error.to_string().contains("not an open frozen release cut"),
+		"{error}"
+	);
+
+	let mut wrong_repository = cut_pull(7, &metadata("backend", "v1.4.0"));
+	wrong_repository["base"]["repo"]["full_name"] = json!("ifiokjr/renamed");
+	wrong_repository["head"]["repo"]["full_name"] = json!("ifiokjr/renamed");
+	let error = expect_numbered_diagnostic(
+		7,
+		&numbered_candidates(&["backend"]),
+		&wrong_repository,
+		"wrong repository",
+	);
+	assert!(
+		error.to_string().contains("configured repository"),
+		"{error}"
+	);
+}
+
+#[test]
+fn numbered_cut_lookup_rejects_ambiguous_matches() {
+	let backend = cut_source("backend");
+	let candidates = vec![
+		(cohort_selector("backend"), backend.clone()),
+		(cohort_selector("backend"), backend),
+	];
+	let pull = cut_pull(7, &metadata("backend", "v1.4.0"));
+
+	let error = expect_numbered_diagnostic(7, &candidates, &pull, "ambiguous");
+	assert!(
+		error
+			.to_string()
+			.contains("more than one configured frozen release cut"),
+		"{error}"
+	);
+}
+
+#[test]
+fn numbered_cut_lookup_reports_api_failures_without_exposing_the_token() {
+	let server = MockServer::start();
+	let request = server.mock(|when, then| {
+		when.method(GET)
+			.path(format!("/repos/{REPOSITORY}/pulls/7"));
+		then.status(403)
+			.json_body(json!({ "message": "forbidden" }));
+	});
+	let no_writes = mock_no_writes(&server, 7);
+	let source = numbered_request_source(&server);
+
+	let error = with_github_env(Some("secret-token"), || {
+		github_runtime()
+			.unwrap_or_else(|error| panic!("runtime: {error}"))
+			.block_on(find_active_cohort_cut_pull_request_by_number(
+				&source,
+				7,
+				&numbered_candidates(&["backend"]),
+			))
+	})
+	.expect_err("api failure");
+
+	assert!(matches!(error, MonochangeError::Config(_)));
+	let text = error.to_string();
+	assert!(text.contains("status 403"), "{text}");
+	assert!(text.contains("forbidden"), "{text}");
+	assert!(!text.contains("secret-token"), "{text}");
+	request.assert_calls(1);
+	for mock in &no_writes {
+		mock.assert_calls(0);
 	}
 }
