@@ -413,8 +413,11 @@ fn fingerprint_markers_stay_readable_as_cohort_metadata() {
 		Some(fingerprint())
 	);
 
+	let changesets = format!("v1:{}", "ab".repeat(32));
+	assert_eq!(fingerprint().changesets(), changesets);
+
 	let changed = fingerprint().with_writes(&[0x02; 32]);
-	assert_eq!(changed.changesets(), fingerprint().changesets());
+	assert_eq!(changed.changesets(), changesets);
 	assert_eq!(changed.writes(), format!("v1:{}", "02".repeat(32)));
 }
 
