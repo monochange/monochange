@@ -1525,7 +1525,8 @@ pub(crate) fn build_source_change_request_with_cut_base(
 /// `source` must be the cohort's effective source from
 /// [`cohort::effective_source`], so title, labels, and the commit subject are
 /// already cohort-specific. The body also lists `upstreams`, the cohorts with
-/// unreleased changes that affect this release.
+/// unreleased changes that affect this release, and its marker records
+/// `fingerprint` when the inputs of the release are known.
 ///
 /// # Errors
 ///
@@ -1536,11 +1537,13 @@ pub(crate) fn build_cohort_source_change_request(
 	manifest: &ReleaseManifest,
 	cohort: &monochange_core::cohort::CohortSelector,
 	upstreams: &monochange_hosting::cohort::PendingUpstreamCohorts,
+	fingerprint: Option<&CohortFingerprint>,
 ) -> MonochangeResult<SourceChangeRequest> {
-	let mut request = monochange_hosting::cohort::build_cohort_change_request_with_upstreams(
+	let mut request = monochange_hosting::cohort::build_cohort_change_request_with_fingerprint(
 		source,
 		cohort,
 		upstreams,
+		fingerprint,
 		|bounded| build_source_change_request(bounded, manifest),
 	)?;
 	request.head_branch = monochange_hosting::cohort::cohort_release_branch(

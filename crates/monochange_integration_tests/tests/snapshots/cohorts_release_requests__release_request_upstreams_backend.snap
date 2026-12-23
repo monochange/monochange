@@ -30,4 +30,4 @@ Members: api, worker
 - crates/worker/CHANGELOG.md
 - crates/worker/Cargo.toml
 
-<!-- monochange:cohort-meta {"cohort":"backend"} -->
+<!-- monochange:cohort-meta {"cohort":"backend","changesets":"[digest]","writes":"[digest]"} -->

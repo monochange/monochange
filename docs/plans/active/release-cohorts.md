@@ -222,6 +222,8 @@ Frozen cuts solve "main moves faster than release CI" for one release PR. Cohort
    - GitHub reports the PR as `dirty`;
    - branch protection requires up-to-date branches.
 
+   The producer writes `v1:<sha256>` digests, and keeps the marker without them when it cannot vouch for every input. `writes` also covers the configuration, the release state, and the listed upstream cohorts. The consumer compares a dry-run release request built on the new `main` with the open pull request through `parse_cohort_fingerprint`, treats a missing or different fingerprint as out of date, and asks the provider for the last two conditions.
+
    A frontend-only merge then no longer cancels the backend or SDK release PR CI. `monochange cohorts affected --since <sha> --format json` drives the matching CI job matrix.
 2. **Strategy per cohort.** A hot cohort uses `strategy = "cut"` and a slow one stays `rolling`. Cut + `bookkeeping_only` + `version_source = "tag"` on the hot cohort never touches manifests or lockfiles on `main`, so it never makes the other cohorts' rolling PRs stale.
 3. **Hosted velocity per cohort.** `monochange.dev` attributes merges to cohorts by changed paths and recommends cuts only for hot cohorts. The setup PR then patches only `[cohort.<id>.pull_requests]`.

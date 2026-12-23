@@ -24,4 +24,4 @@ expression: "request[\"body\"].as_str().unwrap_or_default()"
 - crates/docs/CHANGELOG.md
 - crates/docs/Cargo.toml
 
-<!-- monochange:cohort-meta {"cohort":"default"} -->
+<!-- monochange:cohort-meta {"cohort":"default","changesets":"[digest]","writes":"[digest]"} -->

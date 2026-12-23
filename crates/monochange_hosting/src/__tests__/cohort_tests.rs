@@ -385,6 +385,128 @@ async fn find_number(server: &MockServer, expected: u64) -> MonochangeResult<Opt
 	.await
 }
 
+fn fingerprint() -> CohortFingerprint {
+	CohortFingerprint::new(&[0xab; 32], &[0x01; 32])
+}
+
+#[test]
+fn fingerprint_markers_stay_readable_as_cohort_metadata() {
+	let backend = cohort("backend");
+	let marker = render_cohort_metadata_with_fingerprint(&backend, &fingerprint());
+
+	assert_eq!(
+		marker,
+		format!(
+			"<!-- monochange:cohort-meta {{\"cohort\":\"backend\",\"changesets\":\"v1:{}\",\"writes\":\"v1:{}\"}} -->",
+			"ab".repeat(32),
+			"01".repeat(32)
+		)
+	);
+	assert_eq!(
+		parse_cohort_metadata(&marker),
+		Some(CohortMetadata {
+			cohort: "backend".to_string()
+		})
+	);
+	assert_eq!(
+		parse_cohort_fingerprint(&marker, &backend),
+		Some(fingerprint())
+	);
+
+	let changed = fingerprint().with_writes(&[0x02; 32]);
+	assert_eq!(changed.changesets(), fingerprint().changesets());
+	assert_eq!(changed.writes(), format!("v1:{}", "02".repeat(32)));
+}
+
+#[test]
+fn only_the_last_marker_of_the_same_cohort_has_a_trusted_fingerprint() {
+	let backend = cohort("backend");
+	let own = render_cohort_metadata_with_fingerprint(&backend, &fingerprint());
+	let quoted = render_cohort_metadata_with_fingerprint(
+		&backend,
+		&CohortFingerprint::new(&[0; 32], &[0; 32]),
+	);
+	let legacy = render_cohort_metadata(&backend);
+	let parse = |body: &str| parse_cohort_fingerprint(body, &backend);
+
+	assert_eq!(parse(&format!("{quoted}\n\n{own}")), Some(fingerprint()));
+	assert_eq!(parse(&format!("{own}\n\n{legacy}")), None);
+	assert_eq!(parse_cohort_fingerprint(&own, &cohort("sdk")), None);
+	assert_eq!(parse(""), None);
+	assert_eq!(parse("<!-- monochange:cohort-meta backend -->"), None);
+
+	// Digests of another version or shape are never compared.
+	for unsupported in [
+		own.replacen("v1:", "v2:", 1),
+		own.replace("v1:01", "v1:"),
+		own.replace("v1:ab", "v1:AB"),
+		own.replace("v1:01", "v1:0g"),
+		own.replace("\"writes\"", "\"written\""),
+	] {
+		assert_ne!(unsupported, own);
+		assert_eq!(parse(&unsupported), None, "{unsupported}");
+		assert!(parse_cohort_metadata(&unsupported).is_some());
+	}
+}
+
+#[test]
+fn fingerprints_give_way_to_the_cohort_text_in_small_bodies() {
+	let web = cohort("web");
+	let smallest = reserved_body_chars(&web);
+	let fingerprint = fingerprint();
+	let extra = render_cohort_metadata_with_fingerprint(&web, &fingerprint).len()
+		- render_cohort_metadata(&web).len();
+
+	for upstreams in [PendingUpstreamCohorts::new(), upstreams()] {
+		let listed = render_pending_upstreams(&upstreams, usize::MAX).len();
+
+		for limit in smallest..smallest + 600 {
+			let source = source(SourceProvider::Gitea, Some(limit));
+			let build = |bounded: &SourceConfiguration| {
+				let inner = bounded.pull_requests.max_body_chars.unwrap_or(usize::MAX);
+				change_request(&"é".repeat(inner))
+			};
+			let request = build_cohort_change_request_with_fingerprint(
+				&source,
+				&web,
+				&upstreams,
+				Some(&fingerprint),
+				build,
+			)
+			.unwrap();
+			let plain =
+				build_cohort_change_request_with_upstreams(&source, &web, &upstreams, build)
+					.unwrap();
+			let header = |body: &str| body.split("\n\n").next().map(ToString::to_string);
+
+			assert_eq!(request.body.chars().count(), limit);
+			assert_eq!(header(&request.body), header(&plain.body));
+
+			let recorded = parse_cohort_fingerprint(&request.body, &web);
+
+			if limit >= smallest + listed + extra {
+				assert_eq!(recorded.as_ref(), Some(&fingerprint), "limit {limit}");
+			} else if limit < smallest + extra {
+				assert_eq!(request.body, plain.body, "limit {limit}");
+			}
+		}
+	}
+
+	let error = build_cohort_change_request_with_fingerprint(
+		&source(SourceProvider::Gitea, Some(smallest - 1)),
+		&web,
+		&PendingUpstreamCohorts::new(),
+		Some(&fingerprint),
+		|_| panic!("an impossible limit must fail before rendering"),
+	)
+	.unwrap_err()
+	.to_string();
+	assert!(
+		error.contains(&format!("need {smallest} characters")),
+		"{error}"
+	);
+}
+
 fn upstreams() -> PendingUpstreamCohorts {
 	PendingUpstreamCohorts::from([
 		("sdk".to_string(), BTreeSet::from(["js".to_string()])),

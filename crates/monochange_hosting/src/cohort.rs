@@ -33,6 +33,12 @@ pub const COHORT_META_START: &str = "<!-- monochange:cohort-meta";
 /// Closing delimiter of the machine-readable cohort marker.
 pub const COHORT_META_END: &str = "-->";
 
+/// Version prefix of the digests in a [`CohortFingerprint`].
+///
+/// Change it whenever the digested inputs or their encoding change, so digests
+/// of different versions never compare equal.
+const FINGERPRINT_VERSION: &str = "v1:";
+
 const PREPARED_RELEASE_HEADING: &str = "## Prepared release\n\n";
 
 /// Machine-readable marker identifying which cohort manages a pull request.
@@ -40,6 +46,91 @@ const PREPARED_RELEASE_HEADING: &str = "## Prepared release\n\n";
 pub struct CohortMetadata {
 	/// Cohort identifier (`"default"` or a named cohort id).
 	pub cohort: String,
+}
+
+/// Digests of the inputs one cohort's release request was built from.
+///
+/// Two equal fingerprints mean that preparing the release again would read the
+/// same inputs. Each digest is `v1:` followed by a lowercase SHA-256, so it
+/// never exposes file contents or paths. Deserializing rejects anything else,
+/// including digests of another version.
+#[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(try_from = "UncheckedFingerprint")]
+pub struct CohortFingerprint {
+	changesets: String,
+	writes: String,
+}
+
+#[derive(Deserialize)]
+struct UncheckedFingerprint {
+	changesets: String,
+	writes: String,
+}
+
+impl TryFrom<UncheckedFingerprint> for CohortFingerprint {
+	type Error = &'static str;
+
+	fn try_from(fingerprint: UncheckedFingerprint) -> Result<Self, Self::Error> {
+		let UncheckedFingerprint { changesets, writes } = fingerprint;
+
+		if !is_fingerprint_digest(&changesets) || !is_fingerprint_digest(&writes) {
+			return Err("unsupported release cohort fingerprint");
+		}
+
+		Ok(Self { changesets, writes })
+	}
+}
+
+impl CohortFingerprint {
+	/// Build a fingerprint from the SHA-256 of the cohort's changesets and the
+	/// SHA-256 of everything else its release reads or overwrites.
+	#[must_use]
+	pub fn new(changesets: &[u8; 32], writes: &[u8; 32]) -> Self {
+		Self {
+			changesets: fingerprint_digest(changesets),
+			writes: fingerprint_digest(writes),
+		}
+	}
+
+	/// Replace the digest of [`CohortFingerprint::writes`].
+	#[must_use]
+	pub fn with_writes(self, writes: &[u8; 32]) -> Self {
+		Self {
+			writes: fingerprint_digest(writes),
+			..self
+		}
+	}
+
+	/// Digest of the cohort's changesets.
+	#[must_use]
+	pub fn changesets(&self) -> &str {
+		&self.changesets
+	}
+
+	/// Digest of everything else the release reads or overwrites.
+	#[must_use]
+	pub fn writes(&self) -> &str {
+		&self.writes
+	}
+}
+
+fn fingerprint_digest(sha256: &[u8; 32]) -> String {
+	let mut digest = FINGERPRINT_VERSION.to_string();
+
+	for byte in sha256 {
+		let _ = write!(digest, "{byte:02x}");
+	}
+
+	digest
+}
+
+fn is_fingerprint_digest(value: &str) -> bool {
+	value.strip_prefix(FINGERPRINT_VERSION).is_some_and(|hex| {
+		hex.len() == 64
+			&& hex
+				.bytes()
+				.all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+	})
 }
 
 /// Build the rolling head branch of one cohort's release pull request.
@@ -67,26 +158,63 @@ pub fn render_cohort_metadata(cohort: &CohortSelector) -> String {
 	format!("{COHORT_META_START} {encoded} {COHORT_META_END}")
 }
 
+/// Render the managing cohort's marker with the fingerprint of its release.
+///
+/// [`parse_cohort_metadata`] reads this marker like the one from
+/// [`render_cohort_metadata`].
+#[must_use]
+pub fn render_cohort_metadata_with_fingerprint(
+	cohort: &CohortSelector,
+	fingerprint: &CohortFingerprint,
+) -> String {
+	let id = serde_json::json!(cohort.id());
+	let CohortFingerprint { changesets, writes } = fingerprint;
+
+	format!(
+		r#"{COHORT_META_START} {{"cohort":{id},"changesets":"{changesets}","writes":"{writes}"}} {COHORT_META_END}"#
+	)
+}
+
+/// Return the JSON inside the last cohort marker of a pull request body.
+///
+/// The last marker wins: monochange writes its own at the end, after any
+/// release notes that could quote one.
+fn last_marker_json(body: &str) -> Option<&str> {
+	let (_, rest) = body.rsplit_once(COHORT_META_START)?;
+	let (json, _) = rest.split_once(COHORT_META_END)?;
+
+	Some(json.trim())
+}
+
 /// Parse the cohort marker from a pull request body.
 ///
 /// The last marker wins: monochange writes its own at the end, after any
 /// release notes that could quote one.
 #[must_use]
 pub fn parse_cohort_metadata(body: &str) -> Option<CohortMetadata> {
-	let (_, rest) = body.rsplit_once(COHORT_META_START)?;
-	let (json, _) = rest.split_once(COHORT_META_END)?;
+	serde_json::from_str(last_marker_json(body)?).ok()
+}
 
-	serde_json::from_str(json.trim()).ok()
+/// Parse the fingerprint of `cohort`'s release from a pull request body.
+///
+/// Only the last marker counts, as in [`parse_cohort_metadata`]. Returns `None`
+/// when it belongs to another cohort, has no fingerprint, or has one of another
+/// version. The release request must then be treated as out of date.
+#[must_use]
+pub fn parse_cohort_fingerprint(body: &str, cohort: &CohortSelector) -> Option<CohortFingerprint> {
+	let json = last_marker_json(body)?;
+	let metadata = serde_json::from_str::<CohortMetadata>(json).ok()?;
+
+	if metadata.cohort != cohort.id() {
+		return None;
+	}
+
+	serde_json::from_str(json).ok()
 }
 
 /// Line naming `cohort` at the top of its release pull request body.
 fn cohort_body_header(cohort: &CohortSelector) -> String {
 	format!("- cohort: `{cohort}`\n")
-}
-
-/// Trailing block that identifies `cohort` as the body's manager.
-fn cohort_body_marker(cohort: &CohortSelector) -> String {
-	format!("\n\n{}", render_cohort_metadata(cohort))
 }
 
 /// Characters the cohort header and marker need in any body layout.
@@ -95,9 +223,10 @@ fn cohort_body_marker(cohort: &CohortSelector) -> String {
 /// newline, so that layout decides the size.
 fn reserved_body_chars(cohort: &CohortSelector) -> usize {
 	let header = cohort_body_header(cohort);
-	let marker = cohort_body_marker(cohort);
+	let marker = render_cohort_metadata(cohort);
 
-	header.chars().count() + 1 + marker.chars().count()
+	// The header's extra newline, and the blank line before the marker.
+	header.chars().count() + 3 + marker.chars().count()
 }
 
 /// Check that the body limit leaves room for `cohort`'s header and marker.
@@ -212,23 +341,58 @@ pub fn build_cohort_change_request_with_upstreams(
 	upstreams: &PendingUpstreamCohorts,
 	build: impl FnOnce(&SourceConfiguration) -> SourceChangeRequest,
 ) -> MonochangeResult<SourceChangeRequest> {
+	build_cohort_change_request_with_fingerprint(source, cohort, upstreams, None, build)
+}
+
+/// Build a cohort's release pull request like
+/// [`build_cohort_change_request_with_upstreams`], and record `fingerprint` in
+/// its marker.
+///
+/// The marker only names the cohort without a fingerprint, or when the body
+/// limit cannot hold one next to the cohort's name and upstream cohorts.
+///
+/// `build` renders the request for the source it receives and must respect that
+/// source's body limit, which is reduced by the space the cohort text needs.
+///
+/// # Errors
+///
+/// Returns the same error as [`verify_cohort_body_limit`], before calling
+/// `build`.
+pub fn build_cohort_change_request_with_fingerprint(
+	source: &SourceConfiguration,
+	cohort: &CohortSelector,
+	upstreams: &PendingUpstreamCohorts,
+	fingerprint: Option<&CohortFingerprint>,
+	build: impl FnOnce(&SourceConfiguration) -> SourceChangeRequest,
+) -> MonochangeResult<SourceChangeRequest> {
 	verify_cohort_body_limit(source, cohort)?;
 
+	let limit = body_limit(source).unwrap_or(usize::MAX);
 	let mut reserved = reserved_body_chars(cohort);
-	let available = body_limit(source).map_or(usize::MAX, |limit| limit - reserved);
-	let pending = render_pending_upstreams(upstreams, available);
+	let pending = render_pending_upstreams(upstreams, limit - reserved);
 	reserved += pending.chars().count();
+	let mut marker = render_cohort_metadata(cohort);
+
+	if let Some(fingerprint) = fingerprint {
+		let detailed = render_cohort_metadata_with_fingerprint(cohort, fingerprint);
+		let with_fingerprint = reserved - marker.chars().count() + detailed.chars().count();
+
+		if with_fingerprint <= limit {
+			reserved = with_fingerprint;
+			marker = detailed;
+		}
+	}
+
 	let mut bounded = source.clone();
 	bounded.pull_requests.max_body_chars =
 		body_limit(source).map(|limit| limit.saturating_sub(reserved));
 
 	let mut request = build(&bounded);
 	let header = format!("{}{pending}", cohort_body_header(cohort));
-	let marker = cohort_body_marker(cohort);
 
 	request.body = match request.body.strip_prefix(PREPARED_RELEASE_HEADING) {
-		Some(rest) => format!("{PREPARED_RELEASE_HEADING}{header}{rest}{marker}"),
-		None => format!("{header}\n{}{marker}", request.body),
+		Some(rest) => format!("{PREPARED_RELEASE_HEADING}{header}{rest}\n\n{marker}"),
+		None => format!("{header}\n{}\n\n{marker}", request.body),
 	};
 
 	if let Some(truncation) = request.body_truncation.as_mut() {
