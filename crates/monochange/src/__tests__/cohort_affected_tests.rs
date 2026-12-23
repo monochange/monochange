@@ -232,7 +232,7 @@ fn manifest_versions_are_compared(
 #[test]
 fn package_references_find_dependencies_in_every_manifest_shape() {
 	let references = |path: &str, contents: &str, name: &str| {
-		package_references(path, contents, name)
+		package_references(parse_manifest(path, contents).as_ref(), contents, name)
 			.into_iter()
 			.collect::<Vec<_>>()
 	};
@@ -634,6 +634,51 @@ async fn upstream_changesets_select_the_releases_that_list_them() {
 	assert!(
 		selected(&report(root, "HEAD").await)
 			.contains(&("frontend", vec![AffectedReasonKind::Dependencies]))
+	);
+}
+
+/// Planning fails first on a manifest that is already broken, so this one
+/// breaks after the release was planned.
+#[tokio::test]
+async fn an_unreadable_upstream_manifest_stops_the_dependency_walk() {
+	let tempdir = workspace();
+	let root = tempdir.path();
+	let loaded = load(root);
+	let cohort = CohortSelector::parse("frontend").expect("cohort id");
+	let execution = preview_cohort_release_read_only(root, &loaded, &cohort)
+		.await
+		.expect("plan the release");
+	let discovery =
+		discover_release_workspace(root, &loaded.configuration).expect("discover packages");
+	let release = PlannedRelease::new(root, &loaded, "frontend", &execution, &discovery);
+	let changesets = ChangedChangesets {
+		current_owners: vec![(".changeset/sdk.md".to_string(), "sdk".to_string())],
+		..ChangedChangesets::default()
+	};
+	let pending = PendingUpstreams::new(root, &loaded, "frontend", &changesets, &[]);
+
+	assert_eq!(
+		pending.required_owners(&release).expect("walk upstreams"),
+		BTreeSet::from(["api-types", "sdk", "web"])
+	);
+
+	write(root, "crates/sdk-core/Cargo.toml", "[package");
+	let error = pending
+		.required_owners(&release)
+		.expect_err("the manifest is broken")
+		.to_string();
+
+	assert!(error.contains("sdk-core"), "{error}");
+
+	// Nothing is pending upstream, so no manifest is read.
+	let nothing = ChangedChangesets::default();
+	let pending = PendingUpstreams::new(root, &loaded, "frontend", &nothing, &[]);
+
+	assert!(
+		pending
+			.required_owners(&release)
+			.expect("skip the walk")
+			.is_empty()
 	);
 }
 

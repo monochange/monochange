@@ -613,28 +613,43 @@ pub fn build_cohort_list_report(
 	root: &Path,
 	loaded: &LoadedWorkspaceConfiguration,
 ) -> MonochangeResult<CohortListReport> {
-	let changeset_paths = discover_changeset_paths(root, true)?;
+	let changesets = load_pending_changesets(root, loaded)?;
+
+	Ok(cohort_list_report(root, loaded, &changesets))
+}
+
+/// Load every pending changeset of the workspace.
+pub(crate) fn load_pending_changesets(
+	root: &Path,
+	loaded: &LoadedWorkspaceConfiguration,
+) -> MonochangeResult<Vec<LoadedChangesetFile>> {
+	let paths = discover_changeset_paths(root, true)?;
+
+	if paths.is_empty() {
+		return Ok(Vec::new());
+	}
+
+	load_diagnostic_changesets_with_cohorts(root, &loaded.configuration, &loaded.cohorts, &paths)
+}
+
+/// Build the report of [`build_cohort_list_report`] from loaded `changesets`.
+pub(crate) fn cohort_list_report(
+	root: &Path,
+	loaded: &LoadedWorkspaceConfiguration,
+	changesets: &[LoadedChangesetFile],
+) -> CohortListReport {
 	let mut pending_by_cohort = BTreeMap::<String, BTreeSet<String>>::new();
 
-	if !changeset_paths.is_empty() {
-		let loaded_changesets = load_diagnostic_changesets_with_cohorts(
-			root,
-			&loaded.configuration,
-			&loaded.cohorts,
-			&changeset_paths,
-		)?;
+	for changeset in changesets {
+		let relative_path = root_relative(root, &changeset.path)
+			.to_string_lossy()
+			.replace('\\', "/");
 
-		for changeset in loaded_changesets {
-			let relative_path = root_relative(root, &changeset.path)
-				.to_string_lossy()
-				.replace('\\', "/");
-
-			for cohort_id in changeset_cohorts(loaded, &changeset) {
-				pending_by_cohort
-					.entry(cohort_id)
-					.or_default()
-					.insert(relative_path.clone());
-			}
+		for cohort_id in changeset_cohorts(loaded, changeset) {
+			pending_by_cohort
+				.entry(cohort_id)
+				.or_default()
+				.insert(relative_path.clone());
 		}
 	}
 
@@ -661,7 +676,7 @@ pub fn build_cohort_list_report(
 		})
 		.collect();
 
-	Ok(CohortListReport { cohorts })
+	CohortListReport { cohorts }
 }
 
 /// Return the cohorts that own the targets of `changeset`.
