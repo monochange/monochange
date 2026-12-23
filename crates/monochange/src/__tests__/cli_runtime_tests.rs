@@ -2385,6 +2385,715 @@ fn cut_prepare_and_standalone_open_release_request_use_latest_green_and_exclude_
 	});
 }
 
+struct RollingCohortHistoryFixture {
+	repo_dir: tempfile::TempDir,
+	no_config_commit: String,
+	legacy_config_commit: String,
+	historical_cohort_commit: String,
+	head_commit: String,
+}
+
+fn init_rolling_cohort_history_repo() -> RollingCohortHistoryFixture {
+	let repo_dir = tempdir().unwrap_or_else(|error| panic!("repo tempdir: {error}"));
+	let root = repo_dir.path();
+	run_test_git(root, &["init", "-b", "main"]);
+	run_test_git(root, &["config", "user.name", "monochange tests"]);
+	run_test_git(root, &["config", "user.email", "monochange@example.com"]);
+	run_test_git(root, &["config", "commit.gpgsign", "false"]);
+
+	fs::write(
+		root.join("Cargo.toml"),
+		"[workspace]\nmembers = [\"crates/api\", \"crates/sdk\", \"crates/tool\"]\nresolver = \"2\"\n",
+	)
+	.unwrap();
+	for (dir, cargo_toml, lib_rs, changelog) in [
+		(
+			"crates/api",
+			"[package]\nname = \"api\"\nversion = \"1.0.0\"\nedition = \"2021\"\n",
+			"pub fn api_rev() -> &'static str { \"m1\" }\n",
+			"# Changelog\n\n## 1.0.0\n\n- Initial api\n",
+		),
+		(
+			"crates/sdk",
+			"[package]\nname = \"sdk\"\nversion = \"1.0.0\"\nedition = \"2021\"\n\n[dependencies]\napi = { path = \"../api\", version = \"1.0.0\" }\n",
+			"pub fn sdk_rev() -> &'static str { \"m1\" }\n",
+			"# Changelog\n\n## 1.0.0\n\n- Initial sdk\n",
+		),
+		(
+			"crates/tool",
+			"[package]\nname = \"tool\"\nversion = \"1.0.0\"\nedition = \"2021\"\n",
+			"pub fn tool_rev() -> &'static str { \"m1\" }\n",
+			"# Changelog\n\n## 1.0.0\n\n- Initial tool\n",
+		),
+	] {
+		fs::create_dir_all(root.join(dir).join("src")).unwrap();
+		fs::write(root.join(dir).join("Cargo.toml"), cargo_toml).unwrap();
+		fs::write(root.join(dir).join("src/lib.rs"), lib_rs).unwrap();
+		fs::write(root.join(dir).join("CHANGELOG.md"), changelog).unwrap();
+	}
+	fs::create_dir_all(root.join(".changeset")).unwrap();
+	fs::write(
+		root.join(".changeset/api-init.md"),
+		"---\napi: patch\n---\n\nInitial legacy patch.\n",
+	)
+	.unwrap();
+	run_test_git(root, &["add", "."]);
+	run_test_git(
+		root,
+		&["commit", "-m", "chore: initial repo without config"],
+	);
+	let no_config_commit = run_test_git(root, &["rev-parse", "HEAD"]);
+
+	let base_config = r#"[source]
+provider = "github"
+owner = "acme"
+repo = "widgets"
+
+[package.api]
+path = "crates/api"
+type = "cargo"
+changelog = "crates/api/CHANGELOG.md"
+
+[package.sdk]
+path = "crates/sdk"
+type = "cargo"
+changelog = "crates/sdk/CHANGELOG.md"
+
+[package.tool]
+path = "crates/tool"
+type = "cargo"
+changelog = "crates/tool/CHANGELOG.md"
+"#;
+	fs::write(root.join("monochange.toml"), base_config).unwrap();
+	run_test_git(root, &["add", "monochange.toml"]);
+	run_test_git(root, &["commit", "-m", "chore: add legacy config"]);
+	let legacy_config_commit = run_test_git(root, &["rev-parse", "HEAD"]);
+
+	let m1_config = format!(
+		"{base_config}\n[cohort.backend]\nmembers = [\"api\"]\ncross_cohort_bumps = \"handoff\"\n\n[cohort.sdk]\nmembers = [\"sdk\"]\n"
+	);
+	fs::write(root.join("monochange.toml"), m1_config).unwrap();
+	fs::remove_file(root.join(".changeset/api-init.md")).unwrap();
+	fs::write(
+		root.join(".changeset/api-fix.md"),
+		"---\napi: patch\n---\n\nFix API at M1.\n",
+	)
+	.unwrap();
+	fs::write(
+		root.join(".changeset/sdk-feat.md"),
+		"---\nsdk: minor\n---\n\nAdd SDK feature at M1.\n",
+	)
+	.unwrap();
+	fs::write(
+		root.join(".changeset/tool-patch.md"),
+		"---\ntool: patch\n---\n\nPatch tool at M1.\n",
+	)
+	.unwrap();
+	run_test_git(root, &["add", "-A"]);
+	run_test_git(root, &["commit", "-m", "feat: rolling cohorts at M1"]);
+	let historical_cohort_commit = run_test_git(root, &["rev-parse", "HEAD"]);
+
+	// On HEAD (M2), swap `api` and `sdk` ownership, move `tool` out of implicit
+	// `default` into a brand-new `ops` cohort, and land major changesets.
+	let m2_config = format!(
+		"{base_config}\n[cohort.backend]\nmembers = [\"sdk\"]\n\n[cohort.sdk]\nmembers = [\"api\"]\n\n[cohort.ops]\nmembers = [\"tool\"]\n"
+	);
+	fs::write(root.join("monochange.toml"), m2_config).unwrap();
+	fs::write(
+		root.join(".changeset/api-major-m2.md"),
+		"---\napi: major\n---\n\nBreaking API change on M2.\n",
+	)
+	.unwrap();
+	fs::write(
+		root.join(".changeset/tool-major-m2.md"),
+		"---\ntool: major\n---\n\nBreaking tool change on M2.\n",
+	)
+	.unwrap();
+	run_test_git(root, &["add", "-A"]);
+	run_test_git(
+		root,
+		&["commit", "-m", "feat!: change cohort ownership on M2"],
+	);
+	let head_commit = run_test_git(root, &["rev-parse", "HEAD"]);
+
+	RollingCohortHistoryFixture {
+		repo_dir,
+		no_config_commit,
+		legacy_config_commit,
+		historical_cohort_commit,
+		head_commit,
+	}
+}
+
+fn assert_no_temp_cut_paths(execution: &PreparedReleaseExecution, repo_root: &Path) {
+	assert_eq!(execution.prepared_release.plan.workspace_root, repo_root);
+	for path in &execution.prepared_release.changeset_paths {
+		assert!(
+			!path.to_string_lossy().contains("cut-snapshot"),
+			"changeset_path leaked temp worktree: {}",
+			path.display()
+		);
+		if path.is_absolute() {
+			assert!(
+				path.starts_with(repo_root),
+				"absolute changeset_path {} must be rooted at {}",
+				path.display(),
+				repo_root.display()
+			);
+		}
+	}
+	for changeset in &execution.prepared_release.changesets {
+		assert!(
+			!changeset.path.to_string_lossy().contains("cut-snapshot"),
+			"changeset.path leaked temp worktree: {}",
+			changeset.path.display()
+		);
+	}
+	for path in execution
+		.prepared_release
+		.changed_files
+		.iter()
+		.chain(&execution.prepared_release.updated_changelogs)
+		.chain(&execution.prepared_release.deleted_changesets)
+		.chain(&execution.handoff_changesets)
+	{
+		assert!(
+			!path.to_string_lossy().contains("cut-snapshot"),
+			"execution path leaked temp worktree: {}",
+			path.display()
+		);
+	}
+	for changelog in &execution.prepared_release.changelogs {
+		assert!(
+			!changelog.path.to_string_lossy().contains("cut-snapshot"),
+			"changelog.path leaked temp worktree: {}",
+			changelog.path.display()
+		);
+	}
+	for diff in &execution.file_diffs {
+		assert!(
+			!diff.path.to_string_lossy().contains("cut-snapshot"),
+			"file_diff.path leaked temp worktree: {}",
+			diff.path.display()
+		);
+	}
+}
+
+#[test]
+fn prepare_release_from_cut_base_commit_uses_historical_cohort_ownership_and_implicit_default() {
+	crate::tests::block_on_in_context(async {
+		let fixture = init_rolling_cohort_history_repo();
+		let root = fixture.repo_dir.path();
+		let head_loaded =
+			monochange_config::load_workspace_configuration_with_cohorts(root).unwrap();
+		let backend = monochange_core::cohort::CohortSelector::named("backend").unwrap();
+		let default = monochange_core::cohort::CohortSelector::Default;
+
+		// 1. Dry-run for `backend` at M1 must use M1 ownership (`api`, NOT `sdk`
+		// from HEAD) and M1's patch changeset (1.0.1, NOT M2's 2.0.0).
+		let backend_exec = prepare_release_from_cut_base_commit(
+			root,
+			&head_loaded,
+			&backend,
+			&fixture.historical_cohort_commit,
+			true,
+			true,
+			false,
+		)
+		.await
+		.unwrap();
+		assert_eq!(
+			backend_exec.prepared_release.released_packages,
+			vec!["api".to_string()]
+		);
+		assert_eq!(
+			backend_exec.prepared_release.version.as_deref(),
+			Some("1.0.1")
+		);
+		assert_eq!(
+			backend_exec.handoff_changesets.len(),
+			1,
+			"expected a handoff changeset for downstream `sdk`"
+		);
+		assert!(
+			!backend_exec.handoff_changesets[0].is_absolute(),
+			"handoff path should stay workspace-relative: {}",
+			backend_exec.handoff_changesets[0].display()
+		);
+		assert!(
+			!backend_exec
+				.prepared_release
+				.changed_files
+				.iter()
+				.any(|path| path.starts_with("crates/sdk") || path.starts_with("crates/tool")),
+			"sibling cohorts must not appear in backend changed_files: {:?}",
+			backend_exec.prepared_release.changed_files
+		);
+		assert_no_temp_cut_paths(&backend_exec, root);
+		assert_eq!(
+			run_test_git(root, &["rev-parse", "HEAD"]),
+			fixture.head_commit
+		);
+		assert!(run_test_git(root, &["status", "--porcelain"]).is_empty());
+
+		// 2. Dry-run for implicit `default` at M1 must plan ONLY `tool` (which was
+		// unassigned at M1 even though HEAD moved it to `[cohort.ops]`).
+		let default_exec = prepare_release_from_cut_base_commit(
+			root,
+			&head_loaded,
+			&default,
+			&fixture.historical_cohort_commit,
+			true,
+			true,
+			false,
+		)
+		.await
+		.unwrap();
+		assert_eq!(
+			default_exec.prepared_release.released_packages,
+			vec!["tool".to_string()]
+		);
+		assert_eq!(
+			default_exec.prepared_release.version.as_deref(),
+			Some("1.0.1")
+		);
+		assert!(default_exec.handoff_changesets.is_empty());
+		assert!(
+			!default_exec
+				.prepared_release
+				.changed_files
+				.iter()
+				.any(|path| path.starts_with("crates/api") || path.starts_with("crates/sdk")),
+			"named cohorts must not appear in default changed_files: {:?}",
+			default_exec.prepared_release.changed_files
+		);
+		assert_no_temp_cut_paths(&default_exec, root);
+		assert_eq!(
+			run_test_git(root, &["rev-parse", "HEAD"]),
+			fixture.head_commit
+		);
+	});
+}
+
+#[test]
+fn prepare_release_from_cut_base_commit_fails_closed_for_missing_cohort_or_config_and_preserves_legacy_fallback()
+ {
+	crate::tests::block_on_in_context(async {
+		let fixture = init_rolling_cohort_history_repo();
+		let root = fixture.repo_dir.path();
+		let mut head_loaded =
+			monochange_config::load_workspace_configuration_with_cohorts(root).unwrap();
+		head_loaded.configuration.source.as_mut().unwrap().api_url =
+			Some("http://fallback-api.invalid".to_string());
+		let backend = monochange_core::cohort::CohortSelector::named("backend").unwrap();
+		let ops = monochange_core::cohort::CohortSelector::named("ops").unwrap();
+		let default = monochange_core::cohort::CohortSelector::Default;
+
+		// 1. Named cohort `ops` declared on HEAD but absent at M1 fails closed.
+		let missing_named = prepare_release_from_cut_base_commit(
+			root,
+			&head_loaded,
+			&ops,
+			&fixture.historical_cohort_commit,
+			true,
+			false,
+			false,
+		)
+		.await
+		.unwrap_err()
+		.to_string();
+		assert!(
+			missing_named.contains("cohort `ops` is not declared")
+				&& missing_named.contains("default, backend, sdk"),
+			"unexpected missing cohort error: {missing_named}"
+		);
+
+		// 2. Snapshot with legacy `monochange.toml` (no `[cohort.*]`) rejects a named cohort.
+		let no_cohorts_err = prepare_release_from_cut_base_commit(
+			root,
+			&head_loaded,
+			&backend,
+			&fixture.legacy_config_commit,
+			true,
+			false,
+			false,
+		)
+		.await
+		.unwrap_err()
+		.to_string();
+		assert!(
+			no_cohorts_err.contains("does not declare any release cohorts"),
+			"unexpected no-cohorts error: {no_cohorts_err}"
+		);
+
+		// 3. Snapshot without `monochange.toml` fails closed for both a named cohort
+		// and a cohort-enabled workspace requesting `default`.
+		let no_config_named = prepare_release_from_cut_base_commit(
+			root,
+			&head_loaded,
+			&backend,
+			&fixture.no_config_commit,
+			true,
+			false,
+			false,
+		)
+		.await
+		.unwrap_err()
+		.to_string();
+		assert!(
+			no_config_named.contains("snapshot has no `monochange.toml` configuration"),
+			"unexpected no-config named error: {no_config_named}"
+		);
+
+		let no_config_cohort_default = prepare_release_from_cut_base_commit(
+			root,
+			&head_loaded,
+			&default,
+			&fixture.no_config_commit,
+			true,
+			false,
+			false,
+		)
+		.await
+		.unwrap_err()
+		.to_string();
+		assert!(
+			no_config_cohort_default.contains("snapshot has no `monochange.toml` configuration"),
+			"unexpected no-config default error: {no_config_cohort_default}"
+		);
+
+		// 4. Legacy no-cohort workspace still falls back when snapshot omits `monochange.toml`,
+		// and API URL fallback still applies when snapshot `monochange.toml` omits `api_url`.
+		let legacy_fallback = monochange_config::LoadedWorkspaceConfiguration {
+			configuration: head_loaded.configuration.clone(),
+			cohorts: Vec::new(),
+			resolved_cohorts: Vec::new(),
+		};
+		let legacy_exec = prepare_release_from_cut_base_commit(
+			root,
+			&legacy_fallback,
+			&default,
+			&fixture.no_config_commit,
+			true,
+			false,
+			false,
+		)
+		.await
+		.unwrap();
+		assert_eq!(
+			legacy_exec.prepared_release.released_packages,
+			vec!["api".to_string(), "sdk".to_string()]
+		);
+		assert_eq!(
+			legacy_exec.prepared_release.version.as_deref(),
+			Some("1.0.1")
+		);
+		assert_no_temp_cut_paths(&legacy_exec, root);
+
+		let loaded_with_api_fallback =
+			load_cut_workspace_configuration(root, &head_loaded, &ops, &fixture.head_commit)
+				.unwrap();
+		assert_eq!(
+			loaded_with_api_fallback
+				.configuration
+				.source
+				.as_ref()
+				.and_then(|source| source.api_url.as_deref()),
+			Some("http://fallback-api.invalid")
+		);
+
+		// 5. Interim guard stays intact if a snapshot combines `[cohort.*]` with `strategy = "cut"`.
+		let cut_config = fs::read_to_string(root.join("monochange.toml")).unwrap();
+		let cut_with_cohorts = cut_config.replacen(
+			"repo = \"widgets\"\n",
+			"repo = \"widgets\"\n\n[source.pull_requests]\nstrategy = \"cut\"\n",
+			1,
+		);
+		fs::write(root.join("monochange.toml"), cut_with_cohorts).unwrap();
+		run_test_git(root, &["add", "monochange.toml"]);
+		run_test_git(root, &["commit", "-m", "chore: cut strategy with cohorts"]);
+		let guarded_commit = run_test_git(root, &["rev-parse", "HEAD"]);
+		run_test_git(root, &["reset", "--hard", &fixture.head_commit]);
+
+		let guarded_err = prepare_release_from_cut_base_commit(
+			root,
+			&head_loaded,
+			&ops,
+			&guarded_commit,
+			true,
+			false,
+			false,
+		)
+		.await
+		.unwrap_err()
+		.to_string();
+		assert!(
+			guarded_err.contains("release cohorts do not support `strategy = \"cut\"` yet"),
+			"expected interim guard error, got: {guarded_err}"
+		);
+	});
+}
+
+#[test]
+fn prepare_release_from_cut_base_commit_real_writes_detach_preserve_siblings_and_reject_dirty_tree()
+{
+	crate::tests::block_on_in_context(async {
+		let fixture = init_rolling_cohort_history_repo();
+		let root = fixture.repo_dir.path();
+		let head_loaded =
+			monochange_config::load_workspace_configuration_with_cohorts(root).unwrap();
+		let backend = monochange_core::cohort::CohortSelector::named("backend").unwrap();
+
+		// 1. Dirty worktree is rejected before detaching or writing anything.
+		fs::write(root.join("untracked.txt"), "dirty\n").unwrap();
+		let dirty_err = prepare_release_from_cut_base_commit(
+			root,
+			&head_loaded,
+			&backend,
+			&fixture.historical_cohort_commit,
+			false,
+			false,
+			false,
+		)
+		.await
+		.unwrap_err()
+		.to_string();
+		assert!(
+			dirty_err.contains("uncommitted changes"),
+			"unexpected dirty worktree error: {dirty_err}"
+		);
+		assert_eq!(
+			run_test_git(root, &["rev-parse", "HEAD"]),
+			fixture.head_commit
+		);
+		fs::remove_file(root.join("untracked.txt")).unwrap();
+
+		let expected_sdk_cargo = run_test_git(
+			root,
+			&[
+				"show",
+				&format!("{}:crates/sdk/Cargo.toml", fixture.historical_cohort_commit),
+			],
+		);
+		let expected_sdk_changelog = run_test_git(
+			root,
+			&[
+				"show",
+				&format!(
+					"{}:crates/sdk/CHANGELOG.md",
+					fixture.historical_cohort_commit
+				),
+			],
+		);
+		let expected_sdk_changeset = run_test_git(
+			root,
+			&[
+				"show",
+				&format!(
+					"{}:.changeset/sdk-feat.md",
+					fixture.historical_cohort_commit
+				),
+			],
+		);
+		let expected_tool_cargo = run_test_git(
+			root,
+			&[
+				"show",
+				&format!(
+					"{}:crates/tool/Cargo.toml",
+					fixture.historical_cohort_commit
+				),
+			],
+		);
+		let expected_tool_changelog = run_test_git(
+			root,
+			&[
+				"show",
+				&format!(
+					"{}:crates/tool/CHANGELOG.md",
+					fixture.historical_cohort_commit
+				),
+			],
+		);
+		let expected_tool_changeset = run_test_git(
+			root,
+			&[
+				"show",
+				&format!(
+					"{}:.changeset/tool-patch.md",
+					fixture.historical_cohort_commit
+				),
+			],
+		);
+
+		// 2. Real prepare detaches HEAD to M1, writes ONLY `backend`'s M1 member (`api`),
+		// writes the handoff changeset for `sdk`, and leaves every sibling file untouched.
+		let live_exec = prepare_release_from_cut_base_commit(
+			root,
+			&head_loaded,
+			&backend,
+			&fixture.historical_cohort_commit,
+			false,
+			false,
+			false,
+		)
+		.await
+		.unwrap();
+		assert_eq!(
+			run_test_git(root, &["rev-parse", "HEAD"]),
+			fixture.historical_cohort_commit
+		);
+		assert_eq!(
+			live_exec.prepared_release.released_packages,
+			vec!["api".to_string()]
+		);
+		assert_eq!(live_exec.prepared_release.version.as_deref(), Some("1.0.1"));
+		assert_eq!(live_exec.handoff_changesets.len(), 1);
+		assert!(root.join(&live_exec.handoff_changesets[0]).is_file());
+		assert!(
+			fs::read_to_string(root.join("crates/api/Cargo.toml"))
+				.unwrap()
+				.contains("version = \"1.0.1\"")
+		);
+		assert!(
+			fs::read_to_string(root.join("crates/api/CHANGELOG.md"))
+				.unwrap()
+				.contains("Fix API at M1.")
+		);
+		assert!(!root.join(".changeset/api-fix.md").exists());
+		assert!(!root.join(".changeset/api-major-m2.md").exists());
+
+		// Sibling manifests, changelogs, and changesets must stay unchanged.
+		assert_eq!(
+			fs::read_to_string(root.join("crates/sdk/Cargo.toml"))
+				.unwrap()
+				.trim(),
+			expected_sdk_cargo
+		);
+		assert_eq!(
+			fs::read_to_string(root.join("crates/sdk/CHANGELOG.md"))
+				.unwrap()
+				.trim(),
+			expected_sdk_changelog
+		);
+		assert_eq!(
+			fs::read_to_string(root.join(".changeset/sdk-feat.md"))
+				.unwrap()
+				.trim(),
+			expected_sdk_changeset
+		);
+		assert_eq!(
+			fs::read_to_string(root.join("crates/tool/Cargo.toml"))
+				.unwrap()
+				.trim(),
+			expected_tool_cargo
+		);
+		assert_eq!(
+			fs::read_to_string(root.join("crates/tool/CHANGELOG.md"))
+				.unwrap()
+				.trim(),
+			expected_tool_changelog
+		);
+		assert_eq!(
+			fs::read_to_string(root.join(".changeset/tool-patch.md"))
+				.unwrap()
+				.trim(),
+			expected_tool_changeset
+		);
+	});
+}
+
+#[test]
+fn normalize_cut_prepared_execution_paths_rebases_handoff_changesets_and_temp_paths() {
+	let temp = tempdir().unwrap();
+	let from_root = temp.path().join("cut-snapshot");
+	fs::create_dir_all(&from_root).unwrap();
+	let to_root = PathBuf::from("/workspace/repo");
+
+	let mut prepared = sample_prepared_release();
+	prepared.plan.workspace_root = from_root.clone();
+	prepared.changeset_paths = vec![from_root.join(".changeset/api-fix.md")];
+	prepared.changesets = vec![monochange_core::PreparedChangeset {
+		path: from_root.join(".changeset/api-fix.md"),
+		summary: Some("Fix API".to_string()),
+		details: None,
+		targets: Vec::new(),
+		context: None,
+	}];
+	prepared.changed_files = vec![from_root.join("crates/api/Cargo.toml")];
+	prepared.changelogs = vec![PreparedChangelog {
+		owner_id: "api".to_string(),
+		owner_kind: ReleaseOwnerKind::Package,
+		output: "default".to_string(),
+		stream: "default".to_string(),
+		path: from_root.join("crates/api/CHANGELOG.md"),
+		format: monochange_core::ChangelogFormat::Monochange,
+		notes: monochange_core::ReleaseNotesDocument {
+			title: "1.0.1".to_string(),
+			summary: Vec::new(),
+			sections: Vec::new(),
+		},
+		rendered: String::new(),
+	}];
+	prepared.updated_changelogs = vec![from_root.join("crates/api/CHANGELOG.md")];
+	prepared.deleted_changesets = vec![from_root.join(".changeset/api-fix.md")];
+
+	let mut execution = PreparedReleaseExecution {
+		prepared_release: prepared,
+		handoff_changesets: vec![
+			from_root.join(".changeset/handoff-abs.md"),
+			PathBuf::from(".changeset/handoff-rel.md"),
+		],
+		cohort_fingerprint: None,
+		file_diffs: vec![PreparedFileDiff {
+			path: from_root.join("crates/api/Cargo.toml"),
+			diff: String::new(),
+			display_diff: String::new(),
+		}],
+		phase_timings: Vec::new(),
+		warnings: Vec::new(),
+	};
+
+	normalize_cut_prepared_execution_paths(&mut execution, &from_root, &to_root);
+
+	assert_eq!(execution.prepared_release.plan.workspace_root, to_root);
+	assert_eq!(
+		execution.prepared_release.changeset_paths,
+		vec![to_root.join(".changeset/api-fix.md")]
+	);
+	assert_eq!(
+		execution.prepared_release.changesets[0].path,
+		to_root.join(".changeset/api-fix.md")
+	);
+	assert_eq!(
+		execution.prepared_release.changed_files,
+		vec![to_root.join("crates/api/Cargo.toml")]
+	);
+	assert_eq!(
+		execution.prepared_release.changelogs[0].path,
+		to_root.join("crates/api/CHANGELOG.md")
+	);
+	assert_eq!(
+		execution.prepared_release.updated_changelogs,
+		vec![to_root.join("crates/api/CHANGELOG.md")]
+	);
+	assert_eq!(
+		execution.prepared_release.deleted_changesets,
+		vec![to_root.join(".changeset/api-fix.md")]
+	);
+	assert_eq!(
+		execution.handoff_changesets,
+		vec![
+			to_root.join(".changeset/handoff-abs.md"),
+			PathBuf::from(".changeset/handoff-rel.md"),
+		]
+	);
+	assert_eq!(
+		execution.file_diffs[0].path,
+		to_root.join("crates/api/Cargo.toml")
+	);
+}
+
 #[test]
 fn cut_live_lookup_errors_fail_closed() {
 	let _guard = TEST_ENV_LOCK

@@ -1522,7 +1522,8 @@ async fn execute_prepare_release_step(
 		(
 			Box::pin(prepare_release_from_cut_base_commit(
 				state.root,
-				state.configuration,
+				state.loaded_cohorts,
+				&selected_cohort,
 				cut_sha,
 				state.dry_run,
 				build_file_diffs,
@@ -1774,31 +1775,71 @@ impl Drop for TempCutWorktreeGuard {
 
 fn load_cut_workspace_configuration(
 	snapshot_root: &Path,
-	fallback: &monochange_core::WorkspaceConfiguration,
-) -> MonochangeResult<monochange_core::WorkspaceConfiguration> {
-	let mut configuration = if snapshot_root.join("monochange.toml").is_file() {
-		load_workspace_configuration(snapshot_root)?
+	fallback: &monochange_config::LoadedWorkspaceConfiguration,
+	cohort: &monochange_core::cohort::CohortSelector,
+	cut_base_commit: &str,
+) -> MonochangeResult<monochange_config::LoadedWorkspaceConfiguration> {
+	let mut loaded = if monochange_config::config_path(snapshot_root).is_file() {
+		monochange_config::load_workspace_configuration_with_cohorts(snapshot_root)?
+	} else if cohort.as_named().is_some() || fallback.has_cohorts() {
+		return Err(MonochangeError::Config(format!(
+			"cannot prepare release for cohort `{cohort}` from commit {}: snapshot has no `monochange.toml` configuration",
+			short_commit_sha(cut_base_commit)
+		)));
 	} else {
-		let mut cloned = fallback.clone();
-		cloned.root_path = snapshot_root.to_path_buf();
-		cloned
+		let mut configuration = fallback.configuration.clone();
+		configuration.root_path = snapshot_root.to_path_buf();
+		monochange_config::LoadedWorkspaceConfiguration {
+			configuration,
+			cohorts: Vec::new(),
+			resolved_cohorts: Vec::new(),
+		}
 	};
 
+	if let Some(name) = cohort.as_named()
+		&& !loaded
+			.cohorts
+			.iter()
+			.any(|definition| definition.id == name)
+	{
+		if !loaded.has_cohorts() {
+			return Err(MonochangeError::Config(format!(
+				"cannot prepare release for cohort `{name}` from commit {}: snapshot `monochange.toml` does not declare any release cohorts",
+				short_commit_sha(cut_base_commit)
+			)));
+		}
+
+		let valid_list = loaded.valid_concrete_cohort_ids().join(", ");
+		return Err(MonochangeError::Config(format!(
+			"cannot prepare release for cohort `{name}` from commit {}: cohort `{name}` is not declared at that commit (available cohorts: {valid_list})",
+			short_commit_sha(cut_base_commit)
+		)));
+	}
+
 	if let Some(fallback_api_url) = fallback
+		.configuration
 		.source
 		.as_ref()
 		.and_then(|source| source.api_url.as_ref())
-		&& let Some(source) = configuration.source.as_mut()
+		&& let Some(source) = loaded.configuration.source.as_mut()
 		&& source.api_url.is_none()
 	{
 		source.api_url = Some(fallback_api_url.clone());
 	}
 
-	Ok(configuration)
+	Ok(loaded)
 }
 
-fn rebase_cut_path(path: &mut PathBuf, from_root: &Path, to_root: &Path) {
-	if let Ok(relative) = path.strip_prefix(from_root) {
+fn rebase_cut_path(
+	path: &mut PathBuf,
+	from_root: &Path,
+	normalized_from_root: &Path,
+	to_root: &Path,
+) {
+	if let Ok(relative) = path
+		.strip_prefix(from_root)
+		.or_else(|_| path.strip_prefix(normalized_from_root))
+	{
 		*path = to_root.join(relative);
 	}
 }
@@ -1808,33 +1849,48 @@ fn normalize_cut_prepared_execution_paths(
 	from_root: &Path,
 	to_root: &Path,
 ) {
+	let normalized_from_root = monochange_core::normalize_path(from_root);
 	execution.prepared_release.plan.workspace_root = to_root.to_path_buf();
 	for path in &mut execution.prepared_release.changeset_paths {
-		rebase_cut_path(path, from_root, to_root);
+		rebase_cut_path(path, from_root, &normalized_from_root, to_root);
 	}
 	for changeset in &mut execution.prepared_release.changesets {
-		rebase_cut_path(&mut changeset.path, from_root, to_root);
+		rebase_cut_path(
+			&mut changeset.path,
+			from_root,
+			&normalized_from_root,
+			to_root,
+		);
 	}
 	for path in &mut execution.prepared_release.changed_files {
-		rebase_cut_path(path, from_root, to_root);
+		rebase_cut_path(path, from_root, &normalized_from_root, to_root);
 	}
 	for changelog in &mut execution.prepared_release.changelogs {
-		rebase_cut_path(&mut changelog.path, from_root, to_root);
+		rebase_cut_path(
+			&mut changelog.path,
+			from_root,
+			&normalized_from_root,
+			to_root,
+		);
 	}
 	for path in &mut execution.prepared_release.updated_changelogs {
-		rebase_cut_path(path, from_root, to_root);
+		rebase_cut_path(path, from_root, &normalized_from_root, to_root);
 	}
 	for path in &mut execution.prepared_release.deleted_changesets {
-		rebase_cut_path(path, from_root, to_root);
+		rebase_cut_path(path, from_root, &normalized_from_root, to_root);
+	}
+	for path in &mut execution.handoff_changesets {
+		rebase_cut_path(path, from_root, &normalized_from_root, to_root);
 	}
 	for diff in &mut execution.file_diffs {
-		rebase_cut_path(&mut diff.path, from_root, to_root);
+		rebase_cut_path(&mut diff.path, from_root, &normalized_from_root, to_root);
 	}
 }
 
 async fn prepare_release_from_cut_base_commit(
 	root: &Path,
-	fallback_configuration: &monochange_core::WorkspaceConfiguration,
+	fallback_loaded: &monochange_config::LoadedWorkspaceConfiguration,
+	cohort: &monochange_core::cohort::CohortSelector,
 	cut_base_commit: &str,
 	dry_run: bool,
 	build_file_diffs: bool,
@@ -1853,15 +1909,20 @@ async fn prepare_release_from_cut_base_commit(
 			worktree_path: worktree_path.clone(),
 			_tempdir: tempdir,
 		};
-		let cut_configuration =
-			load_cut_workspace_configuration(&worktree_path, fallback_configuration)?;
-		let mut execution = prepare_release_execution_with_configuration(
+		let cut_loaded = load_cut_workspace_configuration(
 			&worktree_path,
-			&cut_configuration,
+			fallback_loaded,
+			cohort,
+			cut_base_commit,
+		)?;
+		let mut execution = Box::pin(prepare_release_execution_with_loaded_for_cohort(
+			&worktree_path,
+			&cut_loaded,
+			cohort,
 			true,
 			build_file_diffs,
 			allow_empty_changesets,
-		)
+		))
 		.await?;
 		normalize_cut_prepared_execution_paths(&mut execution, &worktree_path, root);
 		return Ok(execution);
@@ -1875,14 +1936,16 @@ async fn prepare_release_from_cut_base_commit(
 	}
 
 	git_support::git_checkout_detached(root, cut_base_commit).await?;
-	let cut_configuration = load_cut_workspace_configuration(root, fallback_configuration)?;
-	prepare_release_execution_with_configuration(
+	let cut_loaded =
+		load_cut_workspace_configuration(root, fallback_loaded, cohort, cut_base_commit)?;
+	Box::pin(prepare_release_execution_with_loaded_for_cohort(
 		root,
-		&cut_configuration,
+		&cut_loaded,
+		cohort,
 		false,
 		build_file_diffs,
 		allow_empty_changesets,
-	)
+	))
 	.await
 }
 
