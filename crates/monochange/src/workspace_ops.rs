@@ -2159,6 +2159,42 @@ fn load_configured_github_actions_package(
 	Ok(record)
 }
 // patch-coverage:ignore-end
+/// Return `true` when the global `[source.pull_requests]` strategy is `cut`.
+fn source_uses_cut_strategy(configuration: &monochange_core::WorkspaceConfiguration) -> bool {
+	configuration
+		.source
+		.as_ref()
+		.is_some_and(|source| source.pull_requests.strategy.is_cut())
+}
+
+/// Return `true` when `owner_id`'s cohort releases with the frozen `cut`
+/// strategy.
+fn owner_uses_cut_strategy(
+	loaded: &monochange_config::LoadedWorkspaceConfiguration,
+	owner_id: &str,
+) -> bool {
+	let cohort_id = loaded.cohort_for_owner(owner_id);
+
+	if let Some(cohort) = loaded
+		.resolved_cohorts
+		.iter()
+		.find(|cohort| cohort.id == cohort_id)
+	{
+		return cohort.pull_requests.strategy.is_cut();
+	}
+
+	if let Some(overridden) = loaded
+		.cohorts
+		.iter()
+		.find(|cohort| cohort.id == cohort_id)
+		.and_then(|cohort| cohort.pull_requests.strategy)
+	{
+		return overridden.is_cut();
+	}
+
+	source_uses_cut_strategy(&loaded.configuration)
+}
+
 /// Seed release baselines for packages whose versions live in git tags.
 ///
 /// Tag-versioned ecosystems (currently Go) and `version_source = "tag"`
@@ -2172,28 +2208,52 @@ pub(crate) fn workspace_needs_tag_seeding(
 	configuration: &monochange_core::WorkspaceConfiguration,
 	discovery: &DiscoveryReport,
 ) -> bool {
-	let is_cut_strategy = configuration
-		.source
-		.as_ref()
-		.is_some_and(|source| source.pull_requests.strategy.is_cut());
-	is_cut_strategy
+	source_uses_cut_strategy(configuration)
 		|| discovery
 			.packages
 			.iter()
 			.any(|package| package_reads_version_from_tags(package, configuration))
 }
 
+fn workspace_needs_tag_seeding_with_loaded(
+	loaded: &monochange_config::LoadedWorkspaceConfiguration,
+	discovery: &DiscoveryReport,
+) -> bool {
+	if !loaded.has_cohorts() {
+		return workspace_needs_tag_seeding(&loaded.configuration, discovery);
+	}
+
+	discovery.packages.iter().any(|package| {
+		let config_id = tag_seed_config_id(package);
+		let identity = loaded.configuration.effective_release_identity(config_id);
+		let reads_from_tags = identity
+			.as_ref()
+			.is_some_and(|identity| identity.version_source.reads_from_tags())
+			|| package.ecosystem.versions_from_tags();
+
+		reads_from_tags
+			|| identity.is_some_and(|identity| {
+				identity.tag && owner_uses_cut_strategy(loaded, &identity.owner_id)
+			})
+	})
+}
+
 async fn seed_versions_from_release_tags(
 	root: &Path,
-	configuration: &monochange_core::WorkspaceConfiguration,
+	loaded: &monochange_config::LoadedWorkspaceConfiguration,
 	discovery: &mut DiscoveryReport,
 ) {
-	if !workspace_needs_tag_seeding(configuration, discovery) {
+	if !workspace_needs_tag_seeding_with_loaded(loaded, discovery) {
 		return;
 	}
 
 	let sorted_tags = load_sorted_tags(root).await;
-	seed_versions_from_tag_list(configuration, discovery, &sorted_tags);
+	seed_versions_from_tag_list_with_owner_strategy(
+		&loaded.configuration,
+		discovery,
+		&sorted_tags,
+		|owner_id| owner_uses_cut_strategy(loaded, owner_id),
+	);
 }
 
 /// Load release tags sorted by version (newest first) without an async runtime.
@@ -2228,53 +2288,66 @@ fn sorted_tags_from_git_output(output: std::io::Result<std::process::Output>) ->
 	parse_sorted_tag_lines(&output.stdout)
 }
 
+/// Release config id for tag-based version seeding.
+fn tag_seed_config_id(package: &PackageRecord) -> &str {
+	package
+		.metadata
+		.get("config_id")
+		.map_or(package.id.as_str(), String::as_str)
+}
+
 /// Whether release planning resolves `package`'s baseline from git tags.
 fn package_reads_version_from_tags(
 	package: &PackageRecord,
 	configuration: &monochange_core::WorkspaceConfiguration,
 ) -> bool {
-	let config_id = package
-		.metadata
-		.get("config_id")
-		.cloned()
-		.unwrap_or_else(|| package.id.clone());
+	let config_id = tag_seed_config_id(package);
 	configuration
-		.effective_release_identity(&config_id)
+		.effective_release_identity(config_id)
 		.is_some_and(|identity| identity.version_source.reads_from_tags())
 		|| package.ecosystem.versions_from_tags()
 }
 
-/// Seed tag-resolved versions into `discovery` for tag-versioned packages and
-/// frozen cut-strategy workspaces whose `main` branch has not yet synced a
-/// recently published release tag.
+/// Seed tag-resolved versions into `discovery` using the global source
+/// strategy for configuration-only callers such as `monochange versions sync`.
 pub(crate) fn seed_versions_from_tag_list(
 	configuration: &monochange_core::WorkspaceConfiguration,
 	discovery: &mut DiscoveryReport,
 	sorted_tags: &[String],
 ) {
-	let is_cut_strategy = configuration
-		.source
-		.as_ref()
-		.is_some_and(|source| source.pull_requests.strategy.is_cut());
+	let global_cut_strategy = source_uses_cut_strategy(configuration);
+	seed_versions_from_tag_list_with_owner_strategy(configuration, discovery, sorted_tags, |_| {
+		global_cut_strategy
+	});
+}
 
+/// Seed tag-resolved versions into `discovery` for tag-versioned packages and
+/// cut owners whose `main` branch has not yet synced a recently published
+/// release tag.
+fn seed_versions_from_tag_list_with_owner_strategy(
+	configuration: &monochange_core::WorkspaceConfiguration,
+	discovery: &mut DiscoveryReport,
+	sorted_tags: &[String],
+	owner_uses_cut: impl Fn(&str) -> bool,
+) {
 	for package in &mut discovery.packages {
-		let reads_from_tags = package_reads_version_from_tags(package, configuration);
+		let config_id = tag_seed_config_id(package);
+		let identity = configuration.effective_release_identity(config_id);
+		let reads_from_tags = identity
+			.as_ref()
+			.is_some_and(|identity| identity.version_source.reads_from_tags())
+			|| package.ecosystem.versions_from_tags();
+		let Some(package_definition) = configuration.package_by_id(config_id) else {
+			continue;
+		};
+		let Some(identity) = identity else {
+			continue;
+		};
+		let seeds_from_cut = owner_uses_cut(&identity.owner_id);
 
-		if !reads_from_tags && !is_cut_strategy {
+		if !reads_from_tags && !seeds_from_cut {
 			continue;
 		}
-
-		let config_id = package
-			.metadata
-			.get("config_id")
-			.cloned()
-			.unwrap_or_else(|| package.id.clone());
-		let Some(package_definition) = configuration.package_by_id(&config_id) else {
-			continue;
-		};
-		let Some(identity) = configuration.effective_release_identity(&config_id) else {
-			continue;
-		};
 
 		if !identity.tag {
 			continue;
@@ -3139,7 +3212,7 @@ async fn prepare_cohort_release_execution(
 		measure_prepare_phase(&mut phase_timings, "discover release workspace", || {
 			discover_release_workspace(root, configuration)
 		})?;
-	seed_versions_from_release_tags(root, configuration, &mut discovery).await;
+	seed_versions_from_release_tags(root, loaded, &mut discovery).await;
 	let previous_prerelease_state =
 		measure_prepare_phase(&mut phase_timings, "load prerelease state", || {
 			monochange_config::validate_prerelease_state_ownership(root, loaded, Some(cohort))?;
