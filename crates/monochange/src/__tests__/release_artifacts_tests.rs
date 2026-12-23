@@ -2812,9 +2812,24 @@ fn cohort_cut_bodies_obey_every_usable_limit(
 	#[values("backend", "default")] cohort: &str,
 	#[values(true, false)] status_banner: bool,
 ) {
-	let manifest = shared_version_manifest();
+	let mut manifest = shared_version_manifest();
+	manifest.changelogs[0].notes.sections[0].entries =
+		vec!["- Added batching — café 🚀 日本語 ✨".to_string()];
 	let mut source = cut_source();
 	source.pull_requests.cut.status_banner = status_banner;
+	let mut unbounded = source.clone();
+	unbounded.pull_requests.max_body_chars = None;
+	let untruncated = cohort_cut_request(&unbounded, &manifest, cohort).unwrap();
+	assert_eq!(untruncated.body_truncation, None);
+	let untruncated_chars = untruncated.body.chars().count();
+	assert!(
+		untruncated.body.len() > untruncated_chars,
+		"non-ASCII release notes must make the byte length differ from the character count"
+	);
+	// The cohort header reservation always includes the extra newline needed
+	// outside the standard release heading, so `original_chars` is one above
+	// the untruncated request body rendered with that heading.
+	let expected_original_chars = untruncated_chars + 1;
 	let mut rejected = 0;
 	let mut truncated = 0;
 
@@ -2859,6 +2874,7 @@ fn cohort_cut_bodies_obey_every_usable_limit(
 		if let Some(truncation) = request.body_truncation {
 			truncated += 1;
 			assert_eq!(truncation.max_chars, limit);
+			assert_eq!(truncation.original_chars, expected_original_chars);
 			assert!(truncation.original_chars > limit);
 		}
 	}
