@@ -164,7 +164,11 @@ pub(crate) async fn run_publish_readiness(
 	render_report(&report, options.format)
 }
 
-/// Return the packages that both `artifact_path` and a fresh check call ready.
+/// Return the packages that both `artifact_path` and a fresh check call ready,
+/// or `None` when there is nothing to publish.
+///
+/// The set is never empty, because publish planning reads an empty set as
+/// "every package".
 ///
 /// An artifact written with `block` is checked against the registries again, so
 /// it cannot vouch for a version that has since been yanked.
@@ -172,15 +176,14 @@ pub(crate) async fn run_publish_readiness(
 /// # Errors
 ///
 /// Returns [`MonochangeError`] if the artifact does not match the workspace, or
-/// if it was written with `block` and no package is ready. Callers read an
-/// empty set as "every package", which would publish what readiness blocked.
+/// if there are packages to publish and none of them is ready.
 pub(crate) async fn publish_plan_package_filter_from_readiness_artifact(
 	root: &Path,
 	loaded: &LoadedWorkspaceConfiguration,
 	prepared_release: Option<&PreparedRelease>,
 	selected_packages: &BTreeSet<String>,
 	artifact_path: &Path,
-) -> MonochangeResult<BTreeSet<String>> {
+) -> MonochangeResult<Option<BTreeSet<String>>> {
 	let artifact = read_report_artifact(artifact_path)?;
 	let enforced = artifact
 		.cross_cohort_dependencies
@@ -202,13 +205,30 @@ pub(crate) async fn publish_plan_package_filter_from_readiness_artifact(
 		.cloned()
 		.collect::<BTreeSet<_>>();
 
-	if enforced.is_some() && ready_packages.is_empty() && !current_report.packages.is_empty() {
+	if !ready_packages.is_empty() {
+		return Ok(Some(ready_packages));
+	}
+
+	if enforced.is_some() && !current_report.packages.is_empty() {
 		return Err(MonochangeError::Config(
 			"no selected package is ready to publish; run `monochange publish readiness --from HEAD --cross-cohort-dependencies block` and resolve its findings first".to_string(),
 		));
 	}
 
-	Ok(ready_packages)
+	// Only externally published packages are unsupported, and no plan
+	// contains them.
+	let has_packages_to_publish = current_report
+		.packages
+		.iter()
+		.any(|package| package.status != PublishReadinessPackageStatus::Unsupported);
+
+	if has_packages_to_publish {
+		return Err(MonochangeError::Config(
+			"no selected package is ready to publish in both the readiness artifact and the current check; run `monochange publish readiness --from HEAD --output <PATH>` and resolve its findings first".to_string(),
+		));
+	}
+
+	Ok(None)
 }
 
 /// Build the report for a release record. `dependency_check` is `None` when

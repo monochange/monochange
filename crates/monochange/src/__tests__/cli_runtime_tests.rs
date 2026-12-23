@@ -1772,7 +1772,32 @@ async fn publish_rate_limit_selected_package_ids_uses_readiness_artifact_for_pub
 	.await
 	.unwrap_or_else(|error| panic!("selected packages from readiness: {error}"));
 
-	assert!(selected.is_empty());
+	assert_eq!(selected, None);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn publish_rate_limit_selected_package_ids_without_readiness_keep_the_selection() {
+	let tempdir = tempdir().unwrap_or_else(|error| panic!("tempdir: {error}"));
+	let loaded = monochange_config::LoadedWorkspaceConfiguration {
+		configuration: sample_configuration(tempdir.path()),
+		cohorts: Vec::new(),
+		resolved_cohorts: Vec::new(),
+	};
+
+	for packages in [vec![], vec!["core".to_string()]] {
+		let inputs = BTreeMap::from([("package".to_string(), packages.clone())]);
+		let selected = publish_rate_limit_selected_package_ids(
+			tempdir.path(),
+			&loaded,
+			None,
+			&inputs,
+			publish_rate_limits::PublishRateLimitMode::Publish,
+		)
+		.await
+		.unwrap_or_else(|error| panic!("selected packages: {error}"));
+
+		assert_eq!(selected, Some(packages.into_iter().collect()));
+	}
 }
 
 #[test]

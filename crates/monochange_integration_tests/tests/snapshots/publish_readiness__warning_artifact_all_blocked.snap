@@ -1,0 +1,6 @@
+---
+source: crates/monochange_integration_tests/tests/publish_readiness.rs
+expression: "run_err(root.path(), &now, &args)"
+---
+error[config.invalid]: no selected package is ready to publish in both the readiness artifact and the current check; run `monochange publish readiness --from HEAD --output <PATH>` and resolve its findings first
+  command: monochange step plan-publish-rate-limits

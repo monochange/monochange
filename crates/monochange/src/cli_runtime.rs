@@ -2193,17 +2193,22 @@ async fn execute_plan_publish_rate_limits_step(
 		context.published_cohort = publication_cohort(state, context, "HEAD", publish_all).await;
 	}
 
-	let report = publish_rate_limits::plan_publish_rate_limits(
-		state.root,
-		state.configuration,
-		context.prepared_release.as_ref(),
-		"HEAD",
-		&selected_packages,
-		mode,
-		boolean_step_input(state.step_inputs, "all"),
-		context.dry_run,
-	)
-	.await?;
+	let report = match selected_packages {
+		Some(selected_packages) => {
+			publish_rate_limits::plan_publish_rate_limits(
+				state.root,
+				state.configuration,
+				context.prepared_release.as_ref(),
+				"HEAD",
+				&selected_packages,
+				mode,
+				boolean_step_input(state.step_inputs, "all"),
+				context.dry_run,
+			)
+			.await?
+		}
+		None => publish_rate_limits::empty_publish_rate_limit_plan(mode, context.dry_run),
+	};
 	context.rate_limit_report = Some(report);
 
 	Ok(None)
@@ -4838,16 +4843,18 @@ fn optional_path_input(
 	Ok(Some(PathBuf::from(trimmed)))
 }
 
+/// Return the packages to plan, where an empty set means every package, or
+/// `None` when the readiness artifact leaves nothing to plan.
 async fn publish_rate_limit_selected_package_ids(
 	root: &Path,
 	loaded: &monochange_config::LoadedWorkspaceConfiguration,
 	prepared_release: Option<&PreparedRelease>,
 	inputs: &BTreeMap<String, Vec<String>>,
 	mode: publish_rate_limits::PublishRateLimitMode,
-) -> MonochangeResult<BTreeSet<String>> {
+) -> MonochangeResult<Option<BTreeSet<String>>> {
 	let selected_packages = selected_package_ids(inputs);
 	let Some(readiness_path) = optional_publish_plan_readiness_artifact_path(inputs)? else {
-		return Ok(selected_packages);
+		return Ok(Some(selected_packages));
 	};
 
 	if mode != publish_rate_limits::PublishRateLimitMode::Publish {

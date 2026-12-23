@@ -1,0 +1,38 @@
+[defaults]
+package_type = "npm"
+
+[defaults.publish]
+trusted_publishing = false
+
+[package.api]
+path = "packages/api"
+
+[package.types]
+path = "packages/types"
+
+[package.tooling]
+path = "packages/tooling"
+
+[package.theme]
+path = "packages/theme"
+
+[package.web]
+path = "packages/web"
+publish = { mode = "external" }
+
+[package.cli]
+path = "packages/cli"
+publish = { mode = "external" }
+
+[package.icons]
+path = "packages/icons"
+publish = { mode = "external" }
+
+[group.core]
+packages = ["api", "types"]
+
+[cohort.backend]
+members = ["core", "tooling"]
+
+[cohort.sdk]
+members = ["cli", "icons", "web"]
