@@ -1,7 +1,5 @@
 #![allow(clippy::disallowed_methods)]
 
-use std::path::PathBuf;
-
 use monochange_config::load_workspace_configuration_with_cohorts;
 use monochange_core::LockfileCommandDefinition;
 use monochange_core::PublishState;
@@ -234,7 +232,7 @@ fn manifest_versions_are_compared(
 #[test]
 fn package_references_find_dependencies_in_every_manifest_shape() {
 	let references = |path: &str, contents: &str, name: &str| {
-		package_references(path, contents, name)
+		package_references(parse_manifest(path, contents).as_ref(), contents, name)
 			.into_iter()
 			.collect::<Vec<_>>()
 	};
@@ -606,6 +604,133 @@ async fn manifests_of_other_cohorts_select_the_releases_that_read_them() {
 }
 
 #[tokio::test]
+async fn upstream_changesets_select_the_releases_that_list_them() {
+	let tempdir = workspace();
+	let root = tempdir.path();
+	fs::remove_file(root.join(".changeset/sdk.md")).expect("remove changeset");
+	let removed = report(root, "HEAD").await;
+
+	assert_eq!(
+		selected(&removed),
+		vec![
+			("frontend", vec![AffectedReasonKind::UpstreamChangesets]),
+			("sdk", vec![AffectedReasonKind::Changesets]),
+		]
+	);
+	assert_eq!(
+		removed.cohorts[2].reasons[0].paths,
+		vec![".changeset/sdk.md"]
+	);
+
+	commit_all(root, "drop the last upstream changeset");
+
+	assert_eq!(selected(&report(root, "HEAD").await), vec![]);
+
+	// `web` no longer needs `api-types` when `sdk-core` drops it.
+	replace(root, ".changeset/api.md", "api:", "api-types:");
+	commit_all(root, "change another upstream package");
+	replace(root, "crates/sdk-core/Cargo.toml", "api-types", "other");
+
+	assert!(
+		selected(&report(root, "HEAD").await)
+			.contains(&("frontend", vec![AffectedReasonKind::Dependencies]))
+	);
+}
+
+/// Planning fails first on a manifest that is already broken, so this one
+/// breaks after the release was planned.
+#[tokio::test]
+async fn an_unreadable_upstream_manifest_stops_the_dependency_walk() {
+	let tempdir = workspace();
+	let root = tempdir.path();
+	let loaded = load(root);
+	let cohort = CohortSelector::parse("frontend").expect("cohort id");
+	let execution = preview_cohort_release_read_only(root, &loaded, &cohort)
+		.await
+		.expect("plan the release");
+	let discovery =
+		discover_release_workspace(root, &loaded.configuration).expect("discover packages");
+	let release = PlannedRelease::new(root, &loaded, "frontend", &execution, &discovery);
+	let changesets = ChangedChangesets {
+		current_owners: vec![(".changeset/sdk.md".to_string(), "sdk".to_string())],
+		..ChangedChangesets::default()
+	};
+	let pending = PendingUpstreams::new(root, &loaded, "frontend", &changesets, &[]);
+
+	assert_eq!(
+		pending.required_owners(&release).expect("walk upstreams"),
+		BTreeSet::from(["api-types", "sdk", "web"])
+	);
+
+	write(root, "crates/sdk-core/Cargo.toml", "[package");
+	let error = pending
+		.required_owners(&release)
+		.expect_err("the manifest is broken")
+		.to_string();
+
+	assert!(error.contains("sdk-core"), "{error}");
+
+	// Nothing is pending upstream, so no manifest is read.
+	let nothing = ChangedChangesets::default();
+	let pending = PendingUpstreams::new(root, &loaded, "frontend", &nothing, &[]);
+
+	assert!(
+		pending
+			.required_owners(&release)
+			.expect("skip the walk")
+			.is_empty()
+	);
+}
+
+#[test]
+fn upstream_changes_leave_out_what_the_release_request_does_not_list() {
+	let tempdir = workspace();
+	let root = tempdir.path();
+	let loaded = load(root);
+	let owners = |owners: &[(&str, &str)]| {
+		owners
+			.iter()
+			.map(|(name, owner)| (format!(".changeset/{name}.md"), (*owner).to_string()))
+			.collect::<Vec<_>>()
+	};
+	let changesets = ChangedChangesets {
+		previous_owners: owners(&[("kept", "api"), ("old", "sdk"), ("gone", "docs")]),
+		current_owners: owners(&[
+			("kept", "api"),
+			("new", "sdk"),
+			("own", "web"),
+			("handoff", "api-types"),
+			("added", "api-types"),
+		]),
+		..ChangedChangesets::default()
+	};
+	let changed = |own: &[&str], required: &[&str]| {
+		let own = own.iter().map(PathBuf::from).collect::<Vec<_>>();
+		let required = required.iter().copied().collect();
+
+		PendingUpstreams::new(root, &loaded, "frontend", &changesets, &own)
+			.changed_paths(&required)
+			.into_iter()
+			.cloned()
+			.collect::<Vec<_>>()
+	};
+	let every_owner = ["api", "api-types", "docs", "sdk", "web"];
+
+	assert_eq!(
+		changed(&[".changeset/handoff.md"], &every_owner),
+		vec![".changeset/added.md", ".changeset/gone.md"]
+	);
+	assert_eq!(
+		changed(
+			&[".changeset/handoff.md", ".changeset/added.md"],
+			&["api-types"]
+		),
+		Vec::<String>::new()
+	);
+	assert_eq!(changed(&[], &["api", "sdk", "web"]), Vec::<String>::new());
+}
+
+#[tokio::test]
 async fn deleted_release_files_select_the_cohorts_that_wrote_them() {
 	let tempdir = workspace();
 	let root = tempdir.path();
@@ -690,8 +815,11 @@ fn earlier_changesets_belong_to_the_cohorts_of_their_configured_targets() {
 	let root = tempdir.path();
 	let loaded = load(root);
 	let cohorts = |contents: &str| {
-		previous_changeset_cohorts(root, &loaded, ".changeset/removed.md", contents)
-			.map(|cohorts| cohorts.into_iter().collect::<Vec<_>>())
+		previous_changeset(root, &loaded, ".changeset/removed.md", contents).map(|changeset| {
+			changeset_cohorts(&loaded, &changeset)
+				.into_iter()
+				.collect::<Vec<_>>()
+		})
 	};
 
 	assert_eq!(
