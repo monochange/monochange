@@ -15,7 +15,10 @@ use serde::Deserialize;
 use serde::Deserializer;
 use serde::Serialize;
 
-use crate::cohort::parse_cohort_metadata;
+use crate::cohort::COHORT_META_END;
+use crate::cohort::COHORT_META_START;
+use crate::cohort::CohortFingerprint;
+use crate::cohort::CohortMetadata;
 
 /// Opening HTML comment marker for the embedded release cut metadata JSON block.
 pub const CUT_META_START: &str = "<!-- monochange:cut-meta:start";
@@ -263,9 +266,10 @@ pub fn resolve_cut_branches(
 ///
 /// # Errors
 ///
-/// Returns [`MonochangeError::Config`] when the template has a placeholder that
-/// cut branches do not support, or when the branches are not valid Git names or
-/// cannot exist next to each other and the source branch.
+/// Returns [`MonochangeError::Config`] for every cohort, including `default`,
+/// when the template has a placeholder that cut branches do not support, when
+/// the cut id or a branch is not a valid Git name, or when the branches cannot
+/// exist next to each other and the source branch.
 pub fn resolve_cohort_cut_branches(
 	source: &SourceConfiguration,
 	manifest: &ReleaseManifest,
@@ -274,10 +278,6 @@ pub fn resolve_cohort_cut_branches(
 	let settings = &source.pull_requests;
 	let template = &settings.cut.branch_template;
 	let cohort_template = render_cohort_template(template, cohort.id());
-
-	if cohort.is_default() && cohort_template == *template {
-		return Ok(resolve_cut_branches(source, manifest));
-	}
 
 	let cut_id = resolve_cut_id(manifest);
 	let expanded = expand_cut_template(
@@ -293,11 +293,19 @@ pub fn resolve_cohort_cut_branches(
 		)));
 	}
 
-	let branches = ResolvedCutBranches {
-		source_base_branch: settings.base.clone(),
-		cut_base_branch: normalize_branch_name(&expanded),
-		head_branch: cohort_cut_head_branch(&settings.branch_prefix, cohort.as_named(), &cut_id),
-		cut_id,
+	let branches = if cohort.is_default() && cohort_template == *template {
+		resolve_cut_branches(source, manifest)
+	} else {
+		ResolvedCutBranches {
+			source_base_branch: settings.base.clone(),
+			cut_base_branch: normalize_branch_name(&expanded),
+			head_branch: cohort_cut_head_branch(
+				&settings.branch_prefix,
+				cohort.as_named(),
+				&cut_id,
+			),
+			cut_id,
+		}
 	};
 	verify_cut_branches(&branches, cohort)?;
 
@@ -320,6 +328,14 @@ fn verify_cut_branches(
 	let source = branches.source_base_branch.as_str();
 	let base = branches.cut_base_branch.as_str();
 	let head = branches.head_branch.as_str();
+
+	// A static template leaves the cut id out of the default cohort's branches.
+	if !is_valid_cut_id(&branches.cut_id) {
+		return Err(MonochangeError::Config(format!(
+			"cut id `{}` of cohort `{cohort}` is not a valid Git branch name segment; check the release tag",
+			branches.cut_id
+		)));
+	}
 
 	for branch in [base, head] {
 		if !is_valid_branch_name(branch) {
@@ -356,6 +372,11 @@ fn is_valid_branch_name(branch: &str) -> bool {
 				&& !segment.starts_with('.')
 				&& segment.strip_suffix(".lock").is_none()
 		})
+}
+
+/// Whether `cut_id` can be one segment of a branch name without being changed.
+fn is_valid_cut_id(cut_id: &str) -> bool {
+	is_valid_branch_name(cut_id) && sanitize_branch_segment(cut_id) == cut_id
 }
 
 /// Whether two branches are equal, or one is a parent path of the other.
@@ -421,9 +442,11 @@ pub fn render_cohort_cut_metadata_comment(metadata: &CohortCutMetadata) -> Strin
 /// # Errors
 ///
 /// Returns [`MonochangeError::Diagnostic`] when the body has more than one
-/// block or an incomplete one, the JSON or cohort id is invalid, the owner is
-/// not in `cohorts`, or the head branch or the release cohort marker belongs to
-/// another cohort. Invalid metadata never counts as a `default` cut.
+/// block or an incomplete one, the JSON, cohort id, cut id, or head branch is
+/// invalid, the owner is not in `cohorts`, or the head branch belongs to another
+/// cohort. A release cohort marker is optional, but the body may hold only one,
+/// and it must be valid and name the same owner. Invalid metadata never counts
+/// as a `default` cut.
 pub fn parse_cohort_cut_metadata_comment(
 	body: &str,
 	branch_prefix: &str,
@@ -446,6 +469,13 @@ pub fn parse_cohort_cut_metadata_comment(
 		)));
 	}
 
+	if !is_valid_cut_id(&metadata.cut.cut_id) {
+		return Err(invalid_cut_metadata(format!(
+			"cut id `{}` is not a valid Git branch name segment",
+			metadata.cut.cut_id
+		)));
+	}
+
 	if !owns_cut_head(branch_prefix, owner, &metadata.cut) {
 		return Err(invalid_cut_metadata(format!(
 			"head branch `{head_branch}` does not belong to cut `{}` of cohort `{owner_id}`",
@@ -453,9 +483,14 @@ pub fn parse_cohort_cut_metadata_comment(
 		)));
 	}
 
-	if let Some(marker) = parse_cohort_metadata(body)
-		&& marker.cohort != owner_id
-	{
+	if !body.contains(COHORT_META_START) {
+		return Ok(Some(metadata));
+	}
+
+	let marker = only_cohort_marker(body)
+		.ok_or_else(|| invalid_cut_metadata("expected at most one valid release cohort marker"))?;
+
+	if marker.cohort != owner_id {
 		return Err(invalid_cut_metadata(format!(
 			"it belongs to cohort `{owner_id}`, but the release cohort marker names `{}`",
 			marker.cohort
@@ -480,13 +515,35 @@ fn only_cut_metadata_json(body: &str) -> Option<&str> {
 	(!has_other_marker).then(|| json.trim())
 }
 
-fn owns_cut_head(branch_prefix: &str, cohort: Option<&str>, cut: &CutMetadata) -> bool {
-	if cohort.is_some() {
-		let is_segment =
-			!cut.cut_id.is_empty() && sanitize_branch_segment(&cut.cut_id) == cut.cut_id;
+/// Parse the body's only release cohort marker, including its fingerprint.
+///
+/// Rolling pull requests read the last marker and ignore a bad one. A cut must
+/// not, because the ignored marker could name another owner.
+fn only_cohort_marker(body: &str) -> Option<CohortMetadata> {
+	let (_, rest) = body.split_once(COHORT_META_START)?;
 
-		return is_segment
-			&& cut.head_branch == cohort_cut_head_branch(branch_prefix, cohort, &cut.cut_id);
+	if rest.contains(COHORT_META_START) {
+		return None;
+	}
+
+	let (json, _) = rest.split_once(COHORT_META_END)?;
+	let fields = serde_json::from_str::<serde_json::Map<_, _>>(json).ok()?;
+	let has_fingerprint = fields.contains_key("changesets") || fields.contains_key("writes");
+
+	if has_fingerprint {
+		serde_json::from_str::<CohortFingerprint>(json).ok()?;
+	}
+
+	serde_json::from_str(json).ok()
+}
+
+fn owns_cut_head(branch_prefix: &str, cohort: Option<&str>, cut: &CutMetadata) -> bool {
+	if !is_valid_branch_name(&cut.head_branch) {
+		return false;
+	}
+
+	if cohort.is_some() {
+		return cut.head_branch == cohort_cut_head_branch(branch_prefix, cohort, &cut.cut_id);
 	}
 
 	// Static templates name the default head after the template instead of the
@@ -494,7 +551,7 @@ fn owns_cut_head(branch_prefix: &str, cohort: Option<&str>, cut: &CutMetadata) -
 	cut.head_branch
 		.strip_prefix(branch_prefix.trim_end_matches('/'))
 		.and_then(|rest| rest.strip_prefix('/'))
-		.is_some_and(|name| !name.is_empty() && !name.contains('/'))
+		.is_some_and(|name| !name.contains('/'))
 }
 
 /// Parse the embedded machine-readable cut metadata block from a PR body.

@@ -12,6 +12,9 @@ use monochange_core::SourceProvider;
 use monochange_core::VersionFormat;
 
 use super::*;
+use crate::cohort::parse_cohort_metadata;
+use crate::cohort::render_cohort_metadata;
+use crate::cohort::render_cohort_metadata_with_fingerprint;
 
 fn sample_manifest(targets: Vec<ReleaseManifestTarget>, version: Option<&str>) -> ReleaseManifest {
 	ReleaseManifest {
@@ -332,12 +335,12 @@ fn named_cohort_cut_branches_respect_custom_templates_without_double_suffixes() 
 fn default_cohort_cut_branches_match_the_unscoped_ones() {
 	let manifest = tagged_manifest("v1.4.0");
 
-	// The last template keeps its literal placeholder text, as before cohorts.
 	for template in [
 		"release/{{ cut_id }}",
+		"release/{{tag}}",
 		"release/v{{ major }}.{{ minor }}",
-		"release/next",
-		"release/{{ unknown }}",
+		"release//next/",
+		"next",
 	] {
 		let source = cut_source(template);
 
@@ -351,45 +354,61 @@ fn default_cohort_cut_branches_match_the_unscoped_ones() {
 
 #[test]
 fn cohort_cut_branches_reject_unusable_templates_prefixes_and_tags() {
-	let resolve = |template: &str, prefix: &str, tag: &str| {
+	let resolve = |id: &str, template: &str, prefix: &str, tag: &str| {
 		let mut source = cut_source(template);
 		source.pull_requests.branch_prefix = prefix.to_string();
 
-		resolve_cohort_cut_branches(&source, &tagged_manifest(tag), &cohort("backend"))
+		resolve_cohort_cut_branches(&source, &tagged_manifest(tag), &cohort(id))
 			.expect_err(template)
 			.to_string()
 	};
 
-	for template in [
-		"release/{{ cohort }}/{{ unknown }}",
-		"release/{{ cohort }}/{{  cut_id  }}",
-		"release/{{ cohort }}/{{ cut_id",
-		"release/{ cohort }/{{ cut_id }}",
-	] {
-		let error = resolve(template, PREFIX, "v1.4.0");
-		assert!(error.contains("unsupported placeholder"), "{error}");
-		assert!(error.contains(template), "{error}");
+	for id in ["backend", "default"] {
+		for template in [
+			"release/{{ unknown }}",
+			"release/{{ cohort }}/{{ unknown }}",
+			"release/{{  cut_id  }}",
+			"release/{{ cut_id",
+			"release/{ cohort }/{{ cut_id }}",
+		] {
+			let error = resolve(id, template, PREFIX, "v1.4.0");
+			assert!(error.contains("unsupported placeholder"), "{error}");
+			assert!(error.contains(template), "{error}");
+		}
+
+		for (template, prefix, tag) in [
+			("", PREFIX, "v1.4.0"),
+			("release/a..b", PREFIX, "v1.4.0"),
+			("release/next.lock", PREFIX, "v1.4.0"),
+			("release/.next", PREFIX, "v1.4.0"),
+			(COHORT_TEMPLATE, "", "v1.4.0"),
+			("release/next", "release prs", "v1.4.0"),
+			("release/next", "a/../b", "v1.4.0"),
+			("release/next", "bot.lock/release", "v1.4.0"),
+			// The cut id is checked even when no branch contains it.
+			("release/next", PREFIX, "///"),
+			("release/next", PREFIX, "v1..4"),
+			("release/next", PREFIX, "v1.lock"),
+			(COHORT_TEMPLATE, PREFIX, "///"),
+			(COHORT_TEMPLATE, PREFIX, ".v1"),
+		] {
+			let error = resolve(id, template, prefix, tag);
+			assert!(error.contains("not a valid Git branch name"), "{error}");
+		}
+
+		for template in ["main", "main/next", "monochange", "monochange/release"] {
+			let error = resolve(id, template, PREFIX, "v1.4.0");
+			assert!(error.contains("cannot both exist"), "{error}");
+		}
 	}
 
-	for (template, prefix, tag) in [
-		("", PREFIX, "v1.4.0"),
-		(COHORT_TEMPLATE, "", "v1.4.0"),
-		(COHORT_TEMPLATE, "release prs", "v1.4.0"),
-		(COHORT_TEMPLATE, PREFIX, "///"),
-		(COHORT_TEMPLATE, PREFIX, "v1..4"),
-		(COHORT_TEMPLATE, PREFIX, "v1.lock"),
+	for (id, template) in [
+		("backend", COHORT_TEMPLATE),
+		("backend", "release/{{ cohort }}"),
+		("default", "release/{{ cut_id }}"),
+		("default", "release/next"),
 	] {
-		let error = resolve(template, prefix, tag);
-		assert!(error.contains("not a valid Git branch name"), "{error}");
-	}
-
-	for template in [
-		"main",
-		"main/{{ cohort }}",
-		"monochange/release/{{ cohort }}/{{ cut_id }}",
-		"monochange/release/{{ cohort }}",
-	] {
-		let error = resolve(template, PREFIX, "v1.4.0");
+		let error = resolve(id, template, "release", "v1.4.0");
 		assert!(error.contains("cannot both exist"), "{error}");
 	}
 }
@@ -420,11 +439,16 @@ fn cohort_cut_metadata_names_only_named_owners() {
 	for metadata in [backend, sdk, default] {
 		let marker = render_cohort_cut_metadata_comment(&metadata);
 		let owner = metadata.cohort.as_ref().map_or("default", CohortId::as_str);
-		let release_marker = crate::cohort::render_cohort_metadata(&cohort(owner));
+		let release_marker = render_cohort_metadata(&cohort(owner));
+		let with_fingerprint = render_cohort_metadata_with_fingerprint(
+			&cohort(owner),
+			&CohortFingerprint::new(&[1; 32], &[2; 32]),
+		);
 
 		for body in [
 			marker.clone(),
 			format!("# Notes\n\n{marker}\n\n{release_marker}"),
+			format!("{with_fingerprint}\n\n{marker}"),
 		] {
 			assert_eq!(
 				parse_cohort_cut_metadata_comment(&body, PREFIX, &cohorts).unwrap(),
@@ -531,11 +555,14 @@ fn cohort_cut_metadata_rejects_heads_and_markers_of_other_cohorts() {
 		("backend", "monochange/release/v1.4.0", "v1.4.0"),
 		("backend", "monochange/release/backend", "v1.4.0"),
 		("backend", "other/release/backend/v1.4.0", "v1.4.0"),
-		("backend", "monochange/release/backend/a/b", "a/b"),
-		("backend", "monochange/release/backend/", ""),
 		("default", "monochange/release/backend/v1.4.0", "v1.4.0"),
 		("default", "monochange/release-next/v1.4.0", "v1.4.0"),
-		("default", "monochange/release/", ""),
+		("default", "monochange/release/", "v1.4.0"),
+		("default", "monochange/release/..", "v1.4.0"),
+		("default", "monochange/release/a..b", "v1.4.0"),
+		("default", "monochange/release/next.lock", "v1.4.0"),
+		("default", "monochange/release/.next", "v1.4.0"),
+		("default", "monochange/release/next line", "v1.4.0"),
 		("default", "monochange/release", "v1.4.0"),
 		("default", "v1.4.0", "v1.4.0"),
 	] {
@@ -558,7 +585,7 @@ fn cohort_cut_metadata_rejects_heads_and_markers_of_other_cohorts() {
 		let body = format!(
 			"{}\n\n{}",
 			render_cohort_cut_metadata_comment(&cohort_cut_metadata(owner)),
-			crate::cohort::render_cohort_metadata(&cohort(other))
+			render_cohort_metadata(&cohort(other))
 		);
 		let error = metadata_error(&body, &cohorts);
 		assert!(
@@ -566,6 +593,90 @@ fn cohort_cut_metadata_rejects_heads_and_markers_of_other_cohorts() {
 				"belongs to cohort `{owner}`, but the release cohort marker names `{other}`"
 			)),
 			"{error}"
+		);
+	}
+}
+
+#[test]
+fn cohort_cut_metadata_rejects_unsafe_cut_ids_even_with_a_static_head() {
+	let cohorts = [CohortSelector::Default, cohort("backend")];
+
+	for cut_id in [
+		"", "..", "v1..4", "v1.lock", ".v1", "v1.", "a/b", "v1 4", "-v1",
+	] {
+		for (owner, head) in [
+			("default", "monochange/release/next".to_string()),
+			("backend", format!("monochange/release/backend/{cut_id}")),
+		] {
+			let mut metadata = cohort_cut_metadata(owner);
+			metadata.cut.head_branch = head;
+			metadata.cut.cut_id = cut_id.to_string();
+
+			let error = metadata_error(&render_cohort_cut_metadata_comment(&metadata), &cohorts);
+			assert!(
+				error.contains(&format!("cut id `{cut_id}` is not a valid")),
+				"{error}"
+			);
+		}
+	}
+}
+
+#[test]
+fn cohort_cut_metadata_rejects_repeated_and_malformed_release_markers() {
+	let cohorts = [CohortSelector::Default, cohort("backend"), cohort("sdk")];
+	let digest = format!("v1:{}", "a".repeat(64));
+	let malformed = [
+		"<!-- monochange:cohort-meta".to_string(),
+		r#"<!-- monochange:cohort-meta {"cohort":"backend"}"#.to_string(),
+		"<!-- monochange:cohort-meta backend -->".to_string(),
+		"<!-- monochange:cohort-meta {} -->".to_string(),
+		r#"<!-- monochange:cohort-meta ["backend"] -->"#.to_string(),
+		r#"<!-- monochange:cohort-meta {"cohort":null} -->"#.to_string(),
+		r#"<!-- monochange:cohort-meta {"cohort":"sdk","cohort":"backend"} -->"#.to_string(),
+		format!(
+			r#"<!-- monochange:cohort-meta {{"cohort":"backend","changesets":"{digest}"}} -->"#
+		),
+		format!(
+			r#"<!-- monochange:cohort-meta {{"cohort":"backend","changesets":"{digest}","writes":"bad"}} -->"#
+		),
+	];
+
+	for owner in ["backend", "default"] {
+		let cut = render_cohort_cut_metadata_comment(&cohort_cut_metadata(owner));
+		let own = render_cohort_metadata(&cohort(owner));
+		let other = render_cohort_metadata(&cohort("sdk"));
+		let reject = |body: &str| {
+			let error = metadata_error(body, &cohorts);
+			assert!(
+				error.contains("at most one valid release cohort marker"),
+				"{body}: {error}"
+			);
+		};
+
+		for markers in [
+			format!("{other}\n\n{own}"),
+			format!("{own}\n\n{other}"),
+			format!("{own}\n\n{own}"),
+		] {
+			reject(&format!("{cut}\n\n{markers}"));
+			reject(&format!("{markers}\n\n{cut}"));
+		}
+
+		for marker in &malformed {
+			for body in [
+				format!("{cut}\n\n{marker}"),
+				format!("{marker}\n\n{cut}"),
+				format!("{cut}\n\n{other}\n\n{marker}"),
+				format!("{cut}\n\n{marker}\n\n{own}"),
+			] {
+				reject(&body);
+			}
+		}
+
+		// Rolling pull requests still read the last marker.
+		assert_eq!(
+			parse_cohort_metadata(&format!("{other}\n\n{own}")).map(|marker| marker.cohort),
+			Some(owner.to_string())
 		);
 	}
 }
