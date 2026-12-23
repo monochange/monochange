@@ -1684,7 +1684,7 @@ fn build_cohort_cut_change_request(
 ///
 /// A ref such as `HEAD` could point somewhere else by the time it is read back,
 /// and Git reads the all-zero id as "delete this branch".
-fn verify_cut_base_commit<'a>(
+pub(crate) fn verify_cut_base_commit<'a>(
 	cohort: &monochange_core::cohort::CohortSelector,
 	commit: Option<&'a str>,
 ) -> MonochangeResult<&'a str> {
@@ -2528,17 +2528,119 @@ fn deduplicate_overlapping_release_records_for_cohort(
 	Ok(())
 }
 
+/// Cohort scope for committing a prepared release.
+///
+/// Workspaces with `[cohort.*]` declarations use [`Self::Cohort`] for both
+/// named cohorts and the implicit `default` cohort so frozen cuts require a
+/// validated prepared base commit and cohort-scoped cut branches. Workspaces
+/// without declared cohorts use [`Self::Legacy`] to preserve existing cut
+/// behavior.
+#[derive(Debug, Clone, Copy, Eq, PartialEq)]
+pub(crate) enum ReleaseCommitScope<'a> {
+	Legacy,
+	Cohort(&'a monochange_core::cohort::CohortSelector),
+}
+
+impl<'a> ReleaseCommitScope<'a> {
+	const DEFAULT_COHORT: monochange_core::cohort::CohortSelector =
+		monochange_core::cohort::CohortSelector::Default;
+
+	pub(crate) fn cohort(self) -> &'a monochange_core::cohort::CohortSelector {
+		match self {
+			Self::Legacy => &Self::DEFAULT_COHORT,
+			Self::Cohort(cohort) => cohort,
+		}
+	}
+}
+
+/// Validated frozen-cut branch and base-commit state resolved during
+/// preflight.
+#[derive(Debug, Clone, Eq, PartialEq)]
+pub(crate) struct ResolvedCutCommit {
+	pub(crate) branches: monochange_hosting::cut::ResolvedCutBranches,
+	pub(crate) base_commit: Option<String>,
+}
+
+/// Validated release commit plan encapsulating cohort/legacy scope and any
+/// preflighted frozen-cut state.
+///
+/// The private fields force callers through [`preflight_release_commit`],
+/// guaranteeing that missing or invalid cut bases, invalid cut branches, and
+/// misaligned real checkouts fail once before `keep_current_cohort_request`,
+/// release record writes, staging, branch updates, uploads, or network calls.
+#[derive(Debug, Clone, Eq, PartialEq)]
+pub(crate) struct ValidatedReleaseCommit<'a> {
+	scope: ReleaseCommitScope<'a>,
+	cut: Option<ResolvedCutCommit>,
+}
+
+impl<'a> ValidatedReleaseCommit<'a> {
+	pub(crate) fn cohort(&self) -> &'a monochange_core::cohort::CohortSelector {
+		self.scope.cohort()
+	}
+
+	pub(crate) fn cut(&self) -> Option<&ResolvedCutCommit> {
+		self.cut.as_ref()
+	}
+}
+
+/// Validate release commit preconditions and resolve cut branches once before
+/// `keep_current_cohort_request`, release record writes, staging, branch
+/// updates, uploads, or network calls.
+pub(crate) async fn preflight_release_commit<'a>(
+	root: &Path,
+	context: &CliContext,
+	source: Option<&SourceConfiguration>,
+	manifest: &ReleaseManifest,
+	scope: ReleaseCommitScope<'a>,
+) -> MonochangeResult<ValidatedReleaseCommit<'a>> {
+	let cut = match source.filter(|source| source.pull_requests.strategy.is_cut()) {
+		None => None,
+		Some(source) => {
+			match scope {
+				ReleaseCommitScope::Legacy => {
+					Some(ResolvedCutCommit {
+						branches: monochange_hosting::cut::resolve_cut_branches(source, manifest),
+						base_commit: context.cut_context.cut_base_commit.clone(),
+					})
+				}
+				ReleaseCommitScope::Cohort(cohort) => {
+					let cut_base_commit = verify_cut_base_commit(
+						cohort,
+						context.cut_context.cut_base_commit.as_deref(),
+					)?;
+					let branches = monochange_hosting::cut::resolve_cohort_cut_branches(
+						source, manifest, cohort,
+					)?;
+
+					if !context.dry_run {
+						cli_runtime::verify_cut_workspace_alignment(root, cut_base_commit).await?;
+					}
+
+					Some(ResolvedCutCommit {
+						branches,
+						base_commit: Some(cut_base_commit.to_string()),
+					})
+				}
+			}
+		}
+	};
+
+	Ok(ValidatedReleaseCommit { scope, cut })
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn commit_release_for_cohort(
 	root: &Path,
 	context: &CliContext,
 	source: Option<&SourceConfiguration>,
 	manifest: &ReleaseManifest,
-	cohort: &monochange_core::cohort::CohortSelector,
+	plan: &ValidatedReleaseCommit<'_>,
 	no_verify: bool,
 	update_release_json: bool,
 	stage_all: bool,
 ) -> MonochangeResult<CommitReleaseReport> {
+	let cohort = plan.cohort();
 	let prepared = prepare_release_commit_for_cohort(
 		root,
 		context,
@@ -2549,16 +2651,17 @@ pub(crate) async fn commit_release_for_cohort(
 	)?;
 
 	if !context.dry_run {
-		if let Some(source) = source
-			&& source.pull_requests.strategy.is_cut()
-		{
-			let cut_base_commit = match context.cut_context.cut_base_commit.as_deref() {
+		if let Some(cut) = plan.cut() {
+			let cut_base_commit = match cut.base_commit.as_deref() {
 				Some(commit) => commit.to_string(),
 				None => git_head_commit(root).await?,
 			};
-			let cut = monochange_hosting::cut::resolve_cut_branches(source, manifest);
-			git_support::git_create_or_update_branch(root, &cut.cut_base_branch, &cut_base_commit)
-				.await?;
+			git_support::git_create_or_update_branch(
+				root,
+				&cut.branches.cut_base_branch,
+				&cut_base_commit,
+			)
+			.await?;
 		}
 
 		// patch-coverage:ignore-start -- exercised by end-to-end release PR flows; branch delegates to covered git helpers.
@@ -2747,11 +2850,12 @@ pub(crate) async fn hosted_commit_release_for_cohort(
 	context: &CliContext,
 	source: Option<&SourceConfiguration>,
 	manifest: &ReleaseManifest,
-	cohort: &monochange_core::cohort::CohortSelector,
+	plan: &ValidatedReleaseCommit<'_>,
 	update_release_json: bool,
 	stage_all: bool,
 	options: &HostedCommitOptions,
 ) -> MonochangeResult<CommitReleaseReport> {
+	let cohort = plan.cohort();
 	let mut prepared = prepare_release_commit_for_cohort(
 		root,
 		context,
@@ -2765,14 +2869,14 @@ pub(crate) async fn hosted_commit_release_for_cohort(
 	let mut branches = hosted_commit_branches(source, &manifest.command, cohort);
 	let mut cut_base_branch = None;
 	let mut allow_base_ancestor = false;
+	let mut cut_base_commit = None;
 
-	if let Some(source) = source
-		&& source.pull_requests.strategy.is_cut()
-	{
-		let cut = monochange_hosting::cut::resolve_cut_branches(source, manifest);
-		branches.release = cut.head_branch;
-		cut_base_branch = Some(cut.cut_base_branch);
+	if let Some(cut) = plan.cut() {
+		branches.base.clone_from(&cut.branches.source_base_branch);
+		branches.release.clone_from(&cut.branches.head_branch);
+		cut_base_branch = Some(cut.branches.cut_base_branch.clone());
 		allow_base_ancestor = true;
+		cut_base_commit.clone_from(&cut.base_commit);
 	}
 
 	let mut request =
@@ -2780,8 +2884,8 @@ pub(crate) async fn hosted_commit_release_for_cohort(
 
 	request.idempotency_key = cohort_idempotency_key(request.idempotency_key.take(), cohort);
 
-	if let Some(cut_commit) = context.cut_context.cut_base_commit.as_deref() {
-		request.base_commit = cut_commit.to_string();
+	if let Some(cut_commit) = cut_base_commit {
+		request.base_commit = cut_commit;
 	}
 	request.cut_base_branch = cut_base_branch;
 	request.allow_base_ancestor = allow_base_ancestor;

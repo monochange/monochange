@@ -4405,3 +4405,992 @@ fn find_active_cohort_cut_pull_request_for_source_routes_github_and_skips_other_
 
 	pulls_mock.assert_calls(3);
 }
+
+fn commit_test_context(root: &Path, dry_run: bool, cut_base_commit: Option<String>) -> CliContext {
+	let cut_context = crate::release_cut::CutExecutionContext {
+		cut_base_commit,
+		..Default::default()
+	};
+	CliContext {
+		root: root.to_path_buf(),
+		dry_run,
+		quiet: true,
+		show_diff: false,
+		output_format: OutputFormat::Json,
+		inputs: BTreeMap::new(),
+		last_step_inputs: BTreeMap::new(),
+		prepared_release: None,
+		active_cohort: None,
+		prepared_cohort: None,
+		handoff_changesets: Vec::new(),
+		cohort_fingerprint: None,
+		all_cohort_plans: None,
+		originating_command: None,
+		prepared_file_diffs: Vec::new(),
+		release_manifest_path: None,
+		release_requests: Vec::new(),
+		latest_policy: None,
+		published_cohort: None,
+		empty_cohort: None,
+		current_release_request: None,
+		release_results: Vec::new(),
+		release_request: None,
+		release_request_result: None,
+		release_commit_report: None,
+		package_publish_report: None,
+		rate_limit_report: None,
+		issue_comment_plans: Vec::new(),
+		issue_comment_results: Vec::new(),
+		changeset_policy_evaluation: None,
+		affected_cohorts: Vec::new(),
+		uncovered_cohorts: Vec::new(),
+		changeset_diagnostics: None,
+		retarget_report: None,
+		sync_report: None,
+		cut_context,
+		step_outputs: BTreeMap::new(),
+		command_logs: Vec::new(),
+		command_results: Vec::new(),
+	}
+}
+
+fn commit_test_manifest(tag_name: &str, version: &str) -> ReleaseManifest {
+	let mut manifest = shared_version_manifest();
+	manifest.version = Some(version.to_string());
+	manifest.release_targets[0].version = version.to_string();
+	manifest.release_targets[0].tag_name = tag_name.to_string();
+	manifest.changed_files = vec![PathBuf::from("changelog.md")];
+	manifest.changelogs.clear();
+	manifest.deleted_changesets.clear();
+	manifest
+}
+
+fn git_branch_exists(root: &Path, branch: &str) -> bool {
+	std::process::Command::new("git")
+		.args([
+			"show-ref",
+			"--verify",
+			"--quiet",
+			&format!("refs/heads/{branch}"),
+		])
+		.current_dir(root)
+		.status()
+		.is_ok_and(|status| status.success())
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn preflight_and_commit_local(
+	root: &Path,
+	context: &CliContext,
+	source: Option<&SourceConfiguration>,
+	manifest: &ReleaseManifest,
+	scope: ReleaseCommitScope<'_>,
+	no_verify: bool,
+	update_release_json: bool,
+	stage_all: bool,
+) -> MonochangeResult<CommitReleaseReport> {
+	let plan = preflight_release_commit(root, context, source, manifest, scope).await?;
+	commit_release_for_cohort(
+		root,
+		context,
+		source,
+		manifest,
+		&plan,
+		no_verify,
+		update_release_json,
+		stage_all,
+	)
+	.await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn preflight_and_commit_hosted(
+	root: &Path,
+	context: &CliContext,
+	source: Option<&SourceConfiguration>,
+	manifest: &ReleaseManifest,
+	scope: ReleaseCommitScope<'_>,
+	update_release_json: bool,
+	stage_all: bool,
+	options: &HostedCommitOptions,
+) -> MonochangeResult<CommitReleaseReport> {
+	let plan = preflight_release_commit(root, context, source, manifest, scope).await?;
+	hosted_commit_release_for_cohort(
+		root,
+		context,
+		source,
+		manifest,
+		&plan,
+		update_release_json,
+		stage_all,
+		options,
+	)
+	.await
+}
+
+#[test]
+fn cohort_cut_commits_separate_same_version_siblings_and_match_request_branches() {
+	let fixture_root = monochange_test_helpers::fs::fixture_path_from(
+		env!("CARGO_MANIFEST_DIR"),
+		"cohorts/valid-cut-default-templates",
+	);
+	let loaded =
+		monochange_config::load_workspace_configuration_with_cohorts(&fixture_root).unwrap();
+	let manifest = commit_test_manifest("v2.0.0", "2.0.0");
+
+	// 1. Local backend: default, backend, and frontend cutting the same v2.0.0
+	// each create their own cut base branch without clobbering siblings.
+	let local_repo = git_repo_with_commit();
+	let local_root = local_repo.path();
+	let m1 = hosted_test_git(local_root, &["rev-parse", "HEAD"]);
+
+	crate::tests::block_on_in_context(async {
+		for id in ["default", "backend", "frontend"] {
+			let selector = cohort_selector(id);
+			let source = cohort::effective_source(&loaded, &selector).unwrap();
+			let expected_request = build_cohort_source_change_request(
+				&source,
+				&manifest,
+				&selector,
+				&BTreeMap::new(),
+				None,
+				Some(&m1),
+			)
+			.unwrap();
+
+			hosted_test_git(local_root, &["checkout", "--detach", &m1]);
+			fs::write(local_root.join("changelog.md"), format!("notes for {id}\n")).unwrap();
+			write_release_record_file_for_cohort(
+				local_root,
+				Some(&source),
+				&manifest,
+				&selector,
+				&[],
+				Some(&m1),
+			)
+			.unwrap();
+			let context = commit_test_context(local_root, false, Some(m1.clone()));
+			let plan = preflight_release_commit(
+				local_root,
+				&context,
+				Some(&source),
+				&manifest,
+				ReleaseCommitScope::Cohort(&selector),
+			)
+			.await
+			.unwrap_or_else(|error| panic!("preflight local commit for {id}: {error}"));
+			let report = commit_release_for_cohort(
+				local_root,
+				&context,
+				Some(&source),
+				&manifest,
+				&plan,
+				true,
+				false,
+				false,
+			)
+			.await
+			.unwrap_or_else(|error| panic!("local commit for {id}: {error}"));
+
+			assert!(!report.dry_run);
+			assert_eq!(report.status, "completed");
+			assert_eq!(report.subject, expected_request.commit_message.subject);
+			let commit_sha = report.commit.expect("local commit sha");
+			assert_eq!(
+				hosted_test_git(local_root, &["rev-parse", &format!("{commit_sha}^")]),
+				m1
+			);
+			assert_eq!(
+				hosted_test_git(
+					local_root,
+					&[
+						"rev-parse",
+						&format!("refs/heads/{}", expected_request.base_branch)
+					],
+				),
+				m1
+			);
+		}
+	});
+
+	for branch in [
+		"release/default/v2.0.0",
+		"release/backend/v2.0.0",
+		"release/frontend/v2.0.0",
+	] {
+		assert!(
+			git_branch_exists(local_root, branch),
+			"expected sibling cut branch `{branch}` to coexist"
+		);
+		assert_eq!(
+			hosted_test_git(local_root, &["rev-parse", &format!("refs/heads/{branch}")]),
+			m1
+		);
+	}
+	assert!(!git_branch_exists(local_root, "release/v2.0.0"));
+
+	// 2. Hosted backend: each cohort sends the exact cut head/base branches
+	// and frozen base commit produced by `build_cohort_source_change_request`.
+	let hosted_repo = git_repo_with_commit();
+	let hosted_root = hosted_repo.path();
+	let hosted_m1 = hosted_test_git(hosted_root, &["rev-parse", "HEAD"]);
+	fs::write(hosted_root.join("changelog.md"), "hosted cut notes\n").unwrap();
+
+	let server = MockServer::start();
+	let options = resolve_hosted_commit_options(
+		monochange_core::HostedCommitAuth::Token,
+		Some(&server.base_url()),
+		None,
+	);
+
+	with_test_env_lock(|| {
+		crate::tests::block_on_in_context(temp_env::async_with_vars(
+			[
+				("GITHUB_REPOSITORY", Some("acme/widgets")),
+				("GITHUB_RUN_ID", Some("42")),
+				("GITHUB_RUN_ATTEMPT", Some("1")),
+				("GITHUB_TOKEN", None::<&str>),
+				("GH_TOKEN", None::<&str>),
+				("MONOCHANGE_TOKEN", Some("hosted-token")),
+			],
+			async {
+				for (id, expected_head, expected_base, expected_key) in [
+					(
+						"default",
+						"monochange/release/v2.0.0",
+						"release/default/v2.0.0",
+						"acme/widgets:42:1:CommitRelease",
+					),
+					(
+						"backend",
+						"monochange/release/backend/v2.0.0",
+						"release/backend/v2.0.0",
+						"acme/widgets:42:1:CommitRelease:backend",
+					),
+					(
+						"frontend",
+						"monochange/release/frontend/v2.0.0",
+						"release/frontend/v2.0.0",
+						"acme/widgets:42:1:CommitRelease:frontend",
+					),
+				] {
+					let selector = cohort_selector(id);
+					let source = cohort::effective_source(&loaded, &selector).unwrap();
+					let expected_request = build_cohort_source_change_request(
+						&source,
+						&manifest,
+						&selector,
+						&BTreeMap::new(),
+						None,
+						Some(&hosted_m1),
+					)
+					.unwrap();
+					assert_eq!(expected_request.head_branch, expected_head);
+					assert_eq!(expected_request.base_branch, expected_base);
+
+					write_release_record_file_for_cohort(
+						hosted_root,
+						Some(&source),
+						&manifest,
+						&selector,
+						&[],
+						Some(&hosted_m1),
+					)
+					.unwrap();
+
+					let mock = server
+						.mock_async(|when, then| {
+							when.method(httpmock::Method::POST)
+								.path("/api/release-commits")
+								.header("Authorization", "Bearer hosted-token")
+								.json_body_includes(
+									serde_json::json!({
+										"branch": expected_head,
+										"base_branch": "main",
+										"cut_base_branch": expected_base,
+										"base_commit": hosted_m1,
+										"allow_base_ancestor": true,
+										"subject": expected_request.commit_message.subject,
+										"idempotency_key": expected_key,
+									})
+									.to_string(),
+								);
+							then.status(200).json_body(serde_json::json!({
+								"commit": format!("{id}-commit-sha"),
+								"verified": true,
+								"status": "completed",
+							}));
+						})
+						.await;
+
+					let context = commit_test_context(hosted_root, false, Some(hosted_m1.clone()));
+					let plan = preflight_release_commit(
+						hosted_root,
+						&context,
+						Some(&source),
+						&manifest,
+						ReleaseCommitScope::Cohort(&selector),
+					)
+					.await
+					.unwrap_or_else(|error| panic!("preflight hosted commit for {id}: {error}"));
+					let report = hosted_commit_release_for_cohort(
+						hosted_root,
+						&context,
+						Some(&source),
+						&manifest,
+						&plan,
+						false,
+						false,
+						&options,
+					)
+					.await
+					.unwrap_or_else(|error| panic!("hosted commit for {id}: {error}"));
+
+					mock.assert_calls_async(1).await;
+					assert_eq!(
+						report.commit.as_deref(),
+						Some(format!("{id}-commit-sha").as_str())
+					);
+					assert_eq!(report.verified, Some(true));
+					assert_eq!(report.status, "completed");
+				}
+			},
+		));
+	});
+}
+
+#[test]
+fn cohort_cut_commits_honor_config_overrides_for_both_backends() {
+	let backend = cohort_selector("backend");
+	let mut source = cut_source();
+	source.pull_requests.base = "trunk".to_string();
+	source.pull_requests.branch_prefix = "cuts/team/".to_string();
+	source.pull_requests.cut.branch_template =
+		"trains/{{ major }}.{{ minor }}/{{ cohort }}".to_string();
+	source.pull_requests.commit_subject = Some("release {{ cut_id }} from {{ base }}".to_string());
+	let manifest = commit_test_manifest("v2.0.0", "2.0.0");
+
+	let repo = git_repo_with_commit();
+	let root = repo.path();
+	let m1 = hosted_test_git(root, &["rev-parse", "HEAD"]);
+	fs::write(root.join("changelog.md"), "override notes\n").unwrap();
+	write_release_record_file_for_cohort(root, Some(&source), &manifest, &backend, &[], Some(&m1))
+		.unwrap();
+
+	let expected_request = build_cohort_source_change_request(
+		&source,
+		&manifest,
+		&backend,
+		&BTreeMap::new(),
+		None,
+		Some(&m1),
+	)
+	.unwrap();
+	assert_eq!(expected_request.base_branch, "trains/2.0/backend");
+	assert_eq!(expected_request.head_branch, "cuts/team/backend/v2.0.0");
+	assert_eq!(
+		expected_request.commit_message.subject,
+		"release v2.0.0 from trunk"
+	);
+
+	// Hosted backend uses overridden base, branch_prefix, cut.branch_template, and commit_subject.
+	let server = MockServer::start();
+	let options = resolve_hosted_commit_options(
+		monochange_core::HostedCommitAuth::Token,
+		Some(&server.base_url()),
+		None,
+	);
+	let hosted_mock = server.mock(|when, then| {
+		when.method(httpmock::Method::POST)
+			.path("/api/release-commits")
+			.json_body_includes(
+				serde_json::json!({
+					"branch": "cuts/team/backend/v2.0.0",
+					"base_branch": "trunk",
+					"cut_base_branch": "trains/2.0/backend",
+					"base_commit": m1,
+					"allow_base_ancestor": true,
+					"subject": "release v2.0.0 from trunk",
+				})
+				.to_string(),
+			);
+		then.status(200).json_body(serde_json::json!({
+			"commit": "override-sha",
+			"verified": true,
+			"status": "completed",
+		}));
+	});
+
+	let context = commit_test_context(root, false, Some(m1.clone()));
+	let shared_plan = crate::tests::block_on_in_context(preflight_release_commit(
+		root,
+		&context,
+		Some(&source),
+		&manifest,
+		ReleaseCommitScope::Cohort(&backend),
+	))
+	.unwrap();
+
+	with_test_env_lock(|| {
+		crate::tests::block_on_in_context(temp_env::async_with_vars(
+			[
+				("GITHUB_REPOSITORY", Some("acme/widgets")),
+				("GITHUB_TOKEN", None::<&str>),
+				("GH_TOKEN", None::<&str>),
+				("MONOCHANGE_TOKEN", Some("hosted-token")),
+			],
+			async {
+				let report = hosted_commit_release_for_cohort(
+					root,
+					&context,
+					Some(&source),
+					&manifest,
+					&shared_plan,
+					false,
+					false,
+					&options,
+				)
+				.await
+				.unwrap();
+				assert_eq!(report.commit.as_deref(), Some("override-sha"));
+			},
+		));
+	});
+	hosted_mock.assert_calls(1);
+
+	// Local backend reuses the same validated plan and creates the overridden cut base branch at M1.
+	crate::tests::block_on_in_context(async {
+		let report = commit_release_for_cohort(
+			root,
+			&context,
+			Some(&source),
+			&manifest,
+			&shared_plan,
+			true,
+			false,
+			false,
+		)
+		.await
+		.unwrap();
+		assert_eq!(report.subject, "release v2.0.0 from trunk");
+		assert_eq!(
+			hosted_test_git(root, &["rev-parse", "refs/heads/trains/2.0/backend"]),
+			m1
+		);
+	});
+}
+
+#[test]
+fn cohort_cut_commit_dry_run_allows_legitimate_historical_base_and_keeps_head() {
+	let repo = git_repo_with_commit();
+	let root = repo.path();
+	let m1 = hosted_test_git(root, &["rev-parse", "HEAD"]);
+	fs::write(root.join("readme.md"), "m2").unwrap();
+	hosted_test_git(root, &["add", "readme.md"]);
+	hosted_test_git(root, &["commit", "-m", "second"]);
+	fs::write(root.join("readme.md"), "m3").unwrap();
+	hosted_test_git(root, &["add", "readme.md"]);
+	hosted_test_git(root, &["commit", "-m", "third"]);
+	let m3 = hosted_test_git(root, &["rev-parse", "HEAD"]);
+	assert_ne!(m1, m3);
+
+	let source = cut_source();
+	let manifest = commit_test_manifest("v2.0.0", "2.0.0");
+	let server = MockServer::start();
+	let unexpected_rpc = server.mock(|when, then| {
+		when.any_request();
+		then.status(500);
+	});
+	let options = resolve_hosted_commit_options(
+		monochange_core::HostedCommitAuth::Token,
+		Some(&server.base_url()),
+		None,
+	);
+
+	with_test_env_lock(|| {
+		crate::tests::block_on_in_context(temp_env::async_with_vars(
+			[
+				("GITHUB_REPOSITORY", Some("acme/widgets")),
+				("MONOCHANGE_TOKEN", Some("hosted-token")),
+			],
+			async {
+				for id in ["backend", "default"] {
+					let selector = cohort_selector(id);
+					let context = commit_test_context(root, true, Some(m1.clone()));
+
+					let local_report = preflight_and_commit_local(
+						root,
+						&context,
+						Some(&source),
+						&manifest,
+						ReleaseCommitScope::Cohort(&selector),
+						true,
+						true,
+						false,
+					)
+					.await
+					.unwrap();
+					assert!(local_report.dry_run);
+					assert_eq!(local_report.status, "dry_run");
+					assert!(local_report.commit.is_none());
+
+					let hosted_report = preflight_and_commit_hosted(
+						root,
+						&context,
+						Some(&source),
+						&manifest,
+						ReleaseCommitScope::Cohort(&selector),
+						true,
+						false,
+						&options,
+					)
+					.await
+					.unwrap();
+					assert!(hosted_report.dry_run);
+					assert_eq!(hosted_report.status, "dry_run");
+					assert!(hosted_report.commit.is_none());
+				}
+			},
+		));
+	});
+
+	assert_eq!(hosted_test_git(root, &["rev-parse", "HEAD"]), m3);
+	assert!(!root.join(".monochange/releases").exists());
+	assert!(!git_branch_exists(root, "release/backend/v2.0.0"));
+	assert!(!git_branch_exists(root, "release/default/v2.0.0"));
+	unexpected_rpc.assert_calls(0);
+}
+
+#[test]
+fn cohort_cut_commits_reject_early_without_record_git_or_network_side_effects() {
+	let repo = git_repo_with_commit();
+	let root = repo.path();
+	let m1 = hosted_test_git(root, &["rev-parse", "HEAD"]);
+	fs::write(root.join("readme.md"), "m2").unwrap();
+	hosted_test_git(root, &["add", "readme.md"]);
+	hosted_test_git(root, &["commit", "-m", "second"]);
+	let m2 = hosted_test_git(root, &["rev-parse", "HEAD"]);
+	fs::write(root.join("readme.md"), "m3").unwrap();
+	hosted_test_git(root, &["add", "readme.md"]);
+	hosted_test_git(root, &["commit", "-m", "third"]);
+	let m3 = hosted_test_git(root, &["rev-parse", "HEAD"]);
+
+	let manifest = commit_test_manifest("v2.0.0", "2.0.0");
+	let github_server = MockServer::start();
+	let github_any = github_server.mock(|when, then| {
+		when.any_request();
+		then.status(500);
+	});
+	let hosted_server = MockServer::start();
+	let hosted_any = hosted_server.mock(|when, then| {
+		when.any_request();
+		then.status(500);
+	});
+	let options = resolve_hosted_commit_options(
+		monochange_core::HostedCommitAuth::Token,
+		Some(&hosted_server.base_url()),
+		None,
+	);
+	let mut base_source = cut_source();
+	base_source.api_url = Some(github_server.base_url());
+
+	let mut invalid_template_source = base_source.clone();
+	invalid_template_source.pull_requests.cut.branch_template = "release/{{ unknown }}".to_string();
+
+	let mut overlapping_branch_source = base_source.clone();
+	overlapping_branch_source.pull_requests.cut.branch_template = "main".to_string();
+
+	with_test_env_lock(|| {
+		crate::tests::block_on_in_context(temp_env::async_with_vars(
+			[
+				("GITHUB_REPOSITORY", Some("acme/widgets")),
+				("GITHUB_TOKEN", Some("workflow-token")),
+				("MONOCHANGE_TOKEN", Some("hosted-token")),
+			],
+			async {
+				let zero_sha = "0".repeat(40);
+				let cases = [
+					(
+						"missing base live named",
+						&base_source,
+						"backend",
+						None,
+						false,
+						"has no base commit",
+					),
+					(
+						"missing base dry-run named",
+						&base_source,
+						"backend",
+						None,
+						true,
+						"has no base commit",
+					),
+					(
+						"missing base live default",
+						&base_source,
+						"default",
+						None,
+						false,
+						"has no base commit",
+					),
+					(
+						"invalid HEAD base",
+						&base_source,
+						"backend",
+						Some("HEAD"),
+						false,
+						"invalid base commit",
+					),
+					(
+						"invalid short base dry-run",
+						&base_source,
+						"backend",
+						Some("0123456"),
+						true,
+						"invalid base commit",
+					),
+					(
+						"invalid zero base",
+						&base_source,
+						"default",
+						Some(zero_sha.as_str()),
+						false,
+						"invalid base commit",
+					),
+					(
+						"unsupported template placeholder",
+						&invalid_template_source,
+						"backend",
+						Some(m3.as_str()),
+						false,
+						"unsupported placeholder",
+					),
+					(
+						"overlapping cut branch",
+						&overlapping_branch_source,
+						"backend",
+						Some(m3.as_str()),
+						true,
+						"cannot both exist",
+					),
+					(
+						"misaligned clean checkout",
+						&base_source,
+						"backend",
+						Some(m1.as_str()),
+						false,
+						"cannot open cut release request",
+					),
+					(
+						"misaligned default cohort checkout",
+						&base_source,
+						"default",
+						Some(m1.as_str()),
+						false,
+						"cannot open cut release request",
+					),
+				];
+
+				for (label, source, cohort_id, cut_base, dry_run, expected_msg) in cases {
+					let selector = cohort_selector(cohort_id);
+					let context =
+						commit_test_context(root, dry_run, cut_base.map(ToString::to_string));
+
+					let local_err = preflight_and_commit_local(
+						root,
+						&context,
+						Some(source),
+						&manifest,
+						ReleaseCommitScope::Cohort(&selector),
+						true,
+						true,
+						false,
+					)
+					.await
+					.expect_err(&format!("{label}: local must fail"));
+					assert!(
+						local_err.to_string().contains(expected_msg),
+						"{label} local: {local_err}"
+					);
+
+					let hosted_err = preflight_and_commit_hosted(
+						root,
+						&context,
+						Some(source),
+						&manifest,
+						ReleaseCommitScope::Cohort(&selector),
+						true,
+						false,
+						&options,
+					)
+					.await
+					.expect_err(&format!("{label}: hosted must fail"));
+					assert!(
+						hosted_err.to_string().contains(expected_msg),
+						"{label} hosted: {hosted_err}"
+					);
+				}
+
+				// Also reject a 1-commit-ahead checkout when dirty (e.g. prepared edits on M2).
+				hosted_test_git(root, &["checkout", "--detach", &m2]);
+				fs::write(root.join("changelog.md"), "dirty on m2\n").unwrap();
+				let backend = cohort_selector("backend");
+				let dirty_ctx = commit_test_context(root, false, Some(m1.clone()));
+				let local_dirty_err = preflight_and_commit_local(
+					root,
+					&dirty_ctx,
+					Some(&base_source),
+					&manifest,
+					ReleaseCommitScope::Cohort(&backend),
+					true,
+					true,
+					false,
+				)
+				.await
+				.expect_err("dirty M2 checkout with M1 base must fail locally");
+				assert!(
+					local_dirty_err
+						.to_string()
+						.contains("cannot open cut release request"),
+					"{local_dirty_err}"
+				);
+				let hosted_dirty_err = preflight_and_commit_hosted(
+					root,
+					&dirty_ctx,
+					Some(&base_source),
+					&manifest,
+					ReleaseCommitScope::Cohort(&backend),
+					true,
+					false,
+					&options,
+				)
+				.await
+				.expect_err("dirty M2 checkout with M1 base must fail on hosted backend");
+				assert!(
+					hosted_dirty_err
+						.to_string()
+						.contains("cannot open cut release request"),
+					"{hosted_dirty_err}"
+				);
+			},
+		));
+	});
+
+	assert!(
+		!root.join(".monochange/releases").exists(),
+		"early failure must not write release records even with update_release_json = true"
+	);
+	assert_eq!(
+		hosted_test_git(root, &["diff", "--cached", "--name-only"]),
+		"",
+		"early failure must not stage any files"
+	);
+	assert_eq!(hosted_test_git(root, &["rev-parse", "HEAD"]), m2);
+	assert_eq!(
+		hosted_test_git(root, &["branch", "--list", "release/*"]),
+		""
+	);
+	github_any.assert_calls(0);
+	hosted_any.assert_calls(0);
+}
+
+#[test]
+fn legacy_no_cohort_and_rolling_commits_keep_existing_behavior() {
+	let manifest = commit_test_manifest("v2.0.0", "2.0.0");
+
+	// 1. Legacy no-cohort cut with `cut_base_commit = None` keeps HEAD fallback
+	// and unscoped `release/v2.0.0` / `monochange/release/v2.0.0` branches.
+	let mut legacy_source = cut_source();
+	legacy_source.pull_requests.cut.branch_template = "release/{{ cut_id }}".to_string();
+
+	let legacy_repo = git_repo_with_commit();
+	let legacy_root = legacy_repo.path();
+	let legacy_head = hosted_test_git(legacy_root, &["rev-parse", "HEAD"]);
+	fs::write(legacy_root.join("changelog.md"), "legacy notes\n").unwrap();
+	write_release_record_file(legacy_root, Some(&legacy_source), &manifest).unwrap();
+
+	let server = MockServer::start();
+	let options = resolve_hosted_commit_options(
+		monochange_core::HostedCommitAuth::Token,
+		Some(&server.base_url()),
+		None,
+	);
+	let legacy_hosted_mock = server.mock(|when, then| {
+		when.method(httpmock::Method::POST)
+			.path("/api/release-commits")
+			.json_body_includes(
+				serde_json::json!({
+					"branch": "monochange/release/v2.0.0",
+					"base_branch": "main",
+					"cut_base_branch": "release/v2.0.0",
+					"base_commit": legacy_head,
+					"allow_base_ancestor": true,
+				})
+				.to_string(),
+			);
+		then.status(200).json_body(serde_json::json!({
+			"commit": "legacy-hosted-sha",
+			"verified": true,
+			"status": "completed",
+		}));
+	});
+
+	with_test_env_lock(|| {
+		crate::tests::block_on_in_context(temp_env::async_with_vars(
+			[
+				("GITHUB_REPOSITORY", Some("acme/widgets")),
+				("GITHUB_TOKEN", None::<&str>),
+				("GH_TOKEN", None::<&str>),
+				("MONOCHANGE_TOKEN", Some("hosted-token")),
+			],
+			async {
+				let dry_ctx = commit_test_context(legacy_root, true, None);
+				let dry_report = preflight_and_commit_local(
+					legacy_root,
+					&dry_ctx,
+					Some(&legacy_source),
+					&manifest,
+					ReleaseCommitScope::Legacy,
+					true,
+					false,
+					false,
+				)
+				.await
+				.unwrap();
+				assert!(dry_report.dry_run);
+
+				let no_source_report = preflight_and_commit_local(
+					legacy_root,
+					&dry_ctx,
+					None,
+					&manifest,
+					ReleaseCommitScope::Legacy,
+					true,
+					false,
+					false,
+				)
+				.await
+				.unwrap();
+				assert!(no_source_report.dry_run);
+
+				let live_ctx = commit_test_context(legacy_root, false, None);
+				let hosted_report = preflight_and_commit_hosted(
+					legacy_root,
+					&live_ctx,
+					Some(&legacy_source),
+					&manifest,
+					ReleaseCommitScope::Legacy,
+					false,
+					false,
+					&options,
+				)
+				.await
+				.unwrap();
+				assert_eq!(hosted_report.commit.as_deref(), Some("legacy-hosted-sha"));
+
+				let local_report = preflight_and_commit_local(
+					legacy_root,
+					&live_ctx,
+					Some(&legacy_source),
+					&manifest,
+					ReleaseCommitScope::Legacy,
+					true,
+					false,
+					false,
+				)
+				.await
+				.unwrap();
+				assert_eq!(local_report.status, "completed");
+				assert_eq!(
+					hosted_test_git(legacy_root, &["rev-parse", "refs/heads/release/v2.0.0"]),
+					legacy_head
+				);
+			},
+		));
+	});
+	legacy_hosted_mock.assert_calls(1);
+
+	// 2. Rolling cohort does not require a cut base and never creates cut branches.
+	let rolling_source = source_configuration(SourceProvider::GitHub);
+	let backend = cohort_selector("backend");
+	let rolling_repo = git_repo_with_commit();
+	let rolling_root = rolling_repo.path();
+	let rolling_head = hosted_test_git(rolling_root, &["rev-parse", "HEAD"]);
+	fs::write(rolling_root.join("changelog.md"), "rolling notes\n").unwrap();
+	write_release_record_file_for_cohort(
+		rolling_root,
+		Some(&rolling_source),
+		&manifest,
+		&backend,
+		&[],
+		None,
+	)
+	.unwrap();
+
+	let rolling_hosted_mock = server.mock(|when, then| {
+		when.method(httpmock::Method::POST)
+			.path("/api/release-commits")
+			.json_body_includes(
+				serde_json::json!({
+					"branch": "monochange/release/backend",
+					"base_branch": "main",
+					"base_commit": rolling_head,
+				})
+				.to_string(),
+			)
+			.body_excludes("cut_base_branch")
+			.body_excludes("allow_base_ancestor");
+		then.status(200).json_body(serde_json::json!({
+			"commit": "rolling-hosted-sha",
+			"verified": true,
+			"status": "completed",
+		}));
+	});
+
+	with_test_env_lock(|| {
+		crate::tests::block_on_in_context(temp_env::async_with_vars(
+			[
+				("GITHUB_REPOSITORY", Some("acme/widgets")),
+				("GITHUB_TOKEN", None::<&str>),
+				("GH_TOKEN", None::<&str>),
+				("MONOCHANGE_TOKEN", Some("hosted-token")),
+			],
+			async {
+				let ctx = commit_test_context(rolling_root, false, None);
+				let hosted_report = preflight_and_commit_hosted(
+					rolling_root,
+					&ctx,
+					Some(&rolling_source),
+					&manifest,
+					ReleaseCommitScope::Cohort(&backend),
+					false,
+					false,
+					&options,
+				)
+				.await
+				.unwrap();
+				assert_eq!(hosted_report.commit.as_deref(), Some("rolling-hosted-sha"));
+
+				let local_report = preflight_and_commit_local(
+					rolling_root,
+					&ctx,
+					Some(&rolling_source),
+					&manifest,
+					ReleaseCommitScope::Cohort(&backend),
+					true,
+					false,
+					false,
+				)
+				.await
+				.unwrap();
+				assert_eq!(local_report.status, "completed");
+				assert_eq!(
+					hosted_test_git(rolling_root, &["branch", "--list", "release/*"]),
+					""
+				);
+			},
+		));
+	});
+	rolling_hosted_mock.assert_calls(1);
+}

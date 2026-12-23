@@ -1965,7 +1965,7 @@ async fn resolve_cut_banner_base_ref(root: &Path, base_branch: &str) -> String {
 	"HEAD".to_string()
 }
 
-async fn verify_cut_workspace_alignment(
+pub(crate) async fn verify_cut_workspace_alignment(
 	root: &Path,
 	cut_base_commit: &str,
 ) -> MonochangeResult<()> {
@@ -2493,8 +2493,16 @@ async fn execute_commit_release_step(
 		&& let Some(from_ref) =
 			string_step_input(state.step_inputs, "from").filter(|value| !value.trim().is_empty())
 	{
+		let prepared_commit = if state.loaded_cohorts.has_cohorts() {
+			Some(verify_cut_base_commit(
+				&selected_cohort,
+				context.cut_context.cut_base_commit.as_deref(),
+			)?)
+		} else {
+			context.cut_context.cut_base_commit.as_deref()
+		};
 		let requested_commit = git_support::git_rev_parse_commit(state.root, &from_ref).await?;
-		if let Some(prepared_commit) = context.cut_context.cut_base_commit.as_deref()
+		if let Some(prepared_commit) = prepared_commit
 			&& prepared_commit != requested_commit
 		{
 			return Err(MonochangeError::Config(format!(
@@ -2506,7 +2514,9 @@ async fn execute_commit_release_step(
 		if !state.dry_run {
 			verify_cut_workspace_alignment(state.root, &requested_commit).await?;
 		}
-		context.cut_context.cut_base_commit = Some(requested_commit);
+		if !state.loaded_cohorts.has_cohorts() {
+			context.cut_context.cut_base_commit = Some(requested_commit);
+		}
 	}
 	let no_verify =
 		parse_boolean_step_input(state.step_inputs, "no_verify")?.unwrap_or(defaults.no_verify);
@@ -2515,17 +2525,31 @@ async fn execute_commit_release_step(
 	let stage_all =
 		parse_boolean_step_input(state.step_inputs, "stage_all")?.unwrap_or(defaults.stage_all);
 
+	let prepared_release = context
+		.prepared_release
+		.as_ref()
+		.expect("prepared release must be available before committing release");
+	let manifest = build_release_manifest(state.cli_command, prepared_release, None);
+	let commit_scope = if state.loaded_cohorts.has_cohorts() {
+		ReleaseCommitScope::Cohort(&selected_cohort)
+	} else {
+		ReleaseCommitScope::Legacy
+	};
+	let commit_plan = preflight_release_commit(
+		state.root,
+		context,
+		source.as_ref(),
+		&manifest,
+		commit_scope,
+	)
+	.await?;
+
 	if let Some(source) = source.as_ref()
 		&& keep_current_cohort_request(state, context, source, &selected_cohort).await
 	{
 		return Ok(None);
 	}
 
-	let prepared_release = context
-		.prepared_release
-		.as_ref()
-		.expect("prepared release must be available before committing release");
-	let manifest = build_release_manifest(state.cli_command, prepared_release, None);
 	let release_commit_report = match commit_backend {
 		ReleaseBackend::Local => {
 			commit_release_for_cohort(
@@ -2533,7 +2557,7 @@ async fn execute_commit_release_step(
 				context,
 				source.as_ref(),
 				&manifest,
-				&selected_cohort,
+				&commit_plan,
 				no_verify,
 				update_release_json,
 				stage_all,
@@ -2554,7 +2578,7 @@ async fn execute_commit_release_step(
 				context,
 				source.as_ref(),
 				&manifest,
-				&selected_cohort,
+				&commit_plan,
 				update_release_json,
 				stage_all,
 				&options,
