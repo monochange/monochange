@@ -95,7 +95,7 @@ in
         verbose = true;
         pass_filenames = false;
         name = "lint:push";
-        description = "Run the local CI lint rules and test suite before push.";
+        description = "Run the local CI lint rules before push.";
         entry = "${config.env.DEVENV_PROFILE}/bin/lint:push";
         stages = [ "pre-push" ];
       };
@@ -527,8 +527,13 @@ in
       exec = ''
         set -euo pipefail
         # Git runs this hook with the caller's PATH, which lacks the devenv
-        # profile when the push starts outside the shell.
-        export PATH="${currentDir}/.devenv/profile/bin:$PATH"
+        # profile when the push starts outside the shell. Keep mbx ahead of
+        # the profile's plain Cargo unless CI, matching enterShell.
+        if [ -z "''${CI:-}" ]; then
+          export PATH="${custom.mbx}/libexec/mbx:${currentDir}/.devenv/profile/bin:$PATH"
+        else
+          export PATH="${currentDir}/.devenv/profile/bin:$PATH"
+        fi
 
         run_step() {
           local name="$1"
