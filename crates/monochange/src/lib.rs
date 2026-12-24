@@ -362,6 +362,7 @@ pub use sync::sync_workspace_versions;
 mod tracing_setup;
 mod trusted_publishing_readiness;
 mod unified_diff;
+mod untagged_cut;
 mod versioned_files;
 mod versioning_state;
 mod workflow_dispatch;

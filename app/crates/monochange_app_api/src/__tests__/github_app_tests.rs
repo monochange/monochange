@@ -2034,6 +2034,8 @@ async fn verified_same_cut_refresh_replaces_the_cut_base_after_rebase() {
 	let cut_to_base = mock_compare(&server, "old-cut-base", BASE_COMMIT, "diverged");
 	let base_to_cut = mock_compare(&server, BASE_COMMIT, "old-cut-base", "diverged");
 	let cut_to_head = mock_compare(&server, "old-cut-base", "old-release-sha", "ahead");
+	mock_release_records(&server, "old-cut-base", "earlier-records");
+	mock_release_records(&server, "old-release-sha", "own-records");
 	mock_commit_writes(&server);
 	let update_cut = server.mock(|when, then| {
 		when.method(Method::PATCH)
@@ -2058,6 +2060,133 @@ async fn verified_same_cut_refresh_replaces_the_cut_base_after_rebase() {
 	release_compare.assert();
 	update_cut.assert();
 	update_head.assert();
+}
+
+/// Serve `commit` with `records` as its `.monochange/releases` tree.
+fn mock_release_records(server: &MockServer, commit: &str, records: &str) {
+	let (root, monochange) = (format!("{commit}-root"), format!("{commit}-monochange"));
+
+	for (path, body) in [
+		(
+			format!("commits/{commit}"),
+			serde_json::json!({ "tree": { "sha": root } }),
+		),
+		(
+			format!("trees/{root}"),
+			serde_json::json!({ "tree": [{ "path": ".monochange", "sha": monochange, "type": "tree" }] }),
+		),
+		(
+			format!("trees/{monochange}"),
+			serde_json::json!({ "tree": [{ "path": "releases", "sha": records, "type": "tree" }] }),
+		),
+	] {
+		server.mock(|when, then| {
+			when.method(Method::GET)
+				.path(format!("/repos/acme/actions/git/{path}"));
+			then.json_body(body);
+		});
+	}
+}
+
+/// `main` moved after the cut was merged, so the release commit is neither ahead
+/// of nor behind the new base commit.
+#[rstest]
+#[case::release_commit_is_the_head("merged-release", "merged-release")]
+#[case::head_got_another_commit("merged-release", "later-head")]
+#[tokio::test]
+async fn a_merged_cut_base_is_not_replaced(#[case] merged: &str, #[case] release_head: &str) {
+	let server = MockServer::start();
+	let cut_head = "monochange/release/v0.22.0";
+	let cut_base = "release/v0.22.0";
+	mock_repository(&server, "main");
+	mock_branch(&server, cut_head, Some(release_head));
+	mock_branch(&server, cut_base, Some(merged));
+	mock_branch(&server, "main", Some(BASE_COMMIT));
+	mock_compare(&server, merged, BASE_COMMIT, "diverged");
+	mock_compare(&server, BASE_COMMIT, merged, "diverged");
+	mock_compare(&server, merged, release_head, "ahead");
+	mock_release_records(&server, merged, "own-records");
+	mock_release_records(&server, "later-head", "own-records");
+	let writes = mock_commit_writes(&server);
+	let updates = server.mock(|when, then| {
+		when.method(Method::PATCH);
+		then.status(200);
+	});
+
+	let mut request = release_commit_request(cut_head, Some("main"));
+	request.cut_base_branch = Some(cut_base.to_string());
+
+	let error = create_commit(&server, &request).await.unwrap_err();
+	assert!(
+		matches!(
+			&error,
+			GitHubAppError::CutAlreadyMerged(branch, commit)
+				if branch == cut_base && commit == merged
+		),
+		"{error}"
+	);
+	writes.commit.assert_calls(0);
+	updates.assert_calls(0);
+}
+
+#[rstest]
+#[case::merged(Some("old-release-sha"), "old-release-sha")]
+#[case::deleted(None, "a deleted branch")]
+#[tokio::test]
+async fn a_cut_base_that_moves_during_the_commit_is_not_replaced(
+	#[case] moved_to: Option<&'static str>,
+	#[case] reported: &str,
+) {
+	let server = MockServer::start();
+	let cut_head = "monochange/release/v0.22.0";
+	let cut_base = "release/v0.22.0";
+	mock_repository(&server, "main");
+	mock_branch(&server, cut_head, Some("old-release-sha"));
+	mock_branch(&server, "main", Some(BASE_COMMIT));
+	let reads = std::sync::atomic::AtomicUsize::new(0);
+	server.mock(|when, then| {
+		when.method(Method::GET)
+			.path(format!("/repos/acme/actions/git/ref/heads/{cut_base}"));
+		then.respond_with(move |_| {
+			let is_first = reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0;
+			let sha = if is_first {
+				Some("old-cut-base")
+			} else {
+				moved_to
+			};
+
+			httpmock::HttpMockResponse::builder()
+				.status(if sha.is_some() { 200 } else { 404 })
+				.header("content-type", "application/json")
+				.body(serde_json::json!({ "object": { "sha": sha } }).to_string())
+				.build()
+		});
+	});
+	mock_compare(&server, "old-cut-base", BASE_COMMIT, "diverged");
+	mock_compare(&server, BASE_COMMIT, "old-cut-base", "diverged");
+	mock_compare(&server, "old-cut-base", "old-release-sha", "ahead");
+	mock_compare(&server, "old-release-sha", RELEASE_COMMIT, "diverged");
+	mock_release_records(&server, "old-cut-base", "earlier-records");
+	mock_release_records(&server, "old-release-sha", "own-records");
+	mock_commit_writes(&server);
+	let updates = server.mock(|when, then| {
+		when.method(Method::PATCH);
+		then.status(200);
+	});
+
+	let mut request = release_commit_request(cut_head, Some("main"));
+	request.cut_base_branch = Some(cut_base.to_string());
+
+	let error = create_commit(&server, &request).await.unwrap_err();
+	assert!(
+		matches!(
+			&error,
+			GitHubAppError::CutBaseConflict(branch, actual, requested)
+				if branch == cut_base && actual == reported && requested == BASE_COMMIT
+		),
+		"{error}"
+	);
+	updates.assert_calls(0);
 }
 
 #[tokio::test]

@@ -1,0 +1,15 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_cuts.rs
+expression: "serde_json::from_str::<Value>(&redact(&json[\"untagged_cut\"].to_string())).unwrap_or_else(|error|\npanic!(\"json: {error}\"))"
+---
+{
+  "branch": "release/v1.1.0",
+  "commit": "[release commit]",
+  "next_command": "monochange step tag-release --from [release commit]",
+  "tags": [
+    "api/v1.1.0",
+    "v1.1.0",
+    "web/v2.0.1",
+    "worker/v1.1.0"
+  ]
+}

@@ -1,0 +1,63 @@
+[package.api]
+path = "crates/api"
+type = "cargo"
+changelog = "crates/api/CHANGELOG.md"
+tag = true
+release = true
+
+[package.worker]
+path = "crates/worker"
+type = "cargo"
+changelog = "crates/worker/CHANGELOG.md"
+tag = true
+release = true
+
+[package.sdk-core]
+path = "crates/sdk-core"
+type = "cargo"
+
+[package.sdk-js]
+path = "packages/sdk-js"
+type = "npm"
+
+[package.web]
+path = "packages/web"
+type = "npm"
+changelog = "packages/web/CHANGELOG.md"
+tag = true
+release = true
+
+[group.sdk]
+packages = ["sdk-core", "sdk-js"]
+changelog = "CHANGELOG-sdk.md"
+tag = true
+release = true
+version_format = "primary"
+
+[source]
+provider = "github"
+owner = "acme"
+repo = "cohorts"
+
+[source.releases]
+branches = ["main", "release/*"]
+
+[source.pull_requests]
+enabled = true
+base = "main"
+strategy = "cut"
+branch_prefix = "monochange/release"
+title = "chore(release): prepare release {{ cut_id }}"
+labels = ["release"]
+
+[cli.release]
+help_text = "Prepare, commit, and open the release request"
+inputs = [
+	{ name = "format", type = "choice", choices = ["text", "json", "md"], default = "text" },
+]
+steps = [
+	{ type = "PrepareRelease", name = "plan release" },
+	{ type = "Command", name = "refresh lockfiles", command = "echo refreshed lockfiles" },
+	{ type = "CommitRelease", name = "commit release" },
+	{ type = "OpenReleaseRequest", name = "open release request" },
+]

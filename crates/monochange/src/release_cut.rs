@@ -63,6 +63,7 @@ use crate::git_support::git_stage_paths;
 use crate::release_artifacts::ReleasePaths;
 use crate::release_artifacts::build_manifest_updates_parallel;
 use crate::release_artifacts::load_sorted_tags;
+use crate::untagged_cut::UntaggedCut;
 use crate::versioned_files::build_versioned_file_updates_with_base_updates;
 use crate::versioning_state::ResolvedReleaseValues;
 use crate::workspace_ops::build_dependency_sync_updates;
@@ -173,6 +174,9 @@ pub(crate) struct CutExecutionContext {
 	/// When sticky mode skips re-cutting, holds the precomputed body update for
 	/// `OpenReleaseRequest` to patch onto `active_cut_pr`.
 	pub sticky_banner_body: Option<String>,
+	/// Merged cut that still needs its tag, when this run skips the release
+	/// because of it.
+	pub untagged_cut: Option<UntaggedCut>,
 }
 
 impl CutExecutionContext {
@@ -182,6 +186,12 @@ impl CutExecutionContext {
 		if self.cohort.as_ref() != Some(cohort) {
 			self.reset_for_cohort(cohort);
 		}
+	}
+
+	/// Whether this run leaves the branches of the release as they are, because a
+	/// cut is open or because one is merged but not tagged.
+	pub(crate) fn skips_release(&self) -> bool {
+		self.sticky_banner_body.is_some() || self.untagged_cut.is_some()
 	}
 
 	/// Reset all cached cut lookup and sticky state for a fresh step targeting
@@ -513,7 +523,10 @@ async fn resolve_explicit_cohort_sync_release(
 	published_release_record_from_discovery(root, from_ref.to_string(), discovery)
 }
 
-async fn is_release_commit_already_synced(root: &Path, commit: &str) -> MonochangeResult<bool> {
+pub(crate) async fn is_release_commit_already_synced(
+	root: &Path,
+	commit: &str,
+) -> MonochangeResult<bool> {
 	if load_synced_from_commits_on_disk(root).contains(commit) {
 		return Ok(true);
 	}

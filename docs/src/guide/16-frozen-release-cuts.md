@@ -135,6 +135,17 @@ It works automatically! Under `strategy = "cut"`, release planning is **tag- and
 3. **Changelogs**: Unsynced rendered changelog entries from `v1.1.0` are carried forward chronologically so `v1.2.0`'s `CHANGELOG.md` shows `1.2.0` → `1.1.0` → `1.0.0` without losing history.
 4. **Coalesced sync**: When `SyncRelease` runs next, it replays every unsynced published tag (`v1.1.0`, `v1.2.0`, …) in chronological order into a single sync PR.
 
+### What if a run starts after the Cut PR merges but before the tag exists?
+
+The release commit is only on `release/v1.1.0` at that point. `monochange` reads the branches and tags of `origin` before it plans a cut, and again right before it writes one, and leaves the merged release alone:
+
+- A scheduled or push-triggered run skips the release and succeeds with a warning. A failed run would turn the commit red, and `latest_green` would never cut from it.
+- A run with `--refresh` or `--from` fails.
+
+Both name the branch, the release commit, and the next command, `monochange step tag-release --from <commit>`. With `--format json`, a skipped run reports them as `untagged_cut`. To drop a merged release instead of publishing it, delete its frozen branch on `origin`.
+
+The check works in shallow clones, but the checkout needs the tags of earlier releases. Use `fetch-depth: 0`, as in the workflow below.
+
 ### Can only one part of the repository use cuts?
 
 Yes. With [release cohorts](./18-release-cohorts.md), set `strategy = "cut"` under `[cohort.<id>.pull_requests]`. That cohort freezes its releases on `release/<cohort>/<cut_id>`, and the other cohorts keep their own rolling release pull request or cut.
@@ -370,18 +381,19 @@ jobs:
 
 Give every job that writes a cohort's release branches the same [concurrency group](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#concurrency), one group per cohort. Give the sync job one group for the whole repository, because every cohort's sync writes the same branch:
 
-| Job                                                      | Group              | `queue` | Why                                                                                                                            |
-| -------------------------------------------------------- | ------------------ | ------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| Prepare the cut, update its banner, `/refresh`           | `release-<cohort>` | `max`   | Rebuilds the release branches of this cohort. A dropped job loses a `/refresh`.                                                |
-| Tag and publish after the release pull request is merged | `release-<cohort>` | `max`   | Same group as above: until the tag exists, a new cut can overwrite the merged one. A dropped job leaves a release unpublished. |
-| Open the sync pull request                               | `sync-release`     | default | One branch for all cohorts. A newer run may replace a waiting one, because each run syncs every published release.             |
+| Job                                                      | Group              | `queue` | Why                                                                                                                |
+| -------------------------------------------------------- | ------------------ | ------- | ------------------------------------------------------------------------------------------------------------------ |
+| Prepare the cut, update its banner, `/refresh`           | `release-<cohort>` | `max`   | Rebuilds the release branches of this cohort. A dropped job loses a `/refresh`.                                    |
+| Tag and publish after the release pull request is merged | `release-<cohort>` | `max`   | Same group as above, so a new cut waits for the tag. A dropped job leaves a release unpublished.                   |
+| Open the sync pull request                               | `sync-release`     | default | One branch for all cohorts. A newer run may replace a waiting one, because each run syncs every published release. |
 
 For example, `release-${{ matrix.cohort }}` in a matrix job. Without cohorts, use one `release` group for the first two jobs.
 
 - **A waiting job can be cancelled even with `cancel-in-progress: false`.** That setting only protects the job that is running. GitHub keeps one waiting job per group by default, and a third job cancels the waiting one. With one group for all cohorts, a banner update for the frontend can cancel the backend's waiting publish job. `queue: max` keeps up to 100 waiting jobs. It cannot be combined with `cancel-in-progress: true`.
 - **Group names are shared by all workflows in the repository** and ignore case. The jobs may be in different files, as long as the names match. A workflow that uses `sync-release` for something else would block the sync.
 - **Set `concurrency` on the job, not on the workflow.** At the workflow level, one group covers every job of the run, and `matrix` and `needs` are not available there.
-- **Tag first in the publish job,** before readiness checks and publishing. Once the tag exists, monochange knows that the changesets of this cut are released, even if a later step fails.
+- **Keep the shared group although monochange protects a merged cut.** Between the merge and the tag, a scheduled or push-triggered run is skipped, and nothing cuts the changes it was started for until the next run. With the group, the run waits for the tag instead. CLI versions without this check can still overwrite the merged release, and the hosted backend can if the pull request is merged during its last request.
+- **Tag first in the publish job,** before readiness checks and publishing. This cohort's new cuts are skipped until the tag exists, so a later step that fails must not hold it back.
 
 <!-- {/releaseCohortConcurrency} -->
 

@@ -2475,6 +2475,7 @@ fn cut_execution_context_clears_numbered_refresh_target_when_cohort_changes() {
 		active_cut_pr: None,
 		numbered_refresh_target: Some(target.clone()),
 		sticky_banner_body: None,
+		untagged_cut: None,
 	};
 
 	context.scope_to_cohort(&backend);

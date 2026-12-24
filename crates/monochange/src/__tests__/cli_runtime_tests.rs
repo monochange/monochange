@@ -4710,17 +4710,17 @@ fn cohort_sticky_state_does_not_bleed_across_cohort_selections() {
 			assert!(sticky_backend_ctx.cut_context.sticky_banner_body.is_some());
 
 			// `Command` step blocking applies only to the cohort that owns sticky state.
-			assert!(command_step_blocked_by_sticky_cut(
+			assert!(command_step_blocked_by_cut(
 				&loaded,
 				&sticky_backend_ctx,
 				&BTreeMap::new(),
 			));
-			assert!(command_step_blocked_by_sticky_cut(
+			assert!(command_step_blocked_by_cut(
 				&loaded,
 				&sticky_backend_ctx,
 				&step_inputs(&[("cohort", "backend")]),
 			));
-			assert!(!command_step_blocked_by_sticky_cut(
+			assert!(!command_step_blocked_by_cut(
 				&loaded,
 				&sticky_backend_ctx,
 				&step_inputs(&[("cohort", "frontend")]),
