@@ -1,0 +1,24 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_cuts.rs
+expression: manifests(&opened)
+---
+=== crates/api/Cargo.toml ===
+[package]
+name = "api"
+version = "1.2.0"
+edition = "2021"
+
+[dependencies]
+worker = { path = "../worker", version = "1.1.0" }
+
+=== crates/sdk-core/Cargo.toml ===
+[package]
+name = "sdk-core"
+version = "1.0.0"
+edition = "2021"
+
+=== crates/worker/Cargo.toml ===
+[package]
+name = "worker"
+version = "1.1.0"
+edition = "2021"

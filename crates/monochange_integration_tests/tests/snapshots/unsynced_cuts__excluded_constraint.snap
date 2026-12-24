@@ -1,0 +1,10 @@
+---
+source: crates/monochange_integration_tests/tests/unsynced_cuts.rs
+expression: "version_changes(root,\n&[\"HEAD~1\", \"HEAD\", \"--\", \"crates/api\", \"crates/worker\"])"
+---
++++ b/crates/api/Cargo.toml
+-worker = { path = "../worker", version = "1.0.0" }
++worker = { path = "../worker", version = "2.0.0" }
++++ b/crates/worker/Cargo.toml
+-version = "1.0.0"
++version = "2.0.0"

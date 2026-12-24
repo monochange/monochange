@@ -134,7 +134,8 @@ It works automatically! Under `strategy = "cut"`, release planning is **tag- and
 1. **Baselines**: `monochange` computes each package's starting version as `max(manifest_version, latest_published_tag)` (or strictly from tags when `[defaults].version_source = "tag"`). So even though `main`'s `Cargo.toml` still says `1.0.0`, `monochange` sees the `v1.1.0` tag and plans `1.2.0`.
 2. **Consumed changesets**: `monochange` reads `deleted_changesets` from unsynced published release records (`v1.1.0`), ignores those stale changesets when planning `v1.2.0`, and deletes their stale copies from the `v1.2.0` cut branch.
 3. **Changelogs**: Unsynced rendered changelog entries from `v1.1.0` are carried forward chronologically so `v1.2.0`'s `CHANGELOG.md` shows `1.2.0` → `1.1.0` → `1.0.0` without losing history.
-4. **Coalesced sync**: When `SyncRelease` runs next, it replays every unsynced published tag (`v1.1.0`, `v1.2.0`, …) in chronological order into a single sync PR.
+4. **Manifests**: Versions that `v1.1.0` published are also written to the manifests, `versioned_files`, and lockfiles of the `v1.2.0` cut, even for packages that `v1.2.0` does not release. The commit therefore contains every version that its manifests require. Those packages are not tagged or published again. With [release cohorts](./18-release-cohorts.md), this covers the packages of the cut's own cohort. Versions that only live in tags, and prereleases with `write_manifests = false`, are left out.
+5. **Coalesced sync**: When `SyncRelease` runs next, it replays every unsynced published tag (`v1.1.0`, `v1.2.0`, …) in chronological order into a single sync PR.
 
 ### What if a run starts after the Cut PR merges but before the tag exists?
 

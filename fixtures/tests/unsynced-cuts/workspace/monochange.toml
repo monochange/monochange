@@ -1,6 +1,9 @@
 [defaults]
 parent_bump = "none"
 
+[defaults.changelog]
+path = "{{ path }}/CHANGELOG.md"
+
 [package.api]
 path = "crates/api"
 type = "cargo"
@@ -12,10 +15,14 @@ path = "crates/worker"
 type = "cargo"
 versioned_files = [
 	{ path = "docs/worker.toml", regex = 'worker = "(?<version>[^"]+)"' },
-	{ path = "docs/worker.toml", format = "toml", fields = ["build"], value_template = "{{ identity }}+{{ year }}" },
+	{ path = "docs/worker.toml", format = "toml", fields = ["build"], value_template = "{{ identity }}+{{ build }}" },
 ]
 tag = true
 release = true
+
+[package.worker.values.build]
+file = "crates/worker/build.json"
+field = "build"
 
 [package.core]
 path = "crates/core"

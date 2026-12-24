@@ -59,6 +59,7 @@ use typed_builder::TypedBuilder;
 use crate::changesets::SourceAnalysis;
 use crate::cohort_fingerprint::CapturedInputs;
 use crate::cohort_fingerprint::ReleaseInputs;
+use crate::cohort_handoff::build_cargo_workspace_updates;
 use crate::cohort_handoff::build_external_constraint_updates;
 use crate::cohort_handoff::build_handoff_changesets;
 use crate::cohort_handoff::keep_inherited_workspace_versions;
@@ -3252,6 +3253,11 @@ async fn prepare_cohort_release_execution(
 		})?;
 	let unsynced_published_releases =
 		collect_unsynced_published_releases_for_plan(root, loaded).await?;
+	let checked_out_packages = if unsynced_published_releases.is_empty() {
+		Vec::new()
+	} else {
+		discovery.packages.clone()
+	};
 	seed_versions_from_release_tags(
 		root,
 		loaded,
@@ -3629,6 +3635,28 @@ async fn prepare_cohort_release_execution(
 		!cohorts_configured
 			|| loaded.cohort_for_package(package_config_id(package)) == selected_cohort_id
 	};
+	let carried_plan = (!all_manifests_skipped)
+		.then(|| {
+			plan_carried_versions(
+				root,
+				loaded,
+				cohort,
+				&checked_out_packages,
+				&unsynced_published_releases,
+				&manifest_plan,
+			)
+		})
+		.filter(|carried| !carried.decisions.is_empty());
+	let carries_versions = carried_plan.is_some();
+	let manifest_plan = match carried_plan {
+		Some(carried) => {
+			let mut combined = manifest_plan.into_owned();
+			combined.decisions.extend(carried.decisions);
+			combined.groups.extend(carried.groups);
+			std::borrow::Cow::Owned(combined)
+		}
+		None => manifest_plan,
+	};
 	// Manifests of other cohorts are only touched when a constraint must change;
 	// see `build_external_constraint_updates`.
 	let manifest_packages: std::borrow::Cow<'_, [PackageRecord]> = if cohorts_configured {
@@ -3679,7 +3707,18 @@ async fn prepare_cohort_release_execution(
 		lockfile_commands_result.1,
 	]);
 	let changelog_targets = changelog_targets_result.0?;
-	let manifest_updates = manifest_updates_result.0?;
+	let mut manifest_updates = manifest_updates_result.0?;
+	// With carried versions, the released packages no longer tell which version
+	// the workspace manifest should have.
+	if carries_versions {
+		let workspace_updates = build_cargo_workspace_updates(
+			root,
+			&checked_out_packages,
+			&manifest_plan,
+			&manifest_updates,
+		)?;
+		manifest_updates = merge_file_updates(manifest_updates, workspace_updates);
+	}
 	// Resolve declared release values before versioned files render, because a
 	// `value_template` can reference any declared counter or calendar part.
 	let versioning = measure_async_prepare_phase(
@@ -3750,6 +3789,15 @@ async fn prepare_cohort_release_execution(
 		constraint_warnings = external.warnings;
 	}
 
+	let mut written_values = std::borrow::Cow::Borrowed(&versioning);
+	if carries_versions {
+		let mut values = release_cut::published_release_values(&unsynced_published_releases);
+		values.packages.extend(versioning.packages.clone());
+		if !versioning.label_inputs.is_empty() {
+			values.label_inputs = versioning.label_inputs.clone();
+		}
+		written_values = std::borrow::Cow::Owned(values);
+	}
 	let versioned_file_updates = if all_manifests_skipped {
 		Vec::new()
 	} else {
@@ -3760,7 +3808,7 @@ async fn prepare_cohort_release_execution(
 				&discovery.packages,
 				&manifest_plan,
 				&manifest_updates,
-				&versioning,
+				&written_values,
 			)
 		})?
 	};
@@ -4202,6 +4250,56 @@ async fn prepare_cohort_release_execution(
 		phase_timings,
 		warnings,
 	})
+}
+
+/// Plan the versions that `cohort` published but that the checkout does not have,
+/// so that the release commit contains every version its manifests require.
+///
+/// Left out are packages that `manifest_plan` already updates, and prereleases
+/// that do not write their version to manifests.
+fn plan_carried_versions(
+	root: &Path,
+	loaded: &monochange_config::LoadedWorkspaceConfiguration,
+	cohort: &CohortSelector,
+	checked_out_packages: &[PackageRecord],
+	unsynced: &[release_cut::PublishedReleaseRecord],
+	manifest_plan: &ReleasePlan,
+) -> ReleasePlan {
+	let packages = checked_out_packages
+		.iter()
+		.filter(|package| {
+			!loaded.has_cohorts()
+				|| loaded.cohort_for_package(package_config_id(package)) == cohort.id()
+		})
+		.cloned()
+		.collect::<Vec<_>>();
+	let package_by_id = packages_by_id(&packages);
+	let released_versions = released_versions_by_record_id(manifest_plan);
+	let mut plan = release_cut::plan_published_versions(root, loaded, &packages, unsynced);
+
+	plan.decisions.retain(|decision| {
+		let is_unwritten_prerelease = decision
+			.planned_version
+			.as_ref()
+			.is_some_and(|version| !version.pre.is_empty())
+			&& package_by_id
+				.get(decision.package_id.as_str())
+				.is_some_and(|package| {
+					!loaded
+						.configuration
+						.effective_package_prerelease(package_config_id(package))
+						.write_manifests
+				});
+
+		!is_unwritten_prerelease && !released_versions.contains_key(&decision.package_id)
+	});
+	plan.groups.retain(|group| {
+		plan.decisions
+			.iter()
+			.any(|decision| decision.group_id.as_ref() == Some(&group.group_id))
+	});
+
+	plan
 }
 
 /// Return `true` when any cohort in the workspace (including the implicit

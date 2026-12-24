@@ -1581,7 +1581,7 @@ fn remove_synced_file(root: &Path, relative: &Path) -> MonochangeResult<()> {
 ///
 /// The versions come from the release records. A newer version in `packages`
 /// stays as it is, and versions that only live in tags are left out.
-fn plan_published_versions(
+pub(crate) fn plan_published_versions(
 	root: &Path,
 	loaded: &LoadedWorkspaceConfiguration,
 	packages: &[PackageRecord],
@@ -1710,7 +1710,9 @@ fn plan_published_versions(
 
 /// Collect the values that `releases` rendered into versioned files. The newest
 /// release decides the date.
-fn published_release_values(releases: &[PublishedReleaseRecord]) -> ResolvedReleaseValues {
+pub(crate) fn published_release_values(
+	releases: &[PublishedReleaseRecord],
+) -> ResolvedReleaseValues {
 	let mut published = ResolvedReleaseValues::default();
 
 	for release in releases {

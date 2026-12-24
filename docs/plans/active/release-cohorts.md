@@ -293,10 +293,7 @@ Known limits:
 
 - `cohorts affected` selects a cut cohort when its next release would change, not when only the banner's commit count would.
 - `--cohort all --dry-run` plans from the checked-out commit and ignores `source_commit = "latest_green"`.
-
-Found by the L12 scenarios and the hand-off fix. It needs a design decision:
-
-- **A second cut of one cohort before the sync can require a version that its commit does not contain.** The first cut releases `worker` 1.1.0. The second cut releases only `api`, which depends on `worker`, and writes `worker = "1.1.0"` while the manifest of `worker` still says 1.0.0. `cargo metadata` fails in that commit. A cohort continues from its own tags, so waiting for the sync does not apply here.
+- A cut contains the versions that its cohort published before the sync, except versions that are not written to manifests (`version_source = "tag"`, or a prerelease with `write_manifests = false`). A package that depends on such a version still requires it.
 
 ## Post-merge, tagging, publishing, deploying
 
