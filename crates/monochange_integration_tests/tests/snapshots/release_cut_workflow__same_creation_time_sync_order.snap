@@ -1,0 +1,16 @@
+---
+source: crates/monochange_integration_tests/tests/release_cut_workflow.rs
+expression: "json!({\n    \"cut_id\": report[\"cut_id\"], \"synced_tags\": report[\"synced_tags\"],\n    \"changelog\":\n    changelog.lines().filter(|line|\n    line.starts_with(\"## \")).collect::<Vec<_>>(),\n})"
+---
+{
+  "changelog": [
+    "## [1.10.0](https://github.com/monochange/demo/releases/tag/v1.10.0) (2026-06-15)",
+    "## [1.9.0](https://github.com/monochange/demo/releases/tag/v1.9.0) (2026-06-15)",
+    "## 1.0.0"
+  ],
+  "cut_id": "v1.10.0",
+  "synced_tags": [
+    "v1.9.0",
+    "v1.10.0"
+  ]
+}

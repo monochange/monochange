@@ -465,11 +465,32 @@ fn published_release_record_from_discovery(
 	})
 }
 
+/// Order tags of one owner by version, and other tags by name.
+fn tag_order(release: &PublishedReleaseRecord) -> (&str, Option<semver::Version>) {
+	let tag = release.tag_name.as_str();
+	let target = release
+		.record
+		.release_targets
+		.iter()
+		.find(|target| target.tag_name == tag);
+
+	target
+		.and_then(|target| {
+			let (owner, _) = tag.split_once(&target.version)?;
+			let version = semver::Version::parse(&target.version).ok()?;
+
+			Some((owner, Some(version)))
+		})
+		.unwrap_or((tag, None))
+}
+
+/// Sort `releases` from oldest to newest.
 fn sort_published_release_records(releases: &mut [PublishedReleaseRecord]) {
 	releases.sort_by(|left, right| {
 		left.record
 			.created_at
 			.cmp(&right.record.created_at)
+			.then_with(|| tag_order(left).cmp(&tag_order(right)))
 			.then_with(|| left.tag_name.cmp(&right.tag_name))
 			.then_with(|| left.commit.cmp(&right.commit))
 	});
