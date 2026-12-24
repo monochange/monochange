@@ -128,6 +128,10 @@ It works automatically! Under `strategy = "cut"`, release planning is **tag- and
 3. **Changelogs**: Unsynced rendered changelog entries from `v1.1.0` are carried forward chronologically so `v1.2.0`'s `CHANGELOG.md` shows `1.2.0` → `1.1.0` → `1.0.0` without losing history.
 4. **Coalesced sync**: When `SyncRelease` runs next, it replays every unsynced published tag (`v1.1.0`, `v1.2.0`, …) in chronological order into a single clean sync PR.
 
+### Can only one part of the repository use cuts?
+
+Yes. With [release cohorts](./04-configuration.md), set `strategy = "cut"` under `[cohort.<id>.pull_requests]`. That cohort freezes its releases on `release/<cohort>/<cut_id>`, and the other cohorts keep their own rolling release pull request or cut.
+
 ### Does the `release/v1.1.0` branch clutter the repository?
 
 No. By default, `cut.retention = "delete"` deletes `release/v1.1.0` automatically right after `PublishRelease` succeeds. Set `retention = "keep"` only if you intentionally maintain long-lived release branches (for example `release/v1.x` backport branches).

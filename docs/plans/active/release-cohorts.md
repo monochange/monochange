@@ -129,6 +129,8 @@ Layers merge to `main` one at a time, and a release may be cut between layers. E
 | A named cohort, or `[source.pull_requests]` when cohorts exist, uses `strategy = "cut"` | L3       | L9         |
 | A propagated bump would cross cohorts; the message names the edge (`api-types` → `sdk`) | L4       | L6         |
 
+All three guards are gone. L9 removed the last one, so cohorts can mix `strategy = "cut"` and `strategy = "rolling"`.
+
 ## Invariants (validated by `monochange step validate`)
 
 1. **Disjoint ownership.** Each package or group is in at most one cohort, and unassigned owners fall into `default`.
@@ -244,6 +246,18 @@ Frozen cuts solve "main moves faster than release CI" for one release PR. Cohort
 
 Rolling cohorts become record-aware as soon as any cohort uses cuts, so they can see hand-offs from cut releases that have not been synced yet. Today record-aware planning is gated on the cut strategy (`workspace_ops.rs:2164-2177`).
 
+Status after L9: every row holds in the CLI, apart from the ones owned by other layers. The hosted `verify_supersedable` check belongs to L11, the action's `--pull-request` input to A2, and the sync pull request's title to L10. Running the commands end to end also settled these points:
+
+- **Checkout.** `CommitRelease` and `OpenReleaseRequest` refuse to release a cohort from another cohort's cut head or frozen base branch. The release would otherwise carry the other cohort's release commit. A detached checkout cannot be attributed to a cohort and is not refused.
+- **Pending changesets.** `cohorts list`, `cohorts affected`, and the upstream list in release requests leave out changesets that a published cut already released, although they stay on `main` until the sync.
+- **Empty cut cohorts.** Only rolling release requests are closed when a cohort has nothing to release. An open cut stays open until a maintainer merges or closes it.
+
+Known limits:
+
+- `cohorts list` counts changesets on disk, so it does not show a hand-off that only exists in an unsynced cut. Planning does read it.
+- `cohorts affected` selects a cut cohort when its next release would change, not when only the banner's commit count would.
+- `--cohort all --dry-run` plans from the checked-out commit and ignores `source_commit = "latest_green"`.
+
 ## Post-merge, tagging, publishing, deploying
 
 - **Release commits.** A release commit is still "a commit that adds a non-synced `release.json`". Each merge adds exactly one cohort's record. Lookups for "previous release" filter by cohort.
@@ -289,7 +303,7 @@ Each layer is one PR. Layers merge as soon as they are green, through the squash
 | L6    | monochange          | Cross-cohort bumps: `handoff`/`ignore`/`error`, generated hand-off changesets, dependency-constraint updates, and the `handoff_changesets` record field. Remove the cross-cohort guard.                                                                                                                                                                                                                                                                                                                                                                |
 | L7    | monochange          | The dependency fence (PR body section plus the `publish readiness` check); prerelease-state sharding per cohort.                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | L8    | monochange          | Velocity: the cohort-meta fingerprint, regenerating only when affected, and `monochange cohorts affected --since`.                                                                                                                                                                                                                                                                                                                                                                                                                                     |
-| L9    | monochange          | Cohort-aware cuts: lookup, sticky behavior, banner, `/refresh --pull-request`, cut branch templates, carry-forward filter, and record-aware rolling cohorts. Remove the cut guard.                                                                                                                                                                                                                                                                                                                                                                     |
+| L9    | monochange          | Cohort-aware cuts: lookup, sticky behavior, banner, `/refresh --pull-request`, cut branch templates, carry-forward filter, and record-aware rolling cohorts. Remove the cut guard. Done.                                                                                                                                                                                                                                                                                                                                                               |
 | L10   | monochange          | Coalesced sync across cohorts, with a tag-listing title and concurrency guidance in the workflow templates.                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | L11   | monochange (`app/`) | Hosted app: cohort-aware branch series and supersede checks, velocity per cohort, cut setup PRs per cohort, release schedules per cohort, feedback shipped mapping.                                                                                                                                                                                                                                                                                                                                                                                    |
 | A2    | actions             | `cohort` inputs and outputs on `release-pr`, `post-merge-release`, `merge`, and `sync-release`; iteration over `monochange cohorts list`; `--pull-request` on `/refresh`.                                                                                                                                                                                                                                                                                                                                                                              |
