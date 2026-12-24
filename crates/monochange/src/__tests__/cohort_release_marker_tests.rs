@@ -5,6 +5,7 @@ use monochange_core::ProviderMergeRequestSettings;
 use monochange_core::ProviderReleaseNotesSource;
 use monochange_core::ProviderReleaseSettings;
 use monochange_core::ReleaseRecord;
+use monochange_core::SourceProvider;
 use monochange_core::cohort::CohortId;
 use monochange_test_helpers::fs::fixture_path_from;
 use rstest::rstest;

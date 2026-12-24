@@ -13,11 +13,11 @@ use monochange_core::PreparedChangeset;
 use monochange_core::ReleaseManifest;
 use monochange_core::ReleaseManifestTarget;
 use monochange_core::SourceConfiguration;
-use monochange_core::SourceProvider;
 use monochange_core::SourceReleaseRequest;
 use monochange_core::cohort::CohortSelector;
 use monochange_core::release_marker::ReleaseMarker;
 
+use crate::hosted_sources::supports_release_marker;
 use crate::release_artifacts::build_source_release_requests;
 
 /// Longest release body GitHub accepts, in characters.
@@ -36,7 +36,7 @@ pub(crate) fn build_cohort_release_requests(
 	source: &SourceConfiguration,
 	manifest: &ReleaseManifest,
 ) -> Vec<SourceReleaseRequest> {
-	if !loaded.has_cohorts() || source.provider != SourceProvider::GitHub {
+	if !loaded.has_cohorts() || !supports_release_marker(source.provider) {
 		return build_source_release_requests(source, manifest);
 	}
 
