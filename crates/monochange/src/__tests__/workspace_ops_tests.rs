@@ -1628,6 +1628,11 @@ fn run_test_git(root: &Path, args: &[&str]) -> String {
 
 fn init_versioning_test_repo(root: &Path) {
 	run_test_git(root, &["init", "--initial-branch", "main"]);
+	run_test_git(root, &["config", "user.name", "monochange-tests"]);
+	run_test_git(
+		root,
+		&["config", "user.email", "monochange-tests@example.com"],
+	);
 }
 
 fn commit_synthetic_tree(root: &Path, message: &str) -> String {
