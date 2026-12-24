@@ -198,6 +198,25 @@ pub(crate) fn collect_cli_command_inputs(
 		inputs.insert("cohort".to_string(), values);
 	}
 
+	if command_supports_prepared_release_artifact(cli_command) {
+		if !inputs.contains_key("refresh") {
+			let values = if matches.get_flag("refresh") {
+				vec!["true".to_string()]
+			} else {
+				Vec::new()
+			};
+			inputs.insert("refresh".to_string(), values);
+		}
+
+		if !inputs.contains_key("pull_request") {
+			let values = matches
+				.get_one::<String>("pull_request")
+				.map(|value| vec![value.clone()])
+				.unwrap_or_default();
+			inputs.insert("pull_request".to_string(), values);
+		}
+	}
+
 	inputs
 }
 
@@ -1350,6 +1369,366 @@ fn resolve_step_cohort_raw<'a>(
 		})
 }
 
+fn resolve_boolean_step_input(
+	step_inputs: &BTreeMap<String, Vec<String>>,
+	command_inputs: &BTreeMap<String, Vec<String>>,
+	name: &str,
+) -> MonochangeResult<bool> {
+	if let Some(value) = parse_boolean_step_input(step_inputs, name)? {
+		return Ok(value);
+	}
+
+	Ok(parse_boolean_step_input(command_inputs, name)?.unwrap_or(false))
+}
+
+fn resolve_step_pull_request_number(
+	step_inputs: &BTreeMap<String, Vec<String>>,
+	command_inputs: &BTreeMap<String, Vec<String>>,
+) -> MonochangeResult<Option<u64>> {
+	let Some(raw) = step_inputs
+		.get("pull_request")
+		.and_then(|values| values.first())
+		.or_else(|| {
+			command_inputs
+				.get("pull_request")
+				.and_then(|values| values.first())
+		})
+	else {
+		return Ok(None);
+	};
+
+	let trimmed = raw.trim();
+	let parsed = (!trimmed.is_empty() && trimmed.bytes().all(|byte| byte.is_ascii_digit()))
+		.then(|| trimmed.parse::<u64>().ok())
+		.flatten()
+		.filter(|number| *number > 0);
+	parsed.map(Some).ok_or_else(|| {
+		MonochangeError::Config(format!(
+			"`--pull-request` must be a positive integer greater than 0, got `{raw}`"
+		))
+	})
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum NumberedCutResolutionMode {
+	/// Producer step (`PrepareRelease`): always verifies the numbered PR against GitHub
+	/// and resets any prior cut state for the resolved owner.
+	Prepare,
+	/// Consumer step (`CommitRelease`, `OpenReleaseRequest`): reuses verified
+	/// numbered cut scope from `context.cut_context` when PR number matches,
+	/// rechecks the owner's unique open PR live before non-dry-run writes, and
+	/// fails closed on any target drift or mismatched owner.
+	Consume,
+}
+
+fn validate_numbered_cut_owner(
+	pr_number: u64,
+	owner: &monochange_core::cohort::CohortSelector,
+	explicit_cohort: Option<&monochange_core::cohort::CohortSelector>,
+	prepared_cohort: Option<&monochange_core::cohort::CohortSelector>,
+	candidates: &[(monochange_core::cohort::CohortSelector, SourceConfiguration)],
+) -> MonochangeResult<SourceConfiguration> {
+	if let Some(explicit) = explicit_cohort
+		&& explicit != owner
+	{
+		return Err(MonochangeError::Config(format!(
+			"pull request #{pr_number} belongs to release cohort `{owner}`, which contradicts `--cohort {explicit}`"
+		)));
+	}
+
+	if let Some(prepared) = prepared_cohort
+		&& prepared != owner
+	{
+		return Err(MonochangeError::Config(format!(
+			"pull request #{pr_number} belongs to release cohort `{owner}`, which does not match prepared release cohort `{prepared}`"
+		)));
+	}
+
+	let owner_source = candidates
+		.iter()
+		.find(|(selector, _)| selector == owner)
+		.map(|(_, source)| source.clone())
+		.ok_or_else(|| {
+			MonochangeError::Diagnostic(format!(
+				"pull request #{pr_number} belongs to release cohort `{owner}`, which is not configured in this workspace"
+			))
+		})?;
+	if !owner_source.pull_requests.strategy.is_cut() {
+		return Err(MonochangeError::Config(format!(
+			"pull request #{pr_number} belongs to release cohort `{owner}`, which uses `strategy = \"rolling\"` instead of `strategy = \"cut\"`"
+		)));
+	}
+
+	Ok(owner_source)
+}
+
+#[cfg(feature = "github")]
+fn verified_target_from_active(
+	active: &github_provider::ActiveCohortCutPullRequest,
+) -> release_cut::VerifiedNumberedCutTarget {
+	release_cut::VerifiedNumberedCutTarget {
+		number: active.pull_request.number,
+		head_branch: active.pull_request.head_branch.clone(),
+		base_branch: active.pull_request.base_branch.clone(),
+		head_sha: active.pull_request.head_sha.clone(),
+		metadata: active.metadata.clone(),
+	}
+}
+
+#[cfg(feature = "github")]
+async fn verify_unique_active_numbered_cut(
+	owner_source: &SourceConfiguration,
+	owner: &monochange_core::cohort::CohortSelector,
+	expected: &release_cut::VerifiedNumberedCutTarget,
+	own_commit_sha: Option<&str>,
+) -> MonochangeResult<github_provider::ActiveCohortCutPullRequest> {
+	let pr_number = expected.number;
+	let Some(active) =
+		github_provider::find_active_cohort_cut_pull_request(owner_source, owner).await?
+	else {
+		return Err(MonochangeError::Diagnostic(format!(
+			"pull request #{pr_number} is no longer listed as the active open release cut for cohort `{owner}`"
+		)));
+	};
+	if active.pull_request.number != pr_number {
+		return Err(MonochangeError::Diagnostic(format!(
+			"active release cut lookup for cohort `{owner}` returned pull request #{} instead of requested pull request #{pr_number}",
+			active.pull_request.number
+		)));
+	}
+	let head_sha_matches = active.pull_request.head_sha == expected.head_sha
+		|| own_commit_sha.is_some_and(|sha| active.pull_request.head_sha.as_deref() == Some(sha));
+	if active.pull_request.head_branch != expected.head_branch
+		|| active.pull_request.base_branch != expected.base_branch
+		|| active.metadata != expected.metadata
+		|| !head_sha_matches
+	{
+		return Err(MonochangeError::Diagnostic(format!(
+			"pull request #{pr_number} changed while verifying the active release cut for cohort `{owner}`; retry the refresh"
+		)));
+	}
+	Ok(active)
+}
+
+#[allow(clippy::too_many_lines)]
+async fn resolve_numbered_cut_refresh(
+	state: &StepExecutionState<'_>,
+	context: &mut CliContext,
+	pr_number: u64,
+	refresh: bool,
+	banner_only: bool,
+	mode: NumberedCutResolutionMode,
+) -> MonochangeResult<(monochange_core::cohort::CohortSelector, SourceConfiguration)> {
+	if banner_only {
+		return Err(MonochangeError::Config(format!(
+			"`--pull-request {pr_number}` cannot be combined with `--banner-only`"
+		)));
+	}
+
+	if !refresh {
+		return Err(MonochangeError::Config(format!(
+			"`--pull-request {pr_number}` requires `--refresh`"
+		)));
+	}
+
+	let raw_cohort = resolve_step_cohort_raw(state.step_inputs, &context.inputs);
+	let explicit_cohort = match raw_cohort.map(str::trim).filter(|value| !value.is_empty()) {
+		Some("all") => {
+			return Err(MonochangeError::Config(format!(
+				"`--pull-request {pr_number}` targets one frozen release cut and cannot be combined with `--cohort all`"
+			)));
+		}
+		Some(other) => {
+			match cohort::resolve_requested_cohort(
+				state.loaded_cohorts,
+				Some(other),
+				state.dry_run,
+				false,
+			)? {
+				cohort::RequestedCohort::Single(selector) => Some(selector),
+				cohort::RequestedCohort::All => unreachable!("`all` rejected above"),
+			}
+		}
+		None => None,
+	};
+
+	let Some(base_source) = state.configuration.source.as_ref() else {
+		return Err(MonochangeError::Config(format!(
+			"`--pull-request {pr_number}` requires a GitHub `[source]` configuration"
+		)));
+	};
+
+	if !base_source.pull_requests.enabled {
+		return Err(MonochangeError::Config(
+			"release pull requests are disabled by `[source.pull_requests].enabled = false`"
+				.to_string(),
+		));
+	}
+
+	if !hosted_sources::supports_numbered_cut_refresh(base_source.provider) {
+		return Err(MonochangeError::Config(format!(
+			"`--pull-request {pr_number}` requires the GitHub provider, but `[source]` uses `{}`",
+			base_source.provider
+		)));
+	}
+
+	let candidates = cohort::effective_sources(state.loaded_cohorts);
+
+	if let Some(explicit) = explicit_cohort.as_ref() {
+		let _ = validate_numbered_cut_owner(pr_number, explicit, None, None, &candidates)?;
+	}
+
+	if !candidates
+		.iter()
+		.any(|(_, source)| source.pull_requests.strategy.is_cut())
+	{
+		let detail = if state.loaded_cohorts.has_cohorts() {
+			"no configured release cohort uses frozen release cuts"
+		} else {
+			"`[source.pull_requests]` uses `strategy = \"rolling\"`"
+		};
+		return Err(MonochangeError::Config(format!(
+			"`--pull-request {pr_number}` requires `strategy = \"cut\"`, but {detail}"
+		)));
+	}
+
+	if mode == NumberedCutResolutionMode::Consume
+		&& let Some(cached_target) = context
+			.cut_context
+			.numbered_refresh_target
+			.as_ref()
+			.filter(|target| target.number == pr_number)
+			.cloned()
+	{
+		let Some(cached_owner) = context.cut_context.cohort.clone() else {
+			return Err(MonochangeError::Diagnostic(format!(
+				"cached numbered release cut state for pull request #{pr_number} is missing its owner cohort; re-run the workflow cleanly"
+			)));
+		};
+		let Some(cached_pr) = context.cut_context.active_cut_pr.as_ref() else {
+			return Err(MonochangeError::Diagnostic(format!(
+				"cached numbered release cut state for pull request #{pr_number} is missing the active pull request; re-run the workflow cleanly"
+			)));
+		};
+		if cached_pr.number != pr_number || context.cut_context.sticky_banner_body.is_some() {
+			return Err(MonochangeError::Diagnostic(format!(
+				"cached numbered release cut state for pull request #{pr_number} is stale or inconsistent; re-run the workflow cleanly"
+			)));
+		}
+
+		let owner_source = validate_numbered_cut_owner(
+			pr_number,
+			&cached_owner,
+			explicit_cohort.as_ref(),
+			context.prepared_cohort.as_ref(),
+			&candidates,
+		)?;
+
+		if state.dry_run || context.dry_run {
+			return Ok((cached_owner, owner_source));
+		}
+
+		#[cfg(not(feature = "github"))]
+		{
+			let _ = cached_target;
+			return Err(MonochangeError::Config(format!(
+				"`--pull-request {pr_number}` requires GitHub provider support, which is not enabled in this build"
+			)));
+		}
+
+		#[cfg(feature = "github")]
+		{
+			let own_commit_sha = context
+				.release_commit_report
+				.as_ref()
+				.filter(|report| !report.dry_run)
+				.and_then(|report| report.commit.as_deref());
+			let active = verify_unique_active_numbered_cut(
+				&owner_source,
+				&cached_owner,
+				&cached_target,
+				own_commit_sha,
+			)
+			.await?;
+			context.cut_context.numbered_refresh_target =
+				Some(verified_target_from_active(&active));
+			context.cut_context.active_cut_pr = Some(active.pull_request);
+			return Ok((cached_owner, owner_source));
+		}
+	}
+
+	#[cfg(not(feature = "github"))]
+	{
+		let _ = (context, explicit_cohort, mode, candidates);
+		Err(MonochangeError::Config(format!(
+			"`--pull-request {pr_number}` requires GitHub provider support, which is not enabled in this build"
+		)))
+	}
+
+	#[cfg(feature = "github")]
+	{
+		let numbered = github_provider::find_active_cohort_cut_pull_request_by_number(
+			base_source,
+			pr_number,
+			&candidates,
+		)
+		.await?;
+		let owner = match numbered.metadata.cohort.clone() {
+			Some(id) => monochange_core::cohort::CohortSelector::Named(id),
+			None => monochange_core::cohort::CohortSelector::Default,
+		};
+		let prepared_cohort = (mode == NumberedCutResolutionMode::Consume)
+			.then_some(context.prepared_cohort.as_ref())
+			.flatten();
+		let owner_source = validate_numbered_cut_owner(
+			pr_number,
+			&owner,
+			explicit_cohort.as_ref(),
+			prepared_cohort,
+			&candidates,
+		)?;
+
+		if mode == NumberedCutResolutionMode::Consume {
+			if let Some(cached_owner) = context.cut_context.cohort.as_ref()
+				&& cached_owner != &owner
+			{
+				return Err(MonochangeError::Config(format!(
+					"pull request #{pr_number} belongs to release cohort `{owner}`, which does not match cached release cut cohort `{cached_owner}`"
+				)));
+			}
+			if let Some(cached_pr) = context.cut_context.active_cut_pr.as_ref()
+				&& cached_pr.number != pr_number
+			{
+				return Err(MonochangeError::Diagnostic(format!(
+					"cached active release cut state targets pull request #{}, which does not match requested pull request #{pr_number}",
+					cached_pr.number
+				)));
+			}
+		}
+
+		let expected = verified_target_from_active(&numbered);
+		let active =
+			verify_unique_active_numbered_cut(&owner_source, &owner, &expected, None).await?;
+		let preserved_cut_base = (mode == NumberedCutResolutionMode::Consume)
+			.then(|| {
+				context
+					.cut_context
+					.cohort
+					.as_ref()
+					.filter(|cached| *cached == &owner)
+					.and_then(|_| context.cut_context.cut_base_commit.clone())
+			})
+			.flatten();
+		context.cut_context.reset_for_cohort(&owner);
+		context.cut_context.cut_base_commit = preserved_cut_base;
+		context.cut_context.active_cut_pr_checked = true;
+		context.cut_context.numbered_refresh_target = Some(verified_target_from_active(&active));
+		context.cut_context.active_cut_pr = Some(active.pull_request);
+
+		Ok((owner, owner_source))
+	}
+}
+
 fn command_step_blocked_by_sticky_cut(
 	loaded_cohorts: &monochange_config::LoadedWorkspaceConfiguration,
 	context: &CliContext,
@@ -1416,17 +1795,30 @@ async fn execute_prepare_release_step(
 	reused_prepared_release_path: &mut Option<PathBuf>,
 	allow_empty_changesets: bool,
 ) -> MonochangeResult<Option<String>> {
-	let raw_cohort = resolve_step_cohort_raw(state.step_inputs, &context.inputs);
-	let requested_cohort =
-		cohort::resolve_requested_cohort(state.loaded_cohorts, raw_cohort, state.dry_run, true)?;
-
 	let write_empty_release_record =
 		parse_boolean_step_input(state.step_inputs, "write_empty_release_record")?.unwrap_or(false);
 	let write_release_json =
 		parse_boolean_step_input(state.step_inputs, "release_json")?.unwrap_or(false);
-	let refresh = parse_boolean_step_input(state.step_inputs, "refresh")?.unwrap_or(false);
+	let refresh = resolve_boolean_step_input(state.step_inputs, &context.inputs, "refresh")?;
+	let pull_request = resolve_step_pull_request_number(state.step_inputs, &context.inputs)?;
 	let explicit_from =
 		string_step_input(state.step_inputs, "from").filter(|value| !value.trim().is_empty());
+
+	let requested_cohort = if let Some(pr_number) = pull_request {
+		let (cohort, _) = Box::pin(resolve_numbered_cut_refresh(
+			state,
+			context,
+			pr_number,
+			refresh,
+			false,
+			NumberedCutResolutionMode::Prepare,
+		))
+		.await?;
+		cohort::RequestedCohort::Single(cohort)
+	} else {
+		let raw_cohort = resolve_step_cohort_raw(state.step_inputs, &context.inputs);
+		cohort::resolve_requested_cohort(state.loaded_cohorts, raw_cohort, state.dry_run, true)?
+	};
 
 	let build_file_diffs = context.show_diff
 		|| state
@@ -1501,6 +1893,7 @@ async fn execute_prepare_release_step(
 		has_open_release_request_step,
 		refresh,
 		explicit_from.as_deref(),
+		pull_request,
 	)
 	.await?
 	{
@@ -1655,7 +2048,35 @@ async fn prepare_release_cut_preflight(
 	has_open_release_request_step: bool,
 	refresh: bool,
 	explicit_from: Option<&str>,
+	numbered_refresh_pr: Option<u64>,
 ) -> MonochangeResult<bool> {
+	if let Some(pr_number) = numbered_refresh_pr {
+		if context.cut_context.cohort.as_ref() != Some(selected_cohort)
+			|| context
+				.cut_context
+				.numbered_refresh_target
+				.as_ref()
+				.is_none_or(|target| target.number != pr_number)
+			|| context
+				.cut_context
+				.active_cut_pr
+				.as_ref()
+				.is_none_or(|pr| pr.number != pr_number)
+		{
+			return Err(MonochangeError::Diagnostic(format!(
+				"numbered release cut preflight state for pull request #{pr_number} and cohort `{selected_cohort}` is missing or mismatched"
+			)));
+		}
+
+		let Some(source) = cohort::effective_source(state.loaded_cohorts, selected_cohort) else {
+			return Ok(false);
+		};
+
+		context.cut_context.cut_base_commit =
+			resolve_cut_base_commit(state.root, &source, explicit_from, state.dry_run).await?;
+		return Ok(false);
+	}
+
 	context.cut_context.reset_for_cohort(selected_cohort);
 
 	let Some(source) = cohort::effective_source(state.loaded_cohorts, selected_cohort) else {
@@ -2499,15 +2920,29 @@ async fn execute_commit_release_step(
 	context: &mut CliContext,
 	defaults: &CommitReleaseStepDefaults<'_>,
 ) -> MonochangeResult<Option<String>> {
-	let selected_cohort = resolve_consumer_step_cohort(state, context)?;
+	let refresh = resolve_boolean_step_input(state.step_inputs, &context.inputs, "refresh")?;
+	let pull_request = resolve_step_pull_request_number(state.step_inputs, &context.inputs)?;
+	let (selected_cohort, source) = if let Some(pr_number) = pull_request {
+		let (cohort, source) = Box::pin(resolve_numbered_cut_refresh(
+			state,
+			context,
+			pr_number,
+			refresh,
+			false,
+			NumberedCutResolutionMode::Consume,
+		))
+		.await?;
+		(cohort, Some(source))
+	} else {
+		let cohort = resolve_consumer_step_cohort(state, context)?;
+		context.cut_context.scope_to_cohort(&cohort);
+		let source = cohort::effective_source(state.loaded_cohorts, &cohort);
+		(cohort, source)
+	};
 	context.active_cohort = Some(selected_cohort.clone());
-	context.cut_context.scope_to_cohort(&selected_cohort);
 
-	let refresh = parse_boolean_step_input(state.step_inputs, "refresh")?.unwrap_or(false);
 	let commit_backend =
 		resolve_release_backend(state.step_inputs, "commit_backend", defaults.commit_backend)?;
-
-	let source = cohort::effective_source(state.loaded_cohorts, &selected_cohort);
 
 	if commit_backend == ReleaseBackend::Hosted
 		&& let Some(source) = source.as_ref()
@@ -2940,7 +3375,7 @@ async fn find_current_cohort_request(
 
 /// Return whether `inputs` ask for more than an unchanged release request.
 fn requests_update(inputs: &BTreeMap<String, Vec<String>>) -> bool {
-	["refresh", "banner_only"]
+	["refresh", "banner_only", "pull_request"]
 		.iter()
 		.filter_map(|name| inputs.get(*name)?.first())
 		.any(|value| value != "false")
@@ -2978,23 +3413,37 @@ async fn execute_open_release_request_step(
 	hosted_auth_default: monochange_core::HostedCommitAuth,
 	hosted_url: Option<&str>,
 ) -> MonochangeResult<Option<String>> {
-	let selected_cohort = resolve_consumer_step_cohort(state, context)?;
-	context.active_cohort = Some(selected_cohort.clone());
-	context.cut_context.scope_to_cohort(&selected_cohort);
-	let source =
-		cohort::effective_source(state.loaded_cohorts, &selected_cohort).ok_or_else(|| {
+	let refresh = resolve_boolean_step_input(state.step_inputs, &context.inputs, "refresh")?;
+	let banner_only =
+		resolve_boolean_step_input(state.step_inputs, &context.inputs, "banner_only")?;
+	let pull_request = resolve_step_pull_request_number(state.step_inputs, &context.inputs)?;
+	let (selected_cohort, source) = if let Some(pr_number) = pull_request {
+		Box::pin(resolve_numbered_cut_refresh(
+			state,
+			context,
+			pr_number,
+			refresh,
+			banner_only,
+			NumberedCutResolutionMode::Consume,
+		))
+		.await?
+	} else {
+		let cohort = resolve_consumer_step_cohort(state, context)?;
+		context.cut_context.scope_to_cohort(&cohort);
+		let source = cohort::effective_source(state.loaded_cohorts, &cohort).ok_or_else(|| {
 			MonochangeError::Config(
 				"`OpenReleaseRequest` requires `[source]` configuration".to_string(),
 			)
 		})?;
+		(cohort, source)
+	};
+	context.active_cohort = Some(selected_cohort.clone());
 	let dry_run = context.dry_run;
 	verify_cohort_release_request(state, &source, &selected_cohort).await?;
 	let no_verify =
 		parse_boolean_step_input(state.step_inputs, "no_verify")?.unwrap_or(no_verify_default);
 	let stage_all =
 		parse_boolean_step_input(state.step_inputs, "stage_all")?.unwrap_or(stage_all_default);
-	let refresh = parse_boolean_step_input(state.step_inputs, "refresh")?.unwrap_or(false);
-	let banner_only = parse_boolean_step_input(state.step_inputs, "banner_only")?.unwrap_or(false);
 	let explicit_from =
 		string_step_input(state.step_inputs, "from").filter(|value| !value.trim().is_empty());
 	let backend = resolve_release_backend(state.step_inputs, "backend", backend_default)?;
@@ -3214,6 +3663,14 @@ async fn execute_open_release_request_step(
 		&& let Some(old_pr) = context.cut_context.active_cut_pr.as_ref()
 		&& old_pr.head_branch != request.head_branch
 	{
+		if let Some(targeted_pr) = pull_request
+			&& old_pr.number != targeted_pr
+		{
+			return Err(MonochangeError::Diagnostic(format!(
+				"refusing to supersede pull request #{} when refreshing targeted pull request #{targeted_pr}",
+				old_pr.number
+			)));
+		}
 		Some(old_pr.number)
 	} else {
 		None

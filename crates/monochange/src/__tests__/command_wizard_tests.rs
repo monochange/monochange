@@ -156,7 +156,7 @@ fn command_step_with_default_inputs_adds_and_inherits_expected_inputs() {
 	let step = command_step_with_default_inputs("PrepareRelease", &mut command_inputs)
 		.unwrap_or_else(|error| panic!("step should be created: {error}"));
 
-	assert_eq!(command_inputs.len(), 6);
+	assert_eq!(command_inputs.len(), 7);
 	assert_eq!(command_inputs[0].name, "format");
 	assert_eq!(command_inputs[0].kind, "choice");
 	assert_eq!(command_inputs[0].choices[0], "text");
@@ -168,8 +168,10 @@ fn command_step_with_default_inputs_adds_and_inherits_expected_inputs() {
 	assert_eq!(command_inputs[3].kind, "string");
 	assert_eq!(command_inputs[4].name, "refresh");
 	assert_eq!(command_inputs[4].kind, "boolean");
-	assert_eq!(command_inputs[5].name, "cohort");
+	assert_eq!(command_inputs[5].name, "pull_request");
 	assert_eq!(command_inputs[5].kind, "string");
+	assert_eq!(command_inputs[6].name, "cohort");
+	assert_eq!(command_inputs[6].kind, "string");
 
 	assert_eq!(
 		step.inputs.get("format"),

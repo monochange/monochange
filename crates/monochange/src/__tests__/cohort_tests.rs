@@ -864,3 +864,27 @@ fn cohorts_snapshot_describes_the_command_that_runs() {
 		vec!["list", "affected"]
 	);
 }
+
+#[test]
+fn effective_sources_resolves_all_concrete_cohorts_and_handles_missing_source() {
+	let cut_root = cohort_fixture("valid-cut-overrides");
+	let cut = load_workspace_configuration_with_cohorts(&cut_root)
+		.unwrap_or_else(|error| panic!("load valid-cut-overrides: {error}"));
+	let sources = effective_sources(&cut);
+	let ids: Vec<&str> = sources.iter().map(|(selector, _)| selector.id()).collect();
+	assert_eq!(ids, vec!["default", "runtime", "sdk"]);
+	for (selector, source) in &sources {
+		assert_eq!(Some(source), effective_source(&cut, selector).as_ref());
+	}
+
+	let legacy_root = cohort_fixture("valid-no-cohorts");
+	let legacy = load_workspace_configuration_with_cohorts(&legacy_root)
+		.unwrap_or_else(|error| panic!("load valid-no-cohorts: {error}"));
+	let legacy_sources = effective_sources(&legacy);
+	assert_eq!(legacy_sources.len(), 1);
+	assert_eq!(legacy_sources[0].0, CohortSelector::Default);
+
+	let mut no_source = legacy;
+	no_source.configuration.source = None;
+	assert!(effective_sources(&no_source).is_empty());
+}

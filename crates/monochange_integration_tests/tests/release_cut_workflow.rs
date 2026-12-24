@@ -446,3 +446,166 @@ fn single_invocation_open_sync_request_accepts_from_and_mode() {
 	);
 	assert_eq!(output["release_request"]["base_branch"], json!("main"));
 }
+
+#[test]
+fn multi_step_cut_command_accepts_refresh_and_pull_request_and_fails_closed_in_dry_run() {
+	let tempdir = setup_fixture("release-cut/basic");
+	let root = tempdir.path();
+	let base_sha = git_rev(root, "HEAD");
+
+	// Point GitHub API requests at a local httpmock server via `GITHUB_API_URL`.
+	let server = httpmock::MockServer::start();
+
+	let cut_meta_payload = json!({
+		"cut_id": "v1.0.1",
+		"base_branch": "main",
+		"cut_base_branch": "release/v1.0.1",
+		"head_branch": "monochange/release/v1.0.1",
+		"cut_base_commit": base_sha,
+		"targets": ["core@1.0.1"],
+	});
+	let cut_meta =
+		format!("<!-- monochange:cut-meta:start {cut_meta_payload} monochange:cut-meta:end -->");
+	let active_pr = json!({
+		"number": 15,
+		"state": "open",
+		"title": "chore(release): prepare release v1.0.1",
+		"body": format!("## Prepared release\n\n{cut_meta}"),
+		"html_url": "https://github.com/monochange/demo/pull/15",
+		"head": {
+			"ref": "monochange/release/v1.0.1",
+			"sha": "0000000000000000000000000000000000000015",
+			"repo": { "full_name": "monochange/demo" }
+		},
+		"base": {
+			"ref": "release/v1.0.1",
+			"sha": base_sha,
+			"repo": { "full_name": "monochange/demo" }
+		}
+	});
+
+	let get_15 = server.mock(|when, then| {
+		when.method(httpmock::Method::GET)
+			.path("/repos/monochange/demo/pulls/15");
+		then.status(200).json_body(active_pr.clone());
+	});
+	let list_open = server.mock(|when, then| {
+		when.method(httpmock::Method::GET)
+			.path("/repos/monochange/demo/pulls")
+			.query_param("state", "open")
+			.query_param("sort", "created")
+			.query_param("direction", "asc");
+		then.status(200).json_body(json!([active_pr]));
+	});
+	let get_404 = server.mock(|when, then| {
+		when.method(httpmock::Method::GET)
+			.path("/repos/monochange/demo/pulls/404");
+		then.status(404)
+			.json_body(json!({ "message": "Not Found" }));
+	});
+
+	// 1. Standard multi-step `[cli.release]` accepts `--refresh --pull-request 15 --dry-run`
+	//    and verifies PR #15 once across all three steps.
+	let ok_out = Command::new(get_cargo_bin("monochange"))
+		.current_dir(root)
+		.env("NO_COLOR", "1")
+		.env_remove("RUST_LOG")
+		.env("GITHUB_TOKEN", "test-token")
+		.env("GITHUB_API_URL", server.base_url())
+		.env("MONOCHANGE_NO_PROGRESS", "1")
+		.env("MONOCHANGE_RELEASE_DATE", "2026-06-15")
+		.args([
+			"run",
+			"release",
+			"--refresh",
+			"--pull-request",
+			"15",
+			"--dry-run",
+			"--format",
+			"json",
+		])
+		.output()
+		.unwrap_or_else(|error| panic!("run numbered dry-run: {error}"));
+	assert!(
+		ok_out.status.success(),
+		"numbered dry-run failed\nstdout:\n{}\nstderr:\n{}",
+		String::from_utf8_lossy(&ok_out.stdout),
+		String::from_utf8_lossy(&ok_out.stderr)
+	);
+	let json: Value = serde_json::from_slice(&ok_out.stdout)
+		.unwrap_or_else(|error| panic!("parse json: {error}"));
+	assert_eq!(json["manifest"]["version"], json!("1.1.0"));
+	assert_eq!(
+		json["release_request"]["head_branch"],
+		json!("monochange/release/v1.1.0")
+	);
+	get_15.assert_calls(1);
+	list_open.assert_calls(1);
+
+	// 2. Missing `--refresh` is rejected before any HTTP call.
+	let no_refresh = Command::new(get_cargo_bin("monochange"))
+		.current_dir(root)
+		.env("NO_COLOR", "1")
+		.env("GITHUB_TOKEN", "test-token")
+		.env("GITHUB_API_URL", server.base_url())
+		.env("MONOCHANGE_NO_PROGRESS", "1")
+		.args(["run", "release", "--pull-request", "15", "--dry-run"])
+		.output()
+		.unwrap();
+	assert!(!no_refresh.status.success());
+	assert!(
+		String::from_utf8_lossy(&no_refresh.stderr).contains("requires `--refresh`"),
+		"{}",
+		String::from_utf8_lossy(&no_refresh.stderr)
+	);
+	get_15.assert_calls(1);
+
+	// 3. Invalid non-positive number is rejected before any HTTP call.
+	let zero_pr = Command::new(get_cargo_bin("monochange"))
+		.current_dir(root)
+		.env("NO_COLOR", "1")
+		.env("GITHUB_TOKEN", "test-token")
+		.env("GITHUB_API_URL", server.base_url())
+		.env("MONOCHANGE_NO_PROGRESS", "1")
+		.args([
+			"run",
+			"release",
+			"--refresh",
+			"--pull-request",
+			"0",
+			"--dry-run",
+		])
+		.output()
+		.unwrap();
+	assert!(!zero_pr.status.success());
+	assert!(
+		String::from_utf8_lossy(&zero_pr.stderr).contains("positive integer"),
+		"{}",
+		String::from_utf8_lossy(&zero_pr.stderr)
+	);
+
+	// 4. Missing PR #404 fails closed even in `--dry-run`.
+	let missing = Command::new(get_cargo_bin("monochange"))
+		.current_dir(root)
+		.env("NO_COLOR", "1")
+		.env("GITHUB_TOKEN", "test-token")
+		.env("GITHUB_API_URL", server.base_url())
+		.env("MONOCHANGE_NO_PROGRESS", "1")
+		.args([
+			"run",
+			"release",
+			"--refresh",
+			"--pull-request",
+			"404",
+			"--dry-run",
+		])
+		.output()
+		.unwrap();
+	assert!(!missing.status.success());
+	assert!(
+		String::from_utf8_lossy(&missing.stderr).contains("was not found"),
+		"{}",
+		String::from_utf8_lossy(&missing.stderr)
+	);
+	get_404.assert_calls(1);
+}

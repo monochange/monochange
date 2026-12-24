@@ -2422,3 +2422,45 @@ async fn unsupported_tagged_record_fails_all_cohort_banner_while_scoped_and_defa
 		vec!["backend/v2.0.0"]
 	);
 }
+
+#[test]
+fn cut_execution_context_clears_numbered_refresh_target_when_cohort_changes() {
+	let backend = CohortSelector::named("backend").unwrap();
+	let sdk = CohortSelector::named("sdk").unwrap();
+	let target = VerifiedNumberedCutTarget {
+		number: 20,
+		head_branch: "monochange/release/backend/v1.0.1".to_string(),
+		base_branch: "release/backend/v1.0.1".to_string(),
+		head_sha: Some("0000000000000000000000000000000000000020".to_string()),
+		metadata: monochange_hosting::cut::CohortCutMetadata {
+			cut: monochange_hosting::cut::CutMetadata {
+				cut_id: "v1.0.1".to_string(),
+				base_branch: "main".to_string(),
+				cut_base_branch: "release/backend/v1.0.1".to_string(),
+				head_branch: "monochange/release/backend/v1.0.1".to_string(),
+				cut_base_commit: "1111111111111111111111111111111111111111".to_string(),
+				release_commit: None,
+				targets: vec!["api@1.0.1".to_string()],
+			},
+			cohort: Some(monochange_core::cohort::CohortId::new("backend").unwrap()),
+		},
+	};
+	let mut context = CutExecutionContext {
+		cohort: Some(backend.clone()),
+		cut_base_commit: Some("abc1234".to_string()),
+		active_cut_pr_checked: true,
+		active_cut_pr: None,
+		numbered_refresh_target: Some(target.clone()),
+		sticky_banner_body: None,
+	};
+
+	context.scope_to_cohort(&backend);
+	assert_eq!(context.numbered_refresh_target, Some(target));
+	assert_eq!(context.cut_base_commit.as_deref(), Some("abc1234"));
+
+	context.scope_to_cohort(&sdk);
+	assert_eq!(context.cohort, Some(sdk));
+	assert_eq!(context.numbered_refresh_target, None);
+	assert_eq!(context.cut_base_commit, None);
+	assert!(!context.active_cut_pr_checked);
+}

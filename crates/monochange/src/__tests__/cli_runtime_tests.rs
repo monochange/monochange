@@ -3739,7 +3739,7 @@ async fn run_prepare_cut_preflight(
 	let cmd = synthetic_step_command_definition("prepare-release").unwrap();
 	let empty = BTreeMap::new();
 	let state = step_state(root, loaded, &cmd, &empty, dry_run);
-	prepare_release_cut_preflight(&state, context, cohort, true, false, None).await
+	prepare_release_cut_preflight(&state, context, cohort, true, false, None, None).await
 }
 
 async fn run_commit_step(
@@ -3755,7 +3755,7 @@ async fn run_commit_step(
 	let state = step_state(root, loaded, &cmd, &step_in, dry_run);
 	context.dry_run = dry_run;
 	let defaults = commit_defaults(commit_backend);
-	execute_commit_release_step(&state, context, &defaults).await?;
+	Box::pin(execute_commit_release_step(&state, context, &defaults)).await?;
 	Ok(())
 }
 
@@ -3770,7 +3770,7 @@ async fn run_open_step(
 	let step_in = step_inputs(inputs);
 	let state = step_state(root, loaded, &cmd, &step_in, dry_run);
 	context.dry_run = dry_run;
-	execute_open_release_request_step(
+	Box::pin(execute_open_release_request_step(
 		&state,
 		context,
 		false,
@@ -3778,7 +3778,7 @@ async fn run_open_step(
 		ReleaseBackend::Local,
 		monochange_core::HostedCommitAuth::default(),
 		None,
-	)
+	))
 	.await?;
 	Ok(())
 }
@@ -4143,7 +4143,7 @@ fn cohort_sticky_cut_routing_isolates_named_default_same_version_and_rolling_acr
 				let cmd = synthetic_step_command_definition(cmd_name).unwrap();
 				let mut inputs = format_input("json");
 				inputs.insert("cohort".to_string(), vec!["backend".to_string()]);
-				let err = execute_cli_command_with_options(
+				let err = Box::pin(execute_cli_command_with_options(
 					root,
 					&loaded.configuration,
 					&cmd,
@@ -4156,7 +4156,7 @@ fn cohort_sticky_cut_routing_isolates_named_default_same_version_and_rolling_acr
 						progress_format: ProgressFormat::Auto,
 						progress: None,
 					},
-				)
+				))
 				.await
 				.expect_err("interim guard must stay active");
 				assert!(
@@ -6816,4 +6816,1738 @@ fn publish_release_never_deletes_cut_from_ancestor_ambiguous_synced_or_mismatchi
 		post_default.assert_calls_async(2).await;
 		any_delete.assert_calls_async(0).await;
 	});
+}
+
+async fn mock_get_pr(
+	server: &httpmock::MockServer,
+	number: u64,
+	status: u16,
+	body: serde_json::Value,
+) -> httpmock::Mock<'_> {
+	let path = format!("/repos/acme/widgets/pulls/{number}");
+	server
+		.mock_async(move |when, then| {
+			when.method(httpmock::Method::GET).path(&path);
+			then.status(status).json_body(body);
+		})
+		.await
+}
+
+async fn run_prepare_step_with_inputs(
+	root: &Path,
+	loaded: &monochange_config::LoadedWorkspaceConfiguration,
+	inputs: &[(&str, &str)],
+	dry_run: bool,
+	context: &mut CliContext,
+) -> MonochangeResult<()> {
+	let cmd = synthetic_step_command_definition("prepare-release").unwrap();
+	let step_in = step_inputs(inputs);
+	let state = step_state(root, loaded, &cmd, &step_in, dry_run);
+	context.dry_run = dry_run;
+	let mut progress = ProgressReporter::new(&cmd, dry_run, true, ProgressFormat::Auto);
+	let mut timings = Vec::new();
+	let mut reused = None;
+	Box::pin(execute_prepare_release_step(
+		&state,
+		context,
+		&mut progress,
+		&mut timings,
+		&mut reused,
+		false,
+	))
+	.await?;
+	Ok(())
+}
+
+async fn run_prepare_numbered_preflight(
+	root: &Path,
+	loaded: &monochange_config::LoadedWorkspaceConfiguration,
+	inputs: &[(&str, &str)],
+	dry_run: bool,
+	context: &mut CliContext,
+) -> MonochangeResult<monochange_core::cohort::CohortSelector> {
+	let cmd = synthetic_step_command_definition("prepare-release").unwrap();
+	let step_in = step_inputs(inputs);
+	let state = step_state(root, loaded, &cmd, &step_in, dry_run);
+	context.dry_run = dry_run;
+	let refresh = resolve_boolean_step_input(state.step_inputs, &context.inputs, "refresh")?;
+	let pull_request = resolve_step_pull_request_number(state.step_inputs, &context.inputs)?
+		.expect("pull_request input required for numbered preflight helper");
+	let (cohort, _) = resolve_numbered_cut_refresh(
+		&state,
+		context,
+		pull_request,
+		refresh,
+		false,
+		NumberedCutResolutionMode::Prepare,
+	)
+	.await?;
+	context.active_cohort = Some(cohort.clone());
+	let skipped = prepare_release_cut_preflight(
+		&state,
+		context,
+		&cohort,
+		true,
+		refresh,
+		None,
+		Some(pull_request),
+	)
+	.await?;
+	assert!(
+		!skipped,
+		"numbered cut refresh must never sticky-skip preparation"
+	);
+	Ok(cohort)
+}
+
+#[test]
+fn numbered_cut_refresh_rejects_invalid_inputs_and_selectors() {
+	let _guard = TEST_ENV_LOCK
+		.lock()
+		.unwrap_or_else(std::sync::PoisonError::into_inner);
+	crate::tests::block_on_in_context(Box::pin(async {
+		let server = httpmock::MockServer::start_async().await;
+		let (_origin_dir, repo_dir, _m1, _m2) =
+			init_cohort_cut_repo(cohort_cut_mixed_workspace_toml());
+		let root = repo_dir.path();
+		let loaded = load_cohort_cut_test_config(root, &server.base_url());
+		let any_http = server
+			.mock_async(|when, then| {
+				when.any_request();
+				then.status(500).body("unexpected HTTP call");
+			})
+			.await;
+
+		with_github_test_env(Box::pin(async {
+			// Public interim guard stays enforced even with `--refresh --pull-request`.
+			for cmd_name in ["prepare-release", "commit-release", "open-release-request"] {
+				let cmd = synthetic_step_command_definition(cmd_name).unwrap();
+				let mut inputs = format_input("json");
+				inputs.insert("refresh".to_string(), vec!["true".to_string()]);
+				inputs.insert("pull_request".to_string(), vec!["20".to_string()]);
+				let err = Box::pin(execute_cli_command_with_options(
+					root,
+					&loaded.configuration,
+					&cmd,
+					ExecuteCliCommandOptions {
+						dry_run: true,
+						quiet: true,
+						show_diff: false,
+						inputs,
+						prepared_release_path: None,
+						progress_format: ProgressFormat::Auto,
+						progress: None,
+					},
+				))
+				.await
+				.expect_err("interim guard must stay active");
+				assert!(
+					err.to_string()
+						.contains("do not support `strategy = \"cut\"` yet"),
+					"{cmd_name}: {err}"
+				);
+			}
+
+			// Invalid pull request numbers fail across all three steps with zero HTTP calls.
+			for bad in [
+				"0",
+				"-1",
+				"+20",
+				"abc",
+				"",
+				"   ",
+				"9999999999999999999999999",
+			] {
+				let mut ctx = cli_context();
+				let err = Box::pin(run_prepare_step_with_inputs(
+					root,
+					&loaded,
+					&[("refresh", "true"), ("pull_request", bad)],
+					true,
+					&mut ctx,
+				))
+				.await
+				.expect_err("bad PR number must fail in PrepareRelease");
+				assert!(err.to_string().contains("positive integer"), "{bad}: {err}");
+
+				let mut ctx = cli_context();
+				let err = Box::pin(run_commit_step(
+					root,
+					&loaded,
+					&[("refresh", "true"), ("pull_request", bad)],
+					ReleaseBackend::Local,
+					true,
+					&mut ctx,
+				))
+				.await
+				.expect_err("bad PR number must fail in CommitRelease");
+				assert!(err.to_string().contains("positive integer"), "{bad}: {err}");
+
+				let mut ctx = cli_context();
+				let err = Box::pin(run_open_step(
+					root,
+					&loaded,
+					&[("refresh", "true"), ("pull_request", bad)],
+					true,
+					&mut ctx,
+				))
+				.await
+				.expect_err("bad PR number must fail in OpenReleaseRequest");
+				assert!(err.to_string().contains("positive integer"), "{bad}: {err}");
+			}
+
+			// Missing `--refresh` (or explicit `refresh = false`) fails across all three steps.
+			for inputs in [
+				&[("pull_request", "20")][..],
+				&[("refresh", "false"), ("pull_request", "20")][..],
+			] {
+				let mut ctx = cli_context();
+				let err = Box::pin(run_prepare_step_with_inputs(
+					root, &loaded, inputs, true, &mut ctx,
+				))
+				.await
+				.expect_err("missing refresh must fail in PrepareRelease");
+				assert!(err.to_string().contains("requires `--refresh`"), "{err}");
+
+				let mut ctx = cli_context();
+				let err = Box::pin(run_commit_step(
+					root,
+					&loaded,
+					inputs,
+					ReleaseBackend::Local,
+					true,
+					&mut ctx,
+				))
+				.await
+				.expect_err("missing refresh must fail in CommitRelease");
+				assert!(err.to_string().contains("requires `--refresh`"), "{err}");
+
+				let mut ctx = cli_context();
+				let err = Box::pin(run_open_step(root, &loaded, inputs, true, &mut ctx))
+					.await
+					.expect_err("missing refresh must fail in OpenReleaseRequest");
+				assert!(err.to_string().contains("requires `--refresh`"), "{err}");
+			}
+
+			// `--banner-only` cannot be combined with `--pull-request`.
+			{
+				let mut ctx = cli_context();
+				let err = Box::pin(run_open_step(
+					root,
+					&loaded,
+					&[
+						("refresh", "true"),
+						("pull_request", "20"),
+						("banner_only", "true"),
+					],
+					true,
+					&mut ctx,
+				))
+				.await
+				.expect_err("banner_only must be rejected");
+				assert!(err.to_string().contains("--banner-only"), "{err}");
+			}
+
+			// `--cohort all`, unknown cohort, and explicit rolling cohort fail before HTTP.
+			for (cohort_val, expected) in [
+				("all", "--cohort all"),
+				("ghost", "unknown release cohort"),
+				("frontend", "strategy = \"rolling\""),
+			] {
+				let mut ctx = cli_context();
+				let err = Box::pin(run_prepare_step_with_inputs(
+					root,
+					&loaded,
+					&[
+						("refresh", "true"),
+						("pull_request", "20"),
+						("cohort", cohort_val),
+					],
+					true,
+					&mut ctx,
+				))
+				.await
+				.expect_err("invalid selector must fail");
+				assert!(err.to_string().contains(expected), "{cohort_val}: {err}");
+			}
+		}))
+		.await;
+
+		any_http.assert_calls_async(0).await;
+	}));
+}
+
+#[test]
+fn numbered_cut_refresh_rejects_unsupported_providers_and_rolling_configs() {
+	let _guard = TEST_ENV_LOCK
+		.lock()
+		.unwrap_or_else(std::sync::PoisonError::into_inner);
+	crate::tests::block_on_in_context(Box::pin(async {
+		let server = httpmock::MockServer::start_async().await;
+		let (_origin_dir, repo_dir, _m1, _m2) =
+			init_cohort_cut_repo(cohort_cut_mixed_workspace_toml());
+		let root = repo_dir.path();
+		let loaded = load_cohort_cut_test_config(root, &server.base_url());
+		let any_http = server
+			.mock_async(|when, then| {
+				when.any_request();
+				then.status(500).body("unexpected HTTP call");
+			})
+			.await;
+
+		with_github_test_env(Box::pin(async {
+			{
+				let mut disabled = loaded.clone();
+				disabled
+					.configuration
+					.source
+					.as_mut()
+					.unwrap()
+					.pull_requests
+					.enabled = false;
+				let mut ctx = cli_context();
+				let err = Box::pin(run_prepare_step_with_inputs(
+					root,
+					&disabled,
+					&[("refresh", "true"), ("pull_request", "20")],
+					true,
+					&mut ctx,
+				))
+				.await
+				.expect_err("disabled PRs must fail");
+				assert!(err.to_string().contains("disabled"), "{err}");
+			}
+
+			{
+				let mut no_source = loaded.clone();
+				no_source.configuration.source = None;
+				let mut ctx = cli_context();
+				let err = Box::pin(run_prepare_step_with_inputs(
+					root,
+					&no_source,
+					&[("refresh", "true"), ("pull_request", "20")],
+					true,
+					&mut ctx,
+				))
+				.await
+				.expect_err("missing source must fail");
+				assert!(err.to_string().contains("[source]"), "{err}");
+			}
+
+			for provider in [
+				monochange_core::SourceProvider::GitLab,
+				monochange_core::SourceProvider::Gitea,
+				monochange_core::SourceProvider::Forgejo,
+			] {
+				let mut non_github = loaded.clone();
+				non_github.configuration.source.as_mut().unwrap().provider = provider;
+				let mut ctx = cli_context();
+				let err = Box::pin(run_prepare_step_with_inputs(
+					root,
+					&non_github,
+					&[("refresh", "true"), ("pull_request", "20")],
+					true,
+					&mut ctx,
+				))
+				.await
+				.expect_err("non-GitHub provider must fail");
+				assert!(
+					err.to_string().contains("requires the GitHub provider"),
+					"{provider}: {err}"
+				);
+			}
+
+			{
+				let mut rolling_cohorts = loaded.clone();
+				rolling_cohorts
+					.configuration
+					.source
+					.as_mut()
+					.unwrap()
+					.pull_requests
+					.strategy = monochange_core::ReleasePullRequestStrategy::Rolling;
+				for c in &mut rolling_cohorts.cohorts {
+					c.pull_requests.strategy =
+						Some(monochange_core::ReleasePullRequestStrategy::Rolling);
+				}
+				let mut ctx = cli_context();
+				let err = Box::pin(run_prepare_step_with_inputs(
+					root,
+					&rolling_cohorts,
+					&[("refresh", "true"), ("pull_request", "20")],
+					true,
+					&mut ctx,
+				))
+				.await
+				.expect_err("rolling-only cohort workspace must fail");
+				assert!(err.to_string().contains("strategy = \"cut\""), "{err}");
+			}
+
+			{
+				let mut rolling_unconfigured = loaded.clone();
+				rolling_unconfigured.cohorts.clear();
+				rolling_unconfigured.resolved_cohorts.clear();
+				rolling_unconfigured
+					.configuration
+					.source
+					.as_mut()
+					.unwrap()
+					.pull_requests
+					.strategy = monochange_core::ReleasePullRequestStrategy::Rolling;
+				let mut ctx = cli_context();
+				let err = Box::pin(run_prepare_step_with_inputs(
+					root,
+					&rolling_unconfigured,
+					&[("refresh", "true"), ("pull_request", "20")],
+					true,
+					&mut ctx,
+				))
+				.await
+				.expect_err("rolling-only unconfigured workspace must fail");
+				assert!(err.to_string().contains("strategy = \"rolling\""), "{err}");
+			}
+		}))
+		.await;
+
+		any_http.assert_calls_async(0).await;
+	}));
+}
+
+#[test]
+fn numbered_cut_refresh_infers_named_implicit_default_and_mixed_strategy_owners() {
+	let _guard = TEST_ENV_LOCK
+		.lock()
+		.unwrap_or_else(std::sync::PoisonError::into_inner);
+	crate::tests::block_on_in_context(async {
+		let server = httpmock::MockServer::start_async().await;
+		let (_origin_dir, repo_dir, m1, _m2) =
+			init_cohort_cut_repo(cohort_cut_mixed_workspace_toml());
+		let root = repo_dir.path();
+		let loaded = load_cohort_cut_test_config(root, &server.base_url());
+
+		let default_pr = cohort_cut_pr_json(
+			10,
+			None,
+			"v1.0.1",
+			"release/default/v1.0.1",
+			"monochange/release/v1.0.1",
+			&m1,
+			"cli@1.0.1",
+		);
+		let backend_pr = cohort_cut_pr_json(
+			20,
+			Some("backend"),
+			"v1.0.1",
+			"release/backend/v1.0.1",
+			"monochange/release/backend/v1.0.1",
+			&m1,
+			"api@1.0.1",
+		);
+		let frontend_rolling =
+			rolling_cohort_pr_json(30, "frontend", "monochange/release/frontend");
+
+		let get_10 = mock_get_pr(&server, 10, 200, default_pr.clone()).await;
+		let get_20 = mock_get_pr(&server, 20, 200, backend_pr.clone()).await;
+		let get_30 = mock_get_pr(&server, 30, 200, frontend_rolling.clone()).await;
+		let pulls_mock = mock_cohort_pulls(
+			&server,
+			serde_json::json!([default_pr, backend_pr, frontend_rolling]),
+		)
+		.await;
+
+		let backend = monochange_core::cohort::CohortSelector::named("backend").unwrap();
+		let default = monochange_core::cohort::CohortSelector::Default;
+
+		with_github_test_env(async {
+			// 1. Named cohort inferred WITHOUT passing `--cohort` (before required cohort check).
+			let mut backend_ctx = cli_context();
+			let owner = run_prepare_numbered_preflight(
+				root,
+				&loaded,
+				&[("refresh", "true"), ("pull_request", "20")],
+				true,
+				&mut backend_ctx,
+			)
+			.await
+			.unwrap();
+			assert_eq!(owner, backend);
+			assert_eq!(backend_ctx.cut_context.cohort, Some(backend.clone()));
+			assert_eq!(
+				backend_ctx
+					.cut_context
+					.numbered_refresh_target
+					.as_ref()
+					.map(|target| target.number),
+				Some(20)
+			);
+			assert_eq!(
+				backend_ctx
+					.cut_context
+					.active_cut_pr
+					.as_ref()
+					.map(|pr| pr.number),
+				Some(20)
+			);
+			get_20.assert_calls_async(1).await;
+			pulls_mock.assert_calls_async(1).await;
+
+			// 2. Implicit `default` cohort inferred WITHOUT passing `--cohort`.
+			let mut default_ctx = cli_context();
+			let owner = run_prepare_numbered_preflight(
+				root,
+				&loaded,
+				&[("refresh", "true"), ("pull_request", "10")],
+				true,
+				&mut default_ctx,
+			)
+			.await
+			.unwrap();
+			assert_eq!(owner, default);
+			assert_eq!(default_ctx.cut_context.cohort, Some(default.clone()));
+			assert_eq!(
+				default_ctx
+					.cut_context
+					.numbered_refresh_target
+					.as_ref()
+					.map(|target| target.number),
+				Some(10)
+			);
+			get_10.assert_calls_async(1).await;
+			pulls_mock.assert_calls_async(2).await;
+
+			// 3. Matching explicit `--cohort backend` succeeds.
+			let mut matching_ctx = cli_context();
+			let owner = run_prepare_numbered_preflight(
+				root,
+				&loaded,
+				&[
+					("refresh", "true"),
+					("pull_request", "20"),
+					("cohort", "backend"),
+				],
+				true,
+				&mut matching_ctx,
+			)
+			.await
+			.unwrap();
+			assert_eq!(owner, backend);
+			get_20.assert_calls_async(2).await;
+			pulls_mock.assert_calls_async(3).await;
+
+			// 4. Contradictory explicit `--cohort sdk` fails closed without calling paginated list.
+			let mut mismatch_ctx = cli_context();
+			let err = run_prepare_step_with_inputs(
+				root,
+				&loaded,
+				&[
+					("refresh", "true"),
+					("pull_request", "20"),
+					("cohort", "sdk"),
+				],
+				true,
+				&mut mismatch_ctx,
+			)
+			.await
+			.expect_err("contradictory explicit cohort must fail");
+			assert!(
+				err.to_string()
+					.contains("belongs to release cohort `backend`")
+					&& err.to_string().contains("contradicts `--cohort sdk`"),
+				"{err}"
+			);
+			get_20.assert_calls_async(3).await;
+			pulls_mock.assert_calls_async(3).await;
+
+			// 5. Targeting rolling PR #30 fails closed without touching paginated list.
+			let mut rolling_ctx = cli_context();
+			let err = run_prepare_step_with_inputs(
+				root,
+				&loaded,
+				&[("refresh", "true"), ("pull_request", "30")],
+				true,
+				&mut rolling_ctx,
+			)
+			.await
+			.expect_err("rolling PR must be rejected");
+			assert!(
+				err.to_string().contains("not an open frozen release cut"),
+				"{err}"
+			);
+			get_30.assert_calls_async(1).await;
+			pulls_mock.assert_calls_async(3).await;
+
+			// 6. Mixed strategy where default is rolling and only named `backend` is cut.
+			let mut rolling_default = loaded.clone();
+			rolling_default
+				.configuration
+				.source
+				.as_mut()
+				.unwrap()
+				.pull_requests
+				.strategy = monochange_core::ReleasePullRequestStrategy::Rolling;
+			let mut mixed_ctx = cli_context();
+			let owner = run_prepare_numbered_preflight(
+				root,
+				&rolling_default,
+				&[("refresh", "true"), ("pull_request", "20")],
+				true,
+				&mut mixed_ctx,
+			)
+			.await
+			.unwrap();
+			assert_eq!(owner, backend);
+			// PR #10 (default cut) is rejected when default is rolling.
+			let mut rejected_default_ctx = cli_context();
+			let err = run_prepare_step_with_inputs(
+				root,
+				&rolling_default,
+				&[("refresh", "true"), ("pull_request", "10")],
+				true,
+				&mut rejected_default_ctx,
+			)
+			.await
+			.expect_err("default cut PR must be rejected when default is rolling");
+			assert!(
+				err.to_string().contains("not an open frozen release cut"),
+				"{err}"
+			);
+		})
+		.await;
+	});
+}
+
+#[test]
+fn numbered_cut_refresh_fails_closed_on_missing_fork_closed_wrong_number_ambiguous_and_stale_pr_in_dry_run()
+ {
+	let _guard = TEST_ENV_LOCK
+		.lock()
+		.unwrap_or_else(std::sync::PoisonError::into_inner);
+	crate::tests::block_on_in_context(async {
+		let (_origin_dir, repo_dir, m1, _m2) =
+			init_cohort_cut_repo(cohort_cut_mixed_workspace_toml());
+		let root = repo_dir.path();
+
+		let backend_pr = cohort_cut_pr_json(
+			20,
+			Some("backend"),
+			"v1.0.1",
+			"release/backend/v1.0.1",
+			"monochange/release/backend/v1.0.1",
+			&m1,
+			"api@1.0.1",
+		);
+
+		// 1. Missing (404), closed, fork, wrong number, HTTP 500, and missing token — all fail closed in dry-run.
+		{
+			let server = httpmock::MockServer::start_async().await;
+			let loaded = load_cohort_cut_test_config(root, &server.base_url());
+			mock_get_pr(
+				&server,
+				404,
+				404,
+				serde_json::json!({ "message": "Not Found" }),
+			)
+			.await;
+
+			let mut closed_pr = backend_pr.clone();
+			closed_pr["number"] = serde_json::json!(405);
+			closed_pr["state"] = serde_json::json!("closed");
+			mock_get_pr(&server, 405, 200, closed_pr).await;
+
+			let mut fork_pr = backend_pr.clone();
+			fork_pr["number"] = serde_json::json!(406);
+			fork_pr["head"]["repo"]["full_name"] = serde_json::json!("contributor/widgets");
+			mock_get_pr(&server, 406, 200, fork_pr).await;
+
+			let mut wrong_num = backend_pr.clone();
+			wrong_num["number"] = serde_json::json!(999);
+			mock_get_pr(&server, 407, 200, wrong_num).await;
+
+			mock_get_pr(
+				&server,
+				500,
+				500,
+				serde_json::json!({ "message": "Internal Server Error" }),
+			)
+			.await;
+
+			with_github_test_env(async {
+				for (num, expected) in [
+					("404", "was not found"),
+					("405", "is not open"),
+					("406", "forks are not release cuts"),
+					("407", "returned pull request #999"),
+					("500", "500"),
+				] {
+					let mut ctx = cli_context();
+					let err = run_prepare_step_with_inputs(
+						root,
+						&loaded,
+						&[("refresh", "true"), ("pull_request", num)],
+						true,
+						&mut ctx,
+					)
+					.await
+					.expect_err("dry-run numbered lookup must fail closed");
+					assert!(
+						err.to_string().contains(expected),
+						"PR #{num} expected `{expected}`, got: {err}"
+					);
+				}
+			})
+			.await;
+
+			// Unauthorized (401) when token is missing also fails closed in dry-run!
+			mock_get_pr(
+				&server,
+				401,
+				401,
+				serde_json::json!({ "message": "Requires authentication" }),
+			)
+			.await;
+			temp_env::async_with_vars(
+				[("GITHUB_TOKEN", None::<&str>), ("GH_TOKEN", None::<&str>)],
+				async {
+					let mut ctx = cli_context();
+					let err = run_prepare_step_with_inputs(
+						root,
+						&loaded,
+						&[("refresh", "true"), ("pull_request", "401")],
+						true,
+						&mut ctx,
+					)
+					.await
+					.expect_err("auth error must fail closed in dry-run");
+					assert!(
+						err.to_string().contains("401")
+							|| err.to_string().contains("GITHUB_TOKEN")
+							|| err.to_string().contains("token"),
+						"{err}"
+					);
+				},
+			)
+			.await;
+		}
+
+		// 2. Duplicate / ambiguous open cuts for the same owner detected by paginated lookup.
+		{
+			let server = httpmock::MockServer::start_async().await;
+			let loaded = load_cohort_cut_test_config(root, &server.base_url());
+			let dup_pr = cohort_cut_pr_json(
+				21,
+				Some("backend"),
+				"v1.0.2",
+				"release/backend/v1.0.2",
+				"monochange/release/backend/v1.0.2",
+				&m1,
+				"api@1.0.2",
+			);
+			mock_get_pr(&server, 20, 200, backend_pr.clone()).await;
+			mock_cohort_pulls(&server, serde_json::json!([backend_pr.clone(), dup_pr])).await;
+
+			with_github_test_env(async {
+				let mut ctx = cli_context();
+				let err = run_prepare_step_with_inputs(
+					root,
+					&loaded,
+					&[("refresh", "true"), ("pull_request", "20")],
+					true,
+					&mut ctx,
+				)
+				.await
+				.expect_err("duplicate open cuts must fail closed");
+				assert!(
+					err.to_string().contains("more than one open release cut"),
+					"{err}"
+				);
+			})
+			.await;
+		}
+
+		// 3. Stale / vanished PR between numbered GET and paginated list.
+		{
+			let server = httpmock::MockServer::start_async().await;
+			let loaded = load_cohort_cut_test_config(root, &server.base_url());
+			mock_get_pr(&server, 20, 200, backend_pr.clone()).await;
+			mock_cohort_pulls(&server, serde_json::json!([])).await;
+
+			with_github_test_env(async {
+				let mut ctx = cli_context();
+				let err = run_prepare_step_with_inputs(
+					root,
+					&loaded,
+					&[("refresh", "true"), ("pull_request", "20")],
+					true,
+					&mut ctx,
+				)
+				.await
+				.expect_err("vanished PR must fail closed");
+				assert!(
+					err.to_string().contains("no longer listed as the active"),
+					"{err}"
+				);
+			})
+			.await;
+		}
+
+		// 4. Stale / different PR number listed for the same owner.
+		{
+			let server = httpmock::MockServer::start_async().await;
+			let loaded = load_cohort_cut_test_config(root, &server.base_url());
+			let other_pr = cohort_cut_pr_json(
+				25,
+				Some("backend"),
+				"v1.0.1",
+				"release/backend/v1.0.1",
+				"monochange/release/backend/v1.0.1",
+				&m1,
+				"api@1.0.1",
+			);
+			mock_get_pr(&server, 20, 200, backend_pr.clone()).await;
+			mock_cohort_pulls(&server, serde_json::json!([other_pr])).await;
+
+			with_github_test_env(async {
+				let mut ctx = cli_context();
+				let err = run_prepare_step_with_inputs(
+					root,
+					&loaded,
+					&[("refresh", "true"), ("pull_request", "20")],
+					true,
+					&mut ctx,
+				)
+				.await
+				.expect_err("different active PR number must fail closed");
+				assert!(
+					err.to_string().contains(
+						"returned pull request #25 instead of requested pull request #20"
+					),
+					"{err}"
+				);
+			})
+			.await;
+		}
+
+		// 5. Stale / changed PR identity (head SHA changed between numbered GET and paginated list).
+		{
+			let server = httpmock::MockServer::start_async().await;
+			let loaded = load_cohort_cut_test_config(root, &server.base_url());
+			let mut changed_pr = backend_pr.clone();
+			changed_pr["head"]["sha"] =
+				serde_json::json!("ffffffffffffffffffffffffffffffffffffffff");
+			mock_get_pr(&server, 20, 200, backend_pr).await;
+			mock_cohort_pulls(&server, serde_json::json!([changed_pr])).await;
+
+			with_github_test_env(async {
+				let mut ctx = cli_context();
+				let err = run_prepare_step_with_inputs(
+					root,
+					&loaded,
+					&[("refresh", "true"), ("pull_request", "20")],
+					true,
+					&mut ctx,
+				)
+				.await
+				.expect_err("mutated PR identity must fail closed");
+				assert!(err.to_string().contains("changed while verifying"), "{err}");
+			})
+			.await;
+		}
+	});
+}
+
+#[test]
+fn numbered_cut_refresh_preserves_scope_avoids_redundant_http_and_supersedes_only_targeted_pr() {
+	let _guard = TEST_ENV_LOCK
+		.lock()
+		.unwrap_or_else(std::sync::PoisonError::into_inner);
+	crate::tests::block_on_in_context(async {
+		let server = httpmock::MockServer::start_async().await;
+		let (_origin_dir, repo_dir, m1, _m2) =
+			init_cohort_cut_repo(cohort_cut_mixed_workspace_toml());
+		let root = repo_dir.path();
+		let loaded = load_cohort_cut_test_config(root, &server.base_url());
+
+		let default_pr = cohort_cut_pr_json(
+			10,
+			None,
+			"v1.0.1",
+			"release/default/v1.0.1",
+			"monochange/release/v1.0.1",
+			&m1,
+			"cli@1.0.1",
+		);
+		let backend_pr = cohort_cut_pr_json(
+			20,
+			Some("backend"),
+			"v1.0.1",
+			"release/backend/v1.0.1",
+			"monochange/release/backend/v1.0.1",
+			&m1,
+			"api@1.0.1",
+		);
+		let sdk_pr = cohort_cut_pr_json(
+			40,
+			Some("sdk"),
+			"v1.0.1",
+			"release/sdk/v1.0.1",
+			"monochange/release/sdk/v1.0.1",
+			&m1,
+			"sdk@1.0.1",
+		);
+
+		let get_20 = mock_get_pr(&server, 20, 200, backend_pr.clone()).await;
+		let list_open_pulls =
+			mock_cohort_pulls(&server, serde_json::json!([default_pr, backend_pr, sdk_pr])).await;
+
+		// Publish lookup for new backend cut branch `monochange/release/backend/api-v1.1.0` returns empty -> creates PR #25.
+		let list_new_head = server
+			.mock_async(|when, then| {
+				when.method(httpmock::Method::GET)
+					.path("/repos/acme/widgets/pulls")
+					.query_param("state", "open")
+					.query_param("head", "acme:monochange/release/backend/api-v1.1.0");
+				then.status(200).json_body(serde_json::json!([]));
+			})
+			.await;
+		let create_pr_25 = server
+			.mock_async(|when, then| {
+				when.method(httpmock::Method::POST)
+					.path("/repos/acme/widgets/pulls")
+					.body_includes("monochange/release/backend/api-v1.1.0")
+					.body_includes("release/backend/api-v1.1.0");
+				then.status(201).json_body(serde_json::json!({
+					"number": 25,
+					"node_id": "PR_test_25",
+					"html_url": "https://github.com/acme/widgets/pull/25"
+				}));
+			})
+			.await;
+		let labels_25 = server
+			.mock_async(|when, then| {
+				when.method(httpmock::Method::POST)
+					.path("/repos/acme/widgets/issues/25/labels");
+				then.status(200).json_body(serde_json::json!([]));
+			})
+			.await;
+		let supersede_comment_20 = server
+			.mock_async(|when, then| {
+				when.method(httpmock::Method::POST)
+					.path("/repos/acme/widgets/issues/20/comments")
+					.body_includes("#25");
+				then.status(201).json_body(serde_json::json!({ "id": 1 }));
+			})
+			.await;
+		let supersede_close_20 = server
+			.mock_async(|when, then| {
+				when.method(httpmock::Method::PATCH)
+					.path("/repos/acme/widgets/pulls/20")
+					.body_includes("\"state\":\"closed\"");
+				then.status(200).json_body(serde_json::json!({
+					"number": 20,
+					"node_id": "PR_test_20",
+					"html_url": "https://github.com/acme/widgets/pull/20"
+				}));
+			})
+			.await;
+		let sibling_touch = server
+			.mock_async(|when, then| {
+				when.path_matches(
+					regex::Regex::new(r"^/repos/acme/widgets/(pulls|issues)/(10|40)").unwrap(),
+				)
+				.method(httpmock::Method::PATCH);
+				then.status(500).body("sibling PR must not be touched");
+			})
+			.await;
+		let sticky_banner_patch_20 = server
+			.mock_async(|when, then| {
+				when.method(httpmock::Method::PATCH)
+					.path("/repos/acme/widgets/pulls/20")
+					.body_includes("`/refresh-backend`");
+				then.status(200).json_body(serde_json::json!({
+					"number": 20,
+					"node_id": "PR_test_20",
+					"html_url": "https://github.com/acme/widgets/pull/20"
+				}));
+			})
+			.await;
+
+		let backend = monochange_core::cohort::CohortSelector::named("backend").unwrap();
+		let sdk = monochange_core::cohort::CohortSelector::named("sdk").unwrap();
+
+		with_github_test_env(async {
+			// A. Sticky mode without `--refresh` updates PR #20 banner only.
+			let mut sticky_ctx = cli_context();
+			run_open_step(
+				root,
+				&loaded,
+				&[("cohort", "backend")],
+				false,
+				&mut sticky_ctx,
+			)
+			.await
+			.unwrap();
+			assert!(
+				sticky_ctx
+					.release_request_result
+					.as_deref()
+					.is_some_and(|result| result.contains("#20") && result.contains("banner"))
+			);
+			sticky_banner_patch_20.assert_calls_async(1).await;
+			let list_calls_after_sticky = list_open_pulls.calls_async().await;
+
+			// B. Numbered refresh across Prepare -> Commit -> Open (command-level inputs, NO `--cohort`):
+			// only ONE GET /pulls/20 and ONE paginated GET /pulls across the entire workflow!
+			let mut ctx = cli_context();
+			ctx.inputs
+				.insert("refresh".to_string(), vec!["true".to_string()]);
+			ctx.inputs
+				.insert("pull_request".to_string(), vec!["20".to_string()]);
+
+			let inferred = run_prepare_numbered_preflight(root, &loaded, &[], false, &mut ctx)
+				.await
+				.unwrap();
+			assert_eq!(inferred, backend);
+			assert_eq!(ctx.active_cohort, Some(backend.clone()));
+			assert_eq!(
+				ctx.cut_context
+					.numbered_refresh_target
+					.as_ref()
+					.map(|target| target.number),
+				Some(20)
+			);
+			get_20.assert_calls_async(1).await;
+			list_open_pulls
+				.assert_calls_async(list_calls_after_sticky + 1)
+				.await;
+
+			// Populate prepared release for `backend` with bumped version `1.1.0` (changes cut branch).
+			ctx.prepared_cohort = Some(backend.clone());
+			ctx.prepared_release = Some(cohort_prepared_release_for("api", "1.1.0"));
+			ctx.originating_command = Some("release".to_string());
+
+			// Dry-run CommitRelease reuses cached verified #20 with ZERO additional HTTP calls.
+			run_commit_step(root, &loaded, &[], ReleaseBackend::Local, true, &mut ctx)
+				.await
+				.unwrap();
+			assert!(ctx.release_commit_report.is_some());
+			get_20.assert_calls_async(1).await;
+			list_open_pulls
+				.assert_calls_async(list_calls_after_sticky + 1)
+				.await;
+
+			// Live OpenReleaseRequest rechecks the owner's unique open PR once (no redundant GET /pulls/20),
+			// opens #25 on `monochange/release/backend/api-v1.1.0`, and supersedes ONLY #20.
+			run_open_step(root, &loaded, &[], false, &mut ctx)
+				.await
+				.unwrap();
+			assert!(
+				ctx.release_request_result
+					.as_deref()
+					.is_some_and(|result| result.contains("#25") && result.contains("created")),
+				"{:?}",
+				ctx.release_request_result
+			);
+			get_20.assert_calls_async(1).await;
+			list_open_pulls
+				.assert_calls_async(list_calls_after_sticky + 2)
+				.await;
+			list_new_head.assert_calls_async(1).await;
+			create_pr_25.assert_calls_async(1).await;
+			labels_25.assert_calls_async(1).await;
+			supersede_comment_20.assert_calls_async(1).await;
+			supersede_close_20.assert_calls_async(1).await;
+			sibling_touch.assert_calls_async(0).await;
+
+			// C. Mismatched cached or prepared owner fail-closed checks:
+			// 1) Cache hit with mismatched `prepared_cohort`.
+			let mut bad_prepared = ctx.clone();
+			bad_prepared.prepared_cohort = Some(sdk.clone());
+			let err = run_commit_step(
+				root,
+				&loaded,
+				&[],
+				ReleaseBackend::Local,
+				true,
+				&mut bad_prepared,
+			)
+			.await
+			.expect_err("mismatched prepared owner must fail closed on cache hit");
+			assert!(
+				err.to_string()
+					.contains("does not match prepared release cohort `sdk`"),
+				"{err}"
+			);
+
+			// 2) Cache hit with contradictory explicit `--cohort sdk`.
+			let mut bad_explicit = ctx.clone();
+			let err = run_open_step(root, &loaded, &[("cohort", "sdk")], true, &mut bad_explicit)
+				.await
+				.expect_err("contradictory explicit cohort must fail closed on cache hit");
+			assert!(
+				err.to_string().contains("contradicts `--cohort sdk`"),
+				"{err}"
+			);
+
+			// 3) Inconsistent cached numbered state (missing active PR or sticky banner set).
+			let mut missing_pr_cache = ctx.clone();
+			missing_pr_cache.cut_context.active_cut_pr = None;
+			let err = run_open_step(root, &loaded, &[], true, &mut missing_pr_cache)
+				.await
+				.expect_err("incomplete cache must fail closed");
+			assert!(
+				err.to_string().contains("missing the active pull request"),
+				"{err}"
+			);
+
+			let mut stale_sticky_cache = ctx.clone();
+			stale_sticky_cache.cut_context.sticky_banner_body = Some("stale".to_string());
+			let err = run_open_step(root, &loaded, &[], true, &mut stale_sticky_cache)
+				.await
+				.expect_err("sticky banner in numbered cache must fail closed");
+			assert!(err.to_string().contains("stale or inconsistent"), "{err}");
+
+			// 4) Fresh consumer lookup against mismatched `prepared_cohort` (`sdk`).
+			let mut fresh_prepared_mismatch = cli_context();
+			fresh_prepared_mismatch.prepared_cohort = Some(sdk.clone());
+			fresh_prepared_mismatch.prepared_release =
+				Some(cohort_prepared_release_for("sdk", "1.0.1"));
+			let err = run_open_step(
+				root,
+				&loaded,
+				&[("refresh", "true"), ("pull_request", "20")],
+				true,
+				&mut fresh_prepared_mismatch,
+			)
+			.await
+			.expect_err("fresh lookup must reject mismatched prepared owner");
+			assert!(
+				err.to_string()
+					.contains("does not match prepared release cohort `sdk`"),
+				"{err}"
+			);
+
+			// 5) Fresh consumer lookup against mismatched cached `cut_context.cohort` (`sdk`).
+			let mut fresh_cached_mismatch = cli_context();
+			fresh_cached_mismatch.cut_context.cohort = Some(sdk);
+			let err = run_open_step(
+				root,
+				&loaded,
+				&[("refresh", "true"), ("pull_request", "20")],
+				true,
+				&mut fresh_cached_mismatch,
+			)
+			.await
+			.expect_err("fresh lookup must reject mismatched cached owner");
+			assert!(
+				err.to_string()
+					.contains("does not match cached release cut cohort `sdk`"),
+				"{err}"
+			);
+
+			// 6) Fresh consumer lookup against mismatched cached `active_cut_pr` number (#99 vs #20).
+			let mut fresh_pr_mismatch = cli_context();
+			fresh_pr_mismatch.cut_context.cohort = Some(backend.clone());
+			fresh_pr_mismatch.cut_context.active_cut_pr =
+				Some(monochange_core::ActiveCutPullRequest {
+					number: 99,
+					head_branch: "monochange/release/backend/v1.0.0".to_string(),
+					base_branch: "release/backend/v1.0.0".to_string(),
+					title: "old".to_string(),
+					body: String::new(),
+					url: "https://github.com/acme/widgets/pull/99".to_string(),
+					head_sha: None,
+				});
+			let err = run_open_step(
+				root,
+				&loaded,
+				&[("refresh", "true"), ("pull_request", "20")],
+				true,
+				&mut fresh_pr_mismatch,
+			)
+			.await
+			.expect_err("fresh lookup must reject mismatched cached PR number");
+			assert!(
+				err.to_string().contains(
+					"targets pull request #99, which does not match requested pull request #20"
+				),
+				"{err}"
+			);
+
+			// 7) Preflight guard fails closed if called with mismatched numbered_refresh_pr.
+			let preflight_cmd = synthetic_step_command_definition("prepare-release").unwrap();
+			let empty_inputs = BTreeMap::new();
+			let preflight_state = step_state(root, &loaded, &preflight_cmd, &empty_inputs, true);
+			let mut bad_preflight_ctx = cli_context();
+			let err = prepare_release_cut_preflight(
+				&preflight_state,
+				&mut bad_preflight_ctx,
+				&backend,
+				true,
+				true,
+				None,
+				Some(20),
+			)
+			.await
+			.expect_err("preflight with unverified numbered_refresh_pr must fail closed");
+			assert!(err.to_string().contains("missing or mismatched"), "{err}");
+
+			// 8) Standalone consumer CommitRelease & OpenReleaseRequest with `--refresh --pull-request 20`
+			//    infers `backend` from PR #20 and preserves cohort scope.
+			let mut standalone_ctx = cli_context();
+			standalone_ctx.cut_context.cohort = Some(backend.clone());
+			standalone_ctx.cut_context.cut_base_commit =
+				Some(run_test_git(root, &["rev-parse", "HEAD"]));
+			standalone_ctx.prepared_cohort = Some(backend.clone());
+			standalone_ctx.prepared_release = Some(cohort_prepared_release_for("api", "1.0.1"));
+			standalone_ctx.originating_command = Some("release".to_string());
+			run_commit_step(
+				root,
+				&loaded,
+				&[("refresh", "true"), ("pull_request", "20")],
+				ReleaseBackend::Local,
+				true,
+				&mut standalone_ctx,
+			)
+			.await
+			.unwrap();
+			assert_eq!(
+				standalone_ctx
+					.cut_context
+					.numbered_refresh_target
+					.as_ref()
+					.map(|target| target.number),
+				Some(20)
+			);
+			assert!(standalone_ctx.release_commit_report.is_some());
+
+			run_open_step(
+				root,
+				&loaded,
+				&[("refresh", "true"), ("pull_request", "20")],
+				true,
+				&mut standalone_ctx,
+			)
+			.await
+			.unwrap();
+			assert_eq!(
+				standalone_ctx
+					.release_request
+					.as_ref()
+					.map(|req| req.head_branch.as_str()),
+				Some("monochange/release/backend/api-v1.0.1")
+			);
+			supersede_comment_20.assert_calls_async(1).await;
+			supersede_close_20.assert_calls_async(1).await;
+		})
+		.await;
+	});
+}
+
+#[test]
+fn numbered_cut_refresh_works_end_to_end_for_unconfigured_github_cut_command() {
+	let _guard = TEST_ENV_LOCK
+		.lock()
+		.unwrap_or_else(std::sync::PoisonError::into_inner);
+	crate::tests::block_on_in_context(async {
+		let server = httpmock::MockServer::start_async().await;
+		let (_origin_dir, repo_dir, m1, _m2) = init_cut_repo_with_origin("head");
+		let root = repo_dir.path();
+		let configuration = load_cut_test_config(root, &server.base_url());
+
+		let old_pr = cohort_cut_pr_json(
+			15,
+			None,
+			"v1.0.1",
+			"release/v1.0.1",
+			"monochange/release/v1.0.1",
+			&m1,
+			"core@1.0.1",
+		);
+		let get_15 = mock_get_pr(&server, 15, 200, old_pr.clone()).await;
+		let list_open = mock_cohort_pulls(&server, serde_json::json!([old_pr])).await;
+		let list_v2 = server
+			.mock_async(|when, then| {
+				when.method(httpmock::Method::GET)
+					.path("/repos/acme/widgets/pulls")
+					.query_param("state", "open")
+					.query_param("head", "acme:monochange/release/v2.0.0");
+				then.status(200).json_body(serde_json::json!([]));
+			})
+			.await;
+		let create_16 = server
+			.mock_async(|when, then| {
+				when.method(httpmock::Method::POST)
+					.path("/repos/acme/widgets/pulls")
+					.body_includes("monochange/release/v2.0.0")
+					.body_includes("release/v2.0.0");
+				then.status(201).json_body(serde_json::json!({
+					"number": 16,
+					"node_id": "PR_test_16",
+					"html_url": "https://github.com/acme/widgets/pull/16"
+				}));
+			})
+			.await;
+		let labels_16 = server
+			.mock_async(|when, then| {
+				when.method(httpmock::Method::POST)
+					.path("/repos/acme/widgets/issues/16/labels");
+				then.status(200).json_body(serde_json::json!([]));
+			})
+			.await;
+		let supersede_comment_15 = server
+			.mock_async(|when, then| {
+				when.method(httpmock::Method::POST)
+					.path("/repos/acme/widgets/issues/15/comments")
+					.body_includes("#16");
+				then.status(201).json_body(serde_json::json!({ "id": 1 }));
+			})
+			.await;
+		let supersede_close_15 = server
+			.mock_async(|when, then| {
+				when.method(httpmock::Method::PATCH)
+					.path("/repos/acme/widgets/pulls/15")
+					.body_includes("\"state\":\"closed\"");
+				then.status(200).json_body(serde_json::json!({
+					"number": 15,
+					"node_id": "PR_test_15",
+					"html_url": "https://github.com/acme/widgets/pull/15"
+				}));
+			})
+			.await;
+
+		// Standard multi-step command WITHOUT declaring `refresh` or `pull_request` in `inputs`.
+		let release_cmd = CliCommandDefinition {
+			name: "release".to_string(),
+			help_text: Some("Cut release".to_string()),
+			inputs: Vec::new(),
+			steps: vec![
+				CliStepDefinition::PrepareRelease {
+					name: None,
+					when: None,
+					always_run: false,
+					allow_empty_changesets: false,
+					inputs: BTreeMap::new(),
+				},
+				CliStepDefinition::CommitRelease {
+					name: None,
+					when: None,
+					always_run: false,
+					no_verify: true,
+					update_release_json: false,
+					stage_all: false,
+					commit_backend: ReleaseBackend::Local,
+					hosted_auth: monochange_core::HostedCommitAuth::default(),
+					hosted_url: None,
+					oidc_audience: None,
+					inputs: BTreeMap::new(),
+				},
+				CliStepDefinition::OpenReleaseRequest {
+					name: None,
+					when: None,
+					always_run: false,
+					no_verify: true,
+					stage_all: false,
+					backend: ReleaseBackend::Local,
+					hosted_auth: monochange_core::HostedCommitAuth::default(),
+					hosted_url: None,
+					inputs: BTreeMap::new(),
+				},
+			],
+			dry_run: false,
+		};
+
+		with_github_test_env(async {
+			let mut inputs = format_input("json");
+			inputs.insert("refresh".to_string(), vec!["true".to_string()]);
+			inputs.insert("pull_request".to_string(), vec!["15".to_string()]);
+			let output = execute_cli_command_with_options(
+				root,
+				&configuration,
+				&release_cmd,
+				ExecuteCliCommandOptions {
+					dry_run: false,
+					quiet: true,
+					show_diff: false,
+					inputs,
+					prepared_release_path: None,
+					progress_format: ProgressFormat::Auto,
+					progress: None,
+				},
+			)
+			.await
+			.unwrap();
+			let json: serde_json::Value = serde_json::from_str(&output).unwrap();
+			assert_eq!(json["manifest"]["version"], serde_json::json!("2.0.0"));
+			assert_eq!(
+				json["release_commit"]["status"],
+				serde_json::json!("completed")
+			);
+			assert_eq!(
+				json["release_request"]["head_branch"],
+				serde_json::json!("monochange/release/v2.0.0")
+			);
+			assert_eq!(
+				json["release_request"]["base_branch"],
+				serde_json::json!("release/v2.0.0")
+			);
+		})
+		.await;
+
+		// Exactly ONE GET /pulls/15 across all 3 steps, plus 1 live recheck before each writing step (Commit + Open)!
+		get_15.assert_calls_async(1).await;
+		list_open.assert_calls_async(3).await;
+		list_v2.assert_calls_async(1).await;
+		create_16.assert_calls_async(1).await;
+		labels_16.assert_calls_async(1).await;
+		supersede_comment_15.assert_calls_async(1).await;
+		supersede_close_15.assert_calls_async(1).await;
+	});
+}
+
+#[test]
+fn numbered_cut_refresh_rechecks_live_pr_before_writes_and_handles_own_commit_sha() {
+	let _guard = TEST_ENV_LOCK
+		.lock()
+		.unwrap_or_else(std::sync::PoisonError::into_inner);
+	crate::tests::block_on_in_context(Box::pin(async {
+		let backend = monochange_core::cohort::CohortSelector::named("backend").unwrap();
+
+		// 1. PR closed between PrepareRelease and live CommitRelease -> fails closed with zero git/hosted writes.
+		{
+			let server = httpmock::MockServer::start_async().await;
+			let hosted_server = httpmock::MockServer::start_async().await;
+			let (_origin_dir, repo_dir, m1, m2) =
+				init_cohort_cut_repo(cohort_cut_mixed_workspace_toml());
+			let root = repo_dir.path();
+			let loaded = load_cohort_cut_test_config(root, &server.base_url());
+			let backend_pr = cohort_cut_pr_json(
+				20,
+				Some("backend"),
+				"api-v1.0.1",
+				"release/backend/api-v1.0.1",
+				"monochange/release/backend/api-v1.0.1",
+				&m1,
+				"api@1.0.1",
+			);
+			let get_20 = mock_get_pr(&server, 20, 200, backend_pr.clone()).await;
+			let open_mock = mock_cohort_pulls(&server, serde_json::json!([backend_pr])).await;
+			let hosted_commit_mock = hosted_server
+				.mock_async(|when, then| {
+					when.any_request();
+					then.status(500).body("hosted commit must not be called");
+				})
+				.await;
+
+			with_github_test_env(Box::pin(async {
+				let mut ctx = cli_context();
+				ctx.inputs
+					.insert("refresh".to_string(), vec!["true".to_string()]);
+				ctx.inputs
+					.insert("pull_request".to_string(), vec!["20".to_string()]);
+				let inferred = run_prepare_numbered_preflight(root, &loaded, &[], false, &mut ctx)
+					.await
+					.unwrap();
+				assert_eq!(inferred, backend);
+				ctx.prepared_cohort = Some(backend.clone());
+				ctx.prepared_release = Some(cohort_prepared_release_for("api", "1.1.0"));
+				ctx.originating_command = Some("release".to_string());
+
+				// PR #20 is closed before CommitRelease runs!
+				open_mock.delete_async().await;
+				let closed_list = mock_cohort_pulls(&server, serde_json::json!([])).await;
+
+				let mut hosted_ctx = ctx.clone();
+				let hosted_url = hosted_server.base_url();
+				let err = Box::pin(run_commit_step(
+					root,
+					&loaded,
+					&[
+						("commit_backend", "hosted"),
+						("hosted_auth", "token"),
+						("hosted_url", &hosted_url),
+					],
+					ReleaseBackend::Hosted,
+					false,
+					&mut hosted_ctx,
+				))
+				.await
+				.expect_err("closed PR must fail live hosted CommitRelease");
+				assert!(
+					err.to_string().contains("no longer listed as the active"),
+					"{err}"
+				);
+				assert!(hosted_ctx.release_commit_report.is_none());
+				hosted_commit_mock.assert_calls_async(0).await;
+
+				let err = Box::pin(run_commit_step(
+					root,
+					&loaded,
+					&[],
+					ReleaseBackend::Local,
+					false,
+					&mut ctx,
+				))
+				.await
+				.expect_err("closed PR must fail live local CommitRelease");
+				assert!(
+					err.to_string().contains("no longer listed as the active"),
+					"{err}"
+				);
+				assert!(ctx.release_commit_report.is_none());
+				assert_eq!(run_test_git(root, &["rev-parse", "HEAD"]), m2);
+				assert!(
+					run_test_git(root, &["branch", "--list", "release/backend/*"]).is_empty(),
+					"no cut branch should be created after failed recheck"
+				);
+				closed_list.assert_calls_async(2).await;
+				get_20.assert_calls_async(1).await;
+			}))
+			.await;
+		}
+
+		// 2. Replaced PR, retargeted/mutated PR, or unexpected external head SHA push before live OpenReleaseRequest
+		//    must fail closed with ZERO branch pushes, PR writes, or supersedes.
+		for (case_name, expected_msg) in [
+			(
+				"replaced",
+				"returned pull request #21 instead of requested pull request #20",
+			),
+			("retargeted", "changed while verifying"),
+			("external_push", "changed while verifying"),
+		] {
+			let server = httpmock::MockServer::start_async().await;
+			let (origin_dir, repo_dir, m1, _m2) =
+				init_cohort_cut_repo(cohort_cut_mixed_workspace_toml());
+			let root = repo_dir.path();
+			let loaded = load_cohort_cut_test_config(root, &server.base_url());
+			let backend_pr = cohort_cut_pr_json(
+				20,
+				Some("backend"),
+				"api-v1.0.1",
+				"release/backend/api-v1.0.1",
+				"monochange/release/backend/api-v1.0.1",
+				&m1,
+				"api@1.0.1",
+			);
+			let get_20 = mock_get_pr(&server, 20, 200, backend_pr.clone()).await;
+			let open_mock =
+				mock_cohort_pulls(&server, serde_json::json!([backend_pr.clone()])).await;
+			let any_write = server
+				.mock_async(|when, then| {
+					when.method(httpmock::Method::POST);
+					then.status(500).body("must not write on stale PR");
+				})
+				.await;
+			let any_patch = server
+				.mock_async(|when, then| {
+					when.method(httpmock::Method::PATCH);
+					then.status(500).body("must not patch/close on stale PR");
+				})
+				.await;
+
+			with_github_test_env(Box::pin(async {
+				let mut ctx = cli_context();
+				ctx.inputs
+					.insert("refresh".to_string(), vec!["true".to_string()]);
+				ctx.inputs
+					.insert("pull_request".to_string(), vec!["20".to_string()]);
+				let _ = run_prepare_numbered_preflight(root, &loaded, &[], false, &mut ctx)
+					.await
+					.unwrap();
+				ctx.prepared_cohort = Some(backend.clone());
+				ctx.prepared_release = Some(cohort_prepared_release_for("api", "1.1.0"));
+				ctx.originating_command = Some("release".to_string());
+				ctx.release_commit_report = Some(CommitReleaseReport {
+					subject: "chore(release): prepare release".to_string(),
+					body: String::new(),
+					commit: Some("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".to_string()),
+					verified: Some(true),
+					tracked_paths: Vec::new(),
+					dry_run: false,
+					status: "completed".to_string(),
+				});
+
+				open_mock.delete_async().await;
+				let drifted_pr = match case_name {
+					"replaced" => {
+						cohort_cut_pr_json(
+							21,
+							Some("backend"),
+							"api-v1.0.1",
+							"release/backend/api-v1.0.1",
+							"monochange/release/backend/api-v1.0.1",
+							&m1,
+							"api@1.0.1",
+						)
+					}
+					"retargeted" => {
+						cohort_cut_pr_json(
+							20,
+							Some("backend"),
+							"api-v1.0.2",
+							"release/backend/api-v1.0.2",
+							"monochange/release/backend/api-v1.0.2",
+							&m1,
+							"api@1.0.2",
+						)
+					}
+					_ => {
+						let mut pushed = backend_pr.clone();
+						pushed["head"]["sha"] =
+							serde_json::json!("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb");
+						pushed
+					}
+				};
+				let drift_mock = mock_cohort_pulls(&server, serde_json::json!([drifted_pr])).await;
+
+				let err = Box::pin(run_open_step(root, &loaded, &[], false, &mut ctx))
+					.await
+					.expect_err(
+						"drifted PR must fail closed before live OpenReleaseRequest writes",
+					);
+				assert!(
+					err.to_string().contains(expected_msg),
+					"{case_name}: expected `{expected_msg}`, got: {err}"
+				);
+				assert!(ctx.release_request_result.is_none());
+				drift_mock.assert_calls_async(1).await;
+				get_20.assert_calls_async(1).await;
+				any_write.assert_calls_async(0).await;
+				any_patch.assert_calls_async(0).await;
+				assert_eq!(
+					run_test_git(origin_dir.path(), &["branch", "--list", "release/*"]),
+					"",
+					"{case_name}: no frozen cut branch should be pushed to origin"
+				);
+				assert_eq!(
+					run_test_git(origin_dir.path(), &["branch", "--list", "monochange/*"]),
+					"",
+					"{case_name}: no release head branch should be pushed to origin"
+				);
+			}))
+			.await;
+		}
+
+		// 3. Legitimate head SHA update written by our own CommitRelease step is accepted by live OpenReleaseRequest.
+		{
+			let server = httpmock::MockServer::start_async().await;
+			let (_origin_dir, repo_dir, m1, _m2) =
+				init_cohort_cut_repo(cohort_cut_mixed_workspace_toml());
+			let root = repo_dir.path();
+			let loaded = load_cohort_cut_test_config(root, &server.base_url());
+			let own_commit_sha = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+			let backend_pr = cohort_cut_pr_json(
+				20,
+				Some("backend"),
+				"api-v1.0.1",
+				"release/backend/api-v1.0.1",
+				"monochange/release/backend/api-v1.0.1",
+				&m1,
+				"api@1.0.1",
+			);
+			let get_20 = mock_get_pr(&server, 20, 200, backend_pr.clone()).await;
+			let open_mock =
+				mock_cohort_pulls(&server, serde_json::json!([backend_pr.clone()])).await;
+
+			let mut updated_by_commit = backend_pr;
+			updated_by_commit["head"]["sha"] = serde_json::json!(own_commit_sha);
+
+			let list_same_head = server
+				.mock_async(|when, then| {
+					when.method(httpmock::Method::GET)
+						.path("/repos/acme/widgets/pulls")
+						.query_param("state", "open")
+						.query_param("head", "acme:monochange/release/backend/api-v1.0.1");
+					then.status(200).json_body(serde_json::json!([{
+						"number": 20,
+						"node_id": "PR_test_20",
+						"title": "chore(release): prepare release api-v1.0.1 (backend)",
+						"html_url": "https://github.com/acme/widgets/pull/20",
+						"head": { "ref": "monochange/release/backend/api-v1.0.1", "sha": own_commit_sha },
+						"base": { "ref": "release/backend/api-v1.0.1" }
+					}]));
+				})
+				.await;
+			let update_pr_20 = server
+				.mock_async(|when, then| {
+					when.method(httpmock::Method::PATCH)
+						.path("/repos/acme/widgets/pulls/20")
+						.body_includes("api-v1.0.1");
+					then.status(200).json_body(serde_json::json!({
+						"number": 20,
+						"node_id": "PR_test_20",
+						"html_url": "https://github.com/acme/widgets/pull/20"
+					}));
+				})
+				.await;
+			let labels_20 = server
+				.mock_async(|when, then| {
+					when.method(httpmock::Method::POST)
+						.path("/repos/acme/widgets/issues/20/labels");
+					then.status(200).json_body(serde_json::json!([]));
+				})
+				.await;
+			let supersede_20 = server
+				.mock_async(|when, then| {
+					when.method(httpmock::Method::POST)
+						.path("/repos/acme/widgets/issues/20/comments");
+					then.status(500)
+						.body("same-branch refresh must not supersede");
+				})
+				.await;
+
+			with_github_test_env(Box::pin(async {
+				let mut ctx = cli_context();
+				ctx.inputs
+					.insert("refresh".to_string(), vec!["true".to_string()]);
+				ctx.inputs
+					.insert("pull_request".to_string(), vec!["20".to_string()]);
+				let _ = run_prepare_numbered_preflight(root, &loaded, &[], false, &mut ctx)
+					.await
+					.unwrap();
+				ctx.prepared_cohort = Some(backend.clone());
+				ctx.prepared_release = Some(cohort_prepared_release_for("api", "1.0.1"));
+				ctx.originating_command = Some("release".to_string());
+				ctx.release_commit_report = Some(CommitReleaseReport {
+					subject: "chore(release): prepare release".to_string(),
+					body: String::new(),
+					commit: Some(own_commit_sha.to_string()),
+					verified: Some(true),
+					tracked_paths: Vec::new(),
+					dry_run: false,
+					status: "completed".to_string(),
+				});
+
+				// GitHub now reflects our own CommitRelease SHA on PR #20.
+				open_mock.delete_async().await;
+				let recheck_mock =
+					mock_cohort_pulls(&server, serde_json::json!([updated_by_commit])).await;
+
+				Box::pin(run_open_step(root, &loaded, &[], false, &mut ctx))
+					.await
+					.unwrap();
+				assert!(
+					ctx.release_request_result
+						.as_deref()
+						.is_some_and(|result| result.contains("#20") && result.contains("updated")),
+					"{:?}",
+					ctx.release_request_result
+				);
+				assert_eq!(
+					ctx.cut_context
+						.numbered_refresh_target
+						.as_ref()
+						.and_then(|target| target.head_sha.as_deref()),
+					Some(own_commit_sha)
+				);
+				get_20.assert_calls_async(1).await;
+				recheck_mock.assert_calls_async(1).await;
+				list_same_head.assert_calls_async(1).await;
+				update_pr_20.assert_calls_async(1).await;
+				labels_20.assert_calls_async(1).await;
+				supersede_20.assert_calls_async(0).await;
+			}))
+			.await;
+		}
+	}));
 }
