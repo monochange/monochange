@@ -5,6 +5,7 @@
 # Usage:
 #   ./scripts/mutation-testing.sh [crate-name]
 #   ./scripts/mutation-testing.sh --all
+#   ./scripts/mutation-testing.sh --cohorts
 
 set -euo pipefail
 
@@ -32,6 +33,17 @@ CRATES=(
 	monochange
 )
 
+# Files that plan, name, and sync release cohorts. `--cohorts` mutates only these,
+# because a run over all of `monochange` reaches its timeout before most of them.
+COHORT_FILES=(
+	crates/monochange_core/src/cohort.rs
+	crates/monochange_config/src/cohort.rs
+	crates/monochange_hosting/src/cohort.rs
+	crates/monochange_github/src/cohort.rs
+	crates/monochange/src/cohort*.rs
+	crates/monochange/src/release_cut.rs
+)
+
 # Crates with many mutants need more time.
 get_timeout() {
 	local crate="$1"
@@ -44,14 +56,15 @@ get_timeout() {
 	esac
 }
 
+# Usage: run_mutants <crate> [timeout-seconds] [cargo-mutants options...]
 run_mutants() {
 	local crate="$1"
-	local timeout_seconds
-	timeout_seconds=$(get_timeout "$crate")
+	local timeout_seconds="${2:-$(get_timeout "$crate")}"
+	local options=("${@:3}")
 
 	echo "=== Running mutants for $crate (timeout: ${timeout_seconds}s) ==="
 
-	if timeout "$timeout_seconds" cargo mutants -p "$crate" --no-shuffle --output "$REPORT_DIR/$crate" 2>&1 | tee -a "$REPORT_DIR/$crate.out"; then
+	if timeout "$timeout_seconds" cargo mutants -p "$crate" --no-shuffle --output "$REPORT_DIR/$crate" "${options[@]}" </dev/null 2>&1 | tee -a "$REPORT_DIR/$crate.out"; then
 		echo "ok       $crate"
 	else
 		local exit_code=$?
@@ -68,6 +81,18 @@ run_mutants() {
 if [ "${1:-}" = "--all" ] || [ -z "${1:-}" ]; then
 	for crate in "${CRATES[@]}"; do
 		run_mutants "$crate"
+	done
+elif [ "$1" = "--cohorts" ]; then
+	for crate in monochange_core monochange_config monochange_hosting monochange_github monochange; do
+		files=()
+
+		for file in "${COHORT_FILES[@]}"; do
+			case "$file" in
+			"crates/$crate/"*) files+=(--file "$file") ;;
+			esac
+		done
+
+		run_mutants "$crate" "${MUTANTS_COHORT_TIMEOUT:-21600}" "${files[@]}"
 	done
 else
 	run_mutants "$1"
