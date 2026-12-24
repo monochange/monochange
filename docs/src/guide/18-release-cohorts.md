@@ -180,6 +180,13 @@ sdk-rust:
 
 This handoff waits in `.changeset/` like any other changeset, and the SDK's next release includes it.
 
+If the backend uses [frozen cuts](#mix-rolling-and-frozen-releases), its release is not on `main` yet, and neither is the handoff. Both arrive when you merge the sync pull request. Until then, the SDK can release its own changes, but not the new `api-types`. `monochange cohorts list` shows what waits:
+
+```text
+Handoffs waiting for the sync pull request (1)
+  sdk: .changeset/handoff-3f2a9c1b7d5e8046.md from backend/v1.5.0
+```
+
 The cohort that **depends on** the other one decides what happens, with `cross_cohort_bumps`:
 
 <!-- {=releaseCohortBumpPolicies} -->
@@ -198,7 +205,7 @@ The cohort that **depends on** the other one decides what happens, with `cross_c
 
 ### Release them in the right order
 
-If the SDK needs a change that the backend has not released yet, release the backend first. The SDK's release pull request lists what it waits for:
+If the SDK needs a change that the backend has not released yet, release the backend first. If the backend uses frozen cuts, also merge the sync pull request before you release the SDK. The SDK's release pull request lists what it waits for:
 
 ```markdown
 - cohort: `sdk`

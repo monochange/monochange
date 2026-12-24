@@ -2187,7 +2187,8 @@ Prints each cohort's `id`, `members` (owners), `pending_changesets` (count and p
 the consuming cohort), and `latest`. Omitted `[cohort.<id>.pull_requests]` fields inherit \
 `[source.pull_requests]` (`enabled`, `base`, `branch_prefix`, and `sync` stay global). \
 Changesets that a published cut already released are not pending, even before the sync \
-pull request removes them.",
+pull request removes them. `waiting_handoffs` lists the handoff changesets of published cuts, \
+which become pending when the sync pull request is merged. It is omitted when there are none.",
 				)
 				.arg(format_arg(DATA_OUTPUT_FORMATS)),
 		)

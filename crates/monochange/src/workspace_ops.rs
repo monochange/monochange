@@ -2241,6 +2241,8 @@ fn workspace_needs_tag_seeding_with_loaded(
 async fn seed_versions_from_release_tags(
 	root: &Path,
 	loaded: &monochange_config::LoadedWorkspaceConfiguration,
+	cohort: &CohortSelector,
+	unsynced: &[release_cut::PublishedReleaseRecord],
 	discovery: &mut DiscoveryReport,
 ) {
 	if !workspace_needs_tag_seeding_with_loaded(loaded, discovery) {
@@ -2248,11 +2250,46 @@ async fn seed_versions_from_release_tags(
 	}
 
 	let sorted_tags = load_sorted_tags(root).await;
+	seed_cohort_versions_from_tag_list(loaded, cohort, unsynced, &sorted_tags, discovery);
+}
+
+/// Seed the versions that a release of `cohort` starts from.
+///
+/// The cohort continues from its newest tag. Another cohort only counts with the
+/// version that is checked out: a published cut that is not synced yet would
+/// otherwise raise dependency constraints to a version the workspace does not
+/// have.
+fn seed_cohort_versions_from_tag_list(
+	loaded: &monochange_config::LoadedWorkspaceConfiguration,
+	cohort: &CohortSelector,
+	unsynced: &[release_cut::PublishedReleaseRecord],
+	sorted_tags: &[String],
+	discovery: &mut DiscoveryReport,
+) {
+	let is_selected =
+		|owner_id: &str| !loaded.has_cohorts() || loaded.cohort_for_owner(owner_id) == cohort.id();
+	let unsynced_tags = unsynced
+		.iter()
+		.flat_map(|published| &published.record.release_targets)
+		.map(|target| target.tag_name.as_str())
+		.collect::<BTreeSet<_>>();
+	let synced_tags = sorted_tags
+		.iter()
+		.filter(|tag| !unsynced_tags.contains(tag.as_str()))
+		.cloned()
+		.collect::<Vec<_>>();
+
 	seed_versions_from_tag_list_with_owner_strategy(
 		&loaded.configuration,
 		discovery,
-		&sorted_tags,
-		|owner_id| owner_uses_cut_strategy(loaded, owner_id),
+		|owner_id| {
+			if is_selected(owner_id) {
+				sorted_tags
+			} else {
+				&synced_tags
+			}
+		},
+		|owner_id| is_selected(owner_id) && owner_uses_cut_strategy(loaded, owner_id),
 	);
 }
 
@@ -2316,18 +2353,21 @@ pub(crate) fn seed_versions_from_tag_list(
 	sorted_tags: &[String],
 ) {
 	let global_cut_strategy = source_uses_cut_strategy(configuration);
-	seed_versions_from_tag_list_with_owner_strategy(configuration, discovery, sorted_tags, |_| {
-		global_cut_strategy
-	});
+	seed_versions_from_tag_list_with_owner_strategy(
+		configuration,
+		discovery,
+		|_| sorted_tags,
+		|_| global_cut_strategy,
+	);
 }
 
 /// Seed tag-resolved versions into `discovery` for tag-versioned packages and
 /// cut owners whose `main` branch has not yet synced a recently published
-/// release tag.
-fn seed_versions_from_tag_list_with_owner_strategy(
+/// release tag. `sorted_tags` returns the tags to consider for a release owner.
+fn seed_versions_from_tag_list_with_owner_strategy<'a>(
 	configuration: &monochange_core::WorkspaceConfiguration,
 	discovery: &mut DiscoveryReport,
-	sorted_tags: &[String],
+	sorted_tags: impl Fn(&str) -> &'a [String],
 	owner_uses_cut: impl Fn(&str) -> bool,
 ) {
 	for package in &mut discovery.packages {
@@ -2360,7 +2400,7 @@ fn seed_versions_from_tag_list_with_owner_strategy(
 		};
 
 		let Some((_, version)) = latest_release_tag_in(
-			sorted_tags,
+			sorted_tags(&identity.owner_id),
 			&identity.owner_id,
 			ecosystem,
 			&identity.version_format,
@@ -3210,7 +3250,16 @@ async fn prepare_cohort_release_execution(
 		measure_prepare_phase(&mut phase_timings, "discover release workspace", || {
 			discover_release_workspace(root, configuration)
 		})?;
-	seed_versions_from_release_tags(root, loaded, &mut discovery).await;
+	let unsynced_published_releases =
+		collect_unsynced_published_releases_for_plan(root, loaded).await?;
+	seed_versions_from_release_tags(
+		root,
+		loaded,
+		cohort,
+		&unsynced_published_releases,
+		&mut discovery,
+	)
+	.await;
 	let previous_prerelease_state =
 		measure_prepare_phase(&mut phase_timings, "load prerelease state", || {
 			monochange_config::validate_prerelease_state_ownership(root, loaded, Some(cohort))?;
@@ -3234,8 +3283,6 @@ async fn prepare_cohort_release_execution(
 	} else {
 		(std::borrow::Cow::Borrowed(&discovery), Vec::new())
 	};
-	let unsynced_published_releases =
-		collect_unsynced_published_releases_for_plan(root, loaded).await?;
 	let unsynced_consumed =
 		release_cut::unsynced_consumed_changeset_paths(root, &unsynced_published_releases);
 	let prerelease_allows_empty_changesets = configuration.prerelease.enabled;
@@ -3248,31 +3295,10 @@ async fn prepare_cohort_release_execution(
 		})?;
 	let (stale_released_changeset_paths, disk_changeset_paths) =
 		partition_unsynced_changeset_paths(root, discovered_changeset_paths, &unsynced_consumed);
-	let has_candidate_handoffs = cohorts_configured
-		&& (unsynced_published_releases
-			.iter()
-			.any(|published| !published.handoff_changesets.is_empty())
-			|| disk_changeset_paths.iter().any(|path| {
-				cohort_handoff::is_canonical_handoff_relative_path(
-					&normalize_workspace_relative_path(root, path),
-				)
-			}));
-	let durable_consumed_on_main = if has_candidate_handoffs {
-		release_cut::durable_consumed_changeset_paths_on_disk(root)?
-	} else {
-		BTreeSet::new()
-	};
-	let disk_changeset_paths = if durable_consumed_on_main.is_empty() {
-		disk_changeset_paths
+	let all_changeset_paths = if cohorts_configured {
+		drop_released_handoffs(root, disk_changeset_paths)?
 	} else {
 		disk_changeset_paths
-			.into_iter()
-			.filter(|path| {
-				let relative = normalize_workspace_relative_path(root, path);
-				!(cohort_handoff::is_canonical_handoff_relative_path(&relative)
-					&& durable_consumed_on_main.contains(&relative))
-			})
-			.collect()
 	};
 
 	// Build the shared changeset lookup context once with declared cohorts so
@@ -3282,39 +3308,13 @@ async fn prepare_cohort_release_execution(
 		&discovery.packages,
 		&loaded.cohorts,
 	);
-	let disk_changeset_sources =
+	let changeset_sources =
 		measure_prepare_phase(&mut phase_timings, "read changeset files", || {
-			disk_changeset_paths
+			all_changeset_paths
 				.iter()
 				.map(|path| Ok((path.clone(), read_changeset_source(path)?)))
 				.collect::<MonochangeResult<Vec<_>>>()
 		})?;
-	let virtual_handoffs = if cohorts_configured && !unsynced_published_releases.is_empty() {
-		let consumed_handoffs =
-			normalized_consumed_handoff_paths(root, &unsynced_consumed, &durable_consumed_on_main);
-		measure_async_prepare_phase(
-			&mut phase_timings,
-			"load unsynced handoff changesets",
-			collect_unsynced_handoff_changesets(
-				root,
-				configuration,
-				&unsynced_published_releases,
-				&consumed_handoffs,
-				&disk_changeset_sources,
-				&changeset_context,
-			),
-		)
-		.await?
-	} else {
-		Vec::new()
-	};
-	let virtual_changeset_paths = virtual_handoffs
-		.iter()
-		.map(|handoff| handoff.path.clone())
-		.collect::<BTreeSet<_>>();
-	let mut all_changeset_paths = disk_changeset_paths;
-	all_changeset_paths.extend(virtual_handoffs.iter().map(|handoff| handoff.path.clone()));
-	all_changeset_paths.sort();
 
 	if all_changeset_paths.is_empty()
 		&& !allow_empty_changesets
@@ -3357,23 +3357,16 @@ async fn prepare_cohort_release_execution(
 		spawn_changeset_contexts_load(root, initial_relative_paths)
 	});
 
-	let mut all_loaded_changesets =
+	let all_loaded_changesets =
 		measure_prepare_phase(&mut phase_timings, "parse changeset files", || {
 			use rayon::prelude::*;
-			disk_changeset_sources
+			changeset_sources
 				.par_iter()
 				.map(|(path, contents)| {
 					load_changeset_contents_with_context(path, contents, &changeset_context)
 				})
 				.collect::<MonochangeResult<Vec<_>>>()
 		})?;
-	let mut changeset_sources = disk_changeset_sources;
-	for handoff in virtual_handoffs {
-		changeset_sources.push((handoff.path, handoff.contents));
-		all_loaded_changesets.push(handoff.loaded);
-	}
-	changeset_sources.sort_by(|left, right| left.0.cmp(&right.0));
-	all_loaded_changesets.sort_by(|left, right| left.path.cmp(&right.path));
 	let (changeset_paths, loaded_changesets): (
 		Vec<PathBuf>,
 		Vec<monochange_config::LoadedChangesetFile>,
@@ -3779,6 +3772,8 @@ async fn prepare_cohort_release_execution(
 	.await;
 	let (lockfile_commands, mut warnings) = lockfile_commands_result.0?;
 	warnings.extend(constraint_warnings);
+	warnings
+		.extend(waiting_handoff_warnings(root, loaded, cohort, &unsynced_published_releases).await);
 	let mut package_publications =
 		build_package_publication_targets(configuration, &discovery.packages, &plan);
 	if any_prerelease_enabled {
@@ -3993,19 +3988,11 @@ async fn prepare_cohort_release_execution(
 	// caller that skips source analysis, renders no release request, so reading
 	// the inputs for one would be wasted.
 	let captured_inputs = if cohorts_configured && source_analysis == SourceAnalysis::Run {
-		let mut disk_changesets = Vec::new();
-		let mut virtual_changesets = Vec::new();
-
-		for (path, contents) in &changeset_sources {
-			if !changeset_paths.contains(path) {
-				continue;
-			}
-			if virtual_changeset_paths.contains(path) {
-				virtual_changesets.push((path.as_path(), contents.as_str()));
-			} else {
-				disk_changesets.push((path.as_path(), contents.as_str()));
-			}
-		}
+		let changesets = changeset_sources
+			.iter()
+			.filter(|(path, _)| changeset_paths.contains(path))
+			.map(|(path, contents)| (path.as_path(), contents.as_str()))
+			.collect();
 
 		CapturedInputs::capture(&ReleaseInputs {
 			root,
@@ -4013,8 +4000,7 @@ async fn prepare_cohort_release_execution(
 			cohort,
 			discovery: &discovery,
 			plan: &plan,
-			changesets: disk_changesets,
-			virtual_changesets,
+			changesets,
 			planned_paths: base_updates
 				.iter()
 				.map(|update| update.path.clone())
@@ -4106,13 +4092,6 @@ async fn prepare_cohort_release_execution(
 	let mut deleted_changesets = Vec::new();
 
 	if !dry_run {
-		let (virtual_consumed_changeset_paths, disk_deletable_changeset_paths): (
-			Vec<PathBuf>,
-			Vec<PathBuf>,
-		) = deletable_changeset_paths
-			.iter()
-			.cloned()
-			.partition(|path| virtual_changeset_paths.contains(path));
 		let deletable_stale_changeset_paths = select_deletable_stale_changeset_paths(
 			root,
 			loaded,
@@ -4125,7 +4104,7 @@ async fn prepare_cohort_release_execution(
 			use rayon::prelude::*;
 
 			let should_apply_files = lockfile_commands.is_empty();
-			let should_delete_disk_changesets = !disk_deletable_changeset_paths.is_empty()
+			let should_delete_changesets = !deletable_changeset_paths.is_empty()
 				|| !deletable_stale_changeset_paths.is_empty();
 
 			let (apply_res, delete_res) = rayon::join(
@@ -4137,8 +4116,8 @@ async fn prepare_cohort_release_execution(
 					}
 				},
 				|| {
-					if should_delete_disk_changesets {
-						disk_deletable_changeset_paths
+					if should_delete_changesets {
+						deletable_changeset_paths
 							.par_iter()
 							.chain(deletable_stale_changeset_paths.par_iter())
 							.try_for_each(|path| delete_changeset_file(path))
@@ -4149,7 +4128,7 @@ async fn prepare_cohort_release_execution(
 			);
 			apply_res?;
 			delete_res?;
-			if should_delete_disk_changesets || !virtual_consumed_changeset_paths.is_empty() {
+			if should_delete_changesets {
 				deleted_changesets.extend(
 					deletable_changeset_paths
 						.iter()
@@ -4258,7 +4237,7 @@ fn workspace_has_effective_cut_cohort(
 /// with any effective cut cohort (including implicit `default`) collect across
 /// all cohorts in one scan so rolling cohorts also skip already-consumed
 /// changesets. All-rolling cohort workspaces skip tag scanning.
-async fn collect_unsynced_published_releases_for_plan(
+pub(crate) async fn collect_unsynced_published_releases_for_plan(
 	root: &Path,
 	loaded: &monochange_config::LoadedWorkspaceConfiguration,
 ) -> MonochangeResult<Vec<release_cut::PublishedReleaseRecord>> {
@@ -4279,23 +4258,20 @@ async fn collect_unsynced_published_releases_for_plan(
 /// relative to `root`.
 ///
 /// Published cuts released theirs before they were synced back to the base
-/// branch. A record on the base branch can also list a handoff that a later sync
-/// brought there, which planning ignores as well.
+/// branch. A record on the base branch can also list a handoff whose file came
+/// back, which planning ignores as well.
 pub(crate) async fn released_changeset_paths(
 	root: &Path,
 	loaded: &monochange_config::LoadedWorkspaceConfiguration,
 ) -> MonochangeResult<BTreeSet<PathBuf>> {
 	let unsynced = collect_unsynced_published_releases_for_plan(root, loaded).await?;
 	let mut released = release_cut::unsynced_consumed_changeset_paths(root, &unsynced);
-	let handoffs = discover_changeset_paths(root, true)?
-		.iter()
-		.map(|path| normalize_workspace_relative_path(root, path))
-		.filter(|path| cohort_handoff::is_canonical_handoff_relative_path(path))
-		.collect::<BTreeSet<_>>();
 
-	if loaded.has_cohorts() && !handoffs.is_empty() {
-		let consumed = release_cut::durable_consumed_changeset_paths_on_disk(root)?;
-		released.extend(handoffs.intersection(&consumed).cloned());
+	if loaded.has_cohorts() {
+		released.extend(released_handoffs(
+			root,
+			&discover_changeset_paths(root, true)?,
+		)?);
 	}
 
 	Ok(released)
@@ -4322,14 +4298,6 @@ fn normalize_workspace_relative_path(root: &Path, path: &Path) -> PathBuf {
 	cleaned
 }
 
-/// A validated virtual handoff changeset read from an unsynced published
-/// release commit that does not exist on disk yet.
-struct VirtualHandoffChangeset {
-	path: PathBuf,
-	contents: String,
-	loaded: monochange_config::LoadedChangesetFile,
-}
-
 /// Normalize the union of changeset paths already consumed by unsynced
 /// published releases and by durable release records already on `main`.
 pub(crate) fn normalized_consumed_handoff_paths(
@@ -4344,98 +4312,70 @@ pub(crate) fn normalized_consumed_handoff_paths(
 		.collect()
 }
 
-/// Read, validate, and deduplicate canonical generated handoff changeset blobs
-/// referenced by unsynced published release records.
+/// Name every handoff that a release of `cohort` leaves out because the sync has
+/// not brought it to the base branch.
 ///
-/// - Rejects any non-canonical or traversal path in `handoff_changesets`.
-/// - Skips handoffs already recorded in `consumed_handoffs` (from unsynced
-///   records or durable releases already on `main`).
-/// - Reads only regular file blobs at each record's release commit and verifies
-///   exact filename hash, canonical generated markdown, and changeset parsing.
-/// - Deduplicates identical disk and recorded copies, and fails clearly when a
-///   disk copy or another unsynced record holds conflicting content.
-async fn collect_unsynced_handoff_changesets(
+/// The release does not need them, so a handoff that cannot be read is a warning
+/// as well. The sync itself fails on it.
+async fn waiting_handoff_warnings(
 	root: &Path,
-	configuration: &monochange_core::WorkspaceConfiguration,
-	unsynced_published_releases: &[release_cut::PublishedReleaseRecord],
-	consumed_handoffs: &BTreeSet<PathBuf>,
-	disk_changeset_sources: &[(PathBuf, String)],
-	changeset_context: &monochange_config::ChangesetLoadContext<'_>,
-) -> MonochangeResult<Vec<VirtualHandoffChangeset>> {
-	let disk_by_relative =
-		map_from_entries(disk_changeset_sources.iter().map(|(path, contents)| {
-			(
-				normalize_workspace_relative_path(root, path),
-				contents.as_str(),
-			)
-		}));
-	let mut virtual_by_relative = BTreeMap::<PathBuf, (String, VirtualHandoffChangeset)>::new();
-
-	for published in unsynced_published_releases {
-		for raw_path in &published.handoff_changesets {
-			let (relative_path, file_name) = cohort_handoff::validate_canonical_handoff_path(
-				raw_path,
-				&published.tag_name,
-				&published.commit,
-			)?;
-
-			if consumed_handoffs.contains(&relative_path) {
-				continue;
-			}
-
-			let contents =
-				release_cut::read_unsynced_handoff_blob(root, &published.commit, &relative_path)
-					.await?;
-			let loaded_changeset = cohort_handoff::validate_generated_handoff_changeset(
-				root,
-				configuration,
-				&relative_path,
-				&file_name,
-				&contents,
-				changeset_context,
-			)?;
-
-			if let Some(disk_contents) = disk_by_relative.get(&relative_path) {
-				if *disk_contents == contents.as_str() {
-					continue;
-				}
-				return Err(MonochangeError::Config(format!(
-					"conflicting handoff changeset `{}`: working-tree file differs from blob recorded in unsynced release `{}` ({})",
-					relative_path.display(),
-					published.tag_name,
-					short_commit_sha(&published.commit),
-				)));
-			}
-
-			if let Some((first_tag, existing)) = virtual_by_relative.get(&relative_path) {
-				if existing.contents == contents {
-					continue;
-				}
-				return Err(MonochangeError::Config(format!(
-					"conflicting handoff changeset `{}` between unsynced releases `{first_tag}` and `{}`",
-					relative_path.display(),
-					published.tag_name,
-				)));
-			}
-
-			virtual_by_relative.insert(
-				relative_path.clone(),
-				(
-					published.tag_name.clone(),
-					VirtualHandoffChangeset {
-						path: root.join(&relative_path),
-						contents,
-						loaded: loaded_changeset,
-					},
-				),
-			);
+	loaded: &monochange_config::LoadedWorkspaceConfiguration,
+	cohort: &CohortSelector,
+	unsynced: &[release_cut::PublishedReleaseRecord],
+) -> Vec<String> {
+	match cohort::waiting_handoffs(root, loaded, unsynced).await {
+		Ok(mut waiting) => {
+			waiting
+				.remove(cohort.id())
+				.unwrap_or_default()
+				.into_iter()
+				.map(|handoff| {
+					format!(
+						"this release of cohort `{cohort}` leaves out `{}` from `{}`, which waits for the sync pull request; merge that first to release both together",
+						handoff.path, handoff.release
+					)
+				})
+				.collect()
 		}
+		Err(error) => vec![format!("could not read the handoffs that wait for the sync: {error}")],
+	}
+}
+
+/// Drop the handoffs that a record on the base branch already released.
+///
+/// A handoff normally leaves `.changeset/` with the release that uses it. A stale
+/// branch, such as a sync request that was merged by hand before, can bring the
+/// file back.
+fn drop_released_handoffs(
+	root: &Path,
+	changeset_paths: Vec<PathBuf>,
+) -> MonochangeResult<Vec<PathBuf>> {
+	let released = released_handoffs(root, &changeset_paths)?;
+
+	Ok(changeset_paths
+		.into_iter()
+		.filter(|path| !released.contains(&normalize_workspace_relative_path(root, path)))
+		.collect())
+}
+
+/// List the handoffs among `changeset_paths` that a record on the base branch
+/// already released, relative to `root`.
+fn released_handoffs(
+	root: &Path,
+	changeset_paths: &[PathBuf],
+) -> MonochangeResult<BTreeSet<PathBuf>> {
+	let mut handoffs = changeset_paths
+		.iter()
+		.map(|path| normalize_workspace_relative_path(root, path))
+		.filter(|path| cohort_handoff::is_canonical_handoff_relative_path(path))
+		.collect::<BTreeSet<_>>();
+
+	if !handoffs.is_empty() {
+		let released = release_cut::durable_consumed_changeset_paths_on_disk(root)?;
+		handoffs.retain(|path| released.contains(path));
 	}
 
-	Ok(virtual_by_relative
-		.into_values()
-		.map(|(_, handoff)| handoff)
-		.collect())
+	Ok(handoffs)
 }
 
 /// Partition discovered changeset paths into `(stale_released, pending)` using

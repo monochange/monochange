@@ -1,6 +1,6 @@
 ---
 source: crates/monochange_integration_tests/tests/cohorts_cuts.rs
-expression: records
+expression: ledger(&root)
 ---
 [
   {
@@ -22,13 +22,11 @@ expression: records
     "cohort": "backend",
     "deleted_changesets": [
       ".changeset/backend-priorities.md",
-      ".changeset/handoff-48972953cde4743b.md",
       ".changeset/backend-queue.md"
     ],
     "handoff_changesets": null,
     "released_changesets": [
-      ".changeset/backend-priorities.md",
-      ".changeset/handoff-48972953cde4743b.md"
+      ".changeset/backend-priorities.md"
     ],
     "synced": true,
     "tags": [
@@ -56,13 +54,11 @@ expression: records
   {
     "cohort": "frontend",
     "deleted_changesets": [
-      ".changeset/frontend-dark-mode.md",
-      ".changeset/handoff-8fcf5afb290be455.md"
+      ".changeset/frontend-dark-mode.md"
     ],
     "handoff_changesets": null,
     "released_changesets": [
-      ".changeset/frontend-dark-mode.md",
-      ".changeset/handoff-8fcf5afb290be455.md"
+      ".changeset/frontend-dark-mode.md"
     ],
     "synced": false,
     "tags": [

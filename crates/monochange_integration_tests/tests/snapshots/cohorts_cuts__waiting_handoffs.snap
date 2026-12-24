@@ -1,0 +1,28 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_cuts.rs
+expression: "json!([\"backend\",\n\"frontend\"].map(|cohort| listed(&repository, &root, cohort)))"
+---
+[
+  {
+    "pending_changesets": [
+      ".changeset/backend-queue.md"
+    ],
+    "waiting_handoffs": [
+      {
+        "path": ".changeset/handoff-48972953cde4743b.md",
+        "release": "v1.1.0"
+      }
+    ]
+  },
+  {
+    "pending_changesets": [
+      ".changeset/frontend-dark-mode.md"
+    ],
+    "waiting_handoffs": [
+      {
+        "path": ".changeset/handoff-8fcf5afb290be455.md",
+        "release": "v1.1.0"
+      }
+    ]
+  }
+]

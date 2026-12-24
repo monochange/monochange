@@ -2,6 +2,24 @@
 source: crates/monochange_integration_tests/tests/cohorts_cuts.rs
 expression: "render_files(&root, \"HEAD\", |path|\n{\n    path.starts_with(\".changeset/\") || path.ends_with(\"Cargo.toml\") ||\n    path.ends_with(\"package.json\") || path.contains(\"CHANGELOG\")\n})"
 ---
+=== .changeset/handoff-48972953cde4743b.md ===
+---
+api:
+  bump: patch
+  caused_by: ["sdk-core"]
+---
+
+# Updated `sdk-core` to 1.1.0
+
+=== .changeset/handoff-8fcf5afb290be455.md ===
+---
+web:
+  bump: patch
+  caused_by: ["sdk-js"]
+---
+
+# Updated `sdk-js` to 1.1.0
+
 === CHANGELOG-sdk.md ===
 ## [1.1.0](https://github.com/acme/cohorts/releases/tag/v1.1.0) (2026-09-10)
 
@@ -24,10 +42,6 @@ resolver = "2"
 
 - **Run urgent jobs first.** The worker now takes urgent jobs before others.
   _Owner:_ Test User · _Introduced in:_ [[commit]](https://github.com/acme/cohorts/commit/[commit])
-
-### Changed
-
-- **Updated `sdk-core` to 1.1.0.**
 
 ## api [1.1.0](https://github.com/acme/cohorts/releases/tag/api/v1.1.0) (2026-09-10)
 
@@ -99,15 +113,11 @@ This changelog is managed by [monochange](https://github.com/monochange/monochan
 - **Follow the system color scheme.** The app switches to dark mode with the operating system.
   _Owner:_ Test User · _Introduced in:_ [[commit]](https://github.com/acme/cohorts/commit/[commit])
 
-### Changed
-
-- **Updated `sdk-js` to 1.1.0.**
-
 === packages/web/package.json ===
 {
 	"name": "web",
 	"version": "2.0.1",
 	"dependencies": {
-		"sdk-js": "^1.1.0"
+		"sdk-js": "^1.0.0"
 	}
 }

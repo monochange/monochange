@@ -569,11 +569,9 @@ fn load_synced_from_commits_on_disk(root: &Path) -> std::collections::HashSet<St
 /// Collect root-relative changeset paths recorded in `deleted_changesets` of
 /// durable `.monochange/releases/*/release.json` files already on disk (`main`).
 ///
-/// Consuming cohorts (such as a rolling cohort whose release PR already merged
-/// to `main`) record consumed handoff paths in their durable release record,
-/// even while the upstream frozen cut that emitted the handoff has not synced
-/// yet. Reading those paths prevents a consumed handoff from being planned a
-/// second time.
+/// A consuming cohort records the handoffs it released in its durable release
+/// record. Reading those paths prevents a handoff from being planned a second
+/// time when a stale branch brings its file back.
 ///
 /// Missing `.monochange/releases` directories, entries without a `release.json`,
 /// and older records omitting `deleted_changesets` are allowed. Present
@@ -1279,9 +1277,9 @@ pub(crate) async fn execute_sync_release(
 	}
 
 	let mut created_handoff_changesets = Vec::new();
-	for (relative, contents) in handoff_writes {
+	for (relative, handoff) in handoff_writes {
 		if !dry_run {
-			write_synced_file(root, &relative, &contents)?;
+			write_synced_file(root, &relative, &handoff.contents)?;
 		}
 
 		created_handoff_changesets.push(relative.clone());
@@ -1377,15 +1375,23 @@ pub(crate) async fn execute_sync_release(
 	})
 }
 
+/// A handoff changeset that the next sync brings to the base branch.
+#[derive(Debug)]
+pub(crate) struct SyncedHandoff {
+	/// Tag of the release that wrote the handoff.
+	pub(crate) release: String,
+	pub(crate) contents: String,
+}
+
 /// Plan the handoff changesets that the synced releases left for other cohorts.
 ///
-/// Once a release is synced, planning no longer reads its handoffs from the
-/// release commit, so the files must exist on the base branch. Handoffs that a
-/// collected release or a record on the base branch consumed stay deleted.
-async fn plan_synced_handoffs(
+/// Planning only reads handoffs from the base branch, so the sync is what makes
+/// them pending. Handoffs that a collected release or a record on the base
+/// branch consumed stay deleted.
+pub(crate) async fn plan_synced_handoffs(
 	root: &Path,
 	releases: &[PublishedReleaseRecord],
-) -> MonochangeResult<BTreeMap<PathBuf, String>> {
+) -> MonochangeResult<BTreeMap<PathBuf, SyncedHandoff>> {
 	let mut writes = BTreeMap::new();
 
 	if releases
@@ -1415,7 +1421,8 @@ async fn plan_synced_handoffs(
 			let absolute = root.join(&relative);
 
 			if !absolute.is_file() {
-				writes.insert(relative, contents);
+				let release = published.tag_name.clone();
+				writes.insert(relative, SyncedHandoff { release, contents });
 				continue;
 			}
 

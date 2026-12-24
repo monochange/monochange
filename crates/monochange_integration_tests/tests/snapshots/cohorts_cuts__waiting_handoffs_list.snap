@@ -1,0 +1,19 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_cuts.rs
+expression: "repository.run_ok(&root, &[\"cohorts\", \"list\"])"
+---
+Cohorts (3)
+  Cohort    Members      Pending  Strategy  Cross-cohort  Latest  Release branch
+  backend   api, worker  1        cut       handoff       no      release/backend/{{ cut_id }}
+  client    sdk          0        cut       handoff       yes     release/client/{{ cut_id }}
+  frontend  web          1        rolling   handoff       no      monochange/release/frontend
+
+Pending changesets (2)
+  backend: .changeset/backend-queue.md
+  frontend: .changeset/frontend-dark-mode.md
+
+Handoffs waiting for the sync pull request (2)
+  backend: .changeset/handoff-48972953cde4743b.md from v1.1.0
+  frontend: .changeset/handoff-8fcf5afb290be455.md from v1.1.0
+
+• Release cohorts · 3 cohorts · 2 pending changesets

@@ -789,8 +789,8 @@ fn a_published_cut_is_not_an_unreleased_upstream() {
 		"{body}"
 	);
 	assert!(
-		body.contains("Updated `sdk-core` to 1.1.0"),
-		"the handoff of the published cut is planned before the sync: {body}"
+		!body.contains("Updated `sdk-core` to 1.1.0"),
+		"the release leaves out the version that `main` does not have yet: {body}"
 	);
 }
 
@@ -1009,8 +1009,8 @@ fn has_pending_changes(repository: &Repository, root: &Path, cohort: &str) -> bo
 	output.status.success()
 }
 
-/// Two cohorts cut and publish, one of them twice, and a rolling cohort releases
-/// a handoff, all before one sync request returns the cuts to `main`.
+/// Two cohorts cut and publish, one of them twice, and a rolling cohort releases,
+/// all before one sync request returns the cuts and their handoffs to `main`.
 #[test]
 fn every_change_is_released_once_across_cuts_handoffs_and_one_sync() {
 	let repository = Repository::new(&CLIENT_CONSUMERS);
@@ -1027,8 +1027,8 @@ fn every_change_is_released_once_across_cuts_handoffs_and_one_sync() {
 		repository.run_ok(&published, &["step", "publish-release"]);
 	}
 
-	// A second `backend` cut: a new change, and the handoff that only exists in
-	// the `client` cut.
+	// A second `backend` cut releases a new change without the handoff that only
+	// exists in the `client` cut.
 	let root = repository.checkout();
 	copy_directory(&fixture_path("backend-follow-up"), &root);
 	commit_and_push(&root, "follow up");
@@ -1039,7 +1039,7 @@ fn every_change_is_released_once_across_cuts_handoffs_and_one_sync() {
 		"monochange/release/backend/v1.2.0",
 	);
 
-	// The rolling cohort releases its handoff straight from `main`.
+	// The rolling cohort releases straight from `main`, also without its handoff.
 	repository.release("frontend");
 	let root = repository.squash_into_main(4);
 	repository.run_ok(&root, &["step", "tag-release", "--from", "HEAD"]);
@@ -1071,12 +1071,9 @@ fn every_change_is_released_once_across_cuts_handoffs_and_one_sync() {
 	);
 	repository.squash_into_main(5);
 
-	// Every changeset is in exactly one record, and `main` holds every version.
-	// The sync does not replay the `sdk-core` constraint that `api` 1.2.0 raised.
+	// `main` holds every version and both handoffs, and only those are pending.
 	let root = repository.checkout();
-	let records = ledger(&root);
-	assert_json_snapshot!("full_loop_ledger", records);
-	assert_eq!(released_changesets(&records), all_changesets(&root));
+	assert_json_snapshot!("full_loop_ledger", ledger(&root));
 	assert_snapshot!(
 		"full_loop_main",
 		render_files(&root, "HEAD", |path| {
@@ -1087,18 +1084,20 @@ fn every_change_is_released_once_across_cuts_handoffs_and_one_sync() {
 		})
 	);
 
-	// Nothing is left to release or to sync.
-	for cohort in COHORTS {
-		assert!(
-			!has_pending_changes(&repository, &repository.checkout(), cohort),
-			"{cohort} releases again after the sync"
+	for (cohort, pending) in [("backend", true), ("client", false), ("frontend", true)] {
+		assert_eq!(
+			has_pending_changes(&repository, &repository.checkout(), cohort),
+			pending,
+			"{cohort}"
 		);
 	}
+
+	// Nothing is left to sync.
 	let sync = repository.run_json(&root, &["step", "sync-release", "--format", "json"]);
 	assert_eq!(sync["status"], "up_to_date");
 	assert_eq!(git(&root, &["status", "--porcelain"]), "");
 
-	// The next change continues from the synced versions, on its own.
+	// The next change continues from the synced versions, with the handoff.
 	copy_directory(&fixture_path("backend-later"), &root);
 	commit_and_push(&root, "later");
 	assert_json_snapshot!(
@@ -1107,70 +1106,32 @@ fn every_change_is_released_once_across_cuts_handoffs_and_one_sync() {
 	);
 }
 
-/// Two consumers of a handoff open their requests before the sync brings it to
-/// `main`, and merge them afterwards.
-#[test]
-fn requests_that_outlive_a_sync_release_their_handoffs_once() {
-	let repository = Repository::new(&CLIENT_CONSUMERS);
-	repository.release("client");
-	repository.publish_cut(
-		1,
-		"release/client/v1.1.0",
-		"monochange/release/client/v1.1.0",
-	);
-	repository.release("backend");
-	repository.release("frontend");
-	repository.run_ok(&repository.checkout(), &["step", "open-sync-request"]);
-	let root = repository.squash_into_main(4);
-	assert_json_snapshot!("synced_handoffs", listed_changesets(&repository, &root));
+/// Publish the open cut in pull request `number`.
+fn publish(repository: &Repository, number: usize) {
+	let [base, head] = {
+		let pull = &lock(&repository.pulls)[number - 1];
 
-	repository.publish_cut(
-		2,
-		"release/backend/v1.1.0",
-		"monochange/release/backend/v1.1.0",
-	);
-	let root = repository.squash_into_main(3);
-	repository.run_ok(&root, &["step", "tag-release", "--from", "HEAD"]);
+		["base", "head"].map(|branch| pull[branch].as_str().unwrap_or_default().to_string())
+	};
 
-	// `main` still holds both handoffs, but neither is pending.
-	let root = repository.checkout();
-	assert_eq!(
-		listed_changesets(&repository, &root),
-		COHORTS.map(|cohort| json!([cohort, []]))
-	);
-
-	for cohort in COHORTS {
-		assert!(!has_pending_changes(&repository, &root, cohort), "{cohort}");
-	}
-
-	// The next sync returns the `backend` cut.
-	repository.run_ok(&root, &["step", "open-sync-request"]);
-	repository.squash_into_main(5);
-	let root = repository.checkout();
-	let records = ledger(&root);
-	assert_json_snapshot!("outlived_sync_ledger", records);
-	assert_eq!(released_changesets(&records), all_changesets(&root));
-
-	for cohort in COHORTS {
-		assert!(!has_pending_changes(&repository, &root, cohort), "{cohort}");
-	}
+	repository.publish_cut(number, &base, &head);
 }
 
-/// `api` releases the handoff of `sdk-core` 1.1.0 while `main` still holds
-/// `sdk-core` 1.0.0, so the release requires a version that its own commit does
-/// not contain.
-#[test]
-#[ignore = "known bug: a handoff released before the sync leaves a Cargo workspace that does not resolve"]
-fn a_handoff_released_before_the_sync_resolves_in_its_own_commit() {
-	let repository = Repository::new(&["sdk-consumer"]);
+/// Release `client` as a cut in pull request `number`, and publish it.
+fn publish_client(repository: &Repository, number: usize) {
 	repository.release("client");
-	repository.publish_cut(
-		1,
-		"release/client/v1.1.0",
-		"monochange/release/client/v1.1.0",
-	);
-	let root = repository.release("backend");
-	let output = isolated_command("cargo", &root)
+	publish(repository, number);
+}
+
+/// Bring every published cut back to `main` in pull request `number`.
+fn sync(repository: &Repository, number: usize) {
+	repository.run_ok(&repository.checkout(), &["step", "open-sync-request"]);
+	repository.squash_into_main(number);
+}
+
+/// Assert that Cargo accepts the constraints and versions checked out in `root`.
+fn assert_cargo_resolves(root: &Path) {
+	let output = isolated_command("cargo", root)
 		.args(["metadata", "--offline", "--format-version", "1"])
 		.output()
 		.unwrap_or_else(|error| panic!("run cargo metadata: {error}"));
@@ -1893,4 +1854,321 @@ fn a_workflow_token_reads_a_private_origin() {
 	assert!(output.status.success(), "{stderr}");
 	assert!(login.calls() > 0);
 	refs.assert_calls(1);
+}
+
+/// What `api` requires of `sdk-core`, and the version of `sdk-core` beside it.
+fn sdk_versions(root: &Path) -> [String; 2] {
+	let version = |path: &str| {
+		let manifest = std::fs::read_to_string(root.join(path))
+			.unwrap_or_else(|error| panic!("read {path}: {error}"));
+		let (_, version) = manifest
+			.rsplit_once("version = \"")
+			.unwrap_or_else(|| panic!("no version in {path}"));
+
+		version.split('"').next().unwrap_or_default().to_string()
+	};
+
+	[
+		version("crates/api/Cargo.toml"),
+		version("crates/sdk-core/Cargo.toml"),
+	]
+}
+
+/// The entry of `cohort` in `cohorts list`, without its configuration.
+fn listed(repository: &Repository, root: &Path, cohort: &str) -> Value {
+	let list = repository.run_json(root, &["cohorts", "list", "--format", "json"]);
+	let entry = list["cohorts"]
+		.as_array()
+		.into_iter()
+		.flatten()
+		.find(|entry| entry["id"] == cohort)
+		.unwrap_or_else(|| panic!("no cohort {cohort} in {list}"));
+
+	json!({
+		"pending_changesets": entry["pending_changesets"]["paths"],
+		"waiting_handoffs": entry["waiting_handoffs"],
+	})
+}
+
+/// A cut and a rolling cohort depend on a cut that is published but not synced.
+/// Both release their own changes with the constraints they have, and release the
+/// handoffs once the sync brought the new version.
+#[test]
+fn a_handoff_is_released_after_the_sync_brings_its_version() {
+	let repository = Repository::new(&CLIENT_CONSUMERS);
+	publish_client(&repository, 1);
+
+	let root = repository.checkout();
+	assert_snapshot!(
+		"waiting_handoffs_list",
+		repository.run_ok(&root, &["cohorts", "list"])
+	);
+	assert_json_snapshot!(
+		"waiting_handoffs",
+		json!(["backend", "frontend"].map(|cohort| listed(&repository, &root, cohort)))
+	);
+	let affected = repository.run_json(
+		&root,
+		&["cohorts", "affected", "--since", "HEAD", "--format", "json"],
+	);
+	assert_eq!(affected["affected"], json!([]));
+	assert_eq!(
+		affected["cohorts"][0]["waiting_handoffs"],
+		listed(&repository, &root, "backend")["waiting_handoffs"]
+	);
+	let release = repository.run(
+		&root,
+		&["run", "release", "--cohort", "backend", "--dry-run"],
+	);
+	let warnings = String::from_utf8_lossy(&release.stderr);
+	assert!(
+		warnings.contains(
+			"this release of cohort `backend` leaves out `.changeset/handoff-48972953cde4743b.md` from `v1.1.0`, which waits for the sync pull request"
+		),
+		"{warnings}"
+	);
+
+	// Before the sync, neither release mentions the new version.
+	let backend = repository.release("backend");
+	assert_eq!(sdk_versions(&backend), ["1.0.0", "1.0.0"]);
+	assert_cargo_resolves(&backend);
+	publish(&repository, 2);
+	let frontend = repository.release("frontend");
+	assert!(
+		render_files(&frontend, "HEAD", |path| {
+			path == "packages/web/package.json"
+		})
+		.contains("\"sdk-js\": \"^1.0.0\"")
+	);
+	repository.squash_into_main(3);
+
+	for cohort in COHORTS {
+		assert!(
+			!has_pending_changes(&repository, &repository.checkout(), cohort),
+			"{cohort} releases a handoff before the sync"
+		);
+	}
+
+	// The sync brings the version and both handoffs in one commit.
+	sync(&repository, 4);
+	let root = repository.checkout();
+	assert_eq!(sdk_versions(&root), ["1.0.0", "1.1.0"]);
+	assert_cargo_resolves(&root);
+	assert_json_snapshot!(
+		"synced_handoffs",
+		json!(["backend", "frontend"].map(|cohort| listed(&repository, &root, cohort)))
+	);
+	let affected = repository.run_json(
+		&root,
+		&[
+			"cohorts", "affected", "--since", "HEAD~1", "--format", "json",
+		],
+	);
+	assert_eq!(affected["affected"], json!(COHORTS));
+
+	let backend = repository.release("backend");
+	assert_eq!(sdk_versions(&backend), ["1.1.0", "1.1.0"]);
+	assert_cargo_resolves(&backend);
+	publish(&repository, 5);
+	repository.release("frontend");
+	repository.squash_into_main(6);
+	sync(&repository, 7);
+
+	let root = repository.checkout();
+	let records = ledger(&root);
+	assert_json_snapshot!("handoffs_after_sync_ledger", records);
+	assert_eq!(released_changesets(&records), all_changesets(&root));
+
+	for cohort in COHORTS {
+		assert!(!has_pending_changes(&repository, &root, cohort), "{cohort}");
+	}
+}
+
+/// A cohort without changes of its own has nothing to release until the sync.
+#[rstest]
+#[case::cut("backend", ".changeset/backend-queue.md")]
+#[case::rolling("frontend", ".changeset/frontend-dark-mode.md")]
+fn a_consumer_without_changes_waits_for_the_sync(#[case] cohort: &str, #[case] own_change: &str) {
+	let repository = Repository::new(&CLIENT_CONSUMERS);
+	let root = repository.checkout();
+	std::fs::remove_file(root.join(own_change))
+		.unwrap_or_else(|error| panic!("remove {own_change}: {error}"));
+	commit_and_push(&root, "drop a change");
+	publish_client(&repository, 1);
+
+	let root = repository.checkout();
+	assert!(!has_pending_changes(&repository, &root, cohort));
+	let preview = repository.run_ok(&root, &["preview", "--cohort", "all"]);
+	assert!(
+		preview.contains(&format!("Cohort `{cohort}` (0)")),
+		"{preview}"
+	);
+	assert_eq!(
+		listed(&repository, &root, cohort)["pending_changesets"],
+		json!([])
+	);
+
+	sync(&repository, 2);
+	assert!(has_pending_changes(
+		&repository,
+		&repository.checkout(),
+		cohort
+	));
+}
+
+/// `api` cannot require `sdk-core` 2.0.0 before `main` has it, and must require
+/// it from then on.
+#[test]
+fn a_major_upstream_version_reaches_the_consumer_with_the_sync() {
+	let repository = Repository::new(&["sdk-consumer", "client-major"]);
+	publish_client(&repository, 1);
+
+	let root = repository.release("backend");
+	assert_eq!(sdk_versions(&root), ["1.0.0", "1.0.0"]);
+	assert_cargo_resolves(&root);
+	publish(&repository, 2);
+
+	sync(&repository, 3);
+	let root = repository.checkout();
+	assert_eq!(sdk_versions(&root), ["2.0.0", "2.0.0"]);
+	assert_cargo_resolves(&root);
+
+	let root = repository.release("backend");
+	assert_eq!(sdk_versions(&root), ["2.0.0", "2.0.0"]);
+	assert_cargo_resolves(&root);
+}
+
+/// One sync brings the handoffs of two cuts, and one release uses both.
+#[test]
+fn two_upstream_cuts_hand_off_in_one_sync() {
+	let repository = Repository::new(&["sdk-consumer"]);
+	publish_client(&repository, 1);
+	let root = repository.checkout();
+	copy_directory(&fixture_path("client-follow-up"), &root);
+	commit_and_push(&root, "follow up");
+	publish_client(&repository, 2);
+	assert_json_snapshot!(
+		"two_waiting_handoffs",
+		listed(&repository, &repository.checkout(), "backend")
+	);
+
+	sync(&repository, 3);
+	let root = repository.release("backend");
+	assert_eq!(sdk_versions(&root), ["1.2.0", "1.2.0"]);
+	assert_cargo_resolves(&root);
+	publish(&repository, 4);
+	sync(&repository, 5);
+
+	let root = repository.checkout();
+	let records = ledger(&root);
+	assert_json_snapshot!("two_handoffs_ledger", records);
+	assert!(!has_pending_changes(&repository, &root, "backend"));
+}
+
+/// A rolling release puts the version and the handoff on `main` together, so a
+/// cut consumer has nothing to wait for.
+#[test]
+fn a_cut_consumer_uses_the_handoff_of_a_rolling_release() {
+	let repository = Repository::new(&["sdk-consumer", "client-rolling"]);
+	repository.release("client");
+	let before = repository.release("backend");
+	assert_eq!(sdk_versions(&before), ["1.0.0", "1.0.0"]);
+	let root = repository.squash_into_main(1);
+	repository.run_ok(&root, &["step", "tag-release", "--from", "HEAD"]);
+	publish(&repository, 2);
+
+	let root = repository.checkout();
+	assert_eq!(
+		listed(&repository, &root, "backend")["waiting_handoffs"],
+		json!(null)
+	);
+	let root = repository.release("backend");
+	assert_eq!(sdk_versions(&root), ["1.1.0", "1.1.0"]);
+	assert_cargo_resolves(&root);
+	publish(&repository, 3);
+	sync(&repository, 4);
+
+	let root = repository.checkout();
+	let records = ledger(&root);
+	assert_eq!(released_changesets(&records), {
+		let mut changesets = all_changesets(&root);
+		changesets.retain(|path| !path.contains("frontend"));
+		changesets
+	});
+	assert_cargo_resolves(&root);
+}
+
+/// `ignore` writes no handoff, but the version still only reaches the consumer's
+/// constraint with the sync.
+#[test]
+fn an_ignoring_consumer_keeps_its_constraint_until_the_sync() {
+	let repository = Repository::new(&["sdk-consumer", "backend-ignore"]);
+	publish_client(&repository, 1);
+	assert_eq!(
+		listed(&repository, &repository.checkout(), "backend"),
+		json!({
+			"pending_changesets": [".changeset/backend-queue.md"],
+			"waiting_handoffs": null,
+		})
+	);
+
+	let root = repository.release("backend");
+	assert_eq!(sdk_versions(&root), ["1.0.0", "1.0.0"]);
+	assert_cargo_resolves(&root);
+
+	sync(&repository, 3);
+	let root = repository.checkout();
+	assert_eq!(sdk_versions(&root), ["1.0.0", "1.1.0"]);
+	assert_eq!(
+		listed(&repository, &root, "backend")["pending_changesets"],
+		json!([".changeset/backend-queue.md"])
+	);
+}
+
+#[test]
+fn an_error_policy_stops_the_upstream_cut() {
+	let repository = Repository::new(&["sdk-consumer", "backend-error"]);
+	let branches = repository.branches();
+	let error = repository.run_err(
+		&repository.checkout(),
+		&["run", "release", "--cohort", "client"],
+	);
+
+	assert!(error.contains("cross_cohort_bumps = \"error\""), "{error}");
+	assert_eq!(repository.branches(), branches);
+}
+
+/// Two consumers open their requests before the sync brings their handoffs to
+/// `main`, and merge them afterwards. The next releases use the handoffs.
+#[test]
+fn requests_that_outlive_a_sync_leave_their_handoffs_pending() {
+	let repository = Repository::new(&CLIENT_CONSUMERS);
+	publish_client(&repository, 1);
+	repository.release("backend");
+	repository.release("frontend");
+	sync(&repository, 4);
+	publish(&repository, 2);
+	let root = repository.squash_into_main(3);
+	repository.run_ok(&root, &["step", "tag-release", "--from", "HEAD"]);
+
+	let root = repository.checkout();
+	assert_json_snapshot!(
+		"outlived_sync_pending",
+		listed_changesets(&repository, &root)
+	);
+
+	repository.release("backend");
+	publish(&repository, 5);
+	repository.release("frontend");
+	repository.squash_into_main(6);
+	sync(&repository, 7);
+
+	let root = repository.checkout();
+	let records = ledger(&root);
+	assert_json_snapshot!("outlived_sync_ledger", records);
+	assert_eq!(released_changesets(&records), all_changesets(&root));
+
+	for cohort in COHORTS {
+		assert!(!has_pending_changes(&repository, &root, cohort), "{cohort}");
+	}
 }

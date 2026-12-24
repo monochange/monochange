@@ -893,6 +893,7 @@ fn entry(id: &str, count: usize, reasons: Vec<AffectedReason>) -> AffectedCohort
 				count,
 				paths: Vec::new(),
 			},
+			waiting_handoffs: Vec::new(),
 		},
 		affected: !reasons.is_empty(),
 		reasons,

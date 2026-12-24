@@ -6,18 +6,31 @@ expression: records
   {
     "cohort": "backend",
     "deleted_changesets": [
-      ".changeset/backend-queue.md",
-      ".changeset/handoff-48972953cde4743b.md"
+      ".changeset/backend-queue.md"
     ],
     "handoff_changesets": null,
     "released_changesets": [
-      ".changeset/backend-queue.md",
-      ".changeset/handoff-48972953cde4743b.md"
+      ".changeset/backend-queue.md"
     ],
     "synced": true,
     "tags": [
       "api/v1.1.0",
       "worker/v1.1.0"
+    ]
+  },
+  {
+    "cohort": "backend",
+    "deleted_changesets": [
+      ".changeset/handoff-48972953cde4743b.md",
+      ".changeset/backend-queue.md"
+    ],
+    "handoff_changesets": null,
+    "released_changesets": [
+      ".changeset/handoff-48972953cde4743b.md"
+    ],
+    "synced": true,
+    "tags": [
+      "api/v1.1.1"
     ]
   },
   {
@@ -40,17 +53,29 @@ expression: records
   {
     "cohort": "frontend",
     "deleted_changesets": [
-      ".changeset/frontend-dark-mode.md",
-      ".changeset/handoff-8fcf5afb290be455.md"
+      ".changeset/frontend-dark-mode.md"
     ],
     "handoff_changesets": null,
     "released_changesets": [
-      ".changeset/frontend-dark-mode.md",
-      ".changeset/handoff-8fcf5afb290be455.md"
+      ".changeset/frontend-dark-mode.md"
     ],
     "synced": false,
     "tags": [
       "web/v2.0.1"
+    ]
+  },
+  {
+    "cohort": "frontend",
+    "deleted_changesets": [
+      ".changeset/handoff-8fcf5afb290be455.md"
+    ],
+    "handoff_changesets": null,
+    "released_changesets": [
+      ".changeset/handoff-8fcf5afb290be455.md"
+    ],
+    "synced": false,
+    "tags": [
+      "web/v2.0.2"
     ]
   }
 ]

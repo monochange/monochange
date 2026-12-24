@@ -1,24 +1,18 @@
 ---
 source: crates/monochange_integration_tests/tests/cohorts_cuts.rs
-expression: "listed_changesets(&repository, &root)"
+expression: "json!([\"backend\",\n\"frontend\"].map(|cohort| listed(&repository, &root, cohort)))"
 ---
 [
-  [
-    "backend",
-    [
-      ".changeset/backend-queue.md",
+  {
+    "pending_changesets": [
       ".changeset/handoff-48972953cde4743b.md"
-    ]
-  ],
-  [
-    "client",
-    []
-  ],
-  [
-    "frontend",
-    [
-      ".changeset/frontend-dark-mode.md",
+    ],
+    "waiting_handoffs": null
+  },
+  {
+    "pending_changesets": [
       ".changeset/handoff-8fcf5afb290be455.md"
-    ]
-  ]
+    ],
+    "waiting_handoffs": null
+  }
 ]

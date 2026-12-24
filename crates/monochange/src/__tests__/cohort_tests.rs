@@ -159,6 +159,7 @@ async fn build_cohort_list_report_handles_empty_changesets_and_cut_cohorts() {
 				count: 0,
 				paths: Vec::new(),
 			},
+			waiting_handoffs: Vec::new(),
 			release_branch: "monochange/release/release".to_string(),
 			strategy: ReleasePullRequestStrategy::Rolling,
 			cross_cohort_bumps: CrossCohortBumps::Handoff,
