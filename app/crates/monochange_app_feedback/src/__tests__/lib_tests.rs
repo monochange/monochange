@@ -852,6 +852,80 @@ fn merges_and_releases_match_the_pull_requests_repository() {
 }
 
 #[test]
+fn a_release_with_a_list_ships_only_those_pull_requests_of_its_repository() {
+	let mut service = service(RepositoryVisibility::Public);
+	let merged = |service: &mut FeedbackService<RuleBasedTriage>, number: u64| {
+		let description = format!("Totals are off in report {number}");
+		let id = voting_bug(service, &description, &format!("anon-{number}"));
+		into_review(service, &id, number);
+		service
+			.observe_merge(Some("acme/invoices"), number)
+			.unwrap();
+
+		id
+	};
+	let listed = merged(&mut service, 43);
+	let other = merged(&mut service, 53);
+	let unmerged = voting_bug(&mut service, "Dark theme is too bright", SUBMITTER);
+	into_review(&mut service, &unmerged, 63);
+	let link = crate::ReleaseLink {
+		version: "2.5.0".to_owned(),
+		notes_url: "https://invoices.example/releases/2.5.0".to_owned(),
+	};
+	let numbers = [43, 63, 73].into();
+
+	assert_eq!(
+		service.ship_merged_pull_requests("acme/other", &numbers, &link),
+		Ok(vec![])
+	);
+	assert_eq!(
+		service.ship_merged_pull_requests("acme/invoices", &[].into(), &link),
+		Ok(vec![])
+	);
+	assert_eq!(
+		service.ship_merged_pull_requests("ACME/invoices", &numbers, &link),
+		Ok(vec![listed.clone()])
+	);
+	assert_eq!(service.item(&listed).unwrap().stage, Stage::Shipped);
+	assert_eq!(service.item(&listed).unwrap().release, Some(link));
+	assert_eq!(service.item(&other).unwrap().stage, Stage::Merged);
+	assert_eq!(service.item(&unmerged).unwrap().stage, Stage::InReview);
+}
+
+#[test]
+fn a_release_with_a_list_leaves_pull_requests_of_an_unknown_repository() {
+	let mut service = service(RepositoryVisibility::Public);
+	let id = voting_bug(&mut service, "Totals are off", SUBMITTER);
+	into_review(&mut service, &id, 43);
+	service.observe_merge(None, 43).unwrap();
+	let mut state = service.state();
+
+	for item in &mut state.items {
+		item.pull_request.as_mut().unwrap().repository = None;
+	}
+
+	let mut service = FeedbackService::from_state(
+		RuleBasedTriage,
+		DisclosurePolicy::for_visibility(RepositoryVisibility::Public),
+		CadenceSnapshot::default(),
+		state,
+	);
+	let link = crate::ReleaseLink {
+		version: "2.5.0".to_owned(),
+		notes_url: "https://invoices.example/releases/2.5.0".to_owned(),
+	};
+
+	assert_eq!(
+		service.ship_merged_pull_requests("acme/invoices", &[43].into(), &link),
+		Ok(vec![])
+	);
+	assert_eq!(
+		service.ship_merged(Some("acme/invoices"), &link),
+		Ok(vec![id])
+	);
+}
+
+#[test]
 fn similar_for_all_items_matches_per_item_similar_and_scales_to_200_items() {
 	let mut service = service(RepositoryVisibility::Public);
 	let topics = [

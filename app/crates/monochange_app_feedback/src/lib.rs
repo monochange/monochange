@@ -47,6 +47,7 @@ pub mod triage;
 pub mod voting;
 
 use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 
 pub use disclosure::DisclosureError;
 pub use disclosure::DisclosureGate;
@@ -817,14 +818,40 @@ impl<T: TriageEngine> FeedbackService<T> {
 		repository: Option<&str>,
 		release: &ReleaseLink,
 	) -> Result<Vec<String>, ServiceError> {
+		self.ship_merged_where(release, |pull_request| {
+			pull_request.matches(repository, pull_request.number)
+		})
+	}
+
+	/// Handles a release that names the pull requests it contains: every merged
+	/// item whose pull request is one of `numbers` in `repository` shipped in
+	/// it. Returns the shipped item ids.
+	///
+	/// An item whose pull request has no known repository stays merged, because
+	/// its number may belong to another repository.
+	pub fn ship_merged_pull_requests(
+		&mut self,
+		repository: &str,
+		numbers: &BTreeSet<u64>,
+		release: &ReleaseLink,
+	) -> Result<Vec<String>, ServiceError> {
+		self.ship_merged_where(release, |pull_request| {
+			pull_request.repository.is_some()
+				&& numbers.contains(&pull_request.number)
+				&& pull_request.matches(Some(repository), pull_request.number)
+		})
+	}
+
+	fn ship_merged_where(
+		&mut self,
+		release: &ReleaseLink,
+		is_released: impl Fn(&PullRequestRef) -> bool,
+	) -> Result<Vec<String>, ServiceError> {
 		let merged: Vec<String> = self
 			.items
 			.iter()
 			.filter(|item| {
-				item.stage == Stage::Merged
-					&& item.pull_request.as_ref().is_some_and(|pull_request| {
-						pull_request.matches(repository, pull_request.number)
-					})
+				item.stage == Stage::Merged && item.pull_request.as_ref().is_some_and(&is_released)
 			})
 			.map(|item| item.id.clone())
 			.collect();

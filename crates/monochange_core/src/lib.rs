@@ -79,6 +79,7 @@ pub mod analysis;
 pub mod cohort;
 pub mod git;
 pub mod lint;
+pub mod release_marker;
 pub mod versioning;
 
 pub use analysis::*;

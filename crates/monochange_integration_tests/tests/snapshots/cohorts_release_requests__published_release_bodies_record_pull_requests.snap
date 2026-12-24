@@ -1,0 +1,19 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_release_requests.rs
+expression: sent
+---
+api/v1.1.0
+---
+Release target `api`
+
+- prepare release
+
+<!-- monochange:release-meta {"cohort":"backend","pull_requests":[12,14,17]} -->
+===
+worker/v1.0.1
+---
+Release target `worker`
+
+- prepare release
+
+<!-- monochange:release-meta {"cohort":"backend","pull_requests":[14,17,21]} -->

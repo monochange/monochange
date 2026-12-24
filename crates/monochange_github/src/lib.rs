@@ -160,6 +160,7 @@ use monochange_core::git::git_stage_all_command;
 use monochange_core::git::git_stage_paths_command;
 use monochange_core::git::run_command;
 use monochange_core::git::run_git_commit_message;
+use monochange_core::release_marker::is_only_release_marker;
 use monochange_hosting::PROVIDER_HTTP_CONNECT_TIMEOUT;
 use monochange_hosting::cohort::CohortCloseOutcome;
 use monochange_hosting::cohort::CohortCloseRequest;
@@ -2640,6 +2641,13 @@ async fn publish_release_request_with_client(
 
 	let (operation, response) = match existing {
 		Some(existing) => {
+			// GitHub generates notes only for a new release. A body without
+			// notes of its own would erase them, so leave the body as it is.
+			let payload = GitHubReleasePayload {
+				body: payload.body.filter(|body| !is_only_release_marker(body)),
+				..payload
+			};
+
 			(
 				GitHubReleaseOperation::Updated,
 				patch_json::<_, GitHubReleaseResponse>(
