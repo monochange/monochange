@@ -1,0 +1,15 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_cuts.rs
+expression: "repository.run_ok(&root,\n&[\"step\", \"prepare-release\", \"--cohort\", \"all\", \"--dry-run\"])"
+---
+Cohort `backend` (2)
+  api     api/v1.1.0     package
+  worker  worker/v1.1.0  package
+
+Cohort `client` (1)
+  sdk  v1.1.0  group
+
+Cohort `frontend` (1)
+  web  web/v2.0.1  package
+
+• All-cohort release preview · 3 cohorts · 3 releasing · 4 release targets · dry-run, no files were changed

@@ -2295,10 +2295,6 @@ fn workspace_has_effective_cut_cohort_covers_named_implicit_default_rolling_and_
 	let named_cut =
 		monochange_config::load_workspace_configuration_with_cohorts(root).expect("load");
 	assert!(workspace_has_effective_cut_cohort(&named_cut));
-	assert!(
-		named_cut.validate_interim_guards().is_err(),
-		"interim cut guard must remain intact"
-	);
 
 	// Implicit default cut (`[source.pull_requests].strategy = "cut"`), all named rolling -> true.
 	write_unsynced_test_file(
@@ -2309,7 +2305,6 @@ fn workspace_has_effective_cut_cohort_covers_named_implicit_default_rolling_and_
 	let default_cut =
 		monochange_config::load_workspace_configuration_with_cohorts(root).expect("load");
 	assert!(workspace_has_effective_cut_cohort(&default_cut));
-	assert!(default_cut.validate_interim_guards().is_err());
 
 	// Legacy unconfigured workspaces (no source, rolling, cut).
 	let mut legacy_no_source = all_rolling.clone();
@@ -2327,6 +2322,66 @@ fn workspace_has_effective_cut_cohort_covers_named_implicit_default_rolling_and_
 	legacy_cut.cohorts.clear();
 	legacy_cut.resolved_cohorts.clear();
 	assert!(workspace_has_effective_cut_cohort(&legacy_cut));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn pending_changesets_exclude_those_an_unsynced_cut_released() {
+	let tempdir = tempfile::TempDir::new().expect("tempdir");
+	let root = tempdir.path();
+	init_unsynced_cohort_workspace(
+		root,
+		&cohort_unsynced_config("rolling", Some("cut"), None, None),
+	);
+	for name in ["released", "new"] {
+		write_unsynced_test_file(
+			root,
+			&format!(".changeset/{name}.md"),
+			"---\napi: patch\n---\n\nBackend change.\n",
+		);
+	}
+	let base = commit_synthetic_tree(root, "feat: backend changes");
+	let published = make_unsynced_published_record(
+		root,
+		"backend/v1.0.1",
+		"2026-06-01T00:00:00Z",
+		Some("backend"),
+		vec![PathBuf::from(".changeset/released.md")],
+		Vec::new(),
+		vec![sample_manifest_changelog(
+			"api",
+			ReleaseOwnerKind::Package,
+			monochange_core::DEFAULT_CHANGELOG_OUTPUT,
+			"crates/api/CHANGELOG.md",
+			"1.0.1",
+			"Backend change",
+		)],
+	);
+	commit_unsynced_tag_record(root, &base, "release/backend/v1.0.1", &published);
+	run_test_git(root, &["checkout", "main"]);
+	let pending = async |config: String| {
+		write_unsynced_test_file(root, "monochange.toml", &config);
+		let loaded =
+			monochange_config::load_workspace_configuration_with_cohorts(root).expect("load");
+		let changesets = crate::cohort::load_pending_changesets(root, &loaded)
+			.await
+			.expect("load pending changesets");
+
+		changesets
+			.iter()
+			.filter_map(|changeset| changeset.path.file_name()?.to_str())
+			.map(ToString::to_string)
+			.collect::<Vec<_>>()
+	};
+
+	assert_eq!(
+		pending(cohort_unsynced_config("rolling", Some("cut"), None, None)).await,
+		["new.md"]
+	);
+	assert_eq!(
+		pending(cohort_unsynced_config("rolling", None, None, None)).await,
+		["new.md", "released.md"],
+		"all-rolling workspaces do not scan tags"
+	);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -3041,8 +3096,8 @@ fn select_deletable_stale_changesets_enforces_same_owner_history_current_ownersh
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn prepare_cohort_release_execution_keeps_interim_guard_all_rolling_and_legacy_cut_paths() {
-	// 1. Configured workspace with a cut cohort is still blocked by the interim guard.
+async fn prepare_cohort_release_execution_supports_mixed_all_rolling_and_legacy_cut_workspaces() {
+	// 1. A rolling cohort next to a cut cohort plans only its own changes.
 	let cut_cohort_dir = tempfile::TempDir::new().expect("tempdir");
 	let cut_root = cut_cohort_dir.path();
 	init_unsynced_cohort_workspace(
@@ -3057,7 +3112,7 @@ async fn prepare_cohort_release_execution_keeps_interim_guard_all_rolling_and_le
 	let cut_loaded =
 		monochange_config::load_workspace_configuration_with_cohorts(cut_root).expect("load");
 	let frontend = CohortSelector::named("frontend").unwrap();
-	let guard_err = prepare_release_execution_with_loaded_for_cohort(
+	let mixed_exec = prepare_release_execution_with_loaded_for_cohort(
 		cut_root,
 		&cut_loaded,
 		&frontend,
@@ -3066,12 +3121,8 @@ async fn prepare_cohort_release_execution_keeps_interim_guard_all_rolling_and_le
 		false,
 	)
 	.await
-	.expect_err("interim cut guard must remain enforced")
-	.to_string();
-	assert!(
-		guard_err.contains("do not support `strategy = \"cut\"` yet"),
-		"unexpected guard error: {guard_err}"
-	);
+	.expect("plan rolling cohort next to a cut cohort");
+	assert_eq!(mixed_exec.prepared_release.released_packages, vec!["web"]);
 
 	// 2. All-rolling cohort workspace ignores unmerged tags and never touches sibling files.
 	let rolling_dir = tempfile::TempDir::new().expect("tempdir");
@@ -3405,20 +3456,7 @@ async fn unsynced_handoffs_plan_named_and_default_cohorts_with_sibling_isolation
 	);
 	let loaded = monochange_config::load_workspace_configuration_with_cohorts(root).expect("load");
 
-	// Public interim guards remain enforced on cut+cohort workspaces.
 	let frontend = CohortSelector::named("frontend").unwrap();
-	assert!(
-		prepare_release_execution_with_loaded_for_cohort(
-			root, &loaded, &frontend, true, false, false
-		)
-		.await
-		.is_err()
-	);
-	assert!(
-		preview_cohort_release_read_only(root, &loaded, &frontend)
-			.await
-			.is_err()
-	);
 
 	// Publish unsynced frozen `backend/v1.1.0` emitting handoffs for `web` (frontend),
 	// `sdk` (sdk), and `cli` (implicit default). `main` has NO `.changeset/` directory.
@@ -3485,6 +3523,10 @@ async fn unsynced_handoffs_plan_named_and_default_cohorts_with_sibling_isolation
 	assert!(dry_exec.prepared_release.changelogs.iter().any(|entry| {
 		entry.owner_id == "web" && entry.rendered.contains("Updated `api` to 1.1.0")
 	}));
+	let preview = preview_cohort_release_read_only(root, &loaded, &frontend)
+		.await
+		.expect("read-only preview from virtual handoff");
+	assert_eq!(preview.prepared_release.released_packages, vec!["web"]);
 	let dry_fp = dry_exec
 		.cohort_fingerprint
 		.clone()

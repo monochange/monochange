@@ -1,0 +1,22 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_cuts.rs
+expression: "plan(&repository, &root, cohort)"
+---
+{
+  "changed_files": [
+    "packages/web/CHANGELOG.md",
+    "packages/web/package.json"
+  ],
+  "release_request": {
+    "base": "main",
+    "head": "monochange/release/frontend",
+    "labels": [
+      "release",
+      "release:frontend"
+    ],
+    "title": "chore(release): prepare release (frontend)"
+  },
+  "tags": [
+    "web/v2.0.1"
+  ]
+}

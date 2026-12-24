@@ -2802,7 +2802,7 @@ fn prepare_release_from_cut_base_commit_fails_closed_for_missing_cohort_or_confi
 			Some("http://fallback-api.invalid")
 		);
 
-		// 5. Interim guard stays intact if a snapshot combines `[cohort.*]` with `strategy = "cut"`.
+		// 5. A snapshot may combine `[cohort.*]` with `strategy = "cut"`.
 		let cut_config = fs::read_to_string(root.join("monochange.toml")).unwrap();
 		let cut_with_cohorts = cut_config.replacen(
 			"repo = \"widgets\"\n",
@@ -2812,25 +2812,21 @@ fn prepare_release_from_cut_base_commit_fails_closed_for_missing_cohort_or_confi
 		fs::write(root.join("monochange.toml"), cut_with_cohorts).unwrap();
 		run_test_git(root, &["add", "monochange.toml"]);
 		run_test_git(root, &["commit", "-m", "chore: cut strategy with cohorts"]);
-		let guarded_commit = run_test_git(root, &["rev-parse", "HEAD"]);
+		let cut_commit = run_test_git(root, &["rev-parse", "HEAD"]);
 		run_test_git(root, &["reset", "--hard", &fixture.head_commit]);
 
-		let guarded_err = prepare_release_from_cut_base_commit(
+		let cut_exec = prepare_release_from_cut_base_commit(
 			root,
 			&head_loaded,
 			&ops,
-			&guarded_commit,
+			&cut_commit,
 			true,
 			false,
 			false,
 		)
 		.await
-		.unwrap_err()
-		.to_string();
-		assert!(
-			guarded_err.contains("release cohorts do not support `strategy = \"cut\"` yet"),
-			"expected interim guard error, got: {guarded_err}"
-		);
+		.unwrap();
+		assert_no_temp_cut_paths(&cut_exec, root);
 	});
 }
 
@@ -4138,12 +4134,12 @@ fn cohort_sticky_cut_routing_isolates_named_default_same_version_and_rolling_acr
 		let default = monochange_core::cohort::CohortSelector::Default;
 
 		with_github_test_env(async {
-			// Interim guard stays enforced at step dispatch.
+			// Every step accepts a cut cohort when dispatched as a command.
 			for cmd_name in ["prepare-release", "commit-release", "open-release-request"] {
 				let cmd = synthetic_step_command_definition(cmd_name).unwrap();
 				let mut inputs = format_input("json");
 				inputs.insert("cohort".to_string(), vec!["backend".to_string()]);
-				let err = Box::pin(execute_cli_command_with_options(
+				let output = Box::pin(execute_cli_command_with_options(
 					root,
 					&loaded.configuration,
 					&cmd,
@@ -4158,12 +4154,20 @@ fn cohort_sticky_cut_routing_isolates_named_default_same_version_and_rolling_acr
 					},
 				))
 				.await
-				.expect_err("interim guard must stay active");
-				assert!(
-					err.to_string()
-						.contains("do not support `strategy = \"cut\"` yet"),
-					"{cmd_name}: {err}"
-				);
+				.unwrap_or_else(|error| panic!("{cmd_name}: {error}"));
+				let output: serde_json::Value = serde_json::from_str(&output)
+					.unwrap_or_else(|error| panic!("{cmd_name}: {error}"));
+
+				if cmd_name == "open-release-request" {
+					assert_eq!(
+						output["release_request_result"],
+						"dry-run banner update acme/widgets #20 (monochange/release/backend/v1.0.1 -> release/backend/v1.0.1)"
+					);
+				} else {
+					let manifest = output.get("manifest").unwrap_or(&output);
+					assert_eq!(manifest["cohort"], "backend", "{cmd_name}");
+					assert_eq!(manifest["released_packages"], json!(["api"]), "{cmd_name}");
+				}
 			}
 
 			// 1. PrepareRelease preflight routes per cohort.
@@ -5743,31 +5747,6 @@ fn publish_release_scopes_cut_cleanup_to_actual_cohort_overrides_implicit_defaul
 		let delete_frontend = mock_github_delete_ref(&server, "release/frontend/web-v1.1.0").await;
 
 		with_github_test_env(async {
-			// Public interim guard remains active on cohort+cut release planning steps.
-			let prepare_cmd = synthetic_step_command_definition("prepare-release").unwrap();
-			let guard_err = execute_cli_command_with_options(
-				root,
-				&loaded.configuration,
-				&prepare_cmd,
-				ExecuteCliCommandOptions {
-					dry_run: true,
-					quiet: true,
-					show_diff: false,
-					inputs: step_inputs(&[("cohort", "backend"), ("format", "json")]),
-					prepared_release_path: None,
-					progress_format: ProgressFormat::Auto,
-					progress: None,
-				},
-			)
-			.await
-			.expect_err("public interim guard must remain in place");
-			assert!(
-				guard_err
-					.to_string()
-					.contains("do not support `strategy = \"cut\"` yet"),
-				"{guard_err}"
-			);
-
 			// 1. Implicit `default` (multi-cut without explicit global template) deletes
 			// `release/default/v1.1.0` (never `release/v1.1.0`) and preserves `make_latest = true`.
 			let mut default_ctx = cli_context();
@@ -6919,35 +6898,6 @@ fn numbered_cut_refresh_rejects_invalid_inputs_and_selectors() {
 			.await;
 
 		with_github_test_env(Box::pin(async {
-			// Public interim guard stays enforced even with `--refresh --pull-request`.
-			for cmd_name in ["prepare-release", "commit-release", "open-release-request"] {
-				let cmd = synthetic_step_command_definition(cmd_name).unwrap();
-				let mut inputs = format_input("json");
-				inputs.insert("refresh".to_string(), vec!["true".to_string()]);
-				inputs.insert("pull_request".to_string(), vec!["20".to_string()]);
-				let err = Box::pin(execute_cli_command_with_options(
-					root,
-					&loaded.configuration,
-					&cmd,
-					ExecuteCliCommandOptions {
-						dry_run: true,
-						quiet: true,
-						show_diff: false,
-						inputs,
-						prepared_release_path: None,
-						progress_format: ProgressFormat::Auto,
-						progress: None,
-					},
-				))
-				.await
-				.expect_err("interim guard must stay active");
-				assert!(
-					err.to_string()
-						.contains("do not support `strategy = \"cut\"` yet"),
-					"{cmd_name}: {err}"
-				);
-			}
-
 			// Invalid pull request numbers fail across all three steps with zero HTTP calls.
 			for bad in [
 				"0",

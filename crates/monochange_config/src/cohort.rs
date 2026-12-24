@@ -1,5 +1,5 @@
-//! Release cohort configuration parsing, structural validation, effective
-//! settings resolution, and interim L3 guard checks.
+//! Release cohort configuration parsing, structural validation, and effective
+//! settings resolution.
 //!
 //! Workspaces without `[cohort.*]` tables place all owners in the implicit
 //! `default` cohort with unchanged behavior.
@@ -17,7 +17,6 @@ use monochange_core::MonochangeResult;
 use monochange_core::PackageDefinition;
 use monochange_core::PackageType;
 use monochange_core::ProviderMergeRequestSettings;
-use monochange_core::ReleasePullRequestStrategy;
 use monochange_core::WorkspaceConfiguration;
 use monochange_core::cohort::CohortDefinition;
 use monochange_core::cohort::CohortPullRequestOverrides;
@@ -148,24 +147,6 @@ impl LoadedWorkspaceConfiguration {
 		ids.extend(self.cohorts.iter().map(|cohort| cohort.id.as_str()));
 		ids
 	}
-
-	/// Return any active interim guard errors for this configuration.
-	#[must_use]
-	pub fn interim_guard_errors(&self) -> Vec<String> {
-		cohort_interim_guard_errors(&self.configuration, &self.cohorts)
-	}
-
-	/// Fail if any active interim guard blocks validation or release planning.
-	///
-	/// # Errors
-	///
-	/// Returns [`MonochangeError::Config`] listing every applicable interim
-	/// guard error when an unsupported cohort combination (such as
-	/// `strategy = "cut"` before L9) is configured.
-	#[must_use = "the guard result must be checked"]
-	pub fn validate_interim_guards(&self) -> MonochangeResult<()> {
-		validate_cohort_interim_guards(&self.configuration, &self.cohorts)
-	}
 }
 
 pub(crate) fn cohort_for_owner<'a>(cohorts: &'a [CohortDefinition], owner_id: &str) -> &'a str {
@@ -237,75 +218,6 @@ pub fn load_declared_cohorts(root: &Path) -> MonochangeResult<Vec<CohortDefiniti
 			}
 		})
 		.collect())
-}
-
-/// Return any active interim guard errors for `configuration` and `cohorts`.
-///
-/// Workspaces without declared `[cohort.*]` tables return an empty vector.
-/// Rolling cohorts are supported from L4 onward; `strategy = "cut"` remains
-/// guarded until L9 implements cohort-aware cuts.
-#[must_use]
-pub fn cohort_interim_guard_errors(
-	configuration: &WorkspaceConfiguration,
-	cohorts: &[CohortDefinition],
-) -> Vec<String> {
-	if cohorts.is_empty() {
-		return Vec::new();
-	}
-
-	let mut errors = Vec::new();
-
-	let base_is_cut = configuration
-		.source
-		.as_ref()
-		.is_some_and(|source| source.pull_requests.strategy.is_cut());
-	let mut cut_sources = Vec::new();
-
-	if base_is_cut {
-		cut_sources.push("`[source.pull_requests]`".to_string());
-	}
-
-	for cohort in cohorts {
-		let effective_is_cut = cohort
-			.pull_requests
-			.strategy
-			.as_ref()
-			.map_or(base_is_cut, ReleasePullRequestStrategy::is_cut);
-
-		if effective_is_cut {
-			cut_sources.push(format!("`[cohort.{}.pull_requests]`", cohort.id));
-		}
-	}
-
-	if !cut_sources.is_empty() {
-		errors.push(format!(
-			"release cohorts do not support `strategy = \"cut\"` yet (effective cut strategy configured via {})",
-			cut_sources.join(", ")
-		));
-	}
-
-	errors
-}
-
-/// Fail if any active L3 interim guard blocks validation or release planning.
-///
-/// # Errors
-///
-/// Returns [`MonochangeError::Config`] when `[cohort.*]` tables are declared
-/// while cohort-scoped planning or cohort-aware cut strategy is not yet
-/// enabled.
-#[must_use = "the guard result must be checked"]
-pub fn validate_cohort_interim_guards(
-	configuration: &WorkspaceConfiguration,
-	cohorts: &[CohortDefinition],
-) -> MonochangeResult<()> {
-	let errors = cohort_interim_guard_errors(configuration, cohorts);
-
-	if errors.is_empty() {
-		return Ok(());
-	}
-
-	Err(MonochangeError::Config(errors.join("\n")))
 }
 
 /// Attach an actionable help message when a TOML deserialization error rejects

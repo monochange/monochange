@@ -6,7 +6,7 @@ monochange_app: patch
 
 # Lead `monochange cohorts --help` with a rolling setup
 
-The help text used to recommend a `[cohort.<id>.pull_requests.cut]` branch template, which validation rejects. It now shows a setup that works:
+The help text used to open with a `[cohort.<id>.pull_requests.cut]` branch template. It now opens with the smallest setup that works:
 
 ```toml
 [cohort.backend]
@@ -24,4 +24,4 @@ monochange cohorts list --format json
 monochange preview --cohort all --format json
 ```
 
-`monochange step validate` has no `--format` option, which the help and the release cohorts guide now say. The help still covers inherited pull request settings and `cross_cohort_bumps`, and states that cohorts do not support `strategy = "cut"` yet.
+`monochange step validate` has no `--format` option, which the help and the release cohorts guide now say. The help still covers inherited pull request settings and `cross_cohort_bumps`.

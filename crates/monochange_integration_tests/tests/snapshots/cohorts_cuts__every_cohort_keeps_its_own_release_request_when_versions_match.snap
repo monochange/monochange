@@ -1,0 +1,37 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_cuts.rs
+expression: "json!({\n    \"branches\": repository.branches(), \"pull_requests\":\n    repository.pull_requests(),\n})"
+---
+{
+  "branches": [
+    "main initial",
+    "monochange/release/backend/v1.1.0 chore(release): backend v1.1.0",
+    "monochange/release/client/v1.1.0 chore(release): prepare release (client)",
+    "monochange/release/frontend chore(release): prepare release (frontend)",
+    "release/backend/v1.1.0 initial",
+    "release/client/v1.1.0 initial"
+  ],
+  "pull_requests": [
+    {
+      "base": "release/backend/v1.1.0",
+      "head": "monochange/release/backend/v1.1.0",
+      "number": 1,
+      "state": "open",
+      "title": "chore(release): backend v1.1.0"
+    },
+    {
+      "base": "release/client/v1.1.0",
+      "head": "monochange/release/client/v1.1.0",
+      "number": 2,
+      "state": "open",
+      "title": "chore(release): prepare release (client)"
+    },
+    {
+      "base": "main",
+      "head": "monochange/release/frontend",
+      "number": 3,
+      "state": "open",
+      "title": "chore(release): prepare release (frontend)"
+    }
+  ]
+}

@@ -24,4 +24,4 @@ Every cohort is affected when `monochange.toml` or `.monochange/overrides.toml` 
 
 `--format json` lists the ids in `affected`, the resolved commit in `since`, and every cohort with the fields of `monochange cohorts list` plus `affected` and `reasons`. The command writes no files and makes no network requests. A ref that is missing from the clone, or the all-zero commit of a branch's first push, is an error that says what to pass instead.
 
-Workspaces without `[cohort.*]` report the implicit `default` cohort. A `[cli.cohorts]` workflow in such a workspace still owns `monochange cohorts`. Cohorts with `strategy = "cut"` are rejected until planning supports them.
+Workspaces without `[cohort.*]` report the implicit `default` cohort. A `[cli.cohorts]` workflow in such a workspace still owns `monochange cohorts`.

@@ -2900,7 +2900,6 @@ pub(crate) fn render_interactive_changeset_markdown(
 #[must_use = "the release plan result must be checked"]
 pub fn plan_release(root: &Path, changes_path: &Path) -> MonochangeResult<ReleasePlan> {
 	let loaded = monochange_config::load_workspace_configuration_with_cohorts(root)?;
-	loaded.validate_interim_guards()?;
 	let discovery = discover_workspace_with_configuration(root, &loaded.configuration)?;
 	let context = monochange_config::build_changeset_load_context_with_cohorts(
 		&loaded.configuration,
@@ -3154,7 +3153,6 @@ pub(crate) async fn prepare_release_execution_with_loaded_for_cohort(
 	build_file_diffs: bool,
 	allow_empty_changesets: bool,
 ) -> MonochangeResult<PreparedReleaseExecution> {
-	loaded.validate_interim_guards()?;
 	Box::pin(prepare_cohort_release_execution(
 		root,
 		loaded,
@@ -3178,7 +3176,6 @@ pub(crate) async fn preview_cohort_release_read_only(
 	loaded: &monochange_config::LoadedWorkspaceConfiguration,
 	cohort: &CohortSelector,
 ) -> MonochangeResult<PreparedReleaseExecution> {
-	loaded.validate_interim_guards()?;
 	Box::pin(prepare_cohort_release_execution(
 		root,
 		loaded,
@@ -4276,6 +4273,19 @@ async fn collect_unsynced_published_releases_for_plan(
 	} else {
 		release_cut::collect_unsynced_published_releases(root, &sorted_tags).await
 	}
+}
+
+/// List the changesets that published cuts released before they were synced back
+/// to the base branch, relative to `root`.
+pub(crate) async fn released_changeset_paths(
+	root: &Path,
+	loaded: &monochange_config::LoadedWorkspaceConfiguration,
+) -> MonochangeResult<BTreeSet<PathBuf>> {
+	let unsynced = collect_unsynced_published_releases_for_plan(root, loaded).await?;
+
+	Ok(release_cut::unsynced_consumed_changeset_paths(
+		root, &unsynced,
+	))
 }
 
 /// Normalize a path relative to `root` without leading or interior `./` segments.

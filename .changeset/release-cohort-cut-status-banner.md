@@ -24,4 +24,4 @@ The banner applies these rules when cohorts are configured:
 - A changeset is listed if it was added or modified since the cut and its targets belong to the cohort. Changesets that an unsynced release already consumed stay hidden.
 - Changesets are read from the source branch, not from the checkout, so local edits do not change the banner. A changeset that cannot be parsed there is an error, because its cohort is unknown.
 
-This prepares cohort cuts and changes nothing yet: `strategy = "cut"` is still rejected in workspaces with `[cohort.*]`. Workspaces without cohorts keep the same banner, and `status_banner = false` still turns it off.
+Workspaces without cohorts keep the same banner, and `status_banner = false` still turns it off.

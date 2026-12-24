@@ -1,7 +1,0 @@
----
-source: crates/monochange_integration_tests/tests/cohorts_configuration.rs
-expression: stderr_str(&cut_prepare)
----
-error[config.invalid]: release cohorts do not support `strategy = "cut"` yet (effective cut strategy configured via `[cohort.runtime.pull_requests]`, `[cohort.sdk.pull_requests]`)
-  command: monochange step prepare-release
-  help:    Check `monochange.toml` and the command arguments, then rerun the command.

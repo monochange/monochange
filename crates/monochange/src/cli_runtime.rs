@@ -938,7 +938,6 @@ pub(crate) async fn execute_cli_command_with_options(
 					allow_empty_changesets,
 					..
 				} => {
-					state.loaded_cohorts.validate_interim_guards()?;
 					Box::pin(execute_prepare_release_step(
 						&state,
 						&mut context,
@@ -974,7 +973,6 @@ pub(crate) async fn execute_cli_command_with_options(
 					oidc_audience,
 					..
 				} => {
-					state.loaded_cohorts.validate_interim_guards()?;
 					Box::pin(execute_commit_release_step(
 						&state,
 						&mut context,
@@ -998,7 +996,6 @@ pub(crate) async fn execute_cli_command_with_options(
 					hosted_url,
 					..
 				} => {
-					state.loaded_cohorts.validate_interim_guards()?;
 					Box::pin(execute_open_release_request_step(
 						&state,
 						&mut context,
@@ -3020,6 +3017,12 @@ async fn execute_commit_release_step(
 		return Ok(None);
 	}
 
+	// Checked before the commit, which would otherwise freeze the other cohort's
+	// release into this one.
+	if let Some(source) = source.as_ref() {
+		verify_cohort_release_checkout(state, source, &selected_cohort).await?;
+	}
+
 	if let Some(source) = source.as_ref()
 		&& source.pull_requests.strategy.is_cut()
 		&& let Some(from_ref) =
@@ -3125,7 +3128,7 @@ async fn execute_commit_release_step(
 }
 
 /// Check that writing a cohort's release cannot touch another cohort's release
-/// request. The checkout only matters once something is written.
+/// request.
 async fn verify_cohort_release_request(
 	state: &StepExecutionState<'_>,
 	source: &SourceConfiguration,
@@ -3139,7 +3142,17 @@ async fn verify_cohort_release_request(
 	cohort::verify_release_branch(state.loaded_cohorts, source, cohort, command)?;
 	monochange_hosting::cohort::verify_cohort_body_limit(source, cohort)?;
 
-	if state.dry_run {
+	verify_cohort_release_checkout(state, source, cohort).await
+}
+
+/// Check that the checkout is not another cohort's release branch, which only
+/// matters once something is written.
+async fn verify_cohort_release_checkout(
+	state: &StepExecutionState<'_>,
+	source: &SourceConfiguration,
+	cohort: &monochange_core::cohort::CohortSelector,
+) -> MonochangeResult<()> {
+	if state.dry_run || !state.loaded_cohorts.has_cohorts() || !source.pull_requests.enabled {
 		return Ok(());
 	}
 
@@ -3148,7 +3161,13 @@ async fn verify_cohort_release_request(
 		return Ok(());
 	};
 
-	cohort::verify_release_checkout(state.loaded_cohorts, source, cohort, command, &branch)
+	cohort::verify_release_checkout(
+		state.loaded_cohorts,
+		source,
+		cohort,
+		&state.cli_command.name,
+		&branch,
+	)
 }
 
 /// Return whether the prepared release belongs to a cohort with nothing to
@@ -3195,7 +3214,7 @@ async fn close_empty_cohort_request(
 }
 
 /// Render the release request that publishing a cohort sends.
-fn build_cohort_request(
+async fn build_cohort_request(
 	state: &StepExecutionState<'_>,
 	context: &CliContext,
 	source: &SourceConfiguration,
@@ -3210,13 +3229,16 @@ fn build_cohort_request(
 		.filter(|decision| decision.recommended_bump.is_release())
 		.map(|decision| decision.package_id.as_str())
 		.collect();
+	let mut excluded_changesets = context.handoff_changesets.clone();
+	excluded_changesets
+		.extend(workspace_ops::released_changeset_paths(state.root, state.loaded_cohorts).await?);
 	let upstreams = cohort_fence::pending_upstream_cohorts(
 		state.root,
 		state.loaded_cohorts,
 		&discovery.packages,
 		&released_packages,
 		cohort,
-		&context.handoff_changesets,
+		&excluded_changesets,
 	)?;
 	let fingerprint = context
 		.cohort_fingerprint
@@ -3359,7 +3381,7 @@ async fn find_current_cohort_request(
 		return Ok(None);
 	}
 
-	let request = build_cohort_request(state, context, source, cohort, &manifest)?;
+	let request = build_cohort_request(state, context, source, cohort, &manifest).await?;
 	let base_commit = git_head_commit(state.root).await?;
 	let number = find_current_cohort_request_for_source(
 		source,
@@ -3602,6 +3624,16 @@ async fn execute_open_release_request_step(
 	.await?;
 
 	if is_empty_cohort(state, context) {
+		// The rolling request below does not exist for a cut, and an open cut is
+		// left for a maintainer to merge or close.
+		if source.pull_requests.strategy.is_cut() {
+			context.release_request_result = Some(format!(
+				"skipped OpenReleaseRequest: cohort `{selected_cohort}` has nothing to release, and frozen cuts are not closed automatically"
+			));
+
+			return Ok(None);
+		}
+
 		let report =
 			close_empty_cohort_request(&source, &state.cli_command.name, &selected_cohort, dry_run)
 				.await?;
@@ -3653,7 +3685,7 @@ async fn execute_open_release_request_step(
 		None
 	};
 	let request = if state.loaded_cohorts.has_cohorts() {
-		build_cohort_request(state, context, &source, &selected_cohort, &manifest)?
+		build_cohort_request(state, context, &source, &selected_cohort, &manifest).await?
 	} else {
 		build_source_change_request_with_cut_base(&source, &manifest, cut_base_commit.as_deref())
 	};

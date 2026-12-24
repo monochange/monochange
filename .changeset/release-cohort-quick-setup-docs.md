@@ -6,7 +6,7 @@ monochange_app: patch
 
 # Start release cohort setup from a working example
 
-The release cohorts guide used to open with `strategy = "cut"`, which validation rejects for cohorts. It now opens with a complete rolling setup for a backend, a frontend, and an SDK group:
+The release cohorts guide used to open with `strategy = "cut"`. It now opens with a complete rolling setup for a backend, a frontend, and an SDK group:
 
 ```toml
 [group.sdk]
@@ -33,4 +33,4 @@ monochange cohorts list
 monochange preview --cohort all --format json
 ```
 
-It also explains that a repository on frozen release cuts cannot add cohorts yet, how pending cohorts differ from affected ones, and when `--refresh` works. The agent skill now routes requests for independent release tracks or separate release pull requests straight to this section.
+It also explains how pending cohorts differ from affected ones, and when `--refresh` works. The agent skill now routes requests for independent release tracks or separate release pull requests straight to this section.

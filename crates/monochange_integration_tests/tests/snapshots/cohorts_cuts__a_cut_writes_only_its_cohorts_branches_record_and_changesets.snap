@@ -1,0 +1,28 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_cuts.rs
+expression: "json!({\n    \"branches\": repository.branches(), \"commit\":\n    git(&root,\n    &[\"show\", \"--format=\", \"--name-status\",\n    \"HEAD\"]).lines().map(|line| line.replace('\\t', \" \")).collect::<Vec<_>>(),\n    \"pull_requests\": repository.pull_requests(),\n})"
+---
+{
+  "branches": [
+    "main initial",
+    "monochange/release/backend/v1.1.0 chore(release): backend v1.1.0",
+    "release/backend/v1.1.0 initial"
+  ],
+  "commit": [
+    "D .changeset/backend-queue.md",
+    "A .monochange/releases/backend-956fb551b01f1d20/release.json",
+    "A crates/api/CHANGELOG.md",
+    "M crates/api/Cargo.toml",
+    "A crates/worker/CHANGELOG.md",
+    "M crates/worker/Cargo.toml"
+  ],
+  "pull_requests": [
+    {
+      "base": "release/backend/v1.1.0",
+      "head": "monochange/release/backend/v1.1.0",
+      "number": 1,
+      "state": "open",
+      "title": "chore(release): backend v1.1.0"
+    }
+  ]
+}

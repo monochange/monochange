@@ -273,7 +273,23 @@ These tables are the whole setup:
 - **GitHub's `Latest` badge** follows the cohort that holds the `version_format = "primary"` owner, here `sdk`, or `default` when there is none. Set `latest = true` on at most one cohort, and only to move the badge. `latest = false` opts a cohort out.
 - **Each changeset file targets one cohort.** When you select packages from several cohorts, `monochange create` writes one file for each. Split an existing mixed file yourself: keep every bump, and give each file only the details about its own packages.
 
-> **Cohorts cannot use frozen cuts yet.** With any `[cohort.*]` table, `strategy = "cut"` fails validation, whether it is set on a cohort or in `[source.pull_requests]`. Setting `strategy = "rolling"` on every cohort does not help, because `default` still inherits the cut. To keep [frozen release cuts](https://monochange.dev/book/guide/16-frozen-release-cuts), do not add cohorts. To use cohorts, the whole repository has to move to rolling release pull requests first.
+### Freeze the releases of a busy cohort
+
+A cohort whose release pull request goes stale before CI finishes can use [frozen release cuts](https://monochange.dev/book/guide/16-frozen-release-cuts) while the others stay rolling. This freezes only the backend's releases:
+
+```toml
+[cohort.backend.pull_requests]
+strategy = "cut"
+
+[source.releases]
+branches = ["main", "release/*"] # cuts are tagged and published from release/*
+```
+
+- **Each cohort has at most one open cut**, from `<branch_prefix>/backend/<cut_id>` into the frozen `release/backend/<cut_id>`. Status banners and `/refresh` concern only that cohort.
+- **`strategy = "cut"` in `[source.pull_requests]`** also applies to `default` and to every cohort that does not set its own `strategy`. Set `"rolling"` on the cohorts that should not cut.
+- **Custom branches need `{{ cohort }}`.** When more than one cohort cuts, validation rejects a `branch_template` without it, because two cohorts can release the same version.
+- **Start every release job from a clean checkout of the base branch.** monochange refuses to commit one cohort's release on another cohort's release branch.
+- **When you move a cohort from rolling to cut,** merge or close its release pull request and delete the `<branch_prefix>/<cohort>` branch first. Git cannot store that branch next to `<branch_prefix>/<cohort>/<cut_id>`.
 
 ### Check ownership and preview each cohort
 
@@ -287,7 +303,7 @@ monochange cohorts list
 monochange preview --cohort all --format json
 ```
 
-If you edit anything after that, even with `monochange format`, the results are out of date: run `validate`, `cohorts list`, and every preview again. Start with `validate`, because `cohorts list` also prints setups that validation rejects, such as a cohort with `strategy = "cut"`. `monochange step validate` has no `--format` option; the other two accept `--format json`. The list shows the members, pending changesets, release branch, policy, and `latest` of each cohort. The preview prints one `{cohort, plan}` entry per cohort.
+If you edit anything after that, even with `monochange format`, the results are out of date: run `validate`, `cohorts list`, and every preview again. Start with `validate`, because `cohorts list` also prints some setups that validation rejects. `monochange step validate` has no `--format` option; the other two accept `--format json`. The list shows the members, pending changesets, release branch, policy, and `latest` of each cohort. The preview prints one `{cohort, plan}` entry per cohort.
 
 If a dependency blocks one cohort, `--cohort all` fails without printing any plan. The error names the blocked cohort and the dependency. Preview each cohort that `monochange cohorts list` shows as pending, including `default`. Skip the others, because a single-cohort preview fails when nothing is pending:
 

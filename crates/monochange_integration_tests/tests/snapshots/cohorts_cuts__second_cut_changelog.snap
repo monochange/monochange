@@ -1,0 +1,17 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_cuts.rs
+expression: "std::fs::read_to_string(root.join(\"crates/api/CHANGELOG.md\")).unwrap_or_else(|error|\npanic!(\"read changelog: {error}\"))"
+---
+## api [1.2.0](https://github.com/acme/cohorts/releases/tag/api/v1.2.0) (2026-09-10)
+
+### Features
+
+- **Run urgent jobs first.** The worker now takes urgent jobs before others.
+  _Owner:_ Test User · _Introduced in:_ [commit]
+
+## api [1.1.0](https://github.com/acme/cohorts/releases/tag/api/v1.1.0) (2026-09-10)
+
+### Features
+
+- **Process jobs in the background.** The API now hands slow jobs to the worker.
+  _Owner:_ Test User · _Introduced in:_ [commit]

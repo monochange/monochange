@@ -382,17 +382,14 @@ async fn resolve_since(root: &Path, reference: &str) -> MonochangeResult<SinceRe
 /// # Errors
 ///
 /// Returns an error if `reference` is not a commit, git cannot compare it with
-/// the workspace, a pending changeset is invalid, or the configured cohorts
-/// cannot be released yet.
+/// the workspace, or a pending changeset is invalid.
 pub(crate) async fn build_affected_cohorts_report(
 	root: &Path,
 	loaded: &LoadedWorkspaceConfiguration,
 	reference: &str,
 ) -> MonochangeResult<AffectedCohortsReport> {
-	loaded.validate_interim_guards()?;
-
 	let since = resolve_since(root, reference).await?;
-	let pending = load_pending_changesets(root, loaded)?;
+	let pending = load_pending_changesets(root, loaded).await?;
 	let list = cohort_list_report(root, loaded, &pending);
 	let changes = WorkspaceChanges::since(root, &since.commit).await?;
 	let changesets = ChangedChangesets::load(root, loaded, &changes, &pending).await;

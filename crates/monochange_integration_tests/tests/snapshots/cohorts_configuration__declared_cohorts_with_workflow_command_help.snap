@@ -29,7 +29,7 @@ Examples:
   monochange preview --cohort all --format json
   monochange cohorts affected --since origin/main --format json
 
-Set up rolling cohorts:
+Set up cohorts:
 
 Give each part of the repository its own release pull request by listing its packages and groups in `monochange.toml`:
 
@@ -45,7 +45,7 @@ Check the setup after your last edit, before you prepare a release. Run `monocha
 
 Set `cross_cohort_bumps` on the consuming cohort, the one that would receive a propagated bump: `"handoff"` (default), `"ignore"`, or `"error"`.
 
-Cohorts do not support `strategy = "cut"` yet. With any `[cohort.<id>]` table, validation rejects it on a cohort and in `[source.pull_requests]`.
+Set `strategy = "cut"` under `[cohort.<id>.pull_requests]` to freeze only that cohort's releases, on `release/<id>/<cut_id>`. When more than one cohort cuts, a custom cut `branch_template` must include `{{ cohort }}`.
 
 
 ----- stderr -----

@@ -1,6 +1,5 @@
 //! End-to-end CLI integration tests for release cohort configuration parsing,
-//! structural validation, `monochange cohorts list`, formatter ordering, and
-//! L3 interim guards.
+//! structural validation, `monochange cohorts list`, and formatter ordering.
 
 use std::path::Path;
 use std::process::Command;
@@ -54,7 +53,7 @@ fn cohorts_list_json_and_text_inspect_valid_rolling_cohorts() {
 	let json_output = run_monochange(tempdir.path(), &["cohorts", "list", "--format", "json"]);
 	assert!(
 		json_output.status.success(),
-		"cohorts list --format json should succeed during L3 guards\nstderr:\n{}",
+		"cohorts list --format json should succeed\nstderr:\n{}",
 		stderr_str(&json_output)
 	);
 	let parsed: serde_json::Value = serde_json::from_str(&stdout_str(&json_output))
@@ -64,7 +63,7 @@ fn cohorts_list_json_and_text_inspect_valid_rolling_cohorts() {
 	let text_output = run_monochange(tempdir.path(), &["cohorts", "list"]);
 	assert!(
 		text_output.status.success(),
-		"cohorts list should succeed during L3 guards\nstderr:\n{}",
+		"cohorts list should succeed\nstderr:\n{}",
 		stderr_str(&text_output)
 	);
 	insta::assert_snapshot!("cohorts_list_valid_rolling_text", stdout_str(&text_output));
@@ -76,7 +75,7 @@ fn cohorts_list_json_inspects_valid_cut_cohorts_and_no_cohorts_baseline() {
 	let cut_output = run_monochange(cut_dir.path(), &["cohorts", "list", "--format", "json"]);
 	assert!(
 		cut_output.status.success(),
-		"cohorts list --format json should succeed for cut cohorts during L3 guards\nstderr:\n{}",
+		"cohorts list --format json should succeed for cut cohorts\nstderr:\n{}",
 		stderr_str(&cut_output)
 	);
 	let cut_parsed: serde_json::Value = serde_json::from_str(&stdout_str(&cut_output))
@@ -214,45 +213,29 @@ fn no_cohorts_workspace_passes_validate_and_dry_run_prepare() {
 	);
 }
 
-#[test]
-fn interim_guards_allow_rolling_cohorts_and_block_cut_cohorts() {
-	let rolling_dir = setup_fixture_from(
-		env!("CARGO_MANIFEST_DIR"),
-		"cohorts/valid-rolling-and-groups",
-	);
-	let rolling_validate = run_monochange(rolling_dir.path(), &["step", "validate"]);
+#[rstest]
+#[case::rolling("rolling", "cohorts/valid-rolling-and-groups")]
+#[case::cut("cut", "cohorts/valid-cut-overrides")]
+fn cohorts_pass_validate_and_prepare_requires_a_selector(
+	#[case] strategy: &str,
+	#[case] fixture: &str,
+) {
+	let tempdir = setup_fixture_from(env!("CARGO_MANIFEST_DIR"), fixture);
+	let validate = run_monochange(tempdir.path(), &["step", "validate"]);
 	assert!(
-		rolling_validate.status.success(),
-		"rolling cohorts must pass validate in L4\nstderr:\n{}",
-		stderr_str(&rolling_validate)
+		validate.status.success(),
+		"{strategy} cohorts must pass validate\nstderr:\n{}",
+		stderr_str(&validate)
 	);
 
-	let rolling_prepare = run_monochange(
-		rolling_dir.path(),
+	let prepare = run_monochange(
+		tempdir.path(),
 		&["step", "prepare-release", "--dry-run", "--format", "json"],
 	);
-	assert!(!rolling_prepare.status.success());
+	assert!(!prepare.status.success());
 	insta::assert_snapshot!(
-		"prepare_rolling_cohorts_requires_selector",
-		stderr_str(&rolling_prepare)
-	);
-
-	let cut_dir = setup_fixture_from(env!("CARGO_MANIFEST_DIR"), "cohorts/valid-cut-overrides");
-	let cut_validate = run_monochange(cut_dir.path(), &["step", "validate"]);
-	assert!(!cut_validate.status.success());
-	insta::assert_snapshot!(
-		"validate_blocks_cut_cohorts_interim_guard",
-		stderr_str(&cut_validate)
-	);
-
-	let cut_prepare = run_monochange(
-		cut_dir.path(),
-		&["step", "prepare-release", "--dry-run", "--format", "json"],
-	);
-	assert!(!cut_prepare.status.success());
-	insta::assert_snapshot!(
-		"prepare_blocks_cut_cohorts_interim_guard",
-		stderr_str(&cut_prepare)
+		format!("prepare_{strategy}_cohorts_requires_selector"),
+		stderr_str(&prepare)
 	);
 }
 
@@ -265,7 +248,8 @@ fn interim_guards_allow_rolling_cohorts_and_block_cut_cohorts() {
 #[case::invariant_4_append_output("cohorts/invalid-invariant-4-append-output-cross-cohort")]
 #[case::invariant_6_multiple_latest("cohorts/invalid-invariant-6-multiple-latest")]
 #[case::invariant_7_cut_branch_collision("cohorts/invalid-invariant-7-cut-branch-collision")]
-fn structural_config_errors_are_not_hidden_by_guards_and_block_list(#[case] fixture: &str) {
+#[case::invariant_7_default_cut_collision("cohorts/invalid-invariant-7-default-cut-collision")]
+fn structural_config_errors_block_validate_and_list(#[case] fixture: &str) {
 	let tempdir = setup_fixture_from(env!("CARGO_MANIFEST_DIR"), fixture);
 	let slug = fixture
 		.strip_prefix("cohorts/")
@@ -279,10 +263,6 @@ fn structural_config_errors_are_not_hidden_by_guards_and_block_list(#[case] fixt
 	);
 	let validate_stderr =
 		stderr_str(&validate).replace(&tempdir.path().display().to_string(), "<WORKSPACE>");
-	assert!(
-		!validate_stderr.contains("cohort-scoped release planning is not available yet"),
-		"interim guard must not hide structural diagnostic for {fixture}:\n{validate_stderr}"
-	);
 	insta::assert_snapshot!(format!("structural_validate_{slug}"), validate_stderr);
 
 	let list = run_monochange(tempdir.path(), &["cohorts", "list", "--format", "json"]);

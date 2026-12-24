@@ -1,7 +1,6 @@
 //! End-to-end CLI integration tests for Layer L4 cohort-scoped release planning,
 //! Invariant 5 enforcement, auto-split changeset creation, cohort-aware affected
-//! packages, sequential prepare/commit isolation, `--cohort all --dry-run`, and
-//! L4 interim guards.
+//! packages, sequential prepare/commit isolation, and `--cohort all --dry-run`.
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -1010,7 +1009,7 @@ fn cohort_all_dry_run_emits_deterministic_json_array_with_zero_writes() {
 }
 
 #[test]
-fn disabled_propagation_hands_off_nothing_and_cut_guard_fails_closed() {
+fn disabled_propagation_hands_off_nothing_and_cut_cohorts_preview() {
 	// 1. A cross-cohort dependency with `parent_bump = "none"` neither bumps nor hands off.
 	let no_prop_dir = setup_fixture_from(
 		env!("CARGO_MANIFEST_DIR"),
@@ -1035,12 +1034,22 @@ fn disabled_propagation_hands_off_nothing_and_cut_guard_fails_closed() {
 	assert_eq!(targets, vec!["api-types"]);
 	assert_eq!(no_prop_json.get("handoff_changesets"), None);
 
-	// 2. Preserved cut guard blocks cut cohorts even with an explicit `--cohort`.
+	// 2. A cut cohort previews its own release.
 	let cut_dir = setup_fixture_from(env!("CARGO_MANIFEST_DIR"), "cohorts/valid-cut-overrides");
+	init_temp_git_repo(cut_dir.path());
 	let cut_out = run_monochange(
 		cut_dir.path(),
 		&["preview", "--cohort", "runtime", "--format", "json"],
 	);
-	assert!(!cut_out.status.success());
-	assert!(stderr_str(&cut_out).contains("strategy = \"cut\""));
+	assert!(
+		cut_out.status.success(),
+		"previewing a cut cohort should succeed\nstderr:\n{}",
+		stderr_str(&cut_out)
+	);
+	let cut_json: Value = serde_json::from_str(&stdout_str(&cut_out)).unwrap();
+	assert_eq!(cut_json["release_targets"][0]["id"], "engine");
+	assert_eq!(
+		cut_json["release_targets"].as_array().map(Vec::len),
+		Some(1)
+	);
 }

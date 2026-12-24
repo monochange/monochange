@@ -1,0 +1,21 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_cuts.rs
+expression: "json!({\n    \"commit\":\n    {\n        \"branch\": commit[\"branch\"], \"base_branch\": commit[\"base_branch\"],\n        \"cut_base_branch\": commit[\"cut_base_branch\"], \"subject\":\n        commit[\"subject\"],\n    }, \"request\":\n    {\n        \"head_branch\": request[\"head_branch\"], \"base_branch\":\n        request[\"base_branch\"], \"title\": request[\"title\"], \"labels\":\n        request[\"labels\"],\n    },\n})"
+---
+{
+  "commit": {
+    "base_branch": "main",
+    "branch": "monochange/release/client/v1.1.0",
+    "cut_base_branch": "release/client/v1.1.0",
+    "subject": "chore(release): prepare release (client)"
+  },
+  "request": {
+    "base_branch": "release/client/v1.1.0",
+    "head_branch": "monochange/release/client/v1.1.0",
+    "labels": [
+      "release",
+      "release:client"
+    ],
+    "title": "chore(release): prepare release (client)"
+  }
+}

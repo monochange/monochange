@@ -13,4 +13,4 @@ Both dry-run temporary worktrees and detached real checkouts load the snapshot t
 - Legacy workspaces without `[cohort.*]` keep the no-cohort configuration fallback, and snapshot configs that omit `source.api_url` continue inheriting the caller's fallback API URL.
 - Dry-run path normalization now rebases `handoff_changesets` alongside other execution paths so temporary worktree paths do not leak out of dry-run output, and dirty-worktree rejection still runs before detached checkout writes.
 
-This is an internal step toward cohort-aware frozen cuts: `strategy = "cut"` remains guarded in workspaces with `[cohort.*]`, and no configuration changes or migrations are required.
+No configuration changes or migrations are required.

@@ -12,12 +12,23 @@ fn cohort_fixture(name: &str) -> PathBuf {
 	fixture_path_from(env!("CARGO_MANIFEST_DIR"), &format!("cohorts/{name}"))
 }
 
-#[test]
-fn build_cohort_list_report_maps_members_pending_changesets_branches_and_latest() {
+fn cuts_root() -> PathBuf {
+	fixture_path_from(env!("CARGO_MANIFEST_DIR"), "cohorts-cuts/workspace")
+}
+
+fn load_cuts() -> LoadedWorkspaceConfiguration {
+	load_workspace_configuration_with_cohorts(&cuts_root())
+		.unwrap_or_else(|error| panic!("load cohorts-cuts: {error}"))
+}
+
+#[allow(clippy::disallowed_methods)]
+#[tokio::test(flavor = "multi_thread")]
+async fn build_cohort_list_report_maps_members_pending_changesets_branches_and_latest() {
 	let root = cohort_fixture("valid-rolling-and-groups");
 	let loaded = load_workspace_configuration_with_cohorts(&root)
 		.unwrap_or_else(|error| panic!("load valid-rolling-and-groups: {error}"));
 	let report = build_cohort_list_report(&root, &loaded)
+		.await
 		.unwrap_or_else(|error| panic!("build cohort list report: {error}"));
 
 	assert_eq!(report.cohorts.len(), 3);
@@ -95,12 +106,14 @@ fn build_cohort_list_report_maps_members_pending_changesets_branches_and_latest(
 	assert!(rendered_text.contains(".changeset/sdk-change.md"));
 }
 
-#[test]
-fn build_cohort_list_report_handles_empty_changesets_and_cut_cohorts() {
+#[allow(clippy::disallowed_methods)]
+#[tokio::test(flavor = "multi_thread")]
+async fn build_cohort_list_report_handles_empty_changesets_and_cut_cohorts() {
 	let root = cohort_fixture("valid-all-assigned");
 	let loaded = load_workspace_configuration_with_cohorts(&root)
 		.unwrap_or_else(|error| panic!("load valid-all-assigned: {error}"));
 	let report = build_cohort_list_report(&root, &loaded)
+		.await
 		.unwrap_or_else(|error| panic!("build cohort list report: {error}"));
 
 	assert_eq!(report.cohorts.len(), 2);
@@ -115,6 +128,7 @@ fn build_cohort_list_report_handles_empty_changesets_and_cut_cohorts() {
 	let cut_loaded = load_workspace_configuration_with_cohorts(&cut_root)
 		.unwrap_or_else(|error| panic!("load valid-cut-overrides: {error}"));
 	let cut_report = build_cohort_list_report(&cut_root, &cut_loaded)
+		.await
 		.unwrap_or_else(|error| panic!("build cut cohort list report: {error}"));
 
 	assert_eq!(cut_report.cohorts.len(), 3);
@@ -154,34 +168,6 @@ fn build_cohort_list_report_handles_empty_changesets_and_cut_cohorts() {
 	let empty_members_text = render_cohort_list(&empty_members_report, OutputFormat::Text)
 		.unwrap_or_else(|error| panic!("render empty members text: {error}"));
 	assert!(empty_members_text.contains("(none)"));
-}
-
-#[test]
-fn interim_guards_allow_rolling_cohorts_and_block_cut_cohorts() {
-	let legacy_root = cohort_fixture("valid-no-cohorts");
-	let legacy = load_workspace_configuration_with_cohorts(&legacy_root)
-		.unwrap_or_else(|error| panic!("load valid-no-cohorts: {error}"));
-	assert!(collect_cohort_interim_guard_errors(&legacy_root, &legacy.configuration).is_empty());
-	assert!(legacy.validate_interim_guards().is_ok());
-
-	let rolling_root = cohort_fixture("valid-rolling-and-groups");
-	let rolling = load_workspace_configuration_with_cohorts(&rolling_root)
-		.unwrap_or_else(|error| panic!("load valid-rolling-and-groups: {error}"));
-	assert!(
-		collect_cohort_interim_guard_errors(&rolling_root, &rolling.configuration).is_empty(),
-		"L4 enables rolling cohort planning"
-	);
-	assert!(rolling.validate_interim_guards().is_ok());
-
-	let cut_root = cohort_fixture("valid-cut-overrides");
-	let cut = load_workspace_configuration_with_cohorts(&cut_root)
-		.unwrap_or_else(|error| panic!("load valid-cut-overrides: {error}"));
-	let cut_errors = collect_cohort_interim_guard_errors(&cut_root, &cut.configuration);
-	assert_eq!(cut_errors.len(), 1);
-	let cut_err = cut
-		.validate_interim_guards()
-		.expect_err("cut cohorts must remain blocked until L9");
-	assert!(cut_err.render().contains("strategy = \"cut\""));
 }
 
 #[test]
@@ -383,6 +369,12 @@ fn verify_release_branch_rejects_disabled_and_colliding_requests() {
 	assert!(verify_release_branch(&legacy, &disabled, &default, &id).is_ok());
 	assert!(verify_release_branch(&rolling, &source, &default, "release").is_ok());
 	assert!(verify_release_branch(&rolling, &source, &named(&id), &id).is_ok());
+	let mut cut = github_source();
+	cut.pull_requests.strategy = ReleasePullRequestStrategy::Cut;
+	assert!(
+		verify_release_branch(&rolling, &cut, &default, &id).is_ok(),
+		"a cut of the default cohort does not use the command's branch"
+	);
 
 	let error = verify_release_branch(&rolling, &disabled, &default, "release").unwrap_err();
 	assert!(error.to_string().contains("disabled"), "{error}");
@@ -496,6 +488,82 @@ fn verify_release_checkout_rejects_the_default_cohorts_release_branches() {
 		)
 		.is_ok()
 	);
+}
+
+#[test]
+fn verify_release_checkout_rejects_other_cohorts_cut_branches() {
+	let cuts = load_cuts();
+	let verify = |loaded: &LoadedWorkspaceConfiguration, cohort: &CohortSelector, branch: &str| {
+		let source = effective_source(loaded, cohort).unwrap();
+		verify_release_checkout(loaded, &source, cohort, "release", branch)
+			.map_err(|error| error.to_string())
+	};
+	let head = "monochange/release/backend/v1.1.0";
+	let base = "release/backend/v1.1.0";
+
+	for branch in [head, base] {
+		for cohort in [named("client"), named("frontend"), CohortSelector::Default] {
+			assert_eq!(
+				verify(&cuts, &cohort, branch).unwrap_err(),
+				format!(
+					"config error: cannot release cohort `{cohort}` from `{branch}`, the release branch of cohort `backend`; check out `main` first"
+				)
+			);
+		}
+
+		assert_eq!(verify(&cuts, &named("backend"), branch), Ok(()));
+	}
+
+	for branch in ["main", "release/backend", "monochange/release/frontend/x"] {
+		assert_eq!(verify(&cuts, &named("client"), branch), Ok(()));
+	}
+}
+
+#[test]
+fn verify_release_checkout_recognizes_the_default_cohorts_cut_branches() {
+	let mut cuts = load_cuts();
+	cuts.cohorts.retain(|cohort| cohort.id != "backend");
+	let settings = &mut cuts.configuration.source.as_mut().unwrap().pull_requests;
+	settings.strategy = ReleasePullRequestStrategy::Cut;
+	settings.cut.branch_template = "{{ cohort }}-{{ cut_id }}".to_string();
+	let verify = |cohort: &CohortSelector, branch: &str| {
+		let source = effective_source(&cuts, cohort).unwrap();
+		verify_release_checkout(&cuts, &source, cohort, "release", branch)
+	};
+
+	for branch in ["monochange/release/v1.1.0", "default-v1.1.0"] {
+		let error = verify(&named("client"), branch).unwrap_err().to_string();
+		assert!(
+			error.contains("the release branch of cohort `default`"),
+			"{error}"
+		);
+		assert!(verify(&CohortSelector::Default, branch).is_ok());
+	}
+
+	let error = verify(&CohortSelector::Default, "monochange/release/client/v1.1.0")
+		.unwrap_err()
+		.to_string();
+	assert!(
+		error.contains("the release branch of cohort `client`"),
+		"{error}"
+	);
+}
+
+#[test]
+fn verify_release_checkout_allows_ambiguous_cut_templates_and_the_source_branch() {
+	let mut cuts = load_cuts();
+	let template = "{{ cut_id }}";
+	for cohort in &mut cuts.resolved_cohorts {
+		cohort.pull_requests.cut.branch_template = template.to_string();
+	}
+	let verify = |cohort: &str, branch: &str| {
+		let source = effective_source(&cuts, &named(cohort)).unwrap();
+		verify_release_checkout(&cuts, &source, &named(cohort), "release", branch)
+	};
+
+	assert!(verify("client", "v1.1.0").is_ok());
+	assert!(verify("frontend", "main").is_ok());
+	assert!(verify("frontend", "v1.1.0").is_err());
 }
 
 #[test]
@@ -823,8 +891,10 @@ async fn cohorts_cli_subcommand_config_help_and_validation_issues_cover_all_entr
 	let (cut_warnings, cut_errors) =
 		crate::lint::collect_workspace_validation_issues(&cut_root, &cut.configuration);
 	assert!(cut_warnings.is_empty());
-	assert_eq!(cut_errors.len(), 1);
-	assert!(cut_errors[0].contains("strategy = \"cut\""));
+	assert!(
+		cut_errors.is_empty(),
+		"cut cohorts are valid: {cut_errors:?}"
+	);
 }
 
 #[test]

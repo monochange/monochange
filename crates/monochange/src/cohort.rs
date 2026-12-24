@@ -9,8 +9,6 @@ use std::path::PathBuf;
 
 use monochange_config::LoadedChangesetFile;
 use monochange_config::LoadedWorkspaceConfiguration;
-use monochange_config::cohort_interim_guard_errors;
-use monochange_config::load_declared_cohorts;
 use monochange_config::load_workspace_configuration_with_cohorts;
 use monochange_core::ChangesetTargetKind;
 use monochange_core::CliStepDefinition;
@@ -20,10 +18,10 @@ use monochange_core::ReleaseManifest;
 use monochange_core::ReleasePullRequestStrategy;
 use monochange_core::SourceConfiguration;
 use monochange_core::SourceReleaseRequest;
-use monochange_core::WorkspaceConfiguration;
 use monochange_core::cohort::CohortSelector;
 use monochange_core::cohort::CrossCohortBumps;
 use monochange_core::cohort::DEFAULT_COHORT_ID;
+use monochange_core::cohort::render_cohort_template;
 use monochange_hosting::cohort::CohortCloseOperation;
 use monochange_hosting::cohort::CohortCloseOutcome;
 use monochange_hosting::cohort::LatestReleasePolicy;
@@ -44,6 +42,7 @@ use crate::output::text::Tone;
 use crate::output::text::plural;
 use crate::parse_output_format;
 use crate::root_relative;
+use crate::workspace_ops::released_changeset_paths;
 
 /// Resolved cohort selection requested by a CLI step or workflow invocation.
 #[derive(Debug, Clone, Eq, PartialEq)]
@@ -269,6 +268,11 @@ pub(crate) fn verify_release_branch(
 		));
 	}
 
+	// A frozen cut is never opened from the command's branch.
+	if source.pull_requests.strategy.is_cut() {
+		return Ok(());
+	}
+
 	let prefix = &source.pull_requests.branch_prefix;
 	let branch = cohort_release_branch(prefix, command, cohort);
 
@@ -288,7 +292,8 @@ pub(crate) fn verify_release_branch(
 ///
 /// A branch named after a cohort belongs to that cohort. The `default` cohort
 /// owns the remaining branches that a release command, including `command`,
-/// derives from its own name.
+/// derives from its own name. The head and frozen base branches of a cut belong
+/// to the cohort whose settings produce their names.
 ///
 /// # Errors
 ///
@@ -306,10 +311,13 @@ pub(crate) fn verify_release_checkout(
 
 	let prefix = &source.pull_requests.branch_prefix;
 
-	let owner = named_branch_owner(loaded, prefix, current_branch).or_else(|| {
-		is_default_release_branch(loaded, prefix, command, current_branch)
-			.then_some(DEFAULT_COHORT_ID)
-	});
+	let owner = named_branch_owner(loaded, prefix, current_branch)
+		.or_else(|| {
+			is_default_release_branch(loaded, prefix, command, current_branch)
+				.then_some(DEFAULT_COHORT_ID)
+		})
+		.map(ToString::to_string)
+		.or_else(|| cut_branch_owner(loaded, cohort, current_branch));
 
 	match owner {
 		Some(owner) if owner != cohort.id() => {
@@ -338,6 +346,84 @@ fn named_branch_owner<'a>(
 		.iter()
 		.map(|definition| definition.id.as_str())
 		.find(|id| *id == segment)
+}
+
+/// Return the cohort whose frozen cuts use `branch`, as their head or as their
+/// base.
+///
+/// `selected` wins when the branch templates of several cohorts match. The
+/// branch that cuts are taken from belongs to nobody.
+fn cut_branch_owner(
+	loaded: &LoadedWorkspaceConfiguration,
+	selected: &CohortSelector,
+	branch: &str,
+) -> Option<String> {
+	let owners = effective_sources(loaded)
+		.into_iter()
+		.filter(|(cohort, source)| {
+			let settings = &source.pull_requests;
+
+			settings.strategy.is_cut()
+				&& branch != settings.base
+				&& (is_cut_head(loaded, &settings.branch_prefix, cohort, branch)
+					|| matches_cut_template(
+						&render_cohort_template(&settings.cut.branch_template, cohort.id()),
+						branch,
+					))
+		})
+		.map(|(cohort, _)| cohort)
+		.collect::<Vec<_>>();
+
+	owners
+		.iter()
+		.find(|owner| *owner == selected)
+		.or_else(|| owners.first())
+		.map(|owner| owner.id().to_string())
+}
+
+/// Return whether `branch` is a cut's head branch: `{prefix}/{cohort}/{cut_id}`
+/// for a named cohort and `{prefix}/{cut_id}` for `default`.
+fn is_cut_head(
+	loaded: &LoadedWorkspaceConfiguration,
+	branch_prefix: &str,
+	cohort: &CohortSelector,
+	branch: &str,
+) -> bool {
+	let Some(name) = branch
+		.strip_prefix(branch_prefix.trim_end_matches('/'))
+		.and_then(|name| name.strip_prefix('/'))
+	else {
+		return false;
+	};
+	let series = name.split_once('/').map(|(series, _)| series);
+
+	match cohort.as_named() {
+		Some(id) => series == Some(id),
+		None => {
+			!loaded
+				.cohorts
+				.iter()
+				.any(|definition| series == Some(definition.id.as_str()))
+		}
+	}
+}
+
+/// Return whether `branch` can come from a cut's branch `template`, with any
+/// value for the placeholders that depend on the release.
+fn matches_cut_template(template: &str, branch: &str) -> bool {
+	let mut pattern = String::from("^");
+	let mut rest = template;
+
+	while let Some((literal, placeholder)) = rest.split_once("{{") {
+		pattern.push_str(&regex::escape(literal));
+		pattern.push_str(".+");
+		rest = placeholder.split_once("}}").map_or("", |(_, rest)| rest);
+	}
+
+	pattern.push_str(&regex::escape(rest));
+	pattern.push('$');
+
+	regex::Regex::new(&pattern).is_ok_and(|pattern| pattern.is_match(branch))
 }
 
 /// Return whether any release command opens the `default` cohort's release
@@ -643,30 +729,34 @@ pub struct CohortListReport {
 /// Build the read-only cohort listing report for `root` from a validated
 /// configuration.
 ///
-/// This command intentionally runs without enforcing the L3 interim planning
-/// guards so valid `[cohort.*]` configuration can be inspected before scoped
-/// planning lands.
-///
 /// # Errors
 ///
 /// Returns an error if pending `.changeset/*.md` files cannot be read or fail
 /// changeset parsing/target resolution.
 #[must_use = "the cohort list report must be checked"]
-pub fn build_cohort_list_report(
+pub async fn build_cohort_list_report(
 	root: &Path,
 	loaded: &LoadedWorkspaceConfiguration,
 ) -> MonochangeResult<CohortListReport> {
-	let changesets = load_pending_changesets(root, loaded)?;
+	let changesets = load_pending_changesets(root, loaded).await?;
 
 	Ok(cohort_list_report(root, loaded, &changesets))
 }
 
 /// Load every pending changeset of the workspace.
-pub(crate) fn load_pending_changesets(
+///
+/// Changesets that a published cut already released are not pending, although
+/// they stay in the working tree until the cut is synced back.
+pub(crate) async fn load_pending_changesets(
 	root: &Path,
 	loaded: &LoadedWorkspaceConfiguration,
 ) -> MonochangeResult<Vec<LoadedChangesetFile>> {
-	let paths = discover_changeset_paths(root, true)?;
+	let mut paths = discover_changeset_paths(root, true)?;
+
+	if !paths.is_empty() {
+		let released = released_changeset_paths(root, loaded).await?;
+		paths.retain(|path| !released.contains(&root_relative(root, path)));
+	}
 
 	if paths.is_empty() {
 		return Ok(Vec::new());
@@ -855,7 +945,7 @@ pub(crate) async fn run_cohorts_subcommand(
 	match matches.subcommand() {
 		Some(("list", list_matches)) => {
 			let format = output_format(list_matches)?;
-			let report = build_cohort_list_report(root, &loaded)?;
+			let report = build_cohort_list_report(root, &loaded).await?;
 
 			render_cohort_list(&report, format)
 		}
@@ -876,18 +966,6 @@ pub(crate) async fn run_cohorts_subcommand(
 					.to_string(),
 			))
 		}
-	}
-}
-
-/// Collect L3 interim cohort guard errors for workspace validation without
-/// hiding structural config errors.
-pub(crate) fn collect_cohort_interim_guard_errors(
-	root: &Path,
-	configuration: &WorkspaceConfiguration,
-) -> Vec<String> {
-	match load_declared_cohorts(root) {
-		Ok(cohorts) => cohort_interim_guard_errors(configuration, &cohorts),
-		Err(error) => vec![error.render()],
 	}
 }
 

@@ -30,4 +30,4 @@ Do not open a new cut after an error.
 
 `{{ cohort }}` and `{{ cut_id }}` in the template are compared exactly. Cut metadata does not record the values of `{{ tag }}`, `{{ version }}`, `{{ major }}`, and `{{ minor }}`, so for those only the form and the surrounding text are checked. The lookup also does not check who created the cut, or that `cut_base_commit` is where the frozen base was created.
 
-`find_active_cut_pull_request` is unchanged, and the monochange commands do not use the new lookup yet: `strategy = "cut"` is still rejected in workspaces with `[cohort.*]`.
+`find_active_cut_pull_request` is unchanged.
