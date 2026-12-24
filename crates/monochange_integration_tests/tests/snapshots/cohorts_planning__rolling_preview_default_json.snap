@@ -4,7 +4,6 @@ expression: default_json
 ---
 {
   "changed_files": [
-    "Cargo.toml",
     "crates/docs/CHANGELOG.md",
     "crates/docs/Cargo.toml"
   ],

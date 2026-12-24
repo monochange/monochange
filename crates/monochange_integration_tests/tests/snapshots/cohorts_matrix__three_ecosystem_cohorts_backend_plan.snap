@@ -4,7 +4,6 @@ expression: planned
 ---
 {
   "changed_files": [
-    "Cargo.toml",
     "crates/api/CHANGELOG.md",
     "crates/api/Cargo.toml",
     "crates/worker/CHANGELOG.md",

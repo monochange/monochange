@@ -5,7 +5,6 @@ expression: "plan(&repository, &root, cohort)"
 {
   "changed_files": [
     "CHANGELOG-sdk.md",
-    "Cargo.toml",
     "crates/sdk-core/Cargo.toml",
     "packages/sdk-js/package.json"
   ],

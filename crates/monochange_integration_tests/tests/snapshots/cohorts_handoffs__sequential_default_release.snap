@@ -4,7 +4,6 @@ expression: summary(&docs)
 ---
 {
   "changed_files": [
-    "Cargo.toml",
     "crates/docs/CHANGELOG.md",
     "crates/docs/Cargo.toml"
   ],

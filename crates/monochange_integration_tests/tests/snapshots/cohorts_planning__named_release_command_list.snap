@@ -1,0 +1,13 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_planning.rs
+expression: "stdout_str(&run_monochange(root, &[\"cohorts\", \"list\"]))"
+---
+Cohorts (2)
+  Cohort   Members  Pending  Strategy  Cross-cohort  Latest  Release branch
+  default  docs     1        rolling   handoff       yes     monochange/release/release-pr
+  backend  api      0        rolling   handoff       no      monochange/release/backend
+
+Pending changesets (1)
+  default: .changeset/docs.md
+
+• Release cohorts · 2 cohorts · 1 pending changeset

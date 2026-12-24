@@ -6,7 +6,6 @@ expression: "json!({\n    \"next_prerelease\":\n    { \"versions\": versions(&ne
   "graduation": {
     "changed_files": [
       ".monochange/prerelease-state/backend.json",
-      "Cargo.toml",
       "crates/api/Cargo.toml"
     ],
     "versions": {
@@ -16,7 +15,6 @@ expression: "json!({\n    \"next_prerelease\":\n    { \"versions\": versions(&ne
   "next_prerelease": {
     "changed_files": [
       ".monochange/prerelease-state/backend.json",
-      "Cargo.toml",
       "crates/api/Cargo.toml"
     ],
     "versions": {

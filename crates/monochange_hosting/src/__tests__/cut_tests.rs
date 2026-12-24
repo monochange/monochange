@@ -179,7 +179,8 @@ fn cut_metadata_and_status_banner_round_trip_and_replace_idempotently() {
 	});
 	let updated = upsert_cut_status_banner(&with_fresh, &stale_banner);
 	assert!(updated.contains("**12 newer commits** (12 changesets)"));
-	assert!(updated.contains("comment `/refresh`"));
+	// `cut.source_commit` decides which commit that is, so the banner names none.
+	assert!(updated.contains("comment `/refresh` to re-cut from `main`."));
 	assert!(updated.contains("and 2 more"));
 	assert_eq!(updated.matches(CUT_STATUS_START).count(), 1);
 	assert_eq!(parse_cut_metadata_comment(&updated), Some(metadata));

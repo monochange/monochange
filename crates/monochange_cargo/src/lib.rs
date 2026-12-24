@@ -337,7 +337,10 @@ pub fn update_versioned_file(
 				);
 			}
 
-			update_manifest_workspace_version(document, shared_release_version);
+			if has_workspace_version(document) {
+				update_manifest_workspace_version(document, shared_release_version);
+			}
+
 			if !fields_target_workspace_dependencies(fields) {
 				update_workspace_dependencies(document, versioned_deps);
 			}
@@ -496,6 +499,14 @@ fn update_manifest_owner_version(document: &mut DocumentMut, owner_version: Opti
 	if !uses_workspace_version {
 		set_table_value(package_table, "version", owner_version);
 	}
+}
+
+/// Return whether `[workspace.package]` has a version that crates can inherit.
+fn has_workspace_version(document: &DocumentMut) -> bool {
+	document
+		.get("workspace")
+		.and_then(|workspace| workspace.get("package"))
+		.is_some_and(|package| package.get("version").is_some())
 }
 
 fn update_manifest_workspace_version(
@@ -1989,8 +2000,8 @@ pub fn build_manifest_updates(
 		if !workspace_manifest.exists() {
 			continue;
 		}
-		let contents = if let Some(document) = updated_documents.remove(&workspace_manifest) {
-			document
+		let contents = if let Some(document) = updated_documents.get(&workspace_manifest) {
+			document.clone()
 		} else {
 			fs::read_to_string(&workspace_manifest).map_err(|error| {
 				MonochangeError::Io(format!(
@@ -2016,7 +2027,10 @@ pub fn build_manifest_updates(
 			))
 		})?;
 
-		updated_documents.insert(workspace_manifest, updated);
+		// Most releases leave the workspace manifest alone, so do not report it as changed.
+		if updated != contents {
+			updated_documents.insert(workspace_manifest, updated);
+		}
 	}
 
 	Ok(updated_documents

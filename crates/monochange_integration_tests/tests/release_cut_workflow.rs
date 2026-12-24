@@ -609,3 +609,52 @@ fn multi_step_cut_command_accepts_refresh_and_pull_request_and_fails_closed_in_d
 	);
 	get_404.assert_calls(1);
 }
+
+/// Prepare, commit, merge, and tag the next cut, then return to `main`.
+fn publish_cut(root: &Path, version: &str) {
+	let run = |args: &[&str]| {
+		let output = run_monochange_raw(root, args);
+		assert!(
+			output.status.success(),
+			"monochange {args:?} failed:\n{}",
+			String::from_utf8_lossy(&output.stderr)
+		);
+	};
+	let frozen_branch = format!("release/v{version}");
+
+	git(root, &["checkout", "--detach"]);
+	run(&["step", "prepare-release"]);
+	run(&["step", "commit-release", "--no-verify"]);
+	git(root, &["branch", "--force", &frozen_branch, "HEAD"]);
+	run(&["step", "tag-release", "--from", "HEAD", "--push=false"]);
+	git(root, &["checkout", "main"]);
+}
+
+/// Both cuts have the same `created_at`, so only their versions can order them.
+#[test]
+fn sync_orders_cuts_with_the_same_creation_time_by_version() {
+	let tempdir = setup_fixture("release-cut/basic");
+	let root = tempdir.path();
+	git(root, &["tag", "v1.8.0"]);
+	publish_cut(root, "1.9.0");
+	copy_directory(&fixture_path("release-cut/second-feature"), root);
+	git(root, &["add", "."]);
+	git(root, &["commit", "-m", "feat: add second feature"]);
+	publish_cut(root, "1.10.0");
+
+	let report = run_monochange_json(root, &["step", "sync-release", "--format", "json"]);
+	let changelog = std::fs::read_to_string(root.join("CHANGELOG.md"))
+		.unwrap_or_else(|error| panic!("read CHANGELOG.md: {error}"));
+
+	assert_json_snapshot!(
+		"same_creation_time_sync_order",
+		json!({
+			"cut_id": report["cut_id"],
+			"synced_tags": report["synced_tags"],
+			"changelog": changelog
+				.lines()
+				.filter(|line| line.starts_with("## "))
+				.collect::<Vec<_>>(),
+		})
+	);
+}

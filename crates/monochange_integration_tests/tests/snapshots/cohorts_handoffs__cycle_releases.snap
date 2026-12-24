@@ -6,7 +6,6 @@ expression: "[backend, sdk, docs]"
   {
     "changed_files": [
       ".changeset/handoff-7c3952343d00bcaa.md",
-      "Cargo.toml",
       "crates/api-types/CHANGELOG.md",
       "crates/api-types/Cargo.toml"
     ],
@@ -27,7 +26,6 @@ expression: "[backend, sdk, docs]"
     "changed_files": [
       ".changeset/handoff-155ab95cb919b040.md",
       ".changeset/handoff-8b18e81896e8a328.md",
-      "Cargo.toml",
       "crates/js/CHANGELOG.md",
       "crates/js/Cargo.toml",
       "crates/js/SDK_CHANGELOG.md",
@@ -51,7 +49,6 @@ expression: "[backend, sdk, docs]"
   },
   {
     "changed_files": [
-      "Cargo.toml",
       "crates/docs/CHANGELOG.md",
       "crates/docs/Cargo.toml"
     ],

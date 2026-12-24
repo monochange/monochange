@@ -79,7 +79,7 @@ While the Cut PR is open, PRs #102, #103, #104… keep merging into `main` at fu
 On each push to `main`, `monochange` sees that a Cut PR is already open (`trigger = "sticky"`). It does **not** touch `release/v1.1.0` or `monochange/release/v1.1.0`, does **not** run lockfile commands, and does **not** restart CI. Instead, it updates an idempotent HTML-comment status banner at the top of the Cut PR description:
 
 ```markdown
-> **Frozen release cut `v1.1.0`** from `main` (`abc1234`) · **4 newer commits** (2 changesets) on `main` since this cut. Merge as-is to ship `v1.1.0` now, or comment `/refresh` to re-cut from the latest green commit on `main`.
+> **Frozen release cut `v1.1.0`** from `main` (`abc1234`) · **4 newer commits** (2 changesets) on `main` since this cut. Merge as-is to ship `v1.1.0` now, or comment `/refresh` to re-cut from `main`.
 ```
 
 ### Step 3: Optional `/refresh` on demand
@@ -172,6 +172,8 @@ That depends on the `sync.mode` you choose:
 A raw `git merge release/v1.1.0` into a moved `main` almost always hits painful lockfile conflicts (`Cargo.lock`, `pnpm-lock.yaml`).
 
 Instead, `sync.mode = "merge_pr"` builds the **exact same clean, freshly regenerated tree** as `semantic_pr` on top of current `main`, and writes it as a **two-parent bridge commit** whose parents are `(main_head, C_rel)`. When the sync PR merges with a merge commit, `C_rel` (and its `v1.1.0` tag) becomes a true Git ancestor of `main` — so `git log --decorate` and `git describe --tags` show every release tag, with zero raw merge conflicts.
+
+With `auto_merge = true`, `monochange` asks GitHub to merge this pull request with a merge commit, so the repository settings must allow merge commits.
 
 ---
 

@@ -1394,6 +1394,12 @@ async fn execute_display_versions_step(
 		progress.warning(warning);
 	}
 
+	if state.loaded_cohorts.has_cohorts() {
+		progress.warning(
+			"only the `default` cohort is shown; run `monochange preview --cohort all` for every cohort",
+		);
+	}
+
 	step_phase_timings.clone_from(&prepared_execution.phase_timings);
 
 	let rendered_output = render_display_versions_output(
@@ -4494,7 +4500,7 @@ async fn execute_open_sync_request_step(
 	hosted_auth_default: monochange_core::HostedCommitAuth,
 	hosted_url: Option<&str>,
 ) -> MonochangeResult<Option<String>> {
-	let source = state.configuration.source.clone().ok_or_else(|| {
+	let mut source = state.configuration.source.clone().ok_or_else(|| {
 		MonochangeError::Config("`OpenSyncRequest` requires `[source]` configuration".to_string())
 	})?;
 	let from =
@@ -4539,6 +4545,8 @@ async fn execute_open_sync_request_step(
 		return Ok(None);
 	}
 
+	// `--mode` overrides the configured mode, and the provider merges by mode.
+	source.pull_requests.sync.mode = report.mode;
 	let request = release_cut::build_sync_change_request(&source, &report);
 	let dry_run = context.dry_run;
 	let no_verify =

@@ -24,7 +24,6 @@ Members: api, worker
 
 - .changeset/handoff-033b4be5c8399082.md
 - .changeset/handoff-e70724126745dd06.md
-- Cargo.toml
 - crates/api/CHANGELOG.md
 - crates/api/Cargo.toml
 - crates/worker/CHANGELOG.md

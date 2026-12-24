@@ -19,7 +19,6 @@ expression: "request[\"body\"].as_str().unwrap_or_default()"
 
 ## Changed files
 
-- Cargo.toml
 - crates/docs/CHANGELOG.md
 - crates/docs/Cargo.toml
 

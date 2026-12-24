@@ -6,7 +6,6 @@ expression: second_round
   {
     "changed_files": [
       ".changeset/handoff-784f45323bb56a3c.md",
-      "Cargo.toml",
       "crates/api-types/CHANGELOG.md",
       "crates/api-types/Cargo.toml"
     ],
@@ -26,7 +25,6 @@ expression: second_round
   {
     "changed_files": [
       ".changeset/handoff-8b15721896e5a4cf.md",
-      "Cargo.toml",
       "crates/js/CHANGELOG.md",
       "crates/js/Cargo.toml",
       "crates/js/SDK_CHANGELOG.md",

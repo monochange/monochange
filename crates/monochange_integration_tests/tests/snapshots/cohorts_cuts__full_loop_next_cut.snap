@@ -4,7 +4,6 @@ expression: "plan(&repository, &repository.checkout(), \"backend\")"
 ---
 {
   "changed_files": [
-    "Cargo.toml",
     "crates/api/CHANGELOG.md",
     "crates/api/Cargo.toml"
   ],

@@ -1989,6 +1989,7 @@ fn publish_release_pull_request_skips_matching_existing_pull_request() {
 				&request,
 				Some(&existing),
 				"head-sha",
+				"SQUASH",
 			)
 			.await
 		})
@@ -2046,6 +2047,7 @@ fn publish_release_pull_request_updates_stale_existing_pull_request_body() {
 				&request,
 				Some(&existing),
 				"head-sha",
+				"SQUASH",
 			)
 			.await
 		})
@@ -2114,6 +2116,7 @@ fn publish_release_pull_request_marks_matching_auto_merge_request_as_updated() {
 				&request,
 				Some(&existing),
 				"head-sha",
+				"SQUASH",
 			)
 			.await
 		})
