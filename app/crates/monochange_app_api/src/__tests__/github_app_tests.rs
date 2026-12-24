@@ -1140,139 +1140,414 @@ async fn publish_cut_pull(
 	.await
 }
 
-#[tokio::test]
-async fn refresh_supersedes_a_verified_cut_request_in_the_same_series() {
-	let server = MockServer::start();
-	mock_repository(&server, "main");
+/// Cut metadata as the monochange CLI writes it, without `cohort` for `default`.
+fn cut_metadata(head: &str, base: &str, cohort: Option<&str>) -> String {
+	let mut metadata = serde_json::json!({
+		"cut_id": head.rsplit('/').next(),
+		"base_branch": "main",
+		"cut_base_branch": base,
+		"head_branch": head,
+		"cut_base_commit": BASE_COMMIT,
+		"targets": ["main"],
+	});
+
+	if let Some(cohort) = cohort {
+		metadata["cohort"] = cohort.into();
+	}
+
+	format!(
+		"{} {metadata} {}",
+		super::CUT_META_START,
+		super::CUT_META_END
+	)
+}
+
+fn signed_cut_pull(number: u64, head: &str, base: &str, body: &str) -> serde_json::Value {
+	let mut pull = cut_pull_response(number, head, base);
+	let parsed: super::PullRequestResponse = serde_json::from_value(pull.clone()).unwrap();
+	pull["body"] = parsed.signed_body(PR_BINDING_SECRET, body).into();
+	pull
+}
+
+fn cut_pull_request(head: &str, base: &str, body: &str) -> monochange_core::SourceChangeRequest {
 	let mut request = release_pull_request();
-	request.head_branch = "monochange/release/v0.23.0".to_string();
-	request.base_branch = "release/v0.23.0".to_string();
+	request.head_branch = head.to_string();
+	request.base_branch = base.to_string();
+	request.body = body.to_string();
 	request.labels.clear();
 	request.auto_merge = false;
-	let new = cut_pull_response(43, &request.head_branch, &request.base_branch);
+	request
+}
+
+const SUPERSEDE_42: PublishPullRequestOptions = PublishPullRequestOptions {
+	banner_only: false,
+	supersede_pr_number: Some(42),
+};
+
+/// GitHub as a refresh sees it, with old cut PR 42 and replacement PR 43.
+struct RefreshMocks<'a> {
+	create: Mock<'a>,
+	stamp: Mock<'a>,
+	old_read: Mock<'a>,
+	comment: Mock<'a>,
+	close: Mock<'a>,
+}
+
+/// Mock a refresh to `request`. `open` lists the PRs already open for its head.
+fn mock_refresh<'a>(
+	server: &'a MockServer,
+	request: &monochange_core::SourceChangeRequest,
+	old: &serde_json::Value,
+	open: &[&serde_json::Value],
+) -> RefreshMocks<'a> {
+	let (head, base) = (&request.head_branch, &request.base_branch);
+	let signed = signed_cut_pull(43, head, base, &request.body);
+	mock_repository(server, "main");
 	server.mock(|when, then| {
 		when.method(Method::GET).path("/repos/acme/actions/pulls");
-		then.json_body(serde_json::json!([]));
-	});
-	let create = server.mock(|when, then| {
-		when.method(Method::POST).path("/repos/acme/actions/pulls");
-		then.status(201).json_body(new.clone());
-	});
-	let mut signed_new = new.clone();
-	sign_pull(&mut signed_new, PR_BINDING_SECRET);
-	let stamp = server.mock(|when, then| {
-		when.method(Method::PATCH)
-			.path("/repos/acme/actions/pulls/43");
-		then.json_body(signed_new);
-	});
-	let mut old = cut_pull_response(42, "monochange/release/v0.22.0", "release/v0.22.0");
-	sign_pull(&mut old, PR_BINDING_SECRET);
-	let old_read = server.mock(|when, then| {
-		when.method(Method::GET)
-			.path("/repos/acme/actions/pulls/42");
-		then.json_body(old);
-	});
-	let comment = server.mock(|when, then| {
-		when.method(Method::POST)
-			.path("/repos/acme/actions/issues/42/comments");
-		then.status(201);
-	});
-	let close = server.mock(|when, then| {
-		when.method(Method::PATCH)
-			.path("/repos/acme/actions/pulls/42");
-		then.status(200);
+		then.json_body(serde_json::json!(open));
 	});
 
-	let (number, operation, _) = publish_cut_pull(
-		&server,
-		&request,
-		PublishPullRequestOptions {
-			banner_only: false,
-			supersede_pr_number: Some(42),
-		},
-	)
-	.await
-	.unwrap();
-
-	assert_eq!(number, 43);
-	assert_eq!(
-		operation,
-		monochange_core::SourceChangeRequestOperation::Created
-	);
-	create.assert();
-	stamp.assert();
-	old_read.assert();
-	comment.assert();
-	close.assert();
+	RefreshMocks {
+		create: server.mock(|when, then| {
+			when.method(Method::POST).path("/repos/acme/actions/pulls");
+			then.status(201)
+				.json_body(cut_pull_response(43, head, base));
+		}),
+		stamp: server.mock(|when, then| {
+			when.method(Method::PATCH)
+				.path("/repos/acme/actions/pulls/43");
+			then.json_body(signed);
+		}),
+		old_read: server.mock(|when, then| {
+			when.method(Method::GET)
+				.path("/repos/acme/actions/pulls/42");
+			then.json_body(old.clone());
+		}),
+		comment: server.mock(|when, then| {
+			when.method(Method::POST)
+				.path("/repos/acme/actions/issues/42/comments");
+			then.status(201);
+		}),
+		close: server.mock(|when, then| {
+			when.method(Method::PATCH)
+				.path("/repos/acme/actions/pulls/42");
+			then.json_body(old.clone());
+		}),
+	}
 }
 
 #[rstest]
-#[case::other_head_prefix("other/release/v0.22.0", "release/v0.22.0")]
-#[case::rolling_head("monochange/release", "main")]
-#[case::other_base_series("monochange/release/v0.22.0", "legacy/v0.22.0")]
+#[case::open_pull(Some("open"), false, 1)]
+#[case::unreported_state(None, false, 1)]
+#[case::replacement_already_open(Some("open"), true, 1)]
+#[case::closed_or_merged(Some("closed"), false, 0)]
 #[tokio::test]
-async fn refresh_does_not_close_a_cut_request_from_another_series(
-	#[case] old_head: &str,
-	#[case] old_base: &str,
+async fn refresh_supersedes_a_verified_cut_request_in_the_same_series(
+	#[case] old_state: Option<&str>,
+	#[case] replacement_is_open: bool,
+	#[case] closes: usize,
 ) {
 	let server = MockServer::start();
-	mock_repository(&server, "main");
-	let mut request = release_pull_request();
-	request.head_branch = "monochange/release/v0.23.0".to_string();
-	request.base_branch = "release/v0.23.0".to_string();
-	request.labels.clear();
-	request.auto_merge = false;
-	let new = cut_pull_response(43, &request.head_branch, &request.base_branch);
-	server.mock(|when, then| {
-		when.method(Method::GET).path("/repos/acme/actions/pulls");
-		then.json_body(serde_json::json!([]));
-	});
-	server.mock(|when, then| {
-		when.method(Method::POST).path("/repos/acme/actions/pulls");
-		then.status(201).json_body(new.clone());
-	});
-	let mut signed_new = new.clone();
-	sign_pull(&mut signed_new, PR_BINDING_SECRET);
-	server.mock(|when, then| {
-		when.method(Method::PATCH)
-			.path("/repos/acme/actions/pulls/43");
-		then.json_body(signed_new);
-	});
-	let mut old = cut_pull_response(42, old_head, old_base);
-	sign_pull(&mut old, PR_BINDING_SECRET);
-	server.mock(|when, then| {
-		when.method(Method::GET)
-			.path("/repos/acme/actions/pulls/42");
-		then.json_body(old);
-	});
-	let comment = server.mock(|when, then| {
-		when.method(Method::POST)
-			.path("/repos/acme/actions/issues/42/comments");
-		then.status(201);
-	});
-	let close = server.mock(|when, then| {
-		when.method(Method::PATCH)
-			.path("/repos/acme/actions/pulls/42");
-		then.status(200);
-	});
+	let request = cut_pull_request("monochange/release/v0.23.0", "release/v0.23.0", "New cut");
+	let mut old = signed_cut_pull(
+		42,
+		"monochange/release/v0.22.0",
+		"release/v0.22.0",
+		"Old cut",
+	);
+	if let Some(state) = old_state {
+		old["state"] = state.into();
+	}
+	let replacement = signed_cut_pull(43, &request.head_branch, &request.base_branch, "New cut");
+	let open = replacement_is_open.then_some(&replacement);
+	let mocks = mock_refresh(&server, &request, &old, open.as_slice());
 
-	let error = publish_cut_pull(
-		&server,
-		&request,
-		PublishPullRequestOptions {
-			banner_only: false,
-			supersede_pr_number: Some(42),
-		},
-	)
-	.await
-	.unwrap_err();
+	let (number, operation, _) = publish_cut_pull(&server, &request, SUPERSEDE_42)
+		.await
+		.unwrap();
+
+	let expected = if replacement_is_open {
+		monochange_core::SourceChangeRequestOperation::Updated
+	} else {
+		monochange_core::SourceChangeRequestOperation::Created
+	};
+	assert_eq!((number, operation), (43, expected));
+	mocks.create.assert_calls(usize::from(!replacement_is_open));
+	mocks.stamp.assert();
+	mocks.old_read.assert();
+	mocks.comment.assert_calls(closes);
+	mocks.close.assert_calls(closes);
+}
+
+#[tokio::test]
+async fn refresh_never_supersedes_the_pull_request_it_updates() {
+	let server = MockServer::start();
+	let request = cut_pull_request("monochange/release/v0.22.0", "release/v0.22.0", "New cut");
+	let old = signed_cut_pull(42, &request.head_branch, &request.base_branch, "Old cut");
+	let mocks = mock_refresh(&server, &request, &old, &[&old]);
+
+	let (number, ..) = publish_cut_pull(&server, &request, SUPERSEDE_42)
+		.await
+		.unwrap();
+
+	assert_eq!(number, 42);
+	mocks.old_read.assert_calls(0);
+	mocks.create.assert_calls(0);
+	mocks.comment.assert_calls(0);
+	// The only `PATCH` is the body update.
+	mocks.close.assert_calls(1);
+}
+
+/// Refreshes of the default cohort's cut that must not touch the old PR.
+#[rstest]
+#[case::other_head_prefix("other/release/v0.22.0", "release/v0.22.0", None)]
+#[case::rolling_head("monochange/release", "main", None)]
+#[case::other_base_series("monochange/release/v0.22.0", "legacy/v0.22.0", None)]
+#[case::named_cohort(
+	"monochange/release/backend/v0.22.0",
+	"release/backend/v0.22.0",
+	Some("backend")
+)]
+#[case::other_cohort_in_metadata("monochange/release/v0.22.0", "release/v0.22.0", Some("backend"))]
+#[tokio::test]
+async fn rejected_refresh_writes_nothing(
+	#[case] old_head: &str,
+	#[case] old_base: &str,
+	#[case] old_cohort: Option<&str>,
+	#[values(false, true)] replacement_is_open: bool,
+) {
+	let server = MockServer::start();
+	let (head, base) = ("monochange/release/v0.23.0", "release/v0.23.0");
+	let request = cut_pull_request(head, base, &cut_metadata(head, base, None));
+	let old_body = cut_metadata(old_head, old_base, old_cohort);
+	let old = signed_cut_pull(42, old_head, old_base, &old_body);
+	let replacement = signed_cut_pull(43, head, base, &request.body);
+	let open = replacement_is_open.then_some(&replacement);
+	let mocks = mock_refresh(&server, &request, &old, open.as_slice());
+
+	let error = publish_cut_pull(&server, &request, SUPERSEDE_42)
+		.await
+		.unwrap_err();
 
 	assert!(
 		matches!(error, GitHubAppError::UnboundPullRequest),
 		"{error}"
 	);
-	comment.assert_calls(0);
-	close.assert_calls(0);
+	mocks.old_read.assert();
+	mocks.create.assert_calls(0);
+	mocks.stamp.assert_calls(0);
+	mocks.comment.assert_calls(0);
+	mocks.close.assert_calls(0);
+}
+
+/// One side of a refresh: head branch, base branch, and PR body.
+type Cut<'a> = (&'a str, &'a str, String);
+
+fn cut<'a>(head: &'a str, base: &'a str, cohort: Option<&str>) -> Cut<'a> {
+	(head, base, cut_metadata(head, base, cohort))
+}
+
+fn can_supersede(old: &Cut<'_>, new: &Cut<'_>) -> bool {
+	let pull = signed_cut_pull(42, old.0, old.1, &old.2);
+	let pull: super::PullRequestResponse = serde_json::from_value(pull).unwrap();
+
+	pull.verify_supersedable(&cut_pull_request(new.0, new.1, &new.2), 999)
+		.is_ok()
+}
+
+#[test]
+fn a_refresh_can_move_a_cut_within_its_series() {
+	let backend = Some("backend");
+	let (old_head, new_head) = ("monochange/release/v1.9.0", "monochange/release/v2.0.0");
+	let (old_named, new_named) = (
+		"monochange/release/backend/v1.9.0",
+		"monochange/release/backend/v2.0.0",
+	);
+
+	// (cut `branch_template`, cohort, old head and base, new head and base)
+	for (template, cohort, old, new) in [
+		(
+			"release/{{ cut_id }}",
+			None,
+			(old_head, "release/v1.9.0"),
+			(new_head, "release/v2.0.0"),
+		),
+		(
+			"releases/{{ cut_id }}",
+			None,
+			(old_head, "releases/v1.9.0"),
+			(new_head, "releases/v2.0.0"),
+		),
+		(
+			"release/{{ major }}.x/{{ cut_id }}",
+			None,
+			(old_head, "release/1.x/v1.9.0"),
+			(new_head, "release/2.x/v2.0.0"),
+		),
+		(
+			"release/{{ major }}.{{ minor }}/{{ cut_id }}",
+			None,
+			(old_head, "release/1.9/v1.9.0"),
+			(new_head, "release/2.0/v2.0.0"),
+		),
+		(
+			"release/{{ cut_id }}/base",
+			None,
+			(old_head, "release/v1.9.0/base"),
+			(new_head, "release/v2.0.0/base"),
+		),
+		(
+			"release/{{ version }}/base",
+			None,
+			(old_head, "release/1.9.0/base"),
+			(new_head, "release/2.0.0/base"),
+		),
+		(
+			"release/{{ tag }}",
+			None,
+			(old_head, "release/api/v1.4.0"),
+			(new_head, "release/web/v2.0.0"),
+		),
+		(
+			"release/next",
+			backend,
+			(old_named, "release/next"),
+			(new_named, "release/next"),
+		),
+		(
+			"release/{{ cohort }}/{{ cut_id }}",
+			backend,
+			(old_named, "release/backend/v1.9.0"),
+			(new_named, "release/backend/v2.0.0"),
+		),
+		(
+			"release/{{ major }}/{{ cohort }}/{{ cut_id }}",
+			backend,
+			(old_named, "release/1/backend/v1.9.0"),
+			(new_named, "release/2/backend/v2.0.0"),
+		),
+		(
+			"ops/release/{{ cohort }}/{{ cut_id }}",
+			backend,
+			(
+				"acme/release/team/backend/v1.9.0",
+				"ops/release/backend/v1.9.0",
+			),
+			(
+				"acme/release/team/backend/v2.0.0",
+				"ops/release/backend/v2.0.0",
+			),
+		),
+	] {
+		let old = cut(old.0, old.1, cohort);
+		let new = cut(new.0, new.1, cohort);
+		assert!(can_supersede(&old, &new), "{template}");
+
+		// Older PRs have no metadata, and an edit can remove it.
+		let unmarked = "Prepared release".to_string();
+		let old_unmarked = (old.0, old.1, unmarked.clone());
+		let new_unmarked = (new.0, new.1, unmarked);
+		assert!(can_supersede(&old_unmarked, &new), "{template}, old");
+		assert!(can_supersede(&old, &new_unmarked), "{template}, new");
+		assert!(
+			can_supersede(&old_unmarked, &new_unmarked),
+			"{template}, both"
+		);
+	}
+}
+
+#[rstest]
+#[case::cohort_marker(
+	r#"<!-- monochange:cohort-meta {"cohort":"backend","changesets":"v1:<sha256>"} -->"#
+)]
+#[case::cut_marker_start("Read `<!-- monochange:cut-meta:start` first.")]
+#[case::cut_marker_end("Stop at `monochange:cut-meta:end -->`.")]
+#[case::unreadable_block("<!-- monochange:cut-meta:start … monochange:cut-meta:end -->")]
+fn markers_quoted_in_release_notes_do_not_block_a_refresh(#[case] notes: &str) {
+	let mut old = cut("monochange/release/v1.9.0", "release/v1.9.0", None);
+	let mut new = cut("monochange/release/v2.0.0", "release/v2.0.0", None);
+
+	old.2 = format!("{notes}\n\n{}", old.2);
+	assert!(can_supersede(&old, &new), "quoted by the old PR");
+
+	new.2 = format!("{notes}\n\n{}", new.2);
+	assert!(can_supersede(&old, &new), "quoted by both PRs");
+}
+
+#[test]
+fn a_refresh_cannot_supersede_a_pull_request_outside_its_series() {
+	let default = cut("monochange/release/v2.0.0", "release/v2.0.0", None);
+	let named = |cohort: &'static str, head, base| cut(head, base, Some(cohort));
+	let backend = named(
+		"backend",
+		"monochange/release/backend/v2.0.0",
+		"release/backend/v2.0.0",
+	);
+	let sdk = named("sdk", "monochange/release/sdk/v2.0.0", "release/sdk/v2.0.0");
+	let backend_api = named(
+		"backend-api",
+		"monochange/release/backend-api/v2.0.0",
+		"release/backend-api/v2.0.0",
+	);
+	let api_backend = named(
+		"api-backend",
+		"monochange/release/api-backend/v2.0.0",
+		"release/api-backend/v2.0.0",
+	);
+	// The default cohort of a configuration whose prefix is backend's namespace.
+	let backend_prefix = cut("monochange/release/backend/v3.0.0", "release/v3.0.0", None);
+	let rolling = cut("monochange/release/release-pr", "main", None);
+	let other_rolling = cut("monochange/release/other", "main", None);
+	let releases = cut("monochange/release/v1.9.0", "releases/v1.9.0", None);
+	let sync = cut("monochange/sync-release", "main", None);
+	let feature = cut("feature/v1.9.0", "release/v1.9.0", None);
+	let unmarked = |cut: &Cut<'static>| (cut.0, cut.1, "Prepared release".to_string());
+
+	for (reason, left, right) in [
+		("named cohorts", &backend, &sdk),
+		("default and named cohort", &default, &backend),
+		("longer cohort id", &backend, &backend_api),
+		("cohort id as a suffix", &backend, &api_backend),
+		("rolling requests on one base", &rolling, &other_rolling),
+		("rolling request and cut", &rolling, &default),
+		("base roots", &releases, &default),
+		("sync request and cut", &sync, &default),
+		("feature branch and cut", &feature, &default),
+	] {
+		let (bare_left, bare_right) = (unmarked(left), unmarked(right));
+
+		// The branches alone must be enough, whatever the bodies say.
+		for (old, new) in [
+			(left, right),
+			(right, left),
+			(&bare_left, right),
+			(&bare_right, left),
+			(&bare_left, &bare_right),
+			(&bare_right, &bare_left),
+		] {
+			assert!(!can_supersede(old, new), "{reason}: {old:?} -> {new:?}");
+		}
+	}
+
+	// Equal branch series, so only the metadata tells these two apart.
+	assert!(!can_supersede(&backend_prefix, &backend));
+	assert!(!can_supersede(&backend, &backend_prefix));
+}
+
+#[rstest]
+#[case::head("head")]
+#[case::base("base")]
+fn a_cut_from_another_repository_cannot_be_superseded(#[case] side: &str) {
+	let request = cut_pull_request("monochange/release/v2.0.0", "release/v2.0.0", "New cut");
+	let mut pull = cut_pull_response(42, "monochange/release/v1.9.0", "release/v1.9.0");
+	pull[side]["repo"]["id"] = 1000.into();
+	let pull: super::PullRequestResponse = serde_json::from_value(pull).unwrap();
+
+	assert!(matches!(
+		pull.verify_supersedable(&request, 999),
+		Err(GitHubAppError::UnboundPullRequest)
+	));
 }
 
 #[rstest]

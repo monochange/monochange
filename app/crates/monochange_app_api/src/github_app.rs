@@ -651,6 +651,9 @@ struct PullRequestResponse {
 	number: u64,
 	html_url: String,
 	node_id: String,
+	/// `open`, or `closed` for closed and merged pull requests.
+	#[serde(default)]
+	state: Option<String>,
 	#[serde(default)]
 	body: Option<String>,
 	user: PullRequestAuthor,
@@ -690,6 +693,9 @@ struct ReleasePullRequestIdentity<'a> {
 }
 
 const RELEASE_PR_MARKER: &str = "<!-- monochange-release-pr:v1:";
+/// Delimiters of the cut metadata that the monochange CLI writes to a cut PR.
+const CUT_META_START: &str = "<!-- monochange:cut-meta:start";
+const CUT_META_END: &str = "monochange:cut-meta:end -->";
 
 impl PullRequestResponse {
 	/// Authenticate GitHub-assigned identity separately from caller-controlled prose.
@@ -746,34 +752,32 @@ impl PullRequestResponse {
 			.map_err(|_| GitHubAppError::UnboundPullRequest)
 	}
 
-	/// Require a superseded PR to be a cut PR for the same head and base
-	/// series as its replacement, so a refresh cannot close an unrelated
-	/// release request that this deployment also signed.
+	/// Require this PR to be a cut from the same head and base series as the
+	/// `request` replacing it, so a refresh cannot close another cohort's cut or
+	/// an unrelated release request that this deployment also signed.
+	///
+	/// The signed branches decide. Anyone who can edit the PR can change its
+	/// body, and release notes can quote markers, so cut metadata only rejects
+	/// when both sides are readable and name different cohorts.
 	fn verify_supersedable(
 		&self,
-		replacement: &Self,
+		request: &SourceChangeRequest,
 		repository_id: i64,
 	) -> Result<(), GitHubAppError> {
-		let same_heads = match (
-			cut_head_series(&self.head.name),
-			cut_head_series(&replacement.head.name),
-		) {
-			(Some((old_prefix, _)), Some((new_prefix, _))) => old_prefix == new_prefix,
-			_ => false,
-		};
-		let same_bases = self.base.name == replacement.base.name
-			|| match (
-				cut_base_series(&self.base.name),
-				cut_base_series(&replacement.base.name),
-			) {
-				(Some((old_prefix, _)), Some((new_prefix, _))) => old_prefix == new_prefix,
-				_ => false,
-			};
+		let same_heads = cut_head_series(&self.head.name)
+			.is_some_and(|series| cut_head_series(&request.head_branch) == Some(series));
+		let same_bases = cut_base_root(&self.base.name)
+			.is_some_and(|root| cut_base_root(&request.base_branch) == Some(root));
+		let old_cohort = self.body.as_deref().and_then(cut_cohort);
+		let other_cohort = old_cohort
+			.zip(cut_cohort(&request.body))
+			.is_some_and(|(old, new)| old != new);
 
 		if self.head.repo.id != repository_id
 			|| self.base.repo.id != repository_id
 			|| !same_heads
 			|| !same_bases
+			|| other_cohort
 		{
 			return Err(GitHubAppError::UnboundPullRequest);
 		}
@@ -962,38 +966,46 @@ fn is_release_branch_name(branch: &str) -> bool {
 /// Whether `branch` has the shape of a monochange frozen cut base branch
 /// (`release/<cut_id>`, `releases/<cut_id>`, or `<prefix>/release/<cut_id>`).
 fn is_cut_base_branch_name(branch: &str) -> bool {
-	cut_base_series(branch).is_some()
+	cut_base_root(branch).is_some()
 }
 
-/// Split a frozen cut head (`<prefix>/release/<cut_id>`) into its series
-/// prefix and cut id.
-fn cut_head_series(branch: &str) -> Option<(&str, &str)> {
-	let (prefix, cut_id) = branch.split_once("/release/")?;
-	if prefix.is_empty() || cut_id.is_empty() || cut_id.starts_with('/') || cut_id.ends_with('/') {
+/// Everything before the cut id in a release head branch.
+///
+/// Named cohorts use `<branch_prefix>/<cohort>/<cut_id>` and the default cohort
+/// `<branch_prefix>/<cut_id>`, so each cohort has its own series.
+fn cut_head_series(branch: &str) -> Option<&str> {
+	if !is_release_branch_name(branch) {
 		return None;
 	}
-	Some((prefix, cut_id))
+
+	branch.rsplit_once('/').map(|(series, _)| series)
 }
 
-/// Split a frozen cut base (`release/<cut_id>`, `releases/<cut_id>`, or
-/// `<prefix>/release/<cut_id>`) into its series prefix and cut id.
-fn cut_base_series(branch: &str) -> Option<(&str, &str)> {
-	if let Some(cut_id) = branch
-		.strip_prefix("release/")
-		.or_else(|| branch.strip_prefix("releases/"))
-		&& !cut_id.is_empty()
-		&& !cut_id.starts_with('/')
-		&& !cut_id.ends_with('/')
-	{
-		let (prefix, _) = branch.split_once('/')?;
-		return Some((prefix, cut_id));
-	}
+/// The part of a frozen cut base before its templated name: `release`,
+/// `releases`, or the `<prefix>` of `<prefix>/release/<cut_id>`.
+///
+/// Cut branch templates can put versions and tags in any later segment, so
+/// those can differ between two cuts of one series.
+fn cut_base_root(branch: &str) -> Option<&str> {
+	let (root, name) = branch
+		.split_once('/')
+		.filter(|(root, _)| matches!(*root, "release" | "releases"))
+		.or_else(|| branch.split_once("/release/"))?;
 
-	let (prefix, cut_id) = branch.split_once("/release/")?;
-	if prefix.is_empty() || cut_id.is_empty() || cut_id.starts_with('/') || cut_id.ends_with('/') {
-		return None;
-	}
-	Some((prefix, cut_id))
+	let is_valid =
+		!root.is_empty() && !name.is_empty() && !name.starts_with('/') && !name.ends_with('/');
+	is_valid.then_some(root)
+}
+
+/// The cohort in a PR body's cut metadata, or `null` for the default cohort.
+///
+/// Returns `None` when the metadata is missing or unreadable.
+fn cut_cohort(body: &str) -> Option<serde_json::Value> {
+	let (_, rest) = body.split_once(CUT_META_START)?;
+	let (json, _) = rest.split_once(CUT_META_END)?;
+	let metadata: serde_json::Value = serde_json::from_str(json.trim()).ok()?;
+
+	Some(metadata.get("cohort").cloned().unwrap_or_default())
 }
 
 /// Verify via GitHub's compare API that `ancestor` is an ancestor of (or identical to) `descendant`.
@@ -1776,8 +1788,8 @@ pub struct PublishPullRequestOptions {
 	/// a new pull request or mutating labels/auto-merge.
 	pub banner_only: bool,
 	/// Optional older release PR number to comment on and close after creating a
-	/// superseding cut PR in the same head and base series (verified via HMAC
-	/// binding before closing).
+	/// superseding cut PR in the same head and base series. Its HMAC binding and
+	/// series are verified before the superseding PR is created or updated.
 	pub supersede_pr_number: Option<u64>,
 }
 
@@ -1921,6 +1933,24 @@ pub async fn publish_release_pull_request_with_options(
 		));
 	}
 
+	// Check the old PR before the first write, so a rejected refresh leaves no
+	// second cut PR behind.
+	let superseded = match options.supersede_pr_number {
+		Some(number) if existing.as_ref().is_none_or(|pull| pull.number != number) => {
+			read_superseded_pull_request(
+				http,
+				api_url,
+				installation_token,
+				request,
+				number,
+				binding_secret,
+				repository_id,
+			)
+			.await?
+		}
+		_ => None,
+	};
+
 	let (pull, operation) = if let Some(existing) = existing {
 		existing.verify_identity(request, repository_id)?;
 		existing.verify_binding(binding_secret)?;
@@ -2020,19 +2050,14 @@ pub async fn publish_release_pull_request_with_options(
 			enable_pull_request_auto_merge(http, api_url, installation_token, &pull.node_id).await;
 	}
 
-	if let Some(old_number) = options.supersede_pr_number
-		&& old_number != pull.number
-	{
-		supersede_verified_pull_request(
+	if let Some(superseded) = superseded {
+		close_superseded_pull_request(
 			http,
 			api_url,
 			installation_token,
-			owner,
-			repo,
-			old_number,
+			request,
+			superseded.number,
 			&pull,
-			binding_secret,
-			repository_id,
 		)
 		.await?;
 	}
@@ -2040,20 +2065,20 @@ pub async fn publish_release_pull_request_with_options(
 	Ok((pull.number, operation, pull.html_url))
 }
 
-/// Comment on and close a superseded cut PR after confirming its HMAC binding
-/// and that it belongs to the same cut series as the replacement.
-#[allow(clippy::too_many_arguments)]
-async fn supersede_verified_pull_request(
+/// Read the cut PR that `request` supersedes, after confirming its HMAC binding
+/// and that it belongs to the same cut series.
+///
+/// Returns `None` when it is already closed or merged.
+async fn read_superseded_pull_request(
 	http: &reqwest::Client,
 	api_url: &str,
 	installation_token: &str,
-	owner: &str,
-	repo: &str,
+	request: &SourceChangeRequest,
 	old_number: u64,
-	replacement: &PullRequestResponse,
 	binding_secret: &str,
 	repository_id: i64,
-) -> Result<(), GitHubAppError> {
+) -> Result<Option<PullRequestResponse>, GitHubAppError> {
+	let SourceChangeRequest { owner, repo, .. } = request;
 	let response = http
 		.get(format!("{api_url}/repos/{owner}/{repo}/pulls/{old_number}"))
 		.bearer_auth(installation_token)
@@ -2069,8 +2094,21 @@ async fn supersede_verified_pull_request(
 
 	let old_pull: PullRequestResponse = response.json().await?;
 	old_pull.verify_binding(binding_secret)?;
-	old_pull.verify_supersedable(replacement, repository_id)?;
+	old_pull.verify_supersedable(request, repository_id)?;
 
+	Ok((old_pull.state.as_deref() != Some("closed")).then_some(old_pull))
+}
+
+/// Comment on and close a cut PR that [`read_superseded_pull_request`] verified.
+async fn close_superseded_pull_request(
+	http: &reqwest::Client,
+	api_url: &str,
+	installation_token: &str,
+	request: &SourceChangeRequest,
+	old_number: u64,
+	replacement: &PullRequestResponse,
+) -> Result<(), GitHubAppError> {
+	let SourceChangeRequest { owner, repo, .. } = request;
 	let comment = format!(
 		"Superseded by #{} ({}) after `/refresh`.",
 		replacement.number, replacement.html_url
