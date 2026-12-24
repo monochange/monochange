@@ -173,6 +173,8 @@ A raw `git merge release/v1.1.0` into a moved `main` almost always hits painful 
 
 Instead, `sync.mode = "merge_pr"` builds the **exact same clean, freshly regenerated tree** as `semantic_pr` on top of current `main`, and writes it as a **two-parent bridge commit** whose parents are `(main_head, C_rel)`. When the sync PR merges with a merge commit, `C_rel` (and its `v1.1.0` tag) becomes a true Git ancestor of `main` — so `git log --decorate` and `git describe --tags` show every release tag, with zero raw merge conflicts.
 
+With `auto_merge = true`, `monochange` asks GitHub to merge this pull request with a merge commit, so the repository settings must allow merge commits.
+
 ---
 
 ## Configuration (`monochange.toml`)

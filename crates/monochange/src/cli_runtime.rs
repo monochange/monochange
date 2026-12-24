@@ -4494,7 +4494,7 @@ async fn execute_open_sync_request_step(
 	hosted_auth_default: monochange_core::HostedCommitAuth,
 	hosted_url: Option<&str>,
 ) -> MonochangeResult<Option<String>> {
-	let source = state.configuration.source.clone().ok_or_else(|| {
+	let mut source = state.configuration.source.clone().ok_or_else(|| {
 		MonochangeError::Config("`OpenSyncRequest` requires `[source]` configuration".to_string())
 	})?;
 	let from =
@@ -4539,6 +4539,8 @@ async fn execute_open_sync_request_step(
 		return Ok(None);
 	}
 
+	// `--mode` overrides the configured mode, and the provider merges by mode.
+	source.pull_requests.sync.mode = report.mode;
 	let request = release_cut::build_sync_change_request(&source, &report);
 	let dry_run = context.dry_run;
 	let no_verify =

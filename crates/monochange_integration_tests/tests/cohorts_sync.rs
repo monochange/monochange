@@ -23,6 +23,7 @@ use monochange_test_helpers::get_cargo_bin;
 use monochange_test_helpers::git::git;
 use monochange_test_helpers::git::git_output;
 use monochange_test_helpers::git::git_output_trimmed;
+use rstest::rstest;
 use serde_json::Value;
 use serde_json::json;
 use tempfile::TempDir;
@@ -366,4 +367,63 @@ fn a_rerun_on_a_moved_main_updates_the_open_sync_request() {
 		"rerun_updates_open_request",
 		json!({ "title": update["title"] })
 	);
+}
+
+/// A squash would drop the second parent of the bridge commit, and with it the
+/// release tags from the history of `main`.
+#[rstest]
+#[case::merge_pr("merge_pr", "MERGE")]
+#[case::semantic_pr("semantic_pr", "SQUASH")]
+fn auto_merge_keeps_the_bridge_commit_of_a_merge_pr_sync(
+	#[case] mode: &str,
+	#[case] merge_method: &str,
+) {
+	let tempdir = workspace(&[]);
+	let root = tempdir.path();
+	let origin = TempDir::new().unwrap_or_else(|error| panic!("tempdir: {error}"));
+	git(origin.path(), &["init", "--bare"]);
+	let origin_path = origin.path().display().to_string();
+	git(root, &["remote", "add", "origin", &origin_path]);
+	release(root, "backend", "main");
+
+	let server = MockServer::start();
+	let mutations = Arc::new(Mutex::new(Vec::new()));
+	server.mock(|when, then| {
+		when.method(GET).path("/repos/acme/cohorts-sync/pulls");
+		then.status(200).json_body(json!([]));
+	});
+	server.mock(|when, then| {
+		when.method(POST)
+			.path_prefix("/repos/acme/cohorts-sync/pulls");
+		then.status(201)
+			.json_body(json!({ "number": 7, "node_id": "PR_7" }));
+	});
+	server.mock(|when, then| {
+		when.method(POST)
+			.path("/repos/acme/cohorts-sync/issues/7/labels");
+		then.status(200).json_body(json!([]));
+	});
+	server.mock(|when, then| {
+		when.method(POST).path("/graphql");
+		then.respond_with(recorder(
+			&mutations,
+			json!({
+				"data": {
+					"enablePullRequestAutoMerge": { "pullRequest": { "number": 7 } },
+				},
+			}),
+		));
+	});
+
+	let args = ["step", "open-sync-request", "--mode", mode];
+	let output = run(root, &server.base_url(), &args);
+	assert_success(&args, &output);
+
+	let mutations = mutations
+		.lock()
+		.unwrap_or_else(|error| panic!("mutations: {error}"));
+	let [mutation] = mutations.as_slice() else {
+		panic!("expected one auto-merge mutation, got {mutations:?}");
+	};
+	assert_eq!(mutation["variables"]["mergeMethod"], merge_method);
 }

@@ -150,6 +150,7 @@ use monochange_core::SourceProvider;
 use monochange_core::SourceReleaseOperation;
 use monochange_core::SourceReleaseOutcome;
 use monochange_core::SourceReleaseRequest;
+use monochange_core::SyncMode;
 use monochange_core::git::git_checkout_branch_command;
 use monochange_core::git::git_command_output;
 use monochange_core::git::git_current_branch;
@@ -1708,6 +1709,7 @@ pub async fn publish_release_pull_request(
 		request,
 		existing.as_ref(),
 		&head_commit,
+		auto_merge_method(source, request),
 	)
 	.await
 }
@@ -1727,6 +1729,7 @@ pub async fn publish_pushed_pull_request(
 		request,
 		existing.as_ref(),
 		head_commit,
+		auto_merge_method(source, request),
 	)
 	.await
 }
@@ -2689,8 +2692,14 @@ async fn publish_release_pull_request_with_client(
 	request: &GitHubPullRequestRequest,
 ) -> MonochangeResult<GitHubPullRequestOutcome> {
 	let existing = lookup_existing_pull_request_with_client(client, request).await?;
-	publish_release_pull_request_with_existing_pull_request(client, request, existing.as_ref(), "")
-		.await
+	publish_release_pull_request_with_existing_pull_request(
+		client,
+		request,
+		existing.as_ref(),
+		"",
+		"SQUASH",
+	)
+	.await
 }
 
 async fn publish_release_pull_request_with_existing_pull_request(
@@ -2698,6 +2707,7 @@ async fn publish_release_pull_request_with_existing_pull_request(
 	request: &GitHubPullRequestRequest,
 	existing: Option<&GitHubExistingPullRequest>,
 	head_commit: &str,
+	merge_method: &str,
 ) -> MonochangeResult<GitHubPullRequestOutcome> {
 	let labels_match = existing.is_some_and(|pull_request| {
 		request.labels.iter().all(|label| {
@@ -2771,7 +2781,8 @@ async fn publish_release_pull_request_with_existing_pull_request(
 	}
 
 	if request.auto_merge {
-		enable_pull_request_auto_merge_with_client(client, &pull_request.node_id).await?;
+		enable_pull_request_auto_merge_with_client(client, &pull_request.node_id, merge_method)
+			.await?;
 	}
 
 	Ok(GitHubPullRequestOutcome {
@@ -2937,15 +2948,34 @@ async fn lookup_existing_pull_request(
 	lookup_existing_pull_request_with_client(&client, request).await
 }
 
+/// Choose how GitHub's auto-merge merges `request`.
+///
+/// A `merge_pr` sync connects the release commits to the base branch through
+/// the extra parents of its commit, which a squash would drop.
+fn auto_merge_method(
+	source: &SourceConfiguration,
+	request: &GitHubPullRequestRequest,
+) -> &'static str {
+	let sync = &source.pull_requests.sync;
+
+	if sync.mode == SyncMode::MergePr && request.head_branch == sync.branch {
+		return "MERGE";
+	}
+
+	"SQUASH"
+}
+
 async fn enable_pull_request_auto_merge_with_client(
 	client: &GitHubClient,
 	node_id: &str,
+	merge_method: &str,
 ) -> MonochangeResult<()> {
 	let response = client
 		.graphql::<GraphqlEnableAutoMergeResponse>(&json!({
-			"query": "mutation($pullRequestId: ID!) { enablePullRequestAutoMerge(input: { pullRequestId: $pullRequestId, mergeMethod: SQUASH }) { pullRequest { number } } }",
+			"query": "mutation($pullRequestId: ID!, $mergeMethod: PullRequestMergeMethod!) { enablePullRequestAutoMerge(input: { pullRequestId: $pullRequestId, mergeMethod: $mergeMethod }) { pullRequest { number } } }",
 			"variables": {
 				"pullRequestId": node_id,
+				"mergeMethod": merge_method,
 			},
 		}))
 		.await
