@@ -1,0 +1,28 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_matrix.rs
+expression: "redact(root, &written_files(root))"
+---
+D .changeset/feat-a.md
+A .monochange/releases/829c44b7a1ee8674/release.json
+M CHANGELOG.md
+M Cargo.toml
+
+=== CHANGELOG.md ===
+# Changelog
+
+## [1.1.0](https://github.com/monochange/demo/releases/tag/v1.1.0) (2026-09-10)
+
+### Features
+
+- **Added feature on versionless main.**
+  _Owner:_ Test User · _Introduced in:_ [[commit]](https://github.com/monochange/demo/commit/[commit])
+
+## 1.0.0
+
+- Initial release
+
+=== Cargo.toml ===
+[package]
+name = "core"
+version = "1.1.0"
+edition = "2021"

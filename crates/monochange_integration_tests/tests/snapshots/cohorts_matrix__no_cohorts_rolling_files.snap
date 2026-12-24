@@ -1,0 +1,13 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_matrix.rs
+expression: "redact(root, &written_files(root))"
+---
+D .changeset/core.md
+A .monochange/releases/9a61603b2e479d93/release.json
+M crates/core/Cargo.toml
+
+=== crates/core/Cargo.toml ===
+[package]
+name = "core"
+version = "1.0.1"
+edition = "2021"

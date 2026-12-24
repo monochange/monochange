@@ -1,0 +1,20 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_configuration.rs
+expression: validate_stderr
+---
+error[config.invalid]: versioned file `shared/meta.toml` is shared across multiple cohorts: package `api` (cohort `backend`), package `web` (cohort `frontend`)
+  --> monochange.toml:4:1
+  |
+4 | [package.api]
+  | ^^^^^^^^^^^^^ writes shared `versioned_files` entry
+
+  ::: monochange.toml:8:1
+  |
+8 | [package.web]
+  | ^^^^^^^^^^^^^ writes shared `versioned_files` entry
+
+  = help: keep owners that update the same `versioned_files` path in one cohort, remove the shared entry, or set `ignore_ecosystem_versioned_files = true` on packages that should not inherit it
+  = note: the first snippet marks the primary failure location
+  = note: additional snippets show related locations referenced by this error
+
+  command: monochange step validate

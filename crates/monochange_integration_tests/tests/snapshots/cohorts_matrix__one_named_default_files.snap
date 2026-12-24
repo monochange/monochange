@@ -1,0 +1,28 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_matrix.rs
+expression: "redact(root, &written_files(root))"
+---
+D .changeset/docs-search.md
+A .monochange/releases/8a592038119f3e48/release.json
+A crates/docs/CHANGELOG.md
+M crates/docs/Cargo.toml
+
+=== crates/docs/CHANGELOG.md ===
+# Changelog
+
+All notable changes to this project will be documented in this file.
+
+This changelog is managed by [monochange](https://github.com/monochange/monochange).
+
+## docs 1.0.1 (2026-09-10)
+
+### Fixes
+
+- **Explain how to search.**
+  _Owner:_ Test User · _Introduced in:_ [commit]
+
+=== crates/docs/Cargo.toml ===
+[package]
+name = "docs"
+version = "1.0.1"
+edition = "2021"

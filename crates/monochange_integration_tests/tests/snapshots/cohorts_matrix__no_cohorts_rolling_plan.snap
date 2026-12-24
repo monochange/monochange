@@ -1,0 +1,155 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_matrix.rs
+expression: planned
+---
+{
+  "changed_files": [
+    "Cargo.toml",
+    "crates/core/Cargo.toml"
+  ],
+  "changelogs": [],
+  "changesets": [
+    {
+      "context": {
+        "capabilities": {
+          "actor_profiles": true,
+          "commit_web_urls": true,
+          "issue_comments": true,
+          "related_issues": true,
+          "review_request_lookup": true
+        },
+        "host": "github.com",
+        "introduced": {
+          "actor": {
+            "display_name": "Test User",
+            "host": "github.com",
+            "id": null,
+            "login": null,
+            "provider": "github",
+            "source": "commit_author",
+            "url": null
+          },
+          "commit": {
+            "author_email": "test@example.com",
+            "author_name": "Test User",
+            "authored_at": "[date]",
+            "committed_at": "[date]",
+            "host": "github.com",
+            "provider": "github",
+            "sha": "[commit]",
+            "short_sha": "[commit]",
+            "url": "https://github.com/acme/legacy/commit/[commit]"
+          },
+          "review_request": null
+        },
+        "last_updated": {
+          "actor": {
+            "display_name": "Test User",
+            "host": "github.com",
+            "id": null,
+            "login": null,
+            "provider": "github",
+            "source": "commit_author",
+            "url": null
+          },
+          "commit": {
+            "author_email": "test@example.com",
+            "author_name": "Test User",
+            "authored_at": "[date]",
+            "committed_at": "[date]",
+            "host": "github.com",
+            "provider": "github",
+            "sha": "[commit]",
+            "short_sha": "[commit]",
+            "url": "https://github.com/acme/legacy/commit/[commit]"
+          },
+          "review_request": null
+        },
+        "provider": "github",
+        "related_issues": []
+      },
+      "details": null,
+      "path": ".changeset/core.md",
+      "summary": "Legacy patch.",
+      "targets": [
+        {
+          "bump": "patch",
+          "change_type": "patch",
+          "evidence_refs": [],
+          "id": "core",
+          "kind": "package",
+          "origin": "direct-change"
+        }
+      ]
+    }
+  ],
+  "command": "step prepare-release",
+  "deleted_changesets": [],
+  "dry_run": true,
+  "group_version": null,
+  "package_publications": [
+    {
+      "ecosystem": "cargo",
+      "mode": "builtin",
+      "package": "core",
+      "registry": "crates_io",
+      "trusted_publishing": {
+        "enabled": true,
+        "environment": null,
+        "mode": "required",
+        "repository": null,
+        "workflow": null
+      },
+      "version": "1.0.1"
+    }
+  ],
+  "plan": {
+    "compatibility_evidence": [],
+    "decisions": [
+      {
+        "bump": "none",
+        "package": "cargo:crates/app/Cargo.toml",
+        "planned_version": null,
+        "reasons": [],
+        "trigger": "none",
+        "upstream_sources": []
+      },
+      {
+        "bump": "patch",
+        "package": "cargo:crates/core/Cargo.toml",
+        "planned_version": "1.0.1",
+        "reasons": [
+          "Legacy patch."
+        ],
+        "trigger": "direct-change",
+        "upstream_sources": [
+          "cargo:crates/core/Cargo.toml"
+        ]
+      }
+    ],
+    "groups": [],
+    "unresolved_items": [],
+    "warnings": [],
+    "workspace_root": "."
+  },
+  "release_targets": [
+    {
+      "id": "core",
+      "kind": "package",
+      "members": [
+        "core"
+      ],
+      "release": false,
+      "rendered_changelog_title": "[1.0.1](https://github.com/acme/legacy/releases/tag/v1.0.1) (2026-09-10)",
+      "rendered_title": "v1.0.1 (2026-09-10)",
+      "tag": false,
+      "tag_name": "v1.0.1",
+      "version": "1.0.1",
+      "version_format": "primary"
+    }
+  ],
+  "released_packages": [
+    "core"
+  ],
+  "version": "1.0.1"
+}

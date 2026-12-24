@@ -1,0 +1,281 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_matrix.rs
+expression: planned
+---
+{
+  "changed_files": [
+    ".changeset/handoff-26113aed6626dd42.md",
+    ".changeset/handoff-45e8ad5dd6b2cea0.md",
+    ".changeset/handoff-6016cae71ed43a70.md",
+    ".changeset/handoff-a55c3031b31d3310.md",
+    "Cargo.toml",
+    "crates/api-types/CHANGELOG.md",
+    "crates/api-types/Cargo.toml",
+    "crates/client/CHANGELOG.md",
+    "crates/client/Cargo.toml",
+    "crates/js/Cargo.toml",
+    "crates/swift/Cargo.toml"
+  ],
+  "changelogs": [
+    {
+      "format": "monochange",
+      "notes": {
+        "sections": [
+          {
+            "collapsed": false,
+            "entries": [
+              "[multiline text]"
+            ],
+            "title": "Breaking changes"
+          }
+        ],
+        "summary": [],
+        "title": "api-types 2.0.0 (2026-09-10)"
+      },
+      "output": "default",
+      "owner_id": "api-types",
+      "owner_kind": "package",
+      "path": "crates/api-types/CHANGELOG.md",
+      "rendered": "[multiline text]",
+      "stream": "default"
+    },
+    {
+      "format": "monochange",
+      "notes": {
+        "sections": [
+          {
+            "collapsed": false,
+            "entries": [
+              "- **No package-specific changes were recorded; `client` was updated to 1.0.1.**"
+            ],
+            "title": "Changed"
+          }
+        ],
+        "summary": [],
+        "title": "client 1.0.1 (2026-09-10)"
+      },
+      "output": "default",
+      "owner_id": "client",
+      "owner_kind": "package",
+      "path": "crates/client/CHANGELOG.md",
+      "rendered": "[multiline text]",
+      "stream": "default"
+    }
+  ],
+  "changesets": [
+    {
+      "context": {
+        "capabilities": {
+          "actor_profiles": false,
+          "commit_web_urls": false,
+          "issue_comments": false,
+          "related_issues": false,
+          "review_request_lookup": false
+        },
+        "host": null,
+        "introduced": {
+          "actor": {
+            "display_name": "Test User",
+            "host": null,
+            "id": null,
+            "login": null,
+            "provider": "generic_git",
+            "source": "commit_author",
+            "url": null
+          },
+          "commit": {
+            "author_email": "test@example.com",
+            "author_name": "Test User",
+            "authored_at": "[date]",
+            "committed_at": "[date]",
+            "host": null,
+            "provider": "generic_git",
+            "sha": "[commit]",
+            "short_sha": "[commit]",
+            "url": null
+          },
+          "review_request": null
+        },
+        "last_updated": {
+          "actor": {
+            "display_name": "Test User",
+            "host": null,
+            "id": null,
+            "login": null,
+            "provider": "generic_git",
+            "source": "commit_author",
+            "url": null
+          },
+          "commit": {
+            "author_email": "test@example.com",
+            "author_name": "Test User",
+            "authored_at": "[date]",
+            "committed_at": "[date]",
+            "host": null,
+            "provider": "generic_git",
+            "sha": "[commit]",
+            "short_sha": "[commit]",
+            "url": null
+          },
+          "review_request": null
+        },
+        "provider": "generic_git",
+        "related_issues": []
+      },
+      "details": null,
+      "path": ".changeset/api-types-rename.md",
+      "summary": "Rename the request id field",
+      "targets": [
+        {
+          "bump": "major",
+          "change_type": "major",
+          "evidence_refs": [],
+          "id": "api-types",
+          "kind": "package",
+          "origin": "direct-change"
+        }
+      ]
+    }
+  ],
+  "cohort": "backend",
+  "command": "step prepare-release",
+  "deleted_changesets": [],
+  "dry_run": true,
+  "group_version": null,
+  "handoff_changesets": [
+    ".changeset/handoff-26113aed6626dd42.md",
+    ".changeset/handoff-45e8ad5dd6b2cea0.md",
+    ".changeset/handoff-6016cae71ed43a70.md",
+    ".changeset/handoff-a55c3031b31d3310.md"
+  ],
+  "package_publications": [
+    {
+      "ecosystem": "cargo",
+      "mode": "builtin",
+      "package": "api-types",
+      "registry": "crates_io",
+      "trusted_publishing": {
+        "enabled": true,
+        "environment": null,
+        "mode": "required",
+        "repository": null,
+        "workflow": null
+      },
+      "version": "2.0.0"
+    },
+    {
+      "ecosystem": "cargo",
+      "mode": "builtin",
+      "package": "client",
+      "registry": "crates_io",
+      "trusted_publishing": {
+        "enabled": true,
+        "environment": null,
+        "mode": "required",
+        "repository": null,
+        "workflow": null
+      },
+      "version": "1.0.1"
+    }
+  ],
+  "plan": {
+    "compatibility_evidence": [],
+    "decisions": [
+      {
+        "bump": "major",
+        "package": "cargo:crates/api-types/Cargo.toml",
+        "planned_version": "2.0.0",
+        "reasons": [
+          "Rename the request id field"
+        ],
+        "trigger": "direct-change",
+        "upstream_sources": [
+          "cargo:crates/api-types/Cargo.toml"
+        ]
+      },
+      {
+        "bump": "none",
+        "package": "cargo:crates/app/Cargo.toml",
+        "planned_version": null,
+        "reasons": [],
+        "trigger": "none",
+        "upstream_sources": []
+      },
+      {
+        "bump": "patch",
+        "package": "cargo:crates/client/Cargo.toml",
+        "planned_version": "1.0.1",
+        "reasons": [
+          "depends on `cargo:crates/api-types/Cargo.toml`"
+        ],
+        "trigger": "transitive-dependency",
+        "upstream_sources": [
+          "cargo:crates/api-types/Cargo.toml"
+        ]
+      },
+      {
+        "bump": "none",
+        "package": "cargo:crates/docs/Cargo.toml",
+        "planned_version": null,
+        "reasons": [],
+        "trigger": "none",
+        "upstream_sources": []
+      },
+      {
+        "bump": "none",
+        "package": "cargo:crates/js/Cargo.toml",
+        "planned_version": null,
+        "reasons": [],
+        "trigger": "none",
+        "upstream_sources": []
+      },
+      {
+        "bump": "none",
+        "package": "cargo:crates/swift/Cargo.toml",
+        "planned_version": null,
+        "reasons": [],
+        "trigger": "none",
+        "upstream_sources": []
+      }
+    ],
+    "groups": [],
+    "unresolved_items": [],
+    "warnings": [],
+    "workspace_root": "."
+  },
+  "release_targets": [
+    {
+      "id": "api-types",
+      "kind": "package",
+      "members": [
+        "api-types"
+      ],
+      "release": false,
+      "rendered_changelog_title": "api-types 2.0.0 (2026-09-10)",
+      "rendered_title": "api-types v2.0.0 (2026-09-10)",
+      "tag": false,
+      "tag_name": "api-types/v2.0.0",
+      "version": "2.0.0",
+      "version_format": "namespaced"
+    },
+    {
+      "id": "client",
+      "kind": "package",
+      "members": [
+        "client"
+      ],
+      "release": false,
+      "rendered_changelog_title": "client 1.0.1 (2026-09-10)",
+      "rendered_title": "client v1.0.1 (2026-09-10)",
+      "tag": false,
+      "tag_name": "client/v1.0.1",
+      "version": "1.0.1",
+      "version_format": "namespaced"
+    }
+  ],
+  "released_packages": [
+    "api-types",
+    "client"
+  ],
+  "version": null
+}

@@ -2045,6 +2045,25 @@ pub(crate) struct ReleaseCliJsonSections<'a> {
 	pub commands: &'a [CommandStepResult],
 }
 
+impl ReleaseCliJsonSections<'_> {
+	/// Whether the output is the release manifest itself, with at most `commands`
+	/// beside its fields.
+	fn is_manifest_only(&self) -> bool {
+		self.releases.is_empty()
+			&& self.release_request.is_none()
+			&& self.issue_comments.is_empty()
+			&& self.release_commit.is_none()
+			&& self.package_publish.is_none()
+			&& self.publish_rate_limits.is_none()
+			&& self.file_diffs.is_empty()
+	}
+
+	/// Whether nothing is added to the release manifest.
+	pub(crate) fn is_empty(&self) -> bool {
+		self.is_manifest_only() && self.commands.is_empty()
+	}
+}
+
 pub(crate) fn render_release_cli_command_json_value_for_cohort(
 	manifest: &ReleaseManifest,
 	cohort: &monochange_core::cohort::CohortSelector,
@@ -2054,14 +2073,8 @@ pub(crate) fn render_release_cli_command_json_value_for_cohort(
 		manifest,
 		cohort: cohort.as_named(),
 	};
-	if sections.releases.is_empty()
-		&& sections.release_request.is_none()
-		&& sections.issue_comments.is_empty()
-		&& sections.release_commit.is_none()
-		&& sections.package_publish.is_none()
-		&& sections.publish_rate_limits.is_none()
-		&& sections.file_diffs.is_empty()
-	{
+
+	if sections.is_manifest_only() {
 		let mut value = json!(wrapped_manifest);
 
 		if !sections.commands.is_empty() {

@@ -1,0 +1,479 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_matrix.rs
+expression: planned
+---
+{
+  "changed_files": [
+    ".monochange/prerelease-state.json",
+    "crates/api/Cargo.toml",
+    "crates/docs/Cargo.toml",
+    "crates/js/Cargo.toml",
+    "crates/swift/Cargo.toml",
+    "crates/web/Cargo.toml"
+  ],
+  "changelogs": [],
+  "changesets": [
+    {
+      "context": {
+        "capabilities": {
+          "actor_profiles": true,
+          "commit_web_urls": true,
+          "issue_comments": true,
+          "related_issues": true,
+          "review_request_lookup": true
+        },
+        "host": "github.com",
+        "introduced": {
+          "actor": {
+            "display_name": "Test User",
+            "host": "github.com",
+            "id": null,
+            "login": null,
+            "provider": "github",
+            "source": "commit_author",
+            "url": null
+          },
+          "commit": {
+            "author_email": "test@example.com",
+            "author_name": "Test User",
+            "authored_at": "[date]",
+            "committed_at": "[date]",
+            "host": "github.com",
+            "provider": "github",
+            "sha": "[commit]",
+            "short_sha": "[commit]",
+            "url": "https://github.com/acme/cohorts-prerelease/commit/[commit]"
+          },
+          "review_request": null
+        },
+        "last_updated": {
+          "actor": {
+            "display_name": "Test User",
+            "host": "github.com",
+            "id": null,
+            "login": null,
+            "provider": "github",
+            "source": "commit_author",
+            "url": null
+          },
+          "commit": {
+            "author_email": "test@example.com",
+            "author_name": "Test User",
+            "authored_at": "[date]",
+            "committed_at": "[date]",
+            "host": "github.com",
+            "provider": "github",
+            "sha": "[commit]",
+            "short_sha": "[commit]",
+            "url": "https://github.com/acme/cohorts-prerelease/commit/[commit]"
+          },
+          "review_request": null
+        },
+        "provider": "github",
+        "related_issues": []
+      },
+      "details": null,
+      "path": ".changeset/api-1.md",
+      "summary": "add the first backend feature",
+      "targets": [
+        {
+          "bump": "minor",
+          "change_type": "minor",
+          "evidence_refs": [],
+          "id": "api",
+          "kind": "package",
+          "origin": "direct-change"
+        }
+      ]
+    },
+    {
+      "context": {
+        "capabilities": {
+          "actor_profiles": true,
+          "commit_web_urls": true,
+          "issue_comments": true,
+          "related_issues": true,
+          "review_request_lookup": true
+        },
+        "host": "github.com",
+        "introduced": {
+          "actor": {
+            "display_name": "Test User",
+            "host": "github.com",
+            "id": null,
+            "login": null,
+            "provider": "github",
+            "source": "commit_author",
+            "url": null
+          },
+          "commit": {
+            "author_email": "test@example.com",
+            "author_name": "Test User",
+            "authored_at": "[date]",
+            "committed_at": "[date]",
+            "host": "github.com",
+            "provider": "github",
+            "sha": "[commit]",
+            "short_sha": "[commit]",
+            "url": "https://github.com/acme/cohorts-prerelease/commit/[commit]"
+          },
+          "review_request": null
+        },
+        "last_updated": {
+          "actor": {
+            "display_name": "Test User",
+            "host": "github.com",
+            "id": null,
+            "login": null,
+            "provider": "github",
+            "source": "commit_author",
+            "url": null
+          },
+          "commit": {
+            "author_email": "test@example.com",
+            "author_name": "Test User",
+            "authored_at": "[date]",
+            "committed_at": "[date]",
+            "host": "github.com",
+            "provider": "github",
+            "sha": "[commit]",
+            "short_sha": "[commit]",
+            "url": "https://github.com/acme/cohorts-prerelease/commit/[commit]"
+          },
+          "review_request": null
+        },
+        "provider": "github",
+        "related_issues": []
+      },
+      "details": null,
+      "path": ".changeset/docs-1.md",
+      "summary": "add the first docs feature",
+      "targets": [
+        {
+          "bump": "minor",
+          "change_type": "minor",
+          "evidence_refs": [],
+          "id": "docs",
+          "kind": "package",
+          "origin": "direct-change"
+        }
+      ]
+    },
+    {
+      "context": {
+        "capabilities": {
+          "actor_profiles": true,
+          "commit_web_urls": true,
+          "issue_comments": true,
+          "related_issues": true,
+          "review_request_lookup": true
+        },
+        "host": "github.com",
+        "introduced": {
+          "actor": {
+            "display_name": "Test User",
+            "host": "github.com",
+            "id": null,
+            "login": null,
+            "provider": "github",
+            "source": "commit_author",
+            "url": null
+          },
+          "commit": {
+            "author_email": "test@example.com",
+            "author_name": "Test User",
+            "authored_at": "[date]",
+            "committed_at": "[date]",
+            "host": "github.com",
+            "provider": "github",
+            "sha": "[commit]",
+            "short_sha": "[commit]",
+            "url": "https://github.com/acme/cohorts-prerelease/commit/[commit]"
+          },
+          "review_request": null
+        },
+        "last_updated": {
+          "actor": {
+            "display_name": "Test User",
+            "host": "github.com",
+            "id": null,
+            "login": null,
+            "provider": "github",
+            "source": "commit_author",
+            "url": null
+          },
+          "commit": {
+            "author_email": "test@example.com",
+            "author_name": "Test User",
+            "authored_at": "[date]",
+            "committed_at": "[date]",
+            "host": "github.com",
+            "provider": "github",
+            "sha": "[commit]",
+            "short_sha": "[commit]",
+            "url": "https://github.com/acme/cohorts-prerelease/commit/[commit]"
+          },
+          "review_request": null
+        },
+        "provider": "github",
+        "related_issues": []
+      },
+      "details": null,
+      "path": ".changeset/sdk-1.md",
+      "summary": "add the first sdk feature",
+      "targets": [
+        {
+          "bump": "minor",
+          "change_type": "minor",
+          "evidence_refs": [],
+          "id": "sdk",
+          "kind": "group",
+          "origin": "direct-change"
+        }
+      ]
+    },
+    {
+      "context": {
+        "capabilities": {
+          "actor_profiles": true,
+          "commit_web_urls": true,
+          "issue_comments": true,
+          "related_issues": true,
+          "review_request_lookup": true
+        },
+        "host": "github.com",
+        "introduced": {
+          "actor": {
+            "display_name": "Test User",
+            "host": "github.com",
+            "id": null,
+            "login": null,
+            "provider": "github",
+            "source": "commit_author",
+            "url": null
+          },
+          "commit": {
+            "author_email": "test@example.com",
+            "author_name": "Test User",
+            "authored_at": "[date]",
+            "committed_at": "[date]",
+            "host": "github.com",
+            "provider": "github",
+            "sha": "[commit]",
+            "short_sha": "[commit]",
+            "url": "https://github.com/acme/cohorts-prerelease/commit/[commit]"
+          },
+          "review_request": null
+        },
+        "last_updated": {
+          "actor": {
+            "display_name": "Test User",
+            "host": "github.com",
+            "id": null,
+            "login": null,
+            "provider": "github",
+            "source": "commit_author",
+            "url": null
+          },
+          "commit": {
+            "author_email": "test@example.com",
+            "author_name": "Test User",
+            "authored_at": "[date]",
+            "committed_at": "[date]",
+            "host": "github.com",
+            "provider": "github",
+            "sha": "[commit]",
+            "short_sha": "[commit]",
+            "url": "https://github.com/acme/cohorts-prerelease/commit/[commit]"
+          },
+          "review_request": null
+        },
+        "provider": "github",
+        "related_issues": []
+      },
+      "details": null,
+      "path": ".changeset/web-1.md",
+      "summary": "fix the first web bug",
+      "targets": [
+        {
+          "bump": "patch",
+          "change_type": "patch",
+          "evidence_refs": [],
+          "id": "web",
+          "kind": "package",
+          "origin": "direct-change"
+        }
+      ]
+    }
+  ],
+  "command": "step prepare-release",
+  "deleted_changesets": [],
+  "dry_run": true,
+  "group_version": "1.1.0-beta.0",
+  "package_publications": [
+    {
+      "ecosystem": "cargo",
+      "mode": "builtin",
+      "package": "web",
+      "registry": "crates_io",
+      "trusted_publishing": {
+        "enabled": true,
+        "environment": null,
+        "mode": "required",
+        "repository": null,
+        "workflow": null
+      },
+      "version": "1.0.1"
+    }
+  ],
+  "plan": {
+    "compatibility_evidence": [],
+    "decisions": [
+      {
+        "bump": "minor",
+        "package": "cargo:crates/api/Cargo.toml",
+        "planned_version": "1.1.0-alpha.0",
+        "reasons": [
+          "add the first backend feature"
+        ],
+        "trigger": "direct-change",
+        "upstream_sources": [
+          "cargo:crates/api/Cargo.toml"
+        ]
+      },
+      {
+        "bump": "minor",
+        "package": "cargo:crates/docs/Cargo.toml",
+        "planned_version": "1.1.0-rc.0",
+        "reasons": [
+          "add the first docs feature"
+        ],
+        "trigger": "direct-change",
+        "upstream_sources": [
+          "cargo:crates/docs/Cargo.toml"
+        ]
+      },
+      {
+        "bump": "minor",
+        "package": "cargo:crates/js/Cargo.toml",
+        "planned_version": "1.1.0-beta.0",
+        "reasons": [
+          "add the first sdk feature",
+          "shares version group `sdk`"
+        ],
+        "trigger": "direct-change",
+        "upstream_sources": [
+          "cargo:crates/js/Cargo.toml",
+          "cargo:crates/swift/Cargo.toml"
+        ]
+      },
+      {
+        "bump": "minor",
+        "package": "cargo:crates/swift/Cargo.toml",
+        "planned_version": "1.1.0-beta.0",
+        "reasons": [
+          "add the first sdk feature",
+          "shares version group `sdk`"
+        ],
+        "trigger": "direct-change",
+        "upstream_sources": [
+          "cargo:crates/js/Cargo.toml",
+          "cargo:crates/swift/Cargo.toml"
+        ]
+      },
+      {
+        "bump": "patch",
+        "package": "cargo:crates/web/Cargo.toml",
+        "planned_version": "1.0.1",
+        "reasons": [
+          "fix the first web bug"
+        ],
+        "trigger": "direct-change",
+        "upstream_sources": [
+          "cargo:crates/web/Cargo.toml"
+        ]
+      }
+    ],
+    "groups": [
+      {
+        "bump": "minor",
+        "id": "sdk",
+        "members": [
+          "cargo:crates/js/Cargo.toml",
+          "cargo:crates/swift/Cargo.toml"
+        ],
+        "planned_version": "1.1.0-beta.0"
+      }
+    ],
+    "unresolved_items": [],
+    "warnings": [],
+    "workspace_root": "."
+  },
+  "release_targets": [
+    {
+      "id": "api",
+      "kind": "package",
+      "members": [
+        "api"
+      ],
+      "release": false,
+      "rendered_changelog_title": "api [1.1.0-alpha.0](https://github.com/acme/cohorts-prerelease/releases/tag/api/v1.1.0-alpha.0) (2026-09-10)",
+      "rendered_title": "api v1.1.0-alpha.0 (2026-09-10)",
+      "tag": false,
+      "tag_name": "api/v1.1.0-alpha.0",
+      "version": "1.1.0-alpha.0",
+      "version_format": "namespaced"
+    },
+    {
+      "id": "docs",
+      "kind": "package",
+      "members": [
+        "docs"
+      ],
+      "release": false,
+      "rendered_changelog_title": "docs [1.1.0-rc.0](https://github.com/acme/cohorts-prerelease/releases/tag/docs/v1.1.0-rc.0) (2026-09-10)",
+      "rendered_title": "docs v1.1.0-rc.0 (2026-09-10)",
+      "tag": false,
+      "tag_name": "docs/v1.1.0-rc.0",
+      "version": "1.1.0-rc.0",
+      "version_format": "namespaced"
+    },
+    {
+      "id": "sdk",
+      "kind": "group",
+      "members": [
+        "js",
+        "swift"
+      ],
+      "release": false,
+      "rendered_changelog_title": "[1.1.0-beta.0](https://github.com/acme/cohorts-prerelease/releases/tag/v1.1.0-beta.0) (2026-09-10)",
+      "rendered_title": "v1.1.0-beta.0 (2026-09-10)",
+      "tag": false,
+      "tag_name": "v1.1.0-beta.0",
+      "version": "1.1.0-beta.0",
+      "version_format": "primary"
+    },
+    {
+      "id": "web",
+      "kind": "package",
+      "members": [
+        "web"
+      ],
+      "release": false,
+      "rendered_changelog_title": "web [1.0.1](https://github.com/acme/cohorts-prerelease/releases/tag/web/v1.0.1) (2026-09-10)",
+      "rendered_title": "web v1.0.1 (2026-09-10)",
+      "tag": false,
+      "tag_name": "web/v1.0.1",
+      "version": "1.0.1",
+      "version_format": "namespaced"
+    }
+  ],
+  "released_packages": [
+    "api",
+    "docs",
+    "js",
+    "swift",
+    "web"
+  ],
+  "version": null
+}

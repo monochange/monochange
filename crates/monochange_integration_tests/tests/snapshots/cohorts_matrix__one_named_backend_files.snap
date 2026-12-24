@@ -1,0 +1,28 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_matrix.rs
+expression: "redact(root, &written_files(root))"
+---
+D .changeset/api-search.md
+A .monochange/releases/backend-dcfaec42530a350f/release.json
+A crates/api/CHANGELOG.md
+M crates/api/Cargo.toml
+
+=== crates/api/CHANGELOG.md ===
+# Changelog
+
+All notable changes to this project will be documented in this file.
+
+This changelog is managed by [monochange](https://github.com/monochange/monochange).
+
+## api 1.1.0 (2026-09-10)
+
+### Features
+
+- **Add the search endpoint.**
+  _Owner:_ Test User · _Introduced in:_ [commit]
+
+=== crates/api/Cargo.toml ===
+[package]
+name = "api"
+version = "1.1.0"
+edition = "2021"

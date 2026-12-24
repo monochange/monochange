@@ -1,0 +1,180 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_matrix.rs
+expression: planned
+---
+{
+  "changed_files": [
+    "Cargo.toml",
+    "crates/api/CHANGELOG.md",
+    "crates/api/Cargo.toml"
+  ],
+  "changelogs": [
+    {
+      "format": "monochange",
+      "notes": {
+        "sections": [
+          {
+            "collapsed": false,
+            "entries": [
+              "[multiline text]"
+            ],
+            "title": "Features"
+          }
+        ],
+        "summary": [],
+        "title": "api 1.1.0 (2026-09-10)"
+      },
+      "output": "default",
+      "owner_id": "api",
+      "owner_kind": "package",
+      "path": "crates/api/CHANGELOG.md",
+      "rendered": "[multiline text]",
+      "stream": "default"
+    }
+  ],
+  "changesets": [
+    {
+      "context": {
+        "capabilities": {
+          "actor_profiles": false,
+          "commit_web_urls": false,
+          "issue_comments": false,
+          "related_issues": false,
+          "review_request_lookup": false
+        },
+        "host": null,
+        "introduced": {
+          "actor": {
+            "display_name": "Test User",
+            "host": null,
+            "id": null,
+            "login": null,
+            "provider": "generic_git",
+            "source": "commit_author",
+            "url": null
+          },
+          "commit": {
+            "author_email": "test@example.com",
+            "author_name": "Test User",
+            "authored_at": "[date]",
+            "committed_at": "[date]",
+            "host": null,
+            "provider": "generic_git",
+            "sha": "[commit]",
+            "short_sha": "[commit]",
+            "url": null
+          },
+          "review_request": null
+        },
+        "last_updated": {
+          "actor": {
+            "display_name": "Test User",
+            "host": null,
+            "id": null,
+            "login": null,
+            "provider": "generic_git",
+            "source": "commit_author",
+            "url": null
+          },
+          "commit": {
+            "author_email": "test@example.com",
+            "author_name": "Test User",
+            "authored_at": "[date]",
+            "committed_at": "[date]",
+            "host": null,
+            "provider": "generic_git",
+            "sha": "[commit]",
+            "short_sha": "[commit]",
+            "url": null
+          },
+          "review_request": null
+        },
+        "provider": "generic_git",
+        "related_issues": []
+      },
+      "details": null,
+      "path": ".changeset/api-search.md",
+      "summary": "Add the search endpoint",
+      "targets": [
+        {
+          "bump": "minor",
+          "change_type": "minor",
+          "evidence_refs": [],
+          "id": "api",
+          "kind": "package",
+          "origin": "direct-change"
+        }
+      ]
+    }
+  ],
+  "cohort": "backend",
+  "command": "step prepare-release",
+  "deleted_changesets": [],
+  "dry_run": true,
+  "group_version": null,
+  "package_publications": [
+    {
+      "ecosystem": "cargo",
+      "mode": "builtin",
+      "package": "api",
+      "registry": "crates_io",
+      "trusted_publishing": {
+        "enabled": true,
+        "environment": null,
+        "mode": "required",
+        "repository": null,
+        "workflow": null
+      },
+      "version": "1.1.0"
+    }
+  ],
+  "plan": {
+    "compatibility_evidence": [],
+    "decisions": [
+      {
+        "bump": "minor",
+        "package": "cargo:crates/api/Cargo.toml",
+        "planned_version": "1.1.0",
+        "reasons": [
+          "Add the search endpoint"
+        ],
+        "trigger": "direct-change",
+        "upstream_sources": [
+          "cargo:crates/api/Cargo.toml"
+        ]
+      },
+      {
+        "bump": "none",
+        "package": "cargo:crates/docs/Cargo.toml",
+        "planned_version": null,
+        "reasons": [],
+        "trigger": "none",
+        "upstream_sources": []
+      }
+    ],
+    "groups": [],
+    "unresolved_items": [],
+    "warnings": [],
+    "workspace_root": "."
+  },
+  "release_targets": [
+    {
+      "id": "api",
+      "kind": "package",
+      "members": [
+        "api"
+      ],
+      "release": false,
+      "rendered_changelog_title": "api 1.1.0 (2026-09-10)",
+      "rendered_title": "api v1.1.0 (2026-09-10)",
+      "tag": false,
+      "tag_name": "api/v1.1.0",
+      "version": "1.1.0",
+      "version_format": "namespaced"
+    }
+  ],
+  "released_packages": [
+    "api"
+  ],
+  "version": "1.1.0"
+}

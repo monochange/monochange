@@ -1,0 +1,38 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_matrix.rs
+expression: "redact(root, &written_files(root))"
+---
+A .monochange/prerelease-state/backend.json
+A .monochange/releases/backend-83ab872155b16db1/release.json
+M crates/api/Cargo.toml
+
+=== .monochange/prerelease-state/backend.json ===
+{
+  "schema_version": 1,
+  "channel": "alpha",
+  "numbering": "increment",
+  "base": "planned",
+  "created_at": "[date]",
+  "updated_at": "[date]",
+  "packages": {
+    "cargo:crates/api/Cargo.toml": {
+      "original_stable_version": "1.0.0",
+      "planned_stable_version": "1.1.0",
+      "latest_prerelease_version": "1.1.0-alpha.0",
+      "channel": "alpha",
+      "release_note_changesets": [
+        ".changeset/api-1.md"
+      ]
+    }
+  },
+  "groups": {},
+  "release_note_changesets": [
+    ".changeset/api-1.md"
+  ]
+}
+
+=== crates/api/Cargo.toml ===
+[package]
+name = "api"
+version = "1.1.0-alpha.0"
+edition = "2021"

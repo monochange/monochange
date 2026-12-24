@@ -1,0 +1,292 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_matrix.rs
+expression: planned
+---
+{
+  "changed_files": [
+    "Cargo.toml",
+    "crates/js/CHANGELOG.md",
+    "crates/js/Cargo.toml",
+    "crates/js/SDK_CHANGELOG.md",
+    "crates/swift/CHANGELOG.md",
+    "crates/swift/Cargo.toml"
+  ],
+  "changelogs": [
+    {
+      "format": "monochange",
+      "notes": {
+        "sections": [
+          {
+            "collapsed": false,
+            "entries": [
+              "[multiline text]"
+            ],
+            "title": "Features"
+          }
+        ],
+        "summary": [],
+        "title": "sdk 1.1.0 (2026-09-10)"
+      },
+      "output": "default",
+      "owner_id": "js",
+      "owner_kind": "package",
+      "path": "crates/js/CHANGELOG.md",
+      "rendered": "[multiline text]",
+      "stream": "default"
+    },
+    {
+      "format": "monochange",
+      "notes": {
+        "sections": [
+          {
+            "collapsed": false,
+            "entries": [
+              "[multiline text]"
+            ],
+            "title": "Features"
+          }
+        ],
+        "summary": [
+          "Grouped release for `sdk`."
+        ],
+        "title": "sdk 1.1.0 (2026-09-10)"
+      },
+      "output": "default",
+      "owner_id": "sdk",
+      "owner_kind": "group",
+      "path": "crates/js/SDK_CHANGELOG.md",
+      "rendered": "[multiline text]",
+      "stream": "default"
+    },
+    {
+      "format": "monochange",
+      "notes": {
+        "sections": [
+          {
+            "collapsed": false,
+            "entries": [
+              "- **No package-specific changes were recorded; `swift` was updated to 1.1.0 as part of group `sdk`.**"
+            ],
+            "title": "Changed"
+          }
+        ],
+        "summary": [],
+        "title": "sdk 1.1.0 (2026-09-10)"
+      },
+      "output": "default",
+      "owner_id": "swift",
+      "owner_kind": "package",
+      "path": "crates/swift/CHANGELOG.md",
+      "rendered": "[multiline text]",
+      "stream": "default"
+    }
+  ],
+  "changesets": [
+    {
+      "context": {
+        "capabilities": {
+          "actor_profiles": false,
+          "commit_web_urls": false,
+          "issue_comments": false,
+          "related_issues": false,
+          "review_request_lookup": false
+        },
+        "host": null,
+        "introduced": {
+          "actor": {
+            "display_name": "Test User",
+            "host": null,
+            "id": null,
+            "login": null,
+            "provider": "generic_git",
+            "source": "commit_author",
+            "url": null
+          },
+          "commit": {
+            "author_email": "test@example.com",
+            "author_name": "Test User",
+            "authored_at": "[date]",
+            "committed_at": "[date]",
+            "host": null,
+            "provider": "generic_git",
+            "sha": "[commit]",
+            "short_sha": "[commit]",
+            "url": null
+          },
+          "review_request": null
+        },
+        "last_updated": {
+          "actor": {
+            "display_name": "Test User",
+            "host": null,
+            "id": null,
+            "login": null,
+            "provider": "generic_git",
+            "source": "commit_author",
+            "url": null
+          },
+          "commit": {
+            "author_email": "test@example.com",
+            "author_name": "Test User",
+            "authored_at": "[date]",
+            "committed_at": "[date]",
+            "host": null,
+            "provider": "generic_git",
+            "sha": "[commit]",
+            "short_sha": "[commit]",
+            "url": null
+          },
+          "review_request": null
+        },
+        "provider": "generic_git",
+        "related_issues": []
+      },
+      "details": null,
+      "path": ".changeset/js-retry.md",
+      "summary": "Retry failed requests",
+      "targets": [
+        {
+          "bump": "minor",
+          "change_type": "minor",
+          "evidence_refs": [],
+          "id": "js",
+          "kind": "package",
+          "origin": "direct-change"
+        }
+      ]
+    }
+  ],
+  "cohort": "sdk",
+  "command": "step prepare-release",
+  "deleted_changesets": [],
+  "dry_run": true,
+  "group_version": "1.1.0",
+  "package_publications": [
+    {
+      "ecosystem": "cargo",
+      "mode": "builtin",
+      "package": "js",
+      "registry": "crates_io",
+      "trusted_publishing": {
+        "enabled": true,
+        "environment": null,
+        "mode": "required",
+        "repository": null,
+        "workflow": null
+      },
+      "version": "1.1.0"
+    },
+    {
+      "ecosystem": "cargo",
+      "mode": "builtin",
+      "package": "swift",
+      "registry": "crates_io",
+      "trusted_publishing": {
+        "enabled": true,
+        "environment": null,
+        "mode": "required",
+        "repository": null,
+        "workflow": null
+      },
+      "version": "1.1.0"
+    }
+  ],
+  "plan": {
+    "compatibility_evidence": [],
+    "decisions": [
+      {
+        "bump": "none",
+        "package": "cargo:crates/api-types/Cargo.toml",
+        "planned_version": null,
+        "reasons": [],
+        "trigger": "none",
+        "upstream_sources": []
+      },
+      {
+        "bump": "none",
+        "package": "cargo:crates/app/Cargo.toml",
+        "planned_version": null,
+        "reasons": [],
+        "trigger": "none",
+        "upstream_sources": []
+      },
+      {
+        "bump": "none",
+        "package": "cargo:crates/client/Cargo.toml",
+        "planned_version": null,
+        "reasons": [],
+        "trigger": "none",
+        "upstream_sources": []
+      },
+      {
+        "bump": "none",
+        "package": "cargo:crates/docs/Cargo.toml",
+        "planned_version": null,
+        "reasons": [],
+        "trigger": "none",
+        "upstream_sources": []
+      },
+      {
+        "bump": "minor",
+        "package": "cargo:crates/js/Cargo.toml",
+        "planned_version": "1.1.0",
+        "reasons": [
+          "Retry failed requests",
+          "shares version group `sdk`"
+        ],
+        "trigger": "direct-change",
+        "upstream_sources": [
+          "cargo:crates/js/Cargo.toml"
+        ]
+      },
+      {
+        "bump": "minor",
+        "package": "cargo:crates/swift/Cargo.toml",
+        "planned_version": "1.1.0",
+        "reasons": [
+          "shares version group `sdk`"
+        ],
+        "trigger": "version-group-synchronization",
+        "upstream_sources": [
+          "cargo:crates/js/Cargo.toml"
+        ]
+      }
+    ],
+    "groups": [
+      {
+        "bump": "minor",
+        "id": "sdk",
+        "members": [
+          "cargo:crates/js/Cargo.toml",
+          "cargo:crates/swift/Cargo.toml"
+        ],
+        "planned_version": "1.1.0"
+      }
+    ],
+    "unresolved_items": [],
+    "warnings": [],
+    "workspace_root": "."
+  },
+  "release_targets": [
+    {
+      "id": "sdk",
+      "kind": "group",
+      "members": [
+        "js",
+        "swift"
+      ],
+      "release": false,
+      "rendered_changelog_title": "sdk 1.1.0 (2026-09-10)",
+      "rendered_title": "sdk v1.1.0 (2026-09-10)",
+      "tag": false,
+      "tag_name": "sdk/v1.1.0",
+      "version": "1.1.0",
+      "version_format": "namespaced"
+    }
+  ],
+  "released_packages": [
+    "js",
+    "swift"
+  ],
+  "version": "1.1.0"
+}

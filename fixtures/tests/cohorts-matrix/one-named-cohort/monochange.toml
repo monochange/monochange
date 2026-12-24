@@ -1,0 +1,14 @@
+[defaults]
+package_type = "cargo"
+
+[defaults.changelog]
+path = "{{ path }}/CHANGELOG.md"
+
+[package.api]
+path = "crates/api"
+
+[package.docs]
+path = "crates/docs"
+
+[cohort.backend]
+members = ["api"]

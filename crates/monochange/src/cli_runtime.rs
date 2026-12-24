@@ -8456,25 +8456,41 @@ fn resolve_command_output(
 		return match format {
 			OutputFormat::Json | OutputFormat::JsonMin => {
 				let manifest = build_release_manifest(cli_command, prepared_release, None);
+				let sections = ReleaseCliJsonSections {
+					releases: &context.release_requests,
+					release_request: context.release_request.as_ref(),
+					issue_comments: &context.issue_comment_plans,
+					release_commit: context.release_commit_report.as_ref(),
+					package_publish: context.package_publish_report.as_ref(),
+					publish_rate_limits: context.rate_limit_report.as_ref(),
+
+					file_diffs: if context.show_diff {
+						&context.prepared_file_diffs
+					} else {
+						&[]
+					},
+
+					commands: &context.command_results,
+				};
+
+				// A `serde_json::Value` sorts its fields, so a manifest that gets no
+				// additions is rendered directly to keep its own order.
+				if sections.is_empty()
+					&& context.handoff_changesets.is_empty()
+					&& context.empty_cohort.is_none()
+					&& context.current_release_request.is_none()
+				{
+					return render_release_manifest_json_for_cohort(
+						format,
+						&manifest,
+						cohort_selector,
+					);
+				}
+
 				let mut value = render_release_cli_command_json_value_for_cohort(
 					&manifest,
 					cohort_selector,
-					&ReleaseCliJsonSections {
-						releases: &context.release_requests,
-						release_request: context.release_request.as_ref(),
-						issue_comments: &context.issue_comment_plans,
-						release_commit: context.release_commit_report.as_ref(),
-						package_publish: context.package_publish_report.as_ref(),
-						publish_rate_limits: context.rate_limit_report.as_ref(),
-
-						file_diffs: if context.show_diff {
-							&context.prepared_file_diffs
-						} else {
-							&[]
-						},
-
-						commands: &context.command_results,
-					},
+					&sections,
 				);
 
 				cohort::insert_handoff_changesets(&mut value, &context.handoff_changesets);

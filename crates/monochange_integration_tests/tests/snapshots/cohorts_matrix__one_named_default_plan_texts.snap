@@ -1,0 +1,15 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_matrix.rs
+expression: texts
+---
+=== /changelogs/0/notes/sections/0/entries/0 ===
+- **Explain how to search.**
+  _Owner:_ Test User · _Introduced in:_ [commit]
+
+=== /changelogs/0/rendered ===
+## docs 1.0.1 (2026-09-10)
+
+### Fixes
+
+- **Explain how to search.**
+  _Owner:_ Test User · _Introduced in:_ [commit]

@@ -1,0 +1,24 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_matrix.rs
+expression: "run_json(listed.path(), &[\"cohorts\", \"list\", \"--format\", \"json\"])"
+---
+{
+  "cohorts": [
+    {
+      "cross_cohort_bumps": "handoff",
+      "id": "default",
+      "latest": true,
+      "members": [
+        "core"
+      ],
+      "pending_changesets": {
+        "count": 1,
+        "paths": [
+          ".changeset/feat-a.md"
+        ]
+      },
+      "release_branch": "release/{{ cut_id }}",
+      "strategy": "cut"
+    }
+  ]
+}
