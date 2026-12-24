@@ -1,0 +1,180 @@
+name: release
+
+on:
+  push:
+    # `**` also matches the slashes in `release/backend/backend-v1.5.0`; `*` does not.
+    branches: [main, "release/**"]
+  issue_comment:
+    types: [created]
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  # Decide what this run has to do: publish a merged release, refresh release
+  # pull requests, or nothing.
+  plan:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'push' && !github.event.deleted &&
+        (github.ref == 'refs/heads/main' || !github.event.created)) ||
+      (github.event_name == 'issue_comment' &&
+        github.event.issue.pull_request &&
+        github.event.issue.state == 'open' &&
+        github.event.comment.body == '/refresh')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      release-cohort: ${{ steps.release.outputs.cohort }}
+      cohorts: ${{ steps.cohorts.outputs.cohorts }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: npm install --global @monochange/cli
+
+      - name: find a merged release
+        id: release
+        if: github.event_name == 'push'
+        run: |
+          set -euo pipefail
+          records="$(git diff-tree --no-commit-id --name-only -r --diff-filter=A HEAD^1 HEAD -- '.monochange/releases/*/release.json')"
+          for record in $records; do
+            # The sync pull request copies records of releases that are already published.
+            if jq -e 'has("synced_from_commit")' "$record" >/dev/null; then
+              continue
+            fi
+            cohort="$(jq -r '.cohort // "default"' "$record")"
+            # A refreshed cut can start at another cohort's release commit.
+            if [[ "$GITHUB_REF_NAME" == main || "$GITHUB_REF_NAME" == "release/$cohort/"* ]]; then
+              echo "cohort=$cohort" >> "$GITHUB_OUTPUT"
+            fi
+          done
+
+      - name: select the cohorts that need a new release pull request
+        id: cohorts
+        if: github.ref == 'refs/heads/main'
+        env:
+          BEFORE: ${{ github.event.before }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_EVENT_NAME" == issue_comment ]]; then
+            permission="$(gh api "repos/$GITHUB_REPOSITORY/collaborators/$GITHUB_ACTOR/permission" --jq .permission)"
+            if [[ "$permission" != admin && "$permission" != write ]]; then
+              echo "::error::/refresh needs write access"
+              exit 1
+            fi
+            # monochange labels the pull request of a named cohort `release:<cohort>`.
+            cohorts="$(jq -c '[.issue.labels[].name | select(startswith("release:")) | ltrimstr("release:")]' "$GITHUB_EVENT_PATH")"
+          elif [[ "$BEFORE" =~ ^0*$ ]]; then
+            # A manual run, or the first push of the branch: check every cohort.
+            cohorts="$(monochange cohorts list --format json-min | jq -c '[.cohorts[].id]')"
+          else
+            cohorts="$(monochange cohorts affected --since "$BEFORE" --format json-min --jq .affected)"
+          fi
+          echo "cohorts=$cohorts" >> "$GITHUB_OUTPUT"
+
+  # Open, update, or close one release pull request per cohort.
+  release-pr:
+    needs: plan
+    if: needs.plan.outputs.cohorts && needs.plan.outputs.cohorts != '[]'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        cohort: ${{ fromJSON(needs.plan.outputs.cohorts) }}
+    concurrency:
+      # One group per cohort, shared with `publish`: a cohort's release branch must
+      # not be rebuilt while its merged release is being tagged. `queue: max` keeps
+      # every waiting job; by default a new job cancels the one that is waiting.
+      group: release-${{ matrix.cohort }}
+      queue: max
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: main
+          fetch-depth: 0
+      - run: npm install --global @monochange/cli
+      - name: set the git identity for release commits
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
+      - run: monochange run release-pr --cohort "$COHORT" ${REFRESH:+--refresh}
+        env:
+          COHORT: ${{ matrix.cohort }}
+          REFRESH: ${{ github.event_name == 'issue_comment' && 'true' || '' }}
+          GITHUB_TOKEN: ${{ github.token }}
+
+  # Tag and publish the cohort whose release pull request was just merged.
+  publish:
+    needs: plan
+    if: needs.plan.outputs.release-cohort
+    runs-on: ubuntu-latest
+    concurrency:
+      # The same group as this cohort's `release-pr` job.
+      group: release-${{ needs.plan.outputs.release-cohort }}
+      queue: max
+    permissions:
+      contents: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: corepack enable
+      - run: npm install --global @monochange/cli
+      - name: set the git identity for release tags
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
+      # Tag first. Until the tag exists, monochange treats a merged cut as unreleased.
+      - run: monochange step tag-release --from HEAD
+      - name: check that every dependency on another cohort is published
+        run: |
+          set -euo pipefail
+          mkdir -p .monochange/local
+          readiness=.monochange/local/readiness.json
+          monochange publish readiness --from HEAD --cross-cohort-dependencies block --format json --output "$readiness"
+          if ! jq -e '.status == "ready"' "$readiness" >/dev/null; then
+            jq -r '.packages[] | select(.status == "blocked" or .status == "unsupported") | "::error::" + .message' "$readiness"
+            exit 1
+          fi
+      - run: monochange publish packages
+      - run: monochange step publish-release
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+
+  # Copy the results of every published cut back to `main`, in one pull request.
+  sync:
+    needs: publish
+    if: startsWith(github.ref, 'refs/heads/release/')
+    runs-on: ubuntu-latest
+    concurrency:
+      # All cohorts write the same branch, so only one sync may run at a time. A
+      # newer sync may replace a waiting one: it covers every published release.
+      group: sync-release
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: main
+          fetch-depth: 0
+      - run: npm install --global @monochange/cli
+      - name: set the git identity for the sync commit
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
+      - run: monochange step open-sync-request
+        env:
+          GITHUB_TOKEN: ${{ github.token }}

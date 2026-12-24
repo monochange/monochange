@@ -18,6 +18,7 @@ examples=(
 	internal-only-workspace
 	mixed-workspace
 	public-packages-placeholder-publish
+	release-cohorts
 	release-pr-workflow
 )
 
@@ -31,7 +32,12 @@ for example in "${examples[@]}"; do
 		"${mc_cmd[@]}" step validate
 		"${mc_cmd[@]}" check
 		"${mc_cmd[@]}" next --format json >/dev/null
-		"${mc_cmd[@]}" preview --diff >/dev/null
+		preview_args=(--diff)
+		# A workspace with release cohorts cannot be previewed without selecting them.
+		if grep -q '^\[cohort\.' monochange.toml; then
+			preview_args+=(--cohort all)
+		fi
+		"${mc_cmd[@]}" preview "${preview_args[@]}" >/dev/null
 	)
 done
 

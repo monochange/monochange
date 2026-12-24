@@ -1,0 +1,15 @@
+{
+	"name": "release-cohorts",
+	"private": true,
+	"description": "Repo-shaped monochange release cohorts example",
+	"license": "MIT",
+	"repository": {
+		"type": "git",
+		"url": "https://github.com/acme/monochange-release-cohorts.git"
+	},
+	"workspaces": [
+		"apps/*",
+		"packages/*"
+	],
+	"packageManager": "pnpm@10.8.0"
+}
