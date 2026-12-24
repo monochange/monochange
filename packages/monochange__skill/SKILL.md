@@ -50,7 +50,7 @@ Read any topic offline with `monochange skill read <topic>`, or open the file di
 | ------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
 | Full index of focused skill modules                                                   | `readme` — [skills/readme.md](skills/readme.md)                                                       |
 | Built-in commands, step commands, `[cli.*]` composition, `versions`                   | `commands` — [skills/commands.md](skills/commands.md)                                                 |
-| Independent release tracks: separate release PRs per app, service, or SDK (cohorts)   | `configuration` — [Release cohorts](skills/configuration.md#release-cohorts)                          |
+| Independent release tracks: separate release PRs per app, service, or SDK (cohorts)   | `configuration` — [Release cohorts](skills/configuration.md#release-cohorts); CI: `release-workflows` |
 | `monochange.toml`, `.monochange/overrides.toml`, groups, streams, versioned files     | `configuration` — [skills/configuration.md](skills/configuration.md)                                  |
 | Cargo, npm/pnpm/Yarn/Bun, Dart/Flutter, Python, Go, Swift, CocoaPods, Gradle, Actions | `ecosystems` — [skills/ecosystems.md](skills/ecosystems.md)                                           |
 | Changeset syntax, audience streams, `caused_by`, lifecycle                            | `changesets` — [skills/changesets.md](skills/changesets.md)                                           |

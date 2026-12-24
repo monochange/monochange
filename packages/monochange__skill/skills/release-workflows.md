@@ -13,7 +13,7 @@ Every release commit embeds a structured `ReleaseRecord` in the commit body and 
 
 On each push to the base branch, `PrepareRelease` + `CommitRelease` + `OpenReleaseRequest` rebuilds a single rolling release branch (`<branch_prefix>/release`) and refreshes the open release pull request.
 
-For separate release pull requests per app, service, or SDK, see [Release cohorts](./configuration.md#release-cohorts).
+For separate release pull requests per app, service, or SDK, see [Separate release pull requests](#separate-release-pull-requests-cohorts).
 
 When the release PR merges:
 
@@ -24,7 +24,7 @@ When the release PR merges:
 
 ## Model 2: Frozen release cuts (`strategy = "cut"`)
 
-High-velocity repositories where PRs merge faster than CI finishes can livelock rolling release PRs. Frozen release cuts decouple shipping from merging on `main`, either for the whole repository as below or for [one release cohort](./configuration.md#release-cohorts) with `[cohort.<id>.pull_requests] strategy = "cut"`:
+High-velocity repositories where PRs merge faster than CI finishes can livelock rolling release PRs. Frozen release cuts decouple shipping from merging on `main`, either for the whole repository as below or for [one release cohort](#separate-release-pull-requests-cohorts) with `[cohort.<id>.pull_requests] strategy = "cut"`:
 
 ```toml
 [source.pull_requests]
@@ -33,23 +33,82 @@ base = "main"
 branch_prefix = "monochange/release"
 
 [source.pull_requests.cut]
-source_commit = "latest_green" # or "head"
+source_commit = "head" # default "latest_green"; see below
 trigger = "sticky" # open one cut when none is open; update status banner on later pushes
-branch_prefix = "release" # frozen base branch, e.g. release/v1.2.0
+branch_template = "release/{{ cut_id }}" # frozen base branch, e.g. release/v1.2.0
 retention = "delete" # delete release/<id> after publish ("keep" retains it)
 
 [source.pull_requests.sync]
 mode = "semantic_pr" # "semantic_pr" | "merge_pr" | "bookkeeping_only" | "none"
 branch = "monochange/sync-release"
+
+[source.releases]
+branches = ["release/*"] # tag and publish from the frozen branches
+
+[cli.release-pr]
+inputs = [{ name = "refresh", type = "boolean", default = false }]
+steps = [
+	{ type = "PrepareRelease", inputs = ["refresh"] },
+	{ type = "CommitRelease", inputs = ["refresh"] },
+	{ type = "OpenReleaseRequest", inputs = ["refresh"] },
+]
 ```
+
+- `branch_prefix` belongs to `[source.pull_requests]`, where it names the pull request's head branch. The frozen branch is `cut.branch_template`.
+- Use `source_commit = "head"` when the release job runs on pushes to `main`. The job is itself a pending check on that commit, so `"latest_green"` skips the commit and cuts from an older one.
+- Run all three steps in one command. `OpenReleaseRequest` fails without a prepared release, and a cut without `CommitRelease` has no release record to tag.
 
 Lifecycle:
 
-1. `monochange` picks a green commit `M*` on `main`, creates frozen base `release/<cut_id>`, commits the release onto `monochange/release/<cut_id>`, and opens a Cut PR targeting `release/<cut_id>`.
+1. `monochange` picks a commit `M*` on `main` (see `source_commit`), creates frozen base `release/<cut_id>`, commits the release onto `monochange/release/<cut_id>`, and opens a Cut PR targeting `release/<cut_id>`.
 2. Later pushes to `main` update only an HTML status banner on the Cut PR without touching the branch or restarting CI. Maintainers can comment `/refresh` (or pass `--refresh`) to re-cut on demand.
 3. Merging the Cut PR into `release/<cut_id>` triggers `tag-release`, `publish-packages`, and `publish-release` immediately on the exact commit CI validated.
 4. `monochange step sync-release --from HEAD` and `monochange step open-sync-request --from HEAD` open a single coalesced sync PR back to `main` (replaying deleted changesets, changelogs, synced `release.json` with `synced_from_commit`, and optional manifests/lockfiles).
 5. `TagRelease` refuses to re-tag commits marked with `synced_from_commit`.
+
+### Concurrency groups in GitHub Actions
+
+<!-- {=releaseCohortConcurrency} -->
+
+Give every job that writes a cohort's release branches the same [concurrency group](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#concurrency), one group per cohort. Give the sync job one group for the whole repository, because every cohort's sync writes the same branch:
+
+| Job                                                      | Group              | `queue` | Why                                                                                                                            |
+| -------------------------------------------------------- | ------------------ | ------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| Prepare the cut, update its banner, `/refresh`           | `release-<cohort>` | `max`   | Rebuilds the release branches of this cohort. A dropped job loses a `/refresh`.                                                |
+| Tag and publish after the release pull request is merged | `release-<cohort>` | `max`   | Same group as above: until the tag exists, a new cut can overwrite the merged one. A dropped job leaves a release unpublished. |
+| Open the sync pull request                               | `sync-release`     | default | One branch for all cohorts. A newer run may replace a waiting one, because each run syncs every published release.             |
+
+For example, `release-${{ matrix.cohort }}` in a matrix job. Without cohorts, use one `release` group for the first two jobs.
+
+- **A waiting job can be cancelled even with `cancel-in-progress: false`.** That setting only protects the job that is running. GitHub keeps one waiting job per group by default, and a third job cancels the waiting one. With one group for all cohorts, a banner update for the frontend can cancel the backend's waiting publish job. `queue: max` keeps up to 100 waiting jobs. It cannot be combined with `cancel-in-progress: true`.
+- **Group names are shared by all workflows in the repository** and ignore case. The jobs may be in different files, as long as the names match. A workflow that uses `sync-release` for something else would block the sync.
+- **Set `concurrency` on the job, not on the workflow.** At the workflow level, one group covers every job of the run, and `matrix` and `needs` are not available there.
+- **Tag first in the publish job,** before readiness checks and publishing. Once the tag exists, monochange knows that the changesets of this cut are released, even if a later step fails.
+
+<!-- {/releaseCohortConcurrency} -->
+
+## Separate release pull requests (cohorts)
+
+Use `[cohort.<id>]` tables when parts of the repository should ship at different times. Do not add them for separate versions or changelogs only, or for packages that always ship together: a group covers those.
+
+Set them up in this order:
+
+1. Read `monochange.toml`, then list the packages and groups each part ships. List a group by its id, never its members. Leave everything else in the built-in `default` cohort.
+2. Add one table with `members` per part, and nothing else. Settings are inherited from `[source.pull_requests]`. Add `[cohort.<id>.pull_requests]` only for a value that must differ. See [All cohort keys](./configuration.md#all-cohort-keys).
+3. Look for dependencies between the parts with `monochange discover --format json`. The default, `cross_cohort_bumps = "handoff"`, gives the dependent cohort a patch changeset. Ask before you choose `"error"` or `"ignore"`.
+4. Split pending changesets that name packages of several cohorts. Keep every bump.
+5. Pass `--cohort <id>` to every CI command that prepares a release, and give the jobs the [concurrency groups](#concurrency-groups-in-github-actions) above. Start from the [example workflow](https://github.com/monochange/monochange/blob/main/examples/release-cohorts/.github/workflows/release.yml).
+6. Tell the user to close the old release pull request. monochange leaves it open.
+
+Then check, in this order, after the last edit:
+
+| Command                                         | What to check                                                                                                               |
+| ----------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `monochange step validate`                      | It passes. It does not check `cross_cohort_bumps = "error"`, which depends on pending changesets.                           |
+| `monochange cohorts list --format json`         | Every package is in the intended cohort, `default` holds only what you meant to leave there, and `latest` is on one cohort. |
+| `monochange preview --cohort all --format json` | Each cohort releases the versions you expect. If one is blocked, preview the others one at a time.                          |
+
+The [release cohorts guide](https://monochange.dev/book/guide/18-release-cohorts) covers the whole flow, the migration, and common errors.
 
 ## Hosted GitHub App backend (`monochange.dev`)
 
