@@ -1394,6 +1394,12 @@ async fn execute_display_versions_step(
 		progress.warning(warning);
 	}
 
+	if state.loaded_cohorts.has_cohorts() {
+		progress.warning(
+			"only the `default` cohort is shown; run `monochange preview --cohort all` for every cohort",
+		);
+	}
+
 	step_phase_timings.clone_from(&prepared_execution.phase_timings);
 
 	let rendered_output = render_display_versions_output(

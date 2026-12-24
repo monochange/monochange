@@ -1,0 +1,14 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_planning.rs
+expression: "format!(\"----- stdout -----\\n{}\\n----- stderr -----\\n{}\", stdout_str(&output),\nstderr_str(&output))"
+---
+----- stdout -----
+{
+  "packages": {
+    "cargo:crates/docs/Cargo.toml": "1.0.1"
+  },
+  "groups": {}
+}
+
+----- stderr -----
+warning: only the `default` cohort is shown; run `monochange preview --cohort all` for every cohort

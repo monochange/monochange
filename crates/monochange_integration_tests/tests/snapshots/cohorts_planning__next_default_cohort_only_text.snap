@@ -1,0 +1,12 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_planning.rs
+expression: "format!(\"----- stdout -----\\n{}\\n----- stderr -----\\n{}\", stdout_str(&output),\nstderr_str(&output))"
+---
+----- stdout -----
+Packages
+  docs  1.0.1  patch
+
+✔ Next versions · 1 package
+
+----- stderr -----
+warning: only the `default` cohort is shown; run `monochange preview --cohort all` for every cohort

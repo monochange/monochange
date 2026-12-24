@@ -12,6 +12,7 @@ use std::process::Output;
 use monochange_test_helpers::copy_directory;
 use monochange_test_helpers::fs::setup_fixture_from;
 use monochange_test_helpers::get_cargo_bin;
+use rstest::rstest;
 use serde_json::Value;
 
 const GIT_REPO_ENV_VARS: [&str; 6] = [
@@ -1125,5 +1126,31 @@ fn cohorts_list_prefers_the_release_command() {
 	assert_eq!(
 		listed_release_branch(root, "backend"),
 		"monochange/release/backend"
+	);
+}
+
+/// `monochange next` plans the `default` cohort only, and says so without
+/// touching the output that scripts read.
+#[rstest]
+#[case::text("text")]
+#[case::json("json")]
+fn next_says_that_it_shows_only_the_default_cohort(#[case] format: &str) {
+	let tempdir = setup_fixture_from(
+		env!("CARGO_MANIFEST_DIR"),
+		"cohorts-planning/rolling-multi-cohort",
+	);
+	let root = tempdir.path();
+	init_temp_git_repo(root);
+
+	let output = run_monochange(root, &["next", "--format", format]);
+
+	assert!(output.status.success(), "{}", stderr_str(&output));
+	insta::assert_snapshot!(
+		format!("next_default_cohort_only_{format}"),
+		format!(
+			"----- stdout -----\n{}\n----- stderr -----\n{}",
+			stdout_str(&output),
+			stderr_str(&output)
+		)
 	);
 }
