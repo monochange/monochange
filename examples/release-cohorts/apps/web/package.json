@@ -1,0 +1,12 @@
+{
+	"name": "@acme/web",
+	"version": "3.1.0",
+	"private": true,
+	"description": "Frontend app for the monochange release cohorts example",
+	"license": "MIT",
+	"repository": {
+		"type": "git",
+		"url": "https://github.com/acme/monochange-release-cohorts.git",
+		"directory": "apps/web"
+	}
+}

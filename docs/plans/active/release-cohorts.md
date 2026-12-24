@@ -1,6 +1,37 @@
 # Release cohorts: independent release PRs for parts of one repository
 
-**Status**: in progress (direction approved 2026-12-21) **Owner**: release automation
+**Status**: the CLI and its documentation are complete; hosted follow-ups remain (updated 2026-12-24, direction approved 2026-12-21) **Owner**: release automation
+
+## Status
+
+**Shipped**
+
+- **CLI (L1–L10).** Configuration, planning, release pull requests, cross-cohort bumps, readiness checks, prerelease state, affected-cohort selection, frozen cuts, and one sync pull request for all cohorts.
+- **Tests (part of L12).** Integration tests are in `crates/monochange_integration_tests/tests/cohorts_*.rs`.
+- **Hosted app (part of L11).** `/refresh` stays within one cohort (#1029), and the setup pull request can enable cuts for one cohort (#1031).
+- **Actions (A2).** `release-pr`, `post-merge-release`, and `merge` accept `cohort`, and a `/refresh` comment refreshes only the pull request it was written on. This is on the default branch of `monochange/actions`, but not in a release yet.
+- **Documentation (L13).** The [release cohorts guide](../../src/guide/18-release-cohorts.md), the frozen cuts guide, the key reference, [`examples/release-cohorts/`](../../../examples/release-cohorts/README.md), and the agent skill.
+
+**Left out on purpose**
+
+- Hosted merge counting per cohort. `monochange.dev` counts merges for the whole repository, so it cannot recommend cuts for one cohort.
+- Hosted release schedules per cohort.
+- Using cohorts for monochange's own releases. That changes how monochange ships and needs the maintainer's approval.
+
+**Remaining**
+
+- Mark hosted feedback as shipped only when the cohort that contains it is released.
+- Finish L12: check the tests against every row of the scenario matrix, and add the cohort modules to scheduled mutation testing.
+- Release `monochange/actions` with the cohort inputs.
+- Close the gap between merging a cut and tagging it. A release run in that gap can overwrite the merged release branch and open a second pull request for the same version. A shared concurrency group and tagging first make the gap small, but do not remove it.
+- Make the `release-pr` action prepare a release. It only runs `open-release-request`, which fails without a prepared one, so the hosted cut setup workflow cannot open a cut.
+
+**Where the behavior differs from this plan**
+
+- `sync-release` has no `cohort` input. One run covers every cohort, so it needs none. No action loops over `cohorts list`; workflows build a matrix from it.
+- `--cohort all` works with `preview` and with commands that only plan. Commands that commit or open a pull request reject it, even with `--dry-run`.
+- A handoff updates a version in `[workspace.dependencies]` even when its range already allows the new version.
+- `cut.source_commit = "latest_green"` skips the commit whose push started the release job, because that job is a pending check on it. The example uses `"head"`.
 
 ## Problem
 
@@ -246,7 +277,7 @@ Frozen cuts solve "main moves faster than release CI" for one release PR. Cohort
 
 Rolling cohorts become record-aware as soon as any cohort uses cuts, so they can see hand-offs from cut releases that have not been synced yet. Today record-aware planning is gated on the cut strategy (`workspace_ops.rs:2164-2177`).
 
-Status after L9: every row holds in the CLI, apart from the ones owned by other layers. The hosted `verify_supersedable` check belongs to L11, the action's `--pull-request` input to A2, and the sync pull request's title to L10. Running the commands end to end also settled these points:
+Status after L9: every row holds in the CLI, apart from the ones owned by other layers. The hosted `verify_supersedable` check belongs to L11, the action's `--pull-request` input to A2, and the sync pull request's title to L10. All three have landed since. Running the commands end to end also settled these points:
 
 - **Checkout.** `CommitRelease` and `OpenReleaseRequest` refuse to release a cohort from another cohort's cut head or frozen base branch. The release would otherwise carry the other cohort's release commit. A detached checkout cannot be attributed to a cohort and is not refused.
 - **Pending changesets.** `cohorts list`, `cohorts affected`, and the upstream list in release requests leave out changesets that a published cut already released, although they stay on `main` until the sync.

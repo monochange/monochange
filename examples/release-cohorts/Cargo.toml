@@ -1,0 +1,6 @@
+[workspace]
+members = ["crates/api-types", "crates/sdk-rust", "services/api"]
+resolver = "3"
+
+[workspace.dependencies]
+acme-api-types = { path = "crates/api-types", version = "1.4.0" }

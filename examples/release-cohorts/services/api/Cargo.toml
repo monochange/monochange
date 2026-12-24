@@ -1,0 +1,11 @@
+[package]
+name = "acme-api"
+version = "1.4.0"
+edition = "2024"
+license = "MIT"
+repository = "https://github.com/acme/monochange-release-cohorts"
+publish = false
+description = "Backend service for the monochange release cohorts example"
+
+[dependencies]
+acme-api-types = { workspace = true }

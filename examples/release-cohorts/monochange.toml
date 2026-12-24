@@ -1,0 +1,100 @@
+#:schema https://monochange.github.io/monochange/schemas/monochange.schema.json
+
+[defaults]
+warn_on_group_mismatch = true
+
+[defaults.changelog]
+path = "{{ path }}/CHANGELOG.md"
+format = "keep_a_changelog"
+
+[package.api]
+path = "services/api"
+type = "cargo"
+publish = { enabled = false }
+
+[package.api-types]
+path = "crates/api-types"
+type = "cargo"
+
+[package.sdk-js]
+path = "packages/sdk-js"
+type = "npm"
+
+[package.sdk-rust]
+path = "crates/sdk-rust"
+type = "cargo"
+
+[package.web]
+path = "apps/web"
+type = "npm"
+tag = true
+release = true
+publish = { enabled = false }
+
+[group.backend]
+packages = ["api", "api-types"]
+changelog = "changelogs/backend.md"
+tag = true
+release = true
+
+[group.sdk]
+packages = ["sdk-js", "sdk-rust"]
+changelog = "changelogs/sdk.md"
+tag = true
+release = true
+version_format = "primary"
+
+[cohort.backend]
+members = ["backend"]
+
+# The backend merges often, so freeze its releases instead of rebuilding them.
+[cohort.backend.pull_requests]
+strategy = "cut"
+
+[cohort.backend.pull_requests.cut]
+# The release job is itself a check on the commit that was pushed, so the default,
+# "latest_green", would skip that commit. The cut's own pull request runs the tests.
+source_commit = "head"
+
+[cohort.frontend]
+members = ["web"]
+
+[cohort.sdk]
+members = ["sdk"]
+
+[lints]
+use = ["changesets/recommended", "cargo/recommended", "npm/recommended"]
+
+[source]
+provider = "github"
+owner = "acme"
+repo = "monochange-release-cohorts"
+
+[source.releases]
+enabled = true
+source = "monochange"
+# `release/*` allows tagging and publishing from the backend's frozen cuts.
+branches = ["main", "release/*"]
+
+[source.pull_requests]
+enabled = true
+base = "main"
+branch_prefix = "monochange/release"
+title = "chore(release): prepare {{ cohort }} release"
+labels = ["release", "automated"]
+
+[source.pull_requests.sync]
+# A maintainer merges the sync pull request. The default, `true`, needs
+# "Allow auto-merge" in the repository settings.
+auto_merge = false
+
+[cli.release-pr]
+help_text = "Prepare one cohort's release and open or update its pull request"
+inputs = [
+	{ name = "refresh", type = "boolean", default = false, help_text = "Rebuild the release from the newest commit" },
+]
+steps = [
+	{ type = "PrepareRelease", name = "plan release" },
+	{ type = "CommitRelease", name = "commit release" },
+	{ type = "OpenReleaseRequest", name = "open release request" },
+]

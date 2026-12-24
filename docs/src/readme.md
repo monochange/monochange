@@ -98,7 +98,7 @@ For human-readable output, `monochange preview` defaults to concise text; pass `
 
 - **New to `monochange`**: [Start here](./guide/00-start-here.md) → [Installation](./guide/01-installation.md) → [Your first release plan](./guide/02-setup.md) → [Ecosystems](./guide/ecosystems.md)
 - **Configuring a polyglot workspace**: [Discovery](./guide/03-discovery.md) → [Configuration reference](./guide/04-configuration.md) → [Version groups](./guide/05-version-groups.md) → [Release planning](./guide/06-release-planning.md)
-- **Automating releases and CI**: [GitHub automation](./guide/08-github-automation.md) → [Trusted publishing](./guide/07-trusted-publishing.md) → [Frozen release cuts](./guide/16-frozen-release-cuts.md) → [Conditional CI gatekeeper](./guide/17-ci-gatekeeper.md)
+- **Automating releases and CI**: [GitHub automation](./guide/08-github-automation.md) → [Trusted publishing](./guide/07-trusted-publishing.md) → [Frozen release cuts](./guide/16-frozen-release-cuts.md) → [Release cohorts](./guide/18-release-cohorts.md) → [Conditional CI gatekeeper](./guide/17-ci-gatekeeper.md)
 - **AI agents and MCP**: [Subagents and MCP](./guide/09-assistant-setup.md) → [Change classification](./reference/change-classification.md) → [CLI snapshot emitters](./reference/cli-snapshot-emitters.md)
 - **Product feedback**: [Feedback widget and SDKs](./guide/feedback-widget.md) → [Connected feedback agents](./guide/feedback-connected-agents.md)
 

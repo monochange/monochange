@@ -60,3 +60,13 @@ To run the same workflow on GitHub Actions so the release PR gets verified bot c
 ## High-velocity repositories: frozen cuts
 
 If PRs merge faster than CI completes on your rolling release PR, add `strategy = "cut"` under `[source.pull_requests]` and wire `monochange step open-sync-request --from HEAD` after publishing. See [skills/release-workflows.md](../skills/release-workflows.md) for the complete frozen-cut lifecycle.
+
+## Separate release pull requests: cohorts
+
+To release a backend, a frontend, and SDKs independently, add `[cohort.<id>]` tables and run the same command once per cohort, each time in a clean checkout of the base branch:
+
+```bash
+monochange run release --cohort backend
+```
+
+Remove the `when` condition from the `OpenReleaseRequest` step first. With cohorts, that step closes the pull request of a cohort that has nothing left to release. See [the setup steps](../skills/release-workflows.md#separate-release-pull-requests-cohorts).

@@ -26,6 +26,7 @@
 - [Multi-package publishing patterns](guide/14-multi-package-publishing.md)
 - [Publish rate-limit planning](guide/15-publish-rate-limits.md)
 - [Frozen release cuts (`strategy = "cut"`)](guide/16-frozen-release-cuts.md)
+- [Release cohorts: separate release pull requests](guide/18-release-cohorts.md)
 - [Conditional CI gatekeeper (`monochange ci`)](guide/17-ci-gatekeeper.md)
 - [Repairable releases](guide/12-repairable-releases.md)
 - [Diagnostics](guide/11-diagnostics.md)

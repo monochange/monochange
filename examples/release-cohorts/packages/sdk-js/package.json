@@ -1,0 +1,18 @@
+{
+	"name": "@acme/sdk",
+	"version": "2.0.0",
+	"description": "JavaScript SDK for the monochange release cohorts example",
+	"license": "MIT",
+	"repository": {
+		"type": "git",
+		"url": "https://github.com/acme/monochange-release-cohorts.git",
+		"directory": "packages/sdk-js"
+	},
+	"publishConfig": {
+		"access": "public",
+		"provenance": true
+	},
+	"exports": {
+		".": "./src/index.ts"
+	}
+}
