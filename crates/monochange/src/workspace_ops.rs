@@ -3265,7 +3265,9 @@ async fn prepare_cohort_release_execution(
 	} else {
 		BTreeSet::new()
 	};
-	let disk_changeset_paths = if !durable_consumed_on_main.is_empty() {
+	let disk_changeset_paths = if durable_consumed_on_main.is_empty() {
+		disk_changeset_paths
+	} else {
 		disk_changeset_paths
 			.into_iter()
 			.filter(|path| {
@@ -3274,8 +3276,6 @@ async fn prepare_cohort_release_execution(
 					&& durable_consumed_on_main.contains(&relative))
 			})
 			.collect()
-	} else {
-		disk_changeset_paths
 	};
 
 	// Build the shared changeset lookup context once with declared cohorts so
