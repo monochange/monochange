@@ -316,8 +316,11 @@ pub fn build_changelog_updates(
 		// For group members, per-package changelogs should only include changes
 		// from changesets that directly target this package (kind=Package),
 		// not changes propagated from group-level targeting (kind=Group).
-		// Changes from group-targeted changesets appear in the group changelog instead.
-		let package_changes = if group_definition.is_some() {
+		// Changes from group-targeted changesets appear in the group changelog instead,
+		// unless the group has none.
+		let package_changes = if group_definition
+			.is_some_and(|group| group_changelog_targets.contains_key(group.id.as_str()))
+		{
 			filter_direct_package_changes(
 				default_release_note_changes.get(&decision.package_id),
 				&package_id,

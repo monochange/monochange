@@ -1,0 +1,15 @@
+---
+source: crates/monochange_integration_tests/tests/group_changelogs.rs
+expression: changelog
+---
+# Changelog
+
+All notable changes to this project will be documented in this file.
+
+This changelog is managed by [monochange](https://github.com/monochange/monochange).
+
+## sdk 1.1.0 (2026-09-10)
+
+### Features
+
+- **Read settings from the environment.** Every setting now has an environment variable.

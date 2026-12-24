@@ -1,0 +1,15 @@
+[defaults]
+package_type = "cargo"
+
+[defaults.changelog]
+path = "{{ path }}/CHANGELOG.md"
+
+[package.core]
+path = "crates/core"
+
+[package.cli]
+path = "crates/cli"
+changelog = false
+
+[group.sdk]
+packages = ["core", "cli"]
