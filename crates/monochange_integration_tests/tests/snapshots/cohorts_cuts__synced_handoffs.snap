@@ -1,0 +1,24 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_cuts.rs
+expression: "listed_changesets(&repository, &root)"
+---
+[
+  [
+    "backend",
+    [
+      ".changeset/backend-queue.md",
+      ".changeset/handoff-48972953cde4743b.md"
+    ]
+  ],
+  [
+    "client",
+    []
+  ],
+  [
+    "frontend",
+    [
+      ".changeset/frontend-dark-mode.md",
+      ".changeset/handoff-8fcf5afb290be455.md"
+    ]
+  ]
+]

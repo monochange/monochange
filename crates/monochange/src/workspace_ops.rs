@@ -4275,17 +4275,30 @@ async fn collect_unsynced_published_releases_for_plan(
 	}
 }
 
-/// List the changesets that published cuts released before they were synced back
-/// to the base branch, relative to `root`.
+/// List the changesets in the working tree that a release already used up,
+/// relative to `root`.
+///
+/// Published cuts released theirs before they were synced back to the base
+/// branch. A record on the base branch can also list a handoff that a later sync
+/// brought there, which planning ignores as well.
 pub(crate) async fn released_changeset_paths(
 	root: &Path,
 	loaded: &monochange_config::LoadedWorkspaceConfiguration,
 ) -> MonochangeResult<BTreeSet<PathBuf>> {
 	let unsynced = collect_unsynced_published_releases_for_plan(root, loaded).await?;
+	let mut released = release_cut::unsynced_consumed_changeset_paths(root, &unsynced);
+	let handoffs = discover_changeset_paths(root, true)?
+		.iter()
+		.map(|path| normalize_workspace_relative_path(root, path))
+		.filter(|path| cohort_handoff::is_canonical_handoff_relative_path(path))
+		.collect::<BTreeSet<_>>();
 
-	Ok(release_cut::unsynced_consumed_changeset_paths(
-		root, &unsynced,
-	))
+	if loaded.has_cohorts() && !handoffs.is_empty() {
+		let consumed = release_cut::durable_consumed_changeset_paths_on_disk(root)?;
+		released.extend(handoffs.intersection(&consumed).cloned());
+	}
+
+	Ok(released)
 }
 
 /// Normalize a path relative to `root` without leading or interior `./` segments.

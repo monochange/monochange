@@ -940,6 +940,18 @@ fn released_changesets(ledger: &[Value]) -> Vec<String> {
 	released
 }
 
+/// The pending changesets of each cohort in `cohorts list`.
+fn listed_changesets(repository: &Repository, root: &Path) -> Vec<Value> {
+	let list = repository.run_json(root, &["cohorts", "list", "--format", "json"]);
+
+	list["cohorts"]
+		.as_array()
+		.into_iter()
+		.flatten()
+		.map(|cohort| json!([cohort["id"], cohort["pending_changesets"]["paths"]]))
+		.collect()
+}
+
 /// Whether `cohort` has anything to release from `root`.
 fn has_pending_changes(repository: &Repository, root: &Path, cohort: &str) -> bool {
 	let output = repository.run(
@@ -1057,6 +1069,55 @@ fn every_change_is_released_once_across_cuts_handoffs_and_one_sync() {
 		"full_loop_next_cut",
 		plan(&repository, &repository.checkout(), "backend")
 	);
+}
+
+/// Two consumers of a handoff open their requests before the sync brings it to
+/// `main`, and merge them afterwards.
+#[test]
+fn requests_that_outlive_a_sync_release_their_handoffs_once() {
+	let repository = Repository::new(&CLIENT_CONSUMERS);
+	repository.release("client");
+	repository.publish_cut(
+		1,
+		"release/client/v1.1.0",
+		"monochange/release/client/v1.1.0",
+	);
+	repository.release("backend");
+	repository.release("frontend");
+	repository.run_ok(&repository.checkout(), &["step", "open-sync-request"]);
+	let root = repository.squash_into_main(4);
+	assert_json_snapshot!("synced_handoffs", listed_changesets(&repository, &root));
+
+	repository.publish_cut(
+		2,
+		"release/backend/v1.1.0",
+		"monochange/release/backend/v1.1.0",
+	);
+	let root = repository.squash_into_main(3);
+	repository.run_ok(&root, &["step", "tag-release", "--from", "HEAD"]);
+
+	// `main` still holds both handoffs, but neither is pending.
+	let root = repository.checkout();
+	assert_eq!(
+		listed_changesets(&repository, &root),
+		COHORTS.map(|cohort| json!([cohort, []]))
+	);
+
+	for cohort in COHORTS {
+		assert!(!has_pending_changes(&repository, &root, cohort), "{cohort}");
+	}
+
+	// The next sync returns the `backend` cut.
+	repository.run_ok(&root, &["step", "open-sync-request"]);
+	repository.squash_into_main(5);
+	let root = repository.checkout();
+	let records = ledger(&root);
+	assert_json_snapshot!("outlived_sync_ledger", records);
+	assert_eq!(released_changesets(&records), all_changesets(&root));
+
+	for cohort in COHORTS {
+		assert!(!has_pending_changes(&repository, &root, cohort), "{cohort}");
+	}
 }
 
 /// `api` releases the handoff of `sdk-core` 1.1.0 while `main` still holds
