@@ -221,6 +221,8 @@ The **consuming** cohort chooses a policy with `[cohort.<id>].cross_cohort_bumps
 
 A cohort never writes another cohort's version, so writing the upstream manifest in the consumer's release was not an option.
 
+`cohort::CohortListEntry` gained the public field `waiting_handoffs`. Change classification reports `cargo/public-api/public_api/modified/struct/cohort::CohortListEntry` as breaking. No published version has the struct: `crates/monochange/src/cohort.rs` does not exist in `v0.27.0`, so `patch` is enough.
+
 The sync replays the constraints that a release raised. It compares each release commit with its parent, and applies a changed constraint on another cohort's package only when `main` still has the parent's value. A constraint that someone changed on `main` since the cut therefore stays.
 
 ## Conflicts between concurrent cohort PRs
@@ -294,9 +296,10 @@ Known limits:
 - `cohorts affected` selects a cut cohort when its next release would change, not when only the banner's commit count would.
 - `--cohort all --dry-run` plans from the checked-out commit and ignores `source_commit = "latest_green"`.
 
-Found by the L12 scenarios, and needs a design decision:
+Found by the L12 scenarios and the hand-off fix. Both need a design decision:
 
 - **The sync does not update the `versioned_files` of a group.** `plan_synced_manifest_versions` builds a plan without groups, so those files keep the old version on `main` until the group's next release. This also happens without cohorts, and did before them.
+- **A second cut of one cohort before the sync can require a version that its commit does not contain.** The first cut releases `worker` 1.1.0. The second cut releases only `api`, which depends on `worker`, and writes `worker = "1.1.0"` while the manifest of `worker` still says 1.0.0. `cargo metadata` fails in that commit. A cohort continues from its own tags, so waiting for the sync does not apply here.
 
 ## Post-merge, tagging, publishing, deploying
 
