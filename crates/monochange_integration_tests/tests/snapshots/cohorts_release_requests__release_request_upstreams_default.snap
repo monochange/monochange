@@ -20,7 +20,6 @@ expression: "request[\"body\"].as_str().unwrap_or_default()"
 ## Changed files
 
 - .changeset/handoff-692413755ec67600.md
-- Cargo.toml
 - crates/docs/CHANGELOG.md
 - crates/docs/Cargo.toml
 

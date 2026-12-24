@@ -5,7 +5,6 @@ expression: planned
 {
   "changed_files": [
     ".monochange/prerelease-state/backend.json",
-    "Cargo.toml",
     "crates/api/Cargo.toml"
   ],
   "changelogs": [],

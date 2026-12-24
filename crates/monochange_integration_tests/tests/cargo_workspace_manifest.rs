@@ -8,6 +8,7 @@ use monochange_test_helpers::copy_directory;
 use monochange_test_helpers::get_cargo_bin;
 use rstest::rstest;
 use serde_json::Value;
+use serde_json::json;
 use tempfile::TempDir;
 
 const COHORT: &[&str] = &["--cohort", "backend"];
@@ -55,4 +56,16 @@ fn a_release_adds_no_workspace_version(#[case] overlays: &[&str], #[case] args: 
 	insta::allow_duplicates! {
 		insta::assert_snapshot!("workspace_manifest", manifest);
 	}
+}
+
+#[rstest]
+#[case::without_cohorts(&[], &[])]
+#[case::cohort(&["cohorts"], COHORT)]
+fn an_unchanged_workspace_manifest_is_not_a_changed_file(
+	#[case] overlays: &[&str],
+	#[case] args: &[&str],
+) {
+	let (_workspace, manifest) = release_api(overlays, args);
+
+	assert_eq!(manifest["changed_files"], json!(["crates/api/Cargo.toml"]));
 }

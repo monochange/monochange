@@ -2000,8 +2000,8 @@ pub fn build_manifest_updates(
 		if !workspace_manifest.exists() {
 			continue;
 		}
-		let contents = if let Some(document) = updated_documents.remove(&workspace_manifest) {
-			document
+		let contents = if let Some(document) = updated_documents.get(&workspace_manifest) {
+			document.clone()
 		} else {
 			fs::read_to_string(&workspace_manifest).map_err(|error| {
 				MonochangeError::Io(format!(
@@ -2027,7 +2027,10 @@ pub fn build_manifest_updates(
 			))
 		})?;
 
-		updated_documents.insert(workspace_manifest, updated);
+		// Most releases leave the workspace manifest alone, so do not report it as changed.
+		if updated != contents {
+			updated_documents.insert(workspace_manifest, updated);
+		}
 	}
 
 	Ok(updated_documents

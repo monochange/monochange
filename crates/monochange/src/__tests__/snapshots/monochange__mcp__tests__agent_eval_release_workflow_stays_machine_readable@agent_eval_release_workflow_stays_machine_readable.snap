@@ -75,7 +75,6 @@ expression: redacted
     "action": "release_manifest",
     "manifest": {
       "changed_files": [
-        "Cargo.toml",
         "crates/core/Cargo.toml"
       ],
       "changelogs": [],

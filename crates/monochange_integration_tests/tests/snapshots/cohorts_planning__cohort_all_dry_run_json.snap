@@ -7,7 +7,6 @@ expression: parsed
     "cohort": "default",
     "plan": {
       "changed_files": [
-        "Cargo.toml",
         "crates/docs/CHANGELOG.md",
         "crates/docs/Cargo.toml"
       ],
@@ -421,7 +420,6 @@ expression: parsed
     "cohort": "sdk",
     "plan": {
       "changed_files": [
-        "Cargo.toml",
         "crates/js/CHANGELOG.md",
         "crates/js/Cargo.toml",
         "crates/swift/Cargo.toml"
