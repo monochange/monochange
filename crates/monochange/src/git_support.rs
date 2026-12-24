@@ -878,6 +878,14 @@ pub(crate) async fn git_checkout_branch_at(
 	}
 }
 
+/// Whether the repository has a remote named `origin`.
+#[must_use = "the remote lookup result must be checked"]
+pub(crate) async fn git_has_origin(root: &Path) -> MonochangeResult<bool> {
+	let remotes = run_git_capture(root, &["remote"], "failed to list git remotes").await?;
+
+	Ok(remotes.lines().any(|remote| remote == "origin"))
+}
+
 /// Force-push a local branch to `origin`.
 #[must_use = "the push result must be checked"]
 pub(crate) async fn git_push_branch_force(
@@ -895,6 +903,45 @@ pub(crate) async fn git_push_branch_force(
 		root,
 		&args,
 		&format!("failed to push branch `{branch}` to origin"),
+	)
+	.await
+}
+
+/// Push the frozen base and the head branch of a release cut in one step.
+///
+/// Every branch comes with its last known commit on `origin`, or `None` if it did
+/// not exist. When one of them has changed since, for example because the cut was
+/// merged, neither branch is updated.
+#[must_use = "the push result must be checked"]
+pub(crate) async fn git_push_cut_branches(
+	root: &Path,
+	branches: [(&str, Option<&str>); 2],
+	no_verify: bool,
+) -> MonochangeResult<()> {
+	let leases = branches.map(|(branch, expected)| {
+		format!(
+			"--force-with-lease=refs/heads/{branch}:{}",
+			expected.unwrap_or_default()
+		)
+	});
+	let refspecs = branches.map(|(branch, _)| format!("refs/heads/{branch}:refs/heads/{branch}"));
+	let mut args = vec!["push", "--atomic"];
+	args.extend(leases.iter().map(String::as_str));
+
+	if no_verify {
+		args.push("--no-verify");
+	}
+
+	args.push("origin");
+	args.extend(refspecs.iter().map(String::as_str));
+	let [(base, _), (head, _)] = branches;
+
+	run_git_status(
+		root,
+		&args,
+		&format!(
+			"failed to push the release cut `{base}` and `{head}`; neither branch was updated. If one of them changed on `origin` during this run, start the release again"
+		),
 	)
 	.await
 }

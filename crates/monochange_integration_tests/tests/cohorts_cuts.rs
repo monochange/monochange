@@ -141,6 +141,8 @@ struct Repository {
 	deleted_refs: Arc<Mutex<Vec<String>>>,
 	/// Request bodies that the hosted monochange app received.
 	hosted: Pulls,
+	/// Merge this `(base, head)` cut when the hosted app commits a release.
+	merge_on_hosted_commit: Arc<Mutex<Option<(&'static str, &'static str)>>>,
 	/// The workflow's `MONOCHANGE_RELEASE_BACKEND`.
 	release_backend: &'static str,
 }
@@ -154,6 +156,7 @@ impl Repository {
 			pulls: Pulls::default(),
 			deleted_refs: Arc::default(),
 			hosted: Pulls::default(),
+			merge_on_hosted_commit: Arc::default(),
 			release_backend: "local",
 			directory,
 		};
@@ -284,10 +287,16 @@ impl Repository {
 			),
 		] {
 			let hosted = Arc::clone(&self.hosted);
+			let merge = Arc::clone(&self.merge_on_hosted_commit);
+			let merge_remote = remote.to_path_buf();
 			self.server.mock(|when, then| {
 				when.method(POST).path(path);
 				then.respond_with(move |request| {
 					lock(&hosted).push(parse_body(request));
+
+					if let Some((base, head)) = lock(&merge).take() {
+						fast_forward(&merge_remote, base, head);
+					}
 
 					json_response(&response)
 				});
@@ -342,7 +351,14 @@ impl Repository {
 	}
 
 	fn run(&self, root: &Path, args: &[&str]) -> Output {
-		isolated_command(get_cargo_bin("monochange"), root)
+		self.command(root, args)
+			.output()
+			.unwrap_or_else(|error| panic!("run monochange {args:?}: {error}"))
+	}
+
+	fn command(&self, root: &Path, args: &[&str]) -> Command {
+		let mut command = isolated_command(get_cargo_bin("monochange"), root);
+		command
 			.env("NO_COLOR", "1")
 			.env("MONOCHANGE_NO_PROGRESS", "1")
 			.env("MONOCHANGE_RELEASE_DATE", "2026-09-10")
@@ -356,9 +372,9 @@ impl Repository {
 			.env_remove("GH_TOKEN")
 			.env_remove("GITHUB_ACTIONS")
 			.env_remove("RUST_LOG")
-			.args(args)
-			.output()
-			.unwrap_or_else(|error| panic!("run monochange {args:?}: {error}"))
+			.args(args);
+
+		command
 	}
 
 	fn run_ok(&self, root: &Path, args: &[&str]) -> String {
@@ -390,9 +406,9 @@ impl Repository {
 		root
 	}
 
-	/// Merge the open cut into `base`, tag it, and push the tags, without
-	/// syncing anything back to `main`. Return the checkout of `base`.
-	fn publish_cut(&self, number: usize, base: &str, head: &str) -> PathBuf {
+	/// Merge the open cut into `base` without tagging it. Return the checkout of
+	/// `base`.
+	fn merge_cut(&self, number: usize, base: &str, head: &str) -> PathBuf {
 		let root = self.checkout();
 		git(&root, &["checkout", "--quiet", base]);
 		git(
@@ -401,6 +417,14 @@ impl Repository {
 		);
 		git(&root, &["push", "--quiet", "origin", base]);
 		lock(&self.pulls)[number - 1]["state"] = "closed".into();
+
+		root
+	}
+
+	/// Merge the open cut into `base`, tag it, and push the tags, without
+	/// syncing anything back to `main`. Return the checkout of `base`.
+	fn publish_cut(&self, number: usize, base: &str, head: &str) -> PathBuf {
+		let root = self.merge_cut(number, base, head);
 		self.run_ok(&root, &["step", "verify-release-branch", "--from", "HEAD"]);
 		self.run_ok(&root, &["step", "tag-release", "--from", "HEAD"]);
 
@@ -467,6 +491,18 @@ fn pull_index(path: &str) -> usize {
 		.and_then(|number| number.parse::<usize>().ok())
 		.unwrap_or_else(|| panic!("pull request number in {path}"))
 		- 1
+}
+
+/// Fast-forward `base` to `head` in the bare repository `remote`.
+fn fast_forward(remote: &Path, base: &str, head: &str) {
+	git(
+		remote,
+		&[
+			"update-ref",
+			&format!("refs/heads/{base}"),
+			&format!("refs/heads/{head}"),
+		],
+	);
 }
 
 fn commit_and_push(root: &Path, subject: &str) {
@@ -1144,4 +1180,480 @@ fn a_handoff_released_before_the_sync_resolves_in_its_own_commit() {
 		"{}",
 		String::from_utf8_lossy(&output.stderr)
 	);
+}
+
+/// A cut of one workspace shape: its fixture overlays, `--cohort` arguments, and
+/// branches.
+struct CutCase {
+	overlays: &'static [&'static str],
+	cohort: &'static [&'static str],
+	base: &'static str,
+	head: &'static str,
+}
+
+const WITHOUT_COHORTS: CutCase = CutCase {
+	overlays: &["without-cohorts"],
+	cohort: &[],
+	base: "release/v1.1.0",
+	head: "monochange/release/v1.1.0",
+};
+
+const BACKEND_COHORT: CutCase = CutCase {
+	overlays: &[],
+	cohort: &["--cohort", "backend"],
+	base: "release/backend/v1.1.0",
+	head: "monochange/release/backend/v1.1.0",
+};
+
+impl CutCase {
+	/// Cut a release from `main`.
+	fn cut(&self) -> Repository {
+		let repository = Repository::new(self.overlays);
+		repository.run_ok(&repository.checkout(), &self.release_args(&[]));
+
+		repository
+	}
+
+	/// Cut a release and merge its pull request, but do not tag it. Return the
+	/// release commit.
+	fn merged(&self) -> (Repository, String) {
+		let repository = self.cut();
+		let root = repository.merge_cut(1, self.base, self.head);
+		let commit = git(&root, &["rev-parse", "HEAD"]);
+
+		(repository, commit)
+	}
+
+	fn release_args<'a>(&self, extra: &[&'a str]) -> Vec<&'a str> {
+		let mut args = vec!["run", "release"];
+		args.extend(self.cohort);
+		args.extend(extra);
+
+		args
+	}
+}
+
+/// Push the changesets of `fixture` to `main`.
+fn move_main(repository: &Repository, fixture: &str) {
+	let root = repository.checkout();
+	copy_directory(&fixture_path(fixture), &root);
+	commit_and_push(&root, fixture);
+}
+
+#[rstest]
+#[case::same_main(None)]
+#[case::same_version(Some("backend-follow-up"))]
+#[case::other_version(Some("backend-breaking"))]
+fn a_scheduled_run_leaves_a_merged_untagged_cut_alone(
+	#[values(&WITHOUT_COHORTS, &BACKEND_COHORT)] case: &CutCase,
+	#[case] newer_changesets: Option<&str>,
+) {
+	let (repository, commit) = case.merged();
+
+	if let Some(fixture) = newer_changesets {
+		move_main(&repository, fixture);
+	}
+
+	let tips = repository.branch_tips();
+	let root = repository.checkout();
+	let main = git(&root, &["rev-parse", "HEAD"]);
+
+	repository.run_ok(&root, &case.release_args(&[]));
+
+	assert_eq!(
+		git(&repository.remote(), &["rev-parse", case.base]),
+		commit,
+		"the merged release commit must stay on its frozen base branch"
+	);
+	assert_eq!(repository.branch_tips(), tips);
+	assert_eq!(
+		repository.pull_requests().len(),
+		1,
+		"no second pull request"
+	);
+	assert_eq!(git(&root, &["rev-parse", "HEAD"]), main);
+	assert_eq!(git(&root, &["status", "--porcelain"]), "");
+}
+
+#[rstest]
+#[case::without_cohorts("without_cohorts", &WITHOUT_COHORTS)]
+#[case::cohort("cohort", &BACKEND_COHORT)]
+fn a_skipped_run_names_the_merged_cut_and_the_next_command(
+	#[case] name: &str,
+	#[case] case: &CutCase,
+) {
+	let (repository, commit) = case.merged();
+	let root = repository.checkout();
+	let redact = |text: &str| text.replace(&commit, "[release commit]");
+
+	let output = repository.run(&root, &case.release_args(&[]));
+	assert!(output.status.success());
+	assert_snapshot!(
+		format!("untagged_cut_text_{name}"),
+		redact(&String::from_utf8_lossy(&output.stdout))
+	);
+	let stderr = String::from_utf8_lossy(&output.stderr);
+	assert!(stderr.contains("is merged but not tagged"), "{stderr}");
+
+	for extra in [
+		&["--format", "json"][..],
+		&["--format", "json", "--dry-run"],
+	] {
+		let json = repository.run_json(&root, &case.release_args(extra));
+		assert_eq!(json["untagged_cut"]["commit"], commit);
+		assert_eq!(json["release_request"], Value::Null);
+		assert_json_snapshot!(
+			format!("untagged_cut_json_{name}"),
+			serde_json::from_str::<Value>(&redact(&json["untagged_cut"].to_string()))
+				.unwrap_or_else(|error| panic!("json: {error}"))
+		);
+	}
+
+	// The suggested command is all that blocks the next cut.
+	let release = repository.checkout();
+	git(&release, &["checkout", "--quiet", case.base]);
+	let command = format!("step tag-release --from {commit}");
+	repository.run_ok(&release, &command.split(' ').collect::<Vec<_>>());
+	move_main(&repository, "backend-follow-up");
+	repository.run_ok(&repository.checkout(), &case.release_args(&[]));
+
+	assert_eq!(
+		git(&repository.remote(), &["rev-parse", case.base]),
+		commit,
+		"the tagged release stays on its branch"
+	);
+	assert_eq!(
+		repository.pull_requests()[1]["base"],
+		case.base.replace("v1.1.0", "v1.2.0")
+	);
+}
+
+#[rstest]
+#[case::refresh(&["--refresh"])]
+#[case::numbered_refresh(&["--refresh", "--pull-request", "1"])]
+#[case::from(&["--from", "HEAD"])]
+fn an_explicit_run_fails_on_a_merged_untagged_cut(
+	#[values(("without_cohorts", &WITHOUT_COHORTS), ("cohort", &BACKEND_COHORT))] workspace: (
+		&str,
+		&CutCase,
+	),
+	#[case] extra: &[&str],
+) {
+	let (name, case) = workspace;
+	let (repository, commit) = case.merged();
+	move_main(&repository, "backend-follow-up");
+	let tips = repository.branch_tips();
+	let is_numbered = extra.contains(&"--pull-request");
+
+	// GitHub can report the pull request as open for a moment after the merge.
+	if is_numbered {
+		lock(&repository.pulls)[0]["state"] = "open".into();
+	}
+
+	let args = if is_numbered {
+		[&["run", "release"], extra].concat()
+	} else if extra.contains(&"--from") {
+		let mut args = vec!["step", "prepare-release"];
+		args.extend(case.cohort);
+		args.extend(extra);
+		args
+	} else {
+		case.release_args(extra)
+	};
+	let error = repository.run_err(&repository.checkout(), &args);
+
+	let message = error
+		.lines()
+		.find(|line| line.contains("is merged but not tagged"))
+		.unwrap_or_else(|| panic!("{error}"));
+	assert_snapshot!(
+		format!("untagged_cut_error_{name}"),
+		message.replace(&commit, "[release commit]")
+	);
+	assert_eq!(repository.branch_tips(), tips);
+	assert_eq!(repository.pull_requests().len(), 1);
+}
+
+/// GitHub's merge methods rewrite the release commit, and more commits can follow
+/// it. Only the commit that adds the release record can be tagged.
+#[rstest]
+#[case::merge_commit(&["merge", "--quiet", "--no-ff", "-m", "merge"])]
+#[case::squash(&["merge", "--quiet", "--squash"])]
+fn every_merge_method_is_noticed(#[case] merge: &[&str]) {
+	let case = &BACKEND_COHORT;
+	let repository = case.cut();
+	let root = repository.checkout();
+	git(&root, &["checkout", "--quiet", case.base]);
+	let head = format!("origin/{}", case.head);
+	git(&root, &[merge, &[head.as_str()]].concat());
+
+	if merge.contains(&"--squash") {
+		git(&root, &["commit", "--quiet", "-m", "squash"]);
+	}
+
+	let release = git(&root, &["rev-parse", "HEAD"]);
+	git(
+		&root,
+		&["commit", "--quiet", "--allow-empty", "-m", "later"],
+	);
+	git(&root, &["push", "--quiet", "origin", case.base]);
+	lock(&repository.pulls)[0]["state"] = "closed".into();
+
+	let json = repository.run_json(
+		&repository.checkout(),
+		&case.release_args(&["--format", "json"]),
+	);
+
+	assert_eq!(json["untagged_cut"]["commit"], release);
+	assert_eq!(repository.pull_requests().len(), 1);
+}
+
+#[rstest]
+#[case::without_cohorts(&WITHOUT_COHORTS)]
+#[case::cohort(&BACKEND_COHORT)]
+fn an_abandoned_cut_branch_is_reused(#[case] case: &CutCase) {
+	let repository = case.cut();
+	lock(&repository.pulls)[0]["state"] = "closed".into();
+	move_main(&repository, "backend-follow-up");
+
+	repository.run_ok(&repository.checkout(), &case.release_args(&[]));
+
+	let remote = repository.remote();
+	assert_eq!(
+		git(&remote, &["rev-parse", case.base]),
+		git(&remote, &["rev-parse", "main"])
+	);
+	assert_eq!(
+		git(&remote, &["rev-parse", &format!("{}^", case.head)]),
+		git(&remote, &["rev-parse", "main"])
+	);
+	assert_eq!(repository.pull_requests().len(), 2);
+}
+
+#[test]
+fn another_cohorts_merged_cut_does_not_block_a_cohort() {
+	let (repository, commit) = BACKEND_COHORT.merged();
+
+	repository.release("client");
+
+	assert_eq!(
+		git(&repository.remote(), &["rev-parse", BACKEND_COHORT.base]),
+		commit
+	);
+	assert_eq!(
+		repository.pull_requests()[1]["base"],
+		"release/client/v1.1.0"
+	);
+}
+
+/// A checkout like `fetch-depth: 1`: one commit of `main`, no other branch, and
+/// no tags.
+fn shallow_checkout(repository: &Repository, name: &str) -> PathBuf {
+	let url = format!("file://{}", repository.remote().display());
+	git(
+		repository.directory.path(),
+		&[
+			"clone",
+			"--quiet",
+			"--depth",
+			"1",
+			"--single-branch",
+			"--no-tags",
+			&url,
+			name,
+		],
+	);
+	let root = repository.directory.path().join(name);
+	git(&root, &["config", "user.name", "Test User"]);
+	git(&root, &["config", "user.email", "test@example.com"]);
+
+	root
+}
+
+#[rstest]
+#[case::without_cohorts(&WITHOUT_COHORTS)]
+#[case::cohort(&BACKEND_COHORT)]
+fn a_shallow_checkout_still_notices_merged_cuts(#[case] case: &CutCase) {
+	let (repository, commit) = case.merged();
+	move_main(&repository, "backend-follow-up");
+	let tips = repository.branch_tips();
+
+	let root = shallow_checkout(&repository, "shallow");
+	let json = repository.run_json(&root, &case.release_args(&["--format", "json"]));
+	assert_eq!(json["untagged_cut"]["commit"], commit);
+
+	// Once the release is tagged, a checkout without the tag would repeat it.
+	let release = repository.checkout();
+	git(&release, &["checkout", "--quiet", case.base]);
+	repository.run_ok(&release, &["step", "tag-release", "--from", "HEAD"]);
+	let error = repository.run_err(
+		&shallow_checkout(&repository, "shallow-without-tags"),
+		&case.release_args(&[]),
+	);
+	assert!(
+		error.contains("exists on `origin` but not in this checkout")
+			&& error.contains("git fetch --tags origin"),
+		"{error}"
+	);
+
+	// The frozen base is deleted once the release is published.
+	git(
+		&repository.remote(),
+		&["update-ref", "-d", &format!("refs/heads/{}", case.base)],
+	);
+	let error = repository.run_err(
+		&shallow_checkout(&repository, "shallow-after-publish"),
+		&case.release_args(&[]),
+	);
+	assert!(
+		error.contains("exists on `origin` but not in this checkout"),
+		"{error}"
+	);
+	assert_eq!(
+		repository.branch_tips().lines().count(),
+		tips.lines().count() - 1
+	);
+	assert_eq!(repository.pull_requests().len(), 1);
+}
+
+#[test]
+fn only_cut_cohorts_need_a_readable_origin() {
+	let repository = Repository::new(&[]);
+	let root = repository.checkout();
+	git(&root, &["remote", "set-url", "origin", "../missing.git"]);
+
+	repository.run_ok(
+		&root,
+		&["run", "release", "--cohort", "backend", "--dry-run"],
+	);
+	let error = repository.run_err(&root, &["run", "release", "--cohort", "backend"]);
+	assert!(
+		error.contains("failed to check `origin` for merged release cuts"),
+		"{error}"
+	);
+	assert!(repository.pull_requests().is_empty());
+
+	repository.run_ok(&root, &["step", "prepare-release", "--cohort", "frontend"]);
+}
+
+/// The hook runs after git has read the remote branches and before it updates
+/// them, which is the last moment for someone to merge the cut.
+#[cfg(unix)]
+#[rstest]
+#[case::without_cohorts(&WITHOUT_COHORTS)]
+#[case::cohort(&BACKEND_COHORT)]
+fn a_cut_merged_during_the_push_is_not_overwritten(#[case] case: &CutCase) {
+	use std::os::unix::fs::PermissionsExt;
+
+	let repository = case.cut();
+	move_main(&repository, "backend-follow-up");
+	let remote = repository.remote();
+	let release = git(&remote, &["rev-parse", case.head]);
+	let root = repository.checkout();
+	let hook = root.join(".git/hooks/pre-push");
+	std::fs::write(
+		&hook,
+		format!(
+			"#!/bin/sh\ncat > /dev/null\nunset GIT_DIR\ngit --git-dir='{}' update-ref refs/heads/{} refs/heads/{}\n",
+			remote.display(),
+			case.base,
+			case.head,
+		),
+	)
+	.and_then(|()| std::fs::set_permissions(&hook, PermissionsExt::from_mode(0o755)))
+	.unwrap_or_else(|error| panic!("write hook: {error}"));
+
+	let error = repository.run_err(&root, &case.release_args(&["--refresh"]));
+
+	assert!(error.contains("neither branch was updated"), "{error}");
+
+	for branch in [case.base, case.head] {
+		assert_eq!(git(&remote, &["rev-parse", branch]), release);
+	}
+}
+
+#[rstest]
+#[case::without_cohorts(&WITHOUT_COHORTS)]
+#[case::cohort(&BACKEND_COHORT)]
+fn the_hosted_backend_never_receives_a_merged_untagged_cut(#[case] case: &CutCase) {
+	let (mut repository, _) = case.merged();
+	repository.release_backend = "hosted";
+	move_main(&repository, "backend-follow-up");
+
+	repository.run_ok(&repository.checkout(), &case.release_args(&[]));
+
+	assert!(lock(&repository.hosted).is_empty());
+}
+
+#[rstest]
+#[case::without_cohorts(&WITHOUT_COHORTS)]
+#[case::cohort(&BACKEND_COHORT)]
+fn a_cut_merged_after_the_hosted_commit_gets_no_second_pull_request(#[case] case: &CutCase) {
+	let mut repository = case.cut();
+	repository.release_backend = "hosted";
+	move_main(&repository, "backend-follow-up");
+	*lock(&repository.merge_on_hosted_commit) = Some((case.base, case.head));
+
+	let error = repository.run_err(&repository.checkout(), &case.release_args(&["--refresh"]));
+
+	assert!(error.contains("is merged but not tagged"), "{error}");
+	assert_eq!(lock(&repository.hosted).len(), 1, "only the release commit");
+}
+
+/// Hosted workflows check out with `persist-credentials: false`, so git has no
+/// login for a private repository.
+#[test]
+fn a_workflow_token_reads_a_private_origin() {
+	let repository = Repository::new(&[]);
+	let root = repository.checkout();
+	let head = git(&root, &["rev-parse", "HEAD"]);
+	let path = "/acme/cohorts.git/info/refs";
+	let url = repository.server.url("/acme/cohorts.git");
+	git(&root, &["remote", "set-url", "origin", &url]);
+	let login = repository.server.mock(|when, then| {
+		when.method(GET).path(path).header_missing("authorization");
+		then.status(401)
+			.header("www-authenticate", "Basic realm=\"GitHub\"");
+	});
+	// `x-access-token:workflow-token`
+	let refs = repository.server.mock(|when, then| {
+		when.method(GET).path(path).header(
+			"authorization",
+			"Basic eC1hY2Nlc3MtdG9rZW46d29ya2Zsb3ctdG9rZW4=",
+		);
+		let line = |text: String| format!("{:04x}{text}", text.len() + 4);
+		then.status(200)
+			.header(
+				"content-type",
+				"application/x-git-upload-pack-advertisement",
+			)
+			.body(format!(
+				"{}0000{}0000",
+				line("# service=git-upload-pack\n".to_string()),
+				line(format!("{head} refs/heads/main\0agent=git/mock\n")),
+			));
+	});
+	let prepare = |actions: Option<&str>| {
+		let mut command =
+			repository.command(&root, &["step", "prepare-release", "--cohort", "backend"]);
+		command.env("GITHUB_SERVER_URL", repository.server.base_url());
+
+		if let Some(actions) = actions {
+			command.env("GITHUB_ACTIONS", actions);
+		}
+
+		command
+			.output()
+			.unwrap_or_else(|error| panic!("run monochange: {error}"))
+	};
+
+	let output = prepare(None);
+	assert!(!output.status.success(), "the token is for workflows only");
+	refs.assert_calls(0);
+
+	let output = prepare(Some("true"));
+	let stderr = String::from_utf8_lossy(&output.stderr);
+	assert!(output.status.success(), "{stderr}");
+	assert!(login.calls() > 0);
+	refs.assert_calls(1);
 }

@@ -135,6 +135,17 @@ It works automatically! Under `strategy = "cut"`, release planning is **tag- and
 3. **Changelogs**: Unsynced rendered changelog entries from `v1.1.0` are carried forward chronologically so `v1.2.0`'s `CHANGELOG.md` shows `1.2.0` → `1.1.0` → `1.0.0` without losing history.
 4. **Coalesced sync**: When `SyncRelease` runs next, it replays every unsynced published tag (`v1.1.0`, `v1.2.0`, …) in chronological order into a single sync PR.
 
+### What if a run starts after the Cut PR merges but before the tag exists?
+
+The release commit is only on `release/v1.1.0` at that point. `monochange` reads the branches and tags of `origin` before it plans a cut, and again right before it writes one, and leaves the merged release alone:
+
+- A scheduled or push-triggered run skips the release and succeeds with a warning. A failed run would turn the commit red, and `latest_green` would never cut from it.
+- A run with `--refresh` or `--from` fails.
+
+Both name the branch, the release commit, and the next command, `monochange step tag-release --from <commit>`. With `--format json`, a skipped run reports them as `untagged_cut`. To drop a merged release instead of publishing it, delete its frozen branch on `origin`.
+
+The check works in shallow clones, but the checkout needs the tags of earlier releases. Use `fetch-depth: 0`, as in the workflow below.
+
 ### Can only one part of the repository use cuts?
 
 Yes. With [release cohorts](./18-release-cohorts.md), set `strategy = "cut"` under `[cohort.<id>.pull_requests]`. That cohort freezes its releases on `release/<cohort>/<cut_id>`, and the other cohorts keep their own rolling release pull request or cut.

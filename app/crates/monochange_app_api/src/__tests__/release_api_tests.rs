@@ -120,6 +120,13 @@ fn moved_branches_are_conflicts() {
 		StatusCode::CONFLICT
 	);
 	assert_eq!(
+		release_commit_error_status(&GitHubAppError::CutAlreadyMerged(
+			"release/v1.0.0".to_string(),
+			"merged".to_string()
+		)),
+		StatusCode::CONFLICT
+	);
+	assert_eq!(
 		release_commit_error_status(&GitHubAppError::CutBaseRequiresBase(
 			"release/v1.0.0".to_string()
 		)),

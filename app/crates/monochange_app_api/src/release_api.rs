@@ -338,7 +338,8 @@ fn release_commit_error_status(error: &github_app::GitHubAppError) -> StatusCode
 	match error {
 		github_app::GitHubAppError::BranchMoved(..)
 		| github_app::GitHubAppError::BaseMoved(..)
-		| github_app::GitHubAppError::CutBaseConflict(..) => StatusCode::CONFLICT,
+		| github_app::GitHubAppError::CutBaseConflict(..)
+		| github_app::GitHubAppError::CutAlreadyMerged(..) => StatusCode::CONFLICT,
 		github_app::GitHubAppError::NotConfigured => StatusCode::SERVICE_UNAVAILABLE,
 		github_app::GitHubAppError::WorkflowsChanged
 		| github_app::GitHubAppError::InvalidReleaseBranch(_)

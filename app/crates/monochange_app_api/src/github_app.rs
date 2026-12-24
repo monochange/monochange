@@ -75,6 +75,10 @@ pub enum GitHubAppError {
 	)]
 	CutBaseConflict(String, String, String),
 	#[error(
+		"frozen cut base branch `{0}` already contains its release at `{1}`; tag and publish that release with `monochange step tag-release` before cutting again, or delete the branch to drop it"
+	)]
+	CutAlreadyMerged(String, String),
+	#[error(
 		"pull request is not a verified monochange release request for this head, base, and repository: it was not created by this monochange deployment's verified flow (for example, it predates release-PR verification, was opened by a user or another bot, or the deployment's signing secret changed). Close the existing pull request once and re-run the release workflow so monochange opens a verified one."
 	)]
 	UnboundPullRequest,
@@ -1058,7 +1062,7 @@ enum ReleaseBranchUpdate {
 }
 
 /// How the release commit moves the frozen cut base branch.
-#[derive(Debug, Clone, Copy, Eq, PartialEq)]
+#[derive(Debug, Clone, Eq, PartialEq)]
 enum CutBaseUpdate {
 	/// The cut base branch does not exist yet.
 	Create,
@@ -1067,8 +1071,9 @@ enum CutBaseUpdate {
 	/// The cut base branch is an ancestor of the base commit and advances.
 	FastForward,
 	/// The cut base branch belongs to the active cut's history and is
-	/// replaced, for example after the source branch was rebased.
-	Replace,
+	/// replaced, for example after the source branch was rebased. Holds the
+	/// commit that was checked.
+	Replace(String),
 }
 
 /// The branch mutations one release commit may perform.
@@ -1118,7 +1123,8 @@ async fn base_is_authorized(
 /// GitHub keeps enforcing the fast-forward when the branch moves concurrently.
 /// Any other existing tip is replaced only when it is provably part of the
 /// active release branch's history; an unrelated branch with the cut base name
-/// fails closed instead of being overwritten.
+/// fails closed instead of being overwritten. A merged cut is also in that
+/// history, so a tip that already has the release's records is never replaced.
 async fn plan_cut_base_update(
 	http: &reqwest::Client,
 	api_url: &str,
@@ -1196,10 +1202,46 @@ async fn plan_cut_base_update(
 	)
 	.await?
 	{
-		Ok(CutBaseUpdate::Replace)
+		if existing == release_head
+			|| release_records_tree(http, api_url, token, request, &existing).await?
+				== release_records_tree(http, api_url, token, request, release_head).await?
+		{
+			return Err(GitHubAppError::CutAlreadyMerged(
+				cut_base.to_string(),
+				existing,
+			));
+		}
+
+		Ok(CutBaseUpdate::Replace(existing))
 	} else {
 		Err(conflict())
 	}
+}
+
+/// The object id of `.monochange/releases` in `commit`, if it exists.
+async fn release_records_tree(
+	http: &reqwest::Client,
+	api_url: &str,
+	token: &str,
+	request: &HostedCommitRequest,
+	commit: &str,
+) -> Result<Option<String>, GitHubAppError> {
+	let commit: GitCommitTree = read_git_object(
+		http,
+		api_url,
+		token,
+		request,
+		&format!("commits/{commit}"),
+		"read cut commit",
+	)
+	.await?;
+	let mut entry = Some(commit.tree.sha);
+
+	for name in [".monochange", "releases"] {
+		entry = tree_child(http, api_url, token, request, entry.as_deref(), name).await?;
+	}
+
+	Ok(entry)
 }
 
 /// Decide how the release commit may move the release branch and cut base.
@@ -1567,7 +1609,9 @@ async fn ensure_tree_keeps_workflows(
 /// Apply the planned frozen cut base ref mutation.
 ///
 /// Fast-forwards keep GitHub's own non-forced update check; only a verified
-/// same-cut replacement uses `force`.
+/// same-cut replacement uses `force`. GitHub cannot make a forced update depend on
+/// the current commit, so the branch is read again right before it. That leaves
+/// one request during which a merge would still be overwritten.
 async fn apply_cut_base_update(
 	http: &reqwest::Client,
 	api_url: &str,
@@ -1578,6 +1622,26 @@ async fn apply_cut_base_update(
 	let (Some(cut_base), Some(update)) = (request.cut_base_branch.as_deref(), update) else {
 		return Ok(());
 	};
+
+	if let CutBaseUpdate::Replace(expected) = &update {
+		let current = read_branch_head(
+			http,
+			api_url,
+			token,
+			request,
+			cut_base,
+			"read cut base branch ref",
+		)
+		.await?;
+
+		if current.as_ref() != Some(expected) {
+			return Err(GitHubAppError::CutBaseConflict(
+				cut_base.to_string(),
+				current.unwrap_or_else(|| "a deleted branch".to_string()),
+				request.base_commit.clone(),
+			));
+		}
+	}
 
 	let response = match update {
 		CutBaseUpdate::Unchanged => return Ok(()),
@@ -1595,7 +1659,7 @@ async fn apply_cut_base_update(
 			.send()
 			.await?
 		}
-		CutBaseUpdate::FastForward | CutBaseUpdate::Replace => {
+		CutBaseUpdate::FastForward | CutBaseUpdate::Replace(_) => {
 			http.patch(format!(
 				"{api_url}/repos/{}/{}/git/refs/heads/{cut_base}",
 				request.owner, request.repository
@@ -1604,7 +1668,7 @@ async fn apply_cut_base_update(
 			.header("Accept", "application/vnd.github+json")
 			.json(&UpdateRefRequest {
 				sha: &request.base_commit,
-				force: update == CutBaseUpdate::Replace,
+				force: matches!(update, CutBaseUpdate::Replace(_)),
 			})
 			.send()
 			.await?

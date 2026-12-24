@@ -1069,12 +1069,17 @@ pub(crate) async fn execute_cli_command_with_options(
 					variables,
 					..
 				} => {
-					if command_step_blocked_by_sticky_cut(&loaded_cohorts, &context, &step_inputs)
+					if command_step_blocked_by_cut(&loaded_cohorts, &context, &step_inputs)
 						&& !step.always_run()
 					{
-						context.command_logs.push(format!(
-							"skipped command `{command}`: sticky cut PR is already open"
-						));
+						let reason = if context.cut_context.untagged_cut.is_some() {
+							"a merged release cut is not tagged yet"
+						} else {
+							"sticky cut PR is already open"
+						};
+						context
+							.command_logs
+							.push(format!("skipped command `{command}`: {reason}"));
 						Ok(None)
 					} else {
 						skipped_for_dry_run = run_cli_command_command(
@@ -1727,12 +1732,12 @@ async fn resolve_numbered_cut_refresh(
 	}
 }
 
-fn command_step_blocked_by_sticky_cut(
+fn command_step_blocked_by_cut(
 	loaded_cohorts: &monochange_config::LoadedWorkspaceConfiguration,
 	context: &CliContext,
 	step_inputs: &BTreeMap<String, Vec<String>>,
 ) -> bool {
-	if context.cut_context.sticky_banner_body.is_none() {
+	if !context.cut_context.skips_release() {
 		return false;
 	}
 
@@ -1762,9 +1767,9 @@ fn resolve_consumer_step_cohort(
 	if raw.is_none() {
 		let sticky_cohort = context
 			.cut_context
-			.sticky_banner_body
+			.cohort
 			.as_ref()
-			.and(context.cut_context.cohort.as_ref());
+			.filter(|_| context.cut_context.skips_release());
 
 		match (context.prepared_cohort.as_ref(), sticky_cohort) {
 			(Some(prepared), Some(sticky)) if prepared != sticky => {
@@ -2070,6 +2075,10 @@ async fn prepare_release_cut_preflight(
 			return Ok(false);
 		};
 
+		if stop_for_untagged_cut(state, context, selected_cohort, &source, true).await? {
+			return Ok(true);
+		}
+
 		context.cut_context.cut_base_commit =
 			resolve_cut_base_commit(state.root, &source, explicit_from, state.dry_run).await?;
 		return Ok(false);
@@ -2127,9 +2136,108 @@ async fn prepare_release_cut_preflight(
 		context.cut_context.active_cut_pr = active_cut_pr;
 	}
 
+	let is_explicit = refresh || explicit_from.is_some();
+
+	if stop_for_untagged_cut(state, context, selected_cohort, &source, is_explicit).await? {
+		return Ok(true);
+	}
+
 	context.cut_context.cut_base_commit =
 		resolve_cut_base_commit(state.root, &source, explicit_from, state.dry_run).await?;
 	Ok(false)
+}
+
+/// Check for a merged, untagged cut before the release is prepared.
+///
+/// A checkout without `origin` has nowhere to push to and is not checked here.
+/// Every step that writes to the remote checks again.
+async fn stop_for_untagged_cut(
+	state: &StepExecutionState<'_>,
+	context: &mut CliContext,
+	cohort: &monochange_core::cohort::CohortSelector,
+	source: &SourceConfiguration,
+	is_explicit: bool,
+) -> MonochangeResult<bool> {
+	if !git_support::git_has_origin(state.root).await? {
+		return Ok(false);
+	}
+
+	match read_untagged_cut(state, cohort, source).await {
+		Ok((_, None)) => Ok(false),
+		Ok((_, Some(cut))) => {
+			skip_for_untagged_cut(context, cut, is_explicit)?;
+			Ok(true)
+		}
+		Err(error) if state.dry_run => {
+			tracing::debug!(%error, "ignoring untagged cut lookup error during dry-run");
+			Ok(false)
+		}
+		Err(error) => Err(error),
+	}
+}
+
+async fn read_untagged_cut(
+	state: &StepExecutionState<'_>,
+	cohort: &monochange_core::cohort::CohortSelector,
+	source: &SourceConfiguration,
+) -> MonochangeResult<(untagged_cut::RemoteRefs, Option<untagged_cut::UntaggedCut>)> {
+	let refs = untagged_cut::read_remote_refs(state.root, source).await?;
+	let cut =
+		untagged_cut::find_untagged_cut(state.root, state.loaded_cohorts, cohort, source, &refs)
+			.await?;
+
+	Ok((refs, cut))
+}
+
+/// Check the branches of `origin` right before a cut of `manifest` is written.
+///
+/// Returns the branches that were checked, or `None` when this run must skip the
+/// release.
+async fn check_cut_before_write(
+	state: &StepExecutionState<'_>,
+	context: &mut CliContext,
+	cohort: &monochange_core::cohort::CohortSelector,
+	source: &SourceConfiguration,
+	manifest: &ReleaseManifest,
+	is_explicit: bool,
+) -> MonochangeResult<Option<untagged_cut::RemoteRefs>> {
+	let (refs, cut) = read_untagged_cut(state, cohort, source).await?;
+
+	if let Some(cut) = cut {
+		skip_for_untagged_cut(context, cut, is_explicit)?;
+		return Ok(None);
+	}
+
+	untagged_cut::ensure_release_is_unpublished(state.root, &refs, manifest).await?;
+	Ok(Some(refs))
+}
+
+/// Skip the release because `cut` still needs its tag.
+///
+/// This is normal while the tag job of a merged cut runs, so a scheduled or
+/// push-triggered run succeeds with a warning. A failed run would also turn the
+/// commit red, and `latest_green` would never cut from it. A run that asks for a
+/// new cut with `--refresh` or `--from` fails instead.
+fn skip_for_untagged_cut(
+	context: &mut CliContext,
+	cut: untagged_cut::UntaggedCut,
+	is_explicit: bool,
+) -> MonochangeResult<()> {
+	let message = cut.message();
+
+	if is_explicit {
+		return Err(MonochangeError::Config(message));
+	}
+
+	tracing::warn!("skipped the release: {message}");
+	context
+		.command_logs
+		.push(format!("skipped the release: {message}"));
+	context.prepared_release = None;
+	context.prepared_cohort = None;
+	context.cut_context.untagged_cut = Some(cut);
+
+	Ok(())
 }
 
 async fn lookup_active_cut_pull_request(
@@ -2957,6 +3065,13 @@ async fn execute_commit_release_step(
 		return Ok(None);
 	}
 
+	if context.cut_context.untagged_cut.is_some() {
+		context
+			.command_logs
+			.push("skipped CommitRelease: a merged release cut is not tagged yet".to_string());
+		return Ok(None);
+	}
+
 	if let Some(source) = source.as_ref()
 		&& source.pull_requests.strategy.is_cut()
 		&& source.pull_requests.cut.trigger == monochange_core::CutTrigger::Sticky
@@ -3085,6 +3200,32 @@ async fn execute_commit_release_step(
 		&& keep_current_cohort_request(state, context, source, &selected_cohort).await
 	{
 		return Ok(None);
+	}
+
+	// The hosted app moves the branches in this step, the local backend only when
+	// it opens the release request.
+	if commit_backend == ReleaseBackend::Hosted
+		&& !state.dry_run
+		&& let Some(source) = source.as_ref()
+		&& source.pull_requests.strategy.is_cut()
+	{
+		let is_explicit = refresh
+			|| string_step_input(state.step_inputs, "from")
+				.is_some_and(|value| !value.trim().is_empty());
+
+		if check_cut_before_write(
+			state,
+			context,
+			&selected_cohort,
+			source,
+			&manifest,
+			is_explicit,
+		)
+		.await?
+		.is_none()
+		{
+			return Ok(None);
+		}
 	}
 
 	let release_commit_report = match commit_backend {
@@ -3612,6 +3753,11 @@ async fn execute_open_release_request_step(
 		return Ok(None);
 	}
 
+	if context.cut_context.untagged_cut.is_some() {
+		context.release_request_result = Some(SKIPPED_REQUEST_FOR_UNTAGGED_CUT.to_string());
+		return Ok(None);
+	}
+
 	let build_file_diffs = context.show_diff;
 	ensure_prepared_release_for_consumer_step(
 		state.root,
@@ -3710,14 +3856,37 @@ async fn execute_open_release_request_step(
 		None
 	};
 
+	let cut_refs = if source.pull_requests.strategy.is_cut() && !dry_run {
+		let is_explicit = refresh || explicit_from.is_some();
+		let refs = check_cut_before_write(
+			state,
+			context,
+			&selected_cohort,
+			&source,
+			&manifest,
+			is_explicit,
+		)
+		.await?;
+
+		if refs.is_none() {
+			context.release_request_result = Some(SKIPPED_REQUEST_FOR_UNTAGGED_CUT.to_string());
+			return Ok(None);
+		}
+
+		refs
+	} else {
+		None
+	};
+
 	let result = match backend {
 		ReleaseBackend::Local => {
-			if source.pull_requests.strategy.is_cut() && !dry_run {
+			if let Some(refs) = &cut_refs {
 				publish_local_cut_release_request(
 					state.root,
 					&source,
 					&request,
 					&tracked_paths,
+					refs,
 					cut_base_commit.as_deref(),
 					no_verify,
 					stage_all,
@@ -3766,12 +3935,16 @@ async fn execute_open_release_request_step(
 	Ok(None)
 }
 
+const SKIPPED_REQUEST_FOR_UNTAGGED_CUT: &str =
+	"skipped OpenReleaseRequest: a merged release cut is not tagged yet";
+
 #[allow(clippy::too_many_arguments)]
 async fn publish_local_cut_release_request(
 	root: &Path,
 	source: &SourceConfiguration,
 	request: &SourceChangeRequest,
 	tracked_paths: &[PathBuf],
+	refs: &untagged_cut::RemoteRefs,
 	cut_base_commit: Option<&str>,
 	no_verify: bool,
 	stage_all: bool,
@@ -3783,7 +3956,6 @@ async fn publish_local_cut_release_request(
 	};
 	verify_cut_workspace_alignment(root, &base_commit).await?;
 	git_support::git_create_or_update_branch(root, &request.base_branch, &base_commit).await?;
-	git_support::git_push_branch_force(root, &request.base_branch, no_verify).await?;
 	git_support::git_checkout_branch_at(root, &request.head_branch, None).await?;
 
 	if !git_support::git_changed_paths(root).await?.is_empty() {
@@ -3796,7 +3968,15 @@ async fn publish_local_cut_release_request(
 	}
 
 	let head_commit = git_head_commit(root).await?;
-	git_support::git_push_branch_force(root, &request.head_branch, no_verify).await?;
+	// The lease makes this fail when the cut is merged after `refs` was checked.
+	// Without `--atomic`, an old release commit could be merged between the pushes.
+	git_support::git_push_cut_branches(
+		root,
+		[&request.base_branch, &request.head_branch]
+			.map(|branch| (branch.as_str(), refs.branch(branch))),
+		no_verify,
+	)
+	.await?;
 	let outcome = publish_pushed_source_change_request(source, request, &head_commit).await?;
 
 	if let Some(old_number) = supersede_pr_number
@@ -8670,22 +8850,27 @@ fn resolve_command_output(
 
 	if context.release_request.is_some()
 		|| context.release_request_result.is_some()
-		|| context.cut_context.sticky_banner_body.is_some()
+		|| context.cut_context.skips_release()
 	{
 		let format = context.output_format;
 		return match format {
 			OutputFormat::Json | OutputFormat::JsonMin => {
-				format.render_json_value(
-					&json!({
-						"command": cli_command.name,
-						"dry_run": dry_run,
-						"release_request": context.release_request,
-						"release_request_result": context.release_request_result,
-						"active_cut_pr": context.cut_context.active_cut_pr,
-						"command_logs": context.command_logs,
-					}),
-					"release request result",
-				)
+				let mut value = json!({
+					"command": cli_command.name,
+					"dry_run": dry_run,
+					"release_request": context.release_request,
+					"release_request_result": context.release_request_result,
+					"active_cut_pr": context.cut_context.active_cut_pr,
+					"command_logs": context.command_logs,
+				});
+
+				if let Some(cut) = &context.cut_context.untagged_cut
+					&& let Some(fields) = value.as_object_mut()
+				{
+					fields.insert("untagged_cut".to_string(), json!(cut));
+				}
+
+				format.render_json_value(&value, "release request result")
 			}
 			OutputFormat::Markdown => Ok(render_cli_command_markdown_result(cli_command, context)),
 			OutputFormat::Text => Ok(render_cli_command_result(cli_command, context)),

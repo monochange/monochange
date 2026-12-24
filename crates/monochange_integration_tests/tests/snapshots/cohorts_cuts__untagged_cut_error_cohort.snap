@@ -1,0 +1,5 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_cuts.rs
+expression: "message.replace(&commit, \"[release commit]\")"
+---
+error[config.invalid]: the release cut of cohort `backend` on `release/backend/v1.1.0` is merged but not tagged (release commit [release commit]), so a new cut would repeat or overwrite it. Fetch `release/backend/v1.1.0`, run `monochange step tag-release --from [release commit]`, and publish the release before cutting again. To drop this release instead, delete `release/backend/v1.1.0` on `origin`
