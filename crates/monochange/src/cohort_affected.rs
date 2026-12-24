@@ -45,9 +45,11 @@ use crate::OutputFormat;
 use crate::PreparedReleaseExecution;
 use crate::changeset_policy::configuration_package_records;
 use crate::cohort::CohortListEntry;
+use crate::cohort::WaitingHandoff;
 use crate::cohort::changeset_cohorts;
 use crate::cohort::cohort_list_report;
 use crate::cohort::load_pending_changesets;
+use crate::cohort::waiting_handoffs;
 use crate::cohort_fence::owner_id;
 use crate::cohort_fence::releasing_owners;
 use crate::cohort_fence::required_owners;
@@ -59,6 +61,7 @@ use crate::output::text::TextReport;
 use crate::output::text::TextTheme;
 use crate::output::text::Tone;
 use crate::output::text::plural;
+use crate::workspace_ops::collect_unsynced_published_releases_for_plan;
 use crate::workspace_ops::discover_release_workspace;
 use crate::workspace_ops::package_config_id;
 use crate::workspace_ops::preview_cohort_release_read_only;
@@ -77,6 +80,9 @@ pub(crate) struct AffectedCohortsReport {
 	pub(crate) affected: Vec<String>,
 	/// Every cohort, in the order of `monochange cohorts list`.
 	pub(crate) cohorts: Vec<AffectedCohortEntry>,
+	/// Handoffs that wait for the sync, as in `monochange cohorts list`.
+	#[serde(skip_serializing_if = "Vec::is_empty")]
+	pub(crate) waiting_handoffs: Vec<WaitingHandoff>,
 }
 
 /// The `--since` value and the commit it resolved to.
@@ -450,6 +456,8 @@ pub(crate) async fn build_affected_cohorts_report(
 		});
 	}
 
+	let unsynced = collect_unsynced_published_releases_for_plan(root, loaded).await?;
+
 	Ok(AffectedCohortsReport {
 		since,
 		affected: cohorts
@@ -458,6 +466,7 @@ pub(crate) async fn build_affected_cohorts_report(
 			.map(|entry| entry.cohort.id.clone())
 			.collect(),
 		cohorts,
+		waiting_handoffs: waiting_handoffs(root, loaded, &unsynced).await?,
 	})
 }
 

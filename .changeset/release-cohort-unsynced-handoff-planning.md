@@ -2,10 +2,37 @@
 monochange: patch
 ---
 
-# Plan consuming cohorts from unsynced frozen release handoffs
+# Hold cohort handoffs back until the sync brings the upstream version
 
-Consuming release cohorts (named or implicit `default`, including rolling cohorts with no working-tree changesets) now read canonical generated `.changeset/handoff-<hash>.md` blobs directly from unsynced published frozen release commits before those cuts sync back to `main`.
+When a cohort with `strategy = "cut"` releases a version that affects another cohort, the `.changeset/handoff-<hash>.md` file and the new version reach the base branch together, when the sync pull request is merged. The dependent cohort can release its own changes before that. It keeps the dependency constraints it has, so its release commit always resolves:
 
-- **Strict canonical blob validation:** Unsynced handoff entries are checked for safe canonical `.changeset/handoff-<16 lowercase hex>.md` paths, read as exact regular file blobs at the recorded release commit (rejecting symlinks, trees, and missing or non-UTF-8 blobs), verified against the canonical handoff generator and content hash, and parsed through the workspace changeset context.
-- **Deduplication and durable consumption:** Identical disk and recorded copies are deduplicated while conflicting contents fail clearly. Handoffs already recorded in `deleted_changesets` of unsynced releases or durable `.monochange/releases/*/release.json` records on `main` are excluded so a consuming release cannot plan the same handoff twice. Consumed virtual paths are recorded durably in `deleted_changesets` without creating or deleting nonexistent files on disk, while prerelease `keep_changesets` retention and no-cohort behavior are preserved.
-- **Fingerprints and tracked-path filtering:** `cohort_fingerprint` covers proven virtual handoffs alongside on-disk changesets (producing identical `changesets` digests pre- and post-sync while keeping strict disk file checks), and `tracked_release_pull_request_paths` excludes nonexistent untracked virtual deletions while keeping real git-tracked deleted files stageable.
+```toml
+# crates/api/Cargo.toml, released while `sdk-core` 1.1.0 waits for the sync
+[dependencies]
+sdk-core = { path = "../sdk-core", version = "1.0.0" }
+```
+
+After the sync, the next release of the dependent cohort includes the handoff and raises the constraint. This is the same for rolling and cut cohorts. With `cross_cohort_bumps = "ignore"` there is no handoff, but a release still keeps its constraints until the new upstream version is on the base branch.
+
+`monochange cohorts list` names the handoffs that wait, and preparing a release prints a warning for each one it leaves out:
+
+```text
+Handoffs waiting for the sync pull request (1)
+  backend: .changeset/handoff-48972953cde4743b.md from v1.1.0
+```
+
+`cohorts list --format json` and `cohorts affected --format json` report them beside `cohorts`, sorted by cohort and path. The field is omitted when there are none:
+
+```json
+{
+	"waiting_handoffs": [
+		{
+			"cohort": "backend",
+			"path": ".changeset/handoff-48972953cde4743b.md",
+			"release": "v1.1.0"
+		}
+	]
+}
+```
+
+A handoff that a release record on the base branch already lists is never planned or listed again.

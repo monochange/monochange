@@ -20,7 +20,6 @@
 
 **Remaining**
 
-- Hold a hand-off back until the sync puts the upstream version on the base branch, and replay constraints that the consumer raised. See the known limits.
 - Release `monochange/actions` with the cohort inputs and the `release-pr` fix.
 - Close the last window of the hosted backend. The app reads the frozen branch again right before it replaces it, but GitHub's refs API cannot make the update conditional, so a merge between these two requests is still overwritten. GraphQL `updateRefs` with `beforeOid` could close it.
 
@@ -206,7 +205,7 @@ The **consuming** cohort chooses a policy with `[cohort.<id>].cross_cohort_bumps
   - it updates the dependency constraint in `sdk`'s manifest when the new version falls outside it, because a major bump would otherwise break the workspace build;
   - it writes a generated changeset, `.changeset/handoff-<hash>.md`, containing `sdk: patch`, `caused_by: api-types`, and the body "Updated `api-types` to 1.5.0".
 
-  The sdk cohort's next release PR picks this changeset up through the normal path. The backend record lists it under `handoff_changesets`. This is symmetric with `deleted_changesets`, so cut-mode planning sees hand-offs from releases that have not been synced yet.
+  The sdk cohort's next release PR picks this changeset up through the normal path. The backend record lists it under `handoff_changesets`. This is symmetric with `deleted_changesets`, so the sync knows which hand-offs to bring to the base branch.
 - **`ignore`.** No bump. Use this for deployments that build from `main` anyway, such as this repo's `app` cohort, which consumes CLI crates by path and is never published.
 - **`error`.** Fail planning. Use this to keep cohorts dependency-closed.
 
@@ -214,6 +213,15 @@ The **consuming** cohort chooses a policy with `[cohort.<id>].cross_cohort_bumps
 
 - The cohort's release PR body lists such upstream cohorts.
 - `publish readiness` gains a check that each cross-cohort internal dependency's required version is already on the registry. The check warns by default and can be set to block.
+
+**A hand-off waits for the upstream version (decided 2026-12-24).** A hand-off becomes pending when the upstream version is on the base branch: with the merge for a rolling upstream, and with the sync for a cut. Planning used to read hand-offs from published cuts as well. The consumer's release then required a version that its own commit did not contain, so `cargo metadata` and `cargo publish` failed. Two rules follow:
+
+- Until the sync, the consumer plans without the hand-off. Its own changesets still release, with the constraints it has. `cohorts list` and `cohorts affected` report the hand-off once for the repository, under `waiting_handoffs`, and preparing a release warns about it.
+- A release takes the versions of other cohorts from the checked-out commit. Only its own cohort continues from the newest tag. This holds under every policy, because `ignore` also raises constraints when the consumer releases.
+
+A cohort never writes another cohort's version, so writing the upstream manifest in the consumer's release was not an option.
+
+The sync replays the constraints that a release raised. It compares each release commit with its parent, and applies a changed constraint on another cohort's package only when `main` still has the parent's value. A constraint that someone changed on `main` since the cut therefore stays.
 
 ## Conflicts between concurrent cohort PRs
 
@@ -270,10 +278,10 @@ Frozen cuts solve "main moves faster than release CI" for one release PR. Cohort
 | `/refresh` refreshes whichever cut the lookup finds, and the action does not pass a PR number (`actions/src/actions/release-pr/index.ts:69-118`) | The action passes `--pull-request <n>`, and the CLI resolves the cohort from that PR's cut-meta.            |
 | The hosted `verify_supersedable` checks only the branch-series prefix (`app/.../github_app.rs:752-782`)                                          | The series includes the cohort segment.                                                                     |
 | Changelog carry-forward replays **every** unsynced record (`release_cut.rs:261-350`)                                                             | Carries forward only same-cohort records.                                                                   |
-| The consumed-changeset filter unions all unsynced records (`release_cut.rs:240-257`)                                                             | Already correct, because changesets are single-cohort. It also unions `handoff_changesets`.                 |
+| The consumed-changeset filter unions all unsynced records (`release_cut.rs:240-257`)                                                             | Already correct, because changesets are single-cohort.                                                      |
 | One sync branch, and the report's `cut_id` is only the last tag (`release_cut.rs:415-709`, `:690`)                                               | **One coalesced sync PR for all cohorts.** Its title lists the tags.                                        |
 
-Rolling cohorts become record-aware as soon as any cohort uses cuts, so they can see hand-offs from cut releases that have not been synced yet. Today record-aware planning is gated on the cut strategy (`workspace_ops.rs:2164-2177`).
+Rolling cohorts become record-aware as soon as any cohort uses cuts, so they skip changesets that a cut released before its sync. Today record-aware planning is gated on the cut strategy (`workspace_ops.rs:2164-2177`).
 
 Status after L9: every row holds in the CLI, apart from the ones owned by other layers. The hosted `verify_supersedable` check belongs to L11, the action's `--pull-request` input to A2, and the sync pull request's title to L10. All three have landed since. Running the commands end to end also settled these points:
 
@@ -283,16 +291,13 @@ Status after L9: every row holds in the CLI, apart from the ones owned by other 
 
 Known limits:
 
-- `cohorts list` counts changesets on disk, so it does not show a hand-off that only exists in an unsynced cut. Planning does read it.
 - `cohorts affected` selects a cut cohort when its next release would change, not when only the banner's commit count would.
 - `--cohort all --dry-run` plans from the checked-out commit and ignores `source_commit = "latest_green"`.
 
-Found by the L12 scenarios. The first three need a design decision:
+Found by the L12 scenarios and the hand-off fix. Both need a design decision:
 
-- **A cohort that releases a hand-off before the upstream cut syncs produces a Cargo workspace that does not resolve.** The consumer's constraint is raised to the upstream version, but the upstream manifest on `main` still has the old one. `cargo metadata` then fails in the consumer's release commit, and so would `cargo publish`. The ignored test `a_handoff_released_before_the_sync_resolves_in_its_own_commit` records it. The release could also write the upstream manifest, keep a constraint that still admits the new version (which does not help a major version), or wait for the sync.
-- **The sync does not replay a constraint that the consumer's own release raised.** `main` ends up with the consumer's published version, but with its old, lower constraint. `cohorts_sync__consumed_handoff_diff.snap` pins this.
 - **The sync does not update the `versioned_files` of a group.** `plan_synced_manifest_versions` builds a plan without groups, so those files keep the old version on `main` until the group's next release. This also happens without cohorts, and did before them.
-- A hand-off released by a request that outlives the sync stays in `.changeset/`. It is no longer planned or listed, but nothing deletes the file.
+- **A second cut of one cohort before the sync can require a version that its commit does not contain.** The first cut releases `worker` 1.1.0. The second cut releases only `api`, which depends on `worker`, and writes `worker = "1.1.0"` while the manifest of `worker` still says 1.0.0. `cargo metadata` fails in that commit. A cohort continues from its own tags, so waiting for the sync does not apply here.
 
 ## Post-merge, tagging, publishing, deploying
 

@@ -9,6 +9,8 @@ use std::path::PathBuf;
 
 use monochange_config::LoadedChangesetFile;
 use monochange_config::LoadedWorkspaceConfiguration;
+use monochange_config::build_changeset_load_context_with_cohorts;
+use monochange_config::load_changeset_contents_with_context;
 use monochange_config::load_workspace_configuration_with_cohorts;
 use monochange_core::ChangesetTargetKind;
 use monochange_core::CliStepDefinition;
@@ -29,6 +31,7 @@ use monochange_hosting::cohort::cohort_release_branch;
 use serde::Serialize;
 
 use crate::OutputFormat;
+use crate::changeset_policy::configuration_package_records;
 use crate::changesets::discover_changeset_paths;
 use crate::changesets::load_diagnostic_changesets_with_cohorts;
 use crate::cohort_affected::build_affected_cohorts_report;
@@ -41,7 +44,10 @@ use crate::output::text::TextTheme;
 use crate::output::text::Tone;
 use crate::output::text::plural;
 use crate::parse_output_format;
+use crate::release_cut::PublishedReleaseRecord;
+use crate::release_cut::plan_synced_handoffs;
 use crate::root_relative;
+use crate::workspace_ops::collect_unsynced_published_releases_for_plan;
 use crate::workspace_ops::released_changeset_paths;
 
 /// Resolved cohort selection requested by a CLI step or workflow invocation.
@@ -699,6 +705,18 @@ pub struct CohortPendingChangesets {
 	pub paths: Vec<String>,
 }
 
+/// A handoff changeset that a published cut wrote for a cohort, and that only
+/// becomes pending when the sync brings it to the base branch.
+#[derive(Debug, Clone, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+pub(crate) struct WaitingHandoff {
+	/// Cohort that releases it after the sync.
+	pub(crate) cohort: String,
+	/// Workspace-relative path the changeset gets on the base branch.
+	pub(crate) path: String,
+	/// Tag of the release that wrote it.
+	pub(crate) release: String,
+}
+
 /// Summary of one effective release cohort rendered by `monochange cohorts list`.
 #[derive(Debug, Clone, Eq, PartialEq, Serialize)]
 pub struct CohortListEntry {
@@ -741,6 +759,49 @@ pub async fn build_cohort_list_report(
 	let changesets = load_pending_changesets(root, loaded).await?;
 
 	Ok(cohort_list_report(root, loaded, &changesets))
+}
+
+/// List the handoffs that the next sync brings to the base branch, sorted by
+/// cohort and then by path.
+///
+/// # Errors
+///
+/// Returns an error if a handoff cannot be read from its release commit, or
+/// names a package that is no longer configured.
+pub(crate) async fn waiting_handoffs(
+	root: &Path,
+	loaded: &LoadedWorkspaceConfiguration,
+	unsynced: &[PublishedReleaseRecord],
+) -> MonochangeResult<Vec<WaitingHandoff>> {
+	let mut waiting = Vec::new();
+
+	if !loaded.has_cohorts() {
+		return Ok(waiting);
+	}
+
+	let packages = configuration_package_records(&loaded.configuration);
+	let context = build_changeset_load_context_with_cohorts(
+		&loaded.configuration,
+		&packages,
+		&loaded.cohorts,
+	);
+
+	for (path, handoff) in plan_synced_handoffs(root, unsynced).await? {
+		let changeset =
+			load_changeset_contents_with_context(&root.join(&path), &handoff.contents, &context)?;
+
+		for cohort in changeset_cohorts(loaded, &changeset) {
+			waiting.push(WaitingHandoff {
+				cohort,
+				path: path.to_string_lossy().replace('\\', "/"),
+				release: handoff.release.clone(),
+			});
+		}
+	}
+
+	waiting.sort();
+
+	Ok(waiting)
 }
 
 /// Load every pending changeset of the workspace.
@@ -840,15 +901,42 @@ pub fn render_cohort_list(
 	report: &CohortListReport,
 	format: OutputFormat,
 ) -> MonochangeResult<String> {
+	render_cohort_list_with_handoffs(report, &[], format)
+}
+
+/// Render `report` together with the handoffs that wait for the sync.
+fn render_cohort_list_with_handoffs(
+	report: &CohortListReport,
+	waiting_handoffs: &[WaitingHandoff],
+	format: OutputFormat,
+) -> MonochangeResult<String> {
+	#[derive(Serialize)]
+	struct Output<'a> {
+		#[serde(flatten)]
+		report: &'a CohortListReport,
+		#[serde(skip_serializing_if = "<[_]>::is_empty")]
+		waiting_handoffs: &'a [WaitingHandoff],
+	}
+
 	match format {
 		OutputFormat::Json | OutputFormat::JsonMin => {
-			format.render_json_value(report, "release cohorts")
+			let output = Output {
+				report,
+				waiting_handoffs,
+			};
+
+			format.render_json_value(&output, "release cohorts")
 		}
-		OutputFormat::Text | OutputFormat::Markdown => Ok(render_cohort_list_text(report)),
+		OutputFormat::Text | OutputFormat::Markdown => {
+			Ok(render_cohort_list_text(report, waiting_handoffs))
+		}
 	}
 }
 
-fn render_cohort_list_text(report: &CohortListReport) -> String {
+fn render_cohort_list_text(
+	report: &CohortListReport,
+	waiting_handoffs: &[WaitingHandoff],
+) -> String {
 	let mut text = TextReport::new(TextTheme::for_stdout());
 	let total_pending: usize = report
 		.cohorts
@@ -927,6 +1015,24 @@ fn render_cohort_list_text(report: &CohortListReport) -> String {
 		text.list(pending_lines, usize::MAX);
 	}
 
+	let waiting_lines = waiting_handoffs
+		.iter()
+		.map(|handoff| {
+			format!(
+				"{}: {} from {}",
+				handoff.cohort, handoff.path, handoff.release
+			)
+		})
+		.collect::<Vec<_>>();
+
+	if !waiting_lines.is_empty() {
+		text.section(
+			"Handoffs waiting for the sync pull request",
+			Some(waiting_lines.len()),
+		);
+		text.list(waiting_lines, usize::MAX);
+	}
+
 	text.render()
 }
 
@@ -946,8 +1052,10 @@ pub(crate) async fn run_cohorts_subcommand(
 		Some(("list", list_matches)) => {
 			let format = output_format(list_matches)?;
 			let report = build_cohort_list_report(root, &loaded).await?;
+			let unsynced = collect_unsynced_published_releases_for_plan(root, &loaded).await?;
+			let waiting = waiting_handoffs(root, &loaded, &unsynced).await?;
 
-			render_cohort_list(&report, format)
+			render_cohort_list_with_handoffs(&report, &waiting, format)
 		}
 
 		Some(("affected", affected_matches)) => {
