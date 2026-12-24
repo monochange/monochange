@@ -1,0 +1,23 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_cuts.rs
+expression: "plan(&repository, &repository.checkout(), \"backend\")"
+---
+{
+  "changed_files": [
+    "Cargo.toml",
+    "crates/api/CHANGELOG.md",
+    "crates/api/Cargo.toml"
+  ],
+  "release_request": {
+    "base": "release/backend/api-v1.3.0",
+    "head": "monochange/release/backend/api-v1.3.0",
+    "labels": [
+      "release",
+      "release:backend"
+    ],
+    "title": "chore(release): backend api-v1.3.0"
+  },
+  "tags": [
+    "api/v1.3.0"
+  ]
+}

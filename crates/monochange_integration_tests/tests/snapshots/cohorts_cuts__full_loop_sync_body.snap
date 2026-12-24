@@ -1,0 +1,17 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_cuts.rs
+expression: "redact_commits(lock(&repository.pulls)[4][\"body\"].as_str().unwrap_or_default())"
+---
+Synchronizes published release bookkeeping for `api/v1.1.0`, `api/v1.2.0`, `v1.1.0` onto `main`.
+
+- Sync mode: `semantic_pr`
+- Deleted changesets: 3
+- Updated changelogs: 3
+- Synced release records: 3
+- Updated manifests: 4
+- Created handoff changesets: 0
+- Updated prerelease states: 0
+- Synced releases:
+  - `api/v1.1.0` (cohort `backend`, commit `[commit]`)
+  - `api/v1.2.0` (cohort `backend`, commit `[commit]`)
+  - `v1.1.0` (cohort `client`, commit `[commit]`)

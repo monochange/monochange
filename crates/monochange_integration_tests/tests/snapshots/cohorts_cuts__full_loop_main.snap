@@ -1,0 +1,113 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_cuts.rs
+expression: "render_files(&root, \"HEAD\", |path|\n{\n    path.starts_with(\".changeset/\") || path.ends_with(\"Cargo.toml\") ||\n    path.ends_with(\"package.json\") || path.contains(\"CHANGELOG\")\n})"
+---
+=== CHANGELOG-sdk.md ===
+## [1.1.0](https://github.com/acme/cohorts/releases/tag/v1.1.0) (2026-09-10)
+
+Grouped release for `sdk`.
+
+### Features
+
+- **Retry failed requests.** Clients retry a failed request once.
+  _Owner:_ Test User · _Introduced in:_ [[commit]](https://github.com/acme/cohorts/commit/[commit])
+
+=== Cargo.toml ===
+[workspace]
+members = ["crates/api", "crates/sdk-core", "crates/worker"]
+resolver = "2"
+
+=== crates/api/CHANGELOG.md ===
+## api [1.2.0](https://github.com/acme/cohorts/releases/tag/api/v1.2.0) (2026-09-10)
+
+### Features
+
+- **Run urgent jobs first.** The worker now takes urgent jobs before others.
+  _Owner:_ Test User · _Introduced in:_ [[commit]](https://github.com/acme/cohorts/commit/[commit])
+
+### Changed
+
+- **Updated `sdk-core` to 1.1.0.**
+
+## api [1.1.0](https://github.com/acme/cohorts/releases/tag/api/v1.1.0) (2026-09-10)
+
+### Features
+
+- **Process jobs in the background.** The API now hands slow jobs to the worker.
+  _Owner:_ Test User · _Introduced in:_ [[commit]](https://github.com/acme/cohorts/commit/[commit])
+
+=== crates/api/Cargo.toml ===
+[package]
+name = "api"
+version = "1.2.0"
+edition = "2021"
+
+[dependencies]
+sdk-core = { path = "../sdk-core", version = "1.0.0" }
+
+=== crates/sdk-core/Cargo.toml ===
+[package]
+name = "sdk-core"
+version = "1.1.0"
+edition = "2021"
+
+=== crates/worker/CHANGELOG.md ===
+## worker [1.2.0](https://github.com/acme/cohorts/releases/tag/worker/v1.2.0) (2026-09-10)
+
+### Features
+
+- **Run urgent jobs first.** The worker now takes urgent jobs before others.
+  _Owner:_ Test User · _Introduced in:_ [[commit]](https://github.com/acme/cohorts/commit/[commit])
+
+## worker [1.1.0](https://github.com/acme/cohorts/releases/tag/worker/v1.1.0) (2026-09-10)
+
+### Features
+
+- **Process jobs in the background.** The API now hands slow jobs to the worker.
+  _Owner:_ Test User · _Introduced in:_ [[commit]](https://github.com/acme/cohorts/commit/[commit])
+
+=== crates/worker/Cargo.toml ===
+[package]
+name = "worker"
+version = "1.2.0"
+edition = "2021"
+
+=== package.json ===
+{
+	"name": "root",
+	"private": true,
+	"workspaces": ["packages/*"]
+}
+
+=== packages/sdk-js/package.json ===
+{
+	"name": "sdk-js",
+	"version": "1.1.0"
+}
+
+=== packages/web/CHANGELOG.md ===
+# Changelog
+
+All notable changes to this project will be documented in this file.
+
+This changelog is managed by [monochange](https://github.com/monochange/monochange).
+
+## web [2.0.1](https://github.com/acme/cohorts/releases/tag/web/v2.0.1) (2026-09-10)
+
+### Fixes
+
+- **Follow the system color scheme.** The app switches to dark mode with the operating system.
+  _Owner:_ Test User · _Introduced in:_ [[commit]](https://github.com/acme/cohorts/commit/[commit])
+
+### Changed
+
+- **Updated `sdk-js` to 1.1.0.**
+
+=== packages/web/package.json ===
+{
+	"name": "web",
+	"version": "2.0.1",
+	"dependencies": {
+		"sdk-js": "^1.1.0"
+	}
+}

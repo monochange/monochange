@@ -1,0 +1,41 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_cuts.rs
+expression: repository.pull_requests()
+---
+[
+  {
+    "base": "release/backend/v1.1.0",
+    "head": "monochange/release/backend/v1.1.0",
+    "number": 1,
+    "state": "closed",
+    "title": "chore(release): backend v1.1.0"
+  },
+  {
+    "base": "release/client/v1.1.0",
+    "head": "monochange/release/client/v1.1.0",
+    "number": 2,
+    "state": "closed",
+    "title": "chore(release): prepare release (client)"
+  },
+  {
+    "base": "release/backend/v1.2.0",
+    "head": "monochange/release/backend/v1.2.0",
+    "number": 3,
+    "state": "closed",
+    "title": "chore(release): backend v1.2.0"
+  },
+  {
+    "base": "main",
+    "head": "monochange/release/frontend",
+    "number": 4,
+    "state": "closed",
+    "title": "chore(release): prepare release (frontend)"
+  },
+  {
+    "base": "main",
+    "head": "monochange/sync-release",
+    "number": 5,
+    "state": "open",
+    "title": "chore(release): sync api/v1.1.0, api/v1.2.0, v1.1.0 to main"
+  }
+]

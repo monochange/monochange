@@ -4,6 +4,7 @@
 //! GitHub requests go to a local mock server and branches are pushed to a bare
 //! repository in a temporary directory.
 
+use std::collections::BTreeSet;
 use std::ffi::OsStr;
 use std::path::Path;
 use std::path::PathBuf;
@@ -310,8 +311,12 @@ impl Repository {
 		// No checks ran, so `latest_green` falls back to the checked-out commit.
 		self.server.mock(|when, then| {
 			when.method(POST).path("/graphql");
-			then.status(200)
-				.json_body(json!({ "data": { "repository": {} } }));
+			then.status(200).json_body(json!({
+				"data": {
+					"repository": {},
+					"enablePullRequestAutoMerge": { "pullRequest": { "number": 1 } },
+				},
+			}));
 		});
 	}
 
@@ -398,6 +403,23 @@ impl Repository {
 		lock(&self.pulls)[number - 1]["state"] = "closed".into();
 		self.run_ok(&root, &["step", "verify-release-branch", "--from", "HEAD"]);
 		self.run_ok(&root, &["step", "tag-release", "--from", "HEAD"]);
+
+		root
+	}
+
+	/// Squash the open pull request `number` onto `main`, as the merge queue does,
+	/// and return the checkout of `main`.
+	fn squash_into_main(&self, number: usize) -> PathBuf {
+		let root = self.checkout();
+		let (head, title) = {
+			let pull = &mut lock(&self.pulls)[number - 1];
+			pull["state"] = "closed".into();
+
+			(pull["head"].clone(), pull["title"].clone())
+		};
+		let head = format!("origin/{}", head.as_str().unwrap_or_default());
+		git(&root, &["merge", "--quiet", "--squash", &head]);
+		commit_and_push(&root, title.as_str().unwrap_or_default());
 
 		root
 	}
@@ -805,5 +827,260 @@ fn the_default_cohort_can_cut_while_a_named_cohort_rolls() {
 	assert!(
 		error.contains("the release branch of cohort `default`"),
 		"{error}"
+	);
+}
+
+/// The dependencies that make `client` hand its releases to the other cohorts:
+/// `api` needs `sdk-core`, and `web` needs `sdk-js`.
+const CLIENT_CONSUMERS: [&str; 2] = ["sdk-consumer", "web-consumer"];
+
+/// Replace the hash of every commit in `root`, because they change on every run.
+fn redact_commits(root: &Path, text: &str) -> String {
+	git(root, &["log", "--all", "--format=%H"])
+		.lines()
+		.fold(text.to_string(), |text, commit| {
+			text.replace(commit, "[commit]")
+				.replace(&commit[..7], "[commit]")
+		})
+}
+
+/// The files that `git` tracks at `revision` and `keep` selects, each under a
+/// header with its path.
+fn render_files(root: &Path, revision: &str, keep: impl Fn(&str) -> bool) -> String {
+	git(root, &["ls-tree", "-r", "--name-only", revision])
+		.lines()
+		.filter(|path| keep(path))
+		.map(|path| {
+			let contents = git(root, &["show", &format!("{revision}:{path}")]);
+
+			format!("=== {path} ===\n{}\n", redact_commits(root, &contents))
+		})
+		.collect::<Vec<_>>()
+		.join("\n")
+}
+
+/// Every release record on `main`: which changesets it released, which files it
+/// removed, and what it handed off. A cut also removes the files that an earlier
+/// cut of its cohort released.
+fn ledger(root: &Path) -> Vec<Value> {
+	let mut records = git(root, &["ls-tree", "-r", "--name-only", "HEAD"])
+		.lines()
+		.filter(|path| path.ends_with("/release.json"))
+		.map(|path| {
+			let text = git(root, &["show", &format!("HEAD:{path}")]);
+			let record: Value =
+				serde_json::from_str(&text).unwrap_or_else(|error| panic!("{path}: {error}"));
+			let tags = record["release_targets"]
+				.as_array()
+				.into_iter()
+				.flatten()
+				.map(|target| target["tag_name"].clone())
+				.collect::<Vec<_>>();
+
+			json!({
+				"cohort": record["cohort"],
+				"tags": tags,
+				"released_changesets": record["changesets"]
+					.as_array()
+					.into_iter()
+					.flatten()
+					.map(|changeset| changeset["path"].clone())
+					.collect::<Vec<_>>(),
+				"deleted_changesets": record["deleted_changesets"],
+				"handoff_changesets": record["handoff_changesets"],
+				"synced": record["synced_from_commit"].is_string(),
+			})
+		})
+		.collect::<Vec<_>>();
+	records.sort_by_key(|record| record["tags"].to_string());
+
+	records
+}
+
+/// Every changeset that a commit of the repository ever added, on any branch.
+fn all_changesets(root: &Path) -> Vec<String> {
+	let added = git(
+		root,
+		&[
+			"log",
+			"--all",
+			"--diff-filter=A",
+			"--no-renames",
+			"--format=",
+			"--name-only",
+			"--",
+			".changeset",
+		],
+	);
+
+	added
+		.lines()
+		.map(ToString::to_string)
+		.collect::<BTreeSet<_>>()
+		.into_iter()
+		.collect()
+}
+
+/// The changesets of every record in `ledger`, sorted. One that was released
+/// twice is listed twice.
+fn released_changesets(ledger: &[Value]) -> Vec<String> {
+	let mut released = ledger
+		.iter()
+		.flat_map(|record| {
+			record["released_changesets"]
+				.as_array()
+				.into_iter()
+				.flatten()
+		})
+		.filter_map(Value::as_str)
+		.map(ToString::to_string)
+		.collect::<Vec<_>>();
+	released.sort();
+
+	released
+}
+
+/// Whether `cohort` has anything to release from `root`.
+fn has_pending_changes(repository: &Repository, root: &Path, cohort: &str) -> bool {
+	let output = repository.run(
+		root,
+		&[
+			"step",
+			"prepare-release",
+			"--cohort",
+			cohort,
+			"--dry-run",
+			"--format",
+			"json",
+		],
+	);
+	let error = String::from_utf8_lossy(&output.stderr);
+	let nothing = format!("no releaseable packages were found for cohort `{cohort}`");
+	assert_ne!(output.status.success(), error.contains(&nothing), "{error}");
+
+	output.status.success()
+}
+
+/// Two cohorts cut and publish, one of them twice, and a rolling cohort releases
+/// a handoff, all before one sync request returns the cuts to `main`.
+#[test]
+fn every_change_is_released_once_across_cuts_handoffs_and_one_sync() {
+	let repository = Repository::new(&CLIENT_CONSUMERS);
+
+	// Both cuts are open at the same time, and `client` hands off to `api` and `web`.
+	repository.release("backend");
+	repository.release("client");
+	for (number, cohort) in [(1, "backend"), (2, "client")] {
+		let published = repository.publish_cut(
+			number,
+			&format!("release/{cohort}/v1.1.0"),
+			&format!("monochange/release/{cohort}/v1.1.0"),
+		);
+		repository.run_ok(&published, &["step", "publish-release"]);
+	}
+
+	// A second `backend` cut: a new change, and the handoff that only exists in
+	// the `client` cut.
+	let root = repository.checkout();
+	copy_directory(&fixture_path("backend-follow-up"), &root);
+	commit_and_push(&root, "follow up");
+	repository.release("backend");
+	repository.publish_cut(
+		3,
+		"release/backend/v1.2.0",
+		"monochange/release/backend/v1.2.0",
+	);
+
+	// The rolling cohort releases its handoff straight from `main`.
+	repository.release("frontend");
+	let root = repository.squash_into_main(4);
+	repository.run_ok(&root, &["step", "tag-release", "--from", "HEAD"]);
+	assert_eq!(
+		git(&root, &["ls-tree", "--name-only", "HEAD", ".changeset/"]),
+		".changeset/backend-priorities.md\n.changeset/backend-queue.md\n.changeset/client-retries.md",
+		"`main` still holds what the cuts released"
+	);
+
+	for cohort in COHORTS {
+		assert!(
+			!has_pending_changes(&repository, &repository.checkout(), cohort),
+			"{cohort} releases again before the sync"
+		);
+	}
+
+	// One request brings the three cuts back.
+	let root = repository.checkout();
+	repository.run_ok(&root, &["step", "open-sync-request"]);
+	assert_json_snapshot!("full_loop_pull_requests", repository.pull_requests());
+	assert_snapshot!(
+		"full_loop_sync_body",
+		redact_commits(
+			&root,
+			lock(&repository.pulls)[4]["body"]
+				.as_str()
+				.unwrap_or_default()
+		)
+	);
+	repository.squash_into_main(5);
+
+	// Every changeset is in exactly one record, and `main` holds every version.
+	// The sync does not replay the `sdk-core` constraint that `api` 1.2.0 raised.
+	let root = repository.checkout();
+	let records = ledger(&root);
+	assert_json_snapshot!("full_loop_ledger", records);
+	assert_eq!(released_changesets(&records), all_changesets(&root));
+	assert_snapshot!(
+		"full_loop_main",
+		render_files(&root, "HEAD", |path| {
+			path.starts_with(".changeset/")
+				|| path.ends_with("Cargo.toml")
+				|| path.ends_with("package.json")
+				|| path.contains("CHANGELOG")
+		})
+	);
+
+	// Nothing is left to release or to sync.
+	for cohort in COHORTS {
+		assert!(
+			!has_pending_changes(&repository, &repository.checkout(), cohort),
+			"{cohort} releases again after the sync"
+		);
+	}
+	let sync = repository.run_json(&root, &["step", "sync-release", "--format", "json"]);
+	assert_eq!(sync["status"], "up_to_date");
+	assert_eq!(git(&root, &["status", "--porcelain"]), "");
+
+	// The next change continues from the synced versions, on its own.
+	copy_directory(&fixture_path("backend-later"), &root);
+	commit_and_push(&root, "later");
+	assert_json_snapshot!(
+		"full_loop_next_cut",
+		plan(&repository, &repository.checkout(), "backend")
+	);
+}
+
+/// `api` releases the handoff of `sdk-core` 1.1.0 while `main` still holds
+/// `sdk-core` 1.0.0, so the release requires a version that its own commit does
+/// not contain.
+#[test]
+#[ignore = "known bug: a handoff released before the sync leaves a Cargo workspace that does not resolve"]
+fn a_handoff_released_before_the_sync_resolves_in_its_own_commit() {
+	let repository = Repository::new(&["sdk-consumer"]);
+	repository.release("client");
+	repository.publish_cut(
+		1,
+		"release/client/v1.1.0",
+		"monochange/release/client/v1.1.0",
+	);
+	let root = repository.release("backend");
+	let output = isolated_command("cargo", &root)
+		.args(["metadata", "--offline", "--format-version", "1"])
+		.output()
+		.unwrap_or_else(|error| panic!("run cargo metadata: {error}"));
+
+	assert!(
+		output.status.success(),
+		"{}",
+		String::from_utf8_lossy(&output.stderr)
 	);
 }
