@@ -8,8 +8,8 @@
 
 - **CLI (L1–L10).** Configuration, planning, release pull requests, cross-cohort bumps, readiness checks, prerelease state, affected-cohort selection, frozen cuts, and one sync pull request for all cohorts.
 - **Tests (part of L12).** Integration tests are in `crates/monochange_integration_tests/tests/cohorts_*.rs`.
-- **Hosted app (part of L11).** `/refresh` stays within one cohort (#1029), and the setup pull request can enable cuts for one cohort (#1031).
-- **Actions (A2).** `release-pr`, `post-merge-release`, and `merge` accept `cohort`, and a `/refresh` comment refreshes only the pull request it was written on. This is on the default branch of `monochange/actions`, but not in a release yet.
+- **Hosted app (part of L11).** `/refresh` stays within one cohort (#1029), the setup pull request can enable cuts for one cohort (#1031), and a cohort release marks only the feedback it contains as shipped.
+- **Actions (A2).** `release-pr`, `post-merge-release`, and `merge` accept `cohort`, and a `/refresh` comment refreshes only the pull request it was written on. `release-pr` also prepares and commits the release before it opens the pull request. This is on the default branch of `monochange/actions`, but not in a release yet.
 - **Documentation (L13).** The [release cohorts guide](../../src/guide/18-release-cohorts.md), the frozen cuts guide, the key reference, [`examples/release-cohorts/`](../../../examples/release-cohorts/README.md), and the agent skill.
 
 **Left out on purpose**
@@ -20,11 +20,10 @@
 
 **Remaining**
 
-- Mark hosted feedback as shipped only when the cohort that contains it is released.
 - Finish L12: check the tests against every row of the scenario matrix, and add the cohort modules to scheduled mutation testing.
-- Release `monochange/actions` with the cohort inputs.
+- Release `monochange/actions` with the cohort inputs and the `release-pr` fix.
 - Close the gap between merging a cut and tagging it. A release run in that gap can overwrite the merged release branch and open a second pull request for the same version. A shared concurrency group and tagging first make the gap small, but do not remove it.
-- Make the `release-pr` action prepare a release. It only runs `open-release-request`, which fails without a prepared one, so the hosted cut setup workflow cannot open a cut.
+- Update the hosted cut setup workflow for the fixed `release-pr` action. It passes `token`, which the action does not accept.
 
 **Where the behavior differs from this plan**
 
