@@ -634,7 +634,7 @@ pub fn render_cut_status_banner(banner: &CutStatusBanner) -> String {
 		);
 		let _ = writeln!(
 			out,
-			"> Merge as-is to ship `{}` now, or comment `{}` to re-cut from the latest green commit on `{}`.",
+			"> Merge as-is to ship `{}` now, or comment `{}` to re-cut from `{}`.",
 			banner.cut_id, banner.refresh_command, banner.base_branch
 		);
 
