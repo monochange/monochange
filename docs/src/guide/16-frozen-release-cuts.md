@@ -107,7 +107,7 @@ After tagging and publishing, `monochange` runs `SyncRelease` + `OpenSyncRequest
 - Deletes the `.changeset/*.md` files already shipped in `v1.1.0`.
 - Inserts the rendered changelog section(s) cleanly at the top of `CHANGELOG.md`.
 - Writes the synced `.monochange/releases/<id>/release.json` marked with `synced_from_commit = "<C_rel>"`.
-- Updates manifest versions & lockfiles cleanly on top of current `main` (depending on `sync.mode`).
+- Updates manifest versions, `versioned_files` of packages and groups, and lockfiles cleanly on top of current `main` (depending on `sync.mode`). A newer version on `main` stays as it is.
 
 One sync pull request covers every published cut that `main` does not have yet, from every [release cohort](./18-release-cohorts.md). Its title lists the tags, oldest first:
 

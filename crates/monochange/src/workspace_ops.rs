@@ -5094,7 +5094,7 @@ fn existing_release_values(
 }
 
 /// Rebuild resolved values from a record's frozen value map.
-fn values_from_record(record: &ReleaseRecord) -> ResolvedReleaseValues {
+pub(crate) fn values_from_record(record: &ReleaseRecord) -> ResolvedReleaseValues {
 	let mut packages: BTreeMap<String, PackageValues> = BTreeMap::new();
 
 	for (key, value) in &record.values {
@@ -5158,7 +5158,7 @@ async fn previous_release_versioning(
 }
 
 /// Convert a local datetime into the UTC calendar context values use.
-fn release_timestamp_from_datetime(
+pub(crate) fn release_timestamp_from_datetime(
 	datetime: chrono::NaiveDateTime,
 ) -> monochange_core::versioning::ReleaseTimestamp {
 	use chrono::Datelike;
