@@ -288,6 +288,13 @@ Known limits:
 - `cohorts affected` selects a cut cohort when its next release would change, not when only the banner's commit count would.
 - `--cohort all --dry-run` plans from the checked-out commit and ignores `source_commit = "latest_green"`.
 
+Found by the L12 scenarios. The first three need a design decision:
+
+- **A cohort that releases a hand-off before the upstream cut syncs produces a Cargo workspace that does not resolve.** The consumer's constraint is raised to the upstream version, but the upstream manifest on `main` still has the old one. `cargo metadata` then fails in the consumer's release commit, and so would `cargo publish`. The ignored test `a_handoff_released_before_the_sync_resolves_in_its_own_commit` records it. The release could also write the upstream manifest, keep a constraint that still admits the new version (which does not help a major version), or wait for the sync.
+- **The sync does not replay a constraint that the consumer's own release raised.** `main` ends up with the consumer's published version, but with its old, lower constraint. `cohorts_sync__consumed_handoff_diff.snap` pins this.
+- **The sync does not update the `versioned_files` of a group.** `plan_synced_manifest_versions` builds a plan without groups, so those files keep the old version on `main` until the group's next release. This also happens without cohorts, and did before them.
+- A hand-off released by a request that outlives the sync stays in `.changeset/`. It is no longer planned or listed, but nothing deletes the file.
+
 ## Post-merge, tagging, publishing, deploying
 
 - **Release commits.** A release commit is still "a commit that adds a non-synced `release.json`". Each merge adds exactly one cohort's record. Lookups for "previous release" filter by cohort.
