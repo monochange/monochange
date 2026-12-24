@@ -13,6 +13,8 @@ use monochange_app_db::velocity::detect_high_velocity_burst;
 use monochange_app_db::velocity::recent_merged_timestamps;
 use monochange_app_db::velocity::recent_merged_timestamps_batch;
 use monochange_app_db::velocity::record_merged_pull_requests_batch;
+use monochange_core::cohort::DEFAULT_COHORT_ID;
+use monochange_core::cohort::validate_cohort_id;
 use monochange_shared::ReleaseCutSetupResult;
 use monochange_shared::ReleaseCutSuggestion;
 use serde::Deserialize;
@@ -72,9 +74,6 @@ pub const SETUP_BRANCH: &str = "monochange/enable-release-cuts";
 /// Title for the one-click setup pull request.
 pub const SETUP_PR_TITLE: &str =
 	"chore(release): adopt frozen release cuts for high-velocity merges";
-
-/// The implicit release cohort, which `[source.pull_requests]` configures.
-const DEFAULT_COHORT: &str = "default";
 
 /// Workflow file path created by the one-click setup pull request.
 pub const SETUP_WORKFLOW_PATH: &str = ".github/workflows/release-cut.yml";
@@ -277,7 +276,7 @@ fn cohort_strategies(document: &DocumentMut) -> Vec<(String, bool)> {
 		(id.to_owned(), cut)
 	});
 
-	std::iter::once((DEFAULT_COHORT.to_owned(), inherited))
+	std::iter::once((DEFAULT_COHORT_ID.to_owned(), inherited))
 		.chain(named)
 		.collect()
 }
@@ -328,7 +327,7 @@ pub fn enable_release_cuts_for_cohort(
 		return Err("a release pull request needs a `[source]` table".to_owned());
 	};
 
-	if cohort == DEFAULT_COHORT {
+	if cohort == DEFAULT_COHORT_ID {
 		set_strategy("source", source, "cut")?;
 	}
 
@@ -341,7 +340,7 @@ pub fn enable_release_cuts_for_cohort(
 	for (id, item) in named {
 		if id == cohort {
 			set_strategy(&id, item, "cut")?;
-		} else if cohort == DEFAULT_COHORT && explicit_strategy(item).is_none() {
+		} else if cohort == DEFAULT_COHORT_ID && explicit_strategy(item).is_none() {
 			// It inherited the strategy that `[source.pull_requests]` just changed.
 			set_strategy(&id, item, "rolling")?;
 		}
@@ -900,6 +899,14 @@ pub async fn open_release_cut_setup_pull_request(
 		));
 	}
 
+	// Security: the id becomes part of a branch name in GitHub API paths. A
+	// repository can quote anything into a `[cohort."..."]` key, so an id that
+	// was only looked up there could still point the write at another ref.
+	if let Some(id) = cohort.filter(|cohort| *cohort != DEFAULT_COHORT_ID) {
+		validate_cohort_id(id)
+			.map_err(|error| ReleaseCutSetupError::InvalidConfig(error.to_string()))?;
+	}
+
 	let token = app
 		.installation_token(&state.http, github_installation_id)
 		.await?;
@@ -928,7 +935,7 @@ pub async fn open_release_cut_setup_pull_request(
 		.filter(|config| !release_cohorts(config).is_empty());
 	let patched = if let Some(config) = cohort_config {
 		enable_release_cuts_for_cohort(config, cohort)
-	} else if let Some(cohort) = cohort.filter(|cohort| *cohort != DEFAULT_COHORT) {
+	} else if let Some(cohort) = cohort.filter(|cohort| *cohort != DEFAULT_COHORT_ID) {
 		Err(format!(
 			"there is no release cohort `{cohort}` in this repository"
 		))
@@ -1017,7 +1024,7 @@ pub async fn open_release_cut_setup_pull_request(
 }
 
 fn render_cohort_setup_pr_body(default_branch: &str, cohort: &str) -> String {
-	let (change, cut_branches) = if cohort == DEFAULT_COHORT {
+	let (change, cut_branches) = if cohort == DEFAULT_COHORT_ID {
 		(
 			"Set `strategy = \"cut\"` in `[source.pull_requests]`, which configures the `default` cohort. Named cohorts without a strategy of their own now set `strategy = \"rolling\"`, so they release as before.".to_owned(),
 			"release/*".to_owned(),

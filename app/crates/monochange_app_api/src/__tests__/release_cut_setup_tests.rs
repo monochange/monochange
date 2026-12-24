@@ -852,6 +852,33 @@ async fn a_setup_without_a_valid_cohort_writes_nothing(
 	write.assert_calls(0);
 }
 
+/// A cohort id is a TOML key, so a repository can quote anything into it, such
+/// as a path that turns the setup branch into another ref.
+#[rstest::rstest]
+#[case::another_ref("/../../main")]
+#[case::another_repository("x/../../../../../other/web/git/refs/heads/main")]
+#[case::query("backend?force=true")]
+#[case::uppercase("Backend")]
+#[case::reserved("release")]
+#[case::empty("")]
+#[tokio::test]
+async fn a_cohort_that_is_not_an_id_is_refused_before_any_request(#[case] cohort: &str) {
+	let server = MockServer::start();
+	let state = test_state(&server).await;
+	let any_request = server.mock(|when, then| {
+		when.path_includes("/");
+		then.status(500);
+	});
+
+	let error = open_release_cut_setup_pull_request(&state, 95, "acme/tracks", Some(cohort))
+		.await
+		.unwrap_err()
+		.to_string();
+
+	assert!(error.contains("invalid cohort id"), "{error}");
+	any_request.assert_calls(0);
+}
+
 #[tokio::test]
 async fn a_cohort_setup_has_its_own_branch_and_leaves_the_workflows_alone() {
 	let server = MockServer::start();
