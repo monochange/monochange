@@ -1,0 +1,269 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_matrix.rs
+expression: planned
+---
+{
+  "changed_files": [
+    "Cargo.toml",
+    "crates/api/CHANGELOG.md",
+    "crates/api/Cargo.toml",
+    "crates/worker/CHANGELOG.md",
+    "crates/worker/Cargo.toml"
+  ],
+  "changelogs": [
+    {
+      "format": "monochange",
+      "notes": {
+        "sections": [
+          {
+            "collapsed": false,
+            "entries": [
+              "[multiline text]"
+            ],
+            "title": "Features"
+          }
+        ],
+        "summary": [],
+        "title": "api [1.1.0](https://github.com/acme/cohorts/releases/tag/api/v1.1.0) (2026-09-10)"
+      },
+      "output": "default",
+      "owner_id": "api",
+      "owner_kind": "package",
+      "path": "crates/api/CHANGELOG.md",
+      "rendered": "[multiline text]",
+      "stream": "default"
+    },
+    {
+      "format": "monochange",
+      "notes": {
+        "sections": [
+          {
+            "collapsed": false,
+            "entries": [
+              "[multiline text]"
+            ],
+            "title": "Features"
+          }
+        ],
+        "summary": [],
+        "title": "worker [1.1.0](https://github.com/acme/cohorts/releases/tag/worker/v1.1.0) (2026-09-10)"
+      },
+      "output": "default",
+      "owner_id": "worker",
+      "owner_kind": "package",
+      "path": "crates/worker/CHANGELOG.md",
+      "rendered": "[multiline text]",
+      "stream": "default"
+    }
+  ],
+  "changesets": [
+    {
+      "context": {
+        "capabilities": {
+          "actor_profiles": true,
+          "commit_web_urls": true,
+          "issue_comments": true,
+          "related_issues": true,
+          "review_request_lookup": true
+        },
+        "host": "github.com",
+        "introduced": {
+          "actor": {
+            "display_name": "Test User",
+            "host": "github.com",
+            "id": null,
+            "login": null,
+            "provider": "github",
+            "source": "commit_author",
+            "url": null
+          },
+          "commit": {
+            "author_email": "test@example.com",
+            "author_name": "Test User",
+            "authored_at": "[date]",
+            "committed_at": "[date]",
+            "host": "github.com",
+            "provider": "github",
+            "sha": "[commit]",
+            "short_sha": "[commit]",
+            "url": "https://github.com/acme/cohorts/commit/[commit]"
+          },
+          "review_request": null
+        },
+        "last_updated": {
+          "actor": {
+            "display_name": "Test User",
+            "host": "github.com",
+            "id": null,
+            "login": null,
+            "provider": "github",
+            "source": "commit_author",
+            "url": null
+          },
+          "commit": {
+            "author_email": "test@example.com",
+            "author_name": "Test User",
+            "authored_at": "[date]",
+            "committed_at": "[date]",
+            "host": "github.com",
+            "provider": "github",
+            "sha": "[commit]",
+            "short_sha": "[commit]",
+            "url": "https://github.com/acme/cohorts/commit/[commit]"
+          },
+          "review_request": null
+        },
+        "provider": "github",
+        "related_issues": []
+      },
+      "details": "The API now hands slow jobs to the worker.",
+      "path": ".changeset/backend-queue.md",
+      "summary": "Process jobs in the background",
+      "targets": [
+        {
+          "bump": "minor",
+          "change_type": "minor",
+          "evidence_refs": [],
+          "id": "api",
+          "kind": "package",
+          "origin": "direct-change"
+        },
+        {
+          "bump": "minor",
+          "change_type": "minor",
+          "evidence_refs": [],
+          "id": "worker",
+          "kind": "package",
+          "origin": "direct-change"
+        }
+      ]
+    }
+  ],
+  "cohort": "backend",
+  "command": "step prepare-release",
+  "deleted_changesets": [],
+  "dry_run": true,
+  "group_version": null,
+  "package_publications": [
+    {
+      "ecosystem": "cargo",
+      "mode": "builtin",
+      "package": "api",
+      "registry": "crates_io",
+      "trusted_publishing": {
+        "enabled": true,
+        "environment": null,
+        "mode": "required",
+        "repository": null,
+        "workflow": null
+      },
+      "version": "1.1.0"
+    },
+    {
+      "ecosystem": "cargo",
+      "mode": "builtin",
+      "package": "worker",
+      "registry": "crates_io",
+      "trusted_publishing": {
+        "enabled": true,
+        "environment": null,
+        "mode": "required",
+        "repository": null,
+        "workflow": null
+      },
+      "version": "1.1.0"
+    }
+  ],
+  "plan": {
+    "compatibility_evidence": [],
+    "decisions": [
+      {
+        "bump": "minor",
+        "package": "cargo:crates/api/Cargo.toml",
+        "planned_version": "1.1.0",
+        "reasons": [
+          "Process jobs in the background"
+        ],
+        "trigger": "direct-change",
+        "upstream_sources": [
+          "cargo:crates/api/Cargo.toml"
+        ]
+      },
+      {
+        "bump": "none",
+        "package": "cargo:crates/sdk-core/Cargo.toml",
+        "planned_version": null,
+        "reasons": [],
+        "trigger": "none",
+        "upstream_sources": []
+      },
+      {
+        "bump": "minor",
+        "package": "cargo:crates/worker/Cargo.toml",
+        "planned_version": "1.1.0",
+        "reasons": [
+          "Process jobs in the background"
+        ],
+        "trigger": "direct-change",
+        "upstream_sources": [
+          "cargo:crates/worker/Cargo.toml"
+        ]
+      },
+      {
+        "bump": "none",
+        "package": "npm:packages/sdk-js/package.json",
+        "planned_version": null,
+        "reasons": [],
+        "trigger": "none",
+        "upstream_sources": []
+      },
+      {
+        "bump": "none",
+        "package": "npm:packages/web/package.json",
+        "planned_version": null,
+        "reasons": [],
+        "trigger": "none",
+        "upstream_sources": []
+      }
+    ],
+    "groups": [],
+    "unresolved_items": [],
+    "warnings": [],
+    "workspace_root": "."
+  },
+  "release_targets": [
+    {
+      "id": "api",
+      "kind": "package",
+      "members": [
+        "api"
+      ],
+      "release": true,
+      "rendered_changelog_title": "api [1.1.0](https://github.com/acme/cohorts/releases/tag/api/v1.1.0) (2026-09-10)",
+      "rendered_title": "api v1.1.0 (2026-09-10)",
+      "tag": true,
+      "tag_name": "api/v1.1.0",
+      "version": "1.1.0",
+      "version_format": "namespaced"
+    },
+    {
+      "id": "worker",
+      "kind": "package",
+      "members": [
+        "worker"
+      ],
+      "release": true,
+      "rendered_changelog_title": "worker [1.1.0](https://github.com/acme/cohorts/releases/tag/worker/v1.1.0) (2026-09-10)",
+      "rendered_title": "worker v1.1.0 (2026-09-10)",
+      "tag": true,
+      "tag_name": "worker/v1.1.0",
+      "version": "1.1.0",
+      "version_format": "namespaced"
+    }
+  ],
+  "released_packages": [
+    "api",
+    "worker"
+  ],
+  "version": "1.1.0"
+}

@@ -242,14 +242,21 @@ fn cohorts_pass_validate_and_prepare_requires_a_selector(
 #[rstest]
 #[case::reserved_default("cohorts/invalid-id-reserved-default")]
 #[case::unknown_pr_repo_key("cohorts/invalid-unknown-pr-repo-key")]
+#[case::invariant_1_overlap("cohorts/invalid-invariant-1-overlap")]
+#[case::invariant_2_group_member_default("cohorts/invalid-invariant-2-group-member-default")]
 #[case::invariant_2_group_member("cohorts/invalid-invariant-2-group-member-other-cohort")]
 #[case::invariant_3_cargo_workspace_version("cohorts/invalid-invariant-3-cargo-workspace-version")]
 #[case::invariant_3_shared_versioned_files("cohorts/invalid-invariant-3-shared-versioned-files")]
+#[case::invariant_3_shared_versioned_files_glob(
+	"cohorts/invalid-invariant-3-shared-versioned-files-glob"
+)]
+#[case::invariant_4_shared_changelog("cohorts/invalid-invariant-4-shared-changelog")]
+#[case::invariant_4_release_output("cohorts/invalid-invariant-4-release-output-shared-path")]
 #[case::invariant_4_append_output("cohorts/invalid-invariant-4-append-output-cross-cohort")]
 #[case::invariant_6_multiple_latest("cohorts/invalid-invariant-6-multiple-latest")]
 #[case::invariant_7_cut_branch_collision("cohorts/invalid-invariant-7-cut-branch-collision")]
 #[case::invariant_7_default_cut_collision("cohorts/invalid-invariant-7-default-cut-collision")]
-fn structural_config_errors_block_validate_and_list(#[case] fixture: &str) {
+fn structural_config_errors_block_validate_list_and_prepare(#[case] fixture: &str) {
 	let tempdir = setup_fixture_from(env!("CARGO_MANIFEST_DIR"), fixture);
 	let slug = fixture
 		.strip_prefix("cohorts/")
@@ -269,6 +276,28 @@ fn structural_config_errors_block_validate_and_list(#[case] fixture: &str) {
 	assert!(
 		!list.status.success(),
 		"cohorts list must also reject structurally invalid config {fixture}"
+	);
+
+	let prepare = run_monochange(
+		tempdir.path(),
+		&[
+			"step",
+			"prepare-release",
+			"--cohort",
+			"all",
+			"--dry-run",
+			"--format",
+			"json",
+		],
+	);
+	assert!(
+		!prepare.status.success(),
+		"prepare-release must not plan structurally invalid config {fixture}"
+	);
+	assert_eq!(
+		stderr_str(&prepare).lines().next(),
+		stderr_str(&list).lines().next(),
+		"both commands must report the same error"
 	);
 }
 

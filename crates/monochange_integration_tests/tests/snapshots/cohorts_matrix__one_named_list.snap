@@ -1,0 +1,40 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_matrix.rs
+expression: "run_json(listed.path(), &[\"cohorts\", \"list\", \"--format\", \"json\"])"
+---
+{
+  "cohorts": [
+    {
+      "cross_cohort_bumps": "handoff",
+      "id": "default",
+      "latest": true,
+      "members": [
+        "docs"
+      ],
+      "pending_changesets": {
+        "count": 1,
+        "paths": [
+          ".changeset/docs-search.md"
+        ]
+      },
+      "release_branch": "monochange/release/release",
+      "strategy": "rolling"
+    },
+    {
+      "cross_cohort_bumps": "handoff",
+      "id": "backend",
+      "latest": false,
+      "members": [
+        "api"
+      ],
+      "pending_changesets": {
+        "count": 1,
+        "paths": [
+          ".changeset/api-search.md"
+        ]
+      },
+      "release_branch": "monochange/release/backend",
+      "strategy": "rolling"
+    }
+  ]
+}

@@ -1,0 +1,28 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_matrix.rs
+expression: "redact(root, &written_files(root))"
+---
+D .changeset/frontend-dark-mode.md
+A .monochange/releases/frontend-3933c7e5c4693325/release.json
+A packages/web/CHANGELOG.md
+M packages/web/package.json
+
+=== packages/web/CHANGELOG.md ===
+# Changelog
+
+All notable changes to this project will be documented in this file.
+
+This changelog is managed by [monochange](https://github.com/monochange/monochange).
+
+## web [2.0.1](https://github.com/acme/cohorts/releases/tag/web/v2.0.1) (2026-09-10)
+
+### Fixes
+
+- **Follow the system color scheme.** The app switches to dark mode with the operating system.
+  _Owner:_ Test User · _Introduced in:_ [[commit]](https://github.com/acme/cohorts/commit/[commit])
+
+=== packages/web/package.json ===
+{
+	"name": "web",
+	"version": "2.0.1"
+}

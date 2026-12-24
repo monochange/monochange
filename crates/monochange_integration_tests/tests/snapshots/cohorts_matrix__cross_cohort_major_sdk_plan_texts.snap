@@ -1,0 +1,38 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_matrix.rs
+expression: texts
+---
+=== /changelogs/0/notes/sections/0/entries/0 ===
+- **Retry failed requests.**
+  _Owner:_ Test User · _Introduced in:_ [commit]
+
+=== /changelogs/0/rendered ===
+## sdk 1.1.0 (2026-09-10)
+
+### Features
+
+- **Retry failed requests.**
+  _Owner:_ Test User · _Introduced in:_ [commit]
+
+=== /changelogs/1/notes/sections/0/entries/0 ===
+- **Retry failed requests.**
+  _Packages:_ 🟠 _js_
+  _Owner:_ Test User · _Introduced in:_ [commit]
+
+=== /changelogs/1/rendered ===
+## sdk 1.1.0 (2026-09-10)
+
+Grouped release for `sdk`.
+
+### Features
+
+- **Retry failed requests.**
+  _Packages:_ 🟠 _js_
+  _Owner:_ Test User · _Introduced in:_ [commit]
+
+=== /changelogs/2/rendered ===
+## sdk 1.1.0 (2026-09-10)
+
+### Changed
+
+- **No package-specific changes were recorded; `swift` was updated to 1.1.0 as part of group `sdk`.**

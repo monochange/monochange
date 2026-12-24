@@ -1,0 +1,13 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_configuration.rs
+expression: validate_stderr
+---
+error[config.invalid]: changelog path `release-notes/{{version}}.json` is written by multiple cohorts: changelog output `release_notes` (target `api`) (cohort `backend`), changelog output `release_notes` (target `web`) (cohort `frontend`)
+  --> monochange.toml:4:1
+  |
+4 | [changelog.outputs.release_notes]
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ writes shared changelog path
+
+  = help: give each cohort its own changelog path or move owners sharing that changelog into the same cohort
+
+  command: monochange step validate

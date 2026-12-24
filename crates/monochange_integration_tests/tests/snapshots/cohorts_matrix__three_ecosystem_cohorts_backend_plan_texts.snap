@@ -1,0 +1,27 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_matrix.rs
+expression: texts
+---
+=== /changelogs/0/notes/sections/0/entries/0 ===
+- **Process jobs in the background.** The API now hands slow jobs to the worker.
+  _Owner:_ Test User · _Introduced in:_ [[commit]](https://github.com/acme/cohorts/commit/[commit])
+
+=== /changelogs/0/rendered ===
+## api [1.1.0](https://github.com/acme/cohorts/releases/tag/api/v1.1.0) (2026-09-10)
+
+### Features
+
+- **Process jobs in the background.** The API now hands slow jobs to the worker.
+  _Owner:_ Test User · _Introduced in:_ [[commit]](https://github.com/acme/cohorts/commit/[commit])
+
+=== /changelogs/1/notes/sections/0/entries/0 ===
+- **Process jobs in the background.** The API now hands slow jobs to the worker.
+  _Owner:_ Test User · _Introduced in:_ [[commit]](https://github.com/acme/cohorts/commit/[commit])
+
+=== /changelogs/1/rendered ===
+## worker [1.1.0](https://github.com/acme/cohorts/releases/tag/worker/v1.1.0) (2026-09-10)
+
+### Features
+
+- **Process jobs in the background.** The API now hands slow jobs to the worker.
+  _Owner:_ Test User · _Introduced in:_ [[commit]](https://github.com/acme/cohorts/commit/[commit])

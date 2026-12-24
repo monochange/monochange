@@ -1,0 +1,106 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_matrix.rs
+expression: "redact(root, &written_files(root))"
+---
+D .changeset/web-1.md
+A .monochange/prerelease-state.json
+A .monochange/releases/db17589597150ec9/release.json
+M crates/api/Cargo.toml
+M crates/docs/Cargo.toml
+M crates/js/Cargo.toml
+M crates/swift/Cargo.toml
+M crates/web/Cargo.toml
+
+=== .monochange/prerelease-state.json ===
+{
+  "schema_version": 1,
+  "channel": "alpha",
+  "numbering": "increment",
+  "base": "planned",
+  "created_at": "[date]",
+  "updated_at": "[date]",
+  "packages": {
+    "cargo:crates/api/Cargo.toml": {
+      "original_stable_version": "1.0.0",
+      "planned_stable_version": "1.1.0",
+      "latest_prerelease_version": "1.1.0-alpha.0",
+      "channel": "alpha",
+      "release_note_changesets": [
+        ".changeset/api-1.md"
+      ]
+    },
+    "cargo:crates/docs/Cargo.toml": {
+      "original_stable_version": "1.0.0",
+      "planned_stable_version": "1.1.0",
+      "latest_prerelease_version": "1.1.0-rc.0",
+      "channel": "rc",
+      "release_note_changesets": [
+        ".changeset/docs-1.md"
+      ]
+    },
+    "cargo:crates/js/Cargo.toml": {
+      "original_stable_version": "1.0.0",
+      "planned_stable_version": "1.1.0",
+      "latest_prerelease_version": "1.1.0-beta.0",
+      "channel": "beta",
+      "release_note_changesets": [
+        ".changeset/sdk-1.md"
+      ]
+    },
+    "cargo:crates/swift/Cargo.toml": {
+      "original_stable_version": "1.0.0",
+      "planned_stable_version": "1.1.0",
+      "latest_prerelease_version": "1.1.0-beta.0",
+      "channel": "beta",
+      "release_note_changesets": [
+        ".changeset/sdk-1.md"
+      ]
+    }
+  },
+  "groups": {
+    "sdk": {
+      "original_stable_version": "1.0.0",
+      "planned_stable_version": "1.1.0",
+      "latest_prerelease_version": "1.1.0-beta.0",
+      "channel": "beta",
+      "release_note_changesets": [
+        ".changeset/sdk-1.md"
+      ]
+    }
+  },
+  "release_note_changesets": [
+    ".changeset/api-1.md",
+    ".changeset/docs-1.md",
+    ".changeset/sdk-1.md"
+  ]
+}
+
+=== crates/api/Cargo.toml ===
+[package]
+name = "api"
+version = "1.1.0-alpha.0"
+edition = "2021"
+
+=== crates/docs/Cargo.toml ===
+[package]
+name = "docs"
+version = "1.1.0-rc.0"
+edition = "2021"
+
+=== crates/js/Cargo.toml ===
+[package]
+name = "js"
+version = "1.1.0-beta.0"
+edition = "2021"
+
+=== crates/swift/Cargo.toml ===
+[package]
+name = "swift"
+version = "1.1.0-beta.0"
+edition = "2021"
+
+=== crates/web/Cargo.toml ===
+[package]
+name = "web"
+version = "1.0.1"
+edition = "2021"

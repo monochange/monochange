@@ -1,0 +1,15 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_matrix.rs
+expression: texts
+---
+=== /changelogs/0/notes/sections/0/entries/0 ===
+- **Follow the system color scheme.** The app switches to dark mode with the operating system.
+  _Owner:_ Test User · _Introduced in:_ [[commit]](https://github.com/acme/cohorts/commit/[commit])
+
+=== /changelogs/0/rendered ===
+## web [2.0.1](https://github.com/acme/cohorts/releases/tag/web/v2.0.1) (2026-09-10)
+
+### Fixes
+
+- **Follow the system color scheme.** The app switches to dark mode with the operating system.
+  _Owner:_ Test User · _Introduced in:_ [[commit]](https://github.com/acme/cohorts/commit/[commit])

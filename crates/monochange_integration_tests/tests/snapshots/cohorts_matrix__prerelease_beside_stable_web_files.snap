@@ -1,0 +1,13 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_matrix.rs
+expression: "redact(root, &written_files(root))"
+---
+D .changeset/web-1.md
+A .monochange/releases/web-7fa85b2e4c0d9d8c/release.json
+M crates/web/Cargo.toml
+
+=== crates/web/Cargo.toml ===
+[package]
+name = "web"
+version = "1.0.1"
+edition = "2021"

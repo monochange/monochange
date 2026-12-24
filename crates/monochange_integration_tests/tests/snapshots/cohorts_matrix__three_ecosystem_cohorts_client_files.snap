@@ -1,0 +1,37 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_matrix.rs
+expression: "redact(root, &written_files(root))"
+---
+D .changeset/client-retries.md
+A .monochange/releases/client-5984ae8f0ff0323e/release.json
+A CHANGELOG-sdk.md
+M crates/sdk-core/Cargo.toml
+M packages/sdk-js/package.json
+
+=== CHANGELOG-sdk.md ===
+# Changelog
+
+All notable changes to this project will be documented in this file.
+
+This changelog is managed by [monochange](https://github.com/monochange/monochange).
+
+## [1.1.0](https://github.com/acme/cohorts/releases/tag/v1.1.0) (2026-09-10)
+
+Grouped release for `sdk`.
+
+### Features
+
+- **Retry failed requests.** Clients retry a failed request once.
+  _Owner:_ Test User · _Introduced in:_ [[commit]](https://github.com/acme/cohorts/commit/[commit])
+
+=== crates/sdk-core/Cargo.toml ===
+[package]
+name = "sdk-core"
+version = "1.1.0"
+edition = "2021"
+
+=== packages/sdk-js/package.json ===
+{
+	"name": "sdk-js",
+	"version": "1.1.0"
+}

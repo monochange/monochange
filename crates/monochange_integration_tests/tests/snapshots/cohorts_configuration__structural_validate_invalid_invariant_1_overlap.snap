@@ -1,0 +1,20 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_configuration.rs
+expression: validate_stderr
+---
+error[config.invalid]: owner `api` is assigned to both cohort `backend` and cohort `frontend`
+  --> monochange.toml:11:12
+   |
+11 | members = ["api"]
+   |            ^^^^^ first cohort assignment
+
+  ::: monochange.toml:14:12
+   |
+14 | members = ["api", "web"]
+   |            ^^^^^ conflicting cohort assignment
+
+  = help: each package or group may belong to at most one cohort; remove `api` from either `[cohort.backend]` or `[cohort.frontend]`
+  = note: the first snippet marks the primary failure location
+  = note: additional snippets show related locations referenced by this error
+
+  command: monochange step validate

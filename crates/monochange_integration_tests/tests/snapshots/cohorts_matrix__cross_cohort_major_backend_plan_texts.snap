@@ -1,0 +1,24 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_matrix.rs
+expression: texts
+---
+=== /changelogs/0/notes/sections/0/entries/0 ===
+#### Rename the request id field
+
+_Owner:_ Test User · _Introduced in:_ [commit]
+
+=== /changelogs/0/rendered ===
+## api-types 2.0.0 (2026-09-10)
+
+### Breaking changes
+
+#### Rename the request id field
+
+_Owner:_ Test User · _Introduced in:_ [commit]
+
+=== /changelogs/1/rendered ===
+## client 1.0.1 (2026-09-10)
+
+### Changed
+
+- **No package-specific changes were recorded; `client` was updated to 1.0.1.**

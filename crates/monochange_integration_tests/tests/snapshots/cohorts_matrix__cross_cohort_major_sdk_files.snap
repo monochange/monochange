@@ -1,0 +1,74 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_matrix.rs
+expression: "redact(root, &written_files(root))"
+---
+D .changeset/js-retry.md
+A .monochange/releases/sdk-5984ae8f0ff0323e/release.json
+A crates/js/CHANGELOG.md
+M crates/js/Cargo.toml
+A crates/js/SDK_CHANGELOG.md
+A crates/swift/CHANGELOG.md
+M crates/swift/Cargo.toml
+
+=== crates/js/CHANGELOG.md ===
+# Changelog
+
+All notable changes to this project will be documented in this file.
+
+This changelog is managed by [monochange](https://github.com/monochange/monochange).
+
+## sdk 1.1.0 (2026-09-10)
+
+### Features
+
+- **Retry failed requests.**
+  _Owner:_ Test User · _Introduced in:_ [commit]
+
+=== crates/js/Cargo.toml ===
+[package]
+name = "js"
+version = "1.1.0"
+edition = "2021"
+
+[dependencies]
+api-types = { version = "1.0.0", path = "../api-types" }
+client = { version = "1.0.0", path = "../client" }
+
+=== crates/js/SDK_CHANGELOG.md ===
+# Changelog
+
+All notable changes to this project will be documented in this file.
+
+This changelog is managed by [monochange](https://github.com/monochange/monochange).
+
+## sdk 1.1.0 (2026-09-10)
+
+Grouped release for `sdk`.
+
+### Features
+
+- **Retry failed requests.**
+  _Packages:_ 🟠 _js_
+  _Owner:_ Test User · _Introduced in:_ [commit]
+
+=== crates/swift/CHANGELOG.md ===
+# Changelog
+
+All notable changes to this project will be documented in this file.
+
+This changelog is managed by [monochange](https://github.com/monochange/monochange).
+
+## sdk 1.1.0 (2026-09-10)
+
+### Changed
+
+- **No package-specific changes were recorded; `swift` was updated to 1.1.0 as part of group `sdk`.**
+
+=== crates/swift/Cargo.toml ===
+[package]
+name = "swift"
+version = "1.1.0"
+edition = "2021"
+
+[dependencies]
+api-types = { version = "1.0.0", path = "../api-types" }

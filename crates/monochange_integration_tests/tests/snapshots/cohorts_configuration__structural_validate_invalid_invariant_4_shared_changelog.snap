@@ -1,0 +1,20 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_configuration.rs
+expression: validate_stderr
+---
+error[config.invalid]: changelog path `CHANGELOG.md` is written by multiple cohorts: package `api` (cohort `backend`), package `web` (cohort `frontend`)
+  --> monochange.toml:4:1
+  |
+4 | [package.api]
+  | ^^^^^^^^^^^^^ writes shared changelog path
+
+  ::: monochange.toml:8:1
+  |
+8 | [package.web]
+  | ^^^^^^^^^^^^^ writes shared changelog path
+
+  = help: give each cohort its own changelog path or move owners sharing that changelog into the same cohort
+  = note: the first snippet marks the primary failure location
+  = note: additional snippets show related locations referenced by this error
+
+  command: monochange step validate
