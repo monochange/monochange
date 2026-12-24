@@ -4197,7 +4197,7 @@ async fn execute_sync_release_step(
 	};
 	let report = release_cut::execute_sync_release(
 		state.root,
-		state.configuration,
+		state.loaded_cohorts,
 		from.as_deref(),
 		mode_override,
 		state.dry_run,
@@ -4241,7 +4241,7 @@ async fn execute_open_sync_request_step(
 		} else {
 			release_cut::execute_sync_release(
 				state.root,
-				state.configuration,
+				state.loaded_cohorts,
 				from.as_deref(),
 				mode_override,
 				state.dry_run,

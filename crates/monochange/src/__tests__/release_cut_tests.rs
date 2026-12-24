@@ -448,7 +448,7 @@ async fn execute_sync_release_validates_all_record_paths_before_mutating() {
 	run_git(root, &["tag", "v1.1.0"]);
 	run_git(root, &["checkout", "main"]);
 
-	let config = monochange_config::load_workspace_configuration(root)
+	let config = monochange_config::load_workspace_configuration_with_cohorts(root)
 		.unwrap_or_else(|error| panic!("load config: {error}"));
 	let error = execute_sync_release(root, &config, None, Some(SyncMode::BookkeepingOnly), false)
 		.await
@@ -903,14 +903,20 @@ async fn execute_sync_release_supports_none_bookkeeping_semantic_and_merge_pr_br
 	write_and_commit(
 		root,
 		"monochange.toml",
-		sample_monochange_toml(false),
-		"chore: add monochange.toml",
+		&sample_cohort_monochange_toml(),
+		"chore: add cohort monochange.toml",
 	);
 	write_and_commit(
 		root,
 		"Cargo.toml",
 		"[package]\nname = \"core\"\nversion = \"1.0.0\"\nedition = \"2021\"\n",
 		"chore: add Cargo.toml",
+	);
+	write_and_commit(
+		root,
+		"crates/api/Cargo.toml",
+		"[package]\nname = \"api\"\nversion = \"1.0.0\"\nedition = \"2021\"\n",
+		"chore: add api Cargo.toml",
 	);
 	write_and_commit(
 		root,
@@ -960,7 +966,7 @@ async fn execute_sync_release_supports_none_bookkeeping_semantic_and_merge_pr_br
 		"docs: update readme",
 	);
 
-	let config = monochange_config::load_workspace_configuration(root)
+	let config = monochange_config::load_workspace_configuration_with_cohorts(root)
 		.unwrap_or_else(|error| panic!("load config: {error}"));
 
 	// 1. SyncMode::None skips cleanly.
@@ -1011,7 +1017,11 @@ async fn execute_sync_release_supports_none_bookkeeping_semantic_and_merge_pr_br
 	assert!(synced_record.contains(&format!("\"synced_from_commit\": \"{rel_commit}\"")));
 
 	let sync_request = build_sync_change_request(
-		config.source.as_ref().unwrap_or_else(|| panic!("source")),
+		config
+			.configuration
+			.source
+			.as_ref()
+			.unwrap_or_else(|| panic!("source")),
 		&merged,
 	);
 	assert_eq!(sync_request.head_branch, "monochange/sync-release");
@@ -1112,10 +1122,16 @@ async fn execute_sync_release_skips_tag_version_source_packages() {
 	run_git(root, &["tag", "v1.0.0"]);
 	run_git(root, &["checkout", "main"]);
 
-	let config = monochange_config::load_workspace_configuration(root)
+	let config = monochange_config::load_workspace_configuration_with_cohorts(root)
 		.unwrap_or_else(|error| panic!("load config: {error}"));
-	assert_eq!(config.defaults.version_source, Some(VersionSource::Tag));
-	assert_eq!(config.packages[0].version_source, VersionSource::Tag);
+	assert_eq!(
+		config.configuration.defaults.version_source,
+		Some(VersionSource::Tag)
+	);
+	assert_eq!(
+		config.configuration.packages[0].version_source,
+		VersionSource::Tag
+	);
 
 	let report = execute_sync_release(root, &config, None, Some(SyncMode::SemanticPr), false)
 		.await
@@ -1135,14 +1151,20 @@ async fn multi_release_sync_orders_records_carries_forward_untouched_changelogs_
 	write_and_commit(
 		root,
 		"monochange.toml",
-		sample_monochange_toml(false),
-		"chore: add monochange.toml",
+		&sample_cohort_monochange_toml(),
+		"chore: add cohort monochange.toml",
 	);
 	write_and_commit(
 		root,
 		"Cargo.toml",
 		"[package]\nname = \"core\"\nversion = \"1.0.0\"\nedition = \"2021\"\n",
 		"chore: add Cargo.toml",
+	);
+	write_and_commit(
+		root,
+		"crates/api/Cargo.toml",
+		"[package]\nname = \"api\"\nversion = \"1.0.0\"\nedition = \"2021\"\n",
+		"chore: add api Cargo.toml",
 	);
 	write_and_commit(
 		root,
@@ -1309,7 +1331,7 @@ async fn multi_release_sync_orders_records_carries_forward_untouched_changelogs_
 	// Clean up corrupt untracked file before running execute_sync_release.
 	std::fs::remove_file(&corrupt_record_path).unwrap();
 
-	let config = monochange_config::load_workspace_configuration(root)
+	let config = monochange_config::load_workspace_configuration_with_cohorts(root)
 		.unwrap_or_else(|error| panic!("load config: {error}"));
 
 	// Explicit --from pointing at a follow-up commit (distance != 0) is rejected.
@@ -1619,7 +1641,7 @@ async fn execute_sync_release_writes_v0_12_for_legacy_records_and_preserves_v0_1
 	let handoff_commit = git_rev(root, "HEAD");
 
 	run_git(root, &["checkout", "main"]);
-	let configuration = monochange_config::load_workspace_configuration(root)
+	let configuration = monochange_config::load_workspace_configuration_with_cohorts(root)
 		.unwrap_or_else(|error| panic!("load config: {error}"));
 
 	// Sync both the tagged legacy v1.1.0 commit (collected from tags) and the untagged
@@ -2894,8 +2916,9 @@ async fn execute_sync_release_selects_mixed_named_and_default_cohorts_with_same_
 	run_git(root, &["checkout", "main"]);
 	write_and_commit(root, "README.md", "advance main\n", "docs: advance main");
 
-	let config = monochange_config::load_workspace_configuration(root)
+	let config = monochange_config::load_workspace_configuration_with_cohorts(root)
 		.expect("load cohort workspace config");
+	assert!(config.has_cohorts());
 
 	// Explicit --from pointing at an alias tag deduplicates against automatic discovery.
 	let alias_dry = execute_sync_release(
@@ -3073,6 +3096,13 @@ async fn execute_sync_release_selects_mixed_named_and_default_cohorts_with_same_
 	);
 }
 
+fn sample_cohort_monochange_toml() -> String {
+	format!(
+		"{}\n[package.api]\npath = \"crates/api\"\ntype = \"cargo\"\n\n[cohort.backend]\nmembers = [\"api\"]\n",
+		sample_monochange_toml(false)
+	)
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn execute_sync_release_keeps_named_and_default_records_distinct_when_targets_and_version_match()
  {
@@ -3082,14 +3112,20 @@ async fn execute_sync_release_keeps_named_and_default_records_distinct_when_targ
 	write_and_commit(
 		root,
 		"monochange.toml",
-		sample_monochange_toml(false),
-		"chore: add monochange.toml",
+		&sample_cohort_monochange_toml(),
+		"chore: add cohort monochange.toml",
 	);
 	write_and_commit(
 		root,
 		"Cargo.toml",
 		"[package]\nname = \"core\"\nversion = \"1.0.0\"\nedition = \"2021\"\n",
 		"chore: add Cargo.toml",
+	);
+	write_and_commit(
+		root,
+		"crates/api/Cargo.toml",
+		"[package]\nname = \"api\"\nversion = \"1.0.0\"\nedition = \"2021\"\n",
+		"chore: add api Cargo.toml",
 	);
 	let base_commit = git_rev(root, "HEAD");
 
@@ -3132,7 +3168,9 @@ async fn execute_sync_release_keeps_named_and_default_records_distinct_when_targ
 	);
 
 	run_git(root, &["checkout", "main"]);
-	let config = monochange_config::load_workspace_configuration(root).expect("load config");
+	let config =
+		monochange_config::load_workspace_configuration_with_cohorts(root).expect("load config");
+	assert!(config.has_cohorts());
 
 	let report = execute_sync_release(
 		root,
@@ -3195,14 +3233,20 @@ async fn execute_sync_release_rejects_malformed_ambiguous_ancestor_and_sync_only
 	write_and_commit(
 		root,
 		"monochange.toml",
-		sample_monochange_toml(false),
-		"chore: add monochange.toml",
+		&sample_cohort_monochange_toml(),
+		"chore: add cohort monochange.toml",
 	);
 	write_and_commit(
 		root,
 		"Cargo.toml",
 		"[package]\nname = \"core\"\nversion = \"1.0.0\"\nedition = \"2021\"\n",
 		"chore: add Cargo.toml",
+	);
+	write_and_commit(
+		root,
+		"crates/api/Cargo.toml",
+		"[package]\nname = \"api\"\nversion = \"1.0.0\"\nedition = \"2021\"\n",
+		"chore: add api Cargo.toml",
 	);
 	write_and_commit(
 		root,
@@ -3378,7 +3422,9 @@ async fn execute_sync_release_rejects_malformed_ambiguous_ancestor_and_sync_only
 		write_cohort_release_record_and_commit(root, &sync_only, "chore(release): sync backend");
 
 	run_git(root, &["checkout", "main"]);
-	let config = monochange_config::load_workspace_configuration(root).expect("load config");
+	let config =
+		monochange_config::load_workspace_configuration_with_cohorts(root).expect("load config");
+	assert!(config.has_cohorts());
 
 	let assert_unmutated = || {
 		assert!(root.join(".changeset/pending.md").is_file());
@@ -3453,4 +3499,227 @@ async fn execute_sync_release_rejects_malformed_ambiguous_ancestor_and_sync_only
 		.expect("valid sync after removing ambiguous tag");
 	assert_eq!(report.status, "completed");
 	assert_eq!(report.synced_tags, vec!["v1.1.0"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn execute_sync_release_preserves_legacy_behavior_without_cohorts_and_enables_strict_selection_with_cohorts()
+ {
+	let (repo, _) = init_cohort_repo();
+	let root = repo.path();
+
+	for package in ["api", "tool"] {
+		write_and_commit(
+			root,
+			&format!("crates/{package}/src/lib.rs"),
+			"pub fn ok() {}\n",
+			&format!("chore: add {package} src"),
+		);
+		write_and_commit(
+			root,
+			&format!("crates/{package}/CHANGELOG.md"),
+			"# Changelog\n\n## 1.0.0\n\n- Initial\n",
+			&format!("docs: initial {package} changelog"),
+		);
+	}
+	commit_files(
+		root,
+		&[
+			(".changeset/tool.md", &changeset("tool")),
+			(".changeset/api.md", &changeset("api")),
+		],
+	);
+	let base_commit = git_rev(root, "HEAD");
+
+	// 1. Valid unsynced default release `v1.1.0`.
+	run_git(root, &["checkout", "-b", "release/v1.1.0", &base_commit]);
+	let default_record = sample_package_cohort_record(
+		"tool",
+		"1.1.0",
+		"v1.1.0",
+		"2026-06-01T00:00:00Z",
+		Some(&base_commit),
+		None,
+		vec![PathBuf::from(".changeset/tool.md")],
+		"crates/tool/CHANGELOG.md",
+		"## 1.1.0\n\n- Tool release\n",
+		None,
+		Vec::new(),
+	);
+	write_cohort_release_record_and_commit(root, &default_record, "chore(release): v1.1.0");
+	run_git(root, &["tag", "v1.1.0"]);
+
+	// 2. Valid unsynced named `backend` release `backend/v1.1.0`.
+	run_git(
+		root,
+		&["checkout", "-b", "release/backend/v1.1.0", &base_commit],
+	);
+	let backend_record = sample_package_cohort_record(
+		"api",
+		"1.1.0",
+		"backend/v1.1.0",
+		"2026-06-02T00:00:00Z",
+		Some(&base_commit),
+		None,
+		vec![PathBuf::from(".changeset/api.md")],
+		"crates/api/CHANGELOG.md",
+		"## 1.1.0\n\n- Backend release\n",
+		Some("backend"),
+		Vec::new(),
+	);
+	write_cohort_release_record_and_commit(root, &backend_record, "chore(release): backend v1.1.0");
+	run_git(root, &["tag", "backend/v1.1.0"]);
+
+	// 3. Unrelated unmerged tag with an unsupported schema version.
+	run_git(
+		root,
+		&["checkout", "-b", "release/unsupported", &base_commit],
+	);
+	let mut unsupported_value = serde_json::to_value(sample_release_record(
+		"9.0.0",
+		"unsupported/v9.0.0",
+		"2026-06-03T00:00:00Z",
+		Some(&base_commit),
+		None,
+		Vec::new(),
+		"## 9.0.0\n",
+	))
+	.unwrap();
+	unsupported_value["schema_version"] = serde_json::json!("99.0");
+	let unsupported_path = root.join(".monochange/releases/unsupported/release.json");
+	std::fs::create_dir_all(unsupported_path.parent().unwrap()).unwrap();
+	std::fs::write(
+		&unsupported_path,
+		serde_json::to_string_pretty(&unsupported_value).unwrap(),
+	)
+	.unwrap();
+	run_git(root, &["add", "-A"]);
+	run_git(root, &["commit", "-m", "chore(release): unsupported"]);
+	run_git(root, &["tag", "unsupported/v9.0.0"]);
+
+	run_git(root, &["checkout", "main"]);
+
+	// Load both configured (with `[cohort.*]`) and unconfigured (without `[cohort.*]`)
+	// views over the exact same mixed and malformed tag history.
+	let configured =
+		monochange_config::load_workspace_configuration_with_cohorts(root).expect("load cohort");
+	assert!(configured.has_cohorts());
+
+	let (without_cohorts, _) = COHORT_BANNER_CONFIG.split_once("[cohort.backend]").unwrap();
+	std::fs::write(root.join("monochange.toml"), without_cohorts).unwrap();
+	let unconfigured = monochange_config::load_workspace_configuration_with_cohorts(root)
+		.expect("load unconfigured");
+	assert!(!unconfigured.has_cohorts());
+	std::fs::write(root.join("monochange.toml"), COHORT_BANNER_CONFIG).unwrap();
+
+	// Unconfigured workspace preserves legacy default-only behavior:
+	// - skips the unrelated unsupported tag leniently
+	// - ignores the named `backend` release record
+	// - syncs only the `default` release `v1.1.0`
+	let legacy_report =
+		execute_sync_release(root, &unconfigured, None, Some(SyncMode::SemanticPr), false)
+			.await
+			.expect("unconfigured repo should ignore unsupported and named tags");
+	assert_eq!(legacy_report.status, "completed");
+	assert_eq!(legacy_report.synced_tags, vec!["v1.1.0"]);
+	assert!(!root.join(".changeset/tool.md").exists());
+	assert!(root.join(".changeset/api.md").is_file());
+	assert!(
+		std::fs::read_to_string(root.join("crates/tool/Cargo.toml"))
+			.unwrap()
+			.contains("version = \"1.1.0\"")
+	);
+	assert!(
+		std::fs::read_to_string(root.join("crates/api/Cargo.toml"))
+			.unwrap()
+			.contains("version = \"1.0.0\"")
+	);
+
+	// Unconfigured explicit `--from` remains default-only and rejects named-only refs.
+	let legacy_named_err = execute_sync_release(
+		root,
+		&unconfigured,
+		Some("backend/v1.1.0"),
+		Some(SyncMode::SemanticPr),
+		false,
+	)
+	.await
+	.expect_err("unconfigured --from must stay default-only")
+	.to_string();
+	assert!(
+		legacy_named_err.contains("no monochange release record found in first-parent ancestry"),
+		"{legacy_named_err}"
+	);
+
+	// Unconfigured explicit `--from` on an already-synced default release keeps
+	// prior reapplication semantics rather than skipping as `up_to_date`.
+	let legacy_reapply = execute_sync_release(
+		root,
+		&unconfigured,
+		Some("v1.1.0"),
+		Some(SyncMode::BookkeepingOnly),
+		false,
+	)
+	.await
+	.expect("unconfigured explicit --from keeps prior reapplication semantics");
+	assert_eq!(legacy_reapply.status, "completed");
+	assert_eq!(legacy_reapply.synced_tags, vec!["v1.1.0"]);
+
+	// Reset working tree to clean `main` so configured sync runs on the exact same
+	// starting state and tag history.
+	run_git(root, &["checkout", "--", "."]);
+	let releases_dir = root.join(".monochange/releases");
+	if releases_dir.exists() {
+		std::fs::remove_dir_all(&releases_dir).unwrap();
+	}
+
+	// Configured workspace fails closed on the unsupported tag before mutating disk.
+	let configured_err =
+		execute_sync_release(root, &configured, None, Some(SyncMode::SemanticPr), false)
+			.await
+			.expect_err("configured repo must fail closed on unsupported tag")
+			.to_string();
+	assert!(
+		configured_err.contains("unsupported schema_version 99.0"),
+		"{configured_err}"
+	);
+	assert!(root.join(".changeset/tool.md").is_file());
+	assert!(root.join(".changeset/api.md").is_file());
+	assert!(!root.join(".monochange/releases").exists());
+
+	// Removing the unsupported tag lets configured sync select both default and named
+	// releases, and explicit `--from` skips already-synced commits on repeat sync.
+	run_git(root, &["tag", "-d", "unsupported/v9.0.0"]);
+	let configured_report =
+		execute_sync_release(root, &configured, None, Some(SyncMode::SemanticPr), false)
+			.await
+			.expect("configured repo syncs both default and named releases");
+	assert_eq!(configured_report.status, "completed");
+	assert_eq!(
+		configured_report.synced_tags,
+		vec!["v1.1.0", "backend/v1.1.0"]
+	);
+	assert!(
+		std::fs::read_to_string(root.join("crates/tool/Cargo.toml"))
+			.unwrap()
+			.contains("version = \"1.1.0\"")
+	);
+	assert!(
+		std::fs::read_to_string(root.join("crates/api/Cargo.toml"))
+			.unwrap()
+			.contains("version = \"1.1.0\"")
+	);
+
+	for repeat_from in [Some("v1.1.0"), Some("backend/v1.1.0")] {
+		let repeat = execute_sync_release(
+			root,
+			&configured,
+			repeat_from,
+			Some(SyncMode::SemanticPr),
+			false,
+		)
+		.await
+		.expect("configured repeat --from skips already-synced commit");
+		assert_eq!(repeat.status, "up_to_date", "from={repeat_from:?}");
+		assert!(repeat.changed_files.is_empty(), "from={repeat_from:?}");
+	}
 }

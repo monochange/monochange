@@ -376,7 +376,36 @@ fn sort_published_release_records(releases: &mut [PublishedReleaseRecord]) {
 	});
 }
 
-async fn resolve_explicit_sync_release(
+async fn resolve_explicit_default_sync_release(
+	root: &Path,
+	from_ref: &str,
+) -> MonochangeResult<PublishedReleaseRecord> {
+	let discovery = crate::release_record::discover_release_record_for_cohort(
+		root,
+		from_ref,
+		&CohortSelector::Default,
+	)
+	.await?;
+
+	if discovery.distance != 0 {
+		return Err(MonochangeError::Config(format!(
+			"ref `{from_ref}` resolves to commit {}, but the nearest release record is in ancestor {} at distance {}; `sync-release` requires a release commit or tag",
+			crate::short_commit_sha(&discovery.resolved_commit),
+			crate::short_commit_sha(&discovery.record_commit),
+			discovery.distance
+		)));
+	}
+
+	if discovery.record.record.synced_from_commit.is_some() {
+		return Err(MonochangeError::Config(format!(
+			"ref `{from_ref}` is already a synced bookkeeping record commit"
+		)));
+	}
+
+	published_release_record_from_discovery(root, from_ref.to_string(), discovery)
+}
+
+async fn resolve_explicit_cohort_sync_release(
 	root: &Path,
 	from_ref: &str,
 ) -> MonochangeResult<PublishedReleaseRecord> {
@@ -935,11 +964,12 @@ fn render_status_banner(
 /// Execute `SyncRelease`: replay published cut release bookkeeping onto the current branch.
 pub(crate) async fn execute_sync_release(
 	root: &Path,
-	configuration: &WorkspaceConfiguration,
+	loaded: &LoadedWorkspaceConfiguration,
 	from: Option<&str>,
 	mode_override: Option<SyncMode>,
 	dry_run: bool,
 ) -> MonochangeResult<SyncReleaseReport> {
+	let configuration = &loaded.configuration;
 	let sync_settings = configuration
 		.source
 		.as_ref()
@@ -964,17 +994,26 @@ pub(crate) async fn execute_sync_release(
 	}
 
 	let sorted_tags = load_sorted_tags(root).await;
-	let mut releases = collect_unsynced_published_releases_all_cohorts(root, &sorted_tags).await?;
+	let mut releases = if loaded.has_cohorts() {
+		collect_unsynced_published_releases_all_cohorts(root, &sorted_tags).await?
+	} else {
+		collect_unsynced_published_releases(root, &sorted_tags).await?
+	};
 
 	if let Some(from_ref) = from.map(str::trim).filter(|value| !value.is_empty()) {
-		let explicit_release = resolve_explicit_sync_release(root, from_ref).await?;
+		let explicit_release = if loaded.has_cohorts() {
+			resolve_explicit_cohort_sync_release(root, from_ref).await?
+		} else {
+			resolve_explicit_default_sync_release(root, from_ref).await?
+		};
 		let already_present = releases
 			.iter()
 			.any(|release| release.commit == explicit_release.commit);
+		let skip_already_synced = !already_present
+			&& loaded.has_cohorts()
+			&& is_release_commit_already_synced(root, &explicit_release.commit).await?;
 
-		if !already_present
-			&& !is_release_commit_already_synced(root, &explicit_release.commit).await?
-		{
+		if !already_present && !skip_already_synced {
 			releases.push(explicit_release);
 			sort_published_release_records(&mut releases);
 		}
