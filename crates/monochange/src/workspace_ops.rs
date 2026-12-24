@@ -3265,7 +3265,7 @@ async fn prepare_cohort_release_execution(
 	} else {
 		BTreeSet::new()
 	};
-	let disk_changeset_paths = if has_candidate_handoffs && !durable_consumed_on_main.is_empty() {
+	let disk_changeset_paths = if !durable_consumed_on_main.is_empty() {
 		disk_changeset_paths
 			.into_iter()
 			.filter(|path| {

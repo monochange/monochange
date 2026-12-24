@@ -192,24 +192,16 @@ pub(crate) fn is_canonical_handoff_relative_path(relative: &Path) -> bool {
 }
 
 fn parse_canonical_handoff_file_name(raw_path: &str) -> Option<&str> {
-	if raw_path.contains('\\') {
-		return None;
-	}
-
-	let file_name = raw_path.strip_prefix(".changeset/")?;
-
-	if file_name.contains('/') || file_name.is_empty() {
-		return None;
-	}
-
-	let hash = file_name.strip_prefix("handoff-")?.strip_suffix(".md")?;
+	let hash = raw_path
+		.strip_prefix(".changeset/handoff-")?
+		.strip_suffix(".md")?;
 
 	if hash.len() == 16
 		&& hash
 			.bytes()
 			.all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
 	{
-		Some(file_name)
+		raw_path.strip_prefix(".changeset/")
 	} else {
 		None
 	}
@@ -327,7 +319,7 @@ pub(crate) fn validate_generated_handoff_changeset(
 		)));
 	}
 
-	let (rendered_file_name, rendered_contents) = render_handoff_changeset_markdown(
+	let (_, rendered_contents) = render_handoff_changeset_markdown(
 		configuration,
 		&dependents,
 		first_caused_by,
@@ -335,7 +327,7 @@ pub(crate) fn validate_generated_handoff_changeset(
 		&version,
 	)?;
 
-	if rendered_contents != contents || rendered_file_name != file_name {
+	if rendered_contents != contents {
 		return Err(MonochangeError::Config(format!(
 			"unsynced handoff changeset `{}` does not match canonical generated handoff contents",
 			relative_path.display(),
