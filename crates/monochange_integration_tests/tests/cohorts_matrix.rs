@@ -50,7 +50,7 @@ fn workspace(layers: &[&str]) -> TempDir {
 	tempdir
 }
 
-fn run_json(root: &Path, args: &[&str]) -> Value {
+fn run(root: &Path, args: &[&str]) -> String {
 	// Preparing a frozen cut looks for an open one and for the latest green
 	// commit. There is neither.
 	let github = MockServer::start();
@@ -84,7 +84,11 @@ fn run_json(root: &Path, args: &[&str]) -> Value {
 		String::from_utf8_lossy(&output.stderr)
 	);
 
-	serde_json::from_slice(&output.stdout).unwrap_or_else(|error| panic!("json: {error}"))
+	String::from_utf8(output.stdout).unwrap_or_else(|error| panic!("utf-8 output: {error}"))
+}
+
+fn run_json(root: &Path, args: &[&str]) -> Value {
+	serde_json::from_str(&run(root, args)).unwrap_or_else(|error| panic!("json: {error}"))
 }
 
 /// `step prepare-release`, for `cohort` if the workspace has cohorts.
@@ -228,4 +232,39 @@ fn cohort_scenario(#[case] name: &str, #[case] layers: &[&str], #[case] cohorts:
 			assert_snapshot!(format!("{slug}_files"), redact(root, &written_files(root)));
 		});
 	}
+}
+
+/// `serde_json::Value` sorts its fields, so the snapshots above cannot show that
+/// a plan without cohorts still prints them in the order it always has.
+#[test]
+fn a_plan_without_cohorts_keeps_its_field_order() {
+	let tempdir = workspace(&["cohorts/valid-no-cohorts"]);
+	let plan = run(
+		tempdir.path(),
+		&["step", "prepare-release", "--dry-run", "--format", "json"],
+	);
+	let fields = plan
+		.lines()
+		.filter_map(|line| line.strip_prefix("  \""))
+		.filter_map(|line| line.split_once("\": "))
+		.map(|(field, _)| field)
+		.collect::<Vec<_>>();
+
+	assert_eq!(
+		fields,
+		[
+			"command",
+			"dry_run",
+			"version",
+			"group_version",
+			"release_targets",
+			"released_packages",
+			"changed_files",
+			"changelogs",
+			"package_publications",
+			"changesets",
+			"deleted_changesets",
+			"plan",
+		]
+	);
 }
