@@ -9,6 +9,7 @@ use std::path::PathBuf;
 
 use monochange_config::LoadedChangesetFile;
 use monochange_config::LoadedWorkspaceConfiguration;
+use monochange_config::ResolvedCohort;
 use monochange_config::build_changeset_load_context_with_cohorts;
 use monochange_config::load_changeset_contents_with_context;
 use monochange_config::load_workspace_configuration_with_cohorts;
@@ -862,7 +863,7 @@ pub(crate) fn cohort_list_report(
 					count: paths.len(),
 					paths,
 				},
-				release_branch: cohort.release_branch.clone(),
+				release_branch: listed_release_branch(loaded, cohort),
 				strategy: cohort.pull_requests.strategy,
 				cross_cohort_bumps: cohort.cross_cohort_bumps,
 				latest: cohort.latest,
@@ -871,6 +872,43 @@ pub(crate) fn cohort_list_report(
 		.collect();
 
 	CohortListReport { cohorts }
+}
+
+/// Return the branch of `cohort`'s release request.
+///
+/// The rolling branch of `default` is named after the command that opens the
+/// request. With several such commands, `release` wins over the first one.
+fn listed_release_branch(loaded: &LoadedWorkspaceConfiguration, cohort: &ResolvedCohort) -> String {
+	let configured = &cohort.release_branch;
+
+	if cohort.id != DEFAULT_COHORT_ID || cohort.pull_requests.strategy.is_cut() {
+		return configured.clone();
+	}
+
+	let branches = loaded
+		.configuration
+		.cli
+		.iter()
+		.filter(|command| {
+			command
+				.steps
+				.iter()
+				.any(|step| matches!(step, CliStepDefinition::OpenReleaseRequest { .. }))
+		})
+		.map(|command| {
+			cohort_release_branch(
+				&cohort.pull_requests.branch_prefix,
+				&command.name,
+				&CohortSelector::Default,
+			)
+		})
+		.collect::<Vec<_>>();
+
+	if branches.contains(configured) {
+		return configured.clone();
+	}
+
+	branches.first().unwrap_or(configured).clone()
 }
 
 /// Return the cohorts that own the targets of `changeset`.

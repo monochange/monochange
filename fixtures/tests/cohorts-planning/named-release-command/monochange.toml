@@ -1,0 +1,28 @@
+[defaults]
+package_type = "cargo"
+
+[package.api]
+path = "crates/api"
+
+[package.docs]
+path = "crates/docs"
+
+[cohort.backend]
+members = ["api"]
+
+[source]
+provider = "github"
+owner = "acme"
+repo = "cohorts-planning"
+
+[source.pull_requests]
+enabled = true
+
+[cli.release-pr]
+help_text = "Open the release pull request of one cohort"
+inputs = [{ name = "format", type = "choice", choices = ["text", "json"], default = "text" }]
+steps = [
+	{ type = "PrepareRelease", inputs = { format = "{{ inputs.format }}" } },
+	{ type = "CommitRelease" },
+	{ type = "OpenReleaseRequest" },
+]

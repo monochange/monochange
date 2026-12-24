@@ -9,6 +9,7 @@ use std::path::PathBuf;
 use std::process::Command;
 use std::process::Output;
 
+use monochange_test_helpers::copy_directory;
 use monochange_test_helpers::fs::setup_fixture_from;
 use monochange_test_helpers::get_cargo_bin;
 use serde_json::Value;
@@ -1051,5 +1052,78 @@ fn disabled_propagation_hands_off_nothing_and_cut_cohorts_preview() {
 	assert_eq!(
 		cut_json["release_targets"].as_array().map(Vec::len),
 		Some(1)
+	);
+}
+
+fn listed_release_branch(root: &Path, cohort: &str) -> Value {
+	let output = run_monochange(root, &["cohorts", "list", "--format", "json"]);
+	let report: Value = serde_json::from_slice(&output.stdout)
+		.unwrap_or_else(|error| panic!("json: {error}\n{}", stderr_str(&output)));
+
+	report["cohorts"]
+		.as_array()
+		.into_iter()
+		.flatten()
+		.find(|entry| entry["id"] == cohort)
+		.map_or(Value::Null, |entry| entry["release_branch"].clone())
+}
+
+/// The `default` cohort's branch is named after the command that opens its
+/// release pull request.
+#[test]
+fn cohorts_list_shows_the_branch_that_the_release_command_opens() {
+	let tempdir = setup_fixture_from(
+		env!("CARGO_MANIFEST_DIR"),
+		"cohorts-planning/named-release-command",
+	);
+	let root = tempdir.path();
+	init_temp_git_repo(root);
+
+	let output = run_monochange(
+		root,
+		&[
+			"run",
+			"release-pr",
+			"--cohort",
+			"default",
+			"--dry-run",
+			"--format",
+			"json",
+		],
+	);
+	let release: Value = serde_json::from_slice(&output.stdout)
+		.unwrap_or_else(|error| panic!("json: {error}\n{}", stderr_str(&output)));
+
+	assert_eq!(
+		listed_release_branch(root, "default"),
+		release["release_request"]["head_branch"]
+	);
+	insta::assert_snapshot!(
+		"named_release_command_list",
+		stdout_str(&run_monochange(root, &["cohorts", "list"]))
+	);
+}
+
+/// With several release commands, the built-in `release` name wins.
+#[test]
+fn cohorts_list_prefers_the_release_command() {
+	let tempdir = setup_fixture_from(
+		env!("CARGO_MANIFEST_DIR"),
+		"cohorts-planning/named-release-command",
+	);
+	let root = tempdir.path();
+	copy_directory(
+		&Path::new(env!("CARGO_MANIFEST_DIR"))
+			.join("../../fixtures/tests/cohorts-planning/several-release-commands"),
+		root,
+	);
+
+	assert_eq!(
+		listed_release_branch(root, "default"),
+		"monochange/release/release"
+	);
+	assert_eq!(
+		listed_release_branch(root, "backend"),
+		"monochange/release/backend"
 	);
 }
