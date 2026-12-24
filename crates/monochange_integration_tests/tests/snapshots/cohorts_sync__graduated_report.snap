@@ -1,0 +1,49 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_sync.rs
+expression: "redact_json(root, &stable)"
+---
+{
+  "changed_files": [
+    ".changeset/api-search.md",
+    ".changeset/handoff-8abab201812d4df7.md",
+    ".monochange/prerelease-state/backend.json",
+    ".monochange/releases/backend-dcfaec42530a350f/release.json",
+    "crates/api/CHANGELOG.md",
+    "crates/api/Cargo.toml"
+  ],
+  "created_handoff_changesets": [
+    ".changeset/handoff-8abab201812d4df7.md"
+  ],
+  "cut_id": "api/v1.1.0",
+  "deleted_changesets": [
+    ".changeset/api-search.md"
+  ],
+  "dry_run": false,
+  "mode": "semantic_pr",
+  "releases": [
+    {
+      "cohort": "backend",
+      "commit": "[backend commit]",
+      "tag": "api/v1.1.0"
+    }
+  ],
+  "status": "completed",
+  "synced_commits": [
+    "[backend commit]"
+  ],
+  "synced_record_paths": [
+    ".monochange/releases/backend-dcfaec42530a350f/release.json"
+  ],
+  "synced_tags": [
+    "api/v1.1.0"
+  ],
+  "updated_changelogs": [
+    "crates/api/CHANGELOG.md"
+  ],
+  "updated_manifests": [
+    "crates/api/Cargo.toml"
+  ],
+  "updated_prerelease_states": [
+    ".monochange/prerelease-state/backend.json"
+  ]
+}

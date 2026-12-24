@@ -227,6 +227,24 @@ pub(crate) fn validate_canonical_handoff_path(
 	Ok((PathBuf::from(raw_path), file_name.to_string()))
 }
 
+/// Check that `file_name` is the hash of the handoff changeset's `contents`.
+pub(crate) fn validate_handoff_content_hash(
+	relative_path: &Path,
+	file_name: &str,
+	contents: &str,
+) -> MonochangeResult<()> {
+	let expected_hash_file_name = handoff_changeset_file_name(content_hash(contents.as_bytes()));
+
+	if expected_hash_file_name != file_name {
+		return Err(MonochangeError::Config(format!(
+			"unsynced handoff changeset `{}` content hash does not match its filename (expected `{expected_hash_file_name}`)",
+			relative_path.display(),
+		)));
+	}
+
+	Ok(())
+}
+
 /// Validate a handoff blob read from an unsynced release commit against the
 /// canonical handoff generator and the workspace changeset parser.
 ///
@@ -241,14 +259,7 @@ pub(crate) fn validate_generated_handoff_changeset(
 	contents: &str,
 	changeset_context: &ChangesetLoadContext<'_>,
 ) -> MonochangeResult<LoadedChangesetFile> {
-	let expected_hash_file_name = handoff_changeset_file_name(content_hash(contents.as_bytes()));
-
-	if expected_hash_file_name != file_name {
-		return Err(MonochangeError::Config(format!(
-			"unsynced handoff changeset `{}` content hash does not match its filename (expected `{expected_hash_file_name}`)",
-			relative_path.display(),
-		)));
-	}
+	validate_handoff_content_hash(relative_path, file_name, contents)?;
 
 	let virtual_path = root.join(relative_path);
 	let loaded = load_changeset_contents_with_context(&virtual_path, contents, changeset_context)?;
@@ -394,6 +405,80 @@ pub(crate) fn keep_inherited_workspace_versions<'a>(
 	});
 
 	Ok(())
+}
+
+/// Update the Cargo workspace roots of the packages that `plan` releases for
+/// several cohorts at once.
+///
+/// The Cargo adapter moves `[workspace.package].version` when all released
+/// packages share one version, whichever cohort inherits it. Here the version
+/// follows only the packages that inherit it, which all belong to one cohort.
+///
+/// # Errors
+///
+/// Returns [`MonochangeError`] if a workspace manifest cannot be read or parsed.
+pub(crate) fn build_cargo_workspace_updates(
+	root: &Path,
+	packages: &[PackageRecord],
+	plan: &ReleasePlan,
+	base_updates: &[FileUpdate],
+) -> MonochangeResult<Vec<FileUpdate>> {
+	let released_versions = released_versions_by_record_id(plan);
+	let contents_by_path = text_contents_by_path(root, base_updates);
+	let mut dependencies_by_manifest = BTreeMap::<PathBuf, BTreeMap<String, String>>::new();
+	let mut updates = Vec::new();
+
+	for package in packages {
+		if package.ecosystem == Ecosystem::Cargo
+			&& let Some(version) = released_versions.get(&package.id)
+		{
+			dependencies_by_manifest
+				.entry(root.join(&package.workspace_root).join("Cargo.toml"))
+				.or_default()
+				.insert(package.name.clone(), version.clone());
+		}
+	}
+
+	for (path, dependencies) in dependencies_by_manifest {
+		let contents = match contents_by_path.get(&path) {
+			Some(contents) => contents.clone(),
+			None if path.is_file() => sync::read_manifest(&path)?,
+			None => continue,
+		};
+		let inherited_version = packages
+			.iter()
+			.filter(|package| package.metadata.contains_key("uses_workspace_version"))
+			.filter(|package| root.join(&package.workspace_root).join("Cargo.toml") == path)
+			.filter_map(|package| {
+				released_versions
+					.get(&package.id)
+					.and_then(|version| Version::parse(version).ok())
+					.or_else(|| package.current_version.clone())
+			})
+			.max()
+			.map(|version| version.to_string());
+		let new_contents = monochange_cargo::update_versioned_file_text(
+			&contents,
+			monochange_cargo::CargoVersionedFileKind::Manifest,
+			&[],
+			None,
+			inherited_version.as_deref(),
+			&dependencies,
+			&BTreeMap::new(),
+		)
+		.map_err(|error| {
+			MonochangeError::Config(format!("failed to parse {}: {error}", path.display()))
+		})?;
+
+		if new_contents != contents {
+			updates.push(FileUpdate {
+				path,
+				content: new_contents.into_bytes(),
+			});
+		}
+	}
+
+	Ok(updates)
 }
 
 /// Update dependency constraints outside the releasing cohort that no longer

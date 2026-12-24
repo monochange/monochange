@@ -1866,10 +1866,11 @@ release = true
 	// Coalesce both published cuts onto `main` via actual `execute_sync_release`
 	// and commit the resulting synced tree without modifying git config.
 	run_test_git(root, &["checkout", "main"]);
-	let config = monochange_config::load_workspace_configuration(root).expect("load config");
+	let loaded =
+		monochange_config::load_workspace_configuration_with_cohorts(root).expect("load config");
 	let report = crate::release_cut::execute_sync_release(
 		root,
-		&config,
+		&loaded,
 		None,
 		Some(monochange_core::SyncMode::BookkeepingOnly),
 		false,

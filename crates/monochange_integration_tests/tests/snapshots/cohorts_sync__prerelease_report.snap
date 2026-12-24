@@ -1,0 +1,56 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_sync.rs
+expression: "redact_json(root, &beta)"
+---
+{
+  "changed_files": [
+    ".changeset/tool-export.md",
+    ".monochange/prerelease-state/backend.json",
+    ".monochange/releases/ba540ad69921b407/release.json",
+    ".monochange/releases/backend-6d9d2a223b7418c7/release.json",
+    "crates/api/Cargo.toml",
+    "crates/tool/CHANGELOG.md",
+    "crates/tool/Cargo.toml"
+  ],
+  "cut_id": "tool/v1.1.0",
+  "deleted_changesets": [
+    ".changeset/tool-export.md"
+  ],
+  "dry_run": false,
+  "mode": "semantic_pr",
+  "releases": [
+    {
+      "cohort": "backend",
+      "commit": "[backend commit]",
+      "tag": "api/v1.1.0-beta.0"
+    },
+    {
+      "cohort": "default",
+      "commit": "[default commit]",
+      "tag": "tool/v1.1.0"
+    }
+  ],
+  "status": "completed",
+  "synced_commits": [
+    "[backend commit]",
+    "[default commit]"
+  ],
+  "synced_record_paths": [
+    ".monochange/releases/backend-6d9d2a223b7418c7/release.json",
+    ".monochange/releases/ba540ad69921b407/release.json"
+  ],
+  "synced_tags": [
+    "api/v1.1.0-beta.0",
+    "tool/v1.1.0"
+  ],
+  "updated_changelogs": [
+    "crates/tool/CHANGELOG.md"
+  ],
+  "updated_manifests": [
+    "crates/api/Cargo.toml",
+    "crates/tool/Cargo.toml"
+  ],
+  "updated_prerelease_states": [
+    ".monochange/prerelease-state/backend.json"
+  ]
+}

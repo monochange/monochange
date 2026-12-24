@@ -1,0 +1,9 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_sync.rs
+expression: "json!({\n    \"title\": request[\"title\"], \"head_branch\": request[\"head_branch\"],\n    \"base_branch\": request[\"base_branch\"],\n})"
+---
+{
+  "base_branch": "main",
+  "head_branch": "monochange/sync-release",
+  "title": "chore(release): sync api/v1.1.0, tool/v1.1.0 to main"
+}

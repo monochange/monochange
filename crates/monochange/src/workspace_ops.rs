@@ -111,7 +111,7 @@ impl InitWorkspaceResult {
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
-struct PrereleaseState {
+pub(crate) struct PrereleaseState {
 	schema_version: u32,
 	channel: String,
 	numbering: PrereleaseNumbering,
@@ -199,7 +199,7 @@ pub(crate) fn packages_by_id(packages: &[PackageRecord]) -> BTreeMap<&str, &Pack
 	)
 }
 
-fn load_prerelease_state(
+pub(crate) fn load_prerelease_state(
 	root: &Path,
 	cohort: &CohortSelector,
 ) -> MonochangeResult<Option<PrereleaseState>> {
@@ -4309,7 +4309,7 @@ struct VirtualHandoffChangeset {
 
 /// Normalize the union of changeset paths already consumed by unsynced
 /// published releases and by durable release records already on `main`.
-fn normalized_consumed_handoff_paths(
+pub(crate) fn normalized_consumed_handoff_paths(
 	root: &Path,
 	unsynced_consumed: &BTreeSet<PathBuf>,
 	durable_consumed_on_main: &BTreeSet<PathBuf>,
@@ -4732,7 +4732,7 @@ fn stable_dependency_version(
 		.map(ToString::to_string)
 }
 
-fn build_dependency_sync_updates_for_configuration(
+pub(crate) fn build_dependency_sync_updates_for_configuration(
 	root: &Path,
 	configuration: &monochange_core::WorkspaceConfiguration,
 	discovery: &DiscoveryReport,

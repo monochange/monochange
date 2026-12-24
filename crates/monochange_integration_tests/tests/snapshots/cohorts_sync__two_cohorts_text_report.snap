@@ -1,0 +1,14 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_sync.rs
+expression: "redact_commits(root,\n&run_ok(root, &[\"step\", \"open-sync-request\", \"--dry-run\"]))"
+---
+Sync release (dry_run, mode: semantic_pr): api/v1.1.0, tool/v1.1.0
+- deleted changesets: 2
+- updated changelogs: 2
+- synced release records: 2
+- updated manifests: 2
+- created handoff changesets: 1
+- updated prerelease states: 0
+- release: api/v1.1.0 (cohort backend, commit [backend sha])
+- release: tool/v1.1.0 (cohort default, commit [default sha])
+- sync request: dry-run acme/cohorts-sync monochange/sync-release -> main via github
