@@ -22,6 +22,7 @@ use monochange_core::MonochangeResult;
 use monochange_core::PackagePathMatch;
 use monochange_core::PackagePathMatcher;
 use monochange_core::PackageRecord;
+use monochange_core::PlannedVersionGroup;
 use monochange_core::ReleaseDecision;
 use monochange_core::ReleasePlan;
 use monochange_core::ReleaseRecord;
@@ -36,6 +37,7 @@ use monochange_core::git::git_command_output;
 use monochange_core::git::git_error_detail;
 use monochange_core::git::read_git_texts;
 use monochange_core::relative_to_root;
+use monochange_core::versioning::chain_label_inputs;
 use monochange_hosting::cut::CutMetadata;
 use monochange_hosting::cut::CutStatusBanner;
 use monochange_hosting::cut::render_cut_or_sync_title;
@@ -80,7 +82,9 @@ use crate::workspace_ops::load_prerelease_state;
 use crate::workspace_ops::merge_file_updates;
 use crate::workspace_ops::normalized_consumed_handoff_paths;
 use crate::workspace_ops::package_config_id;
+use crate::workspace_ops::release_timestamp_from_datetime;
 use crate::workspace_ops::text_contents_by_path;
+use crate::workspace_ops::values_from_record;
 
 /// A published release tag discovered outside `HEAD`'s synced history.
 #[derive(Debug, Clone, Eq, PartialEq)]
@@ -1572,14 +1576,17 @@ fn remove_synced_file(root: &Path, relative: &Path) -> MonochangeResult<()> {
 	})
 }
 
-/// Plan manifest and configured versioned-file updates for any packages whose
-/// released version in `releases` is newer than the current manifest version on
-/// disk. Callers validate every returned path before applying any update.
-fn plan_synced_manifest_versions(
+/// Plan the version of every package, and of every group, that `releases`
+/// published but that `packages` do not have yet.
+///
+/// The versions come from the release records. A newer version in `packages`
+/// stays as it is, and versions that only live in tags are left out.
+pub(crate) fn plan_published_versions(
 	root: &Path,
 	loaded: &LoadedWorkspaceConfiguration,
+	packages: &[PackageRecord],
 	releases: &[PublishedReleaseRecord],
-) -> MonochangeResult<Vec<FileUpdate>> {
+) -> ReleasePlan {
 	let configuration = &loaded.configuration;
 	// Resolve highest released version per target id / package id across coalesced releases.
 	let mut target_versions = BTreeMap::<String, semver::Version>::new();
@@ -1603,14 +1610,9 @@ fn plan_synced_manifest_versions(
 		}
 	}
 
-	if target_versions.is_empty() {
-		return Ok(Vec::new());
-	}
-
-	let discovery = discover_release_workspace(root, configuration)?;
 	let mut decisions = Vec::new();
 
-	for package in &discovery.packages {
+	for package in packages {
 		let config_id = package
 			.metadata
 			.get("config_id")
@@ -1665,19 +1667,91 @@ fn plan_synced_manifest_versions(
 		});
 	}
 
-	// A release can raise constraints of packages whose version is only in tags.
-	if decisions.is_empty() && !loaded.has_cohorts() {
-		return Ok(Vec::new());
-	}
+	let groups = configuration
+		.groups
+		.iter()
+		.filter_map(|group| {
+			let version = target_versions.get(&group.id)?;
+			let is_outdated = decisions.iter().any(|decision| {
+				decision.group_id.as_ref() == Some(&group.id)
+					&& decision.planned_version.as_ref() == Some(version)
+			});
+			let has_newer_member = packages.iter().any(|package| {
+				group
+					.packages
+					.iter()
+					.any(|id| id == package_config_id(package))
+					&& package.current_version.as_ref() > Some(version)
+			});
 
-	let plan = ReleasePlan {
+			(is_outdated && !has_newer_member).then(|| {
+				PlannedVersionGroup {
+					group_id: group.id.clone(),
+					display_name: group.id.clone(),
+					// The decisions already name the members to update.
+					members: Vec::new(),
+					mismatch_detected: false,
+					planned_version: Some(version.clone()),
+					recommended_bump: BumpSeverity::Patch,
+				}
+			})
+		})
+		.collect();
+
+	ReleasePlan {
 		workspace_root: root.to_path_buf(),
 		decisions,
-		groups: Vec::new(),
+		groups,
 		warnings: Vec::new(),
 		unresolved_items: Vec::new(),
 		compatibility_evidence: Vec::new(),
-	};
+	}
+}
+
+/// Collect the values that `releases` rendered into versioned files. The newest
+/// release decides the date.
+pub(crate) fn published_release_values(
+	releases: &[PublishedReleaseRecord],
+) -> ResolvedReleaseValues {
+	let mut published = ResolvedReleaseValues::default();
+
+	for release in releases {
+		let values = values_from_record(&release.record);
+		published.packages.extend(values.packages);
+
+		published.label_inputs = values.label_inputs;
+
+		// A release that declares no values does not record its date context. It
+		// rendered with the context of a first release at that time.
+		if published.label_inputs.is_empty()
+			&& let Ok(created_at) = chrono::DateTime::parse_from_rfc3339(&release.record.created_at)
+		{
+			published.label_inputs = chain_label_inputs(
+				None,
+				release_timestamp_from_datetime(created_at.naive_utc()),
+			);
+		}
+	}
+
+	published
+}
+
+/// Plan manifest and configured versioned-file updates for any packages whose
+/// released version in `releases` is newer than the current manifest version on
+/// disk. Callers validate every returned path before applying any update.
+fn plan_synced_manifest_versions(
+	root: &Path,
+	loaded: &LoadedWorkspaceConfiguration,
+	releases: &[PublishedReleaseRecord],
+) -> MonochangeResult<Vec<FileUpdate>> {
+	let configuration = &loaded.configuration;
+	let discovery = discover_release_workspace(root, configuration)?;
+	let plan = plan_published_versions(root, loaded, &discovery.packages, releases);
+
+	// A release can raise constraints of packages whose version is only in tags.
+	if plan.decisions.is_empty() && !loaded.has_cohorts() {
+		return Ok(Vec::new());
+	}
 
 	let manifest_updates = if loaded.has_cohorts() {
 		build_cohort_manifest_updates(root, loaded, &discovery, &plan, releases)?
@@ -1693,7 +1767,7 @@ fn plan_synced_manifest_versions(
 		&discovery.packages,
 		&plan,
 		&manifest_updates,
-		&ResolvedReleaseValues::default(),
+		&published_release_values(releases),
 	)?;
 	let all_updates = merge_file_updates(manifest_updates, versioned_file_updates);
 

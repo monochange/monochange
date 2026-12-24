@@ -1,0 +1,69 @@
+[defaults]
+parent_bump = "none"
+
+[defaults.changelog]
+path = "{{ path }}/CHANGELOG.md"
+
+[package.api]
+path = "crates/api"
+type = "cargo"
+tag = true
+release = true
+
+[package.worker]
+path = "crates/worker"
+type = "cargo"
+versioned_files = [
+	{ path = "docs/worker.toml", regex = 'worker = "(?<version>[^"]+)"' },
+	{ path = "docs/worker.toml", format = "toml", fields = ["build"], value_template = "{{ identity }}+{{ build }}" },
+]
+tag = true
+release = true
+
+[package.worker.values.build]
+file = "crates/worker/build.json"
+field = "build"
+
+[package.core]
+path = "crates/core"
+type = "cargo"
+
+[package.macros]
+path = "crates/macros"
+type = "cargo"
+
+[package.client]
+path = "packages/client"
+type = "npm"
+tag = true
+release = true
+
+[package.web]
+path = "packages/web"
+type = "npm"
+tag = true
+release = true
+
+[group.platform]
+packages = ["core", "macros"]
+versioned_files = [
+	{ path = "docs/platform.toml", regex = 'platform = "(?<version>[^"]+)"' },
+	{ path = "docs/platform.toml", format = "toml", fields = ["build"], value_template = "{{ identity }}+{{ year }}" },
+]
+tag = true
+release = true
+
+[source]
+provider = "github"
+owner = "acme"
+repo = "unsynced-cuts"
+
+[source.releases]
+branches = ["release/*"]
+
+[source.pull_requests]
+base = "main"
+strategy = "cut"
+
+[source.pull_requests.cut]
+source_commit = "head"

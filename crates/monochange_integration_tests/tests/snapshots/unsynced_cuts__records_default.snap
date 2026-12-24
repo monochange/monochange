@@ -1,0 +1,111 @@
+---
+source: crates/monochange_integration_tests/tests/unsynced_cuts.rs
+expression: records
+---
+[
+  {
+    "notes": [
+      "worker"
+    ],
+    "packages": [
+      "worker"
+    ],
+    "publications": [
+      "worker"
+    ],
+    "targets": [
+      "worker/v1.1.0"
+    ],
+    "versions": {
+      "worker": "1.1.0"
+    }
+  },
+  {
+    "notes": [
+      "api"
+    ],
+    "packages": [
+      "api"
+    ],
+    "publications": [
+      "api"
+    ],
+    "targets": [
+      "api/v1.1.0"
+    ],
+    "versions": {
+      "api": "1.1.0"
+    }
+  },
+  {
+    "notes": [
+      "core",
+      "macros"
+    ],
+    "packages": [
+      "core-lib",
+      "macros"
+    ],
+    "publications": [
+      "core",
+      "macros"
+    ],
+    "targets": [
+      "platform/v1.1.0"
+    ],
+    "versions": {
+      "platform": "1.1.0"
+    }
+  },
+  {
+    "notes": [
+      "client"
+    ],
+    "packages": [
+      "@acme/client"
+    ],
+    "publications": [
+      "client"
+    ],
+    "targets": [
+      "client/v1.1.0"
+    ],
+    "versions": {
+      "client": "1.1.0"
+    }
+  },
+  {
+    "notes": [
+      "web"
+    ],
+    "packages": [
+      "@acme/web"
+    ],
+    "publications": [
+      "web"
+    ],
+    "targets": [
+      "web/v1.1.0"
+    ],
+    "versions": {
+      "web": "1.1.0"
+    }
+  },
+  {
+    "notes": [
+      "api"
+    ],
+    "packages": [
+      "api"
+    ],
+    "publications": [
+      "api"
+    ],
+    "targets": [
+      "api/v1.2.0"
+    ],
+    "versions": {
+      "api": "1.2.0"
+    }
+  }
+]

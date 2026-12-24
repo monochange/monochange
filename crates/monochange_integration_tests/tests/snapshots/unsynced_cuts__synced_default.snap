@@ -1,0 +1,52 @@
+---
+source: crates/monochange_integration_tests/tests/unsynced_cuts.rs
+expression: "version_changes(root, &[\"HEAD\"])"
+---
++++ b/Cargo.lock
+-version = "1.0.0"
++version = "1.2.0"
+-version = "1.0.0"
++version = "1.1.0"
+-version = "1.0.0"
++version = "1.1.0"
+-version = "1.0.0"
++version = "1.1.0"
++++ b/crates/api/Cargo.toml
+-version = "1.0.0"
++version = "1.2.0"
+-core-lib = { path = "../core", version = "1.0.0" }
+-worker = { path = "../worker", version = "1.0.0" }
++core-lib = { path = "../core", version = "1.1.0" }
++worker = { path = "../worker", version = "1.1.0" }
++++ b/crates/core/Cargo.toml
+-version = "1.0.0"
++version = "1.1.0"
++++ b/crates/macros/Cargo.toml
+-version = "1.0.0"
++version = "1.1.0"
++++ b/crates/worker/Cargo.toml
+-version = "1.0.0"
++version = "1.1.0"
++++ b/docs/platform.toml
+-platform = "1.0.0"
+-build = "1.0.0+2025"
++platform = "1.1.0"
++build = "1.1.0+2026"
++++ b/docs/worker.toml
+-worker = "1.0.0"
+-build = "1.0.0+1"
++worker = "1.1.0"
++build = "1.1.0+2"
++++ b/package-lock.json
+-      "version": "1.0.0"
++      "version": "1.1.0"
+-      "version": "1.0.0"
++      "version": "1.1.0"
++++ b/packages/client/package.json
+-	"version": "1.0.0"
++	"version": "1.1.0"
++++ b/packages/web/package.json
+-	"version": "1.0.0",
++	"version": "1.1.0",
+-		"@acme/client": "^1.0.0"
++		"@acme/client": "^1.1.0"

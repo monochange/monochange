@@ -1,0 +1,4 @@
+[package]
+name = "core-lib"
+version = { workspace = true }
+edition = "2021"

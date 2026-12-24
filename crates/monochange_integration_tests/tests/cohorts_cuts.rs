@@ -1106,6 +1106,47 @@ fn every_change_is_released_once_across_cuts_handoffs_and_one_sync() {
 	);
 }
 
+/// `api` requires the version of `worker` that an earlier cut published.
+#[test]
+fn a_refreshed_cut_keeps_the_versions_that_are_not_synced() {
+	let repository = Repository::new(&["worker-consumer"]);
+	repository.release("backend");
+	publish(&repository, 1);
+	let root = repository.checkout();
+	copy_directory(&fixture_path("backend-later"), &root);
+	commit_and_push(&root, "later");
+	let manifests = |root: &Path| {
+		render_files(root, "HEAD", |path| {
+			path.starts_with("crates/") && path.ends_with("Cargo.toml")
+		})
+	};
+
+	let opened = repository.release("backend");
+	assert_cargo_resolves(&opened);
+	assert_snapshot!("unsynced_versions", manifests(&opened));
+
+	// `main` moves, and a maintainer cuts again.
+	copy_directory(&fixture_path("moved-main"), &root);
+	commit_and_push(&root, "docs");
+	let refreshed = repository.checkout();
+	repository.run_ok(
+		&refreshed,
+		&["run", "release", "--refresh", "--pull-request", "2"],
+	);
+	assert_eq!(
+		git(&refreshed, &["rev-parse", "HEAD~1"]),
+		git(&root, &["rev-parse", "HEAD"])
+	);
+	assert_cargo_resolves(&refreshed);
+	assert_eq!(manifests(&refreshed), manifests(&opened));
+
+	// The request only announces the release of `api`.
+	let body = lock(&repository.pulls)[1]["body"].to_string();
+	assert!(body.contains("- package `api` -> `api/v1.2.0`"), "{body}");
+	assert!(!body.contains("package `worker`"), "{body}");
+	assert!(!body.contains("### worker"), "{body}");
+}
+
 /// Publish the open cut in pull request `number`.
 fn publish(repository: &Repository, number: usize) {
 	let [base, head] = {
