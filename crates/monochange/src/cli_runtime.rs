@@ -481,10 +481,11 @@ async fn ensure_prepared_release_for_consumer_step(
 }
 
 fn publish_release_source_configuration(
-	configured_source: Option<&SourceConfiguration>,
+	loaded_cohorts: &monochange_config::LoadedWorkspaceConfiguration,
+	cohort: &monochange_core::cohort::CohortSelector,
 	step_inputs: &BTreeMap<String, Vec<String>>,
 ) -> MonochangeResult<SourceConfiguration> {
-	let mut source = configured_source.cloned().ok_or_else(|| {
+	let mut source = cohort::effective_source(loaded_cohorts, cohort).ok_or_else(|| {
 		MonochangeError::Config("`PublishRelease` requires `[source]` configuration".to_string())
 	})?;
 
@@ -2075,49 +2076,126 @@ async fn publication_cohort(
 		.cohort
 }
 
+fn prepared_release_cohort(
+	loaded_cohorts: &monochange_config::LoadedWorkspaceConfiguration,
+	context: &CliContext,
+) -> MonochangeResult<monochange_core::cohort::CohortSelector> {
+	let cohort = match context.prepared_cohort.as_ref() {
+		Some(cohort) => cohort.clone(),
+		None if loaded_cohorts.has_cohorts() => {
+			return Err(MonochangeError::Config(
+				"prepared release is missing cohort identity for this cohort-configured workspace"
+					.to_string(),
+			));
+		}
+		None => monochange_core::cohort::CohortSelector::Default,
+	};
+	release_branch_policy::validate_configured_cohort(loaded_cohorts, &cohort)?;
+	Ok(cohort)
+}
+
+fn preflight_publish_cut_branch_to_delete(
+	loaded_cohorts: &monochange_config::LoadedWorkspaceConfiguration,
+	source: &SourceConfiguration,
+	manifest: &ReleaseManifest,
+	cohort: &monochange_core::cohort::CohortSelector,
+	dry_run: bool,
+) -> MonochangeResult<Option<String>> {
+	if !source.pull_requests.strategy.is_cut() {
+		return Ok(None);
+	}
+
+	let should_delete = !dry_run
+		&& source.pull_requests.cut.retention == monochange_core::CutBranchRetention::Delete;
+
+	if loaded_cohorts.has_cohorts() {
+		let cut = monochange_hosting::cut::resolve_cohort_cut_branches(source, manifest, cohort)?;
+		return Ok(should_delete.then_some(cut.cut_base_branch));
+	}
+
+	Ok(should_delete
+		.then(|| monochange_hosting::cut::resolve_cut_branches(source, manifest).cut_base_branch))
+}
+
+async fn verify_explicit_publish_release_from_ref(
+	root: &Path,
+	loaded_cohorts: &monochange_config::LoadedWorkspaceConfiguration,
+	from_ref: &str,
+	expected_cohort: &monochange_core::cohort::CohortSelector,
+) -> MonochangeResult<()> {
+	let commit = git_support::resolve_git_commit_ref(root, from_ref).await?;
+	if let Some(discovery) =
+		release_record::discover_release_record_at_commit_any_cohort(root, from_ref, &commit)
+			.await?
+	{
+		let record_cohort = release_branch_policy::parse_configured_record_cohort(
+			loaded_cohorts,
+			discovery.record.cohort.as_deref(),
+		)?;
+		if &record_cohort != expected_cohort {
+			return Err(MonochangeError::Config(format!(
+				"`PublishRelease` ref `{from_ref}` belongs to cohort `{record_cohort}`, which does not match prepared cohort `{expected_cohort}`"
+			)));
+		}
+	}
+
+	Ok(())
+}
+
 async fn execute_publish_release_step(
 	state: &StepExecutionState<'_>,
 	context: &mut CliContext,
 ) -> MonochangeResult<Option<String>> {
-	let verify_ref = state
-		.step_inputs
-		.get("from-ref")
-		.and_then(|v| v.first().cloned())
+	let explicit_from_ref =
+		string_step_input(state.step_inputs, "from-ref").filter(|value| !value.trim().is_empty());
+	let verify_ref = explicit_from_ref
+		.clone()
 		.unwrap_or_else(|| "HEAD".to_string());
-	let (manifest, published_cohort) =
+	let (manifest, released_cohort) =
 		if let Some(prepared_release) = context.prepared_release.as_ref() {
+			let cohort = prepared_release_cohort(state.loaded_cohorts, context)?;
 			(
 				build_release_manifest(state.cli_command, prepared_release, None),
-				prepared_cohort_name(context),
+				cohort,
 			)
 		} else {
-			let from_ref = state
-				.step_inputs
-				.get("from-ref")
-				.and_then(|v| v.first().cloned())
-				.unwrap_or_else(|| "HEAD".to_string());
-			let record = discover_newest_release_record(state.root, &from_ref)
-				.await?
-				.record;
+			let discovery = discover_newest_release_record(state.root, &verify_ref).await?;
+			let cohort = release_branch_policy::parse_configured_record_cohort(
+				state.loaded_cohorts,
+				discovery.record.cohort.as_deref(),
+			)?;
 			(
-				build_release_manifest_from_record(&record.record),
-				record.cohort,
+				build_release_manifest_from_record(&discovery.record.record),
+				cohort,
 			)
 		};
 
-	let released_cohort = published_cohort
-		.as_deref()
-		.map_or(
-			Ok(monochange_core::cohort::CohortSelector::Default),
-			monochange_core::cohort::CohortSelector::parse,
-		)
-		.map_err(|error| MonochangeError::Config(error.to_string()))?;
-	context.latest_policy = cohort::latest_release_policy(state.loaded_cohorts, &released_cohort);
-	context.published_cohort = published_cohort;
-
 	let source = publish_release_source_configuration(
-		state.configuration.source.as_ref(),
+		state.loaded_cohorts,
+		&released_cohort,
 		state.step_inputs,
+	)?;
+
+	if !context.dry_run
+		&& state.loaded_cohorts.has_cohorts()
+		&& context.prepared_release.is_some()
+		&& let Some(from_ref) = explicit_from_ref.as_deref()
+	{
+		verify_explicit_publish_release_from_ref(
+			state.root,
+			state.loaded_cohorts,
+			from_ref,
+			&released_cohort,
+		)
+		.await?;
+	}
+
+	let candidate_cut_branch = preflight_publish_cut_branch_to_delete(
+		state.loaded_cohorts,
+		&source,
+		&manifest,
+		&released_cohort,
+		context.dry_run,
 	)?;
 
 	if !context.dry_run {
@@ -2125,13 +2203,32 @@ async fn execute_publish_release_step(
 			release_branch_policy::effective_prerelease_for_branch_policy(state.configuration);
 		release_branch_policy::verify_release_ref_for_publish(
 			state.root,
-			Some(&source),
+			state.loaded_cohorts,
+			Some(&released_cohort),
 			&prerelease_policy,
 			&verify_ref,
 		)
 		.await?;
 	}
 
+	let cut_branch_to_delete = match candidate_cut_branch {
+		Some(cut_base_branch) if state.loaded_cohorts.has_cohorts() => {
+			release_branch_policy::verify_cut_cleanup_evidence_for_cohort(
+				state.root,
+				state.loaded_cohorts,
+				&source,
+				&released_cohort,
+				&cut_base_branch,
+				&verify_ref,
+			)
+			.await?
+			.then_some(cut_base_branch)
+		}
+		other => other,
+	};
+
+	context.latest_policy = cohort::latest_release_policy(state.loaded_cohorts, &released_cohort);
+	context.published_cohort = released_cohort.as_named().map(ToString::to_string);
 	context.release_requests = build_source_release_requests(&source, &manifest);
 	let results = build_release_results_for_source(
 		context.dry_run,
@@ -2142,23 +2239,17 @@ async fn execute_publish_release_step(
 	.await?;
 	context.release_results = results;
 
-	if !context.dry_run
-		&& source.pull_requests.strategy.is_cut()
-		&& source.pull_requests.cut.retention == monochange_core::CutBranchRetention::Delete
-	{
-		let cut = monochange_hosting::cut::resolve_cut_branches(&source, &manifest);
-		match delete_cut_branch_for_source(&source, &cut.cut_base_branch).await {
+	if let Some(cut_base_branch) = cut_branch_to_delete {
+		match delete_cut_branch_for_source(&source, &cut_base_branch).await {
 			Ok(true) => {
 				context.command_logs.push(format!(
-					"deleted published cut branch `{}` (`retention = \"delete\"`)",
-					cut.cut_base_branch
+					"deleted published cut branch `{cut_base_branch}` (`retention = \"delete\"`)"
 				));
 			}
 			Ok(false) => {}
 			Err(warning) => {
 				context.command_logs.push(format!(
-					"warning: could not delete cut branch `{}` after publish: {warning}",
-					cut.cut_base_branch
+					"warning: could not delete cut branch `{cut_base_branch}` after publish: {warning}"
 				));
 			}
 		}
@@ -2260,11 +2351,17 @@ async fn execute_publish_packages_step(
 	}
 
 	if !context.dry_run {
+		let expected_cohort = if !publish_all && context.prepared_release.is_some() {
+			Some(prepared_release_cohort(state.loaded_cohorts, context)?)
+		} else {
+			None
+		};
 		let prerelease_policy =
 			release_branch_policy::effective_prerelease_for_branch_policy(state.configuration);
 		release_branch_policy::verify_release_ref_for_publish(
 			state.root,
-			state.configuration.source.as_ref(),
+			state.loaded_cohorts,
+			expected_cohort.as_ref(),
 			&prerelease_policy,
 			&from,
 		)
