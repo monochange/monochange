@@ -3627,6 +3627,16 @@ async fn execute_open_release_request_step(
 	.await?;
 
 	if is_empty_cohort(state, context) {
+		// The rolling request below does not exist for a cut, and an open cut is
+		// left for a maintainer to merge or close.
+		if source.pull_requests.strategy.is_cut() {
+			context.release_request_result = Some(format!(
+				"skipped OpenReleaseRequest: cohort `{selected_cohort}` has nothing to release, and frozen cuts are not closed automatically"
+			));
+
+			return Ok(None);
+		}
+
 		let report =
 			close_empty_cohort_request(&source, &state.cli_command.name, &selected_cohort, dry_run)
 				.await?;
