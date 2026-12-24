@@ -193,15 +193,18 @@ pub async fn release_cut_suggestions(
 }
 
 /// Open, or update, a pull request that configures frozen release cuts
-/// (`strategy = "cut"`) on a connected repository that `user_id` manages.
+/// (`strategy = "cut"`) on a connected repository that `user_id` manages. A
+/// repository with release cohorts switches only `cohort`.
 ///
 /// # Errors
-/// Refuses when the repository isn't accessible to the user, or when the
-/// GitHub App can't open the pull request.
+/// Refuses when the repository isn't accessible to the user, when it has
+/// release cohorts and `cohort` isn't one of them, or when the GitHub App
+/// can't open the pull request.
 pub async fn open_release_cut_setup_pr(
 	state: &AppState,
 	user_id: i32,
 	repository: &str,
+	cohort: Option<&str>,
 ) -> Result<ReleaseCutSetupResult, Refusal> {
 	let target = accessible_repositories(state, user_id)
 		.await?
@@ -224,6 +227,7 @@ pub async fn open_release_cut_setup_pr(
 		state,
 		target.github_installation_id,
 		&target.info.github_full_name,
+		cohort,
 	)
 	.await
 	.map_err(|error| Refusal::new(error.to_string()))

@@ -245,6 +245,7 @@ fn an_opened_setup_links_to_its_pull_request(
 		branch: "monochange/cuts".to_owned(),
 		created,
 		workflow_committed,
+		cohort: None,
 	})
 	.to_html_string();
 
@@ -255,4 +256,99 @@ fn an_opened_setup_links_to_its_pull_request(
 		"{html}"
 	);
 	assert!(html.contains(">View PR #42</a>"), "{html}");
+}
+
+#[tokio::test]
+async fn a_busy_repository_with_cohorts_asks_which_one_to_switch() {
+	let state = workspace_state(None).await;
+	connect(&state, 11, "alice", "User").await;
+	merge(&state, 8).await;
+	let page = open(&state, RELEASE_CUTS_PATH, browser(1)).await;
+	assert!(!page.html.contains("name=\"cohort\""), "{}", page.html);
+
+	let html = release_cut_suggestion(&ReleaseCutSuggestion {
+		repository: "alice/one".to_owned(),
+		peak_prs_in_hour: 8,
+		merged_prs_24h: 8,
+		burst_summary: "8 PRs merged in 1 hour".to_owned(),
+		guide_url: "/guide".to_owned(),
+		agent_prompt: "prompt".to_owned(),
+		cohorts: vec!["default".to_owned(), "backend".to_owned()],
+	})
+	.to_html_string();
+
+	assert!(html.contains("Release cohort"), "{html}");
+	assert!(html.contains("name=\"cohort\" required"), "{html}");
+	assert!(
+		html.contains("<option value=\"\">Choose a cohort</option>"),
+		"{html}"
+	);
+	assert!(
+		html.contains("<option value=\"backend\">backend</option>"),
+		"{html}"
+	);
+	assert!(
+		html.contains("can't tell which cohort they belong to"),
+		"{html}"
+	);
+}
+
+#[test]
+fn an_opened_cohort_setup_points_to_the_remaining_workflow_changes() {
+	let html = setup_opened(&ReleaseCutSetupResult {
+		repository: "alice/one".to_owned(),
+		pull_request_number: 42,
+		pull_request_url: "https://github.com/alice/one/pull/42".to_owned(),
+		branch: "monochange/cuts-backend".to_owned(),
+		created: true,
+		workflow_committed: false,
+		cohort: Some("backend".to_owned()),
+	})
+	.to_html_string();
+
+	assert!(
+		html.contains("The PR body lists the workflow changes"),
+		"{html}"
+	);
+	assert!(!html.contains("workflows: write"), "{html}");
+}
+
+#[rstest]
+#[case(&[], "choose the one to switch: `default`, `backend`")]
+#[case(&[("cohort", "")], "choose the one to switch: `default`, `backend`")]
+#[case(&[("cohort", "web")], "no release cohort `web`")]
+#[tokio::test]
+async fn a_setup_without_a_valid_cohort_lists_them(
+	#[case] cohort: &[(&str, &str)],
+	#[case] text: &str,
+) {
+	let github = MockServer::start_async().await;
+	github.mock(|when, then| {
+		when.method(httpmock::Method::POST)
+			.path("/app/installations/11/access_tokens");
+		then.status(201).json_body(serde_json::json!({
+			"token": "test-only-token",
+			"expires_at": "2099-01-01T00:00:00Z",
+		}));
+	});
+	github.mock(|when, then| {
+		when.method(GET).path("/repos/alice/one");
+		then.json_body(serde_json::json!({"default_branch": "main"}));
+	});
+	github.mock(|when, then| {
+		when.method(GET).path("/repos/alice/one/git/ref/heads/main");
+		then.json_body(serde_json::json!({"object": {"sha": "base"}}));
+	});
+	github.mock(|when, then| {
+		when.method(GET)
+			.path("/repos/alice/one/contents/monochange.toml");
+		then.body("[source]\nowner = \"alice\"\n[cohort.backend]\nmembers = [\"server\"]\n");
+	});
+	let state = workspace_state(Some(&github)).await;
+	connect(&state, 11, "alice", "User").await;
+	let fields = [&[("repository", "alice/one")], cohort].concat();
+	let answer = submit(&state, RELEASE_CUTS_PATH, &fields, browser(1)).await;
+
+	assert_eq!(answer.status, StatusCode::UNPROCESSABLE_ENTITY);
+	assert!(answer.html.contains(text), "{}", answer.html);
 }

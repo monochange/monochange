@@ -238,8 +238,12 @@ fn release_cut_suggestion(suggestion: &ReleaseCutSuggestion) -> HtmlElement {
 			"text-link",
 			"How frozen cuts work",
 		));
+	let attribution = (!suggestion.cohorts.is_empty()).then(|| {
+		html::p().text("These merges are counted for the whole repository. monochange.dev can't tell which cohort they belong to, so choose the busy one. The other cohorts keep their strategy.")
+	});
 	let setup = forms::post(RELEASE_CUTS_PATH, &outcome_id(repository))
 		.child(forms::hidden("repository", repository))
+		.child_opt(cohort_choice(&suggestion.cohorts))
 		.child(forms::submit(Submit {
 			class: "button button-brand",
 			label: "Open setup PR",
@@ -264,7 +268,8 @@ fn release_cut_suggestion(suggestion: &ReleaseCutSuggestion) -> HtmlElement {
 					html::div()
 						.class("suggestion-meta")
 						.child(html::h3().text(repository))
-						.child(about),
+						.child(about)
+						.child_opt(attribution),
 				)
 				.child(
 					html::div()
@@ -282,16 +287,40 @@ fn release_cut_suggestion(suggestion: &ReleaseCutSuggestion) -> HtmlElement {
 		)
 }
 
+/// Asks which release cohort to switch, in a repository that has any.
+fn cohort_choice(cohorts: &[String]) -> Option<HtmlElement> {
+	if cohorts.is_empty() {
+		return None;
+	}
+
+	let choices = cohorts
+		.iter()
+		.map(|cohort| html::option().attr("value", &**cohort).text(&**cohort));
+	let choice = html::select()
+		.attr("name", "cohort")
+		.bool_attr("required", true)
+		.child(html::option().attr("value", "").text("Choose a cohort"))
+		.children(choices);
+
+	Some(
+		html::label()
+			.class("field")
+			.child(html::span().text("Release cohort"))
+			.child(choice),
+	)
+}
+
 fn outcome(repository: &str) -> HtmlElement {
 	html::div()
 		.class("suggestion-status")
 		.id(outcome_id(repository))
 }
 
-/// The repository to set up.
+/// The repository to set up, and the release cohort to switch if it has any.
 #[derive(Deserialize)]
 pub(super) struct ReleaseCutSetup {
 	repository: String,
+	cohort: Option<String>,
 }
 
 /// Opens the pull request that sets frozen release cuts up. Opening it again
@@ -304,7 +333,9 @@ pub(super) async fn open_release_cut(
 	let Some(user_id) = visit.user_id else {
 		return signed_out();
 	};
-	let opened = installation::open_release_cut_setup_pr(&state, user_id, &form.repository).await;
+	let cohort = form.cohort.as_deref().filter(|cohort| !cohort.is_empty());
+	let opened =
+		installation::open_release_cut_setup_pr(&state, user_id, &form.repository, cohort).await;
 	let status = if opened.is_ok() {
 		StatusCode::OK
 	} else {
@@ -339,6 +370,8 @@ fn setup_opened(opened: &ReleaseCutSetupResult) -> HtmlElement {
 	let verb = if opened.created { "Opened" } else { "Updated" };
 	let workflow = if opened.workflow_committed {
 		""
+	} else if opened.cohort.is_some() {
+		". The PR body lists the workflow changes that the cohort still needs"
 	} else {
 		" (workflow snippet included in the PR body because `workflows: write` is not yet approved)"
 	};

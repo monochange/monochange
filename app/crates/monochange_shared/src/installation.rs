@@ -34,6 +34,10 @@ pub struct ReleaseCutSuggestion {
 	pub guide_url: String,
 	/// Self-contained prompt a developer can copy and paste into their coding agent.
 	pub agent_prompt: String,
+	/// Release cohorts to choose from, or empty when the repository has none. The merges
+	/// aren't attributed to a cohort, so the list doesn't say which one is busy.
+	#[serde(default)]
+	pub cohorts: Vec<String>,
 }
 
 /// Outcome of the one-click action that opens or updates a setup pull request
@@ -51,6 +55,9 @@ pub struct ReleaseCutSetupResult {
 	pub branch: String,
 	/// Whether a new pull request was opened (`true`) or an existing setup PR was updated (`false`).
 	pub created: bool,
-	/// Whether `.github/workflows/release-cut.yml` was committed directly (`true`) or included in the PR body because the installation lacks `workflows: write` (`false`).
+	/// Whether `.github/workflows/release-cut.yml` was committed directly (`true`) or included in the PR body because the installation lacks `workflows: write` (`false`). Always `false` for a release cohort.
 	pub workflow_committed: bool,
+	/// The release cohort that the pull request switches, or `None` for the whole repository.
+	#[serde(default)]
+	pub cohort: Option<String>,
 }

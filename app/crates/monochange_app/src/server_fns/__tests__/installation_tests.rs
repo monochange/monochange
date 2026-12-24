@@ -276,7 +276,7 @@ async fn a_setup_pull_request_needs_a_repository_of_the_account() {
 	connect(&state, 11, "alice", "User").await;
 
 	for (user_id, repository) in [(1, "other/secret"), (2, "alice/one")] {
-		let error = open_release_cut_setup_pr(&state, user_id, repository)
+		let error = open_release_cut_setup_pr(&state, user_id, repository, None)
 			.await
 			.unwrap_err()
 			.to_string();
@@ -290,7 +290,7 @@ async fn a_setup_pull_request_needs_a_repository_of_the_account() {
 		.execute(&state.db)
 		.await
 		.unwrap();
-	let error = open_release_cut_setup_pr(&state, 1, "ALICE/one")
+	let error = open_release_cut_setup_pr(&state, 1, "ALICE/one", None)
 		.await
 		.unwrap_err()
 		.to_string();
