@@ -21,12 +21,14 @@ fn load_cuts() -> LoadedWorkspaceConfiguration {
 		.unwrap_or_else(|error| panic!("load cohorts-cuts: {error}"))
 }
 
-#[test]
-fn build_cohort_list_report_maps_members_pending_changesets_branches_and_latest() {
+#[allow(clippy::disallowed_methods)]
+#[tokio::test(flavor = "multi_thread")]
+async fn build_cohort_list_report_maps_members_pending_changesets_branches_and_latest() {
 	let root = cohort_fixture("valid-rolling-and-groups");
 	let loaded = load_workspace_configuration_with_cohorts(&root)
 		.unwrap_or_else(|error| panic!("load valid-rolling-and-groups: {error}"));
 	let report = build_cohort_list_report(&root, &loaded)
+		.await
 		.unwrap_or_else(|error| panic!("build cohort list report: {error}"));
 
 	assert_eq!(report.cohorts.len(), 3);
@@ -104,12 +106,14 @@ fn build_cohort_list_report_maps_members_pending_changesets_branches_and_latest(
 	assert!(rendered_text.contains(".changeset/sdk-change.md"));
 }
 
-#[test]
-fn build_cohort_list_report_handles_empty_changesets_and_cut_cohorts() {
+#[allow(clippy::disallowed_methods)]
+#[tokio::test(flavor = "multi_thread")]
+async fn build_cohort_list_report_handles_empty_changesets_and_cut_cohorts() {
 	let root = cohort_fixture("valid-all-assigned");
 	let loaded = load_workspace_configuration_with_cohorts(&root)
 		.unwrap_or_else(|error| panic!("load valid-all-assigned: {error}"));
 	let report = build_cohort_list_report(&root, &loaded)
+		.await
 		.unwrap_or_else(|error| panic!("build cohort list report: {error}"));
 
 	assert_eq!(report.cohorts.len(), 2);
@@ -124,6 +128,7 @@ fn build_cohort_list_report_handles_empty_changesets_and_cut_cohorts() {
 	let cut_loaded = load_workspace_configuration_with_cohorts(&cut_root)
 		.unwrap_or_else(|error| panic!("load valid-cut-overrides: {error}"));
 	let cut_report = build_cohort_list_report(&cut_root, &cut_loaded)
+		.await
 		.unwrap_or_else(|error| panic!("build cut cohort list report: {error}"));
 
 	assert_eq!(cut_report.cohorts.len(), 3);

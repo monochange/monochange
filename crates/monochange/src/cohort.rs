@@ -45,6 +45,7 @@ use crate::output::text::Tone;
 use crate::output::text::plural;
 use crate::parse_output_format;
 use crate::root_relative;
+use crate::workspace_ops::released_changeset_paths;
 
 /// Resolved cohort selection requested by a CLI step or workflow invocation.
 #[derive(Debug, Clone, Eq, PartialEq)]
@@ -740,21 +741,29 @@ pub struct CohortListReport {
 /// Returns an error if pending `.changeset/*.md` files cannot be read or fail
 /// changeset parsing/target resolution.
 #[must_use = "the cohort list report must be checked"]
-pub fn build_cohort_list_report(
+pub async fn build_cohort_list_report(
 	root: &Path,
 	loaded: &LoadedWorkspaceConfiguration,
 ) -> MonochangeResult<CohortListReport> {
-	let changesets = load_pending_changesets(root, loaded)?;
+	let changesets = load_pending_changesets(root, loaded).await?;
 
 	Ok(cohort_list_report(root, loaded, &changesets))
 }
 
 /// Load every pending changeset of the workspace.
-pub(crate) fn load_pending_changesets(
+///
+/// Changesets that a published cut already released are not pending, although
+/// they stay in the working tree until the cut is synced back.
+pub(crate) async fn load_pending_changesets(
 	root: &Path,
 	loaded: &LoadedWorkspaceConfiguration,
 ) -> MonochangeResult<Vec<LoadedChangesetFile>> {
-	let paths = discover_changeset_paths(root, true)?;
+	let mut paths = discover_changeset_paths(root, true)?;
+
+	if !paths.is_empty() {
+		let released = released_changeset_paths(root, loaded).await?;
+		paths.retain(|path| !released.contains(&root_relative(root, path)));
+	}
 
 	if paths.is_empty() {
 		return Ok(Vec::new());
@@ -943,7 +952,7 @@ pub(crate) async fn run_cohorts_subcommand(
 	match matches.subcommand() {
 		Some(("list", list_matches)) => {
 			let format = output_format(list_matches)?;
-			let report = build_cohort_list_report(root, &loaded)?;
+			let report = build_cohort_list_report(root, &loaded).await?;
 
 			render_cohort_list(&report, format)
 		}

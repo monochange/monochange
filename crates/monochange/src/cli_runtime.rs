@@ -3217,7 +3217,7 @@ async fn close_empty_cohort_request(
 }
 
 /// Render the release request that publishing a cohort sends.
-fn build_cohort_request(
+async fn build_cohort_request(
 	state: &StepExecutionState<'_>,
 	context: &CliContext,
 	source: &SourceConfiguration,
@@ -3232,13 +3232,16 @@ fn build_cohort_request(
 		.filter(|decision| decision.recommended_bump.is_release())
 		.map(|decision| decision.package_id.as_str())
 		.collect();
+	let mut excluded_changesets = context.handoff_changesets.clone();
+	excluded_changesets
+		.extend(workspace_ops::released_changeset_paths(state.root, state.loaded_cohorts).await?);
 	let upstreams = cohort_fence::pending_upstream_cohorts(
 		state.root,
 		state.loaded_cohorts,
 		&discovery.packages,
 		&released_packages,
 		cohort,
-		&context.handoff_changesets,
+		&excluded_changesets,
 	)?;
 	let fingerprint = context
 		.cohort_fingerprint
@@ -3381,7 +3384,7 @@ async fn find_current_cohort_request(
 		return Ok(None);
 	}
 
-	let request = build_cohort_request(state, context, source, cohort, &manifest)?;
+	let request = build_cohort_request(state, context, source, cohort, &manifest).await?;
 	let base_commit = git_head_commit(state.root).await?;
 	let number = find_current_cohort_request_for_source(
 		source,
@@ -3675,7 +3678,7 @@ async fn execute_open_release_request_step(
 		None
 	};
 	let request = if state.loaded_cohorts.has_cohorts() {
-		build_cohort_request(state, context, &source, &selected_cohort, &manifest)?
+		build_cohort_request(state, context, &source, &selected_cohort, &manifest).await?
 	} else {
 		build_source_change_request_with_cut_base(&source, &manifest, cut_base_commit.as_deref())
 	};

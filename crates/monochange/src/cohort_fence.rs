@@ -72,8 +72,9 @@ impl CrossCohortDependencyCheck {
 /// A change affects a release when it is in a package that a released package
 /// depends on, directly or through other packages. Packages of one group count
 /// together, because they always release together. `released_packages` holds
-/// package record ids. `own_changesets` are the handoff changesets this very
-/// release writes, which must not be reported back to it.
+/// package record ids. `excluded_changesets` are not unreleased changes: the
+/// handoff changesets this very release writes, which must not be reported back
+/// to it, and the changesets that published cuts already released.
 ///
 /// # Errors
 ///
@@ -84,9 +85,9 @@ pub(crate) fn pending_upstream_cohorts(
 	packages: &[PackageRecord],
 	released_packages: &BTreeSet<&str>,
 	cohort: &CohortSelector,
-	own_changesets: &[PathBuf],
+	excluded_changesets: &[PathBuf],
 ) -> MonochangeResult<PendingUpstreamCohorts> {
-	let pending_owners = pending_owners(root, loaded, cohort, own_changesets)?;
+	let pending_owners = pending_owners(root, loaded, cohort, excluded_changesets)?;
 	let mut upstreams = PendingUpstreamCohorts::new();
 
 	if pending_owners.is_empty() {
@@ -170,10 +171,10 @@ fn pending_owners(
 	root: &Path,
 	loaded: &LoadedWorkspaceConfiguration,
 	cohort: &CohortSelector,
-	own_changesets: &[PathBuf],
+	excluded_changesets: &[PathBuf],
 ) -> MonochangeResult<BTreeSet<String>> {
 	let mut paths = discover_changeset_paths(root, true)?;
-	paths.retain(|path| !own_changesets.contains(&root_relative(root, path)));
+	paths.retain(|path| !excluded_changesets.contains(&root_relative(root, path)));
 	let changesets = load_diagnostic_changesets_with_cohorts(
 		root,
 		&loaded.configuration,

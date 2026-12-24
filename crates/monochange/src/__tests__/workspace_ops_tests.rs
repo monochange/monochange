@@ -2330,6 +2330,66 @@ fn workspace_has_effective_cut_cohort_covers_named_implicit_default_rolling_and_
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn pending_changesets_exclude_those_an_unsynced_cut_released() {
+	let tempdir = tempfile::TempDir::new().expect("tempdir");
+	let root = tempdir.path();
+	init_unsynced_cohort_workspace(
+		root,
+		&cohort_unsynced_config("rolling", Some("cut"), None, None),
+	);
+	for name in ["released", "new"] {
+		write_unsynced_test_file(
+			root,
+			&format!(".changeset/{name}.md"),
+			"---\napi: patch\n---\n\nBackend change.\n",
+		);
+	}
+	let base = commit_synthetic_tree(root, "feat: backend changes");
+	let published = make_unsynced_published_record(
+		root,
+		"backend/v1.0.1",
+		"2026-06-01T00:00:00Z",
+		Some("backend"),
+		vec![PathBuf::from(".changeset/released.md")],
+		Vec::new(),
+		vec![sample_manifest_changelog(
+			"api",
+			ReleaseOwnerKind::Package,
+			monochange_core::DEFAULT_CHANGELOG_OUTPUT,
+			"crates/api/CHANGELOG.md",
+			"1.0.1",
+			"Backend change",
+		)],
+	);
+	commit_unsynced_tag_record(root, &base, "release/backend/v1.0.1", &published);
+	run_test_git(root, &["checkout", "main"]);
+	let pending = async |config: String| {
+		write_unsynced_test_file(root, "monochange.toml", &config);
+		let loaded =
+			monochange_config::load_workspace_configuration_with_cohorts(root).expect("load");
+		let changesets = crate::cohort::load_pending_changesets(root, &loaded)
+			.await
+			.expect("load pending changesets");
+
+		changesets
+			.iter()
+			.filter_map(|changeset| changeset.path.file_name()?.to_str())
+			.map(ToString::to_string)
+			.collect::<Vec<_>>()
+	};
+
+	assert_eq!(
+		pending(cohort_unsynced_config("rolling", Some("cut"), None, None)).await,
+		["new.md"]
+	);
+	assert_eq!(
+		pending(cohort_unsynced_config("rolling", None, None, None)).await,
+		["new.md", "released.md"],
+		"all-rolling workspaces do not scan tags"
+	);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn collect_unsynced_for_plan_reads_all_cohorts_when_any_cut_cohort_exists_and_keeps_legacy_and_all_rolling()
  {
 	let tempdir = tempfile::TempDir::new().expect("tempdir");

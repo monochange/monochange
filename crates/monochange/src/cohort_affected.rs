@@ -392,7 +392,7 @@ pub(crate) async fn build_affected_cohorts_report(
 	loaded.validate_interim_guards()?;
 
 	let since = resolve_since(root, reference).await?;
-	let pending = load_pending_changesets(root, loaded)?;
+	let pending = load_pending_changesets(root, loaded).await?;
 	let list = cohort_list_report(root, loaded, &pending);
 	let changes = WorkspaceChanges::since(root, &since.commit).await?;
 	let changesets = ChangedChangesets::load(root, loaded, &changes, &pending).await;

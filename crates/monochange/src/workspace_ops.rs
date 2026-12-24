@@ -4278,6 +4278,19 @@ async fn collect_unsynced_published_releases_for_plan(
 	}
 }
 
+/// List the changesets that published cuts released before they were synced back
+/// to the base branch, relative to `root`.
+pub(crate) async fn released_changeset_paths(
+	root: &Path,
+	loaded: &monochange_config::LoadedWorkspaceConfiguration,
+) -> MonochangeResult<BTreeSet<PathBuf>> {
+	let unsynced = collect_unsynced_published_releases_for_plan(root, loaded).await?;
+
+	Ok(release_cut::unsynced_consumed_changeset_paths(
+		root, &unsynced,
+	))
+}
+
 /// Normalize a path relative to `root` without leading or interior `./` segments.
 fn normalize_workspace_relative_path(root: &Path, path: &Path) -> PathBuf {
 	let joined = if path.is_absolute() {
