@@ -1,0 +1,7 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_sync.rs
+expression: "json!({ \"title\": update[\"title\"] })"
+---
+{
+  "title": "chore(release): sync api/v1.1.0, tool/v1.1.0 to main"
+}

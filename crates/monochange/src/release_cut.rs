@@ -15,6 +15,7 @@ use monochange_config::build_changeset_load_context_with_cohorts;
 use monochange_config::load_changeset_contents_with_context;
 use monochange_core::BumpSeverity;
 use monochange_core::CommitMessage;
+use monochange_core::DiscoveryReport;
 use monochange_core::MonochangeError;
 use monochange_core::MonochangeResult;
 use monochange_core::PackagePathMatch;
@@ -25,8 +26,10 @@ use monochange_core::ReleaseRecord;
 use monochange_core::SourceChangeRequest;
 use monochange_core::SourceConfiguration;
 use monochange_core::SyncMode;
-use monochange_core::WorkspaceConfiguration;
+use monochange_core::VersionFormat;
 use monochange_core::cohort::CohortSelector;
+use monochange_core::cohort::DEFAULT_COHORT_ID;
+use monochange_core::cohort::prerelease_state_relative_path;
 use monochange_core::git::git_command_output;
 use monochange_core::git::git_error_detail;
 use monochange_core::git::read_git_texts;
@@ -43,6 +46,10 @@ use crate::OutputFormat;
 use crate::changeset_policy::configuration_package_records;
 use crate::changeset_policy::is_changeset_markdown_path;
 use crate::cohort::changeset_cohorts;
+use crate::cohort_handoff::build_cargo_workspace_updates;
+use crate::cohort_handoff::build_external_constraint_updates;
+use crate::cohort_handoff::validate_canonical_handoff_path;
+use crate::cohort_handoff::validate_handoff_content_hash;
 use crate::git_support::git_added_changesets_between;
 use crate::git_support::git_changeset_blobs_between;
 use crate::git_support::git_commit_count_between;
@@ -59,8 +66,12 @@ use crate::release_artifacts::load_sorted_tags;
 use crate::versioned_files::build_versioned_file_updates_with_base_updates;
 use crate::versioning_state::ResolvedReleaseValues;
 use crate::workspace_ops::build_dependency_sync_updates;
+use crate::workspace_ops::build_dependency_sync_updates_for_configuration;
 use crate::workspace_ops::discover_release_workspace;
+use crate::workspace_ops::load_prerelease_state;
 use crate::workspace_ops::merge_file_updates;
+use crate::workspace_ops::normalized_consumed_handoff_paths;
+use crate::workspace_ops::package_config_id;
 
 /// A published release tag discovered outside `HEAD`'s synced history.
 #[derive(Debug, Clone, Eq, PartialEq)]
@@ -73,8 +84,27 @@ pub(crate) struct PublishedReleaseRecord {
 	pub handoff_changesets: Vec<String>,
 }
 
-/// Structured output returned by `SyncRelease`.
+/// One release replayed by `SyncRelease` in a workspace with release cohorts.
 #[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) struct SyncedCohortRelease {
+	/// Tag of the release, omitted when an untagged commit was synced by name.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub tag: Option<String>,
+	pub cohort: String,
+	pub commit: String,
+}
+
+impl SyncedCohortRelease {
+	fn label(&self) -> String {
+		self.tag
+			.clone()
+			.unwrap_or_else(|| crate::short_commit_sha(&self.commit))
+	}
+}
+
+/// Structured output returned by `SyncRelease`.
+#[derive(Debug, Clone, Default, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) struct SyncReleaseReport {
 	pub mode: SyncMode,
@@ -88,6 +118,28 @@ pub(crate) struct SyncReleaseReport {
 	pub synced_record_paths: Vec<PathBuf>,
 	pub updated_manifests: Vec<PathBuf>,
 	pub changed_files: Vec<PathBuf>,
+	/// The synced releases, in the order of `synced_tags`. This and the fields
+	/// below are empty, and omitted, without release cohorts.
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub releases: Vec<SyncedCohortRelease>,
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub created_handoff_changesets: Vec<PathBuf>,
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub updated_prerelease_states: Vec<PathBuf>,
+}
+
+impl SyncReleaseReport {
+	/// Names of the synced releases for titles and text.
+	fn release_labels(&self) -> Vec<String> {
+		if self.releases.is_empty() {
+			return self.synced_tags.clone();
+		}
+
+		self.releases
+			.iter()
+			.map(SyncedCohortRelease::label)
+			.collect()
+	}
 }
 
 /// Verified identity of an explicitly numbered open cut pull request
@@ -321,14 +373,39 @@ async fn collect_unsynced_published_releases_with_scope(
 			continue;
 		}
 
-		unsynced.push(published_release_record_from_discovery(
-			root, tag, discovery,
-		)?);
+		let mut published = published_release_record_from_discovery(root, tag, discovery)?;
+
+		// A floating tag such as `latest` can sort before the release's own tag.
+		if cohort.is_none()
+			&& let Some(tag) = own_release_tag(&published, &tag_commits)
+		{
+			published.tag_name = tag;
+		}
+
+		unsynced.push(published);
 	}
 
 	sort_published_release_records(&mut unsynced);
 
 	Ok(unsynced)
+}
+
+/// Return the tag that names `published`: its primary target's tag, or else the
+/// first target's tag, that points at the release commit.
+fn own_release_tag(
+	published: &PublishedReleaseRecord,
+	tag_commits: &std::collections::HashMap<String, String>,
+) -> Option<String> {
+	let targets = &published.record.release_targets;
+	let primary = targets
+		.iter()
+		.filter(|target| target.version_format == VersionFormat::Primary);
+
+	primary
+		.chain(targets)
+		.map(|target| &target.tag_name)
+		.find(|tag| tag_commits.get(*tag) == Some(&published.commit))
+		.cloned()
 }
 
 fn published_release_record_from_discovery(
@@ -982,14 +1059,7 @@ pub(crate) async fn execute_sync_release(
 			mode,
 			status: "skipped".to_string(),
 			dry_run,
-			cut_id: None,
-			synced_tags: Vec::new(),
-			synced_commits: Vec::new(),
-			deleted_changesets: Vec::new(),
-			updated_changelogs: Vec::new(),
-			synced_record_paths: Vec::new(),
-			updated_manifests: Vec::new(),
-			changed_files: Vec::new(),
+			..SyncReleaseReport::default()
 		});
 	}
 
@@ -1024,14 +1094,7 @@ pub(crate) async fn execute_sync_release(
 			mode,
 			status: "up_to_date".to_string(),
 			dry_run,
-			cut_id: None,
-			synced_tags: Vec::new(),
-			synced_commits: Vec::new(),
-			deleted_changesets: Vec::new(),
-			updated_changelogs: Vec::new(),
-			synced_record_paths: Vec::new(),
-			updated_manifests: Vec::new(),
-			changed_files: Vec::new(),
+			..SyncReleaseReport::default()
 		});
 	}
 
@@ -1071,6 +1134,13 @@ pub(crate) async fn execute_sync_release(
 			}
 
 			let relative = repository_relative_path(root, &entry.path, "sync a changelog")?;
+
+			// A prerelease can record notes that it never wrote to the changelog.
+			// `updated_changelogs` lists such a file too; `changed_files` does not.
+			if loaded.has_cohorts() && !release_changed_file(root, &published.record, &relative) {
+				continue;
+			}
+
 			let absolute = root.join(&relative);
 			let version = record_version_for_owner(&published.record, &entry.owner_id);
 			let (current, dirty) = match changelog_buffers.remove(&relative) {
@@ -1117,15 +1187,22 @@ pub(crate) async fn execute_sync_release(
 
 	let mut manifest_writes = Vec::new();
 	if matches!(mode, SyncMode::SemanticPr | SyncMode::MergePr) {
-		for update in plan_synced_manifest_versions(root, configuration, &releases)? {
+		for update in plan_synced_manifest_versions(root, loaded, &releases)? {
 			let relative = repository_relative_path(root, &update.path, "sync a manifest")?;
 			manifest_writes.push((relative, update));
 		}
 	}
 
-	// Every path is now validated. Apply the changesets, changelogs, and
-	// manifests, then write the durable synced record last so a failure during
-	// the manifest updates still retries on the next sync run.
+	let mut handoff_writes = BTreeMap::new();
+	let mut prerelease_state_writes = BTreeMap::new();
+	if loaded.has_cohorts() {
+		handoff_writes = plan_synced_handoffs(root, &releases).await?;
+		prerelease_state_writes = plan_synced_prerelease_states(root, &releases).await?;
+	}
+
+	// Every path is now validated. Apply every other file, then write the
+	// durable synced record last so a failure during the updates still retries
+	// on the next sync run.
 	for (relative, absolute) in deletion_targets {
 		if !dry_run {
 			fs::remove_file(&absolute).map_err(|error| {
@@ -1188,6 +1265,29 @@ pub(crate) async fn execute_sync_release(
 		changed_files_set.insert(relative);
 	}
 
+	let mut created_handoff_changesets = Vec::new();
+	for (relative, contents) in handoff_writes {
+		if !dry_run {
+			write_synced_file(root, &relative, &contents)?;
+		}
+
+		created_handoff_changesets.push(relative.clone());
+		changed_files_set.insert(relative);
+	}
+
+	let mut updated_prerelease_states = Vec::new();
+	for (relative, contents) in prerelease_state_writes {
+		if !dry_run {
+			match contents {
+				Some(contents) => write_synced_file(root, &relative, &contents)?,
+				None => remove_synced_file(root, &relative)?,
+			}
+		}
+
+		updated_prerelease_states.push(relative.clone());
+		changed_files_set.insert(relative);
+	}
+
 	// The durable `synced_from_commit` marker is written only after manifest
 	// operations succeed, so an interrupted semantic sync re-collects the same
 	// tag and can finish the remaining manifest work on retry.
@@ -1216,6 +1316,22 @@ pub(crate) async fn execute_sync_release(
 		changed_files_set.insert(relative);
 	}
 
+	let mut synced_releases = Vec::new();
+	if loaded.has_cohorts() {
+		synced_releases.extend(releases.iter().map(|published| {
+			SyncedCohortRelease {
+				tag: sorted_tags
+					.contains(&published.tag_name)
+					.then(|| published.tag_name.clone()),
+				cohort: published
+					.cohort
+					.clone()
+					.unwrap_or_else(|| DEFAULT_COHORT_ID.to_string()),
+				commit: published.commit.clone(),
+			}
+		}));
+	}
+
 	let synced_tags = releases
 		.iter()
 		.map(|published| published.tag_name.clone())
@@ -1242,6 +1358,189 @@ pub(crate) async fn execute_sync_release(
 		synced_record_paths,
 		updated_manifests,
 		changed_files: changed_files_set.into_iter().collect(),
+		releases: synced_releases,
+		created_handoff_changesets,
+		updated_prerelease_states,
+	})
+}
+
+/// Plan the handoff changesets that the synced releases left for other cohorts.
+///
+/// Once a release is synced, planning no longer reads its handoffs from the
+/// release commit, so the files must exist on the base branch. Handoffs that a
+/// collected release or a record on the base branch consumed stay deleted.
+async fn plan_synced_handoffs(
+	root: &Path,
+	releases: &[PublishedReleaseRecord],
+) -> MonochangeResult<BTreeMap<PathBuf, String>> {
+	let mut writes = BTreeMap::new();
+
+	if releases
+		.iter()
+		.all(|published| published.handoff_changesets.is_empty())
+	{
+		return Ok(writes);
+	}
+
+	let consumed = normalized_consumed_handoff_paths(
+		root,
+		&unsynced_consumed_changeset_paths(root, releases),
+		&durable_consumed_changeset_paths_on_disk(root)?,
+	);
+
+	for published in releases {
+		for raw_path in &published.handoff_changesets {
+			let (relative, file_name) =
+				validate_canonical_handoff_path(raw_path, &published.tag_name, &published.commit)?;
+
+			if consumed.contains(&relative) {
+				continue;
+			}
+
+			let contents = read_unsynced_handoff_blob(root, &published.commit, &relative).await?;
+			validate_handoff_content_hash(&relative, &file_name, &contents)?;
+			let absolute = root.join(&relative);
+
+			if !absolute.is_file() {
+				writes.insert(relative, contents);
+				continue;
+			}
+
+			if read_file_or_empty(&absolute)? != contents {
+				return Err(MonochangeError::Config(format!(
+					"conflicting handoff changeset `{}`: working-tree file differs from blob recorded in unsynced release `{}` ({})",
+					relative.display(),
+					published.tag_name,
+					crate::short_commit_sha(&published.commit),
+				)));
+			}
+		}
+	}
+
+	Ok(writes)
+}
+
+/// Plan the prerelease state of every cohort whose synced releases changed it.
+/// `None` removes the state of a series that ended.
+///
+/// The cohort's newest release decides, even when only an older one changed the
+/// file: a stable release cut before the prerelease was synced has no state to
+/// delete, but still ends the series.
+async fn plan_synced_prerelease_states(
+	root: &Path,
+	releases: &[PublishedReleaseRecord],
+) -> MonochangeResult<BTreeMap<PathBuf, Option<String>>> {
+	let mut newest_releases = BTreeMap::new();
+	let mut changed_states = BTreeSet::new();
+	let mut writes = BTreeMap::new();
+
+	for published in releases {
+		let cohort = parse_cohort(published.cohort.as_deref().unwrap_or(DEFAULT_COHORT_ID))?;
+		let relative = prerelease_state_relative_path(&cohort);
+
+		if release_changed_file(root, &published.record, &relative) {
+			changed_states.insert(relative.clone());
+		}
+
+		newest_releases.insert(relative, published);
+	}
+
+	for (relative, published) in newest_releases {
+		if !changed_states.contains(&relative) || has_newer_record_on_disk(root, published) {
+			continue;
+		}
+
+		repository_relative_path(root, &relative, "sync a prerelease state")?;
+		let git_root = root.to_path_buf();
+		let object = format!(
+			"{}:{}",
+			published.commit,
+			relative.to_string_lossy().replace('\\', "/")
+		);
+		let contents =
+			tokio::task::spawn_blocking(move || read_git_texts(&git_root, &[object], u64::MAX))
+				.await
+				.map_err(|error| {
+					MonochangeError::Io(format!("failed to join git cat-file task: {error}"))
+				})??
+				.pop()
+				.flatten();
+		let absolute = root.join(&relative);
+		let current = absolute
+			.is_file()
+			.then(|| read_file_or_empty(&absolute))
+			.transpose()?;
+
+		if contents != current {
+			writes.insert(relative, contents);
+		}
+	}
+
+	Ok(writes)
+}
+
+/// Whether the release commit changed `relative`. Joining `root` also matches
+/// the absolute paths in older records.
+fn release_changed_file(root: &Path, record: &ReleaseRecord, relative: &Path) -> bool {
+	let path = root.join(relative);
+
+	record
+		.changed_files
+		.iter()
+		.any(|changed| root.join(changed) == path)
+}
+
+fn parse_cohort(id: &str) -> MonochangeResult<CohortSelector> {
+	CohortSelector::parse(id).map_err(|error| MonochangeError::Config(error.to_string()))
+}
+
+/// Whether the base branch already has a later release record of the same
+/// cohort, as when a release is tagged late. Its state must not come back.
+fn has_newer_record_on_disk(root: &Path, published: &PublishedReleaseRecord) -> bool {
+	#[derive(Deserialize)]
+	struct RecordProjection {
+		created_at: String,
+		#[serde(default)]
+		cohort: Option<String>,
+	}
+
+	fs::read_dir(root.join(".monochange/releases"))
+		.into_iter()
+		.flatten()
+		.flatten()
+		.filter_map(|entry| fs::read_to_string(entry.path().join("release.json")).ok())
+		.filter_map(|text| serde_json::from_str::<RecordProjection>(&text).ok())
+		.any(|record| {
+			record.cohort == published.cohort && record.created_at > published.record.created_at
+		})
+}
+
+fn write_synced_file(root: &Path, relative: &Path, contents: &str) -> MonochangeResult<()> {
+	let absolute = root.join(relative);
+	let write = || {
+		if let Some(parent) = absolute.parent() {
+			fs::create_dir_all(parent)?;
+		}
+
+		fs::write(&absolute, contents)
+	};
+
+	write().map_err(|error| {
+		MonochangeError::Io(format!(
+			"failed to write synced file {}: {error}",
+			absolute.display()
+		))
+	})
+}
+
+fn remove_synced_file(root: &Path, relative: &Path) -> MonochangeResult<()> {
+	let absolute = root.join(relative);
+
+	fs::remove_file(&absolute).map_err(|error| {
+		MonochangeError::Io(format!(
+			"failed to remove synced file {}: {error}",
+			absolute.display()
+		))
 	})
 }
 
@@ -1250,9 +1549,10 @@ pub(crate) async fn execute_sync_release(
 /// disk. Callers validate every returned path before applying any update.
 fn plan_synced_manifest_versions(
 	root: &Path,
-	configuration: &WorkspaceConfiguration,
+	loaded: &LoadedWorkspaceConfiguration,
 	releases: &[PublishedReleaseRecord],
 ) -> MonochangeResult<Vec<FileUpdate>> {
+	let configuration = &loaded.configuration;
 	// Resolve highest released version per target id / package id across coalesced releases.
 	let mut target_versions = BTreeMap::<String, semver::Version>::new();
 	for published in releases {
@@ -1288,11 +1588,16 @@ fn plan_synced_manifest_versions(
 			.get("config_id")
 			.cloned()
 			.unwrap_or_else(|| package.id.clone());
-		let Some(released_version) = target_versions
-			.get(&config_id)
-			.or_else(|| target_versions.get(&package.name))
-			.or_else(|| target_versions.get(&package.id))
-		else {
+		let mut released_version = target_versions.get(&config_id);
+
+		// Another cohort can own a release target with this package's name.
+		if !loaded.has_cohorts() {
+			released_version = released_version
+				.or_else(|| target_versions.get(&package.name))
+				.or_else(|| target_versions.get(&package.id));
+		}
+
+		let Some(released_version) = released_version else {
 			continue;
 		};
 
@@ -1345,10 +1650,14 @@ fn plan_synced_manifest_versions(
 		compatibility_evidence: Vec::new(),
 	};
 
-	let manifest_updates = build_manifest_updates_parallel(&discovery.packages, &plan)?;
-	let dependency_sync_updates =
-		build_dependency_sync_updates(root, &discovery, &plan, &manifest_updates)?;
-	let manifest_updates = merge_file_updates(manifest_updates, dependency_sync_updates);
+	let manifest_updates = if loaded.has_cohorts() {
+		build_cohort_manifest_updates(root, loaded, &discovery, &plan)?
+	} else {
+		let manifest_updates = build_manifest_updates_parallel(&discovery.packages, &plan)?;
+		let dependency_sync_updates =
+			build_dependency_sync_updates(root, &discovery, &plan, &manifest_updates)?;
+		merge_file_updates(manifest_updates, dependency_sync_updates)
+	};
 	let versioned_file_updates = build_versioned_file_updates_with_base_updates(
 		root,
 		configuration,
@@ -1360,6 +1669,80 @@ fn plan_synced_manifest_versions(
 	let all_updates = merge_file_updates(manifest_updates, versioned_file_updates);
 
 	Ok(all_updates)
+}
+
+/// Build the manifest updates of every released cohort in one pass.
+///
+/// Like the release itself, each cohort updates its own manifests, and those of
+/// other cohorts only where a constraint excludes the new version. Updates to a
+/// shared Cargo workspace root build on each other.
+fn build_cohort_manifest_updates(
+	root: &Path,
+	loaded: &LoadedWorkspaceConfiguration,
+	discovery: &DiscoveryReport,
+	plan: &ReleasePlan,
+) -> MonochangeResult<Vec<FileUpdate>> {
+	let mut released_cohorts = Vec::new();
+	let mut updates = Vec::new();
+
+	for cohort in loaded.valid_concrete_cohort_ids() {
+		let mut discovery = discovery.clone();
+		discovery
+			.packages
+			.retain(|package| loaded.cohort_for_package(package_config_id(package)) == cohort);
+		let mut plan = plan.clone();
+		plan.decisions.retain(|decision| {
+			discovery
+				.packages
+				.iter()
+				.any(|package| package.id == decision.package_id)
+		});
+
+		if plan.decisions.is_empty() {
+			continue;
+		}
+
+		let own_manifests = discovery
+			.packages
+			.iter()
+			.map(|package| root.join(&package.manifest_path))
+			.collect::<BTreeSet<_>>();
+		updates.extend(
+			build_manifest_updates_parallel(&discovery.packages, &plan)?
+				.into_iter()
+				.filter(|update| own_manifests.contains(&root.join(&update.path))),
+		);
+		released_cohorts.push((cohort, discovery, plan));
+	}
+
+	let workspace_updates =
+		build_cargo_workspace_updates(root, &discovery.packages, plan, &updates)?;
+	updates = merge_file_updates(updates, workspace_updates);
+
+	for (cohort, cohort_discovery, plan) in &released_cohorts {
+		let cohort = parse_cohort(cohort)?;
+		let state = load_prerelease_state(root, &cohort)?;
+		let dependency_updates = build_dependency_sync_updates_for_configuration(
+			root,
+			&loaded.configuration,
+			cohort_discovery,
+			plan,
+			&updates,
+			true,
+			state.as_ref(),
+		)?;
+		updates = merge_file_updates(updates, dependency_updates);
+		let external =
+			build_external_constraint_updates(root, loaded, discovery, plan, &cohort, &updates)?;
+		updates = merge_file_updates(updates, external.updates);
+	}
+
+	// A package that inherits its version has nothing to change in its manifest.
+	updates.retain(|update| {
+		fs::read(root.join(&update.path)).map_or(true, |contents| contents != update.content)
+	});
+
+	Ok(updates)
 }
 
 fn insert_higher_version(
@@ -1375,6 +1758,46 @@ fn insert_higher_version(
 	}
 }
 
+/// Longest sync title in bytes. GitHub allows 256 characters, and GitLab, Gitea,
+/// and Forgejo allow 255.
+const MAX_SYNC_TITLE_BYTES: usize = 255;
+
+/// Render the sync title with every label in place of the cut id, so a title for
+/// one release is the same as without cohorts.
+///
+/// When the title is too long, it keeps the first labels that fit and counts the
+/// others. The request body always lists all of them.
+fn render_cohort_sync_title(template: &str, base: &str, labels: &[String]) -> String {
+	let render = |shown: usize| {
+		let list = |labels: &[String]| {
+			let list = labels
+				.iter()
+				.take(shown)
+				.map(String::as_str)
+				.collect::<Vec<_>>()
+				.join(", ");
+
+			if shown < labels.len() {
+				return format!("{list} and {} more", labels.len() - shown);
+			}
+
+			list
+		};
+		let versions = labels
+			.iter()
+			.map(|label| label.strip_prefix('v').unwrap_or(label).to_string())
+			.collect::<Vec<_>>();
+
+		render_cut_or_sync_title(template, &list(labels), base, Some(&list(&versions)))
+	};
+
+	(2..=labels.len())
+		.rev()
+		.map(render)
+		.find(|title| title.len() <= MAX_SYNC_TITLE_BYTES)
+		.unwrap_or_else(|| render(1))
+}
+
 /// Build the [`SourceChangeRequest`] for `OpenSyncRequest`.
 #[must_use]
 pub(crate) fn build_sync_change_request(
@@ -1382,18 +1805,22 @@ pub(crate) fn build_sync_change_request(
 	report: &SyncReleaseReport,
 ) -> SourceChangeRequest {
 	let sync = &source.pull_requests.sync;
-	let cut_id = report.cut_id.as_deref().unwrap_or("release");
-	let title = render_cut_or_sync_title(&sync.title, cut_id, &source.pull_requests.base, None);
+	let base = &source.pull_requests.base;
+	let labels = report.release_labels();
+	let title = if report.releases.is_empty() {
+		let cut_id = report.cut_id.as_deref().unwrap_or("release");
+		render_cut_or_sync_title(&sync.title, cut_id, base, None)
+	} else {
+		render_cohort_sync_title(&sync.title, base, &labels)
+	};
 	let mut body_lines = vec![
 		format!(
-			"Synchronizes published release bookkeeping for {} onto `{}`.",
-			report
-				.synced_tags
+			"Synchronizes published release bookkeeping for {} onto `{base}`.",
+			labels
 				.iter()
-				.map(|tag| format!("`{tag}`"))
+				.map(|label| format!("`{label}`"))
 				.collect::<Vec<_>>()
 				.join(", "),
-			source.pull_requests.base
 		),
 		String::new(),
 		format!("- Sync mode: `{}`", sync_mode_label(report.mode)),
@@ -1406,7 +1833,27 @@ pub(crate) fn build_sync_change_request(
 		format!("- Updated manifests: {}", report.updated_manifests.len()),
 	];
 
-	if !report.synced_commits.is_empty() {
+	if !report.releases.is_empty() {
+		body_lines.extend([
+			format!(
+				"- Created handoff changesets: {}",
+				report.created_handoff_changesets.len()
+			),
+			format!(
+				"- Updated prerelease states: {}",
+				report.updated_prerelease_states.len()
+			),
+			"- Synced releases:".to_string(),
+		]);
+		body_lines.extend(report.releases.iter().map(|release| {
+			format!(
+				"  - `{}` (cohort `{}`, commit `{}`)",
+				release.label(),
+				release.cohort,
+				crate::short_commit_sha(&release.commit),
+			)
+		}));
+	} else if !report.synced_commits.is_empty() {
 		body_lines.push(format!(
 			"- Tagged release commits: {}",
 			report
@@ -1491,7 +1938,7 @@ pub(crate) fn render_sync_release_report(
 				if report.synced_tags.is_empty() {
 					"none".to_string()
 				} else {
-					report.synced_tags.join(", ")
+					report.release_labels().join(", ")
 				}
 			)];
 			lines.push(format!(
@@ -1510,6 +1957,26 @@ pub(crate) fn render_sync_release_report(
 				"- updated manifests: {}",
 				report.updated_manifests.len()
 			));
+
+			if !report.releases.is_empty() {
+				lines.push(format!(
+					"- created handoff changesets: {}",
+					report.created_handoff_changesets.len()
+				));
+				lines.push(format!(
+					"- updated prerelease states: {}",
+					report.updated_prerelease_states.len()
+				));
+				lines.extend(report.releases.iter().map(|release| {
+					format!(
+						"- release: {} (cohort {}, commit {})",
+						release.label(),
+						release.cohort,
+						crate::short_commit_sha(&release.commit),
+					)
+				}));
+			}
+
 			Ok(lines.join("\n"))
 		}
 	}

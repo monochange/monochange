@@ -1,0 +1,20 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_sync.rs
+expression: diff_from_head(root)
+---
+D	.changeset/api-search.md
+A	.changeset/handoff-8abab201812d4df7.md
+D	.changeset/tool-export.md
+A	.monochange/releases/ba540ad69921b407/release.json
+A	.monochange/releases/backend-dcfaec42530a350f/release.json
+M	crates/api/CHANGELOG.md
+M	crates/api/Cargo.toml
+M	crates/tool/CHANGELOG.md
+M	crates/tool/Cargo.toml
+
++++ b/crates/api/Cargo.toml
+-version = "1.0.0"
++version = "1.1.0"
++++ b/crates/tool/Cargo.toml
+-version = "1.0.0"
++version = "1.1.0"

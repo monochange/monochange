@@ -3798,6 +3798,7 @@ fn hosted_commit_sync_release_supports_dry_run_and_merge_pr_additional_parents()
 		synced_record_paths: Vec::new(),
 		updated_manifests: Vec::new(),
 		changed_files: vec![PathBuf::from("CHANGELOG.md")],
+		..Default::default()
 	};
 	let request = SourceChangeRequest {
 		head_branch: "monochange/sync-release".to_string(),

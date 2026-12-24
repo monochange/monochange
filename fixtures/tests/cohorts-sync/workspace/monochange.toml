@@ -1,0 +1,37 @@
+[defaults]
+package_type = "cargo"
+
+[defaults.changelog]
+path = "{{ path }}/CHANGELOG.md"
+
+[package.api]
+path = "crates/api"
+tag = true
+release = true
+
+[package.sdk]
+path = "crates/sdk"
+tag = true
+release = true
+
+[package.tool]
+path = "crates/tool"
+tag = true
+release = true
+
+[cohort.backend]
+members = ["api"]
+
+[cohort.sdk]
+members = ["sdk"]
+
+[source]
+provider = "github"
+owner = "acme"
+repo = "cohorts-sync"
+
+[source.releases]
+branches = ["release/*"]
+
+[source.pull_requests]
+base = "main"
