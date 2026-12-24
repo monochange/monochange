@@ -63,8 +63,11 @@ pub(crate) struct ReleaseInputs<'a> {
 	pub(crate) cohort: &'a CohortSelector,
 	pub(crate) discovery: &'a DiscoveryReport,
 	pub(crate) plan: &'a ReleasePlan,
-	/// Path and contents of each changeset the release was planned from.
+	/// Path and contents of each on-disk changeset the release was planned from.
 	pub(crate) changesets: Vec<(&'a Path, &'a str)>,
+	/// Path and contents of each proven virtual changeset (such as an unsynced
+	/// handoff blob) the release was planned from without a file on disk.
+	pub(crate) virtual_changesets: Vec<(&'a Path, &'a str)>,
 	/// Files the plan writes, before lockfile commands add theirs.
 	pub(crate) planned_paths: Vec<PathBuf>,
 }
@@ -272,21 +275,38 @@ impl ReleaseInputs<'_> {
 	}
 
 	fn changesets_digest(&self) -> MonochangeResult<[u8; 32]> {
-		let mut changesets = self
-			.changesets
-			.iter()
-			.map(|(path, contents)| Ok((workspace_key(self.root, path)?, contents)))
-			.collect::<MonochangeResult<Vec<_>>>()?;
+		let mut changesets =
+			Vec::with_capacity(self.changesets.len() + self.virtual_changesets.len());
+
+		for (path, contents) in &self.changesets {
+			let key = workspace_key(self.root, path)?;
+			// The contents were read before, but maybe through a link.
+			if workspace_file(self.root, &key)?.is_none() {
+				return Err(uncovered(&key, "the changeset no longer exists"));
+			}
+			changesets.push((key, *contents));
+		}
+
+		for (path, contents) in &self.virtual_changesets {
+			let key = workspace_key(self.root, path)?;
+			// Virtual changesets come from validated git blobs and do not exist
+			// on disk, but symlinks or non-regular entries along the path (and
+			// unexpected regular files that should have been passed on disk)
+			// are still rejected.
+			if workspace_file(self.root, &key)?.is_some() {
+				return Err(uncovered(
+					&key,
+					"virtual changeset unexpectedly exists on disk",
+				));
+			}
+			changesets.push((key, *contents));
+		}
+
 		changesets.sort();
 		let mut digest = InputDigest::new("changesets");
 		digest.field(self.cohort.id());
 
 		for (path, contents) in changesets {
-			// The contents were read before, but maybe through a link.
-			if workspace_file(self.root, &path)?.is_none() {
-				return Err(uncovered(&path, "the changeset no longer exists"));
-			}
-
 			digest.field(&path);
 			digest.field(contents);
 		}

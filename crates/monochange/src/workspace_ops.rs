@@ -3154,6 +3154,7 @@ pub(crate) async fn prepare_release_execution_with_loaded_for_cohort(
 	build_file_diffs: bool,
 	allow_empty_changesets: bool,
 ) -> MonochangeResult<PreparedReleaseExecution> {
+	loaded.validate_interim_guards()?;
 	Box::pin(prepare_cohort_release_execution(
 		root,
 		loaded,
@@ -3177,6 +3178,7 @@ pub(crate) async fn preview_cohort_release_read_only(
 	loaded: &monochange_config::LoadedWorkspaceConfiguration,
 	cohort: &CohortSelector,
 ) -> MonochangeResult<PreparedReleaseExecution> {
+	loaded.validate_interim_guards()?;
 	Box::pin(prepare_cohort_release_execution(
 		root,
 		loaded,
@@ -3199,7 +3201,6 @@ async fn prepare_cohort_release_execution(
 	source_analysis: SourceAnalysis,
 ) -> MonochangeResult<PreparedReleaseExecution> {
 	let configuration = &loaded.configuration;
-	loaded.validate_interim_guards()?;
 	let cohorts_configured = loaded.has_cohorts();
 	let selected_cohort_id = cohort.id();
 	let mut phase_timings = Vec::new();
@@ -3248,8 +3249,75 @@ async fn prepare_cohort_release_execution(
 				allow_empty_changesets || prerelease_allows_empty_changesets || cohorts_configured,
 			)
 		})?;
-	let (stale_released_changeset_paths, all_changeset_paths) =
+	let (stale_released_changeset_paths, disk_changeset_paths) =
 		partition_unsynced_changeset_paths(root, discovered_changeset_paths, &unsynced_consumed);
+	let has_candidate_handoffs = cohorts_configured
+		&& (unsynced_published_releases
+			.iter()
+			.any(|published| !published.handoff_changesets.is_empty())
+			|| disk_changeset_paths.iter().any(|path| {
+				cohort_handoff::is_canonical_handoff_relative_path(
+					&normalize_workspace_relative_path(root, path),
+				)
+			}));
+	let durable_consumed_on_main = if has_candidate_handoffs {
+		release_cut::durable_consumed_changeset_paths_on_disk(root)?
+	} else {
+		BTreeSet::new()
+	};
+	let disk_changeset_paths = if durable_consumed_on_main.is_empty() {
+		disk_changeset_paths
+	} else {
+		disk_changeset_paths
+			.into_iter()
+			.filter(|path| {
+				let relative = normalize_workspace_relative_path(root, path);
+				!(cohort_handoff::is_canonical_handoff_relative_path(&relative)
+					&& durable_consumed_on_main.contains(&relative))
+			})
+			.collect()
+	};
+
+	// Build the shared changeset lookup context once with declared cohorts so
+	// invariant 5 (one cohort per changeset) is validated for every file.
+	let changeset_context = monochange_config::build_changeset_load_context_with_cohorts(
+		configuration,
+		&discovery.packages,
+		&loaded.cohorts,
+	);
+	let disk_changeset_sources =
+		measure_prepare_phase(&mut phase_timings, "read changeset files", || {
+			disk_changeset_paths
+				.iter()
+				.map(|path| Ok((path.clone(), read_changeset_source(path)?)))
+				.collect::<MonochangeResult<Vec<_>>>()
+		})?;
+	let virtual_handoffs = if cohorts_configured && !unsynced_published_releases.is_empty() {
+		let consumed_handoffs =
+			normalized_consumed_handoff_paths(root, &unsynced_consumed, &durable_consumed_on_main);
+		measure_async_prepare_phase(
+			&mut phase_timings,
+			"load unsynced handoff changesets",
+			collect_unsynced_handoff_changesets(
+				root,
+				configuration,
+				&unsynced_published_releases,
+				&consumed_handoffs,
+				&disk_changeset_sources,
+				&changeset_context,
+			),
+		)
+		.await?
+	} else {
+		Vec::new()
+	};
+	let virtual_changeset_paths = virtual_handoffs
+		.iter()
+		.map(|handoff| handoff.path.clone())
+		.collect::<BTreeSet<_>>();
+	let mut all_changeset_paths = disk_changeset_paths;
+	all_changeset_paths.extend(virtual_handoffs.iter().map(|handoff| handoff.path.clone()));
+	all_changeset_paths.sort();
 
 	if all_changeset_paths.is_empty()
 		&& !allow_empty_changesets
@@ -3292,30 +3360,23 @@ async fn prepare_cohort_release_execution(
 		spawn_changeset_contexts_load(root, initial_relative_paths)
 	});
 
-	// Build the shared changeset lookup context once with declared cohorts so
-	// invariant 5 (one cohort per changeset) is validated for every file.
-	let changeset_context = monochange_config::build_changeset_load_context_with_cohorts(
-		configuration,
-		&discovery.packages,
-		&loaded.cohorts,
-	);
-	let changeset_sources =
-		measure_prepare_phase(&mut phase_timings, "read changeset files", || {
-			all_changeset_paths
-				.iter()
-				.map(|path| Ok((path.clone(), read_changeset_source(path)?)))
-				.collect::<MonochangeResult<Vec<_>>>()
-		})?;
-	let all_loaded_changesets =
+	let mut all_loaded_changesets =
 		measure_prepare_phase(&mut phase_timings, "parse changeset files", || {
 			use rayon::prelude::*;
-			changeset_sources
+			disk_changeset_sources
 				.par_iter()
 				.map(|(path, contents)| {
 					load_changeset_contents_with_context(path, contents, &changeset_context)
 				})
 				.collect::<MonochangeResult<Vec<_>>>()
 		})?;
+	let mut changeset_sources = disk_changeset_sources;
+	for handoff in virtual_handoffs {
+		changeset_sources.push((handoff.path, handoff.contents));
+		all_loaded_changesets.push(handoff.loaded);
+	}
+	changeset_sources.sort_by(|left, right| left.0.cmp(&right.0));
+	all_loaded_changesets.sort_by(|left, right| left.path.cmp(&right.path));
 	let (changeset_paths, loaded_changesets): (
 		Vec<PathBuf>,
 		Vec<monochange_config::LoadedChangesetFile>,
@@ -3935,17 +3996,28 @@ async fn prepare_cohort_release_execution(
 	// caller that skips source analysis, renders no release request, so reading
 	// the inputs for one would be wasted.
 	let captured_inputs = if cohorts_configured && source_analysis == SourceAnalysis::Run {
+		let mut disk_changesets = Vec::new();
+		let mut virtual_changesets = Vec::new();
+
+		for (path, contents) in &changeset_sources {
+			if !changeset_paths.contains(path) {
+				continue;
+			}
+			if virtual_changeset_paths.contains(path) {
+				virtual_changesets.push((path.as_path(), contents.as_str()));
+			} else {
+				disk_changesets.push((path.as_path(), contents.as_str()));
+			}
+		}
+
 		CapturedInputs::capture(&ReleaseInputs {
 			root,
 			loaded,
 			cohort,
 			discovery: &discovery,
 			plan: &plan,
-			changesets: changeset_sources
-				.iter()
-				.filter(|(path, _)| changeset_paths.contains(path))
-				.map(|(path, contents)| (path.as_path(), contents.as_str()))
-				.collect(),
+			changesets: disk_changesets,
+			virtual_changesets,
 			planned_paths: base_updates
 				.iter()
 				.map(|update| update.path.clone())
@@ -4037,6 +4109,13 @@ async fn prepare_cohort_release_execution(
 	let mut deleted_changesets = Vec::new();
 
 	if !dry_run {
+		let (virtual_consumed_changeset_paths, disk_deletable_changeset_paths): (
+			Vec<PathBuf>,
+			Vec<PathBuf>,
+		) = deletable_changeset_paths
+			.iter()
+			.cloned()
+			.partition(|path| virtual_changeset_paths.contains(path));
 		let deletable_stale_changeset_paths = select_deletable_stale_changeset_paths(
 			root,
 			loaded,
@@ -4049,7 +4128,7 @@ async fn prepare_cohort_release_execution(
 			use rayon::prelude::*;
 
 			let should_apply_files = lockfile_commands.is_empty();
-			let should_delete_any_changesets = !deletable_changeset_paths.is_empty()
+			let should_delete_disk_changesets = !disk_deletable_changeset_paths.is_empty()
 				|| !deletable_stale_changeset_paths.is_empty();
 
 			let (apply_res, delete_res) = rayon::join(
@@ -4061,8 +4140,8 @@ async fn prepare_cohort_release_execution(
 					}
 				},
 				|| {
-					if should_delete_any_changesets {
-						deletable_changeset_paths
+					if should_delete_disk_changesets {
+						disk_deletable_changeset_paths
 							.par_iter()
 							.chain(deletable_stale_changeset_paths.par_iter())
 							.try_for_each(|path| delete_changeset_file(path))
@@ -4073,7 +4152,7 @@ async fn prepare_cohort_release_execution(
 			);
 			apply_res?;
 			delete_res?;
-			if should_delete_any_changesets {
+			if should_delete_disk_changesets || !virtual_consumed_changeset_paths.is_empty() {
 				deleted_changesets.extend(
 					deletable_changeset_paths
 						.iter()
@@ -4218,6 +4297,122 @@ fn normalize_workspace_relative_path(root: &Path, path: &Path) -> PathBuf {
 	}
 
 	cleaned
+}
+
+/// A validated virtual handoff changeset read from an unsynced published
+/// release commit that does not exist on disk yet.
+struct VirtualHandoffChangeset {
+	path: PathBuf,
+	contents: String,
+	loaded: monochange_config::LoadedChangesetFile,
+}
+
+/// Normalize the union of changeset paths already consumed by unsynced
+/// published releases and by durable release records already on `main`.
+fn normalized_consumed_handoff_paths(
+	root: &Path,
+	unsynced_consumed: &BTreeSet<PathBuf>,
+	durable_consumed_on_main: &BTreeSet<PathBuf>,
+) -> BTreeSet<PathBuf> {
+	unsynced_consumed
+		.iter()
+		.chain(durable_consumed_on_main.iter())
+		.map(|path| normalize_workspace_relative_path(root, path))
+		.collect()
+}
+
+/// Read, validate, and deduplicate canonical generated handoff changeset blobs
+/// referenced by unsynced published release records.
+///
+/// - Rejects any non-canonical or traversal path in `handoff_changesets`.
+/// - Skips handoffs already recorded in `consumed_handoffs` (from unsynced
+///   records or durable releases already on `main`).
+/// - Reads only regular file blobs at each record's release commit and verifies
+///   exact filename hash, canonical generated markdown, and changeset parsing.
+/// - Deduplicates identical disk and recorded copies, and fails clearly when a
+///   disk copy or another unsynced record holds conflicting content.
+async fn collect_unsynced_handoff_changesets(
+	root: &Path,
+	configuration: &monochange_core::WorkspaceConfiguration,
+	unsynced_published_releases: &[release_cut::PublishedReleaseRecord],
+	consumed_handoffs: &BTreeSet<PathBuf>,
+	disk_changeset_sources: &[(PathBuf, String)],
+	changeset_context: &monochange_config::ChangesetLoadContext<'_>,
+) -> MonochangeResult<Vec<VirtualHandoffChangeset>> {
+	let disk_by_relative =
+		map_from_entries(disk_changeset_sources.iter().map(|(path, contents)| {
+			(
+				normalize_workspace_relative_path(root, path),
+				contents.as_str(),
+			)
+		}));
+	let mut virtual_by_relative = BTreeMap::<PathBuf, (String, VirtualHandoffChangeset)>::new();
+
+	for published in unsynced_published_releases {
+		for raw_path in &published.handoff_changesets {
+			let (relative_path, file_name) = cohort_handoff::validate_canonical_handoff_path(
+				raw_path,
+				&published.tag_name,
+				&published.commit,
+			)?;
+
+			if consumed_handoffs.contains(&relative_path) {
+				continue;
+			}
+
+			let contents =
+				release_cut::read_unsynced_handoff_blob(root, &published.commit, &relative_path)
+					.await?;
+			let loaded_changeset = cohort_handoff::validate_generated_handoff_changeset(
+				root,
+				configuration,
+				&relative_path,
+				&file_name,
+				&contents,
+				changeset_context,
+			)?;
+
+			if let Some(disk_contents) = disk_by_relative.get(&relative_path) {
+				if *disk_contents == contents.as_str() {
+					continue;
+				}
+				return Err(MonochangeError::Config(format!(
+					"conflicting handoff changeset `{}`: working-tree file differs from blob recorded in unsynced release `{}` ({})",
+					relative_path.display(),
+					published.tag_name,
+					short_commit_sha(&published.commit),
+				)));
+			}
+
+			if let Some((first_tag, existing)) = virtual_by_relative.get(&relative_path) {
+				if existing.contents == contents {
+					continue;
+				}
+				return Err(MonochangeError::Config(format!(
+					"conflicting handoff changeset `{}` between unsynced releases `{first_tag}` and `{}`",
+					relative_path.display(),
+					published.tag_name,
+				)));
+			}
+
+			virtual_by_relative.insert(
+				relative_path.clone(),
+				(
+					published.tag_name.clone(),
+					VirtualHandoffChangeset {
+						path: root.join(&relative_path),
+						contents,
+						loaded: loaded_changeset,
+					},
+				),
+			);
+		}
+	}
+
+	Ok(virtual_by_relative
+		.into_values()
+		.map(|(_, handoff)| handoff)
+		.collect())
 }
 
 /// Partition discovered changeset paths into `(stale_released, pending)` using

@@ -288,6 +288,15 @@ impl Release {
 		changesets: &[(&str, &str)],
 		planned_paths: &[&str],
 	) -> Option<CapturedInputs> {
+		self.capture_with_virtual(changesets, &[], planned_paths)
+	}
+
+	fn capture_with_virtual(
+		&self,
+		changesets: &[(&str, &str)],
+		virtual_changesets: &[(&str, &str)],
+		planned_paths: &[&str],
+	) -> Option<CapturedInputs> {
 		CapturedInputs::capture(&ReleaseInputs {
 			root: self.tempdir.path(),
 			loaded: &self.loaded,
@@ -295,6 +304,10 @@ impl Release {
 			discovery: &self.discovery,
 			plan: &self.plan,
 			changesets: changesets
+				.iter()
+				.map(|(path, contents)| (Path::new(*path), *contents))
+				.collect(),
+			virtual_changesets: virtual_changesets
 				.iter()
 				.map(|(path, contents)| (Path::new(*path), *contents))
 				.collect(),
@@ -421,6 +434,59 @@ async fn changesets_must_be_files_of_the_workspace() {
 	for path in [".changeset/gone.md", ".changeset", "package.json/web.md"] {
 		assert!(release.capture(&[(path, "")], &[]).is_none(), "{path}");
 	}
+}
+
+#[tokio::test]
+async fn virtual_changesets_match_on_disk_digests_and_reject_unsafe_or_existing_paths() {
+	let release = Release::new().await;
+	let handoff_path = ".changeset/handoff-0123456789abcdef.md";
+	let handoff_body =
+		"---\nweb:\n  bump: patch\n  caused_by:\n    - api\n---\n\n# Updated `api` to 1.1.0\n";
+
+	// Missing disk changeset in `changesets` is still rejected.
+	assert!(
+		release
+			.capture(&[(handoff_path, handoff_body)], &[])
+			.is_none()
+	);
+
+	// Proven virtual changeset not on disk is covered in the fingerprint.
+	let virtual_fp = release
+		.capture_with_virtual(&[], &[(handoff_path, handoff_body)], &[])
+		.expect("virtual handoff should fingerprint")
+		.fingerprint;
+	let empty_fp = release.fingerprint(&[], &[]);
+	assert_ne!(virtual_fp.changesets(), empty_fp.changesets());
+	assert_eq!(virtual_fp.writes(), empty_fp.writes());
+
+	// Changing virtual handoff contents changes the changesets digest.
+	let changed_fp = release
+		.capture_with_virtual(&[], &[(handoff_path, "different\n")], &[])
+		.expect("changed virtual handoff should fingerprint")
+		.fingerprint;
+	assert_ne!(virtual_fp.changesets(), changed_fp.changesets());
+
+	// Unsafe virtual paths and existing disk files passed as virtual are rejected.
+	for invalid in [
+		"../outside.md",
+		"/outside.md",
+		".changeset",
+		"package.json/handoff.md",
+		".changeset/web.md",
+	] {
+		assert!(
+			release
+				.capture_with_virtual(&[], &[(invalid, handoff_body)], &[])
+				.is_none(),
+			"{invalid}"
+		);
+	}
+
+	// Materializing the exact same file on disk and passing it as an on-disk
+	// changeset produces the exact same fingerprint as before sync.
+	release.write(handoff_path, handoff_body);
+	let disk_fp = release.fingerprint(&[(handoff_path, handoff_body)], &[]);
+	assert_eq!(disk_fp, virtual_fp);
 }
 
 const RECORDS: &str = ".monochange/releases";

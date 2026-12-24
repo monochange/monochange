@@ -2464,3 +2464,231 @@ fn cut_execution_context_clears_numbered_refresh_target_when_cohort_changes() {
 	assert_eq!(context.cut_base_commit, None);
 	assert!(!context.active_cut_pr_checked);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn read_unsynced_handoff_blob_reads_exact_bytes_and_rejects_unsafe_entries() {
+	let repo = init_git_repo();
+	let root = repo.path();
+
+	let exact_contents =
+		"---\nweb:\n  bump: patch\n  caused_by:\n    - api\n---\n\n# Updated `api` to 1.1.0\n";
+	let handoff_rel = PathBuf::from(".changeset/handoff-0123456789abcdef.md");
+	write_and_commit(
+		root,
+		".changeset/handoff-0123456789abcdef.md",
+		exact_contents,
+		"add handoff",
+	);
+	let valid_commit = git_rev(root, "HEAD");
+
+	// Exact bytes including trailing newline are preserved for both 100644 and 100755 blobs.
+	let read = read_unsynced_handoff_blob(root, &valid_commit, &handoff_rel)
+		.await
+		.expect("read exact handoff blob");
+	assert_eq!(read, exact_contents);
+
+	// A path that resolves to the same workspace file but differs from the
+	// normalized Git entry path must be refused as a mismatched regular blob.
+	let dot_path_err = read_unsynced_handoff_blob(
+		root,
+		&valid_commit,
+		Path::new("./.changeset/handoff-0123456789abcdef.md"),
+	)
+	.await
+	.expect_err("dot-prefixed Git path mismatch must be refused")
+	.to_string();
+	assert!(
+		dot_path_err.contains("expected a regular file blob")
+			&& dot_path_err.contains("found `100644 blob`"),
+		"{dot_path_err}"
+	);
+
+	run_git(
+		root,
+		&[
+			"update-index",
+			"--chmod=+x",
+			".changeset/handoff-0123456789abcdef.md",
+		],
+	);
+	run_git(root, &["commit", "-m", "mark handoff executable"]);
+	let exec_commit = git_rev(root, "HEAD");
+	let read_exec = read_unsynced_handoff_blob(root, &exec_commit, &handoff_rel)
+		.await
+		.expect("read 100755 executable handoff blob");
+	assert_eq!(read_exec, exact_contents);
+
+	// Invalid commit SHA exercises the `git ls-tree` failure path.
+	let invalid_commit_err = read_unsynced_handoff_blob(
+		root,
+		"deadbeefdeadbeefdeadbeefdeadbeefdeadbeef",
+		&handoff_rel,
+	)
+	.await
+	.expect_err("invalid commit must fail")
+	.to_string();
+	assert!(
+		invalid_commit_err.contains("failed to inspect handoff changeset"),
+		"{invalid_commit_err}"
+	);
+
+	// Missing blob fails clearly.
+	let missing_err = read_unsynced_handoff_blob(
+		root,
+		&valid_commit,
+		Path::new(".changeset/handoff-ffffffffffffffff.md"),
+	)
+	.await
+	.expect_err("missing blob must fail")
+	.to_string();
+	assert!(missing_err.contains("was not found"), "{missing_err}");
+
+	// Traversal path fails before touching git.
+	assert!(
+		read_unsynced_handoff_blob(root, &valid_commit, Path::new("../outside.md"))
+			.await
+			.is_err()
+	);
+
+	// Directory/tree entry fails clearly.
+	let tree_err = read_unsynced_handoff_blob(root, &valid_commit, Path::new(".changeset"))
+		.await
+		.expect_err("tree entry must fail")
+		.to_string();
+	assert!(
+		tree_err.contains("expected a regular file blob"),
+		"{tree_err}"
+	);
+
+	// Non-UTF-8 blob fails clearly.
+	std::fs::write(
+		root.join(".changeset/handoff-1111111111111111.md"),
+		[0xff_u8, 0xfe, 0x00],
+	)
+	.expect("write invalid utf8");
+	run_git(root, &["add", ".changeset/handoff-1111111111111111.md"]);
+	run_git(root, &["commit", "-m", "add binary blob"]);
+	let binary_commit = git_rev(root, "HEAD");
+	let utf8_err = read_unsynced_handoff_blob(
+		root,
+		&binary_commit,
+		Path::new(".changeset/handoff-1111111111111111.md"),
+	)
+	.await
+	.expect_err("binary blob must fail")
+	.to_string();
+	assert!(utf8_err.contains("not valid UTF-8"), "{utf8_err}");
+
+	// Symlink (120000) blob in git tree is rejected.
+	#[cfg(unix)]
+	{
+		std::os::unix::fs::symlink(
+			"../README.md",
+			root.join(".changeset/handoff-2222222222222222.md"),
+		)
+		.expect("create symlink");
+		run_git(root, &["add", ".changeset/handoff-2222222222222222.md"]);
+		run_git(root, &["commit", "-m", "add symlink handoff"]);
+		let symlink_commit = git_rev(root, "HEAD");
+		let symlink_err = read_unsynced_handoff_blob(
+			root,
+			&symlink_commit,
+			Path::new(".changeset/handoff-2222222222222222.md"),
+		)
+		.await
+		.expect_err("git symlink blob must fail")
+		.to_string();
+		assert!(
+			symlink_err.contains("expected a regular file blob"),
+			"{symlink_err}"
+		);
+	}
+}
+
+#[test]
+fn durable_consumed_changeset_paths_on_disk_reads_records_and_errors_on_corrupt_or_unreadable() {
+	let dir = tempdir().expect("tempdir");
+	let root = dir.path();
+
+	// Missing `.monochange/releases` returns empty.
+	assert!(
+		durable_consumed_changeset_paths_on_disk(root)
+			.expect("missing releases dir")
+			.is_empty()
+	);
+
+	// Entries without `release.json` (plain files or empty dirs) and old records
+	// omitting `deleted_changesets` are allowed.
+	let rel_a = root.join(".monochange/releases/frontend-aaaa/release.json");
+	std::fs::create_dir_all(rel_a.parent().expect("parent")).expect("mkdir");
+	std::fs::write(
+		&rel_a,
+		serde_json::json!({
+			"deleted_changesets": [
+				".changeset/handoff-0123456789abcdef.md",
+				root.join(".changeset/handoff-fedcba9876543210.md"),
+				"../escape.md"
+			]
+		})
+		.to_string(),
+	)
+	.expect("write record a");
+	std::fs::write(root.join(".monochange/releases/README.md"), "notes").expect("write readme");
+	std::fs::create_dir_all(root.join(".monochange/releases/empty-entry")).expect("mkdir empty");
+	let legacy = root.join(".monochange/releases/legacy-bbbb/release.json");
+	std::fs::create_dir_all(legacy.parent().expect("parent")).expect("mkdir legacy");
+	std::fs::write(&legacy, "{}").expect("write legacy record without deleted_changesets");
+
+	let consumed =
+		durable_consumed_changeset_paths_on_disk(root).expect("valid durable records should parse");
+	assert_eq!(
+		consumed,
+		BTreeSet::from([
+			PathBuf::from(".changeset/handoff-0123456789abcdef.md"),
+			PathBuf::from(".changeset/handoff-fedcba9876543210.md"),
+		])
+	);
+
+	// Malformed `release.json` returns an actionable error instead of silently
+	// treating it as unconsumed.
+	let corrupt = root.join(".monochange/releases/corrupt/release.json");
+	std::fs::create_dir_all(corrupt.parent().expect("parent")).expect("mkdir corrupt");
+	std::fs::write(&corrupt, "not json").expect("write corrupt");
+	let parse_err = durable_consumed_changeset_paths_on_disk(root)
+		.expect_err("corrupt release.json must error")
+		.to_string();
+	assert!(
+		parse_err.contains("failed to parse durable release record")
+			&& parse_err.contains("corrupt/release.json"),
+		"{parse_err}"
+	);
+	std::fs::remove_dir_all(corrupt.parent().expect("parent")).expect("cleanup corrupt");
+
+	// Unreadable `release.json` (directory at the file path) returns an actionable IO error.
+	let unreadable = root.join(".monochange/releases/unreadable/release.json");
+	std::fs::create_dir_all(&unreadable).expect("mkdir unreadable release.json");
+	let io_err = durable_consumed_changeset_paths_on_disk(root)
+		.expect_err("unreadable release.json must error")
+		.to_string();
+	assert!(
+		io_err.contains("failed to read durable release record")
+			&& io_err.contains("unreadable/release.json"),
+		"{io_err}"
+	);
+
+	// `.monochange/releases` being a regular file instead of a directory returns
+	// an actionable IO error rather than silently treating it as empty.
+	let file_dir = tempdir().expect("file_dir tempdir");
+	let file_root = file_dir.path();
+	std::fs::create_dir_all(file_root.join(".monochange")).expect("mkdir .monochange");
+	std::fs::write(file_root.join(".monochange/releases"), "not a directory")
+		.expect("write regular file at .monochange/releases");
+	let dir_err = durable_consumed_changeset_paths_on_disk(file_root)
+		.expect_err(".monochange/releases file must error")
+		.to_string();
+	assert!(
+		dir_err.contains("failed to read durable release records directory")
+			&& dir_err.contains(".monochange/releases"),
+		"{dir_err}"
+	);
+}

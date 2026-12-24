@@ -10,14 +10,19 @@ use std::collections::BTreeSet;
 use std::path::Path;
 use std::path::PathBuf;
 
+use monochange_config::ChangesetLoadContext;
+use monochange_config::LoadedChangesetFile;
 use monochange_config::LoadedWorkspaceConfiguration;
+use monochange_config::load_changeset_contents_with_context;
 use monochange_core::BumpSeverity;
+use monochange_core::ChangesetTargetKind;
 use monochange_core::DiscoveryReport;
 use monochange_core::Ecosystem;
 use monochange_core::MonochangeError;
 use monochange_core::MonochangeResult;
 use monochange_core::PackageRecord;
 use monochange_core::ReleasePlan;
+use monochange_core::WorkspaceConfiguration;
 use monochange_core::cohort::CohortSelector;
 use monochange_core::cohort::CrossCohortBumps;
 use monochange_graph::CohortHandoff;
@@ -125,23 +130,13 @@ pub(crate) fn build_handoff_changesets(
 				.iter()
 				.map(ToString::to_string)
 				.collect::<Vec<_>>();
-			let mut contents = String::from("---\n");
-
-			for dependent in dependents {
-				push_change_target_markdown(
-					&mut contents,
-					&loaded.configuration,
-					dependent,
-					BumpSeverity::Patch,
-					None,
-					None,
-					&caused_by,
-				)?;
-			}
-
-			let summary = format!("---\n\n# Updated `{source}` to {version}\n");
-			contents.push_str(&summary);
-			let file_name = handoff_changeset_file_name(content_hash(contents.as_bytes()));
+			let (file_name, contents) = render_handoff_changeset_markdown(
+				&loaded.configuration,
+				&dependents,
+				&caused_by,
+				source,
+				version,
+			)?;
 
 			Ok(FileUpdate {
 				path: root.join(".changeset").join(file_name),
@@ -152,6 +147,194 @@ pub(crate) fn build_handoff_changesets(
 
 	// Merging orders the updates by path.
 	Ok(merge_file_updates(updates, Vec::new()))
+}
+
+/// Render the canonical filename and markdown contents for a generated handoff
+/// changeset.
+///
+/// Both handoff generation and unsynced handoff blob validation use this
+/// helper so recorded blobs must match the exact canonical generator output.
+pub(crate) fn render_handoff_changeset_markdown(
+	configuration: &WorkspaceConfiguration,
+	dependents: &BTreeSet<&str>,
+	caused_by: &[String],
+	source: &str,
+	version: &Version,
+) -> MonochangeResult<(String, String)> {
+	let mut contents = String::from("---\n");
+
+	for dependent in dependents {
+		push_change_target_markdown(
+			&mut contents,
+			configuration,
+			dependent,
+			BumpSeverity::Patch,
+			None,
+			None,
+			caused_by,
+		)?;
+	}
+
+	let summary = format!("---\n\n# Updated `{source}` to {version}\n");
+	contents.push_str(&summary);
+	let file_name = handoff_changeset_file_name(content_hash(contents.as_bytes()));
+
+	Ok((file_name, contents))
+}
+
+/// Return `true` when `relative` is a canonical `.changeset/handoff-<16 hex>.md`
+/// path directly inside `.changeset/`.
+#[must_use]
+pub(crate) fn is_canonical_handoff_relative_path(relative: &Path) -> bool {
+	relative
+		.to_str()
+		.is_some_and(|raw| parse_canonical_handoff_file_name(raw).is_some())
+}
+
+fn parse_canonical_handoff_file_name(raw_path: &str) -> Option<&str> {
+	let hash = raw_path
+		.strip_prefix(".changeset/handoff-")?
+		.strip_suffix(".md")?;
+
+	if hash.len() == 16
+		&& hash
+			.bytes()
+			.all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+	{
+		raw_path.strip_prefix(".changeset/")
+	} else {
+		None
+	}
+}
+
+/// Validate that `raw_path` recorded in an unsynced release record is a safe
+/// canonical `.changeset/handoff-<16 lowercase hex>.md` path with no traversal,
+/// subdirectories, absolute prefix, or arbitrary filenames.
+///
+/// Returns `(relative_path, file_name)`.
+pub(crate) fn validate_canonical_handoff_path(
+	raw_path: &str,
+	tag_name: &str,
+	commit: &str,
+) -> MonochangeResult<(PathBuf, String)> {
+	let Some(file_name) = parse_canonical_handoff_file_name(raw_path) else {
+		return Err(MonochangeError::Config(format!(
+			"unsynced release `{tag_name}` ({}) lists invalid handoff changeset path `{raw_path}`; expected canonical `.changeset/handoff-<16 lowercase hex>.md`",
+			crate::short_commit_sha(commit),
+		)));
+	};
+
+	Ok((PathBuf::from(raw_path), file_name.to_string()))
+}
+
+/// Validate a handoff blob read from an unsynced release commit against the
+/// canonical handoff generator and the workspace changeset parser.
+///
+/// Rejects filename hash mismatches, non-canonical markdown, non-patch or
+/// prerelease handoffs, missing/inconsistent `caused_by`, extra body details,
+/// unknown targets, and cross-cohort targets.
+pub(crate) fn validate_generated_handoff_changeset(
+	root: &Path,
+	configuration: &WorkspaceConfiguration,
+	relative_path: &Path,
+	file_name: &str,
+	contents: &str,
+	changeset_context: &ChangesetLoadContext<'_>,
+) -> MonochangeResult<LoadedChangesetFile> {
+	let expected_hash_file_name = handoff_changeset_file_name(content_hash(contents.as_bytes()));
+
+	if expected_hash_file_name != file_name {
+		return Err(MonochangeError::Config(format!(
+			"unsynced handoff changeset `{}` content hash does not match its filename (expected `{expected_hash_file_name}`)",
+			relative_path.display(),
+		)));
+	}
+
+	let virtual_path = root.join(relative_path);
+	let loaded = load_changeset_contents_with_context(&virtual_path, contents, changeset_context)?;
+
+	let Some(first_target) = loaded.targets.first() else {
+		return Err(MonochangeError::Config(format!(
+			"unsynced handoff changeset `{}` does not match canonical generated handoff format",
+			relative_path.display(),
+		)));
+	};
+	if loaded.details.is_some() {
+		return Err(MonochangeError::Config(format!(
+			"unsynced handoff changeset `{}` does not match canonical generated handoff format",
+			relative_path.display(),
+		)));
+	}
+
+	let first_caused_by = &first_target.caused_by;
+	let Some(source) = first_caused_by.first().map(String::as_str) else {
+		return Err(MonochangeError::Config(format!(
+			"unsynced handoff changeset `{}` is missing `caused_by` metadata",
+			relative_path.display(),
+		)));
+	};
+
+	let mut dependents = BTreeSet::new();
+
+	for target in &loaded.targets {
+		if target.kind != ChangesetTargetKind::Package
+			|| target.bump != Some(BumpSeverity::Patch)
+			|| target.explicit_version.is_some()
+			|| target.change_type.is_some()
+			|| !target.evidence_refs.is_empty()
+			|| target.caused_by != *first_caused_by
+		{
+			return Err(MonochangeError::Config(format!(
+				"unsynced handoff changeset `{}` contains non-canonical target metadata for `{}`",
+				relative_path.display(),
+				target.id,
+			)));
+		}
+
+		dependents.insert(target.id.as_str());
+	}
+
+	let expected_summary_prefix = format!("Updated `{source}` to ");
+	let version_str = loaded
+		.summary
+		.as_deref()
+		.and_then(|summary| summary.strip_prefix(&expected_summary_prefix))
+		.ok_or_else(|| {
+			MonochangeError::Config(format!(
+				"unsynced handoff changeset `{}` does not match canonical summary `# Updated `{source}` to <version>`",
+				relative_path.display(),
+			))
+		})?;
+	let version = Version::parse(version_str).map_err(|error| {
+		MonochangeError::Config(format!(
+			"unsynced handoff changeset `{}` has invalid release version `{version_str}`: {error}",
+			relative_path.display(),
+		))
+	})?;
+
+	if !version.pre.is_empty() {
+		return Err(MonochangeError::Config(format!(
+			"unsynced handoff changeset `{}` must not reference prerelease version `{version}`",
+			relative_path.display(),
+		)));
+	}
+
+	let (_, rendered_contents) = render_handoff_changeset_markdown(
+		configuration,
+		&dependents,
+		first_caused_by,
+		source,
+		&version,
+	)?;
+
+	if rendered_contents != contents {
+		return Err(MonochangeError::Config(format!(
+			"unsynced handoff changeset `{}` does not match canonical generated handoff contents",
+			relative_path.display(),
+		)));
+	}
+
+	Ok(loaded)
 }
 
 /// Restore `[workspace.package].version` where packages of another cohort
