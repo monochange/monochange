@@ -15,11 +15,13 @@ use monochange_config::build_changeset_load_context_with_cohorts;
 use monochange_config::load_changeset_contents_with_context;
 use monochange_core::BumpSeverity;
 use monochange_core::CommitMessage;
+use monochange_core::DependencySyncChange;
 use monochange_core::DiscoveryReport;
 use monochange_core::MonochangeError;
 use monochange_core::MonochangeResult;
 use monochange_core::PackagePathMatch;
 use monochange_core::PackagePathMatcher;
+use monochange_core::PackageRecord;
 use monochange_core::ReleaseDecision;
 use monochange_core::ReleasePlan;
 use monochange_core::ReleaseRecord;
@@ -63,6 +65,11 @@ use crate::git_support::git_stage_paths;
 use crate::release_artifacts::ReleasePaths;
 use crate::release_artifacts::build_manifest_updates_parallel;
 use crate::release_artifacts::load_sorted_tags;
+use crate::sync::apply_sync_changes;
+use crate::sync::dependency_constraints;
+use crate::sync::read_manifest;
+use crate::sync::sync_context_error;
+use crate::sync::workspace_go_module_paths;
 use crate::untagged_cut::UntaggedCut;
 use crate::versioned_files::build_versioned_file_updates_with_base_updates;
 use crate::versioning_state::ResolvedReleaseValues;
@@ -73,6 +80,7 @@ use crate::workspace_ops::load_prerelease_state;
 use crate::workspace_ops::merge_file_updates;
 use crate::workspace_ops::normalized_consumed_handoff_paths;
 use crate::workspace_ops::package_config_id;
+use crate::workspace_ops::text_contents_by_path;
 
 /// A published release tag discovered outside `HEAD`'s synced history.
 #[derive(Debug, Clone, Eq, PartialEq)]
@@ -1657,7 +1665,8 @@ fn plan_synced_manifest_versions(
 		});
 	}
 
-	if decisions.is_empty() {
+	// A release can raise constraints of packages whose version is only in tags.
+	if decisions.is_empty() && !loaded.has_cohorts() {
 		return Ok(Vec::new());
 	}
 
@@ -1671,7 +1680,7 @@ fn plan_synced_manifest_versions(
 	};
 
 	let manifest_updates = if loaded.has_cohorts() {
-		build_cohort_manifest_updates(root, loaded, &discovery, &plan)?
+		build_cohort_manifest_updates(root, loaded, &discovery, &plan, releases)?
 	} else {
 		let manifest_updates = build_manifest_updates_parallel(&discovery.packages, &plan)?;
 		let dependency_sync_updates =
@@ -1701,6 +1710,7 @@ fn build_cohort_manifest_updates(
 	loaded: &LoadedWorkspaceConfiguration,
 	discovery: &DiscoveryReport,
 	plan: &ReleasePlan,
+	releases: &[PublishedReleaseRecord],
 ) -> MonochangeResult<Vec<FileUpdate>> {
 	let mut released_cohorts = Vec::new();
 	let mut updates = Vec::new();
@@ -1738,6 +1748,9 @@ fn build_cohort_manifest_updates(
 	let workspace_updates =
 		build_cargo_workspace_updates(root, &discovery.packages, plan, &updates)?;
 	updates = merge_file_updates(updates, workspace_updates);
+	let released_constraints =
+		build_released_constraint_updates(root, loaded, discovery, releases, &updates)?;
+	updates = merge_file_updates(updates, released_constraints);
 
 	for (cohort, cohort_discovery, plan) in &released_cohorts {
 		let cohort = parse_cohort(cohort)?;
@@ -1761,6 +1774,108 @@ fn build_cohort_manifest_updates(
 	updates.retain(|update| {
 		fs::read(root.join(&update.path)).map_or(true, |contents| contents != update.content)
 	});
+
+	Ok(updates)
+}
+
+/// Replay the constraints on other cohorts' packages that each release changed
+/// in its own manifests.
+///
+/// The release commit is compared with its parent. A constraint that the base
+/// branch changed since the release was cut stays as it is.
+fn build_released_constraint_updates(
+	root: &Path,
+	loaded: &LoadedWorkspaceConfiguration,
+	discovery: &DiscoveryReport,
+	releases: &[PublishedReleaseRecord],
+	base_updates: &[FileUpdate],
+) -> MonochangeResult<Vec<FileUpdate>> {
+	let contents_by_path = text_contents_by_path(root, base_updates);
+	let go_module_paths = workspace_go_module_paths(discovery);
+	let cohort_of = |package: &PackageRecord| loaded.cohort_for_package(package_config_id(package));
+	let mut updates = Vec::new();
+
+	for package in &discovery.packages {
+		let cohort = cohort_of(package);
+		let external_names = discovery
+			.packages
+			.iter()
+			.filter(|other| other.ecosystem == package.ecosystem && cohort_of(other) != cohort)
+			.map(|other| other.name.clone())
+			.collect::<BTreeSet<_>>();
+		let relative = repository_relative_path(root, &package.manifest_path, "sync a manifest")?;
+		let relative = relative.to_string_lossy().replace('\\', "/");
+		// Oldest release first: its parent, then the release itself.
+		let objects = releases
+			.iter()
+			.filter(|published| published.cohort.as_deref().unwrap_or(DEFAULT_COHORT_ID) == cohort)
+			.flat_map(|PublishedReleaseRecord { commit, .. }| {
+				[
+					format!("{commit}^:{relative}"),
+					format!("{commit}:{relative}"),
+				]
+			})
+			.collect::<Vec<_>>();
+
+		if external_names.is_empty() || objects.is_empty() {
+			continue;
+		}
+
+		let path = root.join(&package.manifest_path);
+		let contents = contents_by_path
+			.get(&path)
+			.cloned()
+			.map_or_else(|| read_manifest(&path), Ok)?;
+		let constraints = |contents: &str| {
+			dependency_constraints(
+				contents,
+				package.ecosystem,
+				&external_names,
+				&go_module_paths,
+			)
+			.map_err(|error| sync_context_error("detect", package.ecosystem, &path, &error))
+		};
+		let current = constraints(&contents)?;
+		let mut replayed = BTreeMap::<String, BTreeSet<String>>::new();
+
+		for texts in read_git_texts(root, &objects, u64::MAX)?.chunks_exact(2) {
+			let [Some(before), Some(after)] = texts else {
+				continue;
+			};
+			let before = constraints(before)?;
+
+			for (name, released) in constraints(after)? {
+				let previous = before.get(&name);
+				let changed = previous.is_some_and(|previous| *previous != released);
+
+				// A later release can start from `main` or from the earlier one.
+				if changed && (current.get(&name) == previous || replayed.get(&name) == previous) {
+					replayed.insert(name, released);
+				}
+			}
+		}
+
+		// A release writes the same constraint in every section.
+		let changes = replayed
+			.into_iter()
+			.filter(|(_, released)| released.len() == 1)
+			.flat_map(|(name, released)| {
+				released.into_iter().map(move |new_value| {
+					DependencySyncChange {
+						dependency_name: name.clone(),
+						section: String::new(),
+						old_value: String::new(),
+						new_value,
+					}
+				})
+			})
+			.collect::<Vec<_>>();
+
+		if !changes.is_empty() {
+			let content = apply_sync_changes(&contents, &changes, package.ecosystem)?.into_bytes();
+			updates.push(FileUpdate { path, content });
+		}
+	}
 
 	Ok(updates)
 }

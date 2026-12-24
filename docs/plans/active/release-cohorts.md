@@ -20,7 +20,6 @@
 
 **Remaining**
 
-- Replay constraints that the consumer raised. See the known limits.
 - Release `monochange/actions` with the cohort inputs and the `release-pr` fix.
 - Close the last window of the hosted backend. The app reads the frozen branch again right before it replaces it, but GitHub's refs API cannot make the update conditional, so a merge between these two requests is still overwritten. GraphQL `updateRefs` with `beforeOid` could close it.
 
@@ -222,6 +221,8 @@ The **consuming** cohort chooses a policy with `[cohort.<id>].cross_cohort_bumps
 
 A cohort never writes another cohort's version, so writing the upstream manifest in the consumer's release was not an option.
 
+The sync replays the constraints that a release raised. It compares each release commit with its parent, and applies a changed constraint on another cohort's package only when `main` still has the parent's value. A constraint that someone changed on `main` since the cut therefore stays.
+
 ## Conflicts between concurrent cohort PRs
 
 Each cohort's release commit writes a set _W_:
@@ -293,9 +294,8 @@ Known limits:
 - `cohorts affected` selects a cut cohort when its next release would change, not when only the banner's commit count would.
 - `--cohort all --dry-run` plans from the checked-out commit and ignores `source_commit = "latest_green"`.
 
-Found by the L12 scenarios. Both need a design decision:
+Found by the L12 scenarios, and needs a design decision:
 
-- **The sync does not replay a constraint that the consumer's own release raised.** `main` ends up with the consumer's published version, but with its old, lower constraint. `cohorts_sync__consumed_handoff_diff.snap` pins this.
 - **The sync does not update the `versioned_files` of a group.** `plan_synced_manifest_versions` builds a plan without groups, so those files keep the old version on `main` until the group's next release. This also happens without cohorts, and did before them.
 
 ## Post-merge, tagging, publishing, deploying

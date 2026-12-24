@@ -4220,6 +4220,113 @@ async fn cohort_sync_ignores_a_package_that_shares_another_cohorts_target_name()
 	);
 }
 
+/// The manifest of `tool`, which depends on the `sdk-core` of another cohort.
+fn tool_manifest(version: &str, sdk_core: &str) -> String {
+	format!(
+		"[package]\nname = \"tool\"\nversion = \"{version}\"\n\n[dependencies]\nsdk-core = {{ path = \"../sdk-core\", version = \"{sdk_core}\" }}\n"
+	)
+}
+
+/// Release `tool` with the constraint `sdk_core`, from the checked-out commit.
+fn publish_tool(root: &Path, version: &str, sdk_core: &str) {
+	publish_cohort_release(
+		root,
+		"tool",
+		None,
+		version,
+		&format!("2026-06-01T0{}:00:00Z", version.as_bytes()[2] - b'0'),
+		Vec::new(),
+		&[(TOOL_MANIFEST, Some(&tool_manifest(version, sdk_core)))],
+	);
+}
+
+const TOOL_MANIFEST: &str = "crates/tool/Cargo.toml";
+
+/// Two unsynced releases of `tool` raised its constraint on `sdk-core`, or left
+/// it alone.
+#[tokio::test(flavor = "multi_thread")]
+async fn cohort_sync_replays_the_constraints_that_releases_changed() {
+	for (case, released, expected) in [
+		("both from main", ["1.1.0", "1.2.0"], "1.2.0"),
+		("second from first", ["1.1.0", "1.2.0"], "1.2.0"),
+		("only the first", ["1.1.0", "1.1.0"], "1.1.0"),
+		("no change", ["1.0.0", "1.0.0"], "1.0.0"),
+		("changed on main", ["1.1.0", "1.2.0"], ">=1, <3"),
+		("newer major", ["1.1.0", "1.2.0"], "2.0.0"),
+	] {
+		let (repo, _) = init_cohort_repo();
+		let root = repo.path();
+		commit_files(root, &[(TOOL_MANIFEST, &tool_manifest("1.0.0", "1.0.0"))]);
+		publish_tool(root, "1.1.0", released[0]);
+
+		if matches!(case, "second from first" | "only the first") {
+			run_git(root, &["checkout", "release/tool/v1.1.0"]);
+		}
+
+		publish_tool(root, "1.2.0", released[1]);
+
+		if case == "changed on main" {
+			commit_files(root, &[(TOOL_MANIFEST, &tool_manifest("1.0.0", expected))]);
+		}
+
+		if case == "newer major" {
+			publish_cohort_release(
+				root,
+				"sdk-core",
+				Some("sdk-release"),
+				"2.0.0",
+				"2026-06-02T00:00:00Z",
+				Vec::new(),
+				&[],
+			);
+		}
+
+		sync_cohorts(root)
+			.await
+			.unwrap_or_else(|error| panic!("{case}: {error}"));
+
+		assert_eq!(
+			std::fs::read_to_string(root.join(TOOL_MANIFEST)).unwrap(),
+			tool_manifest("1.2.0", expected),
+			"{case}"
+		);
+	}
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cohort_sync_replays_constraints_of_a_package_with_tag_versions() {
+	let (repo, _) = init_cohort_repo();
+	let root = repo.path();
+	let config = COHORT_BANNER_CONFIG.replace(
+		"[package.tool]\n",
+		"[package.tool]\nversion_source = \"tag\"\n",
+	);
+	commit_files(
+		root,
+		&[
+			("monochange.toml", &config),
+			(TOOL_MANIFEST, &tool_manifest("0.0.0", "1.0.0")),
+		],
+	);
+	publish_cohort_release(
+		root,
+		"tool",
+		None,
+		"1.1.0",
+		"2026-06-01T00:00:00Z",
+		Vec::new(),
+		&[(TOOL_MANIFEST, Some(&tool_manifest("0.0.0", "1.1.0")))],
+	);
+
+	let report = sync_cohorts(root).await.unwrap();
+
+	assert_eq!(report.updated_manifests, [PathBuf::from(TOOL_MANIFEST)]);
+	assert_eq!(
+		std::fs::read_to_string(root.join(TOOL_MANIFEST)).unwrap(),
+		tool_manifest("0.0.0", "1.1.0")
+	);
+}
+
 /// Only a later release of the same cohort may keep an older state from coming
 /// back. Releases of one day can share a timestamp.
 #[tokio::test(flavor = "multi_thread")]

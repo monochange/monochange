@@ -31,6 +31,7 @@ The sync also replays what each cohort's release changed:
 - Each cohort's prerelease state is written, or removed when its series ended.
 - A release no longer bumps another cohort's inherited `[workspace.package].version`, and a cohort that inherits it no longer loses its own bump.
 - Dependency constraints in another cohort's manifests change only when they exclude the new version.
+- Constraints on another cohort's packages that a release raised in its own manifests reach the base branch, unless the base branch changed them since the cut.
 - Prerelease notes that the release kept out of a changelog stay out of it.
 
 Without `[cohort.*]` tables, the title, branch, commit, body, and report are unchanged.

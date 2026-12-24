@@ -118,6 +118,7 @@ chore(release): sync backend/v1.5.0, backend/v1.5.1 to main
 - **Titles longer than 255 bytes** end with `and N more`. The pull request body always lists every synced release with its cohort and commit.
 - **Another cut published before the merge** is added to the open sync pull request. There is never a second one, because every sync writes `[source.pull_requests.sync].branch`.
 - **Handoff changesets** that a cut created for [dependent cohorts](./18-release-cohorts.md#dependencies-between-cohorts) reach `main` with the sync, together with the new versions. Until then, a dependent cohort releases only its own changes, with the dependency constraints it has. `monochange cohorts list` names the handoffs that wait for the sync.
+- **Dependency constraints** that a release raised for a package of another cohort reach `main` too. A constraint that you changed on `main` after the cut stays as it is.
 - **`sync` settings are repository-wide.** A cohort cannot have its own mode, branch, or title.
 
 **Important:** `TagRelease` and `monochange/actions/post-merge-release` inspect `synced_from_commit` and **refuse to re-tag** synced bookkeeping commits when the sync PR merges to `main`.

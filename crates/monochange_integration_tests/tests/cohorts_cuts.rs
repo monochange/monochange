@@ -1976,6 +1976,12 @@ fn a_handoff_is_released_after_the_sync_brings_its_version() {
 
 	let root = repository.checkout();
 	let records = ledger(&root);
+	assert_eq!(
+		sdk_versions(&root),
+		["1.1.0", "1.1.0"],
+		"main keeps the constraint that `api` released"
+	);
+	assert_cargo_resolves(&root);
 	assert_json_snapshot!("handoffs_after_sync_ledger", records);
 	assert_eq!(released_changesets(&records), all_changesets(&root));
 

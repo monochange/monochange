@@ -10,7 +10,8 @@ expression: "redact_json(root, &report)"
     "Cargo.toml",
     "crates/api/CHANGELOG.md",
     "crates/api/Cargo.toml",
-    "crates/sdk/CHANGELOG.md"
+    "crates/sdk/CHANGELOG.md",
+    "crates/sdk/Cargo.toml"
   ],
   "cut_id": "sdk/v1.0.1",
   "deleted_changesets": [
@@ -49,6 +50,7 @@ expression: "redact_json(root, &report)"
   ],
   "updated_manifests": [
     "Cargo.toml",
-    "crates/api/Cargo.toml"
+    "crates/api/Cargo.toml",
+    "crates/sdk/Cargo.toml"
   ]
 }

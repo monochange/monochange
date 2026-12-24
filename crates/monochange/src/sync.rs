@@ -371,7 +371,7 @@ fn workspace_package_names(discovery: &DiscoveryReport) -> BTreeSet<String> {
 /// the derived short name (`core`). Matching a `require` directive by short name
 /// alone would rewrite an unrelated module that happens to end in the same
 /// segment, so `detect_go_changes` resolves against these paths.
-fn workspace_go_module_paths(discovery: &DiscoveryReport) -> BTreeMap<String, String> {
+pub(crate) fn workspace_go_module_paths(discovery: &DiscoveryReport) -> BTreeMap<String, String> {
 	let module_paths = discovery
 		.packages
 		.iter()
@@ -893,6 +893,41 @@ pub fn apply_sync_changes(
 ) -> MonochangeResult<String> {
 	let adapter = VersionSyncAdapter::for_ecosystem(ecosystem);
 	(adapter.apply_changes)(contents, changes)
+}
+
+/// Read the constraints that a release would write in `contents` for the
+/// packages in `names`. A package in several sections can have several.
+pub(crate) fn dependency_constraints(
+	contents: &str,
+	ecosystem: Ecosystem,
+	names: &BTreeSet<String>,
+	go_module_paths: &BTreeMap<String, String>,
+) -> MonochangeResult<BTreeMap<String, BTreeSet<String>>> {
+	// Adapters only report constraints that differ from the wanted version, so
+	// ask for one that no manifest has.
+	let versions = map_from_entries(
+		names
+			.iter()
+			.map(|name| (name.clone(), "0.0.0-monochange.unused".to_string())),
+	);
+	let adapter = VersionSyncAdapter::for_ecosystem(ecosystem);
+	let changes = (adapter.detect_changes)(
+		contents,
+		&versions,
+		names,
+		go_module_paths,
+		VersionStrategy::Default,
+	)?;
+	let mut constraints = BTreeMap::<String, BTreeSet<String>>::new();
+
+	for change in changes {
+		constraints
+			.entry(change.dependency_name)
+			.or_default()
+			.insert(change.old_value);
+	}
+
+	Ok(constraints)
 }
 
 /// Format the sync result as a human-readable output string.

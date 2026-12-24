@@ -9,6 +9,7 @@ M	Cargo.toml
 M	crates/api/CHANGELOG.md
 M	crates/api/Cargo.toml
 M	crates/sdk/CHANGELOG.md
+M	crates/sdk/Cargo.toml
 
 +++ b/Cargo.toml
 -version = "1.0.0"
@@ -16,3 +17,6 @@ M	crates/sdk/CHANGELOG.md
 +++ b/crates/api/Cargo.toml
 -version = "1.0.0"
 +version = "1.1.0"
++++ b/crates/sdk/Cargo.toml
+-api = { path = "../api", version = "1.0.0" }
++api = { path = "../api", version = "1.1.0" }
