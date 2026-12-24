@@ -106,13 +106,11 @@ monochange_test_helpers = { version = "0.27.0", path = "./crates/monochange_test
 [profile.dev]
 debug = "line-tables-only"
 
-# Distribution profile for release builds.
-# Use `cargo build --profile dist` for optimized, stripped binaries.
-# The CI release workflow already sets equivalent env vars; this profile
-# makes the optimizations available for local benchmarking and bloat analysis.
+# Distribution profile for the published CLI and CI binary-size checks.
+# Optimizes for size; use `cargo build --profile dist` for stripped builds.
 [profile.dist]
 inherits = "release"
-opt-level = "s"
+opt-level = "z"
 lto = true
 codegen-units = 1
 panic = "abort"
