@@ -24,7 +24,6 @@ use toml_edit::DocumentMut;
 use toml_edit::Item;
 use toml_edit::Table;
 use toml_edit::TableLike;
-use toml_edit::table;
 use toml_edit::value;
 
 use crate::AppState;
@@ -218,7 +217,9 @@ pub fn enable_release_cuts_in_monochange_toml(
 		cut["trigger"] = value("sticky");
 	}
 	if !cut.contains_key("source_commit") {
-		cut["source_commit"] = value("latest_green");
+		// The release job is a pending check on the pushed commit, so the CLI's
+		// default, `latest_green`, would skip that commit.
+		cut["source_commit"] = value("head");
 	}
 	if !cut.contains_key("refresh_command") {
 		cut["refresh_command"] = value("/refresh");
@@ -241,7 +242,9 @@ pub fn enable_release_cuts_in_monochange_toml(
 		sync["title"] = value("chore(release): sync {{ cut_id }} to {{ base }}");
 	}
 	if !sync.contains_key("auto_merge") {
-		sync["auto_merge"] = value(true);
+		// GitHub refuses auto-merge unless the repository allows it, and the
+		// publish job would fail after the release is out.
+		sync["auto_merge"] = value(false);
 	}
 
 	let mut rendered = document.to_string();
@@ -286,16 +289,17 @@ fn cohort_strategies(document: &DocumentMut) -> Vec<(String, bool)> {
 
 /// The `pull_requests.strategy` that `owner` sets itself.
 fn explicit_strategy(owner: &Item) -> Option<&str> {
-	owner
-		.as_table_like()?
-		.get("pull_requests")?
-		.as_table_like()?
-		.get("strategy")?
-		.as_str()
+	setting(owner, &["pull_requests", "strategy"])?.as_str()
 }
 
-/// Enable `strategy = "cut"` for one release cohort of `monochange_toml`. The
-/// other cohorts keep the strategy they have, and nothing else changes.
+fn setting<'a>(owner: &'a Item, path: &[&str]) -> Option<&'a Item> {
+	path.iter()
+		.try_fold(owner, |item, key| item.as_table_like()?.get(key))
+}
+
+/// Enable `strategy = "cut"` for one release cohort of `monochange_toml`, with
+/// `source_commit = "head"` and `auto_merge = false` for the sync unless they
+/// are set already. The other cohorts release as before.
 ///
 /// # Errors
 /// Refuses when `cohort` is missing, unknown, or already uses cuts, and when
@@ -330,8 +334,18 @@ pub fn enable_release_cuts_for_cohort(
 		return Err("a release pull request needs a `[source]` table".to_owned());
 	};
 
-	if cohort == DEFAULT_COHORT_ID {
-		set_strategy("source", source, "cut")?;
+	let is_default = cohort == DEFAULT_COHORT_ID;
+	let sets_source_commit = setting(source, SOURCE_COMMIT).is_some();
+
+	if is_default {
+		pull_requests_table("source", source, None)?.insert("strategy", value("cut"));
+		set_missing("source", source, "cut", "source_commit", value("head"))?;
+	}
+
+	// The sync belongs to the whole repository. If a cohort uses cuts already,
+	// its sync keeps the auto-merge setting that it has.
+	if cohorts.iter().all(|(_, cut)| !cut) {
+		set_missing("source", source, "sync", "auto_merge", value(false))?;
 	}
 
 	let named = document
@@ -342,31 +356,75 @@ pub fn enable_release_cuts_for_cohort(
 
 	for (id, item) in named {
 		if id == cohort {
-			set_strategy(&id, item, "cut")?;
-		} else if cohort == DEFAULT_COHORT_ID && explicit_strategy(item).is_none() {
+			pull_requests_table(&id, item, None)?.insert("strategy", value("cut"));
+
+			if !sets_source_commit {
+				set_missing(&id, item, "cut", "source_commit", value("head"))?;
+			}
+		} else if is_default && explicit_strategy(item).is_none() {
 			// It inherited the strategy that `[source.pull_requests]` just changed.
-			set_strategy(&id, item, "rolling")?;
+			pull_requests_table(&id, item, None)?.insert("strategy", value("rolling"));
+		} else if is_default && !sets_source_commit && explicit_strategy(item) == Some("cut") {
+			// It inherited the CLI's default, which `[source.pull_requests.cut]` now changes.
+			set_missing(&id, item, "cut", "source_commit", value(LATEST_GREEN))?;
 		}
 	}
 
 	Ok(document.to_string())
 }
 
-fn set_strategy(id: &str, owner: &mut Item, strategy: &str) -> Result<(), String> {
-	let owner = owner
-		.as_table_like_mut()
-		.ok_or_else(|| format!("`{id}` isn't a table"))?;
+const LATEST_GREEN: &str = "latest_green";
 
-	if !owner.contains_key("pull_requests") {
-		owner.insert("pull_requests", table());
+/// Where `[source]` or a cohort sets the commit that its cuts start at.
+const SOURCE_COMMIT: &[&str] = &["pull_requests", "cut", "source_commit"];
+
+/// Set `[<id>.pull_requests.<section>].<key>` unless it is set already.
+fn set_missing(
+	id: &str,
+	owner: &mut Item,
+	section: &str,
+	key: &str,
+	setting: Item,
+) -> Result<(), String> {
+	let section = pull_requests_table(id, owner, Some(section))?;
+
+	if !section.contains_key(key) {
+		section.insert(key, setting);
 	}
 
-	owner
-		.get_mut("pull_requests")
-		.and_then(Item::as_table_like_mut)
-		.ok_or_else(|| format!("`pull_requests` isn't a table in `{id}`"))?
-		.insert("strategy", value(strategy));
 	Ok(())
+}
+
+/// The `pull_requests` table of `owner`, or one `section` of it. Creates the
+/// tables that are missing.
+fn pull_requests_table<'a>(
+	id: &str,
+	owner: &'a mut Item,
+	section: Option<&str>,
+) -> Result<&'a mut dyn TableLike, String> {
+	let mut item = owner;
+	let mut parent = id;
+
+	for key in std::iter::once("pull_requests").chain(section) {
+		let table = item
+			.as_table_like_mut()
+			.ok_or_else(|| format!("`{parent}` isn't a table"))?;
+
+		if !table.contains_key(key) {
+			let mut missing = Table::new();
+			// Without settings of its own, it doesn't need a header.
+			missing.set_implicit(true);
+			table.insert(key, Item::Table(missing));
+		}
+
+		item = table
+			.get_mut(key)
+			.unwrap_or_else(|| unreachable!("table was just inserted"));
+		parent = key;
+	}
+
+	item.as_table_like_mut()
+		.ok_or_else(|| format!("`{parent}` isn't a table in `{id}`"))
 }
 
 fn quoted_ids<'a>(ids: impl Iterator<Item = &'a String>) -> String {
@@ -377,7 +435,11 @@ fn quoted_ids<'a>(ids: impl Iterator<Item = &'a String>) -> String {
 
 fn ensure_table<'a>(parent: &'a mut Table, key: &str) -> &'a mut Table {
 	if !parent.get(key).is_some_and(Item::is_table) {
-		let mut table = Table::new();
+		// An inline table becomes a `[table]` with the same settings.
+		let mut table = parent
+			.remove(key)
+			.and_then(|item| item.into_table().ok())
+			.unwrap_or_default();
 		table.set_implicit(false);
 		parent.insert(key, Item::Table(table));
 	}
@@ -407,12 +469,18 @@ fn ensure_branch_pattern(releases: &mut Table, pattern: &str) {
 /// `examples/frozen-release-cuts` contains the same workflow for `main`.
 #[must_use]
 pub fn render_release_cut_workflow_yaml(default_branch: &str) -> String {
+	// Git allows these characters in a branch name, but they mean something in a
+	// YAML string, in a branch filter, or in a string of an expression.
+	let checkout_ref = default_branch.replace('"', r#"\""#);
+	let branch_filter = checkout_ref.replace('+', r"\\+").replace('!', r"\\!");
+	let expression = default_branch.replace('\'', "''");
+
 	format!(
 		r#"name: release cuts
 
 on:
   push:
-    branches: [{default_branch}, "release/**"]
+    branches: ["{branch_filter}", "release/**"]
   issue_comment:
     types: [created]
   workflow_dispatch:
@@ -435,7 +503,7 @@ jobs:
   # Open a cut, update the banner of the open one, or re-cut it on `/refresh`.
   cut:
     if: >-
-      (github.event_name == 'push' && github.ref == 'refs/heads/{default_branch}') ||
+      (github.event_name == 'push' && github.ref == 'refs/heads/{expression}') ||
       github.event_name == 'workflow_dispatch' ||
       (github.event_name == 'issue_comment' &&
         github.event.issue.pull_request &&
@@ -448,15 +516,13 @@ jobs:
       group: release
       queue: max
     permissions:
-      checks: read # finds the latest green commit, with `statuses`
       contents: write
       issues: write # creates missing labels
       pull-requests: write
-      statuses: read
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: {default_branch}
+          ref: "{checkout_ref}"
           fetch-depth: 0
           token: ${{{{ secrets.MONOCHANGE_GITHUB_TOKEN || github.token }}}}
       - uses: monochange/actions@v0
@@ -480,11 +546,9 @@ jobs:
       group: release
       queue: max
     permissions:
-      checks: read
       contents: write
       issues: write
       pull-requests: write
-      statuses: read
     steps:
       - uses: actions/checkout@v5
         with:
@@ -531,7 +595,7 @@ Why: monochange.dev observed high merge velocity on `{default_branch}` ({burst_s
 
 Please make the following changes in this repository:
 
-1. Update `monochange.toml` so releases cut from a frozen green commit onto `release/{{{{ cut_id }}}}`, stay frozen while open (only updating a status banner on subsequent pushes to `{default_branch}`), support `/refresh` comments, and sync cleanly back to `{default_branch}` after publish:
+1. Update `monochange.toml` so releases cut from a frozen commit onto `release/{{{{ cut_id }}}}`, stay frozen while open (only updating a status banner on subsequent pushes to `{default_branch}`), support `/refresh` comments, and sync cleanly back to `{default_branch}` after publish:
 
 ```toml
 [source]
@@ -555,7 +619,7 @@ title = "chore(release): prepare release {{{{ cut_id }}}}"
 [source.pull_requests.cut]
 branch_template = "release/{{{{ cut_id }}}}"
 trigger = "sticky"
-source_commit = "latest_green"
+source_commit = "head" # "latest_green" skips the pushed commit, because the release job is a pending check on it
 refresh_command = "/refresh"
 status_banner = true
 retention = "delete"
@@ -564,7 +628,7 @@ retention = "delete"
 mode = "semantic_pr" # Or "merge_pr" to put tags in `git log {default_branch}`, or "bookkeeping_only" with `[defaults].version_source = "tag"`
 branch = "monochange/sync-release"
 title = "chore(release): sync {{{{ cut_id }}}} to {{{{ base }}}}"
-auto_merge = true
+auto_merge = false # GitHub only accepts `true` if the repository allows auto-merge
 ```
 
 2. Add `.github/workflows/release-cut.yml` with the workflow below. Remove the workflow that opens the rolling release PR, and keep every other job. `release-pr` prepares, commits, and opens the cut, and `post-merge-release` tags it, creates the GitHub release, syncs it to `{default_branch}`, and opens the next cut.
@@ -600,6 +664,8 @@ Why: monochange.dev observed high merge velocity on `{default_branch}` ({burst_s
 2. Change only that cohort in `monochange.toml`:
    - For a named cohort, set `strategy = "cut"` in `[cohort.<id>.pull_requests]`. Don't change `[source.pull_requests]`, because the other cohorts inherit from it.
    - For `default`, set `strategy = "cut"` in `[source.pull_requests]`, and set `strategy = "rolling"` in `[cohort.<id>.pull_requests]` for each cohort without a strategy of its own.
+   - Set `source_commit = "head"` in the `cut` table next to that `strategy`. The default, `latest_green`, skips the pushed commit, because the release job is a pending check on it.
+   - Set `auto_merge = false` in `[source.pull_requests.sync]`, unless the repository allows auto-merge. Otherwise publishing fails after the release is out.
 3. Allow the cohort's cut branches in `[source.releases].branches`, and keep the branches that are already there.
 4. Update the release workflows, and leave the jobs of the other cohorts as they are. {COHORT_WORKFLOW_URL} already handles frozen and rolling cohorts. In a different workflow:
    - Run it on pushes to the cohort's cut branches: `release/<id>/**` for a named cohort, or `release/*` for `default`. In a GitHub Actions filter, `*` stops at a slash.
@@ -1012,9 +1078,10 @@ pub async fn open_release_cut_setup_pull_request(
 		Err(error) => return Err(ReleaseCutSetupError::GitHub(error)),
 	};
 
+	let notes = render_setting_notes(&updated_config, cohort.unwrap_or(DEFAULT_COHORT_ID));
 	let pr_body = cohort.map_or_else(
-		|| render_setup_pr_body(&default_branch, workflow_committed, &workflow_yaml),
-		|cohort| render_cohort_setup_pr_body(&default_branch, cohort),
+		|| render_setup_pr_body(&default_branch, workflow_committed, &workflow_yaml, &notes),
+		|cohort| render_cohort_setup_pr_body(&default_branch, cohort, &notes),
 	);
 	let (number, url, created) = upsert_setup_pull_request(
 		&state.http,
@@ -1038,7 +1105,33 @@ pub async fn open_release_cut_setup_pull_request(
 	})
 }
 
-fn render_cohort_setup_pr_body(default_branch: &str, cohort: &str) -> String {
+/// Checklist items about settings that the setup found and kept in `config`,
+/// and how to merge the sync pull request automatically.
+fn render_setting_notes(config: &str, cohort: &str) -> String {
+	let document = config.parse::<DocumentMut>().unwrap_or_default();
+	let source = document.get("source");
+	let source_commit = setting(document.as_item(), &["cohort", cohort])
+		.and_then(|cohort| setting(cohort, SOURCE_COMMIT))
+		.or_else(|| setting(source?, SOURCE_COMMIT));
+	let auto_merge = source
+		.and_then(|source| setting(source, &["pull_requests", "sync", "auto_merge"]))
+		.is_none_or(|auto_merge| auto_merge.as_bool() == Some(true));
+	let mut notes = String::new();
+
+	if source_commit.and_then(Item::as_str) == Some(LATEST_GREEN) {
+		notes.push_str("\n- [ ] Change `source_commit = \"latest_green\"` to `\"head\"`. The release job is itself a pending check on the pushed commit, so `latest_green` skips the newest changeset, and can fail on every push.");
+	}
+
+	if auto_merge {
+		notes.push_str("\n- [ ] Turn on **Allow auto-merge** in the repository settings, or set `auto_merge = false` in `[source.pull_requests.sync]`. Otherwise the publish job fails after the release is published.");
+	} else {
+		notes.push_str("\n\nTo merge sync PRs automatically, turn on **Allow auto-merge** in the repository settings and set `auto_merge = true` in `[source.pull_requests.sync]`.");
+	}
+
+	notes
+}
+
+fn render_cohort_setup_pr_body(default_branch: &str, cohort: &str, notes: &str) -> String {
 	// `*` stops at a slash in a workflow filter, but not in `monochange.toml`.
 	let (change, cut_branches, workflow_filter, old_branch) = if cohort == DEFAULT_COHORT_ID {
 		(
@@ -1068,6 +1161,7 @@ High merge velocity was detected on `{default_branch}`, and someone with access 
 ## What changed
 
 - {change}
+- Unless your configuration already set them: `source_commit = "head"`, so that a cut contains the newest changesets, and `auto_merge = false` for the sync PR.
 - Left `[source.releases]` and the workflows as they are.
 
 ## Before you merge
@@ -1078,7 +1172,7 @@ High merge velocity was detected on `{default_branch}`, and someone with access 
   - Run it on pushes to `{workflow_filter}`, and skip the push that creates a cut branch and the one that deletes it.
   - Cut with `--cohort {cohort}`. After a cut is merged, tag, publish, and sync it.
   - With `monochange/actions`, pass `cohort: {cohort}` to `release-pr` and `post-merge-release`, and install a monochange version with release cohorts first.
-  - Give the jobs that cut and publish `{cohort}` the concurrency group `release-{cohort}` with `queue: max`. Otherwise a new cut can overwrite a merged one before it is tagged.
+  - Give the jobs that cut and publish `{cohort}` the concurrency group `release-{cohort}` with `queue: max`. Otherwise a new cut can overwrite a merged one before it is tagged.{notes}
 
 Read the full guide at https://monochange.dev{GUIDE_URL}.
 "#
@@ -1089,6 +1183,7 @@ fn render_setup_pr_body(
 	default_branch: &str,
 	workflow_committed: bool,
 	workflow_yaml: &str,
+	notes: &str,
 ) -> String {
 	let workflow_note = if workflow_committed {
 		format!(
@@ -1107,7 +1202,7 @@ High merge velocity was detected on `{default_branch}` (more than 1 merged PR ev
 
 This PR switches the repository to monochange's **sticky frozen release cut** strategy (`strategy = "cut"`):
 
-1. When pending changesets exist on `{default_branch}`, monochange cuts a frozen branch `release/<cut_id>` from the latest green commit and opens a Cut PR (`monochange/release/<cut_id>` -> `release/<cut_id>`).
+1. When pending changesets exist on `{default_branch}`, monochange cuts a frozen branch `release/<cut_id>` from the newest commit and opens a Cut PR (`monochange/release/<cut_id>` -> `release/<cut_id>`).
 2. While the Cut PR is open, new pushes to `{default_branch}` never overwrite the branch or restart CI; monochange only updates a live status banner on the PR.
 3. Comment `/refresh` on the Cut PR whenever you want to pull newer commits into the cut.
 4. Merging the Cut PR tags the release and creates the GitHub release without pausing `{default_branch}`, opens a non-blocking sync PR back to `{default_branch}`, and opens the next cut.
@@ -1115,15 +1210,15 @@ This PR switches the repository to monochange's **sticky frozen release cut** st
 ## What changed
 
 - Updated `monochange.toml` with `[source.releases]`, `[source.pull_requests].strategy = "cut"`, `[source.pull_requests.cut]`, and `[source.pull_requests.sync]`.
+- Unless your configuration already set them: `source_commit = "head"`, so that a cut contains the newest changesets, and `auto_merge = false` for the sync PR.
 {workflow_note}
 
 ## Before you merge
 
 - [ ] Remove the workflow that opens your rolling release PR, if there is one.
 - [ ] Allow GitHub Actions to create pull requests in the repository's Actions settings, or save a GitHub App or personal access token as the `MONOCHANGE_GITHUB_TOKEN` secret. With the secret, the checks of a Cut PR start without a maintainer's approval.
-- [ ] Turn on **Allow auto-merge** in the repository settings, or set `auto_merge = false` in `[source.pull_requests.sync]`. Otherwise the publish job fails after the release is published.
 - [ ] To publish to package registries too, set `publish-packages: true` on the `post-merge-release` step and set up the credentials. By default, the workflow only creates the tags and the GitHub release.
-- [ ] Run `monochange step validate` to verify the updated configuration.
+- [ ] Run `monochange step validate` to verify the updated configuration.{notes}
 
 Read the full guide at https://monochange.dev{GUIDE_URL}.
 "#

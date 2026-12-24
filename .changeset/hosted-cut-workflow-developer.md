@@ -26,8 +26,22 @@ If you merged an earlier setup pull request, replace the workflow with the [curr
     queue: max
   ```
 
-- **Branches:** run on `release/**`. `release/*` misses branches with another slash in their name.
-- **Permissions:** add `checks: read` and `statuses: read`, which `source_commit = "latest_green"` needs to find a green commit.
+- **Branches:** run on `release/**`. `release/*` misses branches with another slash in their name. The setup also quotes your default branch, so names like `1.0` work.
+
+Also check two settings in `monochange.toml`. The setup now writes these values unless you have set the keys already, and the pull request warns you about values that cause trouble:
+
+```toml
+[source.pull_requests.cut]
+source_commit = "head"
+
+[source.pull_requests.sync]
+auto_merge = false
+```
+
+- **`source_commit`:** the release job is itself a pending check on the pushed commit, so `"latest_green"` skips that commit and its changeset. If older commits don't use cuts yet or have no checks, the job fails on every push.
+- **`auto_merge`:** with `true`, the publish job fails after the release is out if the repository doesn't allow auto-merge.
+
+For a release cohort, the setup writes `source_commit` in `[cohort.<id>.pull_requests.cut]`. Cohorts that used cuts before keep their settings.
 
 The workflow needs a `monochange/actions` release that includes [the fix for `release-pr`](https://github.com/monochange/actions/pull/188). Older versions, including v0.12.7, fail because they don't prepare the release first.
 

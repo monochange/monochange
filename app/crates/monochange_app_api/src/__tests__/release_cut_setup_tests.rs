@@ -90,6 +90,43 @@ type = "cargo"
 		enable_release_cuts_in_monochange_toml(None, "acme", "fresh", "trunk").unwrap();
 	assert!(already_uses_release_cuts(&from_scratch));
 	assert!(from_scratch.contains("base = \"trunk\""));
+	assert!(from_scratch.contains("source_commit = \"head\""));
+	assert!(from_scratch.contains("auto_merge = false"));
+}
+
+#[rstest::rstest]
+#[case::tables(
+	"[source.pull_requests.cut]\nsource_commit = \"latest_green\"\n\n[source.pull_requests.sync]\nauto_merge = true\n"
+)]
+#[case::inline(
+	"[source]\npull_requests = { cut = { source_commit = \"latest_green\" }, sync = { auto_merge = true } }\n"
+)]
+fn the_setup_keeps_settings_that_the_user_has_and_warns_about_them(#[case] config: &str) {
+	let updated =
+		enable_release_cuts_in_monochange_toml(Some(config), "acme", "web", "main").unwrap();
+	let notes = render_setting_notes(&updated, "default");
+
+	assert!(already_uses_release_cuts(&updated), "{updated}");
+	assert!(
+		updated.contains("source_commit = \"latest_green\""),
+		"{updated}"
+	);
+	assert!(updated.contains("auto_merge = true"), "{updated}");
+	assert_eq!(notes.matches("- [ ]").count(), 2, "{notes}");
+	assert!(notes.contains("Change `source_commit"), "{notes}");
+	assert!(notes.contains("Otherwise the publish job fails"), "{notes}");
+}
+
+#[test]
+fn a_new_setup_only_explains_how_to_turn_on_auto_merge() {
+	let updated = enable_release_cuts_in_monochange_toml(None, "acme", "web", "main").unwrap();
+	let notes = render_setting_notes(&updated, "default");
+	let body = render_setup_pr_body("main", true, "", &notes);
+
+	assert_eq!(notes.lines().filter(|line| !line.is_empty()).count(), 1);
+	assert!(notes.contains("set `auto_merge = true`"), "{notes}");
+	assert!(body.contains(&notes));
+	assert!(!body.contains("green"), "{body}");
 }
 
 #[test]
@@ -100,6 +137,8 @@ fn agent_prompt_includes_the_repository_and_its_whole_workflow() {
 	assert!(prompt.contains("9 PRs merged in 1 hour"));
 	assert!(prompt.contains("base = \"trunk\""));
 	assert!(prompt.contains("strategy = \"cut\""));
+	assert!(prompt.contains("source_commit = \"head\""));
+	assert!(prompt.contains("auto_merge = false"));
 	assert!(prompt.contains("onto `release/{{ cut_id }}`"), "{prompt}");
 	assert!(prompt.contains(&render_release_cut_workflow_yaml("trunk")));
 	assert!(prompt.contains(GUIDE_URL));
@@ -167,6 +206,34 @@ fn the_workflow_cuts_and_publishes_in_one_concurrency_group() {
 	assert_eq!(
 		jobs["publish"]["steps"][2]["if"],
 		"steps.release.outputs.released"
+	);
+}
+
+#[rstest::rstest]
+#[case::number("1.0", "1.0", "refs/heads/1.0")]
+#[case::list("a,b", "a,b", "refs/heads/a,b")]
+#[case::expression("it's", "it's", "refs/heads/it''s")]
+#[case::yaml("a\"b", "a\"b", "refs/heads/a\"b")]
+#[case::filter("c++!", r"c\+\+\!", "refs/heads/c++!")]
+fn the_workflow_accepts_any_default_branch(
+	#[case] branch: &str,
+	#[case] filter: &str,
+	#[case] reference: &str,
+) {
+	let workflow = parse_workflow(&render_release_cut_workflow_yaml(branch));
+	let cut = &workflow["jobs"]["cut"];
+
+	assert_eq!(
+		workflow["on"]["push"]["branches"],
+		serde_json::json!([filter, "release/**"])
+	);
+	assert_eq!(cut["steps"][0]["with"]["ref"], branch);
+	assert!(
+		cut["if"]
+			.as_str()
+			.unwrap()
+			.contains(&format!("github.ref == '{reference}')")),
+		"{cut}"
 	);
 }
 
@@ -764,22 +831,48 @@ members = ["sdk"]
 labels = ["sdk"] # keep
 "#;
 
+/// `COHORTS` with the settings that a first cohort with cuts adds to `[source]`.
+fn with_source_settings(settings: &str) -> String {
+	COHORTS.replace(
+		"title = \"chore: release\"\n",
+		&format!(
+			"title = \"chore: release\"\n{settings}\n[source.pull_requests.sync]\nauto_merge = false\n"
+		),
+	)
+}
+
 #[test]
 fn a_named_cohort_switches_only_its_own_strategy() {
 	let backend = enable_release_cuts_for_cohort(COHORTS, Some("backend")).unwrap();
 	assert_eq!(
 		backend,
-		COHORTS.replace(
+		with_source_settings("").replace(
 			"members = [\"server\"]\n",
-			"members = [\"server\"]\n\n[cohort.backend.pull_requests]\nstrategy = \"cut\"\n",
+			"members = [\"server\"]\n\n[cohort.backend.pull_requests]\nstrategy = \"cut\"\n\n[cohort.backend.pull_requests.cut]\nsource_commit = \"head\"\n",
 		)
 	);
 
 	let sdk = enable_release_cuts_for_cohort(COHORTS, Some("sdk")).unwrap();
 	assert_eq!(
 		sdk,
-		COHORTS.replace("# keep\n", "# keep\nstrategy = \"cut\"\n")
+		with_source_settings("").replace(
+			"# keep\n",
+			"# keep\nstrategy = \"cut\"\n\n[cohort.sdk.pull_requests.cut]\nsource_commit = \"head\"\n",
+		)
 	);
+}
+
+#[test]
+fn a_cohort_keeps_the_settings_that_it_inherits() {
+	let config =
+		with_source_settings("\n[source.pull_requests.cut]\nsource_commit = \"latest_green\"\n")
+			.replace("auto_merge = false", "auto_merge = true");
+	let updated = enable_release_cuts_for_cohort(&config, Some("backend")).unwrap();
+	let notes = render_setting_notes(&updated, "backend");
+
+	assert!(!updated.contains("\"head\""), "{updated}");
+	assert!(!updated.contains("auto_merge = false"), "{updated}");
+	assert_eq!(notes.matches("- [ ]").count(), 2, "{notes}");
 }
 
 #[test]
@@ -788,16 +881,14 @@ fn the_default_cohort_switches_without_the_cohorts_that_inherit_from_it() {
 
 	assert_eq!(
 		updated,
-		COHORTS
-			.replace(
-				"title = \"chore: release\"\n",
-				"title = \"chore: release\"\nstrategy = \"cut\"\n",
-			)
-			.replace(
-				"members = [\"server\"]\n",
-				"members = [\"server\"]\n\n[cohort.backend.pull_requests]\nstrategy = \"rolling\"\n",
-			)
-			.replace("# keep\n", "# keep\nstrategy = \"rolling\"\n")
+		with_source_settings(
+			"strategy = \"cut\"\n\n[source.pull_requests.cut]\nsource_commit = \"head\"\n"
+		)
+		.replace(
+			"members = [\"server\"]\n",
+			"members = [\"server\"]\n\n[cohort.backend.pull_requests]\nstrategy = \"rolling\"\n",
+		)
+		.replace("# keep\n", "# keep\nstrategy = \"rolling\"\n")
 	);
 
 	let explicit = COHORTS.replace("# keep\n", "# keep\nstrategy = \"cut\"\n");
@@ -811,6 +902,11 @@ fn the_default_cohort_switches_without_the_cohorts_that_inherit_from_it() {
 		],
 		"a cohort that chose its strategy keeps it"
 	);
+	assert!(
+		updated.contains("[cohort.sdk.pull_requests.cut]\nsource_commit = \"latest_green\"\n"),
+		"{updated}"
+	);
+	assert!(!updated.contains("auto_merge"), "{updated}");
 }
 
 #[test]
@@ -1034,7 +1130,7 @@ async fn a_cohort_setup_has_its_own_branch_and_leaves_the_workflows_alone() {
 
 #[test]
 fn the_default_cohort_setup_explains_the_strategies_it_pins() {
-	let body = render_cohort_setup_pr_body("trunk", "default");
+	let body = render_cohort_setup_pr_body("trunk", "default", "");
 
 	assert!(body.contains("`[source.pull_requests]`"), "{body}");
 	assert!(body.contains("`strategy = \"rolling\"`"), "{body}");
@@ -1075,4 +1171,8 @@ async fn a_busy_repository_with_cohorts_suggests_choosing_one(
 	assert!(!prompt.contains("[source.pull_requests.cut]"), "{prompt}");
 	assert!(prompt.contains("`release/<id>/**`"), "{prompt}");
 	assert!(prompt.contains("`release-<id>`"), "{prompt}");
+	assert!(
+		prompt.contains("Set `source_commit = \"head\"`"),
+		"{prompt}"
+	);
 }

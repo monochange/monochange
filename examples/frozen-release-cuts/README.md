@@ -26,5 +26,5 @@ Before you copy it:
 
 - Use a `monochange/actions` release that includes [the fix for `release-pr`](https://github.com/monochange/actions/pull/188). v0.12.7 and earlier cannot open a cut.
 - Allow GitHub Actions to create pull requests in the repository's Actions settings.
-- Turn on **Allow auto-merge** in the repository settings, or set `auto_merge = false` in `[source.pull_requests.sync]`.
+- To merge sync pull requests automatically, turn on **Allow auto-merge** in the repository settings and set `auto_merge = true` in `[source.pull_requests.sync]`.
 - To publish to package registries too, set `publish-packages: true` on the `post-merge-release` step and set up the credentials.

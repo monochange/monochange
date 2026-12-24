@@ -2,7 +2,7 @@ name: release cuts
 
 on:
   push:
-    branches: [main, "release/**"]
+    branches: ["main", "release/**"]
   issue_comment:
     types: [created]
   workflow_dispatch:
@@ -38,15 +38,13 @@ jobs:
       group: release
       queue: max
     permissions:
-      checks: read # finds the latest green commit, with `statuses`
       contents: write
       issues: write # creates missing labels
       pull-requests: write
-      statuses: read
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: main
+          ref: "main"
           fetch-depth: 0
           token: ${{ secrets.MONOCHANGE_GITHUB_TOKEN || github.token }}
       - uses: monochange/actions@v0
@@ -70,11 +68,9 @@ jobs:
       group: release
       queue: max
     permissions:
-      checks: read
       contents: write
       issues: write
       pull-requests: write
-      statuses: read
     steps:
       - uses: actions/checkout@v5
         with:
