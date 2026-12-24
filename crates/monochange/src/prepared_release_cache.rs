@@ -171,6 +171,24 @@ pub(crate) fn prepared_release_cache_path(root: &Path, cohort: &CohortSelector) 
 	local_cache_path(root, PREPARED_RELEASE_CACHE_FILE_NAME, cohort)
 }
 
+/// Remove the cached prepared release of `cohort`, if there is one.
+pub(crate) fn discard_prepared_release_cache(
+	root: &Path,
+	cohort: &CohortSelector,
+) -> MonochangeResult<()> {
+	let path = prepared_release_cache_path(root, cohort);
+
+	match fs::remove_file(&path) {
+		Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+			Err(MonochangeError::Io(format!(
+				"failed to remove prepared release artifact {}: {error}",
+				path.display()
+			)))
+		}
+		_ => Ok(()),
+	}
+}
+
 pub(crate) fn resolve_prepared_release_artifact_path_for_cohort(
 	root: &Path,
 	explicit_path: Option<&Path>,

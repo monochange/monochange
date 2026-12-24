@@ -72,18 +72,19 @@ Lifecycle:
 
 Give every job that writes a cohort's release branches the same [concurrency group](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#concurrency), one group per cohort. Give the sync job one group for the whole repository, because every cohort's sync writes the same branch:
 
-| Job                                                      | Group              | `queue` | Why                                                                                                                            |
-| -------------------------------------------------------- | ------------------ | ------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| Prepare the cut, update its banner, `/refresh`           | `release-<cohort>` | `max`   | Rebuilds the release branches of this cohort. A dropped job loses a `/refresh`.                                                |
-| Tag and publish after the release pull request is merged | `release-<cohort>` | `max`   | Same group as above: until the tag exists, a new cut can overwrite the merged one. A dropped job leaves a release unpublished. |
-| Open the sync pull request                               | `sync-release`     | default | One branch for all cohorts. A newer run may replace a waiting one, because each run syncs every published release.             |
+| Job                                                      | Group              | `queue` | Why                                                                                                                |
+| -------------------------------------------------------- | ------------------ | ------- | ------------------------------------------------------------------------------------------------------------------ |
+| Prepare the cut, update its banner, `/refresh`           | `release-<cohort>` | `max`   | Rebuilds the release branches of this cohort. A dropped job loses a `/refresh`.                                    |
+| Tag and publish after the release pull request is merged | `release-<cohort>` | `max`   | Same group as above, so a new cut waits for the tag. A dropped job leaves a release unpublished.                   |
+| Open the sync pull request                               | `sync-release`     | default | One branch for all cohorts. A newer run may replace a waiting one, because each run syncs every published release. |
 
 For example, `release-${{ matrix.cohort }}` in a matrix job. Without cohorts, use one `release` group for the first two jobs.
 
 - **A waiting job can be cancelled even with `cancel-in-progress: false`.** That setting only protects the job that is running. GitHub keeps one waiting job per group by default, and a third job cancels the waiting one. With one group for all cohorts, a banner update for the frontend can cancel the backend's waiting publish job. `queue: max` keeps up to 100 waiting jobs. It cannot be combined with `cancel-in-progress: true`.
 - **Group names are shared by all workflows in the repository** and ignore case. The jobs may be in different files, as long as the names match. A workflow that uses `sync-release` for something else would block the sync.
 - **Set `concurrency` on the job, not on the workflow.** At the workflow level, one group covers every job of the run, and `matrix` and `needs` are not available there.
-- **Tag first in the publish job,** before readiness checks and publishing. Once the tag exists, monochange knows that the changesets of this cut are released, even if a later step fails.
+- **Keep the shared group although monochange protects a merged cut.** Between the merge and the tag, a scheduled or push-triggered run is skipped, and nothing cuts the changes it was started for until the next run. With the group, the run waits for the tag instead. CLI versions without this check can still overwrite the merged release, and the hosted backend can if the pull request is merged during its last request.
+- **Tag first in the publish job,** before readiness checks and publishing. This cohort's new cuts are skipped until the tag exists, so a later step that fails must not hold it back.
 
 <!-- {/releaseCohortConcurrency} -->
 

@@ -14,7 +14,6 @@ use monochange_core::MonochangeResult;
 use monochange_core::ReleaseManifest;
 use monochange_core::ReleaseRecordError;
 use monochange_core::SourceConfiguration;
-use monochange_core::SourceProvider;
 use monochange_core::cohort::CohortReleaseRecord;
 use monochange_core::cohort::CohortSelector;
 use monochange_core::cohort::parse_cohort_release_record_json;
@@ -27,6 +26,7 @@ use serde::Serialize;
 
 use crate::git_support;
 use crate::git_support::run_git_capture;
+use crate::hosted_sources;
 use crate::release_artifacts::build_release_manifest_from_record;
 use crate::release_cut::is_release_commit_already_synced;
 use crate::short_commit_sha;
@@ -395,7 +395,7 @@ async fn run_remote_git(
 fn workflow_credential_helper(source: &SourceConfiguration) -> Option<String> {
 	let is_set = |name| std::env::var_os(name).is_some_and(|value| !value.is_empty());
 
-	if source.provider != SourceProvider::GitHub || !is_set("GITHUB_ACTIONS") {
+	if !hosted_sources::supports_workflow_token(source.provider) || !is_set("GITHUB_ACTIONS") {
 		return None;
 	}
 

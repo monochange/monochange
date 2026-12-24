@@ -87,9 +87,10 @@ jobs:
       matrix:
         cohort: ${{ fromJSON(needs.plan.outputs.cohorts) }}
     concurrency:
-      # One group per cohort, shared with `publish`: a cohort's release branch must
-      # not be rebuilt while its merged release is being tagged. `queue: max` keeps
-      # every waiting job; by default a new job cancels the one that is waiting.
+      # One group per cohort, shared with `publish`: monochange skips a new cut
+      # while a merged one has no tag, so this job waits for the tag instead.
+      # `queue: max` keeps every waiting job; by default a new job cancels the one
+      # that is waiting.
       group: release-${{ matrix.cohort }}
       queue: max
     permissions:
@@ -136,7 +137,7 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
-      # Tag first. Until the tag exists, monochange treats a merged cut as unreleased.
+      # Tag first. Until the tag exists, monochange skips new cuts of this cohort.
       - run: monochange step tag-release --from HEAD
       - name: check that every dependency on another cohort is published
         run: |

@@ -1374,6 +1374,243 @@ fn an_explicit_run_fails_on_a_merged_untagged_cut(
 	assert_eq!(repository.pull_requests().len(), 1);
 }
 
+impl CutCase {
+	/// The arguments of one release step in its own process.
+	fn step_args<'a>(&self, step: &'a str, extra: &[&'a str]) -> Vec<&'a str> {
+		let mut args = vec!["step", step, "--format", "json"];
+		args.extend(self.cohort);
+		args.extend(extra);
+
+		args
+	}
+}
+
+/// The processes that the `release-pr` action starts, in this order.
+const ACTION_STEPS: [(&str, &[&str]); 4] = [
+	("open-release-request", &["--dry-run"]),
+	("prepare-release", &[]),
+	("commit-release", &[]),
+	("open-release-request", &[]),
+];
+
+#[rstest]
+#[case::without_cohorts(&WITHOUT_COHORTS)]
+#[case::cohort(&BACKEND_COHORT)]
+fn separate_steps_skip_a_merged_untagged_cut(
+	#[case] case: &CutCase,
+	#[values("local", "hosted")] backend: &'static str,
+) {
+	let (mut repository, commit) = case.merged();
+	repository.release_backend = backend;
+	move_main(&repository, "backend-follow-up");
+	let tips = repository.branch_tips();
+	let root = repository.checkout();
+	let main = git(&root, &["rev-parse", "HEAD"]);
+
+	let results = ACTION_STEPS.map(|(step, extra)| {
+		let output = repository.run(&root, &case.step_args(step, extra));
+		let stderr = String::from_utf8_lossy(&output.stderr);
+		let json = serde_json::from_slice::<Value>(&output.stdout).unwrap_or_default();
+
+		json!({
+			"step": [step, extra],
+			"error": stderr.lines().find(|line| line.starts_with("error")),
+			"warned": stderr.contains("is merged but not tagged"),
+			"untagged_commit": json["untagged_cut"]["commit"],
+			"active_cut_pr": json["active_cut_pr"],
+			"release_request": json["release_request"],
+		})
+	});
+	let skipped = ACTION_STEPS.map(|(step, extra)| {
+		json!({
+			"step": [step, extra],
+			"error": null,
+			"warned": true,
+			"untagged_commit": commit,
+			"active_cut_pr": null,
+			"release_request": null,
+		})
+	});
+
+	assert_eq!(json!(results), json!(skipped));
+	assert_eq!(repository.branch_tips(), tips);
+	assert_eq!(repository.pull_requests().len(), 1);
+	assert!(lock(&repository.hosted).is_empty());
+	assert_eq!(git(&root, &["rev-parse", "HEAD"]), main);
+	assert_eq!(git(&root, &["status", "--porcelain"]), "");
+}
+
+/// The `error[...]` line of a failed step.
+fn error_line(error: &str) -> &str {
+	error
+		.lines()
+		.find(|line| line.starts_with("error"))
+		.unwrap_or_else(|| panic!("{error}"))
+}
+
+#[rstest]
+#[case::refresh(&["--refresh"])]
+#[case::numbered_refresh(&["--refresh", "--pull-request", "1"])]
+#[case::from(&["--from", "HEAD"])]
+fn an_explicit_separate_step_fails_on_a_merged_untagged_cut(
+	#[values(("without_cohorts", &WITHOUT_COHORTS), ("cohort", &BACKEND_COHORT))] workspace: (
+		&str,
+		&CutCase,
+	),
+	#[values("commit-release", "open-release-request")] step: &str,
+	#[case] extra: &[&str],
+) {
+	let (name, case) = workspace;
+	let (repository, commit) = case.merged();
+	let tips = repository.branch_tips();
+
+	// GitHub can report the pull request as open for a moment after the merge.
+	if extra.contains(&"--pull-request") {
+		lock(&repository.pulls)[0]["state"] = "open".into();
+	}
+
+	let error = repository.run_err(&repository.checkout(), &case.step_args(step, extra));
+
+	assert_snapshot!(
+		format!("untagged_cut_error_{name}"),
+		error_line(&error).replace(&commit, "[release commit]")
+	);
+	assert_eq!(repository.branch_tips(), tips);
+	assert_eq!(repository.pull_requests().len(), 1);
+}
+
+/// The `release-pr` action matches on this text.
+#[rstest]
+#[case::commit("commit-release", "CommitRelease")]
+#[case::open("open-release-request", "OpenReleaseRequest")]
+fn a_step_without_a_prepared_release_keeps_its_error(
+	#[case] step: &str,
+	#[case] name: &str,
+	#[values(&[], &["--dry-run"])] extra: &[&str],
+) {
+	let repository = Repository::new(&[]);
+	let root = repository.checkout();
+	let backend = BACKEND_COHORT.step_args(step, extra);
+	let rolling = [&["step", step, "--cohort", "frontend"], extra].concat();
+	let expected = format!(
+		"error[config.invalid]: `{name}` requires a previous `PrepareRelease` step or a reusable prepared release artifact"
+	);
+
+	for args in [&backend, &rolling] {
+		assert_eq!(error_line(&repository.run_err(&root, args)), expected);
+	}
+
+	git(&root, &["remote", "set-url", "origin", "../missing.git"]);
+
+	for (args, checks_origin) in [(&backend, extra.is_empty()), (&rolling, false)] {
+		let error = repository.run_err(&root, args);
+		assert_eq!(error_line(&error), expected);
+		assert_eq!(
+			error.contains("failed to check `origin` for merged release cuts"),
+			checks_origin,
+			"{error}"
+		);
+	}
+
+	git(&root, &["remote", "remove", "origin"]);
+	assert_eq!(error_line(&repository.run_err(&root, &backend)), expected);
+}
+
+/// Prepare a release while its cut is open, and merge the cut afterwards.
+fn prepared_before_the_merge(case: &CutCase) -> (Repository, PathBuf) {
+	let repository = case.cut();
+	let root = repository.checkout();
+	repository.run_ok(&root, &case.step_args("prepare-release", &["--refresh"]));
+	assert_ne!(git(&root, &["status", "--porcelain"]), "");
+	fast_forward(&repository.remote(), case.base, case.head);
+	lock(&repository.pulls)[0]["state"] = "closed".into();
+
+	(repository, root)
+}
+
+#[rstest]
+#[case::without_cohorts(&WITHOUT_COHORTS)]
+#[case::cohort(&BACKEND_COHORT)]
+fn a_release_prepared_before_the_merge_is_not_published(
+	#[case] case: &CutCase,
+	#[values("local", "hosted")] backend: &'static str,
+	#[values(false, true)] refresh: bool,
+) {
+	let (mut repository, root) = prepared_before_the_merge(case);
+	repository.release_backend = backend;
+	let tips = repository.branch_tips();
+	let extra: &[&str] = if refresh { &["--refresh"] } else { &[] };
+	let commit = case.step_args("commit-release", extra);
+	let open = case.step_args("open-release-request", extra);
+
+	// The local backend only commits in the checkout, so it does not ask `origin`.
+	if backend == "local" {
+		let json = repository.run_json(&root, &commit);
+		assert_eq!(json["untagged_cut"], Value::Null, "the leftover is used");
+	} else if refresh {
+		let error = repository.run_err(&root, &commit);
+		assert!(error.contains("is merged but not tagged"), "{error}");
+	} else {
+		assert!(repository.run_json(&root, &commit)["untagged_cut"].is_object());
+	}
+
+	if refresh {
+		let error = repository.run_err(&root, &open);
+		assert!(error.contains("is merged but not tagged"), "{error}");
+	} else {
+		assert!(repository.run_json(&root, &open)["untagged_cut"].is_object());
+	}
+
+	assert_eq!(repository.branch_tips(), tips);
+	assert_eq!(repository.pull_requests().len(), 1);
+	assert!(lock(&repository.hosted).is_empty());
+}
+
+#[rstest]
+#[case::without_cohorts(&WITHOUT_COHORTS)]
+#[case::cohort(&BACKEND_COHORT)]
+fn a_skipped_preparation_discards_the_earlier_one(#[case] case: &CutCase) {
+	let (repository, root) = prepared_before_the_merge(case);
+	let head = git(&root, &["rev-parse", "HEAD"]);
+
+	for step in ["prepare-release", "commit-release", "open-release-request"] {
+		let json = repository.run_json(&root, &case.step_args(step, &[]));
+		assert!(json["untagged_cut"].is_object(), "{step}: {json}");
+	}
+
+	assert_eq!(git(&root, &["rev-parse", "HEAD"]), head);
+}
+
+#[rstest]
+#[case::without_cohorts(&WITHOUT_COHORTS)]
+#[case::cohort(&BACKEND_COHORT)]
+fn a_prepared_release_needs_no_extra_request(#[case] case: &CutCase) {
+	let repository = Repository::new(case.overlays);
+	let root = repository.checkout();
+	let trace = repository.directory.path().join("git-trace");
+	let requests = |step: &str| {
+		std::fs::write(&trace, "").unwrap_or_else(|error| panic!("clear trace: {error}"));
+		let output = repository
+			.command(&root, &case.step_args(step, &[]))
+			.env("GIT_TRACE", &trace)
+			.output()
+			.unwrap_or_else(|error| panic!("run monochange: {error}"));
+		let stderr = String::from_utf8_lossy(&output.stderr);
+		assert!(output.status.success(), "{step}:\n{stderr}");
+
+		std::fs::read_to_string(&trace)
+			.unwrap_or_else(|error| panic!("read trace: {error}"))
+			.lines()
+			.filter(|line| line.contains("built-in: git ls-remote"))
+			.count()
+	};
+
+	assert_eq!(requests("prepare-release"), 1);
+	assert_eq!(requests("commit-release"), 0);
+	assert_eq!(requests("open-release-request"), 1);
+	assert_eq!(repository.pull_requests().len(), 1);
+}
+
 /// GitHub's merge methods rewrite the release commit, and more commits can follow
 /// it. Only the commit that adds the release record can be tagged.
 #[rstest]

@@ -60,3 +60,9 @@ pub(crate) fn supports_numbered_cut_refresh(provider: SourceProvider) -> bool {
 pub(crate) fn supports_release_marker(provider: SourceProvider) -> bool {
 	matches!(provider, SourceProvider::GitHub)
 }
+
+/// Return whether the provider's workflows get a token that git can log in with.
+#[must_use]
+pub(crate) fn supports_workflow_token(provider: SourceProvider) -> bool {
+	matches!(provider, SourceProvider::GitHub)
+}

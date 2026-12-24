@@ -11,6 +11,7 @@ With `strategy = "cut"`, a release run that started between the merge of a cut p
 
 - **Scheduled and push-triggered runs** skip the release, exit with code 0, and print a warning. JSON output has a new `untagged_cut` object with `branch`, `commit`, `cohort`, `tags`, and `next_command`.
 - **Runs with `--refresh` or `--from`** fail with the same message.
+- **Separate processes** behave the same: without a prepared release, `monochange step commit-release` and `monochange step open-release-request` skip the merged release too, instead of failing because `PrepareRelease` did not run. A skipped `PrepareRelease` discards the prepared release that an earlier run saved.
 
 To continue, tag and publish the merged release:
 

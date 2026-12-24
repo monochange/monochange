@@ -62,6 +62,7 @@ use crate::output::text::Tone;
 use crate::output::text::display_width;
 use crate::output::text::plural;
 use crate::output::text::summarize_log;
+use crate::prepared_release_cache::discard_prepared_release_cache;
 use crate::prepared_release_cache::maybe_load_prepared_release_execution_for_cohort;
 use crate::prepared_release_cache::resolve_prepared_release_artifact_path_for_cohort;
 use crate::prepared_release_cache::save_prepared_release_execution_for_cohort;
@@ -453,7 +454,7 @@ async fn ensure_prepared_release_for_consumer_step(
 	dry_run: bool,
 	build_file_diffs: bool,
 	step_name: &str,
-) -> MonochangeResult<()> {
+) -> MonochangeResult<bool> {
 	if context.prepared_release.is_some() {
 		if let Some(prepared_cohort) = context.prepared_cohort.as_ref()
 			&& prepared_cohort != cohort
@@ -463,7 +464,7 @@ async fn ensure_prepared_release_for_consumer_step(
 			)));
 		}
 
-		return Ok(());
+		return Ok(true);
 	}
 
 	let loaded = maybe_load_prepared_release_execution_for_cohort(
@@ -476,9 +477,7 @@ async fn ensure_prepared_release_for_consumer_step(
 	)
 	.await?;
 	let Some(loaded) = loaded else {
-		return Err(MonochangeError::Config(format!(
-			"`{step_name}` requires a previous `PrepareRelease` step or a reusable prepared release artifact"
-		)));
+		return Ok(false);
 	};
 	let originating_command = loaded.originating_command.ok_or_else(|| {
 		MonochangeError::Config(format!(
@@ -497,7 +496,59 @@ async fn ensure_prepared_release_for_consumer_step(
 	context.handoff_changesets = loaded.execution.handoff_changesets;
 	context.cohort_fingerprint = loaded.execution.cohort_fingerprint;
 	context.prepared_release = Some(loaded.execution.prepared_release);
-	Ok(())
+	Ok(true)
+}
+
+/// Load the prepared release for a step that writes it.
+///
+/// Returns `false` when there is none because `PrepareRelease` skipped a merged,
+/// untagged cut in an earlier process, so this step must skip it too. A prepared
+/// release needs no check here: each write to the remote has its own.
+async fn load_prepared_release_or_skip(
+	state: &StepExecutionState<'_>,
+	context: &mut CliContext,
+	cohort: &monochange_core::cohort::CohortSelector,
+	source: Option<&SourceConfiguration>,
+	is_explicit: bool,
+	build_file_diffs: bool,
+	step_name: &str,
+) -> MonochangeResult<bool> {
+	if ensure_prepared_release_for_consumer_step(
+		state.root,
+		state.configuration,
+		context,
+		state.prepared_release_path,
+		cohort,
+		state.dry_run,
+		build_file_diffs,
+		step_name,
+	)
+	.await?
+	{
+		return Ok(true);
+	}
+
+	if let Some(source) = source
+		&& source.pull_requests.strategy.is_cut()
+		&& git_support::git_has_origin(state.root).await?
+	{
+		match read_untagged_cut(state, cohort, source).await {
+			Ok((_, Some(cut))) => {
+				skip_for_untagged_cut(context, cut, is_explicit)?;
+				return Ok(false);
+			}
+			Ok((_, None)) => {}
+			Err(error) if state.dry_run => {
+				tracing::debug!(%error, "ignoring untagged cut lookup error during dry-run");
+			}
+			// This step fails anyway, and callers match on the error below.
+			Err(error) => tracing::warn!("{}", error.render()),
+		}
+	}
+
+	Err(MonochangeError::Config(format!(
+		"`{step_name}` requires a previous `PrepareRelease` step or a reusable prepared release artifact"
+	)))
 }
 
 fn publish_release_source_configuration(
@@ -2165,6 +2216,11 @@ async fn stop_for_untagged_cut(
 	match read_untagged_cut(state, cohort, source).await {
 		Ok((_, None)) => Ok(false),
 		Ok((_, Some(cut))) => {
+			// Later processes would release what was prepared before the merge.
+			if !state.dry_run && state.prepared_release_path.is_none() {
+				discard_prepared_release_cache(state.root, cohort)?;
+			}
+
 			skip_for_untagged_cut(context, cut, is_explicit)?;
 			Ok(true)
 		}
@@ -3114,17 +3170,23 @@ async fn execute_commit_release_step(
 		"HEAD",
 	)
 	.await?;
-	ensure_prepared_release_for_consumer_step(
-		state.root,
-		state.configuration,
+	let is_explicit = refresh
+		|| string_step_input(state.step_inputs, "from")
+			.is_some_and(|value| !value.trim().is_empty());
+
+	if !load_prepared_release_or_skip(
+		state,
 		context,
-		state.prepared_release_path,
 		&selected_cohort,
-		state.dry_run,
+		source.as_ref(),
+		is_explicit,
 		false,
 		"CommitRelease",
 	)
-	.await?;
+	.await?
+	{
+		return Ok(None);
+	}
 
 	if is_empty_cohort(state, context) {
 		context.command_logs.push(format!(
@@ -3208,12 +3270,7 @@ async fn execute_commit_release_step(
 		&& !state.dry_run
 		&& let Some(source) = source.as_ref()
 		&& source.pull_requests.strategy.is_cut()
-	{
-		let is_explicit = refresh
-			|| string_step_input(state.step_inputs, "from")
-				.is_some_and(|value| !value.trim().is_empty());
-
-		if check_cut_before_write(
+		&& check_cut_before_write(
 			state,
 			context,
 			&selected_cohort,
@@ -3223,9 +3280,8 @@ async fn execute_commit_release_step(
 		)
 		.await?
 		.is_none()
-		{
-			return Ok(None);
-		}
+	{
+		return Ok(None);
 	}
 
 	let release_commit_report = match commit_backend {
@@ -3759,17 +3815,22 @@ async fn execute_open_release_request_step(
 	}
 
 	let build_file_diffs = context.show_diff;
-	ensure_prepared_release_for_consumer_step(
-		state.root,
-		state.configuration,
+	let is_explicit = refresh || explicit_from.is_some();
+
+	if !load_prepared_release_or_skip(
+		state,
 		context,
-		state.prepared_release_path,
 		&selected_cohort,
-		state.dry_run,
+		Some(&source),
+		is_explicit,
 		build_file_diffs,
 		"OpenReleaseRequest",
 	)
-	.await?;
+	.await?
+	{
+		context.release_request_result = Some(SKIPPED_REQUEST_FOR_UNTAGGED_CUT.to_string());
+		return Ok(None);
+	}
 
 	if is_empty_cohort(state, context) {
 		// The rolling request below does not exist for a cut, and an open cut is
@@ -3857,7 +3918,6 @@ async fn execute_open_release_request_step(
 	};
 
 	let cut_refs = if source.pull_requests.strategy.is_cut() && !dry_run {
-		let is_explicit = refresh || explicit_from.is_some();
 		let refs = check_cut_before_write(
 			state,
 			context,
