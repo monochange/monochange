@@ -17,3 +17,14 @@ monochange notes --output user_json --target app
 monochange preview --diff
 monochange ci check --workflow .github/workflows/ci.yml
 ```
+
+## The release workflow
+
+[`.github/workflows/release-cut.yml`](./.github/workflows/release-cut.yml) is the workflow that monochange.dev adds when it sets up frozen release cuts. It opens a cut, cuts again on `/refresh`, and tags, releases, and syncs a merged cut.
+
+Before you copy it:
+
+- Use a `monochange/actions` release that includes [the fix for `release-pr`](https://github.com/monochange/actions/pull/188). v0.12.7 and earlier cannot open a cut.
+- Allow GitHub Actions to create pull requests in the repository's Actions settings.
+- Turn on **Allow auto-merge** in the repository settings, or set `auto_merge = false` in `[source.pull_requests.sync]`.
+- To publish to package registries too, set `publish-packages: true` on the `post-merge-release` step and set up the credentials.

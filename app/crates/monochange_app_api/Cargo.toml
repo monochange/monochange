@@ -44,6 +44,7 @@ zeroize = "1"
 httpmock = { workspace = true }
 rsa = { version = "0.9", features = ["sha2"] }
 rstest = { workspace = true }
+serde_yaml_ng = { version = "0.10", default-features = false }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 tracing-subscriber = { workspace = true }
 

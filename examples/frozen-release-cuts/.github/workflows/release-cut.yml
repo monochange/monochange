@@ -1,55 +1,101 @@
-name: release-cut
+name: release cuts
 
 on:
   push:
-    branches: [main, "release/*"]
+    branches: [main, "release/**"]
   issue_comment:
     types: [created]
   workflow_dispatch:
     inputs:
       refresh:
+        description: Re-cut the open release
         type: boolean
         default: false
+      from:
+        description: Optional commit or ref to cut from
+        type: string
+        default: ""
 
+permissions: {}
+
+# A maintainer has to approve the checks of a pull request that `github.token`
+# opens. To run them right away, save a GitHub App or personal access token as the
+# MONOCHANGE_GITHUB_TOKEN secret.
 jobs:
-  cut-pr:
+  # Open a cut, update the banner of the open one, or re-cut it on `/refresh`.
+  cut:
     if: >-
       (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
       github.event_name == 'workflow_dispatch' ||
-      (github.event_name == 'issue_comment' && github.event.issue.pull_request && contains(github.event.comment.body, '/refresh'))
+      (github.event_name == 'issue_comment' &&
+        github.event.issue.pull_request &&
+        github.event.issue.state == 'open' &&
+        github.event.comment.body == '/refresh')
     runs-on: ubuntu-latest
+    concurrency:
+      # Shared with `publish`: until a merged cut is tagged, a new cut can overwrite
+      # it. `queue: max` keeps every waiting job instead of only the newest.
+      group: release
+      queue: max
     permissions:
+      checks: read # finds the latest green commit, with `statuses`
       contents: write
+      issues: write # creates missing labels
       pull-requests: write
-      id-token: write
+      statuses: read
     steps:
       - uses: actions/checkout@v5
         with:
+          ref: main
           fetch-depth: 0
-      - uses: monochange/actions@v0.9
+          token: ${{ secrets.MONOCHANGE_GITHUB_TOKEN || github.token }}
+      - uses: monochange/actions@v0
         with:
           name: release-pr
-          refresh: ${{ github.event_name == 'issue_comment' || inputs.refresh || false }}
+          github-token: ${{ secrets.MONOCHANGE_GITHUB_TOKEN || github.token }}
+          refresh: ${{ inputs.refresh || false }} # a `/refresh` comment always re-cuts
+          from: ${{ inputs.from }}
           minimum-reviewer-permission: write
 
-  post-merge:
+  # Tag and publish a merged cut, copy it back to `main`, and open the next one.
+  publish:
+    # Skip the push that creates a release branch and the one that deletes it.
     if: >-
       github.event_name == 'push' &&
       startsWith(github.ref, 'refs/heads/release/') &&
       !github.event.created &&
       !github.event.deleted
     runs-on: ubuntu-latest
+    concurrency:
+      group: release
+      queue: max
     permissions:
+      checks: read
       contents: write
+      issues: write
       pull-requests: write
-      id-token: write
+      statuses: read
     steps:
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
-      - uses: monochange/actions@v0.9
+          token: ${{ secrets.MONOCHANGE_GITHUB_TOKEN || github.token }}
+      - name: find the merged release
+        id: release
+        run: |
+          set -euo pipefail
+          # `/refresh` also moves the release branch, but adds no release record.
+          for record in $(git diff-tree --no-commit-id --name-only -r --diff-filter=A HEAD^1 HEAD -- '.monochange/releases/*/release.json'); do
+            if jq -e 'has("synced_from_commit") | not' "$record" >/dev/null; then
+              echo "released=true" >> "$GITHUB_OUTPUT"
+            fi
+          done
+      - if: steps.release.outputs.released
+        uses: monochange/actions@v0
         with:
           name: post-merge-release
-          ref: HEAD
+          github-token: ${{ secrets.MONOCHANGE_GITHUB_TOKEN || github.token }}
+          # This creates the tags and the GitHub release. To publish to package
+          # registries too, set `publish-packages: true` and set up their credentials.
           sync-release: true
           open-next-cut: true

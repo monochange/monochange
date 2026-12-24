@@ -68,6 +68,9 @@ pub fn invalidate_release_cut_suggestion_cache(state: &AppState, github_repo_id:
 /// Relative path to the frozen release cuts guide in the embedded book.
 pub const GUIDE_URL: &str = "/book/guide/16-frozen-release-cuts";
 
+/// A complete release workflow for a repository with release cohorts.
+const COHORT_WORKFLOW_URL: &str = "https://github.com/monochange/monochange/blob/main/examples/release-cohorts/.github/workflows/release.yml";
+
 /// Branch name used by the one-click setup pull request action.
 pub const SETUP_BRANCH: &str = "monochange/enable-release-cuts";
 
@@ -397,112 +400,113 @@ fn ensure_branch_pattern(releases: &mut Table, pattern: &str) {
 	releases["branches"] = value(array);
 }
 
-/// Render a ready-to-commit GitHub Actions workflow implementing sticky frozen
-/// release cuts, `/refresh` comment triggers, immediate publish from
-/// `release/*`, and non-blocking post-release sync back to `default_branch`.
+/// Render a ready-to-commit GitHub Actions workflow for a repository without
+/// release cohorts. It cuts from `default_branch`, cuts again on `/refresh`,
+/// publishes from `release/**`, and syncs the release back.
+///
+/// `examples/frozen-release-cuts` contains the same workflow for `main`.
 #[must_use]
 pub fn render_release_cut_workflow_yaml(default_branch: &str) -> String {
 	format!(
-		r#"name: Release Cuts
+		r#"name: release cuts
 
 on:
   push:
-    branches:
-      - {default_branch}
-      - release/*
+    branches: [{default_branch}, "release/**"]
   issue_comment:
     types: [created]
   workflow_dispatch:
     inputs:
       refresh:
-        description: Re-cut the open release PR from the newest green commit
+        description: Re-cut the open release
         type: boolean
         default: false
       from:
-        description: Optional base commit SHA or ref to cut from
+        description: Optional commit or ref to cut from
         type: string
         default: ""
 
-permissions:
-  contents: write
-  pull-requests: write
-  issues: write
-  id-token: write
+permissions: {{}}
 
+# A maintainer has to approve the checks of a pull request that `github.token`
+# opens. To run them right away, save a GitHub App or personal access token as the
+# MONOCHANGE_GITHUB_TOKEN secret.
 jobs:
-  cut-or-banner:
+  # Open a cut, update the banner of the open one, or re-cut it on `/refresh`.
+  cut:
     if: >-
       (github.event_name == 'push' && github.ref == 'refs/heads/{default_branch}') ||
       github.event_name == 'workflow_dispatch' ||
-      (
-        github.event_name == 'issue_comment' &&
-        github.event.issue.pull_request != null &&
-        contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association) &&
-        contains(github.event.comment.body, '/refresh')
-      )
+      (github.event_name == 'issue_comment' &&
+        github.event.issue.pull_request &&
+        github.event.issue.state == 'open' &&
+        github.event.comment.body == '/refresh')
     runs-on: ubuntu-latest
     concurrency:
-      group: monochange-release-cut
-      cancel-in-progress: false
+      # Shared with `publish`: until a merged cut is tagged, a new cut can overwrite
+      # it. `queue: max` keeps every waiting job instead of only the newest.
+      group: release
+      queue: max
+    permissions:
+      checks: read # finds the latest green commit, with `statuses`
+      contents: write
+      issues: write # creates missing labels
+      pull-requests: write
+      statuses: read
     steps:
-      # Local pushes with GITHUB_TOKEN do not trigger pull_request CI checks
-      # (including on `/refresh`). Use the hosted monochange GitHub App backend
-      # via `id-token: write`, or supply a PAT / App token in MONOCHANGE_GITHUB_TOKEN.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           ref: {default_branch}
           fetch-depth: 0
-          token: ${{{{ secrets.MONOCHANGE_GITHUB_TOKEN || secrets.GITHUB_TOKEN }}}}
-      - name: Cut frozen release PR or update status banner
-        uses: monochange/actions@v0
-        env:
-          GITHUB_TOKEN: ${{{{ secrets.MONOCHANGE_GITHUB_TOKEN || secrets.GITHUB_TOKEN }}}}
+          token: ${{{{ secrets.MONOCHANGE_GITHUB_TOKEN || github.token }}}}
+      - uses: monochange/actions@v0
         with:
           name: release-pr
-          token: ${{{{ secrets.MONOCHANGE_GITHUB_TOKEN || secrets.GITHUB_TOKEN }}}}
-          refresh: ${{{{ github.event_name == 'issue_comment' || inputs.refresh || false }}}}
-          from: ${{{{ inputs.from || '' }}}}
+          github-token: ${{{{ secrets.MONOCHANGE_GITHUB_TOKEN || github.token }}}}
+          refresh: ${{{{ inputs.refresh || false }}}} # a `/refresh` comment always re-cuts
+          from: ${{{{ inputs.from }}}}
           minimum-reviewer-permission: write
 
-  tag-publish-and-sync:
-    # Ignore initial frozen cut branch creation (`created == true`) and branch
-    # deletion (`deleted == true`), then confirm HEAD is an actual release commit
-    # before publishing (so `/refresh` branch moves never trigger publish).
+  # Tag and publish a merged cut, copy it back to `{default_branch}`, and open the next one.
+  publish:
+    # Skip the push that creates a release branch and the one that deletes it.
     if: >-
       github.event_name == 'push' &&
       startsWith(github.ref, 'refs/heads/release/') &&
       !github.event.created &&
       !github.event.deleted
     runs-on: ubuntu-latest
+    concurrency:
+      group: release
+      queue: max
+    permissions:
+      checks: read
+      contents: write
+      issues: write
+      pull-requests: write
+      statuses: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           fetch-depth: 0
-          token: ${{{{ secrets.MONOCHANGE_GITHUB_TOKEN || secrets.GITHUB_TOKEN }}}}
-      - name: Detect release commit
-        id: release_commit
-        shell: bash
+          token: ${{{{ secrets.MONOCHANGE_GITHUB_TOKEN || github.token }}}}
+      - name: find the merged release
+        id: release
         run: |
           set -euo pipefail
-          is_release=false
-          if git rev-parse --verify HEAD^1 >/dev/null 2>&1; then
-            for record in $(git diff-tree --no-commit-id --name-only -r --diff-filter=AM HEAD^1 HEAD -- '.monochange/releases/*/release.json'); do
-              if [ -f "$record" ] && ! grep -q '"synced_from_commit"' "$record"; then
-                is_release=true
-                break
-              fi
-            done
-          fi
-          echo "is_release_commit=$is_release" >> "$GITHUB_OUTPUT"
-      - name: Tag, publish, and sync back to {default_branch}
-        if: steps.release_commit.outputs.is_release_commit == 'true'
+          # `/refresh` also moves the release branch, but adds no release record.
+          for record in $(git diff-tree --no-commit-id --name-only -r --diff-filter=A HEAD^1 HEAD -- '.monochange/releases/*/release.json'); do
+            if jq -e 'has("synced_from_commit") | not' "$record" >/dev/null; then
+              echo "released=true" >> "$GITHUB_OUTPUT"
+            fi
+          done
+      - if: steps.release.outputs.released
         uses: monochange/actions@v0
-        env:
-          GITHUB_TOKEN: ${{{{ secrets.MONOCHANGE_GITHUB_TOKEN || secrets.GITHUB_TOKEN }}}}
         with:
           name: post-merge-release
-          ref: HEAD
-          token: ${{{{ secrets.MONOCHANGE_GITHUB_TOKEN || secrets.GITHUB_TOKEN }}}}
+          github-token: ${{{{ secrets.MONOCHANGE_GITHUB_TOKEN || github.token }}}}
+          # This creates the tags and the GitHub release. To publish to package
+          # registries too, set `publish-packages: true` and set up their credentials.
           sync-release: true
           open-next-cut: true
 "#
@@ -518,6 +522,8 @@ pub fn build_release_cut_agent_prompt(
 	default_branch: &str,
 ) -> String {
 	let (owner, repo) = full_name.split_once('/').unwrap_or((full_name, full_name));
+	let workflow = render_release_cut_workflow_yaml(default_branch);
+
 	format!(
 		r#"Switch `{full_name}` from rolling release PRs to monochange's frozen release cut workflow (`strategy = "cut"`).
 
@@ -525,7 +531,7 @@ Why: monochange.dev observed high merge velocity on `{default_branch}` ({burst_s
 
 Please make the following changes in this repository:
 
-1. Update `monochange.toml` so releases cut from a frozen green commit onto `release/{{ cut_id }}`, stay frozen while open (only updating a status banner on subsequent pushes to `{default_branch}`), support `/refresh` comments, and sync cleanly back to `{default_branch}` after publish:
+1. Update `monochange.toml` so releases cut from a frozen green commit onto `release/{{{{ cut_id }}}}`, stay frozen while open (only updating a status banner on subsequent pushes to `{default_branch}`), support `/refresh` comments, and sync cleanly back to `{default_branch}` after publish:
 
 ```toml
 [source]
@@ -561,11 +567,15 @@ title = "chore(release): sync {{{{ cut_id }}}} to {{{{ base }}}}"
 auto_merge = true
 ```
 
-2. Update or add `.github/workflows/release-cut.yml` (replacing any rolling release-PR workflow) so:
-   - Pushes to `{default_branch}`, `workflow_dispatch`, and `/refresh` `issue_comment` events run `monochange/actions` with `name: release-pr`.
-   - Pushes to `release/*` run `monochange/actions` with `name: post-merge-release`, `sync-release: true`, and `open-next-cut: true`.
+2. Add `.github/workflows/release-cut.yml` with the workflow below. Remove the workflow that opens the rolling release PR, and keep every other job. `release-pr` prepares, commits, and opens the cut, and `post-merge-release` tags it, creates the GitHub release, syncs it to `{default_branch}`, and opens the next cut.
+   - If this repository publishes packages with monochange, set `publish-packages: true` on the `post-merge-release` step, and give the job what the registries need, such as `id-token: write` for trusted publishing.
+   - Keep both jobs in the same concurrency group. Otherwise a new cut can overwrite a merged one before it is tagged.
+
+```yaml
+{workflow}```
+
 3. Keep existing package/group definitions, publish steps, and lockfile commands intact.
-4. Run `monochange step validate` and `monochange run release --dry-run` to confirm the cut branch plan renders cleanly.
+4. Run `monochange step validate` and `monochange preview --diff` to confirm that the configuration is valid and the release looks right.
 
 Reference guide: https://monochange.dev{GUIDE_URL}
 "#
@@ -591,8 +601,13 @@ Why: monochange.dev observed high merge velocity on `{default_branch}` ({burst_s
    - For a named cohort, set `strategy = "cut"` in `[cohort.<id>.pull_requests]`. Don't change `[source.pull_requests]`, because the other cohorts inherit from it.
    - For `default`, set `strategy = "cut"` in `[source.pull_requests]`, and set `strategy = "rolling"` in `[cohort.<id>.pull_requests]` for each cohort without a strategy of its own.
 3. Allow the cohort's cut branches in `[source.releases].branches`, and keep the branches that are already there.
-4. Update the release workflows so that the cohort's release PR is cut with `--cohort <id>`, and so that pushes to its cut branches tag, publish, and sync. Leave the jobs of the other cohorts as they are.
-5. Run `monochange step validate` and `monochange cohorts list`, and check that only this cohort uses `cut`. If monochange reports that release cohorts don't support `strategy = "cut"` yet, stop and update monochange first.
+4. Update the release workflows, and leave the jobs of the other cohorts as they are. {COHORT_WORKFLOW_URL} already handles frozen and rolling cohorts. In a different workflow:
+   - Run it on pushes to the cohort's cut branches: `release/<id>/**` for a named cohort, or `release/*` for `default`. In a GitHub Actions filter, `*` stops at a slash.
+   - Cut with `--cohort <id>`, or with `cohort: <id>` for the `release-pr` and `post-merge-release` variants of `monochange/actions`. Those use the monochange on `PATH`, so install a version with release cohorts first.
+   - Skip the push that creates a cut branch and the one that deletes it, and publish only if the pushed commit adds a release record without `synced_from_commit`.
+   - Give the jobs that cut and publish this cohort the concurrency group `release-<id>` with `queue: max`. Otherwise a new cut can overwrite a merged one before it is tagged.
+5. If the cohort has an open rolling release PR, tell me to merge or close it and to delete its branch before this change is merged. Git can't store `<branch_prefix>/<id>` next to `<branch_prefix>/<id>/<cut_id>`.
+6. Run `monochange step validate` and `monochange cohorts list`, and check that only this cohort uses `cut`. If monochange can't parse `[cohort]`, stop and update it first. Versions 0.27.0 and earlier don't support cohorts.
 
 Reference guide: https://monochange.dev{GUIDE_URL}
 "#
@@ -1024,10 +1039,13 @@ pub async fn open_release_cut_setup_pull_request(
 }
 
 fn render_cohort_setup_pr_body(default_branch: &str, cohort: &str) -> String {
-	let (change, cut_branches) = if cohort == DEFAULT_COHORT_ID {
+	// `*` stops at a slash in a workflow filter, but not in `monochange.toml`.
+	let (change, cut_branches, workflow_filter, old_branch) = if cohort == DEFAULT_COHORT_ID {
 		(
 			"Set `strategy = \"cut\"` in `[source.pull_requests]`, which configures the `default` cohort. Named cohorts without a strategy of their own now set `strategy = \"rolling\"`, so they release as before.".to_owned(),
 			"release/*".to_owned(),
+			"release/*".to_owned(),
+			String::new(),
 		)
 	} else {
 		(
@@ -1035,6 +1053,10 @@ fn render_cohort_setup_pr_body(default_branch: &str, cohort: &str) -> String {
 				"Set `strategy = \"cut\"` in `[cohort.{cohort}.pull_requests]`. Every other cohort keeps its strategy."
 			),
 			format!("release/{cohort}/*"),
+			format!("release/{cohort}/**"),
+			format!(
+				"\n- [ ] Merge or close the open rolling release PR of `{cohort}`, and delete its branch (`monochange/release/{cohort}` unless you set `branch_prefix`). Git can't store that branch next to the ones for the cuts."
+			),
 		)
 	};
 
@@ -1050,9 +1072,13 @@ High merge velocity was detected on `{default_branch}`, and someone with access 
 
 ## Before you merge
 
-- [ ] Run `monochange step validate` with the version your workflows use. If it reports that release cohorts do not support `strategy = "cut"` yet, update monochange first.
-- [ ] Allow the cohort's cut branches (`{cut_branches}` unless you set `branch_template`) in `[source.releases].branches`, and keep the branches that are already there. Without this, the release can't be tagged.
-- [ ] Update your release workflows: cut this cohort's release PR with `--cohort {cohort}`, and tag, publish, and sync on pushes to its cut branches.
+- [ ] Run `monochange cohorts list` with the version your workflows use, and check that `{cohort}` uses `cut`. If it can't parse `[cohort]`, update monochange first: versions 0.27.0 and earlier don't support cohorts.
+- [ ] Allow the cohort's cut branches (`{cut_branches}` unless you set `branch_template`) in `[source.releases].branches`, and keep the branches that are already there. Without this, the release can't be tagged.{old_branch}
+- [ ] Update your release workflow. [The example for release cohorts]({COHORT_WORKFLOW_URL}) already handles frozen cuts. In a different workflow:
+  - Run it on pushes to `{workflow_filter}`, and skip the push that creates a cut branch and the one that deletes it.
+  - Cut with `--cohort {cohort}`. After a cut is merged, tag, publish, and sync it.
+  - With `monochange/actions`, pass `cohort: {cohort}` to `release-pr` and `post-merge-release`, and install a monochange version with release cohorts first.
+  - Give the jobs that cut and publish `{cohort}` the concurrency group `release-{cohort}` with `queue: max`. Otherwise a new cut can overwrite a merged one before it is tagged.
 
 Read the full guide at https://monochange.dev{GUIDE_URL}.
 "#
@@ -1066,7 +1092,7 @@ fn render_setup_pr_body(
 ) -> String {
 	let workflow_note = if workflow_committed {
 		format!(
-			"- Added `{SETUP_WORKFLOW_PATH}` to cut frozen release PRs, refresh them via `/refresh`, publish from `release/*`, and sync back to `{default_branch}`."
+			"- Added `{SETUP_WORKFLOW_PATH}` to cut frozen release PRs, refresh them via `/refresh`, tag and release merged cuts, and sync them back to `{default_branch}`."
 		)
 	} else {
 		format!(
@@ -1084,17 +1110,22 @@ This PR switches the repository to monochange's **sticky frozen release cut** st
 1. When pending changesets exist on `{default_branch}`, monochange cuts a frozen branch `release/<cut_id>` from the latest green commit and opens a Cut PR (`monochange/release/<cut_id>` -> `release/<cut_id>`).
 2. While the Cut PR is open, new pushes to `{default_branch}` never overwrite the branch or restart CI; monochange only updates a live status banner on the PR.
 3. Comment `/refresh` on the Cut PR whenever you want to pull newer commits into the cut.
-4. Merging the Cut PR fast-forwards `release/<cut_id>`, tags and publishes immediately without pausing `{default_branch}`, and opens a clean non-blocking sync PR back to `{default_branch}`.
+4. Merging the Cut PR tags the release and creates the GitHub release without pausing `{default_branch}`, opens a non-blocking sync PR back to `{default_branch}`, and opens the next cut.
 
 ## What changed
 
 - Updated `monochange.toml` with `[source.releases]`, `[source.pull_requests].strategy = "cut"`, `[source.pull_requests.cut]`, and `[source.pull_requests.sync]`.
 {workflow_note}
 
-## Verification
+## Before you merge
 
-- Run `monochange step validate` to verify the updated configuration.
-- Read the full guide at https://monochange.dev{GUIDE_URL}.
+- [ ] Remove the workflow that opens your rolling release PR, if there is one.
+- [ ] Allow GitHub Actions to create pull requests in the repository's Actions settings, or save a GitHub App or personal access token as the `MONOCHANGE_GITHUB_TOKEN` secret. With the secret, the checks of a Cut PR start without a maintainer's approval.
+- [ ] Turn on **Allow auto-merge** in the repository settings, or set `auto_merge = false` in `[source.pull_requests.sync]`. Otherwise the publish job fails after the release is published.
+- [ ] To publish to package registries too, set `publish-packages: true` on the `post-merge-release` step and set up the credentials. By default, the workflow only creates the tags and the GitHub release.
+- [ ] Run `monochange step validate` to verify the updated configuration.
+
+Read the full guide at https://monochange.dev{GUIDE_URL}.
 "#
 	)
 }
