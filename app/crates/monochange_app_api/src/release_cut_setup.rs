@@ -13,6 +13,8 @@ use monochange_app_db::velocity::detect_high_velocity_burst;
 use monochange_app_db::velocity::recent_merged_timestamps;
 use monochange_app_db::velocity::recent_merged_timestamps_batch;
 use monochange_app_db::velocity::record_merged_pull_requests_batch;
+use monochange_core::cohort::DEFAULT_COHORT_ID;
+use monochange_core::cohort::validate_cohort_id;
 use monochange_shared::ReleaseCutSetupResult;
 use monochange_shared::ReleaseCutSuggestion;
 use serde::Deserialize;
@@ -21,6 +23,8 @@ use toml_edit::Array;
 use toml_edit::DocumentMut;
 use toml_edit::Item;
 use toml_edit::Table;
+use toml_edit::TableLike;
+use toml_edit::table;
 use toml_edit::value;
 
 use crate::AppState;
@@ -244,6 +248,130 @@ pub fn enable_release_cuts_in_monochange_toml(
 	Ok(rendered)
 }
 
+/// The release cohorts of `monochange_toml`, `default` first, and whether each
+/// one uses `strategy = "cut"`. Empty without `[cohort.*]` tables.
+#[must_use]
+pub fn release_cohorts(monochange_toml: &str) -> Vec<(String, bool)> {
+	monochange_toml
+		.parse::<DocumentMut>()
+		.map(|document| cohort_strategies(&document))
+		.unwrap_or_default()
+}
+
+fn cohort_strategies(document: &DocumentMut) -> Vec<(String, bool)> {
+	let Some(named) = document
+		.get("cohort")
+		.and_then(Item::as_table_like)
+		.filter(|named| !named.is_empty())
+	else {
+		return Vec::new();
+	};
+	let inherited = document
+		.get("source")
+		.and_then(explicit_strategy)
+		.is_some_and(|strategy| strategy == "cut");
+	let named = named.iter().map(|(id, cohort)| {
+		let cut = explicit_strategy(cohort).map_or(inherited, |strategy| strategy == "cut");
+
+		(id.to_owned(), cut)
+	});
+
+	std::iter::once((DEFAULT_COHORT_ID.to_owned(), inherited))
+		.chain(named)
+		.collect()
+}
+
+/// The `pull_requests.strategy` that `owner` sets itself.
+fn explicit_strategy(owner: &Item) -> Option<&str> {
+	owner
+		.as_table_like()?
+		.get("pull_requests")?
+		.as_table_like()?
+		.get("strategy")?
+		.as_str()
+}
+
+/// Enable `strategy = "cut"` for one release cohort of `monochange_toml`. The
+/// other cohorts keep the strategy they have, and nothing else changes.
+///
+/// # Errors
+/// Refuses when `cohort` is missing, unknown, or already uses cuts, and when
+/// the configuration can't be patched.
+pub fn enable_release_cuts_for_cohort(
+	monochange_toml: &str,
+	cohort: Option<&str>,
+) -> Result<String, String> {
+	let mut document = monochange_toml
+		.parse::<DocumentMut>()
+		.map_err(|error| format!("parse error: {error}"))?;
+	let cohorts = cohort_strategies(&document);
+	let choices = quoted_ids(cohorts.iter().map(|(id, _)| id));
+	let Some(cohort) = cohort else {
+		return Err(format!(
+			"this repository has release cohorts, so choose the one to switch: {choices}"
+		));
+	};
+	let Some((_, cut)) = cohorts.iter().find(|(id, _)| id == cohort) else {
+		return Err(format!(
+			"there is no release cohort `{cohort}`; choose one of: {choices}"
+		));
+	};
+
+	if *cut {
+		return Err(format!(
+			"the release cohort `{cohort}` already uses `strategy = \"cut\"`"
+		));
+	}
+
+	let Some(source) = document.get_mut("source") else {
+		return Err("a release pull request needs a `[source]` table".to_owned());
+	};
+
+	if cohort == DEFAULT_COHORT_ID {
+		set_strategy("source", source, "cut")?;
+	}
+
+	let named = document
+		.get_mut("cohort")
+		.and_then(Item::as_table_like_mut)
+		.into_iter()
+		.flat_map(TableLike::iter_mut);
+
+	for (id, item) in named {
+		if id == cohort {
+			set_strategy(&id, item, "cut")?;
+		} else if cohort == DEFAULT_COHORT_ID && explicit_strategy(item).is_none() {
+			// It inherited the strategy that `[source.pull_requests]` just changed.
+			set_strategy(&id, item, "rolling")?;
+		}
+	}
+
+	Ok(document.to_string())
+}
+
+fn set_strategy(id: &str, owner: &mut Item, strategy: &str) -> Result<(), String> {
+	let owner = owner
+		.as_table_like_mut()
+		.ok_or_else(|| format!("`{id}` isn't a table"))?;
+
+	if !owner.contains_key("pull_requests") {
+		owner.insert("pull_requests", table());
+	}
+
+	owner
+		.get_mut("pull_requests")
+		.and_then(Item::as_table_like_mut)
+		.ok_or_else(|| format!("`pull_requests` isn't a table in `{id}`"))?
+		.insert("strategy", value(strategy));
+	Ok(())
+}
+
+fn quoted_ids<'a>(ids: impl Iterator<Item = &'a String>) -> String {
+	ids.map(|id| format!("`{id}`"))
+		.collect::<Vec<_>>()
+		.join(", ")
+}
+
 fn ensure_table<'a>(parent: &'a mut Table, key: &str) -> &'a mut Table {
 	if !parent.get(key).is_some_and(Item::is_table) {
 		let mut table = Table::new();
@@ -444,6 +572,33 @@ Reference guide: https://monochange.dev{GUIDE_URL}
 	)
 }
 
+/// The prompt for a repository with release cohorts. It leaves the choice of
+/// the cohort to the agent, which can see the paths that each merge changed.
+fn build_cohort_release_cut_agent_prompt(
+	full_name: &str,
+	burst_summary: &str,
+	default_branch: &str,
+	cohorts: &[String],
+) -> String {
+	let choices = quoted_ids(cohorts.iter());
+	format!(
+		r#"Switch the busy release cohort of `{full_name}` from rolling release PRs to monochange's frozen release cut workflow (`strategy = "cut"`).
+
+Why: monochange.dev observed high merge velocity on `{default_branch}` ({burst_summary}). It counts merges for the whole repository, so it can't tell which release cohort they belong to. The cohorts are {choices}.
+
+1. Compare the paths that the recent merges changed with the members of each cohort. Pick the one cohort that most merges belong to, and stop if none stands out.
+2. Change only that cohort in `monochange.toml`:
+   - For a named cohort, set `strategy = "cut"` in `[cohort.<id>.pull_requests]`. Don't change `[source.pull_requests]`, because the other cohorts inherit from it.
+   - For `default`, set `strategy = "cut"` in `[source.pull_requests]`, and set `strategy = "rolling"` in `[cohort.<id>.pull_requests]` for each cohort without a strategy of its own.
+3. Allow the cohort's cut branches in `[source.releases].branches`, and keep the branches that are already there.
+4. Update the release workflows so that the cohort's release PR is cut with `--cohort <id>`, and so that pushes to its cut branches tag, publish, and sync. Leave the jobs of the other cohorts as they are.
+5. Run `monochange step validate` and `monochange cohorts list`, and check that only this cohort uses `cut`. If monochange reports that release cohorts don't support `strategy = "cut"` yet, stop and update monochange first.
+
+Reference guide: https://monochange.dev{GUIDE_URL}
+"#
+	)
+}
+
 enum CacheLookup {
 	Hit(Option<ReleaseCutSuggestion>),
 	Miss,
@@ -636,6 +791,8 @@ async fn detect_repository_release_cut_suggestion_with_timestamps(
 	};
 
 	// Skip repositories that already adopted `strategy = "cut"` in `monochange.toml`.
+	// One cohort is enough: the merges may all belong to it.
+	let mut cohorts = Vec::new();
 	if let Some(app) = state.github_app.as_ref() {
 		let token = match cached_token {
 			Some(token) => Some(token),
@@ -661,16 +818,26 @@ async fn detect_repository_release_cut_suggestion_with_timestamps(
 				"monochange.toml",
 				&default_branch,
 			)
-			.await && already_uses_release_cuts(&config)
+			.await
 			{
-				store_release_cut_suggestion_cache(state, github_repo_id, None);
-				return None;
+				let strategies = release_cohorts(&config);
+
+				if already_uses_release_cuts(&config) || strategies.iter().any(|(_, cut)| *cut) {
+					store_release_cut_suggestion_cache(state, github_repo_id, None);
+					return None;
+				}
+
+				cohorts = strategies.into_iter().map(|(id, _)| id).collect();
 			}
 		}
 	}
 
 	let burst_summary = burst.format_summary();
-	let agent_prompt = build_release_cut_agent_prompt(full_name, &burst_summary, &default_branch);
+	let agent_prompt = if cohorts.is_empty() {
+		build_release_cut_agent_prompt(full_name, &burst_summary, &default_branch)
+	} else {
+		build_cohort_release_cut_agent_prompt(full_name, &burst_summary, &default_branch, &cohorts)
+	};
 
 	let suggestion = ReleaseCutSuggestion {
 		repository: full_name.to_owned(),
@@ -679,16 +846,44 @@ async fn detect_repository_release_cut_suggestion_with_timestamps(
 		burst_summary,
 		guide_url: GUIDE_URL.to_owned(),
 		agent_prompt,
+		cohorts,
 	};
 	store_release_cut_suggestion_cache(state, github_repo_id, Some(suggestion.clone()));
 	Some(suggestion)
 }
 
+/// The branch and title of a setup pull request.
+struct SetupPullRequest {
+	branch: String,
+	title: String,
+}
+
+impl SetupPullRequest {
+	/// Each cohort has a branch of its own, so that setting up one doesn't
+	/// overwrite the open pull request of another.
+	fn new(cohort: Option<&str>) -> Self {
+		let Some(cohort) = cohort else {
+			return Self {
+				branch: SETUP_BRANCH.to_owned(),
+				title: SETUP_PR_TITLE.to_owned(),
+			};
+		};
+
+		Self {
+			branch: format!("{SETUP_BRANCH}-{cohort}"),
+			title: format!("chore(release): adopt frozen release cuts for the {cohort} cohort"),
+		}
+	}
+}
+
 /// Open (or update) a pull request enabling `strategy = "cut"` on `full_name`.
+/// A repository with release cohorts switches only `cohort`, on a branch of its
+/// own, and keeps its workflows.
 pub async fn open_release_cut_setup_pull_request(
 	state: &AppState,
 	github_installation_id: i64,
 	full_name: &str,
+	cohort: Option<&str>,
 ) -> Result<ReleaseCutSetupResult, ReleaseCutSetupError> {
 	let Some(app) = state.github_app.as_ref() else {
 		return Err(ReleaseCutSetupError::AppUnavailable);
@@ -702,6 +897,14 @@ pub async fn open_release_cut_setup_pull_request(
 		return Err(ReleaseCutSetupError::InvalidRepository(
 			full_name.to_owned(),
 		));
+	}
+
+	// Security: the id becomes part of a branch name in GitHub API paths. A
+	// repository can quote anything into a `[cohort."..."]` key, so an id that
+	// was only looked up there could still point the write at another ref.
+	if let Some(id) = cohort.filter(|cohort| *cohort != DEFAULT_COHORT_ID) {
+		validate_cohort_id(id)
+			.map_err(|error| ReleaseCutSetupError::InvalidConfig(error.to_string()))?;
 	}
 
 	let token = app
@@ -727,49 +930,66 @@ pub async fn open_release_cut_setup_pull_request(
 		&default_branch,
 	)
 	.await?;
-	if existing_config
+	let cohort_config = existing_config
+		.as_deref()
+		.filter(|config| !release_cohorts(config).is_empty());
+	let patched = if let Some(config) = cohort_config {
+		enable_release_cuts_for_cohort(config, cohort)
+	} else if let Some(cohort) = cohort.filter(|cohort| *cohort != DEFAULT_COHORT_ID) {
+		Err(format!(
+			"there is no release cohort `{cohort}` in this repository"
+		))
+	} else if existing_config
 		.as_deref()
 		.is_some_and(already_uses_release_cuts)
 	{
 		return Err(ReleaseCutSetupError::AlreadyEnabled(full_name.to_owned()));
+	} else {
+		enable_release_cuts_in_monochange_toml(
+			existing_config.as_deref(),
+			owner,
+			repo,
+			&default_branch,
+		)
+	};
+	let updated_config = patched.map_err(ReleaseCutSetupError::InvalidConfig)?;
+	// Without cohorts, `default` is the whole repository.
+	let cohort = cohort.filter(|_| cohort_config.is_some());
+	let setup = SetupPullRequest::new(cohort);
+	let config_file = ("monochange.toml", updated_config.as_str());
+	let workflow_yaml = render_release_cut_workflow_yaml(&default_branch);
+	let mut files = vec![config_file];
+
+	// The workflow releases the whole repository, so a cohort can't use it.
+	if cohort.is_none() {
+		files.push((SETUP_WORKFLOW_PATH, workflow_yaml.as_str()));
 	}
 
-	let updated_config = enable_release_cuts_in_monochange_toml(
-		existing_config.as_deref(),
-		owner,
-		repo,
-		&default_branch,
-	)
-	.map_err(ReleaseCutSetupError::InvalidConfig)?;
-	let workflow_yaml = render_release_cut_workflow_yaml(&default_branch);
-
-	let files_with_workflow = vec![
-		("monochange.toml", updated_config.as_str()),
-		(SETUP_WORKFLOW_PATH, workflow_yaml.as_str()),
-	];
 	let workflow_committed = match commit_setup_branch(
 		&state.http,
 		api_url,
 		&token,
 		full_name,
 		&base_sha,
-		&files_with_workflow,
+		&setup,
+		&files,
 	)
 	.await
 	{
-		Ok(()) => true,
+		Ok(()) => cohort.is_none(),
 		Err(GitHubAppError::Status(
 			_,
 			reqwest::StatusCode::FORBIDDEN | reqwest::StatusCode::UNPROCESSABLE_ENTITY,
 			_,
-		)) => {
+		)) if cohort.is_none() => {
 			commit_setup_branch(
 				&state.http,
 				api_url,
 				&token,
 				full_name,
 				&base_sha,
-				&[("monochange.toml", updated_config.as_str())],
+				&setup,
+				&[config_file],
 			)
 			.await?;
 			false
@@ -777,13 +997,16 @@ pub async fn open_release_cut_setup_pull_request(
 		Err(error) => return Err(ReleaseCutSetupError::GitHub(error)),
 	};
 
-	let pr_body = render_setup_pr_body(&default_branch, workflow_committed, &workflow_yaml);
+	let pr_body = cohort.map_or_else(
+		|| render_setup_pr_body(&default_branch, workflow_committed, &workflow_yaml),
+		|cohort| render_cohort_setup_pr_body(&default_branch, cohort),
+	);
 	let (number, url, created) = upsert_setup_pull_request(
 		&state.http,
 		api_url,
 		&token,
 		full_name,
-		owner,
+		&setup,
 		&default_branch,
 		&pr_body,
 	)
@@ -793,10 +1016,47 @@ pub async fn open_release_cut_setup_pull_request(
 		repository: full_name.to_owned(),
 		pull_request_number: number,
 		pull_request_url: url,
-		branch: SETUP_BRANCH.to_owned(),
+		branch: setup.branch,
 		created,
 		workflow_committed,
+		cohort: cohort.map(str::to_owned),
 	})
+}
+
+fn render_cohort_setup_pr_body(default_branch: &str, cohort: &str) -> String {
+	let (change, cut_branches) = if cohort == DEFAULT_COHORT_ID {
+		(
+			"Set `strategy = \"cut\"` in `[source.pull_requests]`, which configures the `default` cohort. Named cohorts without a strategy of their own now set `strategy = \"rolling\"`, so they release as before.".to_owned(),
+			"release/*".to_owned(),
+		)
+	} else {
+		(
+			format!(
+				"Set `strategy = \"cut\"` in `[cohort.{cohort}.pull_requests]`. Every other cohort keeps its strategy."
+			),
+			format!("release/{cohort}/*"),
+		)
+	};
+
+	format!(
+		r#"## Why this pull request was opened
+
+High merge velocity was detected on `{default_branch}`, and someone with access to this repository on monochange.dev chose the `{cohort}` release cohort for **frozen release cuts** (`strategy = "cut"`). Its release PR then stays on a frozen commit while `{default_branch}` keeps moving.
+
+## What changed
+
+- {change}
+- Left `[source.releases]` and the workflows as they are.
+
+## Before you merge
+
+- [ ] Run `monochange step validate` with the version your workflows use. If it reports that release cohorts do not support `strategy = "cut"` yet, update monochange first.
+- [ ] Allow the cohort's cut branches (`{cut_branches}` unless you set `branch_template`) in `[source.releases].branches`, and keep the branches that are already there. Without this, the release can't be tagged.
+- [ ] Update your release workflows: cut this cohort's release PR with `--cohort {cohort}`, and tag, publish, and sync on pushes to its cut branches.
+
+Read the full guide at https://monochange.dev{GUIDE_URL}.
+"#
+	)
 }
 
 fn render_setup_pr_body(
@@ -984,6 +1244,7 @@ async fn commit_setup_branch(
 	token: &str,
 	full_name: &str,
 	base_sha: &str,
+	setup: &SetupPullRequest,
 	files: &[(&str, &str)],
 ) -> Result<(), GitHubAppError> {
 	let base_commit_resp = http
@@ -1037,7 +1298,7 @@ async fn commit_setup_branch(
 		.header("Accept", "application/vnd.github+json")
 		.header("User-Agent", "monochange")
 		.json(&serde_json::json!({
-			"message": SETUP_PR_TITLE,
+			"message": setup.title,
 			"tree": tree.sha,
 			"parents": [base_sha],
 		}))
@@ -1050,10 +1311,11 @@ async fn commit_setup_branch(
 	}
 	let commit: CreatedSha = commit_resp.json().await?;
 
-	let existing_branch = fetch_branch_sha(http, api_url, token, full_name, SETUP_BRANCH).await?;
+	let branch = &setup.branch;
+	let existing_branch = fetch_branch_sha(http, api_url, token, full_name, branch).await?;
 	let ref_resp = if existing_branch.is_some() {
 		http.patch(format!(
-			"{api_url}/repos/{full_name}/git/refs/heads/{SETUP_BRANCH}"
+			"{api_url}/repos/{full_name}/git/refs/heads/{branch}"
 		))
 		.bearer_auth(token)
 		.header("Accept", "application/vnd.github+json")
@@ -1070,7 +1332,7 @@ async fn commit_setup_branch(
 			.header("Accept", "application/vnd.github+json")
 			.header("User-Agent", "monochange")
 			.json(&serde_json::json!({
-				"ref": format!("refs/heads/{SETUP_BRANCH}"),
+				"ref": format!("refs/heads/{branch}"),
 				"sha": commit.sha,
 			}))
 			.send()
@@ -1089,11 +1351,12 @@ async fn upsert_setup_pull_request(
 	api_url: &str,
 	token: &str,
 	full_name: &str,
-	owner: &str,
+	setup: &SetupPullRequest,
 	default_branch: &str,
 	body: &str,
 ) -> Result<(u64, String, bool), GitHubAppError> {
-	let head_selector = format!("{owner}:{SETUP_BRANCH}");
+	let owner = full_name.split('/').next().unwrap_or(full_name);
+	let head_selector = format!("{owner}:{}", setup.branch);
 	let list_resp = http
 		.get(format!("{api_url}/repos/{full_name}/pulls"))
 		.query(&[
@@ -1115,7 +1378,7 @@ async fn upsert_setup_pull_request(
 				.header("Accept", "application/vnd.github+json")
 				.header("User-Agent", "monochange")
 				.json(&serde_json::json!({
-					"title": SETUP_PR_TITLE,
+					"title": setup.title,
 					"body": body,
 				}))
 				.send()
@@ -1140,8 +1403,8 @@ async fn upsert_setup_pull_request(
 		.header("Accept", "application/vnd.github+json")
 		.header("User-Agent", "monochange")
 		.json(&serde_json::json!({
-			"title": SETUP_PR_TITLE,
-			"head": SETUP_BRANCH,
+			"title": setup.title,
+			"head": setup.branch,
 			"base": default_branch,
 			"body": body,
 		}))

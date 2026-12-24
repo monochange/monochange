@@ -254,7 +254,7 @@ async fn open_release_cut_setup_pull_request_commits_config_and_workflow_and_ope
 		}));
 	});
 
-	let result = open_release_cut_setup_pull_request(&state, 88, "acme/fast")
+	let result = open_release_cut_setup_pull_request(&state, 88, "acme/fast", None)
 		.await
 		.unwrap();
 	assert_eq!(result.pull_request_number, 42);
@@ -346,7 +346,7 @@ async fn open_release_cut_setup_pull_request_falls_back_when_workflows_permissio
 		}));
 	});
 
-	let result = open_release_cut_setup_pull_request(&state, 89, "acme/noworkflow")
+	let result = open_release_cut_setup_pull_request(&state, 89, "acme/noworkflow", None)
 		.await
 		.unwrap();
 	assert_eq!(result.pull_request_number, 7);
@@ -431,7 +431,7 @@ async fn open_release_cut_setup_pull_request_updates_existing_branch_and_pr() {
 		}));
 	});
 
-	let result = open_release_cut_setup_pull_request(&state, 90, "acme/existing")
+	let result = open_release_cut_setup_pull_request(&state, 90, "acme/existing", None)
 		.await
 		.unwrap();
 	assert_eq!(result.pull_request_number, 55);
@@ -451,7 +451,7 @@ async fn open_release_cut_setup_pull_request_enforces_guards_and_surfaces_api_er
 	// App unavailable.
 	let saved_app = state.github_app.take();
 	assert!(matches!(
-		open_release_cut_setup_pull_request(&state, 91, "acme/repo").await,
+		open_release_cut_setup_pull_request(&state, 91, "acme/repo", None).await,
 		Err(ReleaseCutSetupError::AppUnavailable)
 	));
 	state.github_app = saved_app;
@@ -460,7 +460,7 @@ async fn open_release_cut_setup_pull_request_enforces_guards_and_surfaces_api_er
 	for bad in ["noslash", "/repo", "owner/", "a/b/c"] {
 		assert!(
 			matches!(
-				open_release_cut_setup_pull_request(&state, 91, bad).await,
+				open_release_cut_setup_pull_request(&state, 91, bad, None).await,
 				Err(ReleaseCutSetupError::InvalidRepository(value)) if value == bad
 			),
 			"expected InvalidRepository for {bad}"
@@ -488,7 +488,7 @@ async fn open_release_cut_setup_pull_request_enforces_guards_and_surfaces_api_er
 			.body("[source.pull_requests]\nstrategy = \"cut\"\n");
 	});
 	assert!(matches!(
-		open_release_cut_setup_pull_request(&state, 91, "acme/already").await,
+		open_release_cut_setup_pull_request(&state, 91, "acme/already", None).await,
 		Err(ReleaseCutSetupError::AlreadyEnabled(repo)) if repo == "acme/already"
 	));
 
@@ -504,7 +504,7 @@ async fn open_release_cut_setup_pull_request_enforces_guards_and_surfaces_api_er
 		then.status(404);
 	});
 	assert!(matches!(
-		open_release_cut_setup_pull_request(&state, 91, "acme/nobase").await,
+		open_release_cut_setup_pull_request(&state, 91, "acme/nobase", None).await,
 		Err(ReleaseCutSetupError::GitHub(GitHubAppError::Status(
 			"read default branch",
 			reqwest::StatusCode::NOT_FOUND,
@@ -535,7 +535,7 @@ async fn open_release_cut_setup_pull_request_enforces_guards_and_surfaces_api_er
 		then.status(500).body("commit lookup failed");
 	});
 	assert!(matches!(
-		open_release_cut_setup_pull_request(&state, 91, "acme/err500").await,
+		open_release_cut_setup_pull_request(&state, 91, "acme/err500", None).await,
 		Err(ReleaseCutSetupError::GitHub(GitHubAppError::Status(
 			"read base commit",
 			reqwest::StatusCode::INTERNAL_SERVER_ERROR,
@@ -668,4 +668,332 @@ async fn batch_detection_caches_results_avoids_duplicate_default_branch_fetch_an
 	assert_eq!(third.len(), 1);
 	config_fast_mock.assert_calls(2);
 	repo_quiet_mock.assert_calls(1);
+}
+
+// ---------------------------------------------------------------------------
+// Repositories with release cohorts
+// ---------------------------------------------------------------------------
+
+const COHORTS: &str = r#"# Release tracks
+[source]
+owner = "acme"
+repo = "tracks"
+
+[source.pull_requests]
+title = "chore: release"
+
+[cohort.backend]
+members = ["server"]
+
+[cohort.sdk]
+members = ["sdk"]
+
+[cohort.sdk.pull_requests]
+labels = ["sdk"] # keep
+"#;
+
+#[test]
+fn a_named_cohort_switches_only_its_own_strategy() {
+	let backend = enable_release_cuts_for_cohort(COHORTS, Some("backend")).unwrap();
+	assert_eq!(
+		backend,
+		COHORTS.replace(
+			"members = [\"server\"]\n",
+			"members = [\"server\"]\n\n[cohort.backend.pull_requests]\nstrategy = \"cut\"\n",
+		)
+	);
+
+	let sdk = enable_release_cuts_for_cohort(COHORTS, Some("sdk")).unwrap();
+	assert_eq!(
+		sdk,
+		COHORTS.replace("# keep\n", "# keep\nstrategy = \"cut\"\n")
+	);
+}
+
+#[test]
+fn the_default_cohort_switches_without_the_cohorts_that_inherit_from_it() {
+	let updated = enable_release_cuts_for_cohort(COHORTS, Some("default")).unwrap();
+
+	assert_eq!(
+		updated,
+		COHORTS
+			.replace(
+				"title = \"chore: release\"\n",
+				"title = \"chore: release\"\nstrategy = \"cut\"\n",
+			)
+			.replace(
+				"members = [\"server\"]\n",
+				"members = [\"server\"]\n\n[cohort.backend.pull_requests]\nstrategy = \"rolling\"\n",
+			)
+			.replace("# keep\n", "# keep\nstrategy = \"rolling\"\n")
+	);
+
+	let explicit = COHORTS.replace("# keep\n", "# keep\nstrategy = \"cut\"\n");
+	let updated = enable_release_cuts_for_cohort(&explicit, Some("default")).unwrap();
+	assert_eq!(
+		release_cohorts(&updated),
+		[
+			("default".to_owned(), true),
+			("backend".to_owned(), false),
+			("sdk".to_owned(), true),
+		],
+		"a cohort that chose its strategy keeps it"
+	);
+}
+
+#[test]
+fn inline_cohort_tables_keep_their_settings() {
+	let inline = r#"source = { owner = "acme", pull_requests = { strategy = "rolling" } }
+cohort = { backend = { members = ["server"] }, sdk = { members = ["sdk"] } }
+"#;
+	let updated = enable_release_cuts_for_cohort(inline, Some("backend")).unwrap();
+
+	assert!(updated.contains("members = [\"server\"]"), "{updated}");
+	assert_eq!(
+		release_cohorts(&updated),
+		[
+			("default".to_owned(), false),
+			("backend".to_owned(), true),
+			("sdk".to_owned(), false),
+		]
+	);
+}
+
+#[rstest::rstest]
+#[case::no_choice(COHORTS, None, "choose the one to switch: `default`, `backend`, `sdk`")]
+#[case::unknown(
+	COHORTS,
+	Some("web"),
+	"no release cohort `web`; choose one of: `default`, `backend`, `sdk`"
+)]
+#[case::adopted(
+	"[source.pull_requests]\nstrategy = \"cut\"\n[cohort.backend]\nmembers = [\"server\"]\n",
+	Some("backend"),
+	"the release cohort `backend` already uses `strategy = \"cut\"`"
+)]
+#[case::no_source(
+	"[cohort.backend]\nmembers = [\"server\"]\n",
+	Some("backend"),
+	"needs a `[source]` table"
+)]
+#[case::malformed("[[broken toml", Some("backend"), "parse error")]
+#[case::not_a_table(
+	"cohort = { backend = 1 }\n[source]\nowner = \"acme\"\n",
+	Some("backend"),
+	"`backend` isn't a table"
+)]
+#[case::not_a_pull_request_table(
+	"[source]\nowner = \"acme\"\n[cohort.backend]\npull_requests = 1\n",
+	Some("backend"),
+	"`pull_requests` isn't a table"
+)]
+fn a_cohort_that_cannot_switch_says_why(
+	#[case] config: &str,
+	#[case] cohort: Option<&str>,
+	#[case] reason: &str,
+) {
+	let error = enable_release_cuts_for_cohort(config, cohort).unwrap_err();
+
+	assert!(error.contains(reason), "{error}");
+}
+
+#[test]
+fn a_repository_without_cohorts_has_none() {
+	assert!(release_cohorts("[cohort]\n[source.pull_requests]\nstrategy = \"cut\"\n").is_empty());
+	assert!(release_cohorts("[[broken toml").is_empty());
+}
+
+/// Answers the reads that a setup of `acme/tracks` starts with.
+fn mock_repository(server: &MockServer, config: &str) {
+	server.mock(|when, then| {
+		when.method(Method::GET).path("/repos/acme/tracks");
+		then.json_body(serde_json::json!({ "default_branch": "main" }));
+	});
+	server.mock(|when, then| {
+		when.method(Method::GET)
+			.path("/repos/acme/tracks/git/ref/heads/main");
+		then.json_body(serde_json::json!({ "object": { "sha": "base123" } }));
+	});
+	server.mock(|when, then| {
+		when.method(Method::GET)
+			.path("/repos/acme/tracks/contents/monochange.toml");
+		then.body(config);
+	});
+}
+
+#[rstest::rstest]
+#[case(COHORTS, None, "choose the one to switch: `default`, `backend`, `sdk`")]
+#[case(
+	"[package.core]\npath = \".\"\n",
+	Some("backend"),
+	"no release cohort `backend`"
+)]
+#[tokio::test]
+async fn a_setup_without_a_valid_cohort_writes_nothing(
+	#[case] config: &str,
+	#[case] cohort: Option<&str>,
+	#[case] reason: &str,
+) {
+	let server = MockServer::start();
+	let state = test_state(&server).await;
+	mock_installation_token(&server, 92);
+	mock_repository(&server, config);
+	let write = server.mock(|when, then| {
+		when.method(Method::POST).path_includes("/repos/");
+		then.status(500);
+	});
+
+	let error = open_release_cut_setup_pull_request(&state, 92, "acme/tracks", cohort)
+		.await
+		.unwrap_err()
+		.to_string();
+
+	assert!(error.contains(reason), "{error}");
+	write.assert_calls(0);
+}
+
+/// A cohort id is a TOML key, so a repository can quote anything into it, such
+/// as a path that turns the setup branch into another ref.
+#[rstest::rstest]
+#[case::another_ref("/../../main")]
+#[case::another_repository("x/../../../../../other/web/git/refs/heads/main")]
+#[case::query("backend?force=true")]
+#[case::uppercase("Backend")]
+#[case::reserved("release")]
+#[case::empty("")]
+#[tokio::test]
+async fn a_cohort_that_is_not_an_id_is_refused_before_any_request(#[case] cohort: &str) {
+	let server = MockServer::start();
+	let state = test_state(&server).await;
+	let any_request = server.mock(|when, then| {
+		when.path_includes("/");
+		then.status(500);
+	});
+
+	let error = open_release_cut_setup_pull_request(&state, 95, "acme/tracks", Some(cohort))
+		.await
+		.unwrap_err()
+		.to_string();
+
+	assert!(error.contains("invalid cohort id"), "{error}");
+	any_request.assert_calls(0);
+}
+
+#[tokio::test]
+async fn a_cohort_setup_has_its_own_branch_and_leaves_the_workflows_alone() {
+	let server = MockServer::start();
+	let state = test_state(&server).await;
+	mock_installation_token(&server, 93);
+	mock_repository(&server, COHORTS);
+	server.mock(|when, then| {
+		when.method(Method::GET)
+			.path("/repos/acme/tracks/git/commits/base123");
+		then.json_body(serde_json::json!({ "tree": { "sha": "basetree" } }));
+	});
+	let tree = server.mock(|when, then| {
+		when.method(Method::POST)
+			.path("/repos/acme/tracks/git/trees")
+			.json_body(serde_json::json!({
+				"base_tree": "basetree",
+				"tree": [{
+					"path": "monochange.toml",
+					"mode": "100644",
+					"type": "blob",
+					"content": enable_release_cuts_for_cohort(COHORTS, Some("backend")).unwrap(),
+				}],
+			}));
+		then.status(201)
+			.json_body(serde_json::json!({ "sha": "tree" }));
+	});
+	server.mock(|when, then| {
+		when.method(Method::POST)
+			.path("/repos/acme/tracks/git/commits");
+		then.status(201)
+			.json_body(serde_json::json!({ "sha": "commit" }));
+	});
+	server.mock(|when, then| {
+		when.method(Method::GET)
+			.path("/repos/acme/tracks/git/ref/heads/monochange/enable-release-cuts-backend");
+		then.status(404);
+	});
+	let branch = server.mock(|when, then| {
+		when.method(Method::POST)
+			.path("/repos/acme/tracks/git/refs")
+			.json_body(serde_json::json!({
+				"ref": "refs/heads/monochange/enable-release-cuts-backend",
+				"sha": "commit",
+			}));
+		then.status(201).json_body(serde_json::json!({}));
+	});
+	server.mock(|when, then| {
+		when.method(Method::GET)
+			.path("/repos/acme/tracks/pulls")
+			.query_param("head", "acme:monochange/enable-release-cuts-backend");
+		then.json_body(serde_json::json!([]));
+	});
+	let pull_request = server.mock(|when, then| {
+		when.method(Method::POST)
+			.path("/repos/acme/tracks/pulls")
+			.body_includes("frozen release cuts for the backend cohort")
+			.body_includes("`[cohort.backend.pull_requests]`")
+			.body_includes("--cohort backend")
+			.body_includes("release/backend/*");
+		then.status(201).json_body(serde_json::json!({
+			"number": 9,
+			"html_url": "https://github.com/acme/tracks/pull/9",
+		}));
+	});
+
+	let result = open_release_cut_setup_pull_request(&state, 93, "acme/tracks", Some("backend"))
+		.await
+		.unwrap();
+
+	assert_eq!(result.branch, "monochange/enable-release-cuts-backend");
+	assert_eq!(result.cohort.as_deref(), Some("backend"));
+	assert!(!result.workflow_committed);
+	tree.assert();
+	branch.assert();
+	pull_request.assert();
+}
+
+#[test]
+fn the_default_cohort_setup_explains_the_strategies_it_pins() {
+	let body = render_cohort_setup_pr_body("trunk", "default");
+
+	assert!(body.contains("`[source.pull_requests]`"), "{body}");
+	assert!(body.contains("`strategy = \"rolling\"`"), "{body}");
+	assert!(body.contains("release/*"), "{body}");
+}
+
+#[rstest::rstest]
+#[case::rolling(COHORTS.to_owned(), true)]
+#[case::one_adopted(COHORTS.replace("# keep\n", "# keep\nstrategy = \"cut\"\n"), false)]
+#[tokio::test]
+async fn a_busy_repository_with_cohorts_suggests_choosing_one(
+	#[case] config: String,
+	#[case] suggested: bool,
+) {
+	let server = MockServer::start();
+	let state = test_state(&server).await;
+	mock_installation_token(&server, 94);
+	mock_repository(&server, &config);
+	let now = 1_760_000_000_i64;
+	for index in 0..8 {
+		record_merged_pull_request(&state.db, 801, index + 1, "main", now - index * 300)
+			.await
+			.unwrap();
+	}
+
+	let suggestion =
+		detect_repository_release_cut_suggestion(&state, 801, 94, "acme/tracks", now).await;
+
+	assert_eq!(suggestion.is_some(), suggested);
+	let Some(suggestion) = suggestion else {
+		return;
+	};
+	let prompt = suggestion.agent_prompt;
+	assert_eq!(suggestion.cohorts, ["default", "backend", "sdk"]);
+	assert!(prompt.contains("[cohort.<id>.pull_requests]"), "{prompt}");
+	assert!(prompt.contains("`default`, `backend`, `sdk`"), "{prompt}");
+	assert!(!prompt.contains("[source.pull_requests.cut]"), "{prompt}");
 }
