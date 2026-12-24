@@ -64,7 +64,9 @@ title = "chore(release): prepare release"
 labels = ["release", "automated"]
 
 [source.pull_requests.cut]
-source_commit = "latest_green"
+# The release job is itself a check on the commit that was pushed, so the default,
+# "latest_green", would skip that commit. The cut's own pull request runs the tests.
+source_commit = "head"
 trigger = "sticky"
 branch_template = "release/{{ cut_id }}"
 refresh_command = "/refresh"
@@ -74,6 +76,9 @@ retention = "delete"
 [source.pull_requests.sync]
 mode = "semantic_pr"
 branch = "monochange/sync-release"
+# A maintainer merges the sync pull request. The default, `true`, needs
+# "Allow auto-merge" in the repository settings.
+auto_merge = false
 
 [changesets.affected]
 enabled = true

@@ -1,0 +1,37 @@
+{
+	"release-pr": [
+		"banner-only",
+		"cohort",
+		"debug",
+		"dry-run",
+		"format",
+		"from",
+		"github-token",
+		"minimum-reviewer-permission",
+		"name",
+		"refresh",
+		"refresh-command",
+		"setup-monochange",
+		"working-directory"
+	],
+	"post-merge-release": [
+		"all",
+		"base-branch",
+		"cohort",
+		"debug",
+		"dry-run",
+		"ecosystem",
+		"github-token",
+		"group",
+		"name",
+		"open-next-cut",
+		"output",
+		"package",
+		"publish-packages",
+		"ref",
+		"resume",
+		"setup-monochange",
+		"stream-output",
+		"sync-release"
+	]
+}

@@ -20,6 +20,6 @@ open_release_cut_setup_pr(&state, user_id, "acme/tracks", Some("backend")).await
 For a repository with `[cohort.*]` tables:
 
 - `None` and unknown cohorts are refused before anything is written, and the error lists the cohorts. An id that breaks the cohort id rules is refused before any request to GitHub.
-- A named cohort sets `strategy = "cut"` only in `[cohort.<id>.pull_requests]`.
+- A named cohort sets `strategy = "cut"` in `[cohort.<id>.pull_requests]`, and no other cohort changes its strategy.
 - `default` sets it in `[source.pull_requests]`, and pins every cohort that inherited the strategy to `strategy = "rolling"`.
 - The setup branch is `monochange/enable-release-cuts-<cohort>`, and no workflow file is committed.

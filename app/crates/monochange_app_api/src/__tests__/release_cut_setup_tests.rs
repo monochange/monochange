@@ -90,28 +90,165 @@ type = "cargo"
 		enable_release_cuts_in_monochange_toml(None, "acme", "fresh", "trunk").unwrap();
 	assert!(already_uses_release_cuts(&from_scratch));
 	assert!(from_scratch.contains("base = \"trunk\""));
+	assert!(from_scratch.contains("source_commit = \"head\""));
+	assert!(from_scratch.contains("auto_merge = false"));
+}
+
+#[rstest::rstest]
+#[case::tables(
+	"[source.pull_requests.cut]\nsource_commit = \"latest_green\"\n\n[source.pull_requests.sync]\nauto_merge = true\n"
+)]
+#[case::inline(
+	"[source]\npull_requests = { cut = { source_commit = \"latest_green\" }, sync = { auto_merge = true } }\n"
+)]
+fn the_setup_keeps_settings_that_the_user_has_and_warns_about_them(#[case] config: &str) {
+	let updated =
+		enable_release_cuts_in_monochange_toml(Some(config), "acme", "web", "main").unwrap();
+	let notes = render_setting_notes(&updated, "default");
+
+	assert!(already_uses_release_cuts(&updated), "{updated}");
+	assert!(
+		updated.contains("source_commit = \"latest_green\""),
+		"{updated}"
+	);
+	assert!(updated.contains("auto_merge = true"), "{updated}");
+	assert_eq!(notes.matches("- [ ]").count(), 2, "{notes}");
+	assert!(notes.contains("Change `source_commit"), "{notes}");
+	assert!(notes.contains("Otherwise the publish job fails"), "{notes}");
 }
 
 #[test]
-fn agent_prompt_and_workflow_include_repository_and_default_branch() {
+fn a_new_setup_only_explains_how_to_turn_on_auto_merge() {
+	let updated = enable_release_cuts_in_monochange_toml(None, "acme", "web", "main").unwrap();
+	let notes = render_setting_notes(&updated, "default");
+	let body = render_setup_pr_body("main", true, "", &notes);
+
+	assert_eq!(notes.lines().filter(|line| !line.is_empty()).count(), 1);
+	assert!(notes.contains("set `auto_merge = true`"), "{notes}");
+	assert!(body.contains(&notes));
+	assert!(!body.contains("green"), "{body}");
+}
+
+#[test]
+fn agent_prompt_includes_the_repository_and_its_whole_workflow() {
 	let prompt = build_release_cut_agent_prompt("acme/monorepo", "9 PRs merged in 1 hour", "trunk");
+
 	assert!(prompt.contains("acme/monorepo"));
 	assert!(prompt.contains("9 PRs merged in 1 hour"));
 	assert!(prompt.contains("base = \"trunk\""));
 	assert!(prompt.contains("strategy = \"cut\""));
+	assert!(prompt.contains("source_commit = \"head\""));
+	assert!(prompt.contains("auto_merge = false"));
+	assert!(prompt.contains("onto `release/{{ cut_id }}`"), "{prompt}");
+	assert!(prompt.contains(&render_release_cut_workflow_yaml("trunk")));
 	assert!(prompt.contains(GUIDE_URL));
+}
 
-	let workflow = render_release_cut_workflow_yaml("trunk");
-	assert!(workflow.contains("- trunk"));
-	assert!(workflow.contains("refs/heads/trunk"));
-	assert!(workflow.contains("sync-release: true"));
-	assert!(workflow.contains("issues: write"));
-	assert!(workflow.contains("!github.event.created"));
-	assert!(workflow.contains("!github.event.deleted"));
-	assert!(workflow.contains("synced_from_commit"));
-	assert!(workflow.contains("github.event_name == 'issue_comment' || inputs.refresh"));
-	assert!(workflow.contains("secrets.MONOCHANGE_GITHUB_TOKEN || secrets.GITHUB_TOKEN"));
-	assert!(workflow.contains("author_association"));
+/// The inputs that each variant of `monochange/actions` reads and that its root
+/// `action.yml` declares, at commit b4f8dc1. GitHub only warns about others.
+const ACTION_INPUTS: &str = include_str!("fixtures/monochange-actions-inputs.json");
+
+fn parse_workflow(yaml: &str) -> serde_json::Value {
+	serde_yaml_ng::from_str(yaml).unwrap()
+}
+
+#[test]
+fn the_workflow_only_passes_inputs_that_the_action_reads() {
+	let known: serde_json::Value = serde_json::from_str(ACTION_INPUTS).unwrap();
+	let workflow = parse_workflow(&render_release_cut_workflow_yaml("trunk"));
+	let mut variants = Vec::new();
+
+	for job in workflow["jobs"].as_object().unwrap().values() {
+		for step in job["steps"].as_array().unwrap() {
+			if step["uses"] != "monochange/actions@v0" {
+				continue;
+			}
+
+			let inputs = step["with"].as_object().unwrap();
+			let variant = inputs["name"].as_str().unwrap();
+			let known = known[variant].as_array().unwrap();
+			let unknown: Vec<_> = inputs
+				.keys()
+				.filter(|input| !known.iter().any(|name| name == input.as_str()))
+				.collect();
+
+			assert!(unknown.is_empty(), "{variant} has no inputs {unknown:?}");
+			assert!(inputs.contains_key("github-token"), "{variant}");
+			variants.push(variant.to_owned());
+		}
+	}
+
+	variants.sort();
+	assert_eq!(variants, ["post-merge-release", "release-pr"]);
+}
+
+#[test]
+fn the_workflow_cuts_and_publishes_in_one_concurrency_group() {
+	let workflow = parse_workflow(&render_release_cut_workflow_yaml("trunk"));
+	let jobs = &workflow["jobs"];
+	let concurrency = serde_json::json!({ "group": "release", "queue": "max" });
+
+	assert_eq!(
+		workflow["on"]["push"]["branches"],
+		serde_json::json!(["trunk", "release/**"])
+	);
+	assert_eq!(jobs["cut"]["concurrency"], concurrency);
+	assert_eq!(jobs["publish"]["concurrency"], concurrency);
+	assert_eq!(jobs["cut"]["steps"][0]["with"]["ref"], "trunk");
+
+	for job in ["cut", "publish"] {
+		assert_eq!(jobs[job]["steps"][0]["with"]["fetch-depth"], 0, "{job}");
+		assert_eq!(jobs[job]["permissions"]["contents"], "write", "{job}");
+		assert_eq!(jobs[job]["permissions"]["pull-requests"], "write", "{job}");
+	}
+
+	// A `/refresh` moves the release branch without a release to publish.
+	assert_eq!(
+		jobs["publish"]["steps"][2]["if"],
+		"steps.release.outputs.released"
+	);
+}
+
+#[rstest::rstest]
+#[case::number("1.0", "1.0", "refs/heads/1.0")]
+#[case::list("a,b", "a,b", "refs/heads/a,b")]
+#[case::expression("it's", "it's", "refs/heads/it''s")]
+#[case::yaml("a\"b", "a\"b", "refs/heads/a\"b")]
+#[case::filter("c++!", r"c\+\+\!", "refs/heads/c++!")]
+fn the_workflow_accepts_any_default_branch(
+	#[case] branch: &str,
+	#[case] filter: &str,
+	#[case] reference: &str,
+) {
+	let workflow = parse_workflow(&render_release_cut_workflow_yaml(branch));
+	let cut = &workflow["jobs"]["cut"];
+
+	assert_eq!(
+		workflow["on"]["push"]["branches"],
+		serde_json::json!([filter, "release/**"])
+	);
+	assert_eq!(cut["steps"][0]["with"]["ref"], branch);
+	assert!(
+		cut["if"]
+			.as_str()
+			.unwrap()
+			.contains(&format!("github.ref == '{reference}')")),
+		"{cut}"
+	);
+}
+
+#[test]
+fn the_example_uses_the_same_workflow() {
+	let example = concat!(
+		env!("CARGO_MANIFEST_DIR"),
+		"/../../../examples/frozen-release-cuts/.github/workflows/release-cut.yml"
+	);
+
+	assert_eq!(
+		std::fs::read_to_string(example).unwrap(),
+		render_release_cut_workflow_yaml("main"),
+		"copy the output of `render_release_cut_workflow_yaml(\"main\")` to the example"
+	);
 }
 
 #[tokio::test]
@@ -339,7 +476,9 @@ async fn open_release_cut_setup_pull_request_falls_back_when_workflows_permissio
 	let create_pr = server.mock(|when, then| {
 		when.method(Method::POST)
 			.path("/repos/acme/noworkflow/pulls")
-			.body_includes("workflows: write");
+			.body_includes("workflows: write")
+			.body_includes("name: post-merge-release")
+			.body_includes("Allow auto-merge");
 		then.status(201).json_body(serde_json::json!({
 			"number": 7,
 			"html_url": "https://github.com/acme/noworkflow/pull/7",
@@ -692,22 +831,48 @@ members = ["sdk"]
 labels = ["sdk"] # keep
 "#;
 
+/// `COHORTS` with the settings that a first cohort with cuts adds to `[source]`.
+fn with_source_settings(settings: &str) -> String {
+	COHORTS.replace(
+		"title = \"chore: release\"\n",
+		&format!(
+			"title = \"chore: release\"\n{settings}\n[source.pull_requests.sync]\nauto_merge = false\n"
+		),
+	)
+}
+
 #[test]
 fn a_named_cohort_switches_only_its_own_strategy() {
 	let backend = enable_release_cuts_for_cohort(COHORTS, Some("backend")).unwrap();
 	assert_eq!(
 		backend,
-		COHORTS.replace(
+		with_source_settings("").replace(
 			"members = [\"server\"]\n",
-			"members = [\"server\"]\n\n[cohort.backend.pull_requests]\nstrategy = \"cut\"\n",
+			"members = [\"server\"]\n\n[cohort.backend.pull_requests]\nstrategy = \"cut\"\n\n[cohort.backend.pull_requests.cut]\nsource_commit = \"head\"\n",
 		)
 	);
 
 	let sdk = enable_release_cuts_for_cohort(COHORTS, Some("sdk")).unwrap();
 	assert_eq!(
 		sdk,
-		COHORTS.replace("# keep\n", "# keep\nstrategy = \"cut\"\n")
+		with_source_settings("").replace(
+			"# keep\n",
+			"# keep\nstrategy = \"cut\"\n\n[cohort.sdk.pull_requests.cut]\nsource_commit = \"head\"\n",
+		)
 	);
+}
+
+#[test]
+fn a_cohort_keeps_the_settings_that_it_inherits() {
+	let config =
+		with_source_settings("\n[source.pull_requests.cut]\nsource_commit = \"latest_green\"\n")
+			.replace("auto_merge = false", "auto_merge = true");
+	let updated = enable_release_cuts_for_cohort(&config, Some("backend")).unwrap();
+	let notes = render_setting_notes(&updated, "backend");
+
+	assert!(!updated.contains("\"head\""), "{updated}");
+	assert!(!updated.contains("auto_merge = false"), "{updated}");
+	assert_eq!(notes.matches("- [ ]").count(), 2, "{notes}");
 }
 
 #[test]
@@ -716,16 +881,14 @@ fn the_default_cohort_switches_without_the_cohorts_that_inherit_from_it() {
 
 	assert_eq!(
 		updated,
-		COHORTS
-			.replace(
-				"title = \"chore: release\"\n",
-				"title = \"chore: release\"\nstrategy = \"cut\"\n",
-			)
-			.replace(
-				"members = [\"server\"]\n",
-				"members = [\"server\"]\n\n[cohort.backend.pull_requests]\nstrategy = \"rolling\"\n",
-			)
-			.replace("# keep\n", "# keep\nstrategy = \"rolling\"\n")
+		with_source_settings(
+			"strategy = \"cut\"\n\n[source.pull_requests.cut]\nsource_commit = \"head\"\n"
+		)
+		.replace(
+			"members = [\"server\"]\n",
+			"members = [\"server\"]\n\n[cohort.backend.pull_requests]\nstrategy = \"rolling\"\n",
+		)
+		.replace("# keep\n", "# keep\nstrategy = \"rolling\"\n")
 	);
 
 	let explicit = COHORTS.replace("# keep\n", "# keep\nstrategy = \"cut\"\n");
@@ -739,6 +902,11 @@ fn the_default_cohort_switches_without_the_cohorts_that_inherit_from_it() {
 		],
 		"a cohort that chose its strategy keeps it"
 	);
+	assert!(
+		updated.contains("[cohort.sdk.pull_requests.cut]\nsource_commit = \"latest_green\"\n"),
+		"{updated}"
+	);
+	assert!(!updated.contains("auto_merge"), "{updated}");
 }
 
 #[test]
@@ -937,7 +1105,11 @@ async fn a_cohort_setup_has_its_own_branch_and_leaves_the_workflows_alone() {
 			.body_includes("frozen release cuts for the backend cohort")
 			.body_includes("`[cohort.backend.pull_requests]`")
 			.body_includes("--cohort backend")
-			.body_includes("release/backend/*");
+			.body_includes("release/backend/*")
+			.body_includes("on pushes to `release/backend/**`")
+			.body_includes("`cohort: backend`")
+			.body_includes("concurrency group `release-backend`")
+			.body_includes("delete its branch (`monochange/release/backend`");
 		then.status(201).json_body(serde_json::json!({
 			"number": 9,
 			"html_url": "https://github.com/acme/tracks/pull/9",
@@ -958,11 +1130,12 @@ async fn a_cohort_setup_has_its_own_branch_and_leaves_the_workflows_alone() {
 
 #[test]
 fn the_default_cohort_setup_explains_the_strategies_it_pins() {
-	let body = render_cohort_setup_pr_body("trunk", "default");
+	let body = render_cohort_setup_pr_body("trunk", "default", "");
 
 	assert!(body.contains("`[source.pull_requests]`"), "{body}");
 	assert!(body.contains("`strategy = \"rolling\"`"), "{body}");
-	assert!(body.contains("release/*"), "{body}");
+	assert!(body.contains("on pushes to `release/*`"), "{body}");
+	assert!(!body.contains("delete its branch"), "{body}");
 }
 
 #[rstest::rstest]
@@ -996,4 +1169,10 @@ async fn a_busy_repository_with_cohorts_suggests_choosing_one(
 	assert!(prompt.contains("[cohort.<id>.pull_requests]"), "{prompt}");
 	assert!(prompt.contains("`default`, `backend`, `sdk`"), "{prompt}");
 	assert!(!prompt.contains("[source.pull_requests.cut]"), "{prompt}");
+	assert!(prompt.contains("`release/<id>/**`"), "{prompt}");
+	assert!(prompt.contains("`release-<id>`"), "{prompt}");
+	assert!(
+		prompt.contains("Set `source_commit = \"head\"`"),
+		"{prompt}"
+	);
 }
