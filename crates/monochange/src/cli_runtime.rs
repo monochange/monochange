@@ -938,7 +938,6 @@ pub(crate) async fn execute_cli_command_with_options(
 					allow_empty_changesets,
 					..
 				} => {
-					state.loaded_cohorts.validate_interim_guards()?;
 					Box::pin(execute_prepare_release_step(
 						&state,
 						&mut context,
@@ -974,7 +973,6 @@ pub(crate) async fn execute_cli_command_with_options(
 					oidc_audience,
 					..
 				} => {
-					state.loaded_cohorts.validate_interim_guards()?;
 					Box::pin(execute_commit_release_step(
 						&state,
 						&mut context,
@@ -998,7 +996,6 @@ pub(crate) async fn execute_cli_command_with_options(
 					hosted_url,
 					..
 				} => {
-					state.loaded_cohorts.validate_interim_guards()?;
 					Box::pin(execute_open_release_request_step(
 						&state,
 						&mut context,

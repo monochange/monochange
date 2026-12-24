@@ -171,34 +171,6 @@ async fn build_cohort_list_report_handles_empty_changesets_and_cut_cohorts() {
 }
 
 #[test]
-fn interim_guards_allow_rolling_cohorts_and_block_cut_cohorts() {
-	let legacy_root = cohort_fixture("valid-no-cohorts");
-	let legacy = load_workspace_configuration_with_cohorts(&legacy_root)
-		.unwrap_or_else(|error| panic!("load valid-no-cohorts: {error}"));
-	assert!(collect_cohort_interim_guard_errors(&legacy_root, &legacy.configuration).is_empty());
-	assert!(legacy.validate_interim_guards().is_ok());
-
-	let rolling_root = cohort_fixture("valid-rolling-and-groups");
-	let rolling = load_workspace_configuration_with_cohorts(&rolling_root)
-		.unwrap_or_else(|error| panic!("load valid-rolling-and-groups: {error}"));
-	assert!(
-		collect_cohort_interim_guard_errors(&rolling_root, &rolling.configuration).is_empty(),
-		"L4 enables rolling cohort planning"
-	);
-	assert!(rolling.validate_interim_guards().is_ok());
-
-	let cut_root = cohort_fixture("valid-cut-overrides");
-	let cut = load_workspace_configuration_with_cohorts(&cut_root)
-		.unwrap_or_else(|error| panic!("load valid-cut-overrides: {error}"));
-	let cut_errors = collect_cohort_interim_guard_errors(&cut_root, &cut.configuration);
-	assert_eq!(cut_errors.len(), 1);
-	let cut_err = cut
-		.validate_interim_guards()
-		.expect_err("cut cohorts must remain blocked until L9");
-	assert!(cut_err.render().contains("strategy = \"cut\""));
-}
-
-#[test]
 fn resolve_requested_cohort_validates_selectors_defaults_and_all_mode() {
 	let legacy_root = cohort_fixture("valid-no-cohorts");
 	let legacy = load_workspace_configuration_with_cohorts(&legacy_root).unwrap();
@@ -919,8 +891,10 @@ async fn cohorts_cli_subcommand_config_help_and_validation_issues_cover_all_entr
 	let (cut_warnings, cut_errors) =
 		crate::lint::collect_workspace_validation_issues(&cut_root, &cut.configuration);
 	assert!(cut_warnings.is_empty());
-	assert_eq!(cut_errors.len(), 1);
-	assert!(cut_errors[0].contains("strategy = \"cut\""));
+	assert!(
+		cut_errors.is_empty(),
+		"cut cohorts are valid: {cut_errors:?}"
+	);
 }
 
 #[test]

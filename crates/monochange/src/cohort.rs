@@ -9,8 +9,6 @@ use std::path::PathBuf;
 
 use monochange_config::LoadedChangesetFile;
 use monochange_config::LoadedWorkspaceConfiguration;
-use monochange_config::cohort_interim_guard_errors;
-use monochange_config::load_declared_cohorts;
 use monochange_config::load_workspace_configuration_with_cohorts;
 use monochange_core::ChangesetTargetKind;
 use monochange_core::CliStepDefinition;
@@ -20,7 +18,6 @@ use monochange_core::ReleaseManifest;
 use monochange_core::ReleasePullRequestStrategy;
 use monochange_core::SourceConfiguration;
 use monochange_core::SourceReleaseRequest;
-use monochange_core::WorkspaceConfiguration;
 use monochange_core::cohort::CohortSelector;
 use monochange_core::cohort::CrossCohortBumps;
 use monochange_core::cohort::DEFAULT_COHORT_ID;
@@ -732,10 +729,6 @@ pub struct CohortListReport {
 /// Build the read-only cohort listing report for `root` from a validated
 /// configuration.
 ///
-/// This command intentionally runs without enforcing the L3 interim planning
-/// guards so valid `[cohort.*]` configuration can be inspected before scoped
-/// planning lands.
-///
 /// # Errors
 ///
 /// Returns an error if pending `.changeset/*.md` files cannot be read or fail
@@ -973,18 +966,6 @@ pub(crate) async fn run_cohorts_subcommand(
 					.to_string(),
 			))
 		}
-	}
-}
-
-/// Collect L3 interim cohort guard errors for workspace validation without
-/// hiding structural config errors.
-pub(crate) fn collect_cohort_interim_guard_errors(
-	root: &Path,
-	configuration: &WorkspaceConfiguration,
-) -> Vec<String> {
-	match load_declared_cohorts(root) {
-		Ok(cohorts) => cohort_interim_guard_errors(configuration, &cohorts),
-		Err(error) => vec![error.render()],
 	}
 }
 

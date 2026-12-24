@@ -243,9 +243,7 @@ pub use ci_migrate::migrate_ci_configuration;
 pub use cohort::DEFAULT_NAMED_COHORT_CUT_BRANCH_TEMPLATE;
 pub use cohort::LoadedWorkspaceConfiguration;
 pub use cohort::ResolvedCohort;
-pub use cohort::cohort_interim_guard_errors;
 pub use cohort::load_declared_cohorts;
-pub use cohort::validate_cohort_interim_guards;
 pub use format::format_workspace_configuration;
 pub use prerelease_state::validate_prerelease_state_ownership;
 
@@ -8187,8 +8185,7 @@ fn ecosystem_matches_package_type(ecosystem: Ecosystem, package_type: PackageTyp
 /// Validate workspace configuration, loading the configuration from disk.
 pub fn validate_workspace(root: &Path) -> MonochangeResult<()> {
 	let loaded = load_workspace_configuration_with_cohorts(root)?;
-	validate_workspace_with_config(root, &loaded.configuration)?;
-	loaded.validate_interim_guards()
+	validate_workspace_with_config(root, &loaded.configuration)
 }
 
 /// Validate workspace configuration using a pre-loaded configuration.

@@ -1,0 +1,24 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_cuts.rs
+expression: "plan(&repository, &root, cohort)"
+---
+{
+  "changed_files": [
+    "CHANGELOG-sdk.md",
+    "Cargo.toml",
+    "crates/sdk-core/Cargo.toml",
+    "packages/sdk-js/package.json"
+  ],
+  "release_request": {
+    "base": "release/client/v1.1.0",
+    "head": "monochange/release/client/v1.1.0",
+    "labels": [
+      "release",
+      "release:client"
+    ],
+    "title": "chore(release): prepare release (client)"
+  },
+  "tags": [
+    "v1.1.0"
+  ]
+}

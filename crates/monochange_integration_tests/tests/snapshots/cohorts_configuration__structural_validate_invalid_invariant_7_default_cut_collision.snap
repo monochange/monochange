@@ -1,0 +1,13 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_configuration.rs
+expression: validate_stderr
+---
+error[config.invalid]: multiple cohorts use `strategy = "cut"`, so `[source.pull_requests.cut].branch_template` (`release/{{ cut_id }}`) must include `{{ cohort }}`
+  --> monochange.toml:28:19
+   |
+28 | branch_template = "release/{{ cut_id }}"
+   |                   ^^^^^^^^^^^^^^^^^^^^^^ missing `{{ cohort }}` placeholder
+
+  = help: include `{{ cohort }}` in `[source.pull_requests.cut].branch_template` (for example `release/{{ cohort }}/{{ cut_id }}`) so cut branches cannot collide across cohorts
+
+  command: monochange step validate

@@ -4,7 +4,7 @@ monochange_hosting: minor
 
 # Name frozen cut branches and metadata per release cohort
 
-Provider integrations can now give each release cohort its own frozen cut branches and record the owner in the cut metadata, so two cohorts that cut the same version no longer share a branch. The monochange commands do not use this yet: `strategy = "cut"` is still rejected in workspaces with `[cohort.*]`.
+Provider integrations can now give each release cohort its own frozen cut branches and record the owner in the cut metadata, so two cohorts that cut the same version no longer share a branch.
 
 `resolve_cohort_cut_branches` takes the cohort's effective settings and its own manifest. `{{ cohort }}` in `cut.branch_template` renders as the cohort id:
 

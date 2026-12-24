@@ -539,7 +539,7 @@ fn since_is_required_and_the_workspace_must_be_a_git_repository() {
 }
 
 #[test]
-fn cut_cohorts_report_the_planning_guard() {
+fn cut_cohorts_are_reported_like_rolling_ones() {
 	let tempdir = committed_workspace("cohorts/valid-cut-overrides", &[]);
 
 	insta::assert_snapshot!(invocation_report(tempdir.path(), "HEAD"));

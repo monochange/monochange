@@ -71,9 +71,6 @@ fn loads_valid_rolling_cohorts_with_groups_and_pr_overrides() {
 	assert!(sdk.latest, "primary group owner should make sdk latest");
 	assert_eq!(sdk.cross_cohort_bumps, CrossCohortBumps::Error);
 
-	// L4 removes the rolling planning guard; rolling cohorts pass validation.
-	assert!(loaded.interim_guard_errors().is_empty());
-	assert!(loaded.validate_interim_guards().is_ok());
 	assert_eq!(loaded.cohort_for_target("sdk"), "sdk");
 	assert_eq!(loaded.cohort_for_target("js"), "sdk");
 	assert_eq!(loaded.cohort_for_target("api"), "backend");
@@ -89,7 +86,7 @@ fn loads_valid_rolling_cohorts_with_groups_and_pr_overrides() {
 }
 
 #[test]
-fn loads_valid_cut_overrides_and_reports_cut_interim_guard() {
+fn loads_valid_cut_overrides() {
 	let loaded = load_workspace_configuration_with_cohorts(&cohort_fixture("valid-cut-overrides"))
 		.unwrap_or_else(|error| panic!("load valid-cut-overrides: {error}"));
 
@@ -129,12 +126,18 @@ fn loads_valid_cut_overrides_and_reports_cut_interim_guard() {
 		"release/sdk/{{ cut_id }}"
 	);
 	assert!(loaded.resolved_cohorts[2].latest);
+}
 
-	let guard_errors = loaded.interim_guard_errors();
-	assert_eq!(guard_errors.len(), 1);
-	assert!(guard_errors[0].contains("do not support `strategy = \"cut\"` yet"));
-	assert!(guard_errors[0].contains("[cohort.runtime.pull_requests]"));
-	assert!(guard_errors[0].contains("[cohort.sdk.pull_requests]"));
+#[test]
+fn validate_workspace_accepts_cut_cohorts() {
+	for fixture in [
+		"valid-cut-overrides",
+		"valid-cut-default-templates",
+		"valid-single-cut-and-rolling",
+	] {
+		validate_workspace(&cohort_fixture(fixture))
+			.unwrap_or_else(|error| panic!("validate {fixture}: {error}"));
+	}
 }
 
 #[test]
@@ -160,10 +163,6 @@ fn cut_cohorts_without_explicit_source_template_default_to_cohort_placeholder() 
 		loaded.resolved_cohorts[0].latest,
 		"without a primary owner, default should be latest"
 	);
-
-	let guard_errors = loaded.interim_guard_errors();
-	assert_eq!(guard_errors.len(), 1);
-	assert!(guard_errors[0].contains("[source.pull_requests]"));
 }
 
 #[test]
@@ -196,11 +195,6 @@ fn single_cut_default_and_rolling_named_cohort_preserves_default_cut_branch() {
 		"monochange/release/app"
 	);
 	assert!(!loaded.resolved_cohorts[1].latest);
-
-	let guard_errors = loaded.interim_guard_errors();
-	assert_eq!(guard_errors.len(), 1);
-	assert!(guard_errors[0].contains("[source.pull_requests]"));
-	assert!(!guard_errors[0].contains("[cohort.app.pull_requests]"));
 }
 
 #[test]
@@ -227,14 +221,12 @@ fn primary_cohort_can_opt_out_of_latest() {
 }
 
 #[test]
-fn no_cohorts_workspace_has_no_guards_and_default_cohort_only() {
+fn no_cohorts_workspace_has_default_cohort_only() {
 	let loaded = load_workspace_configuration_with_cohorts(&cohort_fixture("valid-no-cohorts"))
 		.unwrap_or_else(|error| panic!("load valid-no-cohorts: {error}"));
 
 	assert!(!loaded.has_cohorts());
 	assert!(loaded.cohorts.is_empty());
-	assert!(loaded.interim_guard_errors().is_empty());
-	assert!(loaded.validate_interim_guards().is_ok());
 	assert_eq!(loaded.resolved_cohorts.len(), 1);
 	assert_eq!(loaded.resolved_cohorts[0].id, "default");
 	assert_eq!(loaded.resolved_cohorts[0].members, vec!["app", "core"]);

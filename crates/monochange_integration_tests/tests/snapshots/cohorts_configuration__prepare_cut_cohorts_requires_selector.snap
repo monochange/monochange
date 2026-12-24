@@ -1,0 +1,7 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_configuration.rs
+expression: stderr_str(&prepare)
+---
+error[config.invalid]: this workspace defines release cohorts; pass --cohort <id> (one of: default, runtime, sdk; or `all` with `--dry-run`)
+  command: monochange step prepare-release
+  help:    Check `monochange.toml` and the command arguments, then rerun the command.

@@ -2158,7 +2158,7 @@ pub(crate) fn build_cohorts_subcommand() -> Command {
 			"Examples:\n  monochange step validate\n  monochange cohorts list --format json\n  \
 monochange preview --cohort all --format json\n  \
 monochange cohorts affected --since origin/main --format json\n\n\
-Set up rolling cohorts:\n\n\
+Set up cohorts:\n\n\
 Give each part of the repository its own release pull request by listing its packages and \
 groups in `monochange.toml`:\n\n  \
 [cohort.backend]\n  members = [\"server\"]\n\n  \
@@ -2173,8 +2173,9 @@ Check the setup after your last edit, before you prepare a release. Run \
 which writes no files. Use `--cohort <id>` to preview one cohort.\n\n\
 Set `cross_cohort_bumps` on the consuming cohort, the one that would receive a propagated \
 bump: `\"handoff\"` (default), `\"ignore\"`, or `\"error\"`.\n\n\
-Cohorts do not support `strategy = \"cut\"` yet. With any `[cohort.<id>]` table, validation \
-rejects it on a cohort and in `[source.pull_requests]`.",
+Set `strategy = \"cut\"` under `[cohort.<id>.pull_requests]` to freeze only that cohort's \
+releases, on `release/<id>/<cut_id>`. When more than one cohort cuts, a custom cut \
+`branch_template` must include `{{ cohort }}`.",
 		)
 		.subcommand(
 			Command::new("list")
@@ -2185,8 +2186,8 @@ Prints each cohort's `id`, `members` (owners), `pending_changesets` (count and p
 `release_branch`, `strategy`, `cross_cohort_bumps` (`handoff`, `ignore`, or `error` on \
 the consuming cohort), and `latest`. Omitted `[cohort.<id>.pull_requests]` fields inherit \
 `[source.pull_requests]` (`enabled`, `base`, `branch_prefix`, and `sync` stay global). \
-This command only reads the configuration, so it also works for cohorts with \
-`strategy = \"cut\"`, which cannot be released yet.",
+Changesets that a published cut already released are not pending, even before the sync \
+pull request removes them.",
 				)
 				.arg(format_arg(DATA_OUTPUT_FORMATS)),
 		)

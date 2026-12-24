@@ -10,5 +10,3 @@ monochange: patch
 - **Fail closed on invalid cut metadata:** malformed, mismatched, or duplicate cohort cut metadata returned by scoped lookup surfaces its diagnostic error directly (including in dry-run) instead of falling back to unscoped lookup.
 - **No cross-cohort sticky state bleed:** `CutExecutionContext` scopes cached active-cut lookup and sticky banner state to the selected cohort, clearing stale sticky state when a subsequent step selects another cohort.
 - **Legacy workspaces unchanged:** repositories without `[cohort.*]` keep the existing unscoped lookup and dry-run fallback behavior.
-
-This prepares cohort-aware frozen cuts without lifting the interim guard yet: `strategy = "cut"` remains rejected when `[cohort.*]` is configured until the remaining cut pieces land.

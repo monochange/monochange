@@ -22,4 +22,4 @@ Examples:
   monochange cohorts list
   monochange cohorts list --format json
 
-Prints each cohort's `id`, `members` (owners), `pending_changesets` (count and paths), `release_branch`, `strategy`, `cross_cohort_bumps` (`handoff`, `ignore`, or `error` on the consuming cohort), and `latest`. Omitted `[cohort.<id>.pull_requests]` fields inherit `[source.pull_requests]` (`enabled`, `base`, `branch_prefix`, and `sync` stay global). This command only reads the configuration, so it also works for cohorts with `strategy = "cut"`, which cannot be released yet.
+Prints each cohort's `id`, `members` (owners), `pending_changesets` (count and paths), `release_branch`, `strategy`, `cross_cohort_bumps` (`handoff`, `ignore`, or `error` on the consuming cohort), and `latest`. Omitted `[cohort.<id>.pull_requests]` fields inherit `[source.pull_requests]` (`enabled`, `base`, `branch_prefix`, and `sync` stay global). Changesets that a published cut already released are not pending, even before the sync pull request removes them.
