@@ -648,7 +648,7 @@ include = ["sdk-cli"]
 
 <!-- {=configurationReleaseCohortsSnippet} -->
 
-Use release cohorts to give parts of one repository independent release tracks. Each `[cohort.<id>]` table lists the packages and groups that release together, with their own pending changesets, versions, and release pull request. Workspaces without these tables are unaffected.
+Use release cohorts to give parts of one repository independent release tracks. The [release cohorts guide](https://monochange.dev/book/guide/18-release-cohorts) walks through a complete setup; this section is the reference. Each `[cohort.<id>]` table lists the packages and groups that release together, with their own pending changesets, versions, and release pull request. Workspaces without these tables are unaffected.
 
 ### Set up independent release pull requests
 
@@ -688,6 +688,8 @@ strategy = "cut"
 [source.releases]
 branches = ["main", "release/*"] # cuts are tagged and published from release/*
 ```
+
+`release/*` in `monochange.toml` also covers `release/backend/v1.2.0`. In a GitHub Actions `branches` filter, `*` stops at a slash, so write `release/**` there.
 
 - **Each cohort has at most one open cut**, from `<branch_prefix>/backend/<cut_id>` into the frozen `release/backend/<cut_id>`. Status banners and `/refresh` concern only that cohort.
 - **`strategy = "cut"` in `[source.pull_requests]`** also applies to `default` and to every cohort that does not set its own `strategy`. Set `"rolling"` on the cohorts that should not cut.
@@ -738,11 +740,19 @@ cross_cohort_bumps = "error"
 
 While a backend change is pending, the `backend` preview then fails by design, and `sdk` can still release. To release both together, put them in one cohort instead. Omit the key to use `"handoff"`:
 
+<!-- {/configurationReleaseCohortsSnippet} -->
+
+<!-- {=releaseCohortBumpPolicies} -->
+
 | Policy                | When a dependency in another cohort is released                                                                                                                                                              |
 | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `"handoff"` (default) | Adds a `.changeset/handoff-<hash>.md` patch changeset for the dependent packages, and updates their dependency constraints when those exclude the new version. The `default` cohort always uses this policy. |
 | `"ignore"`            | Leaves the cohort alone, and warns when one of its dependency constraints excludes the new version.                                                                                                          |
 | `"error"`             | Stops the other cohort's release before anything is written, and names each blocked dependency.                                                                                                              |
+
+<!-- {/releaseCohortBumpPolicies} -->
+
+<!-- {=configurationReleaseCohortsDetails} -->
 
 A handoff never releases the dependent package itself: the package keeps its version, and its own pending changesets stay in place. For example, when `sdk` depends on `api-types`, releasing `api-types` 2.0.0 adds this file, which the `sdk` cohort's next release consumes like any other changeset:
 
@@ -764,7 +774,41 @@ sdk:
 - A warning names every constraint that needs a manual check: tags, URLs, and other values that are not version ranges, and Go requirements on another major version, because the import path changes too. Local paths are left alone.
 - Prereleases add no handoff changesets and do not change other cohorts' constraints.
 - Dependencies that do not propagate, such as those with `parent_bump = "none"`, are not handed off.
-- Versions in the root `[workspace.dependencies]` table are updated under every policy when they exclude the new version, because the whole Cargo workspace shares them.
+- Versions in the root `[workspace.dependencies]` table are updated to the new version under every policy, even when their range already allows it, because the whole Cargo workspace shares them.
+
+### All cohort keys
+
+`[cohort.<id>]` accepts these keys. Packages and groups that no cohort lists use the default column, because `default` has no table of its own:
+
+| Key                  | Default                                                                                     | What it does                                                                                  |
+| -------------------- | ------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| `members`            | Required, at least one                                                                      | The package and group ids that release together.                                              |
+| `latest`             | `true` for the cohort with the `version_format = "primary"` owner, or `default` without one | Gives the GitHub `Latest` badge to this cohort's releases. At most one cohort can set `true`. |
+| `cross_cohort_bumps` | `"handoff"`                                                                                 | What happens to this cohort when a dependency in another cohort is released.                  |
+| `pull_requests`      | Every key inherited                                                                         | This cohort's release pull request settings, listed below.                                    |
+
+Each key of `[cohort.<id>.pull_requests]` that you leave out comes from the same key in `[source.pull_requests]`. The default applies when neither sets it. A list such as `labels` replaces the inherited one:
+
+| Key                   | Default                                 | What it does                                                                                                                        |
+| --------------------- | --------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `strategy`            | `"rolling"`                             | `"rolling"` rebuilds the pull request on every change. `"cut"` freezes it.                                                          |
+| `title`               | `"chore(release): prepare release"`     | Pull request title. `(<id>)` is appended if it does not contain `{{ cohort }}`.                                                     |
+| `commit_subject`      | The cohort's `title`                    | Subject of the release commit. `(<id>)` is appended the same way.                                                                   |
+| `labels`              | `["release", "automated"]`              | Pull request labels. `release:<id>` is always added.                                                                                |
+| `auto_merge`          | `false`                                 | Asks the provider to merge the pull request when its checks pass.                                                                   |
+| `verified_commits`    | `false`                                 | On GitHub Actions, tries to replace the pushed release commit with one that GitHub verifies.                                        |
+| `body_style`          | `"full"`                                | `"full"` includes the release notes. `"summary"` lists only the targets and changelog paths.                                        |
+| `max_body_chars`      | The provider's limit, `65536` on GitHub | Longest pull request body, in characters.                                                                                           |
+| `cut.branch_template` | `"release/{{ cohort }}/{{ cut_id }}"`   | The frozen branch of a cut.                                                                                                         |
+| `cut.trigger`         | `"sticky"`                              | With `"sticky"`, a release run leaves an open cut frozen. With `"manual"`, every release run cuts again, so run it only on request. |
+| `cut.source_commit`   | `"latest_green"`                        | Cuts from the newest base commit whose checks passed. `"head"` uses the newest commit.                                              |
+| `cut.refresh_command` | `"/refresh"`                            | The comment that the status banner tells reviewers to write. Your workflow has to react to it.                                      |
+| `cut.status_banner`   | `true`                                  | Shows in the pull request how far the base branch has moved since the cut.                                                          |
+| `cut.retention`       | `"delete"`                              | Deletes the frozen branch after publishing, or keeps it with `"keep"`.                                                              |
+
+- The `cut.*` keys go in `[cohort.<id>.pull_requests.cut]`. Each one inherits separately from `[source.pull_requests.cut]`, and they only matter when the cohort uses `strategy = "cut"`.
+- The `default` cohort cuts from `release/{{ cut_id }}`, or from `release/{{ cohort }}/{{ cut_id }}` when another cohort cuts too.
+- `enabled`, `base`, `branch_prefix`, and `sync` exist only in `[source.pull_requests]`. Validation rejects them in a cohort.
 
 ### Rules for ids and members
 
@@ -935,7 +979,7 @@ A state file that is malformed or has an unsupported `schema_version` stops ever
 
 A workspace that already defines a `[cli.cohorts]` workflow keeps running it as `monochange cohorts` until it declares its first `[cohort.<id>]`. From then on `monochange cohorts` is the built-in command, and the workflow stays available as `monochange run cohorts`.
 
-<!-- {/configurationReleaseCohortsSnippet} -->
+<!-- {/configurationReleaseCohortsDetails} -->
 
 ## Versioned files
 
@@ -1454,7 +1498,7 @@ ignored_paths = [
 skip_labels = ["release"]
 ```
 
-`[source.pull_requests]` applies to the whole repository: it configures monochange's single release pull request, not an independent pull request per package or group. Placing `pull_requests` under `[package.<id>]` or `[group.<id>]` fails validation, whether written inline or as a nested table; remove it there and keep only repository-wide pull request settings under `[source.pull_requests]`.
+`[source.pull_requests]` applies to the whole repository: it configures monochange's single release pull request, not an independent pull request per package or group. For separate release pull requests, use [release cohorts](https://monochange.dev/book/guide/18-release-cohorts). Placing `pull_requests` under `[package.<id>]` or `[group.<id>]` fails validation, whether written inline or as a nested table; remove it there and keep only repository-wide pull request settings under `[source.pull_requests]`.
 
 <!-- {/configurationGitHubSnippet} -->
 

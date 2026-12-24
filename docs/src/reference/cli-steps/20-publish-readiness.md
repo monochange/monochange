@@ -59,7 +59,7 @@ The step validates the planned publish order against the workspace dependency gr
 
 ## Dependencies on other cohorts
 
-In a workspace with [release cohorts](../../guide/04-configuration.md), a package can be released before the package it needs from another cohort. For every package in the release that is not published yet, the step reads the published dependencies in its manifest and asks the registry of each upstream package whether it serves a version in the required range. Available versions produce no finding. Everything else becomes an order finding with a `kind`:
+In a workspace with [release cohorts](../../guide/18-release-cohorts.md), a package can be released before the package it needs from another cohort. For every package in the release that is not published yet, the step reads the published dependencies in its manifest and asks the registry of each upstream package whether it serves a version in the required range. Available versions produce no finding. Everything else becomes an order finding with a `kind`:
 
 | `kind`                            | Meaning                                                                                                  | What to do                                                              |
 | --------------------------------- | -------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |

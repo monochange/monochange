@@ -44,6 +44,7 @@ doc_comment::doctest!("guide/09-assistant-setup.md");
 doc_comment::doctest!("guide/11-diagnostics.md");
 doc_comment::doctest!("guide/12-repairable-releases.md");
 doc_comment::doctest!("guide/17-ci-gatekeeper.md");
+doc_comment::doctest!("guide/18-release-cohorts.md");
 doc_comment::doctest!("reference/progress-output.md");
 doc_comment::doctest!("reference/change-classification.md");
 doc_comment::doctest!("reference/hosted-release-benchmarks.md");
