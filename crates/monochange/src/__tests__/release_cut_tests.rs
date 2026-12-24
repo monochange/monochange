@@ -4218,3 +4218,213 @@ async fn cohort_sync_ignores_a_package_that_shares_another_cohorts_target_name()
 		[PathBuf::from("crates/api/Cargo.toml")]
 	);
 }
+
+/// Only a later release of the same cohort may keep an older state from coming
+/// back. Releases of one day can share a timestamp.
+#[tokio::test(flavor = "multi_thread")]
+async fn cohort_sync_restores_a_state_unless_its_cohort_released_later() {
+	const BACKEND: &str = ".monochange/prerelease-state/backend.json";
+	for (package, cohort, day, restored) in [
+		("api", Some("backend"), 1, true),
+		("api", Some("backend"), 2, true),
+		("api", Some("backend"), 3, false),
+		("tool", None, 3, true),
+	] {
+		let (repo, _) = init_cohort_repo();
+		let root = repo.path();
+		publish_cohort_release(
+			root,
+			"api",
+			Some("backend"),
+			"1.1.0-beta.1",
+			"2026-06-02T00:00:00Z",
+			Vec::new(),
+			&[(BACKEND, Some("api beta.1"))],
+		);
+		let mut record = sample_package_cohort_record(
+			package,
+			"1.1.0-beta.0",
+			&format!("{package}/v1.1.0-beta.0"),
+			&format!("2026-06-0{day}T00:00:00Z"),
+			None,
+			None,
+			Vec::new(),
+			&format!("crates/{package}/CHANGELOG.md"),
+			"",
+			cohort,
+			Vec::new(),
+		);
+		record.record.changed_files.clear();
+		write_cohort_release_record_and_commit(root, &record, "chore(release): prepare");
+
+		sync_cohorts(root).await.unwrap();
+
+		assert_eq!(
+			root.join(BACKEND).is_file(),
+			restored,
+			"{cohort:?} on day {day}"
+		);
+	}
+}
+
+#[test]
+fn insert_higher_version_keeps_the_highest_in_any_order() {
+	for versions in [
+		["1.0.0", "1.2.0", "1.1.0"],
+		["1.2.0", "1.1.0", "1.0.0"],
+		["1.0.0", "1.1.0", "1.2.0"],
+	] {
+		let mut map = BTreeMap::new();
+
+		for version in versions {
+			insert_higher_version(&mut map, "core", &version.parse().unwrap());
+		}
+
+		assert_eq!(map["core"].to_string(), "1.2.0", "{versions:?}");
+	}
+}
+
+#[test]
+fn record_version_for_owner_reads_the_target_then_the_package_then_the_release() {
+	let mut record = sample_release_record("1.1.0", "v1.1.0", "", None, None, Vec::new(), "");
+	let mut sdk = record.release_targets[0].clone();
+	sdk.id = "sdk".to_string();
+	sdk.version = "2.0.0".to_string();
+	record.release_targets.push(sdk);
+	record
+		.versions
+		.insert("sdk-core".to_string(), "3.0.0".to_string());
+
+	for (owner, version) in [
+		("core", "1.1.0"),
+		("sdk", "2.0.0"),
+		("sdk-core", "3.0.0"),
+		("unknown", "1.1.0"),
+	] {
+		assert_eq!(
+			record_version_for_owner(&record, owner).as_deref(),
+			Some(version),
+			"{owner}"
+		);
+	}
+}
+
+/// Without cohorts, a sync that has nothing to write still says how it ran, and
+/// does not report a manifest that already has the released version.
+#[tokio::test(flavor = "multi_thread")]
+async fn sync_reports_its_mode_and_dry_run_without_changes() {
+	let repo = init_git_repo();
+	let root = repo.path();
+	write_and_commit(
+		root,
+		"monochange.toml",
+		sample_monochange_toml(false),
+		"chore: add configuration",
+	);
+	write_and_commit(
+		root,
+		"Cargo.toml",
+		"[package]\nname = \"core\"\nversion = \"1.1.0\"\n",
+		"chore: add package",
+	);
+	let loaded = monochange_config::load_workspace_configuration_with_cohorts(root).unwrap();
+
+	for dry_run in [true, false] {
+		for (mode, status) in [
+			(SyncMode::None, "skipped"),
+			(SyncMode::MergePr, "up_to_date"),
+		] {
+			let report = execute_sync_release(root, &loaded, None, Some(mode), dry_run)
+				.await
+				.unwrap();
+
+			assert_eq!(
+				(report.mode, report.status.as_str(), report.dry_run),
+				(mode, status, dry_run)
+			);
+		}
+	}
+
+	run_git(root, &["checkout", "-b", "release/v1.1.0"]);
+	let mut record = sample_release_record(
+		"1.1.0",
+		"v1.1.0",
+		"2026-06-01T00:00:00Z",
+		None,
+		None,
+		Vec::new(),
+		"",
+	);
+	record.changelogs.clear();
+	record.updated_changelogs.clear();
+	write_release_record_and_commit(root, &record, "chore(release): prepare");
+	run_git(root, &["tag", "v1.1.0"]);
+	run_git(root, &["checkout", "main"]);
+
+	let report = execute_sync_release(root, &loaded, None, Some(SyncMode::BookkeepingOnly), true)
+		.await
+		.unwrap();
+	let semantic = execute_sync_release(root, &loaded, None, Some(SyncMode::SemanticPr), true)
+		.await
+		.unwrap();
+
+	assert_eq!(semantic.synced_tags, ["v1.1.0"]);
+	assert_eq!(semantic.updated_manifests, Vec::<PathBuf>::new());
+
+	for (report, header) in [
+		(
+			&report,
+			"Sync release (dry_run, mode: bookkeeping_only): v1.1.0",
+		),
+		(
+			&semantic,
+			"Sync release (dry_run, mode: semantic_pr): v1.1.0",
+		),
+	] {
+		let rendered = render_sync_release_report(report, OutputFormat::Text).unwrap();
+		assert_eq!(rendered.lines().next(), Some(header));
+	}
+}
+
+/// Only `merge_pr` makes the release an ancestor of the base branch.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_semantic_sync_commit_has_one_parent() {
+	let (repo, _) = init_cohort_repo();
+	let root = repo.path();
+	let release = publish_cohort_release(
+		root,
+		"api",
+		Some("backend"),
+		"1.1.0",
+		"2026-06-01T00:00:00Z",
+		Vec::new(),
+		&[],
+	);
+	let head = git_rev(root, "HEAD");
+	let report = sync_cohorts(root).await.unwrap();
+	assert_eq!(report.synced_commits, [release]);
+	let message = CommitMessage {
+		subject: "chore(release): sync".to_string(),
+		body: None,
+	};
+
+	commit_sync_release_local(root, &report, &message, false, false)
+		.await
+		.unwrap();
+
+	assert_eq!(git_rev(root, "HEAD^@"), head);
+}
+
+/// Only a missing path is safe to use without looking for symbolic links.
+#[test]
+fn repository_relative_path_rejects_a_path_that_cannot_be_inspected() {
+	let repo = tempdir().unwrap();
+	let error = repository_relative_path(repo.path(), Path::new("core\0/Cargo.toml"), "read")
+		.unwrap_err()
+		.to_string();
+
+	assert!(
+		error.contains("failed to inspect repository path"),
+		"{error}"
+	);
+}
