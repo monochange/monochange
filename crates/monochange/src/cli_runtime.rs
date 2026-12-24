@@ -3020,6 +3020,12 @@ async fn execute_commit_release_step(
 		return Ok(None);
 	}
 
+	// Checked before the commit, which would otherwise freeze the other cohort's
+	// release into this one.
+	if let Some(source) = source.as_ref() {
+		verify_cohort_release_checkout(state, source, &selected_cohort).await?;
+	}
+
 	if let Some(source) = source.as_ref()
 		&& source.pull_requests.strategy.is_cut()
 		&& let Some(from_ref) =
@@ -3125,7 +3131,7 @@ async fn execute_commit_release_step(
 }
 
 /// Check that writing a cohort's release cannot touch another cohort's release
-/// request. The checkout only matters once something is written.
+/// request.
 async fn verify_cohort_release_request(
 	state: &StepExecutionState<'_>,
 	source: &SourceConfiguration,
@@ -3139,7 +3145,17 @@ async fn verify_cohort_release_request(
 	cohort::verify_release_branch(state.loaded_cohorts, source, cohort, command)?;
 	monochange_hosting::cohort::verify_cohort_body_limit(source, cohort)?;
 
-	if state.dry_run {
+	verify_cohort_release_checkout(state, source, cohort).await
+}
+
+/// Check that the checkout is not another cohort's release branch, which only
+/// matters once something is written.
+async fn verify_cohort_release_checkout(
+	state: &StepExecutionState<'_>,
+	source: &SourceConfiguration,
+	cohort: &monochange_core::cohort::CohortSelector,
+) -> MonochangeResult<()> {
+	if state.dry_run || !state.loaded_cohorts.has_cohorts() || !source.pull_requests.enabled {
 		return Ok(());
 	}
 
@@ -3148,7 +3164,13 @@ async fn verify_cohort_release_request(
 		return Ok(());
 	};
 
-	cohort::verify_release_checkout(state.loaded_cohorts, source, cohort, command, &branch)
+	cohort::verify_release_checkout(
+		state.loaded_cohorts,
+		source,
+		cohort,
+		&state.cli_command.name,
+		&branch,
+	)
 }
 
 /// Return whether the prepared release belongs to a cohort with nothing to

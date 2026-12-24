@@ -12,6 +12,15 @@ fn cohort_fixture(name: &str) -> PathBuf {
 	fixture_path_from(env!("CARGO_MANIFEST_DIR"), &format!("cohorts/{name}"))
 }
 
+fn cuts_root() -> PathBuf {
+	fixture_path_from(env!("CARGO_MANIFEST_DIR"), "cohorts-cuts/workspace")
+}
+
+fn load_cuts() -> LoadedWorkspaceConfiguration {
+	load_workspace_configuration_with_cohorts(&cuts_root())
+		.unwrap_or_else(|error| panic!("load cohorts-cuts: {error}"))
+}
+
 #[test]
 fn build_cohort_list_report_maps_members_pending_changesets_branches_and_latest() {
 	let root = cohort_fixture("valid-rolling-and-groups");
@@ -383,6 +392,12 @@ fn verify_release_branch_rejects_disabled_and_colliding_requests() {
 	assert!(verify_release_branch(&legacy, &disabled, &default, &id).is_ok());
 	assert!(verify_release_branch(&rolling, &source, &default, "release").is_ok());
 	assert!(verify_release_branch(&rolling, &source, &named(&id), &id).is_ok());
+	let mut cut = github_source();
+	cut.pull_requests.strategy = ReleasePullRequestStrategy::Cut;
+	assert!(
+		verify_release_branch(&rolling, &cut, &default, &id).is_ok(),
+		"a cut of the default cohort does not use the command's branch"
+	);
 
 	let error = verify_release_branch(&rolling, &disabled, &default, "release").unwrap_err();
 	assert!(error.to_string().contains("disabled"), "{error}");
@@ -496,6 +511,82 @@ fn verify_release_checkout_rejects_the_default_cohorts_release_branches() {
 		)
 		.is_ok()
 	);
+}
+
+#[test]
+fn verify_release_checkout_rejects_other_cohorts_cut_branches() {
+	let cuts = load_cuts();
+	let verify = |loaded: &LoadedWorkspaceConfiguration, cohort: &CohortSelector, branch: &str| {
+		let source = effective_source(loaded, cohort).unwrap();
+		verify_release_checkout(loaded, &source, cohort, "release", branch)
+			.map_err(|error| error.to_string())
+	};
+	let head = "monochange/release/backend/v1.1.0";
+	let base = "release/backend/v1.1.0";
+
+	for branch in [head, base] {
+		for cohort in [named("client"), named("frontend"), CohortSelector::Default] {
+			assert_eq!(
+				verify(&cuts, &cohort, branch).unwrap_err(),
+				format!(
+					"config error: cannot release cohort `{cohort}` from `{branch}`, the release branch of cohort `backend`; check out `main` first"
+				)
+			);
+		}
+
+		assert_eq!(verify(&cuts, &named("backend"), branch), Ok(()));
+	}
+
+	for branch in ["main", "release/backend", "monochange/release/frontend/x"] {
+		assert_eq!(verify(&cuts, &named("client"), branch), Ok(()));
+	}
+}
+
+#[test]
+fn verify_release_checkout_recognizes_the_default_cohorts_cut_branches() {
+	let mut cuts = load_cuts();
+	cuts.cohorts.retain(|cohort| cohort.id != "backend");
+	let settings = &mut cuts.configuration.source.as_mut().unwrap().pull_requests;
+	settings.strategy = ReleasePullRequestStrategy::Cut;
+	settings.cut.branch_template = "{{ cohort }}-{{ cut_id }}".to_string();
+	let verify = |cohort: &CohortSelector, branch: &str| {
+		let source = effective_source(&cuts, cohort).unwrap();
+		verify_release_checkout(&cuts, &source, cohort, "release", branch)
+	};
+
+	for branch in ["monochange/release/v1.1.0", "default-v1.1.0"] {
+		let error = verify(&named("client"), branch).unwrap_err().to_string();
+		assert!(
+			error.contains("the release branch of cohort `default`"),
+			"{error}"
+		);
+		assert!(verify(&CohortSelector::Default, branch).is_ok());
+	}
+
+	let error = verify(&CohortSelector::Default, "monochange/release/client/v1.1.0")
+		.unwrap_err()
+		.to_string();
+	assert!(
+		error.contains("the release branch of cohort `client`"),
+		"{error}"
+	);
+}
+
+#[test]
+fn verify_release_checkout_allows_ambiguous_cut_templates_and_the_source_branch() {
+	let mut cuts = load_cuts();
+	let template = "{{ cut_id }}";
+	for cohort in &mut cuts.resolved_cohorts {
+		cohort.pull_requests.cut.branch_template = template.to_string();
+	}
+	let verify = |cohort: &str, branch: &str| {
+		let source = effective_source(&cuts, &named(cohort)).unwrap();
+		verify_release_checkout(&cuts, &source, &named(cohort), "release", branch)
+	};
+
+	assert!(verify("client", "v1.1.0").is_ok());
+	assert!(verify("frontend", "main").is_ok());
+	assert!(verify("frontend", "v1.1.0").is_err());
 }
 
 #[test]
