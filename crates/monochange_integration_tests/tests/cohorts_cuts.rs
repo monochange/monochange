@@ -320,8 +320,12 @@ impl Repository {
 			self.directory.path(),
 			&["clone", "--quiet", "origin.git", name],
 		);
+		let clone = self.directory.path().join(name);
+		// The CLI commits in these clones, and CI has no global git identity.
+		git(&clone, &["config", "user.name", "Test User"]);
+		git(&clone, &["config", "user.email", "test@example.com"]);
 
-		self.directory.path().join(name)
+		clone
 	}
 
 	/// Clone `main` into a new directory, as every CI job does.
