@@ -21,12 +21,16 @@ Handoffs waiting for the sync pull request (1)
   backend: .changeset/handoff-48972953cde4743b.md from v1.1.0
 ```
 
-`cohorts list --format json` and `cohorts affected --format json` report them for each cohort. The field is omitted when there are none:
+`cohorts list --format json` and `cohorts affected --format json` report them beside `cohorts`, sorted by cohort and path. The field is omitted when there are none:
 
 ```json
 {
 	"waiting_handoffs": [
-		{ "path": ".changeset/handoff-48972953cde4743b.md", "release": "v1.1.0" }
+		{
+			"cohort": "backend",
+			"path": ".changeset/handoff-48972953cde4743b.md",
+			"release": "v1.1.0"
+		}
 	]
 }
 ```

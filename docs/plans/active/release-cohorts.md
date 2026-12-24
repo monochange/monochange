@@ -216,12 +216,10 @@ The **consuming** cohort chooses a policy with `[cohort.<id>].cross_cohort_bumps
 
 **A hand-off waits for the upstream version (decided 2026-12-24).** A hand-off becomes pending when the upstream version is on the base branch: with the merge for a rolling upstream, and with the sync for a cut. Planning used to read hand-offs from published cuts as well. The consumer's release then required a version that its own commit did not contain, so `cargo metadata` and `cargo publish` failed. Two rules follow:
 
-- Until the sync, the consumer plans without the hand-off. Its own changesets still release, with the constraints it has. `cohorts list` and `cohorts affected` report the hand-off under `waiting_handoffs`, and preparing a release warns about it.
+- Until the sync, the consumer plans without the hand-off. Its own changesets still release, with the constraints it has. `cohorts list` and `cohorts affected` report the hand-off once for the repository, under `waiting_handoffs`, and preparing a release warns about it.
 - A release takes the versions of other cohorts from the checked-out commit. Only its own cohort continues from the newest tag. This holds under every policy, because `ignore` also raises constraints when the consumer releases.
 
 A cohort never writes another cohort's version, so writing the upstream manifest in the consumer's release was not an option.
-
-`cohort::CohortListEntry` gained the public field `waiting_handoffs`. Change classification reports `cargo/public-api/public_api/modified/struct/cohort::CohortListEntry` as breaking. No published version has the struct: `crates/monochange/src/cohort.rs` does not exist in `v0.27.0`, so `patch` is enough.
 
 The sync replays the constraints that a release raised. It compares each release commit with its parent, and applies a changed constraint on another cohort's package only when `main` still has the parent's value. A constraint that someone changed on `main` since the cut therefore stays.
 

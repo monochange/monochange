@@ -893,7 +893,6 @@ fn entry(id: &str, count: usize, reasons: Vec<AffectedReason>) -> AffectedCohort
 				count,
 				paths: Vec::new(),
 			},
-			waiting_handoffs: Vec::new(),
 		},
 		affected: !reasons.is_empty(),
 		reasons,
@@ -932,6 +931,7 @@ fn text_lists_every_reason_and_leaves_the_section_out_without_one() {
 			entry("default", 0, Vec::new()),
 			entry("backend", 2, reasons),
 		],
+		waiting_handoffs: Vec::new(),
 	};
 
 	insta::assert_snapshot!(

@@ -2187,8 +2187,9 @@ Prints each cohort's `id`, `members` (owners), `pending_changesets` (count and p
 the consuming cohort), and `latest`. Omitted `[cohort.<id>.pull_requests]` fields inherit \
 `[source.pull_requests]` (`enabled`, `base`, `branch_prefix`, and `sync` stay global). \
 Changesets that a published cut already released are not pending, even before the sync \
-pull request removes them. `waiting_handoffs` lists the handoff changesets of published cuts, \
-which become pending when the sync pull request is merged. It is omitted when there are none.",
+pull request removes them. `waiting_handoffs`, beside `cohorts`, lists the `cohort`, `path`, and \
+`release` of the handoff changesets that become pending when the sync pull request is merged. It \
+is omitted when there are none.",
 				)
 				.arg(format_arg(DATA_OUTPUT_FORMATS)),
 		)
@@ -2209,7 +2210,8 @@ Every cohort is affected when the monochange configuration changed, or when the 
 an ancestor of the checked-out one. On a pull request branch, pass the merge base: \
 `--since \"$(git merge-base origin/main HEAD)\"`.\n\n\
 JSON output lists the affected ids in `affected`, and every cohort in `cohorts` with the \
-fields of `monochange cohorts list` plus `affected` and `reasons`. The command writes no \
+fields of `monochange cohorts list` plus `affected` and `reasons`. `waiting_handoffs` is the same \
+as in `monochange cohorts list`. The command writes no \
 files and makes no network requests.",
 				)
 				.arg(

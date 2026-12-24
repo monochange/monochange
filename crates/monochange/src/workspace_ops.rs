@@ -4324,11 +4324,10 @@ async fn waiting_handoff_warnings(
 	unsynced: &[release_cut::PublishedReleaseRecord],
 ) -> Vec<String> {
 	match cohort::waiting_handoffs(root, loaded, unsynced).await {
-		Ok(mut waiting) => {
+		Ok(waiting) => {
 			waiting
-				.remove(cohort.id())
-				.unwrap_or_default()
-				.into_iter()
+				.iter()
+				.filter(|handoff| handoff.cohort == cohort.id())
 				.map(|handoff| {
 					format!(
 						"this release of cohort `{cohort}` leaves out `{}` from `{}`, which waits for the sync pull request; merge that first to release both together",

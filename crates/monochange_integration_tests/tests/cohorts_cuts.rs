@@ -1874,19 +1874,24 @@ fn sdk_versions(root: &Path) -> [String; 2] {
 	]
 }
 
-/// The entry of `cohort` in `cohorts list`, without its configuration.
-fn listed(repository: &Repository, root: &Path, cohort: &str) -> Value {
+/// The pending changesets of each cohort in `cohorts list`, and the handoffs
+/// that wait for the sync.
+fn listed(repository: &Repository, root: &Path) -> Value {
 	let list = repository.run_json(root, &["cohorts", "list", "--format", "json"]);
-	let entry = list["cohorts"]
+	let pending = list["cohorts"]
 		.as_array()
 		.into_iter()
 		.flatten()
-		.find(|entry| entry["id"] == cohort)
-		.unwrap_or_else(|| panic!("no cohort {cohort} in {list}"));
+		.map(|entry| {
+			let id = entry["id"].as_str().unwrap_or_default().to_string();
+
+			(id, entry["pending_changesets"]["paths"].clone())
+		})
+		.collect::<serde_json::Map<_, _>>();
 
 	json!({
-		"pending_changesets": entry["pending_changesets"]["paths"],
-		"waiting_handoffs": entry["waiting_handoffs"],
+		"pending_changesets": pending,
+		"waiting_handoffs": list["waiting_handoffs"],
 	})
 }
 
@@ -1903,18 +1908,15 @@ fn a_handoff_is_released_after_the_sync_brings_its_version() {
 		"waiting_handoffs_list",
 		repository.run_ok(&root, &["cohorts", "list"])
 	);
-	assert_json_snapshot!(
-		"waiting_handoffs",
-		json!(["backend", "frontend"].map(|cohort| listed(&repository, &root, cohort)))
-	);
+	assert_json_snapshot!("waiting_handoffs", listed(&repository, &root));
 	let affected = repository.run_json(
 		&root,
 		&["cohorts", "affected", "--since", "HEAD", "--format", "json"],
 	);
 	assert_eq!(affected["affected"], json!([]));
 	assert_eq!(
-		affected["cohorts"][0]["waiting_handoffs"],
-		listed(&repository, &root, "backend")["waiting_handoffs"]
+		affected["waiting_handoffs"],
+		listed(&repository, &root)["waiting_handoffs"]
 	);
 	let release = repository.run(
 		&root,
@@ -1954,10 +1956,7 @@ fn a_handoff_is_released_after_the_sync_brings_its_version() {
 	let root = repository.checkout();
 	assert_eq!(sdk_versions(&root), ["1.0.0", "1.1.0"]);
 	assert_cargo_resolves(&root);
-	assert_json_snapshot!(
-		"synced_handoffs",
-		json!(["backend", "frontend"].map(|cohort| listed(&repository, &root, cohort)))
-	);
+	assert_json_snapshot!("synced_handoffs", listed(&repository, &root));
 	let affected = repository.run_json(
 		&root,
 		&[
@@ -2010,7 +2009,7 @@ fn a_consumer_without_changes_waits_for_the_sync(#[case] cohort: &str, #[case] o
 		"{preview}"
 	);
 	assert_eq!(
-		listed(&repository, &root, cohort)["pending_changesets"],
+		listed(&repository, &root)["pending_changesets"][cohort],
 		json!([])
 	);
 
@@ -2055,7 +2054,7 @@ fn two_upstream_cuts_hand_off_in_one_sync() {
 	publish_client(&repository, 2);
 	assert_json_snapshot!(
 		"two_waiting_handoffs",
-		listed(&repository, &repository.checkout(), "backend")
+		listed(&repository, &repository.checkout())
 	);
 
 	sync(&repository, 3);
@@ -2084,10 +2083,7 @@ fn a_cut_consumer_uses_the_handoff_of_a_rolling_release() {
 	publish(&repository, 2);
 
 	let root = repository.checkout();
-	assert_eq!(
-		listed(&repository, &root, "backend")["waiting_handoffs"],
-		json!(null)
-	);
+	assert_eq!(listed(&repository, &root)["waiting_handoffs"], json!(null));
 	let root = repository.release("backend");
 	assert_eq!(sdk_versions(&root), ["1.1.0", "1.1.0"]);
 	assert_cargo_resolves(&root);
@@ -2110,13 +2106,12 @@ fn a_cut_consumer_uses_the_handoff_of_a_rolling_release() {
 fn an_ignoring_consumer_keeps_its_constraint_until_the_sync() {
 	let repository = Repository::new(&["sdk-consumer", "backend-ignore"]);
 	publish_client(&repository, 1);
+	let list = listed(&repository, &repository.checkout());
 	assert_eq!(
-		listed(&repository, &repository.checkout(), "backend"),
-		json!({
-			"pending_changesets": [".changeset/backend-queue.md"],
-			"waiting_handoffs": null,
-		})
+		list["pending_changesets"]["backend"],
+		json!([".changeset/backend-queue.md"])
 	);
+	assert_eq!(list["waiting_handoffs"], json!(null));
 
 	let root = repository.release("backend");
 	assert_eq!(sdk_versions(&root), ["1.0.0", "1.0.0"]);
@@ -2126,7 +2121,7 @@ fn an_ignoring_consumer_keeps_its_constraint_until_the_sync() {
 	let root = repository.checkout();
 	assert_eq!(sdk_versions(&root), ["1.0.0", "1.1.0"]);
 	assert_eq!(
-		listed(&repository, &root, "backend")["pending_changesets"],
+		listed(&repository, &root)["pending_changesets"]["backend"],
 		json!([".changeset/backend-queue.md"])
 	);
 }
