@@ -1,0 +1,12 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_cuts.rs
+expression: pull_request_link(&report)
+---
+{
+  "release_request": {
+    "head_branch": "monochange/release/backend/v1.1.0",
+    "number": 2,
+    "url": "https://github.com/acme/cohorts/pull/2"
+  },
+  "result": null
+}

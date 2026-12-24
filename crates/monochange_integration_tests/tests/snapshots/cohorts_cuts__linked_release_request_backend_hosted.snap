@@ -1,0 +1,28 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_cuts.rs
+expression: "json!({\n    \"preview\": pull_request_link(&preview), \"opened\":\n    pull_request_link(&opened), \"updated\": pull_request_link(&updated),\n})"
+---
+{
+  "opened": {
+    "release_request": {
+      "head_branch": "monochange/release/backend/v1.1.0",
+      "number": 7,
+      "url": "https://github.com/acme/cohorts/pull/7"
+    },
+    "result": null
+  },
+  "preview": {
+    "release_request": {
+      "head_branch": "monochange/release/backend/v1.1.0"
+    },
+    "result": null
+  },
+  "updated": {
+    "release_request": {
+      "head_branch": "monochange/release/backend/v1.1.0",
+      "number": 7,
+      "url": "https://github.com/acme/cohorts/pull/7"
+    },
+    "result": null
+  }
+}

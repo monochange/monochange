@@ -199,11 +199,13 @@ impl Host {
 			"/api/release-commits",
 			|_| json!({ "commit": "c0ffee", "verified": true, "status": "completed" }),
 		);
-		let requests = record(
-			&server,
-			"/api/release-requests",
-			|_| json!({ "number": 7, "operation": "created" }),
-		);
+		let requests = record(&server, "/api/release-requests", |_| {
+			json!({
+				"number": 7,
+				"operation": "created",
+				"url": "https://github.com/acme/cohorts/pull/7",
+			})
+		});
 		let releases = record(
 			&server,
 			"/repos/acme/cohorts/releases",
@@ -1194,6 +1196,11 @@ fn current_release_requests_are_left_alone(#[case] command: &str) {
 	assert_eq!(
 		report["release_request"]["head_branch"],
 		"monochange/release/backend"
+	);
+	assert_eq!(report["release_request"]["number"], 7);
+	assert_eq!(
+		report["release_request"]["url"],
+		"https://github.com/acme/cohorts/pull/7"
 	);
 	assert_eq!(report["manifest"]["cohort"], "backend");
 	assert_eq!(report["release_commit"], Value::Null);

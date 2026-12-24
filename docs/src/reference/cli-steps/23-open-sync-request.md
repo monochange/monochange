@@ -26,6 +26,8 @@ Single-invocation CLI usage (recommended for CI actions when no intermediate loc
 monochange step open-sync-request --from v0.22.0 --mode semantic_pr --format json
 ```
 
+In the JSON output, `release_request` has the `number` and `url` of the sync pull request, [like the output of `OpenReleaseRequest`](./11-open-release-request.md#json-output).
+
 Multi-step workflow with intermediate lockfile regeneration:
 
 ```toml

@@ -1,7 +1,9 @@
 ---
 source: crates/monochange_integration_tests/tests/cohorts_sync.rs
-expression: "json!({ \"title\": update[\"title\"] })"
+expression: "json!({\n    \"title\": update[\"title\"], \"number\": request[\"number\"], \"url\":\n    request[\"url\"],\n})"
 ---
 {
-  "title": "chore(release): sync api/v1.1.0, tool/v1.1.0 to main"
+  "number": 7,
+  "title": "chore(release): sync api/v1.1.0, tool/v1.1.0 to main",
+  "url": "https://github.com/acme/cohorts-sync/pull/7"
 }

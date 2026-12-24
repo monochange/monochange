@@ -755,7 +755,7 @@ struct CliContext {
 	/// Named cohort of the release record or prepared release being published.
 	published_cohort: Option<String>,
 	release_results: Vec<String>,
-	release_request: Option<SourceChangeRequest>,
+	release_request: Option<LinkedReleaseRequest>,
 	release_request_result: Option<String>,
 	empty_cohort: Option<cohort::EmptyCohortReport>,
 	/// Number of the open release request that needs no update.

@@ -1,0 +1,6 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_cuts.rs
+expression: "repository.run_ok(&root, &args)"
+---
+Log
+  skipped banner update: cohort `frontend` does not use `strategy = "cut"`

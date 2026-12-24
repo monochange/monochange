@@ -1,0 +1,14 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_cuts.rs
+expression: report
+---
+{
+  "active_cut_pr": null,
+  "command": "step open-release-request",
+  "command_logs": [
+    "skipped banner update: no open cut pull request was found"
+  ],
+  "dry_run": "[dry run]",
+  "release_request": null,
+  "release_request_result": null
+}

@@ -261,6 +261,85 @@ async fn build_release_request_result_for_source_real_mode_delegates_to_publishe
 	);
 }
 
+/// Every provider returns the number and URL of the request that it opened.
+#[rstest::rstest]
+#[case::gitlab(SourceProvider::GitLab, "/projects/acme%2Fwidgets/merge_requests")]
+#[case::gitea(SourceProvider::Gitea, "/repos/acme/widgets/pulls")]
+#[case::forgejo(SourceProvider::Forgejo, "/repos/acme/widgets/pulls")]
+fn build_release_request_result_for_source_links_the_opened_request(
+	#[case] provider: SourceProvider,
+	#[case] path: &str,
+) {
+	let _guard = TEST_ENV_LOCK
+		.lock()
+		.unwrap_or_else(std::sync::PoisonError::into_inner);
+	let server = httpmock::MockServer::start();
+	server.mock(|when, then| {
+		when.method(httpmock::Method::GET);
+		then.status(200).json_body(serde_json::json!([]));
+	});
+	let opened = server.mock(|when, then| {
+		when.method(httpmock::Method::POST).path(path);
+		then.status(201).json_body(serde_json::json!({
+			"iid": 7,
+			"web_url": "https://git.example.com/acme/widgets/7",
+			"number": 7,
+			"html_url": "https://git.example.com/acme/widgets/7",
+		}));
+	});
+	let (_origin_dir, repo_dir, ..) = init_cut_repo_with_origin("head");
+	let source = SourceConfiguration {
+		provider,
+		owner: "acme".to_string(),
+		repo: "widgets".to_string(),
+		api_url: Some(server.base_url()),
+		..sample_source_configuration()
+	};
+	let request = monochange_core::SourceChangeRequest {
+		provider,
+		repository: "acme/widgets".to_string(),
+		owner: "acme".to_string(),
+		repo: "widgets".to_string(),
+		base_branch: "main".to_string(),
+		head_branch: "release/widgets".to_string(),
+		title: "Release widgets".to_string(),
+		body: "Release notes".to_string(),
+		labels: Vec::new(),
+		auto_merge: false,
+		commit_message: monochange_core::CommitMessage {
+			subject: "chore(release): prepare release".to_string(),
+			body: None,
+		},
+		body_truncation: None,
+	};
+	fs::write(repo_dir.path().join("notes.md"), "notes")
+		.unwrap_or_else(|error| panic!("write notes: {error}"));
+
+	let result = crate::tests::block_on_in_context(temp_env::async_with_vars(
+		["GITLAB_TOKEN", "GITEA_TOKEN", "FORGEJO_TOKEN"].map(|name| (name, Some("token"))),
+		build_release_request_result_for_source(
+			false,
+			&source,
+			repo_dir.path(),
+			&request,
+			&[PathBuf::from("notes.md")],
+			false,
+			false,
+		),
+	))
+	.unwrap_or_else(|error| panic!("publish release request: {error}"));
+
+	opened.assert();
+	assert_eq!(
+		result,
+		ReleaseRequestResult {
+			summary: format!("acme/widgets #7 (created) via {provider}"),
+			number: Some(7),
+			url: Some("https://git.example.com/acme/widgets/7".to_string()),
+		}
+	);
+}
+
 fn sample_configuration(root: &Path) -> monochange_core::WorkspaceConfiguration {
 	monochange_core::WorkspaceConfiguration {
 		root_path: root.to_path_buf(),
@@ -4348,7 +4427,7 @@ fn cohort_sticky_cut_routing_isolates_named_default_same_version_and_rolling_acr
 				frontend_open_ctx
 					.release_request
 					.as_ref()
-					.map(|req| req.head_branch.as_str()),
+					.map(|linked| linked.request.head_branch.as_str()),
 				Some("monochange/release/frontend")
 			);
 		})
@@ -4510,7 +4589,7 @@ refresh_command = "/refresh-sdk"
 				sdk_ctx
 					.release_request
 					.as_ref()
-					.map(|req| req.head_branch.as_str()),
+					.map(|linked| linked.request.head_branch.as_str()),
 				Some("monochange/release/sdk/sdk-v1.0.1")
 			);
 
@@ -4796,7 +4875,7 @@ fn cohort_sticky_state_does_not_bleed_across_cohort_selections() {
 				explicit_a_ctx
 					.release_request
 					.as_ref()
-					.map(|req| req.head_branch.as_str()),
+					.map(|linked| linked.request.head_branch.as_str()),
 				Some("monochange/release/frontend")
 			);
 
@@ -7983,7 +8062,7 @@ fn numbered_cut_refresh_preserves_scope_avoids_redundant_http_and_supersedes_onl
 				standalone_ctx
 					.release_request
 					.as_ref()
-					.map(|req| req.head_branch.as_str()),
+					.map(|linked| linked.request.head_branch.as_str()),
 				Some("monochange/release/backend/api-v1.0.1")
 			);
 			supersede_comment_20.assert_calls_async(1).await;
