@@ -51,6 +51,35 @@ always_run = true
 - in normal mode, performs git and provider operations needed to open or update the request
 - contributes release-request data to the command result
 
+## JSON output
+
+With `--format json`, `release_request` has the request that monochange sent. When the provider returned the pull request, it also has the pull request's `number` and `url`:
+
+```json
+{
+	"release_request": {
+		"repository": "acme/widgets",
+		"head_branch": "monochange/release/release-pr",
+		"base_branch": "main",
+		"title": "chore(release): prepare release",
+		"number": 7,
+		"url": "https://github.com/acme/widgets/pull/7"
+	}
+}
+```
+
+The example leaves out the other fields of the request. To use the pull request in a later step of a workflow:
+
+```bash
+monochange run release-pr --format json --jq '.release_request.url // empty'
+```
+
+- **Created, updated, and unchanged pull requests** all have both keys, for rolling release requests and frozen cuts, and with `backend = "local"` and `backend = "hosted"`.
+- **The keys are missing** in a dry run, or when the provider did not return them.
+- **`release_request` is `null` or missing** when there is no release request, for example because a merged cut is not tagged yet, or because the cohort has nothing to release.
+
+With `--banner-only`, `active_cut_pr` has the open cut that was updated. Without an open cut, the command succeeds, and `active_cut_pr` and `release_request` are both `null`. `command_logs` says why nothing was updated.
+
 ## Release request body bounding
 
 <!-- {=cliStepOpenReleaseRequestBodyBounding} -->

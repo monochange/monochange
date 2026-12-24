@@ -3066,7 +3066,11 @@ async fn release_follow_up_helpers_render_real_operation_outputs() {
 		.unwrap_or_else(|error| panic!("render release request result: {error}"));
 	assert_eq!(
 		release_request_result,
-		"ifiokjr/monochange #7 (updated) via github"
+		crate::ReleaseRequestResult {
+			summary: "ifiokjr/monochange #7 (updated) via github".to_string(),
+			number: Some(7),
+			url: Some("https://example.com/pr/7".to_string()),
+		}
 	);
 
 	let issue_comment_plans = vec![monochange_github::GitHubIssueCommentPlan {

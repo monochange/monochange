@@ -3617,7 +3617,11 @@ fn hosted_release_request_result_reports_created_pull_requests() {
 				.unwrap_or_else(|error| panic!("hosted release request: {error}"));
 				assert_eq!(
 					result,
-					"acme/actions #42 (created) via monochange app".to_string()
+					ReleaseRequestResult {
+						summary: "acme/actions #42 (created) via monochange app".to_string(),
+						number: Some(42),
+						url: Some("https://github.com/acme/actions/pull/42".to_string()),
+					}
 				);
 			},
 		));
@@ -3653,7 +3657,11 @@ fn hosted_release_request_result_reports_missing_outcome_fields() {
 				.unwrap_or_else(|error| panic!("hosted release request: {error}"));
 				assert_eq!(
 					result,
-					"acme/actions (no pull request) via monochange app".to_string()
+					ReleaseRequestResult {
+						summary: "acme/actions (no pull request) via monochange app".to_string(),
+						number: None,
+						url: None,
+					}
 				);
 			},
 		));
@@ -3739,9 +3747,12 @@ fn hosted_release_request_result_dry_run_reports_without_network() {
 	))
 	.unwrap_or_else(|error| panic!("dry-run hosted release request: {error}"));
 	assert!(
-		result.starts_with("dry-run acme/actions monochange/release/release -> main"),
-		"dry-run summary keeps the repository and branches: {result}"
+		result
+			.summary
+			.starts_with("dry-run acme/actions monochange/release/release -> main"),
+		"dry-run summary keeps the repository and branches: {result:?}"
 	);
+	assert_eq!((result.number, result.url), (None, None));
 }
 
 #[test]

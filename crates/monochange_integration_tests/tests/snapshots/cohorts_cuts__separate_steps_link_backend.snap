@@ -1,0 +1,50 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_cuts.rs
+expression: "json!({ \"opened\": pull_request_link(&opened), \"banner_only\": banner })"
+---
+{
+  "banner_only": {
+    "active_cut_pr": {
+      "base_branch": "release/backend/v1.1.0",
+      "body": "[multiline text]",
+      "head_branch": "monochange/release/backend/v1.1.0",
+      "head_sha": "[release commit]",
+      "number": 1,
+      "title": "chore(release): backend v1.1.0",
+      "url": "https://github.com/acme/cohorts/pull/1"
+    },
+    "command": "step open-release-request",
+    "command_logs": [],
+    "dry_run": false,
+    "release_request": {
+      "auto_merge": false,
+      "base_branch": "release/backend/v1.1.0",
+      "body": "[multiline text]",
+      "commit_message": {
+        "body": null,
+        "subject": "chore(release): backend v1.1.0"
+      },
+      "head_branch": "monochange/release/backend/v1.1.0",
+      "labels": [
+        "release",
+        "release:backend"
+      ],
+      "number": 1,
+      "owner": "acme",
+      "provider": "github",
+      "repo": "cohorts",
+      "repository": "acme/cohorts",
+      "title": "chore(release): backend v1.1.0",
+      "url": "https://github.com/acme/cohorts/pull/1"
+    },
+    "release_request_result": "acme/cohorts #1 (updated banner) via github"
+  },
+  "opened": {
+    "release_request": {
+      "head_branch": "monochange/release/backend/v1.1.0",
+      "number": 1,
+      "url": "https://github.com/acme/cohorts/pull/1"
+    },
+    "result": null
+  }
+}

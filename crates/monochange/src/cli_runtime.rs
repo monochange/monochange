@@ -628,21 +628,18 @@ pub(crate) fn build_release_request_result(
 	dry_run: bool,
 	request: &SourceChangeRequest,
 	publish: impl FnOnce() -> MonochangeResult<SourceChangeRequestOutcome>,
-) -> MonochangeResult<String> {
+) -> MonochangeResult<ReleaseRequestResult> {
 	if dry_run {
-		Ok(format!(
-			"dry-run {} {} -> {} via {}",
-			request.repository, request.head_branch, request.base_branch, request.provider
-		))
+		Ok(ReleaseRequestResult {
+			summary: format!(
+				"dry-run {} {} -> {} via {}",
+				request.repository, request.head_branch, request.base_branch, request.provider
+			),
+			number: None,
+			url: None,
+		})
 	} else {
-		let result = publish()?;
-		Ok(format!(
-			"{} #{} ({}) via {}",
-			result.repository,
-			result.number,
-			format_change_request_operation(&result.operation),
-			result.provider
-		))
+		Ok(publish()?.into())
 	}
 }
 
@@ -654,7 +651,7 @@ async fn build_release_request_result_for_source(
 	tracked_paths: &[PathBuf],
 	no_verify: bool,
 	stage_all: bool,
-) -> MonochangeResult<String> {
+) -> MonochangeResult<ReleaseRequestResult> {
 	if dry_run {
 		build_release_request_result(dry_run, request, || unreachable!())
 	} else {
@@ -668,13 +665,7 @@ async fn build_release_request_result_for_source(
 			stage_all,
 		)
 		.await?;
-		Ok(format!(
-			"{} #{} ({}) via {}",
-			result.repository,
-			result.number,
-			format_change_request_operation(&result.operation),
-			result.provider
-		))
+		Ok(result.into())
 	} // patch-coverage:ignore-end
 }
 
@@ -3418,6 +3409,22 @@ async fn close_empty_cohort_request(
 	})
 }
 
+impl CliContext {
+	/// Keep `request` and what publishing it did for the output.
+	fn record_release_request(
+		&mut self,
+		request: SourceChangeRequest,
+		result: ReleaseRequestResult,
+	) {
+		self.release_request_result = Some(result.summary);
+		self.release_request = Some(LinkedReleaseRequest {
+			request,
+			number: result.number,
+			url: result.url,
+		});
+	}
+}
+
 /// Render the release request that publishing a cohort sends.
 async fn build_cohort_request(
 	state: &StepExecutionState<'_>,
@@ -3470,7 +3477,7 @@ async fn keep_current_cohort_request(
 	source: &SourceConfiguration,
 	cohort: &monochange_core::cohort::CohortSelector,
 ) -> bool {
-	let (request, number) = match find_current_cohort_request(state, context, source, cohort).await
+	let (request, outcome) = match find_current_cohort_request(state, context, source, cohort).await
 	{
 		Ok(Some(current)) => current,
 		Ok(None) => return false,
@@ -3480,16 +3487,13 @@ async fn keep_current_cohort_request(
 		}
 	};
 
+	let number = outcome.number;
 	context.command_logs.push(format!(
 		"release request #{number} of cohort `{cohort}` is already current; nothing was committed or pushed. Restore the prepared files before you prepare another release in this checkout"
 	));
-	context.release_request_result = Some(format!(
-		"{} #{number} ({}) via {}: cohort `{cohort}` is already current",
-		request.repository,
-		format_change_request_operation(&SourceChangeRequestOperation::Skipped),
-		request.provider
-	));
-	context.release_request = Some(request);
+	let mut result = ReleaseRequestResult::from(outcome);
+	result.summary = format!("{}: cohort `{cohort}` is already current", result.summary);
+	context.record_release_request(request, result);
 	context.current_release_request = Some(number);
 
 	true
@@ -3508,7 +3512,7 @@ async fn find_current_cohort_request(
 	context: &CliContext,
 	source: &SourceConfiguration,
 	cohort: &monochange_core::cohort::CohortSelector,
-) -> MonochangeResult<Option<(SourceChangeRequest, u64)>> {
+) -> MonochangeResult<Option<(SourceChangeRequest, SourceChangeRequestOutcome)>> {
 	let steps = state
 		.step_index
 		.checked_sub(1)
@@ -3588,7 +3592,7 @@ async fn find_current_cohort_request(
 
 	let request = build_cohort_request(state, context, source, cohort, &manifest).await?;
 	let base_commit = git_head_commit(state.root).await?;
-	let number = find_current_cohort_request_for_source(
+	let outcome = find_current_cohort_request_for_source(
 		source,
 		&request,
 		cohort,
@@ -3597,7 +3601,7 @@ async fn find_current_cohort_request(
 	)
 	.await?;
 
-	Ok(number.map(|number| (request, number)))
+	Ok(outcome.map(|outcome| (request, outcome)))
 }
 
 /// Return whether `inputs` ask for more than an unchanged release request.
@@ -3765,13 +3769,17 @@ async fn execute_open_release_request_step(
 		};
 
 		let result = if dry_run {
-			format!(
-				"dry-run banner update {} #{} ({} -> {})",
-				banner_request.repository,
-				active_pr.number,
-				active_pr.head_branch,
-				active_pr.base_branch
-			)
+			ReleaseRequestResult {
+				summary: format!(
+					"dry-run banner update {} #{} ({} -> {})",
+					banner_request.repository,
+					active_pr.number,
+					active_pr.head_branch,
+					active_pr.base_branch
+				),
+				number: None,
+				url: None,
+			}
 		} else {
 			match backend {
 				ReleaseBackend::Local => {
@@ -3781,13 +3789,16 @@ async fn execute_open_release_request_step(
 						&updated_body,
 					)
 					.await?;
-					format!(
-						"{} #{} ({} banner) via {}",
-						outcome.repository,
-						outcome.number,
-						format_change_request_operation(&outcome.operation),
-						outcome.provider
-					)
+					ReleaseRequestResult {
+						summary: format!(
+							"{} #{} ({} banner) via {}",
+							outcome.repository,
+							outcome.number,
+							format_change_request_operation(&outcome.operation),
+							outcome.provider
+						),
+						..outcome.into()
+					}
 				}
 				ReleaseBackend::Hosted => {
 					let options = hosted_commit_options_from_step(
@@ -3810,8 +3821,7 @@ async fn execute_open_release_request_step(
 				}
 			}
 		};
-		context.release_request_result = Some(result);
-		context.release_request = Some(banner_request);
+		context.record_release_request(banner_request, result);
 		return Ok(None);
 	}
 
@@ -3995,8 +4005,7 @@ async fn execute_open_release_request_step(
 		}
 	};
 
-	context.release_request_result = Some(result);
-	context.release_request = Some(request);
+	context.record_release_request(request, result);
 
 	Ok(None)
 }
@@ -4015,7 +4024,7 @@ async fn publish_local_cut_release_request(
 	no_verify: bool,
 	stage_all: bool,
 	supersede_pr_number: Option<u64>,
-) -> MonochangeResult<String> {
+) -> MonochangeResult<ReleaseRequestResult> {
 	let base_commit = match cut_base_commit {
 		Some(commit) => commit.to_string(),
 		None => git_head_commit(root).await?,
@@ -4057,13 +4066,7 @@ async fn publish_local_cut_release_request(
 		.await?;
 	}
 
-	Ok(format!(
-		"{} #{} ({}) via {}",
-		outcome.repository,
-		outcome.number,
-		format_change_request_operation(&outcome.operation),
-		outcome.provider
-	))
+	Ok(outcome.into())
 }
 
 async fn execute_comment_released_issues_step(
@@ -4571,15 +4574,9 @@ async fn execute_open_sync_request_step(
 				.await?;
 				git_support::git_push_branch_force(state.root, &request.head_branch, no_verify)
 					.await?;
-				let outcome =
-					publish_pushed_source_change_request(&source, &request, &head_commit).await?;
-				format!(
-					"{} #{} ({}) via {}",
-					outcome.repository,
-					outcome.number,
-					format_change_request_operation(&outcome.operation),
-					outcome.provider
-				)
+				publish_pushed_source_change_request(&source, &request, &head_commit)
+					.await?
+					.into()
 			}
 		}
 		ReleaseBackend::Hosted => {
@@ -4609,8 +4606,7 @@ async fn execute_open_sync_request_step(
 	if !dry_run {
 		clear_sync_release_report(state.root);
 	}
-	context.release_request_result = Some(result);
-	context.release_request = Some(request);
+	context.record_release_request(request, result);
 
 	Ok(None)
 }
@@ -8247,8 +8243,8 @@ pub(crate) fn render_cli_command_markdown_result(
 ///
 /// Reports before the next create call, because a body that keeps growing through
 /// the update path is otherwise only discovered when the provider rejects a create.
-fn release_request_warning_lines(request: Option<&SourceChangeRequest>) -> Vec<String> {
-	let Some(truncation) = request.and_then(|request| request.body_truncation.as_ref()) else {
+fn release_request_warning_lines(linked: Option<&LinkedReleaseRequest>) -> Vec<String> {
+	let Some(truncation) = linked.and_then(|linked| linked.request.body_truncation.as_ref()) else {
 		return Vec::new();
 	};
 	vec![format!(
@@ -8923,22 +8919,7 @@ fn resolve_command_output(
 		let format = context.output_format;
 		return match format {
 			OutputFormat::Json | OutputFormat::JsonMin => {
-				let mut value = json!({
-					"command": cli_command.name,
-					"dry_run": dry_run,
-					"release_request": context.release_request,
-					"release_request_result": context.release_request_result,
-					"active_cut_pr": context.cut_context.active_cut_pr,
-					"command_logs": context.command_logs,
-				});
-
-				if let Some(cut) = &context.cut_context.untagged_cut
-					&& let Some(fields) = value.as_object_mut()
-				{
-					fields.insert("untagged_cut".to_string(), json!(cut));
-				}
-
-				format.render_json_value(&value, "release request result")
+				render_release_request_json(cli_command, context, dry_run)
 			}
 			OutputFormat::Markdown => Ok(render_cli_command_markdown_result(cli_command, context)),
 			OutputFormat::Text => Ok(render_cli_command_result(cli_command, context)),
@@ -8997,6 +8978,20 @@ fn resolve_command_output(
 	}
 
 	if !context.command_logs.is_empty() {
+		let is_json = matches!(
+			context.output_format,
+			OutputFormat::Json | OutputFormat::JsonMin
+		);
+		let opens_release_request = cli_command
+			.steps
+			.iter()
+			.any(|step| matches!(step, CliStepDefinition::OpenReleaseRequest { .. }));
+
+		// A banner update without an open cut only leaves a log line.
+		if is_json && opens_release_request {
+			return render_release_request_json(cli_command, context, dry_run);
+		}
+
 		return Ok(render_cli_command_result(cli_command, context));
 	}
 
@@ -9005,6 +9000,32 @@ fn resolve_command_output(
 		render_completed_summary(&mut report, cli_command, dry_run);
 		report.render()
 	}))
+}
+
+/// Render what `OpenReleaseRequest` did in a run without a prepared release.
+fn render_release_request_json(
+	cli_command: &CliCommandDefinition,
+	context: &CliContext,
+	dry_run: bool,
+) -> MonochangeResult<String> {
+	let mut value = json!({
+		"command": cli_command.name,
+		"dry_run": dry_run,
+		"release_request": context.release_request,
+		"release_request_result": context.release_request_result,
+		"active_cut_pr": context.cut_context.active_cut_pr,
+		"command_logs": context.command_logs,
+	});
+
+	if let Some(cut) = &context.cut_context.untagged_cut
+		&& let Some(fields) = value.as_object_mut()
+	{
+		fields.insert("untagged_cut".to_string(), json!(cut));
+	}
+
+	context
+		.output_format
+		.render_json_value(&value, "release request result")
 }
 
 /// Provider releases and issue comments can be produced from a committed

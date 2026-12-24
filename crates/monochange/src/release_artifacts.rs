@@ -1935,13 +1935,12 @@ pub(crate) async fn find_current_cohort_request_for_source(
 	cohort: &monochange_core::cohort::CohortSelector,
 	base_commit: &str,
 	backend: ReleaseBackend,
-) -> MonochangeResult<Option<u64>> {
+) -> MonochangeResult<Option<SourceChangeRequestOutcome>> {
 	match (source.provider, request, cohort, base_commit, backend) {
 		#[cfg(feature = "github")]
 		(SourceProvider::GitHub, request, cohort, base_commit, backend) => {
 			let base_sha = Some(base_commit);
-
-			match backend {
+			let number = match backend {
 				ReleaseBackend::Local => {
 					github_provider::find_current_cohort_pull_request(
 						source, request, cohort, base_sha,
@@ -1954,7 +1953,18 @@ pub(crate) async fn find_current_cohort_request_for_source(
 					)
 					.await
 				}
-			}
+			}?;
+
+			Ok(number.map(|number| {
+				SourceChangeRequestOutcome {
+					provider: request.provider,
+					repository: request.repository.clone(),
+					number,
+					head_branch: request.head_branch.clone(),
+					operation: SourceChangeRequestOperation::Skipped,
+					url: Some(github_provider::github_pull_request_url(source, number)),
+				}
+			}))
 		}
 		_ => Ok(None),
 	}
@@ -2034,9 +2044,46 @@ pub(crate) fn format_change_request_operation(
 	}
 }
 
+/// What publishing a release request did: a line for the output, and the pull
+/// request that the provider returned. A dry run has no pull request.
+#[derive(Debug, Clone, Eq, PartialEq)]
+pub(crate) struct ReleaseRequestResult {
+	pub summary: String,
+	pub number: Option<u64>,
+	pub url: Option<String>,
+}
+
+impl From<SourceChangeRequestOutcome> for ReleaseRequestResult {
+	fn from(outcome: SourceChangeRequestOutcome) -> Self {
+		Self {
+			summary: format!(
+				"{} #{} ({}) via {}",
+				outcome.repository,
+				outcome.number,
+				format_change_request_operation(&outcome.operation),
+				outcome.provider
+			),
+			number: Some(outcome.number),
+			url: outcome.url,
+		}
+	}
+}
+
+/// A release request with its pull request, which JSON output shows as one
+/// `release_request` object.
+#[derive(Debug, Clone, Eq, PartialEq, Serialize)]
+pub(crate) struct LinkedReleaseRequest {
+	#[serde(flatten)]
+	pub request: SourceChangeRequest,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub number: Option<u64>,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub url: Option<String>,
+}
+
 pub(crate) struct ReleaseCliJsonSections<'a> {
 	pub releases: &'a [SourceReleaseRequest],
-	pub release_request: Option<&'a SourceChangeRequest>,
+	pub release_request: Option<&'a LinkedReleaseRequest>,
 	pub issue_comments: &'a [HostedIssueCommentPlan],
 	pub release_commit: Option<&'a CommitReleaseReport>,
 	pub package_publish: Option<&'a package_publish::PackagePublishReport>,
@@ -3247,7 +3294,7 @@ pub(crate) async fn hosted_release_request_result(
 	options: &HostedCommitOptions,
 	request: &SourceChangeRequest,
 	tracked_paths: &[PathBuf],
-) -> MonochangeResult<String> {
+) -> MonochangeResult<ReleaseRequestResult> {
 	hosted_release_request_result_with_options(
 		dry_run,
 		options,
@@ -3268,7 +3315,7 @@ pub(crate) async fn hosted_release_request_result_with_options(
 	tracked_paths: &[PathBuf],
 	banner_only: bool,
 	supersede_pr_number: Option<u64>,
-) -> MonochangeResult<String> {
+) -> MonochangeResult<ReleaseRequestResult> {
 	if dry_run {
 		return build_release_request_result(dry_run, request, || unreachable!());
 	}
@@ -3293,7 +3340,7 @@ pub(crate) async fn hosted_release_request_result_with_options(
 	)
 	.await?;
 	let repository = &request.repository;
-	Ok(match (outcome.number, outcome.operation) {
+	let summary = match (outcome.number, outcome.operation) {
 		(Some(number), Some(operation)) => {
 			format!(
 				"{repository} #{number} ({}) via monochange app",
@@ -3301,6 +3348,12 @@ pub(crate) async fn hosted_release_request_result_with_options(
 			)
 		}
 		_ => format!("{repository} (no pull request) via monochange app"),
+	};
+
+	Ok(ReleaseRequestResult {
+		summary,
+		number: outcome.number,
+		url: outcome.url,
 	})
 }
 

@@ -232,7 +232,11 @@ impl Repository {
 				pull["state"] = "open".into();
 				pulls.push(pull);
 
-				json_response(&json!({ "number": number, "node_id": format!("PR_{number}") }))
+				json_response(&json!({
+					"number": number,
+					"node_id": format!("PR_{number}"),
+					"html_url": format!("https://github.com/acme/cohorts/pull/{number}"),
+				}))
 			});
 		});
 		let update = Arc::clone(&self.pulls);
@@ -249,7 +253,11 @@ impl Repository {
 
 				let number = &pull["number"];
 
-				json_response(&json!({ "number": number, "node_id": format!("PR_{number}") }))
+				json_response(&json!({
+					"number": number,
+					"node_id": format!("PR_{number}"),
+					"html_url": format!("https://github.com/acme/cohorts/pull/{number}"),
+				}))
 			});
 		});
 		self.server.mock(|when, then| {
@@ -283,7 +291,11 @@ impl Repository {
 			),
 			(
 				"/api/release-requests",
-				json!({ "number": 7, "operation": "created" }),
+				json!({
+					"number": 7,
+					"operation": "created",
+					"url": "https://github.com/acme/cohorts/pull/7",
+				}),
 			),
 		] {
 			let hosted = Arc::clone(&self.hosted);
@@ -659,6 +671,118 @@ fn the_hosted_backend_receives_the_cohorts_cut() {
 	}));
 	assert_eq!(commit["base_commit"], main);
 	assert_eq!(repository.branches(), ["main initial"]);
+}
+
+/// The fields of a JSON report that identify the pull request.
+fn pull_request_link(report: &Value) -> Value {
+	let mut request = report["release_request"].clone();
+
+	if let Value::Object(fields) = &mut request {
+		fields.retain(|name, _| matches!(name.as_str(), "number" | "url" | "head_branch"));
+	}
+
+	json!({ "release_request": request, "result": report["release_request_result"] })
+}
+
+/// The first run opens the pull request, and the second one, from another
+/// checkout, updates it.
+#[rstest]
+fn json_output_links_the_release_request(
+	#[values("backend", "frontend")] cohort: &str,
+	#[values("local", "hosted")] backend: &'static str,
+) {
+	let mut repository = Repository::new(&[]);
+	repository.release_backend = backend;
+	let args = ["run", "release", "--cohort", cohort, "--format", "json"];
+	let preview = repository.run_json(
+		&repository.checkout(),
+		&[&args[..], &["--dry-run"]].concat(),
+	);
+	let opened = repository.run_json(&repository.checkout(), &args);
+	let updated = repository.run_json(&repository.checkout(), &args);
+
+	assert_json_snapshot!(
+		format!("linked_release_request_{cohort}_{backend}"),
+		json!({
+			"preview": pull_request_link(&preview),
+			"opened": pull_request_link(&opened),
+			"updated": pull_request_link(&updated),
+		})
+	);
+}
+
+#[test]
+fn a_refreshed_cut_links_its_pull_request() {
+	let repository = Repository::new(&[]);
+	repository.release("client");
+	repository.release("backend");
+	let root = repository.checkout();
+	copy_directory(&fixture_path("backend-follow-up"), &root);
+	commit_and_push(&root, "follow up");
+	let args = ["run", "release", "--refresh", "--pull-request", "2"];
+	let report = repository.run_json(&root, &[&args[..], &["--format", "json"]].concat());
+
+	assert_json_snapshot!(pull_request_link(&report));
+}
+
+/// The processes that the `release-pr` action starts, and a later banner update.
+#[rstest]
+#[case::without_cohorts("default", &WITHOUT_COHORTS)]
+#[case::cohort("backend", &BACKEND_COHORT)]
+fn separate_steps_link_the_release_request(#[case] name: &str, #[case] case: &CutCase) {
+	let repository = Repository::new(case.overlays);
+	let root = repository.checkout();
+	repository.run_ok(&root, &case.step_args("prepare-release", &[]));
+	repository.run_ok(&root, &case.step_args("commit-release", &[]));
+	let opened = repository.run_json(&root, &case.step_args("open-release-request", &[]));
+	let mut banner = repository.run_json(
+		&repository.checkout(),
+		&case.step_args("open-release-request", &["--banner-only"]),
+	);
+	redact_multiline(&mut banner);
+	banner["active_cut_pr"]["head_sha"] = "[release commit]".into();
+
+	assert_json_snapshot!(
+		format!("separate_steps_link_{name}"),
+		json!({ "opened": pull_request_link(&opened), "banner_only": banner })
+	);
+}
+
+fn redact_multiline(value: &mut Value) {
+	match value {
+		Value::String(text) if text.contains('\n') => *text = "[multiline text]".to_string(),
+		Value::Array(items) => items.iter_mut().for_each(redact_multiline),
+		Value::Object(fields) => fields.values_mut().for_each(redact_multiline),
+		_ => {}
+	}
+}
+
+#[rstest]
+#[case::cut_cohort("cut_cohort", &[], &["--cohort", "backend"])]
+#[case::rolling_cohort("rolling_cohort", &[], &["--cohort", "frontend"])]
+#[case::without_cohorts("without_cohorts", WITHOUT_COHORTS.overlays, &[])]
+fn a_banner_update_without_an_open_cut_prints_json(
+	#[case] name: &str,
+	#[case] overlays: &[&str],
+	#[case] cohort: &[&str],
+	#[values(&[], &["--dry-run"])] dry_run: &[&str],
+) {
+	let repository = Repository::new(overlays);
+	let root = repository.checkout();
+	let args = [&["step", "open-release-request", "--banner-only"], cohort].concat();
+
+	assert_snapshot!(
+		format!("banner_without_cut_{name}_text"),
+		repository.run_ok(&root, &args)
+	);
+
+	let mut report =
+		repository.run_json(&root, &[&args[..], &["--format", "json"], dry_run].concat());
+
+	assert_eq!(report["dry_run"], json!(!dry_run.is_empty()));
+	report["dry_run"] = "[dry run]".into();
+	assert_json_snapshot!(format!("banner_without_cut_{name}"), report);
+	assert!(repository.pull_requests().is_empty());
 }
 
 #[test]

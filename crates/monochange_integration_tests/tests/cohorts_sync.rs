@@ -325,7 +325,11 @@ fn a_rerun_on_a_moved_main_updates_the_open_sync_request() {
 		when.method(PATCH).path("/repos/acme/cohorts-sync/pulls/7");
 		then.respond_with(recorder(
 			&updates,
-			json!({ "number": 7, "node_id": "PR_7" }),
+			json!({
+				"number": 7,
+				"node_id": "PR_7",
+				"html_url": "https://github.com/acme/cohorts-sync/pull/7",
+			}),
 		));
 	});
 	server.mock(|when, then| {
@@ -342,9 +346,12 @@ fn a_rerun_on_a_moved_main_updates_the_open_sync_request() {
 		}));
 	});
 
-	let args = ["step", "open-sync-request"];
+	let args = ["step", "open-sync-request", "--format", "json"];
 	let output = run(root, &server.base_url(), &args);
 	assert_success(&args, &output);
+	let report = serde_json::from_slice::<Value>(&output.stdout)
+		.unwrap_or_else(|error| panic!("json: {error}"));
+	let request = &report["release_request"];
 
 	let updates = updates
 		.lock()
@@ -365,7 +372,11 @@ fn a_rerun_on_a_moved_main_updates_the_open_sync_request() {
 	);
 	assert_json_snapshot!(
 		"rerun_updates_open_request",
-		json!({ "title": update["title"] })
+		json!({
+			"title": update["title"],
+			"number": request["number"],
+			"url": request["url"],
+		})
 	);
 }
 
