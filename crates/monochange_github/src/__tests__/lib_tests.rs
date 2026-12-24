@@ -905,6 +905,47 @@ fn publish_release_requests_updates_existing_release_via_octocrab() {
 	);
 }
 
+/// GitHub generates notes only for a new release, so sending a body with only
+/// the marker would replace the generated notes of an existing one.
+#[test]
+fn updating_a_release_with_generated_notes_keeps_its_body() {
+	let marker = r#"<!-- monochange:release-meta {"cohort":"sdk","pull_requests":[12]} -->"#;
+	let notes = format!("A fix\n\n{marker}");
+
+	for (body, expected) in [(marker, None), (notes.as_str(), Some(notes.as_str()))] {
+		let server = MockServer::start();
+		server.mock(|when, then| {
+			when.method(GET)
+				.path("/repos/ifiokjr/monochange/releases/tags/v1.2.0");
+			then.status(200)
+				.header("content-type", "application/json")
+				.body("{\"id\":42}");
+		});
+		let update_release = server.mock(|when, then| {
+			when.method(PATCH)
+				.path("/repos/ifiokjr/monochange/releases/42")
+				.json_body_includes(serde_json::json!({ "body": expected }).to_string());
+			then.status(200)
+				.header("content-type", "application/json")
+				.body("{\"html_url\":\"https://example.com/releases/42\"}");
+		});
+		let request = GitHubReleaseRequest {
+			body: Some(body.to_string()),
+			..sample_release_request()
+		};
+
+		github_runtime()
+			.unwrap_or_else(|error| panic!("runtime: {error}"))
+			.block_on(async {
+				let client = build_test_client(&server);
+				publish_release_requests_with_client(&client, &[request]).await
+			})
+			.unwrap_or_else(|error| panic!("publish release: {error}"));
+
+		update_release.assert();
+	}
+}
+
 #[test]
 fn sync_retargeted_releases_plans_updates_in_dry_run_mode() {
 	let source = SourceConfiguration {

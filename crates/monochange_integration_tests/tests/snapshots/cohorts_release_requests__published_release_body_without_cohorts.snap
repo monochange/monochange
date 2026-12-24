@@ -1,0 +1,7 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_release_requests.rs
+expression: "sent[0][\"body\"].as_str().unwrap_or_default()"
+---
+Release target `docs`
+
+- prepare release

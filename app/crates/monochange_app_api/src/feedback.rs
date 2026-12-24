@@ -12,6 +12,8 @@
 //! Starting an agent build dispatches first and records the build after, for
 //! the same reason.
 
+use std::collections::BTreeSet;
+
 use monochange_app_db::DbError;
 use monochange_app_db::feedback::NotificationRecord;
 use monochange_app_db::feedback::SaveOutcome;
@@ -460,6 +462,9 @@ pub enum Delivery {
 	ReleasePublished {
 		repository: String,
 		release: ReleaseLink,
+		/// The pull requests the release contains, or `None` when it contains
+		/// everything merged so far.
+		pull_requests: Option<BTreeSet<u64>>,
 	},
 }
 
@@ -498,6 +503,12 @@ pub async fn observe_delivery(
 				Delivery::ReleasePublished {
 					repository,
 					release,
+					pull_requests: Some(numbers),
+				} => service.ship_merged_pull_requests(repository, numbers, release),
+				Delivery::ReleasePublished {
+					repository,
+					release,
+					pull_requests: None,
 				} => service.ship_merged(Some(repository), release),
 			}
 		})

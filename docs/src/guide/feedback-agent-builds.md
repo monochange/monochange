@@ -11,6 +11,8 @@ A project's maintainer console can hand an accepted feedback item to a coding ag
 3. The workflow reads the issue, runs the agent, and opens a draft pull request from `fix/feedback-{id}` or `feat/feedback-{id}` with a `Feedback-Item: {id}` trailer.
 4. monochange sees the pull request and moves the item to review. Merging it marks the item merged, and the release that contains it marks it shipped for everyone who voted.
 
+In a repository with [release cohorts](04-configuration.md), a release marks an item as shipped only if it contains a changeset from the item's pull request. An item whose pull request has no changeset stays merged.
+
 The event carries ids only, never text a user wrote:
 
 ```json

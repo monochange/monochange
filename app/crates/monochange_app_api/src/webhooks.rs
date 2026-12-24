@@ -8,7 +8,10 @@
 //! Pull request and release events move accepted feedback along: a pull
 //! request that closes an item's issue puts it in review, merging it marks it
 //! merged, and publishing a release ships every merged item in that
-//! repository. Prereleases don't count as shipped.
+//! repository. A release of one cohort names its pull requests and ships only
+//! theirs. Prereleases don't count as shipped.
+
+use std::collections::BTreeSet;
 
 use axum::Json;
 use axum::extract::State;
@@ -18,6 +21,8 @@ use monochange_app_db::DbError;
 use monochange_app_db::sql;
 use monochange_app_feedback::PullRequestRef;
 use monochange_app_feedback::ReleaseLink;
+use monochange_core::release_marker::InvalidReleaseMarker;
+use monochange_core::release_marker::ReleaseMarker;
 use serde::Deserialize;
 use serde::Serialize;
 
@@ -112,7 +117,19 @@ struct ReleasePayload {
 	tag_name: String,
 	html_url: String,
 	#[serde(default)]
+	body: Option<String>,
+	#[serde(default)]
 	prerelease: bool,
+}
+
+impl ReleasePayload {
+	/// The pull requests the release contains, or `None` when it has no marker
+	/// and contains everything merged so far.
+	fn pull_requests(&self) -> Result<Option<BTreeSet<u64>>, InvalidReleaseMarker> {
+		let marker = ReleaseMarker::parse(self.body.as_deref().unwrap_or_default())?;
+
+		Ok(marker.map(|marker| marker.pull_requests))
+	}
 }
 
 impl DeliveryPayload {
@@ -144,8 +161,19 @@ impl DeliveryPayload {
 			}
 
 			("release", "published", _, Some(release)) if !release.prerelease => {
+				// Without a usable list, this release may contain any part of
+				// what was merged. Feedback marked as shipped too early cannot
+				// be taken back, so mark nothing.
+				let pull_requests = release
+					.pull_requests()
+					.inspect_err(|error| {
+						tracing::warn!(%error, github_repo_id = self.repository.id, "release ships no feedback");
+					})
+					.ok()?;
+
 				Some(Delivery::ReleasePublished {
 					repository,
+					pull_requests,
 					release: ReleaseLink {
 						version: release_version(&release.tag_name),
 						notes_url: release.html_url,

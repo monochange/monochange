@@ -53,3 +53,10 @@ pub(crate) fn supports_latest_release(provider: SourceProvider) -> bool {
 pub(crate) fn supports_numbered_cut_refresh(provider: SourceProvider) -> bool {
 	matches!(provider, SourceProvider::GitHub)
 }
+
+/// Return whether published releases name the pull requests of their cohort,
+/// which only the hosted GitHub app reads.
+#[must_use]
+pub(crate) fn supports_release_marker(provider: SourceProvider) -> bool {
+	matches!(provider, SourceProvider::GitHub)
+}

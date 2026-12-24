@@ -960,6 +960,8 @@ See [`PublishReadiness`](https://monochange.dev/book/reference/cli-steps/20-publ
 
 `tag-release`, `publish-release`, `publish-packages`, and `plan-publish-rate-limits` need no `--cohort`: the release record names its cohort, and their JSON output includes `cohort` for a named one. On GitHub, `PublishRelease` sends `make_latest` for every release. Only the cohort marked `latest` takes the `Latest` badge, on its `version_format = "primary"` owner when it has one; drafts and prereleases never do. Without `[cohort.*]`, `make_latest` is not sent.
 
+Each GitHub release of a workspace with cohorts also ends with a hidden HTML comment. It names the cohort and the pull requests whose changesets the release contains, so that monochange.dev marks only their [feedback](https://monochange.dev/book/guide/feedback-agent-builds) as shipped. The comment counts towards `[source.releases].max_body_chars`, and longer notes are shortened to keep it. If you edit a draft before you publish it, leave the comment in place: without it, the release marks all merged feedback of the repository as shipped, and a damaged one marks none.
+
 Prerelease state is committed per cohort, so preparing one cohort never changes another cohort's counters, stable baselines, or reported changesets:
 
 | Cohort                                       | Prerelease state file                        |

@@ -333,6 +333,7 @@ mod cohort_dependencies;
 mod cohort_fence;
 mod cohort_fingerprint;
 mod cohort_handoff;
+mod cohort_release_marker;
 mod command_wizard;
 mod doctor;
 mod git_support;

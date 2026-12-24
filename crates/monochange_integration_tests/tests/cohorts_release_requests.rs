@@ -915,6 +915,40 @@ fn publish_release_sends_make_latest_from_the_record_cohort(#[case] record: &str
 	);
 }
 
+#[rstest]
+#[case::pull_requests("record-pull-requests")]
+#[case::no_known_pull_requests("record-default")]
+fn published_releases_name_their_cohort_and_pull_requests(#[case] record: &str) {
+	let host = Host::new(&json!([]));
+	let root = workspace(&[record]);
+	let preview = host.run_json(
+		root.path(),
+		&["step", "publish-release", "--dry-run", "--format", "json"],
+	);
+	host.run_ok(root.path(), &["step", "publish-release"]);
+	let bodies = |releases: &[Value]| {
+		releases
+			.iter()
+			.map(|release| {
+				let text = |field: &str| release[field].as_str().unwrap_or_default().to_string();
+
+				format!("{}\n---\n{}", text("tag_name"), text("body"))
+			})
+			.collect::<Vec<_>>()
+			.join("\n===\n")
+	};
+	let sent = bodies(&take(&host.releases));
+	let planned = preview["releases"]
+		.as_array()
+		.unwrap_or_else(|| panic!("releases: {preview}"));
+
+	assert_eq!(bodies(planned), sent);
+	assert_snapshot!(
+		format!("published_release_bodies_{}", record.replace('-', "_")),
+		sent
+	);
+}
+
 #[test]
 fn publish_release_omits_make_latest_without_cohorts() {
 	let host = Host::new(&json!([]));
@@ -930,6 +964,10 @@ fn publish_release_omits_make_latest_without_cohorts() {
 	assert_eq!(preview["releases"][0].get("make_latest"), None);
 	assert_eq!(sent.len(), 1);
 	assert_eq!(sent[0].get("make_latest"), None);
+	assert_snapshot!(
+		"published_release_body_without_cohorts",
+		sent[0]["body"].as_str().unwrap_or_default()
+	);
 }
 
 /// Prepare and publish `cohort` in one workflow run. The committed release

@@ -49,6 +49,7 @@ use crate::changeset_policy::check_changeset_bump_alignment;
 use crate::cli::command_supports_cohort_selection;
 use crate::cli::command_supports_prepared_release_artifact;
 use crate::cli::command_supports_release_diff_preview;
+use crate::cohort_release_marker::build_cohort_release_requests;
 use crate::maybe_load_prepared_release_execution;
 use crate::output::CommandStream;
 use crate::output::ProgressFormat;
@@ -2647,7 +2648,8 @@ async fn execute_publish_release_step(
 
 	context.latest_policy = cohort::latest_release_policy(state.loaded_cohorts, &released_cohort);
 	context.published_cohort = released_cohort.as_named().map(ToString::to_string);
-	context.release_requests = build_source_release_requests(&source, &manifest);
+	context.release_requests =
+		build_cohort_release_requests(state.loaded_cohorts, &released_cohort, &source, &manifest);
 	let results = build_release_results_for_source(
 		context.dry_run,
 		&source,

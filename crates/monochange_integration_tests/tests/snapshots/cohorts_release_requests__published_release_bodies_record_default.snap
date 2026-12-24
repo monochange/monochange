@@ -1,0 +1,11 @@
+---
+source: crates/monochange_integration_tests/tests/cohorts_release_requests.rs
+expression: sent
+---
+docs/v1.0.1
+---
+Release target `docs`
+
+- prepare release
+
+<!-- monochange:release-meta {"cohort":"default","pull_requests":[]} -->

@@ -1,0 +1,136 @@
+{
+  "schema_version": "0.13",
+  "kind": "monochange.releaseRecord",
+  "created_at": "2026-09-10T10:00:00Z",
+  "command": "release-pr",
+  "versions": {
+    "api": "1.1.0",
+    "worker": "1.0.1"
+  },
+  "release_targets": [
+    {
+      "id": "api",
+      "kind": "package",
+      "version": "1.1.0",
+      "version_format": "namespaced",
+      "tag": true,
+      "release": true,
+      "tag_name": "api/v1.1.0",
+      "members": []
+    },
+    {
+      "id": "worker",
+      "kind": "package",
+      "version": "1.0.1",
+      "version_format": "namespaced",
+      "tag": true,
+      "release": true,
+      "tag_name": "worker/v1.0.1",
+      "members": []
+    }
+  ],
+  "released_packages": [
+    "api",
+    "worker"
+  ],
+  "changed_files": [
+    "crates/api/Cargo.toml",
+    "crates/worker/Cargo.toml"
+  ],
+  "package_publications": [],
+  "updated_changelogs": [],
+  "deleted_changesets": [],
+  "changesets": [
+    {
+      "path": ".changeset/api.md",
+      "summary": "Change api",
+      "targets": [
+        {
+          "id": "api",
+          "kind": "package",
+          "origin": "direct-change"
+        }
+      ],
+      "context": {
+        "provider": "github",
+        "introduced": {
+          "review_request": {
+            "provider": "github",
+            "kind": "pull_request",
+            "id": "#12",
+            "title": "Change 12",
+            "url": "https://github.com/acme/cohorts/pull/12"
+          }
+        }
+      }
+    },
+    {
+      "path": ".changeset/shared.md",
+      "summary": "Change shared",
+      "targets": [
+        {
+          "id": "api",
+          "kind": "package",
+          "origin": "direct-change"
+        },
+        {
+          "id": "worker",
+          "kind": "package",
+          "origin": "direct-change"
+        }
+      ],
+      "context": {
+        "provider": "github",
+        "introduced": {
+          "review_request": {
+            "provider": "github",
+            "kind": "pull_request",
+            "id": "#14",
+            "title": "Change 14",
+            "url": "https://github.com/acme/cohorts/pull/14"
+          }
+        },
+        "last_updated": {
+          "review_request": {
+            "provider": "github",
+            "kind": "pull_request",
+            "id": "#17",
+            "title": "Change 17",
+            "url": "https://github.com/acme/cohorts/pull/17"
+          }
+        }
+      }
+    },
+    {
+      "path": ".changeset/worker.md",
+      "summary": "Change worker",
+      "targets": [
+        {
+          "id": "worker",
+          "kind": "package",
+          "origin": "direct-change"
+        }
+      ],
+      "context": {
+        "provider": "github",
+        "introduced": {
+          "review_request": {
+            "provider": "github",
+            "kind": "pull_request",
+            "id": "#21",
+            "title": "Change 21",
+            "url": "https://github.com/acme/cohorts/pull/21"
+          }
+        }
+      }
+    }
+  ],
+  "changelogs": [],
+  "cohort": "backend",
+  "provider": {
+    "kind": "github",
+    "owner": "acme",
+    "repo": "cohorts",
+    "host": null
+  }
+}

@@ -756,6 +756,79 @@ async fn pull_requests_and_releases_carry_accepted_feedback_to_users() {
 	assert_eq!(updates[0].update.body, "Shipped");
 }
 
+/// Merges the pull request of `accepted_feedback`, number 40 in `acme/web`.
+async fn merged_feedback(state: &AppState) -> crate::feedback::ProjectScope {
+	let scope = accepted_feedback(state).await;
+
+	for (action, merged) in [("opened", false), ("closed", true)] {
+		let payload = pull_request_event(action, (31, "acme/web"), "Fixes #12", merged);
+		assert_eq!(
+			deliver_event(state, "pull_request", payload).await,
+			StatusCode::OK
+		);
+	}
+
+	assert_eq!(feedback_stage(state, &scope).await, "Merged");
+	scope
+}
+
+fn release_marker(pull_requests: &str) -> String {
+	format!(
+		r#"## Fixed
+
+- A bug
+
+<!-- monochange:release-meta {{"cohort":"web","pull_requests":{pull_requests}}} -->"#
+	)
+}
+
+/// A release ships everything merged so far only when it has no marker at all.
+#[rstest::rstest]
+#[case::no_body(None, "Shipped")]
+#[case::no_marker(Some("## Fixed\n\n- A bug in #7".to_owned()), "Shipped")]
+#[case::listed(Some(release_marker("[7,40]")), "Shipped")]
+#[case::not_listed(Some(release_marker("[7,41]")), "Merged")]
+#[case::no_known_pull_requests(Some(release_marker("[]")), "Merged")]
+#[case::malformed_list(Some(release_marker("[40,\"x\"]")), "Merged")]
+#[case::cut_off(Some(release_marker("[40]").replace(" -->", "")), "Merged")]
+#[case::two_markers(Some(release_marker("[40]").repeat(2)), "Merged")]
+#[tokio::test]
+async fn a_release_ships_the_feedback_of_the_pull_requests_it_names(
+	#[case] body: Option<String>,
+	#[case] expected: &str,
+) {
+	let state = configured_state().await;
+	let scope = merged_feedback(&state).await;
+	let mut release = release_event("web/v1.2.0", false);
+	release["release"]["body"] = body.into();
+
+	assert_eq!(
+		deliver_event(&state, "release", release).await,
+		StatusCode::OK
+	);
+	assert_eq!(feedback_stage(&state, &scope).await, expected);
+}
+
+#[tokio::test]
+async fn a_release_marker_cannot_ship_prereleases_or_another_repositorys_feedback() {
+	let state = configured_state().await;
+	let scope = merged_feedback(&state).await;
+	let mut prerelease = release_event("web/v1.2.0-rc.1", true);
+	prerelease["release"]["body"] = release_marker("[40]").into();
+	// The project also has this repository, where 40 is another pull request.
+	let mut other = release_event("api/v1.2.0", false);
+	other["repository"] = serde_json::json!({ "id": 32, "full_name": "acme/api" });
+	other["release"]["body"] = release_marker("[40]").into();
+
+	for release in [prerelease, other] {
+		assert_eq!(
+			deliver_event(&state, "release", release).await,
+			StatusCode::OK
+		);
+		assert_eq!(feedback_stage(&state, &scope).await, "Merged");
+	}
+}
+
 #[tokio::test]
 async fn delivery_payloads_must_be_well_formed_and_storage_failures_are_reported() {
 	let state = configured_state().await;
