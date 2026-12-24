@@ -1,0 +1,10 @@
+---
+source: crates/monochange_integration_tests/tests/cargo_workspace_manifest.rs
+expression: manifest
+---
+[workspace]
+members = ["crates/*"]
+resolver = "2"
+
+[workspace.package]
+edition = "2021"

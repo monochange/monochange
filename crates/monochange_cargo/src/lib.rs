@@ -337,7 +337,10 @@ pub fn update_versioned_file(
 				);
 			}
 
-			update_manifest_workspace_version(document, shared_release_version);
+			if has_workspace_version(document) {
+				update_manifest_workspace_version(document, shared_release_version);
+			}
+
 			if !fields_target_workspace_dependencies(fields) {
 				update_workspace_dependencies(document, versioned_deps);
 			}
@@ -496,6 +499,14 @@ fn update_manifest_owner_version(document: &mut DocumentMut, owner_version: Opti
 	if !uses_workspace_version {
 		set_table_value(package_table, "version", owner_version);
 	}
+}
+
+/// Return whether `[workspace.package]` has a version that crates can inherit.
+fn has_workspace_version(document: &DocumentMut) -> bool {
+	document
+		.get("workspace")
+		.and_then(|workspace| workspace.get("package"))
+		.is_some_and(|package| package.get("version").is_some())
 }
 
 fn update_manifest_workspace_version(
