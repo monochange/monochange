@@ -82,7 +82,11 @@ The 80 threshold is a project-wide score, passed as `--fail-under 80`; a `fail-u
 - The document shell inlines the fixed `app/crates/monochange_app/src/theme-init.js` before styles to restore the saved theme before paint. A Content Security Policy can allow this script with `'sha256-auJasmmcVlideW7zAfN089BPB1b5e53p6WV8IpoxQk0='` in `script-src`. The Node test verifies the hash against the source file.
 - `leptoskit generate deploy` refuses this workspace: `monochange_core`, `monochange_github`, and `monochange_hosting` are path dependencies outside the `app/` workspace, and the exporter requires all path deps inside it (moving or vendoring them is explicitly out of scope). The hand-maintained Dockerfile documents this and builds/verifies the same registry-pinned CLI instead; a refused generation is not a generated deployment.
 
-`lint:leptoskit` runs as part of `lint:all`, `lint:push`, and the CI lint job.
+`lint:leptoskit` runs as part of `lint:all`, the CI lint job, and `lint:push` when that full suite is run manually.
+
+## Git hooks
+
+The pre-commit hook scans staged changes for secrets with `gitleaks` and runs `lint:format`. The pre-push hook runs `lint:pre-push`, which scans only the outgoing commits for secrets and checks formatting for their changed files. It does not run the rest of `lint:push`; those checks run in the CI `lint` job (and the `security` job for `lint:workflows`). Run `lint:push` or `lint:all` by hand when you want the full local lint suite before pushing.
 
 ### Autofix
 

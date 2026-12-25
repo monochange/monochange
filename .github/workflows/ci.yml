@@ -41,7 +41,7 @@ jobs:
           advanced-security: true
 
   lint:
-    timeout-minutes: 45
+    timeout-minutes: 60
     runs-on: ubuntu-latest
     steps:
       - name: checkout repository
@@ -52,21 +52,131 @@ jobs:
       - name: install rust toolchain
         uses: $/.github/actions/rust
 
+      - name: setup pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 12
+
+      - name: setup node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24.24.0
+          cache: pnpm
+
+      - name: install node dependencies
+        run: pnpm install --frozen-lockfile --ignore-scripts
+
+      - name: install lint tools
+        uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
+        with:
+          # Match the versions pinned for release formatting, plus cargo-deny.
+          # dprint shells out to taplo, shfmt, nixfmt, and rustfmt.
+          tool: dprint@0.60.1, taplo@0.10.0, shfmt@3.14.1, cargo-deny@0.19.0
+
+      - name: install nixfmt
+        env:
+          NIXFMT_VERSION: 1.5.0
+          NIXFMT_SHA256: aa029247ab89c897e2f3948463967553f902f86e86e3402fa28cb29c4a44f745
+        # `dprint.json` routes Nix files through nixfmt. The release is a static Linux binary.
+        run: |
+          set -euo pipefail
+          binary_dir="${RUNNER_TEMP}/bin"
+          binary="${binary_dir}/nixfmt"
+          mkdir -p "$binary_dir"
+          curl --proto '=https' --tlsv1.2 -fsSL \
+            "https://github.com/NixOS/nixfmt/releases/download/v${NIXFMT_VERSION}/nixfmt" \
+            -o "$binary"
+          echo "${NIXFMT_SHA256}  ${binary}" | sha256sum --check --strict
+          chmod +x "$binary"
+          echo "$binary_dir" >> "$GITHUB_PATH"
+        shell: bash -e {0}
+
+      - name: install mdt
+        env:
+          MDT_VERSION: 0.9.11
+          MDT_SHA256: f175918bb767c89abddff6450fd0effe53291d0f2ae7bff86381e119dfb350a4
+        run: |
+          set -euo pipefail
+          archive="mdt-x86_64-unknown-linux-gnu-v${MDT_VERSION}.tar.gz"
+          binary_dir="${RUNNER_TEMP}/bin"
+          mkdir -p "$binary_dir"
+          curl --proto '=https' --tlsv1.2 -fsSL \
+            "https://github.com/ifiokjr/mdt/releases/download/v${MDT_VERSION}/${archive}" \
+            -o "${RUNNER_TEMP}/${archive}"
+          echo "${MDT_SHA256}  ${RUNNER_TEMP}/${archive}" | sha256sum --check --strict
+          tar -xzf "${RUNNER_TEMP}/${archive}" -C "$binary_dir" mdt
+          chmod +x "${binary_dir}/mdt"
+          echo "$binary_dir" >> "$GITHUB_PATH"
+        shell: bash -e {0}
+
       - name: check rustfmt
         run: cargo fmt --all -- --check
 
-      - name: check clippy
-        run: cargo clippy --workspace --all-features --locked -- -D warnings
+      - name: check formatting
+        run: dprint check
 
-      - name: install cargo-deny
-        uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
-        with:
-          tool: cargo-deny@0.19.0
+      - name: check clippy
+        run: cargo clippy --workspace --all-features --all-targets --locked -- -D warnings
 
       - name: check cargo-deny
         # `.cargo/config.toml` aliases `cargo deny` to `cargo bin`, which is a
         # local devenv helper. Call the installed binary directly.
         run: cargo-deny check
+
+      - name: check rust cfg test
+        run: node scripts/check-rust-cfg-test.ts
+
+      - name: lint leptoskit
+        run: scripts/lint-leptoskit.sh
+
+      - name: check schema
+        run: cargo xtask schema check
+
+      - name: check architecture boundaries
+        run: node scripts/check-architecture-boundaries.ts
+
+      - name: check root git config
+        run: |
+          set -euo pipefail
+          common_git_dir="$(git rev-parse --git-common-dir)"
+          config_path="$common_git_dir/config"
+
+          if git config --file "$config_path" --get core.worktree >/dev/null 2>&1; then
+            echo "error: root git config must not set core.worktree in $config_path" >&2
+            git config --file "$config_path" --get core.worktree >&2
+            exit 1
+          fi
+
+          if git config --file "$config_path" --get-regexp '^user\.' >/dev/null 2>&1; then
+            echo "error: root git config must not contain a [user] block in $config_path" >&2
+            git config --file "$config_path" --get-regexp '^user\.' >&2
+            exit 1
+          fi
+
+      - name: lint js
+        run: pnpm exec oxlint --type-aware .
+
+      - name: typecheck js
+        run: pnpm exec tsgo -config tsconfig.json
+
+      - name: check devenv environment allowlist
+        run: node scripts/check-devenv-env-allowlist.ts
+
+      - name: check documentation sync
+        run: |
+          set -euo pipefail
+          mdt check
+          cargo xtask skill commands check
+          node scripts/docs/sync-skill.mjs --check
+          node scripts/check-agent-surface.ts
+
+      - name: check monochange configuration
+        run: |
+          set -euo pipefail
+          cargo build --locked --quiet --package monochange --bin monochange
+          ./target/debug/monochange format --check
+          ./target/debug/monochange step validate
+          ./target/debug/monochange check
 
   test:
     timeout-minutes: 45
