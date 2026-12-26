@@ -65,6 +65,10 @@ in
     else
       export PATH="${currentDir}/.bin/rust-nightly/cargo-semver-checks/0.47.0/bin:$DEVENV_PROFILE/bin:$PATH"
     fi
+    # prek consumes pre-push stdin and exposes only one selected ref to hooks.
+    # Capture the full ref update list in the prek shim so lint:pre-push can
+    # check every pushed ref, including multi-ref pushes.
+    ${currentDir}/scripts/lint-pre-push.sh --install-prek-shim
   '';
 
   # disable dotenv since it interferes with variable interpolation in the shell
@@ -528,75 +532,7 @@ in
       exec = ''
         set -euo pipefail
         export PATH="${currentDir}/.devenv/profile/bin:$PATH"
-        root="$(git rev-parse --show-toplevel)"
-        cd "$root"
-
-        # Git sends one ref update per stdin line to pre-push hooks:
-        # <local ref> <local sha> <remote ref> <remote sha>.
-        ref_updates=()
-        while IFS= read -r line; do
-          if [ -n "$line" ]; then
-            ref_updates+=("$line")
-          fi
-        done
-        if [ "''${#ref_updates[@]}" -eq 0 ] && [ -n "''${PRE_COMMIT_TO_REF:-}" ]; then
-          # prek consumes Git's stdin and exposes the pushed ref through its environment.
-          ref_updates+=("''${PRE_COMMIT_LOCAL_BRANCH:-refs/heads/pre-push} ''${PRE_COMMIT_TO_REF} ''${PRE_COMMIT_REMOTE_BRANCH:-refs/heads/pre-push} ''${PRE_COMMIT_FROM_REF:-0000000000000000000000000000000000000000}")
-        fi
-        if [ "''${#ref_updates[@]}" -eq 0 ]; then
-          # Manual invocation without Git's ref updates checks commits not on any remote.
-          ref_updates+=("refs/heads/manual $(git rev-parse HEAD) refs/heads/manual 0000000000000000000000000000000000000000")
-        fi
-
-        changed_files=()
-        declare -A seen_files=()
-        scanned=0
-
-        for update in "''${ref_updates[@]}"; do
-          read -r _local_ref local_sha _remote_ref remote_sha <<< "$update"
-          if [[ "$local_sha" =~ ^0+$ ]]; then
-            continue
-          fi
-
-          if [[ "$remote_sha" =~ ^0+$ ]]; then
-            rev_args=("$local_sha" --not --remotes)
-            log_opts="$local_sha --not --remotes"
-          else
-            rev_args=("$remote_sha..$local_sha")
-            log_opts="$remote_sha..$local_sha"
-          fi
-
-          if [ -z "$(git rev-list "''${rev_args[@]}")" ]; then
-            continue
-          fi
-          scanned=1
-
-          echo "Scanning outgoing commits for secrets: $log_opts"
-          gitleaks git --no-banner --verbose --redact --log-opts="$log_opts" "$root"
-
-          if [[ "$remote_sha" =~ ^0+$ ]]; then
-            changed="$(git log --format= --name-only --diff-filter=ACMR -m "''${rev_args[@]}")"
-          else
-            changed="$(git diff --name-only --diff-filter=ACMR "$remote_sha" "$local_sha")"
-          fi
-
-          while IFS= read -r path; do
-            if [ -n "$path" ] && [ -f "$path" ] && [ -z "''${seen_files[$path]+x}" ]; then
-              seen_files["$path"]=1
-              changed_files+=("$path")
-            fi
-          done <<< "$changed"
-        done
-
-        if [ "$scanned" -eq 0 ]; then
-          echo "No outgoing commits to check."
-          exit 0
-        fi
-
-        if [ "''${#changed_files[@]}" -gt 0 ]; then
-          echo "Checking formatting for ''${#changed_files[@]} changed file(s)."
-          dprint check --config "$root/dprint.json" --allow-no-files "''${changed_files[@]}"
-        fi
+        exec "${currentDir}/scripts/lint-pre-push.sh" "$@"
       '';
       description = "Fast pre-push checks: scan outgoing commits for secrets and check formatting.";
       binary = "bash";
