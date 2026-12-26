@@ -65,10 +65,11 @@ in
     else
       export PATH="${currentDir}/.bin/rust-nightly/cargo-semver-checks/0.47.0/bin:$DEVENV_PROFILE/bin:$PATH"
     fi
-    # prek consumes pre-push stdin and exposes only one selected ref to hooks.
-    # Capture the full ref update list in the prek shim so lint:pre-push can
-    # check every pushed ref, including multi-ref pushes.
-    ${currentDir}/scripts/lint-pre-push.sh --install-prek-shim
+    # prek consumes pre-push stdin, may skip hooks based on remote-tracking
+    # refs, and exposes only one selected ref. Install the project hook wrapper
+    # that keeps the full raw ref input and runs lint:pre-push even when prek
+    # skips its configured hook, while preserving other configured hooks.
+    ${currentDir}/scripts/lint-pre-push.sh --install-hook
   '';
 
   # disable dotenv since it interferes with variable interpolation in the shell
