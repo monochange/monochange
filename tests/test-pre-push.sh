@@ -15,6 +15,18 @@ if [ ! -x "$hook_source" ]; then
 	echo "error: missing installed pre-push hook at $hook_source; run devenv shell first" >&2
 	exit 1
 fi
+if [ ! -r "$repo_root/.pre-commit-config.yaml" ]; then
+	echo "error: missing .pre-commit-config.yaml; run devenv shell first" >&2
+	exit 1
+fi
+prek_bin="$(sed -n 's/^PREK="\([^"]*\)"$/\1/p' "$hook_source" | head -n 1)"
+if [ ! -x "$prek_bin" ]; then
+	prek_bin="$(command -v prek || true)"
+fi
+if [ ! -x "$prek_bin" ]; then
+	echo "error: cannot locate the prek executable used by the installed hook" >&2
+	exit 1
+fi
 
 if [ -d "$repo_root/.devenv/profile/bin" ]; then
 	export PATH="$repo_root/.devenv/profile/bin:$PATH"
@@ -87,11 +99,19 @@ new_bare() {
 
 new_repo() {
 	local dir="$1"
+	local first_hook_hash second_hook_hash
 	git init -q -b main "$dir"
 	cp "$repo_root/dprint.json" "$dir/dprint.json"
-	mkdir -p -- "$dir/.git/hooks"
-	cp "$hook_source" "$dir/.git/hooks/pre-push"
-	chmod +x "$dir/.git/hooks/pre-push"
+	cp -L "$repo_root/.pre-commit-config.yaml" "$dir/.pre-commit-config.yaml"
+	(cd "$dir" && "$prek_bin" install -c "$dir/.pre-commit-config.yaml" -t pre-push >/dev/null)
+	(cd "$dir" && "$repo_root/scripts/lint-pre-push.sh" --install-hook)
+	grep -Fq 'export MONOCHANGE_PRE_PUSH_REMOTE_URL="${2:-}"' "$dir/.git/hooks/pre-push" ||
+		fail_now "disposable repo hook is missing the latest push URL wrapper"
+	first_hook_hash="$(sha256sum "$dir/.git/hooks/pre-push")"
+	(cd "$dir" && "$repo_root/scripts/lint-pre-push.sh" --install-hook)
+	second_hook_hash="$(sha256sum "$dir/.git/hooks/pre-push")"
+	[ "$first_hook_hash" = "$second_hook_hash" ] ||
+		fail_now "repeated hook upgrade changed the installed wrapper"
 }
 
 fake_slack_token() {
@@ -179,7 +199,8 @@ expect_remote_missing() {
 	pass "$label"
 }
 
-echo "Using installed hook: $hook_source"
+echo "Using installed hook template: $hook_source"
+echo "Using prek: $prek_bin"
 
 token="$(fake_slack_token)"
 clean_script=$'#!/usr/bin/env bash\nset -euo pipefail\n\necho clean\n'
@@ -236,6 +257,68 @@ git -C "$split" switch -q main
 push_and_capture "$split" origin main
 expect_push_ok "clean split URL push with no destination ref"
 expect_remote_ref "clean split URL branch reaches push remote" "$split_push" "refs/heads/main" "$split_base_sha"
+
+run_two_push_url_case() {
+	local label="$1"
+	local tracking="$2"
+	local dir="$tmp/two-push-$label"
+	local bare_a bare_b marker_sha
+	new_repo "$dir"
+	bare_a="$(new_bare "two-push-a-$label")"
+	bare_b="$(new_bare "two-push-b-$label")"
+	commit_file "$dir" "base.sh" "$clean_script" "chore: two-push base" >/dev/null
+	marker_sha="$(commit_file "$dir" "marker.txt" "$(printf '%s\n' "$token")" "chore: two-push marker")"
+	git --git-dir="$bare_a" fetch -q "$dir" "HEAD:refs/heads/main"
+	git --git-dir="$bare_a" fetch -q "$dir" "HEAD:refs/heads/fetched"
+	git --git-dir="$bare_a" symbolic-ref HEAD refs/heads/main
+	git -C "$dir" remote add origin "$bare_a"
+	git -C "$dir" remote set-url --push origin "$bare_a"
+	git -C "$dir" remote set-url --add --push origin "$bare_b"
+	if [ "$tracking" -eq 1 ]; then
+		git -C "$dir" fetch -q origin
+		[ "$(git -C "$dir" rev-parse refs/remotes/origin/fetched)" = "$marker_sha" ] ||
+			fail_now "two-push tracking fixture is missing refs/remotes/origin/fetched"
+	else
+		[ -z "$(git -C "$dir" for-each-ref --format='%(refname)' refs/remotes/origin)" ] ||
+			fail_now "two-push no-tracking fixture unexpectedly has tracking refs"
+	fi
+	push_and_capture "$dir" origin HEAD:refs/heads/review
+	expect_push_rejected "two push URLs ($label) reject marker on second destination"
+	expect_output "two push URLs ($label) gitleaks reason" "slack-bot-token"
+	expect_output "two push URLs ($label) scans marker for second URL" \
+		"Scanning outgoing commits for secrets: $marker_sha"
+	expect_remote_missing "two push URLs ($label) leaves second destination without review ref" \
+		"$bare_b" "refs/heads/review"
+}
+
+run_two_push_url_case "tracking" 1
+run_two_push_url_case "no-tracking" 0
+
+# Non-HEAD destination ref without HEAD still contributes its advertised commit
+# as a baseline; only the new commit is scanned and formatted.
+no_head="$tmp/no-head"
+new_repo "$no_head"
+no_head_origin="$(new_bare no-head-origin)"
+git -C "$no_head" remote add origin "$no_head_origin"
+first_sha="$(
+	commit_file "$no_head" "first.sh" "$clean_script" "chore: first commit"
+)"
+git -C "$no_head" branch other "$first_sha"
+git --git-dir="$no_head_origin" fetch -q "$no_head" "refs/heads/other:refs/heads/other"
+git --git-dir="$no_head_origin" symbolic-ref HEAD refs/heads/main
+[ -z "$(git ls-remote "$no_head_origin" | awk -F '\t' '$2 == "HEAD" { print $1 }')" ] ||
+	fail_now "no-HEAD fixture unexpectedly advertises HEAD"
+git -C "$no_head" switch -q -c feature
+new_sha="$(
+	commit_file "$no_head" "second.sh" "$clean_script" "chore: second commit"
+)"
+push_and_capture "$no_head" origin HEAD:refs/heads/feature
+expect_push_ok "no-HEAD non-HEAD baseline push"
+expect_output "no-HEAD baseline excludes non-HEAD commit" \
+	"Scanning outgoing commits for secrets: $new_sha (excluding 1 verified advertised commit(s))"
+expect_output "no-HEAD baseline scans only the new commit" "1 commits scanned."
+expect_output "no-HEAD baseline formats only the new file" "Checking formatting for 1 changed file(s)."
+expect_remote_ref "feature reaches no-HEAD origin" "$no_head_origin" "refs/heads/feature" "$new_sha"
 
 # Non-ASCII paths are emitted NUL-delimited and checked from committed blobs.
 unicode="$tmp/unicode"

@@ -53,6 +53,8 @@ write_direct_hook() {
 		printf '%s\n' '    exit 1'
 		printf '%s\n' 'fi'
 		printf '%s\n' 'export MONOCHANGE_PRE_PUSH_INPUT="$monochange_pre_push_input"'
+		printf '%s\n' 'export MONOCHANGE_PRE_PUSH_REMOTE_NAME="${1:-}"'
+		printf '%s\n' 'export MONOCHANGE_PRE_PUSH_REMOTE_URL="${2:-}"'
 		printf '%s "$@" <"$monochange_pre_push_input"\n' "$scanner_quoted"
 		printf '%s\n' 'monochange_pre_push_status=$?'
 		printf '%s\n' 'exit "$monochange_pre_push_status"'
@@ -153,6 +155,8 @@ install_project_hook() {
 		printf '%s\n' 'fi'
 		printf '%s\n' 'export MONOCHANGE_PRE_PUSH_INPUT="$monochange_pre_push_input"'
 		printf '%s\n' 'export MONOCHANGE_PRE_PUSH_MARKER="$monochange_pre_push_marker"'
+		printf '%s\n' 'export MONOCHANGE_PRE_PUSH_REMOTE_NAME="${1:-}"'
+		printf '%s\n' 'export MONOCHANGE_PRE_PUSH_REMOTE_URL="${2:-}"'
 		printf '%s <"$monochange_pre_push_input"\n' "$prek_cmd"
 		printf '%s\n' 'monochange_pre_push_status=$?'
 		printf '%s\n' 'if [ "$monochange_pre_push_status" -eq 0 ] && [ ! -f "$monochange_pre_push_marker" ]; then'
@@ -179,8 +183,10 @@ if [ "${1:-}" = "--install-hook" ] || [ "${1:-}" = "--install-prek-shim" ]; then
 	exit $?
 fi
 
-destination="${1:-${PRE_COMMIT_REMOTE_NAME:-}}"
-destination_url="${2:-${PRE_COMMIT_REMOTE_URL:-}}"
+# The installed wrapper passes Git's exact push URL (arg 2) through this
+# variable to both the prek hook and the direct fallback. Never re-resolve or
+# guess a destination URL from remote config.
+destination_url="${MONOCHANGE_PRE_PUSH_REMOTE_URL:-${2:-${PRE_COMMIT_REMOTE_URL:-}}}"
 zero_sha="0000000000000000000000000000000000000000"
 
 raw_updates=()
@@ -251,31 +257,9 @@ mark_scanned() {
 	fi
 }
 
-resolve_push_url() {
-	local remote_name="$1"
-	local fallback_url="$2"
-	local url=""
-	if [ -n "$remote_name" ]; then
-		if url="$(
-			timeout 10s env GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=false SSH_ASKPASS=false \
-				git remote get-url --push -- "$remote_name" 2>/dev/null </dev/null
-		)" && [ -n "$url" ]; then
-			printf '%s\n' "$url"
-			return 0
-		fi
-	fi
-	if [ -n "$fallback_url" ]; then
-		printf '%s\n' "$fallback_url"
-		return 0
-	fi
-	return 1
-}
-
 advertised_bases=()
 load_advertised_bases() {
-	local remote_name="$1"
-	local remote_url="$2"
-	local push_url=""
+	local push_url="$1"
 	local refs_file="$work_dir/ls-remote"
 	local head_oid=""
 	local oid=""
@@ -287,19 +271,18 @@ load_advertised_bases() {
 	local -a candidate_oids=()
 	local -A seen_candidates=()
 	local -A seen_bases=()
-	push_url="$(resolve_push_url "$remote_name" "$remote_url")" || return 0
 	[ -n "$push_url" ] || return 0
 	if ! timeout 10s env GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=false SSH_ASKPASS=false \
 		git ls-remote -- "$push_url" >"$refs_file" 2>/dev/null </dev/null; then
 		return 0
 	fi
 	[ -f "$refs_file" ] || return 0
-	head_oid="$(awk '$2 == "HEAD" { print $1; exit }' "$refs_file" 2>/dev/null || true)"
+	head_oid="$(awk -F '\t' '$2 == "HEAD" { print $1; exit }' "$refs_file" 2>/dev/null || true)"
 	if [ -n "$head_oid" ] && is_sha "$head_oid" && ! is_zero_sha "$head_oid"; then
 		candidate_oids+=("$head_oid")
 		seen_candidates["$head_oid"]=1
 	fi
-	while IFS= read -r oid ref || [ -n "$oid" ]; do
+	while IFS=$'\t' read -r oid ref || [ -n "$oid" ]; do
 		[ -n "$oid" ] || continue
 		if is_sha "$oid" && ! is_zero_sha "$oid" && [ -z "${seen_candidates[$oid]+x}" ]; then
 			seen_candidates["$oid"]=1
@@ -334,7 +317,7 @@ for i in "${!local_shas[@]}"; do
 	fi
 done
 if [ "$needs_remote_baseline" -eq 1 ]; then
-	load_advertised_bases "$destination" "$destination_url"
+	load_advertised_bases "$destination_url"
 fi
 
 changed_shas=()
@@ -355,6 +338,7 @@ for i in "${!local_shas[@]}"; do
 
 	rev_args=()
 	log_opts=""
+	display_range=""
 	changed_mode="log"
 	diff_from=""
 
@@ -362,6 +346,7 @@ for i in "${!local_shas[@]}"; do
 		if remote_commit="$(git rev-parse --verify --quiet "${remote_sha}^{commit}")"; then
 			rev_args=("$remote_commit..$local_commit")
 			log_opts="$remote_commit..$local_commit"
+			display_range="$remote_commit..$local_commit"
 			changed_mode="diff"
 			diff_from="$remote_commit"
 		else
@@ -370,14 +355,17 @@ for i in "${!local_shas[@]}"; do
 			printf '%s\n' "$warning" >&2
 			rev_args=("$local_commit")
 			log_opts="$local_commit"
+			display_range="$local_commit"
 		fi
 	else
 		if [ "${#advertised_bases[@]}" -gt 0 ]; then
 			rev_args=("$local_commit" --not "${advertised_bases[@]}")
 			log_opts="$local_commit --not ${advertised_bases[*]}"
+			display_range="$local_commit (excluding ${#advertised_bases[@]} verified advertised commit(s))"
 		else
 			rev_args=("$local_commit")
 			log_opts="$local_commit"
+			display_range="$local_commit"
 		fi
 	fi
 
@@ -387,7 +375,7 @@ for i in "${!local_shas[@]}"; do
 	fi
 	scanned=1
 
-	echo "Scanning outgoing commits for secrets: $log_opts"
+	echo "Scanning outgoing commits for secrets: $display_range"
 	gitleaks git --no-banner --verbose --redact --log-opts="$log_opts" "$root"
 
 	paths_file="$work_dir/changed-$i"
