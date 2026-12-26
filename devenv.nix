@@ -65,6 +65,11 @@ in
     else
       export PATH="${currentDir}/.bin/rust-nightly/cargo-semver-checks/0.47.0/bin:$DEVENV_PROFILE/bin:$PATH"
     fi
+    # prek consumes pre-push stdin, may skip hooks based on remote-tracking
+    # refs, and exposes only one selected ref. Install the project hook wrapper
+    # that keeps the full raw ref input and runs lint:pre-push even when prek
+    # skips its configured hook, while preserving other configured hooks.
+    ${currentDir}/scripts/lint-pre-push.sh --install-hook
   '';
 
   # disable dotenv since it interferes with variable interpolation in the shell
@@ -90,13 +95,14 @@ in
         entry = "${config.env.DEVENV_PROFILE}/bin/lint:format";
         stages = [ "pre-commit" ];
       };
-      "lint:test" = {
+      "lint:pre-push" = {
         enable = true;
         verbose = true;
+        always_run = true;
         pass_filenames = false;
-        name = "lint:push";
-        description = "Run the local CI lint rules before push.";
-        entry = "${config.env.DEVENV_PROFILE}/bin/lint:push";
+        name = "lint:pre-push";
+        description = "Scan outgoing commits for secrets and check formatting before push.";
+        entry = "${config.env.DEVENV_PROFILE}/bin/lint:pre-push";
         stages = [ "pre-push" ];
       };
     };
@@ -523,6 +529,15 @@ in
       description = "Run cargo-deny checks for security advisories and license compliance.";
       binary = "bash";
     };
+    "lint:pre-push" = {
+      exec = ''
+        set -euo pipefail
+        export PATH="${currentDir}/.devenv/profile/bin:$PATH"
+        exec "${currentDir}/scripts/lint-pre-push.sh" "$@"
+      '';
+      description = "Fast pre-push checks: scan outgoing commits for secrets and check formatting.";
+      binary = "bash";
+    };
     "lint:push" = {
       exec = ''
         set -euo pipefail
@@ -558,7 +573,7 @@ in
         run_step "docs:check" ${currentDir}/.devenv/profile/bin/docs:check
         run_step "lint:monochange" ${currentDir}/.devenv/profile/bin/lint:monochange
       '';
-      description = "Used for the pre push checks";
+      description = "Run the full local lint suite by hand (no longer wired to git push).";
       binary = "bash";
     };
     "lint:all" = {
