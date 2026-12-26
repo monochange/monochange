@@ -4,6 +4,221 @@ All notable changes to this project will be documented in this file.
 
 This changelog is managed by [monochange](https://github.com/monochange/monochange).
 
+## [0.27.1](https://github.com/monochange/monochange/releases/tag/v0.27.1) (2026-12-26)
+
+### 🚀 Feature
+
+#### Find the open frozen cut of one release cohort
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1014](https://github.com/monochange/monochange/pull/1014)
+
+`find_active_cohort_cut_pull_request` returns the open cut of a single cohort, with metadata that was checked against the pull request. Cuts of other cohorts no longer get in the way, even when they have the same version:
+
+```rust
+use monochange_core::cohort::CohortSelector;
+use monochange_github::find_active_cohort_cut_pull_request;
+
+let cohort = CohortSelector::named("backend")?;
+
+if let Some(cut) = find_active_cohort_cut_pull_request(&source, &cohort).await? {
+	println!("#{} is cut {}", cut.pull_request.number, cut.metadata.cut.cut_id);
+}
+```
+
+`source` must hold the cohort's effective settings. Pass `CohortSelector::Default` for the `default` cohort, or for a workspace without `[cohort.*]`.
+
+The lookup reads every page of open pull requests and never writes. It ignores forks, other cohorts, and rolling release pull requests. It returns an error, not `None`, when:
+
+- the cohort has more than one open cut.
+- the metadata is missing, malformed, or names another cohort.
+- the metadata does not match the pull request's head and base or the configured source branch.
+- the branches do not fit the cohort's `cut.branch_template`, for example because the template changed after the cut was opened.
+
+Do not open a new cut after an error.
+
+`{{ cohort }}` and `{{ cut_id }}` in the template are compared exactly. Cut metadata does not record the values of `{{ tag }}`, `{{ version }}`, `{{ major }}`, and `{{ minor }}`, so for those only the form and the surrounding text are checked. The lookup also does not check who created the cut, or that `cut_base_commit` is where the frozen base was created.
+
+`find_active_cut_pull_request` is unchanged.
+
+#### Check whether a cohort's release pull request can stay as it is
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1006](https://github.com/monochange/monochange/pull/1006)
+
+`find_current_cohort_pull_request` asks GitHub whether publishing a rolling cohort's release request would change anything. It returns the number of the open pull request to leave alone, or `None` when the request has to be published as usual:
+
+```rust
+let current = find_current_cohort_pull_request(&source, &request, &cohort, Some(&base_sha)).await?;
+
+if let Some(number) = current {
+	println!("release pull request #{number} is up to date");
+} else {
+	publish_release_pull_request(&source, root, &request, &paths, false, false).await?;
+}
+```
+
+`request` must be rendered from the current base branch and carry the cohort's fingerprint. A pull request qualifies only when all of these hold:
+
+- it is the only open pull request between the two branches, is not a draft, and comes from the same repository.
+- its title and body equal the request's, it has the requested labels, and auto-merge is on exactly when requested.
+- its head is a single commit with the requested message.
+- GitHub reports it as mergeable, with the merge state `CLEAN`, `UNSTABLE`, or `BLOCKED`. A pull request that is waiting for a required check or review is `BLOCKED`, so its checks can finish while the base branch moves.
+- no branch protection rule or ruleset requires it to be up to date with the base branch.
+- the base branch is still at `base_sha`, if you pass one.
+
+Anything else, including missing data, returns `None`. That covers these cases too:
+
+- GitHub has not computed the merge state yet, which is common right after a push to the base branch.
+- the base branch has a branch protection rule whose details the token cannot read.
+- the base branch has more than 100 ruleset rules.
+
+An `Err` means that GitHub could not be asked, not that the pull request is up to date.
+
+The files in the head commit are not compared, so a commit that was amended by hand but kept its message is not detected.
+
+The lookup sends one GraphQL query and never writes. `publish_release_pull_request` and `OpenReleaseRequest` behave as before.
+
+#### Recognize a current cohort pull request that the hosted app published
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1011](https://github.com/monochange/monochange/pull/1011)
+
+With `backend = "hosted"`, `CommitRelease` and `OpenReleaseRequest` now leave a rolling cohort's unchanged GitHub pull request alone. Before, every run made a new commit and updated the pull request, which restarted its checks. The monochange app ends each pull request body with a signature line, and the comparison treated that line as an edit:
+
+```text
+<!-- monochange-release-pr:v1:<64 lowercase hex characters> -->
+```
+
+The comparison now accepts exactly one such line at the end of the body when the hosted backend opens the release request, whether you select it with `backend` or `MONOCHANGE_RELEASE_BACKEND`. The `commit_backend` of `CommitRelease` does not matter. Any other difference in the body still updates the pull request, and so does `--refresh`. The local backend still requires an identical body. No configuration change is needed.
+
+In `monochange_github`, call `find_current_hosted_cohort_pull_request` for requests that the app publishes. It takes the same arguments as `find_current_cohort_pull_request`, which still requires an identical body:
+
+```rust
+let current =
+	find_current_hosted_cohort_pull_request(&source, &request, &cohort, Some(&base_sha)).await?;
+```
+
+The signature line is only checked for its format, because only the app can verify it. A returned pull request number is not proof that the app opened the pull request. The app still verifies the signature before it updates one.
+
+#### Read an explicitly numbered cohort cut pull request
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1024](https://github.com/monochange/monochange/pull/1024)
+
+`find_active_cohort_cut_pull_request_by_number` reads one open frozen release cut by pull request number, using the cohort's effective settings to validate its cut metadata and branches:
+
+```rust
+use monochange_core::cohort::CohortSelector;
+use monochange_github::find_active_cohort_cut_pull_request_by_number;
+
+let candidates = vec![(CohortSelector::named("backend")?, backend_source)];
+let cut = find_active_cohort_cut_pull_request_by_number(&source, 42, &candidates).await?;
+```
+
+The lookup sends one `GET /repos/{owner}/{repo}/pulls/{number}` request, apart from retries, and never writes. It checks the returned number, requires an open pull request from the configured repository, and runs the existing strict cut validation against each candidate whose effective `strategy = "cut"`. Rolling cohorts are ignored. Every candidate must use the same provider and repository as `source`.
+
+It returns an error instead of falling back when the pull request is missing, closed, from a fork, reports another number, has invalid or conflicting metadata, matches no configured cut, or matches more than one candidate. Errors do not include the pull request body. `find_active_cohort_cut_pull_request` and the paginated single-cohort lookup are unchanged.
+
+#### Give every rolling release cohort its own release pull request
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #995](https://github.com/monochange/monochange/pull/995)
+
+`CommitRelease` and `OpenReleaseRequest` now write release pull requests for `[cohort.*]` workspaces through both the local and hosted backends. Workspaces without `[cohort.*]` keep their branch, title, labels, body, and JSON output.
+
+- **One pull request per cohort:** Named cohorts use the head branch `<branch_prefix>/<cohort>` whatever the command is called, apply `[cohort.<id>.pull_requests]` overrides, render `{{ cohort }}` in `title` and `commit_subject` (or append `(<cohort>)`), and add a `release:<cohort>` label. The `default` cohort keeps `<branch_prefix>/<command>`. Hosted commits land on the same branch, with one idempotency key per cohort.
+- **Empty cohorts:** `OpenReleaseRequest` closes the selected cohort's own open pull request when nothing is pending, and reports `empty_cohort` in JSON. Pull requests on other branches, bases, forks, or without the cohort's marker stay open.
+- **Safety checks:** Writes fail when a command name would put the `default` cohort on a named cohort's branch, when release pull requests are disabled, when another cohort's release branch is checked out (named or `default`), when Git cannot read the checked-out branch, or when `max_body_chars` cannot hold the cohort line and marker.
+- **Publishing:** `tag-release`, `publish-release`, `publish-packages`, `plan-publish-rate-limits`, and `release-record` follow the newest release record of any cohort, and JSON output names a named `cohort`. `PublishRelease` sends GitHub `make_latest` explicitly when cohorts are configured.
+- **Pull request lookup:** The Gitea, Forgejo, and GitLab adapters now read every page and check the head branch, base, and repository of each result before updating a pull request, and GitHub skips forks. Previously the first listed pull request was used.
+
+Library callers can use the new `monochange_hosting::cohort` module, `CohortSelector::resolve_pull_request_settings`, `CohortSelector::render_release_subject`, `CohortSelector::release_label`, `render_cohort_template`, `close_cohort_pull_request` (`close_cohort_merge_request` on GitLab), `monochange_github::publish_release_requests_with_latest_policy`, and `write_publish_report_artifact_for_cohort`. Existing functions and types are unchanged.
+
+```toml
+[cohort.backend]
+members = ["api", "worker"]
+
+[cohort.backend.pull_requests]
+title = "chore(release): prepare {{ cohort }} release"
+labels = ["release"]
+```
+
+```bash
+monochange run release-pr --cohort backend
+```
+
+Run `OpenReleaseRequest` even when no changesets are pending, so an empty cohort's pull request can be closed. Closing uses the job's own provider token, which needs `pull-requests: write` on GitHub.
+
+### 🐛 Fixed
+
+#### Paginate the active cut pull request lookup
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #985](https://github.com/monochange/monochange/pull/985)
+
+`find_active_cut_pull_request` now requests open pull requests 100 at a time and keeps paging until it finds the matching open cut PR or reaches the last page. Previously it read only the first 50 open pull requests, so a repository with more than 50 open PRs could miss its active cut and open a duplicate cut branch.
+
+The branch-prefix and cut-metadata matching rules are unchanged. The lookup still stops as soon as it finds the first match, now including matches beyond the first page.
+
+#### Preserve exact original length when shortening cohort release requests
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1018](https://github.com/monochange/monochange/pull/1018)
+
+Cohort release pull requests now report the true character count of the full body before shortening, so body-limit warnings and truncation metadata no longer carry an off-by-one error. Standard prepared release bodies reserve only their heading layout, keeping exact-fit requests complete and honoring body limits when truncation removes the heading.
+
+`monochange_hosting::cohort` adds `build_prepared_cohort_change_request_with_fingerprint` for callers whose builder renders the standard prepared-release heading. Existing generic builders keep their worst-case reservation and custom layout, while the prepared-body builder budgets only the standard header overhead. Provider crates keep their interfaces and inherit the corrected prepared-body handling:
+
+```rust
+use monochange_hosting::cohort::build_prepared_cohort_change_request_with_fingerprint;
+
+let request = build_prepared_cohort_change_request_with_fingerprint(
+    &source,
+    &cohort,
+    &upstreams,
+    None,
+    |bounded| build_source_change_request(bounded, &manifest),
+)?;
+```
+
+#### Name the released pull requests in each cohort's GitHub release
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1034](https://github.com/monochange/monochange/pull/1034)
+
+With `[cohort.*]`, one release no longer contains everything merged so far. `PublishRelease` now ends every GitHub release body with a hidden HTML comment. It holds the cohort, or `default`, and the pull requests that the release contains:
+
+```json
+{ "cohort": "backend", "pull_requests": [12, 43] }
+```
+
+- **Source:** the pull requests that added or last edited a changeset of the released package or group. They come from the release record, so publishing needs no further GitHub requests or permissions. A changeset whose packages have no GitHub release of their own (`release = false`) counts for every release of the cohort.
+- **No known pull requests:** the list is empty.
+- **Length:** the comment counts towards `[source.releases].max_body_chars`, and the notes are shortened to make room for it. A list of more than 5,000 pull requests is left out, never shortened.
+- **`source = "github_generated"`:** the comment is sent as the body, and GitHub adds its notes. Publishing an existing release again leaves its body unchanged.
+
+Preview it with `monochange step publish-release --dry-run --format json`, under `releases[].body`. Workspaces without `[cohort.*]` and releases on other providers are unchanged.
+
+`monochange_core::release_marker` writes and reads the comment:
+
+```rust
+match ReleaseMarker::parse(&release_body) {
+	Ok(Some(marker)) => ship(&marker.pull_requests),
+	Ok(None) => ship_everything_merged(),
+	// The release belongs to a cohort, but its pull requests are unknown.
+	Err(_) => {}
+}
+```
+
+#### Auto-merge `merge_pr` sync pull requests with a merge commit
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1040](https://github.com/monochange/monochange/pull/1040)
+
+With `sync.mode = "merge_pr"` and `sync.auto_merge = true`, GitHub squashed the sync pull request. That dropped the link between the release commit and `main`, so `git describe --tags` and `git log --decorate` on `main` did not show the release tag, which is the reason to choose `merge_pr`.
+
+monochange now asks GitHub for a merge commit in this mode, also when you choose it with `open-sync-request --mode merge_pr`. Release pull requests and the other sync modes are still squashed.
+
+```toml
+[source.pull_requests.sync]
+mode = "merge_pr"
+auto_merge = true
+```
+
+**Action needed:** the repository settings must allow merge commits. Otherwise GitHub rejects the auto-merge request and the step fails. The [frozen release cuts guide](https://monochange.dev/book/guide/16-frozen-release-cuts) now mentions this.
+
 ## [0.27.0](https://github.com/monochange/monochange/releases/tag/v0.27.0) (2026-12-14)
 
 ### 🐛 Fixed

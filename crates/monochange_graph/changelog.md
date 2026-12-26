@@ -4,6 +4,73 @@ All notable changes to this project will be documented in this file.
 
 This changelog is managed by [monochange](https://github.com/monochange/monochange).
 
+## [0.27.1](https://github.com/monochange/monochange/releases/tag/v0.27.1) (2026-12-26)
+
+### 🚀 Feature
+
+#### Hand dependency bumps to the cohort that owns the dependent package
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #997](https://github.com/monochange/monochange/pull/997)
+
+Releasing a cohort now applies the `cross_cohort_bumps` policy of each cohort that depends on it. Previously, any dependency bump that crossed cohorts failed planning. Workspaces without `[cohort.*]` are unaffected.
+
+- **`"handoff"` (default, and always used by the `default` cohort):** The release adds one `.changeset/handoff-<hash>.md` file per released package and dependent cohort, with a `patch` bump and `caused_by`. It also updates each dependency constraint that excludes the new version, and leaves every other constraint as it is. The dependent package is not released, and its pending changesets are not consumed.
+- **`"ignore"`:** Nothing is written for the dependent cohort. A warning names each of its constraints that excludes the new version.
+- **`"error"`:** Planning fails before any file is written, and the error names every blocked dependency and how to resolve it.
+
+Release records and `prepare-release --format json` list generated files under `handoff_changesets`. The key is omitted when there are none. Prereleases are never handed off.
+
+Cohorts may depend on each other in a cycle. Generated changesets list the releases that led to them in `caused_by`, so a bump is never handed back to a package that caused it, while new changes still reach every dependent cohort.
+
+Tags, URLs, other constraints that are not version ranges, and Go requirements on another major version are not rewritten. A warning names them.
+
+A cohort release also leaves `[workspace.package].version` alone when packages in another cohort inherit it.
+
+To keep planning failures for a cohort that must not depend on unreleased changes, set the policy explicitly:
+
+```toml
+[cohort.sdk]
+members = ["sdk"]
+cross_cohort_bumps = "error"
+```
+
+In `monochange_graph`, the new `build_release_plan_with_cohort_handoffs` takes the policy of each cohort and returns a `CohortReleasePlan` with the `plan` and its `handoffs`. `build_release_plan_for_cohort` still fails when a bump would cross cohorts:
+
+```rust
+let planned = build_release_plan_with_cohort_handoffs(
+	workspace_root,
+	&packages,
+	&dependency_edges,
+	&version_groups,
+	&change_signals,
+	&compatibility_evidence,
+	BumpSeverity::Patch,
+	&bump_propagations,
+	false,
+	&cohort_scope,
+	&cross_cohort_bumps,
+)?;
+```
+
+#### Add cohort-scoped release planning, `--cohort` selectors, and Invariant 5 enforcement
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #988](https://github.com/monochange/monochange/pull/988)
+
+Enables Layer L4 cohort-scoped release planning for rolling release cohorts while keeping workspaces without `[cohort.*]` and legacy public Rust APIs backwards-compatible:
+
+- **Step inputs and workflow context (`monochange_core`, `monochange`):** Adds the optional `cohort` step input to `PrepareRelease`, `CommitRelease`, and `OpenReleaseRequest`, injects implicit `--cohort` flags on workflows containing those steps, and exposes `{{ cohort }}` in `when` expressions and `Command` templates. Validates selectors with actionable alternatives, keeps `--cohort default` selectable even when every package and group belongs to a named cohort, and supports read-only `--cohort all --dry-run` returning a deterministic JSON array of `{cohort, plan}` entries without writing any files or `.monochange/local/` caches. `monochange next` still plans only the `default` cohort; in a repository with cohorts it now says so on stderr and points to `monochange preview --cohort all`.
+- **Invariant 5 and auto-split authoring (`monochange_config`, `monochange`):** Adds `LoadedWorkspaceConfiguration::cohort_for_target`, `LoadedWorkspaceConfiguration::valid_concrete_cohort_ids`, and `build_changeset_load_context_with_cohorts`, rejecting any `.changeset/*.md` file whose targets span multiple cohorts after group expansion at load time and in `validate`. Changeset loaders and `monochange diagnose` report an unreadable or invalid `monochange.toml` instead of treating it as a workspace without cohorts. Automatically splits multi-cohort target selections in `monochange create` (CLI, interactive, and MCP) into cohort-scoped files and reports `affected_cohorts` / `uncovered_cohorts` in `affected-packages`.
+- **Cohort-isolated planning, records, and caches (`monochange_graph`, `monochange`):** Adds `CohortPropagationScope` and `build_release_plan_for_cohort` to keep dependency discovery workspace-wide while failing closed with the exact dependency edge on any propagated cross-cohort bump until cross-cohort handoffs land. Scopes release targets, changeset deletion, `previous_release_versioning`, dedup indexes, `.monochange/local/` caches (`release-manifest.<cohort>.json`, `prepared-release-cache.<cohort>.json`, `release-index.<cohort>.jsonl`), and durable records (`.monochange/releases/<cohort>-<hash>/release.json`, `schema_version = "0.13"`) per cohort, rejects cross-cohort prepared artifact reuse, and fails closed on hosted PR writes (`CommitRelease` with `commit_backend = "hosted"` and non-dry-run `OpenReleaseRequest`) until L5.
+- **Preview help and skill updates (`monochange`, `@monochange/cli`, `@monochange/skill`):** Clarifies in `monochange preview --help`, CLI docs, and bundled skills that dry-run previews leave durable workspace files untouched while single-cohort previews may refresh gitignored `.monochange/local/` caches and `--cohort all --dry-run` writes nothing at all.
+
+<details>
+<summary><strong>🔨 Refactor</strong></summary>
+
+- **Reduce the compiled size of release planning lookups.** Release planning builds many lookup maps for packages, groups, planned versions, and file contents. Collecting each one into a `BTreeMap` compiles a separate merge sort at every call site, so both crates now use small shared helpers that add one entry at a time. This removes about 226 kB from the Linux `monochange` binary and leaves less code in programs that embed `monochange_graph`. Release plans, their order, and command output are unchanged, and there is nothing to migrate. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1004](https://github.com/monochange/monochange/pull/1004)
+- **Reduce the compiled size of cohort handoff planning.** Programs that embed `monochange_graph` link less code for cohort handoffs. The planner now builds its lookup maps one entry at a time, because collecting into a `BTreeMap` compiles a separate merge sort at every call site. Release plans, handoffs, and their order are unchanged, and callers have nothing to update. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1000](https://github.com/monochange/monochange/pull/1000)
+
+</details>
+
 ## [0.27.0](https://github.com/monochange/monochange/releases/tag/v0.27.0) (2026-12-14)
 
 ### Changed

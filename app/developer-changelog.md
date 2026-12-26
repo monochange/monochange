@@ -2,6 +2,567 @@
 
 Release notes for website developers and operators.
 
+## 0.8.0
+
+### 💥 Breaking Change
+
+#### Render projects and feedback with leptoskit and remove the WASM bundles
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #993](https://github.com/monochange/monochange/pull/993)
+
+`/projects`, the pages below it, and the public feedback portals at `/p/{organization}/{project}` are now HTML built with [`leptoskit_web`](https://docs.rs/leptoskit_web/0.5.1) in `monochange_app::site`. They were the last pages on Leptos. The app no longer depends on Leptos, `leptos_axum`, `leptos_meta`, `leptos_router`, or `server_fn`, and it ships no WASM. A feedback page used to load at least 560 KB of compressed modules before it could answer a click.
+
+- **One build:** `leptoskit build --release --platform web --out <dir>`, run in `app/`, builds the server and the finished, precompressed site. `app/projects/leptoskit.toml` and the script that joined two sites into one are gone. `build:web` still writes to `app/target/site`.
+- **Smaller image build:** the `Dockerfile` needs no `wasm32-unknown-unknown` target, Binaryen, or esbuild. The site has no `/pkg/projects` directory.
+- **Site directory:** the image sets `LEPTOSKIT_SITE_ROOT`. The server still reads `LEPTOS_SITE_ROOT` and `LEPTOS_SITE_ADDR` when the new names are missing, so an environment written for an older image keeps working.
+- **Forms have routes:** each form of these pages posts to a route beside its page, and the answer is a whole page or a `303` redirect. `editor.js` adds the formatting buttons, the preview, and the similar requests to the feedback form.
+- **Reads for the clients stay:** the native apps and the extension still call the five addresses in `monochange_shared::api::READ_PATHS`, such as `/api/list_organizations` and `/api/project_overview`. The other generated `/api/…` addresses served only the website's own pages, and are gone.
+
+**Migration for Rust code that uses the old pages:** `monochange_app::{app, components, frontend}`, `monochange_projects::{color_mode, components, error, pages}`, and the crates `monochange_projects_web` and `monochange_rpc_macros` are gone, with the `ssr` and `hydrate` features that chose between the server and the browser. Load the site before you build the router:
+
+```rust
+// Before
+let router = build_router(&state, leptos_options, rate_limit);
+
+// After
+let assets = Arc::new(StaticAssets::load(&site_root));
+let router = build_router(&state, rate_limit, assets);
+```
+
+- The functions in `monochange_projects::server_fns` take the state and the person who asks, and return `Refusal`. Call `portal_vote(&state, member, …)` where `portal_vote(…)` used to read both from the request.
+- The bundle addresses in `monochange_shared::routing`, `is_projects_path`, and `cross_surface_target` are gone. Every link is an ordinary link now. The browser extension builds against the smaller crate and needs no change.
+
+#### Render the public pages with leptoskit's web runtime
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #992](https://github.com/monochange/monochange/pull/992)
+
+`/`, `/install`, `/pricing`, `/changelog`, `/book`, and `/login` are now HTML built with [`leptoskit_web`](https://docs.rs/leptoskit_web/0.5.1) in `monochange_app::site`, instead of Leptos components. Markup, styles, addresses, and the inline page script stay the same.
+
+- **New shell:** `monochange_projects::site` holds the document head, header, footer, and error page. A page is a function that returns a `Page`, and its handler answers with `page.respond(&shell, &visit)`.
+- **Whole responses:** a public page is sent as one finished document with a `content-length`. The changelog's version links arrive in place instead of being streamed after the rest.
+- **Sign-in aliases:** spellings such as `/./login` answer `404` without starting a GitHub sign-in. They used to answer `404` and set the sign-in cookie anyway.
+
+**Migration for Rust code that uses the old pages:** `monochange_app::pages::{home, book, install, pricing, changelog}` and `typed_routes::is_deferred_public_path` are gone. Mount `monochange_app::site::router`, or build one page from its function:
+
+```rust
+// Before
+view! { <monochange_app::pages::home::HomePage /> }
+
+// After
+monochange_app::site::home::page(&visit.account).respond(&shell, &visit)
+```
+
+#### Serve the CLI, sign-in, and feedback operations with leptoskit's RPC server
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #991](https://github.com/monochange/monochange/pull/991)
+
+`hosted_release_commit`, `hosted_release_request`, `hosted_workflow_dispatch`, `hosted_ci_decide`, `client_session_token`, `client_session_revoke`, `feedback_sdk_*`, `feedback_worker_*`, and `feedback_iframe_session` are now [leptoskit RPC actions](https://github.com/leptoskit/leptoskit/blob/main/docs/src/guide/sharing-the-rpc/queries-and-mutations.md) (`#[rpc::action]`) instead of Leptos server functions. Their addresses (`POST /api/<name>`), arguments, results, credentials, body limits, and JSON error bodies stay as they are, so released CLIs, SDKs, and apps keep working.
+
+What callers can notice:
+
+- **Rate limits:** a `429` from the per-address limit now carries the operation's own JSON error body, such as `{"status": 429, "code": "rate_limited", "message": "..."}` for the feedback clients. It was Leptos's plain `ServerError|...` text before.
+- **Content type:** a body sent with a content type other than JSON is refused with `400`. An empty body counts as no arguments, so `client_session_revoke` accepts one.
+- **Wrong method:** a `GET` to `hosted_ci_decide`, or an `OPTIONS` to any hosted operation, answers `405` instead of `401`.
+
+`leptoskit.toml` sets `[rpc].path` to `/api`, so exported specs and generated clients name the addresses the server answers on.
+
+**Migration for Rust code that calls these functions:** an operation now takes a request context and returns `leptoskit_rpc::Result`, so call it through a database handle that carries the application state and the caller.
+
+```rust
+// Before
+let response = hosted_release_commit(request).await?;
+
+// After
+let db = state.db.with_context(caller.with(Arc::clone(&state)));
+let response = rpc::call(&db, HostedReleaseCommit { request }).await?;
+```
+
+Match on `rpc::Error::Refused { status, code, message, .. }` where you matched `HostedRpcError`, `HostedCiDecideError`, `HandoffRpcError`, or `FeedbackRpcError`. `machine_gate`, `handoff_gate`, and `hosted_ci_decide_path` are gone; the RPC server checks callers itself.
+
+#### Render the dashboard, account, connect, and sign-in pages with leptoskit's web runtime
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #993](https://github.com/monochange/monochange/pull/993)
+
+`/dashboard`, `/account`, `/connect`, and `/auth/callback` are now HTML built with [`leptoskit_web`](https://docs.rs/leptoskit_web/0.5.1) in `monochange_app::site`, instead of Leptos components.
+
+- **Forms have routes:** connecting a device, revoking one, signing out everywhere, and saving, testing, linking, or removing a model key each post to a route of their own. The answer is a whole page or a `303` redirect.
+- **Page functions instead of `/api` endpoints:** the server functions that only these pages called are now plain functions that take the state and the user ID, and return `monochange_projects::server_fns::Refusal`. Their generated `/api/…` addresses are gone. Every RPC operation that the CLI, the extension, and the native apps call stays where it was.
+- **One script:** `workspace.js` replaces only the parts of the page that a form changes, and filters the repository lists. The pages load no WASM.
+
+**Migration for Rust code that uses the old pages:** `monochange_app::pages` is gone. Mount `monochange_app::site::router`. Pass the state and the user to the functions that used to read them from the request:
+
+```rust
+// Before
+let devices = list_client_sessions().await?;
+revoke_client_session(id).await?;
+
+// After
+let devices = list_client_sessions(&state, user_id).await?;
+revoke_client_session(&state, user_id, &id).await?;
+```
+
+- `begin_sign_in` replaces `get_login_url`. `claim_sign_in` replaces `exchange_code`, and its `finish` exchanges the code.
+- `installation_link` replaces `repository_connection`, and returns `None` when the GitHub App isn't set up.
+- `connect_request` and `switch_connect_account` are gone. The routes of the connect page do their work.
+- `UserModelKeysSection`, `RepositoryModelLinkControl`, `ModelKeysChanged`, and `focus_after_render` are gone, because their forms are part of the pages.
+- `ConnectPreview`, `RepositoryConnectionStatus`, `Surface`, `surface_for_path`, and `is_public_ssr_path` are gone from `monochange_shared`. Every website page is plain HTML, so nothing has to tell them apart. The browser extension builds against the smaller crate and needs no change.
+
+#### Name the release cohort when opening a release-cut setup pull request
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1031](https://github.com/monochange/monochange/pull/1031)
+
+`open_release_cut_setup_pr` in `monochange_app::server_fns::installation` and `open_release_cut_setup_pull_request` in `monochange_app_api::release_cut_setup` take the release cohort to switch as a new last argument.
+
+**Migration:** pass `None` for a repository without release cohorts. The result is the same as before.
+
+```rust
+// Before
+open_release_cut_setup_pr(&state, user_id, "acme/web").await?;
+
+// After
+open_release_cut_setup_pr(&state, user_id, "acme/web", None).await?;
+open_release_cut_setup_pr(&state, user_id, "acme/tracks", Some("backend")).await?;
+```
+
+For a repository with `[cohort.*]` tables:
+
+- `None` and unknown cohorts are refused before anything is written, and the error lists the cohorts. An id that breaks the cohort id rules is refused before any request to GitHub.
+- A named cohort sets `strategy = "cut"` in `[cohort.<id>.pull_requests]`, and no other cohort changes its strategy.
+- `default` sets it in `[source.pull_requests]`, and pins every cohort that inherited the strategy to `strategy = "rolling"`.
+- The setup branch is `monochange/enable-release-cuts-<cohort>`, and no workflow file is committed.
+
+### 🚀 Feature
+
+- **Deploy the shared server to leptoskit Cloud.** The website release job now deploys to leptoskit Cloud. Before the first rollout, follow the [cutover guide](https://github.com/monochange/monochange/blob/main/app/deploy/CLOUD.md) to provision the deployment token, transfer the existing signing and encryption keys, and restore a verified SQLite snapshot. The image runs as UID 1000 and requires an encrypted off-volume backup before starting. Install the updated Compose service definition before using the DigitalOcean fallback. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #974](https://github.com/monochange/monochange/pull/974)
+
+#### Try the website on leptoskit Cloud before a release
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #996](https://github.com/monochange/monochange/pull/996)
+
+`leptoskit cloud deploy -e staging` deploys the working tree to a new `staging` environment. It starts with an empty database, signs people in at its own address and keeps no backups. Production still refuses to start without its data and an off-volume backup repository.
+
+The [Cloud runbook](https://github.com/monochange/monochange/blob/main/app/deploy/CLOUD.md) now lists the exact commands for creating the project, preparing production and moving the data and the domain. Two things in the image changed for Cloud:
+
+- The site is at `/app/dist` instead of `/app/site`, where Cloud looks for the files it serves from its edge. Update anything that copies files out of the image, or that sets `LEPTOSKIT_SITE_ROOT` to the old path.
+- The server answers `www.` and `app.` in front of its own host with a permanent redirect, because Cloud has no proxy that does.
+
+Building the image no longer compiles the leptoskit CLI. It downloads the binary of the pinned release and checks its digest, so a leptoskit bump also has to replace the two digests in the `Dockerfile`.
+
+- **Connect assistants to the Cloud API.** The leptoskit Axum server exposes the scoped MCP endpoint at `/mcp` with OAuth discovery, S256 authorization codes and revocable bearer tokens. Set `MONOCHANGE_MCP_REDIRECT_URIS` to the exact HTTPS callbacks of approved public clients. Run `app/deploy/mcp-plugins.sh` to generate client bundles from the server inventory. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #974](https://github.com/monochange/monochange/pull/974)
+
+### 🐛 Fixed
+
+#### Ship the feedback of a cohort release from its pull request list
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1034](https://github.com/monochange/monochange/pull/1034)
+
+The `release.published` webhook now reads the hidden cohort comment in the release body:
+
+| Release body           | Feedback marked as shipped                                                                   |
+| ---------------------- | -------------------------------------------------------------------------------------------- |
+| No comment             | All merged feedback of the repository, as before                                             |
+| Valid comment          | Merged feedback whose pull request is listed and belongs to the repository in the webhook    |
+| Damaged or two of them | None. The app logs the warning `release ships no feedback` with the reason and repository id |
+
+Prereleases still ship nothing. The body is read from the webhook, so there is no migration, no new permission, and no new GitHub request.
+
+In `monochange_app_api`, `Delivery::ReleasePublished` gains `pull_requests: Option<BTreeSet<u64>>`; `None` keeps the previous behavior. `monochange_app_feedback` adds `FeedbackService::ship_merged_pull_requests`.
+
+- **Document the classification 0.5 schema.** The change classification reference now shows how to inspect `breaking_changes` and follow each finding ID to its evidence. Use `classification.v0.5.schema.json` for new reports and retain `classification.v0.4.schema.json` for archived reports. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #978](https://github.com/monochange/monochange/pull/978)
+- **Keep earlier CLI breaks in the release floor.** Previously, `monochange change classify --format json` could blame a follow-up pull request for an option removed on the base branch. The same command now keeps the removal in `decision.release_floor` and flags uncertain attribution with `decision.review_required`. When the release commit is the base and the checkout matches the candidate, the removal also raises `decision.enforceable_minimum` to `major`, even if the library API stayed compatible. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #978](https://github.com/monochange/monochange/pull/978)
+- **Keep native and extension lockfiles in sync with app releases.** Release preparation now updates both clients’ local Cargo packages when the app version changes. It verifies locked resolution before creating the release commit so Android and iOS builds can keep using `cargo test --workspace --lib --locked`. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #979](https://github.com/monochange/monochange/pull/979)
+
+#### Lead `monochange cohorts --help` with a rolling setup
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1012](https://github.com/monochange/monochange/pull/1012)
+
+The help text used to open with a `[cohort.<id>.pull_requests.cut]` branch template. It now opens with the smallest setup that works:
+
+```toml
+[cohort.backend]
+members = ["server"]
+
+[cohort.frontend]
+members = ["web"]
+```
+
+Packages and groups that no cohort lists stay in the built-in `default` cohort. The help then gives the commands to run after your last edit, before you prepare a release:
+
+```bash
+monochange step validate
+monochange cohorts list --format json
+monochange preview --cohort all --format json
+```
+
+`monochange step validate` has no `--format` option, which the help and the release cohorts guide now say. The help still covers inherited pull request settings and `cross_cohort_bumps`.
+
+#### Describe `/refresh` correctly in the status banner of frozen releases
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1040](https://github.com/monochange/monochange/pull/1040)
+
+The banner of a frozen release pull request promised that `/refresh` cuts from the latest green commit, even with `source_commit = "head"`, which cuts from the newest commit whether its checks passed or not. The banner now names only the branch:
+
+```text
+before: comment `/refresh` to re-cut from the latest green commit on `main`.
+after:  comment `/refresh` to re-cut from `main`.
+```
+
+What `/refresh` does has not changed. Open pull requests show the new text the next time a release run updates their banner. The [frozen release cuts guide](https://monochange.dev/book/guide/16-frozen-release-cuts) shows it too.
+
+#### Never overwrite a merged frozen release that is not tagged yet
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1038](https://github.com/monochange/monochange/pull/1038)
+
+With `strategy = "cut"`, a release run that started between the merge of a cut pull request and `tag-release` planned the same version again. It force-pushed the frozen `release/<cut_id>` branch back to `main`, which removed the merged release commit from it, and opened a second pull request. This affected repositories with and without release cohorts.
+
+`PrepareRelease` now looks for release records on the cohort's frozen branches of `origin` before it changes anything. `CommitRelease` with the hosted backend and `OpenReleaseRequest` check again before they write.
+
+- **Scheduled and push-triggered runs** skip the release, exit with code 0, and print a warning. JSON output has a new `untagged_cut` object with `branch`, `commit`, `cohort`, `tags`, and `next_command`.
+- **Runs with `--refresh` or `--from`** fail with the same message.
+- **Separate processes** behave the same: without a prepared release, `monochange step commit-release` and `monochange step open-release-request` skip the merged release too, instead of failing because `PrepareRelease` did not run. A skipped `PrepareRelease` discards the prepared release that an earlier run saved.
+
+To continue, tag and publish the merged release:
+
+```bash
+monochange step tag-release --from <release-commit>
+```
+
+To drop it instead, delete its frozen branch on `origin`. A frozen branch without a release, left by a closed pull request, is still reused.
+
+- **Pushes are atomic:** the local backend pushes the frozen branch and the head branch together, and only if both are still at the commits it checked. A merge during the run makes the push fail, and neither branch changes.
+- **`origin` must be readable:** a real run fails if it cannot read `origin`, or if a release is tagged there but the checkout does not have the tag. Use `fetch-depth: 0`. In GitHub Actions, git can use `GITHUB_TOKEN` to read `origin`, so hosted workflows can keep `persist-credentials: false`. Cohorts with rolling releases need no extra request.
+- **Hosted app:** it now refuses to replace a frozen branch that contains the merged release, also for older CLI versions.
+
+- **Explain that release pull request settings are repository-wide.** The configuration guide and first-release setup walkthrough now state that `[source.pull_requests]` applies to the whole repository rather than an independent pull request per package or group. They also note that placing `pull_requests` under `[package.<id>]` or `[group.<id>]` fails validation. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #983](https://github.com/monochange/monochange/pull/983)
+
+#### Correct the GitHub Actions workflow in the frozen release cuts guide
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1033](https://github.com/monochange/monochange/pull/1033)
+
+The workflow in the guide could not open a cut, because it opened the release pull request without preparing a release first. If you copied it, replace it with the [new version](https://monochange.dev/book/guide/16-frozen-release-cuts), which calls one command that prepares, commits, and opens the release:
+
+```toml
+[source.pull_requests.cut]
+source_commit = "head"
+
+[cli.release-pr]
+inputs = [
+	{ name = "refresh", type = "boolean", default = false },
+	{ name = "from", type = "string" },
+]
+steps = [
+	{ type = "PrepareRelease", inputs = ["refresh", "from"] },
+	{ type = "CommitRelease", inputs = ["refresh"] },
+	{ type = "OpenReleaseRequest", inputs = ["refresh"] },
+]
+```
+
+Set `source_commit = "head"` when the job runs on every push. The running job is a pending check on the pushed commit, so `"latest_green"` skips that commit and misses its changeset.
+
+The guide also explains which jobs need a shared concurrency group. With GitHub's default settings, a waiting publish job is cancelled when a third job joins its group, even with `cancel-in-progress: false`. Add `queue: max` to keep it:
+
+```yaml
+concurrency:
+  group: release
+  queue: max
+```
+
+A new section describes the sync pull request, which covers the published cuts of every release cohort and lists their tags in its title.
+
+#### Keep hosted cut refreshes within one release cohort
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1029](https://github.com/monochange/monochange/pull/1029)
+
+A hosted `/refresh` could comment on and close another cohort's release PR, because the app compared only the part of the head branch before `/release/`. It now closes the older PR only when both PRs belong to the same series:
+
+- **Head branch:** everything before the cut id must match. A refresh of `monochange/release/backend/v1.5.0` can replace `monochange/release/backend/v1.4.0`, but not `monochange/release/sdk/v1.4.0` or `monochange/release/v1.4.0`.
+- **Base branch:** both must be frozen cut branches with the same root, such as `release/`. Later segments can change, so templates like `release/{{ major }}.x/{{ cut_id }}` keep working.
+- **Cut metadata:** if both PR bodies have readable metadata, it must name the same cohort. PRs without metadata and release notes that quote a monochange marker still refresh.
+
+The app now checks the older PR before it creates or updates the replacement, so a rejected refresh no longer leaves two open cut PRs. The branches pushed by the earlier release commit step stay in place. An older PR that is already closed or merged no longer gets a "Superseded" comment.
+
+#### Fix the release workflow in release-cut setup pull requests
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1035](https://github.com/monochange/monochange/pull/1035)
+
+The setup pull request adds a `.github/workflows/release-cut.yml` that works with the `release-pr` and `post-merge-release` variants of `monochange/actions`. `examples/frozen-release-cuts` now contains the same workflow.
+
+If you merged an earlier setup pull request, replace the workflow with the [current one](https://github.com/monochange/monochange/blob/main/examples/frozen-release-cuts/.github/workflows/release-cut.yml), or make these changes:
+
+- **Token:** pass `github-token`. The old workflow passed `token`, which the action ignores, so pull requests were opened with the default token even if you set the `MONOCHANGE_GITHUB_TOKEN` secret.
+
+  ```yaml
+  # Before
+  token: ${{ secrets.MONOCHANGE_GITHUB_TOKEN || secrets.GITHUB_TOKEN }}
+
+  # After
+  github-token: ${{ secrets.MONOCHANGE_GITHUB_TOKEN || github.token }}
+  ```
+
+- **Concurrency:** give the `cut` and `publish` jobs the same group. Without it, a new cut can overwrite a merged one before it is tagged.
+
+  ```yaml
+  concurrency:
+    group: release
+    queue: max
+  ```
+
+- **Branches:** run on `release/**`. `release/*` misses branches with another slash in their name. The setup also quotes your default branch, so names like `1.0` work.
+
+Also check two settings in `monochange.toml`. The setup now writes these values unless you have set the keys already, and the pull request warns you about values that cause trouble:
+
+```toml
+[source.pull_requests.cut]
+source_commit = "head"
+
+[source.pull_requests.sync]
+auto_merge = false
+```
+
+- **`source_commit`:** the release job is itself a pending check on the pushed commit, so `"latest_green"` skips that commit and its changeset. If older commits don't use cuts yet or have no checks, the job fails on every push.
+- **`auto_merge`:** with `true`, the publish job fails after the release is out if the repository doesn't allow auto-merge.
+
+For a release cohort, the setup writes `source_commit` in `[cohort.<id>.pull_requests.cut]`. Cohorts that used cuts before keep their settings.
+
+The workflow needs a `monochange/actions` release that includes [the fix for `release-pr`](https://github.com/monochange/actions/pull/188). Older versions, including v0.12.7, fail because they don't prepare the release first.
+
+It creates the tags and the GitHub release. To publish to package registries too, set `publish-packages: true` on the `post-merge-release` step.
+
+- **Update monosecret to 0.5.5 with patched pgp 0.22.1.** The app workspace now resolves the published `monosecret`, `monosecret_derive`, and `monosecret_rpc` 0.5.5 crates from crates.io. `monosecret` 0.5.5 upgrades its OpenPGP dependency from `pgp` 0.20.0 to `pgp` 0.22.1, which includes the fix for CVE-2026-152081 (GHSA-4vxg-2w9c-g4c9) and requires `serde_json` 1.0.157, already locked in `app/Cargo.lock`. No `monochange_app_api` API changes are required: `declare_secrets!`, `Config::try_from`, `Resolved<T>`, and the generated builder keep their existing signatures and behavior. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #977](https://github.com/monochange/monochange/pull/977)
+- **Document `--from` for `PublishPackages`.** The `PublishPackages` step reference, CLI step guide, and generated configuration schema now describe the optional `from` git ref, its `HEAD` default, and that it selects the release record without checking out source. They also document that a real publish with an explicit `from` requires the current checkout to match the selected revision and fails closed before registry contact otherwise. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #985](https://github.com/monochange/monochange/pull/985)
+
+#### Publish v0.13 schema assets and reference entries
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #984](https://github.com/monochange/monochange/pull/984)
+
+Publishes the frozen `v0.13` JSON Schema assets under `docs/src/schemas/` (`monochange.v0.13.schema.json`, `overrides.v0.13.schema.json`, and `release-record.v0.13.schema.json`), updates the moving `release-record.schema.json` alias to include the optional `cohort` and `handoff_changesets` release-record properties, and lists the new `v0.13` URLs in `docs/src/reference/schemas.md`.
+
+All previously published `v0.12` schema assets (`monochange.v0.12.schema.json`, `overrides.v0.12.schema.json`, and `release-record.v0.12.schema.json`) remain published and unmodified so existing non-cohort workspaces and `v0.12` readers continue validating against their pinned schema URLs.
+
+- **Explain publish plans without a ready package.** The publish rate-limit guide and the `PlanPublishRateLimits` reference now say when a plan with a readiness artifact fails and when it is empty. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1002](https://github.com/monochange/monochange/pull/1002)
+- **Document how CI can select the release cohorts that changed.** The configuration guide now shows how to build a CI job matrix with `monochange cohorts affected --since <ref>`. It has a script to copy that also handles a branch's first push and scheduled runs, and lists which changes affect which cohorts and what to pass after a force push or on a pull request branch. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1004](https://github.com/monochange/monochange/pull/1004)
+- **Explain when to release every cohort instead of the affected ones.** The configuration guide now says that `monochange cohorts affected` does not analyze source code. If you rely on source analysis instead of changesets to raise bumps, build the CI matrix from `monochange cohorts list`. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1005](https://github.com/monochange/monochange/pull/1005)
+- **Document opt-in `[cohort.*]` configuration and `monochange cohorts list`.** Updates the configuration guide (`docs/src/guide/04-configuration.md`), first-release setup note (`docs/src/guide/02-setup.md`), and published configuration JSON schema (`docs/src/schemas/monochange.schema.json`) to document opt-in `[cohort.<id>]` configuration, consuming-cohort `cross_cohort_bumps` policies (`"handoff"`, `"ignore"`, `"error"`), minimal `[cohort.<id>.pull_requests]` inheritance and cut `branch_template` overrides, and `monochange cohorts list`. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #986](https://github.com/monochange/monochange/pull/986)
+- **Document how releases update dependent cohorts.** The configuration guide now explains what each `cross_cohort_bumps` policy does, shows a generated handoff changeset, and lists which dependency constraints a release updates. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #997](https://github.com/monochange/monochange/pull/997)
+- **Document how to publish cohorts in the right order.** The configuration guide now shows how a release pull request lists upstream cohorts with unreleased changes. The `PublishReadiness` reference explains how to warn about or block packages whose dependencies in other cohorts are not published yet. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1001](https://github.com/monochange/monochange/pull/1001)
+
+#### Guide to separate release pull requests with release cohorts
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1033](https://github.com/monochange/monochange/pull/1033)
+
+The new [release cohorts guide](https://monochange.dev/book/guide/18-release-cohorts) shows how to go from one release pull request to one for each part of a repository, such as a backend, a frontend, and SDKs. It starts with the smallest setup, follows one release from changeset to published, and covers dependencies between cohorts, frozen cuts, the `Latest` badge, the GitHub Actions workflow, existing repositories, and common errors.
+
+The configuration reference now lists every `[cohort.<id>]` and `[cohort.<id>.pull_requests]` key with its default and what it inherits. The new [`release-cohorts` example](https://github.com/monochange/monochange/tree/main/examples/release-cohorts) has a complete workspace and workflow to copy.
+
+#### Show how to authenticate a release job for each cohort
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1007](https://github.com/monochange/monochange/pull/1007)
+
+The configuration guide now has a GitHub Actions matrix job to copy that sets `GITHUB_TOKEN` on the release step. Granting `pull-requests: write` was not enough: without the token, the job of a cohort with nothing to release failed, even with `backend = "hosted"`.
+
+If your cohort matrix sets only permissions, add the token to the step that runs monochange:
+
+```yaml
+- run: monochange run release-pr --cohort "$COHORT"
+  env:
+    COHORT: ${{ matrix.cohort }}
+    GITHUB_TOKEN: ${{ github.token }}
+```
+
+The guide also lists what the local and hosted backends each need for permissions, checkout, and git identity.
+
+- **Document cohort-scoped rolling release planning and preview cache semantics.** Updates the workspace guides (`docs/src/guide/02-setup.md`, `docs/src/guide/04-configuration.md`, `docs/src/readme.md`) to document rolling cohort planning with `--cohort <id>` and `--cohort all --dry-run`, explicit `default` selection even when all owners are assigned, Invariant 5 single-cohort changesets with `monochange create` auto-splitting, and the distinction between untouched durable workspace files versus gitignored `.monochange/local/` preview caches. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #988](https://github.com/monochange/monochange/pull/988)
+- **Document per-cohort prerelease state and how to move existing state.** The configuration guide now lists where each release cohort commits its prerelease state and gives the steps for splitting `.monochange/prerelease-state.json` when a repository adds, renames, or removes a cohort during an open prerelease series. The setup and `PrepareRelease` pages name `.monochange/prerelease-state/<cohort>.json` among the files to keep in git. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1000](https://github.com/monochange/monochange/pull/1000)
+
+#### Start release cohort setup from a working example
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1009](https://github.com/monochange/monochange/pull/1009)
+
+The release cohorts guide used to open with `strategy = "cut"`. It now opens with a complete rolling setup for a backend, a frontend, and an SDK group:
+
+```toml
+[group.sdk]
+packages = ["sdk-js", "sdk-react"]
+version_format = "primary"
+
+[cohort.backend]
+members = ["server"]
+
+[cohort.frontend]
+members = ["web"]
+
+[cohort.sdk]
+members = ["sdk"] # the group id, not its packages
+```
+
+Packages that no cohort lists stay in the `default` cohort. You do not need to repeat `strategy = "rolling"` or set `latest = true`: cohorts inherit `[source.pull_requests]`, and the `Latest` badge follows the `version_format = "primary"` owner.
+
+The guide then gives the commands to check the setup without changing release files, including how to preview the other cohorts when a dependency blocks one:
+
+```bash
+monochange step validate
+monochange cohorts list
+monochange preview --cohort all --format json
+```
+
+It also explains how pending cohorts differ from affected ones, and when `--refresh` works. The agent skill now routes requests for independent release tracks or separate release pull requests straight to this section.
+
+- **Document release pull requests for each release cohort.** The configuration guide now covers how each rolling cohort's release pull request is named, labelled, and marked, when an empty cohort's pull request is closed, which token closes it, and how the `Latest` badge and `cohort` output follow the released cohort. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #995](https://github.com/monochange/monochange/pull/995)
+- **Document how cohort releases mark feedback as shipped.** The configuration guide explains the hidden comment that names the pull requests of each cohort's GitHub release, and what happens to feedback when it is removed or damaged. The guide on building feedback with an agent says that a repository with cohorts needs a changeset in each fix. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1034](https://github.com/monochange/monochange/pull/1034)
+
+#### Leave a cohort's release pull request alone while it is current
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1008](https://github.com/monochange/monochange/pull/1008)
+
+`CommitRelease` and `OpenReleaseRequest` no longer rewrite a rolling cohort's GitHub pull request when publishing it again would not change it. A push to `main` that does not affect the cohort now leaves its release branch and running checks alone.
+
+Before the first write, the command compares the release request it would publish with the open pull request, through `find_current_cohort_pull_request`. If they match, there is no release commit, push, or request to the hosted app:
+
+```text
+acme/cohorts #7 (skipped) via github: cohort `backend` is already current
+```
+
+JSON output then has `current_release_request`, next to the usual `release_request`, and `release_commit` is `null`:
+
+```json
+{ "current_release_request": { "cohort": "backend", "number": 7 } }
+```
+
+The check needs no configuration. It runs when all of these hold, for the local and the hosted backend:
+
+- the workspace has `[cohort.*]`, the provider is GitHub, and the strategy is `rolling`.
+- the workflow ends with `PrepareRelease`, an optional `CommitRelease`, and `OpenReleaseRequest`. With a `Command` or any other step between or after them, the pull request is always updated. Steps before `PrepareRelease` are fine.
+- the release was prepared by the same command, not loaded from another command's artifact.
+- the only changed files in the workspace are the release's own. This keeps `stage_all = true` working when other files changed.
+- the checked-out commit is the tip of the base branch on GitHub.
+
+Everything else publishes as before, including a pull request without a fingerprint and any state that GitHub does not confirm. If the lookup fails, for example because `GITHUB_TOKEN` is missing with the hosted backend, the command prints a warning and publishes.
+
+To update a pull request that is already current, add a `refresh` input to the command's existing `inputs`, and run the workflow with `--refresh`. The steps do not need to forward it:
+
+```toml
+[cli.release-pr]
+inputs = [
+	# keep the command's other inputs
+	{ name = "refresh", type = "boolean", default = false },
+]
+```
+
+A dry run does not look for the pull request, and a cohort with nothing to release still closes it.
+
+- `PrepareRelease` still writes locally before the check: versions, changelogs, and deleted changesets stay uncommitted in the checkout. Running the same command again reuses that prepared release as long as the commit, configuration, and files stay the same. Once any of them changes, `PrepareRelease` stops with an error if one of the cohort's committed changesets is deleted in the checkout, because releasing without it could close or overwrite the pull request. Use a fresh checkout for each run, as CI jobs do, or restore every file the earlier run changed, not only the changesets. To drop a changeset from the release, commit its deletion. Dry runs and other cohorts are not stopped.
+- File contents in the pull request are not compared, so a release commit that was amended by hand but kept its message is left as it is. Use `--refresh` to replace it.
+
+The release cohorts section of the configuration guide describes these conditions.
+
+- **Explain when a dependent cohort can release after a frozen cut.** The [release cohorts guide](https://monochange.dev/book/guide/18-release-cohorts) and the [frozen cuts guide](https://monochange.dev/book/guide/16-frozen-release-cuts) now say that a handoff changeset and the new version reach the base branch together, with the sync pull request. They show how `monochange cohorts list` names the handoffs that wait, and which of your own dependency constraints the sync keeps. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1037](https://github.com/monochange/monochange/pull/1037)
+
+#### Keep unsynced versions in the next release cut
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1039](https://github.com/monochange/monochange/pull/1039)
+
+With `strategy = "cut"`, a second cut before the sync could require a version that its own commit did not contain, so builds of that commit failed. This happened with and without `[cohort.*]` tables.
+
+For example, the first cut releases `worker` 1.1.0, and the second cut releases only `api`, which depends on `worker`:
+
+```toml
+# crates/api/Cargo.toml in the second cut
+worker = { path = "../worker", version = "1.1.0" }
+
+# crates/worker/Cargo.toml in the second cut, before
+version = "1.0.0"
+
+# after
+version = "1.1.0"
+```
+
+`PrepareRelease` now writes the versions that earlier cuts published, and that the base branch does not have yet, into the manifests, `versioned_files`, and lockfiles of the new cut. `worker` is not released again: the release record, tags, publish targets, and release notes of the second cut name only `api`. The pull request lists the additional manifests under its changed files.
+
+With release cohorts, a cut only adds the versions of its own cohort. Packages with `version_source = "tag"`, and prereleases with `write_manifests = false`, keep the version in their manifest.
+
+#### Sync the versioned files of a released group
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1039](https://github.com/monochange/monochange/pull/1039)
+
+With `strategy = "cut"`, the sync pull request left the files in `[group.<id>].versioned_files` at their old version, while the manifests of the group moved on. This happened with and without `[cohort.*]` tables.
+
+```toml
+[group.sdk]
+packages = ["sdk-core", "sdk-js"]
+versioned_files = [
+	{ path = "docs/install.md", regex = 'sdk@(?<version>\d+\.\d+\.\d+)' },
+]
+```
+
+`SyncRelease` and `OpenSyncRequest` now update these files to the published version of the group, together with the manifests of its members. The files stay as they are when the base branch already has a newer version of a member, when the versions of the group only live in tags, and with `sync.mode = "bookkeeping_only"`.
+
+The sync also renders `value_template` entries with the values and the date of the published release, for packages and groups. Before, a template such as `{{ identity }}+{{ build }}` on a package stopped the sync with an "unresolved" error.
+
+#### Add the pull request number and URL to release request JSON
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1041](https://github.com/monochange/monochange/pull/1041)
+
+Workflows can now read which pull request a release command created or updated, without looking it up through the provider's API. The existing `release_request` object in the JSON output has two new keys, `number` and `url`:
+
+```bash
+monochange run release-pr --format json --jq .release_request
+```
+
+```json
+{
+	"head_branch": "monochange/release/release-pr",
+	"number": 7,
+	"url": "https://github.com/acme/widgets/pull/7"
+}
+```
+
+The example leaves out the other fields, which stay the same. The keys are there for created, updated, and unchanged pull requests, for rolling release requests, frozen cuts, and the sync pull request, and with the local and the hosted backend. They are missing in a dry run, or when the provider did not return them. Text output has not changed.
+
+#### Auto-merge `merge_pr` sync pull requests with a merge commit
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1040](https://github.com/monochange/monochange/pull/1040)
+
+With `sync.mode = "merge_pr"` and `sync.auto_merge = true`, GitHub squashed the sync pull request. That dropped the link between the release commit and `main`, so `git describe --tags` and `git log --decorate` on `main` did not show the release tag, which is the reason to choose `merge_pr`.
+
+monochange now asks GitHub for a merge commit in this mode, also when you choose it with `open-sync-request --mode merge_pr`. Release pull requests and the other sync modes are still squashed.
+
+```toml
+[source.pull_requests.sync]
+mode = "merge_pr"
+auto_merge = true
+```
+
+**Action needed:** the repository settings must allow merge commits. Otherwise GitHub rejects the auto-merge request and the step fails. The [frozen release cuts guide](https://monochange.dev/book/guide/16-frozen-release-cuts) now mentions this.
+
+#### Serve bundle assets from immutable versioned URLs
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #989](https://github.com/monochange/monochange/pull/989)
+
+Documents now reference the stylesheet, JavaScript and WASM as `/assets/<version>/pkg/…`, where the version is a hash of every built `/pkg` file. The current version is served with `Cache-Control: public, max-age=31536000, immutable`. Plain `/pkg/…` paths and URLs from another release still answer with `max-age=0, must-revalidate`, so existing links keep working and no proxy change is needed.
+
+- **Stylesheet order.** The shell links the stylesheet ahead of the WASM preload, and the preload carries `fetchpriority="low"`.
+- **Page cache.** `SsrCache` skips only requests that carry `__Host-monochange_session` or `Authorization`. Other cookies, such as the pending sign-in cookie that `/login` sets, no longer bypass it.
+- **Book images.** Rendered chapters mark images `loading="lazy"`.
+
+- **Document a CI gate for the whole release.** The publish rate-limit guide now has a short Bash gate that stops a CI job unless every package in the recorded release is ready. It explains why the job must check the top-level `status` and why it needs no second package list. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1003](https://github.com/monochange/monochange/pull/1003)
+
+<details>
+<summary><strong>🔨 Refactor</strong></summary>
+
+#### Run the website database on leptoskit
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #987](https://github.com/monochange/monochange/pull/987)
+
+The server opens, migrates, and queries its SQLite file through [leptoskit's database layer](https://github.com/leptoskit/leptoskit/blob/main/docs/src/guide/22-database.md) instead of SQLx. Tables and data stay as they are, and the deployment needs no new settings.
+
+- **First start:** the server copies the migration history from `_welds_migrations` to `_leptoskit_migrations`, then applies only what is new. `_welds_migrations` stays, so the image that ran before this release still starts after a rollback.
+- **Later rollbacks:** an image that finds a migration from a newer release logs a warning and starts, instead of stopping.
+- **`DATABASE_URL`:** use a plain path, such as `sqlite:///data/app.db`. A URL with options after `?` now stops startup, because the server sets the connection options itself.
+- **New migrations:** add a directory with `migration.sql` and `down.sql` under `app/crates/monochange_app_db/migrations`, and name it at the end of `registry.txt`. An applied migration can no longer change; startup stops when its SQL differs.
+- **Logs:** database errors keep the driver's message in the logs, while responses no longer repeat it.
+
+</details>
+
 ## 0.7.0
 
 ### 💥 Breaking Change

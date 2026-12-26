@@ -4,6 +4,178 @@ All notable changes to this project will be documented in this file.
 
 This changelog is managed by [monochange](https://github.com/monochange/monochange).
 
+## [0.27.1](https://github.com/monochange/monochange/releases/tag/v0.27.1) (2026-12-26)
+
+### 🚀 Feature
+
+#### Preserve exact original length when shortening cohort release requests
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1018](https://github.com/monochange/monochange/pull/1018)
+
+Cohort release pull requests now report the true character count of the full body before shortening, so body-limit warnings and truncation metadata no longer carry an off-by-one error. Standard prepared release bodies reserve only their heading layout, keeping exact-fit requests complete and honoring body limits when truncation removes the heading.
+
+`monochange_hosting::cohort` adds `build_prepared_cohort_change_request_with_fingerprint` for callers whose builder renders the standard prepared-release heading. Existing generic builders keep their worst-case reservation and custom layout, while the prepared-body builder budgets only the standard header overhead. Provider crates keep their interfaces and inherit the corrected prepared-body handling:
+
+```rust
+use monochange_hosting::cohort::build_prepared_cohort_change_request_with_fingerprint;
+
+let request = build_prepared_cohort_change_request_with_fingerprint(
+    &source,
+    &cohort,
+    &upstreams,
+    None,
+    |bounded| build_source_change_request(bounded, &manifest),
+)?;
+```
+
+#### Name frozen cut branches and metadata per release cohort
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1013](https://github.com/monochange/monochange/pull/1013)
+
+Provider integrations can now give each release cohort its own frozen cut branches and record the owner in the cut metadata, so two cohorts that cut the same version no longer share a branch.
+
+`resolve_cohort_cut_branches` takes the cohort's effective settings and its own manifest. `{{ cohort }}` in `cut.branch_template` renders as the cohort id:
+
+```rust
+use monochange_core::cohort::CohortSelector;
+use monochange_hosting::cut::resolve_cohort_cut_branches;
+
+let cohort = CohortSelector::named("backend")?;
+let branches = resolve_cohort_cut_branches(&source, &manifest, &cohort)?;
+
+// With branch_template = "release/{{ cohort }}/{{ cut_id }}"
+assert_eq!(branches.cut_base_branch, "release/backend/v1.4.0");
+assert_eq!(branches.head_branch, "monochange/release/backend/v1.4.0");
+```
+
+A named cohort's head branch is always `{branch_prefix}/{cohort}/{cut_id}`. The function returns an error for unsupported placeholders, invalid Git branch names, and branches that cannot exist next to each other.
+
+`CohortCutMetadata` adds `"cohort": "backend"` to the cut metadata JSON of named cohorts. Write it with `render_cohort_cut_metadata_comment` and read it with `parse_cohort_cut_metadata_comment(body, branch_prefix, cohorts)`, where `cohorts` lists the owners you accept. The parser returns `None` when the body has no cut metadata. It returns an error for duplicate or incomplete blocks, invalid or unexpected cohorts, and blocks whose head branch or release cohort marker belongs to another cohort.
+
+`resolve_cut_branches`, `CutMetadata`, and `parse_cut_metadata_comment` are unchanged. Metadata without `cohort` belongs to the `default` cohort, which writes the same JSON as before. `parse_cut_metadata_comment` ignores `cohort`, so use the new parser wherever a workspace can have named cohorts.
+
+#### Show and check dependencies on unreleased cohorts
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1001](https://github.com/monochange/monochange/pull/1001)
+
+A cohort can be released before the changes it needs from another cohort. Release pull requests now show this, and publish readiness can stop it. Workspaces without `[cohort.*]` are unaffected.
+
+**Release pull requests:** The body lists every other cohort that has pending changesets for a package or group the release depends on. It is rebuilt on every update:
+
+```markdown
+- cohort: `backend`
+- unreleased changes in upstream cohorts (release them first if this release needs their changes):
+  - `sdk`: `core`
+```
+
+**Publish readiness:** `monochange publish readiness` checks that the registry of each upstream package serves a version in the required range. By default, a missing version is a warning and the status does not change. To block the package instead, use the new option:
+
+```bash
+monochange publish readiness --from HEAD --cross-cohort-dependencies block
+```
+
+In a workflow, set the step input:
+
+```toml
+[cli.publish-check]
+steps = [
+	{ type = "PublishReadiness", inputs = { from = "HEAD", cross_cohort_dependencies = "block" } },
+]
+```
+
+Each entry in `order_findings` that comes from this check has a `kind`: `upstream_version_missing`, `upstream_lookup_failed`, `upstream_requirement_unverified`, or `dependency_blocked`. With `block`, a failed lookup blocks as well. The command still exits successfully when packages are blocked, so read `status` from its JSON output.
+
+`plan-publish-rate-limits --readiness` repeats the check for an artifact written with `block`, and fails when no package is ready.
+
+In `monochange_hosting`, `build_cohort_change_request_with_upstreams` builds a request that includes the list. In `monochange_publish`, `registry_installable_versions` returns the versions of a package that are not yanked, and `go_proxy_version_exists` checks one Go module version:
+
+```rust
+let versions =
+	registry_installable_versions(&client, &endpoints, RegistryKind::CratesIo, "core").await?;
+```
+
+#### Record the inputs of a cohort's release in its release pull request
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1005](https://github.com/monochange/monochange/pull/1005)
+
+The hidden marker at the end of a rolling cohort's release pull request now also holds two digests, so later automation can tell whether preparing the release again would use the same recorded inputs:
+
+```html
+<!-- monochange:cohort-meta {"cohort":"backend","changesets":"v1:<sha256>","writes":"v1:<sha256>"} -->
+```
+
+- **`changesets`** covers the path and contents of every changeset the release was planned from.
+- **`writes`** covers the monochange configuration, the cohort's prerelease state and release records, and every file the release may write, as they were before the release changed them. It also covers the versions and bumps behind the plan, and the unreleased upstream cohorts that the pull request lists.
+
+A dry run and a real run of the same release record the same digests, whatever the checkout's directory. Commit ids and the contents of source files that the release does not write are not recorded themselves. They can still change `writes` through a bump: preparing a release compares source code, so a source-only change that raises a pending bump changes the digest. To compare, preview the release request and read its marker:
+
+```bash
+monochange run release-pr --cohort backend --dry-run --format json --jq .release_request.body
+```
+
+The marker only names the cohort, as before, when the digests could not cover every input or do not fit:
+
+- an input cannot be read, is reached through a symbolic link, is not a regular file, or is outside the workspace. An input that does not exist is recorded as missing.
+- a lockfile command changed a file other than a known lockfile.
+- a prepared release artifact comes from an earlier version.
+- `max_body_chars` is too small for the digests.
+
+Workspaces without `[cohort.*]` get the same release pull request as before.
+
+In `monochange_hosting`, `parse_cohort_fingerprint` reads the digests of one cohort from a pull request body, and returns `None` if the last marker belongs to another cohort or has no supported digests. `build_cohort_change_request_with_fingerprint` and `render_cohort_metadata_with_fingerprint` write them. `CohortMetadata`, `parse_cohort_metadata`, and the existing builders are unchanged:
+
+```rust
+let opened = parse_cohort_fingerprint(&pull_request_body, &cohort);
+let has_same_inputs =
+	opened.is_some() && opened == parse_cohort_fingerprint(&preview_body, &cohort);
+```
+
+Equal digests only mean that the recorded inputs are the same. They do not mean that updating the pull request can be skipped: it may have conflicts, have to be up to date with its base, or have been edited since, and the digests leave out dates, provider metadata, environment variables, and the monochange version.
+
+#### Give every rolling release cohort its own release pull request
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #995](https://github.com/monochange/monochange/pull/995)
+
+`CommitRelease` and `OpenReleaseRequest` now write release pull requests for `[cohort.*]` workspaces through both the local and hosted backends. Workspaces without `[cohort.*]` keep their branch, title, labels, body, and JSON output.
+
+- **One pull request per cohort:** Named cohorts use the head branch `<branch_prefix>/<cohort>` whatever the command is called, apply `[cohort.<id>.pull_requests]` overrides, render `{{ cohort }}` in `title` and `commit_subject` (or append `(<cohort>)`), and add a `release:<cohort>` label. The `default` cohort keeps `<branch_prefix>/<command>`. Hosted commits land on the same branch, with one idempotency key per cohort.
+- **Empty cohorts:** `OpenReleaseRequest` closes the selected cohort's own open pull request when nothing is pending, and reports `empty_cohort` in JSON. Pull requests on other branches, bases, forks, or without the cohort's marker stay open.
+- **Safety checks:** Writes fail when a command name would put the `default` cohort on a named cohort's branch, when release pull requests are disabled, when another cohort's release branch is checked out (named or `default`), when Git cannot read the checked-out branch, or when `max_body_chars` cannot hold the cohort line and marker.
+- **Publishing:** `tag-release`, `publish-release`, `publish-packages`, `plan-publish-rate-limits`, and `release-record` follow the newest release record of any cohort, and JSON output names a named `cohort`. `PublishRelease` sends GitHub `make_latest` explicitly when cohorts are configured.
+- **Pull request lookup:** The Gitea, Forgejo, and GitLab adapters now read every page and check the head branch, base, and repository of each result before updating a pull request, and GitHub skips forks. Previously the first listed pull request was used.
+
+Library callers can use the new `monochange_hosting::cohort` module, `CohortSelector::resolve_pull_request_settings`, `CohortSelector::render_release_subject`, `CohortSelector::release_label`, `render_cohort_template`, `close_cohort_pull_request` (`close_cohort_merge_request` on GitLab), `monochange_github::publish_release_requests_with_latest_policy`, and `write_publish_report_artifact_for_cohort`. Existing functions and types are unchanged.
+
+```toml
+[cohort.backend]
+members = ["api", "worker"]
+
+[cohort.backend.pull_requests]
+title = "chore(release): prepare {{ cohort }} release"
+labels = ["release"]
+```
+
+```bash
+monochange run release-pr --cohort backend
+```
+
+Run `OpenReleaseRequest` even when no changesets are pending, so an empty cohort's pull request can be closed. Closing uses the job's own provider token, which needs `pull-requests: write` on GitHub.
+
+### 🐛 Fixed
+
+#### Describe `/refresh` correctly in the status banner of frozen releases
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1040](https://github.com/monochange/monochange/pull/1040)
+
+The banner of a frozen release pull request promised that `/refresh` cuts from the latest green commit, even with `source_commit = "head"`, which cuts from the newest commit whether its checks passed or not. The banner now names only the branch:
+
+```text
+before: comment `/refresh` to re-cut from the latest green commit on `main`.
+after:  comment `/refresh` to re-cut from `main`.
+```
+
+What `/refresh` does has not changed. Open pull requests show the new text the next time a release run updates their banner. The [frozen release cuts guide](https://monochange.dev/book/guide/16-frozen-release-cuts) shows it too.
+
 ## [0.27.0](https://github.com/monochange/monochange/releases/tag/v0.27.0) (2026-12-14)
 
 ### 🐛 Fixed

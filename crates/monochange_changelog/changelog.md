@@ -4,6 +4,30 @@ All notable changes to this project will be documented in this file.
 
 This changelog is managed by [monochange](https://github.com/monochange/monochange).
 
+## [0.27.1](https://github.com/monochange/monochange/releases/tag/v0.27.1) (2026-12-26)
+
+### 🐛 Fixed
+
+#### Keep the notes of a group that has no changelog
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1040](https://github.com/monochange/monochange/pull/1040)
+
+The text of a changeset that targets a group was lost, without a warning, when the group had no `changelog`. Its members' changelogs said only that no package-specific changes were recorded.
+
+The members' changelogs now contain the text:
+
+```toml
+[package.core]
+path = "crates/core"
+changelog = "crates/core/changelog.md"
+
+[group.sdk]
+packages = ["core"]
+# no `changelog`, so notes for `sdk` go to `crates/core/changelog.md`
+```
+
+A group with a `changelog` behaves as before: the text appears there and not in the members' changelogs. Notes that earlier releases left out are not added.
+
 ## [0.27.0](https://github.com/monochange/monochange/releases/tag/v0.27.0) (2026-12-14)
 
 ### Changed
