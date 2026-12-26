@@ -4,6 +4,239 @@ All notable changes to this project will be documented in this file.
 
 This changelog is managed by [monochange](https://github.com/monochange/monochange).
 
+## [0.27.1](https://github.com/monochange/monochange/releases/tag/v0.27.1) (2026-12-26)
+
+### 🚀 Feature
+
+#### Read many git objects with one process
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #990](https://github.com/monochange/monochange/pull/990)
+
+`monochange_core::git::read_git_texts` reads any number of git objects through a single `git cat-file --batch` process. Results line up with the requests. An entry is `None` when the object is missing, is not UTF-8, or is larger than the limit.
+
+```rust
+use monochange_core::git::read_git_texts;
+
+let objects = ["HEAD:Cargo.toml".to_string(), "HEAD:missing.toml".to_string()];
+let texts = read_git_texts(root, &objects, 256 * 1024)?;
+
+assert!(texts[0].is_some());
+assert!(texts[1].is_none());
+```
+
+Two more helpers support the same work:
+
+- `monochange_core::git::copy_git_index(root, destination)` copies the repository's index for use as `GIT_INDEX_FILE`. A following `git add` then reads only the files that changed.
+- `monochange_core::sorted_manifests_under(sorted_manifests, workspace_root)` returns the part of a sorted manifest list that belongs to one workspace. Adapters that discover many workspaces can check the order of the list once and pass each workspace its own slice.
+
+#### Add `--from` to `monochange publish packages`
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #985](https://github.com/monochange/monochange/pull/985)
+
+`PublishPackages` now accepts an optional `from` git ref, defaulting to `HEAD`, and reads the release record from that commit when no prepared release is present. `from` selects release metadata only; it does not check out source. Historical refs remain available for read-only dry-run previews, while a real publish with an explicit `from` fails closed before contacting registries unless the current checkout is at the selected revision.
+
+Before:
+
+```bash
+monochange publish packages --output .monochange/local/publish-result.json
+```
+
+After:
+
+```bash
+monochange publish packages --from <release commit> --output .monochange/local/publish-result.json
+```
+
+Check out the selected revision before a real publish that uses `from` explicitly. In workflow configuration steps, pass the input map:
+
+```toml
+[[cli.publish.steps]]
+name = "publish packages"
+type = "PublishPackages"
+inputs = { from = "<release commit>" }
+```
+
+An unresolved ref fails with the same `could not resolve ref` error as other release-record lookups, and omitting `--from` keeps reading the record at `HEAD`.
+
+#### Add release cohort domain types, additive `CohortReleaseRecord`, and schema v0.13
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #984](https://github.com/monochange/monochange/pull/984)
+
+Adds the `monochange_core::cohort` module as backwards-compatible groundwork for release cohorts while keeping `monochange_core::ReleaseRecord` and `monochange_core::ReleaseRecordDiscovery` source-compatible for existing callers:
+
+- **Constants and validation:** `DEFAULT_COHORT_ID`, `RESERVED_COHORT_IDS`, `LOCAL_ARTIFACTS_DIR`, `CohortId`, `CohortIdError`, `is_reserved_cohort_id`, and `validate_cohort_id` (`^[a-z0-9]+(?:[-_][a-z0-9]+)*$`, rejecting `default`, `release`, and `all`).
+- **Domain and selector types:** `CohortDefinition`, `CohortPullRequestOverrides`, `CohortCutPullRequestOverrides`, `CrossCohortBumps` (`handoff`, `ignore`, `error`), `CohortSelector` (carrying a validated `CohortId`), `local_cache_relative_path`, and `local_cache_path`.
+- **Additive cohort release-record wire wrapper:** `CohortReleaseRecord` (flattening unchanged `ReleaseRecord` with optional `cohort: Option<String>` and `handoff_changesets: Vec<String>`), `CohortReleaseRecordDiscovery`, `parse_cohort_release_record_json`, `render_cohort_release_record_block`, and `parse_cohort_release_record_block`.
+
+Advances the `monochange_schema` durable contract from `0.12` to `0.13` with a no-op `0.12` to `0.13` release-record migration edge so published `v0.12` schema assets remain frozen while `v0.13` accepts the optional `cohort` and `handoff_changesets` fields. Because `monochange_schema` is pre-1.0 (`0.x`), advancing the `major.minor` wire contract from `0.12` to `0.13` requires a `major` changeset bump (`0.12.0` -> `0.13.0`; a `minor` bump on `0.x` only advances the patch version).
+
+**Compatibility and opt-in reader guidance:** Repositories without `[cohort.*]` keep writing `v0.12`-compatible durable `release.json` files (including cut and synced records) so existing `v0.12` readers keep working without interruption. Workspaces opting into `cohort` or `handoff_changesets` wire metadata emit `v0.13` records and require upgrading release-record readers (such as CI publish and tag jobs) to a `0.13`-capable `monochange` release.
+
+```rust
+use monochange_core::cohort::CohortReleaseRecord;
+use monochange_core::cohort::CohortSelector;
+
+let selector = CohortSelector::named("backend")?;
+let record = CohortReleaseRecord {
+	record: existing_release_record,
+	cohort: Some(selector.id().to_string()),
+	handoff_changesets: Vec::new(),
+};
+```
+
+#### Show and check dependencies on unreleased cohorts
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1001](https://github.com/monochange/monochange/pull/1001)
+
+A cohort can be released before the changes it needs from another cohort. Release pull requests now show this, and publish readiness can stop it. Workspaces without `[cohort.*]` are unaffected.
+
+**Release pull requests:** The body lists every other cohort that has pending changesets for a package or group the release depends on. It is rebuilt on every update:
+
+```markdown
+- cohort: `backend`
+- unreleased changes in upstream cohorts (release them first if this release needs their changes):
+  - `sdk`: `core`
+```
+
+**Publish readiness:** `monochange publish readiness` checks that the registry of each upstream package serves a version in the required range. By default, a missing version is a warning and the status does not change. To block the package instead, use the new option:
+
+```bash
+monochange publish readiness --from HEAD --cross-cohort-dependencies block
+```
+
+In a workflow, set the step input:
+
+```toml
+[cli.publish-check]
+steps = [
+	{ type = "PublishReadiness", inputs = { from = "HEAD", cross_cohort_dependencies = "block" } },
+]
+```
+
+Each entry in `order_findings` that comes from this check has a `kind`: `upstream_version_missing`, `upstream_lookup_failed`, `upstream_requirement_unverified`, or `dependency_blocked`. With `block`, a failed lookup blocks as well. The command still exits successfully when packages are blocked, so read `status` from its JSON output.
+
+`plan-publish-rate-limits --readiness` repeats the check for an artifact written with `block`, and fails when no package is ready.
+
+In `monochange_hosting`, `build_cohort_change_request_with_upstreams` builds a request that includes the list. In `monochange_publish`, `registry_installable_versions` returns the versions of a package that are not yanked, and `go_proxy_version_exists` checks one Go module version:
+
+```rust
+let versions =
+	registry_installable_versions(&client, &endpoints, RegistryKind::CratesIo, "core").await?;
+```
+
+#### Route --refresh --pull-request to explicitly numbered cut lookups
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1027](https://github.com/monochange/monochange/pull/1027)
+
+`PrepareRelease`, `CommitRelease`, and `OpenReleaseRequest` (including standard multi-step release commands) now accept `--pull-request <number>` alongside `--refresh` to refresh one explicitly numbered open GitHub frozen release cut.
+
+```bash
+monochange run release --refresh --pull-request 42
+monochange step prepare-release --refresh --pull-request 42 --dry-run --format json
+```
+
+- **Owner inference before cohort selection:** when `--refresh --pull-request <number>` is passed without `--cohort`, monochange resolves the pull request through `monochange_github::find_active_cohort_cut_pull_request_by_number` against every concrete cohort's effective `[source]` settings and infers the owning cohort (`default` or a named cohort) before applying the required `--cohort` check.
+- **Strict validation and fail-closed verification:** `--pull-request` requires a positive integer and `--refresh`, rejects `--banner-only`, `--cohort all`, rolling targets, non-GitHub providers, and contradictory `--cohort` overrides, and verifies uniqueness and matching pull-request identity against the paginated single-cohort active cut lookup. Lookup, staleness, and cached/prepared owner mismatch errors always fail closed, even in `--dry-run`.
+- **Scoped reuse and live write-time rechecks:** later steps in the same command reuse the verified cohort scope without repeating numbered discovery; before real writes (`CommitRelease` and `OpenReleaseRequest` outside `--dry-run`), monochange rechecks the owner's unique open pull request against the cached number, branches, metadata, and head SHA (allowing head SHA updates written by `CommitRelease`), failing closed if the target changed, and `OpenReleaseRequest` only supersedes the targeted active pull request when the refreshed cut moves to a new head branch.
+- **Unnumbered flows unchanged:** unnumbered refreshes, sticky banner updates, and legacy unconfigured cut workflows remain intact.
+
+#### Keep a separate prerelease state file for every named release cohort
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1000](https://github.com/monochange/monochange/pull/1000)
+
+Cohorts can now run independent prerelease series. `PrepareRelease --cohort backend` reads, writes, and deletes only `.monochange/prerelease-state/backend.json`, so its counter, stable baseline, and reported changesets no longer depend on what other cohorts released. The `default` cohort and workspaces without `[cohort.*]` keep `.monochange/prerelease-state.json` and their current behavior.
+
+- **Graduation:** when a cohort's last prerelease member becomes stable, its state file is deleted and listed in `changed_files`, so `CommitRelease` commits the deletion. In workspaces with `[cohort.*]` this includes the `default` cohort's `.monochange/prerelease-state.json`. Other cohorts' files stay untouched.
+- **Workspace-wide prerelease mode:** a cohort whose members all set `prerelease = false` is treated as stable and leaves no empty state file.
+- **Stable consumers:** a stable package that depends on another cohort's prerelease keeps its existing dependency constraint when it releases. Previously its release rewrote the constraint to the prerelease version. The graduated version still arrives through a handoff changeset.
+- **Prepared release cache:** a cohort's cached plan is invalidated by its own state file, not by another cohort's.
+
+**Action needed if you add `[cohort.*]` while a prerelease series is open:** move the affected entries first. Planning stops instead of restarting the series, and `monochange step validate` lists every misplaced entry:
+
+```text
+prerelease state is recorded in the wrong file, so planning would restart a prerelease series:
+- `.monochange/prerelease-state.json` records package `api`, which belongs to cohort `backend`; move it to `.monochange/prerelease-state/backend.json`
+```
+
+Copy the shared file to each cohort's path, keep only that cohort's `packages`, `groups`, and `settled_changeset_targets` in each file, and leave the versions unchanged. The same check covers renamed and removed cohorts. A malformed state file, or one with an unsupported `schema_version`, stops planning for every cohort.
+
+Library callers can use `prerelease_state_path`, `prerelease_state_relative_path`, `PRERELEASE_STATE_PATH`, `COHORT_PRERELEASE_STATE_DIR`, and `PRERELEASE_STATE_SCHEMA_VERSION` from `monochange_core::cohort`, and `monochange_config::validate_prerelease_state_ownership`:
+
+```rust
+use monochange_core::cohort::{CohortSelector, prerelease_state_path};
+
+let backend = CohortSelector::named("backend")?;
+let path = prerelease_state_path(root, &backend);
+```
+
+#### Give every rolling release cohort its own release pull request
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #995](https://github.com/monochange/monochange/pull/995)
+
+`CommitRelease` and `OpenReleaseRequest` now write release pull requests for `[cohort.*]` workspaces through both the local and hosted backends. Workspaces without `[cohort.*]` keep their branch, title, labels, body, and JSON output.
+
+- **One pull request per cohort:** Named cohorts use the head branch `<branch_prefix>/<cohort>` whatever the command is called, apply `[cohort.<id>.pull_requests]` overrides, render `{{ cohort }}` in `title` and `commit_subject` (or append `(<cohort>)`), and add a `release:<cohort>` label. The `default` cohort keeps `<branch_prefix>/<command>`. Hosted commits land on the same branch, with one idempotency key per cohort.
+- **Empty cohorts:** `OpenReleaseRequest` closes the selected cohort's own open pull request when nothing is pending, and reports `empty_cohort` in JSON. Pull requests on other branches, bases, forks, or without the cohort's marker stay open.
+- **Safety checks:** Writes fail when a command name would put the `default` cohort on a named cohort's branch, when release pull requests are disabled, when another cohort's release branch is checked out (named or `default`), when Git cannot read the checked-out branch, or when `max_body_chars` cannot hold the cohort line and marker.
+- **Publishing:** `tag-release`, `publish-release`, `publish-packages`, `plan-publish-rate-limits`, and `release-record` follow the newest release record of any cohort, and JSON output names a named `cohort`. `PublishRelease` sends GitHub `make_latest` explicitly when cohorts are configured.
+- **Pull request lookup:** The Gitea, Forgejo, and GitLab adapters now read every page and check the head branch, base, and repository of each result before updating a pull request, and GitHub skips forks. Previously the first listed pull request was used.
+
+Library callers can use the new `monochange_hosting::cohort` module, `CohortSelector::resolve_pull_request_settings`, `CohortSelector::render_release_subject`, `CohortSelector::release_label`, `render_cohort_template`, `close_cohort_pull_request` (`close_cohort_merge_request` on GitLab), `monochange_github::publish_release_requests_with_latest_policy`, and `write_publish_report_artifact_for_cohort`. Existing functions and types are unchanged.
+
+```toml
+[cohort.backend]
+members = ["api", "worker"]
+
+[cohort.backend.pull_requests]
+title = "chore(release): prepare {{ cohort }} release"
+labels = ["release"]
+```
+
+```bash
+monochange run release-pr --cohort backend
+```
+
+Run `OpenReleaseRequest` even when no changesets are pending, so an empty cohort's pull request can be closed. Closing uses the job's own provider token, which needs `pull-requests: write` on GitHub.
+
+#### Add cohort-scoped release planning, `--cohort` selectors, and Invariant 5 enforcement
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #988](https://github.com/monochange/monochange/pull/988)
+
+Enables Layer L4 cohort-scoped release planning for rolling release cohorts while keeping workspaces without `[cohort.*]` and legacy public Rust APIs backwards-compatible:
+
+- **Step inputs and workflow context (`monochange_core`, `monochange`):** Adds the optional `cohort` step input to `PrepareRelease`, `CommitRelease`, and `OpenReleaseRequest`, injects implicit `--cohort` flags on workflows containing those steps, and exposes `{{ cohort }}` in `when` expressions and `Command` templates. Validates selectors with actionable alternatives, keeps `--cohort default` selectable even when every package and group belongs to a named cohort, and supports read-only `--cohort all --dry-run` returning a deterministic JSON array of `{cohort, plan}` entries without writing any files or `.monochange/local/` caches. `monochange next` still plans only the `default` cohort; in a repository with cohorts it now says so on stderr and points to `monochange preview --cohort all`.
+- **Invariant 5 and auto-split authoring (`monochange_config`, `monochange`):** Adds `LoadedWorkspaceConfiguration::cohort_for_target`, `LoadedWorkspaceConfiguration::valid_concrete_cohort_ids`, and `build_changeset_load_context_with_cohorts`, rejecting any `.changeset/*.md` file whose targets span multiple cohorts after group expansion at load time and in `validate`. Changeset loaders and `monochange diagnose` report an unreadable or invalid `monochange.toml` instead of treating it as a workspace without cohorts. Automatically splits multi-cohort target selections in `monochange create` (CLI, interactive, and MCP) into cohort-scoped files and reports `affected_cohorts` / `uncovered_cohorts` in `affected-packages`.
+- **Cohort-isolated planning, records, and caches (`monochange_graph`, `monochange`):** Adds `CohortPropagationScope` and `build_release_plan_for_cohort` to keep dependency discovery workspace-wide while failing closed with the exact dependency edge on any propagated cross-cohort bump until cross-cohort handoffs land. Scopes release targets, changeset deletion, `previous_release_versioning`, dedup indexes, `.monochange/local/` caches (`release-manifest.<cohort>.json`, `prepared-release-cache.<cohort>.json`, `release-index.<cohort>.jsonl`), and durable records (`.monochange/releases/<cohort>-<hash>/release.json`, `schema_version = "0.13"`) per cohort, rejects cross-cohort prepared artifact reuse, and fails closed on hosted PR writes (`CommitRelease` with `commit_backend = "hosted"` and non-dry-run `OpenReleaseRequest`) until L5.
+- **Preview help and skill updates (`monochange`, `@monochange/cli`, `@monochange/skill`):** Clarifies in `monochange preview --help`, CLI docs, and bundled skills that dry-run previews leave durable workspace files untouched while single-cohort previews may refresh gitignored `.monochange/local/` caches and `--cohort all --dry-run` writes nothing at all.
+
+#### Name the released pull requests in each cohort's GitHub release
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1034](https://github.com/monochange/monochange/pull/1034)
+
+With `[cohort.*]`, one release no longer contains everything merged so far. `PublishRelease` now ends every GitHub release body with a hidden HTML comment. It holds the cohort, or `default`, and the pull requests that the release contains:
+
+```json
+{ "cohort": "backend", "pull_requests": [12, 43] }
+```
+
+- **Source:** the pull requests that added or last edited a changeset of the released package or group. They come from the release record, so publishing needs no further GitHub requests or permissions. A changeset whose packages have no GitHub release of their own (`release = false`) counts for every release of the cohort.
+- **No known pull requests:** the list is empty.
+- **Length:** the comment counts towards `[source.releases].max_body_chars`, and the notes are shortened to make room for it. A list of more than 5,000 pull requests is left out, never shortened.
+- **`source = "github_generated"`:** the comment is sent as the body, and GitHub adds its notes. Publishing an existing release again leaves its body unchanged.
+
+Preview it with `monochange step publish-release --dry-run --format json`, under `releases[].body`. Workspaces without `[cohort.*]` and releases on other providers are unchanged.
+
+`monochange_core::release_marker` writes and reads the comment:
+
+```rust
+match ReleaseMarker::parse(&release_body) {
+	Ok(Some(marker)) => ship(&marker.pull_requests),
+	Ok(None) => ship_everything_merged(),
+	// The release belongs to a cohort, but its pull requests are unknown.
+	Err(_) => {}
+}
+```
+
 ## [0.27.0](https://github.com/monochange/monochange/releases/tag/v0.27.0) (2026-12-14)
 
 ### 🚀 Feature

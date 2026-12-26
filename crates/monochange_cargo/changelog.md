@@ -4,6 +4,80 @@ All notable changes to this project will be documented in this file.
 
 This changelog is managed by [monochange](https://github.com/monochange/monochange).
 
+## [0.27.1](https://github.com/monochange/monochange/releases/tag/v0.27.1) (2026-12-26)
+
+### 🐛 Fixed
+
+#### Compare Rust public declarations independently of implementation details
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #978](https://github.com/monochange/monochange/pull/978)
+
+When `pub use host::{Host, start};` becomes `pub use host::{Host, start, try_start};`, `cargo/public-api` now reports one addition. Previously it also reported the original group as removed.
+
+Inline module implementation edits, provided trait method bodies, and equivalent type spellings such as `std::io::Error` and `io::Error` with `use std::io;` no longer change the public signature. If only opaque private field types change, review the low-confidence finding for possible effects on layout and auto traits such as `Send` and `Sync`. Explicit representation and public field changes still receive breaking-change checks.
+
+The analyzer now checks public inherent methods declared alongside their public types, including foreign handles exposed through glob exports. It also checks the library root and sibling files before excluding declarations inside unreferenced private modules.
+
+#### Report the root `Cargo.toml` as changed only when it changes
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1040](https://github.com/monochange/monochange/pull/1040)
+
+The list of changed files in the release manifest and in the body of the release pull request always contained the workspace's root `Cargo.toml`, even when the release left it as it was. Reviewers and scripts were pointed to a change that Git did not have.
+
+For a release of one crate that does not touch the root manifest:
+
+```json
+// before
+"changed_files": ["Cargo.toml", "crates/api/Cargo.toml"]
+
+// after
+"changed_files": ["crates/api/Cargo.toml"]
+```
+
+The root manifest is still listed when the release updates its version or its workspace dependencies.
+
+#### Stop adding a version to `[workspace.package]`
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1040](https://github.com/monochange/monochange/pull/1040)
+
+A release wrote its version into the `[workspace.package]` table of the root `Cargo.toml` even if that table had no `version`. Repositories that use the table only for shared fields such as `edition` got a line they never asked for. This happened when all released crates of the workspace had the same new version.
+
+```diff
+ [workspace.package]
+ edition = "2024"
+-version = "1.0.1"
+```
+
+A `version` that is already in `[workspace.package]` is still updated. If an earlier release added one that no crate inherits with `version.workspace = true`, you can delete it.
+
+#### Classify pull requests more than twice as fast
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #990](https://github.com/monochange/monochange/pull/990)
+
+`monochange change classify` spends far less time waiting for git and parsing Rust. Classifying eight commits of the monochange repository starts 38 git processes instead of 261 and uses about 40% of the CPU time it did before. `monochange step affected-packages --verify` starts 11 git processes for the same range instead of 36. Reports are unchanged.
+
+Each comparison now reads the files of every changed package through one `git cat-file --batch` process. A Rust file that is identical in several comparisons is parsed once, and tags that point to the same release commit are compared once.
+
+Classifying uncommitted changes also reuses the file times in the repository's own index. Git then reads only the edited files instead of the whole repository.
+
+#### Discover packages faster in repositories with many Cargo workspaces
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #990](https://github.com/monochange/monochange/pull/990)
+
+`monochange step discover --format json` takes about 40% less time in a repository with 190 nested Cargo workspaces, and `monochange versions` and `monochange preview` share part of the gain. Discovery used to check the order of the complete manifest list again for every workspace. It now checks once and gives each workspace only its own manifests.
+
+The JSON report is written straight from the discovered packages instead of being copied in memory first. Its contents and key order stay the same.
+
+#### Distinguish additive Rust declarations from breaking changes
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #978](https://github.com/monochange/monochange/pull/978)
+
+Cargo analysis now suggests a minor bump when a public struct or enum gains only `schemars::JsonSchema`, including through `#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]`. Adding a unit variant with a fresh explicit code to a non-exhaustive `#[repr(u32)]` enum also qualifies when every existing variant keeps its explicit code and position relative to the others.
+
+Renaming `pub fn validate(_fields: &[String])` to `pub fn validate(fields: &[String])` now suggests a patch. Callers still pass the same arguments. Changing a parameter type, removing a derive or changing an existing error code still calls for a major bump.
+
+Editing only the message in `#[error("...")]` on an enum deriving `thiserror::Error` with no generic type parameters now suggests a patch. Review snapshots and callers that match the displayed message. Changes to variants or `#[from]` conversions still receive separate compatibility checks.
+
 ## [0.27.0](https://github.com/monochange/monochange/releases/tag/v0.27.0) (2026-12-14)
 
 ### 🐛 Fixed

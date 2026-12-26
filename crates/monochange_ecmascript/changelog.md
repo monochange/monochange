@@ -4,6 +4,20 @@ All notable changes to this project will be documented in this file.
 
 This changelog is managed by [monochange](https://github.com/monochange/monochange).
 
+## [0.27.1](https://github.com/monochange/monochange/releases/tag/v0.27.1) (2026-12-26)
+
+### 🐛 Fixed
+
+#### Distinguish TypeScript refactors from breaking export changes
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #978](https://github.com/monochange/monochange/pull/978)
+
+Signature checks now report a new `readonly origin: string` field on a fully typed class as an addition. Edits to private helpers and typed method bodies no longer mark the entire class as modified. Moving a function behind a named export also preserves its original API when the analyzer can resolve the sibling module and verify the signature.
+
+For example, `diff_exported_symbols_between_snapshots` can now match `export function open(): void {}` with `export { open } from "./auth.ts"` when that file exports the same function signature. Unresolved targets still report a removal.
+
+For a fully typed class, the `class` signature now contains only the declaration and any explicit constructor, because public members have their own entries. Without a constructor it is reported as `export class Runner {}` whether or not the class has members, so adding a member does not also mark the class as modified.
+
 ## [0.27.0](https://github.com/monochange/monochange/releases/tag/v0.27.0) (2026-12-14)
 
 ### 🚀 Feature

@@ -1,0 +1,210 @@
+{
+	"title": "0.8.0",
+	"summary": [],
+	"sections": [
+		{
+			"title": "New",
+			"collapsed": false,
+			"entries": [
+				{
+					"summary": "Manage projects from your AI assistant",
+					"details_markdown": "Connect a compatible assistant to `https://monochange.dev/mcp` to see your projects, check user votes and review automatic improvement plans. Choose read access or allow your assistant to edit projects, respond to feedback and approve plans. Manage or revoke each connection under **Account and devices**.",
+					"change_type": "website_feature",
+					"bump": "minor",
+					"stream": "website",
+					"style": "compact",
+					"provenance": {
+						"source_path": ".changeset/cloud-tools-website.md",
+						"changeset_path": ".changeset/cloud-tools-website.md",
+						"change_owner": {
+							"label": "@ifiokjr",
+							"url": "https://github.com/ifiokjr"
+						},
+						"review_request": {
+							"label": "PR #974",
+							"url": "https://github.com/monochange/monochange/pull/974"
+						},
+						"introduced_commit": {
+							"label": "ec2f802",
+							"url": "https://github.com/monochange/monochange/commit/ec2f8027b6c22c30355a492726844ec81d2789f2"
+						}
+					}
+				},
+				{
+					"summary": "Repositories and account pages open without loading an app first",
+					"details_markdown": "The **Repositories and keys** and **Account and devices** pages now arrive ready to use. You can connect or revoke a device, save and link model keys, and sign out everywhere as soon as the page appears, even with JavaScript turned off.\n\nConnected devices now show the date when their access ends. Before, they showed a long number.",
+					"change_type": "website_feature",
+					"bump": "minor",
+					"stream": "website",
+					"style": "expanded",
+					"provenance": {
+						"source_path": ".changeset/website-account-pages.md",
+						"changeset_path": ".changeset/website-account-pages.md",
+						"change_owner": {
+							"label": "@ifiokjr",
+							"url": "https://github.com/ifiokjr"
+						},
+						"review_request": {
+							"label": "PR #993",
+							"url": "https://github.com/monochange/monochange/pull/993"
+						},
+						"introduced_commit": {
+							"label": "62b3e0d",
+							"url": "https://github.com/monochange/monochange/commit/62b3e0d5e6b68da5e924decde1bab9a7ca6b4b8e"
+						}
+					}
+				},
+				{
+					"summary": "Projects and feedback pages open right away and work without JavaScript",
+					"details_markdown": "The **Projects** pages, the feedback console, and every public feedback page now arrive ready to use. Before, your browser first had to download and start an app of more than half a megabyte.\n\nYou can create and edit projects, share feedback, vote, answer questions, and decide on requests even with JavaScript turned off. With it on, forms still answer in place, and the feedback form keeps its formatting buttons, its preview, and the hint about similar requests.",
+					"change_type": "website_feature",
+					"bump": "minor",
+					"stream": "website",
+					"style": "expanded",
+					"provenance": {
+						"source_path": ".changeset/website-projects-pages.md",
+						"changeset_path": ".changeset/website-projects-pages.md",
+						"change_owner": {
+							"label": "@ifiokjr",
+							"url": "https://github.com/ifiokjr"
+						},
+						"review_request": {
+							"label": "PR #993",
+							"url": "https://github.com/monochange/monochange/pull/993"
+						},
+						"introduced_commit": {
+							"label": "62b3e0d",
+							"url": "https://github.com/monochange/monochange/commit/62b3e0d5e6b68da5e924decde1bab9a7ca6b4b8e"
+						}
+					}
+				}
+			]
+		},
+		{
+			"title": "Improved",
+			"collapsed": false,
+			"entries": [
+				{
+					"summary": "Pages appear sooner",
+					"details_markdown": "Moving between pages on monochange.dev no longer waits for the site to recheck its styles, which is most noticeable on slow or distant connections. The dashboard and project pages show their layout before the rest of the page finishes downloading, and the documentation home page no longer downloads images it does not show.",
+					"change_type": "website_fix",
+					"bump": "patch",
+					"stream": "website",
+					"style": "compact",
+					"provenance": {
+						"source_path": ".changeset/faster-repeat-visits-website.md",
+						"changeset_path": ".changeset/faster-repeat-visits-website.md",
+						"change_owner": {
+							"label": "@ifiokjr",
+							"url": "https://github.com/ifiokjr"
+						},
+						"review_request": {
+							"label": "PR #989",
+							"url": "https://github.com/monochange/monochange/pull/989"
+						},
+						"introduced_commit": {
+							"label": "bb59649",
+							"url": "https://github.com/monochange/monochange/commit/bb596498ebb2aeead92d51c5854983e91888413f"
+						}
+					}
+				},
+				{
+					"summary": "Get a working release workflow from the frozen cuts setup",
+					"details_markdown": "The setup pull request for frozen release cuts now adds a workflow that can open, refresh, and release a cut. Your first cut opens without a manual run and contains your newest changes, and publishing works with GitHub's default repository settings for auto-merge. If your configuration has settings that would get in the way, the description says how to change them.\n\nThe prompt for coding agents contains the same workflow. For a repository with release cohorts, the pull request and the prompt say exactly what to change in your existing release workflow.\n\nIf you merged an earlier setup pull request, replace its workflow with the [current version](https://github.com/monochange/monochange/blob/main/examples/frozen-release-cuts/.github/workflows/release-cut.yml).",
+					"change_type": "website_fix",
+					"bump": "patch",
+					"stream": "website",
+					"style": "expanded",
+					"provenance": {
+						"source_path": ".changeset/hosted-cut-workflow-website.md",
+						"changeset_path": ".changeset/hosted-cut-workflow-website.md",
+						"change_owner": {
+							"label": "@ifiokjr",
+							"url": "https://github.com/ifiokjr"
+						},
+						"review_request": {
+							"label": "PR #1035",
+							"url": "https://github.com/monochange/monochange/pull/1035"
+						},
+						"introduced_commit": {
+							"label": "e50934a",
+							"url": "https://github.com/monochange/monochange/commit/e50934a41baf5fe71d2cafef983a5133b52dc41a"
+						}
+					}
+				},
+				{
+					"summary": "Switch one release cohort to frozen release cuts, not all of them",
+					"details_markdown": "If your repository has release cohorts, the frozen release cuts suggestion on your dashboard now asks which cohort to switch. The setup pull request changes only that one, and your other cohorts keep releasing as before. Until now it changed the setting that every cohort inherits.\n\n- **Choose the busy cohort yourself:** merges are counted for the whole repository, so monochange.dev can't tell which cohort they belong to. It makes no suggestion once one of your cohorts uses frozen cuts.\n- **Finish the setup in the pull request:** it leaves your workflows alone and lists the workflow and release branch changes that the cohort still needs. Run `monochange step validate` before you merge it, because older versions of monochange don't accept frozen cuts together with cohorts.\n- **Set up several cohorts side by side:** each one gets its own pull request.\n\nThe prompt for your coding agent follows the same rules. Nothing changes for repositories without cohorts.",
+					"change_type": "website_fix",
+					"bump": "patch",
+					"stream": "website",
+					"style": "expanded",
+					"provenance": {
+						"source_path": ".changeset/website-cohort-release-cuts.md",
+						"changeset_path": ".changeset/website-cohort-release-cuts.md",
+						"change_owner": {
+							"label": "@ifiokjr",
+							"url": "https://github.com/ifiokjr"
+						},
+						"review_request": {
+							"label": "PR #1031",
+							"url": "https://github.com/monochange/monochange/pull/1031"
+						},
+						"introduced_commit": {
+							"label": "6bff317",
+							"url": "https://github.com/monochange/monochange/commit/6bff317bbcc65b6cf4982e66005f9f3771512f4e"
+						}
+					}
+				},
+				{
+					"summary": "Mark feedback as shipped only when its own release is out",
+					"details_markdown": "If your repository has release cohorts, a release no longer marks feedback as shipped when the fix belongs to another cohort. People who voted for it hear about it once the release with the fix is published, with the right version and release notes.\n\n- **Publish with the next monochange version:** its GitHub releases say which pull requests they contain. Releases from older versions still mark all merged feedback in the repository as shipped.\n- **Add a changeset to each fix:** monochange.dev finds the release of a pull request through its changeset. Feedback fixed without one stays merged.\n\nNothing changes for repositories without cohorts.",
+					"change_type": "website_fix",
+					"bump": "patch",
+					"stream": "website",
+					"style": "expanded",
+					"provenance": {
+						"source_path": ".changeset/website-cohort-shipped-feedback.md",
+						"changeset_path": ".changeset/website-cohort-shipped-feedback.md",
+						"change_owner": {
+							"label": "@ifiokjr",
+							"url": "https://github.com/ifiokjr"
+						},
+						"review_request": {
+							"label": "PR #1034",
+							"url": "https://github.com/monochange/monochange/pull/1034"
+						},
+						"introduced_commit": {
+							"label": "789465a",
+							"url": "https://github.com/monochange/monochange/commit/789465afb4d78dee305eff15914ee508f0c8c9ce"
+						}
+					}
+				},
+				{
+					"summary": "Links that end in a slash open the right page",
+					"details_markdown": "Addresses such as `monochange.dev/install/` and `monochange.dev/pricing/` now take you to the same page without the slash. Before, the page they opened was missing the script behind its menus and theme switch.",
+					"change_type": "website_fix",
+					"bump": "patch",
+					"stream": "website",
+					"style": "compact",
+					"provenance": {
+						"source_path": ".changeset/website-trailing-slash.md",
+						"changeset_path": ".changeset/website-trailing-slash.md",
+						"change_owner": {
+							"label": "@ifiokjr",
+							"url": "https://github.com/ifiokjr"
+						},
+						"review_request": {
+							"label": "PR #992",
+							"url": "https://github.com/monochange/monochange/pull/992"
+						},
+						"introduced_commit": {
+							"label": "7bb0932",
+							"url": "https://github.com/monochange/monochange/commit/7bb093238f19673353fc5893b74c53ed5b594ff4"
+						}
+					}
+				}
+			]
+		}
+	]
+}
