@@ -1507,7 +1507,7 @@ dependencies = [
 
 [[package]]
 name = "monochange_extension_app"
-version = "0.2.5"
+version = "0.2.6"
 dependencies = [
  "js-sys",
  "leptoskit",
@@ -1523,7 +1523,7 @@ dependencies = [
 
 [[package]]
 name = "monochange_extension_shared"
-version = "0.2.5"
+version = "0.2.6"
 dependencies = [
  "monochange_shared",
  "serde",
@@ -1535,7 +1535,7 @@ dependencies = [
 
 [[package]]
 name = "monochange_shared"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "base64 0.22.1",
  "serde",
