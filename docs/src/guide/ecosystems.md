@@ -165,7 +165,7 @@ For Python projects, monochange infers package-manager commands instead of mutat
 
 Configuring `[ecosystems.python].lockfile_commands` overrides the inferred commands.
 
-Built-in Python publishing targets PyPI. monochange builds Python artifacts with `uv build --out-dir dist` and publishes them with `uv publish`, using `--trusted-publishing always` when trusted publishing is enabled and `--trusted-publishing never` otherwise. Placeholder publishing creates a minimal Hatchling project with a normalized module directory under `src/`.
+Built-in Python publishing targets PyPI. monochange builds Python artifacts with `uv build --out-dir dist` and publishes them with `uv publish`, using `--trusted-publishing always` when trusted publishing is enabled and `--trusted-publishing never` otherwise. Dry runs and readiness checks only run `uv build`. Placeholder publishing creates a minimal Hatchling project with a normalized module directory under `src/`.
 
 Example Python package configuration:
 
@@ -207,7 +207,7 @@ Go behavior:
 - release planning resolves each module's current version from the highest semantic version among repository tags matching its release owner's `version_format`, so `prepare` and `preview` can plan Go releases without a manifest version field
 - `go.sum` is treated as checksum data, not as a lockfile to patch directly
 - monochange infers `go mod tidy` when `go.mod` / `go.sum` changes need package-manager refreshes
-- built-in publishing creates VCS tags: root modules use `v1.2.3`, while submodules use path-prefixed tags such as `api/v1.2.3`
+- built-in publishing creates VCS tags: root modules use `v1.2.3`, while submodules use path-prefixed tags such as `api/v1.2.3`; dry runs and readiness checks only look the tag up with `git tag --list`
 - readiness and publish checks query the Go module proxy for `<module>/@v/<version>.info` visibility
 
 Example Go package configuration:

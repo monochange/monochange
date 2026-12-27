@@ -1,0 +1,55 @@
+---
+source: crates/monochange_integration_tests/tests/publish_dry_run.rs
+expression: "report[\"package_publish\"]"
+---
+{
+  "dry_run": true,
+  "mode": "release",
+  "packages": [
+    {
+      "command": "git tag --list api/v1.0.0",
+      "ecosystem": "go",
+      "message": "would publish api 1.0.0 to go_proxy",
+      "package": "go-api",
+      "placeholder": false,
+      "registry": "go_proxy",
+      "status": "planned",
+      "trusted_publishing": {
+        "environment": null,
+        "message": "trusted publishing disabled",
+        "repository": null,
+        "setup_url": null,
+        "status": "disabled",
+        "workflow": null
+      },
+      "version": "1.0.0"
+    },
+    {
+      "command": "sh -c uv build --out-dir dist",
+      "ecosystem": "python",
+      "message": "would publish python-app 1.0.0 to pypi",
+      "package": "python-app",
+      "placeholder": false,
+      "registry": "pypi",
+      "status": "planned",
+      "trusted_publishing": {
+        "environment": null,
+        "message": "trusted publishing disabled",
+        "repository": null,
+        "setup_url": null,
+        "status": "disabled",
+        "workflow": null
+      },
+      "version": "1.0.0"
+    }
+  ],
+  "summary": {
+    "already_exists": 0,
+    "blocked": 0,
+    "failed": 0,
+    "not_attempted": 0,
+    "planned": 2,
+    "published": 0,
+    "staged": 0
+  }
+}

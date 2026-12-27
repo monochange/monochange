@@ -1,0 +1,57 @@
+{
+	"schema_version": "0.12",
+	"kind": "monochange.releaseRecord",
+	"created_at": "2026-12-01T00:00:00Z",
+	"command": "release",
+	"version": "1.0.0",
+	"versions": {
+		"go-api": "1.0.0",
+		"python-app": "1.0.0"
+	},
+	"release_targets": [
+		{
+			"id": "go-api",
+			"kind": "package",
+			"version": "1.0.0",
+			"version_format": "namespaced",
+			"tag": true,
+			"release": true,
+			"tag_name": "go-api/v1.0.0",
+			"members": []
+		},
+		{
+			"id": "python-app",
+			"kind": "package",
+			"version": "1.0.0",
+			"version_format": "namespaced",
+			"tag": true,
+			"release": true,
+			"tag_name": "python-app/v1.0.0",
+			"members": []
+		}
+	],
+	"released_packages": ["go-api", "python-app"],
+	"changed_files": [],
+	"package_publications": [
+		{
+			"package": "go-api",
+			"ecosystem": "go",
+			"registry": "go_proxy",
+			"version": "1.0.0",
+			"mode": "builtin",
+			"trusted_publishing": { "enabled": false }
+		},
+		{
+			"package": "python-app",
+			"ecosystem": "python",
+			"registry": "pypi",
+			"version": "1.0.0",
+			"mode": "builtin",
+			"trusted_publishing": { "enabled": false }
+		}
+	],
+	"updated_changelogs": [],
+	"deleted_changesets": [],
+	"changesets": [],
+	"changelogs": []
+}

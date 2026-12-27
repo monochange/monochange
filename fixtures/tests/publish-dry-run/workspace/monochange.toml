@@ -1,0 +1,22 @@
+[source]
+provider = "github"
+owner = "example"
+repo = "publish-dry-run"
+
+[package.python-app]
+path = "python"
+type = "python"
+tag = true
+version_format = "namespaced"
+
+[package.python-app.publish]
+trusted_publishing = false
+
+[package.go-api]
+path = "api"
+type = "go"
+tag = true
+version_format = "namespaced"
+
+[package.go-api.publish]
+trusted_publishing = false
