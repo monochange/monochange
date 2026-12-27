@@ -3716,7 +3716,9 @@ impl PublishAdapter for PythonPublishAdapter {
 		Some(build_python_publish_command(request, &request.package_root))
 	}
 
-	fn append_dry_run_args(&self, _args: &mut Vec<String>) {}
+	fn append_dry_run_args(&self, args: &mut Vec<String>) {
+		append_publish_dry_run_args(args, RegistryKind::Pypi, true);
+	}
 
 	fn supported_providers(&self) -> Vec<CiProviderKind> {
 		vec![
@@ -3836,7 +3838,9 @@ impl PublishAdapter for GoPublishAdapter {
 		Some(build_go_publish_command(request))
 	}
 
-	fn append_dry_run_args(&self, _args: &mut Vec<String>) {}
+	fn append_dry_run_args(&self, args: &mut Vec<String>) {
+		append_publish_dry_run_args(args, RegistryKind::GoProxy, true);
+	}
 
 	fn supported_providers(&self) -> Vec<CiProviderKind> {
 		Vec::new()
@@ -3851,12 +3855,26 @@ impl PublishAdapter for GoPublishAdapter {
 	}
 }
 
+/// Turn the arguments of a publish command into ones that publish nothing.
+///
+/// Dry runs and readiness checks run the result, so every registry needs
+/// arguments that upload nothing and create no tag.
 pub fn append_publish_dry_run_args(args: &mut Vec<String>, registry: RegistryKind, dry_run: bool) {
 	if !dry_run {
 		return;
 	}
 
-	if registry == RegistryKind::Pypi || registry == RegistryKind::GoProxy {
+	// `uv publish` uploads, so a dry run only builds the distributions.
+	if registry == RegistryKind::Pypi {
+		*args = vec!["-c".to_string(), PYTHON_BUILD_SCRIPT.to_string()];
+
+		return;
+	}
+
+	// `git tag <name>` creates the tag; with `--list` it only looks it up.
+	if registry == RegistryKind::GoProxy {
+		args.insert(args.len().min(1), "--list".to_string());
+
 		return;
 	}
 
@@ -4028,6 +4046,8 @@ fn build_jsr_publish_command(cwd: &Path) -> CommandSpec {
 	}
 }
 
+const PYTHON_BUILD_SCRIPT: &str = "uv build --out-dir dist";
+
 fn build_python_publish_command(request: &PublishRequest, cwd: &Path) -> CommandSpec {
 	let trusted_publishing = if request.trusted_publishing.enabled {
 		"always"
@@ -4036,7 +4056,7 @@ fn build_python_publish_command(request: &PublishRequest, cwd: &Path) -> Command
 	};
 
 	let script = format!(
-		"uv build --out-dir dist && uv publish --trusted-publishing {trusted_publishing} dist/*"
+		"{PYTHON_BUILD_SCRIPT} && uv publish --trusted-publishing {trusted_publishing} dist/*"
 	);
 	CommandSpec {
 		program: "sh".to_string(),

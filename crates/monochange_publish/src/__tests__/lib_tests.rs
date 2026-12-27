@@ -2662,6 +2662,34 @@ fn maven_registry_response(
 }
 
 #[test]
+fn a_release_dry_run_never_runs_the_publish_command() {
+	for (registry, expected) in [
+		(
+			RegistryKind::CratesIo,
+			"publish --locked --manifest-path package.json --dry-run",
+		),
+		(RegistryKind::Npm, "publish --access public --dry-run"),
+		(RegistryKind::Jsr, "publish --dry-run"),
+		(RegistryKind::PubDev, "pub publish --dry-run"),
+		(RegistryKind::Pypi, "-c uv build --out-dir dist"),
+		(RegistryKind::GoProxy, "tag --list v1.0.0"),
+		(
+			RegistryKind::CocoaPodsTrunk,
+			"spec lint package.json --allow-warnings",
+		),
+		(
+			RegistryKind::MavenCentral,
+			"publishAndReleaseToMavenCentral --dry-run",
+		),
+	] {
+		let request = sample_publish_request_for_registry(registry);
+		let command = build_publish_command(&request, PackagePublishRunMode::Release, None, true);
+
+		assert_eq!(command.args.join(" "), expected, "{registry}");
+	}
+}
+
+#[test]
 fn cocoapods_adapter_covers_every_publish_method_directly() {
 	let builder = build_publish_command_builder();
 	let adapter = builder

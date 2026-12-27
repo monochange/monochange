@@ -1,0 +1,3 @@
+#!/bin/sh
+# Stand-in for uv: records its arguments and never contacts PyPI.
+printf '%s\n' "$*" >> "$MONOCHANGE_TEST_UV_LOG"

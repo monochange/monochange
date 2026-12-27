@@ -239,7 +239,7 @@ jobs:
         run: |
           set -euo pipefail
           cargo build --locked --all-features -p monochange --bin monochange
-          cargo test --locked --all-features -p monochange_integration_tests --test pub_dev_release_tags --test per_package_prerelease
+          cargo test --locked --all-features -p monochange_integration_tests --test pub_dev_release_tags --test per_package_prerelease --test publish_dry_run
 
       - name: verify client lockfiles before and after an app release
         run: |
