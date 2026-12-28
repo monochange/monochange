@@ -205,6 +205,7 @@ impl Surface {
 			Some(Self::Operation(body))
 		} else if (path.starts_with("/api/") && path != WEBHOOK_PATH)
 			|| path.starts_with("/oauth/")
+			|| path.starts_with("/auth/operator/")
 			|| path == "/mcp"
 		{
 			Some(Self::Rest)

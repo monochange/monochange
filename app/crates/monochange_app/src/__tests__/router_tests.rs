@@ -643,3 +643,36 @@ async fn existing_browser_login_can_inspect_grants_but_cannot_act_as_an_agent() 
 			.contains("/.well-known/oauth-protected-resource/mcp")
 	);
 }
+
+#[tokio::test]
+async fn operator_reads_require_cloud() {
+	let state = state().await;
+	let app = production_router(&state);
+	sql::query(
+		"INSERT INTO users (github_id, github_login, github_access_token) VALUES (101, 'alice', '')",
+	)
+	.execute(&state.db)
+	.await
+	.unwrap();
+	let login = monochange_app_api::create_token(&state.jwt_secret, 1, 101, "alice", 0).unwrap();
+	let cookie = format!("{}={login}", monochange_app_api::oauth::SESSION_COOKIE_NAME);
+	for path in [
+		"/auth/operator/summary",
+		"/auth/operator/accounts",
+		"/auth/operator/organizations",
+	] {
+		assert_eq!(get(&app, path).await.0, StatusCode::UNAUTHORIZED);
+		let response = app
+			.clone()
+			.oneshot(
+				Request::get(path)
+					.header("cookie", &cookie)
+					.body(Body::empty())
+					.unwrap(),
+			)
+			.await
+			.unwrap();
+		assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+		assert_eq!(response.headers()["cache-control"], "no-store");
+	}
+}

@@ -8,6 +8,7 @@
 pub mod book;
 pub mod cloud;
 pub mod links;
+mod operator;
 pub mod public_routes;
 pub mod rate_limit;
 pub mod router;

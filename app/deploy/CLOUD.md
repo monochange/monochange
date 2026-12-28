@@ -17,6 +17,14 @@ Cloud builds the repository's `Dockerfile` itself and stops a build after 60 min
 
 One server process holds everything: the pages, the leptoskit RPC operations, GitHub callbacks and webhooks, hosted releases, feedback, the [MCP server](MCP.md) and the automation worker. SQLite allows one writer, so `max` stays 1.
 
+## Inspect GitHub accounts and organizations
+
+Use **App users** and **App orgs** in the Cloud environment you want to inspect. Search by GitHub login, numeric GitHub ID or Cloud directory ID. Account search also accepts a stored email address. Lists return up to 50 entries, newest first. An account without a stored address appears by ID. Open it to see its GitHub login. The directory IDs encode the existing SQLite row IDs and stay stable when a login changes.
+
+Cloud supplies `LEPTOSKIT_PLATFORM_ISSUER` and `LEPTOSKIT_PLATFORM_AUDIENCE` for the release. The server requires a single-use platform token for the `read` operation on this deployment. Missing configuration disables access. Browser cookies, device tokens and MCP grants confer no operator access. The verifier records spent tokens as namespaced digests in the existing OAuth nonce table. There is no account import or additional sign-in configuration.
+
+The directory shows GitHub records and memberships stored in this environment, including personal installation owners. Production sync does not populate `organization_members`. An empty list means no membership is recorded locally. The app still checks access with GitHub, and the directory never infers a role from who installed the app. Accounts can exist before their first sign-in. The 30-day active count covers current client sessions only. Browser sessions are stateless. Activity, devices, MFA and organization setup details are unavailable. Cloud cannot impersonate users, end sessions, change roles or delete records. Manage access through the existing app and GitHub controls.
+
 ## Create the project
 
 Cloud is an [invite-only pilot](https://github.com/leptoskit/leptoskit/blob/main/docs/src/guide/cloud/billing.md#invite-only-clouds). Its free plan has room for `staging`. `production` needs a plan that allows custom domains, size `l` and servers that never sleep.

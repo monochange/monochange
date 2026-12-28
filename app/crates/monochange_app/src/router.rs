@@ -51,6 +51,20 @@ pub fn build_router(
 	rate_limit: crate::rate_limit::RateLimit,
 	static_assets: Arc<StaticAssets>,
 ) -> Router {
+	build_router_with_platform(
+		state,
+		rate_limit,
+		static_assets,
+		leptoskit_auth::Platform::from_env(),
+	)
+}
+
+pub(crate) fn build_router_with_platform(
+	state: &Arc<AppState>,
+	rate_limit: crate::rate_limit::RateLimit,
+	static_assets: Arc<StaticAssets>,
+	platform: Option<leptoskit_auth::Platform>,
+) -> Router {
 	let ssr_cache = Arc::new(crate::ssr_cache::SsrCache::new());
 	let asset_root = static_assets
 		.version()
@@ -83,6 +97,8 @@ pub fn build_router(
 			monochange_app_api::sessions::principal_middleware,
 		))
 		.layer(from_fn(crate::public_routes::pkg_cache_control))
+		// Cloud calls authenticate independently and must never touch a client session.
+		.merge(crate::operator::router(&state.db, platform))
 		.layer(from_fn_with_state(rate_limit, crate::rate_limit::limit));
 
 	Router::<()>::new()
