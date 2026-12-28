@@ -532,12 +532,17 @@ async fn build_report_from_publish_report(
 		let request = request_by_key.get(&key).copied();
 
 		let trust_readiness = match request {
-			Some(request) if context.requirements.any() => {
+			Some(request) if context.requirements.require_trusted_publisher => {
 				crate::trusted_publishing_readiness::check_configured_trusted_publishing_readiness(
 					context.root,
 					context.source,
 					request,
 					&env_map,
+				)
+			}
+			Some(request) if context.requirements.require_published => {
+				crate::trusted_publishing_readiness::check_published_only_trust_readiness(
+					request, &env_map,
 				)
 			}
 			Some(request) => {
@@ -845,6 +850,14 @@ async fn apply_strict_publish_requirements(
 
 			if check.status == PublishRequirementStatus::Blocked {
 				strict_blockers.push(check.message.clone());
+			} else if check.status == PublishRequirementStatus::Satisfied
+				&& package.trusted_publishing.as_ref().is_some_and(|trust| {
+					trust.status == TrustedPublishingReadinessStatus::ManualVerificationRequired
+				}) {
+				package.trusted_publishing = Some(TrustedPublishingReadiness {
+					status: TrustedPublishingReadinessStatus::Verified,
+					message: check.message.clone(),
+				});
 			}
 			trusted_publisher_check = Some(check);
 		}
@@ -1654,6 +1667,7 @@ fn trust_readiness_status_label(status: TrustedPublishingReadinessStatus) -> &'s
 		TrustedPublishingReadinessStatus::ManualVerificationRequired => {
 			"manual_verification_required"
 		}
+		TrustedPublishingReadinessStatus::Verified => "verified",
 		TrustedPublishingReadinessStatus::Blocked => "blocked",
 	}
 }

@@ -6,12 +6,14 @@ use monochange_core::PublishAttestationSettings;
 use monochange_core::PublishMode;
 use monochange_core::RegistryKind;
 use monochange_core::TrustedPublishingSettings;
+use monochange_publish::PublishReleaseTag;
 use monochange_publish::PublishRequest;
 use tempfile::TempDir;
 
 use super::*;
 use crate::trusted_publishing_readiness::TrustedPublishingReadinessStatus;
 use crate::trusted_publishing_readiness::check_configured_trusted_publishing_readiness;
+use crate::trusted_publishing_readiness::check_published_only_trust_readiness;
 use crate::trusted_publishing_readiness::check_trusted_publishing_readiness;
 use crate::trusted_publishing_readiness::trusted_publishing_project_blocker_message;
 
@@ -211,6 +213,47 @@ fn configured_trust_readiness_validates_configured_workflow_file_and_config() {
 	request.trusted_publishing.enabled = false;
 	let readiness =
 		check_configured_trusted_publishing_readiness(root.path(), None, &request, &env_map);
+	assert_eq!(readiness.status, TrustedPublishingReadinessStatus::Disabled);
+}
+
+#[test]
+fn published_only_trust_readiness_keeps_tag_check_without_workflow_oidc_or_token_settings() {
+	let root = tempfile::tempdir().unwrap();
+	let mut request = sample_request(RegistryKind::PubDev, &root);
+	let release_pr_env = BTreeMap::from([
+		("GITHUB_ACTIONS".to_string(), "true".to_string()),
+		(
+			"GITHUB_WORKFLOW_REF".to_string(),
+			"owner/repo/.github/workflows/release-pr.yml@refs/pull/42/merge".to_string(),
+		),
+	]);
+
+	let readiness = check_published_only_trust_readiness(&request, &release_pr_env);
+	assert_eq!(readiness.status, TrustedPublishingReadinessStatus::Blocked);
+	assert!(
+		readiness.message.contains("release tag"),
+		"{}",
+		readiness.message
+	);
+
+	request.release_tag = Some(PublishReleaseTag {
+		name: "pkg/v1.0.0".to_string(),
+	});
+	let readiness = check_published_only_trust_readiness(&request, &release_pr_env);
+	assert_eq!(
+		readiness.status,
+		TrustedPublishingReadinessStatus::ManualVerificationRequired
+	);
+	assert!(
+		readiness
+			.message
+			.contains("does not evaluate trusted publishing"),
+		"{}",
+		readiness.message
+	);
+
+	request.trusted_publishing.enabled = false;
+	let readiness = check_published_only_trust_readiness(&request, &release_pr_env);
 	assert_eq!(readiness.status, TrustedPublishingReadinessStatus::Disabled);
 }
 

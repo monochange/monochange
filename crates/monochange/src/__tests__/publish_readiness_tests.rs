@@ -995,6 +995,287 @@ async fn strict_require_published_checks_any_existing_version_and_fails_closed()
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn strict_require_published_ignores_trusted_publishing_workflow_oidc_and_token() {
+	let tempdir = tempfile::tempdir().unwrap_or_else(|error| panic!("tempdir: {error}"));
+	let root = tempdir.path();
+	let server = httpmock::MockServer::start();
+	let existing = server.mock(|when, then| {
+		when.method(httpmock::Method::GET)
+			.path("/api/v1/crates/core");
+		then.status(200).json_body(serde_json::json!({
+			"crate": {"id": "core", "max_version": "1.2.3"}
+		}));
+	});
+	let trusted_lookup = server.mock(|when, then| {
+		when.method(httpmock::Method::GET)
+			.path("/api/v1/trusted_publishing/github_configs");
+		then.status(500);
+	});
+	let mut request = strict_request(
+		"core",
+		"core",
+		RegistryKind::CratesIo,
+		Ecosystem::Cargo,
+		true,
+	);
+	request.trusted_publishing.repository = Some("owner/repo".to_string());
+	// No publish.trusted_publishing.workflow is configured, no workflow file
+	// exists on disk, and neither case exposes OIDC credentials or a token.
+	let report = package_publish::PackagePublishReport {
+		mode: package_publish::PackagePublishRunMode::Release,
+		dry_run: true,
+		packages: vec![strict_outcome(
+			&request,
+			package_publish::PackagePublishStatus::Planned,
+		)],
+	};
+	let client = monochange_publish::crates_io_trusted_publishing_client()
+		.unwrap_or_else(|error| panic!("client: {error}"));
+	let endpoints = strict_endpoints(&server);
+	let requirements = PublishReadinessRequirements {
+		require_published: true,
+		require_trusted_publisher: false,
+	};
+	let env_cases = [
+		("local", BTreeMap::new()),
+		(
+			"release PR without OIDC or token",
+			BTreeMap::from([
+				("GITHUB_ACTIONS".to_string(), "true".to_string()),
+				(
+					"GITHUB_WORKFLOW_REF".to_string(),
+					"owner/repo/.github/workflows/release-pr.yml@refs/pull/42/merge".to_string(),
+				),
+			]),
+		),
+	];
+
+	for (case, env_map) in env_cases {
+		let context = strict_context(
+			root,
+			vec![request.clone()],
+			env_map,
+			requirements,
+			Some((&client, &endpoints)),
+		);
+		let readiness = build_report_from_publish_report(
+			context,
+			sample_source(),
+			&report,
+			"fnv1a64:sample".to_string(),
+		)
+		.await
+		.unwrap();
+
+		assert_eq!(
+			readiness.status,
+			PublishReadinessGlobalStatus::Ready,
+			"{case}"
+		);
+		let package = &readiness.packages[0];
+		assert_eq!(
+			package.status,
+			PublishReadinessPackageStatus::Ready,
+			"{case}"
+		);
+		assert_eq!(
+			package.published.as_ref().expect("published check").status,
+			PublishRequirementStatus::Satisfied,
+			"{case}"
+		);
+		let trust = package
+			.trusted_publishing
+			.as_ref()
+			.expect("trusted publishing readiness");
+		assert_eq!(
+			trust.status,
+			TrustedPublishingReadinessStatus::ManualVerificationRequired,
+			"{case}: {}",
+			trust.message
+		);
+		assert!(
+			trust
+				.message
+				.contains("does not evaluate trusted publishing workflow"),
+			"{case}: {}",
+			trust.message
+		);
+		assert!(package.trusted_publisher.is_none(), "{case}");
+	}
+
+	assert_eq!(existing.calls(), 2);
+	assert_eq!(trusted_lookup.calls(), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn strict_trusted_publisher_match_reports_verified_without_other_trust_blocker() {
+	let tempdir = tempfile::tempdir().unwrap_or_else(|error| panic!("tempdir: {error}"));
+	let root = tempdir.path();
+	write_test_file(
+		root.join(".github/workflows/publish.yml"),
+		b"jobs:\n  publish:\n    environment: release\n",
+	);
+	let server = httpmock::MockServer::start();
+	let mut matching = server.mock(|when, then| {
+		when.method(httpmock::Method::GET)
+			.path("/api/v1/trusted_publishing/github_configs")
+			.query_param("crate", "core");
+		then.status(200)
+			.json_body(github_configs_response(vec![real_github_config(
+				"core",
+				"owner",
+				"repo",
+				"publish.yml",
+				Some("release"),
+			)]));
+	});
+	let mut request = strict_request(
+		"core",
+		"core",
+		RegistryKind::CratesIo,
+		Ecosystem::Cargo,
+		true,
+	);
+	request.trusted_publishing.repository = Some("owner/repo".to_string());
+	request.trusted_publishing.workflow = Some("publish.yml".to_string());
+	request.trusted_publishing.environment = Some("release".to_string());
+	let report = package_publish::PackagePublishReport {
+		mode: package_publish::PackagePublishRunMode::Release,
+		dry_run: true,
+		packages: vec![strict_outcome(
+			&request,
+			package_publish::PackagePublishStatus::Planned,
+		)],
+	};
+	let client = monochange_publish::crates_io_trusted_publishing_client()
+		.unwrap_or_else(|error| panic!("client: {error}"));
+	let endpoints = strict_endpoints(&server);
+	let context = strict_context(
+		root,
+		vec![request.clone()],
+		strict_env(),
+		PublishReadinessRequirements {
+			require_published: false,
+			require_trusted_publisher: true,
+		},
+		Some((&client, &endpoints)),
+	);
+
+	let readiness = build_report_from_publish_report(
+		context,
+		sample_source(),
+		&report,
+		"fnv1a64:sample".to_string(),
+	)
+	.await
+	.unwrap();
+
+	matching.assert();
+	assert_eq!(readiness.status, PublishReadinessGlobalStatus::Ready);
+	let package = &readiness.packages[0];
+	assert_eq!(package.status, PublishReadinessPackageStatus::Ready);
+	let trust = package
+		.trusted_publishing
+		.as_ref()
+		.expect("trusted publishing readiness");
+	assert_eq!(trust.status, TrustedPublishingReadinessStatus::Verified);
+	assert!(
+		trust
+			.message
+			.contains("crates.io trusted publisher for `core` matches"),
+		"{}",
+		trust.message
+	);
+	assert!(
+		!trust
+			.message
+			.contains("configured trusted publishing identity"),
+		"{}",
+		trust.message
+	);
+	assert_eq!(
+		package
+			.trusted_publisher
+			.as_ref()
+			.expect("trusted publisher check")
+			.status,
+		PublishRequirementStatus::Satisfied
+	);
+	let json = render_report(&readiness, OutputFormat::Json)
+		.unwrap_or_else(|error| panic!("json report: {error}"));
+	let parsed: serde_json::Value =
+		serde_json::from_str(json.trim()).unwrap_or_else(|error| panic!("parsed JSON: {error}"));
+	assert_eq!(
+		parsed["packages"][0]["trusted_publishing"]["status"],
+		"verified"
+	);
+	let text = render_report(&readiness, OutputFormat::Text)
+		.unwrap_or_else(|error| panic!("text report: {error}"));
+	assert!(
+		text.contains("core  verified  crates.io trusted publisher"),
+		"{text}"
+	);
+	matching.delete();
+
+	std::fs::remove_file(root.join(".github/workflows/publish.yml"))
+		.unwrap_or_else(|error| panic!("remove workflow: {error}"));
+	let matching_without_workflow = server.mock(|when, then| {
+		when.method(httpmock::Method::GET)
+			.path("/api/v1/trusted_publishing/github_configs")
+			.query_param("crate", "core");
+		then.status(200)
+			.json_body(github_configs_response(vec![real_github_config(
+				"core",
+				"owner",
+				"repo",
+				"publish.yml",
+				Some("release"),
+			)]));
+	});
+	let context = strict_context(
+		root,
+		vec![request],
+		strict_env(),
+		PublishReadinessRequirements {
+			require_published: false,
+			require_trusted_publisher: true,
+		},
+		Some((&client, &endpoints)),
+	);
+	let readiness = build_report_from_publish_report(
+		context,
+		sample_source(),
+		&report,
+		"fnv1a64:sample".to_string(),
+	)
+	.await
+	.unwrap();
+
+	matching_without_workflow.assert();
+	assert_eq!(readiness.status, PublishReadinessGlobalStatus::Blocked);
+	let package = &readiness.packages[0];
+	assert_eq!(package.status, PublishReadinessPackageStatus::Blocked);
+	assert_eq!(
+		package
+			.trusted_publisher
+			.as_ref()
+			.expect("trusted publisher check")
+			.status,
+		PublishRequirementStatus::Satisfied
+	);
+	let trust = package
+		.trusted_publishing
+		.as_ref()
+		.expect("trusted publishing readiness");
+	assert_eq!(trust.status, TrustedPublishingReadinessStatus::Blocked);
+	assert!(
+		trust.message.contains("does not exist"),
+		"{}",
+		trust.message
+	);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn strict_require_trusted_publisher_uses_configured_identity_not_runner_oidc() {
 	let tempdir = tempfile::tempdir().unwrap_or_else(|error| panic!("tempdir: {error}"));
 	let root = tempdir.path();
@@ -1229,12 +1510,12 @@ async fn strict_readiness_passes_on_release_pr_runner_without_oidc_and_fails_wro
 		.expect("trusted publishing readiness");
 	assert_eq!(
 		trust.status,
-		crate::trusted_publishing_readiness::TrustedPublishingReadinessStatus::ManualVerificationRequired
+		crate::trusted_publishing_readiness::TrustedPublishingReadinessStatus::Verified
 	);
 	assert!(
 		trust
 			.message
-			.contains("configured trusted publishing identity"),
+			.contains("crates.io trusted publisher for `core` matches"),
 		"{}",
 		trust.message
 	);

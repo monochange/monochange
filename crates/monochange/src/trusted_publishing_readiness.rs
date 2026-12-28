@@ -46,6 +46,7 @@ use serde::Serialize;
 pub(crate) enum TrustedPublishingReadinessStatus {
 	Disabled,
 	ManualVerificationRequired,
+	Verified,
 	Blocked,
 }
 
@@ -164,6 +165,40 @@ pub(crate) fn check_configured_trusted_publishing_readiness(
 		message: format!(
 			"configured trusted publishing identity is valid for {}; strict readiness uses the configured publish workflow and does not require the current runner OIDC identity",
 			format_manual_trust_context(&context)
+		),
+	}
+}
+
+/// Check trusted-publishing readiness for strict `--require-published` runs.
+///
+/// `--require-published` is independent of trusted-publishing workflow, OIDC,
+/// and token settings. Keep the tag-bound check because a trusted pub.dev
+/// package cannot publish without a release tag regardless of which strict
+/// flag requested readiness.
+pub(crate) fn check_published_only_trust_readiness(
+	request: &PublishRequest,
+	env_map: &BTreeMap<String, String>,
+) -> TrustedPublishingReadiness {
+	if !request.trusted_publishing.enabled {
+		return TrustedPublishingReadiness {
+			status: TrustedPublishingReadinessStatus::Disabled,
+			message: "trusted publishing is disabled; publishing will use registry tokens"
+				.to_string(),
+		};
+	}
+
+	if publish_is_tag_bound(request, env_map) && request.release_tag.is_none() {
+		return TrustedPublishingReadiness {
+			status: TrustedPublishingReadinessStatus::Blocked,
+			message: missing_release_tag_message(&request.package_id, None),
+		};
+	}
+
+	TrustedPublishingReadiness {
+		status: TrustedPublishingReadinessStatus::ManualVerificationRequired,
+		message: format!(
+			"`--require-published` checks registry publication state only and does not evaluate trusted publishing workflow, OIDC, or token settings; verify the registry-side trusted publishing setup at {}",
+			manual_setup_url(request)
 		),
 	}
 }
