@@ -65,8 +65,8 @@ RUN set -eu \
     && version="$(cat /leptoskit-cli-version)" \
     && arch="$(dpkg --print-architecture)" \
     && case "$arch" in \
-        amd64) target=x86_64-unknown-linux-musl; sha=436c4c0e5c511fc51cf9bb742703c5672de77754ed1ab204b417b64f3664d36f ;; \
-        arm64) target=aarch64-unknown-linux-musl; sha=6bf9f0537f796bd54f4f9b3006ad03a8ab131cb359d68f3efe06936ca806f093 ;; \
+        amd64) target=x86_64-unknown-linux-musl; sha=2596a88f88cd434d5bed6408b0700a2a5ead84c65d40504611248bdc3a8e2cc1 ;; \
+        arm64) target=aarch64-unknown-linux-musl; sha=4e1366655d1a8d2322f3f930fd88c0884e5fc80e3b2bc5ab5c89751daef122bb ;; \
         *) echo "unsupported architecture: $arch" >&2; exit 1 ;; \
     esac \
     && curl -fsSL "https://github.com/leptoskit/leptoskit/releases/download/v${version}/leptoskit-${target}-v${version}.tar.gz" -o /tmp/leptoskit.tar.gz \
