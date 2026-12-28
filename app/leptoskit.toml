@@ -71,6 +71,10 @@ targets = []
 [codepush]
 enabled = false
 
+# The server uses leptoskit_auth platform verification for Cloud operator reads.
+# GitHub OAuth and memberships stay in the app database. No auth pack or
+# second sign-in router is installed. See deploy/CLOUD.md.
+
 # The website owns the shared server, its storage and its MCP manifest.
 [db]
 dialect = "sqlite"

@@ -15,6 +15,7 @@ repository = "https://github.com/monochange/monochange"
 # the source. To upgrade, change these versions and the root
 # [workspace.metadata.bin] leptoskit_cli version together, then regenerate
 # every leptoskit lockfile in one deliberate change.
+leptoskit_auth = { version = "0.5.2", default-features = false, features = ["platform", "sqlite"] }
 leptoskit_axum = { version = "0.5.2", default-features = false }
 leptoskit_config = { version = "0.5.2", default-features = false }
 leptoskit_db = { version = "0.5.2", default-features = false, features = ["sqlite"] }
