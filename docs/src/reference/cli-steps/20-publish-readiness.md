@@ -26,16 +26,112 @@ It is especially useful for:
 - `package`: optional repeated package ids used to restrict the report
 - `output`: optional path for a JSON readiness artifact
 - `cross_cohort_dependencies`: `warn` (default) or `block`; what to do when a version required from another release cohort is not confirmed on its registry. It has no effect without `[cohort.*]`. See [Dependencies on other cohorts](#dependencies-on-other-cohorts)
+- `require_published`: default `false`; require every selected package to have at least one published version on its registry, including `0.0.0`. This check is independent of trusted publishing and blocks packages whose existence cannot be verified
+- `require_trusted_publisher`: default `false`; for every selected package with trusted publishing enabled, require a crates.io GitHub trusted-publisher record that matches the configured intended GitHub repository, workflow filename, and environment. It requires a scoped `CARGO_REGISTRY_TOKEN` and blocks unsupported registries, mismatches, missing records, and lookup failures
 
 ## Prerequisites
 
 `PublishReadiness` needs a release record from `CommitRelease` and any package-registry credentials or local tooling required to perform dry-run existence checks for the selected ecosystems.
+
+`--require-trusted-publisher` also needs `CARGO_REGISTRY_TOKEN` set to a dedicated crates.io API token with the `trusted_publishing` endpoint scope and access to the checked crates. That endpoint scope is privileged because it can manage publisher records, so use a tight crate scope and treat the token as a secret rather than assuming a read-only token scope exists.
 
 ## Side effects and outputs
 
 The step is read-only. It may contact registries for existence checks, but it does not publish package artifacts.
 
 When `output` is set, monochange writes a JSON readiness artifact that includes the release record commit, selected packages, package-set fingerprint, publish input fingerprint, the dependency-corrected `publish_order`, per-package trusted-publishing findings, and order findings. Re-run readiness if workspace configuration, manifests, lockfiles, or registry/tooling files change after the artifact was written.
+
+## Strict readiness checks
+
+By default, a blocked report still exits successfully so callers can inspect the artifact and choose their own gate. The strict flags opt into a failing exit without changing that default:
+
+- `--require-published` (step input `require_published = true`) requires every selected package to have any published registry version, including `0.0.0`. It reuses the package-existence probe for npm, crates.io, and pub.dev, independent of trusted publishing. A missing package, a registry that cannot be probed, or a failed lookup blocks the package.
+- `--require-trusted-publisher` (step input `require_trusted_publisher = true`) applies only to packages with trusted publishing enabled. It verifies the configured intended GitHub repository, workflow filename, and environment from `publish.trusted_publishing` and `[source]`, validates that the configured workflow file exists under `.github/workflows/`, and requires a matching crates.io GitHub trusted-publisher record from `https://crates.io/api/v1/trusted_publishing/github_configs?crate=<name>`. It never consults the current runner's OIDC identity, `GITHUB_WORKFLOW_REF`, or whether the current workflow matches the publish workflow, so strict readiness can run as a release pull request check. Registry records must contain the queried `crate` field and match the repository owner and name, workflow filename, and environment (including no environment); missing or mismatched crate names must fail closed. Packages with trusted publishing disabled are reported as `not_required`. Enabled trust on any other registry is unsupported and blocks; keep trusted publishing enabled and omit the strict flag or verify that registry's trusted publisher settings separately rather than disabling trust to satisfy this check.
+
+The crates.io lookup sends `CARGO_REGISTRY_TOKEN` only to that fixed first-party HTTPS endpoint, rejects redirects, ignores endpoint environment overrides, and paces requests at one per second. Failure responses never include the token or response bodies. Missing credentials, HTTP errors, malformed or missing `github_configs`, empty records, mismatched `crate` fields, mismatches, unsupported registries, and network failures all fail closed.
+
+When either flag is set and the report status is `blocked`, the command exits nonzero. It still renders the complete report—including JSON—to stdout and writes the `output` artifact before exiting. Each package records its strict results as `published` and `trusted_publisher` objects with `satisfied`, `not_required`, or `blocked` status, and the report records enabled flags as `require_published` and `require_trusted_publisher`.
+
+## Trusted workflow example
+
+Readiness validates publish commands with a dry run, which can execute package build scripts from the selected release tree. Run strict readiness only in a trusted workflow on a trusted release commit or tag, inside a protected environment, with least-privilege permissions. Never expose the crates.io token to arbitrary pull request code or untrusted forks. The readiness check does not forward registry credential environment variables to its dry-run subprocesses; keep the token secret scoped to this trusted job.
+
+```yaml
+name: Verify crates.io publish readiness
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    environment: release
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - name: Verify published baseline and trusted publishers
+        env:
+          # Privileged crates.io token scoped to trusted_publishing and the checked crates.
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CRATES_IO_TRUSTED_PUBLISHING_TOKEN }}
+        run: |
+          # Install the monochange CLI for the runner first, for example:
+          # npm install --global @monochange/cli
+          monochange publish readiness --from HEAD \
+            --require-published \
+            --require-trusted-publisher \
+            --format json \
+            --output .monochange/local/readiness.json
+```
+
+### Required release pull request check
+
+Strict readiness can be the required status check on a monochange release pull request because it verifies the configured publish workflow file and configured GitHub publisher identity instead of the pull request runner's OIDC identity or workflow file. The check still executes package build scripts during the publish dry run and needs the privileged scoped `CARGO_REGISTRY_TOKEN`, so enable it only for release pull requests from trusted automation in a protected environment:
+
+- Keep the job restricted to same-repository release pull requests from the trusted release bot and release label; fork pull requests and arbitrary contributor branches must not enter the job.
+- Store `CARGO_REGISTRY_TOKEN` as a secret on a protected GitHub environment, restrict that environment's deployment branches to release branches, and require reviewer approval. Do not store it as an open repository-wide secret.
+- Remember that `pull_request` workflows use workflow files from the pull request branch. Branch protection must keep release pull request branches writable only by trusted automation, and the environment gate must stop unreviewed code from receiving the token.
+- Make the `publish-readiness` job a required status check in branch protection. Never expose the token to `pull_request_target` checkout of untrusted PR code, fork pull requests, or workflows that untrusted contributors can edit.
+
+```yaml
+name: Verify release PR publish readiness
+
+on:
+  pull_request:
+    branches: ["release/**"]
+    types: [opened, synchronize, reopened, labeled]
+
+permissions:
+  contents: read
+
+jobs:
+  publish-readiness:
+    # Replace this with your trusted release bot identity, branch pattern, and label.
+    if: >-
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.user.login == 'monochange[bot]' &&
+      contains(github.event.pull_request.labels.*.name, 'release')
+    runs-on: ubuntu-latest
+    environment: publish-readiness
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - name: Require published baseline and matching crates.io trusted publisher
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CRATES_IO_TRUSTED_PUBLISHING_TOKEN }}
+        run: |
+          monochange publish readiness --from HEAD \
+            --require-published \
+            --require-trusted-publisher \
+            --format json \
+            --output .monochange/local/readiness.json
+```
 
 ## Trusted publishing checks
 
@@ -47,7 +143,9 @@ For every package with `publish.trusted_publishing = true`, the step verifies th
 - the package exists on npm, crates.io, or pub.dev, because those registries only accept trusted publishing for existing packages; unpublished packages are blocked with guidance to run `monochange publish placeholder` first
 - a pub.dev package that publishes with trusted publishing (no `PUB_TOKEN`) gets a release tag, because pub.dev only accepts the upload from a run on `refs/tags/<package tag>`; a package whose releases create no tag is blocked with guidance to set `tag = true` on the package or its group
 
-Findings are recorded per package as `disabled`, `verified`, `manual_verification_required`, or `blocked`. Registry-side trusted publisher entries cannot be read back without registry credentials, so existing packages surface as `manual_verification_required` with the registry setup URL instead of a hard block. Network lookup failures also stay non-blocking, keeping the step usable offline.
+Findings are recorded per package as `disabled`, `verified`, `manual_verification_required`, or `blocked`. Registry-side trusted publisher entries cannot be read back without registry credentials by default, so existing packages surface as `manual_verification_required` with the registry setup URL instead of a hard block. Network lookup failures also stay non-blocking by default, keeping the step usable offline. Opt into registry-side confirmation with [`--require-trusted-publisher`](#strict-readiness-checks).
+
+In strict mode, readiness instead validates the configured publisher workflow file on disk from `publish.trusted_publishing` and `[source]`. It does not require the current GitHub runner's OIDC identity or require the current workflow to match the publish workflow, which is what makes strict readiness usable as the trusted release pull request gate described above.
 
 ## Packages published from another tag
 
@@ -99,6 +197,7 @@ What the check covers:
 ```bash
 monochange publish readiness --from HEAD
 monochange publish readiness --from HEAD --cross-cohort-dependencies block
+monochange publish readiness --from HEAD --require-published --require-trusted-publisher --output .monochange/local/readiness.json
 monochange publish readiness --from HEAD --output .monochange/local/readiness.json
 monochange publish readiness --from v1.2.3 --package core --format json
 ```

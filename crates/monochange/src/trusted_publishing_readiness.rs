@@ -22,6 +22,8 @@ use std::path::Path;
 
 use monochange_core::PublishRegistry;
 use monochange_core::SourceConfiguration;
+use monochange_github::format_manual_trust_context;
+use monochange_github::resolve_configured_github_trust_context;
 use monochange_github::resolve_github_trust_context;
 use monochange_publish::CiProviderKind;
 use monochange_publish::Client;
@@ -98,6 +100,72 @@ pub(crate) async fn check_trusted_publishing_readiness(
 	}
 
 	registry_probe(request, registry_transport).await
+}
+
+/// Check trusted-publishing configuration for strict readiness.
+///
+/// Strict readiness can run as a release pull request check, where the current
+/// runner is not the publish job and may expose neither OIDC credentials nor
+/// the publish workflow. Resolve the intended GitHub trust context from
+/// configuration only, resolve the configured workflow file on disk, and leave
+/// registry-side trust checks to strict readiness. This never inspects the
+/// current runner's OIDC identity or workflow ref.
+pub(crate) fn check_configured_trusted_publishing_readiness(
+	root: &Path,
+	source: Option<&SourceConfiguration>,
+	request: &PublishRequest,
+	env_map: &BTreeMap<String, String>,
+) -> TrustedPublishingReadiness {
+	if !request.trusted_publishing.enabled {
+		return TrustedPublishingReadiness {
+			status: TrustedPublishingReadinessStatus::Disabled,
+			message: "trusted publishing is disabled; publishing will use registry tokens"
+				.to_string(),
+		};
+	}
+
+	// The registry only accepts the package from a run on its release tag,
+	// so without a tag no publish run can succeed.
+	if publish_is_tag_bound(request, env_map) && request.release_tag.is_none() {
+		return TrustedPublishingReadiness {
+			status: TrustedPublishingReadinessStatus::Blocked,
+			message: missing_release_tag_message(&request.package_id, None),
+		};
+	}
+
+	let context = match resolve_configured_github_trust_context(source, &request.trusted_publishing)
+	{
+		Ok(context) => context,
+		Err(error) => {
+			return TrustedPublishingReadiness {
+				status: TrustedPublishingReadinessStatus::Blocked,
+				message: format!("trusted publishing setup is incomplete: {error}"),
+			};
+		}
+	};
+
+	let workflow_path = root
+		.join(".github")
+		.join("workflows")
+		.join(&context.workflow);
+	if !workflow_path.is_file() {
+		return TrustedPublishingReadiness {
+			status: TrustedPublishingReadinessStatus::Blocked,
+			message: format!(
+				"trusted publishing workflow `{}` does not exist at {}; fix `publish.trusted_publishing.workflow`",
+				context.workflow,
+				workflow_path.display()
+			),
+		};
+	}
+
+	TrustedPublishingReadiness {
+		status: TrustedPublishingReadinessStatus::ManualVerificationRequired,
+		message: format!(
+			"configured trusted publishing identity is valid for {}; strict readiness uses the configured publish workflow and does not require the current runner OIDC identity",
+			format_manual_trust_context(&context)
+		),
+	}
 }
 
 /// Run the registry-side probe, degrading to a manual-verification finding

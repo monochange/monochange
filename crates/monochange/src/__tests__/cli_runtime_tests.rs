@@ -1833,6 +1833,8 @@ async fn publish_rate_limit_selected_package_ids_uses_readiness_artifact_for_pub
 		publish_order: Vec::new(),
 		order_findings: Vec::new(),
 		cross_cohort_dependencies: None,
+		require_published: false,
+		require_trusted_publisher: false,
 	};
 	let inputs = BTreeMap::from([(
 		"readiness".to_string(),

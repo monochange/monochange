@@ -11,6 +11,7 @@ use tempfile::TempDir;
 
 use super::*;
 use crate::trusted_publishing_readiness::TrustedPublishingReadinessStatus;
+use crate::trusted_publishing_readiness::check_configured_trusted_publishing_readiness;
 use crate::trusted_publishing_readiness::check_trusted_publishing_readiness;
 use crate::trusted_publishing_readiness::trusted_publishing_project_blocker_message;
 
@@ -104,6 +105,113 @@ async fn incomplete_ci_identity_blocks_in_ci() {
 
 	assert_eq!(readiness.status, TrustedPublishingReadinessStatus::Blocked);
 	assert!(readiness.message.contains("incomplete"));
+}
+
+#[test]
+fn configured_trust_readiness_uses_configured_workflow_without_runner_oidc() {
+	let root = tempfile::tempdir().unwrap();
+	std::fs::create_dir_all(root.path().join(".github/workflows")).unwrap();
+	std::fs::write(
+		root.path().join(".github/workflows/publish.yml"),
+		"jobs: {}\n",
+	)
+	.unwrap();
+	let mut request = sample_request(RegistryKind::CratesIo, &root);
+	request.trusted_publishing.repository = Some("owner/repo".to_string());
+	request.trusted_publishing.workflow = Some("publish.yml".to_string());
+	request.trusted_publishing.environment = Some("release".to_string());
+	let env_map = BTreeMap::from([
+		("GITHUB_ACTIONS".to_string(), "true".to_string()),
+		(
+			"GITHUB_WORKFLOW_REF".to_string(),
+			"owner/repo/.github/workflows/release-pr.yml@refs/pull/42/merge".to_string(),
+		),
+	]);
+
+	let readiness =
+		check_configured_trusted_publishing_readiness(root.path(), None, &request, &env_map);
+
+	assert_eq!(
+		readiness.status,
+		TrustedPublishingReadinessStatus::ManualVerificationRequired
+	);
+	assert!(
+		readiness
+			.message
+			.contains("configured trusted publishing identity"),
+		"{}",
+		readiness.message
+	);
+	assert!(
+		readiness.message.contains("publish.yml"),
+		"{}",
+		readiness.message
+	);
+	assert!(
+		readiness.message.contains("owner/repo"),
+		"{}",
+		readiness.message
+	);
+	assert!(
+		readiness
+			.message
+			.contains("does not require the current runner OIDC"),
+		"{}",
+		readiness.message
+	);
+}
+
+#[test]
+fn configured_trust_readiness_validates_configured_workflow_file_and_config() {
+	let root = tempfile::tempdir().unwrap();
+	let mut request = sample_request(RegistryKind::CratesIo, &root);
+	request.trusted_publishing.repository = Some("owner/repo".to_string());
+	request.trusted_publishing.workflow = Some("publish.yml".to_string());
+
+	let readiness = check_configured_trusted_publishing_readiness(
+		root.path(),
+		None,
+		&request,
+		&BTreeMap::new(),
+	);
+	assert_eq!(readiness.status, TrustedPublishingReadinessStatus::Blocked);
+	assert!(
+		readiness.message.contains("does not exist"),
+		"{}",
+		readiness.message
+	);
+
+	std::fs::create_dir_all(root.path().join(".github/workflows")).unwrap();
+	std::fs::write(
+		root.path().join(".github/workflows/publish.yml"),
+		"jobs: {}\n",
+	)
+	.unwrap();
+	request.trusted_publishing.workflow = None;
+	let env_map = BTreeMap::from([(
+		"GITHUB_WORKFLOW_REF".to_string(),
+		"owner/repo/.github/workflows/release-pr.yml@refs/pull/42/merge".to_string(),
+	)]);
+	let readiness =
+		check_configured_trusted_publishing_readiness(root.path(), None, &request, &env_map);
+	assert_eq!(readiness.status, TrustedPublishingReadinessStatus::Blocked);
+	assert!(
+		readiness
+			.message
+			.contains("publish.trusted_publishing.workflow"),
+		"{}",
+		readiness.message
+	);
+	assert!(
+		readiness.message.contains("GITHUB_WORKFLOW_REF"),
+		"{}",
+		readiness.message
+	);
+
+	request.trusted_publishing.enabled = false;
+	let readiness =
+		check_configured_trusted_publishing_readiness(root.path(), None, &request, &env_map);
+	assert_eq!(readiness.status, TrustedPublishingReadinessStatus::Disabled);
 }
 
 #[tokio::test(flavor = "multi_thread")]

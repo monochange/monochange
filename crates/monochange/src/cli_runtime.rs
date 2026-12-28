@@ -4166,6 +4166,11 @@ async fn execute_publish_readiness_step(
 		cross_cohort_dependencies: cohort_fence::CrossCohortDependencyCheck::parse(
 			dependency_check.as_deref(),
 		)?,
+		require_published: boolean_step_input(state.step_inputs, "require_published"),
+		require_trusted_publisher: boolean_step_input(
+			state.step_inputs,
+			"require_trusted_publisher",
+		),
 	};
 
 	Ok(Some(

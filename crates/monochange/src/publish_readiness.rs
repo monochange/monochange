@@ -7,13 +7,18 @@ use std::path::PathBuf;
 
 use monochange_config::LoadedWorkspaceConfiguration;
 use monochange_core::Ecosystem;
+use monochange_core::GitHubTrustContext;
 use monochange_core::MonochangeError;
 use monochange_core::MonochangeResult;
 use monochange_core::PackagePublicationTarget;
 use monochange_core::PackageType;
+use monochange_core::RegistryKind;
 use monochange_core::ReleaseRecordDiscovery;
 use monochange_core::SourceConfiguration;
 use monochange_core::WorkspaceConfiguration;
+use monochange_github::resolve_configured_github_trust_context;
+use monochange_publish::CratesIoGitHubTrustedPublisher;
+use monochange_publish::CratesIoTrustedPublishingClient;
 use serde::Deserialize;
 use serde::Serialize;
 
@@ -44,6 +49,35 @@ pub(crate) struct PublishReadinessOptions {
 	pub format: OutputFormat,
 	pub output: Option<PathBuf>,
 	pub cross_cohort_dependencies: CrossCohortDependencyCheck,
+	pub require_published: bool,
+	pub require_trusted_publisher: bool,
+}
+
+#[derive(Debug, Clone, Copy, Default, Eq, PartialEq)]
+struct PublishReadinessRequirements {
+	require_published: bool,
+	require_trusted_publisher: bool,
+}
+
+impl PublishReadinessRequirements {
+	fn any(self) -> bool {
+		self.require_published || self.require_trusted_publisher
+	}
+}
+
+#[derive(Debug, Clone, Copy, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum PublishRequirementStatus {
+	Satisfied,
+	NotRequired,
+	Blocked,
+}
+
+#[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) struct PublishRequirementCheck {
+	pub status: PublishRequirementStatus,
+	pub message: String,
 }
 
 #[derive(Debug, Clone, Copy, Eq, PartialEq, Serialize, Deserialize)]
@@ -73,6 +107,10 @@ pub(crate) struct PublishReadinessPackage {
 	pub message: String,
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub trusted_publishing: Option<TrustedPublishingReadiness>,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub published: Option<PublishRequirementCheck>,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub trusted_publisher: Option<PublishRequirementCheck>,
 }
 
 #[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize)]
@@ -126,6 +164,10 @@ pub(crate) struct PublishReadinessReport {
 	/// workspace declares no cohorts.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub cross_cohort_dependencies: Option<CrossCohortDependencyCheck>,
+	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
+	pub require_published: bool,
+	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
+	pub require_trusted_publisher: bool,
 }
 
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
@@ -148,12 +190,17 @@ pub(crate) async fn run_publish_readiness(
 	loaded: &LoadedWorkspaceConfiguration,
 	options: &PublishReadinessOptions,
 ) -> MonochangeResult<String> {
+	let requirements = PublishReadinessRequirements {
+		require_published: options.require_published,
+		require_trusted_publisher: options.require_trusted_publisher,
+	};
 	let report = build_publish_readiness_report(
 		root,
 		loaded,
 		&options.from,
 		&options.selected_packages,
 		Some(options.cross_cohort_dependencies),
+		requirements,
 	)
 	.await?;
 	options
@@ -161,7 +208,37 @@ pub(crate) async fn run_publish_readiness(
 		.as_deref()
 		.map(|output| write_report_artifact(output, &report))
 		.transpose()?;
-	render_report(&report, options.format)
+	let rendered = render_report(&report, options.format)?;
+	strict_readiness_exit(requirements, &report, rendered)
+}
+
+fn strict_readiness_exit(
+	requirements: PublishReadinessRequirements,
+	report: &PublishReadinessReport,
+	rendered: String,
+) -> MonochangeResult<String> {
+	if !requirements.any() || report.status != PublishReadinessGlobalStatus::Blocked {
+		return Ok(rendered);
+	}
+
+	let unresolved = report
+		.packages
+		.iter()
+		.filter(|package| {
+			matches!(
+				package.status,
+				PublishReadinessPackageStatus::Blocked | PublishReadinessPackageStatus::Unsupported
+			)
+		})
+		.count();
+	let packages = plural(report.packages.len(), "package", "packages");
+
+	Err(MonochangeError::Reported {
+		output: rendered,
+		diagnostic: format!(
+			"publish readiness is blocked: {unresolved} unresolved out of {packages}; resolve the per-package findings and rerun"
+		),
+	})
 }
 
 /// Return the packages that both `artifact_path` and a fresh check call ready,
@@ -239,6 +316,7 @@ async fn build_publish_readiness_report(
 	from: &str,
 	selected_packages: &BTreeSet<String>,
 	dependency_check: Option<CrossCohortDependencyCheck>,
+	requirements: PublishReadinessRequirements,
 ) -> MonochangeResult<PublishReadinessReport> {
 	let configuration = &loaded.configuration;
 	let discovery = discover_newest_release_record(root, from)
@@ -278,6 +356,7 @@ async fn build_publish_readiness_report(
 			env_map: monochange_publish::current_env_map(),
 			registry_transport: None,
 			cross_cohort: dependency_check.map(|check| (loaded, check)),
+			requirements,
 		},
 		source_from_discovery(&discovery),
 		&publish_report,
@@ -332,6 +411,7 @@ async fn build_publish_readiness_report_for_publish(
 				env_map: monochange_publish::current_env_map(),
 				registry_transport: None,
 				cross_cohort: dependency_check.map(|check| (loaded, check)),
+				requirements: PublishReadinessRequirements::default(),
 			},
 			source,
 			&publish_report,
@@ -340,7 +420,15 @@ async fn build_publish_readiness_report_for_publish(
 		.await;
 	}
 
-	build_publish_readiness_report(root, loaded, "HEAD", selected_packages, dependency_check).await
+	build_publish_readiness_report(
+		root,
+		loaded,
+		"HEAD",
+		selected_packages,
+		dependency_check,
+		PublishReadinessRequirements::default(),
+	)
+	.await
 }
 
 /// Rebuild the dependency-corrected publish requests the dry-run used so
@@ -409,6 +497,8 @@ struct ReportBuildContext<'a> {
 	/// Cohort ownership and what to do about versions that other cohorts have
 	/// not published; `None` skips the check.
 	cross_cohort: Option<(&'a LoadedWorkspaceConfiguration, CrossCohortDependencyCheck)>,
+	/// Opt-in strict readiness requirements that block and fail closed.
+	requirements: PublishReadinessRequirements,
 }
 
 async fn build_report_from_publish_report(
@@ -442,6 +532,14 @@ async fn build_report_from_publish_report(
 		let request = request_by_key.get(&key).copied();
 
 		let trust_readiness = match request {
+			Some(request) if context.requirements.any() => {
+				crate::trusted_publishing_readiness::check_configured_trusted_publishing_readiness(
+					context.root,
+					context.source,
+					request,
+					&env_map,
+				)
+			}
 			Some(request) => {
 				crate::trusted_publishing_readiness::check_trusted_publishing_readiness(
 					context.root,
@@ -473,6 +571,8 @@ async fn build_report_from_publish_report(
 			},
 
 			trusted_publishing: Some(trust_readiness),
+			published: None,
+			trusted_publisher: None,
 		});
 	}
 
@@ -516,6 +616,10 @@ async fn build_report_from_publish_report(
 
 	apply_order_findings(&mut packages, &order_findings);
 
+	if context.requirements.any() {
+		apply_strict_publish_requirements(&context, &env_map, &request_by_key, &mut packages).await;
+	}
+
 	let status = if packages.iter().any(|package| {
 		matches!(
 			package.status,
@@ -541,6 +645,8 @@ async fn build_report_from_publish_report(
 		publish_order,
 		order_findings,
 		cross_cohort_dependencies: cross_cohort.map(|(_, check)| check),
+		require_published: context.requirements.require_published,
+		require_trusted_publisher: context.requirements.require_trusted_publisher,
 	})
 }
 
@@ -634,6 +740,325 @@ fn apply_order_findings(
 			package.message.clone_from(&finding.message);
 		}
 	}
+}
+
+async fn apply_strict_publish_requirements(
+	context: &ReportBuildContext<'_>,
+	env_map: &BTreeMap<String, String>,
+	request_by_key: &BTreeMap<(String, String, String), &monochange_publish::PublishRequest>,
+	packages: &mut [PublishReadinessPackage],
+) {
+	let requirements = context.requirements;
+	let mut pinned_probe_client = None;
+	let mut probe_client_error = None;
+	let mut pinned_probe_endpoints = None;
+
+	if requirements.require_published && context.registry_transport.is_none() {
+		match monochange_publish::registry_client() {
+			Ok(client) => pinned_probe_client = Some(client),
+			// patch-coverage:ignore-start -- registry client build failure requires a broken TLS/network environment.
+			Err(error) => probe_client_error = Some(error.render()),
+			// patch-coverage:ignore-end
+		}
+		pinned_probe_endpoints = Some(monochange_publish::RegistryEndpoints::from_env());
+	}
+
+	let probe_client = context
+		.registry_transport
+		.map(|(client, _)| client)
+		.or(pinned_probe_client.as_ref());
+	let probe_endpoints = context
+		.registry_transport
+		.map(|(_, endpoints)| endpoints)
+		.or(pinned_probe_endpoints.as_ref());
+	let mut trusted_publisher_client = requirements
+		.require_trusted_publisher
+		.then(|| build_trusted_publisher_client(context, env_map));
+
+	for package in packages.iter_mut() {
+		let request = request_by_key
+			.get(&publish_request_key(
+				&package.package,
+				&package.registry,
+				&package.version,
+			))
+			.copied();
+		let mut strict_blockers = Vec::new();
+		let mut published_check = None;
+		let mut trusted_publisher_check = None;
+
+		if requirements.require_published {
+			let check = match request {
+				Some(request) => {
+					check_published_requirement(
+						package,
+						request,
+						probe_client,
+						probe_endpoints,
+						probe_client_error.as_deref(),
+					)
+					.await
+				}
+				None => {
+					blocked_requirement(format!(
+						"no publish request was found for `{}` {} on {}; readiness could not verify that the package has a published registry version",
+						package.package, package.version, package.registry
+					))
+				}
+			};
+
+			if check.status == PublishRequirementStatus::Blocked {
+				strict_blockers.push(check.message.clone());
+			}
+			published_check = Some(check);
+		}
+
+		if requirements.require_trusted_publisher {
+			let check = match request {
+				None => {
+					blocked_requirement(format!(
+						"no publish request was found for `{}`; readiness could not verify its trusted publisher configuration",
+						package.package
+					))
+				}
+				Some(request) => {
+					match trusted_publisher_client.as_mut() {
+						Some(Ok(client)) => {
+							check_trusted_publisher_requirement(context, request, client).await
+						}
+						// patch-coverage:ignore-start -- HTTP client initialization failure requires a broken TLS/network environment.
+						Some(Err(error)) => {
+							blocked_requirement(format!(
+								"trusted publisher could not be verified for `{}`: {error}",
+								package.package
+							))
+						}
+						None => {
+							blocked_requirement(format!(
+								"trusted publisher lookup is unavailable for `{}`",
+								package.package
+							))
+						} // patch-coverage:ignore-end
+					}
+				}
+			};
+
+			if check.status == PublishRequirementStatus::Blocked {
+				strict_blockers.push(check.message.clone());
+			}
+			trusted_publisher_check = Some(check);
+		}
+
+		if !strict_blockers.is_empty() {
+			let mut messages = Vec::with_capacity(strict_blockers.len() + 1);
+			if package.status == PublishReadinessPackageStatus::Blocked
+				&& !package.message.is_empty()
+			{
+				messages.push(package.message.clone());
+			}
+			for blocker in strict_blockers {
+				if !messages.contains(&blocker) {
+					messages.push(blocker);
+				}
+			}
+			package.status = PublishReadinessPackageStatus::Blocked;
+			package.message = messages.join("; ");
+		}
+		package.published = published_check;
+		package.trusted_publisher = trusted_publisher_check;
+	}
+}
+
+fn build_trusted_publisher_client(
+	context: &ReportBuildContext<'_>,
+	env_map: &BTreeMap<String, String>,
+) -> Result<CratesIoTrustedPublishingClient, String> {
+	match context.registry_transport {
+		// Injected transport is test-only; production always uses the fixed
+		// first-party endpoint in `first_party`, ignoring registry endpoint
+		// environment overrides.
+		Some((client, endpoints)) => {
+			Ok(CratesIoTrustedPublishingClient::with_transport(
+				client.clone(),
+				endpoints.crates_io_api.clone(),
+				env_map,
+			)
+			.with_min_interval(std::time::Duration::ZERO))
+		}
+		None => {
+			CratesIoTrustedPublishingClient::first_party(env_map).map_err(|error| error.render())
+		}
+	}
+}
+
+async fn check_published_requirement(
+	package: &PublishReadinessPackage,
+	request: &monochange_publish::PublishRequest,
+	client: Option<&monochange_publish::Client>,
+	endpoints: Option<&monochange_publish::RegistryEndpoints>,
+	client_error: Option<&str>,
+) -> PublishRequirementCheck {
+	let (Some(client), Some(endpoints)) = (client, endpoints) else {
+		return blocked_requirement(format!(
+			"could not verify that `{}` has a published version on {}: {}",
+			package.package,
+			package.registry,
+			client_error.unwrap_or("registry transport is unavailable")
+		));
+	};
+
+	match monochange_publish::registry_package_exists_with_transport(request, client, endpoints)
+		.await
+	{
+		Ok(Some(true)) => {
+			satisfied_requirement(format!(
+				"`{}` has at least one published version on {} (0.0.0 counts)",
+				package.package, package.registry
+			))
+		}
+		Ok(Some(false)) => {
+			blocked_requirement(format!(
+				"`{}` has no published version on {} (0.0.0 counts); run `monochange publish placeholder` for this release, then rerun `monochange publish readiness --from HEAD --require-published --output <PATH>`",
+				package.package, package.registry
+			))
+		}
+		Ok(None) => {
+			blocked_requirement(format!(
+				"`{}` publishes to {}, which `--require-published` cannot verify through monochange's package-existence probe; supported registries are npm, crates.io, and pub.dev",
+				package.package, package.registry
+			))
+		}
+		Err(error) => {
+			blocked_requirement(format!(
+				"could not verify whether `{}` has a published version on {}: {}; rerun when the registry responds",
+				package.package,
+				package.registry,
+				error.render()
+			))
+		}
+	}
+}
+
+async fn check_trusted_publisher_requirement(
+	context: &ReportBuildContext<'_>,
+	request: &monochange_publish::PublishRequest,
+	client: &mut CratesIoTrustedPublishingClient,
+) -> PublishRequirementCheck {
+	let package = &request.package_id;
+
+	if !request.trusted_publishing.enabled {
+		return requirement_check(
+			PublishRequirementStatus::NotRequired,
+			format!(
+				"trusted publishing is disabled for `{package}`; no trusted publisher configuration is required"
+			),
+		);
+	}
+
+	if request.registry != RegistryKind::CratesIo {
+		return blocked_requirement(format!(
+			"`{package}` enables trusted publishing for {}, but `--require-trusted-publisher` can confirm registry-side trusted publishers only for crates.io; keep trusted publishing enabled and verify that registry's trusted publisher settings separately, or omit `--require-trusted-publisher` for this selection",
+			request.registry
+		));
+	}
+
+	let expected = match resolve_configured_github_trust_context(
+		context.source,
+		&request.trusted_publishing,
+	) {
+		Ok(expected) => expected,
+		Err(error) => {
+			return blocked_requirement(format!(
+				"trusted publisher could not be verified for `{package}`: {error}"
+			));
+		}
+	};
+
+	let configs = match client.github_configs(&request.package_name).await {
+		Ok(configs) => configs,
+		Err(error) => {
+			return blocked_requirement(format!(
+				"trusted publisher could not be verified for `{package}`: {}",
+				error.render()
+			));
+		}
+	};
+
+	if configs
+		.iter()
+		.any(|config| crates_io_github_trusted_publisher_matches(config, &expected))
+	{
+		return satisfied_requirement(format!(
+			"crates.io trusted publisher for `{package}` matches {}",
+			format_trust_context(&expected)
+		));
+	}
+
+	let count = configs.len();
+	blocked_requirement(format!(
+		"crates.io trusted publisher for `{package}` does not match {}; found {count} configured trusted publisher(s) for the crate. Update the Trusted Publishing settings at https://crates.io/crates/{}/settings so repository owner and name, workflow filename, and environment match; strict verification never uses the current runner's OIDC identity",
+		format_trust_context(&expected),
+		request.package_name
+	))
+}
+
+fn crates_io_github_trusted_publisher_matches(
+	config: &CratesIoGitHubTrustedPublisher,
+	expected: &GitHubTrustContext,
+) -> bool {
+	let Some((owner, repository)) = expected.repository.split_once('/') else {
+		return false;
+	};
+
+	config.repository_owner.eq_ignore_ascii_case(owner)
+		&& config.repository_name.eq_ignore_ascii_case(repository)
+		&& config.workflow_filename == expected.workflow
+		&& trusted_publisher_environment_matches(
+			config.environment.as_deref(),
+			expected.environment.as_deref(),
+		)
+}
+
+fn trusted_publisher_environment_matches(registry: Option<&str>, expected: Option<&str>) -> bool {
+	let normalize = |value: Option<&str>| {
+		value
+			.map(str::trim)
+			.filter(|value| !value.is_empty())
+			.map(str::to_string)
+	};
+
+	match (normalize(registry), normalize(expected)) {
+		(None, None) => true,
+		(Some(registry), Some(expected)) => registry.eq_ignore_ascii_case(&expected),
+		_ => false,
+	}
+}
+
+fn format_trust_context(context: &GitHubTrustContext) -> String {
+	let mut rendered = format!(
+		"repository `{}` and workflow `{}`",
+		context.repository, context.workflow
+	);
+
+	if let Some(environment) = &context.environment {
+		let _ = write!(rendered, " and environment `{environment}`");
+	} else {
+		rendered.push_str(" and no environment");
+	}
+
+	rendered
+}
+
+fn requirement_check(status: PublishRequirementStatus, message: String) -> PublishRequirementCheck {
+	PublishRequirementCheck { status, message }
+}
+
+fn blocked_requirement(message: String) -> PublishRequirementCheck {
+	requirement_check(PublishRequirementStatus::Blocked, message)
+}
+
+fn satisfied_requirement(message: String) -> PublishRequirementCheck {
+	requirement_check(PublishRequirementStatus::Satisfied, message)
 }
 
 fn source_from_discovery(discovery: &ReleaseRecordDiscovery) -> PublishReadinessSource<'_> {

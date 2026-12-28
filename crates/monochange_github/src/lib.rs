@@ -4066,6 +4066,69 @@ pub fn trusted_publishing_identity_error(
 	))
 }
 
+/// Resolve the intended GitHub trusted-publishing identity from configuration.
+///
+/// Strict readiness verification compares registry-side trusted publishers with
+/// the configured publish identity, never with the current runner's
+/// `GITHUB_REPOSITORY`, `GITHUB_WORKFLOW_REF`, or `GITHUB_JOB`, because a pull
+/// request runner is not the publish run.
+///
+/// # Errors
+///
+/// Returns [`MonochangeError::Config`] when the repository or workflow cannot
+/// be determined from configuration, or the repository is not `owner/repo`.
+pub fn resolve_configured_github_trust_context(
+	source: Option<&SourceConfiguration>,
+	trust: &TrustedPublishingSettings,
+) -> MonochangeResult<GitHubTrustContext> {
+	let repository = trust
+		.repository
+		.as_deref()
+		.map(str::trim)
+		.filter(|repository| !repository.is_empty())
+		.map(ToString::to_string)
+		.or_else(|| source.map(|source| format!("{}/{}", source.owner, source.repo)))
+		.ok_or_else(|| {
+			MonochangeError::Config(
+				"trusted publishing could not determine the intended GitHub repository from configuration; set `publish.trusted_publishing.repository` or `[source]`"
+					.to_string(),
+			)
+		})?;
+	let (owner, repo) = repository
+		.split_once('/')
+		.filter(|(owner, repo)| {
+			!owner.is_empty() && !owner.contains('/') && !repo.is_empty() && !repo.contains('/')
+		})
+		.ok_or_else(|| {
+			MonochangeError::Config(format!(
+				"trusted publishing repository `{repository}` is not in `owner/repo` form; set `publish.trusted_publishing.repository`"
+			))
+		})?;
+	let workflow = trust
+		.workflow
+		.as_deref()
+		.map(str::trim)
+		.filter(|workflow| !workflow.is_empty())
+		.ok_or_else(|| {
+			MonochangeError::Config(
+				"trusted publishing could not determine the intended GitHub workflow from configuration; set `publish.trusted_publishing.workflow` (strict verification does not use the current runner's GITHUB_WORKFLOW_REF)"
+					.to_string(),
+			)
+		})?;
+	let environment = trust
+		.environment
+		.as_deref()
+		.map(str::trim)
+		.filter(|environment| !environment.is_empty())
+		.map(ToString::to_string);
+
+	Ok(GitHubTrustContext {
+		repository: format!("{owner}/{repo}"),
+		workflow: workflow.to_string(),
+		environment,
+	})
+}
+
 pub fn resolve_github_trust_context(
 	root: &Path,
 	source: Option<&SourceConfiguration>,

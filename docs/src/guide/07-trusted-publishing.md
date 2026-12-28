@@ -363,10 +363,21 @@ jobs:
 
 If you configure an environment on crates.io, the GitHub job must use the same environment name.
 
+### Verify the registry-side configuration
+
+`monochange publish readiness --require-trusted-publisher` confirms the GitHub trusted-publisher record stored on crates.io for every trust-enabled crates.io package in the release. It compares the registry's repository owner, repository name, workflow filename, and environment against the intended identity configured through `publish.trusted_publishing` and `[source]`; it never uses the current pull request runner's OIDC identity. Set `publish.trusted_publishing.workflow` (and `environment` when you use one) explicitly when you rely on strict verification.
+
+The check needs `CARGO_REGISTRY_TOKEN` set to a dedicated crates.io API token scoped to the `trusted_publishing` endpoint and the checked crates. That endpoint scope is privileged because it can manage publisher records, so treat the token as a secret and do not assume a read-only token scope. It calls only the fixed first-party `https://crates.io/api/v1/trusted_publishing/github_configs` endpoint over HTTPS, refuses redirects, ignores registry endpoint environment overrides, and paces requests at one per second. The response must identify the queried crate in its `crate` field; missing, malformed, mismatched, unsupported, or failed records all fail closed with per-package diagnostics, and response bodies and tokens are never included in logs or reports.
+
+Strict readiness resolves the configured workflow file on disk from `publish.trusted_publishing` and `[source]`; it does not require the current GitHub runner's OIDC identity or require the current workflow to match the publish workflow. That lets it act as a required release pull request check on a trusted release PR from trusted automation, while the normal release publish still enforces the real publish-time OIDC identity. Add `--require-published` when the release must also have an existing published crates.io version (`0.0.0` counts), regardless of trusted publishing. Strict readiness still performs the normal dry-run validation, which can execute package build scripts from the selected release tree, and it exits nonzero while keeping the rendered report and `--output` artifact when blocked.
+
+Run it only in a trusted context: same-repository release pull requests from your trusted automation, in a protected GitHub environment whose secret is exposed only after approval and whose deployment branches are restricted, with branch protection preventing untrusted edits to the release PR workflow and code. Never give the crates.io token to arbitrary pull request code, fork pull requests, or untrusted `pull_request_target` checkouts. The readiness dry run does not forward registry credential environment variables to its subprocesses. See the [`PublishReadiness` reference](../reference/cli-steps/20-publish-readiness.md#required-release-pull-request-check) for the complete flags, required release PR workflow example, and exit behavior.
+
 ### monochange notes
 
 - monochange does not create the `crates.io` trusted-publisher record for you yet.
 - monochange preflights the GitHub repository/workflow/environment context it expects for manual registries and reports when one of those values still needs to be set explicitly in config.
+- `monochange publish readiness --require-trusted-publisher` verifies the crates.io registry-side trusted-publisher record with a dedicated scoped API token (`trusted_publishing` is a privileged endpoint scope); without that opt-in, registry-side enrollment still requires manual review.
 - Once the registry-side configuration exists, monochange can publish with the temporary token exposed by `rust-lang/crates-io-auth-action@v1`.
 - crates.io issues a short-lived publish token; the current docs describe these tokens as expiring after 30 minutes.
 - Use a specific workflow filename and, when needed, a protected GitHub environment to reduce the publish attack surface.
