@@ -291,23 +291,75 @@ impl ::leptoskit_router::Render for Route {
 	#[allow(clippy::too_many_lines, reason = "one match arm for each route")]
 	fn render(&self, _navigation: &Navigation) -> ::leptoskit_router::__private::Element {
 		match self {
-			Self::Index => ::leptoskit_router::__private::IntoView::into_view(index::page()),
-			Self::Account => ::leptoskit_router::__private::IntoView::into_view(account::page()),
+			Self::Index => {
+				::leptoskit_router::__private::IntoView::into_view(
+					::leptoskit_router::__private::on_page(0, || {
+						::leptoskit_router::__private::IntoView::into_view(index::page())
+					}),
+				)
+			}
+			Self::Account => {
+				::leptoskit_router::__private::IntoView::into_view(
+					::leptoskit_router::__private::on_page(1, || {
+						::leptoskit_router::__private::IntoView::into_view(account::page())
+					}),
+				)
+			}
 			Self::BookChapter(_) => {
-				::leptoskit_router::__private::IntoView::into_view(book::chapter::page())
+				::leptoskit_router::__private::IntoView::into_view(
+					::leptoskit_router::__private::on_page(2, || {
+						::leptoskit_router::__private::IntoView::into_view(book::chapter::page())
+					}),
+				)
 			}
 			Self::Changelog => {
-				::leptoskit_router::__private::IntoView::into_view(changelog::page())
+				::leptoskit_router::__private::IntoView::into_view(
+					::leptoskit_router::__private::on_page(3, || {
+						::leptoskit_router::__private::IntoView::into_view(changelog::page())
+					}),
+				)
 			}
-			Self::Connect(_) => ::leptoskit_router::__private::IntoView::into_view(connect::page()),
+			Self::Connect(_) => {
+				::leptoskit_router::__private::IntoView::into_view(
+					::leptoskit_router::__private::on_page(4, || {
+						::leptoskit_router::__private::IntoView::into_view(connect::page())
+					}),
+				)
+			}
 			Self::Workspace(_) => {
-				::leptoskit_router::__private::IntoView::into_view(dashboard::index::page())
+				::leptoskit_router::__private::IntoView::into_view(
+					::leptoskit_router::__private::on_page(5, || {
+						::leptoskit_router::__private::IntoView::into_view(dashboard::index::page())
+					}),
+				)
 			}
-			Self::Install => ::leptoskit_router::__private::IntoView::into_view(install::page()),
-			Self::SignIn(_) => ::leptoskit_router::__private::IntoView::into_view(login::page()),
-			Self::Pricing => ::leptoskit_router::__private::IntoView::into_view(pricing::page()),
+			Self::Install => {
+				::leptoskit_router::__private::IntoView::into_view(
+					::leptoskit_router::__private::on_page(6, || {
+						::leptoskit_router::__private::IntoView::into_view(install::page())
+					}),
+				)
+			}
+			Self::SignIn(_) => {
+				::leptoskit_router::__private::IntoView::into_view(
+					::leptoskit_router::__private::on_page(7, || {
+						::leptoskit_router::__private::IntoView::into_view(login::page())
+					}),
+				)
+			}
+			Self::Pricing => {
+				::leptoskit_router::__private::IntoView::into_view(
+					::leptoskit_router::__private::on_page(8, || {
+						::leptoskit_router::__private::IntoView::into_view(pricing::page())
+					}),
+				)
+			}
 			Self::AuthCallback(_) => {
-				::leptoskit_router::__private::IntoView::into_view(auth::callback::page())
+				::leptoskit_router::__private::IntoView::into_view(
+					::leptoskit_router::__private::on_page(9, || {
+						::leptoskit_router::__private::IntoView::into_view(auth::callback::page())
+					}),
+				)
 			}
 		}
 	}
