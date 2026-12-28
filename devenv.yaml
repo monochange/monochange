@@ -51,6 +51,13 @@ inputs:
         follows: nixpkgs
   ifiokjr-nixpkgs:
     url: github:ifiokjr/nixpkgs
+  # Pin the released monochange CLI separately so ifiokjr-nixpkgs keeps the
+  # mbx, mdt, monostyle and pnpm versions used by this repository.
+  monochange:
+    url: github:ifiokjr/nixpkgs/9674b3678e2123536d1635949adaf98bdd4e3c1f
+    inputs:
+      nixpkgs:
+        follows: ifiokjr-nixpkgs/nixpkgs
   nixpkgs:
     url: github:NixOS/nixpkgs/nixpkgs-unstable
   rust-overlay:
