@@ -1985,6 +1985,7 @@ Frozen-cut sync notes:
 				r"Examples:
   monochange publish readiness --from HEAD --output .monochange/local/readiness.json
   monochange publish readiness --from HEAD --cross-cohort-dependencies block
+  monochange publish readiness --from HEAD --require-published --require-trusted-publisher --output .monochange/local/readiness.json
   monochange publish placeholder
   monochange step plan-publish-rate-limits --readiness .monochange/local/readiness.json --format json
   monochange publish packages --dry-run
@@ -1993,6 +1994,7 @@ Frozen-cut sync notes:
 Publishing notes:
   - Prefer `monochange publish readiness`, `monochange publish placeholder`, and `monochange publish packages`.
   - Keep transient readiness and publish artifacts under `.monochange/local/`.
+  - Run strict readiness checks only in trusted workflows on trusted release trees; they can execute package build scripts and need a scoped `CARGO_REGISTRY_TOKEN`.
   - Run `monochange skill read multi-package-publishing` and `monochange skill read trusted-publishing` for full guidance.",
 			)
 		}

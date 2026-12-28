@@ -6107,6 +6107,81 @@ fn latest_policy_sends_make_latest_on_every_release_write() {
 }
 
 #[test]
+fn configured_trust_context_uses_source_without_runner_fallback() {
+	let source = sample_source(None);
+	let trust = TrustedPublishingSettings {
+		workflow: Some("publish.yml".to_string()),
+		environment: Some("release".to_string()),
+		..TrustedPublishingSettings::default()
+	};
+
+	let context = resolve_configured_github_trust_context(Some(&source), &trust)
+		.unwrap_or_else(|error| panic!("configured trust context: {error}"));
+
+	assert_eq!(context.repository, "ifiokjr/monochange");
+	assert_eq!(context.workflow, "publish.yml");
+	assert_eq!(context.environment.as_deref(), Some("release"));
+}
+
+#[test]
+fn configured_trust_context_requires_repository_workflow_and_valid_owner_repo() {
+	let error = resolve_configured_github_trust_context(
+		None,
+		&TrustedPublishingSettings {
+			workflow: Some("publish.yml".to_string()),
+			..TrustedPublishingSettings::default()
+		},
+	)
+	.expect_err("missing repository should fail")
+	.to_string();
+	assert!(error.contains("repository"), "{error}");
+
+	let error = resolve_configured_github_trust_context(
+		None,
+		&TrustedPublishingSettings {
+			repository: Some("acme/widgets".to_string()),
+			workflow: None,
+			..TrustedPublishingSettings::default()
+		},
+	)
+	.expect_err("missing workflow should fail")
+	.to_string();
+	assert!(
+		error.contains("publish.trusted_publishing.workflow"),
+		"{error}"
+	);
+	assert!(error.contains("GITHUB_WORKFLOW_REF"), "{error}");
+
+	for repository in ["acme", "/widgets", "acme/", "acme/team/widgets"] {
+		let error = resolve_configured_github_trust_context(
+			None,
+			&TrustedPublishingSettings {
+				repository: Some(repository.to_string()),
+				workflow: Some("publish.yml".to_string()),
+				..TrustedPublishingSettings::default()
+			},
+		)
+		.expect_err("invalid repository should fail")
+		.to_string();
+		assert!(error.contains("owner/repo"), "{repository}: {error}");
+	}
+
+	let context = resolve_configured_github_trust_context(
+		None,
+		&TrustedPublishingSettings {
+			repository: Some(" acme/widgets ".to_string()),
+			workflow: Some(" publish.yml ".to_string()),
+			environment: Some("   ".to_string()),
+			..TrustedPublishingSettings::default()
+		},
+	)
+	.unwrap_or_else(|error| panic!("trimmed configured trust context: {error}"));
+	assert_eq!(context.repository, "acme/widgets");
+	assert_eq!(context.workflow, "publish.yml");
+	assert_eq!(context.environment, None);
+}
+
+#[test]
 fn release_payload_omits_make_latest_without_a_policy() {
 	let payload = |make_latest| {
 		serde_json::json!(GitHubReleasePayload {

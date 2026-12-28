@@ -5212,6 +5212,8 @@ impl CliStepDefinition {
 					"package",
 					"output",
 					"cross_cohort_dependencies",
+					"require_published",
+					"require_trusted_publisher",
 				])
 			}
 			Self::TagRelease { .. } => Some(&["from", "format", "push"]),
@@ -5463,6 +5465,9 @@ impl CliStepDefinition {
 					"from" => Some(CliInputKind::String),
 					"package" => Some(CliInputKind::StringList),
 					"output" => Some(CliInputKind::Path),
+					"require_published" | "require_trusted_publisher" => {
+						Some(CliInputKind::Boolean)
+					}
 					_ => None,
 				}
 			}
@@ -5581,6 +5586,12 @@ fn step_input_help_text(name: &str) -> &'static str {
 		"output" => "Write the complete result to this path",
 		"cross_cohort_dependencies" => {
 			"Whether to warn about (default) or block packages that need a version another release cohort has not published"
+		}
+		"require_published" => {
+			"Require every selected package to have a published registry version (0.0.0 counts), blocking and exiting nonzero otherwise"
+		}
+		"require_trusted_publisher" => {
+			"Require every trust-enabled package to match its crates.io GitHub trusted publisher, blocking and exiting nonzero otherwise"
 		}
 		"group" => "Limit the operation to one or more version-group ids",
 		"ecosystem" => "Limit the operation to one or more package ecosystems",

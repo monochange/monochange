@@ -964,6 +964,45 @@ fn process_command_executor_kills_command_exceeding_timeout() {
 	assert!(error.to_string().contains("timed out after"));
 }
 
+#[test]
+fn dry_run_process_executor_scrubs_publish_credentials_from_children() {
+	let root = tempfile::tempdir().unwrap_or_else(|error| panic!("tempdir: {error}"));
+	let spec = CommandSpec {
+		program: "sh".to_string(),
+		args: vec![
+			"-c".to_string(),
+			"printf '%s:%s' \"${CARGO_REGISTRY_TOKEN:-missing}\" \"${NPM_TOKEN:-missing}\""
+				.to_string(),
+		],
+		cwd: root.path().to_path_buf(),
+		env: BTreeMap::from([
+			(
+				"CARGO_REGISTRY_TOKEN".to_string(),
+				"dummy-cargo-secret".to_string(),
+			),
+			("NPM_TOKEN".to_string(), "dummy-npm-secret".to_string()),
+		]),
+		timeout: Some(Duration::from_secs(5)),
+	};
+
+	let captured = ProcessCommandExecutor::new(false)
+		.run(&spec)
+		.unwrap_or_else(|error| panic!("captured command: {error}"));
+	assert_eq!(captured.stdout, "dummy-cargo-secret:dummy-npm-secret");
+
+	let scrubbed = ProcessCommandExecutor::new(false)
+		.without_publish_credentials()
+		.run(&spec)
+		.unwrap_or_else(|error| panic!("scrubbed captured command: {error}"));
+	assert_eq!(scrubbed.stdout, "missing:missing");
+
+	let scrubbed_streaming = ProcessCommandExecutor::new(true)
+		.without_publish_credentials()
+		.run(&spec)
+		.unwrap_or_else(|error| panic!("scrubbed streaming command: {error}"));
+	assert_eq!(scrubbed_streaming.stdout, "missing:missing");
+}
+
 /// A pub.dev trusted-publishing request released under `tag`.
 fn tag_bound_request(package: &str, tag: Option<&str>) -> PublishRequest {
 	let mut request = pub_dev_publish_request(package);

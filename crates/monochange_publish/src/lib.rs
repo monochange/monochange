@@ -68,10 +68,18 @@ use tempfile::TempDir;
 use tracing::info;
 use urlencoding::encode;
 
+mod crates_io_trusted_publishing;
 pub mod oidc;
 mod rate_limit_errors;
 mod rate_limits;
 
+pub use crates_io_trusted_publishing::CARGO_REGISTRY_TOKEN_ENV;
+pub use crates_io_trusted_publishing::CRATES_IO_TRUSTED_PUBLISHING_API_BASE;
+pub use crates_io_trusted_publishing::CRATES_IO_TRUSTED_PUBLISHING_MIN_INTERVAL;
+pub use crates_io_trusted_publishing::CratesIoGitHubTrustedPublisher;
+pub use crates_io_trusted_publishing::CratesIoRequestPacer;
+pub use crates_io_trusted_publishing::CratesIoTrustedPublishingClient;
+pub use crates_io_trusted_publishing::crates_io_trusted_publishing_client;
 pub use oidc::ACTIONS_ID_TOKEN_REQUEST_TOKEN_ENV;
 pub use oidc::ACTIONS_ID_TOKEN_REQUEST_URL_ENV;
 pub use oidc::ActionsOidcContext;
@@ -1192,6 +1200,9 @@ pub async fn execute_publish_requests_with_process(
 	let endpoints = RegistryEndpoints::from_env();
 	let client = registry_client()?;
 	let mut executor = ProcessCommandExecutor::new(false);
+	if dry_run {
+		executor = executor.without_publish_credentials();
+	}
 	try_execute_publish_requests_with_progress(
 		root,
 		source,
@@ -1262,6 +1273,9 @@ pub async fn try_execute_publish_requests_with_process_and_progress(
 	})?;
 	// patch-coverage:ignore-end
 	let mut executor = ProcessCommandExecutor::new(false);
+	if dry_run {
+		executor = executor.without_publish_credentials();
+	}
 	try_execute_publish_requests_with_progress(
 		root,
 		source,
@@ -2446,12 +2460,26 @@ pub trait CommandExecutor {
 
 pub struct ProcessCommandExecutor {
 	stream_output: bool,
+	scrub_publish_credentials: bool,
 }
 
 impl ProcessCommandExecutor {
 	#[must_use]
 	pub fn new(stream_output: bool) -> Self {
-		Self { stream_output }
+		Self {
+			stream_output,
+			scrub_publish_credentials: false,
+		}
+	}
+
+	/// Remove registry credential variables from child processes.
+	///
+	/// Dry-run commands validate the package command without uploading, so
+	/// package build scripts must not inherit tokens used by readiness checks.
+	#[must_use]
+	pub fn without_publish_credentials(mut self) -> Self {
+		self.scrub_publish_credentials = true;
+		self
 	}
 }
 
@@ -2464,14 +2492,17 @@ impl CommandExecutor for ProcessCommandExecutor {
 				.is_some_and(|value| value == "true");
 
 		if stream_output {
-			return run_streaming_process_command(spec);
+			return run_streaming_process_command(spec, self.scrub_publish_credentials);
 		}
 
-		run_captured_process_command(spec)
+		run_captured_process_command(spec, self.scrub_publish_credentials)
 	}
 }
 
-fn run_captured_process_command(spec: &CommandSpec) -> MonochangeResult<CommandOutput> {
+fn run_captured_process_command(
+	spec: &CommandSpec,
+	scrub_publish_credentials: bool,
+) -> MonochangeResult<CommandOutput> {
 	use std::process::Command;
 
 	let mut command = Command::new(&spec.program);
@@ -2482,6 +2513,9 @@ fn run_captured_process_command(spec: &CommandSpec) -> MonochangeResult<CommandO
 		.stdin(Stdio::null())
 		.stdout(Stdio::piped())
 		.stderr(Stdio::piped());
+	if scrub_publish_credentials {
+		remove_publish_credential_env(&mut command, &spec.env);
+	}
 	let mut child = command.spawn().map_err(|error| {
 		MonochangeError::Io(format!(
 			"failed to run `{}` in {}: {error}",
@@ -2511,7 +2545,10 @@ fn run_captured_process_command(spec: &CommandSpec) -> MonochangeResult<CommandO
 	})
 }
 
-fn run_streaming_process_command(spec: &CommandSpec) -> MonochangeResult<CommandOutput> {
+fn run_streaming_process_command(
+	spec: &CommandSpec,
+	scrub_publish_credentials: bool,
+) -> MonochangeResult<CommandOutput> {
 	use std::process::Command;
 
 	let mut command = Command::new(&spec.program);
@@ -2522,6 +2559,9 @@ fn run_streaming_process_command(spec: &CommandSpec) -> MonochangeResult<Command
 		.stdin(Stdio::null())
 		.stdout(Stdio::piped())
 		.stderr(Stdio::piped());
+	if scrub_publish_credentials {
+		remove_publish_credential_env(&mut command, &spec.env);
+	}
 	let mut child = command
 		.spawn()
 		.map_err(|error| process_command_error(spec, "run", &error))?;
@@ -2545,6 +2585,39 @@ fn run_streaming_process_command(spec: &CommandSpec) -> MonochangeResult<Command
 		stdout: String::from_utf8_lossy(&stdout).trim().to_string(),
 		stderr: String::from_utf8_lossy(&stderr).trim().to_string(),
 	})
+}
+
+fn remove_publish_credential_env(
+	command: &mut std::process::Command,
+	spec_env: &BTreeMap<String, String>,
+) {
+	for (key, _) in env::vars_os() {
+		if key.to_str().is_some_and(is_publish_credential_env_key) {
+			command.env_remove(key);
+		}
+	}
+
+	for key in spec_env
+		.keys()
+		.filter(|key| is_publish_credential_env_key(key))
+	{
+		command.env_remove(key);
+	}
+}
+
+fn is_publish_credential_env_key(key: &str) -> bool {
+	is_forbidden_npm_token_env_key(key)
+		|| matches!(
+			key,
+			"CARGO_REGISTRY_TOKEN"
+				| "PUB_TOKEN"
+				| "UV_PUBLISH_TOKEN"
+				| "TWINE_PASSWORD"
+				| "PYPI_API_TOKEN"
+				| "GEM_HOST_API_KEY"
+				| "COCOAPODS_TRUNK_TOKEN"
+				| "CARGO_REGISTRIES_CRATES_IO_TOKEN"
+		) || (key.starts_with("CARGO_REGISTRIES_") && key.ends_with("_TOKEN"))
 }
 
 fn wait_child_with_timeout(
@@ -3607,7 +3680,7 @@ impl PublishAdapter for CargoPublishAdapter {
 	fn registry_notes(&self) -> Vec<String> {
 		[
 			"crates.io trusted publishing uses OIDC short-lived tokens".to_string(),
-			"monochange does not currently verify crates.io registry-side trusted-publisher setup"
+			"monochange publish readiness --require-trusted-publisher verifies crates.io registry-side trusted-publisher setup with a privileged, scoped API token"
 				.to_string(),
 		]
 		.to_vec()

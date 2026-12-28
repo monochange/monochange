@@ -257,6 +257,40 @@ fn publish_packages_step_exposes_optional_from_input() {
 }
 
 #[test]
+fn publish_readiness_step_exposes_strict_requirement_flags() {
+	let step = CliStepDefinition::PublishReadiness {
+		name: None,
+		when: None,
+		always_run: false,
+		inputs: BTreeMap::new(),
+	};
+
+	for name in ["require_published", "require_trusted_publisher"] {
+		assert!(
+			step.valid_input_names().unwrap_or_default().contains(&name),
+			"PublishReadiness should expose `{name}`"
+		);
+		assert_eq!(step.expected_input_kind(name), Some(CliInputKind::Boolean));
+		let schema = step.step_inputs_schema();
+		let input = schema
+			.iter()
+			.find(|input| input.name == name)
+			.unwrap_or_else(|| panic!("expected PublishReadiness schema to include `{name}`"));
+		assert_eq!(input.kind, CliInputKind::Boolean);
+		assert!(!input.required);
+		assert_eq!(input.default, None);
+		assert!(
+			input
+				.help_text
+				.as_deref()
+				.is_some_and(|help| help.contains("Require")),
+			"expected dedicated help text for `{name}`, got {:?}",
+			input.help_text
+		);
+	}
+}
+
+#[test]
 fn release_planning_and_consumer_steps_expose_optional_cohort_input() {
 	let steps: Vec<_> = crate::all_step_variants()
 		.into_iter()

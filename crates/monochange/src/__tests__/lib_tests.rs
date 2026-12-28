@@ -1114,6 +1114,45 @@ fn publish_readiness_dispatches_from_release_record_and_writes_artifact() {
 }
 
 #[test]
+fn publish_readiness_strict_flags_dispatch_and_record_enabled_requirements() {
+	let tempdir = tempdir().unwrap_or_else(|error| panic!("tempdir: {error}"));
+	let root = tempdir.path();
+	create_release_record_commit(root);
+	let output_path = root.join(".monochange/local/readiness.json");
+	let output = run_cli(
+		root,
+		[
+			OsString::from("monochange"),
+			OsString::from("step"),
+			OsString::from("publish-readiness"),
+			OsString::from("--from"),
+			OsString::from("HEAD"),
+			OsString::from("--package"),
+			OsString::from("missing"),
+			OsString::from("--require-published"),
+			OsString::from("--require-trusted-publisher"),
+			OsString::from("--format"),
+			OsString::from("json"),
+			OsString::from("--output"),
+			output_path.clone().into_os_string(),
+		],
+	)
+	.unwrap_or_else(|error| panic!("strict publish-readiness output: {error}"));
+	let report: serde_json::Value = serde_json::from_str(&output)
+		.unwrap_or_else(|error| panic!("strict readiness JSON: {error}\n{output}"));
+
+	assert_eq!(report["status"], "ready");
+	assert_eq!(report["require_published"], true);
+	assert_eq!(report["require_trusted_publisher"], true);
+	assert_eq!(report["packages"], serde_json::json!([]));
+
+	let artifact = fs::read_to_string(&output_path)
+		.unwrap_or_else(|error| panic!("read strict readiness artifact: {error}"));
+	assert!(artifact.contains("\"require_published\": true"));
+	assert!(artifact.contains("\"require_trusted_publisher\": true"));
+}
+
+#[test]
 fn plan_release_uses_semantic_guardrail_evidence_for_changeset_covered_breaking_public_api() {
 	let tempdir = tempdir().unwrap_or_else(|error| panic!("tempdir: {error}"));
 	let fixture_root = "semantic-release-guardrails/changeset-covered-breaking-public-api";
