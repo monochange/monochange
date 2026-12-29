@@ -360,3 +360,71 @@ version = "0.1.0"
 	);
 	assert_fix_preserves_document(utils_manifest, &fixed_utils);
 }
+
+#[test]
+fn unlisted_package_private_honors_publish_inherited_from_workspace_package() {
+	// Members that inherit `[workspace.package] publish = false` through
+	// `publish.workspace = true` (dotted or inline) are private, exactly as
+	// `cargo metadata` reports them. The rule must neither flag them nor rewrite
+	// their manifests, while unlisted public packages are still reported and
+	// fixed.
+	let root = monochange_core::normalize_path(
+		&Path::new(env!("CARGO_MANIFEST_DIR"))
+			.join("../../fixtures/tests/cargo/workspace-publish-inheritance"),
+	);
+	let configuration = load_workspace_configuration(&root)
+		.unwrap_or_else(|error| panic!("load configuration: {error}"));
+	let linter = Linter::new(
+		vec![Box::new(CargoLintSuite)],
+		WorkspaceLintSettings::default(),
+	);
+	let report = linter.lint_workspace(
+		&root,
+		&configuration,
+		&monochange_core::lint::NoopLintProgressReporter,
+	);
+	let relative = |path: &Path| {
+		path.strip_prefix(&root)
+			.unwrap_or_else(|error| panic!("{} outside fixture: {error}", path.display()))
+			.to_path_buf()
+	};
+	let expected = [
+		"private-workspace/crates/explicit-public/Cargo.toml",
+		"private-workspace/crates/explicit-registries/Cargo.toml",
+		"private-workspace/crates/implicit-public/Cargo.toml",
+		"registry-workspace/crates/inherits/Cargo.toml",
+		"unset-workspace/crates/inherits/Cargo.toml",
+	]
+	.into_iter()
+	.map(PathBuf::from)
+	.collect::<BTreeSet<_>>();
+
+	let flagged = report
+		.results
+		.iter()
+		.filter(|result| result.rule_id == "cargo/unlisted-package-private")
+		.map(|result| relative(&result.location.file_path))
+		.collect::<BTreeSet<_>>();
+	assert_eq!(flagged, expected);
+
+	let fixed_manifests = linter.apply_fixes(&report);
+	let rewritten = fixed_manifests
+		.keys()
+		.map(|path| relative(path))
+		.collect::<BTreeSet<_>>();
+	assert_eq!(
+		rewritten, expected,
+		"fixes must only touch public manifests"
+	);
+
+	for (path, contents) in &fixed_manifests {
+		let original = fs::read_to_string(path)
+			.unwrap_or_else(|error| panic!("read {}: {error}", path.display()));
+		assert!(
+			contents.contains("publish = false"),
+			"fix did not mark {} private:\n{contents}",
+			path.display()
+		);
+		assert_fix_preserves_document(&original, contents);
+	}
+}

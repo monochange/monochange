@@ -1,0 +1,4 @@
+[package]
+name = "registry-inherits"
+version = "0.1.0"
+publish.workspace = true

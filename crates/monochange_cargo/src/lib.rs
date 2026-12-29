@@ -988,8 +988,9 @@ pub fn load_configured_cargo_package(
 	load_configured_cargo_package_with_cache(root, package_path, None, None)
 }
 
-type WorkspaceAncestorCache =
-	std::sync::RwLock<std::collections::HashMap<PathBuf, Option<(PathBuf, Option<Version>)>>>;
+type WorkspaceAncestorCache = std::sync::RwLock<
+	std::collections::HashMap<PathBuf, Option<(PathBuf, WorkspacePackageDefaults)>>,
+>;
 type CanonicalDirCache = std::sync::RwLock<std::collections::HashMap<PathBuf, PathBuf>>;
 
 /// Load many configured Cargo packages in parallel while sharing workspace ancestor lookups.
@@ -1085,18 +1086,18 @@ fn load_configured_cargo_package_with_cache(
 	// stopped at the workspace root; splitting the self-check from the ancestor
 	// walk keeps that boundary while reusing the manifest parse.
 	let mut workspace_root: Option<PathBuf> = None;
-	let mut workspace_version = None;
+	let mut workspace_defaults = None;
 
 	if manifest.get("workspace").is_some() {
-		workspace_version = workspace_package_version(&manifest);
+		workspace_defaults = Some(workspace_package_defaults(&manifest));
 	} else if manifest_directory != root {
 		let ancestor_start = manifest_directory.parent().unwrap_or(manifest_directory);
 
-		if let Some((directory, version)) =
+		if let Some((directory, defaults)) =
 			find_workspace_ancestor_cached(root, ancestor_start, ancestor_cache)
 		{
 			workspace_root = Some(directory);
-			workspace_version = version;
+			workspace_defaults = Some(defaults);
 		}
 	}
 
@@ -1110,7 +1111,7 @@ fn load_configured_cargo_package_with_cache(
 		return parse_package_manifest_value_normalized(
 			&normalized_manifest,
 			&normalized_workspace_root,
-			workspace_version.as_ref(),
+			workspace_defaults.as_ref(),
 			&manifest,
 			true,
 		);
@@ -1121,13 +1122,14 @@ fn load_configured_cargo_package_with_cache(
 	parse_package_manifest_value(
 		&manifest_path,
 		workspace_root,
-		workspace_version.as_ref(),
+		workspace_defaults.as_ref(),
 		&manifest,
 	)
 }
 
 /// Find the closest ancestor directory of `start_dir` whose Cargo.toml declares
-/// a workspace, returning the normalized directory and its `workspace.package.version`.
+/// a workspace, returning the normalized directory and the package fields its
+/// members can inherit from `[workspace.package]`.
 ///
 /// Candidate manifests that cannot be read or parsed are skipped rather than
 /// surfaced as errors, matching the discovery walk's behavior.
@@ -1135,7 +1137,7 @@ fn find_workspace_ancestor_cached(
 	root: &Path,
 	start_dir: &Path,
 	cache: Option<&WorkspaceAncestorCache>,
-) -> Option<(PathBuf, Option<Version>)> {
+) -> Option<(PathBuf, WorkspacePackageDefaults)> {
 	let mut current = Some(start_dir);
 	let mut visited = Vec::new();
 	let mut found = None;
@@ -1157,7 +1159,7 @@ fn find_workspace_ancestor_cached(
 		{
 			found = Some((
 				normalize_path(directory),
-				workspace_package_version(&parsed),
+				workspace_package_defaults(&parsed),
 			));
 			visited.push(directory.to_path_buf());
 			break;
@@ -1194,7 +1196,7 @@ fn discover_workspace_packages_from_value(
 	let workspace_root = workspace_manifest
 		.parent()
 		.unwrap_or_else(|| Path::new("."));
-	let workspace_version = workspace_package_version(parsed);
+	let workspace_defaults = workspace_package_defaults(parsed);
 	let workspace = parsed
 		.get("workspace")
 		.and_then(Value::as_table)
@@ -1238,12 +1240,12 @@ fn discover_workspace_packages_from_value(
 				parse_package_manifest_value_normalized(
 					manifest_path,
 					workspace_root,
-					workspace_version.as_ref(),
+					Some(&workspace_defaults),
 					cached,
 					true,
 				)
 			} else {
-				parse_package_manifest(manifest_path, workspace_root, workspace_version.as_ref())
+				parse_package_manifest(manifest_path, workspace_root, Some(&workspace_defaults))
 			}
 		})
 		.collect::<MonochangeResult<Vec<_>>>()?
@@ -1299,13 +1301,13 @@ fn parse_manifest_value(manifest_path: &Path) -> MonochangeResult<Value> {
 fn parse_package_manifest(
 	manifest_path: &Path,
 	workspace_root: &Path,
-	workspace_version: Option<&Version>,
+	workspace_defaults: Option<&WorkspacePackageDefaults>,
 ) -> MonochangeResult<Option<PackageRecord>> {
 	let parsed = parse_manifest_value(manifest_path)?;
 	parse_package_manifest_value_normalized(
 		manifest_path,
 		workspace_root,
-		workspace_version,
+		workspace_defaults,
 		&parsed,
 		false,
 	)
@@ -1316,13 +1318,13 @@ fn parse_package_manifest(
 fn parse_package_manifest_value(
 	manifest_path: &Path,
 	workspace_root: &Path,
-	workspace_version: Option<&Version>,
+	workspace_defaults: Option<&WorkspacePackageDefaults>,
 	parsed: &Value,
 ) -> MonochangeResult<Option<PackageRecord>> {
 	parse_package_manifest_value_normalized(
 		manifest_path,
 		workspace_root,
-		workspace_version,
+		workspace_defaults,
 		parsed,
 		false,
 	)
@@ -1331,7 +1333,7 @@ fn parse_package_manifest_value(
 fn parse_package_manifest_value_normalized(
 	manifest_path: &Path,
 	workspace_root: &Path,
-	workspace_version: Option<&Version>,
+	workspace_defaults: Option<&WorkspacePackageDefaults>,
 	parsed: &Value,
 	already_normalized: bool,
 ) -> MonochangeResult<Option<PackageRecord>> {
@@ -1345,14 +1347,13 @@ fn parse_package_manifest_value_normalized(
 			manifest_path.display()
 		))
 	})?;
-	let version = package
-		.get("version")
-		.and_then(|value| parse_package_version(value, workspace_version));
-	let publish_state = if package.get("publish").and_then(Value::as_bool) == Some(false) {
-		PublishState::Private
-	} else {
-		PublishState::Public
-	};
+	let version = package.get("version").and_then(|value| {
+		parse_package_version(
+			value,
+			workspace_defaults.and_then(|defaults| defaults.version.as_ref()),
+		)
+	});
+	let publish_state = package_publish_state(package, parsed, workspace_defaults);
 
 	let mut package_record = if already_normalized {
 		PackageRecord::new_normalized(
@@ -1399,6 +1400,69 @@ fn workspace_package_version(parsed: &Value) -> Option<Version> {
 		.and_then(|package| package.get("version"))
 		.and_then(Value::as_str)
 		.and_then(|value| Version::parse(value).ok())
+}
+
+/// Package fields a member manifest can inherit from its workspace root's
+/// `[workspace.package]` table with `<field>.workspace = true`.
+#[derive(Debug, Clone)]
+struct WorkspacePackageDefaults {
+	version: Option<Version>,
+	/// Publish state of `workspace.package.publish`; `None` when the workspace
+	/// does not declare one.
+	publish_state: Option<PublishState>,
+}
+
+fn workspace_package_defaults(parsed: &Value) -> WorkspacePackageDefaults {
+	WorkspacePackageDefaults {
+		version: workspace_package_version(parsed),
+		publish_state: workspace_package_publish_state(parsed),
+	}
+}
+
+fn workspace_package_publish_state(parsed: &Value) -> Option<PublishState> {
+	parsed
+		.get("workspace")
+		.and_then(|workspace| workspace.get("package"))
+		.and_then(|package| package.get("publish"))
+		.map(publish_state_from_value)
+}
+
+/// Resolve the publish state Cargo reports for a package.
+///
+/// `publish.workspace = true` (or `publish = { workspace = true }`) inherits
+/// `workspace.package.publish`. A manifest that declares `[workspace]` is its
+/// own workspace root, so its package inherits from its own table; other
+/// members inherit from `workspace_defaults`. Explicit values keep their
+/// meaning, and packages without `publish`, or inheriting a value the workspace
+/// does not declare, stay public.
+fn package_publish_state(
+	package: &toml::value::Table,
+	parsed: &Value,
+	workspace_defaults: Option<&WorkspacePackageDefaults>,
+) -> PublishState {
+	let Some(publish) = package.get("publish") else {
+		return PublishState::Public;
+	};
+
+	if publish.get("workspace").and_then(Value::as_bool) != Some(true) {
+		return publish_state_from_value(publish);
+	}
+
+	let inherited = if parsed.get("workspace").is_some() {
+		workspace_package_publish_state(parsed)
+	} else {
+		workspace_defaults.and_then(|defaults| defaults.publish_state)
+	};
+
+	inherited.unwrap_or(PublishState::Public)
+}
+
+fn publish_state_from_value(publish: &Value) -> PublishState {
+	if publish.as_bool() == Some(false) {
+		PublishState::Private
+	} else {
+		PublishState::Public
+	}
 }
 
 fn parse_package_version(value: &Value, workspace_version: Option<&Version>) -> Option<Version> {

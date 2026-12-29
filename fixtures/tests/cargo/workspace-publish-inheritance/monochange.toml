@@ -1,0 +1,9 @@
+[defaults]
+package_type = "cargo"
+changelog = false
+
+[lints.rules]
+"cargo/unlisted-package-private" = { level = "error", fix = true }
+
+[ecosystems.cargo]
+enabled = true
