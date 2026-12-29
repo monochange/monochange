@@ -38,7 +38,7 @@ jobs:
 
       - name: classify changes
         id: classify
-        uses: monochange/actions/change-classification@403c8d516c28b0c86dc3e2596e47cac2aa16454f
+        uses: monochange/actions/change-classification@2f87f22e513c4f1012ebeccf9f3e7f7121ed1336 # v0.13.0
         with:
           setup-monochange: ${{ github.workspace }}/target/debug/monochange
           base: ${{ github.event.pull_request.base.sha }}
