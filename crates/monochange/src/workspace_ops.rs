@@ -68,6 +68,7 @@ use crate::release_artifacts::resolve_release_datetime;
 use crate::release_record::discover_release_record_for_cohort;
 use crate::versioned_files::released_versions_by_record_id;
 use crate::versioning_state::PackageValues;
+use crate::versioning_state::PublishedCounters;
 use crate::versioning_state::ResolveContext;
 use crate::versioning_state::ResolvedReleaseValues;
 use crate::versioning_state::apply_counter_write_backs;
@@ -5076,12 +5077,20 @@ async fn resolve_release_values_for_prepare(
 
 	let timestamp = release_timestamp_from_datetime(resolve_release_datetime());
 	let (previous_inputs, previous_version) = previous_release_versioning(root, cohort).await;
+	let sorted_tags = load_sorted_tags(root).await;
+	let unsynced =
+		release_cut::collect_unsynced_published_releases_for_cohort(root, &sorted_tags, cohort)
+			.await?;
 
 	let context = ResolveContext {
 		root,
 		timestamp,
 		previous_inputs: previous_inputs.as_ref(),
 		previous_version: previous_version.as_deref(),
+		published_counters: PublishedCounters::from_records(
+			&configuration.packages,
+			unsynced.iter().map(|published| &published.record),
+		),
 		commit: None,
 		commit_timestamp: None,
 	};
