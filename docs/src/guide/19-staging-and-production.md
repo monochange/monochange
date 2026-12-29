@@ -181,8 +181,14 @@ jobs:
         run: |
           set -euo pipefail
           staging_ran() {
-            [[ "$(gh api "repos/$GITHUB_REPOSITORY/commits/$1/status?per_page=100" \
-              --jq '.statuses[] | select(.context == "staging").state')" == success ]]
+            local state
+            # No answer is not a "no": that would release an older commit.
+            if ! state="$(gh api "repos/$GITHUB_REPOSITORY/commits/$1/status?per_page=100" \
+              --jq '.statuses[] | select(.context == "staging").state')"; then
+              echo "::error::GitHub did not say whether staging ran $1"
+              exit 1
+            fi
+            [[ "$state" == success ]]
           }
           if [[ -n "$COMMIT" ]]; then
             commit="$(git rev-parse --verify --end-of-options "$COMMIT^{commit}")"
@@ -385,6 +391,7 @@ git checkout --detach "$RELEASE_COMMIT"
 - **Publishing a draft release starts `on: release`, not `on: push: tags`.** monochange has pushed the tag before.
 - **GitHub runs the workflow file of the branch that was pushed.** After the merge, that is the copy in the released commit. A commit from before you added these workflows cannot be graduated.
 - **Merge the sync pull request soon.** Until then, `main` shows the old version. The next release still gets the right one from the tags.
+- **Exclude `.monochange/` and the changelog from your formatter's check.** monochange writes both its own way. Otherwise the release pull request fails that check, and so does `main` after the sync, which stops a staging deployment that waits for passed checks.
 
 <!-- {/graduateReleaseRules} -->
 
