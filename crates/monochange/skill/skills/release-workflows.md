@@ -88,6 +88,85 @@ For example, `release-${{ matrix.cohort }}` in a matrix job. Without cohorts, us
 
 <!-- {/releaseCohortConcurrency} -->
 
+## Staging and production: graduate a commit
+
+Use this when every merge to `main` should deploy to staging, and a person decides which of those commits goes to production. It is a frozen cut that nothing starts by itself, from a commit that staging ran.
+
+| The user says                                                     | Choose                                                                       |
+| ----------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| "Not every change should go to production", "promote", "graduate" | This section                                                                 |
+| "Release what is pending when I merge the release pull request"   | [Rolling release PRs](#model-1-rolling-release-prs-default)                  |
+| "The release pull request goes stale before its checks finish"    | [Frozen release cuts](#model-2-frozen-release-cuts-strategy--cut)            |
+| "The backend and the frontend ship at different times"            | [Cohorts](#separate-release-pull-requests-cohorts), alone or with this setup |
+
+Set it up in this order:
+
+1. Set `publish = { enabled = false }` on every package that is an app.
+2. Add the configuration below, then run `monochange step validate`.
+3. Add the three workflows from the [staging and production guide](https://monochange.dev/book/guide/19-staging-and-production): deploy `main` to staging and record a `staging` commit status, graduate, and deploy a tag to production. Reuse the repository's own deployment commands.
+4. Set `RELEASE_FILES` in the production workflow to the files that `monochange run graduate --from "$(git rev-parse HEAD)" --dry-run` lists.
+5. Search the workflows and scripts for checks that expect a release tag on `main`, and for workflows that start on a pushed tag. Neither works for a graduated release.
+6. Tell the user what only they can do: install the GitHub App, limit the `staging` and `production` environments to `main`, and add the secrets. Do not start a deployment to try it.
+
+<!-- {=graduateReleaseConfig} -->
+
+```toml
+[source]
+provider = "github"
+owner = "acme"
+repo = "shop"
+
+[source.releases]
+enabled = true
+branches = ["release/*"] # tag only what was merged into a release branch
+
+[source.pull_requests]
+enabled = true
+strategy = "cut"
+base = "main"
+branch_prefix = "monochange/release"
+title = "chore(release): release {{ cut_id }}"
+labels = ["release"]
+
+[source.pull_requests.cut]
+trigger = "manual" # nothing cuts a release when `main` moves
+source_commit = "head"
+branch_template = "release/{{ cut_id }}"
+
+[source.pull_requests.sync]
+mode = "semantic_pr"
+branch = "monochange/sync-release"
+auto_merge = false # `true` needs "Allow auto-merge" in the repository settings
+
+[cli.graduate]
+help_text = "Release a commit that staging ran"
+inputs = [
+	{ name = "from", type = "string" },
+	{ name = "refresh", type = "boolean", default = false },
+]
+steps = [
+	{ type = "PrepareRelease", inputs = ["from", "refresh"] },
+	{ type = "CommitRelease", inputs = ["from", "refresh"] },
+	{ type = "OpenReleaseRequest", inputs = ["from", "refresh"] },
+]
+```
+
+<!-- {/graduateReleaseConfig} -->
+
+Rules that are easy to miss:
+
+<!-- {=graduateReleaseRules} -->
+
+- **Pass a full commit SHA to `--from`.** Every step resolves the value again, and preparing the release moves `HEAD`, so `HEAD~1` fails in the second step.
+- **A release takes everything up to its commit.** Keep a finished change out of production with a feature flag, or graduate the commit before it.
+- **The release commit is never on `main`.** A check like "the tag must be on `main`" always fails. Read the commit it was cut from instead: `monochange step release-record --from <tag> --format json --jq .record.cut_base_commit`.
+- **A tag pushed with `GITHUB_TOKEN` starts no workflow**, and neither does anything else that token does, except [`workflow_dispatch` and `repository_dispatch`](https://docs.github.com/en/actions/concepts/security/github_token). Start the deployment with `gh workflow run`, which needs `actions: write`.
+- **Publishing a draft release starts `on: release`, not `on: push: tags`.** monochange has pushed the tag before.
+- **GitHub runs the workflow file of the branch that was pushed.** After the merge, that is the copy in the released commit. A commit from before you added these workflows cannot be graduated.
+- **Merge the sync pull request soon.** Until then, `main` shows the old version. The next release still gets the right one from the tags.
+
+<!-- {/graduateReleaseRules} -->
+
 ## Separate release pull requests (cohorts)
 
 Use `[cohort.<id>]` tables when parts of the repository should ship at different times. Do not add them for separate versions or changelogs only, or for packages that always ship together: a group covers those.

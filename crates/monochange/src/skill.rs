@@ -141,7 +141,7 @@ const TOPICS: &[Topic] = &[
 	Topic {
 		name: "release-workflows",
 		file: "skills/release-workflows.md",
-		description: "rolling release PRs, frozen cuts (strategy = \"cut\"), GitHub App, Actions, and tag repair",
+		description: "rolling release PRs, frozen cuts (strategy = \"cut\"), staging and production, GitHub App, Actions, and tag repair",
 		content: include_str!("../skill/skills/release-workflows.md"),
 	},
 	Topic {

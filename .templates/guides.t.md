@@ -2493,3 +2493,60 @@ Always check the top-level `status`, because `monochange publish readiness` can 
 This gate is stricter than the planner on purpose. The planner checks readiness again and keeps only packages that are ready in both the saved and the fresh report, so on its own it can plan the ready part of a blocked release. Without `--cross-cohort-dependencies block`, unconfirmed versions from other cohorts are only warnings.
 
 <!-- {/publishWholeReleaseGate} -->
+
+<!-- {@graduateReleaseConfig} -->
+{% raw %}
+```toml
+[source]
+provider = "github"
+owner = "acme"
+repo = "shop"
+
+[source.releases]
+enabled = true
+branches = ["release/*"] # tag only what was merged into a release branch
+
+[source.pull_requests]
+enabled = true
+strategy = "cut"
+base = "main"
+branch_prefix = "monochange/release"
+title = "chore(release): release {{ cut_id }}"
+labels = ["release"]
+
+[source.pull_requests.cut]
+trigger = "manual" # nothing cuts a release when `main` moves
+source_commit = "head"
+branch_template = "release/{{ cut_id }}"
+
+[source.pull_requests.sync]
+mode = "semantic_pr"
+branch = "monochange/sync-release"
+auto_merge = false # `true` needs "Allow auto-merge" in the repository settings
+
+[cli.graduate]
+help_text = "Release a commit that staging ran"
+inputs = [
+	{ name = "from", type = "string" },
+	{ name = "refresh", type = "boolean", default = false },
+]
+steps = [
+	{ type = "PrepareRelease", inputs = ["from", "refresh"] },
+	{ type = "CommitRelease", inputs = ["from", "refresh"] },
+	{ type = "OpenReleaseRequest", inputs = ["from", "refresh"] },
+]
+```
+{% endraw %}
+<!-- {/graduateReleaseConfig} -->
+
+<!-- {@graduateReleaseRules} -->
+
+- **Pass a full commit SHA to `--from`.** Every step resolves the value again, and preparing the release moves `HEAD`, so `HEAD~1` fails in the second step.
+- **A release takes everything up to its commit.** Keep a finished change out of production with a feature flag, or graduate the commit before it.
+- **The release commit is never on `main`.** A check like "the tag must be on `main`" always fails. Read the commit it was cut from instead: `monochange step release-record --from <tag> --format json --jq .record.cut_base_commit`.
+- **A tag pushed with `GITHUB_TOKEN` starts no workflow**, and neither does anything else that token does, except [`workflow_dispatch` and `repository_dispatch`](https://docs.github.com/en/actions/concepts/security/github_token). Start the deployment with `gh workflow run`, which needs `actions: write`.
+- **Publishing a draft release starts `on: release`, not `on: push: tags`.** monochange has pushed the tag before.
+- **GitHub runs the workflow file of the branch that was pushed.** After the merge, that is the copy in the released commit. A commit from before you added these workflows cannot be graduated.
+- **Merge the sync pull request soon.** Until then, `main` shows the old version. The next release still gets the right one from the tags.
+
+<!-- {/graduateReleaseRules} -->
