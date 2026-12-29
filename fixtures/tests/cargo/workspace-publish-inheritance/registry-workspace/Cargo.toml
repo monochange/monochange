@@ -1,0 +1,6 @@
+[workspace]
+members = ["crates/*"]
+
+[workspace.package]
+version = "1.0.0"
+publish = ["crates-io"]

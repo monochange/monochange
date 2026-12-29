@@ -1,0 +1,11 @@
+[package]
+name = "private-root"
+version.workspace = true
+publish.workspace = true
+
+[workspace]
+members = ["crates/*"]
+
+[workspace.package]
+version = "1.0.0"
+publish = false

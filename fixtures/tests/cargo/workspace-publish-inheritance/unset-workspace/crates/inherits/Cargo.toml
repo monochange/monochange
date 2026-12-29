@@ -1,0 +1,4 @@
+[package]
+name = "unset-inherits"
+version = "0.1.0"
+publish.workspace = true

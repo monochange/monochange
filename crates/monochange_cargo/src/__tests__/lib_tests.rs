@@ -15,7 +15,12 @@ use toml_edit::Item;
 use crate::RustSemverProvider;
 use crate::default_lockfile_commands;
 use crate::discover_cargo_packages;
+use crate::discover_cargo_packages_from_manifests_with_contents;
 use crate::discover_workspace_packages_from_value;
+use crate::find_all_manifests;
+use crate::find_workspace_ancestor_cached;
+use crate::load_configured_cargo_package;
+use crate::load_configured_cargo_packages;
 use crate::parse_manifest_value;
 use crate::parse_package_manifest;
 use crate::workspace_package_version;
@@ -394,4 +399,188 @@ fn validate_versioned_file_treats_empty_custom_fields_as_default() {
 			.to_string()
 			.contains("does not contain a readable version field")
 	);
+}
+
+/// Package directories in the publish-inheritance fixture with the publish
+/// state Cargo resolves for them (`cargo metadata` reports `publish: []` for
+/// the private ones). Cargo rejects `unset-inherits` because its workspace
+/// declares no `publish`, so monochange keeps the public default for it.
+const PUBLISH_INHERITANCE_PACKAGES: [(&str, &str, PublishState); 9] = [
+	("private-workspace", "private-root", PublishState::Private),
+	(
+		"private-workspace/crates/dotted",
+		"private-dotted",
+		PublishState::Private,
+	),
+	(
+		"private-workspace/crates/inline",
+		"private-inline",
+		PublishState::Private,
+	),
+	(
+		"private-workspace/crates/explicit-private",
+		"explicit-private",
+		PublishState::Private,
+	),
+	(
+		"private-workspace/crates/explicit-public",
+		"explicit-public",
+		PublishState::Public,
+	),
+	(
+		"private-workspace/crates/explicit-registries",
+		"explicit-registries",
+		PublishState::Public,
+	),
+	(
+		"private-workspace/crates/implicit-public",
+		"implicit-public",
+		PublishState::Public,
+	),
+	(
+		"unset-workspace/crates/inherits",
+		"unset-inherits",
+		PublishState::Public,
+	),
+	(
+		"registry-workspace/crates/inherits",
+		"registry-inherits",
+		PublishState::Public,
+	),
+];
+
+fn publish_inheritance_fixture_root() -> PathBuf {
+	monochange_core::normalize_path(
+		&Path::new(env!("CARGO_MANIFEST_DIR"))
+			.join("../../fixtures/tests/cargo/workspace-publish-inheritance"),
+	)
+}
+
+fn expected_publish_states(include: impl Fn(&str) -> bool) -> BTreeMap<String, PublishState> {
+	PUBLISH_INHERITANCE_PACKAGES
+		.iter()
+		.filter(|(directory, ..)| include(directory))
+		.map(|(_, name, state)| ((*name).to_string(), *state))
+		.collect()
+}
+
+fn publish_states<'a>(
+	packages: impl IntoIterator<Item = &'a PackageRecord>,
+) -> BTreeMap<String, PublishState> {
+	packages
+		.into_iter()
+		.map(|package| (package.name.clone(), package.publish_state))
+		.collect()
+}
+
+#[test]
+fn discovery_resolves_publish_inherited_from_workspace_package() {
+	let root = publish_inheritance_fixture_root();
+	let expected = expected_publish_states(|_| true);
+
+	let discovery =
+		discover_cargo_packages(&root).unwrap_or_else(|error| panic!("cargo discovery: {error}"));
+	assert_eq!(publish_states(&discovery.packages), expected);
+
+	// The lint scan path parses each manifest once and keeps its contents.
+	let mut manifests = find_all_manifests(&root);
+	manifests.sort();
+	let (scanned, _contents) =
+		discover_cargo_packages_from_manifests_with_contents(&root, &manifests)
+			.unwrap_or_else(|error| panic!("cargo scan discovery: {error}"));
+	assert_eq!(publish_states(&scanned.packages), expected);
+}
+
+#[test]
+fn workspace_members_read_from_disk_resolve_inherited_publish() {
+	let root = publish_inheritance_fixture_root();
+	let manifests = find_all_manifests(&root);
+	let filter = monochange_core::DiscoveryPathFilter::from_normalized_root(root.clone());
+	let mut packages = Vec::new();
+
+	for workspace in ["private-workspace", "unset-workspace", "registry-workspace"] {
+		let workspace_manifest = root.join(workspace).join("Cargo.toml");
+		let parsed = parse_manifest_value(&workspace_manifest)
+			.unwrap_or_else(|error| panic!("parse {workspace} manifest: {error}"));
+		// An empty cache forces every member through the uncached read path.
+		let (members, warnings) = discover_workspace_packages_from_value(
+			&workspace_manifest,
+			&parsed,
+			&manifests,
+			&std::collections::HashMap::new(),
+			&filter,
+		)
+		.unwrap_or_else(|error| panic!("discover {workspace} members: {error}"));
+		assert!(warnings.is_empty(), "unexpected warnings: {warnings:?}");
+		packages.extend(members);
+	}
+
+	assert_eq!(
+		publish_states(&packages),
+		expected_publish_states(|directory| directory.contains("/crates/"))
+	);
+}
+
+#[test]
+fn configured_packages_resolve_publish_inherited_from_workspace_package() {
+	let root = publish_inheritance_fixture_root();
+	let expected = expected_publish_states(|_| true);
+	let package_paths = PUBLISH_INHERITANCE_PACKAGES
+		.iter()
+		.map(|(directory, ..)| root.join(directory))
+		.collect::<Vec<_>>();
+
+	let uncached = package_paths
+		.iter()
+		.map(|package_path| {
+			load_configured_cargo_package(&root, package_path)
+				.unwrap_or_else(|error| panic!("load {}: {error}", package_path.display()))
+				.unwrap_or_else(|| panic!("expected package at {}", package_path.display()))
+		})
+		.collect::<Vec<_>>();
+	assert_eq!(publish_states(&uncached), expected);
+
+	let cached = load_configured_cargo_packages(&root, &package_paths)
+		.unwrap_or_else(|error| panic!("load configured packages: {error}"))
+		.into_iter()
+		.map(|package| package.unwrap_or_else(|| panic!("expected configured package")))
+		.collect::<Vec<_>>();
+	assert_eq!(publish_states(&cached), expected);
+}
+
+#[test]
+fn workspace_ancestor_cache_keeps_inherited_publish_state() {
+	let root = publish_inheritance_fixture_root();
+	let cache: crate::WorkspaceAncestorCache =
+		std::sync::RwLock::new(std::collections::HashMap::new());
+	let start = root.join("private-workspace/crates");
+
+	// The first lookup walks to the workspace root; the second is served from
+	// the cache entry recorded for `start`.
+	for lookup in ["walk", "cache hit"] {
+		let (directory, defaults) = find_workspace_ancestor_cached(&root, &start, Some(&cache))
+			.unwrap_or_else(|| panic!("{lookup}: expected private workspace ancestor"));
+		assert_eq!(directory, root.join("private-workspace"), "{lookup}");
+		assert_eq!(
+			defaults.publish_state,
+			Some(PublishState::Private),
+			"{lookup}"
+		);
+		assert_eq!(
+			defaults
+				.version
+				.as_ref()
+				.map(ToString::to_string)
+				.as_deref(),
+			Some("1.0.0"),
+			"{lookup}"
+		);
+		assert!(
+			cache
+				.read()
+				.unwrap_or_else(|error| panic!("read cache: {error}"))
+				.contains_key(&start),
+			"{lookup}: ancestor lookup was not cached"
+		);
+	}
 }
