@@ -1821,6 +1821,8 @@ Adopting monochange in a repository whose app already has a production build num
 
 Re-running `prepare-release` for a version that already has a release record reuses the frozen values instead of stamping counters again, so a repeated run never double-increments.
 
+With [frozen release cuts](./16-frozen-release-cuts.md), the counter is stamped on the release branch. A release that is cut before the sync reaches `main` continues from the values in the published release records, and the sync writes them to the counter file on `main`.
+
 ## CI gatekeeper
 
 The `[ci]` table configures `monochange ci decide`, the conditional CI gatekeeper. Job ids are the GitHub job ids (kebab-case strings), and `[ci.jobs.<id>]` declares what each job builds and how strictly it is gated:

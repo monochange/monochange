@@ -21,6 +21,7 @@ use std::path::PathBuf;
 use monochange_core::MonochangeError;
 use monochange_core::MonochangeResult;
 use monochange_core::PackageDefinition;
+use monochange_core::ReleaseRecord;
 use monochange_core::versioning::CounterWriteBack;
 use monochange_core::versioning::HashAlgorithm;
 use monochange_core::versioning::LabelInputs;
@@ -119,6 +120,161 @@ impl ResolvedReleaseValues {
 	}
 }
 
+/// Counter values that published releases stamped and `HEAD` does not have yet.
+///
+/// A frozen cut stamps its counters on the release branch. Until the sync lands,
+/// the counter files on the base branch still hold the values from before it, so
+/// a value read from disk alone would be handed out twice.
+#[derive(Debug, Clone, Default, Eq, PartialEq)]
+pub(crate) struct PublishedCounters {
+	/// Stamped values in publishing order, keyed by counter file and field.
+	stamped: BTreeMap<(PathBuf, String), Vec<u64>>,
+}
+
+impl PublishedCounters {
+	/// Collect the counters of `packages` from `records`, oldest release first.
+	///
+	/// Values are keyed by file and field, not by package, because packages can
+	/// share a counter.
+	pub(crate) fn from_records<'a>(
+		packages: &[PackageDefinition],
+		records: impl IntoIterator<Item = &'a ReleaseRecord>,
+	) -> Self {
+		let mut published = Self::default();
+
+		for record in records {
+			for (package, value_id, definition) in stamped_counters(packages) {
+				let stamped = record
+					.values
+					.get(&format!("{}.{value_id}", package.id))
+					.and_then(|value| value.parse::<u64>().ok());
+
+				if let Some(stamped) = stamped {
+					published
+						.stamped
+						.entry(counter_key(definition))
+						.or_default()
+						.push(stamped);
+				}
+			}
+		}
+
+		published
+	}
+
+	/// The value the counter of `definition` stands at, where `on_disk` is the
+	/// one in the checked-out counter file.
+	///
+	/// A counter that never resets keeps the highest value. A train-scoped one
+	/// follows the newest release, whose value can be lower.
+	pub(crate) fn current(&self, definition: &ValueDefinition, on_disk: u64) -> u64 {
+		let Some(stamped) = self.stamped.get(&counter_key(definition)) else {
+			return on_disk;
+		};
+
+		match definition.reset {
+			ResetPolicy::Version => stamped.last().copied().unwrap_or(on_disk),
+			_ => stamped.iter().copied().fold(on_disk, u64::max),
+		}
+	}
+}
+
+/// Every declared counter that a release stamps, with its package and value id.
+fn stamped_counters(
+	packages: &[PackageDefinition],
+) -> impl Iterator<Item = (&PackageDefinition, &String, &ValueDefinition)> {
+	packages.iter().flat_map(|package| {
+		package
+			.values
+			.iter()
+			.filter(|(_, definition)| {
+				definition.file.is_some() && definition.stamp_behaviour().is_stamped()
+			})
+			.map(move |(value_id, definition)| (package, value_id, definition))
+	})
+}
+
+fn counter_key(definition: &ValueDefinition) -> (PathBuf, String) {
+	(
+		definition.file.clone().unwrap_or_default(),
+		definition.field.clone().unwrap_or_default(),
+	)
+}
+
+/// Plan the counter files that bring `root` up to the published releases.
+///
+/// Returns only files whose contents change. A counter file that the base branch
+/// no longer has stays deleted.
+pub(crate) fn plan_published_counter_files(
+	root: &Path,
+	packages: &[PackageDefinition],
+	published: &PublishedCounters,
+) -> MonochangeResult<BTreeMap<PathBuf, String>> {
+	let mut contents = BTreeMap::<PathBuf, (String, bool)>::new();
+
+	for (package, value_id, definition) in stamped_counters(packages) {
+		let (file, field) = counter_key(definition);
+
+		if !published
+			.stamped
+			.contains_key(&(file.clone(), field.clone()))
+		{
+			continue;
+		}
+
+		if !contents.contains_key(&file) {
+			let full_path = root.join(&file);
+
+			match std::fs::read_to_string(&full_path) {
+				Ok(text) => contents.insert(file.clone(), (text, false)),
+				Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+				Err(error) => {
+					return Err(MonochangeError::IoSource {
+						path: full_path,
+						source: error,
+					});
+				}
+			};
+		}
+
+		let (text, changed) = contents.entry(file.clone()).or_default();
+		let on_disk = read_counter(text, &package.id, value_id, &file, &field)?;
+		let current = published.current(definition, on_disk);
+
+		if current != on_disk {
+			*text = rewrite_counter_field(text, &field, current).map_err(|error| {
+				MonochangeError::Config(format!(
+					"could not update counter field `{field}` in `{}`: {error}",
+					file.display()
+				))
+			})?;
+			*changed = true;
+		}
+	}
+
+	Ok(contents
+		.into_iter()
+		.filter_map(|(file, (text, changed))| changed.then_some((file, text)))
+		.collect())
+}
+
+fn read_counter(
+	text: &str,
+	package_id: &str,
+	value_id: &str,
+	file: &Path,
+	field: &str,
+) -> MonochangeResult<u64> {
+	let document: serde_json::Value = serde_json::from_str(text).map_err(|error| {
+		MonochangeError::Config(format!(
+			"package `{package_id}` value `{value_id}` could not parse counter file `{}` as JSON: {error}",
+			file.display()
+		))
+	})?;
+
+	Ok(counter_from_json(&document, file, field)?)
+}
+
 /// Inputs the resolver needs beyond configuration.
 pub(crate) struct ResolveContext<'a> {
 	/// Workspace root.
@@ -129,6 +285,8 @@ pub(crate) struct ResolveContext<'a> {
 	pub(crate) previous_inputs: Option<&'a LabelInputs>,
 	/// Identity version of the previous release of this owner, for train resets.
 	pub(crate) previous_version: Option<&'a str>,
+	/// Counters of published releases that are not on `HEAD` yet.
+	pub(crate) published_counters: PublishedCounters,
 	/// Commit the release is prepared from, for git-derived values.
 	pub(crate) commit: Option<&'a str>,
 	/// Commit time in UTC, for `timestamp = "commit"`.
@@ -353,20 +511,12 @@ async fn resolve_file_counter(
 				}
 			}
 		})?;
-	let document: serde_json::Value = serde_json::from_str(&text).map_err(|error| {
-		MonochangeError::Config(format!(
-			"package `{}` value `{value_id}` could not parse counter file `{}` as JSON: {error}",
-			package.id,
-			file.display()
-		))
-	})?;
-	let current = counter_from_json(&document, file, field)?;
-
+	let on_disk = read_counter(&text, &package.id, value_id, file, field)?;
 	let behaviour = definition.stamp_behaviour();
 
 	if !behaviour.is_stamped() {
 		return Ok(ResolvedValue {
-			value: current.to_string(),
+			value: on_disk.to_string(),
 			monotonic: false,
 			write_back: None,
 		});
@@ -375,6 +525,7 @@ async fn resolve_file_counter(
 	// Train-scoped counters restart when the identity version changes.
 	let resets =
 		definition.reset == ResetPolicy::Version && train_reset(context.previous_version, version);
+	let current = context.published_counters.current(definition, on_disk);
 	let next = if resets { 1 } else { behaviour.apply(current) };
 
 	Ok(ResolvedValue {

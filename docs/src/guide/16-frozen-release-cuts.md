@@ -27,6 +27,8 @@ You are forced to either **freeze `main`** (blocking every developer) or **never
 
 Developers never wait for releases, and releases never wait for developers.
 
+To deploy an app, where every merge goes to staging and you choose what goes to production, start with [Staging and production](./19-staging-and-production.md). It uses these cuts and includes the deployment workflows.
+
 ---
 
 ## Visual workflow: how branches, PRs, tags, and sync fit together
@@ -108,6 +110,7 @@ After tagging and publishing, `monochange` runs `SyncRelease` + `OpenSyncRequest
 - Inserts the rendered changelog section(s) cleanly at the top of `CHANGELOG.md`.
 - Writes the synced `.monochange/releases/<id>/release.json` marked with `synced_from_commit = "<C_rel>"`.
 - Updates manifest versions, `versioned_files` of packages and groups, and lockfiles cleanly on top of current `main` (depending on `sync.mode`). A newer version on `main` stays as it is.
+- Writes [counter files](./04-configuration.md#counter-files), such as the one that holds an app's build number, in every mode except `none`.
 
 One sync pull request covers every published cut that `main` does not have yet, from every [release cohort](./18-release-cohorts.md). Its title lists the tags, oldest first:
 
@@ -135,7 +138,8 @@ It works automatically! Under `strategy = "cut"`, release planning is **tag- and
 2. **Consumed changesets**: `monochange` reads `deleted_changesets` from unsynced published release records (`v1.1.0`), ignores those stale changesets when planning `v1.2.0`, and deletes their stale copies from the `v1.2.0` cut branch.
 3. **Changelogs**: Unsynced rendered changelog entries from `v1.1.0` are carried forward chronologically so `v1.2.0`'s `CHANGELOG.md` shows `1.2.0` → `1.1.0` → `1.0.0` without losing history.
 4. **Manifests**: Versions that `v1.1.0` published are also written to the manifests, `versioned_files`, and lockfiles of the `v1.2.0` cut, even for packages that `v1.2.0` does not release. The commit therefore contains every version that its manifests require. Those packages are not tagged or published again. With [release cohorts](./18-release-cohorts.md), this covers the packages of the cut's own cohort. Versions that only live in tags, and prereleases with `write_manifests = false`, are left out.
-5. **Coalesced sync**: When `SyncRelease` runs next, it replays every unsynced published tag (`v1.1.0`, `v1.2.0`, …) in chronological order into a single sync PR.
+5. **Counters**: A `file` counter continues from the value that `v1.1.0` stamped, not from the older one in `main`'s counter file. App stores refuse a build number that they already have, so no two releases share one.
+6. **Coalesced sync**: When `SyncRelease` runs next, it replays every unsynced published tag (`v1.1.0`, `v1.2.0`, …) in chronological order into a single sync PR.
 
 ### What if a run starts after the Cut PR merges but before the tag exists?
 

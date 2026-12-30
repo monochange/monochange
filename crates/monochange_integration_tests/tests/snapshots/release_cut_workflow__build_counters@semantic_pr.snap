@@ -1,0 +1,32 @@
+---
+source: crates/monochange_integration_tests/tests/release_cut_workflow.rs
+expression: "json!({\n    \"v1.1.0\": counters(\"v1.1.0\"), \"v1.2.0\": counters(\"v1.2.0\"),\n    \"main_before_sync\": before_sync, \"main_after_sync\": after_sync, \"v1.3.0\":\n    counters(\"v1.3.0\"), \"sync_updated_counters\": report[\"updated_counters\"],\n    \"sync_updated_manifests\": report[\"updated_manifests\"],\n})"
+---
+{
+  "main_after_sync": {
+    "android": 42,
+    "ios": 1
+  },
+  "main_before_sync": {
+    "android": 40,
+    "ios": 6
+  },
+  "sync_updated_counters": [
+    "build.json"
+  ],
+  "sync_updated_manifests": [
+    "Cargo.toml"
+  ],
+  "v1.1.0": {
+    "android": 41,
+    "ios": 7
+  },
+  "v1.2.0": {
+    "android": 42,
+    "ios": 1
+  },
+  "v1.3.0": {
+    "android": 43,
+    "ios": 1
+  }
+}

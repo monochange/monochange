@@ -12,9 +12,11 @@ use monochange_core::versioning::ValueDefinition;
 use tempfile::tempdir;
 
 use crate::versioning_state::PackageValues;
+use crate::versioning_state::PublishedCounters;
 use crate::versioning_state::ResolveContext;
 use crate::versioning_state::ResolvedReleaseValues;
 use crate::versioning_state::apply_counter_write_backs;
+use crate::versioning_state::plan_published_counter_files;
 use crate::versioning_state::resolve_release_values;
 
 fn value_definition(source: &str) -> ValueDefinition {
@@ -83,6 +85,7 @@ fn context<'a>(
 			.unwrap_or_else(|error| panic!("timestamp: {error}")),
 		previous_inputs,
 		previous_version,
+		published_counters: PublishedCounters::default(),
 		commit: None,
 		commit_timestamp: None,
 	}
@@ -138,6 +141,7 @@ fn context_with_commit<'a>(
 		timestamp: ReleaseTimestamp::new(2026, 9, 19, 12, 0, 0).unwrap_or_default(),
 		previous_inputs: None,
 		previous_version: None,
+		published_counters: PublishedCounters::default(),
 		commit: Some(commit),
 		commit_timestamp: Some(commit_timestamp),
 	}
@@ -175,6 +179,146 @@ async fn git_commit_count_reads_the_repository() {
 	.unwrap_or_else(|error| panic!("resolve: {error}"));
 	assert_eq!(resolved.packages["app"].values["rev"], "2");
 	assert!(!resolved.packages["app"].monotonic);
+}
+
+fn record_with_values(values: &[(&str, &str)]) -> monochange_core::ReleaseRecord {
+	let mut record: monochange_core::ReleaseRecord = serde_json::from_value(serde_json::json!({
+		"created_at": "2026-01-01T00:00:00Z",
+		"command": "release",
+		"release_targets": [],
+		"released_packages": [],
+		"changed_files": [],
+	}))
+	.unwrap_or_else(|error| panic!("record: {error}"));
+	record.values = values
+		.iter()
+		.map(|(id, value)| ((*id).to_string(), (*value).to_string()))
+		.collect();
+	record
+}
+
+fn counters(app_reset: &str) -> Vec<PackageDefinition> {
+	vec![
+		package(
+			"app",
+			vec![(
+				"build",
+				value_definition(&format!(
+					"file = \"build.json\"\nfield = \"app\"\nreset = \"{app_reset}\""
+				)),
+			)],
+		),
+		package(
+			"site",
+			vec![
+				(
+					"build",
+					value_definition("file = \"build.json\"\nfield = \"site\""),
+				),
+				("rev", value_definition("git = \"commit_count\"")),
+			],
+		),
+	]
+}
+
+#[test]
+fn published_counters_keep_the_highest_value_of_a_counter_that_never_resets() {
+	let packages = counters("never");
+	let published = PublishedCounters::from_records(
+		&packages,
+		&[
+			record_with_values(&[("app.build", "8")]),
+			record_with_values(&[("app.build", "7"), ("site.build", "not a number")]),
+		],
+	);
+
+	assert_eq!(published.current(&packages[0].values["build"], 5), 8);
+	assert_eq!(published.current(&packages[0].values["build"], 9), 9);
+	assert_eq!(published.current(&packages[1].values["build"], 5), 5);
+}
+
+#[test]
+fn published_counters_follow_the_newest_release_of_a_counter_that_resets() {
+	let packages = counters("version");
+	let published = PublishedCounters::from_records(
+		&packages,
+		&[
+			record_with_values(&[("app.build", "8")]),
+			record_with_values(&[("app.build", "1")]),
+		],
+	);
+
+	assert_eq!(published.current(&packages[0].values["build"], 6), 1);
+}
+
+#[test]
+fn published_counter_files_are_planned_only_when_they_change() {
+	let packages = counters("never");
+	let published = PublishedCounters::from_records(
+		&packages,
+		&[record_with_values(&[
+			("app.build", "8"),
+			("site.build", "3"),
+		])],
+	);
+	let behind = fixture("{\n  \"app\": 7,\n  \"site\": 3,\n  \"note\": \"kept\"\n}\n");
+	let planned = plan_published_counter_files(&behind.root, &packages, &published)
+		.unwrap_or_else(|error| panic!("plan: {error}"));
+
+	assert_eq!(
+		planned,
+		BTreeMap::from([(
+			std::path::PathBuf::from("build.json"),
+			"{\n  \"app\": 8,\n  \"site\": 3,\n  \"note\": \"kept\"\n}\n".to_string(),
+		)])
+	);
+
+	let current = fixture("{ \"app\": 8, \"site\": 3 }\n");
+	let planned = plan_published_counter_files(&current.root, &packages, &published)
+		.unwrap_or_else(|error| panic!("plan: {error}"));
+	assert_eq!(planned, BTreeMap::new());
+
+	let planned =
+		plan_published_counter_files(&behind.root, &packages, &PublishedCounters::default())
+			.unwrap_or_else(|error| panic!("plan: {error}"));
+	assert_eq!(planned, BTreeMap::new());
+}
+
+#[test]
+fn published_counter_files_that_were_deleted_stay_deleted() {
+	let packages = counters("never");
+	let published =
+		PublishedCounters::from_records(&packages, &[record_with_values(&[("app.build", "8")])]);
+	let fixture = fixture("{}");
+	fs::remove_file(fixture.root.join("build.json"))
+		.unwrap_or_else(|error| panic!("remove counter: {error}"));
+
+	let planned = plan_published_counter_files(&fixture.root, &packages, &published)
+		.unwrap_or_else(|error| panic!("plan: {error}"));
+
+	assert_eq!(planned, BTreeMap::new());
+}
+
+#[test]
+fn published_counter_files_that_cannot_be_read_are_reported() {
+	let packages = counters("never");
+	let published =
+		PublishedCounters::from_records(&packages, &[record_with_values(&[("app.build", "8")])]);
+	let plan = |root: &std::path::Path| {
+		plan_published_counter_files(root, &packages, &published)
+			.expect_err("an unreadable counter must fail the sync")
+			.to_string()
+	};
+
+	assert!(plan(&fixture("not json").root).contains("could not parse counter file `build.json`"));
+	assert!(plan(&fixture("{ \"site\": 1 }").root).contains("app"));
+
+	let directory = fixture("{}");
+	fs::remove_file(directory.root.join("build.json"))
+		.unwrap_or_else(|error| panic!("remove counter: {error}"));
+	fs::create_dir(directory.root.join("build.json"))
+		.unwrap_or_else(|error| panic!("create directory: {error}"));
+	assert!(plan(&directory.root).contains("build.json"));
 }
 
 fn init_git_repo(root: &std::path::Path) {
