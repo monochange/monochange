@@ -1,6 +1,6 @@
 ---
 name: monochange
-description: Use the monochange CLI and MCP tooling to configure monorepo package versioning, set up independent release tracks with separate release PRs per app, service, or SDK (cohorts), create changesets, preview releases, lint manifests, classify API and CLI diffs, gate conditional CI jobs, publish packages, and integrate feedback SDKs. Use when working with monochange.toml, .monochange/overrides.toml, .changeset/*.md, [cli.*] workflows, [ci] gatekeeper rules, manifest linting, release records, or the monochange MCP server.
+description: Use the monochange CLI and MCP tooling to configure monorepo package versioning, set up independent release tracks with separate release PRs per app, service, or SDK (cohorts), deploy merges to staging and graduate commits to production, create changesets, preview releases, lint manifests, classify API and CLI diffs, gate conditional CI jobs, publish packages, and integrate feedback SDKs. Use when working with monochange.toml, .monochange/overrides.toml, .changeset/*.md, [cli.*] workflows, [ci] gatekeeper rules, manifest linting, release records, or the monochange MCP server.
 ---
 
 # monochange
@@ -58,6 +58,7 @@ Read any topic offline with `monochange skill read <topic>`, or open the file di
 | Release-aware API & CLI change classification and severity decisions                  | `change-classification` — [skills/change-classification.md](skills/change-classification.md)          |
 | `[lints]` presets, `monochange check`, autofixes, scoped overrides                    | `linting` — [skills/linting.md](skills/linting.md)                                                    |
 | Rolling release PRs, frozen cuts (`strategy = "cut"`), GitHub App, Actions, repair    | `release-workflows` — [skills/release-workflows.md](skills/release-workflows.md)                      |
+| Deploy every merge to staging, graduate commits to production                         | `release-workflows` — [section](skills/release-workflows.md#staging-and-production-graduate-a-commit) |
 | Publish readiness, placeholder bootstrap, rate limits, resume, multi-package CI       | `multi-package-publishing` — [skills/multi-package-publishing.md](skills/multi-package-publishing.md) |
 | OIDC trusted publishing for npm, crates.io, pub.dev, and PyPI                         | `trusted-publishing` — [skills/trusted-publishing.md](skills/trusted-publishing.md)                   |
 | Conditional CI gatekeeper (`monochange ci`), rigor/default matrix, verification       | `ci-gatekeeper` — [skills/ci-gatekeeper.md](skills/ci-gatekeeper.md)                                  |

@@ -27,6 +27,8 @@ You are forced to either **freeze `main`** (blocking every developer) or **never
 
 Developers never wait for releases, and releases never wait for developers.
 
+To deploy an app, where every merge goes to staging and you choose what goes to production, start with [Staging and production](./19-staging-and-production.md). It uses these cuts and includes the deployment workflows.
+
 ---
 
 ## Visual workflow: how branches, PRs, tags, and sync fit together
