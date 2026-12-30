@@ -14,6 +14,8 @@ use insta::assert_snapshot;
 use monochange_test_helpers::copy_directory;
 use monochange_test_helpers::get_cargo_bin;
 use monochange_test_helpers::git::git;
+use monochange_test_helpers::git::git_output;
+use rstest::rstest;
 use serde_json::Value;
 use serde_json::json;
 use tempfile::TempDir;
@@ -657,4 +659,58 @@ fn sync_orders_cuts_with_the_same_creation_time_by_version() {
 				.collect::<Vec<_>>(),
 		})
 	);
+}
+
+/// Counters are stamped on the frozen branch, so `main` keeps the values from
+/// before the cut until the sync. No release may repeat a build number, before
+/// the sync or after it.
+#[rstest]
+#[case::semantic_pr("semantic_pr")]
+#[case::bookkeeping_only("bookkeeping_only")]
+fn build_counters_continue_across_cuts_and_syncs(#[case] mode: &str) {
+	let tempdir = setup_fixture("release-cut/basic");
+	let root = tempdir.path();
+	let land = |fixture: &str| {
+		copy_directory(&fixture_path(fixture), root);
+		git(root, &["add", "."]);
+		git(root, &["commit", "-m", fixture]);
+	};
+	let counters = |revision: &str| {
+		serde_json::from_str::<Value>(&git_output(
+			root,
+			&["show", &format!("{revision}:build.json")],
+		))
+		.unwrap_or_else(|error| panic!("parse build.json at {revision}: {error}"))
+	};
+
+	land("release-cut/build-counters");
+	publish_cut(root, "1.1.0");
+	land("release-cut/second-feature");
+	publish_cut(root, "1.2.0");
+	let before_sync = counters("main");
+
+	let report = run_monochange_json(
+		root,
+		&["step", "sync-release", "--mode", mode, "--format", "json"],
+	);
+	git(root, &["add", "--all"]);
+	git(root, &["commit", "-m", "chore(release): sync to main"]);
+	let after_sync = counters("main");
+	land("release-cut/third-feature");
+	publish_cut(root, "1.3.0");
+
+	insta::with_settings!({ snapshot_suffix => mode }, {
+		assert_json_snapshot!(
+			"build_counters",
+			json!({
+				"v1.1.0": counters("v1.1.0"),
+				"v1.2.0": counters("v1.2.0"),
+				"main_before_sync": before_sync,
+				"main_after_sync": after_sync,
+				"v1.3.0": counters("v1.3.0"),
+				"sync_updated_counters": report["updated_counters"],
+				"sync_updated_manifests": report["updated_manifests"],
+			})
+		);
+	});
 }

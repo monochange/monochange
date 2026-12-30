@@ -74,7 +74,9 @@ use crate::sync::sync_context_error;
 use crate::sync::workspace_go_module_paths;
 use crate::untagged_cut::UntaggedCut;
 use crate::versioned_files::build_versioned_file_updates_with_base_updates;
+use crate::versioning_state::PublishedCounters;
 use crate::versioning_state::ResolvedReleaseValues;
+use crate::versioning_state::plan_published_counter_files;
 use crate::workspace_ops::build_dependency_sync_updates;
 use crate::workspace_ops::build_dependency_sync_updates_for_configuration;
 use crate::workspace_ops::discover_release_workspace;
@@ -131,6 +133,10 @@ pub(crate) struct SyncReleaseReport {
 	pub synced_record_paths: Vec<PathBuf>,
 	pub updated_manifests: Vec<PathBuf>,
 	pub changed_files: Vec<PathBuf>,
+	/// Counter files that now hold the values the synced releases stamped.
+	/// Omitted when no counter changed.
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub updated_counters: Vec<PathBuf>,
 	/// The synced releases, in the order of `synced_tags`. This and the fields
 	/// below are empty, and omitted, without release cohorts.
 	#[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -1237,6 +1243,21 @@ pub(crate) async fn execute_sync_release(
 		}
 	}
 
+	// The next release continues from these, so every mode brings them back.
+	let mut counter_writes = Vec::new();
+	let published_counters = PublishedCounters::from_records(
+		&configuration.packages,
+		releases.iter().map(|published| &published.record),
+	);
+	for (path, contents) in
+		plan_published_counter_files(root, &configuration.packages, &published_counters)?
+	{
+		counter_writes.push((
+			repository_relative_path(root, &path, "sync a counter file")?,
+			contents,
+		));
+	}
+
 	let mut handoff_writes = BTreeMap::new();
 	let mut prerelease_state_writes = BTreeMap::new();
 	if loaded.has_cohorts() {
@@ -1306,6 +1327,16 @@ pub(crate) async fn execute_sync_release(
 		}
 
 		updated_manifests.push(relative.clone());
+		changed_files_set.insert(relative);
+	}
+
+	let mut updated_counters = Vec::new();
+	for (relative, contents) in counter_writes {
+		if !dry_run {
+			write_synced_file(root, &relative, &contents)?;
+		}
+
+		updated_counters.push(relative.clone());
 		changed_files_set.insert(relative);
 	}
 
@@ -1402,6 +1433,7 @@ pub(crate) async fn execute_sync_release(
 		synced_record_paths,
 		updated_manifests,
 		changed_files: changed_files_set.into_iter().collect(),
+		updated_counters,
 		releases: synced_releases,
 		created_handoff_changesets,
 		updated_prerelease_states,
@@ -2063,6 +2095,13 @@ pub(crate) fn build_sync_change_request(
 		format!("- Updated manifests: {}", report.updated_manifests.len()),
 	];
 
+	if !report.updated_counters.is_empty() {
+		body_lines.push(format!(
+			"- Updated counter files: {}",
+			report.updated_counters.len()
+		));
+	}
+
 	if !report.releases.is_empty() {
 		body_lines.extend([
 			format!(
@@ -2187,6 +2226,13 @@ pub(crate) fn render_sync_release_report(
 				"- updated manifests: {}",
 				report.updated_manifests.len()
 			));
+
+			if !report.updated_counters.is_empty() {
+				lines.push(format!(
+					"- updated counter files: {}",
+					report.updated_counters.len()
+				));
+			}
 
 			if !report.releases.is_empty() {
 				lines.push(format!(
