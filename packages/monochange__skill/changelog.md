@@ -9,6 +9,44 @@
 - Replaced obsolete examples with current `monochange.toml`, changeset, release-preview, and publishing workflow examples.
 - Added the release-aware change-classification workflow, including confidence, completeness, comparison baselines, cargo-semver-checks follow-up, and changeset validation.
 
+## [0.27.2](https://github.com/monochange/monochange/releases/tag/v0.27.2) (2026-12-30)
+
+### 🚀 Feature
+
+#### Teach agents to graduate a staging commit to production
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1054](https://github.com/monochange/monochange/pull/1054)
+
+The bundled skill now covers applications that deploy every merge to staging and release only chosen commits to production. The `release-workflows` topic has a table that maps what a user asks for to a release model, the setup steps in order, the `monochange.toml` for a manual frozen cut, and the rules that are easy to miss: a release commit never lands on `main`, a tag pushed with `GITHUB_TOKEN` starts no workflow, and `--from` needs a full commit SHA.
+
+```bash
+monochange skill read release-workflows
+monochange run graduate --from "$(git rev-parse HEAD)" --dry-run
+```
+
+The second command needs the `[cli.graduate]` table from that topic. No configuration key or command changed.
+
+### 🐛 Fixed
+
+#### Document strict publish readiness checks for operators and agents
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1046](https://github.com/monochange/monochange/pull/1046)
+
+The `PublishReadiness` reference, trusted-publishing guide, and bundled skill now explain the opt-in `--require-published` and `--require-trusted-publisher` checks. They cover the dedicated scoped `CARGO_REGISTRY_TOKEN` (a privileged `trusted_publishing` endpoint scope, not a read-only scope), the fixed crates.io endpoint without redirects, one-request-per-second pacing, configured publisher/workflow identity and workflow-file validation instead of pull-request-runner OIDC, exact `crate` record matching, and the nonzero exit with retained report and artifact. They also document a required release pull request gate for trusted same-repository release PRs in a protected environment and warn that readiness dry runs can execute package build scripts from the selected release tree—never expose credentials to untrusted pull request code.
+
+The documented trusted-runner example runs the strict gate on a trusted release pull request inside a protected environment:
+
+```yaml
+env:
+  CARGO_REGISTRY_TOKEN: ${{ secrets.CRATES_IO_TRUSTED_PUBLISHING_TOKEN }}
+run: |
+  monochange publish readiness --from HEAD \
+    --require-published --require-trusted-publisher \
+    --format json --output .monochange/local/readiness.json
+```
+
+The default readiness command and report are unchanged.
+
 ## [0.27.1](https://github.com/monochange/monochange/releases/tag/v0.27.1) (2026-12-27)
 
 ### 🐛 Fixed

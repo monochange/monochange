@@ -4,6 +4,125 @@ All notable changes to this project will be documented in this file.
 
 This changelog is managed by [monochange](https://github.com/monochange/monochange).
 
+## [0.27.2](https://github.com/monochange/monochange/releases/tag/v0.27.2) (2026-12-30)
+
+### 🚀 Feature
+
+#### Require published versions and trusted publishers in strict readiness
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1046](https://github.com/monochange/monochange/pull/1046)
+
+A release can pass default publish readiness while a package has never been published or its crates.io trusted-publisher record was never configured. Two opt-in flags now close those gaps before publishing, without changing the default readiness report or exit status.
+
+**Before:**
+
+```bash
+monochange publish readiness --from HEAD --output .monochange/local/readiness.json
+```
+
+**After:**
+
+```bash
+monochange publish readiness --from HEAD \
+  --require-published \
+  --require-trusted-publisher \
+  --output .monochange/local/readiness.json
+```
+
+In workflow configuration use the matching step inputs:
+
+```toml
+[[cli.publish-check.steps]]
+type = "PublishReadiness"
+inputs = { from = "HEAD", require_published = true, require_trusted_publisher = true, output = ".monochange/local/readiness.json" }
+```
+
+- `--require-published` requires every selected package to have any published registry version, including `0.0.0`, on npm, crates.io, or pub.dev. It is independent of trusted publishing and reuses the existing package-existence probe.
+- `--require-trusted-publisher` applies only to packages with trusted publishing enabled. It confirms a matching crates.io GitHub trusted-publisher record (repository owner, repository name, workflow filename, and environment) against the intended identity configured through `publish.trusted_publishing` and `[source]`, validates the configured workflow file on disk, and never uses the current pull request runner's OIDC identity or current workflow matching. The crates.io response must identify the queried crate in its `crate` field; missing or mismatched records fail closed. It requires a dedicated scoped `CARGO_REGISTRY_TOKEN` (`trusted_publishing` is a privileged endpoint scope, not a read-only scope), calls only the fixed first-party HTTPS endpoint without redirects or endpoint environment overrides, paces requests at one per second, and never includes the token or response bodies in logs or diagnostics.
+- Unsupported registries or trust configurations, missing credentials or records, mismatches, malformed responses, missing publish requests, and network failures block the affected package with an actionable message. Keep trusted publishing enabled on unsupported registries and omit the strict flag or verify that registry separately. With either flag set, blocked readiness exits nonzero—including JSON output—after writing the `output` artifact and rendering the complete report.
+
+Strict readiness resolves the configured publisher identity and workflow file, so it can run as a required release pull request check on trusted release PRs from trusted automation in a protected environment; never expose the token to untrusted pull request code or fork pull requests. Run strict checks only in trusted contexts on trusted release trees because readiness still performs publish dry-run validation that can execute package build scripts; registry credential environment variables are not forwarded to dry-run subprocesses. The `PublishReadiness` report records the enabled flags plus per-package `published` and `trusted_publisher` checks.
+
+Library additions include `monochange_publish::CratesIoTrustedPublishingClient` for the fixed-endpoint lookup and `monochange_github::resolve_configured_github_trust_context` for configured-identity verification:
+
+```rust
+let mut client = monochange_publish::CratesIoTrustedPublishingClient::first_party(&env_map)?;
+let configs = client.github_configs("my-crate").await?;
+```
+
+### 🐛 Fixed
+
+#### Treat Cargo packages that inherit `publish = false` as private
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1052](https://github.com/monochange/monochange/pull/1052)
+
+`monochange check` reported `cargo/unlisted-package-private` for Cargo packages that `cargo metadata` already lists as private, and `--fix` replaced their inherited setting with a literal `publish = false`. Cargo discovery recognized only a literal `publish = false` and treated packages inheriting the value from the workspace root as public:
+
+```toml
+# Cargo.toml
+[workspace.package]
+publish = false
+
+# crates/app/Cargo.toml
+[package]
+name = "app"
+publish.workspace = true # or publish = { workspace = true }
+```
+
+Discovery now resolves `publish.workspace = true` against the root's `[workspace.package]` table, including a root package that inherits from its own workspace. Those packages are private everywhere monochange reads Cargo publish state: manifest lints, publish planning, and cohort checks. A publishable crate that depends on one of them is now reported by `cargo/publishable-dependencies`, matching an explicit `publish = false`.
+
+Explicit `publish` values keep their meaning. A package with no `publish` field, or one inheriting a value its workspace does not declare, stays public and is still reported when it is not listed in `monochange.toml`.
+
+#### Never repeat a build number across frozen release cuts
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1053](https://github.com/monochange/monochange/pull/1053)
+
+With `[source.pull_requests] strategy = "cut"`, a `file` counter such as an Android `versionCode` or an iOS build number was stamped on the frozen release branch only. `main` kept the old value, and two things followed:
+
+- `monochange step sync-release` brought versions, changelogs, and release records back to `main`, but not the counter files.
+- A second release received the build number of the first one, whether it was cut before or after the sync. Google Play and App Store Connect refuse a build number that was already uploaded.
+
+Planning now continues from the counters recorded in published releases that `main` doesn't hold yet, and `sync-release` writes those counters to `main` in the `semantic_pr`, `merge_pr`, and `bookkeeping_only` modes. The JSON report lists the files it wrote:
+
+```json
+{
+	"updated_counters": ["build.json"]
+}
+```
+
+A counter with `reset = "never"` keeps the highest value it has reached, and one with `reset = "version"` follows the newest release. No configuration changes are needed. If your counter files on `main` are already behind, correct them once by hand, because releases that were synced before this version are not read again.
+
+#### Retry release file uploads that lose their connection
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1055](https://github.com/monochange/monochange/pull/1055)
+
+`CommitRelease` with `MONOCHANGE_RELEASE_BACKEND=hosted` stopped at the first network error while it uploaded the release files to GitHub with the workflow token. One stalled connection failed the release job and left the release pull request behind its base branch:
+
+```text
+GitHub API POST `/repos/acme/widgets/git/trees` failed: error sending request for url (...)
+```
+
+monochange now sends such a request again up to three times, after 2, 10, and 30 seconds, when it gets no answer or a `5xx` status. Git objects are named after their content, so repeating a request GitHub already finished creates nothing twice. Each wait is announced:
+
+```text
+warning: GitHub request failed (HTTP 502), retrying POST /repos/acme/widgets/git/trees in 2s (retry 1 of 3)
+```
+
+Rate limits keep their longer waits, and other errors still fail at once. No configuration changes are needed.
+
+#### Teach agents to graduate a staging commit to production
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1054](https://github.com/monochange/monochange/pull/1054)
+
+The bundled skill now covers applications that deploy every merge to staging and release only chosen commits to production. The `release-workflows` topic has a table that maps what a user asks for to a release model, the setup steps in order, the `monochange.toml` for a manual frozen cut, and the rules that are easy to miss: a release commit never lands on `main`, a tag pushed with `GITHUB_TOKEN` starts no workflow, and `--from` needs a full commit SHA.
+
+```bash
+monochange skill read release-workflows
+monochange run graduate --from "$(git rev-parse HEAD)" --dry-run
+```
+
+The second command needs the `[cli.graduate]` table from that topic. No configuration key or command changed.
+
 ## [0.27.1](https://github.com/monochange/monochange/releases/tag/v0.27.1) (2026-12-27)
 
 ### 🚀 Feature

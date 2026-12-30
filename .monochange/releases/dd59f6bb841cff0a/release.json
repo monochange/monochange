@@ -1,0 +1,2882 @@
+{
+	"schema_version": "0.12",
+	"kind": "monochange.releaseRecord",
+	"created_at": "2026-12-30T15:41:16Z",
+	"command": "release",
+	"version": null,
+	"versions": {
+		"main": "0.27.2",
+		"monochange_app": "0.8.1",
+		"monochange_classification": "0.5.1",
+		"monochange_extension": "0.2.7"
+	},
+	"release_targets": [
+		{
+			"id": "main",
+			"kind": "group",
+			"version": "0.27.2",
+			"version_format": "primary",
+			"tag": true,
+			"release": true,
+			"tag_name": "v0.27.2",
+			"rendered_title": "v0.27.2 (2026-12-30)",
+			"rendered_changelog_title": "[0.27.2](https://github.com/monochange/monochange/releases/tag/v0.27.2) (2026-12-30)",
+			"members": [
+				"@monochange/cli",
+				"@monochange/cli-darwin-arm64",
+				"@monochange/cli-darwin-x64",
+				"@monochange/cli-linux-arm64-gnu",
+				"@monochange/cli-linux-arm64-musl",
+				"@monochange/cli-linux-x64-gnu",
+				"@monochange/cli-linux-x64-musl",
+				"@monochange/cli-win32-arm64-msvc",
+				"@monochange/cli-win32-x64-msvc",
+				"@monochange/skill",
+				"monochange",
+				"monochange_analysis",
+				"monochange_cargo",
+				"monochange_changelog",
+				"monochange_cocoapods",
+				"monochange_config",
+				"monochange_core",
+				"monochange_dart",
+				"monochange_deno",
+				"monochange_ecmascript",
+				"monochange_forgejo",
+				"monochange_gitea",
+				"monochange_github",
+				"monochange_gitlab",
+				"monochange_go",
+				"monochange_gradle",
+				"monochange_graph",
+				"monochange_hosting",
+				"monochange_lint",
+				"monochange_linting",
+				"monochange_npm",
+				"monochange_publish",
+				"monochange_python",
+				"monochange_semver",
+				"monochange_swift",
+				"monochange_telemetry",
+				"monochange_test_helpers"
+			]
+		},
+		{
+			"id": "monochange_app",
+			"kind": "package",
+			"version": "0.8.1",
+			"version_format": "namespaced",
+			"tag": true,
+			"release": true,
+			"tag_name": "monochange_app/v0.8.1",
+			"rendered_title": "monochange.dev 0.8.1",
+			"rendered_changelog_title": "0.8.1",
+			"members": [
+				"monochange_app"
+			]
+		},
+		{
+			"id": "monochange_classification",
+			"kind": "package",
+			"version": "0.5.1",
+			"version_format": "namespaced",
+			"tag": true,
+			"release": false,
+			"tag_name": "monochange_classification/v0.5.1",
+			"rendered_title": "monochange_classification v0.5.1 (2026-12-30)",
+			"rendered_changelog_title": "monochange_classification [0.5.1](https://github.com/monochange/monochange/releases/tag/monochange_classification/v0.5.1) (2026-12-30)",
+			"members": [
+				"monochange_classification"
+			]
+		},
+		{
+			"id": "monochange_extension",
+			"kind": "package",
+			"version": "0.2.7",
+			"version_format": "namespaced",
+			"tag": false,
+			"release": false,
+			"tag_name": "monochange_extension/v0.2.7",
+			"rendered_title": "monochange_extension v0.2.7 (2026-12-30)",
+			"rendered_changelog_title": "monochange_extension [0.2.7](https://github.com/monochange/monochange/releases/tag/monochange_extension/v0.2.7) (2026-12-30)",
+			"members": [
+				"monochange_extension"
+			]
+		}
+	],
+	"released_packages": [
+		"@monochange/cli",
+		"@monochange/cli-darwin-arm64",
+		"@monochange/cli-darwin-x64",
+		"@monochange/cli-linux-arm64-gnu",
+		"@monochange/cli-linux-arm64-musl",
+		"@monochange/cli-linux-x64-gnu",
+		"@monochange/cli-linux-x64-musl",
+		"@monochange/cli-win32-arm64-msvc",
+		"@monochange/cli-win32-x64-msvc",
+		"@monochange/skill",
+		"monochange",
+		"monochange_analysis",
+		"monochange_app",
+		"monochange_cargo",
+		"monochange_changelog",
+		"monochange_classification",
+		"monochange_cocoapods",
+		"monochange_config",
+		"monochange_core",
+		"monochange_dart",
+		"monochange_deno",
+		"monochange_ecmascript",
+		"monochange_extension_app",
+		"monochange_forgejo",
+		"monochange_gitea",
+		"monochange_github",
+		"monochange_gitlab",
+		"monochange_go",
+		"monochange_gradle",
+		"monochange_graph",
+		"monochange_hosting",
+		"monochange_lint",
+		"monochange_linting",
+		"monochange_npm",
+		"monochange_publish",
+		"monochange_python",
+		"monochange_semver",
+		"monochange_swift",
+		"monochange_telemetry",
+		"monochange_test_helpers"
+	],
+	"changed_files": [
+		"Cargo.lock",
+		"Cargo.toml",
+		"app/Cargo.lock",
+		"app/Cargo.toml",
+		"app/crates/monochange_app/Cargo.toml",
+		"app/developer-changelog.md",
+		"app/leptoskit.toml",
+		"app/native/Cargo.lock",
+		"changelog.md",
+		"crates/monochange/Cargo.toml",
+		"crates/monochange/changelog.md",
+		"crates/monochange_analysis/Cargo.toml",
+		"crates/monochange_analysis/changelog.md",
+		"crates/monochange_cargo/Cargo.toml",
+		"crates/monochange_cargo/changelog.md",
+		"crates/monochange_changelog/Cargo.toml",
+		"crates/monochange_changelog/changelog.md",
+		"crates/monochange_classification/Cargo.toml",
+		"crates/monochange_classification/changelog.md",
+		"crates/monochange_cocoapods/Cargo.toml",
+		"crates/monochange_cocoapods/changelog.md",
+		"crates/monochange_config/Cargo.toml",
+		"crates/monochange_config/changelog.md",
+		"crates/monochange_core/Cargo.toml",
+		"crates/monochange_core/changelog.md",
+		"crates/monochange_dart/Cargo.toml",
+		"crates/monochange_dart/changelog.md",
+		"crates/monochange_deno/Cargo.toml",
+		"crates/monochange_deno/changelog.md",
+		"crates/monochange_ecmascript/Cargo.toml",
+		"crates/monochange_ecmascript/changelog.md",
+		"crates/monochange_forgejo/Cargo.toml",
+		"crates/monochange_forgejo/changelog.md",
+		"crates/monochange_gitea/Cargo.toml",
+		"crates/monochange_gitea/changelog.md",
+		"crates/monochange_github/Cargo.toml",
+		"crates/monochange_github/changelog.md",
+		"crates/monochange_gitlab/Cargo.toml",
+		"crates/monochange_gitlab/changelog.md",
+		"crates/monochange_go/Cargo.toml",
+		"crates/monochange_go/changelog.md",
+		"crates/monochange_gradle/Cargo.toml",
+		"crates/monochange_gradle/changelog.md",
+		"crates/monochange_graph/Cargo.toml",
+		"crates/monochange_graph/changelog.md",
+		"crates/monochange_hosting/Cargo.toml",
+		"crates/monochange_hosting/changelog.md",
+		"crates/monochange_lint/Cargo.toml",
+		"crates/monochange_lint/changelog.md",
+		"crates/monochange_linting/Cargo.toml",
+		"crates/monochange_linting/changelog.md",
+		"crates/monochange_npm/Cargo.toml",
+		"crates/monochange_npm/changelog.md",
+		"crates/monochange_publish/Cargo.toml",
+		"crates/monochange_publish/changelog.md",
+		"crates/monochange_python/Cargo.toml",
+		"crates/monochange_python/changelog.md",
+		"crates/monochange_semver/Cargo.toml",
+		"crates/monochange_semver/changelog.md",
+		"crates/monochange_swift/Cargo.toml",
+		"crates/monochange_swift/changelog.md",
+		"crates/monochange_telemetry/Cargo.toml",
+		"crates/monochange_telemetry/changelog.md",
+		"crates/monochange_test_helpers/Cargo.toml",
+		"crates/monochange_test_helpers/changelog.md",
+		"extension/Cargo.lock",
+		"extension/Cargo.toml",
+		"extension/monochange_extension_app/Cargo.toml",
+		"packages/monochange__cli/changelog.md",
+		"packages/monochange__cli/package.json",
+		"packages/monochange__cli-darwin-arm64/changelog.md",
+		"packages/monochange__cli-darwin-arm64/package.json",
+		"packages/monochange__cli-darwin-x64/changelog.md",
+		"packages/monochange__cli-darwin-x64/package.json",
+		"packages/monochange__cli-linux-arm64-gnu/changelog.md",
+		"packages/monochange__cli-linux-arm64-gnu/package.json",
+		"packages/monochange__cli-linux-arm64-musl/changelog.md",
+		"packages/monochange__cli-linux-arm64-musl/package.json",
+		"packages/monochange__cli-linux-x64-gnu/changelog.md",
+		"packages/monochange__cli-linux-x64-gnu/package.json",
+		"packages/monochange__cli-linux-x64-musl/changelog.md",
+		"packages/monochange__cli-linux-x64-musl/package.json",
+		"packages/monochange__cli-win32-arm64-msvc/changelog.md",
+		"packages/monochange__cli-win32-arm64-msvc/package.json",
+		"packages/monochange__cli-win32-x64-msvc/changelog.md",
+		"packages/monochange__cli-win32-x64-msvc/package.json",
+		"packages/monochange__feedback/package.json",
+		"packages/monochange__feedback-react-native/package.json",
+		"packages/monochange__feedback-worker/package.json",
+		"packages/monochange__skill/changelog.md",
+		"packages/monochange__skill/package.json",
+		"pnpm-lock.yaml"
+	],
+	"package_publications": [
+		{
+			"package": "@monochange/cli",
+			"ecosystem": "npm",
+			"registry": "npm",
+			"version": "0.27.2",
+			"mode": "builtin",
+			"trusted_publishing": {
+				"enabled": true,
+				"mode": "required",
+				"repository": null,
+				"workflow": null,
+				"environment": null
+			}
+		},
+		{
+			"package": "@monochange/cli-darwin-arm64",
+			"ecosystem": "npm",
+			"registry": "npm",
+			"version": "0.27.2",
+			"mode": "builtin",
+			"trusted_publishing": {
+				"enabled": true,
+				"mode": "required",
+				"repository": null,
+				"workflow": null,
+				"environment": null
+			}
+		},
+		{
+			"package": "@monochange/cli-darwin-x64",
+			"ecosystem": "npm",
+			"registry": "npm",
+			"version": "0.27.2",
+			"mode": "builtin",
+			"trusted_publishing": {
+				"enabled": true,
+				"mode": "required",
+				"repository": null,
+				"workflow": null,
+				"environment": null
+			}
+		},
+		{
+			"package": "@monochange/cli-linux-arm64-gnu",
+			"ecosystem": "npm",
+			"registry": "npm",
+			"version": "0.27.2",
+			"mode": "builtin",
+			"trusted_publishing": {
+				"enabled": true,
+				"mode": "required",
+				"repository": null,
+				"workflow": null,
+				"environment": null
+			}
+		},
+		{
+			"package": "@monochange/cli-linux-arm64-musl",
+			"ecosystem": "npm",
+			"registry": "npm",
+			"version": "0.27.2",
+			"mode": "builtin",
+			"trusted_publishing": {
+				"enabled": true,
+				"mode": "required",
+				"repository": null,
+				"workflow": null,
+				"environment": null
+			}
+		},
+		{
+			"package": "@monochange/cli-linux-x64-gnu",
+			"ecosystem": "npm",
+			"registry": "npm",
+			"version": "0.27.2",
+			"mode": "builtin",
+			"trusted_publishing": {
+				"enabled": true,
+				"mode": "required",
+				"repository": null,
+				"workflow": null,
+				"environment": null
+			}
+		},
+		{
+			"package": "@monochange/cli-linux-x64-musl",
+			"ecosystem": "npm",
+			"registry": "npm",
+			"version": "0.27.2",
+			"mode": "builtin",
+			"trusted_publishing": {
+				"enabled": true,
+				"mode": "required",
+				"repository": null,
+				"workflow": null,
+				"environment": null
+			}
+		},
+		{
+			"package": "@monochange/cli-win32-arm64-msvc",
+			"ecosystem": "npm",
+			"registry": "npm",
+			"version": "0.27.2",
+			"mode": "builtin",
+			"trusted_publishing": {
+				"enabled": true,
+				"mode": "required",
+				"repository": null,
+				"workflow": null,
+				"environment": null
+			}
+		},
+		{
+			"package": "@monochange/cli-win32-x64-msvc",
+			"ecosystem": "npm",
+			"registry": "npm",
+			"version": "0.27.2",
+			"mode": "builtin",
+			"trusted_publishing": {
+				"enabled": true,
+				"mode": "required",
+				"repository": null,
+				"workflow": null,
+				"environment": null
+			}
+		},
+		{
+			"package": "@monochange/skill",
+			"ecosystem": "npm",
+			"registry": "npm",
+			"version": "0.27.2",
+			"mode": "builtin",
+			"trusted_publishing": {
+				"enabled": true,
+				"mode": "required",
+				"repository": null,
+				"workflow": null,
+				"environment": null
+			}
+		},
+		{
+			"package": "monochange",
+			"ecosystem": "cargo",
+			"registry": "crates_io",
+			"version": "0.27.2",
+			"mode": "builtin",
+			"trusted_publishing": {
+				"enabled": true,
+				"mode": "required",
+				"repository": null,
+				"workflow": null,
+				"environment": null
+			}
+		},
+		{
+			"package": "monochange_analysis",
+			"ecosystem": "cargo",
+			"registry": "crates_io",
+			"version": "0.27.2",
+			"mode": "builtin",
+			"trusted_publishing": {
+				"enabled": true,
+				"mode": "required",
+				"repository": null,
+				"workflow": null,
+				"environment": null
+			}
+		},
+		{
+			"package": "monochange_cargo",
+			"ecosystem": "cargo",
+			"registry": "crates_io",
+			"version": "0.27.2",
+			"mode": "builtin",
+			"trusted_publishing": {
+				"enabled": true,
+				"mode": "required",
+				"repository": null,
+				"workflow": null,
+				"environment": null
+			}
+		},
+		{
+			"package": "monochange_changelog",
+			"ecosystem": "cargo",
+			"registry": "crates_io",
+			"version": "0.27.2",
+			"mode": "builtin",
+			"trusted_publishing": {
+				"enabled": true,
+				"mode": "required",
+				"repository": null,
+				"workflow": null,
+				"environment": null
+			}
+		},
+		{
+			"package": "monochange_classification",
+			"ecosystem": "cargo",
+			"registry": "crates_io",
+			"version": "0.5.1",
+			"mode": "builtin",
+			"trusted_publishing": {
+				"enabled": true,
+				"mode": "required",
+				"repository": null,
+				"workflow": null,
+				"environment": null
+			}
+		},
+		{
+			"package": "monochange_cocoapods",
+			"ecosystem": "cargo",
+			"registry": "crates_io",
+			"version": "0.27.2",
+			"mode": "builtin",
+			"trusted_publishing": {
+				"enabled": true,
+				"mode": "required",
+				"repository": null,
+				"workflow": null,
+				"environment": null
+			}
+		},
+		{
+			"package": "monochange_config",
+			"ecosystem": "cargo",
+			"registry": "crates_io",
+			"version": "0.27.2",
+			"mode": "builtin",
+			"trusted_publishing": {
+				"enabled": true,
+				"mode": "required",
+				"repository": null,
+				"workflow": null,
+				"environment": null
+			}
+		},
+		{
+			"package": "monochange_core",
+			"ecosystem": "cargo",
+			"registry": "crates_io",
+			"version": "0.27.2",
+			"mode": "builtin",
+			"trusted_publishing": {
+				"enabled": true,
+				"mode": "required",
+				"repository": null,
+				"workflow": null,
+				"environment": null
+			}
+		},
+		{
+			"package": "monochange_dart",
+			"ecosystem": "cargo",
+			"registry": "crates_io",
+			"version": "0.27.2",
+			"mode": "builtin",
+			"trusted_publishing": {
+				"enabled": true,
+				"mode": "required",
+				"repository": null,
+				"workflow": null,
+				"environment": null
+			}
+		},
+		{
+			"package": "monochange_deno",
+			"ecosystem": "cargo",
+			"registry": "crates_io",
+			"version": "0.27.2",
+			"mode": "builtin",
+			"trusted_publishing": {
+				"enabled": true,
+				"mode": "required",
+				"repository": null,
+				"workflow": null,
+				"environment": null
+			}
+		},
+		{
+			"package": "monochange_ecmascript",
+			"ecosystem": "cargo",
+			"registry": "crates_io",
+			"version": "0.27.2",
+			"mode": "builtin",
+			"trusted_publishing": {
+				"enabled": true,
+				"mode": "required",
+				"repository": null,
+				"workflow": null,
+				"environment": null
+			}
+		},
+		{
+			"package": "monochange_forgejo",
+			"ecosystem": "cargo",
+			"registry": "crates_io",
+			"version": "0.27.2",
+			"mode": "builtin",
+			"trusted_publishing": {
+				"enabled": true,
+				"mode": "required",
+				"repository": null,
+				"workflow": null,
+				"environment": null
+			}
+		},
+		{
+			"package": "monochange_gitea",
+			"ecosystem": "cargo",
+			"registry": "crates_io",
+			"version": "0.27.2",
+			"mode": "builtin",
+			"trusted_publishing": {
+				"enabled": true,
+				"mode": "required",
+				"repository": null,
+				"workflow": null,
+				"environment": null
+			}
+		},
+		{
+			"package": "monochange_github",
+			"ecosystem": "cargo",
+			"registry": "crates_io",
+			"version": "0.27.2",
+			"mode": "builtin",
+			"trusted_publishing": {
+				"enabled": true,
+				"mode": "required",
+				"repository": null,
+				"workflow": null,
+				"environment": null
+			}
+		},
+		{
+			"package": "monochange_gitlab",
+			"ecosystem": "cargo",
+			"registry": "crates_io",
+			"version": "0.27.2",
+			"mode": "builtin",
+			"trusted_publishing": {
+				"enabled": true,
+				"mode": "required",
+				"repository": null,
+				"workflow": null,
+				"environment": null
+			}
+		},
+		{
+			"package": "monochange_go",
+			"ecosystem": "cargo",
+			"registry": "crates_io",
+			"version": "0.27.2",
+			"mode": "builtin",
+			"trusted_publishing": {
+				"enabled": true,
+				"mode": "required",
+				"repository": null,
+				"workflow": null,
+				"environment": null
+			}
+		},
+		{
+			"package": "monochange_gradle",
+			"ecosystem": "cargo",
+			"registry": "crates_io",
+			"version": "0.27.2",
+			"mode": "builtin",
+			"trusted_publishing": {
+				"enabled": true,
+				"mode": "required",
+				"repository": null,
+				"workflow": null,
+				"environment": null
+			}
+		},
+		{
+			"package": "monochange_graph",
+			"ecosystem": "cargo",
+			"registry": "crates_io",
+			"version": "0.27.2",
+			"mode": "builtin",
+			"trusted_publishing": {
+				"enabled": true,
+				"mode": "required",
+				"repository": null,
+				"workflow": null,
+				"environment": null
+			}
+		},
+		{
+			"package": "monochange_hosting",
+			"ecosystem": "cargo",
+			"registry": "crates_io",
+			"version": "0.27.2",
+			"mode": "builtin",
+			"trusted_publishing": {
+				"enabled": true,
+				"mode": "required",
+				"repository": null,
+				"workflow": null,
+				"environment": null
+			}
+		},
+		{
+			"package": "monochange_lint",
+			"ecosystem": "cargo",
+			"registry": "crates_io",
+			"version": "0.27.2",
+			"mode": "builtin",
+			"trusted_publishing": {
+				"enabled": true,
+				"mode": "required",
+				"repository": null,
+				"workflow": null,
+				"environment": null
+			}
+		},
+		{
+			"package": "monochange_linting",
+			"ecosystem": "cargo",
+			"registry": "crates_io",
+			"version": "0.27.2",
+			"mode": "builtin",
+			"trusted_publishing": {
+				"enabled": true,
+				"mode": "required",
+				"repository": null,
+				"workflow": null,
+				"environment": null
+			}
+		},
+		{
+			"package": "monochange_npm",
+			"ecosystem": "cargo",
+			"registry": "crates_io",
+			"version": "0.27.2",
+			"mode": "builtin",
+			"trusted_publishing": {
+				"enabled": true,
+				"mode": "required",
+				"repository": null,
+				"workflow": null,
+				"environment": null
+			}
+		},
+		{
+			"package": "monochange_publish",
+			"ecosystem": "cargo",
+			"registry": "crates_io",
+			"version": "0.27.2",
+			"mode": "builtin",
+			"trusted_publishing": {
+				"enabled": true,
+				"mode": "required",
+				"repository": null,
+				"workflow": null,
+				"environment": null
+			}
+		},
+		{
+			"package": "monochange_python",
+			"ecosystem": "cargo",
+			"registry": "crates_io",
+			"version": "0.27.2",
+			"mode": "builtin",
+			"trusted_publishing": {
+				"enabled": true,
+				"mode": "required",
+				"repository": null,
+				"workflow": null,
+				"environment": null
+			}
+		},
+		{
+			"package": "monochange_semver",
+			"ecosystem": "cargo",
+			"registry": "crates_io",
+			"version": "0.27.2",
+			"mode": "builtin",
+			"trusted_publishing": {
+				"enabled": true,
+				"mode": "required",
+				"repository": null,
+				"workflow": null,
+				"environment": null
+			}
+		},
+		{
+			"package": "monochange_swift",
+			"ecosystem": "cargo",
+			"registry": "crates_io",
+			"version": "0.27.2",
+			"mode": "builtin",
+			"trusted_publishing": {
+				"enabled": true,
+				"mode": "required",
+				"repository": null,
+				"workflow": null,
+				"environment": null
+			}
+		},
+		{
+			"package": "monochange_telemetry",
+			"ecosystem": "cargo",
+			"registry": "crates_io",
+			"version": "0.27.2",
+			"mode": "builtin",
+			"trusted_publishing": {
+				"enabled": true,
+				"mode": "required",
+				"repository": null,
+				"workflow": null,
+				"environment": null
+			}
+		},
+		{
+			"package": "monochange_test_helpers",
+			"ecosystem": "cargo",
+			"registry": "crates_io",
+			"version": "0.27.2",
+			"mode": "builtin",
+			"trusted_publishing": {
+				"enabled": true,
+				"mode": "required",
+				"repository": null,
+				"workflow": null,
+				"environment": null
+			}
+		}
+	],
+	"updated_changelogs": [
+		"app/developer-changelog.md",
+		"changelog.md",
+		"crates/monochange/changelog.md",
+		"crates/monochange_analysis/changelog.md",
+		"crates/monochange_cargo/changelog.md",
+		"crates/monochange_changelog/changelog.md",
+		"crates/monochange_classification/changelog.md",
+		"crates/monochange_cocoapods/changelog.md",
+		"crates/monochange_config/changelog.md",
+		"crates/monochange_core/changelog.md",
+		"crates/monochange_dart/changelog.md",
+		"crates/monochange_deno/changelog.md",
+		"crates/monochange_ecmascript/changelog.md",
+		"crates/monochange_forgejo/changelog.md",
+		"crates/monochange_gitea/changelog.md",
+		"crates/monochange_github/changelog.md",
+		"crates/monochange_gitlab/changelog.md",
+		"crates/monochange_go/changelog.md",
+		"crates/monochange_gradle/changelog.md",
+		"crates/monochange_graph/changelog.md",
+		"crates/monochange_hosting/changelog.md",
+		"crates/monochange_lint/changelog.md",
+		"crates/monochange_linting/changelog.md",
+		"crates/monochange_npm/changelog.md",
+		"crates/monochange_publish/changelog.md",
+		"crates/monochange_python/changelog.md",
+		"crates/monochange_semver/changelog.md",
+		"crates/monochange_swift/changelog.md",
+		"crates/monochange_telemetry/changelog.md",
+		"crates/monochange_test_helpers/changelog.md",
+		"packages/monochange__cli/changelog.md",
+		"packages/monochange__cli-darwin-arm64/changelog.md",
+		"packages/monochange__cli-darwin-x64/changelog.md",
+		"packages/monochange__cli-linux-arm64-gnu/changelog.md",
+		"packages/monochange__cli-linux-arm64-musl/changelog.md",
+		"packages/monochange__cli-linux-x64-gnu/changelog.md",
+		"packages/monochange__cli-linux-x64-musl/changelog.md",
+		"packages/monochange__cli-win32-arm64-msvc/changelog.md",
+		"packages/monochange__cli-win32-x64-msvc/changelog.md",
+		"packages/monochange__skill/changelog.md"
+	],
+	"deleted_changesets": [
+		".changeset/adopt-leptoskit-0-5-2.md",
+		".changeset/cargo-inherited-publish-private.md",
+		".changeset/cloud-app-directory.md",
+		".changeset/keep-build-counters-across-cuts-docs.md",
+		".changeset/keep-build-counters-across-cuts.md",
+		".changeset/readiness-strict-published-trusted-publisher-docs.md",
+		".changeset/readiness-strict-published-trusted-publisher.md",
+		".changeset/retry-release-tree-writes.md",
+		".changeset/staging-and-production-guide-docs.md",
+		".changeset/staging-and-production-guide.md"
+	],
+	"changesets": [
+		{
+			"path": ".changeset/adopt-leptoskit-0-5-2.md",
+			"summary": "Adopt the published leptoskit 0.5.2 release",
+			"details": "The website, native guest, browser extension, and managed `leptoskit` CLI now build against the published [`0.5.2`](https://github.com/leptoskit/leptoskit/releases/tag/v0.5.2) release from crates.io. Every direct dependency in the three workspaces and the root `[workspace.metadata.bin]` `leptoskit_cli` pin name `0.5.2`, all three lockfiles resolve it from the registry, and the `Dockerfile` checks the digests of the `0.5.2` CLI archives.\n\n`routes.rs` is regenerated by the 0.5.2 router plugin, which gives each page its own remembered state. `leptoskit build` and `leptoskit plugin:router routes --check` refuse the file that 0.5.1 wrote. Route addresses, typed hrefs, and the pages themselves are unchanged.\n\nDeployments need no configuration or data changes.",
+			"targets": [
+				{
+					"id": "monochange_app",
+					"kind": "package",
+					"bump": "patch",
+					"origin": "direct-change",
+					"evidence_refs": [],
+					"change_type": "fix"
+				},
+				{
+					"id": "monochange_extension",
+					"kind": "package",
+					"bump": "patch",
+					"origin": "direct-change",
+					"evidence_refs": [],
+					"change_type": "fix"
+				}
+			],
+			"context": {
+				"provider": "github",
+				"host": "github.com",
+				"capabilities": {
+					"commit_web_urls": true,
+					"actor_profiles": true,
+					"review_request_lookup": true,
+					"related_issues": true,
+					"issue_comments": true
+				},
+				"introduced": {
+					"actor": {
+						"provider": "github",
+						"host": "github.com",
+						"id": null,
+						"login": "ifiokjr",
+						"display_name": "ifiokjr",
+						"url": "https://github.com/ifiokjr",
+						"source": "review_request_author"
+					},
+					"commit": {
+						"provider": "github",
+						"host": "github.com",
+						"sha": "9d034ca3d7dd4c9222e944c2b0fc7e0babf41022",
+						"short_sha": "9d034ca",
+						"url": "https://github.com/monochange/monochange/commit/9d034ca3d7dd4c9222e944c2b0fc7e0babf41022",
+						"authored_at": "2026-12-28T07:58:07Z",
+						"committed_at": "2026-12-28T07:58:07Z",
+						"author_name": "Ifiok Jr.",
+						"author_email": "1160934+ifiokjr@users.noreply.github.com"
+					},
+					"review_request": {
+						"provider": "github",
+						"host": "github.com",
+						"kind": "pull_request",
+						"id": "#1047",
+						"title": "build(app): update leptoskit to 0.5.2",
+						"url": "https://github.com/monochange/monochange/pull/1047",
+						"author": {
+							"provider": "github",
+							"host": "github.com",
+							"id": null,
+							"login": "ifiokjr",
+							"display_name": "ifiokjr",
+							"url": "https://github.com/ifiokjr",
+							"source": "review_request_author"
+						}
+					}
+				},
+				"last_updated": {
+					"actor": {
+						"provider": "github",
+						"host": "github.com",
+						"id": null,
+						"login": "ifiokjr",
+						"display_name": "ifiokjr",
+						"url": "https://github.com/ifiokjr",
+						"source": "review_request_author"
+					},
+					"commit": {
+						"provider": "github",
+						"host": "github.com",
+						"sha": "9d034ca3d7dd4c9222e944c2b0fc7e0babf41022",
+						"short_sha": "9d034ca",
+						"url": "https://github.com/monochange/monochange/commit/9d034ca3d7dd4c9222e944c2b0fc7e0babf41022",
+						"authored_at": "2026-12-28T07:58:07Z",
+						"committed_at": "2026-12-28T07:58:07Z",
+						"author_name": "Ifiok Jr.",
+						"author_email": "1160934+ifiokjr@users.noreply.github.com"
+					},
+					"review_request": {
+						"provider": "github",
+						"host": "github.com",
+						"kind": "pull_request",
+						"id": "#1047",
+						"title": "build(app): update leptoskit to 0.5.2",
+						"url": "https://github.com/monochange/monochange/pull/1047",
+						"author": {
+							"provider": "github",
+							"host": "github.com",
+							"id": null,
+							"login": "ifiokjr",
+							"display_name": "ifiokjr",
+							"url": "https://github.com/ifiokjr",
+							"source": "review_request_author"
+						}
+					}
+				},
+				"related_issues": []
+			}
+		},
+		{
+			"path": ".changeset/cargo-inherited-publish-private.md",
+			"summary": "Treat Cargo packages that inherit `publish = false` as private",
+			"details": "`monochange check` reported `cargo/unlisted-package-private` for Cargo packages that `cargo metadata` already lists as private, and `--fix` replaced their inherited setting with a literal `publish = false`. Cargo discovery recognized only a literal `publish = false` and treated packages inheriting the value from the workspace root as public:\n\n```toml\n# Cargo.toml\n[workspace.package]\npublish = false\n\n# crates/app/Cargo.toml\n[package]\nname = \"app\"\npublish.workspace = true # or publish = { workspace = true }\n```\n\nDiscovery now resolves `publish.workspace = true` against the root's `[workspace.package]` table, including a root package that inherits from its own workspace. Those packages are private everywhere monochange reads Cargo publish state: manifest lints, publish planning, and cohort checks. A publishable crate that depends on one of them is now reported by `cargo/publishable-dependencies`, matching an explicit `publish = false`.\n\nExplicit `publish` values keep their meaning. A package with no `publish` field, or one inheriting a value its workspace does not declare, stays public and is still reported when it is not listed in `monochange.toml`.",
+			"targets": [
+				{
+					"id": "monochange",
+					"kind": "package",
+					"bump": "patch",
+					"origin": "direct-change",
+					"evidence_refs": [],
+					"change_type": "fix"
+				},
+				{
+					"id": "monochange_cargo",
+					"kind": "package",
+					"bump": "patch",
+					"origin": "direct-change",
+					"evidence_refs": [],
+					"change_type": "fix"
+				}
+			],
+			"context": {
+				"provider": "github",
+				"host": "github.com",
+				"capabilities": {
+					"commit_web_urls": true,
+					"actor_profiles": true,
+					"review_request_lookup": true,
+					"related_issues": true,
+					"issue_comments": true
+				},
+				"introduced": {
+					"actor": {
+						"provider": "github",
+						"host": "github.com",
+						"id": null,
+						"login": "ifiokjr",
+						"display_name": "ifiokjr",
+						"url": "https://github.com/ifiokjr",
+						"source": "review_request_author"
+					},
+					"commit": {
+						"provider": "github",
+						"host": "github.com",
+						"sha": "8cbd939725d705ea6e50805fe5fa5fcc8a6ccb76",
+						"short_sha": "8cbd939",
+						"url": "https://github.com/monochange/monochange/commit/8cbd939725d705ea6e50805fe5fa5fcc8a6ccb76",
+						"authored_at": "2026-12-29T07:52:09Z",
+						"committed_at": "2026-12-29T07:52:09Z",
+						"author_name": "Ifiok Jr.",
+						"author_email": "1160934+ifiokjr@users.noreply.github.com"
+					},
+					"review_request": {
+						"provider": "github",
+						"host": "github.com",
+						"kind": "pull_request",
+						"id": "#1052",
+						"title": "fix(cargo): respect inherited workspace publish settings",
+						"url": "https://github.com/monochange/monochange/pull/1052",
+						"author": {
+							"provider": "github",
+							"host": "github.com",
+							"id": null,
+							"login": "ifiokjr",
+							"display_name": "ifiokjr",
+							"url": "https://github.com/ifiokjr",
+							"source": "review_request_author"
+						}
+					}
+				},
+				"last_updated": {
+					"actor": {
+						"provider": "github",
+						"host": "github.com",
+						"id": null,
+						"login": "ifiokjr",
+						"display_name": "ifiokjr",
+						"url": "https://github.com/ifiokjr",
+						"source": "review_request_author"
+					},
+					"commit": {
+						"provider": "github",
+						"host": "github.com",
+						"sha": "8cbd939725d705ea6e50805fe5fa5fcc8a6ccb76",
+						"short_sha": "8cbd939",
+						"url": "https://github.com/monochange/monochange/commit/8cbd939725d705ea6e50805fe5fa5fcc8a6ccb76",
+						"authored_at": "2026-12-29T07:52:09Z",
+						"committed_at": "2026-12-29T07:52:09Z",
+						"author_name": "Ifiok Jr.",
+						"author_email": "1160934+ifiokjr@users.noreply.github.com"
+					},
+					"review_request": {
+						"provider": "github",
+						"host": "github.com",
+						"kind": "pull_request",
+						"id": "#1052",
+						"title": "fix(cargo): respect inherited workspace publish settings",
+						"url": "https://github.com/monochange/monochange/pull/1052",
+						"author": {
+							"provider": "github",
+							"host": "github.com",
+							"id": null,
+							"login": "ifiokjr",
+							"display_name": "ifiokjr",
+							"url": "https://github.com/ifiokjr",
+							"source": "review_request_author"
+						}
+					}
+				},
+				"related_issues": []
+			}
+		},
+		{
+			"path": ".changeset/cloud-app-directory.md",
+			"summary": "Inspect GitHub accounts and organizations in LeptosKit Cloud",
+			"details": "Open **App users** or **App orgs** for a deployed environment to search by GitHub login or ID and inspect the memberships recorded in SQLite. Production sync does not populate membership lists, so check GitHub for current access.\n\nThe server now accepts single-use Cloud `read` tokens on `/auth/operator` routes. Cloud supplies `LEPTOSKIT_PLATFORM_ISSUER` and `LEPTOSKIT_PLATFORM_AUDIENCE`. Without both settings the directory stays inaccessible. No account migration, new credentials or sign-in changes are required. Operator writes, including impersonation and session revocation, are refused.",
+			"targets": [
+				{
+					"id": "monochange_app",
+					"kind": "package",
+					"bump": "minor",
+					"origin": "direct-change",
+					"evidence_refs": [],
+					"change_type": "feat"
+				}
+			],
+			"context": {
+				"provider": "github",
+				"host": "github.com",
+				"capabilities": {
+					"commit_web_urls": true,
+					"actor_profiles": true,
+					"review_request_lookup": true,
+					"related_issues": true,
+					"issue_comments": true
+				},
+				"introduced": {
+					"actor": {
+						"provider": "github",
+						"host": "github.com",
+						"id": null,
+						"login": "ifiokjr",
+						"display_name": "ifiokjr",
+						"url": "https://github.com/ifiokjr",
+						"source": "review_request_author"
+					},
+					"commit": {
+						"provider": "github",
+						"host": "github.com",
+						"sha": "8630390c46d5cbb07f7309d008375065dc0e4cf5",
+						"short_sha": "8630390",
+						"url": "https://github.com/monochange/monochange/commit/8630390c46d5cbb07f7309d008375065dc0e4cf5",
+						"authored_at": "2026-12-28T17:04:47Z",
+						"committed_at": "2026-12-28T17:04:47Z",
+						"author_name": "Ifiok Jr.",
+						"author_email": "1160934+ifiokjr@users.noreply.github.com"
+					},
+					"review_request": {
+						"provider": "github",
+						"host": "github.com",
+						"kind": "pull_request",
+						"id": "#1049",
+						"title": "feat(app): expose GitHub accounts and organizations to LeptosKit Cloud",
+						"url": "https://github.com/monochange/monochange/pull/1049",
+						"author": {
+							"provider": "github",
+							"host": "github.com",
+							"id": null,
+							"login": "ifiokjr",
+							"display_name": "ifiokjr",
+							"url": "https://github.com/ifiokjr",
+							"source": "review_request_author"
+						}
+					}
+				},
+				"last_updated": {
+					"actor": {
+						"provider": "github",
+						"host": "github.com",
+						"id": null,
+						"login": "ifiokjr",
+						"display_name": "ifiokjr",
+						"url": "https://github.com/ifiokjr",
+						"source": "review_request_author"
+					},
+					"commit": {
+						"provider": "github",
+						"host": "github.com",
+						"sha": "8630390c46d5cbb07f7309d008375065dc0e4cf5",
+						"short_sha": "8630390",
+						"url": "https://github.com/monochange/monochange/commit/8630390c46d5cbb07f7309d008375065dc0e4cf5",
+						"authored_at": "2026-12-28T17:04:47Z",
+						"committed_at": "2026-12-28T17:04:47Z",
+						"author_name": "Ifiok Jr.",
+						"author_email": "1160934+ifiokjr@users.noreply.github.com"
+					},
+					"review_request": {
+						"provider": "github",
+						"host": "github.com",
+						"kind": "pull_request",
+						"id": "#1049",
+						"title": "feat(app): expose GitHub accounts and organizations to LeptosKit Cloud",
+						"url": "https://github.com/monochange/monochange/pull/1049",
+						"author": {
+							"provider": "github",
+							"host": "github.com",
+							"id": null,
+							"login": "ifiokjr",
+							"display_name": "ifiokjr",
+							"url": "https://github.com/ifiokjr",
+							"source": "review_request_author"
+						}
+					}
+				},
+				"related_issues": []
+			}
+		},
+		{
+			"path": ".changeset/keep-build-counters-across-cuts-docs.md",
+			"summary": "Explain what happens to build numbers in a frozen release cut",
+			"details": "The [frozen release cuts](https://monochange.dev/book/guide/16-frozen-release-cuts) guide now says that a `file` counter, such as an Android `versionCode`, continues from the published release even when `main` doesn't have it yet, and that the sync pull request brings the counter file up to date. The [counter files](https://monochange.dev/book/guide/04-configuration#counter-files) section of the configuration guide says the same.",
+			"targets": [
+				{
+					"id": "monochange_app",
+					"kind": "package",
+					"bump": "patch",
+					"origin": "direct-change",
+					"evidence_refs": [],
+					"change_type": "patch"
+				}
+			],
+			"context": {
+				"provider": "github",
+				"host": "github.com",
+				"capabilities": {
+					"commit_web_urls": true,
+					"actor_profiles": true,
+					"review_request_lookup": true,
+					"related_issues": true,
+					"issue_comments": true
+				},
+				"introduced": {
+					"actor": {
+						"provider": "github",
+						"host": "github.com",
+						"id": null,
+						"login": "ifiokjr",
+						"display_name": "ifiokjr",
+						"url": "https://github.com/ifiokjr",
+						"source": "review_request_author"
+					},
+					"commit": {
+						"provider": "github",
+						"host": "github.com",
+						"sha": "ef43b054a9b802d616e34779def72e1ccd4012f3",
+						"short_sha": "ef43b05",
+						"url": "https://github.com/monochange/monochange/commit/ef43b054a9b802d616e34779def72e1ccd4012f3",
+						"authored_at": "2026-12-30T11:49:58Z",
+						"committed_at": "2026-12-30T11:49:58Z",
+						"author_name": "Ifiok Jr.",
+						"author_email": "1160934+ifiokjr@users.noreply.github.com"
+					},
+					"review_request": {
+						"provider": "github",
+						"host": "github.com",
+						"kind": "pull_request",
+						"id": "#1053",
+						"title": "fix(release): keep build counters across frozen release cuts",
+						"url": "https://github.com/monochange/monochange/pull/1053",
+						"author": {
+							"provider": "github",
+							"host": "github.com",
+							"id": null,
+							"login": "ifiokjr",
+							"display_name": "ifiokjr",
+							"url": "https://github.com/ifiokjr",
+							"source": "review_request_author"
+						}
+					}
+				},
+				"last_updated": {
+					"actor": {
+						"provider": "github",
+						"host": "github.com",
+						"id": null,
+						"login": "ifiokjr",
+						"display_name": "ifiokjr",
+						"url": "https://github.com/ifiokjr",
+						"source": "review_request_author"
+					},
+					"commit": {
+						"provider": "github",
+						"host": "github.com",
+						"sha": "ef43b054a9b802d616e34779def72e1ccd4012f3",
+						"short_sha": "ef43b05",
+						"url": "https://github.com/monochange/monochange/commit/ef43b054a9b802d616e34779def72e1ccd4012f3",
+						"authored_at": "2026-12-30T11:49:58Z",
+						"committed_at": "2026-12-30T11:49:58Z",
+						"author_name": "Ifiok Jr.",
+						"author_email": "1160934+ifiokjr@users.noreply.github.com"
+					},
+					"review_request": {
+						"provider": "github",
+						"host": "github.com",
+						"kind": "pull_request",
+						"id": "#1053",
+						"title": "fix(release): keep build counters across frozen release cuts",
+						"url": "https://github.com/monochange/monochange/pull/1053",
+						"author": {
+							"provider": "github",
+							"host": "github.com",
+							"id": null,
+							"login": "ifiokjr",
+							"display_name": "ifiokjr",
+							"url": "https://github.com/ifiokjr",
+							"source": "review_request_author"
+						}
+					}
+				},
+				"related_issues": []
+			}
+		},
+		{
+			"path": ".changeset/keep-build-counters-across-cuts.md",
+			"summary": "Never repeat a build number across frozen release cuts",
+			"details": "With `[source.pull_requests] strategy = \"cut\"`, a `file` counter such as an Android `versionCode` or an iOS build number was stamped on the frozen release branch only. `main` kept the old value, and two things followed:\n\n- `monochange step sync-release` brought versions, changelogs, and release records back to `main`, but not the counter files.\n- A second release received the build number of the first one, whether it was cut before or after the sync. Google Play and App Store Connect refuse a build number that was already uploaded.\n\nPlanning now continues from the counters recorded in published releases that `main` doesn't hold yet, and `sync-release` writes those counters to `main` in the `semantic_pr`, `merge_pr`, and `bookkeeping_only` modes. The JSON report lists the files it wrote:\n\n```json\n{\n\t\"updated_counters\": [\"build.json\"]\n}\n```\n\nA counter with `reset = \"never\"` keeps the highest value it has reached, and one with `reset = \"version\"` follows the newest release. No configuration changes are needed. If your counter files on `main` are already behind, correct them once by hand, because releases that were synced before this version are not read again.",
+			"targets": [
+				{
+					"id": "monochange",
+					"kind": "package",
+					"bump": "patch",
+					"origin": "direct-change",
+					"evidence_refs": [],
+					"change_type": "fix"
+				}
+			],
+			"context": {
+				"provider": "github",
+				"host": "github.com",
+				"capabilities": {
+					"commit_web_urls": true,
+					"actor_profiles": true,
+					"review_request_lookup": true,
+					"related_issues": true,
+					"issue_comments": true
+				},
+				"introduced": {
+					"actor": {
+						"provider": "github",
+						"host": "github.com",
+						"id": null,
+						"login": "ifiokjr",
+						"display_name": "ifiokjr",
+						"url": "https://github.com/ifiokjr",
+						"source": "review_request_author"
+					},
+					"commit": {
+						"provider": "github",
+						"host": "github.com",
+						"sha": "ef43b054a9b802d616e34779def72e1ccd4012f3",
+						"short_sha": "ef43b05",
+						"url": "https://github.com/monochange/monochange/commit/ef43b054a9b802d616e34779def72e1ccd4012f3",
+						"authored_at": "2026-12-30T11:49:58Z",
+						"committed_at": "2026-12-30T11:49:58Z",
+						"author_name": "Ifiok Jr.",
+						"author_email": "1160934+ifiokjr@users.noreply.github.com"
+					},
+					"review_request": {
+						"provider": "github",
+						"host": "github.com",
+						"kind": "pull_request",
+						"id": "#1053",
+						"title": "fix(release): keep build counters across frozen release cuts",
+						"url": "https://github.com/monochange/monochange/pull/1053",
+						"author": {
+							"provider": "github",
+							"host": "github.com",
+							"id": null,
+							"login": "ifiokjr",
+							"display_name": "ifiokjr",
+							"url": "https://github.com/ifiokjr",
+							"source": "review_request_author"
+						}
+					}
+				},
+				"last_updated": {
+					"actor": {
+						"provider": "github",
+						"host": "github.com",
+						"id": null,
+						"login": "ifiokjr",
+						"display_name": "ifiokjr",
+						"url": "https://github.com/ifiokjr",
+						"source": "review_request_author"
+					},
+					"commit": {
+						"provider": "github",
+						"host": "github.com",
+						"sha": "ef43b054a9b802d616e34779def72e1ccd4012f3",
+						"short_sha": "ef43b05",
+						"url": "https://github.com/monochange/monochange/commit/ef43b054a9b802d616e34779def72e1ccd4012f3",
+						"authored_at": "2026-12-30T11:49:58Z",
+						"committed_at": "2026-12-30T11:49:58Z",
+						"author_name": "Ifiok Jr.",
+						"author_email": "1160934+ifiokjr@users.noreply.github.com"
+					},
+					"review_request": {
+						"provider": "github",
+						"host": "github.com",
+						"kind": "pull_request",
+						"id": "#1053",
+						"title": "fix(release): keep build counters across frozen release cuts",
+						"url": "https://github.com/monochange/monochange/pull/1053",
+						"author": {
+							"provider": "github",
+							"host": "github.com",
+							"id": null,
+							"login": "ifiokjr",
+							"display_name": "ifiokjr",
+							"url": "https://github.com/ifiokjr",
+							"source": "review_request_author"
+						}
+					}
+				},
+				"related_issues": []
+			}
+		},
+		{
+			"path": ".changeset/readiness-strict-published-trusted-publisher-docs.md",
+			"summary": "Document strict publish readiness checks for operators and agents",
+			"details": "The `PublishReadiness` reference, trusted-publishing guide, and bundled skill now explain the opt-in `--require-published` and `--require-trusted-publisher` checks. They cover the dedicated scoped `CARGO_REGISTRY_TOKEN` (a privileged `trusted_publishing` endpoint scope, not a read-only scope), the fixed crates.io endpoint without redirects, one-request-per-second pacing, configured publisher/workflow identity and workflow-file validation instead of pull-request-runner OIDC, exact `crate` record matching, and the nonzero exit with retained report and artifact. They also document a required release pull request gate for trusted same-repository release PRs in a protected environment and warn that readiness dry runs can execute package build scripts from the selected release tree—never expose credentials to untrusted pull request code.\n\nThe documented trusted-runner example runs the strict gate on a trusted release pull request inside a protected environment:\n\n```yaml\nenv:\n  CARGO_REGISTRY_TOKEN: ${{ secrets.CRATES_IO_TRUSTED_PUBLISHING_TOKEN }}\nrun: |\n  monochange publish readiness --from HEAD \\\n    --require-published --require-trusted-publisher \\\n    --format json --output .monochange/local/readiness.json\n```\n\nThe default readiness command and report are unchanged.",
+			"targets": [
+				{
+					"id": "monochange_app",
+					"kind": "package",
+					"bump": "patch",
+					"origin": "direct-change",
+					"evidence_refs": [],
+					"change_type": "patch"
+				},
+				{
+					"id": "@monochange/skill",
+					"kind": "package",
+					"bump": "patch",
+					"origin": "direct-change",
+					"evidence_refs": [],
+					"change_type": "fix"
+				}
+			],
+			"context": {
+				"provider": "github",
+				"host": "github.com",
+				"capabilities": {
+					"commit_web_urls": true,
+					"actor_profiles": true,
+					"review_request_lookup": true,
+					"related_issues": true,
+					"issue_comments": true
+				},
+				"introduced": {
+					"actor": {
+						"provider": "github",
+						"host": "github.com",
+						"id": null,
+						"login": "ifiokjr",
+						"display_name": "ifiokjr",
+						"url": "https://github.com/ifiokjr",
+						"source": "review_request_author"
+					},
+					"commit": {
+						"provider": "github",
+						"host": "github.com",
+						"sha": "faeac206638bf31db46cdf316f47456eb4616de1",
+						"short_sha": "faeac20",
+						"url": "https://github.com/monochange/monochange/commit/faeac206638bf31db46cdf316f47456eb4616de1",
+						"authored_at": "2026-12-28T07:49:43Z",
+						"committed_at": "2026-12-28T07:49:43Z",
+						"author_name": "Ifiok Jr.",
+						"author_email": "1160934+ifiokjr@users.noreply.github.com"
+					},
+					"review_request": {
+						"provider": "github",
+						"host": "github.com",
+						"kind": "pull_request",
+						"id": "#1046",
+						"title": "feat(publish): gate readiness on published packages and registry trust",
+						"url": "https://github.com/monochange/monochange/pull/1046",
+						"author": {
+							"provider": "github",
+							"host": "github.com",
+							"id": null,
+							"login": "ifiokjr",
+							"display_name": "ifiokjr",
+							"url": "https://github.com/ifiokjr",
+							"source": "review_request_author"
+						}
+					}
+				},
+				"last_updated": {
+					"actor": {
+						"provider": "github",
+						"host": "github.com",
+						"id": null,
+						"login": "ifiokjr",
+						"display_name": "ifiokjr",
+						"url": "https://github.com/ifiokjr",
+						"source": "review_request_author"
+					},
+					"commit": {
+						"provider": "github",
+						"host": "github.com",
+						"sha": "faeac206638bf31db46cdf316f47456eb4616de1",
+						"short_sha": "faeac20",
+						"url": "https://github.com/monochange/monochange/commit/faeac206638bf31db46cdf316f47456eb4616de1",
+						"authored_at": "2026-12-28T07:49:43Z",
+						"committed_at": "2026-12-28T07:49:43Z",
+						"author_name": "Ifiok Jr.",
+						"author_email": "1160934+ifiokjr@users.noreply.github.com"
+					},
+					"review_request": {
+						"provider": "github",
+						"host": "github.com",
+						"kind": "pull_request",
+						"id": "#1046",
+						"title": "feat(publish): gate readiness on published packages and registry trust",
+						"url": "https://github.com/monochange/monochange/pull/1046",
+						"author": {
+							"provider": "github",
+							"host": "github.com",
+							"id": null,
+							"login": "ifiokjr",
+							"display_name": "ifiokjr",
+							"url": "https://github.com/ifiokjr",
+							"source": "review_request_author"
+						}
+					}
+				},
+				"related_issues": []
+			}
+		},
+		{
+			"path": ".changeset/readiness-strict-published-trusted-publisher.md",
+			"summary": "Require published versions and trusted publishers in strict readiness",
+			"details": "A release can pass default publish readiness while a package has never been published or its crates.io trusted-publisher record was never configured. Two opt-in flags now close those gaps before publishing, without changing the default readiness report or exit status.\n\n**Before:**\n\n```bash\nmonochange publish readiness --from HEAD --output .monochange/local/readiness.json\n```\n\n**After:**\n\n```bash\nmonochange publish readiness --from HEAD \\\n  --require-published \\\n  --require-trusted-publisher \\\n  --output .monochange/local/readiness.json\n```\n\nIn workflow configuration use the matching step inputs:\n\n```toml\n[[cli.publish-check.steps]]\ntype = \"PublishReadiness\"\ninputs = { from = \"HEAD\", require_published = true, require_trusted_publisher = true, output = \".monochange/local/readiness.json\" }\n```\n\n- `--require-published` requires every selected package to have any published registry version, including `0.0.0`, on npm, crates.io, or pub.dev. It is independent of trusted publishing and reuses the existing package-existence probe.\n- `--require-trusted-publisher` applies only to packages with trusted publishing enabled. It confirms a matching crates.io GitHub trusted-publisher record (repository owner, repository name, workflow filename, and environment) against the intended identity configured through `publish.trusted_publishing` and `[source]`, validates the configured workflow file on disk, and never uses the current pull request runner's OIDC identity or current workflow matching. The crates.io response must identify the queried crate in its `crate` field; missing or mismatched records fail closed. It requires a dedicated scoped `CARGO_REGISTRY_TOKEN` (`trusted_publishing` is a privileged endpoint scope, not a read-only scope), calls only the fixed first-party HTTPS endpoint without redirects or endpoint environment overrides, paces requests at one per second, and never includes the token or response bodies in logs or diagnostics.\n- Unsupported registries or trust configurations, missing credentials or records, mismatches, malformed responses, missing publish requests, and network failures block the affected package with an actionable message. Keep trusted publishing enabled on unsupported registries and omit the strict flag or verify that registry separately. With either flag set, blocked readiness exits nonzero—including JSON output—after writing the `output` artifact and rendering the complete report.\n\nStrict readiness resolves the configured publisher identity and workflow file, so it can run as a required release pull request check on trusted release PRs from trusted automation in a protected environment; never expose the token to untrusted pull request code or fork pull requests. Run strict checks only in trusted contexts on trusted release trees because readiness still performs publish dry-run validation that can execute package build scripts; registry credential environment variables are not forwarded to dry-run subprocesses. The `PublishReadiness` report records the enabled flags plus per-package `published` and `trusted_publisher` checks.\n\nLibrary additions include `monochange_publish::CratesIoTrustedPublishingClient` for the fixed-endpoint lookup and `monochange_github::resolve_configured_github_trust_context` for configured-identity verification:\n\n```rust\nlet mut client = monochange_publish::CratesIoTrustedPublishingClient::first_party(&env_map)?;\nlet configs = client.github_configs(\"my-crate\").await?;\n```",
+			"targets": [
+				{
+					"id": "monochange",
+					"kind": "package",
+					"bump": "minor",
+					"origin": "direct-change",
+					"evidence_refs": [],
+					"change_type": "feat"
+				},
+				{
+					"id": "monochange_core",
+					"kind": "package",
+					"bump": "minor",
+					"origin": "direct-change",
+					"evidence_refs": [],
+					"change_type": "feat"
+				},
+				{
+					"id": "monochange_publish",
+					"kind": "package",
+					"bump": "minor",
+					"origin": "direct-change",
+					"evidence_refs": [],
+					"change_type": "feat"
+				},
+				{
+					"id": "monochange_github",
+					"kind": "package",
+					"bump": "minor",
+					"origin": "direct-change",
+					"evidence_refs": [],
+					"change_type": "feat"
+				}
+			],
+			"context": {
+				"provider": "github",
+				"host": "github.com",
+				"capabilities": {
+					"commit_web_urls": true,
+					"actor_profiles": true,
+					"review_request_lookup": true,
+					"related_issues": true,
+					"issue_comments": true
+				},
+				"introduced": {
+					"actor": {
+						"provider": "github",
+						"host": "github.com",
+						"id": null,
+						"login": "ifiokjr",
+						"display_name": "ifiokjr",
+						"url": "https://github.com/ifiokjr",
+						"source": "review_request_author"
+					},
+					"commit": {
+						"provider": "github",
+						"host": "github.com",
+						"sha": "faeac206638bf31db46cdf316f47456eb4616de1",
+						"short_sha": "faeac20",
+						"url": "https://github.com/monochange/monochange/commit/faeac206638bf31db46cdf316f47456eb4616de1",
+						"authored_at": "2026-12-28T07:49:43Z",
+						"committed_at": "2026-12-28T07:49:43Z",
+						"author_name": "Ifiok Jr.",
+						"author_email": "1160934+ifiokjr@users.noreply.github.com"
+					},
+					"review_request": {
+						"provider": "github",
+						"host": "github.com",
+						"kind": "pull_request",
+						"id": "#1046",
+						"title": "feat(publish): gate readiness on published packages and registry trust",
+						"url": "https://github.com/monochange/monochange/pull/1046",
+						"author": {
+							"provider": "github",
+							"host": "github.com",
+							"id": null,
+							"login": "ifiokjr",
+							"display_name": "ifiokjr",
+							"url": "https://github.com/ifiokjr",
+							"source": "review_request_author"
+						}
+					}
+				},
+				"last_updated": {
+					"actor": {
+						"provider": "github",
+						"host": "github.com",
+						"id": null,
+						"login": "ifiokjr",
+						"display_name": "ifiokjr",
+						"url": "https://github.com/ifiokjr",
+						"source": "review_request_author"
+					},
+					"commit": {
+						"provider": "github",
+						"host": "github.com",
+						"sha": "faeac206638bf31db46cdf316f47456eb4616de1",
+						"short_sha": "faeac20",
+						"url": "https://github.com/monochange/monochange/commit/faeac206638bf31db46cdf316f47456eb4616de1",
+						"authored_at": "2026-12-28T07:49:43Z",
+						"committed_at": "2026-12-28T07:49:43Z",
+						"author_name": "Ifiok Jr.",
+						"author_email": "1160934+ifiokjr@users.noreply.github.com"
+					},
+					"review_request": {
+						"provider": "github",
+						"host": "github.com",
+						"kind": "pull_request",
+						"id": "#1046",
+						"title": "feat(publish): gate readiness on published packages and registry trust",
+						"url": "https://github.com/monochange/monochange/pull/1046",
+						"author": {
+							"provider": "github",
+							"host": "github.com",
+							"id": null,
+							"login": "ifiokjr",
+							"display_name": "ifiokjr",
+							"url": "https://github.com/ifiokjr",
+							"source": "review_request_author"
+						}
+					}
+				},
+				"related_issues": []
+			}
+		},
+		{
+			"path": ".changeset/retry-release-tree-writes.md",
+			"summary": "Retry release file uploads that lose their connection",
+			"details": "`CommitRelease` with `MONOCHANGE_RELEASE_BACKEND=hosted` stopped at the first network error while it uploaded the release files to GitHub with the workflow token. One stalled connection failed the release job and left the release pull request behind its base branch:\n\n```text\nGitHub API POST `/repos/acme/widgets/git/trees` failed: error sending request for url (...)\n```\n\nmonochange now sends such a request again up to three times, after 2, 10, and 30 seconds, when it gets no answer or a `5xx` status. Git objects are named after their content, so repeating a request GitHub already finished creates nothing twice. Each wait is announced:\n\n```text\nwarning: GitHub request failed (HTTP 502), retrying POST /repos/acme/widgets/git/trees in 2s (retry 1 of 3)\n```\n\nRate limits keep their longer waits, and other errors still fail at once. No configuration changes are needed.",
+			"targets": [
+				{
+					"id": "monochange",
+					"kind": "package",
+					"bump": "patch",
+					"origin": "direct-change",
+					"evidence_refs": [],
+					"change_type": "fix"
+				},
+				{
+					"id": "monochange_github",
+					"kind": "package",
+					"bump": "patch",
+					"origin": "direct-change",
+					"evidence_refs": [],
+					"change_type": "fix"
+				}
+			],
+			"context": {
+				"provider": "github",
+				"host": "github.com",
+				"capabilities": {
+					"commit_web_urls": true,
+					"actor_profiles": true,
+					"review_request_lookup": true,
+					"related_issues": true,
+					"issue_comments": true
+				},
+				"introduced": {
+					"actor": {
+						"provider": "github",
+						"host": "github.com",
+						"id": null,
+						"login": "ifiokjr",
+						"display_name": "ifiokjr",
+						"url": "https://github.com/ifiokjr",
+						"source": "review_request_author"
+					},
+					"commit": {
+						"provider": "github",
+						"host": "github.com",
+						"sha": "1812df91df90d3882a7fc4f312ef15bbc6967d9b",
+						"short_sha": "1812df9",
+						"url": "https://github.com/monochange/monochange/commit/1812df91df90d3882a7fc4f312ef15bbc6967d9b",
+						"authored_at": "2026-12-30T13:41:36Z",
+						"committed_at": "2026-12-30T13:41:36Z",
+						"author_name": "Ifiok Jr.",
+						"author_email": "1160934+ifiokjr@users.noreply.github.com"
+					},
+					"review_request": {
+						"provider": "github",
+						"host": "github.com",
+						"kind": "pull_request",
+						"id": "#1055",
+						"title": "ci: keep release pull request checks from failing",
+						"url": "https://github.com/monochange/monochange/pull/1055",
+						"author": {
+							"provider": "github",
+							"host": "github.com",
+							"id": null,
+							"login": "ifiokjr",
+							"display_name": "ifiokjr",
+							"url": "https://github.com/ifiokjr",
+							"source": "review_request_author"
+						}
+					}
+				},
+				"last_updated": {
+					"actor": {
+						"provider": "github",
+						"host": "github.com",
+						"id": null,
+						"login": "ifiokjr",
+						"display_name": "ifiokjr",
+						"url": "https://github.com/ifiokjr",
+						"source": "review_request_author"
+					},
+					"commit": {
+						"provider": "github",
+						"host": "github.com",
+						"sha": "1812df91df90d3882a7fc4f312ef15bbc6967d9b",
+						"short_sha": "1812df9",
+						"url": "https://github.com/monochange/monochange/commit/1812df91df90d3882a7fc4f312ef15bbc6967d9b",
+						"authored_at": "2026-12-30T13:41:36Z",
+						"committed_at": "2026-12-30T13:41:36Z",
+						"author_name": "Ifiok Jr.",
+						"author_email": "1160934+ifiokjr@users.noreply.github.com"
+					},
+					"review_request": {
+						"provider": "github",
+						"host": "github.com",
+						"kind": "pull_request",
+						"id": "#1055",
+						"title": "ci: keep release pull request checks from failing",
+						"url": "https://github.com/monochange/monochange/pull/1055",
+						"author": {
+							"provider": "github",
+							"host": "github.com",
+							"id": null,
+							"login": "ifiokjr",
+							"display_name": "ifiokjr",
+							"url": "https://github.com/ifiokjr",
+							"source": "review_request_author"
+						}
+					}
+				},
+				"related_issues": []
+			}
+		},
+		{
+			"path": ".changeset/staging-and-production-guide-docs.md",
+			"summary": "Add a guide for staging and production releases",
+			"details": "The documentation has a new guide, [Deploy every merge to staging, and graduate releases to production](https://monochange.dev/book/guide/19-staging-and-production). It has three complete GitHub Actions workflows, the configuration for a release that only starts by hand, the GitHub settings to add, and a prompt for coding agents. The production workflow deploys a tag only when staging ran the same code.",
+			"targets": [
+				{
+					"id": "monochange_app",
+					"kind": "package",
+					"bump": "patch",
+					"origin": "direct-change",
+					"evidence_refs": [],
+					"change_type": "patch"
+				}
+			],
+			"context": {
+				"provider": "github",
+				"host": "github.com",
+				"capabilities": {
+					"commit_web_urls": true,
+					"actor_profiles": true,
+					"review_request_lookup": true,
+					"related_issues": true,
+					"issue_comments": true
+				},
+				"introduced": {
+					"actor": {
+						"provider": "github",
+						"host": "github.com",
+						"id": null,
+						"login": "ifiokjr",
+						"display_name": "ifiokjr",
+						"url": "https://github.com/ifiokjr",
+						"source": "review_request_author"
+					},
+					"commit": {
+						"provider": "github",
+						"host": "github.com",
+						"sha": "f2bc45fa4a2fc190e6b1d4fbfbf9192ad80bc14e",
+						"short_sha": "f2bc45f",
+						"url": "https://github.com/monochange/monochange/commit/f2bc45fa4a2fc190e6b1d4fbfbf9192ad80bc14e",
+						"authored_at": "2026-12-30T11:50:00Z",
+						"committed_at": "2026-12-30T11:50:00Z",
+						"author_name": "Ifiok Jr.",
+						"author_email": "1160934+ifiokjr@users.noreply.github.com"
+					},
+					"review_request": {
+						"provider": "github",
+						"host": "github.com",
+						"kind": "pull_request",
+						"id": "#1054",
+						"title": "docs: explain staging deployments and graduated production releases",
+						"url": "https://github.com/monochange/monochange/pull/1054",
+						"author": {
+							"provider": "github",
+							"host": "github.com",
+							"id": null,
+							"login": "ifiokjr",
+							"display_name": "ifiokjr",
+							"url": "https://github.com/ifiokjr",
+							"source": "review_request_author"
+						}
+					}
+				},
+				"last_updated": {
+					"actor": {
+						"provider": "github",
+						"host": "github.com",
+						"id": null,
+						"login": "ifiokjr",
+						"display_name": "ifiokjr",
+						"url": "https://github.com/ifiokjr",
+						"source": "review_request_author"
+					},
+					"commit": {
+						"provider": "github",
+						"host": "github.com",
+						"sha": "f2bc45fa4a2fc190e6b1d4fbfbf9192ad80bc14e",
+						"short_sha": "f2bc45f",
+						"url": "https://github.com/monochange/monochange/commit/f2bc45fa4a2fc190e6b1d4fbfbf9192ad80bc14e",
+						"authored_at": "2026-12-30T11:50:00Z",
+						"committed_at": "2026-12-30T11:50:00Z",
+						"author_name": "Ifiok Jr.",
+						"author_email": "1160934+ifiokjr@users.noreply.github.com"
+					},
+					"review_request": {
+						"provider": "github",
+						"host": "github.com",
+						"kind": "pull_request",
+						"id": "#1054",
+						"title": "docs: explain staging deployments and graduated production releases",
+						"url": "https://github.com/monochange/monochange/pull/1054",
+						"author": {
+							"provider": "github",
+							"host": "github.com",
+							"id": null,
+							"login": "ifiokjr",
+							"display_name": "ifiokjr",
+							"url": "https://github.com/ifiokjr",
+							"source": "review_request_author"
+						}
+					}
+				},
+				"related_issues": []
+			}
+		},
+		{
+			"path": ".changeset/staging-and-production-guide.md",
+			"summary": "Teach agents to graduate a staging commit to production",
+			"details": "The bundled skill now covers applications that deploy every merge to staging and release only chosen commits to production. The `release-workflows` topic has a table that maps what a user asks for to a release model, the setup steps in order, the `monochange.toml` for a manual frozen cut, and the rules that are easy to miss: a release commit never lands on `main`, a tag pushed with `GITHUB_TOKEN` starts no workflow, and `--from` needs a full commit SHA.\n\n```bash\nmonochange skill read release-workflows\nmonochange run graduate --from \"$(git rev-parse HEAD)\" --dry-run\n```\n\nThe second command needs the `[cli.graduate]` table from that topic. No configuration key or command changed.",
+			"targets": [
+				{
+					"id": "monochange",
+					"kind": "package",
+					"bump": "patch",
+					"origin": "direct-change",
+					"evidence_refs": [],
+					"change_type": "fix"
+				},
+				{
+					"id": "@monochange/skill",
+					"kind": "package",
+					"bump": "minor",
+					"origin": "direct-change",
+					"evidence_refs": [],
+					"change_type": "feat"
+				}
+			],
+			"context": {
+				"provider": "github",
+				"host": "github.com",
+				"capabilities": {
+					"commit_web_urls": true,
+					"actor_profiles": true,
+					"review_request_lookup": true,
+					"related_issues": true,
+					"issue_comments": true
+				},
+				"introduced": {
+					"actor": {
+						"provider": "github",
+						"host": "github.com",
+						"id": null,
+						"login": "ifiokjr",
+						"display_name": "ifiokjr",
+						"url": "https://github.com/ifiokjr",
+						"source": "review_request_author"
+					},
+					"commit": {
+						"provider": "github",
+						"host": "github.com",
+						"sha": "f2bc45fa4a2fc190e6b1d4fbfbf9192ad80bc14e",
+						"short_sha": "f2bc45f",
+						"url": "https://github.com/monochange/monochange/commit/f2bc45fa4a2fc190e6b1d4fbfbf9192ad80bc14e",
+						"authored_at": "2026-12-30T11:50:00Z",
+						"committed_at": "2026-12-30T11:50:00Z",
+						"author_name": "Ifiok Jr.",
+						"author_email": "1160934+ifiokjr@users.noreply.github.com"
+					},
+					"review_request": {
+						"provider": "github",
+						"host": "github.com",
+						"kind": "pull_request",
+						"id": "#1054",
+						"title": "docs: explain staging deployments and graduated production releases",
+						"url": "https://github.com/monochange/monochange/pull/1054",
+						"author": {
+							"provider": "github",
+							"host": "github.com",
+							"id": null,
+							"login": "ifiokjr",
+							"display_name": "ifiokjr",
+							"url": "https://github.com/ifiokjr",
+							"source": "review_request_author"
+						}
+					}
+				},
+				"last_updated": {
+					"actor": {
+						"provider": "github",
+						"host": "github.com",
+						"id": null,
+						"login": "ifiokjr",
+						"display_name": "ifiokjr",
+						"url": "https://github.com/ifiokjr",
+						"source": "review_request_author"
+					},
+					"commit": {
+						"provider": "github",
+						"host": "github.com",
+						"sha": "f2bc45fa4a2fc190e6b1d4fbfbf9192ad80bc14e",
+						"short_sha": "f2bc45f",
+						"url": "https://github.com/monochange/monochange/commit/f2bc45fa4a2fc190e6b1d4fbfbf9192ad80bc14e",
+						"authored_at": "2026-12-30T11:50:00Z",
+						"committed_at": "2026-12-30T11:50:00Z",
+						"author_name": "Ifiok Jr.",
+						"author_email": "1160934+ifiokjr@users.noreply.github.com"
+					},
+					"review_request": {
+						"provider": "github",
+						"host": "github.com",
+						"kind": "pull_request",
+						"id": "#1054",
+						"title": "docs: explain staging deployments and graduated production releases",
+						"url": "https://github.com/monochange/monochange/pull/1054",
+						"author": {
+							"provider": "github",
+							"host": "github.com",
+							"id": null,
+							"login": "ifiokjr",
+							"display_name": "ifiokjr",
+							"url": "https://github.com/ifiokjr",
+							"source": "review_request_author"
+						}
+					}
+				},
+				"related_issues": []
+			}
+		}
+	],
+	"changelogs": [
+		{
+			"owner_id": "monochange_app",
+			"owner_kind": "package",
+			"output": "website_developer",
+			"stream": "default",
+			"path": "app/developer-changelog.md",
+			"format": "keep_a_changelog",
+			"notes": {
+				"title": "0.8.1",
+				"summary": [],
+				"sections": [
+					{
+						"title": "🚀 Feature",
+						"collapsed": false,
+						"entries": [
+							"#### Inspect GitHub accounts and organizations in LeptosKit Cloud\n\n_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1049](https://github.com/monochange/monochange/pull/1049)\n\nOpen **App users** or **App orgs** for a deployed environment to search by GitHub login or ID and inspect the memberships recorded in SQLite. Production sync does not populate membership lists, so check GitHub for current access.\n\nThe server now accepts single-use Cloud `read` tokens on `/auth/operator` routes. Cloud supplies `LEPTOSKIT_PLATFORM_ISSUER` and `LEPTOSKIT_PLATFORM_AUDIENCE`. Without both settings the directory stays inaccessible. No account migration, new credentials or sign-in changes are required. Operator writes, including impersonation and session revocation, are refused."
+						]
+					},
+					{
+						"title": "🐛 Fixed",
+						"collapsed": false,
+						"entries": [
+							"#### Adopt the published leptoskit 0.5.2 release\n\n_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1047](https://github.com/monochange/monochange/pull/1047)\n\nThe website, native guest, browser extension, and managed `leptoskit` CLI now build against the published [`0.5.2`](https://github.com/leptoskit/leptoskit/releases/tag/v0.5.2) release from crates.io. Every direct dependency in the three workspaces and the root `[workspace.metadata.bin]` `leptoskit_cli` pin name `0.5.2`, all three lockfiles resolve it from the registry, and the `Dockerfile` checks the digests of the `0.5.2` CLI archives.\n\n`routes.rs` is regenerated by the 0.5.2 router plugin, which gives each page its own remembered state. `leptoskit build` and `leptoskit plugin:router routes --check` refuse the file that 0.5.1 wrote. Route addresses, typed hrefs, and the pages themselves are unchanged.\n\nDeployments need no configuration or data changes.",
+							"- **Explain what happens to build numbers in a frozen release cut.** The [frozen release cuts](https://monochange.dev/book/guide/16-frozen-release-cuts) guide now says that a `file` counter, such as an Android `versionCode`, continues from the published release even when `main` doesn't have it yet, and that the sync pull request brings the counter file up to date. The [counter files](https://monochange.dev/book/guide/04-configuration#counter-files) section of the configuration guide says the same.\n  _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1053](https://github.com/monochange/monochange/pull/1053)",
+							"#### Document strict publish readiness checks for operators and agents\n\n_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1046](https://github.com/monochange/monochange/pull/1046)\n\nThe `PublishReadiness` reference, trusted-publishing guide, and bundled skill now explain the opt-in `--require-published` and `--require-trusted-publisher` checks. They cover the dedicated scoped `CARGO_REGISTRY_TOKEN` (a privileged `trusted_publishing` endpoint scope, not a read-only scope), the fixed crates.io endpoint without redirects, one-request-per-second pacing, configured publisher/workflow identity and workflow-file validation instead of pull-request-runner OIDC, exact `crate` record matching, and the nonzero exit with retained report and artifact. They also document a required release pull request gate for trusted same-repository release PRs in a protected environment and warn that readiness dry runs can execute package build scripts from the selected release tree—never expose credentials to untrusted pull request code.\n\nThe documented trusted-runner example runs the strict gate on a trusted release pull request inside a protected environment:\n\n```yaml\nenv:\n  CARGO_REGISTRY_TOKEN: ${{ secrets.CRATES_IO_TRUSTED_PUBLISHING_TOKEN }}\nrun: |\n  monochange publish readiness --from HEAD \\\n    --require-published --require-trusted-publisher \\\n    --format json --output .monochange/local/readiness.json\n```\n\nThe default readiness command and report are unchanged.",
+							"- **Add a guide for staging and production releases.** The documentation has a new guide, [Deploy every merge to staging, and graduate releases to production](https://monochange.dev/book/guide/19-staging-and-production). It has three complete GitHub Actions workflows, the configuration for a release that only starts by hand, the GitHub settings to add, and a prompt for coding agents. The production workflow deploys a tag only when staging ran the same code.\n  _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1054](https://github.com/monochange/monochange/pull/1054)"
+						]
+					}
+				]
+			},
+			"rendered": "## 0.8.1\n\n### 🚀 Feature\n\n#### Inspect GitHub accounts and organizations in LeptosKit Cloud\n\n_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1049](https://github.com/monochange/monochange/pull/1049)\n\nOpen **App users** or **App orgs** for a deployed environment to search by GitHub login or ID and inspect the memberships recorded in SQLite. Production sync does not populate membership lists, so check GitHub for current access.\n\nThe server now accepts single-use Cloud `read` tokens on `/auth/operator` routes. Cloud supplies `LEPTOSKIT_PLATFORM_ISSUER` and `LEPTOSKIT_PLATFORM_AUDIENCE`. Without both settings the directory stays inaccessible. No account migration, new credentials or sign-in changes are required. Operator writes, including impersonation and session revocation, are refused.\n\n### 🐛 Fixed\n\n#### Adopt the published leptoskit 0.5.2 release\n\n_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1047](https://github.com/monochange/monochange/pull/1047)\n\nThe website, native guest, browser extension, and managed `leptoskit` CLI now build against the published [`0.5.2`](https://github.com/leptoskit/leptoskit/releases/tag/v0.5.2) release from crates.io. Every direct dependency in the three workspaces and the root `[workspace.metadata.bin]` `leptoskit_cli` pin name `0.5.2`, all three lockfiles resolve it from the registry, and the `Dockerfile` checks the digests of the `0.5.2` CLI archives.\n\n`routes.rs` is regenerated by the 0.5.2 router plugin, which gives each page its own remembered state. `leptoskit build` and `leptoskit plugin:router routes --check` refuse the file that 0.5.1 wrote. Route addresses, typed hrefs, and the pages themselves are unchanged.\n\nDeployments need no configuration or data changes.\n\n- **Explain what happens to build numbers in a frozen release cut.** The [frozen release cuts](https://monochange.dev/book/guide/16-frozen-release-cuts) guide now says that a `file` counter, such as an Android `versionCode`, continues from the published release even when `main` doesn't have it yet, and that the sync pull request brings the counter file up to date. The [counter files](https://monochange.dev/book/guide/04-configuration#counter-files) section of the configuration guide says the same.\n  _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1053](https://github.com/monochange/monochange/pull/1053)\n#### Document strict publish readiness checks for operators and agents\n\n_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1046](https://github.com/monochange/monochange/pull/1046)\n\nThe `PublishReadiness` reference, trusted-publishing guide, and bundled skill now explain the opt-in `--require-published` and `--require-trusted-publisher` checks. They cover the dedicated scoped `CARGO_REGISTRY_TOKEN` (a privileged `trusted_publishing` endpoint scope, not a read-only scope), the fixed crates.io endpoint without redirects, one-request-per-second pacing, configured publisher/workflow identity and workflow-file validation instead of pull-request-runner OIDC, exact `crate` record matching, and the nonzero exit with retained report and artifact. They also document a required release pull request gate for trusted same-repository release PRs in a protected environment and warn that readiness dry runs can execute package build scripts from the selected release tree—never expose credentials to untrusted pull request code.\n\nThe documented trusted-runner example runs the strict gate on a trusted release pull request inside a protected environment:\n\n```yaml\nenv:\n  CARGO_REGISTRY_TOKEN: ${{ secrets.CRATES_IO_TRUSTED_PUBLISHING_TOKEN }}\nrun: |\n  monochange publish readiness --from HEAD \\\n    --require-published --require-trusted-publisher \\\n    --format json --output .monochange/local/readiness.json\n```\n\nThe default readiness command and report are unchanged.\n\n- **Add a guide for staging and production releases.** The documentation has a new guide, [Deploy every merge to staging, and graduate releases to production](https://monochange.dev/book/guide/19-staging-and-production). It has three complete GitHub Actions workflows, the configuration for a release that only starts by hand, the GitHub settings to add, and a prompt for coding agents. The production workflow deploys a tag only when staging ran the same code.\n  _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1054](https://github.com/monochange/monochange/pull/1054)"
+		},
+		{
+			"owner_id": "main",
+			"owner_kind": "group",
+			"output": "default",
+			"stream": "default",
+			"path": "changelog.md",
+			"format": "monochange",
+			"notes": {
+				"title": "[0.27.2](https://github.com/monochange/monochange/releases/tag/v0.27.2) (2026-12-30)",
+				"summary": [
+					"Grouped release for `main`."
+				],
+				"sections": [
+					{
+						"title": "🚀 Feature",
+						"collapsed": false,
+						"entries": [
+							"#### Teach agents to graduate a staging commit to production\n\n_Packages:_ 🟠 _@monochange/skill_, 🟢 _monochange_\n\n_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1054](https://github.com/monochange/monochange/pull/1054)\n\nThe bundled skill now covers applications that deploy every merge to staging and release only chosen commits to production. The `release-workflows` topic has a table that maps what a user asks for to a release model, the setup steps in order, the `monochange.toml` for a manual frozen cut, and the rules that are easy to miss: a release commit never lands on `main`, a tag pushed with `GITHUB_TOKEN` starts no workflow, and `--from` needs a full commit SHA.\n\n```bash\nmonochange skill read release-workflows\nmonochange run graduate --from \"$(git rev-parse HEAD)\" --dry-run\n```\n\nThe second command needs the `[cli.graduate]` table from that topic. No configuration key or command changed.",
+							"#### Require published versions and trusted publishers in strict readiness\n\n_Packages:_ 🟠 _monochange_, 🟠 _monochange_core_, 🟠 _monochange_github_, 🟠 _monochange_publish_\n\n_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1046](https://github.com/monochange/monochange/pull/1046)\n\nA release can pass default publish readiness while a package has never been published or its crates.io trusted-publisher record was never configured. Two opt-in flags now close those gaps before publishing, without changing the default readiness report or exit status.\n\n**Before:**\n\n```bash\nmonochange publish readiness --from HEAD --output .monochange/local/readiness.json\n```\n\n**After:**\n\n```bash\nmonochange publish readiness --from HEAD \\\n  --require-published \\\n  --require-trusted-publisher \\\n  --output .monochange/local/readiness.json\n```\n\nIn workflow configuration use the matching step inputs:\n\n```toml\n[[cli.publish-check.steps]]\ntype = \"PublishReadiness\"\ninputs = { from = \"HEAD\", require_published = true, require_trusted_publisher = true, output = \".monochange/local/readiness.json\" }\n```\n\n- `--require-published` requires every selected package to have any published registry version, including `0.0.0`, on npm, crates.io, or pub.dev. It is independent of trusted publishing and reuses the existing package-existence probe.\n- `--require-trusted-publisher` applies only to packages with trusted publishing enabled. It confirms a matching crates.io GitHub trusted-publisher record (repository owner, repository name, workflow filename, and environment) against the intended identity configured through `publish.trusted_publishing` and `[source]`, validates the configured workflow file on disk, and never uses the current pull request runner's OIDC identity or current workflow matching. The crates.io response must identify the queried crate in its `crate` field; missing or mismatched records fail closed. It requires a dedicated scoped `CARGO_REGISTRY_TOKEN` (`trusted_publishing` is a privileged endpoint scope, not a read-only scope), calls only the fixed first-party HTTPS endpoint without redirects or endpoint environment overrides, paces requests at one per second, and never includes the token or response bodies in logs or diagnostics.\n- Unsupported registries or trust configurations, missing credentials or records, mismatches, malformed responses, missing publish requests, and network failures block the affected package with an actionable message. Keep trusted publishing enabled on unsupported registries and omit the strict flag or verify that registry separately. With either flag set, blocked readiness exits nonzero—including JSON output—after writing the `output` artifact and rendering the complete report.\n\nStrict readiness resolves the configured publisher identity and workflow file, so it can run as a required release pull request check on trusted release PRs from trusted automation in a protected environment; never expose the token to untrusted pull request code or fork pull requests. Run strict checks only in trusted contexts on trusted release trees because readiness still performs publish dry-run validation that can execute package build scripts; registry credential environment variables are not forwarded to dry-run subprocesses. The `PublishReadiness` report records the enabled flags plus per-package `published` and `trusted_publisher` checks.\n\nLibrary additions include `monochange_publish::CratesIoTrustedPublishingClient` for the fixed-endpoint lookup and `monochange_github::resolve_configured_github_trust_context` for configured-identity verification:\n\n```rust\nlet mut client = monochange_publish::CratesIoTrustedPublishingClient::first_party(&env_map)?;\nlet configs = client.github_configs(\"my-crate\").await?;\n```"
+						]
+					},
+					{
+						"title": "🐛 Fixed",
+						"collapsed": false,
+						"entries": [
+							"#### Document strict publish readiness checks for operators and agents\n\n_Packages:_ 🟢 _@monochange/skill_\n\n_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1046](https://github.com/monochange/monochange/pull/1046)\n\nThe `PublishReadiness` reference, trusted-publishing guide, and bundled skill now explain the opt-in `--require-published` and `--require-trusted-publisher` checks. They cover the dedicated scoped `CARGO_REGISTRY_TOKEN` (a privileged `trusted_publishing` endpoint scope, not a read-only scope), the fixed crates.io endpoint without redirects, one-request-per-second pacing, configured publisher/workflow identity and workflow-file validation instead of pull-request-runner OIDC, exact `crate` record matching, and the nonzero exit with retained report and artifact. They also document a required release pull request gate for trusted same-repository release PRs in a protected environment and warn that readiness dry runs can execute package build scripts from the selected release tree—never expose credentials to untrusted pull request code.\n\nThe documented trusted-runner example runs the strict gate on a trusted release pull request inside a protected environment:\n\n```yaml\nenv:\n  CARGO_REGISTRY_TOKEN: ${{ secrets.CRATES_IO_TRUSTED_PUBLISHING_TOKEN }}\nrun: |\n  monochange publish readiness --from HEAD \\\n    --require-published --require-trusted-publisher \\\n    --format json --output .monochange/local/readiness.json\n```\n\nThe default readiness command and report are unchanged.",
+							"#### Treat Cargo packages that inherit `publish = false` as private\n\n_Packages:_ 🟢 _monochange_, 🟢 _monochange_cargo_\n\n_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1052](https://github.com/monochange/monochange/pull/1052)\n\n`monochange check` reported `cargo/unlisted-package-private` for Cargo packages that `cargo metadata` already lists as private, and `--fix` replaced their inherited setting with a literal `publish = false`. Cargo discovery recognized only a literal `publish = false` and treated packages inheriting the value from the workspace root as public:\n\n```toml\n# Cargo.toml\n[workspace.package]\npublish = false\n\n# crates/app/Cargo.toml\n[package]\nname = \"app\"\npublish.workspace = true # or publish = { workspace = true }\n```\n\nDiscovery now resolves `publish.workspace = true` against the root's `[workspace.package]` table, including a root package that inherits from its own workspace. Those packages are private everywhere monochange reads Cargo publish state: manifest lints, publish planning, and cohort checks. A publishable crate that depends on one of them is now reported by `cargo/publishable-dependencies`, matching an explicit `publish = false`.\n\nExplicit `publish` values keep their meaning. A package with no `publish` field, or one inheriting a value its workspace does not declare, stays public and is still reported when it is not listed in `monochange.toml`.",
+							"#### Never repeat a build number across frozen release cuts\n\n_Packages:_ 🟢 _monochange_\n\n_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1053](https://github.com/monochange/monochange/pull/1053)\n\nWith `[source.pull_requests] strategy = \"cut\"`, a `file` counter such as an Android `versionCode` or an iOS build number was stamped on the frozen release branch only. `main` kept the old value, and two things followed:\n\n- `monochange step sync-release` brought versions, changelogs, and release records back to `main`, but not the counter files.\n- A second release received the build number of the first one, whether it was cut before or after the sync. Google Play and App Store Connect refuse a build number that was already uploaded.\n\nPlanning now continues from the counters recorded in published releases that `main` doesn't hold yet, and `sync-release` writes those counters to `main` in the `semantic_pr`, `merge_pr`, and `bookkeeping_only` modes. The JSON report lists the files it wrote:\n\n```json\n{\n\t\"updated_counters\": [\"build.json\"]\n}\n```\n\nA counter with `reset = \"never\"` keeps the highest value it has reached, and one with `reset = \"version\"` follows the newest release. No configuration changes are needed. If your counter files on `main` are already behind, correct them once by hand, because releases that were synced before this version are not read again.",
+							"#### Retry release file uploads that lose their connection\n\n_Packages:_ 🟢 _monochange_, 🟢 _monochange_github_\n\n_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1055](https://github.com/monochange/monochange/pull/1055)\n\n`CommitRelease` with `MONOCHANGE_RELEASE_BACKEND=hosted` stopped at the first network error while it uploaded the release files to GitHub with the workflow token. One stalled connection failed the release job and left the release pull request behind its base branch:\n\n```text\nGitHub API POST `/repos/acme/widgets/git/trees` failed: error sending request for url (...)\n```\n\nmonochange now sends such a request again up to three times, after 2, 10, and 30 seconds, when it gets no answer or a `5xx` status. Git objects are named after their content, so repeating a request GitHub already finished creates nothing twice. Each wait is announced:\n\n```text\nwarning: GitHub request failed (HTTP 502), retrying POST /repos/acme/widgets/git/trees in 2s (retry 1 of 3)\n```\n\nRate limits keep their longer waits, and other errors still fail at once. No configuration changes are needed."
+						]
+					}
+				]
+			},
+			"rendered": "## [0.27.2](https://github.com/monochange/monochange/releases/tag/v0.27.2) (2026-12-30)\n\nGrouped release for `main`.\n\n### 🚀 Feature\n\n#### Teach agents to graduate a staging commit to production\n\n_Packages:_ 🟠 _@monochange/skill_, 🟢 _monochange_\n\n_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1054](https://github.com/monochange/monochange/pull/1054)\n\nThe bundled skill now covers applications that deploy every merge to staging and release only chosen commits to production. The `release-workflows` topic has a table that maps what a user asks for to a release model, the setup steps in order, the `monochange.toml` for a manual frozen cut, and the rules that are easy to miss: a release commit never lands on `main`, a tag pushed with `GITHUB_TOKEN` starts no workflow, and `--from` needs a full commit SHA.\n\n```bash\nmonochange skill read release-workflows\nmonochange run graduate --from \"$(git rev-parse HEAD)\" --dry-run\n```\n\nThe second command needs the `[cli.graduate]` table from that topic. No configuration key or command changed.\n\n#### Require published versions and trusted publishers in strict readiness\n\n_Packages:_ 🟠 _monochange_, 🟠 _monochange_core_, 🟠 _monochange_github_, 🟠 _monochange_publish_\n\n_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1046](https://github.com/monochange/monochange/pull/1046)\n\nA release can pass default publish readiness while a package has never been published or its crates.io trusted-publisher record was never configured. Two opt-in flags now close those gaps before publishing, without changing the default readiness report or exit status.\n\n**Before:**\n\n```bash\nmonochange publish readiness --from HEAD --output .monochange/local/readiness.json\n```\n\n**After:**\n\n```bash\nmonochange publish readiness --from HEAD \\\n  --require-published \\\n  --require-trusted-publisher \\\n  --output .monochange/local/readiness.json\n```\n\nIn workflow configuration use the matching step inputs:\n\n```toml\n[[cli.publish-check.steps]]\ntype = \"PublishReadiness\"\ninputs = { from = \"HEAD\", require_published = true, require_trusted_publisher = true, output = \".monochange/local/readiness.json\" }\n```\n\n- `--require-published` requires every selected package to have any published registry version, including `0.0.0`, on npm, crates.io, or pub.dev. It is independent of trusted publishing and reuses the existing package-existence probe.\n- `--require-trusted-publisher` applies only to packages with trusted publishing enabled. It confirms a matching crates.io GitHub trusted-publisher record (repository owner, repository name, workflow filename, and environment) against the intended identity configured through `publish.trusted_publishing` and `[source]`, validates the configured workflow file on disk, and never uses the current pull request runner's OIDC identity or current workflow matching. The crates.io response must identify the queried crate in its `crate` field; missing or mismatched records fail closed. It requires a dedicated scoped `CARGO_REGISTRY_TOKEN` (`trusted_publishing` is a privileged endpoint scope, not a read-only scope), calls only the fixed first-party HTTPS endpoint without redirects or endpoint environment overrides, paces requests at one per second, and never includes the token or response bodies in logs or diagnostics.\n- Unsupported registries or trust configurations, missing credentials or records, mismatches, malformed responses, missing publish requests, and network failures block the affected package with an actionable message. Keep trusted publishing enabled on unsupported registries and omit the strict flag or verify that registry separately. With either flag set, blocked readiness exits nonzero—including JSON output—after writing the `output` artifact and rendering the complete report.\n\nStrict readiness resolves the configured publisher identity and workflow file, so it can run as a required release pull request check on trusted release PRs from trusted automation in a protected environment; never expose the token to untrusted pull request code or fork pull requests. Run strict checks only in trusted contexts on trusted release trees because readiness still performs publish dry-run validation that can execute package build scripts; registry credential environment variables are not forwarded to dry-run subprocesses. The `PublishReadiness` report records the enabled flags plus per-package `published` and `trusted_publisher` checks.\n\nLibrary additions include `monochange_publish::CratesIoTrustedPublishingClient` for the fixed-endpoint lookup and `monochange_github::resolve_configured_github_trust_context` for configured-identity verification:\n\n```rust\nlet mut client = monochange_publish::CratesIoTrustedPublishingClient::first_party(&env_map)?;\nlet configs = client.github_configs(\"my-crate\").await?;\n```\n\n### 🐛 Fixed\n\n#### Document strict publish readiness checks for operators and agents\n\n_Packages:_ 🟢 _@monochange/skill_\n\n_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1046](https://github.com/monochange/monochange/pull/1046)\n\nThe `PublishReadiness` reference, trusted-publishing guide, and bundled skill now explain the opt-in `--require-published` and `--require-trusted-publisher` checks. They cover the dedicated scoped `CARGO_REGISTRY_TOKEN` (a privileged `trusted_publishing` endpoint scope, not a read-only scope), the fixed crates.io endpoint without redirects, one-request-per-second pacing, configured publisher/workflow identity and workflow-file validation instead of pull-request-runner OIDC, exact `crate` record matching, and the nonzero exit with retained report and artifact. They also document a required release pull request gate for trusted same-repository release PRs in a protected environment and warn that readiness dry runs can execute package build scripts from the selected release tree—never expose credentials to untrusted pull request code.\n\nThe documented trusted-runner example runs the strict gate on a trusted release pull request inside a protected environment:\n\n```yaml\nenv:\n  CARGO_REGISTRY_TOKEN: ${{ secrets.CRATES_IO_TRUSTED_PUBLISHING_TOKEN }}\nrun: |\n  monochange publish readiness --from HEAD \\\n    --require-published --require-trusted-publisher \\\n    --format json --output .monochange/local/readiness.json\n```\n\nThe default readiness command and report are unchanged.\n\n#### Treat Cargo packages that inherit `publish = false` as private\n\n_Packages:_ 🟢 _monochange_, 🟢 _monochange_cargo_\n\n_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1052](https://github.com/monochange/monochange/pull/1052)\n\n`monochange check` reported `cargo/unlisted-package-private` for Cargo packages that `cargo metadata` already lists as private, and `--fix` replaced their inherited setting with a literal `publish = false`. Cargo discovery recognized only a literal `publish = false` and treated packages inheriting the value from the workspace root as public:\n\n```toml\n# Cargo.toml\n[workspace.package]\npublish = false\n\n# crates/app/Cargo.toml\n[package]\nname = \"app\"\npublish.workspace = true # or publish = { workspace = true }\n```\n\nDiscovery now resolves `publish.workspace = true` against the root's `[workspace.package]` table, including a root package that inherits from its own workspace. Those packages are private everywhere monochange reads Cargo publish state: manifest lints, publish planning, and cohort checks. A publishable crate that depends on one of them is now reported by `cargo/publishable-dependencies`, matching an explicit `publish = false`.\n\nExplicit `publish` values keep their meaning. A package with no `publish` field, or one inheriting a value its workspace does not declare, stays public and is still reported when it is not listed in `monochange.toml`.\n\n#### Never repeat a build number across frozen release cuts\n\n_Packages:_ 🟢 _monochange_\n\n_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1053](https://github.com/monochange/monochange/pull/1053)\n\nWith `[source.pull_requests] strategy = \"cut\"`, a `file` counter such as an Android `versionCode` or an iOS build number was stamped on the frozen release branch only. `main` kept the old value, and two things followed:\n\n- `monochange step sync-release` brought versions, changelogs, and release records back to `main`, but not the counter files.\n- A second release received the build number of the first one, whether it was cut before or after the sync. Google Play and App Store Connect refuse a build number that was already uploaded.\n\nPlanning now continues from the counters recorded in published releases that `main` doesn't hold yet, and `sync-release` writes those counters to `main` in the `semantic_pr`, `merge_pr`, and `bookkeeping_only` modes. The JSON report lists the files it wrote:\n\n```json\n{\n\t\"updated_counters\": [\"build.json\"]\n}\n```\n\nA counter with `reset = \"never\"` keeps the highest value it has reached, and one with `reset = \"version\"` follows the newest release. No configuration changes are needed. If your counter files on `main` are already behind, correct them once by hand, because releases that were synced before this version are not read again.\n\n#### Retry release file uploads that lose their connection\n\n_Packages:_ 🟢 _monochange_, 🟢 _monochange_github_\n\n_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1055](https://github.com/monochange/monochange/pull/1055)\n\n`CommitRelease` with `MONOCHANGE_RELEASE_BACKEND=hosted` stopped at the first network error while it uploaded the release files to GitHub with the workflow token. One stalled connection failed the release job and left the release pull request behind its base branch:\n\n```text\nGitHub API POST `/repos/acme/widgets/git/trees` failed: error sending request for url (...)\n```\n\nmonochange now sends such a request again up to three times, after 2, 10, and 30 seconds, when it gets no answer or a `5xx` status. Git objects are named after their content, so repeating a request GitHub already finished creates nothing twice. Each wait is announced:\n\n```text\nwarning: GitHub request failed (HTTP 502), retrying POST /repos/acme/widgets/git/trees in 2s (retry 1 of 3)\n```\n\nRate limits keep their longer waits, and other errors still fail at once. No configuration changes are needed."
+		},
+		{
+			"owner_id": "monochange",
+			"owner_kind": "package",
+			"output": "default",
+			"stream": "default",
+			"path": "crates/monochange/changelog.md",
+			"format": "keep_a_changelog",
+			"notes": {
+				"title": "[0.27.2](https://github.com/monochange/monochange/releases/tag/v0.27.2) (2026-12-30)",
+				"summary": [],
+				"sections": [
+					{
+						"title": "🚀 Feature",
+						"collapsed": false,
+						"entries": [
+							"#### Require published versions and trusted publishers in strict readiness\n\n_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1046](https://github.com/monochange/monochange/pull/1046)\n\nA release can pass default publish readiness while a package has never been published or its crates.io trusted-publisher record was never configured. Two opt-in flags now close those gaps before publishing, without changing the default readiness report or exit status.\n\n**Before:**\n\n```bash\nmonochange publish readiness --from HEAD --output .monochange/local/readiness.json\n```\n\n**After:**\n\n```bash\nmonochange publish readiness --from HEAD \\\n  --require-published \\\n  --require-trusted-publisher \\\n  --output .monochange/local/readiness.json\n```\n\nIn workflow configuration use the matching step inputs:\n\n```toml\n[[cli.publish-check.steps]]\ntype = \"PublishReadiness\"\ninputs = { from = \"HEAD\", require_published = true, require_trusted_publisher = true, output = \".monochange/local/readiness.json\" }\n```\n\n- `--require-published` requires every selected package to have any published registry version, including `0.0.0`, on npm, crates.io, or pub.dev. It is independent of trusted publishing and reuses the existing package-existence probe.\n- `--require-trusted-publisher` applies only to packages with trusted publishing enabled. It confirms a matching crates.io GitHub trusted-publisher record (repository owner, repository name, workflow filename, and environment) against the intended identity configured through `publish.trusted_publishing` and `[source]`, validates the configured workflow file on disk, and never uses the current pull request runner's OIDC identity or current workflow matching. The crates.io response must identify the queried crate in its `crate` field; missing or mismatched records fail closed. It requires a dedicated scoped `CARGO_REGISTRY_TOKEN` (`trusted_publishing` is a privileged endpoint scope, not a read-only scope), calls only the fixed first-party HTTPS endpoint without redirects or endpoint environment overrides, paces requests at one per second, and never includes the token or response bodies in logs or diagnostics.\n- Unsupported registries or trust configurations, missing credentials or records, mismatches, malformed responses, missing publish requests, and network failures block the affected package with an actionable message. Keep trusted publishing enabled on unsupported registries and omit the strict flag or verify that registry separately. With either flag set, blocked readiness exits nonzero—including JSON output—after writing the `output` artifact and rendering the complete report.\n\nStrict readiness resolves the configured publisher identity and workflow file, so it can run as a required release pull request check on trusted release PRs from trusted automation in a protected environment; never expose the token to untrusted pull request code or fork pull requests. Run strict checks only in trusted contexts on trusted release trees because readiness still performs publish dry-run validation that can execute package build scripts; registry credential environment variables are not forwarded to dry-run subprocesses. The `PublishReadiness` report records the enabled flags plus per-package `published` and `trusted_publisher` checks.\n\nLibrary additions include `monochange_publish::CratesIoTrustedPublishingClient` for the fixed-endpoint lookup and `monochange_github::resolve_configured_github_trust_context` for configured-identity verification:\n\n```rust\nlet mut client = monochange_publish::CratesIoTrustedPublishingClient::first_party(&env_map)?;\nlet configs = client.github_configs(\"my-crate\").await?;\n```"
+						]
+					},
+					{
+						"title": "🐛 Fixed",
+						"collapsed": false,
+						"entries": [
+							"#### Treat Cargo packages that inherit `publish = false` as private\n\n_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1052](https://github.com/monochange/monochange/pull/1052)\n\n`monochange check` reported `cargo/unlisted-package-private` for Cargo packages that `cargo metadata` already lists as private, and `--fix` replaced their inherited setting with a literal `publish = false`. Cargo discovery recognized only a literal `publish = false` and treated packages inheriting the value from the workspace root as public:\n\n```toml\n# Cargo.toml\n[workspace.package]\npublish = false\n\n# crates/app/Cargo.toml\n[package]\nname = \"app\"\npublish.workspace = true # or publish = { workspace = true }\n```\n\nDiscovery now resolves `publish.workspace = true` against the root's `[workspace.package]` table, including a root package that inherits from its own workspace. Those packages are private everywhere monochange reads Cargo publish state: manifest lints, publish planning, and cohort checks. A publishable crate that depends on one of them is now reported by `cargo/publishable-dependencies`, matching an explicit `publish = false`.\n\nExplicit `publish` values keep their meaning. A package with no `publish` field, or one inheriting a value its workspace does not declare, stays public and is still reported when it is not listed in `monochange.toml`.",
+							"#### Never repeat a build number across frozen release cuts\n\n_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1053](https://github.com/monochange/monochange/pull/1053)\n\nWith `[source.pull_requests] strategy = \"cut\"`, a `file` counter such as an Android `versionCode` or an iOS build number was stamped on the frozen release branch only. `main` kept the old value, and two things followed:\n\n- `monochange step sync-release` brought versions, changelogs, and release records back to `main`, but not the counter files.\n- A second release received the build number of the first one, whether it was cut before or after the sync. Google Play and App Store Connect refuse a build number that was already uploaded.\n\nPlanning now continues from the counters recorded in published releases that `main` doesn't hold yet, and `sync-release` writes those counters to `main` in the `semantic_pr`, `merge_pr`, and `bookkeeping_only` modes. The JSON report lists the files it wrote:\n\n```json\n{\n\t\"updated_counters\": [\"build.json\"]\n}\n```\n\nA counter with `reset = \"never\"` keeps the highest value it has reached, and one with `reset = \"version\"` follows the newest release. No configuration changes are needed. If your counter files on `main` are already behind, correct them once by hand, because releases that were synced before this version are not read again.",
+							"#### Retry release file uploads that lose their connection\n\n_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1055](https://github.com/monochange/monochange/pull/1055)\n\n`CommitRelease` with `MONOCHANGE_RELEASE_BACKEND=hosted` stopped at the first network error while it uploaded the release files to GitHub with the workflow token. One stalled connection failed the release job and left the release pull request behind its base branch:\n\n```text\nGitHub API POST `/repos/acme/widgets/git/trees` failed: error sending request for url (...)\n```\n\nmonochange now sends such a request again up to three times, after 2, 10, and 30 seconds, when it gets no answer or a `5xx` status. Git objects are named after their content, so repeating a request GitHub already finished creates nothing twice. Each wait is announced:\n\n```text\nwarning: GitHub request failed (HTTP 502), retrying POST /repos/acme/widgets/git/trees in 2s (retry 1 of 3)\n```\n\nRate limits keep their longer waits, and other errors still fail at once. No configuration changes are needed.",
+							"#### Teach agents to graduate a staging commit to production\n\n_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1054](https://github.com/monochange/monochange/pull/1054)\n\nThe bundled skill now covers applications that deploy every merge to staging and release only chosen commits to production. The `release-workflows` topic has a table that maps what a user asks for to a release model, the setup steps in order, the `monochange.toml` for a manual frozen cut, and the rules that are easy to miss: a release commit never lands on `main`, a tag pushed with `GITHUB_TOKEN` starts no workflow, and `--from` needs a full commit SHA.\n\n```bash\nmonochange skill read release-workflows\nmonochange run graduate --from \"$(git rev-parse HEAD)\" --dry-run\n```\n\nThe second command needs the `[cli.graduate]` table from that topic. No configuration key or command changed."
+						]
+					}
+				]
+			},
+			"rendered": "## [0.27.2](https://github.com/monochange/monochange/releases/tag/v0.27.2) (2026-12-30)\n\n### 🚀 Feature\n\n#### Require published versions and trusted publishers in strict readiness\n\n_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1046](https://github.com/monochange/monochange/pull/1046)\n\nA release can pass default publish readiness while a package has never been published or its crates.io trusted-publisher record was never configured. Two opt-in flags now close those gaps before publishing, without changing the default readiness report or exit status.\n\n**Before:**\n\n```bash\nmonochange publish readiness --from HEAD --output .monochange/local/readiness.json\n```\n\n**After:**\n\n```bash\nmonochange publish readiness --from HEAD \\\n  --require-published \\\n  --require-trusted-publisher \\\n  --output .monochange/local/readiness.json\n```\n\nIn workflow configuration use the matching step inputs:\n\n```toml\n[[cli.publish-check.steps]]\ntype = \"PublishReadiness\"\ninputs = { from = \"HEAD\", require_published = true, require_trusted_publisher = true, output = \".monochange/local/readiness.json\" }\n```\n\n- `--require-published` requires every selected package to have any published registry version, including `0.0.0`, on npm, crates.io, or pub.dev. It is independent of trusted publishing and reuses the existing package-existence probe.\n- `--require-trusted-publisher` applies only to packages with trusted publishing enabled. It confirms a matching crates.io GitHub trusted-publisher record (repository owner, repository name, workflow filename, and environment) against the intended identity configured through `publish.trusted_publishing` and `[source]`, validates the configured workflow file on disk, and never uses the current pull request runner's OIDC identity or current workflow matching. The crates.io response must identify the queried crate in its `crate` field; missing or mismatched records fail closed. It requires a dedicated scoped `CARGO_REGISTRY_TOKEN` (`trusted_publishing` is a privileged endpoint scope, not a read-only scope), calls only the fixed first-party HTTPS endpoint without redirects or endpoint environment overrides, paces requests at one per second, and never includes the token or response bodies in logs or diagnostics.\n- Unsupported registries or trust configurations, missing credentials or records, mismatches, malformed responses, missing publish requests, and network failures block the affected package with an actionable message. Keep trusted publishing enabled on unsupported registries and omit the strict flag or verify that registry separately. With either flag set, blocked readiness exits nonzero—including JSON output—after writing the `output` artifact and rendering the complete report.\n\nStrict readiness resolves the configured publisher identity and workflow file, so it can run as a required release pull request check on trusted release PRs from trusted automation in a protected environment; never expose the token to untrusted pull request code or fork pull requests. Run strict checks only in trusted contexts on trusted release trees because readiness still performs publish dry-run validation that can execute package build scripts; registry credential environment variables are not forwarded to dry-run subprocesses. The `PublishReadiness` report records the enabled flags plus per-package `published` and `trusted_publisher` checks.\n\nLibrary additions include `monochange_publish::CratesIoTrustedPublishingClient` for the fixed-endpoint lookup and `monochange_github::resolve_configured_github_trust_context` for configured-identity verification:\n\n```rust\nlet mut client = monochange_publish::CratesIoTrustedPublishingClient::first_party(&env_map)?;\nlet configs = client.github_configs(\"my-crate\").await?;\n```\n\n### 🐛 Fixed\n\n#### Treat Cargo packages that inherit `publish = false` as private\n\n_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1052](https://github.com/monochange/monochange/pull/1052)\n\n`monochange check` reported `cargo/unlisted-package-private` for Cargo packages that `cargo metadata` already lists as private, and `--fix` replaced their inherited setting with a literal `publish = false`. Cargo discovery recognized only a literal `publish = false` and treated packages inheriting the value from the workspace root as public:\n\n```toml\n# Cargo.toml\n[workspace.package]\npublish = false\n\n# crates/app/Cargo.toml\n[package]\nname = \"app\"\npublish.workspace = true # or publish = { workspace = true }\n```\n\nDiscovery now resolves `publish.workspace = true` against the root's `[workspace.package]` table, including a root package that inherits from its own workspace. Those packages are private everywhere monochange reads Cargo publish state: manifest lints, publish planning, and cohort checks. A publishable crate that depends on one of them is now reported by `cargo/publishable-dependencies`, matching an explicit `publish = false`.\n\nExplicit `publish` values keep their meaning. A package with no `publish` field, or one inheriting a value its workspace does not declare, stays public and is still reported when it is not listed in `monochange.toml`.\n\n#### Never repeat a build number across frozen release cuts\n\n_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1053](https://github.com/monochange/monochange/pull/1053)\n\nWith `[source.pull_requests] strategy = \"cut\"`, a `file` counter such as an Android `versionCode` or an iOS build number was stamped on the frozen release branch only. `main` kept the old value, and two things followed:\n\n- `monochange step sync-release` brought versions, changelogs, and release records back to `main`, but not the counter files.\n- A second release received the build number of the first one, whether it was cut before or after the sync. Google Play and App Store Connect refuse a build number that was already uploaded.\n\nPlanning now continues from the counters recorded in published releases that `main` doesn't hold yet, and `sync-release` writes those counters to `main` in the `semantic_pr`, `merge_pr`, and `bookkeeping_only` modes. The JSON report lists the files it wrote:\n\n```json\n{\n\t\"updated_counters\": [\"build.json\"]\n}\n```\n\nA counter with `reset = \"never\"` keeps the highest value it has reached, and one with `reset = \"version\"` follows the newest release. No configuration changes are needed. If your counter files on `main` are already behind, correct them once by hand, because releases that were synced before this version are not read again.\n\n#### Retry release file uploads that lose their connection\n\n_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1055](https://github.com/monochange/monochange/pull/1055)\n\n`CommitRelease` with `MONOCHANGE_RELEASE_BACKEND=hosted` stopped at the first network error while it uploaded the release files to GitHub with the workflow token. One stalled connection failed the release job and left the release pull request behind its base branch:\n\n```text\nGitHub API POST `/repos/acme/widgets/git/trees` failed: error sending request for url (...)\n```\n\nmonochange now sends such a request again up to three times, after 2, 10, and 30 seconds, when it gets no answer or a `5xx` status. Git objects are named after their content, so repeating a request GitHub already finished creates nothing twice. Each wait is announced:\n\n```text\nwarning: GitHub request failed (HTTP 502), retrying POST /repos/acme/widgets/git/trees in 2s (retry 1 of 3)\n```\n\nRate limits keep their longer waits, and other errors still fail at once. No configuration changes are needed.\n\n#### Teach agents to graduate a staging commit to production\n\n_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1054](https://github.com/monochange/monochange/pull/1054)\n\nThe bundled skill now covers applications that deploy every merge to staging and release only chosen commits to production. The `release-workflows` topic has a table that maps what a user asks for to a release model, the setup steps in order, the `monochange.toml` for a manual frozen cut, and the rules that are easy to miss: a release commit never lands on `main`, a tag pushed with `GITHUB_TOKEN` starts no workflow, and `--from` needs a full commit SHA.\n\n```bash\nmonochange skill read release-workflows\nmonochange run graduate --from \"$(git rev-parse HEAD)\" --dry-run\n```\n\nThe second command needs the `[cli.graduate]` table from that topic. No configuration key or command changed."
+		},
+		{
+			"owner_id": "monochange_analysis",
+			"owner_kind": "package",
+			"output": "default",
+			"stream": "default",
+			"path": "crates/monochange_analysis/changelog.md",
+			"format": "keep_a_changelog",
+			"notes": {
+				"title": "[0.27.2](https://github.com/monochange/monochange/releases/tag/v0.27.2) (2026-12-30)",
+				"summary": [],
+				"sections": [
+					{
+						"title": "Changed",
+						"collapsed": false,
+						"entries": [
+							"- **No package-specific changes were recorded; `monochange_analysis` was updated to 0.27.2 as part of group `main`.**"
+						]
+					}
+				]
+			},
+			"rendered": "## [0.27.2](https://github.com/monochange/monochange/releases/tag/v0.27.2) (2026-12-30)\n\n### Changed\n\n- **No package-specific changes were recorded; `monochange_analysis` was updated to 0.27.2 as part of group `main`.**"
+		},
+		{
+			"owner_id": "monochange_cargo",
+			"owner_kind": "package",
+			"output": "default",
+			"stream": "default",
+			"path": "crates/monochange_cargo/changelog.md",
+			"format": "keep_a_changelog",
+			"notes": {
+				"title": "[0.27.2](https://github.com/monochange/monochange/releases/tag/v0.27.2) (2026-12-30)",
+				"summary": [],
+				"sections": [
+					{
+						"title": "🐛 Fixed",
+						"collapsed": false,
+						"entries": [
+							"#### Treat Cargo packages that inherit `publish = false` as private\n\n_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1052](https://github.com/monochange/monochange/pull/1052)\n\n`monochange check` reported `cargo/unlisted-package-private` for Cargo packages that `cargo metadata` already lists as private, and `--fix` replaced their inherited setting with a literal `publish = false`. Cargo discovery recognized only a literal `publish = false` and treated packages inheriting the value from the workspace root as public:\n\n```toml\n# Cargo.toml\n[workspace.package]\npublish = false\n\n# crates/app/Cargo.toml\n[package]\nname = \"app\"\npublish.workspace = true # or publish = { workspace = true }\n```\n\nDiscovery now resolves `publish.workspace = true` against the root's `[workspace.package]` table, including a root package that inherits from its own workspace. Those packages are private everywhere monochange reads Cargo publish state: manifest lints, publish planning, and cohort checks. A publishable crate that depends on one of them is now reported by `cargo/publishable-dependencies`, matching an explicit `publish = false`.\n\nExplicit `publish` values keep their meaning. A package with no `publish` field, or one inheriting a value its workspace does not declare, stays public and is still reported when it is not listed in `monochange.toml`."
+						]
+					}
+				]
+			},
+			"rendered": "## [0.27.2](https://github.com/monochange/monochange/releases/tag/v0.27.2) (2026-12-30)\n\n### 🐛 Fixed\n\n#### Treat Cargo packages that inherit `publish = false` as private\n\n_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1052](https://github.com/monochange/monochange/pull/1052)\n\n`monochange check` reported `cargo/unlisted-package-private` for Cargo packages that `cargo metadata` already lists as private, and `--fix` replaced their inherited setting with a literal `publish = false`. Cargo discovery recognized only a literal `publish = false` and treated packages inheriting the value from the workspace root as public:\n\n```toml\n# Cargo.toml\n[workspace.package]\npublish = false\n\n# crates/app/Cargo.toml\n[package]\nname = \"app\"\npublish.workspace = true # or publish = { workspace = true }\n```\n\nDiscovery now resolves `publish.workspace = true` against the root's `[workspace.package]` table, including a root package that inherits from its own workspace. Those packages are private everywhere monochange reads Cargo publish state: manifest lints, publish planning, and cohort checks. A publishable crate that depends on one of them is now reported by `cargo/publishable-dependencies`, matching an explicit `publish = false`.\n\nExplicit `publish` values keep their meaning. A package with no `publish` field, or one inheriting a value its workspace does not declare, stays public and is still reported when it is not listed in `monochange.toml`."
+		},
+		{
+			"owner_id": "monochange_changelog",
+			"owner_kind": "package",
+			"output": "default",
+			"stream": "default",
+			"path": "crates/monochange_changelog/changelog.md",
+			"format": "keep_a_changelog",
+			"notes": {
+				"title": "[0.27.2](https://github.com/monochange/monochange/releases/tag/v0.27.2) (2026-12-30)",
+				"summary": [],
+				"sections": [
+					{
+						"title": "Changed",
+						"collapsed": false,
+						"entries": [
+							"- **No package-specific changes were recorded; `monochange_changelog` was updated to 0.27.2 as part of group `main`.**"
+						]
+					}
+				]
+			},
+			"rendered": "## [0.27.2](https://github.com/monochange/monochange/releases/tag/v0.27.2) (2026-12-30)\n\n### Changed\n\n- **No package-specific changes were recorded; `monochange_changelog` was updated to 0.27.2 as part of group `main`.**"
+		},
+		{
+			"owner_id": "monochange_classification",
+			"owner_kind": "package",
+			"output": "default",
+			"stream": "default",
+			"path": "crates/monochange_classification/changelog.md",
+			"format": "keep_a_changelog",
+			"notes": {
+				"title": "monochange_classification [0.5.1](https://github.com/monochange/monochange/releases/tag/monochange_classification/v0.5.1) (2026-12-30)",
+				"summary": [],
+				"sections": [
+					{
+						"title": "Changed",
+						"collapsed": false,
+						"entries": [
+							"- **No package-specific changes were recorded; `monochange_classification` was updated to 0.5.1.**"
+						]
+					}
+				]
+			},
+			"rendered": "## monochange_classification [0.5.1](https://github.com/monochange/monochange/releases/tag/monochange_classification/v0.5.1) (2026-12-30)\n\n### Changed\n\n- **No package-specific changes were recorded; `monochange_classification` was updated to 0.5.1.**"
+		},
+		{
+			"owner_id": "monochange_cocoapods",
+			"owner_kind": "package",
+			"output": "default",
+			"stream": "default",
+			"path": "crates/monochange_cocoapods/changelog.md",
+			"format": "keep_a_changelog",
+			"notes": {
+				"title": "[0.27.2](https://github.com/monochange/monochange/releases/tag/v0.27.2) (2026-12-30)",
+				"summary": [],
+				"sections": [
+					{
+						"title": "Changed",
+						"collapsed": false,
+						"entries": [
+							"- **No package-specific changes were recorded; `monochange_cocoapods` was updated to 0.27.2 as part of group `main`.**"
+						]
+					}
+				]
+			},
+			"rendered": "## [0.27.2](https://github.com/monochange/monochange/releases/tag/v0.27.2) (2026-12-30)\n\n### Changed\n\n- **No package-specific changes were recorded; `monochange_cocoapods` was updated to 0.27.2 as part of group `main`.**"
+		},
+		{
+			"owner_id": "monochange_config",
+			"owner_kind": "package",
+			"output": "default",
+			"stream": "default",
+			"path": "crates/monochange_config/changelog.md",
+			"format": "keep_a_changelog",
+			"notes": {
+				"title": "[0.27.2](https://github.com/monochange/monochange/releases/tag/v0.27.2) (2026-12-30)",
+				"summary": [],
+				"sections": [
+					{
+						"title": "Changed",
+						"collapsed": false,
+						"entries": [
+							"- **No package-specific changes were recorded; `monochange_config` was updated to 0.27.2 as part of group `main`.**"
+						]
+					}
+				]
+			},
+			"rendered": "## [0.27.2](https://github.com/monochange/monochange/releases/tag/v0.27.2) (2026-12-30)\n\n### Changed\n\n- **No package-specific changes were recorded; `monochange_config` was updated to 0.27.2 as part of group `main`.**"
+		},
+		{
+			"owner_id": "monochange_core",
+			"owner_kind": "package",
+			"output": "default",
+			"stream": "default",
+			"path": "crates/monochange_core/changelog.md",
+			"format": "keep_a_changelog",
+			"notes": {
+				"title": "[0.27.2](https://github.com/monochange/monochange/releases/tag/v0.27.2) (2026-12-30)",
+				"summary": [],
+				"sections": [
+					{
+						"title": "🚀 Feature",
+						"collapsed": false,
+						"entries": [
+							"#### Require published versions and trusted publishers in strict readiness\n\n_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1046](https://github.com/monochange/monochange/pull/1046)\n\nA release can pass default publish readiness while a package has never been published or its crates.io trusted-publisher record was never configured. Two opt-in flags now close those gaps before publishing, without changing the default readiness report or exit status.\n\n**Before:**\n\n```bash\nmonochange publish readiness --from HEAD --output .monochange/local/readiness.json\n```\n\n**After:**\n\n```bash\nmonochange publish readiness --from HEAD \\\n  --require-published \\\n  --require-trusted-publisher \\\n  --output .monochange/local/readiness.json\n```\n\nIn workflow configuration use the matching step inputs:\n\n```toml\n[[cli.publish-check.steps]]\ntype = \"PublishReadiness\"\ninputs = { from = \"HEAD\", require_published = true, require_trusted_publisher = true, output = \".monochange/local/readiness.json\" }\n```\n\n- `--require-published` requires every selected package to have any published registry version, including `0.0.0`, on npm, crates.io, or pub.dev. It is independent of trusted publishing and reuses the existing package-existence probe.\n- `--require-trusted-publisher` applies only to packages with trusted publishing enabled. It confirms a matching crates.io GitHub trusted-publisher record (repository owner, repository name, workflow filename, and environment) against the intended identity configured through `publish.trusted_publishing` and `[source]`, validates the configured workflow file on disk, and never uses the current pull request runner's OIDC identity or current workflow matching. The crates.io response must identify the queried crate in its `crate` field; missing or mismatched records fail closed. It requires a dedicated scoped `CARGO_REGISTRY_TOKEN` (`trusted_publishing` is a privileged endpoint scope, not a read-only scope), calls only the fixed first-party HTTPS endpoint without redirects or endpoint environment overrides, paces requests at one per second, and never includes the token or response bodies in logs or diagnostics.\n- Unsupported registries or trust configurations, missing credentials or records, mismatches, malformed responses, missing publish requests, and network failures block the affected package with an actionable message. Keep trusted publishing enabled on unsupported registries and omit the strict flag or verify that registry separately. With either flag set, blocked readiness exits nonzero—including JSON output—after writing the `output` artifact and rendering the complete report.\n\nStrict readiness resolves the configured publisher identity and workflow file, so it can run as a required release pull request check on trusted release PRs from trusted automation in a protected environment; never expose the token to untrusted pull request code or fork pull requests. Run strict checks only in trusted contexts on trusted release trees because readiness still performs publish dry-run validation that can execute package build scripts; registry credential environment variables are not forwarded to dry-run subprocesses. The `PublishReadiness` report records the enabled flags plus per-package `published` and `trusted_publisher` checks.\n\nLibrary additions include `monochange_publish::CratesIoTrustedPublishingClient` for the fixed-endpoint lookup and `monochange_github::resolve_configured_github_trust_context` for configured-identity verification:\n\n```rust\nlet mut client = monochange_publish::CratesIoTrustedPublishingClient::first_party(&env_map)?;\nlet configs = client.github_configs(\"my-crate\").await?;\n```"
+						]
+					}
+				]
+			},
+			"rendered": "## [0.27.2](https://github.com/monochange/monochange/releases/tag/v0.27.2) (2026-12-30)\n\n### 🚀 Feature\n\n#### Require published versions and trusted publishers in strict readiness\n\n_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1046](https://github.com/monochange/monochange/pull/1046)\n\nA release can pass default publish readiness while a package has never been published or its crates.io trusted-publisher record was never configured. Two opt-in flags now close those gaps before publishing, without changing the default readiness report or exit status.\n\n**Before:**\n\n```bash\nmonochange publish readiness --from HEAD --output .monochange/local/readiness.json\n```\n\n**After:**\n\n```bash\nmonochange publish readiness --from HEAD \\\n  --require-published \\\n  --require-trusted-publisher \\\n  --output .monochange/local/readiness.json\n```\n\nIn workflow configuration use the matching step inputs:\n\n```toml\n[[cli.publish-check.steps]]\ntype = \"PublishReadiness\"\ninputs = { from = \"HEAD\", require_published = true, require_trusted_publisher = true, output = \".monochange/local/readiness.json\" }\n```\n\n- `--require-published` requires every selected package to have any published registry version, including `0.0.0`, on npm, crates.io, or pub.dev. It is independent of trusted publishing and reuses the existing package-existence probe.\n- `--require-trusted-publisher` applies only to packages with trusted publishing enabled. It confirms a matching crates.io GitHub trusted-publisher record (repository owner, repository name, workflow filename, and environment) against the intended identity configured through `publish.trusted_publishing` and `[source]`, validates the configured workflow file on disk, and never uses the current pull request runner's OIDC identity or current workflow matching. The crates.io response must identify the queried crate in its `crate` field; missing or mismatched records fail closed. It requires a dedicated scoped `CARGO_REGISTRY_TOKEN` (`trusted_publishing` is a privileged endpoint scope, not a read-only scope), calls only the fixed first-party HTTPS endpoint without redirects or endpoint environment overrides, paces requests at one per second, and never includes the token or response bodies in logs or diagnostics.\n- Unsupported registries or trust configurations, missing credentials or records, mismatches, malformed responses, missing publish requests, and network failures block the affected package with an actionable message. Keep trusted publishing enabled on unsupported registries and omit the strict flag or verify that registry separately. With either flag set, blocked readiness exits nonzero—including JSON output—after writing the `output` artifact and rendering the complete report.\n\nStrict readiness resolves the configured publisher identity and workflow file, so it can run as a required release pull request check on trusted release PRs from trusted automation in a protected environment; never expose the token to untrusted pull request code or fork pull requests. Run strict checks only in trusted contexts on trusted release trees because readiness still performs publish dry-run validation that can execute package build scripts; registry credential environment variables are not forwarded to dry-run subprocesses. The `PublishReadiness` report records the enabled flags plus per-package `published` and `trusted_publisher` checks.\n\nLibrary additions include `monochange_publish::CratesIoTrustedPublishingClient` for the fixed-endpoint lookup and `monochange_github::resolve_configured_github_trust_context` for configured-identity verification:\n\n```rust\nlet mut client = monochange_publish::CratesIoTrustedPublishingClient::first_party(&env_map)?;\nlet configs = client.github_configs(\"my-crate\").await?;\n```"
+		},
+		{
+			"owner_id": "monochange_dart",
+			"owner_kind": "package",
+			"output": "default",
+			"stream": "default",
+			"path": "crates/monochange_dart/changelog.md",
+			"format": "keep_a_changelog",
+			"notes": {
+				"title": "[0.27.2](https://github.com/monochange/monochange/releases/tag/v0.27.2) (2026-12-30)",
+				"summary": [],
+				"sections": [
+					{
+						"title": "Changed",
+						"collapsed": false,
+						"entries": [
+							"- **No package-specific changes were recorded; `monochange_dart` was updated to 0.27.2 as part of group `main`.**"
+						]
+					}
+				]
+			},
+			"rendered": "## [0.27.2](https://github.com/monochange/monochange/releases/tag/v0.27.2) (2026-12-30)\n\n### Changed\n\n- **No package-specific changes were recorded; `monochange_dart` was updated to 0.27.2 as part of group `main`.**"
+		},
+		{
+			"owner_id": "monochange_deno",
+			"owner_kind": "package",
+			"output": "default",
+			"stream": "default",
+			"path": "crates/monochange_deno/changelog.md",
+			"format": "keep_a_changelog",
+			"notes": {
+				"title": "[0.27.2](https://github.com/monochange/monochange/releases/tag/v0.27.2) (2026-12-30)",
+				"summary": [],
+				"sections": [
+					{
+						"title": "Changed",
+						"collapsed": false,
+						"entries": [
+							"- **No package-specific changes were recorded; `monochange_deno` was updated to 0.27.2 as part of group `main`.**"
+						]
+					}
+				]
+			},
+			"rendered": "## [0.27.2](https://github.com/monochange/monochange/releases/tag/v0.27.2) (2026-12-30)\n\n### Changed\n\n- **No package-specific changes were recorded; `monochange_deno` was updated to 0.27.2 as part of group `main`.**"
+		},
+		{
+			"owner_id": "monochange_ecmascript",
+			"owner_kind": "package",
+			"output": "default",
+			"stream": "default",
+			"path": "crates/monochange_ecmascript/changelog.md",
+			"format": "keep_a_changelog",
+			"notes": {
+				"title": "[0.27.2](https://github.com/monochange/monochange/releases/tag/v0.27.2) (2026-12-30)",
+				"summary": [],
+				"sections": [
+					{
+						"title": "Changed",
+						"collapsed": false,
+						"entries": [
+							"- **No package-specific changes were recorded; `monochange_ecmascript` was updated to 0.27.2 as part of group `main`.**"
+						]
+					}
+				]
+			},
+			"rendered": "## [0.27.2](https://github.com/monochange/monochange/releases/tag/v0.27.2) (2026-12-30)\n\n### Changed\n\n- **No package-specific changes were recorded; `monochange_ecmascript` was updated to 0.27.2 as part of group `main`.**"
+		},
+		{
+			"owner_id": "monochange_forgejo",
+			"owner_kind": "package",
+			"output": "default",
+			"stream": "default",
+			"path": "crates/monochange_forgejo/changelog.md",
+			"format": "keep_a_changelog",
+			"notes": {
+				"title": "[0.27.2](https://github.com/monochange/monochange/releases/tag/v0.27.2) (2026-12-30)",
+				"summary": [],
+				"sections": [
+					{
+						"title": "Changed",
+						"collapsed": false,
+						"entries": [
+							"- **No package-specific changes were recorded; `monochange_forgejo` was updated to 0.27.2 as part of group `main`.**"
+						]
+					}
+				]
+			},
+			"rendered": "## [0.27.2](https://github.com/monochange/monochange/releases/tag/v0.27.2) (2026-12-30)\n\n### Changed\n\n- **No package-specific changes were recorded; `monochange_forgejo` was updated to 0.27.2 as part of group `main`.**"
+		},
+		{
+			"owner_id": "monochange_gitea",
+			"owner_kind": "package",
+			"output": "default",
+			"stream": "default",
+			"path": "crates/monochange_gitea/changelog.md",
+			"format": "keep_a_changelog",
+			"notes": {
+				"title": "[0.27.2](https://github.com/monochange/monochange/releases/tag/v0.27.2) (2026-12-30)",
+				"summary": [],
+				"sections": [
+					{
+						"title": "Changed",
+						"collapsed": false,
+						"entries": [
+							"- **No package-specific changes were recorded; `monochange_gitea` was updated to 0.27.2 as part of group `main`.**"
+						]
+					}
+				]
+			},
+			"rendered": "## [0.27.2](https://github.com/monochange/monochange/releases/tag/v0.27.2) (2026-12-30)\n\n### Changed\n\n- **No package-specific changes were recorded; `monochange_gitea` was updated to 0.27.2 as part of group `main`.**"
+		},
+		{
+			"owner_id": "monochange_github",
+			"owner_kind": "package",
+			"output": "default",
+			"stream": "default",
+			"path": "crates/monochange_github/changelog.md",
+			"format": "keep_a_changelog",
+			"notes": {
+				"title": "[0.27.2](https://github.com/monochange/monochange/releases/tag/v0.27.2) (2026-12-30)",
+				"summary": [],
+				"sections": [
+					{
+						"title": "🚀 Feature",
+						"collapsed": false,
+						"entries": [
+							"#### Require published versions and trusted publishers in strict readiness\n\n_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1046](https://github.com/monochange/monochange/pull/1046)\n\nA release can pass default publish readiness while a package has never been published or its crates.io trusted-publisher record was never configured. Two opt-in flags now close those gaps before publishing, without changing the default readiness report or exit status.\n\n**Before:**\n\n```bash\nmonochange publish readiness --from HEAD --output .monochange/local/readiness.json\n```\n\n**After:**\n\n```bash\nmonochange publish readiness --from HEAD \\\n  --require-published \\\n  --require-trusted-publisher \\\n  --output .monochange/local/readiness.json\n```\n\nIn workflow configuration use the matching step inputs:\n\n```toml\n[[cli.publish-check.steps]]\ntype = \"PublishReadiness\"\ninputs = { from = \"HEAD\", require_published = true, require_trusted_publisher = true, output = \".monochange/local/readiness.json\" }\n```\n\n- `--require-published` requires every selected package to have any published registry version, including `0.0.0`, on npm, crates.io, or pub.dev. It is independent of trusted publishing and reuses the existing package-existence probe.\n- `--require-trusted-publisher` applies only to packages with trusted publishing enabled. It confirms a matching crates.io GitHub trusted-publisher record (repository owner, repository name, workflow filename, and environment) against the intended identity configured through `publish.trusted_publishing` and `[source]`, validates the configured workflow file on disk, and never uses the current pull request runner's OIDC identity or current workflow matching. The crates.io response must identify the queried crate in its `crate` field; missing or mismatched records fail closed. It requires a dedicated scoped `CARGO_REGISTRY_TOKEN` (`trusted_publishing` is a privileged endpoint scope, not a read-only scope), calls only the fixed first-party HTTPS endpoint without redirects or endpoint environment overrides, paces requests at one per second, and never includes the token or response bodies in logs or diagnostics.\n- Unsupported registries or trust configurations, missing credentials or records, mismatches, malformed responses, missing publish requests, and network failures block the affected package with an actionable message. Keep trusted publishing enabled on unsupported registries and omit the strict flag or verify that registry separately. With either flag set, blocked readiness exits nonzero—including JSON output—after writing the `output` artifact and rendering the complete report.\n\nStrict readiness resolves the configured publisher identity and workflow file, so it can run as a required release pull request check on trusted release PRs from trusted automation in a protected environment; never expose the token to untrusted pull request code or fork pull requests. Run strict checks only in trusted contexts on trusted release trees because readiness still performs publish dry-run validation that can execute package build scripts; registry credential environment variables are not forwarded to dry-run subprocesses. The `PublishReadiness` report records the enabled flags plus per-package `published` and `trusted_publisher` checks.\n\nLibrary additions include `monochange_publish::CratesIoTrustedPublishingClient` for the fixed-endpoint lookup and `monochange_github::resolve_configured_github_trust_context` for configured-identity verification:\n\n```rust\nlet mut client = monochange_publish::CratesIoTrustedPublishingClient::first_party(&env_map)?;\nlet configs = client.github_configs(\"my-crate\").await?;\n```"
+						]
+					},
+					{
+						"title": "🐛 Fixed",
+						"collapsed": false,
+						"entries": [
+							"#### Retry release file uploads that lose their connection\n\n_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1055](https://github.com/monochange/monochange/pull/1055)\n\n`CommitRelease` with `MONOCHANGE_RELEASE_BACKEND=hosted` stopped at the first network error while it uploaded the release files to GitHub with the workflow token. One stalled connection failed the release job and left the release pull request behind its base branch:\n\n```text\nGitHub API POST `/repos/acme/widgets/git/trees` failed: error sending request for url (...)\n```\n\nmonochange now sends such a request again up to three times, after 2, 10, and 30 seconds, when it gets no answer or a `5xx` status. Git objects are named after their content, so repeating a request GitHub already finished creates nothing twice. Each wait is announced:\n\n```text\nwarning: GitHub request failed (HTTP 502), retrying POST /repos/acme/widgets/git/trees in 2s (retry 1 of 3)\n```\n\nRate limits keep their longer waits, and other errors still fail at once. No configuration changes are needed."
+						]
+					}
+				]
+			},
+			"rendered": "## [0.27.2](https://github.com/monochange/monochange/releases/tag/v0.27.2) (2026-12-30)\n\n### 🚀 Feature\n\n#### Require published versions and trusted publishers in strict readiness\n\n_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1046](https://github.com/monochange/monochange/pull/1046)\n\nA release can pass default publish readiness while a package has never been published or its crates.io trusted-publisher record was never configured. Two opt-in flags now close those gaps before publishing, without changing the default readiness report or exit status.\n\n**Before:**\n\n```bash\nmonochange publish readiness --from HEAD --output .monochange/local/readiness.json\n```\n\n**After:**\n\n```bash\nmonochange publish readiness --from HEAD \\\n  --require-published \\\n  --require-trusted-publisher \\\n  --output .monochange/local/readiness.json\n```\n\nIn workflow configuration use the matching step inputs:\n\n```toml\n[[cli.publish-check.steps]]\ntype = \"PublishReadiness\"\ninputs = { from = \"HEAD\", require_published = true, require_trusted_publisher = true, output = \".monochange/local/readiness.json\" }\n```\n\n- `--require-published` requires every selected package to have any published registry version, including `0.0.0`, on npm, crates.io, or pub.dev. It is independent of trusted publishing and reuses the existing package-existence probe.\n- `--require-trusted-publisher` applies only to packages with trusted publishing enabled. It confirms a matching crates.io GitHub trusted-publisher record (repository owner, repository name, workflow filename, and environment) against the intended identity configured through `publish.trusted_publishing` and `[source]`, validates the configured workflow file on disk, and never uses the current pull request runner's OIDC identity or current workflow matching. The crates.io response must identify the queried crate in its `crate` field; missing or mismatched records fail closed. It requires a dedicated scoped `CARGO_REGISTRY_TOKEN` (`trusted_publishing` is a privileged endpoint scope, not a read-only scope), calls only the fixed first-party HTTPS endpoint without redirects or endpoint environment overrides, paces requests at one per second, and never includes the token or response bodies in logs or diagnostics.\n- Unsupported registries or trust configurations, missing credentials or records, mismatches, malformed responses, missing publish requests, and network failures block the affected package with an actionable message. Keep trusted publishing enabled on unsupported registries and omit the strict flag or verify that registry separately. With either flag set, blocked readiness exits nonzero—including JSON output—after writing the `output` artifact and rendering the complete report.\n\nStrict readiness resolves the configured publisher identity and workflow file, so it can run as a required release pull request check on trusted release PRs from trusted automation in a protected environment; never expose the token to untrusted pull request code or fork pull requests. Run strict checks only in trusted contexts on trusted release trees because readiness still performs publish dry-run validation that can execute package build scripts; registry credential environment variables are not forwarded to dry-run subprocesses. The `PublishReadiness` report records the enabled flags plus per-package `published` and `trusted_publisher` checks.\n\nLibrary additions include `monochange_publish::CratesIoTrustedPublishingClient` for the fixed-endpoint lookup and `monochange_github::resolve_configured_github_trust_context` for configured-identity verification:\n\n```rust\nlet mut client = monochange_publish::CratesIoTrustedPublishingClient::first_party(&env_map)?;\nlet configs = client.github_configs(\"my-crate\").await?;\n```\n\n### 🐛 Fixed\n\n#### Retry release file uploads that lose their connection\n\n_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1055](https://github.com/monochange/monochange/pull/1055)\n\n`CommitRelease` with `MONOCHANGE_RELEASE_BACKEND=hosted` stopped at the first network error while it uploaded the release files to GitHub with the workflow token. One stalled connection failed the release job and left the release pull request behind its base branch:\n\n```text\nGitHub API POST `/repos/acme/widgets/git/trees` failed: error sending request for url (...)\n```\n\nmonochange now sends such a request again up to three times, after 2, 10, and 30 seconds, when it gets no answer or a `5xx` status. Git objects are named after their content, so repeating a request GitHub already finished creates nothing twice. Each wait is announced:\n\n```text\nwarning: GitHub request failed (HTTP 502), retrying POST /repos/acme/widgets/git/trees in 2s (retry 1 of 3)\n```\n\nRate limits keep their longer waits, and other errors still fail at once. No configuration changes are needed."
+		},
+		{
+			"owner_id": "monochange_gitlab",
+			"owner_kind": "package",
+			"output": "default",
+			"stream": "default",
+			"path": "crates/monochange_gitlab/changelog.md",
+			"format": "keep_a_changelog",
+			"notes": {
+				"title": "[0.27.2](https://github.com/monochange/monochange/releases/tag/v0.27.2) (2026-12-30)",
+				"summary": [],
+				"sections": [
+					{
+						"title": "Changed",
+						"collapsed": false,
+						"entries": [
+							"- **No package-specific changes were recorded; `monochange_gitlab` was updated to 0.27.2 as part of group `main`.**"
+						]
+					}
+				]
+			},
+			"rendered": "## [0.27.2](https://github.com/monochange/monochange/releases/tag/v0.27.2) (2026-12-30)\n\n### Changed\n\n- **No package-specific changes were recorded; `monochange_gitlab` was updated to 0.27.2 as part of group `main`.**"
+		},
+		{
+			"owner_id": "monochange_go",
+			"owner_kind": "package",
+			"output": "default",
+			"stream": "default",
+			"path": "crates/monochange_go/changelog.md",
+			"format": "keep_a_changelog",
+			"notes": {
+				"title": "[0.27.2](https://github.com/monochange/monochange/releases/tag/v0.27.2) (2026-12-30)",
+				"summary": [],
+				"sections": [
+					{
+						"title": "Changed",
+						"collapsed": false,
+						"entries": [
+							"- **No package-specific changes were recorded; `monochange_go` was updated to 0.27.2 as part of group `main`.**"
+						]
+					}
+				]
+			},
+			"rendered": "## [0.27.2](https://github.com/monochange/monochange/releases/tag/v0.27.2) (2026-12-30)\n\n### Changed\n\n- **No package-specific changes were recorded; `monochange_go` was updated to 0.27.2 as part of group `main`.**"
+		},
+		{
+			"owner_id": "monochange_gradle",
+			"owner_kind": "package",
+			"output": "default",
+			"stream": "default",
+			"path": "crates/monochange_gradle/changelog.md",
+			"format": "keep_a_changelog",
+			"notes": {
+				"title": "[0.27.2](https://github.com/monochange/monochange/releases/tag/v0.27.2) (2026-12-30)",
+				"summary": [],
+				"sections": [
+					{
+						"title": "Changed",
+						"collapsed": false,
+						"entries": [
+							"- **No package-specific changes were recorded; `monochange_gradle` was updated to 0.27.2 as part of group `main`.**"
+						]
+					}
+				]
+			},
+			"rendered": "## [0.27.2](https://github.com/monochange/monochange/releases/tag/v0.27.2) (2026-12-30)\n\n### Changed\n\n- **No package-specific changes were recorded; `monochange_gradle` was updated to 0.27.2 as part of group `main`.**"
+		},
+		{
+			"owner_id": "monochange_graph",
+			"owner_kind": "package",
+			"output": "default",
+			"stream": "default",
+			"path": "crates/monochange_graph/changelog.md",
+			"format": "keep_a_changelog",
+			"notes": {
+				"title": "[0.27.2](https://github.com/monochange/monochange/releases/tag/v0.27.2) (2026-12-30)",
+				"summary": [],
+				"sections": [
+					{
+						"title": "Changed",
+						"collapsed": false,
+						"entries": [
+							"- **No package-specific changes were recorded; `monochange_graph` was updated to 0.27.2 as part of group `main`.**"
+						]
+					}
+				]
+			},
+			"rendered": "## [0.27.2](https://github.com/monochange/monochange/releases/tag/v0.27.2) (2026-12-30)\n\n### Changed\n\n- **No package-specific changes were recorded; `monochange_graph` was updated to 0.27.2 as part of group `main`.**"
+		},
+		{
+			"owner_id": "monochange_hosting",
+			"owner_kind": "package",
+			"output": "default",
+			"stream": "default",
+			"path": "crates/monochange_hosting/changelog.md",
+			"format": "keep_a_changelog",
+			"notes": {
+				"title": "[0.27.2](https://github.com/monochange/monochange/releases/tag/v0.27.2) (2026-12-30)",
+				"summary": [],
+				"sections": [
+					{
+						"title": "Changed",
+						"collapsed": false,
+						"entries": [
+							"- **No package-specific changes were recorded; `monochange_hosting` was updated to 0.27.2 as part of group `main`.**"
+						]
+					}
+				]
+			},
+			"rendered": "## [0.27.2](https://github.com/monochange/monochange/releases/tag/v0.27.2) (2026-12-30)\n\n### Changed\n\n- **No package-specific changes were recorded; `monochange_hosting` was updated to 0.27.2 as part of group `main`.**"
+		},
+		{
+			"owner_id": "monochange_lint",
+			"owner_kind": "package",
+			"output": "default",
+			"stream": "default",
+			"path": "crates/monochange_lint/changelog.md",
+			"format": "keep_a_changelog",
+			"notes": {
+				"title": "[0.27.2](https://github.com/monochange/monochange/releases/tag/v0.27.2) (2026-12-30)",
+				"summary": [],
+				"sections": [
+					{
+						"title": "Changed",
+						"collapsed": false,
+						"entries": [
+							"- **No package-specific changes were recorded; `monochange_lint` was updated to 0.27.2 as part of group `main`.**"
+						]
+					}
+				]
+			},
+			"rendered": "## [0.27.2](https://github.com/monochange/monochange/releases/tag/v0.27.2) (2026-12-30)\n\n### Changed\n\n- **No package-specific changes were recorded; `monochange_lint` was updated to 0.27.2 as part of group `main`.**"
+		},
+		{
+			"owner_id": "monochange_linting",
+			"owner_kind": "package",
+			"output": "default",
+			"stream": "default",
+			"path": "crates/monochange_linting/changelog.md",
+			"format": "keep_a_changelog",
+			"notes": {
+				"title": "[0.27.2](https://github.com/monochange/monochange/releases/tag/v0.27.2) (2026-12-30)",
+				"summary": [],
+				"sections": [
+					{
+						"title": "Changed",
+						"collapsed": false,
+						"entries": [
+							"- **No package-specific changes were recorded; `monochange_linting` was updated to 0.27.2 as part of group `main`.**"
+						]
+					}
+				]
+			},
+			"rendered": "## [0.27.2](https://github.com/monochange/monochange/releases/tag/v0.27.2) (2026-12-30)\n\n### Changed\n\n- **No package-specific changes were recorded; `monochange_linting` was updated to 0.27.2 as part of group `main`.**"
+		},
+		{
+			"owner_id": "monochange_npm",
+			"owner_kind": "package",
+			"output": "default",
+			"stream": "default",
+			"path": "crates/monochange_npm/changelog.md",
+			"format": "keep_a_changelog",
+			"notes": {
+				"title": "[0.27.2](https://github.com/monochange/monochange/releases/tag/v0.27.2) (2026-12-30)",
+				"summary": [],
+				"sections": [
+					{
+						"title": "Changed",
+						"collapsed": false,
+						"entries": [
+							"- **No package-specific changes were recorded; `monochange_npm` was updated to 0.27.2 as part of group `main`.**"
+						]
+					}
+				]
+			},
+			"rendered": "## [0.27.2](https://github.com/monochange/monochange/releases/tag/v0.27.2) (2026-12-30)\n\n### Changed\n\n- **No package-specific changes were recorded; `monochange_npm` was updated to 0.27.2 as part of group `main`.**"
+		},
+		{
+			"owner_id": "monochange_publish",
+			"owner_kind": "package",
+			"output": "default",
+			"stream": "default",
+			"path": "crates/monochange_publish/changelog.md",
+			"format": "keep_a_changelog",
+			"notes": {
+				"title": "[0.27.2](https://github.com/monochange/monochange/releases/tag/v0.27.2) (2026-12-30)",
+				"summary": [],
+				"sections": [
+					{
+						"title": "🚀 Feature",
+						"collapsed": false,
+						"entries": [
+							"#### Require published versions and trusted publishers in strict readiness\n\n_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1046](https://github.com/monochange/monochange/pull/1046)\n\nA release can pass default publish readiness while a package has never been published or its crates.io trusted-publisher record was never configured. Two opt-in flags now close those gaps before publishing, without changing the default readiness report or exit status.\n\n**Before:**\n\n```bash\nmonochange publish readiness --from HEAD --output .monochange/local/readiness.json\n```\n\n**After:**\n\n```bash\nmonochange publish readiness --from HEAD \\\n  --require-published \\\n  --require-trusted-publisher \\\n  --output .monochange/local/readiness.json\n```\n\nIn workflow configuration use the matching step inputs:\n\n```toml\n[[cli.publish-check.steps]]\ntype = \"PublishReadiness\"\ninputs = { from = \"HEAD\", require_published = true, require_trusted_publisher = true, output = \".monochange/local/readiness.json\" }\n```\n\n- `--require-published` requires every selected package to have any published registry version, including `0.0.0`, on npm, crates.io, or pub.dev. It is independent of trusted publishing and reuses the existing package-existence probe.\n- `--require-trusted-publisher` applies only to packages with trusted publishing enabled. It confirms a matching crates.io GitHub trusted-publisher record (repository owner, repository name, workflow filename, and environment) against the intended identity configured through `publish.trusted_publishing` and `[source]`, validates the configured workflow file on disk, and never uses the current pull request runner's OIDC identity or current workflow matching. The crates.io response must identify the queried crate in its `crate` field; missing or mismatched records fail closed. It requires a dedicated scoped `CARGO_REGISTRY_TOKEN` (`trusted_publishing` is a privileged endpoint scope, not a read-only scope), calls only the fixed first-party HTTPS endpoint without redirects or endpoint environment overrides, paces requests at one per second, and never includes the token or response bodies in logs or diagnostics.\n- Unsupported registries or trust configurations, missing credentials or records, mismatches, malformed responses, missing publish requests, and network failures block the affected package with an actionable message. Keep trusted publishing enabled on unsupported registries and omit the strict flag or verify that registry separately. With either flag set, blocked readiness exits nonzero—including JSON output—after writing the `output` artifact and rendering the complete report.\n\nStrict readiness resolves the configured publisher identity and workflow file, so it can run as a required release pull request check on trusted release PRs from trusted automation in a protected environment; never expose the token to untrusted pull request code or fork pull requests. Run strict checks only in trusted contexts on trusted release trees because readiness still performs publish dry-run validation that can execute package build scripts; registry credential environment variables are not forwarded to dry-run subprocesses. The `PublishReadiness` report records the enabled flags plus per-package `published` and `trusted_publisher` checks.\n\nLibrary additions include `monochange_publish::CratesIoTrustedPublishingClient` for the fixed-endpoint lookup and `monochange_github::resolve_configured_github_trust_context` for configured-identity verification:\n\n```rust\nlet mut client = monochange_publish::CratesIoTrustedPublishingClient::first_party(&env_map)?;\nlet configs = client.github_configs(\"my-crate\").await?;\n```"
+						]
+					}
+				]
+			},
+			"rendered": "## [0.27.2](https://github.com/monochange/monochange/releases/tag/v0.27.2) (2026-12-30)\n\n### 🚀 Feature\n\n#### Require published versions and trusted publishers in strict readiness\n\n_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1046](https://github.com/monochange/monochange/pull/1046)\n\nA release can pass default publish readiness while a package has never been published or its crates.io trusted-publisher record was never configured. Two opt-in flags now close those gaps before publishing, without changing the default readiness report or exit status.\n\n**Before:**\n\n```bash\nmonochange publish readiness --from HEAD --output .monochange/local/readiness.json\n```\n\n**After:**\n\n```bash\nmonochange publish readiness --from HEAD \\\n  --require-published \\\n  --require-trusted-publisher \\\n  --output .monochange/local/readiness.json\n```\n\nIn workflow configuration use the matching step inputs:\n\n```toml\n[[cli.publish-check.steps]]\ntype = \"PublishReadiness\"\ninputs = { from = \"HEAD\", require_published = true, require_trusted_publisher = true, output = \".monochange/local/readiness.json\" }\n```\n\n- `--require-published` requires every selected package to have any published registry version, including `0.0.0`, on npm, crates.io, or pub.dev. It is independent of trusted publishing and reuses the existing package-existence probe.\n- `--require-trusted-publisher` applies only to packages with trusted publishing enabled. It confirms a matching crates.io GitHub trusted-publisher record (repository owner, repository name, workflow filename, and environment) against the intended identity configured through `publish.trusted_publishing` and `[source]`, validates the configured workflow file on disk, and never uses the current pull request runner's OIDC identity or current workflow matching. The crates.io response must identify the queried crate in its `crate` field; missing or mismatched records fail closed. It requires a dedicated scoped `CARGO_REGISTRY_TOKEN` (`trusted_publishing` is a privileged endpoint scope, not a read-only scope), calls only the fixed first-party HTTPS endpoint without redirects or endpoint environment overrides, paces requests at one per second, and never includes the token or response bodies in logs or diagnostics.\n- Unsupported registries or trust configurations, missing credentials or records, mismatches, malformed responses, missing publish requests, and network failures block the affected package with an actionable message. Keep trusted publishing enabled on unsupported registries and omit the strict flag or verify that registry separately. With either flag set, blocked readiness exits nonzero—including JSON output—after writing the `output` artifact and rendering the complete report.\n\nStrict readiness resolves the configured publisher identity and workflow file, so it can run as a required release pull request check on trusted release PRs from trusted automation in a protected environment; never expose the token to untrusted pull request code or fork pull requests. Run strict checks only in trusted contexts on trusted release trees because readiness still performs publish dry-run validation that can execute package build scripts; registry credential environment variables are not forwarded to dry-run subprocesses. The `PublishReadiness` report records the enabled flags plus per-package `published` and `trusted_publisher` checks.\n\nLibrary additions include `monochange_publish::CratesIoTrustedPublishingClient` for the fixed-endpoint lookup and `monochange_github::resolve_configured_github_trust_context` for configured-identity verification:\n\n```rust\nlet mut client = monochange_publish::CratesIoTrustedPublishingClient::first_party(&env_map)?;\nlet configs = client.github_configs(\"my-crate\").await?;\n```"
+		},
+		{
+			"owner_id": "monochange_python",
+			"owner_kind": "package",
+			"output": "default",
+			"stream": "default",
+			"path": "crates/monochange_python/changelog.md",
+			"format": "keep_a_changelog",
+			"notes": {
+				"title": "[0.27.2](https://github.com/monochange/monochange/releases/tag/v0.27.2) (2026-12-30)",
+				"summary": [],
+				"sections": [
+					{
+						"title": "Changed",
+						"collapsed": false,
+						"entries": [
+							"- **No package-specific changes were recorded; `monochange_python` was updated to 0.27.2 as part of group `main`.**"
+						]
+					}
+				]
+			},
+			"rendered": "## [0.27.2](https://github.com/monochange/monochange/releases/tag/v0.27.2) (2026-12-30)\n\n### Changed\n\n- **No package-specific changes were recorded; `monochange_python` was updated to 0.27.2 as part of group `main`.**"
+		},
+		{
+			"owner_id": "monochange_semver",
+			"owner_kind": "package",
+			"output": "default",
+			"stream": "default",
+			"path": "crates/monochange_semver/changelog.md",
+			"format": "keep_a_changelog",
+			"notes": {
+				"title": "[0.27.2](https://github.com/monochange/monochange/releases/tag/v0.27.2) (2026-12-30)",
+				"summary": [],
+				"sections": [
+					{
+						"title": "Changed",
+						"collapsed": false,
+						"entries": [
+							"- **No package-specific changes were recorded; `monochange_semver` was updated to 0.27.2 as part of group `main`.**"
+						]
+					}
+				]
+			},
+			"rendered": "## [0.27.2](https://github.com/monochange/monochange/releases/tag/v0.27.2) (2026-12-30)\n\n### Changed\n\n- **No package-specific changes were recorded; `monochange_semver` was updated to 0.27.2 as part of group `main`.**"
+		},
+		{
+			"owner_id": "monochange_swift",
+			"owner_kind": "package",
+			"output": "default",
+			"stream": "default",
+			"path": "crates/monochange_swift/changelog.md",
+			"format": "keep_a_changelog",
+			"notes": {
+				"title": "[0.27.2](https://github.com/monochange/monochange/releases/tag/v0.27.2) (2026-12-30)",
+				"summary": [],
+				"sections": [
+					{
+						"title": "Changed",
+						"collapsed": false,
+						"entries": [
+							"- **No package-specific changes were recorded; `monochange_swift` was updated to 0.27.2 as part of group `main`.**"
+						]
+					}
+				]
+			},
+			"rendered": "## [0.27.2](https://github.com/monochange/monochange/releases/tag/v0.27.2) (2026-12-30)\n\n### Changed\n\n- **No package-specific changes were recorded; `monochange_swift` was updated to 0.27.2 as part of group `main`.**"
+		},
+		{
+			"owner_id": "monochange_telemetry",
+			"owner_kind": "package",
+			"output": "default",
+			"stream": "default",
+			"path": "crates/monochange_telemetry/changelog.md",
+			"format": "keep_a_changelog",
+			"notes": {
+				"title": "[0.27.2](https://github.com/monochange/monochange/releases/tag/v0.27.2) (2026-12-30)",
+				"summary": [],
+				"sections": [
+					{
+						"title": "Changed",
+						"collapsed": false,
+						"entries": [
+							"- **No package-specific changes were recorded; `monochange_telemetry` was updated to 0.27.2 as part of group `main`.**"
+						]
+					}
+				]
+			},
+			"rendered": "## [0.27.2](https://github.com/monochange/monochange/releases/tag/v0.27.2) (2026-12-30)\n\n### Changed\n\n- **No package-specific changes were recorded; `monochange_telemetry` was updated to 0.27.2 as part of group `main`.**"
+		},
+		{
+			"owner_id": "monochange_test_helpers",
+			"owner_kind": "package",
+			"output": "default",
+			"stream": "default",
+			"path": "crates/monochange_test_helpers/changelog.md",
+			"format": "keep_a_changelog",
+			"notes": {
+				"title": "[0.27.2](https://github.com/monochange/monochange/releases/tag/v0.27.2) (2026-12-30)",
+				"summary": [],
+				"sections": [
+					{
+						"title": "Changed",
+						"collapsed": false,
+						"entries": [
+							"- **No package-specific changes were recorded; `monochange_test_helpers` was updated to 0.27.2 as part of group `main`.**"
+						]
+					}
+				]
+			},
+			"rendered": "## [0.27.2](https://github.com/monochange/monochange/releases/tag/v0.27.2) (2026-12-30)\n\n### Changed\n\n- **No package-specific changes were recorded; `monochange_test_helpers` was updated to 0.27.2 as part of group `main`.**"
+		},
+		{
+			"owner_id": "@monochange/cli",
+			"owner_kind": "package",
+			"output": "default",
+			"stream": "default",
+			"path": "packages/monochange__cli/changelog.md",
+			"format": "keep_a_changelog",
+			"notes": {
+				"title": "[0.27.2](https://github.com/monochange/monochange/releases/tag/v0.27.2) (2026-12-30)",
+				"summary": [],
+				"sections": [
+					{
+						"title": "Changed",
+						"collapsed": false,
+						"entries": [
+							"- **No package-specific changes were recorded; `@monochange/cli` was updated to 0.27.2 as part of group `main`.**"
+						]
+					}
+				]
+			},
+			"rendered": "## [0.27.2](https://github.com/monochange/monochange/releases/tag/v0.27.2) (2026-12-30)\n\n### Changed\n\n- **No package-specific changes were recorded; `@monochange/cli` was updated to 0.27.2 as part of group `main`.**"
+		},
+		{
+			"owner_id": "@monochange/cli-darwin-arm64",
+			"owner_kind": "package",
+			"output": "default",
+			"stream": "default",
+			"path": "packages/monochange__cli-darwin-arm64/changelog.md",
+			"format": "keep_a_changelog",
+			"notes": {
+				"title": "[0.27.2](https://github.com/monochange/monochange/releases/tag/v0.27.2) (2026-12-30)",
+				"summary": [],
+				"sections": [
+					{
+						"title": "Changed",
+						"collapsed": false,
+						"entries": [
+							"- **No package-specific changes were recorded; `@monochange/cli-darwin-arm64` was updated to 0.27.2 as part of group `main`.**"
+						]
+					}
+				]
+			},
+			"rendered": "## [0.27.2](https://github.com/monochange/monochange/releases/tag/v0.27.2) (2026-12-30)\n\n### Changed\n\n- **No package-specific changes were recorded; `@monochange/cli-darwin-arm64` was updated to 0.27.2 as part of group `main`.**"
+		},
+		{
+			"owner_id": "@monochange/cli-darwin-x64",
+			"owner_kind": "package",
+			"output": "default",
+			"stream": "default",
+			"path": "packages/monochange__cli-darwin-x64/changelog.md",
+			"format": "keep_a_changelog",
+			"notes": {
+				"title": "[0.27.2](https://github.com/monochange/monochange/releases/tag/v0.27.2) (2026-12-30)",
+				"summary": [],
+				"sections": [
+					{
+						"title": "Changed",
+						"collapsed": false,
+						"entries": [
+							"- **No package-specific changes were recorded; `@monochange/cli-darwin-x64` was updated to 0.27.2 as part of group `main`.**"
+						]
+					}
+				]
+			},
+			"rendered": "## [0.27.2](https://github.com/monochange/monochange/releases/tag/v0.27.2) (2026-12-30)\n\n### Changed\n\n- **No package-specific changes were recorded; `@monochange/cli-darwin-x64` was updated to 0.27.2 as part of group `main`.**"
+		},
+		{
+			"owner_id": "@monochange/cli-linux-arm64-gnu",
+			"owner_kind": "package",
+			"output": "default",
+			"stream": "default",
+			"path": "packages/monochange__cli-linux-arm64-gnu/changelog.md",
+			"format": "keep_a_changelog",
+			"notes": {
+				"title": "[0.27.2](https://github.com/monochange/monochange/releases/tag/v0.27.2) (2026-12-30)",
+				"summary": [],
+				"sections": [
+					{
+						"title": "Changed",
+						"collapsed": false,
+						"entries": [
+							"- **No package-specific changes were recorded; `@monochange/cli-linux-arm64-gnu` was updated to 0.27.2 as part of group `main`.**"
+						]
+					}
+				]
+			},
+			"rendered": "## [0.27.2](https://github.com/monochange/monochange/releases/tag/v0.27.2) (2026-12-30)\n\n### Changed\n\n- **No package-specific changes were recorded; `@monochange/cli-linux-arm64-gnu` was updated to 0.27.2 as part of group `main`.**"
+		},
+		{
+			"owner_id": "@monochange/cli-linux-arm64-musl",
+			"owner_kind": "package",
+			"output": "default",
+			"stream": "default",
+			"path": "packages/monochange__cli-linux-arm64-musl/changelog.md",
+			"format": "keep_a_changelog",
+			"notes": {
+				"title": "[0.27.2](https://github.com/monochange/monochange/releases/tag/v0.27.2) (2026-12-30)",
+				"summary": [],
+				"sections": [
+					{
+						"title": "Changed",
+						"collapsed": false,
+						"entries": [
+							"- **No package-specific changes were recorded; `@monochange/cli-linux-arm64-musl` was updated to 0.27.2 as part of group `main`.**"
+						]
+					}
+				]
+			},
+			"rendered": "## [0.27.2](https://github.com/monochange/monochange/releases/tag/v0.27.2) (2026-12-30)\n\n### Changed\n\n- **No package-specific changes were recorded; `@monochange/cli-linux-arm64-musl` was updated to 0.27.2 as part of group `main`.**"
+		},
+		{
+			"owner_id": "@monochange/cli-linux-x64-gnu",
+			"owner_kind": "package",
+			"output": "default",
+			"stream": "default",
+			"path": "packages/monochange__cli-linux-x64-gnu/changelog.md",
+			"format": "keep_a_changelog",
+			"notes": {
+				"title": "[0.27.2](https://github.com/monochange/monochange/releases/tag/v0.27.2) (2026-12-30)",
+				"summary": [],
+				"sections": [
+					{
+						"title": "Changed",
+						"collapsed": false,
+						"entries": [
+							"- **No package-specific changes were recorded; `@monochange/cli-linux-x64-gnu` was updated to 0.27.2 as part of group `main`.**"
+						]
+					}
+				]
+			},
+			"rendered": "## [0.27.2](https://github.com/monochange/monochange/releases/tag/v0.27.2) (2026-12-30)\n\n### Changed\n\n- **No package-specific changes were recorded; `@monochange/cli-linux-x64-gnu` was updated to 0.27.2 as part of group `main`.**"
+		},
+		{
+			"owner_id": "@monochange/cli-linux-x64-musl",
+			"owner_kind": "package",
+			"output": "default",
+			"stream": "default",
+			"path": "packages/monochange__cli-linux-x64-musl/changelog.md",
+			"format": "keep_a_changelog",
+			"notes": {
+				"title": "[0.27.2](https://github.com/monochange/monochange/releases/tag/v0.27.2) (2026-12-30)",
+				"summary": [],
+				"sections": [
+					{
+						"title": "Changed",
+						"collapsed": false,
+						"entries": [
+							"- **No package-specific changes were recorded; `@monochange/cli-linux-x64-musl` was updated to 0.27.2 as part of group `main`.**"
+						]
+					}
+				]
+			},
+			"rendered": "## [0.27.2](https://github.com/monochange/monochange/releases/tag/v0.27.2) (2026-12-30)\n\n### Changed\n\n- **No package-specific changes were recorded; `@monochange/cli-linux-x64-musl` was updated to 0.27.2 as part of group `main`.**"
+		},
+		{
+			"owner_id": "@monochange/cli-win32-arm64-msvc",
+			"owner_kind": "package",
+			"output": "default",
+			"stream": "default",
+			"path": "packages/monochange__cli-win32-arm64-msvc/changelog.md",
+			"format": "keep_a_changelog",
+			"notes": {
+				"title": "[0.27.2](https://github.com/monochange/monochange/releases/tag/v0.27.2) (2026-12-30)",
+				"summary": [],
+				"sections": [
+					{
+						"title": "Changed",
+						"collapsed": false,
+						"entries": [
+							"- **No package-specific changes were recorded; `@monochange/cli-win32-arm64-msvc` was updated to 0.27.2 as part of group `main`.**"
+						]
+					}
+				]
+			},
+			"rendered": "## [0.27.2](https://github.com/monochange/monochange/releases/tag/v0.27.2) (2026-12-30)\n\n### Changed\n\n- **No package-specific changes were recorded; `@monochange/cli-win32-arm64-msvc` was updated to 0.27.2 as part of group `main`.**"
+		},
+		{
+			"owner_id": "@monochange/cli-win32-x64-msvc",
+			"owner_kind": "package",
+			"output": "default",
+			"stream": "default",
+			"path": "packages/monochange__cli-win32-x64-msvc/changelog.md",
+			"format": "keep_a_changelog",
+			"notes": {
+				"title": "[0.27.2](https://github.com/monochange/monochange/releases/tag/v0.27.2) (2026-12-30)",
+				"summary": [],
+				"sections": [
+					{
+						"title": "Changed",
+						"collapsed": false,
+						"entries": [
+							"- **No package-specific changes were recorded; `@monochange/cli-win32-x64-msvc` was updated to 0.27.2 as part of group `main`.**"
+						]
+					}
+				]
+			},
+			"rendered": "## [0.27.2](https://github.com/monochange/monochange/releases/tag/v0.27.2) (2026-12-30)\n\n### Changed\n\n- **No package-specific changes were recorded; `@monochange/cli-win32-x64-msvc` was updated to 0.27.2 as part of group `main`.**"
+		},
+		{
+			"owner_id": "@monochange/skill",
+			"owner_kind": "package",
+			"output": "default",
+			"stream": "default",
+			"path": "packages/monochange__skill/changelog.md",
+			"format": "keep_a_changelog",
+			"notes": {
+				"title": "[0.27.2](https://github.com/monochange/monochange/releases/tag/v0.27.2) (2026-12-30)",
+				"summary": [],
+				"sections": [
+					{
+						"title": "🚀 Feature",
+						"collapsed": false,
+						"entries": [
+							"#### Teach agents to graduate a staging commit to production\n\n_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1054](https://github.com/monochange/monochange/pull/1054)\n\nThe bundled skill now covers applications that deploy every merge to staging and release only chosen commits to production. The `release-workflows` topic has a table that maps what a user asks for to a release model, the setup steps in order, the `monochange.toml` for a manual frozen cut, and the rules that are easy to miss: a release commit never lands on `main`, a tag pushed with `GITHUB_TOKEN` starts no workflow, and `--from` needs a full commit SHA.\n\n```bash\nmonochange skill read release-workflows\nmonochange run graduate --from \"$(git rev-parse HEAD)\" --dry-run\n```\n\nThe second command needs the `[cli.graduate]` table from that topic. No configuration key or command changed."
+						]
+					},
+					{
+						"title": "🐛 Fixed",
+						"collapsed": false,
+						"entries": [
+							"#### Document strict publish readiness checks for operators and agents\n\n_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1046](https://github.com/monochange/monochange/pull/1046)\n\nThe `PublishReadiness` reference, trusted-publishing guide, and bundled skill now explain the opt-in `--require-published` and `--require-trusted-publisher` checks. They cover the dedicated scoped `CARGO_REGISTRY_TOKEN` (a privileged `trusted_publishing` endpoint scope, not a read-only scope), the fixed crates.io endpoint without redirects, one-request-per-second pacing, configured publisher/workflow identity and workflow-file validation instead of pull-request-runner OIDC, exact `crate` record matching, and the nonzero exit with retained report and artifact. They also document a required release pull request gate for trusted same-repository release PRs in a protected environment and warn that readiness dry runs can execute package build scripts from the selected release tree—never expose credentials to untrusted pull request code.\n\nThe documented trusted-runner example runs the strict gate on a trusted release pull request inside a protected environment:\n\n```yaml\nenv:\n  CARGO_REGISTRY_TOKEN: ${{ secrets.CRATES_IO_TRUSTED_PUBLISHING_TOKEN }}\nrun: |\n  monochange publish readiness --from HEAD \\\n    --require-published --require-trusted-publisher \\\n    --format json --output .monochange/local/readiness.json\n```\n\nThe default readiness command and report are unchanged."
+						]
+					}
+				]
+			},
+			"rendered": "## [0.27.2](https://github.com/monochange/monochange/releases/tag/v0.27.2) (2026-12-30)\n\n### 🚀 Feature\n\n#### Teach agents to graduate a staging commit to production\n\n_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1054](https://github.com/monochange/monochange/pull/1054)\n\nThe bundled skill now covers applications that deploy every merge to staging and release only chosen commits to production. The `release-workflows` topic has a table that maps what a user asks for to a release model, the setup steps in order, the `monochange.toml` for a manual frozen cut, and the rules that are easy to miss: a release commit never lands on `main`, a tag pushed with `GITHUB_TOKEN` starts no workflow, and `--from` needs a full commit SHA.\n\n```bash\nmonochange skill read release-workflows\nmonochange run graduate --from \"$(git rev-parse HEAD)\" --dry-run\n```\n\nThe second command needs the `[cli.graduate]` table from that topic. No configuration key or command changed.\n\n### 🐛 Fixed\n\n#### Document strict publish readiness checks for operators and agents\n\n_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1046](https://github.com/monochange/monochange/pull/1046)\n\nThe `PublishReadiness` reference, trusted-publishing guide, and bundled skill now explain the opt-in `--require-published` and `--require-trusted-publisher` checks. They cover the dedicated scoped `CARGO_REGISTRY_TOKEN` (a privileged `trusted_publishing` endpoint scope, not a read-only scope), the fixed crates.io endpoint without redirects, one-request-per-second pacing, configured publisher/workflow identity and workflow-file validation instead of pull-request-runner OIDC, exact `crate` record matching, and the nonzero exit with retained report and artifact. They also document a required release pull request gate for trusted same-repository release PRs in a protected environment and warn that readiness dry runs can execute package build scripts from the selected release tree—never expose credentials to untrusted pull request code.\n\nThe documented trusted-runner example runs the strict gate on a trusted release pull request inside a protected environment:\n\n```yaml\nenv:\n  CARGO_REGISTRY_TOKEN: ${{ secrets.CRATES_IO_TRUSTED_PUBLISHING_TOKEN }}\nrun: |\n  monochange publish readiness --from HEAD \\\n    --require-published --require-trusted-publisher \\\n    --format json --output .monochange/local/readiness.json\n```\n\nThe default readiness command and report are unchanged."
+		}
+	],
+	"provider": {
+		"kind": "github",
+		"owner": "monochange",
+		"repo": "monochange",
+		"host": null
+	}
+}
