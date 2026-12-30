@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 This changelog is managed by [monochange](https://github.com/monochange/monochange).
 
+## [0.27.2](https://github.com/monochange/monochange/releases/tag/v0.27.2) (2026-12-30)
+
+### Changed
+
+- **No package-specific changes were recorded; `monochange_gradle` was updated to 0.27.2 as part of group `main`.**
+
 ## [0.27.1](https://github.com/monochange/monochange/releases/tag/v0.27.1) (2026-12-27)
 
 ### Changed
