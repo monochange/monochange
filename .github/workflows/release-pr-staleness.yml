@@ -82,9 +82,11 @@ jobs:
             description="Release PR is based on current main"
             summary="Release PR #${pr_number} is current."
           else
-            state="failure"
-            description="Release PR is stale; regenerate it from latest main"
-            summary="Release PR #${pr_number} is stale."
+            # Every merge to main makes the release PR stale until ci.yml's
+            # release-pr job regenerates it, so this is a wait, not a failure.
+            state="pending"
+            description="Waiting for ci to regenerate this PR from latest main"
+            summary="Release PR #${pr_number} is waiting for a refresh from main."
           fi
 
           gh api \
@@ -105,8 +107,3 @@ jobs:
             echo "- Release PR parent: \`${parent_sha}\`"
             echo "- Current main head: \`${main_sha}\`"
           } >> "${GITHUB_STEP_SUMMARY}"
-
-          if [ "${state}" != "success" ] && [ "${GITHUB_EVENT_NAME}" = "pull_request" ]; then
-            echo "::error::${description}"
-            exit 1
-          fi

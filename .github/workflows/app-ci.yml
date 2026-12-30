@@ -6,6 +6,13 @@ on:
       - main
     paths:
       - "app/**"
+      # Path dependencies of the app, and the leptoskit CLI pin.
+      - "crates/monochange_core/**"
+      - "crates/monochange_schema/**"
+      - "Cargo.toml"
+      - "rust-toolchain.toml"
+      - ".github/actions/**"
+      - "scripts/leptoskit-cli.sh"
       - "Dockerfile"
       - ".dockerignore"
       - ".leptoskitignore"
@@ -32,6 +39,13 @@ on:
   pull_request:
     paths:
       - "app/**"
+      # Path dependencies of the app, and the leptoskit CLI pin.
+      - "crates/monochange_core/**"
+      - "crates/monochange_schema/**"
+      - "Cargo.toml"
+      - "rust-toolchain.toml"
+      - ".github/actions/**"
+      - "scripts/leptoskit-cli.sh"
       - "Dockerfile"
       - ".dockerignore"
       - ".leptoskitignore"
@@ -130,13 +144,24 @@ jobs:
       - name: checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
 
       - name: install rust toolchain
         uses: $/.github/actions/rust
         with:
-          workspaces: app
+          # The root workspace builds the CLI that prepares the release tree.
+          workspaces: |
+            app
+            .
           shared-key: monochange-app-rust
+
+      # Pull requests check the tree the next release pull request would hold,
+      # so that pull request is never the first to build it. Pushes to main,
+      # merge groups, and the release pull request build their own tree.
+      - name: prepare the release tree
+        if: github.event_name == 'pull_request' && github.head_ref != 'monochange/release/release'
+        uses: $/.github/actions/release-tree
 
       - name: cargo fmt
         run: cargo fmt --all -- --check
@@ -152,10 +177,41 @@ jobs:
           GITHUB_CLIENT_ID: "ci-test-client-id"
           GITHUB_CLIENT_SECRET: "ci-test-client-secret"
 
+  # The phone apps take long to build and need a macOS runner, so only pull
+  # requests that change what goes into them build them, and the release pull
+  # request always does.
+  native-changes:
+    if: github.event_name == 'pull_request'
+    timeout-minutes: 5
+    runs-on: ubuntu-latest
+    outputs:
+      build: ${{ steps.detect.outputs.build }}
+    steps:
+      - name: checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The pull request merge commit and the base commit it merges into.
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: detect changes to the native applications
+        id: detect
+        run: |
+          set -euo pipefail
+          build=false
+          if [[ "$GITHUB_HEAD_REF" == monochange/release/release ]] ||
+            ! git diff --quiet HEAD^1 HEAD -- \
+              app/native app/crates/monochange_shared Cargo.toml \
+              scripts/leptoskit-cli.sh .github/actions/rust .github/workflows/app-ci.yml; then
+            build=true
+          fi
+          echo "build=$build" | tee -a "$GITHUB_OUTPUT"
+
   # Build both host applications before a website release. No store keys or
   # publication credentials are available to these pull-request jobs.
   mobile:
-    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'monochange/release/release'
+    needs: native-changes
+    if: needs.native-changes.outputs.build == 'true'
     timeout-minutes: 90
     strategy:
       fail-fast: false
@@ -169,7 +225,7 @@ jobs:
             target: aarch64-apple-ios-sim
     runs-on: ${{ matrix.runner }}
     steps:
-      - name: checkout release candidate
+      - name: checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -234,6 +290,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
           # The release PR smokes the exact head commit, not a synthetic
           # merge, so the exported image is the tree the release records.
           # An empty ref keeps the default checkout for every other event.
@@ -266,6 +323,19 @@ jobs:
           cache-dir: ${{ runner.temp }}/buildkit-cache-mounts
           dockerfile: Dockerfile
           skip-extraction: ${{ steps.cargo-mounts.outputs.cache-hit }}
+
+      # After the cache steps, so their keys follow the committed lockfiles
+      # instead of the versions of the next release.
+      - name: install rust toolchain
+        if: github.event_name == 'pull_request' && env.RELEASE_PR != 'true'
+        uses: $/.github/actions/rust
+
+      # Pull requests check the tree the next release pull request would hold,
+      # so that pull request is never the first to build it. Pushes to main,
+      # merge groups, and the release pull request build their own tree.
+      - name: prepare the release tree
+        if: github.event_name == 'pull_request' && env.RELEASE_PR != 'true'
+        uses: $/.github/actions/release-tree
 
       - name: build deployment image
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0

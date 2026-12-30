@@ -1,0 +1,64 @@
+name: "retry lost checks"
+
+# Run checks again that failed for a reason no commit can fix, mostly macOS
+# jobs that GitHub cancelled because no runner was free. See
+# scripts/retry-lost-checks.ts for the exact rules.
+on:
+  # Safe to run with write access: this always uses the workflow, script, and
+  # checkout of the default branch, and reads nothing from the finished run.
+  workflow_run: # zizmor: ignore[dangerous-triggers]
+    workflows:
+      - app-ci
+      - change-classification
+      - changeset-policy
+      - ci
+      - feedback-sdks
+      - publish
+    types:
+      - completed
+  # A run that this workflow started again may not report back through
+  # `workflow_run`, because GitHub does not start workflows for events caused by
+  # GITHUB_TOKEN. The schedule picks those up.
+  schedule:
+    - cron: "7,27,47 * * * *"
+  workflow_dispatch:
+
+# Every run looks at all open pull requests, so one waiting run is enough.
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  retry:
+    if: >-
+      github.repository_owner == 'monochange' &&
+      (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'failure')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      # Run failed jobs again.
+      actions: write
+      # Read why GitHub cancelled a job.
+      checks: read
+      contents: read
+      pull-requests: read
+    steps:
+      - name: checkout default branch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: setup node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24.24.0
+          package-manager-cache: false
+
+      - name: run lost checks again
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          node scripts/retry-lost-checks.ts | tee -a "$GITHUB_STEP_SUMMARY"

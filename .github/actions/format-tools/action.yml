@@ -1,0 +1,29 @@
+name: format tools
+description: Install the pinned formatters `dprint.json` runs, so lint and release formatting agree
+
+runs:
+  using: composite
+  steps:
+    - name: install dprint, taplo, and shfmt
+      uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
+      with:
+        # dprint shells out to taplo for TOML and shfmt for shell files;
+        # rustfmt comes from the Rust toolchain.
+        tool: dprint@0.60.1, taplo@0.10.0, shfmt@3.14.1
+
+    # `dprint.json` routes Nix files through nixfmt, so formatting the whole
+    # workspace needs it on PATH. The release is a static Linux binary.
+    - name: install nixfmt
+      env:
+        NIXFMT_VERSION: 1.5.0
+        NIXFMT_SHA256: aa029247ab89c897e2f3948463967553f902f86e86e3402fa28cb29c4a44f745
+      run: |
+        set -euo pipefail
+        binary="${RUNNER_TEMP}/nixfmt"
+        curl --proto '=https' --tlsv1.2 -fsSL \
+          "https://github.com/NixOS/nixfmt/releases/download/v${NIXFMT_VERSION}/nixfmt" \
+          -o "$binary"
+        echo "${NIXFMT_SHA256}  ${binary}" | sha256sum --check --strict
+        # Next to rustfmt, which is already on PATH.
+        install -m 755 "$binary" "${CARGO_HOME:-$HOME/.cargo}/bin/nixfmt"
+      shell: bash
