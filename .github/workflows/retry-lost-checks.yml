@@ -12,7 +12,7 @@ on:
       - change-classification
       - changeset-policy
       - ci
-      - feedback-sdks
+      - feedback SDKs
       - publish
     types:
       - completed
